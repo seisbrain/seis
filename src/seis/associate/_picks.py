@@ -20,8 +20,6 @@ from seis.core.select import (
     PHASE_CODES,
     phase_kind,
     rejected,
-    seed_ids,
-    warn_rejected,
 )
 from seis.core.stations import (
     StationsLike,
@@ -30,7 +28,7 @@ from seis.core.stations import (
     first_channels,
 )
 from seis.core.times import from_seconds, seconds_since, to_datetime64
-from seis.warnings import SearchEdgeWarning, SeisWarning
+from seis.warnings import PickSkippedWarning, SearchEdgeWarning, SeisWarning
 
 #: Depth ranges below this (m) were probably meant in km.
 _SHORT_RANGE = 500.0
@@ -137,6 +135,15 @@ class Prepared:
     station: np.ndarray
 
 
+def not_rejected(picks: pd.DataFrame, usable: np.ndarray) -> np.ndarray:
+    """The ``usable`` picks without the rejected ones, with one
+    `seis.warnings.PickSkippedWarning` where that leaves none."""
+    left = usable & ~rejected(picks)
+    if usable.any() and not left.any():
+        _warn.warn(PickSkippedWarning, "every P and S pick is rejected: none is left")
+    return left
+
+
 def prepare(
     picks: pd.DataFrame, stations: StationsLike, missing: type[SeisWarning]
 ) -> Prepared:
@@ -148,17 +155,15 @@ def prepare(
     channel (`seis.core.stations.first_channels()`). Usable picks at
     stations without coordinates give one ``missing`` warning, stations
     without an elevation, taken at sea level, one
-    `seis.warnings.AdjustedWarning`. Rejected picks are not
-    associated, with one `seis.warnings.PickSkippedWarning`.
+    `seis.warnings.AdjustedWarning`. Rejected picks are not associated,
+    with one `seis.warnings.PickSkippedWarning` where no others are left.
     """
     require_columns(picks, (*NSLC, "phase_hint", "time"), "picks")
     picks = picks.reset_index(drop=True)
     for col in NSLC:
         picks[col] = picks[col].astype(object).where(picks[col].notna(), "").astype(str)
     kind, ns, usable = usable_picks(picks["phase_hint"], picks["time"])
-    bad = rejected(picks)
-    warn_rejected(seed_ids(picks[usable & bad]))
-    candidate = usable & ~bad
+    candidate = not_rejected(picks, usable)
     key = picks["network"] + "." + picks["station"]
     wanted = keys(picks[candidate], "network", "station")
     places = station_places(first_channels(channel_table(stations), wanted))

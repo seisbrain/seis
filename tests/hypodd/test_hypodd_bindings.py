@@ -11,25 +11,28 @@ import numpy as np
 import pyarrow as pa
 import pytest
 import shared
-from hypodd_helpers import exact_dataset, synthetic_arrays
+from hypodd_helpers import codes_of, layers, pick_times, synthetic_arrays
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from seis._seis import hypodd as _hypodd
 from seis._seis.common import _data_address
-from shared import SAMPLE_SEED, run_with_threads, slow
+from shared import SAMPLE_SEED, run_with_threads
 
-import seis.locate.hypodd as hypodd
 from seis import examples
-from seis.core import channel_table
-from seis.core.traveltime import first_arrival
+from seis.core import channel_table, to_tables
 from seis.core.velocity import layered_model
-from seis.locate.hypodd._catalog import catalog_picks, collect, model_columns
+from seis.locate import hypodd
+from seis.locate.hypodd import core
+from seis.locate.hypodd._catalog import catalog_picks, collect
 from seis.test import assert_runs_on_seis_pool
 
-PH2DT = dict(min_links=2, min_observations=4, max_pair_station_distance=200000.0)
+PH2DT = dict(min_obs=4, maxdist=200000.0)
 MODEL = layered_model(
     [0.0, 4000.0, 15000.0], [5000.0, 6000.0, 6600.0], [2900.0, 3500.0, 3800.0]
 )
+LAYERS = layers(MODEL)
+#: No cutoff in a schedule.
+OFF = np.inf
 
 
 @pytest.fixture
@@ -37,16 +40,9 @@ def arrays():
     return synthetic_arrays()
 
 
-def ph2dt_run(arrays, **kw):
-    inputs, picks, _ = arrays
-    return hypodd.ph2dt_differential_times_arrays(
-        inputs.events, inputs.stations, picks, **{**PH2DT, **kw}
-    )
-
-
 def catalog_dt(arrays):
-    dt = ph2dt_run(arrays)["dt"]
-    return {k: v for k, v in dt.items() if k not in ("pick_1", "pick_2")}
+    inputs, picks, _ = arrays
+    return pick_times(inputs.events, inputs.stations, picks, **PH2DT)
 
 
 def assert_moved(table: dict):
@@ -62,19 +58,19 @@ def assert_moved(table: dict):
 
 def test_ph2dt_borrows_inputs_and_moves_outputs(arrays):
     inputs, picks, _ = arrays
-    out = ph2dt_run(arrays, _debug_input_addresses=True)
-    seen = out["_input_addresses"]
+    out = _hypodd.ph2dt(
+        inputs.events, inputs.stations, picks, _debug_input_addresses=True, **PH2DT
+    )
+    seen = out.pop("_input_addresses")
     tables = {"events": inputs.events, "stations": inputs.stations, "picks": picks}
     n = 0
     for table, cols in tables.items():
         for key, a in cols.items():
             assert seen[f"{table}['{key}']"] == _data_address(a), (table, key)
             n += 1
-    assert len(seen) == n == 17
-    for key in ("dt", "outliers"):
-        assert_moved(out[key])
-    assert_moved({"status": out["status"], "invalid_row": out["invalid_row"]})
-    assert len(out["dt"]["weight"]) > 1000
+    assert len(seen) == n == 13
+    assert_moved(out)
+    assert len(out["weight"]) > 1000
 
 
 def test_relocate_borrows_inputs_and_moves_outputs(arrays):
@@ -89,10 +85,10 @@ def test_relocate_borrows_inputs_and_moves_outputs(arrays):
         "weight": np.full(len(ct["weight"]), 0.8),
         "origin_time_correction": np.zeros(len(ct["weight"])),
     }
-    out = hypodd.relocate_arrays(
+    out = _hypodd.relocate(
         inputs.events,
         inputs.stations,
-        MODEL,
+        *LAYERS,
         catalog_dt=ct,
         cross_dt=cc,
         min_obs=4,
@@ -110,16 +106,16 @@ def test_relocate_borrows_inputs_and_moves_outputs(arrays):
         for key, a in cols.items():
             assert seen[f"{table}['{key}']"] == _data_address(a), (table, key)
             n += 1
-    assert len(seen) == n == 26
-    for key in ("events", "clusters", "stations", "residuals", "iterations"):
+    assert len(seen) == n == 22
+    for key in ("events", "clusters", "residuals", "iterations"):
         assert_moved(out[key])
     assert (out["events"]["status"] == 0).all()
     # Strided views are borrowed too.
     strided = {k: np.repeat(v, 2)[::2] for k, v in inputs.events.items()}
-    out = hypodd.relocate_arrays(
+    out = _hypodd.relocate(
         strided,
         inputs.stations,
-        MODEL,
+        *LAYERS,
         catalog_dt=ct,
         min_obs=4,
         _debug_input_addresses=True,
@@ -127,80 +123,33 @@ def test_relocate_borrows_inputs_and_moves_outputs(arrays):
     assert out["_input_addresses"]["events['time']"] == _data_address(strided["time"])
 
 
-def _recording(monkeypatch, name: str) -> dict:
-    """Replace ``_hypodd.<name>`` by a wrapper that records the data
-    addresses (as Rust reads them) of its model arrays, then calls it."""
-    seen = {}
-    real = getattr(_hypodd, name)
+def test_model_arrays_reach_rust_without_a_copy(monkeypatch):
+    """vp and vs are read where the checked model's table has them; the layer
+    tops below the datum are a new array."""
+    dataset = shared.make_synthetic(n_events=4, n_stations=8, seed=1)
+    dt = hypodd.ph2dt_differential_times(dataset.catalog, dataset.inventory, min_obs=4)
+    checked, seen = [], {}
 
-    def wrapper(*args, **kwargs):
-        if name == "relocate":
-            top, vp, vs = args[2:5]
-        else:
-            top, vp, vs = args[:3]
-        seen.update(top=_data_address(top), vp=_data_address(vp), vs=_data_address(vs))
-        return real(*args, **kwargs)
+    def check(*args):
+        checked.append(core_check(*args))
+        return checked[-1]
 
-    monkeypatch.setattr(_hypodd, name, wrapper)
-    return seen
+    def record(events, stations, top, vp, vs, **kw):
+        seen.update(
+            depth=_data_address(top), vp=_data_address(vp), vs=_data_address(vs)
+        )
+        return relocate(events, stations, top, vp, vs, **kw)
 
-
-def test_array_depths_are_below_sea_level(arrays):
-    """The public arrays hold depths and elevations of sea level, whatever
-    the model's top: a model moved up by 1000 m with the events and stations
-    gives depths 1000 m shallower, in and out (before: depths below the
-    model's top, so the same depths relocated alike in both models)."""
-    inputs, _, _ = arrays
-    model = exact_dataset().model
-    up = layered_model(model["depth"] - 1000.0, model["vp"], model["vs"])
-    assert float(up["depth"][0]) == -1000.0
-    events = {**inputs.events, "depth": inputs.events["depth"] - 1000.0}
-    stations = {**inputs.stations, "elevation": inputs.stations["elevation"] + 1000.0}
-    kw = dict(catalog_dt=catalog_dt(arrays), min_obs=4, solver="svd")
-    a = hypodd.relocate_arrays(inputs.events, inputs.stations, model, **kw)
-    b = hypodd.relocate_arrays(events, stations, up, **kw)
-    assert (a["events"]["status"] == 0).all()
-    np.testing.assert_allclose(
-        b["events"]["depth"], a["events"]["depth"] - 1000.0, rtol=0, atol=1e-6
+    core_check, relocate = core._checked_1d, _hypodd.relocate
+    monkeypatch.setattr(core, "_checked_1d", check)
+    monkeypatch.setattr(core._hypodd, "relocate", record)
+    hypodd.relocate(
+        dataset.catalog, dataset.inventory, dataset.model, differential_times=dt
     )
-    np.testing.assert_allclose(
-        b["clusters"]["depth"], a["clusters"]["depth"] - 1000.0, rtol=0, atol=1e-6
-    )
-    for name in ("latitude", "longitude"):
-        np.testing.assert_allclose(b["events"][name], a["events"][name], atol=1e-9)
-    # The given arrays are not changed, and the results stay Rust's.
-    assert events["depth"][0] == inputs.events["depth"][0] - 1000.0
-    assert_moved(b["events"])
-
-
-def test_model_arrays_reach_rust_without_a_copy(arrays, monkeypatch):
-    """The vp and vs buffers of the checked model (and, for travel_times, its
-    depth) are the arrays Rust reads; relocate's layer tops below the datum
-    are a new array."""
-    inputs, _, _ = arrays
-    model = layered_model(
-        np.array([0.0, 4000.0, 15000.0]),
-        np.array([5000.0, 6000.0, 6600.0]),
-        np.array([2900.0, 3500.0, 3800.0]),
-    )
-    from seis.core import velocity
-
-    monkeypatch.setattr(velocity, "check_layered_model", lambda model: model)
+    (model,) = checked
     own = {k: _data_address(model[k].to_numpy()) for k in ("depth", "vp", "vs")}
-    seen = _recording(monkeypatch, "travel_times")
-    hypodd.travel_times(model, "P", 0.0, 0.0, 5000.0, 10000.0, 0.0, 0.0)
-    assert seen == {"top": own["depth"], "vp": own["vp"], "vs": own["vs"]}
-    seen = _recording(monkeypatch, "relocate")
-    out = hypodd.relocate_arrays(
-        inputs.events,
-        inputs.stations,
-        model,
-        catalog_dt=catalog_dt(arrays),
-        min_obs=4,
-    )
-    assert (out["events"]["status"] == 0).all()
     assert seen["vp"] == own["vp"] and seen["vs"] == own["vs"]
-    assert seen["top"] != own["depth"]
+    assert seen["depth"] != own["depth"]
 
 
 def test_input_validation(arrays):
@@ -227,7 +176,7 @@ def test_input_validation(arrays):
     )
     with pytest.raises(ValueError, match="must not be negative"):
         _hypodd.ph2dt(ev, st_, picks, max_neighbors=-1)
-    with pytest.raises(ValueError, match="must not be NaN"):
+    with pytest.raises(ValueError, match="max_separation: must be above 0"):
         _hypodd.ph2dt(ev, st_, picks, max_separation=np.nan)
     top, vp, vs = (np.array(v, dtype=float) for v in ([0.0], [5.0], [3.0]))
     ct = catalog_dt(arrays)
@@ -235,16 +184,17 @@ def test_input_validation(arrays):
     with pytest.raises(ValueError, match="catalog_dt, cross_dt or both"):
         reloc(ev, st_, top, vp, vs)
     for kw, match in (
-        (dict(phases="Q"), "phases"),
-        (dict(start="x"), "start"),
+        (dict(start_from="x"), "start_from"),
         (dict(solver="x"), "solver"),
-        (dict(min_obs=-1), "negative"),
-        (dict(iterations=np.ones((1, 9))), r"\(n, 10\)"),
-        (dict(iterations=np.ones((0, 10))), r"\(n, 10\)"),
-        (dict(iterations=np.full((1, 10), 0.5)), "whole number"),
-        (dict(iterations=np.full((2, 10), 6e4)), "at most"),
-        (dict(iterations=np.zeros((1, 10))), "at least one iteration"),
-        (dict(max_centroid_distance=np.nan), "must not be NaN"),
+        (dict(min_obs=0), "min_obs: must be at least 1"),
+        (dict(maxds=0.0), "maxds: must be above 0"),
+        (dict(maxgap=-1.0), "maxgap: must be above 0"),
+        (dict(schedule=np.ones((1, 9))), "10 columns"),
+        (dict(schedule=np.ones((0, 10))), "10 columns"),
+        (dict(schedule=np.full((1, 10), 0.5)), "whole number"),
+        (dict(schedule=np.full((2, 10), 6e4)), "at most"),
+        (dict(schedule=np.array([[0, 1, 1, OFF, OFF] * 2])), "at least one it"),
+        (dict(maxds=np.nan), "maxds: must be above 0"),
     ):
         with pytest.raises(ValueError, match=match):
             reloc(ev, st_, top, vp, vs, catalog_dt=ct, **kw)
@@ -255,15 +205,11 @@ def test_input_validation(arrays):
     with pytest.raises(ValueError, match="needs the column"):
         reloc(ev, st_, top, vp, vs, cross_dt={"dt": np.zeros(1)})
     # check_params checks a model given first, as relocate does.
-    _hypodd.check_params(data="cc", model=(top, vp, vs), phases="P")
+    _hypodd.check_params(data="cc", model=(top, vp, vs))
     with pytest.raises(ValueError, match="velocities"):
-        _hypodd.check_params(model=(top, vp, -vs), phases="Q")
-    with pytest.raises(ValueError, match="phases"):
-        _hypodd.check_params(model=(top, vp, vs), phases="Q")
-    with pytest.raises(ValueError, match="source_x has 1 elements but phase has 2"):
-        _hypodd.travel_times(
-            top, vp, vs, np.zeros(2, dtype=np.int64), *[np.zeros(1)] * 6
-        )
+        _hypodd.check_params(data="cc", model=(top, vp, -vs), solver="x")
+    with pytest.raises(ValueError, match="solver"):
+        _hypodd.check_params(data="cc", model=(top, vp, vs), solver="x")
     with pytest.raises(ValueError, match="numpy array of float64, int64 or bool"):
         _data_address(np.zeros(2, dtype=np.float32))
 
@@ -272,21 +218,21 @@ def test_invalid_values_fail_single_events(arrays):
     inputs, picks, _ = arrays
     ev = {k: v.copy() for k, v in inputs.events.items()}
     ev["latitude"][3] = np.nan
-    out = hypodd.ph2dt_differential_times_arrays(ev, inputs.stations, picks, **PH2DT)
-    assert out["status"][3] == 2 and (np.delete(out["status"], 3) == 0).all()
+    dt = _hypodd.ph2dt(ev, inputs.stations, picks, **PH2DT)
+    used = np.union1d(dt["event_1"], dt["event_2"])
+    np.testing.assert_array_equal(used, np.delete(np.arange(len(ev["id"])), 3))
     bad = {k: v.copy() for k, v in picks.items()}
     bad["time"][5] = np.inf
-    out = hypodd.ph2dt_differential_times_arrays(
-        inputs.events, inputs.stations, bad, **PH2DT
-    )
-    row = int(bad["event"][5])
-    assert out["status"][row] == 3 and out["invalid_row"][row] == 5
+    dt = _hypodd.ph2dt(inputs.events, inputs.stations, bad, **PH2DT)
+    used = np.union1d(dt["event_1"], dt["event_2"])
+    rest = np.delete(np.arange(len(ev["id"])), bad["event"][5])
+    np.testing.assert_array_equal(used, rest)
     ct = catalog_dt(arrays)
     ct["travel_time_1"] = ct["travel_time_1"].copy()
     ct["travel_time_1"][0] = np.nan
     with pytest.raises(ValueError, match=r"catalog_dt.travel_time_1\[0\]: must be f"):
-        hypodd.relocate_arrays(
-            inputs.events, inputs.stations, MODEL, catalog_dt=ct, min_obs=4
+        _hypodd.relocate(
+            inputs.events, inputs.stations, *LAYERS, catalog_dt=ct, min_obs=4
         )
 
 
@@ -356,9 +302,9 @@ def build_ph2dt_case(d: Draws):
     elif perturb == "phase" and n_pk:
         picks["phase"][0] = d.integer(-2, 3)
     params = dict(
-        min_links=d.integer(0, 4),
-        min_observations=d.integer(0, 6),
-        max_observations=d.integer(0, 10),
+        minlnk=d.integer(0, 4),
+        min_obs=d.integer(1, 6),
+        max_obs=d.integer(1, 10),
     )
     if perturb == "param":
         params["max_separation"] = d.real_or_nonfinite(-10000, 1e9)
@@ -370,19 +316,17 @@ def ph2dt_and_relocate(case) -> str:
     ValueError may be raised."""
     events, stations, picks, params = case
     try:
-        out = hypodd.ph2dt_differential_times_arrays(events, stations, picks, **params)
+        dt = pick_times(events, stations, picks, **params)
     except ValueError:
         return "ph2dt error"
-    assert len(out["status"]) == len(events["id"])
-    dt = {k: v for k, v in out["dt"].items() if k not in ("pick_1", "pick_2")}
     try:
-        r = hypodd.relocate_arrays(
+        r = _hypodd.relocate(
             events,
             stations,
-            MODEL,
+            *LAYERS,
             catalog_dt=dt,
             min_obs=1,
-            iterations=[[2, -9, -9, -9, -9, 1, 0.5, -9, -9, 5]],
+            schedule=np.array([[2, -9, -9, OFF, OFF, 1, 0.5, OFF, OFF, 5]]),
         )
     except ValueError:
         return "relocate error"
@@ -490,10 +434,10 @@ def build_relocate_case(d: Draws):
     elif perturb == "parameter":
         params = d.choice(
             [
-                dict(max_centroid_distance=np.nan),
+                dict(maxds=np.nan),
                 dict(min_obs=-1),
-                dict(phases="X"),
-                dict(iterations=np.full((1, 10), 1.5)),
+                dict(solver="X"),
+                dict(schedule=np.full((1, 10), 1.5)),
             ]
         )
     data = {
@@ -506,17 +450,16 @@ def build_relocate_case(d: Draws):
 def relocate_outcome(case) -> str:
     """Relocate a case; the outcome. Only ValueError may be raised."""
     events, stations, data, params, perturb = case
-    top, vp, vs = model_columns(MODEL)
     kw = dict(
         min_obs=1,
-        iterations=np.array([[2, 1, 0.5, -9, -9, 1, 0.5, -9, -9, 5]], dtype=float),
+        schedule=np.array([[2, 1, 0.5, OFF, OFF, 1, 0.5, OFF, OFF, 5]]),
     )
     try:
-        r = _hypodd.relocate(events, stations, top, vp, vs, **data, **(kw | params))
+        r = _hypodd.relocate(events, stations, *LAYERS, **data, **(kw | params))
     except ValueError:
         return f"{perturb}: error"
     assert len(r["events"]["status"]) == len(events["id"])
-    assert np.isin(r["events"]["status"], list(hypodd.STATUS)).all()
+    assert np.isin(r["events"]["status"], list(_hypodd.EVENT_STATUS)).all()
     ok = r["events"]["status"] == 0
     assert np.isfinite(r["events"]["latitude"][ok]).all()
     return f"{perturb}: relocated" if ok.any() else f"{perturb}: ok"
@@ -591,7 +534,6 @@ def test_broadcast_tables_are_bounded():
     ):
         with pytest.raises(ValueError, match=limit):
             _hypodd.ph2dt(*args)
-    top, vp, vs = model_columns(MODEL)
     ct = {
         k: i if k in ("event_1", "event_2", "station", "phase") else f
         for k in ("event_1", "event_2", "station", "phase", "travel_time_1")
@@ -603,149 +545,7 @@ def test_broadcast_tables_are_bounded():
         (events, {"cross_dt": cc}),
     ):
         with pytest.raises(ValueError, match=limit):
-            _hypodd.relocate(evs, stations, top, vp, vs, **data)
-    with pytest.raises(ValueError, match="length of event_ids: must be at most"):
-        _hypodd.relocate(events, stations, top, vp, vs, cross_dt=cc, event_ids=i)
-    # Also through relocate_arrays with a model top off sea level, whose
-    # depths and elevations it shifts (not before the limits are checked).
-    up = layered_model(MODEL["depth"] - 1000.0, MODEL["vp"], MODEL["vs"])
-    no_cc = {k: v[:0] for k, v in cc.items()}
-    for evs, sts in ((big_events, stations), (events, big_stations)):
-        with pytest.raises(ValueError, match=limit):
-            hypodd.relocate_arrays(evs, sts, up, cross_dt=no_cc)
-    # The binding limits travel_times only when every input is broadcast
-    # (stored inputs bound its outputs).
-    broadcast = "rows of broadcast inputs: must be at most .*, got 4294967296"
-    with pytest.raises(ValueError, match=broadcast):
-        _hypodd.travel_times(top, vp, vs, i, f, f, f, f, f, f)
-    stored = np.linspace(0.0, 10.0, 7)
-    r = hypodd.travel_times(MODEL, "P", 0.0, 0.0, 1.0, stored, 0.0, 0.0)
-    assert len(r["time"]) == 7
-
-
-def _window(n_values: int, width: int) -> np.ndarray:
-    """Overlapping windows: (n_values - width + 1) x width values from
-    n_values stored ones."""
-    return np.lib.stride_tricks.sliding_window_view(np.zeros(n_values), width)
-
-
-@pytest.mark.parametrize(
-    ("name", "inputs"),
-    [
-        # 2**32 rays from one broadcast value (32 GiB per output).
-        ("broadcast", lambda: (np.broadcast_to(np.zeros(1), 2**32), 0.0)),
-        # The same of float32: no float64 copy before the check.
-        ("float32", lambda: (np.broadcast_to(np.float32(0), 2**32), 0.0)),
-        # One more ray than the limit, from one value.
-        ("limit + 1", lambda: (np.broadcast_to(np.zeros(1), 2**25 + 1), 0.0)),
-        # A grid of 2**13 sources by 2**13 receivers: 2**26 rays from 2**14
-        # stored values, which flattening would copy into 7 x 512 MiB.
-        (
-            "grid",
-            lambda: (np.zeros((2**13, 1)), np.linspace(1.0, 50.0, 2**13)[None, :]),
-        ),
-        # Two stored values broadcast over 2**25 + 1 rows.
-        ("rows", lambda: (np.broadcast_to([0.0, 1.0], (2**25 + 1, 2)), 0.0)),
-        # Overlapping windows: 2**26 values with strides, over 128 KiB.
-        ("windows", lambda: (_window(2**14 - 1, 2**13), 0.0)),
-        # The same reversed (negative strides).
-        ("reversed windows", lambda: (_window(2**14 - 1, 2**13)[::-1, ::-1], 0.0)),
-        # A 0-d input against a broadcast one.
-        ("0-d", lambda: (np.float64(0.0), np.broadcast_to(np.zeros(1), 2**26))),
-    ],
-)
-def test_broadcast_rays_are_bounded_before_any_copy(name, inputs):
-    """More than ``LIMITS["max_broadcast_rays"]`` rays are a ValueError
-    unless an input holds a value for every ray in memory of its own; it is raised from
-    the inputs as given, before anything is converted, broadcast,
-    flattened or allocated."""
-    import tracemalloc
-
-    source_x, receiver_x = inputs()
-    tracemalloc.start()
-    try:
-        with pytest.raises(
-            ValueError, match=r"more than LIMITS\['max_broadcast_rays'\]"
-        ):
-            hypodd.travel_times(MODEL, "P", source_x, 0.0, 5000.0, receiver_x, 0.0, 0.0)
-        peak = tracemalloc.get_traced_memory()[1]
-    finally:
-        tracemalloc.stop()
-    assert peak < 1 << 20, (name, peak)
-
-
-@pytest.mark.parametrize(
-    ("name", "source_x", "exempt"),
-    [
-        # Stored values, not contiguous: every other value of real storage.
-        ("strided slice", lambda: np.linspace(0.0, 1.0, 4000)[::2], True),
-        ("negative strides", lambda: np.linspace(0.0, 1.0, 4000)[::-2], True),
-        ("float32 slice", lambda: np.zeros(4000, np.float32)[::2], True),
-        # Values overlapping by half (a stride of half an item).
-        (
-            "overlapping",
-            lambda: np.lib.stride_tricks.as_strided(
-                np.zeros(1001), shape=(2000,), strides=(4,)
-            ),
-            False,
-        ),
-        ("2-d windows", lambda: _window(1009, 200), False),
-        ("broadcast", lambda: np.broadcast_to(np.zeros(1), 2000), False),
-        ("0-d", lambda: np.float64(0.0), False),
-    ],
-)
-def test_the_ray_limit_counts_stored_memory(monkeypatch, name, source_x, exempt):
-    """Which inputs lift the limit, with the limit lowered to 1,000 rays: an
-    input holding a value for every ray in memory of its own (any strides,
-    any dtype), but not broadcast or overlapping-window views."""
-    from seis.locate.hypodd import core
-
-    monkeypatch.setattr(core, "LIMITS", {**core.LIMITS, "max_broadcast_rays": 1000})
-    x = source_x()
-    receiver_x = 10000.0 if np.ndim(x) else np.broadcast_to(10000.0, 2000)
-    args = (MODEL, "P", x, 0.0, 5000.0, receiver_x, 0.0, 0.0)
-    if exempt:
-        r = hypodd.travel_times(*args)
-        assert len(r["time"]) == np.size(x) > 1000
-    else:
-        with pytest.raises(ValueError, match="no input holds a value for every"):
-            hypodd.travel_times(*args)
-
-
-def test_broadcast_grids_are_traced_flat():
-    """A source grid against a receiver grid within the limit: one ray per
-    pair, in C order of the broadcast shape, as the rays of flat inputs."""
-    src = np.array([[1000.0], [2000.0], [3000.0]])
-    rec = np.array([[10000.0, 20000.0]])
-    r = hypodd.travel_times(MODEL, ["P", "S"], src, 0.0, 5000.0, rec, 0.0, 0.0)
-    flat = hypodd.travel_times(
-        MODEL,
-        np.tile(["P", "S"], 3),
-        np.repeat([1000.0, 2000.0, 3000.0], 2),
-        0.0,
-        5000.0,
-        np.tile([10000.0, 20000.0], 3),
-        0.0,
-        0.0,
-    )
-    for key in r:
-        np.testing.assert_array_equal(r[key], flat[key], err_msg=key)
-
-
-@slow
-def test_stored_inputs_are_not_limited():
-    """An input holding one value per ray lifts the limit: 2**25 + 1 rays
-    of one stored array and broadcast scalars (about 4 GiB of results)."""
-    n = hypodd.LIMITS["max_broadcast_rays"] + 1
-    receiver_x = np.linspace(1000.0, 50000.0, n)
-    r = hypodd.travel_times(MODEL, "P", 0.0, 0.0, 5000.0, receiver_x, 0.0, 0.0)
-    assert len(r["time"]) == n and np.isfinite(r["time"][[0, -1]]).all()
-    del r
-    top, vp, vs = model_columns(MODEL)
-    b = np.broadcast_to(np.zeros(1), n)
-    i = np.broadcast_to(np.zeros(1, dtype=np.int64), n)
-    r = _hypodd.travel_times(top, vp, vs, i, b, b, b + 5000.0, receiver_x, b, b)
-    assert len(r["time"]) == n
+            _hypodd.relocate(evs, stations, *LAYERS, **data)
 
 
 def test_text_columns_go_back_into_the_bindings():
@@ -782,96 +582,30 @@ def test_text_columns_go_back_into_the_bindings():
         _hypodd.format_stations(5, s)
 
 
-@settings(max_examples=100, deadline=None)
-@given(
-    st.lists(finite_or_nan(st.floats(-1e6, 1e6)), min_size=6, max_size=6),
-    st.integers(-1, 2),
-    st.lists(st.one_of(st.floats(-5, 50), st.just(np.nan)), min_size=1, max_size=4),
-)
-def test_fuzz_travel_times(coords, phase, tops):
-    top = np.array(tops)
-    try:
-        r = _hypodd.travel_times(
-            top,
-            np.full(len(top), 6.0),
-            np.full(len(top), 3.5),
-            np.array([phase], dtype=np.int64),
-            *[np.array([c]) for c in coords],
-        )
-    except ValueError:
-        return
-    assert np.isfinite(r["time"]).all() and (r["time"] >= 0).all()
-    assert 0 <= r["takeoff"][0] <= 180
-
-
-def test_travel_times_match_the_python_solver():
-    """The Rust first arrivals (`seis_core::ray::layered`, shared with the
-    Green's functions) against the independent solver of
-    `seis.core.traveltime`, over random models, low-velocity layers included,
-    with receivers at the top."""
-    rng = np.random.default_rng(11)
-    refracted = 0
-    for _ in range(60):
-        n = int(rng.integers(1, 7))
-        top = np.concatenate([[0.0], np.cumsum(rng.uniform(200.0, 9000.0, n - 1))])
-        vp = rng.uniform(2000.0, 8500.0, n)
-        model = layered_model(top, vp, vp / rng.uniform(1.6, 2.2, n))
-        depth = rng.uniform(1.0, top[-1] + 10000.0, 12)
-        distance = rng.uniform(0.0, 250000.0, 12) * rng.random(12)
-        for wave in ("P", "S"):
-            ray = hypodd.travel_times(
-                model, wave, 0.0, 0.0, depth, distance, 0.0, np.zeros(12)
-            )
-            refracted += ray["refracted"].sum()
-            for k in range(12):
-                time, takeoff = first_arrival(model, depth[k], distance[k], wave)
-                assert ray["time"][k] == pytest.approx(time, rel=1e-9)
-                assert ray["takeoff"][k] == pytest.approx(takeoff, abs=1e-4)
-    assert refracted > 100
-
-
-@pytest.mark.parametrize("ends", [(2000.0, 2000.0), (2000.0, 1000.0), (1000.0, 2000.0)])
-def test_travel_times_under_a_fast_lid(ends):
-    """A lid of 8 km/s hides no head wave along the 6 km/s layer from rays
-    that do not cross it, also from an end on its bottom (1 km)."""
-    model = layered_model(
-        [0.0, 1000.0, 4000.0], [8000.0, 3000.0, 6000.0], [4500.0, 1700.0, 3500.0]
-    )
-    source, receiver = ends
-    ray = hypodd.travel_times(model, "P", 0.0, 0.0, source, 60000.0, 0.0, receiver)
-    vertical = np.sqrt(1 / 3000.0**2 - 1 / 6000.0**2)
-    time = 60000.0 / 6000.0 + (8000.0 - source - receiver) * vertical
-    assert ray["refracted"].all()
-    np.testing.assert_allclose(ray["time"], time, rtol=1e-12)
-    np.testing.assert_allclose(ray["takeoff"], 30.0, atol=1e-9)
-    np.testing.assert_allclose(ray["dtdx"], -1 / 6000.0, rtol=1e-12)
-    np.testing.assert_allclose(ray["dtdz"], -vertical, rtol=1e-12)
-
-
 SCRIPT = """
 import pickle, sys
 import numpy as np
-from seis.locate.hypodd._catalog import catalog_picks, collect
+from hypodd_helpers import codes_of, layers, pick_times
 from shared import make_synthetic
-import seis.locate.hypodd as hypodd
+from seis._seis import hypodd
+from seis.core import to_tables
+from seis.locate.hypodd._catalog import catalog_picks, collect
 d = make_synthetic(n_events=16, pick_noise=0.01, seed=5)
-inputs = collect(d.catalog, d.inventory)
+inputs = collect(to_tables(d.catalog), d.inventory)
 picks, _ = catalog_picks(inputs)
-p = hypodd.ph2dt_differential_times_arrays(
-    inputs.events, inputs.stations, picks, min_links=2, min_observations=4,
-    max_pair_station_distance=200000.0)
-ct = {k: v for k, v in p["dt"].items() if k not in ("pick_1", "pick_2")}
+ct = pick_times(inputs.events, inputs.stations, picks, min_obs=4, maxdist=200000.0)
 out = []
 for solver in ("svd", "lsqr"):
-    r = hypodd.relocate_arrays(inputs.events, inputs.stations, d.model, catalog_dt=ct,
-                               min_obs=4, solver=solver)
+    r = hypodd.relocate(inputs.events, inputs.stations, *layers(d.model),
+                        catalog_dt=ct, min_obs=4, solver=solver)
     out.append(r["events"])
-out.append(p["dt"])
+out.append(ct)
 # Eight copies of the table: several of format_dt_ct's parallel groups of
 # 4096 rows, written in order (as the copies one by one).
 big = {k: np.tile(v, 8) for k, v in ct.items()}
-one = hypodd.io._hypodd.format_dt_ct(ct, inputs.events["id"], inputs.codes)
-text = hypodd.io._hypodd.format_dt_ct(big, inputs.events["id"], inputs.codes)
+codes = codes_of(inputs)
+one = hypodd.format_dt_ct(ct, inputs.events["id"], codes)
+text = hypodd.format_dt_ct(big, inputs.events["id"], codes)
 assert len(big["weight"]) > 3 * 4096 and text == one * 8
 out.append({"dt.ct": np.array([text])})
 sys.stdout.buffer.write(pickle.dumps(out))
@@ -883,45 +617,37 @@ def pool_inputs() -> dict:
     """Inputs of the pool checks: twelve events, their picks and differential
     times (made here, as seis makes them on its pool)."""
     d = examples.make_synthetic(n_events=12, pick_noise=0.01, seed=3)
-    i = collect(d.catalog, d.inventory)
+    i = collect(to_tables(d.catalog), d.inventory)
     p, _ = catalog_picks(i)
-    links = {"min_links": 2, "min_observations": 4}
-    dt = hypodd.ph2dt_differential_times_arrays(i.events, i.stations, p, **links)["dt"]
     return {
         "catalog": d.catalog,
         "inventory": channel_table(d.inventory),
         "model": d.model,
+        "layers": layers(d.model),
         "events": i.events,
         "stations": i.stations,
-        "codes": i.codes,
+        "codes": codes_of(i),
         "picks": p,
-        "ct": {k: v for k, v in dt.items() if k not in ("pick_1", "pick_2")},
+        "ct": pick_times(i.events, i.stations, p, min_obs=4),
     }
 
 
 _POOL_SETUP = (
-    "import warnings\nwarnings.simplefilter('ignore')\nimport seis.locate.hypodd as h\n"
+    "import warnings\nwarnings.simplefilter('ignore')\n"
+    "import seis.locate.hypodd as h\nfrom seis._seis import hypodd as b\n"
 )
 
-#: One call of each binding entry point that runs rayon work.
+#: One call of each function that runs rayon work.
 POOL_CODE = {
-    "ph2dt": _POOL_SETUP + "h.ph2dt_differential_times_arrays(events, stations, picks,"
-    " min_links=2, min_observations=4)\n",
-    "relocate_arrays": _POOL_SETUP
-    + "h.relocate_arrays(events, stations, model, catalog_dt=ct,"
-    " min_obs=4, solver='lsqr')\n",
-    "travel_times": "import numpy as np\n"
-    "from seis.core.velocity import layered_model\n"
-    "import seis.locate.hypodd as h\n"
-    "m = layered_model([0.0, 5000.0], [5000.0, 8000.0], [3000.0, 4600.0])\n"
-    "h.travel_times(m, 'P', 0.0, 0.0, 2000.0, np.linspace(0, 50000, 1000), 0.0, 0.0)\n",
-    "format_dt_ct": _POOL_SETUP
-    + "h.io._hypodd.format_dt_ct(ct, events['id'], codes)\n",
+    "ph2dt": _POOL_SETUP + "b.ph2dt(events, stations, picks, min_obs=4)\n",
+    "relocate": _POOL_SETUP
+    + "b.relocate(events, stations, *layers, catalog_dt=ct, min_obs=4, solver='lsqr')",
+    "format_dt_ct": _POOL_SETUP + "b.format_dt_ct(ct, events['id'], codes)\n",
     # The catalog API: ph2dt and hypoDD.
-    "relocate": _POOL_SETUP + "dt = h.ph2dt_differential_times(catalog, inventory,"
-    " min_links=2, min_observations=4, max_pair_station_distance=200000.0)\n"
+    "catalogs": _POOL_SETUP + "dt = h.ph2dt_differential_times(catalog, inventory,"
+    " min_obs=4, settings={'maxdist': 200000.0})\n"
     "h.relocate(catalog, inventory, model, differential_times=dt,"
-    " min_obs=4, max_centroid_distance=200000.0, solver='lsqr')\n",
+    " min_obs=4, solver='lsqr', max_station_distance=200000.0)\n",
 }
 
 
@@ -934,8 +660,8 @@ def test_runs_on_the_seis_pool(entry, pool_inputs):
 
 
 def test_thread_count_does_not_change_results():
-    tests = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    one, four = run_with_threads(SCRIPT, path=[tests])
+    here = os.path.dirname(os.path.abspath(__file__))
+    one, four = run_with_threads(SCRIPT, path=[os.path.dirname(here), here])
     assert one[3]["dt.ct"][0] == four[3]["dt.ct"][0]
     assert (one[0]["status"] == 0).sum() == 16
     assert len(one[2]["weight"]) > 1000

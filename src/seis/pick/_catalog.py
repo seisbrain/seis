@@ -201,17 +201,19 @@ def plan(lanes: _lanes.Lanes, given: Rows, window: tuple[float, float]) -> Plan:
     """
     The P picks of ``given`` (`p_picks()`) but those of a trigger, paired with
     the vertical lane that holds them and the ``window`` around them; the others
-    are left out with one `PickSkippedWarning` per reason.
+    are left out with one `PickSkippedWarning` per reason, those of other
+    phases without a word where there is a P pick.
     """
     picks = given.picks
     labels = pick_labels(picks)
     is_p = p_picks(given)
-    _warn.warn_events(
-        PickSkippedWarning,
-        "left unchanged: not P picks (polarity is measured on P picks only)",
-        [labels[i] for i in np.flatnonzero(~is_p)],
-        noun="pick(s)",
-    )
+    if not is_p.any():
+        _warn.warn_events(
+            PickSkippedWarning,
+            "left unchanged: none is a P pick, and polarity is measured on these only",
+            list(labels),
+            noun="pick(s)",
+        )
     late = is_p & np.array([m in _TRIGGERS for m in _text(picks, "method_id")], bool)
     _warn.warn_events(
         PickSkippedWarning,

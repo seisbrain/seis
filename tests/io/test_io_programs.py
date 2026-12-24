@@ -49,9 +49,6 @@ NOT_ONE_TEXT_FILE = {
     isola_io.read_elemse,
     isola_io.read_elemse_inputs,
 }
-# Writers of relocation results, tested on a relocation's results in
-# tests/hypodd/test_hypodd_io.py::test_relocation_outputs_round_trip.
-HYPODD_RESULTS = {dio.write_reloc, dio.write_loc, dio.write_res, dio.write_sta}
 
 
 def vendor(*parts: str) -> str:
@@ -245,8 +242,7 @@ def _ph2dt():
 
 def _hypodd_inp():
     inp = dio.read_hypodd_inp(text=HYPODD_INP)
-    model = [inp["model_top"], inp["model_vp"], inp["model_vs"]]
-    return [{"events": "event.dat"}, *model], {"data": "ct"}
+    return [{"events": "event.dat"}, inp["velocity_model"]], {"data": "ct"}
 
 
 def _obs():
@@ -419,7 +415,7 @@ def test_every_reader_and_writer_has_the_form():
     tested = {r[0] for r in READERS} | NOT_ONE_TEXT_FILE
     # binary files, tested in tests/nonlinloc and tests/isola
     binary = {nio.write_scatter, isola_io.write_elemse}
-    tested_writers = {w[0] for w in WRITERS} | HYPODD_RESULTS | binary
+    tested_writers = {w[0] for w in WRITERS} | binary
     for module in PROGRAMS.values():
         for func in _public_functions(module):
             params = list(inspect.signature(func).parameters.values())

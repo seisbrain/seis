@@ -471,7 +471,7 @@ def test_events_below_some_grid_tops_are_not_above_the_model(dataset, dts):
             make_grid(
                 g.data,
                 origin=(0.0, geometry(g)[0][1] + 12500.0),
-                spacing=geometry(g)[1],
+                grid_spacing=geometry(g)[1],
                 **g.attrs,
             )
             for g in grids.select(phase="S")

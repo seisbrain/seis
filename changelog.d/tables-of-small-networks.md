@@ -5,4 +5,4 @@
 
 ### Fixed
 
-- Stores that `seis.greens.compute_for_pairs` makes for other depths or distances, with one `max_frequency` and `sampling_rate`, have equal leads, so that `seis.greens.concat` joins them.
+- Stores that `seis.greens.compute_for_pairs` makes for other depths or distances, with one `frequency_max` and `sampling_rate`, have equal leads, so that `seis.greens.concat` joins them.

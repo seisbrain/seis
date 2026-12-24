@@ -256,8 +256,8 @@ def test_posterior_spread_of_the_grid():
 
 def test_station_settings_and_warnings(monkeypatch):
     """Unknown and incomplete stations are left out with warnings; the
-    settings weigh components and set each station's band (``freqmin``,
-    ``freqmax``; NaN for the function's)."""
+    settings weigh components and set each station's band (``frequency_min``,
+    ``frequency_max``; NaN for the function's)."""
     from seis.source.isola import _catalog as IC
 
     d = dataset()
@@ -270,8 +270,8 @@ def test_station_settings_and_warnings(monkeypatch):
             "station": ["A", "B", "C", "D", "Q"],
             "use_e": [True, False, True, True, True],
             "weight": [1.0, 2.0, 1.0, 1.0, 1.0],
-            "freqmin": [0.03, np.nan, np.nan, 0.04, np.nan],
-            "freqmax": [np.nan, 0.08, np.nan, 0.09, np.nan],
+            "frequency_min": [0.03, np.nan, np.nan, 0.04, np.nan],
+            "frequency_max": [np.nan, 0.08, np.nan, 0.09, np.nan],
         }
     )
     built, original = [], IC.records
@@ -300,8 +300,8 @@ def test_station_settings_and_warnings(monkeypatch):
     # B, C and D, in that order, with their own bands where given
     (rec,) = built
     assert rec.stations["station"].tolist() == ["B", "C", "D"]
-    np.testing.assert_array_equal(rec.freqmin, [0.02, 0.02, 0.04])
-    np.testing.assert_array_equal(rec.freqmax, [0.08, 0.1, 0.09])
+    np.testing.assert_array_equal(rec.frequency_min, [0.02, 0.02, 0.04])
+    np.testing.assert_array_equal(rec.frequency_max, [0.08, 0.1, 0.09])
 
 
 @pytest.mark.parametrize(
@@ -344,8 +344,8 @@ def test_missing_numbers_of_the_tables():
 
     one = pd.DataFrame({"network": "XX", "station": ["A", "B"]})
     for column in (pd.array([pd.NA, 0.1], "Float64"), np.array([pd.NA, 0.1], object)):
-        out = check_station_settings(one.assign(freqmin=column))
-        np.testing.assert_array_equal(out["freqmin"], [np.nan, 0.1])
+        out = check_station_settings(one.assign(frequency_min=column))
+        np.testing.assert_array_equal(out["frequency_min"], [np.nan, 0.1])
         with pytest.raises(ValueError, match="weights must be finite"):
             check_station_settings(one.assign(weight=column))
     with pytest.raises(ValueError, match=r"station_settings\.weight: must be numbers"):
@@ -486,7 +486,9 @@ def test_store_from_the_velocity_model():
     fm = out[0].preferred_focal_mechanism()
     assert fm.moment_tensor.variance_reduction > 95.0
     with pytest.warns(EventSkippedWarning, match="quarter"):
-        isola.moment_tensors(catalog(), STATIONS, MODEL, d.stream, **quick(freqmax=0.9))
+        isola.moment_tensors(
+            catalog(), STATIONS, MODEL, d.stream, **quick(frequency_max=0.9)
+        )
 
 
 def test_store_of_a_trial_grid_from_the_velocity_model(monkeypatch):
@@ -652,8 +654,8 @@ def test_tensor_of_stations_at_many_depths():
         stations,
         MODEL,
         seis.Spool(patches),
-        freqmin=0.02,
-        freqmax=0.1,
+        frequency_min=0.02,
+        frequency_max=0.1,
         window_length=100.0,
         mode="full",
     )
@@ -703,8 +705,8 @@ def test_a_short_window():
             MODEL,
             seis.Spool(patches),
             trial_depths=[TRUE_DEPTH],
-            freqmin=0.03,
-            freqmax=0.1,
+            frequency_min=0.03,
+            frequency_max=0.1,
             window_length=30.0,
             settings=PLAIN | dict(source_time_function="triangle", source_duration=1.0),
             mode="full",
@@ -721,8 +723,8 @@ NOT_NONE = ("mode", "time_shift", "covariance", "seed")
 @pytest.mark.parametrize(
     ("kw", "match"),
     [
-        (dict(freqmin=-1.0), "freqmin"),
-        (dict(freqmin=0.2), "below freqmax"),
+        (dict(frequency_min=-1.0), "frequency_min"),
+        (dict(frequency_min=0.2), "below frequency_max"),
         (dict(settings={"horizontal_spacing": 0.0}), "horizontal_spacing"),
         (
             dict(covariance="noise", settings={"noise_length": -1.0}),
@@ -919,8 +921,8 @@ def _records(traces, inventory, missing, noise_length=None):
         StationLookup(inventory),
         None,
         window_length=100.0,
-        freqmin=0.02,
-        freqmax=0.1,
+        frequency_min=0.02,
+        frequency_max=0.1,
         datum=0.0,
         receiver_depth=None,
         missing_waveforms=reasons,

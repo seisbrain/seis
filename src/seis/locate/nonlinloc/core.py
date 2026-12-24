@@ -207,9 +207,9 @@ def travel_time_grids(
     *,
     phases: Sequence[str] = ("P", "S"),
     grid_spacing: float | None = None,
-    max_distance: float | None = None,
-    max_depth: float = 40000.0,
-    min_depth: float | None = None,
+    distance_max: float | None = None,
+    depth_max: float = 40000.0,
+    depth_min: float | None = None,
     margin: float = 30000.0,
     angles: bool = False,
     labels: Sequence[str] | None = None,
@@ -237,14 +237,14 @@ def travel_time_grids(
         Spacing (m) of the distances and depths. Without it, a fiftieth of the
         network's width (the longer side of the box around the stations), at
         most 500 and at least 20, as finer grids of this ``margin`` and
-        ``max_depth`` would be too large; 500 with the ``grid_mode`` 3D and for
+        ``depth_max`` would be too large; 500 with the ``grid_mode`` 3D and for
         stations at one place.
-    max_distance : float, optional
+    distance_max : float, optional
         Largest distance (m) from a station. Without it, the grids reach
         ``margin`` beyond the stations on every side.
-    max_depth : float, default 40000.0
+    depth_max : float, default 40000.0
         Largest depth (m below sea level).
-    min_depth : float, optional
+    depth_min : float, optional
         Smallest depth (m below sea level, negative above). The grids always
         begin above the highest station.
     margin : float, default 30000.0
@@ -278,7 +278,7 @@ def travel_time_grids(
     from seis import examples
 
     ex = examples.load()
-    grids = nll.travel_time_grids(ex.inventory, ex.model, max_depth=30000.0)
+    grids = nll.travel_time_grids(ex.inventory, ex.model, depth_max=30000.0)
     ```
 
     More in the [NonLinLoc guide](../user-guide/nonlinloc.qmd#grids).
@@ -292,21 +292,21 @@ def travel_time_grids(
     if _is_3d(velocity_model):
         beside = "a 3D model, which has its own nodes"
         check_settings(settings, _nll.GRID_DEFAULTS, ("grid_mode",), beside)
-        names = ("grid_spacing", "margin", "max_distance", "max_depth", "min_depth")
+        names = ("grid_spacing", "margin", "distance_max", "depth_max", "depth_min")
         refuse_unused(travel_time_grids, given, names, beside)
     elif settings.get("grid_mode") == "3D":
         beside = "grid_mode 3D: give margin"
-        refuse_unused(travel_time_grids, given, ("max_distance",), beside)
-    elif max_distance is not None:
-        refuse_unused(travel_time_grids, given, ("margin",), "max_distance")
+        refuse_unused(travel_time_grids, given, ("distance_max",), beside)
+    elif distance_max is not None:
+        refuse_unused(travel_time_grids, given, ("margin",), "distance_max")
     return _travel_time_grids(
         stations,
         velocity_model,
         phases=phases,
         grid_spacing=_optional_spacing(grid_spacing),
-        max_distance=max_distance,
-        max_depth=float(max_depth),
-        min_depth=min_depth,
+        distance_max=distance_max,
+        depth_max=float(depth_max),
+        depth_min=depth_min,
         margin=not_negative("margin", margin),
         angles=angles,
         labels=labels,
@@ -321,9 +321,9 @@ def _travel_time_grids(
     *,
     phases,
     grid_spacing,
-    max_distance,
-    max_depth,
-    min_depth,
+    distance_max,
+    depth_max,
+    depth_min,
     margin,
     angles,
     labels,
@@ -389,9 +389,9 @@ def _travel_time_grids(
             phases,
             grid_spacing,
             margin,
-            max_distance,
-            max_depth,
-            min_depth,
+            distance_max,
+            depth_max,
+            depth_min,
             mode,
         )
     res = _nll.grid2time(
@@ -446,18 +446,18 @@ def _layer_inputs(
     phases,
     spacing,
     margin,
-    max_distance,
-    max_depth,
-    min_depth,
+    distance_max,
+    depth_max,
+    depth_min,
     mode,
 ):
     """``(models, origin, spacing)`` of the grids of a 1D model around the stations."""
     z_top = math.floor(z.min() / spacing) * spacing - spacing
-    if min_depth is not None:
-        z_top = min(z_top, math.floor(float(min_depth) / spacing) * spacing)
-    nz = math.ceil((max_depth - z_top) / spacing) + 1
+    if depth_min is not None:
+        z_top = min(z_top, math.floor(float(depth_min) / spacing) * spacing)
+    nz = math.ceil((depth_max - z_top) / spacing) + 1
     if mode == "2D":
-        if max_distance is None:
+        if distance_max is None:
             # from each station to the corners of the stations' box plus
             # margin, which holds locate's automatic search grid for any
             # search spacing, plus one node
@@ -469,8 +469,8 @@ def _layer_inputs(
             ).max()
             ny = math.ceil(float(reach) / spacing) + 2
         else:
-            reach = positive("max_distance", max_distance)
-            # nodes up to the first at or beyond max_distance (rounded so
+            reach = positive("distance_max", distance_max)
+            # nodes up to the first at or beyond distance_max (rounded so
             # that a multiple of the spacing is the last node), at least two
             ny = max(math.ceil(round(reach / spacing, 9)), 1) + 1
         shape = [2, ny, nz]
@@ -602,22 +602,22 @@ def _shared_volume(boxes) -> tuple[list[float], list[float]]:
     return np.max(lo, axis=0).tolist(), np.min(hi, axis=0).tolist()
 
 
-def _in_volume(volume, max_depth):
+def _in_volume(volume, depth_max):
     """The first and last x, y and depth of the search in a 3D ``volume``
-    (`_shared_volume()`): all of it, or to ``max_depth``, which it must hold."""
+    (`_shared_volume()`): all of it, or to ``depth_max``, which it must hold."""
     lo, hi = volume
     if any(a >= b for a, b in zip(lo, hi, strict=True)):
         raise ValueError(
             "grids: the 3D grids share no volume; leave out those of other areas"
         )
-    if max_depth is None:
+    if depth_max is None:
         return lo, hi
-    if not lo[2] < max_depth <= hi[2]:
+    if not lo[2] < depth_max <= hi[2]:
         raise ValueError(
-            f"max_depth: {max_depth} is outside the 3D velocity model or grids "
+            f"depth_max: {depth_max} is outside the 3D velocity model or grids "
             f"(depth {lo[2]} to {hi[2]} m)"
         )
-    return lo, [*hi[:2], max_depth]
+    return lo, [*hi[:2], depth_max]
 
 
 def _check_inside(search_grid, volume) -> None:
@@ -686,7 +686,7 @@ def locate(
     delays: Sequence[tuple[str, str, float]] | pd.DataFrame | None = None,
     grid_spacing: float | None = None,
     margin: float = 30000.0,
-    max_depth: float | None = None,
+    depth_max: float | None = None,
     pick_uncertainty: float = 0.05,
     model_uncertainty: Sequence[float] = (0.02, 0.05, 2.0),
     min_picks: int = 4,
@@ -732,7 +732,7 @@ def locate(
     margin : float, default 30000.0
         How far the search reaches beyond the stations on every side (m).
         A 3D model, or 3D ``grids``, are searched whole.
-    max_depth : float, optional
+    depth_max : float, optional
         Bottom of the search (m below sea level). Without it 40000, or that of
         the ``grids`` or the 3D model.
     pick_uncertainty : float, default 0.05
@@ -788,7 +788,7 @@ def location_samples(
     delays: Sequence[tuple[str, str, float]] | pd.DataFrame | None = None,
     grid_spacing: float | None = None,
     margin: float = 30000.0,
-    max_depth: float | None = None,
+    depth_max: float | None = None,
     pick_uncertainty: float = 0.05,
     model_uncertainty: Sequence[float] = (0.02, 0.05, 2.0),
     min_picks: int = 4,
@@ -811,7 +811,7 @@ def location_samples(
         The velocity model; not with ``grids``.
     grids : seis.Spool, optional
         Travel-time grids in place of a model.
-    vp_vs_ratio, max_depth : float, optional
+    vp_vs_ratio, depth_max : float, optional
         Vp/Vs of the S times, and the bottom of the search (m).
     delays : pandas.DataFrame or sequence of (str, str, float), optional
         Delays of the stations (s).
@@ -922,7 +922,7 @@ def _locate(
     delays,
     grid_spacing,
     margin,
-    max_depth,
+    depth_max,
     pick_uncertainty,
     model_uncertainty,
     min_picks,
@@ -962,7 +962,7 @@ def _locate(
         refuse(["grid_spacing"], "grids")
     if "search_grid" in settings:
         beside = "search_grid, which takes its place"
-        refuse(["margin", "max_depth"], beside, ["search_spacing"])
+        refuse(["margin", "depth_max"], beside, ["search_spacing"])
     search_grid = settings.pop("search_grid", None)
     projection = as_projection(settings.pop("projection", None))
     spacing = settings.pop("search_spacing", SETTINGS["search_spacing"])
@@ -977,10 +977,10 @@ def _locate(
     pick_uncertainty = positive("pick_uncertainty", pick_uncertainty)
     grid_spacing = _optional_spacing(grid_spacing)
     margin = not_negative("margin", margin)
-    if max_depth is not None:
-        max_depth = float(max_depth)
-        if not math.isfinite(max_depth):
-            raise ValueError(f"max_depth: must be finite, got {max_depth!r}")
+    if depth_max is not None:
+        depth_max = float(depth_max)
+        if not math.isfinite(depth_max):
+            raise ValueError(f"depth_max: must be finite, got {depth_max!r}")
     volume = None
     if grids is None:
         model = _model(velocity_model, vp_vs_ratio)
@@ -997,7 +997,7 @@ def _locate(
         names = ["margin"] if grids is not None else ["margin", "grid_spacing"]
         refuse(names, "a 3D model or 3D grids, which are searched whole")
         if search_grid is None:
-            search_grid = _box(*_in_volume(volume, max_depth), spacing)
+            search_grid = _box(*_in_volume(volume, depth_max), spacing)
         elif grids is None:
             _check_inside(search_grid, volume)
     _nll.check_params(
@@ -1030,8 +1030,8 @@ def _locate(
     whole = search_grid
     if search_grid is None:
         bottom = 40000.0 if volume is None else volume[1][2]
-        if max_depth is not None:
-            bottom = max_depth
+        if depth_max is not None:
+            bottom = depth_max
         z_top = math.floor(az.min() / spacing) * spacing - spacing
         if volume is not None:
             # inside the grids: NLLoc rejects grids the search grid leaves
@@ -1069,9 +1069,9 @@ def _locate(
             projection=projection,
             phases=phases,
             grid_spacing=grid_spacing,
-            max_distance=1.05 * reach + 2 * grid_spacing,
-            max_depth=origin[2] + (shape[2] - 1) * sp[2] + grid_spacing,
-            min_depth=min(origin[2], top),
+            distance_max=1.05 * reach + 2 * grid_spacing,
+            depth_max=origin[2] + (shape[2] - 1) * sp[2] + grid_spacing,
+            depth_min=min(origin[2], top),
             margin=margin,
             angles=True,
             labels=lab,
@@ -1123,7 +1123,7 @@ def _locate(
                     for n, o, d in zip(*search_grid, strict=True)
                     for k in (0, n - 1)
                 ),
-                "margin or max_depth" if whole is None else "search_grid",
+                "margin or depth_max" if whole is None else "search_grid",
             )
         )
     left = picks["resource_id"].to_numpy(dtype=object)[out["dropped_pick"]]
@@ -1270,7 +1270,7 @@ def _warn_misfit(ids: np.ndarray, out: dict, error: np.ndarray) -> None:
         PoorFitWarning,
         f"with an RMS residual over {_MISFIT:g} times the pick and model errors, so "
         "that their places and uncertainties may be wrong: they may lie outside the "
-        "search volume (margin, max_depth), or the velocity model, the stations' "
+        "search volume (margin, depth_max), or the velocity model, the stations' "
         "coordinates or some picks are wrong",
         [
             f"{ids[k]} ({rms[k]:.2g} s for {expected[k]:.2g} s)"

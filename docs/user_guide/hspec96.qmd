@@ -16,7 +16,7 @@ import pandas as pd
 from seis import greens
 
 model = pd.DataFrame({
-    "top": [0.0, 2000.0, 20000.0],          # m
+    "depth": [0.0, 2000.0, 20000.0],          # m
     "vp": [4500.0, 6000.0, 7800.0],         # m/s
     "vs": [2600.0, 3460.0, 4400.0],         # m/s
     "density": [2400.0, 2700.0, 3300.0],    # kg/m³
@@ -30,15 +30,15 @@ store = greens.hspec96.compute(
     sampling_rate=10.0,                             # Hz
     duration=20.0,                                  # s after the first P wave
 )
-store.index[["distance_min", "distance_max", "time_step", "max_frequency"]]
+store.index[["distance_min", "distance_max", "time_step", "frequency_max"]]
 ```
 
-The traces are displacement for a step source, zero phase, flat to `max_frequency` (by default a quarter of the sampling rate; each block records it) and tapered to zero at twice it. Each starts `lead` before its first P wave, as it rings before a wave arrives (by default four periods of `max_frequency`, at least one), and goes on for `duration` after it (by default 1.25 times as long as the slowest wave takes over the largest distance).
+The traces are displacement for a step source, zero phase, flat to `frequency_max` (by default a quarter of the sampling rate; each block records it) and tapered to zero at twice it. Each starts `lead` before its first P wave, as it rings before a wave arrives (by default four periods of `frequency_max`, at least one), and goes on for `duration` after it (by default 1.25 times as long as the slowest wave takes over the largest distance).
 
 - **Depths** are below the model's first top. A source on a layer boundary is in the layer below it. The seismograms of a moment tensor jump there, so where your sources lie on both sides give `source_depths` one at the boundary and one 1 mm above it (`1999.999, 2000.0`): a source between depths in different layers can be 28 % off (a warning says so).
 - **Distances** a tenth of the shortest S wavelength apart are enough to [interpolate](greens.qmd#compute-seismograms) between; give closer ones for shallow sources.
 - **Attenuation** makes high frequencies faster; the model's velocities hold at 1 Hz (`reference_frequency`). [QSEIS](qseis.qmd) leaves that out, so the two differ by 3 to 7 % (37 to 92 km, 0.05 to 0.5 Hz), and with `settings={"causal_q": False}` by about 0.1 %.
-- **Stores join** (`greens.concat`) only with equal leads. Those of `greens.compute_for_pairs` have them for one `max_frequency` and `sampling_rate`, whatever the depths and distances.
+- **Stores join** (`greens.concat`) only with equal leads. Those of `greens.compute_for_pairs` have them for one `frequency_max` and `sampling_rate`, whatever the depths and distances.
 
 ```{python}
 #| fig-cap: "The vertical strike-slip basis trace (ZSS) at three distances, source at 8 km"
@@ -77,7 +77,7 @@ distances = geo.gps2dist_azimuth(
 )[0]
 store = greens.compute_for_pairs(
     model, distances=distances, source_depths=event.depth,
-    max_frequency=2.0, sampling_rate=10.0, duration=20.0,
+    frequency_max=2.0, sampling_rate=10.0, duration=20.0,
 )
 spool = greens.seismograms(store, event, stations, quantity="velocity")
 filtered = spool[0].pass_filter(time=(None, 2.0))  # Hz
@@ -85,13 +85,13 @@ filtered
 ```
 
 - **Depths** are below the model's top, which is each station's ground by default: a source's is its depth plus the station's elevation, a buried receiver's its burial depth (`receiver_depths`).
-- **Start:** the store's band is up to four times wider than the one you ask for, so traces start one to four periods of your `max_frequency` before the first P wave.
-- **Many pairs:** for a catalog, give `distances` of the shape (events, stations) and `source_depths` of the shape (events, 1). The store then has a grid with fewer nodes, and the seismograms are interpolated: within 1 to 4 % of those at the exact distances, once they are filtered to `max_frequency` ([more](../about/greens.qmd#stores-for-given-pairs)).
-- **Too large a store** raises `seis.exceptions.GreensStoreError`: take a lower `max_frequency` or `sampling_rate`, or compute stores of fewer pairs and make the seismograms from each.
+- **Start:** the store's band is up to four times wider than the one you ask for, so traces start one to four periods of your `frequency_max` before the first P wave.
+- **Many pairs:** for a catalog, give `distances` of the shape (events, stations) and `source_depths` of the shape (events, 1). The store then has a grid with fewer nodes, and the seismograms are interpolated: within 1 to 4 % of those at the exact distances, once they are filtered to `frequency_max` ([more](../about/greens.qmd#stores-for-given-pairs)).
+- **Too large a store** raises `seis.exceptions.GreensStoreError`: take a lower `frequency_max` or `sampling_rate`, or compute stores of fewer pairs and make the seismograms from each.
 
 ## Keep a run short
 
-Large distances, long traces, a slow surface layer and a high `max_frequency` cost most. A short trace costs as much as 128 periods of `max_frequency` ([why](../about/hspec96.qmd#what-seis-changes)). Compute coarse rates far away with a table of rates:
+Large distances, long traces, a slow surface layer and a high `frequency_max` cost most. A short trace costs as much as 128 periods of `frequency_max` ([why](../about/hspec96.qmd#what-seis-changes)). Compute coarse rates far away with a table of rates:
 
 ```{python}
 store = greens.hspec96.compute(
@@ -107,9 +107,9 @@ store = greens.hspec96.compute(
 
 ## Short distances in a low band
 
-Take a higher `max_frequency` for forces on or a few hundred metres under the free surface, recorded near them, and filter the seismograms afterwards. The horizontal displacement of a vertical force (`RVF`) and the vertical one of a horizontal force (`ZHF`) are off by a part of the largest displacement that oscillates with distance times `max_frequency`. For a force on a half-space whose P velocity is 1.73 times its S velocity:
+Take a higher `frequency_max` for forces on or a few hundred metres under the free surface, recorded near them, and filter the seismograms afterwards. The horizontal displacement of a vertical force (`RVF`) and the vertical one of a horizontal force (`ZHF`) are off by a part of the largest displacement that oscillates with distance times `frequency_max`. For a force on a half-space whose P velocity is 1.73 times its S velocity:
 
-| Largest error, about | `max_frequency` at least | for 3.5 km/s, 500 m |
+| Largest error, about | `frequency_max` at least | for 3.5 km/s, 500 m |
 |---|---|---|
 | 5 % | 0.035 times the S velocity over the distance | 0.25 Hz |
 | 1 % | 0.14 times | 1 Hz |
@@ -119,8 +119,8 @@ Other rock differs a little: with 1.5 times, 5.7 % instead of 5 %. Below these b
 
 **Soft ground over rock** is harder, with source and receiver in it: far away the displacement is a tiny part of that near the source. For a source 5 m deep in 30 m of ground, a receiver on it and a band to 0.24 Hz, the final displacement of moment tensors is off by up to 4 % with an S velocity of 250 m/s; with 100 m/s by 1 % up to 300 m away, 17 % at 600 m and 7 % at 1.2 km. Two things to do:
 
-- **Give the layer attenuation.** Without it, it rings for long at its resonance (S velocity over four times the thickness) if `max_frequency` is above half of that, and the final displacement may not have settled at the end of the trace.
-- **Raise `max_frequency` if `compute` refuses the call or takes minutes**, or put the receiver at the surface. With both depths within some tens of metres of the surface or a layer boundary, a low band needs very many wavenumbers: 10 and 5 m deep in this ground take a minute on 12 cores at 0.1 Hz, and half as long at 0.24 Hz, for one distance. `compute` refuses a call of more than about three hours of one core.
+- **Give the layer attenuation.** Without it, it rings for long at its resonance (S velocity over four times the thickness) if `frequency_max` is above half of that, and the final displacement may not have settled at the end of the trace.
+- **Raise `frequency_max` if `compute` refuses the call or takes minutes**, or put the receiver at the surface. With both depths within some tens of metres of the surface or a layer boundary, a low band needs very many wavenumbers: 10 and 5 m deep in this ground take a minute on 12 cores at 0.1 Hz, and half as long at 0.24 Hz, for one distance. `compute` refuses a call of more than about three hours of one core.
 
 ## Settings {#settings}
 

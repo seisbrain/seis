@@ -77,10 +77,7 @@ Where seis departs from NLLoc in these steps (largest probability, statistics wi
 
 ## How it was made
 
-`seis.locate.nonlinloc` is a Rust port of NonLinLoc's C source, computed in double precision, with a Python API on catalogs and tables. It has two travel-time solvers:
-
-- `"plfd"` (the default) implements the Podvin-Lecomte method of Time_3d, Grid2Time's solver, written from the paper and from reading Time_3d without translating it.
-- `"fmm"` is an independent fast-marching solver [@sethian1996] with the source singularity factored out [@fomel2009; @treister2016].
+`seis.locate.nonlinloc` is a Rust port of NonLinLoc's C source, computed in double precision, with a Python API on catalogs and tables. The travel times come from the Podvin-Lecomte method of Time_3d, Grid2Time's solver, written from the paper and from reading Time_3d without translating it. The Rust crate has a second solver, fast marching [@sethian1996] with the source singularity factored out [@fomel2009; @treister2016], as an independent check.
 
 3D velocity models are an addition: the original's Vel2Grid3D is not ported, but a 3D model grid of cell velocities on Grid2Time's nodes is converted value by value as Vel2Grid converts its velocities.
 
@@ -90,16 +87,15 @@ The compiled Vel2Grid, Grid2Time and NLLoc are the reference: the same models, s
 
 | Quantity | Agreement with the original |
 |---|---|
-| Travel times, `"plfd"` | within 1.0% of Grid2Time's (mean 0.1%) on the test models |
-| Travel times, `"fmm"` | within 1.4% of Grid2Time's; closer to exact solutions on most test models |
+| Travel times | within 1.0% of Grid2Time's (mean 0.1%) on the test models |
 | NLLoc locations on Grid2Time's own grids | grid-search and oct-tree maximum-likelihood hypocenters identical |
-| Catalog `locate` on its own grids, against NLLoc on Grid2Time's | epicenters within 30 m, depths within 16 m (`"plfd"`) or 32 m (`"fmm"`) |
+| Catalog `locate` on its own grids, against NLLoc on Grid2Time's | epicenters within 30 m, depths within 16 m |
 
-`"plfd"` is the default because it is closer to Grid2Time and 6-8 times as fast as `"fmm"` in 3D (2.5-3 times in 2D). For NLLoc's exact numbers, compute the grids with Grid2Time and read them with `seis.io.read_grid`. Every tolerance, with its measured value and reason: [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-nonlinloc/PORTING.md#differential-tests).
+Against exact solutions, in layers, gradients and contrasts of 1:5, the times are never worse than Grid2Time's. Fast marching is somewhat closer on most of these models, but takes 6-8 times as long in 3D (2.5-3 times in 2D) and moves the locations by 30 m or so, much less than their uncertainty, so there is no choice of a solver. For NLLoc's exact numbers, compute the grids with Grid2Time and read them with `seis.io.read_grid`. Every tolerance, with its measured value and reason: [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-nonlinloc/PORTING.md#differential-tests).
 
 ## Differences from the original
 
-- **Travel times** match Grid2Time to 1.0% with `"plfd"`, or 1.4% with `"fmm"` (see above).
+- **Travel times** match Grid2Time to 1.0% (see above).
 - **Picks at the same time** (times rounded to 0.1 s, for example), of those used, are taken by station and phase; of repeated picks of a station and phase the first listed counts. NLLoc keeps the order of the observation file, and exchanging two lines can then move an event located with `EDT_OT_WT`, by 130 m in depth in one made-up case.
 - **Random draws:** one stream per event (from `random_seed` and the event's picks, not its resource id), so the same on every run and independent of threads and other events.
 - **NaN** for missing values; failures reported per event and station, not fatal.
@@ -133,7 +129,6 @@ The options and settings of `locate` and `travel_time_grids` and the NonLinLoc s
 | `margin` | `LOCGRID` extent (`locate`), `VGGRID` extent (`travel_time_grids`) |
 | `max_depth` | `LOCGRID` `z_num` (`locate`), `VGGRID` `z_num` (`travel_time_grids`) |
 | `pick_uncertainty` | `NLLOC_OBS` `ErrMag` |
-| `solver` | `GT_PLFD` |
 | `init_num_cells`, `min_node_size`, `max_num_nodes`, `num_scatter`, `stop_on_min_node_size` | `LOCSEARCH OCT` |
 | `method` | `LOCMETH` method |
 | `sigma_time`, `corr_len` | `LOCGAU` `SigmaT`, `CorrLen` |
@@ -157,7 +152,7 @@ A catalog has a pick of a station and phase once, so there is nothing to choose 
 
 ## Licence and attribution
 
-NonLinLoc is copyright Anthony Lomax (ALomax Scientific) and contributors and distributed under the GNU General Public License, version 3; its map projections were adapted by A. Lomax from GMT (P. Wessel and W. H. F. Smith). `seis.locate.nonlinloc` is a derivative work, distributed under seis's GPL-3.0-only licence with this attribution. The `"plfd"` solver implements the method of P. Podvin's Time_3d, which NonLinLoc distributes under the GPL-3; Time_3d's header asks users to contact P. Podvin for use outside NonLinLoc, which can no longer be done since his death in 2024, and the GPL-3 allows no further restrictions.
+NonLinLoc is copyright Anthony Lomax (ALomax Scientific) and contributors and distributed under the GNU General Public License, version 3; its map projections were adapted by A. Lomax from GMT (P. Wessel and W. H. F. Smith). `seis.locate.nonlinloc` is a derivative work, distributed under seis's GPL-3.0-only licence with this attribution. The travel-time solver implements the method of P. Podvin's Time_3d, which NonLinLoc distributes under the GPL-3; Time_3d's header asks users to contact P. Podvin for use outside NonLinLoc, which can no longer be done since his death in 2024, and the GPL-3 allows no further restrictions.
 
 ## Limits
 

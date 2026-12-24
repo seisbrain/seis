@@ -5,7 +5,7 @@
   | Before | Now |
   |---|---|
   | `gau2` | `model_uncertainty` |
-  | `method`, `sigma_time`, `phase_ids`, `search_grid`, `solver`, `max_memory` | the same names in `settings` |
+  | `method`, `sigma_time`, `phase_ids`, `search_grid`, `max_memory` | the same names in `settings` |
   | `correlation_length`, `n_samples`, `seed` | `corr_len`, `num_scatter`, `random_seed` in `settings` |
   | `octree=(10, 10, 5, 10.0, 20000, True)` | `init_num_cells=(10, 10, 5)`, `min_node_size=10.0`, `max_num_nodes=20000`, `stop_on_min_node_size=True` in `settings` |
   | `max_picks`, `min_s_picks`, `max_station_grid_distance`, `min_station_grid_distance` | `max_num_phases`, `min_num_s_phases`, `max_dist_sta_grid`, `min_dist_sta_grid` in `settings` |
@@ -23,6 +23,7 @@
 
 ### Removed
 
+- NonLinLoc: the `solver` of the travel times. They come from the former default, the Podvin-Lecomte method, as in NonLinLoc; locations with fast marching differ by some 30 m.
 - NonLinLoc: the grid search (`search="grid"`), whose results the oct-tree gives sooner, `pdf_grid`, `keep_pdf`, and the prior weights, instruments, `duplicates` and `exclude` of `locate_arrays`. Reject a pick to leave it out.
 - NonLinLoc: the `SearchEdgeWarning` for events at the top of the search volume. The comment of their origin says it: "the depth is at the top of the search: not resolved".
 - NonLinLoc: `LIMITS`, `STATUS`, `REASONS`, `DROP_REASONS` and `IGNORE_REASONS`. The warnings and the comments of the events say in words what the codes mean.

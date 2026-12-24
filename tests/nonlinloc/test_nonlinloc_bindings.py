@@ -151,21 +151,20 @@ def test_grid2time_inputs_are_borrowed():
     ]
 
 
-def test_grid2time_phases_and_solvers(tmp_path):
+def test_grid2time_phases(tmp_path):
     """
-    Several phases in one call equal one call per phase (phase-major; the
-    phase fan-out does not depend on the solver); both solvers are exact in
-    a homogeneous model; bad options raise.
+    Several phases in one call equal one call per phase (phase-major); the
+    times are exact in a homogeneous model; bad options raise.
     """
     shape, origin, spacing = [2, 31, 21], [0.0, 0.0, -1000.0], [500.0] * 3
     models = [_nll.vel2grid(LAYERS, shape, origin, spacing, wave=w) for w in ("P", "S")]
     xyz = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 2000.0]])
     args = (origin, spacing, ["A", "B"], xyz)
-    both = _nll.grid2time(models, *args, phase=["P", "S"], solver="plfd")
+    both = _nll.grid2time(models, *args, phase=["P", "S"])
     one = [
         r
         for m, p in zip(models, ("P", "S"), strict=True)
-        for r in _nll.grid2time(m, *args, phase=p, solver="plfd")
+        for r in _nll.grid2time(m, *args, phase=p)
     ]
     assert len(both) == 4
     for a, b in zip(both, one, strict=True):
@@ -173,14 +172,9 @@ def test_grid2time_phases_and_solvers(tmp_path):
         np.testing.assert_array_equal(a["angles"], b["angles"])
     homogeneous = np.full(shape, 0.5 / 5.0)
     exact = np.hypot(*np.meshgrid(np.arange(31), np.arange(21) - 6.0, indexing="ij"))
-    for solver in ("fmm", "plfd"):
-        (r,) = _nll.grid2time(
-            homogeneous, origin, spacing, ["A"], xyz[1:], phase="P", solver=solver
-        )
-        np.testing.assert_allclose(r["times"][0], exact * 0.5 / 5.0, rtol=1e-6)
-    assert _nll.DEFAULTS["solver"] == nll.SETTINGS["solver"] == "plfd"
+    (r,) = _nll.grid2time(homogeneous, origin, spacing, ["A"], xyz[1:], phase="P")
+    np.testing.assert_allclose(r["times"][0], exact * 0.5 / 5.0, rtol=1e-6)
     for bad, match in [
-        ({"solver": "podvin"}, "solver"),
         ({"phase": ["P"]}, "2 models for 1 phases"),
         ({"phase": "P"}, "2 models for 1 phases"),
     ]:
@@ -496,7 +490,7 @@ def test_control_kwargs():
     assert (kw["max_num_nodes"], kw["num_scatter"]) == (100, 50)
     assert kw["stop_on_min_node_size"] is True and out["search_shape"] == [5, 5, 5]
     _nll.check_params(**kw)
-    assert set(kw) == set(_nll.DEFAULTS) - {"solver", "search_grid"}
+    assert set(kw) == set(_nll.DEFAULTS) - {"search_grid"}
     with pytest.raises(ValueError, match="LOCSEARCH: seis searches with an oct-tree"):
         _nll.control_inputs(text.replace("OCT 4 4 2 0.1 100 50 0 1", "GRID 50"))
 

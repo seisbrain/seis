@@ -314,7 +314,7 @@ def test_parameters_fail_before_the_catalog_is_read(synthetic):
         {"pick_uncertainty": math.inf},
         {"pick_uncertainty": -1.0},
         {"min_picks": -1},
-        {"settings": {"solver": "nope"}},
+        {"settings": {"method": "nope"}},
         {"projection": "TRANS NONSENSE"},
     ):
         with pytest.raises(ValueError):

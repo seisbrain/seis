@@ -370,7 +370,6 @@ def test_read_inputs_are_those_of_locate(project):
         "min_picks",
         "model_uncertainty",
         "vp_vs_ratio",
-        "solver",
         "sigma_time",  # (LOCGAU2 takes its place)
     }
     assert settings["search_grid"] == (

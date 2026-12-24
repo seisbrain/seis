@@ -224,7 +224,7 @@ Details: [Differences from the original](../about/nonlinloc.qmd#differences-from
 
 ## Settings {#settings}
 
-The names are NonLinLoc's, but for the last six; lengths are in m, times in s. `travel_time_grids` takes the last three of them.
+The names are NonLinLoc's, but for the last five; lengths are in m, times in s. `travel_time_grids` takes the last two of them.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -243,7 +243,6 @@ The names are NonLinLoc's, but for the last six; lengths are in m, times in s. `
 | `random_seed` | 0 | Seed of the samples. |
 | `phase_ids` | (('P', ('P', 'p', 'Pn', 'Pg')), ('S', ('S', 's', 'Sn', 'Sg'))) | The phase codes that each kind of grid serves. |
 | `search_grid` | None | `(shape, origin, spacing)` of the search volume, x, y and depth in the projection, in place of `margin`, `max_depth` and `search_spacing`. |
-| `solver` | plfd | `"plfd"` (Podvin-Lecomte finite differences) or `"fmm"` (fast marching) for the grids. |
 | `grid_mode` | 2D | `"3D"` for grids by x, y and depth of a layered model; for `travel_time_grids` alone. |
 | `max_memory` | 2147483648 | Most memory (bytes) of the grids of a call; for `travel_time_grids` alone. |
 

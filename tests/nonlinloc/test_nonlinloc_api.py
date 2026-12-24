@@ -509,13 +509,10 @@ def test_given_grids_and_their_projection(synthetic):
         nll.locate(ds.catalog, ds.inventory, grids=grids, projection=PROJECTION)
     with pytest.raises(ValueError, match="velocity_model: give one, or grids"):
         nll.locate(ds.catalog, ds.inventory)
-    # a model or grids, not both, and no grid options with grids; checked
-    # before the model path is read
+    # a model or grids, not both; checked before the model path is read
     for model in (ds.model, "missing-model.csv"):
         with pytest.raises(ValueError, match="not both"):
             nll.locate(ds.catalog, ds.inventory, model, grids=grids)
-    with pytest.raises(ValueError, match=r"solver.*grids"):
-        nll.locate(ds.catalog, ds.inventory, grids=grids, settings={"solver": "fmm"})
     # not grids
     velocity = G.make_grid(
         np.ones((2, 2, 2)), origin=(0,) * 3, spacing=(1,) * 3, grid_type="VELOCITY"
@@ -870,37 +867,23 @@ def test_travel_time_grids_options():
         )
 
 
-def test_travel_time_grids_solvers(tmp_path):
-    """
-    Both solvers give P and S grids in one call (phase-major, each result
-    paired with its station; the binding test compares the fused call with
-    one phase at a time); their times agree within the methods'
-    discretization errors. A bad solver or mode fails before any work.
-    """
+def test_travel_time_grids_of_both_phases(tmp_path):
+    """P and S grids in one call: phase-major, each result with its station
+    (the binding test compares the call with one phase at a time). A bad mode
+    fails before any work."""
     sta = stations()
     labels = [f"XX_S{i:02d}_--" for i in range(8)]
     kw = dict(
         projection=PROJECTION, grid_spacing=1000.0, max_depth=10000.0, margin=5000.0
     )
-    by_solver = {}
-    for solver in ("fmm", "plfd"):
-        grids = nll.travel_time_grids(
-            sta, MODEL, settings={"solver": solver}, **kw, angles=True
-        )
-        assert list(by_station(grids)) == [(k, p) for p in "PS" for k in labels]
-        by_solver[solver] = grids.select(grid_type="TIME2D")
-    for g, h in zip(by_solver["fmm"], by_solver["plfd"], strict=True):
-        a, b = g.data, h.data
-        assert np.max(np.abs(a - b) / (1 + b)) < 0.02
-        assert np.any(a != b)
+    grids = nll.travel_time_grids(sta, MODEL, **kw, angles=True)
+    assert list(by_station(grids)) == [(k, p) for p in "PS" for k in labels]
     out = tmp_path / "grids"
-    for bad, match in [
-        ({"solver": "PLFD"}, "solver"),
-        ({"grid_mode": "4D"}, "grid_mode"),
-    ]:
-        with pytest.raises(ValueError, match=match):
-            nll.travel_time_grids(sta, MODEL, directory=out, **kw, settings=bad)
-        assert not out.exists()
+    with pytest.raises(ValueError, match="grid_mode"):
+        nll.travel_time_grids(
+            sta, MODEL, directory=out, **kw, settings={"grid_mode": "4D"}
+        )
+    assert not out.exists()
 
 
 def test_correlated_errors(synthetic):
@@ -1029,7 +1012,6 @@ def test_invalid_arguments(synthetic):
     ds = synthetic
     for bad, match in [
         ({"method": "L1"}, "method: "),
-        ({"solver": "podvin"}, "solver"),
         ({"init_num_cells": (0, 1, 1)}, "init_num_cells"),
         ({"grid_mode": "3D"}, "grid_mode"),  # (of travel_time_grids alone)
         ({"nonsense": 1}, "nonsense"),

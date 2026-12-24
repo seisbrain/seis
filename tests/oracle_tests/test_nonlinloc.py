@@ -4,9 +4,8 @@ locations, travel-time grids and every file the original programs write
 (grids, control file, observations, hyp and scatter files), read and
 written back by :mod:`seis.locate.nonlinloc`.
 
-The rewrite's travel times come from both of its solvers (Podvin-Lecomte,
-the default, and fast marching); the original's from Grid2Time
-(Podvin-Lecomte). Caps are the measured values per solver plus a stated
+The rewrite's travel times come from its own solver, the original's from
+Grid2Time (the same method). Caps are the measured values plus a stated
 margin; events are excused from a check only by a per-event cause.
 """
 
@@ -55,9 +54,8 @@ def hyp_files(wd: Path) -> list[Path]:
     return files
 
 
-#: Measured differences from the original per solver (all six events, on
-#: the original's projection and search grid; with Podvin-Lecomte, the
-#: original's method, the maximum-likelihood points coincide to 0.06 m):
+#: Measured differences from the original (all six events, on the
+#: original's projection and search grid, where the maximum-likelihood points coincide to 0.06 m):
 #: epicentre (km), depth (m), origin time (s), azimuthal gap (deg),
 #: minimum distance (deg), RMS (s); ellipsoid axes, depth error and the
 #: horizontal covariance (relative); major-axis direction (deg); the
@@ -72,40 +70,22 @@ def hyp_files(wd: Path) -> list[Path]:
 #: before them, differ by up to (max over 45 pairs of 10 runs) axes 0.11,
 #: depth_error 0.075, covariance 0.20, azimuth 12.7, axis 6.3 deg,
 #: rotation 19.5, errors 0.123 and errors_mean 0.046 (locations: 0).
-MEASURED = {
-    "fmm": dict(
-        epicentre=0.026,
-        depth=32.1,
-        time=0.0112,
-        gap=0.0519,
-        min_distance=2.19e-4,
-        rms=0.00647,
-        axes=0.0696,
-        depth_error=0.0784,
-        covariance=0.134,
-        axis=6.93,
-        azimuth=5.92,
-        rotation=7.23,
-        errors=0.0838,
-        errors_mean=0.0363,
-    ),
-    "plfd": dict(
-        epicentre=5.67e-5,
-        depth=16.1,
-        time=0.00355,
-        gap=1.15e-4,
-        min_distance=4.12e-7,
-        rms=0.00123,
-        axes=0.0989,
-        depth_error=0.0842,
-        covariance=0.176,
-        axis=6.24,
-        azimuth=6.83,
-        rotation=7.47,
-        errors=0.11,
-        errors_mean=0.0338,
-    ),
-}
+MEASURED = dict(
+    epicentre=5.67e-5,
+    depth=16.1,
+    time=0.00355,
+    gap=1.15e-4,
+    min_distance=4.12e-7,
+    rms=0.00123,
+    axes=0.0989,
+    depth_error=0.0842,
+    covariance=0.176,
+    axis=6.24,
+    azimuth=6.83,
+    rotation=7.47,
+    errors=0.11,
+    errors_mean=0.0338,
+)
 
 
 #: Largest axis direction difference (deg) allowed for any ellipse, however
@@ -114,53 +94,52 @@ MEASURED = {
 MAX_TURN = 45.0
 
 
-def _allowed_turn(solver: str, name: str, ratio: float) -> float:
+def _allowed_turn(name: str, ratio: float) -> float:
     """
     Cap (deg) on an axis direction difference at axis ratio ``ratio``: the
-    solver's normalized cap over ``ratio**2 - 1`` (the eigenvalue gap,
+    normalized cap over ``ratio**2 - 1`` (the eigenvalue gap,
     Davis-Kahan), at most :data:`MAX_TURN`.
     """
     gap = ratio**2 - 1
-    return min(cap(solver, name) / gap, MAX_TURN) if gap > 0 else MAX_TURN
+    return min(cap(name) / gap, MAX_TURN) if gap > 0 else MAX_TURN
 
 
-def cap(solver: str, name: str) -> float:
+def cap(name: str) -> float:
     """
     Measured value plus 50%: the oct-tree samples nearly flat pdfs, and a
     small change of the times moves the sampled cells and with them the
     maximum-likelihood point and the ellipsoid by a sizeable fraction of
     their difference from the original's.
     """
-    return 1.5 * MEASURED[solver][name]
+    return 1.5 * MEASURED[name]
 
 
-def search_of(wd: Path, **settings) -> dict:
+def search_of(wd: Path) -> dict:
     """Options of `locate` for the projection and search grid of a run."""
     _, _, options = nll.io.read_inputs(wd / "nll_P.in", root=wd)
     grid = options["settings"]["search_grid"]
     return dict(
         projection=options["projection"],
-        settings={"search_grid": grid, **settings},
+        settings={"search_grid": grid},
     )
 
 
-@pytest.fixture(scope="module", params=["fmm", "plfd"])
-def located(run, request):
-    """The rewrite's locations with its own grids of each solver, and with
+@pytest.fixture(scope="module")
+def located(run):
+    """The rewrite's locations with its own grids, and with
     ``legacy``, on the original's search: the projection
     (``TRANS``) and search grid (``LOCGRID``) of the reference run's control
     file, so both sample the same volume from the same initial cells."""
     ds, _, wd = run
-    solver = request.param
-    same = search_of(wd, solver=solver)
+    same = search_of(wd)
     new = nll.locate(ds.catalog, ds.inventory, ds.model, **same)
     legacy = nll.legacy.locate(ds.catalog, ds.inventory, ds.model, **same)
-    return solver, new, legacy
+    return new, legacy
 
 
 def test_catalog_locations_match(run, located):
     """``locate`` with its own grids against the original on the same picks,
-    every event within the solver's caps (:data:`MEASURED`): oct-tree
+    every event within the caps (:data:`MEASURED`): oct-tree
     sampling of nearly flat pdfs and the solvers' travel-time differences
     bound the agreement.
 
@@ -172,8 +151,8 @@ def test_catalog_locations_match(run, located):
     :data:`MAX_TURN` (:func:`_allowed_turn`). Measured 0.8-10.7 deg raw at
     ratios 1.11-1.33."""
     _, ref, _ = run
-    solver, new, _ = located
-    check_locations(ref, new, solver)
+    new, _ = located
+    check_locations(ref, new)
 
 
 def test_control_file_matches_the_original_run_on_it(run):
@@ -183,52 +162,50 @@ def test_control_file_matches_the_original_run_on_it(run):
     ds, ref, wd = run
     control = wd / "nll_P.in"
     model = nll.locate(ds.catalog, ds.inventory, control, **search_of(wd))
-    check_locations(ref, model, "plfd")
+    check_locations(ref, model)
 
 
-def check_locations(ref, new, solver: str) -> None:
+def check_locations(ref, new) -> None:
     """The checks of :func:`test_catalog_locations_match`."""
     for a, b in zip(ref, new, strict=True):
         oa, ob = a.preferred_origin(), b.preferred_origin()
         assert ob.comments[0].text.startswith("NonLinLoc (seis)")
         # (km, as MEASURED)
         dist = epicentral_m(oa.latitude, oa.longitude, ob.latitude, ob.longitude) / 1e3
-        assert dist <= cap(solver, "epicentre")
-        assert abs(oa.depth - ob.depth) <= cap(solver, "depth")
-        assert abs(oa.time - ob.time) <= cap(solver, "time")
+        assert dist <= cap("epicentre")
+        assert abs(oa.depth - ob.depth) <= cap("depth")
+        assert abs(oa.time - ob.time) <= cap("time")
         assert len(oa.arrivals) == len(ob.arrivals) == 32
         assert {x.pick_id for x in oa.arrivals} == {x.pick_id for x in ob.arrivals}
         assert ob.quality.used_phase_count == oa.quality.used_phase_count
         assert ob.quality.used_station_count == oa.quality.used_station_count
         qa, qb = oa.quality, ob.quality
-        assert abs(qb.azimuthal_gap - qa.azimuthal_gap) <= cap(solver, "gap")
-        assert abs(qb.minimum_distance - qa.minimum_distance) <= cap(
-            solver, "min_distance"
-        )
-        assert abs(qb.standard_error - qa.standard_error) <= cap(solver, "rms")
+        assert abs(qb.azimuthal_gap - qa.azimuthal_gap) <= cap("gap")
+        assert abs(qb.minimum_distance - qa.minimum_distance) <= cap("min_distance")
+        assert abs(qb.standard_error - qa.standard_error) <= cap("rms")
         ea = oa.origin_uncertainty.confidence_ellipsoid
         eb = ob.origin_uncertainty.confidence_ellipsoid
         # (the reference wrapper converts ObsPy's km axes to m)
         for axis in ("semi_major_axis_length", "semi_minor_axis_length"):
             ratio = getattr(eb, axis) / getattr(ea, axis)
-            assert abs(ratio - 1) <= cap(solver, "axes"), axis
+            assert abs(ratio - 1) <= cap("axes"), axis
         depth_error = ob.depth_errors.uncertainty / oa.depth_errors.uncertainty
-        assert abs(depth_error - 1) <= cap(solver, "depth_error")
+        assert abs(depth_error - 1) <= cap("depth_error")
         # horizontal ellipse: its covariance (Frobenius norm) and its
         # azimuth normalized by the axis ratio (above)
         ua, ub = oa.origin_uncertainty, ob.origin_uncertainty
         ca, cb = _horizontal_covariance(ua), _horizontal_covariance(ub)
         cov = np.linalg.norm(cb - ca) / np.linalg.norm(ca)
-        assert cov <= cap(solver, "covariance")
+        assert cov <= cap("covariance")
         ratio = min(_axis_ratio(ua), _axis_ratio(ub))
         azimuth = _axial(
             ua.azimuth_max_horizontal_uncertainty,
             ub.azimuth_max_horizontal_uncertainty,
         )
-        allowed = _allowed_turn(solver, "azimuth", ratio)
+        allowed = _allowed_turn("azimuth", ratio)
         assert azimuth <= allowed, (azimuth, ratio, allowed)
         # major axis direction (an axis)
-        assert _axis_angle(ea, eb) <= cap(solver, "axis")
+        assert _axis_angle(ea, eb) <= cap("axis")
 
 
 def _axis_ratio(u) -> float:
@@ -262,7 +239,7 @@ def _axis_angle(ea, eb) -> float:
 
 def test_catalog_errors_match(run, located):
     """Latitude and longitude errors in degrees against the original's,
-    within the solver's caps per event and on average (:data:`MEASURED`).
+    within the caps per event and on average (:data:`MEASURED`).
     obspy's hyp reader divides the longitude error by km per degree without
     cos(latitude), so the original's value is compared with ours times
     cos(latitude).
@@ -275,7 +252,7 @@ def test_catalog_errors_match(run, located):
     rotation trades with the azimuth (gimbal lock), and it is not compared
     (two events here, plunge 85.8 and 86.3 deg)."""
     _, ref, _ = run
-    solver, new, legacy = located
+    new, legacy = located
     logs = []
     checked = 0
     for a, b, c in zip(ref, new, legacy, strict=True):
@@ -286,7 +263,7 @@ def test_catalog_errors_match(run, located):
             (oa.longitude_errors.uncertainty, ob.longitude_errors.uncertainty * cos),
         ]
         for x, y in pairs:
-            assert abs(y / x - 1) <= cap(solver, "errors")
+            assert abs(y / x - 1) <= cap("errors")
             logs.append(abs(math.log(y / x)))
         ea = oa.origin_uncertainty.confidence_ellipsoid
         ec = oc.origin_uncertainty.confidence_ellipsoid
@@ -297,9 +274,9 @@ def test_catalog_errors_match(run, located):
                 for e in (ea, ec)
             )
             rotation = _axial(ea.major_axis_rotation, ec.major_axis_rotation)
-            allowed = _allowed_turn(solver, "rotation", d)
+            allowed = _allowed_turn("rotation", d)
             assert rotation <= allowed, (rotation, d, allowed)
-    assert np.mean(logs) <= cap(solver, "errors_mean")
+    assert np.mean(logs) <= cap("errors_mean")
     assert checked == 4
 
 
@@ -361,20 +338,10 @@ def test_locations_with_the_original_files_match_the_hyp_files(run):
         np.testing.assert_allclose(dip, ph["takeoff_angle"], atol=0.11)
 
 
-@pytest.mark.parametrize(
-    ("solver", "measured"),
-    [
-        # largest and mean |dt| / (1 + t), fraction of take-off angles
-        # more than 5 deg apart, largest angle difference (deg)
-        ("fmm", (3.46e-3, 1.39e-3, 0.0045, 7.53)),
-        ("plfd", (3.05e-3, 1.14e-4, 0.0, 2.09)),
-    ],
-)
-def test_travel_times_match_grid2time(run, solver, measured):
-    """2D grids of each solver against Grid2Time's at random points of the
-    search volume, within the measured values plus 15% (0.2% of the points
-    for the angle fraction; angles at layer interfaces differ most, see
-    PORTING.md)."""
+def test_travel_times_match_grid2time(run):
+    """2D grids against Grid2Time's at random points of the search volume,
+    within the measured values plus 15% (0.2% of the points for the angle
+    fraction; angles at layer interfaces differ most, see PORTING.md)."""
     ds, _, wd = run
     grids = read_grids(wd / "time")
     ref = by_station(grids)
@@ -386,7 +353,6 @@ def test_travel_times_match_grid2time(run, solver, measured):
         max_distance=130000.0,
         min_depth=-1000.0,
         max_depth=40000.0,
-        settings={"solver": solver},
         angles=True,
     )
     new = by_station(new)
@@ -410,8 +376,9 @@ def test_travel_times_match_grid2time(run, solver, measured):
     rel, dangle = np.concatenate(rel), np.concatenate(dangle)
     assert np.all(np.isfinite(dangle))
     got = (rel.max(), rel.mean(), np.mean(dangle >= 5.0), dangle.max())
-    caps = (1.15 * measured[0], 1.15 * measured[1], measured[2] + 0.002)
-    caps += (1.15 * measured[3],)
+    # measured: largest and mean |dt| / (1 + t), no take-off angle more than
+    # 5 deg apart, largest angle difference (deg)
+    caps = (1.15 * 3.05e-3, 1.15 * 1.14e-4, 0.002, 1.15 * 2.09)
     assert all(g <= c for g, c in zip(got, caps, strict=True)), (got, caps)
 
 

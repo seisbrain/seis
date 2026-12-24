@@ -1,6 +1,6 @@
 """
 Earthquake location with the Rust rewrite of NonLinLoc: travel-time grids
-(Vel2Grid and Grid2Time, with Podvin-Lecomte or fast-marching solvers) and the
+(Vel2Grid and Grid2Time, with the Podvin-Lecomte method) and the
 probabilistic, non-linear location of NLLoc (oct-tree search).
 
 The location is computed in NonLinLoc's rectangular frame, here in metres (x
@@ -23,7 +23,6 @@ import seis.io as sio
 from seis._patch import Patch, Spool
 from seis._seis import nonlinloc as _nll
 from seis.citations import cite
-from seis.citations._bib import EIKONAL
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import not_negative, positive
@@ -190,7 +189,7 @@ def _model_inputs(model, phases: list[str], projection):
     return models, origin, spacing, frame
 
 
-@cite(*EIKONAL)
+@cite("podvin1991")
 @takes_settings(SETTINGS)
 def travel_time_grids(
     stations: StationsLike,
@@ -252,7 +251,7 @@ def travel_time_grids(
         ``seis.<phase>.<station>.time``, and map them from the disk.
     settings : dict, optional
         NonLinLoc's other parameters by its own names, of which the grids take
-        ``solver``, ``max_memory`` and ``grid_mode``: see `SETTINGS`.
+        ``max_memory`` and ``grid_mode``: see `SETTINGS`.
 
     Returns
     -------
@@ -276,7 +275,7 @@ def travel_time_grids(
     More in the [NonLinLoc guide](../user-guide/nonlinloc.qmd#grids).
     """
     settings = check_settings(settings, _nll.GRID_DEFAULTS)
-    _nll.check_params(**{k: settings.get(k) for k in ("solver", "grid_mode")})
+    _nll.check_params(grid_mode=settings.get("grid_mode"))
     velocity_model = sio.as_velocity_model(velocity_model, program="NonLinLoc")
     return _travel_time_grids(
         stations,
@@ -309,7 +308,6 @@ def _travel_time_grids(
     angles,
     labels,
     directory,
-    solver=None,
     max_memory=None,
     grid_mode=None,
     warn=True,
@@ -385,7 +383,6 @@ def _travel_time_grids(
         max_memory=max_memory,
         directory=None if directory is None else str(directory),
         projection=projection,
-        solver=solver,
     )
     jobs = [
         (phase, label, sxyz)
@@ -633,7 +630,7 @@ def _known_phases(grids, phase_ids) -> set[str]:
     return known | {c for p, codes in ids for c in (p, *codes)}
 
 
-@cite("tarantola1982", *EIKONAL)
+@cite("tarantola1982", "podvin1991")
 @takes_settings(SETTINGS)
 def locate(
     catalog,
@@ -736,7 +733,7 @@ def locate(
     return _locate_catalog(False, **locals())
 
 
-@cite("tarantola1982", *EIKONAL)
+@cite("tarantola1982", "podvin1991")
 @takes_settings(SETTINGS)
 def location_samples(
     catalog,
@@ -912,9 +909,7 @@ def _locate(
     T.check_input(catalog)
     if (velocity_model is None) == (grids is None):
         raise ValueError("velocity_model: give one, or grids, and not both")
-    settings = check_settings(
-        settings, _LOCATE_SETTINGS, () if grids is None else ("solver",), "grids"
-    )
+    settings = check_settings(settings, _LOCATE_SETTINGS)
     if model_uncertainty is not False and settings.get("method") != "GAU_ANALYTIC":
         check_settings(
             settings,
@@ -923,7 +918,6 @@ def _locate(
             "a model_uncertainty, which replaces it (give False, or the error as "
             "(fraction, least, largest))",
         )
-    solver = settings.pop("solver", None)
     search_grid = settings.pop("search_grid", None)
     params = {
         "min_picks": min_picks,
@@ -954,7 +948,6 @@ def _locate(
         search_grid = _volume_search_grid(volume, search_grid, max_depth, spacing)
     _nll.check_params(
         **({} if search_grid is None else _search_inputs(search_grid)),
-        solver=solver,
         **params,
     )
     tables = T.to_tables(catalog)
@@ -1021,7 +1014,6 @@ def _locate(
             angles=True,
             labels=lab,
             directory=None,
-            solver=solver,
             warn=False,
         )
         grids = _grid_pairs(computed)

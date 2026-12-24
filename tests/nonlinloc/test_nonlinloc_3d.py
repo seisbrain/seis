@@ -58,31 +58,29 @@ def errors(catalog, truth, projection):
     return epi, np.abs(depth), np.abs(time), rms
 
 
-@pytest.mark.parametrize("solver", ["plfd", "fmm"])
-def test_a_1d_model_on_the_grid_nodes_gives_the_1d_grids(solver):
+def test_a_1d_model_on_the_grid_nodes_gives_the_1d_grids():
     """A 1D model sampled onto the nodes of a 1D call's 3D grids
     (``velocity.layered_to_grid``) gives those grids exactly: the 3D path
     converts each cell velocity as Vel2Grid does."""
     sta = stations()
     kw = dict(grid_spacing=500.0, max_depth=8000.0, margin=4000.0)
-    of = dict(settings={"solver": solver})
     one = nll.travel_time_grids(
         sta,
         MODEL,
         projection=PROJECTION,
-        settings={"solver": solver, "grid_mode": "3D"},
+        settings={"grid_mode": "3D"},
         angles=True,
         **kw,
     )
     first = one[0]
     assert all(geometry(g) == geometry(first) for g in one)
     model = layered_to_grid(MODEL, *map(first.get_array, first.dims), PROJECTION)
-    three = nll.travel_time_grids(sta, model, angles=True, **of)
+    three = nll.travel_time_grids(sta, model, angles=True)
     assert len(one) == 32
     assert_same_grids(three, one)
     # and in float32 the values are the float32 model's
     model32 = Spool([v.update(v.data.astype(np.float32)) for v in model])
-    three32 = nll.travel_time_grids(sta, model32, **of)
+    three32 = nll.travel_time_grids(sta, model32)
     times = one.select(grid_type="TIME")
     for g, want in zip(three32, times, strict=True):
         assert np.abs(g.data - want.data).max() < 1e-4
@@ -381,11 +379,10 @@ from nll_helpers import with_arrays
 from seis import examples
 from seis.locate import nonlinloc as nll
 warnings.simplefilter("ignore")
-settings = dict(solver={solver!r})
 ex = examples.load("synthetic3d")
-grids = nll.travel_time_grids(ex.inventory, ex.model, settings=settings, angles=True)
+grids = nll.travel_time_grids(ex.inventory, ex.model, angles=True)
 _, arrays = with_arrays(
-    nll.locate, ex.catalog, ex.inventory, velocity_model=ex.model, settings=settings,
+    nll.locate, ex.catalog, ex.inventory, velocity_model=ex.model,
 )
 arrays["search_info"] = arrays["search_info"].to_pylist()
 times = [g.data for g in grids.select(grid_type="TIME")]
@@ -394,12 +391,10 @@ sys.stdout.buffer.write(pickle.dumps((arrays, times, angles)))
 """
 
 
-@pytest.mark.parametrize("solver", ["plfd", "fmm"])
-def test_thread_count_does_not_change_3d_results(solver):
+def test_thread_count_does_not_change_3d_results():
     # tests/nonlinloc (nll_helpers), and tests for shared.py
     here = os.path.dirname(os.path.abspath(__file__))
-    script = SCRIPT.format(solver=solver)
-    (arrays, times, _), _ = run_with_threads(script, path=[here, os.path.dirname(here)])
+    (arrays, times, _), _ = run_with_threads(SCRIPT, path=[here, os.path.dirname(here)])
     assert len(times) == 32 and (arrays["status"] == 0).all()
 
 

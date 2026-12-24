@@ -167,12 +167,11 @@ impl<T> OneOrMany<T> {
 /// ``<directory>/<prefix>.<phase>.<station>.time`` (and ``.angle``) with
 /// the ``TRANSFORM`` line of ``projection`` (a ``Projection`` NonLinLoc can
 /// express; ``NONE`` without one) in the headers, and the dict holds that
-/// ``root`` instead of arrays. ``solver`` is ``"plfd"`` (Podvin-Lecomte finite differences,
-/// the original's method; the default) or ``"fmm"`` (fast marching).
+/// ``root`` instead of arrays.
 #[pyfunction]
 #[pyo3(signature = (
     model, origin, spacing, station, station_xyz, *, phase, mode=None, angles=None,
-    max_memory=None, directory=None, prefix=None, projection=None, solver=None,
+    max_memory=None, directory=None, prefix=None, projection=None,
     _debug_input_addresses=false
 ))]
 #[allow(clippy::too_many_arguments)]
@@ -190,7 +189,6 @@ fn grid2time<'py>(
     directory: Option<std::path::PathBuf>,
     prefix: Option<String>,
     projection: Option<PyRef<'py, PyProjection>>,
-    solver: Option<&str>,
     _debug_input_addresses: bool,
 ) -> PyResult<Bound<'py, PyList>> {
     let station = Strings::extract_owned(station, "station")?;
@@ -241,9 +239,6 @@ fn grid2time<'py>(
     }
     if let Some(b) = max_memory {
         opts.max_memory = usize::get(b, "max_memory")?;
-    }
-    if let Some(s) = solver {
-        opts.solver = parse_solver(s)?;
     }
     enum Out {
         Grid(Box<seis_nonlinloc::TimeGrid>),
@@ -355,10 +350,6 @@ fn transform_line(projection: Option<&PyProjection>) -> PyResult<String> {
 /// on keeps the frame).
 fn projection_object(p: Projection) -> PyProjection {
     PyProjection { inner: p }
-}
-
-fn parse_solver(s: &str) -> PyResult<seis_nonlinloc::Solver> {
-    seis_nonlinloc::Solver::parse(s).map_err(value_error)
 }
 
 fn parse_mode(m: &str) -> PyResult<TimeGridMode> {
@@ -552,19 +543,17 @@ fn params(params: Option<&Bound<'_, PyDict>>, function: &str) -> PyResult<Params
 /// ``TypeError`` for an unknown name, ``ValueError`` for a bad value. The
 /// search grid (``search_shape``, ``search_origin``, ``search_spacing``,
 /// all or none; origin and spacing in m) is checked with them when given, and
-/// so are ``solver`` and ``grid_mode`` (the ``mode``) of ``grid2time``.
+/// so is ``grid_mode``, the ``mode`` of ``grid2time``.
 #[pyfunction]
-#[pyo3(signature = (*, search_shape=None, search_origin=None, search_spacing=None, solver=None,
-    grid_mode=None, **params))]
+#[pyo3(signature = (*, search_shape=None, search_origin=None, search_spacing=None, grid_mode=None,
+    **params))]
 fn check_params(
     search_shape: Option<Vec<i64>>,
     search_origin: Option<Vec<f64>>,
     search_spacing: Option<Vec<f64>>,
-    solver: Option<&str>,
     grid_mode: Option<&str>,
     params: Option<&Bound<'_, PyDict>>,
 ) -> PyResult<()> {
-    solver.map(parse_solver).transpose()?;
     grid_mode.map(parse_mode).transpose()?;
     let grid = match (search_shape, search_origin, search_spacing) {
         (Some(shape), Some(origin), Some(spacing)) => geometry(shape3(shape)?, origin, spacing)?,
@@ -1465,12 +1454,11 @@ fn control_layers<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, numpy
     Ok(rows.into_pyarray(py))
 }
 
-/// ``DEFAULTS``: those of ``locate``, with the ``solver`` of the grids that it
-/// computes and the ``search_grid`` (None: around the stations).
+/// ``DEFAULTS``: those of ``locate``, and the ``search_grid`` (None: around the
+/// stations).
 fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     let d = dump(py, &params(None, "defaults")?)?;
     debug_assert_eq!(d.len(), Params::NAMES.len());
-    d.set_item("solver", TimeGridOptions::default().solver.name())?;
     d.set_item("search_grid", py.None())?;
     Ok(d)
 }
@@ -1479,7 +1467,6 @@ fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
 fn grid_defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     let d = PyDict::new(py);
     let t = TimeGridOptions::default();
-    d.set_item("solver", t.solver.name())?;
     d.set_item(
         "grid_mode",
         if t.mode == TimeGridMode::Grid2D {

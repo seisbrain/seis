@@ -307,9 +307,7 @@ def test_parts_of_the_records_change_nothing(data, detections, monkeypatch):
     _, records, detectors = data
     monkeypatch.setattr(_scan, "CHUNK", 7919)
     found = detect.scan(records, detectors)
-    # (Of two events that match perfectly, rounding decides which is judged first,
-    # and with it whether the noise before the second still holds the first.)
-    pd.testing.assert_frame_equal(found, detections, rtol=1e-9, atol=1e-6)
+    pd.testing.assert_frame_equal(found, detections, rtol=1e-9)
 
 
 def test_detectors_need_all_their_channels(data, detections):
@@ -363,8 +361,16 @@ def test_a_channel_that_is_missing_throughout(data, missing):
     two = record.select(channel=["HHZ", "HHN"])
     if missing == "nan":
         two = record.update(data=lost)
-    with pytest.warns(MissingWaveformWarning, match=r"fill_value.*HH \(4.00 h\)"):
+    with pytest.warns(MissingWaveformWarning, match=r"fill_value.*HH \(throughout\)"):
         assert not len(detect.scan(two, detectors))
+    # (also of a cut-out of 18 s, and of all channels for less than a window)
+    time = record.get_array("time")
+    for short in (
+        two.select(time=(None, time[720])),
+        record.select(time=(None, time[200])),
+    ):
+        with pytest.warns(MissingWaveformWarning, match=r"HH \(throughout\)"):
+            assert not len(detect.scan(short, detectors))
     filled = record.update(data=np.nan_to_num(lost))
     found = detect.scan(two, detectors, fill_value=0.0)
     assert len(found) > 5

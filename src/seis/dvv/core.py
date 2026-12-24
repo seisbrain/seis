@@ -46,6 +46,33 @@ _COLUMNS = {
 }
 
 
+def _stations(lanes, lags: bool) -> list[tuple[str, ...]]:
+    """The network and station codes of the source, which correlations by
+    ``seed_id`` name, and of the channel of each lane; "" where not named."""
+    sources = lanes.coordinate("source_seed_id") if lags else [""] * len(lanes)
+    own = zip(lanes.network, lanes.station, strict=True)
+    return [
+        (*f"{source or ''}..".split(".")[:2], *of)
+        for source, of in zip(sources, own, strict=True)
+    ]
+
+
+def _check_pair(one, lanes, lags: bool) -> None:
+    """``ValueError`` for a waveform of other stations than the reference: a
+    code that both name differs."""
+    (first,) = _stations(one, lags)
+    for k, other in enumerate(_stations(lanes, lags)):
+        if any(a and b and a != b for a, b in zip(first, other, strict=True)):
+            of, wanted = (
+                " with ".join(".".join(p) for p in (c[:2], c[2:]) if any(p))
+                for c in (other, first)
+            )
+            raise ValueError(
+                f"current: waveform {k} is of {of}, but reference is of {wanted}; "
+                "select those of the same stations, the same one as the source"
+            )
+
+
 def _measure(
     method, reference, current, zero_lag, settings, lag_window, **options
 ) -> pd.DataFrame:
@@ -70,6 +97,7 @@ def _measure(
             else "zero_lag: must be given for waveforms with dates, the time of zero "
             "lag after the first sample (s)"
         )
+    _check_pair(one, lanes, lags)
     trace, zero = one.data[0], zero_lag
     if np.isnan(trace).all():
         raise ValueError(
@@ -85,6 +113,8 @@ def _measure(
         zero = (on if abs(zero - on) <= rate / 1e9 else zero) / rate
     elif not np.isfinite(zero):
         raise ValueError(f"zero_lag: must be finite, got {zero}")
+    elif params["side"] in (None, "both"):  # (a coda is after its origin)
+        params["side"] = "causal"
     # (zero lag must be at the same sample, to a hundredth of one)
     first, start = (x.start * x.rate * x.speed for x in (one, lanes))
     match = _lanes.same_rate(lanes.rate, rate) & (lanes.npts == npts)
@@ -152,6 +182,10 @@ def stretching(
     dv/v by stretching the lag axis of each current waveform until it fits the
     reference best.
 
+    It does not filter: give waveforms that are in the band already, as
+    `seis.Patch.pass_filter()` makes them. ``freqmin`` and ``freqmax`` only say
+    which band that is, for ``dvv_error`` and for the steps of the search.
+
     Parameters
     ----------
     reference : Patch, Spool or anything `seis.spool()` reads
@@ -160,20 +194,21 @@ def stretching(
         filtered to ``freqmin`` to ``freqmax``.
     current : Patch, Spool or anything `seis.spool()` reads
         The waveforms to compare with it, filtered likewise, as many samples at
-        the same rate and lags.
+        the same rate and lags, and of the same stations: others are an error.
     lag_window : tuple of float
         The smallest and the largest lag to use (s), such as ``(10.0, 60.0)``:
         the coda after the direct waves and before the noise.
     freqmin, freqmax : float
-        The band that the waveforms were filtered to (Hz), for the error.
+        The band that the waveforms were filtered to (Hz). Nothing is filtered to it.
     zero_lag : float, optional
         For waveforms with dates, such as records of earthquakes: the time of
         zero lag, the origin, after the first sample of each (s). Correlations
         say it themselves.
     side : str, default "both"
-        ``"both"`` for every side of zero lag that the waveforms have: the two of a
-        correlation, the one of a coda. ``"causal"`` for the positive lags alone,
-        ``"acausal"`` for the negative ones.
+        ``"both"`` for every side of zero lag that correlations have, and for the
+        positive lags of waveforms with dates, a coda. ``"causal"`` for the positive
+        lags alone, ``"acausal"`` for the negative ones. Name the stronger side where
+        the other holds little but noise.
     max_dvv : float, default 0.1
         The largest change to look for, as a fraction.
     settings : dict, optional
@@ -185,10 +220,11 @@ def stretching(
         A row for each current waveform, in order: ``seed_id``, ``starttime``
         (that of the records for correlations), ``patch`` (its place in
         ``current``), ``dvv`` (a fraction, positive for faster waves),
-        ``dvv_error`` (one standard deviation, missing for the reference itself),
+        ``dvv_error`` (about one standard deviation, missing for the reference itself),
         ``cc`` (the correlation with the reference at that change) and ``status``.
         Where the status isn't 0 nothing was measured, for the reason in
-        `STATUS`, and a warning counts such rows.
+        `STATUS`, and a warning counts such rows. A waveform of noise alone mostly
+        has status 0 too, at a low ``cc``.
 
     Examples
     --------
@@ -317,7 +353,7 @@ def wcc(
     pandas.DataFrame
         The table of `stretching()`, with ``intercept`` (s), a delay that all lags
         have in common, ``cc``, the mean of the windows used, and ``n_windows``,
-        their number.
+        their number. The scatter is up to twice ``dvv_error``.
 
     Examples
     --------
@@ -366,10 +402,10 @@ def dtw(
         ``"both"``, ``"causal"`` or ``"acausal"``, as for `stretching()`.
     max_dvv : float, default 0.1
         The largest change to look for: shifts go up to this fraction of the
-        largest lag.
+        largest lag. At most ``1 / b``, as they can't follow a larger change.
     settings : dict, optional
-        The rarely used parameters, only those you change, such as ``{"b": 10}``
-        for noisy waveforms: see `SETTINGS`.
+        The rarely used parameters, only those you change: see `SETTINGS`. For
+        very noisy waveforms ``{"b": 50}``, with a ``max_dvv`` of 0.02.
 
     Returns
     -------
@@ -377,7 +413,8 @@ def dtw(
         The table of `stretching()`, with ``intercept`` (s), a shift that all lags
         have in common, and ``distance``, the sum of the squared differences that
         are left, in place of ``cc``. Shifts are whole samples, so ``dvv_error`` is
-        at least one sample over the lags compared, and often that in every row.
+        at least one sample over the lags compared, and often that in every row:
+        too much for clean waveforms, and too little for very noisy ones.
 
     Examples
     --------

@@ -2,22 +2,31 @@
 //! lag axis best correlates it with the reference in the lag window.
 //!
 //! A homogeneous velocity change `dv/v = e` scales every lag:
-//! `current(t) = reference(t (1 + e))`. The current trace is resampled at
-//! `t / (1 + e)` (linear interpolation, constant beyond its ends) on the
-//! window's lags, and Pearson's coefficient with the reference is computed
-//! there. A grid of `n_stretch` values over `[-max_dvv, max_dvv]` brackets
+//! `current(t) = reference(t (1 + e))`. The current trace is read at
+//! `t / (1 + e)` for the window's lags `t` (constant beyond its ends), and
+//! Pearson's coefficient with the reference is computed there. It is read
+//! by straight lines between samples `FINER` times finer, which one
+//! Fourier transform of each trace gives: straight lines between its own
+//! samples smooth it at every stretch but 0, which makes 0 a special point
+//! and small changes wrong. A grid of `n_stretch` values over `[-max_dvv, max_dvv]` brackets
 //! the best `e`, which a golden-section search on the coefficient itself
 //! then refines between the grid's neighbours (SeisDvv.jl refines a
 //! cubic spline of the grid instead). By default the grid is fine enough
 //! to sample the coefficient's central peak ([`grid_points`]). The error
-//! is that of Weaver et al. (2011, eq. 20).
+//! is that of Weaver et al. (2011, eq. 20), with the lags weighted by the
+//! energy of the reference ([`weaver_error`]).
+
+use std::sync::Arc;
 
 use ndarray::ArrayView1;
+use realfft::num_complex::Complex;
+use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 
 use crate::error::{DvvError, Result};
 use crate::input::{
     Geometry, Input, Side, Status, band, check_row, lag_window, per_row, row_slice,
 };
+use crate::wcc::fft_len;
 
 /// Parameters of [`stretching`].
 #[derive(Debug, Clone, PartialEq)]
@@ -79,7 +88,7 @@ impl Params {
 pub struct Output {
     /// dv/v (a fraction).
     pub dvv: Vec<f64>,
-    /// Its error (Weaver et al., 2011).
+    /// Its error ([`weaver_error`]).
     pub dvv_error: Vec<f64>,
     /// The correlation coefficient at the best stretch.
     pub cc: Vec<f64>,
@@ -109,6 +118,122 @@ pub fn grid_points(max_dvv: f64, freqmax: f64, t_max: f64) -> usize {
 /// grid steps by `0.618^STEPS` (1e-11 of it).
 const STEPS: usize = 53;
 
+/// The finer samples that a stretched trace is read from, for each of its own.
+const FINER: usize = 32;
+
+/// Puts the part of a trace that the stretches read on finer samples, with
+/// as much again on each side where the trace has it, which fades out: a trace
+/// cut at a strong arrival rings near the cut.
+struct Finer {
+    /// The part's first sample and its number of samples.
+    first: usize,
+    len: usize,
+    /// How many of its samples are more than the stretches read, before and
+    /// after.
+    more: (usize, usize),
+    /// The finer samples per second (Hz).
+    rate: f64,
+    /// Zero lag is so many finer samples before the first (negative: after).
+    start: f64,
+    forward: Arc<dyn RealToComplex<f64>>,
+    inverse: Arc<dyn ComplexToReal<f64>>,
+}
+
+/// Buffers of one thread.
+struct Work {
+    row: Vec<f64>,
+    input: Vec<f64>,
+    spectrum: Vec<Complex<f64>>,
+    fine: Vec<f64>,
+    scratch: Vec<Complex<f64>>,
+    inverse_scratch: Vec<Complex<f64>>,
+}
+
+impl Finer {
+    /// For stretches up to `max_dvv` of the window of `g`, of traces of `n`
+    /// samples.
+    fn new(g: &Geometry, lags: &[f64], max_dvv: f64, n: usize) -> Self {
+        let at = |lag: f64| (lag - g.start_lag) * g.sampling_rate;
+        let (low, high) = (1.0 + max_dvv, 1.0 - max_dvv);
+        let (a, b) = (lags[0], lags[lags.len() - 1]);
+        let first = at((a / low).min(a / high)).floor().max(0.0) as usize;
+        let last = at((b / low).max(b / high)).ceil().min((n - 1) as f64) as usize;
+        let more = last - first + 1;
+        let more = (first.min(more), (n - 1 - last).min(more));
+        let (first, last) = (first - more.0, last + more.1);
+        let len = last - first + 1;
+        let size = fft_len(len);
+        let mut planner = RealFftPlanner::<f64>::new();
+        Self {
+            first,
+            len,
+            more,
+            rate: g.sampling_rate * FINER as f64,
+            start: (g.start_lag * g.sampling_rate + first as f64) * FINER as f64,
+            forward: planner.plan_fft_forward(size),
+            inverse: planner.plan_fft_inverse(size * FINER),
+        }
+    }
+
+    fn work(&self) -> Work {
+        Work {
+            row: Vec::new(),
+            input: self.forward.make_input_vec(),
+            spectrum: self.inverse.make_input_vec(),
+            fine: self.inverse.make_output_vec(),
+            scratch: self.forward.make_scratch_vec(),
+            inverse_scratch: self.inverse.make_scratch_vec(),
+        }
+    }
+
+    /// The finer samples of `current`, less its first one (a constant
+    /// doesn't count in the coefficient). The transform takes what it is
+    /// given for periodic, and a step from the last sample to the first
+    /// would ring, so the line through the two is left out of it. What is
+    /// left fades to nothing over the samples that no stretch reads.
+    fn read<'a>(&self, current: &[f64], w: &'a mut Work) -> &'a [f64] {
+        let x = &current[self.first..self.first + self.len];
+        let slope = (x[self.len - 1] - x[0]) / (self.len - 1) as f64;
+        w.input.fill(0.0);
+        for (i, (y, v)) in w.input.iter_mut().zip(x).enumerate() {
+            let (before, after) = (i, self.len - 1 - i);
+            let fade = |k: usize, of: usize| {
+                if k < of {
+                    (std::f64::consts::FRAC_PI_2 * k as f64 / of as f64)
+                        .sin()
+                        .powi(2)
+                } else {
+                    1.0
+                }
+            };
+            *y = (v - x[0] - slope * i as f64)
+                * fade(before, self.more.0)
+                * fade(after, self.more.1);
+        }
+        let size = w.input.len();
+        let (known, above) = w.spectrum.split_at_mut(size / 2 + 1);
+        let done = self
+            .forward
+            .process_with_scratch(&mut w.input, known, &mut w.scratch);
+        debug_assert!(done.is_ok(), "buffers made by the plan");
+        if size.is_multiple_of(2) {
+            // The Nyquist bin stands for two of the finer samples' spectrum.
+            known[size / 2] *= 0.5;
+        }
+        above.fill(Complex::default());
+        let done =
+            self.inverse
+                .process_with_scratch(&mut w.spectrum, &mut w.fine, &mut w.inverse_scratch);
+        debug_assert!(done.is_ok(), "buffers made by the plan");
+        // realfft's inverse is unnormalized.
+        let fine = &mut w.fine[..(self.len - 1) * FINER + 1];
+        for (k, v) in fine.iter_mut().enumerate() {
+            *v = *v / size as f64 + slope * (k as f64 / FINER as f64);
+        }
+        fine
+    }
+}
+
 /// The window's reference samples, demeaned, and their lags.
 struct Window {
     lags: Vec<f64>,
@@ -130,50 +255,63 @@ impl Window {
         }
     }
 
-    /// Pearson's coefficient of the reference and `current` resampled at
-    /// `lag / (1 + e)` ([`Window::lags`]); `offset` (the current trace's
-    /// mean) is removed before summing, for precision. Rounding can put a
+    /// Pearson's coefficient of the reference and the trace of finer samples
+    /// `fine` read at `lag / (1 + e)` ([`Window::lags`]). Rounding can put a
     /// perfect match a few ulp outside [-1, 1]; the value is clamped.
-    fn cc(&self, current: &[f64], g: &Geometry, offset: f64, e: f64) -> f64 {
-        let n = current.len();
-        let last = (n - 1) as f64;
-        let scale = g.sampling_rate / (1.0 + e);
-        let shift = g.start_lag * g.sampling_rate;
+    fn cc(&self, fine: &[f64], finer: &Finer, e: f64) -> f64 {
+        let last = fine.len() - 1;
+        let scale = finer.rate / (1.0 + e);
         let (mut s, mut ss, mut sr) = (0.0, 0.0, 0.0);
         for (&t, &r) in self.lags.iter().zip(&self.reference) {
-            let p = t * scale - shift;
+            let p = t * scale - finer.start;
             let v = if p <= 0.0 {
-                current[0]
-            } else if p >= last {
-                current[n - 1]
+                fine[0]
+            } else if p >= last as f64 {
+                fine[last]
             } else {
                 let j = p as usize;
                 let f = p - j as f64;
-                current[j] + f * (current[j + 1] - current[j])
-            } - offset;
+                fine[j] + f * (fine[j + 1] - fine[j])
+            };
             s += v;
             ss += v * v;
             sr += v * r;
         }
         let var = ss - s * s / self.lags.len() as f64;
-        if var > 0.0 {
-            (sr / (self.energy * var).sqrt()).clamp(-1.0, 1.0)
+        let norm = (self.energy * var).sqrt();
+        if norm > 0.0 {
+            (sr / norm).clamp(-1.0, 1.0)
         } else {
             0.0
         }
+    }
+
+    /// The integral of `t^2` over the window's lags (s^3), each lag weighted
+    /// by the reference's energy there: the length of the window times the
+    /// weighted mean of `t^2`.
+    fn squared_lags(&self, sampling_rate: f64) -> f64 {
+        let mean: f64 = self
+            .lags
+            .iter()
+            .zip(&self.reference)
+            .map(|(t, r)| r * r / self.energy * t * t)
+            .sum();
+        self.lags.len() as f64 / sampling_rate * mean
     }
 }
 
 /// The measurement of one current trace: `(dvv, cc)` or a status.
 fn measure_row(
     w: &Window,
+    finer: &Finer,
     current: &[f64],
     g: &Geometry,
     grid: &[f64],
+    work: &mut Work,
 ) -> std::result::Result<(f64, f64), Status> {
     check_row(current, g)?;
-    let offset = current.iter().sum::<f64>() / current.len() as f64;
-    let cc = |e: f64| w.cc(current, g, offset, e);
+    let fine = finer.read(current, work);
+    let cc = |e: f64| w.cc(fine, finer, e);
     let (mut k, mut best) = (0, f64::NEG_INFINITY);
     for (i, &e) in grid.iter().enumerate() {
         let c = cc(e);
@@ -215,22 +353,19 @@ fn measure_row(
 }
 
 /// The error of a stretching dv/v (Weaver et al., 2011, eq. 20): the rms
-/// of `e` for a coefficient `cc` over lag intervals `t1..t2` (s, their
-/// sizes) in the band `freqmin..freqmax` (Hz). Eq. 17 integrates `t^2`
-/// over the window; for both sides of a correlation function the integral
-/// runs over each side's interval.
+/// of `e` for a coefficient `cc` in the band `freqmin..freqmax` (Hz), where
+/// `squared_lags` (s^3) is the integral of `t^2` over the lag window. As
+/// printed that is `(t2^3 - t1^3) / 3`, for a coda equally strong at all
+/// lags; [`stretching`] weights the lags by the reference's energy.
 #[must_use]
-pub fn weaver_error(cc: f64, intervals: &[(f64, f64)], freqmin: f64, freqmax: f64) -> f64 {
+pub fn weaver_error(cc: f64, squared_lags: f64, freqmin: f64, freqmax: f64) -> f64 {
     let x = cc.min(1.0);
     let t = 1.0 / (freqmax - freqmin);
     let pi = std::f64::consts::PI;
     let wc = pi * (freqmin + freqmax);
-    let cubes: f64 = intervals
-        .iter()
-        .map(|(t1, t2)| t2.powi(3) - t1.powi(3))
-        .sum();
     // In this order the factors stay in range for bands far from 1 Hz.
-    (1.0 - x * x).sqrt() / (2.0 * x) * t.sqrt() / wc * (6.0 * (pi / 2.0).sqrt() / cubes).sqrt()
+    (1.0 - x * x).sqrt() / (2.0 * x) * t.sqrt() / wc
+        * (2.0 * (pi / 2.0).sqrt() / squared_lags).sqrt()
 }
 
 /// dv/v of each current trace against the reference by stretching.
@@ -251,14 +386,7 @@ pub fn stretching(input: &Input<'_>, params: &Params) -> Result<Output> {
         )));
     }
     let w = Window::new(input.reference, &g);
-    let intervals: Vec<(f64, f64)> = g
-        .segments
-        .iter()
-        .map(|s| {
-            let (a, b) = (g.lag(s.first).abs(), g.lag(s.first + s.len - 1).abs());
-            (a.min(b), a.max(b))
-        })
-        .collect();
+    let squared_lags = w.squared_lags(g.sampling_rate);
     let (_, t_max) = g.lag_extent();
     let n = match params.n_stretch {
         Some(n) => n,
@@ -274,9 +402,18 @@ pub fn stretching(input: &Input<'_>, params: &Params) -> Result<Output> {
     let grid: Vec<f64> = (0..n)
         .map(|k| params.max_dvv * (2.0 * k as f64 / (n - 1) as f64 - 1.0))
         .collect();
-    let rows = per_row(input.current.nrows(), Vec::new, |buf: &mut Vec<f64>, r| {
-        measure_row(&w, row_slice(input.current.row(r), buf), &g, &grid)
-    });
+    let finer = Finer::new(&g, &w.lags, params.max_dvv, input.current.ncols());
+    let rows = per_row(
+        input.current.nrows(),
+        || finer.work(),
+        |work, r| {
+            let mut row = std::mem::take(&mut work.row);
+            let x = row_slice(input.current.row(r), &mut row);
+            let measured = measure_row(&w, &finer, x, &g, &grid, work);
+            work.row = row;
+            measured
+        },
+    );
     let mut out = Output::default();
     for row in rows {
         let (dvv, cc, status) = match row {
@@ -286,7 +423,7 @@ pub fn stretching(input: &Input<'_>, params: &Params) -> Result<Output> {
         out.dvv.push(dvv);
         out.cc.push(cc);
         out.dvv_error.push(if status == Status::Measured {
-            weaver_error(cc, &intervals, fmin, fmax)
+            weaver_error(cc, squared_lags, fmin, fmax)
         } else {
             f64::NAN
         });
@@ -464,14 +601,150 @@ mod tests {
             * (6.0 * (std::f64::consts::FRAC_PI_2).sqrt() * t
                 / (wc * wc * (t2.powi(3) - t1.powi(3))))
             .sqrt();
-        assert_relative_eq!(weaver_error(x, &[(t1, t2)], f1, f2), want, epsilon = 1e-15);
-        assert_eq!(weaver_error(1.2, &[(t1, t2)], f1, f2), 0.0);
-        // Two sides of equal size: twice the integral of t^2.
+        let cubes = (t2.powi(3) - t1.powi(3)) / 3.0;
+        assert_relative_eq!(weaver_error(x, cubes, f1, f2), want, max_relative = 1e-14);
+        assert_eq!(weaver_error(1.2, cubes, f1, f2), 0.0);
+    }
+
+    #[test]
+    fn lags_are_weighted_by_the_energy_of_the_reference() {
+        let (fs, n) = (100.0, 12_001);
+        let squared = |amplitude: fn(f64) -> f64, side| {
+            let r = Array1::from_shape_fn(n, |i| {
+                let sign = if i % 2 == 0 { 1.0 } else { -1.0 };
+                sign * amplitude(i as f64 / fs - 60.0)
+            });
+            let c = r.clone().insert_axis(ndarray::Axis(0));
+            let inp = Input {
+                reference: r.view(),
+                current: c.view(),
+                sampling_rate: fs,
+                start_lag: -60.0,
+            };
+            let g = inp.geometry((10.0, 40.0), side).unwrap();
+            Window::new(r.view(), &g).squared_lags(fs)
+        };
+        // Equally strong at all lags: (t2^3 - t1^3) / 3 of each side, as
+        // Weaver et al. have it.
+        let flat = 21_000.0;
+        assert_relative_eq!(squared(|_| 1.0, Side::Causal), flat, max_relative = 1e-3);
         assert_relative_eq!(
-            weaver_error(x, &[(t1, t2), (t1, t2)], f1, f2),
-            want / 2f64.sqrt(),
-            epsilon = 1e-15
+            squared(|_| 1.0, Side::Both),
+            2.0 * flat,
+            max_relative = 1e-3
         );
+        // Energy falling as t^-2: 30 s times the mean, 30 / (1/10 - 1/40).
+        assert_relative_eq!(
+            squared(|t| 1.0 / t.abs().max(1.0), Side::Causal),
+            30.0 * 400.0,
+            max_relative = 1e-3
+        );
+        // A silent side adds its length, and no lags of its own.
+        assert_relative_eq!(
+            squared(|t| if t > 0.0 { 1.0 } else { 1e-6 }, Side::Both),
+            2.0 * flat,
+            max_relative = 1e-3
+        );
+    }
+
+    #[test]
+    fn small_changes_near_the_nyquist_frequency() {
+        // 3 Hz at 8 samples a second. Straight lines between the samples
+        // themselves give a quarter too much.
+        let truth = [5e-5, 1e-4, 2e-4, -1e-4];
+        let (r, c) = pair(&truth, 8.0, 0.0, 641);
+        let inp = Input {
+            reference: r.view(),
+            current: c.view(),
+            sampling_rate: 8.0,
+            start_lag: 0.0,
+        };
+        let out = stretching(&inp, &params((10.0, 60.0), Side::Causal)).unwrap();
+        for (got, want) in out.dvv.iter().zip(truth) {
+            assert_relative_eq!(*got, want, max_relative = 0.02);
+        }
+    }
+
+    #[test]
+    fn finer_samples_of_a_trace() {
+        // Those that stretches read are the trace's own and, between them,
+        // on the wave, though the trace is cut out of it.
+        let fs = 10.0;
+        let wave = |t: f64| (2.0 * std::f64::consts::PI * 1.3 * t).sin() + 0.1 * t + 7.0;
+        let mut parity = Vec::new();
+        for (n, start_lag, side, window, part, more) in [
+            (240, 0.0, Side::Causal, (3.0, 15.0), (0, 240), (27, 72)),
+            (243, 0.0, Side::Causal, (3.0, 15.0), (0, 243), (27, 75)),
+            (801, 0.0, Side::Causal, (20.0, 25.0), (83, 294), (98, 98)),
+            (
+                801,
+                -80.0,
+                Side::Acausal,
+                (20.0, 25.0),
+                (424, 294),
+                (98, 98),
+            ),
+        ] {
+            let x = Array1::from_shape_fn(n, |i| wave(i as f64 / fs));
+            let inp = Input {
+                reference: x.view(),
+                current: x.view().insert_axis(ndarray::Axis(0)),
+                sampling_rate: fs,
+                start_lag,
+            };
+            let g = inp.geometry(window, side).unwrap();
+            let finer = Finer::new(&g, &Window::new(x.view(), &g).lags, 0.1, n);
+            assert_eq!((finer.first, finer.len), part);
+            assert_eq!(finer.more, more);
+            let mut work = finer.work();
+            parity.push(work.input.len() % 2);
+            let fine = finer.read(x.as_slice().unwrap(), &mut work);
+            assert_eq!(fine.len(), (part.1 - 1) * FINER + 1);
+            let first = wave(part.0 as f64 / fs);
+            let read = more.0 * FINER..=(part.1 - 1 - more.1) * FINER;
+            for (k, v) in fine.iter().enumerate().filter(|(k, _)| read.contains(k)) {
+                let at = (part.0 as f64 + k as f64 / FINER as f64) / fs;
+                let off = (v + first - wave(at)).abs();
+                assert!(
+                    off < if k % FINER == 0 { 1e-12 } else { 3e-3 },
+                    "{k}: {off}"
+                );
+            }
+        }
+        assert_eq!(parity[..2], [0, 1]);
+    }
+
+    #[test]
+    fn a_strong_arrival_outside_the_window() {
+        // A hundred times the coda, where the largest stretch begins to read
+        // (9.09 s), and at both ends of a record that is cut in it. A trace
+        // cut there without fading out rings, and gave 4e-5 and 2e-5.
+        let truth = 1e-4;
+        for (at, start_lag, side, max_dvv, near) in [
+            (9.0, 0.0, Side::Causal, 0.1, 0.01),
+            (21.0, -21.0, Side::Both, 0.01, 0.05), // only 7 samples to fade
+        ] {
+            let wave = |t: f64| {
+                let (t, x) = (t.abs(), t.abs() - at);
+                (7.0 * t).sin()
+                    + (10.0 * t).sin()
+                    + (6.3 * t).sin()
+                    + 100.0 * (-(x / 0.3).powi(2)).exp() * (12.0 * x).sin()
+            };
+            let lag = |i: usize| start_lag + i as f64 / 10.0;
+            let r = Array1::from_shape_fn(421, |i| wave(lag(i)));
+            let c = Array2::from_shape_fn((1, 421), |(_, i)| wave((1.0 + truth) * lag(i)));
+            let inp = Input {
+                reference: r.view(),
+                current: c.view(),
+                sampling_rate: 10.0,
+                start_lag,
+            };
+            let mut p = params((10.0, 20.0), side);
+            p.max_dvv = max_dvv;
+            let out = stretching(&inp, &p).unwrap();
+            assert_relative_eq!(out.dvv[0], truth, max_relative = near);
+        }
     }
 
     #[test]

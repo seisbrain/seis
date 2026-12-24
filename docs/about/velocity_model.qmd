@@ -37,7 +37,7 @@ The first term is the misfit of the arrival times, with residuals $r$ and uncert
 
 **The search** takes Gauss-Newton steps, damped as Levenberg and Marquardt do where one doesn't lower the sum. Damping changes the path, not what is sought. The sum has edges where the first arrival changes from one ray to another, and an earthquake can have a least misfit in more than one layer. So before the search may end, every earthquake is located again from the middle of each layer. The search ends when a full step would lower the sum by less than 1e-6, or when five steps lowered it by less than 1e-3. In the second case it counts as converged if a full step would move no unknown by more than its uncertainty.
 
-**Other start models.** The search is run from `n_trials` more start models, and if one ends lower, it becomes the result. In each, all layers are slower or faster than in yours by the same number of uncertainties, from 2 slower to 2 faster in even steps. This decides how deep the earthquakes lie at first, and the search can't always move them all to another depth: from a start model that is too fast it can end in a poorer one, with the earthquakes too shallow. `vp_spread` and `vs_spread` are the root mean square distance from the result at which the search ended, from your start model too. An end whose sum is higher by $d$ than the lowest counts with the weight $e^{-d/2}$, its probability against that of the best one. With a `top_uncertainty` the spread is that of `n_trials` more start models, whose velocities and tops are drawn from the uncertainties, the tops kept in order. These all count alike, also where they end in a poorer model. The result keeps the tops that were given, so none of these replaces it, and the uncertainties of the velocities are the root of the sum of the squares of their own and the spread.
+**Other start models.** The search is run from `n_trials` more start models, and if one ends lower, it becomes the result. In each, all layers are slower or faster than in yours by the same number of uncertainties, from 2 slower to 2 faster in even steps. This decides how deep the earthquakes lie at first, and the search can't always move them all to another depth: from a start model that is too fast it can end in a poorer one, with the earthquakes too shallow. In every second one the velocities also rise more steeply with depth: in even steps over the layers, from up to 4 uncertainties slower at the top to as many faster at the bottom. Otherwise one velocity at all depths would remain one, and from there the search can end with the top too fast. `vp_spread` and `vs_spread` are the root mean square distance from the result at which the search ended, from your start model too. An end whose sum is higher by $d$ than the lowest counts with the weight $e^{-d/2}$, its probability against that of the best one. With a `top_uncertainty` the spread is that of `n_trials` more start models, whose velocities and tops are drawn from the uncertainties, the tops kept in order. These all count alike, also where they end in a poorer model. The result keeps the tops that were given, so none of these replaces it, and the uncertainties of the velocities are the root of the sum of the squares of their own and the spread.
 
 **The uncertainties** are those of all unknowns together, at the answer: those of a depth include the doubt about the velocities.
 
@@ -50,10 +50,10 @@ The uncertainties hold if the picks and the tops of the layers are right. `scrip
 | What is wrong | Median error of velocities | within 1, 2 uncertainties | Median error of depths | within 1, 2 | Runs that warned |
 |---|---|---|---|---|---|
 | nothing | 0.23 % | 66, 94 % | 105 m | 67, 93 % | 1 % |
-| 1 % of the picks, by 2 s | 0.24 % | 68, 95 % | 104 m | 69, 94 % | 1 % |
+| 1 % of the picks, by 2 s | 0.24 % | 68, 95 % | 104 m | 69, 94 % | 0 % |
 | 5 % of the picks, by 2 s | 0.25 % | 80, 99 % | 108 m | 82, 98 % | 0 % |
-| the tops, by 500 m | 0.75 % | 27, 48 % | 261 m | 35, 60 % | 8 % |
-| the tops, by 1000 m | 1.2 % | 19, 34 % | 475 m | 22, 41 % | 18 % |
+| the tops, by 500 m | 0.75 % | 27, 48 % | 261 m | 35, 60 % | 7 % |
+| the tops, by 1000 m | 1.2 % | 19, 34 % | 475 m | 22, 40 % | 17 % |
 
 : What the errors come to {tbl-colwidths="[24,15,17,14,15,15]"}
 
@@ -65,13 +65,25 @@ The uncertainties hold if the picks and the tops of the layers are right. `scrip
 | 500 m | 0 | 27, 48 % |
 | 500 m | 500 m | 66, 88 % |
 | 1000 m | 0 | 19, 34 % |
-| 1000 m | 1000 m | 78, 94 % |
+| 1000 m | 1000 m | 77, 94 % |
 | 0 | 1000 m | 99, 100 % |
 
 : Velocities with and without `top_uncertainty` {tbl-colwidths="[30,30,40]"}
 
-- **Depths, origin times and delays** don't have this part: with tops off by 1000 m, 41 % of the depths were within two uncertainties.
-- **A start model that is too fast** needs the other start models. In ten made-up networks (40 earthquakes 1 to 5 km deep, 16 stations within 8 km, layers of 500 m) it was 15 or 20 % too fast. With `n_trials=0` nine of them ended in the poorer model: velocities below 1 km up to 13 % too high, and earthquakes 40 to 270 m too shallow. With the default all ten were within 1.4 % there and the median depths within 25 m.
+- **Depths, origin times and delays** don't have this part: with tops off by 1000 m, 40 % of the depths were within two uncertainties.
+- **A start model that is too fast** needs the other start models, and picks that tell the models apart. In ten made-up networks (40 earthquakes 1 to 5 km deep, 16 stations within 8 km, layers of 500 m) it was once 15 and once 20 % too fast. These are the velocities below 1 km that were furthest off:
+
+| Errors of the picks | Start model | Settings | Median of the runs | Worst run |
+|---|---|---|---|---|
+| none | too fast | `n_trials=0` | 14 % | 15 % |
+| none | too fast | the defaults | 1.1 % | 1.5 % |
+| 0.05 s | too fast | the defaults | 13 % | 20 % |
+| 0.05 s | too fast | uncertainties of 20 % instead of 10 | 7 % | 15 % |
+| 0.05 s | right | the defaults | 5 % | 9 % |
+
+: The velocity furthest off in a run: 20 runs for each row, 10 for the last {tbl-colwidths="[18,18,28,18,18]"}
+
+- **With ordinary picks the start model matters.** With the errors of 0.05 s, models that are too fast fit these picks and the start model best, and only 11 of the 20 runs warned. The earthquakes came out too shallow, by up to 500 m (the median of a run). So state how far off the start model may really be, with `vp_uncertainty` and `vs_uncertainty`.
 - **Real earths have structure in all directions**, and thousands of picks don't average it out: see [On real data](#on-real-data).
 
 ## How it was made
@@ -103,15 +115,15 @@ The picks are those of @braszus2024 for the Alps: 384 earthquakes and 27 389 pic
 
 | Top (km) | Vp, published | Vp, seis | Vs, published | Vs, seis | Stated uncertainty (Vp, Vs) |
 |---|---|---|---|---|---|
-| −5 | 5880 | 5913 | 3220 | 3277 | 3, 4 |
-| 7.5 | 5880 | 5985 | 3480 | 3525 | 5, 2 |
-| 22.5 | 6550 | 6632 | 3750 | 3769 | 26, 23 |
+| −5 | 5880 | 5913 | 3220 | 3276 | 3, 4 |
+| 7.5 | 5880 | 5984 | 3480 | 3525 | 5, 2 |
+| 22.5 | 6550 | 6630 | 3750 | 3767 | 27, 23 |
 
 : Velocities (m/s) {tbl-colwidths="[10,18,18,18,18,18]"}
 
 - The station delays are alike: a correlation of 0.84 for P (413 stations) and 0.86 for S (352), once the published ones, which are subtracted from travel times, have their sign changed.
 - What the layers can't explain is 0.20 s for P and 0.40 s for S. With the published velocities held, it is the same.
-- The sum has several shallow minima here. 20 start models drawn at random, for each layer by itself, led to one that is lower by 1.5, with velocities 0 to 14 m/s from these.
+- The sum has several shallow minima here, and a `PoorFitWarning` says so. 20 start models drawn at random, for each layer by itself, led to one that is lower by 2.5, with velocities 0 to 16 m/s from these.
 - Deeper layers keep their start velocities, with a resolution of 0: within 130 km no first arrival comes from there.
 - **The stated uncertainties are too small here.** Two halves of the earthquakes, drawn at random, give velocities of the upper two layers that are 1 to 37 m/s apart, up to 6 times what the uncertainties say. In the third layer they are 120 to 340 m/s apart, up to 5 times. The west and the east are 26 to 102 m/s apart in the upper two, up to 13 times.
 

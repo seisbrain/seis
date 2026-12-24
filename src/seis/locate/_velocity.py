@@ -81,7 +81,8 @@ def invert_velocity_model(
         turns in such a layer, so that its velocity trades off with others.
     n_trials : int, default 20
         How many more start models to try: all layers slower or faster than
-        yours together, by up to twice their uncertainties.
+        yours together, by up to twice their uncertainties, and in every
+        second one the top also slower and the bottom faster.
     seed : int, default 0
         The seed of the start models drawn with ``top_uncertainty``.
 

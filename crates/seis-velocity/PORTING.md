@@ -11,7 +11,7 @@ VELEST (Kissling and others, 1994) solves the same problem and is an oracle of `
 3. **The P delays average 0.** VELEST holds that of one station at 0. Both leave the S delays free. Tests: `test_the_truth_comes_back`, `test_what_all_s_picks_share_is_in_the_delays`.
 4. **What layers can't explain is an uncertainty of the times**, one for P and one for S, found from the residuals. Test: `uncertainties_hold_the_truth`.
 5. **A pick more than 3 times its uncertainty off** counts with a third of its residual as uncertainty. Test: `test_wrong_picks`.
-6. **More start models** are part of the call, slower and faster than the one given, in all layers together. Test: `test_a_start_model_that_is_too_fast`. Start models with tops drawn at random give the uncertainties the part of tops that are wrong. Tests: `test_the_seed_draws_the_tops`, `test_the_uncertainties_hold_wrong_tops`.
+6. **More start models** are part of the call, slower and faster than the one given in all layers together, every second one also with a slower top and a faster bottom. Tests: `test_a_start_model_that_is_too_fast`, `test_a_start_model_of_one_velocity`. Start models with tops drawn at random give the uncertainties the part of tops that are wrong. Tests: `test_the_seed_draws_the_tops`, `test_the_uncertainties_hold_wrong_tops`.
 
 Not included: shots, reflections, the location of single events in a fixed model (`seis.locate.hypoinverse` and `seis.locate.nonlinloc` do that), and changes of the layers' depths.
 

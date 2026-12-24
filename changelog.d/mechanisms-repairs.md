@@ -2,7 +2,6 @@
 
 - HASH leaves `preferred_plane` of its mechanisms empty, as polarities cannot tell which nodal plane is the fault. It named plane 1.
 - `satsi.stress_tensor` and `satsi.stress_field` no longer take plane 1 for the fault where a mechanism has two nodal planes and no `preferred_plane`: a `fault_plane_probability` other than 0.5 is then an error. A mechanism with one plane means that plane, as before.
-- SATSI's warning of mechanisms that are too alike comes where the `condition_number` is above 2.8, in `stress_field` that of all connected groups together. The `plane_spread` no longer has a part in it.
 
 ### Fixed
 

@@ -18,7 +18,9 @@ from satsi_helpers import (
 from satsi_helpers import stress as stress_of
 
 import seis.source.satsi as satsi
-from seis.source.satsi.core import MAX_CONDITION_NUMBER as ALIKE
+
+#: The guide's limit of the ``condition_number``.
+ALIKE = 2.8
 
 
 def azimuth_apart(a, b):

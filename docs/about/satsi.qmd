@@ -130,7 +130,7 @@ Where the faults have one or two directions, the inversion finds a stress that e
 
 So above 2.8 the uncertainties are most likely wrong, but below it they are not always right: a group of one or two narrow families of faults needs a wide margin, unless the two families are those that the stress itself would choose. With five mechanisms, the number often exceeds 2.8 for varied faults as well; their uncertainties are then wide and still hold the truth.
 
-A `PoorFitWarning` comes above 2.8, in `stress_field` for the mechanisms of all groups that are connected. In made-up groups of 10 to 200 mechanisms with errors of 5° to 15° and either plane given, it came for none of 1920 on faults of any direction or with an instability above 0.7 or 0.8. It came for 1 % of 640 with an instability above 0.9 and for 14 % of 640 with one above 0.95, although their stress was right. That it does not come proves nothing: of 7040 groups on one to three faults it came for 35 % with errors of 5°, 18 % with 10° and 1 % with 15°.
+That is why no warning goes by this number. In other made-up groups of 10 to 200 mechanisms on one to three faults (7040, either plane given), it was above 2.8 in 35 % with errors of 5°, in 18 % with 10° and in 1 % with 15°. Of 640 groups with an instability above 0.95, 14 % had one above 2.8 although their stress was right.
 
 The usual measure of variety, the RMS rotation of the mechanisms from their average (`mech_rms` in pySATSI), was tried first and separates these cases less well: faults close to failure in the stress differ from their average by only 25° to 30° and give the right answer, while faults about two directions can differ by 50° and do not.
 

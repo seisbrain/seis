@@ -80,7 +80,7 @@ Every option is in [`seis.source.satsi.stress_tensor`](../reference/source.satsi
 
 The uncertainties hold for one stress and mechanisms that vary. Three things can make them too small:
 
-- **Alike mechanisms.** Earthquakes on one fault slip alike, and many stresses explain them, so the answer can be wrong by tens of degrees. More events of the same kind do not help; events on other faults do. Two numbers tell ([more](../about/satsi.qmd#alike-mechanisms)). `condition_number` should be below 2.8, and near 1 it is best; above 2.8 a `PoorFitWarning` comes. `plane_spread` (degrees) says how far the faults are from having one direction:
+- **Alike mechanisms.** Earthquakes on one fault slip alike, and many stresses explain them, so the answer can be wrong by tens of degrees. More events of the same kind do not help; events on other faults do. Two numbers tell ([more](../about/satsi.qmd#alike-mechanisms)). `condition_number` should be below 2.8, and near 1 it is best. `plane_spread` (degrees) says how far the faults are from having one direction:
 
   | `plane_spread` | S1 and its 95 % uncertainty |
   |---|---|
@@ -92,7 +92,7 @@ The uncertainties hold for one stress and mechanisms that vary. Three things can
 
   This holds for errors of about 8° about each axis, as those of HASH's grade A. With 15° or more, as in grades B to D, good values prove nothing: the two numbers take the errors for variety of the faults, and one to three faults reach 25° to 34° too. With 15°, `plane_spread` was above 24° in 19 % of 450 made-up groups on one fault, in 75 % on two and in 90 % on three. In those, S1 was 28°, 18° and 14° off, and within its uncertainty in 9 %, 33 % and 39 %. So look on the map whether the events lie on many faults.
 
-  Faults that are all close to failure have 20° to 31° too, and give the right stress; where they are very close, the warning can come as well. Their nodal planes tell: they are of two families, about 60° apart.
+  Faults that are all close to failure have 20° to 31° too, and give the right stress. Their nodal planes tell: they are of two families, about 60° apart.
 - **More than one stress.** A good fit does not prove one stress. Two stresses 30° apart, with 40 mechanisms each, give one in between with a small uncertainty and good values of the two numbers above; its uncertainty held either of the two in 15 % of 200 made-up cases. The `misfit_angle` hardly tells: 38° in place of 29° for mechanisms with errors of 10° about each axis, but a single stress has 37° too if the errors are 15°. So split the events by place and time, and compare the results, S1 by the [angle between the axes](#angle).
 - **Few mechanisms.** With fewer than about ten, look at the uncertainties before the values: that of S1 is mostly 65° to 75° with three to five mechanisms and about 30° with ten. The `condition_number` is below 2.8 in most of these cases too.
 
@@ -194,8 +194,8 @@ For a map of S1 itself, take `s1_azimuth`, `s1_plunge` and `s1_uncertainty`.
 - **Groups of your own.** Give a label for each event with `groups` (a Series or dict by `event_id`) and the pairs of labels that are neighbours with `neighbors`. Leave a pair out where you expect a sharp change, such as across a fault or a mainshock.
 - **How strongly neighbours are drawn together.** By default `stress_field` tries many values of the `damping` and takes the one that predicts best the slips of mechanisms left out. `trade_off` lists them all, and `stress.attrs["damping"]` is the one taken. `damping=0` inverts each cell alone, which tells what the neighbours did; `trade_off` is then empty.
 - **Uncertainties** include how far a stress may lie from what its neighbours suggest. They held a known stress in the cells of made-up regions also where it turned from cell to cell ([numbers](../about/satsi.qmd#fields)). A cell whose events are all on one fault has wide ones if its neighbours have other faults and the errors of its mechanisms are about 5°. With errors of 10° this holds only for a plain single fault, not for a cluster with some scatter; otherwise they are much too small ([why](../about/satsi.qmd#many-groups)). To give a cell of alike mechanisms a wide one, its mechanisms count as one where it has neighbours with mechanisms and the mean of their moment tensors, each of size 1, has a size of 0.87 or more: all are drawn together in the samples, and left out together where the `damping` is chosen. At the edges of a region in which the stress turns steadily, cells with few mechanisms are drawn toward the middle, and can be more wrong than their uncertainty says.
-- **One fault does not determine a stress:** do not read cells with a small `plane_spread`. A `PoorFitWarning` names the cells whose mechanisms, with those of all cells they are connected with, have a `condition_number` above 2.8.
-- **No stress:** where the mechanisms of a group, with those of its neighbours, determine none, `phi` is NaN. A warning comes only if no group has a stress.
+- **One fault does not determine a stress:** do not read cells with a small `plane_spread`.
+- **No stress:** where the mechanisms of a group, with those of its neighbours, determine none, `phi` is NaN. A `PoorFitWarning` comes only if no group has a stress.
 
 ### Before and after a mainshock {#before-after}
 

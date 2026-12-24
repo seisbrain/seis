@@ -7,8 +7,6 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from scipy.sparse import coo_array
-from scipy.sparse.csgraph import connected_components
 
 from seis._seis import satsi as _satsi
 from seis.core import _warn
@@ -32,15 +30,6 @@ The ``settings`` of `stress_tensor()` and their defaults, under pySATSI's own
 names. Give only those that you change; the
 [guide](../user-guide/satsi.qmd#settings) says what each one does.
 """
-
-#: A ``condition_number`` above it is of mechanisms that are too alike (the
-#: guide, "Check the result").
-MAX_CONDITION_NUMBER = 2.8
-
-_ALIKE = (
-    "too alike to determine the stress, which can be tens of degrees wrong, also "
-    "where its uncertainties are small"
-)
 
 
 def _check(**params) -> None:
@@ -149,8 +138,7 @@ def stress_tensor(
         - ``misfit_angle``, the mean of the ``planes``.
         - ``condition_number`` and ``plane_spread``, which tell whether the
           mechanisms determine the stress: look at both. The
-          [guide](../user-guide/satsi.qmd#check) says how. A ``PoorFitWarning``
-          comes where the first is above 2.8.
+          [guide](../user-guide/satsi.qmd#check) says how.
         - ``converged``, whether the probabilities came to rest within the at
           most 10 times of ``choose_planes``; true without it.
         - ``tensor``, the stress as an array ``[rr, tt, pp, rt, rp, tp]`` (r
@@ -189,27 +177,7 @@ def stress_tensor(
     angles = _angles(rows, fault_plane_probability)
     stress = _satsi.stress_tensor(*angles, **params, **settings)
     planes = _planes(rows, stress.pop("planes"))
-    number = stress["condition_number"]
-    if number > MAX_CONDITION_NUMBER:
-        _warn.warn(
-            PoorFitWarning,
-            f"condition_number {number:.3g}, above {MAX_CONDITION_NUMBER}: the "
-            f"mechanisms are {_ALIKE}. Add events on other faults",
-        )
     return stress, planes
-
-
-def _shared_condition_numbers(angles, row, found, damping, params) -> np.ndarray:
-    """For each group of ``found``, the ``condition_number`` of the mechanisms of
-    all groups that it is connected with, which hold its stress together."""
-    n, pairs = len(found.table), found.neighbors[: 0 if damping == 0 else None]
-    links = coo_array((np.ones(len(pairs)), pairs.T), shape=(n, n))
-    part = connected_components(links, directed=False)[1].astype(np.int64)
-    params = params | {"n_bootstrap": 0}
-    out = _satsi.stress_field(*angles, part[row], n, pairs[:0], None, **params)
-    numbers = np.full(n, np.nan)
-    numbers[out["stress"]["group"]] = out["stress"]["condition_number"]
-    return numbers[part]
 
 
 def stress_field(
@@ -303,8 +271,7 @@ def stress_field(
         false with ``choose_planes`` if no group has a stress.
 
         A group whose mechanisms, with those of all groups it is connected
-        with, do not determine a stress has NaN. A ``PoorFitWarning`` names the
-        groups where the ``condition_number`` of all these is above 2.8.
+        with, do not determine a stress has NaN.
     planes : pandas.DataFrame
         One row per mechanism: that of `stress_tensor()`, with the ``group``.
     trade_off : pandas.DataFrame
@@ -376,8 +343,7 @@ def stress_field(
         raise ValueError(f"group {label}: {why}") from None
 
     stress = pd.DataFrame(out["stress"])
-    used = stress.pop("group")
-    names = found.table.iloc[used].reset_index(drop=True)
+    names = found.table.iloc[stress.pop("group")].reset_index(drop=True)
     if stress["phi"].isna().all():
         _warn.warn_events(
             PoorFitWarning,
@@ -386,14 +352,6 @@ def stress_field(
             names["group"],
             noun="group(s)",
         )
-    shared = _shared_condition_numbers(angles, row, found, damping, params)[used]
-    _warn.warn_events(
-        PoorFitWarning,
-        "need events on other faults, as their mechanisms, with those of their "
-        f"neighbours, are {_ALIKE} (condition_number above {MAX_CONDITION_NUMBER})",
-        names["group"][stress["phi"].notna() & (shared > MAX_CONDITION_NUMBER)],
-        noun="group(s)",
-    )
     stress = pd.concat([names, stress], axis=1)
     stress.attrs["damping"] = out["damping"]
     stress.attrs["confidence_level"] = confidence_level

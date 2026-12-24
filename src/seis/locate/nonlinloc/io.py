@@ -38,7 +38,6 @@ from seis.core.stations import StationsLike
 from seis.core.times import epoch_seconds, to_datetime64
 from seis.io._format import Format
 from seis.io._source import (
-    PREFIX,
     Source,
     is_path,
     open_source,
@@ -535,17 +534,6 @@ def _read_events(src: Source, kind: str) -> T.EventTables:
     return _events([read_obs(src.data())], [])
 
 
-def _sniff_obs(src: Source, kind: str | None) -> bool:
-    """Whether the start of the content are observations."""
-    head = src.prefix()
-    if len(head) >= PREFIX:
-        head = head[: head.rfind(b"\n") + 1]
-    try:
-        return len(read_obs(head)["time"]) > 0
-    except ValueError:
-        return False
-
-
 #: The formats of `seis.io`'s kind-level readers.
 _FORMATS = (
     Format(
@@ -554,7 +542,7 @@ _FORMATS = (
         reads=("events",),
         writes=(),
         read=_read_events,
-        sniff=_sniff_obs,
+        sniff=None,  # (`read_obs` passes over the lines of other files)
         extensions=(".obs",),
         aliases=("nlloc_obs",),
     ),

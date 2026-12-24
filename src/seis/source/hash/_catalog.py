@@ -532,7 +532,7 @@ def _comment(s) -> str:
         f"solution {s.solution} of {s.n_solutions}"
     )
     if s.n_sp_ratios:
-        text += f"; S/P ratios {s.n_sp_ratios}, misfit {s.sp_misfit:.2f}"
+        text += f"; S/P ratios {s.n_sp_ratios}"
     return text
 
 

@@ -249,6 +249,7 @@ class TestAssociate:
         az = np.sort(a["azimuth"].to_numpy())
         gap = np.diff(np.append(az, az[0] + 360.0)).max()
         assert origin["azimuthal_gap"] == pytest.approx(gap)
+        assert origin["used_station_count"] == a["station"].nunique()
 
 
 class TestVelocityModels:

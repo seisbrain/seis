@@ -20,7 +20,6 @@ from io_helpers import (
 from shared import assert_same_grids
 
 import seis.io as sio
-import seis.locate.nonlinloc as nll
 from seis.core import to_tables
 from seis.core.stations import channel_table
 from seis.exceptions import FormatError
@@ -59,8 +58,6 @@ def _samples(tmp_path, synthetic) -> list:
     out["stationxml"] = (tmp_path / "s.xml", "stations")
     sio.write_events(synthetic.catalog, tmp_path / "c.xml")
     out["quakeml"] = (tmp_path / "c.xml", "events")
-    nll.io.write_obs(synthetic.catalog, synthetic.inventory, tmp_path / "c.obs")
-    out["nonlinloc.obs"] = (tmp_path / "c.obs", "events")
     return [(name, path, kind) for name, (path, kind) in out.items()] + [
         (name, VENDOR / file, kind) for name, file, kind in VENDOR_SAMPLES
     ]
@@ -229,12 +226,15 @@ def test_formats_table():
     }
     assert set(sio.formats("grid")["name"]) == {"netcdf", "zarr", "nonlinloc.grid"}
     # (hypoDD.inp only by name: its model section is not a model file;
-    # TauP's models by extension; GrowClust's is a plain table of numbers)
+    # TauP's models and NonLinLoc's phase files by extension, as NonLinLoc's
+    # reader passes over the lines of other files; GrowClust's is a plain
+    # table of numbers)
     assert df.loc[~df["detect"], "name"].tolist() == [
         "growclust.vzmodel",
         "hypodd.inp",
         "taup.nd",
         "taup.tvel",
+        "nonlinloc.obs",
     ]
     assert set(KINDS) == {k for kinds in df["reads"] for k in kinds}
     with pytest.raises(ValueError, match="kind: must be one of"):

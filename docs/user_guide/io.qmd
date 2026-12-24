@@ -71,7 +71,7 @@ sio.formats()[["name", "reads", "writes", "extensions"]]
 | `nonlinloc.model` | 3D velocity models | `<root>.P.mod` and `<root>.S.mod` grids |
 | `hypodd.inp` | 1D velocity models | only by name |
 | `taup.nd`, `taup.tvel` | 1D velocity models | TauP's model files (`.nd`, `.tvel`), as layers; [gradients](#gradients); for travel times in a whole-planet file give its path to [`seis.taup`](taup.qmd), which keeps the file's profile and core; a crustal file goes to it as the layered model read here |
-| `nonlinloc.obs` | events | NonLinLoc's phase files (`NLLOC_OBS`), as picks; [written](nonlinloc.qmd#coming-from-nonlinloc) by `nll.io.write_obs` |
+| `nonlinloc.obs` | events | NonLinLoc's phase files (`NLLOC_OBS`), as picks, by name or by the ending `.obs`; [written](nonlinloc.qmd#files) by `nll.io.write_obs` |
 | `hash.fpfit_phase`, `hash.scedc_phase` | events | read only; see [HASH](hash.qmd) |
 | `hash.stations`, `hash.stations_5char` | stations | read only |
 | `hash.velocity` | 1D velocity models | read only, with `vp_vs_ratio`; [gradients](#gradients) |

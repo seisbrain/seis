@@ -352,8 +352,9 @@ def test_sp_ratios(dataset):
     # Off by up to 18 degrees over several seeds (the original: 13).
     check_catalog(cat, dataset.catalog, 20.0)
     text = cat[0].preferred_focal_mechanism().comments[0].text
+    assert re.search(r"S/P ratios \d+$", text)
     misfit = to_tables(cat).focal_mechanisms.query("preferred")["sp_misfit"].iloc[0]
-    assert re.search(rf"S/P ratios \d+, misfit {misfit:.2f}$", text)
+    assert 0 < misfit < 1
     # Ratios that are not positive finite numbers, or of unknown stations, are
     # left out, each kind with one warning.
     eid = str(dataset.catalog[0].resource_id)
@@ -415,7 +416,9 @@ def test_the_misfit_of_ratios_in_legacy_says_nothing_of_them():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         cat = legacy.focal_mechanisms(ds.catalog, ds.inventory, ds.model, **kw)
-    assert "S/P ratios 26, misfit 0.50" in mechanisms(cat)[0][0][-1]
+    found = to_tables(cat).focal_mechanisms.query("preferred").iloc[0]
+    assert "S/P ratios 26" in found["comments"][-1]
+    assert found["sp_misfit"] == pytest.approx(0.5, abs=0.005)
 
 
 @pytest.mark.parametrize("dtype", ["Float64", "double[pyarrow]", object])
@@ -1259,7 +1262,8 @@ def test_sp_ratios_without_a_ray_or_an_event_warn(with_arrivals):
         "2 S/P ratio(s) of no event in the catalog left out: "
         "smi:local/elsewhere XX.S000, other XX.S001",
     }
-    assert "S/P ratios 1," in out[0].preferred_focal_mechanism().comments[0].text
+    text = out[0].preferred_focal_mechanism().comments[0].text
+    assert text.endswith("S/P ratios 1")
 
 
 @pytest.mark.parametrize("wrap", [lambda m: m, lambda m: [m]])

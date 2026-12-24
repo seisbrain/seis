@@ -337,7 +337,10 @@ class TestAssociate:
             residuals = [a.time_residual for a in origin.arrivals]
             rms = np.sqrt(np.mean(np.square(residuals)))
             assert origin.quality.standard_error == pytest.approx(rms)
-            assert origin.quality.azimuthal_gap == pytest.approx(22.5, abs=20)
+            azimuths = np.unique([a.azimuth for a in origin.arrivals])
+            gap = np.diff(np.append(azimuths, azimuths[0] + 360.0)).max()
+            assert origin.quality.azimuthal_gap == pytest.approx(gap)
+            assert origin.quality.used_station_count == 16
 
     def test_feeds_the_locators(self, dataset):
         import seis.locate.hypoinverse as hypo

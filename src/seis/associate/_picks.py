@@ -212,7 +212,7 @@ def new_associations(
     `seis.core.tables.new_events()`: origin rows
     (`seis.core.tables.new_rows()`) at ``time`` (s after ``reference``),
     ``latitude``, ``longitude`` (degrees) and ``depth`` (m below sea level)
-    of ``n_picks`` picks each, with the number of their stations, and the
+    of ``n_picks`` picks each, with the number of their stations, and
     their azimuthal gap, and the ``event`` and ``pick`` (rows of ``prepared``)
     of each assignment, its phase, time ``residual`` (s), and epicentral
     distance (degrees) and azimuth (degrees) on the WGS84 ellipsoid.

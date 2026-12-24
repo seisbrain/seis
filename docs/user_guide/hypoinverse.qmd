@@ -126,7 +126,7 @@ A located event's preferred origin has a new id and method `smi:local/seis/metho
 
 ## Find outliers
 
-The residual weighting gives readings that do not fit no weight, and no warning says so. List them, as a wrong pick or phase is best corrected. The median of each station is taken out first, so that a [late station](#station-residuals) is not taken for bad picks:
+The residual weighting gives readings that do not fit no weight, and no warning says so. List them, as a wrong pick or phase is best corrected. The median of each station is taken out first, so that a [late station](#station-residuals) is not taken for bad picks. That needs several events; for a single one leave the median out:
 
 ```{python}
 new = located.events["preferred_origin_id"]

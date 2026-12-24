@@ -125,6 +125,7 @@ def original_inputs(inputs) -> tuple[dict, dict]:
         "mc": COMPLETENESS,
         "delta_m": MAGNITUDE_BIN,
         "coppersmith_multiplier": 100,
+        "earth_radius": 6371.0,
         "theta_0": first_guess(),
     }
     return arrays | {"shape_coords": np.array(REGION)}, settings

@@ -7,7 +7,7 @@ the first use of a bundled model). ``build`` builds tau models from model
 files in both: ObsPy's ``build_taup_model`` (which writes the ``.npz``
 that ``TauPyModel`` then loads) against seis's reader and build. ``table``
 computes every arrival of the phases P and S in iasp91 on a grid of
-distances (0 to 100 degrees) by 100 source depths (0 to 99 km): ObsPy
+distances (up to 100 degrees) by 100 source depths (0 to 99 km): ObsPy
 with ``get_travel_times`` per distance and depth (one depth-corrected
 model per depth), seis over the whole grid at once. Both compute the same
 arrivals; neither picks the first (`seis.taup.travel_time_table` does that,

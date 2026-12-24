@@ -1,7 +1,7 @@
 """Instrument responses and StationXML: `remove_response` and
 `read_inventory` of seis against ObsPy's, on networks built from two of
-ObsPy's bundled 100 Hz responses (GeoNet ``RESP.NZ.CRLZ.10.HHZ``, four FIR
-stages, and ``RESP.XX.NR008..HHZ.130.1.100``, eleven), each channel with
+ObsPy's bundled 100 Hz responses (GeoNet ``RESP.NZ.CRLZ.10.HHZ`` and
+``RESP.XX.NR008..HHZ.130.1.100``), each channel with
 its own calibration (the sensor gain and the sensitivity scaled by 0.95 to
 1.05), as a real network: every channel has a distinct response, and the
 datalogger stages repeat. ``crates/seis-response/benches`` and

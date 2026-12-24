@@ -10,8 +10,6 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-import numpy as np
-
 #: Reads the inputs, calls the script's ``run(given)`` once for the warm-up and
 #: once per repetition, and writes the seconds of each repetition.
 _MAIN = """
@@ -61,6 +59,8 @@ def seconds(
 ) -> list[dict[str, float]]:
     """The time of each of ``reps`` calls of the ``run`` of ``script``, after one
     that is not counted, on what its ``prepare`` makes of the inputs."""
+    import numpy as np  # not at the top: `seis --help` reads this module
+
     with tempfile.TemporaryDirectory(prefix="seis-benchmark-") as tmp:
         np.savez(Path(tmp) / "in.npz", **arrays, settings=json.dumps(settings))
         path = Path(tmp) / "original.py"

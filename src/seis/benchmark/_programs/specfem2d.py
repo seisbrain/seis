@@ -1,5 +1,5 @@
 """Waves in a vertical section: `seis.simulate.specfem2d` against SPECFEM2D
-on the same mesh with the same time steps: P-SV waves of an explosion in 1 s,
+on the same mesh with the same time steps: P-SV waves until 1 s after an explosion,
 for sections of 10 to 60 rows of elements and twice as many columns."""
 
 from __future__ import annotations

@@ -1,5 +1,5 @@
 """Surface waves: `seis.surface` against srfdis96 and srfdrr96 of Computer
-Programs in Seismology: 5 modes of Rayleigh waves at 50 periods from 2 to 60
+Programs in Seismology: up to 5 modes of Rayleigh waves at 50 periods from 2 to 60
 s, in crusts of 5 to 50 layers.
 
 ``dispersion`` is the phase velocities (seis gives the group velocities with

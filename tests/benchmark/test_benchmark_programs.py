@@ -221,12 +221,18 @@ def test_original_side_of_specfem2d(monkeypatch, cache):
     assert len(record.calls) == 2
     (mesh, [push], x, _), kwargs = record.calls[0]
     inputs = mod.setup("simulate", size)
-    needs = mod.sf2.requirements(
-        *inputs, duration=mod.DURATION, sampling_rate=mod.SAMPLING_RATE
+    simulate, made = mod.sf2.simulate, []
+    monkeypatch.setattr(
+        mod.sf2, "simulate", lambda *a, **k: made.append(simulate(*a, **k))
     )
+    measure(mod, "simulate", size, "seis")
+    time = made[0].get_array("time")
+    start = (time[0] - np.datetime64(0, "ns")) / np.timedelta64(1, "s")
     assert type(mesh) is type(inputs[0]) and len(x) == 100
     assert push["moment"] == (1.0, 1.0, 0.0)
-    assert (kwargs["step"], kwargs["n_steps"]) == (needs["time_step"], needs["steps"])
+    assert kwargs["n_steps"] == len(time)
+    assert kwargs["step"] == pytest.approx(1 / mod.SAMPLING_RATE)
+    assert -kwargs["lead"] == pytest.approx(start, abs=1e-6)
 
 
 @pytest.mark.parametrize("case", ["0d", "1d"])
@@ -463,14 +469,11 @@ def test_inputs_are_shared_through_the_cache(monkeypatch, cache):
 
 
 def test_the_waveform_generators():
-    """The streams, pieces and methods the waveform cases (and the crate's
-    benchmark script) time."""
+    """The streams and pieces that the waveform cases time."""
     mod = program("waveform")
     st = mod.make_stream(2, 3000)
     pieces = mod.pieces(st)
     assert len(pieces) == 6 and sum(t.stats.npts for t in pieces) > 2 * 3000
-    method, _, kwargs = mod.methods(st)["trim with padding"]
-    assert method == "trim" and kwargs == {"pad": True, "fill_value": 0.0}
     assert np.allclose(st[0].data, mod.make_stream(2, 3000)[0].data)
 
 

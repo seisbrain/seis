@@ -33,6 +33,18 @@ STEPS = {
     "integrate": lambda spool: spool.integrate("time"),
     "merge": lambda spool: spool.chunk(time=None),
 }
+#: ObsPy's method of each step, with its arguments.
+OBSPY = {
+    "detrend": ("detrend", ("linear",), {}),
+    "taper": ("taper", (0.05,), {}),
+    "filter": (
+        "filter",
+        ("bandpass",),
+        {"freqmin": 1.0, "freqmax": 10.0, "corners": 4, "zerophase": True},
+    ),
+    "integrate": ("integrate", (), {}),
+    "merge": ("merge", (), {}),
+}
 CASES = {
     case: Case("traces", (1, 10, 100, 500), quick=(1, 10), realistic=100, label=name)
     for case, name in METHODS.items()
@@ -70,42 +82,16 @@ def pieces(st: obspy.Stream) -> obspy.Stream:
     return out
 
 
-def methods(st: obspy.Stream) -> dict[str, tuple[str, tuple, dict]]:
-    """Name to ``(method, args, kwargs)`` of the methods timed on ObsPy's stream."""
-    t = st[0].stats.starttime
-    end = st[0].stats.endtime
-    return {
-        "detrend linear": ("detrend", ("linear",), {}),
-        "detrend demean": ("detrend", ("demean",), {}),
-        "taper 5% hann": ("taper", (0.05,), {}),
-        "filter bandpass zerophase": (
-            "filter",
-            ("bandpass",),
-            {"freqmin": 1.0, "freqmax": 10.0, "corners": 4, "zerophase": True},
-        ),
-        "differentiate": ("differentiate", (), {}),
-        "integrate": ("integrate", (), {}),
-        "normalize": ("normalize", (), {}),
-        "trim with padding": (
-            "trim",
-            (t + 1.234, end + 2.0),
-            {"pad": True, "fill_value": 0.0},
-        ),
-        "merge (gaps, overlaps)": ("merge", (), {}),
-    }
-
-
 def setup(case, size):
     base = make_stream(size, NPTS)
-    method, args, kwargs = methods(base)[METHODS[case]]
     if case == "merge":
         base = pieces(base)
-    return seis.spool(base), base, method, args, kwargs
+    return seis.spool(base), base
 
 
 def prepare(case, inputs, impl):
-    spool, stream, *call = inputs
-    return spool if impl == "seis" else (stream.copy(), *call)
+    spool, stream = inputs
+    return spool if impl == "seis" else stream.copy()
 
 
 def run_seis(case, inputs, threads):
@@ -113,5 +99,5 @@ def run_seis(case, inputs, threads):
 
 
 def run_original(case, inputs, threads):
-    stream, method, args, kwargs = inputs
-    getattr(stream, method)(*args, **kwargs)
+    method, args, kwargs = OBSPY[case]
+    getattr(inputs, method)(*args, **kwargs)

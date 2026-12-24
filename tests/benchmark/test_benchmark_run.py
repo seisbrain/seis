@@ -105,8 +105,8 @@ def test_missing_originals_are_reported_and_seis_runs(
     original = [r for r in got if r["implementation"] == "original"]
     assert [r["status"] for r in original] == [
         "original not available: hash_seis not found (set SEIS_BIN_DIR)"
-    ]
-    assert original[0]["seconds"] == ""
+    ] * 2  # one of each size
+    assert {r["seconds"] for r in original} == {""}
     assert {r["status"] for r in got if r["implementation"] == "seis"} == {"ok"}
     picks = rows(out / "pick.csv")
     assert {r["status"] for r in picks if r["implementation"] == "original"} == {

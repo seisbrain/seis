@@ -91,7 +91,7 @@ def event20() -> SimpleNamespace:
     )
     elementary = np.stack(
         [
-            io.read_elemse_inputs(inv / f"elemse{i:02d}.dat", n_stations=len(stations))
+            ref.read_elemse_inputs(inv / f"elemse{i:02d}.dat", n_stations=len(stations))
             for i in range(1, settings["n_sources"] + 1)
         ]
     )

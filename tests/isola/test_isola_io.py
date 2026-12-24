@@ -4,7 +4,6 @@ layouts of the files ISOLA writes."""
 from __future__ import annotations
 
 import contextlib
-import io as pyio
 
 import numpy as np
 import pandas as pd
@@ -115,44 +114,6 @@ def test_raw(tmp_path):
         io.read_raw(path)
 
 
-def test_elemse_round_trip_and_basis(tmp_path):
-    """Elements to ISOLA's six basis tensors and back, in float32; the file
-    as written; one basis seismogram read as the elements it stands for;
-    a path, bytes or a binary file object."""
-    rng = np.random.default_rng(1)
-    g = rng.standard_normal((2, 3, 6, 40))
-    path = tmp_path / "elemse01.dat"
-    io.write_elemse(g, path, dt=0.5)
-    got = io.read_elemse_inputs(path, n_stations=2)
-    np.testing.assert_allclose(got, g, rtol=1e-5, atol=1e-6)
-    out = pyio.BytesIO()
-    io.write_elemse(g, out, dt=0.5)
-    assert out.getvalue() == path.read_bytes()
-    for source in (str(path), path.read_bytes(), pyio.BytesIO(path.read_bytes())):
-        np.testing.assert_array_equal(io.read_elemse_inputs(source, n_stations=2), got)
-    raw = io.read_elemse(path, n_stations=2)
-    assert raw.shape == (2, 6, 40, 4)
-    np.testing.assert_array_equal(
-        raw, np.fromfile(path, "<f4").reshape(2, 6, 40, 4).astype(np.float64)
-    )
-    np.testing.assert_allclose(raw[0, 0, :, 0], np.arange(40) * 0.5)
-    # Basis 1 alone (Kikuchi & Kanamori's M_xy) is -M_tp: G_tp = -e1.
-    only = np.zeros_like(raw, dtype="<f4")
-    only[0, 0, :, 1:] = 1.0
-    only.tofile(path)
-    got = io.read_elemse_inputs(path, n_stations=2)
-    np.testing.assert_array_equal(got[0, :, 5], -1.0)
-    np.testing.assert_array_equal(got[0, :, :5], 0.0)
-    with pytest.raises(ValueError, match="3 stations"):
-        io.read_elemse(path, n_stations=3)
-    with pytest.raises(ValueError, match="0 stations"):
-        io.read_elemse(path, n_stations=0)
-    with pytest.raises(ValueError, match="3 bytes"):
-        io.read_elemse(b"abc", n_stations=1)
-    with pytest.raises(ValueError, match="shape"):
-        io.write_elemse(g[:, :, :5], path, dt=0.5)
-
-
 def test_crustal(tmp_path):
     model = pd.DataFrame(
         {
@@ -212,7 +173,6 @@ READERS = [
     io.read_allstat,
     io.read_inpinv,
     io.read_raw,
-    lambda p: io.read_elemse_inputs(p, n_stations=2),
     io.read_crustal,
     io.read_inv1,
     io.read_inv3,
@@ -260,7 +220,7 @@ REFERENCE_FILES = {
 }
 
 
-def test_the_oracle_wrapper_writes_its_own_files():
+def test_the_oracle_wrapper_writes_its_own_files(tmp_path):
     """ISOLA's inputs in the reference wrapper, pinned byte for byte, so that
     the oracle does not depend on this module's writers; read back they are
     the inputs, as this module's files are."""
@@ -318,9 +278,10 @@ def test_the_oracle_wrapper_writes_its_own_files():
     want = np.stack([np.zeros(6, "<f4"), basis, 10 * basis, 100 * basis], axis=1)
     got = ref._elemse(g[None, :, :, None], 0.5)
     assert got == want.tobytes()
-    np.testing.assert_allclose(
-        io.read_elemse_inputs(got, n_stations=1)[0, ..., 0], g, rtol=1e-6
-    )
+    path = tmp_path / "elemse.dat"
+    path.write_bytes(got)
+    back = ref.read_elemse_inputs(path, n_stations=1)
+    np.testing.assert_allclose(back[0, ..., 0], g, rtol=1e-6)
 
 
 def test_the_oracle_wrapper_runs_on_its_own_files(monkeypatch):

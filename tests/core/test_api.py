@@ -284,7 +284,6 @@ OPTIONS = {
     "radiation": "average radiation pattern of a phase",
     "radius_constant": "k of the source radius k β / fc",
     "ratio": "factor of the long-term average",
-    "reading_error": "error of the picks (s), for the uncertainties",
     "receiver_depth": "depth of the receiver (m)",
     "receiver_depths": "those of the receivers (m)",
     "s_lta": "length of the long-term average for S (s)",
@@ -420,9 +419,11 @@ def test_defaults_are_rusts(package):
     assert settings.keys() <= known or not bound
 
 
-@pytest.mark.parametrize(
-    "path", [path for path in PROGRAMS if "settings" in parameters(found(path))]
-)
+#: The functions with ``settings``.
+WITH_SETTINGS = [path for path in PROGRAMS if "settings" in parameters(found(path))]
+
+
+@pytest.mark.parametrize("path", WITH_SETTINGS)
 def test_a_wrong_setting_is_an_error(path):
     """It lists the right ones, before the catalog is read."""
     function = found(path)
@@ -435,20 +436,20 @@ def test_a_wrong_setting_is_an_error(path):
     assert all(name in str(error.value) for name in settings)
 
 
-#: The functions that say where a setting given as a keyword goes.
-HINTS = [
-    "seis.associate.octo.associate",
-    "seis.associate.real.associate",
-]
-
-
-@pytest.mark.parametrize("path", HINTS)
+@pytest.mark.parametrize("path", WITH_SETTINGS)
 def test_a_setting_as_a_keyword(path):
-    """The error says that it goes in ``settings``."""
-    function, settings = found(path), settings_of(path.rpartition(".")[0])
-    for name, value in settings.items():
-        says = f"{name} is no option of {function.__name__}.*it goes in settings"
-        with pytest.raises(TypeError, match=says):
+    """The error says that it goes in ``settings``, if the function has it; it is
+    Python's own for a setting of another function."""
+    function, needs = found(path), PROGRAMS[path][1]
+    required = [k for k, p in parameters(function).items() if p.default is p.empty]
+    call = dict.fromkeys(required, Unreadable()) | needs
+    with pytest.raises(ValueError, match="there are") as error:
+        function(**call, settings={"bogus": 1})
+    own = str(error.value).split("there are ")[1].split(", ")
+    for name, value in settings_of(path.rpartition(".")[0]).items():
+        goes = f"{name} is no option of {function.__name__}.*it goes in settings"
+        other = f"unexpected keyword argument '{name}'"
+        with pytest.raises(TypeError, match=goes if name in own else other):
             function(**{name: value})
 
 

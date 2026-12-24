@@ -462,13 +462,11 @@ def result_rows(inputs: Inputs, out: dict, stations: StationsLike) -> dict:
         for status, cluster in zip(failed["status"], failed["cluster"], strict=True)
     ]
     # (the largest component of the mean change of the events that stayed, if any)
-    left = set(ev["cluster"])
-    shift = {
-        c: m for c, m in zip(last["cluster"], last["shift"], strict=True) if c in left
-    }
+    change = pd.DataFrame({c: ev[c] - ev[f"initial_{c}"] for c in "xyz"})
+    shift = change.groupby(ev["cluster"]).mean().abs().max(axis=1)
     moved = [
         f"; the rest of its cluster moved {shift[c]:.0f} m along one axis"
-        if c in shift
+        if c in shift.index
         else ""
         for c in failed["cluster"]
     ]

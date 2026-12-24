@@ -259,7 +259,7 @@ class TestRelative:
         assert (
             len(
                 relative.catalog_differential_times(
-                    cat, max_separation=1e6, min_observations=100
+                    cat, max_separation=1e6, min_obs=100
                 )
             )
             == 0
@@ -284,21 +284,21 @@ class TestRelative:
             ({"max_separation": "far"}, TypeError, "max_separation: must be"),
             ({"max_separation": True}, TypeError, "max_separation: must be"),
             (
-                {"min_observations": 0},
+                {"min_obs": 0},
                 ValueError,
-                "min_observations: must be at least 1",
+                "min_obs: must be at least 1",
             ),
             (
-                {"min_observations": 1.5},
+                {"min_obs": 1.5},
                 TypeError,
-                "min_observations: must be an integer",
+                "min_obs: must be an integer",
             ),
         ]
         for kw, error, match in bad:
             with pytest.raises(error, match=match):
                 relative.catalog_differential_times(one, **kw)
         ok = relative.catalog_differential_times(
-            cat, max_separation=np.float32(1e6), min_observations=np.int64(1)
+            cat, max_separation=np.float32(1e6), min_obs=np.int64(1)
         )
         assert len(ok) == len(
             relative.catalog_differential_times(cat, max_separation=1e6)
@@ -570,10 +570,12 @@ class TestVelocity:
         for other in (m.to_xarray(), m["vp"], [5.0], None):
             with pytest.raises(TypeError, match=r"seis\.core\.velocity\.layered_model"):
                 check(other)
-        with pytest.raises(ValueError, match="columns depth, vp and vs, and may have"):
+        with pytest.raises(ValueError, match=r"this table has \['depth', 'vp'\]"):
             check(m.drop(columns="vs"))
-        with pytest.raises(ValueError, match=r"this table has \['top', 'vp', 'vs'\]"):
-            check(m.rename(columns={"depth": "top"}))
+        top = m.rename(columns={"depth": "top"})  # as in the models of seis.greens
+        pd.testing.assert_frame_equal(check(top), check(m))
+        with pytest.raises(ValueError, match="depth or top, not both"):
+            check(top.assign(depth=top["top"]))
         with pytest.raises(ValueError, match="at least one layer"):
             check(m[:0])
         with pytest.raises(ValueError, match="vp must be real numbers, not"):

@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 
 from seis._seis import qseis as _qseis
-from seis.core._params import Defaults
+from seis.core._params import Defaults, takes_settings
 from seis.greens._store import Store
 from seis.greens.qseis.core import SETTINGS as _SETTINGS
 from seis.greens.qseis.core import _compute
@@ -29,6 +29,7 @@ the wavenumber integral) and ``wavelet_duration`` (samples; None: 4). A
 """
 
 
+@takes_settings(SETTINGS)
 def compute(
     velocity_model,
     *,

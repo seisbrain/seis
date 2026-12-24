@@ -421,9 +421,9 @@ class PickPairs(NamedTuple):
     pick_2: np.ndarray
 
 
-def check_pair_options(max_separation, min_observations) -> tuple[float, int]:
+def check_pair_options(max_separation, min_obs) -> tuple[float, int]:
     """
-    ``max_separation`` (m, not negative) and ``min_observations`` (an
+    ``max_separation`` (m, not negative) and ``min_obs`` (an
     integer, at least 1) checked: ``TypeError`` for a value of the wrong
     type, ``ValueError`` for one out of range.
     """
@@ -435,11 +435,11 @@ def check_pair_options(max_separation, min_observations) -> tuple[float, int]:
         )
     if not max_separation >= 0:
         raise ValueError(f"max_separation: must be 0 m or more, got {max_separation}")
-    return float(max_separation), count("min_observations", min_observations)
+    return float(max_separation), count("min_obs", min_obs)
 
 
 def pick_pairs(
-    catalog, *, max_separation: float = 10000.0, min_observations: int = 1
+    catalog, *, max_separation: float = 10000.0, min_obs: int = 1
 ) -> PickPairs:
     """
     The pairs of picks of `catalog_differential_times()` (whose docstring
@@ -455,9 +455,7 @@ def pick_pairs(
         of each pair (int64), ordered by the events' order, then network,
         station and phase; event 1 comes first in the catalog.
     """
-    max_separation, min_observations = check_pair_options(
-        max_separation, min_observations
-    )
+    max_separation, min_obs = check_pair_options(max_separation, min_obs)
     t = tables.to_tables(catalog)
     origins, usable, missing = select.usable_origins(t)
     # Only the depth is missing: worth a warning. An event without a time
@@ -499,7 +497,7 @@ def pick_pairs(
         suffixes=("", "_2"),
     )
     counts = links.groupby(["event", "event_2"])["travel"].transform("size")
-    links = links[counts >= min_observations].sort_values(
+    links = links[counts >= min_obs].sort_values(
         ["event", "event_2", "network", "station", "phase"]
     )
     return PickPairs(
@@ -514,7 +512,7 @@ def catalog_differential_times(
     catalog,
     *,
     max_separation: float = 10000.0,
-    min_observations: int = 1,
+    min_obs: int = 1,
 ) -> pd.DataFrame:
     r"""
     Differential travel times between event pairs from catalog picks.
@@ -526,7 +524,7 @@ def catalog_differential_times(
     ``max_separation`` of each other, with the P and S phases picked at
     the same network and station by both events (the first pick of a
     station and phase in an event counts, `seis.core.select.first_picks()`),
-    and at least ``min_observations`` of
+    and at least ``min_obs`` of
     them. Picks of weight 0, such as those a locator rejected, are not used.
     `seis.waveform.correlation_differential_times()` measures the same pairs by
     waveform cross-correlation. Take these pairs for GrowClust and for
@@ -544,7 +542,7 @@ def catalog_differential_times(
     max_separation : float, default 10000.0
         Largest distance between the hypocentres of a pair (m, straight
         line on the 6371 km sphere).
-    min_observations : int, default 1
+    min_obs : int, default 1
         Pairs with fewer observations are dropped.
 
     Returns
@@ -569,7 +567,7 @@ def catalog_differential_times(
     TypeError
         For an option of the wrong type.
     ValueError
-        For a negative ``max_separation`` or a ``min_observations``
+        For a negative ``max_separation`` or a ``min_obs``
         below 1 (checked before the catalog is read).
 
     Warns
@@ -606,11 +604,11 @@ def catalog_differential_times(
     share. The pairs grow with the square of the event density (all
     $N (N - 1) / 2$ pairs of $N$ events within ``max_separation`` of each
     other), and so do the table and the relocation's run time: 2,658
-    aftershocks with ``max_separation=5000.0`` and ``min_observations=8`` gave
+    aftershocks with ``max_separation=5000.0`` and ``min_obs=8`` gave
     306,705 pairs and 7.9 million rows, and GrowClust took about 40 s per
     bootstrap resample. For a large catalog, lower ``max_separation``
     (pairs farther apart than a few location errors add little), raise
-    ``min_observations`` (8, ph2dt's default) and check ``len()`` on a subset
+    ``min_obs`` (8, ph2dt's default) and check ``len()`` on a subset
     first. There is no neighbour limit here:
     `seis.locate.hypodd.ph2dt_differential_times()` stops each event's own
     search at ``max_neighbors`` strong neighbours, nearest first, as ph2dt
@@ -634,9 +632,7 @@ def catalog_differential_times(
 
     More in the [GrowClust guide](../user-guide/growclust.qmd).
     """
-    links = pick_pairs(
-        catalog, max_separation=max_separation, min_observations=min_observations
-    )
+    links = pick_pairs(catalog, max_separation=max_separation, min_obs=min_obs)
     return dt_table(*links)
 
 

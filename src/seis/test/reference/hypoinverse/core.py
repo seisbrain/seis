@@ -159,7 +159,7 @@ def command_file(
     fix_depth: bool,
     trials_on_terminator: bool,
     min_picks: int,
-    reading_error: float,
+    pick_uncertainty: float,
     commands: Sequence[str] = (),
 ) -> str:
     """
@@ -177,7 +177,7 @@ def command_file(
         "SAL 1 2",
         f"ZTR {trial_depth / 1000.0:.2f} {'T' if fix_depth else 'F'}",
         f"MIN {min_picks}",
-        f"ERR {reading_error:.3f}",
+        f"ERR {pick_uncertainty:.3f}",
         "ERF T",
         "REP F F",
         "TOP F",
@@ -204,7 +204,7 @@ def locate(
     trial_depths: float | None = None,
     fix_depth: bool = False,
     min_picks: int = 4,
-    reading_error: float = 0.1,
+    pick_uncertainty: float = 0.1,
     weight_thresholds: Sequence[float] = SETTINGS["weight_thresholds"],
     commands: Sequence[str] = (),
     workdir: str | os.PathLike | None = None,
@@ -251,7 +251,7 @@ def locate(
         ignores fix codes with trials from the archive headers (format 3).
     min_picks
         Minimum number of readings for a location (MIN command).
-    reading_error
+    pick_uncertainty
         Assumed reading and timing error in s (ERR command).
     weight_thresholds
         Pick uncertainties (s) at or below which weight codes 0, 1, 2 and 3
@@ -311,7 +311,7 @@ def locate(
                     fix_depth=fix_depth,
                     trials_on_terminator=trials_on_terminator,
                     min_picks=min_picks,
-                    reading_error=reading_error,
+                    pick_uncertainty=pick_uncertainty,
                     commands=commands,
                 )
             )

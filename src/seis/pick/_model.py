@@ -14,7 +14,7 @@ from seis._seis import ml as _ml
 from seis.citations import cite
 from seis.core import _lanes, _warn
 from seis.core import tables as T
-from seis.core._params import check_settings
+from seis.core._params import check_settings, takes_settings
 from seis.core.select import NSLC
 from seis.pick import _seisbench
 from seis.pick import weights as W
@@ -281,6 +281,7 @@ def _spool(rows: Iterable[tuple]) -> Spool:
 
 
 @cite(*_CITES)
+@takes_settings(_SETTINGS)
 def model_pick(
     waveforms,
     model="phasenet",
@@ -338,6 +339,7 @@ def model_pick(
 
 
 @cite(*_DETECTION_CITES)
+@takes_settings(_SETTINGS)
 def model_detection(
     waveforms,
     model="eqtransformer",
@@ -382,6 +384,7 @@ def model_detection(
 
 
 @cite(*_CITES)
+@takes_settings(_SETTINGS)
 def model_characteristic(
     waveforms,
     model="phasenet",

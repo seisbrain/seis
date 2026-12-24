@@ -17,7 +17,7 @@ from seis._patch._convert import recorded
 from seis.citations import cite
 from seis.core import _warn
 from seis.core._lanes import MOTION
-from seis.core._params import Defaults, check_settings
+from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.times import from_seconds, seconds_since
 from seis.greens._source import (
     FORCE_ELEMENTS,
@@ -37,6 +37,9 @@ from seis.greens._store import (
     traces,
 )
 from seis.warnings import RiskySettingWarning
+
+#: The settings of `basis_seismograms()`.
+_BASIS = ("interpolation",)
 
 SETTINGS = Defaults({"interpolation": "linear", "channel_prefix": "XX"})
 """
@@ -529,14 +532,15 @@ def _geometry(sources: list[Source], table: pd.DataFrame):
     return dist, az, baz  # (station, source)
 
 
-def _settings(settings, unused=(), given="") -> dict:
-    """`SETTINGS` with those given."""
-    out = SETTINGS | check_settings(settings, SETTINGS, unused, given)
+def _settings(settings, known) -> dict:
+    """`SETTINGS` with those given, of the ``known`` ones."""
+    out = SETTINGS | check_settings(settings, known)
     _option("interpolation", out["interpolation"], ("linear", "nearest"))
     return out
 
 
 @cite("brune1970")
+@takes_settings(SETTINGS)
 def seismograms(
     store: Store,
     sources,
@@ -641,7 +645,7 @@ def seismograms(
 
     More in the [guide](../user-guide/greens.qmd#compute-seismograms).
     """
-    interpolation, prefix = _settings(settings).values()
+    interpolation, prefix = _settings(settings, SETTINGS).values()
     _option("quantity", quantity, MOTION)
     _option("components", components, ("ZNE", "ZRT"))
     if not isinstance(prefix, str) or len(prefix) != 2:
@@ -853,6 +857,7 @@ def ends(store: Store, points: np.ndarray) -> np.ndarray:
 
 
 @cite("brune1970")
+@takes_settings(_BASIS)
 def basis_seismograms(
     store: Store,
     location,
@@ -937,8 +942,7 @@ def basis_seismograms(
 
     More in the [guide](../user-guide/greens.qmd#invert-for-a-moment-tensor).
     """
-    unused = ["channel_prefix"]
-    interpolation = _settings(settings, unused, "basis_seismograms()")["interpolation"]
+    interpolation = _settings(settings, _BASIS)["interpolation"]
     if isinstance(location, Source):
         src = location
     elif isinstance(location, tuple):

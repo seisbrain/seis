@@ -42,13 +42,13 @@ $$
 P' = P + w_i \Big(\frac{1}{2} + \frac{d}{2\,\big(1 - w_s (1 - |d|)\big)} - P\Big),
 $$
 
-with $w_i = 0.5$ and $w_s$ = `instability_weight`. After each update the samples are drawn again, with the same random numbers. The updates stop when the probabilities change by less than 0.01 on average, or after 10.
+with $w_i = 0.5$ and $w_s$ = `instability_weight`. After each update the samples are drawn again, with the same random numbers. The updates stop when the probabilities change by less than 0.01 on average, over the mechanisms whose group has a stress, or after 10.
 
 **Condition number.** The ratio of the largest to the smallest singular value of the equations of all mechanisms, on both nodal planes with the weights $P$ and $1 - P$: the square root of the ratio of the eigenvalues of the normal equations, as [ISOLA's](isola.qmd) is. The unknowns are the parts of the stress along five orthogonal tensors of equal size, so the number does not depend on the coordinates. It is 1 where the planes constrain every part of the stress equally, and grows where their directions are alike.
 
 **Faults of one direction.** A second measure asks whether one plane would do for all faults: the angle between the direction that suits the mechanisms best and the nearer normal of the two nodal planes of each, as the root mean square of its sine. The result has it as `plane_spread`. The slip has no part in it, so it also works for a whole region in which the stress, and with it the slip, changes from place to place.
 
-**No stress.** Fewer than three different mechanisms do not determine a stress, nor do mechanisms whose slips cancel out, such as each beside its opposite: what remains is rounding error. Both are an error, and a bootstrap sample whose slips cancel out is left out.
+**No stress.** Fewer than three different mechanisms do not determine a stress, nor do mechanisms whose slips cancel out, such as each beside its opposite: what remains is rounding error. Both are an error in `stress_tensor` and a group without a stress in `stress_field`, and a bootstrap sample whose slips cancel out is left out.
 
 ### Many groups at once {#many-groups}
 
@@ -64,7 +64,7 @@ smallest, with $\mathbf{t}$ the right side of the first equation, over all pairs
 
 **Uncertainties.** Each sample draws from the mechanisms of all groups together, as many as there are, where a group of one kind (below) counts as one. It then repeats the inversion with the same `damping`. This alone would show the scatter of the mechanisms, but not that the damping draws each stress toward those of its neighbours, away from the truth. To damp by $\lambda$ is to expect that the stresses of neighbours differ by a random amount, whose variance in each of the five elements is that of the slips over $\lambda$ [@wahba1983]. So each sample also draws such differences between neighbours, with the variance of the slips from the misfit of the predictions. With a strong damping they are small, and with a weak one the mechanisms of the group decide.
 
-**Groups of one kind of mechanism.** The mechanisms of one fault, or of a tight cluster, all miss the stress in the same way ([below](#alike-mechanisms)). Drawn one by one, they would give a small uncertainty around a wrong stress, and as each one left out is predicted well by its likes, the damping would come out too weak for the neighbours to help. So where the mean of the moment tensors of a group, each of size 1, has a size of 0.87 or more, its mechanisms are drawn, and left out, all together. In the samples without them only the neighbours decide, and the uncertainty then spans both answers. If all its neighbours are empty, the uncertainty is near 80°: one fault does not determine a stress. A group without neighbours, or the only one with mechanisms, has nothing else, so its mechanisms are drawn one by one.
+**Groups of one kind of mechanism.** The mechanisms of one fault, or of a tight cluster, all miss the stress in the same way ([below](#alike-mechanisms)). Drawn one by one, they would give a small uncertainty around a wrong stress, and as each one left out is predicted well by its likes, the damping would come out too weak for the neighbours to help. So where the mean of the moment tensors of a group, each of size 1, has a size of 0.87 or more, its mechanisms are drawn, and left out, all together. In the samples without them only the neighbours decide, and the uncertainty then spans both answers. A group connected with no other that has mechanisms has nothing else, so its mechanisms are drawn one by one.
 
 The limit is just above what an ordinary volume reaches. Two conjugate sets of faults, in equal numbers and best oriented in the stress, have a mean of size $1/\sqrt{1 + \mu^2}$, which is 0.86 at a friction $\mu$ of 0.6, and scatter makes it smaller. Such mechanisms know the stress, and are drawn one by one. No limit tells all cases apart:
 

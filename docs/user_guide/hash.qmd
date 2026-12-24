@@ -45,7 +45,7 @@ With 16 P polarities and no S/P ratios, many planes fit. HASH gives the average 
 
 HASH's other parameters go in `settings` by its own names, only those you change: `settings={"dang": 2.0}`. [All settings](#settings).
 
-Count the events with a mechanism afterwards; the comments of the others say what they lack:
+Count the events with a mechanism afterwards, with any that the catalog had before; the comments of the others say what they lack:
 
 ```{python}
 solved = cat.focal_mechanisms["event_id"].nunique()
@@ -56,7 +56,7 @@ The gap limits are strict: of 480 made-up events in 12 networks of 20 stations w
 
 ## Check the depths and signs first {#depths}
 
-The grade says how well the acceptable mechanisms agree (A: at least 80 % within 45° of their average, plane uncertainties of 25° or less, few polarities misfitted; [all limits](../about/hash.qmd#method)). Of 960 made-up events in the networks above, with one polarity in ten wrong and no S/P ratios, 6 % of grade A are more than 30° from the truth, 21 % of B, 37 % of C and half of D; in single networks it is up to 16 % of A and 36 % of B.
+The grade says how well the acceptable mechanisms agree (A: more than 80 % within 45° of their average and plane uncertainties of 25° or less, and without S/P ratios few polarities misfitted; [all limits](../about/hash.qmd#method)). Of 960 made-up events in the networks above, with one polarity in ten wrong and no S/P ratios, 6 % of grade A are more than 30° from the truth, 21 % of B, 37 % of C and half of D; in single networks it is up to 16 % of A and 36 % of B.
 
 A grade doesn't know of wrong depths, reversed polarities or wrong S/P ratios. An example with 40 made-up events 5 to 14 km deep, each with its own mechanism and 30 stations:
 
@@ -86,7 +86,7 @@ Each solution is a row of `cat.focal_mechanisms` (for an ObsPy catalog, a `Focal
 | `misfit` | `misfit` | Weighted share of the polarities that don't fit. |
 | `station_polarity_count` | the same | Polarities used. |
 | `azimuthal_gap` | the same | Largest gap (°) between the azimuths used. |
-| `station_distribution_ratio` | the same | Low where most rays are near the nodal planes; grade A needs 0.5, B 0.4 and C 0.3. |
+| `station_distribution_ratio` | the same | Low where most rays are near the nodal planes; without S/P ratios, grade A needs 0.5, B 0.4 and C 0.3. |
 | `comments` | `comments` | Also the uncertainties of the two planes and the takeoff gap (°), and with S/P ratios their number and misfit. |
 
 : Results of an event {tbl-colwidths="[30,30,40]"}
@@ -102,7 +102,7 @@ A grade measures how well the acceptable mechanisms agree, not whether a double 
 
 ### Find a reversed station {#stations}
 
-The polarities of a station that is wired the wrong way round disagree with most mechanisms, and nothing else tells. Compare how often each station disagrees, here with the polarities of one station reversed:
+The polarities of a station that is wired the wrong way round disagree with most mechanisms, and nothing else tells. Compare how often each station disagrees, here with the polarities of one station reversed. The rays are those of the catalog's arrivals:
 
 ```{python}
 #| code-fold: true
@@ -123,18 +123,19 @@ def direction(azimuth, plunge):
 
 
 picks = found.picks.query("polarity in ['positive', 'negative']")
-picks = picks[["resource_id", "event_id", "station", "polarity"]]
+picks = picks[["event_id", "resource_id", "network", "station", "polarity"]]
 used = found.arrivals["origin_id"].isin(found.events["preferred_origin_id"])
-rays = found.arrivals.loc[used, ["pick_id", "azimuth", "takeoff_angle"]]
+rays = found.arrivals.loc[used, ["event_id", "pick_id", "azimuth", "takeoff_angle"]]
+rays = rays.rename(columns={"pick_id": "resource_id"})
 best = found.focal_mechanisms.query("preferred").drop(columns="resource_id")
-seen = picks.merge(rays, left_on="resource_id", right_on="pick_id").merge(best, on="event_id")
+seen = picks.merge(rays, on=["event_id", "resource_id"]).merge(best, on="event_id")
 ray = direction(seen["azimuth"], 90 - seen["takeoff_angle"])
 t, p = (
     abs((ray * direction(seen[f"{axis}_azimuth"], seen[f"{axis}_plunge"])).sum(axis=0))
     for axis in "tp"
 )
 disagrees = (t > p) != (seen["polarity"] == "positive")  # up nearer to T than to P
-disagrees.groupby(seen["station"]).mean().sort_values(ascending=False).head(3).round(2)
+disagrees.groupby([seen["network"], seen["station"]]).mean().sort_values(ascending=False).head(3).round(2)
 ```
 
 In made-up networks of 20 and 40 stations with one reversed, 40 events of different mechanisms and one polarity in ten wrong, the reversed station always came first, with 44 to 86 %; without one, no station had more than 33 %. It is less than 100 %, as the station bends the mechanisms toward itself. With few events, or events that all have one mechanism, a station near a nodal plane can come first instead. So reverse the station you suspect and run again: if it is wired wrong, the `misfit` falls.
@@ -270,7 +271,7 @@ HASH's own names. A setting that a run doesn't use is an error.
 | `qbadfac` | 0.3 | Noise of the S/P ratios (log10; 0.3 is a factor of 2). With `sp_ratios`. |
 | `sazi` | 5 | Standard deviation (°) of the azimuths, for all arrivals. Without a `velocity_model`. |
 | `sthe` | None | Standard deviation (°) of the takeoff angles, for all arrivals; without it each arrival's own, else 10. Without a `velocity_model`. |
-| `dep2` | 100000 | Deepest source (m below sea level). The tables of takeoff angles go down from the top of the model in steps of 2000 m, and events below their last step are left out. With a `velocity_model`. |
+| `dep2` | 100000 | Depth (m below sea level) of the tables of takeoff angles, which go down from the top of the model in steps of 2000 m. Events below them are left out. With a `velocity_model`. |
 
 : Settings {tbl-colwidths="[18,14,68]"}
 

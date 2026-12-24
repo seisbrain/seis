@@ -175,9 +175,9 @@ For a map of S1 itself, take `s1_azimuth`, `s1_plunge` and `s1_uncertainty`.
 - **Cells.** `horizontal_spacing` (m) divides the map into squares, `depth_breaks` (m) the depth into layers and `time_breaks` the time, all or some of them. Take cells as small as the changes you look for: few mechanisms in a cell are no loss, as its neighbours help, but a change of the stress within a cell stays hidden. Cells without mechanisms have no row; the stress of their neighbours still passes through them.
 - **Groups of your own.** Give a label for each event with `groups` (a Series or dict by `event_id`) and the pairs of labels that are neighbours with `neighbors`. Leave a pair out where you expect a sharp change, such as across a fault or a mainshock.
 - **How strongly neighbours are drawn together.** By default `stress_field` tries many values of the `damping` and takes the one that predicts best the slips of mechanisms left out. `trade_off` lists them all, and `stress.attrs["damping"]` is the one taken. `damping=0` inverts each cell alone, which tells what the neighbours did; `trade_off` is then empty.
-- **Uncertainties** include how far a stress may lie from what its neighbours suggest. They held a known stress in the cells of made-up regions also where it turned from cell to cell ([numbers](../about/satsi.qmd#fields)). A cell whose events are all on one fault has wide ones if its neighbours have other faults and the errors of its mechanisms are about 5°. With errors of 10° this holds only for a plain single fault, not for a cluster with some scatter; otherwise they are much too small ([why](../about/satsi.qmd#many-groups)). To give a cell of alike mechanisms a wide one, its mechanisms count as one where the mean of their moment tensors, each of size 1, has a size of 0.87 or more: all are drawn together in the samples, and left out together where the `damping` is chosen. At the edges of a region in which the stress turns steadily, cells with few mechanisms are drawn toward the middle, and can be more wrong than their uncertainty says.
+- **Uncertainties** include how far a stress may lie from what its neighbours suggest. They held a known stress in the cells of made-up regions also where it turned from cell to cell ([numbers](../about/satsi.qmd#fields)). A cell whose events are all on one fault has wide ones if its neighbours have other faults and the errors of its mechanisms are about 5°. With errors of 10° this holds only for a plain single fault, not for a cluster with some scatter; otherwise they are much too small ([why](../about/satsi.qmd#many-groups)). To give a cell of alike mechanisms a wide one, its mechanisms count as one where it has neighbours with mechanisms and the mean of their moment tensors, each of size 1, has a size of 0.87 or more: all are drawn together in the samples, and left out together where the `damping` is chosen. At the edges of a region in which the stress turns steadily, cells with few mechanisms are drawn toward the middle, and can be more wrong than their uncertainty says.
 - **One fault does not determine a stress:** do not read cells with a small `plane_spread`.
-- **No stress:** where the mechanisms of a group, with those of its neighbours, determine none, `phi` and the other values are NaN. Look at `phi`, as the uncertainties are NaN with `n_bootstrap=0` too. A `PoorFitWarning` comes only if no group has a stress.
+- **No stress:** where the mechanisms of a group, with those of its neighbours, determine none, `phi` is NaN. A `PoorFitWarning` comes only if no group has a stress.
 
 ### Before and after a mainshock {#before-after}
 
@@ -193,11 +193,10 @@ SHmax has no sense, so 179° and 1° are 2° apart:
 ```{python}
 before, after = stress["shmax_azimuth"]
 change = abs((after - before + 90) % 180 - 90)
-together = np.hypot(*stress["shmax_uncertainty"])
-print(f"{change:.0f} degrees, with an uncertainty of {together:.0f}")
+print(f"{change:.0f} degrees; uncertainties", *stress["shmax_uncertainty"].round())
 ```
 
-The stress changed if the change is larger than the two uncertainties together, the root of the sum of their squares. Take the events of a part of the region where the stress is alike, with the same faults active in both periods. For a map of the change, give `horizontal_spacing` too: the cells of one period are then neighbours, those before and after are not.
+A change that is smaller than the uncertainties of the two periods says nothing. Take the events of a part of the region where the stress is alike, with the same faults active in both periods. For a map of the change, give `horizontal_spacing` too: the cells of one period are then neighbours, those before and after are not.
 
 For a stress known to be steady, leave out `time_breaks`.
 

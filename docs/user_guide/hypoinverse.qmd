@@ -38,7 +38,7 @@ located = hypo.locate(sio.read_events("picks.xml"), sio.read_stations("stations.
 | `vp_vs_ratio`, `s_velocity_model` | none | The S velocities where the model has those of P alone: the ratio, or for a CRH file or a `CrustModel` a second one. |
 | `delays` | none | [Station delays](#station-residuals). |
 | `start_from` | `"catalog"` | An event starts at its epicentre and time; without an epicentre, or with `"station"`, below the station with the earliest P. |
-| `trial_depths` | none | Depth at which every event starts (m below the [stations' height](#depth-datum)); of several, the usable result with the smallest residuals stays. Without it, an event starts at its own depth, or at 5000 m if it has none or one above the model. The result can depend on it, above all for [shallow events](#shallow-events). |
+| `trial_depths` | none | Depth at which every event starts (m below the [stations' height](#depth-datum): 5000 under stations at 1500 m is 3500 m below sea level); of several, the usable result with the smallest residuals stays. Without it, an event starts at its own depth, or at 5000 m if it has none or one above the model. The result can depend on it, above all for [shallow events](#shallow-events). |
 | `fix_depth` | False | Hold the depth at the start. An origin above the model, such as that of an event under a mountain, is held at the model top. An event without a depth is not located: give `trial_depths`. |
 | `min_picks` | 4 | Fewest picks that locate an event. Picks of a weight above 0.1 count (the mean weight is 1); `used_phase_count` counts those of any weight. |
 | `pick_uncertainty` | 0.1 | Error of a pick (s) from which ERH and ERZ are computed, whatever the picks' own uncertainties. |
@@ -244,7 +244,7 @@ Each arrival's `time_correction` is its delay (none where 0). A station is named
 
 ## Stations far from sea level {#depth-datum}
 
-The depths of a layered model are below sea level, as everywhere in seis: for each event the model is cut at the mean elevation of the stations closest to its start, or its top layer is extended up to there. That height is the `depth_datum`: all stations of the event count as standing on it, and no source can be above it. Here the example is lifted by 2000 m, the stations and the layers:
+The depths of a layered model are below sea level, as everywhere in seis: for each event the model is cut at the mean elevation of the stations closest to its start (up to five that have a pick of it, also one without weight), or its top layer is extended up to there. That height is the `depth_datum`: all stations of the event count as standing on it, and no source can be above it. Here the example is lifted by 2000 m, the stations and the layers:
 
 ```{python}
 from seis import core
@@ -397,7 +397,7 @@ The names are Hypoinverse's, the defaults too; lengths are in m, times in s. The
 | `wtvals` | (1.0, 0.75, 0.5, 0.25) | Weights of the codes 0 to 3. Without pick uncertainties every pick has code 0. |
 | `swt` | 1 | Weight of S beside P. |
 | `posb` | 0 | Constant (s) added to the S times that `vp_vs_ratio` gives, for a `CrustModel` only. |
-| `ielmin` | -120 | Lowest station (m above sea level) that counts for the [depth datum](#depth-datum). No effect in a gradient model, which has none. |
+| `ielmin` | -120 | Lowest station (m above sea level) that counts for the [depth datum](#depth-datum); without one the closest station does. No effect in a gradient model, which has none. |
 | `itrlim` | 20 | Iterations, 1 or more with `fix_depth`, after which the location ends as soon as the RMS is near its smallest value, with the remark `#`. It is no hard limit. |
 | `dquit` | 40 | A step shorter than this (m) ends the location, |
 | `drqt` | 0.001 | and so does a change of the RMS by less than this (s). |

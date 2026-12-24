@@ -153,7 +153,7 @@ Program model files read the same way. A file of one wave needs the velocities o
 print(sio.read_velocity_model(folder / "model.crh", vp_vs_ratio=1.73))
 ```
 
-Every program's `velocity_model` also takes a path. Where the file needs an option, read it with `read_velocity_model` first and give the model.
+Every program's `velocity_model` also takes a path. Where the file needs an option, read it with `read_velocity_model` first and give the model. As a table its depths count as below sea level; those in a Hypoinverse file are below the ground, so [shift them](hypoinverse.qmd#depth-datum), or give `hypo.locate` the path.
 
 ### Models with gradients {#gradients}
 

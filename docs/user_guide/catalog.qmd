@@ -402,7 +402,7 @@ This takes the parameters as known, so the true range is wider even where the mo
 
 ## The orientation of faults {#planes}
 
-`catalog.event_planes` fits a plane to the events around each event, up to `max_separation` from it. Where events are on a fault, that is the orientation of the fault, without a focal mechanism. It needs no magnitudes, but relocated events, as errors of location as large as the fault hide it, and their errors: it moves all events at random within these, 1000 times, and keeps the planes that at least 80 % of these samples have.
+`catalog.event_planes` fits a plane to the events around each event, up to `max_separation` from it. Where events are on a fault, that is the orientation of the fault, without a focal mechanism. It needs no magnitudes, but relocated events with their location errors: errors as large as the fault hide it. It moves all events at random within them, 1000 times, and keeps the planes that at least 80 % of these samples have.
 
 Two made-up faults that meet, with 400 events each:
 
@@ -480,7 +480,7 @@ plt.show()
 ```
 
 - **Too small** a distance leaves too few events around each one: a plane needs `min_events` (8), and errors of location are large compared with the distance.
-- **Depth errors larger than those of the epicentre** make the dip too steep where a fault ends within `max_separation`, and `normal_uncertainty` doesn't show it. On a made-up fault of 300 by 150 m with a dip of 60 degrees, and errors of 5 m and 32 m in depth, the dip was 75 degrees with a `normal_uncertainty` of 2. Events along a line get a vertical plane from a depth error of about three times the horizontal one on. On a fault much larger than `max_separation` the dip is right ([numbers](../about/catalog.qmd#depth-errors)).
+- **Depth errors larger than the horizontal ones** make the dip too steep where a fault ends within `max_separation`: by 15 degrees on a small one, with a `normal_uncertainty` of 2 ([numbers](../about/catalog.qmd#depth-errors)). Other distances can give the same wrong dip. Compare the depth errors with the size of the fault, as [below](#check-faults).
 - **Too large** a distance mixes faults. Events near the place where they meet then have no plane, or one that belongs to neither fault. `normal_uncertainty` doesn't show this (it is about 1 degree there), as it is of the errors of location only.
 
 The options to know:
@@ -517,7 +517,7 @@ faults, members = catalog.fault_planes({"events": relocated})
 faults.round(2)
 ```
 
-Each fault is a rectangle: its centre (`latitude`, `longitude`, `depth` in m), its `length` along the strike and `width` along the dip (m). It is the one that events with this scatter fill evenly, so a few stray events hardly change it, and some events lie outside. In made-up catalogs of three faults with 10 % scattered events and location errors of 50 or 200 m, length and width were typically 2 to 7 % off. Where the events crowd in the middle of a fault, it is smaller than the fault. If every fault has a dip near 0, look at the depths: they are in km instead of m, or most were fixed. One level plane across a whole region is no fault either: with few events, spread evenly over an area much wider than the seismogenic layer is thick, the layer itself is returned, with a `plane_fraction` near 1 and a `thickness` of kilometres. `members` has the fault of each event, −1 for none:
+Each fault is a rectangle: its centre (`latitude`, `longitude`, `depth` in m), its `length` along the strike and `width` along the dip (m). It is the one that events with this scatter fill evenly, so a few stray events hardly change it, and some events lie outside. In made-up catalogs of three faults with 10 % scattered events and location errors of 50 or 200 m, length and width were typically 2 to 7 % off. Where the events crowd in the middle of a fault, it is smaller than the fault. If every fault has a dip near 0, look at the depths: they may be in km instead of m, or fixed. If it is one plane across the whole region with a `thickness` of kilometres, it is more likely the seismogenic layer than a fault, even with a `plane_fraction` near 1. `members` has the fault of each event, −1 for none:
 
 ```{python}
 members.head().round(2)
@@ -563,7 +563,11 @@ plt.show()
 - `thickness` is how far the events are from the plane (m, root mean square). If it is several times the location errors, this is a zone of several faults or a bent one, for which `event_planes` says more, however high the `plane_fraction`.
 - `membership` of an event is the part of these trials in which it was on the plane. In made-up catalogs 97 % of the events with 0.95 or more were on that fault, but only half to two thirds of those below 0.6.
 
-**Depth errors.** Compare the `width` of a fault with the depth errors of its events. If these are larger than the horizontal errors and more than about a tenth of the width, the dip is too steep, and `normal_uncertainty` often doesn't hold the true normal: with errors of 5 m and 32 m in depth, a made-up fault of 150 m width and a dip of 60 degrees came out with 69 degrees ([numbers](../about/catalog.qmd#depth-errors)). A steep plane less than about four depth errors wide may be no fault at all: the errors alone make events along a line, or of one source, that wide.
+**Depth errors.** Compare the `width` of a fault with the depth errors of its events, where these are larger than the horizontal ones ([numbers](../about/catalog.qmd#depth-errors)):
+
+- Above about a tenth of the width, expect a dip that is some degrees too steep.
+- From about a fifth on, don't use the dip: the true normal is mostly outside `normal_uncertainty`.
+- A steep plane less than about four depth errors wide may be no fault. The errors alone spread events along a line, or of one source, that far.
 
 **What is missed.** A fault that is not in the table can still be there. In made-up catalogs of three faults that often cross, 76 % of the faults were found with location errors of 50 m, and 39 % with 200 m ([more cases](../about/catalog.qmd#known-faults)). Three options change that:
 
@@ -577,7 +581,7 @@ Ten events are enough for a fault that is alone in its catalog. Beside larger fa
 
 [Two sequences in Switzerland](../about/catalog.qmd#swiss-sequences) show both sides: a real fault that the trials don't find, and a zone that looks like one sure fault.
 
-Two parallel faults closer than about four times the distance between neighbouring events on them, or two that cross at less than about 30 degrees, can come as one plane between them.
+Two faults can come as one plane between them if they cross at less than about 30 degrees, or if they are parallel and closer than about five times the distance between neighbouring events on them. Check the `thickness` for signs of it.
 
 ## Faults against mechanisms and stress {#mechanisms}
 

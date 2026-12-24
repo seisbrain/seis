@@ -148,7 +148,7 @@ stack
 | `concatenate(seed_id=None)` | puts the stations of a window into one patch, whose channels `correlate` pairs |
 | `wf.reject_windows` | takes a channel out of a window with an earthquake or a glitch, and a dead one |
 | `detrend`, `taper` | leave no step at the ends of a window |
-| `whiten` | lets all frequencies of the band count alike, not the microseisms alone |
+| `whiten` | lets all frequencies of the band count alike, not the microseisms alone. The band is four frequencies: two, as `(0.1, 1.0)`, also keep what is above 1 Hz, with a gain that falls to 0 at the highest frequency |
 | `normalize(norm="bit")` | keeps the sign of each sample alone, so that nothing loud counts more; `norm="l1", window=60.0` divides by the mean amplitude of the minute about it instead |
 | `correlate(max_lag=30)` | correlates every channel with every other, up to 30 s on both sides |
 | `wf.stack` | averages each pair over the windows that have it |

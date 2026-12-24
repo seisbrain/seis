@@ -663,6 +663,13 @@ def test_fits_of_a_csv(tmp_path):
 
     assert len(found(fits)) == 2 * 2 * 8 and found(read) == found(fits)
     assert found(read)[0][0] == "XX.S000..HH"
+    # pandas reads a long file in parts: numbers in one, text in another.
+    mixed = (
+        read["event_id"]
+        .astype(object)
+        .where(read.index % 2 == 0, read["event_id"].astype(str))
+    )
+    assert found(read.assign(event_id=mixed)) == found(fits)
     with pytest.raises(ValueError, match=r"^fits\.event_id: must be text, got 0\.0 "):
         found(read.astype({"event_id": float}))
     # A location 00 must be read as text, as it goes into the catalog.

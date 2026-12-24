@@ -397,6 +397,39 @@
       "subtitle": "Made-up records over known ground",
       "synthetic": true,
       "title": "Synthetic: a velocity profile from noise and shots"
+    },
+    {
+      "description": "Phase velocities of surface waves from the same shots on a line of geophones and on two fibre cables, and the S velocities below, against a published study and a borehole.",
+      "path": "studies/31-hornsby-bend-surface-waves/",
+      "programs": [
+        "Surface waves · Dispersion"
+      ],
+      "recorded": "at the end of the run",
+      "region": "Austin, Texas, USA",
+      "run_date": "2026-12-23",
+      "seis_commit": "1e99bfe49926b8dd5e358d983ac52949eb7a425a",
+      "seis_version": "0.0.1",
+      "slug": "31-hornsby-bend-surface-waves",
+      "subtitle": "Hammer and vibrator shots of 18 December 2020",
+      "title": "Hornsby Bend: geophones and fibre cables"
+    },
+    {
+      "description": "A year of noise at 20 stations around a mine in Utah, turned into the phase velocity of each pair of stations and compared with the published velocity of the same pair.",
+      "path": "studies/32-utah-ambient-noise/",
+      "programs": [
+        "Process · Waveforms",
+        "Process · Responses",
+        "Process · Cross-correlation",
+        "Surface waves · Dispersion"
+      ],
+      "recorded": "at the end of the run",
+      "region": "Utah, United States",
+      "run_date": "2026-12-23",
+      "seis_commit": "1e99bfe49926b8dd5e358d983ac52949eb7a425a",
+      "seis_version": "0.0.1",
+      "slug": "32-utah-ambient-noise",
+      "subtitle": "November 2007 to October 2008",
+      "title": "Utah: phase velocities from noise"
     }
   ]
 }

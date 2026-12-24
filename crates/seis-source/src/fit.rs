@@ -23,7 +23,8 @@
 //!    SourceSpec reports them (`p = 3`); a fixed parameter has none (NaN).
 //! 4. Derived parameters: `M0`, the source radius, the static stress drop,
 //!    the quality factor `T / t*`, the radiated energy (Boatwright et al.
-//!    2002; Lancieri et al. 2012) with the finite-bandwidth correction, the
+//!    2002; Lancieri et al. 2012) up to the last frequency with a weight
+//!    above [`WEIGHT_CUT`], with the finite-bandwidth correction, the
 //!    apparent stress and the energy magnitude. The finite-bandwidth
 //!    correction of the energy is that of the fitted shape
 //!    ([`Shape::energy_fraction`]).
@@ -39,7 +40,7 @@ use crate::model::{
     S_TO_P_ENERGY, Shape, Spreading, apparent_stress, energy_magnitude, moment_coefficient,
     quality_factor, seismic_moment, source_radius, static_stress_drop,
 };
-use crate::spectrum::{MAX_CELLS, MAX_FREQUENCIES, MAX_ROWS};
+use crate::spectrum::{MAX_CELLS, MAX_FREQUENCIES, MAX_ROWS, WEIGHT_CUT};
 
 /// Default density at the source and the stations (kg/m³), SourceSpec's
 /// ``rho_source``.
@@ -52,7 +53,8 @@ pub const ENERGY_STATUS: [(i64, &str); 6] = [
     (1, "no fit (status 1, 2 or 5)"),
     (
         2,
-        "fewer than 2 fitted frequencies with a finite noise spectrum",
+        "fewer than 2 fitted frequencies with a finite noise spectrum \
+         up to the last with a weight above 0.2",
     ),
     (
         3,
@@ -754,8 +756,11 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
     let ts_low = ts - e_ts;
     let tt = x.travel_time[i];
     let quality = quality_factor(tt, ts);
-    // Radiated energy, with the noise energy subtracted.
-    let band: Vec<usize> = (0..n).filter(|&k| un[k].is_finite()).collect();
+    // Radiated energy, with the noise energy subtracted. Beyond the last
+    // frequency with a weight there is noise only, which exp(2π f t*) raises
+    // over the energy of the source.
+    let end = w.iter().rposition(|&v| v > WEIGHT_CUT).map_or(0, |k| k + 1);
+    let band: Vec<usize> = (0..end).filter(|&k| un[k].is_finite()).collect();
     let pick = |v: &[f64]| band.iter().map(|&k| v[k]).collect::<Vec<f64>>();
     let (energy, energy_status) = if band.len() >= 2 {
         let (fb, gb) = (pick(&f), pick(&g));
@@ -1363,6 +1368,17 @@ mod tests {
         assert_eq!(fits[0].status, 1);
     }
 
+    /// The S-wave energy of [`case`], the closed form of the whole ω² spectrum:
+    /// 8π C² ρ β (1 + 1/15.6) π³ Ω0² fc³ (C = 1/2: the average radiation pattern
+    /// over the ray's, both 0.62, divided by F = 2; Ω0 the distance-corrected
+    /// plateau).
+    fn closed_energy(mw: f64, fc: f64) -> f64 {
+        let omega0 =
+            seismic_moment(mw) / moment_coefficient(2700.0, 3500.0, 2700.0, 3500.0, 2.0, 0.62);
+        let integral = crate::model::brune_velocity_integral(omega0, fc);
+        8.0 * PI * 0.25 * 2700.0 * 3500.0 * (1.0 + 1.0 / 15.6) * integral
+    }
+
     #[test]
     fn spectra_fits_recover_the_source_and_its_energy() {
         let c = case(2.8, 3.0, 0.015, 20_000.0, 2);
@@ -1389,20 +1405,9 @@ mod tests {
             7.0 / 16.0 * fit.m0.value / radius.powi(3),
             max_relative = 1e-5
         );
-        // The energy of the band, corrected for its finite width, is the
-        // closed form of the whole ω² spectrum: S waves, 8π C² ρ β (1 + 1/15.6) π³ Ω0² fc³
-        // (C = 1/2: the average radiation pattern over the ray's, both 0.62,
-        // divided by F = 2, so C² = 0.25; Ω0 the distance-corrected
-        // plateau), less the 1e-12 noise energy.
-        let omega0 =
-            seismic_moment(2.8) / moment_coefficient(2700.0, 3500.0, 2700.0, 3500.0, 2.0, 0.62);
-        let closed = 8.0
-            * PI
-            * 0.25
-            * 2700.0
-            * 3500.0
-            * (1.0 + 1.0 / 15.6)
-            * crate::model::brune_velocity_integral(omega0, 3.0);
+        // The energy of the band, corrected for its finite width, less the
+        // 1e-12 noise energy.
+        let closed = closed_energy(2.8, 3.0);
         assert_relative_eq!(fit.energy, closed * (1.0 - 1e-12), max_relative = 2e-3);
         assert_relative_eq!(fit.me, energy_magnitude(closed), epsilon = 1e-3);
         let mu = 2700.0 * 3500.0f64.powi(2);
@@ -1412,6 +1417,30 @@ mod tests {
             max_relative = 1e-12
         );
         assert_eq!(fits[1], fit);
+    }
+
+    /// White noise, 5 % stronger in the signal's window than in its own: where
+    /// it is all there is, exp(2π f t*) would make most of the energy of it.
+    #[test]
+    fn the_energy_ends_at_the_last_weight() {
+        let mut c = case(2.8, 3.0, 0.08, 20_000.0, 1);
+        let level = 3e-4 * c.signal[[0, 0]];
+        for (k, &f) in c.f.clone().iter().enumerate() {
+            c.signal[[0, k]] = c.signal[[0, k]].hypot(1.05 * level);
+            c.noise[[0, k]] = level;
+            c.weight[[0, k]] = if f < 12.0 { 1.0 } else { 1e-9 };
+        }
+        let p = FitParams {
+            fc: Some((0.3, 30.0)),
+            ..FitParams::default()
+        };
+        let fit = fit_spectra(&inputs(&c), &p).unwrap()[0];
+        assert_eq!((fit.status, fit.energy_status), (0, 0));
+        assert_relative_eq!(fit.energy, closed_energy(2.8, 3.0), max_relative = 0.02);
+        // Without a weight above the cut no frequency counts.
+        c.weight.fill(WEIGHT_CUT);
+        let fit = fit_spectra(&inputs(&c), &p).unwrap()[0];
+        assert_eq!((fit.status, fit.energy_status), (0, 2));
     }
 
     #[test]

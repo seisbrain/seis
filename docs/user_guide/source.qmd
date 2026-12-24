@@ -167,11 +167,13 @@ fixed = source.fit_spectra(
 pd.DataFrame({"fc_free": fits.fc, "fc_fixed": fixed.fc, "misfit_free": fits.misfit, "misfit_fixed": fixed.misfit}).round(3).head()
 ```
 
+**Noise lowers the energy too.** In made-up events with a t\* of 0.02 to 0.08 s the median `energy` was 0.83 to 0.95 of the true one at an `snr` of about 16, and 0.66 to 0.77 at one of 4 to 5; the event's `me` came out up to 0.06 and 0.13 too low ([table](../about/source.qmd#energy-and-noise)).
+
 **Missing energy.** A fit with status 0 can have no radiated energy: `energy`, `me` and `apparent_stress` are NaN, and `energy_status` says why:
 
 | `energy_status` | Cause |
 |---|---|
-| 2 | fewer than two fitted frequencies with a finite noise spectrum |
+| 2 | fewer than two fitted frequencies with a finite noise spectrum, up to the last with a weight above 0.2 |
 | 3 | the noise window's energy is at least the signal's (noisy records, or other arrivals in the noise window) |
 | 4 | the integrals overflow |
 | 5 | the [spectral shape](#spectral-shape) has no finite energy (`n` at or near 1.5 or below) or a corner too gradual to evaluate |

@@ -74,7 +74,7 @@ $$
 E_R = \frac{8\pi \, \rho_r v_r \, (1 + q_\phi)}{F^2 \, \Phi} \int_{f_1}^{f_2} (2\pi f)^2 \, G(R, f)^2 \left[ U(f)^2 - U_N(f)^2 \right] e^{2\pi f t^*} \, \mathrm{d}f,
 $$
 
-where $E_R$ is in J, $U_N$ is the noise spectrum, $f_1$ and $f_2$ are the lowest and highest fitted frequencies (integrated by the trapezoid rule on the log grid), and $1 + q_\phi$ is $1 + q$ for P and $1 + 1/q$ for S, with $q = 15.6$ the ratio of S to P energy [@boatwright1984; @boatwright1986], as in the total from P waves alone, $E_R = (1 + q) E_R^P$ [@choy2012, eq. 7]. $\Phi$ is the share of the spectrum's energy below $f_2$ [@dibona1988; @ide2001]; for the Brune shape [@lancieri2012, eq. 4]
+where $E_R$ is in J, $U_N$ is the noise spectrum, $f_1$ is the lowest fitted frequency and $f_2$ the last one with a weight above 0.2 (integrated by the trapezoid rule on the log grid; with a `weighting` of `"no_weight"`, up to the last fitted one), and $1 + q_\phi$ is $1 + q$ for P and $1 + 1/q$ for S, with $q = 15.6$ the ratio of S to P energy [@boatwright1984; @boatwright1986], as in the total from P waves alone, $E_R = (1 + q) E_R^P$ [@choy2012, eq. 7]. $\Phi$ is the share of the spectrum's energy below $f_2$ [@dibona1988; @ide2001]; for the Brune shape [@lancieri2012, eq. 4]
 
 $$
 \Phi = \frac{2}{\pi} \left( \arctan x - \frac{x}{1 + x^2} \right), \qquad x = \frac{f_2}{f_c},
@@ -187,6 +187,21 @@ Otherwise, ML differs between agencies because of:
 - **Current SciPy.** SourceSpec 1.8's `ssp_build_spectra` imports `scipy.integrate.cumtrapz`, which SciPy 1.14 removed. The tests supply `cumulative_trapezoid` under that name for the import only; a full SourceSpec run needs the same around its first import of `ssp_build_spectra` (for example `unittest.mock.patch.object(scipy.integrate, "cumtrapz", scipy.integrate.cumulative_trapezoid, create=True)`).
 - **Current Matplotlib.** Its `ssp_setup.configure` exits on Matplotlib 3.9 or newer. The tests build SourceSpec's configurations directly and never call it. For a full SourceSpec run with plotting off, wrap `configure` in `unittest.mock.patch.object(ssp_setup, "_check_library_versions")`.
 
+### Energy and noise {#energy-and-noise}
+
+Noise adds to a spectrum above its corner, and the fit answers with a t\* too small, so energies come out low. S-wave energies of five made-up events of Mw 3 with fc = 5 Hz, at 24 stations with white noise:
+
+| t\* (s) | Median `snr` | Energy over the true one: 10 %, median and 90 % of the fits | $M_e$ less the true one |
+|---|---|---|---|
+| 0.02 | 15 | 0.90, 0.95, 1.00 | −0.02 to −0.01 |
+| 0.02 | 4 | 0.61, 0.77, 0.88 | −0.10 to −0.07 |
+| 0.05 | 16 | 0.84, 0.88, 0.93 | −0.04 to −0.03 |
+| 0.05 | 4 | 0.59, 0.71, 0.83 | −0.11 to −0.08 |
+| 0.08 | 17 | 0.77, 0.83, 0.90 | −0.06 to −0.05 |
+| 0.08 | 5 | 0.52, 0.66, 0.87 | −0.13 to −0.10 |
+
+Integrated over the whole band, the energies of the last row were 0.50, 5.69 and 27.78 times the true one, and half of the fits had none.
+
 ### Spectral shapes {#spectral-shapes}
 
 The shape changes what fc means: at fc the Brune spectrum is at half its plateau, Boatwright's at 1/√2 and the general shape at `2^(−1/γ)`, and a steeper fall-off moves the fitted corner. The radius constants `k` [@brune1970; @kaneko2014; @madariaga1976] were derived for ω² circular sources and are applied to every shape unchanged, so corner frequencies, radii and stress drops are comparable only between fits of one shape. @abercrombie1995 found the ω⁻² model a good average for her borehole data, with real scatter in n.
@@ -202,6 +217,7 @@ The shape changes what fc means: at fc the Brune spectrum is at half its plateau
 - A P window ends at the S pick, also when S follows P closely (SourceSpec's would then end before P).
 - Mw has no bounds; SourceSpec keeps it within 10 % of the values at the low frequencies, which is nothing for an Mw near 0.
 - The limits given for fc hold; SourceSpec widens them to its starting fc.
+- The integral of the radiated energy ends at the last frequency with a weight above 0.2. SourceSpec's goes on over the whole band by default (`Er_freq_range`), where $e^{2\pi f t^*}$ raises the noise over the energy of the source ([numbers](#energy-and-noise)).
 - A parameter that is fixed has no uncertainty (NaN), nor has what follows from it alone.
 - The fit is a grid search followed by bounded Levenberg–Marquardt, not TNC. $f_c$ and $t^*$ trade off, and some spectra have two minima of nearly the same misfit, one of them often at the upper bound of $f_c$. seis takes the lower one, and flags the fit (status 4) if that is at the bound; SourceSpec's TNC can end at the other.
 - Stress drop and apparent stress are in Pa (SourceSpec: MPa); the apparent-stress interval is fixed.
@@ -225,6 +241,6 @@ The shape changes what fc means: at fc the Brune spectrum is at half its plateau
 
 ## Limits
 
-Not included: a fitted fall-off `n` (see [Spectral shapes](#spectral-shapes)), teleseismic magnitudes (mb, Ms, mB, Mwp), duration magnitude, moment-tensor inversion, station-specific radiation patterns from focal mechanisms, attenuation models other than a constant t* per spectrum, a frequency band of its own for the radiated energy, a correction of it for what is below the band (SourceSpec, too, corrects above the band only), station corrections and the Richter (1935) `−log A0` table.
+Not included: a fitted fall-off `n` (see [Spectral shapes](#spectral-shapes)), teleseismic magnitudes (mb, Ms, mB, Mwp), duration magnitude, moment-tensor inversion, station-specific radiation patterns from focal mechanisms, attenuation models other than a constant t* per spectrum, a frequency band to choose for the radiated energy, a correction of it for what is below the band (SourceSpec, too, corrects above the band only), station corrections and the Richter (1935) `−log A0` table.
 
 ## References

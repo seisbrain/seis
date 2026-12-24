@@ -62,36 +62,38 @@ def test_fits_recover_the_truth():
     np.testing.assert_allclose(high, mu_er / m0_low, rtol=1e-9)
 
 
-def test_radiated_energy_matches_the_brune_closed_form():
-    """SourceSpec's S-wave energy of a Brune source,
+def brune_energy(d, k: int) -> float:
+    """SourceSpec's S-wave energy of the Brune source of event ``k``,
     ``8π ρ β F⁻² ∫ (2π f r Ω(f))² df (1 + 1/15.6)`` with the attenuation
-    removed, is ``8π ρ β F⁻² π³ (r Ω0)² fc³ (1 + 1/15.6)`` over the whole
-    band; the band-limited estimate with the finite-bandwidth correction
-    is within 8% of it (the correction uses the fitted fc, 1.5% off at
-    most, and the noise and smoothing add the rest)."""
-    fits = s_fits()
-    d = dataset()
-    refs = C.origins(T.to_tables(d.catalog))
+    removed, over all frequencies: ``8π ρ β F⁻² π³ (r Ω0)² fc³ (1 + 1/15.6)``."""
     rho, free, rad = 2500.0, 2.0, 0.62
-    beta_r = velocity_at(d.model, 0.0, "S")
-    for e, row in d.truth.iterrows():
-        f = fits[fits.event_id == row.event_id]
-        beta_s = velocity_at(d.model, refs.loc[row.event_id, "depth"], "S")
-        coeff = 4 * np.pi * rho * beta_s**2.5 * beta_r**0.5 / (free * rad)
-        r_omega0 = row.m0 / coeff
-        er = (
-            8
-            * np.pi
-            * rho
-            * beta_r
-            / free**2
-            * np.pi**3
-            * r_omega0**2
-            * FC[e] ** 3
-            * (1 + 1 / 15.6)
-        )
-        np.testing.assert_allclose(f.energy, er, rtol=0.08)
+    row = d.truth.iloc[k]
+    depth = C.origins(T.to_tables(d.catalog)).loc[row.event_id, "depth"]
+    beta_s, beta_r = velocity_at(d.model, depth, "S"), velocity_at(d.model, 0.0, "S")
+    coeff = 4 * np.pi * rho * beta_s**2.5 * beta_r**0.5 / (free * rad)
+    integral = np.pi**3 * (row.m0 / coeff) ** 2 * row.fc**3
+    return 8 * np.pi * rho * beta_r / free**2 * integral * (1 + 1 / 15.6)
+
+
+def test_radiated_energy_matches_the_brune_closed_form():
+    """The band-limited estimate with the finite-bandwidth correction is within
+    8% (the correction uses the fitted fc, 1.5% off at most, and the noise and
+    smoothing add the rest)."""
+    fits, d = s_fits(), dataset()
+    for e, event_id in enumerate(d.truth.event_id):
+        f = fits[fits.event_id == event_id]
+        np.testing.assert_allclose(f.energy, brune_energy(d, e), rtol=0.08)
         assert f.me.median() < MW[e]
+
+
+def test_noise_beyond_the_signal_adds_no_energy():
+    """At 30 Hz, undoing a t* of 0.08 s multiplies the energy of what is left of
+    the noise by 3.5 million."""
+    d = source_example(n_events=1, mw=3.0, fc=5.0, t_star=0.08, noise=5e-3)
+    spec = source.spectra(d.catalog, d.stream)
+    fits = source.fit_spectra(d.catalog, d.inventory, d.model, spec)
+    assert (fits.energy_status == 0).all()
+    np.testing.assert_allclose(fits.energy, brune_energy(d, 0), rtol=0.3)
 
 
 def test_one_station_has_no_uncertainty():

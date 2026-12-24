@@ -169,7 +169,7 @@ pd.DataFrame({
 })[1:].round(2)
 ```
 
-The stack goes straight into [`surface.measure_dispersion`](surface.qmd#measure-curves-from-noise). For [dv/v](dvv.qmd), make a stack for each period; `starttime` in the table is that of the first window in it. `window_step=3600` would start a period every hour:
+The stack goes straight into [`surface.measure_dispersion`](surface.qmd#measure-curves-from-noise). For [dv/v](dvv.qmd), make a stack for each period; `time_min` in the table is that of the first window in it. `window_step=3600` would start a period every hour:
 
 ```{python}
 pair = {"source_seed_id": "XX.A..HHZ", "seed_id": "XX.D..HHZ"}
@@ -178,8 +178,8 @@ from seis import dvv
 periods = wf.stack(correlations, window_length=6 * 3600)
 dvv.stretching(
     stack.select(**pair), periods.select(**pair),
-    lag_window=(8.0, 28.0), freqmin=0.1, freqmax=1.0,
-)[["starttime", "dvv", "dvv_error", "cc"]]
+    lag_window=(8.0, 28.0), frequency_min=0.1, frequency_max=1.0,
+)[["time_min", "dvv", "dvv_uncertainty", "cc"]]
 ```
 
 Along a fibre the channels have distances instead of ids. `distance=0.0` correlates all with the first, as if a shot were fired there; `distance=None` correlates all pairs:
@@ -234,8 +234,8 @@ print("arrivals (s):", peak, "true:", along[[10, 20, 30]] / 400.0)
 | `merge()` | `chunk(time=None)`: joins over overlaps, not over gaps |
 | `detrend("linear")`, `detrend("demean")` | `detrend("time")`, `demean("time")` |
 | `taper(0.05)` | `taper(time=0.05)`: the same shape, at most one sample longer at each end |
-| `filter("bandpass", freqmin=1, freqmax=10)` | `pass_filter(time=(1.0, 10.0), zerophase=False)`. A band that reaches the Nyquist frequency is refused, where ObsPy makes a high-pass: write `time=(1.0, None)` |
-| `filter("bandpass", freqmin=2, freqmax=12, zerophase=True)` | `pass_filter(time=(2.0, 12.0))`: pads the ends first, and has no form without. In this band the samples within 3 s of an end can differ by more than the record's peak, the others by less than 1e-5 of it; a lower band reaches further in |
+| `filter("bandpass", frequency_min=1, frequency_max=10)` | `pass_filter(time=(1.0, 10.0), zerophase=False)`. A band that reaches the Nyquist frequency is refused, where ObsPy makes a high-pass: write `time=(1.0, None)` |
+| `filter("bandpass", frequency_min=2, frequency_max=12, zerophase=True)` | `pass_filter(time=(2.0, 12.0))`: pads the ends first, and has no form without. In this band the samples within 3 s of an end can differ by more than the record's peak, the others by less than 1e-5 of it; a lower band reaches further in |
 | `differentiate()`, `integrate()` | `differentiate("time")`, `integrate("time")`; the first and last samples of the derivative differ. As ObsPy's, it weakens high frequencies, by 24 % at a fifth of the sampling rate |
 | `resample(50.0)` | `resample(time=1 / 50)`, the sampling interval, without ObsPy's window. Exact only where the new interval divides the length of the record: 6000 samples at 100 Hz, not the 6001 that `select` gives for a minute. Else amplitudes come out up to 19 % low at a fifth of the new rate. For a whole factor use `decimate(time=2)` |
 | `decimate(4)` | `decimate(time=4)`: filters without a delay, where ObsPy's low-pass delays the signal |

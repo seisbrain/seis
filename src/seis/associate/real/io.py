@@ -38,7 +38,7 @@ _M_PER_KM = 1000.0
 #: The phases REAL reads of a travel-time table, and the columns it needs
 #: beside a vertical slowness or a takeoff angle.
 _TABLE_PHASES = ("P", "S")
-_TABLE_COLUMNS = ("phase", "depth", "distance", "time", "ray_parameter")
+_TABLE_COLUMNS = ("phase", "depth", "distance", "travel_time", "ray_parameter")
 
 
 def _text(path, text) -> str:
@@ -311,13 +311,14 @@ def _table(d: dict) -> pd.DataFrame:
             "over the same increasing distances"
         )
     scale = {
-        "time": 1.0,
+        "travel_time": 1.0,
         "ray_parameter": 1.0 / _M_PER_DEGREE,
         "vertical_slowness": 1.0 / _M_PER_KM,
     }
     table = _nodes(_TABLE_PHASES, grid_z * _M_PER_KM, grid_x * _M_PER_DEGREE)
     for name, factor in scale.items():
-        table[name] = np.concatenate([d[f"p_{name}"], d[f"s_{name}"]]) * factor
+        of = "time" if name == "travel_time" else name
+        table[name] = np.concatenate([d[f"p_{of}"], d[f"s_{of}"]]) * factor
     table["phase_name"] = _str(np.concatenate([d["p_phase"], d["s_phase"]]))
     return table
 
@@ -384,7 +385,7 @@ def _table_columns(by_phase: dict[str, pd.DataFrame]) -> list[np.ndarray]:
     cannot have.
     """
     columns = [_floats(by_phase["P"], c) for c in ("distance", "depth")]
-    for name in ("time", "ray_parameter", "vertical_slowness"):
+    for name in ("travel_time", "ray_parameter", "vertical_slowness"):
         for phase, rows in by_phase.items():
             own = name in rows
             values = _floats(rows, name) if own else _vertical_slowness(rows)
@@ -419,7 +420,7 @@ def read_travel_time_table(path=None, *, text: str | None = None) -> pd.DataFram
     pandas.DataFrame
         A table like `seis.taup.travel_time_table()`'s, a row for each
         node and phase: ``phase`` (``"P"`` or ``"S"``), ``depth`` and
-        ``distance`` (m, at REAL's 111.19 km a degree), ``time`` (s),
+        ``distance`` (m, at REAL's 111.19 km a degree), ``travel_time`` (s),
         ``ray_parameter`` and ``vertical_slowness`` (s/m), and ``phase_name``,
         the file's name of the phase.
 

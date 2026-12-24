@@ -38,7 +38,7 @@ def _model96(model) -> str:
         "CONSTANT VELOCITY", "LINE08", "LINE09", "LINE10", "LINE11",
         " H VP VS RHO QP QS ETAP ETAS FREFP FREFS",
     ]  # fmt: skip
-    top = model["top"].to_numpy()
+    top = model["depth"].to_numpy()
     thick = np.append(np.diff(top), 0.0) / 1000.0
 
     def q(v):

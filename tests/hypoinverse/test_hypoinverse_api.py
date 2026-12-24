@@ -277,11 +277,12 @@ def test_free_trial_depths_near_a_layer_top_do_not_trap():
     vp = np.array([5000.0, 6000.0, 6600.0, 8000.0])
     model = velocity.layered_model([0.0, top, 15000.0, 30000.0], vp, vp / 1.75)
     data = make_synthetic(
-        model=model,
+        velocity_model=model,
         n_events=40,
         n_stations=20,
         station_radius=60000.0,
-        depth_range=(1000.0, 20000.0),
+        depth_min=1000.0,
+        depth_max=20000.0,
         seed=5,
     )
     truth = data.truth["depth"].to_numpy(float)
@@ -338,11 +339,12 @@ def test_free_trial_depths_near_a_thin_layer_start_below_it():
         [0.0, 5000.0, 5500.0, 18000.0, 32000.0], vp, vp / 1.75
     )
     data = make_synthetic(
-        model=model,
+        velocity_model=model,
         n_events=200,
         n_stations=20,
         station_radius=60000.0,
-        depth_range=(1000.0, 20000.0),
+        depth_min=1000.0,
+        depth_max=20000.0,
         seed=5,
     )
 
@@ -362,7 +364,7 @@ def test_layer_tops_of_s_do_not_start_an_event_without_s():
     event without S picks, whose result would then depend on the others."""
     vp, vs = np.array([5000.0, 5000.0, 7000.0]), np.array([2800.0, 3000.0, 4000.0])
     model = velocity.layered_model([0.0, 5000.0, 25000.0], vp, vs)
-    data = make_synthetic(model=model, n_events=2, n_stations=12, seed=3)
+    data = make_synthetic(velocity_model=model, n_events=2, n_stations=12, seed=3)
     both = to_catalog(data.catalog)
     event = both[0]
     event.picks = [p for p in event.picks if p.phase_hint != "S"]
@@ -574,7 +576,11 @@ def test_skipped_picks_are_named(dataset):
 def test_no_uncertainty_where_nothing_resolves_the_depth():
     """It was exactly 0 with an ``eigtol`` of 0, which is an error now."""
     ex = make_synthetic(
-        n_events=2, n_stations=9, depth_range=(100.0, 200.0), station_radius=8000.0
+        n_events=2,
+        n_stations=9,
+        depth_min=100.0,
+        depth_max=200.0,
+        station_radius=8000.0,
     )
     model = velocity.layered_model([0.0, 20000.0], [5000.0, 7000.0], [2900.0, 4000.0])
     kw = dict(trial_depths=0.0)
@@ -1116,11 +1122,12 @@ def test_shallow_events_need_a_shallow_start():
     data = make_synthetic(
         n_events=8,
         n_stations=14,
-        model=velocity.layered_model(
+        velocity_model=velocity.layered_model(
             [0.0, 3000.0, 10000.0, 20000.0, 32000.0], vp, vp / 1.75
         ),
         station_radius=60000.0,
-        depth_range=(20.0, 300.0),
+        depth_min=20.0,
+        depth_max=300.0,
         pick_noise=0.03,
         seed=5,
     )
@@ -1213,7 +1220,7 @@ def test_exported_files_are_the_inputs(dataset, tmp_path):
     io.write_archive(cat, dataset.inventory, tmp_path / "a.phs")
     io.write_stations(dataset.inventory, tmp_path / "a.sta")
     for wave in "PS":
-        io.write_crh(dataset.model, tmp_path / f"{wave}.crh", wave=wave)
+        io.write_crh(dataset.model, tmp_path / f"{wave}.crh", phase=wave)
     again, stations, _ = io.read_inputs(tmp_path / "a.sta", tmp_path / "a.phs")
     assert again.events["event_id"].tolist() == [str(k + 1) for k in range(len(cat))]
     got = locate(
@@ -1243,7 +1250,7 @@ def test_exported_files_are_the_inputs(dataset, tmp_path):
 
 def test_exports_say_what_the_files_cannot_hold(dataset, tmp_path):
     table = channel_table(dataset.inventory)
-    moved = pd.concat([table, table[:1].assign(latitude=1.0, start_date="2030-01-01")])
+    moved = pd.concat([table, table[:1].assign(latitude=1.0, time_min="2030-01-01")])
     with pytest.raises(ValueError, match=r"XX\.S000\.\.HHZ has several positions"):
         io.write_stations(moved, tmp_path / "x")
     delays = [("S001", "P", 0.1), ("S001", "S", 0.1)]
@@ -1256,8 +1263,8 @@ def test_exports_say_what_the_files_cannot_hold(dataset, tmp_path):
     )
     with pytest.raises(ValueError, match=r"one delay for P and S, XX\.S001 has"):
         io.write_delays(delays[:1], table, tmp_path / "x")
-    with pytest.raises(ValueError, match="wave: must"):
-        io.write_crh(dataset.model, tmp_path / "x", wave="Q")
+    with pytest.raises(ValueError, match="phase: must"):
+        io.write_crh(dataset.model, tmp_path / "x", phase="Q")
 
 
 def test_delays_of_a_table(dataset):

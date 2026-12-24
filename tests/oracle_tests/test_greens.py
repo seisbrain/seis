@@ -45,7 +45,7 @@ HSPEC96_TOLERANCE = 5e-4
 
 CRUST = pd.DataFrame(
     {
-        "top": [0.0, 2000.0, 20000.0],
+        "depth": [0.0, 2000.0, 20000.0],
         "vp": [4500.0, 6000.0, 7800.0],
         "vs": [2600.0, 3460.0, 4400.0],
         "density": [2400.0, 2700.0, 3300.0],
@@ -57,7 +57,7 @@ CRUST = pd.DataFrame(
 # Hadley and Kanamori's southern California model, no attenuation.
 SOCAL = pd.DataFrame(
     {
-        "top": [0.0, 5500.0, 16000.0, 32000.0],
+        "depth": [0.0, 5500.0, 16000.0, 32000.0],
         "vp": [5500.0, 6300.0, 6700.0, 7800.0],
         "vs": [3180.0, 3640.0, 3870.0, 4500.0],
         "density": [2400.0, 2670.0, 2800.0, 3300.0],

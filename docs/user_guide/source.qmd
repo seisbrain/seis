@@ -113,7 +113,7 @@ station_mag = next(
     if m.resource_id == contribution.station_magnitude_id
 )
 print(f"{station_mag.waveform_id.station_code}: Mw {station_mag.mag:.2f}, weight {contribution.weight:.3f}")
-cat.magnitudes[["event_id", "magnitude_type", "mag"]].round(2)
+cat.magnitudes[["event_id", "magnitude_type", "magnitude"]].round(2)
 ```
 
 The options (windows, frequency band, limits of fc and t*, radiation pattern, radius constant) are in the API reference of [`spectra`](../reference/source.spectra.qmd) and [`fit_spectra`](../reference/source.fit_spectra.qmd), and the rarely used parameters [below](#settings).
@@ -143,7 +143,7 @@ qc.drop(columns=["network", "location", "channel"]).round(3).head()
 
 The band can have gaps, so a corner between its ends is not necessarily well recorded.
 
-**t\* at a bound.** Where the spectrum asks for less (or more) attenuation than the limits of `t_star=` allow, `fits["t_star"]` equals the limit, and fc and the stress drop make up for it. Such a fit counts in the averages, as in SourceSpec. A station where it always happens points at its site or its response; with an `snr` below about 3 it can be noise. Leaving these fits out can make it worse. In 1,002 earthquakes near [Trona, California](../case-studies/trona-california.qmd), 29 % of the fits had t\* at the lower limit, under 1 % at some stations and 62 to 79 % at others. Without them the averages scattered more about their trend with magnitude: by 0.157 instead of 0.076 in log10 of fc, and by 0.343 instead of 0.205 in log10 of the stress drop.
+**t\* at a bound.** Where the spectrum asks for less (or more) attenuation than `t_star_min` (or `t_star_max`) allows, `fits["t_star"]` equals the limit, and fc and the stress drop make up for it. Such a fit counts in the averages, as in SourceSpec. A station where it always happens points at its site or its response; with an `snr` below about 3 it can be noise. Leaving these fits out can make it worse. In 1,002 earthquakes near [Trona, California](../case-studies/trona-california.qmd), 29 % of the fits had t\* at the lower limit, under 1 % at some stations and 62 to 79 % at others. Without them the averages scattered more about their trend with magnitude: by 0.157 instead of 0.076 in log10 of fc, and by 0.343 instead of 0.205 in log10 of the stress drop.
 
 **The uncertainties of a fit are too small** to be error bars. They are those of least squares with independent values, but the values of a smoothed spectrum depend on each other: made-up fits scattered 2 to 5 times as much, and the true fc lay within one uncertainty in 5 to 9 % of them ([numbers](../about/source.qmd#method)). The averages use them as weights, and have the spread between the stations as their own.
 
@@ -158,13 +158,13 @@ The band can have gaps, so a corner between its ends is not necessarily well rec
 
 A higher corner frequency suffers more. Trust corner frequencies of fits with an `snr` above about 10; the column `fc_snr` of `source_parameters` is the median of the fits that count for fc, so keep `params[params.fc_snr >= 5]` for fc, radius and stress drop. Don't use it for Mw, which noise hardly changes: in one test it threw away 52 good values to catch 3 bad ones. The windows matter too: `window_length` (5 s by default) should be several times 1/fc.
 
-**Small events: the fc–t\* trade-off.** When fc is near or above the top of the band, the corner and the attenuation both steepen the fall-off, so a lower fc with a lower t\*, or a higher fc with a higher t\*, fit about equally well. Many fits with fc at its upper bound (status 4), and stress drops that change systematically with magnitude, are this trade-off, not the source. Fix t\* with two equal limits, from a regional Q (t\* = travel time / Q) or from the larger events' fits, and compare fc and the misfit with the free fit; `fc=(f, f)` fixes fc the same way. A fixed parameter has no uncertainty and is never at a bound, and a wrong one is not seen: for an event with fc = 8 Hz and t\* = 0.02 s, half the true t\* gave 0.4 times the stress drop, and twice the true one 14 times. The bounds hold for every spectrum of the call, so this example fixes one t\* from the median travel time, a test of how fc depends on t\*; a constant Q, with t\* growing with each path's travel time, takes one call per group of similar travel times:
+**Small events: the fc–t\* trade-off.** When fc is near or above the top of the band, the corner and the attenuation both steepen the fall-off, so a lower fc with a lower t\*, or a higher fc with a higher t\*, fit about equally well. Many fits with fc at its upper bound (status 4), and stress drops that change systematically with magnitude, are this trade-off, not the source. Fix t\* with two equal limits, from a regional Q (t\* = travel time / Q) or from the larger events' fits, and compare fc and the misfit with the free fit; `fc_min=f, fc_max=f` fixes fc the same way. A fixed parameter has no uncertainty and is never at a bound, and a wrong one is not seen: for an event with fc = 8 Hz and t\* = 0.02 s, half the true t\* gave 0.4 times the stress drop, and twice the true one 14 times. The bounds hold for every spectrum of the call, so this example fixes one t\* from the median travel time, a test of how fc depends on t\*; a constant Q, with t\* growing with each path's travel time, takes one call per group of similar travel times:
 
 ```{python}
 q = 600.0  # a regional S-wave Q (assumed)
 t_fixed = float(fits.travel_time.median() / q)
 fixed = source.fit_spectra(
-    data.catalog, data.inventory, data.model, spec, t_star=(t_fixed, t_fixed)
+    data.catalog, data.inventory, data.model, spec, t_star_min=t_fixed, t_star_max=t_fixed
 )
 pd.DataFrame({"fc_free": fits.fc, "fc_fixed": fixed.fc, "misfit_free": fits.misfit, "misfit_fixed": fixed.misfit}).round(3).head()
 ```
@@ -243,7 +243,7 @@ Simulate the Wood-Anderson seismometer, then read the peak amplitude of each hor
 wa = source.wood_anderson(data.waveforms)
 cat = source.local_magnitudes(cat, data.inventory, wa)
 ml = cat.magnitudes.query("magnitude_type == 'ML'")
-ml[["event_id", "mag", "mag_uncertainty", "station_count"]].round(2)
+ml[["event_id", "magnitude", "magnitude_uncertainty", "station_count"]].round(2)
 ```
 
 ML comes out 0.3 to 0.4 above Mw (2.5 and 3.5) here: ML and Mw are different scales ([why](../about/source.qmd#ml-between-agencies)). Each average gives the outlying station (S007, lowest) weight 0, so 7 of the 8 stations count.
@@ -280,7 +280,7 @@ saturated = [
     for patch in records
 ]
 table = source.clipped_traces([*saturated, *data.waveforms.select(station="S00[1-9]")])
-table[table.clipped][["station", "channel", "starttime", "flat_samples"]]
+table[table.clipped][["station", "channel", "time_min", "flat_samples"]]
 ```
 
 The column `patch` says which patch of the spool a row is of. A dead channel is not marked: its `flat_samples` is 0. `flat_samples` is the number of samples at the largest value of the channel or at the smallest, whichever is more.
@@ -343,13 +343,13 @@ broad = good.remove_response(inv, output="VEL", pre_filt=(0.15, 0.3, 40, 45), wa
 # spec = source.spectra(catalog, broad)
 ```
 
-or keep the band inside them: `freqmin` at or above the second corner, `freqmax` at or below the third (`source.spectra(catalog, vel, freqmax=16)`). Otherwise `spectra` gives a `ResponseWarning`. It reads the attr `pre_filt` that `remove_response` writes, so it can't see the filter of records from a file or from ObsPy.
+or keep the band inside them: `frequency_min` at or above the second corner, `frequency_max` at or below the third (`source.spectra(catalog, vel, frequency_max=16)`). Otherwise `spectra` gives a `ResponseWarning`. It reads the attr `pre_filt` that `remove_response` writes, so it can't see the filter of records from a file or from ObsPy.
 
-**Records with few samples per second** are used up to 0.8 of their Nyquist frequency at most, whatever `freqmax` says (8 Hz at 20 samples/s, 40 Hz at 100): above it a digitizer's anti-alias filter falls off, and a fit would take that for attenuation. The filter of ObsPy's `decimate` falls off earlier, so give its records a `freqmax` of 0.6 of their Nyquist frequency. Used up to 0.8, those of a made-up event with fc = 4 Hz gave 7 times the true stress drop at 20 samples/s, and 36 to 71 times at 40.
+**Records with few samples per second** are used up to 0.8 of their Nyquist frequency at most, whatever `frequency_max` says (8 Hz at 20 samples/s, 40 Hz at 100): above it a digitizer's anti-alias filter falls off, and a fit would take that for attenuation. The filter of ObsPy's `decimate` falls off earlier, so give its records a `frequency_max` of 0.6 of their Nyquist frequency. Used up to 0.8, those of a made-up event with fc = 4 Hz gave 7 times the true stress drop at 20 samples/s, and 36 to 71 times at 40.
 
 ## Peak ground motion
 
-`peak_ground_motion` gives the largest absolute value of each channel of each patch, with the patch's `starttime`, in the records' units (velocity records give PGV in m/s); `horizontal_peaks` combines the two horizontal components of each instrument as gmprocess does:
+`peak_ground_motion` gives the largest absolute value of each channel of each patch, with the patch's `time_min`, in the records' units (velocity records give PGV in m/s); `horizontal_peaks` combines the two horizontal components of each instrument as gmprocess does:
 
 ```{python}
 pgv = source.peak_ground_motion(data.waveforms)
@@ -372,9 +372,9 @@ The rows of `peak_ground_motion` and `clipped_traces` follow the patches of a fi
 | SourceSpec | seis |
 |---|---|
 | stress drop and apparent stress in MPa | Pa |
-| fc bounds widened to the starting fc | the limits of `fc=` hold |
+| fc bounds widened to the starting fc | `fc_min` and `fc_max` hold |
 | a P and an S coefficient of the radiation pattern | `radiation`, that of the phase fitted |
-| each spectrum on its own log frequency grid | one grid from `freqmin` for every spectrum, so fits near the band edges can differ |
+| each spectrum on its own log frequency grid | one grid from `frequency_min` for every spectrum, so fits near the band edges can differ |
 | a P window can end before P when S follows closely | a P window ends at the S pick |
 | ML window from an envelope trigger, Bakun & Joyner by default | from the S pick (else P), Hutton & Boore by default |
 

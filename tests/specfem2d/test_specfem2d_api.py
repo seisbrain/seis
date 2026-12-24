@@ -26,8 +26,8 @@ CABLE = sf2.cable([700.0, 900.0], 1.0, spacing=10.0, gauge_length=10.0)
 
 
 def small(**more) -> sf2.Mesh:
-    section = sf2.section(MODEL, x=(0.0, 1200.0), max_depth=600.0)
-    return sf2.mesh(section, **{"max_frequency": 10.0, **more})
+    section = sf2.section(MODEL, x=(0.0, 1200.0), depth_max=600.0)
+    return sf2.mesh(section, **{"frequency_max": 10.0, **more})
 
 
 def test_a_mesh_follows_the_layers():
@@ -55,14 +55,14 @@ def test_the_default_mesh():
 def test_a_coarse_mesh_is_an_error():
     m = small()
     with pytest.raises(ValueError, match=r"must be at most 15 Hz, got 16"):
-        sf2.Mesh(m.x, m.depth, m.material, m.materials, max_frequency=16.0)
+        sf2.Mesh(m.x, m.depth, m.material, m.materials, frequency_max=16.0)
 
 
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        ({"max_frequency": 0.0}, "max_frequency: must be"),
-        ({"max_frequency": 1e6}, "at most 4000000 elements"),
+        ({"frequency_max": 0.0}, "frequency_max: must be"),
+        ({"frequency_max": 1e6}, "at most 4000000 elements"),
         ({"elements_per_wavelength": 0.9}, "must be at least 1"),
     ],
 )
@@ -76,13 +76,13 @@ def test_bad_meshes(change, message):
     [
         ({"x": (5.0, 5.0)}, "x: must be two increasing numbers"),
         ({"x": 5.0}, "x: must be two increasing numbers"),
-        ({"max_depth": 200.0}, "max_depth: must be below"),
+        ({"depth_max": 200.0}, "depth_max: must be below"),
         ({"velocity_model": MODEL.drop(columns="density")}, "it has no density"),
         ({"velocity_model": MODEL.assign(vs=[-1.0, 900.0])}, "must be positive"),
     ],
 )
 def test_bad_sections(change, message):
-    given = {"velocity_model": MODEL, "x": (0.0, 1200.0), "max_depth": 600.0}
+    given = {"velocity_model": MODEL, "x": (0.0, 1200.0), "depth_max": 600.0}
     with pytest.raises(ValueError, match=message):
         sf2.section(**(given | change))
 
@@ -186,7 +186,7 @@ def smooth(n):
 own, long = smooth(1000), smooth(2_000_000)
 one = pd.DataFrame({"x": [110.0], "depth": [0.0]})
 bent = sf2.cable(np.linspace(0, 200, 5001), 0.0, spacing=1.0, gauge_length=100.0)
-thin = sf2.mesh(sf2.section(MODEL, x=(0, 2000), max_depth=250.0), max_frequency=30.0)
+thin = sf2.mesh(sf2.section(MODEL, x=(0, 2000), depth_max=250.0), frequency_max=30.0)
 slope = sf2.cable([1.0, 1999.0], [10.0, 90.0], spacing=0.1, gauge_length=30.0)
 for m, shot, receivers, duration in (
     (m, sf2.source(50.0, 0.0, **push), one, 1e-3),  # (loads what is needed)
@@ -224,7 +224,7 @@ def test_a_flat_mesh_takes_a_block_in_each_strip():
     """Of 8 elements, however few are used."""
     model = velocity.layered_model([0.0], [1800.0], [900.0], density=[2000.0])
     flat = sf2.mesh(
-        sf2.section(model, x=(0.0, 3840.0), max_depth=60.0), max_frequency=10
+        sf2.section(model, x=(0.0, 3840.0), depth_max=60.0), frequency_max=10
     )
     assert flat.material.shape == (1, 64)
     assert flat._check()["memory"] > 64 * 8 * 25 * 6 * 8
@@ -354,11 +354,11 @@ def test_arguments_of_another_kind_are_type_errors():
         sf2.source(0, 0, **SHOT, source_time_function=np.sin)
     with pytest.raises(TypeError, match="receivers: must be a table"):
         sf2.simulate(small(), shot, [1.0], duration=1.0)
-    section = sf2.section(MODEL, x=(0.0, 1200.0), max_depth=600.0)
+    section = sf2.section(MODEL, x=(0.0, 1200.0), depth_max=600.0)
     with pytest.raises(TypeError, match=r"mesh: must be a Mesh, .*, got Section"):
         sf2.simulate(section, shot, RECEIVERS, duration=1.0)
     with pytest.raises(TypeError, match=r"section: must be a Section, .* DataFrame"):
-        sf2.mesh(MODEL, max_frequency=5.0)
+        sf2.mesh(MODEL, frequency_max=5.0)
 
 
 @pytest.mark.parametrize("missing", [None, np.nan, pd.NA])
@@ -738,7 +738,7 @@ def sea(**quality) -> sf2.Mesh:
         {"depth": [0.0, 200.0], "vp": [1500.0, 3000.0], "vs": [0.0, 1700.0]}
     ).assign(density=[1000.0, 2300.0], **quality)
     return sf2.mesh(
-        sf2.section(model, x=(0.0, 1500.0), max_depth=800.0), max_frequency=10
+        sf2.section(model, x=(0.0, 1500.0), depth_max=800.0), frequency_max=10
     )
 
 
@@ -773,8 +773,8 @@ def test_water():
         sf2.section(
             pd.DataFrame({"depth": [0.0, 200.1], "vp": [1500.0, 1800.0],
                           "vs": [0.0, 900.0], "density": [1000.0, 2050.0]}),
-            x=(0.0, 1200.0), max_depth=600.0),
-        max_frequency=10.0,
+            x=(0.0, 1200.0), depth_max=600.0),
+        frequency_max=10.0,
     )  # fmt: skip
     rows = np.array([20.0, 200.1, 210.0], dtype=np.float32)
     points = sf2.grid([500.0, 600.0], rows)
@@ -810,7 +810,9 @@ def test_quality_factors():
     with pytest.raises(ValueError, match=r"water \(vs = 0\) is not attenuated"):
         sea(qp=[90.0, 80.0], qs=[np.inf, 40.0])
     with pytest.raises(ValueError, match=r"water \(vs = 0\) is not attenuated"):
-        sf2.body([0, 1, 1], [0, 1, 2], vp=1500, vs=0, density=1000, qp=50.0)
+        sf2.body(
+            [0, 1, 1], [0, 1, 2], velocity_p=1500, velocity_s=0, density=1000, qp=50.0
+        )
     with pytest.raises(ValueError, match="must be at least 5"):
         bad = sea(qp=[np.inf, 0.5], qs=[np.inf, 0.5])
         sf2.requirements(bad, push, receivers, duration=0.5)
@@ -819,7 +821,7 @@ def test_quality_factors():
 ROCK = velocity.layered_model(
     [0.0, 300.0], [1800.0, 3000.0], [900.0, 1700.0], density=[1900.0, 2300.0]
 )
-KEYS = {"x": (0.0, 2000.0), "max_depth": 1000.0}
+KEYS = {"x": (0.0, 2000.0), "depth_max": 1000.0}
 
 
 def line(*depth, x=(0.0, 1000.0, 2000.0)) -> pd.DataFrame:
@@ -830,7 +832,7 @@ def test_lines():
     section = sf2.section(
         ROCK, **KEYS, surface=line(0.0, -50.0, 0.0), interfaces={1: line(200, 300, 350)}
     )
-    mesh = sf2.mesh(section, max_frequency=10.0)
+    mesh = sf2.mesh(section, frequency_max=10.0)
     np.testing.assert_allclose(mesh.surface([0.0, 500.0, 1000.0]), [0.0, -25.0, -50.0])
     top = np.argmax(mesh.material[:, 0] == 1)
     want = np.interp(mesh.x[0], [0.0, 1000.0, 2000.0], [200.0, 300.0, 350.0])
@@ -857,7 +859,7 @@ def test_lines():
         (
             {"interfaces": {1: line(100, 999, 1001)}},
             ValueError,
-            "max_depth: must be below",
+            "depth_max: must be below",
         ),
         ({"bodies": [1.0]}, TypeError, r"bodies: must be a sequence of body\(\)"),
     ],
@@ -873,12 +875,12 @@ def test_bad_lines(more, error, message):
         ([0, 1], [0, 1], {}, "at least three points"),
         ([0, 1, 2], [0, 1, np.inf], {}, "must be finite"),
         ([0, 1, 1], [0, 1, 1], {}, "neighbouring points"),
-        ([0, 1, 1], [0, 1, 2], {"vp": 3000.0}, "give all of them, or none"),
+        ([0, 1, 1], [0, 1, 2], {"velocity_p": 3000.0}, "give all of them, or none"),
         ([0, 1, 1], [0, 1, 2], {"qp": 30.0}, "a cavity has none"),
         (
             [0, 1, 1],
             [0, 1, 2],
-            {"vp": 1e3, "vs": 1.1e3, "density": 1e3},
+            {"velocity_p": 1e3, "velocity_s": 1.1e3, "density": 1e3},
             "smaller than",
         ),
     ],
@@ -888,7 +890,7 @@ def test_bad_bodies(x, depth, more, message):
         sf2.body(x, depth, **more)
 
 
-SOIL = {"vp": 1500.0, "vs": 800.0, "density": 1800.0}
+SOIL = {"velocity_p": 1500.0, "velocity_s": 800.0, "density": 1800.0}
 
 
 def area(mesh, material) -> float:
@@ -905,10 +907,10 @@ def test_a_mesh_is_one_line_of_text():
 
 def test_a_box_is_met_exactly():
     box = sf2.body([610, 1170, 1170, 610], [410, 410, 730, 730], **SOIL)
-    mesh = sf2.mesh(sf2.section(ROCK, **KEYS, bodies=[box]), max_frequency=10.0)
+    mesh = sf2.mesh(sf2.section(ROCK, **KEYS, bodies=[box]), frequency_max=10.0)
     assert area(mesh, 2) == pytest.approx(560 * 320, rel=1e-9)
     # no element is so slim that the steps get much shorter
-    flat = sf2.mesh(sf2.section(ROCK, **KEYS), max_frequency=10.0)
+    flat = sf2.mesh(sf2.section(ROCK, **KEYS), frequency_max=10.0)
     assert mesh._check()["crossing_time"] > 0.2 * flat._check()["crossing_time"]
 
 
@@ -916,7 +918,7 @@ def test_a_box_across_an_uneven_layer_is_met_exactly():
     line = pd.DataFrame({"x": [0.0, 2000.0], "depth": [240.0, 360.0]})
     box = sf2.body([600, 1200, 1200, 600], [190, 190, 530, 530], **SOIL)
     section = sf2.section(ROCK, **KEYS, interfaces={1: line}, bodies=[box])
-    mesh = sf2.mesh(section, max_frequency=10.0)
+    mesh = sf2.mesh(section, frequency_max=10.0)
     assert area(mesh, 2) == pytest.approx(600 * 340, rel=1e-9)
 
 
@@ -924,10 +926,10 @@ def test_bodies():
     around = np.linspace(0, 2 * np.pi, 50, endpoint=False)
     basin = sf2.body([300, 700, 1200, 1700], [-40, 240, 200, -40], **SOIL, qp=50.0)
     tunnel = sf2.body(900 + 60 * np.cos(around), 110 + 60 * np.sin(around))
-    water = sf2.body([1400, 1900, 1900, 1400], [500, 500, 800, 800], vp=1500, vs=0,
-                     density=1000)  # fmt: skip
+    water = sf2.body([1400, 1900, 1900, 1400], [500, 500, 800, 800],
+                     velocity_p=1500, velocity_s=0, density=1000)  # fmt: skip
     section = sf2.section(ROCK, **KEYS, bodies=[basin, tunnel, water])
-    mesh = sf2.mesh(section, max_frequency=10.0)
+    mesh = sf2.mesh(section, frequency_max=10.0)
     assert mesh.materials["vs"].tolist() == [900.0, 1700.0, 800.0, 0.0]
     assert mesh.materials["qp"].tolist() == [np.inf, np.inf, 50.0, np.inf]
     assert area(mesh, -1) == pytest.approx(np.pi * 60**2, rel=0.05)
@@ -955,8 +957,8 @@ def test_a_body_touches_only_what_its_outline_does():
         return sf2.body([left, right, right, left], [top, top, bottom, bottom])
 
     def cut(*bodies, per=1.5):
-        section = sf2.section(ROCK, x=(0.0, 200.0), max_depth=350.0, bodies=bodies)
-        return sf2.mesh(section, max_frequency=60.0, elements_per_wavelength=per)
+        section = sf2.section(ROCK, x=(0.0, 200.0), depth_max=350.0, bodies=bodies)
+        return sf2.mesh(section, frequency_max=60.0, elements_per_wavelength=per)
 
     shallow = cavity(90.0, 110.0, 4.0, 14.0)
     with pytest.raises(ValueError, match=r"bodies\[0\]: would touch the surface"):
@@ -966,7 +968,7 @@ def test_a_body_touches_only_what_its_outline_does():
     with pytest.raises(ValueError, match=r"bodies\[1\]: would touch bodies\[0\]"):
         cut(one, two)
     # a dipping bed of 0.8 m, which a block would make 8 m thick
-    hard = {"vp": 3000.0, "vs": 1600.0, "density": 2400.0}
+    hard = {"velocity_p": 3000.0, "velocity_s": 1600.0, "density": 2400.0}
     bed = sf2.body([50, 150, 150, 50], [20, 40, 40.8, 20.8], **hard)
     with pytest.raises(ValueError, match="holds the middle of no element"):
         cut(bed)
@@ -978,7 +980,7 @@ def test_a_body_touches_only_what_its_outline_does():
 def test_a_body_of_three_sides():
     """Which no block fits."""
     wedge = sf2.body([600, 1400, 1000], [300, 300, 700], **SOIL)
-    mesh = sf2.mesh(sf2.section(ROCK, **KEYS, bodies=[wedge]), max_frequency=10.0)
+    mesh = sf2.mesh(sf2.section(ROCK, **KEYS, bodies=[wedge]), frequency_max=10.0)
     assert area(mesh, 2) == pytest.approx(0.5 * 800 * 400, rel=0.1)
 
 
@@ -986,7 +988,7 @@ def test_a_soft_zone_that_dips():
     """Its elements must be shorter than those of the rock around it."""
     zone = sf2.body([600, 785, 1102, 917], [350, 350, 900, 900], **SOIL)
     section = sf2.section(ROCK, **KEYS, bodies=[zone])
-    mesh = sf2.mesh(section, max_frequency=10.0)
+    mesh = sf2.mesh(section, frequency_max=10.0)
     assert area(mesh, 2) == pytest.approx(185 * 550, rel=0.02)
 
 
@@ -994,7 +996,7 @@ def test_a_slanted_dyke():
     """Along the diagonal of the elements, which no block fits."""
     dyke = sf2.body([500, 700, 1400, 1200], [900, 900, 350, 350], **SOIL)
     section = sf2.section(ROCK, **KEYS, bodies=[dyke])
-    mesh = sf2.mesh(section, max_frequency=10.0)
+    mesh = sf2.mesh(section, frequency_max=10.0)
     assert area(mesh, 2) == pytest.approx(200 * 550, rel=0.1)
     # smaller than an element, and beside the section
     speck = sf2.body([700, 701, 701], [150, 150, 151], **SOIL)
@@ -1003,13 +1005,13 @@ def test_a_slanted_dyke():
     for lost in (speck, square, outside):
         section = sf2.section(ROCK, **KEYS, bodies=[dyke, lost])
         with pytest.raises(ValueError, match=r"bodies\[1\]: holds the middle of no"):
-            sf2.mesh(section, max_frequency=10.0)
+            sf2.mesh(section, frequency_max=10.0)
 
 
 def test_a_body_that_comes_out_wrong_is_refused():
     def cut(*bodies, per=1.5):
         section = sf2.section(ROCK, **KEYS, bodies=bodies)
-        return sf2.mesh(section, max_frequency=10.0, elements_per_wavelength=per)
+        return sf2.mesh(section, frequency_max=10.0, elements_per_wavelength=per)
 
     # a bed thinner than an element
     bed = sf2.body([1350, 830, 820, 1030], [650, 680, 630, 620], **SOIL)
@@ -1025,7 +1027,7 @@ def test_a_body_that_comes_out_wrong_is_refused():
         cut(lining, tunnel)
     # what a later body covers does not count, be it a part or all of it
     upper = sf2.body([500, 1500, 1500, 500], [300, 300, 530, 530], **SOIL)
-    stiff = {"vp": 3000.0, "vs": 1700.0, "density": 2300.0}
+    stiff = {"velocity_p": 3000.0, "velocity_s": 1700.0, "density": 2300.0}
     lower = sf2.body([500, 1500, 1500, 500], [460, 460, 800, 800], **stiff)
     assert area(cut(upper, lower), 2) == pytest.approx(1000 * 160, rel=0.01)
     assert area(cut(upper, upper), 3) == pytest.approx(1000 * 230, rel=0.05)
@@ -1089,7 +1091,7 @@ def test_the_component_must_fit():
 
 def test_a_cable_must_not_cross_a_valley():
     valley = line(0.0, 200.0, 0.0)
-    mesh = sf2.mesh(sf2.section(ROCK, **KEYS, surface=valley), max_frequency=10.0)
+    mesh = sf2.mesh(sf2.section(ROCK, **KEYS, surface=valley), frequency_max=10.0)
     push = sf2.source(700.0, 400.0, **SHOT)
     keys = {"spacing": 100.0, "gauge_length": 100.0}
     with pytest.raises(
@@ -1101,8 +1103,8 @@ def test_a_cable_must_not_cross_a_valley():
     dent = pd.DataFrame({"x": [0, 80, 100, 120, 200], "depth": [0, 0, 5, 0, 0]})
     rock = velocity.layered_model([0.0], [1800.0], [900.0], density=[2050.0])
     dented = sf2.mesh(
-        sf2.section(rock, x=(0.0, 200.0), max_depth=100.0, surface=dent),
-        max_frequency=28.0,
+        sf2.section(rock, x=(0.0, 200.0), depth_max=100.0, surface=dent),
+        frequency_max=28.0,
     )
     shot = sf2.source(40.0, 1.0, force=[0.0, 0.0, -1e4])
     level = [
@@ -1131,12 +1133,12 @@ def test_a_wall_between_uneven_layers_keeps_its_corners(per):
     upper, lower = (np.interp(ends, t["x"], t["depth"]) for t in (top, base))
     x = [900.0, 1000.0, 1300.0, 1300.0, 1000.0, 900.0]
     depth = [upper[0], 300.0, upper[1], lower[1], 750.0, lower[0]]
-    wall = sf2.body(x, depth, vp=2200.0, vs=1200.0, density=2100.0)
+    wall = sf2.body(x, depth, velocity_p=2200.0, velocity_s=1200.0, density=2100.0)
     layers = pd.DataFrame(
         {"depth": [0, 350, 700], "vp": [2500, 1500, 3000], "vs": [1400, 0, 1700]}
     ).assign(density=[2200, 1000, 2700])
     section = sf2.section(layers, **KEYS, interfaces={1: top, 2: base}, bodies=[wall])
-    mesh = sf2.mesh(section, max_frequency=20.0, elements_per_wavelength=per)
+    mesh = sf2.mesh(section, frequency_max=20.0, elements_per_wavelength=per)
     rows, columns = np.nonzero(mesh.material == 3)
     left, right = columns.min(), columns.max() + 1
     above, below = rows.min(), rows.max() + 1

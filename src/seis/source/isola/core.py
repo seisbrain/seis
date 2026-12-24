@@ -16,8 +16,8 @@ from seis._seis import isola as _isola
 from seis.citations import cite
 from seis.core import _lanes, _warn
 from seis.core import tables as T
-from seis.core._checks import not_negative, positive
-from seis.core._params import Defaults, check_settings, takes_settings
+from seis.core._checks import in_order, not_negative, positive
+from seis.core._params import Defaults, check_settings, compiled_names, takes_settings
 from seis.core._uncertainty import ONE_SIGMA
 from seis.core.select import _located_origins
 from seis.core.stations import StationLookup, StationsLike, warn_sea_level
@@ -98,6 +98,11 @@ _STF_TYPES = {"triangle": "triangle", "boxcar": "box car"}
     "vackar2017",
     "kikuchi1991",
 )
+@compiled_names(
+    freqmin="frequency_min",
+    freqmax="frequency_max",
+    time_shift=("time_shift_min", "time_shift_max"),
+)
 @takes_settings(SETTINGS)
 def moment_tensors(
     catalog,
@@ -105,13 +110,14 @@ def moment_tensors(
     velocity_model: pd.DataFrame | str | os.PathLike | None,
     waveforms,
     *,
-    freqmin: float,
-    freqmax: float,
+    frequency_min: float,
+    frequency_max: float,
     window_length: float,
     store=None,
     trial_depths: float | Sequence[float] | None = None,
     search_radius: float = 0.0,
-    time_shift: tuple[float, float] = (-10.0, 10.0),
+    time_shift_min: float = -10.0,
+    time_shift_max: float = 10.0,
     mode: str = "deviatoric",
     covariance: str = "none",
     seed: int = 0,
@@ -140,8 +146,8 @@ def moment_tensors(
         velocity or displacement, without the instrument response, at one
         sampling rate. Those that state no unit (``data_units``) are taken as
         velocity. A station needs three components, without a gap in the window.
-    freqmin, freqmax : float
-        The band (Hz) in which the records are fitted. ``freqmax`` can be at most
+    frequency_min, frequency_max : float
+        The band (Hz) in which the records are fitted. ``frequency_max`` can be at most
         a quarter of the sampling rate.
     window_length : float
         Length (s) of the records from the origin time on. The S waves of the
@@ -155,7 +161,7 @@ def moment_tensors(
     search_radius : float, default 0.0
         Half the width (m) of the square around the epicenter in which positions
         are tried; with 0 the epicenter alone.
-    time_shift : tuple of float, default (-10.0, 10.0)
+    time_shift_min, time_shift_max : float, default -10.0 and 10.0
         First and last trial time (s after the origin time) at which the source
         starts.
     mode : str, default "deviatoric"
@@ -173,8 +179,9 @@ def moment_tensors(
         Seed of the random numbers.
     station_settings : pandas.DataFrame, optional
         The stations to use, by ``network`` and ``station``, and where they differ
-        ``weight``, ``freqmin``, ``freqmax`` (Hz), and ``use_z``, ``use_n`` and
-        ``use_e``, False to leave a component out. All stations by default.
+        ``weight``, ``frequency_min``, ``frequency_max`` (Hz), and ``use_z``,
+        ``use_n`` and ``use_e``, False to leave a component out. All stations by
+        default.
     settings : dict, optional
         The other parameters, only those you change, such as
         ``{"time_shift_step": 0.5}``: see `SETTINGS`.
@@ -198,7 +205,7 @@ def moment_tensors(
     import seis.source.isola as isola
     from seis import core, greens, source
 
-    model = pd.DataFrame({"top": [0.0, 3000.0], "vp": [5000.0, 6200.0],
+    model = pd.DataFrame({"depth": [0.0, 3000.0], "vp": [5000.0, 6200.0],
                           "vs": [2900.0, 3600.0], "density": [2500.0, 2800.0],
                           "qp": [300.0, 600.0], "qs": [150.0, 300.0]})
     stations = pd.DataFrame({"network": "XX", "station": ["A", "B", "C"],
@@ -215,7 +222,7 @@ def moment_tensors(
     records = greens.seismograms(store, src, stations, quantity="velocity")
     out = isola.moment_tensors(
         events, stations, None, records, store=store,
-        freqmin=0.02, freqmax=0.1, window_length=100.0,
+        frequency_min=0.02, frequency_max=0.1, window_length=100.0,
         trial_depths=[7000.0, 8000.0, 9000.0],
     )
     (mt,) = out.focal_mechanisms["moment_tensor"].iloc[0]
@@ -234,13 +241,14 @@ def _moment_tensors(
     velocity_model,
     waveforms,
     *,
-    freqmin,
-    freqmax,
+    frequency_min,
+    frequency_max,
     window_length,
     store,
     trial_depths,
     search_radius,
-    time_shift,
+    time_shift_min,
+    time_shift_max,
     mode,
     covariance,
     seed,
@@ -254,13 +262,13 @@ def _moment_tensors(
     if (velocity_model is None) == (store is None):
         raise ValueError("give either a velocity_model or a store")
     settings = check_settings(settings, SETTINGS)
-    params: dict[str, Any] = dict(
-        mode=mode, time_shift=time_shift, covariance=covariance, seed=seed
-    )
-    for name, value in params.items():
+    params: dict[str, Any] = dict(mode=mode, covariance=covariance, seed=seed)
+    shifts = {"time_shift_min": time_shift_min, "time_shift_max": time_shift_max}
+    for name, value in (params | shifts).items():
         if value is None:
             raise ValueError(f"{name}: must not be None")
-    params |= {"time_shift": tuple(map(float, time_shift)), **settings}
+    params["time_shift"] = in_order("time_shift", *shifts.values(), equal=True)
+    params |= settings
     _isola.check_params(**params)
     others = {name for names in _OF_COVARIANCE.values() for name in names}
     others -= {*_OF_COVARIANCE[covariance]}
@@ -271,14 +279,13 @@ def _moment_tensors(
         check_settings(settings, SETTINGS, ("n_bootstrap",), f"mode={mode!r}")
         params["n_bootstrap"] = 0
     opts = {k: params.pop(k, SETTINGS[k]) for k in _PREPARED}
-    freqmin, freqmax = not_negative("freqmin", freqmin), float(freqmax)
-    if not freqmin < freqmax:
-        raise ValueError(f"freqmin: must be below freqmax, got {freqmin} and {freqmax}")
+    low = not_negative("frequency_min", frequency_min)
+    frequency_min, frequency_max = in_order("frequency", low, frequency_max)
     window_length = positive("window_length", window_length)
     if max(map(abs, params["time_shift"])) >= window_length:
         raise ValueError(
-            f"time_shift: must be shorter than window_length ({window_length:g} s), "
-            f"got {params['time_shift']}"
+            "time_shift_min and time_shift_max: must be shorter than window_length "
+            f"({window_length:g} s), got {params['time_shift']}"
         )
     horizontal_spacing = opts["horizontal_spacing"]
     search_radius = not_negative("search_radius", search_radius)
@@ -318,8 +325,8 @@ def _moment_tensors(
             lookup,
             station_settings,
             window_length=window_length,
-            freqmin=freqmin,
-            freqmax=freqmax,
+            frequency_min=frequency_min,
+            frequency_max=frequency_max,
             noise_length=noise_length,
             datum=opts["datum"],
             receiver_depth=opts["receiver_depth"],
@@ -433,7 +440,7 @@ def _before_s(rec, origin, model) -> list[str]:
     the stations: a straight ray at the fastest S velocity above the source."""
     dist = C.geometry(pd.DataFrame([origin]), rec.stations)[0][0]
     depth = np.maximum(origin.depth + rec.stations["top"].to_numpy(), 0.0)
-    fastest = np.array([model["vs"][model["top"] <= z].max() for z in depth])
+    fastest = np.array([model["vs"][model["depth"] <= z].max() for z in depth])
     end = rec.start + (rec.data.shape[-1] - 1) / rec.sampling_rate
     late = np.hypot(dist, depth) > fastest * end
     if not late.any():
@@ -450,7 +457,7 @@ def _first_p(rec, source, model) -> float:
     top, receiver = rec.stations[["top", "receiver_depth"]].to_numpy()[dist.argmin()]
     depth = max(source.depth + top, receiver)
     # (the top of a whole space is -inf)
-    layers = check_layered_model(model.assign(top=model["top"].clip(lower=0.0)))
+    layers = check_layered_model(model.assign(depth=model["depth"].clip(lower=0.0)))
     return _first_arrival(layers, depth, dist.min(), "P", receiver)[0]
 
 
@@ -467,11 +474,11 @@ def _invert(
     rdepth = rec.stations["receiver_depth"].to_numpy()
     rate, ns, motion = rec.sampling_rate, len(rec.stations), rec.motion
     n = rec.data.shape[-1]
-    freqmax = float(rec.freqmax.max())
-    if freqmax > rate / 4:
+    frequency_max = float(rec.frequency_max.max())
+    if frequency_max > rate / 4:
         raise ValueError(
-            f"freqmax: can be at most a quarter of the sampling rate, got {freqmax:g} "
-            f"Hz for records of {rate:g} Hz"
+            "frequency_max: can be at most a quarter of the sampling rate, got "
+            f"{frequency_max:g} Hz for records of {rate:g} Hz"
         )
     if store is not None:
         pairs = depth[:, None] + top, np.tile(rdepth, (len(depth), 1)), dist
@@ -484,7 +491,7 @@ def _invert(
                 distances=dist,
                 source_depths=depth[:, None] + top[None, :],
                 receiver_depths=rdepth,
-                max_frequency=freqmax,
+                frequency_max=frequency_max,
                 sampling_rate=rate,
                 duration=(n - 1) / rate + float(np.max(rec.start)),
                 components=greens.MOMENT_COMPONENTS,
@@ -493,7 +500,7 @@ def _invert(
             names = rec.stations["network"] + "." + rec.stations["station"]
             raise GreensStoreError(
                 f"event {origin.event_id}, stations {', '.join(names)}: {e}; take a "
-                "lower freqmax or leave out the farthest stations "
+                "lower frequency_max or leave out the farthest stations "
                 "(station_settings), or compute a store covering them, in parts if "
                 "need be (seis.greens.hspec96.compute, seis.greens.concat), and give "
                 "it as store="
@@ -517,7 +524,7 @@ def _invert(
             quantity=motion,
             components=C.COMPONENTS,
             sampling_rate=rate,
-            highest=freqmax,
+            highest=frequency_max,
             start=np.tile(rec.start, k),
             npts=n,
         )
@@ -533,8 +540,8 @@ def _invert(
         rec.data - rec.offset[..., None],
         elementary,
         rec.weights,
-        rec.freqmin,
-        rec.freqmax,
+        rec.frequency_min,
+        rec.frequency_max,
         rate,
         n_points=len(points),
         chunk_points=chunk,
@@ -596,9 +603,9 @@ def _event_rows(origin, rec, points, out, opts, mode, model) -> tuple:
         "event_id": origin.event_id,
         "resource_id": mid,
         "origin_id": oid,
-        "mag": float(row["moment_magnitude"]),
-        "mag_uncertainty": stats["mw"],
-        "mag_confidence_level": ONE_SIGMA if np.isfinite(stats["mw"]) else np.nan,
+        "magnitude": float(row["moment_magnitude"]),
+        "magnitude_uncertainty": stats["mw"],
+        "magnitude_confidence_level": ONE_SIGMA if np.isfinite(stats["mw"]) else np.nan,
         "station_count": float(len(rec.stations)),
     }
     used = rec.weights > 0
@@ -606,8 +613,8 @@ def _event_rows(origin, rec, points, out, opts, mode, model) -> tuple:
         "wave_type": "combined",
         "station_count": int(used.any(axis=1).sum()),
         "component_count": int(used.sum()),
-        "shortest_period": _period(rec.freqmax.max()),
-        "longest_period": _period(rec.freqmin.min()),
+        "shortest_period": _period(rec.frequency_max.max()),
+        "longest_period": _period(rec.frequency_min.min()),
     }
     # ISOLA (`legacy`) leaves the deviatoric solution where it finds no double
     # couple
@@ -705,7 +712,7 @@ def _rows(events: list[tuple], tables: T.EventTables) -> dict[str, pd.DataFrame]
     _warn.warn_events(
         SearchEdgeWarning,
         "with the best solution at an end of the search, which bounds it: widen "
-        "the search (time_shift, trial_depths or search_radius)",
+        "the search (time_shift_min and time_shift_max, trial_depths or search_radius)",
         [x for x in bound if x is not None],
     )
     return {

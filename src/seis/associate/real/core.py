@@ -21,7 +21,12 @@ from seis.citations import cite
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import each, floats, positive
-from seis.core._params import Defaults, check_settings, takes_settings
+from seis.core._params import (
+    Defaults,
+    check_settings,
+    compiled_names,
+    takes_settings,
+)
 from seis.core.stations import StationsLike, receiver_elevation
 from seis.core.velocity import _read_1d, check_layered_model, velocity_at
 from seis.taup import travel_time_table
@@ -77,7 +82,7 @@ def _vertical_slowness(rows: pd.DataFrame) -> np.ndarray:
     n = int(np.count_nonzero(depth == depth[0]))  # (the distances)
     takeoff, p, time = (
         _floats(rows, c).reshape(-1, n)
-        for c in ("takeoff_angle", "ray_parameter", "time")
+        for c in ("takeoff_angle", "ray_parameter", "travel_time")
     )
     takeoff = np.radians(takeoff)
     sin, cos = np.sin(takeoff), np.cos(takeoff)
@@ -98,10 +103,10 @@ def _vertical_slowness(rows: pd.DataFrame) -> np.ndarray:
     return np.where(vertical, -cos * near, values).ravel()
 
 
-def _windows(model: pd.DataFrame, max_depth: float) -> dict[str, float]:
+def _windows(model: pd.DataFrame, depth_max: float) -> dict[str, float]:
     """REAL's average velocities ``vp0`` and ``vs0`` (m/s) of a layered
-    ``model``: those of a vertical ray from ``max_depth`` to sea level."""
-    ends = np.r_[0.0, model["depth"], max_depth or 1.0]
+    ``model``: those of a vertical ray from ``depth_max`` to sea level."""
+    ends = np.r_[0.0, model["depth"], depth_max or 1.0]
     ends = np.unique(ends.clip(0.0, ends[-1]))
     thickness, middle = np.diff(ends), (ends[1:] + ends[:-1]) / 2
     return {
@@ -151,7 +156,7 @@ def _times(model: pd.DataFrame, places: pd.DataFrame, params: dict, legacy: bool
     The binding's table of the travel times of a layered ``model``
     (`seis.taup.travel_time_table()`), as fine and as far as the search needs:
     nodes at half the spacing of the sources tried, whichever is smaller, down
-    to ``max_depth`` and out to `_reach()`. Between the nodes REAL corrects the
+    to ``depth_max`` and out to `_reach()`. Between the nodes REAL corrects the
     times by their slownesses.
     """
     horizontal = params["horizontal_spacing"] or params["search_radius"] / 5
@@ -168,15 +173,15 @@ def _times(model: pd.DataFrame, places: pd.DataFrame, params: dict, legacy: bool
     table = travel_time_table(
         model,
         grid_spacing=spacing,
-        max_distance=reach,
-        max_depth=max(bottom, spacing),
+        distance_max=reach,
+        depth_max=max(bottom, spacing),
     )
     if legacy:
         # REAL reads its table as if it began one step out, as its own does.
         table = table[table["distance"] > 0]
     p, s = (table[table["phase"] == phase] for phase in ("P", "S"))
     columns = [_floats(p, "distance"), _floats(p, "depth")]
-    for name in ("time", "ray_parameter"):
+    for name in ("travel_time", "ray_parameter"):
         columns += [_floats(p, name), _floats(s, name)]
     columns += [_vertical_slowness(p), _vertical_slowness(s)]
     return _real.TravelTimeTable(*columns)
@@ -218,6 +223,7 @@ def _warn_events(out: dict) -> None:
 
 
 @cite("zhang2019real", "zhang2022locflow", "ingber1989", "crotwell1999")
+@compiled_names(max_depth="depth_max")
 @takes_settings(SETTINGS)
 def associate(
     picks: pd.DataFrame,
@@ -226,7 +232,7 @@ def associate(
     *,
     search_radius: float,
     horizontal_spacing: float | None = None,
-    max_depth: float = 20_000.0,
+    depth_max: float = 20_000.0,
     depth_spacing: float = 2_000.0,
     max_station_distance: float | None = None,
     min_picks: int = 8,
@@ -263,7 +269,7 @@ def associate(
     horizontal_spacing : float, optional
         Horizontal spacing (m) of the sources tried; a fifth of
         ``search_radius``, and at most 4000, if not given.
-    max_depth : float, default 20000.0
+    depth_max : float, default 20000.0
         Deepest source tried (m below sea level). The first is at 0.
     depth_spacing : float, default 2000.0
         Vertical spacing (m) of the sources tried.
@@ -311,7 +317,7 @@ def associate(
         settings=settings,
         search_radius=search_radius,
         horizontal_spacing=horizontal_spacing,
-        max_depth=max_depth,
+        depth_max=depth_max,
         depth_spacing=depth_spacing,
         max_station_distance=max_station_distance,
         min_picks=min_picks,
@@ -322,16 +328,23 @@ def associate(
 
 
 def run(
-    picks, stations, velocity_model, *, settings, legacy_real: bool = False, **options
+    picks,
+    stations,
+    velocity_model,
+    *,
+    settings,
+    depth_max,
+    legacy_real: bool = False,
+    **options,
 ) -> T.EventTables:
-    """`associate()`, or `legacy.associate()`; ``options`` go to the binding as
-    they are."""
+    """`associate()`, or `legacy.associate()`; the other ``options`` go to the
+    binding as they are."""
     settings = check_settings(settings, SETTINGS)
     if settings.get("SAnum") == 0:
         check_settings(settings, SETTINGS, ("SAcoef", "seed"), "SAnum 0")
     if settings.get("ielev") is False:
         check_settings(settings, SETTINGS, ("s_vp0", "s_vs0"), "ielev False")
-    params = options | settings
+    params = options | {"max_depth": depth_max} | settings
     # Bad values fail before the picks are read.
     positive("max_rms", params["max_rms"])
     _real.check_params(**params)

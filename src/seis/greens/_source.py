@@ -317,7 +317,7 @@ def events(catalog) -> list[_Event]:
     origins = _rows(tables.origins, *position, "origin_type")
     chosen = preferred_mechanisms(tables)
     planes = _rows(chosen, "strike_1", "dip_1", "rake_1", "moment_tensor")
-    magnitudes = _rows(tables.magnitudes, "preferred", "mag", "magnitude_type")
+    magnitudes = _rows(tables.magnitudes, "preferred", "magnitude", "magnitude_type")
     out = []
     ids = ["event_id", "preferred_focal_mechanism_id", "preferred_origin_id"]
     for name, best, located in zip(*(tables.events[c] for c in ids), strict=True):
@@ -377,8 +377,10 @@ def _moment(event: _Event) -> float | None:
     if mt is not None and mt.scalar_moment is not None:
         return float(mt.scalar_moment)
     for row in sorted(event.magnitudes, key=lambda row: not row.preferred):
-        if row.magnitude_type.lower().startswith("mw") and not math.isnan(row.mag):
-            return float(seismic_moment(row.mag))
+        if row.magnitude_type.lower().startswith("mw") and not math.isnan(
+            row.magnitude
+        ):
+            return float(seismic_moment(row.magnitude))
     return None
 
 

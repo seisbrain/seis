@@ -384,7 +384,7 @@ def _check_density(density: np.ndarray, name: str = "density") -> None:
 
 def check_layered_model(model) -> pd.DataFrame:
     """
-    A 1D model, checked: a table with the columns ``depth`` (or ``top``),
+    A 1D model, checked: a table with the columns ``depth``,
     ``vp`` and ``vs``, optionally ``density``, ``qp`` and ``qs``, at least one
     layer, finite values (``qp`` and ``qs`` may be ``inf``), strictly increasing
     depths, positive properties, ``vs`` below ``vp``, and somewhere a ``vp`` of
@@ -397,11 +397,11 @@ def check_layered_model(model) -> pd.DataFrame:
     name). ``TypeError`` for anything but a table, ``ValueError`` for another
     fault.
     """
-    model = _with_depth(_layers(model))
+    model = _layers(model)
     names = [c for c in (*_LAYER_COLUMNS, *_OPTIONAL_LAYER_COLUMNS) if c in model]
     if not set(_LAYER_COLUMNS) <= set(names):
         raise ValueError(
-            "a 1D velocity model has the columns depth (or top), vp and vs, and may "
+            "a 1D velocity model has the columns depth, vp and vs, and may "
             f"have density, qp and qs; this table has {list(model.columns)}"
         )
     if not len(model):
@@ -518,7 +518,7 @@ def velocity_at(model: pd.DataFrame, depth, wave: str = "P") -> np.ndarray:
 
 
 def layered_to_grid(
-    model: pd.DataFrame, x, y, depth, projection, *, spacing=None
+    velocity_model: pd.DataFrame, x, y, depth, projection, *, spacing=None
 ) -> Spool:
     """
     A 1D model sampled onto a 3D model grid (`velocity_grid()`).
@@ -529,7 +529,7 @@ def layered_to_grid(
 
     Parameters
     ----------
-    model : pandas.DataFrame
+    velocity_model : pandas.DataFrame
         A 1D velocity model.
     x : array_like
         Evenly spaced x node coordinates in m.
@@ -556,7 +556,7 @@ def layered_to_grid(
         node has no spacing, the projection is missing, or the model is not
         valid.
     """
-    model = check_layered_model(model)
+    model = check_layered_model(velocity_model)
     origin, spacing, shape = _axes(x, y, depth, spacing)
     dz = spacing[2]
     steps = np.full(shape[2], dz)
@@ -762,18 +762,9 @@ def _checked_layers(velocity_model) -> pd.DataFrame:
     return model
 
 
-def _with_depth(layers: pd.DataFrame) -> pd.DataFrame:
-    """A table with a row per layer, their tops as ``depth``: it may call them
-    ``top``, as the tables of `seis.greens` do."""
-    if "top" in layers.columns and "depth" in layers.columns:
-        raise ValueError("the tops of the layers are depth or top, not both")
-    return layers.rename(columns={"top": "depth"})
-
-
 def _with_vs(layers: pd.DataFrame, vp_vs_ratio: float | None) -> pd.DataFrame:
     """A table of layers with its S velocities: ``vp`` over ``vp_vs_ratio`` where
     it has no ``vs``; ``ValueError`` for neither and for both."""
-    layers = _with_depth(layers)
     require_columns(layers, ("depth", "vp"), "velocity_model")
     if "vs" in layers:
         if vp_vs_ratio is not None:
@@ -789,14 +780,9 @@ def _with_vs(layers: pd.DataFrame, vp_vs_ratio: float | None) -> pd.DataFrame:
 
 def _layer_table(velocity_model, columns, *, program: str) -> pd.DataFrame:
     """The ``columns`` (float64) of a layered model, a table or a file of
-    one, for a program that needs more than ``vp`` and ``vs``. The tops of
-    the layers are ``depth`` or ``top``, and named as in ``columns`` in the
-    result. The program checks the values, but for their units."""
-    model = _with_depth(
-        _layers(_read_1d(velocity_model, program, "give a layered model"))
-    )
-    if "top" in columns:
-        model = model.rename(columns={"depth": "top"})
+    one, for a program that needs more than ``vp`` and ``vs``. The program
+    checks the values, but for their units."""
+    model = _layers(_read_1d(velocity_model, program, "give a layered model"))
     missing = [c for c in columns if c not in model.columns]
     if missing:
         raise ValueError(

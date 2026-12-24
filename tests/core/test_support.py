@@ -463,7 +463,7 @@ class TestVelocity:
         ).assign(density=rho, qp=300.0, qs=150.0)
         table.to_csv(path := tmp_path / "model.csv", index=False)
         grid = dict(source_depths=[2e3], distances=[1e4], sampling_rate=2.0)
-        medium = dict(vp=5e3, vs=2.9e3, density=density)
+        medium = dict(velocity_p=5e3, velocity_s=2.9e3, density=density)
         data = examples.make_source(n_events=1, n_stations=2)
         spectra = source.spectra(data.catalog, data.waveforms)
         fit = partial(source.fit_spectra, data.catalog, data.inventory)
@@ -576,10 +576,6 @@ class TestVelocity:
                 check(other)
         with pytest.raises(ValueError, match=r"this table has \['depth', 'vp'\]"):
             check(m.drop(columns="vs"))
-        top = m.rename(columns={"depth": "top"})  # as in the models of seis.greens
-        pd.testing.assert_frame_equal(check(top), check(m))
-        with pytest.raises(ValueError, match="depth or top, not both"):
-            check(top.assign(depth=top["top"]))
         with pytest.raises(ValueError, match="at least one layer"):
             check(m[:0])
         with pytest.raises(ValueError, match="vp must be real numbers, not"):

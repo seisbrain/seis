@@ -189,7 +189,7 @@ zrt = wf.rotate(velocity, "NE->RT", back_azimuth={"BW.RJOB": 57.1})  # degrees
 zrt.get_array("channel").tolist()
 ```
 
-`seis.core.geo.gps2dist_azimuth()` gives the back azimuth from the coordinates. Channels named 1, 2 and 3, or those of a sensor that is not aligned with north, are turned first, by the orientations in the inventory: `wf.rotate(velocity, "->ZNE", inventory=inv)`. Only the times that all components of a station cover are rotated; what has no partner is left out with a warning.
+`seis.core.geo.gps2dist_azimuth()` gives the back azimuth from the coordinates. Channels named 1, 2 and 3, or those of a sensor that is not aligned with north, are turned first, by the orientations in the inventory: `wf.rotate(velocity, "->ZNE", stations=inv)`. Only the times that all components of a station cover are rotated; what has no partner is left out with a warning.
 
 ## Read files
 

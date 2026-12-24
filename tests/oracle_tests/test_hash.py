@@ -39,7 +39,8 @@ def dataset():
         n_stations=24,
         mechanism=MECHANISM,
         station_radius=50000.0,
-        depth_range=(4000.0, 18000.0),
+        depth_min=4000.0,
+        depth_max=18000.0,
         seed=11,
     )
     return add_arrivals(true_origins(ds))
@@ -270,10 +271,10 @@ def test_example1_from_the_files():
         picks["polarity"].to_numpy(np.int64),
         (picks["onset"] == "impulsive").to_numpy(),
         np.concatenate([[0], np.cumsum(counts.to_numpy())]),
-        takeoff=picks["takeoff"].to_numpy(),
+        takeoff=picks["takeoff_angle"].to_numpy(),
         # blank uncertainties: no perturbation, as in HASH
         azimuth_sigma=picks["azimuth_uncertainty"].fillna(0.0).to_numpy(),
-        takeoff_sigma=picks["takeoff_uncertainty"].fillna(0.0).to_numpy(),
+        takeoff_sigma=picks["takeoff_angle_uncertainty"].fillna(0.0).to_numpy(),
         # example1.inp
         min_picks=8,
         max_azimuthal_gap=90,

@@ -170,8 +170,8 @@ def test_lazy_select_and_seismograms_timing(tmp_path):
     distances = np.linspace(1000.0, 100900.0, 1000)
     parts = [
         greens.wholespace.compute(
-            vp=6000.0,
-            vs=3464.0,
+            velocity_p=6000.0,
+            velocity_s=3464.0,
             density=2700.0,
             source_depths=depths[i : i + 10],
             distances=distances,

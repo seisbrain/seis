@@ -150,7 +150,7 @@ def _synthetic3d() -> Example:
         grid = grids.select(station=station_label("XX", code), phase=phase)
         arrival = travel_time_and_angles(grid, ex, ey, ez)
         # (one pick of each event, in the order of the events)
-        picks.loc[rows, "time"] = from_seconds(arrival["time"], truth["time"])
+        picks.loc[rows, "time"] = from_seconds(arrival["travel_time"], truth["time"])
         if phase == "P":
             place = stations.loc[code, ["latitude", "longitude"]]
             _, azimuth, _ = gps2dist_azimuth(

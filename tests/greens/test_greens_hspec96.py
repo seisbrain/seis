@@ -24,7 +24,7 @@ from seis.greens._engine import LEAD_PERIODS
 from seis.greens._store import MODEL_COLUMNS
 from seis.test import assert_runs_on_seis_pool
 
-MEDIUM = {"vp": 6000.0, "vs": 3464.0, "density": 2700.0}
+MEDIUM = {"velocity_p": 6000.0, "velocity_s": 3464.0, "density": 2700.0}
 COMPONENTS = greens.MOMENT_COMPONENTS + greens.FORCE_COMPONENTS
 MOMENT, FORCE = set(greens.MOMENT_COMPONENTS), set(greens.FORCE_COMPONENTS)
 
@@ -33,8 +33,10 @@ def whole_space_model() -> pd.DataFrame:
     """One layer, with the half-space boundary at its top too."""
     return pd.DataFrame(
         {
-            "top": [0.0],
-            **{k: [v] for k, v in MEDIUM.items()},
+            "depth": [0.0],
+            "vp": [MEDIUM["velocity_p"]],
+            "vs": [MEDIUM["velocity_s"]],
+            "density": [MEDIUM["density"]],
             "qp": [np.inf],
             "qs": [np.inf],
         }
@@ -44,7 +46,7 @@ def whole_space_model() -> pd.DataFrame:
 def crust() -> pd.DataFrame:
     return pd.DataFrame(
         {
-            "top": [0.0, 2000.0, 20000.0],
+            "depth": [0.0, 2000.0, 20000.0],
             "vp": [4500.0, 6000.0, 7800.0],
             "vs": [2600.0, 3460.0, 4400.0],
             "density": [2400.0, 2700.0, 3300.0],
@@ -139,7 +141,7 @@ def test_store_blocks_and_manifest():
     assert blocks[1].shape == (2, 1, 1, 2, 126)
     assert blocks[0].get_array("component").tolist() == ["ZSS", "THF"]
     # the flat band, half the Nyquist frequency
-    assert store.index["max_frequency"].tolist() == [2.5, 1.25]
+    assert store.index["frequency_max"].tolist() == [2.5, 1.25]
     # four periods of the lowest
     assert store.index["lead"].tolist() == [4.0 / 1.25] * 2
     manifest = store.manifest
@@ -152,9 +154,9 @@ def test_store_blocks_and_manifest():
     assert all(b["xleng"] > 2 * 30000.0 for b in params["blocks"])
 
 
-@pytest.mark.parametrize("kw", [{}, {"max_frequency": 0.5}])
+@pytest.mark.parametrize("kw", [{}, {"frequency_max": 0.5}])
 def test_both_engines_start_and_end_their_traces_alike(kw):
-    """Four periods of ``max_frequency`` before the first P arrival, to 1.25
+    """Four periods of ``frequency_max`` before the first P arrival, to 1.25
     times the time of the slowest wave after it; so their stores join."""
     kw = dict(
         source_depths=[5000.0, 8000.0],
@@ -180,7 +182,7 @@ def test_the_default_traces_hold_the_waves(engine):
     1.25 times that, the velocity peaked at the last sample."""
     model = crust().iloc[:1].assign(vp=6000.0, vs=3500.0)
     kw = dict(source_depths=[5e3], distances=[20e3], sampling_rate=10.0)
-    kw |= dict(max_frequency=0.2, components=greens.MOMENT_COMPONENTS)
+    kw |= dict(frequency_max=0.2, components=greens.MOMENT_COMPONENTS)
     default, long = (
         np.diff(engine.compute(model, duration=t, **kw)[0].data[0, 0, 0])
         for t in (None, 30.0)
@@ -196,10 +198,10 @@ def test_a_lead_or_a_duration_too_short(engine):
         source_depths=[8000.0],
         distances=[60000.0],
         sampling_rate=1.0,
-        max_frequency=0.1,
+        frequency_max=0.1,
         components=["ZEX"],
     )
-    with pytest.raises(ValueError, match=r"lead|max_frequency \(10"):
+    with pytest.raises(ValueError, match=r"lead|frequency_max \(10"):
         engine.compute(crust(), duration=30.0, lead=5.0, **kw)
     with pytest.raises(ValueError, match="duration: must be finite and positive"):
         engine.compute(crust(), duration=-1.0, **kw)
@@ -213,7 +215,7 @@ def test_a_duration_with_a_reduction_velocity():
     """The traces start 40 s before the origin time and go on for the duration
     after the P wave, 10 s after it."""
     kw = dict(source_depths=[8e3], distances=[60e3], settings={"vred": np.inf})
-    kw |= dict(sampling_rate=1.0, max_frequency=0.1, components=["ZEX"])
+    kw |= dict(sampling_rate=1.0, frequency_max=0.1, components=["ZEX"])
     (block,) = hspec96.compute(crust(), duration=30.0, **kw)
     assert block.get_array("t0").item() == -40.0 and block.shape[-1] == 81
 
@@ -243,16 +245,16 @@ def test_inf_parameters_are_kept_as_text_and_default_duration():
     assert store[0].shape[-1] == np.ceil(want * 4.0) + 1
 
 
-@pytest.mark.parametrize("name", ["top.csv", "depth.csv", "model.parquet"])
+@pytest.mark.parametrize("name", ["model.csv", "model.parquet"])
 def test_a_model_file(tmp_path, name):
     kw = dict(source_depths=[8000.0], distances=[10000.0], sampling_rate=4.0)
     kw |= dict(duration=4.0, components=["ZDD"])
     m, path = crust(), tmp_path / name
     if name == "model.parquet":
-        columns = {c: m[c] for c in m.columns if c != "top"}
-        sio.write_velocity_model(layered_model(m["top"], **columns), path)
+        columns = {c: m[c] for c in m.columns if c != "depth"}
+        sio.write_velocity_model(layered_model(m["depth"], **columns), path)
     else:
-        m.rename(columns={"top": path.stem}).to_csv(path, index=False)
+        m.to_csv(path, index=False)
     got, want = hspec96.compute(path, **kw), hspec96.compute(m, **kw)
     assert got.store_id == want.store_id
     assert got[0] == want[0]
@@ -276,9 +278,7 @@ def test_model_forms():
     )
     kw["components"] = ["ZDD"]
     want = hspec96.compute(m, **kw)[0].data
-    by_depth = m.rename(columns={"top": "depth"})
-    np.testing.assert_array_equal(hspec96.compute(by_depth, **kw)[0].data, want)
-    model = layered_model(**by_depth)
+    model = layered_model(**m)
     np.testing.assert_array_equal(hspec96.compute(model, **kw)[0].data, want)
     with pytest.raises(ValueError, match="no density, qs"):
         hspec96.compute(m.drop(columns=["density", "qs"]), **kw)
@@ -495,7 +495,7 @@ SCRIPT = """
 import pickle, sys
 import numpy as np, pandas as pd
 from greens_helpers import hspec96_arrays
-m = pd.DataFrame({"top": [0.0, 2000.0], "vp": [4500.0, 6000.0],
+m = pd.DataFrame({"depth": [0.0, 2000.0], "vp": [4500.0, 6000.0],
                   "vs": [2600.0, 3460.0], "density": [2400.0, 2700.0],
                   "qp": [200.0, 600.0], "qs": [100.0, 300.0]})
 out = hspec96_arrays(m, source_depths=[3000.0, 6000.0],
@@ -532,9 +532,9 @@ def test_one_lead_for_every_block():
         duration=[(0.0, 2.0), (10000.0, 22.0)],
         components=["ZEX"],
     )
-    # (four periods of the lowest max_frequency)
+    # (four periods of the lowest frequency_max)
     leads = [
-        np.hypot(b.get_array("distance"), 5000.0) / MEDIUM["vp"]
+        np.hypot(b.get_array("distance"), 5000.0) / MEDIUM["velocity_p"]
         - b.get_array("t0").ravel()
         for b in store
     ]
@@ -548,10 +548,10 @@ def test_one_lead_for_every_block():
         components=["ZEX"],
     )
     near = store[0]
-    tp = np.hypot(1000.0, 1000.0) / MEDIUM["vp"]
+    tp, ts = (np.hypot(1000.0, 1000.0) / MEDIUM[f"velocity_{p}"] for p in "ps")
     start = near.get_array("t0").item()
     end = start + (near.shape[-1] - 1) * 0.1
-    assert start < tp < 1.25 * np.hypot(1000.0, 1000.0) / MEDIUM["vs"] <= end < 1.0
+    assert start < tp < 1.25 * ts <= end < 1.0
 
 
 def _band(x, rate, lo, hi):

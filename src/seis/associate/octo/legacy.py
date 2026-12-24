@@ -16,11 +16,12 @@ from seis.associate.octo.models import StationTables
 from seis.citations import cite
 from seis.citations._bib import EIKONAL
 from seis.core import tables as T
-from seis.core._params import takes_settings
+from seis.core._params import compiled_names, takes_settings
 from seis.core.stations import StationsLike
 
 
 @cite("lomax2000", *EIKONAL)
+@compiled_names(min_depth="depth_min", max_depth="depth_max")
 @takes_settings(SETTINGS)
 def associate(
     picks: pd.DataFrame,
@@ -28,8 +29,8 @@ def associate(
     velocity_model: pd.DataFrame | str | os.PathLike | tuple | StationTables,
     *,
     margin: float = 20_000.0,
-    min_depth: float = 0.0,
-    max_depth: float = 50_000.0,
+    depth_min: float = 0.0,
+    depth_max: float = 50_000.0,
     min_picks: int = 10,
     min_p_picks: int = 3,
     min_s_picks: int = 0,
@@ -47,7 +48,7 @@ def associate(
         The stations.
     velocity_model : pandas.DataFrame, str, PathLike or tuple of float
         The velocity model.
-    margin, min_depth, max_depth : float, default 20000.0, 0.0 and 50000.0
+    margin, depth_min, depth_max : float, default 20000.0, 0.0 and 50000.0
         Where events are searched (m).
     min_picks, min_p_picks, min_s_picks : int, default 10, 3 and 0
         The fewest picks of an event.
@@ -66,7 +67,7 @@ def associate(
         stations,
         velocity_model,
         margin=margin,
-        depth_range=(min_depth, max_depth),
+        depth_range=(depth_min, depth_max),
         settings=settings,
         min_picks=min_picks,
         min_p_picks=min_p_picks,

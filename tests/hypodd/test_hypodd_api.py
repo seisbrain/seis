@@ -442,9 +442,9 @@ def test_one_position_per_station(dataset):
     channels = channel_table(dataset.inventory)
     first = channels["station"] == channels["station"][0]
     time = min(e.preferred_origin().time for e in dataset.catalog) - 1
-    old = channels[first].assign(end_date=time.datetime)
+    old = channels[first].assign(time_max=time.datetime)
     old[["latitude", "elevation"]] += [0.2, 900.0]
-    new = channels.assign(start_date=channels["start_date"].mask(first, time.datetime))
+    new = channels.assign(time_min=channels["time_min"].mask(first, time.datetime))
     kw = dict(velocity_model=dataset.model, min_obs=4, max_station_distance=200000.0)
 
     def run(stations):

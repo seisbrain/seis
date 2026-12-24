@@ -739,7 +739,7 @@ def _derive_from_summary(frames: dict) -> dict:
                 "resource_id": (
                     "smi:local/seis/tables/magnitude/" + ids[has]
                 ).to_numpy(),
-                "mag": mag[has],
+                "magnitude": mag[has],
                 "magnitude_type": (
                     ev["magnitude_type"].to_numpy()[has]
                     if "magnitude_type" in ev
@@ -1356,7 +1356,7 @@ def new_station_magnitudes(program: str, **columns) -> pd.DataFrame:
 
     The columns (arrays or scalars, one value per station magnitude) are
     those of a new magnitudes row (`new_rows()`: ``event_id``,
-    ``resource_id``, ``mag`` and its errors, ``origin_id``,
+    ``resource_id``, ``magnitude`` and its errors, ``origin_id``,
     ``method_id``, ``comments``, ...), with ``station_magnitude_type`` for
     ``magnitude_type``, plus ``amplitude_id`` and the waveform id
     (``network``, ``station``, ``location``, ``channel``,

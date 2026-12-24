@@ -498,9 +498,11 @@ class TestFromRecords:
         np.testing.assert_array_equal(back.data, stack.data)
         # which dv/v and dispersion take as they are
         a = stack.select(source_seed_id="XX.A..HHZ", seed_id="XX.B..HHZ")
-        table = dvv.stretching(a, a, lag_window=(8.0, 18.0), freqmin=0.1, freqmax=1.0)
+        table = dvv.stretching(
+            a, a, lag_window=(8.0, 18.0), frequency_min=0.1, frequency_max=1.0
+        )
         assert table["seed_id"].tolist() == ["XX.B..HHZ"]
-        assert table["starttime"].tolist() == [START.astype("M8[us]").item()]
+        assert table["time_min"].tolist() == [START.astype("M8[us]").item()]
         assert abs(table["dvv"][0]) < 1e-6
         one = stack.select(source_seed_id="XX.A..HHZ")
         curves = surface.measure_dispersion(

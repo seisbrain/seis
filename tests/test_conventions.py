@@ -7,8 +7,8 @@ methods of the extension's documented classes):
 - no parameter, ``DEFAULTS`` entry, public name (converters aside), shared
   table column or column of the locators' and HASH's array results names
   its unit (``_km``, ``_deg``, ``_ms``);
-- no parameter or ``DEFAULTS`` entry spells a band other than ``freqmin``
-  and ``freqmax``, or puts a phase last (``radiation_s``);
+- no parameter or ``DEFAULTS`` entry spells a band other than ``frequency_min``
+  and ``frequency_max``, or puts a phase last (``radiation_s``);
 - a documented parameter named for a physical quantity (distance, depth,
   elevation, thickness, velocity, density, time, period, frequency, moment,
   angle, gap)
@@ -120,8 +120,6 @@ QUANTITIES = frozenset(
         "delay",
         "frequency",
         "freq",
-        "freqmin",
-        "freqmax",
         "moment",
         "m0",
         "strike",
@@ -232,7 +230,7 @@ def test_names_carry_no_units(name, obj):
 
 
 #: Names of one concept spelt another way (conventions.qmd, Names and
-#: identifiers): a band is ``freqmin`` and ``freqmax``; a phase comes first
+#: identifiers): a band is ``frequency_min`` and ``frequency_max``; a phase comes first
 #: (``s_radiation``), as a trailing ``_s`` reads as seconds.
 OTHER_SPELLINGS = (
     "freq_min",
@@ -253,6 +251,14 @@ OTHER_NAMES = {
     "num_scatter",
     "vp_vs",
     "vpvs_factor",
+    # the ends of a range are its name with _min and _max
+    *("freqmin", "freqmax", "max_frequency", "max_magnitude"),
+    *("min_depth", "max_depth", "depth_range", "max_distance"),
+    *("min_slope", "max_slope", "min_velocity", "max_velocity"),
+    *("start_time", "end_time", "starttime", "endtime", "start_date", "end_date"),
+    *("minlatitude", "maxlatitude", "minlongitude", "maxlongitude"),
+    # one name for one thing
+    *("sample_rate", "takeoff", "mag"),
 }
 
 
@@ -273,8 +279,10 @@ def spelt_another_way(name: str) -> bool:
         ("window_p", True),
         ("max_gap", True),
         ("vp_vs", True),
-        ("freqmin", False),
-        ("energy_freqmax", False),
+        ("freqmin", True),
+        ("max_depth", True),
+        ("frequency_min", False),
+        ("max_separation", False),
         ("s_radiation", False),
         ("s_window", False),
         ("radiation_pattern", False),
@@ -464,7 +472,7 @@ def griffe_package():
 
 def test_quantities_state_their_units(griffe_package):
     """Every documented parameter named for a physical quantity, other than
-    a flag (``fix_depth : bool``), states its unit."""
+    a flag (``fix_depth : bool``) and a date, states its unit."""
     bad = []
     for name, _ in OBJECTS:
         target = griffe_package[name]
@@ -476,7 +484,8 @@ def test_quantities_state_their_units(griffe_package):
                 continue
             for entry in section.value:
                 text = entry.description
-                if str(entry.annotation).startswith("bool"):
+                # (a flag and a date have no unit)
+                if str(entry.annotation).startswith(("bool", "datetime")):
                     continue
                 if quantity(entry.name) and not (
                     UNIT.search(text) or DEFERS.search(text)
@@ -619,7 +628,7 @@ def test_octo_depths_are_named_depth():
 
     for function in (octo.associate, octo.station_tables):
         names = inspect.signature(function).parameters.keys()
-        assert {"min_depth", "max_depth"} <= names
+        assert {"depth_min", "depth_max"} <= names
     assert "zlim" in inspect.signature(compat.OctoAssociator).parameters
 
 
@@ -709,8 +718,8 @@ def wholespace_store():
     from seis import greens
 
     return greens.wholespace.compute(
-        vp=6000.0,
-        vs=3464.0,
+        velocity_p=6000.0,
+        velocity_s=3464.0,
         density=2700.0,
         source_depths=[3000.0, 4000.0],
         distances=[0.0, 2000.0, 4000.0],

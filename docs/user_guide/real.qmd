@@ -31,7 +31,7 @@ cat = core.to_catalog(located)  # an ObsPy catalog, e.g. to write QuakeML
 |---|---|---|
 | `search_radius` | none | How far (m) from the station of the first P pick the event may be: [choose it](#search-radius) for your network. |
 | `horizontal_spacing` | a fifth of `search_radius`, at most 4000 | Horizontal spacing (m) of the sources tried. |
-| `max_depth`, `depth_spacing` | 20000, 2000 | Deepest source tried (m below sea level; the first is at 0) and the spacing. Deeper events come out at `max_depth`, or not at all: a `SearchEdgeWarning` counts them. |
+| `depth_max`, `depth_spacing` | 20000, 2000 | Deepest source tried (m below sea level; the first is at 0) and the spacing. Deeper events come out at `depth_max`, or not at all: a `SearchEdgeWarning` counts them. |
 | `min_picks` | 8 | Fewest picks of an event, P and S together. The option that matters most: [choose it](octo.qmd#shifted-picks) for your network. |
 | `min_p_picks`, `min_s_picks` | 3, 0 | Fewest P and S picks of an event (Octo counts stations). |
 | `max_rms` | 0.5 | Largest scatter (s) of the origin times that the picks give, about their median. Events above it are left out ([what a larger one brings](#min-picks)). The default is for sources tried at most 1.2 s of S travel time apart (4 km at 3500 m/s). Raise it in proportion where they are farther apart: in slow rocks, or with a coarser `horizontal_spacing`. |
@@ -95,7 +95,7 @@ The parameters of `settings=` with REAL's names, velocities in m/s, times in s a
 | `rsel` | 4 | The final picks of an event are within so many standard deviations of their times. |
 | `rweig` | 0.85 | Smallest mean weight of an event's picks, which falls with the distance of the station. |
 | `rnps` | 2 | `rweig` counts for events of at most so many times `min_picks` picks. |
-| `vp0` | None | Average P velocity (m/s), from which the time windows follow; None: that of a vertical ray from `max_depth` to sea level. |
+| `vp0` | None | Average P velocity (m/s), from which the time windows follow; None: that of a vertical ray from `depth_max` to sea level. |
 | `vs0` | None | The same for S. |
 | `s_vp0` | None | P velocity (m/s) between sea level and the stations; None: `vp0`, whether given or not. |
 | `s_vs0` | None | The same for S; None: `vs0`. |

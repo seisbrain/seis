@@ -93,7 +93,7 @@ $$
 
 where $A$ is the area of the region, and $g$ and $f_i$ have the integral 1 over all times and over the plane. The reference magnitude $M_0$ is half a bin below the completeness magnitude. Magnitudes follow the Gutenberg-Richter law, whatever came before. The branching ratio is $k \beta / (\beta - \alpha)$ with $\beta = b \ln 10$, for no largest magnitude. In the terms of etas, $p = 1 + \omega$, $q = 1 + \rho$, $\alpha = a - \rho \gamma$ and $\mu / A$ is its $\mu$; its $k_0$ is the $k$ here divided by the integrals of its $g$ and $f$.
 
-**The fit.** With the events $j$ from `start` to `end` in the region, the logarithm of the likelihood is
+**The fit.** With the events $j$ from `time_min` to `time_max` in the region, the logarithm of the likelihood is
 
 $$
 \ln L = \sum_j \ln \lambda(t_j, \mathbf{x}_j) - \mu T - \sum_i k \, e^{\alpha (M_i - M_0)} \int g \, dt \int f_i \, dA,

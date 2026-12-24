@@ -169,7 +169,7 @@ class TestModelClasses:
         )
         np.testing.assert_array_equal(nodes, [5.0, 5.5, 6.0, 6.0, 6.0, 6.0, 6.0])
         # a deeper first row fills above; a step has no slope; clipped
-        # profiles end at max_depth's velocity
+        # profiles end at depth_max's velocity
         nodes = compat._node_velocities(
             np.array([2.0, 4.0, 4.0, 20.0]), np.array([5.0, 6.0, 7.0, 9.0]), 1.0, 7, 6.0
         )
@@ -319,7 +319,7 @@ class TestOctoAssociator:
             _assoc().associate(picks, pd.concat([stations, stations]))
 
     def test_limit_errors_name_the_callers_limits(self, case):
-        """The same check names PyOcto's zlim here, min_depth and max_depth in
+        """The same check names PyOcto's zlim here, depth_min and depth_max in
         `seis.associate.octo.associate()`."""
         stations, picks, _ = case
         with pytest.raises(ValueError, match=r"^zlim: must be finite with the lower"):

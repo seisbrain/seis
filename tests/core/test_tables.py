@@ -616,8 +616,8 @@ COLUMN_PATHS = {
         "event_id": "^resource_id",
         "resource_id": "resource_id",
         "preferred": "@preferred_magnitude_id",
-        "mag": "mag",
-        **_errors("mag", "mag_errors"),
+        "magnitude": "mag",
+        **_errors("magnitude", "mag_errors"),
         "magnitude_type": "magnitude_type",
         "origin_id": "origin_id",
         "method_id": "method_id",
@@ -867,7 +867,7 @@ class TestMappingInput:
             t.events["preferred_origin_id"].tolist()
             == t.origins["resource_id"].tolist()
         )
-        assert t.magnitudes["mag"].tolist() == [1.5]
+        assert t.magnitudes["magnitude"].tolist() == [1.5]
         assert t.events["preferred_magnitude_id"].tolist()[1] == ""
         assert t.origins["time"].dtype == "datetime64[ns]"
 
@@ -1076,7 +1076,7 @@ def _results(t: T.EventTables):
         time_residual=0.25,
     )
     magnitudes = T.new_rows(
-        "magnitudes", "test", event_id=ids[:1], mag=[3.0], preferred=[False]
+        "magnitudes", "test", event_id=ids[:1], magnitude=[3.0], preferred=[False]
     )
     return {"origins": origins, "arrivals": arrivals, "magnitudes": magnitudes}
 
@@ -1244,7 +1244,7 @@ class TestResults:
             "p",
             event_id=[eid, eid],
             resource_id=ids,
-            mag=[1.0, 2.0],
+            magnitude=[1.0, 2.0],
             station_magnitude_type="ML",
             network="N",
             station=["A", None],
@@ -1265,7 +1265,7 @@ class TestResults:
             "magnitudes",
             "p",
             event_id=[eid],
-            mag=[1.75],
+            magnitude=[1.75],
             station_magnitude_contributions=[cell],
             preferred=False,
         )
@@ -1580,7 +1580,7 @@ class TestAttachEdgeCases:
             T.to_tables({name: rows})
 
     def test_a_preferred_magnitude_counts(self):
-        rows = {"event_id": ["a"] * 2, "mag": [1.0, 2.0], "preferred": [True, False]}
+        rows = {"event_id": "a", "magnitude": [1.0, 2.0], "preferred": [True, False]}
         tables = T.to_tables({"magnitudes": pd.DataFrame(rows)})
         assert select.preferred_magnitudes(tables).tolist() == [1.0]
 
@@ -2292,7 +2292,7 @@ class TestRepeatedIdsAndReferences:
             "magnitudes",
             "p",
             event_id=[eid],
-            mag=2.0,
+            magnitude=2.0,
             station_magnitude_contributions=[contributions],
         )
         out = T.output_results(source, t, {"magnitudes": rows})

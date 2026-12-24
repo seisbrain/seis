@@ -18,7 +18,7 @@ from seis.warnings import FitFailedWarning, RiskySettingWarning
 
 CHANGES = [0.004, -0.002, 0.0]
 WINDOW = {"lag_window": (10.0, 60.0)}
-BAND = {"freqmin": 0.5, "freqmax": 2.0}
+BAND = {"frequency_min": 0.5, "frequency_max": 2.0}
 
 #: The options of a call of each method on the default pair, and the tolerance
 #: on dv/v against the truth (noise 0.1).
@@ -30,11 +30,15 @@ CALLS = {
 }
 
 COLUMNS = {
-    "stretching": ["dvv", "dvv_error", "cc", "status"],
-    "mwcs": ["dvv", "dvv_error", "intercept", "coherence", "n_windows", "status"],
-    "wcc": ["dvv", "dvv_error", "intercept", "cc", "n_windows", "status"],
-    "dtw": ["dvv", "dvv_error", "intercept", "distance", "status"],
+    "stretching": ["dvv", "dvv_uncertainty", "cc", "status"],
+    "mwcs": ["dvv", "dvv_uncertainty", "intercept", "coherence", "n_windows", "status"],
+    "wcc": ["dvv", "dvv_uncertainty", "intercept", "cc", "n_windows", "status"],
+    "dtw": ["dvv", "dvv_uncertainty", "intercept", "distance", "status"],
 }
+
+#: The options and columns with another name in the bindings.
+COMPILED = {"frequency_min": "freqmin", "frequency_max": "freqmax"}
+COMPILED |= {"dvv_uncertainty": "dvv_error"}
 
 every_method = pytest.mark.parametrize("method", CALLS)
 
@@ -42,6 +46,11 @@ every_method = pytest.mark.parametrize("method", CALLS)
 def run(method, reference, current, **options):
     given = WINDOW | CALLS[method][0] | options
     return getattr(dvv, method)(reference, current, **given)
+
+
+def compiled(options: dict) -> dict:
+    """The ``options`` as the bindings name them."""
+    return {COMPILED.get(name, name): value for name, value in options.items()}
 
 
 def dated(patch, before=0.0) -> seis.Patch:
@@ -69,14 +78,14 @@ def pair() -> tuple[seis.Patch, seis.Spool]:
 @pytest.mark.parametrize("side", ["causal", "acausal", "both"])
 def test_known_changes(pair, method, side):
     table = run(method, *pair, side=side)
-    assert list(table) == ["seed_id", "starttime", "patch", *COLUMNS[method]]
+    assert list(table) == ["seed_id", "time_min", "patch", *COLUMNS[method]]
     assert table.seed_id.tolist() == ["XX.DVV..HHZ"] * 3
     assert table.patch.tolist() == [0, 1, 2]
     days = pd.date_range("2020-01-02", periods=3).to_numpy("M8[ns]")
-    np.testing.assert_array_equal(table.starttime, days)
-    assert table.starttime.dtype == "datetime64[ns]" and (table.status == 0).all()
+    np.testing.assert_array_equal(table.time_min, days)
+    assert table.time_min.dtype == "datetime64[ns]" and (table.status == 0).all()
     np.testing.assert_allclose(table.dvv, CHANGES, atol=CALLS[method][1])
-    assert (table.dvv_error > 0).all()
+    assert (table.dvv_uncertainty > 0).all()
 
 
 @every_method
@@ -98,9 +107,10 @@ def test_the_table_is_the_bindings(pair, method):
         warnings.simplefilter("ignore", RiskySettingWarning)
         table = getattr(dvv, method)(reference, current, **options, settings=settings)
     function = getattr(_dvv, method)
-    want = function(reference.data[0], data, 20.0, -80.0, **options, **settings)
+    given = compiled(options) | settings
+    want = function(reference.data[0], data, 20.0, -80.0, **given)
     for name in COLUMNS[method]:
-        np.testing.assert_array_equal(table[name], want[name])
+        np.testing.assert_array_equal(table[name], want[COMPILED.get(name, name)])
 
 
 def test_dtw_refuses_what_its_shifts_cannot_follow(pair):
@@ -127,7 +137,7 @@ def test_the_reference_has_no_error(pair, method):
     reference, current = pair
     table = run(method, reference, [reference, *current])
     assert table.dvv[0] == pytest.approx(0.0, abs=1e-8) and table.status[0] == 0
-    assert table.dvv_error.isna().tolist() == [True, False, False, False]
+    assert table.dvv_uncertainty.isna().tolist() == [True, False, False, False]
 
 
 class TestDates:
@@ -151,8 +161,8 @@ class TestDates:
         options = {"zero_lag": before, "side": side}
         got = run(method, dated(reference, before), records, **options)
         np.testing.assert_allclose(got.dvv, want.dvv, atol=1e-8)
-        early = want.starttime - pd.Timedelta(before, "s")
-        assert got.starttime.tolist() == early.tolist()
+        early = want.time_min - pd.Timedelta(before, "s")
+        assert got.time_min.tolist() == early.tolist()
 
     def test_it_must_be_given(self, pair):
         reference, current = pair
@@ -251,7 +261,7 @@ class TestRows:
         table = run("stretching", first, others, side="both")
         np.testing.assert_allclose(table.dvv, CHANGES, atol=2e-4)
         assert table.seed_id.tolist() == ["XX.B.00.", "XX.B.10.", "XX.B.20."]
-        assert (table.starttime == np.datetime64("2024-01-01")).all()
+        assert (table.time_min == np.datetime64("2024-01-01")).all()
         turned = others.transpose(*reversed(others.dims))
         pd.testing.assert_frame_equal(
             run("stretching", first, turned, side="both"), table
@@ -355,7 +365,7 @@ class TestLags:
             traces = [patch.data[:, part] for patch in (pair[0], *pair[1])]
             start = (cut - 900) / 30.0
             want = getattr(_dvv, method)(
-                traces[0][0], traces[1], 30.0, start, side=side, **options
+                traces[0][0], traces[1], 30.0, start, side=side, **compiled(options)
             )
             np.testing.assert_allclose(table.dvv, want["dvv"], rtol=1e-6)
 
@@ -472,16 +482,20 @@ class TestLags:
         reference = pair[0]
         seconds = np.arange(reference.shape[1]) / 20.0
         with pytest.raises(ValueError, match="waveforms have time and at most one"):
-            pick.trigger(reference, on=3.0, off=1.0)
+            pick.trigger(reference, trigger_threshold=3.0, detrigger_threshold=1.0)
         with pytest.raises(ValueError, match="its time holds numbers, not times"):
-            pick.trigger(labelled(reference, seconds), on=3.0, off=1.0)
+            pick.trigger(
+                labelled(reference, seconds),
+                trigger_threshold=3.0,
+                detrigger_threshold=1.0,
+            )
 
 
 def test_small_changes_by_stretching():
     """No change is no special point: with few samples in a period and some noise,
     one of 1e-4 is not made larger, and none scatters no more than others."""
-    options = {"noise": 0.2, "freqmin": 4.0, "freqmax": 8.0}
-    band = {"freqmin": 4.0, "freqmax": 8.0}
+    options = {"noise": 0.2, "frequency_min": 4.0, "frequency_max": 8.0}
+    band = {"frequency_min": 4.0, "frequency_max": 8.0}
     for change in (0.0, 1e-4):
         pair = examples.make_dvv_pair([change] * 16, **options)
         got = run("stretching", *pair, **band).dvv
@@ -494,7 +508,7 @@ def test_the_error_of_stretching_is_the_scatter(side):
     """Of a coda that decays to a twentieth over the lags."""
     pair = examples.make_dvv_pair([0.003] * 64, noise=0.2)
     table = run("stretching", *pair, side=side, lag_window=(5.0, 75.0))
-    assert 0.8 < table.dvv_error.mean() / table.dvv.std() < 1.5
+    assert 0.8 < table.dvv_uncertainty.mean() / table.dvv.std() < 1.5
 
 
 def test_dtw_error_is_at_least_a_sample():
@@ -505,9 +519,9 @@ def test_dtw_error_is_at_least_a_sample():
         out = run("dtw", reference, current, side=side)
         least = 1 / (20.0 * span)
         assert (out.dvv[:2] == 0).all() and (out.status == 0).all()
-        np.testing.assert_allclose(out.dvv_error[:2], least, rtol=1e-9)
-        assert out.dvv_error[2] >= least
-        assert (abs(out.dvv - changes) <= 2 * out.dvv_error).all()
+        np.testing.assert_allclose(out.dvv_uncertainty[:2], least, rtol=1e-9)
+        assert out.dvv_uncertainty[2] >= least
+        assert (abs(out.dvv - changes) <= 2 * out.dvv_uncertainty).all()
 
 
 def test_dtw_in_noise():
@@ -530,7 +544,7 @@ def test_mwcs_settings(pair):
 def test_wcc_says_which_max_dvv_is_safe():
     """Noisy 1 to 7 Hz correlations in windows of 4 s: without a bound the window
     at -8 s takes a peak 0.6 s away, and the sign of dv/v is wrong."""
-    band = dict(freqmin=1.0, freqmax=7.0, duration=20.0)
+    band = dict(frequency_min=1.0, frequency_max=7.0, duration=20.0)
     pair = examples.make_dvv_pair(-0.005, **band, noise=0.6, seed=7)
     options = dict(lag_window=(2.0, 10.0), side="both", window_length=4.0)
     with pytest.warns(RiskySettingWarning, match="max_dvv=inf lets") as said:
@@ -560,7 +574,7 @@ def test_errors(pair):
         ("dtw", {"lag_window": (60.0, 10.0)}, "^lag_window: must be"),
         ("dtw", {"side": "left"}, "^side: must be one of"),
         ("wcc", {"max_dvv": 0.0}, "^max_dvv: must be positive"),
-        ("mwcs", {"freqmin": 3.0}, "freqmax .* must be above"),
+        ("mwcs", {"frequency_min": 3.0}, "frequency_max .* must be above"),
     ):
         with pytest.raises(ValueError, match=match):
             run(method, None, None, **options)

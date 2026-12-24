@@ -197,7 +197,7 @@ def test_p_fits():
             }
         ),
         dict(radius_constant=0.21),
-        dict(fc=(0.5, 40.0), t_star=(0.0, 0.1)),
+        dict(fc_min=0.5, fc_max=40.0, t_star_min=0.0, t_star_max=0.1),
     ],
 )
 def test_fit_options(kw):
@@ -259,10 +259,10 @@ def test_equal_bounds_fix_t_star_and_fc():
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        fixed = fit(t_star=(T_STAR, T_STAR))
-        low = fit(t_star=(0.005, 0.005))
-        none = fit(t_star=(0.0, 0.0))
-        fc = fit(fc=(5.0, 5.0))
+        fixed = fit(t_star_min=T_STAR, t_star_max=T_STAR)
+        low = fit(t_star_min=0.005, t_star_max=0.005)
+        none = fit(t_star_min=0.0, t_star_max=0.0)
+        fc = fit(fc_min=5.0, fc_max=5.0)
     for fits in (fixed, low, none, fc):
         assert (fits.status == 0).all()
     assert (fixed.t_star == T_STAR).all()
@@ -290,12 +290,12 @@ def test_equal_bounds_fix_t_star_and_fc():
     weight = np.broadcast_to(1.0 - 0.1 * f / f.max(), s_spectra().shape)
     falling = with_coords(s_spectra(), weight=(("spectrum", "frequency"), weight))
     bounded = source.fit_spectra(
-        d.catalog, d.inventory, d.model, falling, fc=(0.5, 40.0)
+        d.catalog, d.inventory, d.model, falling, fc_min=0.5, fc_max=40.0
     )
     assert (bounded.status == 0).all()
     for name in ("t_star", "fc"):
-        with pytest.raises(ValueError, match=f"^{name}: "):
-            fit(**{name: (0.03, 0.02)})
+        with pytest.raises(ValueError, match=f"^{name}_min: "):
+            fit(**{f"{name}_min": 0.03, f"{name}_max": 0.02})
 
 
 def test_t_star_at_a_bound_counts_in_the_averages():
@@ -307,7 +307,7 @@ def test_t_star_at_a_bound_counts_in_the_averages():
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        less = fit(t_star=(0.001, T_STAR / 2))
+        less = fit(t_star_min=0.001, t_star_max=T_STAR / 2)
     assert (less.status == 0).all() and (less.t_star == T_STAR / 2).all()
     # Less attenuation than the true one: a lower fc makes up for it.
     assert (less.fc < s_fits().fc).all()
@@ -317,7 +317,7 @@ def test_t_star_at_a_bound_counts_in_the_averages():
     # (With t* too high, some fits reach the upper bound of fc.)
     match = rf"^\d+ spectra have no usable fit.*\({re.escape(source.STATUS[4])}\)"
     with pytest.warns(FitFailedWarning, match=match) as caught:
-        more = fit(t_star=(2 * T_STAR, 0.25))
+        more = fit(t_star_min=2 * T_STAR, t_star_max=0.25)
     assert len(caught) == 1 and set(more.status) == {0, 4}
     assert (more.t_star[more.status == 0] == 2 * T_STAR).all()
     with pytest.warns(FitFailedWarning, match=r"^16 spectra"):
@@ -719,7 +719,7 @@ def test_spectral_magnitudes_average_as_source_parameters():
         par = source.source_parameters(bad, **kw)
         m = T.to_tables(source.spectral_magnitudes(d.catalog, bad, **kw)).magnitudes
         mw = m[m.magnitude_type == "Mw"]
-        assert mw.mag.tolist() == par.mw.tolist()
+        assert mw.magnitude.tolist() == par.mw.tolist()
         assert mw.station_count.tolist() == par.mw_stations.tolist()
     one = bad[bad.event_id != bad.event_id[0]]
     with pytest.warns(FitFailedWarning, match="event/0"):

@@ -88,19 +88,6 @@ def test_old_1d_files_are_read_and_no_new_ones_written(tmp_path, fmt):
     assert not (tmp_path / f"new.{fmt}").exists()
 
 
-def test_a_table_of_layers_may_call_the_depth_top():
-    text = "top,vp,vs,density\n0,5000,2900,2600\n4000,6000,3500,2700\n"
-    got = sio.read_velocity_model(text=text, file_format="csv")
-    assert got["depth"].values.tolist() == [0.0, 4000.0]
-    assert got["density"].values.tolist() == [2600.0, 2700.0]
-    with pytest.raises(ValueError, match="density: must be positive"):
-        sio.read_velocity_model(text=text.replace("2700", "0"), file_format="csv")
-    with pytest.raises(ValueError, match="depth or top, not both"):
-        sio.read_velocity_model(
-            text=text.replace("density", "depth"), file_format="csv"
-        )
-
-
 def test_1d_velocity_models_are_written_as_float64(tmp_path):
     model = model_1d().assign(vs=model_1d().vs.astype(np.float32))
     sio.write_velocity_model(model, tmp_path / "m.parquet")
@@ -363,8 +350,8 @@ def test_epochs_round_trip(tmp_path, name):
             "latitude": [1.0, 2.0, 3.0, 4.0],
             "longitude": 0.0,
             "elevation": 0.0,
-            "start_date": [pd.NaT, split, pd.Timestamp("2000-01-01"), split],
-            "end_date": [split, pd.NaT, split, pd.NaT],
+            "time_min": [pd.NaT, split, pd.Timestamp("2000-01-01"), split],
+            "time_max": [split, pd.NaT, split, pd.NaT],
         }
     )
     sio.write_stations(df, tmp_path / name)

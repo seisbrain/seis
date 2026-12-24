@@ -48,7 +48,7 @@ def test_the_start_of_the_events():
     """Any kind of time; the events follow by the hour, the rest is the same."""
     given = examples.make_synthetic(n_events=2, n_stations=4)
     later = examples.make_synthetic(
-        n_events=2, n_stations=4, start=np.datetime64("2024-05-02T12:00:00")
+        n_events=2, n_stations=4, time_min=np.datetime64("2024-05-02T12:00:00")
     )
     for a, b in (
         (given.truth, later.truth),
@@ -56,10 +56,10 @@ def test_the_start_of_the_events():
         (given.catalog.origins, later.catalog.origins),
     ):
         assert (b["time"] - a["time"] == np.timedelta64(1, "D")).all()
-    with pytest.raises(ValueError, match="start: must be a time"):
-        examples.make_synthetic(start=None)
+    with pytest.raises(ValueError, match="time_min: must be a time"):
+        examples.make_synthetic(time_min=None)
     with pytest.raises(ValueError, match="times: must lie between 1677"):
-        examples.make_synthetic(start="2500-01-01")
+        examples.make_synthetic(time_min="2500-01-01")
     with pytest.raises(ValueError, match="n_events: must be at least 1, got 0"):
         examples.make_synthetic(n_events=0)
 
@@ -132,7 +132,7 @@ def test_the_model_keeps_what_it_holds():
     model = layered_model(
         [0.0, 4000.0], [5000.0, 6000.0], [2900.0, 3500.0], density=[2600.0, 2700.0]
     )
-    got = examples.make_synthetic(model=model.assign(rock="granite"))
+    got = examples.make_synthetic(velocity_model=model.assign(rock="granite"))
     pd.testing.assert_frame_equal(got.model, model)
 
 

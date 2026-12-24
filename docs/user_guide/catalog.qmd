@@ -336,7 +336,7 @@ After a large earthquake small events are missed for hours to days. The model th
 truth |= {"background_rate": 0.4, "c": 300, "d": 5e5, "reference_magnitude": 1.95}
 complete, _ = catalog.simulate_etas(truth, wide, "2010-01-01", "2020-01-01")
 complete = complete.origins[["event_id", "time", "latitude", "longitude"]].assign(
-    magnitude=complete.magnitudes["mag"].round(1).to_numpy()
+    magnitude=complete.magnitudes["magnitude"].round(1).to_numpy()
 )
 found = np.ones(len(complete), bool)
 for main in complete[complete["magnitude"] >= 5].itertuples():
@@ -363,8 +363,8 @@ pd.DataFrame(compared).loc[["alpha", "k", "p", "c"]]
 
 | Keyword | |
 |---|---|
-| `start` | The first events have parents from before the catalog. Give a later time, and the events before it count as triggers only. |
-| `end` | The end of the catalog if it is later than the last event: a quiet time at the end is information too. |
+| `time_min` | The first events have parents from before the catalog. Give a later time, and the events before it count as triggers only. |
+| `time_max` | The end of the catalog if it is later than the last event: a quiet time at the end is information too. |
 | `magnitude_bin` | The rounding of the magnitudes, 0.1 by default. |
 
 ### Forecasts {#etas-forecasts}
@@ -383,10 +383,10 @@ numbers, largest = [], []
 for seed in range(300):
     future, _ = catalog.simulate_etas(
         parameters, region, now, now + pd.Timedelta("7D"),
-        catalog=known, max_magnitude=7.0, seed=seed,
+        catalog=known, magnitude_max=7.0, seed=seed,
     )  # fmt: skip
     late = (future.origins["time"] >= now + pd.Timedelta("1h")).to_numpy()
-    magnitudes = future.magnitudes["mag"][late]
+    magnitudes = future.magnitudes["magnitude"][late]
     numbers.append(len(magnitudes))
     largest.append(magnitudes.max())
 low, middle, high = np.quantile(numbers, [0.05, 0.5, 0.95])
@@ -398,7 +398,7 @@ The magnitudes of `simulate_etas` are not rounded, so count from half a bin lowe
 
 The simulation starts with the earthquake, as the catalog has no aftershocks of the first hour, and these have aftershocks too. If you have them, start after the hour.
 
-This takes the parameters as known, so the true range is wider even where the model is right. `max_magnitude` is your choice: the largest magnitude that the region can have.
+This takes the parameters as known, so the true range is wider even where the model is right. `magnitude_max` is your choice: the largest magnitude that the region can have.
 
 ## The orientation of faults {#planes}
 

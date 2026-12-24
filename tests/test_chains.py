@@ -124,7 +124,7 @@ def test_records_and_picks_to_a_moment_tensor():
         qs=[150.0, 300.0, 500.0],
     )
     ex = examples.make_synthetic(
-        n_events=1, n_stations=6, model=model, station_radius=40_000.0, seed=2
+        n_events=1, n_stations=6, velocity_model=model, station_radius=40_000.0, seed=2
     )
     true = ex.truth.iloc[0]
     store = greens.hspec96.compute(
@@ -141,7 +141,7 @@ def test_records_and_picks_to_a_moment_tensor():
         store, greens.source(*place, moment_tensor=tensor), ex.inventory
     )
     located = nll.locate(ex.catalog, ex.inventory, model)
-    band = dict(freqmin=0.02, freqmax=0.1, window_length=60.0)
+    band = dict(frequency_min=0.02, frequency_max=0.1, window_length=60.0)
     solved = isola.moment_tensors(located, ex.inventory, model, records, **band)
     assert_near(origins_of(located, "nonlinloc"), ex.truth, 300, 0.05)
     best = solved.focal_mechanisms.query("preferred")
@@ -149,7 +149,7 @@ def test_records_and_picks_to_a_moment_tensor():
         *best[["strike_1", "dip_1", "rake_1"]].to_numpy(float).T, 30.0, 60.0, 90.0
     )
     assert len(best) == 1 and off[0] < 5
-    mw = solved.magnitudes["mag"].iloc[-1]
+    mw = solved.magnitudes["magnitude"].iloc[-1]
     assert mw == pytest.approx(source.moment_magnitude(1e15), abs=0.05)
 
 
@@ -199,7 +199,7 @@ def test_records_to_magnitudes():
     np.testing.assert_allclose(parameters["fc"], ex.truth["fc"], rtol=0.02)
     out = source.spectral_magnitudes(ex.catalog, fits)
     given = out.magnitudes.pivot(
-        index="event_id", columns="magnitude_type", values="mag"
+        index="event_id", columns="magnitude_type", values="magnitude"
     ).loc[parameters["event_id"]]
     np.testing.assert_allclose(given["Mw"], parameters["mw"])
     np.testing.assert_allclose(given["Me"], parameters["me"])

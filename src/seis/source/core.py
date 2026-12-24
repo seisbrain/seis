@@ -26,12 +26,13 @@ from seis.core._checks import (
     code_text,
     each,
     floats,
+    in_order,
     not_negative,
     positive,
     require_columns,
 )
 from seis.core._mechanism import tensor_from_planes
-from seis.core._params import Defaults, check_settings, takes_settings
+from seis.core._params import Defaults, check_settings, compiled_names, takes_settings
 from seis.core.velocity import _check_density, _checked_1d, velocity_at
 from seis.source import _catalog as C
 from seis.warnings import (
@@ -176,7 +177,7 @@ def clipped_traces(
     -------
     pandas.DataFrame
         One row per channel of each patch, or stretch between gaps: ``network``,
-        ``station``, ``location``, ``channel``, ``starttime``, ``patch`` (its place
+        ``station``, ``location``, ``channel``, ``time_min``, ``patch`` (its place
         in ``seis.spool(waveforms)``, from 0), ``flat_samples``, the samples at the
         largest value or at the smallest, whichever is more, and ``clipped``.
 
@@ -210,7 +211,7 @@ def clipped_traces(
     return pd.DataFrame(
         {
             **{c: pd.array(v, dtype="str") for c, v in lanes.codes().items()},
-            "starttime": pd.to_datetime(lanes.start, unit="ns"),
+            "time_min": pd.to_datetime(lanes.start, unit="ns"),
             "patch": lanes.patch,
             "flat_samples": flat,
             "clipped": (n > 0) & (flat >= n),
@@ -338,7 +339,7 @@ def source_spectrum(frequency, mw, fc, t_star, *, n: float = 2.0, gamma: float =
 
 
 @cite("aki2002")
-def radiation_pattern(strike, dip, rake, takeoff, azimuth) -> pd.DataFrame:
+def radiation_pattern(strike, dip, rake, takeoff_angle, azimuth) -> pd.DataFrame:
     """
     Absolute radiation pattern of a double couple, in the far field (Aki &
     Richards, 2002).
@@ -347,7 +348,7 @@ def radiation_pattern(strike, dip, rake, takeoff, azimuth) -> pd.DataFrame:
     ----------
     strike, dip, rake : float or array_like
         Nodal plane (degrees).
-    takeoff : float or array_like
+    takeoff_angle : float or array_like
         Take-off angle from downward vertical (degrees).
     azimuth : float or array_like
         Azimuth from the source to the station (degrees).
@@ -368,7 +369,7 @@ def radiation_pattern(strike, dip, rake, takeoff, azimuth) -> pd.DataFrame:
     _, flat = _broadcast(
         [
             np.atleast_1d(np.asarray(a, dtype=np.float64))
-            for a in (strike, dip, rake, takeoff, azimuth)
+            for a in (strike, dip, rake, takeoff_angle, azimuth)
         ]
     )
     return pd.DataFrame(_src.radiation_pattern(*flat))
@@ -581,6 +582,7 @@ def _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre):
 
 
 @cite("satriano2024sourcespec")
+@compiled_names(freqmin="frequency_min", freqmax="frequency_max")
 @takes_settings(_SPECTRA)
 def spectra(
     catalog,
@@ -589,8 +591,8 @@ def spectra(
     phase: str = "S",
     window_length: float = 5.0,
     pre: float = 1.0,
-    freqmin: float = 0.5,
-    freqmax: float = 30.0,
+    frequency_min: float = 0.5,
+    frequency_max: float = 30.0,
     quantity: str = "velocity",
     settings: Mapping | None = None,
 ) -> Patch:
@@ -604,8 +606,8 @@ def spectra(
         Events with picks. One without a pick of ``phase`` is left out with a
         warning.
     waveforms : Patch, Spool or obspy.Stream
-        Ground motion, the response removed with corners outside ``freqmin`` to
-        ``freqmax``: anything that `seis.spool()` reads. Select the components to
+        Ground motion, the response removed with corners outside ``frequency_min`` to
+        ``frequency_max``: anything that `seis.spool()` reads. Select the components to
         combine first.
     phase : str, default "S"
         ``"S"`` or ``"P"``.
@@ -614,9 +616,9 @@ def spectra(
         pick.
     pre : float, default 1.0
         Start of the window (s before the pick), for S at most half of S - P.
-    freqmin, freqmax : float, default 0.5 and 30.0
+    frequency_min, frequency_max : float, default 0.5 and 30.0
         Frequency band (Hz). A record is used up to 0.8 of its Nyquist frequency at
-        most. One that ObsPy decimated needs a ``freqmax`` of 0.6 of it.
+        most. One that ObsPy decimated needs a ``frequency_max`` of 0.6 of it.
     quantity : str, default "velocity"
         What the samples are: ``"displacement"`` (m), ``"velocity"`` (m/s) or
         ``"acceleration"`` (m/s²).
@@ -652,7 +654,9 @@ def spectra(
     pre = not_negative("pre", pre)
     noise_pre = given.pop("noise_pre_time", SETTINGS["noise_pre_time"])
     noise_pre = not_negative("noise_pre_time", noise_pre)
-    params = dict(freqmin=freqmin, freqmax=freqmax, quantity=quantity, **given)
+    params = dict(
+        freqmin=frequency_min, freqmax=frequency_max, quantity=quantity, **given
+    )
     _src.check_spectra_params(**params)
     T.check_input(catalog)
     tables = T.to_tables(catalog)
@@ -661,7 +665,7 @@ def spectra(
     used = [r["lane"] for r in rows]
     lanes.check_codes(used)
     _check_quantity(lanes, used, quantity)
-    _check_band(lanes, used, freqmin, freqmax)
+    _check_band(lanes, used, frequency_min, frequency_max)
     rel = np.array([r["relative"] for r in rows], dtype=np.float64).reshape(-1, 4)
     lanes, lane = lanes.used([r["lane"] for r in rows])
     out = _src.spectra(
@@ -681,21 +685,23 @@ def _check_quantity(lanes: _lanes.Lanes, used, quantity: str) -> None:
     lanes.check_units(used, (_lanes.MOTION[quantity],), advice)
 
 
-def _check_band(lanes: _lanes.Lanes, used, freqmin: float, freqmax: float) -> None:
+def _check_band(
+    lanes: _lanes.Lanes, used, frequency_min: float, frequency_max: float
+) -> None:
     """The `ResponseWarning` about the lanes whose ``pre_filt``
     (`seis.Patch.remove_response()`) passes less than the band."""
     outside = []
     for k in used:
-        top = min(freqmax, _src.NYQUIST_SHARE * lanes.rate[k] / 2)
+        top = min(frequency_max, _src.NYQUIST_SHARE * lanes.rate[k] / 2)
         corners = lanes.stated(k, "pre_filt")
-        if corners and not (corners[1] <= freqmin and top <= corners[2]):
+        if corners and not (corners[1] <= frequency_min and top <= corners[2]):
             outside.append(f"{lanes.ids[k]} ({corners[1]:g} to {corners[2]:g} Hz)")
     _warn.warn_events(
         ResponseWarning,
         f"with the response removed in less than the band of the spectra "
-        f"({freqmin:g} to {freqmax:g} Hz), so that a fit takes pre_filt for the "
-        "source: give freqmin and freqmax within its second and third corner, or "
-        "wider corners",
+        f"({frequency_min:g} to {frequency_max:g} Hz), so that a fit takes pre_filt "
+        "for the source: give frequency_min and frequency_max within its second and "
+        "third corner, or wider corners",
         outside,
         noun="channel(s)",
     )
@@ -797,6 +803,7 @@ def _fit_rows(spectra: Patch) -> pd.DataFrame:
 
 
 @cite(*_CITE_FIT)
+@compiled_names(t_star=("t_star_min", "t_star_max"), fc=("fc_min", "fc_max"))
 @takes_settings(_FIT)
 def fit_spectra(
     catalog,
@@ -804,8 +811,10 @@ def fit_spectra(
     velocity_model,
     spectra: Patch,
     *,
-    t_star: tuple[float, float] = (0.001, 0.25),
-    fc: tuple[float, float] | None = None,
+    t_star_min: float = 0.001,
+    t_star_max: float = 0.25,
+    fc_min: float | None = None,
+    fc_max: float | None = None,
     n: float = 2.0,
     gamma: float = 1.0,
     density: float | None = None,
@@ -830,11 +839,12 @@ def fit_spectra(
         station.
     spectra : Patch
         The result of `spectra()`, or a selection of it.
-    t_star : (float, float), default (0.001, 0.25)
+    t_star_min, t_star_max : float, default 0.001 and 0.25
         Lowest and highest attenuation time t* (s). Two equal values fix it.
-    fc : (float, float), optional
-        Lowest and highest corner frequency (Hz). Two equal values fix it.
-        Without it, a decade below and above SourceSpec's starting value.
+    fc_min, fc_max : float, optional
+        Lowest and highest corner frequency (Hz), both or neither. Two equal
+        values fix it. Without them, a decade below and above SourceSpec's
+        starting value.
     n, gamma : float, default 2.0 and 1.0
         Fall-off and sharpness of the corner of the spectrum
         (`source_spectrum()`): Brune's.
@@ -881,8 +891,15 @@ def fit_spectra(
     spreading = (settings or {}).get("geom_spread_model", SETTINGS["geom_spread_model"])
     other = "n_exponent" if spreading == "boatwright" else "cutoff_distance"
     given = f"geom_spread_model={spreading!r}"
+    fc = None
+    if not (fc_min is None and fc_max is None):
+        if fc_min is None or fc_max is None:
+            raise ValueError("fc_min and fc_max: must both be given, or neither")
+        ends = positive("fc_min", fc_min), positive("fc_max", fc_max)
+        fc = in_order("fc", *ends, equal=True)
+    low = not_negative("t_star_min", t_star_min)
     params = dict(
-        t_star=t_star,
+        t_star=in_order("t_star", low, t_star_max, equal=True),
         fc=fc,
         n=n,
         gamma=gamma,
@@ -1202,7 +1219,7 @@ def peak_ground_motion(waveforms) -> pd.DataFrame:
     Returns
     -------
     pandas.DataFrame
-        ``network``, ``station``, ``location``, ``channel``, ``starttime``, ``patch``
+        ``network``, ``station``, ``location``, ``channel``, ``time_min``, ``patch``
         (the row's place in ``seis.spool(waveforms)``, from 0), ``peak`` and its
         ``time`` (NaT for none).
 
@@ -1223,7 +1240,7 @@ def peak_ground_motion(waveforms) -> pd.DataFrame:
     return pd.DataFrame(
         {
             **lanes.codes(),
-            "starttime": lanes.start.view("datetime64[ns]"),
+            "time_min": lanes.start.view("datetime64[ns]"),
             "patch": lanes.patch,
             "peak": out["peak"],
             "time": lanes.times(out["index"]),
@@ -1586,9 +1603,9 @@ def _event_local_magnitudes(tables, refs, good: pd.DataFrame, k: float | None):
         {
             "event_id": chan["event_id"].to_numpy(dtype=object),
             "resource_id": T.new_ids(C.PROGRAM, "station_magnitude", len(chan)),
-            "mag": chan["ml"].to_numpy(dtype=np.float64),
-            "mag_lower_uncertainty": np.nan,
-            "mag_upper_uncertainty": np.nan,
+            "magnitude": chan["ml"].to_numpy(dtype=np.float64),
+            "magnitude_lower_uncertainty": np.nan,
+            "magnitude_upper_uncertainty": np.nan,
             "origin_id": refs.loc[chan["event_id"], "resource_id"].to_numpy(
                 dtype=object
             ),

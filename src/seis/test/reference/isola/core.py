@@ -102,7 +102,7 @@ def read_elemse_inputs(path: str | os.PathLike, *, n_stations: int) -> np.ndarra
 def _crustal(model: pd.DataFrame) -> str:
     """crustal.dat: each layer's top (km), vp, vs (km/s), density (g/cm³),
     Qp and Qs."""
-    columns = ["top", "vp", "vs", "density", "qp", "qs"]
+    columns = ["depth", "vp", "vs", "density", "qp", "qs"]
     layers = "".join(
         f"{top / 1000:9.3f} {vp / 1000:20.3f} {vs / 1000:12.3f} "
         f"{density / 1000:13.3f} {qp:14.1f} {qs:6.1f}\n"

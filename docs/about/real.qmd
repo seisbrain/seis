@@ -18,9 +18,9 @@ $$
 
 where $\tau$ is the travel time from depth $z$ (straight rays for constant velocities, else the nearest node of a table plus the first-order terms $(\Delta - \Delta_0)\,\partial\tau/\partial\Delta + (z - z_0)\,\partial\tau/\partial z$ from its ray parameter and vertical slowness) and $v_s$ the surface velocity of the phase.
 
-**Windows.** A grid cell is $c = \sqrt{2(\delta\,111.19)^2 + \delta_z^2}$ km across (`horizontal_spacing` $\delta$, `depth_spacing` $\delta_z$), and the windows are the times across it, $w_P = c / v_{P0}$ and $w_S = c / v_{S0}$ (`vp0`, `vs0`: unless given, the average velocities of a vertical ray from `max_depth` to sea level). A station's picks of one phase are thinned: a pick is left out when another closer than the window has a larger weight, or the same and is earlier.
+**Windows.** A grid cell is $c = \sqrt{2(\delta\,111.19)^2 + \delta_z^2}$ km across (`horizontal_spacing` $\delta$, `depth_spacing` $\delta_z$), and the windows are the times across it, $w_P = c / v_{P0}$ and $w_S = c / v_{S0}$ (`vp0`, `vs0`: unless given, the average velocities of a vertical ray from `depth_max` to sea level). A station's picks of one phase are thinned: a pick is left out when another closer than the window has a larger weight, or the same and is earlier.
 
-**Search.** Each P pick, earliest first, starts a search on a grid of nodes within `search_radius` of its station (or of `latref0` and `lonref0`), down to `max_depth`. A node implies the origin time $t_0 = t_\mathrm{init} - T_\mathrm{init}$; every other station within `max_station_distance` $\Delta_c$ contributes its first P pick within $\pm n_{rt} w_P / 2$ of $t_0 + T_k$ (`nrt`) and its first S pick within $\pm n_{rt} w_S / 2$ of its prediction, more than `dtps` after the P. The node scores the number of picks, then the spread
+**Search.** Each P pick, earliest first, starts a search on a grid of nodes within `search_radius` of its station (or of `latref0` and `lonref0`), down to `depth_max`. A node implies the origin time $t_0 = t_\mathrm{init} - T_\mathrm{init}$; every other station within `max_station_distance` $\Delta_c$ contributes its first P pick within $\pm n_{rt} w_P / 2$ of $t_0 + T_k$ (`nrt`) and its first S pick within $\pm n_{rt} w_S / 2$ of its prediction, more than `dtps` after the P. The node scores the number of picks, then the spread
 
 $$
 \sigma = \sqrt{\frac{1}{n-1}\sum_k \big(t_{0,k} - \tilde t_0\big)^2}
@@ -30,7 +30,7 @@ of the origin times $t_{0,k} = t_k - T_k$ about their median $\tilde t_0$, and t
 
 **Selection.** Of two candidates closer in time than `tint` (at least `nrt`$\,w_S$), taken in time order, one is kept over the other when its $W$ is larger, or within 1 of the other's with a smaller $\sigma$. Each event then takes its picks again, within `rsel`$\,\sigma$ of the predictions; it is dropped if its shortest travel time (P scaled by 1.731 to S), times $v_{S0}$, is beyond `nxd`$\,\Delta_c$ (no limit by default), that is if its nearest station is too far; picks whose travel times (scaled so) lie beyond the median plus $0.75\,$`rsel` times their spread are removed, twice; a pick taken by two events goes to the later one if the earlier has the smaller $W$ and the pick's residual is below twice the later event's $\sigma$; and the thresholds are applied again.
 
-**Relocation.** Each event is relocated by very fast simulated annealing [@ingber1989] in two stages of `SAnum` trials: first the epicentre within two grid steps of the node, then the depth (0 to `max_depth`) and the origin time (within $w_P$). At trial $i$, with temperature $T_i = $ `SAcoef`$^{\,i}$ and a uniform deviate $u$, each parameter moves from its best value so far by $T_i\,h\,y$, where $h$ is the half-width of its range (for the depth, the whole range) and
+**Relocation.** Each event is relocated by very fast simulated annealing [@ingber1989] in two stages of `SAnum` trials: first the epicentre within two grid steps of the node, then the depth (0 to `depth_max`) and the origin time (within $w_P$). At trial $i$, with temperature $T_i = $ `SAcoef`$^{\,i}$ and a uniform deviate $u$, each parameter moves from its best value so far by $T_i\,h\,y$, where $h$ is the half-width of its range (for the depth, the whole range) and
 
 $$
 y = \operatorname{sgn}\big(u - \tfrac12\big)\, T_i \Big[\big(1 + 1/T_i\big)^{|2u-1|} - 1\Big] \in [-1, 1]
@@ -42,8 +42,8 @@ is Ingber's generating distribution; a move outside the range is drawn again (up
 
 REAL needs a table of travel times and, apart from it, average velocities `vp0` and `vs0`, from which its time windows follow. `associate` makes both from the velocity model:
 
-- **The table** is that of `seis.taup.travel_time_table`: first arrivals in a spherical Earth. Its nodes are at half the spacing of the sources tried, `horizontal_spacing` or `depth_spacing`, whichever is smaller; it goes down to `max_depth` and out to where no station can be farther from a source, wherever the search is and whatever `max_station_distance`. Between the nodes REAL corrects the times by their slownesses.
-- **`vp0` and `vs0`** are the average velocities of a vertical ray from `max_depth` to sea level. They set only how wide the windows are: the lower they are, the wider.
+- **The table** is that of `seis.taup.travel_time_table`: first arrivals in a spherical Earth. Its nodes are at half the spacing of the sources tried, `horizontal_spacing` or `depth_spacing`, whichever is smaller; it goes down to `depth_max` and out to where no station can be farther from a source, wherever the search is and whatever `max_station_distance`. Between the nodes REAL corrects the times by their slownesses.
+- **`vp0` and `vs0`** are the average velocities of a vertical ray from `depth_max` to sea level. They set only how wide the windows are: the lower they are, the wider.
 
 What the choice does was measured on two sets of PhaseNet picks, with the same table and a model of southern California (P velocities of 4700 m/s at the top and 6504 m/s at 20 km):
 
@@ -51,7 +51,7 @@ What the choice does was measured on two sets of PhaseNet picks, with the same t
 |---|---|---|
 | 6059, the vertical ray | 103, 26 | 107, 45 |
 | 6000 | 100, 26 | 108, 46 |
-| 6504, at `max_depth` | 108, 27 | 112, 48 |
+| 6504, at `depth_max` | 108, 27 | 112, 48 |
 | 4700, at the top | 56, 19 | 86, 37 |
 
 Only the velocity at the top is a poor choice: its windows are a quarter wider.
@@ -64,7 +64,7 @@ What a model has above sea level is left out: the time from there to the station
 
 | REAL | `real.associate` |
 |---|---|
-| `-R` rx/rh/dx/dh (degrees, km; 0.1 degrees are 11119 m) | `search_radius`, `max_depth`, `horizontal_spacing`, `depth_spacing` (m) |
+| `-R` rx/rh/dx/dh (degrees, km; 0.1 degrees are 11119 m) | `search_radius`, `depth_max`, `horizontal_spacing`, `depth_spacing` (m) |
 | `-R` tint/gap, latref0/lonref0 | [`settings`](../user-guide/real.qmd#settings) |
 | `-R` GCarc0 | `max_station_distance` |
 | `-V` vp0/vs0/s_vp0/s_vs0/ielev (km/s) | `velocity_model`, and `settings` (m/s) |
@@ -113,6 +113,6 @@ REAL is © 2019 Miao Zhang, MIT licence. The port is distributed with seis under
 
 ## Limits
 
-- The cost is the number of P picks times the stations times the grid nodes, `(2 * search_radius / horizontal_spacing + 1)**2 * (max_depth / depth_spacing + 1)`: keep `search_radius` near the station spacing. The refined location is not bound to the grid.
+- The cost is the number of P picks times the stations times the grid nodes, `(2 * search_radius / horizontal_spacing + 1)**2 * (depth_max / depth_spacing + 1)`: keep `search_radius` near the station spacing. The refined location is not bound to the grid.
 
 ## References

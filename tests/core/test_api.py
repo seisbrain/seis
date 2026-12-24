@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 from shared import Unreadable
 
-from seis.core._params import Defaults
+from seis.core._params import Defaults, compiled_names
 from seis.examples import DEFAULT_MODEL as MODEL
 
 #: Every public function: where in ``seis._seis`` its defaults are (None for one
@@ -146,7 +146,6 @@ INPUTS = {
     "detectors": "those of seis.detect.make_detectors()",
     "differential_times": "the table of seis.locate.check_differential_times()",
     "distance": "from the source to each channel, in place of stations (m)",
-    "end": "the last time",
     "fits": "the table of seis.source.fit_spectra()",
     "grids": "travel-time grids of the stations",
     "groups": "a label for each event",
@@ -171,22 +170,25 @@ INPUTS = {
     "sources": "one or several, of any kind",
     "sp_ratios": "a table of S/P amplitude ratios",
     "spectra": "the patch of seis.source.spectra()",
-    "start": "the first time, of a catalog or of the samples of a source",
+    "start": "that of the samples of a source",
     "station_settings": "a table of the stations to use, their weights and bands",
     "stations": "an inventory or a station table",
     "store": "Green's functions",
     "stores": "several of them",
     "stress": "the first result of seis.source.satsi.stress_field()",
     "time": "of the source, the origin time",
-    "velocities": "of the waves (m/s): a list, or a pair to search between",
+    "time_max": "the last time",
+    "time_min": "the first time",
+    "velocities": "a list of those of the waves (m/s)",
     "velocity_model": "a table or a file",
     "waveforms": "anything seis.spool() reads",
     "windows": "patches of equal length",
     "x": "distance along a section (m)",
 }
 
-#: The options, each with its meaning, the same in every program. Limits begin
-#: with min_ or max_, numbers of something with n_.
+#: The options, each with its meaning, the same in every program. The two ends of
+#: a range end with _min and _max; limits on a number or a size begin with min_ or
+#: max_, numbers of something with n_.
 OPTIONS = {
     "absorbing": "edges that let waves out",
     "amplitude_window": "length of the signal whose amplitude is taken (s)",
@@ -206,11 +208,15 @@ OPTIONS = {
     "delay_uncertainty": "how large the station delays may be (s)",
     "density": "density of the rock (kg/m³)",
     "depth_breaks": "depths that divide the events into layers (m)",
+    "depth_max": "largest depth that is searched or computed (m)",
+    "depth_min": "least depth that is searched or computed (m below sea level)",
     "depth_spacing": "vertical spacing of what is searched (m)",
     "depth_uncertainty": "standard deviation of the depths (m)",
     "detection_threshold": "probability from which an earthquake is found",
+    "detrigger_threshold": "level below which a trigger ends",
     "directory": "where files are written",
     "distance_correction": "the attenuation of the local magnitude",
+    "distance_max": "largest distance (m)",
     "distances": "horizontal ones between sources and receivers (m)",
     "duration": "how long the traces, a simulation or a source last (s)",
     "elements": "elementary sources that are computed",
@@ -219,16 +225,17 @@ OPTIONS = {
     "extra_depths": "more depths to give pierce points at (m below sea level)",
     "false_alarm_rate": "false detections that are expected in a day",
     "fault_plane_probability": "of the preferred nodal plane",
-    "fc": "lowest and highest corner frequency (Hz)",
+    "fc_max": "highest corner frequency (Hz)",
+    "fc_min": "lowest corner frequency (Hz)",
     "fill_cc": "correlation of the differential times that have none",
     "fill_value": "what stands for samples that are missing",
     "filter_window": "longest period of the filters (s)",
     "fix_depth": "hold the depths where they start",
     "force": "that of a source (N), one or its history",
     "free_surface": "amplification by the free surface",
-    "freqmax": "upper end of the frequency band (Hz)",
-    "freqmin": "lower end of the frequency band (Hz)",
     "frequency": "dominant one of a source (Hz)",
+    "frequency_max": "upper end of the band, or the highest one that is accurate (Hz)",
+    "frequency_min": "lower end of the band (Hz)",
     "full_scale": "level from which a record is at full scale (counts)",
     "full_weight_distance": "stations count fully up to this distance (m)",
     "gamma": "sharpness of the corner of a spectrum",
@@ -246,16 +253,13 @@ OPTIONS = {
     "low_velocity_layers": "whether a layer may be slower than the one above",
     "lta": "length of the long-term average (s)",
     "magnitude_bin": "width of the bins of the magnitudes",
+    "magnitude_max": "largest magnitude that is possible",
     "margin": "how far outside the outermost stations is searched (m)",
     "max_azimuthal_gap": "largest angle between the azimuths of the stations (deg)",
-    "max_depth": "largest depth that is searched or computed (m)",
-    "max_distance": "largest distance (m)",
     "max_down": "how long a trigger may fall below its level (s)",
     "max_dvv": "largest relative change of velocity that is searched",
-    "max_frequency": "highest one that is accurate (Hz)",
     "max_lag": "longest delay between two waveforms that is looked for (s)",
     "max_length": "longest trigger (s)",
-    "max_magnitude": "largest magnitude that is possible",
     "max_neighbors": "most neighbours of an event that are looked at",
     "max_obs": "most times of a pair of events",
     "max_over_std": "largest sample of a window in standard deviations of its channel",
@@ -268,7 +272,6 @@ OPTIONS = {
     "max_time_separation": "largest time between two events (s)",
     "method": "the algorithm",
     "min_cc": "correlation from which two waveforms are alike",
-    "min_depth": "least depth that is searched or computed (m below sea level)",
     "min_difference": "least difference of two magnitudes that is used",
     "min_events": "fewest events of a plane",
     "min_good_cc": "correlation from which a time is good; the others are used too",
@@ -291,8 +294,6 @@ OPTIONS = {
     "n_modes": "number of modes, from the fundamental one up",
     "n_trials": "number of random trials",
     "noise_length": "length of the noise that is measured (s)",
-    "off": "level below which a trigger ends",
-    "on": "level at which a trigger begins",
     "overwrite": "whether values that are there are replaced",
     "p_lta": "length of the long-term average for P (s)",
     "p_order": "order of the autoregressive model for P",
@@ -315,6 +316,7 @@ OPTIONS = {
     "radiation": "average radiation pattern of a phase",
     "radius_constant": "k of the source radius k β / fc",
     "ratio": "factor of the long-term average",
+    "reading_error": "error of the pick times, for the uncertainties (s)",
     "receiver_depth": "depth of the receiver (m)",
     "receiver_depths": "those of the receivers (m)",
     "s_lta": "length of the long-term average for S (s)",
@@ -337,22 +339,27 @@ OPTIONS = {
     "sta": "length of the short-term average (s)",
     "start_from": "the places that a location or relocation starts from",
     "surface": "the free surface where it is not flat",
-    "t_star": "lowest and highest attenuation time t* (s)",
+    "t_star_max": "highest attenuation time t* (s)",
+    "t_star_min": "lowest attenuation time t* (s)",
     "time_breaks": "times that divide the events",
-    "time_shift": "first and last trial time after the origin time (s)",
+    "time_shift_max": "last trial time after the origin time (s)",
+    "time_shift_min": "first trial time after the origin time (s)",
     "top_uncertainty": "of the tops of the start model's layers (m)",
     "trial_depths": "depths that are tried, or that events start at (m)",
     "trigger_threshold": "level that starts a trigger",
     "up_window": "length of the average of a trigger (s)",
     "update_threshold": "level below which samples count as noise",
-    "vp": "P velocity (m/s)",
+    "velocity_max": "highest velocity that is searched (m/s)",
+    "velocity_min": "lowest velocity that is searched (m/s)",
+    "velocity_p": "of P waves (m/s)",
+    "velocity_s": "of S waves (m/s)",
     "vp_rule": "how vp follows vs",
     "vp_uncertainty": "of the start model (m/s)",
     "vp_vs_ratio": "S times from P times, where the model has no S velocities",
-    "vs": "S velocity (m/s)",
     "vs_uncertainty": "of the start model (m/s)",
     "wave": "rayleigh or love",
-    "wavelengths": "the least and the largest that are picked (m)",
+    "wavelength_max": "largest that is picked (m)",
+    "wavelength_min": "least that is picked (m)",
     "waves": "P-SV or SH",
     "weights": "the weights of a network, by name",
     "window_length": "length of a window (s)",
@@ -369,12 +376,21 @@ def found(path: str):
     return getattr(importlib.import_module(module), name)
 
 
-def rusts(defaults: str | None) -> Defaults:
+def rusts(path: str) -> Defaults:
+    """The defaults of a function in Rust, by the names of its options."""
+    defaults, _ = PROGRAMS[path]
     if not defaults:
         return Defaults({})
-    path, _, entry = defaults.partition(":")
-    values = found(f"seis._seis.{path}")
-    return Defaults(values[entry] if entry else values)
+    place, _, entry = defaults.partition(":")
+    values = found(f"seis._seis.{place}")
+    ours = getattr(found(path), "compiled_names", {})
+    out = {}
+    for name, value in (values[entry] if entry else values).items():
+        if isinstance(option := ours.get(name, name), str):
+            out[option] = value
+        else:  # (the two ends of a range)
+            out |= zip(option, value or (None, None), strict=True)
+    return Defaults(out)
 
 
 def settings_of(package: str) -> Defaults:
@@ -403,8 +419,8 @@ def options(function) -> dict:
 def functions(package: str) -> dict:
     """The rows of a package: its functions and their defaults in Rust."""
     return {
-        name.rpartition(".")[2]: (found(name), rusts(defaults))
-        for name, (defaults, _) in PROGRAMS.items()
+        name.rpartition(".")[2]: (found(name), rusts(name))
+        for name in PROGRAMS
         if name.rpartition(".")[0] == package
     }
 
@@ -436,6 +452,41 @@ def test_option_names():
     assert not [name for name in used if name.startswith("legacy")]
 
 
+@pytest.mark.parametrize(
+    ("said", "want"),
+    [
+        (
+            "freqmin: must be positive, got -1",
+            "frequency_min: must be positive, got -1",
+        ),
+        ("fc: must be in order", "fc_min and fc_max: must be in order"),
+        (
+            "on: must rise on every channel",
+            "trigger_threshold: must rise on every channel",
+        ),
+        (
+            "the level 'on' is below on (0.5)",
+            "the level 'trigger_threshold' is below trigger_threshold (0.5)",
+        ),
+        ("my_freqmin: is another name", "my_freqmin: is another name"),
+    ],
+)
+def test_errors_of_the_binding_say_the_options(said, want):
+    """Also where the binding has another name for one."""
+
+    @compiled_names(
+        freqmin="frequency_min", on="trigger_threshold", fc=("fc_min", "fc_max")
+    )
+    def function(text, *, frequency_min=None):
+        raise ValueError(text)
+
+    with pytest.raises(ValueError) as error:
+        function(said)
+    assert str(error.value) == want
+    with pytest.raises(TypeError, match="unexpected keyword argument 'freqmin'"):
+        function(said, freqmin=1.0)
+
+
 @pytest.mark.parametrize("package", PACKAGES)
 def test_defaults_are_rusts(package):
     """Every parameter of the binding is an option of the function or one of
@@ -461,8 +512,8 @@ WITH_SETTINGS = [path for path in PROGRAMS if "settings" in parameters(found(pat
 def test_a_wrong_setting_is_an_error(path):
     """It lists the right ones, before the catalog is read."""
     function = found(path)
-    defaults, needs = PROGRAMS[path]
-    settings = rusts(defaults).keys() - options(function).keys()
+    _, needs = PROGRAMS[path]
+    settings = rusts(path).keys() - options(function).keys()
     required = [k for k, p in parameters(function).items() if p.default is p.empty]
     call = dict.fromkeys(required, Unreadable()) | needs
     with pytest.raises(ValueError, match="no 'bogus'; there are") as error:

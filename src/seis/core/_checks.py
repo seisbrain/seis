@@ -87,6 +87,19 @@ def not_negative(name: str, value) -> float:
     return v
 
 
+def in_order(name: str, low, high, *, equal: bool = False) -> tuple[float, float]:
+    """The ends of a range, the options ``<name>_min`` and ``<name>_max``:
+    ``ValueError`` unless they are finite and in order (``equal``: or the same)."""
+    low, high = float(low), float(high)
+    for end, value in (("min", low), ("max", high)):
+        if not np.isfinite(value):
+            raise ValueError(f"{name}_{end}: must be finite, got {value}")
+    if low > high or (low == high and not equal):
+        rule = "must not be above" if equal else "must be below"
+        raise ValueError(f"{name}_min: {rule} {name}_max, got {low} and {high}")
+    return low, high
+
+
 def count(name: str, value) -> int:
     """``value`` as an int: ``TypeError`` for no integer, ``ValueError`` below 1."""
     if isinstance(value, bool) or not isinstance(value, int | np.integer):

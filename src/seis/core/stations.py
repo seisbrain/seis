@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 
 #: Columns of a channel table. Elevation and depth are in meters; depth is
 #: the burial depth of the sensor below the surface, as in StationXML.
-#: ``start_date`` and ``end_date`` bound the channel's epoch
+#: ``time_min`` and ``time_max`` bound the channel's epoch
 #: (``datetime64[ns]``, NaT where open).
 CHANNEL_COLUMNS = [
     "network",
@@ -58,8 +58,8 @@ CHANNEL_COLUMNS = [
     "longitude",
     "elevation",
     "depth",
-    "start_date",
-    "end_date",
+    "time_min",
+    "time_max",
 ]
 
 #: Channels or epochs closer than this (m, horizontally and in receiver
@@ -69,7 +69,7 @@ POSITION_TOLERANCE = 1.0
 type StationsLike = Inventory | obspy.Inventory | pd.DataFrame
 
 _CODES = ["network", "station", "location", "channel"]
-_EPOCH = ["start_date", "end_date"]
+_EPOCH = ["time_min", "time_max"]
 _NAT = np.iinfo(np.int64).min
 _M_PER_DEG = 6371000.0 * np.pi / 180.0
 #: Picks resolved at a time against channels of several epochs.
@@ -85,7 +85,7 @@ def channel_table(stations: StationsLike) -> pd.DataFrame:
     stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
         An Inventory (seis's or ObsPy's) or a DataFrame with network, station, latitude,
         longitude and elevation (m) columns, and optionally location,
-        channel, depth, start_date and end_date. Inventory stations without
+        channel, depth, time_min and time_max. Inventory stations without
         channels contribute one row with empty location and channel codes.
         A channel table (one this function returned) is returned as is,
         without a copy, so functions that take ``stations`` accept one
@@ -96,7 +96,7 @@ def channel_table(stations: StationsLike) -> pd.DataFrame:
     pandas.DataFrame
         The columns of `CHANNEL_COLUMNS`: network, station, location,
         channel, latitude, longitude, elevation (m), depth (m, burial depth
-        of the sensor, 0 where missing), start_date and end_date
+        of the sensor, 0 where missing), time_min and time_max
         (``datetime64[ns]``, NaT where open or outside its range), one row
         per channel epoch. Rows repeating a channel and start date are
         left out, with an `seis.warnings.AdjustedWarning` if
@@ -122,10 +122,10 @@ def _channel_rows(stations: StationsLike) -> pd.DataFrame:
         if table is not None:
             return table
     df = _all_rows(stations)
-    repeated = df.duplicated([*_CODES, "start_date"]).to_numpy()
+    repeated = df.duplicated([*_CODES, "time_min"]).to_numpy()
     if repeated.any():
         epoch = pd.MultiIndex.from_arrays(
-            [keys(df, *_CODES), df["start_date"].to_numpy().view(np.int64)]
+            [keys(df, *_CODES), df["time_min"].to_numpy().view(np.int64)]
         )
         moved = _off_first(df, pd.factorize(epoch)[0])
         _warn.warn_events(
@@ -167,12 +167,12 @@ def _all_rows(stations: StationsLike) -> pd.DataFrame:
     check_latitudes(df, "stations", ["network", "station"])
     depth = floats(df["depth"], "stations.depth")
     df["depth"] = np.where(np.isnan(depth), 0.0, depth)
-    start, early_start, late_start = _bounds(df["start_date"])
-    end, early_end, late_end = _bounds(df["end_date"])
+    start, early_start, late_start = _bounds(df["time_min"])
+    end, early_end, late_end = _bounds(df["time_max"])
     # a start before datetime64[ns] or an end after it (StationXML's 2599 or
     # 3000 for "open") is open; an epoch wholly outside it is left out
-    df["start_date"] = np.where(early_start, _NAT, start).view("datetime64[ns]")
-    df["end_date"] = np.where(late_end, _NAT, end).view("datetime64[ns]")
+    df["time_min"] = np.where(early_start, _NAT, start).view("datetime64[ns]")
+    df["time_max"] = np.where(late_end, _NAT, end).view("datetime64[ns]")
     return df[~(late_start | early_end)]
 
 
@@ -203,23 +203,23 @@ def _obspy_rows(inventory, more: tuple[str, ...] = ()) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=[*CHANNEL_COLUMNS, *more])
 
 
-def orientation_table(inventory) -> pd.DataFrame:
+def orientation_table(stations) -> pd.DataFrame:
     """`channel_table()` with the ``azimuth`` (degrees clockwise from north)
-    and ``dip`` (degrees down from horizontal) of each channel, NaN where the
-    inventory has none, or several for one epoch."""
+    and ``dip`` (degrees down from horizontal) of each channel, NaN where
+    ``stations`` have none, or several for one epoch."""
     angles = ["azimuth", "dip"]
-    if is_inventory(inventory):
-        inventory = _obspy_rows(inventory, tuple(angles))
-    table = getattr(inventory, "channels", inventory)  # (a `seis.Inventory`)
+    if is_inventory(stations):
+        stations = _obspy_rows(stations, tuple(angles))
+    table = getattr(stations, "channels", stations)  # (a `seis.Inventory`)
     if not isinstance(table, pd.DataFrame):
         raise TypeError(
-            "inventory: must be an Inventory or a DataFrame of channels, got "
-            f"{inventory!r:.60}; read a file first, with seis.read_inventory(path)"
+            "stations: must be an Inventory or a DataFrame of channels, got "
+            f"{stations!r:.60}; read a file first, with seis.read_inventory(path)"
         )
-    require_columns(table, angles, "inventory")
+    require_columns(table, angles, "stations")
     table = table.reset_index(drop=True)
     rows = _all_rows(table).join(table[angles].astype("float64"))
-    epoch = [*_CODES, "start_date"]
+    epoch = [*_CODES, "time_min"]
     of = rows.groupby(epoch, dropna=False)[angles]
     several = (of.transform("min") != of.transform("max")).any(axis=1)
     rows.loc[several, angles] = np.nan
@@ -266,7 +266,7 @@ def is_channel_table(df) -> TypeGuard[pd.DataFrame]:
         return False
     if not all(df[c].dtype == "datetime64[ns]" for c in _EPOCH):
         return False
-    return not df.duplicated([*_CODES, "start_date"]).any()
+    return not df.duplicated([*_CODES, "time_min"]).any()
 
 
 def receiver_elevation(channels: pd.DataFrame) -> np.ndarray:
@@ -471,8 +471,8 @@ class StationLookup:
         self.channels = ch
         self._codes = ch[["location", "channel"]].to_numpy(dtype=object)
         self._xyz = _xyz(ch)
-        start = ch["start_date"].to_numpy().view(np.int64)
-        end = ch["end_date"].to_numpy().view(np.int64)
+        start = ch["time_min"].to_numpy().view(np.int64)
+        end = ch["time_max"].to_numpy().view(np.int64)
         self._start = start  # (an open one is the smallest number)
         self._end = np.where(end == _NAT, np.iinfo(np.int64).max, end)
         #: The rows of each station.

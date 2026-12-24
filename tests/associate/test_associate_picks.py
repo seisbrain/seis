@@ -50,8 +50,8 @@ def channels() -> pd.DataFrame:
                 "longitude": [20.0, 21.0, 22.0, 23.0],
                 "elevation": [0.0, 100.0, 200.0, 300.0],
                 "depth": 0.0,
-                "start_date": pd.to_datetime([None, "2020-01-01", None, None]),
-                "end_date": pd.to_datetime(["2020-01-01", None, None, None]),
+                "time_min": pd.to_datetime([None, "2020-01-01", None, None]),
+                "time_max": pd.to_datetime(["2020-01-01", None, None, None]),
             }
         )
     )
@@ -124,10 +124,11 @@ def borehole():
     ds = make_synthetic(
         n_events=1,
         n_stations=12,
-        model=model,
+        velocity_model=model,
         station_radius=1000.0,
         event_radius=200.0,
-        depth_range=(2500.0, 3500.0),
+        depth_min=2500.0,
+        depth_max=3500.0,
     )
     table = channel_table(ds.inventory)
     table = pd.concat([table, table.assign(location="10", depth=1500.0)])
@@ -167,9 +168,9 @@ def test_station_tables_are_at_the_places_of_the_association(borehole):
     """Also for picks of one sensor only."""
     _, deep, table, model = borehole
     with pytest.warns(AdjustedWarning, match="12 station"):
-        tables = octo.station_tables(model, table, min_depth=0.0, max_depth=30e3)
+        tables = octo.station_tables(model, table, depth_min=0.0, depth_max=30e3)
     with pytest.warns(AdjustedWarning):
-        got = octo.associate(deep, table, tables, max_depth=30e3)
+        got = octo.associate(deep, table, tables, depth_max=30e3)
     assert tables.n_padding == 1
     assert len(got.origins) == 1
 
@@ -187,7 +188,7 @@ def two_sensors():
     """A dataset whose stations have a second sensor (location 20), picked 20 ms
     after the first."""
     model = layered_model([0.0], [6000.0], [3500.0])
-    ds = make_synthetic(n_events=4, n_stations=16, model=model)
+    ds = make_synthetic(n_events=4, n_stations=16, velocity_model=model)
     picks = ds.catalog.picks.drop(columns="event_id")
     late = picks["time"] + pd.Timedelta("20ms")
     ids = picks["resource_id"] + "/20"

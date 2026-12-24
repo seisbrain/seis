@@ -39,11 +39,11 @@ _KINDS = ("networks", "stations", "channels")
 _POSITION = ["latitude", "longitude", "elevation", "depth"]
 _STATION_COLUMNS = [
     *("network", "station", "site", "latitude", "longitude", "elevation"),
-    *("start_date", "end_date"),
+    *("time_min", "time_max"),
 ]
 #: Dates are compared in whole microseconds since 1970, as ObsPy compares
 #: them, which hold any year; open ones are these.
-_OPEN = {"start_date": np.iinfo(np.int64).min, "end_date": np.iinfo(np.int64).max}
+_OPEN = {"time_min": np.iinfo(np.int64).min, "time_max": np.iinfo(np.int64).max}
 
 #: The codes that name a row of each kind.
 _CODES = {
@@ -446,7 +446,7 @@ class Inventory(_Immutable):
     def _table(self, kind: str, columns: list[str]) -> pd.DataFrame:
         rows = self._kept[_KINDS.index(kind)]
         table = self._contents.frames[kind].iloc[rows][columns].reset_index(drop=True)
-        for name in ("start_date", "end_date"):
+        for name in ("time_min", "time_max"):
             ns = _bounds(table[name])[0]
             table[name] = ns.view("datetime64[ns]")
         return table
@@ -456,7 +456,7 @@ class Inventory(_Immutable):
         """
         The stations, one row per station epoch: ``network``, ``station``,
         ``site`` (the name of the site), ``latitude``, ``longitude``,
-        ``elevation`` (m), ``start_date`` and ``end_date`` (``datetime64[ns]``,
+        ``elevation`` (m), ``time_min`` and ``time_max`` (``datetime64[ns]``,
         NaT where open or outside its range). A new table: changing it does not
         change the inventory.
         """
@@ -487,41 +487,35 @@ class Inventory(_Immutable):
         location: str | None = None,
         channel: str | None = None,
         time=None,
-        starttime=None,
-        endtime=None,
         sampling_rate: float | None = None,
-        minlatitude: float | None = None,
-        maxlatitude: float | None = None,
-        minlongitude: float | None = None,
-        maxlongitude: float | None = None,
+        latitude: tuple[float | None, float | None] | None = None,
+        longitude: tuple[float | None, float | None] | None = None,
     ) -> Inventory:
         """
         The inventory of the channels that match every condition given.
 
         Stations and networks left without channels or stations are left out,
-        those that had none are kept if they match themselves.
+        those that had none are kept if they match themselves. A pair ``(a, b)``
+        selects from the first to the second, as in `seis.Spool.select()`; None is
+        an open end.
 
         Parameters
         ----------
         network, station, location, channel : str, optional
             Codes or patterns (``*``, ``?``, ``[]``), in any case.
-        time : time, optional
+        time : time or pair of times, optional
             Epochs of networks, stations and channels that contain this time
             (``datetime64``, ``UTCDateTime`` or text, in UTC): from their
-            start up to, not including, their end.
-        starttime : time, optional
-            Epochs that end after this time.
-        endtime : time, optional
-            Epochs that start at or before this time.
+            start up to, not including, their end. With a pair, those that end
+            after the first time and start at or before the second.
         sampling_rate : float, optional
             The sampling rate (Hz), within 0.001 percent.
-        minlatitude, maxlatitude : float, optional
-            Limits of station and channel latitudes (degrees).
-        minlongitude, maxlongitude : float, optional
-            Limits of station and channel longitudes (degrees); a maximum
-            below the minimum is beyond the date line. One given alone has the
-            date line as the other: ``minlongitude`` reaches to 180,
-            ``maxlongitude`` from -180.
+        latitude : pair of float, optional
+            Limits of station and channel latitudes (degrees), the southern first.
+        longitude : pair of float, optional
+            Limits of station and channel longitudes (degrees), the western first:
+            a second below the first is beyond the date line, which is also
+            where an open end is.
 
         Returns
         -------
@@ -533,14 +527,15 @@ class Inventory(_Immutable):
         ValueError
             For a time, latitude or longitude that is not one.
         """
-        times = {"time": time, "starttime": starttime, "endtime": endtime}
-        us = {
-            name: _microseconds(_time_ns(value, name))
-            for name, value in times.items()
-            if value is not None
-        }
-        kept = self._open(us["time"]) if "time" in us else self._kept
-        area = _area(minlatitude, maxlatitude, minlongitude, maxlongitude)
+        kept, after, before = self._kept, None, None
+        if isinstance(time, tuple | list):
+            after, before = (
+                None if end is None else _microseconds(_time_ns(end, "time"))
+                for end in _ends("time", time)
+            )
+        elif time is not None:
+            kept = self._open(_microseconds(_time_ns(time, "time")))
+        area = _area(latitude, longitude)
         patterns = {
             "networks": {"network": network},
             "stations": {"station": station},
@@ -556,10 +551,10 @@ class Inventory(_Immutable):
                 if pattern is not None:
                     keep &= _matching(frame[name], pattern, name)
             start, end = self._contents.epochs[kind]
-            if "endtime" in us:
-                keep &= start <= us["endtime"]
-            if "starttime" in us:
-                keep &= end > us["starttime"]
+            if before is not None:
+                keep &= start <= before
+            if after is not None:
+                keep &= end > after
             if kind != "networks" and area is not None:
                 keep &= area(frame)
             return keep
@@ -954,24 +949,37 @@ def _filled(n: int, parent: np.ndarray, before, after: np.ndarray) -> np.ndarray
     return has | ~had
 
 
-def _area(minlatitude, maxlatitude, minlongitude, maxlongitude):
-    """Whether rows with ``latitude`` and ``longitude`` are in an area, as a
-    function of the rows; None without limits."""
-    limits = {
-        "minlatitude": minlatitude,
-        "maxlatitude": maxlatitude,
-        "minlongitude": minlongitude,
-        "maxlongitude": maxlongitude,
-    }
-    given = {name: float(v) for name, v in limits.items() if v is not None}
-    for name, value in given.items():
-        bound = 90.0 if name.endswith("latitude") else 360.0
-        if not abs(value) <= bound:
-            raise ValueError(f"{name}: must be within ±{bound:g} degrees, got {value}")
-    if not given:
+def _ends(name: str, pair) -> tuple:
+    """The ends of a selection ``name=(a, b)``, None where one is open."""
+    if not isinstance(pair, tuple | list) or len(pair) != 2:
+        raise ValueError(
+            f"{name}: must be a pair of the first and the last, None for an open end, "
+            f"got {pair!r}"
+        )
+    return tuple(None if end is ... else end for end in pair)
+
+
+def _degrees(name: str, pair, open_end: float, bound: float) -> list[float]:
+    """The limits ``pair`` (None: no limit), ± ``open_end`` where one is open."""
+    limits = []
+    for end, default in zip(
+        _ends(name, (None, None) if pair is None else pair),
+        (-open_end, open_end),
+        strict=True,
+    ):
+        limits.append(default if end is None else float(end))
+        if not abs(limits[-1]) <= bound:
+            raise ValueError(f"{name}: must be within ±{bound:g} degrees, got {end}")
+    return limits
+
+
+def _area(latitude, longitude):
+    """Whether rows with ``latitude`` and ``longitude`` are within these pairs of
+    limits, as a function of the rows; None without any."""
+    if latitude is None and longitude is None:
         return None
-    south, north = given.get("minlatitude", -90.0), given.get("maxlatitude", 90.0)
-    west, east = given.get("minlongitude", -180.0), given.get("maxlongitude", 180.0)
+    south, north = _degrees("latitude", latitude, 90.0, 90.0)
+    west, east = _degrees("longitude", longitude, 180.0, 360.0)
     width = 360.0 if east - west >= 360.0 else (east - west) % 360.0
 
     def inside(rows: pd.DataFrame) -> np.ndarray:

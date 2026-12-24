@@ -110,8 +110,8 @@ def _warn_short(what: str, names, held) -> None:
     """One warning of the records ``names`` that hold ``what``: not ``held``."""
     _warn.warn_events(
         sw.MissingWaveformWarning,
-        f"hold {what}; they must reach from the arrival at the largest of velocities "
-        "to that at the least",
+        f"hold {what}; they must reach from the arrival at velocity_max to that at "
+        "velocity_min",
         np.asarray(names, dtype=object)[~held],
         noun=f"of {len(held)} record(s)",
         count=int((~held).sum()),

@@ -584,7 +584,7 @@ def travel_time_and_angles(grids, x, y, depth) -> dict[str, np.ndarray]:
     Returns
     -------
     dict of str to numpy.ndarray
-        Arrays of the points' shape: ``time`` (s, as from `travel_time()`),
+        Arrays of the points' shape: ``travel_time`` (s, as from `travel_time()`),
         ``ray_azimuth`` (degrees clockwise from the grid's north),
         ``takeoff_angle`` (degrees from the downward vertical) and
         ``ray_quality`` (0-10). Missing angles (outside the grid, or at its
@@ -596,7 +596,8 @@ def travel_time_and_angles(grids, x, y, depth) -> dict[str, np.ndarray]:
         If ``grids`` is not one time grid and its angle grid, or the points
         are not valid (see `interpolate()`).
     """
-    return _travel_times(grids, x, y, depth, True)
+    found = _travel_times(grids, x, y, depth, True)
+    return {"travel_time": found.pop("time"), **found}
 
 
 def _travel_times(grids, x, y, depth, with_angles: bool) -> dict[str, np.ndarray]:

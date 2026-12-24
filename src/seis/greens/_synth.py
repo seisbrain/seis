@@ -281,8 +281,8 @@ def _inside(axes, points: np.ndarray) -> np.ndarray:
 # ------------------------------------------------------------- warnings
 
 
-def _max_frequency(plan: _Plan, used) -> float:
-    return float(plan.store._index["max_frequency"].iloc[list(used)].min())
+def _frequency_max(plan: _Plan, used) -> float:
+    return float(plan.store._index["frequency_max"].iloc[list(used)].min())
 
 
 def _warn_fine(sources: list[Source], dt: float) -> None:
@@ -319,7 +319,7 @@ def _warn_coarse(
     vs = vs[vs > 0]
     if not len(vs):
         return
-    fmax = min(_max_frequency(plan, used), highest)
+    fmax = min(_frequency_max(plan, used), highest)
     # The source of the shortest time function sets the band (a step
     # source the store's own).
     shortest = min(s.stf_duration() for s in sources)
@@ -342,7 +342,7 @@ def _warn_coarse(
             f"linear interpolation between grid nodes {worst:.6g} m apart, more than "
             f"a tenth of the shortest S wavelength ({tenth:.6g} m at "
             f"{fmax:.6g} Hz): the seismograms are approximate; compute the store "
-            "with more depths and distances, or with the max_frequency that you use",
+            "with more depths and distances, or with the frequency_max that you use",
         )
 
 
@@ -353,7 +353,7 @@ def _warn_layers(plan: _Plan, rows: dict, sources: list[Source]) -> None:
     model = plan.store._model
     if len(model) < 2:
         return
-    top = model["top"].to_numpy() - model["top"].iloc[0]
+    top = model["depth"].to_numpy() - model["depth"].iloc[0]
     moduli = np.array([model["density"] * model[v] ** 2 for v in ("vp", "vs")])
 
     def at(depth):  # (rounded: on an interface but for a rounding error is on it)
@@ -483,14 +483,14 @@ def _run(
     sets, corner_set, corner_node, dt, used = plan.node_sets(dt_out)
     if check_components:
         _check_components(plan, used, sources)
-    held = _max_frequency(plan, used)
+    held = _frequency_max(plan, used)
     if highest is None:
         highest = math.inf
     elif highest > held * (1 + 1e-9):
         raise ValueError(
             f"store: every block of it that is used must hold all frequencies up to "
             f"{highest:g} Hz, and one holds up to {held:g} Hz; compute it with a "
-            "higher max_frequency or sampling_rate, or "
+            "higher frequency_max or sampling_rate, or "
             "use lower ones"
         )
     _warn_fine(sources, dt)
@@ -678,7 +678,7 @@ def seismograms(
     from seis import greens
 
     store = greens.wholespace.compute(
-        vp=6000.0, vs=3464.0, density=2700.0, source_depths=[8000.0],
+        velocity_p=6000.0, velocity_s=3464.0, density=2700.0, source_depths=[8000.0],
         distances=[0.0, 5000.0, 10000.0], sampling_rate=50.0,
     )
     src = greens.source(
@@ -981,7 +981,7 @@ def basis_seismograms(
     from seis import greens
 
     store = greens.wholespace.compute(
-        vp=6000.0, vs=3464.0, density=2700.0, source_depths=[5000.0],
+        velocity_p=6000.0, velocity_s=3464.0, density=2700.0, source_depths=[5000.0],
         distances=range(0, 10001, 50), sampling_rate=20.0,
     )
     stations = pd.DataFrame({"network": "XX", "station": ["A", "B"],

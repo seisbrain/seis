@@ -87,7 +87,7 @@ def preferred_magnitudes(tables) -> pd.Series:
     if not len(mags):
         return pd.Series(np.nan, index=pd.Index(tables.events["event_id"]))
     best = _preferred_rows(mags)
-    values = mags["mag"].to_numpy(dtype=np.float64)[best]
+    values = mags["magnitude"].to_numpy(dtype=np.float64)[best]
     by_event = pd.Series(values, index=pd.Index(mags["event_id"].iloc[best]))
     return by_event.reindex(pd.Index(tables.events["event_id"]))
 

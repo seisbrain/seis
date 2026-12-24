@@ -43,7 +43,7 @@ SHIFTS = {"settings": {"hshiftmax": 10000.0, "vshiftmax": 10000.0}}
 @pytest.fixture(scope="module")
 def dataset():
     return make_synthetic(
-        n_events=12, event_radius=2000.0, depth_range=(8000.0, 10000.0), seed=5
+        n_events=12, event_radius=2000.0, depth_min=8000.0, depth_max=10000.0, seed=5
     )
 
 

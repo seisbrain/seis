@@ -24,7 +24,7 @@ from seis.core._checks import positive
 if TYPE_CHECKING:
     from seis.greens._io import StoredBlock
 
-CONVENTIONS = "seis-greens-1"
+CONVENTIONS = "seis-greens-2"
 """The conventions a store follows (`Store.manifest`)."""
 
 LAYERED_DIMS = ("source_depth", "receiver_depth", "distance", "component", "time")
@@ -63,10 +63,10 @@ RECEIVER_COMPONENTS_3D = ("E", "N", "Z")
 SOURCE_COMPONENTS_3D = ("Mxx", "Myy", "Mzz", "Mxy", "Mxz", "Myz", "Fx", "Fy", "Fz")
 """The source components of a 3D block (x east, y north, z up)."""
 
-MODEL_COLUMNS = ("top", "vp", "vs", "density", "qp", "qs")
+MODEL_COLUMNS = ("depth", "vp", "vs", "density", "qp", "qs")
 """The columns of a store's model (`Store.model`): m, m/s, kg/m³."""
 
-BLOCK_ATTRS = ("geometry", "lead", "max_frequency", "quantity", "source")
+BLOCK_ATTRS = ("geometry", "lead", "frequency_max", "quantity", "source")
 """The block attributes every block has."""
 
 _SPATIAL = {
@@ -77,7 +77,7 @@ _ALL_DIMS = (*_SPATIAL["layered"], *_SPATIAL["3d"], "time")
 _ATTR_COLUMNS = (
     "geometry",
     "lead",
-    "max_frequency",
+    "frequency_max",
     "quantity",
     "source",
     "station",
@@ -105,7 +105,7 @@ def layered_block(
     dt: float,
     t0,
     static,
-    max_frequency: float,
+    frequency_max: float,
     lead: float,
 ) -> Patch:
     """
@@ -115,7 +115,7 @@ def layered_block(
     forces), as the grid (m, each strictly increasing) and ``components`` label
     it, sampled every ``dt`` (s); ``t0`` the time (s after the origin) of each
     trace's first sample and ``static`` the value after its last, along the
-    dimensions they depend on. The traces are accurate to ``max_frequency``
+    dimensions they depend on. The traces are accurate to ``frequency_max``
     (Hz). ``lead`` (s) is the time from a trace's first sample to the arrival
     its ``t0`` is set by. It is the same for every block of a store:
     interpolation aligns the traces on their first samples.
@@ -142,7 +142,7 @@ def layered_block(
         attrs={
             "geometry": "layered",
             "lead": float(lead),
-            "max_frequency": float(max_frequency),
+            "frequency_max": float(frequency_max),
             "quantity": "displacement",
             "source": "step",
         },
@@ -253,11 +253,11 @@ def _block_problems(block, where: str = "the block") -> list[str]:
     lead = attrs.get("lead", 0.0)
     if not (isinstance(lead, int | float) and math.isfinite(lead) and lead >= 0):
         problems.append(f"{where}: lead must be finite and at least 0, not {lead!r}")
-    fmax = attrs.get("max_frequency", 1.0)
+    fmax = attrs.get("frequency_max", 1.0)
     nyquist = 0.5 / step if step > 0 else math.inf
     if not (isinstance(fmax, int | float) and 0 < fmax <= nyquist * (1 + 1e-9)):
         problems.append(
-            f"{where}: max_frequency must be positive and at most the Nyquist "
+            f"{where}: frequency_max must be positive and at most the Nyquist "
             f"frequency ({nyquist} Hz), not {fmax!r}"
         )
     if geometry == "3d":
@@ -304,7 +304,7 @@ def _index_row(block: _Handle, location: str) -> dict:
     geometry = _geometry(block)
     row["geometry"] = geometry
     row["lead"] = float(attrs["lead"])
-    row["max_frequency"] = float(attrs["max_frequency"])
+    row["frequency_max"] = float(attrs["frequency_max"])
     row["quantity"] = str(attrs["quantity"])
     row["source"] = str(attrs["source"])
     row["station"] = str(attrs.get("station", "")) if geometry == "3d" else ""
@@ -341,7 +341,7 @@ def _index(rows: list[dict]) -> pd.DataFrame:
     df = pd.DataFrame(rows, columns=_index_columns())
     for col in _index_columns():
         numeric = col.endswith(("_min", "_max", "_step")) or col.startswith("receiver_")
-        if numeric or col in ("lead", "max_frequency"):
+        if numeric or col in ("lead", "frequency_max"):
             df[col] = df[col].astype(np.float64)
     return df
 
@@ -378,9 +378,9 @@ def _model_table(model) -> pd.DataFrame:
     )
     if np.any(np.isnan(out.to_numpy())):
         raise ValueError("model: values must not be NaN")
-    top = out["top"].to_numpy()
-    if np.any(np.diff(top) <= 0):
-        raise ValueError("model: top must increase strictly")
+    depth = out["depth"].to_numpy()
+    if np.any(np.diff(depth) <= 0):
+        raise ValueError("model: depth must increase strictly")
     return out
 
 
@@ -446,8 +446,9 @@ class Store:
         The blocks, kept as float32. As for
         any patch, the arrays they were made of must not change.
     model : pandas.DataFrame, optional
-        The model as a table, one row per layer, with the columns ``top``
-        (m), ``vp`` and ``vs`` (m/s), ``density`` (kg/m³), ``qp`` and ``qs``.
+        The model as a table, one row per layer, with the columns ``depth``
+        (of its top, m), ``vp`` and ``vs`` (m/s), ``density`` (kg/m³), ``qp`` and
+        ``qs``.
     engine : str
         The program that computed the blocks.
     engine_version : str, optional
@@ -468,7 +469,7 @@ class Store:
     from seis import greens
 
     store = greens.wholespace.compute(
-        vp=6000.0, vs=3464.0, density=2700.0,
+        velocity_p=6000.0, velocity_s=3464.0, density=2700.0,
         source_depths=[5000.0], distances=[1000.0, 2000.0], sampling_rate=50.0,
     )
     store.index[["distance_min", "distance_max", "time_step"]]
@@ -593,7 +594,7 @@ class Store:
             an ``(n, 2)`` array of ranges: row ``i`` of every array (they
             need one row count) forms one box, and each box selects its own
             pieces, in row order. An attribute (``geometry``,
-            ``station``, ``max_frequency``, ``quantity``, ``source``,
+            ``station``, ``frequency_max``, ``quantity``, ``source``,
             ``components``) takes a value, a glob pattern for text
             (``station="XX.A*"``) or a list of values.
 

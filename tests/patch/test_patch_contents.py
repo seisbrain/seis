@@ -47,7 +47,7 @@ def test_channels(tmp_path):
     obspy.Stream(traces).write(path, "MSEED")
     of_file = seis.spool(path)
     table = of_file.get_channels()
-    assert list(table.columns) == [*CODES, "starttime", "endtime", *COUNTS]
+    assert list(table.columns) == [*CODES, "time_min", "time_max", *COUNTS]
     assert len(of_file) < len(traces)
     rows = table.set_index(["seed_id", "sampling_rate"])
     for key, start, end, n_records, n_samples in (
@@ -57,13 +57,13 @@ def test_channels(tmp_path):
         (("XX.A.10.HHZ", 100.0), 20.0, 20.99, 1, 100),
     ):
         row = rows.loc[key]
-        assert (row.starttime, row.endtime) == (at(start), at(end))
+        assert (row.time_min, row.time_max) == (at(start), at(end))
         assert row[COUNTS].tolist() == [1, n_records, n_samples]
     assert len(table) == 4
     assert list(table["channel"]) == ["HHZ"] * 4
     gaps = of_file.get_gaps()
-    assert list(gaps.columns) == [*CODES, "starttime", "endtime", "duration"]
-    assert gaps[["seed_id", "starttime", "endtime"]].to_numpy().tolist() == [
+    assert list(gaps.columns) == [*CODES, "time_min", "time_max", "duration"]
+    assert gaps[["seed_id", "time_min", "time_max"]].to_numpy().tolist() == [
         ["XX.A..HHZ", at(4.99), at(10.0)]
     ]
     assert not any(patch._raw.is_loaded for patch in of_file)
@@ -122,7 +122,7 @@ def test_obspys(records):
         ours.itertuples(), theirs, strict=True
     ):
         assert [row.network, row.station, row.location, row.channel] == codes
-        assert (row.starttime.value, row.endtime.value) == (last.ns, after.ns)
+        assert (row.time_min.value, row.time_max.value) == (last.ns, after.ns)
         assert row.duration == pytest.approx(duration, abs=1e-6)
     # what `chunk()` joins is no gap
     pieces = spool(*traces).chunk(time=None)
@@ -170,8 +170,8 @@ def test_a_record_within_another():
     ObsPy has a gap of 7 s."""
     given_ = spool(trace(1001), trace(101, 2.0), trace(100, 10.01), trace(9, 20.0))
     table = given_.get_gaps()
-    assert table["starttime"].tolist() == [at(10.0), at(11.0)]
-    assert table["endtime"].tolist() == [at(2.0), at(20.0)]
+    assert table["time_min"].tolist() == [at(10.0), at(11.0)]
+    assert table["time_max"].tolist() == [at(2.0), at(20.0)]
     np.testing.assert_allclose(table["duration"], [-1.01, 8.99], atol=1e-9)
     assert len(given_.chunk(time=None)) == 2
 

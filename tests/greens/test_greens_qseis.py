@@ -29,7 +29,7 @@ from seis.test import assert_runs_on_seis_pool
 #: A crust over a mantle, with attenuation.
 MODEL = pd.DataFrame(
     {
-        "top": [0.0, 2000.0, 10000.0],
+        "depth": [0.0, 2000.0, 10000.0],
         "vp": [4000.0, 6000.0, 7000.0],
         "vs": [2300.0, 3500.0, 4000.0],
         "density": [2500.0, 2800.0, 3000.0],
@@ -39,7 +39,7 @@ MODEL = pd.DataFrame(
 )
 COMPONENTS = list(_qseis.COMPONENTS)
 HERE = Path(__file__).parent
-LAYERS = [MODEL[c].to_numpy() for c in ("top", "vp", "vs", "density", "qp", "qs")]
+LAYERS = [MODEL[c].to_numpy() for c in ("depth", "vp", "vs", "density", "qp", "qs")]
 GRID = dict(source_depths=[5000.0], distances=[10000.0, 20000.0])
 #: The largest signal of a trace before its P wave, relative to its peak
 #: (observed: 2.2 %, ZDD; the wrapped-around late field and the repeated
@@ -70,7 +70,7 @@ def test_compute_gives_a_store():
     assert block.get_array("receiver_depth").tolist() == [0.0]
     np.testing.assert_allclose(block.get_array("time"), np.arange(121) * 0.1)
     # Each trace starts the lead before its P arrival: four periods of the
-    # default max_frequency, a quarter of the sampling rate.
+    # default frequency_max, a quarter of the sampling rate.
     lead = json.loads(store.manifest["parameters"])["lead"]
     assert lead == pytest.approx(LEAD_PERIODS / 2.5)
     tp = p_times(**GRID)
@@ -79,7 +79,7 @@ def test_compute_gives_a_store():
     np.testing.assert_allclose(
         block.get_array("static"), block.data[..., -1], rtol=1e-6, atol=0
     )
-    assert block.attrs["max_frequency"] == MAX_FREQUENCY_FRACTION * 10.0
+    assert block.attrs["frequency_max"] == MAX_FREQUENCY_FRACTION * 10.0
     manifest = store.manifest
     assert manifest["engine"] == "qseis"
     assert "QSEIS 2006a" in manifest["engine_version"]
@@ -137,14 +137,14 @@ def test_p_times():
     nodes = pd.DataFrame(
         {c: np.repeat(MODEL[c].to_numpy(), 2)[:-1] for c in MODEL.columns}
     )
-    nodes["top"] = [0.0, 2000.0, 2000.0, 10000.0, 10000.0]
+    nodes["depth"] = [0.0, 2000.0, 2000.0, 10000.0, 10000.0]
     np.testing.assert_allclose(p_times(nodes, **grid, layers=False), tp)
 
 
 def test_p_times_take_the_head_wave_under_a_fast_lid():
     lid = pd.DataFrame(
         {
-            "top": [0.0, 2000.0],
+            "depth": [0.0, 2000.0],
             "vp": [7500.0, 5000.0],
             "vs": [4300.0, 2900.0],
             "density": [3000.0, 2700.0],
@@ -190,10 +190,10 @@ def test_a_rate_per_distance_gives_one_block_per_rate():
         distances[2:],
     ]
     assert [b.shape[-1] for b in blocks] == [121, 41]
-    # One lead for the store: four periods of the lowest max_frequency
+    # One lead for the store: four periods of the lowest frequency_max
     # (0.5 Hz at 2 Hz); each block keeps its own band.
     assert json.loads(store.manifest["parameters"])["lead"] == pytest.approx(8.0)
-    assert [b.attrs["max_frequency"] for b in blocks] == [2.5, 0.5]
+    assert [b.attrs["frequency_max"] for b in blocks] == [2.5, 0.5]
     tp = p_times(source_depths=[5000.0], distances=distances)
     t0 = np.concatenate([b.get_array("t0") for b in blocks], axis=2)
     np.testing.assert_allclose(t0, tp - 8.0)
@@ -213,28 +213,30 @@ def test_the_lead():
         MODEL, lead=1.0, **(kw | {"distances": [30000.0, 40000.0]})
     )
     assert len(greens.concat([store, far])) == 2
-    # At least a period of max_frequency (2.5 Hz).
-    with pytest.raises(ValueError, match=r"at least 1 / max_frequency, 0\.4 s"):
+    # At least a period of frequency_max (2.5 Hz).
+    with pytest.raises(ValueError, match=r"at least 1 / frequency_max, 0\.4 s"):
         greens.qseis.compute(MODEL, lead=0.3, **kw)
     assert greens.qseis.compute(MODEL, lead=0.4, **kw)[0].attrs["lead"] == 0.4
 
 
 def test_max_frequency_is_the_same_for_every_block():
-    kw = dict(source_depths=[5000.0], components=["ZEX"], max_frequency=0.4)
+    kw = dict(source_depths=[5000.0], components=["ZEX"])
     blocks = greens.qseis.compute(
         MODEL,
         distances=[10000.0, 50000.0],
         sampling_rate=[(0.0, 10.0), (30000.0, 2.0)],
         duration=20.0,
+        frequency_max=0.4,
         **kw,
     )
-    assert [b.attrs["max_frequency"] for b in blocks] == [0.4, 0.4]
+    assert [b.attrs["frequency_max"] for b in blocks] == [0.4, 0.4]
     assert [b.attrs["lead"] for b in blocks] == [10.0, 10.0]
     # The arrays of the first block, from the same starts.
     raw = arrays(
         distances=[10000.0],
         duration=30.0,
         t0=blocks[0].get_array("t0"),
+        max_frequency=0.4,
         **kw,
     )
     np.testing.assert_array_equal(blocks[0].data, raw["data"].astype(np.float32))
@@ -245,13 +247,13 @@ def test_max_frequency_is_the_same_for_every_block():
         arrays(max_frequency=1e-4)
     # A numpy scalar is recorded as a float, so the manifest is JSON.
     store = greens.qseis.compute(
-        MODEL, **GRID, sampling_rate=10.0, duration=12.0, max_frequency=np.float32(1.0)
+        MODEL, **GRID, sampling_rate=10.0, duration=12.0, frequency_max=np.float32(1.0)
     )
-    assert json.loads(store.manifest["parameters"])["max_frequency"] == 1.0
+    assert json.loads(store.manifest["parameters"])["frequency_max"] == 1.0
 
 
 def test_legacy_qseis_takes_qseis_wavelet():
-    # max_frequency follows from the wavelet: 2 % attenuation.
+    # frequency_max follows from the wavelet: 2 % attenuation.
     store = greens.qseis.legacy.compute(
         MODEL,
         **GRID,
@@ -262,7 +264,7 @@ def test_legacy_qseis_takes_qseis_wavelet():
     )
     [block] = store
     fmax = _qseis.MAX_FREQUENCY_TAU * 10.0 / 8.0
-    assert block.attrs["max_frequency"] == pytest.approx(fmax)
+    assert block.attrs["frequency_max"] == pytest.approx(fmax)
     # The lead: the wavelet's duration, at least half of it.
     assert block.attrs["lead"] == pytest.approx(0.8)
     with pytest.raises(ValueError, match=r"at least half the longest wavelet, 0\.4 s"):
@@ -277,25 +279,24 @@ def test_legacy_qseis_takes_qseis_wavelet():
     [default] = greens.qseis.legacy.compute(
         MODEL, **GRID, sampling_rate=10.0, duration=12.0
     )
-    assert default.attrs["max_frequency"] == pytest.approx(
+    assert default.attrs["frequency_max"] == pytest.approx(
         _qseis.MAX_FREQUENCY_TAU * 10.0 / 4.0
     )
     kw = dict(**GRID, sampling_rate=10.0, duration=12.0)
     with pytest.raises(ValueError, match="no 'wavelet_duration'; there are slw, "):
         greens.qseis.compute(MODEL, **kw, settings={"wavelet_duration": 4.0})
     with pytest.raises(ValueError, match="does not apply to legacy runs"):
-        greens.qseis.legacy.compute(MODEL, **kw, max_frequency=1.0)
+        greens.qseis.legacy.compute(MODEL, **kw, frequency_max=1.0)
     with pytest.raises(ValueError, match="at least 1"):
         greens.qseis.legacy.compute(MODEL, **kw, settings={"wavelet_duration": 0.5})
 
 
-def test_models_from_layered_model_a_csv_file_and_a_depth_column(tmp_path):
+def test_models_from_layered_model_and_a_csv_file(tmp_path):
     kw = dict(**GRID, sampling_rate=5.0, duration=8.0)
     want = greens.qseis.compute(MODEL, **kw)
-    by_depth = MODEL.rename(columns={"top": "depth"})
-    layered = layered_model(**by_depth)
+    layered = layered_model(**MODEL)
     path = tmp_path / "model.csv"
-    by_depth.to_csv(path, index=False)
+    MODEL.to_csv(path, index=False)
     for model in (layered, path, str(path)):
         got = greens.qseis.compute(model, **kw)
         assert got.store_id == want.store_id
@@ -320,7 +321,7 @@ def test_the_default_duration_reaches_the_first_arrival():
     # which rounded would end the window at P.
     model = pd.DataFrame(
         {
-            "top": [0.0],
+            "depth": [0.0],
             "vp": [6000.0],
             "vs": [3464.0],
             "density": [2700.0],
@@ -357,10 +358,6 @@ def test_a_fluid_layer_on_top():
     [
         (dict(velocity_model=MODEL.drop(columns="density")), "has no density"),
         (dict(velocity_model=MODEL.drop(columns=["qp", "qs"])), "has no qp, qs"),
-        (
-            dict(velocity_model=MODEL.assign(depth=0.0, top=0.0)),
-            "depth or top, not both",
-        ),
         (dict(sampling_rate=-1.0), "sampling_rate: must be finite and positive"),
         (dict(sampling_rate=[1.0]), "from_distance, value"),
         (dict(receiver_depths=[500.0], settings={"isurf": 2}), "every receiver"),
@@ -373,7 +370,7 @@ def test_a_fluid_layer_on_top():
         (dict(distances=[20000.0, 10000.0]), "distances: must increase"),
         # (its lead starts the windows long before the origin; `arrays` reaches
         # the frequency step)
-        (dict(max_frequency=1e-5, duration=1e5), "needs an FFT of more than"),
+        (dict(frequency_max=1e-5, duration=1e5), "needs an FFT of more than"),
         (dict(distances=[]), "non-empty"),
         (dict(source_depths=[np.nan]), "source_depths: must be finite"),
         (dict(distances=[0.0, 1000.0]), "distances: must be finite and > 0"),
@@ -434,7 +431,6 @@ def test_too_many_sublayers():
             "qs": [250.0, 250.0],
         }
     )
-    model = model.rename(columns={"depth": "top"})
     kw = dict(source_depths=[10.0], distances=[1000.0], layers=False, dt=1 / 8000.0)
     with pytest.raises(ValueError, match=r"sublayers .*at most 8192, got 4\d{4}"):
         p_times(model, **kw, vp_res=1e-7, vs_res=1e-7, ro_res=1e-7)
@@ -463,7 +459,7 @@ def test_no_signal_before_the_p_wave():
     out = arrays(components=COMPONENTS)
     t = np.arange(out["data"].shape[-1]) * out["dt"]
     # P reaches 10 km after more than 10 km / 7 km/s; the band rings
-    # before it, falling off within a period of max_frequency (0.4 s). Each
+    # before it, falling off within a period of frequency_max (0.4 s). Each
     # trace below TOLERANCE_EARLY of its own peak.
     traces = out["data"][0, 0, 0]
     early = traces[:, t < 10000.0 / 7000.0 - 0.3]
@@ -485,7 +481,12 @@ def test_zero_phase_shift_follows_t_start():
     np.testing.assert_array_equal(b["t0"], 0.5)
 
 
-WHOLE_SPACE = dict(vp=6000.0, vs=3464.0, density=2700.0)
+WHOLE_SPACE = dict(velocity_p=6000.0, velocity_s=3464.0, density=2700.0)
+#: The same as the one layer of a model.
+ONE_LAYER = pd.DataFrame(
+    {"depth": [0.0], "vp": [6000.0], "vs": [3464.0], "density": [2700.0]}
+    | {"qp": [np.inf], "qs": [np.inf]}
+)
 WHOLE_SPACE_GRID = dict(
     source_depths=[10000.0],
     distances=[4000.0, 8000.0, 12000.0],
@@ -497,13 +498,9 @@ WHOLE_SPACE_GRID = dict(
 
 def _whole_space(legacy=False, **settings):
     """QSEIS with the free surface filtered out and greens.wholespace."""
-    model = pd.DataFrame(
-        {"top": [0.0]}
-        | {k: [v] for k, v in WHOLE_SPACE.items()}
-        | {"qp": [np.inf], "qs": [np.inf]}
-    )
     engine = greens.qseis.legacy if legacy else greens.qseis
-    [q] = engine.compute(model, settings={"isurf": 1} | settings, **WHOLE_SPACE_GRID)
+    settings = {"isurf": 1} | settings
+    [q] = engine.compute(ONE_LAYER, settings=settings, **WHOLE_SPACE_GRID)
     [w] = greens.wholespace.compute(**WHOLE_SPACE, **WHOLE_SPACE_GRID)
     return q, w
 
@@ -544,10 +541,12 @@ def _off_the_whole_space(rate, band, **grid):
     `greens.wholespace`, low- or band-passed well inside the store's band, as
     a part of the largest trace of the same source kind and distance.
     `greens.wholespace` samples 20 times as fast, as its samples are means."""
-    medium = {k: [v] for k, v in WHOLE_SPACE.items()}
-    model = pd.DataFrame({"top": [0.0]} | medium | {"qp": [np.inf], "qs": [np.inf]})
     [q] = greens.qseis.compute(
-        model, **grid, components=COMPONENTS, sampling_rate=rate, settings={"isurf": 1}
+        ONE_LAYER,
+        **grid,
+        components=COMPONENTS,
+        sampling_rate=rate,
+        settings={"isurf": 1},
     )
     [w] = greens.wholespace.compute(
         **WHOLE_SPACE, **grid, components=COMPONENTS, sampling_rate=20 * rate
@@ -628,7 +627,7 @@ def test_long_windows_match_hspec96_in_a_crust(duration):
     # images of the source arrived in the 140 s window: 31 % off.
     crust = pd.DataFrame(
         {
-            "top": [0.0, 2000.0, 20000.0],
+            "depth": [0.0, 2000.0, 20000.0],
             "vp": [4500.0, 6000.0, 7800.0],
             "vs": [2600.0, 3460.0, 4400.0],
             "density": [2400.0, 2700.0, 3300.0],
@@ -663,7 +662,7 @@ def test_a_narrow_band_matches_hspec96_in_a_crust():
     # the fastest layer and a taper a wavelength wide).
     model = pd.DataFrame(
         {
-            "top": [0.0, 2000.0, 4000.0, 6000.0, 20000.0, 33000.0],
+            "depth": [0.0, 2000.0, 4000.0, 6000.0, 20000.0, 33000.0],
             "vp": [4500.0, 5400.0, 5800.0, 6200.0, 6800.0, 8000.0],
             "vs": [2600.0, 3100.0, 3350.0, 3600.0, 3900.0, 4500.0],
             "density": [2400.0, 2600.0, 2700.0, 2800.0, 2900.0, 3300.0],
@@ -847,7 +846,7 @@ def test_runs_on_the_seis_pool():
     assert_runs_on_seis_pool(
         "import pandas as pd\n"
         "from seis import greens\n"
-        "m = pd.DataFrame({'top': [0.0], 'vp': [6000.0], 'vs': [3500.0],\n"
+        "m = pd.DataFrame({'depth': [0.0], 'vp': [6000.0], 'vs': [3500.0],\n"
         "    'density': [2700.0], 'qp': [500.0], 'qs': [250.0]})\n"
         "greens.qseis.compute(m, source_depths=[5000.0], distances=[1e4],\n"
         "    sampling_rate=10.0, duration=4.4)\n",

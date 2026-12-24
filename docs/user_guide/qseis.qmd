@@ -8,7 +8,7 @@ Background, validation and licence: [About QSEIS](../about/qseis.qmd).
 
 ## Compute a store for a layered model
 
-The model is a table of layers, the last the half-space: `top` (m, positive down; the first top is the free surface), `vp` and `vs` (m/s; `vs` below 5 % of `vp` is a fluid), `density` (kg/m³), `qp` and `qs` (quality factors, `inf` for no attenuation). Density and Q are required; a CSV file of the table, or a `seis.core.velocity.layered_model()` with density and Q, works too.
+The model is a table of layers, the last the half-space: `depth` (of its top, m, positive down; the first is the free surface), `vp` and `vs` (m/s; `vs` below 5 % of `vp` is a fluid), `density` (kg/m³), `qp` and `qs` (quality factors, `inf` for no attenuation). Density and Q are required; a CSV file of the table, or a `seis.core.velocity.layered_model()` with density and Q, works too.
 
 ```{python}
 import numpy as np
@@ -16,7 +16,7 @@ import pandas as pd
 from seis import greens
 
 model = pd.DataFrame({
-    "top": [0.0, 2000.0, 15000.0, 32000.0],                 # m
+    "depth": [0.0, 2000.0, 15000.0, 32000.0],                 # m
     "vp": [4500.0, 5800.0, 6500.0, 8000.0],                 # m/s
     "vs": [2600.0, 3350.0, 3750.0, 4600.0],                 # m/s
     "density": [2500.0, 2700.0, 2900.0, 3300.0],            # kg/m³
@@ -30,10 +30,10 @@ store = greens.qseis.compute(
     sampling_rate=5.0,                            # Hz
     duration=15.0,                                # s after the first P wave
 )
-store.index[["distance_min", "distance_max", "time_step", "max_frequency"]]
+store.index[["distance_min", "distance_max", "time_step", "frequency_max"]]
 ```
 
-The traces are displacement for a step source, zero phase, flat to `max_frequency` (by default a quarter of the sampling rate; each block records it) and tapered to zero at twice it. Each starts `lead` before its first P wave, as it rings before a wave arrives (by default four periods of `max_frequency`, at least one), and goes on for `duration` after it (by default 1.25 times as long as the slowest wave takes over the largest distance).
+The traces are displacement for a step source, zero phase, flat to `frequency_max` (by default a quarter of the sampling rate; each block records it) and tapered to zero at twice it. Each starts `lead` before its first P wave, as it rings before a wave arrives (by default four periods of `frequency_max`, at least one), and goes on for `duration` after it (by default 1.25 times as long as the slowest wave takes over the largest distance).
 
 - **Depths** are below the model's first top. A source on a layer boundary is in the layer below it. The seismograms of a moment tensor jump there, so where your sources lie on both sides give `source_depths` one at the boundary and one 1 mm above it (`1999.999, 2000.0`): a source between depths in different layers can be 28 % off (a warning says so).
 - **Distances** a tenth of the shortest S wavelength apart are enough to [interpolate](greens.qmd#compute-seismograms) between; give closer ones for shallow sources.
@@ -58,7 +58,7 @@ ax.legend();
 
 ## Keep a run short
 
-Large distances, long traces, a high `max_frequency` and many depths cost most. So do soft ground at high frequencies and distances much shorter than a wavelength, most of all with source and receiver at one depth ([more](../about/qseis.qmd#limits)). A short trace costs as much as 128 periods of `max_frequency` ([why](../about/qseis.qmd#method)). Compute coarse rates far away with a table of rates:
+Large distances, long traces, a high `frequency_max` and many depths cost most. So do soft ground at high frequencies and distances much shorter than a wavelength, most of all with source and receiver at one depth ([more](../about/qseis.qmd#limits)). A short trace costs as much as 128 periods of `frequency_max` ([why](../about/qseis.qmd#method)). Compute coarse rates far away with a table of rates:
 
 ```{python}
 far = greens.qseis.compute(
@@ -69,10 +69,10 @@ far = greens.qseis.compute(
     duration=[(0.0, 15.0), (50000.0, 30.0)],
     components=["ZSS", "RSS", "TSS"],
 )
-[(b.shape, b.attrs["max_frequency"]) for b in far]
+[(b.shape, b.attrs["frequency_max"]) for b in far]
 ```
 
-Give one `max_frequency` for every block to keep the store's band the same throughout.
+Give one `frequency_max` for every block to keep the store's band the same throughout.
 
 ## Synthetic seismograms
 
@@ -112,4 +112,4 @@ The parameters of `settings=`, with the names of QSEIS's input file and in SI un
 
 : QSEIS {tbl-colwidths="[25,17,58]"}
 
-`greens.qseis.legacy.compute` takes the same arguments and does it as the original program, where seis [departs from it](../about/qseis.qmd#method). Its `settings` have two more: `sw_algorithm` (0; how many transforms speed up the sum over wavenumbers) and `wavelet_duration` (4 samples; the wavelet that limits the band in place of `max_frequency`).
+`greens.qseis.legacy.compute` takes the same arguments and does it as the original program, where seis [departs from it](../about/qseis.qmd#method). Its `settings` have two more: `sw_algorithm` (0; how many transforms speed up the sum over wavenumbers) and `wavelet_duration` (4 samples; the wavelet that limits the band in place of `frequency_max`).

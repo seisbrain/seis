@@ -99,8 +99,8 @@ def _nodes(grid_spacing: float, extent: float) -> int:
 def eikonal_table(
     model: pd.DataFrame,
     grid_spacing: float,
-    max_distance: float,
-    max_depth: float,
+    distance_max: float,
+    depth_max: float,
     *,
     top: float = 0.0,
 ) -> TravelTimeTable:
@@ -108,14 +108,14 @@ def eikonal_table(
     The travel-time table of a 1D ``model`` (`check_layered_model()`), by seis's
     2D eikonal solver, on nodes ``grid_spacing`` m apart, for a station at depth
     ``top`` (m below sea level). It serves every epicentral distance up to
-    ``max_distance`` and every depth down to ``max_depth`` below ``top``, both
+    ``distance_max`` and every depth down to ``depth_max`` below ``top``, both
     included: it ends at the first node past each. The layers are constant: each
     cell of the solver takes the velocity at its centre. (PyOcto reads the rows
     of a model as points with velocities linear between them, as
     `seis.associate.octo.compat` does.)
     """
     positive("delta", grid_spacing)
-    nx, nz = _nodes(grid_spacing, max_distance), _nodes(grid_spacing, max_depth)
+    nx, nz = _nodes(grid_spacing, distance_max), _nodes(grid_spacing, depth_max)
     velocities = _cell_velocities(model, grid_spacing, nz, -top)
     return _table(velocities, grid_spacing, nx, nz)
 
@@ -278,8 +278,8 @@ def station_tables(
     velocity_model: pd.DataFrame | str | os.PathLike,
     stations: StationsLike,
     *,
-    min_depth: float,
-    max_depth: float = 50_000.0,
+    depth_min: float,
+    depth_max: float = 50_000.0,
     margin: float = 20_000.0,
     grid_spacing: float = 1000.0,
 ) -> StationTables:
@@ -297,9 +297,9 @@ def station_tables(
         file of one. Above its top its first layer counts.
     stations : Inventory or pandas.DataFrame
         The stations of `associate()`.
-    min_depth : float
+    depth_min : float
         Top of the search (m below sea level, negative above it).
-    max_depth : float, default 50000.0
+    depth_max : float, default 50000.0
         Bottom of the search (m below sea level).
     margin : float, default 20000.0
         How far (m) outside the network events are searched. Give `associate()`
@@ -320,8 +320,8 @@ def station_tables(
 
     ex = examples.load()
     picks = ex.catalog.picks.drop(columns="event_id")
-    tables = octo.station_tables(ex.model, ex.inventory, min_depth=-2000.0)
-    events = octo.associate(picks, ex.inventory, tables, min_depth=-2000.0)
+    tables = octo.station_tables(ex.model, ex.inventory, depth_min=-2000.0)
+    events = octo.associate(picks, ex.inventory, tables, depth_min=-2000.0)
     ```
 
     More in the [Octo guide](../user-guide/octo.qmd#above-sea-level).
@@ -333,32 +333,32 @@ def station_tables(
     if not len(places):
         raise ValueError("stations: none has coordinates")
     depth = -receiver_elevation(places)
-    if not (math.isfinite(min_depth) and min_depth < max_depth < math.inf):
+    if not (math.isfinite(depth_min) and depth_min < depth_max < math.inf):
         raise ValueError(
-            "min_depth, max_depth: must be finite and in this order, got "
-            f"{min_depth} and {max_depth}"
+            "depth_min, depth_max: must be finite and in this order, got "
+            f"{depth_min} and {depth_max}"
         )
-    if (depth >= max_depth).any():
+    if (depth >= depth_max).any():
         raise ValueError(
-            f"max_depth = {max_depth:g} m is above the deepest station "
+            f"depth_max = {depth_max:g} m is above the deepest station "
             f"({float(depth.max()):g} m below sea level)"
         )
     *_, reach = search_area(places, margin)
     # Padding nodes above the deepest station: one more than its height
-    # over min_depth needs, so the top source stays inside the table whatever
+    # over depth_min needs, so the top source stays inside the table whatever
     # the rounding of the binding's conversion to km.
-    above = (float(depth.max()) - min_depth) / grid_spacing
+    above = (float(depth.max()) - depth_min) / grid_spacing
     n_padding = math.floor(above + _ROUNDING) + 1 if above > -_ROUNDING else 0
     nx = _nodes(grid_spacing, reach)
     tables = {}
     for key, z in zip(places["key"], depth, strict=True):
         above = n_padding * grid_spacing
-        nz = _nodes(grid_spacing, above + max_depth - z)
+        nz = _nodes(grid_spacing, above + depth_max - z)
         velocities = _cell_velocities(model, grid_spacing, nz, above - z)
         tables[key] = _table(velocities, grid_spacing, nx, nz, source=n_padding)
     return StationTables(
         tables,
         n_padding,
-        covers=(min_depth, max_depth, reach),
+        covers=(depth_min, depth_max, reach),
         depths=dict(zip(places["key"], depth, strict=True)),
     )

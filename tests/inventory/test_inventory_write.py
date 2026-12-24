@@ -85,7 +85,10 @@ class TestObsPyFiles:
             {"network": "no such"},
             {"starttime": obspy.UTCDateTime(2010, 1, 1)},
         ):
-            part = inv.select(**choice)
+            ours = dict(choice)
+            if "starttime" in ours:
+                ours = {"time": (ours["starttime"], None)}
+            part = inv.select(**ours)
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 want = original.select(**choice)
@@ -203,8 +206,8 @@ def _table() -> pd.DataFrame:
             "longitude": [2.0, 180.0, 2.0, 2.1, -170.0],
             "elevation": [10.0, 1e-7, 10.0, 10.0, -5000.0],
             "depth": [0.0, 0.0, 5.5, 5.5, 1e3],
-            "start_date": times,
-            "end_date": np.roll(times, -2),
+            "time_min": times,
+            "time_max": np.roll(times, -2),
         }
     )
 
@@ -227,8 +230,8 @@ def test_tables_as_obspy_writes_them():
     want = seis.core.channel_table(_table().sort_values("network", kind="stable"))
     pd.testing.assert_frame_equal(
         got.sort_values([*got.columns[:4], "latitude"], ignore_index=True),
-        want.assign(start_date=want["start_date"].dt.round("us"),
-                    end_date=want["end_date"].dt.round("us"))
+        want.assign(time_min=want["time_min"].dt.round("us"),
+                    time_max=want["time_max"].dt.round("us"))
         .sort_values([*got.columns[:4], "latitude"], ignore_index=True),
     )  # fmt: skip
 

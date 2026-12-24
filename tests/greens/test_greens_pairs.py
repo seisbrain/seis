@@ -22,7 +22,7 @@ from seis.warnings import RiskySettingWarning
 #: A three-layer crust over a half-space, with density and Q.
 MODEL = pd.DataFrame(
     {
-        "top": [0.0, 3000.0, 25000.0],
+        "depth": [0.0, 3000.0, 25000.0],
         "vp": [5000.0, 6200.0, 7800.0],
         "vs": [2900.0, 3600.0, 4400.0],
         "density": [2500.0, 2800.0, 3300.0],
@@ -34,9 +34,9 @@ MODEL = pd.DataFrame(
 MOMENT = greens.MOMENT_COMPONENTS
 
 
-def seismograms(store, distance, source_depth, receiver_depth, freqmax, rate):
+def seismograms(store, distance, source_depth, receiver_depth, frequency_max, rate):
     """The displacement of the six moment-tensor elements at each pair,
-    band-passed to two octaves below ``freqmax``."""
+    band-passed to two octaves below ``frequency_max``."""
     distance = np.atleast_1d(distance)
     n = len(distance)
     with warnings.catch_warnings():
@@ -53,7 +53,9 @@ def seismograms(store, distance, source_depth, receiver_depth, freqmax, rate):
             start=np.zeros(n),
             npts=int(70 * rate),
         )
-    band = butter(4, [freqmax / 4, freqmax], "bandpass", fs=rate, output="sos")
+    band = butter(
+        4, [frequency_max / 4, frequency_max], "bandpass", fs=rate, output="sos"
+    )
     return sosfilt(band, out["data"]).reshape(n, -1)
 
 
@@ -63,20 +65,20 @@ def misfit(a, b) -> np.ndarray:
 
 
 @pytest.mark.parametrize(
-    ("depth", "freqmax", "far_error"),
+    ("depth", "frequency_max", "far_error"),
     [(15e3, 0.08, 0.01), (6e3, 0.08, 0.018), (2.5e3, 0.08, 0.026), (4e3, 0.3, 0.01)],
 )
-def test_interpolated_distances(depth, freqmax, far_error):
+def test_interpolated_distances(depth, frequency_max, far_error):
     """Midway between the distances of the store, the seismograms are as
     near to those at exact distances as the docstring says: 1 % out to two
     source depths, a few percent beyond at low frequencies."""
     distances = np.linspace(1e3, 60e3, 700)
-    rate = 2.0 if freqmax < 0.1 else 3.0
+    rate = 2.0 if frequency_max < 0.1 else 3.0
     store = greens.compute_for_pairs(
         MODEL,
         distances=distances,
         source_depths=depth,
-        max_frequency=freqmax,
+        frequency_max=frequency_max,
         sampling_rate=rate,
         duration=60.0,
         components=MOMENT,
@@ -93,7 +95,10 @@ def test_interpolated_distances(depth, freqmax, far_error):
         components=MOMENT,
     )
     error = misfit(
-        *(seismograms(s, middle, depth, 0.0, freqmax, rate) for s in (store, exact))
+        *(
+            seismograms(s, middle, depth, 0.0, frequency_max, rate)
+            for s in (store, exact)
+        )
     )
     near = middle < 2 * depth
     assert error[near].max() < 0.01 and error[~near].max() < far_error
@@ -108,14 +113,14 @@ def test_sources_and_stations_at_depth():
     distances = rng.uniform(15e3, 40e3, (12, 12))
     sources = np.sort(rng.uniform(2500.0, 4000.0, 12))[:, None]
     receivers = rng.uniform(0.0, 300.0, 12)
-    freqmax, rate = 0.08, 2.0
+    frequency_max, rate = 0.08, 2.0
     kw = dict(sampling_rate=rate, duration=60.0, components=MOMENT)
     store = greens.compute_for_pairs(
         MODEL,
         distances=distances,
         source_depths=sources,
         receiver_depths=receivers,
-        max_frequency=freqmax,
+        frequency_max=frequency_max,
         **kw,
     )
     n_sources, n_receivers = store[0].shape[:2]
@@ -126,7 +131,7 @@ def test_sources_and_stations_at_depth():
         exact = hspec96.compute(
             MODEL, distances=[d], source_depths=[z], receiver_depths=[r], **kw
         )
-        a, b = (seismograms(s, d, z, r, freqmax, rate) for s in (store, exact))
+        a, b = (seismograms(s, d, z, r, frequency_max, rate) for s in (store, exact))
         assert misfit(a, b)[0] < 0.026
 
 
@@ -138,7 +143,7 @@ def test_the_seismograms_are_good_to_the_frequency_asked_for():
         MODEL,
         distances=distances,
         source_depths=9e3,
-        max_frequency=0.1,
+        frequency_max=0.1,
         sampling_rate=2.0,
         duration=30.0,
         components=MOMENT,
@@ -164,7 +169,7 @@ def test_single_pair():
             MODEL,
             distances=12e3,
             source_depths=8e3,
-            max_frequency=0.5,
+            frequency_max=0.5,
             duration=20.0,
             **kw,
         )
@@ -173,7 +178,7 @@ def test_single_pair():
     np.testing.assert_array_equal(store[0].data, exact[0].data)
     assert store[0].shape[:4] == (1, 1, 1, 15)
     # what it is good to, not the 1 Hz of its traces
-    assert store.index["max_frequency"].tolist() == [0.5]
+    assert store.index["frequency_max"].tolist() == [0.5]
 
 
 @pytest.fixture
@@ -194,7 +199,7 @@ def hspec(monkeypatch):
 
         def __call__(self, refuse=0, **pairs) -> list[dict]:
             self.asked, self.refuse = [], refuse
-            kw = dict(max_frequency=0.1, sampling_rate=2.0, duration=100.0) | pairs
+            kw = dict(frequency_max=0.1, sampling_rate=2.0, duration=100.0) | pairs
             assert greens.compute_for_pairs(MODEL, **kw) == "store"
             return self.asked
 
@@ -261,7 +266,7 @@ def test_grid_of_depths(hspec):
 
 
 def test_the_band(hspec):
-    """Four times ``max_frequency``, more where the first arrival comes soon
+    """Four times ``frequency_max``, more where the first arrival comes soon
     after the origin time, at most a quarter of the sampling rate; and the
     traces go on for the duration after the first arrival."""
     trial = np.arange(3000.0, 13001.0, 1000.0)[:, None]
@@ -269,11 +274,11 @@ def test_the_band(hspec):
     slant = np.hypot(20e3, 3000.0)
     for nearest, band in ((60e3, 0.4), (20e3, 2.0 * 7800.0 / slant), (5e3, 1.25)):
         (kw,) = hspec(distances=np.linspace(nearest, 90e3, 60), **pairs)
-        assert kw["max_frequency"] == pytest.approx(band)
+        assert kw["frequency_max"] == pytest.approx(band)
         assert kw["duration"] == 100.0
         assert kw["lead"] is None
     (kw,) = hspec(distances=0.0, source_depths=0.0)
-    assert kw["max_frequency"] == 0.5
+    assert kw["frequency_max"] == 0.5
 
 
 def test_what_hspec96_refuses(hspec):
@@ -300,7 +305,7 @@ def test_regional_store_at_1_hz():
         MODEL,
         distances=dist[:, None, :],
         source_depths=np.arange(4000.0, 14001.0, 1000.0)[:, None],
-        max_frequency=0.1,
+        frequency_max=0.1,
         sampling_rate=1.0,
         duration=300.0,
         components=MOMENT,
@@ -313,14 +318,16 @@ def test_regional_store_at_1_hz():
 
 def test_water_on_top():
     """hspec96 has no fluid layers: an error that says so, before it is asked."""
-    water = pd.DataFrame({"top": [-2000.0], "vp": 1500.0, "vs": 0.0, "density": 1030.0})
+    water = pd.DataFrame(
+        {"depth": [-2000.0], "vp": 1500.0, "vs": 0.0, "density": 1030.0}
+    )
     model = pd.concat([water.assign(qp=np.inf, qs=np.inf), MODEL], ignore_index=True)
     with pytest.raises(ValueError, match="no fluid layers") as e:
         greens.compute_for_pairs(
             model,
             distances=20e3,
             source_depths=8e3,
-            max_frequency=0.1,
+            frequency_max=0.1,
             sampling_rate=2.0,
             duration=60.0,
         )
@@ -330,8 +337,8 @@ def test_water_on_top():
 @pytest.mark.parametrize(
     ("kw", "match"),
     [
-        (dict(max_frequency=0.6), "a quarter of the sampling rate"),
-        (dict(max_frequency=0.0), "max_frequency"),
+        (dict(frequency_max=0.6), "a quarter of the sampling rate"),
+        (dict(frequency_max=0.0), "frequency_max"),
         (dict(sampling_rate=np.nan), "sampling_rate"),
         (dict(duration=-1.0), "duration"),
         (dict(distances=[]), "distances"),
@@ -342,7 +349,7 @@ def test_water_on_top():
     ],
 )
 def test_bad_values(kw, match):
-    good = dict(distances=20e3, source_depths=8e3, max_frequency=0.1)
+    good = dict(distances=20e3, source_depths=8e3, frequency_max=0.1)
     with pytest.raises(ValueError, match=match):
         greens.compute_for_pairs(
             MODEL, **(good | dict(sampling_rate=2.0, duration=60.0) | kw)

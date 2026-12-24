@@ -145,7 +145,7 @@ def test_a_given_window_that_ends_before_the_s_waves():
 def test_a_source_whose_waves_begin_before_the_window(start, said_p):
     """The nearest station is 36 km away, at least 5.8 s for a P wave. A source
     earlier than that is not found as it was."""
-    out, said = run(records(shift=start), time_shift=(-8.0, 3.0))
+    out, said = run(records(shift=start), time_shift_min=-8.0, time_shift_max=3.0)
     (mt,) = out.focal_mechanisms["moment_tensor"].iloc[0]
     names = ("m_rr", "m_tt", "m_pp", "m_rt", "m_rp", "m_tp")
     found = np.array([getattr(mt.tensor, name) for name in names])
@@ -165,7 +165,7 @@ def test_errors_of_the_centroid_are_not_below_its_grid():
     row = out.origins.iloc[-1]
     assert row["depth_uncertainty"] == pytest.approx(1000.0 / np.sqrt(12.0))
     assert row["time_uncertainty"] == pytest.approx(0.5 / np.sqrt(12.0))
-    kw = dict(trial_depths=8000.0, time_shift=(1.0, 1.0))
+    kw = dict(trial_depths=8000.0, time_shift_min=1.0, time_shift_max=1.0)
     out, _ = run(dataset().stream, **kw, settings={"data_variance": 1e-30})
     assert out.origins.iloc[-1][["depth_uncertainty", "time_uncertainty"]].isna().all()
     # a spread over more cells is kept, and the spacing is that at the best
@@ -184,7 +184,7 @@ def test_no_errors_without_the_variance_of_the_noise(variance):
     (mt,) = out.focal_mechanisms["moment_tensor"].iloc[0]
     assert (mt.tensor.m_rr_errors.uncertainty is None) == (variance is None)
     rows = pd.concat([out.origins.iloc[-1], out.magnitudes.iloc[-1]])
-    kinds = ["depth", "time", "mag"]
+    kinds = ["depth", "time", "magnitude"]
     for name in ("uncertainty", "confidence_level"):
         errors = rows[[f"{kind}_{name}" for kind in kinds]]
         assert errors.isna().all() if variance is None else (errors > 0).all()
@@ -383,53 +383,55 @@ def test_the_first_sensor_by_its_codes():
         assert {i.location_code or "" for i in first} == {""}
 
 
-@pytest.mark.parametrize(("freqmax", "coarse"), [(0.1, False), (0.45, True)])
-def test_coarse_nodes_are_judged_in_the_band(freqmax, coarse):
+@pytest.mark.parametrize(("frequency_max", "coarse"), [(0.1, False), (0.45, True)])
+def test_coarse_nodes_are_judged_in_the_band(frequency_max, coarse):
     """Nodes 1 km apart: a tenth of the S wavelength of 3500 m/s is 3.5 km at
     0.1 Hz, 0.8 km at 0.45 Hz and 0.7 km at the store's 0.5 Hz."""
     store = greens.wholespace.compute(
-        vp=6000.0,
-        vs=3500.0,
+        velocity_p=6000.0,
+        velocity_s=3500.0,
         density=2700.0,
         source_depths=DEPTHS,
         distances=np.arange(30e3, 62e3, 1e3),
         sampling_rate=5.0,
         duration=60.0,
     )
-    _, said = run(records(), store=store, freqmax=freqmax, window_length=40.0)
+    _, said = run(
+        records(), store=store, frequency_max=frequency_max, window_length=40.0
+    )
     assert (RiskySettingWarning in said) == coarse
 
 
 def test_a_store_that_does_not_reach_the_band():
     """The event is skipped, and the warning says what to compute."""
     store = greens.wholespace.compute(
-        vp=6000.0,
-        vs=3500.0,
+        velocity_p=6000.0,
+        velocity_s=3500.0,
         density=2700.0,
         source_depths=DEPTHS,
         distances=np.arange(30e3, 62e3, 1e3),
         sampling_rate=RATE,
         duration=60.0,
     )
-    _, said = run(records(), store=store, freqmax=0.45, window_length=40.0)
+    _, said = run(records(), store=store, frequency_max=0.45, window_length=40.0)
     (skipped,) = said[EventSkippedWarning]
     assert "hold all frequencies up to 0.45 Hz, and one holds up to 0.2 Hz" in skipped
-    assert "a higher max_frequency or sampling_rate" in skipped
+    assert "a higher frequency_max or sampling_rate" in skipped
 
 
 def test_the_band_is_checked_against_the_records():
     """Whatever the store holds: a band above their Nyquist frequency would
     become a high-pass."""
     store = greens.wholespace.compute(
-        vp=6000.0,
-        vs=3500.0,
+        velocity_p=6000.0,
+        velocity_s=3500.0,
         density=2700.0,
         source_depths=DEPTHS,
         distances=np.arange(30e3, 62e3, 1e3),
         sampling_rate=20.0,
         duration=60.0,
     )
-    _, said = run(records(), store=store, freqmax=1.2, window_length=40.0)
+    _, said = run(records(), store=store, frequency_max=1.2, window_length=40.0)
     (skipped,) = said[EventSkippedWarning]
     assert "at most a quarter of the sampling rate, got 1.2 Hz for" in skipped
 
@@ -444,14 +446,14 @@ def test_a_store_that_ends_before_the_window(duration, enough):
         source_depths=[8000.0],
         distances=np.arange(30e3, 62e3, 1e3),
         sampling_rate=RATE,
-        max_frequency=0.2,
+        frequency_max=0.2,
         duration=duration,
     )
     out, said = run(dataset().stream, store=store, trial_depths=8000.0)
     assert len(out.focal_mechanisms) == enough
     if enough:
         want, _ = run(dataset().stream, trial_depths=8000.0)
-        a, b = (x.magnitudes["mag"].iloc[-1] for x in (out, want))
+        a, b = (x.magnitudes["magnitude"].iloc[-1] for x in (out, want))
         assert a == pytest.approx(b, abs=0.002)
     else:
         (skipped,) = said[EventSkippedWarning]

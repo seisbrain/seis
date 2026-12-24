@@ -208,16 +208,16 @@ for ink, muted, paper, colors in themes.values():
 
 ```{python}
 table = taup.travel_time_table(
-    ex.model, grid_spacing=1000.0, max_distance=150000.0, max_depth=30000.0
+    ex.model, grid_spacing=1000.0, distance_max=150000.0, depth_max=30000.0
 )
 p_10_km = table.query("phase == 'P' and depth == 10000")
-p_10_km[["distance", "time", "ray_parameter", "takeoff_angle"]].head(3)
+p_10_km[["distance", "travel_time", "ray_parameter", "takeoff_angle"]].head(3)
 ```
 
 `travel_time_grids` has the same times as a grid for each station and phase:
 
 ```{python}
-grids = taup.travel_time_grids(ex.inventory, ex.model, max_depth=40000.0)
+grids = taup.travel_time_grids(ex.inventory, ex.model, depth_max=40000.0)
 grid = grids.select(station="XX_S000_--", phase="P")[0]
 at = grid.select(distance=(50000.0, 50000.0), depth=(10000.0, 10000.0))
 print(at.data.item(), "s at 50 km from a source at 10 km")
@@ -237,8 +237,8 @@ print(at.data.item(), "s at 50 km from a source at 10 km")
 |---|---|---|
 | `phases` | `("P", "S")` | `"P"`, `"S"` or both: the first arrival of each. |
 | `grid_spacing` | 1000 | Spacing (m) of the distances and depths. |
-| `max_distance` | 300000 | Largest distance (m), rounded up to the next node. For NonLinLoc it must reach from each station to the farthest corner of the search. |
-| `max_depth` | 100000 | Largest depth (m), rounded up to the next node: of the table below the model's surface, of the grids below sea level. |
+| `distance_max` | 300000 | Largest distance (m), rounded up to the next node. For NonLinLoc it must reach from each station to the farthest corner of the search. |
+| `depth_max` | 100000 | Largest depth (m), rounded up to the next node: of the table below the model's surface, of the grids below sea level. |
 | `receiver_depth` | 0 | Of the table: depth of the station (m below the model's surface). |
 | `datum` | none | Of the grids: [the model's surface](#datum). An event must be below the top of every grid, so for events above sea level give a `datum` above them all. |
 | `projection` | none | Of the grids: the map projection of the stations; without it, [NonLinLoc's](nonlinloc.qmd#settings) around their middle. |

@@ -133,9 +133,9 @@ def _phase(src: Source, parser) -> tuple[pd.DataFrame, pd.DataFrame]:
         for col, key in (
             ("weight", "weight"),
             ("epicentral_distance", "distance"),
-            ("takeoff", "takeoff"),
+            ("takeoff_angle", "takeoff"),
             ("azimuth", "azimuth"),
-            ("takeoff_uncertainty", "takeoff_uncertainty"),
+            ("takeoff_angle_uncertainty", "takeoff_uncertainty"),
             ("azimuth_uncertainty", "azimuth_uncertainty"),
         ):
             picks[col] = c[key]
@@ -185,9 +185,10 @@ def read_fpfit_phase(path=None, *, text=None) -> tuple[pd.DataFrame, pd.DataFram
         empty, which HASH skips) and ``onset`` (``impulsive`` or
         ``emergent`` by the weight, else empty); then ``weight`` (the
         quality digit), ``epicentral_distance`` (m; an arrival's
-        ``distance`` is in degrees), ``takeoff`` (degrees from the
+        ``distance`` is in degrees), ``takeoff_angle`` (degrees from the
         downward vertical, as FPFIT writes it; HASH uses ``180 -
-        takeoff``), ``azimuth`` (degrees), and ``takeoff_uncertainty`` and
+        takeoff_angle``), ``azimuth`` (degrees), and
+        ``takeoff_angle_uncertainty`` and
         ``azimuth_uncertainty`` (degrees; NaN if blank, where HASH uses 0,
         no perturbation).
 
@@ -344,10 +345,10 @@ def read_reversals(path=None, *, text=None) -> pd.DataFrame:
     Returns
     -------
     pandas.DataFrame
-        ``station``, ``start`` and ``end`` (``datetime64[ns]`` at the
+        ``station``, ``time_min`` and ``time_max`` (``datetime64[ns]`` at the
         start of the day; NaT for an open one). HASH reverses the polarity
         of a pick at ``station`` (any network) when its event's date is
-        from ``start`` to ``end``, both days included.
+        from ``time_min`` to ``time_max``, both days included.
 
     Raises
     ------
@@ -359,8 +360,8 @@ def read_reversals(path=None, *, text=None) -> pd.DataFrame:
     return pd.DataFrame(
         {
             "station": _text(d["station"]),
-            "start": _times(d["start"]),
-            "end": _times(d["end"]),
+            "time_min": _times(d["start"]),
+            "time_max": _times(d["end"]),
         }
     )
 
@@ -475,8 +476,8 @@ def apply_reversals(
     The picks of a phase file with the polarity reversals of a reversal
     file applied, as HASH's CHECK_POL applies them: a ``positive`` or
     ``negative`` pick at a station of ``reversals`` (any network) is
-    swapped when its event's date (UTC) is from ``start`` to ``end``, both
-    days included (NaT: open), in one of the station's rows.
+    swapped when its event's date (UTC) is from ``time_min`` to
+    ``time_max``, both days included (NaT: open), in one of the station's rows.
 
     Parameters
     ----------
@@ -509,7 +510,7 @@ def apply_reversals(
     )
     hit = rows.merge(reversals, on="station")
     when = day[hit["row"].to_numpy()]
-    start, end = hit["start"], hit["end"]
+    start, end = hit["time_min"], hit["time_max"]
     inside = (start.isna().to_numpy() | (when >= start.to_numpy())) & (
         end.isna().to_numpy() | (when <= end.to_numpy())
     )
@@ -546,9 +547,9 @@ def _fpfit_tables(src: Source) -> T.EventTables:
             "phase": "P",
             "azimuth": picks["azimuth"],
             "distance": metres_to_degrees(picks["epicentral_distance"].to_numpy()),
-            "takeoff_angle": picks["takeoff"],
-            "takeoff_angle_uncertainty": picks["takeoff_uncertainty"].where(
-                picks["takeoff_uncertainty"] != 0
+            "takeoff_angle": picks["takeoff_angle"],
+            "takeoff_angle_uncertainty": picks["takeoff_angle_uncertainty"].where(
+                picks["takeoff_angle_uncertainty"] != 0
             ),
         }
     )

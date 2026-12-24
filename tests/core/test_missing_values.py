@@ -70,7 +70,7 @@ def test_a_missing_flag_is_false(name, kind):
 
 
 def test_a_missing_flag_as_nan_is_quiet():
-    rows = pd.DataFrame({"event_id": ["a", "a"], "mag": [1.0, 2.0]})
+    rows = pd.DataFrame({"event_id": ["a", "a"], "magnitude": [1.0, 2.0]})
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         tables = T.to_tables({"magnitudes": rows.assign(preferred=[1.0, np.nan])})
@@ -151,8 +151,8 @@ def test_times_are_no_numbers(kind):
     """Their counts would pass for seconds: 1 ms is 1000 microseconds."""
     with pytest.raises(ValueError, match=r"^delays\.p_delay: must be numbers"):
         floats(SPANS[kind], "delays.p_delay")
-    rows = pd.DataFrame({"event_id": ["a", "a"], "mag": SPANS[kind]})
-    with pytest.raises(ValueError, match=r"^magnitudes\.mag: must be numbers"):
+    rows = pd.DataFrame({"event_id": ["a", "a"], "magnitude": SPANS[kind]})
+    with pytest.raises(ValueError, match=r"^magnitudes\.magnitude: must be numbers"):
         T.to_tables({"magnitudes": rows})
 
 

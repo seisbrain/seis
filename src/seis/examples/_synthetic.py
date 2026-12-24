@@ -53,18 +53,20 @@ class SyntheticExample:
     truth: pd.DataFrame
 
 
-def radiation(tensor, azimuth: float, takeoff: float) -> tuple[float, float]:
+def radiation(
+    moment_tensor, azimuth: float, takeoff_angle: float
+) -> tuple[float, float]:
     """
     P and S radiation amplitudes of a moment tensor along a ray.
 
     Parameters
     ----------
-    tensor : array_like, shape (6,)
+    moment_tensor : array_like, shape (6,)
         The moment tensor ``(m_rr, m_tt, m_pp, m_rt, m_rp, m_tp)`` (N·m), r
         up, t south, p east (`seis.source.double_couple_tensor()`).
     azimuth : float
         Ray azimuth (degrees clockwise from north).
-    takeoff : float
+    takeoff_angle : float
         QuakeML takeoff angle (degrees from the downward vertical).
 
     Returns
@@ -76,16 +78,16 @@ def radiation(tensor, azimuth: float, takeoff: float) -> tuple[float, float]:
     Raises
     ------
     ValueError
-        If ``tensor`` is not of shape (6,).
+        If ``moment_tensor`` is not of shape (6,).
     """
-    m = np.asarray(tensor, dtype=np.float64)
+    m = np.asarray(moment_tensor, dtype=np.float64)
     if m.shape != (6,):
         raise ValueError(
-            "tensor: needs shape (6,), (m_rr, m_tt, m_pp, m_rt, m_rp, m_tp), "
+            "moment_tensor: needs shape (6,), (m_rr, m_tt, m_pp, m_rt, m_rp, m_tp), "
             f"not {m.shape}"
         )
     matrix = m[[[0, 3, 4], [3, 1, 5], [4, 5, 2]]]  # rows and columns r, t, p
-    i, a = math.radians(takeoff), math.radians(azimuth)
+    i, a = math.radians(takeoff_angle), math.radians(azimuth)
     # r up, t south, p east
     ray = np.array(
         [-math.cos(i), -math.sin(i) * math.cos(a), math.sin(i) * math.sin(a)]
@@ -99,15 +101,16 @@ def radiation(tensor, azimuth: float, takeoff: float) -> tuple[float, float]:
 def make_synthetic(
     n_events: int = 6,
     n_stations: int = 16,
-    model: pd.DataFrame | None = None,
+    velocity_model: pd.DataFrame | None = None,
     center: tuple[float, float] = (40.0, -120.0),
     station_radius: float = 40000.0,
     event_radius: float = 8000.0,
-    depth_range: tuple[float, float] = (6000.0, 14000.0),
+    depth_min: float = 6000.0,
+    depth_max: float = 14000.0,
     mechanism: tuple[float, float, float] = (30.0, 60.0, 90.0),
     pick_noise: float = 0.0,
     seed: int = 42,
-    start="2024-05-01T12:00:00",
+    time_min="2024-05-01T12:00:00",
 ) -> SyntheticExample:
     """
     Make events, stations and exact first-arrival picks in a layered model.
@@ -121,10 +124,10 @@ def make_synthetic(
     Parameters
     ----------
     n_events : int, default 6
-        Number of events, one per hour from ``start``.
+        Number of events, one per hour from ``time_min``.
     n_stations : int, default 16
         Number of stations (network ``XX``).
-    model : pandas.DataFrame, optional
+    velocity_model : pandas.DataFrame, optional
         Layered velocity model (default `DEFAULT_MODEL`). It is copied: each
         dataset's ``model`` is its own, so changing it changes neither the
         model given nor any other dataset.
@@ -135,7 +138,7 @@ def make_synthetic(
         Radius (m) of the station ring around ``center``.
     event_radius : float, default 8000.0
         Radius (m) of the event cluster around ``center``.
-    depth_range : tuple of float, default (6000.0, 14000.0)
+    depth_min, depth_max : float, default 6000.0 and 14000.0
         Bounds of the event depths (m below sea level).
     mechanism : tuple of float, default (30.0, 60.0, 90.0)
         Strike, dip and rake (degrees) of the double-couple mechanism that
@@ -145,7 +148,7 @@ def make_synthetic(
         0 gives exact picks.
     seed : int, default 42
         Seed of the random generator.
-    start : time, default "2024-05-01T12:00:00"
+    time_min : datetime-like, default "2024-05-01T12:00:00"
         Time of the first hour of events (UTC).
 
     Returns
@@ -155,11 +158,12 @@ def make_synthetic(
         event: ``event_id``, ``time``, ``latitude``, ``longitude`` and
         ``depth`` (m below sea level)).
     """
-    model = _checked_layers(DEFAULT_MODEL if model is None else model)
+    given = DEFAULT_MODEL if velocity_model is None else velocity_model
+    model = _checked_layers(given)
     rng = np.random.default_rng(seed)
-    (first,) = to_datetime64([start])
+    (first,) = to_datetime64([time_min])
     if np.isnat(first):
-        raise ValueError("start: must be a time")
+        raise ValueError("time_min: must be a time")
     start_ns = int(first.astype(np.int64))
     if n_events < 1:
         raise ValueError(f"n_events: must be at least 1, got {n_events}")
@@ -201,7 +205,7 @@ def make_synthetic(
         th = rng.uniform(0, 2 * math.pi)
         lat = lat0 + r * math.cos(th) / m_lat
         lon = wrap_longitude(lon0 + r * math.sin(th) / m_lon)
-        depth = float(rng.uniform(*depth_range))
+        depth = float(rng.uniform(depth_min, depth_max))
         time = start_ns + _ns(3600 * e) + _ns(rng.uniform(0, 60))
         away = gps2dist_azimuth(lat, lon, channels["latitude"], channels["longitude"])
         for station, dist_m, az in zip(channels["station"], *away[:2], strict=True):
@@ -425,8 +429,8 @@ def make_dvv_pair(
     *,
     sampling_rate: float = 20.0,
     duration: float = 80.0,
-    freqmin: float = 0.5,
-    freqmax: float = 2.0,
+    frequency_min: float = 0.5,
+    frequency_max: float = 2.0,
     noise: float = 0.0,
     seed: int = 0,
 ) -> tuple[Patch, Spool]:
@@ -436,7 +440,7 @@ def make_dvv_pair(
 
     They are like the correlations of noise that `Patch.correlate()` gives: at
     lags to both sides, each side a band-limited coda of its own, 200 cosines of
-    random frequencies in ``freqmin``-``freqmax`` and random phases under an
+    random frequencies in ``frequency_min``-``frequency_max`` and random phases under an
     exponential envelope decaying over ``duration / 3``. Current waveform ``k``
     is the reference with its lag axis stretched by ``dvv[k]``,
     ``current(t) = reference(t (1 + dvv[k]))`` (evaluated exactly, not
@@ -452,7 +456,7 @@ def make_dvv_pair(
         Samples per second (Hz).
     duration : float, default 80.0
         The largest lag (s): the lags are ``-duration..duration``.
-    freqmin, freqmax : float, default 0.5 and 2.0
+    frequency_min, frequency_max : float, default 0.5 and 2.0
         The band of the waveforms (Hz).
     noise : float, default 0.0
         The rms of the noise added to each current waveform, relative to
@@ -474,7 +478,7 @@ def make_dvv_pair(
 
     def draw():
         return (
-            rng.uniform(freqmin, freqmax, 200),
+            rng.uniform(frequency_min, frequency_max, 200),
             rng.uniform(0.5, 1.0, 200),
             rng.uniform(0, 2 * np.pi, (2, 200)),
         )

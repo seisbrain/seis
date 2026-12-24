@@ -181,8 +181,8 @@ def test_events_of_a_swarm(min_cc):
     assert off.std() < 0.05 and abs(off.mean()) < 0.03
 
     magnitudes = new.magnitudes.set_index("event_id").loc[origins["event_id"]]
-    z = (magnitudes["mag"].to_numpy() - true["magnitude"]) / magnitudes[
-        "mag_uncertainty"
+    z = (magnitudes["magnitude"].to_numpy() - true["magnitude"]) / magnitudes[
+        "magnitude_uncertainty"
     ].to_numpy()
     assert (magnitudes["magnitude_type"] == "ML").all()
     assert 0.5 < np.sqrt((z**2).mean()) < 1.4
@@ -246,7 +246,7 @@ def test_a_magnitude_after_another_event():
     found = detect.scan(dh.patch(data, "S000"), detectors)
     assert len(found) == 2 * n
     off = found["magnitude"].to_numpy().reshape(n, 2) - np.log10(sizes)
-    off -= ex.catalog.magnitudes["mag"].iloc[0]
+    off -= ex.catalog.magnitudes["magnitude"].iloc[0]
     assert off.mean(axis=0) == pytest.approx([0.0, 0.0], abs=0.01)
 
 
@@ -278,7 +278,9 @@ def test_the_uncertainty_of_one_magnitude_in_noise(kind, size):
         data[:, at : at + 360] += size * event
     found = detect.scan(dh.patch(data, "S000"), detectors)
     assert len(found) == n
-    off = found["magnitude"] - ex.catalog.magnitudes["mag"].iloc[0] - np.log10(size)
+    off = (
+        found["magnitude"] - ex.catalog.magnitudes["magnitude"].iloc[0] - np.log10(size)
+    )
     z = off / found["magnitude_uncertainty"]
     assert np.sqrt((z**2).mean()) == pytest.approx(1.0, rel=0.25)
 
@@ -288,7 +290,10 @@ def test_a_known_event_in_noise():
     the energy of the window: magnitudes from all of it would be 0.15 too small."""
     ex, _, event = one_event()
     rng, at, day = np.random.default_rng(42), 4000, pd.Timedelta(days=1)
-    pick, known = ex.catalog.picks["time"].iloc[0], ex.catalog.magnitudes["mag"].iloc[0]
+    pick, known = (
+        ex.catalog.picks["time"].iloc[0],
+        ex.catalog.magnitudes["magnitude"].iloc[0],
+    )
     weak = event / np.linalg.norm(event) * 1e-7 * event.size**0.5
     still = 1e-7 * rng.standard_normal((3, 8000))
 

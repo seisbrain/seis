@@ -315,8 +315,8 @@ def test_a_start_model_that_is_too_fast():
         [1600.0, 1900.0, 2200.0, 2500.0, 2800.0, 3350.0],
     )
     ex = examples.make_synthetic(
-        n_events=40, model=earth, station_radius=8000.0, event_radius=4000.0,
-        depth_range=(1000.0, 5000.0), seed=0,
+        n_events=40, velocity_model=earth, station_radius=8000.0, event_radius=4000.0,
+        depth_min=1000.0, depth_max=5000.0, seed=0,
     )  # fmt: skip
     data = SimpleNamespace(tables=ex.catalog, inventory=ex.inventory)
     data.start = earth.assign(vp=1.2 * earth["vp"], vs=1.2 * earth["vs"])
@@ -339,7 +339,12 @@ def test_a_start_model_of_one_velocity():
         tops, [4600.0, 5500.0, 6000.0, 6400.0], [2450.0, 3050.0, 3400.0, 3630.0]
     )
     ex = examples.make_synthetic(
-        n_events=80, model=earth, pick_noise=0.0, depth_range=(1000.0, 15000.0), seed=0
+        n_events=80,
+        velocity_model=earth,
+        pick_noise=0.0,
+        depth_min=1000.0,
+        depth_max=15000.0,
+        seed=0,
     )
     start = velocity.layered_model(tops, [6000.0] * 4, [3460.0] * 4)
     data = SimpleNamespace(tables=ex.catalog, inventory=ex.inventory, start=start)

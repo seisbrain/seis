@@ -218,7 +218,7 @@ import numpy as np
 from seis import dvv, examples
 pair = examples.make_dvv_pair(np.linspace(-0.006, 0.006, 24), noise=0.3, seed=5)
 kw = dict(lag_window=(10.0, 60.0), side="both")
-band = dict(freqmin=0.5, freqmax=2.0)
+band = dict(frequency_min=0.5, frequency_max=2.0)
 out = [
     dvv.stretching(*pair, **band, **kw),
     dvv.mwcs(*pair, window_length=8.0, **band, **kw),

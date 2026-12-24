@@ -348,7 +348,7 @@ def read_crustal(path=None, *, text: str | None = None) -> pd.DataFrame:
     Returns
     -------
     pandas.DataFrame
-        A layered model of `seis.greens.hspec96.compute()`: ``top`` (m),
+        A layered model of `seis.greens.hspec96.compute()`: ``depth`` (m),
         ``vp``, ``vs`` (m/s), ``density`` (kg/m³), ``qp``, ``qs``.
 
     Raises
@@ -366,7 +366,7 @@ def read_crustal(path=None, *, text: str | None = None) -> pd.DataFrame:
     v = np.array([_numbers(r, 6, "layer") for r in rows], dtype=np.float64)
     return pd.DataFrame(
         {
-            "top": 1000.0 * v[:, 0],
+            "depth": 1000.0 * v[:, 0],
             "vp": 1000.0 * v[:, 1],
             "vs": 1000.0 * v[:, 2],
             "density": 1000.0 * v[:, 3],
@@ -376,13 +376,15 @@ def read_crustal(path=None, *, text: str | None = None) -> pd.DataFrame:
     )
 
 
-def write_crustal(model: pd.DataFrame, path, *, title: str = "Crustal model") -> None:
+def write_crustal(
+    velocity_model: pd.DataFrame, path, *, title: str = "Crustal model"
+) -> None:
     """
     Write ISOLA's crustal model (``crustal.dat``).
 
     Parameters
     ----------
-    model : pandas.DataFrame
+    velocity_model : pandas.DataFrame
         The columns of `read_crustal()`, in seis's units.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
@@ -392,14 +394,14 @@ def write_crustal(model: pd.DataFrame, path, *, title: str = "Crustal model") ->
     lines = [
         title,
         "number of layers ",
-        f"{len(model):5d}",
+        f"{len(velocity_model):5d}",
         "Parameters of the layers",
         "depth of layer top(km)   Vp(km/s)    Vs(km/s)    Rho(g/cm**3)    Qp     Qs",
     ]
     lines += [
-        f"{r.top / 1000:9.3f} {r.vp / 1000:20.3f} {r.vs / 1000:12.3f} "
+        f"{r.depth / 1000:9.3f} {r.vp / 1000:20.3f} {r.vs / 1000:12.3f} "
         f"{r.density / 1000:13.3f} {r.qp:14.1f} {r.qs:6.1f}"
-        for r in _rows(model)
+        for r in _rows(velocity_model)
     ]
     lines.append("*" * 73)
     _write_lines(path, lines)

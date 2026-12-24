@@ -84,8 +84,8 @@ DATA = {
     # a cycle (one current trace).
     "skipping": dict(
         dvv=[-0.005],
-        freqmin=1.0,
-        freqmax=7.0,
+        frequency_min=1.0,
+        frequency_max=7.0,
         duration=20.0,
         noise=0.6,
         seed=7,
@@ -96,8 +96,8 @@ DATA = {
     **{
         f"short-{seed}": dict(
             dvv=[0.004, -0.002, 0.0, 0.008],
-            freqmin=1.0,
-            freqmax=7.0,
+            frequency_min=1.0,
+            frequency_max=7.0,
             duration=20.0,
             noise=1.0,
             seed=seed,

@@ -71,7 +71,7 @@ def nll_grids():
             inv,
             DEFAULT_MODEL,
             grid_spacing=500.0,
-            max_depth=8000.0,
+            depth_max=8000.0,
             margin=4000.0,
             angles=True,
             settings={"projection": FRAME, "grid_mode": mode},
@@ -362,10 +362,13 @@ class TestTravelTime:
             x, y = sx + rng.uniform(-5, 5, 50), sy + rng.uniform(-5, 5, 50)
             z = rng.uniform(-0.5, 8, 50)
             out = G.travel_time_and_angles(ds, x, y, z)
-            assert set(out) == {"time", "ray_azimuth", "takeoff_angle", "ray_quality"}
-            assert np.isfinite(out["time"]).mean() > 0.5
-            np.testing.assert_array_equal(G.travel_time(t, x, y, z), out["time"])
-            np.testing.assert_array_equal(G.travel_time(ds, x, y, z), out["time"])
+            names = {"travel_time", "ray_azimuth", "takeoff_angle", "ray_quality"}
+            assert set(out) == names
+            assert np.isfinite(out["travel_time"]).mean() > 0.5
+            np.testing.assert_array_equal(G.travel_time(t, x, y, z), out["travel_time"])
+            np.testing.assert_array_equal(
+                G.travel_time(ds, x, y, z), out["travel_time"]
+            )
             if mode == "3D":
                 i, j, k = 3, 5, 4
                 node = [
@@ -742,7 +745,7 @@ class TestFiles:
         for grid in ds:
             assert_mapped(grid.data)
         out = G.travel_time_and_angles(ds, 10.0, 10.0, 10.0)
-        assert out["time"] == 0.0 and out["ray_quality"] == 0
+        assert out["travel_time"] == 0.0 and out["ray_quality"] == 0
 
     @pytest.mark.skipif(sys.platform == "win32", reason="needs resource limits")
     def test_many_mapped_grids_hold_no_file_descriptors(self, tmp_path, nll_grids):

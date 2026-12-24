@@ -19,7 +19,7 @@ What every program takes and returns, in which units. The location, relocation a
 | Relocate | `grow.relocate(catalog, stations, model, differential_times=dt)` and `hdd.relocate(catalog, stations, model, differential_times=dt)`: the differential times by keyword, from `locate.catalog_differential_times` or `hdd.ph2dt_differential_times` (pair selection); GrowClust needs `fill_cc=1.0` with these, which have no correlations |
 | Find a velocity model | `locate.invert_velocity_model(catalog, stations, model)`: a model to start from; returns the new model, the station delays, the catalog relocated and a table of the fit |
 | Mechanisms | `hash.focal_mechanisms(catalog, stations, velocity_model)`: one model or a list of them |
-| Moment tensors | `isola.moment_tensors(catalog, stations, velocity_model, waveforms, freqmin=..., freqmax=..., window_length=...)`: a 1D model (or None and `store=`) and records |
+| Moment tensors | `isola.moment_tensors(catalog, stations, velocity_model, waveforms, frequency_min=..., frequency_max=..., window_length=...)`: a 1D model (or None and `store=`) and records |
 | Stress | `satsi.stress_tensor(catalog)`: focal mechanisms only; returns a dict and a DataFrame, not a catalog |
 | Stress of many groups | `satsi.stress_field(catalog, horizontal_spacing=5_000)`: focal mechanisms, with locations for a grid; returns three DataFrames |
 | Pick | `pick.filterpicker(waveforms)` and the other pickers: waveforms only |
@@ -39,7 +39,7 @@ A `seis.Patch` is the channels of one record over time, as an array with labelle
 
 ## Stations
 
-An inventory (`seis.Inventory` or `obspy.Inventory`), or a DataFrame with `network`, `station`, `latitude`, `longitude` and `elevation` (m), optionally `location`, `channel`, `depth` (burial depth, m) and the epoch's `start_date` and `end_date`. Picks at unknown stations are left out with a `MissingStationWarning`; a station without an elevation is taken at sea level, with an `AdjustedWarning`. Codes are text, and pandas makes the number 0 of a location `00` in a CSV file, which is refused: read the file with `seis.io.read_stations("stations.csv")` or `pd.read_csv("stations.csv", dtype={"location": str})`.
+An inventory (`seis.Inventory` or `obspy.Inventory`), or a DataFrame with `network`, `station`, `latitude`, `longitude` and `elevation` (m), optionally `location`, `channel`, `depth` (burial depth, m) and the epoch's `time_min` and `time_max`. Picks at unknown stations are left out with a `MissingStationWarning`; a station without an elevation is taken at sea level, with an `AdjustedWarning`. Codes are text, and pandas makes the number 0 of a location `00` in a CSV file, which is refused: read the file with `seis.io.read_stations("stations.csv")` or `pd.read_csv("stations.csv", dtype={"location": str})`.
 
 Every program finds a pick's receiver with the same rule: a pick is at the first listed channel that fits its codes and is open at its time; if none fits, at the first listed channel of its station that is open then, else at the first listed.
 
@@ -50,7 +50,7 @@ Every program finds a pick's receiver with the same rule: a pick is at the first
 
 ## Velocity models and grids
 
-A 1D velocity model is a table, a `pandas.DataFrame` with a row for each layer from the top down (`seis.core.velocity`): `depth` (or `top`), the top of the layer in m below sea level, and its constant `vp` and `vs` (m/s); the last layer is the half-space. Where the ground is flat, a first top at the height of the stations serves the locators and HASH; for TauP and Green's functions, which have a surface, see [the datum of each program](../about/conventions.qmd#datum). It may also have `density` (kg/m³), `qp` and `qs`, which the programs that compute Green's functions need and the others leave alone. A model in km/s is refused. Depths in km cannot be told from thin layers: where all layers start within 100 m of sea level, the programs that locate, relocate or associate earthquakes, compute their rays or fit their spectra warn, and the others take the layers as soil.
+A 1D velocity model is a table, a `pandas.DataFrame` with a row for each layer from the top down (`seis.core.velocity`): `depth`, the top of the layer in m below sea level, and its constant `vp` and `vs` (m/s); the last layer is the half-space. Where the ground is flat, a first top at the height of the stations serves the locators and HASH; for TauP and Green's functions, which have a surface, see [the datum of each program](../about/conventions.qmd#datum). It may also have `density` (kg/m³), `qp` and `qs`, which the programs that compute Green's functions need and the others leave alone. A model in km/s is refused. Depths in km cannot be told from thin layers: where all layers start within 100 m of sea level, the programs that locate, relocate or associate earthquakes, compute their rays or fit their spectra warn, and the others take the layers as soil.
 
 ```{python}
 import numpy as np
@@ -116,7 +116,7 @@ Every program uses the same names:
 | Functions | one for a task: `<verb>` for catalogs and event tables | `hypo.locate` |
 | Inputs | events, then `stations`; the rest as in the table at the top | `hypo.locate(cat, inv, model)` |
 | Results | a catalog of the kind given, or a table, a number or a dict; the input is never changed; convert with `core.to_catalog`, `core.to_pydantic`, `core.to_tables` | `core.to_catalog(hypo.locate(tables, ...))` |
-| Errors of picks (s) | `pick_uncertainty`: in NonLinLoc for the picks without an uncertainty of their own; in Hypoinverse for all, whose own uncertainties are only their weights; in `pick.polarity(method="pugh")` for all, unless it is `"own"` | `nll.locate(..., pick_uncertainty=0.1)` |
+| Errors of picks (s) | `pick_uncertainty`: in NonLinLoc for the picks without an uncertainty of their own; in `pick.polarity(method="pugh")` for all, unless it is `"own"`. Hypoinverse's `reading_error` holds for all picks, whose own uncertainties are only their weights | `nll.locate(..., pick_uncertainty=0.1)` |
 | Status | `STATUS` maps the codes of the `status` column | `seis.dvv.STATUS` |
 | Warnings | one class per kind, the same for every program | `seis.warnings.EventSkippedWarning` |
 

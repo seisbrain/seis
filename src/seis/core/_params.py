@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import re
 from collections.abc import Callable, Container, Iterable, Mapping
 from typing import Any
 
@@ -116,6 +117,53 @@ def refuse_unused(
             raise ValueError(f"{name}: has no effect with {beside}")
 
 
+#: Names of the binding that are words too.
+_WORDS = {"end", "off", "on", "start"}
+
+
+def _said(names: Iterable[str]) -> re.Pattern[str]:
+    """Where an error of the binding says one of its ``names``: words that are
+    other words too only as the parameter it is about, in quotes or with a value."""
+    words = "|".join(_WORDS.intersection(names)) or "(?!)"
+    others = "|".join({*names} - _WORDS) or "(?!)"
+    return re.compile(
+        rf"(?<!\w)(?:{others})(?!\w)"
+        rf"|^(?:{words})(?=[:\[])|(?<=')(?:{words})(?=')|\b(?:{words})(?= \(-?\d)"
+    )
+
+
+def compiled_names[**P, R](
+    **names: str | tuple[str, str],
+) -> Callable[[Callable[P, R]], Callable[P, R]]:
+    """
+    The decorator of a public function some of whose options have other names in
+    the binding: ``names`` are those, each with the option's
+    (``freqmin="frequency_min"``), or those of the two ends of a pair. An error of
+    the binding then says the option's name. The function keeps them as
+    ``compiled_names``, by which ``tests/core/test_api.py`` finds the defaults.
+    """
+    said = _said(names)
+    ours = {k: v if isinstance(v, str) else " and ".join(v) for k, v in names.items()}
+
+    def wrap(function: Callable[P, R]) -> Callable[P, R]:
+        @functools.wraps(function)
+        def call(*args: P.args, **kwargs: P.kwargs) -> R:
+            try:
+                return function(*args, **kwargs)
+            except (TypeError, ValueError) as error:
+                # (Python's own error of a keyword that isn't there says that one)
+                wrong = kwargs.keys() & names.keys()
+                if error.args and isinstance(error.args[0], str) and not wrong:
+                    text = said.sub(lambda name: ours[name[0]], error.args[0])
+                    error.args = (text, *error.args[1:])
+                raise
+
+        call.__dict__["compiled_names"] = names
+        return call
+
+    return wrap
+
+
 def takes_settings[**P, R](
     known: Container[str],
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
@@ -146,6 +194,7 @@ __all__ = [
     "Defaults",
     "check_given",
     "check_settings",
+    "compiled_names",
     "refuse_unused",
     "takes_settings",
 ]

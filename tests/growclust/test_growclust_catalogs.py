@@ -37,7 +37,7 @@ UNKNOWN_EVENTS = "ignore:.*not in the catalog:seis.warnings.DataSkippedWarning"
 @pytest.fixture(scope="module")
 def dataset():
     return make_synthetic(
-        n_events=12, event_radius=2000.0, depth_range=(8000.0, 10000.0), seed=5
+        n_events=12, event_radius=2000.0, depth_min=8000.0, depth_max=10000.0, seed=5
     )
 
 
@@ -436,7 +436,7 @@ def test_reference_inputs_leave_out_unusable_origins(dataset, tmp_path):
     only = dts["station"].iloc[0]
     dts = dts[lost | (dts["station"] != only)]
     assert (dts["station"] == only).any()
-    numbers, max_depth, _ = write_inputs(
+    numbers, depth_max, _ = write_inputs(
         tmp_path, cat, dataset.inventory, dts, dataset.model, fill_cc=1.0
     )
 
@@ -454,7 +454,7 @@ def test_reference_inputs_leave_out_unusable_origins(dataset, tmp_path):
         "2024 1 1 0 0 0.0000 40 -120 2.5 0.00 0.0 0.0 0.0 2",
         line(last, 6),
     ]
-    assert max_depth == max(first.depth, last.depth, 2500.0) / 1000.0
+    assert depth_max == max(first.depth, last.depth, 2500.0) / 1000.0
     assert list(numbers.values()) == [1, 2, 3, 4, 5, 6]
     listed = [s.split()[0] for s in (tmp_path / "stlist.txt").read_text().splitlines()]
     kept = set(dts["station"][~lost])

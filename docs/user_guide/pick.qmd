@@ -35,7 +35,7 @@ The picks go straight to an associator and a locator. [Deep-learning pickers](mo
 
 ## Use a classic picker {#classic-pickers}
 
-Every classic picker returns a pick table: the columns of the picks table of [`seis.core.EventTables`](../reference/core.EventTables.qmd) without `event_id`, plus `strength`, `end_time` and `period`.
+Every classic picker returns a pick table: the columns of the picks table of [`seis.core.EventTables`](../reference/core.EventTables.qmd) without `event_id`, plus `strength`, `time_max` and `period`.
 
 ```{python}
 #| code-fold: true
@@ -84,7 +84,7 @@ fig.tight_layout()
 The other classic pickers are called the same way:
 
 ```python
-pick.trigger(patch, on=3.5, off=1.5)          # STA/LTA triggers (recursive)
+pick.trigger(patch, trigger_threshold=3.5, detrigger_threshold=1.5)          # STA/LTA triggers (recursive)
 pick.baer(patch)                              # Baer-Kradolfer
 pick.ar_aic("event.mseed")                    # P and S, from Z, N and E (or 1, 2) of a station
 pick.refine(patch, picks, pre=1.0, post=0.5)  # AIC onsets
@@ -108,7 +108,7 @@ An S wave often triggers the vertical again, as a P pick, and six of them make a
 | Function | Pick | `strength` |
 |---|---|---|
 | `model_pick(waveforms, "phasenet" \| "eqtransformer")` | P and S of each instrument, where the model's probability peaks | — (`probability`) |
-| `trigger(waveforms, method=...)`: `"recursive"` (default), `"classic"`, `"delayed"`, `"carl"` or `"z"` | first sample at or above `on`; `end_time` is the last before it falls below `off` | maximum of the function during the trigger |
+| `trigger(waveforms, method=...)`: `"recursive"` (default), `"classic"`, `"delayed"`, `"carl"` or `"z"` | first sample at or above `trigger_threshold`; `time_max` is the last before it falls below `detrigger_threshold` | maximum of the function during the trigger |
 | `filterpicker(waveforms)` | onset before each confirmed trigger, with `uncertainty` and `polarity`; `period` is the trigger band's | function at the trigger |
 | `baer(waveforms)` | first P of each record, with `polarity`; `onset` impulsive or emergent | amplitude ratio after/before the pick |
 | `ar_aic(waveforms)` | one P and one S for each record: [cut windows around the events first](#continuous-p-and-s) | — |
@@ -164,7 +164,7 @@ events = octo.associate(picks, stations, model)
 
 Only the search for the P arrivals uses the filtered records. `ar_aic` filters for itself, and `refine` and [`polarity`](#polarities) need the raw ones. `seis.spool("records")` keeps an [index](patch.qmd#open-a-directory) of the files in the folder.
 
-The windows must be longer than the S−P time of the farthest station, but not much: of two earthquakes in one window at most one gets its P pick. The defaults need 45 samples a second. With 40, filter from 2 to 15 Hz and call `pick.ar_aic(windows, freqmax=15.0, s_window=0.25)`. Keep the call of `refine`: in a test with 12 events, the depths from [Hypoinverse](hypoinverse.qmd) were off by 80 m in the median with it and by 330 m without. Weak events within some 10 km are another matter: move the band of `ar_aic` up, such as `freqmin=5.0, freqmax=40.0` where the records have 100 samples a second or more, and look on events that you know whether `refine` helps. On the days of a network in Iceland it moved good picks away.
+The windows must be longer than the S−P time of the farthest station, but not much: of two earthquakes in one window at most one gets its P pick. The defaults need 45 samples a second. With 40, filter from 2 to 15 Hz and call `pick.ar_aic(windows, frequency_max=15.0, s_window=0.25)`. Keep the call of `refine`: in a test with 12 events, the depths from [Hypoinverse](hypoinverse.qmd) were off by 80 m in the median with it and by 330 m without. Weak events within some 10 km are another matter: move the band of `ar_aic` up, such as `frequency_min=5.0, frequency_max=40.0` where the records have 100 samples a second or more, and look on events that you know whether `refine` helps. On the days of a network in Iceland it moved good picks away.
 
 ## Filter before picking {#filtering-before-picking}
 
@@ -236,7 +236,7 @@ This is for networks whose S waves always come later than the limit: 0.3 s after
 
 ```{python}
 generic = pick.trigger(patch, phases={"Z": None})
-generic[["time", "end_time", "channel", "phase_hint", "strength"]]
+generic[["time", "time_max", "channel", "phase_hint", "strength"]]
 ```
 
 The channels of a patch need codes: the component comes from the text coordinate (or attr) `channel`, and `station` tells them apart in the table. Channels without a channel code, such as those of a DAS cable, are left out with a `MissingWaveformWarning`; `phases={"": "P"}` picks them, but the table does not say which channel a pick is on unless each has a `station`.
@@ -252,7 +252,7 @@ picks[["time", "polarity", "p_up", "p_down"]]
 
 Only P picks are measured, on the vertical channel of their station; picks of other phases stay as they are. P picks that do not say which of several vertical channels (`HHZ`, `HNZ`) they are on stay unchanged with a `PickSkippedWarning`.
 
-**`"positive"` is up.** A vertical channel with a `dip` of 90 in the inventory points down, and its polarities come out reversed. Turn its records first, `wf.rotate(waveforms, "->ZNE", inventory=inventory)`, or swap the polarities of a station that has the vertical alone.
+**`"positive"` is up.** A vertical channel with a `dip` of 90 in the inventory points down, and its polarities come out reversed. Turn its records first, `wf.rotate(waveforms, "->ZNE", stations=inventory)`, or swap the polarities of a station that has the vertical alone.
 
 **Refine the picks of a trigger first.** They come after the first motion, where a later swing gives the wrong polarity with a high probability, so `polarity` leaves them unchanged too until [`refine`](#refine) has moved them. Of 1,800 trigger picks of weak synthetic arrivals of 3 to 25 Hz, 2 of the 1,269 polarities found after `refine` were wrong. Refine the picks of `filterpicker` and `baer` too: of those on 12,800 sharp synthetic arrivals, 16,811 instead of 13,850 then got a polarity, with 11 wrong instead of 50.
 

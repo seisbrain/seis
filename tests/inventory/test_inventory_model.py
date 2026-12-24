@@ -90,10 +90,10 @@ def test_tables(pair):
                 "latitude": [float(s.latitude) for _, s in stations],
                 "longitude": [float(s.longitude) for _, s in stations],
                 "elevation": [float(s.elevation) for _, s in stations],
-                "start_date": pd.Series(
+                "time_min": pd.Series(
                     [_date(s.start_date) for _, s in stations], dtype="datetime64[ns]"
                 ),
-                "end_date": pd.Series(
+                "time_max": pd.Series(
                     [_date(s.end_date) for _, s in stations], dtype="datetime64[ns]"
                 ),
             }
@@ -115,24 +115,24 @@ def _selections(want) -> list[dict]:
         {"station": "A*"},
         {"network": "none"},
         {"time": UTCDateTime(2010, 1, 1)},
-        {"starttime": UTCDateTime(2012, 1, 1)},
-        {"endtime": UTCDateTime(1995, 1, 1)},
-        {"starttime": UTCDateTime(2000, 1, 1), "endtime": UTCDateTime(2005, 1, 1)},
+        {"time": (UTCDateTime(2012, 1, 1), None)},
+        {"time": (None, UTCDateTime(1995, 1, 1))},
+        {"time": (UTCDateTime(2000, 1, 1), UTCDateTime(2005, 1, 1))},
         {"sampling_rate": 20},
         {"sampling_rate": 100.0005, "channel": "HH*"},
-        {"minlatitude": 0},
-        {"maxlatitude": 40.5, "minlongitude": 0.0},
+        {"latitude": (0, None)},
+        {"latitude": (None, 40.5), "longitude": (0.0, None)},
     ]
     for net in want:
         for sta in net.stations[:2]:
-            out += [{"station": sta.code.lower()}, {"maxlatitude": sta.latitude}]
+            out += [{"station": sta.code.lower()}, {"latitude": (None, sta.latitude)}]
             for cha in sta.channels[:2]:
-                out.append({"channel": cha.code, "minlongitude": cha.longitude})
+                out.append({"channel": cha.code, "longitude": (cha.longitude, None)})
                 dates = [
                     d for d in (cha.start_date, cha.end_date) if _date(d) is not pd.NaT
                 ]
                 out += [{"time": d} for d in dates]
-                out += [{"starttime": d, "endtime": d} for d in dates]
+                out += [{"time": (d, d)} for d in dates]
     return out
 
 
@@ -157,17 +157,34 @@ def _at(want, time):
     return out
 
 
+def _obspys(conditions: dict) -> dict:
+    """The conditions as ObsPy's ``select`` takes them."""
+    out = {}
+    for name, value in conditions.items():
+        if name == "time":
+            low, high = "starttime", "endtime"
+        else:
+            low, high = f"min{name}", f"max{name}"
+        given = dict(
+            zip((low, high), value, strict=True)
+            if isinstance(value, tuple)
+            else [(name, value)]
+        )
+        out |= {k: v for k, v in given.items() if v is not None}
+    if "starttime" in out:  # (an epoch of ObsPy's holds its end)
+        out["starttime"] += 1e-6
+    return out
+
+
 def test_select(pair):
     inv, want = pair
     for kwargs in _selections(want):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            if "time" in kwargs:
+            if isinstance(kwargs.get("time"), UTCDateTime):
                 kept = _at(want, kwargs["time"])
             else:
-                # (an epoch of ObsPy's holds its end)
-                more = {k: t + 1e-6 for k, t in kwargs.items() if k == "starttime"}
-                kept = want.select(**kwargs | more)
+                kept = want.select(**_obspys(kwargs))
         got = inv.select(**kwargs)
         assert _ids(got) == _obspy_ids(kept), kwargs
         stations = [s.code for net in kept for s in net]
@@ -411,7 +428,7 @@ def test_an_epoch_does_not_hold_its_end():
     second = second.replace("<Latitude>1<", "<Latitude>11<")
     third = channel(start="2014-01-01T00:00:00", end="2015-01-01T00:00:00")
     inv = read_inventory(_file(first, second, third))
-    later = inv.select(starttime="2012-01-01", endtime="2012-01-02")
+    later = inv.select(time=("2012-01-01", "2012-01-02"))
     assert later._kept[2].tolist() == [1]
     for time, row in {
         "2011-12-31T23:59:59.999999": 0,
@@ -495,10 +512,10 @@ def test_dates_outside_int64():
     late = channel(start="2010-01-01T00:00:00", end="2599-12-31T23:59:59")
     future = channel(start="2500-01-01T00:00:00")
     inv = read_inventory(_file(old, late, future))
-    assert inv.channels["end_date"].isna().all()
-    assert inv.channels["start_date"].isna().tolist() == [True, False, True]
-    assert inv.select(starttime="2020-01-01")._kept[2].tolist() == [1, 2]
-    assert inv.select(endtime="2005-01-01")._kept[2].tolist() == [0]
+    assert inv.channels["time_max"].isna().all()
+    assert inv.channels["time_min"].isna().tolist() == [True, False, True]
+    assert inv.select(time=("2020-01-01", None))._kept[2].tolist() == [1, 2]
+    assert inv.select(time=(None, "2005-01-01"))._kept[2].tolist() == [0]
     for year, kept in {1400: [], 1550: [0], 2020: [1], 2300: [1], 2700: [2]}.items():
         texts = f"{year}-01-01", np.datetime64(f"{year}-01-01"), UTCDateTime(year, 1, 1)
         for time in texts:
@@ -510,12 +527,18 @@ def test_dates_outside_int64():
     [
         ({"network": 1}, TypeError, "network: must be a str, got int"),
         ({"time": pd.NaT}, ValueError, "time: must be a time, got NaT"),
-        ({"starttime": "soon"}, ValueError, "cannot read 'soon' as a time"),
-        ({"starttime": -math.inf}, ValueError, r"starttime: must be within .*-inf"),
-        ({"endtime": -(10**11)}, ValueError, r"endtime: must be within \d+ s of 1970"),
+        ({"time": ("soon", None)}, ValueError, "cannot read 'soon' as a time"),
+        ({"time": (-math.inf, None)}, ValueError, r"time: must be within .*-inf"),
+        (
+            {"time": (None, -(10**11))},
+            ValueError,
+            r"time: must be within \d+ s of 1970",
+        ),
         ({"time": math.nan}, ValueError, "time: must be a time, got nan"),
-        ({"minlatitude": 91}, ValueError, "minlatitude: must be within ±90 degrees"),
-        ({"maxlongitude": math.nan}, ValueError, "maxlongitude: must be within ±360"),
+        ({"latitude": (91, None)}, ValueError, "latitude: must be within ±90 degrees"),
+        ({"longitude": (None, math.nan)}, ValueError, "longitude: must be within ±360"),
+        ({"latitude": 45.0}, ValueError, "latitude: must be a pair of the first"),
+        ({"time": ("2010-01-01",)}, ValueError, "time: must be a pair of the first"),
     ],
 )
 def test_wrong_conditions(kwargs, error, message):
@@ -539,7 +562,7 @@ def test_area_over_the_date_line():
     )
 
     def kept(west, east) -> list[str]:
-        some = inv.select(minlongitude=west, maxlongitude=east)
+        some = inv.select(longitude=(west, east))
         return some.stations["station"].tolist()
 
     assert kept(170, -170) == ["EAST", "WEST", "LINE"]
@@ -595,7 +618,7 @@ def test_from_the_tables_of_an_inventory():
     inv = read_inventory(path)
     made = Inventory.from_table(inv.channels.iloc[::-1])
     want = inv.channels.iloc[::-1].reset_index(drop=True)
-    for column in ("azimuth", "dip", "sampling_rate", "location", "start_date"):
+    for column in ("azimuth", "dip", "sampling_rate", "location", "time_min"):
         pd.testing.assert_series_equal(made.channels[column], want[column])
     stations = Inventory.from_table(inv.stations)
     pd.testing.assert_frame_equal(stations.stations, inv.stations)
@@ -631,7 +654,7 @@ def test_gains_of_polynomial_stages():
             Inventory.from_obspy(read(path.read_bytes())),
             read_inventory(utf_16.encode("utf-16")),
         ):
-            times = inv.channels.loc[inv.channels["channel"] == "VM1", "start_date"]
+            times = inv.channels.loc[inv.channels["channel"] == "VM1", "time_min"]
             response = inv.get_response(seed_id, times.iloc[0])
             (value,) = response.spectrum([1.0], output="DEF")
             assert value == pytest.approx(987650)
@@ -747,4 +770,4 @@ def test_every_end_of_many_epochs():
             rows = inv.select(time=time).channels
             assert rows["channel"].tolist() == [c.code for c in kept]
             starts = [pd.Timestamp(c.start_date._ns) for c in kept]
-            assert rows["start_date"].tolist() == starts
+            assert rows["time_min"].tolist() == starts

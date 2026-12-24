@@ -601,7 +601,7 @@ def test_one_sample_stores_need_a_rate():
         dt=1.0,
         t0=np.zeros((1, 1, 2)),
         static=np.ones((1, 1, 2, 2)),
-        max_frequency=0.5,
+        frequency_max=0.5,
         lead=0.0,
     )
     statics = greens.Store([b], engine="okada")
@@ -717,8 +717,8 @@ def test_wholespace_options():
         )
     with pytest.raises(ValueError, match="bulk modulus"):
         greens.wholespace.compute(
-            vp=1000.0,
-            vs=1000.0,
+            velocity_p=1000.0,
+            velocity_s=1000.0,
             density=1000.0,
             source_depths=[1.0],
             distances=[1.0],
@@ -730,8 +730,8 @@ def test_wholespace_options():
         distances=[1.0],
         sampling_rate=10.0,
     )
-    assert s.index["max_frequency"].iloc[0] == 1.0
-    assert np.isneginf(s.model["top"].iloc[0])
+    assert s.index["frequency_max"].iloc[0] == 1.0
+    assert np.isneginf(s.model["depth"].iloc[0])
 
 
 def test_source_replace():

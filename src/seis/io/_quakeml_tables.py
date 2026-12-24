@@ -522,8 +522,8 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
         "preferred": _preferred(
             mids, mag_owner, out["events"]["preferred_magnitude_id"]
         ),
-        "mag": mags.floats("mag"),
-        **mags.errors("mag_errors", "mag_"),
+        "magnitude": mags.floats("mag"),
+        **mags.errors("mag_errors", "magnitude_"),
         "magnitude_type": mags.texts("magnitude_type"),
         "origin_id": mags.texts("origin_id"),
         "method_id": mags.texts("method_id"),

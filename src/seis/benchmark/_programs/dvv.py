@@ -38,12 +38,14 @@ CASES = {
 
 #: The options and settings of each method.
 PARAMS = {
-    "stretching": dict(freqmin=0.5, freqmax=2.0, max_dvv=0.02, n_stretch=101),
+    "stretching": dict(
+        frequency_min=0.5, frequency_max=2.0, max_dvv=0.02, n_stretch=101
+    ),
     "mwcs": dict(
         window_length=10.0,
         window_step=5.0,
-        freqmin=0.5,
-        freqmax=2.0,
+        frequency_min=0.5,
+        frequency_max=2.0,
         min_coherence=0.0,
         max_delay_error=np.inf,
         max_dvv=np.inf,

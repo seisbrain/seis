@@ -203,7 +203,7 @@ To find out whether the stress changed, divide the events with `time_breaks`. Th
 
 ```{python}
 stress, planes, trade_off = satsi.stress_field(region, time_breaks=["2024-02-15"])
-stress[["start_time", "end_time", "n_mechanisms", "shmax_azimuth", "shmax_uncertainty"]]
+stress[["time_min", "time_max", "n_mechanisms", "shmax_azimuth", "shmax_uncertainty"]]
 ```
 
 SHmax has no sense, so 179° and 1° are 2° apart:

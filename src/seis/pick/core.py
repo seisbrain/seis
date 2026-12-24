@@ -16,7 +16,7 @@ from seis.citations._bib import OBSPY
 from seis.core import _lanes, _warn
 from seis.core import tables as T
 from seis.core._checks import not_negative, require_columns
-from seis.core._params import Defaults
+from seis.core._params import Defaults, compiled_names
 from seis.core.times import to_datetime64
 from seis.pick import _catalog as C
 from seis.warnings import MissingWaveformWarning, PickSkippedWarning
@@ -100,7 +100,7 @@ def _table(
         method_id=[C.METHOD_ID + method] * n,
     ).drop(columns="event_id")
     df["strength"] = strength
-    df["end_time"] = lanes.times([-1] * n if end_index is None else end_index, lane)
+    df["time_max"] = lanes.times([-1] * n if end_index is None else end_index, lane)
     df["period"] = period
     return df.sort_values("time", kind="stable", ignore_index=True)
 
@@ -176,6 +176,7 @@ def _characteristic(waveforms, method: str, **params):
 
 
 @cite("allen1978", "withers1998", "johnson1995", *OBSPY)
+@compiled_names(on="trigger_threshold", off="detrigger_threshold")
 def trigger(
     waveforms,
     *,
@@ -184,8 +185,8 @@ def trigger(
     lta: float | None = None,
     ratio: float | None = None,
     quiet: float | None = None,
-    on: float | None = None,
-    off: float | None = None,
+    trigger_threshold: float | None = None,
+    detrigger_threshold: float | None = None,
     max_length: float = np.inf,
     phases: Mapping[str, str | None] = {"Z": "P"},
 ) -> pd.DataFrame:
@@ -209,9 +210,9 @@ def trigger(
         Short and long window (s). ``"z"`` has only ``sta``.
     ratio, quiet : float, optional
         The factor of the long average and the noise of ``"carl"``.
-    on, off : float, optional
-        A trigger begins where the function reaches ``on``, and ends before it
-        falls below ``off``.
+    trigger_threshold, detrigger_threshold : float, optional
+        A trigger begins where the function reaches the first, and ends before it
+        falls below the second.
     max_length : float, default inf
         Longest trigger (s). A longer one ends there, and another can begin.
     phases : dict, default {"Z": "P"}
@@ -224,7 +225,7 @@ def trigger(
     -------
     pandas.DataFrame
         One row for each pick, the time at which a trigger begins, with its
-        ``end_time`` and the largest value of the function as ``strength``.
+        ``time_max`` and the largest value of the function as ``strength``.
 
     Examples
     --------
@@ -232,14 +233,17 @@ def trigger(
     from seis import examples, pick
 
     waveforms = examples.make_source().waveforms
-    picks = pick.trigger(waveforms, method="classic", on=5.0)
+    picks = pick.trigger(waveforms, method="classic", trigger_threshold=5.0)
     picks = pick.refine(waveforms, picks)  # the picks of a trigger come late
     ```
     """
     return _trigger(**locals())
 
 
-def _trigger(method: str, **given) -> pd.DataFrame:
+def _trigger(
+    method: str, *, trigger_threshold, detrigger_threshold, **given
+) -> pd.DataFrame:
+    given |= {"on": trigger_threshold, "off": detrigger_threshold}
     lanes, r, hints = _picked(_pick.trigger, method=method, **given)
     return _table(
         method,
@@ -430,11 +434,12 @@ def _stations(lanes: _lanes.Lanes) -> tuple[list[list[int]], list[str]]:
 
 
 @cite("leonard1999", "akazawa2004", *OBSPY)
+@compiled_names(freqmin="frequency_min", freqmax="frequency_max")
 def ar_aic(
     waveforms,
     *,
-    freqmin: float = 1.0,
-    freqmax: float = 20.0,
+    frequency_min: float = 1.0,
+    frequency_max: float = 20.0,
     p_lta: float = 1.0,
     p_sta: float = 0.1,
     s_lta: float = 4.0,
@@ -459,7 +464,7 @@ def ar_aic(
         The waveforms: anything `seis.spool()` reads. An instrument needs its
         channels ``Z``, ``N`` and ``E`` (or ``Z``, ``1`` and ``2``) at one
         sampling rate; one without is left out with a warning.
-    freqmin, freqmax : float, default 1.0 and 20.0
+    frequency_min, frequency_max : float, default 1.0 and 20.0
         Corners of the band-pass (Hz) for the first search.
     p_lta, p_sta, s_lta, s_sta : float, default 1.0, 0.1, 4.0 and 1.0
         Long and short window (s) of the search for P and for S.
@@ -485,7 +490,8 @@ def ar_aic(
     return _ar_aic(**locals())
 
 
-def _ar_aic(waveforms, **params) -> pd.DataFrame:
+def _ar_aic(waveforms, frequency_min, frequency_max, **params) -> pd.DataFrame:
+    params |= {"freqmin": frequency_min, "freqmax": frequency_max}
     lanes = C.not_none(_lanes.lanes(waveforms), "ZNE")
     found, skipped = _stations(lanes)
     _warn.warn_events(

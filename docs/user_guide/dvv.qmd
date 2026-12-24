@@ -22,14 +22,14 @@ reference, current = examples.make_dvv_pair(dvv=truth, noise=0.2)
 ```{python}
 from seis import dvv
 
-band = dict(freqmin=0.5, freqmax=2.0)
+band = dict(frequency_min=0.5, frequency_max=2.0)
 change = dvv.stretching(reference, current, lag_window=(10.0, 60.0), **band)
 change
 ```
 
 Correlations are what [`Patch.correlate`](patch.qmd#correlate-records-of-different-files) and [`waveform.stack`](waveform.qmd#correlate-ambient-noise) make: stack all of them for the reference, and those of each day for `current`. dv/v is relative to the mean of what you stack: for a change at a known time, stack the days before it. Both sides of zero lag count, as far as the waveforms have them. Take both only where both hold coda, and else the stronger one: `side="causal"` for the positive lags, `"acausal"` for the negative ones. A side of noise alone makes the error of `mwcs`, `wcc` and `dtw` several times larger, and pulls dv/v towards 0. Measure each side alone to see.
 
-The reference is one channel. The table has a row for each channel of each patch of `current`, so `select` the pair you want first: waveforms of other stations than the reference are an error, and so are the lags of B with A for a reference of A with B, which are turned round. Other channels of the same stations are fine. What names no station isn't checked. The column `patch` is the place of the patch. The functions don't filter: the waveforms must be in the band of `freqmin` to `freqmax` already.
+The reference is one channel. The table has a row for each channel of each patch of `current`, so `select` the pair you want first: waveforms of other stations than the reference are an error, and so are the lags of B with A for a reference of A with B, which are turned round. Other channels of the same stations are fine. What names no station isn't checked. The column `patch` is the place of the patch. The functions don't filter: the waveforms must be in the band of `frequency_min` to `frequency_max` already.
 
 ### The codas of repeating earthquakes {#codas}
 
@@ -44,7 +44,7 @@ for record, origin in zip(records, origins):  # an origin is a numpy.datetime64
     codas.append(record.interpolate(time=time, method="lanczos"))
 change = dvv.mwcs(
     codas[0], codas[1:], zero_lag=0.0, lag_window=(10.0, 50.0), window_length=5.0,
-    freqmin=1.0, freqmax=5.0,
+    frequency_min=1.0, frequency_max=5.0,
 )
 ```
 
@@ -73,7 +73,7 @@ pd.DataFrame({name: t["dvv"] for name, t in tables.items()}).assign(truth=truth)
 
 | Method | Use for |
 |---|---|
-| `stretching` | small changes, the same at all lags, where zero lag is exact, as in correlations. A coda that is δt late counts as a dv/v of -δt / lag (10 ms at 25 s: 4e-4), at a high `cc` and beyond `dvv_error` |
+| `stretching` | small changes, the same at all lags, where zero lag is exact, as in correlations. A coda that is δt late counts as a dv/v of -δt / lag (10 ms at 25 s: 4e-4), at a high `cc` and beyond `dvv_uncertainty` |
 | `mwcs` | delays in a chosen frequency band, as in MSNoise, for changes so small that no delay reaches half a period: larger ones come out too small or with the wrong sign, at a coherence of 0.7 to 0.9 |
 | `wcc` | the same without a band |
 | `dtw` | large changes, and changes that differ with the lag: it follows delays of more than half a period, where windows skip cycles, up to a change of about `1 / b`, 0.1 by default, and a decrease of `1 / (b + 1)`, 0.09. For very noisy waveforms raise `b`, such as to 50, which needs a `max_dvv` of 0.02 or less. Its shifts are whole samples, so changes below one sample over the lags compared (3e-4 for 100 Hz and 30 s) are lost |
@@ -91,7 +91,7 @@ For a change of `x`, `mwcs`, `wcc` and `dtw` give the slope of the delays, `x / 
 - `status` is 0 for a measured row, and `dvv.STATUS` says what the others mean. The value is missing then, and a `FitFailedWarning` counts these rows. A 0 says that a number came out, not that there was a signal. A waveform of another length, rate or first lag than the reference is one of them, and so is each part of a record with a gap.
 - Noise alone mostly gives a dv/v too, at a low likeness to the reference. For the band and the lags above, 95 % of made-up records of noise had a `cc` below 0.2 in `stretching` and below 0.4 in `wcc`, and a `coherence` below 0.76 in `mwcs`; a shorter window or a narrower band raises them. Nothing in the table of `dtw` shows it: look at the `cc` of `stretching`.
 - `n_windows`, for `mwcs` and `wcc`: the others had a delay beyond `max_dvv` or, in `mwcs`, low coherence. `wcc` leaves out none for a low `cc`.
-- `dvv_error` is about one standard deviation, missing where a waveform is the reference itself. That of `wcc` is smaller, down to half of the scatter. That of `dtw` is mostly one sample over the lags compared, whatever the noise: far too much for clean waveforms, and a quarter of the scatter for very noisy ones. `mwcs` and `wcc` take their windows to be independent, so with a `window_step` below half a window it is too small: a half to a third of the scatter for 10 s windows every 1 s.
+- `dvv_uncertainty` is about one standard deviation, missing where a waveform is the reference itself. That of `wcc` is smaller, down to half of the scatter. That of `dtw` is mostly one sample over the lags compared, whatever the noise: far too much for clean waveforms, and a quarter of the scatter for very noisy ones. `mwcs` and `wcc` take their windows to be independent, so with a `window_step` below half a window it is too small: a half to a third of the scatter for 10 s windows every 1 s.
 - Measure early and late lags apart. A change that is the same at all lags gives the same dv/v in both, and a skipped cycle or a change in one part of the ground does not:
 
 ```{python}
@@ -124,7 +124,7 @@ The parameters of `settings=`, only those you change, such as `dvv.dtw(..., max_
 
 | MSNoise 1.6 | `seis.dvv` |
 |---|---|
-| `mwcs_low`, `mwcs_high` | `freqmin`, `freqmax` |
+| `mwcs_low`, `mwcs_high` | `frequency_min`, `frequency_max` |
 | `mwcs_wlen`, `mwcs_step` | `window_length`, and `window_step` in `settings` |
 | `dtt_minlag=5`, `dtt_width=30` | `lag_window=(5.0, 35.0)`, the first and the last lag |
 | `dtt_lag="dynamic"`, `dtt_v` | a `lag_window` for each pair, from the distance over the velocity |
@@ -132,7 +132,7 @@ The parameters of `settings=`, only those you change, such as `dvv.dtw(..., max_
 | `dtt_mincoh`, `dtt_maxerr` | `min_coherence`, `max_delay_error` in `settings`, with the same defaults |
 | `dtt_maxdt`, in seconds | `max_dvv`, a share of the lag |
 | `ref_begin`, `ref_end`; `mov_stack` | what you stack for the reference; [`waveform.stack`](waveform.qmd#correlate-ambient-noise) with `window_length` and `window_step` |
-| `M`, `EM`, `A`: a line of dt/t | `dvv`, which is -dt/t, `dvv_error` and `intercept` |
+| `M`, `EM`, `A`: a line of dt/t | `dvv`, which is -dt/t, `dvv_uncertainty` and `intercept` |
 | `M0`: the line through zero lag | `dvv` with `settings={"fit_intercept": False}` |
 | `stretching_max`, `stretching_nsteps` | `max_dvv`, and `n_stretch` in `settings` |
 

@@ -7,7 +7,7 @@ import contextlib
 import warnings
 
 import numpy as np
-from greens_helpers import MEDIUM, seismograms_arrays, small_store
+from greens_helpers import seismograms_arrays, small_store
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from seis._seis import greens as _g
@@ -18,6 +18,7 @@ from seis.warnings import SeisWarning
 D = np.array([0.0, 1000.0, 2000.0])
 SD = np.array([3000.0])
 RD = np.array([0.0])
+MEDIUM = {"vp": 6000.0, "vs": 3464.0, "density": 2700.0}
 
 
 def moved(arr: np.ndarray) -> bool:

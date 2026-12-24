@@ -58,7 +58,7 @@ best[["event_id", "depth", "depth_uncertainty", "standard_error"]].round(2).head
 ::: {.callout-important}
 ## What the uncertainties hold
 
-The errors of your picks, and a model error of 2 % of each travel time (at least 0.05 s, at most 2 s; `model_uncertainty`). For a right model that is cautious. With about 6 picks of P alone the ellipse comes from the size of the search, not from the errors: 12 km for a true scatter of 0.5 km, and more with a larger `margin` or `max_depth`. A wrong Vp/Vs and station delays move all events alike, by more than that. On made-up events with P and S picks good to 0.05 s and 0.1 s (25 at each of 20 networks of 8 to 16 stations):
+The errors of your picks, and a model error of 2 % of each travel time (at least 0.05 s, at most 2 s; `model_uncertainty`). For a right model that is cautious. With about 6 picks of P alone the ellipse comes from the size of the search, not from the errors: 12 km for a true scatter of 0.5 km, and more with a larger `margin` or `depth_max`. A wrong Vp/Vs and station delays move all events alike, by more than that. On made-up events with P and S picks good to 0.05 s and 0.1 s (25 at each of 20 networks of 8 to 16 stations):
 
 | Data | Median depth error | Median depth uncertainty | Depths within it | Epicentres in the 68 % ellipse |
 |---|---|---|---|---|
@@ -122,7 +122,7 @@ plt.show()
 | `vp_vs_ratio` | none | S times are the P times times this ratio, also where the model has S velocities. Without it, S has times of its own, from the S velocities of the model or the S grids. |
 | `delays` | none | Station delays, as [Hypoinverse's](hypoinverse.qmd#station-residuals). |
 | `margin` | 30000 | How far the search reaches beyond the stations on every side (m). Raise it for events [outside the network](#outside-the-grid). |
-| `max_depth` | 40000 | Bottom of the search (m below sea level). |
+| `depth_max` | 40000 | Bottom of the search (m below sea level). |
 | `grid_spacing` | 500 | Spacing (m) of the travel-time grids. The tops of the layers should be multiples of it, as a top between two counts at the nearest: with one at 2250 to 2750 m the depths of events above it were wrong by 230 to 470 m, all the same way, and by at most 14 m with one at 2500 m. At 500 the origin times of the example are 0.013 s early, at 250 it is 0.005 s. The search itself is finer: `min_node_size` of the [settings](#settings). |
 | `pick_uncertainty` | 0.05 | For picks without one: their error (s), P and S alike, so give S picks their own if they are worse. A pick's own is a standard deviation: one at a confidence level is converted (0.196 s at 95 % is 0.100 s). |
 | `model_uncertainty` | (0.02, 0.05, 2.0) | Error of the travel times, added to those of the picks: a fraction of the travel time, at least and at most so many s. `(0.05, 0.1, 2.0)` for a poor model. |
@@ -133,7 +133,7 @@ NonLinLoc's other parameters go in `settings` by its own names, only those you c
 
 ## Reuse travel-time grids {#grids}
 
-Grids take most of the time: compute them once and pass `grids=`. The search stays inside the volume of the grids: for a larger `margin` or `max_depth`, give the same to `travel_time_grids`. With `angles=True` they hold the take-off angles too, which `locate` then reports:
+Grids take most of the time: compute them once and pass `grids=`. The search stays inside the volume of the grids: for a larger `margin` or `depth_max`, give the same to `travel_time_grids`. With `angles=True` they hold the take-off angles too, which `locate` then reports:
 
 ```{python}
 grids = nll.travel_time_grids(ex.inventory, ex.model, angles=True)
@@ -269,7 +269,7 @@ Lengths are in m, times in s. The names are NonLinLoc's, but for the last seven.
 | `min_dist_sta_grid` | 0 | Stations nearer than this (m) to the middle of the search volume do not count. |
 | `seed` | 0 | Seed of the samples. |
 | `phase_ids` | (('P', ('P', 'p', 'Pn', 'Pg')), ('S', ('S', 's', 'Sn', 'Sg'))) | The phase codes that count as P and as S. |
-| `search_grid` | None | `(shape, origin, spacing)` of the search volume, x, y and depth in the projection, in place of `margin`, `max_depth` and `search_spacing`. |
+| `search_grid` | None | `(shape, origin, spacing)` of the search volume, x, y and depth in the projection, in place of `margin`, `depth_max` and `search_spacing`. |
 | `search_spacing` | 1000 | The top of the search is one to two of these (m) above the highest station. |
 | `projection` | None | Map projection of the search, such as `"LAMBERT WGS-84 35.0 -117.0 34.0 36.0 0.0"`. Without it, that of the grids or 3D model, or a transverse Mercator map about the middle of the stations: within 300 km of there its distances are good to 0.15 %, but 1000 km east or west of it they are 1.4 % too long. |
 | `grid_mode` | 2D | `"3D"` computes the grids of a layered model by x, y and depth, as those of a 3D model, instead of by distance and depth. For `travel_time_grids` alone. |

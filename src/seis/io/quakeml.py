@@ -236,12 +236,12 @@ def _read_catalog(src: Source):
         return _Builder(store, "obspy").catalog()
 
 
-def read_quakeml(source=None, *, text=None):
+def read_quakeml(path=None, *, text=None):
     """
     Read a QuakeML 1.2 file as an ObsPy catalog.
 
     The objects, ``extra``, resource ids and references are those of
-    ``obspy.read_events(source)``, but for two differences. Values that the
+    ``obspy.read_events(path)``, but for two differences. Values that the
     format does not allow (a latitude of ``35,1``, an event type of ``quarry``)
     are read as missing, and one `seis.warnings.AdjustedWarning` names them. A
     time with a space and a time zone (``2020-01-01 12:00:00-05:00``), which
@@ -250,7 +250,7 @@ def read_quakeml(source=None, *, text=None):
 
     Parameters
     ----------
-    source : str, os.PathLike, bytes or file object, optional
+    path : str, os.PathLike, bytes or file object, optional
         A path, ``bytes`` or a binary file object (compressed or not).
     text : str, optional
         QuakeML text to read instead of ``source``.
@@ -274,7 +274,7 @@ def read_quakeml(source=None, *, text=None):
     cat = read_quakeml("events.xml")
     ```
     """
-    return _read_catalog(open_source(source, text=text))
+    return _read_catalog(open_source(path, text=text))
 
 
 #: A QuakeML resource id (ObsPy's check of one,

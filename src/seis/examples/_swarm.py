@@ -208,7 +208,7 @@ def make_swarm(
         {
             "event_id": rows["event_id"],
             "resource_id": rows["event_id"] + "/magnitude",
-            "mag": rows["magnitude"].round(1),
+            "magnitude": rows["magnitude"].round(1),
             "magnitude_type": "ML",
             "preferred": True,
         }

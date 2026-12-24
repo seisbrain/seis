@@ -252,7 +252,7 @@ def test_crh_files_and_crust_models_are_below_the_ground(two_groups, tmp_path):
     catalog, stations, table, _ = two_groups
     paths = [tmp_path / f"{wave}.crh" for wave in "PS"]
     for path, wave in zip(paths, "PS", strict=True):
-        hypo.io.write_crh(table, path, wave=wave)
+        hypo.io.write_crh(table, path, phase=wave)
     p, s = (hypo.io.read_crh(path) for path in paths)
     by_path = locate(catalog, stations, paths[0], s_velocity_model=paths[1])
     read = sio.read_velocity_model(paths[0], s_source=paths[1])
@@ -372,9 +372,9 @@ def test_the_height_is_that_of_the_picks_epoch(two_groups):
     """Stations that stood elsewhere before, and channels listed twice."""
     catalog, stations, table, _ = two_groups
     want = locate(catalog, stations, table)
-    now = stations.assign(start_date=pd.Timestamp("2020-01-01"))
+    now = stations.assign(time_min=pd.Timestamp("2020-01-01"))
     before = stations.assign(
-        elevation=stations["elevation"] + 700.0, end_date=pd.Timestamp("2020-01-01")
+        elevation=stations["elevation"] + 700.0, time_max=pd.Timestamp("2020-01-01")
     )
     both = pd.concat([before, now], ignore_index=True)
     with warnings.catch_warnings():
@@ -434,9 +434,7 @@ def test_a_depth_at_the_stations_counts_as_not_given():
 
 
 @pytest.mark.parametrize("program", [hypo, hypo.legacy])
-@pytest.mark.parametrize(
-    "name", ["min_picks", "pick_uncertainty", "full_weight_distance"]
-)
+@pytest.mark.parametrize("name", ["min_picks", "reading_error", "full_weight_distance"])
 def test_none_is_not_a_default(two_groups, program, name):
     catalog, stations, table, _ = two_groups
     with pytest.raises(ValueError, match=f"^{name}: must be given, got None"):

@@ -67,7 +67,7 @@ for ink, muted, paper, colors in themes.values():
 |---|---|
 | layers | `velocity.layered_model(tops, vp, vs, density=density)`, one value per layer |
 | a model without densities | `model.assign(density=1700 + 0.35 * model.vs)`, with a rule that suits your rocks |
-| a table | a DataFrame with a row per layer: `depth` (or `top`), `vp`, `vs`, `density` |
+| a table | a DataFrame with a row per layer: `depth` (of its top), `vp`, `vs`, `density` |
 | a file | the path of such a table (CSV or Parquet) or of a `layered_model` written by `sio.write_velocity_model`. Other programs' files, such as a `.crh`, are read without densities: read one with `sio.read_velocity_model` and add them |
 | under water | a DataFrame whose first layer has a `vs` of 0 |
 | a spherical earth | the same layers with `settings={"spherical": True}`; it raises the phase velocity by about 0.2 % at 10 s, 0.8 % at 50 s and 3 % at 200 s. Cut layers thicker than 50 km, as each is flattened as one |
@@ -78,7 +78,7 @@ The last layer goes down without end. Densities are required: a guess would chan
 import pandas as pd
 
 ocean = pd.DataFrame({
-    "top": [0.0, 4000.0, 5000.0, 11000.0],
+    "depth": [0.0, 4000.0, 5000.0, 11000.0],
     "vp": [1500.0, 2200.0, 6600.0, 8000.0],
     "vs": [0.0, 600.0, 3700.0, 4500.0],
     "density": [1030.0, 1900.0, 2900.0, 3300.0],
@@ -132,7 +132,7 @@ _, _, back_azimuth = geo.gps2dist_azimuth(
 
 raw = seis.spool("data/surface/US.COWI.mseed")
 records = raw.remove_response(inventory, output="VEL")
-records = wf.rotate(records, "->ZNE", inventory=inventory)  # it has LH1 and LH2
+records = wf.rotate(records, "->ZNE", stations=inventory)  # it has LH1 and LH2
 records = wf.rotate(records, "NE->RT", back_azimuth=float(back_azimuth))
 ```
 
@@ -195,7 +195,7 @@ for ink, muted, paper, colors in themes.values():
 | To | Give |
 |---|---|
 | follow another wave than the strongest at the longest period | `guide=(period, velocity)`, a point that the curve passes |
-| look for slower or faster waves, as in sediments | `velocities=(1000.0, 4000.0)` (m/s, default: 2000 to 5000) |
+| look for slower or faster waves, as in sediments | `velocity_min=1000.0, velocity_max=4000.0` (m/s, default: 2000 to 5000) |
 | keep weaker waves | a smaller `min_snr` (default: 5) |
 | keep records nearer to the source, or separate periods better | the [settings](#settings) `min_wavelengths` and `alpha` |
 
@@ -405,9 +405,9 @@ below[["depth", "vs", "vs_uncertainty"]].round(1)  # 180, 280 and 500 m/s are tr
 | To | Give |
 |---|---|
 | pick lower peaks, of traffic or a higher mode | `min_height`, less than the default of 0.5 |
-| pick longer waves than a third of the line, which are often wrong, or shorter ones than twice the distance of the channels | `wavelengths=(4.0, 50.0)`, the least and the largest (m) |
+| pick longer waves than a third of the line, which are often wrong, or shorter ones than twice the distance of the channels | `wavelength_min=4.0, wavelength_max=50.0` (m) |
 | pick the shortest waves of shots, which only the channels near the source record | `normalize=None` to `dispersion_phase_shift`: strong channels then count more. By default all count alike, also those far away where these waves have faded. With None the best peak of each shot is 1 at every frequency, so `min_height` keeps out only noise that differs from shot to shot, and none of a single shot: draw the picks on the image |
-| pick short waves on a fibre | `wavelengths` from one and a half gauge lengths on, but not below twice the distance of the channels: `(3.0, 50.0)` for a gauge of 2 m and a channel each metre. A fibre doesn't record waves as long as its gauge length |
+| pick short waves on a fibre | a `wavelength_min` of one and a half gauge lengths, but not below twice the distance of the channels: 3.0 for a gauge of 2 m and a channel each metre. A fibre doesn't record waves as long as its gauge length |
 | pick one curve of several, or one with gaps | `guide`, a point on it or one on each piece; or the part of the image that holds it, `images.select(velocity=(250.0, 500.0), frequency=(15.0, 45.0))` |
 | pick waves that travel towards the start of the line, or both ways | `direction="decreasing"` or `"both"` to `dispersion_phase_shift` |
 | image shots amid the line | `source_distance` to `dispersion_phase_shift` |
@@ -461,7 +461,7 @@ curve.iloc[::12].round(3)
 | The traffic | The velocities, in tests on 500 m of cable | What to do |
 |---|---|---|
 | on a road along the cable, 15 m beside it | right to 0.3 %, waves over 100 m to 1 % | |
-| the same, 100 m beside it | 1 % too high, waves over 100 m 4 % | end `wavelengths` earlier |
+| the same, 100 m beside it | 1 % too high, waves over 100 m 4 % | a smaller `wavelength_max` |
 | from everywhere | 1 to 2 % too high, waves over 100 m 8 % | the same |
 | at the place where a road crosses the cable | 2 % too high | |
 | all along a road that crosses the cable | of no use | correlate with the channel at the crossing (below): 3 % too high |

@@ -427,7 +427,7 @@ def test_low_level_grid_functions():
         4.0,
         0.0,
     )
-    assert t["time"] == pytest.approx(1.0, rel=0.01)
+    assert t["travel_time"] == pytest.approx(1.0, rel=0.01)
     assert 80 < t["takeoff_angle"] < 100 and t["ray_quality"] > 0
     with pytest.raises(ValueError):
         _nll.grid2time(

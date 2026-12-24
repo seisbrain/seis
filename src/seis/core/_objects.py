@@ -826,8 +826,8 @@ def _magnitude_columns(events, keys) -> dict:
         "event_id": ids,
         "resource_id": rids,
         "preferred": _preferred(rids, ids, events, keys, "preferred_magnitude_id"),
-        "mag": _floats(_get(objs, "mag")),
-        **_errors(objs, "mag_errors", "mag_"),
+        "magnitude": _floats(_get(objs, "mag")),
+        **_errors(objs, "mag_errors", "magnitude_"),
         "magnitude_type": _texts(_get(objs, "magnitude_type")),
         "origin_id": _rids(_get(objs, "origin_id")),
         "method_id": _rids(_get(objs, "method_id")),
@@ -1853,8 +1853,8 @@ def build_magnitudes(df: pd.DataFrame, k) -> list:
     c = _Columns(df, k)
     columns = {
         "resource_id": c.rids("resource_id"),
-        "mag": c["mag"],
-        "mag_errors": c.errors("mag_"),
+        "mag": c["magnitude"],
+        "mag_errors": c.errors("magnitude_"),
         "magnitude_type": c["magnitude_type"],
         "origin_id": c.rids("origin_id"),
         "method_id": c.rids("method_id"),
@@ -1885,8 +1885,8 @@ def build_station_magnitudes(df: pd.DataFrame, k) -> list:
     columns = {
         "resource_id": c.rids("resource_id"),
         "origin_id": c.rids("origin_id"),
-        "mag": c["mag"],
-        "mag_errors": c.errors("mag_"),
+        "mag": c["magnitude"],
+        "mag_errors": c.errors("magnitude_"),
         "station_magnitude_type": c["magnitude_type"],
         "amplitude_id": [rid(a) if a else None for a in df["amplitude_id"].tolist()],
         "method_id": c.rids("method_id"),

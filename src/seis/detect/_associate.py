@@ -283,8 +283,8 @@ def _magnitudes(found: pd.DataFrame, detectors: Detectors) -> pd.DataFrame:
     return pd.DataFrame(
         {
             "event": mean.index,
-            "mag": mean.to_numpy(),
-            "mag_uncertainty": np.sqrt(variance).to_numpy(),
+            "magnitude": mean.to_numpy(),
+            "magnitude_uncertainty": np.sqrt(variance).to_numpy(),
             "magnitude_type": types[0] if len(types) == 1 else "",
             "station_count": count.to_numpy(dtype=float),
             "evaluation_mode": "automatic",

@@ -38,7 +38,7 @@ from seis.warnings import (
 )
 
 COLUMNS = [c for c in PICK_SCHEMA if c != "event_id"]
-COLUMNS += ["probability", "start_time", "end_time"]
+COLUMNS += ["probability", "time_min", "time_max"]
 T0 = UTCDateTime(2024, 1, 1)
 
 
@@ -62,8 +62,8 @@ def test_model_pick_gives_the_seisbench_table(synthetic, data):
     assert (picks["channel"] == "HH").all()
     assert set(picks["station"]) <= {"S000", "S001"}
     assert picks["time"].is_monotonic_increasing
-    assert (picks["start_time"] <= picks["time"]).all()
-    assert (picks["time"] <= picks["end_time"]).all()
+    assert (picks["time_min"] <= picks["time"]).all()
+    assert (picks["time"] <= picks["time_max"]).all()
     assert (picks["probability"] >= 0.05).all()
 
 
@@ -134,7 +134,7 @@ def test_detections(synthetic, data):
     assert list(found.columns) == COLUMNS
     assert len(found)
     assert (found["phase_hint"] == "").all()
-    assert (found["time"] == found["start_time"]).all()
+    assert (found["time"] == found["time_min"]).all()
     with pytest.raises(ValueError, match="no detections"):
         model_detection(data, "phasenet", weights="synthetic")
 
@@ -336,7 +336,7 @@ class TestLongRecordings:
         after = np.unique([first[0] for first, _ in reads])
         start, end = (
             (want[name] - pd.Timestamp(T0.datetime)).dt.total_seconds() * 100
-            for name in ("start_time", "end_time")
+            for name in ("time_min", "time_max")
         )
         assert any(((start < at) & (at <= end)).any() for at in after)
 
@@ -414,10 +414,10 @@ def test_the_last_samples_change_nothing(switching, monkeypatch, piece, rate, wh
             np.testing.assert_array_equal(one.data, two.data)
     # A whole number more: the same but for rounding (which these weights make
     # larger, see `switching`), up to the last window.
-    times = ["start_time", "end_time", "time"]
+    times = ["time_min", "time_max", "time"]
     end = pd.Timestamp(T0.datetime) + pd.Timedelta(seconds=560)
     others = find(n)
-    one, two = (p[p["end_time"] < end] for p in (others[0], picks))
+    one, two = (p[p["time_max"] < end] for p in (others[0], picks))
     both = one.merge(two, on=["phase_hint", *times])
     assert len(both) > 0.999 * max(len(one), len(two))
     values = both["probability_x"], both["probability_y"]
@@ -443,10 +443,10 @@ def test_a_gap_in_one_component_changes_picks_beside_it_only(
         found = model_pick(st, weights="synthetic", p_threshold=0.5, s_threshold=0.5)
         start, end = (
             (found[name] - pd.Timestamp(T0.datetime)).dt.total_seconds()
-            for name in ("start_time", "end_time")
+            for name in ("time_min", "time_max")
         )
         away = found[(end < 400 - 30) | (start > 420 + 30)]
-        names = ["phase_hint", "start_time", "time", "end_time", "probability"]
+        names = ["phase_hint", "time_min", "time", "time_max", "probability"]
         return away[names].reset_index(drop=True)
 
     want = find()
@@ -1099,8 +1099,8 @@ def test_the_picks_of_a_seisbench_object(data):
         return (picks[name] - pd.Timestamp(T0.datetime)).dt.total_seconds().tolist()
 
     assert after("time") == [2.0, 3.0, 5.0, 9.0]
-    np.testing.assert_equal(after("start_time"), [1.9, 3.0, 4.9, np.nan])
-    np.testing.assert_equal(after("end_time"), [2.4, np.nan, 5.3, np.nan])
+    np.testing.assert_equal(after("time_min"), [1.9, 3.0, 4.9, np.nan])
+    np.testing.assert_equal(after("time_max"), [2.4, np.nan, 5.3, np.nan])
     np.testing.assert_equal(picks["probability"].tolist(), [0.9, np.nan, 0.6, np.nan])
     assert picks["station"].tolist() == ["A", "A", "B", "C"]
     assert picks["phase_hint"].tolist() == ["P", "P", "S", ""]

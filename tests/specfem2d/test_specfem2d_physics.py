@@ -31,8 +31,8 @@ def simulated(source, receivers, *, per=1.5, q=(np.inf, np.inf), **more):
     model = velocity.layered_model(
         [0.0], [VP], [VS], density=[RHO], qp=[q[0]], qs=[q[1]]
     )
-    section = sf2.section(model, x=(0.0, 8000.0), max_depth=4000.0)
-    mesh = sf2.mesh(section, max_frequency=FMAX, elements_per_wavelength=per)
+    section = sf2.section(model, x=(0.0, 8000.0), depth_max=4000.0)
+    mesh = sf2.mesh(section, frequency_max=FMAX, elements_per_wavelength=per)
     return sf2.simulate(mesh, source, receivers, duration=CLEAN, **more)
 
 
@@ -47,13 +47,13 @@ def exact(patch, explosion, depth=0.0, pulse=line_source.ricker, source_depth=30
         OFFSETS,
         source_depth,
         depth,
-        vp=VP,
-        vs=VS,
+        velocity_p=VP,
+        velocity_s=VS,
         density=RHO,
         series=pulse(t, F0),
         step=t[1] - t[0],
         explosion=explosion,
-        max_frequency=2.5 * FMAX,
+        frequency_max=2.5 * FMAX,
     )
 
 
@@ -74,11 +74,11 @@ def split(patch):
 
 def test_the_sum_over_wavenumbers_is_garvins_solution():
     t = np.arange(-0.4, 1.6, 4e-3)
-    keys = {"vp": VP, "vs": VS, "density": RHO}
+    keys = {"velocity_p": VP, "velocity_s": VS, "density": RHO}
     series = line_source.ricker(t, F0)
     ours = line_source.half_space(
         [800.0], 300.0, 0.0, **keys, series=series, step=4e-3, explosion=True,
-        max_frequency=30.0,
+        frequency_max=30.0,
     )  # fmt: skip
     closed = line_source.garvin(t, 800.0, 300.0, **keys, frequency=F0)
     for name in ("x", "up"):
@@ -87,12 +87,12 @@ def test_the_sum_over_wavenumbers_is_garvins_solution():
 
 def test_garvins_solution_under_a_shallow_source():
     """Cagniard's path then passes close to the pole of the surface wave."""
-    keys = {"vp": VP, "vs": VS, "density": RHO}
+    keys = {"velocity_p": VP, "velocity_s": VS, "density": RHO}
     t = np.arange(-0.4, 1.0, 4e-3)
     closed = line_source.garvin(t, 1000.0, 10.0, **keys, frequency=F0)
     ours = line_source.half_space(
         [1000.0], 10.0, 0.0, **keys, series=line_source.ricker(t, F0), step=4e-3,
-        explosion=True, max_frequency=30.0,
+        explosion=True, frequency_max=30.0,
     )  # fmt: skip
     for name in ("x", "up"):
         assert misfit(ours[name], closed[name][None]) < 1e-7
@@ -103,7 +103,7 @@ def test_garvins_solution_under_a_shallow_source():
 
 def test_an_integral_that_does_not_converge_is_an_error(monkeypatch):
     monkeypatch.setattr(line_source, "_CLOSE", 0.0)
-    keys = {"vp": VP, "vs": VS, "density": RHO}
+    keys = {"velocity_p": VP, "velocity_s": VS, "density": RHO}
     with pytest.raises(ArithmeticError, match=r"the integral at 0.58 s has an error"):
         line_source.garvin([0.58], 1000.0, 1.0, **keys, frequency=F0)
 
@@ -114,8 +114,8 @@ def test_lambs_solution_is_reciprocal_to_garvins(depth):
     upward force on the surface makes where the explosion was."""
     t = np.arange(-0.4, 1.6, 4e-3)
     keys = {
-        "vp": VP, "vs": VS, "density": RHO, "series": line_source.ricker(t, F0),
-        "step": 4e-3, "explosion": False, "max_frequency": 30.0,
+        "velocity_p": VP, "velocity_s": VS, "density": RHO, "step": 4e-3,
+        "series": line_source.ricker(t, F0), "explosion": False, "frequency_max": 30.0,
     }  # fmt: skip
     x, h = [200.0, 1000.0], 0.1
     here, above, below = (
@@ -124,7 +124,7 @@ def test_lambs_solution_is_reciprocal_to_garvins(depth):
     volume = here["strain"] + (above["up"] - below["up"]) / (2 * h)
     for k in range(len(x)):
         up = line_source.garvin(
-            t, x[k], depth, vp=VP, vs=VS, density=RHO, frequency=F0
+            t, x[k], depth, velocity_p=VP, velocity_s=VS, density=RHO, frequency=F0
         )["up"]
         assert misfit(volume[k][None], up[None]) < 1e-5
 
@@ -135,7 +135,7 @@ def test_the_exact_sh_wave_is_a_sum_over_the_line(depth):
     its mirror image."""
     t = np.arange(-0.4, 1.6, 4e-3)
     got = line_source.sh_half_space(
-        [30.0, 1000.0], depth, 0.0, vs=VS, density=RHO,
+        [30.0, 1000.0], depth, 0.0, velocity_s=VS, density=RHO,
         series=line_source.ricker(t, F0), step=4e-3,
     )  # fmt: skip
     # (the distance of a point is r times the cosh of this)
@@ -164,8 +164,8 @@ def test_sh_waves():
     patch = simulated(source, table(), quantity="displacement", waves="SH")
     t = relative_times(patch)
     want = line_source.sh_half_space(
-        OFFSETS, 300.0, 0.0, vs=VS, density=RHO, series=line_source.ricker(t, F0),
-        step=t[1] - t[0],
+        OFFSETS, 300.0, 0.0, velocity_s=VS, density=RHO,
+        series=line_source.ricker(t, F0), step=t[1] - t[0],
     )  # fmt: skip
     assert misfit(patch.data, want) < 0.01
 
@@ -263,8 +263,8 @@ def test_each_edge_absorbs_and_the_others_reflect(edge):
 
     def record(far, absorbing, force):
         model = velocity.layered_model([-far], [VP], [VS], density=[RHO])
-        section = sf2.section(model, x=(-far, 3000.0 + far), max_depth=3000.0 + far)
-        mesh = sf2.mesh(section, max_frequency=FMAX)
+        section = sf2.section(model, x=(-far, 3000.0 + far), depth_max=3000.0 + far)
+        mesh = sf2.mesh(section, frequency_max=FMAX)
         source = sf2.source(1500.0, 1500.0, frequency=F0, force=force)
         way = {"left": (-1, 0), "right": (1, 0), "bottom": (0, 1), "top": (0, -1)}
         x, depth = (1500.0 + 900.0 * w for w in way[edge])
@@ -289,7 +289,7 @@ def test_slanted_elements_get_shorter_steps():
     by = np.linspace(163.0, 0.0, 17) * (np.arange(25) % 2)[:, None]
     depth = depth + by.T
     rock = pd.DataFrame({"vp": [3000.0], "vs": [1700.0], "density": [2300.0]})
-    mesh = sf2.Mesh(x, depth, np.zeros((16, 24), int), rock, max_frequency=8.0)
+    mesh = sf2.Mesh(x, depth, np.zeros((16, 24), int), rock, frequency_max=8.0)
     level = sf2.Mesh(
         *np.meshgrid(x[0], np.linspace(0, 800, 17)), mesh.material, rock, 8
     )
@@ -306,7 +306,13 @@ def test_slanted_elements_get_shorter_steps():
 def test_a_line_is_a_sum_of_points():
     """The point sources with which the about page compares a line."""
     t = np.arange(-0.4, 0.8, 4e-3)
-    keys = {"vp": VP, "vs": VS, "density": RHO, "step": 4e-3, "max_frequency": 20.0}
+    keys = {
+        "velocity_p": VP,
+        "velocity_s": VS,
+        "density": RHO,
+        "step": 4e-3,
+        "frequency_max": 20.0,
+    }
     keys["series"] = line_source.ricker(t, F0)
     # points along the line up to where nothing arrives in time
     y = np.arange(-4500.0, 4500.0, 25.0)
@@ -335,12 +341,12 @@ def test_attenuation_of_p_sv_waves():
     patch = simulated(source, table(), quantity="displacement", q=(QP, QS))
     t = relative_times(patch)
     speeds = {
-        "vp": line_source.constant_q(VP, QP, F0),
-        "vs": line_source.constant_q(VS, QS, F0),
+        "velocity_p": line_source.constant_q(VP, QP, F0),
+        "velocity_s": line_source.constant_q(VS, QS, F0),
     }
     want = line_source.half_space(
         OFFSETS, 300.0, 0.0, **speeds, density=RHO, series=line_source.ricker(t, F0),
-        step=t[1] - t[0], explosion=False, max_frequency=2.5 * FMAX,
+        step=t[1] - t[0], explosion=False, frequency_max=2.5 * FMAX,
     )  # fmt: skip
     both = np.concatenate(split(patch), axis=1)
     want = np.concatenate([want["up"], want["x"]], axis=1)
@@ -355,7 +361,7 @@ def test_attenuation_of_sh_waves():
     patch = simulated(source, table(), quantity="displacement", waves="SH", q=(QP, QS))
     t = relative_times(patch)
     want = line_source.sh_half_space(
-        OFFSETS, 300.0, 0.0, vs=line_source.constant_q(VS, QS, F0), density=RHO,
+        OFFSETS, 300.0, 0.0, velocity_s=line_source.constant_q(VS, QS, F0), density=RHO,
         series=line_source.ricker(t, F0), step=t[1] - t[0],
     )  # fmt: skip
     assert misfit(patch.data, want) < 0.03
@@ -363,16 +369,16 @@ def test_attenuation_of_sh_waves():
 
 def test_pressure_in_water():
     water = pd.DataFrame({"depth": [0.0], "vp": 1500.0, "vs": 0.0, "density": 1000.0})
-    section = sf2.section(water, x=(0.0, 6000.0), max_depth=3000.0)
+    section = sf2.section(water, x=(0.0, 6000.0), depth_max=3000.0)
     # (at the default size the time steps alone make 3 %)
-    mesh = sf2.mesh(section, max_frequency=FMAX, elements_per_wavelength=3.0)
+    mesh = sf2.mesh(section, frequency_max=FMAX, elements_per_wavelength=3.0)
     source = sf2.source(3000.0, 310.0, frequency=F0, moment_tensor=MOMENT)
     receivers = pd.DataFrame({"x": 3000.0 + OFFSETS, "depth": 640.0})
     patch = sf2.simulate(mesh, source, receivers, duration=1.6, quantity="pressure")
     assert [str(c)[-1] for c in patch.get_array("channel")] == ["H"] * 3
     t = relative_times(patch)
     want = line_source.fluid_half_space(
-        OFFSETS, 310.0, 640.0, vp=1500.0, series=line_source.ricker(t, F0),
+        OFFSETS, 310.0, 640.0, velocity_p=1500.0, series=line_source.ricker(t, F0),
         step=t[1] - t[0],
     )  # fmt: skip
     assert misfit(patch.data, want) < 0.01
@@ -384,8 +390,8 @@ def test_a_slope_is_a_tilted_half_space(explosion):
     rock = velocity.layered_model([0.0], [VP], [VS], density=[RHO])
     ends = np.array([0.0, 8000.0])
     slope = pd.DataFrame({"x": ends, "depth": (ends - 4000.0) * np.tan(tilt)})
-    section = sf2.section(rock, x=tuple(ends), max_depth=5000.0, surface=slope)
-    mesh = sf2.mesh(section, max_frequency=FMAX)
+    section = sf2.section(rock, x=tuple(ends), depth_max=5000.0, surface=slope)
+    mesh = sf2.mesh(section, frequency_max=FMAX)
 
     def place(along, down):
         x = 4000.0 + along * np.cos(tilt) - down * np.sin(tilt)
@@ -407,7 +413,7 @@ def test_a_slope_is_a_tilted_half_space(explosion):
 
 
 ROUND = np.linspace(0.0, 2 * np.pi, 240, endpoint=False)
-SOFT = {"vp": 2100.0, "vs": 1200.0, "density": 2000.0}
+SOFT = {"velocity_p": 2100.0, "velocity_s": 1200.0, "density": 2000.0}
 
 
 def beside_a_cylinder(middle, material, per):
@@ -416,8 +422,8 @@ def beside_a_cylinder(middle, material, per):
     cx, cd = middle
     rock = velocity.layered_model([0.0], [VP], [VS], density=[RHO])
     body = sf2.body(cx + 300.0 * np.cos(ROUND), cd + 300.0 * np.sin(ROUND), **material)
-    section = sf2.section(rock, x=(1500.0, 6500.0), max_depth=5000.0, bodies=[body])
-    mesh = sf2.mesh(section, max_frequency=FMAX, elements_per_wavelength=per)
+    section = sf2.section(rock, x=(1500.0, 6500.0), depth_max=5000.0, bodies=[body])
+    mesh = sf2.mesh(section, frequency_max=FMAX, elements_per_wavelength=per)
     source = np.array([-900.0, 150.0])
     at = np.array([[900.0, 0.0], [0.0, 700.0], [-300.0, -600.0], [600.0, -500.0]])
     patch = sf2.simulate(
@@ -427,10 +433,10 @@ def beside_a_cylinder(middle, material, per):
         duration=1.1, waves="SH", quantity="displacement",
     )  # fmt: skip
     t = relative_times(patch)
-    inside = (material["vs"], material["density"]) if material else None
+    inside = (material["velocity_s"], material["density"]) if material else None
     want = line_source.sh_cylinder(
-        source, at, 300.0, vs=VS, density=RHO, series=line_source.ricker(t, F0),
-        step=t[1] - t[0], inside=inside, max_frequency=2.5 * FMAX,
+        source, at, 300.0, velocity_s=VS, density=RHO, series=line_source.ricker(t, F0),
+        step=t[1] - t[0], inside=inside, frequency_max=2.5 * FMAX,
     )  # fmt: skip
     return misfit(patch.data, want)
 

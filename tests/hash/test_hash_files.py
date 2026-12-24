@@ -93,10 +93,10 @@ def test_fpfit_phase_is_read_as_hash_driver1_reads_it():
     expected = example_out("example1.out").set_index("event_id")["n_polarities"]
     assert counts.reindex(expected.index).tolist() == expected.tolist()
     # blank uncertainty columns are NaN (HASH reads 0)
-    blank = picks["takeoff_uncertainty"].isna()
+    blank = picks["takeoff_angle_uncertainty"].isna()
     assert blank.sum() == 139 and picks.loc[blank, "azimuth_uncertainty"].isna().all()
-    assert set(picks.loc[~blank, "takeoff_uncertainty"]) == {10.0}
-    assert picks["takeoff"].between(0, 180).all()
+    assert set(picks.loc[~blank, "takeoff_angle_uncertainty"]) == {10.0}
+    assert picks["takeoff_angle"].between(0, 180).all()
 
 
 def test_uncertainties_of_a_phase_file():
@@ -188,8 +188,8 @@ def test_small_files_are_read_column_by_column():
         pd.Timestamp("1992-01-01"),
         pd.Timestamp("1992-12-31"),
     ]
-    assert (rev["start"].isna().sum(), rev["end"].isna().sum()) == (8, 39)
-    assert rev.loc[143, "station"] == "WBM" and pd.isna(rev.loc[143, "start"])
+    assert (rev["time_min"].isna().sum(), rev["time_max"].isna().sum()) == (8, 39)
+    assert rev.loc[143, "station"] == "WBM" and pd.isna(rev.loc[143, "time_min"])
     st5 = hio.read_stations_5char(HASH / "scsn.stations_5char")
     assert st5.iloc[0].tolist() == ["TA", "109C", "ACE", 32.8889, -117.1051, 150.0]
     st4 = hio.read_stations(HASH / "scsn.stations")
@@ -287,7 +287,7 @@ def test_registered_kinds():
     assert len(tables.events) == 24 and len(tables.arrivals) == len(tables.picks)
     arr = tables.arrivals.iloc[0]
     _, picks = hio.read_fpfit_phase(HASH / "north1.phase")
-    assert arr["takeoff_angle"] == picks["takeoff"].iloc[0]
+    assert arr["takeoff_angle"] == picks["takeoff_angle"].iloc[0]
     assert arr["distance"] == pytest.approx(
         metres_to_degrees(picks["epicentral_distance"][0])
     )

@@ -48,6 +48,8 @@ A mode must be slower than the S waves of the half-space. A faster wave loses en
 
 **One wave or two.** The envelope of a single wave group behind a filter of width $\beta$ (rad/s) has the width $\tau$ with $(\beta\tau)^2 = 1 + (\beta^2\, dt/d\omega)^2$, where $t(\omega)$ is the arrival time along the curve. Where two modes overlap, or the source sends out next to nothing, the envelope is wider or narrower. If $(\beta\tau)^2$ is more than 30 % off, the curve ends one filter width before. A smaller difference counts in the uncertainty.
 
+Why it ends, and doesn't go on with a larger uncertainty: beyond such a place the arrivals can be those of the other wave. Its envelope is that of a single wave again, so nothing there tells. This was tried on synthetic seismograms of 16 random earths that no constant was set on. Without the end, 82 % of the periods had a velocity and not 72 %, but 8 % of the velocities were more than 5 % off and not 4 %. Of those beyond such a place that were stated to be good to 2 %, one in ten was more than 5 % off, and of the others one in a hundred. Ending only the group velocities, as a velocity model can tell the wave of a phase velocity, did well on simulated noise but not on real: in a year of correlations between 20 stations, 157 velocities that could be compared with published ones had a settled number of cycles and not 210, and 3 of them were a cycle off and not none.
+
 **The width of the filter** moves the maximum by $\frac{1}{4}\beta^2\, d^2t/d\omega^2$, as it averages the arrival times over its band [@levshin1992]. That is computed from the curve and taken out, and counts in the uncertainty in full.
 
 **Phase velocities** come from correlations, whose phase at zero lag is known. With $\varphi$ the phase of the filtered correlation at the maximum,
@@ -111,6 +113,8 @@ The first term is the misfit of the data $d$ with uncertainties $\sigma$. The se
 | within 2 | 93 % | 96 % | 96 % | 96 % | 96 % |
 
 : Share of velocities within the stated uncertainty and twice that {tbl-colwidths="[25,15,15,15,15,15]"}
+
+These come from one earth. In 16 random ones, at random depths and distances, it was 82 % of 30,000 velocities, 95 % within twice and 98 % within three times.
 
 The rest are mostly near the zeros of the source's radiation, where the phase of the source changes quickly with the period. No single record shows this; other earthquakes do.
 

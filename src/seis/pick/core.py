@@ -651,8 +651,8 @@ def polarity(
         The picks, of the kind given, with ``"positive"``, ``"negative"`` or
         ``"undecidable"`` as ``polarity``. A pick table gets the probabilities
         as ``p_up`` and ``p_down``; in a catalog they are in a comment of the
-        pick. Picks that cannot be measured stay as they are, with a
-        `PickSkippedWarning`.
+        pick. Picks of other phases stay as they are, and so do P picks that
+        cannot be measured, with a `PickSkippedWarning`.
 
     Examples
     --------

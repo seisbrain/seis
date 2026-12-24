@@ -5,6 +5,8 @@ result rows from its arrays.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import numpy as np
 import pandas as pd
 
@@ -21,6 +23,7 @@ from seis.core._relative import (
     travel_time_differences,
 )
 from seis.core._uncertainty import MAD_LEVEL
+from seis.core.geo import wrap_longitude
 from seis.core.select import PHASE_CODES
 from seis.core.stations import at_sea_level, first_channels
 from seis.core.times import epoch_seconds
@@ -103,16 +106,10 @@ def inputs(tables: T.EventTables, channels: pd.DataFrame, differential_times, fi
         unknown,
     )
     keep = known & (station >= 0)
-    event_1, event_2 = event_1[keep], event_2[keep]
-    first, second = np.minimum(event_1, event_2), np.maximum(event_1, event_2)
-    pair, forward = first * len(events) + second, event_1 <= event_2
-    both = np.intersect1d(pair[forward], pair[~forward])
-    if len(both):
-        a, b = events["event_id"].iloc[list(divmod(int(both[0]), len(events)))]
-        raise ValueError(
-            f"differential times: the pair {a}, {b} is given in both orders: swap the "
-            "events of one and change the sign of its dt and origin_time_correction"
-        )
+    # GrowClust takes a pair in two orders as two pairs, so all are given to it
+    # in the order of the catalog.
+    dt = np.where(event_1 > event_2, -dt, dt)
+    event_1, event_2 = np.minimum(event_1, event_2), np.maximum(event_1, event_2)
     arrays = dict(
         time=np.asarray(epoch_seconds(events["time"].to_numpy()), np.float64),
         latitude=events["latitude"].to_numpy(),
@@ -120,8 +117,8 @@ def inputs(tables: T.EventTables, channels: pd.DataFrame, differential_times, fi
         depth=events["depth"].to_numpy(),
         station_latitude=sites["latitude"].to_numpy(np.float64),
         station_longitude=sites["longitude"].to_numpy(np.float64),
-        event_1=event_1,
-        event_2=event_2,
+        event_1=event_1[keep],
+        event_2=event_2[keep],
         station=station[keep].astype(np.int64),
         phase=dts["phase"].map(PHASE_CODES).to_numpy(np.int64)[keep],
         dt=dt[keep],
@@ -130,13 +127,16 @@ def inputs(tables: T.EventTables, channels: pd.DataFrame, differential_times, fi
     return events, sites, arrays
 
 
-def result_rows(events: pd.DataFrame, arrays: dict, out: dict, n_events: int) -> dict:
+def result_rows(
+    events: pd.DataFrame, arrays: dict, out: dict, n_events: int, limits: Mapping
+) -> dict:
     """
     The new ``origins`` of the relocated ones of ``events``, those in a
     cluster of two or more, and the ``events`` rows with a comment that says
     why another was not, from the binding's event columns ``out``.
 
-    ``n_events`` is the size of the catalog, for the warning. An
+    ``n_events`` is the size of the catalog, for the warning, and ``limits``
+    the parameters of the run, for the comments. An
     uncertainty is a median absolute deviation, the half-width of the
     central half of the bootstrap locations: confidence level 50. The
     horizontal one has no level, as the hypotenuse of two of them.
@@ -144,6 +144,7 @@ def result_rows(events: pd.DataFrame, arrays: dict, out: dict, n_events: int) ->
     ids = events["event_id"].to_numpy(dtype=object)
     moved = out["cluster_size"] > 1
     ev = pd.DataFrame(out)[moved].reset_index(drop=True)
+    ev["longitude"] = wrap_longitude(ev["longitude"])  # (one may cross the date line)
     shift = np.round(ev["time_offset"].to_numpy() * 1e9).astype("timedelta64[ns]")
     horizontal = np.isfinite(ev["mad_h"])
     origins = T.new_rows(
@@ -171,8 +172,9 @@ def result_rows(events: pd.DataFrame, arrays: dict, out: dict, n_events: int) ->
     used = np.isin(np.arange(len(ids)), [arrays["event_1"], arrays["event_2"]])
     why = np.where(
         used[~moved],
-        "no link to another event within the limits: see distmax, max_rms, "
-        "hshiftmax and vshiftmax",
+        "no link to another event within the limits distmax={distmax:g} m, "
+        "hshiftmax={hshiftmax:g} m, vshiftmax={vshiftmax:g} m, max_rms={max_rms:g} s "
+        "and min_obs={min_obs}".format(**limits),
         "no usable differential times",
     )
     _warn.warn_events(

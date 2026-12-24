@@ -15,7 +15,13 @@ from seis.core import _warn
 from seis.core import tables as T
 from seis.core._params import Defaults, check_given, check_settings, takes_settings
 from seis.core.stations import StationsLike
-from seis.core.velocity import _check_metres, _with_vs, is_layered, require_1d
+from seis.core.velocity import (
+    _check_metres,
+    _checked_layers,
+    _with_vs,
+    is_layered,
+    require_1d,
+)
 from seis.locate._failed import output_results, warn_not_located
 from seis.locate.hypoinverse import _catalog
 from seis.warnings import PickSkippedWarning
@@ -99,7 +105,7 @@ def _models(velocity_model, s_velocity_model, vp_vs_ratio):
                 "s_velocity_model: a table has its own S velocities (vs), or gets "
                 "them by vp_vs_ratio"
             )
-        return _with_vs(velocity_model, vp_vs_ratio), {}, is_crh
+        return _checked_layers(_with_vs(velocity_model, vp_vs_ratio)), {}, is_crh
     models = {"velocity_model": velocity_model}
     if s_velocity_model is not None:
         models["s_velocity_model"] = s_velocity_model

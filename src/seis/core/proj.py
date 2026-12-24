@@ -77,11 +77,19 @@ def as_projection(projection) -> Projection | None:
 
 def _centre_projection(lat: np.ndarray, lon: np.ndarray) -> Projection:
     """
-    Azimuthal equidistant projection around the mean position; the mean
-    longitude is circular, so networks across the antimeridian work.
+    The transverse Mercator projection of the ellipsoid around the mean position
+    of stations. Its distances are true near the central meridian, and too long by
+    a share of x^2 / 2R^2 at x east or west of it. The mean longitude is circular,
+    so networks across the antimeridian work. ``ValueError`` for a network that is
+    as wide as the globe.
     """
     rad = np.radians(lon)
     centre = math.degrees(math.atan2(np.sin(rad).mean(), np.cos(rad).mean()))
-    return Projection.from_trans(
-        f"AZIMUTHAL_EQUIDIST WGS-84 {float(lat.mean())!r} {centre!r} 0.0"
-    )
+    middle = float(lat.mean())
+    projection = Projection.from_trans(f"TRANS_MERC WGS-84 {middle!r} {centre!r} 0.0")
+    if far := np.count_nonzero(~np.isfinite(projection.to_xy(lat, lon)).all(axis=0)):
+        raise ValueError(
+            f"stations: {far} too far from their middle ({middle:.4g}, {centre:.4g}) "
+            "for a map: leave out those far from the events"
+        )
+    return projection

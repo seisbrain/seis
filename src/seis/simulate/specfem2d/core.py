@@ -14,7 +14,7 @@ import pandas as pd
 from seis._patch import Patch, get_coord
 from seis._patch._convert import recorded
 from seis._seis import specfem2d as _specfem2d
-from seis.core._checks import positive, require_columns
+from seis.core._checks import code_text, positive, require_columns
 from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.times import to_datetime64
 from seis.simulate.specfem2d._mesh import Mesh, frozen
@@ -566,9 +566,8 @@ def _stations(receivers: pd.DataFrame, ways: dict, prefix: str) -> dict:
         "location": [""] * n,
     }
     for c in codes:
-        if c in receivers:  # (a missing code is an empty one)
-            text = receivers[c].astype(object).where(receivers[c].notna(), "")
-            codes[c] = text.astype(str).tolist()
+        if c in receivers:
+            codes[c] = code_text(receivers[c], f"receivers.{c}").tolist()
     named = pd.DataFrame(codes)
     if (again := named.duplicated().to_numpy()).any():
         row = int(np.argmax(again))
@@ -809,7 +808,14 @@ def _plan(
     band = [middle / SPREAD, middle * SPREAD, middle]
     _specfem2d.check_quality(*mesh._arrays(), sh=sh, band=band)
     every = max(math.ceil(1 / (rate * COURANT * size["crossing_time"]) - 1e-9), 1)
-    first = min(_begin(k, s, fmax) for k, s in enumerate(sources))
+    begins = [_begin(k, s, fmax) for k, s in enumerate(sources)]
+    first = min(begins)
+    if first >= duration:
+        raise ValueError(
+            f"duration: must be more than {first:g} s, where the first pulse begins "
+            f"(that of sources[{begins.index(first)}]; delay and start are in s), "
+            f"got {duration:g}"
+        )
     before = max(math.ceil(-first * rate - 1e-9), 0)
     samples = before + math.floor(duration * rate + 1e-9) + 1
     steps = (samples - 1) * every + 1
@@ -1050,8 +1056,8 @@ def simulate(
         If ``mesh`` is not a `Mesh` or ``receivers`` not one of the three kinds.
     ValueError
         For a bad argument, a source or receiver outside the mesh, a source
-        with too much above the mesh's highest frequency, or a run beyond
-        ``max_memory``.
+        with too much above the mesh's highest frequency, a run that ends
+        before the first pulse begins, or one beyond ``max_memory``.
 
     Notes
     -----

@@ -35,7 +35,7 @@ store.index[["distance_min", "distance_max", "time_step", "max_frequency"]]
 
 The traces are displacement for a step source, zero phase, flat to `max_frequency` (by default a quarter of the sampling rate; each block records it) and tapered to zero at twice it. Each starts `lead` before its first P wave, as it rings before a wave arrives (by default four periods of `max_frequency`, at least one), and goes on for `duration` after it (by default 1.25 times as long as the slowest wave takes over the largest distance).
 
-- **Depths** are below the model's first top. A source on a layer boundary is in the layer below it.
+- **Depths** are below the model's first top. A source on a layer boundary is in the layer below it. The seismograms of a moment tensor jump there, so where your sources lie on both sides give `source_depths` one at the boundary and one 1 mm above it (`1999.999, 2000.0`): a source between depths in different layers can be 28 % off (a warning says so).
 - **Distances** a tenth of the shortest S wavelength apart are enough to [interpolate](greens.qmd#compute-seismograms) between; give closer ones for shallow sources.
 - **Attenuation** leaves velocities the same at every frequency. In [hspec96](hspec96.qmd#compute-a-store-for-a-layered-model) it does not, so the two differ by 3 to 7 % (37 to 92 km, 0.05 to 0.5 Hz), and with its `causal_q` off by about 0.1 %.
 - **Stores join** (`greens.concat`) only with equal leads.

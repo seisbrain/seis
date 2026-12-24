@@ -757,9 +757,10 @@ def test_catalog_paths_on_the_great_circle(synthetic):
     straight down and up."""
     cat = synthetic.catalog[:1]
     o = _origin(cat)
-    lat = o["latitude"] - 150.0 if o["latitude"] > 0 else o["latitude"] + 150.0
+    lat, lon = o["latitude"], o["longitude"]
+    # 150 degrees south, past the pole
     chans = _stations(
-        synthetic, latitude=[lat, o["latitude"]], longitude=[o["longitude"]] * 2
+        synthetic, latitude=[-30.0 - lat, lat], longitude=[lon - 180.0, lon]
     )
     df = taup.ray_paths(cat, chans, phases=["SKKS", "PKIKP", "PcP"])
     far = df[df["station"] == "S000"]

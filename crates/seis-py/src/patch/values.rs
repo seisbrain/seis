@@ -28,7 +28,7 @@ use pyo3::types::{
 use seis_xml::date::parse_iso;
 
 use super::engine;
-use crate::common::{Columns, detach_serial, value_error};
+use crate::common::{detach_serial, value_error};
 
 pyo3::import_exception!(seis.exceptions, FormatError);
 
@@ -102,7 +102,7 @@ fn unknown(error: impl std::fmt::Display) -> PyErr {
 }
 
 /// What dasrust advises and seis does not have, and what it has.
-const ADVICE: [(&str, &str); 4] = [
+const ADVICE: [(&str, &str); 5] = [
     (
         "Use Patch.snap_coords to put the labels on a grid.",
         "Use interpolate with None for the labels to put the samples on a grid.",
@@ -116,6 +116,11 @@ const ADVICE: [(&str, &str); 4] = [
         "finish it where it can be, or keep an index elsewhere",
         "open the directory once where it can be, or give seis.spool the paths of \
          the files",
+    ),
+    (
+        "attempt to write a readonly database",
+        "the directory has changed since: open it once where the index can be written, \
+         or give seis.spool the paths of the files",
     ),
 ];
 
@@ -314,21 +319,11 @@ pub(super) fn labels_in(array: &Bound<'_, PyUntypedArray>) -> PyResult<engine::L
     Ok((name, shape, bytes))
 }
 
-/// The labels of a coordinate: text a pyarrow `large_string` array, numbers
-/// and times (`datetime64[ns]`, `timedelta64[ns]`) a read-only numpy array
-/// over the coordinate's memory.
+/// The labels of a coordinate as a read-only numpy array over its memory:
+/// numbers, text (`<U{n}`) or times (`datetime64[ns]`, `timedelta64[ns]`).
 pub(super) fn labels_out<'py>(py: Python<'py>, coord: &Coord) -> PyResult<Bound<'py, PyAny>> {
-    if let Coord::Text(text) = coord {
-        let text = detach_serial(py, |unlocked| {
-            let n = text.values().len();
-            unlocked.text((0..n).map(|i| text.text(i)))
-        });
-        let columns = Columns::new(py);
-        columns.put_text("text", text)?;
-        return columns.into_dict().as_any().get_item("text");
-    }
-    let (column, delta) = detach_serial(py, |_| engine::column(coord)).map_err(raised)?;
-    let (data, stride, dtype) = engine::memory(&column);
+    let (kept, delta) = detach_serial(py, |_| engine::kept(coord)).map_err(raised)?;
+    let (data, stride, dtype) = engine::memory(&kept);
     let dtype = match (delta, dtype) {
         (Some(true), _) => numpy::dtype::<Timedelta<Nanoseconds>>(py),
         (Some(false), _) => numpy::dtype::<Datetime<Nanoseconds>>(py),
@@ -339,9 +334,9 @@ pub(super) fn labels_out<'py>(py: Python<'py>, coord: &Coord) -> PyResult<Bound<
     for k in (1..coord.ndim()).rev() {
         strides[k - 1] = strides[k] * coord.shape()[k] as isize;
     }
-    // SAFETY: the column holds its labels until it drops, and nothing
+    // SAFETY: what keeps the labels holds them until it drops, and nothing
     // writes them.
-    unsafe { array_over(dtype, coord.shape(), &strides, data, column) }
+    unsafe { array_over(dtype, coord.shape(), &strides, data, kept) }
 }
 
 /// A number or time as Python holds it: numpy's `datetime64[ns]` and

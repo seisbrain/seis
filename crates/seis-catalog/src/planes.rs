@@ -93,7 +93,7 @@ impl Params {
         require("min_events", n, n >= 4, "must be at least 4")?;
         positive("min_planarity", self.min_planarity)?;
         within("n_trials", self.n_trials, MIN_TRIALS, MAX_TRIALS)?;
-        between("confidence_level", self.confidence_level, 0.0, 100.0).map(drop)
+        between("confidence_level", self.confidence_level, 1.0, 100.0).map(drop)
     }
 }
 

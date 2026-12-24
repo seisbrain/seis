@@ -29,7 +29,7 @@ print(o.comments[0])
 
 The warning is of two events that no cluster took in ([below](#read-the-results)). Make the times from the catalog you relocate: `ex.differential_times` belong to `ex.catalog`'s starting origins, and times made from origins 0.5 s off gave origin times 0.5 s wrong with a stated error of 0.008 s.
 
-A pair of events that has catalog times alone is ranked by how many good ones it has (all count the same, `fill_cc`), so most of these pairs tie, and the order of the rows then decides which clusters join first. Places can differ by more than the bootstrap's uncertainties say, in the original program too ([how much](../about/growclust.qmd#limits)). Shuffle the rows (`dt.sample(frac=1)`) and relocate again to see which places hold.
+A pair of events that has catalog times alone is ranked by how many good ones it has (all count the same, `fill_cc`), so most of these pairs tie, and the order of the rows then decides which clusters join first. Places can differ by more than the bootstrap's uncertainties say, in the original program too ([how much](../about/growclust.qmd#limits)). Shuffle the rows (`dt.sample(frac=1)`) and relocate again to see which places hold. Measured correlations tie where a file has them with two or three decimals: write them with all digits.
 
 ### From your own files {#own-files}
 
@@ -62,7 +62,7 @@ One row per pair, station and phase, in the [differential-time table](io.qmd#dif
 
 : The columns GrowClust reads, and no others: not HypoDD's `weight` {tbl-colwidths="[32,8,60]"}
 
-- **Sign and order:** give each pair of events in one order; A, B and B, A together are an error. A reversed `dt` gives a wrong cluster (by 800 to 1000 m in a made-up case) that is compact and has small residuals, and nothing warns of it.
+- **Sign:** A, B with `dt` is the same as B, A with `-dt` (and `-origin_time_correction`). A reversed `dt` gives a wrong cluster (by 800 to 1000 m in a made-up case) that is compact and has small residuals, and nothing warns of it.
 - **Leave out** phases or stations by selecting the rows: `dt[dt["phase"] == "P"]`, `dt[dt["station"].isin(near)]`. Times with a negative `cc` are not used.
 - **Good times** have a `cc` of at least `min_good_cc`. A pair's similarity is the sum of their `cc`, and clusters grow from the most similar pair down. Good times alone count for `min_obs`, in the numbers of times and in the residuals.
 - **`fill_cc`** is what times without a `cc` (catalog times, those of a dt.cc file) count as; without it they are an error. 1.0 is right for catalog times alone. Together with measured ones, 1.0 merges pairs with many catalog times first, and 0.0 leaves the ranking and the statistics to the measured ones ([below](#both-kinds)). Which is better differs from case to case.
@@ -150,6 +150,8 @@ print(left[["event_id", "comments"]].to_string(index=False))
 - **None:** resamples in which no cluster took the event in do not count, and an event relocated in fewer than 3 has no uncertainty. It is loosely tied to its cluster.
 - **How many:** 100 to look, 1000 to publish. For 40 events the MADs scattered by 12% from seed to seed with 100, and by 4% with 1000.
 - **Too small with catalog times:** the bootstrap draws differential times, but catalog times share picks. For made-up clusters with the right velocity model, the MADs held the true relative depth in 40% of the events, not 50%, and in 21% with velocities 8% too low. Relocate again with velocities 5% higher and lower and another Vp/Vs, and do not read what changes.
+
+- **Depths without a near station:** the default misfit (`irelonorm` 1) holds them poorly. In eight made-up swarms of 300 m at 8 km depth, with stations from 20 km on, the relative depths were 12 to 475 m off (RMS), and 9 to 16 m with `settings={"irelonorm": 2}`. With 5% of the times off by 0.1 s, though, 2 was no better than 1. The depth uncertainty tells: it was 79 m, ten times the horizontal one. Where no station is within about two focal depths, relocate with both and use the depths that agree.
 
 ## Relocate in a 3D velocity model {#3d-velocity-models}
 

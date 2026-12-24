@@ -448,8 +448,8 @@ def test_seismograms_are_a_patch_per_station():
         assert time.values[0] == np.datetime64(start, "ns")
         assert 1 / time.step_exact == Fraction("49.99")
         for name, values in codes.items():
-            assert patch.get_array(name).to_pylist() == [values[i]] * 3
-        assert patch.get_array("channel").to_pylist() == ["HHZ", "HHN", "HHE"]
+            assert patch.get_array(name).tolist() == [values[i]] * 3
+        assert patch.get_array("channel").tolist() == ["HHZ", "HHN", "HHE"]
         assert dict(patch.attrs) == {"data_units": "m/s", "data_type": "velocity"}
     (east,) = spool.select(station="B", channel="*E")
     np.testing.assert_array_equal(east.data[0], spool[1].data[2])
@@ -539,7 +539,7 @@ def test_options_and_errors():
         receiver_depth=0.0,
         settings={"channel_prefix": "HX", "interpolation": "nearest"},
     )
-    assert st.get_array("channel").to_pylist() == ["HXZ", "HXN", "HXE"]
+    assert st.get_array("channel").tolist() == ["HXZ", "HXN", "HXE"]
     with pytest.raises(ValueError, match="outside"):
         greens.seismograms(store, src, sta, receiver_depth=10.0)
 

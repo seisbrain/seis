@@ -23,7 +23,10 @@ fuzz_target!(|data: &[u8]| {
     };
     let mut cf = vec![0.0; x.len()];
     if let Ok(picks) = filterpicker(&x, delta, &p, Some(&mut cf)) {
-        assert!(cf.iter().all(|v| v.is_finite() && *v >= 0.0));
+        // NaN while the averages warm up, but for 1.1.0's.
+        let warm = cf.iter().take_while(|v| v.is_nan()).count();
+        assert!(warm == 0 || !p.legacy_filterpicker110);
+        assert!(cf[warm..].iter().all(|v| v.is_finite() && *v >= 0.0));
         for (k, pk) in picks.iter().enumerate() {
             assert!(pk.index <= pk.trigger && pk.trigger < x.len());
             assert!(pk.uncertainty > 0.0 && pk.period > 0.0);

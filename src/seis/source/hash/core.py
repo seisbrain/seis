@@ -22,7 +22,7 @@ from seis.core._params import (
     takes_settings,
 )
 from seis.core.stations import StationsLike
-from seis.core.velocity import layer_nodes
+from seis.core.velocity import layer_nodes, model_from
 from seis.source.hash._catalog import (
     PROGRAM,
     check_sp_ratios,
@@ -69,24 +69,29 @@ STATUS = {
 
 #: The takeoff tables reach at least this far (m).
 _REACH = 300_000.0
+#: The steps of their depths (m).
+_STEP = 2000.0
 
 
 def takeoff_table(
     model: pd.DataFrame, max_depth: float, max_distance: float
 ) -> _hash.TakeoffTable:
     """
-    The takeoff angles of P in a checked 1D ``model``, for sources from its top
-    down to ``max_depth`` (m below sea level), out to ``max_distance`` (m).
+    The takeoff angles of P in a checked 1D ``model``, for sources from its top,
+    where the rays arrive, in whole steps down to ``max_depth`` (m below sea
+    level) or just below it, out to ``max_distance`` (m).
     """
-    top = model["depth"].values
-    bottom = max(200e3, float(top[-1]) + 100e3, float(max_depth) + 100e3)
+    tops = model["depth"].to_numpy()
+    top = float(tops[0])
+    bottom = max(200e3, float(tops[-1]) + 100e3, float(max_depth) + 100e3)
     # (new arrays: the layers as a piecewise-linear profile)
     depth, vel = layer_nodes(model, bottom, "P")
     return _hash.TakeoffTable(
         np.ascontiguousarray(depth, dtype=np.float64),
         np.ascontiguousarray(vel, dtype=np.float64),
-        min_depth=float(top[0]),
-        max_depth=max_depth,
+        min_depth=top,
+        max_depth=top + math.ceil((max_depth - top) / _STEP) * _STEP,
+        depth_spacing=_STEP,
         max_distance=max_distance,
     )
 
@@ -202,9 +207,13 @@ def run(
         "legacy_hash_v12": legacy,
     }
     _hash.check_params(**params)
+    top = max((float(m["depth"].iloc[0]) for m in model_list), default=-math.inf)
+    if not top < dep2 < math.inf:
+        raise ValueError(
+            "settings: dep2 must be a depth (m) below the top of the velocity_model, "
+            f"got {dep2:g}"
+        )
     farthest = options["max_station_distance"]
-    reach = max(_REACH, farthest) if farthest < math.inf else _REACH
-    tables = [takeoff_table(m, dep2, reach) for m in model_list]
     inputs = collect(
         catalog,
         stations,
@@ -212,7 +221,8 @@ def run(
         sp_ratios=sp_ratios,
         takeoff_uncertainty=sthe,
         depth_uncertainty=depth_uncertainty,
-        bottom=min(float(t.depths[-1]) for t in tables) if tables else None,
+        max_station_distance=farthest,
+        bottom=dep2 if traced else None,
     )
     _warn.warn_events(
         EventSkippedWarning,
@@ -224,11 +234,16 @@ def run(
         return output_results(
             catalog, inputs.tables, {}, PROGRAM, _NOTE, inputs.skipped
         )
-    if tables and farthest == math.inf and obs["distance"].max() > reach:
-        reach = float(obs["distance"].max())
-        tables = [takeoff_table(m, dep2, reach) for m in model_list]
+    tables: list[_hash.TakeoffTable] = []
     rays: dict[str, Any]
-    if tables:
+    if traced:
+        # The rays arrive at the stations, in HASH at the first depth of the model.
+        if not legacy and not math.isnan(inputs.height):
+            model_list = [model_from(m, 0.0 - inputs.height) for m in model_list]
+        if farthest == math.inf:
+            farthest = float(obs["distance"].max())
+        reach = max(_REACH, farthest)
+        tables = [takeoff_table(m, dep2, reach) for m in model_list]
         rays = dict(tables=tables, depth=ev["depth"], depth_sigma=ev["depth_error"])
     else:
         rays = dict(
@@ -287,8 +302,9 @@ def _failure(out: dict, i, options: dict) -> str:
     code = int(out["status"][i])
     text = f"{out['quality'][i]}: {STATUS[code]}"
     if code == 1:
-        n = out["n_polarities"][i] + out["n_sp_ratios"][i]
-        text += f", {n} of min_picks {options['min_picks']}" if n else ", none"
+        n, limit = out["n_polarities"][i] + out["n_sp_ratios"][i], options["min_picks"]
+        text += f", {n} of min_picks {limit}" if n else ", none"
+        text += f" within max_station_distance={options['max_station_distance']:g} m"
     elif code == 2:
         text += (
             f"; azimuthal gap {out['azimuthal_gap'][i]:.4g} deg "
@@ -334,9 +350,10 @@ def focal_mechanisms(
         Needed with a ``velocity_model``.
     velocity_model : pandas.DataFrame, str, PathLike or a list of them, optional
         A 1D model (`seis.core.velocity.layered_model()`) to trace the rays in,
-        or the path of a file of one. Of several, the trials take one
-        each in turn: the first trial the first, the second the third and so on.
-        Without one, the takeoff angles and azimuths of the arrivals count.
+        or the path of a file of one. It is cut at the mean elevation of the
+        stations used, or its top layer extended up to it. Of several, the trials
+        take one each in turn: the first trial the first, the second the third and
+        so on. Without one, the takeoff angles and azimuths of the arrivals count.
     sp_ratios : pandas.DataFrame, optional
         S/P amplitude ratios: ``event_id``, ``network``, ``station`` and
         ``sp_ratio``, S/P as observed (not its logarithm, nor divided by the cube

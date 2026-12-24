@@ -91,12 +91,11 @@ pub struct PolarityParams {
     /// a polarity is up or down (eq. 17); below it, undecidable.
     pub min_probability: f64,
     /// [`Method::Pugh`]: the standard deviation of a pick time that has
-    /// none (s).
+    /// none (s). One below a sample, this or a pick's own, is one sample.
     pub pick_uncertainty: f64,
     /// [`Method::Pugh`]: the mean of the onset time after the pick, in
-    /// pick-time standard deviations (eq. 18, `δt = -pick_offset σ_τ`):
-    /// onset pickers and analysts pick the last noise sample or the
-    /// first of the signal, so the first motion follows the pick.
+    /// pick-time standard deviations (eq. 18, `δt = -pick_offset σ_τ`): 0
+    /// where the onset is expected at the pick, negative for late picks.
     pub pick_offset: f64,
     /// [`Method::Pugh`]: length of the noise window (s, at least two
     /// samples), which ends [`WINDOW_SIGMAS`] pick-time deviations before
@@ -113,7 +112,7 @@ impl Default for PolarityParams {
             method: Method::Pugh,
             min_probability: 0.7,
             pick_uncertainty: 0.01,
-            pick_offset: 1.0,
+            pick_offset: 0.0,
             noise_length: 1.0,
             window_length: 0.03,
         }
@@ -246,7 +245,7 @@ fn measure(x: &[f64], pick: f64, uncertainty: f64, w: &Windows, p: &PolarityPara
             if !(sigma.is_finite() && sigma >= 0.0) {
                 return FirstMotion::failed(Status::BadUncertainty);
             }
-            let s = sigma * w.rate;
+            let s = (sigma * w.rate).max(1.0);
             pugh(x, pick + p.pick_offset * s, s, w.noise, p.min_probability)
         }
     }
@@ -368,18 +367,10 @@ fn noise_level(nw: &[f64]) -> (f64, f64) {
 /// the limits), so that the probabilities of up and down add up to 1
 /// (eq. 16).
 fn pugh(x: &[f64], tau: f64, s: f64, noise: usize, q: f64) -> FirstMotion {
-    let half = WINDOW_SIGMAS * s;
-    // A window too narrow to resolve around tau is the pick time itself.
-    let (s, half) = if tau - half < tau && tau + half > tau {
-        (s, half)
-    } else {
-        (0.0, 0.0)
-    };
-    let (lo, hi) = (tau - half, tau + half);
-    let last = x.len() as f64 - 1.0;
-    // The steps over [lo, hi] must be in the trace; at a single time, the
-    // step from it too. (Also false for NaN and infinities.)
-    if !(lo >= 0.0 && (hi < last || (s > 0.0 && hi <= last))) {
+    let (lo, hi) = (tau - WINDOW_SIGMAS * s, tau + WINDOW_SIGMAS * s);
+    // The steps over [lo, hi] must be in the trace. (Also false for NaN and
+    // infinities.)
+    if !(lo >= 0.0 && hi <= x.len() as f64 - 1.0) {
         return FirstMotion::failed(Status::OutsideTrace);
     }
     // The noise: the `noise` samples before the start of the window.
@@ -396,11 +387,7 @@ fn pugh(x: &[f64], tau: f64, s: f64, noise: usize, q: f64) -> FirstMotion {
     // The steps whose intervals [i, i + 1) meet the window, and their
     // directions (from the last: a flat step takes the next one's).
     let first = lo.floor() as usize;
-    let past = if s > 0.0 {
-        hi.ceil() as usize
-    } else {
-        first + 1
-    };
+    let past = hi.ceil() as usize;
     let mut dirs = vec![0i8; past - first];
     for i in (first..past).rev() {
         let d = if i + 1 == past {
@@ -452,12 +439,8 @@ fn pugh(x: &[f64], tau: f64, s: f64, noise: usize, q: f64) -> FirstMotion {
                 }
             }
         }
-        let weight = if s > 0.0 {
-            let (u, v) = ((i as f64).max(lo), (b as f64).min(hi));
-            normal_mass((u - tau) / s, (v - tau) / s)
-        } else {
-            1.0
-        };
+        let (u, v) = ((i as f64).max(lo), (b as f64).min(hi));
+        let weight = normal_mass((u - tau) / s, (v - tau) / s);
         // pol(t) Δ(t) / (2σ), in the scaled units of σ.
         let change = (x[end] * 0.5 - x[a] * 0.5) * k;
         let z = if change == 0.0 { 0.0 } else { change / sigma };
@@ -580,16 +563,13 @@ mod tests {
         }
     }
 
-    /// Pugh's method with the onset time centred on the pick (eq. 9).
-    fn centred() -> PolarityParams {
-        PolarityParams {
-            pick_offset: 0.0,
-            ..Default::default()
-        }
+    fn pugh_at(x: &[f64], tau: f64, sigma: f64) -> FirstMotion {
+        polarity(x, 100.0, tau, sigma, &Default::default()).unwrap()
     }
 
-    fn pugh_at(x: &[f64], tau: f64, sigma: f64) -> FirstMotion {
-        polarity(x, 100.0, tau, sigma, &centred()).unwrap()
+    /// The probabilities at the time `tau` alone, not over a window.
+    fn at_time(x: &[f64], tau: f64) -> FirstMotion {
+        pugh(x, tau, 1e-6, 100, 0.7)
     }
 
     /// Noise of deviation `c` (alternating ±c, mean 0) up to a minimum at
@@ -637,7 +617,7 @@ mod tests {
         assert_eq!((r.polarity, r.status), (1, Status::Measured)); // 0.92 >= 0.7
         let strict = PolarityParams {
             min_probability: 0.95,
-            ..centred()
+            ..Default::default()
         };
         assert_eq!(
             polarity(&x, 100.0, 200.0, 0.02, &strict).unwrap().polarity,
@@ -672,11 +652,11 @@ mod tests {
         let want = (w1 * q1 + w2 * q2) / (w1 + w2);
         assert!((r.p_up - want).abs() < 1e-14, "{r:?} {want}");
         assert!((r.p_up + r.p_down - 1.0).abs() < 1e-14);
-        // A pick time without uncertainty is in one run; its noise window
-        // (the 100 samples before the pick) holds part of the first.
-        for (tau, change) in [(200, 4.0 * c), (205, -6.0 * c)] {
-            let r = pugh_at(&x, tau as f64, 0.0);
-            let z = change / (2.0 * noise_sd(&x[tau - 100..tau]));
+        // With one sample, all of the window (tau ± 10) is in one run; the
+        // 100 samples before it, its noise, hold part of the first.
+        for (tau, change) in [(195, 4.0 * c), (215, -6.0 * c)] {
+            let r = pugh_at(&x, tau as f64, 0.01);
+            let z = change / (2.0 * noise_sd(&x[tau - 110..tau - 10]));
             assert!((r.p_up - 0.5 * libm::erfc(-z)).abs() < 1e-14, "{tau} {r:?}");
         }
     }
@@ -694,18 +674,26 @@ mod tests {
             })
             .collect();
         let mut previous = 1.0;
-        for sigma in [0.0, 0.01, 0.02, 0.03, 0.05, 0.08] {
+        for sigma in [0.01, 0.02, 0.03, 0.05, 0.08] {
             let r = pugh_at(&x, 200.0, sigma);
-            let want = if sigma == 0.0 {
-                1.0
-            } else {
-                let z = 5.0 / (sigma * 100.0);
-                normal_mass(-10.0, z) / (normal_mass(-10.0, z) + normal_mass(z, 10.0))
-            };
+            let z = 5.0 / (sigma * 100.0);
+            let want = normal_mass(-10.0, z) / (normal_mass(-10.0, z) + normal_mass(z, 10.0));
             assert!((r.p_up - want).abs() < 1e-15, "{sigma} {r:?} {want}");
-            assert!(r.p_up < previous || sigma == 0.0, "{sigma}");
+            assert!(r.p_up < previous, "{sigma}");
             previous = r.p_up;
         }
+    }
+
+    #[test]
+    fn a_pick_is_no_surer_than_one_sample() {
+        // At 20 Hz a sample is 0.05 s, and the default (for NaN) 0.01 s.
+        let mut rng = Normal(3);
+        let x: Vec<f64> = (0..400).map(|_| rng.next()).collect();
+        let at = |sigma| polarity(&x, 20.0, 200.0, sigma, &Default::default()).unwrap();
+        for sigma in [0.0, 1e-300, 0.04, f64::NAN] {
+            assert_eq!(at(sigma), at(0.05), "{sigma}");
+        }
+        assert_ne!(at(0.06), at(0.05));
     }
 
     #[test]
@@ -724,16 +712,16 @@ mod tests {
         for v in &mut x[107..] {
             *v = -2.0;
         }
-        let r = pugh_at(&x, 103.0, 0.0);
-        let z = 1.5 / noise_sd(&x[3..103]);
+        let r = at_time(&x, 103.5);
+        let z = 1.5 / noise_sd(&x[4..104]);
         assert!((r.p_down - 0.5 * libm::erfc(-z)).abs() < 1e-15, "{r:?}");
         // On the flat end, no change: one half.
-        let r = pugh_at(&x, 200.0, 0.001);
+        let r = pugh_at(&x, 200.0, 0.01);
         assert_eq!((r.p_up, r.p_down), (0.5, 0.5));
         // Noise-free (deviation 0): certainty, or one half without change.
         let mut y = vec![0.0; 300];
         y[150] = 1e-9;
-        let r = pugh_at(&y, 149.0, 0.0);
+        let r = at_time(&y, 149.5);
         assert_eq!((r.p_up, r.p_down, r.polarity), (1.0, 0.0, 1));
         let r = pugh_at(&[3.0; 300], 150.0, 0.02);
         assert_eq!((r.p_up, r.p_down, r.polarity), (0.5, 0.5, 0));
@@ -741,27 +729,7 @@ mod tests {
         // still has no noise.
         let mut y = vec![0.1; 300];
         y[201] += f64::EPSILON / 8.0;
-        assert_eq!(pugh_at(&y, 200.0, 0.0).p_up, 1.0);
-        // The noise window ends before the pick: a peak on the pick is
-        // signal, not noise.
-        let mut y = vec![0.0; 300];
-        y[200] = 10.0;
-        for v in &mut y[201..] {
-            *v = 9.99;
-        }
-        assert_eq!(pugh_at(&y, 200.0, 0.0).p_down, 1.0);
-        // On a maximum at 256, a window resolved on both sides has half its
-        // mass on the rise and half on the fall. One so narrow that an end
-        // rounds to the pick time (here the upper, the spacing of f64 being
-        // larger above 256) is the pick time itself, not the lower half.
-        let mut y = vec![0.0; 300];
-        y[256] = 1.0;
-        y[257] = -4.0;
-        for sigma in [3e-17, 1e-12] {
-            assert_eq!(pugh_at(&y, 256.0, sigma).p_up, 0.5, "{sigma}");
-        }
-        assert_eq!(pugh_at(&y, 256.0, 2e-17), pugh_at(&y, 256.0, 0.0));
-        assert_eq!(pugh_at(&y, 256.0, 0.0).p_down, 1.0);
+        assert_eq!(at_time(&y, 200.5).p_up, 1.0);
     }
 
     #[test]
@@ -811,7 +779,7 @@ mod tests {
     fn statuses_and_errors() {
         let mut rng = Normal(7);
         let x: Vec<f64> = (0..400).map(|_| rng.next()).collect();
-        let pugh = centred(); // 100 noise samples
+        let pugh = PolarityParams::default(); // 100 noise samples
         let sign = sign_params(0.03); // 3 samples
         let status = |p: &PolarityParams, x: &[f64], pick: f64, sigma: f64| {
             polarity(x, 100.0, pick, sigma, p).unwrap().status
@@ -821,17 +789,15 @@ mod tests {
         assert_eq!(status(&sign, &x, -0.4, 0.0), Status::Measured);
         assert_eq!(status(&sign, &x, -0.6, 0.0), Status::OutsideTrace);
         assert_eq!(status(&sign, &x, 1.0, f64::INFINITY), Status::Measured);
-        // Pugh: 100 noise samples before 200 - 10 σ.
+        // Pugh: 100 noise samples before 200 - 10 σ, with a σ of 1 sample or more.
         assert_eq!(status(&pugh, &x, 200.0, 0.01), Status::Measured);
-        assert_eq!(status(&pugh, &x, 99.1, 0.0), Status::Measured);
-        assert_eq!(status(&pugh, &x, 99.0, 0.0), Status::NoNoise);
+        assert_eq!(status(&pugh, &x, 109.1, 0.0), Status::Measured);
+        assert_eq!(status(&pugh, &x, 109.0, 0.0), Status::NoNoise);
         assert_eq!(status(&pugh, &x, 200.0, 0.1), Status::Measured);
         assert_eq!(status(&pugh, &x, 200.0, 0.102), Status::NoNoise);
         assert_eq!(status(&pugh, &x, 388.9, 0.01), Status::Measured);
         assert_eq!(status(&pugh, &x, 389.0, 0.01), Status::Measured);
         assert_eq!(status(&pugh, &x, 389.1, 0.01), Status::OutsideTrace);
-        assert_eq!(status(&pugh, &x, 398.9, 0.0), Status::Measured);
-        assert_eq!(status(&pugh, &x, 399.0, 0.0), Status::OutsideTrace);
         assert_eq!(status(&pugh, &x, 200.0, 0.2), Status::OutsideTrace);
         assert_eq!(status(&pugh, &x, 200.0, -0.01), Status::BadUncertainty);
         assert_eq!(
@@ -852,7 +818,7 @@ mod tests {
         // The offset moves the onset time after the pick (eq. 18).
         let late = PolarityParams {
             pick_offset: 1.5,
-            ..centred()
+            ..Default::default()
         };
         assert_eq!(
             polarity(&x, 100.0, 200.0, 0.02, &late).unwrap(),

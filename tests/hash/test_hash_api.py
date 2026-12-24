@@ -90,6 +90,8 @@ def check_catalog(cat, original, max_rotation, max_misfit=0.1):
         assert rotation(preferred(event), MECHANISM) < max_rotation
         np2 = fm.nodal_planes.nodal_plane_2
         assert rotation(preferred(event), (np2.strike, np2.dip, np2.rake)) < 1e-4
+        # (polarities cannot tell which one is the fault)
+        assert fm.nodal_planes.preferred_plane is None
         assert fm.method_id.id == "smi:local/seis/method/hash"
         assert fm.creation_info.author == "seis/hash"
         assert fm.triggering_origin_id == event.preferred_origin().resource_id
@@ -164,6 +166,7 @@ def test_mechanisms_have_axes_and_grades(dataset):
     )
     fms = tables.focal_mechanisms
     assert len(fms) and fms[["t_azimuth", "p_plunge", "n_azimuth"]].notna().all().all()
+    assert fms["preferred_plane"].isna().all()
     for r in fms.itertuples():
         st, dp, rk = np.radians([r.strike_1, r.dip_1, r.rake_1])
         normal = np.array(
@@ -250,16 +253,17 @@ def test_two_models_are_cycled_through_the_trials(dataset):
 def test_model_depths_are_below_sea_level(dataset):
     """
     Model depths and origin depths are both measured below sea level: a
-    model whose surface is 2000 m above sea level with every source 2000 m
-    shallower is the same problem, and gives the same mechanisms.
+    model, stations and sources that are all 2000 m higher are the same problem,
+    and give the same mechanisms.
     """
     high = shifted(dataset.model, -2000.0)
+    stations = channel_table(dataset.inventory).assign(elevation=2000.0)
     raised = to_catalog(dataset.catalog)
     for event in raised:
         event.preferred_origin().depth -= 2000.0
     kw = dict(n_trials=4, seed=2)
     a = focal_mechanisms(dataset.catalog, dataset.inventory, dataset.model, **kw)
-    b = focal_mechanisms(raised, dataset.inventory, high, **kw)
+    b = focal_mechanisms(raised, stations, high, **kw)
     assert [m[0][0] for m in mechanisms(a)] == [m[0][0] for m in mechanisms(b)]
     # The tables follow the model: they start at its surface.
     table = takeoff_table(high, 98e3, 300e3)
@@ -267,6 +271,53 @@ def test_model_depths_are_below_sea_level(dataset):
     np.testing.assert_array_equal(
         table.angles, takeoff_table(dataset.model, 100e3, 300e3).angles
     )
+
+
+@pytest.mark.parametrize("height", [2000.0, -1500.0])
+def test_rays_end_at_the_mean_height_of_the_stations(dataset, height):
+    """
+    In rock of one velocity the rays are straight lines to the stations, wherever
+    the model begins. Stations beyond ``max_station_distance`` do not count, nor
+    does a borehole: the sensor does. Without elevations, and in `legacy`, the
+    rays end at the top of the model.
+    """
+    (event,) = catalog = dataset.catalog[:1]
+    origin = event.preferred_origin()
+    table = channel_table(dataset.inventory)
+    away = np.array(
+        [
+            gps2dist_azimuth(origin.latitude, origin.longitude, *place)[0]
+            for place in zip(table["latitude"], table["longitude"], strict=True)
+        ]
+    )
+    relief = np.where(table["station"].str[-1].isin(list("02468")), 300.0, -300.0)
+    relief[away > 25e3] = 5000.0
+    relief -= relief[away <= 25e3].mean()
+    known = table.assign(elevation=height + relief + 100.0, depth=100.0)
+
+    def check(run, stations, top, end):
+        """The takeoff angles are those of straight lines up to depth ``end``."""
+        with engine_calls() as calls, warnings.catch_warnings():
+            warnings.simplefilter("error")
+            run(
+                catalog,
+                stations,
+                layered_model([top], [6000.0], [3500.0]),
+                n_trials=1,
+                max_station_distance=25e3,
+                max_takeoff_gap=90.0,
+                max_azimuthal_gap=180.0,
+            )
+        ((given, out),) = calls
+        distance = given["distance"].to_numpy()[out["used_observation"]]
+        assert len(distance) >= 8 and distance.max() <= 25e3
+        up = np.degrees(np.arctan2(distance, origin.depth - end))
+        np.testing.assert_allclose(out["used_takeoff"], 180.0 - up, atol=0.5)
+
+    for top in (-3000.0, 0.0, 3000.0):
+        check(focal_mechanisms, known, top, -height)
+        check(focal_mechanisms, known.assign(elevation=np.nan), top, top)
+        check(legacy.focal_mechanisms, known, top, top)
 
 
 def test_far_stations_and_depth_errors_in_metres():
@@ -754,7 +805,8 @@ def test_no_mechanism_without_an_observation(dataset):
         )
         assert not out[0].focal_mechanisms and out[1].focal_mechanisms
         assert out[0].comments[-1].text == (
-            "HASH: no mechanism in this run (F: too few observations, none)"
+            "HASH: no mechanism in this run (F: too few observations, none "
+            "within max_station_distance=120000 m)"
         )
 
 
@@ -806,7 +858,11 @@ def test_a_run_replaces_the_comments_of_the_last(dataset, kind):
 
     begin = "HASH: no mechanism in this run "
     lost = f"{begin}(no origin)"
-    few = [f"{begin}(F: too few observations, {{}} of min_picks {n})" for n in (99, 98)]
+    few = [
+        f"{begin}(F: too few observations, {{}} of min_picks {n} "
+        "within max_station_distance=120000 m)"
+        for n in (99, 98)
+    ]
     solved = run(cat)
     assert texts(solved) == [[], [], ["my own", lost]]
     # (the mechanisms of the first run stay)
@@ -1011,7 +1067,8 @@ def test_warnings(dataset):
     assert f"{cat[5].resource_id} (no origin)" in skipped
     [comment] = out[0].comments[len(cat[0].comments) :]
     begin = "HASH: no mechanism in this run "
-    assert comment.text == f"{begin}(F: {STATUS[1]}, 3 of min_picks 8)"
+    few = f"{begin}(F: {STATUS[1]}, 3 of min_picks 8 "
+    assert comment.text == f"{few}within max_station_distance=120000 m)"
     assert len(out[1].comments) == len(cat[1].comments)
     assert [out[i].comments[-1].text for i in (2, 3, 4, 5)] == [
         f"{begin}(below the takeoff tables)",
@@ -1169,6 +1226,9 @@ def test_takeoff_table(dataset):
     # Nodes are returned unchanged by takeoff().
     a, _ = table.takeoff(table.distances[[5, 20]], table.depths[[3, 3]])
     np.testing.assert_allclose(a, table.angles[[5, 20], 3])
+    # In whole steps from the top of the model, down to the depth asked for.
+    high = takeoff_table(shifted(dataset.model, -300.0), 100e3, 300e3)
+    assert (high.depths[0], high.depths[-1]) == (-300.0, 101_700.0)
 
 
 def legacy_gap_event():

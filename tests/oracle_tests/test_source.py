@@ -298,7 +298,8 @@ def test_energy_matches_sourcespec(phase):
     medium, with the average radiation pattern, the P/S energy ratio, noise
     subtraction and the finite-bandwidth correction.
     The integral is the trapezoid on the common grid (PORTING difference
-    11), evaluated here with SourceSpec's integrand."""
+    11), evaluated here with SourceSpec's integrand. The weights are 1, so seis
+    too takes the whole band, SourceSpec's default."""
     er = ssp()["ssp_radiated_energy"]
     f = np.geomspace(0.5, 20.0, 60)
     u = 1e-6 / (1 + (f / 6.0) ** 2) * np.exp(-np.pi * f * 0.02)

@@ -16,14 +16,14 @@ def of_one(function: str, x, *args, rate: float = RATE, **options):
     return out[0] if function == "characteristic" else out
 
 
-def polarity_at(x, index, uncertainty=None, **options) -> dict:
+def polarity_at(x, index, uncertainty=None, rate=RATE, **options) -> dict:
     """The binding's polarities at samples ``index`` of one trace, or of row k
     of an array for the k-th."""
     data, index = np.atleast_2d(x), np.array(index, dtype=np.float64)
     rows = np.arange(len(index)) if len(data) > 1 else np.zeros(len(index), int)
     if uncertainty is not None:
         uncertainty = np.broadcast_to(np.float64(uncertainty), len(index)).copy()
-    rates = np.full(len(data), RATE)
+    rates = np.full(len(data), rate)
     return _pick.polarity(data, rates, rows, index, uncertainty, **options)
 
 
@@ -79,7 +79,7 @@ def station_stream(seed: int, station: str = "A", **kw) -> Stream:
 def mechanism_waveforms(snr: float, seed: int = 0, freq: float = 6.0):
     """
     The ``"synthetic"`` example catalog (P polarities cleared) with a
-    vertical trace per P pick: a decaying sinusoid at the pick of amplitude
+    vertical trace per P pick: a decaying sinusoid from the pick on of amplitude
     ``snr`` times the P radiation of the true mechanism (signed: the first
     motion) plus unit noise. Returns ``(example, stream, truth)``, where
     ``truth`` maps (event position, station) to the true first motion
@@ -109,7 +109,7 @@ def mechanism_waveforms(snr: float, seed: int = 0, freq: float = 6.0):
             _, takeoff = first_arrival(ex.model, origin.depth, dist, "P")
             amp, _ = radiation(tensor, az, takeoff)
             truth[(e, sta.code)] = 1 if amp > 0 else -1
-            x = snr * amp * wavelet(2000, 1000, 1.0, freq) + rng.normal(size=2000)
+            x = snr * amp * wavelet(2000, 999, 1.0, freq) + rng.normal(size=2000)
             traces.append(trace("HHZ", x, station=sta.code, start=pick.time - 10.0))
             pick.polarity = None
     return ex, Stream(traces), truth

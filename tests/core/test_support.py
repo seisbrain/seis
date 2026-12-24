@@ -639,7 +639,7 @@ class TestVelocity:
 
     def test_checked_1d(self, tmp_path):
         """A table or a path of one, checked; a 3D model is refused."""
-        m = layered_model([0.0, 4.0], [5000.0, 6000.0], [3000.0, 3500.0])
+        m = layered_model([0.0, 4000.0], [5000.0, 6000.0], [3000.0, 3500.0])
         m.to_csv(tmp_path / "model.csv", index=False)
         for given in (m, tmp_path / "model.csv"):
             got = velocity._checked_1d(given, "P", "alt")

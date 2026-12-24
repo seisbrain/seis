@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -19,6 +20,7 @@ from seis.core._relative import (
     travel_time_differences,
 )
 from seis.core.select import PHASE_CODES
+from seis.core.tables import to_tables
 from seis.core.velocity import layer_nodes
 from seis.locate.growclust import io
 from seis.warnings import DataSkippedWarning
@@ -286,6 +288,10 @@ def test_read_catalog(tmp_path):
         cat[["event_id", "time", "latitude", "longitude", "depth"]],
         check_dtype=False,  # (us and ns)
     )
+    # It is an events table too, with columns that no other has.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert len(to_tables({"events": cat}).origins) == 3
 
 
 def test_read_clusters(tmp_path):

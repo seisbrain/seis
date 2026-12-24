@@ -141,12 +141,23 @@ class TestMetadata:
         assert time.dtype == "M8[ns]" and not time.flags.writeable
         assert time[3] == ns(0.03)
 
-    def test_text_is_arrow(self):
+    def test_text_compares_with_text(self):
+        """As in DASCore: a label, the labels, and those of a file."""
         patch = make_patch()
         station = patch.get_array("station")
-        assert isinstance(station, pa.Array) and station.type == pa.large_string()
-        assert station.to_pylist() == ["ANMO", "COLA"]
-        assert patch.get_coord("station").dtype == pa.large_string()
+        assert station.dtype == patch.get_coord("station").dtype == "<U4"
+        assert station[0] == "ANMO" and "COLA" in station
+        assert (station == "COLA").tolist() == [False, True]
+        assert patch.select(station=station == "COLA").shape[0] == 1
+        assert patch.select(station=station[1:]).get_array("station")[0] == "COLA"
+        assert not station.flags.writeable and not station.flags.owndata
+        with pytest.raises(ValueError, match="read-only"):
+            station[0] = "X"
+        for labels in ([], [""], ["a", "\u00e9\u4e2d\U0001f30d", ""]):
+            coord = seis.get_coord(labels)
+            assert coord.values.tolist() == labels
+            assert coord.dtype == coord.values.dtype
+            assert pickle.loads(pickle.dumps(coord)) == coord
 
     def test_attrs(self):
         attrs = {
@@ -332,7 +343,7 @@ class TestSelect:
 
     def test_labels(self):
         patch = make_patch(stations=("ANMO", "COLA", "ANTO"))
-        assert patch.select(station="COLA").get_array("station").to_pylist() == ["COLA"]
+        assert patch.select(station="COLA").get_array("station").tolist() == ["COLA"]
         assert patch.select(station="AN*").shape == (2, 100)
         assert patch.select(station=["COLA", "ANTO"]).shape == (2, 100)
         assert patch.select(station={"COLA"}).shape == (1, 100)
@@ -530,7 +541,7 @@ class TestCoord:
     )
     def test_text(self, labels):
         coord = seis.get_coord(labels)
-        assert coord.values.to_pylist() == ["a", "bc"]
+        assert coord.values.tolist() == ["a", "bc"]
         with pytest.raises(TypeError, match="no least"):
             coord.min()
         assert coord.units is None and coord.step is None

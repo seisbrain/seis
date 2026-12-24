@@ -227,20 +227,95 @@ def test_overlapping_events():
     assert found["magnitude"].to_numpy() == pytest.approx(size, abs=0.25)
 
 
-@pytest.mark.parametrize("size", [0.1, 1.0])
-def test_the_uncertainty_of_one_magnitude_in_noise(size):
-    """The noise is uncorrelated with the event only on average."""
-    _, detectors, event = one_event()
-    rng, n, every = np.random.default_rng(42), 300, 1200
+def test_a_magnitude_after_another_event():
+    """The one before fills one of the ten windows that say how strong the noise is.
+    Both are half like the known event, whose detector leaves half of their energy:
+    that is no noise."""
+    ex, detectors, event = one_event()
+    rng, n, every = np.random.default_rng(42), 40, 4400
+    other = rng.standard_normal(event.shape)
+    other -= other.mean(axis=1, keepdims=True)
+    other -= (other * event).sum() / (event**2).sum() * event
+    half = (event + other * np.linalg.norm(event) / np.linalg.norm(other)) / 2**0.5
     quiet = dh.patch(1e-7 * rng.standard_normal((3, 4 * 144000)), "S000")
     detectors = dh.thresholds(detectors, quiet)
-    data = 1e-7 * rng.standard_normal((3, n * every))
+    data, sizes = 1e-7 * rng.standard_normal((3, n * every)), np.array([1.0, 0.5])
+    for at in range(3600, n * every, every):
+        for begin, size in zip((at, at + 400), sizes, strict=True):
+            data[:, begin : begin + 360] += size * half
+    found = detect.scan(dh.patch(data, "S000"), detectors)
+    assert len(found) == 2 * n
+    off = found["magnitude"].to_numpy().reshape(n, 2) - np.log10(sizes)
+    off -= ex.catalog.magnitudes["mag"].iloc[0]
+    assert off.mean(axis=0) == pytest.approx([0.0, 0.0], abs=0.01)
+
+
+@pytest.mark.parametrize(
+    ("kind", "size"),
+    [("white", 0.1), ("white", 1.0), ("coloured", 0.05), ("growing", 0.1)],
+)
+def test_the_uncertainty_of_one_magnitude_in_noise(kind, size):
+    """The noise is uncorrelated with the event only on average, and its energy is
+    not that of the windows before. In coloured noise it changes by more; noise that
+    doubles within an hour changes no more than other noise from one window to the
+    next."""
+    ex = examples.make_swarm(1, 0, 1, duration=180.0, noise=1e-12)
+    detectors = dh.make(ex.catalog, ex.waveforms)
+    event = detectors.waveforms[0][0][::-1]
+    rng, n, every = np.random.default_rng(42), 300, 1200
+
+    def noise(count):
+        x = rng.standard_normal((3, count))
+        if kind == "coloured":
+            x = dh.noise(rng, kind, count)
+        elif kind == "growing":
+            x *= 2.0 ** (np.arange(count) / 144000)
+        return 1e-7 * x / x[:, :every].std()
+
+    detectors = dh.thresholds(detectors, dh.patch(noise(4 * 144000), "S000"))
+    data = noise(n * every)
     for at in range(480, n * every, every):
         data[:, at : at + 360] += size * event
     found = detect.scan(dh.patch(data, "S000"), detectors)
     assert len(found) == n
-    stated = found["magnitude_uncertainty"].mean()
-    assert found["magnitude"].std() == pytest.approx(stated, rel=0.2)
+    off = found["magnitude"] - ex.catalog.magnitudes["mag"].iloc[0] - np.log10(size)
+    z = off / found["magnitude_uncertainty"]
+    assert np.sqrt((z**2).mean()) == pytest.approx(1.0, rel=0.25)
+
+
+def test_a_known_event_in_noise():
+    """The noise is no part of the amplitude of a known event. Here it has half of
+    the energy of the window: magnitudes from all of it would be 0.15 too small."""
+    ex, _, event = one_event()
+    rng, at, day = np.random.default_rng(42), 4000, pd.Timedelta(days=1)
+    pick, known = ex.catalog.picks["time"].iloc[0], ex.catalog.magnitudes["mag"].iloc[0]
+    weak = event / np.linalg.norm(event) * 1e-7 * event.size**0.5
+    still = 1e-7 * rng.standard_normal((3, 8000))
+
+    def record(size, of=weak, start=pick):
+        data = still.copy()
+        data[:, at : at + 360] += size * of
+        return dh.patch(data, "S000", (start - (at + 40) * pd.Timedelta("25ms")).asm8)
+
+    made = dh.make(ex.catalog, record(1.0))
+    assert made.events["amplitude"][0] == pytest.approx(np.linalg.norm(weak), rel=0.05)
+    (found,) = detect.scan(record(10.0, start=pick + day), made).itertuples()
+    assert found.magnitude == pytest.approx(known + 1.0, abs=0.03)
+    # The event itself has its own magnitude: the noise is taken off both sides.
+    (found,) = detect.scan(record(1.0), made).itertuples()
+    assert found.magnitude == pytest.approx(known, abs=1e-9)
+    # Without a whole window before the event nothing is known of the noise.
+    short = record(1.0).select(time=(pick - pd.Timedelta(seconds=2), None))
+    made = dh.make(ex.catalog, short)
+    whole = np.linalg.norm(made.waveforms[0])
+    assert made.events["amplitude"][0] == pytest.approx(whole, rel=1e-12)
+    # One that is not above the noise gives no magnitude.
+    quieter = record(-0.5, still[:, at : at + 360])
+    made = dh.make(ex.catalog, quieter)
+    assert made.events["amplitude"].isna().all()
+    (found,) = detect.scan(quieter, made).itertuples()
+    assert found.statistic == pytest.approx(1.0)
+    assert np.isnan(found.magnitude) and np.isnan(found.magnitude_uncertainty)
 
 
 def test_an_exchanged_sensor():

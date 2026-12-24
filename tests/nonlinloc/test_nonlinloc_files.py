@@ -426,14 +426,10 @@ def test_read_inputs_of_other_statements(project):
     control.write_text(given + source + "LOCDELAY XX_S01_10 P 9 0.2\n")
     _, _, options = nll.io.read_inputs(control, root=folder)
     assert options["delays"] == [("XX.S01", "P", 0.2), ("S02", "P", 0.1)]
-    # NLLoc takes the first that fits: a Pg of S02 is not delayed
-    control.write_text(
-        given.replace(
-            "LOCDELAY S02 P 9 0.1", "LOCDELAY S02 Pg 9 0\nLOCDELAY S02 P 9 0.1"
-        )
-    )
-    _, _, options = nll.io.read_inputs(control, root=folder)
-    assert options["delays"][1:] == [("S02", "Pg", 0.0), ("S02", "P", 0.1)]
+    # one for the picks named Pg alone, which locate does not have
+    control.write_text(given + "LOCDELAY S02 Pg 9 0\n")
+    with pytest.raises(ValueError, match=r"LOCDELAY: the phase of S02 .* not Pg"):
+        nll.io.read_inputs(control, root=folder)
 
 
 @pytest.mark.parametrize(

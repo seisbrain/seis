@@ -1,6 +1,7 @@
 //! Every characteristic function: errors or output of the data's length,
-//! never a panic. The output is finite, except carl's, which is in data
-//! units: it is no NaN for data of up to 1e300, whose sums do not overflow.
+//! never a panic. The output is NaN while the averages warm up and finite
+//! after, except carl's, which is in data units: it is no NaN for data of up
+//! to 1e300, whose sums do not overflow.
 #![no_main]
 
 mod common;
@@ -38,6 +39,11 @@ fuzz_target!(|data: &[u8]| {
     };
     if let Ok(cf) = m.of(&x, rate) {
         assert_eq!(cf.len(), x.len());
+        let warm = cf.iter().take_while(|v| v.is_nan()).count();
+        // (a method without one of the windows takes any value of it)
+        let windows = sta.max(0.0) + lta.max(0.0);
+        assert!(warm as f64 <= windows * rate + 52.0, "{m:?}");
+        let cf = &cf[warm..];
         if matches!(m, Characteristic::Carl { .. }) {
             if x.iter().all(|v| v.abs() <= 1e300) {
                 assert!(cf.iter().all(|v| !v.is_nan()), "{m:?}");

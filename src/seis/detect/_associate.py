@@ -42,12 +42,14 @@ def associate(
     Join the detections of several stations into events.
 
     Detections belong together that give the same origin time, by the known event that
-    each is most like.
+    each is most like. Only the events that `make_detectors()` was given count as
+    known: others of your catalog come back as new ones.
 
     Parameters
     ----------
     detections : pandas.DataFrame
-        Detections of `scan()`, all or some of the rows.
+        Detections of `scan()`, all or some of the rows. Join those of several scans,
+        such as one for each day, with `pandas.concat()`, and call this function once.
     detectors : Detectors
         The detectors that they are of.
     min_stations : int, default 2

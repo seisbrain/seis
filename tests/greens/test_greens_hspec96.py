@@ -139,7 +139,7 @@ def test_store_blocks_and_manifest():
     assert len(store) == len(blocks) == 2
     assert blocks[0].shape == (2, 1, 2, 2, 151)
     assert blocks[1].shape == (2, 1, 1, 2, 126)
-    assert blocks[0].get_array("component").to_pylist() == ["ZSS", "THF"]
+    assert blocks[0].get_array("component").tolist() == ["ZSS", "THF"]
     # the flat band, half the Nyquist frequency
     assert store.index["max_frequency"].tolist() == [2.5, 1.25]
     # four periods of the lowest

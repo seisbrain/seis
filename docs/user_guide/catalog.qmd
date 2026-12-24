@@ -20,7 +20,7 @@ Background, method and validation: [About catalog statistics](../about/catalog.q
 | the faults, their size and the events of each | `catalog.fault_planes` | a table with a row per fault, and one with a row per event |
 | these planes against focal mechanisms and a stress | `catalog.compare_planes` | their table with more columns |
 
-Each takes any catalog seis reads: an ObsPy catalog, seis's event tables, or `{"events": df}`, a table with a row per event (`event_id`, `time`, `latitude`, `longitude`, `depth`, `magnitude`), with depths **in m**. For the completeness magnitude and the b-value of magnitudes alone, `event_id` and `magnitude` are enough. An event counts with its preferred magnitude, else its last. Events without a magnitude are left out, with an `EventSkippedWarning`.
+Each takes any catalog seis reads: an ObsPy catalog, seis's event tables, or `{"events": df}`, a table with a row per event (`event_id`, `time`, `latitude`, `longitude`, `depth`, `magnitude`), with depths **in m**. For the completeness magnitude and the b-value of magnitudes alone, `event_id` and `magnitude` are enough; `b_positive` also needs `time`. An event counts with its preferred magnitude, else its last. Events without a magnitude are left out, with an `EventSkippedWarning`.
 
 ::: {.callout-important}
 All magnitudes should be of one type. A catalog that mixes ML and Mw, or whose magnitude scale changed, can have a b-value that means nothing.
@@ -44,8 +44,6 @@ every_event = pd.DataFrame(
     {
         "event_id": [f"event {i}" for i in range(len(magnitude))],
         "time": pd.Timestamp("2024-01-01") + pd.to_timedelta(days, "D"),
-        "latitude": 35.0,
-        "longitude": -117.0,
         "magnitude": magnitude.round(1),
     }
 )
@@ -63,7 +61,7 @@ fit
 
 By default, the completeness magnitude is 0.2 above the magnitude with the most events. In most catalogs small events go missing gradually, as here, and the magnitude with the most events is too low. `settings={"correction": 0}` leaves out the 0.2, for a catalog that has every event from some magnitude on and few or none below it, such as one that was cut there. [Other methods](#completeness) are a check.
 
-`b_value_uncertainty` is one standard deviation. `a_value` is for the time and the region of the whole catalog: for a yearly one, subtract $\log_{10}$ of the number of years.
+`b_value_uncertainty` is one standard deviation. `a_value` is for the time and the region of the whole catalog: for a yearly one, subtract $\log_{10}$ of the number of years. In bins of 0.1, the number of events of magnitude `m` or larger is `10 ** (a_value - b_value * (m - 0.05))`, as the bin of `m` begins at `m - 0.05`.
 
 Always look at the distribution. The law should follow the cumulative numbers from the completeness magnitude on:
 
@@ -149,10 +147,11 @@ for difference in (0.1, 0.2, 0.3, 0.5):
 
 ## Bins
 
-Magnitudes are grouped into bins of `magnitude_bin` (default 0.1), centred on its multiples, and the formulas are those for grouped magnitudes. A catalog with one decimal and one with two then need no different treatment. Two cases need another value:
+Magnitudes are grouped into bins of `magnitude_bin` (default 0.1), centred on its multiples, and the formulas are those for grouped magnitudes. The completeness magnitude is the centre of the lowest bin: with 2.5, events from 2.45 on count. A catalog with one decimal and one with two then need no different treatment. Three cases do:
 
+- A catalog with more than one decimal that was **cut at its completeness magnitude**, such as a download with `minmagnitude=2.5`: half of the lowest bin is missing, so b comes out 10 % too small, and the `branching_ratio` of `fit_etas` too large. Give a completeness magnitude one bin higher (2.6), or the rounding of the magnitudes if all have the same (`magnitude_bin=0.01` for two decimals). A `RiskySettingWarning` says so where this error is larger than the uncertainty of b, from 100 to 200 events on.
 - A catalog rounded to more than 0.1, such as 0.2 or 0.5: give its rounding. Finer bins than that give a wrong b-value.
-- `magnitude_bin=0` takes the magnitudes as they are, for `b_value` and `b_positive` of a catalog that is not rounded.
+- `magnitude_bin=0` takes the magnitudes as they are, for `b_value`, `b_positive` and `fit_etas` of a catalog that is not rounded.
 
 ## Number of events
 
@@ -655,7 +654,7 @@ The parameters of `settings=` with their defaults, `seis.catalog.SETTINGS`; thos
 | Setting | Default | Meaning |
 |---|---|---|
 | `min_planarity` | 5 | How flat the events around one, or those of a fault, must be: the ratio of the middle to the smallest eigenvalue of the covariance of their positions. |
-| `confidence_level` | 95 | The part (%) of the trials whose normals `normal_uncertainty` holds. |
+| `confidence_level` | 95 | The part (%, above 1 and below 100) of the trials whose normals `normal_uncertainty` holds. |
 | `min_plane_fraction` | 0.8 | `fault_planes`: the least part of the trials that found a plane. |
 
 : `event_planes` and `fault_planes` {tbl-colwidths="[24,12,64]"}

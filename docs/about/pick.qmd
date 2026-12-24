@@ -15,6 +15,8 @@ Background on `seis.pick`; to use it, see [Phase picking](../user-guide/pick.qmd
 
 A trace is the samples $u_i = u(i\,\Delta t)$, $i = 0, \dots, N - 1$, with sample interval $\Delta t$ (s). Windows given in seconds become sample counts, here $n_s$ for `sta` and $n_l$ for `lta`, as described in [How it was made](#how-it-was-made). The formulas are in samples, as the originals compute them.
 
+For the STA/LTA functions, $u$ is the trace less its median. They compare energies, in which an offset hides arrivals. The mean would not do: a strong event, or a gap filled with zeros, moves it.
+
 ### Characteristic functions and triggers
 
 **Classic STA/LTA** [@allen1978], as ObsPy's `classic_sta_lta`, is the ratio of the mean squared amplitudes over two windows that both end at sample $i$:
@@ -23,7 +25,7 @@ $$
 c_i = \frac{\frac{1}{n_s}\sum_{j=i-n_s+1}^{i} u_j^2}{\frac{1}{n_l}\sum_{j=i-n_l+1}^{i} u_j^2}, \qquad i \ge n_l - 1,
 $$
 
-and 0 before (and where the denominator is 0). Each window is summed from its own samples. ObsPy adds the sample that enters a running sum and subtracts the one that leaves it, so that the rounding of a strong event stays in the sums, and the ratios in quieter noise after it are wrong.
+NaN before, and 0 where the denominator is 0. Each window is summed from its own samples. ObsPy adds the sample that enters a running sum and subtracts the one that leaves it, so that the rounding of a strong event stays in the sums, and the ratios in quieter noise after it are wrong.
 
 **Recursive STA/LTA** [@withers1998], as ObsPy's `recursive_sta_lta`, replaces the windows with exponentially decaying averages, starting from $s_0 = l_0 = 0$ (sample 0 is not used):
 
@@ -31,9 +33,9 @@ $$
 s_i = \frac{u_i^2}{n_s} + \Big(1 - \frac{1}{n_s}\Big)s_{i-1}, \qquad l_i = \frac{u_i^2}{n_l} + \Big(1 - \frac{1}{n_l}\Big)l_{i-1}, \qquad c_i = \frac{s_i}{l_i},
 $$
 
-with $c_i = 0$ for $i < n_l$, while the long average builds up.
+with $c_i$ NaN for $i < n_l$, while the long average builds up.
 
-**Delayed STA/LTA** [@withers1998] is the classic ratio with a long window that ends before the short one starts: the numerator as above and the denominator $\frac{1}{n_l}\sum_{j=i-n_s-n_l}^{i-n_s-1} u_j^2$, with $c_i = 0$ for $i < n_s + n_l + 50$. Each window is again summed from its own samples. ObsPy's `delayed_sta_lta` has a sign error: it adds the sample that leaves a window instead of subtracting it, and its ratio tends to $n_l/n_s$ on stationary noise. seis gives the ratio defined here, not ObsPy's.
+**Delayed STA/LTA** [@withers1998] is the classic ratio with a long window that ends before the short one starts: the numerator as above and the denominator $\frac{1}{n_l}\sum_{j=i-n_s-n_l}^{i-n_s-1} u_j^2$, with $c_i$ NaN for $i < n_s + n_l + 50$. Each window is again summed from its own samples. ObsPy's `delayed_sta_lta` has a sign error: it adds the sample that leaves a window instead of subtracting it, and its ratio tends to $n_l/n_s$ on stationary noise. seis gives the ratio defined here, not ObsPy's.
 
 **Z-detector** [@withers1998], of Swindell and Snell (1977), as ObsPy's `z_detect`: the energy of the $n_s$ samples before each sample, standardized over the trace,
 
@@ -41,7 +43,7 @@ $$
 e_i = \sum_{j=i-n_s}^{i-1} u_j^2 \quad (e_i = 0 \text{ for } i < n_s), \qquad c_i = \frac{e_i - \bar{e}}{\sigma_e},
 $$
 
-where $\bar{e}$ and $\sigma_e$ are the mean and the standard deviation (ddof 0) of $e$ over the whole trace ($c_i = 0$ when $\sigma_e = 0$).
+where $\bar{e}$ and $\sigma_e$ are the mean and the standard deviation (ddof 0) of $e$ over the whole trace ($c_i$ is NaN for $i < n_s$, and else 0 when $\sigma_e = 0$).
 
 **carlSTAtrig**, Earthworm's trigger [@johnson1995] as ObsPy's `carl_sta_trig`, works on the samples rather than their squares, with means over the samples before $i$ and a long-term mean delayed by one more sample:
 
@@ -54,7 +56,7 @@ s^{r}_i &= \frac{1}{n_s}\sum_{j=i-n_s}^{i-1} \lvert u_j - l_j \rvert, & l^{r}_i 
 c_i = s^{r}_i - \rho\, l^{r}_i - \lvert s_i - l_i \rvert - q,
 $$
 
-where $\rho$ is `ratio` and $q$ is `quiet` (in the data's units); each mean is 0 until its window fits in the trace, and $c_i = -1$ for $i < n_l$.
+where $\rho$ is `ratio` and $q$ is `quiet` (in the data's units); each mean is 0 until its window fits in the trace, and $c_i$ is NaN for $i < n_l$.
 
 **Triggers.** A trigger switches on at the first sample where $c_i \ge c_\mathrm{on}$ and off at the last sample before $c_i < c_\mathrm{off}$, with $c_\mathrm{off} \le c_\mathrm{on}$ (`on`, `off`; NaN is below both), as ObsPy's `trigger_onset`. The pick is the on sample.
 
@@ -76,7 +78,7 @@ $$
 E_n(i) = Y_n(i)^2, \qquad F_n(i) = \frac{E_n(i) - \langle E_n \rangle(i-1)}{\langle \sigma(E_n) \rangle(i-1)}, \qquad F(i) = \max_n F_n(i),
 $$
 
-where a running average is $\langle S \rangle(i) = C\,\langle S \rangle(i-1) + (1 - C)\,S(i)$ with $C = 1 - 1/n_\mathrm{long}$ ($n_\mathrm{long}$ the samples of $T_\mathrm{long}$), and $\langle \sigma(E_n) \rangle$ is the square root of the running average of $\big(E_n(i) - \langle E_n \rangle(i)\big)^2$. $F_n$ is 0 while $\langle \sigma(E_n) \rangle$ is 0. As in filterpicker 1.1.0, $F_n$ below 1 is set to 0, and $F_n$ above $5 S_1$ is set to $5 S_1$ (with $E_n$ reduced to match before it enters the averages); $F$ is 0 over the first $T_\mathrm{long}$, where no trigger counts.
+where a running average is $\langle S \rangle(i) = C\,\langle S \rangle(i-1) + (1 - C)\,S(i)$ with $C = 1 - 1/n_\mathrm{long}$ ($n_\mathrm{long}$ the samples of $T_\mathrm{long}$), and $\langle \sigma(E_n) \rangle$ is the square root of the running average of $\big(E_n(i) - \langle E_n \rangle(i)\big)^2$. $F_n$ is 0 while $\langle \sigma(E_n) \rangle$ is 0. As in filterpicker 1.1.0, $F_n$ below 1 is set to 0, and $F_n$ above $5 S_1$ is set to $5 S_1$ (with $E_n$ reduced to match before it enters the averages); $F$ is NaN over the first $T_\mathrm{long}$, where no trigger counts.
 
 A trigger is a sample where $F(i) > S_1$ (`trigger_threshold`); its band $k$ is the lowest with $F_k(i) > S_1$. It becomes a pick when the integral of $F$ over the next $T_\mathrm{up}$ (`up_window`, $n_\mathrm{up}$ samples) exceeds $S_2\,T_\mathrm{up}$ (`pick_threshold`) [@lomax2012, p. 536]:
 
@@ -156,28 +158,44 @@ The equations are in [Polarity probability](#polarity-probability). Choices wher
 
 - The trace is linear between samples, so $\mathrm{pol}\,\Delta$ is constant from one sample to the next, and the integral over the onset time is an exact sum of normal masses over those steps. Flat steps take the direction of the next change. The sum is normalized by the mass within the ten standard deviations.
 - $\sigma$ is the standard deviation (ddof 0) of the `noise_length` of samples before the window over the onset time. A constant noise window gives $\sigma = 0$: certainty wherever the trace changes.
-- The onset time is centred `pick_offset` pick uncertainties after the pick (the paper's eq. 18 shift, default 1). Pickers and analysts pick the onset itself, so a time centred on the pick puts half its weight on the noise before the onset, and a clear onset then reaches only about 0.75. The default offset raises it: the clear onsets of the tests, picked on their first sample, score 0.85 to 1.
+- The onset time is centred `pick_offset` pick uncertainties after the pick (the paper's eq. 18 shift, default 0). `refine` picks the first sample of the signal. An onset expected after it is on the second swing of a wave above 10 Hz, which goes the other way. FilterPicker picks the last sample before the signal, where an offset of 1 decides more and errs less. The polarities of the picks of 12,800 sharp synthetic arrivals (3 to 25 Hz, amplitudes of 5 to 50 times the noise, 100 and 200 samples a second) with both offsets:
+
+  | Picks | Offset 0: decided | Wrong | Offset 1: decided | Wrong |
+  |---|---|---|---|---|
+  | STA/LTA trigger, refined | 8,992 | 10 | 6,403 | 555 |
+  | FilterPicker | 7,369 | 36 | 8,180 | 23 |
+  | FilterPicker, refined | 9,055 | 8 | 6,392 | 523 |
+  | Baer | 6,481 | 14 | 4,799 | 508 |
+  | Baer, refined | 7,756 | 3 | 5,661 | 299 |
+
+- A pick uncertainty below one sample counts as one sample, as the onset can be anywhere around the sample of the pick.
 - `min_probability` defaults to 0.7; the paper leaves the threshold open.
-- A pick after the first motion gets the polarity of a later swing: the next turning point is then that one's, and the probability of the wrong polarity is some 0.9. So `polarity` leaves picks of `trigger` (by their `method_id`) unchanged until [refine](../user-guide/pick.qmd#refine) has moved them. The table has the picks of the recursive STA/LTA trigger of 1,800 synthetic arrivals for each amplitude (in standard deviations of the noise), 3 to 10 Hz, and the polarities that they would get, as they are and refined:
+- The probabilities hold for picks on an onset. In noise alone the trace goes up or down as well, and a pick there often gets a polarity. The share of 4,000 picks for each sampling rate:
+
+  | Noise | 20 Hz | 50 Hz | 100 Hz | 200 Hz | 500 Hz |
+  |---|---|---|---|---|---|
+  | white | 0.22 | 0.22 | 0.21 | 0.05 | 0.00 |
+  | below 10 Hz |  | 0.52 | 0.69 | 0.66 | 0.66 |
+- A pick after the first motion gets the polarity of a later swing: the next turning point is then that one's, and the probability of the wrong polarity is some 0.9. So `polarity` leaves picks of `trigger` (by their `method_id`) unchanged until [refine](../user-guide/pick.qmd#refine) has moved them. The table has the picks of the recursive STA/LTA trigger of 1,800 synthetic arrivals for each amplitude (in standard deviations of the noise), 3 to 25 Hz, and the polarities that they would get, as they are and refined:
 
   | Amplitude | Decided | Right | Decided, refined | Right |
   |---|---|---|---|---|
-  | 8 | 1,711 | 0 | 1,549 | 1,548 |
-  | 15 | 701 | 226 | 1,744 | 1,744 |
-  | 30 | 1,203 | 1,203 | 1,798 | 1,798 |
-  | 100 | 1,800 | 1,800 | 1,800 | 1,800 |
+  | 8 | 616 | 233 | 1,269 | 1,267 |
+  | 15 | 838 | 807 | 1,426 | 1,426 |
+  | 30 | 1,307 | 1,307 | 1,466 | 1,466 |
+  | 100 | 1,457 | 1,457 | 1,483 | 1,483 |
 
 - `method="sign"` is FilterPicker's rule: the sign of the sum $S$ of the first differences $d_i$ over `window_length` after the pick if $|S| > 0.66 \sum_i |d_i|$, otherwise undecidable.
 
-**Validation.** There is no oracle, so the Rust tests check closed forms: eq. 8 on one step, eqs. 9–14 over two steps, the spreading of the probability with the pick uncertainty, 0.5 without signal and a rise with the signal-to-noise ratio, and that flipping the trace swaps `p_up` and `p_down` exactly. On synthetic traces with the first motions of a known mechanism at the example catalog's 192 P picks, with defaults, the decided polarities agree with the truth:
+**Validation.** There is no oracle, so the Rust tests check closed forms: eq. 8 on one step, eqs. 9–14 over two steps, the spreading of the probability with the pick uncertainty, 0.5 without signal and a rise with the signal-to-noise ratio, and that flipping the trace swaps `p_up` and `p_down` exactly. On synthetic traces with the first motions of a known mechanism at the example catalog's 192 P picks, each on the first sample of its signal, with defaults, the decided polarities agree with the truth:
 
 | Signal-to-noise ratio | Decided | Agree |
 |---|---|---|
-| 5 | 84 | 81 |
-| 20 | 142 | 141 |
-| 100 | 177 | 177 |
+| 5 | 89 | 84 |
+| 20 | 143 | 142 |
+| 100 | 180 | 180 |
 
-With the picks' own uncertainties (0.02 s, `pick_uncertainty="own"`) fewer are decided: 37 (all right) at 5, 108 (107 right) at 20 and 159 (all right) at 100. The sign method is wrong more often at low signal-to-noise ratios: 94 decided with 88 right at 5, 142 with 141 at 20, and 176 with 176 at 100. On clear onsets where FilterPicker and Baer agree on the polarity, the Bayesian method never contradicts them. HASH reads the polarities, which the test suite checks from a located catalog to focal mechanisms. On an event of INGV's catalog (37545981), which has a vertical record for 21 of its P picks, with `pick_uncertainty=0.02` and `overwrite=True`, seis decides 17: all 16 that the analysts decided too are the same, and one they had left undecidable is negative.
+With the picks' own uncertainties (0.02 s, `pick_uncertainty="own"`) fewer are decided: 42, 108 and 156, all right. The sign method is wrong more often at low signal-to-noise ratios: 73 decided with 66 right at 5, 129 with 126 at 20, and 171 with 171 at 100. On clear onsets where FilterPicker and Baer agree on the polarity, the Bayesian method never contradicts them. HASH reads the polarities, which the test suite checks from a located catalog to focal mechanisms. Of 1,685 P picks by analysts of nine earthquakes in Italy (INGV's catalog, magnitude 3.4 to 5.5, 2022 to 2024), 925 get a polarity. The analysts decided 475 of these too, 463 of them the same. With `pick_offset=1`, 499 of 506 are the same, and with refined picks 527 of 548.
 
 On 10,000 picks (ten per 60 s trace at 100 Hz, 16 threads) the Bayesian method takes about 3 ms and the sign method about 1.5 ms. `polarity` takes about 0.1 s on a 10,000-row pick table and 0.5 s on an ObsPy catalog of 10,000 picks, mostly in matching picks to traces and building the output.
 
@@ -187,8 +205,9 @@ On 10,000 picks (ten per 60 s trace at 100 Hz, 16 threads) the Bayesian method t
 - **Baer:** ObsPy's `pk_baer` returns a 1-based sample number `p` (and 1 for no pick); `seis.pick.baer` reports the same time, `(p - 1) / df` after the first sample, and no row for no pick.
 - **Classic STA/LTA:** ObsPy adds the sample that enters a running sum and subtracts the one that leaves it, so the rounding of a strong event stays in the ratios to the end of the data. seis sums each window from its own samples.
 - **Delayed STA/LTA:** ObsPy adds instead of subtracting the leaving sample ([obspy#3823](https://github.com/obspy/obspy/issues/3823)), so its ratios are not reproduced; seis gives those of the method as defined above.
+- **Offsets and warm-up:** `trigger` and `characteristic` take out the median of each record first, and ObsPy's functions do not. While the averages warm up, `characteristic` is NaN, ObsPy's functions 0 and `carl_sta_trig` −1.
 - **Robustness:** several functions give NaN on zero data or fail on short data in the originals; fixed in `seis.pick.legacy` too.
-- **AR-AIC:** ObsPy's `ar_pick` includes the predicted sample in its prediction and accepts only negative criteria. `seis.pick.legacy.ar_aic()` does both. The fixed picker is closer to synthetic truth: of 240 weak P arrivals the two differ by more than 0.2 s, often by seconds, at 35, and the fixed one is nearer at 29 of these. Their S picks differ by up to 0.2 s.
+- **AR-AIC:** ObsPy's `ar_pick` includes the predicted sample in its prediction and accepts only negative criteria. `seis.pick.legacy.ar_aic()` does both. The fixed picker is closer to synthetic truth: of 240 weak P arrivals the two differ by more than 0.2 s, often by seconds, at 35, and the fixed one is nearer at 29 of these. Their S picks differ by up to 0.2 s. Of 2,400 sharp synthetic S arrivals, the original picks 2,077 within 0.1 s and the fixed one 1,330; after `refine`, all picks of both are. Of 4,800 gradual ones, neither picks any within 0.1 s before `refine`.
 - **Precision:** everything is computed in double precision (ObsPy's Baer and AR-AIC use single precision).
 
 The full list, with the original locations and tests, is in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-pick/PORTING.md).

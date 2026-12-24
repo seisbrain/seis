@@ -24,7 +24,9 @@
 //!   must have one, at more than half of the times of the window. Beyond the
 //!   first and last channel there are none, and samples that are not finite
 //!   are missing ones;
-//! * where all samples of the window are zero.
+//! * where all samples of the window are zero;
+//! * where the best slope is the first or the last one tried: the largest
+//!   semblance may then lie outside the range.
 
 use ndarray::{Array2, ArrayView2};
 use rayon::prelude::*;
@@ -124,17 +126,16 @@ impl Scan {
         // (the farthest channel moves by these samples; huge ones saturate)
         let far = half_channels as f64 * scale.abs();
         let count = snapped((high - low) * far / STEP).ceil() as usize;
+        // (three at least: the ends are no result)
         let n = check_size(
             "the number of slopes",
-            count.max(1).saturating_add(1),
+            count.max(2).saturating_add(1),
             MAX_SLOPES,
         )?;
         let work = [shape.0, shape.1, p.window_channels, n];
         seis_check::checked_product("the number of samples to line up", &work, MAX_WORK)?;
         let part = |i: usize| i as f64 / (n - 1) as f64;
-        // (rounding can take the last one past the end)
-        let slope = |i| (low + (high - low) * part(i)).min(high);
-        let slopes: Vec<f64> = (0..n).map(slope).collect();
+        let slopes: Vec<f64> = (0..n).map(|i| low + (high - low) * part(i)).collect();
         let scan = Scan {
             slopes,
             scale,
@@ -360,8 +361,10 @@ fn block(
             w.before[t] = found;
         }
     }
+    let ends = [0, scan.slopes.len() - 1];
     for t in 0..n {
-        if semblance[t] < 0.0 || short.get(t).is_some_and(|&short| short) {
+        let none = semblance[t] < 0.0 || ends.contains(&w.best[t]);
+        if none || short.get(t).is_some_and(|&short| short) {
             semblance[t] = f64::NAN;
             continue;
         }

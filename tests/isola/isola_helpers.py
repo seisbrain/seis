@@ -139,14 +139,13 @@ def solve(
     freqmin,
     freqmax,
     weights=None,
-    distance=None,
     noise=None,
     n_points=None,
     chunk_points=None,
     **params,
 ) -> dict:
     """The binding's search with ``elementary`` as an array or a callable, one
-    band for all stations or one each, weights of 1 and distances of 0."""
+    band for all stations or one each, and weights of 1."""
     ns = len(data)
     if not callable(elementary):
         g, elementary = elementary, lambda start, stop: g[start:stop]
@@ -160,7 +159,6 @@ def solve(
             for f in (freqmin, freqmax)
         ),
         sampling_rate,
-        np.zeros(ns) if distance is None else np.array(distance),
         n_points=n_points,
         chunk_points=chunk_points or max(n_points, 1),
         noise=noise,

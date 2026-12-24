@@ -95,7 +95,8 @@ fn by_definition(data: &Array2<f64>, p: &Params) -> Slopes {
             let best = (0..found.len())
                 .filter(|&i| !found[i].is_nan())
                 .max_by(|&i, &j| found[i].total_cmp(&found[j]).then(j.cmp(&i)));
-            if let Some(best) = best.filter(|_| enough) {
+            let inner = |best: &usize| *best > 0 && best + 1 < found.len();
+            if let Some(best) = best.filter(|best| enough && inner(best)) {
                 let get = |i: usize| found.get(i).copied().unwrap_or(f64::NAN);
                 let shift = summit(get(best.wrapping_sub(1)), found[best], get(best + 1));
                 let place = (c as usize, t as usize);
@@ -284,9 +285,27 @@ fn blocks_leave_no_seam() {
 }
 
 #[test]
-fn a_steeper_arrival_than_the_range_is_at_its_end() {
-    let out = local_slopes(plane(9, 200, 3.3e-4).view(), &PARAMS).unwrap();
-    assert_eq!(out.slope[(4, 100)], 3e-4);
+fn a_steeper_arrival_than_the_range_has_no_slope() {
+    // (its best slope is the end of the range; that of the other is the last but one)
+    for (slope, there) in [(3.3e-4, false), (2.8e-4, true)] {
+        for sign in [1.0, -1.0] {
+            let out = local_slopes(plane(9, 200, sign * slope).view(), &PARAMS).unwrap();
+            assert_eq!(out.slope[(4, 100)].is_finite(), there, "{slope}");
+            assert_eq!(out.semblance[(4, 100)].is_finite(), there, "{slope}");
+        }
+    }
+}
+
+#[test]
+fn a_narrow_range_has_a_slope_within_it() {
+    // the farthest channel moves by a tenth of a sample from end to end
+    let p = Params {
+        min_slope: 0.99e-4,
+        max_slope: 1.015e-4,
+        ..PARAMS
+    };
+    let out = local_slopes(plane(9, 200, 1e-4).view(), &p).unwrap();
+    assert_abs_diff_eq!(out.slope[(4, 100)], 1e-4, epsilon = 1e-6);
 }
 
 #[test]
@@ -430,8 +449,9 @@ fn a_gap_of_half_a_window_has_no_slope() {
         max_slope: 1e-6,
         ..PARAMS
     };
+    let one = noise(1, 80);
     for (gap, there) in [(8, true), (12, false)] {
-        let mut data = Array2::from_elem((9, 80), 1.0);
+        let mut data = Array2::from_shape_fn((9, 80), |(_, t)| one[(0, t)]);
         let first = 40 - gap / 2;
         data.slice_mut(s![.., first..first + gap]).fill(f64::NAN);
         let out = local_slopes(data.view(), &p).unwrap();
@@ -441,38 +461,29 @@ fn a_gap_of_half_a_window_has_no_slope() {
 }
 
 #[test]
-fn no_slope_is_past_the_end_of_the_range() {
-    // (-0.3 + 0.4 is a rounding error above 0.1)
-    let data = ndarray::arr2(&[[1.0, 1.0, 0.0], [0.0, 1.0, 0.0], [0.0, 1.0, 1.0]]);
-    let p = Params {
-        min_slope: -0.3,
-        max_slope: 0.1,
-        channel_step: 1.0,
-        sample_step: 1.0,
-        window_channels: 3,
-        window_samples: 1,
-    };
-    let out = local_slopes(data.view(), &p).unwrap();
-    assert_eq!(out.slope[(1, 1)], 0.1);
-}
-
-#[test]
 fn one_channel_alone_does_not_agree_with_itself() {
-    let mut data = Array2::zeros((3, 5));
-    data[(1, 2)] = 1.0;
-    data[(0, 2)] = f64::NAN;
-    data[(2, 2)] = f64::NAN;
+    // an arrival of slope 1; the channels beside it lack a sample at its middle
+    let mut data = Array2::zeros((3, 9));
+    for (at, value) in [
+        ((0, 3), 1.0),
+        ((1, 4), 1.0),
+        ((2, 5), 1.0),
+        ((0, 4), f64::NAN),
+        ((2, 4), f64::NAN),
+    ] {
+        data[at] = value;
+    }
     let p = Params {
-        min_slope: -1.0,
-        max_slope: 1.0,
+        min_slope: -2.0,
+        max_slope: 2.0,
         channel_step: 1.0,
         sample_step: 1.0,
         window_channels: 3,
         window_samples: 3,
     };
+    // (along the slope of 0, tried before, its row has no other)
     let out = local_slopes(data.view(), &p).unwrap();
-    // (along the slope of 0 its row has no other; along the others two zeros)
-    assert_abs_diff_eq!(out.semblance[(1, 2)], 1.0 / 3.0, epsilon = 1e-12);
+    assert_abs_diff_eq!(out.slope[(1, 4)], 1.0, epsilon = 1e-12);
 }
 
 proptest! {

@@ -5,7 +5,6 @@ from __future__ import annotations
 import inspect
 import math
 import warnings
-from pathlib import Path
 
 import numpy as np
 import obspy
@@ -16,36 +15,27 @@ from hypoinverse_helpers import EVENTS, TIGHT, exact_picks, layered
 from obspy import UTCDateTime
 from obspy.core.event import Pick, WaveformStreamID
 from obspy.geodetics import gps2dist_azimuth
+from seis._seis import hypoinverse as _hyp
 from shared import (
     doc_sections,
     make_synthetic,
     parameter_entries,
-    run_with_threads,
     written,
 )
 
 import seis.locate.hypoinverse as hp
+from seis.core import channel_table, to_catalog, velocity
 from seis.core import tables as T
-from seis.core import to_catalog, velocity
 from seis.core.geo import metres_to_degrees
 from seis.core.traveltime import first_arrival
-from seis.locate.hypoinverse import (
-    DEFAULTS,
-    HYPOINVERSE_DEFAULTS,
-    STATUS,
-    CrustModel,
-    io,
-    layered_model,
-    locate,
-    locate_arrays,
-    weight_code,
-)
+from seis.locate.hypoinverse import SETTINGS, CrustModel, _catalog, io, legacy, locate
+from seis.locate.hypoinverse._catalog import REMARKS, crust_model
+from seis.test.reference.hypoinverse.core import write_inputs
 from seis.warnings import (
     DuplicatePickWarning,
     LocationFailedWarning,
     MissingStationWarning,
     PickSkippedWarning,
-    PoorFitWarning,
     SeisWarning,
 )
 
@@ -120,8 +110,8 @@ def test_options(dataset):
         dataset.inventory,
         dataset.model,
         fix_depth=True,
-        trial_depth=9000.0,
-        use_catalog_trial=False,
+        trial_depths=9000.0,
+        start_from="station",
     )
     for event in fixed:
         origin = event.preferred_origin()
@@ -130,20 +120,24 @@ def test_options(dataset):
         texts = [c.text for c in origin.comments]
         assert "Hypoinverse remark: - (depth fixed or a parameter unresolved)" in texts
     assert set(hp.origin_table(fixed)["remark"]) == {"-"}
-    legacy = locate(cat, dataset.inventory, dataset.model, legacy_hypoinverse141=True)
+    old = legacy.locate(cat, dataset.inventory, dataset.model)
     default = locate(cat, dataset.inventory, dataset.model)
-    for a, b in zip(legacy, default, strict=True):
+    for a, b in zip(old, default, strict=True):
         oa, ob = a.preferred_origin(), b.preferred_origin()
         assert oa.latitude != ob.latitude
         assert horizontal(oa, ob) < 50.0
         # Integer azimuths in legacy mode.
         assert all(float(x.azimuth).is_integer() for x in oa.arrivals)
-    # Settings reach the locator: without weights nothing is located.
-    with pytest.warns(LocationFailedWarning, match=r"2 event\(s\) not located"):
-        none = locate(
-            cat, dataset.inventory, dataset.model, code_weights=[0.0, 0.0, 0.0, 0.0]
+    with pytest.raises(ValueError, match="wtvals: must not all be 0"):
+        locate(cat, dataset.inventory, dataset.model, settings={"wtvals": [0.0] * 4})
+    with pytest.raises(ValueError, match="itrlim: must be 1 or more with fix_depth"):
+        locate(
+            cat,
+            dataset.inventory,
+            dataset.model,
+            fix_depth=True,
+            settings={"itrlim": 0},
         )
-    assert all(len(ev.origins) == 1 for ev in none)
 
 
 def test_elevated_stations_set_the_depth_datum(dataset):
@@ -177,10 +171,51 @@ def test_events_that_cannot_be_located_warn(dataset):
     assert len(rec) == 1
     assert issubclass(rec[0].category, SeisWarning)
     message = str(rec[0].message)
-    assert f"{cat[1].resource_id} (not enough usable readings)" in message
+    assert f"{cat[1].resource_id} (fewer than 4 usable picks)" in message
     assert str(cat[2].resource_id) in message
     assert out[0].preferred_origin().method_id is not None
     assert len(out[1].origins) == len(out[2].origins) == 1
+    assert said(out) == ["fewer than 4 usable picks"] * 2
+
+
+def said(cat) -> list[str]:
+    """Why events were not located, from their comments."""
+    texts = [c.text for event in cat for c in event.comments]
+    assert all(t.startswith("Hypoinverse: not located (") for t in texts)
+    return [t.partition("(")[2].removesuffix(")") for t in texts]
+
+
+def test_the_reason_is_the_true_one(dataset):
+    slow = CrustModel.linear_gradient(100.0, 1.0, use_station_elevation=True)
+    high = channel_table(dataset.inventory).assign(elevation=3000.0)
+    cat = to_catalog(dataset.catalog[:1])
+    cat[0].picks = [
+        p for p in cat[0].picks if p.waveform_id.station_code in ("S001", "S002")
+    ]
+    for pick in cat[0].picks:
+        pick.waveform_id.channel_code = "HHZ"
+    s_only = to_catalog(dataset.catalog[:1])
+    s_only[0].picks = [p for p in s_only[0].picks if p.phase_hint == "S"]
+    no_depth = to_catalog(dataset.catalog[:2])
+    no_depth[0].preferred_origin().depth = None
+    deep = to_catalog(dataset.catalog[:1])
+    deep[0].preferred_origin().depth = 2e6
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", LocationFailedWarning)
+        two = locate(cat, dataset.inventory, dataset.model)
+        below = locate(deep, dataset.inventory, dataset.model)
+        light = locate(s_only, dataset.inventory, dataset.model, settings={"swt": 0.0})
+        no_ray = locate(dataset.catalog[:1], high, slow, vp_vs_ratio=1.7)
+        depthless = locate(no_depth, dataset.inventory, dataset.model, fix_depth=True)
+    assert said(depthless) == ["it has no depth to hold: give it one or trial_depths"]
+    assert len(depthless[1].origins) == 2
+    assert said(no_ray) == ["the model has no travel time to a station"]
+    assert said(two) == ["picks on fewer than 3 channels"]
+    assert said(below) == ["its origin is off the globe or below 1000 km"]
+    n = (s_only[0].picks[0].phase_hint == "S") * len(s_only[0].picks)
+    assert n > 4 and said(light) == [
+        f"of {n} usable picks fewer than 4 kept a weight above 0.1"
+    ]
 
 
 def test_missing_stations_and_duplicate_picks_warn(dataset):
@@ -250,34 +285,34 @@ def test_free_trial_depths_near_a_layer_top_do_not_trap():
     )
     truth = data.truth["depth"].to_numpy(float)
 
-    def depths(catalog=data.catalog, **kw):
-        out = hp.locate(catalog, data.inventory, model, **kw)
+    def depths(catalog=data.catalog, locate=locate, **kw):
+        out = locate(catalog, data.inventory, model, **kw)
         return hp.origin_table(out)["depth"].to_numpy(float)
 
     def far(*args, **kw):
         return np.mean(np.abs(depths(*args, **kw) - truth) > 1000.0)
 
-    below = depths(use_catalog_trial=False, trial_depth=top + 500.0)
+    below = depths(start_from="station", trial_depths=top + 500.0)
     for trial in (top - 200.0, top - 10.0, top, top + 10.0, top + 200.0):
-        got = depths(use_catalog_trial=False, trial_depth=trial)
+        got = depths(start_from="station", trial_depths=trial)
         np.testing.assert_array_equal(got, below, err_msg=str(trial))
     assert np.mean(np.abs(below - truth) > 1000.0) == 0
-    legacy = far(use_catalog_trial=False, legacy_hypoinverse141=True)
-    assert legacy > 0.3  # trapped, as in the original
+    trapped = far(start_from="station", locate=legacy.locate)
+    assert trapped > 0.3  # , as in the original
     # a depth of the event's own origin is such a trial too
     own = to_catalog(data.catalog)
     for event in own:
         event.preferred_origin().depth = top
     assert far(own) == 0
     # a fixed depth stays where it is
-    fixed = depths(use_catalog_trial=False, trial_depth=top, fix_depth=True)
+    fixed = depths(start_from="station", trial_depths=top, fix_depth=True)
     np.testing.assert_allclose(fixed, top, atol=1e-6)
 
 
 @pytest.mark.parametrize(("elevation", "depth"), [(0.0, 0.0), (500.0, -510.0)])
 def test_a_fixed_depth_above_the_model_is_held_at_its_top(dataset, elevation, depth):
-    """A blast on the ground. (Before, it was held at the trial depth, 5 km below
-    the top.) A free depth starts there, as 0 often means unknown."""
+    """A blast on the ground, or a catalog's depth above the closest stations. A
+    free depth starts there, as 0 often means unknown."""
     tables = T.to_tables(dataset.catalog)
     stations = station_table(dataset, lambda k: elevation)
 
@@ -311,15 +346,13 @@ def test_free_trial_depths_near_a_thin_layer_start_below_it():
     )
 
     def depths(**kw):
-        out = hp.locate(
-            data.catalog, data.inventory, model, use_catalog_trial=False, **kw
-        )
+        out = hp.locate(data.catalog, data.inventory, model, start_from="station", **kw)
         return hp.origin_table(out)["depth"].to_numpy(float)
 
     got = depths()  # the default trial depth, 5000 m
     miss = np.abs(got - data.truth["depth"].to_numpy(float))
     assert np.mean(miss > 1000.0) == 0  # 17% from the middle, 5250 m
-    np.testing.assert_array_equal(got, depths(trial_depth=6000.0))
+    np.testing.assert_array_equal(got, depths(trial_depths=6000.0))
 
 
 def test_layer_tops_of_s_do_not_start_an_event_without_s():
@@ -335,25 +368,25 @@ def test_layer_tops_of_s_do_not_start_an_event_without_s():
     kept = {p.resource_id for p in event.picks}
     for origin in event.origins:
         origin.arrivals = [a for a in origin.arrivals if a.pick_id in kept]
-    kw = dict(use_catalog_trial=False, trial_depth=5000.0)
+    kw = dict(start_from="station", trial_depths=5000.0)
     among = hp.origin_table(hp.locate(both, data.inventory, model, **kw))
     alone = hp.origin_table(hp.locate(both[:1], data.inventory, model, **kw))
     assert among["depth"].iloc[0] == alone["depth"].iloc[0]
 
 
-def test_locate_arrays_with_trials_and_fixes():
+def test_trials():
     model = layered()
     data = exact_picks(model, EVENTS)
     n = len(EVENTS)
-    out = locate_arrays(
+    out = _hyp.locate(
         **data,
         p_model=model,
+        vp_vs_ratio=1.73,
         **TIGHT,
-        trial_latitude=[EVENTS[0][0], np.nan, EVENTS[2][0] + 0.01],
-        trial_longitude=[EVENTS[0][1], np.nan, EVENTS[2][1]],
-        trial_model_depth=[8000.0, np.nan, 3000.0],
-        trial_origin_time=[np.nan] * n,
-        trial_fix=[1, 0, 2],
+        trial_latitude=np.array([EVENTS[0][0], np.nan, EVENTS[2][0] + 0.01]),
+        trial_longitude=np.array([EVENTS[0][1], np.nan, EVENTS[2][1]]),
+        trial_model_depth=np.array([8000.0, np.nan, 3000.0]),
+        trial_origin_time=np.full(n, np.nan),
     )
     np.testing.assert_array_equal(out["status"], [0, 0, 0])
     # text as pyarrow strings, as in every array result (finding 29)
@@ -361,51 +394,32 @@ def test_locate_arrays_with_trials_and_fixes():
         assert isinstance(out[key], pa.Array) and pa.types.is_large_string(
             out[key].type
         )
-    assert out["remark"].tolist() == ["-", " ", "X"]
-    assert out["quality"].tolist() == ["B", "A", "C"]
-    assert out["model_depth"][0] == pytest.approx(8000.0)
-    assert out["latitude"][2] == pytest.approx(EVENTS[2][0] + 0.01)
-    assert out["latitude"][1] == pytest.approx(EVENTS[1][0], abs=1e-5)
-    assert out["covariance"].shape == (n, 4, 4)
+    np.testing.assert_allclose(out["latitude"], [e[0] for e in EVENTS], atol=1e-5)
+    np.testing.assert_array_equal(out["trial_depth"], [8000.0, 5000.0, 3000.0])
     assert out["error_axis_length"].shape == (n, 3)
     assert len(out["pick_residual"]) == len(data["pick_time"])
     with pytest.raises(ValueError, match="all of trial_latitude"):
-        locate_arrays(**data, p_model=model, trial_latitude=[0.0] * n)
+        _hyp.locate(**data, p_model=model, vp_vs_ratio=1.73, trial_latitude=np.zeros(n))
 
 
-def test_max_iterations_is_not_a_cap():
-    """No stop before both weighting starts pass; past the limit, remark '#'."""
-    model = layered()
-    data = exact_picks(model, EVENTS)
-    n = len(EVENTS)
-    for kwargs, iterations in (
-        ({}, 5),  # weighting starts at iteration 4
-        (
-            {
-                "distance_weighting": (1, 50000.0, 1.0, 3.0),
-                "residual_weighting": (1, 0.16, 1.5, 3.0),
-            },
-            2,
-        ),
-    ):
-        out = locate_arrays(**data, p_model=model, max_iterations=1, **kwargs)
-        np.testing.assert_array_equal(out["iterations"], [iterations] * n)
-        assert out["remark"].tolist() == ["#"] * n
-    out = locate_arrays(**data, p_model=model)
-    assert (out["iterations"] < 20).all()
-    assert out["remark"].tolist() == [" "] * n
+def test_itrlim_gives_the_remark():
+    data = exact_picks(layered(), EVENTS)
+    kw = dict(p_model=layered(), vp_vs_ratio=1.73)
+    short, usual = _hyp.locate(**data, **kw, itrlim=1), _hyp.locate(**data, **kw)
+    assert short["remark"].to_pylist() == ["#"] * len(EVENTS)
+    assert usual["remark"].to_pylist() == [" "] * len(EVENTS)
 
 
 def test_s_models_and_delays():
     model = layered()
     data = exact_picks(model, EVENTS[:1], vp_vs_ratio=1.8)
-    out = locate_arrays(**data, p_model=model, vp_vs_ratio=1.8, **TIGHT)
+    out = _hyp.locate(**data, p_model=model, vp_vs_ratio=1.8, **TIGHT)
     assert np.abs(out["pick_residual"]).max() < 1e-3
     p = model.parameters()
     s_model = CrustModel.layered(p["velocity"] / 1.8, p["top"])
-    same = locate_arrays(**data, p_model=model, s_model=s_model, **TIGHT)
+    same = _hyp.locate(**data, p_model=model, s_model=s_model, **TIGHT)
     np.testing.assert_allclose(same["pick_residual"], out["pick_residual"], atol=1e-6)
-    delayed = locate_arrays(
+    delayed = _hyp.locate(
         **data,
         p_model=model,
         vp_vs_ratio=1.8,
@@ -419,69 +433,19 @@ def test_s_models_and_delays():
     np.testing.assert_allclose(delayed["pick_delay"], 0.1)
 
 
-def test_helpers(dataset):
-    assert STATUS[0] == "located"
-    assert weight_code(float("nan"), (0.1, 0.2)) == 0
-    assert weight_code(0.15, (0.1, 0.2)) == 1
-    assert weight_code(1.0, (0.1, 0.2)) == 4
-    assert DEFAULTS["trial_depth"] is None  # an event's own depth, else 5000 m
-    assert HYPOINVERSE_DEFAULTS["trial_depth"] == 7000.0
-    assert "use_catalog_trial" not in HYPOINVERSE_DEFAULTS
-    # The preset passes as keywords to both layers; there is no switch.
-    for function in (locate, locate_arrays):
-        assert set(HYPOINVERSE_DEFAULTS) <= set(inspect.signature(function).parameters)
-        assert "hypoinverse_defaults" not in inspect.signature(function).parameters
-    m = layered_model(dataset.model, "s")
+def test_the_models_of_a_table(dataset):
+    m = crust_model(dataset.model, "S")
     np.testing.assert_allclose(m.parameters()["velocity"], dataset.model.vs)
-    with pytest.raises(ValueError, match="wave"):
-        layered_model(dataset.model, "X")
-    with pytest.raises(ValueError, match="one-dimensional"):
-        locate_arrays(np.zeros((2, 2)), [0.0], [0.0], [0], [], [], [], [], p_model=m)
 
 
 def test_time_scale_is_preserved():
     model = layered()
     data = exact_picks(model, EVENTS[:1])
-    out = locate_arrays(**data, p_model=model, **TIGHT)
+    out = _hyp.locate(**data, p_model=model, vp_vs_ratio=1.73, **TIGHT)
     t0 = EVENTS[0][3]
     assert UTCDateTime(out["origin_time"][0]) - UTCDateTime(t0) == pytest.approx(
         0, abs=1e-3
     )
-
-
-def test_singular_values_are_of_hypoinverse_scaled_derivatives():
-    """`singular_values` are those of Hypoinverse's weighted derivative
-    matrix, rebuilt here: an origin-time column of weights (no unit) and
-    spatial columns in s/km. No SI unit applies (Conventions, Known
-    departures), so they must not be rescaled."""
-    model = layered()
-    data = exact_picks(model, EVENTS[:1])
-    p = data["pick_phase"] == 0
-    for key in ("pick_station", "pick_phase", "pick_time", "pick_weight_code"):
-        data[key] = data[key][p]
-    data["event_offsets"] = np.array([0, p.sum()])
-    out = locate_arrays(**data, p_model=model, **TIGHT)
-    assert out["status"].tolist() == [0]
-    ray = model.ray(
-        out["pick_distance"],
-        np.full(p.sum(), out["model_depth"][0]),
-        data["station_elevation"][data["pick_station"]],
-    )
-    w, az = out["pick_weight"], np.radians(out["pick_azimuth"])
-    dtdr, dtdz = 1000.0 * ray["dtdr"], 1000.0 * ray["dtdz"]  # s/km
-    a = np.column_stack([w, -dtdr * np.cos(az) * w, -dtdr * np.sin(az) * w, dtdz * w])
-    s = out["singular_values"][0]
-    assert np.count_nonzero(s) == 4  # depth solved for
-    np.testing.assert_allclose(s, np.linalg.svd(a, compute_uv=False), rtol=1e-9)
-    # `eigtol` is on the same scale: only singular values above it count
-    assert out["n_free"].tolist() == [4]
-    for n in (3, 2, 1):
-        cut = float(np.sqrt(s[n - 1] * s[n]))
-        assert s[n] < cut < s[n - 1]
-        few = locate_arrays(**data, p_model=model, **{**TIGHT, "eigtol": cut})
-        kept = few["singular_values"][0] > cut
-        assert few["n_free"].tolist() == [np.count_nonzero(kept)]
-        assert few["n_free"][0] < 4
 
 
 def station_table(dataset, elevation) -> pd.DataFrame:
@@ -531,30 +495,30 @@ def test_a_given_trial_depth_counts_for_every_event(dataset):
         out = locate(cat, dataset.inventory, dataset.model, **kw)
         return hp.origin_table(out)[column].to_numpy()
 
-    held = depths("model_depth", trial_depth=8000.0, fix_depth=True)
+    held = depths("model_depth", trial_depths=8000.0, fix_depth=True)
     np.testing.assert_array_equal(held, 8000.0)
     # without iterations a location stays near its start
-    own = depths(max_iterations=0)
-    given = depths(max_iterations=0, trial_depth=30000.0)
+    own = depths(settings={"itrlim": 0})
+    given = depths(settings={"itrlim": 0}, trial_depths=30000.0)
     assert (np.abs(given - own) > 1000.0).all()
 
 
-def test_picks_of_a_large_uncertainty_are_counted(dataset):
+def test_picks_of_a_large_uncertainty_have_the_weight_0(dataset):
     """They get code 4, which Hypoinverse does not use."""
     cat = T.to_tables(dataset.catalog[:1])
     is_s = (cat.picks["phase_hint"].astype(str) == "S").to_numpy()
     picks = cat.picks.assign(uncertainty=np.where(is_s, 0.5, 0.05))
-    rule = r"not used, as their uncertainty is over .* weight_thresholds \(0.4 s\)"
-    with pytest.warns(PickSkippedWarning, match=f"^{is_s.sum()} pick.*{rule}"):
-        one = locate(cat.replace(picks=picks), dataset.inventory, dataset.model)
-    limits = pd.Series(DEFAULTS["weight_thresholds"])
-    with pytest.warns(PickSkippedWarning, match=rule):
-        two = locate(
-            cat.replace(picks=picks),
-            dataset.inventory,
-            dataset.model,
-            weight_thresholds=limits,
-        )
+    one = locate(cat.replace(picks=picks), dataset.inventory, dataset.model)
+    arrivals = one.arrivals.set_index("pick_id").loc[picks["resource_id"]]
+    np.testing.assert_array_equal(arrivals["time_weight"] == 0.0, is_s)
+    assert np.isfinite(arrivals["time_residual"]).all()
+    limits = pd.Series(SETTINGS["weight_thresholds"])
+    two = locate(
+        cat.replace(picks=picks),
+        dataset.inventory,
+        dataset.model,
+        settings={"weight_thresholds": limits},
+    )
     assert one.origins["depth"].tolist() == two.origins["depth"].tolist()
 
 
@@ -606,11 +570,26 @@ def test_skipped_picks_are_named(dataset):
     assert horizontal(origin, dataset.truth.iloc[0]) < 10.0
 
 
-def test_zero_epicenter_and_stopped_far(dataset):
+def test_no_uncertainty_where_nothing_resolves_the_depth():
+    """It was exactly 0 with an ``eigtol`` of 0, which is an error now."""
+    ex = make_synthetic(
+        n_events=2, n_stations=9, depth_range=(100.0, 200.0), station_radius=8000.0
+    )
+    model = velocity.layered_model([0.0, 20000.0], [5000.0, 7000.0], [2900.0, 4000.0])
+    kw = dict(trial_depths=0.0)
+    with pytest.raises(ValueError, match="eigtol: must be finite and positive"):
+        locate(ex.catalog, ex.inventory, model, settings={"eigtol": 0.0}, **kw)
+    tiny = {"eigtol": 1e-300, "dxfix": 1e5}
+    out = hp.origin_table(locate(ex.catalog, ex.inventory, model, settings=tiny, **kw))
+    assert out[["depth_uncertainty", "horizontal_uncertainty"]].isna().all(axis=None)
+
+
+def test_no_epicentre_and_stopped_far(dataset):
+    """An event without an epicentre starts below its earliest station."""
     cat = to_catalog(dataset.catalog[:2])
     for event in cat:
-        event.preferred_origin().latitude = 0.0
-        event.preferred_origin().longitude = 0.0
+        event.preferred_origin().latitude = None
+        event.preferred_origin().longitude = None
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         out = locate(cat, dataset.inventory, dataset.model)
@@ -618,10 +597,13 @@ def test_zero_epicenter_and_stopped_far(dataset):
         assert horizontal(event.preferred_origin(), truth) < 10.0
     with pytest.warns(LocationFailedWarning, match=r"2 event\(s\).*d2far"):
         far = locate(
-            dataset.catalog[:2], dataset.inventory, dataset.model, d2far=1000.0
+            dataset.catalog[:2],
+            dataset.inventory,
+            dataset.model,
+            settings={"d2far": 1000.0},
         )
     assert all(len(ev.origins) == 1 for ev in far)
-    with pytest.warns(LocationFailedWarning, match="fewer weighted readings"):
+    with pytest.warns(LocationFailedWarning, match="fewer than min_picks picks"):
         few = locate(
             dataset.catalog[:1], dataset.inventory, dataset.model, min_picks=50
         )
@@ -641,7 +623,7 @@ def test_values_against_the_truth(dataset):
             cat,
             dataset.inventory,
             dataset.model,
-            residual_weighting=(99, 0.16, 1.5, 3.0),
+            settings={"itrres": 99},
         )
     truth = dataset.truth.iloc[0]
     origin = out[0].preferred_origin()
@@ -670,45 +652,100 @@ def test_values_against_the_truth(dataset):
     assert 30.0 < origin.depth_errors.uncertainty < 3000.0
 
 
-def test_keywords(dataset):
-    cat = dataset.catalog[:1]
-    for key, value, hint in [
-        ("commands", ["DIS 4 50 1 3"], r"distance_weighting=\(4, 50000, 1, 3\)"),
-        ("workdir", "x", "in memory"),
-        ("timeout", 1.0, "no program"),
-        ("nope", 1, "unexpected keyword argument 'nope'"),
+def test_options_that_contradict_each_other(dataset):
+    inputs = dataset.catalog[:1], dataset.inventory
+    p = crust_model(dataset.model, "P")
+    for model, kw, message in [
+        (dataset.model, dict(trial_depths=-1000.0), "trial_depths"),
+        (dataset.model, dict(full_weight_distance=-1.0), "full_weight_distance"),
+        (dataset.model, dict(start_from="origin"), "start_from: must be 'catalog'"),
+        (
+            dataset.model,
+            dict(start_from="station", fix_depth=True),
+            "fix_depth: give the depth, trial_depths",
+        ),
+        (dataset.model, dict(settings={"itrlim": -1}), "itrlim"),
+        (dataset.model, dict(vp_vs_ratio=1.7), "own S velocities"),
+        (dataset.model, dict(s_velocity_model=p), "own S velocities"),
+        (dataset.model.drop(columns="vs"), {}, "has no vs: give vp_vs_ratio"),
+        (p, {}, "either vp_vs_ratio or s_velocity_model"),
+        (p, dict(vp_vs_ratio=1.7, s_velocity_model=p), "either vp_vs_ratio or"),
     ]:
-        with pytest.raises(TypeError, match=hint):
-            locate(cat, dataset.inventory, dataset.model, **{key: value})
-    with pytest.raises(ValueError, match="trial"):
-        locate(cat, dataset.inventory, dataset.model, trial_depth=-1000.0)
-    with pytest.raises(ValueError, match="distance_weighting"):
-        locate(cat, dataset.inventory, dataset.model, distance_weighting=(1, 2))
-    # Every setting of DEFAULTS is a keyword; passing the defaults changes
-    # nothing (vp_vs_ratio and s_offset apply to CrustModel models).
-    settings = dict(DEFAULTS)
-    p_model = layered_model(dataset.model, "P")
-    for model, keep in ((dataset.model, False), (p_model, True)):
-        given = {
-            k: v
-            for k, v in settings.items()
-            if keep or k not in ("vp_vs_ratio", "s_offset")
-        }
-        a = locate(cat, dataset.inventory, model, **given)
-        b = locate(cat, dataset.inventory, model)
-        oa, ob = a[0].preferred_origin(), b[0].preferred_origin()
-        assert (oa.latitude, oa.longitude, oa.depth) == (
-            ob.latitude,
-            ob.longitude,
-            ob.depth,
+        with pytest.raises(ValueError, match=message):
+            locate(*inputs, model, **kw)
+
+
+def test_settings(dataset):
+    """Giving every setting its default changes nothing; an unknown one, an
+    option, or one that the model does not use is an error."""
+    inputs = dataset.catalog[:1], dataset.inventory
+    p = crust_model(dataset.model, "P")
+    for model, kw, unused in (
+        (dataset.model, {}, {"posb"}),
+        (p, {"vp_vs_ratio": 1.75}, set()),
+    ):
+        given = {k: v for k, v in SETTINGS.items() if k not in unused}
+        (a,), (b,) = (
+            hp.origin_table(locate(*inputs, model, settings=s, **kw))[
+                ["latitude", "longitude", "depth"]
+            ].values.tolist()
+            for s in (given, None)
         )
+        assert a == b
+    # S arrivals are later by posb, which the depth takes up
+    one, two = (
+        hp.origin_table(locate(*inputs, p, vp_vs_ratio=1.75, settings={"posb": posb}))[
+            "depth"
+        ][0]
+        for posb in (0.0, 0.3)
+    )
+    assert abs(one - two) > 100.0
+    for function in (locate, legacy.locate):
+        with pytest.raises(
+            TypeError, match=r"itrlim is no option of locate\(\): .*settings={"
+        ):
+            function(*inputs, dataset.model, itrlim=30)
+        with pytest.raises(TypeError, match="unexpected keyword argument 'nope'"):
+            function(*inputs, dataset.model, nope=30)
+    for settings in ({"posb": 0.1}, {"min_picks": 5}, {"nope": 1}):
+        with pytest.raises((TypeError, ValueError), match=next(iter(settings))):
+            locate(*inputs, dataset.model, settings=settings)
 
 
-def test_crust_models(dataset):
+@pytest.mark.parametrize("kind", ["table", "csv", "parquet"])
+def test_a_table_without_vs(dataset, tmp_path, kind):
+    """``vp_vs_ratio`` gives its S velocities; without it the error says so."""
+    model = dataset.model.drop(columns="vs")
+    want = dataset.model.assign(vs=dataset.model["vp"] / 1.75)
+    inputs = dataset.catalog[:2], dataset.inventory
+    if kind != "table":
+        path = tmp_path / f"model.{kind}"
+        for table, file in ((model, path), (want, whole := tmp_path / f"whole.{kind}")):
+            table.to_csv(file, index=False) if kind == "csv" else table.to_parquet(file)
+        model = path
+        with pytest.raises(ValueError, match="own S velocities"):
+            locate(*inputs, whole, vp_vs_ratio=1.75)
+        with pytest.raises(TypeError, match=r"^s_velocity_model: got str\. There"):
+            locate(*inputs, str(model), s_velocity_model=str(model))
+    with pytest.raises(ValueError, match="has no vs: give vp_vs_ratio"):
+        locate(*inputs, model)
+    for ratio in (0.0, -1.7, np.nan, np.inf):
+        with pytest.raises(ValueError, match="vp_vs_ratio: must be finite and pos"):
+            locate(*inputs, model, vp_vs_ratio=ratio)
+    got, own = (
+        hp.origin_table(locate(*inputs, m, **kw)).query("preferred")
+        for m, kw in ((model, {"vp_vs_ratio": 1.75}), (want, {}))
+    )
+    assert len(got) == 2
+    for name in ("latitude", "longitude", "depth"):
+        assert got[name].tolist() == own[name].tolist()
+
+
+def test_crust_models(dataset, tmp_path):
     cat = dataset.catalog[:1]
     base = locate(cat, dataset.inventory, dataset.model)[0].preferred_origin()
-    p, s = layered_model(dataset.model, "P"), layered_model(dataset.model, "S")
-    crh = io.read_crh(text=written(io.write_crh, "P", p))
+    p, s = (crust_model(dataset.model, wave) for wave in "PS")
+    crh = io.read_crh(text=written(io.write_crh, dataset.model))
     for kwargs in [
         dict(velocity_model=p, s_velocity_model=s),
         dict(velocity_model=crh, s_velocity_model=s),
@@ -717,7 +754,6 @@ def test_crust_models(dataset):
             vp_vs_ratio=float(
                 np.mean(dataset.model.vp.values / dataset.model.vs.values)
             ),
-            s_offset=0.0,
         ),
     ]:
         origin = locate(cat, dataset.inventory, **kwargs)[0].preferred_origin()
@@ -725,8 +761,25 @@ def test_crust_models(dataset):
         assert origin.depth == pytest.approx(base.depth, abs=100.0)
     with pytest.raises(ValueError, match="own S velocities"):
         locate(cat, dataset.inventory, dataset.model, vp_vs_ratio=1.7)
-    with pytest.raises(TypeError, match="velocity_model: must be"):
-        locate(cat, dataset.inventory, 1)
+    file = written(io.write_crh, dataset.model).encode()
+    (tmp_path / "p.crh").write_bytes(file)
+    for pair in (
+        dict(velocity_model=1),
+        dict(velocity_model=p, s_velocity_model=file),
+        dict(velocity_model=tmp_path / "p.crh", s_velocity_model=p),
+    ):
+        with pytest.raises(TypeError, match=r"velocity_model: got .* a table"):
+            locate(cat, dataset.inventory, **pair)
+    x = np.array([0.0, 1e4])
+    v = np.full((2, 2, 2), 5000.0)
+    frame = "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
+    grid = velocity.velocity_grid(v, v / 2, x=x, y=x, depth=x, projection=frame)
+    for pair in (
+        dict(velocity_model=grid),
+        dict(velocity_model=p, s_velocity_model=grid),
+    ):
+        with pytest.raises(ValueError, match=r"1D velocity models only.*nonlinloc"):
+            locate(cat, dataset.inventory, **pair)
     # S velocities are only needed for S picks.
     m = dataset.model
     slow = velocity.layered_model(m.depth, m.vp, np.full(len(m.vp), 0.5))  # < 1 m/s
@@ -765,8 +818,7 @@ def test_docstrings_document_every_parameter(name):
     assert returns and not returns[0][0].isspace(), name
 
 
-@pytest.mark.parametrize("keyword", ["velocity_model", "s_velocity_model"])
-def test_a_3d_velocity_model_is_refused(dataset, keyword):
+def test_a_3d_velocity_model_is_refused(dataset):
     """Hypoinverse takes 1D models only and names the alternative."""
     grid = velocity.layered_to_grid(
         dataset.model,
@@ -775,12 +827,11 @@ def test_a_3d_velocity_model_is_refused(dataset, keyword):
         [0.0, 1.0],
         "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0",
     )
-    models = {"velocity_model": dataset.model, keyword: grid}
     match = (
         "Hypoinverse supports 1D velocity models only; .*seis.locate.nonlinloc.locate"
     )
     with pytest.raises(ValueError, match=match):
-        locate(dataset.catalog, dataset.inventory, **models)
+        locate(dataset.catalog, dataset.inventory, grid)
 
 
 def test_origin_table(dataset, tmp_path):
@@ -825,20 +876,19 @@ def test_origin_table(dataset, tmp_path):
         assert len(hp.origin_table(odd)) == 3
     # Origins of other methods are left out.
     assert hp.origin_table(dataset.catalog).empty
-    both = locate(cat, dataset.inventory, dataset.model, max_iterations=0)
+    both = locate(cat, dataset.inventory, dataset.model, settings={"itrlim": 0})
     assert len(hp.origin_table(both)) == 6
     assert hp.origin_table(both)["preferred"].sum() == 3
 
 
-def test_origin_table_reads_older_and_missing_comments(dataset):
+def test_origin_table_reads_missing_comments(dataset):
     cat = locate(dataset.catalog[:3], dataset.inventory, dataset.model)
     tables = T.to_tables(cat)
     origins = tables.origins.copy()
     rows = np.flatnonzero(origins["method_id"].str.endswith("/hypoinverse"))
-    # Earlier seis wrote the model depth in km to 0.01 km and the datum to 1 m;
-    # without comments the columns are missing.
+    # Without comments the columns are missing.
     origins.at[rows[0], "comments"] = (
-        "Hypoinverse model depth 2.45 km, depth datum 710 m",
+        "Hypoinverse model depth 2450.000 m, depth datum 710.000 m",
         "Hypoinverse remark: #",
         "Hypoinverse quality: C",
     )
@@ -869,32 +919,17 @@ def test_origin_table_reads_older_and_missing_comments(dataset):
 
 
 def test_remarks_are_the_engines_codes():
-    # The codes locate_arrays gives (Remark::code in the crate).
-    assert set(hp.REMARKS) == set(" #-XO")
-    assert hp.REMARKS["X"].startswith("hypocenter fixed")
-    assert hp.REMARKS["O"].startswith("origin time fixed")
+    # Remark::code in the crate, but for the blank and those of fix codes
+    assert set(REMARKS) == set("#-")
 
 
-def test_depth_type_is_operator_assigned_only_where_held(dataset):
-    # With max_iterations=0 the first step solves for depth too (as the
-    # original does with CON 0), so a fixed depth can move: not held.
-    kw = dict(fix_depth=True, use_catalog_trial=False, trial_depth=9000.0)
+def test_a_held_depth_is_operator_assigned(dataset):
+    kw = dict(fix_depth=True, start_from="station", trial_depths=9000.0)
     held = hp.origin_table(
         locate(dataset.catalog[:2], dataset.inventory, dataset.model, **kw)
     )
-    moved = hp.origin_table(
-        locate(
-            dataset.catalog[:2],
-            dataset.inventory,
-            dataset.model,
-            max_iterations=0,
-            **kw,
-        )
-    )
     assert (held["model_depth"] == 9000.0).all()
     assert (held["depth_type"] == "operator assigned").all()
-    assert (moved["model_depth"] != 9000.0).all()
-    assert (moved["depth_type"] == "from location").all()
 
 
 def _delayed(catalog, delays):
@@ -962,7 +997,6 @@ def test_station_delays_only_where_listed(dataset):
     assert set(zip(delayed["station"], delayed["phase"], strict=True)) == {
         ("S000", "P")
     }
-    assert DEFAULTS["delays"] == ()
 
 
 @pytest.mark.parametrize(
@@ -1030,126 +1064,6 @@ def test_station_delays_of_unpicked_stations_are_fine(dataset):
     locate(cat[:1], dataset.inventory, dataset.model, delays=[("S000", "P", 0.1)])
 
 
-def other_minimum(catalog, data, **kw) -> list[str]:
-    """The messages of the `PoorFitWarning` of a location."""
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        hp.locate(catalog, data.inventory, data.model, **kw)
-    return [str(w.message) for w in caught if w.category is PoorFitWarning]
-
-
-def shallow_events(n_events: int):
-    """Events at depths of 20 to 300 m, for which the usual start is a bad one."""
-    vp = np.array([4500.0, 5600.0, 6100.0, 6700.0, 7900.0])
-    tops = [0.0, 3000.0, 10000.0, 20000.0, 32000.0]
-    return make_synthetic(
-        n_events=n_events,
-        n_stations=14,
-        model=velocity.layered_model(tops, vp, vp / 1.75),
-        station_radius=60000.0,
-        depth_range=(20.0, 300.0),
-        pick_noise=0.03,
-        seed=5,
-    )
-
-
-def test_shallow_events_at_a_wrong_depth_warn():
-    """From the default start, Hypoinverse leaves shallow earthquakes
-    kilometres too deep, with small uncertainties, at an RMS that another start
-    improves clearly: one warning names them. Starts that find them give none."""
-    data = shallow_events(8)
-    truth = data.truth.set_index("event_id")["depth"]
-    with pytest.warns(PoorFitWarning) as caught:
-        table = hp.origin_table(
-            hp.locate(data.catalog, data.inventory, data.model, use_catalog_trial=False)
-        ).set_index("event_id")
-    wrong = table.index[(table["depth"] - truth).abs() > 2000.0]
-    assert len(wrong) >= 5
-    assert (table.loc[wrong, "depth_uncertainty"] < 1500.0).all()
-    (message,) = [str(w.message) for w in caught if w.category is PoorFitWarning]
-    assert message.startswith(f"{len(wrong)} event(s) for which another start")
-    assert "the lower RMS need not be the right one" in message
-
-    starts = dict(use_catalog_trial=False, trial_depth=[500.0, 5000.0, 12000.0])
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        good = hp.origin_table(
-            hp.locate(data.catalog, data.inventory, data.model, **starts)
-        ).set_index("event_id")
-    assert (good["depth"] - truth).abs().max() < 300.0
-    for i in wrong:  # both depths and their RMS
-        said = message.partition(f"{i} (")[2].partition(")")[0]
-        given, other = (
-            f"{t.at[i, 'depth']:.0f} m, RMS {t.at[i, 'standard_error']:.2g} s"
-            for t in (table, good)
-        )
-        assert said == f"given {given}; other {other}"
-    # a depth that is held, or a location without iterations, has no start
-    held = dict(trial_depth=8000.0, fix_depth=True)
-    assert other_minimum(data.catalog, data, **held) == []
-    assert other_minimum(data.catalog, data, max_iterations=0) == []
-
-
-MINIMUM_SCRIPT = """
-import pickle, sys, warnings
-import seis.locate.hypoinverse as hp
-from seis.warnings import PoorFitWarning
-from seis.core import to_tables
-from shared import make_synthetic
-from test_hypoinverse_api import shallow_events
-
-def run(data, **kw):
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        out = to_tables(hp.locate(data.catalog, data.inventory, data.model, **kw))
-    tables = {n: getattr(out, n) for n in ("events", "origins", "picks", "arrivals")}
-    # repr gives every bit of a float; the ids of a run are random
-    columns = {f"{n}.{c}": repr(t[c].to_list()) for n, t in tables.items() for c in t}
-    for name in ("events.preferred_origin_id", "origins.resource_id",
-                 "origins.creation_time", "arrivals.origin_id",
-                 "arrivals.resource_id", "arrivals.creation_time"):
-        del columns[name]
-    return columns, [w.category is PoorFitWarning for w in caught]
-
-check, results = hp.core._warn_other_minimum, []
-for data in (shallow_events(8), make_synthetic(n_events=12, pick_noise=0.05, seed=8)):
-    for kw in ({}, {"use_catalog_trial": False}):
-        hp.core._warn_other_minimum = check
-        on = run(data, **kw)
-        hp.core._warn_other_minimum = lambda *args: None
-        results.append((on, run(data, **kw)))
-sys.stdout.buffer.write(pickle.dumps(results))
-"""
-
-
-def test_the_second_starts_change_no_result():
-    """Every value of the located tables (but the random ids and the times of
-    creation) is the same bit for bit with the check and without it, where it
-    warns and where it does not, on one thread and on the default number."""
-    here = Path(__file__).parent
-    one, _ = run_with_threads(
-        MINIMUM_SCRIPT, threads=("1", None), path=[here, here.parent]
-    )
-    for (with_check, warned), (without, silent) in one:
-        assert with_check == without
-        assert "nan" not in with_check["origins.depth"]
-        assert silent == []
-        assert warned in ([], [True])
-    assert [len(on[1]) for on, _ in one][1:] == [1, 0, 0]
-
-
-def test_a_start_that_stops_far_from_the_stations_is_no_other_minimum():
-    """`locate()` would refuse it, so the warning does not name it."""
-    data = shallow_events(120)
-    event = data.catalog[110:111]  # a warning lists 20 events at most
-    kw = dict(use_catalog_trial=False)
-    (anywhere,) = other_minimum(event, data, **kw)
-    assert "event/110 (" in anywhere
-    with warnings.catch_warnings():  # located all the same, so no other warning
-        warnings.simplefilter("error")
-        hp.locate(event, data.inventory, data.model, d2far=15000.0, **kw)
-
-
 KM_MODELS = {
     "layered": lambda: CrustModel.layered(np.array([5.0, 6.0]), np.array([0.0, 4e3])),
     "linear_gradient": lambda: CrustModel.linear_gradient(6.0, 0.0001),
@@ -1170,20 +1084,16 @@ KM_MODELS = {
 
 @pytest.mark.parametrize("kind", KM_MODELS)
 def test_models_in_km_per_s_are_refused(kind, dataset):
-    """Whatever the kind of the model, for P and for S, and from arrays too."""
+    """Whatever the kind of the model, for P and for S."""
     model = KM_MODELS[kind]()
     assert model.kind == kind
-    good, data = layered(), exact_picks(layered(), EVENTS[:1])
+    good = layered()
     rule = r"must be in m/s, got at most 6 \(km/s\?\)"
     catalog, stations = dataset.catalog, dataset.inventory
     with pytest.raises(ValueError, match=f"^velocity_model: {rule}"):
-        locate(catalog, stations, model)
+        locate(catalog, stations, model, vp_vs_ratio=1.73)
     with pytest.raises(ValueError, match=f"^s_velocity_model: {rule}"):
         locate(catalog, stations, good, s_velocity_model=model)
-    with pytest.raises(ValueError, match=f"^p_model: {rule}"):
-        locate_arrays(**data, p_model=model)
-    with pytest.raises(ValueError, match=f"^s_model: {rule}"):
-        locate_arrays(**data, p_model=good, s_model=model)
 
 
 def test_the_check_of_the_units_copies_no_table(monkeypatch):
@@ -1195,30 +1105,100 @@ def test_the_check_of_the_units_copies_no_table(monkeypatch):
 
     monkeypatch.setattr(hp.core, "CrustModel", Model)
     model = Model()
-    assert hp.core._models(model, None, None, None) == (model, {})
+    assert hp.core._models(model, None, 1.7) == (model, {"vp_vs_ratio": 1.7})
 
 
-@pytest.mark.parametrize("noise", [0.0, 0.05])
-def test_well_located_events_have_no_other_minimum(noise):
-    data = make_synthetic(n_events=40, pick_noise=noise, seed=8)
-    assert other_minimum(data.catalog, data) == []
-    assert other_minimum(data.catalog, data, use_catalog_trial=False) == []
+def test_shallow_events_need_a_shallow_start():
+    """From the default start Hypoinverse leaves shallow earthquakes kilometres
+    too deep; the guide says to try a start at 500 m."""
+    vp = np.array([4500.0, 5600.0, 6100.0, 6700.0, 7900.0])
+    data = make_synthetic(
+        n_events=8,
+        n_stations=14,
+        model=velocity.layered_model(
+            [0.0, 3000.0, 10000.0, 20000.0, 32000.0], vp, vp / 1.75
+        ),
+        station_radius=60000.0,
+        depth_range=(20.0, 300.0),
+        pick_noise=0.03,
+        seed=5,
+    )
+
+    def errors(**kw):
+        out = locate(
+            data.catalog, data.inventory, data.model, start_from="station", **kw
+        )
+        return np.abs(hp.origin_table(out)["depth"] - data.truth["depth"])
+
+    assert (errors() > 2000.0).sum() >= 5
+    for depths in (500.0, [500.0, 5000.0, 12000.0]):
+        assert errors(trial_depths=depths).max() < 300.0
 
 
-def test_a_gradient_model_has_second_starts_too(monkeypatch):
-    """The second starts lie below the model's top, wherever it is."""
-    data = make_synthetic(n_events=3, seed=8)
-    model = CrustModel.linear_gradient(5500.0, 0.05, reference_elevation=-2000.0)
-    starts, engine = [], hp.core._hyp.locate
+def test_exported_files_are_the_inputs(dataset, tmp_path):
+    """The files of the writers, read back, give the same locations but for the
+    0.01 s of the times; and they are those of the reference wrapper."""
+    cat = dataset.catalog
+    io.write_archive(cat, dataset.inventory, tmp_path / "a.phs")
+    io.write_stations(dataset.inventory, tmp_path / "a.sta")
+    for wave in "PS":
+        io.write_crh(dataset.model, tmp_path / f"{wave}.crh", wave=wave)
+    again, stations, _ = io.read_inputs(tmp_path / "a.sta", tmp_path / "a.phs")
+    assert again.events["event_id"].tolist() == [str(k + 1) for k in range(len(cat))]
+    got = locate(
+        again, stations, tmp_path / "P.crh", s_velocity_model=tmp_path / "S.crh"
+    )
+    want = locate(cat, dataset.inventory, dataset.model)
+    got, want = hp.origin_table(got), hp.origin_table(want)
+    assert len(got) == len(want) == len(cat) > 0
+    for column, atol in (("latitude", 5e-4), ("longitude", 5e-4), ("depth", 100.0)):
+        np.testing.assert_allclose(got[column], want[column], atol=atol)
+    np.testing.assert_allclose(got["used_phase_count"], want["used_phase_count"])
+    inputs = _catalog.collect(
+        cat,
+        dataset.inventory,
+        weight_thresholds=np.array(SETTINGS["weight_thresholds"]),
+        start_from="catalog",
+    )
+    _catalog.trial_model_depths(inputs, crust_model(dataset.model, "P"))
+    kw = dict(trials_on_terminator=False, fix_depth=False)
+    write_inputs(tmp_path, inputs, dataset.inventory, dataset.model, **kw)
+    mine, theirs = (io.read_archive(tmp_path / f) for f in ("a.phs", "seis.phs"))
+    for key in mine:
+        if not key.startswith("terminator"):
+            assert len(mine[key])
+            np.testing.assert_array_equal(mine[key], theirs[key], err_msg=key)
 
-    def record(*args, **kw):
-        starts.append(kw["trial_depths"])
-        return engine(*args, **kw)
 
-    monkeypatch.setattr(hp.core._hyp, "locate", record)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        out = hp.locate(data.catalog, data.inventory, model, trial_depth=9000.0)
-    assert len(hp.origin_table(out)) == 3
-    top = model.min_depth
-    assert starts == [[9000.0], [top + 500.0], [top + 12000.0]] and top != 0.0
+def test_exports_say_what_the_files_cannot_hold(dataset, tmp_path):
+    table = channel_table(dataset.inventory)
+    moved = pd.concat([table, table[:1].assign(latitude=1.0, start_date="2030-01-01")])
+    with pytest.raises(ValueError, match=r"XX\.S000\.\.HHZ has several positions"):
+        io.write_stations(moved, tmp_path / "x")
+    delays = [("S001", "P", 0.1), ("S001", "S", 0.1)]
+    io.write_delays(delays, table, tmp_path / "x.del")
+    back = io.read_delays(tmp_path / "x.del")
+    assert (back["network"][0], back["station"][0], back["delay"][0]) == (
+        "XX",
+        "S001",
+        0.1,
+    )
+    with pytest.raises(ValueError, match=r"one delay for P and S, XX\.S001 has"):
+        io.write_delays(delays[:1], table, tmp_path / "x")
+    with pytest.raises(ValueError, match="wave: must"):
+        io.write_crh(dataset.model, tmp_path / "x", wave="Q")
+
+
+def test_delays_of_a_table(dataset):
+    """Other columns are left alone; ``delay`` beside one of a phase is an
+    error."""
+    table = pd.DataFrame({"network": ["XX"], "station": ["S001"], "elevation": [3.0]})
+    both = table.assign(p_delay=0.1, s_delay=0.2)
+    want = {("XX.S001", "P"): 0.1, ("XX.S001", "S"): 0.2}
+    assert _catalog.check_delays(both) == want
+    for column in ("p_delay", "s_delay"):
+        mixed = table.assign(delay=0.1, **{column: 0.5})
+        with pytest.raises(ValueError, match=f"for P and S, and there is {column} too"):
+            locate(dataset.catalog, dataset.inventory, dataset.model, delays=mixed)
+    with pytest.raises(ValueError, match="p_delay"):
+        locate(dataset.catalog, dataset.inventory, dataset.model, delays=table)

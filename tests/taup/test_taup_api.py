@@ -514,18 +514,6 @@ def test_travel_time_table_options(synthetic):
         taup.travel_time_table(max_depth=np.inf)
 
 
-def test_table_feeds_octo():
-    import seis.associate.octo as octo
-
-    t = taup.travel_time_table(
-        CRUST, grid_spacing=2000.0, max_distance=60000.0, max_depth=20000.0
-    )
-    table = octo.TravelTimeTable.from_times(
-        node_grid(t, "P").to_numpy(), node_grid(t, "S").to_numpy(), 2000.0
-    )
-    assert "nx=31" in repr(table) and "nz=11" in repr(table)
-
-
 def test_grids(synthetic):
     grids = taup.travel_time_grids(
         synthetic.inventory,

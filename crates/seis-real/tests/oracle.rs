@@ -164,7 +164,7 @@ fn run_port(case: &Case, legacy: bool) -> (Association, Vec<Station>, Vec<f64>) 
         ..Config::default()
     };
     if r.len() > 8 {
-        c.search_center = Some((r[7], r[8]));
+        (c.latref0, c.lonref0) = (Some(r[7]), Some(r[8]));
     }
     let model = match (&case.g, &case.table) {
         (Some(g), Some(t)) => {

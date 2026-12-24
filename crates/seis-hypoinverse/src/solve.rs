@@ -167,7 +167,26 @@ pub(crate) fn hysol(a: &[[f64; 4]], rhs: &[f64], n: usize, p: &SolveParams) -> S
     let spatial: Vec<[f64; 4]> = (1..4)
         .map(|i| [cov[i][1], cov[i][2], cov[i][3], 0.0])
         .collect();
-    let ell = svd(&spatial, 3);
+    // A direction that nothing resolves can overflow with a tiny EIGTOL: no
+    // errors then (the maxima below would be 0).
+    let errors = cov
+        .iter()
+        .flatten()
+        .all(|c| c.is_finite())
+        .then(|| ellipsoid(cov, &svd(&spatial, 3)))
+        .filter(|e| e.erh.is_finite() && e.erz.is_finite());
+    Step {
+        y,
+        nfree,
+        singular_values,
+        importance,
+        errors,
+    }
+}
+
+/// The errors of the covariance `cov` (finite) from the singular value
+/// decomposition `ell` of its spatial part.
+fn ellipsoid(cov: [[f64; 4]; 4], ell: &Svd) -> Errors {
     let mut errors = Errors {
         covariance: cov,
         axis_length: [0.0; 3],
@@ -188,13 +207,7 @@ pub(crate) fn hysol(a: &[[f64; 4]], rhs: &[f64], n: usize, p: &SolveParams) -> S
     }
     errors.erh = errors.erh.min(99.0);
     errors.erz = errors.erz.min(99.0);
-    Step {
-        y,
-        nfree,
-        singular_values,
-        importance,
-        errors: Some(errors),
-    }
+    errors
 }
 
 #[cfg(test)]
@@ -280,6 +293,9 @@ mod tests {
         }
         assert_eq!(step.y[3], 0.0);
         let e = step.errors.unwrap();
+        // A column of zeros, which nothing resolves: no errors, not 0.
+        let flat: Vec<Vec<f64>> = a.iter().map(|r| [&r[..], &[0.0]].concat()).collect();
+        assert!(hysol(&rows(&flat), &rhs, 4, &p).errors.is_none());
         // Depth is not solved for: its variance is the 999 placeholder.
         assert_eq!(e.covariance[3][3], 999.0);
         assert!((e.erz - 999f64.sqrt()).abs() < 1e-9);

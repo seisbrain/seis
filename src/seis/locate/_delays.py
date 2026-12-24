@@ -21,7 +21,11 @@ _COLUMNS = {"p_delay": "P", "s_delay": "S"}
 
 
 def check_delays(
-    delays, *, phases: Collection[str] | None = None, max_delay: float = math.inf
+    delays,
+    vp_vs_ratio: float | None = None,
+    *,
+    phases: Collection[str] | None = None,
+    max_delay: float = math.inf,
 ) -> dict[tuple[str, str], float]:
     """
     ``delays``, a sequence of ``(station, phase, delay s)``, as a mapping
@@ -29,9 +33,20 @@ def check_delays(
     station code or ``NET.STA``, a phase of ``phases`` (any phase code
     when None), a finite delay at most ``max_delay`` in size, and each
     station and phase once. A table has a row per station: ``network``,
-    ``station``, ``p_delay`` and ``s_delay`` (missing for none).
+    ``station``, ``p_delay`` and ``s_delay`` (missing for none); or ``delay``
+    in place of the two, as Hypoinverse's delay file has it: that of P and,
+    times the ``vp_vs_ratio`` where the call has one, of S.
     """
     if isinstance(delays, pd.DataFrame):
+        if "delay" in delays:
+            if both := [c for c in _COLUMNS if c in delays]:
+                raise ValueError(
+                    f"delays: the column delay is for P and S, and there is {both[0]} "
+                    "too: give one or the other"
+                )
+            p = floats(delays["delay"], "delays.delay")
+            s = p if vp_vs_ratio is None else vp_vs_ratio * p
+            delays = delays.assign(p_delay=p, s_delay=s)
         require_columns(delays, ("network", "station", *_COLUMNS), "delays")
         names = delays["network"] + "." + delays["station"]
         delays = [

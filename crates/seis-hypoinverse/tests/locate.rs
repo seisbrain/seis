@@ -411,6 +411,11 @@ fn zero_iteration_limit() {
     assert_eq!(loc.iterations, 5);
     assert_eq!(loc.remark, Remark::Convergence);
     assert!((loc.model_depth - 7.0).abs() < 0.5, "{loc:?}");
+    // (which it does at iteration 4, here from the first)
+    c.distance_weighting.start_iteration = 1;
+    c.residual_weighting.start_iteration = 1;
+    let out = locate(&c, &model, &net.stations(), &p.picks(), None).unwrap();
+    assert_eq!(out.event(0).iterations, 2);
 }
 
 #[test]
@@ -1102,8 +1107,7 @@ fn invalid_inputs_are_errors() {
     ));
     let bad_model = CrustModel::with_ratio(layered(), -1.0);
     let e = locate(&config(), &bad_model, &st, &pk, None).unwrap_err();
-    assert!(matches!(e, HypoError::InvalidModel(_)));
-    assert!(e.to_string().contains("vp_vs"));
+    assert!(e.to_string().starts_with("vp_vs_ratio: must be"), "{e}");
     let short = [1.0];
     let bad_st = Stations::new(aview1(&short), aview1(&net.lon), aview1(&net.elev));
     assert!(locate(&config(), &model, &bad_st, &pk, None).is_err());
@@ -1129,7 +1133,8 @@ fn invalid_inputs_are_errors() {
         },
         ..model.clone()
     };
-    assert!(locate(&config(), &far, &st, &pk, None).is_err());
+    let e = locate(&config(), &far, &st, &pk, None).unwrap_err();
+    assert!(e.to_string().starts_with("posb: must be"), "{e}");
     let bad_pk = Picks {
         event_offsets: aview1(&[0, 1]),
         ..pk

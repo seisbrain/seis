@@ -365,7 +365,7 @@ class TestStack:
         with pytest.warns(sw.MissingWaveformWarning) as said:
             parts = wf.stack(lags, window_length=3600)
         (text,) = texts(said)
-        assert " in 1 of 3 periods, first in that from 2024-01-01T00:00:00: " in text
+        assert " in 1 of 3 periods, first from 2024-01-01T00:00:00 on: " in text
         assert [part.get_array("n_windows").item() for part in parts] == [0, 1, 1]
         assert np.isnat(parts[0].get_array("starttime")).all()
         (stack,), (want,) = wf.stack(parts), wf.stack(lags)
@@ -383,6 +383,7 @@ class TestStack:
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             (stack,) = wf.stack(apart)
+            wf.stack([stack, stack])  # (nor when two stacks are stacked)
         assert (stack.get_array("n_windows") == 0).sum() == 8
         dead = changed(noise(1, "AB")[0], lambda data: data[0].fill(np.nan))
         with pytest.warns(sw.MissingWaveformWarning) as said:

@@ -211,7 +211,7 @@ def stack(
             lost.append(n)
     if lost:
         first = np.datetime64(periods[lost[0]][0].start, "ns").astype("M8[s]")
-        where = f" in {len(lost)} of {len(made)} periods, first in that from {first}"
+        where = f" in {len(lost)} of {len(made)} periods, first from {first} on"
         _warn.warn(
             MissingWaveformWarning,
             f"every window of some pairs was left out{where if window_length else ''}: "
@@ -409,7 +409,7 @@ class _Stack:
         at = [of[x] for of, x in zip(self.places, window.labels, strict=True)]
         pairs = np.ix_(*at)
         self.count[pairs] += np.where(good, count, 0)
-        self.given[pairs] = True
+        self.given[pairs] |= count > 0
         if start is not None and end is not None:
             most = np.iinfo(np.int64).max
             start, end = np.where(good, start, most), np.where(good, end, _NAT)

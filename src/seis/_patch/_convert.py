@@ -415,6 +415,8 @@ def _seconds_read(time):
 def _along(name: str, labels, rows: int) -> Coord:
     """The coordinate of the rows that an argument gives: a label for each or
     one for all, distances in metres where they state no units."""
+    if hasattr(labels, "as_py"):  # (a scalar of Arrow's)
+        labels = labels.as_py()
     coord = get_coord([labels] * rows if np.ndim(labels) == 0 else labels)
     if coord.shape != (rows,):
         raise ValueError(

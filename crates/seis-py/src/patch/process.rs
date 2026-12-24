@@ -73,9 +73,12 @@ fn resampled(
     if !none {
         return made;
     }
+    let rate = match dim {
+        "time" => "; a rate is written as time=(50.0, \"Hz\")",
+        _ => "",
+    };
     Err(engine::refused(format!(
-        "{dim}: an interval of {given} leaves no sample of the record; a rate is written as \
-         time=(50.0, \"Hz\")"
+        "{dim}: an interval of {given} leaves no sample of the record{rate}"
     )))
 }
 

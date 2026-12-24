@@ -181,8 +181,9 @@ class Processing(ABC):
         """
         Take the mean out along a dimension.
 
-        Float32 samples far from zero keep a small mean, as in NumPy: about
-        half a count where they are 5 million counts. `detrend()` leaves none.
+        The mean of float32 samples is rounded, as NumPy's is: far from zero,
+        as in raw records of millions of counts, a part of it can stay. Give
+        such samples as float64.
 
         Parameters
         ----------

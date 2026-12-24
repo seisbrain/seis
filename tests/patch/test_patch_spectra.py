@@ -87,6 +87,9 @@ class TestSampling:
             patch.resample(time=given)
         with pytest.raises(ValueError, match=f"^patch 1: time: .* {said}"):
             seis.Spool([waves(200_000), patch]).resample(time=given)
+        far = seis.Patch(np.ones(3), {"distance": [0.0, 1.0, 2.0]}, "distance")
+        with pytest.raises(ValueError, match=r"^distance: .* sample of the record$"):
+            far.resample(distance=100.0)
         # (one that leaves samples is right)
         assert patch.resample(time=5.0).shape == (3, 4)
         assert patch.resample(time=20.0).shape == (3, 1)

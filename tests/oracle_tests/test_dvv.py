@@ -15,7 +15,8 @@ Julia process (about a minute, most of it compilation).
 
 Tolerances, by method (the deviations are in ``crates/seis-dvv/PORTING.md``):
 
-* DTW: the same integer warping path, so the shifts are equal and dv/v
+* DTW, with the same ``b`` (SeisDvv's default is 1, seis's 10): the same
+  integer warping path, so the shifts are equal and dv/v
   and the intercept agree to rounding (1e-12), as do SeisDvv's error and
   the standard error of the line through seis's shifts. seis gives at least
   one sample over the lags of the window (PORTING.md, difference 15), so its
@@ -48,11 +49,13 @@ Tolerances, by method (the deviations are in ``crates/seis-dvv/PORTING.md``):
 * Stretching: SeisDvv refines the grid maximum on a cubic spline through
   five grid points, seis on the coefficient itself (golden section), so
   seis's dv/v correlates at least as well (checked with the coefficient
-  recomputed in numpy) and lies within half a grid step of SeisDvv's; the
-  error is Weaver et al.'s formula of each one's coefficient, so
-  SeisDvv's, rescaled to seis's coefficient, matches to 1e-9 relative
-  (for both sides also rescaled from SeisDvv's one interval of lags,
-  smallest to largest, to seis's sum over the two sides).
+  recomputed in numpy, the current trace read between its samples as seis
+  reads it) and lies within half a grid step of SeisDvv's. The error is
+  Weaver et al.'s formula, in which SeisDvv has the integral of ``t^2`` from
+  the smallest to the largest lag, and seis that integral with the lags
+  weighted by the energy of the reference (PORTING.md, difference 8). So
+  SeisDvv's matches to 1e-9 relative once it is rescaled to seis's
+  coefficient and integral.
 """
 
 from __future__ import annotations
@@ -61,6 +64,7 @@ import math
 
 import numpy as np
 import pytest
+from scipy.fft import next_fast_len
 from seis._seis import dvv as _dvv
 from shared import SEISDVV, requires_reference
 
@@ -139,10 +143,11 @@ CASES = [
     # Lag windows that end on the traces' last sample.
     ("mwcs", "coda", dict(lag_window=(20.0, 80.0), window_length=10.0)),
     ("wcc", "coda", dict(lag_window=(20.0, 80.0), window_length=10.0)),
-    ("dtw", "coda", dict(max_dvv=0.02)),
+    ("dtw", "coda", dict(max_dvv=0.02, b=1)),
     ("dtw", "noisy-coda", dict(max_dvv=0.02, b=4)),
+    ("dtw", "noisy-coda", dict(max_dvv=0.02, b=10)),
     ("dtw", "correlation", dict(side="both", max_dvv=0.02, b=2)),
-    ("dtw", "correlation", dict(side="acausal", max_dvv=0.03)),
+    ("dtw", "correlation", dict(side="acausal", max_dvv=0.03, b=1)),
 ]
 
 #: Keywords common to the cases of a method: the band, no MWCS window
@@ -349,10 +354,34 @@ def test_wcc_bound_differs_from_seisdvv_where_it_skips(oracle):
     assert safe["dvv"][0] == pytest.approx(truth, abs=5e-4)
 
 
-def _stretched_cc(reference, current, lag, samples, e):
-    """Pearson's coefficient of the reference and the current trace
-    resampled at ``lag / (1 + e)`` (numpy, flat beyond the ends)."""
-    stretched = np.interp(lag[samples] / (1 + e), lag, current)
+def _finer(current, lag, samples, max_dvv, times=32):
+    """The current trace on finer samples (numpy): the part that stretches up to
+    ``max_dvv`` read and as much again on each side, through a Fourier transform,
+    less the line through its ends; what is more fades out."""
+    ends = lag[samples[[0, -1]], None] / (1 + np.array([max_dvv, -max_dvv]))
+    first = max(math.floor((ends.min() - lag[0]) * FS), 0)
+    last = min(math.ceil((ends.max() - lag[0]) * FS), len(lag) - 1)
+    more = last - first + 1
+    before, after = min(more, first), min(more, len(lag) - 1 - last)
+    first, last = first - before, last + after
+    part, at = current[first : last + 1], np.arange(last - first + 1)
+    line = np.array([part[0], (part[-1] - part[0]) / at[-1]])
+    size = next_fast_len(len(part), real=True)
+    fade = np.ones(len(part))
+    fade[:before] = np.sin(np.pi / 2 * at[:before] / before) ** 2
+    fade[len(part) - after :] *= np.sin(np.pi / 2 * at[:after][::-1] / after) ** 2
+    spectrum = np.fft.rfft((part - line[0] - line[1] * at) * fade, size)
+    if size % 2 == 0:
+        spectrum[-1] /= 2
+    fine = np.arange(at[-1] * times + 1) / times
+    values = np.fft.irfft(spectrum, size * times)[: len(fine)] * times
+    return lag[first] + fine / FS, values + line[0] + line[1] * fine
+
+
+def _stretched_cc(reference, finer, lag, samples, e):
+    """Pearson's coefficient of the reference and the current trace, on
+    `_finer` samples, at ``lag / (1 + e)`` (flat beyond the ends)."""
+    stretched = np.interp(lag[samples] / (1 + e), *finer)
     return np.corrcoef(reference[samples], stretched)[0, 1]
 
 
@@ -377,17 +406,17 @@ def test_stretching_matches_seisdvv(oracle, k):
         or 2 * math.ceil(4 * params["max_dvv"] * params["freqmax"] * t_max) + 1
     )
     step = 2 * params["max_dvv"] / (n_stretch - 1)
-    # SeisDvv's error takes the lags from the smallest to the largest |lag|
-    # as one interval; seis integrates over each side's.
+    # SeisDvv's error has the integral of t^2 from the smallest to the largest
+    # |lag|; seis weights the lags by the energy of the reference.
     t = np.abs(lag[samples])
-    sides = [np.abs(lag[[a, a + n - 1]]) for a, n in seg]
-    span = np.sqrt(
-        (t.max() ** 3 - t.min() ** 3) / sum(s.max() ** 3 - s.min() ** 3 for s in sides)
-    )
+    energy = (reference[samples] - reference[samples].mean()) ** 2
+    weighted = np.average(t**2, weights=energy) * len(t) / FS
+    span = np.sqrt((t.max() ** 3 - t.min() ** 3) / 3 / weighted)
     for row in range(len(current)):
         mine, other = ours["dvv"][row], theirs["dvv"][row, 0]
-        cc_mine = _stretched_cc(reference, current[row], lag, samples, mine)
-        cc_other = _stretched_cc(reference, current[row], lag, samples, other)
+        finer = _finer(current[row], lag, samples, params["max_dvv"])
+        cc_mine = _stretched_cc(reference, finer, lag, samples, mine)
+        cc_other = _stretched_cc(reference, finer, lag, samples, other)
         assert cc_mine >= cc_other - 1e-12
         assert ours["cc"][row] == pytest.approx(cc_mine, abs=1e-12)
         assert abs(mine - other) <= step / 2

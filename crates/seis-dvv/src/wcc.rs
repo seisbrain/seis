@@ -135,11 +135,11 @@ fn mean_frequency(spectrum: &[Complex<f64>], df: f64) -> f64 {
     moment / total * df
 }
 
-/// The length windows are transformed at: the least from `n` of no prime
-/// factor past 5. The mean frequency of a window, and so `safe_max_dvv`, is
+/// The length that windows, and the traces of stretching, are transformed at:
+/// the least from `n` of no prime factor past 5. The mean frequency of a window, and so `safe_max_dvv`, is
 /// a sum over its bins, hence not dasrust's `transform_length`, which skips
 /// the odd ones.
-fn fft_len(n: usize) -> usize {
+pub(crate) fn fft_len(n: usize) -> usize {
     let smooth = |m: &usize| {
         let divided = |mut m: usize, p: usize| {
             while m.is_multiple_of(p) {

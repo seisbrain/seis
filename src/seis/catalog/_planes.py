@@ -125,6 +125,10 @@ def event_planes(
     All events are moved at random within their location errors ``n_trials``
     times. An event has a plane if at least 80 % of the trials gave one.
 
+    Depth errors larger than the horizontal ones make the dip too steep where a
+    fault ends within ``max_separation``, and ``normal_uncertainty`` doesn't
+    show it.
+
     Parameters
     ----------
     catalog : Catalog, Event or EventTables
@@ -225,6 +229,10 @@ def fault_planes(
     Events that are close, and have the same plane through the events around
     them, are one plane, if most trials with a random half of the events, moved
     within their location errors, find it again.
+
+    Depth errors larger than the horizontal ones and than about a tenth of
+    ``width`` make the dip too steep. From about a fifth on,
+    ``normal_uncertainty`` mostly doesn't show it.
 
     Parameters
     ----------

@@ -29,7 +29,7 @@ from seis.core import _objects, _obspy, select
 from seis.core import _pydantic as sc
 from seis.core import _schema as schema
 from seis.core import tables as T
-from seis.core._keys import PYDANTIC_SCHEMAS
+from seis.core._keys import PYDANTIC_SCHEMAS, id_string
 from seis.warnings import AdjustedWarning, DataSkippedWarning, EventSkippedWarning
 
 T0 = UTCDateTime("2024-05-01T12:00:00.123456789")
@@ -2241,6 +2241,20 @@ class TestRepeatedIdsAndReferences:
         assert out.resource_id.id == eid and source.resource_id is None
         assert len(out.origins) == 1 and out.comments[-1].text == "hi"
         assert str(out.comments[-1].resource_id.id) == f"{eid}/comment/0"
+
+    @pytest.mark.parametrize("output", ["obspy", "pydantic"])
+    def test_ids_of_new_comments(self, output):
+        """On from the highest number there is, not from how many there are."""
+        event = ev.Event(resource_id=ev.ResourceIdentifier("e"))
+        event.comments = [
+            ev.Comment(text=i, resource_id=ev.ResourceIdentifier(i))
+            for i in ("other/comment/9", "e/comment/3", "e/comment/polarity")
+        ]
+        event = event if output == "obspy" else T.to_pydantic(event)
+        results = {"events": T.new_rows("events", "p", event_id=["e"], comments="hi")}
+        out = T.output_results(event, T.to_tables(event), results)
+        ids = [id_string(c.resource_id) for c in out.comments]
+        assert ids[-1] == "e/comment/4" and len(set(ids)) == 4
 
     def test_new_rows_cells(self):
         rows = T.new_rows("events", "p", event_id=["e"], comments=[("a", "b")])

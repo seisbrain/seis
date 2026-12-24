@@ -127,7 +127,7 @@ impl Characteristic {
             Self::FilterPicker(_) => 0.0,
             _ => seis_core::stats::median(x),
         };
-        let x = &x.iter().map(|v| v - level).collect::<Vec<_>>()[..];
+        let less = || x.iter().map(|v| v - level).collect::<Vec<_>>();
         let windows = |sta: f64, lta: f64| -> Result<(usize, usize), PickError> {
             let n = (samples("sta", sta, r, 1)?, samples("lta", lta, r, 1)?);
             if sta >= lta {
@@ -141,17 +141,17 @@ impl Characteristic {
         let warm = match self {
             Self::Classic { sta, lta } => {
                 let (s, l) = windows(*sta, *lta)?;
-                sta_lta::classic(x, s, l, out)?;
+                sta_lta::classic(&less(), s, l, out)?;
                 l - 1
             }
             Self::Recursive { sta, lta } => {
                 let (s, l) = windows(*sta, *lta)?;
-                sta_lta::recursive(x, s, l, out)?;
+                sta_lta::recursive(x, level, s, l, out)?;
                 l
             }
             Self::Delayed { sta, lta } => {
                 let (s, l) = windows(*sta, *lta)?;
-                sta_lta::delayed(x, s, l, out)?;
+                sta_lta::delayed(&less(), s, l, out)?;
                 s + l + 50
             }
             Self::Carl {
@@ -161,12 +161,12 @@ impl Characteristic {
                 quiet,
             } => {
                 let (s, l) = windows(*sta, *lta)?;
-                sta_lta::carl(x, s, l, *ratio, *quiet, out)?;
+                sta_lta::carl(&less(), s, l, *ratio, *quiet, out)?;
                 l
             }
             Self::Z { sta } => {
                 let s = samples("sta", *sta, r, 1)?;
-                sta_lta::z_detect(x, s, out)?;
+                sta_lta::z_detect(&less(), s, out)?;
                 s
             }
             Self::FilterPicker(p) => {

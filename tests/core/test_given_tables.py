@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 import re
 import warnings
+from functools import partial
 
 import numpy as np
 import pandas as pd
@@ -18,7 +19,7 @@ from seis import Inventory, catalog, core, examples
 from seis.associate import _picks as associate
 from seis.associate.real import io as real
 from seis.core import velocity
-from seis.core._relative import check_differential_times
+from seis.core._relative import catalog_differential_times, check_differential_times
 from seis.core.select import phase_picks
 from seis.core.stations import StationLookup, channel_table
 from seis.core.times import to_datetime64
@@ -31,7 +32,7 @@ from seis.simulate.specfem2d.core import _stations
 from seis.source.hash._catalog import _sp_rows
 from seis.source.isola._catalog import check_station_settings
 from seis.taup.core import _layered_model
-from seis.warnings import DataSkippedWarning, RiskySettingWarning
+from seis.warnings import DataSkippedWarning, EventSkippedWarning, RiskySettingWarning
 from seis.waveform._window import _pick_table
 
 
@@ -275,6 +276,27 @@ def test_columns_that_no_table_has():
     silent(core.to_tables, more)
     silent(tables.replace, **more)
     silent(core.to_tables, {"picks": more["picks"].drop(columns="event_id")[:0]})
+
+
+@pytest.mark.parametrize(
+    ("events", "left_out", "lacks"),
+    [
+        (EVENTS.drop(columns=["latitude", "longitude"]), "abcd", "latitude, longitude"),
+        (EVENTS.drop(columns="time"), "abcd", "time"),
+        (EVENTS.assign(latitude=[37.1, *[np.nan] * 3]), "bcd", "latitude"),
+        (None, "abc", "time, latitude, longitude, depth"),
+    ],
+)
+def test_events_that_leave_no_pair(events, left_out, lacks):
+    """There are no differential times, and the warning says why."""
+    pairs = partial(catalog_differential_times, max_separation=50e3)
+    assert len(silent(pairs, {"events": EVENTS, "picks": PICKS})) == 3
+    message = (
+        f"{len(left_out)} event(s) without an origin {lacks} left out of the pairs: "
+        f"{', '.join(left_out)}"
+    )
+    given = {"events": events, "picks": PICKS}
+    assert not len(one_warning(EventSkippedWarning, message, pairs, given))
 
 
 def test_columns_that_programs_add():

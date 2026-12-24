@@ -447,13 +447,15 @@ def pick_pairs(
     max_separation, min_obs = check_pair_options(max_separation, min_obs)
     t = tables.to_tables(catalog)
     origins, usable, missing = select.usable_origins(t)
-    # Only the depth is missing: worth a warning. An event without a time
-    # or an epicentre was never located.
+    # Only the depth is missing: worth a warning. An event without a time or an
+    # epicentre was never located, which is news where that leaves no pair.
     located = ~(missing["time"] | missing["latitude"] | missing["longitude"])
+    lost = ~usable & (located | (usable.sum() < 2))
+    lacks = ", ".join(name for name, rows in missing.items() if rows[lost].any())
     _warn.warn_events(
         EventSkippedWarning,
-        "without an origin depth left out of the pairs",
-        origins["event_id"][located & ~usable],
+        f"without an origin {lacks} left out of the pairs",
+        origins["event_id"][lost],
     )
     origins = origins[usable].set_index("event_id", drop=False)
     if len(origins) < 2:  # no pair, so no picks to read (and to warn of)
@@ -508,8 +510,9 @@ def catalog_differential_times(
 
     The pairs: every two events whose reference origins
     (`seis.core.select.usable_origins()`: they need a time, latitude,
-    longitude and depth; events that lack only the depth are left out with an
-    `seis.warnings.EventSkippedWarning`) lie within
+    longitude and depth; an `seis.warnings.EventSkippedWarning` names the
+    events left out that lack only the depth, or all of them where fewer than
+    two events remain) lie within
     ``max_separation`` of each other, with the P and S phases picked at
     the same network and station by both events (the first pick of a
     station and phase in an event counts, `seis.core.select.first_picks()`),
@@ -562,7 +565,9 @@ def catalog_differential_times(
     Warns
     -----
     EventSkippedWarning
-        Events whose reference origin has no depth, left out.
+        Events whose reference origin has no depth, left out; where fewer than
+        two events remain, also those without a time, latitude or longitude. It
+        names the columns that are missing or empty.
     PickSkippedWarning
         Picks left out: rejected, without a time or a station code, or of a
         phase that seis does not know (`seis.core.select.phase_picks()`).

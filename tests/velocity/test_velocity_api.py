@@ -331,6 +331,26 @@ def test_a_start_model_that_is_too_fast():
     assert all(off < 0.02 and abs(deeper) < 40.0 for off, deeper in wrong[1:])
 
 
+def test_a_start_model_of_one_velocity():
+    """Slower or faster in all layers together it remains one velocity, and
+    from there the search ends with the upper layers too fast."""
+    tops = [0.0, 2000.0, 5000.0, 10000.0]
+    earth = velocity.layered_model(
+        tops, [4600.0, 5500.0, 6000.0, 6400.0], [2450.0, 3050.0, 3400.0, 3630.0]
+    )
+    ex = examples.make_synthetic(
+        n_events=80, model=earth, pick_noise=0.0, depth_range=(1000.0, 15000.0), seed=0
+    )
+    start = velocity.layered_model(tops, [6000.0] * 4, [3460.0] * 4)
+    data = SimpleNamespace(tables=ex.catalog, inventory=ex.inventory, start=start)
+    wrong = []
+    for n_trials in (0, 20):
+        model, *_ = quiet(data, n_trials=n_trials)
+        velocities = model[["vp", "vs"]] / earth[["vp", "vs"]] - 1.0
+        wrong.append(np.abs(velocities).max(axis=None))
+    assert wrong[0] > 0.2 and wrong[1] < 0.03
+
+
 def test_wrong_tops(few):
     """They change the uncertainties, not the velocities, nor the tops."""
     held = quiet(few, n_trials=10)[0]

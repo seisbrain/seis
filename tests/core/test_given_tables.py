@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 import re
 import warnings
+from functools import partial
 
 import numpy as np
 import pandas as pd
@@ -18,7 +19,7 @@ from seis import Inventory, catalog, core, examples
 from seis.associate import _picks as associate
 from seis.associate.real import io as real
 from seis.core import velocity
-from seis.core._relative import check_differential_times
+from seis.core._relative import catalog_differential_times, check_differential_times
 from seis.core.select import phase_picks
 from seis.core.stations import StationLookup, channel_table
 from seis.core.times import to_datetime64
@@ -31,7 +32,7 @@ from seis.simulate.specfem2d.core import _stations
 from seis.source.hash._catalog import _sp_rows
 from seis.source.isola._catalog import check_station_settings
 from seis.taup.core import _layered_model
-from seis.warnings import DataSkippedWarning, RiskySettingWarning
+from seis.warnings import DataSkippedWarning, EventSkippedWarning, RiskySettingWarning
 from seis.waveform._window import _pick_table
 
 
@@ -60,7 +61,7 @@ def stations_file(locations, **options) -> pd.DataFrame:
 def test_a_location_read_as_a_number(codes, number, read):
     """pandas makes 0 of a location 00, and 0.0 beside an empty one."""
     message = (
-        f"stations.location: must be text, got {number} (a code read as a number? "
+        f"stations.location: must be text, got {number} (text read as a number? "
         'read the file with dtype={"location": str})'
     )
     with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
@@ -275,6 +276,95 @@ def test_columns_that_no_table_has():
     silent(core.to_tables, more)
     silent(tables.replace, **more)
     silent(core.to_tables, {"picks": more["picks"].drop(columns="event_id")[:0]})
+
+
+#: The functions that read event ids, by the table and the name that the column has
+#: in their messages.
+ID_READERS = {
+    ("events", "events.event_id"): lambda ids: core.to_tables(
+        {"events": EVENTS[:3].assign(event_id=ids)}
+    ),
+    ("picks", "picks.event_id"): lambda ids: core.to_tables(
+        {"picks": PICKS.assign(event_id=ids)}
+    ),
+    ("phase picks", "picks.event_id"): lambda ids: phase_picks(
+        PICKS.assign(event_id=ids)
+    ),
+    ("pairs", "differential times.event_id_2"): lambda ids: check_differential_times(
+        PICKS.assign(network="XX", event_id_1="a", event_id_2=ids, phase="P", dt=0.1)
+    ),
+    ("S/P ratios", "sp_ratios.event_id"): lambda ids: _sp_rows(
+        _NUMBERED, PICKS.assign(network="XX", event_id=ids, sp_ratio=2.0), _NUMBERED
+    ),
+}
+
+_NUMBERED = pd.DataFrame({"event_id": ["1", "2", "3"], "source_id": ""})
+
+
+@pytest.mark.parametrize("reader", ID_READERS, ids=lambda reader: reader[0])
+def test_an_event_id_read_as_a_float(reader):
+    """pandas makes 1.0 of an event 1 in a column with a gap."""
+    read, name = ID_READERS[reader], reader[1]
+    column = name.rpartition(".")[2]
+    message = rf'^{re.escape(name)}: must be text, got 1\.0 .*\{{"{column}": str\}}\)$'
+    for ids in ([1.0, np.nan, 3.0], [1.0, 2.0, 3.0]):  # (the gap taken out)
+        with pytest.raises(ValueError, match=message):
+            read(ids)
+    for ids in ([1, 2, 3], ["1", "2", "3"]):
+        silent(read, ids)
+
+
+def test_a_differential_time_without_an_event():
+    message = r"^differential times\.event_id_2\[1\]: must name an event, got nan$"
+    with pytest.raises(ValueError, match=message):
+        ID_READERS["pairs", "differential times.event_id_2"](["1", np.nan, "3"])
+
+
+def test_ids_of_picks_to_associate():
+    """An associator makes events of its own, of picks that keep their ids."""
+    ids = [1.0, np.nan]
+    picks = silent(associate.prepare, ROWS.assign(event_id=ids), ROWS).picks
+    assert "event_id" not in picks
+    with pytest.raises(
+        ValueError, match=r"^picks\.resource_id: must be text, got 1\.0"
+    ):
+        associate.prepare(ROWS.assign(resource_id=ids), ROWS)
+
+
+@pytest.mark.parametrize(
+    ("events", "left_out", "lacks"),
+    [
+        (EVENTS.drop(columns="time"), "abcd", "without an origin time"),
+        (
+            EVENTS.assign(latitude=[37.1, *[np.nan] * 3]),
+            "bcd",
+            "without an origin latitude",
+        ),
+        (
+            EVENTS.drop(columns=["latitude", "longitude"]),
+            "abcd",
+            "missing one or more of origin latitude, longitude",
+        ),
+        (  # (b has no latitude, c and d no time)
+            EVENTS.assign(
+                latitude=[37.1, np.nan, 37.1, 37.1],
+                time=EVENTS["time"].where(EVENTS.index < 2),
+            ),
+            "bcd",
+            "missing one or more of origin time, latitude",
+        ),
+        (None, "abc", "missing one or more of origin time, latitude, longitude, depth"),
+    ],
+)
+def test_events_that_leave_no_pair(events, left_out, lacks):
+    """There are no differential times, and the warning says why."""
+    pairs = partial(catalog_differential_times, max_separation=50e3)
+    assert len(silent(pairs, {"events": EVENTS, "picks": PICKS})) == 3
+    message = (
+        f"{len(left_out)} event(s) {lacks} left out of the pairs: {', '.join(left_out)}"
+    )
+    given = {"events": events, "picks": PICKS}
+    assert not len(one_warning(EventSkippedWarning, message, pairs, given))
 
 
 def test_columns_that_programs_add():

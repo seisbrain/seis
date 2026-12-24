@@ -55,16 +55,27 @@ pub(crate) struct Attenuation {
     /// The time-domain damping in 1/s (the imaginary part of the
     /// frequency).
     pub alpha: f64,
+    /// The largest k vs / |omega| of a layer's inertia (`aten`).
+    pub static_ratio: f64,
 }
 
 /// The complex wavenumbers and velocity factors of one layer (`aten`).
 struct Waves {
+    /// The frequency of the layer's inertia.
+    om: C,
     ka: C,
     kb: C,
     atnb: C,
 }
 
-fn aten(om: C, l: &Layer, att: &Attenuation) -> Waves {
+/// The terms of a layer's matrices cancel to (omega / k vs)^4 of their size,
+/// so far beyond a ratio of 1 they lose all precision; but there the layer
+/// is static to about (omega / k vs)^2. Beyond `static_ratio` its inertia is
+/// that of the larger frequency which keeps the ratio, with the velocities
+/// of `om` itself. The matrices relate displacement and stress in physical
+/// units, so layers of different frequencies join (PORTING.md 9).
+fn aten(k: f64, om: C, l: &Layer, att: &Attenuation) -> Waves {
+    let inertial = om * (k * l.b / (att.static_ratio * om.norm())).max(1.0);
     let om1 = 2.0 * PI * att.reference_frequency;
     let oml = 2.0 * PI * 0.01;
     let factor = |q: f64| -> C {
@@ -85,15 +96,16 @@ fn aten(om: C, l: &Layer, att: &Attenuation) -> Waves {
     let atna = factor(l.qa);
     let atnb = factor(l.qb);
     Waves {
-        ka: om / (l.a * atna),
-        kb: om / (l.b * atnb),
+        om: inertial,
+        ka: inertial / (l.a * atna),
+        kb: inertial / (l.b * atnb),
         atnb,
     }
 }
 
 /// `gam` = 2 (beta k / omega)^2 with the complex velocity.
-fn gamma(l: &Layer, w: &Waves, k: f64, om: C) -> C {
-    let g = l.b * (k / om) * w.atnb;
+fn gamma(l: &Layer, w: &Waves, k: f64) -> C {
+    let g = l.b * (k / w.om) * w.atnb;
     2.0 * g * g
 }
 
@@ -286,12 +298,12 @@ fn evalg(bc: Boundary, l: &Layer, k: f64, om: C, att: &Attenuation) -> ([C; 5], 
         Boundary::Rigid => ([ONE, ZERO, ZERO, ZERO, ZERO], [ONE, ZERO]),
         Boundary::Free => ([ZERO, ZERO, ZERO, ZERO, ONE], [ZERO, ONE]),
         Boundary::Halfspace => {
-            let w = aten(om, l, att);
+            let w = aten(k, om, l, att);
             let k2 = k * k;
-            let om2 = om * om;
+            let om2 = w.om * w.om;
             let ra = (k2 - w.ka * w.ka).sqrt();
             let rb = (k2 - w.kb * w.kb).sqrt();
-            let gam = gamma(l, &w, k, om);
+            let gam = gamma(l, &w, k);
             let gamm1 = gam - 1.0;
             let rho = l.rho;
             let mut g = [
@@ -316,12 +328,12 @@ fn evalh(bc: Boundary, l: &Layer, k: f64, om: C, att: &Attenuation) -> ([C; 5], 
         Boundary::Free => ([ONE, ZERO, ZERO, ZERO, ZERO], [ONE, ZERO]),
         Boundary::Rigid => ([ZERO, ZERO, ZERO, ZERO, ONE], [ZERO, ONE]),
         Boundary::Halfspace => {
-            let w = aten(om, l, att);
+            let w = aten(k, om, l, att);
             let k2 = k * k;
-            let om2 = om * om;
+            let om2 = w.om * w.om;
             let ra = (k2 - w.ka * w.ka).sqrt();
             let rb = (k2 - w.kb * w.kb).sqrt();
-            let gam = gamma(l, &w, k, om);
+            let gam = gamma(l, &w, k);
             let gamm1 = gam - 1.0;
             let h = l.rho * l.b * l.b * w.atnb * w.atnb;
             let rho = l.rho;
@@ -447,10 +459,10 @@ pub(crate) struct Scratch {
 fn evlmat(layers: &[Layer], k: f64, om: C, att: &Attenuation, mats: &mut Vec<LayerMats>) {
     mats.clear();
     let k2 = k * k;
-    let om2 = om * om;
     for l in layers {
-        let w = aten(om, l, att);
-        let gam = gamma(l, &w, k, om);
+        let w = aten(k, om, l, att);
+        let om2 = w.om * w.om;
+        let gam = gamma(l, &w, k);
         let ra = (k2 - w.ka * w.ka).sqrt();
         let rb = (k2 - w.kb * w.kb).sqrt();
         let v = var(ra * l.d, rb * l.d, ra, rb);
@@ -599,10 +611,9 @@ pub(crate) fn kernel(
 fn rshof(pair: &Pair, k: f64, om: C, att: &Attenuation, c: &Coef) -> [C; 15] {
     let src = &pair.layers[pair.ls - 1];
     let below = pair.lr > pair.ls;
-    let om2 = om * om;
-    let fourpo = FOUR_PI * om2;
+    let w = aten(k, om, src, att);
+    let fourpo = FOUR_PI * (w.om * w.om);
     let wv4pi = 2.0 * k / FOUR_PI;
-    let w = aten(om, src, att);
     let ka2 = w.ka * w.ka;
     let kb2 = w.kb * w.kb;
     // y(:, 0) from the vertical column of da, y(:, 1) from the radial one.
@@ -688,9 +699,10 @@ mod tests {
                 causal,
                 reference_frequency: 1.0,
                 alpha: 0.1,
+                static_ratio: f64::INFINITY,
             };
             for om in [C::new(10.0, -0.1), C::new(0.01, -0.1)] {
-                let w = aten(om, &l, &att);
+                let w = aten(1.0, om, &l, &att);
                 // attenuation makes the wavenumber decay with distance
                 assert!(w.ka.im < 0.0 && w.kb.im < 0.0);
             }
@@ -704,8 +716,9 @@ mod tests {
             causal: true,
             reference_frequency: 1.0,
             alpha: 0.0,
+            static_ratio: f64::INFINITY,
         };
-        let w = aten(C::new(2.0, 0.0), &elastic, &att);
+        let w = aten(1.0, C::new(2.0, 0.0), &elastic, &att);
         assert!((w.ka - C::new(2.0 / 6.0, 0.0)).norm() < 1e-15);
     }
 
@@ -715,6 +728,7 @@ mod tests {
             causal: true,
             reference_frequency: 1.0,
             alpha: 0.05,
+            static_ratio: f64::INFINITY,
         };
         let mut mats = Vec::new();
         evlmat(&[layer(0.0)], 0.7, C::new(3.0, -0.05), &att, &mut mats);
@@ -727,5 +741,55 @@ mod tests {
         }
         assert!((m.hl[0][0] - ONE).norm() < 1e-12 && m.hl[0][1].norm() < 1e-12);
         assert_eq!(norm_of(&[ZERO; 5]), (1.0, 0.0));
+    }
+
+    /// Far beyond the frequency over the S velocity the kernels are the
+    /// static ones: with the inertia of each layer at a ratio of 50, and the
+    /// velocities (here of a strongly dispersive model) of the frequency
+    /// itself, they stay the same to about (omega / k vs)^2.
+    #[test]
+    fn static_layers_keep_the_kernels() {
+        let mut layers = [layer(0.3), layer(1.7), layer(20.0), layer(0.0)];
+        for (l, factor) in layers.iter_mut().zip([0.2, 0.8, 0.8, 1.2]) {
+            (l.a, l.b) = (l.a * factor, l.b * factor);
+            (l.qa, l.qb) = (0.05, 0.1);
+        }
+        let om = C::new(0.1, -0.002);
+        let k = 100.0 * om.norm() / layers[0].b;
+        let kernels = |ls, lr, static_ratio| {
+            let att = Attenuation {
+                causal: true,
+                reference_frequency: 1.0,
+                alpha: 0.002,
+                static_ratio,
+            };
+            let pair = Pair {
+                layers: &layers,
+                ls,
+                lr,
+            };
+            let bounds = (Boundary::Free, Boundary::Halfspace);
+            kernel(&pair, k, om, &att, bounds, &mut Scratch::default())
+        };
+        for (ls, lr) in [(2, 1), (3, 1), (1, 1), (3, 3), (1, 2)] {
+            let (own, limited) = (kernels(ls, lr, f64::INFINITY), kernels(ls, lr, 50.0));
+            // about 1/50^2 of the amplitude (up to twice that), and half that
+            // per neper of decay, by the velocities at this frequency (0.87
+            // of those given)
+            let depth = |l| layers[..l - 1].iter().map(|l| l.d).sum::<f64>();
+            let nepers = k * (depth(ls) - depth(lr)).abs();
+            let slower = 1.0 + 0.1 * (om.norm() / (2.0 * PI)).ln() / PI;
+            let bound = (2.0 + 0.5 * nepers) / (50.0 * slower).powi(2);
+            for (j, (a, b)) in own.iter().zip(&limited).enumerate() {
+                // of the larger of the vertical and radial kernels of a
+                // source: one of them may vanish by symmetry
+                let other = if j < 12 { own[j ^ 1].norm() } else { 0.0 };
+                let (error, limit) = ((a - b).norm(), bound * a.norm().max(other));
+                assert!(
+                    error <= limit,
+                    "{ls} to {lr}, kernel {j}: {error:.1e} of {limit:.1e}"
+                );
+            }
+        }
     }
 }

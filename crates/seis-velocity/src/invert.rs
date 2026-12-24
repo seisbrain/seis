@@ -28,7 +28,8 @@ const LEAST_ERROR: f64 = 1e-3;
 /// taken for a wrong one: its uncertainty becomes the residual over this.
 const OUTLIER: f64 = 3.0;
 /// The trials start from velocities up to this many of their uncertainties
-/// slower and faster.
+/// slower and faster in all layers, and every second one from up to twice as
+/// many more: slower at the top and faster at the bottom.
 const WIDEST: f64 = 2.0;
 /// The least thickness (km) of a layer whose top a trial has moved.
 const THINNEST: f64 = 0.01;
@@ -353,10 +354,15 @@ impl Problem {
         let trial = |trial: usize| {
             // All layers are slower or faster together: that decides how deep
             // the search first puts the events, on which its end depends. An
-            // even number of steps leaves out the start model itself.
-            let steps = n_trials.next_multiple_of(2) as f64;
-            let faster = WIDEST * ((2 * trial + 1) as f64 / steps - 1.0);
-            self.trial(setting, &self.top, vec![faster; self.scale.len()])
+            // even number of steps leaves out the start model itself. Every
+            // second trial also has its top slower and its bottom faster, or
+            // one velocity at all depths would remain one.
+            let together = WIDEST * even(trial, n_trials.next_multiple_of(2));
+            let slope = 2.0 * WIDEST * (trial % 2) as f64;
+            let n = self.top.len();
+            let faster = |i| together + slope * even(i % n, n);
+            let y = (0..self.scale.len()).map(faster).collect();
+            self.trial(setting, &self.top, y)
         };
         let trials: Vec<State> = (0..n_trials).into_par_iter().map(trial).collect();
         let first = (n_trials > 0).then_some(&best.state);
@@ -400,6 +406,11 @@ pub(crate) fn moved_tops(given: &[f64], error: &[f64], random: &mut Rng) -> Vec<
         }
     }
     top
+}
+
+/// The middle of part `i` of `n` equal parts of the range from -1 to 1.
+fn even(i: usize, n: usize) -> f64 {
+    (2 * i + 1) as f64 / n as f64 - 1.0
 }
 
 /// The factor of a matrix that is the identity plus a positive one, whose

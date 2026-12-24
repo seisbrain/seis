@@ -30,9 +30,19 @@ const ONE_DEPTH_FIT: [u8; 15] = [2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2];
 /// Where the sums sample each wavenumber step: at (i + `OFFSET`) dk.
 const OFFSET: f64 = 0.218;
 
-/// The largest k |omega|^-1 vmin at which the kernels are evaluated when
-/// source and receiver are close in depth (see `PORTING.md`).
-const KCAP: f64 = 1000.0;
+/// The largest k vs / |omega| of a layer's inertia (`kernel::aten`): an error
+/// of 1/2500 beyond it, and of rounding about 1e-9 below it.
+pub(crate) const STATIC_RATIO: f64 = 50.0;
+
+/// The sum ends at `DECAY` (hspec96: 5) times the wavenumber it has to cover
+/// (`limits`). Its last half fades out (PORTING.md 18), which 5 is too short
+/// for.
+const DECAY: f64 = 7.0;
+
+/// The decay of the kernels at the end of the sum, in nepers, beyond which
+/// no trend is subtracted: what is left there is negligible, and the trend's
+/// fit would overflow.
+const NO_TREND: f64 = 30.0;
 
 /// One source-receiver depth pair on its own layered model (both depths
 /// inserted as layer tops).
@@ -42,18 +52,15 @@ pub(crate) struct PairModel {
     pub lr: usize,
     /// |source depth - receiver depth| in km.
     pub z: f64,
-    /// The vertical length (km) of the shortest path from the source to
-    /// the receiver by way of a reflector (an interface of the model, or a
-    /// boundary that is not a half-space): the wavenumber scale of the
-    /// slowest-decaying part of the kernel that the trend does not remove.
-    pub reflector: f64,
-    /// The shortest such path longer than `z` (infinite if none): of the
-    /// reflections that decay faster than the direct wave.
-    pub longer_reflector: f64,
-    /// Whether a reflector lies on the way from source to receiver, at
-    /// either end or between them (a path as long as `z`), as a free
-    /// surface does for a receiver on it.
-    pub on_reflector: bool,
+    /// The vertical length (km) of the shortest path from the source to the
+    /// receiver by way of an interface at neither depth, or back and forth
+    /// between two reflectors at both (infinite if none).
+    pub interface: f64,
+    /// The same by way of a reflecting boundary at neither depth.
+    pub image: f64,
+    /// The vertical length (km) of the shortest path by way of any
+    /// interface, one at either depth too.
+    pub nearest_interface: f64,
 }
 
 /// Everything the frequency loop needs.
@@ -63,7 +70,8 @@ pub(crate) struct Plan<'a> {
     pub distances: &'a [f64],
     pub dk: f64,
     pub xfac: f64,
-    /// Average layer thickness of the model with every depth inserted.
+    /// Average layer thickness of the model with every depth inserted
+    /// (legacy).
     pub deep: f64,
     /// The slowest velocity (km/s).
     pub vmin: f64,
@@ -72,10 +80,9 @@ pub(crate) struct Plan<'a> {
     pub df: f64,
     pub att: Attenuation,
     pub bounds: (Boundary, Boundary),
-    /// Limit the wavenumbers at low frequency (false: hspec96's limits).
-    pub cap_wavenumbers: bool,
-    /// Fit the trends as [`ONE_DEPTH_FIT`] says (false: hspec96's [`FIT`]).
-    pub one_depth_trends: bool,
+    /// Reproduce hspec96: its wavenumber limits, its trends ([`FIT`]) and
+    /// matrices at the frequency itself.
+    pub legacy: bool,
 }
 
 /// The analytic integrals int exp(-k z) k^m J_n(k r) dk (`setup`).
@@ -294,91 +301,78 @@ fn complex_frequency(plan: &Plan, ii: usize) -> (f64, C) {
     (omega, C::new(omega, -plan.att.alpha))
 }
 
-/// hspec96's `wvlimit` for one pair at one frequency: the wavenumbers of
-/// the trend fit, the number of wavenumbers summed, and whether the cap
-/// ended the sum.
-fn limits(plan: &Plan, pm: &PairModel, omega: f64, om: C) -> (f64, f64, usize, bool) {
+/// hspec96's `wvlimit` for one pair and distance `r` (km) at one frequency: the wavenumbers of
+/// the trend fit and the number of wavenumbers summed.
+fn limits(plan: &Plan, pm: &PairModel, r: f64, omega: f64) -> (f64, f64, usize) {
     let wvfu = 2.0 * PI * plan.fu / plan.vmin;
     let wvbm = omega / plan.vmin;
     let depth = pm.z;
-    // hspec96 integrates to 5 / max(depth, average layer thickness), a
-    // proxy for the reflections, which decay as exp(-k reflector): a nearer
-    // reflector needs larger wavenumbers
-    let deep = if plan.cap_wavenumbers {
-        plan.deep.min(pm.reflector)
-    } else {
-        plan.deep
-    };
-    let dpth = if depth < deep { deep } else { depth };
-    let wvmm = 5.0 / dpth + plan.xfac * wvbm;
-    // beyond k = KCAP |omega| / vmin the propagators lose their precision
-    // (gam = 2 (beta k / omega)^2 cancels in its square): a pair close in
-    // depth is summed as one at the same depth. The kernels of a pair z
-    // apart decay as exp(-k z), and so does that loss: the cap rises by
-    // exp(k z / 4) (at most e^2), since the loss grows as k^4 (PORTING.md)
-    let kp = KCAP * om.norm() / plan.vmin;
-    let kp = kp * (0.25 * (kp * depth).min(8.0)).exp();
-    let capped = plan.cap_wavenumbers && wvmm > kp;
-    let (wave1, wave2, m, at_cap) = if wvmm * depth > 5.0 && !capped {
-        (6.0 / depth, 2.5 / depth, wvmm / plan.dk, false)
-    } else {
-        let (mut w1, mut w2) = (20.0 * wvfu, 5.0 * wvfu);
-        let mut at_cap = false;
-        if plan.cap_wavenumbers && w1 > kp {
-            w1 = kp;
-            w2 = kp / 4.0;
-            at_cap = true;
+    let (wave1, wave2, end) = if plan.legacy {
+        let dpth = if depth < plan.deep { plan.deep } else { depth };
+        let wvmm = 5.0 / dpth + plan.xfac * wvbm;
+        if wvmm * depth > 5.0 {
+            // (no trend where the sum goes beyond 6 / depth)
+            (6.0 / depth, 2.5 / depth, wvmm)
+        } else {
+            let (mut w1, mut w2) = (20.0 * wvfu, 5.0 * wvfu);
+            if w1 * depth > 5.0 {
+                w1 = 6.0 / depth;
+                w2 = 5.0 / dpth + 4.0 * wvbm;
+            }
+            (w1, w2, w2)
         }
-        if w1 * depth > 5.0 {
-            w1 = 6.0 / depth;
-            w2 = 5.0 / dpth + 4.0 * wvbm;
-            at_cap = false;
+    } else {
+        // Where the fade begins, at half the end, the reflections are gone,
+        // exp(-k reflector); so is the inertia of the band's waves, but for
+        // what the trend follows. Or the kernels are gone at the end.
+        // An interface's reflections can exceed the sum (soft ground on rock);
+        // a boundary's image is of the direct wave's size, and a distance
+        // sees it by its slant, as far as no interface is nearer.
+        let image = pm.image.hypot(r.min(pm.nearest_interface) / 2.0);
+        let far = (2.0 / pm.interface.min(image)).max(wvfu);
+        if far * depth < 1.0 {
+            let end = DECAY * far + plan.xfac * wvbm;
+            (20.0 / DECAY * end, end, end)
+        } else {
+            let end = DECAY / depth + plan.xfac * wvbm;
+            if end * depth < NO_TREND {
+                (1.2 * end, 0.5 * end, end)
+            } else {
+                (0.0, 0.0, end)
+            }
         }
-        (w1, w2, w2 / plan.dk, at_cap)
     };
     // (a float beyond usize saturates; the caller refuses such work)
-    (wave1, wave2, (m as usize).max(1), at_cap)
+    (wave1, wave2, ((end / plan.dk) as usize).max(1))
 }
 
-/// Whether the cap ends the sum of a pair at the lowest frequency below the
-/// wavenumbers its static displacement needs: 5 over the nearest distance
-/// (and over z), and, unless a reflector lies on the way (as for a
-/// receiver on a free surface), 10 over the path of its nearest reflection
-/// longer than the direct one. The trend, fitted below the reflection's decay, takes
-/// part of it in, and at a reflector the kernels do not follow the trend
-/// beyond the sum's end; what is lost there is integrated against Bessel
-/// functions that oscillate the faster the larger the distance. Against
-/// closed forms of a Poisson half-space (`tests/free_surface.rs`) the
-/// statics of flagged stores were 14 % to several times off, of the others
-/// within 1.3 % (PORTING.md 16).
-pub(crate) fn cap_limited(plan: &Plan, pm: &PairModel) -> bool {
-    let (omega, om) = complex_frequency(plan, 1);
-    let (_, _, m, at_cap) = limits(plan, pm, omega, om);
-    let end = m as f64 * plan.dk;
-    let nearest = plan
-        .distances
-        .iter()
-        .copied()
-        .filter(|&r| r > 0.0)
-        .fold(f64::INFINITY, f64::min);
-    at_cap
-        && end < 5.0 / nearest
-        && end < 5.0 / pm.z
-        && (pm.on_reflector || end < 10.0 / pm.longer_reflector)
-}
-
-/// The kernel evaluations of all frequencies up to `n2`, an estimate of
-/// the work.
+/// The kernel evaluations (by layer) and Bessel sums of all frequencies up
+/// to `n2`, an estimate of the work.
 pub(crate) fn work(plan: &Plan, n2: usize) -> f64 {
     (1..=n2)
         .map(|ii| {
-            let (omega, om) = complex_frequency(plan, ii);
-            plan.pairs
-                .iter()
-                .map(|pm| limits(plan, pm, omega, om).2 as f64)
-                .sum::<f64>()
+            let (omega, _) = complex_frequency(plan, ii);
+            let mut work = 0.0;
+            for pm in plan.pairs {
+                let ends = plan
+                    .distances
+                    .iter()
+                    .map(|&r| limits(plan, pm, r, omega).2 as f64);
+                let (most, all) = ends.fold((0.0f64, 0.0), |(m, a), n| (m.max(n), a + n));
+                work += most * pm.layers.len() as f64 + all;
+            }
+            work
         })
         .sum()
+}
+
+/// The sum of a depth pair at distances that share its end and trend.
+struct Part {
+    pair: usize,
+    distances: std::ops::Range<usize>,
+    /// The number of wavenumbers summed.
+    m: usize,
+    trend: Option<Trend>,
 }
 
 pub(crate) fn frequency(plan: &Plan, ii: usize) -> Vec<Sums> {
@@ -394,58 +388,85 @@ pub(crate) fn frequency(plan: &Plan, ii: usize) -> Vec<Sums> {
             lr: p.lr,
         })
         .collect();
-    // wvlimit: the number of wavenumbers and the trend of each pair
-    let mut mk = Vec::with_capacity(pairs.len());
-    let mut trends: Vec<Option<Trend>> = Vec::with_capacity(pairs.len());
-    for (pm, pair) in plan.pairs.iter().zip(&pairs) {
-        let depth = pm.z;
-        let (wave1, wave2, m, _) = limits(plan, pm, omega, om);
-        let wv = (m as f64 - 1.0) * dk + OFFSET * dk;
-        let trend = (wv <= wave1).then(|| {
-            let g1 = kernel(pair, wave1, om, &plan.att, plan.bounds, &mut scratch);
-            let g2 = kernel(pair, wave2, om, &plan.att, plan.bounds, &mut scratch);
-            let fit = if plan.one_depth_trends {
-                &ONE_DEPTH_FIT
-            } else {
-                &FIT
-            };
-            solu(&g1, &g2, wave1, wave2, depth, fit)
-        });
-        mk.push(m);
-        trends.push(trend);
-    }
-    let nk = mk.iter().copied().max().unwrap_or(0);
     let nd = plan.distances.len();
+    let mut parts: Vec<Part> = Vec::with_capacity(pairs.len());
     let mut sums: Vec<Sums> = Vec::with_capacity(pairs.len() * nd);
-    for (pm, trend) in plan.pairs.iter().zip(&trends) {
-        for &r in plan.distances {
-            sums.push(match trend {
+    for (p, (pm, pair)) in plan.pairs.iter().zip(&pairs).enumerate() {
+        let mut last = None;
+        for (d, &r) in plan.distances.iter().enumerate() {
+            // wvlimit: the number of wavenumbers and the trend
+            let ends = limits(plan, pm, r, omega);
+            if last != Some(ends) {
+                last = Some(ends);
+                let (wave1, wave2, m) = ends;
+                let wv = (m as f64 - 1.0) * dk + OFFSET * dk;
+                let trend = (wv <= wave1).then(|| {
+                    let g1 = kernel(pair, wave1, om, &plan.att, plan.bounds, &mut scratch);
+                    let g2 = kernel(pair, wave2, om, &plan.att, plan.bounds, &mut scratch);
+                    let fit = if plan.legacy { &FIT } else { &ONE_DEPTH_FIT };
+                    solu(&g1, &g2, wave1, wave2, pm.z, fit)
+                });
+                parts.push(Part {
+                    pair: p,
+                    distances: d..d,
+                    m,
+                    trend,
+                });
+            }
+            let part = parts.last_mut().expect("the first distance makes one");
+            part.distances.end = d + 1;
+            sums.push(match &part.trend {
                 Some(t) => initial(t, &setup(r, pm.z), r, dk),
                 None => [ZERO; 15],
             });
         }
     }
-    let mut g = vec![[ZERO; 15]; pairs.len()];
+    let nk = parts.iter().map(|p| p.m).max().unwrap_or(0);
+    let mut bessel = vec![(0.0, 0.0); nd];
+    let mut done = vec![false; nd];
     for ik in (1..=nk).rev() {
         let k = (ik as f64 - 1.0) * dk + OFFSET * dk;
-        for (p, pair) in pairs.iter().enumerate() {
-            if ik > mk[p] {
-                continue;
-            }
-            g[p] = kernel(pair, k, om, &plan.att, plan.bounds, &mut scratch);
-            if let Some(t) = &trends[p] {
-                let ex = (-k * plan.pairs[p].z).exp();
-                for (j, v) in g[p].iter_mut().enumerate() {
+        done.fill(false);
+        let mut current = None;
+        for part in parts.iter().filter(|p| ik <= p.m) {
+            // (the parts of a pair follow each other)
+            let whole = match current {
+                Some((p, g)) if p == part.pair => g,
+                _ => kernel(
+                    &pairs[part.pair],
+                    k,
+                    om,
+                    &plan.att,
+                    plan.bounds,
+                    &mut scratch,
+                ),
+            };
+            current = Some((part.pair, whole));
+            let mut g = whole;
+            if let Some(t) = &part.trend {
+                let ex = (-k * plan.pairs[part.pair].z).exp();
+                for (j, v) in g.iter_mut().enumerate() {
                     *v -= ex * t.at(j, k);
                 }
             }
-        }
-        for (d, &r) in plan.distances.iter().enumerate() {
-            let (j0, j1) = j0_j1(k * r);
-            for p in 0..pairs.len() {
-                if ik <= mk[p] {
-                    accumulate(&mut sums[p * nd + d], &g[p], k, dk, r, j0, j1);
+            // An abrupt end leaves an error of the last term's size, which
+            // far from a shallow source exceeds the sum itself. The fade
+            // begins beyond xfac / 2 times ω / v_min: with the default 4,
+            // beyond every surface and guided wave of a half-space (below 2
+            // it cuts those of the slowest layer).
+            let x = ik as f64 / part.m as f64;
+            if !plan.legacy && x > 0.5 {
+                let fade = (PI * (x - 0.5)).cos().powi(2);
+                g.iter_mut().for_each(|v| *v *= fade);
+            }
+            for d in part.distances.clone() {
+                let r = plan.distances[d];
+                if !done[d] {
+                    bessel[d] = j0_j1(k * r);
+                    done[d] = true;
                 }
+                let (j0, j1) = bessel[d];
+                accumulate(&mut sums[part.pair * nd + d], &g, k, dk, r, j0, j1);
             }
         }
     }

@@ -24,6 +24,7 @@ from seis.core import _lanes, _warn
 from seis.core import tables as T
 from seis.core._checks import (
     code_text,
+    each,
     floats,
     not_negative,
     positive,
@@ -1023,17 +1024,18 @@ def _averages(fits: pd.DataFrame, k: float | None):
     `source_parameters()` without its ``fc_snr``; and each good fit's weight in
     its event's average of each parameter.
     """
-    required = ["event_id", "network", "station", "location", "channel", "snr"]
-    required += ["status", "energy", "me", *_BOUNDED]
+    required = [*_SPECTRUM_CODES, "snr", "status", "energy", "me", *_BOUNDED]
     required += [f"{name}_{end}_uncertainty" for name in _BOUNDED for end in _ENDS]
     if missing := [c for c in required if c not in fits.columns]:
         raise ValueError(f"fits: must be a table of fit_spectra(); missing {missing}")
-    good = fits[fits["status"].to_numpy() == 0]
+    # (A CSV has NaN for an empty code, and numbers for ids that look like them.)
+    good = fits.assign(**{c: code_text(fits[c], f"fits.{c}") for c in _SPECTRUM_CODES})
+    failed = fits["status"].to_numpy() != 0
+    named = failed | (good["event_id"] != "")
+    each("fits.event_id", fits["event_id"], named, "must name an event")
+    good = good[~failed]
     order = np.argsort(pd.factorize(good["event_id"])[0], kind="stable")
     good = good.iloc[order].reset_index(drop=True)
-    # (A CSV has NaN for an empty code, and numbers for ids that look like them.)
-    for name in ("event_id", "network", "station", "location", "channel"):
-        good[name] = good[name].astype(object).fillna("").astype(str)
     codes, events = pd.factorize(good["event_id"])
     offsets = np.concatenate(
         [[0], np.cumsum(np.bincount(codes, minlength=len(events)))]
@@ -1119,8 +1121,6 @@ def spectral_magnitudes(catalog, fits: pd.DataFrame, *, n_iqr: float = 1.5):
     More in the [guide](../user-guide/source.qmd#example).
     """
     good, par, weights = _averages(fits, _n_iqr(n_iqr))
-    for name in _SPECTRUM_CODES[1:]:  # (they go into the catalog)
-        code_text(fits[name], f"fits.{name}")
     T.check_input(catalog)
     tables = T.to_tables(catalog)
     refs = C.origins(tables)

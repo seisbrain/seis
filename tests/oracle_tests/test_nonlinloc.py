@@ -154,6 +154,14 @@ def test_catalog_locations_match(run, located):
     check_locations(ref, new)
 
 
+def test_the_reference_to_a_depth_between_nodes(run):
+    """Its travel times reach the last node of the search grid, at 40 km."""
+    ds, to_40_km, _ = run
+    cat = reference_locate(ds.catalog, ds.inventory, ds.model, max_depth=39500.0)
+    for here, there in zip(cat, to_40_km, strict=True):
+        assert here.preferred_origin().depth == there.preferred_origin().depth
+
+
 def test_control_file_matches_the_original_run_on_it(run):
     """The control file the original ran on, given to ``locate`` as the
     velocity model (its ``LAYER`` statements, constant layers: read without

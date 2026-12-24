@@ -170,7 +170,10 @@ class TestRelative:
         assert list(out.columns) == relative.DT_COLUMNS
         # The optional and provenance columns are kept, in the schema's
         # order, and other columns left out.
-        extra = {c: [0.5] for c in reversed(relative.DT_PROVENANCE)}
+        extra = {
+            c: ["p" if c.startswith("pick_id") else 0.5]
+            for c in reversed(relative.DT_PROVENANCE)
+        }
         full = relative.check_differential_times(
             dt.assign(other=[1], origin_time_correction=[0.01], **extra)
         )

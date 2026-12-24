@@ -52,19 +52,19 @@ def warn_depth_edges(
     One `seis.warnings.SearchEdgeWarning` for the events whose ``depth`` is
     ``within`` m of the ``bottom`` of the depths searched (m below sea level),
     and, where stations stand well ``above`` it, of the ``top``, and for the number
-    of ``outer`` ones, at the edge of the area; or for a range so short that it was
-    probably meant in km.
+    of ``outer`` ones, at the edge of the area; and for a range so short that it was
+    probably meant in km. In one shorter than a box of the search, twice ``within``,
+    all events get the same depth, and none counts as at an end.
     """
-    if 0 < bottom - top < _SHORT_RANGE:
-        _warn.warn(
-            SearchEdgeWarning,
-            f"the depths searched span only {bottom - top:g} m; depths are in metres",
-        )
-        return
-    n = len(depth)
-    deep = int((depth >= bottom - within).sum())
-    high = int((depth <= top + within).sum()) if above else 0
+    n, span, box = len(depth), bottom - top, 2 * within
+    deep = int((depth >= bottom - within).sum()) if span >= box else 0
+    high = int((depth <= top + within).sum()) if above and span >= box else 0
     ends = []
+    if span < max(box, _SHORT_RANGE):
+        less = f", less than the search tells apart ({box:g} m)" if span < box else ""
+        ends.append(
+            f"the depths searched span only {span:g} m{less}; depths are in metres"
+        )
     if deep:
         ends.append(
             f"{deep} of {n} events are at the bottom of the depths searched "
@@ -178,10 +178,11 @@ def not_rejected(picks: pd.DataFrame, usable: np.ndarray) -> np.ndarray:
 def prepare(picks: pd.DataFrame, stations: StationsLike) -> Prepared:
     """
     Read a pick table (network, station, phase_hint and time columns, and
-    location and channel where it has them) and the stations of its usable
-    picks: one station per network and station code, whatever its location
-    codes, so that two sensors at one site do not count as two stations, at its
-    first listed channel (`seis.core.stations.first_channels()`). One
+    location, channel and resource_id where it has them; events that it names
+    already are not read) and the stations of its usable picks: one station per
+    network and station code, whatever its location codes, so that two sensors at
+    one site do not count as two stations, at its first listed channel
+    (`seis.core.stations.first_channels()`). One
     `seis.warnings.PickSkippedWarning` for picks that are no P or S first
     arrival or have no time, one where all others are rejected, one
     `seis.warnings.MissingStationWarning` for stations without coordinates, and
@@ -190,8 +191,8 @@ def prepare(picks: pd.DataFrame, stations: StationsLike) -> Prepared:
     which the arrivals find their picks.
     """
     require_columns(picks, ("network", "station", "phase_hint", "time"), "picks")
-    picks = picks.reset_index(drop=True)
-    for col in NSLC:
+    picks = picks.drop(columns="event_id", errors="ignore").reset_index(drop=True)
+    for col in (*NSLC, "resource_id"):
         picks[col] = code_text(picks[col], f"picks.{col}") if col in picks else ""
     kind = phase_kind(picks["phase_hint"])
     ns = to_datetime64(picks["time"])
@@ -216,15 +217,13 @@ def prepare(picks: pd.DataFrame, stations: StationsLike) -> Prepared:
         noun="station(s) with picks",
     )
     use = candidate & located
-    if "resource_id" in picks:
-        used = picks[["resource_id"]].assign(key=key, kind=kind, time=ns)[use]
-        used = used.dropna().drop_duplicates()
-        ids = used["resource_id"][used["resource_id"] != ""]
-        if ids.duplicated().any():
-            raise ValueError(
-                "picks: different picks have one resource_id, "
-                f"{ids[ids.duplicated()].iloc[0]!r}"
-            )
+    used = picks[["resource_id"]].assign(key=key, kind=kind, time=ns)[use]
+    ids = used.drop_duplicates()["resource_id"]
+    twice = ids[(ids != "") & ids.duplicated()]
+    if len(twice):
+        raise ValueError(
+            f"picks: different picks have one resource_id, {twice.iloc[0]!r}"
+        )
     return Prepared(
         picks=picks.assign(time=ns),
         kind=kind,

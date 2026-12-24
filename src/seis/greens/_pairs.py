@@ -102,11 +102,6 @@ def compute_for_pairs(
         ``max_frequency`` or ``sampling_rate`` or a shorter ``duration``, or
         for stores of fewer pairs, and make the seismograms from each.
 
-    Warns
-    -----
-    RiskySettingWarning
-        As `seis.greens.hspec96.compute()`.
-
     Examples
     --------
     ```python

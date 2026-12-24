@@ -80,8 +80,10 @@ def invert_velocity_model(
         Whether a layer may be slower than the one above it. No first arrival
         turns in such a layer, so that its velocity trades off with others.
     n_trials : int, default 20
-        How many more start models to try: all layers slower or faster than
-        yours together, by up to twice their uncertainties.
+        How many more start models to try. They shift the velocities of yours
+        together, slower and faster, and every second one also has a slower top
+        and a faster bottom. With very few, such as 2, a better model can be
+        missed although the spread is small.
     seed : int, default 0
         The seed of the start models drawn with ``top_uncertainty``.
 
@@ -130,7 +132,8 @@ def invert_velocity_model(
     PoorFitWarning
         If the search stopped before its best model, or, without a
         ``top_uncertainty``, if other start models ended further from the
-        result than its uncertainty.
+        result than its uncertainty. Believe it also where the resolution is near
+        1, which knows only the one model that was found.
 
     Notes
     -----
@@ -138,13 +141,16 @@ def invert_velocity_model(
     P and one for S that make the residuals as large as expected: what the
     layers and delays cannot explain counts as an error of the times. A pick
     more than 3 times its uncertainty from its prediction gets a third of its
-    residual instead, so that a few wrong picks do little harm.
+    residual instead, so that a few wrong picks do little harm: ``residual``
+    shows them, while the absolute value of its ratio to ``uncertainty`` stays near 3.
 
     The uncertainties of the results take the doubt about the start model as
     true. They leave out that the crust is not layered: with thousands of picks
     they are too small, by a few times. Compare the models of two halves of the
     events for that. What wrong tops do is in those of the velocities, with
-    ``top_uncertainty``, but not in those of delays and hypocentres.
+    ``top_uncertainty``, but not in those of delays and hypocentres: in a made-up
+    case a top 1 km too deep put the events 0.85 km too deep, with uncertainties
+    of 0.18 km.
 
     Examples
     --------

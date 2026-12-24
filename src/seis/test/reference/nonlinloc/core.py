@@ -148,10 +148,11 @@ def control_file(
         sx, sy = grid.project(lat, lon)
         reach = max(reach, *(math.hypot(cx - sx, cy - sy) for cx, cy in corners))
     ny = math.ceil(reach * 1.05 / grid_spacing) + 2
-    nz = math.ceil((grid.z_max - grid.z_min) / grid_spacing) + 1
     nx_loc = math.ceil((grid.x_max - grid.x_min) / search_spacing) + 1
     ny_loc = math.ceil((grid.y_max - grid.y_min) / search_spacing) + 1
     nz_loc = math.ceil((grid.z_max - grid.z_min) / search_spacing) + 1
+    # (as deep as the search grid: NLLoc locates nothing on a deeper one)
+    nz = math.ceil((nz_loc - 1) * search_spacing / grid_spacing) + 1
     lines = [
         "CONTROL 1 54321",
         f"TRANS AZIMUTHAL_EQUIDIST WGS-84 {grid.lat0:.6f} {grid.lon0:.6f} 0.0",
@@ -322,8 +323,8 @@ def locate(
         Horizontal margin (m) of the search grid around stations and
         epicenters.
     max_depth
-        Bottom of the grids (m); by default 40000 m or 1.5 times the
-        deepest catalog depth plus 10000 m.
+        Bottom of the grids (m), at the next node of the search grid; by
+        default 40000 m or 1.5 times the deepest catalog depth plus 10000 m.
     method
         LOCMETH method (EDT_OT_WT, EDT, GAU_ANALYTIC, ...).
     min_picks

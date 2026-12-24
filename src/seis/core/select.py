@@ -466,7 +466,7 @@ def _pick_table(picks: pd.DataFrame) -> pd.DataFrame:
     errors = ("uncertainty", "lower_uncertainty", "upper_uncertainty")
     new = {
         c: code_text(picks[c], f"picks.{c}")
-        if c in NSLC
+        if c != "phase_hint"
         else picks[c].astype(object).fillna("").astype(str)
         for c in text
         if c in picks

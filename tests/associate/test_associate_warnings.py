@@ -88,13 +88,43 @@ class TestOcto:
         _, said = run(octo.associate, *given)
         message = "5 of 5 events are at the edge of the area searched"
         assert said.pop(SearchEdgeWarning).startswith(message) and said == {}
+        _, said = run(octo.associate, *given, max_depth=400.0)
+        assert said[SearchEdgeWarning].count(" of 5 events") == 1
+        assert message in said[SearchEdgeWarning]
         out, said = run(octo.associate, *given, margin=60e3)
         assert len(out.events) == 5 and said == {}
 
     def test_depths_in_km(self):
         ds, picks = synthetic()
-        with pytest.warns(SearchEdgeWarning, match="searched span only 30 m; depths"):
-            octo.associate(picks, ds.inventory, V, max_depth=30)
+        _, said = run(octo.associate, picks, ds.inventory, V, max_depth=30)
+        message = (
+            "the depths searched span only 30 m, less than the search tells apart "
+            "(1500 m); depths are in metres"
+        )
+        assert said == {SearchEdgeWarning: message}
+
+    def test_a_short_range_of_depths(self):
+        """Events are at its end if the search has more than one depth for them."""
+        ds, picks = synthetic(
+            station_radius=8000.0, event_radius=2000.0, depth_range=(200.0, 1300.0)
+        )
+        given = octo.associate, picks, ds.inventory, V
+        out, said = run(*given, max_depth=1499.0)
+        assert (out.origins["depth"] == 749.5).all()
+        assert said.pop(SearchEdgeWarning).startswith(
+            "the depths searched span only 1499 m, less than the search tells apart"
+        )
+        assert said == {}
+        finer = {"min_node_size_location": 50.0}
+        for options, bottom in (({}, 1500), ({"settings": finer}, 400)):
+            out, said = run(*given, max_depth=bottom, **options)
+            assert out.origins["depth"].nunique() > 1
+            message = (
+                f"2 of 5 events are at the bottom of the depths searched ({bottom} m"
+            )
+            assert message in said[SearchEdgeWarning]
+        _, said = run(*given, min_depth=600.0, max_depth=600.0)
+        assert said[SearchEdgeWarning].startswith("the depths searched span only 0 m")
 
 
 class TestReal:
@@ -119,6 +149,9 @@ class TestReal:
         assert (out.origins["depth"] == 10e3).all()
         message = "5 of 5 events are at the bottom of the depths searched (10000 m"
         assert said[SearchEdgeWarning].startswith(message)
+        out, said = run(associate, picks, ds.inventory, **options | {"max_depth": 1500})
+        assert (out.origins["depth"] == 0.0).all()
+        assert said[SearchEdgeWarning].startswith("the depths searched span only 0 m")
 
     def test_events_lost_to_the_spread_after_the_pick_selection(self):
         """And one that another rule leaves out too isn't said to be lost to it."""
@@ -248,4 +281,7 @@ def test_depth_edges():
     assert "top" not in bottom
     assert message(depth, 0.0, 10e3, 50.0, True) == []
     assert message([], 0.0, 10e3, 50.0, True) == []
-    assert message(depth, 0.0, 0.0, 1.0)[0].startswith("4 of 4")
+    assert message(depth, 0.0, 0.0, 1.0) == [
+        "the depths searched span only 0 m, less than the search tells apart (2 m); "
+        "depths are in metres"
+    ]

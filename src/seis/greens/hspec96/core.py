@@ -23,7 +23,6 @@ import numpy as np
 
 from seis._seis import hspec96 as _hspec96
 from seis._seis import qseis as _qseis
-from seis.core import _warn
 from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.velocity import _layer_table
 from seis.greens._engine import (
@@ -34,7 +33,6 @@ from seis.greens._engine import (
     rate_groups,
 )
 from seis.greens._store import MODEL_COLUMNS, Store, layered_block
-from seis.warnings import RiskySettingWarning
 
 #: The parameters of the binding that are options of `compute()`.
 _OPTIONS = ("max_frequency", "lead")
@@ -110,13 +108,6 @@ def compute(
         For a model without density or Q or with fluid layers, bad values, or a
         request too large for memory.
 
-    Warns
-    -----
-    RiskySettingWarning
-        For source and receiver depths whose static displacement is
-        inaccurate (one depth under a free surface, or near it with one of
-        them on it).
-
     Examples
     --------
     ```python
@@ -179,7 +170,7 @@ def _compute(
     if highest is None:
         highest = MAX_FREQUENCY_FRACTION * min(rate for _, rate, _ in rates)
     lead = params.setdefault("lead", LEAD_PERIODS / highest)
-    blocks, groups, capped = [], [], []
+    blocks, groups = [], []
     for idx, rate, dur in rates:
         near = d[idx]
         before = lead  # from the first sample to the last first P wave
@@ -194,7 +185,6 @@ def _compute(
         out = _hspec96.compute(
             *layers, sd, rd, near, 1.0 / rate, n, names, legacy, **params
         )
-        capped += [f"{sd[i]:g}/{rd[j]:g}" for i, j in np.argwhere(out["cap_limited"])]
         blocks.append(
             layered_block(
                 out["data"],
@@ -223,15 +213,6 @@ def _compute(
         k: str(v) if isinstance(v, float) and not math.isfinite(v) else v
         for k, v in {**_hspec96.DEFAULTS, **params, "legacy": legacy}.items()
     }
-    _warn.warn_events(
-        RiskySettingWarning,
-        "end hspec96's wavenumber sum, capped at low frequency, short of what "
-        "their static displacement needs: their static and late displacement "
-        "may be far off (a larger alp, a higher max_frequency or a shorter "
-        "duration raises the cap)",
-        capped,
-        noun="depth pair(s) (source/receiver, m)",
-    )
     return Store(
         blocks,
         model=model,

@@ -120,6 +120,11 @@ impl Model {
     }
 }
 
+/// Whether two depths (km) are the same boundary.
+pub(crate) fn same_depth(a: f64, b: f64) -> bool {
+    (a - b).abs() <= ON_BOUNDARY * b.max(1.0)
+}
+
 /// Split a layer so that `dph` (km, at or below the surface) is the top of
 /// a layer (`insert` of `hspec96.f`). The half-space (thickness 0) is
 /// extended down to a depth below its top, leaving a new zero-thickness

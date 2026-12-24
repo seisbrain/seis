@@ -4,6 +4,7 @@ changes nothing."""
 from __future__ import annotations
 
 import dataclasses
+import io
 import warnings
 from pathlib import Path
 
@@ -589,6 +590,39 @@ def test_an_archive_longer_than_a_day_gives_its_noise_in_parts(data):
     theory = dh.thresholds(detectors).table["threshold"]
     assert (ready.table["threshold"][here] < theory[here]).all()
     assert (ready.table["threshold"][~here] == theory[~here]).all()
+
+
+def test_detections_read_from_a_file(data, detections):
+    """pandas leaves the times as text, and makes a number of the id 1, 1.0 in a
+    column with a gap."""
+    detectors = data[2]
+    number = {e: str(i) for i, e in enumerate(detectors.catalog.events["event_id"])}
+
+    def numbered(table):
+        return table.assign(event_id=table["event_id"].map(number))
+
+    names = ("events", "origins", "picks", "magnitudes", "arrivals")
+    tables = {name: numbered(getattr(detectors.catalog, name)) for name in names}
+    made = dataclasses.replace(
+        detectors,
+        catalog=detectors.catalog.replace(**tables),
+        events=numbered(detectors.events),
+    )
+    found = numbered(detections)
+    read = pd.read_csv(io.StringIO(found.to_csv(index=False)))
+    assert read["event_id"].dtype == np.int64 and read["time"].dtype == "str"
+    origins = [detect.associate(x, made).origins for x in (found, read)]
+    columns = ["event_id", "time", "latitude", "longitude", "depth"]
+    pd.testing.assert_frame_equal(*(x[columns] for x in origins))
+    with pytest.raises(ValueError, match=r"^cannot read '01\.03\.2007' as a time"):
+        detect.associate(found.assign(time="01.03.2007"), made)
+    read.loc[:1, "time"] = np.nan
+    with pytest.warns(
+        EventSkippedWarning, match=r"^2 detection\(s\) without a time, or"
+    ):
+        detect.associate(read, made)
+    with pytest.raises(ValueError, match=r"^detections\.event_id: must be text, got"):
+        detect.associate(found.astype({"event_id": float}), made)
 
 
 def test_events_without_magnitudes_or_origins(data, detections):

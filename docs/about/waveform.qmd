@@ -116,13 +116,15 @@ $$
 
 where $\delta t$ is the delay (s, positive when the current waveform arrives later) at lag $t$ (s). Below, $r_i$ and $u_i$ are the reference and current samples at the lags $t_i$ of the lag window.
 
-**Stretching** models the current waveform as the reference on a stretched lag axis, $u_{\mathrm{cur}}(t) = u_{\mathrm{ref}}(t(1 + \varepsilon))$, and takes the $\varepsilon$ that maximises Pearson's coefficient of the reference with the current trace resampled (by linear interpolation) at $t_i/(1 + \varepsilon)$ [@lobkis2003; @sensschonfelder2006]:
+**Stretching** models the current waveform as the reference on a stretched lag axis, $u_{\mathrm{cur}}(t) = u_{\mathrm{ref}}(t(1 + \varepsilon))$, and takes the $\varepsilon$ that maximises Pearson's coefficient of the reference with the current trace read at $t_i/(1 + \varepsilon)$ [@lobkis2003; @sensschonfelder2006]:
 
 $$
 C(\varepsilon) = \frac{\sum_i (r_i - \bar r)\,\big(v_i(\varepsilon) - \bar v(\varepsilon)\big)}{\sqrt{\sum_i (r_i - \bar r)^2 \, \sum_i \big(v_i(\varepsilon) - \bar v(\varepsilon)\big)^2}}, \qquad v_i(\varepsilon) = u_{\mathrm{cur}}\left(\frac{t_i}{1 + \varepsilon}\right), \qquad \frac{\mathrm{d}v}{v} = \hat\varepsilon = \arg\max_{|\varepsilon| < \varepsilon_{\max}} C(\varepsilon),
 $$
 
-where $\varepsilon_{\max}$ is `max_dvv`. @mikesell2015 [eq. 5] stretch the current trace instead, $u_{\mathrm{cur}}(t(1 + \epsilon))$ with $\epsilon = -\mathrm{d}v/v$; their $1 + \epsilon$ is $1/(1 + \hat\varepsilon)$, the same to first order. The error is that of @weaver2011 [eq. 20]:
+where $\varepsilon_{\max}$ is `max_dvv`. The current trace is read by straight lines between samples 32 times finer than its own, which a Fourier transform gives. Straight lines between its own samples would smooth it at every $\varepsilon$ but 0, which makes 0 a special point: with noise, changes that move the latest lag by less than half a sample then come out too large, or as 0. The transform takes the samples that the largest stretch needs, less the line through the first and the last of them, so that it meets no step between its ends.
+
+@mikesell2015 [eq. 5] stretch the current trace instead, $u_{\mathrm{cur}}(t(1 + \epsilon))$ with $\epsilon = -\mathrm{d}v/v$; their $1 + \epsilon$ is $1/(1 + \hat\varepsilon)$, the same to first order. The error is that of @weaver2011 [eq. 20]:
 
 $$
 \sigma_{\mathrm{d}v/v} = \frac{\sqrt{1 - X^2}}{2X}\sqrt{\frac{6\sqrt{\pi/2}\;T}{\omega_c^2\,(t_2^3 - t_1^3)}},
@@ -338,7 +340,7 @@ The dv/v methods were written in Rust from the papers. SeisDvv.jl fixed what the
 
 | Method | How |
 |---|---|
-| Stretching | the current trace resampled at `t / (1 + e)` (linear interpolation) on the window's lags; Pearson's coefficient on a grid of `e` fine enough for its central peak (step at most `1 / (4 freqmax t_max)`), refined by golden section on the coefficient itself; the error of @weaver2011 [eq. 20], integrated over each side of a two-sided window |
+| Stretching | the current trace on 32 times finer samples by FFT, read there by straight lines at `t / (1 + e)` for the window's lags; Pearson's coefficient on a grid of `e` fine enough for its central peak (step at most `1 / (4 freqmax t_max)`), refined by golden section on the coefficient itself; the error of @weaver2011 [eq. 20], integrated over each side of a two-sided window |
 | MWCS | windows detrended, Hann-tapered (42.5 % per end) and zero-padded; cross and power spectra smoothed by a moving mean; the phase unwrapped across the band from its lowest bin; delay from a weighted fit of phase against frequency through the origin, with coherence weights and the error of @clarke2011; windows selected on coherence, delay error and `|delay| / lag`; dv/v from a weighted fit of delay against lag |
 | WCC | windows detrended and Hann-tapered; the cross-correlation peak by FFT, refined with a cosine through the peak and its neighbours [@cespedes1995]; dv/v from a fit of delay against lag |
 | DTW | squared differences for shifts up to `ceil(max_dvv t_max fs)` samples, accumulated forward with Hale's strain limit `b` and backtracked; dv/v from a fit of shift against lag |
@@ -421,6 +423,7 @@ The guide lists the [method that replaces each of ObsPy's](../user-guide/wavefor
 - dv/v and its error are fractions (SeisDvv: percent).
 - MWCS leaves out a window that fails any selection test (SeisDvv drops one only when it fails all three), unwraps the phase across the band only (which avoids cycles from noisy bins below the band, but can take one where the band's lowest bin is noisy), and uses `n - 2` degrees of freedom in the weighted fit (GLM.jl counts the weights as frequency weights).
 - WCC refines delays between samples and searches each window's delay within `max_dvv` times its lag (SeisDvv: every lag).
+- Stretching reads the current trace by straight lines between samples 32 times finer than its own, so that small changes are right.
 - Stretching's default grid resolves the coefficient's central peak (SeisDvv: 100 points), and a best stretch at the edge of the search is a failure (status 4).
 - DTW's largest shift comes from `max_dvv`; only its forward-backward direction and L2 norm are ported. Its error is at least one sample over the lags of the window (SeisDvv: 0 where no shift leaves zero).
 - MWCS and WCC taper both ends of a window alike (SeisNoise's taper reaches one sample further at the right end, and stops at 20 s per end). In short windows this moves MWCS delays by typically less than 1 % of their error, and it can tip a near tie either way: an unwrapping step at a frequency where the cross spectrum nearly vanishes, or, when WCC searches every lag, two correlation peaks of nearly equal height. In case study 17 (2 s windows at 20 Hz), the taper, SeisDvv's unwrapping from 0 Hz and WCC's sub-sample refinement account for every window delay that differs.

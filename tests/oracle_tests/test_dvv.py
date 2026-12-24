@@ -48,7 +48,8 @@ Tolerances, by method (the deviations are in ``crates/seis-dvv/PORTING.md``):
 * Stretching: SeisDvv refines the grid maximum on a cubic spline through
   five grid points, seis on the coefficient itself (golden section), so
   seis's dv/v correlates at least as well (checked with the coefficient
-  recomputed in numpy) and lies within half a grid step of SeisDvv's; the
+  recomputed in numpy, the current trace read between its samples as seis
+  reads it) and lies within half a grid step of SeisDvv's; the
   error is Weaver et al.'s formula of each one's coefficient, so
   SeisDvv's, rescaled to seis's coefficient, matches to 1e-9 relative
   (for both sides also rescaled from SeisDvv's one interval of lags,
@@ -61,6 +62,7 @@ import math
 
 import numpy as np
 import pytest
+from scipy.fft import next_fast_len
 from seis._seis import dvv as _dvv
 from shared import SEISDVV, requires_reference
 
@@ -349,10 +351,28 @@ def test_wcc_bound_differs_from_seisdvv_where_it_skips(oracle):
     assert safe["dvv"][0] == pytest.approx(truth, abs=5e-4)
 
 
-def _stretched_cc(reference, current, lag, samples, e):
-    """Pearson's coefficient of the reference and the current trace
-    resampled at ``lag / (1 + e)`` (numpy, flat beyond the ends)."""
-    stretched = np.interp(lag[samples] / (1 + e), lag, current)
+def _finer(current, lag, samples, max_dvv, times=32):
+    """The current trace on finer samples (numpy): the part that stretches up to
+    ``max_dvv`` read, through a Fourier transform, less the line through its
+    ends."""
+    ends = lag[samples[[0, -1]], None] / (1 + np.array([max_dvv, -max_dvv]))
+    first = max(math.floor((ends.min() - lag[0]) * FS), 0)
+    last = min(math.ceil((ends.max() - lag[0]) * FS), len(lag) - 1)
+    part, at = current[first : last + 1], np.arange(last - first + 1)
+    line = np.array([part[0], (part[-1] - part[0]) / at[-1]])
+    size = next_fast_len(len(part), real=True)
+    spectrum = np.fft.rfft(part - line[0] - line[1] * at, size)
+    if size % 2 == 0:
+        spectrum[-1] /= 2
+    fine = np.arange(at[-1] * times + 1) / times
+    values = np.fft.irfft(spectrum, size * times)[: len(fine)] * times
+    return lag[first] + fine / FS, values + line[0] + line[1] * fine
+
+
+def _stretched_cc(reference, finer, lag, samples, e):
+    """Pearson's coefficient of the reference and the current trace, on
+    `_finer` samples, at ``lag / (1 + e)`` (flat beyond the ends)."""
+    stretched = np.interp(lag[samples] / (1 + e), *finer)
     return np.corrcoef(reference[samples], stretched)[0, 1]
 
 
@@ -386,8 +406,9 @@ def test_stretching_matches_seisdvv(oracle, k):
     )
     for row in range(len(current)):
         mine, other = ours["dvv"][row], theirs["dvv"][row, 0]
-        cc_mine = _stretched_cc(reference, current[row], lag, samples, mine)
-        cc_other = _stretched_cc(reference, current[row], lag, samples, other)
+        finer = _finer(current[row], lag, samples, params["max_dvv"])
+        cc_mine = _stretched_cc(reference, finer, lag, samples, mine)
+        cc_other = _stretched_cc(reference, finer, lag, samples, other)
         assert cc_mine >= cc_other - 1e-12
         assert ours["cc"][row] == pytest.approx(cc_mine, abs=1e-12)
         assert abs(mine - other) <= step / 2

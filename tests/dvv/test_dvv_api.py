@@ -416,6 +416,18 @@ class TestLags:
             pick.trigger(labelled(reference, seconds), on=3.0, off=1.0)
 
 
+def test_small_changes_by_stretching():
+    """No change is no special point: with few samples in a period and some noise,
+    one of 1e-4 is not made larger, and none scatters no more than others."""
+    options = {"noise": 0.2, "freqmin": 4.0, "freqmax": 8.0}
+    band = {"freqmin": 4.0, "freqmax": 8.0}
+    for change in (0.0, 1e-4):
+        pair = examples.make_dvv_pair([change] * 16, **options)
+        got = run("stretching", *pair, **band).dvv
+        assert got.mean() == pytest.approx(change, abs=1e-5)
+        assert got.std() < 2e-5
+
+
 def test_dtw_error_is_at_least_a_sample():
     """Shifts of whole samples say no more, and none at all is no exact 0."""
     changes = [0.0, 1e-5, 0.01]

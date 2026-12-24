@@ -1,3 +1,7 @@
+### Added
+
+- `wf.stack` says in one warning in how many periods all windows of a pair were left out, as `wf.reject_windows` leaves out those of a stormy day, and names the first. Their stacks are NaN with `n_windows` 0, as before.
+
 ### Changed
 
 - Text labels of a patch are a numpy array of `str`, as in DASCore, so `patch.get_array("station")[0] == "ANMO"` is true. They were a pyarrow array, whose labels equal no text. Write `.tolist()` for `.to_pylist()`, and leave out `.as_py()`.

@@ -172,7 +172,8 @@ def stack(
         A patch for each period that has a correlation, in order, with all pairs
         of channels that it has. The coordinates ``starttime`` and ``endtime`` are
         the first and the last sample that went into each pair, and ``n_windows``
-        how many correlations did; a pair without any is NaN.
+        how many correlations did; a pair without any is NaN. A warning says
+        in how many periods all those of a pair were left out.
 
     Examples
     --------
@@ -201,7 +202,20 @@ def stack(
         for n in _periods(window.start, windows[0].start, window_length, window_step):
             periods.setdefault(n, []).append(window)
             window.periods.append(n)
-    return Spool(list(_stacks(of, windows, periods)))
+    made, lost = [], []
+    for n, (patch, without) in _stacks(of, windows, periods):
+        made.append(patch)
+        if without:
+            lost.append(n)
+    if lost:
+        first = np.datetime64(periods[lost[0]][0].start, "ns").astype("M8[s]")
+        where = f" in {len(lost)} of {len(made)} periods, first in that from {first}"
+        _warn.warn(
+            MissingWaveformWarning,
+            f"every window of some pairs was left out{where if window_length else ''}: "
+            "their stacks are NaN, with n_windows 0",
+        )
+    return Spool(made)
 
 
 def _periods(
@@ -308,9 +322,9 @@ def _of_pairs(patch: Patch, name: str) -> np.ndarray | None:
 
 def _stacks(
     of: Spool, windows: list[_Window], periods: dict[int, list[_Window]]
-) -> Iterator[Patch]:
-    """The stack of each period, in order; each window is read once, and no
-    two are held."""
+) -> Iterator[tuple[int, tuple[Patch, bool]]]:
+    """The number and the `_Stack.mean()` of each period, in order; each window
+    is read once, and no two are held."""
     begun: dict[int, _Stack] = {}
     for window in windows:
         if not window.periods:
@@ -321,7 +335,7 @@ def _stacks(
                 begun[n] = _Stack(of, periods[n])
             begun[n].add(patch, window)
             if periods[n][-1] is window:
-                yield begun.pop(n).mean()
+                yield n, begun.pop(n).mean()
 
 
 class _Stack:
@@ -346,6 +360,8 @@ class _Stack:
         self.sum = np.zeros(shape)
         del shape[self.axis]
         self.count = np.zeros(shape, dtype=np.int64)
+        #: Whether a window has the pair, left out of it or not.
+        self.given = np.zeros(shape, dtype=bool)
         self.start = np.full(shape, np.iinfo(np.int64).max)
         self.end = np.full(shape, _NAT)
         self.dated = "starttime" in first.coords
@@ -391,6 +407,7 @@ class _Stack:
         at = [of[x] for of, x in zip(self.places, window.labels, strict=True)]
         pairs = np.ix_(*at)
         self.count[pairs] += np.where(good, count, 0)
+        self.given[pairs] = True
         if start is not None and end is not None:
             most = np.iinfo(np.int64).max
             start, end = np.where(good, start, most), np.where(good, end, _NAT)
@@ -403,8 +420,9 @@ class _Stack:
             at.insert(self.axis, np.arange(data.shape[self.axis]))
             self.sum[np.ix_(*at)] += np.where(good, data, 0.0)
 
-    def mean(self) -> Patch:
-        """The stack."""
+    def mean(self) -> tuple[Patch, bool]:
+        """The stack, and whether some pair was left out of all its windows."""
+        without = bool((self.given & (self.count == 0)).any())
         with np.errstate(invalid="ignore"):  # (NaN without a window)
             self.sum /= np.expand_dims(self.count, self.axis)
         coords = self.coords | {"n_windows": (self.pairs, self.count)}
@@ -412,7 +430,8 @@ class _Stack:
             self.start[self.count == 0] = _NAT
             for name, times in (("starttime", self.start), ("endtime", self.end)):
                 coords[name] = self.pairs, times.view("M8[ns]")
-        return Patch(self.sum.astype(self.dtype), coords, self.dims, self.attrs)
+        made = Patch(self.sum.astype(self.dtype), coords, self.dims, self.attrs)
+        return made, without
 
 
 def _coordinate(labels: list, like: Coord) -> list | Coord:

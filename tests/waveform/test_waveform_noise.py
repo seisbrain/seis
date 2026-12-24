@@ -3,6 +3,8 @@ records to a stack, against sums made by hand, ObsPy and known travel times."""
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pytest
 from obspy.signal.cross_correlation import correlate
@@ -360,12 +362,35 @@ class TestStack:
         windows = noise(3, "A")
         windows[0] = changed(windows[0], lambda data: data.fill(np.nan))
         lags = seis.Spool(windows).correlate(seed_id=None, max_lag=1.0)
-        parts = wf.stack(lags, window_length=3600)
+        with pytest.warns(sw.MissingWaveformWarning) as said:
+            parts = wf.stack(lags, window_length=3600)
+        (text,) = texts(said)
+        assert " in 1 of 3 periods, first in that from 2024-01-01T00:00:00: " in text
         assert [part.get_array("n_windows").item() for part in parts] == [0, 1, 1]
         assert np.isnat(parts[0].get_array("starttime")).all()
         (stack,), (want,) = wf.stack(parts), wf.stack(lags)
         np.testing.assert_allclose(stack.data, want.data)
         assert stack.get_array("n_windows").item() == 2
+
+    def test_what_was_left_out_is_told(self, windows):
+        """In one warning, and not of pairs that were never recorded together
+        or that have a window left."""
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            (stack,) = wf.stack(windows)
+        assert (stack.get_array("n_windows") == 0).sum() == 0
+        apart = [noise(1, names)[0].correlate(seed_id=None) for names in ("AB", "CD")]
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            (stack,) = wf.stack(apart)
+        assert (stack.get_array("n_windows") == 0).sum() == 8
+        dead = changed(noise(1, "AB")[0], lambda data: data[0].fill(np.nan))
+        with pytest.warns(sw.MissingWaveformWarning) as said:
+            wf.stack([dead.correlate(seed_id=None), apart[1]])
+        assert texts(said) == [
+            "every window of some pairs was left out: their stacks are NaN, with "
+            "n_windows 0"
+        ]
 
     def test_no_dates(self):
         """Of records that have none, one stack alone."""

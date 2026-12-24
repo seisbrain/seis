@@ -634,7 +634,8 @@ def polarity(
         With less a pick is ``"undecidable"``.
     pick_uncertainty : float or "own", optional
         ``"pugh"``: standard deviation (s) of the times of all picks, 0.01 by
-        default. ``"own"`` takes each pick's own uncertainty.
+        default. ``"own"`` takes each pick's own uncertainty. One below a sample
+        counts as one sample.
     pick_offset : float, optional
         ``"pugh"``: how far after the pick the onset is expected, in
         ``pick_uncertainty``, 0.0 by default. Negative for picks that come late.

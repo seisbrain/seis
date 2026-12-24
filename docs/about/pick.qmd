@@ -166,7 +166,14 @@ The equations are in [Polarity probability](#polarity-probability). Choices wher
   | Baer | 6,481 | 14 | 4,799 | 508 |
   | Baer, refined | 7,756 | 3 | 5,661 | 299 |
 
+- A pick uncertainty below one sample counts as one sample, as the onset can be anywhere around the sample of the pick.
 - `min_probability` defaults to 0.7; the paper leaves the threshold open.
+- The probabilities hold for picks on an onset. In noise alone the trace goes up or down as well, and a pick there often gets a polarity. The share of 4,000 picks for each sampling rate:
+
+  | Noise | 20 Hz | 50 Hz | 100 Hz | 200 Hz | 500 Hz |
+  |---|---|---|---|---|---|
+  | white | 0.22 | 0.22 | 0.21 | 0.05 | 0.00 |
+  | below 10 Hz |  | 0.52 | 0.69 | 0.66 | 0.66 |
 - A pick after the first motion gets the polarity of a later swing: the next turning point is then that one's, and the probability of the wrong polarity is some 0.9. So `polarity` leaves picks of `trigger` (by their `method_id`) unchanged until [refine](../user-guide/pick.qmd#refine) has moved them. The table has the picks of the recursive STA/LTA trigger of 1,800 synthetic arrivals for each amplitude (in standard deviations of the noise), 3 to 25 Hz, and the polarities that they would get, as they are and refined:
 
   | Amplitude | Decided | Right | Decided, refined | Right |

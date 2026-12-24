@@ -98,6 +98,7 @@ AIC refinement (`onset::refine`, Maeda 1985) has no ObsPy counterpart. It cuts a
 | 5 | (none) | Data are scaled by a power of two before measuring. | `Δ / σ` is scale-invariant; scaling keeps huge and tiny data finite. | `polarity::tests::huge_and_tiny_data_are_scaled` |
 | 6 | (none) | `method="sign"`: FilterPicker's rule (difference 6 above) on the raw trace over `window_length` after the pick. | A cheap alternative without probabilities; `first_motion` is shared with FilterPicker. | `polarity::tests::sign_of_clear_onsets`, `first_motion_rule` |
 | 7 | (none) | A pick after the first motion is measured as any other. | The method assumes that the first motion follows the pick. After it, the next turning point is that of a later swing, with a probability of some 0.9. A rule that finds such picks needs three numbers of its own and gives up right polarities of zero-phase filtered records; `refine()` moves the picks to their onsets. | `tests/pick/test_pick_polarity.py::test_refine_late_picks_first` |
+| 8 | σ_τ | A standard deviation of the pick time below one sample counts as one sample. | A pick is on a sample, and the onset anywhere around it. With 0.01 s at 20 Hz, a fifth of a sample, 33 % of picks in white noise get a polarity, and with one sample 22 %, as at 100 Hz. | `polarity::tests::a_pick_is_no_surer_than_one_sample`, `tests/pick/test_pick_polarity.py::test_probability_is_one_half_without_signal` |
 
 ## Not ported
 

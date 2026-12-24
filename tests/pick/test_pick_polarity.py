@@ -113,20 +113,20 @@ def test_arrays_clear_onsets_and_status():
     assert bad["status"].tolist() == [4]
 
 
-def test_probability_is_one_half_without_signal():
+@pytest.mark.parametrize("rate", [20.0, 100.0])
+def test_probability_is_one_half_without_signal(rate):
+    """And few picks get a polarity, also where the default uncertainty is a
+    fifth of a sample: the pick is no surer than one sample."""
     rng = np.random.default_rng(1)
-    noise = rng.normal(size=(200, 1000))
-    r = polarity_at(noise, np.full(200, 500.0))
-    assert abs(r["p_up"].mean() - 0.5) < 0.03
-    assert (r["polarity"] == 0).mean() > 0.6
+    noise = rng.normal(size=(2000, 500))
+    r = polarity_at(noise, np.full(2000, 250.0), rate=rate)
+    assert abs(r["p_up"].mean() - 0.5) < 0.02
+    assert (r["polarity"] == 0).mean() > 0.75
 
 
 def test_pick_uncertainty_spreads_the_probability():
     x = onset(1.0, snr=200.0)
-    p = [
-        polarity_at(x, [2001.0], s)["p_up"][0]
-        for s in (0.0, 0.01, 0.03, 0.1)
-    ]
+    p = [polarity_at(x, [2001.0], s)["p_up"][0] for s in (0.0, 0.01, 0.03, 0.1)]
     assert p[0] > 0.95 and p[-1] < 0.7
     assert all(a >= b for a, b in itertools.pairwise(p)), p
 

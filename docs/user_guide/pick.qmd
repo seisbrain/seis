@@ -250,6 +250,8 @@ Only P picks are measured, on the vertical channel of their station; picks of ot
 
 **Refine the picks of a trigger first.** They come after the first motion, where a later swing gives the wrong polarity with a high probability, so `polarity` leaves them unchanged too until [`refine`](#refine) has moved them. Of 1,800 trigger picks of weak synthetic arrivals of 3 to 25 Hz, 2 of the 1,269 polarities found after `refine` were wrong. Refine the picks of `filterpicker` and `baer` too: of those on 12,800 sharp synthetic arrivals, 16,811 instead of 13,850 then got a polarity, with 11 wrong instead of 50.
 
+**A polarity is no sign of an arrival.** The probabilities say which way the trace goes at the pick, and in noise it goes up or down too: at 100 samples a second, a fifth of the picks in white noise got a polarity, and two thirds of those in noise below 10 Hz. They mean something only for picks on a clear onset.
+
 **Give `refine` and `polarity` the raw records.** A high-pass near the wave's own frequency makes its first swing small and the next one large, and then that one is found, with a high probability. Of 72 P waves of some 5 Hz, picked by FilterPicker and then refined and measured on records with this high-pass, so many got the wrong polarity:
 
 | Corner | Causal | Zero-phase |

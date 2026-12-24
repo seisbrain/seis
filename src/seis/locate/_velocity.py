@@ -12,7 +12,7 @@ from seis._seis import velocity as _velocity
 from seis.citations import cite
 from seis.core import _warn, select
 from seis.core import tables as T
-from seis.core._checks import one_or_each
+from seis.core._checks import one_or_each, velocity_uncertainty
 from seis.core._keys import isin, keys
 from seis.core._params import check_given
 from seis.core.geo import azimuthal_gaps, gps2dist_azimuth, metres_to_degrees
@@ -71,8 +71,8 @@ def invert_velocity_model(
         How wrong the tops of the layers may be: one standard deviation in m,
         for all layers or one for each. 0 holds a top; the first is always held.
         With it the uncertainties of the velocities hold what wrong tops do to
-        them, found from ``n_trials`` start models with tops drawn at random; the
-        best model is then sought from ``velocity_model`` only.
+        them, found from ``n_trials`` more start models whose velocities and tops
+        are drawn at random. The velocities themselves stay the same.
     delay_uncertainty : float, default 0.3
         How large the station delays may be (s, one standard deviation). 0
         gives a model without delays.
@@ -80,10 +80,10 @@ def invert_velocity_model(
         Whether a layer may be slower than the one above it. No first arrival
         turns in such a layer, so that its velocity trades off with others.
     n_trials : int, default 20
-        How many more start models to try, drawn at random from what the
-        uncertainties allow.
+        How many more start models to try: all layers slower or faster than
+        yours together, by up to twice their uncertainties.
     seed : int, default 0
-        The seed of those draws.
+        The seed of the start models drawn with ``top_uncertainty``.
 
     Returns
     -------
@@ -92,7 +92,9 @@ def invert_velocity_model(
         ready for every program that takes a velocity model, and more columns
         for each of the two (here of ``vp``): ``vp_uncertainty``, one standard
         deviation; ``vp_spread``, the root mean square distance from ``vp`` at
-        which the other start models ended (both m/s; NaN if none was tried);
+        which the search ended from all start models, those that fit worse
+        counting less, or with ``top_uncertainty`` from those drawn (both m/s;
+        NaN if ``n_trials`` is 0);
         ``vp_resolution``, the part of the start model's variance that the picks
         remove (0: none, near 1: almost all); and ``start_vp`` and
         ``start_vp_uncertainty`` (m/s), those of the start model, as used. The
@@ -217,7 +219,7 @@ def _layers(velocity_model, vp_uncertainty, vs_uncertainty) -> pd.DataFrame:
     for v, given in (("vp", vp_uncertainty), ("vs", vs_uncertainty)):
         name = f"{v}_uncertainty"
         doubt = 0.1 * layers[v] if given is None else given
-        layers[name] = one_or_each(name, doubt, len(layers), "layers")
+        layers[name] = velocity_uncertainty(name, doubt, len(layers))
     return layers
 
 

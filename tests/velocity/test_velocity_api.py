@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import warnings
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -13,7 +14,8 @@ from velocity_helpers import EARTH, first_arrivals, make
 import seis.locate.hypoinverse as hypo
 import seis.locate.nonlinloc as nll
 import seis.warnings as sw
-from seis import locate
+from seis import examples, locate
+from seis.core import velocity
 from seis.core.geo import gps2dist_azimuth
 from seis.core.stations import channel_table, first_channels
 from seis.locate import _velocity
@@ -292,16 +294,46 @@ def test_only_the_start_and_the_picks_matter(data, result):
         assert (moved < 0.15).all()
 
 
-def test_the_seed_draws_the_trials(few):
-    one, same, other = (quiet(few, n_trials=4, seed=s)[0] for s in (1, 1, 2))
-    pd.testing.assert_frame_equal(one, same)
-    assert (one["vp_spread"] != other["vp_spread"]).all()
+def test_the_seed_draws_the_tops(few):
+    def spread(seed, **kw):
+        return quiet(few, n_trials=4, seed=seed, **kw)[0]["vp_spread"]
+
+    assert (spread(1) == spread(2)).all()
+    one, same, other = (spread(seed, top_uncertainty=300.0) for seed in (1, 1, 2))
+    assert (one == same).all() and (one != other).all()
     assert quiet(few)[0]["vp_spread"].isna().all()
 
 
+def test_a_start_model_that_is_too_fast():
+    """20 % in each of the thin layers under a dense network: this puts the
+    earthquakes too shallow, and from there the search ends in a poorer model.
+    From a slower one it finds the truth, but for the layers above all of the
+    earthquakes, which only their sum tells."""
+    earth = velocity.layered_model(
+        [0.0, 500.0, 1000.0, 1500.0, 2000.0, 4000.0],
+        [2800.0, 3300.0, 3800.0, 4300.0, 4900.0, 5800.0],
+        [1600.0, 1900.0, 2200.0, 2500.0, 2800.0, 3350.0],
+    )
+    ex = examples.make_synthetic(
+        n_events=40, model=earth, station_radius=8000.0, event_radius=4000.0,
+        depth_range=(1000.0, 5000.0), seed=0,
+    )  # fmt: skip
+    data = SimpleNamespace(tables=ex.catalog, inventory=ex.inventory)
+    data.start = earth.assign(vp=1.2 * earth["vp"], vs=1.2 * earth["vs"])
+    true = ex.truth.set_index("event_id")["depth"]
+    wrong = []
+    for n_trials in (0, 1, 20):
+        model, _, located, _ = quiet(data, n_trials=n_trials)
+        velocities = model[["vp", "vs"]] / earth[["vp", "vs"]] - 1.0
+        deeper = new_origins(located)["depth"] - true
+        wrong.append((np.abs(velocities[2:]).max(axis=None), deeper.median()))
+    assert wrong[0][0] > 0.1 and wrong[0][1] < -200.0
+    assert all(off < 0.02 and abs(deeper) < 40.0 for off, deeper in wrong[1:])
+
+
 def test_wrong_tops(few):
-    """The trials move the tops, but the result keeps those of the start."""
-    held = quiet(few, n_trials=0)[0]
+    """They change the uncertainties, not the velocities, nor the tops."""
+    held = quiet(few, n_trials=10)[0]
     moved = quiet(few, n_trials=10, top_uncertainty=[500.0, 1000.0, 1000.0, 1000.0])[0]
     first = quiet(few, n_trials=10, top_uncertainty=[0.0, 1000.0, 1000.0, 1000.0])[0]
     pd.testing.assert_frame_equal(moved, first)
@@ -399,16 +431,19 @@ def test_what_is_certain_stays(few):
     assert located.arrivals["time_correction"].isna().all()
 
 
-def test_held_velocities_leave_the_delays_of_s_free(few):
-    """What all S picks share has nowhere else to go."""
-    picks = few.tables.picks
-    late = pd.to_timedelta(np.where(picks["phase_hint"] == "S", 0.4, 0.0), unit="s")
-    tables = few.tables.replace(picks=picks.assign(time=picks["time"] + late))
-    held = dict(start=few.earth, vp_uncertainty=0.0, vs_uncertainty=0.0)
-    _, delays, *_ = quiet(few, tables=tables, **held)
-    off = delays.set_index("station")[["p_delay", "s_delay"]] - few.delays
+@pytest.mark.parametrize("held", [True, False])
+def test_what_all_s_picks_share_is_in_the_delays(data, held):
+    """They are 0.1 s late: the velocities stay, held or not."""
+    picks = data.tables.picks
+    late = pd.to_timedelta(np.where(picks["phase_hint"] == "S", 0.1, 0.0), unit="s")
+    tables = data.tables.replace(picks=picks.assign(time=picks["time"] + late))
+    options = dict(start=data.earth, vp_uncertainty=0.0, vs_uncertainty=0.0)
+    model, delays, *_ = quiet(data, tables=tables, **(options if held else {}))
+    off = delays.set_index("station")[DELAYS] - data.delays
     assert abs(delays["p_delay"].mean()) < 1e-9
-    assert (np.abs(off["s_delay"] - 0.4) < 0.1).all()
+    assert (np.abs(off["s_delay"] - 0.1) < 0.05).all()
+    for v in ("vp", "vs"):
+        assert (np.abs(model[v] / EARTH[v] - 1.0) < 0.015).all()
 
 
 def test_slow_layers_only_on_request():
@@ -501,6 +536,9 @@ def test_a_bad_fit_is_told(few, monkeypatch):
     [
         (dict(vp_uncertainty=[1.0, 2.0]), "vp_uncertainty: must be one number, or one"),
         (dict(vs_uncertainty=-1.0), "uncertaint"),
+        # (in km/s, or as a part of the velocity)
+        (dict(vp_uncertainty=0.1), "vp_uncertainty: must be in m/s, got 0.1 .*; 0 h"),
+        (dict(vs_uncertainty=[0, 300, 0.3, 300]), "vs_uncertainty: .* m/s, got 0.3"),
         (dict(top_uncertainty=-1.0), "top_uncertainty: must be"),
         (dict(top_uncertainty=[1.0, 2.0]), "top_uncertainty: must be one number"),
         (dict(vs_uncertainty=np.nan), "uncertaint"),

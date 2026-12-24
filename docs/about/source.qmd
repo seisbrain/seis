@@ -20,7 +20,7 @@ $$
 U(f) = \frac{\Delta t}{(2\pi f)^{m}} \left| \sum_{j=0}^{N-1} u_j \, e^{-2\pi i f j \Delta t} \right|, \qquad f = \frac{l}{N \Delta t}, \quad 1 \le l < \frac{N}{2},
 $$
 
-where $u_j$ are the $N$ samples of the window, $\Delta t$ is the sample interval (s), $m$ is 0, 1 or 2 for records of displacement, velocity or acceleration, and $U$ is in m·s. The spectrum is cut to `[freqmin, freqmax]`, smoothed over `spectral_smooth_width_decades` in log frequency (default 0.2) and sampled on a log grid with steps of a fifth of that; the components of one instrument then combine as $\sqrt{\sum_c U_c^2}$. The weight $w(f)$ is the smoothed $\log_{10}$ signal-to-noise ratio, normalized and cosine-tapered over its low-frequency half. As in SourceSpec, it is then set to $10^{-9}$ at and below 0.2 on the spectrum's own linear frequencies, before it is interpolated to the log grid and normalized again (a value not positive after the interpolation becomes 0.001). Returned weights next to a cutoff can therefore lie between $10^{-9}$ and 0.2.
+where $u_j$ are the $N$ samples of the window, $\Delta t$ is the sample interval (s), $m$ is 0, 1 or 2 for records of displacement, velocity or acceleration, and $U$ is in m·s. The spectrum is cut to `[freqmin, freqmax]`, and to 0.8 of the record's Nyquist frequency where that is lower, smoothed over `spectral_smooth_width_decades` in log frequency (default 0.2) and sampled on a log grid with steps of a fifth of that; the components of one instrument then combine as $\sqrt{\sum_c U_c^2}$. The weight $w(f)$ is the smoothed $\log_{10}$ signal-to-noise ratio, normalized and cosine-tapered over its low-frequency half. As in SourceSpec, it is then set to $10^{-9}$ at and below 0.2 on the spectrum's own linear frequencies, before it is interpolated to the log grid and normalized again (a value not positive after the interpolation becomes 0.001). Returned weights next to a cutoff can therefore lie between $10^{-9}$ and 0.2.
 
 **Source spectrum.** The moment spectrum of the source with whole-path attenuation is [source term: @prieto2004, eq. 5]
 
@@ -50,7 +50,7 @@ $$
 \hat{Y}(f) = M_w - \frac{2}{3\gamma} \log_{10}\!\left[1 + (f/f_c)^{\gamma n}\right] - \frac{2}{3} \, \pi f t^* \log_{10} e,
 $$
 
-minimizing $S = \sum_j w_j \left[Y(f_j) - \hat{Y}(f_j)\right]^2$ over $M_w$, which has no bounds, and $f_c$ and $t^*$ within theirs, with $w_j$ the weights of the spectrum (or 1, with a `weighting` of `"no_weight"`); the reported `misfit` is $\sqrt{S / \sum_j w_j}$, and the uncertainties are the square roots of the diagonal of $(\mathbf{J}^\mathsf{T} \mathbf{W} \mathbf{J})^{-1} S / (K - p)$ over the $p$ free parameters (3, fewer where equal bounds fix $f_c$ or $t^*$, which then has no uncertainty), with $\mathbf{J}$ the Jacobian of $\hat{Y}(f_j)$ with respect to $(M_w, f_c, t^*)$, $\mathbf{W} = \mathrm{diag}(w_j)$ and $K$ frequencies, as SciPy's `curve_fit` gives them. seis finds the minimum by a grid search and Levenberg–Marquardt from every local minimum of the grid, and keeps the lowest; SourceSpec's TNC ends in the minimum its starting values lead to ([PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-source/PORTING.md), difference 7).
+minimizing $S = \sum_j w_j \left[Y(f_j) - \hat{Y}(f_j)\right]^2$ over $M_w$, which has no bounds, and $f_c$ and $t^*$ within theirs, with $w_j$ the weights of the spectrum (or 1, with a `weighting` of `"no_weight"`); the reported `misfit` is $\sqrt{S / \sum_j w_j}$, and the uncertainties are the square roots of the diagonal of $(\mathbf{J}^\mathsf{T} \mathbf{W} \mathbf{J})^{-1} S / (K - p)$ over the $p$ free parameters (3, fewer where equal bounds fix $f_c$ or $t^*$, which then has no uncertainty), with $\mathbf{J}$ the Jacobian of $\hat{Y}(f_j)$ with respect to $(M_w, f_c, t^*)$, $\mathbf{W} = \mathrm{diag}(w_j)$ and $K$ frequencies, as SciPy's `curve_fit` gives them. These are the errors for independent values, which those of a smoothed spectrum are not: the width of the smoothing holds 5 of them. In 240 made-up fits at each of three noise levels (a median `snr` of 15.5, 4.1 and 2.0), the values scattered 2.0 to 3.4 times as much for $M_w$, 3.6 to 4.0 times for $f_c$, 3.6 to 4.9 times for $t^*$ and 2.9 to 3.2 times for the stress drop, and the true one lay within one uncertainty in 24 to 33 % of the fits for $M_w$ and in 0 to 10 % for the others, not in 68 %. They serve as weights of the averages. seis finds the minimum by a grid search and Levenberg–Marquardt from every local minimum of the grid, and keeps the lowest; SourceSpec's TNC ends in the minimum its starting values lead to ([PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-source/PORTING.md), difference 7).
 
 **Moment and moment magnitude** [@iaspei2013, eq. 7a]:
 
@@ -74,7 +74,7 @@ $$
 E_R = \frac{8\pi \, \rho_r v_r \, (1 + q_\phi)}{F^2 \, \Phi} \int_{f_1}^{f_2} (2\pi f)^2 \, G(R, f)^2 \left[ U(f)^2 - U_N(f)^2 \right] e^{2\pi f t^*} \, \mathrm{d}f,
 $$
 
-where $E_R$ is in J, $U_N$ is the noise spectrum, $f_1$ and $f_2$ are the lowest and highest fitted frequencies (integrated by the trapezoid rule on the log grid), and $1 + q_\phi$ is $1 + q$ for P and $1 + 1/q$ for S, with $q = 15.6$ the ratio of S to P energy [@boatwright1984; @boatwright1986], as in the total from P waves alone, $E_R = (1 + q) E_R^P$ [@choy2012, eq. 7]. $\Phi$ is the share of the spectrum's energy below $f_2$ [@dibona1988; @ide2001]; for the Brune shape [@lancieri2012, eq. 4]
+where $E_R$ is in J, $U_N$ is the noise spectrum, $f_1$ is the lowest fitted frequency and $f_2$ the last one with a weight above 0.2 (integrated by the trapezoid rule on the log grid; with a `weighting` of `"no_weight"`, up to the last fitted one), and $1 + q_\phi$ is $1 + q$ for P and $1 + 1/q$ for S, with $q = 15.6$ the ratio of S to P energy [@boatwright1984; @boatwright1986], as in the total from P waves alone, $E_R = (1 + q) E_R^P$ [@choy2012, eq. 7]. $\Phi$ is the share of the spectrum's energy below $f_2$ [@dibona1988; @ide2001]; for the Brune shape [@lancieri2012, eq. 4]
 
 $$
 \Phi = \frac{2}{\pi} \left( \arctan x - \frac{x}{1 + x^2} \right), \qquad x = \frac{f_2}{f_c},
@@ -130,7 +130,7 @@ with $A_{\mathrm{nm}}$ the amplitude in nm at a static magnification of 1 (the s
 
 ### Moment tensors {#moment-tensors}
 
-`decompose_moment_tensor` gives the scalar moment of @silver1982, $M_0 = \sqrt{\sum_{ij} M_{ij}^2 / 2}$, and the moment magnitude of it. With the eigenvalues $m_1 \ge m_2 \ge m_3$, the isotropic part $M_\mathrm{iso} = (m_1 + m_2 + m_3)/3$ and the deviatoric ones $m_i^* = m_i - M_\mathrm{iso}$, the parts are those of @vavrycuk2001:
+`decompose_moment_tensor` gives the scalar moment of @silver1982, $M_0 = \sqrt{\sum_{ij} M_{ij}^2 / 2}$, and the moment magnitude of it. With the eigenvalues $m_1 \ge m_2 \ge m_3$, the isotropic part $M_\mathrm{iso} = (m_1 + m_2 + m_3)/3$ and the deviatoric ones $m_i^* = m_i - M_\mathrm{iso}$, the parts are those of @vavrycuk2015 [eqs. 6 to 10]:
 
 $$
 c_\mathrm{iso} = \frac{M_\mathrm{iso}}{|M_\mathrm{iso}| + |m^*|_\mathrm{max}}, \quad
@@ -187,6 +187,21 @@ Otherwise, ML differs between agencies because of:
 - **Current SciPy.** SourceSpec 1.8's `ssp_build_spectra` imports `scipy.integrate.cumtrapz`, which SciPy 1.14 removed. The tests supply `cumulative_trapezoid` under that name for the import only; a full SourceSpec run needs the same around its first import of `ssp_build_spectra` (for example `unittest.mock.patch.object(scipy.integrate, "cumtrapz", scipy.integrate.cumulative_trapezoid, create=True)`).
 - **Current Matplotlib.** Its `ssp_setup.configure` exits on Matplotlib 3.9 or newer. The tests build SourceSpec's configurations directly and never call it. For a full SourceSpec run with plotting off, wrap `configure` in `unittest.mock.patch.object(ssp_setup, "_check_library_versions")`.
 
+### Energy and noise {#energy-and-noise}
+
+Noise adds to a spectrum above its corner, and the fit answers with a t\* too small, so energies come out low. S-wave energies of five made-up events of Mw 3 with fc = 5 Hz, at 24 stations with white noise:
+
+| t\* (s) | Median `snr` | Energy over the true one: 10 %, median and 90 % of the fits | $M_e$ less the true one |
+|---|---|---|---|
+| 0.02 | 15 | 0.90, 0.95, 1.00 | −0.02 to −0.01 |
+| 0.02 | 4 | 0.61, 0.77, 0.88 | −0.10 to −0.07 |
+| 0.05 | 16 | 0.84, 0.88, 0.93 | −0.04 to −0.03 |
+| 0.05 | 4 | 0.59, 0.71, 0.83 | −0.11 to −0.08 |
+| 0.08 | 17 | 0.77, 0.83, 0.90 | −0.06 to −0.05 |
+| 0.08 | 5 | 0.52, 0.66, 0.87 | −0.13 to −0.10 |
+
+Integrated over the whole band, the energies of the last row were 0.50, 5.69 and 27.78 times the true one, and half of the fits had none.
+
 ### Spectral shapes {#spectral-shapes}
 
 The shape changes what fc means: at fc the Brune spectrum is at half its plateau, Boatwright's at 1/√2 and the general shape at `2^(−1/γ)`, and a steeper fall-off moves the fitted corner. The radius constants `k` [@brune1970; @kaneko2014; @madariaga1976] were derived for ω² circular sources and are applied to every shape unchanged, so corner frequencies, radii and stress drops are comparable only between fits of one shape. @abercrombie1995 found the ω⁻² model a good average for her borehole data, with real scatter in n.
@@ -197,10 +212,12 @@ The shape changes what fc means: at fc the Brune spectrum is at half its plateau
 
 - One frequency grid for every spectrum (from `freqmin`), so the spectra form one patch.
 - Every sample of an even window enters the FFT (SourceSpec drops one and mislabels the frequencies).
+- A spectrum ends at 0.8 of its record's Nyquist frequency at the latest. SourceSpec's goes on to the Nyquist frequency, where the filter of the digitizer has cut the record, and a fit takes that for attenuation.
 - Windows are not clipped to the trace: zero-padded, and refused when more than a quarter of the signal or noise window is outside.
 - A P window ends at the S pick, also when S follows P closely (SourceSpec's would then end before P).
 - Mw has no bounds; SourceSpec keeps it within 10 % of the values at the low frequencies, which is nothing for an Mw near 0.
 - The limits given for fc hold; SourceSpec widens them to its starting fc.
+- The integral of the radiated energy ends at the last frequency with a weight above 0.2. SourceSpec's goes on over the whole band by default (`Er_freq_range`), where $e^{2\pi f t^*}$ raises the noise over the energy of the source ([numbers](#energy-and-noise)).
 - A parameter that is fixed has no uncertainty (NaN), nor has what follows from it alone.
 - The fit is a grid search followed by bounded Levenberg–Marquardt, not TNC. $f_c$ and $t^*$ trade off, and some spectra have two minima of nearly the same misfit, one of them often at the upper bound of $f_c$. seis takes the lower one, and flags the fit (status 4) if that is at the bound; SourceSpec's TNC can end at the other.
 - Stress drop and apparent stress are in Pa (SourceSpec: MPa); the apparent-stress interval is fixed.
@@ -224,6 +241,6 @@ The shape changes what fc means: at fc the Brune spectrum is at half its plateau
 
 ## Limits
 
-Not included: a fitted fall-off `n` (see [Spectral shapes](#spectral-shapes)), teleseismic magnitudes (mb, Ms, mB, Mwp), duration magnitude, moment-tensor inversion, station-specific radiation patterns from focal mechanisms, attenuation models other than a constant t* per spectrum, a frequency band of its own for the radiated energy, a correction of it for what is below the band (SourceSpec, too, corrects above the band only), station corrections and the Richter (1935) `−log A0` table.
+Not included: a fitted fall-off `n` (see [Spectral shapes](#spectral-shapes)), teleseismic magnitudes (mb, Ms, mB, Mwp), duration magnitude, moment-tensor inversion, station-specific radiation patterns from focal mechanisms, attenuation models other than a constant t* per spectrum, a frequency band to choose for the radiated energy, a correction of it for what is below the band (SourceSpec, too, corrects above the band only), station corrections and the Richter (1935) `−log A0` table.
 
 ## References

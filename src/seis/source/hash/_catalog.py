@@ -8,6 +8,7 @@ event tables are all accepted.
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -19,7 +20,7 @@ from seis._patch import Spool
 from seis._seis import common
 from seis.core import _warn
 from seis.core import tables as T
-from seis.core._checks import floats, require_columns
+from seis.core._checks import code_text, floats, require_columns
 from seis.core._uncertainty import standard_deviation
 from seis.core.geo import degrees_to_metres, gps2dist_azimuth
 from seis.core.select import (
@@ -31,7 +32,7 @@ from seis.core.select import (
     polarity_codes,
     usable_origins,
 )
-from seis.core.stations import StationsLike
+from seis.core.stations import StationsLike, receiver_elevation
 from seis.core.velocity import _checked_1d
 from seis.warnings import DataSkippedWarning, MissingStationWarning
 
@@ -107,14 +108,16 @@ class Inputs:
     (the event's random stream, from its picks: `seis.core.tables.stream_ids()`).
     ``observations`` (`OBSERVATION_COLUMNS`) of event ``i`` are rows
     ``offsets[i]:offsets[i + 1]``: its polarities in pick order, then its
-    S/P ratios in the order of the ratio table. ``skipped`` has the events that
-    are left out, by id, and why.
+    S/P ratios in the order of the ratio table. ``height`` is the mean elevation
+    (m above sea level) of their sensors, NaN where none is known or with the rays
+    of the arrivals. ``skipped`` has the events that are left out, by id, and why.
     """
 
     tables: T.EventTables
     events: pd.DataFrame
     observations: pd.DataFrame
     offsets: np.ndarray
+    height: float
     skipped: dict[str, str]
 
 
@@ -205,8 +208,9 @@ def _station_rays(
     Azimuth and distance (m) from each row's event (``event`` position) to
     its station (``network``, ``station``, ``location``, ``channel`` and,
     if given, ``time``), taking the coordinates as
-    `seis.core.select.join_stations()` does, and the ``NET.STA`` code of
-    each row left out because its station has no coordinates.
+    `seis.core.select.join_stations()` does, with the ``elevation`` of its
+    sensor, and the ``NET.STA`` code of each row left out because its station
+    has no coordinates.
     """
     cols = ["network", "station", "location", "channel", "time"]
     joined = join_stations(rows[[c for c in cols if c in rows]], stations, how="left")
@@ -225,8 +229,17 @@ def _station_rays(
         takeoff=np.nan,
         takeoff_sigma=0.0,
         distance=distance,
+        elevation=receiver_elevation(joined)[found],
     )
     return rays, lost
+
+
+def _mean_height(rays: list[pd.DataFrame], max_station_distance: float) -> float:
+    """The mean elevation (m) of the sensors of the ``rays`` (`_station_rays()`)
+    of at most ``max_station_distance`` (m), each once; NaN if none is known."""
+    names = ["network", "station", "elevation"]
+    near = [r.loc[r["distance"] <= max_station_distance, names] for r in rays]
+    return float(pd.concat(near).drop_duplicates()["elevation"].mean())
 
 
 def _arrival_rays(tables, picks: pd.DataFrame, takeoff_uncertainty: float | None):
@@ -348,8 +361,10 @@ def _sp_rows(
     sp = pd.DataFrame(
         {
             "key": key[ok],
-            "network": sp_ratios["network"].astype(str).to_numpy(dtype=object)[ok],
-            "station": sp_ratios["station"].astype(str).to_numpy(dtype=object)[ok],
+            **{
+                name: code_text(sp_ratios[name], f"sp_ratios.{name}").to_numpy()[ok]
+                for name in ("network", "station")
+            },
             "log_sp": np.log10(ratio[ok]),
         }
     )
@@ -376,6 +391,7 @@ def collect(
     sp_ratios: pd.DataFrame | None,
     takeoff_uncertainty: float | None = None,
     depth_uncertainty: float | None = None,
+    max_station_distance: float = math.inf,
     bottom: float | None = None,
 ) -> Inputs:
     """
@@ -389,8 +405,9 @@ def collect(
     (`seis.core.select.first_picks()`) becomes an observation; the others are
     not used. With ``use_tables`` the azimuth and distance of an observation
     come from the coordinates of its receiver
-    (`seis.core.stations.StationLookup`); observations at stations
-    without coordinates are left out with one `MissingStationWarning`.
+    (`seis.core.stations.StationLookup`), and the receivers up to
+    ``max_station_distance`` (m) give the mean `Inputs.height`; observations at
+    stations without coordinates are left out with one `MissingStationWarning`.
     Otherwise they come from the reference origin's
     arrival for the pick (the ray's ``takeoff_azimuth`` where given, else
     the station ``azimuth``; takeoff angle, and distance, 0 when missing); a
@@ -480,6 +497,7 @@ def collect(
     parts = [pol.assign(_kind=0)]
     if sp is not None:
         parts.append(sp.assign(_kind=1))
+    height = _mean_height(parts, max_station_distance) if use_tables else math.nan
     columns = ["event", "_kind", *OBSERVATION_COLUMNS]
     obs = pd.concat([p[columns] for p in parts], ignore_index=True)
     order = np.lexsort((obs["_kind"].to_numpy(), obs["event"].to_numpy()))
@@ -496,7 +514,7 @@ def collect(
             "log_sp": obs["log_sp"].to_numpy(dtype=np.float64),
         }
     )
-    return Inputs(tables, events, observations, event_offsets, skipped)
+    return Inputs(tables, events, observations, event_offsets, height, skipped)
 
 
 #: Columns of the solutions given to `mechanism_rows()`.
@@ -532,7 +550,7 @@ def _comment(s) -> str:
         f"solution {s.solution} of {s.n_solutions}"
     )
     if s.n_sp_ratios:
-        text += f"; S/P ratios {s.n_sp_ratios}, misfit {s.sp_misfit:.2f}"
+        text += f"; S/P ratios {s.n_sp_ratios}"
     return text
 
 
@@ -543,10 +561,11 @@ def mechanism_rows(
     New ``focal_mechanisms`` rows (`seis.core.tables.new_rows()`) of
     ``solutions`` (`SOLUTION_COLUMNS`): nodal plane 1 is the
     solution, plane 2 its auxiliary plane, and solution 1 becomes the
-    event's preferred mechanism. The principal axes are those of the
+    event's preferred mechanism. No plane is the preferred one, as polarities
+    cannot tell which is the fault. The principal axes are those of the
     solution (without a length, so own fields in objects), and the quality
-    grade, probability and number of acceptable mechanisms seis's own
-    columns; these, the plane uncertainties and the
+    grade, probability, number of acceptable mechanisms and misfit of the S/P
+    ratios seis's own columns; these, the plane uncertainties and the
     takeoff gap also go into a comment, which ends with the ``notes``, one text
     for each event.
     """
@@ -571,7 +590,6 @@ def mechanism_rows(
         strike_2=aux[0],
         dip_2=aux[1],
         rake_2=aux[2],
-        preferred_plane=np.ones(len(s)),
         **{
             f"{a}_{k}": axes[:, 2 * i + j]
             for i, a in enumerate("tpn")
@@ -580,6 +598,7 @@ def mechanism_rows(
         quality=s["quality"].astype(str).to_numpy(dtype=object),
         probability=s["probability"].to_numpy(dtype=np.float64),
         n_acceptable=s["n_acceptable"].to_numpy(dtype=np.float64),
+        sp_misfit=np.where(s["n_sp_ratios"] > 0, s["sp_misfit"], np.nan),
         azimuthal_gap=s["azimuthal_gap"].to_numpy(dtype=np.float64),
         station_polarity_count=s["n_polarities"].to_numpy(dtype=np.float64),
         misfit=s["misfit"].to_numpy(dtype=np.float64),

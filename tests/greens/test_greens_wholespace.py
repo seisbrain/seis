@@ -97,7 +97,7 @@ def test_geographic_stations_and_rotation():
     assert len(st) == len(rt) == 3
     for i in range(3):
         z, n, e = st[i].data
-        assert st[i].get_array("channel").to_pylist() == ["XXZ", "XXN", "XXE"]
+        assert st[i].get_array("channel").tolist() == ["XXZ", "XXN", "XXE"]
         node = 500.0 * np.round(dist[i] / 500.0)
         a = np.radians(az[i])
         time = st[i].get_coord("time")
@@ -117,7 +117,7 @@ def test_geographic_stations_and_rotation():
         r, tt = rotate_ne_rt(n, e, baz[i])
         _assert_close(rt[i].data[1], r, rtol=1e-9)
         _assert_close(rt[i].data[2], tt, rtol=1e-9)
-        assert rt[i].get_array("channel").to_pylist() == ["XXZ", "XXR", "XXT"]
+        assert rt[i].get_array("channel").tolist() == ["XXZ", "XXR", "XXT"]
 
 
 def _low_pass(x, dt, corner):
@@ -369,7 +369,7 @@ def test_basis_seismograms_combine_to_seismograms():
         g = greens.basis_seismograms(store, src, sta, components="ZRT")
         st = greens.seismograms(store, src, sta, components="ZRT")
     assert g.dims == ("station", "component", "element", "time")
-    assert g.get_array("element").to_pylist() == [
+    assert g.get_array("element").tolist() == [
         "Mrr",
         "Mtt",
         "Mpp",
@@ -403,7 +403,7 @@ def test_point_traces_are_the_stored_traces():
     at = store.traces(source_depth=3900.0, distance=2100.0)
     block = store[0].select(source_depth=(4000.0, 4000.0), distance=(2000.0, 2000.0))
     assert at.dims == ("channel", "time")
-    assert at.get_array("channel") == block.get_array("component")
+    assert (at.get_array("channel") == block.get_array("component")).all()
     np.testing.assert_array_equal(at.data, block.data[0, 0, 0])
     zss = at.select(channel="ZSS")
     np.testing.assert_array_equal(zss.data, block.select(component="ZSS").data[0, 0, 0])

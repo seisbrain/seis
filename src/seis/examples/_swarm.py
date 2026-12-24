@@ -11,7 +11,7 @@ import pandas as pd
 from seis._patch import Patch, Spool
 from seis.core.geo import gps2dist_azimuth
 from seis.core.tables import EventTables
-from seis.core.traveltime import first_arrival
+from seis.core.traveltime import _first_arrival
 from seis.examples._synthetic import _ns, _timed, make_synthetic
 from seis.inventory import Inventory
 
@@ -142,7 +142,7 @@ def make_swarm(
         size *= np.where(after_p, 0.1, 0.25)
         for e in range(n):
             tt = [
-                first_arrival(model, depth[e], distance[e], phase)[0]
+                _first_arrival(model, depth[e], distance[e], phase)[0]
                 for phase in ("P", "S")
             ]
             earlier = way @ place[e]

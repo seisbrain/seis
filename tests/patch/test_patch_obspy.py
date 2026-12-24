@@ -215,11 +215,17 @@ def test_codes(ours, theirs):
     ],
 )
 def test_triggers(method, theirs, params):
-    """`trigger()` is `seis.pick.characteristic()`."""
+    """`trigger()` is `seis.pick.characteristic()`, which takes out the median
+    of a record first, and is NaN while it warms up."""
     records = obspy.read()
-    old = records.copy().trigger(theirs, **params)
+    old = records.copy()
+    for tr in old:
+        tr.data = tr.data - np.median(tr.data)
+    old.trigger(theirs, **params)
     new = pick.characteristic(seis.Spool.from_obspy(records), method=method, **params)
-    close(as_rows(new), as_rows(old), 1e-9)
+    warm = round(100 * params.get("lta", 1.0)) - (method == "classic")
+    assert np.isnan(as_rows(new)[:, :warm]).all()
+    close(as_rows(new)[:, warm:], as_rows(old)[:, warm:], 1e-9)
 
 
 def test_what_goes_through_obspy():

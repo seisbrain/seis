@@ -50,7 +50,8 @@ def associate(
     search_radius : float
         How far (m) around the first station the event is searched.
     horizontal_spacing : float, optional
-        Horizontal spacing (m) of the sources tried.
+        Horizontal spacing (m) of the sources tried; a fifth of
+        ``search_radius`` if not given.
     max_depth, depth_spacing : float, default 20000.0 and 2000.0
         Deepest source tried (m below sea level) and their vertical spacing (m).
     max_station_distance : float, optional

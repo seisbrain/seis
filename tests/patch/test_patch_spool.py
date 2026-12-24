@@ -270,7 +270,7 @@ class TestChunk:
         stream = obspy.Stream(parts)
         for traces in (stream[1::2], stream):
             joined = seis.spool(traces).chunk(time=None)
-            assert [p.get_array("station")[0].as_py() for p in joined] == stations
+            assert [p.get_array("station")[0] for p in joined] == stations
             for patch, name in zip(joined, stations, strict=True):
                 (expected,) = traces.select(station=name).copy().merge()
                 np.testing.assert_array_equal(patch.data[0], expected.data)
@@ -351,7 +351,7 @@ class TestChunk:
         late = [patch("A", 500), patch("AB", 900)]
         parts = [patch("ABC", 0), patch("AB", 10), patch("C", 12), *late]
         joined = seis.Spool(parts).chunk(time=None)
-        assert [(p.get_array("station").to_pylist(), p.shape[1]) for p in joined] == [
+        assert [(p.get_array("station").tolist(), p.shape[1]) for p in joined] == [
             (["A", "B"], 2000),
             (["C"], 1000),
             (["C"], 1000),
@@ -403,7 +403,7 @@ class TestChunk:
             spectra.append(patch)
         for spool in (spectra, spectra[::-1]):
             joined = seis.Spool(spool).chunk(time=None)
-            held = [s for p in joined for s in p.get_array("station").to_pylist()]
+            held = [s for p in joined for s in p.get_array("station").tolist()]
             assert sorted(held) == ["A", "B", "C", "D"]
             assert all(p.shape[1:] == spectra[0].shape[1:] for p in joined)
 
@@ -526,7 +526,7 @@ class TestChunk:
             coords["time"] = make_patch().coords["time"]
             parts.append(seis.Patch(np.full((2, 100), k), coords, ("distance", "time")))
         (joined,) = seis.Spool(parts).chunk(distance=None)
-        assert joined.get_array("station").to_pylist() == ["ANMO"] * 2 + ["COLA"] * 2
+        assert joined.get_array("station").tolist() == ["ANMO"] * 2 + ["COLA"] * 2
 
     def test_overlap_along_another_dimension_than_time_is_refused(self):
         """Regression (#204): of the spectra of several events, which count
@@ -627,7 +627,7 @@ class TestChunk:
             spool.chunk(time=60)
         other = make_patch(700, ["ANTO"])
         (one,) = seis.Spool([*parts, other]).chunk(time=6)
-        assert one.coords["station"].values.to_pylist() == ["ANTO"]
+        assert one.coords["station"].values.tolist() == ["ANTO"]
 
     def test_aligned_windows(self):
         """Start at multiples of the distance between them from 1970 on, whatever
@@ -711,8 +711,8 @@ class TestConcatenate:
             want = np.concatenate([p.detrend("time").data for p in of])
             np.testing.assert_array_equal(patch.data, want)
             for name in ("seed_id", "station", "network"):
-                labels = [x for p in of for x in p.get_array(name).to_pylist()]
-                assert patch.get_array(name).to_pylist() == labels
+                labels = [x for p in of for x in p.get_array(name).tolist()]
+                assert patch.get_array(name).tolist() == labels
             assert patch.get_coord("time") == of[0].get_coord("time")
         assert [len(p.data) for p in spool.concatenate(seed_id=2)] == [2, 2, 2, 2]
 
@@ -775,12 +775,12 @@ class TestConcatenate:
             warnings.simplefilter("always")
             out = seis.Spool(parts).concatenate(seed_id=None)
         assert len(said) == (len(out) > 1)
-        found = {p.get_array("station").to_pylist()[0]: p for p in out}
+        found = {p.get_array("station").tolist()[0]: p for p in out}
         assert sorted(found) == [f"S{k}" for k in sorted(set(groups))]
         for first in set(groups):
             of = [k for k, group in enumerate(groups) if group == first]
             patch = found[f"S{first}"]
-            assert patch.get_array("station").to_pylist() == [f"S{k}" for k in of]
+            assert patch.get_array("station").tolist() == [f"S{k}" for k in of]
             assert patch.get_coord("time") == parts[first].get_coord("time")
             want = np.concatenate([parts[k].data for k in of])
             np.testing.assert_array_equal(patch.data, want)
@@ -1040,7 +1040,7 @@ class TestRecords:
             starts = [t + late for t in record_starts(counts)]
             write_records(path, starts, counts, station=station)
         spool = assert_reads_as_obspy(path)
-        stations = [p.get_array("station").to_pylist() for p in spool]
+        stations = [p.get_array("station").tolist() for p in spool]
         assert stations == [["ABC", "DEF"], ["GHI"]]
 
     def test_a_station_that_stops(self, tmp_path):
@@ -1076,7 +1076,7 @@ class TestRecords:
         write_records(path, starts[3:], counts[3:], first=300, **changed)
         (patch,) = assert_reads_as_obspy(path)
         np.testing.assert_array_equal(patch.data[0], np.arange(600))
-        assert patch.get_array("station").to_pylist() == ["ABC"]
+        assert patch.get_array("station").tolist() == ["ABC"]
 
     def test_samples_of_another_dtype_stay_apart(self, tmp_path):
         path = tmp_path / "day.mseed"

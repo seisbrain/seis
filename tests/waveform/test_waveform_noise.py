@@ -3,6 +3,8 @@ records to a stack, against sums made by hand, ObsPy and known travel times."""
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pytest
 from obspy.signal.cross_correlation import correlate
@@ -177,7 +179,7 @@ def pairs_of(patches) -> dict[tuple[str, str], list[tuple]]:
     the last sample they are of, in the order of time."""
     found: dict = {}
     for patch in sorted(patches, key=lambda p: p.coords["starttime"].values):
-        a, b = (patch.get_array(n).to_pylist() for n in ("seed_id", "source_seed_id"))
+        a, b = (patch.get_array(n).tolist() for n in ("seed_id", "source_seed_id"))
         dates = [patch.coords[n].values for n in ("starttime", "endtime")]
         for i, one in enumerate(a):
             for j, other in enumerate(b):
@@ -191,7 +193,7 @@ def check(stack, patches) -> None:
     """The stack is the mean of the correlations of each pair."""
     want = pairs_of(patches)
     assert stack.dims == ("seed_id", "lag_time", "source_seed_id")
-    a, b = (stack.get_array(n).to_pylist() for n in ("seed_id", "source_seed_id"))
+    a, b = (stack.get_array(n).tolist() for n in ("seed_id", "source_seed_id"))
     count, start, end = (
         stack.get_array(n) for n in ("n_windows", "starttime", "endtime")
     )
@@ -236,10 +238,10 @@ class TestStack:
         (stack,) = wf.stack(windows)
         check(stack, windows)
         assert stack.dtype == np.float32
-        ids = stack.get_array("seed_id").to_pylist()
+        ids = stack.get_array("seed_id").tolist()
         assert ids == [f"XX.{name}..HHZ" for name in "ABCD"]
         # what lies along the channels goes with them
-        assert stack.get_array("station").to_pylist() == list("ABCD")
+        assert stack.get_array("station").tolist() == list("ABCD")
         assert stack.get_array("depth").tolist() == [65, 66, 67, 68]
         assert stack.get_coord("depth").units == "m"
         assert stack.get_coord("lag_time") == windows[0].get_coord("lag_time")
@@ -254,7 +256,7 @@ class TestStack:
         spool = seis.Spool(noise(5, "CAB")).correlate(seed_id=None, normalize=True)
         (stack,) = wf.stack(spool)
         check(stack, list(spool))
-        assert stack.get_array("station").to_pylist() == list("CAB")
+        assert stack.get_array("station").tolist() == list("CAB")
         assert dict(stack.attrs) == {
             k: v for k, v in spool[0].attrs.items() if k != "data_id"
         }
@@ -360,12 +362,36 @@ class TestStack:
         windows = noise(3, "A")
         windows[0] = changed(windows[0], lambda data: data.fill(np.nan))
         lags = seis.Spool(windows).correlate(seed_id=None, max_lag=1.0)
-        parts = wf.stack(lags, window_length=3600)
+        with pytest.warns(sw.MissingWaveformWarning) as said:
+            parts = wf.stack(lags, window_length=3600)
+        (text,) = texts(said)
+        assert " in 1 of 3 periods, first from 2024-01-01T00:00:00 on: " in text
         assert [part.get_array("n_windows").item() for part in parts] == [0, 1, 1]
         assert np.isnat(parts[0].get_array("starttime")).all()
         (stack,), (want,) = wf.stack(parts), wf.stack(lags)
         np.testing.assert_allclose(stack.data, want.data)
         assert stack.get_array("n_windows").item() == 2
+
+    def test_what_was_left_out_is_told(self, windows):
+        """In one warning, and not of pairs that were never recorded together
+        or that have a window left."""
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            (stack,) = wf.stack(windows)
+        assert (stack.get_array("n_windows") == 0).sum() == 0
+        apart = [noise(1, names)[0].correlate(seed_id=None) for names in ("AB", "CD")]
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            (stack,) = wf.stack(apart)
+            wf.stack([stack, stack])  # (nor when two stacks are stacked)
+        assert (stack.get_array("n_windows") == 0).sum() == 8
+        dead = changed(noise(1, "AB")[0], lambda data: data[0].fill(np.nan))
+        with pytest.warns(sw.MissingWaveformWarning) as said:
+            wf.stack([dead.correlate(seed_id=None), apart[1]])
+        assert texts(said) == [
+            "every window of some pairs was left out: their stacks are NaN, with "
+            "n_windows 0"
+        ]
 
     def test_no_dates(self):
         """Of records that have none, one stack alone."""
@@ -466,8 +492,8 @@ class TestFromRecords:
         assert count[3, 4] == count[4, 3] == 10
         assert np.abs(arrivals(stack, distance)).max() < 0.35
         back = stacked(parts[::-1])
-        assert back.get_array("seed_id").to_pylist() == (
-            stack.get_array("seed_id").to_pylist()
+        assert back.get_array("seed_id").tolist() == (
+            stack.get_array("seed_id").tolist()
         )
         np.testing.assert_array_equal(back.data, stack.data)
         # which dv/v and dispersion take as they are

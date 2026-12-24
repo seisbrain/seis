@@ -15,6 +15,7 @@ from seis.associate._picks import (
     prepare,
     relative_inputs,
     warn_depth_edges,
+    warn_no_event,
 )
 from seis.associate.octo.models import (
     THREE_D_ALTERNATIVE,
@@ -211,13 +212,18 @@ def run(
         time_before=time_before,
         **params,
     )
+    if not len(out["time"]):
+        warn_no_event(prepared, options)
     # (an event is at the centre of a node no larger than this)
     node = params.get("min_node_size_location", SETTINGS["min_node_size_location"])
+    x, y = out["x"], out["y"]
+    inside = np.min([x - xlim[0], xlim[1] - x, y - ylim[0], ylim[1] - y], axis=0)
     warn_depth_edges(
         out["depth"],
         *depth_range,
         within=node / 2,
         above=bool(depth.min() < depth_range[0] - node),
+        outer=int((inside <= node / 2).sum()),
     )
     latitude, longitude = projection.to_latlon(out["x"], out["y"])
     origins, arrivals = new_associations(
@@ -233,6 +239,10 @@ def run(
         pick=out["assignment_pick"],
         residual=out["assignment_residual"],
     )
+    squares = np.bincount(
+        out["assignment_event"], out["assignment_residual"] ** 2, len(origins)
+    )
+    origins = origins.assign(standard_error=np.sqrt(squares / out["n_picks"]))
     return T.new_events("octo", origins, prepared.picks, **arrivals)
 
 

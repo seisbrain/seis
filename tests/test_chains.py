@@ -165,7 +165,13 @@ def test_records_to_more_events():
     detectors = detect.make_detectors(ex.catalog, records, before, pre=1.0, post=8.0)
     found = detect.associate(detect.scan(records, detectors), detectors)
     times = wf.correlation_differential_times(found, records)
-    times = times[times["cc"] > 0.6]  # (noise correlates up to there)
+    # (What the noise before the events gives is the limit, as in the guide.)
+    origin = found.origins.query("preferred").set_index("event_id")["time"]
+    earlier = found.picks["event_id"].map(origin) - pd.Timedelta(3, "s")
+    noise = found.replace(picks=found.picks.assign(time=earlier))
+    null = wf.correlation_differential_times(noise, records)
+    limit = null.groupby("phase")["cc"].quantile(0.99)
+    times = times[times["cc"] >= times["phase"].map(limit)]
     with pytest.warns(LocationFailedWarning, match="no pair with min_obs"):
         moved = hdd.relocate(found, ex.inventory, ex.model, differential_times=times)
     known = len(ex.catalog.events)
@@ -175,8 +181,10 @@ def test_records_to_more_events():
     after = misses(origins_of(moved, "hypodd"), ex.truth)
     assert len(after) > 1.5 * known
     # (The places are relative to each other: the swarm as a whole stays off.)
-    axes = ["north", "east", "down"]
-    assert (after[axes].std() < 0.5 * before[axes].std()).all()
+    before, after = (x[["north", "east", "down"]] for x in (before, after))
+    before, after = ((x - x.median()).abs() for x in (before, after))
+    assert (after.median() < 0.5 * before.median()).all()
+    assert after.max().max() < 500
     clusters = catalog.decluster(found)
     assert len(clusters) == len(found.events)
 

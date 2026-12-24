@@ -256,7 +256,7 @@ def test_profile_checks():
         tcore._model(good.assign(vp=["a", "b", "c", "d"]))
     with pytest.raises(ValueError):
         tcore._model(good.assign(vp=[5000.0, 5000.0, -1.0, 6000.0]))
-    with pytest.raises(ValueError, match=r"in m/s, got at most .*\(km/s\?\)"):
+    with pytest.raises(ValueError, match=r"in m/s .*, got at most .*\(km/s\?\)"):
         tcore._model(good.assign(vp=good["vp"] / 1e3, vs=good["vs"] / 1e3))
     # the binding, not the radius check, refuses depths that are not finite
     with pytest.raises(ValueError, match=r"(?i)depth") as e:
@@ -488,6 +488,54 @@ def test_travel_time_table():
     for name in values:
         assert node[name] == r[name][k], name
     assert node_grid(t, "P").loc[0.0, 0.0] == 0.0
+
+
+def _first_by_chords(tops, speeds, depth, x):
+    """The first arrivals (s) at the distances ``x`` (m) of a source at ``depth``
+    (m) in layers of constant velocity, where a ray is a straight chord."""
+    edges = R - np.sort([*tops, depth, R])  # the layers, that of the source in two
+    v = np.array(speeds)[np.searchsorted(tops, R - edges[:-1], side="right") - 1]
+    above = int((edges[1:] >= R - depth).sum())
+    first = np.full(len(x), np.inf)
+    s = np.linspace(1e-6, 1 - 1e-6, 4000)
+    for turn in range(above - 1, len(v)):  # the direct ray, then one from each layer
+        n = turn + 1
+        upper, lower = edges[:n], edges[1 : n + 1].copy()
+        if turn >= above:
+            lower[-1] = upper[-1]
+        most = (lower / v[:n]).min()
+        least = 0.0 if turn < above else edges[n] / v[turn]
+        # the ray parameters, closer where a ray grazes an interface
+        p = most - max(most - least, 0.0) * s**2
+        chord = p[:, None] * v[:n]  # its distance from the centre
+        end = np.maximum(edges[1 : n + 1], chord)  # of the layer, or where it turns
+        legs = np.where(np.arange(n) < above, 1, 2)
+        angle = legs * (np.arccos(chord / upper) - np.arccos(chord / end))
+        length = np.sqrt(upper**2 - chord**2) - np.sqrt(end**2 - chord**2)
+        far, time = R * angle.sum(axis=1), (legs * length / v[:n]).sum(axis=1)
+        there = (far[:-1] - x[:, None]) * (far[1:] - x[:, None]) <= 0
+        time = time[:-1] + p[:-1] / R * (x[:, None] - far[:-1])
+        first = np.minimum(first, np.where(there, time, np.inf).min(axis=1))
+    return first
+
+
+def test_a_slower_layer_below_the_source():
+    """A ray that turns above a slower layer does not go through it: the first
+    arrivals of sources just above are those of straight chords."""
+    tops = [0.0, 5000.0, 12000.0, 20000.0, 35000.0]
+    vp = [5000.0, 6200.0, 5500.0, 6600.0, 8000.0]
+    vs = [2900.0, 3600.0, 3150.0, 3800.0, 4600.0]
+    table = taup.travel_time_table(
+        velocity.layered_model(tops, vp, vs),
+        grid_spacing=750.0,
+        max_distance=165000.0,
+        max_depth=6750.0,
+    )
+    for phase, speeds in (("P", vp), ("S", vs)):
+        times = node_grid(table, phase).iloc[1:]
+        for depth in (5250.0, 6000.0, 6750.0):
+            want = _first_by_chords(tops, speeds, depth, times.index.to_numpy())
+            np.testing.assert_allclose(times[depth], want, rtol=0, atol=2e-3)
 
 
 def test_travel_time_table_options(synthetic):

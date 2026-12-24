@@ -1,12 +1,13 @@
 """What `octo.associate` and `real.associate` say of doubtful events: at the ends
-of the depths searched, candidates left out, and lengths in another unit; and that
-they are quiet otherwise."""
+of the depths or the edge of the area searched, candidates left out, and lengths in
+another unit; and that they are quiet otherwise."""
 
 from __future__ import annotations
 
 import warnings
 
 import numpy as np
+import pandas as pd
 import pytest
 
 import seis.associate.octo as octo
@@ -35,9 +36,15 @@ def run(program, *args, **options):
     return out, {w.category: str(w.message) for w in caught}
 
 
-def associate(picks, inventory, **options):
+def associate_at_40_km(picks, inventory, velocity_model, **options):
     """REAL's events, on a grid for stations some 20 km apart."""
-    return real.associate(picks, inventory, V, **{"search_radius": 40e3} | options)
+    options = {"search_radius": 40e3} | options
+    return real.associate(picks, inventory, velocity_model, **options)
+
+
+def associate(picks, inventory, **options):
+    """Those with constant velocities."""
+    return associate_at_40_km(picks, inventory, V, **options)
 
 
 class TestOcto:
@@ -56,7 +63,7 @@ class TestOcto:
         _, said = run(octo.associate, picks, ds.inventory, V, max_depth=15e3)
         assert said.pop(SearchEdgeWarning).startswith(
             "5 of 5 events are at the bottom of the depths searched (15000 m below "
-            "sea level): they may be deeper"
+            "sea level): they may be deeper, with wrong epicentres too, or false"
         )
         assert said == {}
 
@@ -71,6 +78,18 @@ class TestOcto:
         assert said == {}
         _, said = run(octo.associate, picks, up, V, min_depth=-2000.0)
         assert said == {}
+
+    def test_events_outside_the_area_searched(self):
+        """Events some 37 km east of the stations that saw them."""
+        ds, picks = synthetic(n_stations=60, station_radius=80e3, event_radius=5e3)
+        channels = channel_table(ds.inventory)
+        west = channels[channels["longitude"] < -120.4]
+        given = picks[picks["station"].isin(west["station"])], west, V
+        _, said = run(octo.associate, *given)
+        message = "5 of 5 events are at the edge of the area searched"
+        assert said.pop(SearchEdgeWarning).startswith(message) and said == {}
+        out, said = run(octo.associate, *given, margin=60e3)
+        assert len(out.events) == 5 and said == {}
 
     def test_depths_in_km(self):
         ds, picks = synthetic()
@@ -90,7 +109,7 @@ class TestReal:
         np.testing.assert_allclose(out.origins["depth"], 12e3, atol=0.1)
         message = said.pop(SearchEdgeWarning)
         assert message.startswith("5 of 5 events are at the bottom")
-        assert message.endswith("Give a larger max_depth")
+        assert message.endswith("Try a larger max_depth")
 
     def test_events_below_the_deepest_node(self):
         """Without the relocation the search ends there, not at ``max_depth``."""
@@ -104,11 +123,12 @@ class TestReal:
     def test_events_lost_to_the_spread_after_the_pick_selection(self):
         """And one that another rule leaves out too isn't said to be lost to it."""
         ds, picks = synthetic(n_events=1, seed=8, pick_noise=0.35)
-        out, said = run(associate, picks, ds.inventory)
+        coarse = {"horizontal_spacing": 8e3}
+        out, said = run(associate, picks, ds.inventory, **coarse)
         assert len(out.events) == 0
         message = "no events: all 1 candidates left out: origin times of the picks"
         assert said[EventSkippedWarning].startswith(message)
-        assert len(associate(picks, ds.inventory, max_rms=0.55).events) == 1
+        assert len(associate(picks, ds.inventory, max_rms=0.55, **coarse).events) == 1
         ds, picks = synthetic(n_events=1)
         for spread in (0.4, 2.0):
             options = {"max_rms": spread, "settings": {"gap": 10}}
@@ -117,7 +137,7 @@ class TestReal:
 
     def test_one_event_lost_of_many(self):
         ds, picks = synthetic(n_events=12, n_stations=16, seed=0, pick_noise=0.3)
-        out, said = run(associate, picks, ds.inventory)
+        out, said = run(associate, picks, ds.inventory, horizontal_spacing=8e3)
         assert len(out.events) == 11 and said == {}
 
     def test_depths_in_km(self):
@@ -149,10 +169,10 @@ class TestReal:
         ds, picks = synthetic(
             n_events=10, n_stations=24, station_radius=300e3, event_radius=150e3
         )
-        out, said = run(associate, picks, ds.inventory, search_radius=200e3)
-        assert len(out.events) < 9 and said == {}
-        options = {"search_radius": 200e3, "max_rms": 2.0}
+        options = {"search_radius": 200e3, "horizontal_spacing": 40e3}
         out, said = run(associate, picks, ds.inventory, **options)
+        assert len(out.events) < 9 and said == {}
+        out, said = run(associate, picks, ds.inventory, max_rms=2.0, **options)
         assert len(out.events) == 10 and EventSkippedWarning not in said
 
     @pytest.mark.parametrize(
@@ -165,6 +185,51 @@ class TestReal:
         rule = "search_radius: must be in metres and at least 100"
         with pytest.raises(ValueError, match=f"{rule}, got {float(radius):g}$"):
             associate(picks, ds.inventory, search_radius=radius)
+
+
+@pytest.mark.parametrize("program", [octo.associate, associate_at_40_km])
+def test_a_pair_of_velocities_that_is_none(program):
+    """It is refused as in a table: swapped, in km/s, as text."""
+    ds, picks = synthetic(n_events=1)
+    for pair, message in (
+        (V[::-1], "vs: must be smaller than vp"),
+        ((6.0, 3.5), r"vp: must be in m/s .*got at most 6 \(km/s\?\)"),
+        (("6000", "3500"), "vp must be real numbers"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            program(picks, ds.inventory, pair)
+    out, said = run(program, picks, ds.inventory, [6000, 3500])
+    assert len(out.events) == 1 and said == {}
+
+
+@pytest.mark.parametrize("program", [octo.associate, associate_at_40_km])
+def test_picks_that_can_make_no_event(program):
+    """Four stations have at most 8 picks of an event."""
+    ds, picks = synthetic(n_stations=4)
+    given = picks, ds.inventory, V
+    out, said = run(program, *given, min_picks=9)
+    assert len(out.events) == 0
+    message = (
+        "no event: with one P and one S pick of each station there are 8 picks, "
+        "min_picks is 9"
+    )
+    assert said == {EventSkippedWarning: message}
+    _, said = run(program, *given, min_picks=4, min_s_picks=5)
+    assert "4 S picks, min_s_picks is 5" in said[EventSkippedWarning]
+    _, said = run(program, picks[picks["phase_hint"] == "S"], *given[1:], min_picks=4)
+    assert "0 P picks, min_p_picks is 3" in said[EventSkippedWarning]
+    out, said = run(program, *given, min_picks=8)
+    assert len(out.events) == 5 and said == {}
+
+
+@pytest.mark.parametrize("program", [octo.associate, associate_at_40_km])
+def test_quiet_where_there_is_no_event(program):
+    """Picks of enough stations, but at times that fit no event."""
+    ds, picks = synthetic(n_events=1)
+    apart = pd.to_timedelta(np.arange(len(picks)) * 10, unit="min")
+    picks = picks.assign(time=picks["time"] + apart)
+    out, said = run(program, picks, ds.inventory, V)
+    assert len(out.events) == 0 and said == {}
 
 
 def test_depth_edges():

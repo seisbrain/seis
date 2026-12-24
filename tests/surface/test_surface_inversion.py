@@ -230,7 +230,7 @@ def test_distances_are_between_middles_and_the_top_of_the_half_space():
     [
         {"smoothing_length": 1e12},
         {"smoothing_length": 1e-3},
-        {"vs_uncertainty": 1e-9},
+        {"vs_uncertainty": 1.0},  # (m/s, the smallest)
         {"vs_uncertainty": 1e5, "smoothing_length": 1e9},
     ],
 )
@@ -394,6 +394,7 @@ def test_bad_input_is_an_error_that_names_it(data):
         ({"vs_uncertainty": -1.0}, "^vs_uncertainty: "),
         ({"vs_uncertainty": np.nan}, "^vs_uncertainty: "),
         ({"vs_uncertainty": [1.0, 2.0]}, "^vs_uncertainty: "),
+        ({"vs_uncertainty": 0.4}, "^vs_uncertainty: must be in m/s, got 0.4 "),
         ({"smoothing_length": 0.0}, "^smoothing_length: "),
         *(
             ({"settings": {"max_iterations": n}}, "^max_iterations: ")

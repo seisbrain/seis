@@ -50,9 +50,8 @@ pub struct Params {
     pub time_shift_step: Option<f64>,
     /// The data covariance.
     pub covariance: Kind,
-    /// `sigma^2` (m², per sample) of `Kind::None`, for the posterior; if
-    /// `None`, the square of the largest filtered displacement of the
-    /// farthest used station (ISOLA's guide).
+    /// `sigma^2` (m², per sample) of `Kind::None`, which has no posterior
+    /// without it.
     pub data_variance: Option<f64>,
     /// Correlation time of `exponential` (s); 100 samples if `None`.
     pub correlation_time: Option<f64>,
@@ -162,8 +161,6 @@ pub struct Inputs<'a> {
     pub freq_min: ArrayView1<'a, f64>,
     /// Per station (Hz).
     pub freq_max: ArrayView1<'a, f64>,
-    /// Per station epicentral distance (m), for the default data variance.
-    pub distance: ArrayView1<'a, f64>,
     /// (station, component, time): noise before the event for
     /// `Kind::Noise`.
     pub noise: Option<ArrayView3<'a, f64>>,
@@ -443,11 +440,6 @@ fn check_inputs(inp: &Inputs<'_>, p: &Params) -> Result<(usize, usize)> {
             )));
         }
     }
-    if inp.distance.len() != ns || !inp.distance.iter().all(|v| v.is_finite() && *v >= 0.0) {
-        return Err(IsolaError::invalid(format!(
-            "distance must be {ns} finite non-negative values"
-        )));
-    }
     positive("sampling_rate", inp.sampling_rate)?;
     p.validate()?;
     match (p.covariance, &inp.noise) {
@@ -468,24 +460,6 @@ fn check_inputs(inp: &Inputs<'_>, p: &Params) -> Result<(usize, usize)> {
         _ => {}
     }
     Ok((ns, n))
-}
-
-/// The data variance of `Kind::None` by ISOLA's guide: the squared peak of
-/// the farthest used station.
-fn default_variance(
-    data: &[[Vec<f64>; 3]],
-    used: &[[bool; 3]],
-    distance: ArrayView1<'_, f64>,
-) -> f64 {
-    let far = (0..data.len())
-        .filter(|&s| used[s].iter().any(|u| *u))
-        .reduce(|b, s| if distance[s] > distance[b] { s } else { b })
-        .unwrap_or(0); // (a station is used: `run` has checked for a signal)
-    let peak = (0..3)
-        .filter(|&c| used[far][c])
-        .flat_map(|c| data[far][c].iter())
-        .fold(0.0f64, |m, v| m.max(v.abs()));
-    peak * peak
 }
 
 /// Invert one event.
@@ -560,19 +534,12 @@ pub fn run(inp: &Inputs<'_>, source: &mut dyn Elementary, p: &Params) -> Result<
     } else {
         1
     };
-    let full_or_dev = matches!(p.mode, Mode::Full | Mode::Deviatoric);
-    let variance = if p.covariance == Kind::None {
-        p.data_variance
-            .unwrap_or_else(|| default_variance(&data, &used, inp.distance))
-    } else {
-        f64::NAN
+    // sigma^2 of the posterior: none without a variance of the data
+    let variance = match p.covariance {
+        Kind::None => p.data_variance,
+        _ => Some(1.0),
     };
-    let noise = if p.covariance == Kind::None {
-        variance
-    } else {
-        1.0
-    };
-    let posterior = full_or_dev && noise > 0.0;
+    let posterior = variance.filter(|_| matches!(p.mode, Mode::Full | Mode::Deviatoric));
     // replicate weights
     let station_used: Vec<bool> = used.iter().map(|u| u.iter().any(|v| *v)).collect();
     let boot: Vec<Vec<f64>> = (0..p.n_bootstrap as u64)
@@ -599,9 +566,9 @@ pub fn run(inp: &Inputs<'_>, source: &mut dyn Elementary, p: &Params) -> Result<
         let extras = Extras {
             scoring: Scoring {
                 condition_number: last,
-                posterior: (last && posterior).then_some(noise),
+                posterior: posterior.filter(|_| last),
             },
-            keep_factors: last && posterior && p.n_samples > 0,
+            keep_factors: p.n_samples > 0,
             boot: if last { &boot } else { &none },
         };
         let outs = pass(&ev, source, &extras)?;
@@ -625,9 +592,7 @@ pub fn run(inp: &Inputs<'_>, source: &mut dyn Elementary, p: &Params) -> Result<
             ops = covariance::stations(&settings, &res, &used, n)?;
             continue;
         }
-        return Ok(finish(
-            &ev, &data, p, &outs, best, &syn, &shifts, noise, posterior,
-        ));
+        return Ok(finish(&ev, &data, p, &outs, best, &syn, &shifts, posterior));
     }
 }
 
@@ -640,8 +605,7 @@ fn finish(
     best: Best,
     syn: &[[Vec<f64>; 3]],
     shifts: &[i64],
-    noise: f64,
-    posterior: bool,
+    posterior: Option<f64>,
 ) -> Output {
     let (np, ns, n, nt) = (outs.len(), ev.n_stations(), ev.n, shifts.len());
     let mut tens = Array3::from_elem((np, nt, 6), f64::NAN);
@@ -663,12 +627,9 @@ fn finish(
             constrained[[i, t]] = c.constrained;
         }
     }
-    // posterior
-    let k = p.mode.n_coefficients();
-    let scale = noise / ev.interval();
     let mut probability = Array2::from_elem((np, nt), f64::NAN);
     let mut samples = Solutions::default();
-    if posterior {
+    if let Some(variance) = posterior {
         let lw: Vec<f64> = outs
             .iter()
             .flat_map(|o| o.log_weight.iter().copied())
@@ -686,6 +647,8 @@ fn finish(
                     .iter()
                     .flat_map(|o| o.factors.iter().copied())
                     .collect();
+                let k = p.mode.n_coefficients();
+                let scale = variance / ev.interval();
                 let (cells, draws) = sample(&counts, &a, &factors, k, scale, p.seed);
                 for (c, m) in cells.into_iter().zip(draws) {
                     samples.point.push(c / nt);

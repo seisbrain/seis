@@ -75,6 +75,8 @@ cc[["event_id_2", "station", "channel", "phase", "dt", "cc", "weight", "lag"]].h
 
 : Options of `correlation_differential_times` {tbl-colwidths="[16,56,28]"}
 
+**End the window of P before S.** Where a window holds both waves, the time found is that of the stronger one or lies between the two. In a made-up swarm at 3 km depth, with S as strong as P on the vertical and 0.4 to 0.8 s after it, the default window gave times of P that were 39 ms off (RMS), at a median `cc` of 0.82, and `post=0.2, max_lag=0.15` gave them within 0.5 ms. The search moves the window too, so keep `post` plus `max_lag` below the shortest time from P to S. A `RiskySettingWarning` counts the windows that reach the S pick.
+
 Both records of a pair come from one instrument, which is a location and the first two letters of a channel: between a seismometer (`HH`) and an accelerometer (`HN`), the difference of their responses would count as a delay of the earthquakes. It is the instrument that both picks name. Where they name none, or not the same one, it is the first by code that recorded both picks, so `BH*` before `HH*`. `location` and `channel` of the table say which it was (of several components the first that counted). To use another, select it: `filtered.select(channel="HH*")`.
 
 Both records must also have one sampling rate. Where a station changed its rate, `filtered.resample(time=(40.0, "Hz"))` gives all records the lower one. How the delay is refined to a fraction of a sample: [About waveform processing](../about/waveform.qmd#cross-correlation).

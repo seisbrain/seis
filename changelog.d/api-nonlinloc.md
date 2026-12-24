@@ -22,7 +22,7 @@
 - NonLinLoc: a comment of an event that was not located says why, in words, and names the side of the search volume.
 - `nll.locate` and `nll.travel_time_grids`: an option or setting that has no effect in a call is an error: `margin` with a 3D model, `max_depth` beside a `search_grid`, `sigma_time` with an EDT method.
 - `nll.locate` searches exactly to `margin` and `max_depth`, with a layered model or 2D grids; before, it ended up to 1 km short of `margin` and up to 1 km below `max_depth`. The cells of the search shift, and the locations with them, as with any other `margin`: with the defaults by 13 to 65 m across and 0 to 52 m in depth (medians of three data sets; 244 and 412 m for three events with depth uncertainties of some 10 km). 3D models, 3D grids and a `search_grid` give the same locations as before.
-- `nll.locate` refuses grids of another place than the station's, two for one station and phase, an empty `grids`, and `delays` for a phase that no pick can have.
+- `nll.locate` refuses grids of another place than the station's, two for one station and phase, an empty `grids`, and a delay for another phase than P and S.
 - `nll.io.read_inputs` refuses a control file with a statement that would change the locations and that seis does not have, such as `LOCINCLUDE`.
 - The comment of an origin has the Vp/Vs of its picks, without the numbers of the search, and says where the depth cannot be told from the top of the search: within its own uncertainty.
 - NonLinLoc and Hypoinverse: the comment of an event that was not located is that of the newest run, and goes once the event is located.

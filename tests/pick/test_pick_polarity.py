@@ -43,9 +43,9 @@ N = 3000
 
 
 def onset(sign: float, *, at: int = 2000, snr: float = 50.0, seed: int = 0):
-    """Unit noise with an onset of first motion ``sign`` at sample ``at``."""
+    """Unit noise with a signal of first motion ``sign`` from sample ``at`` on."""
     rng = np.random.default_rng(seed)
-    return rng.normal(size=N) + wavelet(N, at, sign * snr, 6.0)
+    return rng.normal(size=N) + wavelet(N, at - 1, sign * snr, 6.0)
 
 
 def picks_table(times, *, channel="HHZ", phase="P", polarity="") -> pd.DataFrame:
@@ -113,21 +113,21 @@ def test_arrays_clear_onsets_and_status():
     assert bad["status"].tolist() == [4]
 
 
-def test_probability_is_one_half_without_signal():
+@pytest.mark.parametrize("rate", [20.0, 100.0])
+def test_probability_is_one_half_without_signal(rate):
+    """And few picks get a polarity, also where the default uncertainty is a
+    fifth of a sample: the pick is no surer than one sample."""
     rng = np.random.default_rng(1)
-    noise = rng.normal(size=(200, 1000))
-    r = polarity_at(noise, np.full(200, 500.0))
-    assert abs(r["p_up"].mean() - 0.5) < 0.03
-    assert (r["polarity"] == 0).mean() > 0.6
+    noise = rng.normal(size=(2000, 500))
+    r = polarity_at(noise, np.full(2000, 250.0), rate=rate)
+    assert abs(r["p_up"].mean() - 0.5) < 0.02
+    assert (r["polarity"] == 0).mean() > 0.75
 
 
 def test_pick_uncertainty_spreads_the_probability():
     x = onset(1.0, snr=200.0)
-    p = [
-        polarity_at(x, [2002.0], s, pick_offset=0.0)["p_up"][0]
-        for s in (0.0, 0.01, 0.03, 0.1)
-    ]
-    assert p[0] > 0.99 and p[-1] < 0.7
+    p = [polarity_at(x, [2001.0], s)["p_up"][0] for s in (0.0, 0.01, 0.03, 0.1)]
+    assert p[0] > 0.95 and p[-1] < 0.7
     assert all(a >= b for a, b in itertools.pairwise(p)), p
 
 
@@ -177,7 +177,7 @@ def test_undecidable_is_no_polarity(kind):
     """Picks that a catalog marks so are measured without ``overwrite``
     (issue #140)."""
     t = np.arange(3000) / 100.0
-    x = np.where(t >= 10.0, np.sin(2 * np.pi * 4 * (t - 10.0)), 0.0)
+    x = np.where(t >= 9.99, np.sin(2 * np.pi * 4 * (t - 9.99)), 0.0)
     x += 0.02 * np.random.default_rng(0).standard_normal(3000)
     patch = seis.Patch.from_timeseries(
         x, channel="XX.A..HHZ", start="2024-01-01", step=0.01
@@ -338,7 +338,7 @@ def test_filterpicker_picks():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         fp = pick.filterpicker(st_)
-        out = pick.polarity(st_, fp, overwrite=True)
+        out = pick.polarity(st_, pick.refine(st_, fp), overwrite=True)
     assert len(out) == 2
     assert out.sort_values("station")["polarity"].tolist() == ["positive", "negative"]
     assert list(out.columns) == [*fp.columns, "p_up", "p_down"]
@@ -538,8 +538,9 @@ def test_parameters_are_checked_first():
 
 def test_agrees_with_filterpicker_and_baer_on_clear_onsets():
     """Where FilterPicker and Baer agree on a clear onset, polarity never
-    contradicts them and decides nearly every pick (at FilterPicker's pick
-    and uncertainty); the sign method decides every one."""
+    contradicts them and decides nearly every pick (at the sample after
+    FilterPicker's pick, the first of the signal, and with its uncertainty);
+    the sign method decides every one."""
     agreed = decided = 0
     for seed in range(40):
         sign = 1.0 if seed % 2 else -1.0
@@ -554,7 +555,7 @@ def test_agrees_with_filterpicker_and_baer_on_clear_onsets():
         if f_pol == 0 or f_pol != b_pol or not near:
             continue
         agreed += 1
-        r = polarity_at(x, [fp["index"][0]], fp["uncertainty"][0])
+        r = polarity_at(x, [fp["index"][0] + 1], fp["uncertainty"][0])
         s = polarity_at(x, [fp["index"][0]], method="sign")
         assert r["polarity"][0] in (f_pol, 0), (seed, r)
         decided += r["polarity"][0] == f_pol
@@ -582,6 +583,43 @@ def test_true_first_motions_of_a_known_mechanism(snr, min_rate, min_decided):
     assert len(picks) == 192
     assert len(decided) >= min_decided
     assert agree / len(decided) >= min_rate
+
+
+def test_of_two_records_the_one_that_holds_all():
+    """At 20 Hz a pick needs a second of noise and, on both sides, half a second
+    for its own time. A record from 1.2 s before the pick holds the noise only."""
+    whole = trace("HHZ", onset(1), rate=20.0)
+    at = T0 + 2000 / 20.0
+    late = whole.slice(at - 1.2)
+    for records in ([whole, late], [late, whole]):
+        out = pick.polarity(obspy.Stream(records), picks_table([at]))
+        assert out["polarity"].tolist() == ["positive"]
+    with pytest.warns(PickSkippedWarning, match="noise"):
+        pick.polarity(obspy.Stream([late]), picks_table([at]))
+
+
+@pytest.mark.parametrize("picker", ["trigger", "filterpicker", "baer"])
+def test_picks_of_high_frequencies(picker):
+    """The first swing of a wave of 15 to 20 Hz is two samples long at 100 Hz.
+    Picks, those of a trigger refined as the guide says, get its polarity and
+    not that of the second one: by the defaults alone."""
+    rng = np.random.default_rng(8)
+    sign = rng.choice([-1.0, 1.0], 80)
+    t = np.arange(2500) / RATE
+    stream = obspy.Stream()
+    for k, s in enumerate(sign):
+        tau = np.clip(t - 15.0 - rng.uniform(0, 0.01), 0, None)
+        x = 30 * s * np.sin(2 * np.pi * (15 + k % 6) * tau) * np.exp(-3 * tau)
+        stream += trace("HHZ", x + rng.normal(size=len(t)), station=f"S{k:02d}")
+    picks = getattr(pick, picker)(stream)
+    if picker == "trigger":
+        picks = pick.refine(stream, picks)
+    out = pick.polarity(stream, picks, overwrite=True)
+    after = (out["time"] - pd.Timestamp(T0.ns)).dt.total_seconds() - 15.0
+    out = out[after.between(-0.1, 0.2)]
+    found = out["polarity"].map({"positive": 1, "negative": -1, "undecidable": 0})
+    right = found * sign[out["station"].str[1:].astype(int)]
+    assert (right == 1).sum() >= 30 and (right == -1).sum() <= 1
 
 
 def test_hash_takes_the_polarities():

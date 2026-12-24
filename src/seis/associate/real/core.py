@@ -15,15 +15,15 @@ from seis.associate._picks import (
     prepare,
     relative_inputs,
     warn_depth_edges,
+    warn_no_event,
 )
 from seis.citations import cite
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import each, floats, positive
 from seis.core._params import Defaults, check_settings, takes_settings
-from seis.core.geo import azimuthal_gaps
 from seis.core.stations import StationsLike, receiver_elevation
-from seis.core.velocity import _checked_1d, velocity_at
+from seis.core.velocity import _read_1d, check_layered_model, velocity_at
 from seis.taup import travel_time_table
 from seis.warnings import EventSkippedWarning, PickSkippedWarning
 
@@ -51,6 +51,10 @@ _M_PER_DEGREE = float(_real.M_PER_DEGREE)
 
 #: A smaller ``search_radius`` (m) is one in REAL's degrees, or in km.
 _SHORTEST_RADIUS = 100.0
+
+#: The widest default ``horizontal_spacing`` (m). S needs 1.2 s for it; from 5 km on
+#: the origin times of an event's picks scatter by more than ``max_rms``.
+_WIDEST_SPACING = 4_000.0
 
 
 def _floats(rows: pd.DataFrame, column: str) -> np.ndarray:
@@ -258,7 +262,7 @@ def associate(
         regional network.
     horizontal_spacing : float, optional
         Horizontal spacing (m) of the sources tried; a fifth of
-        ``search_radius`` if not given.
+        ``search_radius``, and at most 4000, if not given.
     max_depth : float, default 20000.0
         Deepest source tried (m below sea level). The first is at 0.
     depth_spacing : float, default 2000.0
@@ -336,8 +340,15 @@ def run(
             f"search_radius: must be in metres and at least {_SHORTEST_RADIUS:g}, got "
             f"{params['search_radius']:g}"
         )
+    # (None is a fifth of the radius, which Rust takes in degrees as REAL does.)
+    wide = params["search_radius"] / 5 > _WIDEST_SPACING
+    if params["horizontal_spacing"] is None and wide and not legacy_real:
+        params["horizontal_spacing"] = _WIDEST_SPACING
     if not isinstance(velocity_model, tuple | list):
-        velocity_model = _checked_1d(velocity_model, "REAL", "give a 1D model")
+        # (`travel_time_table()` warns of one in km.)
+        velocity_model = check_layered_model(
+            _read_1d(velocity_model, "REAL", "give a 1D model")
+        )
         # Depths are from sea level, so what the model has above it is left out:
         # REAL moves the stations there itself.
         velocity_model = velocity_model[
@@ -385,6 +396,8 @@ def run(
         legacy_real=legacy_real,
         **params,
     )
+    if not len(out["time"]):
+        warn_no_event(prepared, options)
     _warn_events(out)
     event = out["pick_event"]
     origins, arrivals = new_associations(
@@ -400,12 +413,7 @@ def run(
         pick=np.flatnonzero(use)[out["pick_row"]],
         residual=out["pick_residual"],
     )
-    origins = origins.assign(
-        used_station_count=origins["associated_station_count"],
-        standard_error=out["rms"],
-        # the gap of the origin's own arrivals (REAL's is of the grid node's)
-        azimuthal_gap=azimuthal_gaps(event, arrivals["azimuth"], len(origins)),
-    )
+    origins = origins.assign(standard_error=out["rms"])
     # QuakeML's degrees, REAL's arc
     arrivals["distance"] = out["pick_distance"] / _M_PER_DEGREE
     return T.new_events("real", origins, picks, **arrivals)

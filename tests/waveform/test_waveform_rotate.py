@@ -134,12 +134,12 @@ def test_codes_and_coordinates():
     patch = seis.Patch.from_obspy(obspy.Stream(station()))
     found = wf.rotate(patch, "NE->RT", back_azimuth=30.0)
     assert found.dims == patch.dims and found.shape == patch.shape
-    assert found.get_array("channel").to_pylist() == ["HHZ", "HHR", "HHT"]
+    assert found.get_array("channel").tolist() == ["HHZ", "HHR", "HHT"]
     if "source_id" in patch.coords:
-        ids = found.get_array("source_id").to_pylist()
+        ids = found.get_array("source_id").tolist()
         assert [name[-1] for name in ids] == list("ZRT")
         assert [name[:-1] for name in ids] == [
-            name[:-1] for name in patch.get_array("source_id").to_pylist()
+            name[:-1] for name in patch.get_array("source_id").tolist()
         ]
     np.testing.assert_array_equal(found.get_array("time"), patch.get_array("time"))
     np.testing.assert_array_equal(found.data[0], patch.data[0])
@@ -608,7 +608,7 @@ class TestPatches:
         inv = inventory(("A", NORTH), ("B", NORTH))
         with pytest.warns(MissingWaveformWarning, match=r"XX\.C\.\.HHZ"):
             found = wf.rotate(spool, "->ZNE", inventory=inv)
-        assert found[0].get_array("station").to_pylist() == ["A", "B"]
+        assert found[0].get_array("station").tolist() == ["A", "B"]
         assert not found[0]._raw.is_loaded
         expected = spool[0].data[:2]
         np.testing.assert_array_equal(found[0].data, expected)

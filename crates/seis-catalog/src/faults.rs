@@ -101,7 +101,7 @@ impl Params {
         let ok = least > 0.0 && least <= 1.0;
         let rule = "must be above 0 and at most 1";
         require("min_plane_fraction", least, ok, rule)?;
-        between("confidence_level", self.confidence_level, 0.0, 100.0).map(drop)
+        between("confidence_level", self.confidence_level, 1.0, 100.0).map(drop)
     }
 }
 

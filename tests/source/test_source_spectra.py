@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from obspy import Stream, Trace
+from scipy import signal
 from shared import restated
 from source_helpers import (
     FC,
@@ -81,6 +82,26 @@ def test_combined_spectrum_shape_follows_brune():
         assert snr[k] > 10
         weight = weights[k]
         assert np.nanmax(weight) == 1.0 and np.nanmin(weight) > 0
+
+
+def test_a_record_counts_up_to_a_share_of_its_nyquist_frequency():
+    """The filter before a digitizer's samples is no attenuation: Brune pulses
+    of 4 Hz at 20 samples/s, fitted with the default band (to 30 Hz)."""
+    d, rng, slow = dataset(), np.random.default_rng(0), Stream()
+    for tr in d.stream:
+        n, at = len(tr.data), s_pick(d.catalog, tr) - tr.stats.starttime
+        f = np.fft.rfftfreq(n, 0.01)
+        velocity = 2j * np.pi * f * brune_displacement(f, 1e-6, 4.0, T_STAR)
+        x = np.fft.irfft(velocity * np.exp(-2j * np.pi * f * at), n)
+        x += 1e-5 * np.abs(x).max() * rng.standard_normal(n)
+        tr = Trace(signal.decimate(x, 5, ftype="fir"), dict(tr.stats, npts=0))
+        slow += restated(tr, sampling_rate=20.0)
+    spec = source.spectra(d.catalog, slow)
+    used = spec.get_array("frequency")[np.isfinite(spec.data).all(axis=0)]
+    assert 0.75 * 10 < used.max() < 0.83 * 10
+    fits = source.fit_spectra(d.catalog, d.inventory, d.model, spec)
+    np.testing.assert_allclose(fits.fc, 4.0, rtol=0.05)
+    np.testing.assert_allclose(fits.t_star, T_STAR, atol=0.004)
 
 
 def test_p_windows_end_at_the_s_pick():
@@ -264,7 +285,7 @@ def test_a_band_beyond_the_pre_filt_warns():
         warnings.simplefilter("error")
         spectra((0.15, 0.3, 16.0, 19.0), freqmax=16)
         spectra((0.15, 0.3, 40.0, 45.0))
-        spectra((0.15, 0.3, nyquist, 2 * nyquist), freqmax=0.9 * nyquist)
+        spectra((0.15, 0.3, 0.8 * nyquist, nyquist), freqmax=nyquist)
 
 
 def _clipped(

@@ -337,7 +337,7 @@ class TestComponents:
             for name in ("steady", "jump")
         ]
         want, found = (
-            {tuple(p.coords["channel"].values.to_pylist()): p for p in x} for x in out
+            {tuple(p.coords["channel"].values.tolist()): p for p in x} for x in out
         )
         assert found.keys() == want.keys()
         for key, patch in found.items():

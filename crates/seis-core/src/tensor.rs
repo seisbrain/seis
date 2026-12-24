@@ -9,7 +9,7 @@
 //!
 //! * The scalar moment is Silver & Jordan's (1982),
 //!   `M0 = sqrt(sum_ij Mij^2 / 2)`, as ISOLA's (Křížová et al., 2016, eq. 4).
-//! * The parts follow Vavryčuk (2001, eqs. 8a-8c): with `M_iso = tr M / 3`,
+//! * The parts follow Vavryčuk (2015, eqs. 6-10): with `M_iso = tr M / 3`,
 //!   the deviatoric eigenvalues ordered by absolute value
 //!   `|m_min| <= |m_mid| <= |m_max|` and `eps = -m_min / |m_max|`, the
 //!   isotropic fraction is `M_iso / (|M_iso| + |m_max|)`, the CLVD fraction

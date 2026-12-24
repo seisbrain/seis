@@ -100,6 +100,8 @@ Each entry gives the original location, the change, the reason and the tests tha
 
 28. **No mechanism from no observation.** With an `npolmin` of 0, an event none of whose observations can be used has every mechanism acceptable, and the original averages them. The rewrite gives it `Failure::TooFewObservations`, whatever the limit. Tests: `driver::tests::no_mechanism_from_no_observation`, `tests/hash/test_hash_api.py::test_no_mechanism_without_an_observation`.
 
+29. **The rays end at the mean elevation of the stations (Python catalog API).** hash_driver2 and hash_driver3 read a station's elevation (`GETSTAT_TRI`) and do not use it: MK_TABLE traces every ray to depth 0 of the velocity file. The catalog API cuts the model at the mean elevation of the sensors within `max_station_distance`, each counted once, or extends its first layer up to there (`seis.core.velocity.model_from`, which GrowClust uses too). For 40 stations at 2000 m, 120 events 1.5 to 6 km under them, exact polarities and a model that begins at sea level, the takeoff angles are 3.5 degrees off in the median (as in the original 14.2) and 16 % of the mechanisms more than 30 degrees (32 %). Stations without an elevation are not in the mean; if none has one, and in `legacy`, the rays end at the model's first depth. The crate, which takes tables, does not differ. Test: `tests/hash/test_hash_api.py::test_rays_end_at_the_mean_height_of_the_stations`.
+
 ## Reproducing the sample drivers
 
 The controls of `example1.inp` to `example3.inp`, as options and `settings` of `focal_mechanisms` (driver 1 given rays, driver 2 tables, driver 3 tables and S/P ratios):
@@ -291,6 +293,7 @@ HASH writes only the nodal planes and puts its grade in its output files' text. 
 
 - **P, T and N axes** of each solution (`t_azimuth`, `t_plunge`, `p_*`, `n_*` in event tables): T is `(n + s) / sqrt 2`, P `(n - s) / sqrt 2` and N `n x s` for the solution's fault normal `n` and slip `s` (`seis_core::geom::principal_axes`), plunging down; the axes' `length` stays empty (a double couple has no scale). QuakeML's `principalAxes` require a length, so in catalogs the axes are seis's own fields (ObsPy `extra`, pydantic tagged comments), not `FocalMechanism.principal_axes`, and the QuakeML validates. Tests: `tests/hash/test_hash_api.py::test_mechanisms_have_axes_and_grades` (the axes are the eigenvectors of the moment tensor, computed independently), `::test_mechanism_catalogs_are_valid_quakeml`.
 - **`quality`, `probability`, `n_acceptable`** as seis's own focal-mechanism fields (event-table columns; ObsPy `extra`, pydantic tagged comments), next to the text comment. Same test.
+- **No preferred plane.** QuakeML's `preferredPlane` stays empty, as polarities cannot tell which of the two planes is the fault. Same test.
 - **MECH_ROT is shared.** `mech_rot` takes the angle and the form from `seis_core::geom::min_rotation`, which `seis.source.kagan_angle` also uses; the arithmetic moved unchanged, so the golden digests are the same (`tests/golden.rs`) and `prob.rs::tests` still compare it with the separately evaluated forms.
 
 ## One function (2026-12-23)

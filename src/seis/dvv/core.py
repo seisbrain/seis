@@ -175,7 +175,8 @@ def stretching(
     side : str, default "both"
         ``"both"`` for every side of zero lag that correlations have, and for the
         positive lags of waveforms with dates, a coda. ``"causal"`` for the positive
-        lags alone, ``"acausal"`` for the negative ones.
+        lags alone, ``"acausal"`` for the negative ones. Name the stronger side where
+        the other holds little but noise.
     max_dvv : float, default 0.1
         The largest change to look for, as a fraction.
     settings : dict, optional
@@ -190,7 +191,8 @@ def stretching(
         ``dvv_error`` (about one standard deviation, missing for the reference itself),
         ``cc`` (the correlation with the reference at that change) and ``status``.
         Where the status isn't 0 nothing was measured, for the reason in
-        `STATUS`, and a warning counts such rows.
+        `STATUS`, and a warning counts such rows. A waveform of noise alone has
+        status 0 too, at a low ``cc``.
 
     Examples
     --------

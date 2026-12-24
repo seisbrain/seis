@@ -27,7 +27,7 @@ change = dvv.stretching(reference, current, lag_window=(10.0, 60.0), **band)
 change
 ```
 
-Correlations are what [`Patch.correlate`](patch.qmd#correlate-records-of-different-files) and [`waveform.stack`](waveform.qmd#correlate-ambient-noise) make: stack all of them for the reference, and those of each day for `current`. dv/v is relative to the mean of what you stack: for a change at a known time, stack the days before it. Both sides of zero lag count, as far as the waveforms have them; `side="causal"` takes the positive lags alone, `"acausal"` the negative ones.
+Correlations are what [`Patch.correlate`](patch.qmd#correlate-records-of-different-files) and [`waveform.stack`](waveform.qmd#correlate-ambient-noise) make: stack all of them for the reference, and those of each day for `current`. dv/v is relative to the mean of what you stack: for a change at a known time, stack the days before it. Both sides of zero lag count, as far as the waveforms have them. Take both only where both hold coda, and else the stronger one: `side="causal"` for the positive lags, `"acausal"` for the negative ones. A side of noise alone makes the error of `mwcs`, `wcc` and `dtw` several times larger, and pulls dv/v towards 0. Measure each side alone to see.
 
 The reference is one channel. The table has a row for each channel of each patch of `current`, so `select` the pair you want first; the column `patch` is the place of the patch. The functions don't filter: the waveforms must be in the band of `freqmin` to `freqmax` already.
 
@@ -86,7 +86,8 @@ How each one works: [About waveform processing](../about/waveform.qmd#velocity-c
 
 ## See whether a value is good
 
-- `status` is 0 for a measured row, and `dvv.STATUS` says what the others mean. The value is missing then, and a `FitFailedWarning` counts these rows. A waveform of another length, rate or first lag than the reference is one of them, and so is each part of a record with a gap.
+- `status` is 0 for a measured row, and `dvv.STATUS` says what the others mean. The value is missing then, and a `FitFailedWarning` counts these rows. A 0 says that a number came out, not that there was a signal. A waveform of another length, rate or first lag than the reference is one of them, and so is each part of a record with a gap.
+- Noise alone gives a dv/v too, at a low likeness to the reference. For the band and the lags above it has a `cc` below 0.2 in `stretching` and below 0.4 in `wcc`, and a `coherence` below 0.76 in `mwcs`; a shorter window or a narrower band raises them. Nothing in the table of `dtw` shows it: look at the `cc` of `stretching`.
 - `n_windows`, for `mwcs` and `wcc`: the others had a delay beyond `max_dvv` or, in `mwcs`, low coherence. `wcc` leaves out none for a low `cc`.
 - `dvv_error` is about one standard deviation, missing where a waveform is the reference itself. That of `wcc` is smaller, down to half of the scatter. That of `dtw` is mostly one sample over the lags compared, whatever the noise: far too much for clean waveforms, and a quarter of the scatter for very noisy ones. `mwcs` and `wcc` take their windows to be independent, so with a `window_step` below half a window it is too small: a half to a third of the scatter for 10 s windows every 1 s.
 - Measure early and late lags apart. A change that is the same at all lags gives the same dv/v in both, and a skipped cycle or a change in one part of the ground does not:

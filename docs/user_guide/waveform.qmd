@@ -148,7 +148,7 @@ stack
 | `concatenate(seed_id=None)` | puts the stations of a window into one patch, whose channels `correlate` pairs |
 | `wf.reject_windows` | takes a channel out of a window with an earthquake or a glitch, and a dead one |
 | `detrend`, `taper` | leave no step at the ends of a window |
-| `whiten` | lets all frequencies of the band count alike, not the microseisms alone |
+| `whiten` | lets all frequencies of the band count alike, not the microseisms alone. The band is four frequencies: two, as `(0.1, 1.0)`, also keep what is above 1 Hz, with a gain that falls to 0 at the highest frequency |
 | `normalize(norm="bit")` | keeps the sign of each sample alone, so that nothing loud counts more; `norm="l1", window=60.0` divides by the mean amplitude of the minute about it instead |
 | `correlate(max_lag=30)` | correlates every channel with every other, up to 30 s on both sides |
 | `wf.stack` | averages each pair over the windows that have it |
@@ -198,6 +198,7 @@ print("arrivals (s):", peak, "true:", along[[10, 20, 30]] / 400.0)
 
 - **Periods** start at whole multiples of `window_step` from 1970-01-01 (UTC), and a window belongs to those in which it starts. The last ones can hold fewer windows, as `n_windows` says. Stacks can't be cut into periods, but one stack can be made of several, each counting as the windows it holds.
 - **Earthquakes under the microseisms:** `reject_windows` compares with the usual level of a channel, which without a filter is that of the microseisms. Filter first where smaller earthquakes matter, as with `windows.pass_filter(time=(0.1, 1.0))`.
+- **Storms and work hours:** `reject_windows` also leaves out steady noise about twice as loud as usual: 2.1 times in windows of an hour at 100 Hz, 2.5 times in half an hour at 5 Hz. Where storms last for days, give it the windows of each day by themselves; where work hours are that loud, raise `max_over_std`. `stack` warns where nothing is left of a pair in a period, and `n_windows` says how many windows each stack has.
 - **Two fibres:** the same distance along two of them isn't the same channel. Stack each by itself.
 - **A clock that is off:** records whose samples lie within a hundredth of the sampling interval of each other count as taken together. Channels farther off can't be in one patch with the others: `concatenate` leaves them in patches of their own and names them in a `MissingWaveformWarning`. `chunk` joins the files of one channel up to a fifth of an interval off, and these count as evenly sampled. Join the files and bring the records to whole steps first:
 
@@ -211,7 +212,7 @@ print("arrivals (s):", peak, "true:", along[[10, 20, 30]] / 400.0)
   )
   ```
 
-- **Gaps:** leave them open rather than filling them with zeros. `chunk` leaves out the windows that they fall in.
+- **Gaps:** leave them open rather than filling them with zeros. `chunk` leaves out the windows that they fall in, and a last one that isn't full; `keep_partial=True` keeps what there is of them.
 - **`water_level` of `whiten`** is relative to the loudest channel of the patch. Use it before `concatenate`, or not at all.
 - **Memory:** a window holds the square of the number of channels times the number of lags. An hour of 100 stations at 20 Hz, up to 60 s, takes about 0.8 GB in float32 and 1.1 GB in float64: give the records as float32. With all lags the result alone would take 6 GB.
 - **Phase correlation** compares the phases alone, without `whiten` and `normalize` [@schimmel1999; @ventosa2019]: correlate the two parts of the phase and add them.
@@ -236,7 +237,7 @@ print("arrivals (s):", peak, "true:", along[[10, 20, 30]] / 400.0)
 | `filter("bandpass", freqmin=1, freqmax=10)` | `pass_filter(time=(1.0, 10.0), zerophase=False)`. A band that reaches the Nyquist frequency is refused, where ObsPy makes a high-pass: write `time=(1.0, None)` |
 | `filter("bandpass", freqmin=2, freqmax=12, zerophase=True)` | `pass_filter(time=(2.0, 12.0))`: pads the ends first, and has no form without. In this band the samples within 3 s of an end can differ by more than the record's peak, the others by less than 1e-5 of it; a lower band reaches further in |
 | `differentiate()`, `integrate()` | `differentiate("time")`, `integrate("time")`; the first and last samples of the derivative differ. As ObsPy's, it weakens high frequencies, by 24 % at a fifth of the sampling rate |
-| `resample(50.0)` | `resample(time=1 / 50)`, the sampling interval: without the window that ObsPy applies to the spectrum by default (`window="hann"`), so higher frequencies keep their amplitude |
+| `resample(50.0)` | `resample(time=1 / 50)`, the sampling interval, without ObsPy's window. Exact only where the new interval divides the length of the record: 6000 samples at 100 Hz, not the 6001 that `select` gives for a minute. Else amplitudes come out up to 19 % low at a fifth of the new rate. For a whole factor use `decimate(time=2)` |
 | `decimate(4)` | `decimate(time=4)`: filters without a delay, where ObsPy's low-pass delays the signal |
 | `interpolate(50.0, method="lanczos", a=20)` | `interpolate(time=times, method="lanczos")`, at the times you give; the default is `"linear"`, which weakens high frequencies, and ObsPy's other methods are not there |
 | `normalize()` | `normalize("time", norm="max")` |

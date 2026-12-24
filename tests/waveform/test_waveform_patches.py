@@ -174,7 +174,7 @@ def test_only_the_lanes_of_picks_are_read(tmp_path):
     )
     spool = seis.spool(paths)
     for path, patch in zip(paths, spool, strict=True):
-        if patch.get_array("channel")[0].as_py() != "HHZ":
+        if patch.get_array("channel")[0] != "HHZ":
             path.unlink()
     got = wf.correlation_differential_times(
         SOURCE.catalog, spool, max_separation=1e6, components={"P": "Z"}
@@ -226,7 +226,7 @@ class TestPatches:
         line = seis.Patch(self.X, coords, ("time",), {"station": "A"})
         [w] = wf.trim_to(line, self.PICKS, pre=1.0, post=2.0)
         assert w.dims == ("seed_id", "time")
-        assert w.get_array("seed_id").to_pylist() == [".A..HHZ"]
+        assert w.get_array("seed_id").tolist() == [".A..HHZ"]
         assert wf.cluster(w).traces.seed_id.tolist() == [".A..HHZ"]
 
     @pytest.mark.parametrize(

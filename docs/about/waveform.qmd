@@ -176,7 +176,7 @@ $$
 S(p) = \frac{\sum_{\tau} \big(\sum_{k} d(x + k,\, t + \tau + p k)\big)^2}{\sum_{\tau} M \sum_{k} d(x + k,\, t + \tau + p k)^2},
 $$
 
-where $k$ (m) runs over the channels of the window and $\tau$ (s) over its samples; samples between two are interpolated linearly. $S$ is 1 for records that are the same, and $1/M$ on average for noise that differs from channel to channel. The slopes tried lie so close that the farthest channel of a window moves by one sample at most from one to the next. The result is the top of the parabola through the largest semblance and its two neighbours, or the end of the range where that is the best; the semblance given is that of the best slope tried.
+where $k$ (m) runs over the channels of the window and $\tau$ (s) over its samples; samples between two are interpolated linearly. $S$ is 1 for records that are the same, and $1/M$ on average for noise that differs from channel to channel. The slopes tried lie so close that the farthest channel of a window moves by one sample at most from one to the next. The result is the top of the parabola through the largest semblance and its two neighbours; the semblance given is that of the best slope tried. Where that is the first or the last one, both are NaN, as the largest semblance may lie outside the range.
 
 Interpolation weakens white noise, most of all halfway between two samples, and the semblance of such a slope is then larger. So slopes in unfiltered noise lean towards half a sample per channel: for a pulse of 15 Hz sampled at 500 Hz the median error was up to 0.19 samples per channel with noise of a fifth of its amplitude and 0.28 with half of it. After a filter from 5 to 30 Hz it was 0.03 and 0.08, without a lean. Better interpolations made it smaller but did not remove it.
 
@@ -350,8 +350,8 @@ The dv/v methods were written in Rust from the papers. SeisDvv.jl fixed what the
 | Step | How |
 |---|---|
 | Windows | `chunk(align=True)` starts them at whole multiples of the distance between two, counted from 1970-01-01 (UTC); samples are not moved |
-| Channels side by side | `concatenate` takes samples within a hundredth of the sampling interval of each other as taken together, 0.1 ms at 100 Hz, which turns the phase by 0.03 rad at most, near the highest frequency. Real records of one network start microseconds apart |
-| Rejection | the largest sample of a channel in a window, without the mean, against the median of the standard deviation over its windows. NoisePy [@jiang2020] takes the standard deviation of the whole file, which a large earthquake raises so much that a smaller one of the same day stays |
+| Channels side by side | `concatenate` takes samples within a hundredth of the sampling interval of each other as taken together, 0.1 ms at 100 Hz, which turns the phase by 0.03 rad at most, near the highest frequency. Records of one kind of digitizer often start microseconds apart; others lie anywhere within a sample, and a warning names them |
+| Rejection | the largest sample of a channel in a window, without the mean, against the median of the standard deviation over its windows. NoisePy [@jiang2020] takes the standard deviation of the whole file, which a large earthquake raises so much that a smaller one of the same day stays. Where the level changes from day to day, NoisePy keeps the loud days and seis doesn't: steady noise 2.1 times as loud as usual (an hour at 100 Hz) to 2.5 times (half an hour at 5 Hz) reaches 10 standard deviations |
 | Whitening | DASCore's `whiten`; each channel whose samples are not all finite, or all zero, is NaN by itself |
 | Largest lag | the lags beyond it are not computed: the transforms are shorter |
 | Stacks | sums in float64 of the pairs with the same two labels, over the windows in which both channels are finite; distances along a fibre are the same if they agree to six decimals |

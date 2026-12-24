@@ -678,6 +678,7 @@ def test_sensitivities_that_are_none():
         ({"output": "SPEED"}, ValueError, "output"),
         ({"output": 3}, ValueError, "output"),
         ({"water_level": np.inf}, ValueError, "water_level"),
+        ({"water_level": -60}, ValueError, r"^water_level: .* at least 0 .*, got -60$"),
         ({"water_level": "60"}, TypeError, "water_level"),
         ({"water_level": True}, TypeError, "water_level"),
         ({"pre_filt": (1, 2)}, ValueError, "pre_filt"),
@@ -698,6 +699,24 @@ def test_bad_parameters(kw, error, match):
     st = stream_of(rs)
     with pytest.raises(error, match=match):
         ours(st, inventory_of(st, rs), **kw)
+
+
+@pytest.mark.parametrize("method", ["remove_response", "remove_sensitivity"])
+def test_ground_motion_has_no_response(method):
+    """What states m, m/s or m/s² is refused; other units and none are raw."""
+    rs = [seismometer(1500.0)]
+    st = stream_of(rs)
+    inv = inventory_of(st, rs)
+    (raw,), (moved,) = seis.Spool.from_obspy(st), ours(st, inv, method)
+    said = f"{method}: must be given raw records, got samples in .*data_units"
+    for units in ("m/s", "m", "NM/S**2"):
+        with pytest.raises(ValueError, match=f"^{said}"):
+            getattr(moved.update_attrs(data_units=units), method)(inv)
+    with pytest.raises(ValueError, match=f"^patch 1: {said}"):
+        getattr(seis.Spool([raw, moved]), method)(inv)
+    for units in ("counts", "V", "Pa", ""):
+        again = getattr(raw.update_attrs(data_units=units), method)(inv)
+        np.testing.assert_array_equal(again.data, moved.data)
 
 
 def test_parameter_forms():

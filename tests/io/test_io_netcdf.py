@@ -102,7 +102,7 @@ def test_coordinates_of_every_kind(fmt, tmp_path):
     assert patch.data.dtype == np.int32 and patch.data.ravel().tolist() == list(
         range(12)
     )
-    assert patch.get_array("component").to_pylist() == ["ZSS", "R", "é"]
+    assert patch.get_array("component").tolist() == ["ZSS", "R", "é"]
     assert patch.coords.dim_map["t0"] == ("distance", "component")
     np.testing.assert_array_equal(patch.get_array("t0"), np.arange(6.0).reshape(2, 3))
     assert patch.get_array("depth") == 8000.0 and patch.coords.dim_map["depth"] == ()
@@ -320,7 +320,7 @@ def test_text_of_fixed_width_in_netcdf4(tmp_path):
     path = tmp_path / "text.nc"
     held.to_netcdf(path, engine="h5netcdf", encoding={"x": {"dtype": "S1"}})
     [got] = read(path)[0].values()
-    assert got.dims == ("x",) and got.get_array("x").to_pylist() == ["ab", "é"]
+    assert got.dims == ("x",) and got.get_array("x").tolist() == ["ab", "é"]
 
 
 def test_bad_files_and_places(tmp_path):

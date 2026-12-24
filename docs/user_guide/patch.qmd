@@ -61,7 +61,7 @@ Nothing changes a patch: `patch.data` is read-only, and every method returns a n
 print(patch.dims, patch.shape, patch.dtype)
 print(patch.attrs["data_units"])
 print(patch.get_array("time")[:2])         # datetime64[ns]
-print(patch.get_array("station").to_pylist())  # text is a pyarrow array
+print(patch.get_array("station"))
 print(patch.get_coord("time").step_exact)  # 1/100 s, as a fraction
 ```
 
@@ -70,8 +70,7 @@ print(patch.get_coord("time").step_exact)  # 1/100 s, as a fraction
 Each code has a label for each channel, in the order of the rows:
 
 ```{python}
-stations = patch.get_array("station").to_pylist()
-for station, samples in zip(stations, patch.data, strict=True):
+for station, samples in zip(patch.get_array("station"), patch.data, strict=True):
     print(station, f"{samples.std():.3f}")
 ```
 
@@ -187,7 +186,7 @@ velocity
 
 ```{python}
 zrt = wf.rotate(velocity, "NE->RT", back_azimuth={"BW.RJOB": 57.1})  # degrees
-zrt.get_array("channel").to_pylist()
+zrt.get_array("channel").tolist()
 ```
 
 `seis.core.geo.gps2dist_azimuth()` gives the back azimuth from the coordinates. Channels named 1, 2 and 3, or those of a sensor that is not aligned with north, are turned first, by the orientations in the inventory: `wf.rotate(velocity, "->ZNE", inventory=inv)`. Only the times that all components of a station cover are rotated; what has no partner is left out with a warning.
@@ -231,11 +230,10 @@ Files of many stations join in one call: each channel, told by its network, stat
 
 ### Open a directory
 
-The path of a directory opens every file under it, also in folders within it. The first call opens each file and writes an index of them into the directory, the file `.dasrust_index_rust.sqlite3`. Later calls read the index alone, so that they are fast however many files there are; `update()` looks for files that are new, changed or gone. A list of files, `seis.spool(sorted(folder.glob("*.mseed")))`, writes no index:
+The path of a directory opens every file under it, also in folders within it. The first call opens each file and writes an index of them into the directory, the file `.dasrust_index_rust.sqlite3`. Later calls open only the files that are new or have changed since, and take 0.1 s for 10,000 files; `update()` does the same for a spool that you hold. A list of files, `seis.spool(sorted(folder.glob("*.mseed")))`, writes no index:
 
 ```{python}
 archive = seis.spool(folder)
-archive = archive.update()
 archive.select(station="RJOB", time=(middle.isoformat(), None))
 ```
 

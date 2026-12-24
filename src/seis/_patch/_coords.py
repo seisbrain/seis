@@ -37,8 +37,8 @@ class Coord:
     @property
     def values(self):
         """
-        The labels: a read-only numpy array, or for text a pyarrow string
-        array. Times are ``datetime64[ns]``.
+        The labels, a read-only numpy array: times are ``datetime64[ns]``,
+        text is ``str``.
         """
         return self._raw.labels
 
@@ -53,10 +53,9 @@ class Coord:
         return self._raw.size
 
     @property
-    def dtype(self):
-        """The dtype of `values` (a pyarrow type for text)."""
-        numbers = self._raw.dtype
-        return self.values.type if numbers is None else np.dtype(numbers)
+    def dtype(self) -> np.dtype:
+        """The dtype of `values`."""
+        return np.dtype(self._raw.dtype)
 
     @property
     def units(self) -> str | None:
@@ -115,8 +114,6 @@ class Coord:
         """The arguments of ``get_coord`` (seis's or DASCore's) that make
         this coordinate again, where it is not an exact grid."""
         raw = self._raw
-        if raw.is_text:
-            return {"data": np.array(raw.labels.to_pylist(), dtype=str)}
         if raw.is_blank:
             return {"shape": raw.shape, "step": self.step_exact, "units": raw.units}
         if self.evenly_sampled and self.size:
@@ -155,11 +152,7 @@ class Coord:
         if raw.is_blank or not raw.size:
             return f"{shape} without labels{units}"
         if raw.is_text or raw.size <= 3:
-            shown = (
-                [_shown(v) for v in self.values[:3].tolist()]
-                if raw.is_text
-                else [_shown(v) for v in self.values.ravel()]
-            )
+            shown = [_shown(v) for v in self.values.ravel()[:3]]
             more = ", ..." if raw.size > len(shown) else ""
             return f"{shape}: {', '.join(shown)}{more}{units}"
         low, high = self._extremes()
@@ -181,7 +174,7 @@ def _of_grid(grid: tuple, dtype: str, units: str | None) -> Coord:
 
 
 def _is_time(dtype) -> bool:
-    return getattr(dtype, "kind", "") in "mM"
+    return dtype.kind in "mM"
 
 
 def _shown(value) -> str:
@@ -353,7 +346,7 @@ def _places(name: str, values, text: bool = False):
     units = None
     if values is None:
         return None
-    if hasattr(values, "as_py"):  # (one label of Arrow's, as of a patch)
+    if hasattr(values, "as_py"):  # (a scalar of Arrow's)
         values = values.as_py()
     if isinstance(values, Coord):
         values, units = values.values, values.units

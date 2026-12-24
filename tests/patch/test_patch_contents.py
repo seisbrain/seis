@@ -297,5 +297,5 @@ def test_a_station_that_goes_on_alone(ids_alone):
     assert len(files.get_gaps()) == 0
     a, b = files.chunk(time=None)
     for patch, name, samples in ((a, "XX.A..HHZ", 300), (b, "XX.B..HHZ", 600)):
-        assert patch.get_array("seed_id").to_pylist() == [name]
+        assert patch.get_array("seed_id").tolist() == [name]
         assert np.array_equal(patch.data[0], np.arange(samples) + 1000 * (patch is b))

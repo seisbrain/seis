@@ -75,6 +75,25 @@ class TestSampling:
         with pytest.raises(ValueError, match="Use interpolate with None"):
             uneven.resample(time=0.1)
 
+    @pytest.mark.parametrize("given", [50, 25.0, 1000.0, (0.02, "Hz")])
+    def test_a_rate_given_as_the_interval(self, given):
+        """50 is 50 s: no sample is left of a record of 20 s, which is refused
+        as a rate is written."""
+        patch = waves()
+        said = (
+            r'leaves no sample of the record; a rate is written as time=\(50.0, "Hz"\)$'
+        )
+        with pytest.raises(ValueError, match=rf"^time: an interval of .* {said}"):
+            patch.resample(time=given)
+        with pytest.raises(ValueError, match=f"^patch 1: time: .* {said}"):
+            seis.Spool([waves(200_000), patch]).resample(time=given)
+        far = seis.Patch(np.ones(3), {"distance": [0.0, 1.0, 2.0]}, "distance")
+        with pytest.raises(ValueError, match=r"^distance: .* sample of the record$"):
+            far.resample(distance=100.0)
+        # (one that leaves samples is right)
+        assert patch.resample(time=5.0).shape == (3, 4)
+        assert patch.resample(time=20.0).shape == (3, 1)
+
     @pytest.mark.parametrize(
         "ask",
         [
@@ -205,7 +224,7 @@ class TestSampling:
         coords = {"channel": ["A", "B", "C"], "time": patch.coords["time"]}
         named = seis.Patch(patch.data, coords, ("channel", "time"))
         lags = named.correlate(channel="B")
-        assert lags.get_array("source_channel").to_pylist() == ["B"]
+        assert lags.get_array("source_channel").tolist() == ["B"]
         with pytest.raises(ValueError, match="channel: its labels are text"):
             named.correlate(channel=1)
         assert named.correlate(samples=True, channel=1).shape[-1] == 1
@@ -501,7 +520,7 @@ class TestSourcesOfText:
         np.testing.assert_array_equal(
             out.data, numbers.correlate(samples=True, channel=at).data
         )
-        assert out.get_array("source_seed_id").to_pylist() == [self.IDS[k] for k in at]
+        assert out.get_array("source_seed_id").tolist() == [self.IDS[k] for k in at]
         for name in ("seed_id", "station", "channel"):
             assert out.get_coord(name) == patch.get_coord(name)
 
@@ -551,7 +570,7 @@ class TestSourcesOfText:
                 patch.correlate(seed_id=given)
         assert patch.correlate(seed_id=twice[1]).shape[-1] == 1
         whole = patch.correlate(seed_id=None)
-        assert whole.get_array("source_seed_id").to_pylist() == twice
+        assert whole.get_array("source_seed_id").tolist() == twice
         last = patch.correlate(samples=True, seed_id=2)
         np.testing.assert_array_equal(last.data[..., 0], whole.data[..., 2])
 

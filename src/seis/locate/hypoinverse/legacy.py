@@ -32,7 +32,7 @@ def locate(
     trial_depths: float | Sequence[float] | None = None,
     fix_depth: bool = False,
     min_picks: int = 4,
-    reading_error: float = 0.1,
+    pick_uncertainty: float = 0.1,
     full_weight_distance: float = 50000.0,
     settings: Mapping | None = None,
 ):

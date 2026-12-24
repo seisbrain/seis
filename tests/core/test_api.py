@@ -280,7 +280,6 @@ OPTIONS = {
     "radiation": "average radiation pattern of a phase",
     "radius_constant": "k of the source radius k β / fc",
     "ratio": "factor of the long-term average",
-    "reading_error": "error of the picks (s), for the uncertainties",
     "receiver_depth": "depth of the receiver (m)",
     "receiver_depths": "those of the receivers (m)",
     "s_lta": "length of the long-term average for S (s)",

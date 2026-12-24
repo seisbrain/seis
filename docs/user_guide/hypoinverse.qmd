@@ -41,7 +41,7 @@ located = hypo.locate(sio.read_events("picks.xml"), sio.read_stations("stations.
 | `trial_depths` | none | Depth at which every event starts (m below the model top); of several, the usable result with the smallest residuals stays. Without it, an event starts at its own depth, or at 5000 m if it has none or one above the model. The result can depend on it, above all for [shallow events](#shallow-events). |
 | `fix_depth` | False | Hold the depth at the start. An origin above the model, such as that of an event under a mountain, is held at the model top. An event without a depth is not located: give `trial_depths`. |
 | `min_picks` | 4 | Fewest picks that locate an event. Picks of a weight above 0.1 count (the mean weight is 1); `used_phase_count` counts those of any weight. |
-| `reading_error` | 0.1 | Error of a pick (s) from which ERH and ERZ are computed, whatever the picks' own uncertainties. |
+| `pick_uncertainty` | 0.1 | Error of a pick (s) from which ERH and ERZ are computed, whatever the picks' own uncertainties. |
 | `full_weight_distance` | 50000 | Stations count fully up to this distance (m), less and less beyond it, and not at all from three times it. Where the second closest station is farther, its distance takes the place of this one. |
 
 Hypoinverse's other parameters go in `settings` by its own names, only those you change: `settings={"dxfix": 10000.0}`. [All settings](#settings).
@@ -63,7 +63,7 @@ A held depth has no uncertainty (NaN, in ObsPy None).
 ::: {.callout-important}
 ## What ERH and ERZ leave out
 
-They are one standard deviation, from the geometry, `reading_error` and the RMS residual. The uncertainties of your picks change only their weights. Errors of the velocity model, of Vp/Vs, of station delays and of a depth found from a bad start are not in them, and the quality grade does not show them either. On made-up events at 14 stations with P and S picks (60 for each row):
+They are one standard deviation, from the geometry, `pick_uncertainty` and the RMS residual. The uncertainties of your picks change only their weights. Errors of the velocity model, of Vp/Vs, of station delays and of a depth found from a bad start are not in them, and the quality grade does not show them either. On made-up events at 14 stations with P and S picks (60 for each row):
 
 | Data | Median depth error | Median ERZ | Depths within one ERZ |
 |---|---|---|---|
@@ -74,7 +74,7 @@ They are one standard deviation, from the geometry, `reading_error` and the RMS 
 | Station delays of 0.2 s (one standard deviation) left out | 2.7 km | 0.8 km | 20 % |
 | No station within some 40 km | 2.1 km | 0.9 km | 55 % |
 
-For picks worse than 0.1 s, raise `reading_error` to their error. For the rest, locate with other plausible models, [check the station residuals](#station-residuals) and [the depths](#unresolved-depths).
+For picks worse than 0.1 s, raise `pick_uncertainty` to their error. For the rest, locate with other plausible models, [check the station residuals](#station-residuals) and [the depths](#unresolved-depths).
 :::
 
 `hypo.origin_table` adds Hypoinverse's own values as columns:
@@ -349,7 +349,7 @@ The events are numbered by their place in the catalog, from 1. For the same resu
 | In Hypoinverse | In seis |
 |---|---|
 | Commands (`DIS 4 50 1 3`) | Options and `settings`, lengths in m: [which is which](../about/hypoinverse.qmd#controls-of-the-original). |
-| `ZTR` 7 km, `ERR` 0.15 s | Events without a depth start at 5000 m, and `reading_error` is 0.1 s. |
+| `ZTR` 7 km, `ERR` 0.15 s | Events without a depth start at 5000 m, and `pick_uncertainty` is 0.1 s. |
 | Depths in km below the model top | `depth` in m below sea level; the model depth is `model_depth`. |
 | Truncated times, integer azimuths, four travel-time bugs | Fixed; `hypo.legacy.locate`, which takes the same options, has them ([differences](../about/hypoinverse.qmd#differences-from-the-original)). |
 
@@ -403,7 +403,7 @@ The names are Hypoinverse's, the defaults too; lengths are in m, times in s. The
 | `eigtol` | 0.012 | Directions with a smaller singular value are left out: unresolved, remark `-`. It has Hypoinverse's own scale, not that of SI units. |
 | `rback` | 0.02 | If the RMS rises by more than this (s), |
 | `bacfac` | 0.6 | the event goes back by this part of the step. |
-| `ercof` | 1 | Weight of the RMS residual beside `reading_error` in ERH and ERZ. |
+| `ercof` | 1 | Weight of the RMS residual beside `pick_uncertainty` in ERH and ERZ. |
 
 : Settings, with their defaults (`hypo.SETTINGS`) {tbl-colwidths="[20,22,58]"}
 

@@ -254,7 +254,7 @@ fn locate_one(
     };
     // A source on a layer top is below it, however the sums with the datum round.
     let on_top = |z0: f64| {
-        let mut tops = ev.model.p.layer_tops().iter().copied();
+        let mut tops = layer_tops(ev.model, true);
         tops.find(|t| (t - z0).abs() <= MM).unwrap_or(z0)
     };
     let cut = ev.cut.is_some();
@@ -1059,6 +1059,15 @@ const NEAR_TOP: f64 = 0.2;
 /// How far below the layer top (km).
 const BELOW_TOP: f64 = 0.5;
 
+/// The layer tops (km) of the P model, then those of the S model if `s`.
+fn layer_tops(model: &CrustModel, s: bool) -> impl Iterator<Item = f64> {
+    let s_tops = match &model.s {
+        SModel::Model(m) if s => m.layer_tops(),
+        _ => &[],
+    };
+    model.p.layer_tops().iter().chain(s_tops).copied()
+}
+
 /// The depth (km) from which the iterations of a free trial depth `z0`
 /// start: [`BELOW_TOP`] below the deepest layer top near it, else `z0`. Under
 /// a layer thinner than twice that the next top counts instead, once, and if
@@ -1070,13 +1079,8 @@ const BELOW_TOP: f64 = 0.5;
 /// with a depth derivative of 0, and the depth may never move; from one just
 /// above, the first step may end there. In a thin layer both are near.
 fn start_depth(model: &CrustModel, s_readings: bool, z0: f64) -> f64 {
-    let p = model.p.layer_tops();
-    let s = match &model.s {
-        SModel::Model(s) if s_readings => s.layer_tops(),
-        _ => &[],
-    };
     // the top of the first layer is the surface
-    let tops = || p.iter().chain(s).copied().filter(|&t| t > 0.0);
+    let tops = || layer_tops(model, s_readings).filter(|&t| t > 0.0);
     let next = |top: f64| {
         tops()
             .filter(|&t| t > top + MM)

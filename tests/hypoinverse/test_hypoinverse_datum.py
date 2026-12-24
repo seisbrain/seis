@@ -407,6 +407,12 @@ def test_a_source_held_on_a_layer_top_is_below_it():
     assert len(got) > 0
     want = takeoffs(ground, vp_vs_ratio=RATIO)
     np.testing.assert_allclose(got, want, atol=1e-3)
+    # an interface of S alone
+    vp, vs = np.array([5000.0, 5000.0]), np.array([2000.0, 3000.0])
+    of_s = velocity.layered_model(np.array(tops), vp, vs)
+    p, s = (hypo.CrustModel.layered(v, np.array([0.0, 2300.0])) for v in (vp, vs))
+    want = takeoffs(p, s_velocity_model=s)
+    np.testing.assert_allclose(takeoffs(of_s), want, atol=1e-3)
 
 
 def test_a_depth_at_the_stations_counts_as_not_given():

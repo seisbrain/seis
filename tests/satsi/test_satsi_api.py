@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -10,7 +12,7 @@ from satsi_helpers import stress as stress_of
 
 import seis.source.satsi as satsi
 from seis import core
-from seis.warnings import EventSkippedWarning
+from seis.warnings import EventSkippedWarning, PoorFitWarning
 
 STRESS = [
     "n_mechanisms",
@@ -126,6 +128,28 @@ def test_known_faults_are_named(group):
         assert stress["phi"] == want and (planes["fault_plane"] == 1).all()
 
 
+def test_mechanisms_that_are_too_alike():
+    """Faults that scatter about one direction, 17 degrees from S1: it is far off,
+    with a warning. Faults of any direction in the same stress: it is right, without."""
+    rng = np.random.default_rng(1)
+    axes = random_axes(rng)
+    normals = axes[0] + 0.3 * axes[2] + 0.1 * rng.normal(size=(60, 3))
+    normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+    alike, varied = (
+        tables(*mechanisms(rng, axes, 0.5, 60, swap=0.5, normals=n)[:3])
+        for n in (normals, None)
+    )
+    with pytest.warns(PoorFitWarning, match="^condition_number .*, above 2.8: .*alike"):
+        stress, _ = satsi.stress_tensor(alike)
+    s1 = directions(stress["s1_azimuth"], stress["s1_plunge"])
+    assert apart(s1, axes[0]) > 20 > 2 * stress["s1_uncertainty"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        stress, _ = satsi.stress_tensor(varied)
+    s1 = directions(stress["s1_azimuth"], stress["s1_plunge"])
+    assert apart(s1, axes[0]) < stress["s1_uncertainty"]
+
+
 def test_whether_the_choice_of_the_planes_came_to_rest(group):
     given = tables(*group[1])
     for choose, n_iterations, expected in (
@@ -171,7 +195,7 @@ def test_one_mechanism_per_event(group):
 
 def test_hash_mechanisms():
     """What HASH returns goes in as it is. The example's events share one
-    mechanism, which the spread of the planes tells."""
+    mechanism, which a warning and the spread of the planes tell."""
     import seis.locate.hypoinverse as hypo
     import seis.source.hash as hash
     from seis import examples
@@ -179,7 +203,8 @@ def test_hash_mechanisms():
     ex = examples.load()
     located = hypo.locate(ex.catalog, ex.inventory, ex.model)
     found = hash.focal_mechanisms(located, ex.inventory, ex.model)
-    stress, planes = satsi.stress_tensor(found, n_bootstrap=10)
+    with pytest.warns(PoorFitWarning, match="too alike to determine the stress"):
+        stress, planes = satsi.stress_tensor(found, n_bootstrap=10)
     assert stress["plane_spread"] < 18
     assert stress["n_mechanisms"] == len(planes) == len(found.events)
 

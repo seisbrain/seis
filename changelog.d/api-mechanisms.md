@@ -28,4 +28,3 @@
 - HASH: `focal_mechanism_inputs`, `focal_mechanisms_arrays`, `takeoff_table`, `TakeoffTable`, `kernel`, `DEFAULTS`, `LIMITS` and `STATUS`, and the warning of polarities of one sign: they only bound one axis, as the guide says.
 - SATSI: `stress_tensor_arrays`, `DEFAULTS`, `LIMITS` and `MAX_CONDITION_NUMBER`. A table of mechanisms goes to `stress_tensor` as `{"focal_mechanisms": table}`. The bootstrap samples and a probability for each mechanism are no longer offered.
 - SATSI: `stress_field(damp_time=True)`. Leave out `time_breaks` for a stress that is steady.
-- SATSI: the warning of mechanisms that are too alike. Look at `plane_spread` and `condition_number` ([how](../docs/user_guide/satsi.qmd#check)).

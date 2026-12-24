@@ -4,6 +4,7 @@ uncertainties against known stresses, and its binding."""
 from __future__ import annotations
 
 import os
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -335,6 +336,38 @@ def test_groups_without_a_stress():
     _, planes, group = field([2, 2], 0)
     with pytest.warns(PoorFitWarning, match="2 group.*no stress, and none with one: "):
         satsi.stress_field(tables(*planes), groups=labels(group))
+
+
+def test_groups_that_are_too_alike():
+    """Two groups on one fault and a varied one. A warning names a group on the
+    fault, but not where neighbours with other faults hold it."""
+    fault = np.array([0.6, 0.48, 0.64])
+    _, planes, group = field([40] * 3, 0, noise=5.0, normals={0: fault, 1: fault})
+    names = np.array(["fault", "beside", "varied"], dtype=object)
+
+    def run(*neighbors, **options):
+        satsi.stress_field(
+            tables(*planes),
+            groups=labels(names[group]),
+            neighbors=neighbors,
+            n_bootstrap=0,
+            **options,
+        )
+
+    beside, varied = ("fault", "beside"), ("beside", "varied")
+    both = r"^2 group.* need events on other faults.* above 2.8\): fault, beside$"
+    for pairs, options in (
+        ([], {}),
+        ([beside], {}),
+        ([beside, varied], {"damping": 0.0}),
+    ):
+        with pytest.warns(PoorFitWarning, match=both):
+            run(*pairs, **options)
+    with pytest.warns(PoorFitWarning, match="^1 group.*: fault$"):
+        run(varied)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        run(beside, varied)
 
 
 def test_too_many_mechanisms_on_one_plane():

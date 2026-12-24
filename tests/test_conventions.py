@@ -9,7 +9,8 @@ methods of the extension's documented classes):
   its unit (``_km``, ``_deg``, ``_ms``);
 - no parameter or ``DEFAULTS`` entry spells a band other than ``frequency_min``
   and ``frequency_max``, or puts a phase last (``radiation_s``), and none, nor a
-  column of a table, has a name that seis no longer uses (``starttime``);
+  column of a table, a docstring or a guide, has a name that seis no longer uses
+  (``starttime``);
 - a documented parameter named for a physical quantity (distance, depth,
   elevation, thickness, velocity, density, time, period, frequency, moment,
   angle, gap)
@@ -54,7 +55,14 @@ import griffe
 import numpy as np
 import pandas as pd
 import pytest
-from shared import documented_objects, is_compiled, reference_names, resolve, spy_arrays
+from shared import (
+    doc_sections,
+    documented_objects,
+    is_compiled,
+    reference_names,
+    resolve,
+    spy_arrays,
+)
 
 import seis
 import seis.exceptions as se
@@ -249,6 +257,17 @@ FORMER_NAMES = {
     # one name for one thing
     *("mag", "mag_uncertainty", "takeoff", "takeoff_uncertainty", "dvv_error"),
 }
+#: Options that went, by package: names that another package, or a table, still has.
+FORMER_OPTIONS = {
+    "catalog": {"start", "end"},
+    "greens": {"model", "top"},
+    "hypoinverse": {"pick_uncertainty", "wave"},
+    "io": {"source"},
+    "isola": {"time_shift", "top"},
+    "pick": {"on", "off"},
+    "surface": {"wavelengths"},
+    "traveltime": {"model", "wave"},
+}
 #: Names that programs gave what conventions.qmd's table of shared names has
 #: under another.
 OTHER_NAMES = FORMER_NAMES | {
@@ -330,6 +349,38 @@ def test_former_names_are_gone_from_tables():
             held[name] = re.findall(r"`(?:\w+\.)*(\w+)[`=]", inspect.getdoc(obj) or "")
     held = {name: FORMER_NAMES.intersection(words) for name, words in held.items()}
     bad = {name: words for name, words in held.items() if words}
+    assert not bad, f"former names: {bad}"
+
+
+def former_options(name: str) -> set[str]:
+    """Those of the packages that ``name`` goes through (``source.isola.io``)."""
+    return set().union(*(FORMER_OPTIONS.get(part, ()) for part in name.split(".")))
+
+
+def test_former_options_are_gone():
+    """From the parameters and from what is said of them; a table may still have a
+    column of the name."""
+    bad = {}
+    for name, obj in OBJECTS:
+        said = doc_sections(inspect.getdoc(obj) or "").get("Parameters", [])
+        words = {*parameter_names(obj), *re.findall(r"`(\w+)`", "".join(said))}
+        if words := words & former_options(name):
+            bad[name] = words
+    assert not bad, f"former options: {bad}"
+
+
+def test_former_names_are_gone_from_the_guides():
+    """From the names in backticks, alone or with a value (``on=3``): those of a
+    package's options on the pages of its name. ObsPy's names stand in a call or
+    after a dot (``stats.starttime``)."""
+    bad = {}
+    for page in sorted(CONVENTIONS.parents[1].glob("*/*.qmd")):
+        text = page.read_text(encoding="utf-8")
+        text = re.sub(r"^```.*?^```", "", text, flags=re.S | re.M)
+        names = re.findall(r"`(\w+)(?:=[^`]*)?`", text)
+        words = (FORMER_NAMES | former_options(page.stem)).intersection(names)
+        if words:
+            bad[f"{page.parent.name}/{page.name}"] = words
     assert not bad, f"former names: {bad}"
 
 

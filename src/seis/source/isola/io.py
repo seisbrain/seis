@@ -232,7 +232,8 @@ def write_inpinv(settings: dict, path) -> None:
         ``data_variance`` (m²). ISOLA searches the time shifts
         ``shift_first``, ``shift_first + shift_step`` and on up to
         ``shift_last``, as `seis.source.isola.moment_tensors()` with these
-        times ``dt`` in ``time_shift`` and the setting ``time_shift_step``.
+        times ``dt`` as ``time_shift_min``, ``time_shift_max`` and the setting
+        ``time_shift_step``.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
     """

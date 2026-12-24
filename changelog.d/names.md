@@ -21,7 +21,7 @@
   | `fc=(a, b)`, `t_star=(a, b)` | `fc_min=a, fc_max=b`, `t_star_min=a, t_star_max=b` | `source.fit_spectra` |
   | `time_shift=(a, b)` | `time_shift_min=a, time_shift_max=b` | `isola.moment_tensors` |
   | `vp`, `vs` | `velocity_p`, `velocity_s` | `greens.wholespace.compute`, `specfem2d.body` |
-  | `model` | `velocity_model` | `greens.Store` (its attribute too), `examples.make_synthetic`, `core.velocity.layered_to_grid`, `io.write_velocity_model`, `hypoinverse.io.write_crt`, `isola.io.write_crustal` |
+  | `model` | `velocity_model` | `greens.Store` (its attribute too), `examples.make_synthetic`, `core.velocity.layered_to_grid`, `core.traveltime.first_arrival`, `io.write_velocity_model`, `hypoinverse.io.write_crt`, `isola.io.write_crustal` |
   | `top` | `depth` | the layers of `seis.greens` and `isola`; no program and no file takes `top` any more |
   | `spacing` | `grid_spacing` | `core.grid.make_grid`, `core.velocity.velocity_grid`, `core.velocity.layered_to_grid` |
   | `mag`, `mag_uncertainty`, ... | `magnitude`, `magnitude_uncertainty`, ... | the table `magnitudes` |
@@ -38,7 +38,7 @@
   | `dt` | `differential_times` | `locate.check_differential_times`, `hypodd.io.write_dt_ct`, `hypodd.io.write_dt_cc` |
   | `dt=0.01` | `sampling_rate=100.0` | `isola.io.write_raw` |
   | `events` | `catalog` | `hypodd.io.write_events` |
-  | `wave` | `phase` | `hypoinverse.io.write_crh` |
+  | `wave` | `phase` | `core.traveltime.first_arrival`, `hypoinverse.io.write_crh` |
   | `source` | `path` | the readers of `seis.io` and `io.detect_format` |
 
-  A Green's-function store that was written before is not read any more: compute it again.
+  `Spool.get_gaps` gives the first and the last sample of an overlap, so `time_min` is never after `time_max`; `duration` is negative as before. A Green's-function store that was written before is not read any more: compute it again.

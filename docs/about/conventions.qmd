@@ -181,16 +181,16 @@ One name means one thing, and one thing has one name, in options and in the colu
 | Farthest station that is used (m), from an event at its trial or catalog location | `max_station_distance` | HASH, REAL |
 | Farthest station that is used (m), from the mean epicentre of all events | `max_station_distance` | HypoDD |
 | Largest separation of two events (m) | `max_separation` | HypoDD, `locate.catalog_differential_times`, `waveform.correlation_differential_times`, `catalog.event_planes`, `catalog.fault_planes` |
-| Nodes of a travel-time table (m) | `distance_spacing` and `depth_spacing`, or `grid_spacing` where they are one | HASH; NonLinLoc, `octo.station_tables`, `seis.taup` |
-| Reach of a travel-time table (m) | `distance_max`, `depth_max` | HASH, NonLinLoc, `seis.taup` |
-| Grid of trial sources (m) | `search_radius` (half its width), `horizontal_spacing`, `depth_spacing`; `margin` around the stations | ISOLA, REAL; NonLinLoc, Octo |
-| Fewest picks of an event | `min_picks`, `min_p_picks`, `min_s_picks`; `max_picks` for the most | HASH, Hypoinverse, NonLinLoc, Octo, REAL |
+| Nodes of a travel-time table (m) | `grid_spacing` | NonLinLoc, `octo.station_tables`, `seis.taup` |
+| Reach of a travel-time table (m) | `distance_max`, `depth_max` | NonLinLoc, `seis.taup` |
+| Grid of trial sources (m) | `search_radius` (half its width), `horizontal_spacing`, for REAL `depth_spacing` too; `margin` around the stations | ISOLA, REAL; NonLinLoc, Octo |
+| Fewest picks of an event | `min_picks`, `min_p_picks`, `min_s_picks` | HASH, Hypoinverse, NonLinLoc, Octo, REAL |
 | Fewest differential times that must link two events | `min_obs` | GrowClust, HypoDD, `locate.catalog_differential_times`, `waveform.correlation_differential_times` |
 | Standard deviation of the pick times (s) | `pick_uncertainty` | NonLinLoc, `pick.polarity` |
 | Error of every pick, whatever its own uncertainty, from which those of a location follow (s) | `reading_error` | Hypoinverse |
 | Delay of a station (s) | `delays`; `p_delay` and `s_delay` of tables | Hypoinverse, NonLinLoc |
-| How often something is done | `n_iterations`, `n_trials`, `n_bootstrap`, `n_samples`; `max_iterations` where it may stop earlier | GrowClust, HASH, ISOLA, SATSI, `seis.catalog`, `seis.surface` |
-| Random numbers | `seed` for the run, `random_stream` for the stream of each event in arrays | HASH; `seed` in every program that draws |
+| How often something is done | `n_iterations`, `n_trials`, `n_bootstrap`, `n_samples`; `max_iterations` where it may stop earlier | GrowClust, HASH, HypoDD, ISOLA, SATSI, `seis.catalog`, `seis.surface` |
+| Random numbers | `seed` | every program that draws |
 
 - **No limit is `inf`.** Every setting that leaves out data, stations or events beyond a largest distance, gap, residual or time accepts it, but where the search needs a number: Octo's `max_residual` and REAL's `max_rms` set how far around a time it looks. `None` is not "no limit" but the default, which some programs work out from the data, as REAL its `max_station_distance`. Values that switch a limit off in an original's files, such as hypoDD's -9, are read as `inf`, or 0 for a smallest value.
 - **Two kinds of repeats.** `n_bootstrap` draws the data again, with replacement; `n_trials` is any other repeat, such as from other start models or with events moved within their errors. 0 repeats switch off what the repeats give (the `vp_spread` of `invert_velocity_model`, whose `vp_uncertainty` stays; the uncertainties of SATSI), in programs whose result stands without it; the others need at least 1.

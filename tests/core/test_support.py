@@ -405,16 +405,16 @@ class TestVelocity:
         with pytest.raises(ValueError, match="bottom"):
             layer_nodes(m, 5000.0)
 
-    @pytest.mark.parametrize("wave", ["Pg", "compressional", "", "x", None, 1])
-    def test_wave_must_be_p_or_s(self, wave):
+    @pytest.mark.parametrize("phase", ["Pg", "compressional", "", "x", None, 1])
+    def test_phase_must_be_p_or_s(self, phase):
         # finding 9: anything but P or S used to select the S velocities
         m = layered_model([0.0, 5000.0], [5000.0, 6000.0], [2900.0, 3500.0])
         for call in (
-            lambda: velocity_at(m, 100.0, wave),
-            lambda: layer_nodes(m, 9000.0, wave),
-            lambda: traveltime.first_arrival(m, 1000.0, 100.0, wave),
+            lambda: velocity_at(m, 100.0, phase),
+            lambda: layer_nodes(m, 9000.0, phase),
+            lambda: traveltime.first_arrival(m, 1000.0, 100.0, phase),
         ):
-            with pytest.raises(ValueError, match="wave: must be 'P' or 'S'"):
+            with pytest.raises(ValueError, match="phase: must be 'P' or 'S'"):
                 call()
         assert velocity_at(m, 100.0, "p") == 5000.0
         assert velocity_at(m, 100.0, "s") == 2900.0

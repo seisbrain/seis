@@ -253,7 +253,7 @@ def read_quakeml(path=None, *, text=None):
     path : str, os.PathLike, bytes or file object, optional
         A path, ``bytes`` or a binary file object (compressed or not).
     text : str, optional
-        QuakeML text to read instead of ``source``.
+        QuakeML text to read instead of ``path``.
 
     Returns
     -------

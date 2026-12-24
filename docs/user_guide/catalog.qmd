@@ -373,7 +373,7 @@ pd.DataFrame(compared).loc[["alpha", "k", "p", "c"]]
 A forecast is only as good as the fit. Don't make one from a fit that gave a `PoorFitWarning`: in three made-up catalogs with the background events in a tenth of the [region](#etas-region), the forecasts after a large earthquake were 30 to 45 % too low. Aftershocks that were [missed](#etas-missing) give no warning: a fit to the catalog above that lacks them expects a quarter fewer events after a magnitude 5.
 :::
 
-With `catalog=`, a simulation starts from the events up to its `start` and their aftershocks. One simulation is one possible future, so make many. Here an earthquake of magnitude 5 has just happened, and the question is the week after its first hour:
+With `catalog=`, a simulation starts from the events up to its `time_min` and their aftershocks. One simulation is one possible future, so make many. Here an earthquake of magnitude 5 has just happened, and the question is the week after its first hour:
 
 ```{python}
 now = pd.Timestamp("2020-01-01")

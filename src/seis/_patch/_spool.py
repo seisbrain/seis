@@ -157,11 +157,12 @@ class Spool(Processing):
         pandas.DataFrame
             A row for each gap or overlap, by channel and time: ``seed_id``,
             ``network``, ``station``, ``location``, ``channel``,
-            ``sampling_rate`` (Hz), ``time_min`` (the last sample before,
-            ``datetime64[ns]``), ``time_max`` (the first one after) and
-            ``duration`` (s), the time without samples: 0.03 where 3 samples
-            are missing at 100 Hz, and negative for an overlap: -0.03 where
-            3 samples are there twice.
+            ``sampling_rate`` (Hz), ``time_min`` and ``time_max``
+            (``datetime64[ns]``) and ``duration`` (s), the time without
+            samples: 0.03 where 3 samples are missing at 100 Hz, and negative
+            for an overlap: -0.03 where 3 samples are there twice. The two
+            times are the last sample before a gap and the first one after it,
+            or the first and the last sample of an overlap.
 
         Raises
         ------

@@ -67,17 +67,17 @@ def _direct(h: np.ndarray, v: np.ndarray, distance: float) -> tuple[float, float
 
 
 def first_arrival(
-    model: pd.DataFrame,
+    velocity_model: pd.DataFrame,
     source_depth: float,
     distance: float,
-    wave: str = "P",
+    phase: str = "P",
     receiver_depth: float = 0.0,
 ) -> tuple[float, float]:
     r"""
     Return the first-arrival travel time (s) and takeoff angle (degrees).
 
-    Rays are traced through the constant-velocity layers of ``model`` (a 1D
-    model, `seis.core.velocity.layered_model()`) from a
+    Rays are traced through the constant-velocity layers of ``velocity_model``
+    (a 1D model, `seis.core.velocity.layered_model()`) from a
     source at ``source_depth`` m to a receiver at ``receiver_depth`` m and
     epicentral ``distance`` m (flat earth). Direct waves and head waves
     along every faster layer are considered (along its top at or below the
@@ -89,13 +89,13 @@ def first_arrival(
 
     Parameters
     ----------
-    model : pandas.DataFrame
+    velocity_model : pandas.DataFrame
         A 1D velocity model (`seis.core.velocity.layered_model()`).
     source_depth : float
         Source depth (m below sea level).
     distance : float
         Epicentral distance (m).
-    wave : str, default "P"
+    phase : str, default "P"
         ``"P"`` (``vp``) or ``"S"`` (``vs``).
     receiver_depth : float, default 0.0
         Receiver depth (m below sea level; minus its elevation), not below
@@ -144,19 +144,19 @@ def first_arrival(
     $180^\circ - \arcsin(v_s / v_n)$ upward. The smallest time wins. See
     [About the shared methods](../about/shared_methods.qmd).
     """
-    model = _checked_layers(model)
-    return _first_arrival(model, source_depth, distance, wave, receiver_depth)
+    model = _checked_layers(velocity_model)
+    return _first_arrival(model, source_depth, distance, phase, receiver_depth)
 
 
 def _first_arrival(
     model: pd.DataFrame,
     source_depth: float,
     distance: float,
-    wave: str,
+    phase: str,
     receiver_depth: float = 0.0,
 ) -> tuple[float, float]:
     """`first_arrival()` in a model that is checked."""
-    vel = _velocities(model, wave)
+    vel = _velocities(model, phase)
     for name, value in (
         ("source_depth", source_depth),
         ("distance", distance),
@@ -182,8 +182,8 @@ def _first_arrival(
     h, v = _slabs(tops, vel, receiver_depth, source_depth)
     if len(h) == 0:  # source at receiver depth: straight horizontal ray
         # on an interface, along the faster side
-        above = _velocity_at(model, np.nextafter(source_depth, -np.inf), wave)
-        v_here = max(float(_velocity_at(model, source_depth, wave)), float(above))
+        above = _velocity_at(model, np.nextafter(source_depth, -np.inf), phase)
+        v_here = max(float(_velocity_at(model, source_depth, phase)), float(above))
         best_t, best_takeoff = distance / v_here, 90.0
     elif distance == 0.0:
         best_t, best_takeoff = float(np.sum(h / v)), 180.0

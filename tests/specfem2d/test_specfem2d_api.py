@@ -811,7 +811,7 @@ def test_quality_factors():
     np.testing.assert_array_equal(alone.data, both.data)
     with pytest.raises(ValueError, match=r"water \(vs = 0\) is not attenuated"):
         sea(qp=[90.0, 80.0], qs=[np.inf, 40.0])
-    with pytest.raises(ValueError, match=r"water \(vs = 0\) is not attenuated"):
+    with pytest.raises(ValueError, match=r"water \(velocity_s = 0\) is not"):
         sf2.body(
             [0, 1, 1], [0, 1, 2], velocity_p=1500, velocity_s=0, density=1000, qp=50.0
         )
@@ -871,6 +871,9 @@ def test_bad_lines(more, error, message):
         sf2.section(ROCK, **KEYS, **more)
 
 
+SOIL = {"velocity_p": 1500.0, "velocity_s": 800.0, "density": 1800.0}
+
+
 @pytest.mark.parametrize(
     ("x", "depth", "more", "message"),
     [
@@ -882,17 +885,20 @@ def test_bad_lines(more, error, message):
         (
             [0, 1, 1],
             [0, 1, 2],
-            {"velocity_p": 1e3, "velocity_s": 1.1e3, "density": 1e3},
-            "smaller than",
+            SOIL | {"velocity_s": 1600.0},
+            "^velocity_s: must be smaller than velocity_p",
+        ),
+        (
+            [0, 1, 1],
+            [0, 1, 2],
+            SOIL | {"velocity_p": 1.5, "velocity_s": 0.8},
+            "^velocity_p: must be in m/s",
         ),
     ],
 )
 def test_bad_bodies(x, depth, more, message):
     with pytest.raises(ValueError, match=message):
         sf2.body(x, depth, **more)
-
-
-SOIL = {"velocity_p": 1500.0, "velocity_s": 800.0, "density": 1800.0}
 
 
 def area(mesh, material) -> float:

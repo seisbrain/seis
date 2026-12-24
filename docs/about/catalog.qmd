@@ -121,7 +121,7 @@ A standard deviation of 3 is a factor of 20. The `resolution` of a parameter is 
 
 **Uncertainties** are from the second derivatives at the maximum, for the quantities in the table, and carried through to $k$ and the branching ratio. That of b is as above. How often the intervals hold the truth is [below](#etas-truth).
 
-**Simulation.** Background events are drawn first, uniform on the sphere, then the aftershocks of each event, generation after generation. Earlier events of a given catalog are taken as they are, and only their aftershocks after `start` are drawn. All events in the region are returned. Others can trigger events in it.
+**Simulation.** Background events are drawn first, uniform on the sphere, then the aftershocks of each event, generation after generation. Earlier events of a given catalog are taken as they are, and only their aftershocks after `time_min` are drawn. All events in the region are returned. Others can trigger events in it.
 
 ## Planes of events {#planes}
 

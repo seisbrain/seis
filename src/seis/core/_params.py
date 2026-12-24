@@ -128,7 +128,8 @@ def _said(names: Iterable[str]) -> re.Pattern[str]:
     others = "|".join({*names} - _WORDS) or "(?!)"
     return re.compile(
         rf"(?<!\w)(?:{others})(?!\w)"
-        rf"|^(?:{words})(?=[:\[])|(?<=')(?:{words})(?=')|\b(?:{words})(?= \(-?\d)"
+        rf"|(?:^|(?<=invalid parameter ))(?:{words})(?=[:\[])"
+        rf"|(?<=')(?:{words})(?=')|\b(?:{words})(?= \(-?\d)"
     )
 
 

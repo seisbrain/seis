@@ -457,18 +457,18 @@ def check_velocity_model(model, *, cubic: bool = False) -> pd.DataFrame | Spool:
     )
 
 
-def _velocities(model: pd.DataFrame, wave: str) -> np.ndarray:
-    """The ``vp`` or ``vs`` values of ``wave`` (``"P"`` or ``"S"``,
+def _velocities(model: pd.DataFrame, phase: str) -> np.ndarray:
+    """The ``vp`` or ``vs`` values of ``phase`` (``"P"`` or ``"S"``,
     case-insensitive; anything else raises ``ValueError``)."""
-    name = {"P": "vp", "S": "vs"}.get(wave.upper() if isinstance(wave, str) else "")
+    name = {"P": "vp", "S": "vs"}.get(phase.upper() if isinstance(phase, str) else "")
     if name is None:
-        raise ValueError(f"wave: must be 'P' or 'S' (case-insensitive), got {wave!r}")
+        raise ValueError(f"phase: must be 'P' or 'S' (case-insensitive), got {phase!r}")
     return model[name].to_numpy()
 
 
-def _velocity_at(model: pd.DataFrame, depth, wave: str) -> np.ndarray:
+def _velocity_at(model: pd.DataFrame, depth, phase: str) -> np.ndarray:
     """`velocity_at()` of a checked model."""
-    vel = _velocities(model, wave)
+    vel = _velocities(model, phase)
     idx = np.searchsorted(
         model["depth"].to_numpy(), np.asarray(depth, dtype=float), side="right"
     )
@@ -476,18 +476,18 @@ def _velocity_at(model: pd.DataFrame, depth, wave: str) -> np.ndarray:
 
 
 def layer_nodes(
-    model: pd.DataFrame, bottom: float, wave: str = "P"
+    model: pd.DataFrame, bottom: float, phase: str = "P"
 ) -> tuple[np.ndarray, np.ndarray]:
     """The layers of a 1D model as the depths (m) and velocities (m/s) of a
     profile that is linear between points, for programs that interpolate: an
     interface is two points at one depth, and the half-space extends to
     ``bottom`` (m, below its top)."""
-    return _nodes(check_layered_model(model), bottom, wave)
+    return _nodes(check_layered_model(model), bottom, phase)
 
 
-def _nodes(model: pd.DataFrame, bottom: float, wave: str):
+def _nodes(model: pd.DataFrame, bottom: float, phase: str):
     """`layer_nodes()` of a checked model, or of one in other units."""
-    vel = _velocities(model, wave)
+    vel = _velocities(model, phase)
     top = model["depth"].to_numpy()
     if bottom <= top[-1]:
         raise ValueError("bottom: must be below the top of the half-space")
@@ -510,11 +510,11 @@ def model_from(model: pd.DataFrame, top: float) -> pd.DataFrame:
     return layers.assign(depth=np.r_[top, tops[first + 1 :]])
 
 
-def velocity_at(model: pd.DataFrame, depth, wave: str = "P") -> np.ndarray:
-    """The velocity (m/s) of ``wave`` (``"P"`` or ``"S"``) of a 1D model at a
+def velocity_at(model: pd.DataFrame, depth, phase: str = "P") -> np.ndarray:
+    """The velocity (m/s) of ``phase`` (``"P"`` or ``"S"``) of a 1D model at a
     depth (m) or an array of them: that of the layer whose top is the deepest
     above or at it, and above the model that of the first layer."""
-    return _velocity_at(check_layered_model(model), depth, wave)
+    return _velocity_at(check_layered_model(model), depth, phase)
 
 
 def layered_to_grid(
@@ -564,8 +564,10 @@ def layered_to_grid(
     # accumulated as Vel2Grid steps its depth, so the values match it bit for bit
     centres = np.add.accumulate(steps)
     vp, vs = (
-        np.ascontiguousarray(np.broadcast_to(_velocity_at(model, centres, wave), shape))
-        for wave in ("P", "S")
+        np.ascontiguousarray(
+            np.broadcast_to(_velocity_at(model, centres, phase), shape)
+        )
+        for phase in ("P", "S")
     )
     return _model(vp, vs, origin, spacing, projection)
 

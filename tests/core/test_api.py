@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import importlib
 import inspect
+import re
 from pathlib import Path
 
 import pytest
@@ -448,6 +449,21 @@ def test_legacy_functions_have_the_same_signatures(package):
         ]
 
 
+def test_the_table_of_shared_names():
+    """In conventions.qmd: each is an option or a setting of a program, or in the
+    docstring of one, as the columns of tables are."""
+    page = Path(__file__).parents[2] / "docs" / "about" / "conventions.qmd"
+    table = page.read_text(encoding="utf-8").split("| Concept | Name | Programs |")[1]
+    rows = table.split("\n\n")[0].splitlines()[2:]
+    names = {n for row in rows for n in re.findall(r"`(\w+)`", row.split("|")[2])}
+    docs = [inspect.getdoc(found(path)) or "" for path in PROGRAMS]
+    known = OPTIONS.keys() | INPUTS.keys() | set(re.findall(r"`(\w+)`", " ".join(docs)))
+    known |= {*found("seis.locate.hypodd.SCHEDULE")}
+    known = known.union(*(settings_of(package) for package in PACKAGES))
+    assert len(names) > 20
+    assert not names - known
+
+
 def test_option_names():
     """No program calls an option by a name of its own, and the list has none
     that no program uses."""
@@ -471,6 +487,11 @@ def test_option_names():
         (
             "the level 'on' is below on (0.5)",
             "the level 'trigger_threshold' is below trigger_threshold (0.5)",
+        ),
+        (
+            "trace 3: invalid parameter on: must be finite, on every channel",
+            "trace 3: invalid parameter trigger_threshold: must be finite, on every "
+            "channel",
         ),
         ("my_freqmin: is another name", "my_freqmin: is another name"),
     ],

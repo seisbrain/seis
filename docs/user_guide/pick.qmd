@@ -330,14 +330,14 @@ A method has only the options of its row; an option of another method is an erro
 
 | `method` of `trigger` and `characteristic` | Options and defaults |
 |---|---|
-| `recursive` | `sta` 0.5, `lta` 10, `on` 3.5, `off` 1.5 (the default method) |
-| `classic` | `sta` 0.5, `lta` 10, `on` 3.5, `off` 1.5 |
-| `delayed` | `sta` 0.5, `lta` 10, `on` 3.5, `off` 1.5 |
-| `carl` | `sta` 5, `lta` 10, `ratio` 0.8, `quiet` 0.8, `on` 20, `off` −20 |
-| `z` | `sta` 1, `on` 3, `off` 1 |
+| `recursive` | `sta` 0.5, `lta` 10, `trigger_threshold` 3.5, `detrigger_threshold` 1.5 (the default method) |
+| `classic` | `sta` 0.5, `lta` 10, `trigger_threshold` 3.5, `detrigger_threshold` 1.5 |
+| `delayed` | `sta` 0.5, `lta` 10, `trigger_threshold` 3.5, `detrigger_threshold` 1.5 |
+| `carl` | `sta` 5, `lta` 10, `ratio` 0.8, `quiet` 0.8, `trigger_threshold` 20, `detrigger_threshold` −20 |
+| `z` | `sta` 1, `trigger_threshold` 3, `detrigger_threshold` 1 |
 | `filterpicker` | `filter_window` 3, `long_window` 5, `trigger_threshold` 10, `period_ratio` 2 (`characteristic` only) |
 
-`characteristic` takes no `on` and `off`. The function of `carl` is in the units of the data: its thresholds suit raw counts.
+`characteristic` takes neither threshold, but for the `trigger_threshold` of `filterpicker`. The function of `carl` is in the units of the data: its thresholds suit raw counts.
 
 | `method` of `polarity` | Options and defaults |
 |---|---|

@@ -10,7 +10,13 @@ import pandas as pd
 
 from seis._seis import specfem2d as _specfem2d
 from seis.core._checks import in_order, positive, require_columns
-from seis.core.velocity import _layer_table, _read_1d, check_layered_model
+from seis.core._params import compiled_names
+from seis.core.velocity import (
+    _check_metres,
+    _layer_table,
+    _read_1d,
+    check_layered_model,
+)
 
 #: The columns of a velocity model a section needs.
 COLUMNS = ("depth", "vp", "vs", "density")
@@ -84,6 +90,7 @@ class Body:
         return near
 
 
+@compiled_names(vp="velocity_p", vs="velocity_s")
 def body(
     x,
     depth,
@@ -156,6 +163,7 @@ def body(
         raise ValueError(
             "velocity_p, velocity_s and density: give all of them, or none for a cavity"
         )
+    _check_metres(np.asarray(velocity_p, dtype=float), "velocity_p")
     given |= {
         "qp": math.inf if qp is None else qp,
         "qs": math.inf if qs is None else qs,

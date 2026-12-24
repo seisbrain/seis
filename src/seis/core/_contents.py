@@ -88,12 +88,13 @@ def gaps(spool) -> pd.DataFrame:
     step = 1.0 / table["sampling_rate"].to_numpy()
     start, end = table["time_min"].to_numpy(), table["time_max"].to_numpy()
     late = seconds_since(start, reach) - step
+    last = np.minimum(reach, end)  # (its own end for a record within another)
     table = pd.DataFrame(
         {
             **table[["seed_id", *NSLC, "sampling_rate"]],
-            "time_min": reach,
-            "time_max": start,
-            "duration": seconds_since(start, np.minimum(reach, end)) - step,
+            "time_min": np.minimum(last, start),
+            "time_max": np.maximum(last, start),
+            "duration": seconds_since(start, last) - step,
         }
     )
     apart = np.abs(late) > TOUCHING * step + PRECISION

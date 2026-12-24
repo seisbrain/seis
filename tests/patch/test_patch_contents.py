@@ -122,7 +122,7 @@ def test_obspys(records):
         ours.itertuples(), theirs, strict=True
     ):
         assert [row.network, row.station, row.location, row.channel] == codes
-        assert (row.time_min.value, row.time_max.value) == (last.ns, after.ns)
+        assert [row.time_min.value, row.time_max.value] == sorted([last.ns, after.ns])
         assert row.duration == pytest.approx(duration, abs=1e-6)
     # what `chunk()` joins is no gap
     pieces = spool(*traces).chunk(time=None)
@@ -166,12 +166,12 @@ def test_years_apart():
 
 
 def test_a_record_within_another():
-    """It overlaps, and the next record goes on from the longer one, where
-    ObsPy has a gap of 7 s."""
+    """All of it is an overlap, and the next record goes on from the longer one,
+    where ObsPy has a gap of 7 s."""
     given_ = spool(trace(1001), trace(101, 2.0), trace(100, 10.01), trace(9, 20.0))
     table = given_.get_gaps()
-    assert table["time_min"].tolist() == [at(10.0), at(11.0)]
-    assert table["time_max"].tolist() == [at(2.0), at(20.0)]
+    assert table["time_min"].tolist() == [at(2.0), at(11.0)]
+    assert table["time_max"].tolist() == [at(3.0), at(20.0)]
     np.testing.assert_allclose(table["duration"], [-1.01, 8.99], atol=1e-9)
     assert len(given_.chunk(time=None)) == 2
 

@@ -58,7 +58,7 @@ $$
 
 where $\rho$ is `ratio` and $q$ is `quiet` (in the data's units); each mean is 0 until its window fits in the trace, and $c_i$ is NaN for $i < n_l$.
 
-**Triggers.** A trigger switches on at the first sample where $c_i \ge c_\mathrm{on}$ and off at the last sample before $c_i < c_\mathrm{off}$, with $c_\mathrm{off} \le c_\mathrm{on}$ (`on`, `off`; NaN is below both), as ObsPy's `trigger_onset`. The pick is the on sample.
+**Triggers.** A trigger switches on at the first sample where $c_i \ge c_\mathrm{on}$ and off at the last sample before $c_i < c_\mathrm{off}$, with $c_\mathrm{off} \le c_\mathrm{on}$ (`trigger_threshold`, `detrigger_threshold`; NaN is below both), as ObsPy's `trigger_onset`. The pick is the on sample.
 
 ### FilterPicker
 

@@ -21,7 +21,7 @@ Out of scope (not ported): magnitudes (duration, amplitude, coda), the command l
 
 ## Legacy mode
 
-`Config::legacy_hypoinverse141` (default `false`; `seis.locate.hypoinverse.legacy.locate` in Python) restores the precision accidents and bugs listed below, so that results can be compared with the original more closely or reproduce old catalogues. Legacy mode restores only what the `legacy:` notes in eight headings name; everything else in this section stays as in the default mode.
+`Config::legacy_hypoinverse141` (default `false`; `seis.locate.hypoinverse.legacy.locate` in Python) restores the precision accidents and bugs listed below, so that results can be compared with the original more closely or reproduce old catalogues. Legacy mode restores only what the `legacy:` notes in nine headings name; everything else in this section stays as in the default mode.
 
 `tests/locate.rs::legacy_mode` checks that legacy mode changes the solution by a small amount (between 1e-4 and 0.1 km), returns integer azimuths and P travel times in whole hundredths of a second. The differential tests run every case in both modes; legacy mode has tighter tolerances (below).
 
@@ -90,6 +90,13 @@ Each entry gives the original location, the reason and the test that demonstrate
 - Reason: the search ends on a ray that is not the station's. In Rust a flat trial ray ends it only when it falls short of the station, so that the station's ray is flatter still; the bisection of the entry above has the same test. Rays found with a sine above 0.9999 still become the wave along the layer top (see "Kept as in the original"). Legacy mode takes any flat ray after the tenth.
 - Effect, in random models of 2 to 5 layers with stations at 0-120 km: for a source on a layer top 2.5% of the times were more than 7 ms early (more than the 0.02 km of the search allows), by up to 0.32 s; 0.5-1 m below it 1.0%, by up to 0.13 s; 2-5 m below it 0.06%, by up to 0.03 s; none from 10 m down. Within 1.2 times the critical distance of the layer top 15% were early for a source on it, and 27% had a takeoff angle wrong by more than 5 degrees (up to 43), with `dtdr` wrong by up to 0.05 s/km and `dtdz` by up to 0.15 s/km. A depth held on a layer top is such a source. Now no time from a source on a layer top or up to 50 m below one is more than 7 ms off in these models (an independent scan of 2,000,000 found 5, 10-50 m below a top and at most 8.2 ms off, where the old rule had 4), and at most 0.03% of the takeoff angles more than 5 degrees (the 0.02 km of the search again). With 200 synthetic events on the 15 km layer top and the depth held there, the epicentres were up to 105 m off (median 45 m), now 3.7 m (1.1 m). Four catalogs of 300 events 1-20 km deep with trials near the truth do not change. Trial depths on a layer top matter more: of 200 events 1-20 km deep with exact picks, 20 stations within 60 km and one trial depth on a layer top, 87% (top at 4 km) and 76% (top at 5 km) never left the trial depth, and 76% and 65% ended more than 1 km off in depth, in the old default mode and in hyp2000 alike; now 63% and 46% stay and 54% and 39% are more than 1 km off. With the stations within 30 km, 5.5% stayed and 4.5% were more than 1 km off; now 0.5% and none. What remains has another cause: see "A free trial depth near a layer top starts below it".
 - Tests: `travel::layered::tests::a_trial_ray_beyond_the_station_is_not_taken_as_horizontal` and the property `sources_below_a_layer_top_match_brute_force`.
+
+### The ray in a half space alone is straight (`hytrh.for`; legacy: searched)
+
+- Original: `hytrh.for` takes the straight ray of a source in the top layer only if there is a layer below (`IF (JL.EQ.NL) GOTO 100`). In a model of one layer it searches the ray as from a lower layer, with `TKJSQ=TKJ**2+0.000001`, which adds 1 m to the depth in the sine of the ray but not in the time. Stations next to a shallow source are early, and a source at the surface divides 0 by 0 (`XLIT=DX*TKJ/Z1`).
+- Port: the straight ray, as in the top layer of any other model.
+- Effect, at 5 km/s, from `HYTRH` called alone: a source 1 m deep reaches a station at 50 m in 7.1 instead of 10.0 ms, one 2 m deep a station at 100 m in 17.9 instead of 20.0 ms, one at the surface gives NaN (0 in legacy mode). For a source 10 m deep it is below 1 ms. Farther than some 70 times the depth the original takes a horizontal ray (below), early by `z^2 / (2 dx v)`: 1.2 ms for a source at 1 km and a station at 80 km.
+- Test: `travel::layered::tests::half_space_and_special_cases`.
 
 ### Adjacent layers of equal velocity are merged (`hycrh.for`, `hytrh.for`)
 
@@ -238,6 +245,12 @@ Each entry gives the original location, the reason and the test that demonstrate
 - Original: times are kept in minutes plus seconds within the event's reference minute.
 - Reason: inputs are absolute times (e.g. epoch seconds); Rust subtracts the earliest pick time of the event before iterating, which keeps the f64 precision of residuals, and adds it back to the origin time.
 - Test: all location tests (absolute times around 1.6e9 s).
+
+### Catalog archives (`hyphs.for`, `hydatum.for`; Python API)
+
+- Original: a coordinate of 0 in a phase file means that there is none, and `hydatum.for` counts the stations of readings without weight for the depth datum too ("DO NOT REJECT STATIONS WITH NO WEIGHT BECAUSE THESE ARE USUALLY VALID").
+- Port: `write_archive` refuses an epicentre whose latitude or longitude is 0 in the file. `read_inputs` rejects picks of weight code 4 and more, as a catalog has them, but counts their stations for the datum that converts a trial depth.
+- Tests: `tests/hypoinverse/test_hypoinverse_api.py::test_an_archive_has_no_coordinate_of_0`, `test_an_archive_with_picks_of_code_4_keeps_the_depths`; `tests/oracle_tests/test_hypoinverse.py::test_the_original_counts_stations_of_code_4_for_the_datum`.
 
 ### Archive reading (`hyphs.for`)
 

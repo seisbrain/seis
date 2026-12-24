@@ -194,6 +194,7 @@ def result_rows(
         depth_confidence_level=ONE_SIGMA,
         min_horizontal_uncertainty=ce_col(ellipse[:, 1]),
         max_horizontal_uncertainty=ce_col(ellipse[:, 2]),
+        horizontal_uncertainty=ce_col(ellipse[:, 2]),
         azimuth_max_horizontal_uncertainty=ce_col((ellipse[:, 0] + 90.0 - rot) % 180.0),
         semi_major_axis_length=ce_col(ce[:, 0]),
         semi_minor_axis_length=ce_col(ce[:, 1]),

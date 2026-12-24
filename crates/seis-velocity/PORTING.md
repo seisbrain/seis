@@ -8,7 +8,7 @@ VELEST (Kissling and others, 1994) solves the same problem and is an oracle of `
 
 1. **Uncertainties, not dampings.** The start model and the delays count as data with uncertainties, so what is sought doesn't depend on a damping or on the number of steps. Test: `test_the_optimum_is_that_of_scipy`.
 2. **Each event is located to the end** for each trial model, from more than one depth, and its unknowns are projected out. An event stuck between two layers doesn't hold the others back. Test: `exact_times_give_the_model_back`.
-3. **The delays of each phase average 0.** VELEST holds the P delay of one station at 0 and leaves those of S free. Test: `test_the_truth_comes_back`.
+3. **The P delays average 0.** VELEST holds that of one station at 0. Both leave the S delays free. Tests: `test_the_truth_comes_back`, `test_held_velocities_leave_the_delays_of_s_free`.
 4. **What layers can't explain is an uncertainty of the times**, one for P and one for S, found from the residuals. Test: `uncertainties_hold_the_truth`.
 5. **A pick more than 3 times its uncertainty off** counts with a third of its residual as uncertainty. Test: `test_wrong_picks`.
 6. **Start models drawn at random** are part of the call. Test: `test_the_seed_draws_the_trials`. Their tops can be drawn too, which gives the spread the part of tops that are wrong. Test: `test_the_spread_of_moved_tops_holds_the_truth`.

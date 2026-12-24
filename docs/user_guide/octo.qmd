@@ -28,7 +28,7 @@ cat = core.to_catalog(located)  # an ObsPy catalog, e.g. to write QuakeML
 
 | Option | Default | Meaning |
 |---|---|---|
-| `min_picks` | 10 | Fewest picks of an event, P and S together. The option that matters most: [choose it](#shifted-picks) for your network. |
+| `min_picks` | 10 | Fewest picks of an event, P and S together. The option that matters most: [choose it](#shifted-picks) for your network, lower too where shifted picks give next to no events. |
 | `min_p_picks`, `min_s_picks` | 3, 0 | Fewest stations with a P and with an S pick (REAL counts picks). |
 | `max_residual` | 1.5 | How far (s) a pick may be from the time predicted for it, for the event to take it. Larger for a poor velocity model. |
 | `margin` | 20000 | How far (m) outside the network events are searched, from its outermost stations. A gap inside the network is searched whatever its size. |

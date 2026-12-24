@@ -49,6 +49,32 @@ A path or a spool may hold more than fits in memory, such as a year of one stati
 
 **Below the model's rate** (100 Hz, or 50 Hz for some weights) records are resampled up to it. What the recorder did not hold is still missing: the model finds far fewer picks at [low sampling rates](../about/model_pick.qmd#low-rates).
 
+**Small earthquakes close to the stations** are shorter and higher in frequency than most that the models have learned from, and many are missed. If your stations record 200 samples a second, try the records at half speed: each event then looks twice as long to the model. On two days of a dense network in Iceland PhaseNet so found 87 and 29 of the network's 127 and 33 events, in place of 41 and 22. It was tried on that network only, so compare on an hour whose events you know.
+
+```python
+import numpy as np
+
+import seis
+
+hour = (np.datetime64("2024-05-01T12:00"), np.datetime64("2024-05-01T13:00"))
+records = seis.spool("records").select(time=hour)
+zero = hour[0]
+
+
+def slow(patch):
+    """The record as if its samples were twice as far apart."""
+    time = patch.get_coord("time")
+    return seis.Patch.from_timeseries(
+        patch.data, start=zero + 2 * (time.min() - zero), step=2 * time.step_exact,
+        channel=patch.get_array("seed_id"),
+    )
+
+
+picks = pick.model_pick(seis.Spool([slow(patch) for patch in records]), "phasenet")
+for name in ("time", "start_time", "end_time"):
+    picks[name] = zero + (picks[name] - zero) / 2
+```
+
 ## Weights {#weights}
 
 `weights=` picks the pretrained weights (default `"original"`, the model's authors' own). `pick.weights.available()` lists them:

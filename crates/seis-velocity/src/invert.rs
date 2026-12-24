@@ -88,20 +88,20 @@ impl Problem {
     /// The unknowns of y, less their start; and, as the matrix is
     /// symmetric, the derivatives to y from those to the unknowns.
     ///
-    /// The delays of a phase average 0: each is its y less their mean, so
-    /// that they are independent but for that.
+    /// The delays of P average 0: each is its y less their mean, so that they
+    /// are independent but for that. What they share goes into the origin times;
+    /// those of S have no such place for it.
     fn scaled(&self, y: &[f64]) -> Vec<f64> {
         let mut x: Vec<f64> = y.to_vec();
         for (x, s) in x.iter_mut().zip(&self.scale) {
             *x *= s;
         }
-        for range in self.delays.clone() {
-            let block = &mut x[range];
-            let mean = block.iter().sum::<f64>() / block.len().max(1) as f64;
-            block
-                .iter_mut()
-                .for_each(|x| *x = self.delay_error * (*x - mean));
-        }
+        let [p, s] = self.delays.clone();
+        let mean = x[p.clone()].iter().sum::<f64>() / p.len().max(1) as f64;
+        x[p].iter_mut().for_each(|x| *x -= mean);
+        x[self.scale.len()..s.end]
+            .iter_mut()
+            .for_each(|x| *x *= self.delay_error);
         x
     }
 

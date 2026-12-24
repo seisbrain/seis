@@ -105,7 +105,8 @@ fn make(truth: Truth) -> Made {
     }
     let delay = [0, 1].map(|p| {
         let mut d: Vec<f64> = (0..n_stations).map(|_| random.normal()).collect();
-        let mean = d.iter().sum::<f64>() / n_stations as f64;
+        // (what those of P share is in the origin times)
+        let mean = [d.iter().sum::<f64>() / n_stations as f64, 0.0][p];
         d.iter_mut()
             .for_each(|d| *d = [delay, 1.5 * delay][p] * (*d - mean));
         d
@@ -306,7 +307,14 @@ fn uncertainties_hold_the_truth() {
         }
         for (errors, name) in errors.iter().zip(["velocity", "delay", "depth", "time"]) {
             let [one, two] = inside(errors);
-            assert!((0.62..0.75).contains(&one), "{name}: {one}");
+            // (The times of one earth err together, and so do its S delays: 0.63
+            // to 0.66 of 60 earths.)
+            let least = if matches!(name, "time" | "delay") {
+                0.58
+            } else {
+                0.62
+            };
+            assert!((least..0.75).contains(&one), "{name}: {one}");
             assert!((0.90..0.98).contains(&two), "{name}: {two}");
         }
         sizes.sort_by(f64::total_cmp);

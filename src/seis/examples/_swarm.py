@@ -70,7 +70,7 @@ def make_swarm(
     be picked.
 
     All events have the same mechanism and lie within ``radius`` of each other.
-    At a station each gives a P and an S wave, whose times are those of the
+    At a station each gives a P and an S wave, which start at the times of the
     model, and scattered waves behind them. These left the source in all
     directions, so each has its own change of delay with the place of the event:
     the farther two events are apart, the less they are alike.
@@ -148,7 +148,8 @@ def make_swarm(
             earlier = way @ place[e]
             late = np.concatenate([tt, np.where(after_p, *tt) + delay - earlier])
             first = int(time[e] * sampling_rate)
-            late += time[e] - first / sampling_rate
+            # (a wavelet starts at its arrival, 1 / _FREQUENCY before its middle)
+            late += time[e] - first / sampling_rate + 1.0 / _FREQUENCY
             amplitude = np.column_stack([[0.4, 0.1, 0.1], [0.3, 0.8, 0.8], size])
             at = (late * sampling_rate).astype(int)[:, None] + near
             arg = (np.pi * _FREQUENCY * (at / sampling_rate - late[:, None])) ** 2

@@ -153,14 +153,14 @@ windows = seis.Spool([
         network=p.network, station=p.station, time=(p.time - before, p.time + after)
     )
 ])
-picks = pick.ar_aic(windows).drop_duplicates(["network", "station", "phase_hint", "time"])
-picks = pick.refine(records, picks)
+picks = pick.refine(records, pick.ar_aic(windows))
+picks = picks.drop_duplicates(["network", "station", "phase_hint", "time"])
 events = octo.associate(picks, stations, model)
 ```
 
 Only the search for the P arrivals uses the filtered records. `ar_aic` filters for itself, and `refine` and [`polarity`](#polarities) need the raw ones. `seis.spool("records")` keeps an [index](patch.qmd#open-a-directory) of the files in the folder.
 
-The windows must be longer than the S−P time of the farthest station. Keep the call of `refine`: in a test with 12 events, the depths from [Hypoinverse](hypoinverse.qmd) were off by 80 m in the median with it and by 330 m without.
+The windows must be longer than the S−P time of the farthest station, but not much: of two earthquakes in one window at most one gets its P pick. The defaults need 45 samples a second. With 40, filter from 2 to 15 Hz and call `pick.ar_aic(windows, freqmax=15.0, s_window=0.25)`. Keep the call of `refine`: in a test with 12 events, the depths from [Hypoinverse](hypoinverse.qmd) were off by 80 m in the median with it and by 330 m without. Weak events within some 10 km are another matter: move the band of `ar_aic` up, such as `freqmin=5.0, freqmax=40.0` where the records have 100 samples a second or more, and look on events that you know whether `refine` helps. On the days of a network in Iceland it moved good picks away.
 
 ## Filter before picking {#filtering-before-picking}
 

@@ -295,6 +295,12 @@ def write_archive(catalog, stations: StationsLike, path) -> None:
         The stations.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
+
+    Raises
+    ------
+    ValueError
+        For an epicentre that has a latitude or longitude of 0 in the file, where
+        it means that there is none; the message names the event.
     """
     inputs = _inputs(catalog, stations)
     _catalog.trial_model_depths(inputs, _LAYERS)
@@ -308,6 +314,13 @@ def write_archive(catalog, stations: StationsLike, path) -> None:
     trial = inputs.events.iloc[rows]
     time = np.round(trial["origin_time"].to_numpy(), 2)
     minute = 60.0 * np.floor(time / 60.0)
+    for name in ("latitude", "longitude"):
+        none = 60.0 * trial[name].abs() < 0.005
+        if none.any():
+            raise ValueError(
+                f"catalog: event {trial['event_id'][none].iloc[0]} has the {name} 0 to "
+                "0.01 minutes, which means in the file that there is none"
+            )
     columns: dict[str, object] = {
         "header_minute": minute,
         "header_seconds": time - minute,
@@ -371,7 +384,9 @@ def read_inputs(
         0, is rejected. An event with an epicentre has an origin, from the
         trial on its terminator line, else from its header. Its depth is below
         sea level: a depth below the top of the model, as every trial is, is
-        converted for a model of layers and the default ``ielmin``.
+        converted for a model of layers and the default ``ielmin``, by the
+        stations of all its picks. `locate()` takes that of the picks it uses, so
+        the depth below its model top can be another than in the file.
     stations : pandas.DataFrame
         The station table, without the channels of weight 0.
     delays : pandas.DataFrame
@@ -416,7 +431,8 @@ def read_inputs(
             f"stations: {seed_ids(table[part]).iloc[0]} has a weight between 0 and 1, "
             "and picks: give it the weight 1 or 0"
         )
-    st = st[st["weight"] == 1.0].drop(columns="weight").reset_index(drop=True)
+    every, used = st.drop(columns="weight"), st["weight"] == 1.0
+    st = every[used].reset_index(drop=True)
     origins, of_model = _origins(d, ids)
     catalog = T.to_tables(
         {
@@ -426,7 +442,7 @@ def read_inputs(
         }
     )
     if len(of_model):
-        catalog = _below_sea_level(catalog, st, of_model)
+        catalog = _below_sea_level(catalog, every, of_model)
     de = pd.DataFrame(read_delays(text="") if delays is None else read_delays(delays))
     # The last line of a station counts, as in Hypoinverse.
     de = de.drop_duplicates(["network", "station"], keep="last")
@@ -524,13 +540,17 @@ def _below_sea_level(
     catalog: T.EventTables, stations: pd.DataFrame, of_model: pd.Series
 ) -> T.EventTables:
     """The ``catalog`` with the depths of the events ``of_model``, which are below
-    the top of the model, below sea level, by the datum that `locate()` finds
-    at their epicentres (none without a pick, and the depth is then NaN)."""
+    the top of the model, below sea level, by the datum at their epicentres
+    (none without a pick, and the depth is then NaN). As in Hypoinverse, picks
+    without weight count for it, which `locate()` does not use."""
     some = {
         name: rows[rows["event_id"].isin(of_model)]
         for name in ("events", "origins", "picks")
         for rows in (getattr(catalog, name),)
     }
+    # (the first pick of a station counts: one that is not rejected, if any)
+    picks = some["picks"].sort_values("evaluation_status", kind="stable")
+    some["picks"] = picks.assign(evaluation_status="")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         inputs = _inputs(T.to_tables(some), stations)

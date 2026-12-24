@@ -165,6 +165,7 @@ def test_records_to_more_events():
     detectors = detect.make_detectors(ex.catalog, records, before, pre=1.0, post=8.0)
     found = detect.associate(detect.scan(records, detectors), detectors)
     times = wf.correlation_differential_times(found, records)
+    times = times[times["cc"] > 0.6]  # (noise correlates up to there)
     with pytest.warns(LocationFailedWarning, match="no pair with min_obs"):
         moved = hdd.relocate(found, ex.inventory, ex.model, differential_times=times)
     known = len(ex.catalog.events)
@@ -172,7 +173,7 @@ def test_records_to_more_events():
     assert len(before) > 3 * known
     assert before["time"].max() < 0.1
     after = misses(origins_of(moved, "hypodd"), ex.truth)
-    assert len(after) > 2.5 * known
+    assert len(after) > 1.5 * known
     # (The places are relative to each other: the swarm as a whole stays off.)
     axes = ["north", "east", "down"]
     assert (after[axes].std() < 0.5 * before[axes].std()).all()

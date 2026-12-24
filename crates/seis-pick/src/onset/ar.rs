@@ -325,7 +325,8 @@ pub fn ar_aic(
         return Err(PickError::param(
             "freqmax",
             format!(
-                "must be above freqmin ({freqmin}) and below the Nyquist frequency, got {freqmax}"
+                "must be above freqmin ({freqmin}) and below the Nyquist frequency ({} Hz), got {freqmax}",
+                rate / 2.0
             ),
         ));
     }

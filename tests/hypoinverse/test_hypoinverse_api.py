@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import math
+import re
 import warnings
 
 import numpy as np
@@ -1133,6 +1134,76 @@ def test_shallow_events_need_a_shallow_start():
     assert (errors() > 2000.0).sum() >= 5
     for depths in (500.0, [500.0, 5000.0, 12000.0]):
         assert errors(trial_depths=depths).max() < 300.0
+
+
+def test_an_archive_with_picks_of_code_4_keeps_the_depths(dataset, tmp_path):
+    """Hypoinverse counts their stations for the depth datum, and so do the writer
+    and the reader."""
+    stations = channel_table(dataset.inventory).assign(elevation=0.0)
+    codes = stations["station"].unique()
+    high = codes[: len(codes) // 2]
+    stations.loc[stations["station"].isin(high), "elevation"] = 1500.0
+    catalog = T.to_tables(dataset.catalog)
+    picks = catalog.picks
+    poor = np.where(picks["station"].isin(high), 0.5, 0.01)
+    catalog = catalog.replace(picks=picks.assign(uncertainty=poor))
+    io.write_archive(catalog, stations, tmp_path / "a.phs")
+    io.write_stations(stations, tmp_path / "a.sta")
+    again, _, _ = io.read_inputs(tmp_path / "a.sta", tmp_path / "a.phs")
+    assert (again.picks["evaluation_status"] == "rejected").sum() > 0
+    want = catalog.origins["depth"].to_numpy()
+    assert len(again.origins) == len(want) > 0
+    # (the file has depths to 10 m)
+    np.testing.assert_allclose(again.origins["depth"], want, atol=5.001)
+
+
+def test_a_rejected_pick_does_not_displace_one_that_counts(dataset, tmp_path):
+    """Of a station's two sensors the first has a pick of code 4."""
+    catalog = T.to_tables(dataset.catalog)
+    stations = channel_table(dataset.inventory).assign(elevation=0.0)
+    upper = stations.assign(location="01", elevation=1000.0)
+    picks = catalog.picks
+    poor = picks.assign(location="", uncertainty=0.5)
+    good = picks.assign(location="01", uncertainty=0.01)
+    good["resource_id"] += "/01"
+    io.write_stations(pd.concat([stations, upper]), tmp_path / "a.sta")
+    io.write_archive(catalog.replace(picks=good), upper, tmp_path / "good.phs")
+    io.write_archive(catalog.replace(picks=poor), stations, tmp_path / "poor.phs")
+    good, poor = (io.read_archive(tmp_path / f"{x}.phs") for x in ("good", "poor"))
+    event = poor["phase_event"]
+    order = np.argsort(np.r_[event, good["phase_event"]], kind="stable")
+    both = {
+        k: np.concatenate([poor[k], v])[order]
+        if k.startswith(("phase", "has_p", "has_s", "p_", "s_"))
+        else v
+        for k, v in good.items()
+    }
+    (tmp_path / "both.phs").write_text(_hyp.write_archive(both))
+    read, _, _ = io.read_inputs(tmp_path / "a.sta", tmp_path / "both.phs")
+    assert len(read.picks) == 2 * len(picks) > 0
+    np.testing.assert_allclose(
+        read.origins["depth"], good["header_depth"] - 1000.0, atol=1e-6
+    )
+
+
+@pytest.mark.parametrize("name", ["latitude", "longitude"])
+@pytest.mark.parametrize("value", [0.0, 0.00005, -0.00005])
+def test_an_archive_has_no_coordinate_of_0(dataset, tmp_path, name, value):
+    """Which means that there is none."""
+    catalog = T.to_tables(dataset.catalog)
+    origins = catalog.origins.copy()
+    origins.loc[1, name] = value
+    event = re.escape(origins["event_id"][1])
+    with pytest.raises(ValueError, match=f"catalog: event {event} has the {name} 0"):
+        io.write_archive(
+            catalog.replace(origins=origins), dataset.inventory, tmp_path / "a.phs"
+        )
+    origins.loc[1, name] = 0.005 / 60.0  # (rounds up in the file)
+    io.write_archive(
+        catalog.replace(origins=origins), dataset.inventory, tmp_path / "a.phs"
+    )
+    header = io.read_archive(tmp_path / "a.phs")[f"header_{name}"]
+    assert header[1] == pytest.approx(0.01 / 60.0)
 
 
 def test_exported_files_are_the_inputs(dataset, tmp_path):

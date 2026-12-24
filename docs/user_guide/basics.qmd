@@ -5,7 +5,7 @@ title: "Key concepts"
 ::: {.callout-tip title="In short"}
 - **Units:** SI base units everywhere (m, s, m/s), angles in degrees; [Names and units](#names-and-units).
 - **Results:** no function changes its input, and an ObsPy catalog that seis returns is yours to change; [Results](#results).
-- **One function for a task,** which takes a catalog, of ObsPy or event tables, and gives the same kind back; [Events and picks](#events-and-picks).
+- **One function for a task,** which takes a catalog, of ObsPy or event tables, and gives the same kind back, or what it measured: a table, a number or a dict; [Events and picks](#events-and-picks).
 - **Imports:** one short alias per module, the same in every example; [Import aliases](#import-aliases).
 - **Files:** `seis.io` reads and writes data files; waveforms with `seis.spool`, inventories with `seis.read_inventory`; [Files and formats](io.qmd). To save a catalog, picks or waveforms: [three lines](io.qmd#save).
 :::
@@ -105,7 +105,7 @@ import seis.locate.hypoinverse as hypo
 located = hypo.locate(ex.catalog, ex.inventory, model, trial_depths=8000.0, min_picks=6)
 ```
 
-The defaults are in the signature. A program's rarely used parameters go in `settings`, a dict: `settings={"distmax": 5000.0}`; its `SETTINGS`, such as `seis.locate.growclust.SETTINGS`, lists them. Defaults that depend on the method or the weights are in the guides ([pickers](pick.qmd#options), [models](model_pick.qmd#settings)). Invalid values raise `ValueError`, unknown keywords `TypeError`, both before the catalog is read.
+The defaults are in the signature. A program's rarely used parameters go in `settings`, a dict: `settings={"distmax": 5000.0}`; its `SETTINGS`, such as `seis.locate.growclust.SETTINGS`, lists them. Where seis departs from the original program and can also follow it, the module's `legacy` has the same function that does, such as `hypo.legacy.locate`; the about pages list the differences. Defaults that depend on the method or the weights are in the guides ([pickers](pick.qmd#options), [models](model_pick.qmd#settings)). Invalid values raise `ValueError`, unknown keywords `TypeError`, both before the catalog is read.
 
 ## Names and units
 
@@ -115,7 +115,8 @@ Every program uses the same names:
 |---|---|---|
 | Functions | one for a task: `<verb>` for catalogs and event tables | `hypo.locate` |
 | Inputs | events, then `stations`; the rest as in the table at the top | `hypo.locate(cat, inv, model)` |
-| Results | the kind of the input, which is never changed; convert with `core.to_catalog`, `core.to_pydantic`, `core.to_tables` | `core.to_catalog(hypo.locate(tables, ...))` |
+| Results | a catalog of the kind given, or a table, a number or a dict; the input is never changed; convert with `core.to_catalog`, `core.to_pydantic`, `core.to_tables` | `core.to_catalog(hypo.locate(tables, ...))` |
+| Errors of picks (s) | `pick_uncertainty`: in NonLinLoc for the picks without an uncertainty of their own; in Hypoinverse for all, whose own uncertainties are only their weights; in `pick.polarity(method="pugh")` for all, unless it is `"own"` | `nll.locate(..., pick_uncertainty=0.1)` |
 | Status | `STATUS` maps the codes of the `status` column | `seis.dvv.STATUS` |
 | Warnings | one class per kind, the same for every program | `seis.warnings.EventSkippedWarning` |
 
@@ -131,7 +132,7 @@ Every quantity is in SI base units (m, s, m/s, kg/m³, N·m, J, Pa, Hz), and nam
 
 ## Results
 
-Every program returns the kind it was given, whatever its options, and never changes its input: catalogs, event tables, DataFrames, arrays, velocity models and inventories stay as they were.
+A program that locates, relocates or finds mechanisms returns the kind it was given, whatever its options; what is measured (picks of waveforms, dv/v, statistics of a catalog) comes as a table, or as a number or a dict. No program changes its input: catalogs, event tables, DataFrames, arrays, velocity models and inventories stay as they were.
 
 What is guaranteed, and what is not:
 

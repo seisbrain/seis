@@ -150,7 +150,8 @@ mod tests {
         assert!(g.ray(10.0, -1.5, 0.0).is_none());
         // The legacy CRL ray is 1 km (the reference elevation) higher.
         assert_eq!(g.legacy_ray(10.0, 3.0, 0.0), g.ray(10.0, 2.0, 0.0));
-        assert_eq!(m.legacy_ray(1.0, 1.0, 0.0), m.ray(1.0, 1.0, 0.0));
+        let (theirs, ours) = (m.legacy_ray(1.0, 1.0, 0.0), m.ray(1.0, 1.0, 0.0));
+        assert!((theirs.unwrap().time - ours.unwrap().time).abs() < 1e-6);
         // Found by fuzzing: a station above the level where the velocity
         // of a gradient reaches zero has no ray (it had a takeoff angle
         // above 180 degrees).

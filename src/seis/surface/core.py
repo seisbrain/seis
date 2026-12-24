@@ -420,7 +420,9 @@ def _filtered(found, periods, velocities, alpha):
     )
 
 
-@cite("dziewonski1969", "herrmann1973", "levshin1992", "bensen2007", "lin2008")
+@cite(
+    "aki1957", "dziewonski1969", "herrmann1973", "levshin1992", "bensen2007", "lin2008"
+)
 @takes_settings(_MEASURE)
 def measure_dispersion(
     waveforms,
@@ -580,8 +582,8 @@ def measure_dispersion(
     if not lags:
         _warn.warn_events(
             sw.PoorFitWarning,
-            "whose wave is measured for more than one event; keep only the rows of "
-            "the event it is from",
+            "whose wave is measured for two events; keep only the rows of the one it "
+            "is from",
             _measurement.shared_waves(found.table, table),
             noun="record(s)",
         )

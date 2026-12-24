@@ -599,7 +599,7 @@ The default of 0.4 is wide, as the curves may be all that you have.
 Before you trust a model of `invert_dispersion()`:
 
 - **Look for a `PoorFitWarning`.** A misfit above 1.2 usually means layers too thick at the top, a curve given the wrong mode, or uncertainties that are too small. An `rms_misfit` far below 1 means uncertainties larger than the scatter of the velocities.
-- **Start from a second model.** If the results differ by more than their uncertainties, the curves alone don't decide. If they agree, that proves nothing next to a sharp boundary: with the default `vs_uncertainty` all start models end alike. Where Vs rises from 1500 to 2400 m/s at 1 km, a layer beside the step was more than 5 uncertainties off in 3 of 24 runs, without a warning. Put the jump in the start model: then none was more than 3 off.
+- **Start from a second model.** If the results differ by more than their uncertainties, the curves alone don't decide. If they agree, that proves nothing next to a sharp boundary: beside one, eight smooth start models ended alike. Where Vs rises from 1500 to 2400 m/s at 1 km, a layer beside the step was more than 5 uncertainties off in 3 of 24 runs, without a warning. Put the jump in the start model: then none was more than 3 off.
 - **Compare `vs_uncertainty` with `start_vs_uncertainty`.** Where they are the same share of Vs, the curves say nothing about the layer.
 
 [How far to trust it](../about/surface.qmd#how-far-to-trust-the-uncertainties) has the numbers.

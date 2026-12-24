@@ -640,13 +640,15 @@ def result(records, wave: str, periods, curves) -> pd.DataFrame:
 
 
 def shared_waves(records, curves) -> list[str]:
-    """The records in which one wave is measured for several events, with these: at
-    one period it arrives less than a period apart."""
+    """The records in which one wave is measured for two events, with these: at one
+    period it arrives less than a period apart."""
     rows = curves.drop_duplicates(["record", "period"])
     rows = rows.join(records[["lane", "start"]], on="record")
     rows["arrival"] = rows["distance"] / rows["velocity"] - rows["start"]
     rows = rows.sort_values(["lane", "period", "arrival"])
-    near = rows.groupby(["lane", "period"])["arrival"].diff() < rows["period"]
-    rows = rows[near | near.shift(-1, fill_value=False)].sort_index()
-    events = rows.groupby(["lane", "seed_id"])["event_id"].unique()
-    return [f"{name} ({', '.join(ids)})" for (_, name), ids in events.items()]
+    by = rows.groupby(["lane", "period"])
+    near = by["arrival"].diff() < rows["period"]
+    first, second = by["event_id"].shift()[near], rows["event_id"][near]
+    pairs = (sorted(ids) for ids in zip(first, second, strict=True))
+    names = zip(rows["seed_id"][near], pairs, strict=True)
+    return list(dict.fromkeys(f"{name} ({a}, {b})" for name, (a, b) in names))

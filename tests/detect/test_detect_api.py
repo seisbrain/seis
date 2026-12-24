@@ -4,6 +4,7 @@ changes nothing."""
 from __future__ import annotations
 
 import dataclasses
+import warnings
 from pathlib import Path
 
 import detect_helpers as dh
@@ -185,6 +186,11 @@ def test_events_without_waveforms(data):
     with pytest.warns(MissingWaveformWarning, match="12 pick"):
         made = dh.make(ex.catalog, late)
     assert made.events["event_id"].nunique() == 4
+    # A station without records is none that the user forgot.
+    some = records.select(station="S000")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert set(dh.make(ex.catalog, some).table["station"]) == {"S000"}
     # Of no event.
     first = ex.truth["time"].iloc[0] - pd.Timedelta(seconds=20)
     early = records.select(time=(start, first))
@@ -560,6 +566,14 @@ def test_thresholds(data):
     from seis.detect import _law
 
     assert _law.Law(0.0, 1.0, 100.0).level(1e3) == _law.Law(0.0, 1.0, 100.0).commonest
+    # A law that the largest peaks can't have is passed over without a warning.
+    rng = np.random.default_rng(0)
+    peaks = rng.beta(10, 140, (17280, 30)).max(axis=1)
+    quakes = 0.1 * rng.exponential(size=17280) * (rng.random(17280) < 0.05)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        law = _law.fitted(np.minimum(peaks + quakes, 0.99), 17280.0, 20)
+    assert np.isfinite(law).all()
 
 
 def test_an_archive_longer_than_a_day_gives_its_noise_in_parts(data):

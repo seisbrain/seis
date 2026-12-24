@@ -26,7 +26,7 @@ The section is cut into quadrilaterals. Within each, the displacement is a polyn
 
 : Displacement of the reflected wave over that of the incident one, for plane waves and $V_P/V_S = \sqrt 3$, from the edge's equation {tbl-colwidths="[25,15,15,15,15,15]"}
 
-SH waves in simulations agree with this to about 1 % of the incident wave between 5° and 45°. Surface waves have no such formula; in simulations, 6 to 11 % of their peak came back from a side. The guide says [how far away to keep the edges](../user-guide/specfem2d.qmd#edges).
+SH waves in simulations agree with this to about 1 % of the incident wave between 5° and 45°. Where $V_P$ is more than twice $V_S$, more of a P wave returns as an S wave: 8 % at 20° and 15 % at 40° for a ratio of 4. Surface waves have no such formula; in simulations, 6 to 11 % of their peak came back from a side. The guide says [how far away to keep the edges](../user-guide/specfem2d.qmd#edges).
 
 **Fluids** are described by one number at each point, a potential whose gradient over the density is the displacement and whose second derivative in time is minus the pressure. Where a fluid touches a solid, the solid's motion along the normal goes into the fluid, and the fluid's pressure onto the solid [@komatitsch2000].
 

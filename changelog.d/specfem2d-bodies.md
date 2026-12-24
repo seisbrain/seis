@@ -1,6 +1,7 @@
 ### Changed
 
 - `seis.simulate.specfem2d.mesh` refuses a body that has the wrong material in more than a quarter of its area ("bodies[0]: would be 7 elements, with more than a quarter of its area wrong; ..."). Those are bodies less than about two elements across, unless they are upright or level, and linings and rims of which a later body leaves less than that. They came out too thick, in pieces or not at all, without a word.
+- The guide of `seis.simulate.specfem2d` says how far away to keep the edges where vp is more than twice vs. There the bottom returns P waves as S waves, and at the distance of the old rule they changed a record by up to 119 %.
 
 ### Fixed
 

@@ -34,12 +34,14 @@ def reject_windows(windows, *, max_over_std: float = 10.0) -> Patch | Spool:
     ----------
     windows : Patch, Spool or anything `seis.spool()` reads
         The windows, as `seis.Spool.chunk()` cuts them, each patch of
-        ``time`` and at most one other dimension. Give a month at a time rather
-        than a day: the usual level of a channel is the median of its standard
-        deviations in these windows.
+        ``time`` and at most one other dimension. The usual level of a channel
+        is the median of its standard deviations in these windows: give a month
+        at a time, or each day by itself where storms last for days.
     max_over_std : float, default 10.0
         The largest sample a channel may have in a window, without its mean, as a
-        multiple of its usual level.
+        multiple of its usual level. Steady noise goes too, without a warning,
+        where it is 2.1 times as loud as usual (an hour at 100 Hz) to 2.5 times
+        (half an hour at 5 Hz): raise it where work hours are that loud.
 
     Returns
     -------

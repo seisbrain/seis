@@ -16,4 +16,5 @@
 - `output="DEF"` of `remove_response` and `Response.spectrum`: ground motion is in m, m/s or m/s², also where the response is for nm/s. The docstrings said "the response's own units"; the results were right.
 - Guide on waveforms: `chunk` also leaves out a last window that isn't full, unless `keep_partial=True`.
 - Guide on waveforms: `whiten` needs four frequencies for a band; with two it keeps what is above the second.
+- `wf.reject_windows`: its page and the guide say that steady noise some 2.1 to 2.5 times as loud as usual is left out too, and what to do for storms and work hours.
 - Docs of ambient noise: records of one network start microseconds apart only where the digitizers are alike, and `wf.stack` makes periods of 30 days, not of a month.

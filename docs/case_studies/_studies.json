@@ -454,6 +454,23 @@
       "title": "Synthetic: continuous records to a catalog"
     },
     {
+      "description": "A fibre cable and five stations over a soft basin beside a hill: when the curve is of the wrong wave, how to see it, how deep a cable looks, and what strong strain means.",
+      "path": "studies/29-fibre-over-a-basin/",
+      "programs": [
+        "Process · Waveforms",
+        "Surface waves · Dispersion"
+      ],
+      "recorded": "at the end of the run",
+      "region": "A made-up basin",
+      "run_date": "2026-12-24",
+      "seis_commit": "1e99bfe49926b8dd5e358d983ac52949eb7a425a",
+      "seis_version": "0.0.1",
+      "slug": "29-fibre-over-a-basin",
+      "subtitle": "Made-up records over known ground",
+      "synthetic": true,
+      "title": "Synthetic: a fibre cable over a basin with topography"
+    },
+    {
       "description": "Phase velocities of surface waves from the same shots on a line of geophones and on two fibre cables, and the S velocities below, against a published study and a borehole.",
       "path": "studies/31-hornsby-bend-surface-waves/",
       "programs": [

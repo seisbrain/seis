@@ -574,12 +574,21 @@ impl Control {
     /// `LOCEXCLUDE`, `TRANS`, `CONTROL` seed). A statement that would change
     /// the locations and is none of these is an error.
     pub fn locate_config(&self) -> Result<LocateConfig> {
-        let unknown = |s: &&Statement| NOT_LOCATED_WITH.contains(&s.keyword.as_str());
+        let unknown = |s: &&Statement| {
+            let off = ["LOCSTAWT", "LOCELEVCORR"].contains(&s.keyword.as_str())
+                && matches!(s.get("text"), Some(Value::Str(t)) if t.split_whitespace().next() == Some("0"));
+            NOT_LOCATED_WITH.contains(&s.keyword.as_str()) && !off
+        };
         if let Some(s) = self.statements.iter().find(unknown) {
             return Err(NllError::InvalidParameter(format!(
                 "{}: seis has none, and it changes the locations",
                 s.keyword
             )));
+        }
+        if self.all("LOCGRID").count() > 1 {
+            return Err(NllError::InvalidParameter(
+                "LOCGRID: there are several, and seis searches one: keep the first".into(),
+            ));
         }
         let g = self
             .last("LOCGRID")

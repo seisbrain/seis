@@ -20,7 +20,7 @@ Background, method and validation: [About catalog statistics](../about/catalog.q
 | the faults, their size and the events of each | `catalog.fault_planes` | a table with a row per fault, and one with a row per event |
 | these planes against focal mechanisms and a stress | `catalog.compare_planes` | their table with more columns |
 
-Each takes any catalog seis reads: an ObsPy catalog, seis's event tables, or `{"events": df}`, a table with a row per event (`event_id`, `time`, `latitude`, `longitude`, `depth`, `magnitude`), with depths **in m**. For the completeness magnitude and the b-value of magnitudes alone, `event_id` and `magnitude` are enough; `b_positive` also needs `time`, `latitude` and `longitude`. An event counts with its preferred magnitude, else its last. Events without a magnitude are left out, with an `EventSkippedWarning`.
+Each takes any catalog seis reads: an ObsPy catalog, seis's event tables, or `{"events": df}`, a table with a row per event (`event_id`, `time`, `latitude`, `longitude`, `depth`, `magnitude`), with depths **in m**. For the completeness magnitude and the b-value of magnitudes alone, `event_id` and `magnitude` are enough; `b_positive` also needs `time`. An event counts with its preferred magnitude, else its last. Events without a magnitude are left out, with an `EventSkippedWarning`.
 
 ::: {.callout-important}
 All magnitudes should be of one type. A catalog that mixes ML and Mw, or whose magnitude scale changed, can have a b-value that means nothing.
@@ -44,8 +44,6 @@ every_event = pd.DataFrame(
     {
         "event_id": [f"event {i}" for i in range(len(magnitude))],
         "time": pd.Timestamp("2024-01-01") + pd.to_timedelta(days, "D"),
-        "latitude": 35.0,
-        "longitude": -117.0,
         "magnitude": magnitude.round(1),
     }
 )

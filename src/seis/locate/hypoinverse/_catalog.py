@@ -109,17 +109,21 @@ THREE_D_ALTERNATIVE = (
 )
 
 
-def crust_model(velocity_model: pd.DataFrame, wave: str) -> _hyp.CrustModel:
+def crust_model(
+    velocity_model: pd.DataFrame, wave: str, *, below_ground: bool = True
+) -> _hyp.CrustModel:
     """
     The P or S velocities (``wave``) of a layered model as a Hypoinverse CRH
-    model, its depths from the model top, where the stations are.
+    model: its depths from the model top, where the stations are, or without
+    ``below_ground`` below sea level, cut at the depth datum of each event.
     """
     model = check_layered_model(velocity_model)
+    # (float64, contiguous: not copied)
+    velocity = model["vp" if wave == "P" else "vs"].values
     depth = model["depth"].to_numpy()
-    # the velocities as they are (float64, contiguous); the tops are new
-    return _hyp.CrustModel.layered(
-        model["vp" if wave == "P" else "vs"].values, depth - depth[0]
-    )
+    if below_ground:
+        return _hyp.CrustModel.layered(velocity, depth - depth[0])
+    return _hyp.CrustModel._below_sea_level(velocity, depth)
 
 
 class Arrays(TypedDict):
@@ -398,8 +402,8 @@ def collect(
 
 def trial_datums(inputs: Inputs, p_model, **settings) -> np.ndarray:
     """The depth datum (m above sea level) of each event at its trial epicentre
-    (``seis._seis.hypoinverse.trial_datums``), NaN without one or without
-    picks."""
+    (``seis._seis.hypoinverse.trial_datums``), next to its earliest station
+    without one, NaN without picks."""
     trials = inputs.trials()
     return _hyp.trial_datums(
         **inputs.arrays(),
@@ -426,7 +430,8 @@ def trial_model_depths(inputs: Inputs, p_model, *, fix_depth=None, **settings) -
     top = p_model.min_depth
     above = top if fix_depth else np.nan
     with np.errstate(invalid="ignore"):
-        inputs.events["model_depth"] = np.where(z <= top, above, z)
+        # (1 mm, as the datum and the sum with it round)
+        inputs.events["model_depth"] = np.where(z <= top + 1e-3, above, z)
 
 
 #: Columns of the readings given to `results()`.

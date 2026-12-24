@@ -28,6 +28,7 @@ from shared import make_synthetic, requires_reference
 
 from seis.core import channel_table, to_catalog, to_tables, velocity
 from seis.locate.hypoinverse import io, legacy, locate, origin_table
+from seis.locate.hypoinverse._catalog import crust_model
 from seis.test.reference._programs import run_program
 from seis.test.reference.hypoinverse import locate as reference
 
@@ -173,10 +174,13 @@ def oracle(dataset):
 def test_matches_reference(dataset, oracle, case, ours):
     options, elevation = CASES[case]
     theirs = oracle(case)
+    model = {"velocity_model": dataset.model}
+    if elevation and ours is locate:  # (which puts a table below sea level)
+        model = below_ground(dataset.model)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         located = ours(
-            dataset.catalog, elevated(dataset, elevation), dataset.model, **options
+            dataset.catalog, elevated(dataset, elevation), **model, **options
         )
     # Legacy mode has the original's integer azimuths (gap as in PORTING.md).
     tol = dict(TOLERANCE, gap=1.0) if ours is legacy.locate else dict(TOLERANCE)
@@ -198,6 +202,37 @@ def test_matches_reference(dataset, oracle, case, ours):
                 assert origin.depth == pytest.approx(depth, abs=10.0)
         for out in (located, theirs):
             assert set(origin_table(out)["remark"]) == {"-"}
+
+
+def below_ground(model) -> dict:
+    """The models of `locate` for a table as Hypoinverse reads a CRH file."""
+    p, s = (crust_model(model, wave) for wave in "PS")
+    return {"velocity_model": p, "s_velocity_model": s}
+
+
+def test_a_model_below_sea_level_matches_the_reference_from_the_datum(dataset):
+    """`locate` finds what the original does in the layers from the stations
+    down, whether the model starts at their height, above them or below."""
+    m = dataset.model
+    stations = elevated(dataset, 400.0)
+    depth = m["depth"].to_numpy() - 400.0
+    level = velocity.layered_model(depth, m["vp"], m["vs"])
+    above = velocity.layered_model(
+        np.r_[-2000.0, depth], np.r_[3000.0, m["vp"]], np.r_[1700.0, m["vs"]]
+    )
+    under = velocity.layered_model(np.r_[1000.0, depth[1:]], m["vp"], m["vs"])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        theirs = reference(dataset.catalog, stations, level)
+        found = [locate(dataset.catalog, stations, x) for x in (level, above, under)]
+    for ours in found:
+        table = origin_table(ours).query("preferred")
+        assert (table["depth_datum"] == 400.0).all()
+        worst, flips, compared = compare(ours, theirs, TOLERANCE)
+        assert compared == 12 * 40
+        bad = {k: v for k, v in worst.items() if v > TOLERANCE[k]}
+        assert not bad, (bad, worst)
+        assert flips <= 0.02 * compared, flips
 
 
 # Remarks and quality letters. The archive the reference wrapper reads has
@@ -334,7 +369,16 @@ def assert_close(ours, theirs):
     assert dist <= TOLERANCE["horizontal"], (ours, theirs)
 
 
-def located_both(cat, dataset, stations=None, **kw):
+def locate_below_ground(catalog, stations, model, **options):
+    """`locate` with the depths of the table ``model`` below the stations."""
+    return locate(catalog, stations, **below_ground(model), **options)
+
+
+#: As Hypoinverse, whose layers hang from the stations at the place found.
+LAYERS_FROM_THE_STATIONS = {"default": locate_below_ground, "legacy": legacy.locate}
+
+
+def located_both(cat, dataset, stations=None, locate=locate, **kw):
     stations = dataset.inventory if stations is None else stations
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -434,7 +478,8 @@ def test_reference_minute_is_the_p_of_the_first_card(one_event, late, s_first):
     assert len(arrivals[0]) == len(picks) - (not on_card)
 
 
-def test_datum_matches_the_reference(one_event):
+@pytest.mark.parametrize("ours", ["default", "legacy"])
+def test_datum_matches_the_reference(one_event, ours):
     # The depth datum at the same location, computed by each program: the
     # mean elevation of the five closest sites. One channel per site at
     # distinct distances and elevations, so that ties play no part (at
@@ -461,6 +506,7 @@ def test_datum_matches_the_reference(one_event):
         cat,
         one_event,
         stations,
+        LAYERS_FROM_THE_STATIONS[ours],
         both={},
         port=dict(settings={"itrlim": 0}),
         ref=dict(commands=["CON 0 0.04 0.001"]),
@@ -477,7 +523,8 @@ def test_datum_matches_the_reference(one_event):
     assert abs(datum[1] - expected) <= 0.5, (datum, expected)
 
 
-def test_buried_and_moved_receivers_match_the_reference(one_event):
+@pytest.mark.parametrize("ours", ["default", "legacy"])
+def test_buried_and_moved_receivers_match_the_reference(one_event, ours):
     # Sensors buried 300 m at every other station and an earlier epoch of
     # every channel 0.5 degree away, listed first: both programs are given
     # the sensors' elevations in the picks' epoch (finding 5 and 11), and
@@ -508,6 +555,7 @@ def test_buried_and_moved_receivers_match_the_reference(one_event):
         cat,
         one_event,
         stations,
+        LAYERS_FROM_THE_STATIONS[ours],
         both={},
         port=dict(settings={"itrlim": 0}),
         ref=dict(commands=["CON 0 0.04 0.001"]),

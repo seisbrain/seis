@@ -86,7 +86,7 @@ How each one works: [About waveform processing](../about/waveform.qmd#velocity-c
 
 - `status` is 0 for a measured row, and `dvv.STATUS` says what the others mean. The value is missing then, and a `FitFailedWarning` counts these rows. A waveform of another length, rate or first lag than the reference is one of them, and so is each part of a record with a gap.
 - `n_windows`, for `mwcs` and `wcc`: the others had a delay beyond `max_dvv` or, in `mwcs`, low coherence. `wcc` leaves out none for a low `cc`.
-- `dvv_error` is one standard deviation, missing where a waveform is the reference itself. `mwcs` and `wcc` take their windows to be independent, so with a `window_step` below half a window it is too small: a half to a third of the scatter for 10 s windows every 1 s.
+- `dvv_error` is about one standard deviation, missing where a waveform is the reference itself. That of `wcc` is smaller, down to half of the scatter. That of `dtw` is mostly one sample over the lags compared, whatever the noise: far too much for clean waveforms, and a quarter of the scatter for very noisy ones. `mwcs` and `wcc` take their windows to be independent, so with a `window_step` below half a window it is too small: a half to a third of the scatter for 10 s windows every 1 s.
 - Measure early and late lags apart. A change that is the same at all lags gives the same dv/v in both, and a skipped cycle or a change in one part of the ground does not:
 
 ```{python}

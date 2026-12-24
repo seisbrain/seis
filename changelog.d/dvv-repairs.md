@@ -3,3 +3,4 @@
 ### Fixed
 
 - `dvv.stretching`: small changes are right. Those that move the largest lag by less than half a sample (below 4e-4 for lags to 60 s at 20 Hz) came out too large in noise, by a quarter for 5e-5 at 0.5 to 2 Hz and more at higher frequencies, or as 0. Larger changes move by much less than their error.
+- `dvv_error` of `dvv.stretching` is about the scatter of the values, as it should be. It took the coda to be equally strong at all lags, and was a quarter too small for a coda that decays over lags of 10 to 60 s, and nearly half too small for 5 to 75 s. `dvv` and `cc` don't depend on it; a mean weighted by the errors does.

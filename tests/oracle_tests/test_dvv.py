@@ -49,11 +49,12 @@ Tolerances, by method (the deviations are in ``crates/seis-dvv/PORTING.md``):
   five grid points, seis on the coefficient itself (golden section), so
   seis's dv/v correlates at least as well (checked with the coefficient
   recomputed in numpy, the current trace read between its samples as seis
-  reads it) and lies within half a grid step of SeisDvv's; the
-  error is Weaver et al.'s formula of each one's coefficient, so
-  SeisDvv's, rescaled to seis's coefficient, matches to 1e-9 relative
-  (for both sides also rescaled from SeisDvv's one interval of lags,
-  smallest to largest, to seis's sum over the two sides).
+  reads it) and lies within half a grid step of SeisDvv's. The error is
+  Weaver et al.'s formula, in which SeisDvv has the integral of ``t^2`` from
+  the smallest to the largest lag, and seis that integral with the lags
+  weighted by the energy of the reference (PORTING.md, difference 8). So
+  SeisDvv's matches to 1e-9 relative once it is rescaled to seis's
+  coefficient and integral.
 """
 
 from __future__ import annotations
@@ -397,13 +398,12 @@ def test_stretching_matches_seisdvv(oracle, k):
         or 2 * math.ceil(4 * params["max_dvv"] * params["freqmax"] * t_max) + 1
     )
     step = 2 * params["max_dvv"] / (n_stretch - 1)
-    # SeisDvv's error takes the lags from the smallest to the largest |lag|
-    # as one interval; seis integrates over each side's.
+    # SeisDvv's error has the integral of t^2 from the smallest to the largest
+    # |lag|; seis weights the lags by the energy of the reference.
     t = np.abs(lag[samples])
-    sides = [np.abs(lag[[a, a + n - 1]]) for a, n in seg]
-    span = np.sqrt(
-        (t.max() ** 3 - t.min() ** 3) / sum(s.max() ** 3 - s.min() ** 3 for s in sides)
-    )
+    energy = (reference[samples] - reference[samples].mean()) ** 2
+    weighted = np.average(t**2, weights=energy) * len(t) / FS
+    span = np.sqrt((t.max() ** 3 - t.min() ** 3) / 3 / weighted)
     for row in range(len(current)):
         mine, other = ours["dvv"][row], theirs["dvv"][row, 0]
         finer = _finer(current[row], lag, samples, params["max_dvv"])

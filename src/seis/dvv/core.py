@@ -185,7 +185,7 @@ def stretching(
         A row for each current waveform, in order: ``seed_id``, ``starttime``
         (that of the records for correlations), ``patch`` (its place in
         ``current``), ``dvv`` (a fraction, positive for faster waves),
-        ``dvv_error`` (one standard deviation, missing for the reference itself),
+        ``dvv_error`` (about one standard deviation, missing for the reference itself),
         ``cc`` (the correlation with the reference at that change) and ``status``.
         Where the status isn't 0 nothing was measured, for the reason in
         `STATUS`, and a warning counts such rows.
@@ -317,7 +317,7 @@ def wcc(
     pandas.DataFrame
         The table of `stretching()`, with ``intercept`` (s), a delay that all lags
         have in common, ``cc``, the mean of the windows used, and ``n_windows``,
-        their number.
+        their number. The scatter is up to twice ``dvv_error``.
 
     Examples
     --------
@@ -377,7 +377,8 @@ def dtw(
         The table of `stretching()`, with ``intercept`` (s), a shift that all lags
         have in common, and ``distance``, the sum of the squared differences that
         are left, in place of ``cc``. Shifts are whole samples, so ``dvv_error`` is
-        at least one sample over the lags compared, and often that in every row.
+        at least one sample over the lags compared, and often that in every row:
+        too much for clean waveforms, and too little for very noisy ones.
 
     Examples
     --------

@@ -13,7 +13,8 @@
 //! then refines between the grid's neighbours (SeisDvv.jl refines a
 //! cubic spline of the grid instead). By default the grid is fine enough
 //! to sample the coefficient's central peak ([`grid_points`]). The error
-//! is that of Weaver et al. (2011, eq. 20).
+//! is that of Weaver et al. (2011, eq. 20), with the lags weighted by the
+//! energy of the reference ([`weaver_error`]).
 
 use std::sync::Arc;
 
@@ -87,7 +88,7 @@ impl Params {
 pub struct Output {
     /// dv/v (a fraction).
     pub dvv: Vec<f64>,
-    /// Its error (Weaver et al., 2011).
+    /// Its error ([`weaver_error`]).
     pub dvv_error: Vec<f64>,
     /// The correlation coefficient at the best stretch.
     pub cc: Vec<f64>,
@@ -262,6 +263,19 @@ impl Window {
             0.0
         }
     }
+
+    /// The integral of `t^2` over the window's lags (s^3), each lag weighted
+    /// by the reference's energy there: the length of the window times the
+    /// weighted mean of `t^2`.
+    fn squared_lags(&self, sampling_rate: f64) -> f64 {
+        let mean: f64 = self
+            .lags
+            .iter()
+            .zip(&self.reference)
+            .map(|(t, r)| r * r / self.energy * t * t)
+            .sum();
+        self.lags.len() as f64 / sampling_rate * mean
+    }
 }
 
 /// The measurement of one current trace: `(dvv, cc)` or a status.
@@ -317,22 +331,19 @@ fn measure_row(
 }
 
 /// The error of a stretching dv/v (Weaver et al., 2011, eq. 20): the rms
-/// of `e` for a coefficient `cc` over lag intervals `t1..t2` (s, their
-/// sizes) in the band `freqmin..freqmax` (Hz). Eq. 17 integrates `t^2`
-/// over the window; for both sides of a correlation function the integral
-/// runs over each side's interval.
+/// of `e` for a coefficient `cc` in the band `freqmin..freqmax` (Hz), where
+/// `squared_lags` (s^3) is the integral of `t^2` over the lag window. As
+/// printed that is `(t2^3 - t1^3) / 3`, for a coda equally strong at all
+/// lags; [`stretching`] weights the lags by the reference's energy.
 #[must_use]
-pub fn weaver_error(cc: f64, intervals: &[(f64, f64)], freqmin: f64, freqmax: f64) -> f64 {
+pub fn weaver_error(cc: f64, squared_lags: f64, freqmin: f64, freqmax: f64) -> f64 {
     let x = cc.min(1.0);
     let t = 1.0 / (freqmax - freqmin);
     let pi = std::f64::consts::PI;
     let wc = pi * (freqmin + freqmax);
-    let cubes: f64 = intervals
-        .iter()
-        .map(|(t1, t2)| t2.powi(3) - t1.powi(3))
-        .sum();
     // In this order the factors stay in range for bands far from 1 Hz.
-    (1.0 - x * x).sqrt() / (2.0 * x) * t.sqrt() / wc * (6.0 * (pi / 2.0).sqrt() / cubes).sqrt()
+    (1.0 - x * x).sqrt() / (2.0 * x) * t.sqrt() / wc
+        * (2.0 * (pi / 2.0).sqrt() / squared_lags).sqrt()
 }
 
 /// dv/v of each current trace against the reference by stretching.
@@ -353,14 +364,7 @@ pub fn stretching(input: &Input<'_>, params: &Params) -> Result<Output> {
         )));
     }
     let w = Window::new(input.reference, &g);
-    let intervals: Vec<(f64, f64)> = g
-        .segments
-        .iter()
-        .map(|s| {
-            let (a, b) = (g.lag(s.first).abs(), g.lag(s.first + s.len - 1).abs());
-            (a.min(b), a.max(b))
-        })
-        .collect();
+    let squared_lags = w.squared_lags(g.sampling_rate);
     let (_, t_max) = g.lag_extent();
     let n = match params.n_stretch {
         Some(n) => n,
@@ -397,7 +401,7 @@ pub fn stretching(input: &Input<'_>, params: &Params) -> Result<Output> {
         out.dvv.push(dvv);
         out.cc.push(cc);
         out.dvv_error.push(if status == Status::Measured {
-            weaver_error(cc, &intervals, fmin, fmax)
+            weaver_error(cc, squared_lags, fmin, fmax)
         } else {
             f64::NAN
         });
@@ -575,13 +579,49 @@ mod tests {
             * (6.0 * (std::f64::consts::FRAC_PI_2).sqrt() * t
                 / (wc * wc * (t2.powi(3) - t1.powi(3))))
             .sqrt();
-        assert_relative_eq!(weaver_error(x, &[(t1, t2)], f1, f2), want, epsilon = 1e-15);
-        assert_eq!(weaver_error(1.2, &[(t1, t2)], f1, f2), 0.0);
-        // Two sides of equal size: twice the integral of t^2.
+        let cubes = (t2.powi(3) - t1.powi(3)) / 3.0;
+        assert_relative_eq!(weaver_error(x, cubes, f1, f2), want, max_relative = 1e-14);
+        assert_eq!(weaver_error(1.2, cubes, f1, f2), 0.0);
+    }
+
+    #[test]
+    fn lags_are_weighted_by_the_energy_of_the_reference() {
+        let (fs, n) = (100.0, 12_001);
+        let squared = |amplitude: fn(f64) -> f64, side| {
+            let r = Array1::from_shape_fn(n, |i| {
+                let sign = if i % 2 == 0 { 1.0 } else { -1.0 };
+                sign * amplitude(i as f64 / fs - 60.0)
+            });
+            let c = r.clone().insert_axis(ndarray::Axis(0));
+            let inp = Input {
+                reference: r.view(),
+                current: c.view(),
+                sampling_rate: fs,
+                start_lag: -60.0,
+            };
+            let g = inp.geometry((10.0, 40.0), side).unwrap();
+            Window::new(r.view(), &g).squared_lags(fs)
+        };
+        // Equally strong at all lags: (t2^3 - t1^3) / 3 of each side, as
+        // Weaver et al. have it.
+        let flat = 21_000.0;
+        assert_relative_eq!(squared(|_| 1.0, Side::Causal), flat, max_relative = 1e-3);
         assert_relative_eq!(
-            weaver_error(x, &[(t1, t2), (t1, t2)], f1, f2),
-            want / 2f64.sqrt(),
-            epsilon = 1e-15
+            squared(|_| 1.0, Side::Both),
+            2.0 * flat,
+            max_relative = 1e-3
+        );
+        // Energy falling as t^-2: 30 s times the mean, 30 / (1/10 - 1/40).
+        assert_relative_eq!(
+            squared(|t| 1.0 / t.abs().max(1.0), Side::Causal),
+            30.0 * 400.0,
+            max_relative = 1e-3
+        );
+        // A silent side adds its length, and no lags of its own.
+        assert_relative_eq!(
+            squared(|t| if t > 0.0 { 1.0 } else { 1e-6 }, Side::Both),
+            2.0 * flat,
+            max_relative = 1e-3
         );
     }
 

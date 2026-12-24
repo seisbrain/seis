@@ -428,6 +428,14 @@ def test_small_changes_by_stretching():
         assert got.std() < 2e-5
 
 
+@pytest.mark.parametrize("side", ["causal", "both"])
+def test_the_error_of_stretching_is_the_scatter(side):
+    """Of a coda that decays to a twentieth over the lags."""
+    pair = examples.make_dvv_pair([0.003] * 64, noise=0.2)
+    table = run("stretching", *pair, side=side, lag_window=(5.0, 75.0))
+    assert 0.8 < table.dvv_error.mean() / table.dvv.std() < 1.5
+
+
 def test_dtw_error_is_at_least_a_sample():
     """Shifts of whole samples say no more, and none at all is no exact 0."""
     changes = [0.0, 1e-5, 0.01]

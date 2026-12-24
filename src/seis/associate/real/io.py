@@ -26,7 +26,7 @@ import pandas as pd
 
 from seis._seis import real as _real
 from seis.associate.real.core import _M_PER_DEGREE, _floats, _vertical_slowness
-from seis.core._checks import require_columns
+from seis.core._checks import code_text, require_columns
 from seis.core.select import phase_kind, rejected
 from seis.core.times import to_datetime64
 from seis.core.traveltime import _nodes
@@ -129,14 +129,14 @@ def write_stations(stations: pd.DataFrame, path) -> None:
         "stations",
     )
     channel = (
-        stations["channel"]
+        code_text(stations["channel"], "stations.channel")
         if "channel" in stations.columns
         else ["HHZ"] * len(stations)
     )
     lines = []
     for net, sta, cha, lat, lon, elev in zip(
-        stations["network"],
-        stations["station"],
+        code_text(stations["network"], "stations.network"),
+        code_text(stations["station"], "stations.station"),
         channel,
         stations["latitude"],
         stations["longitude"],
@@ -197,7 +197,8 @@ def read_picks(directory, stations: pd.DataFrame, *, date) -> pd.DataFrame:
     require_columns(stations, ("network", "station"), "stations")
     day = _day(date)
     frames = []
-    for net, sta in zip(stations["network"], stations["station"], strict=True):
+    codes = [code_text(stations[c], f"stations.{c}") for c in ("network", "station")]
+    for net, sta in zip(*codes, strict=True):
         for phase in ("P", "S"):
             path = Path(directory) / f"{net}.{sta}.{phase}.txt"
             if not path.is_file():
@@ -207,8 +208,8 @@ def read_picks(directory, stations: pd.DataFrame, *, date) -> pd.DataFrame:
             frames.append(
                 pd.DataFrame(
                     {
-                        "network": [str(net)] * n,
-                        "station": [str(sta)] * n,
+                        "network": [net] * n,
+                        "station": [sta] * n,
                         "location": [""] * n,
                         "channel": [""] * n,
                         "phase_hint": [phase] * n,
@@ -268,8 +269,8 @@ def write_picks(picks: pd.DataFrame, directory, *, date) -> None:
     amp = picks["amplitude"] if "amplitude" in picks.columns else 0.0
     rows = pd.DataFrame(
         {
-            "net": picks["network"].astype(str).to_numpy(),
-            "sta": picks["station"].astype(str).to_numpy(),
+            "net": code_text(picks["network"], "picks.network").to_numpy(),
+            "sta": code_text(picks["station"], "picks.station").to_numpy(),
             "kind": kind,
             "t": np.asarray(seconds, dtype=float),
             "w": np.broadcast_to(np.asarray(weight, dtype=float), len(picks)),

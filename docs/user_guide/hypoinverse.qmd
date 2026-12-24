@@ -126,7 +126,7 @@ A located event's preferred origin has a new id and method `smi:local/seis/metho
 
 ## Find outliers
 
-The residual weighting gives readings that do not fit no weight, and no warning says so. List them, as a wrong pick or phase is best corrected:
+The residual weighting gives readings that do not fit no weight, and no warning says so. List them, as a wrong pick or phase is best corrected. The median of each station is taken out first, so that a [late station](#station-residuals) is not taken for bad picks. That needs several events; for a single one leave the median out:
 
 ```{python}
 new = located.events["preferred_origin_id"]
@@ -134,8 +134,10 @@ picks = located.picks[["event_id", "resource_id", "network", "station"]]
 arrivals = located.arrivals[located.arrivals["origin_id"].isin(new)].merge(
     picks.rename(columns={"resource_id": "pick_id"}), on=["event_id", "pick_id"]
 )
+residual = arrivals["time_residual"]
+by_station = residual.groupby([arrivals["network"], arrivals["station"], arrivals["phase"]])
 arrivals.loc[
-    (arrivals["time_weight"] == 0) | (arrivals["time_residual"].abs() > 0.5),
+    (arrivals["time_weight"] == 0) | ((residual - by_station.transform("median")).abs() > 0.5),
     ["event_id", "network", "station", "phase", "time_residual", "time_weight"],
 ]
 ```
@@ -168,6 +170,8 @@ pd.concat(
 ```
 
 Where the two differ, the smaller RMS (`standard_error`) is only a hint: with noisy picks or a wrong model it can be that of the wrong depth. Compare with what you know of the area. `trial_depths=[500.0, 5000.0, 12000.0]` takes the smallest RMS of the usable results for every event, which also moves well located ones: of 60 ordinary events with noisy picks 6 by more than 2 km, most of them away from the truth ([more](../about/hypoinverse.qmd#one-start-or-three)).
+
+**With P picks alone, outside the network,** the epicentre too depends on the start and can stop short of the event, by 10 km and more with 6 picks, and ERH does not show it: give a start near it or S picks.
 
 ## Check unresolved depths {#unresolved-depths}
 

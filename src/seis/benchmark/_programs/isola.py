@@ -55,7 +55,6 @@ def run_seis(case, inputs, threads):
             BAND[0] * each,
             BAND[1] * each,
             1 / DT,
-            each,
             n_points=len(g),
             chunk_points=len(g),
             mode="deviatoric",

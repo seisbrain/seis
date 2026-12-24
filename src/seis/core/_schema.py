@@ -270,9 +270,10 @@ AMPLITUDE_SCHEMA = MappingProxyType(
 )
 
 #: One row per focal mechanism: both nodal planes, the principal axes and
-#: the quality attributes. ``quality`` (a grade, "A" best), ``probability``
-#: and ``n_acceptable`` (the number of acceptable mechanisms) are seis's own
-#: (`OWN_FIELDS`), filled by programs that grade their mechanisms (HASH).
+#: the quality attributes. ``quality`` (a grade, "A" best), ``probability``,
+#: ``n_acceptable`` (the number of acceptable mechanisms) and ``sp_misfit`` (of
+#: the S/P ratios, log10) are seis's own (`OWN_FIELDS`), filled by programs that
+#: grade their mechanisms (HASH).
 FOCAL_MECHANISM_SCHEMA = MappingProxyType(
     {
         "event_id": "str",
@@ -302,6 +303,7 @@ FOCAL_MECHANISM_SCHEMA = MappingProxyType(
         "quality": "str",
         "probability": "float",
         "n_acceptable": "float",
+        "sp_misfit": "float",
         "method_id": "str",
         "evaluation_mode": "str",
         "evaluation_status": "str",
@@ -383,6 +385,7 @@ OWN_FIELDS = MappingProxyType(
             "quality",
             "probability",
             "n_acceptable",
+            "sp_misfit",
             *AXIS_FIELDS,
         ),
     }
@@ -412,6 +415,85 @@ SCHEMAS = MappingProxyType(
 
 #: Table names, in the order of `SCHEMAS`.
 TABLES = tuple(SCHEMAS)
+
+#: Columns beside its own that a table of events, picks, ... of obsplus or of seis
+#: can have: they are left out without a warning. An events table can hold the
+#: origins and magnitudes too.
+MORE_COLUMNS = MappingProxyType(
+    {
+        "events": (
+            *ORIGIN_SCHEMA,
+            "magnitude",
+            "magnitude_type",
+            # obsplus.events_to_df()
+            "duration_magnitude",
+            "local_magnitude",
+            "moment_magnitude",
+            "p_phase_count",
+            "p_pick_count",
+            "s_phase_count",
+            "s_pick_count",
+            "station_count",
+            "stations",
+            "updated",
+            "vertical_uncertainty",
+            # seis.catalog.decluster()
+            "cluster_id",
+            "is_mainshock",
+            "nearest_neighbor_distance",
+            "parent_event_id",
+            "rescaled_distance",
+            "rescaled_time",
+            # seis.catalog.event_planes() and fault_planes()
+            "dip",
+            "membership",
+            "n_events",
+            "normal_uncertainty",
+            "planarity",
+            "plane_fraction",
+            "plane_id",
+            "strike",
+            # seis.catalog.fit_etas() and simulate_etas()
+            "background_probability",
+            "expected_aftershocks",
+            "is_background",
+            "n_aftershocks",
+            "parent_probability",
+            # seis.locate.growclust.io.read_catalog()
+            "catalog_depth",
+            "catalog_latitude",
+            "catalog_longitude",
+            "event_number",
+            "n_pairs",
+            "relocated",
+            "rms_p",
+            "rms_s",
+        ),
+        # obsplus.picks_to_df(), arrivals_to_df(), amplitudes_to_df() and
+        # magnitudes_to_df()
+        "picks": (
+            "event_time",
+            "seed_id",
+            # seis.source.hash.io.read_fpfit_phase() and read_scedc_phase()
+            "azimuth",
+            "azimuth_uncertainty",
+            "epicentral_distance",
+            "takeoff",
+            "takeoff_uncertainty",
+            "weight",
+        ),
+        "arrivals": (
+            "channel",
+            "location",
+            "network",
+            "origin_time",
+            "seed_id",
+            "station",
+        ),
+        "amplitudes": ("event_time", "seed_id"),
+        "magnitudes": ("event_time", "seed_id"),
+    }
+)
 
 
 #: Allowed values of the enumerated text columns: the QuakeML enumerations
@@ -572,6 +654,7 @@ __all__ = [
     "EVENT_SCHEMA",
     "FOCAL_MECHANISM_SCHEMA",
     "MAGNITUDE_SCHEMA",
+    "MORE_COLUMNS",
     "NAMESPACE",
     "OBJECT_CLASSES",
     "ORIGIN_SCHEMA",

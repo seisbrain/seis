@@ -11,6 +11,10 @@ from seis.core.tables import EventTables
 
 from ._law import Law
 
+#: The energy of noise in a window is taken from so many windows before it, their
+#: median: few of them hold another earthquake.
+WINDOWS_BEFORE = 10
+
 
 @dataclass(frozen=True, eq=False)
 class Detectors:
@@ -40,7 +44,8 @@ class Detectors:
           on average.
         - ``energy_captured``: the share of its energy in the subspace.
         - ``amplitude``: the root of the energy of its window, in the units of
-          the waveforms.
+          the waveforms, without that of the noise (with it if the records have no
+          whole window before it); NaN if it is not above the noise.
         - ``magnitude``: its preferred one, NaN without.
     bases : tuple of numpy.ndarray
         For each detector its orthonormal waveforms (dimension, component,
@@ -82,11 +87,12 @@ def instrument_names(rows: pd.DataFrame) -> list[str]:
 
 def magnitude_variance(detectors: Detectors) -> float:
     """How far the magnitudes of the events are from what their amplitudes say,
-    those of the events of one detector compared with each other: the variance,
-    0 if no detector has two events with magnitudes."""
-    events = detectors.events
+    those of the events at one instrument compared with each other: the variance,
+    0 if no instrument has two events with magnitudes."""
+    events, codes = detectors.events, ["network", "station", "location", "instrument"]
     off = events["magnitude"] - np.log10(events["amplitude"])
-    groups = off.groupby(events["detector"])
+    at = detectors.table[codes].loc[events["detector"]]
+    groups = off.groupby([at[code].to_numpy() for code in codes])
     free = np.maximum(groups.count() - 1, 0).sum()
     return float(((off - groups.transform("mean")) ** 2).sum() / max(free, 1))
 
@@ -99,3 +105,11 @@ def split(window: float, before: float, rate: float) -> tuple[int, int]:
 def level(windows: np.ndarray) -> np.ndarray:
     """``windows`` with each channel without its mean."""
     return windows - windows.mean(axis=-1, keepdims=True)
+
+
+def window_energies(data: np.ndarray, size: int) -> np.ndarray:
+    """The energies of each channel (a row) of ``data`` in the windows of ``size``
+    samples that follow one another up to its end, NaN in one with a gap."""
+    count = data.shape[1] // size
+    windows = data[:, data.shape[1] - count * size :].reshape(len(data), count, size)
+    return (level(windows) ** 2).sum(axis=-1)

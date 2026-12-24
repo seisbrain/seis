@@ -7,7 +7,7 @@ import math
 import numpy as np
 import pandas as pd
 
-from seis.core.velocity import _velocities, _velocity_at, check_layered_model
+from seis.core.velocity import _checked_layers, _velocities, _velocity_at
 
 
 def _nodes(phases, depth, distance) -> pd.DataFrame:
@@ -144,7 +144,7 @@ def first_arrival(
     $180^\circ - \arcsin(v_s / v_n)$ upward. The smallest time wins. See
     [About the shared methods](../about/shared_methods.qmd).
     """
-    model = check_layered_model(model)
+    model = _checked_layers(model)
     vel = _velocities(model, wave)
     for name, value in (
         ("source_depth", source_depth),

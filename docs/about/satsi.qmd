@@ -85,7 +85,7 @@ Mechanisms were made from random stress tensors: faults slip along the shear tra
 | 50 | 94 to 95 % | 8° | 4° | 96 to 98 % | 12° | 5° |
 | 100 | 95 to 97 % | 5° | 3° | 97 to 98 % | 8° | 3° |
 
-**`phi`.** The shear traction is not equal on all faults, as the inversion takes it to be, and this draws `phi` toward 0.5. More mechanisms do not help, and `phi_uncertainty` does not include it. For 100 mechanisms with errors of 5° on random planes, `phi` comes out 0.07 too large at 0.1, right at 0.5 and 0.07 too small at 0.9; with known faults, whose uncertainty is only 0.05, the interval then holds the truth in 13 to 32 % of the groups away from 0.5, and with either plane in 82 to 97 %.
+**`phi`.** The shear traction is not equal on all faults, as the inversion takes it to be, so `phi` can be wrong by up to 0.1, either way. More mechanisms do not help, and `phi_uncertainty` does not include it. For 100 mechanisms with errors of 5° on random planes, `phi` comes out 0.07 too large at 0.1, right at 0.5 and 0.07 too small at 0.9; with known faults, whose uncertainty is only 0.05, the interval then holds the truth in 13 to 32 % of the groups away from 0.5, and with either plane in 82 to 97 %. Without the faults that the stress shears by less than 30 % of the most, and with either plane, it errs the other way: a true 0.1 comes out as 0.05 and 0.9 as 0.95, with an uncertainty of 0.04 that holds the truth in about 20 % of the groups.
 
 It is worse where the faults are all close to failure (instability above 0.9) and either plane may be the fault: `phi` comes out 0.17 too large on average, and 0.31 for a true 0.5. SHmax, which depends on `phi`, is then held in 67 to 80 % of the groups. With `choose_planes=True` the excess falls to 0.09 (0.14 for 0.5) and the error of S1 from 4.1° to 2.6°. This helps less if the faults are less close to failure: for an instability above 0.7, from 0.21 to 0.18.
 
@@ -130,6 +130,8 @@ Where the faults have one or two directions, the inversion finds a stress that e
 
 So above 2.8 the uncertainties are most likely wrong, but below it they are not always right: a group of one or two narrow families of faults needs a wide margin, unless the two families are those that the stress itself would choose. With five mechanisms, the number often exceeds 2.8 for varied faults as well; their uncertainties are then wide and still hold the truth.
 
+That is why no warning goes by this number. In other made-up groups of 10 to 200 mechanisms on one to three faults (7040, either plane given), it was above 2.8 in 35 % with errors of 5°, in 18 % with 10° and in 1 % with 15°. Of 640 groups with an instability above 0.95, 14 % had one above 2.8 although their stress was right.
+
 The usual measure of variety, the RMS rotation of the mechanisms from their average (`mech_rms` in pySATSI), was tried first and separates these cases less well: faults close to failure in the stress differ from their average by only 25° to 30° and give the right answer, while faults about two directions can differ by 50° and do not.
 
 #### Faults of one direction {#one-direction}
@@ -148,6 +150,17 @@ The condition number misses many groups whose faults have nearly one direction, 
 | Instability above 0.95 | 41 % | 23 % | 16 % | 96 % |
 
 Faults that scatter by 15° cannot be told from faults that are all close to failure, for which the stress is right. Those are of two families, 60° apart, and halfway between them lies a direction from which each mechanism has a nodal plane only about 15° away. Of the measures tried, among them the length of the mean moment tensor, none caught more than a fifth of the groups of 20 with a scatter of 15° without marking more than 5 % of some kind of varied faults. With three to five mechanisms, 12 to 42 % of the groups of random faults are marked as well: so few can have one direction by chance.
+
+**Larger errors.** Both numbers take the errors of the mechanisms for variety of the faults. 450 groups of 20, 60 or 200 mechanisms for each kind of faults and each error, faults that scatter by 3° or 10° about one to three directions, either plane given; "passed" is the share with a `condition_number` below 2.8 and a `plane_spread` above 24°, and the error of S1 (median) and how often its uncertainty held it are those of the groups that passed:
+
+| Faults | 5°: passed | Error of S1 | Held | 15°: passed | Error of S1 | Held | 25°: passed | Error of S1 | Held |
+|---|---|---|---|---|---|---|---|---|---|
+| One | 0 % | | | 19 % | 28° | 9 % | 100 % | 26° | 20 % |
+| Two | 24 % | 15° | 35 % | 75 % | 18° | 33 % | 100 % | 20° | 41 % |
+| Three | 52 % | 13° | 35 % | 90 % | 14° | 39 % | 100 % | 18° | 53 % |
+| Any direction | 100 % | 3° | 98 % | 100 % | 5° | 96 % | 100 % | 7° | 94 % |
+
+So from errors of about 15° on, good values prove nothing. HASH's grades A, B, C and D are 14°, 22°, 30° and 46° from the truth (median rotation, in the networks of [its guide](../user-guide/hash.qmd#depths)), which are errors of 9°, 14°, 19° and 30° about each axis.
 
 ### Fields of stress {#fields}
 

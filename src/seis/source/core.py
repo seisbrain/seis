@@ -22,7 +22,13 @@ from seis.citations import cite
 from seis.citations._bib import OBSPY
 from seis.core import _lanes, _warn
 from seis.core import tables as T
-from seis.core._checks import floats, not_negative, positive
+from seis.core._checks import (
+    code_text,
+    floats,
+    not_negative,
+    positive,
+    require_columns,
+)
 from seis.core._mechanism import tensor_from_planes
 from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.velocity import _check_density, _checked_1d, velocity_at
@@ -400,17 +406,18 @@ def kagan_angle(strike_1, dip_1, rake_1, strike_2, dip_2, rake_2):
     )
 
 
-@cite("silver1982", "vavrycuk2001", "aki2002", *_CITE_MOMENT)
+@cite("silver1982", "vavrycuk2015", "aki2002", *_CITE_MOMENT)
 def decompose_moment_tensor(moment_tensor) -> pd.DataFrame:
     """
     Decompose moment tensors into their isotropic, CLVD and double-couple
-    parts (Vavryčuk, 2001), with their nodal planes and principal axes.
+    parts (Vavryčuk, 2015), with their nodal planes and principal axes.
 
     Parameters
     ----------
-    moment_tensor : array_like
+    moment_tensor : array_like or pandas.DataFrame
         Shape (6,) or (..., 6): ``(m_rr, m_tt, m_pp, m_rt, m_rp, m_tp)`` in N·m,
-        with r up, t south, p east ([Conventions](../about/conventions.qmd)).
+        with r up, t south, p east ([Conventions](../about/conventions.qmd)). A
+        table is read by these names of its columns, in any order.
 
     Returns
     -------
@@ -435,6 +442,10 @@ def decompose_moment_tensor(moment_tensor) -> pd.DataFrame:
 
     More in [About source parameters](../about/source.qmd#moment-tensors).
     """
+    if isinstance(moment_tensor, pd.DataFrame):
+        names = ["m_rr", "m_tt", "m_pp", "m_rt", "m_rp", "m_tp"]
+        require_columns(moment_tensor, names, "moment_tensor")
+        moment_tensor = np.column_stack([floats(moment_tensor[n], n) for n in names])
     m = np.asarray(moment_tensor, dtype=np.float64)
     if m.ndim == 0 or m.shape[-1] != 6:
         raise ValueError(
@@ -603,7 +614,8 @@ def spectra(
     pre : float, default 1.0
         Start of the window (s before the pick), for S at most half of S - P.
     freqmin, freqmax : float, default 0.5 and 30.0
-        Frequency band (Hz).
+        Frequency band (Hz). A record is used up to 0.8 of its Nyquist frequency at
+        most. One that ObsPy decimated needs a ``freqmax`` of 0.6 of it.
     quantity : str, default "velocity"
         What the samples are: ``"displacement"`` (m), ``"velocity"`` (m/s) or
         ``"acceleration"`` (m/s²).
@@ -673,7 +685,7 @@ def _check_band(lanes: _lanes.Lanes, used, freqmin: float, freqmax: float) -> No
     (`seis.Patch.remove_response()`) passes less than the band."""
     outside = []
     for k in used:
-        top = min(freqmax, lanes.rate[k] / 2)
+        top = min(freqmax, _src.NYQUIST_SHARE * lanes.rate[k] / 2)
         corners = lanes.stated(k, "pre_filt")
         if corners and not (corners[1] <= freqmin and top <= corners[2]):
             outside.append(f"{lanes.ids[k]} ({corners[1]:g} to {corners[2]:g} Hz)")
@@ -852,8 +864,10 @@ def fit_spectra(
         ``energy_status`` (`ENERGY_STATUS`) and ``me``; and ``mw``, ``fc`` (Hz),
         ``t_star`` (s), ``m0`` (N·m), ``radius`` (m), ``stress_drop`` (Pa),
         ``quality_factor`` and ``apparent_stress`` (Pa), each with its
-        ``<name>_lower_uncertainty`` and ``<name>_upper_uncertainty`` (one sigma;
-        NaN for a fixed one). A `FitFailedWarning` names the fits that failed.
+        ``<name>_lower_uncertainty`` and ``<name>_upper_uncertainty`` (NaN for a
+        fixed one): the formal errors of the least squares, which weight the
+        averages. In made-up fits the values scatter 2 to 5 times as much. A
+        `FitFailedWarning` names the fits that failed.
 
     Examples
     --------
@@ -1108,6 +1122,8 @@ def spectral_magnitudes(catalog, fits: pd.DataFrame, *, n_iqr: float = 1.5):
     More in the [guide](../user-guide/source.qmd#example).
     """
     good, par, weights = _averages(fits, _n_iqr(n_iqr))
+    for name in _SPECTRUM_CODES[1:]:  # (they go into the catalog)
+        code_text(fits[name], f"fits.{name}")
     T.check_input(catalog)
     tables = T.to_tables(catalog)
     refs = C.origins(tables)
@@ -1363,7 +1379,8 @@ def local_magnitudes(
     stations : Inventory or pandas.DataFrame
         Station coordinates. A station without them is left out with a warning.
     waveforms : Patch, Spool or obspy.Stream
-        Wood-Anderson displacement (m), from `wood_anderson()`.
+        Wood-Anderson displacement (m), from `wood_anderson()`. Records without
+        stated units, such as ObsPy's, are taken for it: check that they are.
     distance_correction : str, default "hutton_boore_1987"
         The curve, as of `local_magnitude()`.
     pre : float, default 1.0

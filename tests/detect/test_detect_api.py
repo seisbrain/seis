@@ -96,7 +96,9 @@ def test_the_groups_and_their_waveforms(data):
         assert captured[-1] >= 0.9 and (captured[:-1] < 0.9).all()
         mine = events[events["detector"] == i]
         np.testing.assert_allclose(mine["energy_captured"], share[:, -1])
-        np.testing.assert_allclose(mine["amplitude"], np.linalg.norm(rows, axis=1))
+        # (without the noise, which has less than a fiftieth of the energy)
+        share = mine["amplitude"] ** 2 / (rows**2).sum(axis=1)
+        assert share.between(0.98, 1.0, inclusive="left").all()
         assert row["energy_captured"] == pytest.approx(captured[-1])
         assert mine["time"].is_monotonic_increasing
     # Events are lined up: closer to each other than their picks (30 ms) are.
@@ -114,7 +116,7 @@ def test_the_number_of_dimensions(data):
     whole = dh.make(ex.catalog, records, min_cc=0.3, energy=1.0)
     assert (whole.table["n_dimensions"] == whole.table["n_events"]).all()
     assert whole.table["energy_captured"].to_numpy() == pytest.approx(1.0)
-    single = dh.make(ex.catalog, records, min_cc=0.9999)
+    single = dh.make(ex.catalog, records)  # (the default)
     assert (single.table["n_dimensions"] == 1).all() and len(single.table) == 24
 
 
@@ -220,7 +222,7 @@ def test_picks_far_off_are_lined_up_along_a_chain_of_events():
     order = picks["time"].groupby(picks["event_id"]).transform("min")
     late = pd.to_timedelta(0.4 * (order.rank(method="dense") - 4.5), unit="s")
     catalog = ex.catalog.replace(picks=picks.assign(time=picks["time"] + late))
-    made = dh.make(catalog, records, max_lag=0.5)
+    made = dh.make(catalog, records, max_lag=0.5, min_cc=0.5)
     assert made.table["n_events"].tolist() == whole.table["n_events"].tolist() == [8]
     shift = made.events["time"].to_numpy() - whole.events["time"].to_numpy()
     assert np.ptp(shift) <= np.timedelta64(50, "ms")
@@ -249,7 +251,7 @@ def test_order_and_kind_of_input_change_nothing(data, detections):
     backwards = seis.spool(patches[::-1])
 
     def run(catalog, waveforms):
-        made = dh.make(catalog, waveforms, waveforms)
+        made = dh.make(catalog, waveforms, waveforms, min_cc=0.5)
         return made, detect.scan(waveforms, made)
 
     made, found = run(shuffled, backwards)
@@ -257,7 +259,7 @@ def test_order_and_kind_of_input_change_nothing(data, detections):
     pd.testing.assert_frame_equal(found, detections, check_exact=True)
     # ObsPy's objects, and detections in another order.
     stream = records.to_obspy()
-    made = dh.make(to_catalog(ex.catalog), stream)
+    made = dh.make(to_catalog(ex.catalog), stream, min_cc=0.5)
     pd.testing.assert_frame_equal(made.table.iloc[:, :8], detectors.table.iloc[:, :8])
     events = detect.associate(detections, detectors)
     mixed = detections.iloc[rng.permutation(len(detections))]
@@ -304,9 +306,7 @@ def test_parts_of_the_records_change_nothing(data, detections, monkeypatch):
     _, records, detectors = data
     monkeypatch.setattr(_scan, "CHUNK", 7919)
     found = detect.scan(records, detectors)
-    exact = ["detector", "station", "time", "event_id"]
-    pd.testing.assert_frame_equal(found[exact], detections[exact])
-    np.testing.assert_allclose(found["statistic"], detections["statistic"], rtol=1e-9)
+    pd.testing.assert_frame_equal(found, detections, rtol=1e-9)
 
 
 def test_detectors_need_all_their_channels(data, detections):
@@ -464,7 +464,7 @@ def test_overlapping_events_where_two_parts_meet():
 def test_no_two_detections_at_the_same_sample(data):
     """Of several detectors the best counts, however close detections may be."""
     ex, records, _ = data
-    single = dh.make(ex.catalog, records, min_cc=0.9999)
+    single = dh.make(ex.catalog, records)
     found = detect.scan(records, single, min_separation=0.0)
     assert len(found) > 24
     assert not found.duplicated(["station", "time"]).any()
@@ -565,14 +565,15 @@ def test_thresholds(data):
     # all, and that is the threshold.
     from seis.detect import _law
 
-    assert _law.Law(0.0, 1.0, 100.0).level(1e3) == _law.Law(0.0, 1.0, 100.0).commonest
+    law = _law.Law(0.0, 1.0, 100.0, 200.0)
+    assert law.level(1e3) == law.commonest
     # A law that the largest peaks can't have is passed over without a warning.
     rng = np.random.default_rng(0)
     peaks = rng.beta(10, 140, (17280, 30)).max(axis=1)
     quakes = 0.1 * rng.exponential(size=17280) * (rng.random(17280) < 0.05)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        law = _law.fitted(np.minimum(peaks + quakes, 0.99), 17280.0, 20)
+        law = _law.fitted(np.minimum(peaks + quakes, 0.99), 17280.0, 20, 300.0)
     assert np.isfinite(law).all()
 
 
@@ -591,7 +592,7 @@ def test_an_archive_longer_than_a_day_gives_its_noise_in_parts(data):
 def test_events_without_magnitudes_or_origins(data, detections):
     ex, records, _ = data
     bare = ex.catalog.replace(magnitudes=ex.catalog.magnitudes.iloc[:0])
-    made = dh.make(bare, records, records)
+    made = dh.make(bare, records, records, min_cc=0.5)
     found = detect.scan(records, made)
     pd.testing.assert_series_equal(found["time"], detections["time"])
     assert found[["magnitude", "magnitude_uncertainty"]].isna().all(axis=None)
@@ -640,6 +641,26 @@ def test_events_of_stations(data, detections):
     twice = pd.concat([detections[detections["station"] == "S000"]] * 2)
     twice["time"] += pd.to_timedelta(np.arange(len(twice)) % 2 * 0.1, unit="s")
     assert detect.associate(twice, detectors) is ex.catalog
+
+
+def test_which_events_are_known(data, detections):
+    """Those that the detectors were made of. The others of a catalog come back as
+    new ones, which their author tells from those that were given."""
+    ex, records, detectors = data
+    half = ex.catalog.select(ex.catalog.events["event_id"][::2])
+    made = dh.make(half, records, records)
+    found = detect.associate(detect.scan(records, made), made)
+    new = found.select(found.events.query("author == 'seis/detect'")["event_id"])
+    assert len(found.events) == len(half.events) + len(new.events)
+    true = ex.truth["time"][ex.truth["known"]]
+    assert (dh.matched(true, new.origins["time"]) >= 0).sum() == 4
+    # The detections of two days, one after the other, are those of one scan.
+    whole = detect.associate(detections, detectors)
+    new = whole.events.query("author == 'seis/detect'")
+    assert len(new) == len(whole.events) - 8
+    days = [detections[:40], detections[40:].reset_index(drop=True)]
+    again = detect.associate(pd.concat(days), detectors)
+    assert again.events["event_id"].tolist() == whole.events["event_id"].tolist()
 
 
 def test_the_statistic_checks_the_waveforms():

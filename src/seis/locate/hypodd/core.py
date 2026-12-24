@@ -15,10 +15,11 @@ from seis.citations import cite
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._params import Defaults, check_settings, takes_settings
-from seis.core.stations import StationsLike
+from seis.core.stations import POSITION_TOLERANCE, StationsLike
 from seis.core.velocity import _checked_1d
 from seis.locate._relocated import read_arrivals
 from seis.locate.hypodd._catalog import (
+    Inputs,
     catalog_picks,
     check_weights,
     checked_differential_times,
@@ -30,7 +31,7 @@ from seis.locate.hypodd._catalog import (
     schedule_array,
     schedule_frame,
 )
-from seis.warnings import PoorFitWarning
+from seis.warnings import AdjustedWarning, PoorFitWarning
 
 #: The parameters of the bindings that are options of the functions.
 _OPTIONS = (
@@ -179,7 +180,8 @@ def relocate(
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
     velocity_model : pandas.DataFrame, str or PathLike
         A 1D model (`seis.core.velocity.layered_model()`), or the path of a
-        file of one. Its top is the surface.
+        file of one. Its first top is HypoDD's surface: write it above the events
+        and at or below the lowest station.
     differential_times : pandas.DataFrame
         [Differential times](../user-guide/io.qmd#differential-times) of
         `ph2dt_differential_times()`,
@@ -258,7 +260,8 @@ def relocate(
         start_from=start_from,
         **check_settings(settings, _HYPODD),
     )
-    schedule = SCHEDULE if schedule is None else schedule
+    # (made anew: a SCHEDULE that was changed in place is not the default)
+    schedule = schedule_frame(_hypodd.SCHEDULE) if schedule is None else schedule
     params["schedule"] = schedule_array(schedule)
     times = checked_differential_times(differential_times)
     # HypoDD's surface is depth 0: its depths are from the top of the model.
@@ -281,10 +284,26 @@ def relocate(
         cross_dt=columns.get("cc"),
         **params,
     )
+    _warn_raised(inputs, out, tops[0])
     _warn_unlinked(out)
     out["events"]["depth"] += tops[0]
-    results = result_rows(inputs, out, stations)
+    results = result_rows(inputs, out, stations, max_station_distance)
     return T.output_results(catalog, tables, results)
+
+
+def _warn_raised(inputs: Inputs, result: dict, top: float) -> None:
+    """An `AdjustedWarning` for the stations that HypoDD raised to its surface,
+    the ``top`` of the velocity model."""
+    used = np.unique(result["residuals"]["station"])
+    raised = 0.0 - top - inputs.stations["elevation"][used]
+    _warn.warn_events(
+        AdjustedWarning,
+        "below the first top of the velocity_model and raised to it, by up to "
+        f"{raised.max(initial=0.0):.0f} m: write the first top at or below the lowest "
+        "station (the first layer goes on up to the others)",
+        [".".join(inputs.station_keys[i]) for i in used[raised > POSITION_TOLERANCE]],
+        noun="station(s)",
+    )
 
 
 def _warn_unlinked(result: dict) -> None:

@@ -11,8 +11,9 @@
 //!    even length).
 //! 3. Velocity (or acceleration) is integrated to displacement in the
 //!    frequency domain: divided by `2π f` (or its square).
-//! 4. The spectrum is cut to `[freq_min, freq_max]`, keeping the
-//!    frequencies nearest to both ends.
+//! 4. The spectrum is cut to `[freq_min, freq_max]`, and to
+//!    [`NYQUIST_SHARE`] of the trace's Nyquist frequency if that is lower,
+//!    keeping the frequencies nearest to both ends.
 //! 5. It is smoothed in log10 frequency: interpolated onto log-spaced
 //!    frequencies with the spacing of its last two frequencies, smoothed
 //!    with a Hann window `smooth_width` decades wide (SourceSpec's
@@ -25,9 +26,10 @@
 //! 7. The weight of each spectrum is SourceSpec's noise weighting: the
 //!    log10 of the signal-to-noise ratio of the smoothed spectra, smoothed
 //!    again, normalized to 1, tapered at low frequencies, set to 1e-9 at
-//!    and below 0.2 on the spectrum's own frequencies, then interpolated
-//!    to the grid (so values between 1e-9 and 0.2 remain next to a
-//!    cutoff) and normalized again (a value not positive becomes 0.001).
+//!    and below [`WEIGHT_CUT`] on the spectrum's own frequencies, then
+//!    interpolated to the grid (so values between 1e-9 and the cut remain
+//!    next to a cutoff) and normalized again (a value not positive becomes
+//!    0.001).
 //!    Without noise (all zero) the weight is 1.
 //!
 //! Rows run in parallel; each depends only on its own data (and its group's
@@ -51,6 +53,13 @@ pub const PRE: f64 = 1.0;
 /// Default start of the noise window before the P pick (s), SourceSpec's
 /// ``noise_pre_time``.
 pub const NOISE_PRE_TIME: f64 = 6.0;
+
+/// The share of a trace's Nyquist frequency up to which it is used: the
+/// filter of a digitizer before it samples begins above it.
+pub const NYQUIST_SHARE: f64 = 0.8;
+
+/// The noise weight at and below which a frequency hardly counts, SourceSpec's.
+pub const WEIGHT_CUT: f64 = 0.2;
 
 /// The largest number of rows (windows) of one call.
 pub const MAX_ROWS: usize = 1 << 24;
@@ -442,7 +451,8 @@ fn row_spectrum(
     let nint = p.motion.integrations();
     let (freq, s_amp) = amplitude(sig, rate, p.taper_halfwidth, nint);
     let (_, n_amp) = amplitude(noi, rate, p.taper_halfwidth, nint);
-    let idx = band(&freq, p.freq_min, p.freq_max);
+    let top = p.freq_max.min(NYQUIST_SHARE * rate / 2.0);
+    let idx = band(&freq, p.freq_min, top);
     if idx.len() < 4 {
         return Err(2);
     }
@@ -510,7 +520,7 @@ fn weight(spec: &Spec, width: f64, grid: &[f64]) -> (Vec<f64>, f64) {
         *v *= t;
     }
     for v in &mut w {
-        if *v <= 0.2 {
+        if *v <= WEIGHT_CUT {
             *v = 1e-9;
         }
     }

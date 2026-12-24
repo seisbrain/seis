@@ -58,7 +58,7 @@ import seis.warnings as sw
 from seis._patch import Patch, Spool
 from seis.citations import cite
 from seis.core import _warn
-from seis.core._checks import positive, require_columns
+from seis.core._checks import positive, require_columns, warn_km
 from seis.core.grid import evenly_spaced, geometry, make_grid, projection_of
 from seis.core.proj import as_projection
 
@@ -101,8 +101,10 @@ def layered_model(
     """
     A 1D model of constant-velocity layers over a half-space.
 
-    Velocities in km/s and densities in g/cm³ are refused. Depths in km are not
-    told from thin layers: a model whose last layer starts at 30 is 30 m thick.
+    Velocities in km/s and densities in g/cm³ are refused. Depths in km are not: a
+    model whose last layer starts at 30 is 30 m thick. The programs that locate,
+    relocate or associate earthquakes, compute their rays or fit their spectra warn
+    of layers that all start within 100 m of sea level.
 
     Parameters
     ----------
@@ -367,7 +369,9 @@ def _check_metres(vp: np.ndarray, name: str = "velocity_model.vp") -> None:
     """Refuse P velocities that are all below 50: km/s, not m/s. None, or one
     that is not positive, is another fault, which the caller refuses."""
     if vp.size and vp.min() > 0 and (fastest := vp.max()) < _SLOWEST_VP:
-        raise ValueError(f"{name}: must be in m/s, got at most {fastest:g} (km/s?)")
+        raise ValueError(
+            f"{name}: must be in m/s (and depths in m), got at most {fastest:g} (km/s?)"
+        )
 
 
 def _check_density(density: np.ndarray, name: str = "density") -> None:
@@ -386,7 +390,7 @@ def check_layered_model(model) -> pd.DataFrame:
     depths, positive properties, ``vs`` below ``vp``, and somewhere a ``vp`` of
     50 m/s or more (less is a model in km/s) and a ``density`` of 50 kg/m³ or
     more (less is one in g/cm³). Depths in km cannot be told from thin layers
-    and are not refused.
+    and are not refused (`_checked_layers()` warns of them).
 
     The result is a new table of these columns, float64 and in this order, with
     rows numbered from 0 and ``attrs["name"]`` (``"seis"`` if ``model`` has no
@@ -493,6 +497,17 @@ def _nodes(model: pd.DataFrame, bottom: float, wave: str):
         depths += [tops[i], tops[i + 1]]
         values += [v, v]
     return np.array(depths), np.array(values)
+
+
+def model_from(model: pd.DataFrame, top: float) -> pd.DataFrame:
+    """A checked 1D ``model`` that begins at the depth ``top`` (m below sea
+    level), where a program puts its stations: it is cut there, or its first
+    layer extended up to it."""
+    tops = model["depth"].to_numpy()
+    # The layer at the new top and those below it.
+    first = max(int(np.searchsorted(tops, top, side="right")) - 1, 0)
+    layers = model.iloc[first:].reset_index(drop=True)
+    return layers.assign(depth=np.r_[top, tops[first + 1 :]])
 
 
 def velocity_at(model: pd.DataFrame, depth, wave: str = "P") -> np.ndarray:
@@ -732,8 +747,19 @@ def _read_1d(velocity_model, program: str, alternative: str):
 
 def _checked_1d(velocity_model, program: str, alternative: str) -> pd.DataFrame:
     """The 1D model given to ``program`` as a table or a path, checked
-    (`check_layered_model()`); a 3D model is refused (`require_1d()`)."""
-    return check_layered_model(_read_1d(velocity_model, program, alternative))
+    (`_checked_layers()`); a 3D model is refused (`require_1d()`)."""
+    return _checked_layers(_read_1d(velocity_model, program, alternative))
+
+
+def _checked_layers(velocity_model) -> pd.DataFrame:
+    """`check_layered_model()` for a program of earthquakes: a warning for layers
+    that were probably meant in km. In `seis.surface`, `seis.greens` and
+    `seis.simulate` such layers are soil."""
+    model = check_layered_model(velocity_model)
+    warn_km(
+        model["depth"].to_numpy(), "velocity_model.depth", "the deepest layer starts at"
+    )
+    return model
 
 
 def _with_depth(layers: pd.DataFrame) -> pd.DataFrame:

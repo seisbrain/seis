@@ -15,7 +15,7 @@ from seis.core.select import preferred_magnitudes, used_picks
 from seis.core.tables import to_tables
 from seis.warnings import MissingWaveformWarning
 
-from ._detectors import Detectors, level, split
+from ._detectors import WINDOWS_BEFORE, Detectors, level, split, window_energies
 from ._records import Records, instruments
 from ._threshold import with_thresholds
 
@@ -30,17 +30,17 @@ def make_detectors(
     post: float,
     phase: str = "P",
     max_lag: float = 1.0,
-    min_cc: float = 0.5,
+    min_cc: float = 1.0,
     energy: float = 0.9,
     false_alarm_rate: float = 1.0,
 ) -> Detectors:
     """
-    Make subspace detectors of the events of a catalog that look alike.
+    Make detectors of the events of a catalog, one of each event at each station.
 
-    At each station the events are grouped by the correlation of their waveforms and
-    lined up. The few waveforms that a group is made of are its detector, and the
-    noise says from which likeness on it detects. An event like no other makes a
-    detector by itself.
+    A detector finds what looks like its event, and the noise says from which likeness
+    on it detects. With a lower `min_cc` the events that look alike are lined up and
+    share a detector, made of the few waveforms that they have in common (a subspace
+    detector).
 
     Parameters
     ----------
@@ -55,8 +55,8 @@ def make_detectors(
         noise. Those to scan do if earthquakes are rare in them; for a swarm take
         some from before it. Up to a day of them is used, without the events that the
         detectors of the same instrument are made of. None for thresholds from theory,
-        which are far off where the noise is not like it; the detectors with less
-        than 17 minutes of noise get them too, with a warning.
+        which are far off where the noise is not like it. A detector needs 17 minutes:
+        if only some have them the others get the thresholds of theory, with a warning.
     pre : float
         Start of the window (s before the pick).
     post : float
@@ -65,13 +65,15 @@ def make_detectors(
     phase : str, default "P"
         Which picks to cut around, ``"P"`` or ``"S"``.
     max_lag : float, default 1.0
-        How far a pick may be off (s): the longest delay between two events. It takes
-        nothing off the windows, which are read with what lies beside them.
-    min_cc : float, default 0.5
-        Lowest correlation with which events are joined in a group.
+        For groups: how far a pick may be off (s), the longest delay searched between
+        two events. It takes nothing off the windows, which are read with what lies
+        beside them.
+    min_cc : float, default 1.0
+        Lowest correlation with which events share a detector: 1 for a detector of
+        each event, 0.5 for groups.
     energy : float, default 0.9
-        Share of the energy of its events, on average, that the waveforms of a
-        detector must hold. It has as few waveforms as that needs.
+        For groups: share of the energy of its events, on average, that the waveforms
+        of a detector must hold. It has as few waveforms as that needs.
     false_alarm_rate : float, default 1.0
         How often noise may give a detection at a station (a day), all of its
         detectors together. At most 1000.
@@ -124,11 +126,12 @@ def make_detectors(
         recorded[records.site[:2]] = here
         times = here["time"].to_numpy("datetime64[ns]").astype(np.int64)
         found = _groups(records, times, pre, post, alike)
-        for components, group, reference, lined in found:
+        for components, group, reference, lined, of_noise in found:
             of = here.iloc[group]
             used.update(of["resource_id"])
             basis, amplitudes, energies = _subspace(lined, energy)
             captured = (amplitudes[:, : len(basis)] ** 2).sum(axis=1)
+            signal = energies - of_noise
             events.append(
                 pd.DataFrame(
                     {
@@ -136,7 +139,7 @@ def make_detectors(
                         "event_id": of["event_id"].to_numpy(),
                         "time": [records.time(i) for i in reference.tolist()],
                         "energy_captured": captured / energies,
-                        "amplitude": np.sqrt(energies),
+                        "amplitude": np.sqrt(np.where(signal > 0.0, signal, np.nan)),
                         "magnitude": magnitude[of["event_id"]].to_numpy(),
                     }
                 )
@@ -187,17 +190,23 @@ def _groups(
 ) -> Iterator[tuple]:
     """The components of the detectors; and the events of each group (the places
     of their picks in ``times``, ns), those of their reference times on the grid
-    of the records, and their windows lined up."""
+    of the records, their windows lined up, and the energy of the noise in each."""
     rate = records.rate
     size, before = split(pre + post, pre, rate)
     lag = math.floor(alike["max_lag"] * rate + 0.5)  # (as the kernel rounds)
 
     def cut(reference):
-        first = np.rint(reference).astype(np.int64) - before
-        return level(np.array([records.read(i, size) for i in first.tolist()]))
+        """The windows of the events, and the energies of the channels in those
+        before."""
+        windows, earlier = [], []
+        for i in (np.rint(reference).astype(np.int64) - before).tolist():
+            part = records.read(i - WINDOWS_BEFORE * size, (WINDOWS_BEFORE + 1) * size)
+            windows.append(level(part[:, -size:]))
+            earlier.append(window_energies(part[:, :-size], size))
+        return np.array(windows), np.array(earlier)
 
     at = records.index(times)
-    windows = cut(at)
+    windows, earlier = cut(at)
     windows[np.nansum(windows**2, axis=(1, 2)) == 0.0] = np.nan  # (no signal)
     there = np.isfinite(windows).all(axis=-1)
     if not there.any():
@@ -207,20 +216,28 @@ def _groups(
     most = np.flatnonzero(sets[::-1][counts[::-1].argmax()])
     components = "".join(records.components[c] for c in most)
     events = np.flatnonzero(there[:, most].all(axis=1))
-    at, windows = at[events], windows[events][:, most]
-    # The components one after the other, so far apart that none meets another
-    # when two events are moved past each other: the correlation of these is
-    # that of all components with one lag.
-    apart = np.pad(windows, ((0, 0), (0, 0), (0, lag))).reshape(len(events), -1)
-    joined = np.pad(apart, ((0, 0), (lag, 0)))
-    start = (np.rint(at) - at) / rate
-    found = _xcorr.cluster(list(joined), np.full(len(events), rate), start, **alike)
-    reference = np.rint(at - found["shift"] * rate)
-    lined = cut(reference)[:, most]
+    at, windows, earlier = at[events], windows[events][:, most], earlier[events]
+    if alike["min_cc"] == 1.0:  # (each by itself, with nothing to compare)
+        cluster, reference, lined = np.arange(len(events)), np.rint(at), windows
+    else:
+        # The components one after the other, so far apart that none meets another
+        # when two events are moved past each other: the correlation of these is
+        # that of all components with one lag.
+        apart = np.pad(windows, ((0, 0), (0, 0), (0, lag))).reshape(len(events), -1)
+        joined = np.pad(apart, ((0, 0), (lag, 0)))
+        start = (np.rint(at) - at) / rate
+        found = _xcorr.cluster(list(joined), np.full(len(events), rate), start, **alike)
+        cluster, reference = found["cluster"], np.rint(at - found["shift"] * rate)
+        lined, earlier = cut(reference)
+        lined = lined[:, most]
     good = np.isfinite(lined).all(axis=(1, 2))
-    for of in np.unique(found["cluster"][good]):
-        group = np.flatnonzero((found["cluster"] == of) & good)
-        yield components, events[group], reference[group].astype(np.int64), lined[group]
+    noise = pd.DataFrame(earlier[:, most].sum(axis=1)).median(axis=1)
+    # (none is known of an event without a whole window before it)
+    noise = noise.fillna(0.0).to_numpy()
+    at = reference.astype(np.int64)
+    for of in np.unique(cluster[good]):
+        group = np.flatnonzero((cluster == of) & good)
+        yield components, events[group], at[group], lined[group], noise[group]
 
 
 def _subspace(

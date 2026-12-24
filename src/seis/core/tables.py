@@ -82,7 +82,7 @@ import pandas as pd
 
 import seis
 from seis.core import _objects, _warn
-from seis.core._checks import floats
+from seis.core._checks import check_latitudes, code_text, floats, warn_km
 from seis.core._keys import (
     id_string,
     id_strings,
@@ -94,11 +94,13 @@ from seis.core._keys import (
 )
 from seis.core._schema import (
     ENUMS,
+    MORE_COLUMNS,
     OBJECT_CLASSES,
     SCHEMAS,
     TABLES,
     empty_table,
 )
+from seis.core.stations import _CODES
 from seis.core.times import _checked_ns, to_datetime64
 from seis.warnings import AdjustedWarning, DataSkippedWarning, EventSkippedWarning
 
@@ -196,11 +198,11 @@ class EventTables:
       ``rake_2``, the principal axes ``t_azimuth``, ``t_plunge``,
       ``t_length``, ``p_*`` and ``n_*`` (degrees, the plunge below the
       horizontal as GCMT and ObsPy's NDK reader give it; length N·m), and
-      seis's own ``quality`` (a grade, "A" best), ``probability`` and
-      ``n_acceptable`` (HASH's). QuakeML's principal axes need the T and P
-      axes, each with its length: objects hold the axes there when they
-      are complete, otherwise (HASH's, which have no length) as seis's own
-      fields, so that written QuakeML stays valid.
+      seis's own ``quality`` (a grade, "A" best), ``probability``,
+      ``n_acceptable`` and ``sp_misfit`` (HASH's). QuakeML's principal axes
+      need the T and P axes, each with its length: objects hold the axes there
+      when they are complete, otherwise (HASH's, which have no length) as
+      seis's own fields, so that written QuakeML stays valid.
     - ``amplitudes`` and ``magnitudes``, one per amplitude or magnitude.
 
     Ids are text: ``event_id`` is the event's resource id (made unique) and
@@ -255,8 +257,8 @@ class EventTables:
     events : pandas.DataFrame, optional
         The events table. An obsplus ``events_to_df`` style events table
         (``time``, ``latitude``, ``longitude``, ``depth``, ``magnitude``
-        columns) also gives the origins and magnitudes when those tables are
-        not given.
+        columns, or some of them) also gives the origins and magnitudes when
+        those tables are not given.
     origins : pandas.DataFrame, optional
         The origins table.
     picks : pandas.DataFrame, optional
@@ -276,8 +278,17 @@ class EventTables:
     TypeError
         If a table is not a DataFrame.
     ValueError
-        If a column cannot take its schema dtype or an enumerated column holds
-        a value that is not allowed.
+        If a column cannot take its schema dtype, an enumerated column holds
+        a value that is not allowed, or a latitude lies beyond a pole.
+
+    Warns
+    -----
+    DataSkippedWarning
+        For the columns of your own tables that no table has (``lat``), which
+        are left out.
+    RiskySettingWarning
+        If the depths of your own table differ and all lie within 100 m of sea
+        level, as depths in km do.
 
     Examples
     --------
@@ -397,6 +408,8 @@ class EventTables:
             As the constructor raises it: a column that cannot take its
             schema dtype, an enumerated value that is not allowed, rows
             without an ``event_id``, more than one ``preferred`` row an event.
+            And for an events table without all the events of the other tables:
+            `select()` gives the tables of some events.
 
         Examples
         --------
@@ -506,7 +519,10 @@ def concat_tables(tables) -> EventTables:
     Returns
     -------
     EventTables
-        New tables with the rows of each table of every input, in order.
+        New tables with the rows of each table of every input, in order. A
+        pick that two inputs hold is there twice: when joining the events
+        of two associators, leave out the events of one that the other
+        found too.
 
     Raises
     ------
@@ -629,14 +645,18 @@ def _comment_tuple(value) -> tuple:
     return tuple(str(v) for v in value)
 
 
-def conform(df: pd.DataFrame | None, name: str, *, _bad: dict | None = None):
+def conform(
+    df: pd.DataFrame | None, name: str, *, _bad: dict | None = None, _given: str = ""
+):
     """
     ``df`` with exactly the columns of table ``name``, in schema order and
     with schema dtypes; missing columns are filled with missing values and
-    extra columns dropped. Enumerated text columns must hold allowed values;
-    times outside the ``datetime64[ns]`` range raise ``ValueError``.
+    extra columns dropped. Enumerated text columns must hold allowed values,
+    and codes must be text (`seis.core._checks.code_text()`);
+    times outside the ``datetime64[ns]`` range raise ``ValueError``, which names
+    the table (``_given``: that whose columns these are).
     """
-    schema = SCHEMAS[name]
+    schema, given = SCHEMAS[name], _given or name
     if df is None:
         return empty_table(name)
     if not isinstance(df, pd.DataFrame):
@@ -647,15 +667,17 @@ def conform(df: pd.DataFrame | None, name: str, *, _bad: dict | None = None):
         values = df[col] if col in df.columns else None
         if values is not None and isinstance(values, pd.Series):
             values = values.reset_index(drop=True)
+        if values is not None and col in _CODES:
+            values = code_text(values, f"{given}.{col}")
         try:
             cols[col] = _column(kind, values, n, _bad, col)
         except (TypeError, ValueError) as e:
-            raise ValueError(f"{name}.{col}: {e}") from e
+            raise ValueError(f"{given}.{col}: {e}") from e
         if kind == "objects" and values is not None and n:
             cls = OBJECT_CLASSES[col]
             wrong = {type(x).__name__ for v in cols[col] for x in v} - {cls}
             if wrong:
-                raise ValueError(f"{name}.{col} holds {sorted(wrong)}, not {cls}")
+                raise ValueError(f"{given}.{col} holds {sorted(wrong)}, not {cls}")
         allowed = ENUMS.get(col)
         if allowed is not None and values is not None and n:
             bad = sorted(
@@ -665,7 +687,7 @@ def conform(df: pd.DataFrame | None, name: str, *, _bad: dict | None = None):
             )
             if bad:
                 raise ValueError(
-                    f"{name}.{col} has values {bad} not in {list(allowed)}"
+                    f"{given}.{col} has values {bad} not in {list(allowed)}"
                 )
     return pd.DataFrame(cols)
 
@@ -686,26 +708,27 @@ def _derive_from_summary(frames: dict) -> dict:
     """
     Origins and magnitudes from an obsplus ``events_to_df`` style events
     table (``time``, ``latitude``, ``longitude``, ``depth``, ``magnitude``
-    columns) when no origins (magnitudes) table is given.
+    columns) when no origins (magnitudes) table is given: an origin for each
+    event with a time or a coordinate.
     """
     ev = frames.get("events")
     if ev is None or "event_id" not in ev.columns:
         return frames
     frames = dict(frames)
     ids = id_strings(ev["event_id"]).reset_index(drop=True)
-    if frames.get("origins") is None and {"time", "latitude", "longitude"} <= set(
-        ev.columns
-    ):
+    where = [c for c in ("time", "latitude", "longitude") if c in ev.columns]
+    if frames.get("origins") is None and where:
+        known = ev[where].notna().any(axis=1).to_numpy()
         origin_ids = "smi:local/seis/tables/origin/" + ids
         rename = {"vertical_uncertainty": "depth_uncertainty"}
         cols = [c for c in ev.columns if c in SCHEMAS["origins"] or c in rename]
-        origins = ev[cols].rename(columns=rename).reset_index(drop=True)
+        origins = ev.loc[known, cols].rename(columns=rename).reset_index(drop=True)
         origins = origins.drop(columns=["resource_id", "preferred"], errors="ignore")
-        origins["event_id"] = ids
-        origins["resource_id"] = origin_ids
+        origins["event_id"] = ids[known].to_numpy()
+        origins["resource_id"] = origin_ids[known].to_numpy()
         frames["origins"] = origins
         ev = ev.copy()
-        ev["preferred_origin_id"] = origin_ids.to_numpy()
+        ev["preferred_origin_id"] = origin_ids.where(known, "").to_numpy()
     mag = np.empty(0)
     if frames.get("magnitudes") is None and "magnitude" in ev.columns:
         mag = floats(ev["magnitude"], "events.magnitude")  # (text of a CSV file too)
@@ -739,6 +762,9 @@ def _normalize(
     """The tables of ``frames`` normalized and their links checked; those
     named in ``kept`` already follow the schemas (`EventTables.replace()`)
     and are not conformed again."""
+    given = {n: df for n, df in frames.items() if df is not None and n not in kept}
+    # The table that has the coordinates.
+    places = "events" if frames.get("origins") is None else "origins"
     frames = _derive_from_summary(dict(frames))
     out, bad = {}, {}
     for name in TABLES:
@@ -746,7 +772,9 @@ def _normalize(
         if name in kept:
             out[name] = frames[name]
             continue
-        out[name] = _fill_ids(conform(frames.get(name), name, _bad=bad[name]), name)
+        table = places if name == "origins" else name
+        df = conform(frames.get(name), name, _bad=bad[name], _given=table)
+        out[name] = _fill_ids(df, name)
     arrivals = out["arrivals"]
     # Arrivals take the event of their origin when they do not name one.
     if len(arrivals) and (arrivals["event_id"] == "").any():
@@ -757,15 +785,42 @@ def _normalize(
                 f"{name}: there is no column event_id; the columns are "
                 f"{list(frames[name].columns)}"
             )
+    if places not in kept:
+        check_latitudes(out["origins"], places, ["event_id"])
     # (First, so an event whose rows are all left out stays an event.)
-    out["events"] = _add_missing_events(out)
+    out["events"] = _add_missing_events(out, kept)
     out["events"] = _prefer_flagged(
         out, [name for name in PREFERRED if name not in kept], "events" in kept
     )
     out = _finish(out, bad)
     for name, column in PREFERRED.items():
         out[name] = _set_preferred(out[name], out["events"], column)
+    plain = {n: df for n, df in given.items() if len(df) and not _is_own(df, n)}
+    _warn_unknown_columns(plain)
+    if places in plain:
+        warn_km(out["origins"]["depth"].to_numpy(), f"{places}.depth")
     return out
+
+
+def _is_own(df: pd.DataFrame, name: str) -> bool:
+    """Whether seis made the table ``name``: it has every column then (a picker's
+    has no ``event_id``), and a user's table does not."""
+    return SCHEMAS[name].keys() - {"event_id"} <= set(df.columns)
+
+
+def _warn_unknown_columns(plain: Mapping[str, pd.DataFrame]) -> None:
+    """One warning of the columns of a user's tables that the tables don't have:
+    ``lat`` for ``latitude``, or ``phase`` for ``phase_hint``."""
+    found = []
+    for name, df in plain.items():
+        known = {*SCHEMAS[name], *MORE_COLUMNS.get(name, ())}
+        if unknown := [str(c) for c in df.columns if c not in known]:
+            found.append(
+                f"{name}: columns {unknown} are not columns of this table and are "
+                "left out"
+            )
+    if found:
+        _warn.warn(DataSkippedWarning, "; ".join(found))
 
 
 def _fill_arrival_events(arrivals: pd.DataFrame, origin_frames: list) -> pd.DataFrame:
@@ -949,15 +1004,25 @@ def _check_unread(source, tables: EventTables, new: dict) -> None:
         _check_new_ids(name, new[name], pd.DataFrame(ids, dtype=object))
 
 
-def _add_missing_events(out: dict) -> pd.DataFrame:
+def _add_missing_events(out: dict, kept: Collection[str]) -> pd.DataFrame:
+    """The events table with the events that only other tables name.
+    ``ValueError`` for one given that leaves out events of the ``kept`` tables."""
     events = out["events"]
-    known = set(events["event_id"])
-    extra = []
-    for name in TABLES[1:]:
-        for e in pd.unique(out[name]["event_id"].to_numpy(dtype=object)):
-            if e not in known and e != "":  # (rows without one raise later)
-                known.add(e)
-                extra.append(e)
+    known = {*events["event_id"], ""}  # (rows without an event raise later)
+    ids = {
+        name: pd.unique(out[name]["event_id"].to_numpy(dtype=object))
+        for name in TABLES[1:]
+    }
+    held = set().union(*(ids[name] for name in ids if name in kept))
+    if "events" not in kept and (lost := held - known):
+        raise ValueError(
+            f"events: must hold the {len(held)} events of the other tables, got "
+            f"{len(held) - len(lost)} of them (tables.select(event_ids) gives the "
+            "tables of some events)"
+        )
+    extra = [
+        e for e in dict.fromkeys(np.concatenate([*ids.values()])) if e not in known
+    ]
     if not extra:
         return events
     return pd.concat(
@@ -1057,9 +1122,9 @@ def to_tables(obj, *, read_picks: bool = True) -> EventTables:
         table names to DataFrames (normalized; e.g. ``{"events":
         obsplus.events_to_df(cat), "picks": obsplus.picks_to_df(cat)}``, where
         an ``events_to_df``-style events table also gives the origins and
-        magnitudes), a pydantic Catalog or Event, or an ObsPy Catalog
-        or Event (read directly, without obsplus extractors; the input is
-        never modified).
+        magnitudes; `EventTables` says what is checked), a pydantic Catalog
+        or Event, or an ObsPy Catalog or Event (read directly, without
+        obsplus extractors; the input is never modified).
     read_picks : bool, default True
         False is for programs that read no picks (e.g. ones that take their
         data from differential time tables): the tables ``picks``,

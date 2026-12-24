@@ -51,20 +51,26 @@ import seis.source.isola as isola
 out = isola.moment_tensors(
     catalog, stations, model, records, freqmin=0.02, freqmax=0.1, window_length=100.0
 )
-fm, origin = out.focal_mechanisms.iloc[0], out.origins.iloc[-1]
-(mt,) = fm["moment_tensor"]
+# a row for each event: its mechanism, the centroid's time and depth, and Mw
+# (the catalog had no centroids and no Mw before)
+centroids = out.origins.query("origin_type == 'centroid'")[["event_id", "time", "depth"]]
+magnitudes = out.magnitudes.query("magnitude_type == 'Mw'")[["event_id", "mag"]]
+found = out.focal_mechanisms.merge(centroids, on="event_id").merge(magnitudes, on="event_id")
+
+event = found.iloc[0]
 pd.DataFrame({
     # (of the two planes of a mechanism, the one the records were made with)
-    "found": [*fm[["strike_2", "dip_2", "rake_2"]], out.magnitudes["mag"].iloc[-1],
-              origin["depth"], (origin["time"] - pd.Timestamp(t0)).total_seconds()],
+    "found": [*event[["strike_2", "dip_2", "rake_2", "mag", "depth"]],
+              (event["time"] - pd.Timestamp(t0)).total_seconds()],
     "true": [30.0, 60.0, 90.0, source.moment_magnitude(1e15), 8000.0, 1.0],
 }, index=["strike", "dip", "rake", "Mw", "depth (m)", "time (s)"]).round(2)
 ```
 
 ```{python}
+(mt,) = event["moment_tensor"]
 print(f"variance reduction {mt.variance_reduction:.1f} %, "
       f"double couple {100 * mt.double_couple:.0f} %")
-print(fm["comments"][0])
+print(event["comments"][0])
 ```
 
 ### From your own files {#own-files}
@@ -104,13 +110,14 @@ The model is a table of layers with density and Q: the columns `depth` (or `top`
 | `mode` | `"deviatoric"` | What the tensor can be: `"full"`, `"deviatoric"`, `"double_couple"`, or `"fixed"` with the strike, dip and rake of the setting `mechanism`. |
 | `covariance` | `"none"` | How the noise is described, [below](#noise). |
 | `store` | None | [Green's functions computed before](#store), in place of the model. |
-| `station_settings` | None | The stations to use, below. |
+| `station_settings` | None | The stations to use, below; all others are left out. |
 | `seed` | 0 | Seed of the random numbers. |
 
 - **Mines, volcanoes and explosions** need `mode="full"`. The default has no change of volume: it gives even a collapse as a tensor without one, which can look like a clean double couple. Compare the variance reductions of the two modes: only a clear gain speaks for a change of volume.
 - **A double couple** that keeps less than half of the deviatoric tensor's fit is no solution.
 - **Search around the epicenter** out to about twice its error: with an epicenter 4 km off, the mechanism was 9° off without a search and 2° with one.
 - **At an end of the search**, a best depth, position or time is a `SearchEdgeWarning`: widen that range. A time next to one without a solution counts as an end.
+- **A source long before the catalog's origin time:** the window begins at that time, and a source earlier by more than the first P wave needs to the nearest station is found wrong. With a P wave of 1.1 s and a source 2 s early, the depth was 750 m too shallow and the moment 13 % too large, at a variance reduction of 88 %. A best time as early as that is a `RiskySettingWarning`: give an origin time some seconds earlier, and a `window_length` longer by as much.
 - **Single stations:** give `station_settings`, a table of the stations to use with `network` and `station` and, where they differ, `weight`, `freqmin`, `freqmax`, and `use_z`, `use_n`, `use_e`, False to leave a component out.
 
 Every option is in the [API reference](../reference/source.isola.moment_tensors.qmd).
@@ -134,34 +141,62 @@ They are the lowest of five bands that found 11 of 12 mechanisms to 12° or bett
 | Table | What is new for each event |
 |---|---|
 | `focal_mechanisms` | A preferred row: `strike_1`, `dip_1`, `rake_1` and those of plane 2, the axes, `waveform_ids` (the channels used), `comments`, and `moment_tensor`, a tuple of one tensor |
-| `origins` | The centroid (`origin_type` `"centroid"`), its place and time, `depth_uncertainty` and `time_uncertainty`; not preferred |
+| `origins` | The centroid (`origin_type` `"centroid"`), its place and time, `depth_uncertainty` and `time_uncertainty`; not preferred, unless you set the `preferred_origin_id` of `events` to it |
 | `magnitudes` | `mag`, of type `Mw`, and `mag_uncertainty`; preferred if the event had no preferred magnitude |
 
 - **Moment tensor:** `mt.tensor.m_rr`, `m_tt`, `m_pp`, `m_rt`, `m_rp`, `m_tp` (N·m; [Conventions](../about/conventions.qmd)) with `mt.tensor.m_rr_errors.uncertainty` and so on, `mt.scalar_moment`, the shares `mt.double_couple`, `mt.clvd` and `mt.iso`, and `mt.variance_reduction` (%).
-- **Fit:** the comment has the variance reduction of all stations together (100 % is a perfect fit), the condition number and the three stations that fit worst. A `PoorFitWarning` names events with a condition number above 10 or a variance reduction, of all stations together, below 50 %: a single bad station gives none.
-- **Uncertainties** are standard deviations over the trial sources, times and tensors that fit the records, given the noise. Those of depth and time are at least the step of the search over √12, 289 m for steps of 1 km, so they are not 0 with perfect records.
-- **None** where there is no measure of it: of the tensor in the modes `"double_couple"` and `"fixed"`, of a depth or time of which one value has a solution.
+- **Fit:** the comment has the variance reduction of all stations together (100 % is a perfect fit), the condition number and the three stations that fit worst. A `PoorFitWarning` names events with a condition number above 10 or a variance reduction, of all stations together, below 50 %. A single bad station seldom gives one, unless its records are [too large](#judge).
+- **Uncertainties** need a measure of the noise: the defaults have none ([Describe the noise](#noise)). They are standard deviations over the trial sources, times and tensors that fit the records, given that noise. Those of depth and time are at least the step of the search over √12, 289 m for steps of 1 km, so they are not 0 with perfect records.
+- **None**, in tables NaN, where there is no measure of it: without one of the noise, in the modes `"double_couple"` and `"fixed"`, and of a depth or time of which one value has a solution.
 - Events without a tensor are in an `EventSkippedWarning` with the reason, and stay as they were ([Warnings](basics.qmd#warnings)).
 
-`source.kagan_angle()` compares two mechanisms: 0° for the same one, 120° at most. The median Kagan angle in the comment is that between the bootstrap's mechanisms, each of other weights of the stations, and the best one: it says how stable the mechanism is, not how right.
+`source.kagan_angle()` compares two mechanisms: 0° for the same one, 120° at most. Strike, dip, rake and the shares have no stated uncertainty, but the comment has the median Kagan angle between the best mechanism and those of the bootstrap, each of other weights of the stations. It says how stable the mechanism is, not how right. In the events below, with models up to 10 % off, the true mechanism was nearer than this angle in 3 of 4 and nearer than twice the angle in 99 of 100.
 
 ### Judge the result {#judge}
 
-A good fit and small uncertainties do not show an error of the model or of a station. An earthquake of Mw 4.0, a pure double couple, recorded at eight stations at 22 to 148 km and inverted from 0.03 to 0.1 Hz with ten realizations of noise, each with models that were right, too fast or too slow:
+A good fit and small uncertainties do not show an error of the model or of a station. Earthquakes of Mw 4.0, pure double couples of any orientation at 6 to 10 km depth, recorded at eight stations at 22 to 148 km with ordinary noise, were inverted from 0.03 to 0.1 Hz with models that were right, too fast or too slow. Half of the events were as good as the first number or better, nine of ten as good as the one in brackets:
 
 | Velocities of the model | Mechanism off by | Mw off by | Depth off by | Double couple | Variance reduction |
 |---|---|---|---|---|---|
-| right | 0 to 2° | 0.01 | 0 km | 92 to 99 % | 98 % |
-| 5 % too slow or fast | 2 to 5° | 0.06 | 0 to 2 km | 82 to 91 % | 91 to 93 % |
-| 10 % too slow or fast | 3 to 8° | 0.15 | 0 to 2 km | 60 to 85 % | 73 to 81 % |
+| right | 1° (2°) | 0.00 (0.01) | 0.3 km (0.5) | 98 % (95) | 98 % (97) |
+| 5 % too fast | 3° (5°) | 0.04 (0.05) | 0.5 km (1.3) | 95 % (88) | 92 % (90) |
+| 5 % too slow | 4° (8°) | 0.06 (0.08) | 1.8 km (3.8) | 95 % (86) | 91 % (89) |
+| 10 % too fast | 5° (9°) | 0.06 (0.09) | 0.5 km (2.0) | 91 % (80) | 79 % (74) |
+| 10 % too slow | 8° (14°) | 0.11 (0.16) | 4.1 km (5.8) | 90 % (71) | 75 % (67) |
 
-: {tbl-colwidths="[24,16,12,14,17,17]"}
+: {tbl-colwidths="[20,16,16,16,16,16]"}
 
-None of these gave a warning. So:
+A model that is too slow puts the event too deep. With one 10 % too slow the best depth was at the end of the search in half of the events, a `SearchEdgeWarning`, with one 5 % too slow in 7 %; no other event had a warning. So:
 
-- **Repeat the inversion with other models**, 5 to 10 % slower and faster, and take the spread as the uncertainty. The stated ones are of the noise alone: with a model 5 to 10 % and an epicenter 4 km off, the true errors were 6 times the stated ones with the default covariance and 34 times with `"noise"`.
+- **Repeat the inversion with other models**, 5 to 10 % slower and faster, and take the spread as the uncertainty, and the model that fits best as the result. The event of the first example is explained to 99 % by a model 5 % too fast as well. The stated uncertainties are of the noise alone: with `"noise"` and a model 5 % off, the errors of Mw were 24 times the stated ones and those of depth and time 7 times, and with a model 10 % off 38 and 12 to 13 times.
 - **A part that is no double couple** means nothing until other models give it too.
-- **A station whose fit is below 0, where that of all together is good, contradicts the solution** (in an event lost in noise many are): look at its components, leave it out by `station_settings` and see whether the mechanism moves. With the vertical of one station reversed, or its north and east exchanged, that station was below 0 in half of 480 runs and the worst in 9 of 10; the other stations never were below 0. These events, too, had Mw 4.0.
+- **A station whose fit is below 0, where that of all together is good, contradicts the solution** (in an event lost in noise many are): look at its components, leave it out by `station_settings` and see whether the mechanism moves. With the vertical of one station reversed, or its north and east exchanged, that station was the worst in 3 of 4 events and below 0 in 4 of 10; another one was below 0 in 3 of 100. A station well below the others, such as 60 % where they have more than 90 %, may have a dead channel: look at its records.
+- **A station whose records are too large** pulls the solution to itself, so that the others fit badly. With a gain 10 times too high it was the worst in only 1 of 10 events, and a good station was below 0 in 3 of 4; Mw was 0.2 and the mechanism 15° off, with a `PoorFitWarning` in 8 of 10. A gain twice too high put Mw 0.05 off without a warning. Leave out one station at a time: the fit was best without the bad one in all of 24 events with a gain of 10, and in 21 with a gain of 2. A station with 30 times the noise gives a `PoorFitWarning` too, but with `covariance="noise"` the mechanism stays right (1° off, 6° with the default).
+
+### Plot the fit {#plot}
+
+`greens.seismograms` makes the seismograms of a result. In the band of the inversion, records black and seismograms red:
+
+```{python}
+#| code-fold: true
+#| code-summary: "Plot code"
+#| fig-alt: "Twelve small panels, a station in each row and Z, N and E in the columns: the red seismograms lie on the black records."
+import matplotlib.pyplot as plt
+
+made = greens.seismograms(store, out, stations, quantity="velocity")
+fig, axes = plt.subplots(len(stations), 3, figsize=(8, 5), sharex=True, layout="constrained")
+for row, station in zip(axes, stations["station"]):
+    for ax, component in zip(row, "ZNE"):
+        for spool, style in ((records, "k-"), (made, "r--")):
+            patch = spool.select(station=station, channel=f"*{component}").pass_filter(time=(0.02, 0.1))[0]
+            seconds = (patch.get_array("time") - t0) / np.timedelta64(1, "s")
+            ax.plot(seconds, patch.data[0], style, linewidth=1)
+        ax.set(xlim=(0, 100), yticks=[], title=f"{station} {component}")
+fig.supxlabel("Time after the catalog's origin time (s)")
+plt.show()
+```
+
+The stated variance reduction is not that of these curves. It is of displacement, filtered forward in time from the origin time on, and of all stations together. With records longer than the red seismograms, an exact fit, stated as 100 %, came out at 91 % from such curves, as the filter acts at the ends of the short ones.
 
 ## Compute the Green's functions once {#store}
 
@@ -181,7 +216,7 @@ If a store of distant stations and high frequencies is too large to compute, an 
 
 ## Describe the noise {#noise}
 
-`covariance` decides how samples count, and how large the stated uncertainties are. The default, `"none"`, weighs every sample alike, by the largest one of the farthest station: its uncertainties are a rough guide. `"noise"` measures the noise in the records before the event, over four times `window_length` (the setting `noise_length`; stations without them are left out): its uncertainties are the best, 1 to 1.4 times too small. It is slow for windows of many samples: resample records of a high rate first. [Three others](#residuals) take the noise from the residuals.
+`covariance` decides how samples count, and what the stated uncertainties are. The default, `"none"`, weighs every sample alike, and states uncertainties only if you give the variance of the noise, the setting `data_variance`. They are smaller for a higher sampling rate, as every sample counts as a measurement of its own. `"noise"` measures the noise in the records before the event, over four times `window_length` (the setting `noise_length`; stations without them are left out): its uncertainties of the noise are the best. They are 1 to 1.4 times too small if the model is right and the source is at a trial depth and time; between them those of Mw and the tensor are about 2 times too small for a well-recorded event ([measurements](../about/isola.qmd#stated-errors)). It is slow for windows of many samples: resample records of a high rate first. [Three others](#residuals) take the noise from the residuals.
 
 ## Settings {#settings}
 
@@ -198,8 +233,8 @@ The other parameters, in `settings=`, in SI units. `seis.source.isola.SETTINGS` 
 | `receiver_depth` | None | Depth (m) of all receivers below the model's top; None: that of each sensor. |
 | `n_bootstrap` | 100 | Bootstrap resamples of the stations; 0 for none. None are made of a single station. |
 | `noise_length` | None | For `covariance="noise"`: seconds before the origin time in which the noise is measured; None: four times `window_length`. |
-| `n_samples` | 3000 | Samples of the tensor from which its uncertainties come, at least 2; none with the modes `"double_couple"` and `"fixed"`. |
-| `data_variance` | None | For `"none"`: variance of the noise (m²) in the filtered displacement; None: the square of the largest sample of the farthest station. |
+| `n_samples` | 3000 | Samples of the tensor from which its uncertainties come, at least 2; none with the modes `"double_couple"` and `"fixed"`, and no effect with `"none"` without `data_variance`. |
+| `data_variance` | None | For `"none"`: variance of the noise (m²) in the filtered displacement; None: no uncertainties. |
 | `correlation_time` | None | For `"exponential"`: time (s) over which the noise is correlated; None: 100 samples. |
 | `moving_window` | None | For `"nonstationary"`: window (s) in which the size of the residuals is taken; None: 301 samples. |
 | `regularization` | 0.01 | For `"toeplitz"`, `"nonstationary"` and `"noise"`: share of the largest variance that is added to the diagonal. |
@@ -247,7 +282,7 @@ By default the model begins at the ground of each station, so depths in it diffe
 
 ## Noise from the residuals {#residuals}
 
-These covariances invert twice, the second time with the noise of the first inversion's residuals. Their uncertainties are worse than those of `"noise"`:
+These covariances invert twice, the second time with the noise of the first inversion's residuals. Their uncertainties are worse than those of `"noise"`, here for the right model and a source at a trial depth and time:
 
 | `covariance` | Noise | Stated uncertainties |
 |---|---|---|

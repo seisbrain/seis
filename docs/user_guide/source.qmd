@@ -99,7 +99,7 @@ Outliers are left out parameter by parameter, so a fit can count in the Mw avera
 params.filter(regex=r"^event_id$|^n_stations$|_count$|_stations$")
 ```
 
-To choose the fits yourself, leave out rows of the table before you average: `source.source_parameters(fits[fits.snr >= 5])`. A table that you wrote to CSV needs `pd.read_csv(path, dtype={"location": str})`, or a location code of 00 comes back as 0.
+To choose the fits yourself, leave out rows of the table before you average: `source.source_parameters(fits[fits.snr >= 5])`. A table that you wrote to CSV needs `pd.read_csv(path, dtype={"location": str})`: a location code of 00 comes back as 0 otherwise, which `spectral_magnitudes` refuses.
 
 Write the averages into the catalog as `Mw` and `Me` magnitudes, with a station magnitude per fit and its weight in the average. To leave out events, leave out their fits:
 
@@ -145,6 +145,8 @@ The band can have gaps, so a corner between its ends is not necessarily well rec
 
 **t\* at a bound.** Where the spectrum asks for less (or more) attenuation than the limits of `t_star=` allow, `fits["t_star"]` equals the limit, and fc and the stress drop make up for it. Such a fit counts in the averages, as in SourceSpec. A station where it always happens points at its site or its response; with an `snr` below about 3 it can be noise. Leaving these fits out can make it worse. In 1,002 earthquakes near [Trona, California](../case-studies/trona-california.qmd), 29 % of the fits had t\* at the lower limit, under 1 % at some stations and 62 to 79 % at others. Without them the averages scattered more about their trend with magnitude: by 0.157 instead of 0.076 in log10 of fc, and by 0.343 instead of 0.205 in log10 of the stress drop.
 
+**The uncertainties of a fit are too small** to be error bars. They are those of least squares with independent values, but the values of a smoothed spectrum depend on each other: made-up fits scattered 2 to 5 times as much, and the true fc lay within one uncertainty in 5 to 9 % of them ([numbers](../about/source.qmd#method)). The averages use them as weights, and have the spread between the stations as their own.
+
 **Noise lowers the stress drop**, and the intervals don't show it, as it does so at every station: it adds to the spectrum above the corner. Averages of 20 made-up events of Mw 3 with fc = 8 Hz and t\* = 0.02 s, at eight stations with white noise:
 
 | Median `snr` | Stress drop, of the true one | Events with the true fc within two intervals |
@@ -167,11 +169,13 @@ fixed = source.fit_spectra(
 pd.DataFrame({"fc_free": fits.fc, "fc_fixed": fixed.fc, "misfit_free": fits.misfit, "misfit_fixed": fixed.misfit}).round(3).head()
 ```
 
+**Noise lowers the energy too.** In made-up events with a t\* of 0.02 to 0.08 s the median `energy` was 0.83 to 0.95 of the true one at an `snr` of about 16, and 0.66 to 0.77 at one of 4 to 5; the event's `me` came out up to 0.06 and 0.13 too low ([table](../about/source.qmd#energy-and-noise)).
+
 **Missing energy.** A fit with status 0 can have no radiated energy: `energy`, `me` and `apparent_stress` are NaN, and `energy_status` says why:
 
 | `energy_status` | Cause |
 |---|---|
-| 2 | fewer than two fitted frequencies with a finite noise spectrum |
+| 2 | fewer than two fitted frequencies with a finite noise spectrum, up to the last with a weight above 0.2 |
 | 3 | the noise window's energy is at least the signal's (noisy records, or other arrivals in the noise window) |
 | 4 | the integrals overflow |
 | 5 | the [spectral shape](#spectral-shape) has no finite energy (`n` at or near 1.5 or below) or a corner too gradual to evaluate |
@@ -279,7 +283,7 @@ table = source.clipped_traces([*saturated, *data.waveforms.select(station="S00[1
 table[table.clipped][["station", "channel", "starttime", "flat_samples"]]
 ```
 
-The column `patch` says which patch of the spool a row is of. `flat_samples` is the number of samples at the largest value of the channel or at the smallest, whichever is more.
+The column `patch` says which patch of the spool a row is of. A dead channel is not marked: its `flat_samples` is 0. `flat_samples` is the number of samples at the largest value of the channel or at the smallest, whichever is more.
 
 **Where a channel clips once, look at all its rows** with `flat_samples` above 1: short peaks reach full scale with a few samples only. In one test two records with 3 and 7 such samples were not marked, and gave an fc of 5.8 and 2.6 Hz where the other stations had 9.8 and 7.9.
 
@@ -341,6 +345,8 @@ broad = good.remove_response(inv, output="VEL", pre_filt=(0.15, 0.3, 40, 45), wa
 
 or keep the band inside them: `freqmin` at or above the second corner, `freqmax` at or below the third (`source.spectra(catalog, vel, freqmax=16)`). Otherwise `spectra` gives a `ResponseWarning`. It reads the attr `pre_filt` that `remove_response` writes, so it can't see the filter of records from a file or from ObsPy.
 
+**Records with few samples per second** are used up to 0.8 of their Nyquist frequency at most, whatever `freqmax` says (8 Hz at 20 samples/s, 40 Hz at 100): above it a digitizer's anti-alias filter falls off, and a fit would take that for attenuation. The filter of ObsPy's `decimate` falls off earlier, so give its records a `freqmax` of 0.6 of their Nyquist frequency. Used up to 0.8, those of a made-up event with fc = 4 Hz gave 7 times the true stress drop at 20 samples/s, and 36 to 71 times at 40.
+
 ## Peak ground motion
 
 `peak_ground_motion` gives the largest absolute value of each channel of each patch, with the patch's `starttime`, in the records' units (velocity records give PGV in m/s); `horizontal_peaks` combines the two horizontal components of each instrument as gmprocess does:
@@ -357,7 +363,7 @@ For PGA, convert first, without a water level: `acc = good.remove_response(inv, 
 
 Every function of this page that takes waveforms takes a `seis.Patch`, a `seis.Spool` ([Work with patches](patch.qmd)), the path of a file or an ObsPy stream, with the same values for the same records. `wood_anderson` gives a patch for a patch and a spool for the rest.
 
-A patch that states its units (the attr `data_units`) must have those the function reads: `spectra` and `wood_anderson` refuse `m/s^2` without `quantity="acceleration"`, and `local_magnitudes` anything but metres. Without stated units, as in ObsPy traces and most files, the samples are taken as they are.
+A patch that states its units (the attr `data_units`) must have those the function reads: `spectra` and `wood_anderson` refuse `m/s^2` without `quantity="acceleration"`, and `local_magnitudes` anything but metres. Without stated units, as in ObsPy traces and most files, the samples are taken as they are: ground velocity given to `local_magnitudes` makes magnitudes some 1.7 too low.
 
 The rows of `peak_ground_motion` and `clipped_traces` follow the patches of a file, which can be in another order than ObsPy's traces; their column `patch` is the place of each row's patch in the spool.
 

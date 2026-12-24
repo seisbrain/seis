@@ -278,7 +278,8 @@ def test_skipped_events_dropped_data_and_failures(dataset):
     assert frame["relocated"].iloc[:12].all() and not frame["relocated"].iloc[12:].any()
     why = frame["comment"].iloc[-1]
     assert why == (
-        "HypoDD: not relocated (no time of this event was left after the selection)"
+        "HypoDD: not relocated (no time of this event was left after the selection "
+        "(max_station_distance=200000 m))"
     ), why
     # One with times that no pair of min_obs has.
     few = dt.iloc[:2].assign(event_id_2="smi:local/far")
@@ -496,13 +497,13 @@ def test_data_without_channel_codes_are_used(dataset, function):
     bare = tables.replace(picks=tables.picks.assign(location="", channel=""))
     dt = hypodd.ph2dt_differential_times(bare, first, **PH)
     assert len(dt) == 1529 and (dt["channel"] == "").all()
+    # (its first top at the sensors, so that none is raised to it)
+    model = dataset.model.assign(depth=dataset.model["depth"].clip(lower=1.2))
 
     def run(stations):
         if function == "ph2dt":
             return hypodd.ph2dt_differential_times(bare, stations, **PH)
-        return hypodd.relocate(
-            tables, stations, dataset.model, differential_times=dt, **SMALL
-        )
+        return hypodd.relocate(tables, stations, model, differential_times=dt, **SMALL)
 
     out = _first_sensor_used(run, both)
     if function == "ph2dt":
@@ -635,6 +636,32 @@ def test_stations_without_an_elevation_are_at_sea_level(dataset):
     assert_same(out, relocate(sea, dt))
     others = dt[dt["station"] != table["station"][0]]
     assert_same(relocate(lost, others), relocate(table, others))
+
+
+def test_stations_below_the_model_are_named(dataset):
+    """A borehole sensor below the first top of the model is raised to it, which
+    a warning says; with the first top at the sensor it stays where it is."""
+    channels = channel_table(dataset.inventory)
+    first = channels["station"] == channels["station"][0]
+    dt = hypodd.ph2dt_differential_times(dataset.catalog, dataset.inventory, **PH)
+    deep = channels.assign(depth=channels["depth"].mask(first, 300.0))
+
+    def relocate(stations, rows, top=0.0):
+        model = dataset.model.assign(depth=dataset.model["depth"].clip(lower=top))
+        return hypodd.relocate(
+            dataset.catalog, stations, model, differential_times=rows, **SMALL
+        )
+
+    name = f"{channels['network'][0]}.{channels['station'][0]}"
+    says = rf"^1 station.* raised to it, by up to 300 m: write the first top.*: {name}$"
+    with pytest.warns(AdjustedWarning, match=says):
+        raised = relocate(deep, dt)
+    assert_same(raised, relocate(channels, dt))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", AdjustedWarning)
+        right = relocate(deep, dt, top=300.0)
+        relocate(deep, dt[dt["station"] != channels["station"][0]])
+    assert not np.array_equal(table(right)["depth"], table(raised)["depth"])
 
 
 def _relocated_with(monkeypatch, dataset, edit):
@@ -784,6 +811,14 @@ def test_solver(dataset):
     less = dd(*args, solver="lsqr", schedule=schedule)
     (few,), (many,) = map(condition_numbers, (out, less))
     assert 1.0 < few < many
+
+
+def test_a_changed_schedule_is_not_the_default(dataset, monkeypatch):
+    """The default stays as it is where ``SCHEDULE`` is changed in place."""
+    args = (dataset.catalog, dataset.inventory, dataset.model)
+    before = dd(*args, solver="lsqr")
+    monkeypatch.setitem(hypodd.SCHEDULE, "damping", 10.0)
+    assert_same(before, dd(*args, solver="lsqr"))
 
 
 def test_a_large_cluster_needs_lsqr():

@@ -36,7 +36,6 @@ struct Setup {
     weights: Array2<f64>,
     fmin: Array1<f64>,
     fmax: Array1<f64>,
-    distance: Array1<f64>,
     noise: Array3<f64>,
 }
 
@@ -50,7 +49,6 @@ impl Setup {
             weights,
             fmin: Array1::from_vec(vec![0.02, 0.0, 0.03, 0.02]),
             fmax: Array1::from_vec(vec![0.4, 0.5, 0.35, f64::INFINITY]),
-            distance: Array1::from_vec(vec![1.0, 9.0, 3.0, 2.0]),
             noise: Array3::from_shape_fn((NS, 3, 200), |(s, c, t)| {
                 ((t * 11 + s * 3 + c * 7) as f64 * 0.61).sin() * 0.05
             }),
@@ -63,7 +61,6 @@ impl Setup {
             weights: self.weights.view(),
             freq_min: self.fmin.view(),
             freq_max: self.fmax.view(),
-            distance: self.distance.view(),
             noise: Some(self.noise.view()),
             sampling_rate: SR,
         }
@@ -74,6 +71,7 @@ fn params() -> Params {
     Params {
         mode: Mode::Full,
         time_shift: [0.0, 2.0],
+        data_variance: Some(1.0),
         n_samples: 200,
         n_bootstrap: 5,
         seed: 11,
@@ -266,20 +264,18 @@ fn data_variance() {
         };
         run(&setup.inputs(), &mut Arrays(g.view()), &p).unwrap()
     };
-    // that of the farthest used station by default
-    let base = of(None);
-    let peak = (0..3)
-        .filter(|&c| setup.weights[[1, c]] > 0.0)
-        .flat_map(|c| base.data.slice(s![1, c, ..]).to_vec())
-        .fold(0.0f64, |m, v| m.max(v.abs()));
-    assert_eq!(format!("{base:?}"), format!("{:?}", of(Some(peak * peak))));
+    // the same fit without one, and no posterior
+    let (none, small) = (of(None), of(Some(1.0)));
+    assert_eq!(none.tensor, small.tensor);
+    assert_eq!(none.bootstrap, small.bootstrap);
+    assert!(none.samples.tensor.is_empty() && none.probability.iter().all(|p| p.is_nan()));
     // the posterior widens with the variance
     let spread = |o: &seis_isola::Output| {
         let at: Vec<f64> = o.samples.tensor.iter().map(|m| m[0]).collect();
         let mean = at.iter().sum::<f64>() / at.len() as f64;
         at.iter().map(|v| (v - mean).powi(2)).sum::<f64>()
     };
-    assert!(spread(&of(Some(1e6))) > spread(&base));
+    assert!(spread(&of(Some(1e6))) > spread(&small));
 }
 
 fn invalid(inp: &Inputs<'_>, g: &Array5<f64>, p: &Params) -> String {
@@ -381,18 +377,6 @@ fn rejects_bad_inputs() {
             &p
         )
         .contains("freqmin")
-    );
-    let d = Array1::from_vec(vec![-1.0; NS]);
-    assert!(
-        invalid(
-            &Inputs {
-                distance: d.view(),
-                ..inp
-            },
-            &g,
-            &p
-        )
-        .contains("distance")
     );
     assert!(
         invalid(

@@ -662,27 +662,36 @@ def test_a_station_without_coordinates_is_left_out(synthetic, two, column, value
     assert [h for h, _ in locate(unpicked, masked, 0)] == [h for h, _ in want]
 
 
-def test_delays_have_the_phases_of_the_picks(synthetic, two):
-    """``Pb``, a phase of its own nowhere here, is taken as P, for the delay as
-    for the pick; a phase that no pick can have is an error."""
+@pytest.mark.parametrize("name", ["Pg", "Pb"])
+@pytest.mark.parametrize("own_grid", [False, True])
+def test_a_delay_of_p_is_for_every_name_of_p(synthetic, two, name, own_grid):
+    """Picks named ``Pg``, a phase id, or ``Pb``, which is none, have it too, also
+    where the phase has grids of its own."""
     ds = synthetic
     code = two[0].picks[0].waveform_id.station_code
-    want = _corrections(quiet_locate(two, ds, delays=[(code, "P", 0.3)]))
-    got = _corrections(quiet_locate(two, ds, delays=[(code, "Pb", 0.3)]))
-    assert (got["time_correction"] == 0.3).any()
-    pd.testing.assert_frame_equal(got, want)
-    # one of the phase ids is for the picks of that code alone
-    pg = _corrections(quiet_locate(two, ds, delays=[(code, "Pg", 0.3)]))
-    assert pg["time_correction"].isna().all()
+    tables = T.to_tables(two)
+    hint = tables.picks["phase_hint"].replace("P", name)
+    named = tables.replace(picks=tables.picks.assign(phase_hint=hint))
+    grids = list(nll.travel_time_grids(ds.inventory, ds.model, grid_spacing=2000.0))
+    own = [g.update_attrs(phase=g.attrs["phase"].replace("P", name)) for g in grids]
+
+    def corrections(tables, grids):
+        kw = dict(grids=grids, delays=[(code, "P", 0.3)])
+        return _corrections(nll.locate(tables, ds.inventory, **kw))
+
+    want = corrections(tables, grids)
+    got = corrections(named, own if own_grid else grids)
+    assert (want["time_correction"] == 0.3).any() and (got["phase"] == name).any()
+    pd.testing.assert_series_equal(got["time_correction"], want["time_correction"])
 
 
 def test_delays_are_checked_before_the_catalog_is_read(synthetic):
     ds = synthetic
     for delays, match in (
-        ([("S000", "PP", 0.1)], "'PP' .* is no phase of a pick .* P, Pg, Pn, S,"),
-        ([("S000", "P", 0.1), ("S000", "Pb", 0.2)], "S000 P is given twice"),
+        # (as in Hypoinverse: no pick here has this name, and P is for all)
+        ([("S000", "Pg", 0.1)], "the phase must be 'P' or 'S', not 'Pg'"),
+        ([("S000", "p", 0.1)], "the phase must be 'P' or 'S', not 'p'"),
         ([("S000", "P")], "each entry is"),
-        ([("S000", "", 0.1)], "phase must be a code"),
         ([("S000", "P", math.inf)], "must be finite in size"),
         ([("S000", "P", 0.1), ("S000", "P", 0.2)], "given twice"),
     ):
@@ -890,7 +899,7 @@ def test_noisy_picks_fit_within_their_errors():
     assert messages(data, data.catalog) == {}
 
 
-def test_label_delays_cover_the_picked_labels_only():
+def test_every_label_of_a_station_has_its_delays():
     from seis.locate.nonlinloc._catalog import label_delays
 
     channels = pd.DataFrame(
@@ -901,8 +910,8 @@ def test_label_delays_cover_the_picked_labels_only():
         }
     )
     delays = {("A", "P"): 0.2, ("B", "S"): 0.4}
-    # B has no picks; both labels of A do
-    assert label_delays(delays, channels, ["XX_A_--", "XX_A_00", "XX_A_--"]) == [
-        ("XX_A_--", "P", 0.2),
-        ("XX_A_00", "P", 0.2),
-    ]
+    assert label_delays(delays, channels) == {
+        ("XX_A_--", "P"): 0.2,
+        ("XX_A_00", "P"): 0.2,
+        ("XX_B_--", "S"): 0.4,
+    }

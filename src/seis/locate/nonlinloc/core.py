@@ -205,7 +205,7 @@ def travel_time_grids(
     velocity_model: pd.DataFrame | Spool | str | os.PathLike,
     *,
     phases: Sequence[str] = ("P", "S"),
-    grid_spacing: float = 500.0,
+    grid_spacing: float | None = None,
     max_distance: float | None = None,
     max_depth: float = 40000.0,
     min_depth: float | None = None,
@@ -232,8 +232,12 @@ def travel_time_grids(
         (`seis.core.velocity.velocity_grid()`) or a file of one.
     phases : sequence of str, default ("P", "S")
         ``"P"``, ``"S"`` or both, the first arrivals.
-    grid_spacing : float, default 500.0
-        Spacing (m) of the distances and depths.
+    grid_spacing : float, optional
+        Spacing (m) of the distances and depths. Without it, a fiftieth of the
+        network's width (the longer side of the box around the stations), at
+        most 500 and at least 10, as finer grids of this ``margin`` and
+        ``max_depth`` would be too large; 500 with the ``grid_mode`` 3D and for
+        a single station.
     max_distance : float, optional
         Largest distance (m) from a station. Without it, the grids reach
         ``margin`` beyond the stations on every side.
@@ -298,7 +302,7 @@ def travel_time_grids(
         stations,
         velocity_model,
         phases=phases,
-        grid_spacing=positive("grid_spacing", grid_spacing),
+        grid_spacing=_optional_spacing(grid_spacing),
         max_distance=max_distance,
         max_depth=float(max_depth),
         min_depth=min_depth,
@@ -374,6 +378,8 @@ def _travel_time_grids(
         )
     xyz = np.column_stack([sx, sy, sources[:, 2]])
     if not three_d:
+        if grid_spacing is None:
+            grid_spacing = _WIDEST if mode == "3D" else _default_spacing(x, y)
         models, origin, spacings = _layer_inputs(
             velocity_model,
             x,
@@ -424,6 +430,24 @@ def _travel_time_grids(
         count=len(failed),
     )
     return Spool(out)
+
+
+#: The default ``grid_spacing`` (m) of a wide network, the smallest one, and how
+#: many of them a small network is wide.
+_WIDEST, _FINEST, _ACROSS = 500.0, 10.0, 50
+
+
+def _default_spacing(x: np.ndarray, y: np.ndarray) -> float:
+    """The ``grid_spacing`` (m) for stations at ``x`` and ``y`` (m)."""
+    width = float(max(np.ptp(x), np.ptp(y)))
+    if not width:  # (one station)
+        return _WIDEST
+    return min(max(width / _ACROSS, _FINEST), _WIDEST)
+
+
+def _optional_spacing(grid_spacing: float | None) -> float | None:
+    """The ``grid_spacing``, checked, or None for the default."""
+    return None if grid_spacing is None else positive("grid_spacing", grid_spacing)
 
 
 def _layer_inputs(
@@ -672,7 +696,7 @@ def locate(
     grids: Spool | Sequence[Patch] | None = None,
     vp_vs_ratio: float | None = None,
     delays: Sequence[tuple[str, str, float]] | pd.DataFrame | None = None,
-    grid_spacing: float = 500.0,
+    grid_spacing: float | None = None,
     margin: float = 30000.0,
     max_depth: float | None = None,
     pick_uncertainty: float = 0.05,
@@ -713,8 +737,10 @@ def locate(
         table with ``network``, ``station``, ``p_delay`` and ``s_delay``, such
         as that of `seis.locate.invert_velocity_model()`, or a list of
         ``(station, phase, delay)`` with the phase P or S.
-    grid_spacing : float, default 500.0
-        Spacing (m) of the travel-time grids of a layered model.
+    grid_spacing : float, optional
+        Spacing (m) of the travel-time grids of a layered model. Without it, a
+        fiftieth of the network's width, from 10 to 500, as in
+        `travel_time_grids()`.
     margin : float, default 30000.0
         How far the search reaches beyond the stations on every side (m).
         A 3D model, or 3D ``grids``, are searched whole.
@@ -772,7 +798,7 @@ def location_samples(
     grids: Spool | Sequence[Patch] | None = None,
     vp_vs_ratio: float | None = None,
     delays: Sequence[tuple[str, str, float]] | pd.DataFrame | None = None,
-    grid_spacing: float = 500.0,
+    grid_spacing: float | None = None,
     margin: float = 30000.0,
     max_depth: float | None = None,
     pick_uncertainty: float = 0.05,
@@ -924,7 +950,6 @@ def _locate(
     given = locals()
     T.check_input(catalog)
     names = (
-        "grid_spacing",
         "margin",
         "pick_uncertainty",
         "model_uncertainty",
@@ -962,7 +987,7 @@ def _locate(
     }
     station_delays = _delays.check_delays(() if delays is None else delays, vp_vs_ratio)
     pick_uncertainty = positive("pick_uncertainty", pick_uncertainty)
-    grid_spacing = positive("grid_spacing", grid_spacing)
+    grid_spacing = _optional_spacing(grid_spacing)
     margin = not_negative("margin", margin)
     if max_depth is not None:
         max_depth = float(max_depth)
@@ -1030,6 +1055,9 @@ def _locate(
         )
     shape, origin, sp = search_grid
     if grids is None:
+        if grid_spacing is None:
+            # (the original's grids have the spacing that they are given)
+            grid_spacing = _WIDEST if legacy else _default_spacing(ax, ay)
         # S times from the P grids with vp_vs_ratio, as NLLoc's GTFILES P
         phases = ["P"] if vp_vs_ratio is not None else ["P", "S"]
         if _is_3d(model):

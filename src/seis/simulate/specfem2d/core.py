@@ -809,7 +809,14 @@ def _plan(
     band = [middle / SPREAD, middle * SPREAD, middle]
     _specfem2d.check_quality(*mesh._arrays(), sh=sh, band=band)
     every = max(math.ceil(1 / (rate * COURANT * size["crossing_time"]) - 1e-9), 1)
-    first = min(_begin(k, s, fmax) for k, s in enumerate(sources))
+    begins = [_begin(k, s, fmax) for k, s in enumerate(sources)]
+    first = min(begins)
+    if first >= duration:
+        raise ValueError(
+            f"duration: must be more than {first:g} s, where the first pulse begins "
+            f"(that of sources[{begins.index(first)}]; delay and start are in s), "
+            f"got {duration:g}"
+        )
     before = max(math.ceil(-first * rate - 1e-9), 0)
     samples = before + math.floor(duration * rate + 1e-9) + 1
     steps = (samples - 1) * every + 1
@@ -1050,8 +1057,8 @@ def simulate(
         If ``mesh`` is not a `Mesh` or ``receivers`` not one of the three kinds.
     ValueError
         For a bad argument, a source or receiver outside the mesh, a source
-        with too much above the mesh's highest frequency, or a run beyond
-        ``max_memory``.
+        with too much above the mesh's highest frequency, a run that ends
+        before the first pulse begins, or one beyond ``max_memory``.
 
     Notes
     -----

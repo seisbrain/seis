@@ -30,6 +30,9 @@ def frozen(value, dtype) -> np.ndarray:
 #: over that before. The time step shrinks with it.
 SLIMMEST = 0.35
 
+#: The share of a body's area that may have the wrong material.
+WRONG = 0.25
+
 #: How often every corner is moved, and how many corners away from an outline
 #: they still are.
 SWEEPS, REACH = 60, 4
@@ -429,7 +432,7 @@ def mesh(
     columns are as narrow as the slowest layer and the steepest line need.
     A body is either a block of elements bent to its outline or all elements with
     their middle in it, whichever leaves less area wrong; corners move only as far
-    as the elements keep a good shape.
+    as the elements keep a good shape. At least two elements should fit across it.
 
     Each layer has elements of one height from top to bottom. So below a soft
     body start a new layer of the same rock, and avoid layers with a thin end,
@@ -458,8 +461,9 @@ def mesh(
         If ``section`` is not a `Section`.
     ValueError
         If ``elements_per_wavelength`` is below 1, the mesh would have more
-        than 4,000,000 elements, or a body is too small for them, or would touch
-        the surface or another body that its outline does not reach.
+        than 4,000,000 elements, or a body is too small for them, would have the
+        wrong material in more than a quarter of its area, or would touch the
+        surface or another body that its outline does not reach.
     """
     if not isinstance(section, Section):
         raise TypeError(
@@ -514,22 +518,37 @@ def mesh(
     material = np.broadcast_to(material[:, None], (len(material), columns)).copy()
     if section.bodies:
         rails = dict(zip(np.append(0, np.cumsum(rows)).tolist(), lines, strict=True))
-        x, depth = _fit(section, x, depth, material, rails, slowest / fmax)
+        waves = slowest / fmax
+        (x, depth), material = _fit(section, x, depth, material, rails, waves)
     return Mesh(
         x=x, depth=depth, material=material, materials=materials, max_frequency=fmax
     )
 
 
 def _fit(section, x, depth, material, rails, waves):
-    """Give the elements in the bodies their materials, and move the corners
-    around them onto the outlines, as far as the elements stay well shaped.
-    Corners on the lines of the layers (``rails``, by row) stay on them, and
-    those of the outer sides stay there. ``waves`` are the shortest
-    wavelengths of the materials, the most that an element may be long."""
+    """The corners, moved onto the outlines of the bodies as far as the
+    elements stay well shaped, and the materials of the elements. Corners on
+    the lines of the layers (``rails``, by row) stay on them, and those of the
+    outer sides stay there. ``waves`` are the shortest wavelengths of the
+    materials, the most that an element may be long."""
     p = np.array([x, depth])
-    most = waves[material]
     bodies = [_clipped(b, section, rails) for b in section.bodies]
-    ways = []
+    # the rows of their materials, -1 for a cavity
+    solid = np.array([b.material is not None for b in bodies])
+    rows = np.where(solid, len(section.layers) + np.cumsum(solid) - 1, -1)
+
+    def laid(ways):
+        """The corners with some of the bodies in the mesh, the materials, and
+        the body that each element is of (-1: none)."""
+        whose, most = np.full(material.shape, -1), waves[material]
+        for n, (inside, _, _) in ways.items():
+            whose[inside] = n
+            if rows[n] >= 0:
+                most[inside] = np.minimum(most[inside], waves[rows[n]])
+        made = np.where(whose < 0, material, rows[whose])
+        return _moved(p, ways.values(), rails, most, made >= 0), made, whose
+
+    ways = {}
     for n, b in enumerate(bodies):
         # a block of elements bent onto the outline, or the elements inside
         tries = [_steps(p, b)]
@@ -540,8 +559,8 @@ def _fit(section, x, depth, material, rails, waves):
             )
         if (block := _block(p, b, rails)) is not None:
             tries.insert(0, block)
-        wrong = [_mismatch(_moved(p, [t], rails, most), b, t[0]) for t in tries]
-        ways.append(tries[int(np.argmin(wrong))])
+        wrong = [_mismatch(laid({n: t})[0], b, t[0])[0] for t in tries]
+        ways[n] = tries[int(np.argmin(wrong))]
         met = None
         if ways[n][0][0].any() and not np.any(b.depth <= np.interp(b.x, *rails[0])):
             met = "the surface"
@@ -554,13 +573,16 @@ def _fit(section, x, depth, material, rails, waves):
                 f"bodies[{n}]: would touch {met} in the mesh, though its outline does "
                 "not; take smaller elements (a higher elements_per_wavelength)"
             )
-    number = len(section.layers)
-    for b, way in zip(bodies, ways, strict=True):
-        material[way[0]] = -1 if b.material is None else number
-        if b.material is not None:
-            most[way[0]] = np.minimum(most[way[0]], waves[number])
-        number += b.material is not None
-    return _moved(p, ways, rails, most, material >= 0)
+    p, made, whose = laid(ways)
+    for n, b in enumerate(bodies):
+        wrong, own = _mismatch(p, b, whose == n, bodies[n + 1 :])
+        if wrong > WRONG * own:
+            raise ValueError(
+                f"bodies[{n}]: would be {np.count_nonzero(whose == n)} elements, with "
+                "more than a quarter of its area wrong; leave it out, or take smaller "
+                "elements, at least two across it (a higher elements_per_wavelength)"
+            )
+    return p, made
 
 
 def _clipped(b: Body, section, rails) -> Body:
@@ -691,9 +713,10 @@ def _block(p, b: Body, rails):
     return inside, held, goal
 
 
-def _mismatch(p, b: Body, inside) -> float:
+def _mismatch(p, b: Body, inside, later=()) -> tuple[float, float]:
     """The area that is in the body but not in its elements or the other way
-    round, from points spread over each element."""
+    round, and that of the body, both without what ``later`` ones cover: from
+    points spread over each element."""
     c = [p[:, :-1, :-1], p[:, :-1, 1:], p[:, 1:, 1:], p[:, 1:, :-1]]
     low, high = (
         np.array([f(b.x), f(b.depth)])[:, None, None] for f in (np.min, np.max)
@@ -701,26 +724,28 @@ def _mismatch(p, b: Body, inside) -> float:
     close = np.all((np.max(c, axis=0) >= low) & (np.min(c, axis=0) <= high), axis=0)
     close |= inside
     c = [a[:, close] for a in c]
-    a, d = c[1] - c[0], c[3] - c[0]
-    area = np.abs(a[0] * d[1] - a[1] * d[0])
-    wrong = np.zeros(area.shape)
+    a, d = c[2] - c[0], c[3] - c[1]
     spots = (np.arange(8) + 0.5) / 8
+    area = 0.5 * np.abs(a[0] * d[1] - a[1] * d[0]) / len(spots) ** 2
+    wrong, own = np.zeros((2, *area.shape))
     for r in spots:
         for t in spots:
             at = (1 - r) * (1 - t) * c[0] + r * (1 - t) * c[1] + r * t * c[2]
             at += (1 - r) * t * c[3]
-            wrong += b._holds(*at) != inside[close]
-    return float(np.sum(area * wrong) / len(spots) ** 2)
+            here = b._holds(*at)
+            for other in later:
+                here &= ~other._holds(*at)
+            wrong += here != inside[close]
+            own += here
+    return float(np.sum(area * wrong)), float(np.sum(area * own))
 
 
-def _moved(p, ways, rails, most, kept=None):
+def _moved(p, ways, rails, most, kept):
     """The corners after those held by the bodies moved to their goals."""
     held, goal = np.zeros(p.shape[1:], dtype=bool), p.copy()
     for _, mine, places in ways:
         held |= mine
         goal[:, mine] = places[:, mine]
-    if kept is None:
-        kept = np.ones(ways[0][0].shape, dtype=bool)
     # the others follow them, in a window as wide as the bodies again
     rows, columns = (np.flatnonzero(held.any(axis=a)) for a in (1, 0))
     window = []

@@ -15,6 +15,7 @@ from seis.associate._picks import (
     prepare,
     relative_inputs,
     warn_depth_edges,
+    warn_no_event,
 )
 from seis.citations import cite
 from seis.core import _warn
@@ -389,6 +390,8 @@ def run(
         legacy_real=legacy_real,
         **params,
     )
+    if not len(out["time"]):
+        warn_no_event(prepared, options)
     _warn_events(out)
     event = out["pick_event"]
     origins, arrivals = new_associations(

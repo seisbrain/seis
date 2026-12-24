@@ -15,6 +15,7 @@ from seis.associate._picks import (
     prepare,
     relative_inputs,
     warn_depth_edges,
+    warn_no_event,
 )
 from seis.associate.octo.models import (
     THREE_D_ALTERNATIVE,
@@ -211,6 +212,8 @@ def run(
         time_before=time_before,
         **params,
     )
+    if not len(out["time"]):
+        warn_no_event(prepared, options)
     # (an event is at the centre of a node no larger than this)
     node = params.get("min_node_size_location", SETTINGS["min_node_size_location"])
     x, y = out["x"], out["y"]

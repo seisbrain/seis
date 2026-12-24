@@ -29,7 +29,12 @@ from seis.core.stations import (
 )
 from seis.core.times import from_seconds, seconds_since, to_datetime64
 from seis.core.velocity import layered_model
-from seis.warnings import MissingStationWarning, PickSkippedWarning, SearchEdgeWarning
+from seis.warnings import (
+    EventSkippedWarning,
+    MissingStationWarning,
+    PickSkippedWarning,
+    SearchEdgeWarning,
+)
 
 #: Depth ranges below this (m) were probably meant in km.
 _SHORT_RANGE = 500.0
@@ -118,6 +123,28 @@ def station_places(channels: pd.DataFrame) -> pd.DataFrame:
     elevation at sea level, with a ``key`` column, ``NET.STA``, and a new index."""
     places = at_sea_level(channels).reset_index(drop=True)
     return places.assign(key=places["network"] + "." + places["station"])
+
+
+def warn_no_event(prepared: Prepared, minima: dict) -> None:
+    """
+    For a run without an event, one `seis.warnings.EventSkippedWarning` where the
+    picks can make none: all stations' P and S picks, one each, are fewer than one of
+    the ``minima`` (``min_p_picks``, ``min_s_picks``, ``min_picks``).
+    """
+    station, kind = prepared.station[prepared.use], prepared.kind[prepared.use]
+    p, s = (len(np.unique(station[kind == phase])) for phase in "PS")
+    for option, most, what in (
+        ("min_p_picks", p, "P picks"),
+        ("min_s_picks", s, "S picks"),
+        ("min_picks", p + s, "picks"),
+    ):
+        if most < minima[option]:
+            _warn.warn(
+                EventSkippedWarning,
+                f"no event: the largest possible group has {most} {what}, "
+                f"{option} is {minima[option]}",
+            )
+            return
 
 
 @dataclass(frozen=True)

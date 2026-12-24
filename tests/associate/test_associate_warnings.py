@@ -7,6 +7,7 @@ from __future__ import annotations
 import warnings
 
 import numpy as np
+import pandas as pd
 import pytest
 
 import seis.associate.octo as octo
@@ -199,6 +200,33 @@ def test_a_pair_of_velocities_that_is_none(program):
             program(picks, ds.inventory, pair)
     out, said = run(program, picks, ds.inventory, [6000, 3500])
     assert len(out.events) == 1 and said == {}
+
+
+@pytest.mark.parametrize("program", [octo.associate, associate_at_40_km])
+def test_picks_that_can_make_no_event(program):
+    """Four stations have at most 8 picks of an event."""
+    ds, picks = synthetic(n_stations=4)
+    given = picks, ds.inventory, V
+    out, said = run(program, *given, min_picks=9)
+    assert len(out.events) == 0
+    message = "no event: the largest possible group has 8 picks, min_picks is 9"
+    assert said == {EventSkippedWarning: message}
+    _, said = run(program, *given, min_picks=4, min_s_picks=5)
+    assert "4 S picks, min_s_picks is 5" in said[EventSkippedWarning]
+    _, said = run(program, picks[picks["phase_hint"] == "S"], *given[1:], min_picks=4)
+    assert "0 P picks, min_p_picks is 3" in said[EventSkippedWarning]
+    out, said = run(program, *given, min_picks=8)
+    assert len(out.events) == 5 and said == {}
+
+
+@pytest.mark.parametrize("program", [octo.associate, associate_at_40_km])
+def test_quiet_where_there_is_no_event(program):
+    """Picks of enough stations, but at times that fit no event."""
+    ds, picks = synthetic(n_events=1)
+    apart = pd.to_timedelta(np.arange(len(picks)) * 10, unit="min")
+    picks = picks.assign(time=picks["time"] + apart)
+    out, said = run(program, picks, ds.inventory, V)
+    assert len(out.events) == 0 and said == {}
 
 
 def test_depth_edges():

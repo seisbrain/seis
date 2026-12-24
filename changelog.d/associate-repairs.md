@@ -1,5 +1,6 @@
 ### Added
 
+- `octo.associate` and `real.associate` give an `EventSkippedWarning` where no event is found because the picks can make none: `no event: the largest possible group has 8 picks, min_picks is 10`, as with four stations.
 - The `SearchEdgeWarning` of `octo.associate` also counts the events at the edge of the area searched. An event beyond the `margin` came out there, 10 to 60 km off, mostly without a word.
 
 ### Changed

@@ -280,7 +280,7 @@ def test_an_example_of_the_original():
             "density": [2200.0, 2500.0, 2700.0],
         }
     )
-    soft = {"vp": 2200.0, "vs": 1343.375, "density": 2200.0}
+    soft = {"velocity_p": 2200.0, "velocity_s": 1343.375, "density": 2200.0}
 
     # the example's mesh: 160 columns, 40 rows in each layer
     x = np.linspace(0.0, 4000.0, 161)
@@ -289,7 +289,8 @@ def test_an_example_of_the_original():
     rows = [a + part * (b - a) for a, b in itertools.pairwise(edges)]
     material = np.repeat([0, 1, 2], 40)[:, None] * np.ones(160, dtype=int)
     material[40:80, 118:140] = 3  # x = 2950 to 3500 m
-    table = pd.concat([rocks, pd.DataFrame([soft])], ignore_index=True)
+    row = {"vp": soft["velocity_p"], "vs": soft["velocity_s"], "density": 2200.0}
+    table = pd.concat([rocks, pd.DataFrame([row])], ignore_index=True)
     table = table.assign(qp=np.inf, qs=np.inf)
     depth = np.vstack([*rows, edges[-1:]])
     theirs = sf2.Mesh(np.tile(x, (121, 1)), depth, material, table, 20.0)

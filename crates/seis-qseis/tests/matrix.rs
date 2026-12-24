@@ -28,14 +28,11 @@ const SOURCE_DEPTH: f64 = 8000.0;
 /// A receiver at the surface, and one level with the source (`lvl`).
 const RECEIVER_DEPTHS: [f64; 2] = [0.0, SOURCE_DEPTH];
 /// The distances of the level receiver. At one depth nothing but QSEIS's
-/// Gaussian wavenumber taper damps the near field, which it smooths over
-/// half a wavelength at the Nyquist frequency, of S in these solid layers
-/// (0.87 km at 4 samples a second, QSEIS item 15): 3 km from the source
-/// the engines differ by up to 34 % of the peak, 10 km from it by 4 %, and
-/// hspec96's statics have known limits there (against Mindlin, 14 % off
-/// 1 km from the source in 450 s windows and 26 % in 10 s at
-/// `alp = ln 2`; hspec96 item 16). Beyond 100 km the depths matter little
-/// and the cells cost the most.
+/// Gaussian wavenumber taper ends the sum (QSEIS item 15), so nearer
+/// distances take long, and hspec96's statics have known limits there
+/// (against Mindlin, 14 % off 1 km from the source in 450 s windows and
+/// 26 % in 10 s at `alp = ln 2`; hspec96 item 16). Beyond 100 km the depths
+/// matter little and the cells cost the most.
 const LEVEL_DISTANCES: [f64; 2] = [30e3, 100e3];
 const DISTANCES: [f64; 6] = [3e3, 10e3, 30e3, 100e3, 300e3, 1000e3];
 const WINDOWS: [f64; 4] = [10.0, 30.0, 100.0, 450.0];

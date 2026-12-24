@@ -53,7 +53,7 @@ pub fn median(x: &[f64]) -> f64 {
                 between[..n].select_nth_unstable_by(half - below, f64::total_cmp);
             let last = lower.iter().copied().max_by(f64::total_cmp);
             return match last {
-                Some(last) if x.len() % 2 == 0 => 0.5 * (last + *upper),
+                Some(last) if x.len().is_multiple_of(2) => 0.5 * (last + *upper),
                 _ => *upper,
             };
         }

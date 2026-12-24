@@ -129,14 +129,17 @@ impl Characteristic {
         };
         let less = || x.iter().map(|v| v - level).collect::<Vec<_>>();
         let windows = |sta: f64, lta: f64| -> Result<(usize, usize), PickError> {
-            let n = (samples("sta", sta, r, 1)?, samples("lta", lta, r, 1)?);
-            if sta >= lta {
+            let (s, l) = (samples("sta", sta, r, 1)?, samples("lta", lta, r, 1)?);
+            if s >= l {
                 return Err(PickError::param(
                     "sta",
-                    format!("must be shorter than lta ({lta} s), got {sta} s"),
+                    format!(
+                        "must be shorter than lta ({lta} s), got {sta} s: \
+                         {s} and {l} samples at {r} Hz"
+                    ),
                 ));
             }
-            Ok(n)
+            Ok((s, l))
         };
         let warm = match self {
             Self::Classic { sta, lta } => {
@@ -277,6 +280,16 @@ mod tests {
             let e = Characteristic::Recursive { sta, lta }.of(&x, 100.0);
             assert!(e.unwrap_err().to_string().contains("shorter than lta"));
         }
+        // Different in seconds, the same in samples: a ratio of 1 everywhere.
+        let windows = Characteristic::Classic {
+            sta: 0.1,
+            lta: 0.11,
+        };
+        assert_eq!(
+            windows.of(&x, 10.0).unwrap_err().to_string(),
+            "invalid parameter sta: must be shorter than lta (0.11 s), got 0.1 s: 1 and 1 samples at 10 Hz"
+        );
+        assert!(windows.of(&x, 100.0).is_ok());
     }
 
     #[test]

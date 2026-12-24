@@ -701,9 +701,10 @@ mod tests {
             let fine = finer.read(x.as_slice().unwrap(), &mut work);
             assert_eq!(fine.len(), (part.1 - 1) * FINER + 1);
             let first = wave(part.0 as f64 / fs);
-            for k in more.0 * FINER..=(part.1 - 1 - more.1) * FINER {
+            let read = more.0 * FINER..=(part.1 - 1 - more.1) * FINER;
+            for (k, v) in fine.iter().enumerate().filter(|(k, _)| read.contains(k)) {
                 let at = (part.0 as f64 + k as f64 / FINER as f64) / fs;
-                let off = (fine[k] + first - wave(at)).abs();
+                let off = (v + first - wave(at)).abs();
                 assert!(
                     off < if k % FINER == 0 { 1e-12 } else { 3e-3 },
                     "{k}: {off}"

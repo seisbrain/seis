@@ -82,6 +82,8 @@ pd.DataFrame({name: t["dvv"] for name, t in tables.items()}).assign(truth=truth)
 
 How each one works: [About waveform processing](../about/waveform.qmd#velocity-changes-dvv).
 
+For a change of `x`, `mwcs`, `wcc` and `dtw` give the slope of the delays, `x / (1 + x)`: 0.0741 for 0.08, and almost `x` for the small changes that are usual. `stretching` gives `x`.
+
 `max_dvv` is the largest change to look for. A change beyond it comes out too small from `dtw`, without a word: with 0.02, changes of 0.03 and 0.05 came out as 0.020 and 0.017. Choose it well above what you expect. For `wcc` you must give it: a window whose search goes beyond half a period can take the correlation peak of the next one (a skipped cycle), and dv/v then comes out with a wrong sign at a high `cc`. A `RiskySettingWarning` names the largest `max_dvv` that is safe. A larger change than that needs `dtw`, earlier lags or lower frequencies.
 
 ## See whether a value is good

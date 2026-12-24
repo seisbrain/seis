@@ -238,7 +238,7 @@ print(at.data.item(), "s at 50 km from a source at 10 km")
 | `max_depth` | 100000 | Largest depth (m), rounded up to the next node: of the table below the model's surface, of the grids below sea level. |
 | `receiver_depth` | 0 | Of the table: depth of the station (m below the model's surface). |
 | `datum` | none | Of the grids: [the model's surface](#datum). An event must be below the top of every grid, so for events above sea level give a `datum` above them all. |
-| `projection` | none | Of the grids: the map projection of the stations; without it, one around their middle. |
+| `projection` | none | Of the grids: the map projection of the stations; without it, [NonLinLoc's](nonlinloc.qmd#settings) around their middle. |
 
 : Options of the table and the grids {tbl-colwidths="[20,14,66]"}
 

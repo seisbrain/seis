@@ -18,7 +18,7 @@ from obspy.signal.cross_correlation import (
 )
 from seis._seis import xcorr as _xcorr
 from shared import make_synthetic
-from waveform_helpers import RATE, dataset_with_waveforms, shifted_pair
+from waveform_helpers import RATE, dataset_with_waveforms, shifted_pair, wavelet
 
 import seis
 import seis.io as sio
@@ -36,7 +36,8 @@ from seis.core._relative import (
 from seis.core.stations import channel_table
 from seis.core.tables import to_tables
 from seis.examples import DEFAULT_MODEL
-from seis.warnings import MissingWaveformWarning
+from seis.examples import make_synthetic as make_example
+from seis.warnings import MissingWaveformWarning, RiskySettingWarning
 
 KEYS = ["event_id_1", "event_id_2", "network", "station", "phase"]
 BEST = {"settings": {"combine": "best"}}
@@ -161,6 +162,41 @@ def test_synthetic_catalog_with_noise_and_filters():
         m = out.merge(truth, on=KEYS, suffixes=("", "_true"))
         assert len(m) == len(truth)
         assert np.abs(m["dt"] - m["dt_true"]).max() < 0.005, kw
+
+
+def test_p_windows_that_reach_s():
+    """Stations over a shallow swarm, whose S waves are on the vertical component
+    too: a window with both in it measures neither of them."""
+    swarm = dict(station_radius=4000.0, event_radius=500.0, depth_range=(3e3, 4e3))
+    catalog = make_example(n_events=4, n_stations=4, **swarm).catalog
+    truth = catalog_differential_times(catalog)
+    t = np.arange(400) / RATE - 1.0  # (s after P)
+    records = [
+        seis.Patch.from_timeseries(
+            wavelet(t, 8.0) + wavelet(t - (s - p).total_seconds()),
+            start=p - pd.Timedelta(1, "s"),
+            step=1 / RATE,
+            channel=f"XX.{station}..HHZ",
+        )
+        for (_, station), p, s in catalog.picks.pivot(
+            index=["event_id", "station"], columns="phase_hint", values="time"
+        ).itertuples()
+    ]
+
+    def off(post):
+        out = wf.correlation_differential_times(
+            catalog, records, components={"P": "Z"}, post=post
+        )
+        both = out.merge(truth, on=KEYS)
+        assert len(both) == 24
+        return np.abs(both["dt_x"] - both["dt_y"]).max()
+
+    said = r"post=1 s: 16 of 16 P window\(s\) reach .* first 0\.\d+ s .* smaller post"
+    with pytest.warns(RiskySettingWarning, match=said):
+        assert off(1.0) > 0.05
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert off(0.2) < 1e-4
 
 
 def test_pair_selection_and_components():

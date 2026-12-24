@@ -643,6 +643,26 @@ def test_events_of_stations(data, detections):
     assert detect.associate(twice, detectors) is ex.catalog
 
 
+def test_which_events_are_known(data, detections):
+    """Those that the detectors were made of. The others of a catalog come back as
+    new ones, which their author tells from those that were given."""
+    ex, records, detectors = data
+    half = ex.catalog.select(ex.catalog.events["event_id"][::2])
+    made = dh.make(half, records, records)
+    found = detect.associate(detect.scan(records, made), made)
+    new = found.select(found.events.query("author == 'seis/detect'")["event_id"])
+    assert len(found.events) == len(half.events) + len(new.events)
+    true = ex.truth["time"][ex.truth["known"]]
+    assert (dh.matched(true, new.origins["time"]) >= 0).sum() == 4
+    # The detections of two days, one after the other, are those of one scan.
+    whole = detect.associate(detections, detectors)
+    new = whole.events.query("author == 'seis/detect'")
+    assert len(new) == len(whole.events) - 8
+    days = [detections[:40], detections[40:].reset_index(drop=True)]
+    again = detect.associate(pd.concat(days), detectors)
+    assert again.events["event_id"].tolist() == whole.events["event_id"].tolist()
+
+
 def test_the_statistic_checks_the_waveforms():
     t = np.arange(50) / 50.0
     wave = np.sin(2 * np.pi * 4 * t)

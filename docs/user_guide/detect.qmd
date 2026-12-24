@@ -82,12 +82,16 @@ A detector needs all its channels: where one is missing it does not run, and a w
 
 ```{python}
 catalog = detect.associate(detections, detectors, min_stations=3)
-new = catalog.select(catalog.events["event_id"][len(ex.catalog.events):])
+new = catalog.select(catalog.events.query("author == 'seis/detect'")["event_id"])
 print(len(ex.catalog.events), "known events and", len(new.events), "new ones")
 new.origins[["event_id", "time", "time_uncertainty", "associated_station_count"]].tail(3)
 ```
 
-Two stations are the default. With `min_stations=1` every detection is an event of its own, but for those within `max_time_difference` (1 s) of a known event: they are that one. The time of an event of one station has no uncertainty. The catalog has the known events, unchanged, and behind them the new ones. A new event starts at the place of the known one that it is most like, with P and S picks and a magnitude, each with its uncertainty (a pick's comes from the picks of the known events, so it is missing where they state none; a magnitude's is too large if the known events are at several places). The magnitude comes from the size of the waves, one unit for a factor of ten: that suits local magnitudes, not Mw. The known events need theirs for that, so measure them first ([`local_magnitudes`](source.qmd)). The result is event tables; `seis.core.to_catalog(catalog)` makes an ObsPy catalog of them.
+Two stations are the default. With `min_stations=1` every detection is an event of its own, but for those within `max_time_difference` (1 s) of a known event: they are that one. The time of an event of one station has no uncertainty.
+
+The catalog has the known events, unchanged, and behind them the new ones, whose author is `seis/detect`. Only the events that `make_detectors` was given count as known: others of your catalog come back as new ones. If you scan several days one after the other, join their detections with `pd.concat` and call `associate` once.
+
+A new event starts at the place of the known one that it is most like, with P and S picks and a magnitude, each with its uncertainty (a pick's comes from the picks of the known events, so it is missing where they state none; a magnitude's is too large if the known events are at several places). The magnitude comes from the size of the waves, one unit for a factor of ten: that suits local magnitudes, not Mw. The known events need theirs for that, so measure them first ([`local_magnitudes`](source.qmd)). The result is event tables; `seis.core.to_catalog(catalog)` makes an ObsPy catalog of them.
 
 ```{python}
 #| code-fold: true

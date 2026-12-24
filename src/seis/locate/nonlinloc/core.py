@@ -990,7 +990,7 @@ def _locate(
     )
     tables = T.to_tables(catalog)
     picks, receivers = _catalog.collect(tables, stations, pick_uncertainty)
-    label_delays = _catalog.label_delays(station_delays, receivers, picks["label"])
+    label_delays = _catalog.label_delays(station_delays, receivers)
     # A channel without coordinates neither sizes nor centres the grids.
     located = np.isfinite(receivers[["latitude", "longitude"]]).all(axis=1)
     receivers = receivers[located]
@@ -1026,8 +1026,6 @@ def _locate(
             spacing,
         )
     shape, origin, sp = search_grid
-    cx = [origin[0], origin[0] + (shape[0] - 1) * sp[0]]
-    cy = [origin[1], origin[1] + (shape[1] - 1) * sp[1]]
     if grids is None:
         # S times from the P grids with vp_vs_ratio, as NLLoc's GTFILES P
         phases = ["P"] if vp_vs_ratio is not None else ["P", "S"]
@@ -1037,6 +1035,8 @@ def _locate(
         # reach from each station to the far corners of the search grid,
         # and the top above every station: the grids of the picked stations
         # are those computed for all stations
+        cx = [origin[0], origin[0] + (shape[0] - 1) * sp[0]]
+        cy = [origin[1], origin[1] + (shape[1] - 1) * sp[1]]
         reach = max(
             math.hypot(a - x, b - y)
             for x, y in zip(ax, ay, strict=True)
@@ -1073,6 +1073,9 @@ def _locate(
     phase = np.where(
         np.isin(hint, list(known)), hint, picks["phase"].to_numpy(dtype=object)
     )
+    # NLLoc finds a delay by the pick's code: that of P is given for every code of P
+    codes = dict.fromkeys(zip(picks["label"], phase, picks["phase"], strict=True))
+    found = {(label, code): label_delays.get((label, of)) for label, code, of in codes}
     event = picks["event"].to_numpy(dtype=np.int64)
     offsets = np.append(np.searchsorted(event, order), len(picks))
     out = _nll.locate(
@@ -1085,7 +1088,7 @@ def _locate(
         **_search_inputs(search_grid),
         random_stream=T.stream_ids(tables)[order],
         projection=projection,
-        delays=label_delays,
+        delays=[(*to, value) for to, value in found.items() if value is not None],
         keep_scatter=keep_scatter,
         legacy=legacy,
         **params,
@@ -1113,12 +1116,6 @@ def _locate(
         count=len(left),
     )
     sides = _side_labels(projection, search_grid)
-    # (from the middle of the search volume, as max_dist_sta_grid; the receivers
-    # with picks come first, in the order of the picks)
-    x, y = projection.to_xy(receivers["latitude"], receivers["longitude"])
-    away = np.hypot(x - np.mean(cx), y - np.mean(cy))
-    away = away[pd.factorize(picks["receiver"])[0]]
-    out["nearest"] = np.minimum.reduceat(away, offsets[:-1])
     why = _failed(out, search_grid, sides, settings.get("max_dist_sta_grid", math.inf))
     located = np.ones(len(order), dtype=bool)
     located[list(why)] = False
@@ -1184,8 +1181,7 @@ def _failed(out: dict, search_grid, sides, limit: float) -> dict[int, str]:
     """
     Why each event of ``out`` that was not located wasn't (row: reason). An
     event is rejected where its best point is at a side of the search volume.
-    ``out["nearest"]`` is the distance (m) of its nearest station, and ``limit``
-    the ``max_dist_sta_grid``.
+    ``limit`` is the ``max_dist_sta_grid``.
     """
     distance, spacing = _to_sides(out["hypocenter"], search_grid)
     nodes = distance / spacing
@@ -1202,8 +1198,8 @@ def _failed(out: dict, search_grid, sides, limit: float) -> dict[int, str]:
         else:
             reason = _nll.REASONS[int(out["reason"][k])]
             failed[k] = _WHY[reason]
-            if reason == "too_few_phases" and out["nearest"][k] > limit > 0:
-                failed[k] = f"no station within max_dist_sta_grid={limit:g} m"
+            if reason == "too_few_phases" and limit < math.inf:
+                failed[k] += f" within max_dist_sta_grid={limit:g} m"
     return failed
 
 

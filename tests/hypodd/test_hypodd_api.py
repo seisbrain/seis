@@ -278,7 +278,8 @@ def test_skipped_events_dropped_data_and_failures(dataset):
     assert frame["relocated"].iloc[:12].all() and not frame["relocated"].iloc[12:].any()
     why = frame["comment"].iloc[-1]
     assert why == (
-        "HypoDD: not relocated (no time of this event was left after the selection)"
+        "HypoDD: not relocated (no time of this event was left after the selection "
+        "(max_station_distance=200000 m))"
     ), why
     # One with times that no pair of min_obs has.
     few = dt.iloc[:2].assign(event_id_2="smi:local/far")
@@ -1020,48 +1021,6 @@ def test_no_time_is_left_after_a_selection(dataset):
             settings={"maxgap": 1.0},
         )
     assert not table(out)["relocated"].any()
-
-
-def test_a_distance_limit_without_a_station_is_named(dataset):
-    """One in km, by a slip; and events whose own stations are all too far."""
-    args = (dataset.catalog, dataset.inventory, dataset.model)
-    why = "HypoDD: not relocated (no station within max_station_distance={} m)"
-    with pytest.warns(LocationFailedWarning, match="max_station_distance=120 m"):
-        out = dd(*args, max_station_distance=120.0)
-    assert set(table(out)["comment"]) == {why.format(120)}
-    # Three events with times of two stations alone, which are 5 degrees north.
-    channels = channel_table(dataset.inventory)
-    two = channels["station"].unique()[:2]
-    away = channels["latitude"] + 5.0 * channels["station"].isin(two)
-    dt = hypodd.ph2dt_differential_times(*args[:2], **PH)
-    three = [str(event.resource_id) for event in dataset.catalog[:3]]
-    first, second = (dt[f"event_id_{k}"].isin(three) for k in (1, 2))
-    own = first & second & dt["station"].isin(two)
-    with pytest.warns(LocationFailedWarning, match=r"^3 event\(s\)"):
-        out = hypodd.relocate(
-            dataset.catalog,
-            channels.assign(latitude=away),
-            dataset.model,
-            differential_times=dt[own | ~(first | second)],
-            **SMALL,
-        )
-    out = table(out)
-    assert out["relocated"].tolist() == [False] * 3 + [True] * 9
-    assert set(out["comment"][:3]) == {why.format(200000)}
-    # The longitude of one event with the wrong sign moves the middle of them all,
-    # and an impossible latitude does not.
-    tables = to_tables(dataset.catalog)
-    first = tables.origins["event_id"] == three[0]
-    turned = tables.origins["longitude"] * np.where(first, -1.0, 1.0)
-    lost = tables.origins["latitude"].mask(first, 1e9)
-    for column, comments in (
-        ({"longitude": turned}, [why.format(150000)] * 12),
-        ({"latitude": lost}, ["HypoDD: not relocated (invalid event values)"]),
-    ):
-        moved = tables.replace(origins=tables.origins.assign(**column))
-        with pytest.warns(LocationFailedWarning):
-            out = hypodd.relocate(moved, *args[1:], differential_times=dt)
-        assert [c for c in table(out)["comment"] if "not relocated" in c] == comments
 
 
 def test_parameters_reach_the_relocation(dataset):

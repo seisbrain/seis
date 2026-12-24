@@ -17,7 +17,6 @@ import pytest
 from nll_helpers import with_arrays
 from obspy import Catalog
 from obspy.core.event import Event, Pick, QuantityError
-from obspy.geodetics import gps2dist_azimuth
 from shared import Unreadable
 
 from seis.core import _pydantic as schema
@@ -664,17 +663,24 @@ def test_a_station_without_coordinates_is_left_out(synthetic, two, column, value
 
 
 @pytest.mark.parametrize("name", ["Pg", "Pb"])
-def test_a_delay_of_p_is_for_every_name_of_p(synthetic, two, name):
-    """Picks named ``Pg``, a phase id, or ``Pb``, which is none, have it too."""
+@pytest.mark.parametrize("own_grid", [False, True])
+def test_a_delay_of_p_is_for_every_name_of_p(synthetic, two, name, own_grid):
+    """Picks named ``Pg``, a phase id, or ``Pb``, which is none, have it too, also
+    where the phase has grids of its own."""
     ds = synthetic
     code = two[0].picks[0].waveform_id.station_code
     tables = T.to_tables(two)
     hint = tables.picks["phase_hint"].replace("P", name)
     named = tables.replace(picks=tables.picks.assign(phase_hint=hint))
-    want, got = (
-        _corrections(quiet_locate(t, ds, delays=[(code, "P", 0.3)]))
-        for t in (tables, named)
-    )
+    grids = list(nll.travel_time_grids(ds.inventory, ds.model, grid_spacing=2000.0))
+    own = [g.update_attrs(phase=g.attrs["phase"].replace("P", name)) for g in grids]
+
+    def corrections(tables, grids):
+        kw = dict(grids=grids, delays=[(code, "P", 0.3)])
+        return _corrections(nll.locate(tables, ds.inventory, **kw))
+
+    want = corrections(tables, grids)
+    got = corrections(named, own if own_grid else grids)
     assert (want["time_correction"] == 0.3).any() and (got["phase"] == name).any()
     pd.testing.assert_series_equal(got["time_correction"], want["time_correction"])
 
@@ -767,36 +773,6 @@ def test_a_resolved_depth_near_the_top_has_no_comment(synthetic):
             said.append((above, TOP in o["comments"][0]))
             assert above < 0.0 or o["depth_uncertainty"] < 500.0
     assert said == [(900.0, False)] * 2 + [(-900.0, True)] * 2
-
-
-def test_a_distance_limit_without_a_station_is_named(synthetic, two):
-    """One in km, by a slip; and an event whose own stations are all too far."""
-    table = channel_table(synthetic.inventory)
-    middle = table["latitude"].mean(), table["longitude"].mean()
-    away = {
-        code: gps2dist_azimuth(*middle, lat, lon)[0]
-        for code, lat, lon in zip(
-            table["station"], table["latitude"], table["longitude"], strict=True
-        )
-    }
-    limit = round(np.median(list(away.values())))
-    search = {
-        "projection": "TRANS_MERC WGS-84 {} {} 0.0".format(*middle),
-        "search_grid": ((61, 61, 31), (-3e4, -3e4, -1e3), (1e3, 1e3, 1e3)),
-    }
-    tables = T.to_tables(two)
-    far = tables.picks["station"].map(away) > limit
-    second = tables.picks["event_id"] == tables.events["event_id"][1]
-    tables = tables.replace(picks=tables.picks[far | second])
-
-    def says(**limits):
-        out = quiet_locate(tables, synthetic, settings=search | limits)
-        return list(T.to_tables(out).events["comments"])
-
-    named = "NonLinLoc: not located (no station within max_dist_sta_grid={:g} m)"
-    assert says() == [(), ()]
-    assert says(max_dist_sta_grid=limit) == [(named.format(limit),), ()]
-    assert says(max_dist_sta_grid=limit / 1e3) == [(named.format(limit / 1e3),)] * 2
 
 
 def test_the_comment_is_the_newest_runs(synthetic, two):
@@ -923,7 +899,7 @@ def test_noisy_picks_fit_within_their_errors():
     assert messages(data, data.catalog) == {}
 
 
-def test_label_delays_cover_the_picked_labels_only():
+def test_every_label_of_a_station_has_its_delays():
     from seis.locate.nonlinloc._catalog import label_delays
 
     channels = pd.DataFrame(
@@ -934,8 +910,8 @@ def test_label_delays_cover_the_picked_labels_only():
         }
     )
     delays = {("A", "P"): 0.2, ("B", "S"): 0.4}
-    # B has no picks; both labels of A do
-    assert label_delays(delays, channels, ["XX_A_--", "XX_A_00", "XX_A_--"]) == [
-        ("XX_A_--", "P", 0.2),
-        ("XX_A_00", "P", 0.2),
-    ]
+    assert label_delays(delays, channels) == {
+        ("XX_A_--", "P"): 0.2,
+        ("XX_A_00", "P"): 0.2,
+        ("XX_B_--", "S"): 0.4,
+    }

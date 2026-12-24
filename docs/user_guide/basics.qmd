@@ -5,7 +5,7 @@ title: "Key concepts"
 ::: {.callout-tip title="In short"}
 - **Units:** SI base units everywhere (m, s, m/s), angles in degrees; [Names and units](#names-and-units).
 - **Results:** no function changes its input, and an ObsPy catalog that seis returns is yours to change; [Results](#results).
-- **One function for a task,** which takes a catalog, of ObsPy or event tables, and gives the same kind back, or a table of what it measured; [Events and picks](#events-and-picks).
+- **One function for a task,** which takes a catalog, of ObsPy or event tables, and gives the same kind back, or what it measured: a table, a number or a dict; [Events and picks](#events-and-picks).
 - **Imports:** one short alias per module, the same in every example; [Import aliases](#import-aliases).
 - **Files:** `seis.io` reads and writes data files; waveforms with `seis.spool`, inventories with `seis.read_inventory`; [Files and formats](io.qmd). To save a catalog, picks or waveforms: [three lines](io.qmd#save).
 :::
@@ -115,8 +115,8 @@ Every program uses the same names:
 |---|---|---|
 | Functions | one for a task: `<verb>` for catalogs and event tables | `hypo.locate` |
 | Inputs | events, then `stations`; the rest as in the table at the top | `hypo.locate(cat, inv, model)` |
-| Results | a catalog of the kind given, or a table; the input is never changed; convert with `core.to_catalog`, `core.to_pydantic`, `core.to_tables` | `core.to_catalog(hypo.locate(tables, ...))` |
-| Errors of picks (s) | `pick_uncertainty`: in NonLinLoc for the picks without an uncertainty of their own; in Hypoinverse for all, whose own uncertainties are only their weights; in `pick.polarity` for all, unless it is `"own"` | `nll.locate(..., pick_uncertainty=0.1)` |
+| Results | a catalog of the kind given, or a table, a number or a dict; the input is never changed; convert with `core.to_catalog`, `core.to_pydantic`, `core.to_tables` | `core.to_catalog(hypo.locate(tables, ...))` |
+| Errors of picks (s) | `pick_uncertainty`: in NonLinLoc for the picks without an uncertainty of their own; in Hypoinverse for all, whose own uncertainties are only their weights; in `pick.polarity(method="pugh")` for all, unless it is `"own"` | `nll.locate(..., pick_uncertainty=0.1)` |
 | Status | `STATUS` maps the codes of the `status` column | `seis.dvv.STATUS` |
 | Warnings | one class per kind, the same for every program | `seis.warnings.EventSkippedWarning` |
 

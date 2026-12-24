@@ -54,7 +54,7 @@ model[["depth", "vp", "vp_uncertainty", "vs", "vs_uncertainty"]].round(0)
 ```
 
 ::: {.callout-note title="Instead: your own files"}
-The catalog needs P picks, better P and S, and an origin for each event to start from.
+The catalog needs P or S picks, better both, and an origin for each event to start from.
 
 ```python
 import seis
@@ -154,7 +154,7 @@ doubted, *_ = locate.invert_velocity_model(
 doubted[["depth", "vp", "vp_uncertainty"]].round(0)
 ```
 
-The velocities are the same as before. In made-up earths with tops off by as much as stated, 91 to 95 % of the velocities were within two of it. The uncertainties of depths and delays do not have this part.
+The velocities are the same as before. In made-up earths with tops off by as much as stated, 88 to 94 % of the velocities were within two of it. The uncertainties of depths and delays do not have this part.
 
 - **Run it on two halves of the earthquakes.** With thousands of picks an earth that isn't layered matters more than the errors of the picks, and the halves show by how much. [How far to trust it](../about/velocity_model.qmd#how-far-to-trust-the-uncertainties) has the numbers.
 - **Look for a `PoorFitWarning`.** The search is repeated from 20 more start models, drawn at random from the uncertainties, and `vp_spread` and `vs_spread` are how far from the result these ended. The warning comes if that is further than the uncertainty. Then the picks don't decide between several models: give fewer layers, or a start model that you are surer of.
@@ -172,7 +172,7 @@ clean = catalog.replace(picks=picks[~picks["resource_id"].isin(wrong["pick_id"])
 len(wrong)
 ```
 
-- **Look at the delays on a map.** Neighbours should be alike, late on sediments and early on hard rock. One that stands out may have a wrong clock or wrong coordinates.
+- **Look at the delays on a map.** Neighbours should be alike, late on sediments and early on hard rock. One that stands out may have a wrong clock or wrong coordinates. If they are wrong by degrees, the result can converge to nonsense without a warning, with a `p_time_uncertainty` of seconds.
 
 ## Coming from VELEST
 

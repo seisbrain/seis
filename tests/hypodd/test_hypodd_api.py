@@ -956,7 +956,7 @@ def test_the_warning_says_how_far_the_others_moved():
     with pytest.warns(LocationFailedWarning) as record:
         out = hypodd.relocate(*args, differential_times=dt, schedule=schedule)
     assert not table(out)["relocated"].any()
-    assert not any("cluster moved" in str(w.message) for w in record)
+    assert not any("the rest of cluster" in str(w.message) for w in record)
 
 
 def test_a_schedule_without_a_weight_for_the_times_given(dataset):

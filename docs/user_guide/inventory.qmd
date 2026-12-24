@@ -91,7 +91,7 @@ for patch in out:
           patch.attrs["data_units"])
 ```
 
-The arguments are those of ObsPy's `remove_response`. A patch gives a patch and a spool a spool; the input is never modified. Several inventories are given as a list.
+The arguments are those of ObsPy's `remove_response`. A patch gives a patch and a spool a spool; the input is never modified. Several inventories are given as a list. A patch whose `data_units` are m, m/s or m/s² is refused, as its response is removed already.
 
 **For accelerations and displacements, turn the water level off** and give the band instead: `output="ACC", water_level=None, pre_filt=(0.15, 0.3, 40, 45)`. The default of 60 dB, ObsPy's, takes no part of the response as smaller than a thousandth of its largest. For accelerations from a broadband sensor that weakens the high frequencies, above 12 Hz for one of 120 s and above 4 Hz for one of 360 s, and with them the [peak](source.qmd#peak-ground-motion) of a local event. For displacements it weakens the low ones: at 100 Hz those below 0.05 Hz for a broadband sensor, and below 1 Hz for a geophone of 4.5 Hz.
 
@@ -112,7 +112,7 @@ partial = inv.select(channel="EH[ZN]")  # an inventory that lacks a channel
 def has_response(patch):
     """Whether the inventory has a response of the one channel of `patch` at its start."""
     network, station, location, channel = (
-        patch.get_array(name)[0].as_py()
+        patch.get_array(name)[0]
         for name in ("network", "station", "location", "channel")
     )
     found = partial.select(network=network, station=station, location=location,

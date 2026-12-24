@@ -93,10 +93,29 @@ class TestIndex:
                 pytest.skip("this system or user writes it all the same")
             assert seis.spool(archive).load() == expected
             assert not (archive / INDEX).exists()
-            gone(archive)
-            assert len(seis.spool(archive)) == 6
+            assert list((tmp_path / "home").rglob("*.sqlite3"))
+            write(archive / "ANMO" / "5.mseed", "ANMO", 5)
+            assert len(seis.spool(archive)) == 7
         finally:
             archive.chmod(0o755)
+
+    def test_an_index_that_cannot_be_written(self, archive):
+        """It serves as long as the files are the same, and is refused after."""
+        assert len(seis.spool(archive)) == 6
+        (archive / INDEX).chmod(0o444)
+        archive.chmod(0o555)
+        try:
+            if os.access(archive, os.W_OK) or os.access(archive / INDEX, os.W_OK):
+                pytest.skip("this system or user writes it all the same")
+            assert len(seis.spool(archive)) == 6
+            write(archive / "ANMO" / "5.mseed", "ANMO", 5)
+            match = "Cannot write the index .* changed since: .* the paths of the files"
+            with pytest.raises(ValueError, match=match):
+                seis.spool(archive)
+            assert len(seis.spool(by_time(archive))) == 7
+        finally:
+            archive.chmod(0o755)
+            (archive / INDEX).chmod(0o644)
 
     @pytest.mark.parametrize("every", [True, False])
     def test_an_unfinished_index_that_cannot_be_written(self, archive, every):
@@ -126,27 +145,37 @@ class TestIndex:
 
     def test_a_selection_opens_no_file(self, archive):
         seis.spool(archive)
-        gone(archive)
         spool = seis.spool(archive)
+        gone(archive)
         assert len(spool) == 6
         assert len(spool.select(station="ANMO", time=(hour(1), None))) == 2
         with pytest.raises(FileNotFoundError, match=r"0\.mseed"):
             spool[0]
 
-    def test_update(self, archive):
-        """New, changed and removed files are seen then, not before."""
+    @pytest.mark.parametrize(
+        "look", [lambda s, _: s.update(), lambda _, a: seis.spool(a)]
+    )
+    def test_new_files(self, archive, look):
+        """Those and removed ones are seen by `update()` and by the next spool
+        of the directory; the one there is stays as it was."""
         spool = seis.spool(archive)
         write(archive / "ANMO" / "5.mseed", "ANMO", 5)
         os.remove(archive / "COLA" / "0.mseed")
-        assert len(seis.spool(archive)) == 6
-        now = spool.update()
-        assert len(now) == len(seis.spool(archive)) == 6
+        now = look(spool, archive)
         assert starts(now.select(station="COLA")) == [hour(1), hour(2)]
         assert starts(now.select(station="ANMO"))[-1] == hour(5)
-        assert len(spool) == 6 and now.backend == "lazy"
+        assert len(spool.select(station="COLA")) == 3 and now.backend == "lazy"
         for made in (now.select(station="ANMO"), now.demean()):
             with pytest.raises(ValueError, match="update"):
                 made.update()
+
+    def test_the_path_given_to_a_function(self, archive):
+        """Is read as it is now, a file added since the last call too."""
+        settings = {"method": "classic", "sta": 0.1, "lta": 1.0}
+        before = pick.trigger(archive, **settings)
+        write(archive / "ANMO" / "5.mseed", "ANMO", 5)
+        found = pick.trigger(archive, **settings)
+        assert before["time"].max() < hour(5) <= found["time"].max()
 
     def test_a_selection_after_another_spools_update(self, archive):
         """It is of the patches that the spool holds, whatever the index says
@@ -157,7 +186,7 @@ class TestIndex:
         # (of one size: with one time too, it could be taken for COLA's, renamed)
         os.utime(new, (new.stat().st_mtime + 100,) * 2)
         os.remove(archive / "COLA" / "0.mseed")
-        now = seis.spool(archive).update()
+        now = seis.spool(archive)
         assert len(spool) == len(now) == 6
         assert len(spool.select(station="COLA")) == 3
         assert len(spool.select(station="NEW")) == 0
@@ -324,7 +353,7 @@ class TestSteps:
         write(archive / "ANMO" / "2.mseed", "ANMO", 7)
         with pytest.raises(ValueError, match=r"^patch 4: .*update\(\)"):
             spool.load()
-        assert len(seis.spool(archive).update().demean().load()) == 6
+        assert len(seis.spool(archive).demean().load()) == 6
 
     def test_steps_give_what_they_give_of_files(self, archive):
         files = seis.spool(by_time(archive))

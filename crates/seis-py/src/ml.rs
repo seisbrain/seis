@@ -331,7 +331,7 @@ fn model(
 /// component, as pyarrow strings; ``label``, ``start`` in ns, ``sampling_rate``; ``data``, a
 /// list of float32 arrays) and what SeisBench would have warned about
 /// (``short_fragments``, ``mismatching_records``, ``became_highpass``,
-/// ``one_sample``, ``both_horizontals``).
+/// ``one_sample``, ``both_horizontals``, ``nan_samples``).
 #[pyfunction]
 #[pyo3(signature = (
     network, traces, sampling_rate, start, trace_network, trace_station, trace_location,
@@ -648,11 +648,14 @@ fn pick<'py>(
 /// What the pipeline noticed, as columns of a result.
 fn put_notes(c: &Columns<'_>, notes: Notes) -> PyResult<()> {
     c.put_value("short_fragments", notes.short_fragments)?;
-    // (the channels, and the seconds that are missing of each)
-    let missing = (notes.mismatching_records.into_iter())
-        .map(|(id, ns)| (id, ns as f64 / 1e9))
-        .collect::<Vec<_>>();
+    // (the channels or instruments, and the seconds that are missing of each)
+    let seconds = |(id, ns): (String, i64)| (id, ns as f64 / 1e9);
+    let missing: Vec<_> = (notes.mismatching_records.into_iter())
+        .map(seconds)
+        .collect();
     c.put_value("mismatching_records", missing)?;
+    let nan: Vec<_> = notes.nan_samples.into_iter().map(seconds).collect();
+    c.put_value("nan_samples", nan)?;
     c.put_value("became_highpass", notes.became_highpass)?;
     c.put_value("one_sample", notes.one_sample)?;
     c.put_value("both_horizontals", notes.both_horizontals)?;

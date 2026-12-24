@@ -220,7 +220,7 @@ struct Candidate {
 
 /// FilterPicker on one trace of sample interval `delta` (s). Returns the
 /// picks in time order and fills `cf` (when given, of the data's length)
-/// with the summary characteristic function, 0 over the first
+/// with the summary characteristic function, NaN over the first
 /// `long_window` (except with `legacy_filterpicker110`).
 pub fn filterpicker(
     x: &[f64],
@@ -253,9 +253,8 @@ pub fn filterpicker(
     }
     let candidates = characteristic(x, &setup, fns);
     if !params.legacy_filterpicker110 {
-        // The warm-up, where no trigger counts, is 0 (as the STA/LTA
-        // functions before their long window).
-        fns[..setup.long.min(n)].fill(0.0);
+        // The warm-up, where no trigger counts.
+        fns[..setup.long.min(n)].fill(f64::NAN);
     }
     Ok(declare(&setup, fns, &candidates))
 }
@@ -478,9 +477,9 @@ mod tests {
                 assert_eq!(pk.strength, cf[pk.trigger]);
                 assert!(pk.strength > 10.0);
                 assert!((pk.period - 0.01 * 2f64.powi(pk.band as i32)).abs() < 1e-15);
-                assert!(cf.iter().all(|v| v.is_finite() && *v >= 0.0));
-                // The warm-up (500 samples) is 0 only in the fixed mode.
-                assert_eq!(cf[..500].iter().all(|v| *v == 0.0), !legacy);
+                assert!(cf[500..].iter().all(|v| v.is_finite() && *v >= 0.0));
+                // The warm-up (500 samples) is NaN only in the fixed mode.
+                assert_eq!(cf[..500].iter().all(|v| v.is_nan()), !legacy);
             }
         }
     }
@@ -494,7 +493,7 @@ mod tests {
         let x = event(400, 200, 100.0, 1.0, 3);
         assert!(run(&x, &p).0.is_empty());
         assert!(filterpicker(&[], 0.01, &p, None).unwrap().is_empty());
-        assert!(run(&[0.0; 700], &p).1.iter().all(|&v| v == 0.0));
+        assert!(run(&[0.0; 700], &p).1[500..].iter().all(|&v| v == 0.0));
     }
 
     #[test]
@@ -502,11 +501,12 @@ mod tests {
         let p = FilterPickerParams::default();
         let x = event(3000, 1500, 50.0, 1.0, 4);
         let (a, ca) = run(&x, &p);
+        // (after the warm-up)
         for k in [-200, -80, 3, 80, 200] {
             let y: Vec<f64> = x.iter().map(|v| v * 2f64.powi(k)).collect();
             let (b, cb) = run(&y, &p);
             assert_eq!(a, b, "{k}");
-            assert_eq!(ca, cb, "{k}");
+            assert_eq!(ca[500..], cb[500..], "{k}");
         }
     }
 
@@ -678,7 +678,8 @@ mod tests {
             };
             let mut cf = vec![0.0; x.len()];
             let picks = filterpicker(&x, 0.01, &p, Some(&mut cf)).unwrap();
-            prop_assert!(cf.iter().all(|v| v.is_finite() && *v >= 0.0 && *v <= 5.0 * s1));
+            // (the warm-up takes 100 samples)
+            prop_assert!(cf.iter().skip(100).all(|v| (0.0..=5.0 * s1).contains(v)));
             for w in picks.windows(2) {
                 prop_assert!(w[0].trigger < w[1].trigger);
             }

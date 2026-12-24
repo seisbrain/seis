@@ -1630,6 +1630,7 @@ dependencies = [
  "libm",
  "proptest",
  "rayon",
+ "seis-core",
  "seis-waveform",
  "thiserror",
 ]

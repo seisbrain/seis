@@ -143,12 +143,17 @@ impl PySpool {
     }
 
     /// The patches of the files under a directory (an absolute path), as its
-    /// index has them, which is made where there is none.
+    /// index has them, which is made where there is none, else brought up to
+    /// date.
     #[staticmethod]
     fn open(py: Python<'_>, directory: PathBuf) -> PyResult<PySpool> {
         size_engine();
         let root = directory.clone();
-        let spool = detach_serial(py, |_| Spool::open(directory)).map_err(raised)?;
+        let opened = || match Spool::open(directory)? {
+            made if made.scanned() > 0 => Ok(made),
+            held => held.update(),
+        };
+        let spool = detach_serial(py, |_| opened()).map_err(raised)?;
         Ok(PySpool(
             spool.set_backend(Backend::Lazy),
             Of::Directory(root),

@@ -504,33 +504,50 @@ pub(super) fn extremes(coord: &Coord) -> Result<Option<(Num, Num)>> {
     }
 }
 
-/// The labels of a numeric coordinate, times in nanoseconds: a column that
-/// keeps its memory for as long as it lives. With it, whether it holds
-/// durations, None where it holds no times.
-pub(super) fn column(coord: &Coord) -> Result<(Column, Option<bool>)> {
+/// What keeps the labels of a coordinate in memory for as long as it lives.
+pub(super) enum Kept {
+    Numbers(Column),
+    Text(Arc<Store>),
+}
+
+/// The labels of a coordinate, times in nanoseconds. With them, whether they
+/// are durations, None where they are no times.
+pub(super) fn kept(coord: &Coord) -> Result<(Kept, Option<bool>)> {
+    if let Coord::Text(text) = coord {
+        return Ok((Kept::Text(text.store().clone()), None));
+    }
     let column = coord.labels()?;
     if let Column::Time(_, unit) = column {
         let ns = DType::ns(unit.delta);
         let cast = column.try_cast(&ns).map_err(Error::from)?;
         let cast = cast.expect("a time column casts to another unit");
-        return Ok((cast, Some(unit.delta)));
+        return Ok((Kept::Numbers(cast), Some(unit.delta)));
     }
-    Ok((column.clone(), None))
+    Ok((Kept::Numbers(column.clone()), None))
 }
 
-/// The dtype of the labels that `column` gives of a coordinate, as numpy
-/// spells it; None for text.
-pub(super) fn descr(coord: &Coord) -> Option<String> {
-    Some(match coord.numeric()?.dtype.dtype {
-        DType::Time(unit) => DType::ns(unit.delta).descr(false),
-        ref dtype => dtype.descr(false),
-    })
+/// The dtype of the labels that `kept` gives of a coordinate, as numpy
+/// spells it: `<U{n}` for text.
+pub(super) fn descr(coord: &Coord) -> String {
+    match coord {
+        Coord::Text(text) => text.store().descr(),
+        Coord::Numeric(numbers) => match numbers.dtype.dtype {
+            DType::Time(unit) => DType::ns(unit.delta).descr(false),
+            ref dtype => dtype.descr(false),
+        },
+    }
 }
 
-/// Where a column's labels lie: the address of the first, the bytes
-/// between one and the next, and the numpy dtype (its `str`) of their
-/// bytes.
-pub(super) fn memory(column: &Column) -> (*const c_void, isize, String) {
+/// Where labels lie: the address of the first, the bytes between one and
+/// the next, and the numpy dtype (its `str`) of their bytes.
+pub(super) fn memory(labels: &Kept) -> (*const c_void, isize, String) {
+    let column = match labels {
+        Kept::Numbers(column) => column,
+        Kept::Text(store) => {
+            let first = store.bytes().as_ptr();
+            return (first.cast(), store.dtype.itemsize() as isize, store.descr());
+        }
+    };
     let dtype = column.dtype();
     let item = dtype.itemsize();
     let (buffer, start, stride) = column.layout();

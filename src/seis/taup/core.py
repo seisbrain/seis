@@ -381,8 +381,10 @@ def travel_times(
     """
     Compute the arrivals of seismic phases from events at stations.
 
-    Distances are great circles on the model's sphere, without corrections
-    for the Earth's ellipticity.
+    Distances are great circles between the geographic latitudes on the model's
+    sphere, without corrections for the Earth's flattening: in 300 random pairs
+    of a far event and a station the first P was 0.6 s off in the median and 2.3 s
+    at most, the first S 0.8 s and 4.3 s.
 
     Parameters
     ----------
@@ -406,7 +408,9 @@ def travel_times(
         or ``S``.
     datum : float, optional
         Elevation of the model's surface (m above sea level), at or above
-        every station. Without it the surface is the ground of each station.
+        every station. Without it the surface is the ground of each station, and
+        the P and S of a far event are earlier at a higher station, not later (P
+        0.3 s for 2000 m at 30 degrees): give it for far events.
 
     Returns
     -------

@@ -41,7 +41,7 @@ class Source:
     latitude, longitude : float
         Position (degrees).
     depth : float
-        Depth (m, positive down).
+        Depth (m below sea level).
     time : numpy.datetime64
         Origin time (UTC, ``datetime64[ns]``): the start of the source time
         function.
@@ -153,7 +153,8 @@ def source(
     latitude, longitude : float
         Position (degrees).
     depth : float
-        Depth (m, positive down from the model's top).
+        Depth (m below sea level). `seismograms()` adds the elevation of the
+        station, or ``datum``, to get the depth below the model's top.
     time : time
         Origin time (UTC), where the source time function starts: text, a
         ``datetime64``, a ``datetime`` or an ObsPy ``UTCDateTime``.

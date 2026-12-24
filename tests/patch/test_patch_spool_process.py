@@ -178,5 +178,5 @@ class TestResponse:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", sw.ResponseWarning)
             out = seis.Spool(patches).remove_response(inventory)
-        units = {p.get_array("channel")[0].as_py(): p.attrs["data_units"] for p in out}
+        units = {p.get_array("channel")[0]: p.attrs["data_units"] for p in out}
         assert units == {"EHZ": "", "EHN": "m/s", "EHE": "m/s"}

@@ -257,7 +257,7 @@ class TestFolder:
         out = write([whole, again], tmp_path / "out", None, "SAC")
         assert len(out) == 4 and len([name for name in out if "_1.sac" in name]) == 2
         assert all(name.startswith("IU.") for name in out)
-        for row, station in enumerate(patch.get_array("station").to_pylist()):
+        for row, station in enumerate(patch.get_array("station").tolist()):
             (path,) = (tmp_path / "out").glob(f"IU.{station}.*00.sac")
             np.testing.assert_array_equal(seis.spool(path)[0].data[0], whole.data[row])
 

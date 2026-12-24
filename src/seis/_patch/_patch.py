@@ -46,9 +46,8 @@ class Patch(Processing):
         coordinate from `seis.get_coord()`. A coordinate that lies along a
         dimension of another name is given with it, as ``"depth":
         ("distance", [10.0, 12.0])``. A dimension without a coordinate
-        has no labels. Text comes back as pyarrow string arrays and times
-        as ``datetime64[ns]``. `from_timeseries()` makes those of channels
-        with SEED ids.
+        has no labels. Times come back as ``datetime64[ns]``.
+        `from_timeseries()` makes those of channels with SEED ids.
     dims : sequence of str
         The name of each axis of `data`.
     attrs : mapping, optional
@@ -174,9 +173,8 @@ class Patch(Processing):
 
         Returns
         -------
-        numpy.ndarray or pyarrow.Array
-            A read-only numpy array, or the pyarrow string array of text
-            labels. Times are ``datetime64[ns]``.
+        numpy.ndarray
+            A read-only array: times are ``datetime64[ns]``, text is ``str``.
         """
         return self.data if name is None else self._raw.coord(name).labels
 

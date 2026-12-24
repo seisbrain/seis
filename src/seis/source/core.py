@@ -786,10 +786,7 @@ def _fit_rows(spectra: Patch) -> pd.DataFrame:
             )
     if spectra.attrs.get("phase") not in ("P", "S"):
         raise ValueError("spectra must have attrs['phase'], 'P' or 'S'")
-    codes = {
-        k: pd.Series(spectra.get_array(k).to_pylist(), dtype="str")
-        for k in _SPECTRUM_CODES
-    }
+    codes = {k: pd.Series(spectra.get_array(k), dtype="str") for k in _SPECTRUM_CODES}
     table = pd.DataFrame({k: codes.get(k, spectra.get_array(k)) for k in labels})
     table["position"] = np.arange(len(table))
     # (a patch without spectra does not keep the types of its labels)

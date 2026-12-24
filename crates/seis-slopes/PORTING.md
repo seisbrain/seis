@@ -39,7 +39,8 @@ The local slopes of arrivals on a dense array, by the semblance of Neidell and T
 
    Records filtered to the band of the arrivals have no lean, since interpolation weakens little there; the test is `test_filtered_records_do_not_lean_towards_half_samples` (Python). Other interpolations were tried in numpy. For a slope of 1 without a filter, a cubic B-spline over 4 samples has errors of 0.04 and 0.16 at the two noises, and a windowed sinc over 12 samples 0.06 and 0.22. The energies interpolated instead, (1 - f) a² + f b², give 0.02 and 0.03 there, but lean by 0.02 to 0.07 at a slope of 1.85, also in filtered and in clean records. None is better than the linear one on filtered records, and the B-spline helps only as a low-pass filter that the user does not see. So the interpolation stayed linear, and the filter is the user's.
 6. **The semblance is that of the best slope tried**, not of the slope between two that the parabola gives, which is not measured.
-7. **Samples more than some 1e150 times smaller than the largest of the record** count as zero: the record is scaled by its largest sample, so that no square overflows.
+7. **The ends of the range are no result.** Where the first or the last slope tried has the largest semblance, the top may lie outside the range, so both results are NaN. At least three slopes are tried. The numbers on this page and in the guide that were measured on DAS records count the slopes at the ends in. Test: `a_steeper_arrival_than_the_range_has_no_slope`.
+8. **Samples more than some 1e150 times smaller than the largest of the record** count as zero: the record is scaled by its largest sample, so that no square overflows.
 
 ## Performance
 

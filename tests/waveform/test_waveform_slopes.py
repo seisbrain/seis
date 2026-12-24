@@ -123,21 +123,31 @@ def test_the_scan_in_numpy_gives_the_same():
     tried = np.linspace(*RANGE, 25)  # (12 samples at 40 m to either side)
     each = scan(data, tried)
     slopes, semblance = wf.local_slopes(as_patch(data), *RANGE, **WINDOW)
-    np.testing.assert_allclose(semblance.data, np.fmax.reduce(each), atol=1e-6)
-    ok = np.isfinite(slopes.data)
-    assert 0.3 < ok.mean() < 0.7  # (44 of 120 samples, and what is missing)
     best = np.argmax(np.where(np.isfinite(each), each, -1.0), axis=0)
-    # the parabola moves the slope by half a step at most, and not at the ends
+    there, ends = np.isfinite(each).any(axis=0), np.isin(best, (0, len(tried) - 1))
+    assert 0.3 < there.mean() < 0.7  # (44 of 120 samples, and what is missing)
+    assert (there & ends).any()  # (which are no result)
+    ok = there & ~ends
+    np.testing.assert_array_equal(np.isfinite(slopes.data), ok)
+    np.testing.assert_array_equal(np.isfinite(semblance.data), ok)
+    np.testing.assert_allclose(semblance.data[ok], each.max(axis=0)[ok], atol=1e-6)
+    # the parabola moves the slope by half a step at most
     off = (slopes.data - tried[best])[ok] / (tried[1] - tried[0])
-    assert np.abs(off).max() <= 0.5 + 1e-9
-    assert np.abs(off).max() > 0.4
-    ends = np.isin(best[ok], (0, len(tried) - 1))
-    assert ends.any() and not off[ends].any()
-    k = best[ok & (best > 0) & (best < 24)]
-    at = np.nonzero(ok & (best > 0) & (best < 24))
-    left, top, right = (each[(k + i, *at)] for i in (-1, 0, 1))
+    assert 0.4 < np.abs(off).max() <= 0.5 + 1e-9
+    left, top, right = (each[(best[ok] + i, *np.nonzero(ok))] for i in (-1, 0, 1))
     summit = 0.5 * (left - right) / (left - 2 * top + right)
-    np.testing.assert_allclose(off[~ends], summit, atol=1e-6)
+    np.testing.assert_allclose(off, summit, atol=1e-6)
+
+
+def test_the_end_of_the_range_is_no_measurement():
+    """An arrival steeper than the range has no slope, one within it has its
+    own."""
+    patch = as_patch(plane(3.4e-4, samples=600))
+    for out in wf.local_slopes(patch, *RANGE, **WINDOW):
+        assert np.isnan(out.data).all()
+    slopes, semblance = wf.local_slopes(patch, *np.multiply(RANGE, 1.5), **WINDOW)
+    np.testing.assert_allclose(slopes.data[:, 100:-100], 3.4e-4, atol=5e-6)
+    assert semblance.data[:, 100:-100].min() > 0.9
 
 
 def test_arrivals_of_more_than_half_a_period_between_channels():
@@ -418,4 +428,4 @@ out = slopes.local_slopes(
 sys.stdout.buffer.write(pickle.dumps({k: v.copy() for k, v in out.items()}))
 """
     out = run_with_threads(script, ("1", None))[0]
-    assert np.isfinite(out["slope"]).mean() > 0.9
+    assert np.isfinite(out["slope"]).mean() > 0.8  # (some are at the ends)

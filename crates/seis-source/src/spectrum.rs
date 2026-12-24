@@ -11,8 +11,9 @@
 //!    even length).
 //! 3. Velocity (or acceleration) is integrated to displacement in the
 //!    frequency domain: divided by `2π f` (or its square).
-//! 4. The spectrum is cut to `[freq_min, freq_max]`, keeping the
-//!    frequencies nearest to both ends.
+//! 4. The spectrum is cut to `[freq_min, freq_max]`, and to
+//!    [`NYQUIST_SHARE`] of the trace's Nyquist frequency if that is lower,
+//!    keeping the frequencies nearest to both ends.
 //! 5. It is smoothed in log10 frequency: interpolated onto log-spaced
 //!    frequencies with the spacing of its last two frequencies, smoothed
 //!    with a Hann window `smooth_width` decades wide (SourceSpec's
@@ -51,6 +52,10 @@ pub const PRE: f64 = 1.0;
 /// Default start of the noise window before the P pick (s), SourceSpec's
 /// ``noise_pre_time``.
 pub const NOISE_PRE_TIME: f64 = 6.0;
+
+/// The share of a trace's Nyquist frequency up to which it is used: the
+/// filter of a digitizer before it samples begins above it.
+pub const NYQUIST_SHARE: f64 = 0.8;
 
 /// The largest number of rows (windows) of one call.
 pub const MAX_ROWS: usize = 1 << 24;
@@ -442,7 +447,8 @@ fn row_spectrum(
     let nint = p.motion.integrations();
     let (freq, s_amp) = amplitude(sig, rate, p.taper_halfwidth, nint);
     let (_, n_amp) = amplitude(noi, rate, p.taper_halfwidth, nint);
-    let idx = band(&freq, p.freq_min, p.freq_max);
+    let top = p.freq_max.min(NYQUIST_SHARE * rate / 2.0);
+    let idx = band(&freq, p.freq_min, top);
     if idx.len() < 4 {
         return Err(2);
     }

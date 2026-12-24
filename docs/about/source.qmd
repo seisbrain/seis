@@ -20,7 +20,7 @@ $$
 U(f) = \frac{\Delta t}{(2\pi f)^{m}} \left| \sum_{j=0}^{N-1} u_j \, e^{-2\pi i f j \Delta t} \right|, \qquad f = \frac{l}{N \Delta t}, \quad 1 \le l < \frac{N}{2},
 $$
 
-where $u_j$ are the $N$ samples of the window, $\Delta t$ is the sample interval (s), $m$ is 0, 1 or 2 for records of displacement, velocity or acceleration, and $U$ is in m·s. The spectrum is cut to `[freqmin, freqmax]`, smoothed over `spectral_smooth_width_decades` in log frequency (default 0.2) and sampled on a log grid with steps of a fifth of that; the components of one instrument then combine as $\sqrt{\sum_c U_c^2}$. The weight $w(f)$ is the smoothed $\log_{10}$ signal-to-noise ratio, normalized and cosine-tapered over its low-frequency half. As in SourceSpec, it is then set to $10^{-9}$ at and below 0.2 on the spectrum's own linear frequencies, before it is interpolated to the log grid and normalized again (a value not positive after the interpolation becomes 0.001). Returned weights next to a cutoff can therefore lie between $10^{-9}$ and 0.2.
+where $u_j$ are the $N$ samples of the window, $\Delta t$ is the sample interval (s), $m$ is 0, 1 or 2 for records of displacement, velocity or acceleration, and $U$ is in m·s. The spectrum is cut to `[freqmin, freqmax]`, and to 0.8 of the record's Nyquist frequency where that is lower, smoothed over `spectral_smooth_width_decades` in log frequency (default 0.2) and sampled on a log grid with steps of a fifth of that; the components of one instrument then combine as $\sqrt{\sum_c U_c^2}$. The weight $w(f)$ is the smoothed $\log_{10}$ signal-to-noise ratio, normalized and cosine-tapered over its low-frequency half. As in SourceSpec, it is then set to $10^{-9}$ at and below 0.2 on the spectrum's own linear frequencies, before it is interpolated to the log grid and normalized again (a value not positive after the interpolation becomes 0.001). Returned weights next to a cutoff can therefore lie between $10^{-9}$ and 0.2.
 
 **Source spectrum.** The moment spectrum of the source with whole-path attenuation is [source term: @prieto2004, eq. 5]
 
@@ -197,6 +197,7 @@ The shape changes what fc means: at fc the Brune spectrum is at half its plateau
 
 - One frequency grid for every spectrum (from `freqmin`), so the spectra form one patch.
 - Every sample of an even window enters the FFT (SourceSpec drops one and mislabels the frequencies).
+- A spectrum ends at 0.8 of its record's Nyquist frequency at the latest. SourceSpec's goes on to the Nyquist frequency, where the filter of the digitizer has cut the record, and a fit takes that for attenuation.
 - Windows are not clipped to the trace: zero-padded, and refused when more than a quarter of the signal or noise window is outside.
 - A P window ends at the S pick, also when S follows P closely (SourceSpec's would then end before P).
 - Mw has no bounds; SourceSpec keeps it within 10 % of the values at the low frequencies, which is nothing for an Mw near 0.

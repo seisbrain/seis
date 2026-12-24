@@ -603,7 +603,8 @@ def spectra(
     pre : float, default 1.0
         Start of the window (s before the pick), for S at most half of S - P.
     freqmin, freqmax : float, default 0.5 and 30.0
-        Frequency band (Hz).
+        Frequency band (Hz). A record is used up to 0.8 of its Nyquist frequency at
+        most. One that ObsPy decimated needs a ``freqmax`` of 0.6 of it.
     quantity : str, default "velocity"
         What the samples are: ``"displacement"`` (m), ``"velocity"`` (m/s) or
         ``"acceleration"`` (m/s²).
@@ -673,7 +674,7 @@ def _check_band(lanes: _lanes.Lanes, used, freqmin: float, freqmax: float) -> No
     (`seis.Patch.remove_response()`) passes less than the band."""
     outside = []
     for k in used:
-        top = min(freqmax, lanes.rate[k] / 2)
+        top = min(freqmax, _src.NYQUIST_SHARE * lanes.rate[k] / 2)
         corners = lanes.stated(k, "pre_filt")
         if corners and not (corners[1] <= freqmin and top <= corners[2]):
             outside.append(f"{lanes.ids[k]} ({corners[1]:g} to {corners[2]:g} Hz)")

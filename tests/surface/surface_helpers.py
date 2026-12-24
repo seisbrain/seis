@@ -41,13 +41,13 @@ def pulse(
     return np.roll(np.fft.irfft(spectrum, npts), -first)
 
 
-def correlations(x, *, step=1.0, first=None) -> seis.Patch:
+def correlations(x, *, step=1.0, first=None, channel="HHZ") -> seis.Patch:
     """A patch of correlations, a row for each, of which nothing else is known;
     zero lag is in the middle without the ``first`` sample's lag."""
     x = np.atleast_2d(x)
     first = -(x.shape[1] // 2) if first is None else first
     lag = step * (first + np.arange(x.shape[1]))
-    ids = [f"XX.S{k}..HHZ" for k in range(len(x))]
+    ids = [f"XX.S{k}..{channel}" for k in range(len(x))]
     return seis.Patch(x, {"lag_time": lag, "seed_id": ids}, ("seed_id", "lag_time"))
 
 

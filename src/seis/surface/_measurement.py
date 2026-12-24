@@ -601,6 +601,7 @@ def _phases(out, found, chain, other, ask, distance, reference, options) -> None
     best, second = np.argsort(misfit)[:2]
     out.settled = bool(misfit[best] < FITS and misfit[second] - misfit[best] > CLEAR)
     kr += 2.0 * np.pi * count[best]
+    kr /= 1.0 + options.ahead / kr**2  # (less 1 / kr, but never negative)
     out.velocity[1] = ask * distance / kr
     out.uncertainty[1] = out.velocity[1] / kr * error
     out.cycles_from_reference[1] = cycles - count[best]

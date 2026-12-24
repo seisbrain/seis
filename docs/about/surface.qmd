@@ -60,6 +60,8 @@ The $\pi/4$ is that of a wave from sources all around the two stations [@bensen2
 
 A wrong $N$ adds the same phase at all periods, and a wrong model about the same share of it, so the whole curve tells them apart. Each $N$ gives a phase $k r$ at each period, and $\boldsymbol\delta$ are its relative differences from that of the model, $k r / (k r)_\mathrm{model} - 1$. They are weighed by the covariance $\mathbf{C}$ that they would have if the S velocity of each layer of the model were 5 % off (one standard deviation). The errors of two layers at depths $z_1$ and $z_2$ have the correlation $\exp(-|\ln(z_1/z_2)|/2)$, and the derivatives of the phase velocity turn them into those of the phases; 0.3 % is added for what this leaves out, and the error of the measured phase. The misfit $\boldsymbol\delta^T\mathbf{C}^{-1}\boldsymbol\delta$ is a parabola in $N$, and the $N$ with the smallest is taken. If that is above 25, or another $N$ has less than 9 more, the number is in doubt: a `RiskySettingWarning` says so, and `cycles_settled` is False.
 
+**Love waves of noise** need one more term. Noise from all around gives vertical channels the correlation $J_0(kr)$, which the $\pi/4$ is for. Transverse channels record only the cosine of the angle at which a Love wave crosses the line of the stations, and that gives $J_0(kr) - J_2(kr)$ [@aki1957]. Its phase is $1/(kr)$ ahead, which is taken off $kr$: 0.3 % at 3 wavelengths, 0.1 % at 5. With a `source_phase` of 0, for an earthquake in line, it isn't. The group velocities are too high by about as much. That is left in, as records without noise have about that uncertainty there, and others a larger one.
+
 **The uncertainty** is the root of a sum of squares:
 
 | Part | Size |
@@ -118,9 +120,9 @@ These come from one earth. In 16 random ones, at random depths and distances, it
 
 The rest are mostly near the zeros of the source's radiation, where the phase of the source changes quickly with the period. No single record shows this; other earthquakes do.
 
-**Correlations** of noise from 2000 sources all around, with noise of 2, 5 and 10 % added, at 200 to 800 km: the root mean square of true over stated error is 0.9 to 1.0 for group and 0.9 to 1.1 for phase velocities. The ratios stay below 1 when the sources are 70 % stronger than average on one side and as much weaker on the other.
+**Correlations** of noise from 2000 sources all around, with noise of 2, 5 and 10 % added, at 200 to 800 km: the root mean square of true over stated error is 0.8 to 1.0 for group and 0.9 to 1.1 for phase velocities. The ratios are up to 0.1 larger when the sources are 70 % stronger than average on one side and as much weaker on the other.
 
-They are too small when the noise comes from few places. With 3000 sources at random azimuths the ratio is 1.2 for group and 1.8 for phase velocities, with 300 it is 1.3 and 2.2. The errors are still small then (the median is 0.4 % and 0.07 % with 3000), but the correlation can't tell how large they are. If all the noise comes from one direction, 20° off the line of the stations, the velocities are 2 to 8 % too high; from exactly along the line, the phase velocities are 0.6 to 3.5 % too low.
+They are too small when the noise comes from few places. With 3000 sources at random azimuths the ratio is 1.2 for group and 2.5 for phase velocities, with 300 it is 1.5 and 3.6. The errors are still small then (the median is 0.3 % and 0.08 % with 3000), but the correlation can't tell how large they are. If all the noise comes from one direction, 20° off the line of the stations, the velocities are 2 to 8 % too high; from exactly along the line, the phase velocities are 0.6 to 3.5 % too low.
 
 #### The number of cycles {#number-of-cycles}
 

@@ -535,6 +535,8 @@ def measure_dispersion(
         raise ValueError("guide: its period must be within periods")
     lags = bool(found.lanes.lag[0])
     options.source_error = 0.0 if lags else _measurement.SOURCE_ERROR
+    # noise from everywhere gives J0(kr), but Love waves on T J0 - J2, 1 / kr ahead
+    options.ahead = float(wave == "love" and options.source_phase != 0)
     reference = None
     if velocity_model is not None:
         if not lags:

@@ -96,7 +96,7 @@ def make_detectors(
     picks = picks.sort_values(["time", "event_id"], kind="stable")
     magnitude = tables.magnitudes
     magnitude = magnitude.iloc[_preferred_rows(magnitude)].set_index("event_id")
-    picks = picks.join(magnitude[["mag", "magnitude_type"]], on="event_id")
+    picks = picks.join(magnitude[["magnitude", "magnitude_type"]], on="event_id")
     of_station = {key: rows for key, rows in picks.groupby(["network", "station"])}
     used: set[str] = set()
     recorded = {}  # (the picks of the stations with records)

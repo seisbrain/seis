@@ -870,7 +870,7 @@ class TestMappingInput:
             t.events["preferred_origin_id"].tolist()
             == t.origins["resource_id"].tolist()
         )
-        assert t.magnitudes["mag"].tolist() == [1.5]
+        assert t.magnitudes["magnitude"].tolist() == [1.5]
         assert t.events["preferred_magnitude_id"].tolist()[1] == ""
         assert t.origins["time"].dtype == "datetime64[ns]"
 
@@ -1104,7 +1104,7 @@ def _results(t: T.EventTables):
         time_residual=0.25,
     )
     magnitudes = T.new_rows(
-        "magnitudes", "test", event_id=ids[:1], mag=[3.0], preferred=[False]
+        "magnitudes", "test", event_id=ids[:1], magnitude=[3.0], preferred=[False]
     )
     return {"origins": origins, "arrivals": arrivals, "magnitudes": magnitudes}
 
@@ -1293,7 +1293,7 @@ class TestResults:
             "magnitudes",
             "p",
             event_id=[eid],
-            mag=[1.75],
+            magnitude=[1.75],
             station_magnitude_contributions=[cell],
             preferred=False,
         )
@@ -2321,7 +2321,7 @@ class TestRepeatedIdsAndReferences:
             "magnitudes",
             "p",
             event_id=[eid],
-            mag=2.0,
+            magnitude=2.0,
             station_magnitude_contributions=[contributions],
         )
         out = T.output_results(source, t, {"magnitudes": rows})

@@ -111,7 +111,7 @@ fig, ax = plt.subplots(figsize=(7, 3.2), layout="constrained")
 ax.scatter(truth["time"], truth["magnitude"], s=60, facecolor="none", edgecolor="0.6", label="true")
 ax.scatter(truth["time"][known], truth["magnitude"][known], s=18, color="k", label="in the catalog")
 ax.errorbar(
-    new.origins["time"], size["mag"], size["mag_uncertainty"], fmt="o", ms=4,
+    new.origins["time"], size["magnitude"], size["magnitude_uncertainty"], fmt="o", ms=4,
     color="#b4441f", label="found",
 )
 ax.set(xlabel="Time", ylabel="Magnitude")

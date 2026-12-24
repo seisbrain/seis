@@ -736,7 +736,7 @@ def _derive_from_summary(frames: dict) -> dict:
                 "resource_id": (
                     "smi:local/seis/tables/magnitude/" + ids[has]
                 ).to_numpy(),
-                "mag": mag[has],
+                "magnitude": mag[has],
                 "magnitude_type": (
                     ev["magnitude_type"].to_numpy()[has]
                     if "magnitude_type" in ev

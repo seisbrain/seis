@@ -215,9 +215,11 @@ def test_a_time_of_every_kind_of_table():
     readers = {
         "events.time": lambda time: core.to_tables({"events": event.assign(time=time)}),
         "stations.start_date": lambda time: channel_table(
-            stations.assign(start_date=time)
+            stations.assign(time_min=time)
         ),
-        "starttime": lambda time: Inventory.from_table(stations).select(starttime=time),
+        "starttime": lambda time: Inventory.from_table(stations).select(
+            time=(time, None)
+        ),
         "time": lambda time: patch.select(time=(time, None)),
     }
     for name, read in readers.items():
@@ -494,13 +496,15 @@ MODEL_READERS = {
     "NonLinLoc's grids": lambda model: travel_time_grids(
         channel_table(stations_file(["00"], dtype=str)),
         model,
-        max_distance=3000.0,
-        max_depth=3000.0,
+        distance_max=3000.0,
+        depth_max=3000.0,
         angles=False,
     ),
     "TauP": _layered_model,
     "a ray": lambda model: first_arrival(model, 10.0, 5.0, "P"),
-    "the examples": lambda model: examples.make_synthetic(model=model, n_events=2),
+    "the examples": lambda model: examples.make_synthetic(
+        velocity_model=model, n_events=2
+    ),
 }
 
 

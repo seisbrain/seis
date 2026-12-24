@@ -19,7 +19,7 @@ What every program takes and returns, in which units. The location, relocation a
 | Relocate | `grow.relocate(catalog, stations, model, differential_times=dt)` and `hdd.relocate(catalog, stations, model, differential_times=dt)`: the differential times by keyword, from `locate.catalog_differential_times` or `hdd.ph2dt_differential_times` (pair selection); GrowClust needs `fill_cc=1.0` with these, which have no correlations |
 | Find a velocity model | `locate.invert_velocity_model(catalog, stations, model)`: a model to start from; returns the new model, the station delays, the catalog relocated and a table of the fit |
 | Mechanisms | `hash.focal_mechanisms(catalog, stations, velocity_model)`: one model or a list of them |
-| Moment tensors | `isola.moment_tensors(catalog, stations, velocity_model, waveforms, freqmin=..., freqmax=..., window_length=...)`: a 1D model (or None and `store=`) and records |
+| Moment tensors | `isola.moment_tensors(catalog, stations, velocity_model, waveforms, frequency_min=..., frequency_max=..., window_length=...)`: a 1D model (or None and `store=`) and records |
 | Stress | `satsi.stress_tensor(catalog)`: focal mechanisms only; returns a dict and a DataFrame, not a catalog |
 | Stress of many groups | `satsi.stress_field(catalog, horizontal_spacing=5_000)`: focal mechanisms, with locations for a grid; returns three DataFrames |
 | Pick | `pick.filterpicker(waveforms)` and the other pickers: waveforms only |

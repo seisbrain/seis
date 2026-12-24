@@ -305,13 +305,13 @@ sorted(str(path.relative_to(results)) for path in results.glob("*/*"))
 
 miniSEED and SAC hold records and nothing else. Save a correlation, a spectrum or a patch with coordinates of its own with DASCore, in its DASDAE format. It comes back as it was:
 
-```{python}
+```python
 import dascore
 
 pairs = patch.correlate(seed_id=patch.get_array("seed_id")[0])
-pairs.to_dascore().io.write(folder / "pairs.h5", "dasdae")
-again = seis.spool(dascore.spool(folder / "pairs.h5"))[0]
-print(again == pairs)
+pairs.to_dascore().io.write("pairs.h5", "dasdae")
+again = seis.spool(dascore.spool("pairs.h5"))[0]
+assert again == pairs
 ```
 
 ## Convert

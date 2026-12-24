@@ -76,7 +76,7 @@ pd.DataFrame({name: t["dvv"] for name, t in tables.items()}).assign(truth=truth)
 | `stretching` | small changes, the same at all lags, where zero lag is exact, as in correlations. A coda that is δt late counts as a dv/v of -δt / lag (10 ms at 25 s: 4e-4), at a high `cc` and beyond `dvv_error` |
 | `mwcs` | delays in a chosen frequency band, as in MSNoise, for changes so small that no delay reaches half a period: larger ones come out too small or with the wrong sign, at a coherence of 0.7 to 0.9 |
 | `wcc` | the same without a band |
-| `dtw` | large changes, and changes that differ with the lag: it follows delays of more than half a period, where windows skip cycles, up to a change of `1 / b`, 0.1 by default. For very noisy waveforms raise `b`, such as to 50, which needs a `max_dvv` of 0.02 or less. Its shifts are whole samples, so changes below one sample over the lags compared (3e-4 for 100 Hz and 30 s) are lost |
+| `dtw` | large changes, and changes that differ with the lag: it follows delays of more than half a period, where windows skip cycles, up to a change of about `1 / b`, 0.1 by default, and a decrease of `1 / (b + 1)`, 0.09. For very noisy waveforms raise `b`, such as to 50, which needs a `max_dvv` of 0.02 or less. Its shifts are whole samples, so changes below one sample over the lags compared (3e-4 for 100 Hz and 30 s) are lost |
 
 : Which method when {tbl-colwidths="[14,86]"}
 
@@ -104,7 +104,7 @@ Leave out waveforms that fail such a check before you average over days or pairs
 
 ## Settings {#settings}
 
-The parameters of `settings=`, only those you change, such as `settings={"b": 50}`. A wrong name is an error, and so is one that the method doesn't have. `dvv.SETTINGS` has the defaults.
+The parameters of `settings=`, only those you change, such as `dvv.dtw(..., max_dvv=0.02, settings={"b": 50})`. A wrong name is an error, and so is one that the method doesn't have. `dvv.SETTINGS` has the defaults.
 
 | Setting | Default | Of | Meaning |
 |---|---|---|---|

@@ -357,16 +357,20 @@ def test_wcc_bound_differs_from_seisdvv_where_it_skips(oracle):
 def _finer(current, lag, samples, max_dvv, times=32):
     """The current trace on finer samples (numpy): the part that stretches up to
     ``max_dvv`` read and as much again on each side, through a Fourier transform,
-    less the line through its ends."""
+    less the line through its ends; what is more fades out."""
     ends = lag[samples[[0, -1]], None] / (1 + np.array([max_dvv, -max_dvv]))
     first = max(math.floor((ends.min() - lag[0]) * FS), 0)
     last = min(math.ceil((ends.max() - lag[0]) * FS), len(lag) - 1)
     more = last - first + 1
-    first, last = max(first - more, 0), min(last + more, len(lag) - 1)
+    before, after = min(more, first), min(more, len(lag) - 1 - last)
+    first, last = first - before, last + after
     part, at = current[first : last + 1], np.arange(last - first + 1)
     line = np.array([part[0], (part[-1] - part[0]) / at[-1]])
     size = next_fast_len(len(part), real=True)
-    spectrum = np.fft.rfft(part - line[0] - line[1] * at, size)
+    fade = np.ones(len(part))
+    fade[:before] = np.sin(np.pi / 2 * at[:before] / before) ** 2
+    fade[len(part) - after :] *= np.sin(np.pi / 2 * at[:after][::-1] / after) ** 2
+    spectrum = np.fft.rfft((part - line[0] - line[1] * at) * fade, size)
     if size % 2 == 0:
         spectrum[-1] /= 2
     fine = np.arange(at[-1] * times + 1) / times

@@ -232,27 +232,25 @@ def _delays(
 ) -> list[tuple[str, str, float]]:
     """
     Delays by grid label (``LOCDELAY``) as `locate()` takes them, by station: the
-    ``labels`` (``GTSRCE``) of a station must have the same, one without any 0.
-    NLLoc takes the first of two of a label and phase, and none of another label.
+    ``labels`` (``GTSRCE``) of a station must have the same. NLLoc takes the first
+    of a label that fits a pick, by its code or as P or S, so their order stays.
     """
-    given: dict[tuple[str, str], float] = {}
+    given: dict[str, dict[str, float]] = {}
     for label, phase, value in delays:
-        given.setdefault((label, phase), value)
-    phases = dict.fromkeys(phase for _, phase, _ in delays)
-    out: dict[tuple[str, str], float] = {}
+        given.setdefault(label, {}).setdefault(phase, value)
+    out: dict[str, dict[str, float]] = {}
     codes = _codes(labels)
     for label, network, name in zip(
         labels, codes["network"], codes["station"], strict=True
     ):
         station = f"{network}.{name}" if network else name
-        for phase in phases:
-            value = given.get((label, phase), 0.0)
-            if out.setdefault((station, phase), value) != value:
-                raise ValueError(
-                    f"LOCDELAY: the locations of {station} have different delays for "
-                    f"{phase}; locate() has one for a station"
-                )
-    return [(*key, value) for key, value in out.items() if value != 0.0]
+        own = given.get(label, {})
+        if out.setdefault(station, own) != own:
+            raise ValueError(
+                f"LOCDELAY: the locations of {station} have different delays; locate() "
+                "has one for a station and phase"
+            )
+    return [(name, *delay) for name, own in out.items() for delay in own.items()]
 
 
 def _events(files: list[dict], exclude: list[tuple[str, str]]) -> T.EventTables:

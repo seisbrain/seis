@@ -1834,8 +1834,7 @@ def stream_ids(tables: EventTables) -> np.ndarray:
     resolves from the whole input, such as the stations (NonLinLoc places
     a station at the receiver of its first pick). An event keeps its stream through
     location and relocation, which leave its picks as they are, and an
-    event and its copy share one. Pass it as ``random_stream=`` to a program's
-    ``_arrays`` function to draw as the program does from event tables.
+    event and its copy share one.
 
     Parameters
     ----------

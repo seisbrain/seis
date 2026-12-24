@@ -6,7 +6,7 @@
   |---|---|
   | `gau2` | `model_uncertainty` |
   | `method`, `sigma_time`, `phase_ids`, `search_grid`, `max_memory` | the same names in `settings` |
-  | `correlation_length`, `n_samples`, `seed` | `corr_len`, `num_scatter`, `random_seed` in `settings` |
+  | `correlation_length`, `n_samples`, `seed` | `corr_len`, `num_scatter`, `seed` in `settings` |
   | `octree=(10, 10, 5, 10.0, 20000, True)` | `init_num_cells=(10, 10, 5)`, `min_node_size=10.0`, `max_num_nodes=20000`, `stop_on_min_node_size=True` in `settings` |
   | `max_picks`, `min_s_picks`, `max_station_grid_distance`, `min_station_grid_distance` | `max_num_phases`, `min_num_s_phases`, `max_dist_sta_grid`, `min_dist_sta_grid` in `settings` |
   | `legacy_nonlinloc=True` | `nll.legacy.locate(...)`, with the same options |

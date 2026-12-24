@@ -65,7 +65,7 @@ def hyp_files(wd: Path) -> list[Path]:
 #: and the latitude/longitude errors (relative, largest and mean |log|).
 #: The location values are deterministic; the ellipsoid, covariance and
 #: error values come from the pdf samples (random), so they are the largest
-#: over ``random_seed`` 0-9 (and the earlier per-event random streams), not one
+#: over ``seed`` 0-9 (and the earlier per-event random streams), not one
 #: draw's. They sit within the original's own spread: two runs of the
 #: original, whose global random stream is moved on by copies of the events
 #: before them, differ by up to (max over 45 pairs of 10 runs) axes 0.11,

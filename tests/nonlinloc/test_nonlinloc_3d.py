@@ -214,9 +214,11 @@ def test_the_search_ends_at_the_area_that_all_grids_share(ex, model_grids, monke
     assert "(east)" in said and "(north)" in said
 
 
-def test_grids_that_share_no_area(ex, model_grids):
+@pytest.mark.parametrize("first, last", [(-10000.0, 10000.0), (0.0, 0.0)])
+def test_grids_that_share_no_volume(ex, model_grids, first, last):
+    """Apart, or with a side in common."""
     one, other = by_halves_of_the_stations(model_grids)
-    apart = [*part(one, x=(None, -10000.0)), *part(other, x=(10000.0, None))]
+    apart = [*part(one, x=(None, first)), *part(other, x=(last, None))]
     with pytest.raises(ValueError, match="grids: the 3D grids share no volume"):
         nll.locate(ex.catalog, ex.inventory, grids=apart)
 

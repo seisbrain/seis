@@ -18,6 +18,7 @@ use seis_check::{
     all_finite, check_offsets, check_size, checked_product, finite, nonnegative, positive, require,
     require_len,
 };
+use seis_core::grid::interp::ROUNDOFF;
 use seis_core::rng::Rng;
 
 use crate::GridGeometry;
@@ -930,7 +931,9 @@ fn check_grid(cfg: &LocateConfig, g: &TravelTimeGrid) -> GridCheck {
                 return GridCheck::Ignore;
             }
             let t = &g.geometry;
-            let extent = t.max(1) - t.origin[1];
+            // (as `is_inside` allows for a 3D grid)
+            let roundoff = [1, 2].map(|a| ROUNDOFF * t.spacing[a]);
+            let extent = t.max(1) - t.origin[1] + roundoff[0];
             let corners = [
                 (s.origin[0], s.origin[1]),
                 (s.origin[0], s.max(1)),
@@ -940,7 +943,8 @@ fn check_grid(cfg: &LocateConfig, g: &TravelTimeGrid) -> GridCheck {
             let too_far = corners
                 .iter()
                 .any(|&(x, y)| g.station.distance(x, y) > extent);
-            if too_far || s.origin[2] < t.origin[2] || s.max(2) > t.max(2) {
+            let above = s.origin[2] < t.origin[2] - roundoff[1];
+            if too_far || above || s.max(2) > t.max(2) + roundoff[1] {
                 GridCheck::Reject
             } else {
                 GridCheck::Ok

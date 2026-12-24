@@ -137,7 +137,7 @@ grids = nll.travel_time_grids(ex.inventory, ex.model, angles=True)
 again = nll.locate(ex.catalog, ex.inventory, grids=grids)
 ```
 
-The grids belong to the places of the stations: those of a station that has moved since are an error, and so are two for one station and phase. For many stations write them to a `directory`, from where they are read as they are needed.
+The grids belong to the places of the stations: those of another place than where the picks were made are an error, and so are two for one station and phase. For many stations write them to a `directory`, from where they are read as they are needed.
 
 ## Locate in a 3D model
 
@@ -224,7 +224,7 @@ from_files = nll.locate(catalog, stations, model, **options)
 - **Grids:** to use those of Grid2Time, read them in place of the model: `grids = [g for path in sorted(glob("time/*.time.hdr")) for g in sio.read_grid(path)]`, and `nll.locate(catalog, stations, grids=grids, **options)`.
 - **Vp/Vs:** a positive ratio in `LOCMETH` is `options["vp_vs_ratio"]`: S times come from the P grids, also where there are S grids.
 - **Picks that NLLoc leaves out**, by their weight, phase or `LOCEXCLUDE`, are rejected picks of the catalog.
-- **Refused:** a statement that would change the locations and that `locate` does not have, such as `LOCINCLUDE`, or different `LOCDELAY`s for the locations of one station.
+- **Refused:** a statement that would change the locations and that `locate` does not have, such as `LOCINCLUDE`, more than one `LOCGRID`, or different `LOCDELAY`s for the locations of one station.
 - **Changes:** `options` is a dict, `options["settings"]` too: change them as you like.
 
 ```{python}
@@ -264,7 +264,7 @@ Lengths are in m, times in s. The names are NonLinLoc's, but for the last seven.
 | `min_num_s_phases` | 0 | Fewest S picks that locate an event. |
 | `max_dist_sta_grid` | inf | Stations farther than this (m) from the middle of the search volume do not count. |
 | `min_dist_sta_grid` | 0 | Stations nearer than this (m) to the middle of the search volume do not count. |
-| `random_seed` | 0 | Seed of the samples. |
+| `seed` | 0 | Seed of the samples. |
 | `phase_ids` | (('P', ('P', 'p', 'Pn', 'Pg')), ('S', ('S', 's', 'Sn', 'Sg'))) | The phase codes that count as P and as S. |
 | `search_grid` | None | `(shape, origin, spacing)` of the search volume, x, y and depth in the projection, in place of `margin`, `max_depth` and `search_spacing`. |
 | `search_spacing` | 1000 | The top of the search is one to two of these (m) above the highest station. |

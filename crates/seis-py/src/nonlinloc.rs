@@ -493,7 +493,7 @@ settings! { Params {
     "max_dist_sta_grid" => config.max_dist_sta_grid as Metres,
     "min_dist_sta_grid" => config.min_dist_sta_grid as Metres,
     "phase_ids" => config.phase_ids,
-    "random_seed" => config.seed,
+    "seed" => config.seed,
 } }
 
 /// The search grid of a call without one (``check_params`` and the

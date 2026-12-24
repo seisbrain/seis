@@ -498,8 +498,8 @@ def _grid_pairs(grids) -> list[tuple[Patch, Patch | None]]:
 
 
 def _check_sources(pairs, receivers: pd.DataFrame, projection, labels) -> None:
-    """``ValueError`` for a grid of one of ``labels`` that is not of a place that
-    the station has in ``receivers`` (within a metre)."""
+    """``ValueError`` for a grid of one of ``labels`` that is not (within a metre)
+    of a place that the station has in ``receivers``, those with picks."""
     x, y = projection.to_xy(
         receivers["latitude"].to_numpy(dtype=np.float64),
         receivers["longitude"].to_numpy(dtype=np.float64),
@@ -522,8 +522,8 @@ def _check_sources(pairs, receivers: pd.DataFrame, projection, labels) -> None:
         off = np.linalg.norm(places[rows[label]] - times.attrs["source"], axis=1).min()
         if off > 1.0:
             raise ValueError(
-                f"grids: those of station {label} are of a place {off:.0f} m from that "
-                "in stations: compute them again"
+                f"grids: those of station {label} are of a place {off:.0f} m from "
+                "that of its picks: compute them again, for this place of the station"
             )
 
 
@@ -592,7 +592,7 @@ def _in_volume(volume, max_depth):
     """The first and last x, y and depth of the search in a 3D ``volume``
     (`_shared_volume()`): all of it, or to ``max_depth``, which it must hold."""
     lo, hi = volume
-    if any(a > b for a, b in zip(lo, hi, strict=True)):
+    if any(a >= b for a, b in zip(lo, hi, strict=True)):
         raise ValueError(
             "grids: the 3D grids share no volume; leave out those of other areas"
         )
@@ -642,7 +642,8 @@ def _projection(grids, projection: Projection | None) -> Projection | None:
     if text == "NONE":
         if projection is None:
             raise ValueError(
-                "the grids have no map projection (TRANSFORM NONE); give projection="
+                "grids: they have no map projection (TRANSFORM NONE); give it in "
+                'settings={"projection": ...}'
             )
         return projection
     if projection is not None and projection.to_string() != text:
@@ -1081,7 +1082,9 @@ def _locate(
         # (none where every station is outside a 3D model)
         grids = _grid_pairs(computed) if len(computed) else []
     else:
-        _check_sources(grids, receivers, projection, set(lab))
+        # (the receivers with picks come first)
+        used = receivers.iloc[: picks["receiver"].nunique()]
+        _check_sources(grids, used, projection, set(lab))
 
     known = _known_phases(grids, settings.get("phase_ids"))
     # the pick's own phase code (Pn, Pg...) selects grids, phase ids and

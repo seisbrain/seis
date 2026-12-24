@@ -1190,6 +1190,11 @@ def test_grids_are_those_of_the_stations():
     for given, off in ((moved, r"111\d"), (up, "5")):
         with pytest.raises(ValueError, match=f"XX_S01_-- are of a place {off} m from"):
             nll.locate(cat, given, grids=grids)
+    # the former place is of no use to the picks of the new one
+    split = pd.Timestamp(picks[0].time.datetime) - pd.Timedelta("1h")
+    both = [sta.assign(end_date=split), moved.assign(start_date=split)]
+    with pytest.raises(ValueError, match=r"XX_S01_-- are of a place 111\d m from"):
+        nll.locate(cat, pd.concat(both), grids=grids)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SeisWarning)
         kw = dict(margin=5000.0, max_depth=14000.0)
@@ -1199,6 +1204,23 @@ def test_grids_are_those_of_the_stations():
         nll.locate(cat, sta, grids=[*times, *times])
     with pytest.raises(ValueError, match="grids: there are no travel-time grids"):
         nll.locate(cat, sta, grids=[])
+
+
+@pytest.mark.parametrize("spacing, bottom", [(200.0, 18000.0), (300.0, 12000.0)])
+def test_the_search_ends_at_the_last_node_of_the_grids(spacing, bottom):
+    """Rounding of the last depth does not take the search out of the grids."""
+    ds = make_synthetic(n_events=1)
+    kw = dict(grid_spacing=spacing, max_depth=bottom)
+    grids = nll.travel_time_grids(ds.inventory, ds.model, **kw)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SeisWarning)
+        one, two = (
+            nll.locate(ds.catalog, ds.inventory, grids=grids, **kw)[
+                0
+            ].preferred_origin()
+            for kw in ({}, {"max_depth": bottom})
+        )
+    assert one.depth == two.depth
 
 
 def test_every_reason_has_words():

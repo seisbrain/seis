@@ -130,9 +130,9 @@ chance = detect.associate(moved, detectors, min_stations=3)
 print(len(chance.events) - len(ex.catalog.events), "events by chance")
 ```
 
-None here. In the hours after an earthquake of magnitude 5 there can be one in three with three stations: then ask for more stations.
+None here. In the hours after an earthquake of magnitude 5 there can be one in three with three stations: then ask for more stations, or for origin times that agree better: with `max_time_difference=0.5` in place of 1 s, 20 events by chance were left of 151 in two days of aftershocks, and 2,118 events of 2,430.
 
-**In a sequence of many hundred events** nearly all can end up in one group, whose detector needs many waveforms and so misses small events. `min_cc=1.0` makes every event a detector of its own, which finds more and takes longer.
+**In a sequence of many hundred events** nearly all can end up in one group, whose detector needs many waveforms and so misses small events. `min_cc=1.0` makes every event a detector of its own, which takes longer and finds more: three times as many small events in those aftershocks.
 
 ## Relocate them {#relocate}
 

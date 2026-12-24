@@ -115,11 +115,13 @@ def make_detectors(
     magnitude = preferred_magnitudes(tables)
     of_station = {key: rows for key, rows in picks.groupby(["network", "station"])}
     used: set[str] = set()
+    recorded = {}  # (the picks of the stations with records)
     rows, events, bases, windows = [], [], [], []
     for records in instruments(_lanes.some(waveforms)):
         here = of_station.get(records.site[:2])
         if here is None:
             continue
+        recorded[records.site[:2]] = here
         times = here["time"].to_numpy("datetime64[ns]").astype(np.int64)
         found = _groups(records, times, pre, post, alike)
         for components, group, reference, lined in found:
@@ -156,7 +158,8 @@ def make_detectors(
             f"waveforms: hold the window around none of the {len(picks)} {phase} picks "
             "of the catalog"
         )
-    lost = picks[~picks["resource_id"].isin(used)]
+    lost = pd.concat(recorded.values())
+    lost = lost[~lost["resource_id"].isin(used)]
     _warn.warn_events(
         MissingWaveformWarning,
         "without waveforms around them on all components left out, at",

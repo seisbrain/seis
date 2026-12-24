@@ -10,7 +10,7 @@ Each rule says what it applies to, gives an example and names the code that impl
 
 | Quantity | Unit | Applies to | Example | Code |
 |---|---|---|---|---|
-| Length: distance, depth, elevation, x, y, location error | m | keywords, `settings` and `DEFAULTS`, catalogs and event tables, `_tables` and `_arrays` inputs and outputs, velocity models, grids, projections, file readers' results and writers' inputs | `hash.focal_mechanisms(..., max_station_distance=120000.0)` | |
+| Length: distance, depth, elevation, x, y, location error | m | keywords, `settings`, catalogs and event tables, velocity models, grids, projections, file readers' results and writers' inputs | `hash.focal_mechanisms(..., max_station_distance=120000.0)` | |
 | Time, duration, travel time, period | s | everywhere outside catalog and table time columns ([Time](#time)) | `pick.trigger(waveforms, method="classic", sta=0.5, lta=10.0)` | |
 | Velocity | m/s | velocity models (`vp`, `vs`), keywords | `velocity.layered_model([0.0, 4000.0], [5000.0, 6000.0], [2900.0, 3500.0])` | `seis.core.velocity.layered_model` |
 | Slowness, ray parameter | s/m (a ray parameter at the model's surface: TauP's s/rad divided by its radius) | keywords and arrays, `seis.taup`'s `ray_parameter` | | `seis.taup.travel_times` |
@@ -29,7 +29,7 @@ Each rule says what it applies to, gives an example and names the code that impl
 
 : {tbl-colwidths="[18,10,30,24,18]"}
 
-- **No unit suffixes.** A name never carries its unit: the unit is fixed by this table. `max_station_distance=120000.0`, not `max_station_distance_km=120`; `depth`, not `depth_m`. As a name part, `p` and `s` are the P and S phases (`s_weight`, `n_dt_s`), never seconds. A converter whose job is a unit or a time representation names it (`seis.core.geo.metres_to_degrees`, `seis.core.times.epoch_ns`). `tests/test_conventions.py` checks the names of every documented parameter and `DEFAULTS` entry, of every public function, class, constant and class attribute, the columns of the shared tables and the arrays the locators and HASH return.
+- **No unit suffixes.** A name never carries its unit: the unit is fixed by this table. `max_station_distance=120000.0`, not `max_station_distance_km=120`; `depth`, not `depth_m`. As a name part, `p` and `s` are the P and S phases (`s_weight`, `n_dt_s`), never seconds. A converter whose job is a unit or a time representation names it (`seis.core.geo.metres_to_degrees`, `seis.core.times.epoch_ns`). `tests/test_conventions.py` checks the names of every documented parameter and setting, of every public function, class, constant and class attribute, the columns of the shared tables and the arrays the locators and HASH return.
 - **Docstrings state the unit** of every physical quantity they take or return: `max_distance : float` "(m)".
 - **QuakeML's own units** stay in catalogs and event tables where QuakeML defines them: an arrival's epicentral `distance` and an origin quality's `minimum_distance`, `maximum_distance` and `median_distance` are in degrees, a pick's `horizontal_slowness` in s/degree. Everything else in a catalog is SI (QuakeML's depths and elevations are metres).
 - **Files keep their units in their text only.** A file in kilometres (Hypoinverse's, NonLinLoc's, HypoDD's, GrowClust's, HASH's) is read into metres and written from metres: `hypo.io.read_crh("model.crh")` returns depths in m and velocities in m/s. A reader that returns the file's syntax rather than its data, `nll.io.read_control` (the tree `nll.io.write_control` writes back), keeps the file's text as written.
@@ -247,7 +247,7 @@ These conventions hold for `seis.greens` and every engine that writes its stores
 | The nearest-neighbour distance of `catalog.decluster` (`threshold`, `nearest_neighbor_distance`, `rescaled_time`, `rescaled_distance`) | years and km to the power of the fractal dimension, as they are published, so that published thresholds can be used | `settings={"threshold": 1e-5}` |
 | The background rate of `catalog.fit_etas` and `catalog.simulate_etas` (`background_rate`) | events per day in the whole region, a number that can be judged; per second it would be of the order of 1e-6 | `0.2`: one in five days |
 | The false alarms of `seis.detect` (`false_alarm_rate`) | detections per day at one station that noise gives, for the same reason | `1.0`: one a day |
-| A `legacy_*` switch | changes behaviour (reproduces the original's bugs), never conventions | `legacy_hypoinverse141=True` |
+| A `legacy` sub-module | changes behaviour (reproduces the original's bugs), never conventions | `hypo.legacy.locate` |
 
 Every other public interface follows this page without exception. A change to a convention changes this page first.
 

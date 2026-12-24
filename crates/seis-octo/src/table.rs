@@ -446,7 +446,11 @@ fn check_shape(nx: usize, nz: usize, delta: f64) -> Result<()> {
             "a table needs at least 2 nodes per axis, not {nx} x {nz}"
         )));
     }
-    seis_check::checked_product("the number of table nodes", &[nx, nz], MAX_TABLE_NODES)?;
+    seis_check::checked_product(
+        "the number of table nodes, fewer with a larger delta",
+        &[nx, nz],
+        MAX_TABLE_NODES,
+    )?;
     // no value: a table file holds km, seis's API m
     if !(delta.is_finite() && delta > 0.0) {
         return Err(PyOctoError::Table(

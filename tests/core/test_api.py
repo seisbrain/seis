@@ -26,6 +26,12 @@ from seis.examples import DEFAULT_MODEL as MODEL
 #: that has no binding, ``:mwcs`` for one entry of them), and what a call needs
 #: besides the parameters without a default.
 PROGRAMS = {
+    "seis.associate.octo.associate": ("octo.DEFAULTS", {"velocity_model": MODEL}),
+    "seis.associate.octo.station_tables": (None, {"velocity_model": MODEL}),
+    "seis.associate.real.associate": (
+        "real.DEFAULTS",
+        {"velocity_model": MODEL, "search_radius": 4e4},
+    ),
     "seis.catalog.b_positive": ("catalog.B_POSITIVE_DEFAULTS", {}),
     "seis.catalog.b_value": ("catalog.B_VALUE_DEFAULTS", {}),
     "seis.catalog.compare_planes": (None, {}),
@@ -58,6 +64,10 @@ PROGRAMS = {
     "seis.locate.growclust.relocate": ("growclust.DEFAULTS", {"velocity_model": MODEL}),
     "seis.locate.hypodd.ph2dt_differential_times": ("hypodd.PH2DT_DEFAULTS", {}),
     "seis.locate.hypodd.relocate": ("hypodd.DEFAULTS", {"velocity_model": MODEL}),
+    "seis.locate.hypoinverse.locate": (
+        "hypoinverse.DEFAULTS",
+        {"velocity_model": MODEL},
+    ),
     "seis.pick.ar_aic": ("pick.AR_AIC_DEFAULTS", {}),
     "seis.pick.baer": ("pick.BAER_DEFAULTS", {}),
     "seis.pick.characteristic": (None, {}),
@@ -118,6 +128,7 @@ INPUTS = {
     "correlations": "patches of Patch.correlate()",
     "current": "the waveforms compared with the reference",
     "curves": "a table of dispersion curves",
+    "delays": "the station delays, as (station, phase, delay) or as a table",
     "depth": "depth of a point or of each of a line of them (m)",
     "detections": "the table of seis.detect.scan()",
     "detectors": "those of seis.detect.make_detectors()",
@@ -137,12 +148,13 @@ INPUTS = {
     "noise": "records without the events of the catalog",
     "parameters": "those of the ETAS model",
     "periods": "of the waves (s)",
-    "picks": "a table of picks, in part or in full",
+    "picks": "a table of picks",
     "planes": "the table of seis.catalog.event_planes()",
     "receivers": "where the waves are recorded",
     "reference": "one waveform",
     "references": "the events with their picks, or the result of a clustering",
     "region": "the corners of a polygon (latitude, longitude; degrees)",
+    "s_velocity_model": "the S velocities, where velocity_model has the P alone",
     "section": "that of seis.simulate.specfem2d.section()",
     "sources": "one or several, of any kind",
     "sp_ratios": "a table of S/P amplitude ratios",
@@ -178,6 +190,7 @@ OPTIONS = {
     "delay": "time by which a source is late (s)",
     "density": "density of the rock (kg/m³)",
     "depth_breaks": "depths that divide the events into layers (m)",
+    "depth_spacing": "vertical spacing of what is searched (m)",
     "depth_uncertainty": "standard deviation of the depths (m)",
     "detection_threshold": "probability from which an earthquake is found",
     "distance_correction": "the attenuation of the local magnitude",
@@ -193,17 +206,19 @@ OPTIONS = {
     "fill_cc": "correlation of the differential times that have none",
     "fill_value": "what stands for samples that are missing",
     "filter_window": "longest period of the filters (s)",
+    "fix_depth": "hold the depths where they start",
     "force": "that of a source (N), one or its history",
     "free_surface": "amplification by the free surface",
     "freqmax": "upper end of the frequency band (Hz)",
     "freqmin": "lower end of the frequency band (Hz)",
     "frequency": "dominant one of a source (Hz)",
     "full_scale": "level from which a record is at full scale (counts)",
+    "full_weight_distance": "stations count fully up to this distance (m)",
     "gamma": "sharpness of the corner of a spectrum",
     "gauge_length": "length over which strain is measured (m)",
     "grid_spacing": "spacing of the nodes of a travel-time table or grid (m)",
     "guide": "points (period, velocity) that the curve passes",
-    "horizontal_spacing": "of the nodes or cells on the map (m)",
+    "horizontal_spacing": "horizontal spacing of the nodes or the cells (m)",
     "horizontal_uncertainty": "standard deviation of the epicentres (m)",
     "interfaces": "tops of layers that are not flat",
     "lag_window": "the lags that are compared, from and to (s)",
@@ -212,8 +227,9 @@ OPTIONS = {
     "long_window": "length of the running averages (s)",
     "lta": "length of the long-term average (s)",
     "magnitude_bin": "width of the bins of the magnitudes",
+    "margin": "how far outside the outermost stations is searched (m)",
     "max_azimuthal_gap": "largest angle between the azimuths of the stations (deg)",
-    "max_depth": "largest depth (m)",
+    "max_depth": "largest depth that is searched or computed (m)",
     "max_distance": "largest distance (m)",
     "max_down": "how long a trigger may fall below its level (s)",
     "max_dvv": "largest relative change of velocity that is searched",
@@ -224,6 +240,7 @@ OPTIONS = {
     "max_neighbors": "most neighbours of an event that are looked at",
     "max_obs": "most times of a pair of events",
     "max_over_std": "largest sample of a window in standard deviations of its channel",
+    "max_residual": "how far a pick may be from its predicted time (s)",
     "max_rms": "largest RMS residual that is accepted (s)",
     "max_separation": "largest distance between the hypocentres of two events (m)",
     "max_station_distance": "farthest station that is used (m)",
@@ -232,13 +249,16 @@ OPTIONS = {
     "max_time_separation": "largest time between two events (s)",
     "method": "the algorithm",
     "min_cc": "correlation from which two waveforms are alike",
+    "min_depth": "top of what is searched (m below sea level)",
     "min_difference": "least difference of two magnitudes that is used",
     "min_events": "fewest events of a plane",
     "min_good_cc": "correlation from which a time is good; the others are used too",
     "min_height": "least height of a peak",
     "min_obs": "fewest times that must link two events",
+    "min_p_picks": "fewest P picks of an event",
     "min_picks": "fewest picks of an event",
     "min_probability": "probability from which a polarity is decided",
+    "min_s_picks": "fewest S picks of an event",
     "min_separation": "least time between two detections (s)",
     "min_snr": "least signal-to-noise ratio",
     "min_stations": "fewest stations that must have detected an event",
@@ -274,6 +294,7 @@ OPTIONS = {
     "radiation": "average radiation pattern of a phase",
     "radius_constant": "k of the source radius k β / fc",
     "ratio": "factor of the long-term average",
+    "reading_error": "error of the picks (s), for the uncertainties",
     "receiver_depth": "depth of the receiver (m)",
     "receiver_depths": "those of the receivers (m)",
     "s_lta": "length of the long-term average for S (s)",
@@ -283,6 +304,7 @@ OPTIONS = {
     "s_window": "length of the window of the variance for S (s)",
     "sampling_rate": "samples per second (Hz)",
     "schedule": "the sets of iterations, a row for each",
+    "search_radius": "half the width of the grid of trial sources (m)",
     "seed": "seed of the random numbers",
     "settings": "the original program's other parameters, by its own names",
     "side": "the lags of a correlation that are used: causal, acausal or both",
@@ -293,15 +315,17 @@ OPTIONS = {
     "source_time_function": "shape of a source in time",
     "spacing": "distance between channels (m)",
     "sta": "length of the short-term average (s)",
-    "start_from": "the locations from which a relocation starts",
+    "start_from": "the places that a location or relocation starts from",
     "surface": "the free surface where it is not flat",
     "t_star": "lowest and highest attenuation time t* (s)",
     "time_breaks": "times that divide the events",
+    "trial_depths": "depths at which every event starts (m)",
     "trigger_threshold": "level that starts a trigger",
     "up_window": "length of the average of a trigger (s)",
     "update_threshold": "level below which samples count as noise",
     "vp": "P velocity (m/s)",
     "vp_rule": "how vp follows vs",
+    "vp_vs_ratio": "S times from P times, where the model has no S velocities",
     "vs": "S velocity (m/s)",
     "vs_uncertainty": "of the start model (m/s)",
     "wave": "rayleigh or love",
@@ -419,6 +443,25 @@ def test_a_wrong_setting_is_an_error(path):
     with pytest.raises(ValueError, match="no 'bogus'; there are") as error:
         function(**call, settings={"bogus": 1})
     assert all(name in str(error.value) for name in settings)
+
+
+#: The functions that say where a setting given as a keyword goes.
+HINTS = [
+    "seis.associate.octo.associate",
+    "seis.associate.real.associate",
+    "seis.source.hash.focal_mechanisms",
+    "seis.source.satsi.stress_tensor",
+]
+
+
+@pytest.mark.parametrize("path", HINTS)
+def test_a_setting_as_a_keyword(path):
+    """The error says that it goes in ``settings``."""
+    function, settings = found(path), settings_of(path.rpartition(".")[0])
+    for name, value in settings.items():
+        says = f"{name} is no option of {function.__name__}.*it goes in settings"
+        with pytest.raises(TypeError, match=says):
+            function(**{name: value})
 
 
 @pytest.mark.parametrize("package", PACKAGES)

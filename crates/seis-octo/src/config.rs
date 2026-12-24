@@ -1,5 +1,5 @@
 //! Settings of the associator (`OctoTreeConfig`, with the defaults of
-//! PyOcto's Python `OctoAssociator`).
+//! PyOcto's Python `OctoAssociator` but for the S picks).
 
 use crate::error::{PyOctoError, Result};
 use crate::volume::Volume;
@@ -13,7 +13,8 @@ pub const MAX_SLICES: usize = 1 << 24;
 
 /// The associator's settings. [`Config::new`] takes the search volume and
 /// the time overlap, which have no defaults; every other field has the
-/// default of PyOcto's `OctoAssociator`.
+/// default of PyOcto's `OctoAssociator`, but for the S picks, which seis does
+/// not ask for.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     /// Search volume in x (km).
@@ -80,7 +81,7 @@ pub struct Config {
 }
 
 impl Config {
-    /// The settings with PyOcto's defaults for the search volume `xlim`,
+    /// The settings with their defaults for the search volume `xlim`,
     /// `ylim`, `zlim` (km) and slice overlap `time_before` (s).
     pub fn new(xlim: (f64, f64), ylim: (f64, f64), zlim: (f64, f64), time_before: f64) -> Self {
         Self {
@@ -98,8 +99,8 @@ impl Config {
             max_pick_overlap: 4,
             n_picks: 10,
             n_p_picks: 3,
-            n_s_picks: 3,
-            n_p_and_s_picks: 3,
+            n_s_picks: 0,
+            n_p_and_s_picks: 0,
             refinement_iterations: 3,
             queue_memory_protection_dfs_size: 500_000,
             dfs_node_size: 0.0,

@@ -5,11 +5,13 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from seis.core.proj import Projection
+
 #: PyOcto's velocities (km/s), as `seis.associate.octo.compat` takes them.
 VP, VS = 6.0, 3.5
 
-#: Metres per km: the native API (`associate*`, the tables and models of
-#: the binding) is in m and m/s; the helpers below make PyOcto's km.
+#: Metres per km: `seis.associate.octo` and its binding are in m and m/s; the
+#: helpers below make PyOcto's km.
 KM = 1000.0
 VP_M, VS_M = VP * KM, VS * KM
 
@@ -19,11 +21,11 @@ SMALL = {
     "min_picks": 8,
     "min_p_picks": 4,
     "min_s_picks": 4,
-    "min_p_and_s_picks": 3,
 }
 
 #: The same for `seis.associate.octo.compat`, in PyOcto's names.
 PYOCTO_SMALL = {name.replace("min_", "n_"): n for name, n in SMALL.items()}
+PYOCTO_SMALL["n_p_and_s_picks"] = 3
 
 
 def grid_stations(n: int = 5, spacing: float = 20.0, elevation: float = 0.0):
@@ -121,12 +123,41 @@ def limits_m(
     return out
 
 
+def geographic(picks: pd.DataFrame, stations: pd.DataFrame):
+    """The picks and stations of these helpers (in km, station by ``NET.STA.``)
+    as a pick table and a station table about 40.5 degrees north, with their
+    projection. Time 0 is 2013-04-11T05:00:00."""
+    projection = Projection.from_proj("tmerc", "WGS84", 40.5, -112.1)
+    lat, lon = projection.to_latlon(stations["x"] * KM, stations["y"] * KM)
+    channels = pd.DataFrame(
+        {
+            "network": "XX",
+            "station": stations["id"].str.split(".").str[1],
+            "location": "",
+            "channel": "HHZ",
+            "latitude": lat,
+            "longitude": lon,
+            "elevation": -stations["z"] * KM,
+            "depth": 0.0,
+        }
+    )
+    start = pd.Timestamp("2013-04-11T05:00:00")
+    table = pd.DataFrame(
+        {
+            "network": "XX",
+            "station": picks["station"].str.split(".").str[1],
+            "location": "",
+            "channel": "HHZ",
+            "phase_hint": picks["phase"],
+            "time": start + pd.to_timedelta(picks["time"], unit="s"),
+        }
+    )
+    return table.reset_index(drop=True), channels, projection
+
+
 def match(found: pd.DataFrame, truth: pd.DataFrame, tol: float = 2.0) -> np.ndarray:
-    """For each true event, the row of ``found`` within ``tol`` s, or -1
-    (``found`` times in s, or ``datetime64`` of those seconds since 1970)."""
+    """For each true event, the row of ``found`` within ``tol`` s, or -1."""
     times = found["time"].to_numpy()
-    if np.issubdtype(times.dtype, np.datetime64):
-        times = (times - np.datetime64(0, "ns")) / np.timedelta64(1, "s")
     out = np.full(len(truth), -1)
     for i, t in enumerate(truth["time"]):
         d = np.abs(times - t)

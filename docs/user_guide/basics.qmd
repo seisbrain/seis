@@ -5,7 +5,7 @@ title: "Key concepts"
 ::: {.callout-tip title="In short"}
 - **Units:** SI base units everywhere (m, s, m/s), angles in degrees; [Names and units](#names-and-units).
 - **Results:** no function changes its input, and an ObsPy catalog that seis returns is yours to change; [Results](#results).
-- **Three layers:** `<verb>` takes catalogs or event tables, `<verb>_tables` DataFrames, `<verb>_arrays` numpy arrays; [Events and picks](#events-and-picks).
+- **One function for a task,** which takes a catalog, of ObsPy or event tables, and gives the same kind back; [Events and picks](#events-and-picks).
 - **Imports:** one short alias per module, the same in every example; [Import aliases](#import-aliases).
 - **Files:** `seis.io` reads and writes data files; waveforms with `seis.spool`, inventories with `seis.read_inventory`; [Files and formats](io.qmd). To save a catalog, picks or waveforms: [three lines](io.qmd#save).
 :::
@@ -29,13 +29,8 @@ What every program takes and returns, in which units. The location, relocation a
 - **In:** an ObsPy `Catalog` or `Event` [@beyreuther2010], a pydantic catalog (`core.to_pydantic`'s, or [obsplus](https://niosh-mining.github.io/obsplus/)'s), or [event tables](#event-tables).
 - **From a CSV file:** `{"events": pd.read_csv("events.csv", dtype={"event_id": str})}` is a catalog too, with the columns `event_id`, `time` (UTC), `latitude`, `longitude`, `depth` and `magnitude`; its picks are a second table, `"picks"`, read with `dtype=str, na_filter=False` so that [codes stay what they are](io.qmd#save) ([an example](velocity_model.qmd#find-a-model)). Depths are in m, positive down: a table in km goes through without a word, so multiply it by 1000 first.
 - **Out:** the same kind (event tables for Octo's pick-table input); `core.to_catalog`, `core.to_pydantic` and `core.to_tables` convert between kinds. Convert the input rather than the result to get tables of a pydantic catalog: pydantic times hold microseconds, so `hypo.locate(core.to_tables(cat), ...)` keeps nanosecond times that `core.to_tables(hypo.locate(cat, ...))` rounds.
-- **Tables:** the catalog functions take event tables directly. A few programs also have a `_tables` form for a standalone DataFrame interface, where the natural input is a table that is not a catalog:
-
-  | Function | Takes | Returns |
-  |---|---|---|
-  | `octo.associate_tables` | pick and station DataFrames shaped like PyOcto's, in m | PyOcto-shaped events and assignments, in m |
-
-- **Arrays:** most programs also have an `_arrays` form on numpy arrays, for pipelines that skip catalogs (`locate_arrays`, `associate_arrays`). It also returns what a catalog cannot hold, such as NonLinLoc's pdf samples. Numbers come back as numpy arrays and text columns as pyarrow string arrays: `.to_pylist()` (or `.as_py()` of one value) gives Python strings.
+- **Tables:** the catalog functions take event tables directly.
+- **Arrays:** NonLinLoc and ISOLA also have a form on numpy arrays, for pipelines that skip catalogs (`nll.locate_arrays`). It also returns what a catalog cannot hold, such as NonLinLoc's pdf samples. Numbers come back as numpy arrays and text columns as pyarrow string arrays: `.to_pylist()` (or `.as_py()` of one value) gives Python strings.
 - **Read:** picks, each event's preferred origin (else its last) and its arrivals. Of each event, the first P and the first S pick at a station are used, and picks whose evaluation status is rejected are not ([Check your picks](check_picks.qmd)).
 - **Phases:** first arrivals only: `P`, `Pg`, `Pn`, `Pb`, `P*` and the same for S (`seis.core.select.FIRST_ARRIVALS`). Depth and core phases (`pP`, `PKP`) are ignored.
 
@@ -87,7 +82,7 @@ Evenly sampled grids are [patches](patch.qmd) in a map projection (`seis.core.pr
 | Program | 1D model | 3D model | Travel-time grids |
 |---|---|---|---|
 | Octo | yes | no | no |
-| REAL | constant velocities only | no | yes (`taup.travel_time_table`, as the model) |
+| REAL | yes | no | no |
 | Hypoinverse | yes | no | no |
 | NonLinLoc | yes | yes | yes (`grids=`) |
 | GrowClust | yes | as its grids (`nll.travel_time_grids`) | yes (`grids=`, GrowClust3D) |
@@ -108,7 +103,7 @@ Keyword arguments, no control files. The API reference documents every option; e
 ```python
 import seis.locate.hypoinverse as hypo
 
-located = hypo.locate(ex.catalog, ex.inventory, model, trial_depth=8000.0, min_picks=6)
+located = hypo.locate(ex.catalog, ex.inventory, model, trial_depths=8000.0, min_picks=6)
 ```
 
 A program with a `SETTINGS`, such as GrowClust, has its defaults in the signature, and its rarely used parameters in `settings`, a dict: `settings={"distmax": 5000.0}`; `seis.locate.growclust.SETTINGS` lists them. Defaults that depend on the method or the weights are in the guides ([pickers](pick.qmd#options), [models](model_pick.qmd#settings)). In the other programs `None` takes the default from the program's `DEFAULTS` (e.g. `seis.locate.hypoinverse.DEFAULTS["min_picks"]`). Invalid values raise `ValueError`, unknown keywords `TypeError`, both before the catalog is read.
@@ -119,7 +114,7 @@ Every program uses the same names:
 
 | | Rule | Example |
 |---|---|---|
-| Functions | `<verb>` for catalogs and event tables, `<verb>_arrays` for numpy arrays, `<verb>_tables` only where noted above; a program with a `SETTINGS` has `<verb>` alone | `hypo.locate`, `hypo.locate_arrays` |
+| Functions | `<verb>` for catalogs and event tables; NonLinLoc and ISOLA have `<verb>_arrays` for numpy arrays too | `nll.locate`, `nll.locate_arrays` |
 | Inputs | events, then `stations`; the rest as in the table at the top | `hypo.locate(cat, inv, model)` |
 | Results | the kind of the input, which is never changed; convert with `core.to_catalog`, `core.to_pydantic`, `core.to_tables` | `core.to_catalog(hypo.locate(tables, ...))` |
 | Status | `STATUS` maps the codes of the `status` column | `seis.locate.nonlinloc.STATUS` |

@@ -60,7 +60,7 @@ sio.formats()[["name", "reads", "writes", "extensions"]]
 
 | Format | Kinds | Note |
 |---|---|---|
-| `csv`, `parquet` | stations, differential times, 1D velocity models | |
+| `csv`, `parquet` | stations, differential times, 1D velocity models | a velocity model without `vs`: give `vp_vs_ratio` |
 | `netcdf`, `zarr` | 1D and 3D velocity models, grids | read whole; NetCDF 4 and zarr need [`seis[io]`](#install-the-optional-formats) |
 | `nonlinloc.grid` | grids | `<root>.hdr` and `<root>.buf`, memory-mapped |
 | `stationxml` | stations | FDSN StationXML |
@@ -232,11 +232,10 @@ Each program's `io` module (`hypo.io`, `nll.io`, `grow.io`, `hdd.io`, `hash.io`)
 | `write_<file>(<data>..., path)` | writes the data to a path (atomically) or a binary file object; returns None |
 
 ```{python}
-import numpy as np
-
 import seis.locate.hypoinverse as hypo
 
-hypo.io.write_delays(["STA1"], ["NA"], np.array([0.12]), folder / "sta.del")
+delays = [("S000", "P", 0.12), ("S000", "S", 0.12)]
+hypo.io.write_delays(delays, examples.load().inventory, folder / "sta.del")
 print(hypo.io.read_delays(folder / "sta.del")["delay"])
 print(hypo.io.read_delays(text="STA1  NA  0.12\n")["station"].tolist())
 ```

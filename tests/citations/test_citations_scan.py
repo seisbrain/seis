@@ -93,9 +93,9 @@ def test_scan_table(project):
     assert set(zip(nb["cell"], nb["line"], nb["name"], strict=True)) == {
         (2, 3, "seis.associate.octo"),
         (4, 1, "seis.associate.octo.associate"),
-        (6, 3, "seis.associate.octo.travel_time_table"),  # under %%time
+        (6, 3, "seis.associate.octo.legacy"),  # under %%time
         (7, 1, "seis.associate.octo.station_tables"),  # after %time
-        (7, 2, "seis.associate.octo.resolve_model"),  # after %timeit -n 10 ...
+        (7, 2, "seis.associate.octo.compat"),  # after %timeit -n 10 ...
         (7, 4, "seis.locate.growclust.relocate"),  # imported in a later cell
         (8, 1, "seis.locate.growclust"),
         (9, 3, "seis.source"),  # after `octo.associate?` and `?octo.associate`

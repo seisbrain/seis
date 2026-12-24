@@ -12,6 +12,7 @@ use ndarray::{Array2, ArrayView1, ArrayView2};
 
 use crate::error::{HypoError, bad_model};
 use crate::input::MAX_DELAY;
+use seis_check::require;
 use seis_core::units::in_m;
 use std::sync::Arc;
 
@@ -513,14 +514,12 @@ impl CrustModel {
         self.p.validate()?;
         match &self.s {
             SModel::Ratio { vp_vs, offset } => {
-                if *vp_vs > 0.0 && *vp_vs <= MAX_VP_VS && offset.abs() <= MAX_DELAY {
-                    Ok(())
-                } else {
-                    Err(bad_model(
-                        "vp_vs_ratio must be positive and at most MAX_VP_VS (100), and the offset at most \
-                         MAX_DELAY (3600 s) in size",
-                    ))
-                }
+                let rule = format!("must be positive and at most {MAX_VP_VS}");
+                let ok = *vp_vs > 0.0 && *vp_vs <= MAX_VP_VS;
+                require("vp_vs_ratio", *vp_vs, ok, &rule)?;
+                let rule = format!("must be at most {MAX_DELAY} s in size");
+                require("posb", *offset, offset.abs() <= MAX_DELAY, &rule)?;
+                Ok(())
             }
             SModel::Model(m) => m.validate(),
         }

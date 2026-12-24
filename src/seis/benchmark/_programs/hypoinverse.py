@@ -25,7 +25,7 @@ def setup(case, size):
 
 
 def run_seis(case, inputs, threads):
-    with timed((hypo.core, "locate_arrays")) as engine:
+    with timed((hypo.core._hyp, "locate")) as engine:
         hypo.locate(*inputs)
     return {"engine": engine[0]}
 

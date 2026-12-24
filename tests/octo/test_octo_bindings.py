@@ -53,41 +53,40 @@ def _run(case, **kw):
     return R.associate(**_arrays(stations, picks), **limits_m(stations), **SMALL, **kw)
 
 
-class TestTable:
-    def test_homogeneous_is_straight_rays(self):
-        t = R.TravelTimeTable.homogeneous(6000.0, 3000.0, 500.0, 21, 11)
-        assert (t.nx, t.nz, t.grid_spacing) == (21, 11, 500.0)
-        x = np.arange(21)[:, None] * 500.0
-        z = np.arange(11)[None, :] * 500.0
-        np.testing.assert_allclose(t.p_times, np.hypot(x, z) / 6000.0)
-        np.testing.assert_allclose(t.s_times, np.hypot(x, z) / 3000.0)
-        assert "nx=21" in repr(t) and "grid_spacing=500)" in repr(t)
+def _table(vp, vs, grid_spacing, nx, nz):
+    """The table of a half-space."""
+    cells = np.ones(nz - 1)
+    return R.TravelTimeTable.from_velocities(
+        vp * cells, vs * cells, grid_spacing, nx, nz
+    )
 
+
+class TestTable:
     def test_interpolate(self):
-        t = R.TravelTimeTable.homogeneous(5000.0, 3000.0, 1000.0, 11, 11)
+        t = _table(5000.0, 3000.0, 1000.0, 11, 11)
+        assert (t.nx, t.nz, t.grid_spacing) == (11, 11, 1000.0)
+        assert "nx=11" in repr(t) and "grid_spacing=1000)" in repr(t)
         x, z = np.array([3000.0, 500.0, 20000.0]), np.array([4000.0, 0.0, 1000.0])
         got = t.interpolate(x, z, "P")
-        assert got[0] == pytest.approx(1.0)
-        assert got[1] == pytest.approx(0.1)
+        assert got[0] == pytest.approx(1.0, abs=1e-3)
+        assert got[1] == pytest.approx(0.1, abs=1e-3)
         assert np.isnan(got[2])
-        assert t.interpolate(np.array([3000.0]), np.array([4000.0]), "S")[0] == (
-            pytest.approx(5 / 3)
-        )
+        s = t.interpolate(np.array([3000.0]), np.array([4000.0]), "S")
+        assert s[0] == pytest.approx(5 / 3, abs=2e-3)
 
-    def test_from_times_and_files(self, tmp_path):
-        p = np.arange(12, dtype=F).reshape(4, 3)
-        t = R.TravelTimeTable.from_times(p, 2 * p, 2000.0)
-        path = tmp_path / "t.pyocto"
-        t.write(path)
-        back = R.TravelTimeTable.read(path)
-        assert back.grid_spacing == 2000.0
-        np.testing.assert_array_equal(back.p_times, p)
-        np.testing.assert_array_equal(back.s_times, 2 * p)
-        # PyOcto's format: int32 nx, int32 nz, float64 grid_spacing (km), then P and S
-        raw = path.read_bytes()
-        assert np.frombuffer(raw[:8], "<i4").tolist() == [4, 3]
-        assert np.frombuffer(raw[8:16], "<f8")[0] == 2.0
-        np.testing.assert_array_equal(np.frombuffer(raw[16:112], "<f8"), p.ravel())
+    def test_files(self, tmp_path):
+        """PyOcto's format: int32 nx, int32 nz, float64 grid_spacing (km), then P
+        and S."""
+        p = np.arange(12, dtype=F)
+        path, again = tmp_path / "t.pyocto", tmp_path / "again.pyocto"
+        raw = np.array([4, 3], "<i4").tobytes() + np.r_[2.0, p, 2 * p].tobytes()
+        path.write_bytes(raw)
+        t = R.TravelTimeTable.read(path)
+        assert t.grid_spacing == 2000.0
+        np.testing.assert_array_equal(t.p_times, p.reshape(4, 3))
+        np.testing.assert_array_equal(t.s_times, 2 * p.reshape(4, 3))
+        t.write(again)
+        assert again.read_bytes() == raw
 
     @pytest.mark.parametrize(
         "data, match",
@@ -116,9 +115,6 @@ class TestTable:
             R.TravelTimeTable.read(path)
 
     def test_huge_broadcast_inputs_are_rejected_before_copying(self):
-        huge = np.broadcast_to(np.zeros(1), (2**27, 2))
-        with pytest.raises(ValueError, match="nodes"):
-            R.TravelTimeTable.from_times(huge, huge, 1.0)
         v = np.broadcast_to(np.ones(1), (2**40,))
         with pytest.raises(ValueError, match="cell velocities"):
             R.TravelTimeTable.from_velocities(v, v, 1.0, 3, 3)
@@ -126,19 +122,6 @@ class TestTable:
     def test_read_missing_file(self, tmp_path):
         with pytest.raises(ValueError):
             R.TravelTimeTable.read(tmp_path / "nope")
-
-    @pytest.mark.parametrize(
-        "args, match",
-        [
-            ((np.zeros((2, 2)), np.zeros((2, 3)), 1.0), "shape"),
-            ((np.zeros((1, 2)), np.zeros((1, 2)), 1.0), "2 nodes"),
-            ((np.zeros((2, 2)), np.zeros((2, 2)), 0.0), "grid_spacing"),
-            ((np.full((2, 2), np.inf), np.zeros((2, 2)), 1.0), "finite"),
-        ],
-    )
-    def test_from_times_rejects(self, args, match):
-        with pytest.raises(ValueError, match=match):
-            R.TravelTimeTable.from_times(*args)
 
     @pytest.mark.parametrize("solver", ["plfd", "fmm"])
     def test_from_velocities_half_space(self, solver):
@@ -173,7 +156,7 @@ class TestTable:
             R.TravelTimeTable.from_velocities(**args, solver=solver)
 
     def test_bad_phase(self):
-        t = R.TravelTimeTable.homogeneous(5.0, 3.0, 1.0, 3, 3)
+        t = _table(5.0, 3.0, 1.0, 3, 3)
         with pytest.raises(ValueError, match="phase"):
             t.interpolate(np.zeros(1), np.zeros(1), "Q")
 
@@ -200,10 +183,9 @@ class TestModel:
         assert tt[0] == pytest.approx(5 / 3 + 0.5)
 
     def test_table_travel_time_with_elevation(self):
-        table = R.TravelTimeTable.homogeneous(5000.0, 3000.0, 1000.0, 11, 11)
+        table = _table(5000.0, 3000.0, 1000.0, 11, 11)
         m = R.TravelTimeModel.table(table, 1.0, surface_p_velocity=5000.0, datum=-500.0)
         assert m.kind == "table" and m.datum == -500.0
-        assert m.z_padding_thickness is None
         m = R.TravelTimeModel.table(table, 1.0, surface_p_velocity=5000.0)
         args = (np.array([3000.0]), np.array([0.0]), np.array([4000.0]), "P", 0.0, 0.0)
         assert m.travel_time(*args, 0.0)[0] == pytest.approx(1.0)
@@ -217,7 +199,6 @@ class TestModel:
         m = R.TravelTimeModel.station_tables([table, table], 2, 1.0)
         assert m.kind == "station_tables"
         assert m.datum is None
-        np.testing.assert_array_equal(m.z_padding_thickness, [2000.0, 2000.0])
         x, z = np.array([3000.0]), np.array([4000.0])
         args = (x, np.array([0.0]), z, "P", 0.0, 0.0, 0.0)
         assert m.travel_time(*args, station=1)[0] == pytest.approx(1.0)
@@ -230,10 +211,10 @@ class TestModel:
             lambda: R.TravelTimeModel.homogeneous(-5.0, 3.0, 1.0),
             lambda: R.TravelTimeModel.homogeneous(5.0, 3.0, np.nan),
             lambda: R.TravelTimeModel.homogeneous(
-                5.0, 3.0, 1.0, max_station_distance=-1.0
+                5.0, 3.0, 1.0, association_cutoff_distance=-1.0
             ),
             lambda: R.TravelTimeModel.table(
-                R.TravelTimeTable.homogeneous(5.0, 3.0, 1.0, 3, 3),
+                _table(5.0, 3.0, 1.0, 3, 3),
                 1.0,
                 surface_p_velocity=0.0,
             ),
@@ -350,6 +331,57 @@ class TestAssociate:
                 **args,
             )
 
+    def test_errors_state_si_units(self, case):
+        """Model errors give values in m and m/s; setting errors about
+        lengths give none (the compatibility layer passes km)."""
+        for make, expected in (
+            (
+                lambda: R.TravelTimeModel.homogeneous(-6000.0, 3500.0, 1.0),
+                "p_velocity: must be finite and positive, got -6000 m/s",
+            ),
+            (
+                lambda: R.TravelTimeModel.homogeneous(
+                    6000.0, 3500.0, 1.0, location_cutoff_distance=-2000.0
+                ),
+                "location_cutoff_distance: must not be negative or NaN, got -2000",
+            ),
+            (
+                lambda: _table(6000.0, -3500.0, 1000.0, 3, 3),
+                "velocities: must be finite and positive",
+            ),
+            (
+                lambda: _table(6000.0, 3500.0, -1000.0, 3, 3),
+                "grid_spacing: must be finite and positive$",
+            ),
+        ):
+            with pytest.raises(ValueError, match=expected):
+                make()
+        stations, picks, _ = case
+        for kw, expected in (
+            (
+                dict(xlim=(1000, -1000)),
+                "xlim: must be finite with the lower limit first$",
+            ),
+            (
+                dict(depth_range=(1000, -1000)),
+                "min_depth, max_depth: must be finite with the lower limit first$",
+            ),
+            (
+                dict(min_node_size=-1000.0),
+                "min_node_size: must be finite and positive$",
+            ),
+            (
+                dict(time_before=-1.0),
+                "time_before: must be finite and not negative, got -1",
+            ),
+        ):
+            with pytest.raises(ValueError, match=expected):
+                R.associate(
+                    **_arrays(stations, picks),
+                    model=R.TravelTimeModel.homogeneous(VP_M, VS_M, 1.0),
+                    **limits_m(stations) | kw,
+                )
+
     def test_mismatched_lengths(self, case):
         stations, picks, _ = case
         arrays = _arrays(stations, picks)
@@ -363,7 +395,7 @@ class TestAssociate:
 
     def test_station_table_count_must_match(self, case):
         stations, picks, _ = case
-        tables = [R.TravelTimeTable.homogeneous(VP_M, VS_M, 1000.0, 200, 60)]
+        tables = [_table(VP_M, VS_M, 1000.0, 200, 60)]
         model = R.TravelTimeModel.station_tables(tables, 0, 1.0)
         with pytest.raises(ValueError, match="table"):
             R.associate(**_arrays(stations, picks), model=model, **limits_m(stations))
@@ -371,7 +403,8 @@ class TestAssociate:
     def test_defaults(self):
         assert R.DEFAULTS["min_picks"] == 10
         assert R.DEFAULTS["time_slicing"] == 1200.0
-        assert R.DEFAULTS["legacy_pyocto"] is False
+        # what no option or setting is
+        assert not {"legacy_pyocto", "min_p_and_s_picks"} & R.DEFAULTS.keys()
         # lengths in m (the crate's 10 and 1.5 km)
         assert R.DEFAULTS["min_node_size"] == 10000.0
         assert R.DEFAULTS["min_node_size_location"] == 1500.0

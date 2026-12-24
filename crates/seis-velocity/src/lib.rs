@@ -283,6 +283,10 @@ pub fn invert(
         for k in (0..n_layers).filter(|&k| error[k] == 0.0) {
             out.velocity[phase][k] = v[k];
         }
+        // Layers that the search holds together differ by rounding.
+        for k in (1..n_layers).filter(|_| !params.low_velocity_layers) {
+            out.velocity[phase][k] = out.velocity[phase][k].max(out.velocity[phase][k - 1]);
+        }
     }
     Ok(out)
 }

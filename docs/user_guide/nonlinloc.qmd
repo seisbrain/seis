@@ -36,7 +36,7 @@ Files too: `nll.locate(sio.read_events("picks.xml"), sio.read_stations("stations
 
 ## Read the results
 
-- **Origin** (new, preferred): the most probable time and place, `time_uncertainty` and `depth_uncertainty` (one standard deviation), and the 68 % ellipse and ellipsoid (m).
+- **Origin** (new, preferred): the most probable time and place, `time_uncertainty` and `depth_uncertainty` (one standard deviation), and the 68 % ellipse and ellipsoid (m); `horizontal_uncertainty` is the longer half-axis of the ellipse.
 - **Quality:** phase and station counts, `standard_error` (RMS, s), gaps, station distances (degrees). `used_phase_count` counts every pick that took part, outliers too.
 - **Arrivals:** linked to picks, with residual, posterior weight, distance, azimuth (to the station), take-off angle and the ray's `takeoff_azimuth`, which HASH uses.
 - **Comments:** of an origin, the Vp/Vs of its picks and whether its depth may be at the top of the search; of an event that was not located, why.
@@ -116,7 +116,7 @@ plt.show()
 
 | Option | Default | Meaning |
 |---|---|---|
-| `vp_vs_ratio` | none | S times are the P times times this ratio. Without it, S has times of its own, from the S velocities of the model or the S grids. |
+| `vp_vs_ratio` | none | S times are the P times times this ratio, also where the model has S velocities. Without it, S has times of its own, from the S velocities of the model or the S grids. |
 | `delays` | none | Station delays, as [Hypoinverse's](hypoinverse.qmd#station-residuals). |
 | `margin` | 30000 | How far the search reaches beyond the stations on every side (m). Raise it for events [outside the network](#outside-the-grid). |
 | `max_depth` | 40000 | Bottom of the search (m below sea level). |

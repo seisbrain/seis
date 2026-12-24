@@ -112,6 +112,7 @@ pub fn samples(
         name,
         (non_negative(name, seconds)? * sampling_rate).round(),
         min,
+        sampling_rate,
     )
 }
 
@@ -125,14 +126,17 @@ pub(crate) fn samples_truncated(
     min: usize,
 ) -> Result<usize, PickError> {
     let n = non_negative(name, seconds)? * sampling_rate;
-    window(name, (n + 1e-6).floor(), min)
+    window(name, (n + 1e-6).floor(), min, sampling_rate)
 }
 
-fn window(name: &'static str, n: f64, min: usize) -> Result<usize, PickError> {
+fn window(name: &'static str, n: f64, min: usize, rate: f64) -> Result<usize, PickError> {
     if !(n >= min as f64 && n <= MAX_WINDOW as f64) {
         return Err(PickError::param(
             name,
-            format!("must span {min} to {MAX_WINDOW} samples, got {n}"),
+            format!(
+                "must span {min} to {MAX_WINDOW} samples, so at least {} s at {rate} Hz, got {n}",
+                min as f64 / rate
+            ),
         ));
     }
     Ok(n as usize)

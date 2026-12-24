@@ -73,7 +73,7 @@ A grade doesn't know of wrong depths, reversed polarities or wrong S/P ratios. A
 
 ## Read the results
 
-Each solution is a row of `cat.focal_mechanisms` (for an ObsPy catalog, a `FocalMechanism` with the names in the second column); HASH's first solution of an event is `preferred`. It is mostly, not always, the one with the largest `probability`.
+Each solution is a row of `cat.focal_mechanisms` (for an ObsPy catalog, a `FocalMechanism` with the names in the second column); HASH's first solution of an event is `preferred`, whatever its grade: leave out those of grade D yourself. It is mostly, not always, the one with the largest `probability`.
 
 | Column | In ObsPy | |
 |---|---|---|

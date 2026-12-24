@@ -720,9 +720,10 @@ def locate(
         Travel-time grids of the stations, such as those of
         `travel_time_grids()`, in place of a model.
     vp_vs_ratio : float, optional
-        S travel times are this ratio times those of P. Without it, S has
-        travel times of its own. With S ``grids`` too, it counts for the S picks
-        of stations with a P pick; give the P grids alone for one rule.
+        S travel times are this ratio times those of P, also where the model
+        has S velocities. Without it, S has travel times of its own. With S
+        ``grids`` too, it counts for the S picks of stations with a P pick; give
+        the P grids alone for one rule.
     delays : pandas.DataFrame or sequence of (str, str, float), optional
         How much later than in the model the picks of a station come (s): a
         table with ``network``, ``station``, ``p_delay`` and ``s_delay``, such

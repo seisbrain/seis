@@ -433,6 +433,7 @@ def result_rows(inputs: Inputs, out: dict, stations: StationsLike) -> dict:
         depth_type="from location",
         min_horizontal_uncertainty=np.minimum(ex, ey),
         max_horizontal_uncertainty=np.maximum(ex, ey),
+        horizontal_uncertainty=np.maximum(ex, ey),
         azimuth_max_horizontal_uncertainty=np.where(
             ellipse, np.where(ex >= ey, 90.0, 0.0), np.nan
         ),
@@ -461,23 +462,21 @@ def result_rows(inputs: Inputs, out: dict, stations: StationsLike) -> dict:
         + (f": {messages[cluster]}" if status == _CLUSTER_FAILED else "")
         for status, cluster in zip(failed["status"], failed["cluster"], strict=True)
     ]
-    # (the largest component of the mean change of the events that stayed, if any)
+    # (how far the middle of the events that stayed moved, in the cluster of the most)
     change = pd.DataFrame({c: ev[c] - ev[f"initial_{c}"] for c in "xyz"})
-    shift = change.groupby(ev["cluster"]).mean().abs().max(axis=1)
-    moved = [
-        f"; the rest of its cluster moved {shift[c]:.0f} m along one axis"
-        if c in shift.index
-        else ""
-        for c in failed["cluster"]
-    ]
-    _warn.warn_events(
-        LocationFailedWarning,
-        "not relocated",
-        [
-            f"{e} ({w}{m})"
-            for e, w, m in zip(failed["event_id"], why, moved, strict=True)
-        ],
-    )
+    shift = change.groupby(ev["cluster"]).mean().pow(2).sum(axis=1).pow(0.5)
+    shift = shift[shift.index.isin(failed["cluster"])]
+    if len(failed):
+        pairs = zip(failed["event_id"], why, strict=True)
+        items = [f"{e} ({w})" for e, w in pairs]
+        message = _warn.warning_message("not relocated", items)
+        if len(shift):
+            message = (
+                f"the rest of cluster {shift.idxmax()} moved {shift.max():.0f} m as a "
+                "whole: if that is more than the catalog can be off, leave out the "
+                f"events that were not relocated and run again. {message}"
+            )
+        _warn.warn(LocationFailedWarning, message)
     notes = T.new_rows(
         "events",
         PROGRAM,

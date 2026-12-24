@@ -98,13 +98,13 @@ def invert_velocity_model(
         ``start_vp_uncertainty`` (m/s), those of the start model, as used. The
         columns mean the same as those of `seis.surface.invert_dispersion()`.
         The attrs are ``p_time_uncertainty`` and ``s_time_uncertainty``, the
-        uncertainty (s) of arrival times beyond the picks' own, and whether the
-        search ``converged``.
+        uncertainty (s) of arrival times beyond the picks' own (NaN without picks
+        of the phase), and whether the search ``converged``.
     delays : pandas.DataFrame
         A row per station: ``network``, ``station``, ``p_delay``,
         ``p_delay_uncertainty``, ``s_delay`` and ``s_delay_uncertainty`` (s),
-        NaN without picks of the phase. The delays of each phase average 0. The
-        table is the ``delays=`` of `seis.locate.hypoinverse.locate()` and
+        NaN without picks of the phase. The delays of P average 0. The table is
+        the ``delays=`` of `seis.locate.hypoinverse.locate()` and
         `seis.locate.nonlinloc.locate()`.
     located : same type as ``catalog``
         The catalog with the new hypocentres as preferred origins, with their
@@ -190,7 +190,9 @@ def invert_velocity_model(
     of = ("", "_uncertainty", "_spread", "_resolution")
     model = layers.assign(**{n: out[n] for o in of for n in (f"vp{o}", f"vs{o}")})
     model = model.assign(**start)
-    p, s = out["extra_uncertainty"]
+    # (of a phase without picks nothing is known)
+    known = np.isin([0, 1], picks["phase"])
+    p, s = np.where(known, out["extra_uncertainty"], np.nan).tolist()
     model.attrs |= dict(
         p_time_uncertainty=p, s_time_uncertainty=s, converged=out["converged"]
     )
@@ -327,6 +329,7 @@ def _results(
         depth_uncertainty=sigma[:, 3],
         depth_type="from location",
         max_horizontal_uncertainty=np.sqrt(axes[:, 1]),
+        horizontal_uncertainty=np.sqrt(axes[:, 1]),
         min_horizontal_uncertainty=np.sqrt(axes[:, 0]),
         azimuth_max_horizontal_uncertainty=np.degrees(np.arctan2(east, north)) % 180.0,
         preferred_description="uncertainty ellipse",

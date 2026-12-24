@@ -873,9 +873,11 @@ class Processing(ABC):
             it once with `seis.Inventory.from_obspy()`.
         output : {"VEL", "DISP", "ACC", "DEF"}
             The result: ground velocity (m/s), displacement (m) or
-            acceleration (m/s²), or the response's own units. For a sensor of
-            something else, such as pressure, ``"VEL"`` is ``"DEF"``. A
-            polynomial response gives the units it is for.
+            acceleration (m/s²), or what the response is for, such as
+            pressure (``"DEF"``). Ground motion comes out in m, m/s or m/s²
+            from ``"DEF"`` too, also where the response is for nm/s. For a
+            sensor of something else ``"VEL"`` is ``"DEF"``. A polynomial
+            response gives the units it is for.
         water_level : float or None, default 60
             The water level of the inverse spectrum (dB), None for none. 60,
             ObsPy's default, weakens the high frequencies of accelerations

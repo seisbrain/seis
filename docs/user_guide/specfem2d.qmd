@@ -198,6 +198,8 @@ Where vp is more than twice vs, as in soft or wet ground, half the way of S wave
 
 In layers, take the velocities of the fastest: in the model above, that changed records by 0.4 % at most. The displacement that stays after a step is right only until waves come back from the edges, so keep them away by half the way of P waves for it; with that of S waves it was up to 12 % off.
 
+**Room costs less in wide elements.** `mesh()` makes all columns as narrow as the slowest ground needs. Beyond the part you study they may be as wide as the ground there allows: add columns to `mesh.x`, `mesh.depth` and `mesh.material` and make a `sf2.Mesh` of them, as [this study](https://seisbrain.github.io/seis_studies/studies/29-fibre-over-a-basin/) of a soft basin in rock does. Check the change on one run, as with the edges.
+
 ## Settings {#settings}
 
 The parameters of `settings=` of `simulate()`. `sf2.SETTINGS` has the defaults.

@@ -34,7 +34,7 @@ and the best trial source and time maximize $\psi$. The condition number is $\sq
 
 **Bootstrap** [@zahradnik2026baboo]. Each replicate weighs the stations by a flat Dirichlet sample (Bayesian bootstrap) and repeats the search. The Kagan angles of the replicates' best double couples from the solution measure the stability of the mechanism.
 
-**Decomposition.** The scalar moment is Silver & Jordan's [@silver1982] and Mw is $(\log_{10} M_0 - 9.1)/1.5$; the ISO, CLVD and DC fractions are Vavryčuk's [@vavrycuk2001] (`source.decompose_moment_tensor`).
+**Decomposition.** The scalar moment is Silver & Jordan's [@silver1982] and Mw is $(\log_{10} M_0 - 9.1)/1.5$; the ISO, CLVD and DC fractions are Vavryčuk's [@vavrycuk2015, eqs. 6 to 10] (`source.decompose_moment_tensor`).
 
 **Green's functions.** From a `seis.greens` store, or computed for each event from a 1D `velocity_model` with `greens.compute_for_pairs`, which chooses a grid for the trial sources, the stations and `freqmax` ([how, and how exact it is](greens.qmd#stores-for-given-pairs)). Its effect on the results:
 

@@ -237,8 +237,9 @@ mod tests {
     fn draws_have_the_exact_covariance() {
         // a draw is a + root L^-T z of independent z: its covariance is
         // scale L^-T L^-1, which with (G^T G) = L L^T is scale (G^T G)^-1
-        let g: [[f64; 6]; 12] =
-            std::array::from_fn(|i| std::array::from_fn(|k| ((3 * i + 7 * k * k) as f64).sin()));
+        let g: [[f64; 6]; 12] = std::array::from_fn(|i| {
+            std::array::from_fn(|k| ((i * i * (k + 1) + 3 * k) as f64).sin())
+        });
         let gram: M6 =
             std::array::from_fn(|i| g.iter().map(|row| row[i / 6] * row[i % 6]).sum::<f64>());
         let l = cholesky(&gram, 6).unwrap();

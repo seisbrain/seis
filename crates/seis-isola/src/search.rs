@@ -1107,11 +1107,22 @@ mod tests {
         }
         // the double couple and the fixed mechanism in the same metric:
         // correlation^2 = 1 - whitened misfit / whitened power
+        let mut refused = 0;
         for mode in [Mode::DoubleCouple, Mode::Fixed] {
             let ev = event(mode, false);
             let sums = Sums::new(&ev, &Blocks::new(&ev, &w), None);
             for (t, &tau) in shifts.iter().enumerate() {
                 let (got, _) = cell(&ev, &sums, t, SCORE);
+                if mode == Mode::DoubleCouple {
+                    // no solution where no double couple keeps half of the fit
+                    let (ata, atb) = dense_normal(&ev, &w, tau, true);
+                    let free = solve(&cholesky(&ata, 5).unwrap(), 5, &atb);
+                    assert_eq!(got.valid(), constrain(&free, &ata).accepted, "{tau}");
+                    if !got.valid() {
+                        refused += 1;
+                        continue;
+                    }
+                }
                 let (_, misfit) = dense_fit(&ev, &w, tau, Some(&got.a));
                 let power: f64 = ev.dcd.iter().sum();
                 assert_abs_diff_eq!(
@@ -1121,6 +1132,7 @@ mod tests {
                 );
             }
         }
+        assert_eq!(refused, 1);
         // and solved in it: the fixed mechanism's moment is the vertex of
         // the whitened misfit's parabola (none if negative), the double
         // couple a stationary point of the whitened misfit over strike,

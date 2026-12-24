@@ -133,7 +133,7 @@ SPECFEM2D's times are those of the mesher and the solver in double precision, wi
 
 - Ground is isotropic. The sides of a section are upright and its bottom is flat.
 - Layers reach from side to side. Overhangs, and layers that end, are bodies.
-- Bodies with four sides near upright and level are met exactly if an element fits between them and the next line, other shapes to a few percent of their area. One that holds the middle of no element is refused, and one that would touch the surface or another body though its outline does not.
+- Bodies with four sides near upright and level are met exactly if an element fits between them and the next line. Others have the wrong material in a part of their area: a basin like a lens in 3 %, a zone that dips by 30 to 60° in 16 % if it is two elements thick, and in 9 % if four. One that holds the middle of no element is refused, and one that would touch the surface or another body though its outline does not.
 - Where uneven ground absorbs (`surface`, with `"top"` in `absorbing`), a model that is its own mirror image gives records up to 0.9 % apart, as in SPECFEM2D.
 - Quality factors below 5 are refused: high frequencies would be so much faster than the model that the simulation could be unstable. That holds for the bulk modulus too, which gives `qp` a lowest value.
 - Absorbing edges are those of Stacey only. SPECFEM2D also has absorbing layers (PML), which reflect less and are not ported.

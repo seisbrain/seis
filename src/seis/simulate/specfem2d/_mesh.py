@@ -514,22 +514,35 @@ def mesh(
     material = np.broadcast_to(material[:, None], (len(material), columns)).copy()
     if section.bodies:
         rails = dict(zip(np.append(0, np.cumsum(rows)).tolist(), lines, strict=True))
-        x, depth = _fit(section, x, depth, material, rails, slowest / fmax)
+        waves = slowest / fmax
+        (x, depth), material = _fit(section, x, depth, material, rails, waves)
     return Mesh(
         x=x, depth=depth, material=material, materials=materials, max_frequency=fmax
     )
 
 
 def _fit(section, x, depth, material, rails, waves):
-    """Give the elements in the bodies their materials, and move the corners
-    around them onto the outlines, as far as the elements stay well shaped.
-    Corners on the lines of the layers (``rails``, by row) stay on them, and
-    those of the outer sides stay there. ``waves`` are the shortest
-    wavelengths of the materials, the most that an element may be long."""
+    """The corners, moved onto the outlines of the bodies as far as the
+    elements stay well shaped, and the materials of the elements. Corners on
+    the lines of the layers (``rails``, by row) stay on them, and those of the
+    outer sides stay there. ``waves`` are the shortest wavelengths of the
+    materials, the most that an element may be long."""
     p = np.array([x, depth])
-    most = waves[material]
     bodies = [_clipped(b, section, rails) for b in section.bodies]
-    ways = []
+    # the rows of their materials, -1 for a cavity
+    solid = np.array([b.material is not None for b in bodies])
+    rows = np.where(solid, len(section.layers) + np.cumsum(solid) - 1, -1)
+
+    def laid(ways):
+        """The corners and materials with some of the bodies in the mesh."""
+        made, most = material.copy(), waves[material]
+        for n, (inside, _, _) in ways.items():
+            made[inside] = rows[n]
+            if rows[n] >= 0:
+                most[inside] = np.minimum(most[inside], waves[rows[n]])
+        return _moved(p, ways.values(), rails, most, made >= 0), made
+
+    ways = {}
     for n, b in enumerate(bodies):
         # a block of elements bent onto the outline, or the elements inside
         tries = [_steps(p, b)]
@@ -540,8 +553,8 @@ def _fit(section, x, depth, material, rails, waves):
             )
         if (block := _block(p, b, rails)) is not None:
             tries.insert(0, block)
-        wrong = [_mismatch(_moved(p, [t], rails, most), b, t[0]) for t in tries]
-        ways.append(tries[int(np.argmin(wrong))])
+        wrong = [_mismatch(laid({n: t})[0], b, t[0]) for t in tries]
+        ways[n] = tries[int(np.argmin(wrong))]
         met = None
         if ways[n][0][0].any() and not np.any(b.depth <= np.interp(b.x, *rails[0])):
             met = "the surface"
@@ -554,13 +567,7 @@ def _fit(section, x, depth, material, rails, waves):
                 f"bodies[{n}]: would touch {met} in the mesh, though its outline does "
                 "not; take smaller elements (a higher elements_per_wavelength)"
             )
-    number = len(section.layers)
-    for b, way in zip(bodies, ways, strict=True):
-        material[way[0]] = -1 if b.material is None else number
-        if b.material is not None:
-            most[way[0]] = np.minimum(most[way[0]], waves[number])
-        number += b.material is not None
-    return _moved(p, ways, rails, most, material >= 0)
+    return laid(ways)
 
 
 def _clipped(b: Body, section, rails) -> Body:
@@ -713,14 +720,12 @@ def _mismatch(p, b: Body, inside) -> float:
     return float(np.sum(area * wrong) / len(spots) ** 2)
 
 
-def _moved(p, ways, rails, most, kept=None):
+def _moved(p, ways, rails, most, kept):
     """The corners after those held by the bodies moved to their goals."""
     held, goal = np.zeros(p.shape[1:], dtype=bool), p.copy()
     for _, mine, places in ways:
         held |= mine
         goal[:, mine] = places[:, mine]
-    if kept is None:
-        kept = np.ones(ways[0][0].shape, dtype=bool)
     # the others follow them, in a window as wide as the bodies again
     rows, columns = (np.flatnonzero(held.any(axis=a)) for a in (1, 0))
     window = []

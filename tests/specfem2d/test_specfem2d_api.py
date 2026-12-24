@@ -980,6 +980,14 @@ def test_bodies_that_no_block_fits(x, depth, off):
     assert area(mesh, 2) == pytest.approx(want, rel=off)
 
 
+def test_a_soft_zone_that_dips():
+    """Its elements must be shorter than those of the rock around it."""
+    zone = sf2.body([600, 785, 1102, 917], [350, 350, 900, 900], **SOIL)
+    section = sf2.section(ROCK, **KEYS, bodies=[zone])
+    mesh = sf2.mesh(section, max_frequency=10.0)
+    assert area(mesh, 2) == pytest.approx(185 * 550, rel=0.02)
+
+
 def test_a_slanted_dyke():
     """Along the diagonal of the elements, which no block fits."""
     dyke = sf2.body([500, 620, 1400, 1280], [900, 900, 350, 350], **SOIL)

@@ -8,64 +8,66 @@ import pandas as pd
 from seis.citations import cite
 from seis.core import _checks, _warn
 from seis.core import tables as T
-from seis.core.select import (
-    pick_errors,
-    reference_origins,
-    used_picks,
-)
-from seis.core.tables import EventTables
+from seis.core.select import pick_errors, reference_origins, used_picks
 from seis.core.times import to_datetime64
 from seis.warnings import EventSkippedWarning
 
-from ._detectors import Detectors, magnitude_variance
-
-#: The columns of `scan()` that are read.
-_NEEDED = (
-    "detector",
-    "time",
+#: The columns of `scan()` that are read: text, times and numbers.
+_TEXT = ("network", "station", "event_id")
+_TIMES = ("time", "event_time")
+_NUMBERS = (
+    "sampling_rate",
     "statistic",
-    "event_id",
     "cc",
     "magnitude",
     "magnitude_uncertainty",
+    "magnitude_uncertainty_shared",
 )
+
+#: What gives event tables as each kind of catalog.
+_AS = {"obspy": T.to_catalog, "pydantic": T.to_pydantic, "tables": T.to_tables}
 
 
 @cite("harris2006", "chambers2015")
 def associate(
     detections: pd.DataFrame,
-    detectors: Detectors,
+    catalog,
     *,
     min_stations: int = 2,
     max_time_difference: float = 1.0,
-) -> EventTables:
+):
     """
     Join the detections of several stations into events.
 
     Detections belong together that give the same origin time, by the known event that
-    each is most like. Only the events that `make_detectors()` was given count as
-    known: others of your catalog come back as new ones.
+    each is most like. Those at the time of an event of the catalog are that event, all
+    others are new ones.
 
     Parameters
     ----------
     detections : pandas.DataFrame
         Detections of `scan()`, all or some of the rows. Join those of several scans,
         such as one for each day, with `pandas.concat()`, and call this function once.
-    detectors : Detectors
-        The detectors that they are of.
+    catalog : Catalog or EventTables
+        The known events, with their origins and picks: those that the detectors were
+        made of, also if you have located them since, or a larger catalog that has
+        them.
     min_stations : int, default 2
-        Fewest stations of an event, at most those that have detectors.
+        Fewest stations of an event. With the records of one station give 1.
     max_time_difference : float, default 1.0
         How far apart (s) the origin times that the stations of an event give may be.
         Detections within it of an event of the catalog are that event.
 
     Returns
     -------
-    seis.core.tables.EventTables
-        The catalog that the detectors were made of, and the new events after it. A
-        new event has the place of the known one that it is most like, without an
-        uncertainty: relocate it. Its time, its P and S picks and its magnitude have
-        theirs (one standard deviation).
+    Catalog or EventTables
+        The events of the catalog and the new ones after them, as the kind of catalog
+        that was given (objects are built from event tables). In the ``events`` table
+        ``is_new`` is True for the new ones. A new event has the place of the known one
+        that it is most like, without an uncertainty: relocate it. Its time, its P and S
+        picks and its magnitude have theirs (one standard deviation). The picks at a
+        station are those of the event that the detection is most like, moved in time,
+        on their channels.
 
     Examples
     --------
@@ -73,29 +75,25 @@ def associate(
     from seis import detect, examples
 
     ex, before = examples.make_swarm(), examples.make_swarm(1, 0)
-    detectors = detect.make_detectors(
-        ex.catalog, ex.waveforms, before.waveforms, pre=1.0, post=8.0
-    )
+    detectors = detect.make_detectors(ex.catalog, ex.waveforms, pre=1.0, post=8.0)
+    detectors = detect.set_thresholds(detectors, before.waveforms)
     detections = detect.scan(ex.waveforms, detectors)
-    catalog = detect.associate(detections, detectors, min_stations=3)
-    print(len(ex.catalog.events), len(catalog.events))
+    catalog = detect.associate(detections, ex.catalog, min_stations=3)
+    print(catalog.events["is_new"].sum())
     ```
 
     More in the [guide](../user-guide/detect.qmd#events).
     """
-    stations = len(detectors.table[["network", "station"]].drop_duplicates())
-    if not 1 <= min_stations <= stations:
-        raise ValueError(
-            f"min_stations: must be 1 to {stations}, the number of stations with "
-            f"detectors, not {min_stations}"
-        )
+    min_stations = _checks.count("min_stations", min_stations)
     width = _checks.positive("max_time_difference", max_time_difference)
-    _checks.require_columns(detections, _NEEDED, "detections")
-    catalog = detectors.catalog
-    found = _with_origins(detections, detectors)
-    if not len(found):
-        return catalog
-    known = reference_origins(catalog).set_index("event_id")
+    _checks.require_columns(detections, (*_TEXT, *_TIMES, *_NUMBERS), "detections")
+    tables = T.to_tables(catalog)
+    known = reference_origins(tables).set_index("event_id")
+    if known["time"].isna().all():
+        raise ValueError(
+            "catalog: no event has an origin with a time: locate them first"
+        )
+    found = _with_origins(detections, known["time"])
     zero = known["time"].min()  # (s from there: sums of whole ns lose digits)
     times = np.sort((known["time"].dropna() - zero).dt.total_seconds().to_numpy())
     found["origin"] = (found["origin"] - zero).dt.total_seconds()
@@ -107,60 +105,35 @@ def associate(
     # (numbered in order of time)
     found = found[found["event"].isin(middle.index)].copy()
     found["event"] = middle.index.get_indexer(found["event"])
-    if not len(found):
-        return catalog
-    picks, arrival = _moved_picks(found, detectors)
-    events = found.groupby("event")
-    like = found.assign(like=found["cc"] ** 2).groupby(["event", "event_id"])["like"]
-    like = like.sum().unstack().idxmax(axis=1)
-    place = known.loc[like]
-    count = events.size().to_numpy(dtype=float)
-    origins = T.new_rows(
-        "origins",
-        "detect",
-        time=(zero + pd.to_timedelta(middle.to_numpy(), unit="s")).to_numpy(
-            "datetime64[ns]"
-        ),
-        # (of one station there is no scatter)
-        time_uncertainty=np.sqrt(
-            events["origin"].var() + events["rounding"].mean()
-        ).to_numpy(),
-        latitude=place["latitude"].to_numpy(),
-        longitude=place["longitude"].to_numpy(),
-        depth=place["depth"].to_numpy(),
-        evaluation_mode=["automatic"] * len(like),
-        associated_station_count=count,
-        comments=[f"the place of {event}, the most similar event" for event in like],
-    )
-    made = T.new_events("detect", origins, picks, **arrival)
-    magnitudes = _magnitudes(found, detectors)
-    if len(magnitudes):
-        names = made.events["event_id"].to_numpy()[magnitudes.pop("event")]
-        rows = T.new_rows("magnitudes", "detect", event_id=names, **magnitudes)
-        made = T.attach(made, {"magnitudes": rows})
-    return T.concat_tables([catalog, made])
+    time = zero + pd.to_timedelta(middle.to_numpy(), unit="s")
+    made = _new_events(found, time, known, tables) if len(found) else T.EventTables()
+    result = T.concat_tables([tables, made])
+    is_new = result.events["event_id"].isin(made.events["event_id"])
+    result = result.replace(events=result.events.assign(is_new=is_new))
+    return _AS[T.object_kind(catalog)](result)
 
 
-def _with_origins(detections: pd.DataFrame, detectors: Detectors) -> pd.DataFrame:
+def _with_origins(detections: pd.DataFrame, known: pd.Series) -> pd.DataFrame:
     """The detections with their ``site`` (network and station), the ``origin`` time
     that each gives, without those that give none, and the variance (s²) that its
-    ``rounding`` to a sample has."""
-    table, events = detectors.table, detectors.events
+    ``rounding`` to a sample has. ``known`` has the origin time of each event."""
     found = detections.reset_index(drop=True)
-    found["event_id"] = _checks.code_text(found["event_id"], "detections.event_id")
-    found["time"] = to_datetime64(found["time"])
-    if not found["detector"].isin(table.index).all():
-        raise ValueError("detections: are of other detectors than these")
-    time = reference_origins(detectors.catalog).set_index("event_id")["time"]
-    after = events["time"] - events["event_id"].map(time)
-    after.index = pd.MultiIndex.from_frame(events[["detector", "event_id"]])
-    like = pd.MultiIndex.from_frame(found[["detector", "event_id"]])
-    if not like.isin(after.index).all():
-        raise ValueError("detections: are like events that their detectors don't have")
-    found["origin"] = found["time"] - after[like].to_numpy()
-    of = table.loc[found["detector"]]
-    found["site"] = (of["network"] + "." + of["station"]).to_numpy()
-    found["rounding"] = 1.0 / (12.0 * of["sampling_rate"].to_numpy() ** 2)
+    for name in _TEXT:
+        found[name] = _checks.code_text(found[name], f"detections.{name}")
+    for name in _TIMES:
+        found[name] = to_datetime64(found[name])
+    for name in _NUMBERS:
+        found[name] = _checks.floats(found[name], f"detections.{name}")
+    others = found["event_id"][~found["event_id"].isin(known.index)].unique()
+    if len(others):
+        raise ValueError(
+            f"detections: are like {len(others)} event(s) that the catalog doesn't "
+            f"have: {', '.join(others[:5])}"
+        )
+    later = found["time"] - found["event_time"]
+    found["origin"] = found["event_id"].map(known) + later
+    found["site"] = found["network"] + "." + found["station"]
+    found["rounding"] = 1.0 / (12.0 * found["sampling_rate"] ** 2)
     lost = found["origin"].isna()
     _warn.warn_events(
         EventSkippedWarning,
@@ -197,52 +170,67 @@ def _coincidences(found: pd.DataFrame, width: float) -> np.ndarray:
     return of
 
 
-def _moved_picks(
-    found: pd.DataFrame, detectors: Detectors
-) -> tuple[pd.DataFrame, dict]:
-    """The picks of the events that were found, and the arrivals, which event
-    each is of."""
-    table, codes = detectors.table, ["network", "station"]
-    picks = used_picks(detectors.catalog)
-    picks = picks.assign(stated=pick_errors(picks)[1] ** 2)
-    events = detectors.events[["detector", "event_id", "time"]]
-    of = [*codes, "location", "instrument", "components", "sampling_rate"]
-    events = events.join(table[of], on="detector")
-    picks = picks.drop(columns="location")
-    picks = events.merge(picks, on=["event_id", *codes], suffixes=("_of", ""))
-    picks["after"] = (picks["time"] - picks["time_of"]).dt.total_seconds()
-    # One row for each detector and phase, on the component of its first event.
-    groups = picks.groupby(["detector", "phase"])
-    first = groups[[*of, "channel"]].first().reset_index("phase")
-    first["channel"] = [
-        instrument + _component(channel[-1:], components, phase)
-        for instrument, channel, components, phase in zip(
-            *(first[c] for c in ("instrument", "channel", "components", "phase")),
-            strict=True,
-        )
-    ]
-    first = first.set_index("phase", append=True)
-    first["after"] = groups["after"].mean()
-    scatter = groups["after"].var().fillna(0.0)
-    stated = groups["stated"].mean() / groups.size()
-    first["uncertainty"] = np.sqrt(
-        scatter + stated + 1.0 / (12.0 * first["sampling_rate"] ** 2)
+def _new_events(
+    found: pd.DataFrame,
+    time: pd.DatetimeIndex,
+    known: pd.DataFrame,
+    tables: T.EventTables,
+) -> T.EventTables:
+    """The events of the detections ``found`` at the origin times ``time``: the
+    places, picks and type of magnitude are of the ``known`` ones."""
+    picks, arrival = _moved_picks(found, used_picks(tables))
+    events = found.groupby("event")
+    like = found.assign(like=found["cc"] ** 2).groupby(["event", "event_id"])["like"]
+    like = like.sum().unstack().idxmax(axis=1)
+    place = known.loc[like]
+    origins = T.new_rows(
+        "origins",
+        "detect",
+        time=time.to_numpy("datetime64[ns]"),
+        # (of one station there is no scatter)
+        time_uncertainty=np.sqrt(
+            events["origin"].var() + events["rounding"].mean()
+        ).to_numpy(),
+        latitude=place["latitude"].to_numpy(),
+        longitude=place["longitude"].to_numpy(),
+        depth=place["depth"].to_numpy(),
+        evaluation_mode=["automatic"] * len(like),
+        associated_station_count=events.size().to_numpy(dtype=float),
+        comments=[f"the place of {event}, the most similar event" for event in like],
     )
-    rows = found[["event", "detector", "time"]].merge(
-        first.reset_index(), on="detector"
+    made = T.new_events("detect", origins, picks, **arrival)
+    magnitudes = _magnitudes(found)
+    if not len(magnitudes):
+        return made
+    types = tables.magnitudes["magnitude_type"].unique()
+    rows = T.new_rows(
+        "magnitudes",
+        "detect",
+        event_id=made.events["event_id"].to_numpy()[magnitudes.pop("event")],
+        magnitude_type=types[0] if len(types) == 1 else "",
+        evaluation_mode="automatic",
+        **magnitudes,
     )
+    return T.attach(made, {"magnitudes": rows})
+
+
+def _moved_picks(found: pd.DataFrame, picks: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+    """The ``picks`` that the known events have at the stations that detected one
+    like them, moved in time, and the arrivals, which event each is of."""
+    picks = picks.assign(stated=pick_errors(picks)[1])
+    on = ["event_id", "network", "station"]
+    rows = found.merge(picks, on=on, suffixes=("_found", ""))
     rows = rows.sort_values(["event", "network", "station", "phase"])
     made = T.new_rows(
         "picks",
         "detect",
-        time=(rows["time"] + pd.to_timedelta(rows["after"], unit="s"))
-        .dt.as_unit("ns")
-        .to_numpy(),
+        time=(rows["time_found"] + (rows["time"] - rows["event_time"])).to_numpy(),
+        uncertainty=np.sqrt(rows["stated"] ** 2 + rows["rounding"]).to_numpy(),
         phase_hint=rows["phase"].to_numpy(),
         evaluation_mode=["automatic"] * len(rows),
         **{
             name: rows[name].to_numpy()
-            for name in (*codes, "location", "channel", "uncertainty")
+            for name in ("network", "station", "location", "channel")
         },
     )
     return made, {
@@ -252,21 +240,12 @@ def _moved_picks(
     }
 
 
-def _component(picked: str, components: str, phase: str) -> str:
-    """The component for a pick on one that another instrument may have had: the
-    same, else the vertical one for P and a horizontal one for S, if any."""
-    if picked and picked in components:
-        return picked
-    return components[-1] if phase == "P" else components[0]
-
-
-def _magnitudes(found: pd.DataFrame, detectors: Detectors) -> pd.DataFrame:
+def _magnitudes(found: pd.DataFrame) -> pd.DataFrame:
     """The magnitude of each ``event`` that has one, from its stations."""
     found = found[found["magnitude"].notna()]
     # The noise is another one at each station, but the events that the
     # magnitudes are from are the same, or nearly so.
-    n_events = detectors.table["n_events"][found["detector"]].to_numpy()
-    shared = magnitude_variance(detectors) / n_events
+    shared = found["magnitude_uncertainty_shared"] ** 2
     noise = found["magnitude_uncertainty"] ** 2 - shared
     # (hardly any, of records without noise)
     weight = 1.0 / np.maximum(noise, 1e-6)
@@ -277,16 +256,12 @@ def _magnitudes(found: pd.DataFrame, detectors: Detectors) -> pd.DataFrame:
     # As much as the stations say, or more where they differ by more.
     spread = weight * (found["magnitude"] - event.map(mean)) ** 2
     ratio = spread.groupby(event).sum() / np.maximum(count - 1, 1)
-    common = pd.Series(shared, found.index).groupby(event).mean()
-    variance = np.maximum(ratio, 1.0) / total + common
-    types = detectors.catalog.magnitudes["magnitude_type"].unique()
+    variance = np.maximum(ratio, 1.0) / total + shared.groupby(event).mean()
     return pd.DataFrame(
         {
             "event": mean.index,
             "mag": mean.to_numpy(),
             "mag_uncertainty": np.sqrt(variance).to_numpy(),
-            "magnitude_type": types[0] if len(types) == 1 else "",
             "station_count": count.to_numpy(dtype=float),
-            "evaluation_mode": "automatic",
         }
     )

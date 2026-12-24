@@ -7,8 +7,6 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from seis.core.tables import EventTables
-
 from ._law import Law
 
 #: The energy of noise in a window is taken from so many windows before it, their
@@ -33,8 +31,8 @@ class Detectors:
         - ``n_events`` and ``n_dimensions``.
         - ``energy_captured``: the mean share (0 to 1) of the energy of the
           events that is in the subspace.
-        - ``false_alarm_rate``: that of `make_detectors()` (a day, at the station).
-        - ``threshold``: the statistic (0 to 1) from which on it detects.
+        - ``false_alarm_rate`` (a day, at the station) and ``threshold``, the
+          statistic (0 to 1) from which on it detects: from `set_thresholds()`.
     events : pandas.DataFrame
         A row for each event of each detector, by ``detector`` and time.
 
@@ -56,8 +54,6 @@ class Detectors:
         waveforms, each component without its mean.
     pre, post : float
         How much of the waveform is before and after the reference time (s).
-    catalog : seis.core.tables.EventTables
-        The catalog of the events.
     """
 
     table: pd.DataFrame
@@ -66,7 +62,6 @@ class Detectors:
     waveforms: tuple[np.ndarray, ...]
     pre: float
     post: float
-    catalog: EventTables
     #: How often noise gives a statistic, for each detector.
     _laws: tuple[Law, ...] = ()
 

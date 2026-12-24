@@ -17,14 +17,12 @@ from seis.warnings import MissingWaveformWarning
 
 from ._detectors import WINDOWS_BEFORE, Detectors, level, split, window_energies
 from ._records import Records, instruments
-from ._threshold import with_thresholds
 
 
-@cite("harris2006", "chambers2015", "virtanen2020", "rice1945")
+@cite("harris2006", "chambers2015")
 def make_detectors(
     catalog,
     waveforms,
-    noise,
     *,
     pre: float,
     post: float,
@@ -32,15 +30,13 @@ def make_detectors(
     max_lag: float = 1.0,
     min_cc: float = 1.0,
     energy: float = 0.9,
-    false_alarm_rate: float = 1.0,
 ) -> Detectors:
     """
     Make detectors of the events of a catalog, one of each event at each station.
 
-    A detector finds what looks like its event, and the noise says from which likeness
-    on it detects. With a lower `min_cc` the events that look alike are lined up and
-    share a detector, made of the few waveforms that they have in common (a subspace
-    detector).
+    A detector finds what looks like its event. With a lower `min_cc` the events that
+    look alike are lined up and share a detector, made of the few waveforms that they
+    have in common (a subspace detector).
 
     Parameters
     ----------
@@ -50,13 +46,6 @@ def make_detectors(
     waveforms : obspy.Stream, Patch or Spool
         Records that hold the events, filtered as the records to scan will be:
         anything that `seis.spool()` reads.
-    noise : obspy.Stream, Patch, Spool or None
-        Records of the same stations, filtered in the same way, that are mostly
-        noise. Those to scan do if earthquakes are rare in them; for a swarm take
-        some from before it. Up to a day of them is used, without the events that the
-        detectors of the same instrument are made of. None for thresholds from theory,
-        which are far off where the noise is not like it. A detector needs 17 minutes:
-        if only some have them the others get the thresholds of theory, with a warning.
     pre : float
         Start of the window (s before the pick).
     post : float
@@ -74,25 +63,21 @@ def make_detectors(
     energy : float, default 0.9
         For groups: share of the energy of its events, on average, that the waveforms
         of a detector must hold. It has as few waveforms as that needs.
-    false_alarm_rate : float, default 1.0
-        How often noise may give a detection at a station (a day), all of its
-        detectors together. At most 1000.
 
     Returns
     -------
     Detectors
-        The detectors, for `scan()`, with a ``table`` of them and their thresholds.
+        The detectors, with a ``table`` of them. `scan()` runs them once
+        `set_thresholds()` has said from which likeness on they detect.
 
     Examples
     --------
     ```python
     from seis import detect, examples
 
-    ex, before = examples.make_swarm(), examples.make_swarm(1, 0)
-    detectors = detect.make_detectors(
-        ex.catalog, ex.waveforms, before.waveforms, pre=1.0, post=8.0
-    )
-    print(detectors.table[["station", "n_events", "threshold"]])
+    ex = examples.make_swarm()
+    detectors = detect.make_detectors(ex.catalog, ex.waveforms, pre=1.0, post=8.0)
+    print(detectors.table[["station", "n_events"]])
     ```
 
     More in the [guide](../user-guide/detect.qmd#detectors).
@@ -103,11 +88,6 @@ def make_detectors(
         raise ValueError(f"phase: must be 'P' or 'S', got {phase!r}")
     if not 0.0 < energy <= 1.0:
         raise ValueError(f"energy: must be above 0 and at most 1, got {energy}")
-    if not 0.0 < false_alarm_rate <= 1000.0:
-        raise ValueError(
-            "false_alarm_rate: must be above 0 and at most 1000, not "
-            f"{false_alarm_rate}"
-        )
     alike = {"max_lag": max_lag, "min_cc": min_cc}
     _xcorr.check_cluster_params(**alike)
     tables = to_tables(catalog)
@@ -173,16 +153,14 @@ def make_detectors(
     names = ["network", "station", "location", "instrument", "components"]
     names += ["sampling_rate", "n_events", "n_dimensions", "energy_captured"]
     table = pd.DataFrame(rows, columns=names).rename_axis("detector")
-    detectors = Detectors(
+    return Detectors(
         table=table,
         events=pd.concat(events, ignore_index=True),
         bases=tuple(bases),
         waveforms=tuple(windows),
         pre=pre,
         post=post,
-        catalog=tables,
     )
-    return with_thresholds(detectors, noise, false_alarm_rate)
 
 
 def _groups(

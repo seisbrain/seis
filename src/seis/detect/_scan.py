@@ -32,13 +32,16 @@ _COLUMNS = {
     "station": "str",
     "location": "str",
     "time": "datetime64[ns]",
+    "sampling_rate": np.float64,
     "statistic": np.float64,
     "threshold": np.float64,
     "false_alarm_rate": np.float64,
     "event_id": "str",
+    "event_time": "datetime64[ns]",
     "cc": np.float64,
     "magnitude": np.float64,
     "magnitude_uncertainty": np.float64,
+    "magnitude_uncertainty_shared": np.float64,
 }
 
 
@@ -59,7 +62,8 @@ def scan(
         The records, filtered as those that the detectors were made of: anything that
         `seis.spool()` reads. Files are read a part at a time.
     detectors : Detectors
-        The detectors of `make_detectors()`.
+        The detectors of `make_detectors()`, with the thresholds of
+        `set_thresholds()`.
     min_separation : float, default 2.0
         Shortest time (s) between two detections at a station. Of closer ones the one
         counts that noise gives least often.
@@ -75,15 +79,18 @@ def scan(
         - ``detector``: the row of ``detectors.table``.
         - ``network``, ``station``, ``location``.
         - ``time`` (``datetime64[ns]``): of the phase that the windows were cut
-          around, to the nearest sample.
+          around, to the nearest sample, and the ``sampling_rate`` (Hz).
         - ``statistic``: the share (0 to 1) of the energy of the window that the
           detector explains, and its ``threshold``.
         - ``false_alarm_rate``: how often noise gives a detection as good at the
           station (a day).
-        - ``event_id``: the event of the detector that it is most like, and ``cc``,
-          its correlation with that, negative for the opposite polarity.
+        - ``event_id``: the event of the detector that it is most like, and
+          ``event_time``, when the same phase of that one was.
+        - ``cc``: its correlation with that event, negative for the opposite polarity.
         - ``magnitude`` and ``magnitude_uncertainty`` (one standard deviation),
           NaN if no event of the detector has a magnitude and is above the noise.
+        - ``magnitude_uncertainty_shared``: the part of it that all stations have in
+          common, as their magnitudes come from those of the same events.
 
     Examples
     --------
@@ -91,9 +98,8 @@ def scan(
     from seis import detect, examples
 
     ex, before = examples.make_swarm(), examples.make_swarm(1, 0)
-    detectors = detect.make_detectors(
-        ex.catalog, ex.waveforms, before.waveforms, pre=1.0, post=8.0
-    )
+    detectors = detect.make_detectors(ex.catalog, ex.waveforms, pre=1.0, post=8.0)
+    detectors = detect.set_thresholds(detectors, before.waveforms)
     detections = detect.scan(ex.waveforms, detectors)
     print(detections[["time", "station", "statistic", "magnitude"]])
     ```
@@ -101,6 +107,11 @@ def scan(
     More in the [guide](../user-guide/detect.qmd#scan).
     """
     _checks.not_negative("min_separation", min_separation)
+    if "threshold" not in detectors.table:
+        raise ValueError(
+            "detectors: have no thresholds: set them with "
+            "seis.detect.set_thresholds(detectors, noise)"
+        )
     rows: list[tuple] = []
     idle: dict[str, float] = {}
     never: set[str] = set()
@@ -218,6 +229,7 @@ def _scan(
                         number,
                         *records.site[:3],
                         records.time(low + place + bank.before),
+                        rate,
                         statistic,
                         bank.thresholds[which],
                         np.exp(log_rate) * bank.sharing,
@@ -263,10 +275,11 @@ def _likeness(
     statistic: float,
     window: np.ndarray,
     noise: float,
-) -> tuple[str, float, float, float]:
-    """The event of a detector that a detected ``window`` is most like, its
-    correlation with it, and its magnitude with the uncertainty. ``noise`` is the
-    energy of the noise in a window, NaN if that is not known."""
+) -> tuple:
+    """The event of a detector that a detected ``window`` is most like, with the
+    time of its window, the correlation with it, and its magnitude with the
+    uncertainty and what all stations share of that. ``noise`` is the energy of the
+    noise in a window, NaN if that is not known."""
     known = detectors.waveforms[number]
     events = detectors.events[detectors.events["detector"] == number]
     energies, energy = (known**2).sum(axis=(1, 2)), float((window**2).sum())
@@ -279,10 +292,12 @@ def _likeness(
     larger = 0.5 * np.log10(signal / (energies * share))
     magnitude = events["magnitude"].to_numpy() + larger
     weight = np.where(np.isfinite(magnitude), cc**2, 0.0)
+    like = (*events[["event_id", "time"]].iloc[best], cc[best])
     if not weight.any():
-        return events["event_id"].iloc[best], cc[best], np.nan, np.nan
+        return *like, np.nan, np.nan, np.nan
     weight = weight / weight.sum()
-    scatter = magnitude_variance(detectors) * (1.0 + (weight**2).sum())
+    variance = magnitude_variance(detectors)
+    scatter = variance * (1.0 + (weight**2).sum())
     # The energy of noise of n independent samples has a variance of 2 / n of its
     # square, and twice the product of signal and noise one of 4 / n of the energies
     # of both. The uncertainty is what one standard deviation more of signal adds.
@@ -290,8 +305,8 @@ def _likeness(
     more = np.sqrt(4.0 * ratio / law.dimension + 2.0 * ratio**2 / law.samples)
     error = np.nansum(weight * 0.5 * np.log10(1.0 + more))
     return (
-        events["event_id"].iloc[best],
-        cc[best],
+        *like,
         np.nansum(weight * magnitude),
         np.hypot(np.sqrt(scatter), error),
+        np.sqrt(variance / len(events)),
     )

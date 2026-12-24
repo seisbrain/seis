@@ -26,7 +26,7 @@ What every program takes and returns, in which units. The location, relocation a
 
 ## Events and picks
 
-- **In:** an ObsPy `Catalog` or `Event` [@beyreuther2010], a pydantic catalog (`core.to_pydantic`'s, or [obsplus](https://niosh-mining.github.io/obsplus/)'s), or [event tables](#event-tables).
+- **In:** an ObsPy `Catalog` or `Event` [@beyreuther2010], a pydantic catalog (`core.to_pydantic`'s, or [obsplus](https://niosh-mining.github.io/obsplus/)'s), or [event tables](#event-tables). A DataFrame of picks is a catalog too, where picks are enough: with the columns `event_id`, `network`, `station`, `phase_hint` (P or S) and `time`.
 - **From a CSV file:** `{"events": pd.read_csv("events.csv", dtype={"event_id": str})}` is a catalog too, with the columns `event_id`, `time` (UTC, the year first: `2007-03-01T12:30:00`), `latitude`, `longitude`, `depth` and `magnitude`; its picks are a second table, `"picks"`, read with `dtype=str, na_filter=False` so that [codes stay what they are](io.qmd#save) ([an example](velocity_model.qmd#find-a-model)). Depths are in m, positive down: multiply those in km by 1000. A warning names the columns that no table has (`lat`, or `phase` for `phase_hint`), and depths that all lie within 100 m of sea level, as those in km do.
 - **Out:** the same kind (event tables for Octo's pick-table input); `core.to_catalog`, `core.to_pydantic` and `core.to_tables` convert between kinds. Convert the input rather than the result to get tables of a pydantic catalog: pydantic times hold microseconds, so `hypo.locate(core.to_tables(cat), ...)` keeps nanosecond times that `core.to_tables(hypo.locate(cat, ...))` rounds.
 - **Tables:** the catalog functions take event tables directly.

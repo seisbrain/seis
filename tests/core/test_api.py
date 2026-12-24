@@ -50,6 +50,7 @@ PROGRAMS = {
     "seis.detect.associate": (None, {}),
     "seis.detect.make_detectors": (None, {}),
     "seis.detect.scan": (None, {}),
+    "seis.detect.set_thresholds": (None, {}),
     "seis.dvv.dtw": ("dvv.DEFAULTS:dtw", {}),
     "seis.dvv.mwcs": ("dvv.DEFAULTS:mwcs", {}),
     "seis.dvv.stretching": ("dvv.DEFAULTS:stretching", {}),

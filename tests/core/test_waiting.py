@@ -82,7 +82,8 @@ def swarm() -> examples.SwarmExample:
 
 @cache
 def detectors() -> detect.Detectors:
-    return detect.make_detectors(swarm().catalog, swarm().waveforms, None, **WINDOW)
+    made = detect.make_detectors(swarm().catalog, swarm().waveforms, **WINDOW)
+    return detect.set_thresholds(made, None)
 
 
 def hours() -> list:
@@ -131,9 +132,10 @@ CALLS: dict[str, tuple[Callable[[], list], Callable[[Any, seis.Spool], Any]]] = 
     "pick.model_detection": of_records("eqtransformer", **NETWORK),
     "pick.model_characteristic": of_records("phasenet", **NETWORK),
     "detect.make_detectors": (
-        lambda: hours() * 2,
-        lambda f, spool: f(swarm().catalog, spool[:1], spool[1:], **WINDOW),
+        hours,
+        lambda f, spool: f(swarm().catalog, spool, **WINDOW),
     ),
+    "detect.set_thresholds": (hours, lambda f, spool: f(detectors(), spool)),
     "detect.scan": (hours, lambda f, spool: f(spool, detectors())),
     "waveform.trim_to": with_picks(pre=1.0, post=2.0),
     "waveform.cluster": of_records(),

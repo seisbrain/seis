@@ -19,18 +19,17 @@
 - `trim_to` cuts a window for each event that a record holds a pick of, in order of time, so it takes continuous records. A record with picks of several events gave none. With clusters, `phase="S"` is an error, as they have no phase.
 - `cluster` looks for delays of up to 0.3 s (`max_lag`), as `correlation_differential_times` does, no longer 1 s, which took a second off each end of a window. A `max_lag` that leaves nothing of the longest trace is an error: no pair was compared, and every trace was a cluster of its own. The table `traces` has the `event_id` of windows that `trim_to` cut at a pick.
 - `correlation_differential_times`, `cluster`, `trim_to`, `make_detectors` and `scan` refuse waveforms of which there are none, such as after a `select()` that nothing fits.
-- `seis.detect`: the detectors and their thresholds are made in one step. Detections, magnitudes and events are the same:
+- `seis.detect`: fewer options. What to write:
 
   | Before | Now |
   |---|---|
-  | `made = make_detectors(catalog, waveforms, pre=1.0, post=8.0)`, `set_thresholds(made, noise, false_alarm_rate=1.0)` | `make_detectors(catalog, waveforms, noise, pre=1.0, post=8.0, false_alarm_rate=1.0)` |
-  | `set_thresholds(made)` | `make_detectors(catalog, waveforms, None, ...)` |
+  | `set_thresholds(made)` | `set_thresholds(made, None)`, for the thresholds of theory |
   | `set_thresholds(made, noise, fill_value=0.0)` | `noise` in which the missing channel is zero |
   | `n_dimensions=2` | `energy`, the share that the detectors must capture |
 
-- `seis.detect`: errors where nothing can come out. No detector has the 17 minutes of noise that it needs (all got the thresholds of theory, with a warning); no pick of the catalog has a window in the records; none of the records to scan is of an instrument of the detectors; `associate` is to find events of more stations than have detectors, as with one station and the default of two.
+- `seis.detect`: errors where nothing can come out. No detector has the 17 minutes of noise that it needs (all got the thresholds of theory, with a warning); no pick of the catalog has a window in the records; none of the records to scan is of an instrument of the detectors.
 - `seis.detect.associate`: the `time_uncertainty` of a new event counts the sampling interval too, as those of its picks do. It was exactly 0 where the stations agreed on the sample. At 40 Hz and 30 ms it grows by 3 %.
 
 ### Removed
 
-- `seis.waveform`: `correlation_differential_times_arrays`, `cluster_arrays`, `CHANNELS`, `DEFAULTS`, `CORRELATION_STATUS`, `CORRELATION_LIMITS`, `CLUSTER_DEFAULTS`, `CLUSTER_STATUS` and `CLUSTER_LIMITS`. `seis.detect`: `set_thresholds`, `statistic_arrays`, and the columns `noise_dimension` and `noise_log_scale` of the table of detectors.
+- `seis.waveform`: `correlation_differential_times_arrays`, `cluster_arrays`, `CHANNELS`, `DEFAULTS`, `CORRELATION_STATUS`, `CORRELATION_LIMITS`, `CLUSTER_DEFAULTS`, `CLUSTER_STATUS` and `CLUSTER_LIMITS`. `seis.detect`: `statistic_arrays`, and the columns `noise_dimension` and `noise_log_scale` of the table of detectors.

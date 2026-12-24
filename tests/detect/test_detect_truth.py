@@ -42,7 +42,7 @@ def test_false_alarms(kind, fitted, theory):
     made = dh.make(ex.catalog, records, min_cc=0.3)
     rng, rate, days = np.random.default_rng(1), 50.0, 3
     ready = [
-        dh.thresholds(made, noise, rate)
+        detect.set_thresholds(made, noise, false_alarm_rate=rate)
         for noise in (dh.noise_records(rng, kind, STATIONS), None)
     ]
     found = [[], []]
@@ -75,7 +75,9 @@ def test_false_alarms_with_a_channel_filled():
     noise = [noisy * dh.noise(rng, "white", dh.DAY) for _ in range(days + 1)]
     counts = []
     for first in (noise[0], np.nan_to_num(lost) * noise[0]):
-        ready = dh.thresholds(made, dh.patch(first, "S000"), rate)
+        ready = detect.set_thresholds(
+            made, dh.patch(first, "S000"), false_alarm_rate=rate
+        )
         found = [
             detect.scan(dh.patch(lost * x, "S000"), ready, fill_value=0.0)
             for x in noise[1:]
@@ -138,7 +140,7 @@ def test_smaller_events_than_one_template_and_an_energy_trigger():
         first = ex.catalog.select(ex.catalog.events["event_id"][:1])
         for catalog in (ex.catalog, first):
             made = dh.make(catalog, records, min_cc=0.5)
-            made = dh.thresholds(made, quiet, rate)
+            made = detect.set_thresholds(made, quiet, false_alarm_rate=rate)
             sizes.append(size(detect.scan(records, made)["time"]))
         noise = np.concatenate([stalta(p.data) for p in quiet])
         largest = noise[: len(noise) // 200 * 200].reshape(-1, 200).max(axis=1)
@@ -160,10 +162,10 @@ def test_events_of_a_swarm(min_cc):
     times, picks and magnitudes are as far off as they say."""
     ex, records, detectors = dh.swarm(min_cc, n_hidden=40, seed=3)
     before = dh.filtered(examples.make_swarm(1, 0).waveforms)
-    detectors = dh.thresholds(detectors, before)
+    detectors = detect.set_thresholds(detectors, before)
     truth = ex.truth
     detections = detect.scan(records, detectors)
-    catalog = detect.associate(detections, detectors, min_stations=3)
+    catalog = detect.associate(detections, ex.catalog, min_stations=3)
     assert (
         catalog.events["event_id"][:8].tolist()
         == ex.catalog.events["event_id"].tolist()
@@ -238,7 +240,7 @@ def test_a_magnitude_after_another_event():
     other -= (other * event).sum() / (event**2).sum() * event
     half = (event + other * np.linalg.norm(event) / np.linalg.norm(other)) / 2**0.5
     quiet = dh.patch(1e-7 * rng.standard_normal((3, 4 * 144000)), "S000")
-    detectors = dh.thresholds(detectors, quiet)
+    detectors = detect.set_thresholds(detectors, quiet)
     data, sizes = 1e-7 * rng.standard_normal((3, n * every)), np.array([1.0, 0.5])
     for at in range(3600, n * every, every):
         for begin, size in zip((at, at + 400), sizes, strict=True):
@@ -272,7 +274,7 @@ def test_the_uncertainty_of_one_magnitude_in_noise(kind, size):
             x *= 2.0 ** (np.arange(count) / 144000)
         return 1e-7 * x / x[:, :every].std()
 
-    detectors = dh.thresholds(detectors, dh.patch(noise(4 * 144000), "S000"))
+    detectors = detect.set_thresholds(detectors, dh.patch(noise(4 * 144000), "S000"))
     data = noise(n * every)
     for at in range(480, n * every, every):
         data[:, at : at + 360] += size * event

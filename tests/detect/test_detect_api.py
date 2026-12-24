@@ -3,8 +3,6 @@ changes nothing."""
 
 from __future__ import annotations
 
-import dataclasses
-import io
 import warnings
 from pathlib import Path
 
@@ -13,12 +11,13 @@ import numpy as np
 import pandas as pd
 import pytest
 from seis._seis import xcorr as _xcorr
-from shared import run_with_threads
+from shared import as_kind, run_with_threads
 
 import seis
 from seis import detect, examples
-from seis.core.tables import to_catalog
+from seis.core.tables import object_kind, to_catalog, to_tables
 from seis.exceptions import SeisError
+from seis.io import read_events, write_events
 from seis.warnings import EventSkippedWarning, MissingWaveformWarning
 from seis.waveform import correlation_differential_times
 
@@ -29,7 +28,7 @@ from seis import detect
 
 ex, records, detectors = dh.swarm(n_stations=2)
 found = detect.scan(records, detectors)
-events = detect.associate(found, detectors)
+events = detect.associate(found, ex.catalog)
 tables = detectors.table, found, events.origins.drop(columns="creation_time")
 drop = "resource_id", "creation_time"
 values = [
@@ -124,7 +123,7 @@ def test_the_number_of_dimensions(data):
 def test_picks_of_s(data):
     ex, records, _ = data
     options = dict(pre=2.0, post=5.0, phase="S", min_cc=0.3)
-    made = detect.make_detectors(ex.catalog, records, records, **options)
+    made = dh.make(ex.catalog, records, records, **options)
     found = detect.scan(records, made)
     p, s = (
         ex.catalog.picks.query("phase_hint == @phase and station == 'S000'")["time"]
@@ -144,9 +143,6 @@ def test_picks_of_s(data):
         ({"phase": "Pn"}, "phase: must be 'P' or 'S'"),
         ({"energy": 0.0}, "energy: must be above 0 and at most 1"),
         ({"energy": 1.1}, "energy: must be above 0 and at most 1"),
-        ({"false_alarm_rate": 0.0}, "false_alarm_rate: must be above 0 and at most"),
-        ({"false_alarm_rate": np.nan}, "false_alarm_rate: must be above 0"),
-        ({"false_alarm_rate": 1001.0}, "false_alarm_rate: must be above 0"),
         ({"min_cc": 2.0}, "min_cc"),
         ({"max_lag": -1.0}, "max_lag"),
     ],
@@ -158,27 +154,37 @@ def test_parameters_out_of_range(data, options, message):
 
 
 def test_other_parameters_out_of_range(data, detections):
-    _, records, detectors = data
+    ex, records, detectors = data
+    for rate in (0.0, np.nan, 1001.0):
+        with pytest.raises(ValueError, match="false_alarm_rate: must be above 0 and"):
+            detect.set_thresholds(detectors, records, false_alarm_rate=rate)
     with pytest.raises(ValueError, match="min_separation"):
         detect.scan(records, detectors, min_separation=-1.0)
-    for stations in (0, 4):
-        with pytest.raises(ValueError, match="min_stations: must be 1 to 3, the num"):
-            detect.associate(detections, detectors, min_stations=stations)
+    with pytest.raises(ValueError, match="min_stations: must be"):
+        detect.associate(detections, ex.catalog, min_stations=0)
     with pytest.raises(ValueError, match="max_time_difference"):
-        detect.associate(detections, detectors, max_time_difference=0.0)
-    for column in ("cc", "statistic"):
+        detect.associate(detections, ex.catalog, max_time_difference=0.0)
+    for column in ("cc", "event_time"):
         with pytest.raises(ValueError, match=column):
-            detect.associate(detections.drop(columns=column), detectors)
-    with pytest.raises(ValueError, match="other detectors"):
-        detect.associate(detections.assign(detector=99), detectors)
-    with pytest.raises(ValueError, match="don't have"):
-        detect.associate(detections.assign(event_id="none"), detectors)
+            detect.associate(detections.drop(columns=column), ex.catalog)
+    with pytest.raises(TypeError, match=r"expected .* EventTables, .* not Detectors"):
+        detect.associate(detections, detectors)
+    others = detections.assign(event_id=np.resize(["b", "a"], len(detections)))
+    with pytest.raises(ValueError, match=r"2 event\(s\) that the .* have: b, a$"):
+        detect.associate(others, ex.catalog)
     slow = records.resample(time=20.0)
     with pytest.raises(ValueError, match="its detectors 40"):
         detect.scan(slow, detectors)
     mixed = seis.spool([*records, *slow.select(channel="*")])
     with pytest.raises((ValueError, SeisError), match="Hz"):
         detect.scan(mixed, detectors)
+
+
+def test_detectors_without_thresholds(data):
+    ex, records, _ = data
+    made = detect.make_detectors(ex.catalog, records, **dh.WINDOW)
+    with pytest.raises(ValueError, match=r"have no thresholds: .*\.set_thresholds\("):
+        detect.scan(records, made)
 
 
 def test_events_without_waveforms(data):
@@ -262,9 +268,9 @@ def test_order_and_kind_of_input_change_nothing(data, detections):
     stream = records.to_obspy()
     made = dh.make(to_catalog(ex.catalog), stream, min_cc=0.5)
     pd.testing.assert_frame_equal(made.table.iloc[:, :8], detectors.table.iloc[:, :8])
-    events = detect.associate(detections, detectors)
+    events = detect.associate(detections, ex.catalog)
     mixed = detections.iloc[rng.permutation(len(detections))]
-    again = detect.associate(mixed, detectors)
+    again = detect.associate(mixed, ex.catalog)
     for name in ("event_id", "preferred_origin_id"):
         assert again.events[name].notna().all()
     ids = ["event_id", "time", "latitude", "longitude", "depth"]
@@ -377,11 +383,11 @@ def test_a_channel_that_is_missing_throughout(data, missing):
     pd.testing.assert_frame_equal(found, detect.scan(filled, detectors))
     # There is no noise of all channels; with zeros for the one that is missing,
     # that of the others gives thresholds.
-    theory = dh.thresholds(detectors)
+    theory = detect.set_thresholds(detectors, None)
     with pytest.raises(ValueError, match=r"noise: no .* 17 minutes .*S000..HH\[ENZ\]"):
-        dh.thresholds(detectors, two)
+        detect.set_thresholds(detectors, two)
     with pytest.warns(MissingWaveformWarning, match="thresholds of theory"):
-        ready = dh.thresholds(detectors, filled)
+        ready = detect.set_thresholds(detectors, filled)
     here = detectors.table["station"] == "S000"
     other = ready.table["threshold"] != theory.table["threshold"]
     assert (other == here).all()
@@ -395,7 +401,7 @@ def test_noise_goes_on_after_a_gap():
     noise = [dh.patch(rng.standard_normal((3, 4800)), "S000", t) for t in start]
     whole = dh.patch(np.concatenate([p.data for p in noise], axis=1), "S000")
     parts, whole, theory = (
-        dh.thresholds(detectors, of).table["threshold"][0]
+        detect.set_thresholds(detectors, of).table["threshold"][0]
         for of in (seis.spool(noise), whole, None)
     )
     assert parts == pytest.approx(whole, rel=0.1)
@@ -494,9 +500,9 @@ def test_one_earthquake_is_one_detection():
         ]
 
 
-def test_picks_are_of_the_instrument_that_detected():
-    """The catalog event was picked on another one of the station; the new
-    picks are on channels that have the waveforms."""
+def test_picks_keep_their_channels():
+    """Those of the known event, also where another instrument of the station has
+    detected the new one."""
     ex, record, *_ = one_event()
     day = np.timedelta64(1, "D")
     start = record.get_array("time")[0]
@@ -512,21 +518,15 @@ def test_picks_are_of_the_instrument_that_detected():
     with pytest.warns(MissingWaveformWarning, match="did not run, of: XX.S000..HH"):
         found = detect.scan(later, made)
     assert found["location"].tolist() == ["10"]
-    events = detect.associate(found, made, min_stations=1)
-    new = events.picks.iloc[len(ex.catalog.picks) :]
-    codes = new.set_index("phase_hint")[["location", "channel"]]
-    assert codes.loc["P"].tolist() == ["10", "EHZ"]
-    assert codes.loc["S"].tolist() == ["10", "EHN"]
+    known = ex.catalog.picks
+    events = detect.associate(found, ex.catalog, min_stations=1)
+    new = events.picks.iloc[len(known) :]
+    codes = ["phase_hint", "network", "station", "location", "channel"]
+    assert new[codes].to_numpy().tolist() == known[codes].to_numpy().tolist()
+    moved = new["time"].to_numpy() - known["time"].to_numpy()
+    assert (moved == found["time"][0] - found["event_time"][0]).all()
     pairs = correlation_differential_times(events, seis.spool([record, first, later]))
     assert len(pairs) == 2
-    # A pick that names no channel is on the vertical one for P, and for S on a
-    # horizontal one.
-    bare = ex.catalog.replace(picks=ex.catalog.picks.assign(channel=""))
-    events = detect.associate(
-        found, dataclasses.replace(made, catalog=bare), min_stations=1
-    )
-    new = events.picks.iloc[len(bare.picks) :].set_index("phase_hint")
-    assert new["channel"].to_dict() == {"P": "EHZ", "S": "EHE"}
 
 
 def test_picks_that_the_location_rejected_are_left_out():
@@ -549,9 +549,7 @@ def test_picks_that_the_location_rejected_are_left_out():
     later = seis.Patch.from_timeseries(
         record.data, start=start, step=1 / 40, units="m/s", channel=channel
     )
-    found = detect.scan(later, made)
-    made = dataclasses.replace(made, catalog=located)
-    events = detect.associate(found, made, min_stations=1)
+    events = detect.associate(detect.scan(later, made), located, min_stations=1)
     assert events.picks["phase_hint"].tolist() == ["P", "S", "P"]
     with pytest.raises(ValueError, match="none of the 0 S picks"):
         dh.make(located, record, phase="S")
@@ -560,8 +558,8 @@ def test_picks_that_the_location_rejected_are_left_out():
 def test_thresholds(data):
     _, records, detectors = data
     assert detectors.table["threshold"].between(0.0, 1.0, inclusive="neither").all()
-    fewer = dh.thresholds(detectors, records, 0.1)
-    more = dh.thresholds(detectors, records, 10.0)
+    fewer = detect.set_thresholds(detectors, records, false_alarm_rate=0.1)
+    more = detect.set_thresholds(detectors, records, false_alarm_rate=10.0)
     assert (fewer.table["threshold"] > detectors.table["threshold"]).all()
     assert (more.table["threshold"] < detectors.table["threshold"]).all()
     short = records.select(
@@ -569,7 +567,7 @@ def test_thresholds(data):
     )
     for none in (short, []):
         with pytest.raises(ValueError, match="noise: no detector has the 17 minutes"):
-            dh.thresholds(detectors, none)
+            detect.set_thresholds(detectors, none)
     # The highest rate gives a threshold below the commonest statistic, if at
     # all, and that is the threshold.
     from seis.detect import _law
@@ -591,44 +589,50 @@ def test_an_archive_longer_than_a_day_gives_its_noise_in_parts(data):
     rng = np.random.default_rng(3)
     records = dh.noise_records(rng, "white", ["S000"], days=2)
     with pytest.warns(MissingWaveformWarning, match="thresholds of theory"):
-        ready = dh.thresholds(detectors, records)
+        ready = detect.set_thresholds(detectors, records)
     here = ready.table["station"] == "S000"
-    theory = dh.thresholds(detectors).table["threshold"]
+    theory = detect.set_thresholds(detectors, None).table["threshold"]
     assert (ready.table["threshold"][here] < theory[here]).all()
     assert (ready.table["threshold"][~here] == theory[~here]).all()
 
 
-def test_detections_read_from_a_file(data, detections):
+def test_detections_read_from_a_file(data, detections, tmp_path):
     """pandas leaves the times as text, and makes a number of the id 1, 1.0 in a
     column with a gap."""
-    detectors = data[2]
-    number = {e: str(i) for i, e in enumerate(detectors.catalog.events["event_id"])}
+    given = data[0].catalog
+    number = {e: str(i) for i, e in enumerate(given.events["event_id"])}
 
     def numbered(table):
         return table.assign(event_id=table["event_id"].map(number))
 
     names = ("events", "origins", "picks", "magnitudes", "arrivals")
-    tables = {name: numbered(getattr(detectors.catalog, name)) for name in names}
-    made = dataclasses.replace(
-        detectors,
-        catalog=detectors.catalog.replace(**tables),
-        events=numbered(detectors.events),
-    )
+    catalog = given.replace(**{name: numbered(getattr(given, name)) for name in names})
     found = numbered(detections)
-    read = pd.read_csv(io.StringIO(found.to_csv(index=False)))
+    found.to_csv(tmp_path / "found.csv", index=False)
+    found.to_parquet(tmp_path / "found.parquet")
+    read = pd.read_csv(tmp_path / "found.csv")
     assert read["event_id"].dtype == np.int64 and read["time"].dtype == "str"
-    origins = [detect.associate(x, made).origins for x in (found, read)]
-    columns = ["event_id", "time", "latitude", "longitude", "depth"]
-    pd.testing.assert_frame_equal(*(x[columns] for x in origins))
+    text = pd.read_csv(tmp_path / "found.csv", dtype=str, na_filter=False)
+    whole = detect.associate(found, catalog)
+    made = ["creation_time", "resource_id", "origin_id", "pick_id"]
+    for table in (read, text, pd.read_parquet(tmp_path / "found.parquet")):
+        again = detect.associate(table, catalog)
+        for name in ("origins", "picks", "arrivals", "magnitudes"):
+            pd.testing.assert_frame_equal(
+                *(
+                    getattr(x, name).drop(columns=made, errors="ignore")
+                    for x in (whole, again)
+                )
+            )
     with pytest.raises(ValueError, match=r"^cannot read '01\.03\.2007' as a time"):
-        detect.associate(found.assign(time="01.03.2007"), made)
+        detect.associate(found.assign(time="01.03.2007"), catalog)
     read.loc[:1, "time"] = np.nan
     with pytest.warns(
         EventSkippedWarning, match=r"^2 detection\(s\) without a time, or"
     ):
-        detect.associate(read, made)
+        detect.associate(read, catalog)
     with pytest.raises(ValueError, match=r"^detections\.event_id: must be text, got"):
-        detect.associate(found.astype({"event_id": float}), made)
+        detect.associate(found.astype({"event_id": float}), catalog)
 
 
 def test_events_without_magnitudes_or_origins(data, detections):
@@ -637,72 +641,94 @@ def test_events_without_magnitudes_or_origins(data, detections):
     made = dh.make(bare, records, records, min_cc=0.5)
     found = detect.scan(records, made)
     pd.testing.assert_series_equal(found["time"], detections["time"])
-    assert found[["magnitude", "magnitude_uncertainty"]].isna().all(axis=None)
-    events = detect.associate(found, made)
+    assert found.filter(like="magnitude").isna().all(axis=None)
+    events = detect.associate(found, bare)
     assert len(events.events) > 8 and not len(events.magnitudes)
 
-    lost = ex.catalog.events["event_id"].iloc[0]
+    lost = found["event_id"][0]
     some = ex.catalog.origins[ex.catalog.origins["event_id"] != lost]
-    made = dataclasses.replace(made, catalog=bare.replace(origins=some))
-    if (found["event_id"] == lost).any():
-        with pytest.warns(EventSkippedWarning, match="without an origin"):
-            detect.associate(found, made)
-    none = bare.replace(origins=ex.catalog.origins.iloc[:0])
-    made = dataclasses.replace(made, catalog=none)
     with pytest.warns(EventSkippedWarning, match="without an origin"):
-        assert detect.associate(found, made) is none
+        detect.associate(found, bare.replace(origins=some))
+    # A table of picks makes detectors, but is no place for new events.
+    picks = ex.catalog.picks
+    same(dh.make(picks, records, records, min_cc=0.5), made)
+    with pytest.raises(ValueError, match=r"no event has an origin .* locate"):
+        detect.associate(found, picks)
 
 
 def test_events_of_stations(data, detections):
-    ex, _, detectors = data
-    pairs = detect.associate(detections, detectors, min_stations=2)
-    threes = detect.associate(detections, detectors, min_stations=3)
+    catalog = data[0].catalog
+    pairs = detect.associate(detections, catalog, min_stations=2)
+    threes = detect.associate(detections, catalog, min_stations=3)
     assert 8 < len(threes.events) <= len(pairs.events)
-    assert detect.associate(detections.iloc[:0], detectors) is ex.catalog
-    ones = detect.associate(detections, detectors, min_stations=1)
+    assert len(detect.associate(detections.iloc[:0], catalog).events) == 8
+    ones = detect.associate(detections, catalog, min_stations=1)
     new = ones.origins.iloc[8:]
     alone = new["associated_station_count"] == 1
     assert alone.any() and new["time_uncertainty"][alone].isna().all()
     # The time of a detection is that of a sample, so stations that agree know it to
     # the rounding.
     assert new["time_uncertainty"].min() > 0.99 / (np.sqrt(12) * dh.RATE)
-    one = detections.iloc[[0, 0]].assign(detector=[0, 0])
-    first = detectors.events.query("detector == 0").iloc[0]
-    other = detectors.events.query(
-        "detector != 0 and event_id == @first.event_id"
-    ).iloc[0]
-    day = pd.Timedelta(days=1)
-    one = one.assign(
-        detector=[0, other["detector"]],
-        event_id=first["event_id"],
-        time=[first["time"] + day, other["time"] + day],
-    )
-    (made,) = detect.associate(one, detectors).origins.iloc[8:].itertuples()
+    two = detections.drop_duplicates("station")[:2]
+    two = two.assign(event_id=two["event_id"].iloc[0])
+    two["time"] = two["event_time"] + pd.Timedelta(days=1)
+    (made,) = detect.associate(two, catalog).origins.iloc[8:].itertuples()
     assert made.time_uncertainty == pytest.approx(1 / (np.sqrt(12) * dh.RATE))
     # Two detections of a station within the time are not two stations.
     twice = pd.concat([detections[detections["station"] == "S000"]] * 2)
     twice["time"] += pd.to_timedelta(np.arange(len(twice)) % 2 * 0.1, unit="s")
-    assert detect.associate(twice, detectors) is ex.catalog
+    assert len(detect.associate(twice, catalog).events) == 8
 
 
 def test_which_events_are_known(data, detections):
-    """Those that the detectors were made of. The others of a catalog come back as
-    new ones, which their author tells from those that were given."""
-    ex, records, detectors = data
+    """All of the catalog, also those that the detectors were not made of."""
+    ex, records, _ = data
     half = ex.catalog.select(ex.catalog.events["event_id"][::2])
-    made = dh.make(half, records, records)
-    found = detect.associate(detect.scan(records, made), made)
-    new = found.select(found.events.query("author == 'seis/detect'")["event_id"])
-    assert len(found.events) == len(half.events) + len(new.events)
+    found = detect.scan(records, dh.make(half, records, records))
     true = ex.truth["time"][ex.truth["known"]]
-    assert (dh.matched(true, new.origins["time"]) >= 0).sum() == 4
-    # The detections of two days, one after the other, are those of one scan.
-    whole = detect.associate(detections, detectors)
-    new = whole.events.query("author == 'seis/detect'")
-    assert len(new) == len(whole.events) - 8
+    for catalog, others in ((half, 4), (ex.catalog, 0)):
+        events = detect.associate(found, catalog)
+        new = events.select(events.events.query("is_new")["event_id"]).origins["time"]
+        assert len(events.events) == len(catalog.events) + len(new)
+        assert (dh.matched(true, new) >= 0).sum() == others
+    # The detections of two days, one after the other, are those of one scan, and
+    # those of two sets of detectors go together.
+    whole = detect.associate(detections, ex.catalog)
     days = [detections[:40], detections[40:].reset_index(drop=True)]
-    again = detect.associate(pd.concat(days), detectors)
-    assert again.events["event_id"].tolist() == whole.events["event_id"].tolist()
+    parts = [records.select(station=of) for of in ("S000", ["S001", "S002"])]
+    sets = [detect.scan(x, dh.make(ex.catalog, x, x, min_cc=0.5)) for x in parts]
+    for tables in (days, sets):
+        again = detect.associate(pd.concat(tables), ex.catalog)
+        assert again.events["event_id"].tolist() == whole.events["event_id"].tolist()
+
+
+def test_new_events_go_with_the_origins_of_the_known_ones(data, detections):
+    """The detectors need not be made again of a catalog that is located since."""
+    given = data[0].catalog
+    later = pd.Timedelta(seconds=0.5)
+    origins = given.origins.assign(depth=given.origins["depth"] + 100.0)
+    moved = given.replace(origins=origins.assign(time=origins["time"] + later))
+    before, after = (detect.associate(detections, x) for x in (given, moved))
+    a, b = before.origins, after.origins
+    assert len(a) > 8 and (b["time"] - a["time"] == later).all()
+    assert (b["depth"] - a["depth"]).to_numpy() == pytest.approx(100.0)
+    pd.testing.assert_series_equal(before.picks["time"], after.picks["time"])
+
+
+@pytest.mark.parametrize("kind", ["tables", "obspy", "pydantic"])
+def test_new_events_are_marked(data, detections, kind, tmp_path):
+    """In a catalog of the kind that was given, and in a file of it. To the next call
+    they are known."""
+    given = as_kind(data[0].catalog, kind)
+    events = detect.associate(detections, given)
+    assert object_kind(events) == kind
+    is_new = to_tables(events).events["is_new"]
+    assert not is_new[:8].any() and is_new[8:].all() and len(is_new) > 8
+    write_events(events, tmp_path / "found.xml")
+    read = read_events(tmp_path / "found.xml")
+    assert read.events["is_new"].tolist() == is_new.tolist()
+    again = to_tables(detect.associate(detections, events)).events["is_new"]
+    assert len(again) == len(is_new) and not again.any()
 
 
 def test_the_statistic_checks_the_waveforms():

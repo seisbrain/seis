@@ -1,4 +1,4 @@
-"""Thresholds from a rate of false alarms."""
+"""Thresholds from a rate of false alarms (`set_thresholds()`)."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from dataclasses import replace
 
 import numpy as np
 
+from seis.citations import cite
 from seis.core import _lanes, _warn
 from seis.warnings import MissingWaveformWarning
 
@@ -27,11 +28,51 @@ PIECES = 144
 FEWEST = 200
 
 
-def with_thresholds(detectors: Detectors, noise, rate: float) -> Detectors:
+@cite("harris2006", "chambers2015", "virtanen2020", "rice1945")
+def set_thresholds(
+    detectors: Detectors, noise, *, false_alarm_rate: float = 1.0
+) -> Detectors:
     """
-    The detectors with the thresholds, and the laws, that give ``rate`` false alarms a
-    day at each station: those of its records of ``noise``, or of theory without (None).
+    Set the thresholds of detectors, from how often noise may exceed them.
+
+    Parameters
+    ----------
+    detectors : Detectors
+        The detectors of `make_detectors()`.
+    noise : obspy.Stream, Patch, Spool or None
+        Records of the same stations, filtered in the same way, that are mostly
+        noise. Those to scan do if earthquakes are rare in them; for a swarm take
+        some from before it. Up to a day of them is used, without the events that the
+        detectors of the same instrument are made of. None for thresholds from theory,
+        which are far off where the noise is not like it. A detector needs 17 minutes:
+        if only some have them the others get the thresholds of theory, with a warning.
+    false_alarm_rate : float, default 1.0
+        How often noise may give a detection at a station (a day), all of its
+        detectors together. At most 1000.
+
+    Returns
+    -------
+    Detectors
+        The same detectors, for `scan()`, with their thresholds in the ``table``.
+
+    Examples
+    --------
+    ```python
+    from seis import detect, examples
+
+    ex, before = examples.make_swarm(), examples.make_swarm(1, 0)
+    detectors = detect.make_detectors(ex.catalog, ex.waveforms, pre=1.0, post=8.0)
+    detectors = detect.set_thresholds(detectors, before.waveforms)
+    print(detectors.table[["station", "n_events", "threshold"]])
+    ```
+
+    More in the [guide](../user-guide/detect.qmd#detectors).
     """
+    if not 0.0 < false_alarm_rate <= 1000.0:
+        raise ValueError(
+            "false_alarm_rate: must be above 0 and at most 1000, not "
+            f"{false_alarm_rate}"
+        )
     table = detectors.table
     laws: dict[int, _law.Law] = {}
     for records in instruments(_lanes.lanes(noise)) if noise is not None else ():
@@ -59,10 +100,11 @@ def with_thresholds(detectors: Detectors, noise, rate: float) -> Detectors:
     for i in without:
         rate_of = table["sampling_rate"].iloc[i]
         laws[i] = _law.theoretical(detectors.bases[i], detectors.waveforms[i], rate_of)
-    share = rate / table.groupby(["network", "station"])["station"].transform("size")
+    sharing = table.groupby(["network", "station"])["station"].transform("size")
+    share = false_alarm_rate / sharing
     ordered = tuple(laws[i] for i in range(len(table)))
     table = table.assign(
-        false_alarm_rate=float(rate),
+        false_alarm_rate=float(false_alarm_rate),
         threshold=[law.level(r) for law, r in zip(ordered, share, strict=True)],
     )
     return replace(detectors, table=table, _laws=ordered)

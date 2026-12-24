@@ -28,7 +28,7 @@ from seis import core
 picks = ex.catalog.picks[["event_id", "network", "station", "phase_hint", "time", "uncertainty"]]
 stations = core.channel_table(ex.inventory)[["network", "station", "latitude", "longitude", "elevation"]]
 model = ex.model[["depth", "vp", "vs"]]
-from_tables = nll.locate({"picks": picks}, stations, model)
+from_tables = nll.locate(picks, stations, model)
 picks.head(3)
 ```
 

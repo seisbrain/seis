@@ -460,6 +460,7 @@ def _event_columns(events, keys) -> dict:
         ],
     }
     _creation(events, out)
+    out["is_new"] = _own_fields(events, out["comments"], "events")["is_new"] == 1.0
     return out
 
 
@@ -613,13 +614,13 @@ def _arrival_columns(events, keys) -> dict:
 
 
 def _own_kind(table: str, name: str) -> str:
-    """The schema kind of one of seis's own fields: "float" or "str"."""
+    """The schema kind of one of seis's own fields: "float", "bool" or "str"."""
     return SCHEMAS[table][name]
 
 
 def _own_value(value, kind: str):
-    """A value of one of seis's own fields as its kind: a float (NaN if it
-    is none) or text ("" if none)."""
+    """A value of one of seis's own fields as objects hold its kind: a float (NaN
+    if it is none) or text ("" if none)."""
     if kind == "str":
         return "" if value is None else str(value)
     try:
@@ -1459,7 +1460,8 @@ class _Columns:
         if kind == "objects":
             models = self.k.models
             return [models(v) if v else [] for v in col.tolist()]
-        # The builders read no "bool" column (``preferred`` is a table flag).
+        if kind == "bool":  # (objects hold only what is True)
+            return [v or None for v in col.tolist()]
         assert kind == "comments", kind
         # Comment ids follow from their parent's, so builds are repeatable.
         new, rid = self.k.new, self.k.rid
@@ -1976,6 +1978,7 @@ def build_events(tables, k) -> list:
         for name in CHILDREN:
             values[name] = children[name].get(eid, [])
         out.append(k.finish_event(new("Event", **values)))
+    _set_own(out, c, "events", k)
     return out
 
 

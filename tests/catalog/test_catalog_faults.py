@@ -415,13 +415,15 @@ def test_the_nearer_nodal_plane():
     expected = np.minimum(off(planes, 30.0, 60.0), off(planes, 210.0, 30.0))
     np.testing.assert_allclose(compared["mechanism_angle"], expected, atol=1e-6)
     assert compared["mechanism_angle"][4] == pytest.approx(90.0)
-    # The same with the mechanism given by both planes, the second preferred.
+    # The same with the mechanism given by both planes, the second or none preferred.
     both = given | {"strike_2": [210.0] * 5, "dip_2": [30.0] * 5, "rake_2": [90.0] * 5}
-    again = catalog.compare_planes(planes, mechanisms(**both, preferred_plane=[2] * 5))
-    pd.testing.assert_series_equal(
-        again["mechanism_angle"], compared["mechanism_angle"]
-    )
-    assert again["nodal_plane"].tolist()[:4] == [1, 1, 2, 2]
+    for preferred in (2, np.nan):
+        source = mechanisms(**both, preferred_plane=[preferred] * 5)
+        again = catalog.compare_planes(planes, source)
+        pd.testing.assert_series_equal(
+            again["mechanism_angle"], compared["mechanism_angle"]
+        )
+        assert again["nodal_plane"].tolist()[:4] == [1, 1, 2, 2]
 
 
 def test_oblique_mechanisms():

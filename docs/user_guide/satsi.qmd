@@ -230,7 +230,7 @@ planes.head().round(2)
 
 `converged` (in `stress.attrs` of `stress_field`) is false where the tenth time came first. This helps where the faults are well oriented for the stress, and can choose wrongly where many are not, such as old faults that slip in a new stress. Compare the two results: if they differ by more than their uncertainties, the choice of the planes matters.
 
-If you know the faults, from aftershocks or the surface, give the fault plane as the preferred nodal plane and `fault_plane_probability=1`, without `choose_planes`, which would change them (the two together are an error).
+If you know the faults, from aftershocks or the surface, give `fault_plane_probability=1`, without `choose_planes`, which would change them (the two together are an error). The catalog must then say which nodal plane is the fault: `preferred_plane`, 1 or 2, in the table `focal_mechanisms` (`nodal_planes.preferred_plane` in ObsPy). HASH leaves it empty; from the locations, [`catalog.compare_planes`](catalog.qmd#mechanisms) finds the nearer one (`nodal_plane`). A mechanism with one plane only, as in a table of your own, means that plane.
 
 ## Coming from pySATSI
 

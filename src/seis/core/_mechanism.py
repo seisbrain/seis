@@ -38,18 +38,21 @@ def mechanisms(catalog) -> pd.DataFrame:
     `seis.core.tables.to_tables()` reads; `preferred_mechanisms()`: the
     preferred, else the first), in the order of the events:
     ``event_id``, ``focal_mechanism_id``, ``nodal_plane`` (the preferred
-    plane, 1 where none is) and its ``strike``, ``dip`` and ``rake``. Events
+    plane, 1 where none is), its ``strike``, ``dip`` and ``rake``, and
+    ``is_either``, whether there are two planes and none is preferred. Events
     without nodal planes are left out, with a warning.
     """
     tables = to_tables(catalog, read_picks=False)
     events = tables.events["event_id"].to_numpy()
     rows = preferred_mechanisms(tables).reindex(events)
     second = rows["preferred_plane"].to_numpy() == 2
+    other = rows[[f"{name}_2" for name in ANGLES]].notna().all(axis=1)
     out = pd.DataFrame(
         {
             "event_id": events,
             "focal_mechanism_id": rows["resource_id"].to_numpy(),
             "nodal_plane": np.where(second, 2, 1),
+            "is_either": (other & ~rows["preferred_plane"].isin([1, 2])).to_numpy(),
         }
         | {
             name: np.where(second, rows[f"{name}_2"], rows[f"{name}_1"])

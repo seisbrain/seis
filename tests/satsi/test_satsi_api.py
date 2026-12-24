@@ -105,6 +105,27 @@ def test_the_preferred_plane_is_the_one_given(group):
     assert planes["probability"].tolist() == [0.7] * 60
 
 
+def test_known_faults_are_named(group):
+    """Of two planes the catalog must say which is the fault; one plane alone is
+    the fault."""
+    given = tables(*group[1])
+    options = dict(fault_plane_probability=1.0, n_bootstrap=0)
+    groups = dict.fromkeys(given.events["event_id"], 1)
+    wanted = "no preferred_plane .*, got 1.0 with 60 event.* event/2 and 57 more$"
+    with pytest.raises(ValueError, match=wanted):
+        satsi.stress_tensor(given, **options)
+    with pytest.raises(ValueError, match=wanted):
+        satsi.stress_field(given, groups=groups, **options)
+    rows = given.focal_mechanisms
+    want = stress_of(*group[1], **options)["phi"]
+    for known in (
+        rows.assign(preferred_plane=1),
+        rows.drop(columns=["strike_2", "dip_2", "rake_2"]),
+    ):
+        stress, planes = satsi.stress_tensor({"focal_mechanisms": known}, **options)
+        assert stress["phi"] == want and (planes["fault_plane"] == 1).all()
+
+
 def test_whether_the_choice_of_the_planes_came_to_rest(group):
     given = tables(*group[1])
     for choose, n_iterations, expected in (

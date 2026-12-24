@@ -78,7 +78,7 @@ Each solution is a row of `cat.focal_mechanisms` (for an ObsPy catalog, a `Focal
 | Column | In ObsPy | |
 |---|---|---|
 | `strike_1`, `dip_1`, `rake_1` | `nodal_planes.nodal_plane_1` | The solution (°). |
-| `strike_2`, `dip_2`, `rake_2` | `nodal_planes.nodal_plane_2` | Its auxiliary plane. Polarities cannot tell which is the fault. |
+| `strike_2`, `dip_2`, `rake_2` | `nodal_planes.nodal_plane_2` | Its auxiliary plane. Polarities cannot tell which is the fault, so `preferred_plane` is empty. |
 | `t_azimuth`, `t_plunge`, `p_*`, `n_*` | `extra.t_azimuth.value`, ... | The T, P and N axes (°, plunge below the horizontal). |
 | `quality` | `extra.quality.value` | Grade, A to D. |
 | `probability` | `extra.probability.value` | Share of the acceptable mechanisms near the solution. |

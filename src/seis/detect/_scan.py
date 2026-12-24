@@ -114,7 +114,7 @@ def scan(
             rows += found
             name = ".".join(records.site)
             idle[name] = seconds
-            if seconds * records.rate > records.length - bank.size:
+            if round(seconds * records.rate) > records.length - bank.size:
                 never.add(name)
             spans.append((records.time(0), records.time(records.length - 1)))
     table = detectors.table

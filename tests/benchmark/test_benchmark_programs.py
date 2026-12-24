@@ -338,6 +338,15 @@ def test_originals_in_environments_of_their_own(monkeypatch):
     assert python.missing("SEIS_SOME_PYTHON", "numpy", np.__version__) is None
     assert python.missing("SEIS_SOME_PYTHON", "numpy", "0") is not None
     assert python.version("SEIS_SOME_PYTHON", "no-such-package") is None
+    monkeypatch.setenv("SEIS_SOME_PYTHON", "/no/such/python")
+    assert python.version("SEIS_SOME_PYTHON", "numpy") is None
+
+
+@pytest.mark.parametrize("name", ["satsi", "etas"])
+def test_missing_environments(monkeypatch, name):
+    mod = program(name)
+    monkeypatch.delenv(mod.VARIABLE, raising=False)
+    assert mod.missing().endswith(f"(set {mod.VARIABLE} to its Python)")
 
 
 @pytest.mark.parametrize(

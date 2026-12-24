@@ -117,14 +117,14 @@ def test_default_search_spans_the_model(ex, monkeypatch):
     nll.locate(cat, ex.inventory, velocity_model=ex.model, max_depth=20500.0)
     (search, kw), (deeper, _) = seen
     assert search == (
-        [23, 23, 7],
+        [24, 24, 8],
         [-45000.0, -45000.0, -1000.0],
-        [4000.0] * 3,
+        [90000.0 / 23] * 2 + [26000.0 / 7],
     )
     assert deeper == (
-        [91, 91, 22],
+        [91, 91, 23],
         [-45000.0, -45000.0, -1000.0],
-        [1000.0] * 3,
+        [1000.0] * 2 + [21500.0 / 22],
     )
     assert kw["projection"] == projection_of(ex.model[0])
     assert len(kw["grid_times"]) == 32
@@ -448,9 +448,9 @@ def test_spacings_rounded_from_the_node_coordinates():
     shape, origin, step = core._box(lo, hi, sp[0])
     assert shape == [4, 4, 4] and origin == bounds[0]
     assert step == pytest.approx([sp[0]] * 3)
-    # a search spacing that does not fit keeps the nodes inside
+    # a search spacing that does not fit reaches the last node too
     shape, _, step = core._box(lo, hi, 0.25)
-    assert shape == [2, 2, 2] and step == [0.25] * 3
+    assert shape == [3, 3, 3] and step == pytest.approx([1.5 * sp[0]] * 3)
 
 
 def test_model_checks(ex):

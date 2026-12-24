@@ -565,11 +565,12 @@ def _search_inputs(search_grid) -> dict:
 
 
 def _box(lo, hi, spacing: float) -> tuple[list[int], list[float], list[float]]:
-    """The search grid from ``lo`` (x, y and depth), with nodes ``spacing`` apart
-    up to ``hi`` at most."""
-    cells = np.floor(np.subtract(hi, lo) / spacing + 1e-9)
+    """The search grid from ``lo`` to ``hi`` (x, y and depth), with nodes at both
+    and at most ``spacing`` apart."""
+    width = np.subtract(hi, lo)
+    cells = np.maximum(np.ceil(width / spacing - 1e-9), 1.0)
     shape = [int(n) + 1 for n in cells]
-    return shape, [float(v) for v in lo], [spacing] * 3
+    return shape, [float(v) for v in lo], (width / cells).tolist()
 
 
 def _shared_volume(boxes) -> tuple[list[float], list[float]]:
@@ -1029,8 +1030,6 @@ def _locate(
         if volume is not None:
             # inside the grids: NLLoc rejects grids the search grid leaves
             z_top = max(z_top, volume[0][2])
-        if volume is None:  # (the last node at or below it)
-            bottom = z_top + math.ceil((bottom - z_top) / spacing - 1e-9) * spacing
         search_grid = _box(
             [ax.min() - margin, ay.min() - margin, z_top],
             [ax.max() + margin, ay.max() + margin, bottom],

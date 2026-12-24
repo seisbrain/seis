@@ -611,11 +611,12 @@ def test_grids_cover_the_search_for_any_search_spacing(synthetic, mode):
                 },
             )
         assert len(res["dropped_pick"]) == 0, spacing
-    # the last node never rounds past the end of the box
+    # the last node is at the end of the box, whatever the spacing
     for lo, hi, spacing in [(-0.013, 0.0, 0.001), (-30.3, 30.3, 0.1), (0, 1, 2)]:
-        shape, origin, _ = _box([lo] * 3, [hi] * 3, spacing)
-        last = origin[0] + (shape[0] - 1) * spacing
-        assert origin[0] == lo and last <= hi + 1e-9 < last + spacing + 2e-9
+        shape, origin, step = _box([lo] * 3, [hi] * 3, spacing)
+        last = origin[0] + (shape[0] - 1) * step[0]
+        assert origin[0] == lo and last == pytest.approx(hi, abs=1e-12)
+        assert step[0] <= spacing * (1 + 1e-9)
 
 
 def test_2d_grids_that_all_end_inside_the_search(synthetic):
@@ -630,7 +631,7 @@ def test_2d_grids_that_all_end_inside_the_search(synthetic):
     for name, v in zip("xy", frame.to_xy(*where.T), strict=True):
         low, high = re.search(rf"{name} (\S+) to (\S+) m", str(error.value)).groups()
         assert float(low) == pytest.approx(min(v) - 30000.0, abs=1.0)
-        assert max(v) + 29000.0 - 1.0 < float(high) <= max(v) + 30001.0
+        assert float(high) == pytest.approx(max(v) + 30000.0, abs=1.0)
     # also where the S picks have no grid at all
     only_p = [g for g in small if g.attrs["phase"] == "P"]
     with pytest.raises(ValueError, match=r"^grids: none reaches all"):
@@ -1148,6 +1149,30 @@ def test_what_has_no_effect_is_an_error(synthetic):
     ):
         with pytest.raises(ValueError, match=f"^{name}.*has no effect with"):
             nll.travel_time_grids(ds.inventory, model, **kw)
+
+
+def test_the_search_reaches_margin_and_max_depth(synthetic, monkeypatch):
+    """Exactly, for a model and for grids alike, and it begins one to two
+    ``search_spacing`` above the highest station."""
+    ds = synthetic
+    seen = []
+    real = _nll.locate
+    monkeypatch.setattr(_nll, "locate", lambda *a, **k: seen.append(k) or real(*a, **k))
+    grids = nll.travel_time_grids(ds.inventory, ds.model, grid_spacing=1000.0)
+    kw = dict(margin=20250.0, max_depth=20500.0)
+    nll.locate(ds.catalog[:1], ds.inventory, ds.model, grid_spacing=1000.0, **kw)
+    nll.locate(ds.catalog[:1], ds.inventory, grids=grids, **kw)
+    lat, lon = channel_table(ds.inventory)[["latitude", "longitude"]].to_numpy().T
+    x, y = seen[0]["projection"].to_xy(lat, lon)
+    highest = channel_table(ds.inventory)["elevation"].max()
+    for k in seen:
+        first, step = np.array(k["search_origin"]), np.array(k["search_spacing"])
+        last = first + (np.array(k["search_shape"]) - 1) * step
+        want = [min(x) - 20250.0, min(y) - 20250.0]
+        np.testing.assert_allclose(first[:2], want, atol=1e-6)
+        assert 1000.0 <= -highest - first[2] <= 2000.0 and np.all(step <= 1000.0)
+        want = [max(x) + 20250.0, max(y) + 20250.0, 20500.0]
+        np.testing.assert_allclose(last, want, atol=1e-6)
 
 
 def test_grids_are_those_of_the_stations():

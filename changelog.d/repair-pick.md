@@ -5,3 +5,4 @@
 - `pick.trigger` and `pick.characteristic` take out the median of each record first. An offset, as in raw counts, no longer hides arrivals from the STA/LTA methods.
 - `pick.characteristic` is NaN while the averages warm up, not 0.
 - `pick.model_pick`, `model_detection` and `model_characteristic` warn where NaN samples leave the model without a window, and for how many seconds.
+- The docs say that FilterPicker's `uncertainty` is a lower bound of the error, which onsets `pick.refine` suits, that a positive polarity is up, and which letters the horizontals have in `phases`.

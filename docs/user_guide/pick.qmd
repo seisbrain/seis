@@ -114,11 +114,15 @@ An S wave often triggers the vertical again, as a P pick, and six of them make a
 | `ar_aic(waveforms)` | one P and one S for each record: [cut windows around the events first](#continuous-p-and-s) | — |
 | `refine(waveforms, picks)` | moves each `time` to the AIC minimum in a window around it | unchanged |
 
+The `uncertainty` of `filterpicker` is the time from the pick to the trigger, a lower bound and no standard deviation. On sharp synthetic onsets, the truth was within it for 72 to 100 % of the picks, and on gradual ones of 5 to 10 times the noise for at most 35 %. Locators weigh the picks by it, so set your own for emergent arrivals: `picks.assign(uncertainty=0.1)`.
+
 ### Refine late picks {#refine}
 
 Triggers start late: `pick.refine(waveforms, picks)` moves their picks to the onset. Give it the raw records, also where you picked on filtered ones: a causal filter delays every onset a little, and one that takes away the wave's own frequencies makes `refine` find a later swing.
 
 A pick moves by up to `pre` (1 s) back and `post` (0.5 s) forward. One that was no arrival goes to the next change of the noise, so `refine` does not tell you which picks are good.
+
+It suits sharp onsets. A good pick of an arrival that grows slowly moves 0.02 to 0.2 s late. The onset must also be well inside the window: many picks that were `post` early moved farther away.
 
 ### Which channel a pick is on {#which-channel}
 

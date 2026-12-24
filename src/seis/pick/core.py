@@ -294,7 +294,8 @@ def filterpicker(
     pandas.DataFrame
         One row for each pick, with its ``uncertainty`` (s), its ``polarity``,
         the level at the trigger as ``strength`` and the ``period`` (s) of the
-        band that triggered.
+        band that triggered. The uncertainty is the time from the pick to the
+        trigger, no standard deviation: an emergent onset is often farther away.
 
     Examples
     --------
@@ -528,7 +529,8 @@ def refine(
 
     Useful after a trigger, which comes late: the window around each pick is
     split where the two parts differ most in their variance. Give the raw
-    records, as a filter delays the onset or hides the first motion.
+    records, as a filter delays the onset or hides the first motion. It suits
+    sharp onsets: a good pick of an emergent one moves late.
 
     Parameters
     ----------
@@ -538,6 +540,7 @@ def refine(
         A pick table: at least ``network``, ``station`` and ``time``.
     pre, post : float, default 1.0 and 0.5
         The window begins ``pre`` (s) before a pick and ends ``post`` after it.
+        A pick that is off by as much as that can move farther away.
 
     Returns
     -------

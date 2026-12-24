@@ -85,7 +85,7 @@ filtered
 ```
 
 - **Depths** are below the model's top, which is each station's ground by default: a source's is its depth plus the station's elevation, a buried receiver's its burial depth (`receiver_depths`).
-- **Start:** the store's band is up to four times wider than the one you ask for, so traces start less than four periods of your `max_frequency` before the first P wave.
+- **Start:** the store's band is up to four times wider than the one you ask for, so traces start one to four periods of your `max_frequency` before the first P wave.
 - **Many pairs:** for a catalog, give `distances` of the shape (events, stations) and `source_depths` of the shape (events, 1). The store then has a grid with fewer nodes, and the seismograms are interpolated: within 1 to 4 % of those at the exact distances, once they are filtered to `max_frequency` ([more](../about/greens.qmd#stores-for-given-pairs)).
 - **Too large a store** raises `seis.exceptions.GreensStoreError`: take a lower `max_frequency` or `sampling_rate`, or compute stores of fewer pairs and make the seismograms from each.
 

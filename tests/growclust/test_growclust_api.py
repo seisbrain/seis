@@ -732,7 +732,7 @@ def test_stations_without_an_elevation_are_at_sea_level(dataset, dts):
 
 @pytest.mark.parametrize(
     ("width", "depth_step"),
-    [(300.0, 20.0), (5000.0, 100.0), (25_000.0, 500.0), (0.0, 500.0)],
+    [(300.0, 20.0), (5000.0, 100.0), (26_000.0, 500.0), (0.0, 500.0)],
 )
 def test_table_steps_follow_the_network(monkeypatch, width, depth_step):
     """In proportion below 25 km, twice as far in distance as in depth; a step
@@ -741,11 +741,11 @@ def test_table_steps_follow_the_network(monkeypatch, width, depth_step):
 
     asked = []
 
-    def run(arrays, sites, model, params):
+    def run(**params):
         asked.append((params["tt_ddep"], params["tt_ddel"]))
         raise RuntimeError("enough")
 
-    monkeypatch.setattr(core, "_relocate_1d", run)
+    monkeypatch.setattr(core._growclust, "relocate", run)
     ex = examples.load()
     table = channel_table(ex.inventory)
     names = table["station"].unique()
@@ -753,10 +753,13 @@ def test_table_steps_follow_the_network(monkeypatch, width, depth_step):
     table = table.assign(
         latitude=40.0 + table["station"].map(place) / 111_035.0, longitude=-110.0
     )
+    tables = T.to_tables(ex.catalog)
+    under = tables.origins.assign(latitude=40.0, longitude=-110.0, depth=5000.0)
+    tables = tables.replace(origins=under)
     for settings in (None, {"tt_ddep": None}, {"tt_ddel": 70.0}):
         with pytest.raises(RuntimeError, match="enough"):
             relocate(
-                ex.catalog,
+                tables,
                 table,
                 ex.model,
                 differential_times=ex.differential_times,
@@ -766,3 +769,45 @@ def test_table_steps_follow_the_network(monkeypatch, width, depth_step):
     usual = (depth_step, 2 * depth_step)
     assert np.allclose(asked[:2], [usual] * 2, rtol=2e-3)
     assert asked[2] == (asked[0][0], 70.0)
+
+
+def test_table_steps_of_a_small_network_and_a_far_event():
+    """The steps reach the end of the table, whatever it is, and a table does
+    not outgrow the limit."""
+    from seis.locate.growclust.core import _table_step
+
+    assert _table_step(111.035, 500.0, 20_000.0) == 20_000.0 / 181
+    assert _table_step(20.0, 500.0, 100_000.0) == 100.0
+    assert _table_step(40.0, 1000.0, 3.3e6) == 1000.0
+    for step, usual in ((500.0, 500.0), (1000.0, 1000.0)):
+        assert _table_step(step, usual, 10_300.0) == usual
+
+
+def test_small_networks_relocate_what_they_did():
+    """Of a network 700 m wide: an event far away or deep, a last depth that the
+    steps don't divide, and a station whose channels lie 11 cm apart."""
+    ex = examples.load()
+    table = channel_table(ex.inventory)
+    names = list(table["station"].unique())
+    order = table["station"].map(names.index)
+    table = table.assign(latitude=40.0 + order * 0.006 / len(names), longitude=-120.0)
+    kw = dict(differential_times=ex.differential_times, fill_cc=1.0)
+    tables = T.to_tables(ex.catalog)
+    for change in ({"latitude": 70.0}, {"depth": 60_000.0}):
+        origins = tables.origins.copy()
+        for column, value in change.items():
+            origins.loc[0, column] = value
+        relocate(tables.replace(origins=origins), table, ex.model, **kw)
+    origins = tables.origins.copy()
+    origins.loc[0, "depth"] = 20_000.0
+    deep = tables.replace(origins=origins)
+    relocate(deep, table, ex.model, settings={"tt_dep1": 20_000.0}, **kw)
+
+    one = channel_table(ex.inventory)
+    one = one[one["station"] == one["station"].iloc[0]].reset_index(drop=True)
+    times = ex.differential_times
+    kw["differential_times"] = times[times["station"] == one["station"].iloc[0]]
+    moved = one.copy()
+    moved.loc[len(moved) - 1, "latitude"] += 1e-6
+    places = [relocate(tables, t, ex.model, **kw).origins for t in (one, moved)]
+    pd.testing.assert_series_equal(places[0]["depth"], places[1]["depth"])

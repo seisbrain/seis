@@ -65,7 +65,8 @@ A `depth` is measured from sea level in every catalog, table, model and grid. Wh
 
 | Program | Its datum | What seis takes and returns |
 |---|---|---|
-| Hypoinverse, layered and table models | the model top hangs at each event's depth datum, the mean elevation of its closest stations; gradient models are below sea level | `depth` below sea level, with `model_depth` (below the model top) and `depth_datum` (m above sea level) beside it; trial depths (`trial_depths`), a layered model's own depths and the archive's `header_depth` are below the model top; [Depth datum](../user-guide/hypoinverse.qmd#depth-datum) |
+| Hypoinverse, layered models | the stations at each event's depth datum, the mean elevation of those closest to its start; a model, which is below sea level, begins there: it is cut, or its top layer extended up to it | `depth` below sea level, with `model_depth` (below the datum) and `depth_datum` (m above sea level) beside it; trial depths (`trial_depths`) and the archive's `header_depth` are below the datum; [Stations far from sea level](../user-guide/hypoinverse.qmd#depth-datum) |
+| Hypoinverse's own models (`hypo.CrustModel`, a CRH file by its path) and `hypo.legacy.locate` | as in Hypoinverse: the top of a CRH or CRT model, or of any layered model with `legacy`, hangs at the depth datum of the epicentre found; CRL and CRV models are below sea level | the model's own depths are below its top, the ground; else as above |
 | GrowClust with a velocity model | all stations at one datum, the mean elevation of those used | `depth` below sea level; the depths of its travel-time tables (`tt_dep0`, `tt_dep1`) are below the datum |
 | HypoDD | receivers below the model top are raised to it | `depth` below sea level |
 | `seis.greens` | the model top at `datum` (m above sea level; with `None`, each station's ground) | event `depth` below sea level; a source's store depth is `depth + datum`, a receiver's `datum − (elevation − burial depth)` |
@@ -260,4 +261,4 @@ Where seis does not follow this page. Each is open for a decision unless it says
 | `grow.relocate` | the horizontal uncertainty states no confidence level, so it is read as one standard deviation. Kept: it is $\sqrt{\mathrm{MAD}_\mathrm{east}^2 + \mathrm{MAD}_\mathrm{north}^2}$, 0.954 standard deviations for errors equal in all directions (0.674 for errors in one direction), and no level says so |
 | Hypoinverse's setting `eigtol` | a singular value of the derivative matrix as Hypoinverse scales it (an origin-time column with no unit, spatial columns in s/km), so no SI unit applies and it keeps Hypoinverse's meaning. Kept: converting it would state a unit it does not have |
 | `sio.read_grid`, `sio.write_grid` with `PROB_DENSITY` grids | the values are the file's: NLLoc's grid search writes a density per km³ |
-| `hypo` `trial_depths`, `hypo.CrustModel.table` | depths below the model top named `trial_depths`; a table taken as the file's integer codes |
+| `hypo` `trial_depths`, `hypo.CrustModel.table` | depths below the depth datum named `trial_depths`; a table taken as the file's integer codes |

@@ -29,7 +29,7 @@ located = hypo.locate(sio.read_events("picks.xml"), sio.read_stations("stations.
 ```
 
 - **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)); of each event, the first P and the first S at a station ([Check your picks](check_picks.qmd)); pick uncertainties, as standard deviations, only weight the picks, and one above 0.4 s takes a pick out, which leaves its arrival with a `time_weight` of 0 (`weight_thresholds` of the [settings](#settings)); picks with an infinite or negative uncertainty are left out.
-- **Model:** a 1D model (`seis.core.velocity.layered_model`) or a file of one; without a column `vs` give `vp_vs_ratio`. For Hypoinverse's own model types, pass a P `CrustModel`: CRH (constant-velocity layers), CRT (travel-time table), CRL or CRV (velocity gradients); give S by `vp_vs_ratio` or a second model, `s_velocity_model`.
+- **Model:** a 1D model (`seis.core.velocity.layered_model`), its depths [below sea level](#depth-datum), or a file of one; without a column `vs` give `vp_vs_ratio`. For Hypoinverse's own model types, pass a P `CrustModel`: CRH (constant-velocity layers), CRT (travel-time table), CRL or CRV (velocity gradients); give S by `vp_vs_ratio` or a second model, `s_velocity_model`.
 
 ## Choose the main options {#options}
 
@@ -38,7 +38,7 @@ located = hypo.locate(sio.read_events("picks.xml"), sio.read_stations("stations.
 | `vp_vs_ratio`, `s_velocity_model` | none | The S velocities where the model has those of P alone: the ratio, or for a CRH file or a `CrustModel` a second one. |
 | `delays` | none | [Station delays](#station-residuals). |
 | `start_from` | `"catalog"` | An event starts at its epicentre and time; without an epicentre, or with `"station"`, below the station with the earliest P. |
-| `trial_depths` | none | Depth at which every event starts (m below the model top); of several, the usable result with the smallest residuals stays. Without it, an event starts at its own depth, or at 5000 m if it has none or one above the model. The result can depend on it, above all for [shallow events](#shallow-events). |
+| `trial_depths` | none | Depth at which every event starts (m below the [stations' height](#depth-datum)); of several, the usable result with the smallest residuals stays. Without it, an event starts at its own depth, or at 5000 m if it has none or one above the model. The result can depend on it, above all for [shallow events](#shallow-events). |
 | `fix_depth` | False | Hold the depth at the start. An origin above the model, such as that of an event under a mountain, is held at the model top. An event without a depth is not located: give `trial_depths`. |
 | `min_picks` | 4 | Fewest picks that locate an event. Picks of a weight above 0.1 count (the mean weight is 1); `used_phase_count` counts those of any weight. |
 | `pick_uncertainty` | 0.1 | Error of a pick (s) from which ERH and ERZ are computed, whatever the picks' own uncertainties. |
@@ -86,8 +86,8 @@ table[["event_id", "depth", "model_depth", "depth_datum", "remark", "quality"]].
 
 | Column | Meaning |
 |---|---|
-| `model_depth` | Depth below the model top (m), the depth Hypoinverse iterates on. `depth` = `model_depth` − `depth_datum`. |
-| `depth_datum` | Elevation of the model top (m above sea level), from the closest stations ([Depth datum](#depth-datum)); 0 for gradient models. |
+| `model_depth` | Depth below the datum (m), the depth Hypoinverse iterates on. `depth` = `model_depth` − `depth_datum`. |
+| `depth_datum` | Where the model begins (m above sea level): the mean elevation of the [closest stations](#depth-datum); 0 for gradient models. |
 | `remark` | `" "` none, `"#"` convergence problem, `"-"` depth held or [not resolved](#unresolved-depths). |
 | `quality` | HYPO71 quality (the grade of the HYPO71 program, as Hypoinverse prints it), `A` (best) to `D`: the rounded mean of the two grades below. |
 
@@ -242,26 +242,33 @@ With a few dozen events or more, [`seis.locate.invert_velocity_model`](velocity_
 
 Each arrival's `time_correction` is its delay (none where 0). A station is named by its code, or as `NET.STA` where two networks share the code (the code alone then raises `ValueError`); `nll.locate` takes the same `delays`. Calibrate on events spread over the area you locate (analyst-reviewed locations, or locations from a 3D model such as [NonLinLoc](nonlinloc.qmd)'s): a station's delay depends on the paths to it.
 
-## Locate sources near or above the stations {#depth-datum}
+## Stations far from sea level {#depth-datum}
 
-A layered or table model (not a gradient model, CRL or CRV, whose depths are below sea level) has no absolute elevation: its top is hung at each event's depth datum, the mean elevation of the closest stations (at or above `ielmin`), and the stations sit on it (station delays stand in for elevation corrections). So shifting every layer of the model changes nothing. A model that starts above or below the stations is first cut, or its top layer extended, at their mean elevation; else all its layers lie too deep or too shallow. And no source can be shallower than `-depth_datum` m below sea level:
+The depths of a layered model are below sea level, as everywhere in seis: for each event the model is cut at the mean elevation of the stations closest to its start, or its top layer is extended up to there. That height is the `depth_datum`: all stations of the event count as standing on it, and no source can be above it. Here the example is lifted by 2000 m, the stations and the layers:
 
 ```{python}
 from seis import core
-from seis.core import velocity
 
 stations = core.channel_table(ex.inventory).assign(elevation=2000.0)
 m = ex.model
-moved = velocity.layered_model(m["depth"] - 3100.0, m["vp"], m["vs"])
-a = hypo.origin_table(hypo.locate(ex.catalog, stations, m))
-b = hypo.origin_table(hypo.locate(ex.catalog, stations, moved))
-print(a["depth"].equals(b["depth"]))  # the shift changes nothing
-print(a["depth_datum"].max())  # no source above 2000 m elevation
+high = velocity.layered_model(m["depth"] - 2000.0, m["vp"], m["vs"])
+table = hypo.origin_table(hypo.locate(ex.catalog, stations, high, start_from="station"))
+error = table["depth"].to_numpy() - (ex.truth["depth"].to_numpy() - 2000.0)
+print(f"datum {table['depth_datum'].max():.0f} m, largest depth error {abs(error).max():.0f} m")
 ```
 
-Relief between the stations shifts the locations: with elevations between 0 and 2500 m, 60 made-up events had a median depth error of 1.5 km and a median ERZ of 0.8 km. Give elevation corrections as `delays`, or use [NonLinLoc](nonlinloc.qmd).
+A model whose depths are "below the ground", as in many papers, is yours to shift, by the elevation of that ground:
 
-For sources above the stations (a mine level, a volcano), use [NonLinLoc](nonlinloc.qmd), which places the stations at their elevations.
+```{python}
+ground = 2000.0  # m above sea level
+same = velocity.layered_model(m["depth"] - ground, m["vp"], m["vs"])
+print(same["depth"].tolist())
+```
+
+- **Hypoinverse's own models:** the depths of a CRH file given by its path, and of a CRH or CRT `CrustModel`, are below the ground, as in Hypoinverse: their top is at the stations wherever those are. Gradient models (CRL and CRV) are below sea level.
+- **A model that starts far from the stations:** nothing warns of it. If it starts far above them, only its deeper layers are left, in the end the half-space; if it starts deep under them, its first layer fills all above.
+- **Relief among the stations of one event** still shifts the locations: with stations between 0 and 2500 m, 60 made-up events had a median depth error of 0.5 km, against 0.2 km with all stations at 1500 m. Give elevation corrections as `delays`, or use [NonLinLoc](nonlinloc.qmd), which places the stations at their elevations.
+- **Sources above the stations** (a mine level, a volcano): use [NonLinLoc](nonlinloc.qmd).
 
 ## Locate from Hypoinverse files {#from-hypoinverse-files}
 

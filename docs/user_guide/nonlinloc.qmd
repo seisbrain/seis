@@ -224,7 +224,7 @@ from_files = nll.locate(catalog, stations, model, **options)
 - **Grids:** to use those of Grid2Time, read them in place of the model: `grids = [g for path in sorted(glob("time/*.time.hdr")) for g in sio.read_grid(path)]`, and `nll.locate(catalog, stations, grids=grids, **options)`.
 - **Vp/Vs:** a positive ratio in `LOCMETH` is `options["vp_vs_ratio"]`: S times come from the P grids, also where there are S grids.
 - **Picks that NLLoc leaves out**, by their weight, phase or `LOCEXCLUDE`, are rejected picks of the catalog.
-- **Refused:** a statement that would change the locations and that `locate` does not have, such as `LOCINCLUDE`, more than one `LOCGRID`, or different `LOCDELAY`s for the locations of one station.
+- **Refused:** a statement that would change the locations and that `locate` does not have, such as `LOCINCLUDE`, more than one `LOCGRID`, different `LOCDELAY`s for the locations of one station, or one for another phase than P and S.
 - **Changes:** `options` is a dict, `options["settings"]` too: change them as you like.
 
 ```{python}

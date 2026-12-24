@@ -234,12 +234,17 @@ def _delays(
     delays: list[tuple[str, str, float]], labels: list[str]
 ) -> list[tuple[str, str, float]]:
     """
-    Delays by grid label (``LOCDELAY``) as `locate()` takes them, by station: the
-    ``labels`` (``GTSRCE``) of a station must have the same. NLLoc takes the first
-    of a label that fits a pick, by its code or as P or S, so their order stays.
+    Delays by grid label (``LOCDELAY``) as `locate()` takes them, by station and
+    for P and S: the ``labels`` (``GTSRCE``) of a station must have the same. NLLoc
+    takes the first of a label that fits a pick, so the first of each phase counts.
     """
     given: dict[str, dict[str, float]] = {}
     for label, phase, value in delays:
+        if phase not in ("P", "S"):
+            raise ValueError(
+                f"LOCDELAY: the phase of {label} must be P or S, not {phase}: "
+                "locate() has one delay for all picks of P, and one for those of S"
+            )
         given.setdefault(label, {}).setdefault(phase, value)
     out: dict[str, dict[str, float]] = {}
     codes = _codes(labels)

@@ -570,10 +570,12 @@ class TestVelocity:
         for other in (m.to_xarray(), m["vp"], [5.0], None):
             with pytest.raises(TypeError, match=r"seis\.core\.velocity\.layered_model"):
                 check(other)
-        with pytest.raises(ValueError, match="columns depth, vp and vs, and may have"):
+        with pytest.raises(ValueError, match=r"this table has \['depth', 'vp'\]"):
             check(m.drop(columns="vs"))
-        with pytest.raises(ValueError, match=r"this table has \['top', 'vp', 'vs'\]"):
-            check(m.rename(columns={"depth": "top"}))
+        top = m.rename(columns={"depth": "top"})  # as in the models of seis.greens
+        pd.testing.assert_frame_equal(check(top), check(m))
+        with pytest.raises(ValueError, match="depth or top, not both"):
+            check(top.assign(depth=top["top"]))
         with pytest.raises(ValueError, match="at least one layer"):
             check(m[:0])
         with pytest.raises(ValueError, match="vp must be real numbers, not"):

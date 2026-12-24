@@ -90,15 +90,16 @@ def _magnitudes(catalog, *, in_time_order: bool = False) -> np.ndarray:
 def warn_cut(magnitudes: np.ndarray, lowest: float, magnitude_bin: float) -> None:
     """Warn of a catalog that was cut at ``lowest``, the centre of its lowest
     bin: without the lower half of that bin, b is too small."""
-    above = (magnitudes - lowest).round(5)
+    above, half = (magnitudes - lowest).round(5), magnitude_bin / 2
+    used = above[above >= -half]
     # The upper half, empty if the magnitudes are rounded, has about as many events
     # as are missing. b is wrong by their part of all n, uncertain by 1 / sqrt(n).
-    upper = ((above > 0) & (above < magnitude_bin / 2)).sum()
-    if above.min() >= 0 and upper > math.sqrt(len(above)):
+    upper = ((used > 0) & (used <= half)).sum()
+    if used.min(initial=0) >= 0 and upper > math.sqrt(len(used)):
         warn(
             RiskySettingWarning,
-            f"no magnitude is below {lowest:g}, the centre of the lowest bin, so half "
-            "of that bin is missing and b is too small: give completeness_magnitude="
+            f"no magnitude is just below {lowest:g}, the centre of the lowest bin: "
+            "half of that bin is missing and b is too small. Give completeness_magnitude="
             f"{lowest + magnitude_bin:g}, or the rounding of the magnitudes as "
             "magnitude_bin (0.01 for two decimals, 0 for none)",
         )

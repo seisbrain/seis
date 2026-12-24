@@ -223,10 +223,15 @@ def test_rounded_magnitudes(simulated, fitted):
 
 
 def test_a_catalog_that_was_cut_at_its_completeness_magnitude_warns(simulated):
-    """Half of its lowest bin is missing, and b comes out 10 % too small."""
+    """Half of its lowest bin is missing, and b comes out 10 % too small. An
+    event outside the region does not count for that."""
     table = summary(simulated[0])
-    cut = {"events": table[table["magnitude"] >= 3.0]}
-    with pytest.warns(RiskySettingWarning, match="is below 3, the centre") as caught:
+    kept = (table["magnitude"] >= 3.0) | (table.index == 0)
+    table.loc[0, ["magnitude", "latitude"]] = 2.96, -50.0
+    cut = {"events": table[kept]}
+    with pytest.warns(
+        RiskySettingWarning, match="is just below 3, the centre"
+    ) as caught:
         parameters, _ = catalog.fit_etas(cut, 3.0, REGION)
     (one,) = caught
     assert one.filename == __file__

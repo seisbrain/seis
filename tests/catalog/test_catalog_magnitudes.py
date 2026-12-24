@@ -54,11 +54,12 @@ def test_the_number_of_events_that_the_docstring_gives():
 
 @pytest.mark.parametrize("decimals", (2, 9))
 def test_a_catalog_that_was_cut_at_its_completeness_magnitude_warns(decimals):
-    """Half of its lowest bin is missing, which makes b 10 % too small. Both
-    ways out that the warning gives are right."""
+    """Half of its lowest bin is missing, which makes b 10 % too small, also
+    beside an event that is not used. Both ways out that the warning gives are
+    right."""
     magnitudes = sample(np.random.default_rng(10), 30_000, lowest=2.0).round(decimals)
-    table = event_table(magnitudes[magnitudes >= 2.5])
-    says = r"no magnitude is below 2\.5, .*give completeness_magnitude=2\.6, or "
+    table = event_table(np.append(magnitudes[magnitudes >= 2.5], 2.0))
+    says = r"no magnitude is just below 2\.5, .*Give completeness_magnitude=2\.6, or "
     with pytest.warns(RiskySettingWarning, match=says) as caught:
         cut = catalog.b_value(table, 2.5)
     (one,) = caught

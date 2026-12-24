@@ -143,7 +143,8 @@ def fit_etas(
     value = dict(zip(parameters["parameter"], parameters["value"], strict=True))
     _judge(value, params["end"] - params["start"])
     lowest = value["reference_magnitude"] + magnitude_bin / 2
-    warn_cut(columns[-1], lowest, magnitude_bin)
+    target = ~np.isnan(found["background_probability"])
+    warn_cut(columns[-1][found["event"][target]], lowest, magnitude_bin)
     parameters.attrs = {
         "area": found["area"],
         "converged": found["converged"],

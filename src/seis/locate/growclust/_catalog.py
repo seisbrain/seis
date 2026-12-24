@@ -103,16 +103,10 @@ def inputs(tables: T.EventTables, channels: pd.DataFrame, differential_times, fi
         unknown,
     )
     keep = known & (station >= 0)
-    event_1, event_2 = event_1[keep], event_2[keep]
-    first, second = np.minimum(event_1, event_2), np.maximum(event_1, event_2)
-    pair, forward = first * len(events) + second, event_1 <= event_2
-    both = np.intersect1d(pair[forward], pair[~forward])
-    if len(both):
-        a, b = events["event_id"].iloc[list(divmod(int(both[0]), len(events)))]
-        raise ValueError(
-            f"differential times: the pair {a}, {b} is given in both orders: swap the "
-            "events of one and change the sign of its dt and origin_time_correction"
-        )
+    # GrowClust takes a pair in two orders as two pairs, so all are given to it
+    # in the order of the catalog.
+    dt = np.where(event_1 > event_2, -dt, dt)
+    event_1, event_2 = np.minimum(event_1, event_2), np.maximum(event_1, event_2)
     arrays = dict(
         time=np.asarray(epoch_seconds(events["time"].to_numpy()), np.float64),
         latitude=events["latitude"].to_numpy(),
@@ -120,8 +114,8 @@ def inputs(tables: T.EventTables, channels: pd.DataFrame, differential_times, fi
         depth=events["depth"].to_numpy(),
         station_latitude=sites["latitude"].to_numpy(np.float64),
         station_longitude=sites["longitude"].to_numpy(np.float64),
-        event_1=event_1,
-        event_2=event_2,
+        event_1=event_1[keep],
+        event_2=event_2[keep],
         station=station[keep].astype(np.int64),
         phase=dts["phase"].map(PHASE_CODES).to_numpy(np.int64)[keep],
         dt=dt[keep],

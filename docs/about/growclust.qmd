@@ -133,7 +133,8 @@ print(f"3D model: {spread(three_d):.0f} m, layered model: {spread(one_d):.0f} m"
 - **Uncertainties** leave out the resamples in which the event stayed alone ([above](#method)).
 - **Limits and errors:** no array limits; where the original stops (e.g. an origin-time correction above 50 s), `ValueError`, and so where no time is good, with which the original relocates all the same.
 - **`tdifmax`** is fixed at 30 s, and a large negative time is an error too, where the original stops at positive ones alone.
-- **Both orders:** a pair of events given both as A, B and as B, A is an error. The original takes them as two pairs.
+- **Both orders:** a pair of events given both as A, B and as B, A is one pair. The original takes them as two.
+- **Date line:** a swarm and its stations can lie on both sides of it. The original takes differences and means of longitudes as they are written, so that 179.9° and -179.9° are 359.8° apart.
 - **Station elevation:** each station is given the elevation of its sensor, the inventory's elevation less the channel's burial depth (the original takes one elevation per station; see [Stations](../user-guide/basics.qmd#stations)).
 - **Datum:** the mean elevation of the stations used, not all listed; depths are below sea level, not the datum.
 - **Above the model:** events relocated above the model top are listed by a `SearchEdgeWarning` (the original writes them silently).

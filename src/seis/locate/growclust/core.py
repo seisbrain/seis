@@ -95,9 +95,9 @@ def relocate(
         file of one. Give this or ``grids``.
     differential_times : pandas.DataFrame
         [Differential times](../user-guide/io.qmd#differential-times) of
-        `seis.locate.catalog_differential_times()` or
-        `seis.waveform.correlation_differential_times()`, each pair of events
-        in one order. Times with a negative correlation are not used.
+        `seis.locate.catalog_differential_times()`,
+        `seis.waveform.correlation_differential_times()` or both in one table.
+        Times with a negative correlation are not used.
     fill_cc : float, optional
         The correlation of the times that have none (``cc``): 1.0 for catalog
         times alone, 0.0 to rank them below measured ones. Without it, such

@@ -253,25 +253,22 @@ def test_the_table_needs_only_what_growclust_reads(dataset, dts):
         np.testing.assert_array_equal(origins(out), origins(base))
 
 
-def test_a_pair_in_both_orders_is_an_error(dataset, dts):
-    """GrowClust reads each pair once. Turned as a whole a pair is the same
-    data, but turned in part its times would count as two pairs."""
+def test_a_pair_goes_in_either_order_and_in_both(dataset, dts):
+    """The pair B, A with the signs turned is the pair A, B: for all of its
+    times, and for a part of them, which the original takes as a second pair."""
     args = (dataset.catalog, dataset.inventory, dataset.model)
-    ids = ["event_id_1", "event_id_2"]
-    pair = (dts[ids] == dts[ids].iloc[0]).all(axis=1)
+    ids, signed = ["event_id_1", "event_id_2"], ["dt", "origin_time_correction"]
+    dts = dts.assign(origin_time_correction=0.01)
 
-    def turned(rows):
-        out = dts.copy()
-        out.loc[rows, ids] = dts.loc[rows, ids[::-1]].to_numpy()
-        out.loc[rows, "dt"] *= -1.0
-        return out
+    def found(rows):
+        turned = dts.copy()
+        turned.loc[rows, ids] = dts.loc[rows, ids[::-1]].to_numpy()
+        turned.loc[rows, signed] *= -1.0
+        return origins(relocate(*args, differential_times=turned, **SHIFTS))
 
-    whole = relocate(*args, differential_times=turned(pair), **SHIFTS)
-    base = relocate(*args, differential_times=dts, **SHIFTS)
-    np.testing.assert_allclose(origins(whole), origins(base), rtol=0, atol=1e-6)
-    a, b = dts[ids].iloc[0]
-    with pytest.raises(ValueError, match=rf"pair {a}, {b} .* both orders.*correction"):
-        relocate(*args, differential_times=turned(pair & (dts["phase"] == "S")))
+    base = found(np.zeros(len(dts), dtype=bool))
+    for rows in (dts["event_id_1"] == dts["event_id_1"][0], dts["phase"] == "S"):
+        np.testing.assert_array_equal(found(rows), base)
 
 
 def test_too_strict_cut_leaves_events_and_says_so(dataset, dts):

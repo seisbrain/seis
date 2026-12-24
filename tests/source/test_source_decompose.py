@@ -67,6 +67,17 @@ def test_strike_slip_axes():
     assert row["n_plunge"] == pytest.approx(90.0)
 
 
+def test_a_table_is_read_by_the_names_of_its_columns():
+    m = np.random.default_rng(0).normal(size=(3, 6))
+    names = ["m_rr", "m_tt", "m_pp", "m_rt", "m_rp", "m_tp"]
+    table, want = pd.DataFrame(m, columns=names), source.decompose_moment_tensor(m)
+    for given in (table, table[names[::-1]], table.assign(event_id="a")):
+        got = source.decompose_moment_tensor(given)
+        pd.testing.assert_frame_equal(got, want)
+    with pytest.raises(ValueError, match=r"tensor table is missing columns \['m_tp'\]"):
+        source.decompose_moment_tensor(table.drop(columns="m_tp"))
+
+
 @pytest.mark.parametrize(
     ("tensor", "iso", "clvd"),
     [

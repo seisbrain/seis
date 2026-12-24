@@ -22,7 +22,7 @@ from seis.citations import cite
 from seis.citations._bib import OBSPY
 from seis.core import _lanes, _warn
 from seis.core import tables as T
-from seis.core._checks import floats, not_negative, positive
+from seis.core._checks import floats, not_negative, positive, require_columns
 from seis.core._mechanism import tensor_from_planes
 from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.velocity import _check_density, _checked_1d, velocity_at
@@ -409,9 +409,10 @@ def decompose_moment_tensor(moment_tensor) -> pd.DataFrame:
 
     Parameters
     ----------
-    moment_tensor : array_like
+    moment_tensor : array_like or pandas.DataFrame
         Shape (6,) or (..., 6): ``(m_rr, m_tt, m_pp, m_rt, m_rp, m_tp)`` in N·m,
-        with r up, t south, p east ([Conventions](../about/conventions.qmd)).
+        with r up, t south, p east ([Conventions](../about/conventions.qmd)). A
+        table is read by these names of its columns, in any order.
 
     Returns
     -------
@@ -436,6 +437,10 @@ def decompose_moment_tensor(moment_tensor) -> pd.DataFrame:
 
     More in [About source parameters](../about/source.qmd#moment-tensors).
     """
+    if isinstance(moment_tensor, pd.DataFrame):
+        names = ["m_rr", "m_tt", "m_pp", "m_rt", "m_rp", "m_tp"]
+        require_columns(moment_tensor, names, "moment_tensor")
+        moment_tensor = moment_tensor[names]
     m = np.asarray(moment_tensor, dtype=np.float64)
     if m.ndim == 0 or m.shape[-1] != 6:
         raise ValueError(

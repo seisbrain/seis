@@ -72,7 +72,7 @@ pd.Series(stress).drop("tensor").astype(float).round(2)
 [Check it](#check) before you use it: mechanisms that are too alike give a wrong stress with small uncertainties. S1 is the most compressive principal stress and S3 the least. `phi` is their relative size, `(S2 - S3) / (S1 - S3)`: 0 where S2 equals S3, 1 where it equals S1. Focal mechanisms do not give the absolute size of the stress.
 
 - **Mechanisms:** each event gives its preferred, else first, focal mechanism. Events without nodal planes are left out, with an `EventSkippedWarning`. All mechanisms count the same, so leave poor ones out first: of HASH's, `fm = cat.focal_mechanisms`, then `cat.replace(focal_mechanisms=fm[fm["quality"] != "D"])`.
-- **Number:** expect an uncertainty of 20° to 30° for S1 with ten varied mechanisms and about 10° with fifty. Fewer than three different ones are an error.
+- **Number:** expect an uncertainty of about 30° for S1 with ten varied mechanisms and about 10° with fifty. Fewer than three different ones are an error.
 
 Every option is in [`seis.source.satsi.stress_tensor`](../reference/source.satsi.stress_tensor.qmd).
 
@@ -94,11 +94,11 @@ The uncertainties hold for one stress and mechanisms that vary. Three things can
 
   Faults that are all close to failure have 20° to 31° too, and give the right stress. Their nodal planes tell: they are of two families, about 60° apart.
 - **More than one stress.** A good fit does not prove one stress. Two stresses 30° apart, with 40 mechanisms each, give one in between with a small uncertainty and good values of the two numbers above; its uncertainty held either of the two in 15 % of 200 made-up cases. The `misfit_angle` hardly tells: 38° in place of 29° for mechanisms with errors of 10° about each axis, but a single stress has 37° too if the errors are 15°. So split the events by place and time, and compare the results, S1 by the [angle between the axes](#angle).
-- **Few mechanisms.** With fewer than about ten, look at the uncertainties before the values: that of S1 is mostly 65° to 75° with three to five mechanisms and 35° with ten. The `condition_number` is below 2.8 in most of these cases too.
+- **Few mechanisms.** With fewer than about ten, look at the uncertainties before the values: that of S1 is mostly 65° to 75° with three to five mechanisms and about 30° with ten. The `condition_number` is below 2.8 in most of these cases too.
 
 And of the values themselves:
 
-- **`phi`** comes out too near 0.5, by up to 0.1, which `phi_uncertainty` does not include, as the method takes the shear stress to be equal on all faults. Where all faults are close to failure and their planes are not known, it can be 0.3 too large; `choose_planes=True` helps ([numbers](../about/satsi.qmd#how-well-it-recovers-a-known-stress)).
+- **`phi`** can be wrong by up to 0.1, either way, which `phi_uncertainty` does not include, as the method takes the shear stress to be equal on all faults. Where all faults are close to failure and their planes are not known, it can be 0.3 too large; `choose_planes=True` helps ([numbers](../about/satsi.qmd#how-well-it-recovers-a-known-stress)).
 - **Equal stresses.** Where S1 and S2 are nearly equal (`phi` near 1), or S2 and S3 (`phi` near 0), the two axes turn freely about the third, and their uncertainties are large.
 
 ## Read the results

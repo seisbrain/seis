@@ -1,6 +1,7 @@
 ### Changed
 
 - Text labels of a patch are a numpy array of `str`, as in DASCore, so `patch.get_array("station")[0] == "ANMO"` is true. They were a pyarrow array, whose labels equal no text. Write `.tolist()` for `.to_pylist()`, and leave out `.as_py()`.
+- `seis.spool()` of a folder, and every function given its path, sees files that are new, changed or gone since the folder was opened first. They were seen only after `update()`. The look at 10,000 files takes 0.1 s.
 
 ### Fixed
 

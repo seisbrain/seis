@@ -369,6 +369,15 @@ def assert_close(ours, theirs):
     assert dist <= TOLERANCE["horizontal"], (ours, theirs)
 
 
+def locate_below_ground(catalog, stations, model, **options):
+    """`locate` with the depths of the table ``model`` below the stations."""
+    return locate(catalog, stations, **below_ground(model), **options)
+
+
+#: As Hypoinverse, whose layers hang from the stations at the place found.
+LAYERS_FROM_THE_STATIONS = {"default": locate_below_ground, "legacy": legacy.locate}
+
+
 def located_both(cat, dataset, stations=None, locate=locate, **kw):
     stations = dataset.inventory if stations is None else stations
     with warnings.catch_warnings():
@@ -469,7 +478,8 @@ def test_reference_minute_is_the_p_of_the_first_card(one_event, late, s_first):
     assert len(arrivals[0]) == len(picks) - (not on_card)
 
 
-def test_datum_matches_the_reference(one_event):
+@pytest.mark.parametrize("ours", ["default", "legacy"])
+def test_datum_matches_the_reference(one_event, ours):
     # The depth datum at the same location, computed by each program: the
     # mean elevation of the five closest sites. One channel per site at
     # distinct distances and elevations, so that ties play no part (at
@@ -496,7 +506,7 @@ def test_datum_matches_the_reference(one_event):
         cat,
         one_event,
         stations,
-        legacy.locate,
+        LAYERS_FROM_THE_STATIONS[ours],
         both={},
         port=dict(settings={"itrlim": 0}),
         ref=dict(commands=["CON 0 0.04 0.001"]),
@@ -513,7 +523,8 @@ def test_datum_matches_the_reference(one_event):
     assert abs(datum[1] - expected) <= 0.5, (datum, expected)
 
 
-def test_buried_and_moved_receivers_match_the_reference(one_event):
+@pytest.mark.parametrize("ours", ["default", "legacy"])
+def test_buried_and_moved_receivers_match_the_reference(one_event, ours):
     # Sensors buried 300 m at every other station and an earlier epoch of
     # every channel 0.5 degree away, listed first: both programs are given
     # the sensors' elevations in the picks' epoch (finding 5 and 11), and
@@ -544,7 +555,7 @@ def test_buried_and_moved_receivers_match_the_reference(one_event):
         cat,
         one_event,
         stations,
-        legacy.locate,
+        LAYERS_FROM_THE_STATIONS[ours],
         both={},
         port=dict(settings={"itrlim": 0}),
         ref=dict(commands=["CON 0 0.04 0.001"]),

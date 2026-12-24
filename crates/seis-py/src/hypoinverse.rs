@@ -625,12 +625,12 @@ fn locate<'py>(
 }
 
 /// Depth datum (m above sea level) of each event at a trial epicenter
-/// (``trial_latitude``, ``trial_longitude``, with the trial origin time
+/// (``trial_latitude``, ``trial_longitude``; without one, next to the
+/// station of the first arrival, where :func:`locate` starts; with the trial origin time
 /// choosing the event's picks as :func:`locate` does), computed as for a
 /// location there: a depth below sea level plus ``datum`` is the model
 /// depth (both m). 0 for gradient models (whose depths are below sea level);
-/// NaN for events without a trial epicenter or with invalid picks. The
-/// keyword ``settings`` are those of :func:`locate`.
+/// NaN for events without picks or with invalid ones. The keyword ``settings`` are those of :func:`locate`.
 #[pyfunction]
 #[pyo3(signature = (
     station_latitude, station_longitude, station_elevation,

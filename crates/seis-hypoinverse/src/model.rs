@@ -16,6 +16,10 @@ use seis_check::require;
 use seis_core::units::in_m;
 use std::sync::Arc;
 
+/// 1 mm (km): differences of depths are compared with that much to spare,
+/// so that the outcome does not depend on how they round.
+pub(crate) const MM: f64 = 1e-6;
+
 /// Homogeneous layers over a half space (CRH). Stations are on the model
 /// surface; depths are below the surface. Layers whose depths are below sea
 /// level ([`LayeredModel::below_sea_level`]) are cut at each event's depth
@@ -100,22 +104,22 @@ impl LayeredModel {
 
     /// The layers of a model below sea level from `datum` (km above sea
     /// level) down: what lies above it is cut off, and a model that starts
-    /// below it has its first layer extended up to it. `None` for a model
-    /// whose depths are below its surface.
-    fn cut(&self, datum: f64) -> Option<Self> {
-        let tops: Vec<f64> = self.sea_level.as_ref()?.iter().map(|z| z + datum).collect();
-        // The layers that have some thickness below the surface, to which the
-        // first reaches up (rounding can close a thin one).
+    /// below it has its first layer extended up to it. A model whose depths
+    /// are below its surface stays as it is.
+    fn cut(&self, datum: f64) -> Self {
+        let Some(sea_level) = &self.sea_level else {
+            return self.clone();
+        };
+        let tops: Vec<f64> = sea_level.iter().map(|z| z + datum).collect();
+        // The layers with some thickness below the surface, to which the first
+        // reaches up. (One of 1 mm at most can be a layer above it, rounded.)
         let from = |i: usize| if i == 0 { 0.0 } else { tops[i].max(0.0) };
-        let kept = |&i: &usize| tops.get(i + 1).is_none_or(|&next| next > from(i));
+        let kept = |&i: &usize| tops.get(i + 1).is_none_or(|&next| next > from(i) + MM);
         let kept: Vec<usize> = (0..tops.len()).filter(kept).collect();
-        let velocity = kept
-            .iter()
-            .map(|&i| self.velocity[i])
-            .collect::<Array1<f64>>();
-        let mut top = kept.iter().map(|&i| tops[i]).collect::<Array1<f64>>();
+        let velocity: Array1<f64> = kept.iter().map(|&i| self.velocity[i]).collect();
+        let mut top: Array1<f64> = kept.iter().map(|&i| tops[i]).collect();
         top[0] = 0.0;
-        Some(Self::new(velocity.view(), top.view()).expect("layers of a valid model"))
+        Self::new(velocity.view(), top.view()).expect("layers of a valid model")
     }
 
     /// Layer velocities (km/s) after merging equal adjacent layers.
@@ -444,6 +448,12 @@ impl VelocityModel {
         matches!(self, Self::Layered(_) | Self::Table(_))
     }
 
+    /// Whether the model has layers below sea level
+    /// ([`LayeredModel::below_sea_level`]).
+    fn below_sea_level(&self) -> bool {
+        matches!(self, Self::Layered(m) if m.sea_level.is_some())
+    }
+
     /// Depths (km) of the layer tops, the surface first; empty for models
     /// without layers.
     pub(crate) fn layer_tops(&self) -> &[f64] {
@@ -529,23 +539,26 @@ pub struct CrustModel {
 }
 
 impl CrustModel {
-    /// The models for an event with the depth datum `datum` (km above sea
-    /// level): layers below sea level from there down, any other as it is.
-    /// `None` if there is nothing to cut.
-    pub(crate) fn cut(&self, datum: f64) -> Option<Self> {
-        let cut = |model: &VelocityModel| match model {
-            VelocityModel::Layered(m) => m.cut(datum).map(|m| Arc::new(VelocityModel::Layered(m))),
-            _ => None,
+    /// Whether the depths are those of layers below sea level, which
+    /// [`CrustModel::cut`] cuts for each event.
+    pub(crate) fn below_sea_level(&self) -> bool {
+        self.p.below_sea_level()
+    }
+
+    /// The layers below sea level from an event's depth datum `datum` (km
+    /// above sea level) down.
+    pub(crate) fn cut(&self, datum: f64) -> Self {
+        let cut = |model: &Arc<VelocityModel>| match &**model {
+            VelocityModel::Layered(m) => Arc::new(VelocityModel::Layered(m.cut(datum))),
+            _ => Arc::clone(model),
         };
-        let p = cut(&self.p);
-        let s = match &self.s {
-            SModel::Model(m) => cut(m).map(SModel::Model),
-            SModel::Ratio { .. } => None,
-        };
-        (p.is_some() || s.is_some()).then(|| Self {
-            p: p.unwrap_or_else(|| Arc::clone(&self.p)),
-            s: s.unwrap_or_else(|| self.s.clone()),
-        })
+        Self {
+            p: cut(&self.p),
+            s: match &self.s {
+                SModel::Model(m) => SModel::Model(cut(m)),
+                ratio => ratio.clone(),
+            },
+        }
     }
 
     /// A P model with S times from a P to S velocity ratio (POS).
@@ -579,6 +592,9 @@ impl CrustModel {
                 require("posb", *offset, offset.abs() <= MAX_DELAY, &rule)?;
                 Ok(())
             }
+            SModel::Model(m) if m.below_sea_level() != self.p.below_sea_level() => Err(bad_model(
+                "the layers of P and S must both be below sea level, or neither",
+            )),
             SModel::Model(m) => m.validate(),
         }
     }
@@ -621,7 +637,7 @@ mod tests {
             (-30.0, &[8.0], &[0.0]), // the half space alone
             (-900.0, &[8.0], &[0.0]),
         ] {
-            let cut = model.cut(datum).unwrap();
+            let cut = model.cut(datum);
             assert_eq!(cut, layered(velocity, cut.top()).unwrap());
             assert_eq!(cut.top().len(), top.len(), "{datum}");
             assert!(
@@ -634,14 +650,35 @@ mod tests {
         // from sea level nothing changes
         let model = below(&v, &[0.0, 1.1, 2.0, 3.3, 30.7]).unwrap();
         let same = layered(&v, &[0.0, 1.1, 2.0, 3.3, 30.7]).unwrap();
-        assert_eq!(model.cut(0.0).unwrap(), same);
-        assert!(same.cut(1.0).is_none());
+        assert_eq!(model.cut(0.0), same);
+        assert_eq!(same.cut(1.0), same);
         // a layer that rounding closes is left out
         let thin = below(&[4.0, 5.0, 6.0], &[0.0, 1e-17, 2e-17]).unwrap();
-        assert_eq!(
-            thin.cut(1.5).unwrap(),
-            layered(&[4.0, 6.0], &[0.0, 1.5]).unwrap()
+        assert_eq!(thin.cut(1.5), layered(&[4.0, 6.0], &[0.0, 1.5]).unwrap());
+        // and so is one above the stations that rounding puts below them
+        let mean = (500.1 + 500.1 + 500.1) / 3.0 / 1000.0;
+        assert!(mean > 0.5001);
+        let above = below(&[3.0, 5.0, 6.0], &[-1.0, -0.5001, 3.0]).unwrap();
+        assert_eq!(above.cut(mean).velocity(), &[5.0, 6.0]);
+        // P and S have depths of one kind
+        let ground = VelocityModel::Layered(same);
+        let sea = VelocityModel::Layered(model);
+        assert!(
+            CrustModel::with_s_model(sea.clone(), sea.clone())
+                .validate()
+                .is_ok()
         );
+        assert!(
+            CrustModel::with_s_model(ground.clone(), ground.clone())
+                .validate()
+                .is_ok()
+        );
+        assert!(
+            CrustModel::with_s_model(ground.clone(), sea.clone())
+                .validate()
+                .is_err()
+        );
+        assert!(CrustModel::with_s_model(sea, ground).validate().is_err());
         assert!(below(&[], &[]).is_err());
         assert!(below(&[4.0], &[f64::NAN]).is_err());
         assert!(below(&[4.0, 5.0], &[1.0, 1.0]).is_err());

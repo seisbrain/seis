@@ -137,10 +137,14 @@ def columns(table: pd.DataFrame) -> list:
     return table[names].to_numpy().tolist()
 
 
-def locate(catalog, stations, model, **options) -> pd.DataFrame:
+def locate(catalog, stations, model, program=hypo, **options) -> pd.DataFrame:
+    """The origins of every event of the catalog."""
     options.setdefault("start_from", "station")
-    out = hypo.origin_table(hypo.locate(catalog, stations, model, **options))
-    return out.query("preferred").set_index("event_id")
+    out = hypo.origin_table(program.locate(catalog, stations, model, **options))
+    out = out.query("preferred").set_index("event_id")
+    assert out.index.tolist() == catalog.events["event_id"].tolist()
+    assert len(out) > 0
+    return out
 
 
 @pytest.fixture(scope="module")
@@ -175,8 +179,7 @@ def test_the_truth_is_found_under_high_stations(elevation, model, hung):
         found["depth"], found["model_depth"] - elevation, atol=0.002
     )
     # as Hypoinverse has it, with the top of the table at the stations
-    kw = dict(start_from="station")
-    old = hypo.origin_table(hypo.legacy.locate(catalog, stations, table, **kw))
+    old = locate(catalog, stations, table, hypo.legacy)
     error = np.abs(old["depth"].to_numpy() - truth["depth"].to_numpy())
     assert np.median(error) > hung
 
@@ -271,10 +274,9 @@ def test_crh_files_and_crust_models_are_below_the_ground(two_groups, tmp_path):
 
 def test_legacy_hangs_every_model_from_the_stations(two_groups):
     catalog, stations, table, _ = two_groups
-    kw = dict(start_from="station")
-    base = hypo.origin_table(hypo.legacy.locate(catalog, stations, table, **kw))
+    base = locate(catalog, stations, table, hypo.legacy)
     moved = table.assign(depth=table["depth"] - 3000.0)
-    same = hypo.origin_table(hypo.legacy.locate(catalog, stations, moved, **kw))
+    same = locate(catalog, stations, moved, hypo.legacy)
     assert columns(base) == columns(same)
 
 
@@ -323,3 +325,18 @@ def test_the_guides_test_event_keeps_its_model():
         ).itertuples()
     assert one.model_depth == pytest.approx(2450.0, abs=10.0)
     assert one.depth == pytest.approx(1740.0, abs=10.0)
+
+
+def test_a_depth_without_an_epicentre_is_held(two_groups):
+    """Below sea level, though the event starts next to its earliest station."""
+    catalog, stations, table, truth = two_groups
+    rows = truth.assign(
+        resource_id=truth["event_id"] + "/o",
+        time=pd.to_datetime(catalog.picks.groupby("event_id")["time"].min().to_numpy()),
+        preferred=True,
+        latitude=np.nan,
+        longitude=np.nan,
+    )
+    catalog = catalog.replace(origins=rows)
+    held = locate(catalog, stations, table, start_from="catalog", fix_depth=True)
+    np.testing.assert_allclose(held["depth"], truth["depth"], atol=1e-6)

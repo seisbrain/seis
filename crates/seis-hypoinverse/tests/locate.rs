@@ -758,6 +758,7 @@ fn trial_datums_match_the_solution_datum() {
     let out = locate(&config(), &model, &net.stations(), &p.picks(), None).unwrap();
     assert!(out.status.iter().all(|&s| s == 0));
     let n = EVENTS.len();
+    // (without an epicenter it is that of the start, next to a station)
     let mut lat = out.latitude.clone();
     lat[n - 1] = f64::NAN;
     let t = TrialSet {
@@ -769,7 +770,7 @@ fn trial_datums_match_the_solution_datum() {
     };
     let datum = trial_datums(&config(), &model, &net.stations(), &p.picks(), &t.trials()).unwrap();
     assert_eq!(datum[..n - 1], out.depth_datum[..n - 1]);
-    assert!(datum[n - 1].is_nan());
+    assert!(datum[n - 1].is_finite());
     for e in 0..n - 1 {
         let model_depth = out.depth[e] + datum[e] / 1000.0;
         assert!((model_depth - out.model_depth[e]).abs() < 1e-9);

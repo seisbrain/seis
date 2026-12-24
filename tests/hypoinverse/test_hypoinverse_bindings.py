@@ -909,7 +909,20 @@ def test_trial_datums_and_skipped_picks():
         **data, p_model=model, **trials, station_site=np.arange(12)
     )
     np.testing.assert_array_equal(datum[:2], out["depth_datum"][:2])
-    assert np.isnan(datum[2])
+    # without a longitude that of the start, next to the earliest station
+    first = data["event_offsets"][2] + np.argmin(
+        data["pick_time"][slice(*data["event_offsets"][2:4])]
+    )
+    longitude = trials["trial_longitude"].copy()
+    station = data["pick_station"][first]
+    longitude[2] = data["station_longitude"][station] - 0.005
+    start = _hyp.trial_datums(
+        **data,
+        p_model=model,
+        **dict(trials, trial_longitude=longitude),
+        station_site=np.arange(12),
+    )
+    assert datum[2] == start[2]
     crl = CrustModel.linear_gradient(5.0, 0.1)
     assert (_hyp.trial_datums(**data, p_model=crl, **trials) == 0).all()
     with pytest.raises(ValueError, match="trial"):

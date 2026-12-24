@@ -10,7 +10,7 @@ use crate::error::HypoError;
 use crate::input::{
     FixMode, PHASE_WINDOW_MINUTES, Phase, Picks, Stations, Trial, Trials, fits_card,
 };
-use crate::model::{CrustModel, SModel};
+use crate::model::{CrustModel, MM, SModel};
 use crate::result::{ErrorAxis, Location, Locations, PickRow, Remark, Status};
 use crate::solve::{Errors, SolveParams, hysol};
 use crate::travel::{Prepared, Ray};
@@ -239,13 +239,11 @@ fn locate_one(
     let mut ev = Event::new(cfg, model, net, picks, &kept);
     // Layers below sea level begin at the datum of the trial epicenter.
     let below;
-    if !ev.obs.is_empty() {
+    if model.below_sea_level() && !ev.obs.is_empty() {
         let datum = ev.datum_at(ev.epicenter(&trial));
-        if let Some(cut) = model.cut(datum.0 / 1000.0) {
-            below = cut;
-            ev.model = &below;
-            ev.cut = Some(datum);
-        }
+        below = model.cut(datum.0 / 1000.0);
+        ev.model = &below;
+        ev.cut = Some(datum);
     }
     let depths: Vec<f64> = if trial.depth.is_finite() {
         vec![trial.depth]
@@ -279,7 +277,7 @@ fn locate_one(
 /// [`Location::depth_datum`] would be for a solution there: the mean
 /// elevation of up to 5 sites closest to the epicenter among the stations
 /// of the event's picks (within the time window). 0 for models with depths
-/// below sea level; NaN without a trial epicenter or picks. Adding it (in
+/// below sea level; NaN without picks. Adding it (in
 /// km) to a depth below sea level gives the model depth.
 pub fn trial_datums(
     config: &Config,
@@ -305,9 +303,6 @@ pub fn trial_datums(
                 Some(t) if picks.first_invalid(range, net.st.len()).is_none() => t,
                 _ => return f64::NAN,
             };
-            if !(trial.latitude.is_finite() && trial.longitude.is_finite()) {
-                return f64::NAN;
-            }
             let kept = window(picks, &trial, e);
             let ev = Event::new(config, model, &net, picks, &kept);
             if ev.obs.is_empty() {
@@ -1056,10 +1051,6 @@ const NEAR_TOP: f64 = 0.2;
 
 /// How far below the layer top (km).
 const BELOW_TOP: f64 = 0.5;
-
-/// 1 mm (km): differences of depths are compared with that much to spare,
-/// so that the outcome does not depend on how they round.
-const MM: f64 = 1e-6;
 
 /// The depth (km) from which the iterations of a free trial depth `z0`
 /// start: [`BELOW_TOP`] below the deepest layer top near it, else `z0`. Under

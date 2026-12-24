@@ -402,8 +402,8 @@ def collect(
 
 def trial_datums(inputs: Inputs, p_model, **settings) -> np.ndarray:
     """The depth datum (m above sea level) of each event at its trial epicentre
-    (``seis._seis.hypoinverse.trial_datums``), NaN without one or without
-    picks."""
+    (``seis._seis.hypoinverse.trial_datums``), next to its earliest station
+    without one, NaN without picks."""
     trials = inputs.trials()
     return _hyp.trial_datums(
         **inputs.arrays(),

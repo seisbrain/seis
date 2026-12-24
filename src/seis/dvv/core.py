@@ -372,8 +372,8 @@ def dtw(
         The largest change to look for: shifts go up to this fraction of the
         largest lag.
     settings : dict, optional
-        The rarely used parameters, only those you change, such as ``{"b": 10}``
-        for noisy waveforms: see `SETTINGS`.
+        The rarely used parameters, only those you change, such as ``{"b": 50}``
+        for very noisy waveforms: see `SETTINGS`.
 
     Returns
     -------

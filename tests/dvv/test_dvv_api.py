@@ -26,7 +26,7 @@ CALLS = {
     "stretching": (BAND, 2e-4),
     "mwcs": ({"window_length": 10.0, **BAND}, 5e-4),
     "wcc": ({"window_length": 10.0, "max_dvv": 0.006}, 5e-4),
-    "dtw": ({"max_dvv": 0.02, "settings": {"b": 2}}, 1e-3),
+    "dtw": ({"max_dvv": 0.02}, 1e-3),
 }
 
 COLUMNS = {
@@ -440,12 +440,19 @@ def test_dtw_error_is_at_least_a_sample():
     changes = [0.0, 1e-5, 0.01]
     reference, current = examples.make_dvv_pair(changes, noise=1e-6)
     for side, span in (("causal", 50.0), ("both", 120.0)):
-        out = run("dtw", reference, current, side=side, settings={"b": 10})
+        out = run("dtw", reference, current, side=side)
         least = 1 / (20.0 * span)
         assert (out.dvv[:2] == 0).all() and (out.status == 0).all()
         np.testing.assert_allclose(out.dvv_error[:2], least, rtol=1e-9)
         assert out.dvv_error[2] >= least
         assert (abs(out.dvv - changes) <= 2 * out.dvv_error).all()
+
+
+def test_dtw_in_noise():
+    """The path of the defaults follows the coda, not the noise."""
+    pair = examples.make_dvv_pair([0.003] * 8, noise=0.5)
+    table = dvv.dtw(*pair, **WINDOW)
+    np.testing.assert_allclose(table.dvv, 0.003, atol=2e-3)
 
 
 def test_mwcs_settings(pair):

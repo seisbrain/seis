@@ -40,7 +40,7 @@ pub struct Params {
     /// shift, `max_dvv` times the largest lag in the window.
     pub max_dvv: f64,
     /// The strain limit of Hale (2013): the shift changes by at most one
-    /// sample every `b` samples.
+    /// sample every `b` samples, so changes up to `1 / b` can be followed.
     pub b: usize,
     /// Fit shift against lag with an intercept (else through the origin).
     pub fit_intercept: bool,
@@ -52,7 +52,7 @@ impl Default for Params {
             lag_window: None,
             side: Side::Both,
             max_dvv: 0.1,
-            b: 1,
+            b: 10,
             fit_intercept: true,
         }
     }
@@ -335,6 +335,40 @@ mod tests {
         assert_eq!(out.distance[1], 0.0);
         // No shift at all: known to a sample in the 70 s.
         assert_relative_eq!(out.dvv_error[1], 0.05 / 70.0, max_relative = 1e-12);
+    }
+
+    #[test]
+    fn noise_does_not_bend_the_path() {
+        // Noise of half the coda's strength at 30 s, and stronger than it at
+        // 60 s: with b = 1 dv/v comes out far too large.
+        let truth = [0.003; 8];
+        let (r, mut c) = pair(&truth, 20.0, 0.0, 1601);
+        for (k, mut row) in c.outer_iter_mut().enumerate() {
+            for (i, v) in row.iter_mut().enumerate() {
+                *v += 0.5 / std::f64::consts::E * coda_of_noise(i as f64 / 20.0, k);
+            }
+        }
+        let inp = Input {
+            reference: r.view(),
+            current: c.view(),
+            sampling_rate: 20.0,
+            start_lag: 0.0,
+        };
+        let out = dtw(&inp, &params((10.0, 60.0), Side::Causal)).unwrap();
+        let mean = out.dvv.iter().sum::<f64>() / 8.0;
+        assert_relative_eq!(mean, 0.003, epsilon = 1.5e-3);
+    }
+
+    /// Noise as strong as the coda at zero lag, at all times: 40 sines whose
+    /// phases differ with `k`.
+    fn coda_of_noise(t: f64, k: usize) -> f64 {
+        (0..40)
+            .map(|j| {
+                let f = 0.53 + 2.4 * f64::from(j) / 39.0;
+                let phase = (f64::from(j) + 41.0 * (k + 1) as f64).powi(2) * 1.234_567;
+                (2.0 * std::f64::consts::PI * f * t + phase).sin()
+            })
+            .sum()
     }
 
     /// The forward pass's best final distance.

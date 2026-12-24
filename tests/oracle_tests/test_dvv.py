@@ -15,7 +15,8 @@ Julia process (about a minute, most of it compilation).
 
 Tolerances, by method (the deviations are in ``crates/seis-dvv/PORTING.md``):
 
-* DTW: the same integer warping path, so the shifts are equal and dv/v
+* DTW, with the same ``b`` (SeisDvv's default is 1, seis's 10): the same
+  integer warping path, so the shifts are equal and dv/v
   and the intercept agree to rounding (1e-12), as do SeisDvv's error and
   the standard error of the line through seis's shifts. seis gives at least
   one sample over the lags of the window (PORTING.md, difference 15), so its
@@ -142,10 +143,10 @@ CASES = [
     # Lag windows that end on the traces' last sample.
     ("mwcs", "coda", dict(lag_window=(20.0, 80.0), window_length=10.0)),
     ("wcc", "coda", dict(lag_window=(20.0, 80.0), window_length=10.0)),
-    ("dtw", "coda", dict(max_dvv=0.02)),
+    ("dtw", "coda", dict(max_dvv=0.02, b=1)),
     ("dtw", "noisy-coda", dict(max_dvv=0.02, b=4)),
     ("dtw", "correlation", dict(side="both", max_dvv=0.02, b=2)),
-    ("dtw", "correlation", dict(side="acausal", max_dvv=0.03)),
+    ("dtw", "correlation", dict(side="acausal", max_dvv=0.03, b=1)),
 ]
 
 #: Keywords common to the cases of a method: the band, no MWCS window

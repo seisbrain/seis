@@ -87,7 +87,7 @@ print(len(ex.catalog.events), "known events and", len(new.events), "new ones")
 new.origins[["event_id", "time", "time_uncertainty", "associated_station_count"]].tail(3)
 ```
 
-Two stations are the default. With `min_stations=1` every detection is an event of its own, but for those within `max_time_difference` (1 s) of a known event: they are that one. The time of an event of one station has no uncertainty.
+Two stations are the default. With `min_stations=1` a detection at one station is enough for an event. Detections within `max_time_difference` (1 s) of a known event are that event. The time of an event of one station has no uncertainty.
 
 The catalog has the known events, unchanged, and behind them the new ones, whose author is `seis/detect`. Only the events that `make_detectors` was given count as known: others of your catalog come back as new ones. If you scan several days one after the other, join their detections with `pd.concat` and call `associate` once.
 

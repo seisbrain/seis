@@ -154,6 +154,10 @@ def stretching(
     dv/v by stretching the lag axis of each current waveform until it fits the
     reference best.
 
+    It does not filter: give waveforms that are in the band already, as
+    `seis.Patch.pass_filter()` makes them. ``freqmin`` and ``freqmax`` only say
+    which band that is, for ``dvv_error`` and for the steps of the search.
+
     Parameters
     ----------
     reference : Patch, Spool or anything `seis.spool()` reads
@@ -167,7 +171,7 @@ def stretching(
         The smallest and the largest lag to use (s), such as ``(10.0, 60.0)``:
         the coda after the direct waves and before the noise.
     freqmin, freqmax : float
-        The band that the waveforms were filtered to (Hz), for the error.
+        The band that the waveforms were filtered to (Hz). Nothing is filtered to it.
     zero_lag : float, optional
         For waveforms with dates, such as records of earthquakes: the time of
         zero lag, the origin, after the first sample of each (s). Correlations

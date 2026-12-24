@@ -1119,7 +1119,7 @@ def spectral_magnitudes(catalog, fits: pd.DataFrame, *, n_iqr: float = 1.5):
     More in the [guide](../user-guide/source.qmd#example).
     """
     good, par, weights = _averages(fits, _n_iqr(n_iqr))
-    for name in _SPECTRUM_CODES[1:]:  # (they go into the catalog)
+    for name in _SPECTRUM_CODES:  # (they go into the catalog)
         code_text(fits[name], f"fits.{name}")
     T.check_input(catalog)
     tables = T.to_tables(catalog)

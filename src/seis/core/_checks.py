@@ -11,6 +11,7 @@ from collections.abc import Iterable
 import numpy as np
 import pandas as pd
 
+from seis.core._keys import id_strings
 from seis.core._warn import warn
 from seis.warnings import RiskySettingWarning
 
@@ -122,11 +123,11 @@ def floats(values, name: str | None = None) -> np.ndarray:
 
 def code_text(values, name: str) -> pd.Series:
     """
-    ``values``, the codes in the column ``name`` of a table (as
+    ``values``, the codes or ids in the column ``name`` of a table (as
     ``"stations.location"``), as text, "" where one is missing. ``ValueError``
-    for the number that pandas makes of a code when it reads a file: a float
-    (``0.0``), and in a column of locations an integer too (``0`` for ``00``).
-    Other codes may be integers: a station ``1001``.
+    for the number that pandas makes of one when it reads a file: a float
+    (``1.0`` for ``1`` in a column with a gap), and in a column of locations an
+    integer too (``0`` for ``00``). Others may be integers: a station ``1001``.
     """
     column = pd.Series(values, copy=False)
     if column.dtype == "str" and not column.hasnans:
@@ -139,10 +140,10 @@ def code_text(values, name: str) -> pd.Series:
     for value in given:
         if isinstance(value, wrong):
             raise ValueError(
-                f"{name}: must be text, got {value} (a code read as a number? read "
+                f"{name}: must be text, got {value} (text read as a number? read "
                 f'the file with dtype={{"{code}": str}})'
             )
-    return column.astype(object).where(column.notna(), "").astype("str")
+    return id_strings(column.astype(object).where(column.notna(), ""))
 
 
 def each(name: str, values, good, rule: str) -> None:

@@ -59,7 +59,6 @@ from scipy.spatial import KDTree
 
 from seis.core import _objects, _warn, geo, select, tables
 from seis.core._checks import code_text, count, each, floats, require_columns
-from seis.core._keys import id_strings
 from seis.warnings import EventSkippedWarning
 
 #: Columns of the differential time tables that seis makes (see the module
@@ -103,10 +102,9 @@ DT_ALL_COLUMNS = [*DT_COLUMNS, *DT_OPTIONAL, *DT_PROVENANCE]
 #: The values of ``kind``: catalog ("ct") and cross-correlation ("cc").
 DT_KINDS = ("ct", "cc")
 
-#: Columns of codes (missing ones become ``""``).
-_CODES = ("network", "station", "location", "channel")
-#: Id columns of the table (resource ids give their id; missing ``""``).
-_IDS = ("pick_id_1", "pick_id_2")
+#: Columns of ids and codes (resource ids give their id; missing ones are ``""``).
+_EVENTS = ("event_id_1", "event_id_2")
+_CODES = ("network", "station", "location", "channel", "pick_id_1", "pick_id_2")
 #: Float columns besides ``dt``, ``weight`` and ``cc``.
 _FLOATS = ("origin_time_correction", "travel_time_1", "travel_time_2", "lag")
 
@@ -189,8 +187,9 @@ def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
     Raises
     ------
     ValueError
-        If a required column is missing, a ``dt`` is not finite, a ``weight``
-        is not finite or negative, a phase is not a P or S first
+        If a required column is missing, an event id is missing or a float (as
+        pandas reads ``1`` in a column with a gap), a ``dt`` is not finite, a
+        ``weight`` is not finite or negative, a phase is not a P or S first
         arrival, a ``kind`` is not "ct" or "cc", or an
         ``origin_time_correction`` is infinite.
 
@@ -208,15 +207,11 @@ def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
     require_columns(dt, DT_REQUIRED, "differential times")
     # (No copy: pandas copies a column on write, and only a few change.)
     out = dt[[c for c in DT_ALL_COLUMNS if c in dt.columns]]
-    out["event_id_1"] = id_strings(out["event_id_1"])
-    out["event_id_2"] = id_strings(out["event_id_2"])
-    for c in _CODES:
+    for c in (*_EVENTS, *_CODES):
         if c in out.columns:
             out[c] = code_text(out[c], f"differential times.{c}")
-    for c in _IDS:
-        if c in out.columns:
-            ids = out[c].astype(object)
-            out[c] = id_strings(ids.where(ids.notna(), ""))
+    for c in _EVENTS:
+        each(f"differential times.{c}", dt[c], out[c] != "", "must name an event")
     for c in ("dt", "weight", "cc", *_FLOATS):
         if c in out.columns and out[c].dtype != np.float64:
             out[c] = floats(out[c], f"differential times.{c}")
@@ -279,40 +274,18 @@ def dt_events(dt: pd.DataFrame, event_ids) -> DtEvents:
     distinct id is looked up once, with one ``pd.Index.get_indexer``.
     Unknown ids are not an error here: they give -1, rows with one are
     ``~known``, and ``unknown`` names them, for the program to leave those
-    rows out with its own warning (as GrowClust and HypoDD do). Ids are
-    compared as text (`seis.core._keys.id_strings()`, as
-    `check_differential_times()` gives them) on both sides, so event
-    number 1 matches ``"1"``, and ids that are equal as text are not unique.
+    rows out with its own warning (as GrowClust and HypoDD do). The ids are
+    text on both sides, as `check_differential_times()` and the event tables
+    give them.
     """
-    events = pd.Index(id_strings(pd.Series(event_ids, dtype=object)))
+    events = pd.Index(event_ids)
     if not events.is_unique:
-        raise ValueError("event ids must be unique (as text)")
-    codes_1, ids_1 = _text_codes(dt["event_id_1"])
-    codes_2, ids_2 = _text_codes(dt["event_id_2"])
-    ids = pd.concat([ids_1, ids_2], ignore_index=True)
+        raise ValueError("event ids must be unique")
+    codes, ids = pd.factorize(pd.concat([dt["event_id_1"], dt["event_id_2"]]))
     found = events.get_indexer(ids).astype(np.int64)
-    event_1 = found[: len(ids_1)][codes_1]
-    event_2 = found[len(ids_1) :][codes_2]
+    event_1, event_2 = found[codes].reshape(2, -1)
     unknown = sorted(set(ids[found < 0]))
     return DtEvents(event_1, event_2, (event_1 >= 0) & (event_2 >= 0), unknown)
-
-
-def _text_codes(column: pd.Series) -> tuple[np.ndarray, pd.Series]:
-    """
-    Codes of a column of ids into its distinct ids as text
-    (`seis.core._keys.id_strings()`; the texts may repeat). A str or
-    integer column is factorized first, so only its distinct values are
-    converted; any other column (object, float) is converted first, since
-    factorizing would merge values that differ as text (``1`` and ``1.0``,
-    ``0.0`` and ``-0.0``).
-    """
-    if not (
-        isinstance(column.dtype, pd.StringDtype)
-        or pd.api.types.is_integer_dtype(column.dtype)
-    ):
-        column = id_strings(column)
-    codes, uniques = pd.factorize(column, use_na_sentinel=False)
-    return codes, id_strings(pd.Series(uniques, dtype=object))
 
 
 def _pair_code(values: np.ndarray, p1: np.ndarray, p2: np.ndarray) -> np.ndarray:

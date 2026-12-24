@@ -1,3 +1,9 @@
+### Changed
+
+- An event id, or another id, that pandas read as a float (`1.0` for an event `1`, in a column with a gap) is refused, as a code is, in event tables, differential times, the detections of `detect.associate`, HASH's `sp_ratios` and the fits of `source.spectral_magnitudes`. Before, it matched no event `1` of another table, and its rows were left out, often without a word. The error says how to read the file: `dtype={"event_id": str}`. An id may stay an integer.
+- A differential time without an event id is an error. Before, it was left out with a warning.
+
 ### Fixed
 
+- `detect.associate` takes detections whose event ids are integers, as pandas reads them from a file. Before, it said that they were like events that their detectors don't have.
 - `locate.catalog_differential_times` names the columns of the origins that are missing or empty, in an `EventSkippedWarning`, where fewer than two events have a time, latitude, longitude and depth. Before, its table was empty without a word.

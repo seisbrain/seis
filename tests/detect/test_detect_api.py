@@ -589,6 +589,29 @@ def test_an_archive_longer_than_a_day_gives_its_noise_in_parts(data):
     assert (ready.table["threshold"][~here] == theory[~here]).all()
 
 
+def test_event_ids_read_from_a_file(data, detections):
+    """pandas makes a number of the id 1, and 1.0 of it in a column with a gap."""
+    detectors = data[2]
+    number = {e: str(i) for i, e in enumerate(detectors.catalog.events["event_id"])}
+
+    def numbered(table):
+        return table.assign(event_id=table["event_id"].map(number))
+
+    names = ("events", "origins", "picks", "magnitudes", "arrivals")
+    tables = {name: numbered(getattr(detectors.catalog, name)) for name in names}
+    made = dataclasses.replace(
+        detectors,
+        catalog=detectors.catalog.replace(**tables),
+        events=numbered(detectors.events),
+    )
+    found = numbered(detections)
+    events = detect.associate(found, made)
+    read = detect.associate(found.astype({"event_id": int}), made)
+    assert read.events["event_id"].tolist() == events.events["event_id"].tolist()
+    with pytest.raises(ValueError, match=r"^detections\.event_id: must be text, got"):
+        detect.associate(found.astype({"event_id": float}), made)
+
+
 def test_events_without_magnitudes_or_origins(data, detections):
     ex, records, _ = data
     bare = ex.catalog.replace(magnitudes=ex.catalog.magnitudes.iloc[:0])

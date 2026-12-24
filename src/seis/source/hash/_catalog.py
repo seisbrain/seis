@@ -337,7 +337,7 @@ def _sp_rows(
         ],
         noun="S/P ratio(s)",
     )
-    key = sp_ratios["event_id"].astype(str).to_numpy(dtype=object)
+    key = code_text(sp_ratios["event_id"], "sp_ratios.event_id").to_numpy(dtype=object)
     known = np.concatenate(
         [
             catalog_events["event_id"].to_numpy(dtype=object),

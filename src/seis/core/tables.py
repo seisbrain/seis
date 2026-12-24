@@ -652,7 +652,7 @@ def conform(
     ``df`` with exactly the columns of table ``name``, in schema order and
     with schema dtypes; missing columns are filled with missing values and
     extra columns dropped. Enumerated text columns must hold allowed values,
-    and codes must be text (`seis.core._checks.code_text()`);
+    and codes and ids must be text (`seis.core._checks.code_text()`);
     times outside the ``datetime64[ns]`` range raise ``ValueError``, which names
     the table (``_given``: that whose columns these are).
     """
@@ -667,7 +667,7 @@ def conform(
         values = df[col] if col in df.columns else None
         if values is not None and isinstance(values, pd.Series):
             values = values.reset_index(drop=True)
-        if values is not None and col in _CODES:
+        if values is not None and (col in _CODES or col.endswith("_id")):
             values = code_text(values, f"{given}.{col}")
         try:
             cols[col] = _column(kind, values, n, _bad, col)

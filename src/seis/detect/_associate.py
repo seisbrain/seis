@@ -146,6 +146,7 @@ def _with_origins(detections: pd.DataFrame, detectors: Detectors) -> pd.DataFram
     ``rounding`` to a sample has."""
     table, events = detectors.table, detectors.events
     found = detections.reset_index(drop=True)
+    found["event_id"] = _checks.code_text(found["event_id"], "detections.event_id")
     if not found["detector"].isin(table.index).all():
         raise ValueError("detections: are of other detectors than these")
     time = reference_origins(detectors.catalog).set_index("event_id")["time"]

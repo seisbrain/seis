@@ -663,6 +663,8 @@ def test_fits_of_a_csv(tmp_path):
 
     assert len(found(fits)) == 2 * 2 * 8 and found(read) == found(fits)
     assert found(read)[0][0] == "XX.S000..HH"
+    with pytest.raises(ValueError, match=r"^fits\.event_id: must be text, got 0\.0 "):
+        found(read.astype({"event_id": float}))
     # A location 00 must be read as text, as it goes into the catalog.
     fits.assign(location="00").to_csv(tmp_path / "fits.csv", index=False)
     with pytest.raises(ValueError, match=r"^fits\.location: must be text, got 0 "):

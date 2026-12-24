@@ -178,10 +178,11 @@ def not_rejected(picks: pd.DataFrame, usable: np.ndarray) -> np.ndarray:
 def prepare(picks: pd.DataFrame, stations: StationsLike) -> Prepared:
     """
     Read a pick table (network, station, phase_hint and time columns, and
-    location and channel where it has them) and the stations of its usable
-    picks: one station per network and station code, whatever its location
-    codes, so that two sensors at one site do not count as two stations, at its
-    first listed channel (`seis.core.stations.first_channels()`). One
+    location, channel and resource_id where it has them; events that it names
+    already are not read) and the stations of its usable picks: one station per
+    network and station code, whatever its location codes, so that two sensors at
+    one site do not count as two stations, at its first listed channel
+    (`seis.core.stations.first_channels()`). One
     `seis.warnings.PickSkippedWarning` for picks that are no P or S first
     arrival or have no time, one where all others are rejected, one
     `seis.warnings.MissingStationWarning` for stations without coordinates, and
@@ -190,8 +191,8 @@ def prepare(picks: pd.DataFrame, stations: StationsLike) -> Prepared:
     which the arrivals find their picks.
     """
     require_columns(picks, ("network", "station", "phase_hint", "time"), "picks")
-    picks = picks.reset_index(drop=True)
-    for col in NSLC:
+    picks = picks.drop(columns="event_id", errors="ignore").reset_index(drop=True)
+    for col in (*NSLC, "resource_id"):
         picks[col] = code_text(picks[col], f"picks.{col}") if col in picks else ""
     kind = phase_kind(picks["phase_hint"])
     ns = to_datetime64(picks["time"])
@@ -216,15 +217,13 @@ def prepare(picks: pd.DataFrame, stations: StationsLike) -> Prepared:
         noun="station(s) with picks",
     )
     use = candidate & located
-    if "resource_id" in picks:
-        used = picks[["resource_id"]].assign(key=key, kind=kind, time=ns)[use]
-        used = used.dropna().drop_duplicates()
-        ids = used["resource_id"][used["resource_id"] != ""]
-        if ids.duplicated().any():
-            raise ValueError(
-                "picks: different picks have one resource_id, "
-                f"{ids[ids.duplicated()].iloc[0]!r}"
-            )
+    used = picks[["resource_id"]].assign(key=key, kind=kind, time=ns)[use]
+    ids = used.drop_duplicates()["resource_id"]
+    twice = ids[(ids != "") & ids.duplicated()]
+    if len(twice):
+        raise ValueError(
+            f"picks: different picks have one resource_id, {twice.iloc[0]!r}"
+        )
     return Prepared(
         picks=picks.assign(time=ns),
         kind=kind,

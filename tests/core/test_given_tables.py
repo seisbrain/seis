@@ -61,7 +61,7 @@ def stations_file(locations, **options) -> pd.DataFrame:
 def test_a_location_read_as_a_number(codes, number, read):
     """pandas makes 0 of a location 00, and 0.0 beside an empty one."""
     message = (
-        f"stations.location: must be text, got {number} (a code read as a number? "
+        f"stations.location: must be text, got {number} (text read as a number? "
         'read the file with dtype={"location": str})'
     )
     with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
@@ -276,6 +276,52 @@ def test_columns_that_no_table_has():
     silent(core.to_tables, more)
     silent(tables.replace, **more)
     silent(core.to_tables, {"picks": more["picks"].drop(columns="event_id")[:0]})
+
+
+#: The functions that read event ids, by the name of the column in their messages.
+ID_READERS = {
+    "events.event_id": lambda ids: core.to_tables(
+        {"events": EVENTS[:3].assign(event_id=ids)}
+    ),
+    "picks.event_id": lambda ids: core.to_tables({"picks": PICKS.assign(event_id=ids)}),
+    "differential times.event_id_2": lambda ids: check_differential_times(
+        PICKS.assign(network="XX", event_id_1="a", event_id_2=ids, phase="P", dt=0.1)
+    ),
+    "sp_ratios.event_id": lambda ids: _sp_rows(
+        _NUMBERED, PICKS.assign(network="XX", event_id=ids, sp_ratio=2.0), _NUMBERED
+    ),
+}
+
+_NUMBERED = pd.DataFrame({"event_id": ["1", "2", "3"], "source_id": ""})
+
+
+@pytest.mark.parametrize("name", ID_READERS)
+def test_an_event_id_read_as_a_float(name):
+    """pandas makes 1.0 of an event 1 in a column with a gap."""
+    read, column = ID_READERS[name], name.rpartition(".")[2]
+    message = rf'^{re.escape(name)}: must be text, got 1\.0 .*\{{"{column}": str\}}\)$'
+    for ids in ([1.0, np.nan, 3.0], [1.0, 2.0, 3.0]):  # (the gap taken out)
+        with pytest.raises(ValueError, match=message):
+            read(ids)
+    for ids in ([1, 2, 3], ["1", "2", "3"]):
+        silent(read, ids)
+
+
+def test_a_differential_time_without_an_event():
+    message = r"^differential times\.event_id_2\[1\]: must name an event, got nan$"
+    with pytest.raises(ValueError, match=message):
+        ID_READERS["differential times.event_id_2"](["1", np.nan, "3"])
+
+
+def test_ids_of_picks_to_associate():
+    """An associator makes events of its own, of picks that keep their ids."""
+    ids = [1.0, np.nan]
+    picks = silent(associate.prepare, ROWS.assign(event_id=ids), ROWS).picks
+    assert "event_id" not in picks
+    with pytest.raises(
+        ValueError, match=r"^picks\.resource_id: must be text, got 1\.0"
+    ):
+        associate.prepare(ROWS.assign(resource_id=ids), ROWS)
 
 
 @pytest.mark.parametrize(

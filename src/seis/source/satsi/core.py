@@ -115,8 +115,8 @@ def stress_tensor(
         - ``condition_number`` and ``plane_spread``, which tell whether the
           mechanisms determine the stress: look at both. The
           [guide](../user-guide/satsi.qmd#check) says how.
-        - ``converged``, whether ``choose_planes`` ended before its tenth time;
-          true without it.
+        - ``converged``, whether the probabilities came to rest within the at
+          most 10 times of ``choose_planes``; true without it.
         - ``tensor``, the stress as an array ``[rr, tt, pp, rt, rp, tp]`` (r
           up, t south, p east, QuakeML's order), tension positive, without its
           trace and scaled to ``S1 - S3 = 1``.
@@ -245,7 +245,8 @@ def stress_field(
         ``condition_number`` and ``plane_spread`` are those of the group's own
         mechanisms. ``attrs["damping"]`` is the damping taken (NaN without
         neighbours), ``attrs["confidence_level"]`` the level, and
-        ``attrs["converged"]`` as in `stress_tensor()`.
+        ``attrs["converged"]`` as in `stress_tensor()`, but
+        false with ``choose_planes`` if no group has a stress.
 
         A group whose mechanisms, with those of all groups it is connected
         with, do not determine a stress has NaN.

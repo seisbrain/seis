@@ -102,7 +102,7 @@ def test_the_preferred_plane_is_the_one_given(group):
     # and less probable than plane 1, whose probability is then given
     _, planes = satsi.stress_tensor(given, fault_plane_probability=0.3, n_bootstrap=0)
     assert (planes["fault_plane"] == 1).all()
-    assert planes["probability"].tolist() == [0.7] * len(planes)
+    assert planes["probability"].tolist() == [0.7] * 60
 
 
 def test_whether_the_choice_of_the_planes_came_to_rest(group):
@@ -118,10 +118,16 @@ def test_whether_the_choice_of_the_planes_came_to_rest(group):
         assert out["converged"] is expected
     stress, _ = satsi.stress_tensor(given, choose_planes=True, n_bootstrap=0)
     assert stress["converged"] is True
-    stress, _, _ = satsi.stress_field(
-        given, groups=dict.fromkeys(given.events["event_id"], 1), n_bootstrap=0
-    )
-    assert stress.attrs["converged"] is True
+    ids = given.events["event_id"]
+    for n, expected in ((60, True), (2, False)):
+        # (two mechanisms determine no stress)
+        stress, _, _ = satsi.stress_field(
+            given,
+            groups=dict.fromkeys(ids[:n], 1),
+            choose_planes=True,
+            n_bootstrap=0,
+        )
+        assert stress.attrs["converged"] is expected
 
 
 def test_one_mechanism_per_event(group):

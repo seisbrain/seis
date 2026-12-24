@@ -226,7 +226,17 @@ impl Field {
             let error = CheckError::value("neighbors", "must be two different groups");
             return Err(error.at(row).got(pairs[row][0]));
         }
-        let group = groups.group.iter().map(|g| *g as usize).collect();
+        let group: Vec<usize> = groups.group.iter().map(|g| *g as usize).collect();
+        // Neighbours that connect no two groups with mechanisms say nothing.
+        let mut field = Self::new(n, pairs);
+        let mut one = vec![None; n];
+        let mut tied = vec![false; n];
+        for &g in &group {
+            let region = field.region[g];
+            tied[region] |= *one[region].get_or_insert(g) != g;
+        }
+        let mut pairs = std::mem::take(&mut field.pairs);
+        pairs.retain(|[a, _]| tied[field.region[*a]]);
         Ok((Self::new(n, pairs), group))
     }
 
@@ -318,8 +328,7 @@ impl Field {
     /// Whether the mechanisms of each group, with the products `each` in the
     /// groups `group`, are of one kind ([`COHERENCE`]). They then repeat one
     /// error of the method, so many of them know the stress no better than
-    /// few. False for a group without neighbours and for the only one with
-    /// mechanisms, which have nothing else.
+    /// few. False for a group without neighbours, which has nothing else.
     pub(crate) fn one_kind(&self, each: &[Products], group: &[usize]) -> Vec<bool> {
         // The right side of a mechanism is its moment tensor along the unit
         // tensors, whichever plane is the fault, with the size 1 / sqrt(2).
@@ -328,17 +337,16 @@ impl Field {
             add(&mut sums[*g].0, products);
             sums[*g].1 += 1.0;
         }
-        let several = sums.iter().filter(|(_, count)| *count > 0.0).count() > 1;
         let coherent = |((sum, count), degree): (&(Products, f64), &f64)| {
             let squared: f64 = sum[15..].iter().map(|v| 2.0 * v * v).sum();
-            several && *degree > 0.0 && squared.sqrt() >= COHERENCE * count
+            *degree > 0.0 && squared.sqrt() >= COHERENCE * count
         };
         sums.iter().zip(&self.degree).map(coherent).collect()
     }
 
     /// Dampings tried on mechanisms with the products `each` in the groups
     /// `group`: only `given`, or enough to find the one that predicts best
-    /// the `units` left out. None if no mechanism has a neighbour.
+    /// the `units` left out. None without neighbours.
     ///
     /// Every tenth unit is left out, ten times over: after a shuffle (stream 0
     /// of `seed`), group by group, so that each loses about a tenth.
@@ -360,9 +368,6 @@ impl Field {
         }
         order.retain(|u| self.degree[group[units[*u][0]]] > 0.0);
         order.sort_by_key(|u| group[units[*u][0]]);
-        if order.is_empty() {
-            return Ok(Vec::new());
-        }
         let mut all = vec![[0.0; 20]; self.n];
         let mut parts = vec![(all.clone(), 0.0); FOLDS];
         for (k, u) in order.iter().enumerate() {

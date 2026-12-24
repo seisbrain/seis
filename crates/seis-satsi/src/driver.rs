@@ -210,7 +210,8 @@ pub struct FieldOutput {
     /// The damping given, else the best of those tried; NaN without either.
     pub damping: f64,
     /// Whether the probabilities of the planes came to rest
-    /// (`convergence_threshold`); true without `choose_planes`.
+    /// (`convergence_threshold`); true without `choose_planes`, false with it
+    /// if no group has a stress.
     pub converged: bool,
 }
 
@@ -252,11 +253,7 @@ pub fn run_field(
         nonnegative("damping", damping)?;
     }
     let (mut field, group) = Field::checked(groups, mechanisms.strike.len())?;
-    let mut seen = vec![None; field.n];
-    let tied = group
-        .iter()
-        .any(|g| *seen[field.region[*g]].get_or_insert(*g) != *g);
-    if damping.is_some() && !tied {
+    if damping.is_some() && field.pairs.is_empty() {
         let error = CheckError::value("damping", "has no effect on groups without neighbors");
         return Err(error.into());
     }
@@ -300,9 +297,6 @@ fn invert(
         .chunk_by(|a, b| unit(a) < field.n && unit(a) == unit(b))
         .collect();
     let trials = field.trials(&each, group, &units, damping, params.seed)?;
-    // Neighbours none of which has a mechanism say nothing.
-    let without = Field::new(field.n, vec![]);
-    let field = if trials.is_empty() { &without } else { field };
     let best = trials
         .iter()
         .min_by(|a, b| a.prediction_misfit.total_cmp(&b.prediction_misfit));
@@ -352,12 +346,14 @@ fn invert(
                 )
             })
             .collect();
+        // (NaN, and so never at rest, if no group has a stress)
+        let known = group.iter().filter(|g| mean[**g].is_some()).count();
         let change = new
             .iter()
             .zip(&first)
             .map(|(a, b)| (a - b).abs())
             .sum::<f64>()
-            / mechs.len() as f64;
+            / known as f64;
         first = new;
         (samples, mean) = source.sample(&first, params)?;
         converged = change < params.convergence_threshold;

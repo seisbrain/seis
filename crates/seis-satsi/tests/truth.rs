@@ -14,6 +14,7 @@ use seis_testsupport::{Fnv, exact_golden, on_threads};
 
 /// Mechanisms with the probabilities of their planes, and which are given
 /// by the auxiliary plane.
+#[derive(Clone)]
 struct Group {
     strike: Array1<f64>,
     dip: Array1<f64>,
@@ -218,6 +219,23 @@ fn the_result_says_whether_the_planes_came_to_rest() {
     assert!(converged(false, 1));
     assert!(!converged(true, 1));
     assert!(converged(true, 100));
+    // Mechanisms whose group has no stress don't count: here more than a
+    // hundred times as many, which leave the mean change below the threshold.
+    let few = faults(&oblique(0.5), 2, 5.0, 0.0, true);
+    let mut groups = vec![few; 4000];
+    groups.push(group);
+    let once = |groups: Vec<Group>| {
+        let p = Params {
+            choose_planes: true,
+            n_iterations: 1,
+            ..params(0)
+        };
+        let none = Array2::zeros((0, 2));
+        Row::new(groups).run_with(none.view(), None, &p)
+    };
+    assert!(!once(groups.clone()).converged);
+    let unsolved = once(groups[..2].to_vec());
+    assert!(!unsolved.converged && unsolved.stresses.iter().all(|s| s.phi.is_nan()));
 }
 
 #[test]
@@ -616,6 +634,19 @@ fn neighbours_without_mechanisms_say_nothing() {
     }
 }
 
+/// Nor do empty groups that are neighbours of each other alone.
+#[test]
+fn a_ring_of_empty_groups_changes_nothing() {
+    let pair = |seed| faults_of(seed, &oblique(0.5), 20, 5.0, 0.0, true);
+    let empty = || Group::new(&[], 0.5);
+    let row = Row::new(vec![pair(1), pair(2), empty(), empty(), empty()]);
+    let ring = ndarray::array![[0, 1], [2, 3], [3, 4], [4, 2]];
+    let [with, without] =
+        [ring.view(), ring.slice(ndarray::s![..1, ..])].map(|n| row.run_with(n, None, &params(20)));
+    assert!(with.trials.len() > 1);
+    assert_eq!(with, without);
+}
+
 /// Mechanisms of one fault repeat one error of the method. Alone, their
 /// small uncertainty misses the stress. Between groups of varied faults it is
 /// large, holds the stress, and is not smaller for more of them.
@@ -656,27 +687,14 @@ fn mechanisms_of_one_kind_count_as_one() {
     let [few, many, varied] = cones;
     assert!(few.min(many) > 1.4 * varied, "{cones:?}");
     assert!(many > 0.8 * few, "{cones:?}");
-    // Beside empty groups only, nothing is known of the stress.
+    // Beside empty groups only, it is as it is alone.
     let varied = faults(&truths[0], 30, 10.0, 0.0, true);
-    let empty = || Group::new(&[], 0.5);
-    let row = Row::new(vec![varied, one_fault(1, 40), empty()]);
+    let row = Row::new(vec![varied, one_fault(1, 40), Group::new(&[], 0.5)]);
     let pairs = row.neighbors.view().split_at(ndarray::Axis(0), 1).1;
-    let out = row.run_with(pairs, None, &params(200));
-    let least = |s: &GroupStress| {
-        s.axes
-            .map(|a| a.uncertainty)
-            .into_iter()
-            .fold(90.0, f64::min)
-    };
-    assert!(least(&out.stresses[0]) < 30.0 && least(&out.stresses[1]) > 60.0);
-    // The only group with mechanisms is as it is alone.
-    let row = Row::new(vec![one_fault(1, 40), empty()]);
     let none = Array2::zeros((0, 2));
-    let [beside, alone] =
-        [row.neighbors.view(), none.view()].map(|n| row.run_with(n, None, &params(50)));
-    for (a, b) in beside.stresses[0].axes.iter().zip(&alone.stresses[0].axes) {
-        assert!((a.uncertainty / b.uncertainty - 1.0).abs() < 1e-6 && a.uncertainty < 20.0);
-    }
+    let [beside, alone] = [pairs, none.view()].map(|n| row.run_with(n, None, &params(50)));
+    assert!(beside.trials.is_empty() && beside.stresses == alone.stresses);
+    assert!(beside.stresses[1].axes[0].uncertainty < 20.0);
 }
 
 /// Two conjugate sets of faults are not of one kind: with neighbours, an
@@ -774,7 +792,6 @@ fn too_many_mechanisms_on_one_plane_are_an_error() {
     };
     let copies = || Group::new(&a.repeat(30_000), 1.0);
     let varied = || Group::new(&x.repeat(10_000), 1.0);
-    let empty = || Group::new(&[], 1.0);
     // (their slips cancel, but for those that the neighbour adds)
     let cancelling = [opposite(&a), x.to_vec(), opposite(&x)].concat();
     let cancelling = Group::new(&cancelling.repeat(15_000), 1.0);
@@ -782,7 +799,6 @@ fn too_many_mechanisms_on_one_plane_are_an_error() {
         (vec![copies(), varied()], Some(1e-10), 0),
         (vec![copies(), varied()], None, 0),
         (vec![cancelling, copies()], Some(15_000.0), 1),
-        (vec![copies(), empty()], None, 0),
         (vec![varied(), copies(), copies()], Some(1e6), 1),
     ] {
         let row = Row::new(groups);
@@ -792,6 +808,10 @@ fn too_many_mechanisms_on_one_plane_are_an_error() {
         let message = format!("group {bad}: too many of its mechanisms are on the same plane: ");
         assert!(error.to_string().starts_with(&message));
     }
+    // Beside an empty group alone, they have no stress, as without neighbours.
+    let row = Row::new(vec![copies(), Group::new(&[], 1.0)]);
+    let out = row.run_with(row.neighbors.view(), None, &params(2));
+    assert!(out.stresses[0].phi.is_nan() && out.trials.is_empty());
 }
 
 /// Mechanisms that all differ, but on one plane, fail once a bootstrap sample

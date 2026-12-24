@@ -53,7 +53,7 @@ def run(seed, wrong, moved, given):
     picks = data.catalog.picks.copy()
     stations = np.unique(picks["station"])
     late = rng.normal(0.0, 0.15, (len(stations), 2))
-    late -= late.mean(axis=0)
+    late[:, 0] -= late[:, 0].mean()
     is_s = (picks["phase_hint"] == "S").to_numpy(dtype=int)
     shift = late[np.searchsorted(stations, picks["station"]), is_s]
     shift += (

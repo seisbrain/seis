@@ -939,13 +939,18 @@ def test_the_warning_says_how_far_the_others_moved():
     with pytest.warns(LocationFailedWarning) as record:
         out = hypodd.relocate(ds.catalog, ds.inventory, ds.model, differential_times=dt)
     (message,) = (str(w.message) for w in record)
-    said = re.search(r"cluster moved (\d+) m, .* above the surface", message)
+    said = re.search(r"cluster 1 moved (\d+) m as a whole.* above the surface", message)
     frame = table(out)
     stayed = frame["relocated"]
     assert stayed.sum() == 14
-    before = to_tables(ds.catalog).origins["depth"].to_numpy()[stayed]
-    moved = (frame["depth"][stayed] - before).mean()
-    assert abs(moved) > 100 and abs(float(said[1]) - abs(moved)) < 5
+    before = to_tables(ds.catalog).origins[stayed.to_numpy()]
+    metres = dict(latitude=111.2e3, longitude=85.2e3, depth=1.0)
+    moved = [
+        (frame[c][stayed].to_numpy() - before[c].to_numpy()).mean() * m
+        for c, m in metres.items()
+    ]
+    assert np.linalg.norm(moved) == pytest.approx(float(said[1]), abs=3.0)
+    assert float(said[1]) > 100.0
     schedule = PLAIN.loc[[0, 0]].assign(max_residual_ct=[np.inf, 1e-9])
     args = (ds.catalog, ds.inventory, ds.model)
     with pytest.warns(LocationFailedWarning) as record:
@@ -1630,5 +1635,5 @@ def test_an_event_needs_four_times(n, weight, relocated):
     # the others' own shift, without that of the event that left
     start = ex.catalog.origins.set_index("event_id")["depth"]
     moved = (origins["depth"] - start).drop(first).mean()
-    said = float(re.search(r"moved (\d+) m, all", message)[1])
+    said = float(re.search(r"moved (\d+) m as a whole", message)[1])
     assert said >= abs(moved) - 1

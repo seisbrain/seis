@@ -462,9 +462,9 @@ def result_rows(inputs: Inputs, out: dict, stations: StationsLike) -> dict:
         + (f": {messages[cluster]}" if status == _CLUSTER_FAILED else "")
         for status, cluster in zip(failed["status"], failed["cluster"], strict=True)
     ]
-    # (how far the events that stayed moved together, along the axis of the most)
+    # (how far the middle of the events that stayed moved, in the cluster of the most)
     change = pd.DataFrame({c: ev[c] - ev[f"initial_{c}"] for c in "xyz"})
-    shift = change.groupby(ev["cluster"]).mean().abs().max(axis=1)
+    shift = change.groupby(ev["cluster"]).mean().pow(2).sum(axis=1).pow(0.5)
     shift = shift[shift.index.isin(failed["cluster"])]
     if len(failed):
         pairs = zip(failed["event_id"], why, strict=True)
@@ -472,9 +472,9 @@ def result_rows(inputs: Inputs, out: dict, stations: StationsLike) -> dict:
         message = _warn.warning_message("not relocated", items)
         if len(shift):
             message = (
-                f"the rest of the cluster moved {shift.max():.0f} m, all alike: if that "
-                "is more than the catalog can be off, leave out the events that were "
-                f"not relocated and run again. {message}"
+                f"the rest of cluster {shift.idxmax()} moved {shift.max():.0f} m as a "
+                "whole: if that is more than the catalog can be off, leave out the "
+                f"events that were not relocated and run again. {message}"
             )
         _warn.warn(LocationFailedWarning, message)
     notes = T.new_rows(

@@ -4,8 +4,8 @@ Both start from the same model and hypocentres. VELEST damps each step
 instead of weighing the start model, so that the two answers are not the
 same: they have to agree within the uncertainties of each data set, and the
 errors of seis may be no larger than those of VELEST over all of them. VELEST
-holds the P delay of one station at 0, seis the mean of each phase, so that
-the delays are compared less their means.
+holds the P delay of one station at 0, seis the mean of P, so that the delays
+are compared less their means.
 """
 
 from __future__ import annotations

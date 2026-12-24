@@ -27,7 +27,7 @@ The first term is the misfit of the arrival times, with residuals $r$ and uncert
 
 **The earthquakes first.** For each trial model every earthquake is located to the end. Its four unknowns are then projected out of its equations. What is left has the size of the layers and stations only, so thousands of earthquakes are no problem. The time of a ray changes with $\ln V$ of a layer by minus the time that it spends in it, so the derivatives are exact.
 
-**The delays of each phase average 0** over the stations. Origin times take up a delay that all stations share, so something has to fix it. A reference station would do, but its own ground and picks then enter the delay of every other station, and all uncertainties depend on which one was chosen. With the average no station is special. What all stations share goes into the first layer. With the S velocities held (`vs_uncertainty=0`) it can't, so the S delays keep it and don't average 0.
+**The P delays average 0** over the stations. Origin times take up a delay that all stations share, so something has to fix it. A reference station would do, but its own ground and picks then enter the delay of every other station, and all uncertainties depend on which one was chosen. With the average no station is special. What all P delays share goes into the first layer. The S delays are free, as in VELEST: what they share is told from the S velocities by the uncertainties of both.
 
 **Layers in order.** Without `low_velocity_layers=True` each layer is at least as fast as the one above. Every step of the search keeps to that, and to $V_S < V_P$.
 
@@ -87,15 +87,15 @@ There is no original program that was ported: the Rust crate `seis-velocity` is 
 
 ### Compared with VELEST
 
-Both programs got the same 32 made-up data sets: 80 earthquakes at 16 stations, picks with errors of 0.05 s, station delays of 0.15 s, and start models that are 6 % off (standard deviations). VELEST ran with 20 iterations and dampings of 1 for the velocities and 0.1 for the delays. Its delays are compared less their mean, as it holds only one P delay at 0.
+Both programs got the same 32 made-up data sets: 80 earthquakes at 16 stations, picks with errors of 0.05 s, station delays of 0.15 s, and start models that are 6 % off (standard deviations). VELEST ran with 20 iterations and dampings of 1 for the velocities and 0.1 for the delays. The delays of both are compared less their means, as it holds only one P delay at 0.
 
 | Median error | Start | VELEST | seis |
 |---|---|---|---|
-| velocities | 3.7 % | 0.18 % | 0.15 % |
+| velocities | 3.7 % | 0.18 % | 0.18 % |
 | delays | | 0.007 s | 0.005 s |
-| depths | | 126 m | 117 m |
+| depths | | 126 m | 118 m |
 
-VELEST rounds its input and output to 0.01 s, 0.01 km/s and about 10 m. In units of the uncertainties, the errors of seis's velocities are 0.8 times VELEST's. The test runs four of the data sets. It asks that the two agree within 3 uncertainties, and that seis's errors over all four are smaller.
+VELEST rounds its input and output to 0.01 s, 0.01 km/s and about 10 m. In units of the uncertainties, the errors of seis's velocities are 0.9 times VELEST's. The test runs four of the data sets. It asks that the two agree within 3 uncertainties, and that seis's errors over all four are smaller.
 
 ### On real data
 
@@ -103,16 +103,16 @@ The picks are those of @braszus2024 for the Alps: 384 earthquakes and 27 389 pic
 
 | Top (km) | Vp, published | Vp, seis | Vs, published | Vs, seis | Stated uncertainty (Vp, Vs) |
 |---|---|---|---|---|---|
-| −5 | 5880 | 5919 | 3220 | 3322 | 3, 3 |
-| 7.5 | 5880 | 5994 | 3480 | 3538 | 5, 2 |
-| 22.5 | 6550 | 6645 | 3750 | no rays | 29 |
+| −5 | 5880 | 5907 | 3220 | 3271 | 3, 4 |
+| 7.5 | 5880 | 5989 | 3480 | 3525 | 4, 2 |
+| 22.5 | 6550 | 6646 | 3750 | 3779 | 25, 22 |
 
 : Velocities (m/s) {tbl-colwidths="[10,18,18,18,18,18]"}
 
 - The station delays are alike: a correlation of 0.84 for P (413 stations) and 0.86 for S (352), once the published ones, which are subtracted from travel times, have their sign changed.
-- What the layers can't explain is 0.20 s for P and 0.40 s for S. With the published velocities held, it is 0.20 and 0.41 s.
+- What the layers can't explain is 0.20 s for P and 0.40 s for S. With the published velocities held, it is the same.
 - Deeper layers keep their start velocities, with a resolution of 0: within 130 km no first arrival comes from there.
-- **The stated uncertainties are too small here.** Two halves of the earthquakes, drawn at random, give velocities of the upper two layers that are 3 to 33 m/s apart, up to 5 times what the uncertainties say. In the third layer they are 200 to 350 m/s apart, up to 4 times. The west and the east are 13 to 59 m/s apart there, up to 8 times.
+- **The stated uncertainties are too small here.** Two halves of the earthquakes, drawn at random, give velocities of the upper two layers that are 1 to 37 m/s apart, up to 6 times what the uncertainties say. In the third layer they are 120 to 340 m/s apart, up to 5 times. The west and the east are 26 to 102 m/s apart in the upper two, up to 13 times.
 
 ## Differences from VELEST
 
@@ -122,7 +122,7 @@ These follow from VELEST's user's guide and from its results on made-up picks. I
 |---|---|
 | dampings for velocities, delays and hypocentres | uncertainties of the start model and of the delays |
 | velocities, delays and hypocentres change together at each step | each earthquake is located to the end for each trial model |
-| one station's P delay is 0, and S delays are free | the delays of each phase average 0 |
+| one station's P delay is 0, and S delays are free | the P delays average 0, and S delays are free |
 | a pick has a class from 0 to 4 | a pick has an uncertainty in s, or none |
 | no uncertainty of what the model can't explain | found from the residuals |
 | at most 658 earthquakes, 650 stations and 180 picks each | at most 3000 stations and 200 layers |

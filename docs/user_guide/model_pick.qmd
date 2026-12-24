@@ -52,16 +52,20 @@ A path or a spool may hold more than fits in memory, such as a year of one stati
 **Small earthquakes close to the stations** are shorter and higher in frequency than most that the models have learned from, and many are missed. If your stations record 200 samples a second, try the records at half speed: each event then looks twice as long to the model. On two days of a dense network in Iceland PhaseNet so found 87 and 29 of the network's 127 and 33 events, in place of 41 and 22. It was tried on that network only, so compare on an hour whose events you know.
 
 ```python
+import numpy as np
+
 import seis
 
-zero = records[0].get_array("time")[0]  # any time before the records
+hour = (np.datetime64("2024-05-01T12:00"), np.datetime64("2024-05-01T13:00"))
+records = seis.spool("records").select(time=hour)
+zero = hour[0]
 
 
 def slow(patch):
     """The record as if its samples were twice as far apart."""
     time = patch.get_coord("time")
     return seis.Patch.from_timeseries(
-        patch.data, start=zero + 2 * (time.min() - zero), step=2 * time.step,
+        patch.data, start=zero + 2 * (time.min() - zero), step=2 * time.step_exact,
         channel=patch.get_array("seed_id"),
     )
 

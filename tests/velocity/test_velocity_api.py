@@ -87,7 +87,8 @@ def test_the_truth_comes_back(data, result):
     for phase in ("p", "s"):
         assert model.attrs[f"{phase}_time_uncertainty"] == pytest.approx(0.05, rel=0.2)
     got = delays.set_index("station")[DELAYS]
-    np.testing.assert_allclose(got.mean(), 0.0, atol=1e-9)
+    assert abs(got["p_delay"].mean()) < 1e-9
+    assert abs(got["s_delay"].mean()) < 0.03
     assert (got - data.delays).std().max() < 0.02
     origins = new_origins(located)
     truth = data.truth.set_index("event_id").loc[origins.index]
@@ -148,7 +149,11 @@ class Unknowns:
         n, m = self.start.size, 2 * len(self.delays)
         v = self.start * np.exp(self.width * x[:n].reshape(-1, 2))
         y = x[n : n + m].reshape(-1, 2)
-        return v, self.doubt * (y - y.mean(axis=0)), x[n + m :].reshape(-1, 4)
+        return v, self.delay(y), x[n + m :].reshape(-1, 4)
+
+    def delay(self, y):
+        """Those of P average 0."""
+        return self.doubt * (y - [y[:, 0].mean(), 0.0])
 
     def predicted(self, x):
         v, delays, moved = self.split(x)
@@ -176,15 +181,6 @@ class Unknowns:
         residual = self.fit["travel_time"] - self.predicted(x)
         return np.append(x[:n], residual / self.fit["uncertainty"])
 
-    def off_edges(self, x):
-        """The events without a pick at which two rays arrive first together:
-        a difference across that edge is the derivative of neither."""
-        step = np.zeros(len(x))
-        step[self.start.size + 2 * len(self.delays) + 3 :: 4] = 0.2
-        above, at, below = (self.predicted(x + s * step) for s in (-1.0, 0.0, 1.0))
-        edge = np.abs(above - 2.0 * at + below) > 1e-7
-        return ~np.isin(np.arange(len(self.origins)), self.e[edge])
-
     def jacobian(self, x):
         """By central differences, of all events at once, as a pick depends on
         the hypocentre of its own event only."""
@@ -201,8 +197,7 @@ class Unknowns:
         for i in range(n):
             out[n + m + rows, i] = change(1e-4 * (np.arange(len(x)) == i)) / 1e-4
         for j in range(m):
-            unit = np.arange(m) == j
-            of = self.doubt * (unit.reshape(-1, 2) - unit.reshape(-1, 2).mean(axis=0))
+            of = self.delay((np.arange(m) == j).reshape(-1, 2) * 1.0)
             out[n + m + rows, n + j] = -weight * of[self.s, self.phase]
         first = n + m + 4 * self.e
         out[n + m + rows, first] = -weight
@@ -213,12 +208,14 @@ class Unknowns:
         return out
 
 
-def test_the_optimum_is_that_of_scipy(few):
+def test_the_optimum_is_that_of_scipy():
     """SciPy's least squares on all unknowns at once, with travel times from
     formulas and derivatives from differences, stays at the same velocities,
     delays and hypocentres, with the same uncertainties, and finds no lower
     sum from elsewhere. (The sum has edges where first arrivals change, so
-    searches end in minima that differ in the second decimal.)"""
+    searches end in minima that differ in the second decimal. At an edge
+    a difference is the derivative of neither ray: no event of these is there.)"""
+    few = make(n_events=12, seed=1)
     result = quiet(few)
     unknowns = Unknowns(few, result, 0.3)
     np.testing.assert_allclose(
@@ -253,10 +250,10 @@ def test_the_optimum_is_that_of_scipy(few):
     np.testing.assert_array_less(
         np.abs(delays[DELAYS] - d) / delays[names].to_numpy(), 0.1
     )
-    centred = np.eye(m // 2) - 2.0 / m
+    centred = np.eye(m // 2) - 2.0 / m, np.eye(m // 2)
     for k, name in enumerate(names):
         rows = np.arange(n + k, n + m, 2)
-        variance = centred @ covariance[np.ix_(rows, rows)] @ centred
+        variance = centred[k] @ covariance[np.ix_(rows, rows)] @ centred[k]
         np.testing.assert_allclose(
             delays[name], 0.3 * np.sqrt(np.diag(variance)), rtol=0.02
         )
@@ -264,12 +261,8 @@ def test_the_optimum_is_that_of_scipy(few):
     doubt = new_origins(located)[names].to_numpy()
     np.testing.assert_array_less(np.abs(moved[:, [0, 3]]) / doubt[:, [0, 2]], 0.1)
     np.testing.assert_array_less(np.abs(moved[:, 1:3]) / doubt[:, [1]], 0.1)
-    off = unknowns.off_edges(unknowns.x)
-    assert off.sum() >= len(off) - 2
     of_events = sigma[n + m :].reshape(-1, 4)
-    np.testing.assert_allclose(
-        doubt[off][:, [0, 2]], of_events[off][:, [0, 3]], rtol=0.02
-    )
+    np.testing.assert_allclose(doubt[:, [0, 2]], of_events[:, [0, 3]], rtol=0.02)
 
 
 def test_order_changes_nothing(few):
@@ -379,6 +372,8 @@ def test_p_picks_alone(data):
     picks = data.tables.picks
     tables = data.tables.replace(picks=picks[picks["phase_hint"] == "P"])
     model, delays, _, fit = quiet(data, tables=tables)
+    assert np.isnan(model.attrs["s_time_uncertainty"])
+    assert model.attrs["p_time_uncertainty"] > 0.0
     np.testing.assert_allclose(model["vs"], data.start["vs"], rtol=1e-6)
     np.testing.assert_allclose(
         model["vs_uncertainty"], model["start_vs_uncertainty"], rtol=1e-6
@@ -412,7 +407,7 @@ def test_held_velocities_leave_the_delays_of_s_free(few):
     held = dict(start=few.earth, vp_uncertainty=0.0, vs_uncertainty=0.0)
     _, delays, *_ = quiet(few, tables=tables, **held)
     off = delays.set_index("station")[["p_delay", "s_delay"]] - few.delays
-    assert abs(off["p_delay"].mean()) < 1e-9
+    assert abs(delays["p_delay"].mean()) < 1e-9
     assert (np.abs(off["s_delay"] - 0.4) < 0.1).all()
 
 

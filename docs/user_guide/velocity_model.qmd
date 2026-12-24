@@ -182,7 +182,7 @@ len(wrong)
 | km, km/s, depths positive down | m, m/s, depths positive down |
 | dampings `vthet` and `stathet` per layer and station, found by trial | how far off the start model and delays may be, in m/s and s |
 | one start model per run; you run many | 20 more in each call, with their spread |
-| delays relative to a reference station whose P delay is 0 | the delays of each phase average 0; for others, subtract that station's `p_delay` from all |
+| delays relative to a reference station whose P delay is 0 | the P delays average 0; for others, subtract that station's `p_delay` from all |
 | `invertratio`: velocities every n-th iteration | locations are found to the end for each trial model |
 | the number of iterations is yours to choose | it ends when nothing changes any more, and warns if it can't |
 

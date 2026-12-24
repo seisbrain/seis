@@ -485,6 +485,21 @@
       "slug": "32-utah-ambient-noise",
       "subtitle": "November 2007 to October 2008",
       "title": "Utah: phase velocities from noise"
+    },
+    {
+      "description": "Template matching with seis.detect at 8 stations against the published catalog of Ross and others (2019), event by event and at the same share of false events.",
+      "path": "studies/34-borrego-springs-detection/",
+      "programs": [
+        "Detect · Subspace"
+      ],
+      "recorded": "at the end of the run",
+      "region": "Borrego Springs, California, USA",
+      "run_date": "2026-12-24",
+      "seis_commit": "1e99bfe49926b8dd5e358d983ac52949eb7a425a",
+      "seis_version": "0.0.1",
+      "slug": "34-borrego-springs-detection",
+      "subtitle": "Two days around the magnitude 5.2 of 10 June 2016",
+      "title": "Borrego Springs: small aftershocks"
     }
   ]
 }

@@ -306,7 +306,8 @@ fn uncertainties_hold_the_truth() {
         }
         for (errors, name) in errors.iter().zip(["velocity", "delay", "depth", "time"]) {
             let [one, two] = inside(errors);
-            assert!((0.62..0.75).contains(&one), "{name}: {one}");
+            // (The times of one earth err together: 0.65 of 60 earths.)
+            assert!((0.58..0.75).contains(&one), "{name}: {one}");
             assert!((0.90..0.98).contains(&two), "{name}: {two}");
         }
         sizes.sort_by(f64::total_cmp);

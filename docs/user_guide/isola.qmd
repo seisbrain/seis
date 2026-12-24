@@ -82,7 +82,7 @@ out = isola.moment_tensors(
 sio.write_events(out, "tensors.xml")
 ```
 
-The model is a table of layers with density and Q: the columns `depth` (or `top`), `vp`, `vs`, `density`, `qp` and `qs`, in m, m/s and kg/m³ ([Velocity models](velocity_model.qmd)).
+The model is a table of layers with density and Q: the columns `depth` (or `top`), `vp`, `vs`, `density`, `qp` and `qs`, in m, m/s and kg/m³ ([Velocity models](velocity_model.qmd)). It begins at the ground of each station: if its depths count from sea level and the stations are high, move its interfaces down by their mean elevation. For stations at 2000 m, leaving this out moved a mechanism by 4°, Mw by 0.04 and the depth by 1 km.
 
 ## Prepare the records
 
@@ -107,7 +107,7 @@ The model is a table of layers with density and Q: the columns `depth` (or `top`
 | `station_settings` | None | The stations to use, below. |
 | `seed` | 0 | Seed of the random numbers. |
 
-- **A change of volume** needs `mode="full"`: the default has none, so it cannot show a collapse or an explosion.
+- **Mines, volcanoes and explosions** need `mode="full"`. The default has no change of volume: it gives even a collapse as a tensor without one, which can look like a clean double couple. Compare the variance reductions of the two modes: only a clear gain speaks for a change of volume.
 - **A double couple** that keeps less than half of the deviatoric tensor's fit is no solution.
 - **Search around the epicenter** out to about twice its error: with an epicenter 4 km off, the mechanism was 9° off without a search and 2° with one.
 - **At an end of the search**, a best depth, position or time is a `SearchEdgeWarning`: widen that range. A time next to one without a solution counts as an end.

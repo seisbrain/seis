@@ -166,10 +166,11 @@ def test_cite_changes_nothing_but_the_mark():
 
 def test_marked_objects_pickle_and_keep_their_signatures():
     import seis.locate.nonlinloc as nll
+    from seis import taup
 
     assert pickle.loads(pickle.dumps(nll.locate)) is nll.locate
-    assert not hasattr(nll.locate, "__wrapped__")
-    assert "solver" in inspect.signature(nll.locate).parameters
+    assert "min_picks" in inspect.signature(nll.locate).parameters
+    assert not hasattr(taup.travel_times, "__wrapped__")
     spool = seis.Spool([])
     assert type(pickle.loads(pickle.dumps(spool))) is seis.Spool
 
@@ -202,7 +203,7 @@ def test_of_a_program_function():
 
     found = keys(citations.of(nll.locate))
     assert found[:3] == ["seis", "lomax2000", "lomax2014"]
-    assert {"tarantola1982", "podvin1991", "sethian1996"} <= set(found)
+    assert {"tarantola1982", "podvin1991"} <= set(found)
     assert keys(citations.of("seis.locate.nonlinloc.locate")) == found
     assert keys(citations.of(nll)) == ["seis", "lomax2000", "lomax2014"]
     io_keys = keys(citations.of(nll.io.read_obs))

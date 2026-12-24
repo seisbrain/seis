@@ -298,7 +298,7 @@ def test_nonlinloc_searches_the_originals_volume_without_it(monkeypatch, cache):
     mod = program("nonlinloc")
     ds, projection, (shape, origin, spacing) = mod.setup("locate", 3)
     assert len(ds.catalog.events) == 3
-    assert spacing == [1000.0, 1000.0, 1000.0]
+    assert spacing == (1000.0, 1000.0, 1000.0)
     assert all(n > 10 for n in shape) and origin[2] < 0
     assert projection.to_string().startswith("aeqd")
 

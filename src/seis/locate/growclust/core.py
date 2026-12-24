@@ -278,7 +278,7 @@ def _station_grids(grids: list, sites: pd.DataFrame):
     station takes the grids of its network and station: of the one location
     there is, or else of its first channel's.
     """
-    by_station: dict[str, dict[str, dict]] = {}
+    by_station: dict[tuple[str, str], dict[str, dict]] = {}
     for grid in grids:
         label, phase = grid.attrs["station"], grid.attrs.get("phase")
         if phase not in PHASE_CODES:
@@ -286,17 +286,17 @@ def _station_grids(grids: list, sites: pd.DataFrame):
                 f"grids need the phase 'P' or 'S', not {phase!r} (station {label}): "
                 "leave others out, grids.select(phase=['P', 'S'])"
             )
-        prefix, _, location = label.rpartition("_")
-        phases = by_station.setdefault(prefix, {}).setdefault(location, {})
+        network, station, location = G._label_codes(label)
+        locations = by_station.setdefault((network, station), {})
+        phases = locations.setdefault(location, {})
         if phase in phases:
             raise ValueError(f"grids has two {phase} grids of station {label}")
         phases[phase] = grid
     used = []
     index = np.full((len(PHASE_CODES), len(sites)), -1, dtype=np.int64)
     codes = zip(sites["network"], sites["station"], sites["location"], strict=True)
-    for k, site in enumerate(codes):
-        prefix, _, location = G.station_label(*site).rpartition("_")
-        locations = by_station.get(prefix, {})
+    for k, (network, station, location) in enumerate(codes):
+        locations = by_station.get((network, station), {})
         if len(locations) == 1:
             (location,) = locations
         for phase, grid in locations.get(location, {}).items():

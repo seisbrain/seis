@@ -580,7 +580,6 @@ RELEASES = {
         1,
     ),
     "nonlinloc-obs": (_nll("parse_obs", "picks.obs"), 1),
-    "nonlinloc-obs-inputs": (_nll("obs_inputs", "picks.obs"), 1),
     "nonlinloc-hyp": (_nll("parse_hyp", "event.hyp"), 1),
     "real": (lambda: _module("real").parse_phase_sel(REAL_PHASE_SEL), 1),
     "growclust": (lambda: _module("growclust").parse_station_list("A 1 2\n", 1), 1),

@@ -124,5 +124,6 @@ def fitted(peaks: np.ndarray, per_day: float, dimensions: int) -> Law:
     slope = 1.0 / max((x - low).mean(), 1e-9)
     guess = np.log(0.5 + (slope + (a - 0.5) / low) * (1.0 - low))
     bounds = guess - 1.5, guess + 1.5
-    found = optimize.minimize_scalar(misfit, bounds=bounds, method="bounded")
+    with np.errstate(invalid="ignore"):  # (SciPy takes one infinity from another)
+        found = optimize.minimize_scalar(misfit, bounds=bounds, method="bounded")
     return law(float(np.exp(found.x)))

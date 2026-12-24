@@ -126,6 +126,13 @@ def _numbers(df: pd.DataFrame, kind: str, name: str) -> pd.DataFrame:
     return df
 
 
+def read_layers(src: Source, file_format: str) -> pd.DataFrame:
+    """The table of a velocity model in a ``csv`` or ``parquet`` file, as it would
+    be given in memory: with or without ``vs``, and not checked."""
+    layers = _with_depth({"csv": _csv, "parquet": _parquet}[file_format](src))
+    return _numbers(layers, "velocity_model", src.name)
+
+
 def _to_kind(df: pd.DataFrame, kind: str, name: str, vp_vs_ratio=None):
     """A table read from ``name`` as the shared type of ``kind``; a velocity
     model without ``vs`` needs ``vp_vs_ratio``."""

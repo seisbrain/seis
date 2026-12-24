@@ -17,95 +17,136 @@ from seis import examples
 ex = examples.load()
 located = nll.locate(ex.catalog, ex.inventory, ex.model)
 o, t = located.origins.query("preferred").iloc[0], ex.truth.iloc[0]
-print(f"depth {o.depth:.0f} m (true {t.depth:.0f} m)")
-axis = o.max_horizontal_uncertainty
-print(f"68% horizontal uncertainty ellipse: semi-major axis {axis:.0f} m")
+print(f"depth {o.depth:.0f} ± {o.depth_uncertainty:.0f} m (true {t.depth:.0f} m)")
 ```
 
-Your own files go in the same way ([Your data](workflow.qmd#your-data)): `nll.locate(sio.read_events("picks.xml"), sio.read_stations("stations.xml"), "model.csv")`, with `import seis.io as sio`.
+Tables of your own go in the same way ([Your data](workflow.qmd#your-data)): depths and elevations in m, velocities in m/s, times in UTC. Here they are made from the example:
+
+```{python}
+from seis import core
+
+picks = ex.catalog.picks[["event_id", "network", "station", "phase_hint", "time", "uncertainty"]]
+stations = core.channel_table(ex.inventory)[["network", "station", "latitude", "longitude", "elevation"]]
+model = ex.model[["depth", "vp", "vs"]]
+from_tables = nll.locate({"picks": picks}, stations, model)
+picks.head(3)
+```
+
+Files too: `nll.locate(sio.read_events("picks.xml"), sio.read_stations("stations.xml"), "model.csv")`, with `import seis.io as sio`. Only P and S first arrivals count ([which phases](basics.qmd#events-and-picks)).
+
+## Read the results
+
+- **Origin** (new, preferred): the most probable time and place, `time_uncertainty` and `depth_uncertainty` (one standard deviation), and the 68 % ellipse and ellipsoid (m).
+- **Quality:** phase and station counts, `standard_error` (RMS, s), gaps, station distances (degrees). `used_phase_count` counts every pick that took part, outliers too.
+- **Arrivals:** linked to picks, with residual, posterior weight, distance, azimuth (to the station), take-off angle and the ray's `takeoff_azimuth`, which HASH uses.
+- **Comments:** of an origin, the Vp/Vs of its picks and whether its depth may be at the top of the search; of an event that was not located, why.
+
+### Which depths to trust {#depths}
+
+- **`depth_uncertainty`** is the best sign, then the distance to the nearest station: with velocities 5 % too high the median depth error was 0.6 km for events deeper than their nearest station is far, and 3.7 km where that station was over four times as far. The RMS says nothing about the depth.
+- **At the top of the search,** 1 to 2 km above the highest station (with a 3D model, its top; with your own grids, never above theirs), a depth is a bound and not a measurement. Where it cannot be told from the top, the origin's comment says "the depth is not resolved: it may be at the top of the search". With velocities 5 % too high, the median depth error of these events was 5.1 km, and 0.9 km of the others. Many such events point to a model that is too fast or has its depths in km, or to missing `delays`.
+- **Two places can fit.** An earthquake at La Habra, California, with 8 picks got a depth of 1.7 ± 7.1 km: 73 % of its [samples](#samples) lie about 2 km deep, the others 7 km farther north and 17 km deep. The origin shows only one of the two.
+- **By the search alone** a place moves: with another `margin`, by 10 to 50 m across for ordinary events (medians of three data sets), much less than their uncertainty. `max_num_nodes=100000` in the [settings](#settings) makes that a third less and takes four to five times as long.
+- **Station elevations in km** give hardly a sign: the depths are too large by as much as the stations are high.
+
+```{python}
+best = located.origins.query("preferred")
+best[["event_id", "depth", "depth_uncertainty", "standard_error"]].round(2).head(3)
+```
 
 ::: {.callout-important}
 ## What the uncertainties hold
 
-The ellipse, the ellipsoid and the depth uncertainty (one standard deviation) hold the errors of your picks and a model error of 2 % of each travel time (at least 0.05 s, at most 2 s; `gau2`). For a right model that is cautious. A wrong Vp/Vs and station delays move all events alike, by more than that. On made-up events at 14 stations with P and S picks good to 0.05 s and 0.1 s (60 for each row):
+The errors of your picks, and a model error of 2 % of each travel time (at least 0.05 s, at most 2 s; `model_uncertainty`). For a right model that is cautious. A wrong Vp/Vs and station delays move all events alike, by more than that. On made-up events with P and S picks good to 0.05 s and 0.1 s (25 at each of 20 networks of 8 to 16 stations):
 
 | Data | Median depth error | Median depth uncertainty | Depths within it | Epicentres in the 68 % ellipse |
 |---|---|---|---|---|
-| Right model | 0.4 km | 1.1 km | 92 % | 100 % |
-| No station within some 40 km | 1.3 km | 4.1 km | 83 % | 100 % |
-| Velocities 5 % too high | 1.3 km | 1.4 km | 48 % | 90 % |
-| Vp/Vs of 1.68 for a true 1.75 | 2.4 km | 1.4 km | 22 % | 90 % |
-| Station delays of 0.2 s (one standard deviation) left out | 3.3 km | 2.1 km | 23 % | 10 % |
+| Right model | 0.4 km | 1.3 km | 91 % | 99 % |
+| Velocities 5 % too high | 1.2 km | 1.6 km | 58 % | 62 % |
+| Vp/Vs of 1.68 for a true 1.75 | 1.7 km | 1.8 km | 47 % | 40 % |
+| Station delays of 0.2 s (one standard deviation) left out | 1.0 km | 1.8 km | 73 % | 72 % |
 
-Give station delays as `delays`, measured on [station residuals](hypoinverse.qmd#station-residuals) or found by [`seis.locate.invert_velocity_model`](velocity_model.qmd), and raise `gau2` for a model you trust less.
+Give station delays as `delays`, measured on [station residuals](hypoinverse.qmd#station-residuals) or found by [`seis.locate.invert_velocity_model`](velocity_model.qmd), and raise `model_uncertainty` for a model you trust less: `(0.05, 0.1, 2.0)` with velocities 5 % too high held 77 % of the depths and all epicentres.
 :::
 
-Only P and S first arrivals count ([which phases](basics.qmd#events-and-picks)).
+## Find outliers
 
-## Reuse travel-time grids
+A wrong pick has a large `time_residual` and a `time_weight` near 0 in `arrivals`; [list them](hypoinverse.qmd#find-outliers), as a wrong pick or phase is best corrected.
 
-Grids take most of the time: compute them once and pass `grids=`. `travel_time_angle_grids` adds the take-off angles that `locate` reports; `travel_time_grids` gives times only:
+A `PoorFitWarning` names events whose RMS is over 3 times the errors of the picks and of the model. For all events, it points to the model, its units (m/s), the stations' coordinates or the clock; for a few, to wrong picks or to places [outside the network](#outside-the-grid). The EDT methods may have located an event well in spite of its wrong picks.
 
-```{python}
-grids = nll.travel_time_angle_grids(ex.inventory, ex.model)
-located = nll.locate(ex.catalog, ex.inventory, grids=grids)
-len(grids)
-```
+## Locate events outside the network {#outside-the-grid}
 
-Give `locate` a `velocity_model` or `grids`, not both.
+The search covers the stations and `margin` around them. An event outside cannot be found there. It is either rejected, and `LocationFailedWarning` names the side of the search (in a projection turned against north, the end of its x or y axis), or gets a wrong place inside with a small ellipse. Of 200 made-up events 60 to 110 km from the middle of a network, 101 were rejected and 99 placed, a median of 41 km wrong with a semi-major axis of 7 km; a `PoorFitWarning` named 82 of these. With `margin=100000` all were located and the epicentres were good to 0.9 km (median), but one depth in ten was over 5 km wrong: no station is near.
 
-## Get the probability density samples
+An event at a side or the bottom, or within one standard deviation of it, gives a `SearchEdgeWarning`: the search cuts its probability off, so the uncertainties are too small.
 
-`locate_arrays(..., keep_scatter=True)` returns each event's pdf samples. It takes the picks as columns, grouped by event, and a search grid in the grids' projection:
+## Draw where an event may be {#samples}
+
+`location_samples` takes what `locate` takes and returns places drawn from each event's probability. It locates the events again, so give it the few that you want to draw. With few picks do: the most probable place, `depth` of the origin, need not be in the middle of the possible ones. Of 500 events with 4 picks, the middle depth of the samples was over 2 km from the most probable one for 67 %.
 
 ```{python}
-import numpy as np
-
-from seis.core import grid, tables, times
-
-ids = ex.catalog.events["event_id"]
-picks = ex.catalog.picks.set_index("event_id").loc[ids].reset_index()  # by event
-n = picks.groupby("event_id", sort=False).size()[ids].to_numpy()
-arrays = nll.locate_arrays(
-    [grid.station_label(*c) for c in zip(picks.network, picks.station, picks.location)],
-    picks["phase_hint"].tolist(),
-    times.epoch_seconds(picks["time"]),  # s since 1970
-    picks["uncertainty"].fillna(0.05).to_numpy(),  # s
-    np.concatenate([[0], np.cumsum(n)]),  # event i: picks offsets[i]:offsets[i + 1]
-    grids,
-    ((41, 41, 21), (-20000.0, -20000.0, 0.0), (1000.0, 1000.0, 1000.0)),  # shape, origin, spacing (m)
-    projection=grid.projection_of(grids[0]),
-    random_stream=tables.stream_ids(ex.catalog),  # the random streams locate uses
-    keep_scatter=True,
-)
-samples = arrays["scatter"]  # east, north, depth (m) in the grids' projection
+few = ex.catalog.select(ex.catalog.events.event_id[:3])
+samples = nll.location_samples(few, ex.inventory, ex.model)
+samples.groupby("event_id")["depth"].describe().round()
 ```
 
 ```{python}
 #| code-fold: true
 #| code-summary: "Plot code"
-#| fig-alt: "Map and east-depth section of the probability density samples of 12 events, with each event's maximum-likelihood point."
+#| fig-alt: "Map and depth section of the samples of three events, with the most probable place of each."
 import matplotlib.pyplot as plt
 
-best = arrays["hypocenter"]
+best = located.origins.query("preferred").set_index("event_id")
 fig, axes = plt.subplots(1, 2, figsize=(8, 3.6), layout="constrained")
-for ax, j, ylabel in zip(axes, (1, 2), ("North (m)", "Depth (m)")):
-    ax.scatter(samples[:, 0], samples[:, j], s=1, alpha=0.15, c="0.4", rasterized=True)
-    ax.scatter(best[:, 0], best[:, j], s=14, c="#b4441f", label="maximum likelihood")
-    ax.set(xlabel="East (m)", ylabel=ylabel, aspect="equal")
+for name, s in samples.groupby("event_id"):
+    o = best.loc[name]
+    for ax, y in zip(axes, ("latitude", "depth")):
+        ax.scatter(s.longitude, s[y], s=1, alpha=0.3, c="0.4", rasterized=True)
+        ax.scatter(o.longitude, o[y], s=14, c="#b4441f")
+        ax.set(xlabel="Longitude (°)", ylabel=y.capitalize())
+        ax.ticklabel_format(useOffset=False)
+axes[0].set_ylabel("Latitude (°)")
+axes[1].set_ylabel("Depth (m)")
 axes[1].invert_yaxis()
-axes[0].legend(fontsize=8, frameon=False)
 plt.show()
 ```
 
+## Choose the main options {#options}
+
+| Option | Default | Meaning |
+|---|---|---|
+| `vp_vs_ratio` | none | S times are the P times times this ratio. Without it, S has times of its own, from the S velocities of the model or the S grids. |
+| `delays` | none | Station delays, as [Hypoinverse's](hypoinverse.qmd#station-residuals). |
+| `margin` | 30000 | How far the search reaches beyond the stations on every side (m). Raise it for events [outside the network](#outside-the-grid). |
+| `max_depth` | 40000 | Bottom of the search (m below sea level). |
+| `grid_spacing` | 500 | Spacing (m) of the travel-time grids. At 500 the origin times of the example are 0.014 s early, at 250 half of that. The search itself is finer: `min_node_size` of the [settings](#settings). |
+| `pick_uncertainty` | 0.05 | For picks without one: their error (s), P and S alike, so give S picks their own if they are worse. A pick's own is a standard deviation: one at a confidence level is converted (0.196 s at 95 % is 0.100 s). |
+| `model_uncertainty` | (0.02, 0.05, 2.0) | Error of the travel times, added to those of the picks: a fraction of the travel time, at least and at most so many s. `(0.05, 0.1, 2.0)` for a poor model. |
+| `min_picks` | 4 | Fewest picks that locate an event. |
+| `grids` | none | [Travel-time grids](#grids) in place of a model. |
+
+NonLinLoc's other parameters go in `settings` by its own names, only those you change: `settings={"method": "GAU_ANALYTIC"}`. [All settings](#settings). An option that has no effect in a call, such as `grid_spacing` beside `grids`, is an error.
+
+## Reuse travel-time grids {#grids}
+
+Grids take most of the time: compute them once and pass `grids=`. The search stays inside the volume of the grids: for a larger `margin` or `max_depth`, give the same to `travel_time_grids`. With `angles=True` they hold the take-off angles too, which `locate` then reports:
+
+```{python}
+grids = nll.travel_time_grids(ex.inventory, ex.model, angles=True)
+again = nll.locate(ex.catalog, ex.inventory, grids=grids)
+```
+
+The grids belong to the places of the stations: those of another place than where the picks were made are an error, and so are two for one station and phase. For many stations write them to a `directory`, from where they are read as they are needed.
+
 ## Locate in a 3D model
 
-Pass a 3D model (`seis.core.velocity.velocity_grid`, cubic cells in a map projection) as the velocity model: the grids are computed on its nodes and the search covers its volume. The `synthetic3d` picks come from a model 5% slower in the west and 5% faster in the east:
+Pass a 3D model (`seis.core.velocity.velocity_grid`, cubic cells in a map projection, or a file of one) as the velocity model: the grids are computed on its nodes and the search covers all of it. It ends at the sides of the model, so make that larger for events outside the network; there is no `margin` or `grid_spacing`. The `synthetic3d` picks come from a model 5% slower in the west and 5% faster in the east:
 
 ```{python}
 ex3 = examples.load("synthetic3d")
-located = nll.locate(ex3.catalog, ex3.inventory, velocity_model=ex3.model)
-o, t = located.origins.query("preferred").iloc[0], ex3.truth.iloc[0]
+in_3d = nll.locate(ex3.catalog, ex3.inventory, ex3.model)
+o, t = in_3d.origins.query("preferred").iloc[0], ex3.truth.iloc[0]
 print(f"depth {o.depth:.0f} m (true {t.depth:.0f} m), RMS {o.standard_error * 1000:.1f} ms")
 ```
 
@@ -127,13 +168,13 @@ def error(catalog):
 
 
 layered = nll.locate(ex3.catalog, ex3.inventory, ex.model)  # the 1D example model
-print(f"median error: 3D model {error(located).median():.0f} m, "
+print(f"median error: 3D model {error(in_3d).median():.0f} m, "
       f"layered model {error(layered).median():.0f} m")
 ```
 
-## Locate from NonLinLoc files
+## Locate from NonLinLoc files {#files}
 
-`nll.io.read_control_inputs` (control file), `nll.io.read_obs_inputs` (NLLOC_OBS picks) and `seis.io.read_grid` (Grid2Time grids) go straight into `locate_arrays`. The setup writes a project from the example data:
+`nll.io.read_inputs` reads a control file, with the observations and stations that it names, as the inputs of `locate`:
 
 ```{python}
 #| code-fold: true
@@ -145,27 +186,20 @@ from pathlib import Path
 
 home = os.getcwd()
 os.chdir(tempfile.mkdtemp())
-grids = nll.travel_time_angle_grids(ex.inventory, ex.model, directory="time")
-
-Path("stations.in").write_text(
-    "".join(
-        f"GTSRCE {grid.station_label(s.network, s.station)} LATLON "
-        f"{s.latitude} {s.longitude} 0.0 {s.elevation / 1000}\n"  # the file's km
-        for s in ex.inventory.stations.itertuples()
-    )
+nll.io.write_obs(ex.catalog, ex.inventory, "picks.obs")
+stations = "".join(  # the file's km
+    f"GTSRCE {s.network}_{s.station}_-- LATLON "
+    f"{s.latitude} {s.longitude} 0.0 {s.elevation / 1000}\n"
+    for s in ex.inventory.stations.itertuples()
 )
-nll.io.write_obs(  # `picks` and `n` from above
-    [grid.station_label(*c) for c in zip(picks.network, picks.station, picks.location)],
-    picks["phase_hint"], times.epoch_seconds(picks["time"]), picks["uncertainty"],
-    np.concatenate([[0], np.cumsum(n)]), "picks.obs",
-    component=picks["channel"], public_id=[str(i) for i in range(len(ids))],
+layers = "".join(
+    f"LAYER {z / 1000} {vp / 1000} 0.0 {vs / 1000} 0.0 2.7 0.0\n"
+    for z, vp, vs in zip(ex.model.depth, ex.model.vp, ex.model.vs)
 )
-
 Path("nlloc.in").write_text(f"""\
 CONTROL 1 54321
-TRANS {grid.projection_of(grids[0]).trans}
-INCLUDE stations.in  # GTSRCE statements
-LOCFILES ./picks.obs NLLOC_OBS ./time/seis ./loc/seis
+TRANS AZIMUTHAL_EQUIDIST WGS-84 {ex.truth.latitude.mean():.2f} {ex.truth.longitude.mean():.2f} 0.0
+{stations}{layers}LOCFILES ./picks.obs NLLOC_OBS ./time/layer ./loc/layer
 LOCSEARCH OCT 10 10 5 0.01 20000 1000 0 1
 LOCGRID 101 101 41 -50.0 -50.0 0.0 1.0 1.0 1.0 PROB_DENSITY SAVE
 LOCMETH EDT_OT_WT 9999.0 4 -1 -1 -1 6 -1.0 1
@@ -179,106 +213,19 @@ LOCANGLES ANGLES_YES 5
 ```
 
 ```{python}
-from glob import glob
-
 import seis.io as sio
 
-control = nll.io.read_control_inputs("nlloc.in")
-picks = nll.io.read_obs_inputs("picks.obs", qual2err=control["qual2err"], phase_ids=control["phase_ids"])
-grids = [grid for path in sorted(glob("time/*.time.hdr")) for grid in sio.read_grid(path)]
-out = nll.locate_arrays(**picks, grids=grids, **control["locate"])
-print(f"{out['latitude'][0]:.3f} {out['longitude'][0]:.3f}", f"{out['hypocenter'][0, 2]:.0f} m")
+catalog, stations, options = nll.io.read_inputs("nlloc.in")
+model = sio.read_velocity_model("nlloc.in", "nonlinloc.layer")
+from_files = nll.locate(catalog, stations, model, **options)
 ```
 
-The control file is read as NLLoc reads it:
-
-| Statement | How it is read |
-|---|---|
-| `#` | Starts a comment, as a line or a trailing word (`LOCSIG` and `LOCCOM` keep theirs). Other text after a statement's values is an error. |
-| `INCLUDE <file>` | Replaced by the file's statements; a relative path is relative to `root=` (default: the current directory). Text input with a relative `INCLUDE` needs `root=`. |
-| `LOCMETH` Vp/Vs ratio | A positive ratio becomes `control["locate"]["vp_vs_ratio"]`: S times are the P times times the ratio, so P grids suffice; with S grids too, an S pick without a used P pick takes the S grid ([details](../about/nonlinloc.qmd#s-picks-with-a-vpvs-ratio)). |
-
-Dropped picks give one `PickSkippedWarning` per call; `out["dropped_pick"]` and `out["dropped_reason"]` list them.
-
-### Make a station table from GTSRCE statements
-
-`nll.io.read_control` reads the statements as written, in the file's km; convert to m:
-
-```{python}
-import pandas as pd
-
-rows = [f for keyword, f in nll.io.read_control("nlloc.in") if keyword == "GTSRCE" and f["type"] == "LATLON"]
-network, station, location = zip(*(r["label"].split("_") for r in rows))
-latitude, longitude, depth, elevation = zip(*(r["coordinates"] for r in rows))
-stations = pd.DataFrame({
-    "network": network,
-    "station": station,
-    "location": [code.replace("--", "") for code in location],  # -- is no location
-    "latitude": latitude,
-    "longitude": longitude,
-    "elevation": [1000 * e for e in elevation],
-    "depth": [1000 * d for d in depth],
-})
-stations.head(3)
-```
-
-### Read a project with run/ and obs/ directories
-
-NLLoc opens relative paths (`INCLUDE`, `GTFILES`, `LOCFILES`) from its working directory. For a control file in `run/`, pass the project directory as `root=` and join the `LOCFILES` paths to it. This control file has `LAYER`s, `GTFILES ... P` and a `LOCMETH` Vp/Vs ratio of 1.75:
-
-```{python}
-#| code-fold: true
-#| code-summary: "Setup: the same project with run/ and obs/ directories"
-#| output: false
-import shutil
-
-for sub in ("run", "obs"):
-    Path("project", sub).mkdir(parents=True)
-shutil.copy("stations.in", "project/run/stations.in")
-shutil.copy("picks.obs", "project/obs/picks.obs")
-layer_lines = "".join(  # the control file's km and km/s
-    f"LAYER {z / 1000} {vp / 1000} 0.0 {vs / 1000} 0.0 2.7 0.0\n"
-    for z, vp, vs in zip(ex.model.depth, ex.model.vp, ex.model.vs)
-)
-text = Path("nlloc.in").read_text()
-text = text.replace("INCLUDE stations.in", "INCLUDE run/stations.in")
-text = text.replace(
-    "LOCFILES ./picks.obs NLLOC_OBS ./time/seis ./loc/seis",
-    layer_lines
-    + "GTFILES ./model/layer ./time/layer P\n"
-    + "LOCFILES ./obs/picks.obs NLLOC_OBS ./time/layer ./loc/layer",
-)
-text = text.replace("LOCMETH EDT_OT_WT 9999.0 4 -1 -1 -1 6", "LOCMETH EDT_OT_WT 9999.0 4 -1 -1 1.75 6")
-Path("project/run/nlloc.in").write_text(text)
-```
-
-```{python}
-from seis.core import velocity
-
-project = Path("project")  # NLLoc's working directory: run/, obs/, time/
-path = project / "run" / "nlloc.in"
-control = nll.io.read_control_inputs(path, root=project)
-files = {k: f for k, f in nll.io.read_control(path, root=project) if k in ("GTFILES", "LOCFILES")}
-# LAYER columns (m, m/s): depth, vp, vp gradient, vs, vs gradient, density, ...
-layers = control["layers"]
-assert not layers[:, [2, 4]].any()  # constant layers
-model = velocity.layered_model(*layers[:, [0, 1, 3]].T)
-grids = nll.travel_time_grids(
-    stations,  # the GTSRCE table above
-    model,
-    projection=control["projection"],
-    phases=[files["GTFILES"]["wave"]],  # P only: S times are P times x 1.75
-)
-picks = nll.io.read_obs_inputs(
-    project / files["LOCFILES"]["obs_files"],
-    qual2err=control["qual2err"],
-    phase_ids=control["phase_ids"],
-)
-out = nll.locate_arrays(**picks, grids=grids, **control["locate"])
-print(control["locate"]["vp_vs_ratio"], f"{out['latitude'][0]:.3f} {out['longitude'][0]:.3f}", f"{out['hypocenter'][0, 2]:.0f} m")
-```
-
-`seis.io.read_velocity_model` also reads `LAYER`s, but refuses a control file with `INCLUDE`. `LOCFILES` takes a glob pattern: read each match of `project.glob(...)`.
+- **Paths:** NLLoc opens the paths in the file from its working directory. If that is not yours, give it: `nll.io.read_inputs("project/run/nlloc.in", root="project")`.
+- **Grids:** to use those of Grid2Time, read them in place of the model: `grids = [g for path in sorted(glob("time/*.time.hdr")) for g in sio.read_grid(path)]`, and `nll.locate(catalog, stations, grids=grids, **options)`.
+- **Vp/Vs:** a positive ratio in `LOCMETH` is `options["vp_vs_ratio"]`: S times come from the P grids, also where there are S grids.
+- **Picks that NLLoc leaves out**, by their weight, phase or `LOCEXCLUDE`, are rejected picks of the catalog.
+- **Refused:** a statement that would change the locations and that `locate` does not have, such as `LOCINCLUDE`, more than one `LOCGRID`, or different `LOCDELAY`s for the locations of one station.
+- **Changes:** `options` is a dict, `options["settings"]` too: change them as you like.
 
 ```{python}
 #| code-fold: true
@@ -286,57 +233,45 @@ print(control["locate"]["vp_vs_ratio"], f"{out['latitude'][0]:.3f} {out['longitu
 os.chdir(home)
 ```
 
-Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-files).
-
-## Choose the main options
-
-`None` takes the value in `seis.locate.nonlinloc.DEFAULTS`. Distances in m, depths in m below sea level.
-
-| Option | Default | Meaning |
-|---|---|---|
-| `grids` | None | Precomputed grids labeled `NET_STA_LOC`, one projection; not with `velocity_model`. |
-| `margin` | 30000.0 | How far the search reaches beyond the stations on every side; not with a 3D model or 3D grids. Raise it for events outside the network ([below](#outside-the-grid)). |
-| `max_depth` | 40000.0 | Bottom of the search. |
-| `search_grid` | the stations and `margin`, to `max_depth`; all of a 3D model or 3D grids | `(shape, origin, spacing)` in m, instead of these. |
-| `method` | `"EDT_OT_WT"` | `"EDT"`, `"EDT_OT_WT"`, `"EDT_OT_WT_ML"` or `"GAU_ANALYTIC"`. The EDT methods hardly notice a few wrong picks; `"GAU_ANALYTIC"` does: with one pick of 28 wrong by 2 s, its 68 % ellipse held 13 % of 60 epicentres. |
-| `gau2` | (0.02, 0.05, 2.0) | Model error added to the pick errors: a fraction of the travel time, at least and at most so many s. `(0.05, 0.1, 2.0)` for a poor model. |
-| `sigma_time` | 0.2 | One model error (s) for all travel times, only with `gau2=False` or `"GAU_ANALYTIC"`; elsewhere `gau2` replaces it, and giving it is an error. |
-| `pick_uncertainty` | 0.05 | Error of picks without one (s). A pick's own is a standard deviation: one at a confidence level is converted (0.196 s at 95 % is 0.100 s). |
-| `vp_vs_ratio` | None | S times from the P grids times this ratio; None uses S grids ([with both](../about/nonlinloc.qmd#s-picks-with-a-vpvs-ratio)). |
-| `solver` | `"plfd"` | `"plfd"` (Podvin–Lecomte finite differences) or `"fmm"` (fast marching) for grids computed from `velocity_model`. |
-| `seed` | 0 | Seed of the pdf samples. |
-
-All options: [`locate`](../reference/locate.nonlinloc.locate.qmd), [`travel_time_grids`](../reference/locate.nonlinloc.travel_time_grids.qmd) (`travel_time_angle_grids` takes the same). NonLinLoc control statements and their keywords: [About NonLinLoc](../about/nonlinloc.qmd#control-statements-and-keywords).
-
-## Locate events outside the network {#outside-the-grid}
-
-The search covers the stations and `margin` around them. An event outside cannot be found there. Most often its best point is then at a side, and it is rejected: `LocationFailedWarning` names the side (in a projection turned against north, the end of its x or y axis). But it can also get a place inside the grid with a small ellipse. Of 20 made-up events 100 km east of a network, 10 were rejected and 10 placed, a median of 41 km wrong with a semi-major axis of 7 km. Their RMS of 2 s gives them away, and a `PoorFitWarning` names events whose RMS is over 3 times the pick and model errors. `margin=100000.0` found all 20, to 1.2 km.
-
-An event at a side or the bottom, or within one standard deviation of it, gives a `SearchEdgeWarning`: the grid cuts its probability off, so the uncertainties are too small. With 2D travel-time grids of your own (`grids=`), compute them with the same `margin`: picks whose grids do not reach all of the search are left out. With a 3D model or 3D grids there is no `margin`: the search covers all of the volume that they share. It ends there, so make them larger, or give a `search_grid` for a smaller one.
-
-A `PoorFitWarning` for all events points to the model, its units (m/s), the stations' coordinates or the clock; for a few events also to wrong picks, which the EDT methods may have left out of a good location.
-
-## Read the results
-
-- **Origin** (new, preferred): maximum-likelihood time and hypocenter; errors from the covariance and 68% ellipsoid in `origin_uncertainty` (m).
-- **Quality:** phase and station counts, `standard_error` (RMS, s), gaps, station distances (degrees).
-- **Arrivals:** linked to picks, with residual, posterior weight, distance, azimuth (to the station), take-off angle, and the ray's take-off azimuth in `arrival.extra.takeoff_azimuth.value` (`takeoff_azimuth` in event tables), which HASH uses.
-- **Comments:** search summary (`prob_max`, Vp/Vs).
-- **Codes** of `locate_arrays`: `status` (`seis.locate.nonlinloc.STATUS`, 0 located), and the reason codes `reason` (`REASONS`), `dropped_reason` (`DROP_REASONS`) and `arrival_ignored` (`IGNORE_REASONS`).
-- **[Warnings](basics.qmd#warnings):** `LocationFailedWarning`, `EventSkippedWarning`, `PickSkippedWarning`, `MissingStationWarning`, `AdjustedWarning`, `DuplicatePickWarning`, `FitFailedWarning`, `SearchEdgeWarning`, `PoorFitWarning`.
-- **Search-grid edge:** a maximum likelihood on an edge of the search grid is bounded by the grid, not the data, and gives a `SearchEdgeWarning`. At the top it usually means missing station terms (`delays`) or a near-surface model that does not fit the data: sources pinned above the ground look like shallow events. At a side or the bottom, widen the grid (`margin`, `max_depth`, `search_grid`). The oct-tree search, as NonLinLoc, rejects an event at a side or the bottom (status `rejected`), but not at the top, so there the warning is the only sign.
-- **Outliers:** `arrivals` whose `time_residual` is large have a small `time_weight`; [list them](hypoinverse.qmd#find-outliers), as a wrong pick or phase is best corrected.
+`nll.io.write_obs(catalog, stations, "picks.obs")` writes the picks that `locate` uses. Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-files).
 
 ## Coming from NonLinLoc
 
 | In NonLinLoc | In seis |
 |---|---|
-| Grid2Time travel times | Computed here, within about 1%. For NLLoc's exact numbers, read Grid2Time grids with `seis.io.read_grid`. |
+| Grid2Time travel times | Computed here, within about 1 %. For NLLoc's exact numbers, read Grid2Time's grids. |
+| Grid search (`LOCSEARCH GRID`) and Metropolis (`MET`) | The oct-tree only. |
 | km in control files | m everywhere in the API; file text keeps km. |
-| Trailing text ignored; nested `INCLUDE` | Trailing text must be a `#` comment; nested `INCLUDE` raises. |
-| Original grid-search node, station counts, ellipsoid rotation, Vp/Vs estimate, `prob_max` | Fixed; `legacy_nonlinloc=True` restores them. |
-| Fixed array limits | Size caps in `seis.locate.nonlinloc.LIMITS`. |
+| Station counts, ellipsoid rotation, Vp/Vs estimate and largest probability with errors | Corrected; `nll.legacy.locate` has the original's. |
 
 Details: [Differences from the original](../about/nonlinloc.qmd#differences-from-the-original).
+
+## Settings {#settings}
+
+Lengths are in m, times in s. The names are NonLinLoc's, but for the last seven. `travel_time_grids` takes the last three.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `method` | EDT_OT_WT | `"EDT"`, `"EDT_OT_WT"`, `"EDT_OT_WT_ML"` or `"GAU_ANALYTIC"`. The EDT methods hardly notice a few wrong picks; `"GAU_ANALYTIC"` does: with one pick of 28 wrong by 2 s, its 68 % ellipse held 13 % of 60 epicentres. |
+| `sigma_time` | 0.2 | One error (s) for all travel times, for `"GAU_ANALYTIC"` alone, which takes it in place of `model_uncertainty`. |
+| `corr_len` | 0 | Stations closer together than about this distance (m) count less, as their errors are alike. 0: every station counts by itself. |
+| `init_num_cells` | (10, 10, 5) | Cells of the search volume in x, y and depth with which the search begins. |
+| `min_node_size` | 10 | Cells with a side shorter than this (m) are not divided further. |
+| `max_num_nodes` | 20000 | The search ends after this many cells. |
+| `stop_on_min_node_size` | True | The search ends as soon as the most probable cell has reached `min_node_size`. `False`: it goes on with the others, to `max_num_nodes`. |
+| `num_scatter` | 1000 | Samples of the probability, from which the uncertainties come. With fewer than 4 they come from the cells of the search, and there is no `time_uncertainty`. |
+| `max_num_phases` | 2000 | Most picks of an event that are used. |
+| `min_num_s_phases` | 0 | Fewest S picks that locate an event. |
+| `max_dist_sta_grid` | inf | Stations farther than this (m) from the middle of the search volume do not count. |
+| `min_dist_sta_grid` | 0 | Stations nearer than this (m) to the middle of the search volume do not count. |
+| `seed` | 0 | Seed of the samples. |
+| `phase_ids` | (('P', ('P', 'p', 'Pn', 'Pg')), ('S', ('S', 's', 'Sn', 'Sg'))) | The phase codes that count as P and as S. |
+| `search_grid` | None | `(shape, origin, spacing)` of the search volume, x, y and depth in the projection, in place of `margin`, `max_depth` and `search_spacing`. |
+| `search_spacing` | 1000 | The top of the search is one to two of these (m) above the highest station. |
+| `projection` | None | Map projection of the search, such as `"LAMBERT WGS-84 35.0 -117.0 34.0 36.0 0.0"`. Without it, that of the grids or 3D model, or one about the middle of the stations. |
+| `grid_mode` | 2D | `"3D"` computes the grids of a layered model by x, y and depth, as those of a 3D model, instead of by distance and depth. For `travel_time_grids` alone. |
+| `max_memory` | 2147483648 | Memory (bytes) for working on stations at the same time; at least one is always worked on, and the finished grids come on top. For `travel_time_grids` alone. |
+
+: Settings, with their defaults (`nll.SETTINGS`) {tbl-colwidths="[20,22,58]"}
 
 ## References

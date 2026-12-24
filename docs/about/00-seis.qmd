@@ -10,14 +10,14 @@ seis is an experimental, agent-driven rewrite of established seismology programs
 
 Each program's about page says what its rewrite is based on. HypoDD is a clean-room rewrite, because its author asks that modified code not be redistributed: it is written from the published method, with the compiled programs used only as black boxes ([About HypoDD](hypodd.qmd)).
 
-Where a rewrite deliberately differs from its original (a bug fix, a removed array limit, an input check), the difference is recorded in the crate's `PORTING.md` on GitHub and summarized on the program's about page, with a `legacy_*` switch where the original's behaviour can be restored.
+Where a rewrite deliberately differs from its original (a bug fix, a removed array limit, an input check), the difference is recorded in the crate's `PORTING.md` on GitHub and summarized on the program's about page, with a `legacy` sub-module where the original's behaviour can be restored.
 
 ## Validation and limits
 
 Validate seis's results before serious use.
 
 - **How it is tested:** each program is compared with its original on the original's example data and on synthetic data with known truth, with stated tolerances. Comparisons with ObsPy (waveform processing, responses, triggers, travel times, local magnitudes) run in CI on Linux, macOS and Windows with the rest of the tests. Comparisons with the [other originals](../developers/tests.qmd#the-oracle-tests) run on the developers' machines, since they need those programs.
-- **Deliberate differences:** bug fixes, removed array limits and input checks are listed on each program's about page under "Differences from the original", with a `legacy_*` switch where the original's behaviour can be restored.
+- **Deliberate differences:** bug fixes, removed array limits and input checks are listed on each program's about page under "Differences from the original", with a `legacy` sub-module where the original's behaviour can be restored.
 - **Limits:** the examples use synthetic data with exact picks, so they show that a program runs, not how well it does on your network. `seis.test.test()` runs a short check of most programs to show that an installation works; it runs the deep-learning pickers with a network set by hand, as trained weights are downloaded. Each about page lists what is not included.
 - **What to check:** run your own data through seis and through a trusted solution (the original program, `seis.test.reference` with the compiled originals, or an existing catalog) and compare locations, residuals and mechanisms before relying on the results.
 

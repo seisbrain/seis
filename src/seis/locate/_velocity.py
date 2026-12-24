@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-from types import MappingProxyType
 
 import numpy as np
 import pandas as pd
@@ -15,7 +14,7 @@ from seis.core import _warn, select
 from seis.core import tables as T
 from seis.core._checks import one_or_each
 from seis.core._keys import isin, keys
-from seis.core._params import Defaults
+from seis.core._params import check_given
 from seis.core.geo import azimuthal_gaps, gps2dist_azimuth, metres_to_degrees
 from seis.core.stations import (
     StationsLike,
@@ -29,27 +28,6 @@ from seis.core.velocity import _checked_1d
 
 PROGRAM = "velocity-model"
 
-VELOCITY_DEFAULTS = Defaults(
-    {
-        "vp_uncertainty": None,
-        "vs_uncertainty": None,
-        "top_uncertainty": 0.0,
-        **_velocity.DEFAULTS,
-    }
-)
-"""
-Defaults of the keywords of `invert_velocity_model()` left ``None``
-(read-only). ``vp_uncertainty`` and ``vs_uncertainty``, None here, come from
-the start model.
-"""
-
-VELOCITY_LIMITS = MappingProxyType(dict(_velocity.LIMITS))
-"""
-Largest inputs of `invert_velocity_model()` (read-only; more are a
-ValueError): ``max_layers``, ``max_stations``, ``max_picks`` and
-``max_trials`` (start models).
-"""
-
 
 @cite("kissling1994", "crosson1976", "pavlis1980", "tarantola1982")
 def invert_velocity_model(
@@ -59,11 +37,11 @@ def invert_velocity_model(
     *,
     vp_uncertainty=None,
     vs_uncertainty=None,
-    top_uncertainty=None,
-    delay_uncertainty: float | None = None,
-    low_velocity_layers: bool | None = None,
-    n_trials: int | None = None,
-    seed: int | None = None,
+    top_uncertainty=0.0,
+    delay_uncertainty: float = 0.3,
+    low_velocity_layers: bool = False,
+    n_trials: int = 20,
+    seed: int = 0,
 ):
     """
     The layered velocity model that explains the arrival times of a catalog.
@@ -89,7 +67,7 @@ def invert_velocity_model(
         How wrong the velocities of the start model may be: one standard
         deviation in m/s, for all layers or one for each. 0 holds a layer
         fixed. The default is a tenth of the velocity.
-    top_uncertainty : float or array_like, default 0
+    top_uncertainty : float or array_like, default 0.0
         How wrong the tops of the layers may be: one standard deviation in m,
         for all layers or one for each. 0 holds a top; the first is always held.
         With it the uncertainties of the velocities hold what wrong tops do to
@@ -179,13 +157,18 @@ def invert_velocity_model(
     again = nll.locate(ex.catalog, ex.inventory, model, delays=delays)
     ```
     """
-    settings = VELOCITY_DEFAULTS.collect(locals(), _velocity.DEFAULTS)
-    _velocity.check_params(**settings)
+    options = {
+        "delay_uncertainty": delay_uncertainty,
+        "low_velocity_layers": low_velocity_layers,
+        "n_trials": n_trials,
+        "seed": seed,
+    }
+    check_given(options | {"top_uncertainty": top_uncertainty})
+    _velocity.check_params(**options)
     layers = _layers(velocity_model, vp_uncertainty, vs_uncertainty)
-    top_error = VELOCITY_DEFAULTS.value("top_uncertainty", top_uncertainty)
-    top_error = one_or_each("top_uncertainty", top_error, len(layers), "layers")
+    top_error = one_or_each("top_uncertainty", top_uncertainty, len(layers), "layers")
     moved_tops = top_error[1:].any()
-    if moved_tops and settings.get("n_trials") == 0:
+    if moved_tops and n_trials == 0:
         raise ValueError("top_uncertainty: needs n_trials of 1 or more, got 0")
     tables = T.to_tables(catalog)
     picks, places, events = _collect(tables, stations)
@@ -201,7 +184,7 @@ def invert_velocity_model(
         | {"offsets": np.append(events["first"], len(picks)).astype(np.int64)},
         columns(picks, "time", "uncertainty")
         | {n: picks[n].to_numpy(dtype=np.int64) for n in ("station", "phase")},
-        **settings,
+        **options,
     )
     start = {f"start_{n}": layers[n] for n in _LAYERS[1:]}
     of = ("", "_uncertainty", "_spread", "_resolution")

@@ -3,16 +3,14 @@ Readers and writers of NonLinLoc text and binary files: control files,
 NLLOC_OBS observations, hypocenter-phase (``.hyp``) files, scatter
 (``.scat``) files and grid headers.
 
-`read_control()`, `read_obs()`, `read_hyp()`, `read_scatter()` and
-`read_grid_header()` read one file as written (raw);
-`read_control_inputs()` and `read_obs_inputs()` read a control or
-observation file as the arguments of
-`seis.locate.nonlinloc.locate_arrays()` (analysis-ready). A reader takes a
-``path`` (a path, ``bytes`` or a file object, compressed or not) or
-``text=`` (not the binary scatter files). Writers take the readers'
-columns and write to ``path`` last: a path (written atomically) or a
-binary file object. NonLinLoc grids are read and written by
-`seis.io.read_grid()` and `seis.io.write_grid()`.
+`read_inputs()` reads a control file, with the observations that it names, as
+the inputs of `seis.locate.nonlinloc.locate()`, and `write_obs()` writes the
+picks of a catalog. `read_control()`, `read_obs()`, `read_hyp()`,
+`read_scatter()` and `read_grid_header()` read one file as written (raw). A
+reader takes a ``path`` (a path, ``bytes`` or a file object, compressed or
+not) or ``text=`` (not the binary scatter files). Writers take the ``path``
+last: a path (written atomically) or a binary file object. NonLinLoc grids are
+read and written by `seis.io.read_grid()` and `seis.io.write_grid()`.
 
 Times are float seconds since 1970-01-01 (UTC, no leap seconds).
 Coordinates, lengths and velocities read from or written to the files are
@@ -23,12 +21,20 @@ fields as written.
 
 from __future__ import annotations
 
+from glob import glob
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
 from seis._seis import common as _common
 from seis._seis import nonlinloc as _nll
+from seis.core import tables as T
+from seis.core._objects import unique_keys
+from seis.core.grid import _label_codes
+from seis.core.select import phase_kind
+from seis.core.stations import StationsLike
+from seis.core.times import epoch_seconds, to_datetime64
 from seis.io._source import (
     is_path,
     open_source,
@@ -37,7 +43,7 @@ from seis.io._source import (
     write_bytes,
     write_text,
 )
-from seis.locate.nonlinloc.core import _model_error_replaced
+from seis.locate.nonlinloc import _catalog
 
 CONTROL_FIELDS = {k: tuple(v) for k, v in _nll.CONTROL_FIELDS.items()}
 """Field names of the parsed control statements, by keyword."""
@@ -87,8 +93,8 @@ def read_control(
     list of (str, dict)
         `(keyword, fields)` of each statement, in file order, with the
         values as written (NonLinLoc's km and km/s: a syntax tree of the
-        file, which `write_control()` writes back; `read_control_inputs()`
-        gives the inputs in m and m/s).
+        file, which `write_control()` writes back; `read_inputs()` gives the
+        inputs of `seis.locate.nonlinloc.locate()`).
 
     Raises
     ------
@@ -118,82 +124,194 @@ def write_control(statements, path) -> None:
     write_text(path, _nll.format_control([(k, dict(v)) for k, v in statements]))
 
 
-def read_control_inputs(path=None, *, text: str | None = None, root=None) -> dict:
+def read_inputs(path, root=None) -> tuple[T.EventTables, pd.DataFrame, dict]:
     """
-    Read a control file as the arguments of this package's functions.
+    Read a control file as the inputs of `seis.locate.nonlinloc.locate()`.
 
-    Comments and ``INCLUDE`` statements are read as `read_control()` reads
-    them.
+    It reads the observations that the file names (``LOCFILES``) too. The
+    velocity model or the travel-time grids you read on their own:
+
+    ```python
+    import seis.io as sio
+    import seis.locate.nonlinloc as nll
+
+    catalog, stations, options = nll.io.read_inputs("nlloc.in")
+    model = sio.read_velocity_model("nlloc.in", "nonlinloc.layer")
+    located = nll.locate(catalog, stations, model, **options)
+    ```
 
     Parameters
     ----------
-    path : str, os.PathLike, bytes or file object, optional
+    path : str, os.PathLike, bytes or file object
         Control file: a path, its contents, or a binary or text file object
-        (compressed or not); give ``path`` or ``text``.
-    text : str, optional
-        Control-file text, instead of ``path``.
+        (compressed or not).
     root : str or Path, optional
-        Directory of relative ``INCLUDE`` paths, as in `read_control()` (by
-        default the current directory for a path, NLLoc's working
-        directory).
+        Directory of the relative paths in the file (``INCLUDE`` and
+        ``LOCFILES``). By default the current directory for a path, NLLoc's
+        working directory; contents with a relative path need it.
 
     Returns
     -------
-    dict
-        ``layers`` (``(n, 7)``: depth (m), vp (m/s), vp gradient (1/s), vs
-        (m/s), vs gradient (1/s), density (kg/m³; g/cm³ in the file),
-        density gradient (kg/m³ per m)),
-        ``model_grid`` (shape, origin and spacing (m), grid type; or None),
-        ``mode`` and ``angles`` (``GTMODE``), ``station`` and
-        ``station_xyz`` (``GTSRCE``, m), ``projection``
-        (``TRANS``, a `seis.core.proj.Projection`; the identity for
-        ``NONE`` or no ``TRANS``), ``qual2err`` (``LOCQUAL2ERR``), ``phase_ids``
-        (``LOCPHASEID``) and ``locate``: keyword arguments of
-        `locate_arrays()` from the ``LOC*`` statements and ``TRANS``,
-        ``search_grid`` (``LOCGRID``, m), ``vp_vs_ratio`` (a positive
-        ``LOCMETH`` Vp/Vs ratio, else None), ``sigma_time`` (None where a
-        ``LOCGAU2`` takes the place of ``LOCGAU``'s, as in NLLoc) and
-        ``phase_ids`` (empty without ``LOCPHASEID``, as in NLLoc) included, or
-        None if ``LOCGRID`` or ``LOCSEARCH`` is missing.
+    catalog : seis.core.tables.EventTables
+        The events of the observations, by their ``PUBLIC_ID`` or else their
+        number, with their picks. A pick that NLLoc does not use, of a ``*`` or
+        ``$`` phase, a ``BOX`` error, the weight 0 or a ``LOCEXCLUDE``, is
+        rejected.
+    stations : pandas.DataFrame
+        The stations (``GTSRCE``): ``network``, ``station``, ``location``,
+        ``latitude``, ``longitude`` (degrees) and ``elevation`` (m). A label
+        ``NET_STA_LOC`` is the three codes, any other a station code.
+    options : dict
+        Options of `seis.locate.nonlinloc.locate()`: those of the ``LOC*``
+        statements and ``TRANS``.
 
     Raises
     ------
     FileNotFoundError
-        An ``INCLUDE`` file is missing.
+        A file that the control file names is missing.
     ValueError
-        A statement does not parse or has a bad value.
-
-    Examples
-    --------
-    Locate the picks of an NLLOC_OBS file as NLLoc's control file says:
-
-    ```python
-    from glob import glob
-
-    import seis.io as sio
-    import seis.locate.nonlinloc as nll
-
-    control = nll.io.read_control_inputs("nlloc.in")
-    picks = nll.io.read_obs_inputs(
-        "picks.obs",
-        qual2err=control["qual2err"],
-        phase_ids=control["phase_ids"],
-    )
-    grids = [sio.read_grid(p) for p in sorted(glob("time/*.time.hdr"))]
-    out = nll.locate_arrays(**picks, grids=grids, **control["locate"])
-    ```
+        For a statement that does not parse, and for one that changes the
+        locations and that `locate()` has no counterpart of, such as
+        ``LOCINCLUDE``; the message names it.
     """
-    out = _nll.control_inputs(source_text(path, text=text), root=_root(path, root))
-    loc = out["locate"]
-    if loc is not None:
-        loc["search_grid"] = (
-            loc.pop("search_shape"),
-            loc.pop("search_origin"),
-            loc.pop("search_spacing"),
+    root = _root(path, root)
+    c = _nll.control_inputs(source_text(path), root=root)
+    projection = c["projection"]
+    if projection.kind == "identity":
+        raise ValueError(
+            "TRANS: the file has none (or NONE), which gives the stations no "
+            "latitudes and longitudes"
         )
-        if _model_error_replaced(loc["method"], loc["gau2"]):
-            loc["sigma_time"] = None  # as NLLoc: LOCGAU2 takes its place
-    return out
+    if not c["station"]:
+        raise ValueError("GTSRCE: the file has no stations")
+    if c["obs_type"] != "NLLOC_OBS":
+        raise ValueError(f"LOCFILES: seis reads NLLOC_OBS, not {c['obs_type']}")
+    files = Path(root or ".") / c["obs_files"]
+    paths = sorted(glob(str(files)))
+    if not paths:
+        raise FileNotFoundError(f"LOCFILES: no file {files}")
+    phase_ids = c["phase_ids"]
+    obs = [read_obs(p, qual2err=c["qual2err"], phase_ids=phase_ids) for p in paths]
+    lat, lon = projection.to_latlon(c["station_xyz"][:, 0], c["station_xyz"][:, 1])
+    stations = _codes(c["station"]).assign(
+        latitude=lat, longitude=lon, elevation=-c["station_xyz"][:, 2]
+    )
+    params = c["params"]
+    # LOCGAU is for GAU_ANALYTIC, and LOCGAU2 for the EDT methods
+    analytic = params["method"] == "GAU_ANALYTIC"
+    del params["model_uncertainty" if analytic else "sigma_time"]
+    names = ("vp_vs_ratio", "model_uncertainty", "min_picks")
+    options = {
+        **{k: params.pop(k) for k in names if k in params},
+        "delays": _delays(c["delays"], c["station"]),
+        "settings": params
+        | {
+            "projection": projection,
+            "search_grid": (
+                tuple(c["search_shape"]),
+                tuple(c["search_origin"]),
+                tuple(c["search_spacing"]),
+            ),
+        },
+    }
+    return _events(obs, c["exclude"]), stations, options
+
+
+def _codes(labels) -> pd.DataFrame:
+    """The network, station and location of station ``labels``
+    (`seis.core.grid.station_label()`)."""
+    return pd.DataFrame(
+        [_label_codes(label) for label in labels],
+        columns=["network", "station", "location"],
+        dtype="str",
+    )
+
+
+def _delays(
+    delays: list[tuple[str, str, float]], labels: list[str]
+) -> list[tuple[str, str, float]]:
+    """
+    Delays by grid label (``LOCDELAY``) as `locate()` takes them, by station: the
+    ``labels`` (``GTSRCE``) of a station must have the same. NLLoc takes the first
+    of a label that fits a pick, by its code or as P or S, so their order stays.
+    """
+    given: dict[str, dict[str, float]] = {}
+    for label, phase, value in delays:
+        given.setdefault(label, {}).setdefault(phase, value)
+    out: dict[str, dict[str, float]] = {}
+    codes = _codes(labels)
+    for label, network, name in zip(
+        labels, codes["network"], codes["station"], strict=True
+    ):
+        station = f"{network}.{name}" if network else name
+        own = given.get(label, {})
+        if out.setdefault(station, own) != own:
+            raise ValueError(
+                f"LOCDELAY: the locations of {station} have different delays; locate() "
+                "has one for a station and phase"
+            )
+    return [(name, *delay) for name, own in out.items() for delay in own.items()]
+
+
+def _events(files: list[dict], exclude: list[tuple[str, str]]) -> T.EventTables:
+    """The catalog of the observations of ``files`` (`read_obs()`); the picks of
+    ``exclude`` (label or its beginning, phase or ``*``) are rejected."""
+    public = [name for d in files for name in d["public_id"]]
+    ids = pd.Series(
+        unique_keys([name or str(i + 1) for i, name in enumerate(public)]),
+        dtype="str",
+    )
+    counts = np.concatenate([np.diff(d["offsets"]) for d in files])
+    d = {
+        name: np.concatenate([np.asarray(f[name]) for f in files])
+        for name in files[0]
+        if name not in ("offsets", "public_id")
+    }
+    label, phase = pd.Series(d["station"], dtype="str"), pd.Series(d["phase"])
+    out = (d["error_type"] == "BOX") | (d["error"] >= _NO_ERROR) | (d["weight"] == 0.0)
+    out |= phase.str.startswith(("*", "$")).to_numpy()
+    for beginning, code in exclude:
+        out |= (label.str.startswith(beginning) & phase.isin([code])).to_numpy() | (
+            label.str.startswith(beginning).to_numpy() & (code == "*")
+        )
+
+    def refuse(bad: np.ndarray, what: str) -> None:
+        bad = np.flatnonzero(bad & ~out)
+        if len(bad):
+            raise ValueError(
+                f"LOCFILES: the {phase[bad[0]]} pick of {label[bad[0]]} has {what}"
+            )
+
+    refuse(d["weight"] != 1.0, "a weight between 0 and 1: give it 1 or 0")
+    refuse(d["error"] == 0.0, "an error of 0 s: give it a larger one")
+    refuse(
+        pd.Series(d["instrument"]).str.startswith("*").to_numpy(),
+        "no absolute time (an instrument with *): take it out",
+    )
+    picks = _codes(label).assign(
+        event_id=np.repeat(ids.to_numpy(dtype=object), counts),
+        time=to_datetime64(d["time"]),
+        channel=pd.Series(d["component"], dtype="str").replace("?", ""),
+        phase_hint=phase.str.lstrip("*$"),
+        uncertainty=np.where(out, np.nan, d["error"]),
+        onset=pd.Series(d["onset"]).map(_ONSETS).fillna(""),
+        polarity=pd.Series(d["first_motion"]).map(_MOTIONS).fillna(""),
+        evaluation_status=np.where(out, "rejected", ""),
+    )
+    return T.to_tables({"events": pd.DataFrame({"event_id": ids}), "picks": picks})
+
+
+#: The smallest error (s) that NLLoc takes as "do not use".
+_NO_ERROR = 9998.0
+
+#: Onsets and first motions of NLLOC_OBS files, as catalogs name them.
+_ONSETS = {"i": "impulsive", "e": "emergent"}
+_MOTIONS = {"U": "positive", "+": "positive", "D": "negative", "-": "negative"} | {
+    "c": "positive",
+    "C": "positive",
+    "u": "positive",
+    "d": "negative",
+}
 
 
 def read_obs(
@@ -204,12 +322,9 @@ def read_obs(
 
     Phases are kept as written. ``QUAL`` errors are quality classes, turned
     into errors by ``qual2err`` as NLLoc reads them (``error_type`` ``GAU``
-    and the class's error, which `write_obs()` writes back as such); a
+    and the class's error); a
     negative ``GAU`` error takes the class 0 error for P phases and the
     class 1 error otherwise, where ``phase_ids`` decides which codes are P.
-    `read_obs_inputs()` gives the columns that
-    `seis.locate.nonlinloc.locate_arrays()` takes, and `write_obs()` writes
-    these columns back.
 
     Parameters
     ----------
@@ -241,146 +356,55 @@ def read_obs(
     return text_arrays(_nll.parse_obs(text, qual2err=qual2err, phase_ids=phase_ids))
 
 
-def read_obs_inputs(
-    path=None, *, text: str | None = None, qual2err=None, phase_ids=None
-) -> dict:
+def write_obs(catalog, stations: StationsLike, path) -> None:
     """
-    Read an NLLOC_OBS file as the pick arguments of
-    `seis.locate.nonlinloc.locate_arrays()`.
+    Write the picks that `seis.locate.nonlinloc.locate()` uses as an NLLOC_OBS
+    observation file.
 
-    The picks are those of `read_obs()`, as NLLoc uses them: a pick
-    with a ``BOX`` error has weight 0 (NLLoc ignores it). Pass the result
-    straight on: ``nll.locate_arrays(**nll.io.read_obs_inputs(path),
-    grids=grids, ...)``.
+    Each event has its id as ``PUBLIC_ID``, and each pick the label
+    ``NET_STA_LOC`` of its station, as the travel-time grids that
+    `seis.locate.nonlinloc.travel_time_grids()` writes. Times are to 0.1 ms
+    and errors to three digits. A pick without an uncertainty has the 0.05 s
+    of `locate()`, and an event without picks is left out.
 
     Parameters
     ----------
-    path : str, os.PathLike, bytes or file object, optional
-        Observation file: a path, its contents, or a binary or text file
-        object (compressed or not); give ``path`` or ``text``.
-    text : str, optional
-        Observation text, instead of ``path``.
-    qual2err : sequence of float, optional
-        Error (s) of each quality class (``LOCQUAL2ERR``), as for
-        `read_obs()`.
-    phase_ids : sequence of (str, list of str), optional
-        ``(phase, [codes])`` pairs (``LOCPHASEID``), as for
-        `read_obs()`.
-
-    Returns
-    -------
-    dict
-        ``station``, ``phase``, ``instrument`` (pandas ``str`` arrays), ``time`` (s
-        since 1970), ``error`` (s), ``weight`` and ``offsets``: the
-        arguments of the same names of `seis.locate.nonlinloc.locate_arrays()`.
-    """
-    text = source_text(path, text=text)
-    return text_arrays(_nll.obs_inputs(text, qual2err=qual2err, phase_ids=phase_ids))
-
-
-def write_obs(
-    station,
-    phase,
-    time,
-    error,
-    offsets,
-    path,
-    *,
-    instrument=None,
-    component=None,
-    onset=None,
-    first_motion=None,
-    error_type=None,
-    coda_duration=None,
-    amplitude=None,
-    period=None,
-    weight=None,
-    public_id=None,
-) -> None:
-    """
-    Write picks as an NLLOC_OBS observation file.
-
-    The columns are those of `read_obs()`, so ``write_obs(**read_obs(other),
-    path=path)`` copies a file, to the format's precision (0.1 ms and three
-    significant digits of the error). Each event gets its ``PUBLIC_ID``
-    line (if it has one), its picks and a blank line.
-
-    Parameters
-    ----------
-    station : sequence of str
-        Station label of each pick (``NET_STA_LOC``, see
-        `seis.core.grid.station_label()`).
-    phase : sequence of str
-        Phase of each pick.
-    time : array_like of float
-        Pick time (s since 1970).
-    error : array_like of float
-        Pick error (s; a quality class for ``QUAL`` errors).
-    offsets : array_like of int
-        Event offsets: event ``i`` is picks ``offsets[i]:offsets[i + 1]``.
+    catalog : Catalog, Event or EventTables
+        An ObsPy or pydantic catalog or event, or event tables.
+    stations : Inventory or pandas.DataFrame
+        The stations, as for `locate()`.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
-    instrument : sequence of str, optional
-        Instrument (``"?"`` if not given).
-    component : sequence of str, optional
-        Component (``"?"`` if not given).
-    onset : sequence of str, optional
-        Onset (``"?"`` if not given).
-    first_motion : sequence of str, optional
-        First motion (``"?"`` if not given).
-    error_type : sequence of str, optional
-        Error type (``"GAU"`` if not given).
-    coda_duration : array_like of float, optional
-        Coda duration (s; -1 if not given).
-    amplitude : array_like of float, optional
-        Amplitude (written as given; -1 if not given).
-    period : array_like of float, optional
-        Period (s; -1 if not given).
-    weight : array_like of float, optional
-        Prior weight (1 if not given).
-    public_id : sequence of str or None, optional
-        Public id of each event (none if not given).
 
     Raises
     ------
     ValueError
-        If the columns differ in length, the offsets are invalid, an event
-        has no picks (the format has no empty events) or more than 2,000
-        (``LIMITS["max_picks"]``), a text field is empty or not printable
-        ASCII, a station is named ``PUBLIC_ID``, ``QUALITY`` or
-        ``FOCALMECH`` (read as directives), a number is not finite or too
-        large for the format, a ``GAU`` error is negative (the format reads
-        that as the error of the phase's quality class) or a time falls
-        outside the years 0-9999.
-
-    Notes
-    -----
-    A ``QUAL`` error is a quality class: it reads back as the error of that
-    class (``qual2err``), as NLLoc reads it. Coda durations, amplitudes and
-    periods below 1e-30 read back as -1 (not given).
+        For what the format cannot hold, such as an id that is not ASCII.
     """
+    tables = T.to_tables(catalog)
+    picks, _ = _catalog.collect(tables, stations, 0.05)
+    event = picks["event"].to_numpy(dtype=np.int64)
+    rows = np.unique(event)
+    hint = picks["phase_hint"].astype(str).str.strip()
+    ids = tables.events["event_id"].to_numpy(dtype=object)[rows]
     text = _nll.format_obs(
-        station,
-        phase,
-        np.asarray(time, dtype=np.float64),
-        np.asarray(error, dtype=np.float64),
-        np.asarray(offsets, dtype=np.int64),
-        instrument=instrument,
-        component=component,
-        onset=onset,
-        first_motion=first_motion,
-        error_type=error_type,
-        coda_duration=_floats(coda_duration),
-        amplitude=_floats(amplitude),
-        period=_floats(period),
-        weight=_floats(weight),
-        public_id=None if public_id is None else list(public_id),
+        picks["label"].tolist(),
+        hint.where(phase_kind(hint) != "", picks["phase"]).tolist(),
+        epoch_seconds(picks["time"].to_numpy()),
+        picks["error"].to_numpy(dtype=np.float64),
+        np.append(np.searchsorted(event, rows), len(picks)).astype(np.int64),
+        component=picks["channel"].replace("", "?").tolist(),
+        onset=picks["onset"]
+        .map({v: k for k, v in _ONSETS.items()})
+        .fillna("?")
+        .tolist(),
+        first_motion=picks["polarity"]
+        .map({"positive": "U", "negative": "D"})
+        .fillna("?")
+        .tolist(),
+        public_id=ids.tolist(),
     )
     write_text(path, text)
-
-
-def _floats(values) -> np.ndarray | None:
-    return None if values is None else np.asarray(values, dtype=np.float64)
 
 
 def read_hyp(path=None, *, text: str | None = None) -> list[dict]:
@@ -501,11 +525,10 @@ def read_grid_header(path=None, *, text: str | None = None) -> dict:
 __all__ = [
     "CONTROL_FIELDS",
     "read_control",
-    "read_control_inputs",
     "read_grid_header",
     "read_hyp",
+    "read_inputs",
     "read_obs",
-    "read_obs_inputs",
     "read_scatter",
     "write_control",
     "write_obs",

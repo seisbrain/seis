@@ -15,6 +15,7 @@ from seis.core import tables as T
 from seis.core.stations import StationLookup, StationsLike
 from seis.core.times import to_datetime64, to_utcdatetimes
 from seis.exceptions import ProgramError
+from seis.locate._failed import output_results, warn_not_located
 from seis.locate.hypoinverse import SETTINGS, _catalog
 from seis.test.reference._programs import run_program
 from seis.test.reference._workdir import working_directory
@@ -328,12 +329,17 @@ def locate(
         for res in archive
         if res.event_id is not None and 1 <= res.event_id <= n_events
     }
-    left = _catalog.not_located(
-        inputs,
-        {e: "not located by Hypoinverse" for e in range(n_events) if e not in located},
+    ids = inputs.events["event_id"]
+    failed = {
+        ids.iloc[e]: "not located by Hypoinverse"
+        for e in range(n_events)
+        if e not in located
+    }
+    warn_not_located(failed)
+    results = _results(inputs, located, pick_rows)
+    return output_results(
+        catalog, inputs.tables, results, _catalog.PROGRAM, "Hypoinverse", failed
     )
-    results = _results(inputs, located, pick_rows) | {"events": left}
-    return T.output_results(catalog, inputs.tables, results)
 
 
 def _results(inputs: _catalog.Inputs, located: dict, pick_rows: dict) -> dict:

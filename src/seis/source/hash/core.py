@@ -14,6 +14,7 @@ from seis._seis import hash as _hash
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import as_1d, positive
+from seis.core._failed import output_results
 from seis.core._params import (
     Defaults,
     check_given,
@@ -24,7 +25,6 @@ from seis.core.stations import StationsLike
 from seis.core.velocity import layer_nodes
 from seis.source.hash._catalog import (
     PROGRAM,
-    Inputs,
     check_sp_ratios,
     collect,
     mechanism_rows,
@@ -221,7 +221,9 @@ def run(
     )
     ev, obs = inputs.events, inputs.observations
     if not len(ev):
-        return _result(catalog, inputs, {}, inputs.skipped)
+        return output_results(
+            catalog, inputs.tables, {}, PROGRAM, _NOTE, inputs.skipped
+        )
     if tables and farthest == math.inf and obs["distance"].max() > reach:
         reach = float(obs["distance"].max())
         tables = [takeoff_table(m, dep2, reach) for m in model_list]
@@ -271,43 +273,12 @@ def run(
     notes = [a + b for a, b in zip(ring, fixed, strict=True)]
     rows = mechanism_rows(inputs, _solutions(out), notes)
     results = {"focal_mechanisms": rows}
-    return _result(catalog, inputs, results, inputs.skipped | failed)
+    failed = inputs.skipped | failed
+    return output_results(catalog, inputs.tables, results, PROGRAM, _NOTE, failed)
 
 
 #: How the comment of an event without a mechanism begins.
 _NOTE = "HASH: no mechanism in this run"
-
-
-def _result(catalog, inputs: Inputs, results: dict, failed: dict[str, str]):
-    """The ``catalog`` with the ``results`` and a comment for each event of
-    ``failed`` (by id, why it has no mechanism), and without the comments that an
-    earlier run gave the events."""
-    results["events"] = T.new_rows(
-        "events",
-        PROGRAM,
-        event_id=list(failed),
-        comments=[(f"{_NOTE} ({why})",) for why in failed.values()],
-    )
-    out = T.output_results(catalog, inputs.tables, results)
-    fails = inputs.tables.events["event_id"].isin(list(failed))
-
-    def kept(comments, fails: bool) -> list:
-        texts = [str(getattr(c, "text", c)) for c in comments]
-        own = [i for i, text in enumerate(texts) if text.startswith(_NOTE)]
-        stale = own[:-1] if fails else own
-        return [c for i, c in enumerate(comments) if i not in stale]
-
-    if isinstance(out, T.EventTables):
-        events = out.events
-        cells = [
-            tuple(kept(c, f)) for c, f in zip(events["comments"], fails, strict=True)
-        ]
-        if cells != events["comments"].tolist():
-            out = out.replace(events=events.assign(comments=cells))
-    else:  # (the lists of the events are the result's own)
-        for event, f in zip(T.events_of(out), fails, strict=True):
-            event.comments[:] = kept(event.comments, f)
-    return out
 
 
 def _failure(out: dict, i, options: dict) -> str:

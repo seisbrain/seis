@@ -60,9 +60,9 @@ def timed(*targets: tuple[object, str]) -> Generator[list[float]]:
     yielded. The functions must not call each other.
 
     With a reference wrapper's ``run_program`` this is the time of the
-    original's processes (scope ``native``); with a seis program's
-    ``<verb>_arrays`` (or its binding's functions) that of the work in
-    Rust behind the Python API (scope ``engine``).
+    original's processes (scope ``native``); with the functions of a seis
+    program's binding that of the work in Rust behind the Python API (scope
+    ``engine``).
     """
     spent = [0.0]
     saved = [getattr(obj, name) for obj, name in targets]

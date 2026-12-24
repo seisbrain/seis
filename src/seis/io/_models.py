@@ -205,7 +205,7 @@ def _layers(text: str) -> np.ndarray:
     lines = [line for key, line in statements if key == "LAYER"]
     if not lines:
         raise ValueError("no LAYER statements")
-    return _nll.control_inputs("\n".join(lines))["layers"]
+    return _nll.control_layers("\n".join(lines))
 
 
 def _sniff_layer(src: Source, kind: str | None) -> bool:

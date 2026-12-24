@@ -361,9 +361,6 @@ def test_nothing_is_copied_and_the_limits_are_read_only():
         assert out["_input_addresses"] == {"data": view.ctypes.data}
         for name in ("slope", "semblance"):
             assert out[name].flags.owndata is False and out[name].base is not None
-    assert dict(wf.SLOPE_LIMITS) == _slopes.LIMITS
-    with pytest.raises(TypeError):
-        wf.SLOPE_LIMITS["max_slopes"] = 1  # ty: ignore[invalid-assignment]
     bad = {**WINDOWS, "window_channels": -1}
     # one number read as 1e11 of them: refused before any work
     huge = np.broadcast_to(1.0, (1_000_000, 100_000))

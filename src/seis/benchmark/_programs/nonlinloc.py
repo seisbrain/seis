@@ -46,8 +46,9 @@ def _search(size):
     ):
         with contextlib.suppress(_ControlFilesWritten):
             reference.locate(ds.catalog, ds.inventory, ds.model, workdir=wd)
-        inputs = nll.io.read_control_inputs(Path(wd) / "nll_P.in")
-    return inputs["projection"], inputs["locate"]["search_grid"]
+        _, _, options = nll.io.read_inputs(Path(wd) / "nll_P.in", root=wd)
+    settings = options["settings"]
+    return settings["projection"], settings["search_grid"]
 
 
 def setup(case, size):
@@ -64,8 +65,7 @@ def run_seis(case, inputs, threads):
             ds.catalog,
             ds.inventory,
             ds.model,
-            projection=projection,
-            search_grid=search_grid,
+            settings={"projection": projection, "search_grid": search_grid},
         )
     return {"engine": engine[0]}
 

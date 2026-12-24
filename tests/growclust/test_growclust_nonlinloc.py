@@ -17,7 +17,7 @@ from seis.core.grid import projection_of, station_label, travel_time
 from seis.core.proj import Projection
 from seis.core.velocity import layered_model, layered_to_grid, velocity_grid
 from seis.locate.growclust import relocate
-from seis.locate.nonlinloc import travel_time_angle_grids, travel_time_grids
+from seis.locate.nonlinloc import travel_time_grids
 from seis.warnings import (
     FitFailedWarning,
     LocationFailedWarning,
@@ -200,7 +200,7 @@ def test_a_three_d_velocity_model():
     assert err3 < 0.9 * err1 and h3 < 0.75 * h1, (err3, err1, h3, h1)
     assert res3["summary"]["rms_p"] < 0.85 * res1["summary"]["rms_p"]
     # The same with grids of times and angles, whose times are used.
-    again = travel_time_angle_grids(ex.inventory, ex.model)
+    again = travel_time_grids(ex.inventory, ex.model, angles=True)
     _, res = with_arrays(relocate, *args, differential_times=dts, grids=again)
     for name in ("latitude", "longitude", "depth"):
         np.testing.assert_array_equal(res["events"][name], res3["events"][name])

@@ -681,8 +681,8 @@ def polarity(
     _pick.polarity([], none, none.astype(np.int64), none, **params)  # (checks them)
     rows = C.read_picks(picks)
     around = (
-        _POLARITY.value("noise_length", noise_length),
-        _POLARITY.value("window_length", window_length),
+        _POLARITY["noise_length"] if noise_length is None else noise_length,
+        _POLARITY["window_length"] if window_length is None else window_length,
     )
     p = C.plan(_lanes.lanes(waveforms), rows, around)
 

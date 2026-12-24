@@ -15,9 +15,11 @@ import seis.associate.real as real
 import seis.locate.growclust as grow
 import seis.locate.hypodd as hdd
 import seis.locate.hypoinverse as hypo
+import seis.locate.nonlinloc as nll
 import seis.source.hash as hash
+import seis.source.isola as isola
 import seis.waveform as wf
-from seis import catalog, detect, examples, locate, source, surface
+from seis import catalog, detect, examples, greens, locate, source, surface
 from seis.core import geo, velocity
 from seis.warnings import LocationFailedWarning
 
@@ -95,6 +97,60 @@ def test_picks_to_double_differences(network):
     origins = origins_of(moved, "hypodd")
     assert len(origins) == len(ex.truth)
     assert_near(origins, ex.truth, 50, 0.01)
+
+
+def test_picks_to_probabilities_to_double_differences(network):
+    """Octo, NonLinLoc, HypoDD with catalog times."""
+    ex, picks = network
+    found = octo.associate(picks, ex.inventory, ex.model)
+    located = nll.locate(found, ex.inventory, ex.model)
+    times = locate.catalog_differential_times(located)
+    moved = hdd.relocate(located, ex.inventory, ex.model, differential_times=times)
+    assert len(origins_of(located, "nonlinloc")) == len(ex.truth)
+    origins = origins_of(moved, "hypodd")
+    assert len(origins) == len(ex.truth)
+    # (travel-time grids of 500 m make the origin times 0.014 s early, of 250 m half)
+    assert_near(origins, ex.truth, 100, 0.02)
+
+
+def test_records_and_picks_to_a_moment_tensor():
+    """NonLinLoc's place and time of an earthquake, ISOLA with its records."""
+    model = velocity.layered_model(
+        [0.0, 3000.0, 25_000.0],
+        [5000.0, 6200.0, 7800.0],
+        [2900.0, 3600.0, 4400.0],
+        density=[2500.0, 2800.0, 3300.0],
+        qp=[300.0, 600.0, 1000.0],
+        qs=[150.0, 300.0, 500.0],
+    )
+    ex = examples.make_synthetic(
+        n_events=1, n_stations=6, model=model, station_radius=40_000.0, seed=2
+    )
+    true = ex.truth.iloc[0]
+    store = greens.hspec96.compute(
+        model,
+        source_depths=true["depth"] + np.array([-500.0, 0.0, 500.0]),
+        distances=np.arange(5e3, 60e3, 500.0),
+        sampling_rate=2.0,
+        duration=120.0,
+        lead=15.0,
+    )
+    tensor = source.double_couple_tensor(30.0, 60.0, 90.0, 1e15)
+    place = true["latitude"], true["longitude"], true["depth"], true["time"]
+    records = greens.seismograms(
+        store, greens.source(*place, moment_tensor=tensor), ex.inventory
+    )
+    located = nll.locate(ex.catalog, ex.inventory, model)
+    band = dict(freqmin=0.02, freqmax=0.1, window_length=60.0)
+    solved = isola.moment_tensors(located, ex.inventory, model, records, **band)
+    assert_near(origins_of(located, "nonlinloc"), ex.truth, 300, 0.05)
+    best = solved.focal_mechanisms.query("preferred")
+    off = source.kagan_angle(
+        *best[["strike_1", "dip_1", "rake_1"]].to_numpy(float).T, 30.0, 60.0, 90.0
+    )
+    assert len(best) == 1 and off[0] < 5
+    mw = solved.magnitudes["mag"].iloc[-1]
+    assert mw == pytest.approx(source.moment_magnitude(1e15), abs=0.05)
 
 
 def test_records_to_more_events():

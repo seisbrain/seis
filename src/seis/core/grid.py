@@ -29,8 +29,7 @@ location PDFs) is a patch that follows one convention, checked by
   another unit. Every other type is memory-mapped as the file holds it:
   angle grids hold NonLinLoc's packed float32 angle words, and the
   ``PROB_DENSITY`` files of NLLoc's grid search a density per km³ (not
-  SI), where `seis.locate.nonlinloc.pdf_grid()` gives its logarithm, per
-  m³.
+  SI).
 - **attrs**: ``grid_type`` (one of `GRID_TYPES`), ``projection`` (the
   lossless text of `~~seis.core.proj.Projection`, see `projection_of()`),
   ``nll_transform`` (NonLinLoc's ``TRANSFORM`` line, when NonLinLoc can
@@ -139,9 +138,22 @@ def station_label(network: str, station: str, location: str = "") -> str:
     Returns
     -------
     str
-        The label ``NET_STA_LOC``.
+        The label ``NET_STA_LOC``, or the station code alone without a network
+        and location.
     """
+    if not network and not location:
+        return station
     return f"{network}_{station}_{location or '--'}"
+
+
+def _label_codes(label: str) -> tuple[str, str, str]:
+    """The network, station and location of a `station_label()`; a label of
+    another form is the station code."""
+    codes = label.split("_")
+    if len(codes) != 3:
+        return "", label, ""
+    network, station, location = codes
+    return network, station, "" if location == "--" else location
 
 
 def _floats(name: str, values, n: int) -> tuple[float, ...]:

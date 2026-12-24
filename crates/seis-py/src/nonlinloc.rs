@@ -23,25 +23,22 @@ use seis_nonlinloc::angles::AngleValues;
 use seis_nonlinloc::control::{Control, Statement, Value};
 use seis_nonlinloc::grid::GridValues;
 use seis_nonlinloc::hyp::{HypEvent, PHASE_VALUES, parse_hyp as rs_parse_hyp};
-use seis_nonlinloc::locate::{
-    MAX_ARRIVALS, MAX_EVENTS, MAX_OCTREE_NODES, MAX_SCATTER, MAX_SEARCH_NODES, SearchInfo,
-};
+use seis_nonlinloc::locate::{MAX_ARRIVALS, MAX_EVENTS, SearchInfo};
 use seis_nonlinloc::{
-    Arrival, DuplicatePolicy, Events, Exclude, Gaussian2, GridGeometry, Layer, LocateConfig,
-    Locations, MAX_GRID_NODES, Method, ModelGridType, NllError, ObsOptions, OctTreeParams,
-    PhaseIds, Picks, Projection, Search, Station, StationDelay, TimeGridMode, TimeGridOptions,
-    TravelTimeGrid, WaveType,
+    Arrival, Events, Gaussian2, GridGeometry, Layer, LocateConfig, Locations, Method,
+    ModelGridType, NllError, ObsOptions, OctTreeParams, PhaseIds, Picks, Projection, Search,
+    Station, StationDelay, TimeGridMode, TimeGridOptions, TravelTimeGrid, WaveType,
 };
 use std::path::PathBuf;
 
 use numpy::ndarray::{Array1, Array2, ArrayView3};
 use numpy::{IntoPyArray, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3};
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyBytes, PyDict, PyList, PyTuple};
+use pyo3::types::{PyBytes, PyDict, PyList};
 
 use crate::common::grid::{Grid3, geometry, shape3};
 use crate::common::proj::PyProjection;
-use crate::common::settings::{Setting, Settings, apply, choice, choice_name, dump, expected};
+use crate::common::settings::{Setting, Settings, apply, dump, expected};
 use crate::common::units::{Metres, km, m, to_m};
 use crate::common::{
     Addresses, Built, Columns, MAX_ROWS, Strings, Text, Unlocked, columns, detach, detach_serial,
@@ -170,12 +167,11 @@ impl<T> OneOrMany<T> {
 /// ``<directory>/<prefix>.<phase>.<station>.time`` (and ``.angle``) with
 /// the ``TRANSFORM`` line of ``projection`` (a ``Projection`` NonLinLoc can
 /// express; ``NONE`` without one) in the headers, and the dict holds that
-/// ``root`` instead of arrays. ``solver`` is ``"plfd"`` (Podvin-Lecomte finite differences,
-/// the original's method; the default) or ``"fmm"`` (fast marching).
+/// ``root`` instead of arrays.
 #[pyfunction]
 #[pyo3(signature = (
     model, origin, spacing, station, station_xyz, *, phase, mode=None, angles=None,
-    max_memory=None, directory=None, prefix=None, projection=None, solver=None,
+    max_memory=None, directory=None, prefix=None, projection=None,
     _debug_input_addresses=false
 ))]
 #[allow(clippy::too_many_arguments)]
@@ -189,11 +185,10 @@ fn grid2time<'py>(
     phase: OneOrMany<String>,
     mode: Option<&str>,
     angles: Option<bool>,
-    max_memory: Option<u64>,
+    max_memory: Option<&Bound<'py, PyAny>>,
     directory: Option<std::path::PathBuf>,
     prefix: Option<String>,
     projection: Option<PyRef<'py, PyProjection>>,
-    solver: Option<&str>,
     _debug_input_addresses: bool,
 ) -> PyResult<Bound<'py, PyList>> {
     let station = Strings::extract_owned(station, "station")?;
@@ -243,10 +238,7 @@ fn grid2time<'py>(
         opts.angles = a;
     }
     if let Some(b) = max_memory {
-        opts.max_memory = usize::try_from(b).unwrap_or(usize::MAX);
-    }
-    if let Some(s) = solver {
-        opts.solver = seis_nonlinloc::Solver::parse(s).map_err(value_error)?;
+        opts.max_memory = usize::get(b, "max_memory")?;
     }
     enum Out {
         Grid(Box<seis_nonlinloc::TimeGrid>),
@@ -364,76 +356,46 @@ fn parse_mode(m: &str) -> PyResult<TimeGridMode> {
     match m {
         "2D" | "GRID2D" => Ok(TimeGridMode::Grid2D),
         "3D" | "GRID3D" => Ok(TimeGridMode::Grid3D),
-        _ => Err(value_error(format!("mode {m:?} is not \"2D\" or \"3D\""))),
+        _ => Err(value_error(format!(
+            "grid_mode: must be \"2D\" or \"3D\", got {m:?}"
+        ))),
     }
 }
 
 // ---------------------------------------------------------------- locate
 
-/// The search algorithm (``search``) by name.
-#[derive(Clone, Copy, PartialEq)]
-enum SearchKind {
-    OctTree,
-    Grid,
+/// ``init_num_cells``: the first cells of the oct-tree along x, y and depth.
+struct Cells([usize; 3]);
+
+impl From<Cells> for [usize; 3] {
+    fn from(c: Cells) -> Self {
+        c.0
+    }
 }
 
-const SEARCH_NAMES: &[(&str, SearchKind)] =
-    &[("octree", SearchKind::OctTree), ("grid", SearchKind::Grid)];
+impl From<[usize; 3]> for Cells {
+    fn from(c: [usize; 3]) -> Self {
+        Self(c)
+    }
+}
 
-impl Setting for SearchKind {
+impl Setting for Cells {
     fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
-        choice(value, name, SEARCH_NAMES)
+        let cells: Vec<Bound<'_, PyAny>> = value
+            .extract()
+            .map_err(|_| expected(name, "three numbers", value))?;
+        let [x, y, z] = cells.as_slice() else {
+            return Err(expected(name, "three numbers", value));
+        };
+        Ok(Self([
+            usize::get(x, name)?,
+            usize::get(y, name)?,
+            usize::get(z, name)?,
+        ]))
     }
     fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        choice_name(self, SEARCH_NAMES).to_string().put(py)
-    }
-}
-
-/// ``octree``: ``(nx, ny, nz, min_node_size, max_nodes,
-/// stop_on_min_node_size)`` of ``LOCSEARCH OCT``, ``min_node_size`` in m
-/// (the scatter count is
-/// ``n_samples``). `given` records whether the caller set it, as only an
-/// oct-tree search takes it.
-#[derive(Clone, Copy)]
-struct Octree {
-    params: OctTreeParams,
-    given: bool,
-}
-
-impl Setting for Octree {
-    fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
-        let t = match value.cast::<PyTuple>() {
-            Ok(t) if t.len() == 6 => t,
-            _ => return Err(expected(name, "a tuple of 6 values", value)),
-        };
-        let params = OctTreeParams {
-            init_num_cells: [
-                usize::get(&t.get_item(0)?, name)?,
-                usize::get(&t.get_item(1)?, name)?,
-                usize::get(&t.get_item(2)?, name)?,
-            ],
-            min_node_size: km(f64::get(&t.get_item(3)?, name)?),
-            max_num_nodes: usize::get(&t.get_item(4)?, name)?,
-            stop_on_min_node_size: bool::get(&t.get_item(5)?, name)?,
-            ..OctTreeParams::default()
-        };
-        Ok(Self {
-            params,
-            given: true,
-        })
-    }
-    fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let p = &self.params;
-        let [nx, ny, nz] = p.init_num_cells;
-        let t = (
-            nx,
-            ny,
-            nz,
-            m(p.min_node_size),
-            p.max_num_nodes,
-            p.stop_on_min_node_size,
-        );
-        Ok(t.into_pyobject(py)?.into_any())
+        let [x, y, z] = self.0;
+        Ok((x, y, z).into_pyobject(py)?.into_any())
     }
 }
 
@@ -446,51 +408,31 @@ impl Setting for Method {
     }
 }
 
-/// ``gau2``: ``LOCGAU2`` ``(fraction, min, max)``, or ``False`` for none.
-struct Gau2(Option<Gaussian2>);
+/// ``model_uncertainty``: ``LOCGAU2`` ``(fraction, min, max)``.
+struct ModelError(Option<Gaussian2>);
 
-impl From<Gau2> for Option<Gaussian2> {
-    fn from(g: Gau2) -> Self {
+impl From<ModelError> for Option<Gaussian2> {
+    fn from(g: ModelError) -> Self {
         g.0
     }
 }
 
-impl From<Option<Gaussian2>> for Gau2 {
+impl From<Option<Gaussian2>> for ModelError {
     fn from(g: Option<Gaussian2>) -> Self {
         Self(g)
     }
 }
 
-impl Setting for Gau2 {
+impl Setting for ModelError {
     fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
-        if value.extract::<bool>().is_ok_and(|b| !b) {
-            return Ok(Self(None));
-        }
         let (fraction, min, max) = value
             .extract::<(f64, f64, f64)>()
-            .map_err(|_| expected(name, "(fraction, min, max) or False", value))?;
+            .map_err(|_| expected(name, "(fraction, min, max)", value))?;
         Ok(Self(Some(Gaussian2 { fraction, min, max })))
     }
     fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        Ok(match self.0 {
-            Some(g) => (g.fraction, g.min, g.max).into_pyobject(py)?.into_any(),
-            None => PyBool::new(py, false).to_owned().into_any(),
-        })
-    }
-}
-
-const DUPLICATE_NAMES: &[(&str, DuplicatePolicy)] = &[
-    ("reject", DuplicatePolicy::RejectAll),
-    ("same_time", DuplicatePolicy::RejectSameTime),
-    ("keep", DuplicatePolicy::Keep),
-];
-
-impl Setting for DuplicatePolicy {
-    fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
-        choice(value, name, DUPLICATE_NAMES)
-    }
-    fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        choice_name(self, DUPLICATE_NAMES).to_string().put(py)
+        let g = self.0.map(|g| (g.fraction, g.min, g.max));
+        Ok(g.into_pyobject(py)?.into_any())
     }
 }
 
@@ -516,95 +458,42 @@ impl Setting for PhaseIds {
     }
 }
 
-impl Setting for Projection {
-    fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
-        let p = value
-            .cast::<PyProjection>()
-            .map_err(|_| expected(name, "a seis Projection", value))?;
-        Ok(p.get().inner.clone())
-    }
-    fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        Ok(projection_object(self.clone())
-            .into_pyobject(py)?
-            .into_any())
-    }
-}
-
-impl Setting for Vec<StationDelay> {
-    fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
-        let rows: Vec<(String, String, f64)> = value
-            .extract()
-            .map_err(|_| expected(name, "a sequence of (station, phase, delay)", value))?;
-        Ok(rows
-            .into_iter()
-            .map(|(station, phase, delay)| StationDelay {
-                station,
-                phase,
-                delay,
-            })
-            .collect())
-    }
-    fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let rows: Vec<(String, String, f64)> = self
-            .iter()
-            .map(|x| (x.station.clone(), x.phase.clone(), x.delay))
-            .collect();
-        Ok(rows.into_pyobject(py)?.into_any())
-    }
-}
-
-impl Setting for Vec<Exclude> {
-    fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
-        let rows: Vec<(String, String)> = value
-            .extract()
-            .map_err(|_| expected(name, "a sequence of (station, phase)", value))?;
-        Ok(rows
-            .into_iter()
-            .map(|(station, phase)| Exclude { station, phase })
-            .collect())
-    }
-    fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let rows: Vec<(String, String)> = self
-            .iter()
-            .map(|x| (x.station.clone(), x.phase.clone()))
-            .collect();
-        Ok(rows.into_pyobject(py)?.into_any())
-    }
+/// ``LOCDELAY`` ``(station, phase, delay)`` rows.
+fn station_delays(rows: Vec<(String, String, f64)>) -> Vec<StationDelay> {
+    rows.into_iter()
+        .map(|(station, phase, delay)| StationDelay {
+            station,
+            phase,
+            delay,
+        })
+        .collect()
 }
 
 /// The keyword parameters of ``locate`` (``**params``): NLLoc's location
-/// statements but the search grid. ``search``, ``octree`` and
-/// ``n_samples`` together make ``LOCSEARCH`` ([`Params::config`]).
+/// statements but the search grid, the projection and the delays.
 struct Params {
-    search: SearchKind,
-    octree: Octree,
-    num_scatter: usize,
+    octree: OctTreeParams,
     config: LocateConfig,
 }
 
 settings! { Params {
-    search, octree, "n_samples" => num_scatter,
+    "model_uncertainty" => config.gaussian2 as ModelError,
+    "min_picks" => config.min_num_arrivals,
+    "vp_vs_ratio" => config.vp_vs_ratio,
     "method" => config.method,
     "sigma_time" => config.gaussian.sigma_t,
-    "correlation_length" => config.gaussian.corr_len as Metres,
-    "gau2" => config.gaussian2 as Gau2,
-    "min_picks" => config.min_num_arrivals,
-    "max_picks" => config.max_num_arrivals,
-    "min_s_picks" => config.min_num_s_arrivals,
-    "vp_vs_ratio" => config.vp_vs_ratio,
-    "max_station_grid_distance" => config.max_dist_sta_grid as Metres,
-    "min_station_grid_distance" => config.min_dist_sta_grid as Metres,
-    "duplicates" => config.duplicates,
-    "use_prior_weights" => config.use_prior_weights,
-    "angles" => config.angles,
+    "corr_len" => config.gaussian.corr_len as Metres,
+    "init_num_cells" => octree.init_num_cells as Cells,
+    "min_node_size" => octree.min_node_size as Metres,
+    "max_num_nodes" => octree.max_num_nodes,
+    "stop_on_min_node_size" => octree.stop_on_min_node_size,
+    "num_scatter" => octree.num_scatter,
+    "max_num_phases" => config.max_num_arrivals,
+    "min_num_s_phases" => config.min_num_s_arrivals,
+    "max_dist_sta_grid" => config.max_dist_sta_grid as Metres,
+    "min_dist_sta_grid" => config.min_dist_sta_grid as Metres,
     "phase_ids" => config.phase_ids,
-    "projection" => config.projection,
-    "delays" => config.delays,
-    "exclude" => config.exclude,
     "seed" => config.seed,
-    "keep_scatter" => config.keep_scatter,
-    "keep_pdf" => config.keep_pdf,
-    "legacy_nonlinloc" => config.legacy_nonlinloc,
 } }
 
 /// The search grid of a call without one (``check_params`` and the
@@ -614,39 +503,22 @@ fn placeholder_grid() -> GridGeometry {
 }
 
 impl Params {
-    /// The settings of `config` (``given`` false: as defaults).
-    fn of(config: &LocateConfig) -> Self {
-        let (octree, num_scatter, search) = match config.search {
-            Search::OctTree(p) => (p, p.num_scatter, SearchKind::OctTree),
-            Search::Grid { num_scatter } => {
-                (OctTreeParams::default(), num_scatter, SearchKind::Grid)
-            }
+    /// The settings of `config`, which searches with an oct-tree.
+    fn of(config: &LocateConfig) -> PyResult<Self> {
+        let Search::OctTree(octree) = config.search else {
+            return Err(value_error(
+                "LOCSEARCH: seis searches with an oct-tree (OCT), not GRID or MET",
+            ));
         };
-        Self {
-            search,
-            octree: Octree {
-                params: octree,
-                given: false,
-            },
-            num_scatter,
+        Ok(Self {
+            octree,
             config: config.clone(),
-        }
+        })
     }
 
     /// The location configuration on the search grid `grid`, validated.
     fn config(mut self, grid: GridGeometry) -> PyResult<LocateConfig> {
-        self.config.search = match self.search {
-            SearchKind::OctTree => Search::OctTree(OctTreeParams {
-                num_scatter: self.num_scatter,
-                ..self.octree.params
-            }),
-            SearchKind::Grid if self.octree.given => {
-                return Err(value_error("octree applies only to search=\"octree\""));
-            }
-            SearchKind::Grid => Search::Grid {
-                num_scatter: self.num_scatter,
-            },
-        };
+        self.config.search = Search::OctTree(self.octree);
         self.config.grid = grid;
         self.config.validate().map_err(value_error)?;
         Ok(self.config)
@@ -656,7 +528,7 @@ impl Params {
 /// [`Params`] from the keyword parameters of `function` (``None``: the
 /// default).
 fn params(params: Option<&Bound<'_, PyDict>>, function: &str) -> PyResult<Params> {
-    let mut p = Params::of(&LocateConfig::with_defaults(placeholder_grid()));
+    let mut p = Params::of(&LocateConfig::with_defaults(placeholder_grid()))?;
     apply(&mut p, params, function)?;
     Ok(p)
 }
@@ -664,15 +536,19 @@ fn params(params: Option<&Bound<'_, PyDict>>, function: &str) -> PyResult<Params
 /// Check the keyword parameters of ``locate`` without any picks or grids:
 /// ``TypeError`` for an unknown name, ``ValueError`` for a bad value. The
 /// search grid (``search_shape``, ``search_origin``, ``search_spacing``,
-/// all or none; origin and spacing in m) is checked with them when given.
+/// all or none; origin and spacing in m) is checked with them when given, and
+/// so is ``grid_mode``, the ``mode`` of ``grid2time``.
 #[pyfunction]
-#[pyo3(signature = (*, search_shape=None, search_origin=None, search_spacing=None, **params))]
+#[pyo3(signature = (*, search_shape=None, search_origin=None, search_spacing=None, grid_mode=None,
+    **params))]
 fn check_params(
     search_shape: Option<Vec<i64>>,
     search_origin: Option<Vec<f64>>,
     search_spacing: Option<Vec<f64>>,
+    grid_mode: Option<&str>,
     params: Option<&Bound<'_, PyDict>>,
 ) -> PyResult<()> {
+    grid_mode.map(parse_mode).transpose()?;
     let grid = match (search_shape, search_origin, search_spacing) {
         (Some(shape), Some(origin), Some(spacing)) => geometry(shape3(shape)?, origin, spacing)?,
         (None, None, None) => placeholder_grid(),
@@ -688,23 +564,26 @@ fn check_params(
 /// Locate events (NLLoc).
 ///
 /// Picks are columns: ``station`` labels, ``phase``, ``time`` (s since
-/// 1970-01-01), ``error`` (s), optional ``weight`` and ``instrument``;
-/// ``offsets`` (int64, length events + 1) delimit the events and
+/// 1970-01-01) and ``error`` (s); ``offsets`` (int64, length events + 1) delimit the events and
 /// ``random_stream`` (int64) optionally names each event's random stream.
 /// Travel-time grids are parallel lists: ``grid_times`` (float32 or
 /// float64 3D arrays, borrowed), ``grid_station``, ``grid_phase``,
 /// ``grid_mode`` ("2D"/"3D"), ``grid_origin`` / ``grid_spacing`` /
 /// ``grid_source`` (``(k, 3)`` m) and optional packed ``grid_angles``
 /// (float32 3D or None). The search grid is ``search_shape``,
-/// ``search_origin``, ``search_spacing`` (m). The keyword parameters
-/// (``**params``, see ``DEFAULTS``) left ``None`` take their defaults.
-/// Returns a dict of columns (see ``seis.locate.nonlinloc.locate_arrays``).
+/// ``search_origin``, ``search_spacing`` (m). ``projection`` is that of the
+/// grids, without one latitudes and longitudes are y and x (``TRANS NONE``);
+/// ``delays`` are ``(station label, phase, s)``; ``keep_scatter`` returns the
+/// samples; ``legacy`` is the original with its errors. The keyword
+/// parameters (``**params``, see ``DEFAULTS``) left ``None`` take their
+/// defaults. Returns a dict of columns, a row for each event, arrival, dropped
+/// pick and sample.
 #[pyfunction]
 #[pyo3(signature = (
     station, phase, time, error, offsets, grid_times, grid_station, grid_phase, grid_mode,
     grid_origin, grid_spacing, grid_source, search_shape, search_origin, search_spacing, *,
-    weight=None, instrument=None, random_stream=None, grid_angles=None,
-    _debug_input_addresses=false, **params
+    random_stream=None, grid_angles=None, projection=None, delays=None, keep_scatter=false,
+    legacy=false, _debug_input_addresses=false, **params
 ))]
 #[allow(clippy::too_many_arguments)]
 fn locate<'py>(
@@ -724,14 +603,22 @@ fn locate<'py>(
     search_shape: Vec<i64>,
     search_origin: Vec<f64>,
     search_spacing: Vec<f64>,
-    weight: Option<PyReadonlyArray1<'py, f64>>,
-    instrument: Option<&Bound<'py, PyAny>>,
     random_stream: Option<PyReadonlyArray1<'py, i64>>,
     grid_angles: Option<Vec<Option<PyReadonlyArray3<'py, f32>>>>,
+    projection: Option<PyRef<'py, PyProjection>>,
+    delays: Option<Vec<(String, String, f64)>>,
+    keep_scatter: bool,
+    legacy: bool,
     _debug_input_addresses: bool,
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let params = self::params(params, "locate")?;
+    let mut params = self::params(params, "locate")?;
+    if let Some(p) = projection {
+        params.config.projection = p.inner.clone();
+    }
+    params.config.delays = station_delays(delays.unwrap_or_default());
+    params.config.keep_scatter = keep_scatter;
+    params.config.legacy_nonlinloc = legacy;
     let c = params.config(geometry(
         shape3(search_shape)?,
         search_origin,
@@ -741,17 +628,14 @@ fn locate<'py>(
     // Picks and events.
     let station = Strings::extract_owned(station, "station")?;
     let phase = Strings::extract_owned(phase, "phase")?;
-    let instrument = instrument
-        .map(|v| Strings::extract_owned(v, "instrument"))
-        .transpose()?;
     let mut addresses = Addresses::new(_debug_input_addresses);
     let picks = Picks {
         station: &station,
         phase: &phase,
         time: addresses.view(&time, "time")?,
         error: addresses.view(&error, "error")?,
-        weight: addresses.view_opt(&weight, "weight")?,
-        instrument: instrument.as_deref(),
+        weight: None,
+        instrument: None,
     };
     let events = Events {
         offsets: addresses.view(&offsets, "offsets")?,
@@ -828,16 +712,13 @@ fn locate<'py>(
             addresses.record(&format!("grid_angles[{i}]"), a.as_ptr());
         }
     }
-    let legacy = c.legacy_nonlinloc;
-    // NLLoc's oct-tree Pmax is a likelihood; its grid search's a density
-    let likelihood = legacy && matches!(c.search, Search::OctTree(_));
     let result = detach(py, || {
         seis_nonlinloc::locate_events(&picks, &events, &grids, &c)
     })?
     .map_err(value_error)?;
     // serial: the GIL is released without seis's pool
     let (out, search_info) = detach_serial(py, |u| {
-        let o = to_metres(Locations::from_events(&result, legacy), likelihood);
+        let o = to_metres(Locations::from_events(&result, legacy), legacy);
         let search: Vec<String> = o.search.iter().map(SearchInfo::text).collect();
         (o, u.text(&search))
     });
@@ -845,9 +726,6 @@ fn locate<'py>(
     addresses.attach(&d)?;
     Ok(d)
 }
-
-/// Natural log of the cubic metres in a cubic kilometre.
-const LN_M3_PER_KM3: f64 = 9.0 * std::f64::consts::LN_10;
 
 /// Columns `c` of every row of `a` in metres.
 fn columns_to_m(a: &mut Array2<f64>, c: std::ops::Range<usize>) {
@@ -860,14 +738,10 @@ fn columns_to_m(a: &mut Array2<f64>, c: std::ops::Range<usize>) {
 
 /// The crate's results (km) in metres: coordinates, distances and axis
 /// lengths in m, covariances in m², the search's smallest cell in m and its
-/// volumes (the integral and the scatter volume) in m³, and the pdf
-/// normalized to unit integral over m³ (``prob_max``, the ``ln pdf`` of
-/// ``pdf`` and of the scatter samples, which a grid search normalizes as
-/// ``pdf``). With
-/// ``likelihood`` (a legacy oct-tree search), ``prob_max`` is NLLoc's
-/// unnormalized ``Pmax`` (a likelihood without a volume) and stays as it
-/// is; a legacy grid search's is a density, converted as the others.
-fn to_metres(mut o: Locations, likelihood: bool) -> Locations {
+/// volumes (the integral and the scatter volume) in m³, and ``prob_max``, the
+/// pdf normalized to unit integral, per m³; with `legacy` it is NLLoc's
+/// unnormalized ``Pmax`` (a likelihood without a volume) and stays as it is.
+fn to_metres(mut o: Locations, legacy: bool) -> Locations {
     o.hypocenter.mapv_inplace(m);
     o.expectation.mapv_inplace(m);
     o.covariance.mapv_inplace(|v| m(m(v)));
@@ -878,14 +752,7 @@ fn to_metres(mut o: Locations, likelihood: bool) -> Locations {
     columns_to_m(&mut o.confidence_ellipsoid, 0..3);
     o.arrival_station.mapv_inplace(m);
     columns_to_m(&mut o.scatter, 0..3);
-    for mut row in o.scatter.rows_mut() {
-        row[3] -= LN_M3_PER_KM3;
-    }
-    columns_to_m(&mut o.pdf, 0..6);
-    for mut row in o.pdf.rows_mut() {
-        row[6] -= LN_M3_PER_KM3;
-    }
-    if !likelihood {
+    if !legacy {
         for p in &mut o.prob_max {
             *p /= m(m(m(1.0)));
         }
@@ -919,7 +786,8 @@ fn to_metres(mut o: Locations, likelihood: bool) -> Locations {
 /// ``search_info`` text of `o`'s searches, built without the GIL.
 fn columns(py: Python<'_>, o: Locations, search_info: Text) -> PyResult<Bound<'_, PyDict>> {
     let out = columns!(py, o;
-        status, reason, failure_index, array hypocenter, origin_time, latitude, longitude,
+        status, reason, failure_index, array hypocenter, origin_time, origin_time_uncertainty,
+        latitude, longitude,
         prob_max, misfit, misfit_max, rms, "used_phase_count" => n_phases,
         "azimuthal_gap" => gap, "secondary_azimuthal_gap" => gap_secondary,
         associated_phase_count, used_station_count, "minimum_distance" => min_distance,
@@ -930,7 +798,7 @@ fn columns(py: Python<'_>, o: Locations, search_info: Text) -> PyResult<Bound<'_
         array "arrival_station_xyz" => arrival_station, arrival_distance, arrival_azimuth,
         arrival_ray_azimuth, "arrival_takeoff_angle" => arrival_ray_dip, arrival_ray_quality,
         "arrival_travel_time_error" => arrival_tt_error, arrival_delay, dropped_event,
-        dropped_pick, dropped_reason, scatter_event, array scatter, pdf_event, array pdf,
+        dropped_pick, dropped_reason, scatter_event, array scatter,
         text "search_info" = search_info,
     );
     Ok(out.into_dict())
@@ -1073,42 +941,6 @@ fn parse_obs<'py>(
     .map_err(value_error)?;
     let c = Columns::new(py);
     c.put_built(built)?.put_value("public_id", public_ids)?;
-    Ok(c.into_dict())
-}
-
-/// Pick columns of NLLOC_OBS text as ``locate_arrays`` reads them:
-/// ``station``, ``phase``, ``instrument`` (text), ``time`` (s since
-/// 1970), ``error`` (s), ``weight`` (the prior weight; 0 for ``BOX``
-/// errors, which NLLoc ignores) and ``offsets`` (int64, per event).
-/// ``qual2err`` and ``phase_ids`` as for ``parse_obs``.
-#[pyfunction]
-#[pyo3(signature = (text, *, qual2err=None, phase_ids=None))]
-fn obs_inputs<'py>(
-    py: Python<'py>,
-    text: &str,
-    qual2err: Option<Vec<f64>>,
-    phase_ids: Option<Vec<(String, Vec<String>)>>,
-) -> PyResult<Bound<'py, PyDict>> {
-    let opts = obs_options(qual2err, phase_ids);
-    let built = detach_serial(py, |u| {
-        seis_nonlinloc::parse_nlloc_obs(text, &opts).map(|obs| {
-            let mut p = obs.picks();
-            let [station, phase, instrument] =
-                u.take([&mut p.station, &mut p.phase, &mut p.instrument]);
-            let mut b = Built::default();
-            b.add("station", station)
-                .add("phase", phase)
-                .add("instrument", instrument)
-                .add("time", into_vec(p.time))
-                .add("error", into_vec(p.error))
-                .add("weight", into_vec(p.weight))
-                .add("offsets", into_vec(obs.offsets()));
-            b
-        })
-    })
-    .map_err(value_error)?;
-    let c = Columns::new(py);
-    c.put_built(built)?;
     Ok(c.into_dict())
 }
 
@@ -1523,13 +1355,14 @@ fn format_control(statements: Vec<(String, Bound<'_, PyDict>)>) -> PyResult<Stri
     Ok(text)
 }
 
-/// Inputs derived from a control file, in metres and m/s: ``layers``
-/// ``(n, 7)`` (as ``vel2grid`` takes them), ``model_grid`` (shape, origin,
-/// spacing, grid type) or None, ``mode`` and ``angles`` (GTMODE) or None,
-/// ``stations`` (labels, ``(n, 3)`` m),
-/// ``projection`` (TRANS arguments), ``qual2err``, ``phase_ids`` and
-/// ``locate`` (keyword arguments of ``locate``, or None without the LOC
-/// statements it needs). ``INCLUDE`` files are read as ``parse_control``
+/// What the location takes of a control file, in metres: ``projection``
+/// (``TRANS``, the identity without one), ``station`` (labels of the
+/// ``GTSRCE``) at ``station_xyz`` ``(n, 3)``, ``qual2err``, ``phase_ids``
+/// (``LOCPHASEID``, None without one), ``obs_files`` and ``obs_type``
+/// (``LOCFILES``), ``delays`` (label, phase, s), ``exclude`` (label, phase),
+/// the search grid (``search_shape``,
+/// ``search_origin``, ``search_spacing``) and ``params``, the keyword
+/// parameters of ``locate``. ``INCLUDE`` files are read as ``parse_control``
 /// reads them.
 #[pyfunction]
 #[pyo3(signature = (text, *, root=None))]
@@ -1539,58 +1372,15 @@ fn control_inputs<'py>(
     root: Option<PathBuf>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let c = read_control(py, text, root)?;
+    let mut config = c.locate_config().map_err(value_error)?;
+    // without LOCGAU2 the EDT methods take SigmaT for each travel time
+    let sigma = config.gaussian.sigma_t;
+    config.gaussian2.get_or_insert(Gaussian2 {
+        fraction: 0.0,
+        min: sigma,
+        max: sigma,
+    });
     let d = PyDict::new(py);
-    let layers = c.layers().map_err(value_error)?;
-    let rows: Vec<[f64; 7]> = layers
-        .iter()
-        .map(|l| {
-            [
-                m(l.depth),
-                m(l.vp),
-                l.vp_grad,
-                m(l.vs),
-                l.vs_grad,
-                l.density * KG_M3_PER_G_CM3,
-                l.density_grad,
-            ]
-        })
-        .collect();
-    let n = rows.len();
-    d.set_item(
-        "layers",
-        Array2::from_shape_vec((n, 7), rows.into_flattened())
-            .expect("7 per row")
-            .into_pyarray(py),
-    )?;
-    match c.model_grid() {
-        Ok((g, t)) => d.set_item(
-            "model_grid",
-            (
-                g.shape.to_vec(),
-                g.origin.map(m).to_vec(),
-                g.spacing.map(m).to_vec(),
-                t,
-            ),
-        )?,
-        Err(_) => d.set_item("model_grid", py.None())?,
-    }
-    match c.time_mode() {
-        Ok((m, a)) => {
-            d.set_item(
-                "mode",
-                if m == TimeGridMode::Grid2D {
-                    "2D"
-                } else {
-                    "3D"
-                },
-            )?;
-            d.set_item("angles", a)?;
-        }
-        Err(_) => {
-            d.set_item("mode", py.None())?;
-            d.set_item("angles", py.None())?;
-        }
-    }
     let st = c.stations().map_err(value_error)?;
     d.set_item(
         "station",
@@ -1616,42 +1406,75 @@ fn control_inputs<'py>(
         })
         .collect();
     d.set_item("phase_ids", if ids.is_empty() { None } else { Some(ids) })?;
-    let loc = match c.locate_config() {
-        Ok(cfg) => Some(config_kwargs(py, &cfg)?),
-        Err(_) if c.last("LOCGRID").is_none() || c.last("LOCSEARCH").is_none() => None,
-        Err(e) => return Err(value_error(e)),
-    };
-    d.set_item("locate", loc)?;
-    Ok(d)
-}
-
-/// Keyword arguments of ``locate`` of `c`, the search grid included.
-fn config_kwargs<'py>(py: Python<'py>, c: &LocateConfig) -> PyResult<Bound<'py, PyDict>> {
-    let d = PyDict::new(py);
-    let g = &c.grid;
+    let files = c.last("LOCFILES");
+    for name in ["obs_files", "obs_type"] {
+        let value = match files.and_then(|s| s.get(name)) {
+            Some(Value::Str(v)) => Some(v.clone()),
+            _ => None,
+        };
+        d.set_item(name, value)?;
+    }
+    let delays: Vec<_> = config
+        .delays
+        .iter()
+        .map(|x| (x.station.clone(), x.phase.clone(), x.delay))
+        .collect();
+    d.set_item("delays", delays)?;
+    let exclude: Vec<_> = config
+        .exclude
+        .iter()
+        .map(|x| (x.station.clone(), x.phase.clone()))
+        .collect();
+    d.set_item("exclude", exclude)?;
+    let g = &config.grid;
     d.set_item("search_shape", g.shape.to_vec())?;
     d.set_item("search_origin", g.origin.map(m).to_vec())?;
     d.set_item("search_spacing", g.spacing.map(m).to_vec())?;
-    let p = Params::of(c);
-    p.dump(&d)?;
-    // a control file's negative seed reads back as before (``CONTROL``)
-    d.set_item("seed", c.seed as i64)?;
-    if p.search == SearchKind::Grid {
-        // only an oct-tree search takes it
-        d.del_item("octree")?;
-    }
+    d.set_item("params", dump(py, &Params::of(&config)?)?)?;
     Ok(d)
 }
 
-/// The Rust defaults of the parameters, by their Python names: those of
-/// ``locate`` (``**params``), then those of ``grid2time``, ``model_grid``
-/// and the NLLOC_OBS readers.
+/// The ``(n, 7)`` layers of the ``LAYER`` statements of control-file ``text``, as
+/// ``vel2grid`` takes them.
+#[pyfunction]
+fn control_layers<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, numpy::PyArray2<f64>>> {
+    let layers = read_control(py, text, None)?
+        .layers()
+        .map_err(value_error)?;
+    let rows = layers.iter().flat_map(|l| {
+        [
+            m(l.depth),
+            m(l.vp),
+            l.vp_grad,
+            m(l.vs),
+            l.vs_grad,
+            l.density * KG_M3_PER_G_CM3,
+            l.density_grad,
+        ]
+    });
+    let rows = Array2::from_shape_vec((layers.len(), 7), rows.collect()).expect("7 per row");
+    Ok(rows.into_pyarray(py))
+}
+
+/// ``DEFAULTS``: those of ``locate``, and what Python makes its other arguments
+/// of: the ``projection`` (None: around the stations), the spacing (m) of the
+/// search grid and the ``search_grid`` itself (None: around the stations).
 fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     let d = dump(py, &params(None, "defaults")?)?;
     debug_assert_eq!(d.len(), Params::NAMES.len());
+    d.set_item("projection", py.None())?;
+    d.set_item("search_spacing", 1000.0)?;
+    d.set_item("search_grid", py.None())?;
+    Ok(d)
+}
+
+/// ``GRID_DEFAULTS``: those of ``grid2time``, and the ``projection``.
+fn grid_defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
+    let d = PyDict::new(py);
+    d.set_item("projection", py.None())?;
     let t = TimeGridOptions::default();
     d.set_item(
-        "mode",
+        "grid_mode",
         if t.mode == TimeGridMode::Grid2D {
             "2D"
         } else {
@@ -1659,22 +1482,7 @@ fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
         },
     )?;
     d.set_item("max_memory", t.max_memory)?;
-    d.set_item("solver", t.solver.name())?;
-    d.set_item("grid_type", "SLOW_LEN")?;
-    d.set_item("qual2err", ObsOptions::default().qual2err)?;
     Ok(d)
-}
-
-/// The largest inputs of a call (``seis.locate.nonlinloc.LIMITS``).
-fn limits(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
-    let limits = PyDict::new(py);
-    limits.set_item("max_grid_nodes", MAX_GRID_NODES)?;
-    limits.set_item("max_search_nodes", MAX_SEARCH_NODES)?;
-    limits.set_item("max_octree_nodes", MAX_OCTREE_NODES)?;
-    limits.set_item("max_scatter", MAX_SCATTER)?;
-    limits.set_item("max_picks", MAX_ARRIVALS)?;
-    limits.set_item("max_events", MAX_EVENTS)?;
-    Ok(limits)
 }
 
 fn control_fields(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
@@ -1687,10 +1495,10 @@ fn control_fields(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(m; vel2grid, model_grid, grid2time, locate, check_params, parse_scatter,
-        format_scatter, parse_obs, obs_inputs, format_obs, parse_hyp, parse_control,
-        format_control, control_inputs);
+        format_scatter, parse_obs, format_obs, parse_hyp, parse_control,
+        format_control, control_inputs, control_layers);
     m.add("DEFAULTS", defaults(m.py())?)?;
-    m.add("LIMITS", limits(m.py())?)?;
+    m.add("GRID_DEFAULTS", grid_defaults(m.py())?)?;
     m.add("CONTROL_FIELDS", control_fields(m.py())?)?;
     let py = m.py();
     let names = |pairs: Vec<(i64, &'static str)>| -> PyResult<Bound<'_, PyDict>> {
@@ -1700,7 +1508,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         }
         Ok(d)
     };
-    use seis_nonlinloc::{DropReason, IgnoreReason, Reason, Status};
+    use seis_nonlinloc::{DropReason, Reason, Status};
     m.add(
         "STATUS",
         names(Status::NAMES.iter().map(|&(c, n)| (c as i64, n)).collect())?,
@@ -1713,15 +1521,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         "DROP_REASONS",
         names(
             DropReason::NAMES
-                .iter()
-                .map(|&(c, n)| (c as i64, n))
-                .collect(),
-        )?,
-    )?;
-    m.add(
-        "IGNORE_REASONS",
-        names(
-            IgnoreReason::NAMES
                 .iter()
                 .map(|&(c, n)| (c as i64, n))
                 .collect(),

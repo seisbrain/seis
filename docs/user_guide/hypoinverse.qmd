@@ -122,7 +122,7 @@ own = comments[comments.str.startswith("Hypoinverse: not located")]
 print(own.value_counts().to_string())
 ```
 
-A located event's preferred origin has a new id and method `smi:local/seis/method/hypoinverse`. A comment of an earlier call stays when a later one locates the event.
+A located event's preferred origin has a new id and method `smi:local/seis/method/hypoinverse`. A later call replaces the comment, and one that locates the event removes it.
 
 ## Find outliers
 

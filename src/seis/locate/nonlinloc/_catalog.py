@@ -112,21 +112,25 @@ def label_delays(
     return out
 
 
+#: In the comment of an origin whose depth is not told from the top of the search.
+_AT_TOP = "; the depth is not resolved: it may be at the top of the search"
+
+
 def result_rows(
-    tables: T.EventTables,
+    event_ids: np.ndarray,
     picks: pd.DataFrame,
-    order: np.ndarray,
     res: dict,
     projection: Projection,
     located: np.ndarray,
+    at_top: np.ndarray,
 ) -> dict[str, pd.DataFrame]:
     """
     New ``origins`` and ``arrivals`` rows (`seis.core.tables.new_rows()`)
-    of the ``located`` events of ``res``, the result of
-    `seis.locate.nonlinloc.locate_arrays()` for rows ``order`` of
-    ``tables.events`` and the picks of `collect()`.
+    of the ``located`` events of ``res``, the result of the binding's
+    ``locate`` for the events ``event_ids`` and the picks of `collect()`. A
+    comment says which have a depth that is not told from the top of the search
+    (``at_top``).
     """
-    ids = tables.events["event_id"].to_numpy(dtype=object)[order]
     rows = np.flatnonzero(located)
     n = len(rows)
     origin_ids = np.asarray(T.new_ids(PROGRAM, "origin", n), dtype=object)
@@ -147,18 +151,17 @@ def result_rows(
     def ce_col(values) -> np.ndarray:
         return np.where(has_ce, values, np.nan)
 
-    info = np.asarray(res["search_info"], dtype=object)[rows]
     comments = [
         (
-            f"NonLinLoc (seis): {info[j]}; prob_max {res['prob_max'][k]:.6g}; "
-            f"Vp/Vs {res['vp_vs'][k]:.4g} ({int(res['vp_vs_pairs'][k])} pairs)",
+            f"NonLinLoc (seis): Vp/Vs {res['vp_vs'][k]:.4g} "
+            f"({int(res['vp_vs_pairs'][k])} pairs)" + (_AT_TOP if at_top[k] else ""),
             f"rectangular x {hypo[j, 0]:.1f} y {hypo[j, 1]:.1f} m "
             f"({projection.trans or projection.to_string()})",
         )
         for j, k in enumerate(rows)
     ]
     # arrivals of the located events, in the order of the results
-    arrival_row = np.full(len(order), -1, dtype=np.int64)
+    arrival_row = np.full(len(event_ids), -1, dtype=np.int64)
     arrival_row[rows] = np.arange(n)
     a_event = res["arrival_event"].astype(np.int64)
     keep = located[a_event]
@@ -174,9 +177,11 @@ def result_rows(
     origins = T.new_rows(
         "origins",
         PROGRAM,
-        event_id=ids[rows],
+        event_id=event_ids[rows],
         resource_id=origin_ids,
         time=to_datetime64(res["origin_time"][rows]),
+        time_uncertainty=res["origin_time_uncertainty"][rows],
+        time_confidence_level=ONE_SIGMA,
         latitude=lat,
         longitude=res["longitude"][rows],
         depth=hypo[:, 2],
@@ -217,7 +222,7 @@ def result_rows(
     arrivals = T.new_rows(
         "arrivals",
         PROGRAM,
-        event_id=ids[rows][a_origin],
+        event_id=event_ids[rows][a_origin],
         origin_id=origin_ids[a_origin],
         pick_id=picks["resource_id"].to_numpy(dtype=object)[a_pick],
         phase=a_phase,

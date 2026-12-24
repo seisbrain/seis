@@ -1,24 +1,15 @@
 """
-NonLinLoc (Lomax) probabilistic, non-linear earthquake location, computed
-by the Rust rewrite: travel-time grids (Vel2Grid, Grid2Time with
-Podvin-Lecomte or fast-marching solvers), location (NLLoc oct-tree and grid
-search) and NonLinLoc file formats (`io`). See `locate()` for catalogs,
-`locate_arrays()` for plain arrays. Grids are patches
-(`seis.core.grid`) and projections `seis.core.proj.Projection`.
+NonLinLoc (Lomax) probabilistic, non-linear earthquake location, computed by
+the Rust rewrite: `locate()` for the events, `location_samples()` for the
+probability of their places and `travel_time_grids()` for travel times to
+reuse. NonLinLoc's files are in `io`, and the original's errors in `legacy`.
 """
 
-from seis.locate.nonlinloc import io
+from seis.locate.nonlinloc import io, legacy
 from seis.locate.nonlinloc.core import (
-    DEFAULTS,
-    DROP_REASONS,
-    IGNORE_REASONS,
-    LIMITS,
-    REASONS,
-    STATUS,
+    SETTINGS,
     locate,
-    locate_arrays,
-    pdf_grid,
-    travel_time_angle_grids,
+    location_samples,
     travel_time_grids,
 )
 
@@ -26,16 +17,10 @@ from seis.locate.nonlinloc.core import (
 __cite__ = ("lomax2000", "lomax2014")
 
 __all__ = [
-    "DEFAULTS",
-    "DROP_REASONS",
-    "IGNORE_REASONS",
-    "LIMITS",
-    "REASONS",
-    "STATUS",
+    "SETTINGS",
     "io",
+    "legacy",
     "locate",
-    "locate_arrays",
-    "pdf_grid",
-    "travel_time_angle_grids",
+    "location_samples",
     "travel_time_grids",
 ]

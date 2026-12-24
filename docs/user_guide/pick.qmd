@@ -194,7 +194,7 @@ Zero-phase filters suit plots, amplitudes and cross-correlation.
 
 ## Keep tapers out of the picks {#trace-edges-and-tapers}
 
-FilterPicker ignores triggers in the first `long_window` (5 s) of each patch while its averages warm up; the STA/LTA functions warm up over about `lta`. A longer taper is still rising after the warm-up and can trigger: a 5% taper on a 2-minute record lasts 6 s. Keep the taper shorter than the warm-up:
+FilterPicker ignores triggers in the first `long_window` (5 s) of each patch while its averages warm up; the STA/LTA functions warm up over about `lta`. `characteristic` is NaN there. A longer taper is still rising after the warm-up and can trigger: a 5% taper on a 2-minute record lasts 6 s. Keep the taper shorter than the warm-up:
 
 ```{python}
 short = patch.detrend("time").taper(time=(1.0, "s"))  # 1 s at each end

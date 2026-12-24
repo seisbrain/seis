@@ -119,6 +119,7 @@ impl Characteristic {
     /// Fill `out` (the data's length) with the function of `x` sampled at
     /// `sampling_rate` Hz. The STA/LTA functions are those of `x` less its
     /// median: they compare energies, in which an offset hides an arrival.
+    /// The samples while the averages warm up are NaN.
     pub fn compute(&self, x: &[f64], sampling_rate: f64, out: &mut [f64]) -> Result<(), PickError> {
         let r = error::rate(sampling_rate)?;
         error::check_finite("data", x)?;
@@ -137,18 +138,21 @@ impl Characteristic {
             }
             Ok(n)
         };
-        match self {
+        let warm = match self {
             Self::Classic { sta, lta } => {
                 let (s, l) = windows(*sta, *lta)?;
-                sta_lta::classic(x, s, l, out)
+                sta_lta::classic(x, s, l, out)?;
+                l - 1
             }
             Self::Recursive { sta, lta } => {
                 let (s, l) = windows(*sta, *lta)?;
-                sta_lta::recursive(x, s, l, out)
+                sta_lta::recursive(x, s, l, out)?;
+                l
             }
             Self::Delayed { sta, lta } => {
                 let (s, l) = windows(*sta, *lta)?;
-                sta_lta::delayed(x, s, l, out)
+                sta_lta::delayed(x, s, l, out)?;
+                s + l + 50
             }
             Self::Carl {
                 sta,
@@ -157,9 +161,14 @@ impl Characteristic {
                 quiet,
             } => {
                 let (s, l) = windows(*sta, *lta)?;
-                sta_lta::carl(x, s, l, *ratio, *quiet, out)
+                sta_lta::carl(x, s, l, *ratio, *quiet, out)?;
+                l
             }
-            Self::Z { sta } => sta_lta::z_detect(x, samples("sta", *sta, r, 1)?, out),
+            Self::Z { sta } => {
+                let s = samples("sta", *sta, r, 1)?;
+                sta_lta::z_detect(x, s, out)?;
+                s
+            }
             Self::FilterPicker(p) => {
                 if out.len() != x.len() {
                     return Err(PickError::LengthMismatch {
@@ -168,9 +177,12 @@ impl Characteristic {
                         expected: x.len(),
                     });
                 }
-                filterpicker(x, 1.0 / r, p, Some(out)).map(|_| ())
+                filterpicker(x, 1.0 / r, p, Some(out))?;
+                0 // (NaN there already)
             }
-        }
+        };
+        out[..warm.min(x.len())].fill(f64::NAN);
+        Ok(())
     }
 
     /// The function of `x` as a new vector.
@@ -235,20 +247,23 @@ mod tests {
             Characteristic::Z { sta: 0.1 },
             Characteristic::FilterPicker(FilterPickerParams::default()),
         ];
-        for m in &methods {
-            let out = m.of(&x, 100.0).unwrap();
-            assert!(out.iter().all(|v| v.is_finite()), "{m:?}");
+        for (m, warm) in methods.iter().zip([99, 100, 160, 100, 10, 500]) {
+            let mut out = m.of(&x, 100.0).unwrap();
+            assert!(out[..warm].iter().all(|v| v.is_nan()), "{m:?}");
+            assert!(out[warm..].iter().all(|v| v.is_finite()), "{m:?}");
+            assert!(m.of(&x[..10], 100.0).unwrap().iter().all(|v| v.is_nan()));
             assert!(m.of(&x, 0.0).is_err());
             assert!(m.compute(&x, 100.0, &mut [0.0; 3]).is_err(), "{m:?}");
             // An offset changes none (and rounds nothing, being whole).
             let raw: Vec<f64> = x.iter().map(|v| v + 1e6).collect();
             if !matches!(m, Characteristic::FilterPicker(_)) {
-                assert_eq!(m.of(&raw, 100.0).unwrap(), out, "{m:?}");
+                let of_raw = m.of(&raw, 100.0).unwrap();
+                assert_eq!(of_raw[warm..], out.split_off(warm), "{m:?}");
             }
         }
         let mut direct = vec![0.0; x.len()];
         sta_lta::classic(&x, 10, 100, &mut direct).unwrap();
-        assert_eq!(methods[0].of(&x, 100.0).unwrap(), direct);
+        assert_eq!(methods[0].of(&x, 100.0).unwrap()[99..], direct[99..]);
         assert!(
             Characteristic::Classic {
                 sta: 0.001,

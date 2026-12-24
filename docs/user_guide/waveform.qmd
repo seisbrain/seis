@@ -243,7 +243,7 @@ print("arrivals (s):", peak, "true:", along[[10, 20, 30]] / 400.0)
 | `remove_response(inv)`, `remove_sensitivity(inv)` | the same |
 | `rotate("NE->RT", back_azimuth)` | [`wf.rotate(spool, "NE->RT", back_azimuth=back_azimuth)`](patch.qmd#rotate-the-components) |
 | `get_gaps()`, `print_gaps()` | [`get_gaps()`](patch.qmd#see-what-is-in-a-spool), a table |
-| `trigger("recstalta", sta=1, lta=10)` | [`pick.characteristic(spool, method="recursive", sta=1.0, lta=10.0)`](pick.qmd#classic-pickers) |
+| `trigger("recstalta", sta=1, lta=10)` | [`pick.characteristic(spool, method="recursive", sta=1.0, lta=10.0)`](pick.qmd#classic-pickers), of each record less its median, and NaN while it warms up |
 | `for tr in st` | [go through the channels](patch.qmd#go-through-the-channels) of every patch: a patch can hold several stations |
 | `tr.data`, `tr.times()` | `patch.data`, a row for each channel; `patch.get_array("time")` (dates, not seconds) |
 | `tr.stats.station`, `tr.stats.channel` | `patch.get_array("station")`, `patch.get_array("channel")`, one for each channel |

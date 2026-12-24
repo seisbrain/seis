@@ -146,9 +146,9 @@ def characteristic(
     Returns
     -------
     Patch or Spool
-        The functions with the coordinates of the waveforms: a patch for a
-        patch, else a spool, held in memory. A trace with gaps gives one for
-        each part.
+        The functions with the coordinates of the waveforms, NaN while the
+        averages warm up: a patch for a patch, else a spool, held in memory.
+        A trace with gaps gives one for each part.
 
     Examples
     --------

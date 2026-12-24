@@ -14,8 +14,9 @@ from seis._seis import catalog as _catalog
 from seis.citations import cite
 from seis.core import tables as T
 from seis.core._params import Defaults, check_settings, takes_settings
-from seis.core._warn import skip_events
+from seis.core._warn import skip_events, warn
 from seis.core.select import preferred_magnitudes, usable_origins
+from seis.warnings import RiskySettingWarning
 
 #: The settings of each method of `completeness_magnitude()` and of
 #: `seis.catalog.decluster()`.
@@ -84,6 +85,24 @@ def _magnitudes(catalog, *, in_time_order: bool = False) -> np.ndarray:
     skip_events("without an origin time", magnitudes.index[usable & ~timed])
     order = np.argsort(origins["time"].to_numpy(), kind="stable")
     return values[order[(usable & timed)[order]]]
+
+
+def warn_cut(magnitudes: np.ndarray, lowest: float, magnitude_bin: float) -> None:
+    """Warn of a catalog that was cut at ``lowest``, the centre of its lowest
+    bin: without the lower half of that bin, b is too small."""
+    above, half = (magnitudes - lowest).round(5), magnitude_bin / 2
+    used = above[above >= -half]
+    # The upper half, empty if the magnitudes are rounded, has about as many events
+    # as are missing. b is wrong by their part of all n, uncertain by 1 / sqrt(n).
+    upper = ((used > 0) & (used <= half)).sum()
+    if used.min(initial=0) >= 0 and upper > math.sqrt(len(used)):
+        warn(
+            RiskySettingWarning,
+            f"no magnitude is just below {lowest:g}, the centre of the lowest bin: "
+            "half of that bin is missing and b is too small. Give completeness_magnitude="
+            f"{lowest + magnitude_bin:g}, or the rounding of the magnitudes as "
+            "magnitude_bin (0.01 for two decimals, 0 for none)",
+        )
 
 
 @cite("wiemer2000", "cao2002", "woessner2005", "tinti1987", "shi1982")
@@ -176,8 +195,9 @@ def b_value(
         Any catalog, or ``{"events": df}``. An event counts with its preferred
         magnitude, else its last; one without is left out with a warning.
     completeness_magnitude : float
-        The smallest magnitude to use, such as `completeness_magnitude()`
-        gives. One between the centres of two bins counts as the upper.
+        The centre of the lowest bin to use, such as `completeness_magnitude()`
+        gives: events from half a bin below it count. One between two centres
+        counts as the upper.
     magnitude_bin : float, default 0.1
         Width of the magnitude bins, whose centres are its multiples: the
         catalog's rounding, or a multiple of it. 0 for magnitudes that are not
@@ -189,7 +209,18 @@ def b_value(
         ``b_value`` and its standard deviation ``b_value_uncertainty``;
         ``a_value``, for the time and the region of the whole catalog; and the
         ``completeness_magnitude`` and the number of events ``n_events`` that
-        were used.
+        were used. The law gives
+        ``10 ** (a_value - b_value * (m - magnitude_bin / 2))`` events of
+        magnitude ``m``, the centre of a bin, or larger.
+
+    Warns
+    -----
+    RiskySettingWarning
+        If the catalog was cut at its completeness magnitude and has finer
+        magnitudes than the bins: half of the lowest bin is missing, and b is
+        10 % too small (b = 1, bins of 0.1). It comes where that is more than
+        the uncertainty of b. Give the rounding of the magnitudes as
+        ``magnitude_bin``, or a completeness magnitude one bin higher.
 
     Examples
     --------
@@ -210,7 +241,9 @@ def b_value(
     """
     _catalog.check_params(magnitude_bin=magnitude_bin)
     values = _magnitudes(catalog)
-    return _catalog.b_value(values, completeness_magnitude, magnitude_bin=magnitude_bin)
+    fit = _catalog.b_value(values, completeness_magnitude, magnitude_bin=magnitude_bin)
+    warn_cut(values, fit["completeness_magnitude"], magnitude_bin)
+    return fit
 
 
 @cite("vanderelst2021", "tinti1987", "shi1982")
@@ -224,8 +257,10 @@ def b_positive(
     Parameters
     ----------
     catalog : Catalog, Event or EventTables
-        Any catalog, or ``{"events": df}``, which is put in the order of time. An
-        event without a magnitude or an origin time is left out with a warning.
+        Any catalog, or ``{"events": df}`` with the columns ``event_id``,
+        ``time``, ``latitude``, ``longitude`` and ``magnitude``, which is put in
+        the order of time. An event without a magnitude or an origin time is
+        left out with a warning.
     magnitude_bin : float, default 0.1
         Width of the magnitude bins, whose centres are its multiples: the
         catalog's rounding, or a multiple of it. 0 for magnitudes that are not
@@ -253,6 +288,8 @@ def b_positive(
         {
             "event_id": [f"event {i}" for i in range(5000)],
             "time": pd.date_range("2024-01-01", periods=5000, freq="min"),
+            "latitude": 35.0,
+            "longitude": -117.0,
             "magnitude": 0.95 + np.random.default_rng(1).exponential(0.434, 5000),
         }
     )

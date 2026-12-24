@@ -112,6 +112,7 @@ def measure(
     """
     with quiet():
         inputs = module.setup(case, size)
+    time.sleep(0.5)  # NumPy's threads keep spinning for some 0.1 s after setup
     prepare = getattr(module, "prepare", None)
     batch = getattr(module, "run_original_batch", None)
     if impl == "original" and batch is not None:

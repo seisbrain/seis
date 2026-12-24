@@ -388,12 +388,12 @@ NonLinLoc's own copies of shared code were replaced by `seis_core` (civil time, 
 | Hyp text | original grids | keywords identical, numbers to printed precision (+2e-3 relative) | | |
 | Locations on own grids | FMM | measured + 50% | hypocentre 0.044 km, OT 0.026 s, RMS 25%, variances 34% + 0.006 km², times 0.053 s, ray angles 1.9° | travel-time differences |
 | Locations on own grids | PLFD | measured + 50% | hypocentre 5e-6 km, OT 0.003 s, RMS 1.7%, expectation 0.027 σ, variances 5.6%, times 0.007 s, ray angles 0.3° | travel-time differences |
-| Python catalog `locate` vs reference `locate`, every event | PLFD vs Grid2Time | measured + 50% (`tests/oracle_tests/test_nonlinloc.py` `MEASURED`) | 0.028 km, 16 m, 0.004 s, 4.2%, 10%, 7.0 | travel-time differences and oct-tree sampling of nearly flat pdfs |
+| Python catalog `locate` vs reference `locate`, every event | PLFD vs Grid2Time | measured + 50% (`tests/oracle_tests/test_nonlinloc.py` `MEASURED`) | epicentre 0.028 km, depth 16 m, OT 0.004 s, axes 4.2%, horizontal covariance 10%, normalized azimuth 7.0 | travel-time differences and oct-tree sampling of nearly flat pdfs |
 | Python horizontal-ellipse azimuth (axis), every event | PLFD vs Grid2Time | difference × (r² − 1) for the axis ratio r: measured + 50%, and at most 45° (half the range, so a nearly round ellipse is still compared) | 1.2–23° raw at ratios 1.10–1.34 | a covariance change turns the axis by about \|dC\| / (a² − b²) (Davis-Kahan): a nearly round ellipse has an ill-defined azimuth |
 | Python latitude/longitude errors (deg) | PLFD vs Grid2Time | measured + 50% per event and on the mean \|log ratio\| | 5.5%, 2.7% | obspy's hyp reader omits cos(latitude) for the longitude error; compared after that factor |
 | Python ellipsoid rotation, `nll.legacy.locate` | PLFD vs Grid2Time | difference × (d² − 1) for the intermediate/minor ratio d, measured + 50%, and at most 45°, where the major axis plunges < 85° (4 of 6 events) | 2.0 | the rotation orients two nearly equal axes; it trades with the azimuth for a steep major axis |
 | Python `locate` on the original's memory-mapped grids | original grids | hypocentre and distances 1 m, OT 1e-3 s, RMS 1e-3, residuals 2e-3 s, take-off 0.11° | | printed precision |
-| Python travel times at random points | PLFD vs Grid2Time | measured + 15% (angle fraction + 0.2%) | 3.1e-3, 1.1e-4, none (max 2.1°) | interpolation of the 2D grids |
+| Python travel times at random points | PLFD vs Grid2Time | measured + 15% (angle fraction + 0.2%) | max 3.1e-3, mean 1.1e-4, no angle > 5° (max 2.1°) | interpolation of the 2D grids |
 
 ## Ray azimuths and confidence levels (API audit, 2026-12-16)
 

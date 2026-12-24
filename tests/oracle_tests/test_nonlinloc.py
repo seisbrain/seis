@@ -55,7 +55,8 @@ def hyp_files(wd: Path) -> list[Path]:
 
 
 #: Measured differences from the original (all six events, on the
-#: original's projection and search grid, where the maximum-likelihood points coincide to 0.06 m):
+#: original's projection and search grid, where the maximum-likelihood
+#: points coincide to 0.06 m):
 #: epicentre (km), depth (m), origin time (s), azimuthal gap (deg),
 #: minimum distance (deg), RMS (s); ellipsoid axes, depth error and the
 #: horizontal covariance (relative); major-axis direction (deg); the

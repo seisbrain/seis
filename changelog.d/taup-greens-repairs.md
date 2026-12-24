@@ -1,3 +1,7 @@
+### Added
+
+- `seis.greens.seismograms` and `basis_seismograms` give a `RiskySettingWarning` for a moment tensor that is made from depths of the store in different layers. Its seismograms jump at the top of a layer: at 1900 m between depths at 1800 and 2000 m, with a layer that begins at 2000 m, they were 28 % off without a word. The message says what to do: one more source depth 1 mm above the top of the layer (0.8 % off). No result changes.
+
 ### Fixed
 
 - `seis.taup`: a source in a layer above a slower one has its first arrivals. In layers of 5.0, 6.2, 5.5, 6.6 and 8.0 km/s (tops at 0, 5, 12, 20 and 35 km) the first P from 6 km depth was up to 1.2 s late from 120 to 150 km and the first S up to 2.3 s, and from 5.25 km there was no P from 64 to 67 km. This concerns `travel_times`, `travel_time_table`, `travel_time_grids`, `seis.taup.compat` and the tables that `seis.associate.real` makes, in layered models with a layer slower than one above it; ObsPy has the same fault. The bundled models and those without a slower layer keep every digit.

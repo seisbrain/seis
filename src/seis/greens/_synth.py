@@ -346,6 +346,48 @@ def _warn_coarse(
         )
 
 
+def _warn_layers(plan: _Plan, rows: dict, sources: list[Source]) -> None:
+    """A `RiskySettingWarning` if a moment tensor takes traces of the store from
+    another layer than its own: they jump at an interface, by about the ratio of
+    the shear moduli."""
+    model = plan.store._model
+    if len(model) < 2:
+        return
+    top = model["top"].to_numpy() - model["top"].iloc[0]
+    modulus = (model["density"] * model["vs"] ** 2).to_numpy()
+
+    def at(depth):  # (rounded: on an interface but for a rounding error is on it)
+        return modulus[np.searchsorted(top, np.round(depth, 6), side="right") - 1]
+
+    depth = np.asarray(rows["source_depth"], dtype=np.float64)
+    nodes = np.array([_coordinate(plan, k, 0) for k in range(8)]).T
+    # Of a tensor's elements only Mrr, Mrt and Mrp jump, and no force does.
+    m = np.array(
+        [np.zeros(6) if (t := s.moment_tensor) is None else t for s in sources]
+    )
+    size = np.abs(m).max(axis=1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        share = np.abs(m[:, [0, 3, 4]]).max(axis=1) / size
+        off = plan.weight * abs(at(depth)[:, None] / at(nodes) - 1.0)
+        off = np.nan_to_num(off * share[rows["source"], None]).sum(axis=1)
+    # As much as nodes at the largest spacing may lose.
+    many = int((off > 1.0 - math.cos(math.pi * NODE_SPACING)).sum())
+    if many:
+        k = off.argmax()
+        near = np.unique(nodes[k][plan.weight[k] > 0])
+        ends = np.append(near, depth[k])
+        tops = top[(top > ends.min()) & (top <= ends.max())]
+        taken, begins = (" and ".join(f"{z:.8g}" for z in d) for d in (near, tops))
+        _warn.warn(
+            RiskySettingWarning,
+            f"a moment tensor at source depth {depth[k]:.8g} m is made from the "
+            f"store's depths {taken} m, and a layer begins at {begins} m, where its "
+            f"seismograms jump: they are approximate ({many} of {len(off)} "
+            "source-station pairs); compute the store with a source depth there and "
+            "one 1 mm above it",
+        )
+
+
 def _coordinate(plan: _Plan, k: int, d: int) -> np.ndarray:
     out = np.full(len(plan.block), np.nan)
     for b in np.unique(plan.block[:, k][plan.block[:, k] >= 0]):
@@ -459,6 +501,7 @@ def _run(
         )
     _warn_fine(sources, dt)
     _warn_coarse(plan, used, sources, interpolation, highest)
+    _warn_layers(plan, rows, sources)
     terms = _terms(sources, dt, quantity)
     n_groups = len(groups) - 1
     # Times relative to the earliest origin: an epoch clock would cost
@@ -618,8 +661,9 @@ def seismograms(
     -----
     RiskySettingWarning
         Linear interpolation between nodes more than a tenth of the
-        shortest S wavelength apart, or a source time function sampled more
-        finely than the seismograms.
+        shortest S wavelength apart; a moment tensor made from depths of the
+        store in another layer than its own; or a source time function sampled
+        more finely than the seismograms.
 
     Examples
     --------

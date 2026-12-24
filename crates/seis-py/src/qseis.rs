@@ -19,8 +19,7 @@ use pyo3::types::PyDict;
 use seis_qseis::{
     COMPONENTS, LEAD_PERIODS, LEGACY_WAVELET_SAMPLES, MAX_BESSEL_VALUES, MAX_FREQUENCY_FRACTION,
     MAX_FREQUENCY_TAU, MAX_OUTPUT_VALUES, MAX_SAMPLES, MAX_SPECTRUM_VALUES, MAX_SUBLAYERS,
-    MAX_WAVENUMBER_SCAN, MAX_WAVENUMBERS, MAX_WORK, MIN_LEAD_PERIODS, Model, Params, Sampling,
-    component_indices,
+    MAX_WAVENUMBERS, MAX_WORK, MIN_LEAD_PERIODS, Model, Params, Sampling, component_indices,
 };
 
 use crate::common::settings::{apply, dump};
@@ -240,7 +239,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     limits.set_item("max_samples", MAX_SAMPLES)?;
     limits.set_item("max_bessel_values", MAX_BESSEL_VALUES)?;
     limits.set_item("max_spectrum_values", MAX_SPECTRUM_VALUES)?;
-    limits.set_item("max_wavenumber_scan", MAX_WAVENUMBER_SCAN)?;
     limits.set_item("max_wavenumbers", MAX_WAVENUMBERS)?;
     limits.set_item("max_work", MAX_WORK)?;
     limits.set_item("max_sublayers", MAX_SUBLAYERS)?;

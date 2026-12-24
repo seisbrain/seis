@@ -399,16 +399,19 @@ def test_what_is_certain_stays(few):
     assert located.arrivals["time_correction"].isna().all()
 
 
-def test_held_velocities_leave_the_delays_of_s_free(few):
-    """What all S picks share has nowhere else to go."""
-    picks = few.tables.picks
-    late = pd.to_timedelta(np.where(picks["phase_hint"] == "S", 0.4, 0.0), unit="s")
-    tables = few.tables.replace(picks=picks.assign(time=picks["time"] + late))
-    held = dict(start=few.earth, vp_uncertainty=0.0, vs_uncertainty=0.0)
-    _, delays, *_ = quiet(few, tables=tables, **held)
-    off = delays.set_index("station")[["p_delay", "s_delay"]] - few.delays
+@pytest.mark.parametrize("held", [True, False])
+def test_what_all_s_picks_share_is_in_the_delays(data, held):
+    """They are 0.1 s late: the velocities stay, held or not."""
+    picks = data.tables.picks
+    late = pd.to_timedelta(np.where(picks["phase_hint"] == "S", 0.1, 0.0), unit="s")
+    tables = data.tables.replace(picks=picks.assign(time=picks["time"] + late))
+    options = dict(start=data.earth, vp_uncertainty=0.0, vs_uncertainty=0.0)
+    model, delays, *_ = quiet(data, tables=tables, **(options if held else {}))
+    off = delays.set_index("station")[DELAYS] - data.delays
     assert abs(delays["p_delay"].mean()) < 1e-9
-    assert (np.abs(off["s_delay"] - 0.4) < 0.1).all()
+    assert (np.abs(off["s_delay"] - 0.1) < 0.05).all()
+    for v in ("vp", "vs"):
+        assert (np.abs(model[v] / EARTH[v] - 1.0) < 0.015).all()
 
 
 def test_slow_layers_only_on_request():

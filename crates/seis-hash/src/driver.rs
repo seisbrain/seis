@@ -208,13 +208,11 @@ pub enum Failure {
     TooFewObservations = 1,
     /// Azimuthal or takeoff gap too large (HASH code E).
     LargeGap = 2,
-    /// No acceptable mechanism (HASH code F).
-    NoAcceptable = 3,
     /// A used observation or the event has a value that cannot be used
     /// (NaN or negative distance, non-finite angle, uncertainty, S/P ratio
     /// or depth, or a perturbed ray that overflows); see
     /// [`FocalMechanisms::invalid_observation`]. Code F.
-    InvalidData = 4,
+    InvalidData = 3,
 }
 
 impl Failure {
@@ -231,7 +229,6 @@ impl Failure {
         [
             Failure::TooFewObservations,
             Failure::LargeGap,
-            Failure::NoAcceptable,
             Failure::InvalidData,
         ]
         .into_iter()
@@ -716,6 +713,82 @@ enum Source<'a> {
     Tables(&'a [&'a TakeoffTable], Trials),
 }
 
+/// The observations of an event that count, and their rays, stored
+/// observation-major.
+struct Kept {
+    used: Vec<usize>,
+    az: Vec<f64>,
+    to: Vec<f64>,
+}
+
+/// The observations `start..end` that count; the error is one with a value
+/// that cannot be used.
+fn keep(
+    (start, end): (usize, usize),
+    source: &Source,
+    obs: &Observations,
+    p: &HashParams,
+    rng: &mut Rng,
+) -> Result<Kept, usize> {
+    let ntr = p.n_trials;
+    let (mut used, mut az, mut to) = (Vec::new(), Vec::new(), Vec::new());
+    for i in start..end {
+        let pol = obs.polarity[i];
+        if !(-1..=1).contains(&pol)
+            || (pol == 0 && !p.use_sp_ratios)
+            || (p.use_sp_ratios && pol != 0 && !obs.impulsive[i])
+        {
+            continue;
+        }
+        let dist = obs.distance[i];
+        if dist.is_nan() || dist < 0.0 {
+            return Err(i);
+        }
+        if dist > p.max_distance {
+            continue;
+        }
+        let sp_bad = pol == 0 && obs.log_sp_ratio.is_some_and(|sp| !sp[i].is_finite());
+        if !obs.azimuth[i].is_finite() || sp_bad {
+            return Err(i);
+        }
+        match source {
+            Source::Tables(tables, tr) => {
+                let k = to.len();
+                for t in 0..ntr {
+                    match tables[tr.table[t]].takeoff(dist, tr.depth[t]) {
+                        Some((angle, _)) => to.push(angle),
+                        None => break,
+                    }
+                }
+                if to.len() - k < ntr {
+                    to.truncate(k);
+                    continue; // no takeoff angle in some trial
+                }
+                az.extend(std::iter::repeat_n(obs.azimuth[i], ntr));
+            }
+            Source::Given(takeoff, azimuth_sigma, takeoff_sigma) => {
+                let (a0, t0) = (obs.azimuth[i], 180.0 - takeoff[i]);
+                let (sa, st) = (azimuth_sigma[i], takeoff_sigma[i]);
+                if !(t0.is_finite() && sa.is_finite() && sa >= 0.0 && st.is_finite() && st >= 0.0) {
+                    return Err(i);
+                }
+                az.push(a0);
+                to.push(t0);
+                for _ in 1..ntr {
+                    let (a, t) = (a0 + sa * rng.normal(), t0 + st * rng.normal());
+                    if !(a.is_finite() && t.is_finite()) {
+                        return Err(i);
+                    }
+                    az.push(a);
+                    to.push(t);
+                }
+            }
+        }
+        used.push(i);
+    }
+    Ok(Kept { used, az, to })
+}
+
 fn run_event(
     ev: usize,
     (start, end): (usize, usize),
@@ -746,64 +819,28 @@ fn run_event(
         } => Source::Given(takeoff, azimuth_sigma, takeoff_sigma),
     };
 
-    // Kept observations, and their rays stored observation-major.
-    let mut used = Vec::new();
-    let mut az = Vec::new();
-    let mut to = Vec::new();
-    for i in start..end {
-        let pol = obs.polarity[i];
-        if !(-1..=1).contains(&pol)
-            || (pol == 0 && !p.use_sp_ratios)
-            || (p.use_sp_ratios && pol != 0 && !obs.impulsive[i])
-        {
-            continue;
-        }
-        let dist = obs.distance[i];
-        if dist.is_nan() || dist < 0.0 {
-            return invalid(Some(i));
-        }
-        if dist > p.max_distance {
-            continue;
-        }
-        let sp_bad = pol == 0 && obs.log_sp_ratio.is_some_and(|sp| !sp[i].is_finite());
-        if !obs.azimuth[i].is_finite() || sp_bad {
-            return invalid(Some(i));
-        }
-        match &source {
-            Source::Tables(tables, tr) => {
-                let k = to.len();
-                for t in 0..ntr {
-                    match tables[tr.table[t]].takeoff(dist, tr.depth[t]) {
-                        Some((angle, _)) => to.push(angle),
-                        None => break,
-                    }
-                }
-                if to.len() - k < ntr {
-                    to.truncate(k);
-                    continue; // no takeoff angle in some trial
-                }
-                az.extend(std::iter::repeat_n(obs.azimuth[i], ntr));
-            }
-            Source::Given(takeoff, azimuth_sigma, takeoff_sigma) => {
-                let (a0, t0) = (obs.azimuth[i], 180.0 - takeoff[i]);
-                let (sa, st) = (azimuth_sigma[i], takeoff_sigma[i]);
-                if !(t0.is_finite() && sa.is_finite() && sa >= 0.0 && st.is_finite() && st >= 0.0) {
-                    return invalid(Some(i));
-                }
-                az.push(a0);
-                to.push(t0);
-                for _ in 1..ntr {
-                    let (a, t) = (a0 + sa * rng.normal(), t0 + st * rng.normal());
-                    if !(a.is_finite() && t.is_finite()) {
-                        return invalid(Some(i));
-                    }
-                    az.push(a);
-                    to.push(t);
-                }
-            }
-        }
-        used.push(i);
+    // An event without a usable ratio is one of polarities alone, its draws
+    // included; HASH v1.2 treats every event of a run with ratios alike.
+    let before = rng.clone();
+    let polarities_only = HashParams {
+        use_sp_ratios: false,
+        ..p.clone()
+    };
+    let mut p = p;
+    let mut kept = keep((start, end), &source, obs, p, &mut rng);
+    if let Ok(k) = &kept
+        && p.use_sp_ratios
+        && !p.legacy_hash_v12
+        && k.used.iter().all(|&i| obs.polarity[i] != 0)
+    {
+        p = &polarities_only;
+        rng = before;
+        kept = keep((start, end), &source, obs, p, &mut rng);
     }
+    let Kept { used, az, to } = match kept {
+        Ok(kept) => kept,
+        Err(i) => return invalid(Some(i)),
+    };
     let npol = used.len();
     let polarity: Array1<i64> = used.iter().map(|&i| obs.polarity[i]).collect();
     let impulsive: Array1<bool> = used.iter().map(|&i| obs.impulsive[i]).collect();
@@ -844,8 +881,7 @@ fn run_event(
         takeoff: first_to.iter().map(|t| 180.0 - t).collect(),
         ..empty_result()
     };
-    let n_used = if p.use_sp_ratios { npol } else { n_pol };
-    if n_used < p.min_observations {
+    if npol < p.min_observations.max(1) {
         result.failure = Some(Failure::TooFewObservations);
         return result;
     }
@@ -868,11 +904,9 @@ fn run_event(
         polarity_search(grid, az.t(), to.t(), polarity.view(), impulsive.view(), &pc)
     }
     .expect("inputs are validated");
+    // Each trial accepts at least the mechanism that fits it best.
+    debug_assert!(!accepted.is_empty());
     result.n_acceptable = accepted.len();
-    if accepted.is_empty() {
-        result.failure = Some(Failure::NoAcceptable);
-        return result;
-    }
     let sample = sample_acceptable(&accepted, p.max_mechanisms, &mut rng);
     let normals: Vec<_> = sample.iter().map(|&i| grid.normal(i)).collect();
     let slips: Vec<_> = sample.iter().map(|&i| grid.slip(i)).collect();
@@ -1119,6 +1153,48 @@ mod tests {
     }
 
     #[test]
+    fn an_event_without_ratios_is_one_of_polarities() {
+        // The ratios of event 1 are beyond the largest distance; those of
+        // event 0 stay. HASH v1.2 searches both by the amplitudes.
+        let mut d = data(2, 40, [40.0, 60.0, 80.0], 4);
+        for i in 40..80 {
+            if d.polarity[i] == 0 {
+                d.distance[i] = 5000.0;
+            }
+        }
+        let with = HashParams {
+            use_sp_ratios: true,
+            ..params()
+        };
+        let (alone, both) = (d.run(&params()).unwrap(), d.run(&with).unwrap());
+        assert_eq!(both.event(1), alone.event(1));
+        assert_ne!(both.event(0), alone.event(0));
+        let legacy = HashParams {
+            legacy_hash_v12: true,
+            ..with
+        };
+        let emergent = (40..80).filter(|&i| d.polarity[i] != 0 && !d.impulsive[i]);
+        let n = d.run(&legacy).unwrap().n_polarities[1] as usize;
+        assert_eq!(n + emergent.count(), alone.n_polarities[1] as usize);
+    }
+
+    #[test]
+    fn no_mechanism_from_no_observation() {
+        let mut d = data(2, 20, [40.0, 60.0, 80.0], 0);
+        d.distance.slice_mut(ndarray::s![..20]).fill(5000.0);
+        for use_sp_ratios in [false, true] {
+            let p = HashParams {
+                min_observations: 0,
+                use_sp_ratios,
+                ..params()
+            };
+            let r = d.run(&p).unwrap();
+            assert_eq!(r.event(0).failure, Some(Failure::TooFewObservations));
+            assert_eq!(r.event(1).failure, None);
+        }
+    }
+
+    #[test]
     fn huge_misfit_limits_accept_everything() {
         // Found by fuzzing: n_sp * sp_noise overflowed to an infinite limit.
         let d = data(1, 30, [120.0, 45.0, -90.0], 3);
@@ -1222,11 +1298,9 @@ mod tests {
         let r = d.run(&params()).unwrap().event(0);
         assert_eq!(r.used.len(), 8);
         assert!(!r.used.contains(&0) && !r.used.contains(&1));
-        assert_eq!(Failure::NoAcceptable.code(), 'F');
         for f in [
             Failure::TooFewObservations,
             Failure::LargeGap,
-            Failure::NoAcceptable,
             Failure::InvalidData,
         ] {
             assert_eq!(Failure::from_code(f as i64), Some(f));

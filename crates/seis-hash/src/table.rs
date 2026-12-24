@@ -207,6 +207,12 @@ impl TakeoffTable {
             for (idel, v) in col.into_iter().enumerate() {
                 angles[[idel, idep]] = v;
             }
+            if relative[idep] == 0.0 {
+                // No ray turns back up to a source at the top where nothing
+                // below is faster: the first arrival runs along the top.
+                let mut column = angles.column_mut(idep);
+                column.mapv_inplace(|v| if v.is_nan() { 90.0 } else { v });
+            }
         }
         if distances[0] == 0.0 {
             // straight up at zero range
@@ -423,6 +429,10 @@ mod tests {
         // Rays are sampled in ray parameter, so near-horizontal rays are
         // sparse; 0.5 degrees covers the grid used here.
         assert!(worst < 0.5, "{worst}");
+        // Along the top from a source there, and so from any depth between.
+        assert!(table.angles().column(0).iter().skip(1).all(|&a| a == 90.0));
+        let (angle, _) = table.takeoff(30.0, 1.0).unwrap();
+        assert!(angle > 85.0 && angle < 90.0, "{angle}");
     }
 
     #[test]

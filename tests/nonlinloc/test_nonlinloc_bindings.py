@@ -515,7 +515,7 @@ def test_check_params():
         ({"model_uncertainty": True}, "model_uncertainty: expected"),
         ({"model_uncertainty": (0.1, 2.0, 1.0)}, "model_uncertainty: "),
         ({"phase_ids": "P"}, "phase_ids: expected"),
-        ({"random_seed": 0.5}, "random_seed: expected"),
+        ({"seed": 0.5}, "seed: expected"),
         ({"sigma_time": -1.0}, "sigma_time: "),
         ({"corr_len": np.inf}, "corr_len: "),
         ({"max_dist_sta_grid": np.nan}, "max_dist_sta_grid: "),
@@ -552,7 +552,7 @@ LOCATE_PARAMS = [
     ("max_num_phases", -1),
     ("min_node_size", np.nan),
     ("max_num_nodes", -10),
-    ("random_seed", 0.5),
+    ("seed", 0.5),
     ("max_dist_sta_grid", np.nan),
 ]
 

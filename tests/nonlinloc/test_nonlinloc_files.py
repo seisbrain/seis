@@ -377,7 +377,7 @@ def test_read_inputs_are_those_of_locate(project):
         (-10000.0, -10000.0, -1000.0),
         (1000.0,) * 3,
     )
-    assert (settings["min_node_size"], settings["random_seed"]) == (50.0, 54321)
+    assert (settings["min_node_size"], settings["seed"]) == (50.0, 54321)
     assert options["model_uncertainty"] == (0.02, 0.05, 2.0)
     assert (options["vp_vs_ratio"], options["min_picks"]) == (None, 4)
     # the stations as given

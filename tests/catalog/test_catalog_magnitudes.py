@@ -43,6 +43,15 @@ def test_known_b_value_and_a_value(b, magnitude_bin):
         assert plus["min_difference"] == magnitude_bin
 
 
+def test_the_number_of_events_that_the_docstring_gives():
+    magnitudes = rounded(sample(np.random.default_rng(1), 100_000), 0.1)
+    fit = catalog.b_value(event_table(magnitudes), 1.0)
+    formula = re.search(r"``(10 \*\* .*?)``", inspect.getdoc(catalog.b_value), re.S)[1]
+    for m in (1.0, 1.5, 2.0):
+        number = eval(" ".join(formula.split()), {**fit, "m": m, "magnitude_bin": 0.1})
+        assert number == pytest.approx((magnitudes > m - 0.05).sum(), rel=0.03)
+
+
 @pytest.mark.parametrize("decimals", (2, 9))
 def test_a_catalog_that_was_cut_at_its_completeness_magnitude_warns(decimals):
     """Half of its lowest bin is missing, which makes b 10 % too small. Both

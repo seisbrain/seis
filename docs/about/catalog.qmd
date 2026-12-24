@@ -35,7 +35,7 @@ $$
 
 which for $\Delta \to 0$ is their $\ln 10 \; b^2 \sigma_{\bar{M}}$. It covers the finite number of events only, not the choice of $M_c$.
 
-**a-value.** $a = \log_{10} n + b \, (M_c - \Delta / 2)$: the events of the lowest bin start at its lower edge [@utsu1966]. $10^a$ is then the number of events above magnitude 0 whatever the bins. Programs that count from the centre of the bin, such as SeismoStats, give an $a$ that is $b \Delta / 2$ larger (0.05 for b = 1 in bins of 0.1).
+**a-value.** $a = \log_{10} n + b \, (M_c - \Delta / 2)$: the events of the lowest bin start at its lower edge [@utsu1966]. $10^a$ is then the number of events above magnitude 0 whatever the bins, and $10^{a - b (m - \Delta / 2)}$ that of magnitude $m$, the centre of a bin, or larger. Programs that count from the centre of the bin, such as SeismoStats, give an $a$ that is $b \Delta / 2$ larger (0.05 for b = 1 in bins of 0.1).
 
 **Maximum curvature.** The bin with the most events (the lowest of several), plus `correction`. @wiemer2000 add nothing. seis adds 0.2 by default, for three reasons:
 

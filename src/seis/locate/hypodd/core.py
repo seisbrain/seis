@@ -14,7 +14,7 @@ from seis._seis import hypodd as _hypodd
 from seis.citations import cite
 from seis.core import _warn
 from seis.core import tables as T
-from seis.core._params import Defaults, check_settings
+from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.stations import StationsLike
 from seis.core.velocity import _checked_1d
 from seis.locate._relocated import read_arrivals
@@ -70,6 +70,7 @@ THREE_D_ALTERNATIVE = (
 )
 
 
+@takes_settings(SETTINGS)
 def ph2dt_differential_times(
     catalog,
     stations: StationsLike,
@@ -148,6 +149,7 @@ def ph2dt_differential_times(
 
 
 @cite("paige1982")
+@takes_settings(SETTINGS)
 def relocate(
     catalog,
     stations: StationsLike,

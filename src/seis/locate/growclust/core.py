@@ -13,7 +13,7 @@ from seis._seis import growclust as _growclust
 from seis.core import _warn
 from seis.core import grid as G
 from seis.core import tables as T
-from seis.core._params import Defaults, check_settings
+from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.select import PHASE_CODES
 from seis.core.stations import StationsLike, channel_table, receiver_elevation
 from seis.core.velocity import (
@@ -60,6 +60,7 @@ THREE_D_ALTERNATIVE = (
 )
 
 
+@takes_settings(SETTINGS)
 def relocate(
     catalog,
     stations: StationsLike,

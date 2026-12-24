@@ -24,7 +24,7 @@ from seis.core import _lanes, _warn
 from seis.core import tables as T
 from seis.core._checks import floats, not_negative, positive
 from seis.core._mechanism import tensor_from_planes
-from seis.core._params import Defaults, check_settings
+from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.velocity import _check_density, _checked_1d, velocity_at
 from seis.source import _catalog as C
 from seis.warnings import (
@@ -569,6 +569,7 @@ def _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre):
 
 
 @cite("satriano2024sourcespec")
+@takes_settings(SETTINGS)
 def spectra(
     catalog,
     waveforms,
@@ -786,6 +787,7 @@ def _fit_rows(spectra: Patch) -> pd.DataFrame:
 
 
 @cite(*_CITE_FIT)
+@takes_settings(SETTINGS)
 def fit_spectra(
     catalog,
     stations,

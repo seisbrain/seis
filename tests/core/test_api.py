@@ -404,9 +404,11 @@ def test_defaults_are_rusts(package):
     assert settings.keys() <= known or not bound
 
 
-@pytest.mark.parametrize(
-    "path", [path for path in PROGRAMS if "settings" in parameters(found(path))]
-)
+#: The functions with ``settings``.
+WITH_SETTINGS = [path for path in PROGRAMS if "settings" in parameters(found(path))]
+
+
+@pytest.mark.parametrize("path", WITH_SETTINGS)
 def test_a_wrong_setting_is_an_error(path):
     """It lists the right ones, before the catalog is read."""
     function = found(path)
@@ -419,14 +421,7 @@ def test_a_wrong_setting_is_an_error(path):
     assert all(name in str(error.value) for name in settings)
 
 
-#: The functions that say where a setting given as a keyword goes.
-HINTS = [
-    "seis.associate.octo.associate",
-    "seis.associate.real.associate",
-]
-
-
-@pytest.mark.parametrize("path", HINTS)
+@pytest.mark.parametrize("path", WITH_SETTINGS)
 def test_a_setting_as_a_keyword(path):
     """The error says that it goes in ``settings``."""
     function, settings = found(path), settings_of(path.rpartition(".")[0])

@@ -12,7 +12,7 @@ import pandas as pd
 from seis._seis import dvv as _dvv
 from seis.citations import cite
 from seis.core import _lanes, _warn
-from seis.core._params import Defaults, check_settings
+from seis.core._params import Defaults, check_settings, takes_settings
 from seis.warnings import FitFailedWarning, RiskySettingWarning
 
 #: The parameters of the bindings that are options of the functions.
@@ -137,6 +137,7 @@ def _measure(
 
 
 @cite("snieder2002", "lobkis2003", "sensschonfelder2006", "weaver2011")
+@takes_settings(SETTINGS)
 def stretching(
     reference,
     current,
@@ -211,6 +212,7 @@ def stretching(
 
 
 @cite("snieder2002", "poupinet1984", "clarke2011", "lecocq2014")
+@takes_settings(SETTINGS)
 def mwcs(
     reference,
     current,
@@ -276,6 +278,7 @@ def mwcs(
 
 
 @cite("snieder2002", "mikesell2015", "cespedes1995")
+@takes_settings(SETTINGS)
 def wcc(
     reference,
     current,
@@ -338,6 +341,7 @@ def wcc(
 
 
 @cite("snieder2002", "hale2013", "mikesell2015")
+@takes_settings(SETTINGS)
 def dtw(
     reference,
     current,

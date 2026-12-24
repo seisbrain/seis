@@ -14,7 +14,7 @@ from seis._seis import surface as _surface
 from seis.citations import cite
 from seis.core import _warn
 from seis.core._checks import each, not_negative, numbers, one_or_each, positive
-from seis.core._params import Defaults, check_settings
+from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.velocity import _layer_table, layered_model
 from seis.surface import _inversion, _measurement, _picking
 
@@ -115,6 +115,7 @@ def _mode_table(values, periods, depth, wave: str) -> pd.DataFrame:
     "herrmann2013cps", "haskell1953", "dunkin1965", "wittrick1971",
     "schwab1972", "biswas1972",
 )  # fmt: skip
+@takes_settings(SETTINGS)
 def dispersion(
     velocity_model,
     periods,
@@ -179,6 +180,7 @@ def dispersion(
     "herrmann2013cps", "haskell1953", "dunkin1965", "wittrick1971",
     "schwab1972", "biswas1972", "novotny1970", "rodi1975", "cercato2007",
 )  # fmt: skip
+@takes_settings(SETTINGS)
 def sensitivity(
     velocity_model,
     periods,
@@ -239,6 +241,7 @@ def sensitivity(
 
 
 @cite("herrmann2013cps", "herrmann2002inversion", "valentine2020", "brocher2005")
+@takes_settings(SETTINGS)
 def invert_dispersion(
     curves: pd.DataFrame,
     velocity_model,
@@ -414,6 +417,7 @@ def _filtered(found, periods, velocities, alpha):
 
 
 @cite("dziewonski1969", "herrmann1973", "levshin1992", "bensen2007", "lin2008")
+@takes_settings(SETTINGS)
 def measure_dispersion(
     waveforms,
     periods,
@@ -571,6 +575,7 @@ def measure_dispersion(
 
 
 @cite("dziewonski1969", "herrmann1973")
+@takes_settings(SETTINGS)
 def dispersion_energy(
     waveforms,
     periods,

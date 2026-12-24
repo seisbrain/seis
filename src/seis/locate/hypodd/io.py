@@ -30,7 +30,7 @@ import pandas as pd
 from seis._seis import hypodd as _hypodd
 from seis.core import _warn
 from seis.core import tables as T
-from seis.core._params import check_settings
+from seis.core._params import check_settings, takes_settings
 from seis.core._relative import check_differential_times
 from seis.core.select import (
     PHASE_CODES,
@@ -54,7 +54,12 @@ from seis.locate.hypodd._catalog import (
     schedule_array,
     schedule_frame,
 )
-from seis.locate.hypodd.core import _HYPODD, _PH2DT, THREE_D_ALTERNATIVE
+from seis.locate.hypodd.core import (
+    _HYPODD,
+    _PH2DT,
+    SETTINGS,
+    THREE_D_ALTERNATIVE,
+)
 from seis.warnings import DataSkippedWarning, MissingStationWarning
 
 
@@ -546,6 +551,7 @@ def _with_settings(inp: dict, names) -> dict:
     return out | {"settings": {k: inp[k] for k in names}}
 
 
+@takes_settings(SETTINGS)
 def write_ph2dt_inp(
     station_file: str,
     phase_file: str,
@@ -615,6 +621,7 @@ def read_hypodd_inp(path=None, *, text: str | None = None) -> dict:
     }
 
 
+@takes_settings(SETTINGS)
 def write_hypodd_inp(
     files: dict,
     velocity_model: pd.DataFrame | str | os.PathLike,

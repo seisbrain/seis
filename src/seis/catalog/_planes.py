@@ -18,7 +18,7 @@ from seis.core import geo
 from seis.core import tables as T
 from seis.core._checks import positive
 from seis.core._mechanism import mechanisms
-from seis.core._params import check_settings
+from seis.core._params import check_settings, takes_settings
 from seis.core._uncertainty import standard_deviation
 from seis.core._warn import skip_events, warn_events
 from seis.core.select import usable_origins
@@ -105,6 +105,7 @@ def _with_level(table: pd.DataFrame, params: dict) -> pd.DataFrame:
 
 
 @cite("truttmann2023")
+@takes_settings(SETTINGS)
 def event_planes(
     catalog,
     *,
@@ -205,6 +206,7 @@ def event_planes(
 
 
 @cite("sawaki2025", "campello2013", "hennig2007", "ouillon2008")
+@takes_settings(SETTINGS)
 def fault_planes(
     catalog,
     *,

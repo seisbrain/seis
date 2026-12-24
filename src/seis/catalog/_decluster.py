@@ -11,9 +11,10 @@ import numpy as np
 import pandas as pd
 
 from seis._seis import catalog as _catalog
-from seis.catalog._magnitudes import DECLUSTER, of_method
+from seis.catalog._magnitudes import DECLUSTER, SETTINGS, of_method
 from seis.citations import cite
 from seis.core import tables as T
+from seis.core._params import takes_settings
 from seis.core._warn import skip_events, warn
 from seis.core.select import preferred_magnitudes, usable_origins
 from seis.core.times import epoch_seconds
@@ -51,6 +52,7 @@ def _events(catalog, *also: str) -> tuple[pd.Index, list[np.ndarray]]:
     "gardner1974",
     "vanstiphout2012",
 )
+@takes_settings(SETTINGS)
 def decluster(
     catalog,
     *,

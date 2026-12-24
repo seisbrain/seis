@@ -13,7 +13,7 @@ import numpy as np
 from seis._seis import catalog as _catalog
 from seis.citations import cite
 from seis.core import tables as T
-from seis.core._params import Defaults, check_settings
+from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core._warn import skip_events
 from seis.core.select import preferred_magnitudes, usable_origins
 
@@ -87,6 +87,7 @@ def _magnitudes(catalog, *, in_time_order: bool = False) -> np.ndarray:
 
 
 @cite("wiemer2000", "cao2002", "woessner2005", "tinti1987", "shi1982")
+@takes_settings(SETTINGS)
 def completeness_magnitude(
     catalog,
     *,

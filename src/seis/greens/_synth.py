@@ -17,7 +17,7 @@ from seis._patch._convert import recorded
 from seis.citations import cite
 from seis.core import _warn
 from seis.core._lanes import MOTION
-from seis.core._params import Defaults, check_settings
+from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.times import from_seconds, seconds_since
 from seis.greens._source import (
     FORCE_ELEMENTS,
@@ -536,6 +536,7 @@ def _settings(settings, unused=(), given="") -> dict:
 
 
 @cite("brune1970")
+@takes_settings(SETTINGS)
 def seismograms(
     store: Store,
     sources,
@@ -838,6 +839,7 @@ def basis_arrays(
 
 
 @cite("brune1970")
+@takes_settings(SETTINGS)
 def basis_seismograms(
     store: Store,
     location,

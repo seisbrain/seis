@@ -15,7 +15,7 @@ from seis._patch import Patch, get_coord
 from seis._patch._convert import recorded
 from seis._seis import specfem2d as _specfem2d
 from seis.core._checks import positive, require_columns
-from seis.core._params import Defaults, check_settings
+from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.times import to_datetime64
 from seis.simulate.specfem2d._mesh import Mesh, frozen
 
@@ -971,6 +971,7 @@ def requirements(
     ).needs
 
 
+@takes_settings(SETTINGS)
 def simulate(
     mesh: Mesh,
     sources: Source | Sequence[Source],

@@ -30,6 +30,9 @@ def frozen(value, dtype) -> np.ndarray:
 #: over that before. The time step shrinks with it.
 SLIMMEST = 0.35
 
+#: The share of a body's area that may have the wrong material.
+WRONG = 0.25
+
 #: How often every corner is moved, and how many corners away from an outline
 #: they still are.
 SWEEPS, REACH = 60, 4
@@ -429,7 +432,7 @@ def mesh(
     columns are as narrow as the slowest layer and the steepest line need.
     A body is either a block of elements bent to its outline or all elements with
     their middle in it, whichever leaves less area wrong; corners move only as far
-    as the elements keep a good shape.
+    as the elements keep a good shape. At least two elements should fit across it.
 
     Each layer has elements of one height from top to bottom. So below a soft
     body start a new layer of the same rock, and avoid layers with a thin end,
@@ -458,8 +461,9 @@ def mesh(
         If ``section`` is not a `Section`.
     ValueError
         If ``elements_per_wavelength`` is below 1, the mesh would have more
-        than 4,000,000 elements, or a body is too small for them, or would touch
-        the surface or another body that its outline does not reach.
+        than 4,000,000 elements, or a body is too small for them, would have the
+        wrong material in more than a quarter of its area, or would touch the
+        surface or another body that its outline does not reach.
     """
     if not isinstance(section, Section):
         raise TypeError(
@@ -534,13 +538,15 @@ def _fit(section, x, depth, material, rails, waves):
     rows = np.where(solid, len(section.layers) + np.cumsum(solid) - 1, -1)
 
     def laid(ways):
-        """The corners and materials with some of the bodies in the mesh."""
-        made, most = material.copy(), waves[material]
+        """The corners with some of the bodies in the mesh, the materials, and
+        the body that each element is of (-1: none)."""
+        whose, most = np.full(material.shape, -1), waves[material]
         for n, (inside, _, _) in ways.items():
-            made[inside] = rows[n]
+            whose[inside] = n
             if rows[n] >= 0:
                 most[inside] = np.minimum(most[inside], waves[rows[n]])
-        return _moved(p, ways.values(), rails, most, made >= 0), made
+        made = np.where(whose < 0, material, rows[whose])
+        return _moved(p, ways.values(), rails, most, made >= 0), made, whose
 
     ways = {}
     for n, b in enumerate(bodies):
@@ -553,7 +559,7 @@ def _fit(section, x, depth, material, rails, waves):
             )
         if (block := _block(p, b, rails)) is not None:
             tries.insert(0, block)
-        wrong = [_mismatch(laid({n: t})[0], b, t[0]) for t in tries]
+        wrong = [_mismatch(laid({n: t})[0], b, t[0])[0] for t in tries]
         ways[n] = tries[int(np.argmin(wrong))]
         met = None
         if ways[n][0][0].any() and not np.any(b.depth <= np.interp(b.x, *rails[0])):
@@ -567,7 +573,17 @@ def _fit(section, x, depth, material, rails, waves):
                 f"bodies[{n}]: would touch {met} in the mesh, though its outline does "
                 "not; take smaller elements (a higher elements_per_wavelength)"
             )
-    return laid(ways)
+    p, made, whose = laid(ways)
+    for n, b in enumerate(bodies):
+        later = [bodies[k] for k in np.unique(whose[ways[n][0]]) if k != n]
+        wrong, own = _mismatch(p, b, whose == n, later)
+        if wrong >= WRONG * own:
+            raise ValueError(
+                f"bodies[{n}]: would be {np.count_nonzero(whose == n)} elements, with "
+                "more than a quarter of its area wrong; leave it out, or take smaller "
+                "elements, at least two across it (a higher elements_per_wavelength)"
+            )
+    return p, made
 
 
 def _clipped(b: Body, section, rails) -> Body:
@@ -698,9 +714,10 @@ def _block(p, b: Body, rails):
     return inside, held, goal
 
 
-def _mismatch(p, b: Body, inside) -> float:
+def _mismatch(p, b: Body, inside, later=()) -> tuple[float, float]:
     """The area that is in the body but not in its elements or the other way
-    round, from points spread over each element."""
+    round, and that of the body, both without what ``later`` ones cover: from
+    points spread over each element."""
     c = [p[:, :-1, :-1], p[:, :-1, 1:], p[:, 1:, 1:], p[:, 1:, :-1]]
     low, high = (
         np.array([f(b.x), f(b.depth)])[:, None, None] for f in (np.min, np.max)
@@ -708,16 +725,20 @@ def _mismatch(p, b: Body, inside) -> float:
     close = np.all((np.max(c, axis=0) >= low) & (np.min(c, axis=0) <= high), axis=0)
     close |= inside
     c = [a[:, close] for a in c]
-    a, d = c[1] - c[0], c[3] - c[0]
-    area = np.abs(a[0] * d[1] - a[1] * d[0])
-    wrong = np.zeros(area.shape)
+    a, d = c[2] - c[0], c[3] - c[1]
     spots = (np.arange(8) + 0.5) / 8
+    area = 0.5 * np.abs(a[0] * d[1] - a[1] * d[0]) / len(spots) ** 2
+    wrong, own = np.zeros((2, *area.shape))
     for r in spots:
         for t in spots:
             at = (1 - r) * (1 - t) * c[0] + r * (1 - t) * c[1] + r * t * c[2]
             at += (1 - r) * t * c[3]
-            wrong += b._holds(*at) != inside[close]
-    return float(np.sum(area * wrong) / len(spots) ** 2)
+            here = b._holds(*at)
+            for other in later:
+                here &= ~other._holds(*at)
+            wrong += here != inside[close]
+            own += here
+    return float(np.sum(area * wrong)), float(np.sum(area * own))
 
 
 def _moved(p, ways, rails, most, kept):

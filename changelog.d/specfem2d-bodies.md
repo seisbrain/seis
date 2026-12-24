@@ -1,3 +1,7 @@
+### Changed
+
+- `seis.simulate.specfem2d.mesh` refuses a body that has the wrong material in more than a quarter of its area ("bodies[0]: would be 7 elements, with more than a quarter of its area wrong; ..."). Those are bodies less than about two elements across, unless they are upright or level, and linings and rims of which a later body leaves less than that. They came out too thick, in pieces or not at all, without a word.
+
 ### Fixed
 
 - `seis.simulate.specfem2d.mesh` made a soft zone that dips up to twice as wide as its outline, without a word. In nine such zones 29 to 133 % of the area had the wrong material, and the records at one of them were 45 % off. It is 3 to 9 % now, and the records are 8 % off.

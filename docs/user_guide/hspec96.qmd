@@ -107,7 +107,7 @@ store = greens.hspec96.compute(
 
 ## Accuracy limits
 
-Take `settings={"xfac": 32}` for sources less than 10 km deep in a band far below 1 Hz: at 0.02 to 0.1 Hz, weak traces of sources at 2 to 6 km are 3 to 18 % off with the default and at most 1.5 % with 32, which takes about four times as long.
+Take `settings={"xfac": 32}` for sources less than 10 km deep, with receivers at another depth, in a band far below 1 Hz: at 0.02 to 0.1 Hz, weak traces of sources at 2 to 6 km are 3 to 18 % off with the default and at most 1.5 % with 32, which takes about four times as long.
 
 Two geometries settle less accurately than the rest ([About hspec96](../about/hspec96.qmd#known-limits) gives the measurements):
 
@@ -123,7 +123,7 @@ The parameters of `settings=`, with the names of `hprep96` where it has one, len
 | Setting | Default | Meaning |
 |---|---|---|
 | `xleng` | None | Distance between the periodic images of the source (m). None: so long that their waves arrive after the traces. |
-| `xfac` | 4 | Highest wavenumber, as a multiple of angular frequency over the slowest velocity. |
+| `xfac` | 4 | Highest wavenumber, as a multiple of angular frequency over the slowest velocity. No effect with source and receiver at one depth. |
 | `alp` | 2.5 | Damping of what wraps around from after the period of the transform, at most 10. A larger one helps with [the static displacement near a free surface](#accuracy-limits). |
 | `top_boundary` | free | `"free"` for the free surface, `"halfspace"` for none, or `"rigid"`. |
 | `bottom_boundary` | halfspace | The same below the last layer. |

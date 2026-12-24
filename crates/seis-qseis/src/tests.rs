@@ -1869,76 +1869,113 @@ fn long_late_windows_are_bounded() {
         slw: [0.0, 0.0, 4e-4, 5e-4],
         ..Params::default()
     };
-    let run = |n| {
+    let run = |n, distances: &[f64]| {
         compute(
             &homogeneous(),
             &[1000.0],
             &[0.0],
-            &[1e4, 2e4],
+            distances,
             &[0],
             Sampling { dt: 0.01, n },
             &narrow,
         )
     };
     // 10000 s: 6.2 million wavenumbers at 50 Hz
-    let long = run(1_000_001);
+    let long = run(1_000_001, &[1e4, 2e4]);
     assert!(
         matches!(&long, Err(QseisError::Limit(e)) if e.name.contains("per frequency")),
         "{long:?}"
     );
-    // 1000 s: 740 000 wavenumbers at 65 536 frequencies
-    let work = run(100_001);
+    // 1000 s: up to 740 000 wavenumbers at 65 536 frequencies
+    let work = run(100_001, &[5e3, 1e4, 1.5e4, 2e4]);
     assert!(
         matches!(&work, Err(QseisError::Limit(e)) if e.name.contains("work of a run")),
         "{work:?}"
     );
 }
 
-/// The spectra of a source under 30 m of soft ground (S velocity 250 m/s)
-/// up to 20 Hz, the band of traces at 40 Hz, at the surface 1, 3 and 10 km
-/// away; the sum over wavenumbers may end where the waves decay below
-/// `crossing` on the way.
-fn soft_ground(zs: f64, crossing: f64) -> Vec<Vec<realfft::num_complex::Complex64>> {
-    let model = Model::from_layers(
-        &[0.0, 30.0, 2000.0, 20000.0],
-        &[1500.0, 4500.0, 5800.0, 6800.0],
-        &[250.0, 2600.0, 3350.0, 3900.0],
-        &[1900.0, 2400.0, 2650.0, 2900.0],
-        &[60.0, 200.0, 400.0, 800.0],
-        &[30.0, 100.0, 200.0, 400.0],
-    )
-    .unwrap();
-    let (params, r) = (Params::default(), [1e3, 3e3, 1e4]);
-    let (t0, twindow, dt) = ([0.0; 3], 10.0, 0.025);
-    let s = model::Structure::new(&model, zs, 0.0, &r, &t0, twindow, dt, true, &params).unwrap();
+/// The spectra of a source and receiver depth and distances in the layers
+/// `rows` (top, vp, vs, density, qp, qs), up to `top` Hz every `df` Hz; the
+/// sum over wavenumbers ends where the waves decay below `crossing` on the
+/// way.
+fn spectra(
+    rows: &[[f64; 6]],
+    (zs, zr, r): (f64, f64, &[f64]),
+    (top, df): (f64, f64),
+    crossing: f64,
+) -> Vec<Vec<realfft::num_complex::Complex64>> {
+    let [t, vp, vs, ro, qp, qs] = [0, 1, 2, 3, 4, 5].map(|i| {
+        let column: Vec<f64> = rows.iter().map(|row| row[i]).collect();
+        column
+    });
+    let model = Model::from_layers(&t, &vp, &vs, &ro, &qp, &qs).unwrap();
+    let params = Params::default();
+    let t0 = vec![0.0; r.len()];
+    let period = 1.0 / df;
+    let s =
+        model::Structure::new(&model, zs, zr, r, &t0, period, 0.5 / top, true, &params).unwrap();
+    let nf = (top / df) as usize + 1;
     let freq = wvint::Frequencies {
-        nf: 81,
-        nt: 81,
-        df: 0.25,
-        fi: params.supp_factor.ln() * 0.25 / std::f64::consts::TAU,
-        image_time: 10.0,
+        nf,
+        nt: nf,
+        df,
+        fi: params.supp_factor.ln() * df / std::f64::consts::TAU,
+        image_time: 2.0 * period,
         full_wave: true,
         crossing,
     };
-    wvint::integrate(&s, &r, &freq, &params).unwrap().spectrum
+    wvint::integrate(&s, r, &freq, &params).unwrap().spectrum
 }
 
+/// 30 m of soft ground on a crust, and on a half-space.
+const SOFT_CRUST: [[f64; 6]; 4] = [
+    [0.0, 1500.0, 250.0, 1900.0, 60.0, 30.0],
+    [30.0, 4500.0, 2600.0, 2400.0, 200.0, 100.0],
+    [2000.0, 5800.0, 3350.0, 2650.0, 400.0, 200.0],
+    [20000.0, 6800.0, 3900.0, 2900.0, 800.0, 400.0],
+];
+const SOFT_HALF_SPACE: [[f64; 6]; 2] = [
+    [0.0, 1500.0, 250.0, 1900.0, 60.0, 30.0],
+    [30.0, 6000.0, 3500.0, 2700.0, 600.0, 300.0],
+];
+
 /// The sum over wavenumbers that ends where no wave crosses from source to
-/// receiver is the sum to the slowest layer, within 0.2 % of the largest
-/// value of each spectrum (observed 0.05 % for a
-/// source 500 m deep, 3e-6 for 5 km).
+/// receiver is the sum to the slowest layer, within 1 % of the largest
+/// component of each distance and source kind at every frequency (observed
+/// 0.7 % at zero frequency, 0.06 % above). An end found at the highest frequency
+/// and scaled down lost up to 27 % of a band in the last cases.
 #[test]
 fn the_sum_ends_where_no_wave_crosses() {
-    for zs in [500.0, 5000.0] {
-        let (cut, whole) = (soft_ground(zs, wvint::CROSSING), soft_ground(zs, 0.0));
+    let slow_top = [
+        [0.0, 3000.0, 1500.0, 2300.0, 300.0, 150.0],
+        [3000.0, 6000.0, 3500.0, 2700.0, 600.0, 300.0],
+    ];
+    let near = [1e3, 3e3, 1e4];
+    type Case<'a> = (&'a [[f64; 6]], (f64, f64, &'a [f64]), (f64, f64));
+    let cases: [Case; 6] = [
+        (&SOFT_CRUST, (500.0, 0.0, &near), (20.0, 0.1)),
+        (&SOFT_CRUST, (5000.0, 0.0, &near), (20.0, 0.1)),
+        (&SOFT_CRUST, (500.0, 0.0, &near), (0.5, 0.01)),
+        (&slow_top, (3200.0, 0.0, &[9e3]), (20.0, 0.05)),
+        (&slow_top, (500.0, 0.0, &near), (2.0, 0.02)),
+        (&SOFT_HALF_SPACE, (2100.0, 2000.0, &[3e3]), (5.0, 0.05)),
+    ];
+    for (rows, geometry, band) in cases {
+        let cut = spectra(rows, geometry, band, wvint::CROSSING);
+        let whole = spectra(rows, geometry, band, 0.0);
         assert_ne!(cut, whole);
-        for (a, b) in cut.iter().zip(&whole) {
-            let peak = b.iter().fold(0.0, |m: f64, v| m.max(v.norm()));
-            let err = a
-                .iter()
-                .zip(b)
-                .fold(0.0, |m: f64, (x, y)| m.max((x - y).norm()));
-            assert!(err <= 0.002 * peak, "{zs}: {err:e} of {peak:e}");
+        let nr = geometry.2.len();
+        for (ir, lf) in (0..nr).flat_map(|ir| (0..whole[0].len()).map(move |lf| (ir, lf))) {
+            // (sources 0 to 3 are moment tensors, the others forces)
+            for sources in [0..4, 4..kernel::N_SOURCES] {
+                let (mut peak, mut err) = (0.0f64, 0.0f64);
+                for t in sources.flat_map(|j| (0..3).map(move |i| (j * 3 + i) * nr + ir)) {
+                    peak = peak.max(whole[t][lf].norm());
+                    err = err.max((cut[t][lf] - whole[t][lf]).norm());
+                }
+                let at = (geometry, ir, lf, err / peak);
+                assert!(err < 0.01 * peak, "{at:?}");
+            }
         }
     }
 }
@@ -1947,7 +1984,15 @@ fn the_sum_ends_where_no_wave_crosses() {
 /// sum goes to the slowest layer's wavenumbers.
 #[test]
 fn a_source_in_soft_ground_keeps_every_wavenumber() {
-    assert_eq!(soft_ground(15.0, wvint::CROSSING), soft_ground(15.0, 0.0));
+    let run = |crossing| {
+        spectra(
+            &SOFT_CRUST,
+            (15.0, 0.0, &[1e3, 1e4]),
+            (20.0, 0.25),
+            crossing,
+        )
+    };
+    assert_eq!(run(wvint::CROSSING), run(0.0));
 }
 
 /// A trace is the same to the bit with and without nearer distances in the
@@ -1972,4 +2017,34 @@ fn a_trace_does_not_depend_on_nearer_distances() {
         let same = with.slice(ndarray::s![.., .., 2.., .., ..]) == without;
         assert!(same, "{zs} {zr}");
     }
+}
+
+/// The layers that no wave reaches in a window are left out of a run. A
+/// reflection that arrives keeps its layer whatever the other distances:
+/// the time of one between two rays is never taken too late.
+#[test]
+fn a_window_keeps_the_layers_whose_reflections_arrive() {
+    let model = Model::from_layers(
+        &[0.0, 30000.0],
+        &[6000.0, 6700.0],
+        &[3500.0, 3800.0],
+        &[2700.0, 2900.0],
+        &[600.0, 800.0],
+        &[300.0, 400.0],
+    )
+    .unwrap();
+    let layers = |r: &[f64], legacy_qseis| {
+        let t0: Vec<f64> = r.iter().map(|r| r / 6000.0 - 3.2).collect();
+        let params = Params {
+            legacy_qseis,
+            ..Params::default()
+        };
+        model::Structure::new(&model, 5e3, 5e3, r, &t0, 5.2, 0.2, true, &params)
+            .unwrap()
+            .lp
+    };
+    let (one, two) = ([1e5], [9e4, 1e5]);
+    // (the source's depth divides the upper layer)
+    assert_eq!([layers(&one, false), layers(&two, false)], [3, 3]);
+    assert_eq!([layers(&one, true), layers(&two, true)], [3, 2]);
 }

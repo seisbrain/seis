@@ -323,7 +323,7 @@ impl Structure {
         let mut s = layers(sub, zs, zr);
         s.isurf = params.isurf;
         s.sw_flat_earth_transform = params.sw_flat_earth_transform;
-        s.cut(r, t0, twindow, arrives)?;
+        s.cut(r, t0, twindow, arrives, params.legacy_qseis)?;
         // Up- and down-going S exist in solid layers only.
         for l in 0..s.lp {
             let m = s.nno[l];
@@ -347,8 +347,17 @@ impl Structure {
 
     /// Cut the model below the deepest layer whose reflection arrives
     /// within the window (qsgetinp, after `qslayer`), and not above the
-    /// deeper end's layer if `arrives`.
-    fn cut(&mut self, r: &[f64], t0: &[f64], twindow: f64, arrives: bool) -> Result<()> {
+    /// deeper end's layer if `arrives`. QSEIS (`legacy`) takes the time of a
+    /// reflection from the chord between two rays, which is late when they
+    /// are far apart, and so can lose a layer whose reflection arrives.
+    fn cut(
+        &mut self,
+        r: &[f64],
+        t0: &[f64],
+        twindow: f64,
+        arrives: bool,
+        legacy: bool,
+    ) -> Result<()> {
         let (ls, lzr, lp) = (self.ls, self.lzr, self.lp);
         let (hp, nno, vp) = (&self.hp, &self.nno, &self.sub.vp);
         let slowness = |l: usize| 1.0 / vp[nno[l]];
@@ -402,13 +411,21 @@ impl Structure {
             let ns = 2 * nr + 10;
             let ds = s2 / ns as f64;
             for is in 1..=ns {
-                let (rnow, tnow) = ray(is as f64 * ds, l);
+                let snow = is as f64 * ds;
+                let (rnow, tnow) = ray(snow, l);
                 let mut irnow = irlast;
                 for ir in irlast..nr {
                     if r[ir] > rnow {
                         break;
                     } else if r[ir] >= rlast {
-                        let t1 = (tlast * (rnow - r[ir]) + tnow * (r[ir] - rlast)) / (rnow - rlast);
+                        let t1 = if legacy {
+                            (tlast * (rnow - r[ir]) + tnow * (r[ir] - rlast)) / (rnow - rlast)
+                        } else {
+                            // The time curve is convex, so its tangents (the
+                            // slope is the slowness) are never late.
+                            let before = tlast + (snow - ds) * (r[ir] - rlast);
+                            before.max(tnow - snow * (rnow - r[ir]))
+                        };
                         irnow = ir + 1;
                         twinmin = twinmin.min(t1 - t0[ir]);
                     }

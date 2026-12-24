@@ -93,9 +93,8 @@ pub const MAX_SPECTRUM_VALUES: usize = 1 << 22;
 /// [`Params::sw_algorithm`]).
 pub const MAX_WAVENUMBERS: usize = 1 << 20;
 /// The most work of one run (a source and a receiver depth): frequencies
-/// times wavenumber samples times sublayers and distances (each distance
-/// with its own number of samples), an upper bound
-/// on the kernel solutions and Bessel sums. The crate's tests do 2 to 4
+/// times wavenumber samples times sublayers and distances, each frequency
+/// and distance with the samples that it sums. The crate's tests do 2 to 4
 /// million a second on one core, so this is some hours.
 pub const MAX_WORK: usize = 100_000_000_000;
 /// The most sublayers a model is divided into. The time of a first arrival
@@ -899,7 +898,11 @@ fn run(
         fi,
         image_time,
         full_wave: params.full_wave(),
-        crossing: wvint::CROSSING,
+        crossing: if params.legacy_qseis {
+            0.0
+        } else {
+            wvint::CROSSING
+        },
     };
     let grns = wvint::integrate(&structure, distances, &freq, params)?;
     let traces = fftinv::traces(

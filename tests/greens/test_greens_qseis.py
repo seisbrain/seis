@@ -576,7 +576,7 @@ def _off_the_whole_space(rate, band, **grid):
 def test_near_sources_and_narrow_bands_are_the_whole_space(
     depths, distances, rate, band, before, after
 ):
-    # Observed 3.2 % near and 3.1 % narrow; 62 % and 55 % with a taper a
+    # Observed 3.3 % near and 3.1 % narrow; 62 % and 55 % with a taper a
     # wavelength at the Nyquist frequency wide.
     grid = dict(source_depths=depths, distances=distances, lead=before, duration=after)
     assert _off_the_whole_space(rate, band, **grid) < 0.04
@@ -659,7 +659,7 @@ def test_a_narrow_band_matches_hspec96_in_a_crust():
     # Velocity from 0.02 to 0.1 Hz of a source under slower layers, without
     # the dispersion of attenuation (which QSEIS leaves out). The relative
     # L2 difference of every trace, weak ones too, is within 4 % (observed
-    # 2.3 % at 10 km, 1.0 % at 30 km; 148 % and 20 % with the wavenumbers of
+    # 2.4 % at 10 km, 1.0 % at 30 km; 148 % and 20 % with the wavenumbers of
     # the fastest layer and a taper a wavelength wide).
     model = pd.DataFrame(
         {

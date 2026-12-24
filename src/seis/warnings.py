@@ -122,9 +122,9 @@ class FitFailedWarning(FailedWarning):
 class AdjustedWarning(SeisWarning):
     """
     A value that seis replaced or chose: a missing elevation taken at sea level,
-    the first of several positions of a station, a depth moved into the range of
-    a program, a filter that a record's sampling rate limits, or a value that a
-    file should not hold, taken as missing.
+    the units of records that state none, the first of several positions of a
+    station, a depth moved into the range of a program, a filter that a record's
+    sampling rate limits, or a value that a file should not hold, taken as missing.
     """
 
 

@@ -359,7 +359,7 @@ For PGA, convert first, without a water level: `acc = good.remove_response(inv, 
 
 Every function of this page that takes waveforms takes a `seis.Patch`, a `seis.Spool` ([Work with patches](patch.qmd)), the path of a file or an ObsPy stream, with the same values for the same records. `wood_anderson` gives a patch for a patch and a spool for the rest.
 
-A patch that states its units (the attr `data_units`) must have those the function reads: `spectra` and `wood_anderson` refuse `m/s^2` without `quantity="acceleration"`, and `local_magnitudes` anything but metres. Without stated units, as in ObsPy traces and most files, the samples are taken as they are.
+A patch that states its units (the attr `data_units`) must have those the function reads: `spectra` and `wood_anderson` refuse `m/s^2` without `quantity="acceleration"`, and `local_magnitudes` anything but metres. Without stated units, as in ObsPy traces and most files, the samples are taken as they are; `local_magnitudes` then warns that it takes them for Wood-Anderson displacement, which `wood_anderson` makes of ground motion.
 
 The rows of `peak_ground_motion` and `clipped_traces` follow the patches of a file, which can be in another order than ObsPy's traces; their column `patch` is the place of each row's patch in the spool.
 

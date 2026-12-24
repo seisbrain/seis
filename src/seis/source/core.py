@@ -28,6 +28,7 @@ from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.velocity import _check_density, _checked_1d, velocity_at
 from seis.source import _catalog as C
 from seis.warnings import (
+    AdjustedWarning,
     FitFailedWarning,
     MissingWaveformWarning,
     ResponseWarning,
@@ -1364,7 +1365,8 @@ def local_magnitudes(
     stations : Inventory or pandas.DataFrame
         Station coordinates. A station without them is left out with a warning.
     waveforms : Patch, Spool or obspy.Stream
-        Wood-Anderson displacement (m), from `wood_anderson()`.
+        Wood-Anderson displacement (m), from `wood_anderson()`. Records that state
+        no units are taken for it, with a warning.
     distance_correction : str, default "hutton_boore_1987"
         The curve, as of `local_magnitude()`.
     pre : float, default 1.0
@@ -1445,9 +1447,16 @@ def local_magnitudes(
                     quiet=lanes.since(quiet, i),
                 )
             )
-    used = [r["lane"] for r in rows]
+    used = list(dict.fromkeys(r["lane"] for r in rows))
     lanes.check_codes(used)
     lanes.check_units(used, ("m",), "give Wood-Anderson displacement (wood_anderson())")
+    _warn.warn_events(
+        AdjustedWarning,
+        "without stated units taken for Wood-Anderson displacement (m); for ground "
+        "motion, use wood_anderson() first",
+        [lanes.ids[k] for k, u in zip(used, lanes.units(used), strict=True) if not u],
+        noun="channel(s)",
+    )
     C.warn_missing_waveforms(missing)
     table = pd.DataFrame(
         rows,

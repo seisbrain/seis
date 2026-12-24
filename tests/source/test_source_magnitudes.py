@@ -20,6 +20,7 @@ from seis.core import tables as T
 from seis.core import to_catalog
 from seis.io import read_events
 from seis.warnings import (
+    AdjustedWarning,
     FitFailedWarning,
     MissingWaveformWarning,
 )
@@ -171,6 +172,21 @@ def test_wood_anderson_matches_obspy():
     acc = source.wood_anderson(Stream([tr]), quantity="acceleration")
     assert not np.allclose(disp[0].data, vel[0].data)
     assert not np.allclose(acc[0].data, vel[0].data)
+
+
+def test_records_without_units_have_a_warning():
+    """Ground motion taken for Wood-Anderson displacement gives a wrong ML."""
+    d = dataset()
+    wa = source.wood_anderson(d.stream)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        want = source.local_magnitudes(d.catalog, d.inventory, wa)
+    says = r"^16 channel\(s\) without .* use wood_anderson\(\) first: XX\.S000\.\.HHN, "
+    with pytest.warns(AdjustedWarning, match=says) as got:
+        out = source.local_magnitudes(d.catalog, d.inventory, wa.to_obspy())
+    assert len(got) == 1
+    ml, expected = (T.to_tables(cat).magnitudes.mag for cat in (out, want))
+    pd.testing.assert_series_equal(ml, expected)
 
 
 def test_one_station_has_no_ml_uncertainty():

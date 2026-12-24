@@ -126,6 +126,20 @@ def one_or_each(name: str, values, n: int, of: str) -> np.ndarray:
     return np.array(np.broadcast_to(x, n))
 
 
+def velocity_uncertainty(name: str, values, n: int) -> np.ndarray:
+    """
+    `one_or_each()` of the ``n`` layers of a model: how wrong their velocities
+    may be (m/s). ``ValueError`` for one above 0 and below 1.
+    """
+    x = one_or_each(name, values, n, "layers")
+    if len(low := x[(x > 0) & (x < 1)]):
+        raise ValueError(
+            f"{name}: must be in m/s, got {low[0]:g} (km/s, or a fraction of the "
+            "velocity?); 0 holds a layer"
+        )
+    return x
+
+
 __all__ = [
     "as_1d",
     "each",
@@ -135,4 +149,5 @@ __all__ = [
     "one_or_each",
     "positive",
     "require_columns",
+    "velocity_uncertainty",
 ]

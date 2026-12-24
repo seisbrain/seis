@@ -52,19 +52,17 @@ def warn_depth_edges(
     One `seis.warnings.SearchEdgeWarning` for the events whose ``depth`` is
     ``within`` m of the ``bottom`` of the depths searched (m below sea level),
     and, where stations stand well ``above`` it, of the ``top``, and for the number
-    of ``outer`` ones, at the edge of the area; or for a range so short that it was
+    of ``outer`` ones, at the edge of the area; and for a range so short that it was
     probably meant in km.
     """
-    if 0 < bottom - top < _SHORT_RANGE:
-        _warn.warn(
-            SearchEdgeWarning,
-            f"the depths searched span only {bottom - top:g} m; depths are in metres",
-        )
-        return
     n = len(depth)
     deep = int((depth >= bottom - within).sum())
     high = int((depth <= top + within).sum()) if above else 0
     ends = []
+    if 0 < bottom - top < _SHORT_RANGE:
+        ends.append(
+            f"the depths searched span only {bottom - top:g} m; depths are in metres"
+        )
     if deep:
         ends.append(
             f"{deep} of {n} events are at the bottom of the depths searched "

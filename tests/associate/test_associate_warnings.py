@@ -88,13 +88,19 @@ class TestOcto:
         _, said = run(octo.associate, *given)
         message = "5 of 5 events are at the edge of the area searched"
         assert said.pop(SearchEdgeWarning).startswith(message) and said == {}
+        _, said = run(octo.associate, *given, max_depth=400.0)
+        assert message in said[SearchEdgeWarning]
         out, said = run(octo.associate, *given, margin=60e3)
         assert len(out.events) == 5 and said == {}
 
     def test_depths_in_km(self):
         ds, picks = synthetic()
-        with pytest.warns(SearchEdgeWarning, match="searched span only 30 m; depths"):
-            octo.associate(picks, ds.inventory, V, max_depth=30)
+        _, said = run(octo.associate, picks, ds.inventory, V, max_depth=30)
+        assert said.pop(SearchEdgeWarning).startswith(
+            "the depths searched span only 30 m; depths are in metres. 5 of 5 events "
+            "are at the bottom of the depths searched (30 m below sea level)"
+        )
+        assert said == {}
 
 
 class TestReal:

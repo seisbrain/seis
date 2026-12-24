@@ -9,3 +9,4 @@
 - `detect.associate` takes detections whose event ids are integers, as pandas reads them from a file. Before, it said that they were like events that their detectors don't have.
 - `locate.catalog_differential_times` names the columns of the origins that are missing or empty, in an `EventSkippedWarning`, where fewer than two events have a time, latitude, longitude and depth. Before, its table was empty without a word.
 - `octo.associate` and `real.associate` count the events at the ends of the depths searched, and Octo those at the edge of the area, in a range of depths shorter than 500 m too. Before, they said only that the range is short.
+- `octo.associate` counts no events at the ends of a range of depths shorter than the boxes of its search (1500 m, `min_node_size_location`), as all events then get the depth in its middle. Its `SearchEdgeWarning` says so instead.

@@ -53,15 +53,17 @@ def warn_depth_edges(
     ``within`` m of the ``bottom`` of the depths searched (m below sea level),
     and, where stations stand well ``above`` it, of the ``top``, and for the number
     of ``outer`` ones, at the edge of the area; and for a range so short that it was
-    probably meant in km.
+    probably meant in km. In one shorter than a box of the search, twice ``within``,
+    all events get the same depth, and none counts as at an end.
     """
-    n = len(depth)
-    deep = int((depth >= bottom - within).sum())
-    high = int((depth <= top + within).sum()) if above else 0
+    n, span, box = len(depth), bottom - top, 2 * within
+    deep = int((depth >= bottom - within).sum()) if span >= box else 0
+    high = int((depth <= top + within).sum()) if above and span >= box else 0
     ends = []
-    if 0 < bottom - top < _SHORT_RANGE:
+    if span < max(box, _SHORT_RANGE):
+        less = f", less than the search tells apart ({box:g} m)" if span < box else ""
         ends.append(
-            f"the depths searched span only {bottom - top:g} m; depths are in metres"
+            f"the depths searched span only {span:g} m{less}; depths are in metres"
         )
     if deep:
         ends.append(

@@ -19,7 +19,7 @@ located = hypo.locate(events, ex.inventory, ex.model)
 cat = core.to_catalog(located)  # an ObsPy catalog, e.g. to write QuakeML
 ```
 
-- **Picks:** a table with `network`, `station`, `phase_hint` (P or S; rename a column `phase`) and `time`, as the pickers of [`seis.pick`](pick.qmd) give it. P and S first arrivals count (`Pg`, `Sn` ...); a warning counts the others. P picks alone will do, S picks alone will not.
+- **Picks:** a table with `network`, `station`, `phase_hint` (P or S; rename a column `phase`) and `time`, as the pickers of [`seis.pick`](pick.qmd) give it. P and S first arrivals count (`Pg`, `Sn` ...); a warning counts the others. P picks alone will do where at least `min_picks` stations have one, S picks alone will not.
 - **`probability`**, a column of the picks, decides which of two close picks of a station and phase counts, and nothing else. The pickers with a [model](model_pick.qmd) give it; the `strength` of the classic pickers is none. A pick without one counts as 1, before all others: give an analyst's picks no number, but those of a trigger a low one.
 - **Stations:** an inventory, or a table with `network`, `station`, `latitude`, `longitude` and `elevation`. Two sensors of a station count as one. Where they are at different positions, the station is at its first listed channel, with an `AdjustedWarning`: leave the others out of the stations to change it.
 - **Velocity model:** a [1D model](io.qmd#read-and-write-velocity-models), its file, or constant velocities, `(6000.0, 3500.0)` (m/s).
@@ -35,7 +35,7 @@ cat = core.to_catalog(located)  # an ObsPy catalog, e.g. to write QuakeML
 | `min_picks` | 8 | Fewest picks of an event, P and S together. The option that matters most: [choose it](octo.qmd#shifted-picks) for your network. |
 | `min_p_picks`, `min_s_picks` | 3, 0 | Fewest P and S picks of an event (Octo counts stations). |
 | `max_rms` | 0.5 | Largest scatter (s) of the origin times that the picks give, about their median. Events above it are left out ([what a larger one brings](#min-picks)). The default is for sources tried at most 1.2 s of S travel time apart (4 km at 3500 m/s). Raise it in proportion where they are farther apart: in slow rocks, or with a coarser `horizontal_spacing`. |
-| `max_station_distance` | the extent of the network | Farthest station (m) whose picks count, more the nearer they are. `inf` is no limit, and gives all stations nearly the same weight. |
+| `max_station_distance` | the extent of the network | Farthest station (m) whose picks count, more the nearer they are. `inf` is no limit, and gives all stations nearly the same weight: give it with 8 stations or fewer, where `rweig` else leaves out events away from the middle. |
 
 The other parameters of REAL go in `settings` by its own names, only those you change: `settings={"tint": 10.0}`. [All settings](#settings).
 

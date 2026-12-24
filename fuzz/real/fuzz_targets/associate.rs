@@ -23,6 +23,7 @@ fuzz_target!(|data: &[u8]| {
             code: format!("S{}", i % 5),
         })
         .collect();
+    let center = b.bool().then(|| (b.f64(42.0, 42.6), b.f64(13.0, 13.6)));
     let c = Config {
         search_radius: Some(b.f64(0.0, 0.3)),
         grid_spacing: if b.bool() {
@@ -39,11 +40,8 @@ fuzz_target!(|data: &[u8]| {
         } else {
             None
         },
-        search_center: if b.bool() {
-            Some((b.f64(42.0, 42.6), b.f64(13.0, 13.6)))
-        } else {
-            None
-        },
+        latref0: center.map(|(lat, _)| lat),
+        lonref0: center.map(|(_, lon)| lon),
         latitude_center: if b.bool() {
             Some(b.f64(-80.0, 80.0))
         } else {

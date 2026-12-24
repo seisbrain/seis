@@ -15,16 +15,20 @@ bounded instead of compared.
 from __future__ import annotations
 
 import math
+import re
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 from obspy.geodetics import gps2dist_azimuth
+from seis._seis import hypoinverse as _hyp
 from shared import make_synthetic, requires_reference
 
-from seis.core import to_catalog, velocity
-from seis.locate.hypoinverse import locate, origin_table
+from seis.core import channel_table, to_catalog, to_tables, velocity
+from seis.locate.hypoinverse import io, legacy, locate, origin_table
+from seis.test.reference._programs import run_program
 from seis.test.reference.hypoinverse import locate as reference
 
 pytestmark = requires_reference("hyp2000")
@@ -130,13 +134,13 @@ def elevated(dataset, elevation: float) -> pd.DataFrame:
 #: Catalog settings of the compared runs, with the station elevation (m).
 CASES = {
     "catalog_trial": ({}, 0.0),
-    "no_catalog_trial": ({"use_catalog_trial": False}, 0.0),
+    "no_catalog_trial": ({"start_from": "station"}, 0.0),
     # Catalog depths below sea level become trial model depths with the
     # datum (stations at 400 m); the reference writes the trials to the
     # terminators so that the original holds them fixed.
     "fixed_catalog_depth": ({"fix_depth": True}, 400.0),
     # A given depth counts for every event, at its catalog epicentre.
-    "given_depth": ({"trial_depth": 8000.0}, 0.0),
+    "given_depth": ({"trial_depths": 8000.0}, 0.0),
 }
 
 
@@ -165,38 +169,34 @@ def oracle(dataset):
 
 
 @pytest.mark.parametrize("case", list(CASES))
-@pytest.mark.parametrize("legacy", [False, True], ids=["default", "legacy"])
-def test_matches_reference(dataset, oracle, case, legacy):
+@pytest.mark.parametrize("ours", [locate, legacy.locate], ids=["default", "legacy"])
+def test_matches_reference(dataset, oracle, case, ours):
     options, elevation = CASES[case]
     theirs = oracle(case)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        ours = locate(
-            dataset.catalog,
-            elevated(dataset, elevation),
-            dataset.model,
-            legacy_hypoinverse141=legacy,
-            **options,
+        located = ours(
+            dataset.catalog, elevated(dataset, elevation), dataset.model, **options
         )
     # Legacy mode has the original's integer azimuths (gap as in PORTING.md).
-    tol = dict(TOLERANCE, gap=1.0) if legacy else dict(TOLERANCE)
+    tol = dict(TOLERANCE, gap=1.0) if ours is legacy.locate else dict(TOLERANCE)
     if options.get("fix_depth"):
         # Catalog depths are 2000 m off the truth: residuals are large and
         # weights lie on the residual taper, where 0.01 s of residual moves
         # a weight by up to 0.05 (as tests/differential.rs fixed cases).
         tol["weight"] = 0.12
-    worst, flips, compared = compare(ours, theirs, tol)
+    worst, flips, compared = compare(located, theirs, tol)
     assert compared == 12 * 40
     bad = {k: v for k, v in worst.items() if v > tol[k]}
     assert not bad, (bad, worst)
     assert flips <= 0.02 * compared, flips
     if options.get("fix_depth"):
-        for event, a, b in zip(dataset.catalog, ours, theirs, strict=True):
+        for event, a, b in zip(dataset.catalog, located, theirs, strict=True):
             depth = event.preferred_origin().depth
             for out in (a, b):
                 origin = out.preferred_origin()
                 assert origin.depth == pytest.approx(depth, abs=10.0)
-        for out in (ours, theirs):
+        for out in (located, theirs):
             assert set(origin_table(out)["remark"]) == {"-"}
 
 
@@ -213,15 +213,15 @@ def test_matches_reference(dataset, oracle, case, legacy):
 # sets.
 
 #: Each case: dataset (None: the module's), catalog settings of both
-#: programs, location settings (port keywords, reference commands), and
+#: programs, location settings (the port's, reference commands), and
 #: what the original must print, so that the comparison is not vacuous.
 LETTER_CASES = {
     "free": (None, {}, {}, [], {"A", "B"}, {" "}),
     "fixed_depth": (None, {"fix_depth": True}, {}, [], {"B", "C"}, {"-"}),
     "few_iterations": (
         None,
-        {"use_catalog_trial": False},
-        {"max_iterations": 5},
+        {"start_from": "station"},
+        {"itrlim": 5},
         ["CON 5 0.04 0.001"],
         {"A", "B"},
         {" ", "#"},
@@ -250,9 +250,9 @@ def printed_letters(path) -> dict[int, tuple[str, str]]:
 
 
 @pytest.mark.parametrize("case", list(LETTER_CASES))
-@pytest.mark.parametrize("legacy", [False, True], ids=["default", "legacy"])
-def test_remark_and_quality_match_the_printed_ones(dataset, case, legacy, tmp_path):
-    data, both, port, commands, qualities, remarks = LETTER_CASES[case]
+@pytest.mark.parametrize("ours", [locate, legacy.locate], ids=["default", "legacy"])
+def test_remark_and_quality_match_the_printed_ones(dataset, case, ours, tmp_path):
+    data, both, settings, commands, qualities, remarks = LETTER_CASES[case]
     if data is not None:
         dataset = make_synthetic(n_events=12, seed=1, **data)
     # Both programs get the model's velocities to 10 m/s, as the reference's
@@ -268,9 +268,7 @@ def test_remark_and_quality_match_the_printed_ones(dataset, case, legacy, tmp_pa
         name=m.attrs["name"],
     )
     # The wrapper's H71 terminator format: 1 with trials on the terminators.
-    on_terminator = both.get("fix_depth", False) or not both.get(
-        "use_catalog_trial", True
-    )
+    on_terminator = both.get("fix_depth", False) or "start_from" in both
     terminator = 1 if on_terminator else 3
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -282,13 +280,8 @@ def test_remark_and_quality_match_the_printed_ones(dataset, case, legacy, tmp_pa
             workdir=tmp_path,
             **both,
         )
-        ours = locate(
-            dataset.catalog,
-            dataset.inventory,
-            model,
-            legacy_hypoinverse141=legacy,
-            **both,
-            **port,
+        located = ours(
+            dataset.catalog, dataset.inventory, model, **both, settings=settings
         )
     printed = printed_letters(tmp_path / "seis.sum")
     number = {str(e.resource_id): i + 1 for i, e in enumerate(dataset.catalog)}
@@ -299,7 +292,7 @@ def test_remark_and_quality_match_the_printed_ones(dataset, case, legacy, tmp_pa
             number[e]: x for e, x in zip(rows["event_id"], rows[column], strict=True)
         }
 
-    table = origin_table(ours)
+    table = origin_table(located)
     assert len(printed) == 12
     assert letters(table, "quality") == {k: q for k, (q, _) in printed.items()}
     assert letters(table, "remark") == {k: r for k, (_, r) in printed.items()}
@@ -366,7 +359,7 @@ def test_reference_minute_is_the_first_cards(one_event):
             p.time += 900
         rest = [p for p in picks if p not in late]
         cat[0].picks = late + rest if late_first else rest + late
-        ours, theirs = located_both(cat, one_event, both=dict(use_catalog_trial=False))
+        ours, theirs = located_both(cat, one_event, both=dict(start_from="station"))
         assert_close(ours, theirs)
         results.append(ours)
     assert results[0] is not None and results[1] is None
@@ -386,8 +379,8 @@ def test_trial_station_is_the_last_of_equal_earliest_p(one_event):
         ours, theirs = located_both(
             cat,
             one_event,
-            both=dict(use_catalog_trial=False),
-            port=dict(max_iterations=0),
+            both=dict(start_from="station"),
+            port=dict(settings={"itrlim": 0}),
             ref=dict(commands=["CON 0 0.04 0.001"]),
         )
         assert_close(ours, theirs)
@@ -427,11 +420,9 @@ def test_reference_minute_is_the_p_of_the_first_card(one_event, late, s_first):
     cat[0].picks = [s, *rest] if s_first else [*rest, s]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        ours = locate(
-            cat, one_event.inventory, one_event.model, use_catalog_trial=False
-        )
+        ours = locate(cat, one_event.inventory, one_event.model, start_from="station")
         theirs = reference(
-            cat, one_event.inventory, one_event.model, use_catalog_trial=False
+            cat, one_event.inventory, one_event.model, start_from="station"
         )
     assert_close(solution(ours), solution(theirs))
     arrivals = [
@@ -471,7 +462,7 @@ def test_datum_matches_the_reference(one_event):
         one_event,
         stations,
         both={},
-        port=dict(max_iterations=0),
+        port=dict(settings={"itrlim": 0}),
         ref=dict(commands=["CON 0 0.04 0.001"]),
     )
     assert_close(ours, theirs)
@@ -518,7 +509,7 @@ def test_buried_and_moved_receivers_match_the_reference(one_event):
         one_event,
         stations,
         both={},
-        port=dict(max_iterations=0),
+        port=dict(settings={"itrlim": 0}),
         ref=dict(commands=["CON 0 0.04 0.001"]),
     )
     assert_close(ours, theirs)
@@ -628,3 +619,148 @@ def test_reference_refuses_what_the_original_cannot_run(dataset):
     model = velocity.layered_model(depth, 5000.0 + depth / 10, 2900.0 + depth / 20)
     with pytest.raises(ValueError, match="at most 20 CRH layers"):
         reference(dataset.catalog, dataset.inventory, model)
+
+
+def run_on_files(folder, changes: dict[str, str]) -> dict:
+    """The archive that Hypoinverse writes from the exported files with the
+    commands of the guide, some lines of them (``changes``) others."""
+    guide = Path(__file__).parents[2] / "docs" / "user_guide" / "hypoinverse.qmd"
+    commands = re.search(r"```text\n(200 T.*?)```", guide.read_text("utf-8"), re.S)[1]
+    for line, other in changes.items():
+        assert line + "\n" in commands
+        commands = commands.replace(line + "\n", other + "\n")
+    (folder / "my.hyp").write_text(commands)
+    (folder / "my.arc").unlink(missing_ok=True)
+    run_program("hyp2000", cwd=folder, stdin="@my.hyp\n", timeout=120)
+    return io.read_archive(folder / "my.arc")
+
+
+def relief(dataset) -> pd.DataFrame:
+    """The dataset's channels, higher in the north: up to 2000 m."""
+    table = channel_table(dataset.inventory)
+    lat = table["latitude"]
+    up = (lat - lat.min()) / (lat.max() - lat.min())
+    return table.assign(elevation=np.round(2000.0 * up))
+
+
+def write_files(folder, catalog, stations, model) -> None:
+    io.write_stations(stations, folder / "my.sta")
+    io.write_archive(catalog, stations, folder / "my.phs")
+    for wave in "PS":
+        io.write_crh(model, folder / f"my_{wave}.crh", wave=wave)
+
+
+@pytest.mark.parametrize("without", ["none", "stations", "picks", "delays"])
+def test_the_original_locates_from_the_exported_files(dataset, tmp_path, without):
+    """Hypoinverse, run on the files of the writers with the commands of the
+    guide, uses every pick and gives the locations of `legacy.locate`, also
+    where the stations or the picks have no channel codes."""
+    catalog, stations = to_tables(dataset.catalog), relief(dataset)
+    delays, changes = None, {}
+    assert (catalog.picks["channel"] != "").all() and (stations["channel"] != "").all()
+    if without == "stations":
+        stations = stations.drop(columns=["channel", "location"])
+    elif without == "picks":
+        blank = catalog.picks.assign(channel="", location="")
+        catalog = catalog.replace(picks=blank)
+    elif without == "delays":
+        codes = stations["station"].unique()[:6]
+        delays = [(c, p, 0.02 * k) for k, c in enumerate(codes) for p in "PS"]
+        io.write_delays(delays, stations, tmp_path / "my.del")
+        changes = {"STA 'my.sta'": "STA 'my.sta'\nDEL 1 'my.del'"}
+    write_files(tmp_path, catalog, stations, dataset.model)
+    theirs = run_on_files(tmp_path, changes)
+    ours = legacy.locate(catalog, stations, dataset.model, delays=delays)
+    table = origin_table(ours).query("preferred")
+    assert len(table) == 12
+    assert theirs["header_event_id"].tolist() == list(range(1, 13))
+    n_read = theirs["has_p"].sum() + theirs["has_s"].sum()
+    arrivals = ours.arrivals[ours.arrivals["origin_id"].isin(table["resource_id"])]
+    assert n_read == len(catalog.picks) == len(arrivals)
+    assert theirs["header_n_weighted"].tolist() == table["used_phase_count"].tolist()
+    np.testing.assert_allclose(theirs["header_datum"], table["depth_datum"], atol=0.5)
+    # The files round times to 0.01 s and velocities to 1 m/s: a poor depth
+    # moves by more than 100 m, a third of its uncertainty.
+    near = np.abs(theirs["header_depth"] - table["model_depth"].to_numpy())
+    assert (near < 0.5 * table["depth_uncertainty"]).all()
+    for name, atol in (("latitude", 5e-4), ("longitude", 6e-4)):
+        np.testing.assert_allclose(theirs[f"header_{name}"], table[name], atol=atol)
+    # From the same files both programs give the same.
+    file = tmp_path / "my.del" if without == "delays" else None
+    *inputs, late = io.read_inputs(
+        tmp_path / "my.sta", tmp_path / "my.phs", delays=file
+    )
+    crh = [tmp_path / f"my_{wave}.crh" for wave in "PS"]
+    same = legacy.locate(*inputs, crh[0], s_velocity_model=crh[1], delays=late)
+    same = origin_table(same).query("preferred")
+    assert len(same) == 12
+    for name in ("latitude", "longitude"):
+        got = theirs[f"header_{name}"]
+        np.testing.assert_allclose(got, same[name], atol=TOLERANCE["horizontal"] / 9e4)
+    got = theirs["header_depth"]
+    np.testing.assert_allclose(got, same["model_depth"], atol=TOLERANCE["depth"])
+
+
+@pytest.mark.parametrize("elevation", [0.0, 700.0])
+@pytest.mark.parametrize(("geo", "kind"), [("F", "M"), ("T", "G")])
+def test_archives_of_the_original_hold_their_depths(
+    dataset, tmp_path, elevation, geo, kind
+):
+    """`read_inputs` gives the depths below sea level of an archive that
+    Hypoinverse wrote, below the top of the model or below sea level, and
+    `locate` holds them there; also with stations of other elevations."""
+    stations = channel_table(dataset.inventory).assign(elevation=elevation)
+    write_files(tmp_path, dataset.catalog, stations, dataset.model)
+    theirs = run_on_files(tmp_path, {"MIN 4": f"MIN 4\nGEO {geo} -120"})
+    assert theirs["header_depth_type"].tolist() == [kind] * 12
+    assert theirs["header_datum"].tolist() == [elevation] * 12
+    want = theirs["header_depth"] - (elevation if kind == "M" else 0.0)
+    np.testing.assert_allclose(want, theirs["header_geoid_depth"], atol=1e-6)
+    io.write_stations(stations.assign(elevation=300.0), tmp_path / "other.sta")
+    for file in ("my.sta", "other.sta"):
+        read, table, _ = io.read_inputs(tmp_path / file, tmp_path / "my.arc")
+        np.testing.assert_allclose(read.origins["depth"], want, atol=1e-6)
+        held = legacy.locate(read, table, dataset.model, fix_depth=True)
+        held = origin_table(held).query("preferred")
+        assert len(held) == 12
+        np.testing.assert_allclose(held["depth"], want, atol=0.6)  # (the datum's 1 m)
+
+
+def test_trials_of_terminators_hold_at_their_model_depth(dataset, tmp_path):
+    """A terminator's trial, at another epicentre than the location, is
+    converted there: `locate` holds it at the depth below the top of the
+    model at which Hypoinverse holds it."""
+    stations = relief(dataset)
+    write_files(tmp_path, dataset.catalog, stations, dataset.model)
+    phases = io.read_archive(tmp_path / "my.phs")
+    time = pd.to_datetime(phases["header_minute"], unit="s")
+    south = stations["latitude"].min()
+    trials = phases | {
+        "has_terminator": np.ones(12, dtype=bool),
+        "terminator_hour": time.hour.to_numpy(dtype=np.int64),
+        "terminator_minute": time.minute.to_numpy(dtype=np.int64),
+        "terminator_seconds": phases["header_seconds"],
+        "terminator_latitude": np.full(12, np.round(south, 2)),
+        "terminator_longitude": phases["header_longitude"],
+        "terminator_depth": np.full(12, 6000.0),
+        "terminator_event_id": phases["header_event_id"],
+    }
+    (tmp_path / "my.phs").write_text(_hyp.write_archive(trials))
+    changes = {"H71 1 3 3": "H71 1 1 3", "ZTR 5": "ZTR 5 T"}
+    theirs = run_on_files(tmp_path, changes)
+    assert theirs["terminator_depth"].tolist() == [6000.0] * 12
+    assert theirs["header_depth"].tolist() == [6000.0] * 12
+    read, table, _ = io.read_inputs(tmp_path / "my.sta", tmp_path / "my.arc")
+    held = legacy.locate(read, table, dataset.model, fix_depth=True)
+    held = origin_table(held).query("preferred")
+    assert len(held) == 12
+    # (as in the original, the elevation of the top is rounded to 1 m)
+    np.testing.assert_allclose(held["model_depth"], 6000.0, atol=0.5)
+    exact = origin_table(locate(read, table, dataset.model, fix_depth=True))
+    exact = exact.query("preferred")
+    assert len(exact) == 12
+    np.testing.assert_allclose(exact["model_depth"], 6000.0, atol=1e-6)
+    # the top of the model is elsewhere at the epicentres
+    assert (np.abs(held["depth"] - read.origins["depth"].to_numpy()) > 100.0).any()
+    for name, atol in (("latitude", 5e-4), ("longitude", 6e-4)):
+        np.testing.assert_allclose(theirs[f"header_{name}"], held[name], atol=atol)

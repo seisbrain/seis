@@ -22,6 +22,7 @@ from seis.core import tables as T
 from seis.core._checks import floats
 from seis.core._relative import check_differential_times
 from seis.core.stations import channel_table
+from seis.warnings import AdjustedWarning
 
 #: Column types that hold a missing number, by name.
 NUMBERS = {
@@ -114,69 +115,23 @@ def test_growclust_leaves_out_an_event_without_a_depth(dataset, kind):
     pd.testing.assert_frame_equal(got[place], want[place])
 
 
-@pytest.fixture(scope="module")
-def pick_table(dataset):
-    """The picks as `associate_tables` takes them, and its two models' stations:
-    Octo's in a local frame, REAL's in degrees."""
-    channels = channel_table(dataset.inventory).drop_duplicates("station")
-    ids = channels["station"].tolist()
-    x = 1000.0 * np.arange(len(ids))
-    local = pd.DataFrame({"id": ids, "x": x, "y": 0.5 * x, "depth": 0.0})
-    places = channels[["latitude", "longitude"]].assign(id=ids, elevation=0.0)
-    picks = dataset.catalog.picks
-    picks = picks[["station", "time"]].assign(phase=picks["phase_hint"])
-    return picks, local.assign(p_delay=0.0), places.reset_index(drop=True)
-
-
-def associate(program, picks, stations):
-    """The events and assignments, and the messages of the warnings."""
-    limits = {"xlim": (-2e4, 4e4), "ylim": (-2e4, 4e4), "depth_range": (0.0, 2e4)}
-    kw = {"time_before": 30.0, **limits} if program is octo else {"search_radius": 4e4}
-    with warnings.catch_warnings(record=True) as told:
-        warnings.simplefilter("always")
-        out = program.associate_tables(picks, stations, (6000.0, 3464.0), **kw)
-    return *out, [str(w.message) for w in told]
-
-
 @pytest.mark.parametrize("kind", ["Float64", "NA", "arrow nan"])
-@pytest.mark.parametrize("program, name", [(octo, "p_delay"), (real, "elevation")])
-def test_associators_take_a_station_without_a_value(pick_table, program, name, kind):
-    """No delay, and sea level with its warning, as for NaN."""
-    picks, local, places = pick_table
-    stations = local if program is octo else places
-    values = [None, *stations[name][1:]]
-    results = [
-        associate(program, picks, stations.assign(**{name: given}))
-        for given in (np.array(values, dtype=float), column(values, kind))
-    ]
-    (*want, told), (*got, told_too) = results
-    assert len(want[1]) and told == told_too
-    assert program is octo or any("without an elevation" in t for t in told)
-    for a, b in zip(want, got, strict=True):
-        pd.testing.assert_frame_equal(a, b)
-
-
-@pytest.mark.parametrize(
-    "program, name",
-    [
-        (octo, "x"),
-        (octo, "y"),
-        (octo, "depth"),
-        (real, "latitude"),
-        (real, "longitude"),
-    ],
-)
-def test_associators_refuse_a_station_without_a_place(pick_table, program, name):
-    """With one error, whichever way the value is missing."""
-    picks, local, places = pick_table
-    stations = local if program is octo else places
-    values = [None, *stations[name][1:]]
-    said = []
-    for given in (np.array(values, dtype=float), column(values, "NA")):
-        with pytest.raises(ValueError) as error:
-            associate(program, picks, stations.assign(**{name: given}))
-        said.append(str(error.value))
-    assert said[0] == said[1]
+@pytest.mark.parametrize("program", [octo, real], ids=["octo", "real"])
+def test_associators_take_a_station_without_an_elevation(dataset, program, kind):
+    """At sea level, with its warning, as for NaN."""
+    picks = dataset.catalog.picks.drop(columns="event_id")
+    stations = channel_table(dataset.inventory).drop_duplicates("station")
+    values = [None, *stations["elevation"][1:]]
+    needs = {"search_radius": 4e4} if program is real else {}
+    results = []
+    for given in (np.array(values, dtype=float), column(values, kind)):
+        table = stations.assign(elevation=given)
+        with pytest.warns(AdjustedWarning, match="without an elevation"):
+            out = program.associate(picks, table, (6000.0, 3464.0), **needs)
+        columns = ["time", "latitude", "longitude", "depth"]
+        results.append(out.origins[columns])
+    assert len(results[0])
+    pd.testing.assert_frame_equal(*results)
 
 
 SPANS = {

@@ -7,12 +7,13 @@ takes the original program's other parameters in ``settings``, a dict of
 names of the package's ``SETTINGS``::
 
     from seis._seis import growclust as _growclust
-    from seis.core._params import Defaults, check_settings
+    from seis.core._params import Defaults, check_settings, takes_settings
 
     SETTINGS = Defaults(
         {k: v for k, v in _growclust.DEFAULTS.items() if k not in _OPTIONS}
     )
 
+    @takes_settings(SETTINGS)
     def relocate(catalog, *, min_good_cc=0.6, settings=None):
         settings = check_settings(settings, SETTINGS)
         _growclust.relocate(..., min_good_cc=min_good_cc, **settings)
@@ -29,7 +30,8 @@ dicts to edit, and ``json.dumps(SETTINGS)`` works.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+import functools
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 
@@ -121,6 +123,32 @@ def check_settings(
     return {k: v for k, v in settings.items() if v is not None}
 
 
+def takes_settings[**P, R](
+    known: Mapping[str, Any],
+) -> Callable[[Callable[P, R]], Callable[P, R]]:
+    """
+    The decorator of a public function with ``settings`` (``known``: its
+    ``SETTINGS``): the ``TypeError`` of one given as a keyword says where it goes.
+    """
+
+    def wrap(function: Callable[P, R]) -> Callable[P, R]:
+        title = getattr(function, "__qualname__", "")
+
+        @functools.wraps(function)
+        def call(*args: P.args, **kwargs: P.kwargs) -> R:
+            for name in kwargs:
+                if name in known:
+                    raise TypeError(
+                        f"{name} is no option of {title}(): it goes in settings, "
+                        f"settings={{{name!r}: ...}}"
+                    )
+            return function(*args, **kwargs)
+
+        return call
+
+    return wrap
+
+
 def reject_unknown(
     function: str, extra: Mapping[str, Any], replaced: Mapping[str, str] | None = None
 ) -> None:
@@ -136,4 +164,4 @@ def reject_unknown(
         raise TypeError(message if hint is None else f"{message}: {hint}")
 
 
-__all__ = ["Defaults", "check_settings", "reject_unknown"]
+__all__ = ["Defaults", "check_settings", "reject_unknown", "takes_settings"]

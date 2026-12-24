@@ -89,7 +89,7 @@ MODEL_1D = {
 def make_table(delta=1.0, xdist=1200.0, zdist=300.0):
     """The travel-time table of `MODEL`; the arguments in km."""
     model = velocity.layered_model(MODEL["depth"], MODEL["vp"], MODEL["vs"])
-    return eikonal_table(model, delta * KM, xdist * KM, zdist * KM, solver="plfd")
+    return eikonal_table(model, delta * KM, xdist * KM, zdist * KM)
 
 
 def generate(name: str, n_events: int, noise_factor: float, seed: int, table):

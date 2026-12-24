@@ -140,8 +140,8 @@ They are the lowest of five bands that found 11 of 12 mechanisms to 12° or bett
 
 - **Moment tensor:** `mt.tensor.m_rr`, `m_tt`, `m_pp`, `m_rt`, `m_rp`, `m_tp` (N·m; [Conventions](../about/conventions.qmd)) with `mt.tensor.m_rr_errors.uncertainty` and so on, `mt.scalar_moment`, the shares `mt.double_couple`, `mt.clvd` and `mt.iso`, and `mt.variance_reduction` (%).
 - **Fit:** the comment has the variance reduction of all stations together (100 % is a perfect fit), the condition number and the three stations that fit worst. A `PoorFitWarning` names events with a condition number above 10 or a variance reduction, of all stations together, below 50 %: a single bad station gives none.
-- **Uncertainties** are standard deviations over the trial sources, times and tensors that fit the records, given the noise. Those of depth and time are at least the step of the search over √12, 289 m for steps of 1 km, so they are not 0 with perfect records.
-- **None** where there is no measure of it: of the tensor in the modes `"double_couple"` and `"fixed"`, of a depth or time of which one value has a solution.
+- **Uncertainties** need a measure of the noise, `covariance="noise"` or the setting `data_variance`: the defaults have none ([Describe the noise](#noise)). They are standard deviations over the trial sources, times and tensors that fit the records, given that noise. Those of depth and time are at least the step of the search over √12, 289 m for steps of 1 km, so they are not 0 with perfect records.
+- **None**, in tables NaN, where there is no measure of it: with the default `covariance`, in the modes `"double_couple"` and `"fixed"`, and of a depth or time of which one value has a solution.
 - Events without a tensor are in an `EventSkippedWarning` with the reason, and stay as they were ([Warnings](basics.qmd#warnings)).
 
 `source.kagan_angle()` compares two mechanisms: 0° for the same one, 120° at most. The median Kagan angle in the comment is that between the bootstrap's mechanisms, each of other weights of the stations, and the best one: it says how stable the mechanism is, not how right.
@@ -160,7 +160,7 @@ A good fit and small uncertainties do not show an error of the model or of a sta
 
 None of these gave a warning. So:
 
-- **Repeat the inversion with other models**, 5 to 10 % slower and faster, and take the spread as the uncertainty, and the model that fits best as the result: 99 % of the variance is explained by a model 4 % too fast as well. The stated uncertainties are of the noise alone: with a model 5 to 10 % and an epicenter 4 km off, the true errors were 6 times the stated ones with the default covariance and 34 times with `"noise"`.
+- **Repeat the inversion with other models**, 5 to 10 % slower and faster, and take the spread as the uncertainty, and the model that fits best as the result: 99 % of the variance is explained by a model 4 % too fast as well. The stated uncertainties are of the noise alone: with a model 5 to 10 % and an epicenter 4 km off, the true errors were 34 times the stated ones with `"noise"`.
 - **A part that is no double couple** means nothing until other models give it too.
 - **A station whose fit is below 0, where that of all together is good, contradicts the solution** (in an event lost in noise many are): look at its components, leave it out by `station_settings` and see whether the mechanism moves. With the vertical of one station reversed, or its north and east exchanged, that station was below 0 in half of 480 runs and the worst in 9 of 10; the other stations never were below 0. These events, too, had Mw 4.0. A station well below the others, such as 60 % where they have more than 90 %, may have a dead channel: look at its records.
 
@@ -205,7 +205,7 @@ If a store of distant stations and high frequencies is too large to compute, an 
 
 ## Describe the noise {#noise}
 
-`covariance` decides how samples count, and how large the stated uncertainties are. The default, `"none"`, weighs every sample alike, by the largest one of the farthest station: its uncertainties are a rough guide, and smaller for a higher sampling rate, as every sample counts as a measurement of its own. `"noise"` measures the noise in the records before the event, over four times `window_length` (the setting `noise_length`; stations without them are left out): its uncertainties of the noise are the best, 1 to 1.4 times too small if the model is right. It is slow for windows of many samples: resample records of a high rate first. [Three others](#residuals) take the noise from the residuals.
+`covariance` decides how samples count, and what the stated uncertainties are. The default, `"none"`, weighs every sample alike, and states uncertainties only if you give the variance of the noise, the setting `data_variance`. They are smaller for a higher sampling rate, as every sample counts as a measurement of its own. `"noise"` measures the noise in the records before the event, over four times `window_length` (the setting `noise_length`; stations without them are left out): its uncertainties of the noise are the best, 1 to 1.4 times too small if the model is right. It is slow for windows of many samples: resample records of a high rate first. [Three others](#residuals) take the noise from the residuals.
 
 ## Settings {#settings}
 
@@ -222,8 +222,8 @@ The other parameters, in `settings=`, in SI units. `seis.source.isola.SETTINGS` 
 | `receiver_depth` | None | Depth (m) of all receivers below the model's top; None: that of each sensor. |
 | `n_bootstrap` | 100 | Bootstrap resamples of the stations; 0 for none. None are made of a single station. |
 | `noise_length` | None | For `covariance="noise"`: seconds before the origin time in which the noise is measured; None: four times `window_length`. |
-| `n_samples` | 3000 | Samples of the tensor from which its uncertainties come, at least 2; none with the modes `"double_couple"` and `"fixed"`. |
-| `data_variance` | None | For `"none"`: variance of the noise (m²) in the filtered displacement; None: the square of the largest sample of the farthest station. |
+| `n_samples` | 3000 | Samples of the tensor from which its uncertainties come, at least 2; none with the modes `"double_couple"` and `"fixed"`, and no effect with `"none"` without `data_variance`. |
+| `data_variance` | None | For `"none"`: variance of the noise (m²) in the filtered displacement; None: no uncertainties. |
 | `correlation_time` | None | For `"exponential"`: time (s) over which the noise is correlated; None: 100 samples. |
 | `moving_window` | None | For `"nonstationary"`: window (s) in which the size of the residuals is taken; None: 301 samples. |
 | `regularization` | 0.01 | For `"toeplitz"`, `"nonstationary"` and `"noise"`: share of the largest variance that is added to the diagonal. |

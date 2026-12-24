@@ -162,7 +162,8 @@ def moment_tensors(
         strike, dip and rake of the setting ``mechanism``, of which only the moment
         is found.
     covariance : str, default "none"
-        How the noise of the data is described: ``"none"`` (white noise),
+        How the noise of the data is described: ``"none"`` (white noise, with
+        uncertainties only if the setting ``data_variance`` says how strong it is),
         ``"noise"`` (from the records before the event, four times
         ``window_length`` of them), or from the residuals,
         ``"exponential"``, ``"toeplitz"`` or ``"nonstationary"``.
@@ -516,10 +517,6 @@ def _invert(
         )
         return out["data"].reshape(k, ns, 3, 6, n)
 
-    epicentral = C.geometry(
-        pd.DataFrame({"latitude": [origin.latitude], "longitude": [origin.longitude]}),
-        rec.stations,
-    )[0][0]
     # (filtered from rest, an offset would be a step at the window's start)
     noise = rec.noise
     if noise is not None:
@@ -533,7 +530,6 @@ def _invert(
         rec.freqmin,
         rec.freqmax,
         rate,
-        epicentral,
         n_points=len(points),
         chunk_points=chunk,
         noise=noise,

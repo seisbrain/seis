@@ -46,6 +46,9 @@ from seis.warnings import (
 #: Settings of a run without its uncertainties.
 PLAIN = {"n_samples": 0, "n_bootstrap": 0}
 
+#: Settings of a run with all of them.
+NOISE = {"data_variance": 1e-12}
+
 
 def tensor_of(fm) -> np.ndarray:
     t = fm.moment_tensor.tensor
@@ -69,7 +72,7 @@ def run(*args, **kw):
 
 @pytest.fixture(scope="module")
 def result():
-    return run()
+    return run(settings=NOISE)
 
 
 def test_recovers_the_source(result):
@@ -86,8 +89,8 @@ def test_recovers_the_source(result):
     assert centroid.origin_type == "centroid"
     assert centroid.depth == TRUE_DEPTH
     assert centroid.time == T0 + TRUE_SHIFT
-    assert centroid.time_errors.uncertainty >= 0
-    assert centroid.depth_errors.uncertainty >= 0
+    assert centroid.time_errors.uncertainty > 0
+    assert centroid.depth_errors.uncertainty > 0
     assert centroid is not event.preferred_origin()
     mw = mt.moment_magnitude_id.get_referred_object()
     m0 = np.sqrt((TRUTH[:3] ** 2).sum() + 2 * (TRUTH[3:] ** 2).sum()) / np.sqrt(2)
@@ -1159,9 +1162,8 @@ def test_the_function_with_isolas_errors(result):
     """The same source, and errors of ISOLA's norm: those over the root of the
     sample interval."""
     d = dataset()
-    out = isola.legacy.moment_tensors(
-        catalog(), STATIONS, None, d.stream, **quick(store=d.store, mode="full")
-    )
+    kw = quick(store=d.store, mode="full", settings=NOISE)
+    out = isola.legacy.moment_tensors(catalog(), STATIONS, None, d.stream, **kw)
     old, new = (x[0].preferred_focal_mechanism() for x in (out, result))
     np.testing.assert_allclose(tensor_of(old), tensor_of(new), rtol=1e-3)
     old, new = (x.moment_tensor.tensor.m_rr_errors.uncertainty for x in (old, new))

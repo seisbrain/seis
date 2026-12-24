@@ -655,7 +655,7 @@ The parameters of `settings=` with their defaults, `seis.catalog.SETTINGS`; thos
 | Setting | Default | Meaning |
 |---|---|---|
 | `min_planarity` | 5 | How flat the events around one, or those of a fault, must be: the ratio of the middle to the smallest eigenvalue of the covariance of their positions. |
-| `confidence_level` | 95 | The part (%) of the trials whose normals `normal_uncertainty` holds. |
+| `confidence_level` | 95 | The part (%, above 1 and below 100) of the trials whose normals `normal_uncertainty` holds. |
 | `min_plane_fraction` | 0.8 | `fault_planes`: the least part of the trials that found a plane. |
 
 : `event_planes` and `fault_planes` {tbl-colwidths="[24,12,64]"}

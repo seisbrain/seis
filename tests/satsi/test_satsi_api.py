@@ -200,7 +200,7 @@ def test_errors_come_before_the_catalog_is_read(group):
         for name in ("confidence_level", "n_bootstrap", "seed"):
             with pytest.raises(ValueError, match=f"^{name}: must be given, got None"):
                 run(None, **{name: None})
-        with pytest.raises(ValueError, match="confidence_level: must be in per cent"):
+        with pytest.raises(ValueError, match="confidence_level: must be above 1 and"):
             run(None, confidence_level=0.95)
     with pytest.raises(ValueError, match="the 2 mechanisms do not determine"):
         satsi.stress_tensor(tables(*(x[:2] for x in group[1])))

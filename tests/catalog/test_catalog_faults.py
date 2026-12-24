@@ -366,7 +366,7 @@ def test_options_are_checked_before_the_catalog_is_read():
     for name, value in {
         "min_planarity": np.nan,
         "min_plane_fraction": 0.0,
-        "confidence_level": 0.0,
+        "confidence_level": 0.95,
     }.items():
         with pytest.raises(ValueError, match=f"^{name}: "):
             catalog.fault_planes(Unreadable(), settings={name: value})

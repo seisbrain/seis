@@ -10,7 +10,6 @@ import pandas as pd
 
 from seis._seis import satsi as _satsi
 from seis.core import _warn
-from seis.core._checks import percent
 from seis.core._mechanism import ANGLES, PLANES, mechanisms
 from seis.core._params import (
     Defaults,
@@ -30,13 +29,6 @@ The ``settings`` of `stress_tensor()` and their defaults, under pySATSI's own
 names. Give only those that you change; the
 [guide](../user-guide/satsi.qmd#settings) says what each one does.
 """
-
-
-def _check(**params) -> None:
-    """Error for a parameter that is None or out of its range."""
-    check_given(params)
-    _satsi.check_params(**params)
-    percent("confidence_level", params["confidence_level"])
 
 
 def _mechanisms(catalog) -> pd.DataFrame:
@@ -172,7 +164,8 @@ def stress_tensor(
         "confidence_level": confidence_level,
         "seed": seed,
     }
-    _check(**params, **settings)
+    check_given(params)
+    _satsi.check_params(**params, **settings)
     rows = _mechanisms(catalog)
     angles = _angles(rows, fault_plane_probability)
     stress = _satsi.stress_tensor(*angles, **params, **settings)
@@ -307,7 +300,8 @@ def stress_field(
         "confidence_level": confidence_level,
         "seed": seed,
     }
-    _check(**params)
+    check_given(params)
+    _satsi.check_params(**params)
     grid = (horizontal_spacing, depth_breaks, time_breaks)
     has_grid = any(x is not None for x in grid)
     if has_grid == (groups is not None) or (has_grid and neighbors is not None):

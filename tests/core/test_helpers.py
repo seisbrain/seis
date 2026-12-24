@@ -648,13 +648,6 @@ class TestChecks:
             with pytest.raises(ValueError, match="a: must be finite and not negative"):
                 checks.not_negative("a", bad)
 
-    def test_percent(self):
-        checks.percent("a", 1.1)
-        for share in (0.95, 1.0):
-            wanted = f"^a: must be in per cent, such as 95, got {share}$"
-            with pytest.raises(ValueError, match=wanted):
-                checks.percent("a", share)
-
     def test_numbers(self):
         assert checks.numbers("a", 2).tolist() == [2.0]
         assert checks.numbers("a", [0, 1], zero=True).tolist() == [0.0, 1.0]

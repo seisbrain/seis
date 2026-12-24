@@ -288,7 +288,7 @@ def test_options_are_checked_before_the_catalog_is_read():
     }.items():
         with pytest.raises(ValueError, match=f"^{name}: "):
             catalog.event_planes(Unreadable(), **{"max_separation": 1.0, name: value})
-    for settings in ({"min_planarity": np.nan}, {"confidence_level": 100.0}):
+    for settings in ({"min_planarity": np.nan}, {"confidence_level": 0.95}):
         with pytest.raises(ValueError, match=f"^{next(iter(settings))}: "):
             catalog.event_planes(Unreadable(), max_separation=1.0, settings=settings)
     with pytest.raises(ValueError, match="no 'min_plane_fraction'; there are"):

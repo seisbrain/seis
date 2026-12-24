@@ -119,15 +119,15 @@ Every difference, with its test, is in [PORTING.md](https://github.com/seisbrain
 
 ## Performance
 
-A run of 967 steps with 100 receivers, on a machine that was busy with other work:
+A run of 964 steps with 100 receivers ([benchmark](../benchmarks/specfem2d.qmd)):
 
-| Elements | seis, one thread | seis, 8 threads | SPECFEM2D, one core |
+| Elements | seis, one thread | seis, 16 threads | SPECFEM2D, one core |
 |---|---|---|---|
-| 200 | 0.06 s | 0.07 s | 0.14 s |
-| 1,800 | 0.45 s | 0.26 s | 0.73 s |
-| 7,200 | 1.9 s | 0.74 s | 3.1 s |
+| 200 | 0.08 s | 0.04 s | 0.16 s |
+| 1,800 | 0.48 s | 0.13 s | 0.89 s |
+| 7,200 | 1.9 s | 0.32 s | 3.6 s |
 
-SPECFEM2D's times are those of the mesher and the solver in double precision, with their files. The largest run takes 17 MB in seis. `seis benchmark --program specfem2d` repeats the comparison.
+SPECFEM2D's times are those of the mesher and the solver in double precision, with their files. The largest run takes 17 MB in seis.
 
 ## Limits
 

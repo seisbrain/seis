@@ -328,7 +328,7 @@ def speedup_figure(theme: str = "light") -> mpl.figure.Figure:
     ax.grid(axis="y", visible=False)
     lo = min(finite.min(), 0.5)
     hi = max(finite.max(), 2)
-    ax.set_xlim(lo / 3, hi * 4)
+    ax.set_xlim(lo / 5, hi * 4)
     ax.xaxis.set_major_formatter(mpl.ticker.FuncFormatter(lambda x, _: _times(x)))
     ax.set_xlabel("speedup over the original (log scale)")
     ax.legend(loc="lower right", ncols=2, bbox_to_anchor=(1, 1.0))
@@ -790,23 +790,6 @@ def _hardware(r: dict) -> str:
     if sw.get("Python"):
         parts.append("Python " + ".".join(sw["Python"].split(".")[:2]))
     return ", ".join(parts)
-
-
-def provisional_note() -> str:
-    """A callout saying the results are provisional: measured during
-    development, program by program, on the commits the run details name;
-    the final run measures every program on one commit."""
-    runs = machine()["programs"]
-    # A run from an installed wheel has no commit, only a version.
-    n = len({r.get("commit") or r.get("version") for r in runs.values()})
-    when = "on one development commit" if n == 1 else f"on {n} development commits"
-    return (
-        "::: {.callout-note}\n"
-        f"Provisional results, measured program by program {when} "
-        "([run details](#commit-hardware-and-software)). Before the first "
-        "release, every program will be measured again on one commit.\n"
-        ":::\n"
-    )
 
 
 def run_summary() -> str:

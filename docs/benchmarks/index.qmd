@@ -15,12 +15,6 @@ sys.path.insert(0, str(top / "docs" / "benchmarks"))
 import _plots as bp
 ```
 
-```{python}
-#| echo: false
-#| output: asis
-print(bp.provisional_note())
-```
-
 The summary compares seis with the original programs at a realistic size of each case. Speed-up is the original's runtime divided by that of seis, so values below 1× mean seis was slower.
 
 ```{python}
@@ -38,10 +32,15 @@ print(bp.speedup_table())
 
 In the table, *original timed* says which time of the original is compared: *own run* is the compiled program run on its own (its start and file I/O included; for SeisDvv.jl, pySATSI and etas their calculation on data in memory), *Python call* a Python package's call (ObsPy, PyOcto, FilterPicker, SourceSpec).
 
-Where seis is slower:
+## Where seis is slower
 
-- **Classic STA/LTA**: ObsPy's C function makes one pass over each trace; seis is slower on one thread and on all, for a reason not yet profiled.
-- **Waveform clustering** (on one thread): seis does more than the original, refining every lag between samples and lining up the traces of each cluster; with all threads it is faster.
+seis is slower on 15 of the 132 inputs that are timed. Most of them are small jobs: only classic STA/LTA of 100 traces and more takes longer than 0.1 s.
+
+- **Hypoinverse with 10 and 100 events:** 48 and 64 ms against 7 and 47 ms. Nearly all of it is reading the catalog and the stations and making the located catalog; from 1,000 events on seis is twice as fast.
+- **Getting TauP's models ready:** 22 ms for one model against 6 ms. ObsPy loads a model that it ships ready-made, seis builds it from the model file, once per process.
+- **A single trace of 100,000 samples:** taper and merge, and on all threads also filter and integrate, by 0.1 to 0.9 ms. Each call has a fixed cost of about 0.6 ms, mostly for looking up how much memory is free. A single trace gains nothing from more threads.
+- **Phase velocities of surface waves on one thread:** by 0.3 ms with 5 layers and 0.1 ms with 20. seis computes the group velocities too, and about 0.9 ms of its call is Python around the calculation.
+- **Classic STA/LTA:** on one thread at every size, 0.40 against 0.32 s for 300 traces, and for a single trace on all threads too. Recursive STA/LTA is slower for a single trace, by 0.1 ms.
 
 ## Method
 
@@ -66,7 +65,7 @@ print(bp.load_table())
 ```bash
 seis benchmark --quick                      # small sizes
 seis benchmark --program hash growclust     # two programs, full size
-seis benchmark --out docs/benchmarks/data   # all (about 5 h): these pages
+seis benchmark --out docs/benchmarks/data   # all (about 5½ h): these pages
 ```
 
 It prints a summary and writes one CSV per program and `machine.json` to a new folder `seis-benchmark-<date>` (or `--out`); [Command line](../user-guide/cli.qmd) lists the options.

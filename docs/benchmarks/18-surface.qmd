@@ -19,8 +19,6 @@ seis and Computer Programs in Seismology 3.30 compute up to 5 modes of Rayleigh 
 
 The originals run on one thread. They were compiled with `-O3`, with which they compute 10 to 15 % faster than with `-O`. Their time includes starting the programs, reading the model and writing the results: about 0.7 ms for each program, as measured on a model of two layers at one period. That is much of their time for few layers.
 
-The calls take milliseconds, so their times scatter. In a second run on the quiet machine, the medians of seis's calls differed by up to 7 % on one thread, 14 % on 8 and 4 % on 16, and those of the originals' own runs by up to 10 %.
-
 The originals write their results in single precision, seis gives double. `srfdis96` can also miss modes; see [Differences from the originals](../about/surface.qmd#differences-from-the-originals).
 
 ```{python}

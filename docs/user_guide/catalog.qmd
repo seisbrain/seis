@@ -578,7 +578,7 @@ Ten events are enough for a fault that is alone in its catalog. Beside larger fa
 
 [Two sequences in Switzerland](../about/catalog.qmd#swiss-sequences) show both sides: a real fault that the trials don't find, and a zone that looks like one sure fault.
 
-Two parallel faults that are closer to each other than their events are, or two that cross at less than about 30 degrees, can come as one plane between them.
+Two parallel faults closer than about four times the distance between neighbouring events on them, or two that cross at less than about 30 degrees, can come as one plane between them.
 
 ## Faults against mechanisms and stress {#mechanisms}
 

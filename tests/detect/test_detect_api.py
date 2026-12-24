@@ -304,9 +304,7 @@ def test_parts_of_the_records_change_nothing(data, detections, monkeypatch):
     _, records, detectors = data
     monkeypatch.setattr(_scan, "CHUNK", 7919)
     found = detect.scan(records, detectors)
-    exact = ["detector", "station", "time", "event_id"]
-    pd.testing.assert_frame_equal(found[exact], detections[exact])
-    np.testing.assert_allclose(found["statistic"], detections["statistic"], rtol=1e-9)
+    pd.testing.assert_frame_equal(found, detections, rtol=1e-9)
 
 
 def test_detectors_need_all_their_channels(data, detections):

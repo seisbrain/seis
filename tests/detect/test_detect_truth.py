@@ -227,6 +227,29 @@ def test_overlapping_events():
     assert found["magnitude"].to_numpy() == pytest.approx(size, abs=0.25)
 
 
+def test_a_magnitude_after_another_event():
+    """The one before fills one of the ten windows that say how strong the noise is.
+    Both are half like the known event, whose detector leaves half of their energy:
+    that is no noise."""
+    ex, detectors, event = one_event()
+    rng, n, every = np.random.default_rng(42), 40, 4400
+    other = rng.standard_normal(event.shape)
+    other -= other.mean(axis=1, keepdims=True)
+    other -= (other * event).sum() / (event**2).sum() * event
+    half = (event + other * np.linalg.norm(event) / np.linalg.norm(other)) / 2**0.5
+    quiet = dh.patch(1e-7 * rng.standard_normal((3, 4 * 144000)), "S000")
+    detectors = dh.thresholds(detectors, quiet)
+    data, sizes = 1e-7 * rng.standard_normal((3, n * every)), np.array([1.0, 0.5])
+    for at in range(3600, n * every, every):
+        for begin, size in zip((at, at + 400), sizes, strict=True):
+            data[:, begin : begin + 360] += size * half
+    found = detect.scan(dh.patch(data, "S000"), detectors)
+    assert len(found) == 2 * n
+    off = found["magnitude"].to_numpy().reshape(n, 2) - np.log10(sizes)
+    off -= ex.catalog.magnitudes["mag"].iloc[0]
+    assert off.mean(axis=0) == pytest.approx([0.0, 0.0], abs=0.01)
+
+
 @pytest.mark.parametrize("size", [0.1, 1.0])
 def test_the_uncertainty_of_one_magnitude_in_noise(size):
     """The noise is uncorrelated with the event only on average."""

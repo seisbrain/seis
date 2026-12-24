@@ -11,6 +11,10 @@ from seis.core.tables import EventTables
 
 from ._law import Law
 
+#: The energy of noise in a window is taken from so many windows before it, their
+#: median: few of them hold another earthquake.
+WINDOWS_BEFORE = 10
+
 
 @dataclass(frozen=True, eq=False)
 class Detectors:
@@ -100,3 +104,11 @@ def split(window: float, before: float, rate: float) -> tuple[int, int]:
 def level(windows: np.ndarray) -> np.ndarray:
     """``windows`` with each channel without its mean."""
     return windows - windows.mean(axis=-1, keepdims=True)
+
+
+def window_energies(data: np.ndarray, size: int) -> np.ndarray:
+    """The energies of each channel (a row) of ``data`` in the windows of ``size``
+    samples that follow one another up to its end, NaN in one with a gap."""
+    count = data.shape[1] // size
+    windows = data[:, data.shape[1] - count * size :].reshape(len(data), count, size)
+    return (level(windows) ** 2).sum(axis=-1)

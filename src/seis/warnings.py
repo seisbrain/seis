@@ -44,8 +44,8 @@ class SkippedWarning(SeisWarning):
 class EventSkippedWarning(SkippedWarning):
     """
     Events left out of a run: no usable origin (a time, latitude, longitude
-    and depth), no usable picks or stations, or an event a program cannot
-    use.
+    and depth), no usable picks or stations, too few of them to associate, or
+    an event a program cannot use.
     """
 
 

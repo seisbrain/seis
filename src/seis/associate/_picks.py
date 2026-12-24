@@ -28,20 +28,32 @@ from seis.core.stations import (
     first_channels,
 )
 from seis.core.times import from_seconds, seconds_since, to_datetime64
-from seis.warnings import MissingStationWarning, PickSkippedWarning, SearchEdgeWarning
+from seis.core.velocity import layered_model
+from seis.warnings import (
+    EventSkippedWarning,
+    MissingStationWarning,
+    PickSkippedWarning,
+    SearchEdgeWarning,
+)
 
 #: Depth ranges below this (m) were probably meant in km.
 _SHORT_RANGE = 500.0
 
 
 def warn_depth_edges(
-    depth, top: float, bottom: float, within: float, above: bool = False
+    depth,
+    top: float,
+    bottom: float,
+    within: float,
+    above: bool = False,
+    outer: int = 0,
 ) -> None:
     """
     One `seis.warnings.SearchEdgeWarning` for the events whose ``depth`` is
     ``within`` m of the ``bottom`` of the depths searched (m below sea level),
-    and, where stations stand well ``above`` it, of the ``top``; or for a range so
-    short that it was probably meant in km.
+    and, where stations stand well ``above`` it, of the ``top``, and for the number
+    of ``outer`` ones, at the edge of the area; or for a range so short that it was
+    probably meant in km.
     """
     if 0 < bottom - top < _SHORT_RANGE:
         _warn.warn(
@@ -65,12 +77,19 @@ def warn_depth_edges(
             f"({top:.0f} m below sea level), under stations higher up: they may be "
             "shallower. Try a smaller min_depth"
         )
+    if outer:
+        ends.append(
+            f"{outer} of {n} events are at the edge of the area searched: they may be "
+            "farther out, with wrong depths and times too, or false. Try a larger "
+            "margin"
+        )
     if ends:
         _warn.warn(SearchEdgeWarning, ". ".join(ends))
 
 
 def constant_velocities(pair) -> tuple[float, float]:
-    """The P and S velocities (m/s) of a ``velocity_model`` that is a pair."""
+    """The P and S velocities (m/s) of a ``velocity_model`` that is a pair, checked
+    as those of a table (`seis.core.velocity.layered_model()`)."""
     if len(pair) != 2:
         raise ValueError(
             f"velocity_model: constant velocities are a pair (vp, vs), got {pair}"
@@ -78,7 +97,8 @@ def constant_velocities(pair) -> tuple[float, float]:
     vp, vs = pair
     positive("velocity_model: vp", vp)
     positive("velocity_model: vs", vs)
-    return float(vp), float(vs)
+    layer = layered_model(0.0, vp, vs).iloc[0]
+    return float(layer["vp"]), float(layer["vs"])
 
 
 def relative_inputs(
@@ -103,6 +123,28 @@ def station_places(channels: pd.DataFrame) -> pd.DataFrame:
     elevation at sea level, with a ``key`` column, ``NET.STA``, and a new index."""
     places = at_sea_level(channels).reset_index(drop=True)
     return places.assign(key=places["network"] + "." + places["station"])
+
+
+def warn_no_event(prepared: Prepared, minima: dict) -> None:
+    """
+    For a run without an event, one `seis.warnings.EventSkippedWarning` where the
+    picks can make none: all stations' P and S picks, one each, are fewer than one of
+    the ``minima`` (``min_p_picks``, ``min_s_picks``, ``min_picks``).
+    """
+    station, kind = prepared.station[prepared.use], prepared.kind[prepared.use]
+    p, s = (len(np.unique(station[kind == phase])) for phase in "PS")
+    for option, most, what in (
+        ("min_p_picks", p, "P picks"),
+        ("min_s_picks", s, "S picks"),
+        ("min_picks", p + s, "picks"),
+    ):
+        if most < minima[option]:
+            _warn.warn(
+                EventSkippedWarning,
+                f"no event: with one P and one S pick of each station there are {most} "
+                f"{what}, {option} is {minima[option]}",
+            )
+            return
 
 
 @dataclass(frozen=True)

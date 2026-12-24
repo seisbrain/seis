@@ -11,7 +11,7 @@ import pandas as pd
 from seis._seis import xcorr as _xcorr
 from seis.citations import cite
 from seis.core import _checks, _lanes, _warn
-from seis.core.select import preferred_magnitudes, used_picks
+from seis.core.select import _preferred_rows, used_picks
 from seis.core.tables import to_tables
 from seis.warnings import MissingWaveformWarning
 
@@ -94,7 +94,9 @@ def make_detectors(
     picks = used_picks(tables, (phase,))
     # (in order of time, so that of the catalog does not matter)
     picks = picks.sort_values(["time", "event_id"], kind="stable")
-    magnitude = preferred_magnitudes(tables)
+    magnitude = tables.magnitudes
+    magnitude = magnitude.iloc[_preferred_rows(magnitude)].set_index("event_id")
+    picks = picks.join(magnitude[["mag", "magnitude_type"]], on="event_id")
     of_station = {key: rows for key, rows in picks.groupby(["network", "station"])}
     used: set[str] = set()
     recorded = {}  # (the picks of the stations with records)
@@ -120,7 +122,8 @@ def make_detectors(
                         "time": [records.time(i) for i in reference.tolist()],
                         "energy_captured": captured / energies,
                         "amplitude": np.sqrt(np.where(signal > 0.0, signal, np.nan)),
-                        "magnitude": magnitude[of["event_id"]].to_numpy(),
+                        "magnitude": of["mag"].to_numpy(),
+                        "magnitude_type": of["magnitude_type"].fillna("").to_numpy(),
                     }
                 )
             )

@@ -44,7 +44,8 @@ class Detectors:
         - ``amplitude``: the root of the energy of its window, in the units of
           the waveforms, without that of the noise (with it if the records have no
           whole window before it); NaN if it is not above the noise.
-        - ``magnitude``: its preferred one, NaN without.
+        - ``magnitude`` and ``magnitude_type``: of its preferred one, NaN and
+          empty without.
     bases : tuple of numpy.ndarray
         For each detector its orthonormal waveforms (dimension, component,
         sample), the one that captures most energy first.

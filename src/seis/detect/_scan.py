@@ -40,6 +40,7 @@ _COLUMNS = {
     "event_time": "datetime64[ns]",
     "cc": np.float64,
     "magnitude": np.float64,
+    "magnitude_type": "str",
     "magnitude_uncertainty": np.float64,
     "magnitude_uncertainty_shared": np.float64,
 }
@@ -89,6 +90,8 @@ def scan(
         - ``cc``: its correlation with that event, negative for the opposite polarity.
         - ``magnitude`` and ``magnitude_uncertainty`` (one standard deviation),
           NaN if no event of the detector has a magnitude and is above the noise.
+        - ``magnitude_type``: that of the magnitudes of these events, empty if they
+          have several.
         - ``magnitude_uncertainty_shared``: the part of it that all stations have in
           common, as their magnitudes come from those of the same events.
 
@@ -291,10 +294,11 @@ def _likeness(
     signal = np.maximum(np.fmax(energy - noise, 0.0), statistic * energy * share)
     larger = 0.5 * np.log10(signal / (energies * share))
     magnitude = events["magnitude"].to_numpy() + larger
-    weight = np.where(np.isfinite(magnitude), cc**2, 0.0)
+    sized = np.isfinite(magnitude)
+    weight = np.where(sized, cc**2, 0.0)
     like = (*events[["event_id", "time"]].iloc[best], cc[best])
     if not weight.any():
-        return *like, np.nan, np.nan, np.nan
+        return *like, np.nan, "", np.nan, np.nan
     weight = weight / weight.sum()
     variance = magnitude_variance(detectors)
     scatter = variance * (1.0 + (weight**2).sum())
@@ -304,9 +308,11 @@ def _likeness(
     law, ratio = detectors._laws[number], np.maximum(energy / signal, 1.0) - 1.0
     more = np.sqrt(4.0 * ratio / law.dimension + 2.0 * ratio**2 / law.samples)
     error = np.nansum(weight * 0.5 * np.log10(1.0 + more))
+    types = events["magnitude_type"][sized].unique()
     return (
         *like,
         np.nansum(weight * magnitude),
+        types[0] if len(types) == 1 else "",
         np.hypot(np.sqrt(scatter), error),
-        np.sqrt(variance / len(events)),
+        np.sqrt(variance / sized.sum()),
     )

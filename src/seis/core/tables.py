@@ -754,11 +754,14 @@ def _derive_from_summary(frames: dict) -> dict:
 
 
 def _normalize(
-    frames: Mapping[str, pd.DataFrame | None], kept: Collection[str] = ()
+    frames: Mapping[str, pd.DataFrame | None],
+    kept: Collection[str] = (),
+    bare: bool = False,
 ) -> dict[str, pd.DataFrame]:
     """The tables of ``frames`` normalized and their links checked; those
     named in ``kept`` already follow the schemas (`EventTables.replace()`)
-    and are not conformed again."""
+    and are not conformed again. Of a ``bare`` table, given by itself, a warning
+    names all columns that are left out, also if seis made it."""
     given = {n: df for n, df in frames.items() if df is not None and n not in kept}
     # The table that has the coordinates.
     places = "events" if frames.get("origins") is None else "origins"
@@ -792,7 +795,9 @@ def _normalize(
     out = _finish(out, bad)
     for name, column in PREFERRED.items():
         out[name] = _set_preferred(out[name], out["events"], column)
-    plain = {n: df for n, df in given.items() if len(df) and not _is_own(df, n)}
+    plain = {
+        n: df for n, df in given.items() if len(df) and (bare or not _is_own(df, n))
+    }
     _warn_unknown_columns(plain)
     if places in plain:
         warn_km(out["origins"]["depth"].to_numpy(), f"{places}.depth")
@@ -1142,8 +1147,9 @@ def to_tables(obj, *, read_picks: bool = True) -> EventTables:
         data from differential time tables): the tables ``picks``,
         ``arrivals`` and ``amplitudes`` are left empty, unread (and so
         unchecked), which saves most of the time on catalogs with picks.
-        Everything else is read and checked as usual, and the partial tables
-        work with `to_catalog()` and `to_pydantic()` (events without picks).
+        The events that they name are kept. Everything else is read and checked
+        as usual, and the partial tables work with `to_catalog()` and
+        `to_pydantic()` (events without picks).
 
     Returns
     -------
@@ -1160,18 +1166,18 @@ def to_tables(obj, *, read_picks: bool = True) -> EventTables:
     if kind == "tables":
         if isinstance(obj, EventTables):
             return obj
-        if isinstance(obj, pd.DataFrame):
-            # (where no picks are read, their events are still there)
-            ids = obj[["event_id"]].drop_duplicates()
-            obj = {"picks": obj} if read_picks else {"events": ids}
-        unknown = sorted(set(obj) - set(TABLES))
+        bare = isinstance(obj, pd.DataFrame)
+        frames = {"picks": obj} if bare else dict(obj)
+        unknown = sorted(set(frames) - set(TABLES))
         if unknown:
             raise TypeError(f"unknown tables {unknown}; known: {list(TABLES)}")
-        frames = dict(obj)
-        if not read_picks:
-            frames = {n: df for n, df in frames.items() if n not in PICK_TABLES}
-        unread = () if read_picks else PICK_TABLES
-        return EventTables._trusted(_normalize(frames), unread)
+        if read_picks:
+            return EventTables._trusted(_normalize(frames, bare=bare))
+        unread = {n: frames.pop(n) for n in PICK_TABLES if frames.get(n) is not None}
+        out = _normalize(frames)
+        ids = {n: conform(df.filter(["event_id"]), n) for n, df in unread.items()}
+        out["events"] = _add_missing_events(out | ids, ())
+        return EventTables._trusted(out, PICK_TABLES)
     return _read(obj, read_picks=read_picks)
 
 

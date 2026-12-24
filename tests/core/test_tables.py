@@ -1046,9 +1046,11 @@ class TestMappingInput:
         picks, events = full_tables.picks, full_tables.events
         assert T.object_kind(picks) == "tables"
         assert_tables_equal(T.to_tables(picks), T.to_tables({"picks": picks}))
-        for read in (True, False):
-            t = T.to_tables(picks, read_picks=read)
-            assert t.events["event_id"].tolist() == events["event_id"].tolist()
+        for obj in (picks, {"picks": picks}):
+            for read in (True, False):
+                t = T.to_tables(obj, read_picks=read)
+                assert t.events["event_id"].tolist() == events["event_id"].tolist()
+                assert len(t.picks) == read * len(picks)
         for table, lacks in (
             (picks.drop(columns="event_id"), "event_id"),
             (events, "station, phase_hint, time"),

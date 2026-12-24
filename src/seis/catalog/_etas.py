@@ -13,6 +13,7 @@ import pandas as pd
 
 from seis._seis import catalog as _catalog
 from seis.catalog._decluster import _events
+from seis.catalog._magnitudes import warn_cut
 from seis.citations import cite
 from seis.core import tables as T
 from seis.core._warn import search_stopped, warn
@@ -58,8 +59,8 @@ def fit_etas(
         time or an epicentre is left out with a warning.
     completeness_magnitude : float
         The magnitude from which the catalog has every event, such as
-        `seis.catalog.completeness_magnitude()` gives. Smaller events are
-        left out.
+        `seis.catalog.completeness_magnitude()` gives. It is the centre of a
+        bin: events from half a bin below it count, smaller ones are left out.
     region : sequence of (float, float)
         The corners (latitude, longitude; degrees) of the polygon in which
         the model explains the events, with longitudes beyond 180 across the
@@ -100,6 +101,12 @@ def fit_etas(
         If the fit stopped before its best parameters, or has signs of a region
         that the seismicity does not fill, or of missing events. Do not trust
         forecasts from such a fit.
+    RiskySettingWarning
+        If the catalog was cut at its completeness magnitude and has finer
+        magnitudes than the bins: half of the lowest bin is missing, ``b_value``
+        is too small and ``branching_ratio`` too large. Give the rounding of the
+        magnitudes as ``magnitude_bin``, or a completeness magnitude one bin
+        higher.
 
     Examples
     --------
@@ -135,6 +142,8 @@ def fit_etas(
     parameters = pd.DataFrame(found["parameters"], columns=names)
     value = dict(zip(parameters["parameter"], parameters["value"], strict=True))
     _judge(value, params["end"] - params["start"])
+    lowest = value["reference_magnitude"] + magnitude_bin / 2
+    warn_cut(columns[-1], lowest, magnitude_bin)
     parameters.attrs = {
         "area": found["area"],
         "converged": found["converged"],

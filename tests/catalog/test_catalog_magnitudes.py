@@ -15,7 +15,8 @@ from seis._seis import catalog as _catalog
 from shared import Unreadable
 
 from seis import catalog
-from seis.warnings import EventSkippedWarning
+from seis.catalog import _magnitudes
+from seis.warnings import EventSkippedWarning, RiskySettingWarning
 
 BINS = (0.0, 0.1, 0.5)
 METHODS = ("maximum_curvature", "goodness_of_fit", "b_value_stability")
@@ -39,6 +40,54 @@ def test_known_b_value_and_a_value(b, magnitude_bin):
         assert abs(plus["b_value"] - b) < 3 * plus["b_value_uncertainty"]
         assert plus["b_value_uncertainty"] < 0.02 * b
         assert plus["min_difference"] == magnitude_bin
+
+
+@pytest.mark.parametrize("decimals", (2, 9))
+def test_a_catalog_that_was_cut_at_its_completeness_magnitude_warns(decimals):
+    """Half of its lowest bin is missing, which makes b 10 % too small. Both
+    ways out that the warning gives are right."""
+    magnitudes = sample(np.random.default_rng(10), 30_000, lowest=2.0).round(decimals)
+    table = event_table(magnitudes[magnitudes >= 2.5])
+    says = r"no magnitude is below 2\.5, .*give completeness_magnitude=2\.6, or "
+    with pytest.warns(RiskySettingWarning, match=says) as caught:
+        cut = catalog.b_value(table, 2.5)
+    (one,) = caught
+    assert one.filename == __file__
+    assert cut["b_value"] == pytest.approx(0.90, abs=0.03)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for mc, width in ((2.6, 0.1), (2.5, 0.01 if decimals == 2 else 0)):
+            fit = catalog.b_value(table, mc, magnitude_bin=width)
+            assert abs(fit["b_value"] - 1.0) < 2 * fit["b_value_uncertainty"]
+
+
+def test_a_whole_lowest_bin_does_not_warn():
+    rng = np.random.default_rng(11)
+    every = sample(rng, 30_000, lowest=2.0)
+    one_decimal = rounded(every, 0.1)
+    few_finer = np.where(rng.random(len(every)) < 0.02, every.round(2), one_decimal)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for magnitudes in (
+            every,  # smaller events are there
+            every[every >= 2.45],
+            one_decimal[one_decimal >= 2.5],  # all at the centres of the bins
+            one_decimal[one_decimal >= 2.5].astype(np.float32),
+            few_finer[few_finer >= 2.5],
+        ):
+            fit = catalog.b_value(event_table(magnitudes), 2.5)
+            assert abs(fit["b_value"] - 1.0) < 3 * fit["b_value_uncertainty"]
+
+
+def test_a_small_catalog_rarely_warns_by_chance():
+    catalogs = sample(np.random.default_rng(12), 40_000, lowest=2.45).reshape(-1, 20)
+    # The lower half of the lowest bin is empty in one of ten.
+    assert np.mean(catalogs.min(axis=1) >= 2.5) == pytest.approx(0.1, abs=0.02)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        for magnitudes in catalogs:
+            _magnitudes.warn_cut(magnitudes, 2.5, 0.1)
+    assert len(caught) < 0.01 * len(catalogs)
 
 
 @pytest.mark.parametrize("magnitude_bin", BINS)

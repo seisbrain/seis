@@ -17,7 +17,7 @@ Background on `seis.catalog`: its methods, validation and licence. To use it, se
 
 ## Method
 
-**Bins.** A magnitude $M$ is in the bin of index $\lfloor M / \Delta + \tfrac{1}{2} \rfloor$, whose centre is that index times the width $\Delta$ (`magnitude_bin`). A magnitude on an edge is in the upper bin. The completeness magnitude $M_c$ is the centre of a bin, and one given between two centres is moved to the upper.
+**Bins.** A magnitude $M$ is in the bin of index $\lfloor M / \Delta + \tfrac{1}{2} \rfloor$, whose centre is that index times the width $\Delta$ (`magnitude_bin`). A magnitude on an edge is in the upper bin. The completeness magnitude $M_c$ is the centre of the lowest bin, which starts at $M_c - \Delta / 2$, and one given between two centres is moved to the upper.
 
 **b-value.** With $\bar{x}$ the mean of $M_i - M_c$ over the $n$ events with $M_i \ge M_c$ (both as bin centres),
 
@@ -185,6 +185,10 @@ In the second row, the part of the events found is $1 / (1 + e^{-(M - 0.9) / 0.1
 - More events make the uncertainty smaller, not the bias: with 20,000 events, the default's interval holds the truth in 78 % of the catalogs of the second row and in 14 % of the third.
 - With 300 events, goodness of fit reaches 95 % at no cutoff in 18 to 46 % of the catalogs, which raises `ValueError`.
 - Completeness that changes with time is the case for `b_positive`, and gradual detection for a larger `min_difference` of it.
+
+**A catalog that was cut at $M_c$**, such as a download from $M_c$ on, has only the upper half of its lowest bin if its magnitudes are finer than the bins. Of 300 such catalogs of 5100 events, with b = 1 and two decimals, b came out as 0.902 ± 0.011, and $10^a$ half as large as it is. No interval held the truth. With bins of 0.01, or $M_c$ one bin higher, b was 1.000. In 100 ETAS catalogs of 1700 events the branching ratio was 0.68 in place of 0.57.
+
+`b_value` and `fit_etas` warn of it if no magnitude is below $M_c$ and more than $\sqrt{n}$ of the $n$ magnitudes are in the upper half of the lowest bin. About as many are missing, and make b too small by more than its uncertainty. By chance the warning also comes for a catalog that begins at the lower edge of that bin: for less than 3 % of those with fewer than 10 events, 1 % with 10 to 20, and none with 100 or more (2000 catalogs of each size).
 
 ### Known ETAS models {#etas-truth}
 

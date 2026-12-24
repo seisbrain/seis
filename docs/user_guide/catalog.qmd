@@ -149,10 +149,11 @@ for difference in (0.1, 0.2, 0.3, 0.5):
 
 ## Bins
 
-Magnitudes are grouped into bins of `magnitude_bin` (default 0.1), centred on its multiples, and the formulas are those for grouped magnitudes. A catalog with one decimal and one with two then need no different treatment. Two cases need another value:
+Magnitudes are grouped into bins of `magnitude_bin` (default 0.1), centred on its multiples, and the formulas are those for grouped magnitudes. The completeness magnitude is the centre of the lowest bin: with 2.5, events from 2.45 on count. A catalog with one decimal and one with two then need no different treatment. Three cases do:
 
+- A catalog with more than one decimal that was **cut at its completeness magnitude**, such as a download with `minmagnitude=2.5`: half of the lowest bin is missing, so b comes out 10 % too small, and the `branching_ratio` of `fit_etas` too large. Give a completeness magnitude one bin higher (2.6), or the rounding of the magnitudes if all have the same (`magnitude_bin=0.01` for two decimals). A `RiskySettingWarning` says so where this error is larger than the uncertainty of b, from 100 to 200 events on.
 - A catalog rounded to more than 0.1, such as 0.2 or 0.5: give its rounding. Finer bins than that give a wrong b-value.
-- `magnitude_bin=0` takes the magnitudes as they are, for `b_value` and `b_positive` of a catalog that is not rounded.
+- `magnitude_bin=0` takes the magnitudes as they are, for `b_value`, `b_positive` and `fit_etas` of a catalog that is not rounded.
 
 ## Number of events
 

@@ -12,7 +12,7 @@ import pytest
 
 from seis import catalog, core
 from seis.catalog import _etas
-from seis.warnings import EventSkippedWarning, PoorFitWarning
+from seis.warnings import EventSkippedWarning, PoorFitWarning, RiskySettingWarning
 
 #: The corners of a region of 4 by 5 degrees across the antimeridian.
 REGION = [(40, 177.5), (40, 182.5), (44, 182.5), (44, 177.5)]
@@ -220,6 +220,23 @@ def test_rounded_magnitudes(simulated, fitted):
     for other in (catalog.fit_etas(rounded, 3.0, REGION, **window)[0], exact):
         away = (other["value"] - fitted[0]["value"]).abs() / other["uncertainty"]
         assert away.max() < 0.3
+
+
+def test_a_catalog_that_was_cut_at_its_completeness_magnitude_warns(simulated):
+    """Half of its lowest bin is missing, and b comes out 10 % too small."""
+    table = summary(simulated[0])
+    cut = {"events": table[table["magnitude"] >= 3.0]}
+    with pytest.warns(RiskySettingWarning, match="is below 3, the centre") as caught:
+        parameters, _ = catalog.fit_etas(cut, 3.0, REGION)
+    (one,) = caught
+    assert one.filename == __file__
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        exact, _ = catalog.fit_etas(cut, 3.0, REGION, magnitude_bin=0)
+    found, truth = (x.set_index("parameter")["value"] for x in (parameters, exact))
+    assert truth["b_value"] == pytest.approx(1.0, abs=0.08)
+    assert found["b_value"] / truth["b_value"] == pytest.approx(0.9, abs=0.02)
+    assert found["branching_ratio"] > 1.1 * truth["branching_ratio"]
 
 
 def test_events_that_cannot_be_used_are_left_out(simulated):

@@ -62,13 +62,6 @@ def image(patch, **kwargs):
     return patch.dispersion_phase_shift(SPEEDS, **kwargs)
 
 
-def quietly(images, **kwargs) -> pd.DataFrame:
-    """The curves, without the warnings of periods left out."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", sw.DataSkippedWarning)
-        return surface.pick_dispersion(images, **kwargs)
-
-
 def errors(curve, truth, mode=0):
     """The errors as parts of the velocities, and over the uncertainties."""
     true = truth(curve.period.to_numpy(), mode)
@@ -82,9 +75,11 @@ def errors(curve, truth, mode=0):
 def test_the_curve_of_a_line(shots, truth, soil):
     """The table is that of the fundamental mode, and goes into the inversion."""
     images = image(shots(4))
-    with pytest.warns(sw.DataSkippedWarning) as caught:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # (periods off the curve are no news)
         got = surface.pick_dispersion(images)
     assert np.abs(errors(got, truth)[0]).max() < 0.02
+    assert 25 < len(got) < images.shape[-1]
     assert list(got) == [
         *("wave", "velocity_type", "mode", "period", "velocity", "uncertainty"),
         *("height", "n_wavelengths"),
@@ -94,9 +89,6 @@ def test_the_curve_of_a_line(shots, truth, soil):
     wave = got.velocity * got.period
     np.testing.assert_allclose(got.n_wavelengths, LENGTH / wave)
     assert wave.min() >= 2 * SPACING and wave.max() <= LENGTH / 3
-    # each period of the image is in the table or in a warning
-    told = sum(int(re.match(r"\d+", str(w.message))[0]) for w in caught)
-    assert told + len(got) == images.shape[-1]
     start = soil.assign(vs=1.1 * soil.vs)
     model, _ = surface.invert_dispersion(got, start, vp_rule="fixed")
     assert np.abs(model.vs[:2] / soil.vs[:2] - 1).max() < 0.03
@@ -106,7 +98,7 @@ def test_uncertainty(shots, truth):
     """About two of three errors of a single image are within the stated one."""
     ratio = []
     for seed in range(40):
-        got = quietly(image(shots(1, noise=0.3, seed=seed)))
+        got = surface.pick_dispersion(image(shots(1, noise=0.3, seed=seed)))
         ratio.append(errors(got, truth)[1])
     ratio = np.abs(np.concatenate(ratio))
     assert 0.6 < (ratio < 1).mean() < 0.97
@@ -117,16 +109,18 @@ def test_repeats(shots):
     """The shots of a patch and the patches of a spool are the same repeats,
     whatever the order of their dimensions."""
     patch = shots(5, noise=0.3)
-    whole = quietly(image(patch))
+    whole = surface.pick_dispersion(image(patch))
     parts = [patch.select(shot=(k, k + 1), samples=True) for k in range(5)]
-    pd.testing.assert_frame_equal(quietly(image(seis.spool(parts))), whole)
+    pd.testing.assert_frame_equal(
+        surface.pick_dispersion(image(seis.spool(parts))), whole
+    )
     turned = image(patch).transpose("frequency", "shot", "velocity")
-    pd.testing.assert_frame_equal(quietly(turned), whole)
+    pd.testing.assert_frame_equal(surface.pick_dispersion(turned), whole)
 
 
 def test_waves_the_other_way(shots, truth):
     images = image(shots(4, back=True), direction="decreasing")
-    got = quietly(images)
+    got = surface.pick_dispersion(images)
     assert len(got) > 15 and np.abs(errors(got, truth)[0]).max() < 0.02
 
 
@@ -134,14 +128,14 @@ def test_by_period(shots):
     """An image over period, falling or not, has the curve of that over frequency."""
     images = image(shots(3))
     f = images.get_array("frequency")
-    whole = quietly(images)
+    whole = surface.pick_dispersion(images)
     of = seis.Patch(
         images.data,
         {"velocity": SPEEDS, "period": 1.0 / f, "shot": np.arange(3)},
         ("shot", "velocity", "period"),
         dict(images.attrs),
     )
-    pd.testing.assert_frame_equal(quietly(of), whole)
+    pd.testing.assert_frame_equal(surface.pick_dispersion(of), whole)
 
 
 # ------------------------------------------------------------------ which curve
@@ -157,13 +151,13 @@ def test_the_strongest_curve(two, truth):
     """It is the fundamental mode; a warning gives a point of the other one, with
     which it is picked."""
     with pytest.warns(sw.PoorFitWarning) as caught:
-        got = quietly(two, min_height=0.0)
+        got = surface.pick_dispersion(two, min_height=0.0)
     assert set(got["mode"]) == {0}
     assert np.median(np.abs(errors(got, truth)[0])) < 0.02
     (told,) = caught
     found = re.search(r"another curve, at (.*) m/s and (.*) s, is", str(told.message))
     velocity, period = map(float, found.groups())
-    other = quietly(two, guide=(period, velocity), min_height=0.0)
+    other = surface.pick_dispersion(two, guide=(period, velocity), min_height=0.0)
     assert np.median(np.abs(errors(other, truth, 1)[0])) < 0.02
 
 
@@ -175,7 +169,7 @@ def test_another_curve_beside_the_strongest(two, truth):
     held = two.data * (np.abs(speed[:, None] / of - 1) < 0.2)
     images = seis.Patch(held, two.coords, two.dims, dict(two.attrs))
     with pytest.warns(sw.PoorFitWarning, match="another curve") as caught:
-        got = quietly(images, wavelengths=(4.0, 60.0))
+        got = surface.pick_dispersion(images, wavelengths=(4.0, 60.0))
     assert (1 / got.period).min() > 13
     found = re.search(r"at (.*) m/s and (.*) s, is", str(caught[0].message))
     velocity, period = map(float, found.groups())
@@ -190,8 +184,7 @@ def test_a_higher_mode_on_purpose(two, truth, how):
     else:
         given = dict(image=two.select(velocity=(260.0, 500.0), frequency=(25.0, 51.0)))
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", sw.DataSkippedWarning)
-        warnings.simplefilter("error", sw.PoorFitWarning)
+        warnings.simplefilter("error")
         got = surface.pick_dispersion(**given, min_height=0.3)
     assert len(got) >= 10 and set(got["mode"]) == {0}  # (as nothing tells it)
     assert np.median(np.abs(errors(got, truth, 1)[0])) < 0.02
@@ -205,13 +198,13 @@ def test_points_on_the_pieces_of_a_curve(shots, truth):
     held = whole.data * ((f < 17) | (f > 24))
     images = seis.Patch(held, whole.coords, whole.dims, dict(whole.attrs))
     points = [(1 / f0, truth(1 / f0)) for f0 in (13.0, 35.0)]
-    one, both = (quietly(images, guide=points[k:]) for k in (1, 0))
+    one, both = (surface.pick_dispersion(images, guide=points[k:]) for k in (1, 0))
     assert (1 / one.period).min() > 24 and (1 / both.period).min() < 17
-    assert len(quietly(images)) < len(both)
+    assert len(surface.pick_dispersion(images)) < len(both)
     assert np.abs(errors(both, truth)[0]).max() < 0.01
     no = r"1 point\(s\) of guide that no ridge above min_height, 0.5, passes: .*600 m/s"
     with pytest.warns(sw.PoorFitWarning, match=no):
-        lost = quietly(images, guide=[*points, (0.05, 600.0)])
+        lost = surface.pick_dispersion(images, guide=[*points, (0.05, 600.0)])
     pd.testing.assert_frame_equal(lost, both)
 
 
@@ -219,21 +212,25 @@ def test_points_on_the_pieces_of_a_curve(shots, truth):
 
 
 def test_limits(shots):
-    """What a limit leaves out is counted with it."""
+    """What a limit leaves out has no row; a warning names the limits if they
+    leave nothing."""
     images = image(shots(3))
-    whole = quietly(images)
-    with pytest.warns(sw.DataSkippedWarning, match="longer than 31.3 m"):
-        surface.pick_dispersion(images)
-    longer = quietly(images, wavelengths=(4.0, 60.0))
+    whole = surface.pick_dispersion(images)
+    longer = surface.pick_dispersion(images, wavelengths=(4.0, 60.0))
     assert (longer.velocity * longer.period).max() > LENGTH / 3
     assert len(longer) > len(whole)
-    with pytest.warns(sw.DataSkippedWarning, match="shorter than 10 m"):
-        shorter = surface.pick_dispersion(images, wavelengths=(10.0, 30.0))
+    shorter = surface.pick_dispersion(images, wavelengths=(10.0, 30.0))
     assert (shorter.velocity * shorter.period).min() >= 10.0
     noisy = image(shots(1, noise=2.0))
-    with pytest.warns(sw.DataSkippedWarning, match=r"above 0.5 \(min_height"):
-        high = surface.pick_dispersion(noisy)
-    assert (high.height >= 0.5).all()
+    assert (surface.pick_dispersion(noisy).height >= 0.5).all()
+    none = r"^none of 46 periods has a velocity: .*\d+ "
+    for given, why in (
+        ({"wavelengths": (1.0, 2.0)}, r"of waves longer than 2 m \(wavelengths"),
+        ({"wavelengths": (900.0, 1e3)}, r"of waves shorter than 900 m \(wavelengths"),
+        ({"min_height": 1.1}, r"with no peak above 1.1 \(min_height"),
+    ):
+        with pytest.warns(sw.DataSkippedWarning, match=none + why):
+            assert surface.pick_dispersion(images, **given).empty
 
 
 def test_too_few_velocities(shots):
@@ -241,7 +238,7 @@ def test_too_few_velocities(shots):
         np.arange(100.0, 700.0, 40.0), approx_resolution=1.0, approx_freq=(4.5, 51.0)
     )
     with pytest.warns(sw.PoorFitWarning, match="too few velocities"):
-        quietly(images)
+        surface.pick_dispersion(images)
 
 
 def test_uneven_velocities():
@@ -249,8 +246,9 @@ def test_uneven_velocities():
     above the values."""
     v = np.r_[np.arange(100.0, 200.0, 20.0), np.arange(200.0, 501.0)]
     images = hills(v, 1.0 * np.arange(10, 31), 200.0, 3.0, data_units="dimensionless")
-    assert not len(quietly(images.update(data=0.4 * images.data)))
-    got = quietly(images)
+    with pytest.warns(sw.DataSkippedWarning, match="min_height"):
+        assert surface.pick_dispersion(images.update(data=0.4 * images.data)).empty
+    got = surface.pick_dispersion(images)
     np.testing.assert_allclose(got.velocity, 200.0)
     np.testing.assert_allclose(got.height, 1.0)
 
@@ -292,7 +290,7 @@ def test_units():
             ("period", seis.get_coord(1e6 / f, units="ms")),
         )
     ]
-    for got in map(quietly, images):
+    for got in map(surface.pick_dispersion, images):
         np.testing.assert_allclose(got.velocity, 3000.0, rtol=1e-4)
         np.testing.assert_allclose(got.period, 1e3 / f[::-1])
 
@@ -301,14 +299,16 @@ def test_rounded_velocities():
     """Labels in float32 are evenly spaced, and those in km/s are the same."""
     speeds, f = 1.0 / np.linspace(0.01, 1.0 / 900.0, 300), np.arange(10.0, 31.0)
     made = hills(speeds, f, 205.0, 10.0)
-    exact = quietly(made)
+    exact = surface.pick_dispersion(made)
     rounded, kilometres = (
         seis.Patch(made.data, {"velocity": v, "frequency": f}, made.dims)
         for v in (speeds.astype("f4"), seis.get_coord(speeds / 1e3, units="km/s"))
     )
-    np.testing.assert_allclose(quietly(rounded).velocity, exact.velocity, rtol=1e-5)
+    np.testing.assert_allclose(
+        surface.pick_dispersion(rounded).velocity, exact.velocity, rtol=1e-5
+    )
     assert np.abs(speeds - exact.velocity[0]).min() > 0.1  # (between two of them)
-    both = quietly(seis.spool([made, kilometres]))
+    both = surface.pick_dispersion(seis.spool([made, kilometres]))
     np.testing.assert_allclose(both.velocity, exact.velocity)
 
 
@@ -320,7 +320,7 @@ def test_uneven_frequencies():
     off = (1.0 / v[:, None] - true) / 0.00015
     data = np.exp(-(off**2)) + 0.55 * (f >= 21) * np.exp(-((off + 0.4 / 0.15) ** 2))
     coords = {"velocity": v, "frequency": f}
-    got = quietly(seis.Patch(data, coords, tuple(coords)))
+    got = surface.pick_dispersion(seis.Patch(data, coords, tuple(coords)))
     np.testing.assert_allclose(got.velocity, 1.0 / true[::-1], rtol=1e-3)
 
 
@@ -329,7 +329,7 @@ def test_the_width_of_the_weaker_ridge():
     v, f = np.arange(100.0, 450.1, 0.5), np.arange(10.0, 31.0)
     sharp, broad = hills(v, f, 200.0, 1.5), hills(v, f, 325.0, 30.0)
     images = sharp.update(data=sharp.data + 0.7 * broad.data)
-    got = quietly(images, guide=[(0.05, 325.0)])
+    got = surface.pick_dispersion(images, guide=[(0.05, 325.0)])
     np.testing.assert_allclose(got.velocity, 325.0, atol=0.01)
     np.testing.assert_allclose(got.uncertainty, 30.0 * np.sqrt(np.log(2)), rtol=0.02)
 
@@ -341,7 +341,7 @@ def test_heights_that_are_no_coherence(size):
     v, f = np.arange(100.0, 401.0, 2.0), np.arange(10.0, 41.0)
     line = {"line_length": 94.0, "line_spacing": 2.0, "data_units": "dimensionless"}
     images = hills(v, f, 200.0, 20.0, coherence=False, **line)
-    got = quietly(images.update(data=size * images.data))
+    got = surface.pick_dispersion(images.update(data=size * images.data))
     assert len(got) == (f >= 200.0 * 3 / 94.0).sum()
     np.testing.assert_allclose(got.height, 1.0, atol=1e-3)
     # (and does not tell how far the channels are off)
@@ -353,7 +353,7 @@ def test_heights_that_are_no_coherence(size):
 def test_spectra_as_they_are(size):
     """The image of strains, which have no unit, says that it is no coherence."""
     images = image(pulses(size=size), normalize=None, approx_freq=(9.5, 40.5))
-    got = quietly(images)
+    got = surface.pick_dispersion(images)
     assert len(got) == images.shape[1]
     np.testing.assert_allclose(got.velocity, 200.0, rtol=1e-3)
     np.testing.assert_allclose(got.height, 1.0, atol=0.01)
@@ -375,7 +375,7 @@ def test_a_source_beside_the_middle(source):
     images = pulses(500.0, source).dispersion_phase_shift(
         np.arange(50.0, 601.0), approx_freq=(12.0, 60.0), source_distance=source
     )
-    got = quietly(images)
+    got = surface.pick_dispersion(images)
     assert images.attrs["line_spacing"] == SPACING
     np.testing.assert_allclose(got.velocity, 500.0, rtol=0.02)
 

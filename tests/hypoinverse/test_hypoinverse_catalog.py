@@ -8,7 +8,6 @@ shared core").
 from __future__ import annotations
 
 import copy
-import json
 import math
 import pickle
 import warnings
@@ -29,13 +28,9 @@ from shared import Unreadable, make_synthetic
 from seis.core import tables as T
 from seis.core import to_catalog
 from seis.core.select import preferred_origins, standard_deviation
-from seis.locate.hypoinverse import (
-    DEFAULTS,
-    _catalog,
-    layered_model,
-    locate,
-    weight_codes,
-)
+from seis.core.velocity import layered_model
+from seis.locate.hypoinverse import SETTINGS, _catalog, io, locate
+from seis.locate.hypoinverse._catalog import check_thresholds, weight_codes
 from seis.test.reference import hypoinverse as reference
 from seis.test.reference.hypoinverse.formats import PhaseLine
 from seis.warnings import (
@@ -46,6 +41,8 @@ from seis.warnings import (
     PickSkippedWarning,
     SeisWarning,
 )
+
+THRESHOLDS = np.array(SETTINGS["weight_thresholds"])
 
 
 @pytest.fixture(scope="module")
@@ -172,8 +169,8 @@ def test_card_field_endpoints(dataset):
     inputs = _catalog.collect(
         cat,
         dataset.inventory,
-        weight_thresholds=DEFAULTS["weight_thresholds"],
-        use_catalog_trial=False,
+        weight_thresholds=THRESHOLDS,
+        start_from="station",
     )
     t = inputs.picks["seconds"].to_numpy()
     assert t[1] - 60 * math.floor(t[0] / 60) > 999.99
@@ -203,8 +200,8 @@ def test_picks_are_read_as_phase_cards(dataset):
     inputs = _catalog.collect(
         cat,
         dataset.inventory,
-        weight_thresholds=DEFAULTS["weight_thresholds"],
-        use_catalog_trial=False,
+        weight_thresholds=THRESHOLDS,
+        start_from="station",
     )
     listed = [(p.waveform_id.station_code, p.phase_hint) for p in picks]
     first: dict[str, int] = {}
@@ -256,29 +253,15 @@ def test_checks_come_before_the_catalog_is_read(dataset):
     with pytest.raises(TypeError, match="inplace"):
         locate({}, dataset.inventory, dataset.model, inplace=True)
     with pytest.raises(ValueError, match="trial"):
-        call(trial_depth=-1000.0)
+        call(trial_depths=-1000.0)
     with pytest.raises(ValueError, match="weight_thresholds"):
-        call(weight_thresholds=[[0.1]])
+        call(settings={"weight_thresholds": [[0.1]]})
     with pytest.raises(ValueError, match="own S velocities"):
         call(vp_vs_ratio=1.7)
-    with pytest.raises(TypeError, match="velocity_model: must be"):
+    with pytest.raises(TypeError, match="velocity_model: got int"):
         locate(Unreadable(), dataset.inventory, 1)
     with pytest.raises(TypeError, match="inplace"):
         reference.locate({}, dataset.inventory, dataset.model, inplace=True)
-
-
-def test_defaults_are_read_only():
-    assert isinstance(DEFAULTS, dict)
-    with pytest.raises(TypeError):
-        DEFAULTS["trial_depth"] = 3000.0  # type: ignore[index]
-    copied = DEFAULTS.copy()
-    copied["trial_depth"] = 3000.0
-    assert type(copied) is dict and json.loads(json.dumps(DEFAULTS)) == {
-        k: list(v) if isinstance(v, tuple) else v for k, v in DEFAULTS.items()
-    }
-    assert DEFAULTS["trial_depth"] is None
-    assert DEFAULTS["weight_thresholds"] == (0.05, 0.1, 0.2, 0.4)
-    assert DEFAULTS["vp_vs_ratio"] == 1.73 and DEFAULTS["s_offset"] == 0.0
 
 
 def test_shared_filters_catch_hypoinverse_warnings(dataset):
@@ -328,10 +311,12 @@ def test_events_without_ids_get_one(dataset):
     with pytest.warns(LocationFailedWarning, match=f"{ids[1]} ") as rec:
         out = run(cat, dataset)
     assert len(rec) == 1
-    # The located event carries its table id; the other is returned as it
-    # was (an event of its own, sharing its objects with the input).
+    # The located event carries its table id; the other is an event of its own
+    # with a comment, sharing its objects with the input.
     assert str(out[0].resource_id) == ids[0]
-    assert out[1] == cat[1] and out[1].resource_id is None
+    assert [c.text for c in out[1].comments] == [
+        "Hypoinverse: not located (fewer than 4 usable picks)"
+    ]
     assert out[1] is not cat[1] and out[1].origins is not cat[1].origins
     assert out[1].origins[0] == cat[1].origins[0]
     assert out[0].preferred_origin().method_id is not None
@@ -386,14 +371,13 @@ def test_nan_and_infinite_uncertainties(dataset):
     was ignored and a lower one alone halved).
     """
     np.testing.assert_array_equal(
-        weight_codes([np.nan, 0.05, 0.06, 0.4, 0.41], DEFAULTS["weight_thresholds"]),
+        weight_codes([np.nan, 0.05, 0.06, 0.4, 0.41], THRESHOLDS),
         [0, 0, 1, 3, 4],
     )
     # Above every threshold is code 4 (unused), with fewer than 4 too.
-    np.testing.assert_array_equal(weight_codes([0.1, 0.3], (0.1, 0.2)), [0, 4])
-    for bad in (-1.0, np.inf, -np.inf):
-        with pytest.raises(ValueError, match="finite and not negative"):
-            weight_codes([0.1, bad], DEFAULTS["weight_thresholds"])
+    np.testing.assert_array_equal(
+        weight_codes([0.1, 0.3], np.array([0.1, 0.2])), [0, 4]
+    )
     cat = to_catalog(dataset.catalog[:1])
     base = run(cat, dataset)[0].preferred_origin()
     picks = cat[0].picks
@@ -411,8 +395,7 @@ def test_nan_and_infinite_uncertainties(dataset):
     picks[16].time = None  # left out, in the same warning
     with pytest.warns(PickSkippedWarning, match="infinite or negative") as record:
         origin = run(cat, dataset)[0].preferred_origin()
-    message, unused = (str(w.message) for w in record)
-    assert unused.startswith("2 pick(s) not used") and ids[8] in unused
+    [message] = (str(w.message) for w in record)
     assert message.startswith("4 pick(s)")
     assert all(ids[k] in message for k in (2, 4, 14, 16))
     assert (
@@ -448,30 +431,29 @@ def test_bad_weight_thresholds(dataset, thresholds):
     """Thresholds are 1 to 4 finite, non-negative values in increasing
     order, checked before the catalog is read."""
     with pytest.raises(ValueError, match="weight_thresholds"):
-        weight_codes([0.1], thresholds)
+        check_thresholds(thresholds)
     with pytest.raises(ValueError, match="weight_thresholds"):
-        run(Unreadable(), dataset, weight_thresholds=thresholds)
+        run(Unreadable(), dataset, settings={"weight_thresholds": thresholds})
 
 
 def test_reference_takes_the_ports_defaults():
     import inspect
 
-    params = inspect.signature(reference.locate).parameters
+    ours, theirs = (inspect.signature(f).parameters for f in (locate, reference.locate))
     for name in (
-        "trial_depth",
+        "start_from",
+        "trial_depths",
         "fix_depth",
-        "use_catalog_trial",
         "min_picks",
         "reading_error",
-        "weight_thresholds",
     ):
-        assert name in DEFAULTS and params[name].default is None
-    assert "output" not in params and "inplace" not in params
+        assert ours[name].default == theirs[name].default
+    assert theirs["weight_thresholds"].default == SETTINGS["weight_thresholds"]
 
 
 def test_crust_model_catalog(dataset):
     # A CrustModel without S velocities locates P picks with vp_vs_ratio.
-    p = layered_model(dataset.model, "P")
+    p = _catalog.crust_model(dataset.model, "P")
     out = locate(dataset.catalog[:1], dataset.inventory, p, vp_vs_ratio=1.75)
     assert out[0].preferred_origin().method_id is not None
 
@@ -553,8 +535,8 @@ def test_weight_codes_are_of_standard_deviations(dataset):
     inputs = collect(
         tables.replace(picks=picks),
         dataset.inventory,
-        weight_thresholds=DEFAULTS["weight_thresholds"],
-        use_catalog_trial=True,
+        weight_thresholds=THRESHOLDS,
+        start_from="catalog",
     )
     codes = inputs.picks.groupby("phase")["code"].unique()
     assert codes["P"].tolist() == [1] and codes["S"].tolist() == [2]
@@ -563,8 +545,7 @@ def test_weight_codes_are_of_standard_deviations(dataset):
 def test_unsolved_depth_has_no_uncertainty(dataset):
     """A held depth has Hypoinverse's placeholder error (31.6 km, from a
     variance of 999 km²), which is not an uncertainty: the catalog gives
-    none, so HASH takes its default instead (the raw ERZ stays in
-    `locate_arrays`)."""
+    none, so HASH takes its default instead."""
     from seis.locate.hypoinverse._catalog import UNSOLVED_ERROR, solved
 
     origin = run(dataset.catalog[:1], dataset, fix_depth=True)[0].preferred_origin()
@@ -579,41 +560,35 @@ def test_unsolved_depth_has_no_uncertainty(dataset):
         assert event.preferred_origin().depth_errors.uncertainty is None
 
 
-def test_reference_crh_files_keep_three_decimals(tmp_path):
-    # The reference writes CRH values with as many decimals as the five
-    # columns hold (hycrh.for reads them with F5.2, which takes an explicit
-    # decimal point), and the port reads them back as written. Two
-    # decimals made the S velocities of 6.31 and 6.32 km/s over vp/vs 1.73
-    # equal (3.65), on which hyp2000's HYTRH fails (PORTING.md, "Adjacent
-    # layers of equal velocity are merged").
-    from seis.core.velocity import layered_model as velocity_model
-    from seis.locate.hypoinverse import io
-    from seis.test.reference.hypoinverse.formats import crh_number, write_crh
+def test_a_crh_file_of_p_needs_no_vs(tmp_path):
+    """The file of P is the same without them; that of S asks for them."""
+    model = layered_model([0.0, 4000.0], [5000.0, 6000.0], [2900.0, 3500.0])
+    p = model.drop(columns="vs")
+    io.write_crh(model, tmp_path / "whole.crh")
+    io.write_crh(p, tmp_path / "p.crh")
+    assert (tmp_path / "p.crh").read_text() == (tmp_path / "whole.crh").read_text()
+    with pytest.raises(ValueError, match="vs"):
+        io.write_crh(p, tmp_path / "s.crh", wave="S")
 
-    assert [crh_number(v) for v in (0.0, 3.6462, 9.9996, 26.0, 99.99)] == [
-        "0.000",
-        "3.646",
-        "10.00",
-        "26.00",
-        "99.99",
-    ]
-    with pytest.raises(ValueError, match="five columns"):
-        crh_number(99.999)
-    vp = np.array([5000.0, 6310.0, 6320.0, 6321.6])
-    model = velocity_model([0.0, 2500.0, 7654.3, 12346.0], vp, vp / 1.73)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        write_crh(tmp_path / "p.crh", model, "P")
-        write_crh(tmp_path / "s.crh", model, "S")
-    p = io.read_crh(tmp_path / "p.crh")[1].parameters()
-    s = io.read_crh(tmp_path / "s.crh")[1].parameters()
-    close = dict(rtol=0, atol=1e-9)
-    np.testing.assert_allclose(p["velocity"], [5000, 6310, 6320, 6322], **close)
-    np.testing.assert_allclose(p["top"], [0, 2500, 7654, 12350], **close)
-    np.testing.assert_allclose(s["velocity"], [2890, 3647, 3653, 3654], **close)
-    # Velocities that round to the same value warn, naming the top as written.
-    tied = velocity_model([0.0, 2000.4], [6000.0, 6000.4], [3500.0, 3500.0])
-    with pytest.warns(UserWarning, match=r"same velocity .* \[2\.0\] km"):
-        write_crh(tmp_path / "p2.crh", tied, "P")
-    with pytest.warns(UserWarning, match="S CRH file"):
-        write_crh(tmp_path / "s2.crh", tied, "S")
+
+def test_crh_files_keep_three_decimals(tmp_path):
+    """Three decimals below 10 km and km/s, else two; layers of one velocity in
+    the file are one layer. The reference wrapper writes the same file."""
+    from seis.core.velocity import layered_model as velocity_model
+    from seis.test.reference.hypoinverse.formats import write_crh
+
+    vp = np.array([5000.0, 6310.0, 6320.0, 6321.6, 6322.0])
+    tops = [0.0, 2500.0, 7654.3, 12346.0, 15000.0]
+    model = velocity_model(tops, vp, vp / 1.73)
+    io.write_crh(model, tmp_path / "p.crh")
+    lines = (tmp_path / "p.crh").read_text().splitlines()
+    assert lines[1:] == ["5.0000.000", "6.3102.500", "6.3207.654", "6.32212.35"]
+    io.write_crh(model, tmp_path / "s.crh", wave="S")
+    s = io.read_crh(tmp_path / "s.crh").parameters()
+    np.testing.assert_allclose(
+        s["velocity"], [2890, 3647, 3653, 3654], rtol=0, atol=1e-9
+    )
+    for wave in "PS":
+        write_crh(tmp_path / "r.crh", model, wave)
+        mine = tmp_path / f"{wave.lower()}.crh"
+        assert (tmp_path / "r.crh").read_text() == mine.read_text()

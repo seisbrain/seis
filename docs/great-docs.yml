@@ -376,16 +376,9 @@ reference:
       desc: Octree space-time association, based on PyOcto.
       contents:
         - associate.octo.associate
-        - associate.octo.associate_tables
-        - associate.octo.associate_arrays
-        - associate.octo.resolve_model
-        - associate.octo.travel_time_table
-        - associate.octo.TravelTimeTable
-        - associate.octo.TravelTimeModel
         - associate.octo.station_tables
-        - associate.octo.StationTables
-        - associate.octo.station_projection
-        - associate.octo.DEFAULTS
+        - associate.octo.SETTINGS
+        - associate.octo.legacy.associate
         - associate.octo.compat.OctoAssociator
         - associate.octo.compat.VelocityModel0D
         - associate.octo.compat.VelocityModel1D
@@ -395,11 +388,8 @@ reference:
       desc: Rapid earthquake association and location by grid search around each initiating P pick.
       contents:
         - associate.real.associate
-        - associate.real.associate_tables
-        - associate.real.associate_arrays
-        - associate.real.travel_time_table
-        - associate.real.DEFAULTS
-        - associate.real.LIMITS
+        - associate.real.SETTINGS
+        - associate.real.legacy.associate
         - associate.real.io.read_stations
         - associate.real.io.write_stations
         - associate.real.io.read_picks
@@ -423,19 +413,11 @@ reference:
       desc: Absolute earthquake location in layered velocity models.
       contents:
         - locate.hypoinverse.locate
-        - locate.hypoinverse.locate_arrays
         - locate.hypoinverse.origin_table
         - locate.hypoinverse.CrustModel
-        - locate.hypoinverse.layered_model
-        - locate.hypoinverse.weight_codes
-        - locate.hypoinverse.weight_code
-        - locate.hypoinverse.distance_azimuth
-        - locate.hypoinverse.DEFAULTS
-        - locate.hypoinverse.REMARKS
-        - locate.hypoinverse.STATUS
-        - locate.hypoinverse.HYPOINVERSE_DEFAULTS
+        - locate.hypoinverse.SETTINGS
     - subtitle: Hypoinverse files
-      desc: read_inputs gives the arguments of locate_arrays; the other readers give one file as written.
+      desc: read_inputs gives the inputs of locate; the other readers give one file as written.
       contents:
         - locate.hypoinverse.io.read_inputs
         - locate.hypoinverse.io.read_stations

@@ -229,8 +229,8 @@ def read_velocity_model(
         Literal text to read instead of ``source``.
     vp_vs_ratio : float, optional
         Gives the S velocities, P / ``vp_vs_ratio``, of a file that has none:
-        ``hypoinverse.crh``, ``hash.velocity``, and ``growclust.vzmodel`` where
-        they are 0.
+        ``csv``, ``parquet``, ``hypoinverse.crh``, ``hash.velocity``, and
+        ``growclust.vzmodel`` where they are 0.
     s_source : str, os.PathLike, bytes or file object, optional
         The CRH file of the S layers, of a ``hypoinverse.crh`` in place of
         ``vp_vs_ratio``. The model has the layer tops of both files.

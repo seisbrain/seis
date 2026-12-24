@@ -17,7 +17,7 @@ from seis.citations import cite
 from seis.core import _lanes, _warn
 from seis.core import tables as T
 from seis.core._checks import not_negative, positive
-from seis.core._params import Defaults, check_settings
+from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core._uncertainty import ONE_SIGMA
 from seis.core.select import _located_origins
 from seis.core.stations import StationLookup, StationsLike, warn_sea_level
@@ -95,6 +95,7 @@ _STF_TYPES = {"triangle": "triangle", "boxcar": "box car"}
     "vackar2017",
     "kikuchi1991",
 )
+@takes_settings(SETTINGS)
 def moment_tensors(
     catalog,
     stations: StationsLike,

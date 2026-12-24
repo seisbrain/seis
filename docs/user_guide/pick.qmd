@@ -98,9 +98,9 @@ A numpy array is made a patch first, as in the setup above: `seis.Patch.from_tim
 ::: {.callout-warning}
 ## Picks for association
 
-The triggers, FilterPicker and Baer pick only vertical components and label their picks P ([Phases](#phases)); `ar_aic` gives P and S. Octo's defaults need S picks, so for P picks alone set its pick minima ([P picks only](octo.qmd#p-picks-only)), or [pick S too](#continuous-p-and-s).
+The triggers, FilterPicker and Baer pick only vertical components and label their picks P ([Phases](#phases)); `ar_aic` gives P and S. [Octo](octo.qmd) and [REAL](real.qmd) take P picks alone; [S picks too](#continuous-p-and-s) make the depths better.
 
-An S wave often triggers the vertical again, as a P pick, and six of them make a second event some seconds after the first. FilterPicker takes fewer S waves for P than the triggers do, but strong ones still: give the associator `min_interevent_time=10.0`.
+An S wave often triggers the vertical again, as a P pick, and six of them make a second event some seconds after the first. FilterPicker takes fewer S waves for P than the triggers do, but strong ones still: make the associator leave out the second of two events within 10 s: `settings={"min_interevent_time": 10.0}` of Octo, `settings={"tint": 10.0}` of REAL.
 :::
 
 ## Choose a method
@@ -246,7 +246,7 @@ picks = pick.polarity(patch, picks, overwrite=True)
 picks[["time", "polarity", "p_up", "p_down"]]
 ```
 
-Only P picks are measured, on the vertical channel of their station; other picks are left unchanged with a `PickSkippedWarning`, and so are those that do not say which of several vertical channels (`HHZ`, `HNZ`) they are on.
+Only P picks are measured, on the vertical channel of their station; picks of other phases stay as they are. P picks that do not say which of several vertical channels (`HHZ`, `HNZ`) they are on stay unchanged with a `PickSkippedWarning`.
 
 **Refine the picks of a trigger first.** They come after the first motion, where a later swing gives the wrong polarity with a high probability, so `polarity` leaves them unchanged too until [`refine`](#refine) has moved them. Of 1,800 trigger picks of weak synthetic arrivals, 1 of the 1,549 polarities found after `refine` was wrong. Refine other picks that may come late as well.
 
@@ -304,22 +304,17 @@ cat = ex.catalog.replace(picks=picks.assign(polarity=""))  # without the polarit
 ```
 
 ```{python}
-import warnings
-
 import seis.source.hash as hash
 import seis.locate.hypoinverse as hypo
 
 located = hypo.locate(cat, ex.inventory, ex.model)
-with warnings.catch_warnings(record=True) as caught:
-    with_polarities = pick.polarity(waveforms, located)  # S picks: left unchanged
-    mechanisms = hash.focal_mechanisms(with_polarities, ex.inventory, ex.model)
-for w in caught:
-    print(f"{w.category.__name__}: {str(w.message)[:110]} ...")
+with_polarities = pick.polarity(waveforms, located)  # of the P picks
+mechanisms = hash.focal_mechanisms(with_polarities, ex.inventory, ex.model)
 fm = mechanisms.focal_mechanisms
 fm[fm["preferred"]][["strike_1", "dip_1", "rake_1", "station_polarity_count"]].round(0)
 ```
 
-The warning (shortened here) is expected: `polarity` measures P picks only and says so for the 192 S picks it leaves unchanged. The true mechanism has strike 30°, dip 60° and rake 90° (or 210°, 30°, 90°); with 14 to 16 polarities per event, expect the mechanisms up to about 20° (rotation angle) from it, about as far as the spread of the acceptable planes that HASH reports as the fault plane uncertainty ([HASH](hash.qmd#find-mechanisms-for-a-catalog)). Picks at near-nodal stations, where the first motion is weak, come out undecidable, and HASH uses the others.
+The true mechanism has strike 30°, dip 60° and rake 90° (or 210°, 30°, 90°); with 14 to 16 polarities per event, expect the mechanisms up to about 20° (rotation angle) from it, about as far as the spread of the acceptable planes that HASH reports as the fault plane uncertainty ([HASH](hash.qmd#find-mechanisms-for-a-catalog)). Picks at near-nodal stations, where the first motion is weak, come out undecidable, and HASH uses the others.
 
 ## All options {#options}
 

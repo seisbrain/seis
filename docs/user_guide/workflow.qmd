@@ -23,7 +23,7 @@ Relocation and focal mechanisms are optional and independent: HASH takes located
 | Pick without a trained model | [Classic pickers](pick.qmd) | STA/LTA, FilterPicker and Baer pick P on vertical components; AR-AIC picks P and S on three. You choose the filter and the thresholds |
 | Find small earthquakes near known ones | [Subspace detection](detect.qmd) | Records of the known events, whose waveforms it looks for; finds events too small to be picked, and only such as look like known ones |
 | Associate picks in a layered model | [Octo](octo.qmd) | An octree search of the whole volume |
-| Associate picks with constant velocities or a travel-time table | [REAL](real.qmd) | A grid search around the station of each P pick, with LOC-FLOW's defaults for machine-learning picks |
+| Associate picks in a layered model, with a grid search | [REAL](real.qmd) | A grid search around the station of each P pick, with defaults for machine-learning picks |
 | Locate events in a layered model | [Hypoinverse](hypoinverse.qmd) | Damped least squares: fast, with residuals and quality grades |
 | Map location uncertainty, or locate in a 3D model | [NonLinLoc](nonlinloc.qmd) | A probability density over the search volume, which can be asymmetric or have several peaks; travel-time grids cost time |
 | Relocate clusters with cross-correlation times, or in a 3D model | [GrowClust](growclust.qmd) | Hierarchical clustering of differential times you supply (catalog times are one call) |
@@ -79,7 +79,7 @@ model = sio.read_velocity_model("model.csv")  # depth (m), vp, vs (m/s) columns
 
 Picks can come from an analyst or from waveforms. The [deep-learning pickers](model_pick.qmd) take raw waveforms; for the [classic pickers](pick.qmd), [process the waveforms](waveform.qmd) first, filtering causally (`zerophase=False`) so the picks are not early.
 
-Rejected picks, unknown phases, unknown stations and repeated readings are left out with a warning: [Check your picks](check_picks.qmd).
+Unknown phases, unknown stations and repeated readings are left out with a warning, rejected picks without one: [Check your picks](check_picks.qmd).
 
 ## 1. Associate {#associate}
 
@@ -89,11 +89,11 @@ Picks without events: [Octo](octo.qmd) groups them into events, each with a firs
 import seis.associate.octo as octo
 
 tables = octo.associate(picks, stations, model)  # ignores any event_id
-assert len(tables.events) > 0, "no events: check Octo's pick minima"
+assert len(tables.events) > 0, "no events: lower Octo's min_picks"
 len(tables.events)
 ```
 
-Octo's defaults need S picks; for P picks only, see [P picks only](octo.qmd#p-picks-only).
+For your own picks, [check that `min_picks` is high enough](octo.qmd#shifted-picks).
 
 ::: {.callout-note title="Instead: picks already grouped by event_id"}
 Skip association and give an events table. Hypoinverse then starts each event below the station with the earliest P.

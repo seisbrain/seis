@@ -672,18 +672,11 @@ def _check_octo(data: _Data) -> str:
 
 def _check_real(data: _Data) -> str:
     import seis.associate.real as real
-    from seis import examples
-    from seis.core import velocity
 
-    # REAL takes constant velocities: the example's events in a half-space
-    half_space = velocity.layered_model([0.0], [6000.0], [3500.0])
-    ex = examples.make_synthetic(model=half_space)
+    ex = data.example
     picks = ex.catalog.picks
     out = real.associate(
-        picks.drop(columns="event_id"),
-        ex.inventory,
-        (6000.0, 3500.0),
-        search_radius=40_000.0,
+        picks.drop(columns="event_id"), ex.inventory, ex.model, search_radius=40e3
     )
 
     def groups(table):

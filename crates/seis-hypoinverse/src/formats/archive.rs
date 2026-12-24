@@ -11,7 +11,7 @@ use crate::error::{HypoError, format_error};
 /// Fields of a Y2000 summary (header) line. Input files use the time,
 /// epicenter and depth as an optional trial; output files carry the
 /// solution.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ArchiveHeader {
     /// Epoch seconds of the minute of the header time.
     pub minute: f64,
@@ -47,6 +47,9 @@ pub struct ArchiveHeader {
     pub crust_model: String,
     /// Event ID (137-146).
     pub event_id: i64,
+    /// What `depth` is below (169): 'G' for sea level, 'M' for the model top,
+    /// ' ' in a phase file that no location wrote.
+    pub depth_type: char,
     /// Depth datum (m, 171-174).
     pub datum: f64,
     /// Geoid depth (km, 175-179).
@@ -54,7 +57,7 @@ pub struct ArchiveHeader {
 }
 
 /// One phase (P or S) on a station line.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ArchiveReading {
     /// Remark columns without trailing blanks: onset, phase and first
     /// motion for P (columns 14-16, e.g. `IPU`), onset and phase for S
@@ -75,7 +78,7 @@ pub struct ArchiveReading {
 }
 
 /// One station line of an archive file.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ArchivePhase {
     /// Line number in the file.
     pub line: i64,
@@ -172,6 +175,7 @@ fn parse_header(l: &Line) -> Result<ArchiveHeader, HypoError> {
         n_valid: i(119, 121)?,
         crust_model: l.text(111, 113).trim().to_string(),
         event_id: i(137, 146)?,
+        depth_type: l.char(169),
         datum: r(171, 174, 0)?,
         geoid_depth: r(175, 179, 2)?,
     })

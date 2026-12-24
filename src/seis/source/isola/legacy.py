@@ -13,10 +13,12 @@ from collections.abc import Mapping, Sequence
 
 import pandas as pd
 
+from seis.core._params import takes_settings
 from seis.core.stations import StationsLike
-from seis.source.isola.core import _moment_tensors
+from seis.source.isola.core import SETTINGS, _moment_tensors
 
 
+@takes_settings(SETTINGS)
 def moment_tensors(
     catalog,
     stations: StationsLike,

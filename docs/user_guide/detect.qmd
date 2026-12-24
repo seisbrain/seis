@@ -47,7 +47,7 @@ A longer window gives lower thresholds as long as it holds signal; after that it
 
 ### Noise and false alarms {#thresholds}
 
-The threshold of a detector follows from the noise that you give and from how many false alarms you accept. The events that the detectors of an instrument are made of are left out of its noise; other known earthquakes are not, and the records should be mostly noise. A few unknown earthquakes in a day do no harm, and then the records to scan are good enough. For a swarm give records from before it, as here four hours with one earthquake: with the swarm itself the thresholds come out higher, and 2 of the 34 new events below are missed. Give a day or more if you have it, as four hours say less of what happens once a day. A detector needs 17 minutes; with less it gets the threshold of theory, and a warning says so.
+The threshold of a detector follows from the noise that you give and from how many false alarms you accept. The events that the detectors of an instrument are made of are left out of its noise; other known earthquakes are not, and the records should be mostly noise. A few unknown earthquakes in a day do no harm, and then the records to scan are good enough. For a swarm give records from before it, as here four hours with one earthquake: with the swarm itself the thresholds come out higher, and 2 of the 34 new events below are missed. Give a day or more if you have it, as four hours say less of what happens once a day. A detector needs 17 minutes. If only some have them, the others get the threshold of theory, and a warning says so.
 
 With `None` for the noise the thresholds are those of theory, which are safe for quiet stations and wrong for noisy ones ([how far off](../about/detect.qmd#false-alarms)). They are also the ones to take where the noise is less than one count, so that the records are mostly zeros.
 
@@ -55,7 +55,7 @@ False alarms of several stations seldom agree on an origin time. Where an event 
 
 ### Groups of events {#groups}
 
-With `min_cc=0.5` events that correlate that well with another one of a group are lined up, each by at most `max_lag`, and share a subspace detector: the few waveforms that make up a share `energy` (0.9) of the energy of its events.
+With `min_cc=0.5` events that correlate that well with another one of a group are lined up, with a search of `max_lag` between two of them, and share a subspace detector: the few waveforms that make up a share `energy` (0.9) of the energy of its events.
 
 ```{python}
 groups = detect.make_detectors(ex.catalog, records, noise, pre=1.0, post=8.0, min_cc=0.5)
@@ -74,7 +74,7 @@ detections[
 ].head()
 ```
 
-`time` is that of the P wave, `statistic` the share of the energy of the window that the waveforms of the detector explain, and `false_alarm_rate` how often noise gives as much. `event_id` names the known event that a detection is most like, and `cc` is the correlation with it. An event within the window of a larger one is found only if it has a peak of its own: here one of magnitude 0.7, two seconds before one of 1.1, is missed at four of the five stations.
+`time` is that of the P wave, `statistic` the share of the energy of the window that the waveforms of the detector explain, and `false_alarm_rate` how often noise gives as much. `event_id` names the known event that a detection is most like, and `cc` is the correlation with it. An event within the window of a larger one is found only if it has a peak of its own: here one of magnitude 0.7, two seconds before one of 1.1, is missed.
 
 A detector needs all its channels: where one is missing it does not run, and a warning says for how long. To go on with the others, make detectors from records of these alone. Or take the missing samples as a number, with `fill_value=0.0`: the statistic is then that of the other channels, and noise passes the threshold more or less often than you asked for ([how much](../about/detect.qmd#missing-channels)). Make the detectors with noise in which the same channel is zero, and the thresholds are right again. The picks of new events are named after the channels of the detector, also after one that is missing.
 
@@ -121,7 +121,7 @@ print(len(others), "detections and", len(false.events) - len(ex.catalog.events),
 others[["station", "time", "statistic", "threshold", "false_alarm_rate", "cc", "magnitude"]]
 ```
 
-This is the one earthquake in the noise, which is unlike those of the swarm, as one from elsewhere is. `false_alarm_rate` speaks of noise, and a loud earthquake is none, so it passes. It shows by a low `cc` where its `magnitude` is well above those of the smallest events: the detections of the swarm above 0.7 have a `cc` of 0.6 or more. Look at such detections before you join them, and leave out those from elsewhere:
+These are of the one earthquake in the noise, which is unlike those of the swarm, as one from elsewhere is. `false_alarm_rate` speaks of noise, and a loud earthquake is none, so it passes at every station. Here the stations don't agree on an origin time, so they make no event of it. Such an earthquake shows by a low `cc` where its `magnitude` is well above those of the smallest events: the detections of the swarm above 0.7 have a `cc` of 0.6 or more. Look at such detections before you join them, and leave out those from elsewhere:
 
 ```{python}
 import pandas as pd
@@ -178,7 +178,7 @@ for name, result in {"before": catalog, "after": relocated}.items():
     print(f"{name}: half are within {middle:.0f} m, nine in ten within {worst:.0f} m")
 ```
 
-The other events have too few good times and stay where they were, the new ones exactly at the place of a known event: leave them out of a map, as `cluster.notna()` does here. With all times 36 events move, but nine in ten of them are then within some 140 m only.
+The other events have too few good times and stay where they were, the new ones exactly at the place of a known event: leave them out of a map, as `cluster.notna()` does here. With all times 36 events move, but nine in ten of them are then within some 110 m only.
 
 The larger number of events also gives the [statistics of the catalog](catalog.qmd) more to work with: `catalog.magnitudes` has the magnitudes, with uncertainties.
 

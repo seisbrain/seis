@@ -137,7 +137,7 @@ def test_smaller_events_than_one_template_and_an_energy_trigger():
 
         first = ex.catalog.select(ex.catalog.events["event_id"][:1])
         for catalog in (ex.catalog, first):
-            made = dh.make(catalog, records)
+            made = dh.make(catalog, records, min_cc=0.5)
             made = dh.thresholds(made, quiet, rate)
             sizes.append(size(detect.scan(records, made)["time"]))
         noise = np.concatenate([stalta(p.data) for p in quiet])

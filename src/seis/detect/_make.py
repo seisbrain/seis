@@ -55,8 +55,8 @@ def make_detectors(
         noise. Those to scan do if earthquakes are rare in them; for a swarm take
         some from before it. Up to a day of them is used, without the events that the
         detectors of the same instrument are made of. None for thresholds from theory,
-        which are far off where the noise is not like it; the detectors with less
-        than 17 minutes of noise get them too, with a warning.
+        which are far off where the noise is not like it. A detector needs 17 minutes:
+        if only some have them the others get the thresholds of theory, with a warning.
     pre : float
         Start of the window (s before the pick).
     post : float
@@ -65,9 +65,9 @@ def make_detectors(
     phase : str, default "P"
         Which picks to cut around, ``"P"`` or ``"S"``.
     max_lag : float, default 1.0
-        For groups: how far a pick may be off (s), the longest delay between two
-        events. It takes nothing off the windows, which are read with what lies beside
-        them.
+        For groups: how far a pick may be off (s), the longest delay searched between
+        two events. It takes nothing off the windows, which are read with what lies
+        beside them.
     min_cc : float, default 1.0
         Lowest correlation with which events share a detector: 1 for a detector of
         each event, 0.5 for groups.
@@ -210,18 +210,21 @@ def _groups(
     components = "".join(records.components[c] for c in most)
     events = np.flatnonzero(there[:, most].all(axis=1))
     at, windows = at[events], windows[events][:, most]
-    # The components one after the other, so far apart that none meets another
-    # when two events are moved past each other: the correlation of these is
-    # that of all components with one lag.
-    apart = np.pad(windows, ((0, 0), (0, 0), (0, lag))).reshape(len(events), -1)
-    joined = np.pad(apart, ((0, 0), (lag, 0)))
-    start = (np.rint(at) - at) / rate
-    found = _xcorr.cluster(list(joined), np.full(len(events), rate), start, **alike)
-    reference = np.rint(at - found["shift"] * rate)
-    lined = cut(reference)[:, most]
+    if alike["min_cc"] == 1.0:  # (each by itself, with nothing to compare)
+        cluster, reference, lined = np.arange(len(events)), np.rint(at), windows
+    else:
+        # The components one after the other, so far apart that none meets another
+        # when two events are moved past each other: the correlation of these is
+        # that of all components with one lag.
+        apart = np.pad(windows, ((0, 0), (0, 0), (0, lag))).reshape(len(events), -1)
+        joined = np.pad(apart, ((0, 0), (lag, 0)))
+        start = (np.rint(at) - at) / rate
+        found = _xcorr.cluster(list(joined), np.full(len(events), rate), start, **alike)
+        cluster, reference = found["cluster"], np.rint(at - found["shift"] * rate)
+        lined = cut(reference)[:, most]
     good = np.isfinite(lined).all(axis=(1, 2))
-    for of in np.unique(found["cluster"][good]):
-        group = np.flatnonzero((found["cluster"] == of) & good)
+    for of in np.unique(cluster[good]):
+        group = np.flatnonzero((cluster == of) & good)
         yield components, events[group], reference[group].astype(np.int64), lined[group]
 
 

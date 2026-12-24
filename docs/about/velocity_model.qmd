@@ -27,7 +27,7 @@ The first term is the misfit of the arrival times, with residuals $r$ and uncert
 
 **The earthquakes first.** For each trial model every earthquake is located to the end. Its four unknowns are then projected out of its equations. What is left has the size of the layers and stations only, so thousands of earthquakes are no problem. The time of a ray changes with $\ln V$ of a layer by minus the time that it spends in it, so the derivatives are exact.
 
-**The P delays average 0** over the stations. Origin times take up a delay that all stations share, so something has to fix it. A reference station would do, but its own ground and picks then enter the delay of every other station, and all uncertainties depend on which one was chosen. With the average no station is special. The S delays are free, as in VELEST, so that S picks which are all late by the same don't change the velocities: what they share is told from the S velocities by the uncertainties of both.
+**The P delays average 0** over the stations. Origin times take up a delay that all stations share, so something has to fix it. A reference station would do, but its own ground and picks then enter the delay of every other station, and all uncertainties depend on which one was chosen. With the average no station is special. The S delays are free, as in VELEST, so that S picks which are all late by the same need not change the velocities. How much goes where is decided by the uncertainties of both: with few earthquakes the velocities of S take a part.
 
 **Layers in order.** Without `low_velocity_layers=True` each layer is at least as fast as the one above. Every step of the search keeps to that, and to $V_S < V_P$.
 

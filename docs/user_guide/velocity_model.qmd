@@ -157,7 +157,6 @@ doubted[["depth", "vp", "vp_uncertainty"]].round(0)
 The velocities are the same as before. In made-up earths with tops off by as much as stated, 88 to 94 % of the velocities were within two of it. The uncertainties of depths and delays do not have this part.
 
 - **Run it on two halves of the earthquakes.** With thousands of picks an earth that isn't layered matters more than the errors of the picks, and the halves show by how much. [How far to trust it](../about/velocity_model.qmd#how-far-to-trust-the-uncertainties) has the numbers.
-- **Run it again with a model that you know, held:** `vp_uncertainty=0.0, vs_uncertainty=0.0`. If the residuals in `fit` are almost as small with it, the picks don't decide between the two, whatever the uncertainties say.
 - **Look for a `PoorFitWarning`.** The search is repeated from 20 more start models, drawn at random from the uncertainties, and `vp_spread` and `vs_spread` are how far from the result these ended. The warning comes if that is further than the uncertainty. Then the picks don't decide between several models: give fewer layers, or a start model that you are surer of.
 - **Look at the resolution**, the part of the start model's variance that the picks remove. Near 1 they decide the velocity. At 0 no ray has been there.
 

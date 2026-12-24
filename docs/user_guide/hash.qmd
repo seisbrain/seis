@@ -52,13 +52,13 @@ solved = cat.focal_mechanisms["event_id"].nunique()
 print(solved, "of", len(cat.events), "events have a mechanism")
 ```
 
-The gap limits are strict: of 480 made-up events in 12 networks of 20 stations within 60 km, half pass the default `max_takeoff_gap` of 60°, and 98 % one of 90° (with 40 stations, 76 % and all). The mechanisms are about as good (median error 24° and 25°), and a grade means the same. Network catalogs (SCSN, NCSN) usually run with looser ones and grade every mechanism instead, so to compare with them, loosen both limits and select by `quality`. Mechanisms move with the hypocentres: takeoff angles in a layered model change with depth, so the same polarities on another location (a relocation) can give a mechanism tens of degrees away and another grade.
+The gap limits are strict: of 960 made-up events in 24 networks of 20 stations within 60 km, 58 % pass the default `max_takeoff_gap` of 60°, and all pass one of 90° (with 40 stations, 78 % and all). The mechanisms are nearly as good (median error 28° with the default limits and 32° without, 18° and 20° with 40 stations), and a grade means the same. Network catalogs (SCSN, NCSN) usually run with looser ones and grade every mechanism instead, so to compare with them, loosen both limits and select by `quality`. Mechanisms move with the hypocentres: takeoff angles in a layered model change with depth, so the same polarities on another location (a relocation) can give a mechanism tens of degrees away and another grade.
 
 ## Check the depths and signs first {#depths}
 
-The grade says how well the acceptable mechanisms agree (A: more than 80 % within 45° of their average and plane uncertainties of 25° or less, and without S/P ratios few polarities misfitted; [all limits](../about/hash.qmd#method)). Of 960 made-up events in the networks above, with one polarity in ten wrong and no S/P ratios, 6 % of grade A are more than 30° from the truth, 21 % of B, 37 % of C and half of D; in single networks it is up to 16 % of A and 36 % of B.
+The grade says how well the acceptable mechanisms agree (A: more than 80 % within 45° of their average and plane uncertainties of 25° or less, and without S/P ratios few polarities misfitted; [all limits](../about/hash.qmd#method)). Of 1920 made-up events in the networks above, with one polarity in ten wrong and no S/P ratios, about 6 % of grade A are more than 30° from the truth, 30 % of B, half of C and 70 % of D; in single networks it is up to 27 % of A and 73 % of B.
 
-A grade doesn't know of wrong depths, reversed polarities or wrong S/P ratios. An example with 40 made-up events 5 to 14 km deep, each with its own mechanism and 30 stations:
+A grade doesn't know of wrong depths, a wrong velocity model, reversed polarities or wrong S/P ratios. In a model whose interfaces are 1.5 to 2 km and whose velocities are 2 to 6 % off, 29 % of grade A were more than 30° wrong, and 10 % in the right one (12 networks of 40 stations). An example with 40 made-up events 5 to 14 km deep, each with its own mechanism and 30 stations:
 
 | Data given | Grades A and B | of these, more than 30° wrong |
 |---|---|---|

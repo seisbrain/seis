@@ -13,8 +13,8 @@ from seis.core._mechanism import tensor_from_planes
 from seis.core.geo import gps2dist_azimuth, wrap_longitude
 from seis.core.tables import EventTables
 from seis.core.times import to_datetime64
-from seis.core.traveltime import first_arrival
-from seis.core.velocity import check_layered_model, layered_model, velocity_at
+from seis.core.traveltime import _first_arrival
+from seis.core.velocity import _checked_layers, layered_model, velocity_at
 from seis.inventory import Inventory
 
 #: A simple crustal model used by default (each dataset gets its own copy):
@@ -155,7 +155,7 @@ def make_synthetic(
         event: ``event_id``, ``time``, ``latitude``, ``longitude`` and
         ``depth`` (m below sea level)).
     """
-    model = check_layered_model(DEFAULT_MODEL if model is None else model)
+    model = _checked_layers(DEFAULT_MODEL if model is None else model)
     rng = np.random.default_rng(seed)
     (first,) = to_datetime64([start])
     if np.isnat(first):
@@ -206,7 +206,7 @@ def make_synthetic(
         away = gps2dist_azimuth(lat, lon, channels["latitude"], channels["longitude"])
         for station, dist_m, az in zip(channels["station"], *away[:2], strict=True):
             for phase, channel in (("P", "HHZ"), ("S", "HHE")):
-                tt, takeoff = first_arrival(model, depth, dist_m, phase)
+                tt, takeoff = _first_arrival(model, depth, dist_m, phase)
                 noise = rng.normal(0, pick_noise) if pick_noise else 0.0
                 p_amp, _ = radiation(tensor, az, takeoff)
                 sign = "positive" if p_amp > 0 else "negative"

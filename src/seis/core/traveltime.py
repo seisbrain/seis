@@ -145,6 +145,17 @@ def first_arrival(
     [About the shared methods](../about/shared_methods.qmd).
     """
     model = _checked_layers(model)
+    return _first_arrival(model, source_depth, distance, wave, receiver_depth)
+
+
+def _first_arrival(
+    model: pd.DataFrame,
+    source_depth: float,
+    distance: float,
+    wave: str,
+    receiver_depth: float = 0.0,
+) -> tuple[float, float]:
+    """`first_arrival()` in a model that is checked."""
     vel = _velocities(model, wave)
     for name, value in (
         ("source_depth", source_depth),

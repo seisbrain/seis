@@ -1541,7 +1541,7 @@ fn relocate_cluster(
                     col.push(mean_of(&act, |k| state.err[k][c]) * unit);
                 }
                 for (weighed, &weight) in weighed.iter_mut().zip(&w.weight) {
-                    *weighed |= weight > 0.0;
+                    *weighed |= weight != 0.0;
                 }
                 w.residual = post;
                 last_weights = Some(w);

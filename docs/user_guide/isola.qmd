@@ -51,20 +51,25 @@ import seis.source.isola as isola
 out = isola.moment_tensors(
     catalog, stations, model, records, freqmin=0.02, freqmax=0.1, window_length=100.0
 )
-fm, origin = out.focal_mechanisms.iloc[0], out.origins.iloc[-1]
-(mt,) = fm["moment_tensor"]
+# a row for each event: its mechanism, the centroid's time and depth, and Mw
+centroids = out.origins.query("origin_type == 'centroid'")[["event_id", "time", "depth"]]
+magnitudes = out.magnitudes.query("magnitude_type == 'Mw'")[["event_id", "mag"]]
+found = out.focal_mechanisms.merge(centroids, on="event_id").merge(magnitudes, on="event_id")
+
+event = found.iloc[0]
 pd.DataFrame({
     # (of the two planes of a mechanism, the one the records were made with)
-    "found": [*fm[["strike_2", "dip_2", "rake_2"]], out.magnitudes["mag"].iloc[-1],
-              origin["depth"], (origin["time"] - pd.Timestamp(t0)).total_seconds()],
+    "found": [*event[["strike_2", "dip_2", "rake_2", "mag", "depth"]],
+              (event["time"] - pd.Timestamp(t0)).total_seconds()],
     "true": [30.0, 60.0, 90.0, source.moment_magnitude(1e15), 8000.0, 1.0],
 }, index=["strike", "dip", "rake", "Mw", "depth (m)", "time (s)"]).round(2)
 ```
 
 ```{python}
+(mt,) = event["moment_tensor"]
 print(f"variance reduction {mt.variance_reduction:.1f} %, "
       f"double couple {100 * mt.double_couple:.0f} %")
-print(fm["comments"][0])
+print(event["comments"][0])
 ```
 
 ### From your own files {#own-files}

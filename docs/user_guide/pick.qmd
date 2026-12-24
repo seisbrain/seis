@@ -217,7 +217,7 @@ kept = found[found["time"].between(start + edge, end - edge)]
 
 ## Pick S or other phases {#phases}
 
-The deep-learning pickers label P and S themselves. The triggers, FilterPicker and Baer by default pick only vertical components (the last letter of the channel code), as P. `phases` is a dict from components to phase hints: `phases={"Z": "P", "N": "S", "E": "S"}` picks all three components, the horizontals as S. A trigger or FilterPicker cannot tell P from S, so a P arrival on a horizontal becomes an S pick too. Leave these out before [Octo](octo.qmd), or depths come out kilometres too shallow (REAL looks for the S picks where the P picks predict them):
+The deep-learning pickers label P and S themselves. The triggers, FilterPicker and Baer by default pick only vertical components (the last letter of the channel code), as P. `phases` is a dict from components to phase hints: `phases={"Z": "P", "N": "S", "E": "S", "1": "S", "2": "S"}` picks all components, the horizontals as S. A letter that is not listed is not picked, and some stations have `HH1` and `HH2` instead of `HHN` and `HHE`. A trigger or FilterPicker cannot tell P from S, so a P arrival on a horizontal becomes an S pick too. Leave these out before [Octo](octo.qmd), or depths come out kilometres too shallow (REAL looks for the S picks where the P picks predict them):
 
 ```python
 p = picks[picks["phase_hint"] == "P"].sort_values("time")
@@ -232,7 +232,7 @@ picks = pd.concat([p, s[near["p_time"].isna().to_numpy()]])  # no S within 0.3 s
 
 This is for networks whose S waves always come later than the limit: 0.3 s after the P is some 2.5 km from the source. A local network closer to its events needs a shorter limit, or it loses its true S picks.
 
-`ar_aic` labels its picks itself (P on the vertical, S on the larger horizontal); stations without `Z` and two horizontals are left out with a `MissingWaveformWarning`. Map a component to `None` for picks without a phase hint, such as detections; `phases={"Z": None, "N": None, "E": None}` picks all three so:
+`ar_aic` labels its picks itself (P on the vertical, S on the larger horizontal); stations without `Z` and two horizontals are left out with a `MissingWaveformWarning`. Map a component to `None` for picks without a phase hint, such as detections:
 
 ```{python}
 generic = pick.trigger(patch, phases={"Z": None})

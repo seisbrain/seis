@@ -32,8 +32,8 @@ def _phased(
     the component ""; no lane at all is a ``ValueError``."""
     if not isinstance(phases, Mapping):
         raise TypeError(
-            'phases: must be a dict such as {"Z": "P", "N": "S", "E": "S"}, got '
-            f"{phases!r}"
+            'phases: must be a dict such as {"Z": "P", "N": "S", "E": "S", '
+            f'"1": "S", "2": "S"}}, got {phases!r}'
         )
     rule = {str(k).upper(): hint or "" for k, hint in phases.items()}
     lanes = _lanes.lanes(_of_components(waveforms, {*rule, ""}))
@@ -216,7 +216,9 @@ def trigger(
         Longest trigger (s). A longer one ends there, and another can begin.
     phases : dict, default {"Z": "P"}
         Which components to pick, and the phase that they are labelled with:
-        only the vertical ones, as P. ``None`` as a phase picks without a label.
+        only the vertical ones, as P. A letter that is not listed is not picked,
+        so the horizontals need all of theirs: ``{"Z": "P", "N": "S", "E": "S",
+        "1": "S", "2": "S"}``. ``None`` as a phase picks without a label.
 
     Returns
     -------

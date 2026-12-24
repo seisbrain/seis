@@ -327,6 +327,16 @@ def test_refine_a_wavelet():
             ap.refine(record, pick, **wrong)
 
 
+def test_a_letter_that_is_not_listed_is_not_picked():
+    st = station_stream(0)
+    for tr, channel in zip(st, ("HHZ", "HH1", "HH2"), strict=True):
+        tr.stats.channel = channel
+    phases = {"Z": "P", "N": "S", "E": "S"}
+    assert set(ap.trigger(st, phases=phases)["channel"]) == {"HHZ"}
+    picks = ap.trigger(st, phases=phases | {"1": "S", "2": "S"})
+    assert set(picks["channel"]) == {"HHZ", "HH1", "HH2"}
+
+
 @pytest.mark.parametrize(
     ("method", "seconds"),
     [

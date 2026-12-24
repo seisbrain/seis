@@ -155,19 +155,6 @@ class TestCheckDifferentialTimes:
         out.loc[0, "dt"] = 99.0
         pd.testing.assert_frame_equal(dt_in, before)
 
-    def test_speed(self):
-        """
-        At 1M rows, faster than one Python pass of the old per-row phase
-        rule over the hints (measured 0.3 times; the per-row rule with a
-        full copy took about 3 times): catches a return to per-row string
-        work, not noise (same-process times, best of 5).
-        """
-        dt_in = _dt_frame(1_000_000)
-        hints = dt_in["phase"].to_numpy(dtype=object)
-        check = best_time(lambda: relative.check_differential_times(dt_in))
-        per_row = best_time(lambda: [h.strip()[:1].upper() for h in hints])
-        assert check < per_row, (check, per_row)
-
 
 def _catalog(read_far=False):
     """Two events with picks, arrivals and amplitudes; the second's

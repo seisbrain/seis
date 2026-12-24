@@ -35,9 +35,15 @@ def run(program, *args, **options):
     return out, {w.category: str(w.message) for w in caught}
 
 
-def associate(picks, inventory, **options):
+def associate_at_40_km(picks, inventory, velocity_model, **options):
     """REAL's events, on a grid for stations some 20 km apart."""
-    return real.associate(picks, inventory, V, **{"search_radius": 40e3} | options)
+    options = {"search_radius": 40e3} | options
+    return real.associate(picks, inventory, velocity_model, **options)
+
+
+def associate(picks, inventory, **options):
+    """Those with constant velocities."""
+    return associate_at_40_km(picks, inventory, V, **options)
 
 
 class TestOcto:
@@ -178,6 +184,21 @@ class TestReal:
         rule = "search_radius: must be in metres and at least 100"
         with pytest.raises(ValueError, match=f"{rule}, got {float(radius):g}$"):
             associate(picks, ds.inventory, search_radius=radius)
+
+
+@pytest.mark.parametrize("program", [octo.associate, associate_at_40_km])
+def test_a_pair_of_velocities_that_is_none(program):
+    """It is refused as in a table: swapped, in km/s, as text."""
+    ds, picks = synthetic(n_events=1)
+    for pair, message in (
+        (V[::-1], "vs: must be smaller than vp"),
+        ((6.0, 3.5), r"vp: must be in m/s .*got at most 6 \(km/s\?\)"),
+        (("6000", "3500"), "vp must be real numbers"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            program(picks, ds.inventory, pair)
+    out, said = run(program, picks, ds.inventory, [6000, 3500])
+    assert len(out.events) == 1 and said == {}
 
 
 def test_depth_edges():

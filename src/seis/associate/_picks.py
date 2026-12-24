@@ -28,6 +28,7 @@ from seis.core.stations import (
     first_channels,
 )
 from seis.core.times import from_seconds, seconds_since, to_datetime64
+from seis.core.velocity import layered_model
 from seis.warnings import MissingStationWarning, PickSkippedWarning, SearchEdgeWarning
 
 #: Depth ranges below this (m) were probably meant in km.
@@ -82,7 +83,8 @@ def warn_depth_edges(
 
 
 def constant_velocities(pair) -> tuple[float, float]:
-    """The P and S velocities (m/s) of a ``velocity_model`` that is a pair."""
+    """The P and S velocities (m/s) of a ``velocity_model`` that is a pair, checked
+    as those of a table (`seis.core.velocity.layered_model()`)."""
     if len(pair) != 2:
         raise ValueError(
             f"velocity_model: constant velocities are a pair (vp, vs), got {pair}"
@@ -90,7 +92,8 @@ def constant_velocities(pair) -> tuple[float, float]:
     vp, vs = pair
     positive("velocity_model: vp", vp)
     positive("velocity_model: vs", vs)
-    return float(vp), float(vs)
+    layer = layered_model(0.0, vp, vs).iloc[0]
+    return float(layer["vp"]), float(layer["vs"])
 
 
 def relative_inputs(

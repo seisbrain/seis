@@ -181,6 +181,9 @@ class Processing(ABC):
         """
         Take the mean out along a dimension.
 
+        Float32 samples far from zero keep a small mean, as in NumPy: about
+        half a count where they are 5 million counts. `detrend()` leaves none.
+
         Parameters
         ----------
         dim : str, default "time"

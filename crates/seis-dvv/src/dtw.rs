@@ -40,7 +40,8 @@ pub struct Params {
     /// shift, `max_dvv` times the largest lag in the window.
     pub max_dvv: f64,
     /// The strain limit of Hale (2013): the shift changes by at most one
-    /// sample every `b` samples, so changes up to `1 / b` can be followed.
+    /// sample every `b` samples, so changes up to `1 / b` can be followed: `max_dvv` can't be
+    /// larger.
     pub b: usize,
     /// Fit shift against lag with an intercept (else through the origin).
     pub fit_intercept: bool,
@@ -70,6 +71,13 @@ impl Params {
         }
         if self.b < 1 {
             return Err(DvvError::invalid("b: must be at least 1"));
+        }
+        if self.max_dvv > 1.0 / self.b as f64 {
+            return Err(DvvError::invalid(format!(
+                "max_dvv: must be at most 1 / b, as the shifts can't follow a larger change, \
+                 got {} with b {}; give a smaller b or a smaller max_dvv",
+                self.max_dvv, self.b
+            )));
         }
         Ok(())
     }
@@ -476,6 +484,14 @@ mod tests {
         let mut p = params((5.0, 35.0), Side::Causal);
         p.max_dvv = 0.99;
         assert!(dtw(&inp, &p).is_err());
+        // Shifts can't follow a change larger than 1 / b.
+        for b in 2..=1000 {
+            p.b = b;
+            p.max_dvv = 1.0 / b as f64;
+            assert!(p.validate().is_ok(), "{b}");
+            p.max_dvv *= 1.0 + 1e-12;
+            assert!(p.validate().is_err(), "{b}");
+        }
         p.max_dvv = 0.0;
         assert!(p.validate().is_err());
         p.max_dvv = 0.1;

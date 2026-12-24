@@ -103,6 +103,17 @@ def test_the_table_is_the_bindings(pair, method):
         np.testing.assert_array_equal(table[name], want[name])
 
 
+def test_dtw_refuses_what_its_shifts_cannot_follow(pair):
+    """It gave 0.002 for a change of 0.15, with status 0."""
+    for b, largest in ((1, 0.5), (5, 0.2), (10, 0.1), (50, 0.02)):
+        run("dtw", *pair, max_dvv=largest, settings={"b": b})
+    said = r"^max_dvv: must be at most 1 / b, .* got 0\.2 with b 10; give a smaller b"
+    with pytest.raises(ValueError, match=said):
+        run("dtw", *pair, max_dvv=0.2)
+    with pytest.raises(ValueError, match=r"got 0\.1 with b 50"):
+        run("dtw", *pair, max_dvv=0.1, settings={"b": 50})
+
+
 def test_the_settings_are_those_of_the_methods():
     for method in CALLS:
         for name in dvv.SETTINGS.keys() - _dvv.DEFAULTS[method].keys():

@@ -76,7 +76,7 @@ pd.DataFrame({name: t["dvv"] for name, t in tables.items()}).assign(truth=truth)
 | `stretching` | small changes, the same at all lags, where zero lag is exact, as in correlations. A coda that is δt late counts as a dv/v of -δt / lag (10 ms at 25 s: 4e-4), at a high `cc` and beyond `dvv_error` |
 | `mwcs` | delays in a chosen frequency band, as in MSNoise, for changes so small that no delay reaches half a period: larger ones come out too small or with the wrong sign, at a coherence of 0.7 to 0.9 |
 | `wcc` | the same without a band |
-| `dtw` | large changes, and changes that differ with the lag: it follows delays of more than half a period, where windows skip cycles, up to a change of `1 / b`, 0.1 by default. Raise `b` to 50 for very noisy waveforms, where changes are below 0.02. Its shifts are whole samples, so changes below one sample over the lags compared (3e-4 for 100 Hz and 30 s) are lost |
+| `dtw` | large changes, and changes that differ with the lag: it follows delays of more than half a period, where windows skip cycles, up to a change of `1 / b`, 0.1 by default. For very noisy waveforms raise `b`, such as to 50, which needs a `max_dvv` of 0.02 or less. Its shifts are whole samples, so changes below one sample over the lags compared (3e-4 for 100 Hz and 30 s) are lost |
 
 : Which method when {tbl-colwidths="[14,86]"}
 
@@ -114,7 +114,7 @@ The parameters of `settings=`, only those you change, such as `settings={"b": 50
 | `min_coherence` | 0.65 | `mwcs` | Windows of a lower mean coherence are not used. |
 | `max_delay_error` | 0.1 | `mwcs` | Windows whose delay has a larger error (s) are not used. |
 | `fit_intercept` | True | all but `stretching` | Whether all lags may have a delay in common (`intercept`); False: the line goes through zero lag. |
-| `b` | 10 | `dtw` | The shift changes by one sample at most in this many samples: more is smoother, and follows changes up to `1 / b`. |
+| `b` | 10 | `dtw` | The shift changes by one sample at most in this many samples: more is smoother. `max_dvv` can't be larger than `1 / b`, as the shifts can't follow such a change. |
 
 : {tbl-colwidths="[22,10,18,50]"}
 

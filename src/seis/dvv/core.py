@@ -402,7 +402,7 @@ def dtw(
         ``"both"``, ``"causal"`` or ``"acausal"``, as for `stretching()`.
     max_dvv : float, default 0.1
         The largest change to look for: shifts go up to this fraction of the
-        largest lag.
+        largest lag. At most ``1 / b``, as they can't follow a larger change.
     settings : dict, optional
         The rarely used parameters, only those you change, such as ``{"b": 50}``
         for very noisy waveforms: see `SETTINGS`.

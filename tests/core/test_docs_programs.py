@@ -3,11 +3,14 @@ Every list of seis's programs agrees with the one in ``docs/programs.toml``:
 what ``scripts/programs.py --check``, which the lint job runs too, finds.
 """
 
+import json
 import runpy
 import subprocess
 import sys
+from importlib import import_module
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -64,3 +67,22 @@ def test_a_program_the_list_lacks_is_named():
     missing = set(script["missing"](programs))
     assert "docs/programs.toml lacks satsi, which fuzz/ has" in missing
     assert "docs/programs.toml lacks satsi, which docs/index.qmd (cards) has" in missing
+
+
+def test_every_comparison_has_a_page_and_its_timings():
+    from seis.benchmark import PROGRAMS
+
+    folder = ROOT / "docs" / "benchmarks"
+    pages = [p.stem.split("-", 1)[1] for p in sorted(folder.glob("[0-9]*.qmd"))]
+    assert pages == list(PROGRAMS)  # in the same order
+    assert {p.stem for p in (folder / "data").glob("*.csv")} == set(PROGRAMS)
+    measured = json.loads((folder / "data" / "machine.json").read_text())
+    assert set(measured["programs"]) == set(PROGRAMS)
+    for name in PROGRAMS:
+        timings = pd.read_csv(folder / "data" / f"{name}.csv")
+        timings = timings[timings["status"] == "ok"]
+        program = import_module(f"seis.benchmark._programs.{name}")
+        both = {"seis", "original"} if program.ORIGINAL else {"seis"}
+        for case in program.CASES:
+            rows = timings[timings["case"] == case]
+            assert set(rows["implementation"]) == both, (name, case)

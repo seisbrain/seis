@@ -146,6 +146,8 @@ def sources(tmp_path, monkeypatch):
         f"| `growclust/` | GrowClust | x | commit {'a' * 40} | GPL |\n"
         f"| `nonlinloc/` | NonLinLoc | x | commit {'b' * 40} | GPL |\n"
         f"| (not vendored) | HypoDD | x | commit {'c' * 40} | none |\n"
+        f"| `real/` | REAL (Rapid Earthquake ...) | x | commit {'d' * 40} | MIT |\n"
+        "| `cps/` | srfdis96 (Computer Programs in Seismology) | x | 3.30 | MIT |\n"
     )
     (root / "vendor" / "nonlinloc" / "src" / "include" / "GridLib.h").write_text(
         '#define PVER "7.1.07"\n'
@@ -161,6 +163,8 @@ def sources(tmp_path, monkeypatch):
         "NLLoc",
         "hypoDD",
         "ph2dt",
+        "REAL",
+        "srfdis96",
     ):
         fake_program(bin_dir, name)
     files = build / "cmake" / "CMakeFiles" / "4.0"
@@ -200,6 +204,8 @@ def test_the_software_of_a_full_setup(sources, monkeypatch):
         "Hypoinverse": "1.41",
         "HASH": "v1.2",
         "ISOLA": _versions.ISOLA_RELEASE,
+        "REAL": "commit dddddddddd",
+        "Computer Programs in Seismology": "3.30",
         "GrowClust": "commit aaaaaaaaaa",
         "NonLinLoc": "7.1.07 (commit bbbbbbbbbb)",
         "hypoDD": "2.1beta - 06/15/2016 (commit cccccccccc)",

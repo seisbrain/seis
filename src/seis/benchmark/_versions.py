@@ -189,6 +189,8 @@ ORIGINALS = (
     "Hypoinverse",
     "HASH",
     "ISOLA",
+    "REAL",
+    "Computer Programs in Seismology",
     "GrowClust",
     "NonLinLoc",
     "hypoDD",
@@ -214,6 +216,13 @@ def software(originals: bool = True) -> dict[str, str | None]:
     # Built from the Zenodo release whose MD5 cmake/isola checks.
     out["ISOLA"] = ISOLA_RELEASE if _bin("isola_nocova") else None
     out["GrowClust"] = vendored.get("GrowClust") if _bin("growclust") else None
+    # (their rows of the table say more than the name)
+    for name, program in (
+        ("REAL", "REAL"),
+        ("Computer Programs in Seismology", "srfdis96"),
+    ):
+        version = next((v for k, v in vendored.items() if name in k), None)
+        out[name] = version if _bin(program) else None
     nll = _nonlinloc_version()
     if _bin("NLLoc") and nll:
         commit = vendored.get("NonLinLoc")

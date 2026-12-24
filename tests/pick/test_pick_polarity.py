@@ -160,8 +160,7 @@ def test_pick_table_in_and_out():
         np.full(3, np.nan),
         pd.array(["", "", pd.NA], dtype="string"),
     ):
-        with pytest.warns(PickSkippedWarning, match="not P picks"):
-            out = pick.polarity(st_, two.assign(polarity=col))
+        out = pick.polarity(st_, two.assign(polarity=col))  # the S without a warning
         assert out["polarity"].tolist()[:2] == ["positive", "negative"]
         assert pd.isna(out["polarity"].iat[2]) or out["polarity"].iat[2] == ""
         assert pd.isna(col[2]) == pd.isna(out["polarity"].iat[2])
@@ -291,7 +290,7 @@ def test_uncertainties_at_a_confidence_level_are_standard_deviations():
     with pytest.warns(PickSkippedWarning) as record:
         out = pick.polarity(st_, mixed, pick_uncertainty="own")
     skipped = [str(w.message) for w in record]
-    assert any("not P picks" in m and "XX.C." in m for m in skipped)
+    assert not any("XX.C." in m for m in skipped)
     assert any("no vertical" in m and "XX.Z." in m for m in skipped)
     assert any(
         "uncertainty negative or infinite" in m and "XX.E." in m for m in skipped
@@ -472,8 +471,7 @@ def test_catalog_phases_come_from_arrivals(kind):
     event.origins.extend(origins)
     event.preferred_origin_id = origins[0].resource_id
     given = cat if kind == "obspy" else T.to_tables(cat)
-    with pytest.warns(PickSkippedWarning, match=r"1 pick\(s\).*not P picks"):
-        out = pick.polarity(st_, given)
+    out = pick.polarity(st_, given)
     picks = T.to_tables(out).picks
     assert picks["polarity"].tolist() == ["", "negative", "positive"]
     assert (picks["phase_hint"] == "").all()
@@ -496,8 +494,8 @@ def test_skipped_picks_warn():
     with pytest.warns(PickSkippedWarning) as record:
         out = pick.polarity(st_, picks, pick_uncertainty="own")
     text = " | ".join(str(w.message) for w in record)
-    assert len(record) == 4, text
-    for what in ("not P picks", "no vertical", "noise window", "pick uncertainty"):
+    assert len(record) == 3, text
+    for what in ("no vertical", "noise window", "pick uncertainty"):
         assert what in text
     assert out["polarity"].tolist() == [
         "positive",
@@ -507,6 +505,13 @@ def test_skipped_picks_warn():
         "",
         "positive",
     ]
+
+
+def test_no_p_pick_warns():
+    given = picks_table([T0 + 20.0], phase="S")
+    with pytest.warns(PickSkippedWarning, match=r"1 pick\(s\).*none is a P pick"):
+        out = pick.polarity(stream_of(1.0), given)
+    assert out["polarity"].tolist() == [""]
 
 
 def test_parameters_are_checked_first():
@@ -564,9 +569,7 @@ def test_true_first_motions_of_a_known_mechanism(snr, min_rate, min_decided):
     """192 P picks of the example catalog on synthetic waveforms with the
     true mechanism's first motions (agreement among those decided)."""
     ex, st_, truth = mechanism_waveforms(snr)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", PickSkippedWarning)  # S picks
-        out = pick.polarity(st_, ex.catalog)
+    out = pick.polarity(st_, ex.catalog)
     tables = T.to_tables(out)
     position = {e: k for k, e in enumerate(tables.events["event_id"])}
     picks = tables.picks[tables.picks["phase_hint"] == "P"]
@@ -585,9 +588,7 @@ def test_hash_takes_the_polarities():
     """locate, then polarity, then HASH on the catalog polarity returns."""
     ex, st_, _ = mechanism_waveforms(100.0)
     located = hypo.locate(ex.catalog, ex.inventory, ex.model)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", PickSkippedWarning)
-        with_polarities = pick.polarity(st_, located)
+    with_polarities = pick.polarity(st_, located)
     picks = T.to_tables(with_polarities).picks
     decided = picks[picks["polarity"].isin(["positive", "negative"])]
     with warnings.catch_warnings():

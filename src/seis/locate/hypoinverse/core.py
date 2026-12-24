@@ -573,9 +573,9 @@ def locate(
         table names to DataFrames) with P and S picks (by phase hint, else
         by the phase of the reference origin's arrival that uses the
         pick): the first P and the first S pick of each event at a station
-        (`seis.core.select.first_picks()`). The others, rejected picks
-        (``evaluation_status``), and picks on channels without coordinates
-        or without a time are left out with a warning.
+        (`seis.core.select.first_picks()`). The others and picks on
+        channels without coordinates or without a time are left out with a
+        warning, rejected picks (``evaluation_status``) without one.
     stations : Inventory or DataFrame
         Coordinates of the picked channels: the receiver of each pick
         (`seis.core.stations.StationLookup`: the first listed channel that

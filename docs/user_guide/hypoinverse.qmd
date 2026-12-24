@@ -92,7 +92,7 @@ table[["event_id", "depth", "model_depth", "depth_datum", "remark", "quality"]].
 | C | < 0.50 s, ≤ 5000 m | ≥ 6, ≤ 180°, ≤ 50 000 m |
 | D | otherwise | otherwise |
 
-Warnings: `MissingStationWarning`, `AdjustedWarning`, `PickSkippedWarning` (rejected, no time, an unknown phase, an uncertainty over the last of `weight_thresholds`, or over 6 minutes from the reference minute), `DuplicatePickWarning`, `LocationFailedWarning`, `PoorFitWarning` ([below](#shallow-events)) ([Warnings](basics.qmd#warnings)).
+Warnings: `MissingStationWarning`, `AdjustedWarning`, `PickSkippedWarning` (no time, an unknown phase, an uncertainty over the last of `weight_thresholds`, or over 6 minutes from the reference minute), `DuplicatePickWarning`, `LocationFailedWarning`, `PoorFitWarning` ([below](#shallow-events)) ([Warnings](basics.qmd#warnings)).
 
 ## Find the events that were not located {#relocated-or-unchanged}
 

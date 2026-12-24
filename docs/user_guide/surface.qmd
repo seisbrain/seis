@@ -218,11 +218,11 @@ curves = surface.measure_dispersion(
 - **Love waves take one earthquake at a time**, as T is another direction for each: rotate its records to its back azimuth, then measure them with a catalog of this event alone, as above.
 :::
 
-A period that can't be trusted has no row, and a `DataSkippedWarning` says how many and why. Before you use a curve:
+A period that can't be trusted has no row. Each option that leaves periods out has a column to compare it with: `min_snr` has `snr`, `min_wavelengths` has `n_wavelengths`, and `min_height` of the [picks on an image](#measure-curves-along-a-line) has `height`. Set the option to 0 to see what it left out, as far as the curve goes on. Only if no period is left, a `DataSkippedWarning` says why. Before you use a curve:
 
 - **Check the origin time and position**, as their errors aren't in `uncertainty`. The waves of a long source are late by half its duration; add that to the origin time.
 - **Ask for periods 20 % apart or more** if the curve goes into an inversion. The filters of closer ones overlap, so their errors are alike, and the inversion then states uncertainties that are too small.
-- **See where a curve ends.** Two modes that arrive together make one wave of neither velocity, so the curve ends there. `guide` picks a mode only where it arrives apart.
+- **See where a curve ends.** Two modes that arrive together make one wave of neither velocity, so the curve ends there, whatever the options ([why](../about/surface.qmd#measuring-a-curve)). `guide` picks a mode only where it arrives apart.
 - **Compare several earthquakes.** Where a source sends out few waves of a period, its curve can be off by up to half a period of time.
 
 ## Measure curves from noise
@@ -273,11 +273,18 @@ curves.pivot(index="period", columns="velocity_type", values=["velocity", "uncer
 
 - **Keep the lags** up to the distance over the least velocity plus 14 times the longest period, here 620 s, with `max_lag` or `select`: the noise is taken from after the wave here too.
 - **Two files, two stations:** `correlate` works within a patch, so put the channels into one first, as `windows.concatenate(seed_id=None)` does.
-- **Months of records:** correlate windows of an hour or a day and average them with `wf.stack`, whose stack goes in as it is. [Correlate ambient noise](waveform.qmd#correlate-ambient-noise) has the steps before that, such as leaving earthquakes out.
+- **Months of records:** correlate windows of an hour or a day and average them with `wf.stack`, whose stack goes in as it is. [Correlate ambient noise](waveform.qmd#correlate-ambient-noise) has the steps before that, such as leaving earthquakes out. [Save the stack](patch.qmd#save-anything): miniSEED can't hold it.
 - **The number of cycles** is taken once for the whole curve. `cycles_from_reference` tells how far each velocity is from the model's. Leave out the curves whose number is in doubt before [the inversion](#find-s-velocities-from-measured-curves); their group velocities stay:
 
   ```python
   curves = curves[curves.cycles_settled]
+  ```
+
+- **Few periods with a velocity?** Noise from few places arrives as several waves on top of each other. Correlations over more months help if the noise then comes from more places: in simulated noise, 21 % of the periods had a velocity with 100 sources, 49 % with 300 and 76 % with 3000. Other filters (`alpha`) didn't help. For a rough look at the other periods, pick the group velocities on the energy, which doesn't ask whether it is one wave. In the same noise that gave 84 to 93 % of the periods, with an uncertainty of about 25 %:
+
+  ```python
+  energy = surface.dispersion_energy(correlations, periods, group_speeds, stations=stations)
+  rough = surface.pick_dispersion(energy)
   ```
 
 - **Both sides** of a correlation are averaged; one alone will do.
@@ -332,6 +339,8 @@ images = shots.dispersion_phase_shift(speeds, approx_resolution=1.0, approx_freq
 fundamental = surface.pick_dispersion(images)
 fundamental.iloc[::8].round(3)
 ```
+
+A fibre records strain and not the motion of the ground, but the velocities of the waves are the same: convert nothing.
 
 Files of geophones know the station codes, not the distances. Put the channels of a shot into one patch, and make one with the distances of it:
 
@@ -396,6 +405,8 @@ below[["depth", "vs", "vs_uncertainty"]].round(1)  # 180, 280 and 500 m/s are tr
 |---|---|
 | pick lower peaks, of traffic or a higher mode | `min_height`, less than the default of 0.5 |
 | pick longer waves than a third of the line, which are often wrong, or shorter ones than twice the distance of the channels | `wavelengths=(4.0, 50.0)`, the least and the largest (m) |
+| pick the shortest waves of shots, which only the channels near the source record | `normalize=None` to `dispersion_phase_shift`: strong channels then count more. By default all count alike, also those far away where these waves have faded. With None the best peak of each shot is 1 at every frequency, so `min_height` keeps out only noise that differs from shot to shot, and none of a single shot: draw the picks on the image |
+| pick short waves on a fibre | `wavelengths` from one and a half gauge lengths on, but not below twice the distance of the channels: `(3.0, 50.0)` for a gauge of 2 m and a channel each metre. A fibre doesn't record waves as long as its gauge length |
 | pick one curve of several, or one with gaps | `guide`, a point on it or one on each piece; or the part of the image that holds it, `images.select(velocity=(250.0, 500.0), frequency=(15.0, 45.0))` |
 | pick waves that travel towards the start of the line, or both ways | `direction="decreasing"` or `"both"` to `dispersion_phase_shift` |
 | image shots amid the line | `source_distance` to `dispersion_phase_shift` |
@@ -576,6 +587,7 @@ for ink, muted, paper, colors in themes.values():
 | over what depth its errors are alike | `smoothing_length` in m; longer is smoother (default: 1/40 of the longest wave; it follows the longest period, so give a length when you compare inversions of different curves) |
 | that there is a sharp boundary | a jump in the start model there; it stays, as only the change is smooth |
 | that P velocity and density are known, or the ground is under water | `vp_rule="fixed"` |
+| what soil lies there | its P velocities in the start model, as from the first arrivals of shots. `vp_from_vs()` is for rock. It gives soil 1,200 m/s and more, where a borehole had 300 to 1,000, and in [this case](https://seisbrain.github.io/seis_studies/studies/31-hornsby-bend-surface-waves/) the S velocities came out up to 2 times off, with either `vp_rule` |
 
 : What you know, and how to say it {tbl-colwidths="[45,55]"}
 

@@ -41,7 +41,7 @@ At each station the events that look alike are a group, lined up by cross-correl
 | How far a pick may be off | 1 s | `max_lag` |
 | Events of a group | a correlation of at least 0.5 with another one of it | `min_cc` |
 | Waveforms of a detector | as many as capture 90 % of the energy on average | `energy` |
-| False alarms | one a day at each station, of all its detectors together. 100 is good where three stations must agree | `false_alarm_rate` |
+| False alarms by noise | one a day at each station, of all its detectors together. 100 is good where three stations must agree | `false_alarm_rate` |
 
 : Options of `make_detectors` {tbl-colwidths="[26,54,20]"}
 
@@ -115,17 +115,30 @@ others[["station", "time", "statistic", "threshold", "false_alarm_rate", "cc", "
 This is the one earthquake in the noise, which is unlike those of the swarm, as one from elsewhere is. `false_alarm_rate` speaks of noise, and a loud earthquake is none, so it passes. It shows by a low `cc` where its `magnitude` is well above those of the smallest events: the detections of the swarm above 0.7 have a `cc` of 0.6 or more. Look at such detections before you join them, and leave out those from elsewhere:
 
 ```{python}
+import pandas as pd
+
 unlike = (detections["magnitude"] > 0.7) & (detections["cc"].abs() < 0.5)
 print(unlike.sum(), "to look at")
 ```
+
+**In a busy sequence** most false events are made of true earthquakes: detections of different ones meet by chance at several stations, and scans of quiet records don't show this. To count such events, move the detections of each station by a time of its own and join them again:
+
+```{python}
+own = pd.to_timedelta(60 * detections["station"].rank(method="dense"), "s")
+moved = detections.assign(time=detections["time"] + own)
+chance = detect.associate(moved, detectors, min_stations=3)
+print(len(chance.events) - len(ex.catalog.events), "events by chance")
+```
+
+None here. In the hours after an earthquake of magnitude 5 there can be one in three with three stations: then ask for more stations.
+
+**In a sequence of many hundred events** nearly all can end up in one group, whose detector needs many waveforms and so misses small events. `min_cc=1.0` makes every event a detector of its own, which finds more and takes longer.
 
 ## Relocate them {#relocate}
 
 The result goes where any catalog goes. Differential times by cross-correlation place the new events among the old ones ([HypoDD](hypodd.qmd)). Many of the small events hardly rise above the noise, so keep only the times that correlate better than noise does, by a limit for P and one for S ([more](xcorr.qmd#check-the-measurements)):
 
 ```{python}
-import pandas as pd
-
 import seis.locate.hypodd as hdd
 import seis.waveform as wf
 
@@ -176,7 +189,7 @@ detections = detect.scan(year, detectors)
 ```
 
 - **The ends of the days.** Of two days that overlap the first counts up to the middle of what they share, so an earthquake there is one detection. Half the overlap must cover what is spoilt at the ends. `remove_response` tapers 2.5 % of a record at each end, 36 minutes of a day, in which magnitudes come out too small: by 0.6 six minutes before midnight. With `taper_fraction=0.005` it is 3.6 minutes. Without that step an overlap of 60 s does.
-- **Another sampling rate** at an instrument is an error. Take all to one rate before the other steps, with `resample(time=(40.0, "Hz"))`.
+- **Another sampling rate** at an instrument is an error. Take all to one rate before the other steps, with `decimate(time=2)` for a whole factor, else with `resample(time=(40.0, "Hz"))`, which needs three times the memory for a day with one sample too many, as archives give it.
 - **A new sensor or recorder** with the same channel codes: magnitudes need the same units, so take out the responses, and [cut the records at the change](waveform.qmd#join-records-that-follow-one-another).
 - **Other channel codes** are another instrument, with detectors of its own. Give `make_detectors` the records of both and a catalog with events of both periods: `scan` and `associate` then take the two together. The results of two calls of `make_detectors` cannot be joined. Without a pick on the new instrument it has no detectors, and `scan` passes over its records: pick some events there first.
 - **The noise** can be the archive itself. Of more than a day, 144 pieces of ten minutes count, drawn from all of it.

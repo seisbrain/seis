@@ -11,7 +11,7 @@
   | `freqmin`, `freqmax` | `frequency_min`, `frequency_max` | everywhere but in `patch.tr` |
   | `max_frequency` | `frequency_max` | `seis.greens`, `Store.index`, `specfem2d.mesh` |
   | `min_depth`, `max_depth`, `depth_range=(a, b)` | `depth_min`, `depth_max` | everywhere |
-  | `max_distance` | `distance_max` | the travel-time tables and grids of `taup` and `nonlinloc` |
+  | `max_distance` | `distance_max` | every travel-time table and grid |
   | `max_magnitude` | `magnitude_max` | `catalog.simulate_etas` |
   | `min_slope`, `max_slope` | `slope_min`, `slope_max` | `waveform.local_slopes` |
   | `lag_window=(a, b)` | `lag_min=a, lag_max=b` | `seis.dvv` |
@@ -40,6 +40,5 @@
   | `events` | `catalog` | `hypodd.io.write_events` |
   | `wave` | `phase` | `hypoinverse.io.write_crh` |
   | `source` | `path` | the readers of `seis.io` and `io.detect_format` |
-  | `lat`, `lon` | `latitude`, `longitude` | `core.geo.ecef`, `core.geo.wrap_longitude` |
 
   A Green's-function store that was written before is not read any more: compute it again.

@@ -77,7 +77,12 @@ def check_station_settings(settings: pd.DataFrame | None) -> pd.DataFrame | None
             out[name] = np.nan if default is None else default
     for name in ("use_z", "use_n", "use_e"):
         # (a missing value of any type is the default)
-        flags = [bool(pd.isna(use) or use) for use in out[name]]
+        flags = [True if pd.isna(use) else use for use in out[name]]
+        for use in flags:
+            if not isinstance(use, (bool, np.bool_)):
+                raise ValueError(
+                    f"station_settings.{name}: must be True or False, got {use!r}"
+                )
         out[name] = np.array(flags, dtype=bool)
     for name in ("weight", "freqmin", "freqmax"):
         out[name] = floats(out[name], f"station_settings.{name}")
@@ -91,14 +96,12 @@ def check_station_settings(settings: pd.DataFrame | None) -> pd.DataFrame | None
 def trial_sources(origin, depths, spacing: float, extent: float) -> pd.DataFrame:
     """
     The trial sources of an event, a grid around its origin: ``depths`` (m below
-    sea level, increasing; the origin's depth plus `DEPTH_OFFSETS` if None) under
+    sea level, increasing) under
     every node of a square of half-width ``extent`` and spacing ``spacing`` (m)
     centred on the epicentre, the nodes ordered south to north, then
     west to east. ``edge`` is whether a node is on the edge of the square (none
     of a single node).
     """
-    if depths is None:
-        depths = origin.depth + DEPTH_OFFSETS
     n = int(np.floor(extent / spacing + 1e-9)) if extent > 0 else 0
     axis = spacing * np.arange(-n, n + 1)
     y, x = np.meshgrid(axis, axis, indexing="ij")
@@ -151,9 +154,6 @@ class Records:
 TOO_SHORT = (
     "whose records do not cover the window from the origin time on (window_length=)"
 )
-
-#: Why a station whose window is there, but not the noise, is not used.
-NO_NOISE = "without the noise before the window (noise_length=)"
 
 
 def _instruments(lanes: Lanes) -> dict[tuple[str, str], list[dict[str, list[int]]]]:
@@ -298,7 +298,10 @@ def records(
         if noise_length and any(
             _select(lanes, comps, origin_ns, n, 0) for comps in own
         ):
-            why = NO_NOISE
+            why = (
+                f"without {noise_length:g} s of records before the event, for "
+                'covariance="noise" (a shorter noise_length in settings)'
+            )
         missing_waveforms.setdefault(why, []).append(f"{'.'.join(key)} ({event_id})")
     if not chosen:
         return None
@@ -329,9 +332,9 @@ def records(
     for trio in chosen.values():
         data.append([lanes.samples(k)[i - before : i + n] for k, i, _ in trio])
         quiet = [lanes.samples(k)[max(first - n, 0) : first] for k, first, _ in trio]
-        # (the median, as a mean would take in a transient; of the samples that
-        # are there)
-        quiet = [x[np.isfinite(x)] for x in quiet]
+        # (the median, as a mean would take in a transient; of the samples after
+        # the last missing one, as after a gap)
+        quiet = [x[np.flatnonzero(np.r_[True, ~np.isfinite(x)])[-1] :] for x in quiet]
         offset.append([np.median(x) if len(x) else 0.0 for x in quiet])
         start.append(trio[0][2])
         used.extend(k for k, *_ in trio)

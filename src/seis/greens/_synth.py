@@ -449,8 +449,9 @@ def _run(
         highest = math.inf
     elif highest > held * (1 + 1e-9):
         raise ValueError(
-            f"store: holds frequencies up to {held:g} Hz, and up to {highest:g} Hz "
-            "are used; compute it with a higher max_frequency or sampling_rate, or "
+            f"store: every block of it that is used must hold all frequencies up to "
+            f"{highest:g} Hz, and one holds up to {held:g} Hz; compute it with a "
+            "higher max_frequency or sampling_rate, or "
             "use lower ones"
         )
     _warn_fine(sources, dt)
@@ -835,6 +836,20 @@ def basis_arrays(
         "components": components,
         "sampling_rate": out["sampling_rate"],
     }
+
+
+def ends(store: Store, points: np.ndarray) -> np.ndarray:
+    """When the store's traces end at each of ``points`` (rows of source depth,
+    receiver depth and distance, m): s after the origin time, of the first of the
+    nodes around it. `basis_arrays()` goes on with their final values."""
+    plan = _Plan(store, points, "linear")
+    out = np.full(plan.block.shape, np.inf)
+    for b in np.unique(plan.block[plan.block >= 0]):
+        here = plan.block == b
+        block = plan.opened(b)
+        end = block.get_array("t0") + labels(block, "time")[-1]
+        out[here] = end[tuple(plan.local[here].T)]
+    return np.where(plan.weight > 0, out, np.inf).min(axis=1)
 
 
 @cite("brune1970")

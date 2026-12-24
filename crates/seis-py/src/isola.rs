@@ -11,8 +11,8 @@
 //! at a time and never holds them all (the callable runs with the GIL, the
 //! search without). Parameters are keyword arguments (``**params``); those
 //! left ``None`` take the Rust defaults (``DEFAULTS``), and
-//! ``check_params(**params)`` checks them without data, with those of the
-//! elementary seismograms, which the Python layer uses. Trial sources
+//! ``check_params(**params)`` checks them without data, with those that only
+//! the Python layer uses. Trial sources
 //! run in parallel on seis's pool; results do not depend on the number of
 //! threads. The outputs are Rust arrays moved into numpy.
 
@@ -106,8 +106,13 @@ enum Shape {
 
 named!(ShapeName, Shape, SHAPES);
 
-/// The parameters of the elementary seismograms, which Python computes.
-struct Seismograms {
+/// The parameters of what Python prepares: the trial positions, the noise
+/// and the elementary seismograms.
+struct Prepared {
+    /// m between the trial positions.
+    horizontal_spacing: f64,
+    /// s before the origin time; four windows if `None`.
+    noise_length: Option<f64>,
     source_time_function: Shape,
     /// s, of a triangle or boxcar.
     source_duration: Option<f64>,
@@ -117,19 +122,26 @@ struct Seismograms {
     receiver_depth: Option<f64>,
 }
 
-settings! { Seismograms {
-    source_time_function as ShapeName, source_duration, datum, receiver_depth,
+settings! { Prepared {
+    horizontal_spacing, noise_length, source_time_function as ShapeName, source_duration,
+    datum, receiver_depth,
 } }
 
-const SEISMOGRAMS: Seismograms = Seismograms {
+const PREPARED: Prepared = Prepared {
+    horizontal_spacing: 1000.0,
+    noise_length: None,
     source_time_function: Shape::Step,
     source_duration: None,
     datum: None,
     receiver_depth: None,
 };
 
-impl Seismograms {
+impl Prepared {
     fn validate(&self) -> PyResult<()> {
+        positive("horizontal_spacing", self.horizontal_spacing).map_err(value_error)?;
+        if let Some(v) = self.noise_length {
+            positive("noise_length", v).map_err(value_error)?;
+        }
         if let Some(d) = self.source_duration {
             positive("source_duration", d).map_err(value_error)?;
         }
@@ -150,17 +162,17 @@ impl Seismograms {
     }
 }
 
-/// Check the parameters of the inversion and of the elementary
-/// seismograms without data: ``TypeError`` for an unknown name,
+/// Check the parameters of the inversion and of what Python prepares
+/// without data: ``TypeError`` for an unknown name,
 /// ``ValueError`` for a bad value.
 #[pyfunction]
 #[pyo3(signature = (**params))]
 fn check_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
-    let (mut p, mut g) = (Params::default(), SEISMOGRAMS);
+    let (mut p, mut g) = (Params::default(), PREPARED);
     apply_with(
         params,
         skip_none(
-            |name| Params::NAMES.contains(&name) || Seismograms::NAMES.contains(&name),
+            |name| Params::NAMES.contains(&name) || Prepared::NAMES.contains(&name),
             |name, v| Ok(p.set(name, v)? || g.set(name, v)?),
         ),
         |name| unexpected_keyword("check_params", name),
@@ -304,7 +316,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     for name in HIDDEN {
         defaults.del_item(name)?;
     }
-    SEISMOGRAMS.dump(&defaults)?;
+    PREPARED.dump(&defaults)?;
     m.add("DEFAULTS", defaults)?;
     Ok(())
 }

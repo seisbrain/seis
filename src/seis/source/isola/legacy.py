@@ -28,14 +28,10 @@ def moment_tensors(
     window_length: float,
     store=None,
     trial_depths: float | Sequence[float] | None = None,
-    horizontal_spacing: float = 1000.0,
     search_radius: float = 0.0,
     time_shift: tuple[float, float] = (-10.0, 10.0),
     mode: str = "deviatoric",
-    mechanism: Sequence[float] | None = None,
     covariance: str = "none",
-    noise_length: float | None = None,
-    n_bootstrap: int = 100,
     seed: int = 0,
     station_settings: pd.DataFrame | None = None,
     settings: Mapping | None = None,
@@ -49,9 +45,9 @@ def moment_tensors(
         The inputs of `seis.source.isola.moment_tensors()`.
     freqmin, freqmax, window_length : float
         The band (Hz) and the length (s) of the records, as there.
-    trial_depths, horizontal_spacing, search_radius, time_shift : optional
+    trial_depths, search_radius, time_shift : optional
         The search, as there.
-    mode, mechanism, covariance, noise_length, n_bootstrap, seed, settings : optional
+    mode, covariance, seed, settings : optional
         The inversion, as there.
 
     Returns

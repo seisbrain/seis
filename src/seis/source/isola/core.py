@@ -44,7 +44,7 @@ MIN_VARIANCE_REDUCTION = 0.5
 CHUNK_BYTES = 256 * 2**20
 
 #: The parameters of the binding that are options of `moment_tensors()`.
-_OPTIONS = ("mode", "mechanism", "time_shift", "covariance", "n_bootstrap", "seed")
+_OPTIONS = ("mode", "time_shift", "covariance", "seed")
 
 SETTINGS = Defaults({k: v for k, v in _isola.DEFAULTS.items() if k not in _OPTIONS})
 """
@@ -53,8 +53,15 @@ those that you change; the [guide](../user-guide/isola.qmd#settings) says what e
 one does.
 """
 
-#: The settings of the elementary seismograms, which are computed here.
-_SEISMOGRAMS = ("source_time_function", "source_duration", "datum", "receiver_depth")
+#: The settings of what is prepared here for the binding's search.
+_PREPARED = (
+    "horizontal_spacing",
+    "noise_length",
+    "source_time_function",
+    "source_duration",
+    "datum",
+    "receiver_depth",
+)
 
 #: The settings that a covariance uses, of those that not all of them use.
 _OF_COVARIANCE = {
@@ -62,7 +69,7 @@ _OF_COVARIANCE = {
     "exponential": ("correlation_time", "covariance_iterations"),
     "toeplitz": ("regularization", "covariance_iterations"),
     "nonstationary": ("moving_window", "regularization", "covariance_iterations"),
-    "noise": ("regularization",),
+    "noise": ("noise_length", "regularization"),
 }
 
 #: The settings of the posterior, which the modes "double_couple" and "fixed"
@@ -99,14 +106,10 @@ def moment_tensors(
     window_length: float,
     store=None,
     trial_depths: float | Sequence[float] | None = None,
-    horizontal_spacing: float = 1000.0,
     search_radius: float = 0.0,
     time_shift: tuple[float, float] = (-10.0, 10.0),
     mode: str = "deviatoric",
-    mechanism: Sequence[float] | None = None,
     covariance: str = "none",
-    noise_length: float | None = None,
-    n_bootstrap: int = 100,
     seed: int = 0,
     station_settings: pd.DataFrame | None = None,
     settings: Mapping | None = None,
@@ -145,28 +148,22 @@ def moment_tensors(
     trial_depths : float or sequence of float, optional
         Depths (m below sea level) that are tried; by default the origin's and
         those 1 to 5 km above and below it.
-    horizontal_spacing : float, default 1000.0
-        Spacing (m) of the trial positions around the epicenter.
     search_radius : float, default 0.0
-        Half the width (m) of the square of these positions; with 0 the epicenter
-        alone.
+        Half the width (m) of the square around the epicenter in which positions
+        are tried; with 0 the epicenter alone.
     time_shift : tuple of float, default (-10.0, 10.0)
-        First and last trial time of the centroid (s after the origin time).
+        First and last trial time (s after the origin time) at which the source
+        starts.
     mode : str, default "deviatoric"
-        What the tensor can be: ``"full"``, ``"deviatoric"`` (no change of
-        volume), ``"double_couple"`` or ``"fixed"``, the ``mechanism`` given, of
-        which only the moment is found.
-    mechanism : sequence of float, optional
-        Strike, dip and rake (degrees) of the mode ``"fixed"``.
+        What the tensor can be: ``"full"``, ``"deviatoric"`` (no change of volume,
+        so no collapse and no explosion), ``"double_couple"``, or ``"fixed"``, the
+        strike, dip and rake of the setting ``mechanism``, of which only the moment
+        is found.
     covariance : str, default "none"
         How the noise of the data is described: ``"none"`` (white noise),
-        ``"noise"`` (from the records before the event), or from the residuals,
+        ``"noise"`` (from the records before the event, four times
+        ``window_length`` of them), or from the residuals,
         ``"exponential"``, ``"toeplitz"`` or ``"nonstationary"``.
-    noise_length : float, optional
-        Seconds before the origin time from which ``covariance="noise"`` takes
-        the noise, best four times ``window_length``.
-    n_bootstrap : int, default 100
-        Number of bootstrap resamples of the stations; 0 for none.
     seed : int, default 0
         Seed of the random numbers.
     station_settings : pandas.DataFrame, optional
@@ -236,14 +233,10 @@ def _moment_tensors(
     window_length,
     store,
     trial_depths,
-    horizontal_spacing,
     search_radius,
     time_shift,
     mode,
-    mechanism,
     covariance,
-    noise_length,
-    n_bootstrap,
     seed,
     station_settings,
     settings,
@@ -256,23 +249,22 @@ def _moment_tensors(
         raise ValueError("give either a velocity_model or a store")
     settings = check_settings(settings, SETTINGS)
     params: dict[str, Any] = dict(
-        mode=mode,
-        mechanism=None if mechanism is None else tuple(map(float, mechanism)),
-        time_shift=tuple(map(float, time_shift)),
-        covariance=covariance,
-        n_bootstrap=n_bootstrap,
-        seed=seed,
-        **settings,
+        mode=mode, time_shift=time_shift, covariance=covariance, seed=seed
     )
+    for name, value in params.items():
+        if value is None:
+            raise ValueError(f"{name}: must not be None")
+    params |= {"time_shift": tuple(map(float, time_shift)), **settings}
     _isola.check_params(**params)
     others = {name for names in _OF_COVARIANCE.values() for name in names}
     others -= {*_OF_COVARIANCE[covariance]}
     check_settings(settings, SETTINGS, others, f"covariance={covariance!r}")
     if mode in ("double_couple", "fixed"):
         check_settings(settings, SETTINGS, _OF_POSTERIOR, f"mode={mode!r}")
-    if mode == "fixed":
-        params["n_bootstrap"] = 0  # (which would find the same mechanism)
-    opts = {k: params.pop(k, SETTINGS[k]) for k in _SEISMOGRAMS}
+    if mode == "fixed":  # (a resample would find the same mechanism)
+        check_settings(settings, SETTINGS, ("n_bootstrap",), f"mode={mode!r}")
+        params["n_bootstrap"] = 0
+    opts = {k: params.pop(k, SETTINGS[k]) for k in _PREPARED}
     freqmin, freqmax = not_negative("freqmin", freqmin), float(freqmax)
     if not freqmin < freqmax:
         raise ValueError(f"freqmin: must be below freqmax, got {freqmin} and {freqmax}")
@@ -282,7 +274,7 @@ def _moment_tensors(
             f"time_shift: must be shorter than window_length ({window_length:g} s), "
             f"got {params['time_shift']}"
         )
-    horizontal_spacing = positive("horizontal_spacing", horizontal_spacing)
+    horizontal_spacing = opts["horizontal_spacing"]
     search_radius = not_negative("search_radius", search_radius)
     if 0 < search_radius < horizontal_spacing:
         raise ValueError(
@@ -290,16 +282,13 @@ def _moment_tensors(
             f"{search_radius} and {horizontal_spacing}"
         )
     if trial_depths is not None:
-        trial_depths = np.unique(np.asarray(trial_depths, dtype=np.float64))
-        if not len(trial_depths) or not np.isfinite(trial_depths).all():
+        depths = np.asarray(trial_depths, dtype=np.float64)
+        if depths.ndim > 1 or not depths.size or not np.isfinite(depths).all():
             raise ValueError("trial_depths: must be one or more finite depths")
-    if (covariance == "noise") != (noise_length is not None):
-        raise ValueError(
-            'noise_length: covariance="noise" needs it, best four times window_length '
-            f"({4 * window_length:g} s), and no other covariance uses it"
-        )
-    if noise_length is not None:
-        noise_length = positive("noise_length", noise_length)
+        trial_depths = np.unique(depths)
+    noise_length = None
+    if covariance == "noise":
+        noise_length = opts["noise_length"] or 4.0 * window_length
     station_settings = C.check_station_settings(station_settings)
     model = None if velocity_model is None else _pairs.model_table(velocity_model)
     lookup = StationLookup(stations)
@@ -335,14 +324,21 @@ def _moment_tensors(
         if rec is None:
             skipped.append(f"{origin.event_id} (no usable station)")
             continue
-        points = C.trial_sources(
-            origin, trial_depths, horizontal_spacing, search_radius
-        )
-        points = points[points["depth"].to_numpy() + rec.stations["top"].min() > 0]
-        if not len(points):
-            skipped.append(f"{origin.event_id} (no trial depth below the model's top)")
+        # (the model's top is the lowest ground of the event's stations)
+        top = 0.0 - rec.stations["top"].min()
+        depths = np.array([origin.depth]) if trial_depths is None else trial_depths
+        if depths[0] <= top:
+            which = "the catalog's depth" if trial_depths is None else "a trial depth"
+            skipped.append(
+                f"{origin.event_id} ({which}, {depths[0]:g} m, is not below the "
+                f"model's top at {top:g} m: give deeper trial_depths, or a higher top "
+                "with the setting datum)"
+            )
             continue
-        points = points.reset_index(drop=True)
+        if trial_depths is None:
+            depths = origin.depth + C.DEPTH_OFFSETS
+            depths = depths[depths > top]
+        points = C.trial_sources(origin, depths, horizontal_spacing, search_radius)
         if store is not None and (
             why := _beyond_store(store, points, rec, opts["datum"])
         ):
@@ -407,6 +403,24 @@ def _beyond_store(store, points: pd.DataFrame, rec, datum: float | None) -> str 
     )
 
 
+def _check_ends(store, points: np.ndarray, until: np.ndarray) -> None:
+    """``ValueError`` if the traces of ``store`` at ``points`` (rows of source
+    depth, receiver depth and distance) end before the window does (``until``, s)
+    and before the slowest S wave of its model, if it has one: the final values that
+    follow would stand for waves."""
+    from seis.greens import _synth
+
+    vs = store.model["vs"]
+    slowest = np.hypot(points[:, 0] - points[:, 1], points[:, 2]) / vs[vs > 0].min()
+    missing = (np.fmin(until, slowest) - _synth.ends(store, points)).max()
+    if missing > 1e-6:
+        held = (store.index["time_max"] - store.index["lead"]).min()
+        raise ValueError(
+            "the store's seismograms end before the S waves: compute it with a "
+            f"duration of {math.ceil(held + missing)} s or more"
+        )
+
+
 def _before_s(rec, origin, model) -> list[str]:
     """The event, if the window ends before the direct S wave can be at one of
     the stations: a straight ray at the fastest S velocity above the source."""
@@ -436,12 +450,16 @@ def _invert(
     rate, ns, motion = rec.sampling_rate, len(rec.stations), rec.motion
     n = rec.data.shape[-1]
     freqmax = float(rec.freqmax.max())
-    if store is None:
-        if freqmax > rate / 4:
-            raise ValueError(
-                f"freqmax must be at most a quarter of the sampling rate ({rate} Hz), "
-                "the flat band of the computed store"
-            )
+    if freqmax > rate / 4:
+        raise ValueError(
+            f"freqmax: can be at most a quarter of the sampling rate, got {freqmax:g} "
+            f"Hz for records of {rate:g} Hz"
+        )
+    if store is not None:
+        pairs = depth[:, None] + top, np.tile(rdepth, (len(depth), 1)), dist
+        until = np.tile(rec.start + (n - 1) / rate, len(depth))
+        _check_ends(store, np.column_stack([x.ravel() for x in pairs]), until)
+    else:
         try:
             store = _pairs.for_pairs(
                 model,
@@ -495,6 +513,8 @@ def _invert(
     noise = rec.noise
     if noise is not None:
         noise = noise - np.median(noise, axis=-1, keepdims=True)
+    if ns == 1:  # (the weight of a single station changes nothing)
+        params = params | {"n_bootstrap": 0}
     return _isola.moment_tensors(
         rec.data - rec.offset[..., None],
         elementary,
@@ -526,21 +546,24 @@ def _event_rows(origin, rec, points, out, opts, mode) -> tuple:
     ill = f"{origin.event_id} (CN {cn:.1f})" if cn > MAX_CONDITION_NUMBER else None
     worst = _worst_stations(rec, out)
     poor = (
-        f"{origin.event_id} (VR {vr:.2f}; worst: {worst})"
+        f"{origin.event_id} ({100 * vr:.0f} %; worst: {worst})"
         if vr < MIN_VARIANCE_REDUCTION
         else None
     )
 
     stats = _posterior(out["samples"], out["probability"], points, out["shifts"])
-    stats["depth"] = _at_least_a_cell(stats["depth"], points["depth"], p)
-    stats["time"] = _at_least_a_cell(stats["time"], out["shifts"], s)
+    solved = np.isfinite(out["correlation"])
+    depth, shift = float(points["depth"][p]), float(out["shifts"][s])
+    depths = points["depth"][solved.any(axis=1)]
+    stats["depth"] = _at_least_a_cell(stats["depth"], depths, depth)
+    shifts = out["shifts"][solved.any(axis=0)]
+    stats["time"] = _at_least_a_cell(stats["time"], shifts, shift)
     oid = T.new_ids(C.PROGRAM, "origin", 1)[0]
     mid = T.new_ids(C.PROGRAM, "magnitude", 1)[0]
     stf = opts["source_time_function"]
     # a triangle or boxcar starts at the time shift: its centroid is half
     # its duration later
     half = 0.0 if stf == "step" else 0.5 * opts["source_duration"]
-    shift = float(out["shifts"][s])
     origin_row = {
         "event_id": origin.event_id,
         "resource_id": oid,
@@ -548,7 +571,7 @@ def _event_rows(origin, rec, points, out, opts, mode) -> tuple:
         "time": origin.time + pd.Timedelta(seconds=shift + half),
         "latitude": float(points["latitude"][p]),
         "longitude": float(points["longitude"][p]),
-        "depth": float(points["depth"][p]),
+        "depth": depth,
         "time_uncertainty": stats["time"],
         "time_confidence_level": ONE_SIGMA if np.isfinite(stats["time"]) else np.nan,
         "depth_uncertainty": stats["depth"],
@@ -573,7 +596,8 @@ def _event_rows(origin, rec, points, out, opts, mode) -> tuple:
         "shortest_period": _period(rec.freqmax.max()),
         "longest_period": _period(rec.freqmin.min()),
     }
-    # a refused double-couple constraint leaves the deviatoric solution
+    # ISOLA (`legacy`) leaves the deviatoric solution where it finds no double
+    # couple
     if mode == "double_couple" and not out["constrained"][p, s]:
         mode = "deviatoric"
     mt = C.moment_tensor(
@@ -588,13 +612,11 @@ def _event_rows(origin, rec, points, out, opts, mode) -> tuple:
         None if stf == "step" else (_STF_TYPES[stf], opts["source_duration"]),
     )
     text = (
-        f"ISOLA variance reduction {vr:.4f}; condition number {cn:.2f}; "
+        f"ISOLA variance reduction {100 * vr:.2f} %; condition number {cn:.2f}; "
         f"trial source {p + 1} of {len(points)}; time shift "
         f"{shift:g} s; stations {data_used['station_count']}; worst fits {worst}"
     )
-    # (the weight of a single station changes nothing)
-    several = data_used["station_count"] > 1
-    if several and (kagan := _bootstrap_kagan(out["bootstrap"], row)) is not None:
+    if (kagan := _bootstrap_kagan(out["bootstrap"], row)) is not None:
         text += f"; bootstrap median Kagan angle {kagan:.1f} deg"
     skip = ("scalar_moment", "moment_magnitude", "iso", "clvd", "double_couple")
     mechanism_row = {
@@ -607,14 +629,13 @@ def _event_rows(origin, rec, points, out, opts, mode) -> tuple:
         ),
         "comments": (text,),
     }
-    solved = np.flatnonzero(np.isfinite(out["correlation"]).any(axis=0))
-    ends = _search_ends(points, p, out["shifts"], s, solved)
+    ends = _search_ends(points, p, out["shifts"], s, solved[p])
     bound = f"{origin.event_id} ({', '.join(ends)})" if ends else None
     return origin_row, magnitude_row, mechanism_row, ill, poor, bound
 
 
 def _worst_stations(rec, out) -> str:
-    """The three used stations of the lowest variance reduction, with it."""
+    """The three used stations of the lowest variance reduction, with it (%)."""
     used = (rec.weights > 0)[..., None]
     data = (used * out["data"] ** 2).sum((1, 2))
     misfit = (used * (out["data"] - out["synthetic"]) ** 2).sum((1, 2))
@@ -622,16 +643,17 @@ def _worst_stations(rec, out) -> str:
         fit = 1.0 - misfit / data  # (-inf of a dead station)
     names = (rec.stations["network"] + "." + rec.stations["station"]).tolist()
     order = [i for i in np.argsort(fit, kind="stable")[:3] if not np.isnan(fit[i])]
-    return ", ".join(f"{names[i]} {fit[i]:.2f}" for i in order)
+    return ", ".join(f"{names[i]} {100 * fit[i]:.0f} %" for i in order)
 
 
 def _search_ends(points: pd.DataFrame, p: int, shifts, s: int, solved) -> list[str]:
     """The ends of the search that trial source ``p`` and time shift ``s``
-    are at, of the time shifts those that have a solution (``solved``); a search
-    of one value has none."""
+    are at. A time is at an end if the one before or after it is outside of the
+    search or has no solution there (``solved``); a search of one value has none."""
     depth = points["depth"].to_numpy()
     ends = []
-    if len(solved) > 1 and s in (solved[0], solved[-1]):
+    around = np.r_[False, solved, False]
+    if len(shifts) > 1 and not (around[s] and around[s + 2]):
         ends.append(f"time shift {shifts[s]:g} s")
     if depth.min() < depth.max() and depth[p] in (depth.min(), depth.max()):
         ends.append(f"depth {depth[p]:g} m")
@@ -653,7 +675,8 @@ def _rows(events: list[tuple]) -> dict[str, pd.DataFrame]:
     )
     _warn.warn_events(
         PoorFitWarning,
-        f"with a variance reduction below {MIN_VARIANCE_REDUCTION:g}",
+        f"with a variance reduction, of all stations together, below "
+        f"{100 * MIN_VARIANCE_REDUCTION:g} %",
         [x for x in poor if x is not None],
     )
 
@@ -712,6 +735,8 @@ def _posterior(samples: dict, probability, points: pd.DataFrame, shifts) -> dict
         errors = samples["tensor"].std(axis=0, ddof=1)
         mws = source.decompose_moment_tensor(samples["tensor"])["moment_magnitude"]
         mw = float(np.nanstd(mws.to_numpy(), ddof=1))
+    # (samples that do not differ measure nothing)
+    errors, mw = np.where(errors > 0, errors, np.nan), mw if mw > 0 else np.nan
     return {"errors": errors, "depth": depth, "time": time, "mw": mw}
 
 
@@ -721,14 +746,14 @@ def _spread(values: np.ndarray, weights: np.ndarray) -> float:
     return float(np.sqrt((weights * (values - mean) ** 2).sum()))
 
 
-def _at_least_a_cell(spread: float, values, best: int) -> float:
+def _at_least_a_cell(spread: float, values, best: float) -> float:
     """``spread``, or if larger the standard deviation of a value anywhere in
-    the cell of ``values[best]``: the spacing of the searched ``values`` there
-    over √12. NaN where one value was searched."""
+    the cell of ``best``: the spacing there of the ``values`` that have a
+    solution, over √12. NaN where one has."""
     nodes = np.unique(values)
     if len(nodes) < 2:
         return np.nan
-    spacing = np.gradient(nodes)[np.searchsorted(nodes, values[best])]
+    spacing = np.gradient(nodes)[np.searchsorted(nodes, best)]
     return float(np.maximum(spread, spacing / math.sqrt(12.0)))
 
 

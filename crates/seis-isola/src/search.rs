@@ -559,6 +559,9 @@ pub fn cell(ev: &Event<'_>, sums: &Sums, t: usize, scoring: Scoring) -> (Cell, O
             let free = solve(&l, 5, b);
             let con = constrain(&free, fit_gram);
             constrained = con.accepted;
+            if !constrained && !ev.legacy {
+                return (Cell::NONE, None);
+            }
             let da: [f64; 6] = std::array::from_fn(|i| con.a[i] - free[i]);
             let kept = form(fit_gram, &free, &free, 5) - form(fit_gram, &da, &da, 5);
             (con.a, (kept.max(0.0) / fit_dd).sqrt())

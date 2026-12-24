@@ -323,7 +323,7 @@ def test_a_store_without_the_band_used_is_refused():
     store = small_store()
     highest = float(store.index["max_frequency"].min())
     at = dict(source_depth=3000.0, receiver_depth=0.0, distance=1000.0, azimuth=0.0)
-    with pytest.raises(ValueError, match=f"up to {highest:g} Hz, and up to"):
+    with pytest.raises(ValueError, match=f"one holds up to {highest:g} Hz"):
         basis_arrays(store, **at, highest=1.1 * highest)
 
 

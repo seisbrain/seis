@@ -16,6 +16,7 @@ from seis import source
 from seis.test import assert_runs_on_seis_pool
 
 M = 1e15 * np.array([0.8, -0.3, -0.5, 0.4, -0.2, 0.6])
+FULL = M + 0.5e15 * np.r_[np.ones(3), np.zeros(3)]
 DEVIATORIC = M - np.r_[np.full(3, M[:3].mean()), np.zeros(3)]
 
 #: Keywords of a noise-free run without uncertainty.
@@ -38,7 +39,9 @@ def best(out):
     return out["tensor"][out["best_point"], out["best_shift"]]
 
 
-@pytest.mark.parametrize(("mode", "truth"), [("full", M), ("deviatoric", DEVIATORIC)])
+@pytest.mark.parametrize(
+    ("mode", "truth"), [("full", FULL), ("deviatoric", DEVIATORIC)]
+)
 def test_noise_free_truth(mode, truth):
     """The best cell is the true source and shift, the tensor exact to
     1e-6 of its norm and VR above 1 - 1e-9."""
@@ -56,6 +59,20 @@ def test_noise_free_truth(mode, truth):
     assert out["probability"].argmax() == np.ravel_multi_index(
         (1, out["best_shift"]), out["probability"].shape
     )
+
+
+def test_no_double_couple():
+    """A trial source and time at which none keeps half of the deviatoric
+    tensor's fit has no solution; ISOLA leaves the deviatoric tensor."""
+    g = elementary_arrays(n_points=1, n_stations=1, seed=6)
+    noise = np.random.default_rng(6).normal(size=(1, 3, 200))
+    kw = dict(
+        mode="double_couple", time_shift=(0.0, 0.0), weights=np.array([[1.0, 0.0, 0.0]])
+    )
+    out = run(noise, g, legacy_isola=True, **kw)
+    assert np.isfinite(out["correlation"]).all() and not out["constrained"].any()
+    with pytest.raises(ValueError, match="a double couple that keeps half of the"):
+        run(noise, g, **kw)
 
 
 def test_double_couple_and_fixed():
@@ -214,7 +231,7 @@ def test_outputs_are_moved_not_copied():
     ("kw", "match"),
     [
         (dict(mode="best"), "mode"),
-        (dict(mode="fixed"), "mechanism: the fixed mode needs one"),
+        (dict(mode="fixed"), 'mechanism: mode="fixed" needs this setting'),
         (dict(mechanism=(1.0, 2.0, 3.0)), "mechanism: has no effect"),
         (dict(covariance="white"), "covariance"),
         (dict(time_shift=(5.0, 1.0)), "in order"),

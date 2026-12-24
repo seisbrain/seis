@@ -104,12 +104,12 @@ impl Params {
             (Mode::Fixed, Some(m)) if m.iter().all(|v| v.is_finite()) => {}
             (Mode::Fixed, _) => {
                 return Err(IsolaError::invalid(
-                    "mechanism: the fixed mode needs one: strike, dip and rake (degrees)",
+                    "mechanism: mode=\"fixed\" needs this setting: strike, dip and rake (degrees)",
                 ));
             }
             (_, Some(_)) => {
                 return Err(IsolaError::invalid(
-                    "mechanism: has no effect but in the fixed mode",
+                    "mechanism: has no effect but with mode=\"fixed\"",
                 ));
             }
             (_, None) => {}
@@ -610,7 +610,14 @@ pub fn run(inp: &Inputs<'_>, source: &mut dyn Elementary, p: &Params) -> Result<
                 .enumerate()
                 .flat_map(|(i, o)| o.cells.iter().enumerate().map(move |(t, c)| (i, t, *c))),
         )
-        .ok_or_else(|| IsolaError::invalid("no trial source and time shift gives a solution"))?;
+        .ok_or_else(|| {
+            IsolaError::invalid(if p.mode == Mode::DoubleCouple {
+                "no trial source and time shift gives a double couple that keeps half of the \
+                 deviatoric tensor's fit"
+            } else {
+                "no trial source and time shift gives a solution"
+            })
+        })?;
         let g = fetch(&ev, source, best.point)?;
         let syn = synthetic(&g, &best.a, shifts[best.shift], n);
         if !last {

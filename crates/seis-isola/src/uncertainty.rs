@@ -232,4 +232,35 @@ mod tests {
         // the coefficients not solved for stay zero
         assert!(s.iter().all(|m| m[0] == 0.0));
     }
+
+    #[test]
+    fn draws_have_the_exact_covariance() {
+        // a draw is a + root L^-T z of independent z: its covariance is
+        // scale L^-T L^-1, which with (G^T G) = L L^T is scale (G^T G)^-1
+        let g: [[f64; 6]; 12] =
+            std::array::from_fn(|i| std::array::from_fn(|k| ((3 * i + 7 * k * k) as f64).sin()));
+        let gram: M6 =
+            std::array::from_fn(|i| g.iter().map(|row| row[i / 6] * row[i % 6]).sum::<f64>());
+        let l = cholesky(&gram, 6).unwrap();
+        // column j: what a unit z_j adds, without its scale
+        let columns: Vec<[f64; 6]> = (0..6)
+            .map(|j| {
+                let mut z = std::array::from_fn(|i| f64::from(i == j));
+                back(&unpack(&pack(&l)), 6, &mut z);
+                z
+            })
+            .collect();
+        for r in 0..6 {
+            for c in 0..6 {
+                // (covariance x G^T G)[r][c]
+                let v: f64 = (0..6)
+                    .map(|k| {
+                        let cov: f64 = columns.iter().map(|x| x[r] * x[k]).sum();
+                        cov * gram[k * 6 + c]
+                    })
+                    .sum();
+                assert_abs_diff_eq!(v, f64::from(r == c), epsilon = 1e-9);
+            }
+        }
+    }
 }

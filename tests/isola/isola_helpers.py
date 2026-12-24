@@ -56,8 +56,7 @@ QUICK = dict(
     trial_depths=DEPTHS,
     window_length=100.0,
     time_shift=(-3.0, 3.0),
-    n_bootstrap=3,
-    settings={"datum": 0.0, "n_samples": 100},
+    settings={"datum": 0.0, "n_bootstrap": 3, "n_samples": 100},
 )
 
 

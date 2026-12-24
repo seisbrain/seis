@@ -40,8 +40,8 @@ USE = ("use_z", "use_n", "use_e")
 
 def run(stream, stations=STATIONS, **kw):
     """The rows of a quick inversion, and the text of its warnings by kind."""
-    kw = {"store": dataset().store, "n_bootstrap": 0} | kw
-    kw["settings"] = {"n_samples": 0} | kw.get("settings", {})
+    kw = {"store": dataset().store} | kw
+    kw["settings"] = {"n_samples": 0, "n_bootstrap": 0} | kw.get("settings", {})
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         out = isola.moment_tensors(
@@ -152,10 +152,10 @@ def test_errors_of_the_centroid_are_not_below_its_grid():
     assert out.origins.iloc[-1][["depth_uncertainty", "time_uncertainty"]].isna().all()
     # a spread over more cells is kept, and the spacing is that at the best
     nodes = np.array([1.0, 2.0, 6.0, 2.0])
-    assert core._at_least_a_cell(9.0, nodes, 0) == 9.0
-    assert core._at_least_a_cell(0.1, nodes, 0) == pytest.approx(1 / np.sqrt(12.0))
-    assert core._at_least_a_cell(0.1, nodes, 3) == pytest.approx(2.5 / np.sqrt(12.0))
-    assert np.isnan(core._at_least_a_cell(np.nan, nodes, 0))
+    assert core._at_least_a_cell(9.0, nodes, 1.0) == 9.0
+    assert core._at_least_a_cell(0.1, nodes, 1.0) == pytest.approx(1 / np.sqrt(12.0))
+    assert core._at_least_a_cell(0.1, nodes, 2.0) == pytest.approx(2.5 / np.sqrt(12.0))
+    assert np.isnan(core._at_least_a_cell(np.nan, nodes, 1.0))
 
 
 def noisy(stream, scale):
@@ -182,7 +182,7 @@ def test_the_stations_that_fit_worst(monkeypatch):
     (comment,) = out.focal_mechanisms["comments"].iloc[0]
     worst = message[message.index("worst: ") + 7 : -1]
     assert f"; worst fits {worst}" in comment
-    fits = [(name, float(vr)) for name, vr in (x.split() for x in worst.split(", "))]
+    fits = [(x.split()[0], float(x.split()[1])) for x in worst.split(", ")]
     assert fits[0] == ("XX.B", -np.inf) and fits[1][0] == "XX.D" and fits[1][1] < 0
     assert len(fits) == 3 and fits == sorted(fits, key=lambda x: x[1])
 
@@ -194,7 +194,7 @@ def test_an_offset_of_the_records_is_no_signal():
     moved = stream.copy()
     for k, tr in enumerate(moved):
         tr.data = tr.data + (-1) ** k * offset
-    for kw in ({}, {"covariance": "noise", "noise_length": 110.0}):
+    for kw in ({}, {"covariance": "noise", "settings": {"noise_length": 110.0}}):
         (a, _), (b, _) = (run(st, **kw) for st in (stream, moved))
         a, b = (
             x.focal_mechanisms["moment_tensor"].iloc[0][0].tensor.model_dump()
@@ -228,7 +228,10 @@ def test_a_record_with_missing_samples_beside_a_whole_one(sensor):
     ("since", "options"),
     [
         (30.0, {}),  # in the window
-        (-5.0, {"covariance": "noise", "noise_length": 10.0}),  # in the noise
+        (
+            -5.0,
+            {"covariance": "noise", "settings": {"noise_length": 10.0}},
+        ),  # in the noise
     ],
 )
 def test_missing_samples_are_a_gap(since, options):
@@ -261,8 +264,8 @@ def test_missing_samples_are_a_gap(since, options):
 
 @pytest.mark.parametrize("missing", [slice(5, 6), slice(0, 40)])
 def test_missing_samples_before_the_origin_time(missing):
-    """They are not in the median. Without any other the offset stays, here
-    none, as in a record that begins at the origin time."""
+    """The median is of those after them, as after a gap. Without any the offset
+    stays, here none, as in a record that begins at the origin time."""
     stream = dataset().stream.copy()
     want, _ = run(stream)
     assert np.ceil((T0 - stream[0].stats.starttime) * RATE) == 40
@@ -271,6 +274,25 @@ def test_missing_samples_before_the_origin_time(missing):
     assert not said
     a, b = (x.focal_mechanisms["moment_tensor"].iloc[0][0].tensor for x in (want, out))
     assert a == b
+
+
+def test_missing_samples_and_a_gap_leave_the_same_offset():
+    """A masked gap and NaN 2 s before the origin time, and a transient after
+    them."""
+    tensors = []
+    for value in (np.nan, np.ma.masked):
+        stream = dataset().stream.copy()
+        for tr in stream:
+            tr.data = np.ma.masked_array(tr.data, False)
+            tr.data[36:38] = value
+            tr.data[38:40] = 1e-5
+            if value is np.nan:
+                tr.data = tr.data.data
+        out, _ = run(stream)
+        tensors.append(out.focal_mechanisms["moment_tensor"].iloc[0][0])
+    a, b = tensors
+    assert a.scalar_moment == pytest.approx(b.scalar_moment, rel=1e-9)
+    assert a.variance_reduction == pytest.approx(b.variance_reduction, rel=1e-9)
 
 
 def test_a_transient_before_the_origin_time_is_no_offset():
@@ -303,7 +325,8 @@ def test_a_station_that_is_not_used_counts_for_nothing(monkeypatch, unused):
     assert out.magnitudes["station_count"].iloc[-1] == 2
     # the Kagan angle of the bootstrap is not told of one station: always 0
     for stations, angle in ((2, True), (1, False)):
-        out, _ = run(stream, station_settings=settings[:stations], n_bootstrap=5)
+        kw = dict(settings={"n_bootstrap": 5})
+        out, _ = run(stream, station_settings=settings[:stations], **kw)
         (comment,) = out.focal_mechanisms["comments"].iloc[0]
         assert ("Kagan" in comment) == angle
 
@@ -358,8 +381,49 @@ def test_a_store_that_does_not_reach_the_band():
     )
     _, said = run(records(), store=store, freqmax=0.45, window_length=40.0)
     (skipped,) = said[EventSkippedWarning]
-    assert "up to 0.2 Hz, and up to 0.45 Hz are used" in skipped
+    assert "hold all frequencies up to 0.45 Hz, and one holds up to 0.2 Hz" in skipped
     assert "a higher max_frequency or sampling_rate" in skipped
+
+
+def test_the_band_is_checked_against_the_records():
+    """Whatever the store holds: a band above their Nyquist frequency would
+    become a high-pass."""
+    store = greens.wholespace.compute(
+        vp=6000.0,
+        vs=3500.0,
+        density=2700.0,
+        source_depths=DEPTHS,
+        distances=np.arange(30e3, 62e3, 1e3),
+        sampling_rate=20.0,
+        duration=60.0,
+    )
+    _, said = run(records(), store=store, freqmax=1.2, window_length=40.0)
+    (skipped,) = said[EventSkippedWarning]
+    assert "at most a quarter of the sampling rate, got 1.2 Hz for" in skipped
+
+
+@pytest.mark.parametrize(("duration", "enough"), [(6.0, False), (25.0, True)])
+def test_a_store_that_ends_before_the_window(duration, enough):
+    """It must hold the slowest S wave of its model: to the farthest station, at
+    59 km, 60 km / 2900 m/s after the origin time, 11 s after P. Both end long
+    before the window does."""
+    store = greens.hspec96.compute(
+        MODEL,
+        source_depths=[8000.0],
+        distances=np.arange(30e3, 62e3, 1e3),
+        sampling_rate=RATE,
+        max_frequency=0.2,
+        duration=duration,
+    )
+    out, said = run(dataset().stream, store=store, trial_depths=8000.0)
+    assert len(out.focal_mechanisms) == enough
+    if enough:
+        want, _ = run(dataset().stream, trial_depths=8000.0)
+        a, b = (x.magnitudes["mag"].iloc[-1] for x in (out, want))
+        assert a == pytest.approx(b, abs=0.002)
+    else:
+        (skipped,) = said[EventSkippedWarning]
+        assert "end before the S waves: compute it with a duration of 11 s" in skipped
 
 
 def test_a_density_in_g_cm3_is_refused():

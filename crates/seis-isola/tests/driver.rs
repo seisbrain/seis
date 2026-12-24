@@ -87,12 +87,10 @@ const TRUTH: [f64; 6] = [0.4, -0.7, 0.3, 0.9, -0.2, 0.5];
 fn recovers_the_truth() {
     let g = elements(5);
     for mode in [Mode::Full, Mode::Deviatoric] {
-        let mut truth = TRUTH;
-        if mode == Mode::Deviatoric {
-            // remove the isotropic part
-            let iso = (truth[0] + truth[1] + truth[2]) / 3.0;
+        let mut truth = TRUTH; // (its trace is 0)
+        if mode == Mode::Full {
             for v in &mut truth[..3] {
-                *v -= iso;
+                *v += 0.5;
             }
         }
         let setup = Setup::new(records(&g, 3, truth, 6, 0.0));

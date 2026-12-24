@@ -70,7 +70,7 @@ THREE_D_ALTERNATIVE = (
 )
 
 
-@takes_settings(SETTINGS)
+@takes_settings(_PH2DT)
 def ph2dt_differential_times(
     catalog,
     stations: StationsLike,
@@ -149,7 +149,7 @@ def ph2dt_differential_times(
 
 
 @cite("paige1982")
-@takes_settings(SETTINGS)
+@takes_settings(_HYPODD)
 def relocate(
     catalog,
     stations: StationsLike,

@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 from seis._seis import catalog as _catalog
-from seis.catalog._magnitudes import DECLUSTER, SETTINGS, of_method
+from seis.catalog._magnitudes import DECLUSTER, of_method
 from seis.citations import cite
 from seis.core import tables as T
 from seis.core._params import takes_settings
@@ -52,7 +52,7 @@ def _events(catalog, *also: str) -> tuple[pd.Index, list[np.ndarray]]:
     "gardner1974",
     "vanstiphout2012",
 )
-@takes_settings(SETTINGS)
+@takes_settings(sum(DECLUSTER.values(), ()))
 def decluster(
     catalog,
     *,

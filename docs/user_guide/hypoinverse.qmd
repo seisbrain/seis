@@ -244,7 +244,7 @@ Each arrival's `time_correction` is its delay (none where 0). A station is named
 
 ## Locate sources near or above the stations {#depth-datum}
 
-A layered or table model (not a gradient model, CRL or CRV, whose depths are below sea level) has no absolute elevation: its top is hung at each event's depth datum, the mean elevation of the closest stations (at or above `ielmin`), and the stations sit on it (station delays stand in for elevation corrections). So shifting every layer of the model changes nothing, and no source can be shallower than `-depth_datum` m below sea level:
+A layered or table model (not a gradient model, CRL or CRV, whose depths are below sea level) has no absolute elevation: its top is hung at each event's depth datum, the mean elevation of the closest stations (at or above `ielmin`), and the stations sit on it (station delays stand in for elevation corrections). So shifting every layer of the model changes nothing. A model that starts above or below the stations is first cut, or its top layer extended, at their mean elevation; else all its layers lie too deep or too shallow. And no source can be shallower than `-depth_datum` m below sea level:
 
 ```{python}
 from seis import core

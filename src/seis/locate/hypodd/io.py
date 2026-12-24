@@ -57,7 +57,6 @@ from seis.locate.hypodd._catalog import (
 from seis.locate.hypodd.core import (
     _HYPODD,
     _PH2DT,
-    SETTINGS,
     THREE_D_ALTERNATIVE,
 )
 from seis.warnings import DataSkippedWarning, MissingStationWarning
@@ -551,7 +550,7 @@ def _with_settings(inp: dict, names) -> dict:
     return out | {"settings": {k: inp[k] for k in names}}
 
 
-@takes_settings(SETTINGS)
+@takes_settings(_PH2DT)
 def write_ph2dt_inp(
     station_file: str,
     phase_file: str,
@@ -621,7 +620,7 @@ def read_hypodd_inp(path=None, *, text: str | None = None) -> dict:
     }
 
 
-@takes_settings(SETTINGS)
+@takes_settings(_HYPODD)
 def write_hypodd_inp(
     files: dict,
     velocity_model: pd.DataFrame | str | os.PathLike,

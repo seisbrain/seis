@@ -33,14 +33,18 @@ change; the [guide](../user-guide/surface.qmd#settings) says what each one does
 and which functions have it.
 """
 
+#: The settings of the functions; `dispersion()` and `sensitivity()` share theirs.
+_DISPERSION = ("spherical",)
+_INVERT = ("spherical", "max_iterations")
+_MEASURE = ("alpha", "min_wavelengths", "source_phase")
+_ENERGY = ("alpha",)
+
 _COLUMNS = ("depth", "vp", "vs", "density")
 
 
-def _settings(settings, function: str, *names: str) -> SimpleNamespace:
-    """Those of `SETTINGS` that the ``function`` has, with the ones given."""
-    unused = SETTINGS.keys() - set(names)
-    given = check_settings(settings, SETTINGS, unused, function)
-    return SimpleNamespace(**SETTINGS | given)
+def _settings(settings, known) -> SimpleNamespace:
+    """`SETTINGS` with those given, of the ``known`` ones."""
+    return SimpleNamespace(**SETTINGS | check_settings(settings, known))
 
 
 def _pair(name: str, values) -> tuple[float, float]:
@@ -77,7 +81,7 @@ def _left_out(total: int, reasons: Mapping[str, int]) -> None:
 def _compute(function, velocity_model, periods, wave, n_modes, settings):
     """The table of what the binding's ``function`` returns, whose arrays are
     by mode and period, and the derivatives by layer too."""
-    chosen = _settings(settings, function.__name__, "spherical")
+    chosen = _settings(settings, _DISPERSION)
     _check_wave(wave)
     given = dict(wave=wave, n_modes=n_modes, spherical=chosen.spherical)
     _surface.check_params(**given)
@@ -115,7 +119,7 @@ def _mode_table(values, periods, depth, wave: str) -> pd.DataFrame:
     "herrmann2013cps", "haskell1953", "dunkin1965", "wittrick1971",
     "schwab1972", "biswas1972",
 )  # fmt: skip
-@takes_settings(SETTINGS)
+@takes_settings(_DISPERSION)
 def dispersion(
     velocity_model,
     periods,
@@ -180,7 +184,7 @@ def dispersion(
     "herrmann2013cps", "haskell1953", "dunkin1965", "wittrick1971",
     "schwab1972", "biswas1972", "novotny1970", "rodi1975", "cercato2007",
 )  # fmt: skip
-@takes_settings(SETTINGS)
+@takes_settings(_DISPERSION)
 def sensitivity(
     velocity_model,
     periods,
@@ -241,7 +245,7 @@ def sensitivity(
 
 
 @cite("herrmann2013cps", "herrmann2002inversion", "valentine2020", "brocher2005")
-@takes_settings(SETTINGS)
+@takes_settings(_INVERT)
 def invert_dispersion(
     curves: pd.DataFrame,
     velocity_model,
@@ -319,7 +323,7 @@ def invert_dispersion(
     More in the
     [guide](../user-guide/surface.qmd#find-s-velocities-from-measured-curves).
     """
-    chosen = _settings(settings, "invert_dispersion", "spherical", "max_iterations")
+    chosen = _settings(settings, _INVERT)
     data = _inversion.check_curves(curves)
     table = _layer_table(velocity_model, _COLUMNS, program="seis.surface")
     dispersion(  # (checks the model)
@@ -417,7 +421,7 @@ def _filtered(found, periods, velocities, alpha):
 
 
 @cite("dziewonski1969", "herrmann1973", "levshin1992", "bensen2007", "lin2008")
-@takes_settings(SETTINGS)
+@takes_settings(_MEASURE)
 def measure_dispersion(
     waveforms,
     periods,
@@ -509,9 +513,7 @@ def measure_dispersion(
 
     More in the [guide](../user-guide/surface.qmd#measure-curves-from-earthquakes).
     """
-    options = _settings(
-        settings, "measure_dispersion", "alpha", "min_wavelengths", "source_phase"
-    )
+    options = _settings(settings, _MEASURE)
     if velocity_model is None and (settings or {}).get("source_phase") is not None:
         raise ValueError(
             "settings: 'source_phase' has no effect without velocity_model"
@@ -575,7 +577,7 @@ def measure_dispersion(
 
 
 @cite("dziewonski1969", "herrmann1973")
-@takes_settings(SETTINGS)
+@takes_settings(_ENERGY)
 def dispersion_energy(
     waveforms,
     periods,
@@ -635,7 +637,7 @@ def dispersion_energy(
 
     More in the [guide](../user-guide/surface.qmd#measure-curves-from-earthquakes).
     """
-    alpha = _settings(settings, "dispersion_energy", "alpha").alpha
+    alpha = _settings(settings, _ENERGY).alpha
     velocities = numbers("velocities", velocities)
     if len(velocities) < 2 or (np.diff(velocities) <= 0).any():
         raise ValueError("velocities: must be two or more, increasing")

@@ -748,7 +748,7 @@ impl Event<'_, '_> {
                     eigtol: dam.eigtol,
                     damp,
                     final_step: done,
-                    sigma_sq: cfg.reading_error.powi(2) + cfg.rms_error_factor * rms * rms,
+                    sigma_sq: cfg.pick_uncertainty.powi(2) + cfg.rms_error_factor * rms * rms,
                 };
                 let step = hysol(&rows, &rhs, n, &params);
                 y = step.y;

@@ -38,6 +38,9 @@ from seis.greens._store import (
 )
 from seis.warnings import RiskySettingWarning
 
+#: The settings of `basis_seismograms()`.
+_BASIS = ("interpolation",)
+
 SETTINGS = Defaults({"interpolation": "linear", "channel_prefix": "XX"})
 """
 The ``settings`` of `seismograms()` and `basis_seismograms()` and their defaults:
@@ -528,9 +531,9 @@ def _geometry(sources: list[Source], table: pd.DataFrame):
     return dist, az, baz  # (station, source)
 
 
-def _settings(settings, unused=(), given="") -> dict:
-    """`SETTINGS` with those given."""
-    out = SETTINGS | check_settings(settings, SETTINGS, unused, given)
+def _settings(settings, known) -> dict:
+    """`SETTINGS` with those given, of the ``known`` ones."""
+    out = SETTINGS | check_settings(settings, known)
     _option("interpolation", out["interpolation"], ("linear", "nearest"))
     return out
 
@@ -641,7 +644,7 @@ def seismograms(
 
     More in the [guide](../user-guide/greens.qmd#compute-seismograms).
     """
-    interpolation, prefix = _settings(settings).values()
+    interpolation, prefix = _settings(settings, SETTINGS).values()
     _option("quantity", quantity, MOTION)
     _option("components", components, ("ZNE", "ZRT"))
     if not isinstance(prefix, str) or len(prefix) != 2:
@@ -839,7 +842,7 @@ def basis_arrays(
 
 
 @cite("brune1970")
-@takes_settings(SETTINGS)
+@takes_settings(_BASIS)
 def basis_seismograms(
     store: Store,
     location,
@@ -924,8 +927,7 @@ def basis_seismograms(
 
     More in the [guide](../user-guide/greens.qmd#invert-for-a-moment-tensor).
     """
-    unused = ["channel_prefix"]
-    interpolation = _settings(settings, unused, "basis_seismograms()")["interpolation"]
+    interpolation = _settings(settings, _BASIS)["interpolation"]
     if isinstance(location, Source):
         src = location
     elif isinstance(location, tuple):

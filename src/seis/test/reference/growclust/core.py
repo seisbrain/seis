@@ -15,6 +15,7 @@ from obspy.core.event import OriginUncertainty, QuantityError
 
 import seis
 from seis.core import to_catalog
+from seis.core._params import takes_settings
 from seis.core._relative import (
     check_differential_times,
     event_numbers,
@@ -388,6 +389,7 @@ def control_file(max_depth: float, max_distance: float, values: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+@takes_settings((*CONTROL, *NAMELIST))
 def relocate(
     catalog: Catalog,
     stations: seis.Inventory | Inventory | pd.DataFrame,

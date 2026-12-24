@@ -18,7 +18,6 @@ use seis_check::{CheckError, Kind, finite, not_nan};
 use seis_core::frame::LocalFrame;
 use seis_core::geom;
 use seis_core::lsqr::{LsqrOptions, SparseMatrix, lsqr_op};
-use seis_core::units::in_m;
 
 use crate::cluster::{DataTypes, cluster_events};
 use crate::data::{
@@ -388,7 +387,8 @@ pub enum EventStatus {
     /// Data, but no pair with enough to link it into a cluster (`min_obs`) (6).
     Isolated = 6,
     /// Lost all its data to the residual and distance cutoffs, or because
-    /// their weights were below 1e-5 ([`MIN_DATA_WEIGHT`]) (7).
+    /// their weights were below 1e-5 ([`MIN_DATA_WEIGHT`]), or has fewer than
+    /// 4 at the end (7).
     RemovedByCutoff = 7,
     /// Relocated above the surface and removed (IAQ = 1) (8).
     AirQuake = 8,
@@ -398,6 +398,9 @@ pub enum EventStatus {
     /// the cluster (as an air quake or by losing its own data), not to the
     /// cutoffs (10).
     PartnersRemoved = 10,
+    /// Moved so far that the local projection has no latitude and longitude
+    /// for it, and removed (11).
+    Lost = 11,
 }
 
 impl EventStatus {
@@ -1409,15 +1412,10 @@ fn relocate_cluster(
                 let before_pos = state.pos.clone();
                 let before_tau = state.tau.clone();
                 let cnd = solve_iteration(&obs, &ray_of, &rays, &w, &mut state, set, cfg)?;
-                if let Some(k) = (0..n).find(|&k| state.active[k] && !frame.maps(state.pos[k])) {
-                    return Err(Error::Numerical(format!(
-                        "event {} moved to ({:.0}, {:.0}) m, beyond the range of the local \
-                         projection",
-                        ev.id[members[k]],
-                        in_m(state.pos[k][0]),
-                        in_m(state.pos[k][1])
-                    )));
-                }
+                // Events too far away for a latitude and longitude.
+                let lost: Vec<usize> = (0..n)
+                    .filter(|&k| state.active[k] && !frame.maps(state.pos[k]))
+                    .collect();
                 // Air quakes.
                 let aq: Vec<usize> = (0..n)
                     .filter(|&k| state.active[k] && state.pos[k][2] < 0.0)
@@ -1436,12 +1434,18 @@ fn relocate_cluster(
                 log.cc_pct.push(cc_pct);
                 log.airquakes.push(aq.len() as i64);
                 log.cnd.push(cnd);
-                if cfg.remove_airquakes && !aq.is_empty() {
-                    // Undo, drop the air quakes and repeat the iteration.
+                if !lost.is_empty() || cfg.remove_airquakes && !aq.is_empty() {
+                    // Undo, drop these events and repeat the iteration. Beside
+                    // a lost event, air quakes may be its doing: they stay.
                     state.pos = before_pos;
                     state.tau = before_tau;
-                    for &k in &aq {
-                        state.deactivate(k, EventStatus::AirQuake);
+                    let (gone, status) = if lost.is_empty() {
+                        (&aq, EventStatus::AirQuake)
+                    } else {
+                        (&lost, EventStatus::Lost)
+                    };
+                    for &k in gone {
+                        state.deactivate(k, status);
                         state.just_removed[k] = true;
                     }
                     log.successful.push(successful as i64);
@@ -1538,6 +1542,25 @@ fn relocate_cluster(
                 last_weights = Some(w);
                 break;
             }
+        }
+    }
+
+    // Place and time are four unknowns: an event that fewer times hold is not
+    // relocated, and its times no longer hold the others.
+    loop {
+        let mut times = vec![0; n];
+        for (_, o) in obs.iter().enumerate().filter(|(l, o)| state.usable(*l, o)) {
+            times[o.ev1] += 1;
+            times[o.ev2] += 1;
+        }
+        let few: Vec<usize> = (0..n)
+            .filter(|&k| state.active[k] && times[k] < 4)
+            .collect();
+        for &k in &few {
+            state.deactivate(k, EventStatus::RemovedByCutoff);
+        }
+        if few.is_empty() {
+            break;
         }
     }
 
@@ -3258,7 +3281,7 @@ mod tests {
     }
 
     #[test]
-    fn events_leaving_the_projection_fail_their_cluster() {
+    fn events_leaving_the_projection_are_left_out() {
         // Fuzz regression: four cross-correlation times of four events at
         // one station, under-determined, moved an event 23 500 km north,
         // which had no latitude, yet was reported as relocated.
@@ -3300,15 +3323,9 @@ mod tests {
                 assert!(r.events.lat[i].is_finite() && r.events.lon[i].is_finite());
             }
         }
+        assert!(r.events.status.contains(&EventStatus::Lost.code()));
         assert_eq!(r.clusters.status, vec![cluster_status::FAILED]);
-        // positions in m, as everywhere in seis's API
-        let message = &r.clusters.message[0];
-        assert!(
-            message.starts_with("numerical failure: event 1 moved to (")
-                && message.ends_with(") m, beyond the range of the local projection"),
-            "{:?}",
-            r.clusters
-        );
+        assert_eq!(r.clusters.message[0], "none of its 4 events was relocated");
     }
 
     #[test]

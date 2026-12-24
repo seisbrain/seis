@@ -18,14 +18,13 @@ from seis.warnings import FitFailedWarning, RiskySettingWarning
 #: The parameters of the bindings that are options of the functions.
 _OPTIONS = ("lag_window", "side", "max_dvv", "window_length", "freqmin", "freqmax")
 
-SETTINGS = Defaults(
-    {
-        name: value
-        for of_method in _dvv.DEFAULTS.values()
-        for name, value in of_method.items()
-        if name not in _OPTIONS
-    }
-)
+#: The settings of each method.
+_OF_METHOD = {
+    method: {k: v for k, v in defaults.items() if k not in _OPTIONS}
+    for method, defaults in _dvv.DEFAULTS.items()
+}
+
+SETTINGS = Defaults({k: v for of in _OF_METHOD.values() for k, v in of.items()})
 """
 The ``settings`` of the four functions and their defaults. Give only those that
 you change; the [guide](../user-guide/dvv.qmd#settings) says what each one does
@@ -51,8 +50,7 @@ def _measure(
     method, reference, current, zero_lag, settings, lag_window, **options
 ) -> pd.DataFrame:
     """The table of ``method``, a function of the binding."""
-    unused = SETTINGS.keys() - _dvv.DEFAULTS[method].keys()
-    params = options | check_settings(settings, SETTINGS, unused, method)
+    params = options | check_settings(settings, _OF_METHOD[method])
     params["lag_window"] = tuple(float(lag) for lag in lag_window)
     _dvv.check_params(method, **params)
     one, lanes = (_lanes.lanes(given, lags=True) for given in (reference, current))
@@ -137,7 +135,7 @@ def _measure(
 
 
 @cite("snieder2002", "lobkis2003", "sensschonfelder2006", "weaver2011")
-@takes_settings(SETTINGS)
+@takes_settings(_OF_METHOD["stretching"])
 def stretching(
     reference,
     current,
@@ -212,7 +210,7 @@ def stretching(
 
 
 @cite("snieder2002", "poupinet1984", "clarke2011", "lecocq2014")
-@takes_settings(SETTINGS)
+@takes_settings(_OF_METHOD["mwcs"])
 def mwcs(
     reference,
     current,
@@ -278,7 +276,7 @@ def mwcs(
 
 
 @cite("snieder2002", "mikesell2015", "cespedes1995")
-@takes_settings(SETTINGS)
+@takes_settings(_OF_METHOD["wcc"])
 def wcc(
     reference,
     current,
@@ -341,7 +339,7 @@ def wcc(
 
 
 @cite("snieder2002", "hale2013", "mikesell2015")
-@takes_settings(SETTINGS)
+@takes_settings(_OF_METHOD["dtw"])
 def dtw(
     reference,
     current,

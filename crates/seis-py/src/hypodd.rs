@@ -972,11 +972,15 @@ fn event_status(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
         ),
         (
             EventStatus::RemovedByCutoff,
-            "the schedule removed all its differential times",
+            "the schedule left it fewer than 4 differential times",
         ),
         (EventStatus::AirQuake, "relocated above the surface"),
         (EventStatus::ClusterFailed, "its cluster failed"),
         (EventStatus::PartnersRemoved, "no linked events left"),
+        (
+            EventStatus::Lost,
+            "moved thousands of kilometres: too few or contradictory times",
+        ),
     ] {
         d.set_item(s.code(), name)?;
     }

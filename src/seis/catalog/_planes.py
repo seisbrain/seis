@@ -105,7 +105,7 @@ def _with_level(table: pd.DataFrame, params: dict) -> pd.DataFrame:
 
 
 @cite("truttmann2023")
-@takes_settings(SETTINGS)
+@takes_settings(EVENT_PLANES)
 def event_planes(
     catalog,
     *,
@@ -187,13 +187,12 @@ def event_planes(
 
     More in the [guide](../user-guide/catalog.qmd#planes).
     """
-    known = {name: SETTINGS[name] for name in EVENT_PLANES}
     params = dict(
         max_time_separation=max_time_separation,
         min_events=min_events,
         n_trials=n_trials,
         seed=seed,
-        **check_settings(settings, known),
+        **check_settings(settings, EVENT_PLANES),
     )
     _catalog.check_planes_params(max_separation, **params)
     timed = ("time",) if max_time_separation < np.inf else ()
@@ -206,7 +205,7 @@ def event_planes(
 
 
 @cite("sawaki2025", "campello2013", "hennig2007", "ouillon2008")
-@takes_settings(SETTINGS)
+@takes_settings(FAULT_PLANES)
 def fault_planes(
     catalog,
     *,
@@ -297,14 +296,13 @@ def fault_planes(
 
     More in the [guide](../user-guide/catalog.qmd#faults).
     """
-    known = {name: SETTINGS[name] for name in FAULT_PLANES}
     params = dict(
         max_neighbors=max_neighbors,
         max_separation=max_separation,
         min_events=min_events,
         n_trials=n_trials,
         seed=seed,
-        **check_settings(settings, known),
+        **check_settings(settings, FAULT_PLANES),
     )
     _catalog.check_faults_params(**params)
     events, columns = _located(catalog, horizontal_uncertainty, depth_uncertainty)

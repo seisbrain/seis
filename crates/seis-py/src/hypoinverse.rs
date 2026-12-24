@@ -327,7 +327,7 @@ impl PyCrustModel {
 // ``TrialDepths``); ``ielmin`` is metres in the crate too.
 settings! { Config {
     trial_depths as TrialDepths, fix_depth, "min_picks" => min_stations,
-    "pick_uncertainty" => reading_error,
+    "pick_uncertainty" => pick_uncertainty,
     "full_weight_distance" => distance_weighting.cutoff as Metres,
     "itrdis" => distance_weighting.start_iteration,
     "disw1" => distance_weighting.factor1, "disw2" => distance_weighting.factor2,

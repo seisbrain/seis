@@ -6,6 +6,7 @@ others: what one gives, the next takes, and the end is near the truth.
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 import pytest
 from surface_helpers import correlations, curve, pulse
 
@@ -31,21 +32,34 @@ def network():
     return ex, ex.catalog.picks.drop(columns="event_id")
 
 
-def made_by(result) -> dict:
-    """How many preferred origins each program made."""
+def origins_of(result, program: str) -> pd.DataFrame:
+    """The preferred origins that ``program`` made."""
     origins = result.origins.query("preferred")
-    return origins["method_id"].str.rsplit("/", n=1).str[-1].value_counts().to_dict()
+    return origins[origins["method_id"].str.endswith(f"/{program}")]
 
 
-def misses(result, truth) -> np.ndarray:
-    """How far (m) the preferred epicentres are from those of the true events
-    next in time."""
-    o = result.origins.query("preferred")
-    apart = np.abs(o["time"].to_numpy()[:, None] - truth["time"].to_numpy())
+def misses(origins, truth) -> pd.DataFrame:
+    """How far the ``origins`` are to the north, east and down (m) and in time
+    (s) from the true events next in time, each from another one."""
+    apart = np.abs(origins["time"].to_numpy()[:, None] - truth["time"].to_numpy())
     true = truth.iloc[apart.argmin(axis=1)]
-    return geo.gps2dist_azimuth(
-        o["latitude"], o["longitude"], true["latitude"], true["longitude"]
-    )[0]
+    assert true.index.is_unique
+    distance, azimuth, _ = geo.gps2dist_azimuth(
+        true["latitude"], true["longitude"], origins["latitude"], origins["longitude"]
+    )
+    azimuth = np.radians(azimuth)
+    return pd.DataFrame({
+        "north": distance * np.cos(azimuth),
+        "east": distance * np.sin(azimuth),
+        "down": origins["depth"].to_numpy() - true["depth"].to_numpy(),
+        "time": apart.min(axis=1) / np.timedelta64(1, "s"),
+    })  # fmt: skip
+
+
+def assert_near(origins, truth, metres: float, seconds: float) -> None:
+    off = misses(origins, truth)
+    assert off[["north", "east", "down"]].abs().to_numpy().max() < metres
+    assert off["time"].max() < seconds
 
 
 def test_picks_to_mechanisms(network):
@@ -60,9 +74,9 @@ def test_picks_to_mechanisms(network):
         )
     solved = hash.focal_mechanisms(moved, ex.inventory, ex.model)
     assert len(found.events) == len(ex.truth)
-    assert made_by(located) == {"hypoinverse": len(ex.truth)}
-    assert made_by(moved)["growclust"] >= 0.8 * len(ex.truth)
-    assert misses(moved, ex.truth).max() < 500
+    assert len(origins_of(located, "hypoinverse")) == len(ex.truth)
+    assert len(origins_of(moved, "growclust")) == len(ex.truth) - 2
+    assert_near(moved.origins.query("preferred"), ex.truth, 100, 0.01)
     best = solved.focal_mechanisms.query("preferred")
     assert len(best) == len(ex.truth)
     off = source.kagan_angle(
@@ -78,8 +92,9 @@ def test_picks_to_double_differences(network):
     located = hypo.locate(found, ex.inventory, ex.model)
     times = hdd.ph2dt_differential_times(located, ex.inventory)
     moved = hdd.relocate(located, ex.inventory, ex.model, differential_times=times)
-    assert made_by(moved) == {"hypodd": len(ex.truth)}
-    assert misses(moved, ex.truth).max() < 500
+    origins = origins_of(moved, "hypodd")
+    assert len(origins) == len(ex.truth)
+    assert_near(origins, ex.truth, 50, 0.01)
 
 
 def test_records_to_more_events():
@@ -96,8 +111,15 @@ def test_records_to_more_events():
     times = wf.correlation_differential_times(found, records)
     with pytest.warns(LocationFailedWarning, match="no pair with min_obs"):
         moved = hdd.relocate(found, ex.inventory, ex.model, differential_times=times)
-    assert len(found.events) > 2 * len(ex.catalog.events)
-    assert made_by(moved)["hypodd"] > 2 * len(ex.catalog.events)
+    known = len(ex.catalog.events)
+    before = misses(found.origins.query("preferred"), ex.truth)
+    assert len(before) > 3 * known
+    assert before["time"].max() < 0.1
+    after = misses(origins_of(moved, "hypodd"), ex.truth)
+    assert len(after) > 2.5 * known
+    # (The places are relative to each other: the swarm as a whole stays off.)
+    axes = ["north", "east", "down"]
+    assert (after[axes].std() < 0.5 * before[axes].std()).all()
     clusters = catalog.decluster(found)
     assert len(clusters) == len(found.events)
 
@@ -111,7 +133,11 @@ def test_records_to_magnitudes():
     np.testing.assert_allclose(parameters["mw"], ex.truth["mw"], atol=0.02)
     np.testing.assert_allclose(parameters["fc"], ex.truth["fc"], rtol=0.02)
     out = source.spectral_magnitudes(ex.catalog, fits)
-    assert {"Mw", "Me"} <= set(out.magnitudes["magnitude_type"])
+    given = out.magnitudes.pivot(
+        index="event_id", columns="magnitude_type", values="mag"
+    ).loc[parameters["event_id"]]
+    np.testing.assert_allclose(given["Mw"], parameters["mw"])
+    np.testing.assert_allclose(given["Me"], parameters["me"])
 
 
 def test_noise_to_a_velocity_profile():
@@ -162,4 +188,5 @@ def test_a_catalog_to_its_statistics():
     found = parameters.set_index("parameter")
     for name in ("alpha", "p", "q", "gamma"):
         assert found["lower"][name] < truth[name] < found["upper"][name]
+        assert found["value"][name] == pytest.approx(truth[name], rel=0.2)
     assert abs(chances["background_probability"].mean() - background) < 0.1

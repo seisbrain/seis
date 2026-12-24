@@ -255,15 +255,17 @@ def _likeness(
     """The event of a detector that a detected ``window`` is most like, its
     correlation with it, and its magnitude with the uncertainty. ``noise`` is the
     energy of the noise in a window, NaN if that is not known."""
-    known, energy = detectors.waveforms[number], float((window**2).sum())
+    known = detectors.waveforms[number]
     events = detectors.events[detectors.events["detector"] == number]
-    cc = np.tensordot(known, window) / np.sqrt((known**2).sum(axis=(1, 2)) * energy)
+    energies, energy = (known**2).sum(axis=(1, 2)), float((window**2).sum())
+    cc = np.tensordot(known, window) / np.sqrt(energies * energy)
     best = int(np.abs(cc).argmax())
-    # (at most what is outside the subspace: what is in it is signal)
-    noise = np.fmin(noise, (1.0 - statistic) * energy)
-    signal = energy - noise
-    larger = np.sqrt(signal) / events["amplitude"].to_numpy()
-    magnitude = events["magnitude"].to_numpy() + np.log10(larger)
+    # The signal is what the noise leaves, but at least the energy in the subspace
+    # times the share of signal in the known event: that event has its own magnitude.
+    share = events["amplitude"].to_numpy() ** 2 / energies
+    signal = np.maximum(np.fmax(energy - noise, 0.0), statistic * energy * share)
+    larger = 0.5 * np.log10(signal / (energies * share))
+    magnitude = events["magnitude"].to_numpy() + larger
     weight = np.where(np.isfinite(magnitude), cc**2, 0.0)
     if not weight.any():
         return events["event_id"].iloc[best], cc[best], np.nan, np.nan
@@ -272,9 +274,9 @@ def _likeness(
     # The energy of noise of n independent samples has a variance of 2 / n of its
     # square, and twice the product of signal and noise one of 4 / n of the energies
     # of both. The uncertainty is what one standard deviation more of signal adds.
-    law, ratio = detectors._laws[number], noise / signal
+    law, ratio = detectors._laws[number], np.maximum(energy / signal, 1.0) - 1.0
     more = np.sqrt(4.0 * ratio / law.dimension + 2.0 * ratio**2 / law.samples)
-    error = 0.5 * np.log10(1.0 + more)
+    error = np.nansum(weight * 0.5 * np.log10(1.0 + more))
     return (
         events["event_id"].iloc[best],
         cc[best],

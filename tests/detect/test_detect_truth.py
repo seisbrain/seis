@@ -301,6 +301,9 @@ def test_a_known_event_in_noise():
     assert made.events["amplitude"][0] == pytest.approx(np.linalg.norm(weak), rel=0.05)
     (found,) = detect.scan(record(10.0, start=pick + day), made).itertuples()
     assert found.magnitude == pytest.approx(known + 1.0, abs=0.03)
+    # The event itself has its own magnitude: the noise is taken off both sides.
+    (found,) = detect.scan(record(1.0), made).itertuples()
+    assert found.magnitude == pytest.approx(known, abs=1e-9)
     # Without a whole window before the event nothing is known of the noise.
     short = record(1.0).select(time=(pick - pd.Timedelta(seconds=2), None))
     made = dh.make(ex.catalog, short)

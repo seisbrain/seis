@@ -542,22 +542,22 @@ def measure(waves, periods, wanted, distance, options, reference) -> SimpleNames
     why[:] = ""
     why[ask < omega[0]], why[ask > omega[-1]] = curve.ends
 
-    # A filter averages the arrival time over its band, a Gaussian of variance
-    # band²/2 in power: that adds a quarter of band² times the curvature.
-    reach = np.minimum(reach, 2.0 * band)
+    # Where the curve bends, the maximum of an envelope is late by half the curvature
+    # over the envelope's squared width.
+    reach, width = np.minimum(reach, 3.0 * band), found.width[chain]
     lower, upper = (np.interp(omega + s * reach, omega, time) for s in (-1, 1))
-    added = (lower - 2.0 * time + upper)[wide] * (0.5 * band[wide] / reach[wide]) ** 2
-    added = np.interp(omega, omega[wide], added)
+    late = 0.5 * (lower - 2.0 * time + upper)[wide] / (reach * width)[wide] ** 2
+    late = np.interp(omega, omega[wide], late)
 
     # noise, or other waves, as a share of the wave
     near = np.abs(omega[:, None] - omega) <= band[:, None]
     other = np.sqrt(4.0 / 3.0 * (near @ curve.odd**2) / near.sum(axis=1))
     other = np.fmax(other, 1.0 / found.snr[chain])
-    error = other * band * found.width[chain] ** 2 / np.sqrt(2.0)
+    error = other * band * width**2 / np.sqrt(2.0)
     source = options.source_error * 2.0 * np.pi / omega
-    error = np.sqrt(error**2 + added**2 + source**2)
+    error = np.sqrt(error**2 + late**2 + source**2)
 
-    time_at = np.interp(ask, omega, time - added)
+    time_at = np.interp(ask, omega, time - late)
     out.velocity[0] = distance / time_at
     out.uncertainty[0] = out.velocity[0] * np.interp(ask, omega, error) / time_at
     out.snr = np.interp(ask, omega, found.snr[chain])

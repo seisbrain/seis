@@ -348,6 +348,24 @@ def test_the_stated_uncertainty_is_the_scatter(model, truth, share, least):
         assert np.mean(np.abs(ratio) < 2.0) > 0.88
 
 
+@pytest.mark.parametrize("slope", [0.0, 900.0, -900.0])
+@pytest.mark.parametrize("bend", [1500.0, -1500.0])
+def test_the_width_of_the_filter_is_taken_out(slope, bend):
+    """Of a wave whose arrival time is a parabola in frequency."""
+    f, middle, distance = np.fft.rfftfreq(8192, 1.0), 2.0 * np.pi / 15.0, 1500e3
+    w = 2.0 * np.pi * f - middle
+    phase = 500.0 * w + slope * w**2 / 2.0 + bend * w**3 / 6.0
+    band = np.clip((f - 0.01) * 100, 0, 1) * np.clip((0.3 - f) * 20, 0, 1)
+    waves = correlations(np.fft.irfft(band * np.exp(-1j * phase)), first=0)
+    got = surface.measure_dispersion(
+        waves, PERIODS[2:7], distance=distance, velocities=(1500.0, 9000.0)
+    )
+    w = 2.0 * np.pi / got.period - middle
+    arrival = 500.0 + slope * w + bend * w**2 / 2.0
+    assert len(got) == 5
+    np.testing.assert_allclose(distance / got.velocity, arrival, rtol=0, atol=0.2)
+
+
 def test_one_side_of_a_correlation(truth):
     """Without the other side: as it is, with the same result."""
     x = pulse(truth, 400e3)
@@ -784,9 +802,13 @@ def test_any_record_has_a_sound_curve_or_none(
     assert (np.isfinite(got.uncertainty) & (got.uncertainty >= 0.0)).all()
     assert (np.isfinite(got.velocity) & (got.velocity > 0.0)).all()
     got = got[got.velocity_type == "group"]
-    # only the correction for the filter's width leads out of the range searched
-    beyond = got.velocity - got.velocity.clip(2000.0, 5000.0)
-    assert (beyond.abs() <= 2.0 * got.uncertainty).all()
+    # out of the times searched lead only the correction for the filter's width, which
+    # the uncertainty covers, and half a sample of the filtered waves, which have at
+    # least four in a period
+    time = distance / got.velocity
+    beyond = time - time.clip(distance / 5000.0, distance / 2000.0)
+    error = time * got.uncertainty / got.velocity
+    assert (beyond.abs() <= error + got.period / 8.0).all()
 
 
 # ---------------------------------------------------------------------- energy

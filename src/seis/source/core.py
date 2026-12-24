@@ -439,7 +439,7 @@ def decompose_moment_tensor(moment_tensor) -> pd.DataFrame:
     if isinstance(moment_tensor, pd.DataFrame):
         names = ["m_rr", "m_tt", "m_pp", "m_rt", "m_rp", "m_tp"]
         require_columns(moment_tensor, names, "moment_tensor")
-        moment_tensor = moment_tensor[names]
+        moment_tensor = np.column_stack([floats(moment_tensor[n], n) for n in names])
     m = np.asarray(moment_tensor, dtype=np.float64)
     if m.ndim == 0 or m.shape[-1] != 6:
         raise ValueError(
@@ -860,8 +860,8 @@ def fit_spectra(
         ``quality_factor`` and ``apparent_stress`` (Pa), each with its
         ``<name>_lower_uncertainty`` and ``<name>_upper_uncertainty`` (NaN for a
         fixed one): the formal errors of the least squares, which weight the
-        averages. The values scatter 2 to 5 times as much. A `FitFailedWarning`
-        names the fits that failed.
+        averages. In made-up fits the values scatter 2 to 5 times as much. A
+        `FitFailedWarning` names the fits that failed.
 
     Examples
     --------

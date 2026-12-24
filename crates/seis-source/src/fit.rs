@@ -696,6 +696,7 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
     let spreading = p.spreading();
     let (mut f, mut y, mut w, mut g, mut u, mut un) =
         (vec![], vec![], vec![], vec![], vec![], vec![]);
+    let mut end = 0;
     for (k, &fk) in x.frequency.iter().enumerate() {
         let (s, wk) = (x.signal[[i, k]], x.weight[[i, k]]);
         let wk = match p.weighting {
@@ -716,6 +717,9 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
         g.push(gk);
         u.push(s);
         un.push(x.noise[[i, k]]);
+        if x.weight[[i, k]] > WEIGHT_CUT && x.noise[[i, k]].is_finite() {
+            end = f.len();
+        }
     }
     let n = f.len();
     if n < 4 {
@@ -761,7 +765,6 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
     // Radiated energy, with the noise energy subtracted. Beyond the last
     // frequency with a weight there is noise only, which exp(2π f t*) raises
     // over the energy of the source.
-    let end = w.iter().rposition(|&v| v > WEIGHT_CUT).map_or(0, |k| k + 1);
     let band: Vec<usize> = (0..end).filter(|&k| un[k].is_finite()).collect();
     let pick = |v: &[f64]| band.iter().map(|&k| v[k]).collect::<Vec<f64>>();
     let (energy, energy_status) = if band.len() >= 2 {
@@ -1439,6 +1442,19 @@ mod tests {
         let fit = fit_spectra(&inputs(&c), &p).unwrap()[0];
         assert_eq!((fit.status, fit.energy_status), (0, 0));
         assert_relative_eq!(fit.energy, closed_energy(2.8, 3.0), max_relative = 0.02);
+        // Neither the weighting of the fit nor a last frequency without a noise
+        // moves the end.
+        c.weight[[0, c.f.len() - 1]] = 1.0;
+        c.noise[[0, c.f.len() - 1]] = f64::NAN;
+        let uniform = FitParams {
+            weighting: Weighting::Uniform,
+            t_star: (0.08, 0.08),
+            fc: Some((3.0, 3.0)),
+            ..p.clone()
+        };
+        let same = fit_spectra(&inputs(&c), &uniform).unwrap()[0];
+        assert_eq!((same.status, same.energy_status), (0, 0));
+        assert_relative_eq!(same.energy, closed_energy(2.8, 3.0), max_relative = 0.05);
         // Without a weight above the cut no frequency counts.
         c.weight.fill(WEIGHT_CUT);
         let fit = fit_spectra(&inputs(&c), &p).unwrap()[0];

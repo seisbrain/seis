@@ -40,7 +40,9 @@ def locate(
     Locate the events of a catalog as Hypoinverse 1.41 does, errors included.
 
     The parameters and the result are those of
-    `seis.locate.hypoinverse.locate()`.
+    `seis.locate.hypoinverse.locate()`, but for one thing: the depths of
+    every layered model are below its top, which is at the mean elevation of
+    the stations closest to the epicentre found, wherever the model starts.
     """
     return _locate(True, **locals())
 

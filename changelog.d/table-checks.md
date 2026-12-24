@@ -6,3 +6,4 @@
 - `tables.replace(events=...)` with an events table that leaves out events of the other tables is an error, which names `tables.select(event_ids)`. Before, it kept all events.
 - A latitude beyond a pole, as one exchanged with the longitude often is, is an error in tables of stations, events and origins.
 - Depths that differ and all lie within 100 m of sea level give a `RiskySettingWarning`, as they are probably in km: `events.depth: must be in m, the deepest is 12.3 (km?)`, for your own table of events or origins, and `velocity_model.depth: ...` for the tops of the layers in the programs that locate, relocate or associate earthquakes, compute their rays or fit their spectra.
+- An events table with a `time` but no coordinates keeps its times: its events have origins without coordinates, so that `catalog.b_positive` can use them. Before, it gave no origins.

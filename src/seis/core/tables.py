@@ -257,8 +257,8 @@ class EventTables:
     events : pandas.DataFrame, optional
         The events table. An obsplus ``events_to_df`` style events table
         (``time``, ``latitude``, ``longitude``, ``depth``, ``magnitude``
-        columns) also gives the origins and magnitudes when those tables are
-        not given.
+        columns, or some of them) also gives the origins and magnitudes when
+        those tables are not given.
     origins : pandas.DataFrame, optional
         The origins table.
     picks : pandas.DataFrame, optional
@@ -707,17 +707,16 @@ def _fill_ids(df: pd.DataFrame, name: str) -> pd.DataFrame:
 def _derive_from_summary(frames: dict) -> dict:
     """
     Origins and magnitudes from an obsplus ``events_to_df`` style events
-    table (``time``, ``latitude``, ``longitude``, ``depth``, ``magnitude``
-    columns) when no origins (magnitudes) table is given.
+    table (any of the columns ``time``, ``latitude``, ``longitude`` and
+    ``depth``, and ``magnitude``) when no origins (magnitudes) table is given.
     """
     ev = frames.get("events")
     if ev is None or "event_id" not in ev.columns:
         return frames
     frames = dict(frames)
     ids = id_strings(ev["event_id"]).reset_index(drop=True)
-    if frames.get("origins") is None and {"time", "latitude", "longitude"} <= set(
-        ev.columns
-    ):
+    places = {"time", "latitude", "longitude", "depth"}
+    if frames.get("origins") is None and places & set(ev.columns):
         origin_ids = "smi:local/seis/tables/origin/" + ids
         rename = {"vertical_uncertainty": "depth_uncertainty"}
         cols = [c for c in ev.columns if c in SCHEMAS["origins"] or c in rename]

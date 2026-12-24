@@ -272,7 +272,7 @@ def test_columns_that_no_table_has():
     left_out = "are not columns of this table and are left out"
     message = f"events: columns ['lat', 'lon', 'mag'] {left_out}"
     tables = one_warning(DataSkippedWarning, message, core.to_tables, slip)
-    assert not len(tables.origins) and not len(tables.magnitudes)
+    assert np.isnan(tables.origins["latitude"]).all() and not len(tables.magnitudes)
     slip["picks"] = PICKS.rename(columns={"phase_hint": "phase"})
     message = f"{message}; picks: columns ['phase'] {left_out}"
     one_warning(DataSkippedWarning, message, core.EventTables, **slip)
@@ -358,6 +358,16 @@ def test_a_latitude_beyond_a_pole(name):
         read(right.rename(columns=turned))
     silent(read, right)
     silent(read, right.assign(latitude=[90.0, -90.0, 0.0, np.nan]))
+
+
+def test_events_without_coordinates():
+    """Their times are not lost."""
+    plain = EVENTS[["event_id", "time", "magnitude"]]
+    origins = silent(core.to_tables, {"events": plain}).origins
+    assert origins["time"].tolist() == EVENTS["time"].tolist()
+    assert origins[["latitude", "longitude", "depth"]].isna().all(axis=None)
+    fits = [silent(catalog.b_positive, {"events": df}) for df in (plain, EVENTS)]
+    pd.testing.assert_series_equal(*map(pd.Series, fits))
 
 
 def test_event_depths_in_km():

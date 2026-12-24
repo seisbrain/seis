@@ -573,6 +573,16 @@ def test_the_end_of_the_run_may_cut_a_pulse(delay, duration, own):
     np.testing.assert_array_equal(short, long[:, : short.shape[1]])
 
 
+@pytest.mark.parametrize("run", [sf2.simulate, sf2.requirements])
+@pytest.mark.parametrize(("delays", "first"), [([5.0], 0), ([6.0, 5.0], 1)])
+def test_a_run_that_ends_before_the_first_pulse_is_refused(run, delays, first):
+    late = [sf2.source(600.0, 100.0, **SHOT, delay=d) for d in delays]
+    message = rf"duration: must be more than 4.625 s, .*sources\[{first}\]; .*got 4.6$"
+    with pytest.raises(ValueError, match=message):
+        run(small(), late, RECEIVERS, duration=4.6)
+    run(small(), late, RECEIVERS, duration=4.7)
+
+
 @pytest.mark.parametrize("rate", [100.0, 300.0, 1024.0, 77.123, 1000 / 7])
 @pytest.mark.parametrize("time", ["1970-01-01", "2024-05-06T07:08:09.123456789"])
 def test_a_sample_is_at_time_zero(rate, time):

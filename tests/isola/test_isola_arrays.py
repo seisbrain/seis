@@ -131,7 +131,7 @@ def test_posterior_and_bootstrap():
         synthetic_data(g, 0, M)
         + 0.05 * np.abs(M).max() * rng.standard_normal((4, 3, 200)) * np.abs(g).max()
     )
-    kw = dict(mode="full", n_samples=400, n_bootstrap=20, seed=3)
+    kw = dict(mode="full", n_samples=400, n_bootstrap=20, seed=3, data_variance=1e30)
     out = run(data, g, **kw)
     p = out["probability"]
     assert np.isclose(np.nansum(p), 1.0)
@@ -140,6 +140,7 @@ def test_posterior_and_bootstrap():
     counts = np.zeros_like(p)
     np.add.at(counts, (s["point"], s["shift"]), 1)
     np.testing.assert_allclose(counts / 400, p, atol=1 / 400 + 1e-12)
+    assert (counts > 0).sum() > 3
     b = out["bootstrap"]
     assert b["tensor"].shape == (20, 6) and len(np.unique(b["tensor"][:, 0])) == 20
     again = run(data, g, **kw)

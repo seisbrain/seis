@@ -21,6 +21,7 @@ from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core._uncertainty import ONE_SIGMA
 from seis.core.select import _located_origins
 from seis.core.stations import StationLookup, StationsLike, warn_sea_level
+from seis.core.traveltime import first_arrival
 from seis.exceptions import GreensStoreError
 from seis.source._catalog import without_preferred_magnitude
 from seis.source.isola import _catalog as C
@@ -426,26 +427,29 @@ def _check_ends(store, points: np.ndarray, until: np.ndarray) -> None:
         )
 
 
-def _direct(rec, source, model, velocity: str) -> np.ndarray:
-    """When the direct wave of ``source`` can be at each station at the earliest (s
-    after its time): a straight ray at the fastest ``velocity`` ("vp" or "vs")
-    above it."""
-    dist = C.geometry(pd.DataFrame([source]), rec.stations)[0][0]
-    depth = np.maximum(source.depth + rec.stations["top"].to_numpy(), 0.0)
-    fastest = np.array([model[velocity][model["top"] <= z].max() for z in depth])
-    return np.hypot(dist, depth) / fastest
-
-
 def _before_s(rec, origin, model) -> list[str]:
     """The event, if the window ends before the direct S wave can be at one of
-    the stations."""
+    the stations: a straight ray at the fastest S velocity above the source."""
+    dist = C.geometry(pd.DataFrame([origin]), rec.stations)[0][0]
+    depth = np.maximum(origin.depth + rec.stations["top"].to_numpy(), 0.0)
+    fastest = np.array([model["vs"][model["top"] <= z].max() for z in depth])
     end = rec.start + (rec.data.shape[-1] - 1) / rec.sampling_rate
-    late = _direct(rec, origin, model, "vs") > end
+    late = np.hypot(dist, depth) > fastest * end
     if not late.any():
         return []
     return [
         f"{origin.event_id} ({end.max():.3g} s; {late.sum()} of {len(late)} stations)"
     ]
+
+
+def _first_p(rec, source, model) -> float:
+    """When the first P wave of ``source`` is at the nearest station (s after its
+    time)."""
+    dist = C.geometry(pd.DataFrame([source]), rec.stations)[0][0]
+    top, receiver = rec.stations[["top", "receiver_depth"]].to_numpy()[dist.argmin()]
+    layers = model.assign(top=model["top"].clip(lower=0.0))  # (-inf: whole space)
+    depth = max(source.depth + top, receiver)
+    return first_arrival(layers, depth, dist.min(), "P", receiver)[0]
 
 
 def _invert(
@@ -637,11 +641,10 @@ def _event_rows(origin, rec, points, out, opts, mode, model) -> tuple:
         "comments": (text,),
     }
     early = bound = None
-    ends = _search_ends(points, p, out["shifts"], s, solved[p])
-    first = shift + _direct(rec, points.iloc[p], model, "vp").min()
-    if first < 0:  # (an end of the search then says nothing)
+    first = shift + _first_p(rec, points.iloc[p], model)
+    if first < 0:
         early = f"{origin.event_id} (time shift {shift:g} s, P wave at {first:.3g} s)"
-    elif ends:
+    if ends := _search_ends(points, p, out["shifts"], s, solved[p]):
         bound = f"{origin.event_id} ({', '.join(ends)})"
     return origin_row, magnitude_row, mechanism_row, ill, poor, early, bound
 

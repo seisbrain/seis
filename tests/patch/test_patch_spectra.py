@@ -75,6 +75,22 @@ class TestSampling:
         with pytest.raises(ValueError, match="Use interpolate with None"):
             uneven.resample(time=0.1)
 
+    @pytest.mark.parametrize("given", [50, 25.0, 1000.0, (0.02, "Hz")])
+    def test_a_rate_given_as_the_interval(self, given):
+        """50 is 50 s: no sample is left of a record of 20 s, which is refused
+        as a rate is written."""
+        patch = waves()
+        said = (
+            r'leaves no sample of the record; a rate is written as time=\(50.0, "Hz"\)$'
+        )
+        with pytest.raises(ValueError, match=rf"^time: an interval of .* {said}"):
+            patch.resample(time=given)
+        with pytest.raises(ValueError, match=f"^patch 1: time: .* {said}"):
+            seis.Spool([waves(200_000), patch]).resample(time=given)
+        # (one that leaves samples is right)
+        assert patch.resample(time=5.0).shape == (3, 4)
+        assert patch.resample(time=20.0).shape == (3, 1)
+
     @pytest.mark.parametrize(
         "ask",
         [

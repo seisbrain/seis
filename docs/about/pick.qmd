@@ -15,6 +15,8 @@ Background on `seis.pick`; to use it, see [Phase picking](../user-guide/pick.qmd
 
 A trace is the samples $u_i = u(i\,\Delta t)$, $i = 0, \dots, N - 1$, with sample interval $\Delta t$ (s). Windows given in seconds become sample counts, here $n_s$ for `sta` and $n_l$ for `lta`, as described in [How it was made](#how-it-was-made). The formulas are in samples, as the originals compute them.
 
+For the STA/LTA functions, $u$ is the trace less its median. They compare energies, in which an offset hides arrivals. The mean would not do: a strong event, or a gap filled with zeros, moves it.
+
 ### Characteristic functions and triggers
 
 **Classic STA/LTA** [@allen1978], as ObsPy's `classic_sta_lta`, is the ratio of the mean squared amplitudes over two windows that both end at sample $i$:
@@ -203,6 +205,7 @@ On 10,000 picks (ten per 60 s trace at 100 Hz, 16 threads) the Bayesian method t
 - **Baer:** ObsPy's `pk_baer` returns a 1-based sample number `p` (and 1 for no pick); `seis.pick.baer` reports the same time, `(p - 1) / df` after the first sample, and no row for no pick.
 - **Classic STA/LTA:** ObsPy adds the sample that enters a running sum and subtracts the one that leaves it, so the rounding of a strong event stays in the ratios to the end of the data. seis sums each window from its own samples.
 - **Delayed STA/LTA:** ObsPy adds instead of subtracting the leaving sample ([obspy#3823](https://github.com/obspy/obspy/issues/3823)), so its ratios are not reproduced; seis gives those of the method as defined above.
+- **Offsets:** `trigger` and `characteristic` take out the median of each record first, and ObsPy's functions do not.
 - **Robustness:** several functions give NaN on zero data or fail on short data in the originals; fixed in `seis.pick.legacy` too.
 - **AR-AIC:** ObsPy's `ar_pick` includes the predicted sample in its prediction and accepts only negative criteria. `seis.pick.legacy.ar_aic()` does both. The fixed picker is closer to synthetic truth: of 240 weak P arrivals the two differ by more than 0.2 s, often by seconds, at 35, and the fixed one is nearer at 29 of these. Their S picks differ by up to 0.2 s.
 - **Precision:** everything is computed in double precision (ObsPy's Baer and AR-AIC use single precision).

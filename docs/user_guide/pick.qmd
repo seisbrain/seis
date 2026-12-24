@@ -91,7 +91,7 @@ pick.refine(patch, picks, pre=1.0, post=0.5)  # AIC onsets
 pick.characteristic(patch, method="classic")  # a patch of functions
 ```
 
-Each takes anything `seis.spool()` reads whose patches have evenly spaced times and at most one other dimension. `characteristic` gives a patch for a patch and a spool for the rest. Each channel of each patch is picked on its own (`ar_aic`: the three components of a station together, in one patch or three), so a gap never makes a pick; an ObsPy trace with gaps (masked samples) is split at them. A station with two instruments (`HH`, `HN`) has the picks of both: to pick one only, select it, `waveforms.select(channel="HH*")`.
+Each takes anything `seis.spool()` reads whose patches have evenly spaced times and at most one other dimension. `characteristic` gives a patch for a patch and a spool for the rest. Each channel of each patch is picked on its own (`ar_aic`: the three components of a station together, in one patch or three), so a gap never makes a pick; an ObsPy trace with gaps (masked samples) is split at them. `trigger` and `characteristic` take out the median of each record, so raw counts with an offset need no `detrend`. A station with two instruments (`HH`, `HN`) has the picks of both: to pick one only, select it, `waveforms.select(channel="HH*")`.
 
 A numpy array is made a patch first, as in the setup above: `seis.Patch.from_timeseries(data, start=..., step=0.01, channel="XX.A..HHZ")`.
 

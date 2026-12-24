@@ -127,7 +127,7 @@ def characteristic(
 
     Each method has its own options, with the defaults of the
     [guide](../user-guide/pick.qmd#options). An option of another method is an
-    error.
+    error. Those of `trigger()` are of each record less its median.
 
     Parameters
     ----------
@@ -194,7 +194,8 @@ def trigger(
 
     Each method has its own windows and thresholds, with the defaults of the
     [guide](../user-guide/pick.qmd#options). An option of another method is an
-    error.
+    error. The median of each record is taken out first, as an offset hides
+    arrivals.
 
     Parameters
     ----------

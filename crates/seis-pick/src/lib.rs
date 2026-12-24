@@ -117,9 +117,16 @@ pub enum Characteristic {
 
 impl Characteristic {
     /// Fill `out` (the data's length) with the function of `x` sampled at
-    /// `sampling_rate` Hz.
+    /// `sampling_rate` Hz. The STA/LTA functions are those of `x` less its
+    /// median: they compare energies, in which an offset hides an arrival.
     pub fn compute(&self, x: &[f64], sampling_rate: f64, out: &mut [f64]) -> Result<(), PickError> {
         let r = error::rate(sampling_rate)?;
+        error::check_finite("data", x)?;
+        let level = match self {
+            Self::FilterPicker(_) => 0.0,
+            _ => seis_core::stats::median(x),
+        };
+        let x = &x.iter().map(|v| v - level).collect::<Vec<_>>()[..];
         let windows = |sta: f64, lta: f64| -> Result<(usize, usize), PickError> {
             let n = (samples("sta", sta, r, 1)?, samples("lta", lta, r, 1)?);
             if sta >= lta {
@@ -213,7 +220,8 @@ mod tests {
 
     #[test]
     fn characteristic_dispatch() {
-        let x: Vec<f64> = (0..3000).map(|i| ((i * 7919) % 97) as f64 - 48.0).collect();
+        // Its median is 0.
+        let x: Vec<f64> = (0..2910).map(|i| ((i * 7919) % 97) as f64 - 48.0).collect();
         let methods = [
             Characteristic::Classic { sta: 0.1, lta: 1.0 },
             Characteristic::Recursive { sta: 0.1, lta: 1.0 },
@@ -232,8 +240,13 @@ mod tests {
             assert!(out.iter().all(|v| v.is_finite()), "{m:?}");
             assert!(m.of(&x, 0.0).is_err());
             assert!(m.compute(&x, 100.0, &mut [0.0; 3]).is_err(), "{m:?}");
+            // An offset changes none (and rounds nothing, being whole).
+            let raw: Vec<f64> = x.iter().map(|v| v + 1e6).collect();
+            if !matches!(m, Characteristic::FilterPicker(_)) {
+                assert_eq!(m.of(&raw, 100.0).unwrap(), out, "{m:?}");
+            }
         }
-        let mut direct = vec![0.0; 3000];
+        let mut direct = vec![0.0; x.len()];
         sta_lta::classic(&x, 10, 100, &mut direct).unwrap();
         assert_eq!(methods[0].of(&x, 100.0).unwrap(), direct);
         assert!(

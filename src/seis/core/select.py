@@ -314,9 +314,8 @@ def pick_weights(time_weight) -> np.ndarray:
 
 PHASE_CODES = MappingProxyType({"P": 0, "S": 1})
 """
-Integer codes of the phases in every array interface of seis
-(``*_arrays`` functions): 0 for P, 1 for S. A program whose original
-numbers them otherwise (GrowClust's 1 and 2) converts internally.
+Integer codes of the phases in arrays: 0 for P, 1 for S. A program whose
+original numbers them otherwise (GrowClust's 1 and 2) converts internally.
 """
 
 

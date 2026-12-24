@@ -3,7 +3,7 @@ The API contract every catalog-taking program keeps (AGENTS.md, "Program
 API conventions"), checked once over a registry with a row per program:
 the result is of the input's kind, the input never changed (no ``inplace``),
 parameters checked before the catalog is read, unknown keywords, read-only
-``DEFAULTS`` or ``SETTINGS``, and docstrings that document exactly the
+``SETTINGS``, and docstrings that document exactly the
 parameters of their signatures.
 
 A new program that takes a catalog adds a row to :data:`PROGRAMS`; the
@@ -66,8 +66,6 @@ class Program(NamedTuple):
     summary: Callable[[Any], tuple[np.ndarray, np.ndarray]]
     #: Contract items that do not apply, with the reason.
     skip: Mapping[str, str] = MappingProxyType({})
-    #: The name of the verb's defaults in the package.
-    defaults: str = "DEFAULTS"
 
     def function(self):
         return getattr(importlib.import_module(self.package), self.verb)
@@ -185,7 +183,6 @@ PROGRAMS = {
         call=lambda f, x, d, **kw: f(x, d.inventory, d.model, n_trials=4, **kw),
         bad=(dict(settings=dict(dang=0.5)), "dang"),
         summary=mechanisms,
-        defaults="SETTINGS",
         skip={"no stations": "an error, as no polarity has a ray"},
     ),
     "hypoinverse": Program(
@@ -195,7 +192,6 @@ PROGRAMS = {
         call=lambda f, x, d, **kw: f(x, d.inventory, d.model, **kw),
         bad=(dict(trial_depths=-1000.0), "trial"),
         summary=origins,
-        defaults="SETTINGS",
     ),
     "hypodd": Program(
         package="seis.locate.hypodd",
@@ -206,7 +202,6 @@ PROGRAMS = {
         ),
         bad=(dict(solver="qr"), "solver"),
         summary=origins,
-        defaults="SETTINGS",
     ),
     "nonlinloc": Program(
         package="seis.locate.nonlinloc",
@@ -215,7 +210,6 @@ PROGRAMS = {
         call=lambda f, x, d, **kw: f(x, d.inventory, d.model, **_NONLINLOC, **kw),
         bad=(dict(settings=dict(method="L1")), "method"),
         summary=origins,
-        defaults="SETTINGS",
     ),
     "growclust": Program(
         package="seis.locate.growclust",
@@ -226,7 +220,6 @@ PROGRAMS = {
         ),
         bad=(dict(settings=dict(irelonorm=7)), "irelonorm"),
         summary=origins,
-        defaults="SETTINGS",
     ),
     "octo": Program(
         package="seis.associate.octo",
@@ -235,7 +228,6 @@ PROGRAMS = {
         call=lambda f, x, d, **kw: f(x, d.inventory, d.model, **kw),
         bad=(dict(max_residual=-1.0), "max_residual"),
         summary=origins,
-        defaults="SETTINGS",
         skip={
             "input kinds": _PICK_TABLE,
             "unreadable": _PICK_TABLE,
@@ -255,7 +247,6 @@ PROGRAMS = {
         ),
         bad=(dict(freqmin=-1.0), "freqmin"),
         summary=mechanisms,
-        defaults="SETTINGS",
     ),
     "real": Program(
         package="seis.associate.real",
@@ -266,7 +257,6 @@ PROGRAMS = {
         ),
         bad=(dict(max_rms=-1.0), "max_rms"),
         summary=origins,
-        defaults="SETTINGS",
         skip={
             "input kinds": _PICK_TABLE,
             "unreadable": _PICK_TABLE,
@@ -279,7 +269,6 @@ PROGRAMS = {
         call=lambda f, x, d, **kw: f(x, d.inventory, d.wa, **kw),
         bad=(dict(n_iqr=-1.0), "n_iqr"),
         summary=magnitudes,
-        defaults="SETTINGS",
     ),
     "velocity": Program(
         package="seis.locate",
@@ -288,8 +277,10 @@ PROGRAMS = {
         call=lambda f, x, d, **kw: f(x, d.inventory, d.model, n_trials=2, **kw)[2],
         bad=(dict(delay_uncertainty=-1.0), "delay_uncertainty"),
         summary=origins,
-        skip={"no stations": "an error, as there is no model without picks"},
-        defaults="VELOCITY_DEFAULTS",
+        skip={
+            "no stations": "an error, as there is no model without picks",
+            "settings": "all its parameters are options",
+        },
     ),
 }
 
@@ -641,9 +632,9 @@ def test_unknown_keyword_raises_type_error(prog):
 
 
 def test_defaults_are_read_only(prog):
-    """``DEFAULTS`` or ``SETTINGS`` refuses every change (lists within are
-    tuples), and the keywords it names default to None in the signature."""
-    defaults = getattr(importlib.import_module(prog.package), prog.defaults)
+    """``SETTINGS`` refuses every change (lists within are tuples)."""
+    skip_unless_applies(prog, "settings")
+    defaults = importlib.import_module(prog.package).SETTINGS
     assert isinstance(defaults, Defaults)
     before = dict(defaults)
     key = next(iter(defaults))
@@ -674,9 +665,6 @@ def test_defaults_are_read_only(prog):
         return not isinstance(value, list | set)
 
     assert all(map(frozen, defaults.values()))
-    signature = inspect.signature(prog.function()).parameters
-    named = [n for n in defaults if n in signature]
-    assert all(signature[n].default is None for n in named), named
 
 
 def _public_callables() -> list[str]:

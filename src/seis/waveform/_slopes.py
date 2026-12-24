@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import math
 import numbers
-from types import MappingProxyType
 
 import numpy as np
 
@@ -13,13 +12,6 @@ from seis._patch import Coord, Patch, Spool, spool
 from seis._seis import patch as _patch
 from seis._seis import slopes as _slopes
 from seis.citations import cite
-
-SLOPE_LIMITS = MappingProxyType(dict(_slopes.LIMITS))
-"""
-Largest scans of `local_slopes()` (read-only; more are a ValueError):
-``max_slopes`` (the slopes tried) and ``max_work`` (the samples of the
-patch, times the channels of a window, times the slopes).
-"""
 
 
 @cite("neidell1971")
@@ -68,7 +60,8 @@ def local_slopes(
     ValueError
         For a patch of other dimensions, or not evenly sampled, a range or a
         window that does not fit it, a record too short for any whole window,
-        and a scan beyond `SLOPE_LIMITS`.
+        and a scan that is too large: give fewer channels or a shorter record at a
+        time.
 
     Notes
     -----

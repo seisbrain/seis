@@ -18,10 +18,7 @@ names of the package's ``SETTINGS``::
         settings = check_settings(settings, SETTINGS)
         _growclust.relocate(..., min_good_cc=min_good_cc, **settings)
 
-``tests/core/test_api.py`` compares both with the Rust defaults. Programs that
-are not in its list yet have ``DEFAULTS`` instead: flat keywords that default
-to None, for which the binding fills the Rust default
-(`Defaults.collect()`, `Defaults.value()`).
+``tests/core/test_api.py`` compares both with the Rust defaults.
 
 `Defaults` is a ``dict`` that refuses changes: ``SETTINGS.copy()``,
 ``dict(SETTINGS)``, ``{**SETTINGS}`` and ``SETTINGS | {...}`` give plain
@@ -76,31 +73,6 @@ class Defaults(dict):
 
     def __repr__(self) -> str:
         return f"Defaults({dict.__repr__(self)})"
-
-    def _check(self, names) -> None:
-        unknown = sorted(set(names) - set(self))
-        if unknown:
-            raise TypeError(f"unknown parameter(s) {unknown}; known: {sorted(self)}")
-
-    def value(self, name: str, value: Any) -> Any:
-        """``value``, or the default of ``name`` when ``value`` is None."""
-        self._check([name])
-        return self[name] if value is None else value
-
-    def collect(
-        self, scope: Mapping[str, Any], names: Iterable[str] | None = None
-    ) -> dict[str, Any]:
-        """
-        The keyword arguments of a call to pass on to a binding that fills
-        the defaults itself: the values in ``scope`` (a function's
-        ``locals()``) of ``names`` (default: every key of the defaults)
-        that are not None. A name that is not a default raises
-        ``TypeError`` and one missing from ``scope`` ``KeyError``: both are
-        programming errors, not a caller's.
-        """
-        names = tuple(self) if names is None else tuple(names)
-        self._check(names)
-        return {k: scope[k] for k in names if scope[k] is not None}
 
 
 def check_settings(
@@ -170,26 +142,10 @@ def takes_settings[**P, R](
     return wrap
 
 
-def reject_unknown(
-    function: str, extra: Mapping[str, Any], replaced: Mapping[str, str] | None = None
-) -> None:
-    """
-    Raise ``TypeError`` for the first keyword in ``extra`` (the ``**extra``
-    of a public function), as Python does for an unexpected keyword
-    argument. A keyword of ``replaced`` (names of the original program or
-    of its reference wrapper) names what replaces it.
-    """
-    for key in extra:
-        message = f"{function}() got an unexpected keyword argument {key!r}"
-        hint = (replaced or {}).get(key)
-        raise TypeError(message if hint is None else f"{message}: {hint}")
-
-
 __all__ = [
     "Defaults",
     "check_given",
     "check_settings",
     "refuse_unused",
-    "reject_unknown",
     "takes_settings",
 ]

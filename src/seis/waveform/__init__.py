@@ -25,13 +25,12 @@ array, such as a DAS recording, and how sure it is.
 
 from seis.waveform._noise import reject_windows, stack
 from seis.waveform._rotate import rotate
-from seis.waveform._slopes import SLOPE_LIMITS, local_slopes
+from seis.waveform._slopes import local_slopes
 from seis.waveform._window import Clusters, cluster, trim_to
 from seis.waveform._xcorr import SETTINGS, correlation_differential_times
 
 __all__ = [
     "SETTINGS",
-    "SLOPE_LIMITS",
     "Clusters",
     "cluster",
     "correlation_differential_times",

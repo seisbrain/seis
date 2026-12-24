@@ -19,7 +19,7 @@ from obspy.core.inventory import Inventory, Network, Station
 from seis.core import _checks as checks
 from seis.core import _warn, geo, select, times
 from seis.core import tables as T
-from seis.core._params import Defaults, reject_unknown
+from seis.core._params import Defaults
 from seis.test.reference._events import reference_origin
 from seis.warnings import (
     AdjustedWarning,
@@ -683,41 +683,7 @@ class TestDefaults:
     def test_defaults(self):
         d = Defaults({"a": 1, "b": 2.0})
         assert dict(d) == {"a": 1, "b": 2.0} and len(d) == 2 and "a" in d
-        assert d.value("a", None) == 1 and d.value("a", 5) == 5
         assert "Defaults(" in repr(d)
-        with pytest.raises(TypeError, match="unknown parameter"):
-            d.value("c", 1)
-
-    def test_collect(self):
-        """The given (not None) values of a scope, of the named defaults
-        or of all of them; an unknown name or one missing from the scope
-        is a programming error."""
-        d = Defaults({"a": 1, "b": 2.0, "c": 3})
-
-        def f(a=None, b=None, c=None, other=4):
-            return d.collect(locals()), d.collect(locals(), ("a", "b"))
-
-        assert f(b=3.0, c=5, other=1) == ({"b": 3.0, "c": 5}, {"b": 3.0})
-        assert f() == ({}, {})
-        with pytest.raises(TypeError, match="unknown parameter"):
-            d.collect({"x": 1}, ("x",))
-        with pytest.raises(KeyError):
-            d.collect({"a": 1})
-
-    def test_reject_unknown(self):
-        """Python's own message for an unexpected keyword, with the
-        replacement of a former name."""
-        reject_unknown("f", {})
-        reject_unknown("f", {}, {"old": "use new"})
-        with pytest.raises(
-            TypeError, match=r"^f\(\) got an unexpected keyword argument 'x'$"
-        ):
-            reject_unknown("f", {"x": 1, "y": 2}, {"y": "never reached"})
-        with pytest.raises(
-            TypeError,
-            match=r"^f\(\) got an unexpected keyword argument 'old': use new$",
-        ):
-            reject_unknown("f", {"old": 1}, {"old": "use new"})
 
     def test_dict_idioms(self):
         """A dict: copies and ``|`` are plain dicts, JSON and pickle work."""

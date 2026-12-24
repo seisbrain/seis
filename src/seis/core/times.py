@@ -325,7 +325,7 @@ def _seconds(ns: np.ndarray) -> np.ndarray:
 
 def epoch_seconds(times):
     """
-    Return times as float seconds since 1970, as the ``_arrays`` functions take them.
+    Return times as float seconds since 1970.
 
     The nearest float64 to the exact value (see the module docstring):
     about 0.24 microsecond resolution for present-day dates.

@@ -68,6 +68,10 @@ PROGRAMS = {
         "hypoinverse.DEFAULTS",
         {"velocity_model": MODEL},
     ),
+    "seis.locate.invert_velocity_model": (
+        "velocity.DEFAULTS",
+        {"velocity_model": MODEL},
+    ),
     "seis.locate.nonlinloc.locate": ("nonlinloc.DEFAULTS", {"velocity_model": MODEL}),
     "seis.locate.nonlinloc.location_samples": (
         "nonlinloc.DEFAULTS",
@@ -125,6 +129,7 @@ PROGRAMS = {
 
 #: The guides that do not have the name of their package.
 GUIDES = {
+    "seis.locate": "velocity_model",
     "seis.waveform": "xcorr",
 }
 
@@ -198,6 +203,7 @@ OPTIONS = {
     "damping": "how much the differences between neighbours count",
     "datum": "elevation of the model's surface (m above sea level)",
     "delay": "time by which a source is late (s)",
+    "delay_uncertainty": "how large the station delays may be (s)",
     "density": "density of the rock (kg/m³)",
     "depth_breaks": "depths that divide the events into layers (m)",
     "depth_spacing": "vertical spacing of what is searched (m)",
@@ -237,6 +243,7 @@ OPTIONS = {
     "lead": "how long before the first P wave the traces start (s)",
     "linkage": "how the similarity of two clusters follows from that of their members",
     "long_window": "length of the running averages (s)",
+    "low_velocity_layers": "whether a layer may be slower than the one above",
     "lta": "length of the long-term average (s)",
     "magnitude_bin": "width of the bins of the magnitudes",
     "margin": "how far outside the outermost stations is searched (m)",
@@ -333,12 +340,14 @@ OPTIONS = {
     "t_star": "lowest and highest attenuation time t* (s)",
     "time_breaks": "times that divide the events",
     "time_shift": "first and last trial time after the origin time (s)",
+    "top_uncertainty": "of the tops of the start model's layers (m)",
     "trial_depths": "depths that are tried, or that events start at (m)",
     "trigger_threshold": "level that starts a trigger",
     "up_window": "length of the average of a trigger (s)",
     "update_threshold": "level below which samples count as noise",
     "vp": "P velocity (m/s)",
     "vp_rule": "how vp follows vs",
+    "vp_uncertainty": "of the start model (m/s)",
     "vp_vs_ratio": "S times from P times, where the model has no S velocities",
     "vs": "S velocity (m/s)",
     "vs_uncertainty": "of the start model (m/s)",

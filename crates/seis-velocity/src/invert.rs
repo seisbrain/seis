@@ -89,15 +89,22 @@ impl Problem {
     /// symmetric, the derivatives to y from those to the unknowns.
     ///
     /// The delays of a phase average 0: each is its y less their mean, so
-    /// that they are independent but for that.
+    /// that they are independent but for that. What the stations share goes into
+    /// the origin times (P) and the velocities (S): where these are held, the
+    /// delays of S keep it.
     fn scaled(&self, y: &[f64]) -> Vec<f64> {
         let mut x: Vec<f64> = y.to_vec();
         for (x, s) in x.iter_mut().zip(&self.scale) {
             *x *= s;
         }
-        for range in self.delays.clone() {
+        let vs = &self.scale[self.scale.len() / 2..];
+        let held = [false, vs.iter().all(|&s| s == 0.0)];
+        for (range, held) in self.delays.clone().into_iter().zip(held) {
             let block = &mut x[range];
-            let mean = block.iter().sum::<f64>() / block.len().max(1) as f64;
+            let mean = match held {
+                true => 0.0,
+                false => block.iter().sum::<f64>() / block.len().max(1) as f64,
+            };
             block
                 .iter_mut()
                 .for_each(|x| *x = self.delay_error * (*x - mean));

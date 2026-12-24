@@ -109,7 +109,7 @@ spool = seis.spool(obspy.read())
 import pandas as pd
 
 sio.write_events(catalog, folder / "catalog.xml")    # QuakeML, of any kind of catalog
-picks.to_parquet(folder / "picks.parquet")           # any table: codes and times come back as they were
+picks.to_parquet(folder / "picks.parquet")           # codes and times come back as they were
 spool.write(folder / "records", "MSEED")             # a miniSEED file for each patch
 
 catalog = sio.read_events(folder / "catalog.xml")
@@ -117,7 +117,7 @@ picks = pd.read_parquet(folder / "picks.parquet")
 spool = seis.spool(folder / "records")
 ```
 
-Parquet is best for tables with codes. From a CSV file pandas makes the number 0 of the location code `00` and a missing value of the network `NA`, unless you read it as text, `pd.read_csv(path, dtype=str, na_filter=False)`; the programs make numbers and times of the text. Write CSV without the index, `picks.drop(columns="comments").to_csv(path, index=False)` (comments are lists, which CSV does not hold). More on waveforms: [Write files](patch.qmd#write-files). An inventory is written with `inv.write("stations.xml")` ([Instrument responses](inventory.qmd#write-stationxml)).
+Only QuakeML brings back a whole catalog. Parquet is best for tables with codes, but doesn't take the lists of objects that `events` and `magnitudes` of a catalog can hold. From a CSV file pandas makes the number 0 of the location code `00` and a missing value of the network `NA`, unless you read it as text, `pd.read_csv(path, dtype=str, na_filter=False)`; the programs make numbers and times of the text. Write CSV without the index, `picks.drop(columns="comments").to_csv(path, index=False)` (comments are lists, which CSV does not hold). More on waveforms: [Write files](patch.qmd#write-files). An inventory is written with `inv.write("stations.xml")` ([Instrument responses](inventory.qmd#write-stationxml)).
 
 ## Read and write velocity models
 

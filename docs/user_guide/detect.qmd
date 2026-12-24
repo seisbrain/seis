@@ -78,7 +78,7 @@ print(len(ex.catalog.events), "known events and", len(new.events), "new ones")
 new.origins[["event_id", "time", "time_uncertainty", "associated_station_count"]].tail(3)
 ```
 
-Two stations are the default. With `min_stations=1` every detection is an event of its own, but for those within `max_time_difference` (1 s) of a known event: they are that one. The time of an event of one station has no uncertainty. The catalog has the known events, unchanged, and behind them the new ones. A new event starts at the place of the known one that it is most like, with P and S picks and a magnitude, each with its uncertainty (a pick's comes from the picks of the known events, so it is missing where they state none). The magnitude comes from the size of the waves, one unit for a factor of ten: that suits local magnitudes, not Mw. The result is event tables; `seis.core.to_catalog(catalog)` makes an ObsPy catalog of them.
+Two stations are the default. With `min_stations=1` every detection is an event of its own, but for those within `max_time_difference` (1 s) of a known event: they are that one. The time of an event of one station has no uncertainty. The catalog has the known events, unchanged, and behind them the new ones. A new event starts at the place of the known one that it is most like, with P and S picks and a magnitude, each with its uncertainty (a pick's comes from the picks of the known events, so it is missing where they state none). The magnitude comes from the size of the waves, one unit for a factor of ten: that suits local magnitudes, not Mw. The known events need theirs for that, so measure them first ([`local_magnitudes`](source.qmd)). The result is event tables; `seis.core.to_catalog(catalog)` makes an ObsPy catalog of them.
 
 ```{python}
 #| code-fold: true
@@ -171,7 +171,7 @@ for name, result in {"before": catalog, "after": relocated}.items():
     print(f"{name}: half are within {middle:.0f} m, nine in ten within {worst:.0f} m")
 ```
 
-The other events have too few good times and stay where they were, the new ones exactly at the place of a known event: leave them out of a map, as `cluster.notna()` does here. With all times 37 events move, but nine in ten of them are then within some 120 m only.
+The other events have too few good times and stay where they were, the new ones exactly at the place of a known event: leave them out of a map, as `cluster.notna()` does here. With all times 36 events move, but nine in ten of them are then within some 140 m only.
 
 The larger number of events also gives the [statistics of the catalog](catalog.qmd) more to work with: `catalog.magnitudes` has the magnitudes, with uncertainties.
 

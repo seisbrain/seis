@@ -939,7 +939,7 @@ def test_the_warning_says_how_far_the_others_moved():
     with pytest.warns(LocationFailedWarning) as record:
         out = hypodd.relocate(ds.catalog, ds.inventory, ds.model, differential_times=dt)
     (message,) = (str(w.message) for w in record)
-    said = re.search(r"above the surface; the rest .* moved (\d+) m along", message)
+    said = re.search(r"cluster moved (\d+) m, .* above the surface", message)
     frame = table(out)
     stayed = frame["relocated"]
     assert stayed.sum() == 14
@@ -1630,5 +1630,5 @@ def test_an_event_needs_four_times(n, weight, relocated):
     # the others' own shift, without that of the event that left
     start = ex.catalog.origins.set_index("event_id")["depth"]
     moved = (origins["depth"] - start).drop(first).mean()
-    said = float(re.search(r"moved (\d+) m along", message)[1])
+    said = float(re.search(r"moved (\d+) m, all", message)[1])
     assert said >= abs(moved) - 1

@@ -103,8 +103,8 @@ def invert_velocity_model(
     delays : pandas.DataFrame
         A row per station: ``network``, ``station``, ``p_delay``,
         ``p_delay_uncertainty``, ``s_delay`` and ``s_delay_uncertainty`` (s),
-        NaN without picks of the phase. The delays of each phase average 0. The
-        table is the ``delays=`` of `seis.locate.hypoinverse.locate()` and
+        NaN without picks of the phase. The delays of each phase average 0, but
+        for those of S where the S velocities are held. The table is the ``delays=`` of `seis.locate.hypoinverse.locate()` and
         `seis.locate.nonlinloc.locate()`.
     located : same type as ``catalog``
         The catalog with the new hypocentres as preferred origins, with their
@@ -327,6 +327,7 @@ def _results(
         depth_uncertainty=sigma[:, 3],
         depth_type="from location",
         max_horizontal_uncertainty=np.sqrt(axes[:, 1]),
+        horizontal_uncertainty=np.sqrt(axes[:, 1]),
         min_horizontal_uncertainty=np.sqrt(axes[:, 0]),
         azimuth_max_horizontal_uncertainty=np.degrees(np.arctan2(east, north)) % 180.0,
         preferred_description="uncertainty ellipse",

@@ -17,6 +17,7 @@ from shared import Unreadable, make_synthetic, station_table
 import seis.locate.nonlinloc as nll
 from seis.core import tables as T
 from seis.core import to_catalog
+from seis.core.geo import wrap_longitude
 from seis.core.stations import channel_table
 from seis.core.velocity import layered_model
 from seis.locate import catalog_differential_times
@@ -253,25 +254,22 @@ def test_the_table_needs_only_what_growclust_reads(dataset, dts):
         np.testing.assert_array_equal(origins(out), origins(base))
 
 
-def test_a_pair_in_both_orders_is_an_error(dataset, dts):
-    """GrowClust reads each pair once. Turned as a whole a pair is the same
-    data, but turned in part its times would count as two pairs."""
+def test_a_pair_goes_in_either_order_and_in_both(dataset, dts):
+    """The pair B, A with the signs turned is the pair A, B: for all of its
+    times, and for a part of them, which the original takes as a second pair."""
     args = (dataset.catalog, dataset.inventory, dataset.model)
-    ids = ["event_id_1", "event_id_2"]
-    pair = (dts[ids] == dts[ids].iloc[0]).all(axis=1)
+    ids, signed = ["event_id_1", "event_id_2"], ["dt", "origin_time_correction"]
+    dts = dts.assign(origin_time_correction=0.01)
 
-    def turned(rows):
-        out = dts.copy()
-        out.loc[rows, ids] = dts.loc[rows, ids[::-1]].to_numpy()
-        out.loc[rows, "dt"] *= -1.0
-        return out
+    def found(rows):
+        turned = dts.copy()
+        turned.loc[rows, ids] = dts.loc[rows, ids[::-1]].to_numpy()
+        turned.loc[rows, signed] *= -1.0
+        return origins(relocate(*args, differential_times=turned, **SHIFTS))
 
-    whole = relocate(*args, differential_times=turned(pair), **SHIFTS)
-    base = relocate(*args, differential_times=dts, **SHIFTS)
-    np.testing.assert_allclose(origins(whole), origins(base), rtol=0, atol=1e-6)
-    a, b = dts[ids].iloc[0]
-    with pytest.raises(ValueError, match=rf"pair {a}, {b} .* both orders.*correction"):
-        relocate(*args, differential_times=turned(pair & (dts["phase"] == "S")))
+    base = found(np.zeros(len(dts), dtype=bool))
+    for rows in (dts["event_id_1"] == dts["event_id_1"][0], dts["phase"] == "S"):
+        np.testing.assert_array_equal(found(rows), base)
 
 
 def test_too_strict_cut_leaves_events_and_says_so(dataset, dts):
@@ -287,6 +285,21 @@ def test_too_strict_cut_leaves_events_and_says_so(dataset, dts):
         )
     assert len(record) == 1
     assert all(len(e.origins) == 1 for e in cat)
+
+
+@pytest.mark.parametrize(
+    ("given", "said"),
+    [
+        (dict(settings={"distmax": 8.0}), "distmax=8 m"),
+        (dict(min_obs=99), "min_obs=99"),
+    ],
+)
+def test_the_limits_that_kept_events_apart_are_named(dataset, dts, given, said):
+    """``distmax`` in km, as in GrowClust's control file, and more times asked for
+    than any pair has."""
+    args = (dataset.catalog, dataset.inventory, dataset.model)
+    with pytest.warns(LocationFailedWarning, match=f"12 with no link .*{said}"):
+        relocate(*args, differential_times=dts, **given)
 
 
 def test_station_elevation_sets_the_datum(dataset, dts):
@@ -313,6 +326,33 @@ def test_station_elevation_sets_the_datum(dataset, dts):
     d1 = np.array(origins(high)[2])
     assert np.all(np.abs(d1 - d0) < 1500.0)
     assert not np.allclose(d0, d1)
+
+
+def test_a_swarm_on_the_date_line(dataset, dts):
+    """The same swarm and stations turned around the Earth's axis, until the date
+    line goes through the swarm, or between it and some of its stations."""
+    noise = np.random.default_rng(6).normal(0, 0.002, len(dts))
+    kw = dict(differential_times=dts.assign(dt=dts["dt"] + noise), **SHIFTS)
+    stations, tables = channel_table(dataset.inventory), T.to_tables(dataset.catalog)
+
+    def relocated(turn):
+        there, sites = (
+            table.assign(longitude=wrap_longitude(table["longitude"] + turn))
+            for table in (tables.origins, stations)
+        )
+        out = relocate(tables.replace(origins=there), sites, dataset.model, **kw)
+        return out.origins.query("cluster_size > 1")
+
+    base = relocated(0.0)
+    assert len(base) == 12
+    for past in (0.0, 0.1):
+        turn = 180.0 + past - tables.origins["longitude"].mean()
+        out = relocated(turn)
+        assert out["longitude"].between(-180, 180, inclusive="left").all()
+        assert (out["longitude"] < 0).any()
+        out = out.assign(longitude=wrap_longitude(out["longitude"] - turn))
+        for name, close in (("longitude", 1e-9), ("latitude", 1e-9), ("depth", 1e-4)):
+            np.testing.assert_allclose(out[name], base[name], rtol=0, atol=close)
 
 
 def test_the_datum_is_at_the_sensors(dataset, dts):

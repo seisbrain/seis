@@ -12,7 +12,7 @@ from seis.citations import cite
 from seis.core import _checks, _lanes, _warn
 from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core._relative import dt_table, pick_pairs
-from seis.warnings import MissingWaveformWarning
+from seis.warnings import MissingWaveformWarning, RiskySettingWarning
 
 SETTINGS = Defaults({k: _xcorr.DEFAULTS[k] for k in ("combine", "allow_negative")})
 """
@@ -83,10 +83,11 @@ def correlation_differential_times(
     pre : float, default 0.25
         Start of the window (s before the pick).
     post : float, default 1.0
-        End of the window (s after the pick).
+        End of the window (s after the pick). A window of P has to end before the S
+        wave: a `RiskySettingWarning` counts those that reach the S pick.
     max_lag : float, default 0.3
-        Longest delay (s) that is looked for, either way. A highest correlation there
-        is no measurement.
+        Longest delay (s) that is looked for, either way, at most the length of the
+        window. A highest correlation there is no measurement.
     settings : dict, optional
         What is rarely changed, such as ``{"combine": "best"}``: see `SETTINGS`.
 
@@ -128,6 +129,12 @@ def correlation_differential_times(
     settings = check_settings(settings, SETTINGS)
     params = dict(pre=pre, post=post, max_lag=max_lag, **settings)
     _xcorr.check_params(**params)
+    window = round(pre + post, 9)
+    if round(max_lag, 9) > window:
+        raise ValueError(
+            "max_lag: must be in s and at most as long as the window, "
+            f"pre + post = {window:g} s, got {max_lag:g}"
+        )
     rule = _letters(components)
     min_obs = _checks.count("min_obs", min_obs)
     links = pick_pairs(catalog, max_separation=max_separation)
@@ -191,6 +198,7 @@ def correlation_differential_times(
         raise ValueError(
             f"min_obs: no two events have {min_obs} pairs of picks that were measured"
         )
+    _warn_of_s(picks, travel, np.union1d(pick_1[ok], pick_2[ok]), post)
     cc = out["cc"][ok]
     table = dt_table(picks, travel, pick_1[ok], pick_2[ok], weight=cc**2)
     of = trace_1[ok, out["component"][ok]]
@@ -312,6 +320,26 @@ def _report(status: np.ndarray, absent: np.ndarray, stations: list[str]) -> None
             MissingWaveformWarning,
             f"{missing} of {len(status)} pick pair(s) not measured: "
             + "; ".join(reasons),
+        )
+
+
+def _warn_of_s(
+    picks: pd.DataFrame, travel: np.ndarray, used: np.ndarray, post: float
+) -> None:
+    """One `RiskySettingWarning` that counts the P windows, those of the picks
+    ``used`` (positions), that reach the S pick of the same event and station."""
+    site = ["event_id", "network", "station"]
+    times = picks[[*site, "phase"]].assign(travel=travel)
+    p = times.iloc[used].query("phase == 'P'")
+    both = p.merge(times.query("phase == 'S'"), on=site)
+    after = both["travel_y"] - both["travel_x"]
+    reached = after[(after > 0) & (after <= post)]
+    if len(reached):
+        _warn.warn(
+            RiskySettingWarning,
+            f"post={post:g} s: {len(reached)} of {len(p)} P window(s) reach the S pick "
+            f"of the same event and station, the first {reached.min():.2g} s after P, "
+            "and can measure S: take a smaller post",
         )
 
 

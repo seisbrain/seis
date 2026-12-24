@@ -95,9 +95,9 @@ def relocate(
         file of one. Give this or ``grids``.
     differential_times : pandas.DataFrame
         [Differential times](../user-guide/io.qmd#differential-times) of
-        `seis.locate.catalog_differential_times()` or
-        `seis.waveform.correlation_differential_times()`, each pair of events
-        in one order. Times with a negative correlation are not used.
+        `seis.locate.catalog_differential_times()`,
+        `seis.waveform.correlation_differential_times()` or both in one table.
+        Times with a negative correlation are not used.
     fill_cc : float, optional
         The correlation of the times that have none (``cc``): 1.0 for catalog
         times alone, 0.0 to rank them below measured ones. Without it, such
@@ -182,7 +182,8 @@ def relocate(
         out, top = _relocate_3d(arrays, sites, grids, params)
     if out["warnings"]:
         _warn.warn(SearchEdgeWarning, "GrowClust: " + "; ".join(out["warnings"]))
-    results = result_rows(events, arrays, out["events"], len(tables.events))
+    limits = {**SETTINGS, **params}
+    results = result_rows(events, arrays, out["events"], len(tables.events), limits)
     origins = results["origins"]
     above = origins[origins["depth"] < top]
     _warn.warn_events(
@@ -201,6 +202,13 @@ def relocate(
 def _relocate_1d(arrays: dict, sites: pd.DataFrame, model: pd.DataFrame, params: dict):
     """The binding's results with travel-time tables of a 1D model, and the
     top of the tables (m below sea level)."""
+    # GrowClust takes differences and means of longitudes as they are. Where an event
+    # and its station are on two sides of the date line, those below 0 go on past 180.
+    lon, site = arrays["longitude"], arrays["station_longitude"]
+    apart = [lon[arrays[k]] - site[arrays["station"]] for k in ("event_1", "event_2")]
+    turn = 360.0 * (np.abs(apart).max(initial=0.0) > 180.0)
+    arrays["longitude"] = lon + turn * (lon < 0.0)
+    arrays["station_longitude"] = site + turn * (site < 0.0)
     # GrowClust puts its stations and the top of its model at one datum: the
     # mean elevation of the stations used, as its station format 2 does.
     used = np.unique(arrays["station"])

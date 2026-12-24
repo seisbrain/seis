@@ -786,6 +786,14 @@ def test_solver(dataset):
     assert 1.0 < few < many
 
 
+def test_a_changed_schedule_is_not_the_default(dataset, monkeypatch):
+    """The default stays as it is where ``SCHEDULE`` is changed in place."""
+    args = (dataset.catalog, dataset.inventory, dataset.model)
+    before = dd(*args, solver="lsqr")
+    monkeypatch.setitem(hypodd.SCHEDULE, "damping", 10.0)
+    assert_same(before, dd(*args, solver="lsqr"))
+
+
 def test_a_large_cluster_needs_lsqr():
     """More than 200 events in one cluster: the error says what to give."""
     ex = make_synthetic(n_events=201, n_stations=4, seed=1)

@@ -45,6 +45,7 @@ Files too: `nll.locate(sio.read_events("picks.xml"), sio.read_stations("stations
 
 - **`depth_uncertainty`** is the best sign, then the distance to the nearest station: with velocities 5 % too high the median depth error was 0.6 km for events deeper than their nearest station is far, and 3.7 km where that station was over four times as far. The RMS says nothing about the depth.
 - **At the top of the search,** 1 to 2 km above the highest station (with a 3D model, its top; with your own grids, never above theirs), a depth is a bound and not a measurement. Where it cannot be told from the top, the origin's comment says "the depth is not resolved: it may be at the top of the search". With velocities 5 % too high, the median depth error of these events was 5.1 km, and 0.9 km of the others. Many such events point to a model that is too fast or has its depths in km, or to missing `delays`.
+- **Under flat ground** a place in the air fits as well as its mirror image below: of 36 events 300 to 1000 m under a plateau 18 came to lie at the height of the stations or above it, up to 1.7 km off. With `search_spacing=250` in the [settings](#settings) the search ends nearer above the stations: 10 did, up to 0.9 km off. Read such a depth as "near the ground".
 - **Two places can fit.** An earthquake at La Habra, California, with 8 picks got a depth of 1.7 ± 7.1 km: 73 % of its [samples](#samples) lie about 2 km deep, the others 7 km farther north and 17 km deep. The origin shows only one of the two.
 - **By the search alone** a place moves: with another `margin`, by 10 to 50 m across for ordinary events (medians of three data sets), much less than their uncertainty. `max_num_nodes=100000` in the [settings](#settings) makes that a third less and takes four to five times as long.
 - **Station elevations in km** give hardly a sign: the depths are too large by as much as the stations are high.
@@ -57,7 +58,7 @@ best[["event_id", "depth", "depth_uncertainty", "standard_error"]].round(2).head
 ::: {.callout-important}
 ## What the uncertainties hold
 
-The errors of your picks, and a model error of 2 % of each travel time (at least 0.05 s, at most 2 s; `model_uncertainty`). For a right model that is cautious. A wrong Vp/Vs and station delays move all events alike, by more than that. On made-up events with P and S picks good to 0.05 s and 0.1 s (25 at each of 20 networks of 8 to 16 stations):
+The errors of your picks, and a model error of 2 % of each travel time (at least 0.05 s, at most 2 s; `model_uncertainty`). For a right model that is cautious. With about 6 picks of P alone the ellipse comes from the size of the search, not from the errors: 12 km for a true scatter of 0.5 km, and more with a larger `margin` or `max_depth`. A wrong Vp/Vs and station delays move all events alike, by more than that. On made-up events with P and S picks good to 0.05 s and 0.1 s (25 at each of 20 networks of 8 to 16 stations):
 
 | Data | Median depth error | Median depth uncertainty | Depths within it | Epicentres in the 68 % ellipse |
 |---|---|---|---|---|
@@ -66,7 +67,7 @@ The errors of your picks, and a model error of 2 % of each travel time (at least
 | Vp/Vs of 1.68 for a true 1.75 | 1.7 km | 1.8 km | 47 % | 40 % |
 | Station delays of 0.2 s (one standard deviation) left out | 1.0 km | 1.8 km | 73 % | 72 % |
 
-Give station delays as `delays`, measured on [station residuals](hypoinverse.qmd#station-residuals) or found by [`seis.locate.invert_velocity_model`](velocity_model.qmd), and raise `model_uncertainty` for a model you trust less: `(0.05, 0.1, 2.0)` with velocities 5 % too high held 77 % of the depths and all epicentres.
+Give station delays as `delays`, measured on [station residuals](hypoinverse.qmd#station-residuals) or found by [`seis.locate.invert_velocity_model`](velocity_model.qmd), and raise `model_uncertainty` for a model you trust less: `(0.05, 0.1, 2.0)` with velocities 5 % too high held 77 % of the depths and all epicentres. With P alone a larger fraction also pulls events [outside the network](#outside-the-grid) further towards it.
 :::
 
 ## Find outliers
@@ -78,6 +79,8 @@ A `PoorFitWarning` names events whose RMS is over 3 times the errors of the pick
 ## Locate events outside the network {#outside-the-grid}
 
 The search covers the stations and `margin` around them. An event outside cannot be found there. It is either rejected, and `LocationFailedWarning` names the side of the search (in a projection turned against north, the end of its x or y axis), or gets a wrong place inside with a small ellipse. Of 200 made-up events 60 to 110 km from the middle of a network, 101 were rejected and 99 placed, a median of 41 km wrong with a semi-major axis of 7 km; a `PoorFitWarning` named 82 of these. With `margin=100000` all were located and the epicentres were good to 0.9 km (median), but one depth in ten was over 5 km wrong: no station is near.
+
+With P picks alone the model error, which grows with the travel time, pulls such events towards the network: by 7 km at 25 km beyond the last station, and by 17 km with `model_uncertainty=(0.05, 0.1, 2.0)`. A constant error does not: `(0.0, 0.05, 0.05)`.
 
 An event at a side or the bottom, or within one standard deviation of it, gives a `SearchEdgeWarning`: the search cuts its probability off, so the uncertainties are too small.
 

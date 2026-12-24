@@ -40,12 +40,12 @@ $$
 
 $$
 M = \frac{\sum_e r_e^2 M_e}{\sum_e r_e^2}, \qquad
-M_e = m_e + \frac{1}{2} \log_{10} \frac{\mathbf x^T \mathbf x - E_n}{\mathbf w_e^T \mathbf w_e},
+M_e = m_e + \frac{1}{2} \log_{10} \frac{\mathbf x^T \mathbf x - E_x}{\mathbf w_e^T \mathbf w_e - E_e},
 $$
 
-where $\mathbf w_e$ is the window of the event and $E_n$ the energy of the noise. It is the median energy of the ten windows before $\mathbf x$, of which few hold another earthquake, but at most what is outside the subspace. One unit is a factor of ten in amplitude.
+where $\mathbf w_e$ is the window of the event, and $E_x$ and $E_e$ are the energies of the noise in the two windows. Each is the median energy of the ten windows before, of which few hold another earthquake; $E_x$ is at most what is outside the subspace. A known event that is not above the noise gives no magnitude. One unit is a factor of ten in amplitude.
 
-The uncertainty has two parts. That of the noise is what one standard deviation more of energy in the signal would add to the magnitude: the noise is uncorrelated with the event only on average, and its energy is not the same in all windows. How much it changes from one window to the next is taken from the records of noise, or without these from the spectrum of the events. The other part is the scatter of the known magnitudes about their amplitudes. It is that of all known events of the instrument, so it is right where they are at one place. Where the catalog holds several groups with different paths to the station it is too large: 0.55 stated for a true 0.07, for two swarms of which one has a tenth of the other's amplitudes at the same magnitude. It counts as shared by all stations, which is too much where they match different known events. An error that all known magnitudes have in common is not in it.
+The uncertainty has two parts. That of the noise is what one standard deviation more of energy in the signal would add to the magnitude: the noise is uncorrelated with the event only on average, and its energy is not the same in all windows. How much it changes from one window to the next is taken from the records of noise, or without these from the spectrum of the events. The other part is the scatter of the known magnitudes about their amplitudes. It is that of all known events of the instrument, so it is right where they are at one place. Where the catalog holds several groups with different paths to the station it is too large: 0.6 stated for a true 0.1, for two swarms of which one has a tenth of the other's amplitudes at the same magnitude. It counts as shared by all stations, which is too much where they match different known events. An error that all known magnitudes have in common is not in it.
 
 **Events.** The most similar known event of a detection says how long its reference time is after the origin time. Of all times the one comes first within `max_time_difference` of which most stations have a detection, and of as many the one with the largest statistics, and so on with those that are left. The time of the event is the median of the origin times of its stations. Its uncertainty is their standard deviation, together with that of a sampling interval, since a detection is on a sample; a single station gives none.
 
@@ -122,7 +122,7 @@ At a station with white noise (8 known events, 150 m) the events that it finds w
 
 The errors of the smallest events are not normal: some of 4 % of the picks are off by a cycle of the waveform. Cross-correlation of the picks finds them ([Cross-correlate and cluster](../user-guide/xcorr.qmd)).
 
-**Detex** is Python 2 code of 2015 that no Python of today runs, and its examples download their data, so it was read, not run. A test writes its formulas out and compares: the statistic is the same to 1e-12 for one component, the number of dimensions is the same, the beta distribution fitted at every sample has the same parameters within the errors of the fit, and the magnitudes of seis lie between the two of Detex.
+**Detex** is Python 2 code of 2015 that no Python of today runs, and its examples download their data, so it was read, not run. A test writes its formulas out and compares: the statistic is the same to 1e-12 for one component, the number of dimensions is the same, the beta distribution fitted at every sample has the same parameters within the errors of the fit, and the magnitudes of seis, for events smaller than the known ones, lie between the two of Detex.
 
 **EQcorrscan** 0.5.2 (LGPL-3.0) is run as an oracle in an environment of its own. With the same waveforms its subspace detector finds the same detections, with statistics to 5e-5 (it works in single precision), and its correlation coefficients, squared, are the statistic of one event to 1e-6.
 
@@ -135,7 +135,7 @@ The errors of the smallest events are not normal: some of 4 % of the picks are o
 | Threshold | the level that one sample in 1e12 exceeds, by the fitted beta distribution | the level that noise reaches a given number of times a day |
 | Events of a detector | groups that correlate with at least 0.5 | one event; groups with `min_cc=0.5` |
 | Noise for it | windows at random, all samples | up to a day, the largest statistics of it, without the known events |
-| Magnitude | two: by the energy in the subspace, too small for events that are little like the known ones, and by the standard deviations, too large for small events | one between them: by all energy, without that of the noise |
+| Magnitude | two: by the energy in the subspace, too small for events that are little like the known ones, and by the standard deviations, too large for small events | one, for small events between them: by all energy, without that of the noise |
 | Several detectors for one event | the best within a time | the best, then the next in what is left of the record |
 | Gaps, dead channels | a block of data with one is left out | no window across a gap of any channel, or with a `fill_value` of all channels |
 | Picks of new events | none | those of the known events, moved, with uncertainties |

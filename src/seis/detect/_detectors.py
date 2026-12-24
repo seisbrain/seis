@@ -43,8 +43,8 @@ class Detectors:
           same moment of the waveform for all events of a detector, their picks
           on average.
         - ``energy_captured``: the share of its energy in the subspace.
-        - ``amplitude``: the root of the energy of its window, in the units of
-          the waveforms.
+        - ``amplitude``: the root of the energy of its window without that of the
+          noise, in the units of the waveforms; NaN if it is not above the noise.
         - ``magnitude``: its preferred one, NaN without.
     bases : tuple of numpy.ndarray
         For each detector its orthonormal waveforms (dimension, component,

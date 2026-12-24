@@ -83,7 +83,7 @@ def scan(
         - ``event_id``: the event of the detector that it is most like, and ``cc``,
           its correlation with that, negative for the opposite polarity.
         - ``magnitude`` and ``magnitude_uncertainty`` (one standard deviation),
-          NaN if no event of the detector has a magnitude.
+          NaN if no event of the detector has a magnitude and is above the noise.
 
     Examples
     --------
@@ -255,15 +255,15 @@ def _likeness(
     """The event of a detector that a detected ``window`` is most like, its
     correlation with it, and its magnitude with the uncertainty. ``noise`` is the
     energy of the noise in a window, NaN if that is not known."""
-    known = detectors.waveforms[number]
+    known, energy = detectors.waveforms[number], float((window**2).sum())
     events = detectors.events[detectors.events["detector"] == number]
-    energies, energy = (known**2).sum(axis=(1, 2)), float((window**2).sum())
-    cc = np.tensordot(known, window) / np.sqrt(energies * energy)
+    cc = np.tensordot(known, window) / np.sqrt((known**2).sum(axis=(1, 2)) * energy)
     best = int(np.abs(cc).argmax())
     # (at most what is outside the subspace: what is in it is signal)
     noise = np.fmin(noise, (1.0 - statistic) * energy)
     signal = energy - noise
-    magnitude = events["magnitude"].to_numpy() + 0.5 * np.log10(signal / energies)
+    larger = np.sqrt(signal) / events["amplitude"].to_numpy()
+    magnitude = events["magnitude"].to_numpy() + np.log10(larger)
     weight = np.where(np.isfinite(magnitude), cc**2, 0.0)
     if not weight.any():
         return events["event_id"].iloc[best], cc[best], np.nan, np.nan

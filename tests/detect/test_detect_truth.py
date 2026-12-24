@@ -283,6 +283,38 @@ def test_the_uncertainty_of_one_magnitude_in_noise(kind, size):
     assert np.sqrt((z**2).mean()) == pytest.approx(1.0, rel=0.25)
 
 
+def test_a_known_event_in_noise():
+    """The noise is no part of the amplitude of a known event. Here it has half of
+    the energy of the window: magnitudes from all of it would be 0.15 too small."""
+    ex, _, event = one_event()
+    rng, at, day = np.random.default_rng(42), 4000, pd.Timedelta(days=1)
+    pick, known = ex.catalog.picks["time"].iloc[0], ex.catalog.magnitudes["mag"].iloc[0]
+    weak = event / np.linalg.norm(event) * 1e-7 * event.size**0.5
+    still = 1e-7 * rng.standard_normal((3, 8000))
+
+    def record(size, of=weak, start=pick):
+        data = still.copy()
+        data[:, at : at + 360] += size * of
+        return dh.patch(data, "S000", (start - (at + 40) * pd.Timedelta("25ms")).asm8)
+
+    made = dh.make(ex.catalog, record(1.0))
+    assert made.events["amplitude"][0] == pytest.approx(np.linalg.norm(weak), rel=0.05)
+    (found,) = detect.scan(record(10.0, start=pick + day), made).itertuples()
+    assert found.magnitude == pytest.approx(known + 1.0, abs=0.03)
+    # Without a whole window before the event nothing is known of the noise.
+    short = record(1.0).select(time=(pick - pd.Timedelta(seconds=2), None))
+    made = dh.make(ex.catalog, short)
+    whole = np.linalg.norm(made.waveforms[0])
+    assert made.events["amplitude"][0] == pytest.approx(whole, rel=1e-12)
+    # One that is not above the noise gives no magnitude.
+    quieter = record(-0.5, still[:, at : at + 360])
+    made = dh.make(ex.catalog, quieter)
+    assert made.events["amplitude"].isna().all()
+    (found,) = detect.scan(quieter, made).itertuples()
+    assert found.statistic == pytest.approx(1.0)
+    assert np.isnan(found.magnitude) and np.isnan(found.magnitude_uncertainty)
+
+
 def test_an_exchanged_sensor():
     """One of twice the gain gives the same detections, with magnitudes too
     large by its logarithm if the records are not divided by it; one with other

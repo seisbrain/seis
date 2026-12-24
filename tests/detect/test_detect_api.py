@@ -96,7 +96,9 @@ def test_the_groups_and_their_waveforms(data):
         assert captured[-1] >= 0.9 and (captured[:-1] < 0.9).all()
         mine = events[events["detector"] == i]
         np.testing.assert_allclose(mine["energy_captured"], share[:, -1])
-        np.testing.assert_allclose(mine["amplitude"], np.linalg.norm(rows, axis=1))
+        # (without the noise, which has less than a fiftieth of the energy)
+        share = mine["amplitude"] ** 2 / (rows**2).sum(axis=1)
+        assert share.between(0.98, 1.0, inclusive="left").all()
         assert row["energy_captured"] == pytest.approx(captured[-1])
         assert mine["time"].is_monotonic_increasing
     # Events are lined up: closer to each other than their picks (30 ms) are.

@@ -99,14 +99,14 @@ def test_missing_originals_are_reported_and_seis_runs(
     monkeypatch.setattr(pick_bench, "CASES", cases)
     out = tmp_path / "out"
     seis.benchmark.run(
-        ["hash", "pick", "xcorr"], sizes=[3], threads=[1], reps=1, out=out
+        ["hash", "pick", "xcorr"], quick=True, threads=[1], reps=1, out=out
     )
     got = rows(out / "hash.csv")
     original = [r for r in got if r["implementation"] == "original"]
     assert [r["status"] for r in original] == [
         "original not available: hash_seis not found (set SEIS_BIN_DIR)"
-    ]
-    assert original[0]["seconds"] == ""
+    ] * 2  # one of each size
+    assert {r["seconds"] for r in original} == {""}
     assert {r["status"] for r in got if r["implementation"] == "seis"} == {"ok"}
     picks = rows(out / "pick.csv")
     assert {r["status"] for r in picks if r["implementation"] == "original"} == {
@@ -127,13 +127,11 @@ def test_missing_originals_are_reported_and_seis_runs(
     ("argv", "message"),
     [
         (["--program", "nope"], "invalid choice: 'nope'"),
-        (["--sizes", "a,b"], "not a list of integers: 'a,b'"),
-        (["--sizes", "0,3"], "sizes: positive integers needed, not [0, 3]"),
-        (["--sizes", ","], "sizes: positive integers needed, not []"),
-        (["--threads", "-1"], "threads: positive integers needed, not [-1]"),
+        (["--threads", "a,b"], "not a list of integers: 'a,b'"),
+        (["--threads", "0,3"], "threads: positive integers needed, not [0, 3]"),
+        (["--threads", ","], "threads: positive integers needed, not []"),
         (["--reps", "0"], "reps: positive integers needed, not [0]"),
         (["--reps", "two"], "invalid int value: 'two'"),
-        (["--quick", "--sizes", "3"], "not allowed with argument --quick"),
     ],
 )
 def test_argument_errors(tmp_path, capsys, argv, message):
@@ -154,7 +152,7 @@ def test_run_refuses_unknown_programs(programs):
 
 
 @pytest.mark.parametrize(
-    "kwargs", [{"sizes": [1.5]}, {"threads": [True]}, {"reps": 2.0}]
+    "kwargs", [{"threads": [1.5]}, {"threads": [True]}, {"reps": 2.0}]
 )
 def test_run_refuses_what_is_not_an_integer(kwargs, tmp_path):
     with pytest.raises(ValueError, match="positive integers needed"):
@@ -190,8 +188,8 @@ def test_programs_that_need_obspy_are_left_out_without_it(
 
 def test_the_default_output_is_a_new_dated_folder(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    first = seis.benchmark.run(["polarity"], sizes=[10], threads=[1], reps=1)
-    second = seis.benchmark.run(["polarity"], sizes=[10], threads=[1], reps=1)
+    first = seis.benchmark.run(["polarity"], quick=True, threads=[1], reps=1)
+    second = seis.benchmark.run(["polarity"], quick=True, threads=[1], reps=1)
     name = f"seis-benchmark-{dt.date.today().isoformat()}"
     assert (first, second) == (Path(name), Path(f"{name}-2"))
     assert (tmp_path / second / "polarity.csv").is_file()
@@ -199,11 +197,11 @@ def test_the_default_output_is_a_new_dated_folder(tmp_path, monkeypatch):
 
 def test_a_rerun_keeps_the_other_programs_entries(tmp_path):
     out = tmp_path / "out"
-    seis.benchmark.run(["polarity"], sizes=[10], threads=[1], reps=1, out=out)
+    seis.benchmark.run(["polarity"], quick=True, threads=[1], reps=1, out=out)
     meta = json.loads((out / "machine.json").read_text())
     meta["machine"] = "an old top-level record"
     (out / "machine.json").write_text(json.dumps(meta))
-    seis.benchmark.run(["xcorr"], sizes=[10], threads=[1], reps=1, out=out)
+    seis.benchmark.run(["xcorr"], quick=True, threads=[1], reps=1, out=out)
     meta = json.loads((out / "machine.json").read_text())
     assert set(meta) == {"programs"}
     assert set(meta["programs"]) == {"polarity", "xcorr"}
@@ -243,7 +241,7 @@ def test_the_plan(monkeypatch):
     from seis.benchmark._programs import octo, polarity, xcorr
 
     def plan(mod, ncpu=4, **kw):
-        options = dict(quick=False, sizes=None, threads=None, seis_only=False)
+        options = dict(quick=False, threads=None, seis_only=False)
         options.update(kw)
         return [
             (size, impl, threads)
@@ -272,20 +270,23 @@ def test_the_plan(monkeypatch):
         (1000, "seis", 4),
         (1000, "original", 1),
     ]
-    assert plan(xcorr, sizes=[7], threads=[3], seis_only=True) == [(7, "seis", 3)]
+    assert plan(xcorr, quick=True, threads=[3], seis_only=True) == [
+        (100, "seis", 3),
+        (1000, "seis", 3),
+    ]
     # PyOcto is threaded: it runs on seis's thread counts.
-    assert plan(octo, sizes=[5], threads=[1, 3]) == [
-        (5, "seis", 1),
-        (5, "seis", 3),
-        (5, "original", 1),
-        (5, "original", 3),
-        (5, "seis", 1),
-        (5, "seis", 3),
-        (5, "original", 1),
-        (5, "original", 3),
+    assert plan(octo, quick=True, threads=[1, 3]) == [
+        (250, "seis", 1),
+        (250, "seis", 3),
+        (250, "original", 1),
+        (250, "original", 3),
+        (250, "seis", 1),
+        (250, "seis", 3),
+        (250, "original", 1),
+        (250, "original", 3),
     ]
     monkeypatch.setattr(polarity, "PARALLEL", False, raising=False)
-    assert plan(polarity, sizes=[5], threads=[2]) == [(5, "seis", 1)]
+    assert plan(polarity, quick=True, threads=[2]) == [(1000, "seis", 1)]
 
 
 def test_the_summary_table_and_notes():

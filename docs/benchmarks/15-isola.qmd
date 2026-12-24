@@ -1,0 +1,39 @@
+---
+title: "ISOLA"
+---
+
+```{python}
+#| echo: false
+# Build plumbing: the plotting helpers (docs/benchmarks/_plots.py), found
+# from the page's directory.
+import sys
+from pathlib import Path
+
+here = Path.cwd().resolve()
+top = next(p for p in (here, *here.parents) if (p / "docs/benchmarks/_plots.py").exists())
+sys.path.insert(0, str(top / "docs" / "benchmarks"))
+import _plots as bp
+```
+
+seis and ISOLA-BaBoo 2024 (`isola_nocova`) invert the records of 12 stations (1024 samples of three components) for a deviatoric moment tensor, at 15 time shifts of each trial source. Both take the same elementary seismograms, and neither samples the posterior nor bootstraps; seis also computes the probability of each source and shift. The largest size is the most trial sources ISOLA takes, 51.
+
+ISOLA runs on one thread. Its own run includes reading the records and elementary seismograms from its files and writing its results; writing its input files counts in the Python call only. seis has both in memory.
+
+seis also changes parts of the method; see [Differences from ISOLA](../about/isola.qmd#differences-from-isola).
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.load_note("isola"))
+print(bp.slower("isola"))
+print(bp.problems("isola"))
+```
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "isola", "moment_tensors")
+```
+
+[Raw timings (isola.csv)](data/isola.csv)

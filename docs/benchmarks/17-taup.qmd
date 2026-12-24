@@ -15,9 +15,9 @@ sys.path.insert(0, str(top / "docs" / "benchmarks"))
 import _plots as bp
 ```
 
-seis against ObsPy 1.5.2's `obspy.taup` on iasp91, ak135 and PREM: getting the models ready, building them from their model files, and every arrival of the phases P and S over a grid of distances up to 100 degrees by 100 source depths.
+seis against ObsPy 1.5.2's `obspy.taup` on iasp91, ak135 and PREM: getting the models ready, building them from their model files, and, in iasp91, every arrival of the phases P and S over a grid of distances up to 100 degrees by 100 source depths.
 
-ObsPy loads the tau models it ships prebuilt; seis builds them from the model files on first use. ObsPy computes the grid one distance and depth at a time with `get_travel_times`; seis computes the whole grid in one call.
+ObsPy loads the tau models it ships prebuilt; seis builds them from the model files on first use. To build, ObsPy also writes its `.npz` file and loads it. ObsPy computes the grid one distance and depth at a time with `get_travel_times`; seis computes the whole grid in one call.
 
 seis also handles inputs on which ObsPy's TauP fails; see [Differences from ObsPy](../about/taup.qmd#differences-from-obspy).
 

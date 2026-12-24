@@ -17,7 +17,10 @@ import platform
 import re
 import subprocess
 import tempfile
+from importlib import import_module
 from pathlib import Path
+
+from seis.benchmark._programs import _python
 
 #: Python packages: the seis stack, then the PyPI originals.
 PACKAGES = {
@@ -184,17 +187,25 @@ def _seisdvv() -> str | None:
 #: The ISOLA release `scripts/build_reference.sh` builds.
 ISOLA_RELEASE = "ISOLA-BaBoo 2024 (doi:10.5281/zenodo.16745285)"
 
+#: The SPECFEM2D that ``cmake/specfem2d`` downloads and builds.
+SPECFEM2D_RELEASE = "8.1.0 (commit dc4b65367c)"
+
 #: The originals' entries of `software`, besides `PACKAGES`.
 ORIGINALS = (
     "Hypoinverse",
     "HASH",
     "ISOLA",
+    "REAL",
+    "Computer Programs in Seismology",
+    "SPECFEM2D",
     "GrowClust",
     "NonLinLoc",
     "hypoDD",
     "ph2dt",
     "SeisDvv.jl",
     "Julia",
+    "pySATSI",
+    "etas",
     "C compiler",
     "Fortran compiler",
 )
@@ -213,7 +224,15 @@ def software(originals: bool = True) -> dict[str, str | None]:
     out["HASH"] = vendored.get("HASH") if _bin("hash_seis") else None
     # Built from the Zenodo release whose MD5 cmake/isola checks.
     out["ISOLA"] = ISOLA_RELEASE if _bin("isola_nocova") else None
+    out["SPECFEM2D"] = SPECFEM2D_RELEASE if _bin("xspecfem2D") else None
     out["GrowClust"] = vendored.get("GrowClust") if _bin("growclust") else None
+    # (their rows of the table say more than the name)
+    for name, program in (
+        ("REAL", "REAL"),
+        ("Computer Programs in Seismology", "srfdis96"),
+    ):
+        version = next((v for k, v in vendored.items() if name in k), None)
+        out[name] = version if _bin(program) else None
     nll = _nonlinloc_version()
     if _bin("NLLoc") and nll:
         commit = vendored.get("NonLinLoc")
@@ -227,6 +246,9 @@ def software(originals: bool = True) -> dict[str, str | None]:
     out["SeisDvv.jl"] = _seisdvv()
     julia = _output([os.environ.get("SEIS_JULIA", "julia"), "--version"])
     out["Julia"] = _search(r"julia version (\S+)", julia)
+    for name in ("satsi", "etas"):
+        program = import_module(f"seis.benchmark._programs.{name}")
+        out[program.SHORT] = _python.version(program.VARIABLE, program.SHORT)
     for lang, version in _compilers().items():
         out[f"{lang} compiler"] = version
     return out

@@ -50,6 +50,7 @@ THEMES = {
 #: The palette entry (``--program-<entry>``) of a series name that is not
 #: the name in lower case.
 PALETTE_ENTRY = {
+    "srfdis96 + srfdrr96": "srfdis96",
     "hyp2000": "hypoinverse",
     "ObsPy + SciPy": "obspy",
     "SeisDvv.jl": "seisdvv",
@@ -233,10 +234,16 @@ def speedups() -> pd.DataFrame:
                     "original_s": ref,
                     "original_all_s": ref_all,
                     "one": ref / _median(c, "seis", "call", 1, size),
-                    "all": ref_all / _median(c, "seis", "call", n, size),
+                    "all": ref_all / _median(c, "seis", "call", n, size)
+                    if n > 1
+                    else math.nan,
                     "threads": n,
                 }
             )
+    most = max((r["threads"] for r in rows), default=1)
+    for r in rows:
+        if 1 < r["threads"] < most:
+            r["label"] += f" ({_threads(r['threads'])})"
     return pd.DataFrame(rows)
 
 
@@ -324,7 +331,7 @@ def speedup_figure(theme: str = "light") -> mpl.figure.Figure:
     ax.grid(axis="y", visible=False)
     lo = min(finite.min(), 0.5)
     hi = max(finite.max(), 2)
-    ax.set_xlim(lo / 3, hi * 4)
+    ax.set_xlim(lo / 5, hi * 4)
     ax.xaxis.set_major_formatter(mpl.ticker.FuncFormatter(lambda x, _: _times(x)))
     ax.set_xlabel("speedup over the original (log scale)")
     ax.legend(loc="lower right", ncols=2, bbox_to_anchor=(1, 1.0))
@@ -577,39 +584,6 @@ def case_figure(program: str, case: str, theme: str = "light") -> mpl.figure.Fig
 # ---------------------------------------------------------------- tables
 
 
-def _label(impl: str, scope: str) -> str:
-    if impl == "seis":
-        return "seis engine" if scope == "engine" else "seis"
-    return "original, own run" if scope == "native" else "original"
-
-
-def case_table(program: str, case: str) -> str:
-    """The summary of ``case`` as a collapsible HTML table."""
-    s = summary(program)
-    s = s[s["case"] == case]
-    rows = []
-    for r in s.sort_values(["size", "implementation", "scope", "threads"]).itertuples():
-        rows.append(
-            "<tr>"
-            f"<td>{r.size:,}</td>"
-            f"<td>{html.escape(_label(r.implementation, r.scope))}</td>"
-            f"<td>{r.threads}</td><td>{r.median:.4g}</td><td>{r.min:.4g}</td>"
-            f"<td>{r.max:.4g}</td><td>{r.count}</td>"
-            "</tr>"
-        )
-    unit = _program(program).CASES[case].unit
-    head = (
-        f"<tr><th>{html.escape(unit)}</th><th>implementation</th><th>threads</th>"
-        "<th>median (s)</th><th>min (s)</th><th>max (s)</th><th>runs</th></tr>"
-    )
-    return (
-        "<details class='bench-table'><summary>Numbers</summary>\n"
-        f"<table class='table table-sm'><thead>{head}</thead><tbody>"
-        + "".join(rows)
-        + "</tbody></table></details>\n"
-    )
-
-
 def problems(program: str) -> str:
     """Markdown list of the measurements that did not run, else ''."""
     df = raw(program)
@@ -627,14 +601,24 @@ def problems(program: str) -> str:
 
 
 def load_note(program: str) -> str:
-    """The 1-minute load average around the program's run, and whether
-    it ran under load."""
+    """When the program was timed, with which libraries, the 1-minute load
+    average around the run, and whether it ran under load."""
     run = machine()["programs"].get(program, {})
     if not run:
         return ""
-    text = (
-        f"Measured {run['date'][:10]} · 1-minute load average "
-        f"{_load(run['load_start'])} (start) → {_load(run['load_end'])} (end)"
+    software = run.get("software", {})
+    libraries = [
+        f"{name} {software[name]}"
+        for name in ("Python", "NumPy", "SciPy", "ObsPy")
+        if software.get(name)
+    ]
+    text = " · ".join(
+        [
+            f"Measured {run['date'][:10]}",
+            *([f"seis with {_and(libraries)}"] if libraries else []),
+            f"1-minute load average {_load(run['load_start'])} (start) → "
+            f"{_load(run['load_end'])} (end)",
+        ]
     )
     if run.get("under_load"):
         text += " · **measured under load**"
@@ -681,31 +665,6 @@ def slower(program: str) -> str:
     return f"\nseis's whole call is slower than the original {'; '.join(parts)}.\n"
 
 
-def why(program: str, case: str, text: str) -> str:
-    """``text`` with the case's numbers filled in from the data:
-    ``{one}`` and ``{all}`` (speed-ups on one and on all threads, as in
-    the summary), ``{threads}``, and ``{original_per}`` and ``{seis_per}``
-    (the original's and seis's one-thread time per unit of the case's
-    size, at the realistic size)."""
-    mod = _program(program)
-    spec = mod.CASES[case]
-    s = summary(program)
-    c = s[s["case"] == case]
-    size = realistic(c, spec)
-    every = speedups()
-    r = every[
-        (every["program"] == mod.TITLE) & (every["case"] == (spec.label or case))
-    ].iloc[0]
-    seis1 = _median(c, "seis", "call", 1, size)
-    return text.format(
-        one=_times(r["one"]),
-        all=_times(r["all"]),
-        threads=int(r["threads"]),
-        original_per=_seconds(float(f"{r['original_s'] / size:.2g}")),
-        seis_per=_seconds(float(f"{seis1 / size:.2g}")),
-    )
-
-
 def _ref_seconds(r: dict) -> str:
     """The original's time; for a threaded original also on all threads."""
     one = f"{r['original_s']:.4g}"
@@ -717,16 +676,21 @@ def _ref_seconds(r: dict) -> str:
 def speedup_table() -> str:
     """`speedups` as a collapsible HTML table."""
     df = speedups()
+    n = int(df["threads"].max()) if len(df) else 1
+
+    def every(r):
+        fewer = f" on {_threads(r['threads'])}" if 1 < r["threads"] < n else ""
+        return _times(r["all"]) + fewer
+
     rows = "".join(
         "<tr>"
         f"<td>{html.escape(r['program'])}</td><td>{html.escape(r['case'])}</td>"
         f"<td>{html.escape(r['size'])}</td>"
         f"<td>{'own run' if r['reference'] == 'native' else 'Python call'}</td>"
-        f"<td>{_ref_seconds(r)}</td><td>{_times(r['one'])}</td><td>{_times(r['all'])}</td>"
+        f"<td>{_ref_seconds(r)}</td><td>{_times(r['one'])}</td><td>{every(r)}</td>"
         "</tr>"
         for r in df.to_dict("records")
     )
-    n = int(df["threads"].max()) if len(df) else 1
     head = (
         "<tr><th>program</th><th>case</th><th>size</th><th>original timed</th>"
         "<th>original (s)</th><th>seis, 1 thread</th>"
@@ -798,23 +762,6 @@ def _hardware(r: dict) -> str:
     return ", ".join(parts)
 
 
-def provisional_note() -> str:
-    """A callout saying the results are provisional: measured during
-    development, program by program, on the commits the run details name;
-    the final run measures every program on one commit."""
-    runs = machine()["programs"]
-    # A run from an installed wheel has no commit, only a version.
-    n = len({r.get("commit") or r.get("version") for r in runs.values()})
-    when = "on one development commit" if n == 1 else f"on {n} development commits"
-    return (
-        "::: {.callout-note}\n"
-        f"Provisional results, measured program by program {when} "
-        "([run details](#commit-hardware-and-software)). Before the first "
-        "release, every program will be measured again on one commit.\n"
-        ":::\n"
-    )
-
-
 def run_summary() -> str:
     """The commit (linked) and date of the measurements, and the hardware,
     as Markdown; per program where they differ."""
@@ -837,10 +784,16 @@ SOFTWARE = (
     ("GrowClust", ("GrowClust",)),
     ("HypoDD", ("hypoDD", "ph2dt")),
     ("HASH", ("HASH",)),
+    ("ISOLA", ("ISOLA",)),
+    ("REAL", ("REAL",)),
+    ("Computer Programs in Seismology", ("Computer Programs in Seismology",)),
+    ("SPECFEM2D", ("SPECFEM2D",)),
     ("PyOcto", ("PyOcto",)),
     ("FilterPicker", ("FilterPicker",)),
     ("SourceSpec", ("SourceSpec",)),
     ("SeisDvv.jl", ("SeisDvv.jl", "Julia")),
+    ("pySATSI", ("pySATSI",)),
+    ("etas", ("etas",)),
     ("Compilers of the originals", ("C compiler", "Fortran compiler")),
 )
 
@@ -865,7 +818,20 @@ def software_table() -> str:
 
         return describe
 
-    lines = [(label, _per_run(runs, row(names))) for label, names in SOFTWARE]
+    def recorded(names):
+        """The runs that looked for one of ``names``: older ones did not
+        look for every program."""
+        return {
+            k: r
+            for k, r in runs.items()
+            if any(n in r.get("software", {}) for n in names)
+        }
+
+    lines = [
+        (label, _per_run(here, row(names)))
+        for label, names in SOFTWARE
+        if (here := recorded(names))
+    ]
     return "| Software | Version |\n|---|---|\n" + "".join(
         f"| {k} | {v} |\n" for k, v in lines
     )

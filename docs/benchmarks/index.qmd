@@ -46,9 +46,9 @@ Where seis is slower:
 ## Method
 
 - Both implementations use the same synthetic inputs.
-- Speed-ups compare seis's whole Python call with the original's own run where it is a separate program (its start and file I/O included, the Python that writes its files not), else with its Python call: the measure most favourable to the original.
-- In the case plots, *seis engine* isolates the computation. The original's *Python call* includes its wrapper.
-- Each thread count runs in a fresh process. PyOcto, REAL and pySATSI run on as many threads as seis; the other originals on one, so the all-threads bars include parallelism they lack.
+- Speed-ups compare seis's whole call with the time of the original that the table names, the one most favourable to the original. Pickers, moment tensors (ISOLA), source spectra and TauP are called with arrays, below the functions that take patches and catalogs.
+- In the case plots, *seis engine* is the compiled part of seis's call. The original's *Python call* includes its wrapper.
+- Each thread count runs in a fresh process. PyOcto and REAL run on as many threads as seis, pySATSI in as many processes; the other originals on one, so the all-threads bars include parallelism they lack.
 - Timings show the median of repeated runs after a warm-up. Error bars show the range.
 
 ## Commit, hardware and software

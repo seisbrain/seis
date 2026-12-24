@@ -19,7 +19,7 @@ seis and etas 4.1.0 fit the ETAS model to random catalogs of 2 to 20 years (abou
 
 etas starts from the parameters that made the catalog; seis makes its own first guess. etas runs in an environment of its own. Its time is that of its calculation on a catalog in memory: starting Python and reading files do not count. It runs on one thread.
 
-The two do not fit quite the same: seis looks for the aftershocks of small events farther away (up to 50 km), counts them in the time and the region of the catalog only, and gives uncertainties, which etas does not; see [Differences from etas](../about/catalog.qmd#differences-from-etas).
+The two do not fit the same, so the speed-up compares two different fits: seis looks for the aftershocks of small events farther away (up to 50 km), allows for those outside the region and after the end of the catalog throughout, holds the parameters near usual values where the catalog says little about them, and gives uncertainties, which etas does not; see [Differences from etas](../about/catalog.qmd#differences-from-etas).
 
 ```{python}
 #| echo: false

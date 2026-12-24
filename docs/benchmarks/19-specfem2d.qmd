@@ -15,7 +15,7 @@ sys.path.insert(0, str(top / "docs" / "benchmarks"))
 import _plots as bp
 ```
 
-seis and SPECFEM2D 8.1.0 simulate the P-SV waves of an explosion for 1 s in a uniform section, on the same mesh and with the same time steps, and record them at 100 receivers at the surface. The elements are 100 m wide, in 10 to 60 rows and twice as many columns.
+seis and SPECFEM2D 8.1.0 simulate the P-SV waves of an explosion in a uniform section, until 1 s after it, on the same mesh and with the same time steps, and record them at 100 receivers at the surface. The elements are 100 m wide, in 10 to 60 rows and twice as many columns.
 
 SPECFEM2D was built in double precision, in which seis computes, and without MPI, so it runs on one core. Its own run is that of its mesher, which only reads the mesh, and its solver, with their files; writing its input files counts in the Python call only.
 

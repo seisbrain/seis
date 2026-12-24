@@ -17,7 +17,7 @@ import _plots as bp
 
 seis and SourceSpec 1.8 compute spectra and fit a Brune model to noisy S-wave windows of 501 samples at 100 Hz.
 
-SourceSpec uses TNC on each record. seis uses a grid search followed by bounded Levenberg–Marquardt. SourceSpec keeps the magnitude within 10 % of the spectrum's level at low frequencies, seis doesn't limit it, and also computes the energy and stress drop.
+SourceSpec uses TNC on each record. seis uses a grid search followed by bounded Levenberg–Marquardt. SourceSpec keeps the magnitude between 90 % of the lowest and 110 % of the highest value of the spectrum at low frequencies, seis doesn't limit it, and also computes the energy and stress drop.
 
 seis also fixes bugs of SourceSpec; see [Differences from SourceSpec](../about/source.qmd#differences-from-sourcespec).
 

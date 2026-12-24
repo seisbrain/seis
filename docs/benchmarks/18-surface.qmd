@@ -44,7 +44,7 @@ bp.show(bp.case_figure, "surface", "dispersion")
 
 ## Velocities and derivatives
 
-The phase and group velocities, and their derivatives to the velocities and thickness of each layer: seis against `srfdis96` and `srfdrr96`, which take the group velocities from two searches at periods 1 % apart.
+The phase and group velocities, and their derivatives to the velocities and thickness of each layer: seis against `srfdis96` and `srfdrr96`, which take the group velocities from two searches at periods 1 % apart. The phase velocities come from the same searches: another run at the periods themselves is left out. seis gives the derivatives to the densities too.
 
 ```{python}
 #| echo: false

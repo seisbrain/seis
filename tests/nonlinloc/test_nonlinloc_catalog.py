@@ -775,6 +775,13 @@ def test_a_resolved_depth_near_the_top_has_no_comment(synthetic):
     assert said == [(900.0, False)] * 2 + [(-900.0, True)] * 2
 
 
+def test_the_comment_names_the_distance_limit(synthetic, two):
+    out = quiet_locate(two, synthetic, settings={"max_dist_sta_grid": 100.0})
+    few = "NonLinLoc: not located (fewer than min_picks picks within "
+    comments = T.to_tables(out).events["comments"]
+    assert [c[-1] for c in comments] == [f"{few}max_dist_sta_grid=100 m)"] * 2
+
+
 def test_the_comment_is_the_newest_runs(synthetic, two):
     """One comment of an event that is not located, however often, none once it
     is, and the others stay; for every kind of catalog."""

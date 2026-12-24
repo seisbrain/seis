@@ -346,8 +346,6 @@ def _places(name: str, values, text: bool = False):
     units = None
     if values is None:
         return None
-    if hasattr(values, "as_py"):  # (a scalar of Arrow's)
-        values = values.as_py()
     if isinstance(values, Coord):
         values, units = values.values, values.units
     elif (

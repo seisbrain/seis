@@ -10,7 +10,6 @@ import numpy as np
 import pandas as pd
 
 import seis.source.satsi as satsi
-from seis._seis import common
 from seis.benchmark._harness import Case
 from seis.benchmark._programs import _python
 
@@ -117,9 +116,7 @@ def prepare(case, inputs, impl):
     planes, cell, pairs = inputs
     ids = [f"event/{i}" for i in range(len(cell))]
     columns = {"event_id": ids, "resource_id": [f"mechanism/{i}" for i in ids]}
-    both = (planes, common.auxiliary_plane(*planes))
-    for k, angles in enumerate(both, 1):
-        columns |= {f"{n}_{k}": a for n, a in zip(KEYS, angles, strict=True)}
+    columns |= {f"{n}_1": a for n, a in zip(KEYS, planes, strict=True)}
     tables = {
         "events": pd.DataFrame({"event_id": ids}),
         "focal_mechanisms": pd.DataFrame(columns),

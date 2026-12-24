@@ -60,6 +60,7 @@ def run_seis(case, inputs, threads):
             chunk_points=len(g),
             mode="deviatoric",
             time_shift=(-SHIFTS * DT, SHIFTS * DT),
+            data_variance=1.0,
             n_samples=0,
             n_bootstrap=0,
         )

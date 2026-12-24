@@ -4,7 +4,6 @@ times each repetition itself, so starting Python and importing do not count."""
 
 from __future__ import annotations
 
-import functools
 import json
 import os
 import subprocess
@@ -36,7 +35,6 @@ if __name__ == "__main__":
 """
 
 
-@functools.cache
 def version(variable: str, package: str) -> str | None:
     """The version of ``package`` in the environment whose Python ``variable``
     names, None without one."""
@@ -68,7 +66,11 @@ def seconds(
         path = Path(tmp) / "original.py"
         path.write_text(script + _MAIN)
         command = [os.environ[variable], str(path), tmp, str(reps)]
-        run = subprocess.run(command, capture_output=True, text=True)
+        # (what runs in parallel starts processes of its own)
+        one = {f"{x}_NUM_THREADS": "1" for x in ("OMP", "OPENBLAS", "MKL")}
+        run = subprocess.run(
+            command, capture_output=True, text=True, env=os.environ | one
+        )
     if run.returncode:
         raise RuntimeError(f"the original failed:\n{run.stderr[-3000:]}")
     return [{"native": s} for s in json.loads(run.stdout)]

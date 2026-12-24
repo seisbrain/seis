@@ -182,12 +182,12 @@ def _trace(channel) -> obspy.Trace:
 def run_seis(case, inputs, threads):
     if case == "remove_response":
         inventory, spool = inputs
-        _data.read_samples(spool.remove_response(inventory, **RESPONSE))
+        spool.remove_response(inventory, **RESPONSE).load()
     elif case == "read":
         seis.read_inventory(inputs[0])
     else:
         path, spool = inputs
-        _data.read_samples(spool.remove_response(seis.read_inventory(path), **RESPONSE))
+        spool.remove_response(seis.read_inventory(path), **RESPONSE).load()
 
 
 def run_original(case, inputs, threads):

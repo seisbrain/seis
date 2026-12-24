@@ -13,7 +13,6 @@ import obspy
 
 import seis
 from seis.benchmark._harness import Case
-from seis.benchmark._programs import _data
 
 TITLE = "Waveform"
 SHORT = "ObsPy"
@@ -110,7 +109,7 @@ def prepare(case, inputs, impl):
 
 
 def run_seis(case, inputs, threads):
-    _data.read_samples(STEPS[case](inputs))
+    STEPS[case](inputs).load()
 
 
 def run_original(case, inputs, threads):

@@ -221,7 +221,9 @@ def test_original_side_of_specfem2d(monkeypatch, cache):
     assert len(record.calls) == 2
     (mesh, [push], x, _), kwargs = record.calls[0]
     inputs = mod.setup("simulate", size)
-    needs = mod.sf2.requirements(*inputs, duration=mod.DURATION)
+    needs = mod.sf2.requirements(
+        *inputs, duration=mod.DURATION, sampling_rate=mod.SAMPLING_RATE
+    )
     assert type(mesh) is type(inputs[0]) and len(x) == 100
     assert push["moment"] == (1.0, 1.0, 0.0)
     assert (kwargs["step"], kwargs["n_steps"]) == (needs["time_step"], needs["steps"])
@@ -323,16 +325,13 @@ def run(given):
 def test_originals_in_environments_of_their_own(monkeypatch):
     python = program("_python")
     monkeypatch.delenv("SEIS_SOME_PYTHON", raising=False)
-    python.version.cache_clear()
     assert python.missing("SEIS_SOME_PYTHON", "numpy", np.__version__) == (
         f"numpy {np.__version__} not found (set SEIS_SOME_PYTHON to its Python)"
     )
     monkeypatch.setenv("SEIS_SOME_PYTHON", sys.executable)
-    python.version.cache_clear()
     assert python.missing("SEIS_SOME_PYTHON", "numpy", np.__version__) is None
     assert python.missing("SEIS_SOME_PYTHON", "numpy", "0") is not None
     assert python.version("SEIS_SOME_PYTHON", "no-such-package") is None
-    python.version.cache_clear()
 
 
 @pytest.mark.parametrize(

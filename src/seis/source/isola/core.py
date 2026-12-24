@@ -21,6 +21,7 @@ from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core._uncertainty import ONE_SIGMA
 from seis.core.select import _located_origins
 from seis.core.stations import StationLookup, StationsLike, warn_sea_level
+from seis.core.traveltime import first_arrival
 from seis.exceptions import GreensStoreError
 from seis.source._catalog import without_preferred_magnitude
 from seis.source.isola import _catalog as C
@@ -162,7 +163,8 @@ def moment_tensors(
         strike, dip and rake of the setting ``mechanism``, of which only the moment
         is found.
     covariance : str, default "none"
-        How the noise of the data is described: ``"none"`` (white noise),
+        How the noise of the data is described: ``"none"`` (white noise, with
+        uncertainties only if the setting ``data_variance`` says how strong it is),
         ``"noise"`` (from the records before the event, four times
         ``window_length`` of them), or from the residuals,
         ``"exponential"``, ``"toeplitz"`` or ``"nonstationary"``.
@@ -361,9 +363,10 @@ def _moment_tensors(
                 "negative moment: try its rake + 180)"
             )
             continue
-        short.extend(_before_s(rec, origin, model if store is None else store.model))
+        layers = model if store is None else store.model
+        short.extend(_before_s(rec, origin, layers))
         # rows now: the records and grids of each event are not kept
-        events.append(_event_rows(origin, rec, points, out, opts, mode))
+        events.append(_event_rows(origin, rec, points, out, opts, mode, layers))
     warn_skipped(list(dict.fromkeys(logs)))
     _warn.warn_events(
         MissingStationWarning,
@@ -439,6 +442,16 @@ def _before_s(rec, origin, model) -> list[str]:
     ]
 
 
+def _first_p(rec, source, model) -> float:
+    """When the first P wave of ``source`` is at the nearest station (s after its
+    time)."""
+    dist = C.geometry(pd.DataFrame([source]), rec.stations)[0][0]
+    top, receiver = rec.stations[["top", "receiver_depth"]].to_numpy()[dist.argmin()]
+    layers = model.assign(top=model["top"].clip(lower=0.0))  # (-inf: whole space)
+    depth = max(source.depth + top, receiver)
+    return first_arrival(layers, depth, dist.min(), "P", receiver)[0]
+
+
 def _invert(
     rec, points, origin, model, store, opts, params: dict, legacy: bool
 ) -> dict:
@@ -508,10 +521,6 @@ def _invert(
         )
         return out["data"].reshape(k, ns, 3, 6, n)
 
-    epicentral = C.geometry(
-        pd.DataFrame({"latitude": [origin.latitude], "longitude": [origin.longitude]}),
-        rec.stations,
-    )[0][0]
     # (filtered from rest, an offset would be a step at the window's start)
     noise = rec.noise
     if noise is not None:
@@ -525,7 +534,6 @@ def _invert(
         rec.freqmin,
         rec.freqmax,
         rate,
-        epicentral,
         n_points=len(points),
         chunk_points=chunk,
         noise=noise,
@@ -535,10 +543,10 @@ def _invert(
     )
 
 
-def _event_rows(origin, rec, points, out, opts, mode) -> tuple:
+def _event_rows(origin, rec, points, out, opts, mode, model) -> tuple:
     """The new origin, magnitude and focal mechanism rows of one event's
-    solution, and its notes for a `PoorFitWarning`, a
-    `PoorFitWarning` and a `SearchEdgeWarning` (None if not)."""
+    solution, and its notes for two `PoorFitWarning`, a `RiskySettingWarning`
+    and a `SearchEdgeWarning` (None if not)."""
     from seis import source
 
     p, s = out["best_point"], out["best_shift"]
@@ -632,9 +640,13 @@ def _event_rows(origin, rec, points, out, opts, mode) -> tuple:
         ),
         "comments": (text,),
     }
-    ends = _search_ends(points, p, out["shifts"], s, solved[p])
-    bound = f"{origin.event_id} ({', '.join(ends)})" if ends else None
-    return origin_row, magnitude_row, mechanism_row, ill, poor, bound
+    early = bound = None
+    first = shift + _first_p(rec, points.iloc[p], model)
+    if first < 0:
+        early = f"{origin.event_id} (time shift {shift:g} s, P wave at {first:.3g} s)"
+    if ends := _search_ends(points, p, out["shifts"], s, solved[p]):
+        bound = f"{origin.event_id} ({', '.join(ends)})"
+    return origin_row, magnitude_row, mechanism_row, ill, poor, early, bound
 
 
 def _worst_stations(rec, out) -> str:
@@ -668,7 +680,7 @@ def _search_ends(points: pd.DataFrame, p: int, shifts, s: int, solved) -> list[s
 def _rows(events: list[tuple], tables: T.EventTables) -> dict[str, pd.DataFrame]:
     """The new origins, magnitudes and focal mechanisms of the events'
     `_event_rows()`, events of ``tables``."""
-    origin_rows, magnitude_rows, mechanism_rows, ill, poor, bound = zip(
+    origin_rows, magnitude_rows, mechanism_rows, ill, poor, early, bound = zip(
         *events, strict=True
     )
     _warn.warn_events(
@@ -682,7 +694,12 @@ def _rows(events: list[tuple], tables: T.EventTables) -> dict[str, pd.DataFrame]
         f"{100 * MIN_VARIANCE_REDUCTION:g} %",
         [x for x in poor if x is not None],
     )
-
+    _warn.warn_events(
+        RiskySettingWarning,
+        "whose window begins after the first P wave at the nearest station: give an "
+        "earlier origin time",
+        [x for x in early if x is not None],
+    )
     _warn.warn_events(
         SearchEdgeWarning,
         "with the best solution at an end of the search, which bounds it: widen "

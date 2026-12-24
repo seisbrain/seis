@@ -845,7 +845,7 @@ def _check_isola(data: _Data) -> str:
         window_length=90.0,
         trial_depths=depths,
         time_shift=(-2.0, 2.0),
-        settings={"n_samples": 100, "n_bootstrap": 5},
+        settings={"data_variance": 1e-12, "n_samples": 100, "n_bootstrap": 5},
     )
     mechanisms = out.focal_mechanisms
     _expect(len(mechanisms) == 1, f"{len(mechanisms)} moment tensors")

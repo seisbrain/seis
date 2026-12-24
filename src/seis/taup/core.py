@@ -408,7 +408,9 @@ def travel_times(
         or ``S``.
     datum : float, optional
         Elevation of the model's surface (m above sea level), at or above
-        every station. Without it the surface is the ground of each station.
+        every station. Without it the surface is the ground of each station, and
+        an arrival from below is earlier at a higher station, not later (0.3 s
+        for 2000 m at 30 degrees): give it for far events.
 
     Returns
     -------

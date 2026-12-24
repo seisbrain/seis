@@ -29,7 +29,7 @@ print(o.comments[0])
 
 The warning is of two events that no cluster took in ([below](#read-the-results)). Make the times from the catalog you relocate: `ex.differential_times` belong to `ex.catalog`'s starting origins, and times made from origins 0.5 s off gave origin times 0.5 s wrong with a stated error of 0.008 s.
 
-A pair of events that has catalog times alone is ranked by how many good ones it has (all count the same, `fill_cc`), so most of these pairs tie, and the order of the rows then decides which clusters join first. Places can differ by more than the bootstrap's uncertainties say, in the original program too ([how much](../about/growclust.qmd#limits)). Shuffle the rows (`dt.sample(frac=1)`) and relocate again to see which places hold.
+A pair of events that has catalog times alone is ranked by how many good ones it has (all count the same, `fill_cc`), so most of these pairs tie, and the order of the rows then decides which clusters join first. Places can differ by more than the bootstrap's uncertainties say, in the original program too ([how much](../about/growclust.qmd#limits)). Shuffle the rows (`dt.sample(frac=1)`) and relocate again to see which places hold. Measured correlations tie where a file has them with two or three decimals: write them with all digits.
 
 ### From your own files {#own-files}
 

@@ -616,6 +616,11 @@ def test_detections_read_from_a_file(data, detections):
     pd.testing.assert_frame_equal(*(x[columns] for x in origins))
     with pytest.raises(ValueError, match=r"^cannot read '01\.03\.2007' as a time"):
         detect.associate(found.assign(time="01.03.2007"), made)
+    read.loc[:1, "time"] = np.nan
+    with pytest.warns(
+        EventSkippedWarning, match=r"^2 detection\(s\) without a time, or"
+    ):
+        detect.associate(read, made)
     with pytest.raises(ValueError, match=r"^detections\.event_id: must be text, got"):
         detect.associate(found.astype({"event_id": float}), made)
 

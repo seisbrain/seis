@@ -164,7 +164,7 @@ The velocities are the same as before. In made-up earths with tops off by as muc
 model[["depth", "vp_spread", "vp_resolution", "vs_spread", "vs_resolution"]].round(2)
 ```
 
-- **Look for wrong picks.** A pick far from its prediction counts little, so one in a hundred that is 2 s off, as when a later wave was picked, moves the velocities by less than their uncertainty. Still, remove them and run again. Go by the `residual`, not by its ratio to the `uncertainty`, which stays near 3: a pick further off gets a third of its residual as its uncertainty.
+- **Look for wrong picks.** A pick far from its prediction counts little, so one in a hundred that is 2 s off, as when a later wave was picked, moves the velocities by less than their uncertainty. Still, remove them and run again. Go by the `residual`, not by its ratio to the `uncertainty`, whose absolute value stays near 3: a pick further off gets a third of its residual as its uncertainty.
 
 ```{python}
 wrong = fit[fit["residual"].abs() > 0.5]

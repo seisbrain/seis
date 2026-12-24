@@ -24,6 +24,7 @@ from seis.core import _lanes, _warn
 from seis.core import tables as T
 from seis.core._checks import (
     code_text,
+    each,
     floats,
     not_negative,
     positive,
@@ -1027,9 +1028,12 @@ def _averages(fits: pd.DataFrame, k: float | None):
     required += [f"{name}_{end}_uncertainty" for name in _BOUNDED for end in _ENDS]
     if missing := [c for c in required if c not in fits.columns]:
         raise ValueError(f"fits: must be a table of fit_spectra(); missing {missing}")
-    good = fits[fits["status"].to_numpy() == 0]
     # (A CSV has NaN for an empty code, and numbers for ids that look like them.)
-    good = good.assign(**{c: code_text(good[c], f"fits.{c}") for c in _SPECTRUM_CODES})
+    good = fits.assign(**{c: code_text(fits[c], f"fits.{c}") for c in _SPECTRUM_CODES})
+    failed = fits["status"].to_numpy() != 0
+    named = failed | (good["event_id"] != "")
+    each("fits.event_id", fits["event_id"], named, "must name an event")
+    good = good[~failed]
     order = np.argsort(pd.factorize(good["event_id"])[0], kind="stable")
     good = good.iloc[order].reset_index(drop=True)
     codes, events = pd.factorize(good["event_id"])

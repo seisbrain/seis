@@ -663,13 +663,6 @@ def test_fits_of_a_csv(tmp_path):
 
     assert len(found(fits)) == 2 * 2 * 8 and found(read) == found(fits)
     assert found(read)[0][0] == "XX.S000..HH"
-    # pandas reads a long file in parts: numbers in one, text in another.
-    mixed = (
-        read["event_id"]
-        .astype(object)
-        .where(read.index % 2 == 0, read["event_id"].astype(str))
-    )
-    assert found(read.assign(event_id=mixed)) == found(fits)
     with pytest.raises(ValueError, match=r"^fits\.event_id: must be text, got 0\.0 "):
         found(read.astype({"event_id": float}))
     # A location 00 must be read as text, as it goes into the catalog.
@@ -678,6 +671,30 @@ def test_fits_of_a_csv(tmp_path):
         found(pd.read_csv(tmp_path / "fits.csv"))
     read = pd.read_csv(tmp_path / "fits.csv", dtype={"location": str})
     assert found(read)[0][0] == "XX.S000.00.HH"
+
+
+def test_ids_that_are_partly_numbers():
+    """pandas reads a long file in parts: the ids 1 and 2 of one as numbers, and
+    those of the next as text."""
+    truth = dataset().truth
+    one, two = (s_fits()[s_fits()["event_id"] == event] for event in truth["event_id"])
+    parts = (one[:4], 1), (two, 2), (one[4:], "1")
+    fits = pd.concat(rows.assign(event_id=name) for rows, name in parts)
+    average = source.source_parameters(fits)
+    assert average["event_id"].tolist() == ["1", "2"]
+    assert average["mw_count"].tolist() == [8, 8]
+    np.testing.assert_allclose(average["mw"], truth["mw"], atol=0.01)
+
+
+def test_fits_without_an_event():
+    """Only those that are averaged need one."""
+    fits = s_fits().astype({"event_id": object})
+    fits.loc[3, "event_id"] = np.nan
+    message = r"^fits\.event_id\[3\]: must name an event, got nan$"
+    with pytest.raises(ValueError, match=message):
+        source.source_parameters(fits)
+    fits.loc[3, "status"] = 3
+    assert source.source_parameters(fits)["mw_count"].tolist() == [7, 8]
 
 
 def test_spectral_magnitudes_warn_for_events_without_one():

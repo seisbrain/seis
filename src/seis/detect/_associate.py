@@ -164,8 +164,10 @@ def _with_origins(detections: pd.DataFrame, detectors: Detectors) -> pd.DataFram
     lost = found["origin"].isna()
     _warn.warn_events(
         EventSkippedWarning,
-        "of the detectors without an origin: detections like them left out",
+        "without a time, or like an event without an origin, left out",
         found["event_id"][lost],
+        noun="detection(s)",
+        count=int(lost.sum()),
     )
     return found[~lost].reset_index(drop=True)
 

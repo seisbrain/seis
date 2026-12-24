@@ -2,6 +2,7 @@
 
 - An event id, or another id, that pandas read as a float (`1.0` for an event `1`, in a column with a gap) is refused, as a code is, in event tables, the picks of `select.phase_picks`, differential times, the detections of `detect.associate`, HASH's `sp_ratios` and the fits of `source.source_parameters` and `source.spectral_magnitudes`. Before, it matched no event `1` of another table, and its rows were left out, often without a word. The error says how to read the file: `dtype={"event_id": str}`. An id may stay an integer.
 - A differential time without an event id is an error. Before, it was left out with a warning.
+- A successful fit without an event id is an error in `source.source_parameters` and `source.spectral_magnitudes`. Before, such fits were averaged as those of one event.
 
 ### Fixed
 

@@ -14,6 +14,7 @@ mod common;
 
 use common::*;
 use seis_growclust::io::*;
+use std::path::Path;
 
 /// Largest table difference attributable to printing with four decimals
 /// (5e-5 on each side) plus single-precision ray tracing (< 3e-5 s on
@@ -131,4 +132,45 @@ fn example_matches_double_precision_original() {
     let r = rust_run(d.path(), "ssprings.inp", None);
     assert_eq!(r.out.summary.n_events, 1616);
     assert_matches_f64_run(d.path(), &r, "EXAMPLE", false);
+}
+
+/// Removes the ties of `IN/xcordata.txt`: the first correlation of pair `k`
+/// (counted from 1) from 0.6 to below 0.99 is raised by `k 1e-7`. The
+/// correlations have two decimals, so no two pairs' sums are equal then.
+fn remove_ties(dir: &Path) {
+    let path = dir.join("IN/xcordata.txt");
+    let (mut pair, mut raised) = (0, 0);
+    let mut out = String::new();
+    for line in text(&path).lines() {
+        let field: Vec<&str> = line.split_whitespace().collect();
+        if field[0] == "#" {
+            pair += 1;
+        } else {
+            let cc: f64 = field[2].parse().unwrap();
+            assert_eq!(cc, (cc * 100.0).round() / 100.0);
+            if raised < pair && (0.6..0.99).contains(&cc) {
+                raised = pair;
+                let cc = cc + f64::from(pair) * 1e-7;
+                out += &format!("{} {} {cc:.7} {}\n", field[0], field[1], field[3]);
+                continue;
+            }
+        }
+        out += &format!("{line}\n");
+    }
+    assert!(pair < 100_000);
+    std::fs::write(&path, out).unwrap();
+}
+
+/// As it comes, 96 % of the EXAMPLE's pairs tie, so the test above also needs
+/// the original's order of ties. Without ties the port is the original too,
+/// merge for merge.
+#[test]
+fn example_without_ties_matches_double_precision_original() {
+    let Some(bin) = oracle_f64() else { return };
+    let Some(d) = example_dir() else { return };
+    remove_ties(d.path());
+    run_fortran(&bin, d.path(), "ssprings.inp", None);
+    let r = rust_run(d.path(), "ssprings.inp", None);
+    assert_eq!(r.out.summary.n_events, 1616);
+    assert_matches_f64_run(d.path(), &r, "EXAMPLE without ties", false);
 }

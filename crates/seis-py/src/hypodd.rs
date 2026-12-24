@@ -484,6 +484,7 @@ fn relocation<'py>(
     let events = columns!(py, r.events;
         status, cluster, "latitude" => lat, "longitude" => lon, depth, time,
         "x_error" => ex, "y_error" => ey, "z_error" => ez, "time_error" => et, n_cc_p, n_cc_s, n_ct_p, n_ct_s, rms_cc, rms_ct,
+        x, y, z, initial_x, initial_y, initial_z,
     );
     out.put_value("events", events.into_dict())?;
     let clusters = columns!(py, r.clusters; number, text "message" = message);
@@ -492,7 +493,7 @@ fn relocation<'py>(
         station, "event_1" => ev1, "event_2" => ev2, kind, residual, weight,
     );
     out.put_value("residuals", residuals.into_dict())?;
-    let iterations = columns!(py, r.iterations; cluster, cnd, "shift" => os);
+    let iterations = columns!(py, r.iterations; cluster, cnd);
     out.put_value("iterations", iterations.into_dict())?;
     Ok(out.into_dict())
 }
@@ -972,14 +973,14 @@ fn event_status(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
         ),
         (
             EventStatus::RemovedByCutoff,
-            "the schedule left it fewer than 4 differential times",
+            "fewer than 4 differential times remain",
         ),
         (EventStatus::AirQuake, "relocated above the surface"),
         (EventStatus::ClusterFailed, "its cluster failed"),
         (EventStatus::PartnersRemoved, "no linked events left"),
         (
             EventStatus::Lost,
-            "moved thousands of kilometres: too few or contradictory times",
+            "moved beyond the range of the local projection",
         ),
     ] {
         d.set_item(s.code(), name)?;

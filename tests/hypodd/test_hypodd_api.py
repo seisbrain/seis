@@ -1470,7 +1470,7 @@ def test_cutoffs_not_partners_when_partners_remain():
     )
     status = [_hypodd.EVENT_STATUS[int(s)] for s in r["events"]["status"]]
     assert status == [
-        "the schedule left it fewer than 4 differential times",
+        "fewer than 4 differential times remain",
         "relocated above the surface",
         "relocated",
         "relocated",
@@ -1579,7 +1579,7 @@ def test_an_event_that_runs_off_is_left_out():
     its = (times[["event_id_1", "event_id_2"]] == first).any(axis=1)
     at = (times["station"] == stations["station"].iloc[0]) & (times["phase"] == "P")
     one = times[its & at].iloc[:1]
-    with pytest.warns(LocationFailedWarning, match="moved thousands of kilometres"):
+    with pytest.warns(LocationFailedWarning, match="beyond the range of the local"):
         out = hypodd.relocate(
             ex.catalog,
             pd.concat([stations, twin], ignore_index=True),
@@ -1596,13 +1596,18 @@ def test_an_event_that_runs_off_is_left_out():
     assert moved.sum() == others
 
 
-@pytest.mark.parametrize(("n", "relocated"), [(3, False), (4, True)])
-def test_an_event_needs_four_times(n, relocated):
-    """As many as its place and time have unknowns."""
+@pytest.mark.parametrize(
+    ("n", "weight", "relocated"), [(3, 0.5, False), (4, 0.5, True), (5, 0.0, False)]
+)
+def test_an_event_needs_four_times(n, weight, relocated):
+    """As many as its place and time have unknowns. One is of S: with a weight
+    of 0 for S it holds nothing."""
     ex = examples.load()
     first, times = ex.truth["event_id"].iloc[0], ex.differential_times
     its = (times[["event_id_1", "event_id_2"]] == first).any(axis=1)
-    few = times[its & (times["phase"] == "P")].iloc[:: len(ex.truth)][:n]
+    p, s = (times[its & (times["phase"] == phase)] for phase in "PS")
+    p = p.iloc[:: len(ex.truth)][: 3 if weight == 0 else n - 1]
+    few = pd.concat([p, s.iloc[: n - len(p)]])
     assert len(few) == n
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter("always")
@@ -1612,10 +1617,18 @@ def test_an_event_needs_four_times(n, relocated):
             ex.model,
             differential_times=pd.concat([times[~its], few], ignore_index=True),
             solver="lsqr",
+            schedule=hypodd.SCHEDULE.assign(weight_ct_s=weight),
             min_obs=1,
         )
     origins = out.origins.query("preferred").set_index("event_id")
     assert origins["method_id"][first].endswith("/hypodd") == relocated
     assert (len(record) == 0) == relocated
-    if not relocated:
-        assert "fewer than 4 differential times" in str(record[0].message)
+    if relocated:
+        return
+    message = str(record[0].message)
+    assert "fewer than 4 differential times remain" in message
+    # the others' own shift, without that of the event that left
+    start = ex.catalog.origins.set_index("event_id")["depth"]
+    moved = (origins["depth"] - start).drop(first).mean()
+    said = float(re.search(r"moved (\d+) m along", message)[1])
+    assert said >= abs(moved) - 1

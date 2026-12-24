@@ -387,8 +387,8 @@ pub enum EventStatus {
     /// Data, but no pair with enough to link it into a cluster (`min_obs`) (6).
     Isolated = 6,
     /// Lost all its data to the residual and distance cutoffs, or because
-    /// their weights were below 1e-5 ([`MIN_DATA_WEIGHT`]), or has fewer than
-    /// 4 at the end (7).
+    /// their weights were below 1e-5 ([`MIN_DATA_WEIGHT`]), or fewer than 4
+    /// remain at the end (7).
     RemovedByCutoff = 7,
     /// Relocated above the surface and removed (IAQ = 1) (8).
     AirQuake = 8,
@@ -1335,6 +1335,8 @@ fn relocate_cluster(
     let (mut iteration, mut successful) = (0usize, 0usize);
     let (mut prev_rms_ct, mut prev_rms_cc) = (None::<f64>, None::<f64>);
     let mut last_weights: Option<Weighting> = None;
+    // The times that have moved an event: not those of weight 0 throughout.
+    let mut weighed = vec![false; obs.len()];
 
     'sets: for set in &cfg.iterations {
         for _ in 0..set.niter {
@@ -1538,6 +1540,9 @@ fn relocate_cluster(
                     let unit = if c < 3 { 1000.0 } else { 1.0 };
                     col.push(mean_of(&act, |k| state.err[k][c]) * unit);
                 }
+                for (weighed, &weight) in weighed.iter_mut().zip(&w.weight) {
+                    *weighed |= weight > 0.0;
+                }
                 w.residual = post;
                 last_weights = Some(w);
                 break;
@@ -1549,9 +1554,11 @@ fn relocate_cluster(
     // relocated, and its times no longer hold the others.
     loop {
         let mut times = vec![0; n];
-        for (_, o) in obs.iter().enumerate().filter(|(l, o)| state.usable(*l, o)) {
-            times[o.ev1] += 1;
-            times[o.ev2] += 1;
+        for (l, o) in obs.iter().enumerate() {
+            if weighed[l] && state.usable(l, o) {
+                times[o.ev1] += 1;
+                times[o.ev2] += 1;
+            }
         }
         let few: Vec<usize> = (0..n)
             .filter(|&k| state.active[k] && times[k] < 4)

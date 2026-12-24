@@ -127,7 +127,7 @@ print("seis:", fm.event_id, f"{fm.strike_1:.0f}/{fm.dip_1:.0f}/{fm.rake_1:.0f}",
 print("       auxiliary plane", f"{fm.strike_2:.0f}/{fm.dip_2:.0f}/{fm.rake_2:.0f}")
 ```
 
-Either nodal plane may come first. The mechanisms differ by the Monte-Carlo noise of the two programs' random numbers (a few degrees), which can also move a grade by one; the oracle tests compare all 24 events, with the uncertainties of HASH: the last 139 cards of the file state none, for which HASH doesn't vary the ray and `focal_mechanisms` varies it by the defaults. Here the rays have the uncertainties of the file for the takeoff angles, but 5° for all azimuths where the file has 1°, or none.
+Either nodal plane may come first. The mechanisms differ by the Monte-Carlo noise of the two programs' random numbers (a few degrees), which can also move a grade by one; the oracle tests compare all 24 events, with the uncertainties of HASH: the last 139 cards of the file state none, for which HASH doesn't vary the ray and `focal_mechanisms` varies it by the defaults. Here the rays have the uncertainties of the file for the takeoff angles, but 5° for all azimuths where the file has 1°, or none, and the station that event 3150947 has twice counts once.
 
 ## Differences from the original
 

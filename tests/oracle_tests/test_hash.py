@@ -305,7 +305,14 @@ def test_example1_from_the_files():
     assert list(ref["n_polarities"]) == list(out["n_polarities"])
     first = np.searchsorted(out["solution_event"], np.arange(len(ref)))
     best = best.loc[ref["event_id"]]
-    assert list(ref["n_polarities"]) == list(best["station_polarity_count"])
+    # HASH counts a station of event 3150947 twice, whose card is there twice
+    twice = picks.duplicated(["event_id", "network", "station"])
+    twice = (
+        picks["event_id"][twice].value_counts().reindex(ref["event_id"], fill_value=0)
+    )
+    assert twice.sum() == 1
+    counts = ref["n_polarities"].to_numpy() - twice.to_numpy()
+    assert counts.tolist() == best["station_polarity_count"].tolist()
     same = [out[name][first] for name in ("strike", "dip", "rake")]
     varied = [best[f"{name}_1"] for name in ("strike", "dip", "rake")]
     for planes in (same, varied):

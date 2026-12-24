@@ -32,6 +32,7 @@ STRESS = [
     "misfit_angle",
     "condition_number",
     "plane_spread",
+    "converged",
 ]
 PLANES = [
     "event_id",
@@ -98,6 +99,29 @@ def test_the_preferred_plane_is_the_one_given(group):
     _, planes = satsi.stress_tensor(given, fault_plane_probability=0.0, n_bootstrap=0)
     assert (planes["fault_plane"] == 1).all()
     np.testing.assert_allclose(planes["dip"], group[1][1], atol=1e-6)
+    # and less probable than plane 1, whose probability is then given
+    _, planes = satsi.stress_tensor(given, fault_plane_probability=0.3, n_bootstrap=0)
+    assert (planes["fault_plane"] == 1).all()
+    assert planes["probability"].tolist() == [0.7] * len(planes)
+
+
+def test_whether_the_choice_of_the_planes_came_to_rest(group):
+    given = tables(*group[1])
+    for choose, n_iterations, expected in (
+        (False, None, True),
+        (True, None, True),
+        (True, 1, False),
+    ):
+        out = stress_of(
+            *group[1], choose_planes=choose, n_bootstrap=0, _n_iterations=n_iterations
+        )
+        assert out["converged"] is expected
+    stress, _ = satsi.stress_tensor(given, choose_planes=True, n_bootstrap=0)
+    assert stress["converged"] is True
+    stress, _, _ = satsi.stress_field(
+        given, groups=dict.fromkeys(given.events["event_id"], 1), n_bootstrap=0
+    )
+    assert stress.attrs["converged"] is True
 
 
 def test_one_mechanism_per_event(group):
@@ -140,6 +164,15 @@ def test_errors_come_before_the_catalog_is_read(group):
         satsi.stress_tensor(None, fault_plane_probability=2.0)
     with pytest.raises(ValueError, match="fault_plane_probability: expected a number"):
         satsi.stress_tensor(None, fault_plane_probability=[0.5, 1.0])
+    # Planes that are known stay.
+    for known in (0.0, 1.0):
+        for run in (satsi.stress_tensor, satsi.stress_field):
+            with pytest.raises(ValueError, match="above 0 and below 1 with choose_pl"):
+                run(None, fault_plane_probability=known, choose_planes=True)
+    for name in ("confidence_level", "n_bootstrap", "seed"):
+        for run in (satsi.stress_tensor, satsi.stress_field):
+            with pytest.raises(ValueError, match=f"^{name}: must be given, got None"):
+                run(None, **{name: None})
     with pytest.raises(ValueError, match="the 2 mechanisms do not determine"):
         satsi.stress_tensor(tables(*(x[:2] for x in group[1])))
 

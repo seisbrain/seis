@@ -231,7 +231,7 @@ def focal_mechanisms(
     _warn.warn_events(
         EventSkippedWarning,
         "skipped",
-        inputs.skipped,
+        [f"{e} ({why})" for e, why in inputs.skipped.items()],
     )
     counts = np.diff(inputs.offsets)
     if (counts > MAX_OBSERVATIONS).any():

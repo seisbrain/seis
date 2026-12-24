@@ -70,6 +70,13 @@ def labels(
     if pairs and min(map(min, pairs)) >= n_used:
         raise ValueError("neighbors: no label is one of those in groups")
     names = list(rows)
+    for i, name in enumerate(names[n_used:], n_used):
+        others = {j for pair in pairs if i in pair for j in pair} - {i}
+        if len(others) < 2 and not (groups == name).any():
+            raise ValueError(
+                f"neighbors: {name!r} is no label in groups, and has no second "
+                "neighbour that it could connect"
+            )
     # pandas would make floats of integers beside floats
     dtype = object if infer_dtype(names) == "mixed-integer-float" else None
     table = pd.DataFrame({"group": pd.Series(names, dtype=dtype)})

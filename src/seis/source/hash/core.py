@@ -14,11 +14,17 @@ from seis._seis import hash as _hash
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import as_1d, positive
-from seis.core._params import Defaults, check_settings
+from seis.core._params import (
+    Defaults,
+    check_given,
+    check_settings,
+    takes_settings,
+)
 from seis.core.stations import StationsLike
 from seis.core.velocity import layer_nodes
 from seis.source.hash._catalog import (
     PROGRAM,
+    Inputs,
     check_sp_ratios,
     collect,
     mechanism_rows,
@@ -58,8 +64,7 @@ STATUS = {
     0: "mechanism found",
     1: "too few observations",
     2: "azimuthal or takeoff angle gap too large",
-    3: "no acceptable mechanism",
-    4: "invalid observation, source depth or depth uncertainty",
+    3: "invalid observation, source depth or depth uncertainty",
 }
 
 #: The takeoff tables reach at least this far (m).
@@ -130,7 +135,7 @@ def engine(
     return out
 
 
-def _checked_settings(settings, traced: bool, ratios: bool) -> dict:
+def _checked_settings(settings, traced: bool, ratios: bool, varied: bool) -> dict:
     """The settings given, those that this run doesn't use being errors."""
     if traced:
         settings = check_settings(
@@ -142,6 +147,8 @@ def _checked_settings(settings, traced: bool, ratios: bool) -> dict:
         )
     if not ratios:
         check_settings(settings, SETTINGS, ("qbadfac",), "polarities alone")
+    if not varied:
+        check_settings(settings, SETTINGS, ("sazi", "sthe"), "n_trials 1")
     for name in ("sazi", "sthe"):
         if name in settings:
             positive(f"settings: {name}", settings[name])
@@ -161,6 +168,7 @@ def run(
 ):
     """`focal_mechanisms()`, with the errors of HASH v1.2 if ``legacy``."""
     T.check_input(catalog)
+    check_given(options)
     traced = velocity_model is not None
     if traced and stations is None:
         raise ValueError("stations: needed with a velocity_model")
@@ -174,9 +182,15 @@ def run(
                     f"{name}: has no effect without a velocity_model, as the rays "
                     "are then those of the arrivals"
                 )
+    varied = options["n_trials"] != 1
     if depth_uncertainty is not None:
         positive("depth_uncertainty", depth_uncertainty)
-    settings = _checked_settings(settings, traced, sp_ratios is not None)
+        if not varied:
+            raise ValueError(
+                "depth_uncertainty: has no effect with n_trials 1, whose one trial "
+                "takes the depths as they are"
+            )
+    settings = _checked_settings(settings, traced, sp_ratios is not None, varied)
     model_list = models(velocity_model) if traced else []
     check_sp_ratios(sp_ratios)
     known = SETTINGS | settings
@@ -199,11 +213,16 @@ def run(
         takeoff_uncertainty=sthe,
         depth_uncertainty=depth_uncertainty,
         bottom=min(float(t.depths[-1]) for t in tables) if tables else None,
+        farthest=farthest,
     )
-    _warn.warn_events(EventSkippedWarning, "left out", inputs.skipped)
+    _warn.warn_events(
+        EventSkippedWarning,
+        "left out",
+        [f"{e} ({w})" for e, w in inputs.skipped.items()],
+    )
     ev, obs = inputs.events, inputs.observations
     if not len(ev):
-        return T.output_results(catalog, inputs.tables, {})
+        return _result(catalog, inputs, {}, inputs.skipped)
     if tables and farthest == math.inf and obs["distance"].max() > reach:
         reach = float(obs["distance"].max())
         tables = [takeoff_table(m, dep2, reach) for m in model_list]
@@ -228,37 +247,68 @@ def run(
         **params,
     )
     ids = ev["event_id"].to_numpy(dtype=object)
-    failed = np.flatnonzero(out["status"])
-    why = [_failure(out, i, options) for i in failed]
+    failed = {ids[i]: _failure(out, i, options) for i in np.flatnonzero(out["status"])}
     if len(failed) == len(ids):
         _warn.warn_events(
             FitFailedWarning,
             "without a mechanism, and none with one",
-            [f"{e} ({w})" for e, w in zip(ids, why, strict=True)],
+            [f"{e} ({w})" for e, w in failed.items()],
         )
-    _warn_narrow_rays(out, ids)
-    _warn_fixed_depths(ev, out["status"] == 0, traced)
     # (HASH v1.2's misfit is that of another mechanism)
     if not legacy:
         _warn_ratio_misfit(out, ids, known["qbadfac"])
+    top = max((float(t.depths[0]) for t in tables), default=-math.inf)
+    moved = [
+        f"{e} ({n} trials below)" if n else f"{e} (above)"
+        for e, n, depth in zip(
+            ids, out["n_depth_below_table"], ev["depth"], strict=True
+        )
+        if n or depth < top
+    ]
     _warn.warn_events(
-        AdjustedWarning,
-        "with trial depths below the takeoff tables",
-        [
-            f"{ids[i]} ({n} trials)"
-            for i, n in enumerate(out["n_depth_below_table"])
-            if n
-        ],
+        AdjustedWarning, "with depths moved to the end of the takeoff tables", moved
     )
-    rows = mechanism_rows(inputs, _solutions(out))
-    notes = T.new_rows(
+    ring, fixed = _ring_notes(out), _depth_notes(ev, traced, varied)
+    notes = [a + b for a, b in zip(ring, fixed, strict=True)]
+    rows = mechanism_rows(inputs, _solutions(out), notes)
+    results = {"focal_mechanisms": rows}
+    return _result(catalog, inputs, results, inputs.skipped | failed)
+
+
+#: How the comment of an event without a mechanism begins.
+_NOTE = "HASH: no mechanism in this run"
+
+
+def _result(catalog, inputs: Inputs, results: dict, failed: dict[str, str]):
+    """The ``catalog`` with the ``results`` and a comment for each event of
+    ``failed`` (by id, why it has no mechanism), and without the comments that an
+    earlier run gave the events."""
+    results["events"] = T.new_rows(
         "events",
         PROGRAM,
-        event_id=ids[failed],
-        comments=[(f"HASH: no mechanism ({w})",) for w in why],
+        event_id=list(failed),
+        comments=[(f"{_NOTE} ({why})",) for why in failed.values()],
     )
-    results = {"focal_mechanisms": rows, "events": notes}
-    return T.output_results(catalog, inputs.tables, results)
+    out = T.output_results(catalog, inputs.tables, results)
+    fails = inputs.tables.events["event_id"].isin(list(failed))
+
+    def kept(comments, fails: bool) -> list:
+        texts = [str(getattr(c, "text", c)) for c in comments]
+        own = [i for i, text in enumerate(texts) if text.startswith(_NOTE)]
+        stale = own[:-1] if fails else own
+        return [c for i, c in enumerate(comments) if i not in stale]
+
+    if isinstance(out, T.EventTables):
+        events = out.events
+        cells = [
+            tuple(kept(c, f)) for c, f in zip(events["comments"], fails, strict=True)
+        ]
+        if cells != events["comments"].tolist():
+            out = out.replace(events=events.assign(comments=cells))
+    else:  # (the lists of the events are the result's own)
+        for event, f in zip(T.events_of(out), fails, strict=True):
+            event.comments[:] = kept(event.comments, f)
+    return out
 
 
 def _failure(out: dict, i, options: dict) -> str:
@@ -268,17 +318,18 @@ def _failure(out: dict, i, options: dict) -> str:
     text = f"{out['quality'][i]}: {STATUS[code]}"
     if code == 1:
         n = out["n_polarities"][i] + out["n_sp_ratios"][i]
-        text += f", {n} of min_picks {options['min_picks']}"
+        text += f", {n} of min_picks {options['min_picks']}" if n else ", none"
     elif code == 2:
         text += (
-            f"; azimuthal gap {out['azimuthal_gap'][i]:.1f} deg "
+            f"; azimuthal gap {out['azimuthal_gap'][i]:.6g} deg "
             f"(max_azimuthal_gap {options['max_azimuthal_gap']:g}), "
-            f"takeoff gap {out['takeoff_gap'][i]:.1f} deg "
+            f"takeoff gap {out['takeoff_gap'][i]:.6g} deg "
             f"(max_takeoff_gap {options['max_takeoff_gap']:g})"
         )
     return text
 
 
+@takes_settings(SETTINGS)
 def focal_mechanisms(
     catalog,
     stations: StationsLike | None = None,
@@ -313,15 +364,16 @@ def focal_mechanisms(
         Needed with a ``velocity_model``.
     velocity_model : pandas.DataFrame, str, PathLike or a list of them, optional
         A 1D model (`seis.core.velocity.layered_model()`) to trace the rays in,
-        or the path of a file of one. Of several, each trial takes the next.
+        or the path of a file of one. Of several, the trials take one
+        each in turn: the first trial the first, the second the third and so on.
         Without one, the takeoff angles and azimuths of the arrivals count.
     sp_ratios : pandas.DataFrame, optional
         S/P amplitude ratios: ``event_id``, ``network``, ``station`` and
-        ``sp_ratio``, S/P (not its logarithm) corrected for the station
-        (``location`` and ``channel`` make no difference). With them, emergent
-        polarities are not used.
+        ``sp_ratio``, S/P as observed (not its logarithm, nor divided by the cube
+        of vp/vs), corrected for the station (``location`` and ``channel`` make no
+        difference). Emergent polarities of an event with ratios are not used.
     min_picks : int, default 8
-        Fewest polarities, and S/P ratios, of an event.
+        Fewest polarities and S/P ratios, together, of an event.
     max_azimuthal_gap : float, default 90.0
         Largest gap (degrees) between the azimuths of an event's rays.
     max_takeoff_gap : float, default 60.0
@@ -346,8 +398,8 @@ def focal_mechanisms(
     Catalog or EventTables
         The catalog, of the kind given, with the mechanisms: the planes, the P, T
         and N axes, the ``quality`` (A to D), ``probability`` and ``misfit``.
-        The likeliest of an event is its preferred one. An event without one has a
-        comment that says why.
+        HASH's first solution of an event, not always the likeliest, is its
+        preferred one. An event without a mechanism has a comment that says why.
 
     Examples
     --------
@@ -380,50 +432,43 @@ def focal_mechanisms(
     )
 
 
-#: Takeoff angles spanning less than this (degrees) are a narrow ring
-#: (`PoorFitWarning`).
+#: Rays that span less than this (degrees) are a narrow ring.
 NARROW_RING = 15.0
 
 
-def _warn_narrow_rays(out: dict, ids: np.ndarray) -> None:
-    """The `PoorFitWarning` about the events with a mechanism whose rays
-    (unperturbed) span less than `NARROW_RING` degrees of takeoff."""
-    angles = (
-        pd.Series(out["used_takeoff"]).groupby(out["used_event"]).agg(["min", "max"])
-    )
-    ring = angles[(out["status"][angles.index] == 0)]
-    ring = ring[ring["max"] - ring["min"] < NARROW_RING]
-    _warn.warn_events(
-        PoorFitWarning,
-        f"with takeoff angles in a ring narrower than {NARROW_RING:g} deg: the "
-        "rays sample one cone of the focal sphere, which constrains the "
-        "planes only where they cross it",
-        [f"{ids[r.Index]} ({r.min:.0f}-{r.max:.0f} deg)" for r in ring.itertuples()],
-    )
+def _ring_notes(out: dict) -> list[str]:
+    """For the comment of each event: that its rays (unperturbed) are a narrow
+    ring. A ray and its opposite see the same of a mechanism, so the angles are
+    those from the vertical, up or down."""
+    angles = pd.Series(90.0 - np.abs(out["used_takeoff"] - 90.0))
+    ends = angles.groupby(out["used_event"]).agg(["min", "max"])
+    notes = [""] * len(out["status"])
+    for event, low, high in ends.itertuples():
+        if high - low < NARROW_RING:
+            notes[event] = (
+                f"; the rays leave in a ring from {low:.0f} to {high:.0f} deg from "
+                "the vertical, which constrains the planes only where they cross it"
+            )
+    return notes
 
 
 #: Trial depths that vary by at least this much (m, one standard deviation)
-#: show in the grade that a fixed depth can be wrong (`_warn_fixed_depths()`).
+#: show in the grade that a fixed depth can be wrong (`_depth_notes()`).
 FIXED_DEPTH_ERROR = 5000.0
 
 
-def _warn_fixed_depths(events: pd.DataFrame, solved: np.ndarray, traced: bool) -> None:
-    """
-    The `PoorFitWarning` about the events with a mechanism (``solved``)
-    whose depth the catalog marks as fixed, unless the rays were ``traced`` and
-    trial depths that vary by `FIXED_DEPTH_ERROR` show it in the grade.
-    """
-    fixed = solved & (events["depth_type"] == "operator assigned").to_numpy()
-    give = "stations, a velocity_model and "
-    if traced:
-        fixed &= (events["depth_error"] < FIXED_DEPTH_ERROR).to_numpy()
-        give = ""
-    _warn.warn_events(
-        PoorFitWarning,
-        "whose depth was fixed (operator assigned). A wrong depth gives wrong "
-        f"mechanisms of good grades: give {give}depth_uncertainty={FIXED_DEPTH_ERROR}",
-        events["event_id"][fixed].tolist(),
+def _depth_notes(events: pd.DataFrame, traced: bool, varied: bool) -> list[str]:
+    """For the comment of each event: that the catalog marks its depth as
+    fixed, unless the rays were ``traced`` from trial depths ``varied`` by
+    `FIXED_DEPTH_ERROR`, which show it in the grade."""
+    fixed = events["depth_type"] == "operator assigned"
+    if traced and varied:
+        fixed &= events["depth_error"] < FIXED_DEPTH_ERROR
+    note = (
+        "; the depth was fixed (operator assigned), and a wrong one gives a wrong "
+        "mechanism of a good grade"
     )
+    return [note if f else "" for f in fixed]
 
 
 def _warn_ratio_misfit(out: dict, ids: np.ndarray, qbadfac: float) -> None:
@@ -441,8 +486,8 @@ def _warn_ratio_misfit(out: dict, ids: np.ndarray, qbadfac: float) -> None:
     _warn.warn_events(
         PoorFitWarning,
         f"with S/P ratios that misfit their mechanism by far more than qbadfac "
-        f"({qbadfac:g}): give linear S/P, not P/S or its logarithm, corrected for "
-        "the stations",
+        f"({qbadfac:g}): give S/P as observed, not divided by (vp/vs)^3, not P/S and "
+        "no logarithm, corrected for the stations",
         [
             f"{ids[i]} ({n} ratios off by {m:.2f} in log10 on average)"
             for i, n, m in zip(events[bad], n[bad], misfit[bad], strict=True)

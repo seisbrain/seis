@@ -19,6 +19,7 @@ from hash_helpers import (
 )
 from shared import make_synthetic, requires_reference, rotation
 
+import seis.io as sio
 from seis.core import to_catalog
 from seis.source import double_couple_tensor
 from seis.source.hash import focal_mechanisms, legacy
@@ -252,7 +253,8 @@ def test_example1_from_the_files():
     read with seis.source.hash.io, against the vendored example1.out: the
     polarity counts exactly, and the preferred mechanisms within the
     Monte-Carlo noise of the two random generators (as test_mc's tolerance:
-    median rotation at most 10 degrees, at most 2 of 24 events beyond 25)."""
+    median rotation at most 10 degrees, at most 2 of 24 events beyond 25).
+    Both with the file's own uncertainties and through the function."""
     vendor = Path(__file__).parents[2] / "vendor" / "hash"
     events, picks = hio.read_fpfit_phase(vendor / "north1.phase")
     picks = hio.apply_reversals(
@@ -284,6 +286,16 @@ def test_example1_from_the_files():
         prob_max=0.25,
         legacy_hash_v12=True,
     )
+    # and through the function: the rays then vary by its defaults, 5 degrees in
+    # azimuth, where the file has 1 or none
+    tables = sio.read_events(vendor / "north1.phase")
+    fixed = hio.apply_reversals(
+        tables.picks, tables.origins, hio.read_reversals(vendor / "scsn.reverse")
+    )
+    catalog = legacy.focal_mechanisms(
+        tables.replace(picks=fixed), settings={"prob_max": 0.25}
+    )
+    best = catalog.focal_mechanisms.query("preferred").set_index("event_id")
     rows = [line.split() for line in (vendor / "example1.out").read_text().splitlines()]
     ref = pd.DataFrame(
         [(r[0], *map(float, r[21:24]), int(r[26])) for r in rows],
@@ -292,12 +304,16 @@ def test_example1_from_the_files():
     assert list(ref["event_id"]) == list(events["event_id"])
     assert list(ref["n_polarities"]) == list(out["n_polarities"])
     first = np.searchsorted(out["solution_event"], np.arange(len(ref)))
-    angles = [
-        rotation(
-            (r.strike, r.dip, r.rake),
-            (out["strike"][i], out["dip"][i], out["rake"][i]),
-        )
-        for r, i in zip(ref.itertuples(), first, strict=True)
-    ]
-    assert np.median(angles) <= 10.0, angles
-    assert sum(a > 25.0 for a in angles) <= 2, angles
+    best = best.loc[ref["event_id"]]
+    assert list(ref["n_polarities"]) == list(best["station_polarity_count"])
+    same = [out[name][first] for name in ("strike", "dip", "rake")]
+    varied = [best[f"{name}_1"] for name in ("strike", "dip", "rake")]
+    for planes in (same, varied):
+        angles = [
+            rotation((r.strike, r.dip, r.rake), plane)
+            for r, plane in zip(
+                ref.itertuples(), zip(*planes, strict=True), strict=True
+            )
+        ]
+        assert np.median(angles) <= 10.0, angles
+        assert sum(a > 25.0 for a in angles) <= 2, angles

@@ -11,7 +11,12 @@ import pandas as pd
 from seis._seis import satsi as _satsi
 from seis.core import _warn
 from seis.core._mechanism import ANGLES, PLANES, mechanisms
-from seis.core._params import Defaults, check_settings
+from seis.core._params import (
+    Defaults,
+    check_given,
+    check_settings,
+    takes_settings,
+)
 from seis.core.tables import to_tables
 from seis.source.satsi._groups import cells, labels
 from seis.warnings import PoorFitWarning
@@ -43,6 +48,7 @@ def _planes(rows: pd.DataFrame, chosen: dict[str, np.ndarray]) -> pd.DataFrame:
     return pd.concat([ids, pd.DataFrame(chosen)], axis=1)
 
 
+@takes_settings(SETTINGS)
 def stress_tensor(
     catalog,
     *,
@@ -70,11 +76,12 @@ def stress_tensor(
     fault_plane_probability : float, default 0.5
         The probability (0 to 1) that the preferred nodal plane of a
         mechanism (plane 1 where it names none) is the fault; 1 if the faults
-        are known.
+        are known, which allows no ``choose_planes``.
     choose_planes : bool, default False
         Whether the nodal plane that is closer to failure in the stress found
-        becomes the more probable fault, and the stress is found again until
-        nothing changes, at most 10 times (Vavryčuk, 2014).
+        becomes the more probable fault, and the stress is found again, until the
+        probabilities change by less than 0.01 on average, at most 10 times
+        (Vavryčuk, 2014).
     n_bootstrap : int, default 1000
         Bootstrap samples, from which the uncertainties come: as many
         mechanisms as given, drawn with replacement, on either plane. 0 gives
@@ -108,6 +115,8 @@ def stress_tensor(
         - ``condition_number`` and ``plane_spread``, which tell whether the
           mechanisms determine the stress: look at both. The
           [guide](../user-guide/satsi.qmd#check) says how.
+        - ``converged``, whether ``choose_planes`` ended before its tenth time;
+          true without it.
         - ``tensor``, the stress as an array ``[rr, tt, pp, rt, rp, tp]`` (r
           up, t south, p east, QuakeML's order), tension positive, without its
           trace and scaled to ``S1 - S3 = 1``.
@@ -138,12 +147,12 @@ def stress_tensor(
         "n_bootstrap": n_bootstrap,
         "confidence_level": confidence_level,
         "seed": seed,
-        **settings,
     }
-    _satsi.check_params(**params)
+    check_given(params)
+    _satsi.check_params(**params, **settings)
     rows = _mechanisms(catalog)
     stress = _satsi.stress_tensor(
-        *(rows[name].to_numpy(np.float64) for name in ANGLES), **params
+        *(rows[name].to_numpy(np.float64) for name in ANGLES), **params, **settings
     )
     planes = _planes(rows, stress.pop("planes"))
     return stress, planes
@@ -196,7 +205,8 @@ def stress_field(
     neighbors : iterable of pairs of labels, optional
         Which of the ``groups`` are neighbours; by default none are. In a grid,
         cells that share a side are. Cells and labels without mechanisms have
-        no stress, but pass on that of their neighbours.
+        no stress, but pass on that of their neighbours, so a label that is not
+        in ``groups`` needs two.
     damping : float, optional
         How much the squared differences between neighbours count, beside the
         squared misfits (slips have length 1, and the difference is the
@@ -210,7 +220,9 @@ def stress_field(
         its group. The ``damping`` is chosen before.
     n_bootstrap : int, default 1000
         Bootstrap samples, from which the uncertainties come; 0 gives none
-        (NaN).
+        (NaN). Mechanisms of a group that are all alike are drawn as one, and
+        left out as one to choose the ``damping``: they share an error, which
+        more of them do not make smaller.
     confidence_level : float, default 95.0
         The percentage of the samples that the uncertainties hold, above 0 and
         below 100.
@@ -232,7 +244,8 @@ def stress_field(
         ``tensor_rp`` and ``tensor_tp``. ``misfit_angle``,
         ``condition_number`` and ``plane_spread`` are those of the group's own
         mechanisms. ``attrs["damping"]`` is the damping taken (NaN without
-        neighbours), ``attrs["confidence_level"]`` the level.
+        neighbours), ``attrs["confidence_level"]`` the level, and
+        ``attrs["converged"]`` as in `stress_tensor()`.
 
         A group whose mechanisms, with those of all groups it is connected
         with, do not determine a stress has NaN.
@@ -244,7 +257,8 @@ def stress_field(
         not explained), the ``roughness`` (that of the differences between
         neighbours), and the ``prediction_misfit``, which is the ``misfit`` of
         mechanisms left out, a tenth at a time. ``is_chosen`` is true where it
-        is smallest. A damping that is given is the only row.
+        is smallest. A damping that is given is the only row; with 0, which
+        ties no neighbours, the table is empty.
 
     Examples
     --------
@@ -270,6 +284,7 @@ def stress_field(
         "confidence_level": confidence_level,
         "seed": seed,
     }
+    check_given(params)
     _satsi.check_params(**params)
     grid = (horizontal_spacing, depth_breaks, time_breaks)
     has_grid = any(x is not None for x in grid)
@@ -278,9 +293,6 @@ def stress_field(
             "give either a grid (horizontal_spacing, depth_breaks, time_breaks) or "
             "groups, with or without their neighbors"
         )
-    alone = neighbors is None and horizontal_spacing is None and depth_breaks is None
-    if damping is not None and alone:
-        raise ValueError("damping: has no effect on groups without neighbors")
     tables = to_tables(catalog, read_picks=False)
     rows = _mechanisms(tables)
     events = rows["event_id"].to_numpy()
@@ -320,6 +332,7 @@ def stress_field(
     stress = pd.concat([names, stress], axis=1)
     stress.attrs["damping"] = out["damping"]
     stress.attrs["confidence_level"] = confidence_level
+    stress.attrs["converged"] = out["converged"]
     planes = _planes(rows, out["planes"])
     planes.insert(2, "group", found.table["group"].to_numpy()[found.row[kept]])
     trade_off = pd.DataFrame(out["trade_off"])

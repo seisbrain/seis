@@ -399,6 +399,9 @@ def test_mechanisms_that_are_alike():
         (dict(groups=pd.Series([1, 2], index=["a", "a"])), "more than once"),
         (dict(groups=labels([1, 1, 2]), neighbors=[(1, 2, 3)]), "pairs of labels"),
         (dict(groups=labels([1, 1, 2]), neighbors=[("1", "2")]), "no label is one"),
+        (dict(groups=labels([1, 1, 2]), neighbors=[(1, "2")]), "'2' is no label in"),
+        (dict(groups=labels([1, 1, 2]), neighbors=[], damping=2.0), "damping: has no"),
+        (dict(horizontal_spacing=1e7, damping=2.0), "damping: has no effect"),
         (dict(groups=labels([1, 1, 2]), neighbors=[(1, 1)]), "two different groups"),
         (dict(depth_breaks=[], damping=-1.0), "damping"),
         (dict(depth_breaks=[], confidence_level=0.0), "confidence_level"),
@@ -409,6 +412,19 @@ def test_bad_parameters(kwargs, match):
     catalog = located(planes, latitude=[0.0, 0.1, 0.2], longitude=[0.0, 0.2, 0.1])
     with pytest.raises(ValueError, match=match):
         satsi.stress_field(catalog, **kwargs)
+
+
+def test_a_neighbour_that_lost_its_mechanisms():
+    """A label of ``groups`` whose events have no mechanism is no wrong one."""
+    _, planes, _ = field([3, 3], 0)
+    catalog = tables(*planes)
+    given = labels([1, 1, 1, 2, 2, 2])
+    given["event/other"] = 3
+    pairs = [(1, 2), (2, 3)]
+    stress, _, _ = satsi.stress_field(
+        catalog, groups=given, neighbors=pairs, n_bootstrap=0
+    )
+    assert stress["group"].tolist() == [1, 2]
 
 
 def test_an_event_needs_an_origin():
@@ -450,7 +466,9 @@ def build(d: FieldDraws):
     n, n_groups = d.integer(0, 12), d.integer(0, 5)
     planes = [d.column(n, -360, 360), d.column(n, 0, 90), d.column(n, -180, 180)]
     pairs = d.groups((d.integer(0, 4), 2), n_groups)
-    damping = d.choice([None, 0.0, 5e-324, 1e-3, 1.0, 1e6, 1.7e308])
+    # (an error where no two groups are connected)
+    values = [0.0, 5e-324, 1e-3, 1.0, 1e6, 1.7e308]
+    damping = d.choice(values) if len(pairs) and d.integer(0, 1) else None
     given = [*planes, d.groups((n,), n_groups), n_groups, pairs, damping]
     return given, dict(n_bootstrap=d.integer(0, 8), choose_planes=d.integer(0, 1) == 1)
 

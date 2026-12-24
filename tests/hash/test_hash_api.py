@@ -19,7 +19,7 @@ from hash_helpers import (
     true_origins,
 )
 from obspy import Catalog
-from obspy.core.event import Event, Origin, ResourceIdentifier
+from obspy.core.event import Comment, Event, Origin, ResourceIdentifier
 from obspy.geodetics import gps2dist_azimuth
 from shared import Unreadable, make_synthetic, rotation
 
@@ -34,7 +34,13 @@ from seis.examples import radiation
 from seis.source import double_couple_tensor
 from seis.source.hash import focal_mechanisms, legacy
 from seis.source.hash._catalog import MISSING_RAY_HINT, collect
-from seis.source.hash.core import STATUS, _warn_narrow_rays, engine, takeoff_table
+from seis.source.hash.core import (
+    STATUS,
+    _failure,
+    _ring_notes,
+    engine,
+    takeoff_table,
+)
 from seis.warnings import (
     AdjustedWarning,
     DataSkippedWarning,
@@ -345,15 +351,15 @@ def test_sp_ratios(dataset):
     # Off by up to 18 degrees over several seeds (the original: 13).
     check_catalog(cat, dataset.catalog, 20.0)
     assert "S/P ratios" in cat[0].preferred_focal_mechanism().comments[0].text
-    # Ratios that are not positive numbers, or of unknown stations, are
+    # Ratios that are not positive finite numbers, or of unknown stations, are
     # left out, each kind with one warning.
     eid = str(dataset.catalog[0].resource_id)
     junk = pd.DataFrame(
         {
-            "event_id": [eid] * 5,
-            "network": ["XX"] * 5,
-            "station": ["S000", "S001", "S002", "NOPE", "GONE"],
-            "sp_ratio": [-1.0, 0.0, np.nan, 2.0, 3.0],
+            "event_id": [eid] * 6,
+            "network": ["XX"] * 6,
+            "station": ["S000", "S001", "S002", "S003", "NOPE", "GONE"],
+            "sp_ratio": [-1.0, 0.0, np.nan, np.inf, 2.0, 3.0],
         }
     )
     with pytest.warns(SeisWarning) as record:
@@ -366,8 +372,8 @@ def test_sp_ratios(dataset):
         )
     assert len(record) == 2
     assert one_warning(record, DataSkippedWarning) == (
-        f"3 S/P ratio(s) not positive numbers left out: {eid} XX.S000 (-1.0), "
-        f"{eid} XX.S001 (0.0), {eid} XX.S002 (nan)"
+        f"4 S/P ratio(s) not positive finite numbers left out: {eid} XX.S000 (-1.0), "
+        f"{eid} XX.S001 (0.0), {eid} XX.S002 (nan), {eid} XX.S003 (inf)"
     )
     assert one_warning(record, MissingStationWarning) == (
         "2 observation(s) at stations without coordinates left out: XX.NOPE, XX.GONE"
@@ -607,7 +613,7 @@ def test_a_given_uncertainty_counts_for_all(dataset, with_arrivals):
     args = (cat, dataset.inventory, dataset.model)
     for error, sigma in ((None, [300.0, 1000.0]), (5000.0, [5000.0] * 2)):
         with engine_calls() as calls:
-            focal_mechanisms(*args, depth_uncertainty=error, n_trials=1)
+            focal_mechanisms(*args, depth_uncertainty=error, n_trials=2)
         ((inputs, _),) = calls
         assert inputs["depth_sigma"].tolist() == sigma
 
@@ -639,46 +645,183 @@ def test_nan_uncertainties_are_missing(dataset, with_arrivals):
         assert all(want) and mechanisms(focal_mechanisms(nan, *args, **kw)) == want
 
 
-def test_infinite_uncertainties_fail_the_event(dataset, with_arrivals):
-    """An infinite uncertainty is invalid: quality F and a comment."""
-    value = float("inf")
+def test_an_infinite_uncertainty_is_an_error(dataset, with_arrivals):
     cat = to_catalog(with_arrivals.catalog)[:2]
-    cat[0].preferred_origin().arrivals[0].takeoff_angle_errors.uncertainty = value
-    invalid = f"HASH: no mechanism (F: {STATUS[4]})"
-    out = focal_mechanisms(cat, n_trials=8)
-    assert out[0].comments[-1].text == invalid
-    assert not out[0].focal_mechanisms and out[1].focal_mechanisms
-    cat = to_catalog(dataset.catalog)[:2]
-    cat[0].preferred_origin().depth_errors.uncertainty = value
-    out = focal_mechanisms(cat, dataset.inventory, dataset.model, n_trials=8)
-    assert out[0].comments[-1].text == invalid
-    assert not out[0].focal_mechanisms and out[1].focal_mechanisms
+    origin = cat[0].preferred_origin()
+    origin.arrivals[0].takeoff_angle_errors.uncertainty = float("inf")
+    origin.depth_errors.uncertainty = float("inf")
+    with pytest.raises(ValueError, match=r"takeoff_angle_uncertainty: .* got inf at"):
+        focal_mechanisms(cat)
+    with pytest.raises(ValueError, match=r"depth_uncertainty: .*, got inf of event"):
+        focal_mechanisms(cat, dataset.inventory, dataset.model)
 
 
 @pytest.mark.parametrize("value", [0.0, -1.0])
-def test_an_uncertainty_must_be_above_0(dataset, with_arrivals, value):
-    """In the options, and in the catalog where it is used."""
-    cat = to_catalog(with_arrivals.catalog)[:2]
-    models = (dataset.inventory, dataset.model)
+def test_a_given_uncertainty_must_be_above_0(dataset, value):
+    cat = Unreadable()
     for args, kw, name in (
-        (models, dict(depth_uncertainty=value), "depth_uncertainty"),
+        (
+            (dataset.inventory, dataset.model),
+            dict(depth_uncertainty=value),
+            "depth_uncertainty",
+        ),
         ((), dict(settings={"sazi": value}), "settings: sazi"),
         ((), dict(settings={"sthe": value}), "settings: sthe"),
     ):
         with pytest.raises(ValueError, match=f"^{name}: must be .*positive"):
             focal_mechanisms(cat, *args, **kw)
-    origin = cat[1].preferred_origin()
-    origin.depth_errors.uncertainty = value
-    origin.arrivals[3].takeoff_angle_errors.uncertainty = value
-    end = (
-        f": must be above 0, or missing .* got {value:g} in event {cat[1].resource_id}"
+
+
+def test_an_uncertainty_of_0_is_not_known(dataset, with_arrivals):
+    """The default takes its place, as it does that of a missing one."""
+    cats = [to_catalog(with_arrivals.catalog)[:2] for _ in range(2)]
+    for cat, value in zip(cats, (0.0, None), strict=True):
+        for event in cat:
+            event.preferred_origin().depth_errors.uncertainty = value
+            for arrival in event.preferred_origin().arrivals:
+                arrival.takeoff_angle_errors.uncertainty = value
+    for args in ((), (dataset.inventory, dataset.model)):
+        zero, none = (mechanisms(focal_mechanisms(c, *args, n_trials=4)) for c in cats)
+        assert zero == none and all(none)
+
+
+def test_a_wrong_value_of_an_observation_is_an_error(dataset, with_arrivals):
+    """Only of one that is used."""
+    tables = to_tables(to_catalog(with_arrivals.catalog)[:2])
+    arrivals = tables.arrivals
+    first = int(np.flatnonzero(arrivals["phase"] == "P")[0])
+    pick = tables.picks.set_index("resource_id").loc[arrivals["pick_id"][first]]
+    end = rf" at XX\.{pick.station} of event {re.escape(pick.event_id)}$"
+
+    def wrong(name, value):
+        given = arrivals.copy()
+        given.loc[first, name] = value
+        return tables.replace(arrivals=given)
+
+    for name, value, rule in (
+        ("takeoff_angle", -10.0, "must be from 0 to 180, got -10"),
+        ("takeoff_angle", 181.0, "must be from 0 to 180, got 181"),
+        ("takeoff_angle_uncertainty", -2.0, "must be positive, or missing .* got -2"),
+        ("azimuth", np.inf, "must be finite, got inf"),
+        ("distance", -1.0, "must not be negative, got -"),
+    ):
+        with pytest.raises(ValueError, match=rf"^arrivals\.{name}: {rule}.*{end}"):
+            focal_mechanisms(wrong(name, value))
+    bad = wrong("takeoff_angle", -10.0)
+    undecided = bad.picks.assign(
+        polarity=bad.picks["polarity"].where(
+            bad.picks["resource_id"] != arrivals["pick_id"][first], "undecidable"
+        )
     )
-    with pytest.raises(ValueError, match=r"^origins\.depth_uncertainty" + end):
-        focal_mechanisms(cat, *models)
-    with pytest.raises(ValueError, match=r"^arrivals\.takeoff_angle_uncert.*" + end):
-        focal_mechanisms(cat)
-    assert focal_mechanisms(cat, *models, depth_uncertainty=1e3, n_trials=1)
-    assert focal_mechanisms(cat, settings={"sthe": 10.0}, n_trials=1)
+    far = bad.arrivals
+    far.loc[first, "distance"] = 100.0
+    for unused in (bad.replace(picks=undecided), bad.replace(arrivals=far)):
+        assert all(mechanisms(focal_mechanisms(unused, n_trials=2)))
+    # The depth of an event without observations is not used either.
+    origins = tables.origins
+    origins.loc[1, "depth_uncertainty"] = -5.0
+    bad = tables.replace(origins=origins)
+    args = (dataset.inventory, dataset.model)
+    match = r"^origins\.depth_uncertainty: must be positive.*, got -5 of event "
+    with pytest.raises(ValueError, match=match):
+        focal_mechanisms(bad, *args)
+    alone = bad.picks[bad.picks["event_id"] == bad.events["event_id"][0]]
+    out = focal_mechanisms(
+        {"events": bad.events, "origins": origins, "picks": alone}, *args, n_trials=2
+    )
+    assert [len(m) > 0 for m in mechanisms(out)] == [True, False]
+
+
+def test_no_mechanism_without_an_observation(dataset):
+    """However few are asked for, and with every gap allowed."""
+    cat = to_catalog(dataset.catalog)[:2]
+    far = cat[0].preferred_origin()
+    far.longitude += 30.0
+    kw = dict(min_picks=0, max_azimuthal_gap=360.0, max_takeoff_gap=180.0, n_trials=2)
+    for ratios in (None, sp_ratios(dataset, double_couple_tensor(*MECHANISM, 1.0))):
+        out = focal_mechanisms(
+            cat, dataset.inventory, dataset.model, sp_ratios=ratios, **kw
+        )
+        assert not out[0].focal_mechanisms and out[1].focal_mechanisms
+        assert out[0].comments[-1].text == (
+            "HASH: no mechanism in this run (F: too few observations, none)"
+        )
+
+
+def test_an_event_without_ratios_is_as_if_none_were_given(dataset):
+    """The ratios of other events, or an empty table, change nothing."""
+    t = to_tables(dataset.catalog)
+    onset = np.where(np.arange(len(t.picks)) % 4 == 0, "emergent", "impulsive")
+    t = t.replace(picks=t.picks.assign(onset=onset))
+    args = (t, dataset.inventory, dataset.model)
+    ratios = sp_ratios(dataset, double_couple_tensor(*MECHANISM, 1.0))
+    ratios["sp_ratio"] *= 4.9
+    first = ratios[ratios["event_id"] == t.events["event_id"][0]]
+    for run in (focal_mechanisms, legacy.focal_mechanisms):
+        plain = mechanisms(run(*args, n_trials=4))
+        some = mechanisms(run(*args, sp_ratios=first, n_trials=4))
+        none = mechanisms(run(*args, sp_ratios=first[:0], n_trials=4))
+        assert some[0] != plain[0]
+        same = run is focal_mechanisms
+        assert (some[1:] == plain[1:]) == (none == plain) == same
+
+
+def test_shallow_events_in_a_half_space(dataset):
+    """The rays of a source near the top go nearly level: HASH v1.2 has none
+    for the top of its tables, and so loses the event."""
+    cat = to_catalog(dataset.catalog)[:2]
+    for event in cat:
+        event.preferred_origin().depth = 1000.0
+    rock = layered_model([0.0], [6000.0], [3500.0])
+    for run in (focal_mechanisms, legacy.focal_mechanisms):
+        out = run(cat, dataset.inventory, rock, max_takeoff_gap=90.0, n_trials=10)
+        assert all(event.focal_mechanisms for event in out)
+
+
+@pytest.mark.parametrize("kind", [to_catalog, to_tables, T.to_pydantic])
+def test_a_run_replaces_the_comments_of_the_last(dataset, kind):
+    cat = to_catalog(dataset.catalog)[:3]
+    cat[2].origins, cat[2].comments = [], [Comment(text="my own")]
+    cat = kind(cat)
+
+    def run(cat, **kw):
+        with pytest.warns(SeisWarning):
+            return focal_mechanisms(
+                cat, dataset.inventory, dataset.model, n_trials=2, **kw
+            )
+
+    def texts(cat):
+        return [list(c) for c in to_tables(cat).events["comments"]]
+
+    begin = "HASH: no mechanism in this run "
+    lost = f"{begin}(no origin)"
+    few = [f"{begin}(F: too few observations, {{}} of min_picks {n})" for n in (99, 98)]
+    solved = run(cat)
+    assert texts(solved) == [[], [], ["my own", lost]]
+    # (the mechanisms of the first run stay)
+    for n in (99, 98):
+        failed = run(solved, min_picks=n)
+        first, second, third = texts(failed)
+        assert third == ["my own", lost]
+        for (text,) in (first, second):
+            assert re.fullmatch(
+                few[99 - n]
+                .format("X")
+                .replace("X", r"\d+")
+                .replace("(", r"\(")
+                .replace(")", r"\)"),
+                text,
+            )
+        assert len(mechanisms(failed)[0]) == len(mechanisms(solved)[0])
+        solved = run(failed)
+        assert texts(solved) == [[], [], ["my own", lost]]
+
+
+def test_a_gap_just_above_the_limit_is_seen():
+    out = engine(**legacy_gap_event())
+    out["azimuthal_gap"] = np.array([90.04])
+    options = dict(max_azimuthal_gap=90.0, max_takeoff_gap=60.0)
+    assert "azimuthal gap 90.04 deg (max_azimuthal_gap 90)" in _failure(out, 0, options)
 
 
 def test_a_run_without_a_usable_polarity_is_an_error(with_arrivals):
@@ -856,12 +999,24 @@ def test_warnings(dataset):
     assert f"{ids[3]} (origin without latitude, longitude or depth)" in skipped
     assert f"{cat[5].resource_id} (no origin)" in skipped
     [comment] = out[0].comments[len(cat[0].comments) :]
-    assert comment.text == f"HASH: no mechanism (F: {STATUS[1]}, 3 of min_picks 8)"
+    begin = "HASH: no mechanism in this run "
+    assert comment.text == f"{begin}(F: {STATUS[1]}, 3 of min_picks 8)"
     assert len(out[1].comments) == len(cat[1].comments)
+    assert [out[i].comments[-1].text for i in (2, 3, 4, 5)] == [
+        f"{begin}(below the takeoff tables)",
+        f"{begin}(origin without latitude, longitude or depth)",
+        f"{begin}(origin without latitude, longitude or depth)",
+        f"{begin}(no origin)",
+    ]
     clamped = one_warning(record, AdjustedWarning)
     assert clamped.startswith(
-        f"1 event(s) with trial depths below the takeoff tables: {ids[1]} ("
+        f"1 event(s) with depths moved to the end of the takeoff tables: {ids[1]} ("
     )
+    assert clamped.endswith(" trials below)")
+    # A source above the model.
+    cat[0].preferred_origin().depth = -500.0
+    with pytest.warns(AdjustedWarning, match=re.escape(f": {ids[0]} (above)")):
+        focal_mechanisms(cat[:1], dataset.inventory, dataset.model, min_picks=1)
     assert not out[0].focal_mechanisms
     assert out[1].focal_mechanisms
     assert not out[2].focal_mechanisms and not out[3].focal_mechanisms
@@ -880,8 +1035,8 @@ def test_warnings(dataset):
     ((_, gaps),) = calls
     assert gaps["status"][0] == 2
     assert str(w[0].message).endswith(
-        f"; azimuthal gap {gaps['azimuthal_gap'][0]:.1f} deg (max_azimuthal_gap 1.5), "
-        f"takeoff gap {gaps['takeoff_gap'][0]:.1f} deg (max_takeoff_gap 60))"
+        f"; azimuthal gap {gaps['azimuthal_gap'][0]:.6g} deg (max_azimuthal_gap 1.5), "
+        f"takeoff gap {gaps['takeoff_gap'][0]:.6g} deg (max_takeoff_gap 60))"
     )
 
 
@@ -934,6 +1089,13 @@ def test_invalid_arguments(dataset):
             "qbadfac",
         ),
         (models, dict(sp_ratios=ratios.assign(p=1.0)), "sp_ratio alone, not p$"),
+        (models, dict(depth_uncertainty=5e3, n_trials=1), "no effect with n_trials 1"),
+        ((), dict(settings={"sazi": 5.0}, n_trials=1), "'sazi' .* n_trials 1"),
+        ((), dict(settings={"sthe": 5.0}, n_trials=1), "'sthe' .* n_trials 1"),
+        *(
+            ((), {name: None}, f"^{name}: must be given, got None")
+            for name in ("min_picks", "max_station_distance", "n_trials", "seed")
+        ),
     ]:
         with pytest.raises(ValueError, match=match):
             focal_mechanisms(cat, *args, **kw)
@@ -949,11 +1111,11 @@ def test_input_catalog_is_unchanged(dataset):
     for old, new in zip(cat[:3], out[:3], strict=True):
         assert new.picks == old.picks and new.origins == old.origins
         assert new.preferred_focal_mechanism() is new.focal_mechanisms[0]
-    assert out[3] == cat[3] and out[3] is not cat[3]
+    assert not cat[3].comments and out[3].comments
     # Nothing to solve: a new catalog of the same events.
     with pytest.warns(EventSkippedWarning):
         empty = focal_mechanisms(cat[3:], dataset.inventory, dataset.model)
-    assert empty[0] == cat[3]
+    assert empty[0].comments and not cat[3].comments
 
 
 def test_input_equals_its_deep_copy(dataset):
@@ -1160,7 +1322,7 @@ def test_ray_azimuth_is_preferred(with_arrivals):
     assert np.isin(used, ray).all() and not np.isin(used, station).any()
 
 
-def test_assigned_depths_warn(with_arrivals):
+def test_fixed_depths_are_in_the_comment(with_arrivals):
     """A depth of the type "operator assigned" was not found, whatever error
     its origin states (catalogs give some 2 km)."""
     ds = with_arrivals
@@ -1171,31 +1333,35 @@ def test_assigned_depths_warn(with_arrivals):
         origins=o.assign(depth_type=kinds, depth_uncertainty=1900.0)
     )
     args = (ds.inventory, ds.model)
-    event = re.escape(o.event_id[1])
-    match = f"^1 event.* fixed .*: give depth_uncertainty=5000.0: {event}$"
-    with pytest.warns(PoorFitWarning, match=match):
-        focal_mechanisms(assigned, *args, n_trials=4)
+
+    def fixed(cat, *args, **kw):
+        found = mechanisms(focal_mechanisms(cat, *args, **kw))
+        return ["the depth was fixed" in event[0][-1] for event in found]
+
+    alone = [False, True, False, False]
+    assert fixed(assigned, *args, n_trials=4) == alone
     # The rays of its arrivals were traced from that depth too.
-    with pytest.warns(PoorFitWarning, match="give stations, a velocity_model and"):
-        focal_mechanisms(assigned, n_trials=4)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        focal_mechanisms(tables, n_trials=4)
-        # The error that such a depth may have shows in the grade instead.
-        focal_mechanisms(assigned, *args, n_trials=4, depth_uncertainty=5000.0)
-        # Only marked depths are named, not equal ones.
-        focal_mechanisms(
-            tables.replace(origins=o.assign(depth=10_000.0)), *args, n_trials=4
-        )
+    assert fixed(assigned, n_trials=4) == alone
+    # The error that such a depth may have shows in the grade instead, if the
+    # trials vary the depth.
+    wide = assigned.replace(origins=assigned.origins.assign(depth_uncertainty=5000.0))
+    assert not any(fixed(wide, *args, n_trials=4))
+    assert not any(fixed(assigned, *args, n_trials=4, depth_uncertainty=5000.0))
+    assert fixed(wide, *args, n_trials=1) == alone
+    # Only marked depths are named, not equal ones.
+    assert not any(
+        fixed(tables.replace(origins=o.assign(depth=10_000.0)), *args, n_trials=4)
+    )
 
 
-def test_narrow_takeoff_rings_warn():
+def test_narrow_rings_are_in_the_comment():
+    """The angles are from the vertical, up or down: 40 and 140 degrees are one
+    cone of the focal sphere."""
     out = {
-        "status": np.array([0, 0, 1]),
-        "used_event": np.array([0, 0, 0, 1, 1, 1, 2, 2]),
-        "used_takeoff": np.array([27.0, 35.0, 30.0, 20.0, 90.0, 140.0, 30, 31]),
+        "status": np.zeros(4),
+        "used_event": np.array([0, 0, 0, 1, 1, 1, 3, 3]),
+        "used_takeoff": np.array([27.0, 35.0, 30.0, 20.0, 90.0, 140.0, 40.0, 140.0]),
     }
-    with pytest.warns(PoorFitWarning, match="ring") as got:
-        _warn_narrow_rays(out, np.array(["a", "b", "c"]))
-    assert len(got) == 1  # the failed event c is not checked
-    assert str(got[0].message).endswith(": a (27-35 deg)")
+    first, second, third, last = _ring_notes(out)
+    assert "a ring from 27 to 35 deg from the vertical" in first
+    assert second == third == "" and "from 40 to 40 deg" in last

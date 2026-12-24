@@ -10,10 +10,12 @@ from collections.abc import Mapping, Sequence
 
 import pandas as pd
 
+from seis.core._params import takes_settings
 from seis.core.stations import StationsLike
-from seis.source.hash.core import ModelLike, run
+from seis.source.hash.core import SETTINGS, ModelLike, run
 
 
+@takes_settings(SETTINGS)
 def focal_mechanisms(
     catalog,
     stations: StationsLike | None = None,

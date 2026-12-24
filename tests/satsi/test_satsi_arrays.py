@@ -211,7 +211,7 @@ def build(d: SatsiDraws):
     n = d.integer(0, 12)
     planes = [d.column(n, -360, 360), d.column(n, 0, 90), d.column(n, -180, 180)]
     return planes, dict(
-        fault_plane_probability=d.choice([0.0, 0.5, 1.0]),
+        fault_plane_probability=d.choice([0.0, 0.25, 0.5, 0.75, 1.0]),
         n_bootstrap=d.integer(0, 8),
         confidence_level=d.real(0, 100),
         choose_planes=d.integer(0, 1) == 1,

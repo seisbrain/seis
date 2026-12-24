@@ -526,7 +526,7 @@ def apply_reversals(
 def _event_tables(events: pd.DataFrame, picks: pd.DataFrame) -> T.EventTables:
     """A phase file's tables, whose uncertainties of 0 mean unknown."""
     names = ["horizontal_uncertainty", "vertical_uncertainty"]
-    events[names] = events[names].where(events[names] > 0)
+    events[names] = events[names].where(events[names] != 0)
     return T.to_tables({"events": events, "picks": picks})
 
 
@@ -548,7 +548,7 @@ def _fpfit_tables(src: Source) -> T.EventTables:
             "distance": metres_to_degrees(picks["epicentral_distance"].to_numpy()),
             "takeoff_angle": picks["takeoff"],
             "takeoff_angle_uncertainty": picks["takeoff_uncertainty"].where(
-                picks["takeoff_uncertainty"] > 0
+                picks["takeoff_uncertainty"] != 0
             ),
         }
     )

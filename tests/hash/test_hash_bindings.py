@@ -268,9 +268,9 @@ def test_invalid_observation_fails_only_its_event():
     ev = events()
     ev["takeoff"][20] = np.nan
     out = run(**ev, n_trials=2)
-    assert list(out["status"])[1] == 4
+    assert list(out["status"])[1] == 3
     assert out["invalid_observation"][1] == 20
-    assert out["status"][0] != 4 and out["status"][2] != 4
+    assert out["status"][0] != 3 and out["status"][2] != 3
     assert out["invalid_observation"][0] == -1
 
 
@@ -390,7 +390,7 @@ def check_focal_mechanisms(case, outcomes: Counter) -> None:
     assert not must_fail, perturb
     n_events = len(kw["offsets"]) - 1
     assert len(out["status"]) == n_events
-    assert np.all(np.isin(out["status"], [0, 1, 2, 3, 4]))
+    assert np.all(np.isin(out["status"], [0, 1, 2, 3]))
     assert np.all(np.diff(out["solution_event"]) >= 0)
     ok = out["status"] == 0
     assert np.all(np.bincount(out["solution_event"], minlength=n_events)[ok] >= 1)

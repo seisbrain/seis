@@ -56,6 +56,12 @@ def not_negative(name: str, value) -> float:
     return v
 
 
+def percent(name: str, value: float) -> None:
+    """``ValueError`` for a ``value`` up to 1, which is no per cent but a share."""
+    if value <= 1:
+        raise ValueError(f"{name}: must be in per cent, such as 95, got {value}")
+
+
 def count(name: str, value) -> int:
     """``value`` as an int: ``TypeError`` for no integer, ``ValueError`` below 1."""
     if isinstance(value, bool) or not isinstance(value, int | np.integer):
@@ -133,6 +139,7 @@ __all__ = [
     "not_negative",
     "numbers",
     "one_or_each",
+    "percent",
     "positive",
     "require_columns",
 ]

@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- `satsi.stress_tensor` and `satsi.stress_field`: a `confidence_level` of 1 or less is an error, as it is in per cent. 0.95 gave far too small uncertainties without a word.
 - SATSI's guide: `condition_number` and `plane_spread` prove nothing for mechanisms with errors of 15° or more, as those of HASH's grades B to D.
 - SATSI's guide: `phi` can be wrong by 0.1 either way, not only toward 0.5.
 - HASH's guide: about 6 % of the mechanisms of grade A, 30 % of B, half of C and 70 % of D are more than 30° wrong, and a grade doesn't know of a wrong velocity model.

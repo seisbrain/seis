@@ -12,6 +12,7 @@ from scipy.sparse.csgraph import connected_components
 
 from seis._seis import satsi as _satsi
 from seis.core import _warn
+from seis.core._checks import percent
 from seis.core._mechanism import ANGLES, PLANES, mechanisms
 from seis.core._params import (
     Defaults,
@@ -40,6 +41,13 @@ _ALIKE = (
     "too alike to determine the stress, which can be tens of degrees wrong, also "
     "where its uncertainties are small"
 )
+
+
+def _check(**params) -> None:
+    """Error for a parameter that is None or out of its range."""
+    check_given(params)
+    _satsi.check_params(**params)
+    percent("confidence_level", params["confidence_level"])
 
 
 def _mechanisms(catalog) -> pd.DataFrame:
@@ -114,7 +122,7 @@ def stress_tensor(
         mechanisms as given, drawn with replacement, on either plane. 0 gives
         no uncertainties (NaN).
     confidence_level : float, default 95.0
-        The percentage of the samples that the uncertainties hold, above 0 and
+        The percentage of the samples that the uncertainties hold, above 1 and
         below 100.
     seed : int, default 0
         Seed of the bootstrap samples.
@@ -176,8 +184,7 @@ def stress_tensor(
         "confidence_level": confidence_level,
         "seed": seed,
     }
-    check_given(params)
-    _satsi.check_params(**params, **settings)
+    _check(**params, **settings)
     rows = _mechanisms(catalog)
     angles = _angles(rows, fault_plane_probability)
     stress = _satsi.stress_tensor(*angles, **params, **settings)
@@ -271,7 +278,7 @@ def stress_field(
         left out as one to choose the ``damping``: they share an error, which
         more of them do not make smaller.
     confidence_level : float, default 95.0
-        The percentage of the samples that the uncertainties hold, above 0 and
+        The percentage of the samples that the uncertainties hold, above 1 and
         below 100.
     seed : int, default 0
         Seed of the bootstrap samples, and of the mechanisms left out in turn
@@ -333,8 +340,7 @@ def stress_field(
         "confidence_level": confidence_level,
         "seed": seed,
     }
-    check_given(params)
-    _satsi.check_params(**params)
+    _check(**params)
     grid = (horizontal_spacing, depth_breaks, time_breaks)
     has_grid = any(x is not None for x in grid)
     if has_grid == (groups is not None) or (has_grid and neighbors is not None):

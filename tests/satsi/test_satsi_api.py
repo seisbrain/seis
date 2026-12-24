@@ -221,10 +221,12 @@ def test_errors_come_before_the_catalog_is_read(group):
         for run in (satsi.stress_tensor, satsi.stress_field):
             with pytest.raises(ValueError, match="above 0 and below 1 with choose_pl"):
                 run(None, fault_plane_probability=known, choose_planes=True)
-    for name in ("confidence_level", "n_bootstrap", "seed"):
-        for run in (satsi.stress_tensor, satsi.stress_field):
+    for run in (satsi.stress_tensor, satsi.stress_field):
+        for name in ("confidence_level", "n_bootstrap", "seed"):
             with pytest.raises(ValueError, match=f"^{name}: must be given, got None"):
                 run(None, **{name: None})
+        with pytest.raises(ValueError, match="confidence_level: must be in per cent"):
+            run(None, confidence_level=0.95)
     with pytest.raises(ValueError, match="the 2 mechanisms do not determine"):
         satsi.stress_tensor(tables(*(x[:2] for x in group[1])))
 

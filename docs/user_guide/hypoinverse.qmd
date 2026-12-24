@@ -29,7 +29,7 @@ located = hypo.locate(sio.read_events("picks.xml"), sio.read_stations("stations.
 ```
 
 - **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)); of each event, the first P and the first S at a station ([Check your picks](check_picks.qmd)); pick uncertainties, as standard deviations, only weight the picks, and one above 0.4 s takes a pick out, which leaves its arrival with a `time_weight` of 0 (`weight_thresholds` of the [settings](#settings)); picks with an infinite or negative uncertainty are left out.
-- **Model:** a 1D model (`seis.core.velocity.layered_model`), its depths [below sea level](#depth-datum), or a file of one; without a column `vs` give `vp_vs_ratio`. For Hypoinverse's own model types, pass a P `CrustModel`: CRH (constant-velocity layers), CRT (travel-time table), CRL or CRV (velocity gradients); give S by `vp_vs_ratio` or a second model, `s_velocity_model`.
+- **Model:** a 1D model (`seis.core.velocity.layered_model`), its depths [below sea level](#depth-datum), or a file of one; without a column `vs` give `vp_vs_ratio`. No layer may be slower than the one above it: make the two one layer with the same travel time straight down, or use [NonLinLoc](nonlinloc.qmd). For Hypoinverse's own model types, pass a P `CrustModel`: CRH (constant-velocity layers), CRT (travel-time table), CRL or CRV (velocity gradients); give S by `vp_vs_ratio` or a second model, `s_velocity_model`.
 
 ## Choose the main options {#options}
 

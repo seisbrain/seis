@@ -3,9 +3,9 @@ picks and settings.
 
 The picks are those of `seis.examples.make_synthetic` (one event an hour,
 16 stations, 0.01 s of noise) in a half-space, the model REAL takes
-without a travel-time table. Both run LOC-FLOW's settings for
-machine-learning picks on the same grid; the original reads REAL's files,
-written untimed."""
+without a travel-time table. Both run seis's
+default settings on the same grid; the original reads REAL's files, written
+untimed."""
 
 from __future__ import annotations
 

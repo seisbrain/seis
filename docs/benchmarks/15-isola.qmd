@@ -19,7 +19,7 @@ seis and ISOLA-BaBoo 2024 (`isola_nocova`) invert the records of 12 stations (10
 
 ISOLA runs on one thread. Its own run includes reading the records and elementary seismograms from its files and writing its results; writing its input files counts in the Python call only. seis has both in memory.
 
-seis also changes parts of the method; see [What seis changes](../about/isola.qmd#what-seis-changes).
+seis also changes parts of the method; see [Differences from ISOLA](../about/isola.qmd#differences-from-isola).
 
 ```{python}
 #| echo: false

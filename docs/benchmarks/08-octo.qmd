@@ -19,7 +19,7 @@ Octo's PyOcto interface (`seis.associate.octo.compat`) and PyOcto 0.2.2 associat
 
 Both use the same thread count. Timings include associator setup and exclude velocity model construction.
 
-seis also fixes 1 bug of PyOcto; see [Differences from the original](../about/octo.qmd#differences-from-the-original).
+seis also fixes bugs of PyOcto; see [Differences from the original](../about/octo.qmd#differences-from-the-original).
 
 ```{python}
 #| echo: false

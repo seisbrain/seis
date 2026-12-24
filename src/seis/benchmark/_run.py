@@ -13,7 +13,8 @@ OpenMP and Julia thread counts set to its threads; see `_harness` for the
 timing rules. The originals are found as `seis.test.reference` finds them:
 the reference binaries in ``SEIS_BIN_DIR``, the PyPI packages
 ``pyocto==0.2.2``, ``filterpicker==1.1.0`` and ``sourcespec==1.8`` (with
-``six``), and Julia with ``SEIS_SEISDVV_PROJECT`` for SeisDvv.jl. A missing
+``six``), Julia with ``SEIS_SEISDVV_PROJECT`` for SeisDvv.jl, and the Pythons
+that ``SEIS_PYSATSI_PYTHON`` and ``SEIS_ETAS_PYTHON`` name. A missing
 original's rows say so, with the reason, and seis is measured alone; the
 programs whose inputs or original need ObsPy are not run without it.
 """

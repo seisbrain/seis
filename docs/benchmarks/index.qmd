@@ -48,7 +48,7 @@ Where seis is slower:
 - Both implementations use the same synthetic inputs.
 - Speed-ups compare seis's whole Python call with the original's own run where it is a separate program (its start and file I/O included, the Python that writes its files not), else with its Python call: the measure most favourable to the original.
 - In the case plots, *seis engine* isolates the computation. The original's *Python call* includes its wrapper.
-- Each thread count runs in a fresh process. PyOcto and REAL run on as many threads as seis; the other originals on one, so the all-threads bars include parallelism they lack.
+- Each thread count runs in a fresh process. PyOcto, REAL and pySATSI run on as many threads as seis; the other originals on one, so the all-threads bars include parallelism they lack.
 - Timings show the median of repeated runs after a warm-up. Error bars show the range.
 
 ## Commit, hardware and software
@@ -66,9 +66,9 @@ print(bp.load_table())
 ```bash
 seis benchmark --quick                      # small sizes
 seis benchmark --program hash growclust     # two programs, full size
-seis benchmark --out docs/benchmarks/data   # all (about 4 h): these pages
+seis benchmark --out docs/benchmarks/data   # all (about 5 h): these pages
 ```
 
 It prints a summary and writes one CSV per program and `machine.json` to a new folder `seis-benchmark-<date>` (or `--out`); [Command line](../user-guide/cli.qmd) lists the options.
 
-For all comparisons, point `SEIS_BIN_DIR` at the reference binaries, install `pyocto==0.2.2 filterpicker==1.1.0 sourcespec==1.8 six` from PyPI, and set `SEIS_SEISDVV_PROJECT` for SeisDvv.jl (see [Running the tests](../developers/tests.qmd)). If an original is missing, the command reports “original not available” and times seis alone.
+For all comparisons, point `SEIS_BIN_DIR` at the reference binaries, install `pyocto==0.2.2 filterpicker==1.1.0 sourcespec==1.8 six` from PyPI, and set `SEIS_SEISDVV_PROJECT` for SeisDvv.jl, `SEIS_PYSATSI_PYTHON` and `SEIS_ETAS_PYTHON` for pySATSI and etas (see [Running the tests](../developers/tests.qmd)). If an original is missing, the command reports “original not available” and times seis alone.

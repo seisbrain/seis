@@ -17,7 +17,7 @@ import _plots as bp
 
 seis and HASH v1.2 (`hash_seis`) estimate focal mechanisms from P-wave polarities at 16 stations using a four-layer velocity model and 30 Monte Carlo trials.
 
-seis also fixes 4 bugs of HASH; see [Differences from the original](../about/hash.qmd#differences-from-the-original).
+seis also fixes bugs of HASH; see [Differences from the original](../about/hash.qmd#differences-from-the-original).
 
 ```{python}
 #| echo: false

@@ -15,7 +15,7 @@ sys.path.insert(0, str(top / "docs" / "benchmarks"))
 import _plots as bp
 ```
 
-seis and REAL (its C program, with OpenMP) associate synthetic P and S picks at 16 stations, one event an hour, in a half-space. Both search the same grid with the same settings (LOC-FLOW's, for machine-learning picks) and find the same number of events.
+seis and REAL (its C program, with OpenMP) associate synthetic P and S picks at 16 stations, one event an hour, in a half-space. Both search the same grid with the same settings (seis's defaults) and find the same number of events.
 
 Both use the same thread count, up to 8, the physical cores of the machine; more than one thread was timed at 100 events only. On all 16 logical CPUs REAL took longer than on one, but the machine was busy with other work, so those runs are left out. REAL's time includes reading its station and pick files and writing its results; writing its input files is not timed.
 

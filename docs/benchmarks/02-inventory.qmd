@@ -19,7 +19,7 @@ seis against ObsPy 1.5.2: removing responses from hour-long traces at 100 Hz, an
 
 Reading alone favours seis: it builds the tables of stations and channels, but a response only when it is used, where ObsPy builds an object for everything in the file. The final case includes response removal for one minute on one channel.
 
-seis also fixes 3 bugs of ObsPy's response evaluation; see [Differences from ObsPy](../about/inventory.qmd#differences-from-obspy).
+seis also fixes bugs of ObsPy's response evaluation; see [Differences from ObsPy](../about/inventory.qmd#differences-from-obspy).
 
 ```{python}
 #| echo: false

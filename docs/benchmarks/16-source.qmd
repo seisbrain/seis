@@ -19,7 +19,7 @@ seis and SourceSpec 1.8 compute spectra and fit a Brune model to noisy S-wave wi
 
 SourceSpec uses TNC on each record. seis uses a grid search followed by bounded Levenberg–Marquardt.
 
-seis also fixes 3 bugs of SourceSpec; see [Differences from SourceSpec](../about/source.qmd#differences-from-sourcespec).
+seis also fixes bugs of SourceSpec; see [Differences from SourceSpec](../about/source.qmd#differences-from-sourcespec).
 
 ```{python}
 #| echo: false

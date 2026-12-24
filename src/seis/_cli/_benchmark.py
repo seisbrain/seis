@@ -24,7 +24,8 @@ def add(commands) -> None:
         "inputs, and print a summary. Writes one CSV per program and "
         "machine.json. An original that is not available (reference "
         "programs in SEIS_BIN_DIR; pyocto, filterpicker and sourcespec "
-        "installed; SeisDvv.jl through SEIS_SEISDVV_PROJECT) is reported "
+        "installed; SeisDvv.jl through SEIS_SEISDVV_PROJECT, pySATSI and etas "
+        "through SEIS_PYSATSI_PYTHON and SEIS_ETAS_PYTHON) is reported "
         "as such, and seis is timed alone.",
     )
     sub.add_argument(

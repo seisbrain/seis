@@ -14,6 +14,7 @@ from seis.core.select import (
     used_picks,
 )
 from seis.core.tables import EventTables
+from seis.core.times import to_datetime64
 from seis.warnings import EventSkippedWarning
 
 from ._detectors import Detectors, magnitude_variance
@@ -147,6 +148,7 @@ def _with_origins(detections: pd.DataFrame, detectors: Detectors) -> pd.DataFram
     table, events = detectors.table, detectors.events
     found = detections.reset_index(drop=True)
     found["event_id"] = _checks.code_text(found["event_id"], "detections.event_id")
+    found["time"] = to_datetime64(found["time"])
     if not found["detector"].isin(table.index).all():
         raise ValueError("detections: are of other detectors than these")
     time = reference_origins(detectors.catalog).set_index("event_id")["time"]

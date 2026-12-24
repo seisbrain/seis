@@ -543,7 +543,8 @@ def mechanism_rows(
     New ``focal_mechanisms`` rows (`seis.core.tables.new_rows()`) of
     ``solutions`` (`SOLUTION_COLUMNS`): nodal plane 1 is the
     solution, plane 2 its auxiliary plane, and solution 1 becomes the
-    event's preferred mechanism. The principal axes are those of the
+    event's preferred mechanism. No plane is the preferred one, as polarities
+    cannot tell which is the fault. The principal axes are those of the
     solution (without a length, so own fields in objects), and the quality
     grade, probability, number of acceptable mechanisms and misfit of the S/P
     ratios seis's own columns; these, the plane uncertainties and the
@@ -571,7 +572,6 @@ def mechanism_rows(
         strike_2=aux[0],
         dip_2=aux[1],
         rake_2=aux[2],
-        preferred_plane=np.ones(len(s)),
         **{
             f"{a}_{k}": axes[:, 2 * i + j]
             for i, a in enumerate("tpn")

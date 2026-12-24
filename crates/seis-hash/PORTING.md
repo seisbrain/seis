@@ -291,6 +291,7 @@ HASH writes only the nodal planes and puts its grade in its output files' text. 
 
 - **P, T and N axes** of each solution (`t_azimuth`, `t_plunge`, `p_*`, `n_*` in event tables): T is `(n + s) / sqrt 2`, P `(n - s) / sqrt 2` and N `n x s` for the solution's fault normal `n` and slip `s` (`seis_core::geom::principal_axes`), plunging down; the axes' `length` stays empty (a double couple has no scale). QuakeML's `principalAxes` require a length, so in catalogs the axes are seis's own fields (ObsPy `extra`, pydantic tagged comments), not `FocalMechanism.principal_axes`, and the QuakeML validates. Tests: `tests/hash/test_hash_api.py::test_mechanisms_have_axes_and_grades` (the axes are the eigenvectors of the moment tensor, computed independently), `::test_mechanism_catalogs_are_valid_quakeml`.
 - **`quality`, `probability`, `n_acceptable`** as seis's own focal-mechanism fields (event-table columns; ObsPy `extra`, pydantic tagged comments), next to the text comment. Same test.
+- **No preferred plane.** QuakeML's `preferredPlane` stays empty, as polarities cannot tell which of the two planes is the fault. Same test.
 - **MECH_ROT is shared.** `mech_rot` takes the angle and the form from `seis_core::geom::min_rotation`, which `seis.source.kagan_angle` also uses; the arithmetic moved unchanged, so the golden digests are the same (`tests/golden.rs`) and `prob.rs::tests` still compare it with the separately evaluated forms.
 
 ## One function (2026-12-23)

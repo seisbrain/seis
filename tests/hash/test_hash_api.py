@@ -90,6 +90,8 @@ def check_catalog(cat, original, max_rotation, max_misfit=0.1):
         assert rotation(preferred(event), MECHANISM) < max_rotation
         np2 = fm.nodal_planes.nodal_plane_2
         assert rotation(preferred(event), (np2.strike, np2.dip, np2.rake)) < 1e-4
+        # (polarities cannot tell which one is the fault)
+        assert fm.nodal_planes.preferred_plane is None
         assert fm.method_id.id == "smi:local/seis/method/hash"
         assert fm.creation_info.author == "seis/hash"
         assert fm.triggering_origin_id == event.preferred_origin().resource_id
@@ -164,6 +166,7 @@ def test_mechanisms_have_axes_and_grades(dataset):
     )
     fms = tables.focal_mechanisms
     assert len(fms) and fms[["t_azimuth", "p_plunge", "n_azimuth"]].notna().all().all()
+    assert fms["preferred_plane"].isna().all()
     for r in fms.itertuples():
         st, dp, rk = np.radians([r.strike_1, r.dip_1, r.rake_1])
         normal = np.array(

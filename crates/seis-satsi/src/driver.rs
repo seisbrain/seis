@@ -112,7 +112,7 @@ impl Params {
             return Err(CheckError::value("fault_plane_probability", rule).got(prior));
         }
         check_size("n_bootstrap", self.n_bootstrap, MAX_BOOTSTRAP)?;
-        between("confidence_level", self.confidence_level, 0.0, 100.0)?;
+        between("confidence_level", self.confidence_level, 1.0, 100.0)?;
         within("iteration_weight", self.iteration_weight, 0.0, 1.0)?;
         within("instability_weight", self.instability_weight, 0.0, 1.0)?;
         nonnegative("convergence_threshold", self.convergence_threshold)?;

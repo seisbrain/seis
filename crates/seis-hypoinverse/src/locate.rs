@@ -252,6 +252,13 @@ fn locate_one(
     } else {
         cfg.trial_depths.clone()
     };
+    // A source on a layer top is below it, however the sums with the datum round.
+    let on_top = |z0: f64| {
+        let mut tops = ev.model.p.layer_tops().iter().copied();
+        tops.find(|t| (t - z0).abs() <= MM).unwrap_or(z0)
+    };
+    let cut = ev.cut.is_some();
+    let depths = depths.into_iter().map(|z| if cut { on_top(z) } else { z });
     let mut best: Option<(Location, Vec<PickRow>)> = None;
     for z0 in depths {
         let cand = ev.locate(&trial, z0);

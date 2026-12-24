@@ -430,7 +430,8 @@ def trial_model_depths(inputs: Inputs, p_model, *, fix_depth=None, **settings) -
     top = p_model.min_depth
     above = top if fix_depth else np.nan
     with np.errstate(invalid="ignore"):
-        inputs.events["model_depth"] = np.where(z <= top, above, z)
+        # (1 mm, as the datum and the sum with it round)
+        inputs.events["model_depth"] = np.where(z <= top + 1e-3, above, z)
 
 
 #: Columns of the readings given to `results()`.

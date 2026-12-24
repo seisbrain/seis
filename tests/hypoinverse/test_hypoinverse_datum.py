@@ -382,3 +382,56 @@ def test_the_height_is_that_of_the_picks_epoch(two_groups):
         assert columns(locate(catalog, both, table)) == columns(want)
         twice = pd.concat([stations, stations], ignore_index=True)
         assert columns(locate(catalog, twice, table)) == columns(want)
+
+
+def test_a_source_held_on_a_layer_top_is_below_it():
+    """Though 2.2 km and 0.1 km make 2.3000000000000003 km."""
+    vp, tops = [4000.0, 6000.0], [0.0, 2200.0]
+    rng = np.random.default_rng(4)
+    at = sources(rng, n=6)
+    at[:, 2] = 2200.0
+    catalog, stations, table, truth = made_up((tops, vp), ring(rng, 100.0), at)
+    first = pd.to_datetime(catalog.picks.groupby("event_id")["time"].min().to_numpy())
+    rows = truth.assign(
+        resource_id=truth["event_id"] + "/o", preferred=True, time=first
+    )
+    catalog = catalog.replace(origins=rows)
+    ground = hypo.CrustModel.layered(np.array(vp), np.array([0.0, 2300.0]))
+    held = {"start_from": "catalog", "fix_depth": True}
+
+    def takeoffs(model, **options):
+        found = hypo.locate(catalog, stations, model, **held, **options)
+        return found.arrivals["takeoff_angle"].to_numpy()
+
+    got = takeoffs(table)
+    assert len(got) > 0
+    want = takeoffs(ground, vp_vs_ratio=RATIO)
+    np.testing.assert_allclose(got, want, atol=1e-3)
+
+
+def test_a_depth_at_the_stations_counts_as_not_given():
+    """Though the mean of three heights of 500.1 m is 500.1000000000001 m."""
+    rng = np.random.default_rng(5)
+    catalog, stations, table, truth = made_up(
+        ([0.0, 9000.0], [5000.0, 6000.0]), ring(rng, 500.1)[:3], sources(rng, n=4)
+    )
+    first = pd.to_datetime(catalog.picks.groupby("event_id")["time"].min().to_numpy())
+    rows = truth.assign(
+        resource_id=truth["event_id"] + "/o", preferred=True, time=first, depth=-500.1
+    )
+    given = locate(catalog.replace(origins=rows), stations, table, start_from="catalog")
+    rows = rows.assign(depth=np.nan)
+    without = locate(
+        catalog.replace(origins=rows), stations, table, start_from="catalog"
+    )
+    assert columns(given) == columns(without)
+
+
+@pytest.mark.parametrize("program", [hypo, hypo.legacy])
+@pytest.mark.parametrize(
+    "name", ["min_picks", "pick_uncertainty", "full_weight_distance"]
+)
+def test_none_is_not_a_default(two_groups, program, name):
+    catalog, stations, table, _ = two_groups
+    with pytest.raises(ValueError, match=f"^{name}: must be given, got None"):
+        program.locate(catalog, stations, table, **{name: None})

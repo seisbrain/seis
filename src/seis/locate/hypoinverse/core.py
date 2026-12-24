@@ -13,7 +13,7 @@ import seis.io as sio
 from seis._seis import hypoinverse as _hyp
 from seis.core import _warn
 from seis.core import tables as T
-from seis.core._params import Defaults, check_settings, takes_settings
+from seis.core._params import Defaults, check_given, check_settings, takes_settings
 from seis.core.stations import StationsLike
 from seis.core.velocity import _check_metres, _with_vs, is_layered, require_1d
 from seis.locate._failed import output_results, warn_not_located
@@ -176,10 +176,10 @@ def locate(
         preferred origin (else its last one). ``"station"``: below the station
         with the earliest P, as an event without an epicentre always does.
     trial_depths : float or sequence of float, optional
-        Depth at which every event starts (m below those stations); of
-        several, the usable result with the smallest residuals stays. Without it, an
-        event starts at the depth of its origin, or at 5000 m if it has none
-        or one above the model.
+        Depth at which every event starts (m below those stations, in a
+        gradient model below sea level); of several, the usable result with the
+        smallest residuals stays. Without it, an event starts at the depth of
+        its origin, or at 5000 m if it has none or one above the model.
     fix_depth : bool, default False
         Hold the depths where they start, an origin above the top of the model
         at the top. An event without a depth is not located.
@@ -241,6 +241,7 @@ def _locate(
 ):
     """`locate()`, or with ``legacy`` that of `seis.locate.hypoinverse.legacy`."""
     T.check_input(catalog)
+    check_given(options)
     _catalog.check_start(start_from)
     if fix_depth and start_from == "station" and trial_depths is None:
         raise ValueError(

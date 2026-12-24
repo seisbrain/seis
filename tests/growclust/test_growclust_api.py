@@ -783,6 +783,13 @@ def test_table_steps_of_a_small_network_and_a_far_event():
         assert _table_step(step, usual, 10_300.0) == usual
 
 
+def test_stations_around_the_globe_have_the_usual_steps():
+    """No map holds them, so they have no width."""
+    from seis.locate._spacing import spacing_around
+
+    assert spacing_around(np.zeros(2), np.array([0.0, 180.0])) == 500.0
+
+
 def test_small_networks_relocate_what_they_did():
     """Of a network 700 m wide: an event far away or deep, a last depth that the
     steps don't divide, and a station whose channels lie 11 cm apart."""

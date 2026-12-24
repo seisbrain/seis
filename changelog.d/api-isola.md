@@ -9,6 +9,7 @@
 - `freqmax` can be at most a quarter of the sampling rate with a `store` too.
 - The offset of a record is the median of the samples after the last missing one before the origin time, as after a gap.
 - The `use_z`, `use_n` and `use_e` of `station_settings` must be booleans: the text "False" and 0 are errors.
+- The magnitude is the event's preferred one if it had none.
 - An uncertainty of exactly 0 is missing, and so is that of a time or depth of which one value has a solution.
 - The comment on a mechanism and the `PoorFitWarning` give every variance reduction in %.
 - The comment on a mechanism has no bootstrap angle where it was always 0: with `mode="fixed"` and with one station.

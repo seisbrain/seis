@@ -92,7 +92,8 @@ def test_recovers_the_source(result):
     mw = mt.moment_magnitude_id.get_referred_object()
     m0 = np.sqrt((TRUTH[:3] ** 2).sum() + 2 * (TRUTH[3:] ** 2).sum()) / np.sqrt(2)
     assert mw.mag == pytest.approx((np.log10(m0) - 9.1) / 1.5, abs=1e-3)
-    assert mw.magnitude_type == "Mw" and event.preferred_magnitude() is None
+    # (the event had no magnitude)
+    assert mw.magnitude_type == "Mw" and event.preferred_magnitude() is mw
     assert mt.scalar_moment == pytest.approx(m0, rel=1e-3)
     assert fm.nodal_planes.nodal_plane_1.strike is not None
     assert fm.principal_axes.t_axis.length > 0 > fm.principal_axes.p_axis.length
@@ -140,6 +141,8 @@ def test_double_couple_mode_and_source_time_function(monkeypatch):
         cat = catalog()
         if shape == "triangle":
             cat[0].preferred_origin_id = cat[0].origins[0].resource_id
+            cat[0].magnitudes = [obspy.core.event.Magnitude(mag=1.0)]
+            cat[0].preferred_magnitude_id = cat[0].magnitudes[0].resource_id
         out = run(
             cat,
             STATIONS,
@@ -159,6 +162,10 @@ def test_double_couple_mode_and_source_time_function(monkeypatch):
         # back on time
         assert out[0].origins[-1] is centroid
         assert (out[0].preferred_origin() is None) is (shape == "boxcar")
+        # (nor is a preferred magnitude replaced)
+        mags = out[0].magnitudes
+        assert out[0].preferred_magnitude() is mags[0]
+        assert len(mags) == (2 if shape == "triangle" else 1)
         data = records(dc, source_time_function=shape, duration=duration)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")

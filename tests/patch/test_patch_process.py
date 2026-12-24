@@ -80,7 +80,7 @@ class TestPassFilter:
         np.testing.assert_array_equal(patch.data, before)
         assert out.dtype == "f4" and not out.data.flags.writeable
         assert out.get_coord("time") == patch.get_coord("time")
-        assert out.get_array("station").to_pylist() == ["ANMO", "COLA"]
+        assert out.get_array("station").tolist() == ["ANMO", "COLA"]
         assert "pass_filter" in out.attrs["history"][-1]
         assert noise(dtype="i4").pass_filter(time=(1.0, 10.0)).dtype == "f8"
 
@@ -483,7 +483,7 @@ class TestRemoveResponse:
         (history,) = out.attrs["history"]
         assert f"output='{output}',pre_filt='(0.05, 0.1, 30, 35)'" in history
         assert out.coords["time"] == patch.coords["time"]
-        assert out.get_array("station").to_pylist() == ["RJOB"] * 3
+        assert out.get_array("station").tolist() == ["RJOB"] * 3
 
     def test_any_layout(self):
         patch, inventory = seis.Patch.from_obspy(obspy.read()), obspy.read_inventory()

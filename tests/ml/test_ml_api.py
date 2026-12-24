@@ -144,7 +144,7 @@ def test_eqtransformer_picks_and_characteristic(synthetic, data):
     assert list(picks.columns) == COLUMNS
     cf = model_characteristic(data, "eqtransformer", weights="synthetic")
     for patch in cf:
-        assert sorted(patch.get_array("channel").to_pylist()) == [
+        assert sorted(patch.get_array("channel").tolist()) == [
             "EQTransformer_Detection",
             "EQTransformer_P",
             "EQTransformer_S",
@@ -156,7 +156,7 @@ def test_characteristic_patches(synthetic, data):
     assert len(cf) == 4  # 2 stations, 2 records each
     names = {"PhaseNet_P", "PhaseNet_S", "PhaseNet_N"}
     for patch in cf:
-        assert set(patch.get_array("channel").to_pylist()) == names
+        assert set(patch.get_array("channel").tolist()) == names
         assert patch.dtype == np.float32 and patch.shape[0] == 3
         assert patch.tr.sampling_rate == 100.0
         np.testing.assert_allclose(patch.data.sum(axis=0), 1, atol=1e-5)  # softmax
@@ -681,7 +681,7 @@ def test_a_patch_of_components(synthetic, data):
     for given in (patch, patch.transpose("time", "seed_id")):
         [cf] = model_characteristic(given, "phasenet", weights="synthetic")
         names = ["PhaseNet_P", "PhaseNet_S", "PhaseNet_N"]
-        assert set(cf.get_array("channel").to_pylist()) == set(names)
+        assert set(cf.get_array("channel").tolist()) == set(names)
         np.testing.assert_array_equal(cf.data, want.data)
         [p] = seis.spool(cf).select(channel="PhaseNet_P")
         assert p.shape == (1, cf.shape[1])
@@ -1109,7 +1109,7 @@ def test_the_outputs_of_a_seisbench_object_are_channels_of_a_patch(data):
     model.annotate = annotate
     [cf] = model_characteristic(data[:1], model)
     assert cf.shape == (2, data[0].stats.npts)
-    assert cf.get_array("channel").to_pylist() == ["PhaseNet_P", "PhaseNet_S"]
+    assert cf.get_array("channel").tolist() == ["PhaseNet_P", "PhaseNet_S"]
 
 
 def test_no_torch_on_import():

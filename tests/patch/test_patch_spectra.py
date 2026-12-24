@@ -205,7 +205,7 @@ class TestSampling:
         coords = {"channel": ["A", "B", "C"], "time": patch.coords["time"]}
         named = seis.Patch(patch.data, coords, ("channel", "time"))
         lags = named.correlate(channel="B")
-        assert lags.get_array("source_channel").to_pylist() == ["B"]
+        assert lags.get_array("source_channel").tolist() == ["B"]
         with pytest.raises(ValueError, match="channel: its labels are text"):
             named.correlate(channel=1)
         assert named.correlate(samples=True, channel=1).shape[-1] == 1
@@ -501,7 +501,7 @@ class TestSourcesOfText:
         np.testing.assert_array_equal(
             out.data, numbers.correlate(samples=True, channel=at).data
         )
-        assert out.get_array("source_seed_id").to_pylist() == [self.IDS[k] for k in at]
+        assert out.get_array("source_seed_id").tolist() == [self.IDS[k] for k in at]
         for name in ("seed_id", "station", "channel"):
             assert out.get_coord(name) == patch.get_coord(name)
 
@@ -551,7 +551,7 @@ class TestSourcesOfText:
                 patch.correlate(seed_id=given)
         assert patch.correlate(seed_id=twice[1]).shape[-1] == 1
         whole = patch.correlate(seed_id=None)
-        assert whole.get_array("source_seed_id").to_pylist() == twice
+        assert whole.get_array("source_seed_id").tolist() == twice
         last = patch.correlate(samples=True, seed_id=2)
         np.testing.assert_array_equal(last.data[..., 0], whole.data[..., 2])
 

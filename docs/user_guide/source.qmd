@@ -127,7 +127,7 @@ keys = ["event_id", "network", "station", "location", "channel"]
 combined = spec.select(combined=spec.get_array("combined"))
 frequency, weight = combined.get_array("frequency"), combined.get_array("weight")
 fitted = np.where(np.isfinite(combined.data) & (weight > 0.2), frequency, np.nan)
-band = pd.DataFrame({k: combined.get_array(k).to_pylist() for k in keys}).assign(
+band = pd.DataFrame({k: combined.get_array(k) for k in keys}).assign(
     band_low=np.nanmin(fitted, axis=1),
     band_high=np.nanmax(fitted, axis=1),
     weight=list(weight),

@@ -177,7 +177,7 @@ def pairs_of(patches) -> dict[tuple[str, str], list[tuple]]:
     the last sample they are of, in the order of time."""
     found: dict = {}
     for patch in sorted(patches, key=lambda p: p.coords["starttime"].values):
-        a, b = (patch.get_array(n).to_pylist() for n in ("seed_id", "source_seed_id"))
+        a, b = (patch.get_array(n).tolist() for n in ("seed_id", "source_seed_id"))
         dates = [patch.coords[n].values for n in ("starttime", "endtime")]
         for i, one in enumerate(a):
             for j, other in enumerate(b):
@@ -191,7 +191,7 @@ def check(stack, patches) -> None:
     """The stack is the mean of the correlations of each pair."""
     want = pairs_of(patches)
     assert stack.dims == ("seed_id", "lag_time", "source_seed_id")
-    a, b = (stack.get_array(n).to_pylist() for n in ("seed_id", "source_seed_id"))
+    a, b = (stack.get_array(n).tolist() for n in ("seed_id", "source_seed_id"))
     count, start, end = (
         stack.get_array(n) for n in ("n_windows", "starttime", "endtime")
     )
@@ -236,10 +236,10 @@ class TestStack:
         (stack,) = wf.stack(windows)
         check(stack, windows)
         assert stack.dtype == np.float32
-        ids = stack.get_array("seed_id").to_pylist()
+        ids = stack.get_array("seed_id").tolist()
         assert ids == [f"XX.{name}..HHZ" for name in "ABCD"]
         # what lies along the channels goes with them
-        assert stack.get_array("station").to_pylist() == list("ABCD")
+        assert stack.get_array("station").tolist() == list("ABCD")
         assert stack.get_array("depth").tolist() == [65, 66, 67, 68]
         assert stack.get_coord("depth").units == "m"
         assert stack.get_coord("lag_time") == windows[0].get_coord("lag_time")
@@ -254,7 +254,7 @@ class TestStack:
         spool = seis.Spool(noise(5, "CAB")).correlate(seed_id=None, normalize=True)
         (stack,) = wf.stack(spool)
         check(stack, list(spool))
-        assert stack.get_array("station").to_pylist() == list("CAB")
+        assert stack.get_array("station").tolist() == list("CAB")
         assert dict(stack.attrs) == {
             k: v for k, v in spool[0].attrs.items() if k != "data_id"
         }
@@ -466,8 +466,8 @@ class TestFromRecords:
         assert count[3, 4] == count[4, 3] == 10
         assert np.abs(arrivals(stack, distance)).max() < 0.35
         back = stacked(parts[::-1])
-        assert back.get_array("seed_id").to_pylist() == (
-            stack.get_array("seed_id").to_pylist()
+        assert back.get_array("seed_id").tolist() == (
+            stack.get_array("seed_id").tolist()
         )
         np.testing.assert_array_equal(back.data, stack.data)
         # which dv/v and dispersion take as they are

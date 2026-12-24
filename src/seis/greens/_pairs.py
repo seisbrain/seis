@@ -15,6 +15,7 @@ from seis.citations import cite
 from seis.core._checks import each, positive
 from seis.core.velocity import _layer_table
 from seis.exceptions import GreensStoreError
+from seis.greens._engine import LEAD_PERIODS
 from seis.greens._store import MODEL_COLUMNS, Store
 from seis.greens._synth import NODE_SPACING
 
@@ -207,7 +208,8 @@ def for_pairs(
     # no later than the first arrival, which no ray is ahead of
     first = math.hypot(near, height) / model["vp"].max()
     least = BAND_PERIODS / first if first else math.inf
-    band = min(max(BAND_FACTOR * frequency_max, least), sampling_rate / 4)
+    usual = min(BAND_FACTOR * frequency_max, sampling_rate / 4)
+    band = min(max(usual, least), sampling_rate / 4)
     try:
         return _compute(
             False,
@@ -219,7 +221,8 @@ def for_pairs(
             duration=duration,
             components=components,
             frequency_max=band,
-            lead=None,
+            # that of the usual band, so that stores of other pairs can be joined
+            lead=LEAD_PERIODS / usual,
             settings=None,
             good_to=frequency_max,
         )

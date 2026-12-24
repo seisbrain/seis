@@ -40,7 +40,8 @@ pub struct Params {
     /// shift, `max_dvv` times the largest lag in the window.
     pub max_dvv: f64,
     /// The strain limit of Hale (2013): the shift changes by at most one
-    /// sample every `b` samples.
+    /// sample every `b` samples, so changes up to `1 / b` can be followed: `max_dvv` can't be
+    /// larger.
     pub b: usize,
     /// Fit shift against lag with an intercept (else through the origin).
     pub fit_intercept: bool,
@@ -52,7 +53,7 @@ impl Default for Params {
             lag_window: None,
             side: Side::Both,
             max_dvv: 0.1,
-            b: 1,
+            b: 10,
             fit_intercept: true,
         }
     }
@@ -70,6 +71,13 @@ impl Params {
         }
         if self.b < 1 {
             return Err(DvvError::invalid("b: must be at least 1"));
+        }
+        if self.max_dvv > 1.0 / self.b as f64 {
+            return Err(DvvError::invalid(format!(
+                "max_dvv: must be at most 1 / b, as the shifts can't follow a larger change, \
+                 got {} with b {}; give a smaller b or a smaller max_dvv",
+                self.max_dvv, self.b
+            )));
         }
         Ok(())
     }
@@ -337,6 +345,40 @@ mod tests {
         assert_relative_eq!(out.dvv_error[1], 0.05 / 70.0, max_relative = 1e-12);
     }
 
+    #[test]
+    fn noise_does_not_bend_the_path() {
+        // Noise of half the coda's strength at 30 s, and stronger than it at
+        // 60 s: with b = 1 dv/v comes out far too large.
+        let truth = [0.003; 8];
+        let (r, mut c) = pair(&truth, 20.0, 0.0, 1601);
+        for (k, mut row) in c.outer_iter_mut().enumerate() {
+            for (i, v) in row.iter_mut().enumerate() {
+                *v += 0.5 / std::f64::consts::E * coda_of_noise(i as f64 / 20.0, k);
+            }
+        }
+        let inp = Input {
+            reference: r.view(),
+            current: c.view(),
+            sampling_rate: 20.0,
+            start_lag: 0.0,
+        };
+        let out = dtw(&inp, &params((10.0, 60.0), Side::Causal)).unwrap();
+        let mean = out.dvv.iter().sum::<f64>() / 8.0;
+        assert_relative_eq!(mean, 0.003, epsilon = 1.5e-3);
+    }
+
+    /// Noise as strong as the coda at zero lag, at all times: 40 sines whose
+    /// phases differ with `k`.
+    fn coda_of_noise(t: f64, k: usize) -> f64 {
+        (0..40)
+            .map(|j| {
+                let f = 0.53 + 2.4 * f64::from(j) / 39.0;
+                let phase = (f64::from(j) + 41.0 * (k + 1) as f64).powi(2) * 1.234_567;
+                (2.0 * std::f64::consts::PI * f * t + phase).sin()
+            })
+            .sum()
+    }
+
     /// The forward pass's best final distance.
     fn best_distance(e: &Errors<'_>, b: usize) -> (f64, Vec<usize>) {
         let mut d = Vec::new();
@@ -440,8 +482,16 @@ mod tests {
         let out = dtw(&inp, &params((5.0, 35.0), Side::Causal)).unwrap();
         assert_eq!(out.status, vec![1, 2]);
         let mut p = params((5.0, 35.0), Side::Causal);
-        p.max_dvv = 0.99;
+        (p.max_dvv, p.b) = (0.99, 1);
         assert!(dtw(&inp, &p).is_err());
+        // Shifts can't follow a change larger than 1 / b.
+        for b in 2..=1000 {
+            p.b = b;
+            p.max_dvv = 1.0 / b as f64;
+            assert!(p.validate().is_ok(), "{b}");
+            p.max_dvv *= 1.0 + 1e-12;
+            assert!(p.validate().is_err(), "{b}");
+        }
         p.max_dvv = 0.0;
         assert!(p.validate().is_err());
         p.max_dvv = 0.1;

@@ -141,7 +141,7 @@ def test_binding_errors():
     with pytest.raises(ValueError, match="Nyquist"):
         _call("mwcs", freqmax=11.0)
     with pytest.raises(ValueError, match="largest shift"):
-        _call("dtw", lag_window=(59.0, 60.0), max_dvv=0.5)
+        _call("dtw", lag_window=(59.0, 60.0), max_dvv=0.5, b=1)
 
 
 def test_no_rows():

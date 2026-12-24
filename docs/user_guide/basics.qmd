@@ -51,7 +51,7 @@ Every program finds a pick's receiver with the same rule: a pick is at the first
 
 ## Velocity models and grids
 
-A 1D velocity model is a table, a `pandas.DataFrame` with a row for each layer from the top down (`seis.core.velocity`): `depth`, the top of the layer in m below sea level, and its constant `vp` and `vs` (m/s); the last layer is the half-space. It may also have `density` (kg/m³), `qp` and `qs`, which the programs that compute Green's functions need and the others leave alone. A model in km/s is refused; depths in km cannot be told from thin layers, so check them: a model whose layers end at 30 is 30 m thick.
+A 1D velocity model is a table, a `pandas.DataFrame` with a row for each layer from the top down (`seis.core.velocity`): `depth` (or `top`), the top of the layer in m below sea level, and its constant `vp` and `vs` (m/s); the last layer is the half-space. It may also have `density` (kg/m³), `qp` and `qs`, which the programs that compute Green's functions need and the others leave alone. A model in km/s is refused; depths in km cannot be told from thin layers, so check them: a model whose layers end at 30 is 30 m thick.
 
 ```{python}
 import numpy as np

@@ -10,7 +10,7 @@ import pandas as pd
 from seis._seis import xcorr as _xcorr
 from seis.citations import cite
 from seis.core import _checks, _lanes, _warn
-from seis.core._params import Defaults, check_settings
+from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core._relative import dt_table, pick_pairs
 from seis.warnings import MissingWaveformWarning
 
@@ -41,6 +41,7 @@ _NOT_COVERED = 3
 
 
 @cite("schaff2004", "cespedes1995")
+@takes_settings(SETTINGS)
 def correlation_differential_times(
     catalog,
     waveforms,

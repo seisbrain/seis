@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 
 from seis._seis import qseis as _qseis
-from seis.core._params import Defaults, check_settings
+from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.velocity import _check_density, _check_metres, _layer_table
 from seis.greens._engine import (
     LEAD_PERIODS,
@@ -52,6 +52,7 @@ def _axis(values, name: str) -> np.ndarray:
     return arr
 
 
+@takes_settings(SETTINGS)
 def compute(
     velocity_model,
     *,

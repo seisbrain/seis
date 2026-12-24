@@ -445,7 +445,7 @@ def test_reference_takes_the_ports_defaults():
         "trial_depths",
         "fix_depth",
         "min_picks",
-        "reading_error",
+        "pick_uncertainty",
     ):
         assert ours[name].default == theirs[name].default
     assert theirs["weight_thresholds"].default == SETTINGS["weight_thresholds"]

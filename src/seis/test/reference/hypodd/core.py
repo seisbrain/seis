@@ -40,7 +40,7 @@ from scipy.stats import chi2
 
 from seis.core import tables as T
 from seis.core._keys import id_string
-from seis.core._params import check_settings
+from seis.core._params import check_settings, takes_settings
 from seis.core._relative import check_differential_times, station_codes
 from seis.core._uncertainty import standard_deviation
 from seis.core.stations import (
@@ -441,6 +441,7 @@ def _origins(reloc: pd.DataFrame, by_number: dict, datum: float, errors: bool):
     )
 
 
+@takes_settings(SETTINGS)
 def relocate(
     catalog,
     stations: StationsLike,

@@ -11,12 +11,14 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 
+from seis.core._params import takes_settings
 from seis.greens._store import Store
-from seis.greens.hspec96.core import _compute
+from seis.greens.hspec96.core import SETTINGS, _compute
 
 __all__ = ["compute"]
 
 
+@takes_settings(SETTINGS)
 def compute(
     velocity_model,
     *,

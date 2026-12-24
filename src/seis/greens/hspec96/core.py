@@ -24,7 +24,7 @@ import numpy as np
 from seis._seis import hspec96 as _hspec96
 from seis._seis import qseis as _qseis
 from seis.core import _warn
-from seis.core._params import Defaults, check_settings
+from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.velocity import _layer_table
 from seis.greens._engine import (
     LEAD_PERIODS,
@@ -47,6 +47,7 @@ where it has one. None is chosen for each run. The
 """
 
 
+@takes_settings(SETTINGS)
 def compute(
     velocity_model,
     *,

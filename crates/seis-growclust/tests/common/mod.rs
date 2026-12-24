@@ -379,6 +379,7 @@ pub fn assert_catalogs_equal(a: &CatalogFile, b: &CatalogFile, bootstrap: bool) 
     close(&a.rms_s, &b.rms_s, 1.01e-2, "rms_s");
     close(&a.mag, &b.mag, 1.01e-2, "mag");
     close(&a.lat_cat, &b.lat_cat, 1.01e-5, "lat_cat");
+    close(&a.lon_cat, &b.lon_cat, 1.01e-5, "lon_cat");
     close(&a.depth_cat, &b.depth_cat, 1.01e-3, "depth_cat");
     if !bootstrap {
         close(&a.mad_h, &b.mad_h, 1.01e-3, "mad_h");
@@ -483,7 +484,8 @@ pub fn assert_matches_f64_run(dir: &Path, r: &RustRun, label: &str, bootstrap: b
                 (b.cluster, b.qid, b.id),
                 "{label}"
             );
-            assert!((a.depth - b.depth).abs() <= 1.01e-3 && (a.lat - b.lat).abs() <= 1.01e-5);
+            assert!((a.lat - b.lat).abs() <= 1.01e-5 && (a.lon - b.lon).abs() <= 1.01e-5);
+            assert!((a.depth - b.depth).abs() <= 1.01e-3, "{label}: {a:?} {b:?}");
             for k in 0..3 {
                 assert!(
                     (a.xyz[k] - b.xyz[k]).abs() <= 1.01e-4,

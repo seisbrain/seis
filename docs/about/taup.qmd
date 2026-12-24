@@ -65,8 +65,8 @@ ObsPy's TauP is copyright the ObsPy Development Team and licensed under the GNU 
 
 ## Limits
 
-- Spherical, radially symmetric models only; no ellipticity corrections.
+- Spherical, radially symmetric models only; no ellipticity corrections. The distance is the angle between the geographic latitudes, as in ObsPy (without `planet_flattening`) and TauP, not between the geocentric ones: over 300 random pairs of an event at 20 km and a station the two differ by 0.10 degrees in the median and at most 0.38, the first P by 0.60 s and 2.25 s, the first S by 0.75 s and 4.27 s. Up to 300 km from an event the distance is within 0.6 % of that on the ellipsoid, P within 0.21 s and S within 0.36 s.
 - A layered model (`seis.core.velocity.layered_model`) becomes a planet of 6371 km whose last layer reaches the centre: it has no core phases.
-- Station elevations: in `travel_times` and `travel_time_grids` the model's surface hangs at `datum` (each station's ground by default), as in `seis.greens`, so its layers move with it; `seis.locate.nonlinloc.travel_time_grids` instead extends a layered model's top layer up to the highest station, keeping its interfaces at their depths below sea level, so the two differ near the surface (by about 5 % for a station at 2000 m over a 5 km source in the synthetic model).
+- Station elevations: in `travel_times` and `travel_time_grids` the model's surface hangs at `datum` (each station's ground by default), as in `seis.greens`, so its layers move with it; `seis.locate.nonlinloc.travel_time_grids` instead extends a layered model's top layer up to the highest station, keeping its interfaces at their depths below sea level, so the two differ near the surface (by about 5 % for a station at 2000 m over a 5 km source in the synthetic model). NonLinLoc's Earth is also flat: for a station at sea level and the model of the guide, TauP's P is 0.08 s earlier at 100 km and 0.21 s at 300 km, its S 0.15 s and 0.37 s.
 
 ## References

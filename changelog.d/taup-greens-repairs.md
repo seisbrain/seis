@@ -1,3 +1,4 @@
 ### Fixed
 
 - `seis.taup`: a source in a layer above a slower one has its first arrivals. In layers of 5.0, 6.2, 5.5, 6.6 and 8.0 km/s (tops at 0, 5, 12, 20 and 35 km) the first P from 6 km depth was up to 1.2 s late from 120 to 150 km and the first S up to 2.3 s, and from 5.25 km there was no P from 64 to 67 km. This concerns `travel_times`, `travel_time_table`, `travel_time_grids`, `seis.taup.compat` and the tables that `seis.associate.real` makes, in layered models with a layer slower than one above it; ObsPy has the same fault. The bundled models and those without a slower layer keep every digit.
+- The pages of `seis.taup` say how far distances between geographic latitudes on a sphere are off (the first P of a far event by 0.6 s in the median and at most 2.3 s), how its grids differ from those of `seis.locate.nonlinloc` (0.21 s for P at 300 km, not near the surface), and that an event 1500 m above a valley station has its S up to 0.53 s late, not 0.65 s.

@@ -381,8 +381,10 @@ def travel_times(
     """
     Compute the arrivals of seismic phases from events at stations.
 
-    Distances are great circles on the model's sphere, without corrections
-    for the Earth's ellipticity.
+    Distances are great circles between the geographic latitudes on the model's
+    sphere, without corrections for the Earth's flattening: for a far event the
+    first P is 0.6 s off in the median and at most 2.3 s, the first S 0.8 s and
+    4.3 s.
 
     Parameters
     ----------

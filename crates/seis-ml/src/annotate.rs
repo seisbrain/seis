@@ -367,6 +367,20 @@ pub fn edges(x: &[f32]) -> (usize, usize) {
     }
 }
 
+/// How many of the probabilities `values` are NaN, from sample `first` of a
+/// stretch of `samples` on, but for its blinded ends.
+pub(crate) fn count_nan(
+    values: &[f32],
+    first: usize,
+    samples: usize,
+    (pre, post): (usize, usize),
+) -> usize {
+    (first..)
+        .zip(values)
+        .filter(|&(i, v)| v.is_nan() && i >= pre && i + post < samples)
+        .count()
+}
+
 /// One array in progress: its windows, stack and the next window to run.
 struct Active {
     data: Array2<f32>,
@@ -458,6 +472,8 @@ pub fn annotate(
     let mut done = stretches.iter();
     run(arrays, spec, params, net, |stack| {
         let of = done.next().expect("a stack for each stretch");
+        let nan = count_nan(&stack.class(0), 0, of.samples, params.blinding);
+        notes.add_nan(&ids[of.id], nan, spec.sampling_rate);
         for label in 0..net.classes() {
             let values = stack.class(label);
             let (b, e) = edges(&values);

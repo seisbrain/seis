@@ -300,6 +300,8 @@ struct Long {
     kept: HashMap<usize, Vec<f64>>,
     /// By rule: the start of the annotation, and the trigger.
     triggers: Vec<(Option<i64>, Trigger)>,
+    /// The samples without a probability ([`Notes::nan_samples`]).
+    nan: usize,
 }
 
 impl Long {
@@ -391,6 +393,7 @@ impl Long {
             load: Vec::new(),
             kept: HashMap::new(),
             triggers: Vec::new(),
+            nan: 0,
         })
     }
 
@@ -653,6 +656,9 @@ impl<'a> Picker<'a> {
                     if !long.batch.is_empty() {
                         break long.reads();
                     }
+                    if let Some((s, _)) = long.stretches.first() {
+                        (self.notes).add_nan(&self.ids[s.id], long.nan, self.spec.sampling_rate);
+                    }
                     self.stage = None;
                 }
             }
@@ -838,10 +844,13 @@ impl Long {
             (data, p.offsets.clone())
         });
         let mut at = pieces.iter();
-        let (triggers, stretches) = (&mut self.triggers, &self.stretches);
+        let (triggers, stretches, nan) = (&mut self.triggers, &self.stretches, &mut self.nan);
         annotate::run(arrays, spec, params, net, |stack| {
             let p = at.next().expect("a stack for each piece");
             let stretch = &stretches[p.stretch].0;
+            let (from, new) = (p.done.start, p.done.start - p.start..p.done.end - p.start);
+            let values = &stack.class(0)[new.clone()];
+            *nan += annotate::count_nan(values, from, stretch.samples, params.blinding);
             if p.done.start == 0 {
                 *triggers = vec![(None, Trigger::default()); rules.len()];
             }
@@ -849,9 +858,8 @@ impl Long {
                 if rule.1.label >= net.classes() {
                     continue;
                 }
-                let from = p.done.start;
                 let values = stack.class(rule.1.label);
-                let mut values = &values[from - p.start..p.done.end - p.start];
+                let mut values = &values[new.clone()];
                 if start.is_none() {
                     // SeisBench's annotations start with the first prediction.
                     let Some(b) = values.iter().position(|v| !v.is_nan()) else {
@@ -1143,6 +1151,27 @@ mod tests {
             _ => panic!("{want:?}\n{got:?}"),
         }
         got
+    }
+
+    #[test]
+    fn nan_samples_are_counted() {
+        // Windows of 40 samples every 30, of which the middle 34 count. A NaN
+        // at 1000 is in that from 990 alone: its neighbours give the samples
+        // up to 996 and from 1023 on, so 26 are lost. One at 1 takes the first
+        // window: 3 (after the blinded ones) to 32, 30 samples.
+        let (spec, params) = (spec(None), params(false, 10));
+        let of = (&spec, &params, RULES.as_slice());
+        let mut x = noise(36, 9010);
+        let lost = |x: &[f64]| {
+            let traces = [(at(0, 0, RATE, 9010), 12, x)];
+            same(&traces, of, 500).unwrap().1.nan_samples
+        };
+        assert!(lost(&x).is_empty());
+        for (sample, samples) in [(1000, 26), (1, 26 + 30)] {
+            x[sample] = f64::NAN;
+            let want = [("XX.A..HH".to_string(), samples * NS / 100)];
+            assert_eq!(lost(&x), want.into());
+        }
     }
 
     /// `n` samples at `rate`, `ns` after the first of all.

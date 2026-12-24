@@ -160,13 +160,22 @@ def _warn_input(out: dict) -> None:
             "parts of the waveforms shorter than the model's window or misaligned "
             "were not annotated"
         )
-    if out["mismatching_records"]:
-        what = (
+    for kind, noun, what in (
+        (
+            "mismatching_records",
+            "channel(s)",
             "had overlapping records that disagreed and were left out (those of a "
-            "clock that drifts are joined by waveforms.chunk(time=None))"
-        )
-        items = [f"{c} ({n:.0f} s)" for c, n in out["mismatching_records"]]
-        skipped.append(_warn.warning_message(what, items, noun="channel(s)"))
+            "clock that drifts are joined by waveforms.chunk(time=None))",
+        ),
+        (
+            "nan_samples",
+            "instrument(s)",
+            "not annotated where the model's window holds a NaN",
+        ),
+    ):
+        if out[kind]:
+            items = [f"{c} ({n:.0f} s)" for c, n in out[kind]]
+            skipped.append(_warn.warning_message(what, items, noun=noun))
     if skipped:
         _warn.warn(MissingWaveformWarning, "; ".join(skipped))
     adjusted = [

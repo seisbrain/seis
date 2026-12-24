@@ -895,6 +895,21 @@ def test_warnings_name_what_seisbench_warns_about(synthetic):
     assert "single sample" in notes[AdjustedWarning]
 
 
+def test_nan_samples_are_named(synthetic):
+    """With the time that is lost: windows of 3001 samples begin every 1501, and
+    all but the 250 at each end count. The two that hold the NaN alone give the
+    samples 4252 to 6253."""
+    st = stream(("A", "HHZ", 0, 15000, 100.0))
+    assert not warned(model_pick, st, "phasenet", weights="synthetic")
+    st[0].data[5000:5010] = np.nan
+    for function in (model_pick, model_characteristic):
+        notes = warned(function, st, "phasenet", weights="synthetic")
+        assert notes == {
+            MissingWaveformWarning: "1 instrument(s) not annotated where the "
+            "model's window holds a NaN: XX.A..HH (20 s)"
+        }
+
+
 def test_the_stations_a_warning_lists_are_capped(synthetic):
     specs = [
         (f"S{i:02d}", c, 0, 3001, 100.0)

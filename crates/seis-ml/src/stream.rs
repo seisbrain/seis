@@ -10,7 +10,7 @@
 
 use std::borrow::Cow;
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BTreeMap, BinaryHeap, HashMap};
 
 use rayon::prelude::*;
 use seis_waveform::butterworth::Filter;
@@ -127,6 +127,9 @@ pub struct Notes {
     pub short_fragments: bool,
     /// Instruments with both 1 and N (or 2 and E) components.
     pub both_horizontals: Vec<String>,
+    /// For how long (ns) an instrument has no probabilities, as every window
+    /// there holds a NaN.
+    pub nan_samples: BTreeMap<String, i64>,
 }
 
 impl Notes {
@@ -137,6 +140,17 @@ impl Notes {
         self.mismatching_records.extend(other.mismatching_records);
         self.short_fragments |= other.short_fragments;
         self.both_horizontals.extend(other.both_horizontals);
+        for (instrument, ns) in other.nan_samples {
+            *self.nan_samples.entry(instrument).or_default() += ns;
+        }
+    }
+
+    /// Adds `samples` at `rate` without a probability to those of `id`.
+    pub(crate) fn add_nan(&mut self, id: &TraceId, samples: usize, rate: f64) {
+        if samples > 0 {
+            let ns = (samples as f64 / rate * 1e9).round() as i64;
+            *self.nan_samples.entry(id.instrument()).or_default() += ns;
+        }
     }
 }
 

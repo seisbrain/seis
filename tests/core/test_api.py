@@ -26,6 +26,12 @@ from seis.examples import DEFAULT_MODEL as MODEL
 #: that has no binding, ``:mwcs`` for one entry of them), and what a call needs
 #: besides the parameters without a default.
 PROGRAMS = {
+    "seis.associate.octo.associate": ("octo.DEFAULTS", {"velocity_model": MODEL}),
+    "seis.associate.octo.station_tables": (None, {"velocity_model": MODEL}),
+    "seis.associate.real.associate": (
+        "real.DEFAULTS",
+        {"velocity_model": MODEL, "search_radius": 4e4},
+    ),
     "seis.catalog.b_positive": ("catalog.B_POSITIVE_DEFAULTS", {}),
     "seis.catalog.b_value": ("catalog.B_VALUE_DEFAULTS", {}),
     "seis.catalog.compare_planes": (None, {}),
@@ -143,7 +149,7 @@ INPUTS = {
     "noise": "records without the events of the catalog",
     "parameters": "those of the ETAS model",
     "periods": "of the waves (s)",
-    "picks": "a table of picks, in part or in full",
+    "picks": "a table of picks",
     "planes": "the table of seis.catalog.event_planes()",
     "receivers": "where the waves are recorded",
     "reference": "one waveform",
@@ -180,6 +186,7 @@ OPTIONS = {
     "datum": "elevation of the model's surface (m above sea level)",
     "delay": "time by which a source is late (s)",
     "density": "density of the rock (kg/m³)",
+    "depth_spacing": "vertical spacing of what is searched (m)",
     "depth_uncertainty": "standard deviation of the depths (m)",
     "detection_threshold": "probability from which an earthquake is found",
     "directory": "where files are written",
@@ -207,6 +214,7 @@ OPTIONS = {
     "gauge_length": "length over which strain is measured (m)",
     "grid_spacing": "spacing of the nodes of a travel-time table or grid (m)",
     "guide": "points (period, velocity) that the curve passes",
+    "horizontal_spacing": "horizontal spacing of what is searched (m)",
     "horizontal_uncertainty": "standard deviation of the epicentres (m)",
     "interfaces": "tops of layers that are not flat",
     "labels": "the grid labels of some of the stations",
@@ -216,8 +224,8 @@ OPTIONS = {
     "long_window": "length of the running averages (s)",
     "lta": "length of the long-term average (s)",
     "magnitude_bin": "width of the bins of the magnitudes",
-    "margin": "how far a volume reaches beyond the stations (m)",
-    "max_depth": "largest depth (m)",
+    "margin": "how far outside the outermost stations is searched (m)",
+    "max_depth": "largest depth that is searched or computed (m)",
     "max_distance": "largest distance (m)",
     "max_down": "how long a trigger may fall below its level (s)",
     "max_dvv": "largest relative change of velocity that is searched",
@@ -228,21 +236,24 @@ OPTIONS = {
     "max_neighbors": "most neighbours of an event that are looked at",
     "max_obs": "most times of a pair of events",
     "max_over_std": "largest sample of a window in standard deviations of its channel",
+    "max_residual": "how far a pick may be from its predicted time (s)",
     "max_rms": "largest RMS residual that is accepted (s)",
     "max_separation": "largest distance between the hypocentres of two events (m)",
-    "max_station_distance": "largest distance of a station that is used (m)",
+    "max_station_distance": "farthest station that is used (m)",
     "max_time_difference": "how far the origin times of one event may differ (s)",
     "max_time_separation": "largest time between two events (s)",
     "method": "the algorithm",
     "min_cc": "correlation from which two waveforms are alike",
-    "min_depth": "smallest depth (m)",
+    "min_depth": "least depth that is searched or computed (m below sea level)",
     "min_difference": "least difference of two magnitudes that is used",
     "min_events": "fewest events of a plane",
     "min_good_cc": "correlation from which a time is good; the others are used too",
     "min_height": "least height of a peak",
     "min_obs": "fewest times that must link two events",
-    "min_picks": "fewest picks that locate an event",
+    "min_p_picks": "fewest P picks of an event",
+    "min_picks": "fewest picks of an event",
     "min_probability": "probability from which a polarity is decided",
+    "min_s_picks": "fewest S picks of an event",
     "min_separation": "least time between two detections (s)",
     "min_snr": "least signal-to-noise ratio",
     "min_stations": "fewest stations that must have detected an event",
@@ -289,6 +300,7 @@ OPTIONS = {
     "s_window": "length of the window of the variance for S (s)",
     "sampling_rate": "samples per second (Hz)",
     "schedule": "the sets of iterations, a row for each",
+    "search_radius": "half the width of the grid of trial sources (m)",
     "search_spacing": "spacing of the volume that is searched (m)",
     "seed": "seed of the random numbers",
     "settings": "the original program's other parameters, by its own names",
@@ -427,6 +439,23 @@ def test_a_wrong_setting_is_an_error(path):
     with pytest.raises(ValueError, match="no 'bogus'; there are") as error:
         function(**call, settings={"bogus": 1})
     assert all(name in str(error.value) for name in settings)
+
+
+#: The functions that say where a setting given as a keyword goes.
+HINTS = [
+    "seis.associate.octo.associate",
+    "seis.associate.real.associate",
+]
+
+
+@pytest.mark.parametrize("path", HINTS)
+def test_a_setting_as_a_keyword(path):
+    """The error says that it goes in ``settings``."""
+    function, settings = found(path), settings_of(path.rpartition(".")[0])
+    for name, value in settings.items():
+        says = f"{name} is no option of {function.__name__}.*it goes in settings"
+        with pytest.raises(TypeError, match=says):
+            function(**{name: value})
 
 
 @pytest.mark.parametrize("package", PACKAGES)

@@ -23,9 +23,9 @@ import os
 import numpy as np
 import pandas as pd
 
-import seis.associate.octo as octo
 import seis.test.reference.pyocto as reference
 from seis.associate.octo import compat
+from seis.associate.octo.models import eikonal_table
 from seis.benchmark._harness import Case
 from seis.benchmark._programs import _data
 from seis.core import velocity
@@ -89,9 +89,7 @@ MODEL_1D = {
 def make_table(delta=1.0, xdist=1200.0, zdist=300.0):
     """The travel-time table of `MODEL`; the arguments in km."""
     model = velocity.layered_model(MODEL["depth"], MODEL["vp"], MODEL["vs"])
-    return octo.travel_time_table(
-        model, grid_spacing=delta * KM, max_distance=xdist * KM, max_depth=zdist * KM
-    )
+    return eikonal_table(model, delta * KM, xdist * KM, zdist * KM)
 
 
 def generate(name: str, n_events: int, noise_factor: float, seed: int, table):

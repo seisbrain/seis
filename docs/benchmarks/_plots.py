@@ -838,6 +838,8 @@ SOFTWARE = (
     ("FilterPicker", ("FilterPicker",)),
     ("SourceSpec", ("SourceSpec",)),
     ("SeisDvv.jl", ("SeisDvv.jl", "Julia")),
+    ("pySATSI", ("pySATSI",)),
+    ("etas", ("etas",)),
     ("Compilers of the originals", ("C compiler", "Fortran compiler")),
 )
 

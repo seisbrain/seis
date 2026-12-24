@@ -17,7 +17,10 @@ import platform
 import re
 import subprocess
 import tempfile
+from importlib import import_module
 from pathlib import Path
+
+from seis.benchmark._programs import _python
 
 #: Python packages: the seis stack, then the PyPI originals.
 PACKAGES = {
@@ -197,6 +200,8 @@ ORIGINALS = (
     "ph2dt",
     "SeisDvv.jl",
     "Julia",
+    "pySATSI",
+    "etas",
     "C compiler",
     "Fortran compiler",
 )
@@ -236,6 +241,9 @@ def software(originals: bool = True) -> dict[str, str | None]:
     out["SeisDvv.jl"] = _seisdvv()
     julia = _output([os.environ.get("SEIS_JULIA", "julia"), "--version"])
     out["Julia"] = _search(r"julia version (\S+)", julia)
+    for name in ("satsi", "etas"):
+        program = import_module(f"seis.benchmark._programs.{name}")
+        out[program.SHORT] = _python.version(program.VARIABLE, program.SHORT)
     for lang, version in _compilers().items():
         out[f"{lang} compiler"] = version
     return out

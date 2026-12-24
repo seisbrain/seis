@@ -196,6 +196,7 @@ def test_the_software_of_a_full_setup(sources, monkeypatch):
     from seis.test.reference.dvv import core as dvv
 
     monkeypatch.setattr(dvv, "project", lambda: Path("julia-project"))
+    monkeypatch.setattr(_versions._python, "version", lambda _, name: f"{name} 1")
     sw = _versions.software()
     assert sw["seis"] == seis.__version__
     assert {k: v for k, v in sw.items() if k not in _versions.PACKAGES} == {
@@ -212,6 +213,8 @@ def test_the_software_of_a_full_setup(sources, monkeypatch):
         "ph2dt": "2.1b - 08/2012",
         "SeisDvv.jl": f"commit {dvv.SEISDVV_COMMIT[:10]}",
         "Julia": "1.10.10",
+        "pySATSI": "pySATSI 1",
+        "etas": "etas 1",
         # from the build's records, else the compiler on the PATH
         "C compiler": "GNU 15.3.0",
         "Fortran compiler": "GNU 15.3.0",
@@ -248,6 +251,7 @@ def test_the_software_without_the_originals(monkeypatch, tmp_path):
     monkeypatch.setattr(_versions, "_output", lambda command, stdin="": "")
     monkeypatch.setitem(sys.modules, "seis.test.reference.dvv", None)
     monkeypatch.setattr(_versions, "_package", lambda name: None)
+    monkeypatch.setattr(_versions._python, "version", lambda *_: None)
     sw = _versions.software()
     assert sw["Python"]
     assert all(v is None for k, v in sw.items() if k != "Python"), sw

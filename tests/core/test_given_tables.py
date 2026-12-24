@@ -317,3 +317,22 @@ def test_columns_that_programs_add():
     days = "2024-01-01", "2024-02-01"
     _, parents = catalog.simulate_etas(parameters, region, *days, seed=1)
     silent(core.to_tables, {"events": parents})
+
+
+def test_an_events_table_without_all_events():
+    """It would keep the others, whose origins and picks are there."""
+    tables = core.to_tables({"events": EVENTS, "picks": PICKS})
+    message = (
+        "events: must hold the 4 events of the other tables, got 2 of them "
+        "(tables.select(event_ids) gives the tables of some events)"
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        tables.replace(events=tables.events[:2])
+    two = silent(tables.select, ["a", "b"])
+    assert len(two.origins) == len(two.picks) == 2
+    turned = silent(tables.replace, events=tables.events[::-1])
+    assert turned.events["event_id"].tolist() == ["d", "c", "b", "a"]
+    # Given with it, the other tables add the events that it lacks.
+    first = {name: df[:2] for name, df in tables.as_dict().items()}
+    first["events"] = first["events"][:1]
+    assert silent(tables.replace, **first).events["event_id"].tolist() == ["a", "b"]

@@ -405,6 +405,8 @@ class EventTables:
             As the constructor raises it: a column that cannot take its
             schema dtype, an enumerated value that is not allowed, rows
             without an ``event_id``, more than one ``preferred`` row an event.
+            And for an events table without all the events of the other tables:
+            `select()` gives the tables of some events.
 
         Examples
         --------
@@ -780,7 +782,7 @@ def _normalize(
                 f"{list(frames[name].columns)}"
             )
     # (First, so an event whose rows are all left out stays an event.)
-    out["events"] = _add_missing_events(out)
+    out["events"] = _add_missing_events(out, kept)
     out["events"] = _prefer_flagged(
         out, [name for name in PREFERRED if name not in kept], "events" in kept
     )
@@ -994,15 +996,25 @@ def _check_unread(source, tables: EventTables, new: dict) -> None:
         _check_new_ids(name, new[name], pd.DataFrame(ids, dtype=object))
 
 
-def _add_missing_events(out: dict) -> pd.DataFrame:
+def _add_missing_events(out: dict, kept: Collection[str]) -> pd.DataFrame:
+    """The events table with the events that only other tables name.
+    ``ValueError`` for one given that leaves out events of the ``kept`` tables."""
     events = out["events"]
-    known = set(events["event_id"])
-    extra = []
-    for name in TABLES[1:]:
-        for e in pd.unique(out[name]["event_id"].to_numpy(dtype=object)):
-            if e not in known and e != "":  # (rows without one raise later)
-                known.add(e)
-                extra.append(e)
+    known = {*events["event_id"], ""}  # (rows without an event raise later)
+    ids = {
+        name: pd.unique(out[name]["event_id"].to_numpy(dtype=object))
+        for name in TABLES[1:]
+    }
+    held = set().union(*(ids[name] for name in ids if name in kept))
+    if "events" not in kept and (lost := held - known):
+        raise ValueError(
+            f"events: must hold the {len(held)} events of the other tables, got "
+            f"{len(held) - len(lost)} of them (tables.select(event_ids) gives the "
+            "tables of some events)"
+        )
+    extra = [
+        e for e in dict.fromkeys(np.concatenate([*ids.values()])) if e not in known
+    ]
     if not extra:
         return events
     return pd.concat(

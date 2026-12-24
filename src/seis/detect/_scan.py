@@ -103,6 +103,7 @@ def scan(
     _checks.not_negative("min_separation", min_separation)
     rows: list[tuple] = []
     idle: dict[str, float] = {}
+    never: set[str] = set()
     spans: list[tuple] = []
     seen: set[int] = set()
     for records in instruments(_lanes.some(waveforms)):
@@ -111,7 +112,10 @@ def scan(
             seen.update(bank.rows.tolist())
             found, seconds = _scan(detectors, bank, records, min_separation)
             rows += found
-            idle[".".join(records.site)] = seconds
+            name = ".".join(records.site)
+            idle[name] = seconds
+            if seconds * records.rate > records.length - bank.size:
+                never.add(name)
             spans.append((records.time(0), records.time(records.length - 1)))
     table = detectors.table
     if not spans:
@@ -134,10 +138,14 @@ def scan(
     )
     _warn.warn_events(
         MissingWaveformWarning,
-        "without records of all channels for a part of the time, in which their "
+        "without a whole window of all channels for some of the time, in which their "
         "detectors did not run (with a `fill_value` they do where one channel has "
         "records)",
-        [f"{name} ({s / 3600:.2f} h)" for name, s in idle.items() if s > 60.0],
+        [
+            f"{name} ({'throughout' if name in never else f'{s / 3600:.2f} h'})"
+            for name, s in idle.items()
+            if s > 60.0 or name in never
+        ],
         noun="instrument(s)",
     )
     found = pd.DataFrame(rows, columns=["log_rate", *_COLUMNS])

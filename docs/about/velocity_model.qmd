@@ -103,14 +103,15 @@ The picks are those of @braszus2024 for the Alps: 384 earthquakes and 27 389 pic
 
 | Top (km) | Vp, published | Vp, seis | Vs, published | Vs, seis | Stated uncertainty (Vp, Vs) |
 |---|---|---|---|---|---|
-| −5 | 5880 | 5907 | 3220 | 3271 | 3, 4 |
-| 7.5 | 5880 | 5989 | 3480 | 3525 | 4, 2 |
-| 22.5 | 6550 | 6646 | 3750 | 3779 | 25, 22 |
+| −5 | 5880 | 5913 | 3220 | 3277 | 3, 4 |
+| 7.5 | 5880 | 5985 | 3480 | 3525 | 5, 2 |
+| 22.5 | 6550 | 6632 | 3750 | 3769 | 26, 23 |
 
 : Velocities (m/s) {tbl-colwidths="[10,18,18,18,18,18]"}
 
 - The station delays are alike: a correlation of 0.84 for P (413 stations) and 0.86 for S (352), once the published ones, which are subtracted from travel times, have their sign changed.
 - What the layers can't explain is 0.20 s for P and 0.40 s for S. With the published velocities held, it is the same.
+- The sum has several shallow minima here. 20 start models drawn at random, for each layer by itself, led to one that is lower by 1.5, with velocities 0 to 14 m/s from these.
 - Deeper layers keep their start velocities, with a resolution of 0: within 130 km no first arrival comes from there.
 - **The stated uncertainties are too small here.** Two halves of the earthquakes, drawn at random, give velocities of the upper two layers that are 1 to 37 m/s apart, up to 6 times what the uncertainties say. In the third layer they are 120 to 340 m/s apart, up to 5 times. The west and the east are 26 to 102 m/s apart in the upper two, up to 13 times.
 
@@ -134,9 +135,9 @@ These follow from VELEST's user's guide and from its results on made-up picks. I
 
 | Earthquakes | Stations | Picks | Start model alone | With 20 more |
 |---|---|---|---|---|
-| 100 | 16 | 3200 | 0.3 s | 2.2 s |
-| 1000 | 40 | 56 072 | 4.4 s | 31 s |
-| 400 | 600 | 28 713 | 30 s | 66 s |
+| 100 | 16 | 3200 | 0.3 s | 1.7 s |
+| 1000 | 40 | 56 072 | 3.3 s | 28 s |
+| 400 | 600 | 28 740 | 16 s | 52 s |
 
 : Made-up catalogs, picks with errors of 0.1 s {tbl-colwidths="[18,16,16,25,25]"}
 

@@ -32,7 +32,7 @@ fuzz_target!(|data: &[u8]| {
         let records = (0..3).filter(|&c| used[c]).all(|c| r[c].iter().all(sane));
         if records && v.iter().all(sane) && sane(&settings.regularization) {
             for op in &ops {
-                let q = op.quadratic(&v);
+                let q: f64 = v.iter().zip(op.solve(&v)).map(|(a, b)| a * b).sum();
                 assert!(q.is_finite() && q >= -1e-9 * (1.0 + q.abs()), "{q}");
             }
         }

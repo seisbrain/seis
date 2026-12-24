@@ -14,7 +14,7 @@ import pandas as pd
 from seis._patch import Patch, get_coord
 from seis._patch._convert import recorded
 from seis._seis import specfem2d as _specfem2d
-from seis.core._checks import positive, require_columns
+from seis.core._checks import code_text, positive, require_columns
 from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.times import to_datetime64
 from seis.simulate.specfem2d._mesh import Mesh, frozen
@@ -566,9 +566,8 @@ def _stations(receivers: pd.DataFrame, ways: dict, prefix: str) -> dict:
         "location": [""] * n,
     }
     for c in codes:
-        if c in receivers:  # (a missing code is an empty one)
-            text = receivers[c].astype(object).where(receivers[c].notna(), "")
-            codes[c] = text.astype(str).tolist()
+        if c in receivers:
+            codes[c] = code_text(receivers[c], f"receivers.{c}").tolist()
     named = pd.DataFrame(codes)
     if (again := named.duplicated().to_numpy()).any():
         row = int(np.argmax(again))

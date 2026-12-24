@@ -22,7 +22,7 @@ from seis.core import tables as T
 from seis.core._checks import each, floats, positive
 from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.stations import StationsLike, receiver_elevation
-from seis.core.velocity import _checked_1d, velocity_at
+from seis.core.velocity import _read_1d, check_layered_model, velocity_at
 from seis.taup import travel_time_table
 from seis.warnings import EventSkippedWarning, PickSkippedWarning
 
@@ -336,7 +336,10 @@ def run(
             f"{params['search_radius']:g}"
         )
     if not isinstance(velocity_model, tuple | list):
-        velocity_model = _checked_1d(velocity_model, "REAL", "give a 1D model")
+        # (`travel_time_table()` warns of one in km.)
+        velocity_model = check_layered_model(
+            _read_1d(velocity_model, "REAL", "give a 1D model")
+        )
         # Depths are from sea level, so what the model has above it is left out:
         # REAL moves the stations there itself.
         velocity_model = velocity_model[

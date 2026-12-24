@@ -87,8 +87,8 @@ class FileSkippedWarning(SkippedWarning):
 class DataSkippedWarning(SkippedWarning):
     """
     Other data left out: differential times, polarities and amplitude ratios,
-    periods of a dispersion curve, phases a model cannot have, or objects of a
-    catalog that repeat an id.
+    periods of a dispersion curve, phases a model cannot have, objects of a
+    catalog that repeat an id, or columns that no event table has.
     """
 
 
@@ -158,8 +158,8 @@ class PoorFitWarning(QualityWarning):
 class RiskySettingWarning(QualityWarning):
     """
     A setting with which the results can be wrong: a grid too coarse, a window
-    too short, a search bound too wide, or a relation used outside its range. The
-    message says which value would do.
+    too short, a search bound too wide, a relation used outside its range, or
+    depths that were probably meant in km. The message says which value would do.
     """
 
 

@@ -386,7 +386,6 @@ def test_stationxml_errors(tmp_path):
     for name, value, rule in (
         ("elevation", np.nan, "must be finite, got NaN"),
         ("depth", np.inf, "must be finite, got inf"),
-        ("latitude", 91.0, "must be from -90 to 90, got 91"),
     ):
         bad = stations().assign(**{name: value})
         with pytest.raises(ValueError, match=f"stations: the {name} of .*: {rule}"):

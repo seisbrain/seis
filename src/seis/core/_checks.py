@@ -11,6 +11,13 @@ from collections.abc import Iterable
 import numpy as np
 import pandas as pd
 
+from seis.core._warn import warn
+from seis.warnings import RiskySettingWarning
+
+#: Depths (m) that differ and all lie this close to sea level were probably meant
+#: in km: earthquakes and the layers of the crust reach deeper.
+_NEAR_SEA_LEVEL = 100.0
+
 
 def require_columns(frame, columns: Iterable[str], what: str) -> None:
     """
@@ -38,6 +45,29 @@ def as_1d(x, dtype, name: str) -> np.ndarray | None:
     if a.ndim != 1:
         raise ValueError(f"{name}: must be one-dimensional, got {a.ndim}-dimensional")
     return a
+
+
+def check_latitudes(rows: pd.DataFrame, name: str, ids: list[str]) -> None:
+    """``ValueError`` for a latitude (degrees) of the table ``name`` beyond a pole,
+    with the ``ids`` of its row: exchanged with the longitude, most often."""
+    beyond = rows[rows["latitude"].abs().between(90.0, np.inf, inclusive="neither")]
+    if len(beyond):
+        row = beyond.iloc[0]
+        raise ValueError(
+            f"{name}.latitude: must be within -90 and 90, got {row['latitude']:g} "
+            f"({'.'.join(row[ids])}): exchanged with the longitude?"
+        )
+
+
+def warn_km(depth: np.ndarray, name: str, deepest: str = "the deepest is") -> None:
+    """One `seis.warnings.RiskySettingWarning` for the depths ``name`` (m below sea
+    level) if they were probably meant in km (`_NEAR_SEA_LEVEL`)."""
+    known = depth[np.isfinite(depth)]
+    if len(known) and np.ptp(known) > 0 and np.abs(known).max() < _NEAR_SEA_LEVEL:
+        warn(
+            RiskySettingWarning,
+            f"{name}: must be in m, {deepest} {known.max():g} (km?)",
+        )
 
 
 def positive(name: str, value) -> float:
@@ -88,6 +118,31 @@ def floats(values, name: str | None = None) -> np.ndarray:
     except (TypeError, ValueError) as e:
         raise ValueError(f"{where}must be numbers: {e}") from e
     return numbers.to_numpy(dtype=np.float64, na_value=np.nan)
+
+
+def code_text(values, name: str) -> pd.Series:
+    """
+    ``values``, the codes in the column ``name`` of a table (as
+    ``"stations.location"``), as text, "" where one is missing. ``ValueError``
+    for the number that pandas makes of a code when it reads a file: a float
+    (``0.0``), and in a column of locations an integer too (``0`` for ``00``).
+    Other codes may be integers: a station ``1001``.
+    """
+    column = pd.Series(values, copy=False)
+    if column.dtype == "str" and not column.hasnans:
+        return column
+    given = column.dropna()
+    if column.dtype != object:  # (values of one type: the first tells it)
+        given = given.head(1)
+    code = name.rpartition(".")[2]
+    wrong = (float, np.floating, *((int, np.integer) if code == "location" else ()))
+    for value in given:
+        if isinstance(value, wrong):
+            raise ValueError(
+                f"{name}: must be text, got {value} (a code read as a number? read "
+                f'the file with dtype={{"{code}": str}})'
+            )
+    return column.astype(object).where(column.notna(), "").astype("str")
 
 
 def each(name: str, values, good, rule: str) -> None:
@@ -142,6 +197,7 @@ def velocity_uncertainty(name: str, values, n: int) -> np.ndarray:
 
 __all__ = [
     "as_1d",
+    "code_text",
     "each",
     "floats",
     "not_negative",

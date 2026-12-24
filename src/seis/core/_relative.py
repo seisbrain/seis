@@ -58,7 +58,7 @@ import pandas as pd
 from scipy.spatial import KDTree
 
 from seis.core import _objects, _warn, geo, select, tables
-from seis.core._checks import count, each, floats, require_columns
+from seis.core._checks import code_text, count, each, floats, require_columns
 from seis.core._keys import id_strings
 from seis.warnings import EventSkippedWarning
 
@@ -103,8 +103,8 @@ DT_ALL_COLUMNS = [*DT_COLUMNS, *DT_OPTIONAL, *DT_PROVENANCE]
 #: The values of ``kind``: catalog ("ct") and cross-correlation ("cc").
 DT_KINDS = ("ct", "cc")
 
-#: Text columns of the table (missing values become ``""``).
-_TEXT = ("network", "station", "location", "channel")
+#: Columns of codes (missing ones become ``""``).
+_CODES = ("network", "station", "location", "channel")
 #: Id columns of the table (resource ids give their id; missing ``""``).
 _IDS = ("pick_id_1", "pick_id_2")
 #: Float columns besides ``dt``, ``weight`` and ``cc``.
@@ -152,17 +152,6 @@ def station_codes(keys, max_length: int) -> dict[tuple[str, str], str]:
         codes[(net, sta)] = code
         used.add(code)
     return codes
-
-
-def _text_column(values: pd.Series) -> pd.api.extensions.ExtensionArray:
-    """A text column, missing values as ``""``."""
-    if isinstance(values.dtype, pd.StringDtype):
-        return values.fillna("").array
-    out = values.to_numpy(dtype=object)
-    missing = pd.isna(out)
-    if missing.any():
-        out = np.where(missing, "", out)
-    return pd.array(out.astype(str), dtype="str")
 
 
 def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
@@ -221,9 +210,9 @@ def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
     out = dt[[c for c in DT_ALL_COLUMNS if c in dt.columns]]
     out["event_id_1"] = id_strings(out["event_id_1"])
     out["event_id_2"] = id_strings(out["event_id_2"])
-    for c in _TEXT:
+    for c in _CODES:
         if c in out.columns:
-            out[c] = _text_column(out[c])
+            out[c] = code_text(out[c], f"differential times.{c}")
     for c in _IDS:
         if c in out.columns:
             ids = out[c].astype(object)

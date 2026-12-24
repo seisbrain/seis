@@ -41,7 +41,7 @@ from seis.core.traveltime import _nodes
 from seis.core.velocity import (
     _PROFILE_COLUMN,
     _check_metres,
-    check_layered_model,
+    _checked_layers,
     is_layered,
     layer_nodes,
     require_1d,
@@ -164,7 +164,7 @@ def _layered_model(model: pd.DataFrame):
     down to the centre of a planet of `seis.core.geo.EARTH_RADIUS`, without a
     core (its core boundaries at the centre).
     """
-    model = check_layered_model(model)
+    model = _checked_layers(model)
     radius = geo.EARTH_RADIUS
     first, deepest = model["depth"].iloc[[0, -1]].tolist()
     if first < 0.0:

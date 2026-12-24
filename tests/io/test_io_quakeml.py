@@ -205,6 +205,7 @@ class TestTablesAndPydantic:
         origins.loc[0, "method_id"] = "a method"
         origins.loc[1, "method_id"] = "quakeml:xyz/m"
         origins.loc[2, "earth_model_id"] = "model 7"
+        origins["latitude"] /= 1000.0  # (no made-up one is within the poles)
         picks["time"] = np.array(
             [
                 "1677-09-21T00:12:44",

@@ -140,7 +140,7 @@ def invert_velocity_model(
     layers and delays cannot explain counts as an error of the times. A pick
     more than 3 times its uncertainty from its prediction gets a third of its
     residual instead, so that a few wrong picks do little harm: ``residual``
-    shows them, its ratio to ``uncertainty`` stops at 3.
+    shows them, its ratio to ``uncertainty`` stays near 3.
 
     The uncertainties of the results take the doubt about the start model as
     true. They leave out that the crust is not layered: with thousands of picks

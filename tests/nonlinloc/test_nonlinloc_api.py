@@ -1545,24 +1545,29 @@ def _network(width: float, n: int = 6) -> pd.DataFrame:
 
 @pytest.mark.parametrize(
     ("width", "expected"),
-    [(5000.0, 100.0), (200.0, 10.0), (26_000.0, 500.0), (100_000.0, 500.0)],
+    [(5000.0, 100.0), (200.0, 20.0), (25_000.0, 500.0), (100_000.0, 500.0)],
 )
 def test_default_spacing_follows_the_network(width, expected):
-    """A fiftieth of the width, from 10 to 500 m, for grids and locations."""
+    """A fiftieth of the width, from 20 to 500 m, for grids and locations."""
     kw = dict(phases=["P"], margin=1000.0, max_depth=2000.0, labels=["XX_S0_--"])
     grid = nll.travel_time_grids(_network(width), MODEL, **kw)[0]
     spacing = np.diff(grid.get_array("depth"))
     assert np.allclose(spacing, expected, rtol=1e-3)
+    if expected == 500.0:
+        assert np.all(spacing == 500.0)
 
 
 def test_default_spacing_of_one_station_and_of_3d_grids():
     """500 m where there is no width, and for 3D grids of a layered model."""
     kw = dict(phases=["P"], margin=2000.0, max_depth=2000.0)
     one = nll.travel_time_grids(_network(5000.0)[:1], MODEL, **kw)[0]
-    three = nll.travel_time_grids(
-        _network(5000.0), MODEL, settings={"grid_mode": "3D"}, **kw
-    )[0]
-    for grid in (one, three):
+    three = [
+        nll.travel_time_grids(
+            _network(5000.0), MODEL, settings={"grid_mode": mode}, **kw
+        )[0]
+        for mode in ("3D", "GRID3D")
+    ]
+    for grid in (one, *three):
         assert np.allclose(np.diff(grid.get_array("depth")), 500.0)
 
 
@@ -1594,9 +1599,14 @@ def test_shallow_events_of_a_small_network():
     found = nll.locate(picks, stations, model).origins.set_index("event_id")["depth"]
     for event, depth in depths.items():
         assert abs(found[event] - depth) < 60.0
-    old = nll.locate(picks, stations, model, grid_spacing=500.0).origins["depth"]
+    # the spacing of each: that of the tables, and the original's
+    tables = nll.travel_time_grids(stations, model, phases=["P"])[0]
+    spacing = float(np.diff(tables.get_array("depth"))[0])
+    given = nll.locate(picks, stations, model, grid_spacing=spacing).origins
+    assert np.allclose(given["depth"], found.to_numpy(), atol=1e-6)
     legacy = nll.legacy.locate(picks, stations, model).origins["depth"]
-    assert (old - found.to_numpy()).abs().max() > 100.0
+    wide = nll.legacy.locate(picks, stations, model, grid_spacing=500.0).origins
+    assert np.array_equal(legacy, wide["depth"])
     assert (legacy - found.to_numpy()).abs().max() > 100.0
 
 

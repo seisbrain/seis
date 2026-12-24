@@ -235,9 +235,9 @@ def travel_time_grids(
     grid_spacing : float, optional
         Spacing (m) of the distances and depths. Without it, a fiftieth of the
         network's width (the longer side of the box around the stations), at
-        most 500 and at least 10, as finer grids of this ``margin`` and
+        most 500 and at least 20, as finer grids of this ``margin`` and
         ``max_depth`` would be too large; 500 with the ``grid_mode`` 3D and for
-        a single station.
+        stations at one place.
     max_distance : float, optional
         Largest distance (m) from a station. Without it, the grids reach
         ``margin`` beyond the stations on every side.
@@ -379,7 +379,7 @@ def _travel_time_grids(
     xyz = np.column_stack([sx, sy, sources[:, 2]])
     if not three_d:
         if grid_spacing is None:
-            grid_spacing = _WIDEST if mode == "3D" else _default_spacing(x, y)
+            grid_spacing = _default_spacing(x, y) if mode == "2D" else _WIDEST
         models, origin, spacings = _layer_inputs(
             velocity_model,
             x,
@@ -434,15 +434,16 @@ def _travel_time_grids(
 
 #: The default ``grid_spacing`` (m) of a wide network, the smallest one, and how
 #: many of them a small network is wide.
-_WIDEST, _FINEST, _ACROSS = 500.0, 10.0, 50
+_WIDEST, _FINEST, _ACROSS = 500.0, 20.0, 50
 
 
 def _default_spacing(x: np.ndarray, y: np.ndarray) -> float:
     """The ``grid_spacing`` (m) for stations at ``x`` and ``y`` (m)."""
     width = float(max(np.ptp(x), np.ptp(y)))
-    if not width:  # (one station)
+    if not width:  # (all at one place)
         return _WIDEST
-    return min(max(width / _ACROSS, _FINEST), _WIDEST)
+    # (rounded, as a projection moves the stations by less than a mm)
+    return min(max(round(width / _ACROSS, 3), _FINEST), _WIDEST)
 
 
 def _optional_spacing(grid_spacing: float | None) -> float | None:
@@ -739,7 +740,7 @@ def locate(
         ``(station, phase, delay)`` with the phase P or S.
     grid_spacing : float, optional
         Spacing (m) of the travel-time grids of a layered model. Without it, a
-        fiftieth of the network's width, from 10 to 500, as in
+        fiftieth of the network's width, from 20 to 500, as in
         `travel_time_grids()`.
     margin : float, default 30000.0
         How far the search reaches beyond the stations on every side (m).

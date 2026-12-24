@@ -524,11 +524,9 @@ def apply_reversals(
 
 
 def _event_tables(events: pd.DataFrame, picks: pd.DataFrame) -> T.EventTables:
-    """A phase file's tables, whose uncertainties of 0 mean unknown. The columns
-    that only the file has, weights and rays, are left out."""
+    """A phase file's tables, whose uncertainties of 0 mean unknown."""
     names = ["horizontal_uncertainty", "vertical_uncertainty"]
     events[names] = events[names].where(events[names] != 0)
-    picks = picks.filter(items=list(T.SCHEMAS["picks"]))
     return T.to_tables({"events": events, "picks": picks})
 
 

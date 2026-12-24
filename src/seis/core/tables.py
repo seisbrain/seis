@@ -707,26 +707,28 @@ def _fill_ids(df: pd.DataFrame, name: str) -> pd.DataFrame:
 def _derive_from_summary(frames: dict) -> dict:
     """
     Origins and magnitudes from an obsplus ``events_to_df`` style events
-    table (any of the columns ``time``, ``latitude``, ``longitude`` and
-    ``depth``, and ``magnitude``) when no origins (magnitudes) table is given.
+    table (``time``, ``latitude``, ``longitude``, ``depth``, ``magnitude``
+    columns) when no origins (magnitudes) table is given: an origin for each
+    event with a time or a coordinate.
     """
     ev = frames.get("events")
     if ev is None or "event_id" not in ev.columns:
         return frames
     frames = dict(frames)
     ids = id_strings(ev["event_id"]).reset_index(drop=True)
-    places = {"time", "latitude", "longitude", "depth"}
-    if frames.get("origins") is None and places & set(ev.columns):
+    where = [c for c in ("time", "latitude", "longitude") if c in ev.columns]
+    if frames.get("origins") is None and where:
+        known = ev[where].notna().any(axis=1).to_numpy()
         origin_ids = "smi:local/seis/tables/origin/" + ids
         rename = {"vertical_uncertainty": "depth_uncertainty"}
         cols = [c for c in ev.columns if c in SCHEMAS["origins"] or c in rename]
-        origins = ev[cols].rename(columns=rename).reset_index(drop=True)
+        origins = ev.loc[known, cols].rename(columns=rename).reset_index(drop=True)
         origins = origins.drop(columns=["resource_id", "preferred"], errors="ignore")
-        origins["event_id"] = ids
-        origins["resource_id"] = origin_ids
+        origins["event_id"] = ids[known].to_numpy()
+        origins["resource_id"] = origin_ids[known].to_numpy()
         frames["origins"] = origins
         ev = ev.copy()
-        ev["preferred_origin_id"] = origin_ids.to_numpy()
+        ev["preferred_origin_id"] = origin_ids.where(known, "").to_numpy()
     mag = np.empty(0)
     if frames.get("magnitudes") is None and "magnitude" in ev.columns:
         mag = floats(ev["magnitude"], "events.magnitude")  # (text of a CSV file too)

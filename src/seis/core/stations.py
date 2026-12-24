@@ -108,6 +108,7 @@ def channel_table(stations: StationsLike) -> pd.DataFrame:
         If ``stations`` is neither an Inventory nor a DataFrame.
     """
     if is_channel_table(stations):
+        check_latitudes(stations, "stations", ["network", "station"])
         return stations
     return _channel_rows(stations).reset_index(drop=True)
 
@@ -545,7 +546,7 @@ class StationLookup:
             ns = _checked_ns(times)[0].reshape(-1)
             if len(ns) != n:
                 raise ValueError(f"times: {len(ns)} values for {n} rows")
-        codes = rows[_CODES].astype(object).where(rows[_CODES].notna(), "")
+        codes = pd.DataFrame({c: code_text(rows[c], c) for c in _CODES})
         code, distinct = pd.factorize(keys(codes, *_CODES))
         order = np.argsort(code, kind="stable")
         bounds = np.searchsorted(code[order], np.arange(len(distinct) + 1))

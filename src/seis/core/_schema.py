@@ -471,7 +471,17 @@ MORE_COLUMNS = MappingProxyType(
         ),
         # obsplus.picks_to_df(), arrivals_to_df(), amplitudes_to_df() and
         # magnitudes_to_df()
-        "picks": ("event_time", "seed_id"),
+        "picks": (
+            "event_time",
+            "seed_id",
+            # seis.source.hash.io.read_fpfit_phase() and read_scedc_phase()
+            "azimuth",
+            "azimuth_uncertainty",
+            "epicentral_distance",
+            "takeoff",
+            "takeoff_uncertainty",
+            "weight",
+        ),
         "arrivals": (
             "channel",
             "location",

@@ -20,8 +20,9 @@ from seis.associate.real import io as real
 from seis.core import velocity
 from seis.core._relative import check_differential_times
 from seis.core.select import phase_picks
-from seis.core.stations import channel_table
+from seis.core.stations import StationLookup, channel_table
 from seis.core.times import to_datetime64
+from seis.core.traveltime import first_arrival
 from seis.locate._delays import check_delays
 from seis.locate.hypoinverse.core import _models
 from seis.locate.nonlinloc.core import _model, travel_time_grids
@@ -137,6 +138,15 @@ def test_a_station_read_as_a_float(reader, tmp_path, monkeypatch):
     silent(read, ROWS)
 
 
+def test_a_location_of_rows_to_be_placed():
+    """Not that of the location "0", if there is one."""
+    lookup = StationLookup(stations_file(["00", "0"], dtype={"location": str}))
+    rows = stations_file([0])[["network", "station", "location", "channel"]]
+    with pytest.raises(ValueError, match=r"^location: must be text, got 0 "):
+        lookup.resolve(rows)
+    assert silent(lookup.resolve, rows.assign(location="00")).tolist() == [0]
+
+
 def test_codes_of_mixed_types():
     """A number among texts, as pandas reads a long file in parts."""
     table = stations_file(["00", "10"], dtype={"location": str})
@@ -162,21 +172,19 @@ NOON = np.datetime64("2007-03-01T12:30:00", "ns")
         "07-03-01",
         "1 March 2007",
         "12:30",  # today
-        "now",
-        "today",
         "2007-13-01",
         "2007-03-01 12:30 UTC+2",  # pandas adds the two hours
         "2007-03-21 12.30",  # ObsPy reads 2 March, 01:01:02.3
-        "2007-03-21T12.30",  # ObsPy reads 12:00:00.3
-        "2007 060.5",
-        "2007-03 12:30",  # no day
+        "2007,5,6",  # ObsPy reads 1 June
+        "2007-060T12:30",
+        "2007 Mar 1",
     ],
 )
 def test_text_that_is_no_time(text):
-    """Its date would be a guess."""
-    message = re.escape(f"cannot read {text!r} as a time: write the year first, as ")
+    """Its date would be a guess, or it has a form of its own."""
+    message = re.escape(f"cannot read {text!r} as a time: write it as 2007-03-01T12:30")
     for given in (text, [text], ["2007-03-01", None, text], [text, NOON]):
-        with pytest.raises(ValueError, match=rf"^{message}2007-03-01T12:30:00 \("):
+        with pytest.raises(ValueError, match=f"^{message}"):
             to_datetime64(given)
 
 
@@ -185,32 +193,16 @@ def test_text_that_is_no_time(text):
     [
         "2007-03-01T12:30:00",
         "2007-03-01 12:30",
+        "2007/3/1 12:30:00.000",
         "20070301T1230",
-        "2007/03/01 12:30:00",
         "2007-03-01T14:30:00+02:00",
-        "2007-060T12:30",
-        "2007,3,1,12,30",
-        "2007 060 12:30",  # ObsPy reads 12:03
-        "2007-3-1 12-30-00",
-        "2007-03-01\t12:30",
-        "2007.03.01, 12:30",
-        "2007/03/01-12:30:00 UTC",
-        "2007 Mar 1 12:30",
-        "2007-March-01 12:30",
-        "2007-03-01 12:30:00 UTC",
-        "2007-03-01 12:30 PM",
         " 2007-03-01T12:30:00Z ",
     ],
 )
 def test_text_with_the_year_first(text):
-    for given in (text, [text], ["2007-03-01", None, text], [text, NOON]):
+    for given in (text, [text], ["", text], ["2007-03-01", None, text], [text, NOON]):
         times = np.ravel(silent(to_datetime64, given))
-        assert times[0 if len(times) == 2 else -1] == NOON
-
-
-def test_minutes_after_a_hyphen():
-    """A time zone to pandas."""
-    assert to_datetime64("2007-03-01-12-05") == np.datetime64("2007-03-01T12:05")
+        assert times[0 if given[-1] is NOON else -1] == NOON
 
 
 def test_a_time_of_every_kind_of_table():
@@ -228,7 +220,7 @@ def test_a_time_of_every_kind_of_table():
         "time": lambda time: patch.select(time=(time, None)),
     }
     for name, read in readers.items():
-        message = f"cannot read '{day}' as a time: write the year first"
+        message = f"cannot read '{day}' as a time: write it as 2007-03-01T12:30:00"
         with pytest.raises(ValueError, match=message) as error:
             read(day)
         assert "." not in name or str(error.value).startswith(f"{name}: ")
@@ -358,6 +350,10 @@ def test_a_latitude_beyond_a_pole(name):
         read(right.rename(columns=turned))
     silent(read, right)
     silent(read, right.assign(latitude=[90.0, -90.0, 0.0, np.nan]))
+    if name == "stations":  # as text and numbers of the right types already
+        turned = read(right).rename(columns=turned)[channel_table(right).columns]
+        with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+            read(turned)
 
 
 def test_events_without_coordinates():
@@ -368,6 +364,12 @@ def test_events_without_coordinates():
     assert origins[["latitude", "longitude", "depth"]].isna().all(axis=None)
     fits = [silent(catalog.b_positive, {"events": df}) for df in (plain, EVENTS)]
     pd.testing.assert_series_equal(*map(pd.Series, fits))
+    # An event without a time or place has no origin, but its magnitude.
+    plain = plain.assign(time=[pd.NaT, *plain["time"][1:]])
+    tables = silent(core.to_tables, {"events": plain})
+    assert tables.origins["event_id"].tolist() == ["b", "c", "d"]
+    assert len(silent(core.to_pydantic, tables).events) == 4
+    assert not len(core.to_tables({"events": EVENTS[["event_id", "depth"]]}).origins)
 
 
 def test_event_depths_in_km():
@@ -396,6 +398,7 @@ MODEL_READERS = {
         angles=False,
     ),
     "TauP": _layered_model,
+    "a ray": lambda model: first_arrival(model, 10.0, 5.0, "P"),
 }
 
 

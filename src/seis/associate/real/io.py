@@ -129,7 +129,7 @@ def write_stations(stations: pd.DataFrame, path) -> None:
         "stations",
     )
     channel = (
-        stations["channel"]
+        code_text(stations["channel"], "stations.channel")
         if "channel" in stations.columns
         else ["HHZ"] * len(stations)
     )

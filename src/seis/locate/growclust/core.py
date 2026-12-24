@@ -182,7 +182,8 @@ def relocate(
         out, top = _relocate_3d(arrays, sites, grids, params)
     if out["warnings"]:
         _warn.warn(SearchEdgeWarning, "GrowClust: " + "; ".join(out["warnings"]))
-    results = result_rows(events, arrays, out["events"], len(tables.events))
+    limits = {**SETTINGS, **params}
+    results = result_rows(events, arrays, out["events"], len(tables.events), limits)
     origins = results["origins"]
     above = origins[origins["depth"] < top]
     _warn.warn_events(

@@ -287,6 +287,21 @@ def test_too_strict_cut_leaves_events_and_says_so(dataset, dts):
     assert all(len(e.origins) == 1 for e in cat)
 
 
+@pytest.mark.parametrize(
+    ("given", "said"),
+    [
+        (dict(settings={"distmax": 8.0}), "distmax=8 m"),
+        (dict(min_obs=99), "min_obs=99"),
+    ],
+)
+def test_the_limits_that_kept_events_apart_are_named(dataset, dts, given, said):
+    """``distmax`` in km, as in GrowClust's control file, and more times asked for
+    than any pair has."""
+    args = (dataset.catalog, dataset.inventory, dataset.model)
+    with pytest.warns(LocationFailedWarning, match=f"12 with no link .*{said}"):
+        relocate(*args, differential_times=dts, **given)
+
+
 def test_station_elevation_sets_the_datum(dataset, dts):
     inv = dataset.inventory.copy()
     for sta in inv[0]:

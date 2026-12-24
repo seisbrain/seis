@@ -5,6 +5,8 @@ result rows from its arrays.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import numpy as np
 import pandas as pd
 
@@ -124,13 +126,16 @@ def inputs(tables: T.EventTables, channels: pd.DataFrame, differential_times, fi
     return events, sites, arrays
 
 
-def result_rows(events: pd.DataFrame, arrays: dict, out: dict, n_events: int) -> dict:
+def result_rows(
+    events: pd.DataFrame, arrays: dict, out: dict, n_events: int, limits: Mapping
+) -> dict:
     """
     The new ``origins`` of the relocated ones of ``events``, those in a
     cluster of two or more, and the ``events`` rows with a comment that says
     why another was not, from the binding's event columns ``out``.
 
-    ``n_events`` is the size of the catalog, for the warning. An
+    ``n_events`` is the size of the catalog, for the warning, and ``limits``
+    the parameters of the run, for the comments. An
     uncertainty is a median absolute deviation, the half-width of the
     central half of the bootstrap locations: confidence level 50. The
     horizontal one has no level, as the hypotenuse of two of them.
@@ -165,8 +170,9 @@ def result_rows(events: pd.DataFrame, arrays: dict, out: dict, n_events: int) ->
     used = np.isin(np.arange(len(ids)), [arrays["event_1"], arrays["event_2"]])
     why = np.where(
         used[~moved],
-        "no link to another event within the limits: see distmax, max_rms, "
-        "hshiftmax and vshiftmax",
+        "no link to another event within the limits distmax={distmax:g} m, "
+        "hshiftmax={hshiftmax:g} m, vshiftmax={vshiftmax:g} m, max_rms={max_rms:g} s "
+        "and min_obs={min_obs}".format(**limits),
         "no usable differential times",
     )
     _warn.warn_events(

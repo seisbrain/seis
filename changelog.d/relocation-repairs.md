@@ -7,6 +7,7 @@
 - The GrowClust guide says that correlations with two or three decimals tie.
 - `max_lag` of `wf.correlation_differential_times` is an error where it is longer than the window, `pre` + `post`, as given in samples or ms.
 - The docstring of `wf.cluster` says that it compares every trace with every other, whatever their station and channel.
+- Where GrowClust links an event to no other, its warning and comment give the limits with their values and units (`distmax=8000 m`).
 
 ### Fixed
 

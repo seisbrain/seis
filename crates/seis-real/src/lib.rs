@@ -547,7 +547,11 @@ pub fn associate(
     let nlon = (2.0 * rx2 / dx2 + 1.0) as i64;
     let ndep = (rh / dh + 1.0) as i64;
     let shape = [nlat, nlon, ndep].map(|n| n.max(0) as usize);
-    seis_check::checked_product("the number of grid nodes", &shape, config::MAX_NODES)?;
+    seis_check::checked_product(
+        "horizontal_spacing, depth_spacing: the number of grid nodes",
+        &shape,
+        config::MAX_NODES,
+    )?;
     if tint >= 1.0e7 {
         return Err(RealError::Config("tint: must be below 1e7 s".into()));
     }

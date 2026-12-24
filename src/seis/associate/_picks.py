@@ -141,8 +141,8 @@ def warn_no_event(prepared: Prepared, minima: dict) -> None:
         if most < minima[option]:
             _warn.warn(
                 EventSkippedWarning,
-                f"no event: the largest possible group has {most} {what}, "
-                f"{option} is {minima[option]}",
+                f"no event: with one P and one S pick of each station there are {most} "
+                f"{what}, {option} is {minima[option]}",
             )
             return
 

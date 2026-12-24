@@ -135,7 +135,8 @@ def _reach(places: pd.DataFrame, params: dict) -> float:
         latitudes = np.array([params["latref0"]])
     cosine = min((stations @ centre).min() for centre in centres)
     farthest = np.degrees(np.arccos(np.clip(cosine, -1.0, 1.0))) * _M_PER_DEGREE
-    half = params["search_radius"] + 3 * params["horizontal_spacing"]
+    step = params["horizontal_spacing"] or params["search_radius"] / 5
+    half = params["search_radius"] + 3 * step
     # (its width in longitude is that of the stations' mean latitude)
     nearest = max(np.abs(latitudes).min() - half / _M_PER_DEGREE, 0.0)
     wide = np.cos(np.radians(nearest)) / np.cos(np.radians(lat.mean()))
@@ -153,7 +154,8 @@ def _times(model: pd.DataFrame, places: pd.DataFrame, params: dict, legacy: bool
     to ``max_depth`` and out to `_reach()`. Between the nodes REAL corrects the
     times by their slownesses.
     """
-    spacing = min(params["horizontal_spacing"], params["depth_spacing"]) / 2
+    horizontal = params["horizontal_spacing"] or params["search_radius"] / 5
+    spacing = min(horizontal, params["depth_spacing"]) / 2
     reach, bottom = _reach(places, params), params["max_depth"]
     if legacy:
         # (REAL doesn't use the last 0.05 degrees of a table)
@@ -338,9 +340,10 @@ def run(
             f"search_radius: must be in metres and at least {_SHORTEST_RADIUS:g}, got "
             f"{params['search_radius']:g}"
         )
-    if params["horizontal_spacing"] is None:
-        widest = np.inf if legacy_real else _WIDEST_SPACING
-        params["horizontal_spacing"] = min(params["search_radius"] / 5, widest)
+    # (None is a fifth of the radius, which Rust takes in degrees as REAL does.)
+    wide = params["search_radius"] / 5 > _WIDEST_SPACING
+    if params["horizontal_spacing"] is None and wide and not legacy_real:
+        params["horizontal_spacing"] = _WIDEST_SPACING
     if not isinstance(velocity_model, tuple | list):
         velocity_model = _checked_1d(velocity_model, "REAL", "give a 1D model")
         # Depths are from sea level, so what the model has above it is left out:

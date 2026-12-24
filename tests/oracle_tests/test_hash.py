@@ -304,6 +304,7 @@ def test_example1_from_the_files():
     assert list(ref["event_id"]) == list(events["event_id"])
     assert list(ref["n_polarities"]) == list(out["n_polarities"])
     first = np.searchsorted(out["solution_event"], np.arange(len(ref)))
+    assert out["solution_event"][first].tolist() == list(range(len(ref)))
     best = best.loc[ref["event_id"]]
     # HASH counts a station of event 3150947 twice, whose card is there twice
     twice = picks.duplicated(["event_id", "network", "station"])

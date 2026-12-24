@@ -1156,7 +1156,7 @@ mod tests {
     fn an_event_without_ratios_is_one_of_polarities() {
         // The ratios of event 1 are beyond the largest distance; those of
         // event 0 stay. HASH v1.2 searches both by the amplitudes.
-        let mut d = data(2, 40, [40.0, 60.0, 80.0], 4);
+        let mut d = data(2, 40, [40.0, 60.0, 80.0], 5);
         for i in 40..80 {
             if d.polarity[i] == 0 {
                 d.distance[i] = 5000.0;
@@ -1174,6 +1174,7 @@ mod tests {
             ..with
         };
         let emergent = (40..80).filter(|&i| d.polarity[i] != 0 && !d.impulsive[i]);
+        assert_eq!(emergent.clone().count(), 8);
         let n = d.run(&legacy).unwrap().n_polarities[1] as usize;
         assert_eq!(n + emergent.count(), alone.n_polarities[1] as usize);
     }

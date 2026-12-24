@@ -213,7 +213,6 @@ def run(
         takeoff_uncertainty=sthe,
         depth_uncertainty=depth_uncertainty,
         bottom=min(float(t.depths[-1]) for t in tables) if tables else None,
-        farthest=farthest,
     )
     _warn.warn_events(
         EventSkippedWarning,
@@ -268,7 +267,7 @@ def run(
     _warn.warn_events(
         AdjustedWarning, "with depths moved to the end of the takeoff tables", moved
     )
-    ring, fixed = _ring_notes(out), _depth_notes(ev, traced, varied)
+    ring, fixed = _ring_notes(out), _depth_notes(ev)
     notes = [a + b for a, b in zip(ring, fixed, strict=True)]
     rows = mechanism_rows(inputs, _solutions(out), notes)
     results = {"focal_mechanisms": rows}
@@ -321,9 +320,9 @@ def _failure(out: dict, i, options: dict) -> str:
         text += f", {n} of min_picks {options['min_picks']}" if n else ", none"
     elif code == 2:
         text += (
-            f"; azimuthal gap {out['azimuthal_gap'][i]:.6g} deg "
+            f"; azimuthal gap {out['azimuthal_gap'][i]:.9g} deg "
             f"(max_azimuthal_gap {options['max_azimuthal_gap']:g}), "
-            f"takeoff gap {out['takeoff_gap'][i]:.6g} deg "
+            f"takeoff gap {out['takeoff_gap'][i]:.9g} deg "
             f"(max_takeoff_gap {options['max_takeoff_gap']:g})"
         )
     return text
@@ -452,23 +451,14 @@ def _ring_notes(out: dict) -> list[str]:
     return notes
 
 
-#: Trial depths that vary by at least this much (m, one standard deviation)
-#: show in the grade that a fixed depth can be wrong (`_depth_notes()`).
-FIXED_DEPTH_ERROR = 5000.0
-
-
-def _depth_notes(events: pd.DataFrame, traced: bool, varied: bool) -> list[str]:
+def _depth_notes(events: pd.DataFrame) -> list[str]:
     """For the comment of each event: that the catalog marks its depth as
-    fixed, unless the rays were ``traced`` from trial depths ``varied`` by
-    `FIXED_DEPTH_ERROR`, which show it in the grade."""
-    fixed = events["depth_type"] == "operator assigned"
-    if traced and varied:
-        fixed &= events["depth_error"] < FIXED_DEPTH_ERROR
+    fixed."""
     note = (
         "; the depth was fixed (operator assigned), and a wrong one gives a wrong "
         "mechanism of a good grade"
     )
-    return [note if f else "" for f in fixed]
+    return [note if t == "operator assigned" else "" for t in events["depth_type"]]
 
 
 def _warn_ratio_misfit(out: dict, ids: np.ndarray, qbadfac: float) -> None:

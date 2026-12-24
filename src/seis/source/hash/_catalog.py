@@ -70,8 +70,8 @@ def models(velocity_model) -> list[pd.DataFrame]:
 SP_COLUMNS = ("event_id", "network", "station", "sp_ratio")
 
 
-def check_sp_ratios(sp_ratios: pd.DataFrame | None) -> pd.DataFrame | None:
-    """The S/P ratio table with its columns checked (before any work)."""
+def check_sp_ratios(sp_ratios: pd.DataFrame | None) -> None:
+    """Check the columns of the S/P ratio table (before any work)."""
     if sp_ratios is not None:
         require_columns(sp_ratios, SP_COLUMNS, "sp_ratios")
         known = (*SP_COLUMNS, "location", "channel")
@@ -81,7 +81,6 @@ def check_sp_ratios(sp_ratios: pd.DataFrame | None) -> pd.DataFrame | None:
                 f"sp_ratios: HASH reads {', '.join(SP_COLUMNS)} alone, not "
                 f"{', '.join(more)}"
             )
-    return sp_ratios
 
 
 #: Columns of `Inputs.observations`.
@@ -129,39 +128,29 @@ def _uncertainty(given: float | None, rows, key: str, missing: float):
     return np.where(np.isnan(own) | (own == 0), missing, sigma)
 
 
-#: What an uncertainty of a catalog must be.
-_KNOWN = "must be positive, or missing or 0 where it is not known"
-#: The columns of `_arrival_rays()`, the least and largest value of each, and
-#: the rule in the words of the arrivals table.
-_RAY_LIMITS = (
-    ("azimuth", -np.inf, np.inf, "arrivals.azimuth: must be finite"),
-    ("takeoff", 0.0, 180.0, "arrivals.takeoff_angle: must be from 0 to 180"),
-    ("takeoff_sigma", 0.0, np.inf, f"arrivals.takeoff_angle_uncertainty: {_KNOWN}"),
-    ("distance", 0.0, np.inf, "arrivals.distance: must not be negative"),
-)
+#: The columns of a catalog that are read as numbers, the least and largest
+#: value of each, and what it must be. Missing ones (NaN) are allowed.
+_LIMITS = {
+    "azimuth": (-np.inf, np.inf, "must be finite"),
+    "takeoff_azimuth": (-np.inf, np.inf, "must be finite"),
+    "takeoff_angle": (0.0, 180.0, "must be from 0 to 180"),
+    "distance": (0.0, np.inf, "must not be negative"),
+}
+_KNOWN = (0.0, np.inf, "must be positive, or missing or 0 where it is not known")
 
 
-def _refuse(values: pd.Series, low: float, high: float, rule: str, where) -> None:
-    """Error for the first of ``values`` that is not finite or not from ``low``
-    to ``high``, with the ``rule`` and ``where`` (of its position) it is."""
-    given = values.to_numpy(dtype=np.float64)
-    bad = ~(np.isfinite(given) & (given >= low) & (given <= high))
-    if bad.any():
-        k = int(np.argmax(bad))
-        raise ValueError(f"{rule}, got {given[k]:g} {where(k)}")
-
-
-def _check_rays(rows: pd.DataFrame, ids: np.ndarray, farthest: float) -> None:
-    """Refuse a ray of an arrival that no ray can have, of the observations
-    ``rows`` up to the distance ``farthest`` (m)."""
-    rows = rows[~(rows["distance"] > farthest)]
-
-    def where(k: int) -> str:
-        row = rows.iloc[k]
-        return f"at {row['network']}.{row['station']} of event {ids[row['event']]}"
-
-    for name, low, high, rule in _RAY_LIMITS:
-        _refuse(rows[name], low, high, rule, where)
+def _check_columns(table: str, rows: pd.DataFrame, names, where) -> None:
+    """Refuse a value of the columns ``names`` of ``rows`` that it can't have;
+    ``where`` tells of a position which row it is."""
+    for name in names:
+        low, high, rule = _LIMITS.get(name, _KNOWN)
+        given = rows[name].to_numpy(dtype=np.float64)
+        bad = ~np.isnan(given) & ~(
+            np.isfinite(given) & (given >= low) & (given <= high)
+        )
+        if bad.any():
+            k = int(np.argmax(bad))
+            raise ValueError(f"{table}.{name}: {rule}, got {given[k]:g} {where(k)}")
 
 
 def _events(tables: T.EventTables, use_tables, bottom, depth_uncertainty):
@@ -183,9 +172,15 @@ def _events(tables: T.EventTables, use_tables, bottom, depth_uncertainty):
         complete &= ~deep
     keep = np.flatnonzero(complete)
     o = ref.iloc[keep]
-    o = o.assign(event_id=ids[keep])
     sigma = np.nan  # (not used with the rays of the arrivals)
     if use_tables:
+        if depth_uncertainty is None:
+            _check_columns(
+                "origins",
+                o,
+                ["depth_uncertainty"],
+                lambda k: f"of event {ids[keep[k]]}",
+            )
         sigma = _uncertainty(depth_uncertainty, o, "depth", 1000.0)
     events = pd.DataFrame(
         {
@@ -258,6 +253,15 @@ def _arrival_rays(tables, picks: pd.DataFrame, takeoff_uncertainty: float | None
         left_on=["event_id", "resource_id"],
         right_on=["event_id", "pick_id"],
     )
+    names = [c for c in cols if not c.endswith("_level")]
+    if takeoff_uncertainty is not None:
+        names.remove("takeoff_angle_uncertainty")
+
+    def where(k: int) -> str:
+        pick = picks.iloc[k]
+        return f"at {pick['network']}.{pick['station']} of event {pick['event_id']}"
+
+    _check_columns("arrivals", merged, names, where)
     sigma = _uncertainty(takeoff_uncertainty, merged, "takeoff_angle", 10.0)
     dist = merged["distance"].to_numpy(dtype=np.float64)
     ray_azimuth = merged["takeoff_azimuth"].to_numpy(dtype=np.float64)
@@ -373,7 +377,6 @@ def collect(
     takeoff_uncertainty: float | None = None,
     depth_uncertainty: float | None = None,
     bottom: float | None = None,
-    farthest: float = np.inf,
 ) -> Inputs:
     """
     Collect the polarity (and S/P ratio) observations of each event.
@@ -405,8 +408,7 @@ def collect(
     and origins; None takes their own, as standard deviations, and the
     default where there is none. An uncertainty of 0 means that none is given.
     ``ValueError`` for a negative one, and for a takeoff angle that is not from 0
-    to 180 degrees, of the events with observations and of the arrivals that are
-    no farther than ``farthest`` (m).
+    to 180 degrees, of any P arrival, whether HASH uses it or not.
     """
     tables = T.to_tables(catalog)
     events, skipped = _events(tables, use_tables, bottom, depth_uncertainty)
@@ -454,9 +456,6 @@ def collect(
             rayless.append(sp[sp["azimuth"].isna()])
             sp = sp[sp["azimuth"].notna()]
         ids = events["event_id"].to_numpy(dtype=object)
-        for rows in (pol, sp):
-            if rows is not None:
-                _check_rays(rows, ids, farthest)
         lost = [
             f"{ids[e]} {n}.{s}"
             for r in rayless
@@ -486,16 +485,6 @@ def collect(
     order = np.lexsort((obs["_kind"].to_numpy(), obs["event"].to_numpy()))
     obs = obs.iloc[order].reset_index(drop=True)
     event_offsets = offsets(obs["event"].to_numpy(), len(events))
-    if use_tables:
-        seen = events[np.diff(event_offsets) > 0]
-        rule = f"origins.depth_uncertainty: {_KNOWN}"
-        _refuse(
-            seen["depth_error"],
-            0.0,
-            np.inf,
-            rule,
-            lambda k: f"of event {seen['event_id'].iloc[k]}",
-        )
     observations = pd.DataFrame(
         {
             "azimuth": obs["azimuth"].to_numpy(dtype=np.float64),

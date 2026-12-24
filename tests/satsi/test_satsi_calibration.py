@@ -3,8 +3,6 @@ of mechanisms of random stresses: the numbers of the About note."""
 
 from __future__ import annotations
 
-import warnings
-
 import numpy as np
 import pytest
 from satsi_helpers import (
@@ -16,11 +14,13 @@ from satsi_helpers import (
     mechanisms,
     random_axes,
     tables,
-    turned,
 )
+from satsi_helpers import stress as stress_of
 
 import seis.source.satsi as satsi
-from seis.warnings import PoorFitWarning
+
+#: The guide's limit of the ``condition_number``.
+ALIKE = 2.8
 
 
 def azimuth_apart(a, b):
@@ -57,13 +57,11 @@ def study(n_groups, n, *, known, scatter=None, seed=0, phi=(0.1, 0.9), **kwargs)
         *planes, _ = mechanisms(
             rng, axes, shape, n, swap=0.0 if known else 0.5, **options
         )
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", PoorFitWarning)
-            out = satsi.stress_tensor_arrays(
-                *planes,
-                fault_plane_probability=1.0 if known else 0.5,
-                **{"n_bootstrap": 300} | kwargs,
-            )
+        out = stress_of(
+            *planes,
+            fault_plane_probability=1.0 if known else 0.5,
+            **{"n_bootstrap": 300} | kwargs,
+        )
         names = ("s1", "s2", "s3")
         found = np.array(
             [directions(out[f"{k}_azimuth"], out[f"{k}_plunge"]) for k in names]
@@ -101,37 +99,23 @@ def test_phi_is_drawn_towards_the_middle():
     assert 0.03 < low.mean() < 0.12 and -0.12 < high.mean() < -0.03
 
 
-def test_the_warning_marks_uncertainties_that_are_too_small():
-    """Faults scattered about one plane: above `MAX_CONDITION_NUMBER` the
+def test_the_condition_number_marks_uncertainties_that_are_too_small():
+    """Faults scattered about one plane: above 2.8 the
     cones miss S1 or S3 in most groups, well below it they hold both."""
     errors, stated, condition, _ = study(
         300, 40, known=False, noise=5.0, scatter=(0.0, 50.0)
     )
     held = (errors <= stated)[:, [0, 2]].all(axis=1)
-    alike = condition > satsi.MAX_CONDITION_NUMBER
+    alike = condition > ALIKE
     assert alike.sum() > 30
     assert held[alike].mean() < 0.3
     assert held[condition < 1.4].mean() > 0.6
 
 
-def warned(planes, group=None) -> bool:
-    """Whether a warning says that the mechanisms are too alike: of one group,
-    or of a row of groups."""
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        if group is None:
-            satsi.stress_tensor_arrays(*planes, n_bootstrap=0)
-        else:
-            row = dict(groups=labels(group), neighbors=chain(8), n_bootstrap=0)
-            satsi.stress_field(tables(*planes), **row)
-    return any("are too alike" in str(w.message) for w in caught)
-
-
-@pytest.mark.parametrize("n_groups", [1, 8])
-def test_faults_of_one_direction_warn(n_groups):
-    """Faults within 5 degrees of one direction nearly always do, also where
-    the stress turns from group to group and their slips with it. Random ones
-    and those close to failure hardly ever do."""
+def test_faults_of_one_direction():
+    """A ``condition_number`` above 2.8 or a ``plane_spread`` below 18 marks
+    faults within 5 degrees of one direction nearly always, random ones and
+    those close to failure hardly ever."""
     rng = np.random.default_rng(4)
 
     def share(scatter, min_instability=0.0):
@@ -143,17 +127,12 @@ def test_faults_of_one_direction_warn(n_groups):
                 normals = normal / np.linalg.norm(normal)
                 normals = normals + np.radians(scatter) * rng.normal(size=(20, 3))
                 normals /= np.linalg.norm(normals, axis=1, keepdims=True)
-            axes, parts = random_axes(rng), []
-            for g in range(n_groups):
-                options = dict(normals=normals, min_instability=min_instability)
-                stress = turned(axes, 10 * g)
-                *planes, _ = mechanisms(
-                    rng, stress, 0.5, 20, noise=10.0, swap=0.5, **options
-                )
-                parts.append(planes)
-            planes = [np.concatenate(p) for p in zip(*parts, strict=True)]
-            group = None if n_groups == 1 else np.repeat(np.arange(n_groups), 20)
-            count += warned(planes, group)
+            options = dict(normals=normals, min_instability=min_instability)
+            *planes, _ = mechanisms(
+                rng, random_axes(rng), 0.5, 20, noise=10.0, swap=0.5, **options
+            )
+            out = stress_of(*planes, n_bootstrap=0)
+            count += out["condition_number"] > ALIKE or out["plane_spread"] < 18
         return count / 60
 
     assert share(0.0) >= 0.95 and share(5.0) >= 0.95
@@ -162,8 +141,8 @@ def test_faults_of_one_direction_warn(n_groups):
 
 def test_the_spread_of_the_planes():
     """Rows of six groups with the same stress. Faults that scatter by 15 degrees
-    about one direction give no warning, but a small ``plane_spread``, and a wrong
-    S1; those of any direction a large one, and the right S1."""
+    about one direction have a small ``plane_spread``, and a wrong S1; those of any
+    direction a large one, and the right S1."""
     rng = np.random.default_rng(8)
 
     def rows(scatter):
@@ -177,12 +156,10 @@ def test_the_spread_of_the_planes():
                 rng, axes, 0.5, 180, noise=8.0, swap=0.5, normals=normals
             )
             catalog, group = tables(*planes), np.repeat(np.arange(6), 30)
-            with warnings.catch_warnings():
-                warnings.simplefilter("error", PoorFitWarning)
-                field, _, _ = satsi.stress_field(
-                    catalog, groups=labels(group), neighbors=chain(6), n_bootstrap=0
-                )
-                whole, _ = satsi.stress_tensor(catalog, n_bootstrap=0)
+            field, _, _ = satsi.stress_field(
+                catalog, groups=labels(group), neighbors=chain(6), n_bootstrap=0
+            )
+            whole, _ = satsi.stress_tensor(catalog, n_bootstrap=0)
             s1 = directions(field["s1_azimuth"], field["s1_plunge"])
             errors = apart(s1, axes[0])
             yield whole["plane_spread"], field["plane_spread"].median(), errors.mean()
@@ -194,14 +171,14 @@ def test_the_spread_of_the_planes():
 
 
 @pytest.mark.parametrize("known", [True, False])
-def test_faults_that_suit_the_stress_do_not_warn(known):
+def test_faults_that_suit_the_stress(known):
     """Faults close to failure form two families in most stresses. They are
     less varied than random ones, yet the cones hold."""
     errors, stated, condition, _ = study(
         150, 40, known=known, noise=5.0, min_instability=0.9
     )
     assert ((errors <= stated)[:, :3].mean(axis=0) >= 0.86).all()
-    assert (condition > satsi.MAX_CONDITION_NUMBER).mean() < 0.1
+    assert (condition > ALIKE).mean() < 0.1
 
 
 @pytest.mark.parametrize(("size", "turn"), [(4, 0), (5, 10), (20, 10), (20, 30)])
@@ -212,14 +189,12 @@ def test_the_cones_of_a_field(size, turn):
     held = []
     for seed in range(25):
         truth, planes, group = field([size] * 8, turn, seed=seed)
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", PoorFitWarning)
-            stress, _, _ = satsi.stress_field(
-                tables(*planes),
-                groups=labels(group),
-                neighbors=chain(8),
-                n_bootstrap=300,
-            )
+        stress, _, _ = satsi.stress_field(
+            tables(*planes),
+            groups=labels(group),
+            neighbors=chain(8),
+            n_bootstrap=300,
+        )
         for k in range(3):
             name = f"s{k + 1}"
             found = directions(stress[f"{name}_azimuth"], stress[f"{name}_plunge"])

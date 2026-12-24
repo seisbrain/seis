@@ -23,7 +23,7 @@ from seis.core._uncertainty import standard_deviation
 from seis.core._warn import skip_events, warn_events
 from seis.core.select import usable_origins
 from seis.core.times import epoch_seconds
-from seis.source.satsi import DEFAULTS as SATSI
+from seis.source.satsi import SETTINGS as SATSI
 from seis.warnings import PoorFitWarning
 
 

@@ -42,13 +42,13 @@ $$
 P' = P + w_i \Big(\frac{1}{2} + \frac{d}{2\,\big(1 - w_s (1 - |d|)\big)} - P\Big),
 $$
 
-with $w_i = 0.5$ and $w_s$ = `instability_weight`. After each update the samples are drawn again, with the same random numbers. The updates stop after `max_iterations`, or when the probabilities change by less than 0.01 on average.
+with $w_i = 0.5$ and $w_s$ = `instability_weight`. After each update the samples are drawn again, with the same random numbers. The updates stop when the probabilities change by less than 0.01 on average, over the mechanisms whose group has a stress, or after 10.
 
 **Condition number.** The ratio of the largest to the smallest singular value of the equations of all mechanisms, on both nodal planes with the weights $P$ and $1 - P$: the square root of the ratio of the eigenvalues of the normal equations, as [ISOLA's](isola.qmd) is. The unknowns are the parts of the stress along five orthogonal tensors of equal size, so the number does not depend on the coordinates. It is 1 where the planes constrain every part of the stress equally, and grows where their directions are alike.
 
-**Faults of one direction.** A second measure asks whether one plane would do for all faults: the angle between the direction that suits the mechanisms best and the nearer normal of the two nodal planes of each, as the root mean square of its sine. The result has it as `plane_spread`, and below 18° there is a warning. The slip has no part in it, so it also works for a whole region in which the stress, and with it the slip, changes from place to place.
+**Faults of one direction.** A second measure asks whether one plane would do for all faults: the angle between the direction that suits the mechanisms best and the nearer normal of the two nodal planes of each, as the root mean square of its sine. The result has it as `plane_spread`. The slip has no part in it, so it also works for a whole region in which the stress, and with it the slip, changes from place to place.
 
-**No stress.** Fewer than three different mechanisms do not determine a stress, nor do mechanisms whose slips cancel out, such as each beside its opposite: what remains is rounding error. Both are an error, and a bootstrap sample whose slips cancel out is left out.
+**No stress.** Fewer than three different mechanisms do not determine a stress, nor do mechanisms whose slips cancel out, such as each beside its opposite: what remains is rounding error. Both are an error in `stress_tensor` and a group without a stress in `stress_field`, and a bootstrap sample whose slips cancel out is left out.
 
 ### Many groups at once {#many-groups}
 
@@ -64,7 +64,7 @@ smallest, with $\mathbf{t}$ the right side of the first equation, over all pairs
 
 **Uncertainties.** Each sample draws from the mechanisms of all groups together, as many as there are, where a group of one kind (below) counts as one. It then repeats the inversion with the same `damping`. This alone would show the scatter of the mechanisms, but not that the damping draws each stress toward those of its neighbours, away from the truth. To damp by $\lambda$ is to expect that the stresses of neighbours differ by a random amount, whose variance in each of the five elements is that of the slips over $\lambda$ [@wahba1983]. So each sample also draws such differences between neighbours, with the variance of the slips from the misfit of the predictions. With a strong damping they are small, and with a weak one the mechanisms of the group decide.
 
-**Groups of one kind of mechanism.** The mechanisms of one fault, or of a tight cluster, all miss the stress in the same way ([below](#alike-mechanisms)). Drawn one by one, they would give a small uncertainty around a wrong stress, and as each one left out is predicted well by its likes, the damping would come out too weak for the neighbours to help. So where the mean of the moment tensors of a group, each of size 1, has a size of 0.87 or more, its mechanisms are drawn, and left out, all together. In the samples without them only the neighbours decide, and the uncertainty then spans both answers. If all its neighbours are empty, the uncertainty is near 80°: one fault does not determine a stress. A group without neighbours, or the only one with mechanisms, has nothing else, so its mechanisms are drawn one by one, and it gets the warning of `stress_tensor`.
+**Groups of one kind of mechanism.** The mechanisms of one fault, or of a tight cluster, all miss the stress in the same way ([below](#alike-mechanisms)). Drawn one by one, they would give a small uncertainty around a wrong stress, and as each one left out is predicted well by its likes, the damping would come out too weak for the neighbours to help. So where the mean of the moment tensors of a group, each of size 1, has a size of 0.87 or more, its mechanisms are drawn, and left out, all together. In the samples without them only the neighbours decide, and the uncertainty then spans both answers. A group connected with no other that has mechanisms has nothing else, so its mechanisms are drawn one by one.
 
 The limit is just above what an ordinary volume reaches. Two conjugate sets of faults, in equal numbers and best oriented in the stress, have a mean of size $1/\sqrt{1 + \mu^2}$, which is 0.86 at a friction $\mu$ of 0.6, and scatter makes it smaller. Such mechanisms know the stress, and are drawn one by one. No limit tells all cases apart:
 
@@ -87,7 +87,7 @@ Mechanisms were made from random stress tensors: faults slip along the shear tra
 
 **`phi`.** The shear traction is not equal on all faults, as the inversion takes it to be, and this draws `phi` toward 0.5. More mechanisms do not help, and `phi_uncertainty` does not include it. For 100 mechanisms with errors of 5° on random planes, `phi` comes out 0.07 too large at 0.1, right at 0.5 and 0.07 too small at 0.9; with known faults, whose uncertainty is only 0.05, the interval then holds the truth in 13 to 32 % of the groups away from 0.5, and with either plane in 82 to 97 %.
 
-It is worse where the faults are all close to failure (instability above 0.9) and either plane may be the fault: `phi` comes out 0.17 too large on average, and 0.31 for a true 0.5. SHmax, which depends on `phi`, is then held in 67 to 80 % of the groups. With `max_iterations=10` the excess falls to 0.09 (0.14 for 0.5) and the error of S1 from 4.1° to 2.6°. The iterations help less if the faults are less close to failure: for an instability above 0.7, from 0.21 to 0.18.
+It is worse where the faults are all close to failure (instability above 0.9) and either plane may be the fault: `phi` comes out 0.17 too large on average, and 0.31 for a true 0.5. SHmax, which depends on `phi`, is then held in 67 to 80 % of the groups. With `choose_planes=True` the excess falls to 0.09 (0.14 for 0.5) and the error of S1 from 4.1° to 2.6°. This helps less if the faults are less close to failure: for an instability above 0.7, from 0.21 to 0.18.
 
 **Misfit.** The mean misfit angle grows with the errors of the mechanisms. For 50 mechanisms of one stress on random planes:
 
@@ -95,6 +95,17 @@ It is worse where the faults are all close to failure (instability above 0.9) an
 |---|---|---|---|---|
 | Faults known | 4° | 12° | 21° | 41° |
 | Either plane | 19° | 23° | 28° | 44° |
+
+**Two stresses in one group.** 200 groups for each row, faults of random directions, S1 and S3 horizontal, `phi` from 0.3 to 0.7 and either plane given; medians. The second stress is the first turned by 30° about the vertical, and "holds" is how often the 95 % uncertainty of S1 holds that of one of the two:
+
+| Error of the mechanisms | Group | Misfit | Uncertainty of S1 | Condition number | `plane_spread` | Holds |
+|---|---|---|---|---|---|---|
+| 10° | 40 of one stress | 29° | 13° | 1.3 | 34° | 98 % |
+| | 40 of each | 38° | 11° | 1.2 | 36° | 15 % |
+| 15° | 40 of one stress | 37° | 16° | 1.3 | 35° | 96 % |
+| | 40 of each | 44° | 13° | 1.2 | 36° | 34 % |
+
+Nothing but the misfit differs, and that is as large for one stress and larger errors.
 
 ### Alike mechanisms
 
@@ -117,15 +128,15 @@ Where the faults have one or two directions, the inversion finds a stress that e
 | | 2 to 2.8 | 34 % | 38 % | 8° | 30 % | 10 % | 20° |
 | | above 2.8 | 46 % | 15 % | 15° | 9 % | 5 % | 22° |
 
-So a warning means that the uncertainties are most likely wrong, but no warning does not mean that they are right: below 2.8 too, a group of one or two narrow families of faults needs a wide margin, unless the two families are those that the stress itself would choose. With five mechanisms, the number often exceeds 2.8 for varied faults as well; their uncertainties are then wide and still hold the truth.
+So above 2.8 the uncertainties are most likely wrong, but below it they are not always right: a group of one or two narrow families of faults needs a wide margin, unless the two families are those that the stress itself would choose. With five mechanisms, the number often exceeds 2.8 for varied faults as well; their uncertainties are then wide and still hold the truth.
 
 The usual measure of variety, the RMS rotation of the mechanisms from their average (`mech_rms` in pySATSI), was tried first and separates these cases less well: faults close to failure in the stress differ from their average by only 25° to 30° and give the right answer, while faults about two directions can differ by 50° and do not.
 
 #### Faults of one direction {#one-direction}
 
-The condition number misses many groups whose faults have nearly one direction, so the spread of the nodal planes about their best common direction is judged too. The share of 200 groups that warn by either, for 10, 20 and 50 mechanisms with errors of 5° or 10° and either plane given, and in how many of those of 20 the uncertainties hold S1 and S3:
+The condition number misses many groups whose faults have nearly one direction, so look at the spread of the nodal planes about their best common direction too. The share of 200 groups with a `condition_number` above 2.8 or a `plane_spread` below 18°, for 10, 20 and 50 mechanisms with errors of 5° or 10° and either plane given, and in how many of those of 20 the uncertainties hold S1 and S3:
 
-| Faults | Warned: 10 | 20 | 50 | Held (20) |
+| Faults | Marked: 10 | 20 | 50 | Held (20) |
 |---|---|---|---|---|
 | All in one direction | 100 % | 100 % | 100 % | 2 % |
 | Within about 5° of it | 98 % | 98 % | 100 % | 4 % |
@@ -136,7 +147,7 @@ The condition number misses many groups whose faults have nearly one direction, 
 | Instability above 0.9 | 10 % | 2 % | 0 % | 92 % |
 | Instability above 0.95 | 41 % | 23 % | 16 % | 96 % |
 
-Faults that scatter by 15° cannot be told from faults that are all close to failure, for which the stress is right. Those are of two families, 60° apart, and halfway between them lies a direction from which each mechanism has a nodal plane only about 15° away. Of the measures tried, among them the length of the mean moment tensor, none caught more than a fifth of the groups of 20 with a scatter of 15° without a false warning for more than 5 % of some kind of varied faults. With three to five mechanisms, 12 to 42 % of the groups of random faults warn as well: so few can have one direction by chance.
+Faults that scatter by 15° cannot be told from faults that are all close to failure, for which the stress is right. Those are of two families, 60° apart, and halfway between them lies a direction from which each mechanism has a nodal plane only about 15° away. Of the measures tried, among them the length of the mean moment tensor, none caught more than a fifth of the groups of 20 with a scatter of 15° without marking more than 5 % of some kind of varied faults. With three to five mechanisms, 12 to 42 % of the groups of random faults are marked as well: so few can have one direction by chance.
 
 ### Fields of stress {#fields}
 
@@ -162,7 +173,7 @@ Fields of 6 by 6 cells of a known stress, with 4 or 20 mechanisms in a cell on a
 
 **A change with time.** SHmax turned everywhere at a time break, in regions of 4 by 4 cells with one stress before and one after, S2 vertical, `phi` from 0.2 to 0.8, errors of 10° and either plane given, 40 regions for each row. "Held" is the share of the cells whose 95 % uncertainty holds SHmax, and "cells that show a change" are those whose change is larger than its uncertainty:
 
-| Mechanisms in each period | SHmax turned by | Change found | Held | Cells that show a change | `damp_time=True`: change found | Held |
+| Mechanisms in each period | SHmax turned by | Change found | Held | Cells that show a change | Periods drawn together: change found | Held |
 |---|---|---|---|---|---|---|
 | 50 | 0° | 1° | 98 % | 4 % | 0° | 99 % |
 | | 10° | 10° | 97 % | 48 % | 0° | 55 % |
@@ -174,13 +185,13 @@ Fields of 6 by 6 cells of a known stress, with 4 or 20 mechanisms in a cell on a
 | | 10° | 11° | 99 % | 99 % | 3° | 79 % |
 | | 20° | 20° | 95 % | 100 % | 13° | 89 % |
 
-With `damp_time=True`, a cell has up to four neighbours in space, with the same stress, and one in time, with another. The one damping that predicts best is then strong, and hides the change, so the periods stand apart by default. Larger cells hide less of it: with 2 by 2 cells and errors of 8°, a turn of 20° came out as 14° with 100 mechanisms in each period and 16° with 300, held in 85 %. What `damp_time=True` gives in return are uncertainties that are about a quarter narrower where the stress is steady. A weaker tie across time is not offered: with a tenth of the damping, 20° came out as 15°.
+Drawn together, a cell has up to four neighbours in space, with the same stress, and one in time, with another. The one damping that predicts best is then strong, and hides the change, so the periods stand apart. Larger cells hide less of it: with 2 by 2 cells and errors of 8°, a turn of 20° came out as 14° with 100 mechanisms in each period and 16° with 300, held in 85 %. What this gives in return are uncertainties that are about a quarter narrower where the stress is steady; there, leave out `time_breaks`, which puts all mechanisms of a place in one cell. A weaker tie across time is not offered: with a tenth of the damping, 20° came out as 15°.
 
 **Cells of one fault.** In fields that turn by 5° from cell to cell, 6 of the 36 cells had 40 mechanisms of one fault, and the others 20 of varied faults. In the cells of one fault, the uncertainties held each of S1, S2 and S3 in 97 to 99 % of the cases with errors of 5° or 10°, with an error of S1 of 8° to 9° and an uncertainty of 16° to 18°. With errors of 15° they held them in 12 to 19 % (all three at once in 5 %), with an error of 24° and an uncertainty of 9°. Each such cell alone, as in `stress_tensor`, is 31° wrong, and its uncertainty of 3° to 8° holds an axis in 0 to 8 %. This help comes from neighbours with other faults.
 
-**A region of one fault direction.** If the faults of every cell have about the same direction, all are wrong alike, and the uncertainties do not show it. In 40 fields for each row and error, with `phi` from 0.2 to 0.8, 20 mechanisms in a cell, a stress that turns by 5° from cell to cell, and errors of 5° or 10°, held for each axis as above:
+**A region of one fault direction.** If the faults of every cell have about the same direction, all are wrong alike, and the uncertainties do not show it. In 40 fields for each row and error, with `phi` from 0.2 to 0.8, 20 mechanisms in a cell, a stress that turns by 5° from cell to cell, and errors of 5° or 10°, held for each axis as above; "marked" are the regions whose mechanisms together have a `condition_number` above 2.8 or a `plane_spread` below 18°:
 
-| Faults | Held | Error of S1 | Fields with a warning |
+| Faults | Held | Error of S1 | Regions marked |
 |---|---|---|---|
 | All in one direction | 13 to 18 % | 27° | 100 % |
 | Within about 5° of it | 3 to 34 % | 24° to 26° | 100 % |
@@ -190,13 +201,13 @@ With `damp_time=True`, a cell has up to four neighbours in space, with the same 
 | Random | 98 to 99 % | 3° | none |
 | Close to failure (instability above 0.7 to 0.95) | 96 to 100 % | 2° to 5° | none |
 
-Where the stress is the same in all cells, the damping is stronger and the uncertainties are smaller: with faults within 10° of one direction they held an axis in 5 to 13 % of the cells. So no warning does not mean that the faults vary enough ([why](#one-direction)).
+Where the stress is the same in all cells, the damping is stronger and the uncertainties are smaller: with faults within 10° of one direction they held an axis in 5 to 13 % of the cells. So a region that is not marked can still have faults that vary too little ([why](#one-direction)).
 
 The `plane_spread` of the whole region tells more. In 1320 regions of 3 by 4 cells with 60, 200 or 600 mechanisms spread over them at random, errors of 8° and `phi` from 0.2 to 0.8, half with one stress and half with one that turns by 5° from cell to cell, the median error of S1 and SHmax, and the share of the cells that held them:
 
 | `plane_spread` of the region | S1 wrong by | Held | SHmax wrong by | Held | Close to failure: S1 wrong by | Held |
 |---|---|---|---|---|---|---|
-| below 18° (warned) | 22° | 14 % | 16° | 22 % | | |
+| below 18° | 22° | 14 % | 16° | 22 % | | |
 | 18° to 24° | 22° | 20 % | 11° | 33 % | 2° | 99 % |
 | 24° to 30° | 10° | 53 % | 7° | 51 % | 4° | 97 % |
 | 30° to 33° | 6° | 65 % | 5° | 66 % | 9° | 98 % |
@@ -228,9 +239,9 @@ The crate's `PORTING.md` lists all of them, each with its reason and test. Those
 - **Uncertainty of an axis:** pySATSI gives the differences in azimuth and in plunge between the average and one sample. seis gives the angle between them.
 - **Misfit angles:** with more than 16 mechanisms, pySATSI writes the misfit angles in another order than the mechanisms, so most stand beside the wrong mechanism. Its published example has the same angles as seis, in another order. seis also gives the misfit in the average stress, not in that of the first sample.
 - **SHmax near 135°:** pySATSI averages the samples as if 134° and 316° were far apart, though they are nearly the same direction, and its average can then be wrong by tens of degrees.
-- **Iterations:** in pySATSI, the last update of the probabilities no longer changes the stress. In seis it does, so `max_iterations=k` gives the stress of pySATSI's `niterations=k + 1`.
+- **Iterations:** in pySATSI, the last update of the probabilities no longer changes the stress. In seis it does, so `k` updates give the stress of pySATSI's `niterations=k + 1`.
 - **Damping:** the differences between neighbours are those of the whole tensor, which do not depend on the directions of north and east. pySATSI's leave out one element of the diagonal, and its `damp_param` enters by its fourth power, so `damping` is about `damp_param**4`.
-- **Time breaks:** pySATSI draws the stresses before and after one together, as those of neighbouring cells. seis keeps the periods apart, as a change with time comes out too small otherwise ([numbers](#fields)); `damp_time=True` draws them together.
+- **Time breaks:** pySATSI draws the stresses before and after one together, as those of neighbouring cells. seis keeps the periods apart, as a change with time comes out too small otherwise ([numbers](#fields)).
 - **Cells with few mechanisms:** pySATSI leaves out cells with fewer than 15 (`minev`). seis takes all, as the damping holds them and the uncertainty tells how well they are known.
 - **Depth layers:** with three layers or more, pySATSI 0.2.6 writes the numbers of the middle ones into its column of the time.
 

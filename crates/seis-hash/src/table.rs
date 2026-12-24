@@ -207,6 +207,12 @@ impl TakeoffTable {
             for (idel, v) in col.into_iter().enumerate() {
                 angles[[idel, idep]] = v;
             }
+            if relative[idep] == 0.0 && slow.iter().all(|s| *s >= pmax) {
+                // Nothing is faster than the top: the first arrival from a
+                // source there runs along it.
+                let mut column = angles.column_mut(idep);
+                column.mapv_inplace(|v| if v.is_nan() { 90.0 } else { v });
+            }
         }
         if distances[0] == 0.0 {
             // straight up at zero range
@@ -423,6 +429,21 @@ mod tests {
         // Rays are sampled in ray parameter, so near-horizontal rays are
         // sparse; 0.5 degrees covers the grid used here.
         assert!(worst < 0.5, "{worst}");
+        // Along the top from a source there, and so from any depth between.
+        assert!(table.angles().column(0).iter().skip(1).all(|&a| a == 90.0));
+        let (angle, _) = table.takeoff(30.0, 1.0).unwrap();
+        assert!(angle > 85.0 && angle < 90.0, "{angle}");
+    }
+
+    #[test]
+    fn a_fast_layer_between_slower_ones_is_no_half_space() {
+        // At 40 km the ray along the fast layer arrives before the one along
+        // the top (8.5 and 10 s); HASH's table has neither.
+        let z = [0.0, 5.0, 5.0, 15.0, 15.0, 100.0];
+        let v = [4.0, 4.0, 6.0, 6.0, 3.5, 3.5];
+        let table = build(&z, &v, &TableGrid::default()).unwrap();
+        assert!(table.angles().column(0).iter().skip(1).all(|a| a.is_nan()));
+        assert!(table.takeoff(40.0, 1.0).is_none());
     }
 
     #[test]

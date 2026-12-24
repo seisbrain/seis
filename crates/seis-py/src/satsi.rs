@@ -2,8 +2,7 @@
 //! ``seis-satsi``).
 //!
 //! ``stress_tensor`` inverts one group of mechanisms: the float64 columns
-//! ``strike``, ``dip``, ``rake`` and, optionally, one probability of the
-//! plane given for each are read as views without a copy. ``stress_field``
+//! ``strike``, ``dip`` and ``rake`` are read as views without a copy. ``stress_field``
 //! inverts many groups at once, given the int64 number of the group of each
 //! mechanism and the pairs of neighbours. Parameters are
 //! keyword arguments (``**params``); those left ``None`` take the Rust
@@ -26,7 +25,7 @@ use crate::common::{
 };
 
 settings! { Params {
-    fault_plane_probability, n_bootstrap, confidence_level, seed, "max_iterations" => n_iterations,
+    fault_plane_probability, choose_planes, n_bootstrap, confidence_level, seed,
     instability_weight, friction,
 } }
 
@@ -92,15 +91,15 @@ fn plane_columns(py: Python<'_>, planes: Planes) -> PyResult<Bound<'_, PyDict>> 
 /// ``tensor`` (QuakeML's order, tension positive, ``S1 - S3 = 1``), the axes
 /// (``s1_azimuth``, ``s1_plunge``, ``s1_uncertainty``, ...),
 /// ``shmax_azimuth``, ``phi``, their uncertainties, ``confidence_level``,
-/// ``misfit_angle``, ``condition_number`` and ``plane_spread`` (degrees, how far
-/// the faults are from having one direction), and dicts of the columns of
-/// ``planes`` (one row per mechanism) and, with ``samples``, of ``samples``
-/// (one row per sample). ``probabilities`` holds one
-/// ``fault_plane_probability`` per mechanism.
+/// ``misfit_angle``, ``condition_number``, ``plane_spread`` (degrees, how far
+/// the faults are from having one direction) and ``converged``, and dicts of the
+/// columns of ``planes`` (one row per mechanism) and, with ``samples``, of ``samples``
+/// (one row per sample). ``_n_iterations`` is the most updates of the
+/// probabilities with ``choose_planes``, for the comparison with pySATSI.
 #[pyfunction]
 #[pyo3(signature = (
-    strike, dip, rake, probabilities=None, *, samples=false, _debug_input_addresses=false,
-    **params
+    strike, dip, rake, *, samples=false, _n_iterations=None,
+    _debug_input_addresses=false, **params
 ))]
 #[allow(clippy::too_many_arguments)]
 fn stress_tensor<'py>(
@@ -108,23 +107,21 @@ fn stress_tensor<'py>(
     strike: &Bound<'py, PyAny>,
     dip: &Bound<'py, PyAny>,
     rake: &Bound<'py, PyAny>,
-    probabilities: Option<&Bound<'py, PyAny>>,
     samples: bool,
+    _n_iterations: Option<usize>,
     _debug_input_addresses: bool,
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let p = self::params(params, "stress_tensor")?;
+    let mut p = self::params(params, "stress_tensor")?;
+    p.n_iterations = _n_iterations.unwrap_or(p.n_iterations);
     let mut a = Addresses::new(_debug_input_addresses);
     let strike = array_arg(strike, "strike")?;
     let dip = array_arg(dip, "dip")?;
     let rake = array_arg(rake, "rake")?;
-    let name = "fault_plane_probability";
-    let each = probabilities.map(|x| array_arg(x, name)).transpose()?;
     let mechanisms = Mechanisms {
         strike: a.view(&strike, "strike")?,
         dip: a.view(&dip, "dip")?,
         rake: a.view(&rake, "rake")?,
-        fault_plane_probability: a.view_opt(&each, name)?,
     };
     let (o, samples) = detach(py, || invert(&mechanisms, &p, samples))?.map_err(value_error)?;
 
@@ -145,6 +142,7 @@ fn stress_tensor<'py>(
         .put_value("misfit_angle", s.misfit_angle)?
         .put_value("condition_number", s.condition_number)?
         .put_value("plane_spread", s.plane_spread)?
+        .put_value("converged", o.converged)?
         .put_value("planes", plane_columns(py, o.planes)?)?;
     if let Some(columns) = samples {
         let samples = Columns::new(py);
@@ -162,10 +160,8 @@ fn stress_tensor<'py>(
 /// ``damping`` the one that predicts best is taken. A dict of the columns of
 /// ``stress`` (one row per group with mechanisms; the values of
 /// ``stress_tensor``), ``planes`` (one per mechanism) and ``trade_off`` (one
-/// per damping tried), the value ``damping``, and the columns
-/// ``shared_condition_number`` and ``shared_plane_spread`` (for each row of
-/// ``stress``, of the mechanisms of its group and of all that are connected
-/// with it). A ``ValueError`` about one group has its number as ``group``.
+/// per damping tried), and the values ``damping`` and ``converged``. A
+/// ``ValueError`` about one group has its number as ``group``.
 #[pyfunction]
 #[pyo3(signature = (
     strike, dip, rake, group, n_groups, neighbors, damping=None, *,
@@ -195,7 +191,6 @@ fn stress_field<'py>(
         strike: a.view(&strike, "strike")?,
         dip: a.view(&dip, "dip")?,
         rake: a.view(&rake, "rake")?,
-        fault_plane_probability: None,
     };
     let groups = Groups {
         group: a.view(&group, "group")?,
@@ -255,8 +250,7 @@ fn stress_field<'py>(
         .put_value("planes", plane_columns(py, o.planes)?)?
         .put_value("trade_off", trade_off.into_dict())?
         .put_value("damping", o.damping)?
-        .put("shared_condition_number", o.shared_condition_number)?
-        .put("shared_plane_spread", o.shared_plane_spread)?;
+        .put_value("converged", o.converged)?;
     let dict = cols.into_dict();
     a.attach(&dict)?;
     Ok(dict)

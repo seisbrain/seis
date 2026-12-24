@@ -123,6 +123,14 @@ def check_settings(
     return {k: v for k, v in settings.items() if v is not None}
 
 
+def check_given(options: Mapping[str, Any]) -> None:
+    """Error for an option that is None, of the ``options`` that have another
+    default: None is not the default, as it is in ``settings``."""
+    for name, value in options.items():
+        if value is None:
+            raise ValueError(f"{name}: must be given, got None")
+
+
 def takes_settings[**P, R](
     known: Container[str],
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
@@ -164,4 +172,10 @@ def reject_unknown(
         raise TypeError(message if hint is None else f"{message}: {hint}")
 
 
-__all__ = ["Defaults", "check_settings", "reject_unknown", "takes_settings"]
+__all__ = [
+    "Defaults",
+    "check_given",
+    "check_settings",
+    "reject_unknown",
+    "takes_settings",
+]

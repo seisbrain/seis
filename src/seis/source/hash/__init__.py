@@ -1,39 +1,16 @@
 """
-HASH (Hardebeck & Shearer) focal mechanisms from P-wave polarities and,
-optionally, S/P amplitude ratios. See
-`focal_mechanisms()` for catalogs (ObsPy, pydantic or event
-tables) and `focal_mechanisms_arrays()` for plain arrays;
-`focal_mechanism_inputs()` gives the arrays of a catalog, and `io` reads
-HASH's own input files. The environment
-variable ``SEIS_HASH_KERNEL`` selects the grid-search build and is read
-once per process; see `kernel()`.
+HASH (Hardebeck & Shearer, 2002, 2003): focal mechanisms from P-wave
+polarities and, optionally, S/P amplitude ratios.
+
+`focal_mechanisms()` takes a catalog and gives one back; `SETTINGS` has the
+names and defaults of its rarely used ``settings``. `seis.source.hash.io` reads
+HASH's own files, and `seis.source.hash.legacy` has HASH v1.2 with its errors.
 """
 
-from seis.source.hash import io
-from seis.source.hash.core import (
-    DEFAULTS,
-    LIMITS,
-    STATUS,
-    TakeoffTable,
-    focal_mechanism_inputs,
-    focal_mechanisms,
-    focal_mechanisms_arrays,
-    kernel,
-    takeoff_table,
-)
+from seis.source.hash import io, legacy
+from seis.source.hash.core import SETTINGS, focal_mechanisms
 
 #: What to cite for anything used from this package (`seis.citations`).
 __cite__ = ("hardebeck2002", "hardebeck2003", "hardebeck2008hash")
 
-__all__ = [
-    "DEFAULTS",
-    "LIMITS",
-    "STATUS",
-    "TakeoffTable",
-    "focal_mechanism_inputs",
-    "focal_mechanisms",
-    "focal_mechanisms_arrays",
-    "io",
-    "kernel",
-    "takeoff_table",
-]
+__all__ = ["SETTINGS", "focal_mechanisms", "io", "legacy"]

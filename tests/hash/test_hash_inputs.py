@@ -1,4 +1,4 @@
-"""focal_mechanism_inputs: the arrays focal_mechanisms runs on, as numbers."""
+"""What `focal_mechanisms()` gives the engine: the arrays it runs on."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import numpy as np
 import obspy
 import pandas as pd
 import pytest
-from hash_helpers import add_arrivals, sp_ratios, true_origins
+from hash_helpers import add_arrivals, engine_calls, sp_ratios, true_origins
 from obspy.core.event import Event, Origin, Pick, WaveformStreamID
 from shared import make_synthetic
 
@@ -18,12 +18,7 @@ from seis.core.geo import gps2dist_azimuth
 from seis.core.tables import to_tables
 from seis.core.velocity import layered_model
 from seis.source import double_couple_tensor
-from seis.source.hash import core as hash_core
-from seis.source.hash import (
-    focal_mechanism_inputs,
-    focal_mechanisms,
-    focal_mechanisms_arrays,
-)
+from seis.source.hash import focal_mechanisms, legacy
 from seis.warnings import EventSkippedWarning
 
 MECHANISM = (30.0, 60.0, 90.0)
@@ -41,20 +36,25 @@ def _quiet(f, *args, **kw):
         return f(*args, **kw)
 
 
+def _inputs(*args, function=focal_mechanisms, **kw):
+    """The arguments that a run of ``function`` gives the engine, by name."""
+    with engine_calls() as calls:
+        _quiet(function, *args, **({"n_trials": 1} | kw))
+    ((inputs, _),) = calls
+    return inputs
+
+
 @pytest.mark.parametrize("rays", ["tables", "given"])
-def test_inputs_give_the_catalog_result(dataset, rays):
-    """focal_mechanisms is focal_mechanisms_arrays on these inputs: the
-    planes and the QuakeML statistics of the catalog are the arrays'."""
+def test_the_result_is_the_engines(dataset, rays):
+    """The planes and the statistics of the catalog are the engine's."""
     models = (dataset.inventory, dataset.model) if rays == "tables" else ()
     ratios = sp_ratios(dataset, double_couple_tensor(*MECHANISM, 1.0))
-    kw = dict(n_trials=5, seed=3)
-    inputs = focal_mechanism_inputs(dataset.catalog, *models, sp_ratios=ratios)
-    out = focal_mechanisms_arrays(**inputs, **kw)
-    tables = focal_mechanisms(
-        to_tables(dataset.catalog), *models, sp_ratios=ratios, **kw
-    ).focal_mechanisms
+    with engine_calls() as calls:
+        tables = focal_mechanisms(
+            to_tables(dataset.catalog), *models, sp_ratios=ratios, n_trials=5, seed=3
+        ).focal_mechanisms
+    ((inputs, out),) = calls
     ids = [str(e.resource_id) for e in dataset.catalog]
-    assert list(out["event_id"]) == ids
     assert inputs["use_sp_ratios"] is True
     assert (inputs["polarity"] == 0).any()
     assert np.isfinite(inputs["log_sp_ratio"]).all()
@@ -65,65 +65,46 @@ def test_inputs_give_the_catalog_result(dataset, rays):
     # one solution per event here
     sol = out["solution_event"]
     assert list(sol) == list(range(len(ids)))
-    np.testing.assert_array_equal(tables["strike_1"], out["strike"])
-    np.testing.assert_array_equal(tables["rake_1"], out["rake"])
-    np.testing.assert_array_equal(tables["azimuthal_gap"], out["azimuthal_gap"])
-    np.testing.assert_array_equal(tables["station_polarity_count"], out["n_polarities"])
-    np.testing.assert_array_equal(tables["misfit"], out["misfit_fraction"])
-    np.testing.assert_array_equal(
-        tables["station_distribution_ratio"], out["station_distribution_ratio"]
-    )
+    assert list(tables["event_id"]) == ids
+    for column, name in (
+        ("strike_1", "strike"),
+        ("rake_1", "rake"),
+        ("azimuthal_gap", "azimuthal_gap"),
+        ("station_polarity_count", "n_polarities"),
+        ("misfit", "misfit_fraction"),
+        ("station_distribution_ratio", "station_distribution_ratio"),
+        ("quality", "solution_quality"),
+        ("probability", "probability"),
+        ("n_acceptable", "n_acceptable"),
+    ):
+        np.testing.assert_array_equal(tables[column], out[name])
 
 
 def test_inputs_follow_the_selection(dataset):
-    """Skipped events are left out (with the warning), polarities only
-    without sp_ratios, and the keywords are checked."""
+    """Skipped events are left out (with the warning), and polarities only
+    without sp_ratios."""
     cat = to_catalog(dataset.catalog)
     cat[1].preferred_origin().depth = 500_000.0
+    models = (dataset.inventory, dataset.model)
     with pytest.warns(EventSkippedWarning, match="below the takeoff tables"):
-        inputs = focal_mechanism_inputs(cat, dataset.inventory, dataset.model)
-    assert len(inputs["event_id"]) == 3 == len(inputs["offsets"]) - 1
-    assert str(cat[1].resource_id) not in set(inputs["event_id"])
+        focal_mechanisms(cat, *models, n_trials=1)
+    inputs = _inputs(cat, *models)
+    assert len(inputs["depth"]) == 3 == len(inputs["offsets"]) - 1
     assert inputs["use_sp_ratios"] is False
     assert set(np.unique(inputs["polarity"])) <= {-1, 1}
-    with pytest.raises(ValueError, match="stations are needed"):
-        focal_mechanism_inputs(cat, velocity_models=dataset.model)
-    with pytest.raises(ValueError, match="max_station_distance"):
-        focal_mechanism_inputs(cat, max_station_distance=float("nan"))
-    # the takeoff table reaches max_station_distance
-    far = _quiet(
-        focal_mechanism_inputs,
-        cat,
-        dataset.inventory,
-        dataset.model,
-        max_station_distance=400.0,
-    )
-    assert far["tables"][0].distances[-1] >= 400.0
-
-
-def test_event_id_labels_are_checked(dataset):
-    inputs = _quiet(focal_mechanism_inputs, dataset.catalog)
-    labels = np.arange(len(inputs["event_id"]))
-    out = focal_mechanisms_arrays(**(inputs | {"event_id": labels}), n_trials=1)
-    assert list(out["event_id"]) == list(labels)
-    for bad in (labels[:-1], labels.reshape(-1, 1)):
-        with pytest.raises(ValueError, match="event_id: one label per event"):
-            focal_mechanisms_arrays(**(inputs | {"event_id": bad}), n_trials=1)
-    plain = {k: v for k, v in inputs.items() if k != "event_id"}
-    assert "event_id" not in focal_mechanisms_arrays(**plain, n_trials=1)
+    # the takeoff tables reach max_station_distance
+    far = _inputs(cat, *models, max_station_distance=400e3)
+    assert far["tables"][0].distances[-1] >= 400e3
 
 
 def test_models_may_be_files(dataset, tmp_path):
-    """velocity_models takes what focal_mechanisms takes: files too."""
     path = tmp_path / "model.csv"
     sio.write_velocity_model(dataset.model, path)
-    from_file = focal_mechanism_inputs(dataset.catalog, dataset.inventory, path)
-    given = focal_mechanism_inputs(dataset.catalog, dataset.inventory, dataset.model)
+    from_file = _inputs(dataset.catalog, dataset.inventory, path)
+    given = _inputs(dataset.catalog, dataset.inventory, dataset.model)
     np.testing.assert_array_equal(
         from_file["tables"][0].angles, given["tables"][0].angles
     )
-    with pytest.raises(ValueError, match="at least one velocity model"):
-        focal_mechanism_inputs(dataset.catalog, dataset.inventory, [])
 
 
 def _drivers_flat_earth(qlat, qlon, flat, flon):
@@ -143,12 +124,12 @@ def _drivers_flat_earth(qlat, qlon, flat, flon):
     return distance.astype(np.float64) * 1000.0, azimuth.astype(np.float64)
 
 
-def test_station_distances_and_azimuths_are_geodesic(monkeypatch):
+def test_station_distances_and_azimuths_are_geodesic():
     """
     With takeoff tables, the distance and azimuth of each station are the
     WGS84 geodesic's (Karney's, `seis.core.geo.gps2dist_azimuth`), not
-    those of the flat earth of HASH's sample drivers, also with
-    `legacy_hash_v12` (PORTING.md deviation 22).
+    those of the flat earth of HASH's sample drivers, also in `legacy`
+    (PORTING.md deviation 22).
     """
     lat0, lon0 = 34.213, -118.537  # the 1994 Northridge epicentre
     n = 40
@@ -182,17 +163,9 @@ def test_station_distances_and_azimuths_are_geodesic(monkeypatch):
     # The rows shuffled, so each pick must find its own station's coordinates.
     shuffled = stations.iloc[np.random.default_rng(0).permutation(n)]
     catalog = obspy.Catalog([event])
-    inputs = focal_mechanism_inputs(catalog, shuffled, model)
-    # What focal_mechanisms gives the engine with legacy_hash_v12.
-    engine = {}
-
-    def spy(**kw):
-        engine.update(kw)
-        return focal_mechanisms_arrays(**kw)
-
-    monkeypatch.setattr(hash_core, "focal_mechanisms_arrays", spy)
-    legacy = dict(legacy_hash_v12=True, n_trials=1, max_station_distance=250e3)
-    _quiet(focal_mechanisms, catalog, shuffled, model, **legacy)
+    inputs = _inputs(catalog, shuffled, model)
+    options = dict(function=legacy.focal_mechanisms, max_station_distance=250e3)
+    engine = _inputs(catalog, shuffled, model, **options)
     assert engine["legacy_hash_v12"] is True
 
     # The observations are in pick order, which is station order here.

@@ -30,9 +30,7 @@ def setup(case, size):
 
 
 def run_seis(case, inputs, threads):
-    with timed(
-        (hash.core, "focal_mechanisms_arrays"), (hash.core, "takeoff_table")
-    ) as engine:
+    with timed((hash.core, "engine"), (hash.core, "takeoff_table")) as engine:
         hash.focal_mechanisms(*inputs)
     return {"engine": engine[0]}
 

@@ -273,10 +273,8 @@ def read_amplitudes(path=None, *, text=None) -> pd.DataFrame:
     hash_driver3 makes an S/P ratio of a line when ``|p_amplitude|`` and
     ``s_amplitude`` are at least its ``ratmin`` times their noise and the
     station has a correction (`read_corrections()`): ``log10(
-    s_amplitude / |p_amplitude|) - correction``, which is
-    `seis.source.hash.focal_mechanisms_arrays()`' ``log_sp_ratio``;
-    `seis.source.hash.focal_mechanisms()` takes the linear ratio ``10 **
-    log_sp_ratio`` in its ``sp_ratios`` table.
+    s_amplitude / |p_amplitude|) - correction``. The ``sp_ratio`` of
+    `seis.source.hash.focal_mechanisms()` is 10 to the power of that.
 
     Raises
     ------
@@ -453,8 +451,6 @@ def read_velocity(path=None, *, text=None) -> pd.DataFrame:
     pandas.DataFrame
         ``depth`` and ``vp``: the points of a profile between which HASH
         interpolates (an interface is two points at one depth).
-        ``seis.source.hash.TakeoffTable(df.depth.values, df.vp.values)``
-        tabulates the takeoff angles HASH computes from it;
         `seis.io.read_velocity_model()` (with ``vp_vs_ratio`` and
         ``gradient_step``) gives a 1D model
         of constant layers.
@@ -527,13 +523,20 @@ def apply_reversals(
 # ------------------------------------------------------------------ kinds
 
 
+def _event_tables(events: pd.DataFrame, picks: pd.DataFrame) -> T.EventTables:
+    """A phase file's tables, whose uncertainties of 0 mean unknown."""
+    names = ["horizontal_uncertainty", "vertical_uncertainty"]
+    events[names] = events[names].where(events[names] != 0)
+    return T.to_tables({"events": events, "picks": picks})
+
+
 def _fpfit_tables(src: Source) -> T.EventTables:
     """Events of an FPFIT phase file, their picks and the arrivals that
     hold the rays. Picks of a weight above 1, which hash_driver1 skips,
-    are ``undecidable``."""
+    are ``undecidable``. An uncertainty of 0 (HASH: no perturbation) is missing."""
     events, picks = _phase(src, _hash.parse_fpfit_phase)
     picks.loc[picks["weight"] > 1, "polarity"] = "undecidable"
-    base = T.to_tables({"events": events, "picks": picks})
+    base = _event_tables(events, picks)
     origin = base.origins.set_index("event_id")["resource_id"]
     arrivals = pd.DataFrame(
         {
@@ -544,15 +547,16 @@ def _fpfit_tables(src: Source) -> T.EventTables:
             "azimuth": picks["azimuth"],
             "distance": metres_to_degrees(picks["epicentral_distance"].to_numpy()),
             "takeoff_angle": picks["takeoff"],
-            "takeoff_angle_uncertainty": picks["takeoff_uncertainty"],
+            "takeoff_angle_uncertainty": picks["takeoff_uncertainty"].where(
+                picks["takeoff_uncertainty"] != 0
+            ),
         }
     )
     return T.to_tables(base.as_dict() | {"arrivals": arrivals})
 
 
 def _scedc_tables(src: Source) -> T.EventTables:
-    events, picks = _phase(src, _hash.parse_scedc_phase)
-    return T.to_tables({"events": events, "picks": picks})
+    return _event_tables(*_phase(src, _hash.parse_scedc_phase))
 
 
 def _events_reader(tables):

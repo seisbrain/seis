@@ -9,7 +9,7 @@ event tables are all accepted.
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -41,8 +41,8 @@ PROGRAM = "hash"
 #: What to do instead of giving HASH a 3D velocity model.
 THREE_D_ALTERNATIVE = (
     "locate with seis.locate.nonlinloc.locate, which takes the 3D velocity_model and "
-    "gives take-off angles, then pass the located catalog without "
-    "velocity_models (HASH then uses the take-off angles of its arrivals)"
+    "gives takeoff angles, then pass the located catalog without stations and "
+    "velocity_model (HASH then uses the takeoff angles of its arrivals)"
 )
 
 
@@ -52,28 +52,35 @@ def checked_model(model) -> pd.DataFrame:
     return _checked_1d(model, "HASH", THREE_D_ALTERNATIVE)
 
 
-def models(velocity_models) -> list[pd.DataFrame]:
-    """The checked 1D velocity models as a list (empty for None); a model is
-    a table or a path (`checked_model()`)."""
-    if velocity_models is None:
-        return []
+def models(velocity_model) -> list[pd.DataFrame]:
+    """The checked 1D velocity models of one, a table or a path
+    (`checked_model()`), or of a sequence of them."""
     # (a mapping of columns is no list of models: refused below)
     one = pd.DataFrame | Spool | Mapping | str | os.PathLike
-    if isinstance(velocity_models, one):
-        velocity_models = [velocity_models]
-    out = [checked_model(model) for model in velocity_models]
+    if isinstance(velocity_model, one):
+        velocity_model = [velocity_model]
+    out = [checked_model(model) for model in velocity_model]
     if not out:
-        raise ValueError("give at least one velocity model")
+        raise ValueError("velocity_model: give at least one")
     return out
 
 
-def check_sp_ratios(sp_ratios: pd.DataFrame | None) -> pd.DataFrame | None:
-    """The S/P ratio table with its columns checked (before any work)."""
+#: The columns of a table of S/P ratios. It may have the other codes of the
+#: channel too; HASH takes a station's ratios as they are, whatever the channel.
+SP_COLUMNS = ("event_id", "network", "station", "sp_ratio")
+
+
+def check_sp_ratios(sp_ratios: pd.DataFrame | None) -> None:
+    """Check the columns of the S/P ratio table (before any work)."""
     if sp_ratios is not None:
-        require_columns(
-            sp_ratios, ("event_id", "network", "station", "sp_ratio"), "sp_ratios"
-        )
-    return sp_ratios
+        require_columns(sp_ratios, SP_COLUMNS, "sp_ratios")
+        known = (*SP_COLUMNS, "location", "channel")
+        more = [str(c) for c in sp_ratios.columns if c not in known]
+        if more:
+            raise ValueError(
+                f"sp_ratios: HASH reads {', '.join(SP_COLUMNS)} alone, not "
+                f"{', '.join(more)}"
+            )
 
 
 #: Columns of `Inputs.observations`.
@@ -96,40 +103,57 @@ class Inputs:
     ``events`` has one row per event, in the order of the catalog:
     ``event_id``, ``origin_id`` (the reference origin), ``latitude``,
     ``longitude``, ``depth`` (m below sea level), ``depth_type``,
-    ``horizontal_error`` (m, 0 when unknown) and ``depth_error`` (m), standard
-    deviations, and ``random_stream``
+    ``depth_error`` (m, one standard deviation) and ``random_stream``
     (the event's random stream, from its picks: `seis.core.tables.stream_ids()`).
     ``observations`` (`OBSERVATION_COLUMNS`) of event ``i`` are rows
     ``offsets[i]:offsets[i + 1]``: its polarities in pick order, then its
-    S/P ratios in the order of the ratio table.
+    S/P ratios in the order of the ratio table. ``skipped`` has the events that
+    are left out, by id, and why.
     """
 
     tables: T.EventTables
     events: pd.DataFrame
     observations: pd.DataFrame
     offsets: np.ndarray
-    skipped: list[str]
+    skipped: dict[str, str]
 
 
-def _known(values) -> np.ndarray:
-    """Given: not NaN (missing) and not 0 (unknown, as in HASH).
-
-    Other values, infinite ones included, are passed on, and the engine
-    fails an event with an infinite uncertainty (quality F).
-    """
-    v = np.asarray(values, dtype=np.float64)
-    return ~np.isnan(v) & (v != 0.0)
-
-
-def _uncertainty(given: float | None, own, missing: float) -> np.ndarray:
-    """The uncertainty of each row: ``given`` for all, else its ``own``, and
-    ``missing`` where that is unknown."""
+def _uncertainty(given: float | None, rows, key: str, missing: float):
+    """The standard deviation of each of ``rows``: ``given`` for all, else that
+    of its uncertainty ``key``, and ``missing`` where it has none (NaN or 0)."""
     if given is not None:
-        return np.full(len(own), float(given))
-    return np.where(_known(own), own, missing)
+        return np.full(len(rows), float(given))
+    own = rows[f"{key}_uncertainty"].to_numpy(dtype=np.float64)
+    sigma = standard_deviation(own, rows[f"{key}_confidence_level"])
+    return np.where(np.isnan(own) | (own == 0), missing, sigma)
 
 
-def _events(tables: T.EventTables, bottom: float | None, depth_uncertainty):
+#: The columns of a catalog that are read as numbers, the least and largest
+#: value of each, and what it must be. Missing ones (NaN) are allowed.
+_LIMITS = {
+    "azimuth": (-np.inf, np.inf, "must be finite"),
+    "takeoff_azimuth": (-np.inf, np.inf, "must be finite"),
+    "takeoff_angle": (0.0, 180.0, "must be from 0 to 180"),
+    "distance": (0.0, np.inf, "must not be negative"),
+}
+_KNOWN = (0.0, np.inf, "must be positive, or missing or 0 where it is not known")
+
+
+def _check_columns(table: str, rows: pd.DataFrame, names, where) -> None:
+    """Refuse a value of the columns ``names`` of ``rows`` that it can't have;
+    ``where`` tells of a position which row it is."""
+    for name in names:
+        low, high, rule = _LIMITS.get(name, _KNOWN)
+        given = rows[name].to_numpy(dtype=np.float64)
+        bad = ~np.isnan(given) & ~(
+            np.isfinite(given) & (given >= low) & (given <= high)
+        )
+        if bad.any():
+            k = int(np.argmax(bad))
+            raise ValueError(f"{table}.{name}: {rule}, got {given[k]:g} {where(k)}")
+
+
+def _events(tables: T.EventTables, use_tables, bottom, depth_uncertainty):
     """The events with a usable reference origin, and those left out."""
     ev = tables.events
     position = ["latitude", "longitude", "depth"]
@@ -137,21 +161,27 @@ def _events(tables: T.EventTables, bottom: float | None, depth_uncertainty):
     ids = ev["event_id"].to_numpy(dtype=object)
     coords = ref[position].to_numpy(dtype=np.float64)
     found = ref["found"].to_numpy()
-    skipped = [
-        f"{eid} (origin without latitude, longitude or depth)"
-        if has
-        else f"{eid} (no origin)"
+    skipped = {
+        eid: "origin without latitude, longitude or depth" if has else "no origin"
         for eid, has, ok in zip(ids, found, complete, strict=True)
         if not ok
-    ]
+    }
     if bottom is not None:
         deep = complete & (coords[:, 2] > bottom)
-        skipped += [f"{eid} (below the takeoff tables)" for eid in ids[deep]]
+        skipped |= dict.fromkeys(ids[deep], "below the takeoff tables")
         complete &= ~deep
     keep = np.flatnonzero(complete)
     o = ref.iloc[keep]
-    h_err = standard_deviation(o["horizontal_uncertainty"], o["confidence_level"], 2)
-    d_err = standard_deviation(o["depth_uncertainty"], o["depth_confidence_level"])
+    sigma = np.nan  # (not used with the rays of the arrivals)
+    if use_tables:
+        if depth_uncertainty is None:
+            _check_columns(
+                "origins",
+                o,
+                ["depth_uncertainty"],
+                lambda k: f"of event {ids[keep[k]]}",
+            )
+        sigma = _uncertainty(depth_uncertainty, o, "depth", 1000.0)
     events = pd.DataFrame(
         {
             "event_id": ids[keep],
@@ -161,8 +191,7 @@ def _events(tables: T.EventTables, bottom: float | None, depth_uncertainty):
             "longitude": coords[keep, 1],
             "depth": coords[keep, 2],
             "depth_type": o["depth_type"].fillna("").to_numpy(dtype=object),
-            "horizontal_error": np.where(_known(h_err), h_err, 0.0),
-            "depth_error": _uncertainty(depth_uncertainty, d_err, 1000.0),
+            "depth_error": sigma,
             "random_stream": T.stream_ids(tables)[keep],
         }
     )
@@ -224,16 +253,23 @@ def _arrival_rays(tables, picks: pd.DataFrame, takeoff_uncertainty: float | None
         left_on=["event_id", "resource_id"],
         right_on=["event_id", "pick_id"],
     )
-    sigma = standard_deviation(
-        merged["takeoff_angle_uncertainty"], merged["takeoff_angle_confidence_level"]
-    )
+    names = [c for c in cols if not c.endswith("_level")]
+    if takeoff_uncertainty is not None:
+        names.remove("takeoff_angle_uncertainty")
+
+    def where(k: int) -> str:
+        pick = picks.iloc[k]
+        return f"at {pick['network']}.{pick['station']} of event {pick['event_id']}"
+
+    _check_columns("arrivals", merged, names, where)
+    sigma = _uncertainty(takeoff_uncertainty, merged, "takeoff_angle", 10.0)
     dist = merged["distance"].to_numpy(dtype=np.float64)
     ray_azimuth = merged["takeoff_azimuth"].to_numpy(dtype=np.float64)
     station_azimuth = merged["azimuth"].to_numpy(dtype=np.float64)
     rays = picks.assign(
         azimuth=np.where(np.isnan(ray_azimuth), station_azimuth, ray_azimuth),
         takeoff=merged["takeoff_angle"].to_numpy(dtype=np.float64),
-        takeoff_sigma=_uncertainty(takeoff_uncertainty, sigma, 10.0),
+        takeoff_sigma=sigma,
         distance=np.where(np.isnan(dist), 0.0, degrees_to_metres(dist)),
     )
     usable = rays["azimuth"].notna() & rays["takeoff"].notna()
@@ -244,7 +280,7 @@ def _arrival_rays(tables, picks: pd.DataFrame, takeoff_uncertainty: float | None
 #: How to get rays where arrivals lack them (`DataSkippedWarning`).
 MISSING_RAY_HINT = (
     "; arrivals need a takeoff angle (relocated origins have none): give "
-    "stations and velocity_models to trace the rays in 1D models"
+    "stations and a velocity_model to trace the rays in"
 )
 
 #: The ray columns of an observation.
@@ -262,20 +298,20 @@ def _sp_rows(
     events: pd.DataFrame, sp_ratios: pd.DataFrame, catalog_events: pd.DataFrame
 ) -> pd.DataFrame:
     """
-    The usable (positive) S/P ratios of the events as observation rows
+    The usable (positive and finite) S/P ratios of the events as observation rows
     without a ray, in table order. A ratio belongs to the events whose
     event id or own resource id (``source_id``: an event and its copy in
     one catalog share it) is its ``event_id``. Ratios that are not positive
-    numbers, and ratios of no event of ``catalog_events`` (the events
+    finite numbers, and ratios of no event of ``catalog_events`` (the events
     table, skipped events included), are left out with a
     `DataSkippedWarning` each.
     """
     ratio = floats(sp_ratios["sp_ratio"], "sp_ratios.sp_ratio")
-    ok = ratio > 0
+    ok = (ratio > 0) & np.isfinite(ratio)
     bad = sp_ratios[~ok]
     _warn.warn_events(
         DataSkippedWarning,
-        "not positive numbers left out",
+        "not positive finite numbers left out",
         [
             f"{e} {n}.{s} ({r})"
             for e, n, s, r in zip(
@@ -348,12 +384,12 @@ def collect(
     ``catalog`` is anything `seis.core.tables.to_tables()` reads. Each
     event's reference origin (preferred, else last) must have a latitude,
     longitude and depth, and with ``bottom`` (m below sea level) be no
-    deeper; other events are listed in `Inputs.skipped` (``"<event
-    id> (<reason>)"``). The first P pick of each station with a positive or
-    negative polarity (`seis.core.select.first_picks()`) becomes an
-    observation; the others are not used. With ``use_tables`` the azimuth
-    and distance of an observation come from the coordinates of its
-    receiver (`seis.core.stations.StationLookup`); observations at stations
+    deeper; other events are in `Inputs.skipped`. The first P pick of each
+    station with a positive or negative polarity
+    (`seis.core.select.first_picks()`) becomes an observation; the others are
+    not used. With ``use_tables`` the azimuth and distance of an observation
+    come from the coordinates of its receiver
+    (`seis.core.stations.StationLookup`); observations at stations
     without coordinates are left out with one `MissingStationWarning`.
     Otherwise they come from the reference origin's
     arrival for the pick (the ray's ``takeoff_azimuth`` where given, else
@@ -365,14 +401,17 @@ def collect(
     and S/P ratios). S/P ratios (``sp_ratios``: event_id, network, station,
     sp_ratio) take the station's ray the same way; ratios that are not
     positive numbers, and ratios of no event in the catalog, are left out
-    with one `DataSkippedWarning` for each kind.
+    with one `DataSkippedWarning` for each kind. ``ValueError`` if there are
+    events and no observation can be used.
 
     ``takeoff_uncertainty`` and ``depth_uncertainty`` count for all arrivals
     and origins; None takes their own, as standard deviations, and the
-    default where there is none.
+    default where there is none. An uncertainty of 0 means that none is given.
+    ``ValueError`` for a negative one, and for a takeoff angle that is not from 0
+    to 180 degrees, of any P arrival, whether HASH uses it or not.
     """
     tables = T.to_tables(catalog)
-    events, skipped = _events(tables, bottom, depth_uncertainty)
+    events, skipped = _events(tables, use_tables, bottom, depth_uncertainty)
     picks = phase_picks(tables.select(events["event_id"]), ("P",), arrivals=False)
     picks["event"] = pd.Index(events["event_id"]).get_indexer(picks["event_id"])
     polarity = polarity_codes(picks["polarity"]).astype(np.int64)
@@ -381,11 +420,21 @@ def collect(
         polarity=polarity, impulsive=impulsive.to_numpy(dtype=bool), log_sp=0.0
     )
     sp = None if sp_ratios is None else _sp_rows(events, sp_ratios, tables.events)
+    if len(events) and not polarity.any() and not (sp is not None and len(sp)):
+        raise ValueError("catalog: no P pick has the polarity 'positive' or 'negative'")
     if use_tables:
         pol, lost = _station_rays(events, first_picks(picks[polarity != 0]), stations)
         if sp is not None:
             sp, lost_sp = _station_rays(events, sp, stations)
             lost += lost_sp
+        if lost and not (len(pol) or (sp is not None and len(sp))):
+            message = _warn.warning_message(
+                "at stations without coordinates, and no others",
+                lost,
+                noun="observation(s)",
+                count=len(lost),
+            )
+            raise ValueError(f"stations: {message}")
         _warn.warn_events(
             MissingStationWarning,
             "at stations without coordinates left out",
@@ -412,6 +461,11 @@ def collect(
             for r in rayless
             for e, n, s in zip(r["event"], r["network"], r["station"], strict=True)
         ]
+        if lost and not (len(pol) or (sp is not None and len(sp))):
+            raise ValueError(
+                f"catalog: none of the {len(lost)} observations has an arrival with "
+                f"a takeoff angle and an azimuth{MISSING_RAY_HINT}"
+            )
         if lost:
             _warn.warn(
                 DataSkippedWarning,
@@ -482,7 +536,9 @@ def _comment(s) -> str:
     return text
 
 
-def mechanism_rows(inputs: Inputs, solutions: pd.DataFrame) -> pd.DataFrame:
+def mechanism_rows(
+    inputs: Inputs, solutions: pd.DataFrame, notes: Sequence[str] | None = None
+) -> pd.DataFrame:
     """
     New ``focal_mechanisms`` rows (`seis.core.tables.new_rows()`) of
     ``solutions`` (`SOLUTION_COLUMNS`): nodal plane 1 is the
@@ -491,14 +547,19 @@ def mechanism_rows(inputs: Inputs, solutions: pd.DataFrame) -> pd.DataFrame:
     solution (without a length, so own fields in objects), and the quality
     grade, probability and number of acceptable mechanisms seis's own
     columns; these, the plane uncertainties and the
-    takeoff gap also go into a comment.
+    takeoff gap also go into a comment, which ends with the ``notes``, one text
+    for each event.
     """
     s = solutions
     planes = [s[k].to_numpy(dtype=np.float64) for k in ("strike", "dip", "rake")]
     aux = common.auxiliary_plane(*planes)
     axes = common.principal_axes(*planes)
     ev = s["event"].to_numpy(dtype=np.int64)
-    texts = [(_comment(row),) for row in s.itertuples(index=False)]
+    notes = notes or [""] * len(inputs.events)
+    texts = [
+        (_comment(row) + notes[e],)
+        for e, row in zip(ev, s.itertuples(index=False), strict=True)
+    ]
     return T.new_rows(
         "focal_mechanisms",
         PROGRAM,

@@ -9,9 +9,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from real_helpers import VP, VS, picks, stations
+from real_helpers import constant_table, picks, stations
 
-import seis.associate.real as real
 from seis.associate.real import compat
 from seis.associate.real import io as rio
 
@@ -140,7 +139,7 @@ class TestTravelTimeTable:
         assert t["phase_name"][0] in ("p", "P")
 
     def test_round_trip(self, tmp_path):
-        t = real.travel_time_table((VP, VS), max_distance=5_000.0, max_depth=2_000.0)
+        t = constant_table(5_000.0, 2_000.0)
         rio.write_travel_time_table(t, tmp_path / "tt.txt")
         back = rio.read_travel_time_table(tmp_path / "tt.txt")
         for v in ("time", "ray_parameter", "vertical_slowness"):
@@ -175,11 +174,24 @@ class TestTravelTimeTable:
             rio.read_travel_time_table(text=text)
 
     def test_rejects_other_tables(self, tmp_path):
-        t = real.travel_time_table((VP, VS), max_distance=5_000.0, max_depth=2_000.0)
+        t = constant_table(5_000.0, 2_000.0)
         with pytest.raises(ValueError, match="travel-time table has no column time"):
             rio.write_travel_time_table(t.drop(columns="time"), tmp_path / "x")
         with pytest.raises(TypeError, match=r"pandas\.DataFrame .* not dict"):
             rio.write_travel_time_table(t.to_dict(), tmp_path / "x")
+        at = (t["phase"] == "S") & (t["distance"] == 2_000.0) & (t["depth"] == 1_000.0)
+        node = r"S at distance 2000 m and depth 1000 m"
+        slopes = t.drop(columns=["vertical_slowness", "takeoff_angle"], errors="ignore")
+        for table, match in (
+            (slopes, r"no column vertical_slowness \(or takeoff_angle\)"),
+            (t[t["phase"] == "P"], r"no phase \['S'\]"),
+            (t.assign(depth=t["depth"].mask(at)), "depth must be finite"),
+            (t[~at], f"not a full grid: it has no row of {node}"),
+            (pd.concat([t, t[at]]), f"it has more than one row of {node}"),
+            (t.assign(time=t["time"].mask(at)), "S time is nan .*without an arrival"),
+        ):
+            with pytest.raises(ValueError, match=match):
+                rio.write_travel_time_table(table, tmp_path / "x")
 
 
 @pytest.fixture(scope="module")
@@ -226,9 +238,7 @@ class TestCompat:
         root, _, _, ev = files
         tt = tmp_path / "tt.txt"
         rio.write_travel_time_table(
-            real.travel_time_table(
-                (VP, VS), max_distance=150_000.0, max_depth=30_000.0
-            ),
+            constant_table(),
             tt,
         )
         compat.run(
@@ -316,16 +326,16 @@ class TestCompat:
             [2016, 10, 14], [0.1, 20, 0.04, 2, 5], [-1, 2, 3, 4, 0.5, 0.1, 1.2], [6, 3]
         )
         assert s["min_p_picks"] == 0 and s["latitude_center"] == 0.0
-        assert s["use_elevation"] is False and s["surface_p_velocity"] == 1e6
+        assert s["ielev"] is False and s["s_vp0"] == 1e6
 
     def test_centre_sentinels(self):
         """REAL's -10000/-10000 centre means the initiating station."""
         r = [0.1, 20, 0.04, 2, 5, 360, 1.0]
         args = ([2016, 10, 14], None, [3, 2, 8, 2, 0.5, 0.1, 1.2], [6, 3])
         auto = compat._settings(args[0], [*r, -10000, -10000], *args[2:])
-        assert "search_center" not in auto
+        assert not {"latref0", "lonref0"} & auto.keys()
         fixed = compat._settings(args[0], [*r, 42.7, 13.2], *args[2:])
-        assert fixed["search_center"] == (42.7, 13.2)
+        assert (fixed["latref0"], fixed["lonref0"]) == (42.7, 13.2)
 
     @pytest.mark.parametrize(
         ("t", "expected"),

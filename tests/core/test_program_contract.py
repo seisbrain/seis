@@ -145,7 +145,7 @@ def magnitudes(result) -> tuple[np.ndarray, np.ndarray]:
 
 
 @cache
-def _octo_data():
+def _association_data():
     ds = _synthetic(n_events=6, n_stations=16, pick_noise=0.02)
     picks = T.to_tables(ds.catalog).picks.drop(columns="event_id")
     return SimpleNamespace(input=picks, inventory=ds.inventory, model=ds.model)
@@ -159,13 +159,6 @@ def _isola_data():
     return SimpleNamespace(
         input=d.input, inventory=d.inventory, store=d.store, stream=d.stream, kw=QUICK
     )
-
-
-@cache
-def _real_data():
-    ds = _synthetic(n_events=6, n_stations=16, pick_noise=0.02)
-    picks = T.to_tables(ds.catalog).picks.drop(columns="event_id")
-    return SimpleNamespace(input=picks, inventory=ds.inventory)
 
 
 #: ph2dt and hypoDD parameters for the small catalog.
@@ -234,12 +227,11 @@ PROGRAMS = {
     "octo": Program(
         package="seis.associate.octo",
         verb="associate",
-        data=_octo_data,
-        call=lambda f, x, d, **kw: f(
-            x, d.inventory, d.model, depth_range=(0, 30000.0), **kw
-        ),
-        bad=(dict(tolerance=-1.0), "tolerance"),
+        data=_association_data,
+        call=lambda f, x, d, **kw: f(x, d.inventory, d.model, **kw),
+        bad=(dict(max_residual=-1.0), "max_residual"),
         summary=origins,
+        defaults="SETTINGS",
         skip={
             "input kinds": _PICK_TABLE,
             "unreadable": _PICK_TABLE,
@@ -263,12 +255,13 @@ PROGRAMS = {
     "real": Program(
         package="seis.associate.real",
         verb="associate",
-        data=_real_data,
+        data=_association_data,
         call=lambda f, x, d, **kw: f(
-            x, d.inventory, (6000.0, 3500.0), **{"search_radius": 40e3} | kw
+            x, d.inventory, d.model, **{"search_radius": 40e3} | kw
         ),
-        bad=(dict(std0=-1.0), "std0"),
+        bad=(dict(max_rms=-1.0), "max_rms"),
         summary=origins,
+        defaults="SETTINGS",
         skip={
             "input kinds": _PICK_TABLE,
             "unreadable": _PICK_TABLE,
@@ -359,10 +352,10 @@ def test_result_kind_is_fixed(prog):
         ("growclust", "rmedmax", 1e3),
         ("growclust", "distmax", 5e6),
         ("growclust", "distmax2", 5e6),
-        ("octo", "max_station_distance", 5e6),
-        ("octo", "max_location_station_distance", 5e6),
+        ("octo", "association_cutoff_distance", 5e6),
+        ("octo", "location_cutoff_distance", 5e6),
         ("real", "max_station_distance", 180 * 111190.0),
-        ("real", "max_azimuthal_gap", 360.0),
+        ("real", "gap", 360.0),
     ],
 )
 def test_inf_is_no_limit(name, key, beyond):

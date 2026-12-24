@@ -28,7 +28,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from real_helpers import VP, VS, picks, stations
+from real_helpers import VP, VS, named_stations, picks, stations
 from scipy.interpolate import RegularGridInterpolator
 from shared import env_flag, node_grid, requires_reference
 
@@ -260,8 +260,8 @@ def test_demo_syn(tmp_path, layered):
 
 
 def test_api_legacy_matches_real(tmp_path):
-    """`seis.associate.real.associate_tables` with ``legacy_real=True`` on a
-    synthetic network gives REAL's events."""
+    """`seis.associate.real.legacy.associate` gives REAL's events of a synthetic
+    network."""
     st = stations(6, 0.08)
     pk, _ = picks(st, 20, gap=10.0, false_picks=60, noise=0.05)
     st = st.rename(columns={"code": "station"})
@@ -284,27 +284,20 @@ def test_api_legacy_matches_real(tmp_path):
         D="2016/10/14/42.0",
         R="0.15/20/0.02/2/5",
         V="6.0/3.5",
-        S="3/2/8/2/0.5/0.1/1.2/0",
+        S="3/2/8/0/0.5/0.1/1.2/0",
     )
     grid = rio.read_catalog_sel(text=original["catalog_sel.txt"])
     back = rio.read_picks(tmp_path / "picks", st, date="2016-10-14")
-    stations_m = st.assign(code=st["station"], elevation=0.0)
-    events, _ = real.associate_tables(
-        back.assign(
-            station=back["network"] + "." + back["station"] + ".",
-            phase=back["phase_hint"],
-        ),
-        stations_m,
+    origins = real.legacy.associate(
+        back,
+        named_stations(st),
         (VP, VS),
         search_radius=0.15 * 111_190.0,
         horizontal_spacing=0.02 * 111_190.0,
-        latitude_center=42.0,
-        min_interevent_time=5.0,
+        min_s_picks=2,
         max_station_distance=180 * 111_190.0,
-        drt=0.0,
-        legacy_real=True,
-        sanum=0,
-    )
-    assert len(events) == len(grid) > 10
-    np.testing.assert_allclose(events["latitude"], grid["latitude"], atol=5e-5)
-    np.testing.assert_allclose(events["n_picks"], grid["n_picks"])
+        settings={"tint": 5.0, "SAnum": 0},
+    ).origins
+    assert len(origins) == len(grid) > 10
+    np.testing.assert_allclose(origins["latitude"], grid["latitude"], atol=5e-5)
+    np.testing.assert_allclose(origins["used_phase_count"], grid["n_picks"])

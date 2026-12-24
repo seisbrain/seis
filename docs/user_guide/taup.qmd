@@ -224,22 +224,11 @@ print(at.data.item(), "s at 50 km from a source at 10 km")
 
 | Program | Use |
 |---|---|
-| [REAL](real.qmd) | `real.associate(picks, inventory, table, vp0=..., vs0=..., search_radius=...)` |
+| [REAL](real.qmd), [Octo](octo.qmd) | none needed: `associate` computes its own from the velocity model |
 | [NonLinLoc](nonlinloc.qmd) | `nll.locate(catalog, inventory, grids=grids)` |
 | [GrowClust](growclust.qmd) | `grow.relocate(catalog, inventory, grids=grids, differential_times=...)` |
-| [Octo](octo.qmd) | `octo.TravelTimeTable.from_times(p, s, 1000.0)`, with the arrays below |
 
 : Who takes them {tbl-colwidths="[20,80]"}
-
-```{python}
-p, s = (
-    table[table["phase"] == phase]
-    .pivot(index="distance", columns="depth", values="time")
-    .to_numpy()
-    for phase in ("P", "S")
-)
-print(p.shape)  # distances, depths
-```
 
 | Option | Default | Meaning |
 |---|---|---|

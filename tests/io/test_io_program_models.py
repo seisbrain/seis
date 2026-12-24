@@ -15,6 +15,7 @@ import pytest
 from shared import assert_same_grids, layers_dataset, make_synthetic
 
 import seis.associate.octo as octo
+import seis.associate.real as real
 import seis.io as sio
 import seis.locate.growclust as grow
 import seis.locate.hypodd as hdd
@@ -22,6 +23,7 @@ import seis.locate.hypoinverse as hypo
 import seis.locate.nonlinloc as nll
 import seis.source.hash as hash
 from seis import Spool
+from seis.associate.octo.models import TravelTimeTable
 from seis.core import to_tables, velocity
 from seis.core._relative import catalog_differential_times
 from seis.exceptions import FormatError
@@ -233,36 +235,25 @@ def test_growclust(files, tmp_path):
         )
 
 
-# ------------------------------------------------------------------- PyOcto
+# --------------------------------------------------------------- associators
 
 
-def test_octo(files, tmp_path):
+@pytest.mark.parametrize("name", ["octo", "real"])
+def test_associators(files, tmp_path, name):
+    program, needs = {"octo": (octo, {}), "real": (real, {"search_radius": 4e4})}[name]
     ds = dataset()
     picks = to_tables(ds.catalog).picks.drop(columns="event_id")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        want = octo.associate(picks, ds.inventory, ds.model, depth_range=(0, 30000.0))
-        got = octo.associate(
-            picks,
-            ds.inventory,
-            files["csv"],
-            location_model=files["nc"],
-            depth_range=(0, 30000.0),
-        )
+        want = program.associate(picks, ds.inventory, ds.model, **needs)
+        got = program.associate(picks, ds.inventory, files["csv"], **needs)
     same_tables(got, want)
     assert len(want.events)
-    with pytest.raises(ValueError, match="Octo supports 1D velocity models only"):
-        octo.associate(picks, ds.inventory, files["3d"], depth_range=(0, 30000.0))
-    a = octo.travel_time_table(files["csv"], max_distance=50000.0, max_depth=20000.0)
-    b = octo.travel_time_table(ds.model, max_distance=50000.0, max_depth=20000.0)
-    np.testing.assert_array_equal(a.p_times, b.p_times)
-    # a path is a velocity model file; a PyOcto table is not read as one
-    (tmp_path / "junk").write_bytes(b"\x00" * 20)
-    octo.TravelTimeTable.homogeneous(6000.0, 3500.0, 1000.0, 10, 10).write(
-        tmp_path / "table"
-    )
-    for path in ("junk", "table"):
-        with pytest.raises(FormatError, match=r"TravelTimeTable\.read"):
-            octo.associate(
-                picks, ds.inventory, tmp_path / path, depth_range=(0, 30000.0)
-            )
+    with pytest.raises(ValueError, match="supports 1D velocity models only"):
+        program.associate(picks, ds.inventory, files["3d"], **needs)
+    # a PyOcto table is no velocity model file
+    ones = np.ones(9)
+    table = TravelTimeTable.from_velocities(6000 * ones, 3500 * ones, 1000.0, 10, 10)
+    table.write(tmp_path / "t")
+    with pytest.raises(FormatError):
+        program.associate(picks, ds.inventory, tmp_path / "t", **needs)

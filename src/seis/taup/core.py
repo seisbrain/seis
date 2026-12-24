@@ -850,7 +850,7 @@ def travel_time_table(
     """
     Compute a table of first arrivals by distance and source depth.
 
-    `seis.associate.real.associate()` takes it as its velocity model.
+    `seis.associate.real.associate()` computes one from its velocity model.
 
     Parameters
     ----------

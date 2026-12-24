@@ -28,7 +28,7 @@ log records.
 
 The associator runs on PyOcto's km unconverted (the binding converts at
 its boundary), so results match PyOcto exactly; the model classes convert
-to metres when they build their `seis.associate.octo.TravelTimeModel`.
+to metres when they build their `seis.associate.octo.models.TravelTimeModel`.
 """
 
 from __future__ import annotations
@@ -43,20 +43,18 @@ from typing import Any, overload
 import numpy as np
 import pandas as pd
 
-from seis.associate._picks import unique_ids
-from seis.associate.octo.core import _associate, _merge_picks, _settings
+from seis._seis import octo as _octo
 from seis.associate.octo.models import (
     StationTables,
     TravelTimeModel,
     TravelTimeTable,
-    _check_extent,
     _table,
     _write_padding,
 )
 from seis.citations import cite
 from seis.citations._bib import EIKONAL
 from seis.core import _warn
-from seis.core._checks import require_columns
+from seis.core._checks import positive, require_columns
 from seis.core.geo import wrap_longitude
 from seis.core.proj import Projection, as_projection
 from seis.core.select import PHASE_CODES
@@ -82,14 +80,14 @@ def _si_frame(model, function: str) -> pd.DataFrame:
         raise TypeError(
             f"{function}: model must be a DataFrame with depth (km), vp and vs (km/s) "
             f"columns, as in PyOcto, not {type(model).__name__}; for a seis velocity "
-            "model, use seis.associate.octo.travel_time_table() or station_tables()"
+            "model, use seis.associate.octo.associate()"
         )
     columns = [c for c in ("depth", "vp", "vs") if c in model.columns]
     if "vp" in columns and (model["vp"] >= _M_PER_KM).any():
         raise ValueError(
             f"{function}: vp must be in km/s, as in PyOcto, and this model's looks "
             "like m/s; for a seis velocity model, use "
-            "seis.associate.octo.travel_time_table() or station_tables()"
+            "seis.associate.octo.associate()"
         )
     return model.assign(**{c: model[c] * _M_PER_KM for c in columns})
 
@@ -176,11 +174,23 @@ def _pyocto_table(
     the station, sized as PyOcto sizes it, in km: ``int(extent / delta) +
     1`` nodes, plus the padding (the last node is not served), whose depth
     ``z`` is model depth ``z - shift`` (m)."""
-    _check_extent(delta=delta, xdist=xdist, zdist=zdist)
+    for name, extent in (("delta", delta), ("xdist", xdist), ("zdist", zdist)):
+        positive(name, extent)
     nx, nz = int(xdist / delta) + 1, int(zdist / delta) + 1 + n_padding
     step, bottom = _metres(delta), _metres(zdist + n_padding * delta)
     velocities = _cell_velocities(model, step, nz, bottom, shift)
     return _table(velocities, step, nx, nz, solver=solver, source=n_padding)
+
+
+def _merge_picks(assignments: pd.DataFrame, picks: pd.DataFrame) -> pd.DataFrame:
+    """
+    The assignments (with a pick_idx column, the row of ``picks``)
+    followed by the columns of their pick rows: a pick of two events
+    appears twice, also from picks that forbid duplicate labels.
+    """
+    rows = picks.set_flags(allows_duplicate_labels=True)
+    rows = rows.iloc[assignments["pick_idx"].to_numpy()].reset_index(drop=True)
+    return pd.concat([assignments.reset_index(drop=True), rows], axis=1)
 
 
 class VelocityModel0D:
@@ -224,14 +234,14 @@ class VelocityModel0D:
 
         Returns
         -------
-        seis.associate.octo.TravelTimeModel
+        seis.associate.octo.models.TravelTimeModel
             A homogeneous model.
         """
         return TravelTimeModel.homogeneous(
             _metres(self.p_velocity),
             _metres(self.s_velocity),
             float(self.tolerance),
-            max_station_distance=_metres(self.association_cutoff_distance),
+            association_cutoff_distance=_metres(self.association_cutoff_distance),
         )
 
 
@@ -281,7 +291,7 @@ class VelocityModel1D:
 
         Returns
         -------
-        seis.associate.octo.TravelTimeModel
+        seis.associate.octo.models.TravelTimeModel
             A model of the table file.
         """
         surface = {
@@ -295,7 +305,7 @@ class VelocityModel1D:
         return TravelTimeModel.table(
             TravelTimeTable.read(str(self.path)),
             float(self.tolerance),
-            max_station_distance=_metres(self.association_cutoff_distance),
+            association_cutoff_distance=_metres(self.association_cutoff_distance),
             **surface,
         )
 
@@ -353,7 +363,7 @@ class StationSpecificVelocityModel1D:
 
     The tables are a directory with ``<id>.pyocto`` for each station id and
     ``n_padding`` (a 4-byte integer, the nodes above each station), as
-    ``create_model`` writes it (`seis.associate.octo.StationTables`).
+    ``create_model`` writes it (`seis.associate.octo.models.StationTables`).
 
     Parameters
     ----------
@@ -387,7 +397,7 @@ class StationSpecificVelocityModel1D:
 
         Returns
         -------
-        seis.associate.octo.TravelTimeModel
+        seis.associate.octo.models.TravelTimeModel
             A model of one table per station.
 
         Raises
@@ -477,7 +487,10 @@ def _pick_codes(picks: pd.DataFrame, station_ids) -> tuple[np.ndarray, np.ndarra
     unknown stations (`MissingStationWarning`) or of other phases
     (`PickSkippedWarning`) get station row -1, which leaves them out.
     """
-    index = unique_ids(list(station_ids))
+    index = pd.Index(list(station_ids))
+    if index.has_duplicates:
+        dup = sorted(set(index[index.duplicated()].astype(str)))
+        raise ValueError(f"station ids must be unique; repeated: {dup}")
     station = index.get_indexer(picks["station"].astype(str))
     first = picks["phase"].astype(str).str[:1].to_numpy()
     phase = np.select(
@@ -524,18 +537,15 @@ def _run(
         for p in "ps"
         if f"{p}_residual" in stations.columns
     }
-    out = _associate(
-        (
-            stations["x"].to_numpy(dtype=np.float64),
-            stations["y"].to_numpy(dtype=np.float64),
-            stations["z"].to_numpy(dtype=np.float64),
-            picks["time"].to_numpy(dtype=np.float64),
-            station,
-            phase,
-        ),
+    out = _octo.associate(
+        stations["x"].to_numpy(dtype=np.float64),
+        stations["y"].to_numpy(dtype=np.float64),
+        stations["z"].to_numpy(dtype=np.float64),
+        picks["time"].to_numpy(dtype=np.float64),
+        station,
+        phase,
         model=model,
         location_model=location_model,
-        function="OctoAssociator",
         _km=True,
         **delays,
         **settings,
@@ -587,6 +597,7 @@ _CORE_NAMES = {
     "n_p_picks": "min_p_picks",
     "n_s_picks": "min_s_picks",
     "n_p_and_s_picks": "min_p_and_s_picks",
+    "pick_match_tolerance": "max_residual",
 }
 
 
@@ -825,7 +836,7 @@ class OctoAssociator:
         The association model: `VelocityModel0D`, `VelocityModel1D`,
         `StationSpecificVelocityModel1D`, or another object whose
         ``to_model(station_ids)`` gives a
-        `seis.associate.octo.TravelTimeModel`, as in PyOcto.
+        `seis.associate.octo.models.TravelTimeModel`, as in PyOcto.
     time_before : float
         Overlap of consecutive time slices (s); at least the longest travel
         time through the network.
@@ -1020,7 +1031,6 @@ class OctoAssociator:
         out.pop("n_threads", None)
         out.pop("node_log_interval", None)
         out = {_CORE_NAMES.get(k, k): v for k, v in out.items()}
-        _settings(out, "OctoAssociator")
         limits["depth_range"] = limits.pop("zlim")  # the core's name
         return limits | out
 
@@ -1128,7 +1138,7 @@ class OctoAssociator:
                     "(VelocityModel0D, VelocityModel1D, "
                     f"StationSpecificVelocityModel1D), not {type(value).__name__}; "
                     "seis's own models (in m) go to "
-                    "seis.associate.octo.associate() and associate_tables()"
+                    "seis.associate.octo.associate()"
                 )
             return value.to_model(ids)
 

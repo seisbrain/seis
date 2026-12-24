@@ -22,20 +22,17 @@ import pandas as pd
 import pytest
 from octo_helpers import (
     PYOCTO_SMALL,
-    SMALL,
     VP,
     VS,
     grid_stations,
-    in_metres,
     limits,
-    limits_m,
     match,
     synthetic_picks,
 )
 from shared import requires_reference
 
-import seis.associate.octo as po
 import seis.associate.octo.compat as compat
+from seis.associate.octo import models
 from seis.test.reference import pyocto as ref
 
 pytestmark = requires_reference("pyocto")
@@ -191,7 +188,7 @@ def test_search_above_station_tables(tmp_path):
     """PyOcto 0.2.2 searches above the top of its station tables (1 km of
     padding over stations 2 km up, so from 3 km above sea level) without a
     word, with NaN travel times there; OctoAssociator in legacy mode does
-    the same, bit for bit, and associate_tables (in m) refuses (PORTING.md)."""
+    the same, bit for bit."""
     stations = grid_stations(6, 5.0, elevation=2000.0)
     picks, _ = synthetic_picks(stations, 6, depth=(-1.8, -0.8), noise=0.01, seed=4)
     picks = picks[["station", "phase", "time"]]
@@ -208,11 +205,6 @@ def test_search_above_station_tables(tmp_path):
     port = _port(picks, stations, model, True, **config)
     assert len(orig[0]) > 0
     _compare(orig, port, exact=True)
-    native = limits_m(in_metres(stations), depth_range=(-3500.0, 10000.0)) | SMALL
-    native["min_node_size_location"] = 500.0
-    tables = po.StationTables.read(tmp_path)  # the same tables, natively
-    with pytest.raises(ValueError, match="above the top of the velocity model's"):
-        po.associate_tables(picks, in_metres(stations), tables, **native)
 
 
 @pytest.mark.skipif(not (DATA / "picks").exists(), reason="SEIS_PYOCTO_SDIST not set")
@@ -302,8 +294,8 @@ def test_tables_against_pyrocko(tmp_path, solver):
     compat.VelocityModel1D.create_model(
         df, 1.0, 300.0, 100.0, tmp_path / "a", solver=solver
     )
-    o = po.TravelTimeTable.read(tmp_path / "o")
-    a = po.TravelTimeTable.read(tmp_path / "a")
+    o = models.TravelTimeTable.read(tmp_path / "o")
+    a = models.TravelTimeTable.read(tmp_path / "a")
     assert (o.nx, o.nz, o.grid_spacing) == (a.nx, a.nz, a.grid_spacing)
     for p in ("p_times", "s_times"):
         to, ta = getattr(o, p), getattr(a, p)

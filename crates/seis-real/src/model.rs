@@ -300,7 +300,8 @@ pub enum Model {
 
 impl Model {
     /// The travel time (s) of `phase` to epicentral distance `distance`
-    /// (degrees) from depth `depth` (km), without the station term. `legacy`
+    /// (degrees) from depth `depth` (km), without the station term: NaN beyond
+    /// a table, whose last node serves half a step more. `legacy`
     /// reads the table row as REAL does (`round` for its initiating
     /// station): a row of zeros past the table's end, and NaN for a
     /// negative row or a NaN position.
@@ -322,6 +323,10 @@ impl Model {
                         None => return f64::NAN,
                     }
                 } else {
+                    // the last node is the nearest one for half a step beyond it
+                    if distance > t.reach.0 + t.grid.dx / 2.0 {
+                        return f64::NAN;
+                    }
                     t.nearest_row(distance, depth)
                 };
                 match phase {
@@ -405,11 +410,12 @@ mod tests {
             let b = h.time(Phase::S, x, z, false, false);
             assert!((a - b).abs() < 0.02, "{a} {b}");
         }
-        // beyond the table: REAL's lookup reads a row of zeros, the nearest
-        // node clamps
+        // beyond the table: REAL's lookup reads a row of zeros, and there is
+        // no time otherwise, but for half a step
         assert_eq!(m.time(Phase::P, 50.0, 10.0, true, false), 0.0);
         assert!(m.time(Phase::P, f64::NAN, 10.0, true, false).is_nan());
-        assert!(m.time(Phase::P, 5.0, 10.0, false, false).is_finite());
+        assert!(m.time(Phase::P, 5.0, 10.0, false, false).is_nan());
+        assert!(m.time(Phase::P, 1.404, 10.0, false, false).is_finite());
         assert!(m.time(Phase::P, -5.0, -10.0, false, false).is_finite());
         assert_eq!(m.extent(), t.extent());
         assert!((m.trx().unwrap() - 1.4).abs() < 1e-12);

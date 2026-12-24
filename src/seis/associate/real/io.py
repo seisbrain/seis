@@ -25,12 +25,7 @@ import numpy as np
 import pandas as pd
 
 from seis._seis import real as _real
-from seis.associate.real.core import (
-    _M_PER_DEGREE,
-    _TABLE_PHASES,
-    _table_columns,
-    _table_rows,
-)
+from seis.associate.real.core import _M_PER_DEGREE, _floats, _vertical_slowness
 from seis.core._checks import require_columns
 from seis.core.select import phase_kind, rejected
 from seis.core.times import to_datetime64
@@ -39,6 +34,11 @@ from seis.io._source import creating_directory, open_source, write_text
 
 #: m per km.
 _M_PER_KM = 1000.0
+
+#: The phases REAL reads of a travel-time table, and the columns it needs
+#: beside a vertical slowness or a takeoff angle.
+_TABLE_PHASES = ("P", "S")
+_TABLE_COLUMNS = ("phase", "depth", "distance", "time", "ray_parameter")
 
 
 def _text(path, text) -> str:
@@ -321,6 +321,85 @@ def _table(d: dict) -> pd.DataFrame:
     return table
 
 
+def _table_rows(table: pd.DataFrame) -> dict[str, pd.DataFrame]:
+    """
+    The rows of a travel-time table that REAL reads, by phase, each depth by
+    depth over the distances. ``ValueError`` unless they are a full grid, the
+    same for P and S.
+    """
+    if not isinstance(table, pd.DataFrame):
+        raise TypeError(
+            "a travel-time table is a pandas.DataFrame with a row for each node, "
+            f"not {type(table).__name__}"
+        )
+    missing = [c for c in _TABLE_COLUMNS if c not in table]
+    if "vertical_slowness" not in table and "takeoff_angle" not in table:
+        missing.append("vertical_slowness (or takeoff_angle)")
+    if missing:
+        raise ValueError(f"the travel-time table has no column {', '.join(missing)}")
+    names = table["phase"].to_numpy(dtype=object)
+    missing = [p for p in _TABLE_PHASES if not (names == p).any()]
+    if missing:
+        raise ValueError(
+            f"the travel-time table has no phase {missing} (its phases: "
+            f"{sorted({str(n) for n in names})}); REAL reads P and S"
+        )
+    read = np.isin(names, _TABLE_PHASES)
+    names, table = names[read], table[read]
+    axes = {}
+    for name in ("distance", "depth"):
+        labels = _floats(table, name)
+        if not np.isfinite(labels).all():
+            raise ValueError(f"the travel-time table's {name} must be finite")
+        axes[name] = np.unique(labels, return_inverse=True)
+    (distance, column), (depth, row) = axes["distance"], axes["depth"]
+    nodes = len(distance) * len(depth)
+    out = {}
+    for phase in _TABLE_PHASES:
+        here = names == phase
+        node = row[here] * len(distance) + column[here]
+        order = np.argsort(node, kind="stable")
+        found = node[order]
+        off = np.flatnonzero(found != np.arange(len(found)))
+        first = int(off[0]) if len(off) else len(found)
+        if first < max(nodes, len(found)):
+            twice = first < len(found) and found[first] < first
+            z, x = divmod(first - twice, len(distance))
+            raise ValueError(
+                "the travel-time table is not a full grid: it has "
+                f"{'more than one' if twice else 'no'} row of {phase} at distance "
+                f"{distance[x]:g} m and depth {depth[z]:g} m; each phase needs one "
+                "for every distance at every depth"
+            )
+        out[phase] = table[here].iloc[order]
+    return out
+
+
+def _table_columns(by_phase: dict[str, pd.DataFrame]) -> list[np.ndarray]:
+    """
+    REAL's table columns (SI) of the rows of each phase (`_table_rows()`):
+    distance, depth, then the P and S times, ray parameters and vertical
+    slownesses. ``ValueError`` for a node without an arrival, which REAL's file
+    cannot have.
+    """
+    columns = [_floats(by_phase["P"], c) for c in ("distance", "depth")]
+    for name in ("time", "ray_parameter", "vertical_slowness"):
+        for phase, rows in by_phase.items():
+            own = name in rows
+            values = _floats(rows, name) if own else _vertical_slowness(rows)
+            bad = ~np.isfinite(values)
+            if bad.any():
+                k = int(np.argmax(bad))
+                node = rows.iloc[k]
+                raise ValueError(
+                    f"the travel-time table's {phase} {name} is {values[k]:g} at "
+                    f"distance {node['distance']:g} m and depth {node['depth']:g} m; "
+                    "REAL has no node without an arrival"
+                )
+            columns.append(values)
+    return columns
+
+
 def read_travel_time_table(path=None, *, text: str | None = None) -> pd.DataFrame:
     """
     Read REAL's travel-time table.
@@ -337,7 +416,7 @@ def read_travel_time_table(path=None, *, text: str | None = None) -> pd.DataFram
     Returns
     -------
     pandas.DataFrame
-        The table of `seis.associate.real.travel_time_table()`, a row for each
+        A table like `seis.taup.travel_time_table()`'s, a row for each
         node and phase: ``phase`` (``"P"`` or ``"S"``), ``depth`` and
         ``distance`` (m, at REAL's 111.19 km a degree), ``time`` (s),
         ``ray_parameter`` and ``vertical_slowness`` (s/m), and ``phase_name``,
@@ -358,8 +437,7 @@ def write_travel_time_table(table: pd.DataFrame, path) -> None:
     Parameters
     ----------
     table : pandas.DataFrame
-        A table of `seis.associate.real.travel_time_table()` or
-        `seis.taup.travel_time_table()` (SI units, phases ``"P"`` and
+        A table of `seis.taup.travel_time_table()` (SI units, phases ``"P"`` and
         ``"S"``), its rows in any order. The file's phase names are those of
         the column ``phase_name``, or ``"P"`` and ``"S"`` without it.
     path : str, os.PathLike or binary file object
@@ -375,7 +453,7 @@ def write_travel_time_table(table: pd.DataFrame, path) -> None:
     factors = (1 / _M_PER_DEGREE, 1 / _M_PER_KM, 1, 1) + (_M_PER_DEGREE,) * 2
     factors += (_M_PER_KM,) * 2
     rows = _table_rows(table)
-    cols = _table_columns(rows, complete=True)
+    cols = _table_columns(rows)
     cols = [c * f for c, f in zip(cols, factors, strict=True)]
     n = len(cols[0])
     column = "phase_name" if "phase_name" in table else "phase"

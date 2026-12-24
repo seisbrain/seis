@@ -443,35 +443,31 @@ pub fn associate(
             )));
         }
     }
-    let (vp0, vs0, surface) = match model {
+    let (vp0, vs0) = match model {
         Model::Homogeneous { vp, vs } => {
             if !(vp.is_finite() && *vp > 0.0 && vs.is_finite() && *vs > 0.0) {
                 return Err(RealError::Config(
                     "the velocities must be finite and positive".into(),
                 ));
             }
-            (
-                config.vp0.unwrap_or(*vp),
-                config.vs0.unwrap_or(*vs),
-                Some((*vp, *vs)),
-            )
+            (config.vp0.unwrap_or(*vp), config.vs0.unwrap_or(*vs))
         }
         Model::Table(t) if !(legacy || t.is_regular()) => {
             return Err(RealError::Table(
-                "the travel-time table is not a regular grid; only legacy_real reads such \
-                 tables (as REAL does)"
+                "the travel-time table is not a regular grid; only REAL's own lookup reads \
+                 such tables"
                     .into(),
             ));
         }
         Model::Table(t) if legacy && !t.is_complete() => {
             return Err(RealError::Table(
-                "the travel-time table has nodes without an arrival (NaN); legacy_real reads \
-                 only complete tables, as REAL has no such nodes"
+                "the travel-time table has nodes without an arrival (NaN), which \
+                 real.legacy.associate cannot read"
                     .into(),
             ));
         }
         Model::Table(_) => match (config.vp0, config.vs0) {
-            (Some(vp0), Some(vs0)) => (vp0, vs0, None),
+            (Some(vp0), Some(vs0)) => (vp0, vs0),
             _ => {
                 return Err(RealError::Config(
                     "vp0 and vs0 (average velocities for the windows) are required with a \
@@ -483,9 +479,8 @@ pub fn associate(
     };
     // the picks are checked before any shortcut
     let grouped = group_picks(stations, &picks, legacy)?;
-    let (svp, svs) = surface.unwrap_or((vp0, vs0));
-    let s_vp0 = config.surface_p_velocity.unwrap_or(svp);
-    let s_vs0 = config.surface_s_velocity.unwrap_or(svs);
+    let s_vp0 = config.surface_p_velocity.unwrap_or(vp0);
+    let s_vs0 = config.surface_s_velocity.unwrap_or(vs0);
 
     let points: Vec<Point> = stations
         .iter()
@@ -514,39 +509,20 @@ pub fn associate(
         )));
     }
 
-    // the cutoff distance: REAL's 180 degrees unless given, within the
-    // table (REAL: 0.05 degrees inside its -G extent, REAL.c:316; by
-    // default the table's own extent), within the stations' extent
-    // (REAL caps a given cutoff too; the default mode uses it as given)
-    // Infinite is no limit: REAL's 180 degrees too, as its time windows are
-    // multiples of the cutoff.
+    // The cutoff distance: as given, else the stations' extent; no limit
+    // (infinity) is REAL's 180 degrees. REAL itself caps it at the extent and
+    // 0.05 degrees inside its table (REAL.c:316). How far a table reaches is
+    // another matter: beyond it there are no times (`Model::time`).
     let given = config
         .association_cutoff_distance
         .map(|d| if d.is_infinite() { 180.0 } else { d });
     let mut gcarc0 = given.unwrap_or(180.0);
-    if legacy {
-        if let Some(trx) = model.trx()
-            && trx > 0.0
-            && (gcarc0 == 180.0 || gcarc0 > trx - 0.05)
-        {
-            gcarc0 = trx - 0.05;
-        }
-    } else if let Model::Table(t) = model {
-        let reach = t.extent().0;
-        if reach <= 0.0 {
-            return Err(RealError::Table(
-                "the travel-time table reaches no distance beyond 0".into(),
-            ));
-        }
-        // (the cutoff and the reach in m, rounded apart in degrees)
-        if given.is_some_and(|g| g > reach * (1.0 + 1e-9)) {
-            return Err(RealError::Config(
-                "max_station_distance is beyond the travel-time table; give at most \
-                 the table's largest distance"
-                    .into(),
-            ));
-        }
-        gcarc0 = gcarc0.min(reach);
+    if legacy
+        && let Some(trx) = model.trx()
+        && trx > 0.0
+        && (gcarc0 == 180.0 || gcarc0 > trx - 0.05)
+    {
+        gcarc0 = trx - 0.05;
     }
     let distmax = extent(stations, legacy);
     if (legacy || given.is_none()) && distmax < gcarc0 {
@@ -573,9 +549,7 @@ pub fn associate(
     let shape = [nlat, nlon, ndep].map(|n| n.max(0) as usize);
     seis_check::checked_product("the number of grid nodes", &shape, config::MAX_NODES)?;
     if tint >= 1.0e7 {
-        return Err(RealError::Config(
-            "min_interevent_time: must be below 1e7 s".into(),
-        ));
+        return Err(RealError::Config("tint: must be below 1e7 s".into()));
     }
 
     let elev: Vec<f64> = stations
@@ -637,7 +611,7 @@ pub fn associate(
         r: resolved,
         rh,
         dh,
-        center: config.search_center,
+        center: config.latref0.zip(config.lonref0),
     };
     if gcarc0.is_nan() || gcarc0 <= 0.0 || shape.contains(&0) {
         return empty(ctx.r);

@@ -9,6 +9,7 @@ written untimed."""
 
 from __future__ import annotations
 
+import inspect
 import os
 import tempfile
 from pathlib import Path
@@ -34,7 +35,6 @@ CASES = {
 
 VP, VS = 6000.0, 3500.0
 M_PER_DEGREE = 111_190.0
-LATITUDE = 40.0  # the generator's centre
 #: The grid (degrees and km, as REAL's -R) and the cutoff (degrees).
 RADIUS, DEPTH, SPACING, DEPTH_SPACING, CUTOFF = 0.1, 20.0, 0.02, 2.0, 1.0
 #: REAL has no way to leave ``nxd`` out.
@@ -56,14 +56,16 @@ def setup(case, size):
     return ds.inventory, picks
 
 
-def _settings(date: pd.Timestamp) -> tuple[str, str, str, str]:
+def _settings(date: pd.Timestamp, latitude: float) -> tuple[str, str, str, str]:
     """REAL's -D, -R, -V and -S of the same search as `run_seis`, for
-    picks timed from the midnight of ``date``."""
-    d = real.DEFAULTS
-    s = [d[k] for k in ("min_p_picks", "min_s_picks", "min_picks", "min_p_and_s_picks")]
-    s += [d["std0"], d["dtps"], d["nrt"], d["drt"], NXD, d["rsel"]]
+    picks timed from the midnight of ``date`` and stations about ``latitude``."""
+    options = inspect.signature(real.associate).parameters
+    s = [options[k].default for k in ("min_p_picks", "min_s_picks", "min_picks")]
+    s += [0, options["max_rms"].default]
+    s += [real.SETTINGS[k] for k in ("dtps", "nrt", "drt")]
+    s += [NXD, real.SETTINGS["rsel"]]
     return (
-        f"{date.year}/{date.month}/{date.day}/{LATITUDE}",
+        f"{date.year}/{date.month}/{date.day}/{latitude}",
         f"{RADIUS}/{DEPTH}/{SPACING}/{DEPTH_SPACING}/0/360/{CUTOFF}",
         f"{VP / 1000}/{VS / 1000}",
         "/".join(str(v) for v in s),
@@ -71,8 +73,8 @@ def _settings(date: pd.Timestamp) -> tuple[str, str, str, str]:
 
 
 def prepare(case, inputs, impl):
-    """REAL's station list and pick files, written untimed, and the day
-    of their times."""
+    """REAL's station list and pick files, written untimed, the day of
+    their times and the mean latitude, about which seis's grid is square."""
     if impl == "seis":
         return inputs
     inventory, picks = inputs
@@ -80,9 +82,10 @@ def prepare(case, inputs, impl):
         tempfile.mkdtemp(prefix="real-", dir=os.environ.get("SEIS_BENCH_CACHE"))
     )
     date = pd.Timestamp(picks["time"].min()).floor("D")
-    rio.write_stations(first_channels(channel_table(inventory)), folder / "station.dat")
+    stations = first_channels(channel_table(inventory))
+    rio.write_stations(stations, folder / "station.dat")
     rio.write_picks(picks, folder / "picks", date=date.to_datetime64())
-    return folder, date
+    return folder, date, float(stations["latitude"].mean())
 
 
 def run_seis(case, inputs, threads):
@@ -96,14 +99,13 @@ def run_seis(case, inputs, threads):
         max_depth=DEPTH * 1000.0,
         depth_spacing=DEPTH_SPACING * 1000.0,
         max_station_distance=CUTOFF * M_PER_DEGREE,
-        latitude_center=LATITUDE,
-        nxd=NXD,
+        settings={"nxd": NXD},
     )
 
 
 def run_original(case, inputs, threads):
-    folder, date = inputs
-    D, R, V, S = _settings(date)
+    folder, date, latitude = inputs
+    D, R, V, S = _settings(date, latitude)
     with timed((reference, "run_program")) as native:
         reference.run(
             folder / "station.dat",

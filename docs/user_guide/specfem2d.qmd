@@ -194,6 +194,8 @@ The sides and the bottom let waves out, but not all of them. They return less th
 
 The bottom is worst for the buried force along x; for the others it is 33, 11, 4, 0.7 and 0.6 %. So for 1 to 2 %, keep each edge from all sources and receivers by half the way that S waves travel during the run (here 3400 m), and a wavelength or two more. With half the way that P waves travel, nothing comes back in time. In layers, take the velocities of the fastest: in the model above, that changed records by 0.4 % at most. The displacement that stays after a step is right only until waves come back from the edges, so keep them away by half the way of P waves for it; with that of S waves it was up to 12 % off.
 
+**Room costs less in wide elements.** `mesh()` makes all columns as narrow as the slowest ground needs. Beyond the part you study they may be as wide as the ground there allows: add columns to `mesh.x`, `mesh.depth` and `mesh.material` and make a `sf2.Mesh` of them, as [this study](https://seisbrain.github.io/seis_studies/studies/29-fibre-over-a-basin/) of a soft basin in rock does. There 40 m in place of 11 m changed the strain on the surface by 1 % (median; 5 % at the worst place).
+
 ## Settings {#settings}
 
 The parameters of `settings=` of `simulate()`. `sf2.SETTINGS` has the defaults.

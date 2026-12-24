@@ -2043,8 +2043,12 @@ fn a_window_keeps_the_layers_whose_reflections_arrive() {
             .unwrap()
             .lp
     };
-    let (one, two) = ([1e5], [9e4, 1e5]);
-    // (the source's depth divides the upper layer)
-    assert_eq!([layers(&one, false), layers(&two, false)], [3, 3]);
-    assert_eq!([layers(&one, true), layers(&two, true)], [3, 2]);
+    // 100 km away the reflection arrives 0.03 s before the window's end, at
+    // 97 km 0.02 s after it, and rings into it. (The source's depth divides
+    // the upper layer.)
+    for (far, legacy) in [(1e5, [3, 2]), (9.7e4, [2, 2])] {
+        let (one, two) = ([far], [9e4, far]);
+        assert_eq!([layers(&one, false), layers(&two, false)], [3, 3]);
+        assert_eq!([layers(&one, true), layers(&two, true)], legacy);
+    }
 }

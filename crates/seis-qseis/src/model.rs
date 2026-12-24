@@ -4,7 +4,7 @@
 
 use seis_check::check_size;
 
-use crate::{MAX_SUBLAYERS, Params, QseisError, Result, invalid};
+use crate::{LEAD_PERIODS, MAX_SUBLAYERS, Params, QseisError, Result, band_top, invalid};
 
 /// Earth radius in m (QSEIS's `rr0`).
 pub(crate) const EARTH_RADIUS: f64 = 6.371e6;
@@ -323,7 +323,10 @@ impl Structure {
         let mut s = layers(sub, zs, zr);
         s.isurf = params.isurf;
         s.sw_flat_earth_transform = params.sw_flat_earth_transform;
-        s.cut(r, t0, twindow, arrives, params.legacy_qseis)?;
+        // The band-limited response rings before a wave that arrives after
+        // the window, for as long as the default lead at its start.
+        let ringing = (!params.legacy_qseis).then(|| LEAD_PERIODS / band_top(params, dt));
+        s.cut(r, t0, twindow, arrives, ringing)?;
         // Up- and down-going S exist in solid layers only.
         for l in 0..s.lp {
             let m = s.nno[l];
@@ -347,7 +350,8 @@ impl Structure {
 
     /// Cut the model below the deepest layer whose reflection arrives
     /// within the window (qsgetinp, after `qslayer`), and not above the
-    /// deeper end's layer if `arrives`. QSEIS (`legacy`) takes the time of a
+    /// deeper end's layer if `arrives`. A reflection up to `ringing` after
+    /// the window counts too. QSEIS (no `ringing`) takes the time of a
     /// reflection from the chord between two rays, which is late when they
     /// are far apart, and so can lose a layer whose reflection arrives.
     fn cut(
@@ -356,7 +360,7 @@ impl Structure {
         t0: &[f64],
         twindow: f64,
         arrives: bool,
-        legacy: bool,
+        ringing: Option<f64>,
     ) -> Result<()> {
         let (ls, lzr, lp) = (self.ls, self.lzr, self.lp);
         let (hp, nno, vp) = (&self.hp, &self.nno, &self.sub.vp);
@@ -386,6 +390,7 @@ impl Structure {
                 lcut = Some(ls);
             }
         }
+        let mut arrived = lcut.is_some();
         // Horizontal distance and time of a ray of slowness `s` through
         // the layers between source and receiver and down to layer `l`.
         let ray = |s: f64, l: usize| {
@@ -401,7 +406,8 @@ impl Structure {
             (rd, td)
         };
         for l in lmax..lp {
-            let mut twinmin = twindow;
+            let mut twinmin = twindow + ringing.unwrap_or(0.0);
+            let latest = twinmin;
             // 1. direct or reflected P wave
             let mut irlast = 0;
             let mut rlast = 0.0;
@@ -418,7 +424,7 @@ impl Structure {
                     if r[ir] > rnow {
                         break;
                     } else if r[ir] >= rlast {
-                        let t1 = if legacy {
+                        let t1 = if ringing.is_none() {
                             (tlast * (rnow - r[ir]) + tnow * (r[ir] - rlast)) / (rnow - rlast)
                         } else {
                             // The time curve is convex, so its tangents (the
@@ -446,11 +452,12 @@ impl Structure {
                 smin = shead;
                 hpmin = hp[l];
             }
-            if twinmin < twindow {
+            arrived |= twinmin < twindow;
+            if twinmin < latest {
                 lcut = Some(l);
             }
         }
-        match lcut {
+        match lcut.filter(|_| arrived) {
             None => Err(QseisError::Failed(
                 "time window too small: no wave arrives within it".into(),
             )),

@@ -269,11 +269,12 @@ def _likeness(
         return events["event_id"].iloc[best], cc[best], np.nan, np.nan
     weight = weight / weight.sum()
     scatter = magnitude_variance(detectors) * (1.0 + (weight**2).sum())
-    # Energies of noise of n dimensions have a variance of 2 / n of their square,
-    # and here two of them differ; and twice the product of signal and noise one
-    # of 4 / n of the energies of both.
-    n, ratio = detectors._laws[number].dimension, noise / signal
-    error = np.sqrt((ratio + ratio**2) / n) / np.log(10.0)
+    # The energy of noise of n independent samples has a variance of 2 / n of its
+    # square, and twice the product of signal and noise one of 4 / n of the energies
+    # of both. The uncertainty is what one standard deviation more of signal adds.
+    law, ratio = detectors._laws[number], noise / signal
+    more = np.sqrt(4.0 * ratio / law.dimension + 2.0 * ratio**2 / law.samples)
+    error = 0.5 * np.log10(1.0 + more)
     return (
         events["event_id"].iloc[best],
         cc[best],

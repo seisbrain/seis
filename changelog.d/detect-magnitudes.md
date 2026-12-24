@@ -1,3 +1,4 @@
 ### Fixed
 
 - `seis.detect.scan`: the noise that is taken off a detection is the median energy of the ten windows before it, not that of the one before, which may hold another earthquake. Where one came 5 to 14 s earlier, the magnitudes of events half like the known ones were 0.17 too small on average, and those of events nearly equal to them 0.04.
+- `seis.detect.scan`: the `magnitude_uncertainty` counts how much the energy of the noise changes from window to window, as the records of noise show it. In noise of mostly low frequencies it was 3 to 5 times too small for events near the noise.

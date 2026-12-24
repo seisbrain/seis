@@ -563,14 +563,15 @@ def test_thresholds(data):
     # all, and that is the threshold.
     from seis.detect import _law
 
-    assert _law.Law(0.0, 1.0, 100.0).level(1e3) == _law.Law(0.0, 1.0, 100.0).commonest
+    law = _law.Law(0.0, 1.0, 100.0, 200.0)
+    assert law.level(1e3) == law.commonest
     # A law that the largest peaks can't have is passed over without a warning.
     rng = np.random.default_rng(0)
     peaks = rng.beta(10, 140, (17280, 30)).max(axis=1)
     quakes = 0.1 * rng.exponential(size=17280) * (rng.random(17280) < 0.05)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        law = _law.fitted(np.minimum(peaks + quakes, 0.99), 17280.0, 20)
+        law = _law.fitted(np.minimum(peaks + quakes, 0.99), 17280.0, 20, 300.0)
     assert np.isfinite(law).all()
 
 

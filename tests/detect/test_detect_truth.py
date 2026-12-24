@@ -250,20 +250,37 @@ def test_a_magnitude_after_another_event():
     assert off.mean(axis=0) == pytest.approx([0.0, 0.0], abs=0.01)
 
 
-@pytest.mark.parametrize("size", [0.1, 1.0])
-def test_the_uncertainty_of_one_magnitude_in_noise(size):
-    """The noise is uncorrelated with the event only on average."""
-    _, detectors, event = one_event()
+@pytest.mark.parametrize(
+    ("kind", "size"),
+    [("white", 0.1), ("white", 1.0), ("coloured", 0.05), ("growing", 0.1)],
+)
+def test_the_uncertainty_of_one_magnitude_in_noise(kind, size):
+    """The noise is uncorrelated with the event only on average, and its energy is
+    not that of the windows before. In coloured noise it changes by more; noise that
+    doubles within an hour changes no more than other noise from one window to the
+    next."""
+    ex = examples.make_swarm(1, 0, 1, duration=180.0, noise=1e-12)
+    detectors = dh.make(ex.catalog, ex.waveforms)
+    event = detectors.waveforms[0][0][::-1]
     rng, n, every = np.random.default_rng(42), 300, 1200
-    quiet = dh.patch(1e-7 * rng.standard_normal((3, 4 * 144000)), "S000")
-    detectors = dh.thresholds(detectors, quiet)
-    data = 1e-7 * rng.standard_normal((3, n * every))
+
+    def noise(count):
+        x = rng.standard_normal((3, count))
+        if kind == "coloured":
+            x = dh.noise(rng, kind, count)
+        elif kind == "growing":
+            x *= 2.0 ** (np.arange(count) / 144000)
+        return 1e-7 * x / x[:, :every].std()
+
+    detectors = dh.thresholds(detectors, dh.patch(noise(4 * 144000), "S000"))
+    data = noise(n * every)
     for at in range(480, n * every, every):
         data[:, at : at + 360] += size * event
     found = detect.scan(dh.patch(data, "S000"), detectors)
     assert len(found) == n
-    stated = found["magnitude_uncertainty"].mean()
-    assert found["magnitude"].std() == pytest.approx(stated, rel=0.2)
+    off = found["magnitude"] - ex.catalog.magnitudes["mag"].iloc[0] - np.log10(size)
+    z = off / found["magnitude_uncertainty"]
+    assert np.sqrt((z**2).mean()) == pytest.approx(1.0, rel=0.25)
 
 
 def test_an_exchanged_sensor():

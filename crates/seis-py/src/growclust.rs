@@ -769,6 +769,9 @@ fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     GrowClust3DOptions::default().dump(&d)?;
     d.set_item("tt_dep1", py.None())?;
     d.set_item("tt_del1", py.None())?;
+    // the wrapper sets them by the network's width
+    d.set_item("tt_ddep", py.None())?;
+    d.set_item("tt_ddel", py.None())?;
     Ok(d)
 }
 

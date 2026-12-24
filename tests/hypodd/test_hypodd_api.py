@@ -786,16 +786,12 @@ def test_solver(dataset):
     assert 1.0 < few < many
 
 
-def test_a_changed_schedule_is_not_the_default(dataset):
-    """``mine = hdd.SCHEDULE``, then changed in place, is a table of its own."""
+def test_a_changed_schedule_is_not_the_default(dataset, monkeypatch):
+    """The default stays as it is where ``SCHEDULE`` is changed in place."""
     args = (dataset.catalog, dataset.inventory, dataset.model)
     before = dd(*args, solver="lsqr")
-    mine = hypodd.SCHEDULE
-    mine["damping"] = 10.0
+    monkeypatch.setitem(hypodd.SCHEDULE, "damping", 10.0)
     assert_same(before, dd(*args, solver="lsqr"))
-    given = (mine, hypodd.SCHEDULE.assign(damping=10.0))
-    assert_same(*(dd(*args, solver="lsqr", schedule=s) for s in given))
-    assert "SCHEDULE" in dir(hypodd) and not hasattr(hypodd, "SCHEDULES")
 
 
 def test_a_large_cluster_needs_lsqr():

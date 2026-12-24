@@ -58,9 +58,9 @@ function takes each one and what it does.
 
 SCHEDULE = schedule_frame(_hypodd.SCHEDULE)
 """
-The default ``schedule`` of `relocate()`, a new DataFrame each time, with a row for
-each set of iterations; the [guide](../user-guide/hypodd.qmd#the-schedule) has its
-columns. ``hdd.SCHEDULE.assign(weight_ct_s=0.5)`` is one with another weight.
+The default ``schedule`` of `relocate()`, a DataFrame with a row for each set of
+iterations; the [guide](../user-guide/hypodd.qmd#the-schedule) has its columns.
+``hdd.SCHEDULE.assign(weight_ct_s=0.5)`` is one with another weight.
 """
 
 #: What to do instead of giving HypoDD a 3D velocity model.
@@ -258,7 +258,8 @@ def relocate(
         start_from=start_from,
         **check_settings(settings, _HYPODD),
     )
-    schedule = SCHEDULE if schedule is None else schedule
+    # (made anew: a SCHEDULE that was changed in place is not the default)
+    schedule = schedule_frame(_hypodd.SCHEDULE) if schedule is None else schedule
     params["schedule"] = schedule_array(schedule)
     times = checked_differential_times(differential_times)
     # HypoDD's surface is depth 0: its depths are from the top of the model.

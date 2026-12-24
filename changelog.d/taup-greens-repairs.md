@@ -1,6 +1,7 @@
 ### Added
 
 - `seis.greens.seismograms` and `basis_seismograms` give a `RiskySettingWarning` for a moment tensor that is made from depths of the store in different layers. Its seismograms jump at the top of a layer: at 1900 m between depths at 1800 and 2000 m, with a layer that begins at 2000 m, they were 28 % off without a word. The message says what to do: one more source depth 1 mm above the top of the layer (0.8 % off). No result changes.
+- `seis.greens.seismograms` refuses sources so far apart in time (2²⁵ samples, 78 days at 5 Hz) that one record of them all can't be meant, and names their span. It ran until the memory was full.
 
 ### Fixed
 

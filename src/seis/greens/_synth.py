@@ -14,6 +14,7 @@ import pandas as pd
 
 from seis._patch import Patch, Spool, get_coord
 from seis._patch._convert import recorded
+from seis._seis import common as _common
 from seis.citations import cite
 from seis.core import _warn
 from seis.core._lanes import MOTION
@@ -513,6 +514,13 @@ def _run(
     resolution = 2 * np.spacing(np.abs(origin).max()) if len(origin) else 0.0
     whole = np.round(relative / dt) * dt
     relative = np.where(np.abs(relative - whole) <= resolution, whole, relative)
+    span = relative.max(initial=0.0)
+    if span / dt > _common.MAX_ROWS:
+        raise ValueError(
+            f"sources: all are summed into one record for each station, so they must "
+            f"be within {_common.MAX_ROWS} samples of each other, got "
+            f"{span / 86400:.3g} days at {1 / dt:g} Hz; call it once for each event"
+        )
     start = (
         np.full(n_groups, np.nan)
         if start is None
@@ -597,11 +605,12 @@ def seismograms(
     settings: Mapping | None = None,
 ) -> Spool:
     """
-    Compute synthetic seismograms from a layered store.
+    Sum the seismograms of all sources into one record for each station.
 
-    Each source's contribution at each station is interpolated from the
-    store's basis traces, combined for its moment tensor and force, convolved
-    with its source time function and rotated; those of all sources are summed.
+    For a record of each event, call it once for each. Each source's
+    contribution at each station is interpolated from the traces of a layered
+    store, combined for its moment tensor and force, convolved with its source
+    time function and rotated.
 
     Parameters
     ----------
@@ -655,7 +664,8 @@ def seismograms(
     ValueError
         For a point outside the store, a store without the components a
         source needs, traces of several rates without ``sampling_rate``, a 3D
-        store, or a bad option.
+        store, sources too far apart in time for one record (more than 2²⁵
+        samples), or a bad option.
 
     Warns
     -----

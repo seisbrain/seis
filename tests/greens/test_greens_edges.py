@@ -395,6 +395,20 @@ def test_which_depths_in_different_layers_warn():
     assert not warned(on, 3200.0, interpolation="nearest")
 
 
+def test_sources_too_far_apart_for_one_record():
+    store = small_store()
+
+    def record(*times):
+        sources = [
+            greens.source(0.0, 0.0, 3000.0, t, moment_tensor=M_ISO) for t in times
+        ]
+        return greens.seismograms(store, sources, stations([0.0], [0.0]))[0]
+
+    assert record("2024-01-01T00:00", "2024-01-01T00:10").shape[1] > 600 * 50
+    with pytest.raises(ValueError, match=r"sources: .* 8 days at 50 Hz; call it once"):
+        record("2024-01-01", "2024-01-09")
+
+
 def test_a_store_without_the_band_used_is_refused():
     store = small_store()
     highest = float(store.index["max_frequency"].min())

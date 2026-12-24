@@ -15,7 +15,7 @@ sys.path.insert(0, str(top / "docs" / "benchmarks"))
 import _plots as bp
 ```
 
-Processing methods of `seis.Spool` against ObsPy 1.5.2's on 100,000-sample traces at 100 Hz: ObsPy's in place on fresh copies, seis's returning new objects. Two steps differ at the edges: seis also pads the ends before it filters, and at a gap it keeps the pieces apart, where ObsPy's `merge` fills a masked array. The times of seis on this page are still those of the stream methods that seis had at commit 443a8933; they will be measured again with `seis.Spool` before the release.
+Processing methods of `seis.Spool` against ObsPy 1.5.2's on 100,000-sample traces at 100 Hz: ObsPy's in place on fresh copies, seis's returning new objects. Two steps differ at the edges: seis also pads the ends before it filters, and at a gap it keeps the pieces apart, where ObsPy's `merge` fills a masked array.
 
 ```{python}
 #| echo: false

@@ -279,16 +279,7 @@ A finite-element model of the same layers, which shares no code with seis, has o
 
 ## Performance
 
-Rayleigh waves, 5 modes at 50 periods, on one thread and with every core of a 24-thread machine:
-
-| | seis, one thread | seis, 24 threads | original |
-|---|---|---|---|
-| phase and group velocities, 5 layers | 0.9 ms | 0.2 ms | 1.6 ms (phase only) |
-| phase and group velocities, 50 layers | 5.6 ms | 0.7 ms | 7.7 ms (phase only) |
-| with derivatives, 5 layers | 1.6 ms | 0.3 ms | 3.5 ms |
-| with derivatives, 50 layers | 13 ms | 1.4 ms | 17 ms |
-
-The original's times include starting its processes and reading and writing its files, about 0.7 ms each. `seis benchmark --program surface` repeats the comparison.
+The [benchmark](../benchmarks/surface.qmd) compares phase and group velocities, and their derivatives, with `srfdis96` and `srfdrr96`, in models of 5 to 50 layers.
 
 `measure_dispersion()` takes 3 ms for a record of 34 minutes at 1 Hz (12 periods from 6 to 40 s), and 6 ms for one of an hour at 20 Hz. `sacmft96` takes 5 ms for the first, with its files. Records are measured one after the other, so memory doesn't grow with their number.
 

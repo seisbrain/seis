@@ -64,7 +64,7 @@ def test_the_original_is_measured(monkeypatch, tmp_path, mod, case, size):
 @requires_reference("hash_seis", "pyocto")
 def test_a_run_finds_the_originals(tmp_path, capsys):
     out = tmp_path / "out"
-    argv = ["benchmark", "--program", "hash", "octo", "--sizes", "5", "--threads", "1"]
+    argv = ["benchmark", "--program", "hash", "octo", "--quick", "--threads", "1"]
     assert _cli.main([*argv, "--reps", "1", "--out", str(out)]) == 0
     for program in ("hash", "octo"):
         with (out / f"{program}.csv").open() as f:

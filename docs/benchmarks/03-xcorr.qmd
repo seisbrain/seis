@@ -17,7 +17,7 @@ import _plots as bp
 
 seis against ObsPy 1.5.2's `xcorr_pick_correction`, one call per pair, on random pick pairs of 400 noisy, shifted traces (60 s at 100 Hz).
 
-ObsPy searches ±0.4 s per pair and fits a parabola to the peak. seis batches pairs, searches ±0.2 s and fits a cosine.
+ObsPy searches ±0.4 s per pair and fits a parabola to the peak. seis batches pairs, searches ±0.2 s and fits a cosine. The time of seis is that of the calculation on arrays, without matching the picks, choosing the traces and making the table of differential times.
 
 ```{python}
 #| echo: false

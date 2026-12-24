@@ -26,13 +26,12 @@ from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from types import ModuleType
 
-#: The scopes of a timing: ``call``, the end-to-end Python call (inputs in
-#: memory to results in memory); ``engine``, the part of a seis call spent
-#: in its arrays-level functions (the Rust work, without building tables or
-#: catalogs); ``native``, an original's own run: its processes on its
-#: native input files (process start and its own file reading and writing
-#: included), or for SeisDvv.jl the time inside Julia after compilation.
-SCOPES = ("call", "engine", "native")
+# The scopes of a timing: ``call``, the end-to-end Python call (inputs in
+# memory to results in memory); ``engine``, the part of a seis call spent
+# in its array-level functions; ``native``, an original's own run: its
+# processes on its native input files (process start and its own file
+# reading and writing included), or for SeisDvv.jl the time inside Julia
+# after compilation.
 
 
 @dataclass(frozen=True)

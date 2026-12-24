@@ -199,7 +199,7 @@ In noise, plane-wave destruction leaned towards a slope of zero (0.14 s/km for t
 
 ## How it was made
 
-The classes are in `src/seis/_patch`: they add the dates of ObsPy's catalogs, conversions to and from ObsPy, and the removal of instrument responses (see [About instrument responses](inventory.qmd)) to `dasrust`, which does the processing. The channels of a patch, and the patches of a spool, are processed in parallel; results do not depend on the number of threads. `wf.rotate` was written from the definitions of the components in the [conventions](conventions.qmd#components-and-polarity).
+The classes are in `src/seis/_patch`: they add the dates of ObsPy's catalogs, conversions to and from ObsPy, and the removal of instrument responses (see [About instrument responses](inventory.qmd)) to `dasrust`, which does the processing. The channels of a patch are processed in parallel, and so are the patches of a spool that `spool.load()` computes; a loop over the spool computes one patch at a time, and so uses one thread where each has a single channel. Results do not depend on the number of threads. `wf.rotate` was written from the definitions of the components in the [conventions](conventions.qmd#components-and-polarity).
 
 ### Cross-correlation
 
@@ -435,24 +435,9 @@ The full list, with the original routines and tests, is in [PORTING.md](https://
 
 ## Performance
 
-The [benchmarks](../benchmarks/01-waveform.qmd) time the processing against ObsPy.
-
-Cross-correlation: 20,000 pairs on 64 traces take 0.46 s on one thread and 0.05 s on 16 (16 CPUs), 46 and 448 times faster than an ObsPy loop over the same windows.
+The benchmarks time the [processing](../benchmarks/waveform.qmd), the [cross-correlation](../benchmarks/xcorr.qmd) and the [clustering](../benchmarks/cluster.qmd) against ObsPy, and [dv/v](../benchmarks/dvv.qmd) against SeisDvv.jl.
 
 Ambient noise, all the steps of the guide on 24 CPUs: 0.6 s for a day of 20 stations at 20 Hz (190 pairs, lags up to 60 s), and 0.5 s for an hour of 100 stations, with 0.8 GB at most for the whole process.
-
-Clustering by similarity: 500 traces of 2000 samples (124,750 pairs, `max_lag` 1 s at 100 Hz) take 0.63 s on 16 threads and 4.9 s on one, against 24 s for a Python loop of ObsPy's `correlate` and `xcorr_max` over the pairs and SciPy's `linkage`, which finds whole-sample lags only.
-
-dv/v on 1000 current traces of 4000 samples (200 s at 20 Hz, lags 20 to 180 s), wall clock in seconds on 16 CPUs (`crates/seis-dvv/benches/bench_vs_seisdvv.py`). SeisDvv.jl runs on one Julia thread, after a run on one trace that compiles it, so compilation is excluded; seis is the best of 3.
-
-| Method | Settings | SeisDvv.jl | seis, 1 thread | seis, 16 threads |
-|---|---|---:|---:|---:|
-| stretching | 101 trials, ±0.02 | 33.5 | 2.60 | 0.38 |
-| MWCS | 10 s windows, 5 s apart, 0.5-2 Hz | 4.78 | 0.16 | 0.03 |
-| WCC | 10 s windows, 5 s apart | 2.12 | 0.16 | 0.03 |
-| DTW | shifts up to ±72 samples, `b=1` | 6.26 | 2.86 | 0.41 |
-
-With its default `b` of 10, DTW takes seis 3 to 5 times as long.
 
 Local slopes: 1000 channels of 1050 samples with 51 slopes and windows of 9 channels take 0.11 s on 16 threads and 0.53 s on one, however long the window in time.
 

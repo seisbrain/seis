@@ -83,7 +83,7 @@ The full list, with the original locations and tests, is in [PORTING.md](https:/
 
 ## Performance
 
-On the benchmark synthetics (PyOcto's `shallow` and `deep` configurations, 2000 and 4000 events, 0D and 1D models), Octo is 11 to 35 times faster than PyOcto 0.2.2 on one thread and 12 to 43 times on 16. Legacy mode, which keeps the original's pairwise EDT loss, is 6.5 to 11 times faster on one thread. The table is in PORTING.md.
+In the [benchmark](../benchmarks/octo.qmd) (250 to 4000 events, 0D and 1D models), Octo is 15 to 47 times as fast as PyOcto 0.2.2 on one thread and 15 to 35 times on 16. Legacy mode, which keeps the original's pairwise EDT loss, was 6.5 to 11 times as fast on one thread in an earlier comparison, whose table is in PORTING.md.
 
 ## Licence and attribution
 

@@ -88,14 +88,15 @@ INDEX_WARNING = "\n".join(
         ":::",
     ]
 )
-INTRO = """\
+INTRO = f"""\
 seis on real earthquake data and on the original programs' own examples: detection,
 picking and association, location and relocation, focal mechanisms, magnitudes and
 source spectra, and waveform monitoring. Each study reports what it found and the
 bugs and friction it met in seis, records the environment it ran in, and ships its
 scripts to reproduce it. Each is published as it came out on the seis version it
 names, and rerun only on purpose, so its scripts may use older names than this
-documentation."""
+documentation. [Which program for what]({SITE}which-program.html) sums up what
+the studies say about choosing a program."""
 
 
 def _read(path: Path) -> str:

@@ -1,0 +1,39 @@
+---
+title: "REAL"
+---
+
+```{python}
+#| echo: false
+# Build plumbing: the plotting helpers (docs/benchmarks/_plots.py), found
+# from the page's directory.
+import sys
+from pathlib import Path
+
+here = Path.cwd().resolve()
+top = next(p for p in (here, *here.parents) if (p / "docs/benchmarks/_plots.py").exists())
+sys.path.insert(0, str(top / "docs" / "benchmarks"))
+import _plots as bp
+```
+
+seis and REAL (its C program, with OpenMP) associate synthetic P and S picks at 16 stations, one event an hour, in a half-space. Both search the same grid with the same settings and find the same number of events.
+
+Both use the same thread count. REAL's time includes reading its station and pick files and writing its results; writing its input files is not timed.
+
+seis also fixes bugs of REAL; see [Differences from the original](../about/real.qmd#differences-from-the-original).
+
+```{python}
+#| echo: false
+#| output: asis
+print(bp.load_note("real"))
+print(bp.slower("real"))
+print(bp.problems("real"))
+```
+
+```{python}
+#| echo: false
+#| renderings: [light, dark]
+#| classes: bench-figure
+bp.show(bp.case_figure, "real", "associate")
+```
+
+[Raw timings (real.csv)](data/real.csv)

@@ -3,9 +3,9 @@ picks and settings.
 
 The picks are those of `seis.examples.make_synthetic` (one event an hour,
 16 stations, 0.01 s of noise) in a half-space, the model REAL takes
-without a travel-time table. Both run LOC-FLOW's settings for
-machine-learning picks on the same grid; the original reads REAL's files,
-written untimed."""
+without a travel-time table. Both search the
+same grid with the same settings; the original reads REAL's files, written
+untimed."""
 
 from __future__ import annotations
 
@@ -35,8 +35,9 @@ CASES = {
 
 VP, VS = 6000.0, 3500.0
 M_PER_DEGREE = 111_190.0
-#: The grid (degrees and km, as REAL's -R) and the cutoff (degrees).
-RADIUS, DEPTH, SPACING, DEPTH_SPACING, CUTOFF = 0.1, 20.0, 0.02, 2.0, 1.0
+#: The grid (degrees and km, as REAL's -R) and the cutoff (degrees), within
+#: the stations' extent (0.789), to which REAL lowers a larger one.
+RADIUS, DEPTH, SPACING, DEPTH_SPACING, CUTOFF = 0.1, 20.0, 0.02, 2.0, 0.78
 #: REAL has no way to leave ``nxd`` out.
 NXD = 0.5
 

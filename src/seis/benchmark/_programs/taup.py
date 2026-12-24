@@ -7,7 +7,7 @@ the first use of a bundled model). ``build`` builds tau models from model
 files in both: ObsPy's ``build_taup_model`` (which writes the ``.npz``
 that ``TauPyModel`` then loads) against seis's reader and build. ``table``
 computes every arrival of the phases P and S in iasp91 on a grid of
-distances (0 to 100 degrees) by 100 source depths (0 to 99 km): ObsPy
+distances (up to 100 degrees) by 100 source depths (0 to 99 km): ObsPy
 with ``get_travel_times`` per distance and depth (one depth-corrected
 model per depth), seis over the whole grid at once. Both compute the same
 arrivals; neither picks the first (`seis.taup.travel_time_table` does that,
@@ -54,7 +54,7 @@ def setup(case, size):
     n = max(1, size // DEPTHS)
     depths = np.linspace(0.0, 99.0, DEPTHS)  # km
     degrees = np.linspace(100.0 / n, 100.0, n)
-    return depths, degrees
+    return depths, degrees, obspy.taup.TauPyModel("iasp91")
 
 
 def _build(path: Path):
@@ -76,7 +76,7 @@ def run_seis(case, inputs, threads):
         for path in inputs:
             _build(path)
         return None
-    depths, degrees = inputs
+    depths, degrees, _ = inputs
     z = np.repeat(depths * 1000.0, len(degrees))
     x = np.tile(np.radians(degrees) * RADIUS * 1000.0, len(depths))
     _taup.Model.builtin("iasp91").travel_times(z, x, np.zeros_like(z), ["P", "S"])
@@ -96,8 +96,7 @@ def run_original(case, inputs, threads):
                 build_taup_model(str(path), output_folder=tmp, verbose=False)
                 obspy.taup.TauPyModel(str(Path(tmp) / f"{path.stem}.npz"))
         return None
-    depths, degrees = inputs
-    model = obspy.taup.TauPyModel("iasp91")
+    depths, degrees, model = inputs
     for depth in depths:
         for degree in degrees:
             model.get_travel_times(depth, degree, ["P", "S"])

@@ -30,11 +30,10 @@ seis benchmark --quick --seis-only              # seis alone, skip the originals
 |---|---|
 | `--program NAME ...` | The programs to run (default all); `seis benchmark --help` lists them. |
 | `--quick` | The small sizes of each case, 2 repetitions. |
-| `--sizes N,N` | These input sizes for every case, in each case's unit. |
 | `--threads N,N` | seis's thread counts (default 1 and all CPUs, and 1, 2, 4, 8 and 16 at the realistic size). |
-| `--reps N` | Timed repetitions of each measurement (default 5, 2 with `--quick`). |
+| `--reps N` | Timed repetitions of each measurement (default 5, 2 with `--quick`); without `--quick`, slow ones get fewer, down to 3. |
 | `--seis-only` | Skip the originals, even where they are available. |
 | `--out DIR` | Where to write the results; default a new folder `seis-benchmark-<date>` in the current directory. |
 | `--under-load` | Record that the machine was busy. |
 
-An original that is not available is reported as "original not available", with the reason, and seis is timed alone. [Running the tests](../developers/tests.qmd#the-oracle-tests) shows how to get each of them. ObsPy is an original itself, or writes an original's input, in all comparisons but `dvv`, `polarity`, `octo`, `real`, `hash`, `isola` and `surface`: the others are left out where it is not installed (`pip install "seis[obspy]"`).
+An original that is not available is reported as "original not available", with the reason, and seis is timed alone. [Running the tests](../developers/tests.qmd#the-oracle-tests) shows how to get each of them. Comparisons that need ObsPy are left out where it is not installed (`pip install "seis[obspy]"`).

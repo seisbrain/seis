@@ -209,7 +209,10 @@ def test_picks_that_can_make_no_event(program):
     given = picks, ds.inventory, V
     out, said = run(program, *given, min_picks=9)
     assert len(out.events) == 0
-    message = "no event: with one P and one S pick of each station there are 8 picks, min_picks is 9"
+    message = (
+        "no event: with one P and one S pick of each station there are 8 picks, "
+        "min_picks is 9"
+    )
     assert said == {EventSkippedWarning: message}
     _, said = run(program, *given, min_picks=4, min_s_picks=5)
     assert "4 S picks, min_s_picks is 5" in said[EventSkippedWarning]

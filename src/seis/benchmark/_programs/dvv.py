@@ -49,7 +49,7 @@ PARAMS = {
         max_dvv=np.inf,
     ),
     "wcc": dict(window_length=10.0, window_step=5.0, max_dvv=0.02),
-    "dtw": dict(max_dvv=0.02),
+    "dtw": dict(max_dvv=0.02, b=1),
 }
 
 

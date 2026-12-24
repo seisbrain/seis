@@ -103,6 +103,7 @@ def scan(
     _checks.not_negative("min_separation", min_separation)
     rows: list[tuple] = []
     idle: dict[str, float] = {}
+    never: set[str] = set()
     spans: list[tuple] = []
     seen: set[int] = set()
     for records in instruments(_lanes.some(waveforms)):
@@ -111,7 +112,10 @@ def scan(
             seen.update(bank.rows.tolist())
             found, seconds = _scan(detectors, bank, records, min_separation)
             rows += found
-            idle[".".join(records.site)] = seconds
+            name = ".".join(records.site)
+            idle[name] = seconds
+            if round(seconds * records.rate) > records.length - bank.size:
+                never.add(name)
             spans.append((records.time(0), records.time(records.length - 1)))
     table = detectors.table
     if not spans:
@@ -134,10 +138,14 @@ def scan(
     )
     _warn.warn_events(
         MissingWaveformWarning,
-        "without records of all channels for a part of the time, in which their "
+        "without a whole window of all channels for some of the time, in which their "
         "detectors did not run (with a `fill_value` they do where one channel has "
         "records)",
-        [f"{name} ({s / 3600:.2f} h)" for name, s in idle.items() if s > 60.0],
+        [
+            f"{name} ({'throughout' if name in never else f'{s / 3600:.2f} h'})"
+            for name, s in idle.items()
+            if s > 60.0 or name in never
+        ],
         noun="instrument(s)",
     )
     found = pd.DataFrame(rows, columns=["log_rate", *_COLUMNS])
@@ -227,11 +235,13 @@ def _taken_out(bank: Bank, data: np.ndarray, near: float) -> Iterator[tuple]:
 
     The best comes first, and each is taken out of ``data`` before the next peak
     is judged: the window on the S wave of an event is like that on the P wave of
-    a smaller one.
+    a smaller one. The noise is measured once all are taken out: which of two equal
+    ones comes first is a matter of rounding, and must not change a magnitude.
     """
     place, which, statistic = bank.peaks(data)
     log_rate = bank.log_rate(which, statistic)
     kept = np.flatnonzero(_apart(place.astype(np.float64), log_rate, near))
+    found = []
     for i in kept[np.argsort(log_rate[kept], kind="stable")].tolist():
         begin, basis = int(place[i]), bank.bases[which[i]]
         here = slice(begin, begin + bank.size)
@@ -239,10 +249,12 @@ def _taken_out(bank: Bank, data: np.ndarray, near: float) -> Iterator[tuple]:
         part = np.tensordot(np.tensordot(basis, window), basis, 1)
         left = min((part**2).sum() / (window**2).sum(), 1.0)
         if left >= bank.thresholds[which[i]]:
-            earlier = data[:, max(begin - WINDOWS_BEFORE * bank.size, 0) : begin]
-            noise = pd.Series(window_energies(earlier, bank.size).sum(axis=0)).median()
-            yield begin, which[i], left, window, noise
+            found.append((begin, which[i], left, window))
             data[:, here] -= part
+    for begin, *detection in found:
+        earlier = data[:, max(begin - WINDOWS_BEFORE * bank.size, 0) : begin]
+        noise = pd.Series(window_energies(earlier, bank.size).sum(axis=0)).median()
+        yield begin, *detection, noise
 
 
 def _likeness(

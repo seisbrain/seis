@@ -40,6 +40,18 @@ def as_1d(x, dtype, name: str) -> np.ndarray | None:
     return a
 
 
+def check_latitudes(rows: pd.DataFrame, name: str, ids: list[str]) -> None:
+    """``ValueError`` for a latitude (degrees) of the table ``name`` beyond a pole,
+    with the ``ids`` of its row: exchanged with the longitude, most often."""
+    beyond = rows[rows["latitude"].abs().between(90.0, np.inf, inclusive="neither")]
+    if len(beyond):
+        row = beyond.iloc[0]
+        raise ValueError(
+            f"{name}.latitude: must be within -90 and 90, got {row['latitude']:g} "
+            f"({'.'.join(row[ids])}): exchanged with the longitude?"
+        )
+
+
 def positive(name: str, value) -> float:
     """``value`` as a float, ``ValueError`` unless it is finite and above 0."""
     v = float(value)

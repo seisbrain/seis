@@ -336,3 +336,21 @@ def test_an_events_table_without_all_events():
     first = {name: df[:2] for name, df in tables.as_dict().items()}
     first["events"] = first["events"][:1]
     assert silent(tables.replace, **first).events["event_id"].tolist() == ["a", "b"]
+
+
+@pytest.mark.parametrize("name", ["events", "origins", "stations"])
+def test_a_latitude_beyond_a_pole(name):
+    read = channel_table
+    right = EVENTS.assign(network="XX", station=EVENTS["event_id"], elevation=0.0)
+    if name != "stations":
+        right = EVENTS
+        read = lambda rows: core.to_tables({name: rows.drop(columns="magnitude")})  # noqa: E731
+    turned = {"latitude": "longitude", "longitude": "latitude"}
+    message = (
+        f"{name}.latitude: must be within -90 and 90, got -119.5 "
+        f"({'XX.a' if name == 'stations' else 'a'}): exchanged with the longitude?"
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        read(right.rename(columns=turned))
+    silent(read, right)
+    silent(read, right.assign(latitude=[90.0, -90.0, 0.0, np.nan]))

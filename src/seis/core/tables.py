@@ -82,7 +82,7 @@ import pandas as pd
 
 import seis
 from seis.core import _objects, _warn
-from seis.core._checks import code_text, floats
+from seis.core._checks import check_latitudes, code_text, floats
 from seis.core._keys import (
     id_string,
     id_strings,
@@ -278,8 +278,8 @@ class EventTables:
     TypeError
         If a table is not a DataFrame.
     ValueError
-        If a column cannot take its schema dtype or an enumerated column holds
-        a value that is not allowed.
+        If a column cannot take its schema dtype, an enumerated column holds
+        a value that is not allowed, or a latitude lies beyond a pole.
 
     Warns
     -----
@@ -781,6 +781,8 @@ def _normalize(
                 f"{name}: there is no column event_id; the columns are "
                 f"{list(frames[name].columns)}"
             )
+    if places not in kept:
+        check_latitudes(out["origins"], places, ["event_id"])
     # (First, so an event whose rows are all left out stays an event.)
     out["events"] = _add_missing_events(out, kept)
     out["events"] = _prefer_flagged(

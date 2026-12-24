@@ -32,7 +32,7 @@ import numpy as np
 import pandas as pd
 
 from seis.core import _warn
-from seis.core._checks import code_text, floats, require_columns
+from seis.core._checks import check_latitudes, code_text, floats, require_columns
 from seis.core._keys import is_inventory, isin, keys
 from seis.core.times import _checked_ns, _scalar_ns
 from seis.warnings import (
@@ -163,6 +163,7 @@ def _all_rows(stations: StationsLike) -> pd.DataFrame:
         df[col] = code_text(df[col], f"stations.{col}")
     for col in ("latitude", "longitude", "elevation"):
         df[col] = floats(df[col], f"stations.{col}")
+    check_latitudes(df, "stations", ["network", "station"])
     depth = floats(df["depth"], "stations.depth")
     df["depth"] = np.where(np.isnan(depth), 0.0, depth)
     start, early_start, late_start = _bounds(df["start_date"])

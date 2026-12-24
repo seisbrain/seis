@@ -158,8 +158,8 @@ class PoorFitWarning(QualityWarning):
 class RiskySettingWarning(QualityWarning):
     """
     A setting with which the results can be wrong: a grid too coarse, a window
-    too short, a search bound too wide, or a relation used outside its range. The
-    message says which value would do.
+    too short, a search bound too wide, a relation used outside its range, or
+    depths that were probably meant in km. The message says which value would do.
     """
 
 

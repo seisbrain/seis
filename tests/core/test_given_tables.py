@@ -17,16 +17,20 @@ import seis
 from seis import Inventory, catalog, core
 from seis.associate import _picks as associate
 from seis.associate.real import io as real
+from seis.core import velocity
 from seis.core._relative import check_differential_times
 from seis.core.select import phase_picks
 from seis.core.stations import channel_table
 from seis.core.times import to_datetime64
 from seis.locate._delays import check_delays
+from seis.locate.hypoinverse.core import _models
+from seis.locate.nonlinloc.core import _model, travel_time_grids
 from seis.pick._catalog import pick_labels
 from seis.simulate.specfem2d.core import _stations
 from seis.source.hash._catalog import _sp_rows
 from seis.source.isola._catalog import check_station_settings
-from seis.warnings import DataSkippedWarning
+from seis.taup.core import _layered_model
+from seis.warnings import DataSkippedWarning, RiskySettingWarning
 from seis.waveform._window import _pick_table
 
 
@@ -354,3 +358,45 @@ def test_a_latitude_beyond_a_pole(name):
         read(right.rename(columns=turned))
     silent(read, right)
     silent(read, right.assign(latitude=[90.0, -90.0, 0.0, np.nan]))
+
+
+def test_event_depths_in_km():
+    km = EVENTS.assign(depth=EVENTS["depth"] / 1000)
+    message = "events.depth: must be in m, the deepest is 12.3 (km?)"
+    tables = one_warning(RiskySettingWarning, message, core.to_tables, {"events": km})
+    given = {"events": EVENTS[["event_id"]], "origins": km.drop(columns="magnitude")}
+    message = message.replace("events", "origins")
+    one_warning(RiskySettingWarning, message, core.to_tables, given)
+    # A fixed depth, one known depth, a mine with a deeper event, seis's own table.
+    for depth in (10.0, [np.nan, 12.3, np.nan, np.nan], [-20.0, 5.0, 150.0, 0.0]):
+        silent(core.to_tables, {"events": EVENTS.assign(depth=depth)})
+    silent(core.to_tables, {"origins": tables.origins})
+
+
+#: The readers of a layered model, of all the programs that have one.
+MODEL_READERS = {
+    "most programs": lambda model: velocity._checked_1d(model, "HypoDD", ""),
+    "Hypoinverse": lambda model: _models(model, None, None),
+    "NonLinLoc": lambda model: _model(model, None),
+    "NonLinLoc's grids": lambda model: travel_time_grids(
+        channel_table(stations_file(["00"], dtype=str)),
+        model,
+        max_distance=3000.0,
+        max_depth=3000.0,
+        angles=False,
+    ),
+    "TauP": _layered_model,
+}
+
+
+@pytest.mark.parametrize("reader", MODEL_READERS)
+def test_layers_in_km(reader):
+    read = MODEL_READERS[reader]
+    vp = np.array([5000.0, 6000.0, 8000.0])
+    model = silent(velocity.layered_model, [0.0, 4.0, 15.0], vp, vp / 1.75)
+    message = "velocity_model.depth: must be in m, the deepest layer starts at 15 (km?)"
+    one_warning(RiskySettingWarning, message, read, model)
+    silent(read, model.assign(depth=model["depth"] * 1000))
+    silent(read, model[:1])
+    # Soil is ordinary there.
+    silent(velocity._layer_table, model, ["depth", "vp"], program="seis.surface")

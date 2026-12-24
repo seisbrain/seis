@@ -11,6 +11,13 @@ from collections.abc import Iterable
 import numpy as np
 import pandas as pd
 
+from seis.core._warn import warn
+from seis.warnings import RiskySettingWarning
+
+#: Depths (m) that differ and all lie this close to sea level were probably meant
+#: in km: earthquakes and the layers of the crust reach deeper.
+_NEAR_SEA_LEVEL = 100.0
+
 
 def require_columns(frame, columns: Iterable[str], what: str) -> None:
     """
@@ -49,6 +56,17 @@ def check_latitudes(rows: pd.DataFrame, name: str, ids: list[str]) -> None:
         raise ValueError(
             f"{name}.latitude: must be within -90 and 90, got {row['latitude']:g} "
             f"({'.'.join(row[ids])}): exchanged with the longitude?"
+        )
+
+
+def warn_km(depth: np.ndarray, name: str, deepest: str = "the deepest is") -> None:
+    """One `seis.warnings.RiskySettingWarning` for the depths ``name`` (m below sea
+    level) if they were probably meant in km (`_NEAR_SEA_LEVEL`)."""
+    known = depth[np.isfinite(depth)]
+    if len(known) and np.ptp(known) > 0 and np.abs(known).max() < _NEAR_SEA_LEVEL:
+        warn(
+            RiskySettingWarning,
+            f"{name}: must be in m, {deepest} {known.max():g} (km?)",
         )
 
 

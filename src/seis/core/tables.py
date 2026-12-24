@@ -82,7 +82,7 @@ import pandas as pd
 
 import seis
 from seis.core import _objects, _warn
-from seis.core._checks import check_latitudes, code_text, floats
+from seis.core._checks import check_latitudes, code_text, floats, warn_km
 from seis.core._keys import (
     id_string,
     id_strings,
@@ -286,6 +286,9 @@ class EventTables:
     DataSkippedWarning
         For the columns of your own tables that no table has (``lat``), which
         are left out.
+    RiskySettingWarning
+        If the depths of your own table differ and all lie within 100 m of sea
+        level, as depths in km do.
 
     Examples
     --------
@@ -793,6 +796,8 @@ def _normalize(
         out[name] = _set_preferred(out[name], out["events"], column)
     plain = {n: df for n, df in given.items() if len(df) and not _is_own(df, n)}
     _warn_unknown_columns(plain)
+    if places in plain:
+        warn_km(out["origins"]["depth"].to_numpy(), f"{places}.depth")
     return out
 
 

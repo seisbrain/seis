@@ -53,6 +53,7 @@ from seis.core.stations import (
 )
 from seis.core.times import epoch_seconds
 from seis.core.velocity import (
+    _checked_layers,
     _is_3d,
     _with_vs,
     check_velocity_grid,
@@ -282,6 +283,8 @@ def travel_time_grids(
     settings = check_settings(settings, _nll.GRID_DEFAULTS)
     _nll.check_params(grid_mode=settings.get("grid_mode"))
     velocity_model = sio.as_velocity_model(velocity_model, program="NonLinLoc")
+    if is_layered(velocity_model):
+        velocity_model = _checked_layers(velocity_model)
     if _is_3d(velocity_model):
         beside = "a 3D model, which has its own nodes"
         check_settings(settings, _nll.GRID_DEFAULTS, ("grid_mode",), beside)
@@ -910,7 +913,7 @@ def _model(velocity_model, vp_vs_ratio) -> pd.DataFrame | Spool:
     model = sio.as_velocity_model(model, program="NonLinLoc", **given)
     if is_layered(model) and "vs" not in model:
         model = _with_vs(model, vp_vs_ratio)
-    return check_velocity_model(model)
+    return _checked_layers(model) if is_layered(model) else check_velocity_model(model)
 
 
 def _locate(

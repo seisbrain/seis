@@ -400,11 +400,11 @@ def kagan_angle(strike_1, dip_1, rake_1, strike_2, dip_2, rake_2):
     )
 
 
-@cite("silver1982", "vavrycuk2001", "aki2002", *_CITE_MOMENT)
+@cite("silver1982", "vavrycuk2015", "aki2002", *_CITE_MOMENT)
 def decompose_moment_tensor(moment_tensor) -> pd.DataFrame:
     """
     Decompose moment tensors into their isotropic, CLVD and double-couple
-    parts (Vavryčuk, 2001), with their nodal planes and principal axes.
+    parts (Vavryčuk, 2015), with their nodal planes and principal axes.
 
     Parameters
     ----------

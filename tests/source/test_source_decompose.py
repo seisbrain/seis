@@ -77,6 +77,9 @@ def test_strike_slip_axes():
         # Isotropic 1 plus a deviatoric part of largest magnitude 2:
         # c_iso = 1/3, and the rest a CLVD.
         ([3.0, 0.0, 0.0, 0, 0, 0], 1 / 3, 2 / 3),
+        # Of opposite signs: over the sum of the parts (Vavryčuk, 2015, eq. 10).
+        # Over the largest eigenvalue of the tensor, c_iso would be 1/2.
+        ([-1.0, 2.0, 2.0, 0, 0, 0], 1 / 3, -2 / 3),
     ],
 )
 def test_fractions(tensor, iso, clvd):

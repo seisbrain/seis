@@ -130,7 +130,7 @@ with $A_{\mathrm{nm}}$ the amplitude in nm at a static magnification of 1 (the s
 
 ### Moment tensors {#moment-tensors}
 
-`decompose_moment_tensor` gives the scalar moment of @silver1982, $M_0 = \sqrt{\sum_{ij} M_{ij}^2 / 2}$, and the moment magnitude of it. With the eigenvalues $m_1 \ge m_2 \ge m_3$, the isotropic part $M_\mathrm{iso} = (m_1 + m_2 + m_3)/3$ and the deviatoric ones $m_i^* = m_i - M_\mathrm{iso}$, the parts are those of @vavrycuk2001:
+`decompose_moment_tensor` gives the scalar moment of @silver1982, $M_0 = \sqrt{\sum_{ij} M_{ij}^2 / 2}$, and the moment magnitude of it. With the eigenvalues $m_1 \ge m_2 \ge m_3$, the isotropic part $M_\mathrm{iso} = (m_1 + m_2 + m_3)/3$ and the deviatoric ones $m_i^* = m_i - M_\mathrm{iso}$, the parts are those of @vavrycuk2015 [eqs. 6 to 10]:
 
 $$
 c_\mathrm{iso} = \frac{M_\mathrm{iso}}{|M_\mathrm{iso}| + |m^*|_\mathrm{max}}, \quad

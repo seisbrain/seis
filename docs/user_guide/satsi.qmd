@@ -71,71 +71,38 @@ pd.Series(stress).drop("tensor").astype(float).round(2)
 
 [Check it](#check) before you use it: mechanisms that are too alike give a wrong stress with small uncertainties. S1 is the most compressive principal stress and S3 the least. `phi` is their relative size, `(S2 - S3) / (S1 - S3)`: 0 where S2 equals S3, 1 where it equals S1. Focal mechanisms do not give the absolute size of the stress.
 
-Lower hemisphere; the principal stresses with the cones that hold 95 % of the bootstrap samples:
-
-```{python}
-#| code-fold: true
-#| code-summary: "Plot code"
-#| fig-alt: "Stereonet with three axes in their cones of uncertainty: S1 at the edge toward 20 degrees and its opposite, S3 at the edge at a right angle to it, and S2 in the middle."
-import matplotlib.pyplot as plt
-
-
-def cone(azimuth, plunge, angle):
-    """Points of a cone about an axis, on the lower hemisphere."""
-    a, p = np.radians([azimuth, plunge])
-    axis = np.array([np.cos(p) * np.cos(a), np.cos(p) * np.sin(a), np.sin(p)])
-    one = np.array([-np.sin(a), np.cos(a), 0])
-    around = np.linspace(0, 2 * np.pi, 361)[:, None]
-    circle = np.cos(around) * one + np.sin(around) * np.cross(axis, one)
-    north, east, down = (
-        np.cos(np.radians(angle)) * axis + np.sin(np.radians(angle)) * circle
-    ).T
-    sign = np.where(down < 0, -1, 1)
-    r = 1 / np.sqrt(1 + np.abs(down))  # equal area
-    return sign * r * east, sign * r * north
-
-
-fig, ax = plt.subplots(figsize=(4, 4), layout="constrained")
-ax.add_patch(plt.Circle((0, 0), 1, fill=False))
-for name, color in (("s1", "#b4441f"), ("s2", "#7a7a7a"), ("s3", "#2f6f9f")):
-    axis = stress[f"{name}_azimuth"], stress[f"{name}_plunge"]
-    ax.plot(*cone(*axis, 0), "o", color=color, label=name.upper())
-    ax.plot(*cone(*axis, stress[f"{name}_uncertainty"]), ".", color=color, ms=2)
-ax.text(0, 1.04, "N", ha="center")
-ax.set(xlim=(-1.1, 1.1), ylim=(-1.1, 1.15), aspect="equal")
-ax.axis("off")
-ax.legend(loc="lower right", frameon=False)
-plt.show()
-```
-
 - **Mechanisms:** each event gives its preferred, else first, focal mechanism. Events without nodal planes are left out, with an `EventSkippedWarning`.
 - **Number:** expect an uncertainty of 20° to 30° for S1 with ten varied mechanisms and about 10° with fifty. Fewer than three different ones are an error.
 
 Every option is in [`seis.source.satsi.stress_tensor`](../reference/source.satsi.stress_tensor.qmd).
 
-## Read the results
-
-- **`stress`**, a dict: `s1_azimuth`, `s1_plunge`, `s1_uncertainty` and the same for `s2` and `s3` (degrees; the uncertainty is the angle around the axis that holds 95 % of the samples), `shmax_azimuth` (0° to 180°), `phi`, `misfit_angle`, the mean angle between the slip of a mechanism and the slip that the stress predicts, `condition_number` and `plane_spread` ([below](#check)), and the stress `tensor` itself, `[rr, tt, pp, rt, rp, tp]` with tension positive and scaled to S1 − S3 = 1. All but the tensor are single numbers.
-- **`planes`**, one row per mechanism: the nodal plane that is more likely the fault (`fault_plane` 1 or 2, `strike`, `dip`, `rake`), its `probability` and its `misfit_angle`. The angles of the other plane are computed from the one given, so they can differ from the rounded ones of the catalog. Without `choose_planes` the probability is the one you gave, and the choice means nothing at 0.5.
-
 ## Check the result {#check}
 
-- **Alike mechanisms.** Earthquakes on one fault slip alike, and many stresses explain them. The bootstrap cannot show this: it gives a small uncertainty around a wrong answer. Look at `plane_spread` and `condition_number` ([numbers](../about/satsi.qmd#alike-mechanisms)). More events of the same kind do not help; events on other faults do.
-  - **`condition_number`:** near 1, the mechanisms constrain every part of the stress; above 2.8, they are too alike or too few.
-  - **`plane_spread`** (degrees) tells how far the faults are from having one direction. Faults of all directions have about 34° (31° with 20 mechanisms). The stress is in doubt below 30°:
+The uncertainties hold for one stress and mechanisms that vary. Three things can make them too small:
+
+- **Alike mechanisms.** Earthquakes on one fault slip alike, and many stresses explain them, so the answer can be wrong by tens of degrees. More events of the same kind do not help; events on other faults do. Two numbers tell ([more](../about/satsi.qmd#alike-mechanisms)). `condition_number` should be below 2.8, and near 1 it is best. `plane_spread` (degrees) says how far the faults are from having one direction:
 
   | `plane_spread` | S1 of the 95 % uncertainty |
   |---|---|
-  | above 33° | about 5° off, mostly within it |
+  | above 33° (faults of all directions: about 34°) | about 5° off, mostly within it |
   | 24° to 33° | 6° to 10° off, a third to a half of the time outside it |
   | below 24° | 20° off or more, mostly outside it |
 
-  : What to expect, from made-up regions of 60 to 600 mechanisms {tbl-colwidths="[30,70]"}
+  : What to expect, from made-up regions of 60 to 600 mechanisms {tbl-colwidths="[40,60]"}
 
   Faults that are all close to failure have 20° to 31° too, and give the right stress. Their nodal planes tell: they are of two families, about 60° apart.
-- **`phi`.** The method takes the shear stress to be equal on all faults. This draws `phi` toward 0.5, by up to 0.1, which `phi_uncertainty` does not include. Where all faults are close to failure and their planes are not known, `phi` can come out 0.3 too large; `choose_planes=True` helps ([numbers](../about/satsi.qmd#how-well-it-recovers-a-known-stress)).
+- **More than one stress.** A good fit does not prove one stress. Two stresses 30° apart, with 40 mechanisms each, give one in between with a small uncertainty and good values of the two numbers above; its uncertainty held either of the two in 15 % of 200 made-up cases. The `misfit_angle` hardly tells: 38° in place of 29° for mechanisms with errors of 10° about each axis, but a single stress has 37° too if the errors are 15°. So split the events by place and time, and compare the results.
+- **Few mechanisms.** With fewer than about ten, look at the uncertainties before the values: that of S1 is mostly 65° to 75° with three to five mechanisms and 35° with ten. The `condition_number` is below 2.8 in most of these cases too.
+
+And of the values themselves:
+
+- **`phi`** comes out too near 0.5, by up to 0.1, which `phi_uncertainty` does not include, as the method takes the shear stress to be equal on all faults. Where all faults are close to failure and their planes are not known, it can be 0.3 too large; `choose_planes=True` helps ([numbers](../about/satsi.qmd#how-well-it-recovers-a-known-stress)).
 - **Equal stresses.** Where S1 and S2 are nearly equal (`phi` near 1), or S2 and S3 (`phi` near 0), the two axes turn freely about the third, and their uncertainties are large.
-- **A large misfit.** Where either plane may be the fault, mechanisms with errors of 10° give a `misfit_angle` of about 28° (21° if the faults are known). A much larger one can mean that the group holds more than one stress: split it by place or time and compare.
+
+## Read the results
+
+- **`stress`**, a dict: `s1_azimuth`, `s1_plunge`, `s1_uncertainty` and the same for `s2` and `s3` (degrees; the uncertainty is the angle around the axis that holds 95 % of the samples), `shmax_azimuth` (0° to 180°), `phi`, `misfit_angle`, the mean angle between the slip of a mechanism and the slip that the stress predicts, `condition_number` and `plane_spread` ([above](#check)), `converged` ([below](#fault-planes)), and the stress `tensor` itself, `[rr, tt, pp, rt, rp, tp]` with tension positive and scaled to S1 − S3 = 1. All but the tensor are single values.
+- **`planes`**, one row per mechanism: the nodal plane that is more likely the fault (`fault_plane` 1 or 2, `strike`, `dip`, `rake`), its `probability` and its `misfit_angle`. The angles of the other plane are computed from the one given, so they can differ from the rounded ones of the catalog. Without `choose_planes` its probability is the one you gave, or 1 less that where you gave less than 0.5 and the other plane is the likelier. At 0.5 the choice means nothing.
 
 ## Map the stress of a region {#map}
 
@@ -183,6 +150,7 @@ Each row is a cell with mechanisms, at the latitude and longitude of its centre.
 
 ```{python}
 #| fig-alt: "Map of cells of 8 km along two faults that cross. In each, a bar shows the direction of the largest horizontal compression, which turns from north in the west to north-east in the east, within a pair of wedges for its uncertainty."
+import matplotlib.pyplot as plt
 from matplotlib.collections import PatchCollection
 from matplotlib.patches import Wedge
 
@@ -206,10 +174,10 @@ For a map of S1 itself, take `s1_azimuth`, `s1_plunge` and `s1_uncertainty`.
 
 - **Cells.** `horizontal_spacing` (m) divides the map into squares, `depth_breaks` (m) the depth into layers and `time_breaks` the time, all or some of them. Take cells as small as the changes you look for: few mechanisms in a cell are no loss, as its neighbours help, but a change of the stress within a cell stays hidden. Cells without mechanisms have no row; the stress of their neighbours still passes through them.
 - **Groups of your own.** Give a label for each event with `groups` (a Series or dict by `event_id`) and the pairs of labels that are neighbours with `neighbors`. Leave a pair out where you expect a sharp change, such as across a fault or a mainshock.
-- **How strongly neighbours are drawn together.** By default `stress_field` tries many values of the `damping` and takes the one that predicts best the slips of mechanisms left out. `trade_off` lists them all, and `stress.attrs["damping"]` is the one taken. `damping=0` inverts each cell alone, which tells what the neighbours did.
-- **Uncertainties** include how far a stress may lie from what its neighbours suggest. They held a known stress in the cells of made-up regions also where it turned from cell to cell ([numbers](../about/satsi.qmd#fields)). A cell whose events are all on one fault has wide ones if its neighbours have other faults and the errors of its mechanisms are about 5°. With errors of 10° this holds only for a plain single fault, not for a cluster with some scatter; otherwise they are much too small ([why](../about/satsi.qmd#many-groups)). At the edges of a region in which the stress turns steadily, cells with few mechanisms are drawn toward the middle, and can be more wrong than their uncertainty says.
+- **How strongly neighbours are drawn together.** By default `stress_field` tries many values of the `damping` and takes the one that predicts best the slips of mechanisms left out. `trade_off` lists them all, and `stress.attrs["damping"]` is the one taken. `damping=0` inverts each cell alone, which tells what the neighbours did; `trade_off` is then empty.
+- **Uncertainties** include how far a stress may lie from what its neighbours suggest. They held a known stress in the cells of made-up regions also where it turned from cell to cell ([numbers](../about/satsi.qmd#fields)). A cell whose events are all on one fault has wide ones if its neighbours have other faults and the errors of its mechanisms are about 5°. With errors of 10° this holds only for a plain single fault, not for a cluster with some scatter; otherwise they are much too small ([why](../about/satsi.qmd#many-groups)). To give a cell of alike mechanisms a wide one, its mechanisms count as one where the mean of their moment tensors, each of size 1, has a size of 0.87 or more: all are drawn together in the samples, and left out together where the `damping` is chosen. At the edges of a region in which the stress turns steadily, cells with few mechanisms are drawn toward the middle, and can be more wrong than their uncertainty says.
 - **One fault does not determine a stress:** do not read cells with a small `plane_spread`.
-- **NaN:** the mechanisms of the group, with those of its neighbours, determine no stress. A `PoorFitWarning` comes only if that is so for all groups.
+- **No stress:** where the mechanisms of a group, with those of its neighbours, determine none, `phi` and the other values are NaN. Look at `phi`, as the uncertainties are NaN with `n_bootstrap=0` too. A `PoorFitWarning` comes only if no group has a stress.
 
 ### Before and after a mainshock {#before-after}
 
@@ -220,31 +188,32 @@ stress, planes, trade_off = satsi.stress_field(region, time_breaks=["2024-02-15"
 stress[["start_time", "end_time", "n_mechanisms", "shmax_azimuth", "shmax_uncertainty"]]
 ```
 
-The stress changed if the two differ by more than their uncertainties together, the root of the sum of their squares. Take the events of a part of the region where the stress is alike, with the same faults active in both periods. For a map of the change, give `horizontal_spacing` too: the cells of one period are then neighbours, those before and after are not.
+SHmax has no sense, so 179° and 1° are 2° apart:
+
+```{python}
+before, after = stress["shmax_azimuth"]
+change = abs((after - before + 90) % 180 - 90)
+together = np.hypot(*stress["shmax_uncertainty"])
+print(f"{change:.0f} degrees, with an uncertainty of {together:.0f}")
+```
+
+The stress changed if the change is larger than the two uncertainties together, the root of the sum of their squares. Take the events of a part of the region where the stress is alike, with the same faults active in both periods. For a map of the change, give `horizontal_spacing` too: the cells of one period are then neighbours, those before and after are not.
 
 For a stress known to be steady, leave out `time_breaks`.
 
 ## Let the stress choose the fault planes {#fault-planes}
 
-Faults that are close to failure in the stress slip more easily. With `choose_planes=True`, the nodal plane that is closer to failure becomes more probable, and the stress is found again until nothing changes, at most 10 times [@vavrycuk2014]:
+Faults that are close to failure in the stress slip more easily. With `choose_planes=True`, the nodal plane that is closer to failure becomes more probable, and the stress is found again, until the probabilities change by less than 0.01 on average or for the tenth time [@vavrycuk2014]:
 
 ```{python}
 stress, planes = satsi.stress_tensor(catalog, choose_planes=True)
+print("converged:", stress["converged"])
 planes.head().round(2)
 ```
 
-This helps where the faults are well oriented for the stress, and can choose wrongly where many are not, such as old faults that slip in a new stress. Compare the two results: if they differ by more than their uncertainties, the choice of the planes matters.
+`converged` (in `stress.attrs` of `stress_field`) is false where the tenth time came first. This helps where the faults are well oriented for the stress, and can choose wrongly where many are not, such as old faults that slip in a new stress. Compare the two results: if they differ by more than their uncertainties, the choice of the planes matters.
 
-If you know the faults, from aftershocks or the surface, give the fault plane as the preferred nodal plane and `fault_plane_probability=1`.
-
-## Settings {#settings}
-
-What `choose_planes` weighs, for `stress_tensor(..., settings={...})` by pySATSI's names, with the defaults of `satsi.SETTINGS`:
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `instability_weight` | 0.5 | How much a small difference between the two planes counts, from 0 to 1 (the plane closer to failure is the fault). |
-| `friction` | (0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1.0) | Friction coefficients of the faults; the median over them is taken. |
+If you know the faults, from aftershocks or the surface, give the fault plane as the preferred nodal plane and `fault_plane_probability=1`, without `choose_planes`, which would change them (the two together are an error).
 
 ## Coming from pySATSI
 
@@ -255,12 +224,60 @@ What `choose_planes` weighs, for `stress_tensor(..., settings={...})` by pySATSI
 | `az1`, `pl1`, `az1_uncert`, `pl1_uncert` | `s1_azimuth`, `s1_plunge` and one angle, `s1_uncertainty` |
 | `uncert_phi`, the uncertainty of the mean, which shrinks with `nboot` | `phi_uncertainty`, the range of the samples |
 | `ddir`, the dip direction | the strike |
-| `niterations` | `choose_planes=True`, which stops when nothing changes, at most after 10 |
+| `niterations` | `choose_planes=True`, at most 10 |
 | `iteration_weight`, `convergence_threshold` | pySATSI's defaults, 0.5 and 1 % |
 | `hspace`, `depth_breaks` in km | `horizontal_spacing`, `depth_breaks` in m, of `stress_field` |
 | cells before and after one of the `time_breaks` are drawn together | they are not; leave out `time_breaks` for one stress of both periods |
 | `minev`, 15 | no smallest number: the damping holds cells with few mechanisms |
 | `damp_param` | `damping`, about its fourth power |
 | the knee of the trade-off curve | the `damping` that predicts best, in `trade_off` with the whole curve |
+
+## Plot the principal stresses {#plot}
+
+Lower hemisphere; the principal stresses with the cones that hold 95 % of the bootstrap samples:
+
+```{python}
+#| code-fold: true
+#| code-summary: "Plot code"
+#| fig-alt: "Stereonet with three axes in their cones of uncertainty: S1 at the edge toward 20 degrees and its opposite, S3 at the edge at a right angle to it, and S2 in the middle."
+import matplotlib.pyplot as plt
+
+
+def cone(azimuth, plunge, angle):
+    """Points of a cone about an axis, on the lower hemisphere."""
+    a, p = np.radians([azimuth, plunge])
+    axis = np.array([np.cos(p) * np.cos(a), np.cos(p) * np.sin(a), np.sin(p)])
+    one = np.array([-np.sin(a), np.cos(a), 0])
+    around = np.linspace(0, 2 * np.pi, 361)[:, None]
+    circle = np.cos(around) * one + np.sin(around) * np.cross(axis, one)
+    north, east, down = (
+        np.cos(np.radians(angle)) * axis + np.sin(np.radians(angle)) * circle
+    ).T
+    sign = np.where(down < 0, -1, 1)
+    r = 1 / np.sqrt(1 + np.abs(down))  # equal area
+    return sign * r * east, sign * r * north
+
+
+fig, ax = plt.subplots(figsize=(4, 4), layout="constrained")
+ax.add_patch(plt.Circle((0, 0), 1, fill=False))
+for name, color in (("s1", "#b4441f"), ("s2", "#7a7a7a"), ("s3", "#2f6f9f")):
+    axis = stress[f"{name}_azimuth"], stress[f"{name}_plunge"]
+    ax.plot(*cone(*axis, 0), "o", color=color, label=name.upper())
+    ax.plot(*cone(*axis, stress[f"{name}_uncertainty"]), ".", color=color, ms=2)
+ax.text(0, 1.04, "N", ha="center")
+ax.set(xlim=(-1.1, 1.1), ylim=(-1.1, 1.15), aspect="equal")
+ax.axis("off")
+ax.legend(loc="lower right", frameon=False)
+plt.show()
+```
+
+## Settings {#settings}
+
+What `choose_planes` weighs, for `stress_tensor(..., settings={...})` by pySATSI's names, with the defaults of `satsi.SETTINGS`:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `instability_weight` | 0.5 | At 0 the plane closer to failure is preferred by as much as the two differ; at 1 it is taken as the fault, however little they differ. |
+| `friction` | (0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1.0) | Friction coefficients of the faults; the median over them is taken. |
 
 ## References

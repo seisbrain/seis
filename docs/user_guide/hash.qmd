@@ -24,7 +24,150 @@ print(f"strike {fm.strike_1:.0f}, dip {fm.dip_1:.0f}, rake {fm.rake_1:.0f}")
 print(fm.comments[0])
 ```
 
-With 16 P polarities and no S/P ratios, many planes fit: HASH reports the average of the acceptable set, and the fault plane uncertainty in the comment is that set's spread (the RMS angle between its fault planes and the average's), so an average up to about 15° from 30/60/90 (the rotation angles [below](#compare-mechanisms)) is within what the data allow; it is not a bound on the error of each of strike, dip and rake. Compare mechanisms by the rotation angle between them (`source.kagan_angle`), not by strike, dip and rake.
+With 16 P polarities and no S/P ratios, many planes fit. HASH gives the average of those that do, and the fault plane uncertainty in the comment is their spread. An average up to about 15° from 30/60/90 is within what these data allow. Compare mechanisms by [the rotation angle between them](#compare-mechanisms), not by strike, dip and rake.
+
+- **Picks:** first-arrival P ([which phases](basics.qmd#events-and-picks)) with a `polarity`, `positive` or `negative`: an analyst's, or from [`pick.polarity`](pick.qmd#polarities). A pick counts as impulsive unless its `onset` says otherwise; `emergent` ones get half the weight ([pick columns](workflow.qmd#your-data)).
+- **Rays:** traced in the `velocity_model` (a 1D model, or a list of them: the first trial takes the first, the second the third and so on, and after the last the first again); without one, each arrival's azimuth (NonLinLoc's ray azimuth where given) and takeoff angle are used and no `stations` are needed. Relocated catalogs (HypoDD, GrowClust) have no takeoff angles: give `stations` and a `velocity_model`.
+- **S/P ratios:** optional, see [Add S/P ratios](#sp-ratios).
+
+## Choose the main options
+
+| Option | Default | Meaning |
+|---|---|---|
+| `min_picks` | 8 | Fewest polarities and S/P ratios, counted together. |
+| `max_azimuthal_gap` | 90 | Largest gap (°) between the azimuths of the rays. |
+| `max_takeoff_gap` | 60 | Largest gap (°) between their takeoff angles. |
+| `max_station_distance` | 120000 | Farthest station (m). Arrivals that state no distance always count. |
+| `bad_fraction` | 0.1 | The share of the polarities that may be wrong. Two may be wrong however small it is. |
+| `depth_uncertainty` | the origin's, else 1000 | Standard deviation (m) by which the trials vary the depths, with a `velocity_model`. A value counts for all events. |
+| `n_trials` | 30 | Trials with varied rays; the first is unperturbed. |
+| `seed` | 0 | Random seed. |
+
+HASH's other parameters go in `settings` by its own names, only those you change: `settings={"dang": 2.0}`. [All settings](#settings).
+
+Count the events with a mechanism afterwards; the comments of the others say what they lack:
+
+```{python}
+solved = cat.focal_mechanisms["event_id"].nunique()
+print(solved, "of", len(cat.events), "events have a mechanism")
+```
+
+The gap limits are strict: of 480 made-up events in 12 networks of 20 stations within 60 km, half pass the default `max_takeoff_gap` of 60°, and 98 % one of 90° (with 40 stations, 76 % and all). The mechanisms are about as good (median error 24° and 25°), and a grade means the same. Network catalogs (SCSN, NCSN) usually run with looser ones and grade every mechanism instead, so to compare with them, loosen both limits and select by `quality`. Mechanisms move with the hypocentres: takeoff angles in a layered model change with depth, so the same polarities on another location (a relocation) can give a mechanism tens of degrees away and another grade.
+
+## Check the depths and signs first {#depths}
+
+The grade says how well the acceptable mechanisms agree (A: at least 80 % within 45° of their average, plane uncertainties of 25° or less, few polarities misfitted; [all limits](../about/hash.qmd#method)). Of 960 made-up events in the networks above, with one polarity in ten wrong and no S/P ratios, 6 % of grade A are more than 30° from the truth, 21 % of B, 37 % of C and half of D; in single networks it is up to 16 % of A and 36 % of B.
+
+A grade doesn't know of wrong depths, reversed polarities or wrong S/P ratios. An example with 40 made-up events 5 to 14 km deep, each with its own mechanism and 30 stations:
+
+| Data given | Grades A and B | of these, more than 30° wrong |
+|---|---|---|
+| true | 29 | 3 |
+| all depths fixed at 0 | 31 | 26 |
+| all depths fixed at 0, `depth_uncertainty=5000.0` | 5 | 3 |
+| every polarity reversed | 28 | 28 |
+
+**Signs:** nothing warns of a network whose polarities are reversed. Before you trust the rest, compare a few events with their known mechanisms or moment tensors. For [one reversed station](#stations), compare the stations.
+
+**Depths:** HASH takes each depth as it is, in m. A wrong or fixed depth gives wrong mechanisms with good grades: locate such events again, or give `depth_uncertainty=5000.0`, with `stations` and a `velocity_model`. The takeoff angles are then computed for depths that vary by that much, so the grade shows it. The comment of a mechanism says it if the catalog marks the depth as fixed (the depth type `operator assigned`).
+
+## Read the results
+
+Each solution is a row of `cat.focal_mechanisms` (for an ObsPy catalog, a `FocalMechanism` with the names in the second column); HASH's first solution of an event is `preferred`. It is mostly, not always, the one with the largest `probability`.
+
+| Column | In ObsPy | |
+|---|---|---|
+| `strike_1`, `dip_1`, `rake_1` | `nodal_planes.nodal_plane_1` | The solution (°). |
+| `strike_2`, `dip_2`, `rake_2` | `nodal_planes.nodal_plane_2` | Its auxiliary plane. Polarities cannot tell which is the fault. |
+| `t_azimuth`, `t_plunge`, `p_*`, `n_*` | `extra.t_azimuth.value`, ... | The T, P and N axes (°, plunge below the horizontal). |
+| `quality` | `extra.quality.value` | Grade, A to D. |
+| `probability` | `extra.probability.value` | Share of the acceptable mechanisms near the solution. |
+| `n_acceptable` | `extra.n_acceptable.value` | Number of acceptable mechanisms. |
+| `misfit` | `misfit` | Weighted share of the polarities that don't fit. |
+| `station_polarity_count` | the same | Polarities used. |
+| `azimuthal_gap` | the same | Largest gap (°) between the azimuths used. |
+| `station_distribution_ratio` | the same | Low where most rays are near the nodal planes; grade A needs 0.5, B 0.4 and C 0.3. |
+| `comments` | `comments` | Also the uncertainties of the two planes and the takeoff gap (°), and with S/P ratios their number and misfit. |
+
+: Results of an event {tbl-colwidths="[30,30,40]"}
+
+An event without a mechanism has a comment that says why, such as `HASH: no mechanism in this run (F: too few observations, 5 of min_picks 8)`: grade E is a gap, F too few observations, and an event without a grade has no origin to start from, or one below the model's tables. A new run replaces these comments, but the mechanisms of earlier runs stay. A `FitFailedWarning` comes only if no event has a mechanism.
+
+## Check what the polarities constrain {#coverage}
+
+A grade measures how well the acceptable mechanisms agree, not whether a double couple explains the data.
+
+- **One sign:** polarities of one sign only bound one axis, whatever the grade: all up the T axis, all down the P axis. A mine collapse (all down) or an explosion (all up) is no double couple, so its planes mean nothing.
+- **A narrow ring:** takeoff angles within 15° of each other (shallow sources recorded at similar distances) constrain the planes only where they cross that cone of the focal sphere. The comment of the mechanism says it.
+
+### Find a reversed station {#stations}
+
+The polarities of a station that is wired the wrong way round disagree with most mechanisms, and nothing else tells. Compare how often each station disagrees, here with the polarities of one station reversed:
+
+```{python}
+#| code-fold: true
+#| code-summary: "Setup: reverse the polarities of station S007"
+import numpy as np
+
+picks = located.picks
+swap = {"positive": "negative", "negative": "positive"}
+wrong = picks["station"] == "S007"
+picks.loc[wrong, "polarity"] = picks.loc[wrong, "polarity"].replace(swap)
+found = hash.focal_mechanisms(located.replace(picks=picks), ex.inventory, ex.model)
+```
+
+```{python}
+def direction(azimuth, plunge):
+    a, p = np.radians(azimuth), np.radians(plunge)
+    return np.stack([np.cos(p) * np.cos(a), np.cos(p) * np.sin(a), np.sin(p)])
+
+
+picks = found.picks.query("polarity in ['positive', 'negative']")
+picks = picks[["resource_id", "event_id", "station", "polarity"]]
+used = found.arrivals["origin_id"].isin(found.events["preferred_origin_id"])
+rays = found.arrivals.loc[used, ["pick_id", "azimuth", "takeoff_angle"]]
+best = found.focal_mechanisms.query("preferred").drop(columns="resource_id")
+seen = picks.merge(rays, left_on="resource_id", right_on="pick_id").merge(best, on="event_id")
+ray = direction(seen["azimuth"], 90 - seen["takeoff_angle"])
+t, p = (
+    abs((ray * direction(seen[f"{axis}_azimuth"], seen[f"{axis}_plunge"])).sum(axis=0))
+    for axis in "tp"
+)
+disagrees = (t > p) != (seen["polarity"] == "positive")  # up nearer to T than to P
+disagrees.groupby(seen["station"]).mean().sort_values(ascending=False).head(3).round(2)
+```
+
+A reversed station isn't at 100 %, as it bends the mechanisms toward itself. Look at one that is far above the others, reverse it and run again: if it is wired wrong, the `misfit` falls.
+
+## Compare mechanisms
+
+`seis.source.kagan_angle` is the smallest rotation between two mechanisms (0° to 120°), from either nodal plane of each:
+
+```{python}
+from seis import source
+
+fms = cat.focal_mechanisms.query("preferred")
+source.kagan_angle(fms["strike_1"], fms["dip_1"], fms["rake_1"], 30.0, 60.0, 90.0).round(1)
+```
+
+## Add S/P ratios {#sp-ratios}
+
+`sp_ratios` is a table with the columns `event_id`, `network`, `station` and `sp_ratio`, the observed ratio of the S to the P amplitude, corrected for the station: linear, not its logarithm. S waves leave a source about 5 times larger than P waves, $(v_P/v_S)^3$: leave that factor in, as HASH expects it. The table may have `location` and `channel` too, which make no difference; other columns are an error. The `emergent` polarities of an event with ratios are left out, and an event without any is treated as without the table.
+
+To prepare them as HASH's example 3 does, keep a station when its P amplitude is not 0, both signal-to-noise ratios (`|P| / P noise`, `S / S noise`) are at least 3, and it has a log10 correction `c`; then `sp_ratio = S / |P| / 10 ** c`.
+
+Wrong ratios can still give a good grade. Of 480 made-up events in 12 networks of 20 stations, with one polarity in ten wrong, 235 pass the gap limits:
+
+| Ratios | Grade A | of these, more than 30° wrong | Named by the warning |
+|---|---|---|---|
+| none | 35 | 9 % | |
+| right (noise of a factor of 1.4) | 218 | 2 % | 0 |
+| divided by $(v_P/v_S)^3$ | 201 | 19 % | 61 |
+| P/S instead of S/P | 187 | 54 % | 235 |
+
+This `PoorFitWarning` names events whose ratios misfit their mechanism by far more than `qbadfac` (0.3, in `settings`). It doesn't see a missing station correction of a factor of 3 or ratios of the right size at random, so look at the misfit in the comment too: right ratios give a median of 0.2 to 0.35 over the events; above 0.4, doubt them.
+
+## Plot a mechanism {#plot}
 
 Lower hemisphere; filled: up, open: down:
 
@@ -71,90 +214,6 @@ for ax, (s, d, r), title in [
 plt.show()
 ```
 
-- **Picks:** first-arrival P ([which phases](basics.qmd#events-and-picks)) with a `polarity`, `positive` or `negative`: an analyst's, or from [`pick.polarity`](pick.qmd#polarities). A pick counts as impulsive unless its `onset` says otherwise; `emergent` ones get half the weight ([pick columns](workflow.qmd#your-data)).
-- **Rays:** traced in the `velocity_model` (a 1D model, or a list of them that the trials take in turn); without one, each arrival's azimuth (NonLinLoc's ray azimuth where given) and takeoff angle are used and no `stations` are needed. Relocated catalogs (HypoDD, GrowClust) have no takeoff angles: give `stations` and a `velocity_model`.
-- **S/P ratios:** optional, see [Add S/P ratios](#sp-ratios).
-
-## Choose the main options
-
-| Option | Default | Meaning |
-|---|---|---|
-| `min_picks` | 8 | Fewest polarities, with S/P ratios counted too. |
-| `max_azimuthal_gap` | 90 | Largest gap (°) between the azimuths of the rays. |
-| `max_takeoff_gap` | 60 | Largest gap (°) between their takeoff angles. |
-| `max_station_distance` | 120000 | Farthest station (m). Arrivals that state no distance always count. |
-| `bad_fraction` | 0.1 | The share of the polarities that may be wrong. |
-| `depth_uncertainty` | the origin's, else 1000 | Standard deviation (m) by which the trials vary the depths, with a `velocity_model`. A value counts for all events. |
-| `n_trials` | 30 | Trials with varied rays; the first is unperturbed. |
-| `seed` | 0 | Random seed. |
-
-HASH's other parameters go in `settings` by its own names, only those you change: `settings={"dang": 2.0}`. [All settings](#settings).
-
-The gap limits keep only well-constrained events. Network catalogs (SCSN, NCSN) usually run with looser ones and grade every mechanism instead, so to compare with them, loosen `max_azimuthal_gap` and `max_takeoff_gap` and select by `quality`. Mechanisms move with the hypocentres: takeoff angles in a layered model change with depth, so the same polarities on another location (a relocation) can give a mechanism tens of degrees away and another grade.
-
-## Check the depths and signs first {#depths}
-
-The grade says how well the acceptable mechanisms agree (A: at least 80 % within 45° of their average, plane uncertainties of 25° or less, few polarities misfitted; [all limits](../about/hash.qmd#method)). It doesn't know of wrong depths, reversed polarities or wrong S/P ratios. An example with 40 made-up events 5 to 14 km deep, each with its own mechanism and 30 stations:
-
-| Data given | Grades A and B | of these, more than 30° wrong |
-|---|---|---|
-| true | 29 | 3 |
-| all depths fixed at 0 | 31 | 26 |
-| all depths fixed at 0, `depth_uncertainty=5000.0` | 5 | 3 |
-| every polarity reversed | 28 | 28 |
-
-**Signs:** nothing warns of a network whose polarities are reversed. Before you trust the rest, compare a few events with their known mechanisms or moment tensors.
-
-**Depths:** HASH takes each depth as it is, in m. A wrong or fixed depth gives wrong mechanisms with good grades: locate such events again, or give `depth_uncertainty=5000.0`, with `stations` and a `velocity_model`. The takeoff angles are then computed for depths that vary by that much, so the grade shows it. A `PoorFitWarning` names the events whose depth the catalog marks as fixed (the depth type `operator assigned`).
-
-## Read the results
-
-Each solution is a row of `cat.focal_mechanisms` (for an ObsPy catalog, a `FocalMechanism` with the names in the second column); the likeliest of an event is `preferred`.
-
-| Column | In ObsPy | |
-|---|---|---|
-| `strike_1`, `dip_1`, `rake_1` | `nodal_planes.nodal_plane_1` | The solution (°). |
-| `strike_2`, `dip_2`, `rake_2` | `nodal_planes.nodal_plane_2` | Its auxiliary plane. Polarities cannot tell which is the fault. |
-| `t_azimuth`, `t_plunge`, `p_*`, `n_*` | `extra.t_azimuth.value`, ... | The T, P and N axes (°, plunge below the horizontal). |
-| `quality` | `extra.quality.value` | Grade, A to D. |
-| `probability` | `extra.probability.value` | Share of the acceptable mechanisms near the solution. |
-| `n_acceptable` | `extra.n_acceptable.value` | Number of acceptable mechanisms. |
-| `misfit` | `misfit` | Weighted share of the polarities that don't fit. |
-| `station_polarity_count` | the same | Polarities used. |
-| `azimuthal_gap` | the same | Largest gap (°) between the azimuths used. |
-| `station_distribution_ratio` | the same | Low where most rays are near the nodal planes. |
-| `comments` | `comments` | Also the uncertainties of the two planes and the takeoff gap (°), and with S/P ratios their number and misfit. |
-
-: Results of an event {tbl-colwidths="[30,30,40]"}
-
-An event without a mechanism has grade E (a gap) or F (too few or invalid data, or none acceptable); a comment of the event says why, such as `HASH: no mechanism (F: too few observations, 5 of min_picks 8)`. A `FitFailedWarning` comes only if no event has one.
-
-## Check what the polarities constrain {#coverage}
-
-A grade measures how well the acceptable mechanisms agree, not whether a double couple explains the data.
-
-- **One sign:** polarities of one sign only bound one axis, whatever the grade: all up the T axis, all down the P axis. A mine collapse (all down) or an explosion (all up) is no double couple, so its planes mean nothing.
-- **A narrow ring:** takeoff angles within 15° of each other (shallow sources recorded at similar distances) constrain the planes only where they cross that cone of the focal sphere. A `PoorFitWarning` names such events.
-
-## Compare mechanisms
-
-`seis.source.kagan_angle` is the smallest rotation between two mechanisms (0° to 120°), from either nodal plane of each:
-
-```{python}
-from seis import source
-
-fms = cat.focal_mechanisms.query("preferred")
-source.kagan_angle(fms["strike_1"], fms["dip_1"], fms["rake_1"], 30.0, 60.0, 90.0).round(1)
-```
-
-## Add S/P ratios {#sp-ratios}
-
-`sp_ratios` is a table with the columns `event_id`, `network`, `station` and `sp_ratio`, the S/P amplitude ratio corrected for the station: linear, not its logarithm. It may have `location` and `channel` too, which make no difference; other columns are an error. With it, polarities of `emergent` picks are left out.
-
-To prepare them as HASH's example 3 does, keep a station when its P amplitude is not 0, both signal-to-noise ratios (`|P| / P noise`, `S / S noise`) are at least 3, and it has a log10 correction `c`; then `sp_ratio = S / |P| / 10 ** c`.
-
-Wrong ratios can raise the grade: of 20 made-up events, 10 are graded A with the right ratios, all within 30° of the truth, and 13 with P/S in place of S/P, 10 of them wrong by more. A `PoorFitWarning` names events whose ratios misfit their mechanism by far more than `qbadfac` (0.3, in `settings`). It doesn't see a missing station correction of a factor of 3 or ratios of the right size at random, so look at the misfit in the comment too: right ratios give a median of 0.2 to 0.35 over the events; above 0.4, doubt them.
-
 ## Run HASH's input files {#hashs-example-files}
 
 `seis.io.read_events` reads HASH's phase files as event tables, and `hash.io` its other files. Download [north1.phase](data/hash/north1.phase) and [scsn.reverse](data/hash/scsn.reverse), the files of HASH's example 1.
@@ -181,7 +240,7 @@ fm = mechanisms.focal_mechanisms.query("preferred").iloc[0]
 print(fm.event_id, f"{fm.strike_1:.0f}/{fm.dip_1:.0f}/{fm.rake_1:.0f}", "quality", fm.quality)
 ```
 
-The rays are those of the file, so no stations or model are needed. A ray whose uncertainty the file leaves blank or 0 gets the default (`sthe`, 10°), where HASH doesn't vary it.
+The rays are those of the file, so no stations or model are needed. A ray whose takeoff angle has no uncertainty in the file, or 0, gets the default (`sthe`, 10°), where HASH doesn't vary it. A catalog has no place for the uncertainty of an azimuth, so those of the file are not used: `sazi` (5°) counts for all rays.
 
 ```{python}
 #| echo: false
@@ -205,13 +264,13 @@ HASH's own names. A setting that a run doesn't use is an error.
 | Setting | Default | Meaning |
 |---|---|---|
 | `dang` | 5 | Spacing (°) of the grid of mechanisms, at least 1. |
-| `nmax0` | 500 | Most acceptable mechanisms that are averaged, drawn at random where there are more. |
+| `nmax0` | 500 | Where more mechanisms than this fit the data, this many of them, drawn at random, are averaged. |
 | `cangle` | 45 | Mechanisms within this angle (°) of a solution belong to it. |
-| `prob_max` | 0.1 | Least probability of a further solution of an event. |
+| `prob_max` | 0.1 | A smallest value, despite its name: an event gets a second or further solution only if that one's probability is at least this. |
 | `qbadfac` | 0.3 | Noise of the S/P ratios (log10; 0.3 is a factor of 2). With `sp_ratios`. |
-| `sazi` | 5 | Standard deviation (°) of the azimuths. Without a `velocity_model`. |
+| `sazi` | 5 | Standard deviation (°) of the azimuths, for all arrivals. Without a `velocity_model`. |
 | `sthe` | None | Standard deviation (°) of the takeoff angles, for all arrivals; without it each arrival's own, else 10. Without a `velocity_model`. |
-| `dep2` | 100000 | Deepest source (m below sea level); deeper events are left out. With a `velocity_model`. |
+| `dep2` | 100000 | Deepest source (m below sea level). The tables of takeoff angles go down from the top of the model in steps of 2000 m, and events below their last step are left out. With a `velocity_model`. |
 
 : Settings {tbl-colwidths="[18,14,68]"}
 

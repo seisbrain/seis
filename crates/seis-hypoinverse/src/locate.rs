@@ -254,7 +254,7 @@ fn locate_one(
     };
     // A source on a layer top is below it, however the sums with the datum round.
     let on_top = |z0: f64| {
-        let mut tops = layer_tops(ev.model, true);
+        let mut tops = layer_tops(ev.model, ev.has_s());
         tops.find(|t| (t - z0).abs() <= MM).unwrap_or(z0)
     };
     let cut = ev.cut.is_some();
@@ -480,6 +480,11 @@ impl Event<'_, '_> {
             .unwrap_or(0)
     }
 
+    /// Whether the event has S readings.
+    fn has_s(&self) -> bool {
+        self.obs.iter().any(|o| o.phase == Phase::S)
+    }
+
     /// Trial epicenter (`hytrl`): the one given, else next to the station of
     /// the first arrival.
     fn epicenter(&self, trial: &Trial) -> (f64, f64) {
@@ -532,8 +537,7 @@ impl Event<'_, '_> {
         let mut z = if depfix || cfg.legacy_hypoinverse141 {
             z0
         } else {
-            let s_readings = self.obs.iter().any(|o| o.phase == Phase::S);
-            start_depth(self.model, s_readings, z0)
+            start_depth(self.model, self.has_s(), z0)
         };
 
         let mut n = if cfg.max_iterations == 0 { 4 } else { 3 };

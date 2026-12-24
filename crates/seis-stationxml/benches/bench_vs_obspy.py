@@ -8,9 +8,8 @@ Usage::
 Without files, a synthetic network is written to a temporary directory:
 ``--stations`` stations, each with two epochs of three channels whose
 responses are two of ObsPy's bundled 100 Hz responses (GeoNet
-``RESP.NZ.CRLZ.10.HHZ`` and ``RESP.XX.NR008..HHZ.130.1.100``, four and
-eleven FIR stages), each channel with its own calibration (334 stations:
-85 MB, 2004 channel epochs). Every measurement runs in a fresh process,
+``RESP.NZ.CRLZ.10.HHZ`` and ``RESP.XX.NR008..HHZ.130.1.100``), each channel with its own calibration
+(334 stations: 85 MB, 2004 channel epochs). Every measurement runs in a fresh process,
 for ObsPy, seis on one thread (``RAYON_NUM_THREADS=1``) and seis on all
 threads, and prints the best of ``--repeat`` wall-clock times (seconds)
 as a Markdown table:

@@ -50,6 +50,7 @@ THEMES = {
 #: The palette entry (``--program-<entry>``) of a series name that is not
 #: the name in lower case.
 PALETTE_ENTRY = {
+    "srfdis96 + srfdrr96": "srfdis96",
     "hyp2000": "hypoinverse",
     "ObsPy + SciPy": "obspy",
     "SeisDvv.jl": "seisdvv",
@@ -233,7 +234,9 @@ def speedups() -> pd.DataFrame:
                     "original_s": ref,
                     "original_all_s": ref_all,
                     "one": ref / _median(c, "seis", "call", 1, size),
-                    "all": ref_all / _median(c, "seis", "call", n, size),
+                    "all": ref_all / _median(c, "seis", "call", n, size)
+                    if n > 1
+                    else math.nan,
                     "threads": n,
                 }
             )
@@ -579,39 +582,6 @@ def case_figure(program: str, case: str, theme: str = "light") -> mpl.figure.Fig
 
 
 # ---------------------------------------------------------------- tables
-
-
-def _label(impl: str, scope: str) -> str:
-    if impl == "seis":
-        return "seis engine" if scope == "engine" else "seis"
-    return "original, own run" if scope == "native" else "original"
-
-
-def case_table(program: str, case: str) -> str:
-    """The summary of ``case`` as a collapsible HTML table."""
-    s = summary(program)
-    s = s[s["case"] == case]
-    rows = []
-    for r in s.sort_values(["size", "implementation", "scope", "threads"]).itertuples():
-        rows.append(
-            "<tr>"
-            f"<td>{r.size:,}</td>"
-            f"<td>{html.escape(_label(r.implementation, r.scope))}</td>"
-            f"<td>{r.threads}</td><td>{r.median:.4g}</td><td>{r.min:.4g}</td>"
-            f"<td>{r.max:.4g}</td><td>{r.count}</td>"
-            "</tr>"
-        )
-    unit = _program(program).CASES[case].unit
-    head = (
-        f"<tr><th>{html.escape(unit)}</th><th>implementation</th><th>threads</th>"
-        "<th>median (s)</th><th>min (s)</th><th>max (s)</th><th>runs</th></tr>"
-    )
-    return (
-        "<details class='bench-table'><summary>Numbers</summary>\n"
-        f"<table class='table table-sm'><thead>{head}</thead><tbody>"
-        + "".join(rows)
-        + "</tbody></table></details>\n"
-    )
 
 
 def problems(program: str) -> str:

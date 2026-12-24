@@ -91,7 +91,7 @@ Hour-long FFTs are bound by memory bandwidth, so only a few run at once however 
 
 ### StationXML
 
-Beside the benchmark; "first removal" is reading and then `remove_response` of one minute of one channel. Measured with `crates/seis-stationxml/benches/bench_vs_obspy.py` (ObsPy 1.5.2, 8 cores and 16 threads; best of 3; memory is the growth of the peak resident set while reading, MB). The synthetic file has 334 stations with two epochs of three channels each, whose responses are two of ObsPy's bundled 100 Hz responses (4 and 11 FIR stages), 85 MB in all.
+Beside the benchmark; "first removal" is reading and then `remove_response` of one minute of one channel. Measured with `crates/seis-stationxml/benches/bench_vs_obspy.py` (ObsPy 1.5.2, 8 cores and 16 threads; best of 3; memory is the growth of the peak resident set while reading, MB). The synthetic file has 334 stations with two epochs of three channels each, whose responses are two of ObsPy's bundled 100 Hz responses, 85 MB in all.
 
 | 85 MB synthetic file | ObsPy | seis, 1 thread | seis, all threads | speedup |
 |---|---:|---:|---:|---:|

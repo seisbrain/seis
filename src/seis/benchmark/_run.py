@@ -61,7 +61,7 @@ BUDGET = 180.0
 MIN_REPS = 3
 
 #: Seconds one worker may run before it is stopped and recorded as failed.
-TIMEOUT = 3600.0
+TIMEOUT = 3 * 3600.0
 
 #: The status of the rows of an original that cannot run, before the reason.
 NOT_AVAILABLE = "original not available"

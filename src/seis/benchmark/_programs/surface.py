@@ -19,6 +19,7 @@ from seis.test.reference._workdir import working_directory
 
 TITLE = "Surface-wave dispersion"
 SHORT = "srfdis96"
+SHORT_BY_CASE = {"sensitivity": "srfdis96 + srfdrr96"}
 ORIGINAL = "Computer Programs in Seismology 3.30 srfdis96, srfdrr96 (Fortran)"
 CASES = {
     "dispersion": Case(

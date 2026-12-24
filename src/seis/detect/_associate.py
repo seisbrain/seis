@@ -58,12 +58,12 @@ def associate(
     Returns
     -------
     Catalog or EventTables
-        A copy of the catalog, of its kind, with the new events after its own. In the
-        ``events`` table ``is_new`` is True for the new ones. A new event has the place
-        of the known one that it is most like, without an uncertainty: relocate it. Its
-        time, its P and S picks and its magnitude have theirs (one standard deviation).
-        The picks at a station are those of the event that the detection is most like,
-        moved in time, on their channels.
+        A copy of the catalog, of its kind. The known events come first, with ``is_new``
+        reset to False in the ``events`` table, then the new ones, for which it is True.
+        A new event has the place of the known one that it is most like, without an
+        uncertainty: relocate it. Its time, its P and S picks and its magnitude have
+        theirs (one standard deviation). The picks at a station are those of the event
+        that the detection is most like, moved in time, on their channels.
 
     Examples
     --------
@@ -84,12 +84,18 @@ def associate(
     width = _checks.positive("max_time_difference", max_time_difference)
     _checks.require_columns(detections, (*_TEXT, *_TIMES, *_NUMBERS), "detections")
     tables = T.to_tables(catalog)
-    known = select._located_origins(tables).set_index("event_id")
-    if known.empty:
+    origins, usable, _ = select.usable_origins(tables)
+    if not usable.any():
         raise ValueError(
             "catalog: no event has an origin with a time, position and depth: locate "
             "them first"
         )
+    _warn.warn_events(
+        EventSkippedWarning,
+        "have no reference origin with a time, position and depth",
+        origins["event_id"][~usable],
+    )
+    known = origins[usable].set_index("event_id")
     found = _with_origins(detections, known["time"], tables)
     stations = found["site"].nunique()
     if 0 < stations < min_stations:
@@ -99,20 +105,22 @@ def associate(
             f"{min_stations}, so they make no event: min_stations=1 makes events of "
             "those of a single station",
         )
-    # (an event is known by its time, also without a place)
-    times = select.reference_origins(tables)["time"].dropna()
-    zero = times.min()  # (s from there: sums of whole ns lose digits)
-    times = np.sort((times - zero).dt.total_seconds().to_numpy())
-    found["origin"] = (found["origin"] - zero).dt.total_seconds()
+    width = np.timedelta64(round(1e9 * width), "ns")
     found["event"] = _coincidences(found, width)
-    events = found[found["event"] >= 0].groupby("event")["origin"]
-    middle = events.median()[events.size() >= min_stations].sort_values(kind="stable")
-    earlier = np.searchsorted(times, middle - width)
-    middle = middle[earlier == np.searchsorted(times, middle + width, "right")]
+    # (s from the first of each event: sums of whole ns lose digits)
+    first = found.groupby("event")["origin"].min()
+    after = found["origin"] - first.reindex(found["event"]).to_numpy()
+    found["origin"] = after.dt.total_seconds()
+    events = found.groupby("event")["origin"]
+    time = first + pd.to_timedelta(events.median().to_numpy(), unit="s")
+    time = time[events.size() >= min_stations].sort_values(kind="stable")
+    # (an event is known by its time, also without a place)
+    times = origins["time"].dropna().sort_values()
+    earlier = times.searchsorted(time - width)
+    time = time[earlier == times.searchsorted(time + width, "right")]
     # (numbered in order of time)
-    found = found[found["event"].isin(middle.index)].copy()
-    found["event"] = middle.index.get_indexer(found["event"])
-    time = zero + pd.to_timedelta(middle.to_numpy(), unit="s")
+    found = found[found["event"].isin(time.index)].copy()
+    found["event"] = time.index.get_indexer(found["event"])
     made = _new_events(found, time, known, tables) if len(found) else T.EventTables()
     return _joined(catalog, tables, made)
 
@@ -160,13 +168,13 @@ def _with_origins(
     return found[found["origin"].notna()].reset_index(drop=True)
 
 
-def _coincidences(found: pd.DataFrame, width: float) -> np.ndarray:
-    """Which event each detection is of, -1 for those that are of none, as
+def _coincidences(found: pd.DataFrame, width: np.timedelta64) -> np.ndarray:
+    """Which event each detection is of, NaN for those that are of none, as
     another one of its station is."""
     time = found["origin"].to_numpy()
     site = pd.factorize(found["site"])[0]
     quality = found["statistic"].to_numpy()
-    of = np.full(len(found), -1)
+    of = np.full(len(found), np.nan)
     order = np.argsort(time, kind="stable")
     apart = np.flatnonzero(np.diff(time[order]) > width) + 1
     number = 0
@@ -187,7 +195,7 @@ def _coincidences(found: pd.DataFrame, width: float) -> np.ndarray:
 
 def _new_events(
     found: pd.DataFrame,
-    time: pd.DatetimeIndex,
+    time: pd.Series,
     known: pd.DataFrame,
     tables: T.EventTables,
 ) -> T.EventTables:
@@ -285,15 +293,16 @@ def _magnitudes(found: pd.DataFrame) -> pd.DataFrame:
 def _joined(catalog, tables: T.EventTables, made: T.EventTables):
     """A copy of the ``catalog`` of these ``tables`` with the events ``made`` after its
     own: they alone are marked as new."""
-    known = tables.replace(events=tables.events.assign(is_new=False))
+    marked = np.flatnonzero(tables.events["is_new"])
+    if len(marked):
+        tables = tables.replace(events=tables.events.assign(is_new=False))
     made = made.replace(events=made.events.assign(is_new=True))
-    both, kind = T.concat_tables([known, made]), T.object_kind(catalog)
+    both, kind = T.concat_tables([tables, made]), T.object_kind(catalog)
     if kind == "tables":
         return both
     kit, out = _objects.kit(kind, catalog), T.output_results(catalog, tables, {})
-    events = [*T.events_of(out), *_objects.build_events(made, kit)]
-    for i in np.flatnonzero(tables.events["is_new"]):
-        kit.set_own(events[i], "is_new", 0.0)
-    if is_event(out):
-        return kit.catalog(events)
-    return _objects.updated(out, {"events": events})
+    out = kit.catalog([out]) if is_event(out) else out
+    for i in marked:
+        kit.set_own(out.events[i], "is_new", 0.0)
+    out.events.extend(_objects.build_events(made, kit))
+    return out

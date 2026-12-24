@@ -278,7 +278,12 @@ def test_columns_that_no_table_has():
     silent(core.to_tables, {"picks": more["picks"].drop(columns="event_id")[:0]})
     # Of a table by itself the user is told, as the others may have what is left out.
     message = f"picks: columns ['mine'] {left_out}"
-    one_warning(DataSkippedWarning, message, core.to_tables, more["picks"])
+    for picks in (more["picks"], PICKS.assign(mine=1)):
+        for read in (True, False):
+            one_warning(
+                DataSkippedWarning, message, core.to_tables, picks, read_picks=read
+            )
+    silent(core.to_tables, more["picks"][:0])
 
 
 #: The functions that read event ids, by the table and the name that the column has
@@ -289,6 +294,9 @@ ID_READERS = {
     ),
     ("picks", "picks.event_id"): lambda ids: core.to_tables(
         {"picks": PICKS.assign(event_id=ids)}
+    ),
+    ("unread picks", "picks.event_id"): lambda ids: core.to_tables(
+        {"picks": PICKS.assign(event_id=ids)}, read_picks=False
     ),
     ("phase picks", "picks.event_id"): lambda ids: phase_picks(
         PICKS.assign(event_id=ids)

@@ -722,6 +722,16 @@ def test_which_events_are_known(data, detections):
     for seconds, count in ((-1.0, 0), (1.0, 0), (-1.001, 8), (1.001, 8)):
         moved = own.assign(time=own["time"] + pd.Timedelta(seconds=seconds))
         assert len(detect.associate(moved, ex.catalog).events) == 8 + count
+    # (Exactly: in seconds 7.002 + 1 < 8.002, and over years they lose digits.)
+    pair = ex.catalog.select(ex.catalog.events["event_id"][:2])
+    own, origins = own[own["event_id"] == pair.events["event_id"][1]], pair.origins
+    for gap in ("8.002s", "1000 days 00:00:00.1"):
+        known = origins["time"][0] + pd.Timedelta(gap)
+        both = pair.replace(origins=origins.assign(time=[origins["time"][0], known]))
+        for ms, new in ((-1001, True), (-1000, False), (1000, False), (1001, True)):
+            shift = pd.Timedelta(ms, "ms")
+            events = detect.associate(own.assign(time=own["time"] + shift), both)
+            assert events.origins["time"][2:].tolist() == [known + shift] * new
     # The detections of two days, one after the other, are those of one scan, and
     # those of two sets of detectors go together.
     whole = detect.associate(detections, ex.catalog)

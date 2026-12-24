@@ -1051,6 +1051,12 @@ class TestMappingInput:
                 t = T.to_tables(obj, read_picks=read)
                 assert t.events["event_id"].tolist() == events["event_id"].tolist()
                 assert len(t.picks) == read * len(picks)
+        # The picks give the order of the events, also unread.
+        named = {"focal_mechanisms": pd.DataFrame({"event_id": ["b", "a"]})}
+        named["picks"] = pd.DataFrame({"event_id": ["a", "b"], "time": 0.0})
+        for read in (True, False):
+            t = T.to_tables(named, read_picks=read)
+            assert t.events["event_id"].tolist() == ["a", "b"]
         for table, lacks in (
             (picks.drop(columns="event_id"), "event_id"),
             (events, "station, phase_hint, time"),

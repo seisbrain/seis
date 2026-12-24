@@ -109,7 +109,7 @@ pub(crate) fn prepare(m: &LayeredModel, z1: f64) -> Prepared {
 /// Travel time from a source at depth `z1` to a station at distance `dx`.
 /// With `legacy` the search for the direct ray ends at any nearly horizontal
 /// ray after the tenth, and an unfinished one takes the middle of its
-/// bracket, as `hytrh.for` does.
+/// bracket, as `hytrh.for` does, and in a half space alone the ray is searched too.
 pub(super) fn ray(m: &LayeredModel, z1: f64, dx: f64, legacy: bool) -> Ray {
     ray_prepared(m, &prepare(m, z1), dx, legacy)
 }
@@ -150,8 +150,10 @@ pub(crate) fn ray_prepared(m: &LayeredModel, p: &Prepared, dx: f64, legacy: bool
     if let (false, true, Some(k)) = (halfspace, dx >= xovmax, best) {
         return refracted(k);
     }
-    if jl == 0 && !halfspace {
-        // Direct wave with the source in the top layer.
+    // Direct wave with the source in the top layer. Deviation: the original
+    // (`legacy`) searches the ray in a half space alone too, where the 1 m that
+    // `tkjsq` adds to a shallow depth makes stations next to the source early.
+    if jl == 0 && !(halfspace && legacy) {
         let sqt = (z1 * z1 + dx * dx).sqrt();
         let tdj1 = sqt / v[0];
         if let (true, Some(k)) = (slower(tdj1), best) {
@@ -554,6 +556,21 @@ mod tests {
         let r = ray(&hs, 0.0, 10.0, false);
         assert!((r.time - 10.0 / 6.0).abs() < 1e-6);
         assert_eq!(r.dtdz, 0.0);
+        // A shallow source next to the station: a straight ray, which the
+        // original finds up to 14 ms early (NaN at the surface, here 0).
+        for (z, x, theirs) in [
+            (0.0, 0.05, 0.0),
+            (0.001, 0.05, 0.00707),
+            (0.002, 0.1, 0.01789),
+        ] {
+            let hs = LayeredModel::new(aview1(&[5.0]), aview1(&[0.0])).unwrap();
+            let slant = f64::hypot(z, x);
+            let r = ray(&hs, z, x, false);
+            assert!((r.time - slant / 5.0).abs() < 1e-12);
+            assert!((r.dtdr - x / slant / 5.0).abs() < 1e-12);
+            assert!((r.dtdz - z / slant / 5.0).abs() < 1e-12);
+            assert!((ray(&hs, z, x, true).time - theirs).abs() < 1e-5);
+        }
         // Source at the surface above the station.
         let m = model();
         let r = ray(&m, 0.0, 0.0, false);

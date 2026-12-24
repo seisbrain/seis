@@ -2,7 +2,7 @@
 Hypoinverse 1.41 with its errors, to compare results with the original's.
 
 `locate()` is `seis.locate.hypoinverse.locate()` with travel times cut to
-0.01 s, azimuths in whole degrees, rounded station coordinates and four errors
+0.01 s, azimuths in whole degrees, rounded station coordinates and five errors
 of the travel times
 ([About Hypoinverse](../about/hypoinverse.qmd#differences-from-the-original)).
 """

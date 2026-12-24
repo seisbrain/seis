@@ -726,6 +726,33 @@ def test_archives_of_the_original_hold_their_depths(
         np.testing.assert_allclose(held["depth"], want, atol=0.6)  # (the datum's 1 m)
 
 
+def test_the_original_counts_stations_of_code_4_for_the_datum(dataset, tmp_path):
+    """And so do the writer, whose trials it converts back, and the reader."""
+    stations = channel_table(dataset.inventory).assign(elevation=0.0)
+    codes = stations["station"].unique()
+    high = stations["station"].isin(codes[::2])
+    stations.loc[high, "elevation"] = 1500.0
+    catalog = to_tables(dataset.catalog)
+    poor = catalog.picks["station"].isin(stations["station"][high])
+    picks = catalog.picks.assign(uncertainty=np.where(poor, 0.5, 0.01))
+    write_files(tmp_path, catalog.replace(picks=picks), stations, dataset.model)
+    theirs = run_on_files(tmp_path, {"MIN 4": "MIN 4\nGEO F -120"})
+    code = np.where(theirs["has_p"], theirs["p_weight_code"], 0)
+    assert (code == 4).sum() > 0
+    assert (theirs["header_datum"] > 0.0).sum() > 6
+    # The same places as trials, whose datum the reader finds itself.
+    trials = theirs | {
+        name: theirs[f"header_{name.removeprefix('terminator_')}"]
+        for name in ("terminator_latitude", "terminator_longitude", "terminator_depth")
+    }
+    (tmp_path / "again.phs").write_text(_hyp.write_archive(trials))
+    read, _, _ = io.read_inputs(tmp_path / "my.sta", tmp_path / "again.phs")
+    got = theirs["header_depth"] - read.origins["depth"].to_numpy()
+    assert len(got) == 12
+    # (as in the original, the elevation of the top is rounded to 1 m)
+    np.testing.assert_allclose(got, theirs["header_datum"], atol=0.5)
+
+
 def test_trials_of_terminators_hold_at_their_model_depth(dataset, tmp_path):
     """A terminator's trial, at another epicentre than the location, is
     converted there: `locate` holds it at the depth below the top of the

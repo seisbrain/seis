@@ -43,7 +43,7 @@ def focal_mechanisms(
     stations : Inventory or pandas.DataFrame, optional
         The stations.
     velocity_model : pandas.DataFrame, str, PathLike or a list of them, optional
-        The 1D model to trace the rays in, or several.
+        The 1D model to trace the rays in, up to its top, or several.
     sp_ratios : pandas.DataFrame, optional
         The S/P amplitude ratios.
     min_picks : int, default 8

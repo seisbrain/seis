@@ -28,6 +28,7 @@ With 16 P polarities and no S/P ratios, many planes fit. HASH gives the average 
 
 - **Picks:** first-arrival P ([which phases](basics.qmd#events-and-picks)) with a `polarity`, `positive` or `negative`: an analyst's, or from [`pick.polarity`](pick.qmd#polarities). A pick counts as impulsive unless its `onset` says otherwise; `emergent` ones get half the weight ([pick columns](workflow.qmd#your-data)).
 - **Rays:** traced in the `velocity_model` (a 1D model, or a list of them: the first trial takes the first, the second the third and so on, and after the last the first again); without one, each arrival's azimuth (NonLinLoc's ray azimuth where given) and takeoff angle are used and no `stations` are needed. Relocated catalogs (HypoDD, GrowClust) have no takeoff angles: give `stations` and a `velocity_model`.
+- **Height of the stations:** the depths of the `velocity_model` are below sea level, as in the other programs. All rays end at the mean elevation of the sensors used (each counts once): the model is cut there, or its top layer goes on up to it. Without elevations they end at the top of the model.
 - **S/P ratios:** optional, see [Add S/P ratios](#sp-ratios).
 
 ## Choose the main options
@@ -248,7 +249,8 @@ Weights 2 to 4 are skipped, as HASH does. The other readers: `read_fpfit_phase` 
 | In HASH | In seis |
 |---|---|
 | Takeoff angles from the upward vertical | From the downward vertical (QuakeML); depths and distances in m. |
-| One random stream for the run | One per event, from `seed` and the event's picks: results do not depend on the run, the other events or threads. |
+| One random stream for the run | One per event, from `seed` and the event's picks, whatever the run, the other events or threads. |
+| The stations are at the top of the velocity model | At their mean elevation, where the model is cut or its top layer goes on up; `hash.legacy.focal_mechanisms` does as HASH. For a model whose depths are below the ground, subtract the ground's elevation from them. |
 | Wrong-plane misfits, whole-degree gaps, a truncated rotation (v1.2 bugs) | Fixed, so grades are better on average; `hash.legacy.focal_mechanisms` has them ([differences](../about/hash.qmd#differences-from-the-original)). |
 
 ## All settings {#settings}
@@ -264,7 +266,7 @@ HASH's own names. A setting that a run doesn't use is an error.
 | `qbadfac` | 0.3 | Noise of the S/P ratios (log10; 0.3 is a factor of 2). With `sp_ratios`. |
 | `sazi` | 5 | Standard deviation (°) of the azimuths, for all arrivals. Without a `velocity_model`. |
 | `sthe` | None | Standard deviation (°) of the takeoff angles, for all arrivals; without it each arrival's own, else 10. Without a `velocity_model`. |
-| `dep2` | 100000 | Depth (m below sea level) of the tables of takeoff angles, which go down from the top of the model in steps of 2000 m. Events below them are left out. With a `velocity_model`. |
+| `dep2` | 100000 | Depth (m below sea level) that the tables of takeoff angles reach, in steps of 2000 m. Events below it are left out. With a `velocity_model`. |
 
 : Settings {tbl-colwidths="[18,14,68]"}
 

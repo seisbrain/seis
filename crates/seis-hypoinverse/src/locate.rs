@@ -10,7 +10,7 @@ use crate::error::HypoError;
 use crate::input::{
     FixMode, PHASE_WINDOW_MINUTES, Phase, Picks, Stations, Trial, Trials, fits_card,
 };
-use crate::model::{CrustModel, SModel};
+use crate::model::{CrustModel, MM, SModel};
 use crate::result::{ErrorAxis, Location, Locations, PickRow, Remark, Status};
 use crate::solve::{Errors, SolveParams, hysol};
 use crate::travel::{Prepared, Ray};
@@ -122,6 +122,10 @@ struct Event<'e, 'a> {
     slot: Vec<usize>,
     /// Reference time (earliest pick) subtracted from all times.
     tref: f64,
+    /// Depth datum (m above sea level) at which the model is cut, and the
+    /// number of sites it averages; `None` for a model that is hung at the
+    /// datum of the solution.
+    cut: Option<(f64, i64)>,
 }
 
 /// The picks of event `e` kept by the time window (`hyphs.for`): global
@@ -204,6 +208,7 @@ impl<'e, 'a> Event<'e, 'a> {
             stations,
             slot,
             tref,
+            cut: None,
         }
     }
 }
@@ -231,7 +236,15 @@ fn locate_one(
         Some(None) => return failed(Status::InvalidData, -1),
     };
     let kept = window(picks, &trial, e);
-    let ev = Event::new(cfg, model, net, picks, &kept);
+    let mut ev = Event::new(cfg, model, net, picks, &kept);
+    // Layers below sea level begin at the datum of the trial epicenter.
+    let below;
+    if model.below_sea_level() && !ev.obs.is_empty() {
+        let datum = ev.datum_at(ev.epicenter(&trial));
+        below = model.cut(datum.0 / 1000.0);
+        ev.model = &below;
+        ev.cut = Some(datum);
+    }
     let depths: Vec<f64> = if trial.depth.is_finite() {
         vec![trial.depth]
     } else if cfg.fix_depth || trial.fix != FixMode::Free {
@@ -239,6 +252,13 @@ fn locate_one(
     } else {
         cfg.trial_depths.clone()
     };
+    // A source on a layer top is below it, however the sums with the datum round.
+    let on_top = |z0: f64| {
+        let mut tops = layer_tops(ev.model, ev.has_s());
+        tops.find(|t| (t - z0).abs() <= MM).unwrap_or(z0)
+    };
+    let cut = ev.cut.is_some();
+    let depths = depths.into_iter().map(|z| if cut { on_top(z) } else { z });
     let mut best: Option<(Location, Vec<PickRow>)> = None;
     for z0 in depths {
         let cand = ev.locate(&trial, z0);
@@ -260,10 +280,11 @@ fn locate_one(
 }
 
 /// Depth datum (m above sea level) of each event at its trial epicenter,
-/// as [`Location::depth_datum`] would be for a solution there: the mean
+/// where [`locate`] cuts layers below sea level, and as
+/// [`Location::depth_datum`] would be for a solution there: the mean
 /// elevation of up to 5 sites closest to the epicenter among the stations
 /// of the event's picks (within the time window). 0 for models with depths
-/// below sea level; NaN without a trial epicenter or picks. Adding it (in
+/// below sea level; NaN without picks. Adding it (in
 /// km) to a depth below sea level gives the model depth.
 pub fn trial_datums(
     config: &Config,
@@ -289,26 +310,12 @@ pub fn trial_datums(
                 Some(t) if picks.first_invalid(range, net.st.len()).is_none() => t,
                 _ => return f64::NAN,
             };
-            if !(trial.latitude.is_finite() && trial.longitude.is_finite()) {
-                return f64::NAN;
-            }
             let kept = window(picks, &trial, e);
             let ev = Event::new(config, model, &net, picks, &kept);
             if ev.obs.is_empty() {
                 return f64::NAN;
             }
-            let bigmo = origin_meridian(trial.latitude);
-            let dist: Vec<f64> = ev
-                .obs
-                .iter()
-                .map(|o| {
-                    let j = o.station;
-                    net.terms[j]
-                        .distance_azimuth(bigmo, trial.longitude, net.longitude[j])
-                        .0
-                })
-                .collect();
-            ev.datum(&dist).0
+            ev.datum_at(ev.epicenter(&trial)).0
         })
         .collect())
 }
@@ -473,6 +480,28 @@ impl Event<'_, '_> {
             .unwrap_or(0)
     }
 
+    /// Whether the event has S readings.
+    fn has_s(&self) -> bool {
+        self.obs.iter().any(|o| o.phase == Phase::S)
+    }
+
+    /// Trial epicenter (`hytrl`): the one given, else next to the station of
+    /// the first arrival.
+    fn epicenter(&self, trial: &Trial) -> (f64, f64) {
+        let first = self.obs[self.first_arrival()].station;
+        let lat = if trial.latitude.is_finite() {
+            trial.latitude
+        } else {
+            self.net.latitude[first] + 0.005
+        };
+        let lon = if trial.longitude.is_finite() {
+            trial.longitude
+        } else {
+            self.net.longitude[first] - 0.005
+        };
+        (lat, lon)
+    }
+
     /// Locate from trial depth `z0`.
     fn locate(&self, trial: &Trial, z0: f64) -> (Location, Vec<PickRow>) {
         let n_obs = self.obs.len();
@@ -499,17 +528,7 @@ impl Event<'_, '_> {
 
         // Trial hypocenter (hytrl).
         let first = &self.obs[self.first_arrival()];
-        let fst = first.station;
-        let mut lat = if trial.latitude.is_finite() {
-            trial.latitude
-        } else {
-            self.net.latitude[fst] + 0.005
-        };
-        let mut lon = if trial.longitude.is_finite() {
-            trial.longitude
-        } else {
-            self.net.longitude[fst] - 0.005
-        };
+        let (mut lat, mut lon) = self.epicenter(trial);
         let mut t1 = if trial.origin_time.is_finite() {
             trial.origin_time - self.tref
         } else {
@@ -518,8 +537,7 @@ impl Event<'_, '_> {
         let mut z = if depfix || cfg.legacy_hypoinverse141 {
             z0
         } else {
-            let s_readings = self.obs.iter().any(|o| o.phase == Phase::S);
-            start_depth(self.model, s_readings, z0)
+            start_depth(self.model, self.has_s(), z0)
         };
 
         let mut n = if cfg.max_iterations == 0 { 4 } else { 3 };
@@ -843,6 +861,22 @@ impl Event<'_, '_> {
         })
     }
 
+    /// [`Event::datum`] for an epicenter (degrees).
+    fn datum_at(&self, (lat, lon): (f64, f64)) -> (f64, i64) {
+        let bigmo = origin_meridian(lat);
+        let dist: Vec<f64> = self
+            .obs
+            .iter()
+            .map(|o| {
+                let j = o.station;
+                self.net.terms[j]
+                    .distance_azimuth(bigmo, lon, self.net.longitude[j])
+                    .0
+            })
+            .collect();
+        self.datum(&dist)
+    }
+
     /// Depth datum (m above sea level) and the number of sites it averages
     /// (`hydatum.for`): the mean elevation of up to 5 sites within 100 km
     /// and at or above `min_datum_elevation`, closest first by the reading
@@ -898,10 +932,10 @@ impl Event<'_, '_> {
         }
         let gap = largest_gap(weighted.iter().map(|&i| s.az[i]).collect());
 
-        let (datum, datum_stations) = if self.model.p.depth_below_surface() {
-            self.datum(&s.dist)
-        } else {
-            (0.0, 0)
+        let (datum, datum_stations) = match self.cut {
+            Some(datum) => datum,
+            None if self.model.p.depth_below_surface() => self.datum(&s.dist),
+            None => (0.0, 0),
         };
         let depth = s.z - datum / 1000.0;
 
@@ -1029,9 +1063,14 @@ const NEAR_TOP: f64 = 0.2;
 /// How far below the layer top (km).
 const BELOW_TOP: f64 = 0.5;
 
-/// 1 mm (km): differences of depths are compared with that much to spare,
-/// so that the outcome does not depend on how they round.
-const MM: f64 = 1e-6;
+/// The layer tops (km) of the P model, then those of the S model if `s`.
+fn layer_tops(model: &CrustModel, s: bool) -> impl Iterator<Item = f64> {
+    let s_tops = match &model.s {
+        SModel::Model(m) if s => m.layer_tops(),
+        _ => &[],
+    };
+    model.p.layer_tops().iter().chain(s_tops).copied()
+}
 
 /// The depth (km) from which the iterations of a free trial depth `z0`
 /// start: [`BELOW_TOP`] below the deepest layer top near it, else `z0`. Under
@@ -1044,13 +1083,8 @@ const MM: f64 = 1e-6;
 /// with a depth derivative of 0, and the depth may never move; from one just
 /// above, the first step may end there. In a thin layer both are near.
 fn start_depth(model: &CrustModel, s_readings: bool, z0: f64) -> f64 {
-    let p = model.p.layer_tops();
-    let s = match &model.s {
-        SModel::Model(s) if s_readings => s.layer_tops(),
-        _ => &[],
-    };
     // the top of the first layer is the surface
-    let tops = || p.iter().chain(s).copied().filter(|&t| t > 0.0);
+    let tops = || layer_tops(model, s_readings).filter(|&t| t > 0.0);
     let next = |top: f64| {
         tops()
             .filter(|&t| t > top + MM)

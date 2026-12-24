@@ -197,7 +197,7 @@ sio.write_velocity_model(model, "model.csv")
 
 Then read the files as in [Your data](#your-data), "Instead: your own files", and go on from [step 1](#associate). It goes as with the example, but for what real data bring:
 
-- **Associate, locate:** Octo finds the four events again, and Hypoinverse puts them about 1 km from the network's own epicentres, and 0.3 to 1.7 km deeper.
+- **Associate, locate:** Octo finds the four events again, and Hypoinverse puts them about 1 km from the network's own epicentres, and 0.6 to 1.7 km deeper.
 - **Relocate:** all four keep their Hypoinverse origins, since no merge of these times fits within GrowClust's `max_rms` of 0.2 s. With `max_rms=0.5` it relocates two of them, and HypoDD relocates all four.
 - **Mechanisms:** HASH finds one for the two largest. The two small events have too few polarities, as a warning says. Some of the picks are automatic (`evaluation_mode`); for mechanisms of your own, check the polarities first.
 - **Stations:** `AdjustedWarning` names the stations whose sensors are not all at one position, where the choice matters: the first listed is used.

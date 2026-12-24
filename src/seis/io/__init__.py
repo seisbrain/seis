@@ -40,7 +40,8 @@ None. ``file_format`` defaults to the format the extension names.
 
 Programs. Every program's ``velocity_model`` takes a path as well as a model.
 A file that needs an option (a CRH file's Vp/Vs, the ``gradient_step`` of a
-model with gradients) is read with `read_velocity_model()` first.
+model with gradients) is read with `read_velocity_model()` first. Its depths
+are below sea level then, those of a CRH file too.
 
 A program's own files are read and written by its ``io`` module
 (``seis.locate.hypoinverse.io``, ``seis.locate.nonlinloc.io``,

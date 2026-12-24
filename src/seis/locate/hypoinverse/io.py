@@ -282,9 +282,10 @@ def write_archive(catalog, stations: StationsLike, path) -> None:
 
     It has the picks that `seis.locate.hypoinverse.locate()` uses, with their
     weight codes, and as the trial of each event the epicentre, depth and time
-    of its preferred origin. The codes of a pick are those of its channel in
-    ``stations``, as `write_stations()` writes them. Times are to 0.01 s and
-    epicentres to 0.01 minutes, as the format has them.
+    of its preferred origin (no depth without an epicentre). The codes of a
+    pick are those of its channel in ``stations``, as `write_stations()` writes
+    them. Times are to 0.01 s and epicentres to 0.01 minutes, as the format has
+    them.
 
     Parameters
     ----------
@@ -312,6 +313,7 @@ def write_archive(catalog, stations: StationsLike, path) -> None:
     codes = codes.iloc[cards["station_row"]].astype("str")
     rows, event = np.unique(cards["event"], return_inverse=True)
     trial = inputs.events.iloc[rows]
+    placed = trial[["latitude", "longitude"]].notna().all(axis=1)
     time = np.round(trial["origin_time"].to_numpy(), 2)
     minute = 60.0 * np.floor(time / 60.0)
     for name in ("latitude", "longitude"):
@@ -327,7 +329,7 @@ def write_archive(catalog, stations: StationsLike, path) -> None:
         # (0 is the file's "not given")
         "header_latitude": trial["latitude"].fillna(0.0).to_numpy(),
         "header_longitude": trial["longitude"].fillna(0.0).to_numpy(),
-        "header_depth": trial["model_depth"].fillna(0.0).to_numpy(),
+        "header_depth": trial["model_depth"].where(placed).fillna(0.0).to_numpy(),
         "header_event_id": rows + 1,
         "phase_event": event,
         "phase_minute": 60.0 * np.floor(cards["seconds"].to_numpy() / 60.0),

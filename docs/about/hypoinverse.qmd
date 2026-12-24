@@ -145,7 +145,8 @@ The weight of an arrival is Hypoinverse's final weight, scaled to a mean of 1 ov
 - **Robustness:** no array limits (the original reads only the first 20 layers of a CRH model and ignores the rest); bad data or an uncomputable travel time fails one event, not the run; iterations always end (a guard 100 iterations after `itrlim`).
 - **Added:** several trial depths per call; independent P and S station `delays` (with a separate S model the original locates S readings with the P delays), named by station code or `NET.STA` as NonLinLoc's, a station not among the stations raising `ValueError`; networks across the antimeridian; both the depth below sea level and the model depth are reported (no `GEO` switch).
 - **Trial depths near a layer top:** a free trial depth within 200 m of a layer top, also one from an event's own origin, starts 500 m below it; of two such tops the deeper one counts. If the layer there is thinner than 1 km, the start is below the next top instead (once), or in the middle of the next layer if that is thin too. Hypoinverse starts at the trial depth itself, where rays to distant stations may have no depth derivative, so that the depth never moves. `hypo.legacy.locate` and fixed depths start as given.
-- **Where an event starts:** at the epicentre, time and depth of its origin in the catalog; one without an epicentre starts below its earliest station, as in the original. An origin above the model top, which hangs at the mean elevation of the closest stations, is no error: a free depth starts at 5000 m and a fixed one is held at the top. In mountains and in catalogs with depths above sea level such origins are common: 73 of the 121 events of the [Green River study](../case-studies/green-river-wyoming.qmd), none of 2,662 around Trona, California.
+- **Depths of a layered model:** below sea level, where Hypoinverse's are below the ground. For each event the model is cut at the depth datum of its start, or its top layer is extended up to it, and the depth found is given back from there. The datum stays that of the start: following the epicentre changes little and is not nearer to the truth ([how much](#the-datum-of-the-start)). `hypo.legacy.locate`, CRH files by their path and CRH and CRT `CrustModel` objects hang the model's top at the datum of the epicentre found, as in the original.
+- **Where an event starts:** at the epicentre, time and depth of its origin in the catalog; one without an epicentre starts below its earliest station, as in the original. An origin above the depth datum, the mean elevation of the closest stations, is no error: a free depth starts at 5000 m and a fixed one is held at the top. In mountains and in catalogs with depths above sea level such origins are common: 73 of the 121 events of the [Green River study](../case-studies/green-river-wyoming.qmd), none of 2,662 around Trona, California.
 - **Station elevation:** each channel is given the elevation of its sensor, the inventory's elevation less its burial depth, in the channel's epoch at the pick time (see [Stations](../user-guide/basics.qmd#stations)); the depth datum is computed from these elevations.
 - **Defaults:** Hypoinverse's, but for the trial depth (5000 m for events without a depth, not 7000 m) and `pick_uncertainty` (0.10 s, not 0.15 s).
 - **Pick weights:** uncertainties follow seis's shared rule (the uncertainty, else the mean of both bounds, else the one given, converted from its confidence level to one standard deviation); picks with an infinite or negative uncertainty are left out with a warning; `weight_thresholds` must be 1 to 4 finite, non-negative, increasing values. ERZ is recorded at the one-sigma confidence level (68.27), ERH without a level; a held or unsolved depth or epicentre, which Hypoinverse gives its placeholder error of 31.61 km (a variance of 999 km²), gets no uncertainty in the catalog.
@@ -176,6 +177,21 @@ The data are made up, 60 events for each row: three networks of 14 stations with
 In a real catalog, some 120 events of the [Green River study](../case-studies/green-river-wyoming.qmd), Wyoming, with the picks of the University of Utah Seismograph Stations, whose true depths are not known, 33 to 47 events move by more than 2 km, depending on `full_weight_distance` and `start_from`. Three starts take the location itself from 3.5 to 4.9 ms there to 9.5 to 11.2 ms, in a call of 127 to 160 ms.
 
 A warning for events that another start fits better (one at 500 m or 12 km that ends more than 1 km away with an RMS lower by a fifth) would not help on real data. In the right model it names every misplaced event at 20 to 300 m and no other. But of the 26 events it names among 2,657 around Trona, the start with the lowest RMS is farther from the network's own depth in 21, and in 6 of 7 near La Habra. With velocities 5 % too high it is farther from the truth in 189 of the 193 it names among 500 events at depths up to 3 km.
+
+### The datum of the start {#the-datum-of-the-start}
+
+The model of an event is cut at the depth datum of its start, the mean elevation of the stations closest to it. With the closest stations of the epicentre found the datum can be another:
+
+| Events | Start | Datum differs by more than 1 m | by more than 100 m | Largest |
+|---|---|---|---|---|
+| Trona, 2657 events | catalog | 123 | 47 | 495 m |
+| Ridgecrest, 200 events | associated | 22 | 5 | 234 m |
+| La Habra, 143 events | associated | 9 | 2 | 230 m |
+| Green River, 81 events | station | 7 | 2 | 342 m |
+| Crandall Canyon, 8 events, P only | station | 8 | 7 | 275 m |
+| Made up, stations at 262 to 1108 m, 1200 events | station | 822 | 295 | 414 m |
+
+Locating the 1200 made-up events once more from the epicentres found, with the datum there, does not bring them nearer to the truth: the median depth error is 0.98 km both times, that of the epicentres 1.25 km and then 1.26 km.
 
 ## Controls of the original
 
@@ -208,6 +224,6 @@ Hypoinverse is a work of the U.S. Government and in the public domain. seis is G
 
 ## Limits
 
-Not included: magnitudes (duration, amplitude, coda), the command language and `.hyp` files, multiple crust models and model regions (one model per call), model types other than CRH, CRT, CRL and CRV, alternate station lists, first-motion handling, station history and calibration files, and the output writers (archive with results, print and summary files). Hypoinverse's model is hung at the station datum, so sources above the stations cannot be located ([Depth datum](../user-guide/hypoinverse.qmd#depth-datum)).
+Not included: magnitudes (duration, amplitude, coda), the command language and `.hyp` files, multiple crust models and model regions (one model per call), model types other than CRH, CRT, CRL and CRV, alternate station lists, first-motion handling, station history and calibration files, and the output writers (archive with results, print and summary files). The model begins at the depth datum, so sources above the stations cannot be located ([Stations far from sea level](../user-guide/hypoinverse.qmd#depth-datum)).
 
 ## References

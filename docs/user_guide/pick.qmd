@@ -91,7 +91,7 @@ pick.refine(patch, picks, pre=1.0, post=0.5)  # AIC onsets
 pick.characteristic(patch, method="classic")  # a patch of functions
 ```
 
-Each takes anything `seis.spool()` reads whose patches have evenly spaced times and at most one other dimension. `characteristic` gives a patch for a patch and a spool for the rest. Each channel of each patch is picked on its own (`ar_aic`: the three components of a station together, in one patch or three), so a gap never makes a pick; an ObsPy trace with gaps (masked samples) is split at them. A station with two instruments (`HH`, `HN`) has the picks of both: to pick one only, select it, `waveforms.select(channel="HH*")`.
+Each takes anything `seis.spool()` reads whose patches have evenly spaced times and at most one other dimension. `characteristic` gives a patch for a patch and a spool for the rest. Each channel of each patch is picked on its own (`ar_aic`: the three components of a station together, in one patch or three), so a gap never makes a pick; an ObsPy trace with gaps (masked samples) is split at them. `trigger` and `characteristic` take out the median of each record, so raw counts with an offset need no `detrend`. Zeros written where samples are missing are no gap, though: next to such counts they make picks at both of their ends, so cut them out first. A station with two instruments (`HH`, `HN`) has the picks of both: to pick one only, select it, `waveforms.select(channel="HH*")`.
 
 A numpy array is made a patch first, as in the setup above: `seis.Patch.from_timeseries(data, start=..., step=0.01, channel="XX.A..HHZ")`.
 
@@ -114,11 +114,15 @@ An S wave often triggers the vertical again, as a P pick, and six of them make a
 | `ar_aic(waveforms)` | one P and one S for each record: [cut windows around the events first](#continuous-p-and-s) | — |
 | `refine(waveforms, picks)` | moves each `time` to the AIC minimum in a window around it | unchanged |
 
+The `uncertainty` of `filterpicker` is the time from the pick to the trigger, a 40th of the period at least, and no standard deviation. On sharp synthetic onsets, the truth was within it for 72 to 100 % of the picks, and on gradual ones of 5 to 10 times the noise for at most 35 %. Locators weigh the picks by it, so set your own for emergent arrivals: `picks.assign(uncertainty=0.1)`.
+
 ### Refine late picks {#refine}
 
 Triggers start late: `pick.refine(waveforms, picks)` moves their picks to the onset. Give it the raw records, also where you picked on filtered ones: a causal filter delays every onset a little, and one that takes away the wave's own frequencies makes `refine` find a later swing.
 
 A pick moves by up to `pre` (1 s) back and `post` (0.5 s) forward. One that was no arrival goes to the next change of the noise, so `refine` does not tell you which picks are good.
+
+It suits sharp onsets. A good pick of an arrival that grows slowly moves 0.02 to 0.2 s late. The onset must also be well inside the window: many picks that were `post` early moved farther away.
 
 ### Which channel a pick is on {#which-channel}
 
@@ -194,7 +198,7 @@ Zero-phase filters suit plots, amplitudes and cross-correlation.
 
 ## Keep tapers out of the picks {#trace-edges-and-tapers}
 
-FilterPicker ignores triggers in the first `long_window` (5 s) of each patch while its averages warm up; the STA/LTA functions warm up over about `lta`. A longer taper is still rising after the warm-up and can trigger: a 5% taper on a 2-minute record lasts 6 s. Keep the taper shorter than the warm-up:
+FilterPicker ignores triggers in the first `long_window` (5 s) of each patch while its averages warm up; the STA/LTA functions warm up over about `lta`. `characteristic` is NaN there. A longer taper is still rising after the warm-up and can trigger: a 5% taper on a 2-minute record lasts 6 s. Keep the taper shorter than the warm-up:
 
 ```{python}
 short = patch.detrend("time").taper(time=(1.0, "s"))  # 1 s at each end
@@ -213,7 +217,7 @@ kept = found[found["time"].between(start + edge, end - edge)]
 
 ## Pick S or other phases {#phases}
 
-The deep-learning pickers label P and S themselves. The triggers, FilterPicker and Baer by default pick only vertical components (the last letter of the channel code), as P. `phases` is a dict from components to phase hints: `phases={"Z": "P", "N": "S", "E": "S"}` picks all three components, the horizontals as S. A trigger or FilterPicker cannot tell P from S, so a P arrival on a horizontal becomes an S pick too. Leave these out before [Octo](octo.qmd), or depths come out kilometres too shallow (REAL looks for the S picks where the P picks predict them):
+The deep-learning pickers label P and S themselves. The triggers, FilterPicker and Baer by default pick only vertical components (the last letter of the channel code), as P. `phases` is a dict from components to phase hints: `phases={"Z": "P", "N": "S", "E": "S", "1": "S", "2": "S"}` picks all components, the horizontals as S. A letter that is not listed is not picked, and some stations have `HH1` and `HH2` instead of `HHN` and `HHE`. A trigger or FilterPicker cannot tell P from S, so a P arrival on a horizontal becomes an S pick too. Leave these out before [Octo](octo.qmd), or depths come out kilometres too shallow (REAL looks for the S picks where the P picks predict them):
 
 ```python
 p = picks[picks["phase_hint"] == "P"].sort_values("time")
@@ -228,7 +232,7 @@ picks = pd.concat([p, s[near["p_time"].isna().to_numpy()]])  # no S within 0.3 s
 
 This is for networks whose S waves always come later than the limit: 0.3 s after the P is some 2.5 km from the source. A local network closer to its events needs a shorter limit, or it loses its true S picks.
 
-`ar_aic` labels its picks itself (P on the vertical, S on the larger horizontal); stations without `Z` and two horizontals are left out with a `MissingWaveformWarning`. Map a component to `None` for picks without a phase hint, such as detections; `phases={"Z": None, "N": None, "E": None}` picks all three so:
+`ar_aic` labels its picks itself (P on the vertical, S on the larger horizontal); stations without `Z` and two horizontals are left out with a `MissingWaveformWarning`. Map a component to `None` for picks without a phase hint, such as detections:
 
 ```{python}
 generic = pick.trigger(patch, phases={"Z": None})
@@ -248,7 +252,11 @@ picks[["time", "polarity", "p_up", "p_down"]]
 
 Only P picks are measured, on the vertical channel of their station; picks of other phases stay as they are. P picks that do not say which of several vertical channels (`HHZ`, `HNZ`) they are on stay unchanged with a `PickSkippedWarning`.
 
-**Refine the picks of a trigger first.** They come after the first motion, where a later swing gives the wrong polarity with a high probability, so `polarity` leaves them unchanged too until [`refine`](#refine) has moved them. Of 1,800 trigger picks of weak synthetic arrivals, 1 of the 1,549 polarities found after `refine` was wrong. Refine other picks that may come late as well.
+**`"positive"` is up.** A vertical channel with a `dip` of 90 in the inventory points down, and its polarities come out reversed. Turn its records first, `wf.rotate(waveforms, "->ZNE", inventory=inventory)`, or swap the polarities of a station that has the vertical alone.
+
+**Refine the picks of a trigger first.** They come after the first motion, where a later swing gives the wrong polarity with a high probability, so `polarity` leaves them unchanged too until [`refine`](#refine) has moved them. Of 1,800 trigger picks of weak synthetic arrivals of 3 to 25 Hz, 2 of the 1,269 polarities found after `refine` were wrong. Refine the picks of `filterpicker` and `baer` too: of those on 12,800 sharp synthetic arrivals, 16,811 instead of 13,850 then got a polarity, with 11 wrong instead of 50.
+
+**A polarity is no sign of an arrival.** The probabilities say which way the trace goes at the pick, and in noise it goes up or down too: at 100 samples a second, a fifth of the picks in white noise got a polarity, and two thirds of those in noise below 10 Hz. They mean something only for picks on a clear onset.
 
 **Give `refine` and `polarity` the raw records.** A high-pass near the wave's own frequency makes its first swing small and the next one large, and then that one is found, with a high probability. Of 72 P waves of some 5 Hz, picked by FilterPicker and then refined and measured on records with this high-pass, so many got the wrong polarity:
 
@@ -256,19 +264,19 @@ Only P picks are measured, on the vertical channel of their station; picks of ot
 |---|---|---|
 | none (raw) | 0 | 0 |
 | 0.5 or 1 Hz | 0 | 0 |
-| 2 Hz | 11 | 0 |
-| 4 Hz | 63 | 47 |
+| 2 Hz | 10 | 0 |
+| 4 Hz | 61 | 53 |
 
-Where low frequencies are noisy, a corner well below the frequency of the waves helps: at 1 Hz and below, 2 to 6 of the 72 stayed undecidable, and 15 on the raw records.
+Where low frequencies are noisy, a corner well below the frequency of the waves helps: at 1 Hz and below, at most 1 of the 72 stayed undecidable, and 15 on the raw records.
 
 A `"positive"` or `"negative"` that a pick already has is kept unless `overwrite=True`; `"undecidable"` counts as no polarity and is measured again.
 
-The defaults suit picks within some 0.01 s of their onsets. For others:
+The defaults suit picks within some 0.01 s of their onsets; above 15 Hz a pick must not be late at all. For others:
 
-- **`pick_uncertainty`:** raise it for picks that are farther from their onsets. `"own"` takes each pick's (one at a confidence level as a standard deviation, 0.01 s for a pick without). A network catalog's are often weight classes (0.03 to 0.5 s), not onset errors: with them most polarities are undecidable.
-- **`pick_offset`:** where the first motion is expected after the pick, in pick uncertainties; −1 for picks on the first peak.
+- **`pick_uncertainty`:** raise it for picks that are farther from their onsets. `"own"` takes each pick's (one at a confidence level as a standard deviation, 0.01 s for a pick without). One below a sample counts as one sample. A network catalog's are often weight classes (0.03 to 0.5 s), not onset errors: with them most polarities are undecidable.
+- **`pick_offset`:** how far after the pick the onset is expected, in pick uncertainties: 1 for picks on the last sample before the wave, −1 for those on its first peak.
 - **`min_probability`:** raise it for fewer, surer polarities; below it a pick is `"undecidable"`.
-- **`method="sign"`:** FilterPicker's sign rule over `window_length` after the pick, no probabilities.
+- **`method="sign"`:** FilterPicker's sign rule over `window_length` after the pick, no probabilities. Keep the window shorter than the first swing: the default, 0.03 s, reaches into the second one above some 15 Hz, and gives its sign.
 
 ### From a located catalog to focal mechanisms
 
@@ -293,7 +301,7 @@ for p in picks[picks["phase_hint"] == "P"].itertuples():
                                        sta.latitude, sta.longitude)
     _, takeoff = traveltime.first_arrival(ex.model, origin.depth, dist, "P")
     amp, _ = examples.radiation(tensor, az, takeoff)  # signed P radiation
-    after = np.clip(np.arange(2000) / 100.0 - 10.0, 0, None)
+    after = np.clip(np.arange(1, 2001) / 100.0 - 10.0, 0, None)  # from the pick on
     x = 100 * amp * np.sin(2 * np.pi * 6 * after) * np.exp(-after)
     records.append(seis.Patch.from_timeseries(
         x + rng.normal(size=x.size), start=p.time - np.timedelta64(10, "s"), step=0.01,
@@ -314,7 +322,7 @@ fm = mechanisms.focal_mechanisms
 fm[fm["preferred"]][["strike_1", "dip_1", "rake_1", "station_polarity_count"]].round(0)
 ```
 
-The true mechanism has strike 30°, dip 60° and rake 90° (or 210°, 30°, 90°); with 14 to 16 polarities per event, expect the mechanisms up to about 20° (rotation angle) from it, about as far as the spread of the acceptable planes that HASH reports as the fault plane uncertainty ([HASH](hash.qmd#find-mechanisms-for-a-catalog)). Picks at near-nodal stations, where the first motion is weak, come out undecidable, and HASH uses the others.
+The true mechanism has strike 30°, dip 60° and rake 90° (or 210°, 30°, 90°); with 13 to 16 polarities per event, expect the mechanisms up to about 20° (rotation angle) from it, about as far as the spread of the acceptable planes that HASH reports as the fault plane uncertainty ([HASH](hash.qmd#find-mechanisms-for-a-catalog)). Picks at near-nodal stations, where the first motion is weak, come out undecidable, and HASH uses the others.
 
 ## All options {#options}
 
@@ -333,7 +341,7 @@ A method has only the options of its row; an option of another method is an erro
 
 | `method` of `polarity` | Options and defaults |
 |---|---|
-| `pugh` | `min_probability` 0.7, `pick_uncertainty` 0.01, `pick_offset` 1, `noise_length` 1 (the default method) |
+| `pugh` | `min_probability` 0.7, `pick_uncertainty` 0.01, `pick_offset` 0, `noise_length` 1 (the default method) |
 | `sign` | `window_length` 0.03 |
 
 The other functions have one method, and their options and defaults are in the signature: [`filterpicker`](../reference/pick.filterpicker.qmd), [`baer`](../reference/pick.baer.qmd), [`ar_aic`](../reference/pick.ar_aic.qmd), [`refine`](../reference/pick.refine.qmd). Those of `model_pick`: [Deep-learning pickers](model_pick.qmd#settings).

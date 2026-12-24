@@ -49,9 +49,26 @@ import seis.test.reference.pick as ref
 def test_characteristic_matches_obspy(seed, method, params):
     x = onset_signal(seed, n=4000, at=2500) * 10.0 ** (seed - 2)
     ours = of_one("characteristic", x, method, **params)
-    theirs = ref.characteristic(x, RATE, method, **params)
+    theirs = ref.characteristic(x - np.median(x), RATE, method, **params)
+    warm = round(RATE * params["sta" if method == "z" else "lta"])
+    warm -= method == "classic"
+    assert np.isnan(ours[:warm]).all()
+    ours, theirs = ours[warm:], theirs[warm:]
     scale = np.max(np.abs(theirs))
     np.testing.assert_allclose(ours, theirs, rtol=1e-9, atol=1e-9 * scale)
+
+
+@pytest.mark.parametrize("method", [m for m in _pick.METHODS if m != "filterpicker"])
+def test_an_offset_hides_no_arrival(method):
+    """As in raw counts. A gap filled with zeros moves the mean, not the median."""
+    levels = {"carl": dict(sta=0.5, on=5.0, off=0.0)}.get(method, {})
+    x = onset_signal(0)  # 30 times the noise, at sample 3000
+    records = [x, x + 1e4, x - 123.4]
+    if method != "z":  # (which compares with the whole record, gap and all)
+        records.append(np.where(np.arange(len(x)) < 5500, x + 1e4, 0.0))
+    for record in records:
+        on = of_one("trigger", record, method, **levels)["on"]
+        assert ((on >= 3000) & (on <= 3030)).any(), on
 
 
 def after_an_event():
@@ -72,6 +89,7 @@ def test_ratios_are_right_after_a_strong_event(method, gap):
     """Sums from which the samples that leave a window are subtracted keep
     the rounding of an event that has left them, as ObsPy's do."""
     x = after_an_event()
+    x -= np.median(x)
     nsta, nlta = 50, 1000
     first = {"classic": nlta - 1, "delayed": nsta + nlta + 50}[method]
     windows = np.lib.stride_tricks.sliding_window_view
@@ -81,7 +99,7 @@ def test_ratios_are_right_after_a_strong_event(method, gap):
     want = sta / lta.mean(axis=1)
     ours = of_one("characteristic", x, method, sta=0.5, lta=10.0)
     np.testing.assert_allclose(ours[first:], want, rtol=1e-12, atol=0)
-    assert not ours[:first].any()
+    assert np.isnan(ours[:first]).all()
     picks = of_one("trigger", x, method, sta=0.5, lta=10.0, on=3.5, off=1.5)
     np.testing.assert_array_equal(picks["on"], [60_001, 150_004, 250_004])
     if method == "classic":  # (its picks of the arrivals: 3 and 2 samples late)
@@ -108,12 +126,12 @@ def test_delayed_matches_its_definition_and_fixes_obspy():
     x = onset_signal(0, n=3000, at=2000)
     nsta, nlta = 20, 200
     ours = of_one("characteristic", x, "delayed", sta=0.2, lta=2.0)
-    sq = x**2
+    sq = (x - np.median(x)) ** 2
     for i in range(nsta + nlta + 50, len(x), 37):
         sta = sq[i - nsta + 1 : i + 1].mean()
         lta = sq[i - nsta - nlta : i - nsta].mean()
         assert ours[i] == pytest.approx(sta / lta, rel=1e-9)
-    assert not ours[: nsta + nlta + 50].any()
+    assert np.isnan(ours[: nsta + nlta + 50]).all()
     # ObsPy's is about nlta / nsta on stationary noise.
     noise = np.random.default_rng(1).normal(size=3000)
     theirs = obspy_trigger.delayed_sta_lta(noise, nsta, nlta)
@@ -127,7 +145,7 @@ def test_obspy_nan_for_zero_data_ours_zero():
     assert np.isnan(obspy_trigger.classic_sta_lta(zeros, 5, 50)[100])
     for method in ("classic", "recursive", "delayed"):
         cf = of_one("characteristic", zeros, method, sta=0.05, lta=0.5)
-        assert not cf.any(), method
+        assert (cf[105:] == 0).all(), method
 
 
 @pytest.mark.parametrize("seed", range(5))
@@ -139,7 +157,7 @@ def test_triggers_match_obspy(seed, on, off, max_length):
     x = rng.normal(size=6000)
     for at in rng.integers(500, 5500, 4):
         x += wavelet(6000, int(at), rng.uniform(3, 30), 5.0)
-    cf = ref.characteristic(x, RATE, "recursive", sta=0.2, lta=2.0)
+    cf = ref.characteristic(x - np.median(x), RATE, "recursive", sta=0.2, lta=2.0)
     max_len = None if max_length is None else round(max_length * RATE)
     theirs = ref.trigger(cf, on, off, max_len)
     how = dict(sta=0.2, lta=2.0, on=on, off=off, max_length=max_length)

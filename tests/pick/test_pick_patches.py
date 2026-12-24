@@ -272,7 +272,7 @@ def test_rows_of_the_same_codes():
         # rows that hold no pick do not matter
         assert function(patch, picks[:0]).empty
     one = patch.select(distance=1, samples=True)
-    got = pick.polarity(one, picks[:1], overwrite=True)
+    got = pick.polarity(one, pick.refine(one, picks[:1]), overwrite=True)
     assert got["polarity"].tolist() == ["negative"]
 
 

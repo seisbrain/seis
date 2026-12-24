@@ -327,6 +327,33 @@ def test_refine_a_wavelet():
             ap.refine(record, pick, **wrong)
 
 
+def test_a_letter_that_is_not_listed_is_not_picked():
+    st = station_stream(0)
+    for tr, channel in zip(st, ("HHZ", "HH1", "HH2"), strict=True):
+        tr.stats.channel = channel
+    phases = {"Z": "P", "N": "S", "E": "S"}
+    assert set(ap.trigger(st, phases=phases)["channel"]) == {"HHZ"}
+    picks = ap.trigger(st, phases=phases | {"1": "S", "2": "S"})
+    assert set(picks["channel"]) == {"HHZ", "HH1", "HH2"}
+
+
+@pytest.mark.parametrize(
+    ("method", "seconds"),
+    [
+        ("classic", 9.99),
+        ("recursive", 10.0),
+        ("delayed", 11.0),
+        ("carl", 10.0),
+        ("z", 1.0),
+        ("filterpicker", 5.0),
+    ],
+)
+def test_a_function_is_nan_while_it_warms_up(method, seconds):
+    (cf,) = ap.characteristic(trace("HHZ", onset_signal(0)), method=method)
+    first = round(seconds * RATE)
+    assert np.isnan(cf.data[0, :first]).all() and np.isfinite(cf.data[0, first:]).all()
+
+
 def test_characteristic_kinds():
     """A patch gives a patch, all else a spool."""
     x = onset_signal(5, n=2000, at=1500)
@@ -336,9 +363,11 @@ def test_characteristic_kinds():
     assert isinstance(cf, seis.Spool) and len(cf) == 2
     assert cf[0].coords == seis.spool(st)[0].coords
     (one,) = ap.characteristic(st[0], **how)
-    assert one == cf[0]
     patch = ap.characteristic(seis.spool(st)[0], **how)
-    assert isinstance(patch, seis.Patch) and patch == one
+    assert isinstance(patch, seis.Patch)
+    for same in (one, patch):  # (the patches are not equal, as they have NaN)
+        assert same.coords == cf[0].coords
+        np.testing.assert_array_equal(same.data, cf[0].data)
     none = ap.characteristic(Stream(), method="classic")
     assert isinstance(none, seis.Spool) and len(none) == 0
     want = _pick.characteristic([x], np.array([RATE]), **how)[0]

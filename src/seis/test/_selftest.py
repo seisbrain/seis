@@ -69,14 +69,15 @@ class _Data:
     @cached_property
     def onsets(self):
         """A patch of three stations, 60 s of noise with an onset 30, 31 and
-        32 s in, the second of negative polarity, and their true picks."""
+        32 s in, the second of negative polarity, and their true picks, on the
+        first sample of each wave."""
         import seis
 
         rng = np.random.default_rng(0)
         t = np.arange(6000) / 100.0
         start, stations = np.datetime64("2024-01-01", "ns"), ["ON0", "ON1", "ON2"]
         onset, sign = 30.0 + np.arange(3), np.array([1.0, -1.0, 1.0])
-        after = np.clip(t - onset[:, np.newaxis], 0.0, None)
+        after = np.clip(t + 0.01 - onset[:, np.newaxis], 0.0, None)
         waves = 20.0 * np.sin(2 * np.pi * 6.0 * after) * np.exp(-after)
         patch = seis.Patch.from_timeseries(
             rng.normal(size=waves.shape) + sign[:, np.newaxis] * waves,

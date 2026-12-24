@@ -357,16 +357,15 @@ def test_a_moment_tensor_between_depths_in_different_layers():
     want = velocity([1900.0], **dip_slip)
     assert off(velocity([1800.0, 2000.0], warned=True, **dip_slip), want) > 0.15
     assert off(velocity([1800.0, 1999.999, 2000.0], **dip_slip), want) < 0.03
-    # neither a force nor a vertical strike-slip source jumps
-    for one in (dict(force=[1e12] * 3), dict(moment_tensor=[0.0] * 5 + [1e15])):
-        got = velocity([1800.0, 2000.0], **one)
-        assert off(got, velocity([1900.0], **one)) < 0.03
+    force = dict(force=[1e12] * 3)  # does not jump
+    got = velocity([1800.0, 2000.0], **force)
+    assert off(got, velocity([1900.0], **force)) < 0.03
 
 
 def test_which_depths_in_different_layers_warn():
-    def store(ratio, **kwargs):
+    def store(ratio, vp=6000.0, **kwargs):
         """One of a whole space that says it has a layer from 3500 m."""
-        layers = {"top": [0.0, 3500.0], "vs": [3464.0] * 2, "vp": [6000.0] * 2}
+        layers = {"top": [0.0, 3500.0], "vs": [3464.0] * 2, "vp": [6000.0, vp]}
         layers |= {
             "density": [2700.0, 2700.0 * ratio],
             "qp": [9e9] * 2,
@@ -386,6 +385,7 @@ def test_which_depths_in_different_layers_warn():
     assert warned(apart, 3400.0) and warned(apart, 3600.0)
     assert not warned(apart, 3000.0)  # at a depth of the store
     assert not warned(store(1.05), 3400.0)  # 2.5 % off
+    assert warned(store(1.0, vp=7000.0), 3400.0)  # vs alone doesn't tell it
     assert warned(store(2.0, source_depths=[3000.0, 3500.0]), 3490.0)
     # on the top of the layer but for a rounding error
     on = store(2.0, source_depths=[3000.0, 3500.0])
@@ -405,8 +405,8 @@ def test_sources_too_far_apart_for_one_record():
         return greens.seismograms(store, sources, stations([0.0], [0.0]))[0]
 
     assert record("2024-01-01T00:00", "2024-01-01T00:10").shape[1] > 600 * 50
-    with pytest.raises(ValueError, match=r"sources: .* 8 days at 50 Hz; call it once"):
-        record("2024-01-01", "2024-01-09")
+    with pytest.raises(ValueError, match=r"sources: .* 31 days at 50 Hz are too long"):
+        record("2024-01-01", "2024-02-01")
 
 
 def test_a_store_without_the_band_used_is_refused():

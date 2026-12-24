@@ -14,7 +14,6 @@ import pandas as pd
 
 from seis._patch import Patch, Spool, get_coord
 from seis._patch._convert import recorded
-from seis._seis import common as _common
 from seis.citations import cite
 from seis.core import _warn
 from seis.core._lanes import MOTION
@@ -350,30 +349,25 @@ def _warn_coarse(
 def _warn_layers(plan: _Plan, rows: dict, sources: list[Source]) -> None:
     """A `RiskySettingWarning` if a moment tensor takes traces of the store from
     another layer than its own: they jump at an interface, by about the ratio of
-    the shear moduli."""
+    the elastic moduli."""
     model = plan.store._model
     if len(model) < 2:
         return
     top = model["top"].to_numpy() - model["top"].iloc[0]
-    modulus = (model["density"] * model["vs"] ** 2).to_numpy()
+    moduli = np.array([model["density"] * model[v] ** 2 for v in ("vp", "vs")])
 
     def at(depth):  # (rounded: on an interface but for a rounding error is on it)
-        return modulus[np.searchsorted(top, np.round(depth, 6), side="right") - 1]
+        layer = np.searchsorted(top, np.round(depth, 6), side="right") - 1
+        return moduli[:, np.maximum(layer, 0)]
 
     depth = np.asarray(rows["source_depth"], dtype=np.float64)
     nodes = np.array([_coordinate(plan, k, 0) for k in range(8)]).T
-    # Of a tensor's elements only Mrr, Mrt and Mrp jump, and no force does.
-    m = np.array(
-        [np.zeros(6) if (t := s.moment_tensor) is None else t for s in sources]
-    )
-    size = np.abs(m).max(axis=1)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        share = np.abs(m[:, [0, 3, 4]]).max(axis=1) / size
-        off = plan.weight * abs(at(depth)[:, None] / at(nodes) - 1.0)
-        off = np.nan_to_num(off * share[rows["source"], None]).sum(axis=1)
+    with np.errstate(divide="ignore", invalid="ignore"):  # (no vs in water)
+        off = np.nan_to_num(abs(at(nodes) / at(depth)[..., None] - 1.0)).max(axis=0)
+    off = (plan.weight * off).sum(axis=1)
+    off[[sources[i].moment_tensor is None for i in rows["source"]]] = 0.0
     # As much as nodes at the largest spacing may lose.
-    many = int((off > 1.0 - math.cos(math.pi * NODE_SPACING)).sum())
-    if many:
+    if off.max(initial=0.0) > 1.0 - math.cos(math.pi * NODE_SPACING):
         k = off.argmax()
         near = np.unique(nodes[k][plan.weight[k] > 0])
         ends = np.append(near, depth[k])
@@ -383,9 +377,8 @@ def _warn_layers(plan: _Plan, rows: dict, sources: list[Source]) -> None:
             RiskySettingWarning,
             f"a moment tensor at source depth {depth[k]:.8g} m is made from the "
             f"store's depths {taken} m, and a layer begins at {begins} m, where its "
-            f"seismograms jump: they are approximate ({many} of {len(off)} "
-            "source-station pairs); compute the store with a source depth there and "
-            "one 1 mm above it",
+            "seismograms jump: they are approximate; compute the store with a source "
+            "depth there and one 1 mm above it",
         )
 
 
@@ -515,11 +508,11 @@ def _run(
     whole = np.round(relative / dt) * dt
     relative = np.where(np.abs(relative - whole) <= resolution, whole, relative)
     span = relative.max(initial=0.0)
-    if span / dt > _common.MAX_ROWS:
+    if 3 * n_groups * span / dt > _greens().MAX_SAMPLES:
         raise ValueError(
-            f"sources: all are summed into one record for each station, so they must "
-            f"be within {_common.MAX_ROWS} samples of each other, got "
-            f"{span / 86400:.3g} days at {1 / dt:g} Hz; call it once for each event"
+            "sources: all are summed into one record for each station, and those of "
+            f"{n_groups} stations over {span / 86400:.3g} days at {1 / dt:g} Hz are "
+            "too long; call it once for each event"
         )
     start = (
         np.full(n_groups, np.nan)
@@ -625,10 +618,10 @@ def seismograms(
         [Conventions](../about/conventions.qmd#greens-functions) say.
     stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
         An inventory, or a table with ``network``, ``station``, ``latitude``,
-        ``longitude`` and ``elevation`` (m; NaN counts as 0, with a warning) and,
-        if you like, the other columns that `seis.core.stations.channel_table()`
-        reads. One output per network and station, at its first channel's
-        position.
+        ``longitude`` and ``elevation`` (m; if none is known at a position it is
+        0, with a warning) and, if you like, the other columns that
+        `seis.core.stations.channel_table()` reads. One output per network and
+        station, at its first channel's position.
     quantity : str, default "displacement"
         ``"displacement"`` (m), ``"velocity"`` (m/s) or ``"acceleration"``
         (m/s²).
@@ -667,8 +660,8 @@ def seismograms(
     ValueError
         For a point outside the store, a store without the components a
         source needs, traces of several rates without ``sampling_rate``, a 3D
-        store, sources too far apart in time for one record (more than 2²⁵
-        samples), or a bad option.
+        store, sources too far apart in time for one record of each station, or a
+        bad option.
 
     Warns
     -----

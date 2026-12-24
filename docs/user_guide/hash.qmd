@@ -144,6 +144,19 @@ fms = cat.focal_mechanisms.query("preferred")
 source.kagan_angle(fms["strike_1"], fms["dip_1"], fms["rake_1"], 30.0, 60.0, 90.0).round(1)
 ```
 
+It pairs the values by their order, not by the event. To compare two runs, merge them on `event_id` first, which leaves out the events that only one of them solved. Here with other random trials:
+
+```{python}
+again = hash.focal_mechanisms(located, ex.inventory, ex.model, seed=1)
+both = fms.merge(
+    again.focal_mechanisms.query("preferred"), on="event_id", suffixes=("_a", "_b")
+)
+planes = [both[f"{name}_1_{run}"] for run in "ab" for name in ("strike", "dip", "rake")]
+pd.Series(source.kagan_angle(*planes), both["event_id"]).round(1)
+```
+
+Only the event of grade C turns by more than 3°.
+
 ## Add S/P ratios {#sp-ratios}
 
 `sp_ratios` is a table with the columns `event_id`, `network`, `station` and `sp_ratio`, the observed ratio of the S to the P amplitude, corrected for the station: linear, not its logarithm. S waves leave a source about 5 times larger than P waves, $(v_P/v_S)^3$: leave that factor in, as HASH expects it. The table may have `location` and `channel` too, which make no difference; other columns are an error. The `emergent` polarities of an event with ratios are left out, and an event without any is treated as without the table.

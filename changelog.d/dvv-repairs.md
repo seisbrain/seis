@@ -3,6 +3,7 @@
 - The guide to dv/v says what shows a record of noise, which has `status` 0 too, and when to measure one side of zero lag alone.
 - `dvv.dtw`: `b` is 10 by default; it was 1. In noise, dv/v came out too high: by 0.0013 for noise of a fifth of the record's strength, and by 0.025 for half of it. `settings={"b": 1}` gives the former values, and is needed for changes above 0.1.
 - The reference of `dvv.stretching` says that it does not filter, and what `freqmin` and `freqmax` are for.
+- dv/v: a current waveform of other stations than the reference is an error in all four functions, where it was measured. For correlations by `seed_id` that is the pair with its source, A with B not being B with A. Stations that either side doesn't name are not checked.
 
 ### Fixed
 

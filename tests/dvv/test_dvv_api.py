@@ -208,8 +208,8 @@ class TestRows:
                 run("dtw", half, given)
 
     def test_channels_of_the_correlations_of_records(self):
-        """Straight from `Patch.correlate()`: impulses at a station, and at
-        others what the ground between makes of them."""
+        """Straight from `Patch.correlate()`: impulses at a station, and at the
+        sensors of another what the ground between makes of them."""
         reference, current = examples.make_dvv_pair(CHANGES, noise=0.05)
         npts = reference.shape[1]
         impulse = np.eye(1, npts, npts // 2)
@@ -220,7 +220,8 @@ class TestRows:
                 {
                     "time": seis.get_coord(start="2024-01-01", step=0.05, shape=npts),
                     "channel": np.arange(len(records) + 1),
-                    "station": ("channel", list("ABCD"[: len(records) + 1])),
+                    "station": ("channel", list("ABBB"[: len(records) + 1])),
+                    "location": ("channel", ["", "00", "10", "20"][: len(records) + 1]),
                 },
                 ("channel", "time"),
                 {"network": "XX"},
@@ -230,7 +231,7 @@ class TestRows:
         first, others = correlate(reference.data), correlate(*(p.data for p in current))
         table = run("stretching", first, others, side="both")
         np.testing.assert_allclose(table.dvv, CHANGES, atol=2e-4)
-        assert table.seed_id.tolist() == ["XX.B..", "XX.C..", "XX.D.."]
+        assert table.seed_id.tolist() == ["XX.B.00.", "XX.B.10.", "XX.B.20."]
         assert (table.starttime == np.datetime64("2024-01-01")).all()
         turned = others.transpose(*reversed(others.dims))
         pd.testing.assert_frame_equal(
@@ -243,6 +244,47 @@ class TestRows:
         empty = current[1].select(lag_time=(0, 0), samples=True)
         table = run("stretching", reference, [current[0], empty, current[2]])
         assert table.patch.tolist() == [0, 2]
+
+
+class TestStations:
+    """The reference and the current waveforms are of the same stations."""
+
+    @staticmethod
+    def lags(source, seed_id) -> seis.Patch:
+        """The lags of a source and a channel."""
+        reference, _ = examples.make_dvv_pair()
+        coords = {"source_seed_id": [source], "seed_id": [seed_id]}
+        coords["lag_time"] = reference.get_coord("lag_time")
+        data = reference.data[..., None]
+        return seis.Patch(data, coords, ("seed_id", "lag_time", "source_seed_id"))
+
+    @every_method
+    def test_another_pair(self, method):
+        """Is an error, and so is the same one with its lags turned round."""
+        one = self.lags("XX.A..HHZ", "XX.B..HHZ")
+        for source, station in ("AC", "CB", "BA"):
+            other = self.lags(f"XX.{source}..HHZ", f"XX.{station}..HHZ")
+            match = f"waveform 1 is of XX.{source} with XX.{station}, but .* XX.A with"
+            with pytest.raises(ValueError, match=match):
+                run(method, one, [one, other])
+
+    def test_other_channels(self):
+        """Of the same stations are fine, and so is what names no station."""
+        one = self.lags("XX.A..HHZ", "XX.B..HHZ")
+        nameless = labelled(one, one.get_coord("lag_time").values)
+        given = [one, self.lags("XX.A.00.HHN", "XX.B.10.HHE"), nameless]
+        assert (run("stretching", one, given).status == 0).all()
+        assert (run("stretching", nameless, given).status == 0).all()
+
+    def test_dates(self, pair):
+        """The station of a record counts alone."""
+        coda = dated(pair[0])
+        time = coda.get_coord("time")
+        other = seis.Patch.from_timeseries(
+            coda.data, start=time.min(), step=0.05, channel="XX.B..HHZ"
+        )
+        with pytest.raises(ValueError, match=r"0 is of XX\.B, but .* of XX\.DVV;"):
+            run("dtw", coda, other, zero_lag=0.0)
 
 
 def test_a_reference_without_data():

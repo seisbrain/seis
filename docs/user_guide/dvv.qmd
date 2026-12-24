@@ -29,7 +29,7 @@ change
 
 Correlations are what [`Patch.correlate`](patch.qmd#correlate-records-of-different-files) and [`waveform.stack`](waveform.qmd#correlate-ambient-noise) make: stack all of them for the reference, and those of each day for `current`. dv/v is relative to the mean of what you stack: for a change at a known time, stack the days before it. Both sides of zero lag count, as far as the waveforms have them. Take both only where both hold coda, and else the stronger one: `side="causal"` for the positive lags, `"acausal"` for the negative ones. A side of noise alone makes the error of `mwcs`, `wcc` and `dtw` several times larger, and pulls dv/v towards 0. Measure each side alone to see.
 
-The reference is one channel. The table has a row for each channel of each patch of `current`, so `select` the pair you want first; the column `patch` is the place of the patch. The functions don't filter: the waveforms must be in the band of `freqmin` to `freqmax` already.
+The reference is one channel. The table has a row for each channel of each patch of `current`, so `select` the pair you want first: waveforms of other stations than the reference are an error, and so are the lags of B with A for a reference of A with B, which are turned round. Other channels of the same stations are fine. What names no station isn't checked. The column `patch` is the place of the patch. The functions don't filter: the waveforms must be in the band of `freqmin` to `freqmax` already.
 
 ### The codas of repeating earthquakes {#codas}
 

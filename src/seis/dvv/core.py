@@ -46,6 +46,33 @@ _COLUMNS = {
 }
 
 
+def _stations(lanes, lags: bool) -> list[tuple[str, ...]]:
+    """The network and station codes of the source, which correlations by
+    ``seed_id`` name, and of the channel of each lane; "" where not named."""
+    sources = lanes.coordinate("source_seed_id") if lags else [""] * len(lanes)
+    own = zip(lanes.network, lanes.station, strict=True)
+    return [
+        (*f"{source or ''}..".split(".")[:2], *of)
+        for source, of in zip(sources, own, strict=True)
+    ]
+
+
+def _check_pair(one, lanes, lags: bool) -> None:
+    """``ValueError`` for a waveform of other stations than the reference: a
+    code that both name differs."""
+    (first,) = _stations(one, lags)
+    for k, other in enumerate(_stations(lanes, lags)):
+        if any(a and b and a != b for a, b in zip(first, other, strict=True)):
+            of, wanted = (
+                " with ".join(".".join(p) for p in (c[:2], c[2:]) if any(p))
+                for c in (other, first)
+            )
+            raise ValueError(
+                f"current: waveform {k} is of {of}, but reference is of {wanted}; "
+                "select those of the same stations, the same one as the source"
+            )
+
+
 def _measure(
     method, reference, current, zero_lag, settings, lag_window, **options
 ) -> pd.DataFrame:
@@ -70,6 +97,7 @@ def _measure(
             else "zero_lag: must be given for waveforms with dates, the time of zero "
             "lag after the first sample (s)"
         )
+    _check_pair(one, lanes, lags)
     trace, zero = one.data[0], zero_lag
     if np.isnan(trace).all():
         raise ValueError(
@@ -166,7 +194,7 @@ def stretching(
         filtered to ``freqmin`` to ``freqmax``.
     current : Patch, Spool or anything `seis.spool()` reads
         The waveforms to compare with it, filtered likewise, as many samples at
-        the same rate and lags.
+        the same rate and lags, and of the same stations: others are an error.
     lag_window : tuple of float
         The smallest and the largest lag to use (s), such as ``(10.0, 60.0)``:
         the coda after the direct waves and before the noise.

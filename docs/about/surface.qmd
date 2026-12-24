@@ -200,7 +200,7 @@ This is the true error divided by the stated one. It would be 1 if the uncertain
 - **A wrong minimum (42 runs).** Started from the true earth, the inversion ends at a lower sum.
 - **Another model that fits about as well (4 runs).**
 
-So start from more than one model, and take a sharp boundary that you know of as a top of a layer. The numbers are from `scripts/surface_inversion_errors.py`. In them P velocity and density follow Brocher's relations in the earth too; where they don't, the errors are larger: a wrong rule moved Vs by one to three standard deviations in the cases tried.
+So start from more than one model, and take a sharp boundary that you know of as a top of a layer, with a jump of the start model there. The numbers are from `scripts/surface_inversion_errors.py`. In them P velocity and density follow Brocher's relations in the earth too; where they don't, the errors are larger: a wrong rule moved Vs by one to three standard deviations in the cases tried.
 
 ## How it was made
 

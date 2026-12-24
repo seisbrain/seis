@@ -637,7 +637,7 @@ def polarity(
         default. ``"own"`` takes each pick's own uncertainty.
     pick_offset : float, optional
         ``"pugh"``: how far after the pick the onset is expected, in
-        ``pick_uncertainty``, 1.0 by default. Negative for picks that come late.
+        ``pick_uncertainty``, 0.0 by default. Negative for picks that come late.
     noise_length : float, optional
         ``"pugh"``: length (s) of the noise before the pick, 1.0 by default.
     window_length : float, optional

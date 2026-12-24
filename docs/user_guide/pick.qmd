@@ -248,7 +248,7 @@ picks[["time", "polarity", "p_up", "p_down"]]
 
 Only P picks are measured, on the vertical channel of their station; picks of other phases stay as they are. P picks that do not say which of several vertical channels (`HHZ`, `HNZ`) they are on stay unchanged with a `PickSkippedWarning`.
 
-**Refine the picks of a trigger first.** They come after the first motion, where a later swing gives the wrong polarity with a high probability, so `polarity` leaves them unchanged too until [`refine`](#refine) has moved them. Of 1,800 trigger picks of weak synthetic arrivals, 1 of the 1,549 polarities found after `refine` was wrong. Refine other picks that may come late as well.
+**Refine the picks of a trigger first.** They come after the first motion, where a later swing gives the wrong polarity with a high probability, so `polarity` leaves them unchanged too until [`refine`](#refine) has moved them. Of 1,800 trigger picks of weak synthetic arrivals of 3 to 25 Hz, 2 of the 1,269 polarities found after `refine` were wrong. Refine the picks of `filterpicker` and `baer` too: of those on 12,800 sharp synthetic arrivals, 16,811 instead of 13,850 then got a polarity, with 11 wrong instead of 50.
 
 **Give `refine` and `polarity` the raw records.** A high-pass near the wave's own frequency makes its first swing small and the next one large, and then that one is found, with a high probability. Of 72 P waves of some 5 Hz, picked by FilterPicker and then refined and measured on records with this high-pass, so many got the wrong polarity:
 
@@ -256,17 +256,17 @@ Only P picks are measured, on the vertical channel of their station; picks of ot
 |---|---|---|
 | none (raw) | 0 | 0 |
 | 0.5 or 1 Hz | 0 | 0 |
-| 2 Hz | 11 | 0 |
-| 4 Hz | 63 | 47 |
+| 2 Hz | 10 | 0 |
+| 4 Hz | 61 | 53 |
 
-Where low frequencies are noisy, a corner well below the frequency of the waves helps: at 1 Hz and below, 2 to 6 of the 72 stayed undecidable, and 15 on the raw records.
+Where low frequencies are noisy, a corner well below the frequency of the waves helps: at 1 Hz and below, at most 1 of the 72 stayed undecidable, and 15 on the raw records.
 
 A `"positive"` or `"negative"` that a pick already has is kept unless `overwrite=True`; `"undecidable"` counts as no polarity and is measured again.
 
-The defaults suit picks within some 0.01 s of their onsets. For others:
+The defaults suit picks within some 0.01 s of their onsets; above 15 Hz a pick must not be late at all. For others:
 
-- **`pick_uncertainty`:** raise it for picks that are farther from their onsets. `"own"` takes each pick's (one at a confidence level as a standard deviation, 0.01 s for a pick without). A network catalog's are often weight classes (0.03 to 0.5 s), not onset errors: with them most polarities are undecidable.
-- **`pick_offset`:** where the first motion is expected after the pick, in pick uncertainties; −1 for picks on the first peak.
+- **`pick_uncertainty`:** raise it for picks that are farther from their onsets. `"own"` takes each pick's (one at a confidence level as a standard deviation, 0.01 s for a pick without). One below a sample counts as one sample. A network catalog's are often weight classes (0.03 to 0.5 s), not onset errors: with them most polarities are undecidable.
+- **`pick_offset`:** how far after the pick the onset is expected, in pick uncertainties: 1 for picks on the last sample before the wave, −1 for those on its first peak.
 - **`min_probability`:** raise it for fewer, surer polarities; below it a pick is `"undecidable"`.
 - **`method="sign"`:** FilterPicker's sign rule over `window_length` after the pick, no probabilities.
 
@@ -293,7 +293,7 @@ for p in picks[picks["phase_hint"] == "P"].itertuples():
                                        sta.latitude, sta.longitude)
     _, takeoff = traveltime.first_arrival(ex.model, origin.depth, dist, "P")
     amp, _ = examples.radiation(tensor, az, takeoff)  # signed P radiation
-    after = np.clip(np.arange(2000) / 100.0 - 10.0, 0, None)
+    after = np.clip(np.arange(1, 2001) / 100.0 - 10.0, 0, None)  # from the pick on
     x = 100 * amp * np.sin(2 * np.pi * 6 * after) * np.exp(-after)
     records.append(seis.Patch.from_timeseries(
         x + rng.normal(size=x.size), start=p.time - np.timedelta64(10, "s"), step=0.01,
@@ -314,7 +314,7 @@ fm = mechanisms.focal_mechanisms
 fm[fm["preferred"]][["strike_1", "dip_1", "rake_1", "station_polarity_count"]].round(0)
 ```
 
-The true mechanism has strike 30°, dip 60° and rake 90° (or 210°, 30°, 90°); with 14 to 16 polarities per event, expect the mechanisms up to about 20° (rotation angle) from it, about as far as the spread of the acceptable planes that HASH reports as the fault plane uncertainty ([HASH](hash.qmd#find-mechanisms-for-a-catalog)). Picks at near-nodal stations, where the first motion is weak, come out undecidable, and HASH uses the others.
+The true mechanism has strike 30°, dip 60° and rake 90° (or 210°, 30°, 90°); with 13 to 16 polarities per event, expect the mechanisms up to about 20° (rotation angle) from it, about as far as the spread of the acceptable planes that HASH reports as the fault plane uncertainty ([HASH](hash.qmd#find-mechanisms-for-a-catalog)). Picks at near-nodal stations, where the first motion is weak, come out undecidable, and HASH uses the others.
 
 ## All options {#options}
 
@@ -333,7 +333,7 @@ A method has only the options of its row; an option of another method is an erro
 
 | `method` of `polarity` | Options and defaults |
 |---|---|
-| `pugh` | `min_probability` 0.7, `pick_uncertainty` 0.01, `pick_offset` 1, `noise_length` 1 (the default method) |
+| `pugh` | `min_probability` 0.7, `pick_uncertainty` 0.01, `pick_offset` 0, `noise_length` 1 (the default method) |
 | `sign` | `window_length` 0.03 |
 
 The other functions have one method, and their options and defaults are in the signature: [`filterpicker`](../reference/pick.filterpicker.qmd), [`baer`](../reference/pick.baer.qmd), [`ar_aic`](../reference/pick.ar_aic.qmd), [`refine`](../reference/pick.refine.qmd). Those of `model_pick`: [Deep-learning pickers](model_pick.qmd#settings).

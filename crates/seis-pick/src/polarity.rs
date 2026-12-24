@@ -94,9 +94,8 @@ pub struct PolarityParams {
     /// none (s).
     pub pick_uncertainty: f64,
     /// [`Method::Pugh`]: the mean of the onset time after the pick, in
-    /// pick-time standard deviations (eq. 18, `δt = -pick_offset σ_τ`):
-    /// onset pickers and analysts pick the last noise sample or the
-    /// first of the signal, so the first motion follows the pick.
+    /// pick-time standard deviations (eq. 18, `δt = -pick_offset σ_τ`): 0
+    /// where the onset is expected at the pick, negative for late picks.
     pub pick_offset: f64,
     /// [`Method::Pugh`]: length of the noise window (s, at least two
     /// samples), which ends [`WINDOW_SIGMAS`] pick-time deviations before
@@ -113,7 +112,7 @@ impl Default for PolarityParams {
             method: Method::Pugh,
             min_probability: 0.7,
             pick_uncertainty: 0.01,
-            pick_offset: 1.0,
+            pick_offset: 0.0,
             noise_length: 1.0,
             window_length: 0.03,
         }
@@ -580,16 +579,8 @@ mod tests {
         }
     }
 
-    /// Pugh's method with the onset time centred on the pick (eq. 9).
-    fn centred() -> PolarityParams {
-        PolarityParams {
-            pick_offset: 0.0,
-            ..Default::default()
-        }
-    }
-
     fn pugh_at(x: &[f64], tau: f64, sigma: f64) -> FirstMotion {
-        polarity(x, 100.0, tau, sigma, &centred()).unwrap()
+        polarity(x, 100.0, tau, sigma, &Default::default()).unwrap()
     }
 
     /// Noise of deviation `c` (alternating ±c, mean 0) up to a minimum at
@@ -637,7 +628,7 @@ mod tests {
         assert_eq!((r.polarity, r.status), (1, Status::Measured)); // 0.92 >= 0.7
         let strict = PolarityParams {
             min_probability: 0.95,
-            ..centred()
+            ..Default::default()
         };
         assert_eq!(
             polarity(&x, 100.0, 200.0, 0.02, &strict).unwrap().polarity,
@@ -811,7 +802,7 @@ mod tests {
     fn statuses_and_errors() {
         let mut rng = Normal(7);
         let x: Vec<f64> = (0..400).map(|_| rng.next()).collect();
-        let pugh = centred(); // 100 noise samples
+        let pugh = PolarityParams::default(); // 100 noise samples
         let sign = sign_params(0.03); // 3 samples
         let status = |p: &PolarityParams, x: &[f64], pick: f64, sigma: f64| {
             polarity(x, 100.0, pick, sigma, p).unwrap().status
@@ -852,7 +843,7 @@ mod tests {
         // The offset moves the onset time after the pick (eq. 18).
         let late = PolarityParams {
             pick_offset: 1.5,
-            ..centred()
+            ..Default::default()
         };
         assert_eq!(
             polarity(&x, 100.0, 200.0, 0.02, &late).unwrap(),

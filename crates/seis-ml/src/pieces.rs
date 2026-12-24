@@ -850,7 +850,8 @@ impl Long {
             let stretch = &stretches[p.stretch].0;
             let (from, new) = (p.done.start, p.done.start - p.start..p.done.end - p.start);
             let values = &stack.class(0)[new.clone()];
-            *nan += annotate::count_nan(values, from, stretch.samples, params.blinding);
+            let (window, blind) = (spec.in_samples, params.blinding);
+            *nan += annotate::count_nan(values, new.start, &p.offsets, window, blind);
             if p.done.start == 0 {
                 *triggers = vec![(None, Trigger::default()); rules.len()];
             }
@@ -1158,19 +1159,22 @@ mod tests {
         // Windows of 40 samples every 30, of which the middle 34 count. A NaN
         // at 1000 is in that from 990 alone: its neighbours give the samples
         // up to 996 and from 1023 on, so 26 are lost. One at 1 takes the first
-        // window: 3 (after the blinded ones) to 32, 30 samples.
-        let (spec, params) = (spec(None), params(false, 10));
-        let of = (&spec, &params, RULES.as_slice());
-        let mut x = noise(36, 9010);
-        let lost = |x: &[f64]| {
-            let traces = [(at(0, 0, RATE, 9010), 12, x)];
-            same(&traces, of, 500).unwrap().1.nan_samples
-        };
-        assert!(lost(&x).is_empty());
-        for (sample, samples) in [(1000, 26), (1, 26 + 30)] {
-            x[sample] = f64::NAN;
-            let want = [("XX.A..HH".to_string(), samples * NS / 100)];
-            assert_eq!(lost(&x), want.into());
+        // window: 3 (after the blinded ones) to 32, 30 samples. Without overlap
+        // the blinded ends of the windows are no loss, and each NaN takes 34.
+        for (overlap, one, two) in [(10, 26, 26 + 30), (0, 34, 34 + 34)] {
+            let (spec, params) = (spec(None), params(false, overlap));
+            let of = (&spec, &params, RULES.as_slice());
+            let mut x = noise(36, 9010);
+            let lost = |x: &[f64]| {
+                let traces = [(at(0, 0, RATE, 9010), 12, x)];
+                same(&traces, of, 500).unwrap().1.nan_samples
+            };
+            assert!(lost(&x).is_empty());
+            for (sample, samples) in [(1000, one), (1, two)] {
+                x[sample] = f64::NAN;
+                let want = [("XX.A..HH".to_string(), samples * NS / 100)];
+                assert_eq!(lost(&x), want.into());
+            }
         }
     }
 

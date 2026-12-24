@@ -297,7 +297,8 @@ def filterpicker(
         One row for each pick, with its ``uncertainty`` (s), its ``polarity``,
         the level at the trigger as ``strength`` and the ``period`` (s) of the
         band that triggered. The uncertainty is the time from the pick to the
-        trigger, no standard deviation: an emergent onset is often farther away.
+        trigger, a 40th of the period at least and no standard deviation: an
+        emergent onset is often farther away.
 
     Examples
     --------
@@ -687,11 +688,17 @@ def polarity(
     none = np.zeros(0)
     _pick.polarity([], none, none.astype(np.int64), none, **params)  # (checks them)
     rows = C.read_picks(picks)
-    around = (
-        _POLARITY["noise_length"] if noise_length is None else noise_length,
-        _POLARITY["window_length"] if window_length is None else window_length,
-    )
-    p = C.plan(_lanes.lanes(waveforms), rows, around)
+    lanes = _lanes.lanes(waveforms)
+    given = _POLARITY | {k: v for k, v in params.items() if v is not None}
+    around = 0.0, given["window_length"]
+    if method == "pugh":
+        # Ten uncertainties, of a sample at least, on both sides of the onset.
+        sigma = C.pick_errors(rows.picks)[1] if own else given["pick_uncertainty"]
+        sigma = np.where(np.isfinite(sigma), sigma, given["pick_uncertainty"])
+        sigma = np.maximum(sigma, 1 / lanes.rate.min(initial=np.inf))
+        reach, late = _pick.POLARITY_SIGMAS * sigma, given["pick_offset"] * sigma
+        around = given["noise_length"] + reach - late, reach + late
+    p = C.plan(lanes, rows, around)
 
     def kernel(data, rates, trace, picks):
         uncertainty = p.uncertainty[picks] if own else None

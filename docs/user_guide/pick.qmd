@@ -91,7 +91,7 @@ pick.refine(patch, picks, pre=1.0, post=0.5)  # AIC onsets
 pick.characteristic(patch, method="classic")  # a patch of functions
 ```
 
-Each takes anything `seis.spool()` reads whose patches have evenly spaced times and at most one other dimension. `characteristic` gives a patch for a patch and a spool for the rest. Each channel of each patch is picked on its own (`ar_aic`: the three components of a station together, in one patch or three), so a gap never makes a pick; an ObsPy trace with gaps (masked samples) is split at them. `trigger` and `characteristic` take out the median of each record, so raw counts with an offset need no `detrend`. A station with two instruments (`HH`, `HN`) has the picks of both: to pick one only, select it, `waveforms.select(channel="HH*")`.
+Each takes anything `seis.spool()` reads whose patches have evenly spaced times and at most one other dimension. `characteristic` gives a patch for a patch and a spool for the rest. Each channel of each patch is picked on its own (`ar_aic`: the three components of a station together, in one patch or three), so a gap never makes a pick; an ObsPy trace with gaps (masked samples) is split at them. `trigger` and `characteristic` take out the median of each record, so raw counts with an offset need no `detrend`. Zeros written where samples are missing are no gap, though: next to such counts they make picks at both of their ends, so cut them out first. A station with two instruments (`HH`, `HN`) has the picks of both: to pick one only, select it, `waveforms.select(channel="HH*")`.
 
 A numpy array is made a patch first, as in the setup above: `seis.Patch.from_timeseries(data, start=..., step=0.01, channel="XX.A..HHZ")`.
 
@@ -114,7 +114,7 @@ An S wave often triggers the vertical again, as a P pick, and six of them make a
 | `ar_aic(waveforms)` | one P and one S for each record: [cut windows around the events first](#continuous-p-and-s) | — |
 | `refine(waveforms, picks)` | moves each `time` to the AIC minimum in a window around it | unchanged |
 
-The `uncertainty` of `filterpicker` is the time from the pick to the trigger, a lower bound and no standard deviation. On sharp synthetic onsets, the truth was within it for 72 to 100 % of the picks, and on gradual ones of 5 to 10 times the noise for at most 35 %. Locators weigh the picks by it, so set your own for emergent arrivals: `picks.assign(uncertainty=0.1)`.
+The `uncertainty` of `filterpicker` is the time from the pick to the trigger, a 40th of the period at least, and no standard deviation. On sharp synthetic onsets, the truth was within it for 72 to 100 % of the picks, and on gradual ones of 5 to 10 times the noise for at most 35 %. Locators weigh the picks by it, so set your own for emergent arrivals: `picks.assign(uncertainty=0.1)`.
 
 ### Refine late picks {#refine}
 
@@ -276,7 +276,7 @@ The defaults suit picks within some 0.01 s of their onsets; above 15 Hz a pick m
 - **`pick_uncertainty`:** raise it for picks that are farther from their onsets. `"own"` takes each pick's (one at a confidence level as a standard deviation, 0.01 s for a pick without). One below a sample counts as one sample. A network catalog's are often weight classes (0.03 to 0.5 s), not onset errors: with them most polarities are undecidable.
 - **`pick_offset`:** how far after the pick the onset is expected, in pick uncertainties: 1 for picks on the last sample before the wave, −1 for those on its first peak.
 - **`min_probability`:** raise it for fewer, surer polarities; below it a pick is `"undecidable"`.
-- **`method="sign"`:** FilterPicker's sign rule over `window_length` after the pick, no probabilities.
+- **`method="sign"`:** FilterPicker's sign rule over `window_length` after the pick, no probabilities. Keep the window shorter than the first swing: the default, 0.03 s, reaches into the second one above some 15 Hz, and gives its sign.
 
 ### From a located catalog to focal mechanisms
 

@@ -585,6 +585,19 @@ def test_true_first_motions_of_a_known_mechanism(snr, min_rate, min_decided):
     assert agree / len(decided) >= min_rate
 
 
+def test_of_two_records_the_one_that_holds_all():
+    """At 20 Hz a pick needs a second of noise and, on both sides, half a second
+    for its own time. A record from 1.2 s before the pick holds the noise only."""
+    whole = trace("HHZ", onset(1), rate=20.0)
+    at = T0 + 2000 / 20.0
+    late = whole.slice(at - 1.2)
+    for records in ([whole, late], [late, whole]):
+        out = pick.polarity(obspy.Stream(records), picks_table([at]))
+        assert out["polarity"].tolist() == ["positive"]
+    with pytest.warns(PickSkippedWarning, match="noise"):
+        pick.polarity(obspy.Stream([late]), picks_table([at]))
+
+
 @pytest.mark.parametrize("picker", ["trigger", "filterpicker", "baer"])
 def test_picks_of_high_frequencies(picker):
     """The first swing of a wave of 15 to 20 Hz is two samples long at 100 Hz.

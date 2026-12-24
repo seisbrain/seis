@@ -174,7 +174,7 @@ def _warn_input(out: dict) -> None:
         ),
     ):
         if out[kind]:
-            items = [f"{c} ({n:.0f} s)" for c, n in out[kind]]
+            items = [f"{c} ({n:.{0 if n >= 1 else 2}f} s)" for c, n in out[kind]]
             skipped.append(_warn.warning_message(what, items, noun=noun))
     if skipped:
         _warn.warn(MissingWaveformWarning, "; ".join(skipped))

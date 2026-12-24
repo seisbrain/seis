@@ -58,15 +58,14 @@ from seis.core.velocity import (
 from seis.io._format import Format
 from seis.io._source import PREFIX, Source, write_bytes, write_text
 
-#: Columns that tell a table of each kind, and its numeric columns.
+#: Columns that tell a table of each kind, and the numeric columns of those that
+#: `_to_kind()` reads (`seis.io._api._read()` those of stations and events).
 _REQUIRED = {
     "stations": ("network", "station", "latitude", "longitude", "elevation"),
     "differential_times": tuple(DT_REQUIRED),
     "velocity_model": ("depth", "vp"),  # (and vs, or vp_vs_ratio)
 }
 _NUMERIC = {
-    "stations": ("latitude", "longitude", "elevation", "depth"),
-    "events": (),  # (`seis.core.to_tables()` reads their text)
     "differential_times": (
         "dt",
         "weight",
@@ -137,18 +136,17 @@ def read_layers(src: Source, file_format: str) -> pd.DataFrame:
 
 
 def _to_kind(df: pd.DataFrame, kind: str, name: str, vp_vs_ratio=None):
-    """A table read from ``name`` as the shared type of ``kind``, of stations and
-    events with all its columns; a velocity model without ``vs`` needs
-    ``vp_vs_ratio``."""
+    """A table read from ``name`` as the shared type of ``kind``, one of stations or
+    events as it is; a velocity model without ``vs`` needs ``vp_vs_ratio``."""
+    if kind not in _NUMERIC:
+        return df
     df = _numbers(df, kind, name)
     try:
         if kind == "differential_times":
             return check_differential_times(df)
-        if kind == "velocity_model":
-            return check_layered_model(_with_vs(df, vp_vs_ratio))
+        return check_layered_model(_with_vs(df, vp_vs_ratio))
     except (TypeError, ValueError) as e:
         raise ValueError(f"{name}: {e}") from e
-    return df
 
 
 def _from_kind(data, kind: str) -> pd.DataFrame:

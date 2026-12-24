@@ -138,6 +138,12 @@ def test_table_kind_errors(tmp_path):
         sio.read_velocity_model(text="depth,vs\n0,5\n", file_format="csv")
     with pytest.raises(ValueError, match="column 'vp'"):
         sio.read_velocity_model(text="depth,vp,vs\n0,fast,3\n", file_format="csv")
+    # (as of a table in memory)
+    header = "network,station,latitude,longitude,elevation"
+    with pytest.raises(ValueError, match=r"^<text>: stations\.latitude: must be num"):
+        sio.read_stations(text=f"{header}\nXX,A,35N,-117,0\n", file_format="csv")
+    with pytest.raises(ValueError, match=r"^<text>: events\.latitude: must be numbers"):
+        sio.read_events(text="latitude,longitude\n35N,-117\n", file_format="csv")
     with pytest.raises(ValueError, match="strictly increasing"):
         sio.read_velocity_model(text="depth,vp,vs\n1,5,3\n0,6,3\n", file_format="csv")
     with pytest.raises(ValueError, match="not a Parquet table"):

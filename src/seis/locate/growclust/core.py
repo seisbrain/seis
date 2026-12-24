@@ -201,6 +201,13 @@ def relocate(
 def _relocate_1d(arrays: dict, sites: pd.DataFrame, model: pd.DataFrame, params: dict):
     """The binding's results with travel-time tables of a 1D model, and the
     top of the tables (m below sea level)."""
+    # GrowClust takes differences and means of longitudes as they are. Where an event
+    # and its station are on two sides of the date line, those below 0 go on past 180.
+    lon, site = arrays["longitude"], arrays["station_longitude"]
+    apart = [lon[arrays[k]] - site[arrays["station"]] for k in ("event_1", "event_2")]
+    turn = 360.0 * (np.abs(apart).max(initial=0.0) > 180.0)
+    arrays["longitude"] = lon + turn * (lon < 0.0)
+    arrays["station_longitude"] = site + turn * (site < 0.0)
     # GrowClust puts its stations and the top of its model at one datum: the
     # mean elevation of the stations used, as its station format 2 does.
     used = np.unique(arrays["station"])
@@ -220,6 +227,7 @@ def _relocate_1d(arrays: dict, sites: pd.DataFrame, model: pd.DataFrame, params:
         datum=datum,
         **{**ends, **params},
     )
+    out["events"]["longitude"] -= turn * (lon < 0.0)
     return out, 0.0 - datum
 
 

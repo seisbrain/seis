@@ -17,6 +17,7 @@ from shared import Unreadable, make_synthetic, station_table
 import seis.locate.nonlinloc as nll
 from seis.core import tables as T
 from seis.core import to_catalog
+from seis.core.geo import wrap_longitude
 from seis.core.stations import channel_table
 from seis.core.velocity import layered_model
 from seis.locate import catalog_differential_times
@@ -310,6 +311,32 @@ def test_station_elevation_sets_the_datum(dataset, dts):
     d1 = np.array(origins(high)[2])
     assert np.all(np.abs(d1 - d0) < 1500.0)
     assert not np.allclose(d0, d1)
+
+
+def test_a_swarm_on_the_date_line(dataset, dts):
+    """The same swarm and stations turned around the Earth's axis, until the date
+    line goes through the swarm, or between it and some of its stations."""
+    noise = np.random.default_rng(6).normal(0, 0.002, len(dts))
+    kw = dict(differential_times=dts.assign(dt=dts["dt"] + noise), **SHIFTS)
+    stations, tables = channel_table(dataset.inventory), T.to_tables(dataset.catalog)
+
+    def relocated(turn):
+        there, sites = (
+            table.assign(longitude=wrap_longitude(table["longitude"] + turn))
+            for table in (tables.origins, stations)
+        )
+        out = relocate(tables.replace(origins=there), sites, dataset.model, **kw)
+        return out.origins.query("cluster_size > 1")
+
+    base = relocated(0.0)
+    assert len(base) == 12
+    for past in (0.0, 0.1):
+        turn = 180.0 + past - tables.origins["longitude"].mean()
+        out = relocated(turn)
+        assert (out["longitude"] < 0).any()
+        out = out.assign(longitude=wrap_longitude(out["longitude"] - turn))
+        for name, close in (("longitude", 1e-9), ("latitude", 1e-9), ("depth", 1e-4)):
+            np.testing.assert_allclose(out[name], base[name], rtol=0, atol=close)
 
 
 def test_the_datum_is_at_the_sensors(dataset, dts):

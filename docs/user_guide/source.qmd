@@ -145,6 +145,8 @@ The band can have gaps, so a corner between its ends is not necessarily well rec
 
 **t\* at a bound.** Where the spectrum asks for less (or more) attenuation than the limits of `t_star=` allow, `fits["t_star"]` equals the limit, and fc and the stress drop make up for it. Such a fit counts in the averages, as in SourceSpec. A station where it always happens points at its site or its response; with an `snr` below about 3 it can be noise. Leaving these fits out can make it worse. In 1,002 earthquakes near [Trona, California](../case-studies/trona-california.qmd), 29 % of the fits had t\* at the lower limit, under 1 % at some stations and 62 to 79 % at others. Without them the averages scattered more about their trend with magnitude: by 0.157 instead of 0.076 in log10 of fc, and by 0.343 instead of 0.205 in log10 of the stress drop.
 
+**The uncertainties of a fit are too small** to be error bars. They are those of least squares with independent values, but the values of a smoothed spectrum depend on each other: made-up fits scattered 2 to 5 times as much, and the true fc lay within one uncertainty in 5 to 9 % of them ([numbers](../about/source.qmd#method)). The averages use them as weights, and have the spread between the stations as their own.
+
 **Noise lowers the stress drop**, and the intervals don't show it, as it does so at every station: it adds to the spectrum above the corner. Averages of 20 made-up events of Mw 3 with fc = 8 Hz and t\* = 0.02 s, at eight stations with white noise:
 
 | Median `snr` | Stress drop, of the true one | Events with the true fc within two intervals |

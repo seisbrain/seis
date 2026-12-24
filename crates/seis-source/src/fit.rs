@@ -21,6 +21,8 @@
 //!    ``curve_fit``'s covariance (`sigma = 1/sqrt(weight)`, not absolute),
 //!    `(Jᵀ W J)⁻¹ Σ w r² / (n - p)` over the `p` free parameters, as
 //!    SourceSpec reports them (`p = 3`); a fixed parameter has none (NaN).
+//!    They take the values for independent, which those of a smoothed
+//!    spectrum are not: weights for the averages, too small as errors.
 //! 4. Derived parameters: `M0`, the source radius, the static stress drop,
 //!    the quality factor `T / t*`, the radiated energy (Boatwright et al.
 //!    2002; Lancieri et al. 2012) up to the last frequency with a weight

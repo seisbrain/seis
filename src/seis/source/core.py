@@ -859,8 +859,10 @@ def fit_spectra(
         ``energy_status`` (`ENERGY_STATUS`) and ``me``; and ``mw``, ``fc`` (Hz),
         ``t_star`` (s), ``m0`` (N·m), ``radius`` (m), ``stress_drop`` (Pa),
         ``quality_factor`` and ``apparent_stress`` (Pa), each with its
-        ``<name>_lower_uncertainty`` and ``<name>_upper_uncertainty`` (one sigma;
-        NaN for a fixed one). A `FitFailedWarning` names the fits that failed.
+        ``<name>_lower_uncertainty`` and ``<name>_upper_uncertainty`` (NaN for a
+        fixed one): the formal errors of the least squares, which weight the
+        averages. The values scatter 2 to 5 times as much. A `FitFailedWarning`
+        names the fits that failed.
 
     Examples
     --------

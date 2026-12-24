@@ -187,6 +187,9 @@ def _seisdvv() -> str | None:
 #: The ISOLA release `scripts/build_reference.sh` builds.
 ISOLA_RELEASE = "ISOLA-BaBoo 2024 (doi:10.5281/zenodo.16745285)"
 
+#: The SPECFEM2D that ``cmake/specfem2d`` downloads and builds.
+SPECFEM2D_RELEASE = "8.1.0 (commit dc4b65367c)"
+
 #: The originals' entries of `software`, besides `PACKAGES`.
 ORIGINALS = (
     "Hypoinverse",
@@ -194,6 +197,7 @@ ORIGINALS = (
     "ISOLA",
     "REAL",
     "Computer Programs in Seismology",
+    "SPECFEM2D",
     "GrowClust",
     "NonLinLoc",
     "hypoDD",
@@ -220,6 +224,7 @@ def software(originals: bool = True) -> dict[str, str | None]:
     out["HASH"] = vendored.get("HASH") if _bin("hash_seis") else None
     # Built from the Zenodo release whose MD5 cmake/isola checks.
     out["ISOLA"] = ISOLA_RELEASE if _bin("isola_nocova") else None
+    out["SPECFEM2D"] = SPECFEM2D_RELEASE if _bin("xspecfem2D") else None
     out["GrowClust"] = vendored.get("GrowClust") if _bin("growclust") else None
     # (their rows of the table say more than the name)
     for name, program in (

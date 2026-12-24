@@ -37,6 +37,9 @@
   --program-real: #9b3fae;
   --program-isola: #6a4fc4;
   --program-srfdis96: #0b7fb3;
+  --program-specfem2d: #2a6fc9;
+  --program-pysatsi: #118a6a;
+  --program-etas: #8a4bd0;
 }
 html.quarto-dark,
 body.quarto-dark {
@@ -56,4 +59,7 @@ body.quarto-dark {
   --program-real: #c474d6;
   --program-isola: #8a7ae6;
   --program-srfdis96: #3d9fd6;
+  --program-specfem2d: #5a93e2;
+  --program-pysatsi: #45b195;
+  --program-etas: #ab7bea;
 }

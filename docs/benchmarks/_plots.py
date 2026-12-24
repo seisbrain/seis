@@ -834,6 +834,7 @@ SOFTWARE = (
     ("ISOLA", ("ISOLA",)),
     ("REAL", ("REAL",)),
     ("Computer Programs in Seismology", ("Computer Programs in Seismology",)),
+    ("SPECFEM2D", ("SPECFEM2D",)),
     ("PyOcto", ("PyOcto",)),
     ("FilterPicker", ("FilterPicker",)),
     ("SourceSpec", ("SourceSpec",)),

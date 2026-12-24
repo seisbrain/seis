@@ -165,6 +165,7 @@ def sources(tmp_path, monkeypatch):
         "ph2dt",
         "REAL",
         "srfdis96",
+        "xspecfem2D",
     ):
         fake_program(bin_dir, name)
     files = build / "cmake" / "CMakeFiles" / "4.0"
@@ -207,6 +208,7 @@ def test_the_software_of_a_full_setup(sources, monkeypatch):
         "ISOLA": _versions.ISOLA_RELEASE,
         "REAL": "commit dddddddddd",
         "Computer Programs in Seismology": "3.30",
+        "SPECFEM2D": _versions.SPECFEM2D_RELEASE,
         "GrowClust": "commit aaaaaaaaaa",
         "NonLinLoc": "7.1.07 (commit bbbbbbbbbb)",
         "hypoDD": "2.1beta - 06/15/2016 (commit cccccccccc)",

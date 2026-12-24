@@ -348,6 +348,7 @@ def test_a_swarm_on_the_date_line(dataset, dts):
     for past in (0.0, 0.1):
         turn = 180.0 + past - tables.origins["longitude"].mean()
         out = relocated(turn)
+        assert out["longitude"].between(-180, 180, inclusive="left").all()
         assert (out["longitude"] < 0).any()
         out = out.assign(longitude=wrap_longitude(out["longitude"] - turn))
         for name, close in (("longitude", 1e-9), ("latitude", 1e-9), ("depth", 1e-4)):

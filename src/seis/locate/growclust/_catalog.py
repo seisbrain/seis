@@ -23,6 +23,7 @@ from seis.core._relative import (
     travel_time_differences,
 )
 from seis.core._uncertainty import MAD_LEVEL
+from seis.core.geo import wrap_longitude
 from seis.core.select import PHASE_CODES
 from seis.core.stations import at_sea_level, first_channels
 from seis.core.times import epoch_seconds
@@ -143,6 +144,7 @@ def result_rows(
     ids = events["event_id"].to_numpy(dtype=object)
     moved = out["cluster_size"] > 1
     ev = pd.DataFrame(out)[moved].reset_index(drop=True)
+    ev["longitude"] = wrap_longitude(ev["longitude"])  # (one may cross the date line)
     shift = np.round(ev["time_offset"].to_numpy() * 1e9).astype("timedelta64[ns]")
     horizontal = np.isfinite(ev["mad_h"])
     origins = T.new_rows(

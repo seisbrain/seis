@@ -228,7 +228,6 @@ def _relocate_1d(arrays: dict, sites: pd.DataFrame, model: pd.DataFrame, params:
         datum=datum,
         **{**ends, **params},
     )
-    out["events"]["longitude"] -= turn * (lon < 0.0)
     return out, 0.0 - datum
 
 

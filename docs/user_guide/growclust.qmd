@@ -62,7 +62,7 @@ One row per pair, station and phase, in the [differential-time table](io.qmd#dif
 
 : The columns GrowClust reads, and no others: not HypoDD's `weight` {tbl-colwidths="[32,8,60]"}
 
-- **Sign:** A, B with `dt` is the same as B, A with `-dt`. A reversed `dt` gives a wrong cluster (by 800 to 1000 m in a made-up case) that is compact and has small residuals, and nothing warns of it.
+- **Sign:** A, B with `dt` is the same as B, A with `-dt` (and `-origin_time_correction`). A reversed `dt` gives a wrong cluster (by 800 to 1000 m in a made-up case) that is compact and has small residuals, and nothing warns of it.
 - **Leave out** phases or stations by selecting the rows: `dt[dt["phase"] == "P"]`, `dt[dt["station"].isin(near)]`. Times with a negative `cc` are not used.
 - **Good times** have a `cc` of at least `min_good_cc`. A pair's similarity is the sum of their `cc`, and clusters grow from the most similar pair down. Good times alone count for `min_obs`, in the numbers of times and in the residuals.
 - **`fill_cc`** is what times without a `cc` (catalog times, those of a dt.cc file) count as; without it they are an error. 1.0 is right for catalog times alone. Together with measured ones, 1.0 merges pairs with many catalog times first, and 0.0 leaves the ranking and the statistics to the measured ones ([below](#both-kinds)). Which is better differs from case to case.

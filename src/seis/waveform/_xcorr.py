@@ -130,7 +130,7 @@ def correlation_differential_times(
     params = dict(pre=pre, post=post, max_lag=max_lag, **settings)
     _xcorr.check_params(**params)
     window = round(pre + post, 9)
-    if max_lag > window:
+    if round(max_lag, 9) > window:
         raise ValueError(
             "max_lag: must be in s and at most as long as the window, "
             f"pre + post = {window:g} s, got {max_lag:g}"

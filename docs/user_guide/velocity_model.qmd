@@ -154,17 +154,17 @@ doubted, *_ = locate.invert_velocity_model(
 doubted[["depth", "vp", "vp_uncertainty"]].round(0)
 ```
 
-The velocities are the same as before. In made-up earths with tops off by as much as stated, 88 to 94 % of the velocities were within two of it. The uncertainties of depths and delays do not have this part. Those of the velocities come from start models drawn at random, and one that ends in a poorer model counts in full. So they can be many times too large: in a made-up case 605 m/s instead of 49, for a top that no ray reaches.
+The velocities are the same as before. In made-up earths with tops off by as much as stated, 88 to 94 % of the velocities were within two of it. The uncertainties of depths and delays do not have this part: in a made-up case a top 1 km too deep put the earthquakes 0.85 km too deep, with uncertainties of 0.18 km. Those of the velocities come from start models drawn at random, and one that ends in a poorer model counts in full. So they can be many times too large: in a made-up case 605 m/s instead of 49, for a top that no ray reaches.
 
 - **Run it on two halves of the earthquakes.** With thousands of picks an earth that isn't layered matters more than the errors of the picks, and the halves show by how much. [How far to trust it](../about/velocity_model.qmd#how-far-to-trust-the-uncertainties) has the numbers.
 - **Look for a `PoorFitWarning`.** The search is repeated from 20 more start models, up to two uncertainties slower and faster than yours, and `vp_spread` and `vs_spread` are how far from the result the search ended. Ends that fit worse count less. The warning comes if that is further than the uncertainty, but not with `top_uncertainty`, where the spread is a part of the uncertainty. Then the picks don't decide between several models: give fewer layers, or a start model that you are surer of.
-- **Look at the resolution**, the part of the start model's variance that the picks remove. Near 1 they decide the velocity. At 0 no ray has been there.
+- **Look at the resolution**, the part of the start model's variance that the picks remove. Near 1 they decide the velocity. At 0 no ray has been there. Where it is near 1 and the `PoorFitWarning` comes all the same, believe the warning: the resolution knows only the one model that was found.
 
 ```{python}
 model[["depth", "vp_spread", "vp_resolution", "vs_spread", "vs_resolution"]].round(2)
 ```
 
-- **Look for wrong picks.** A pick far from its prediction counts little, so one in a hundred that is 2 s off, as when a later wave was picked, moves the velocities by less than their uncertainty. Still, remove them and run again:
+- **Look for wrong picks.** A pick far from its prediction counts little, so one in a hundred that is 2 s off, as when a later wave was picked, moves the velocities by less than their uncertainty. Still, remove them and run again. Go by the `residual`, not by its ratio to the `uncertainty`, which stops at 3: a pick further off gets a third of its residual as its uncertainty.
 
 ```{python}
 wrong = fit[fit["residual"].abs() > 0.5]

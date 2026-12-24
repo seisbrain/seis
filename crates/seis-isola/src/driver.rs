@@ -9,14 +9,12 @@ use rayon::prelude::*;
 use seis_check::{nonnegative, positive};
 use seis_waveform::butterworth::Filter;
 
-use crate::basis::{double_couple, tensor, tensor_covariance};
-use crate::covariance::dot as dotv;
+use crate::basis::{double_couple, tensor};
 use crate::covariance::{self, Kind, Operator};
 use crate::error::{IsolaError, Result};
-use crate::linalg::{cholesky, solve};
 use crate::search::{Blocks, Cell, Event, Mode, Scoring, Sums, cell, check_point, synthetic};
 use crate::signal::{Motion, process, station_filter};
-use crate::uncertainty::{Candidate, allocate, bootstrap_weights, pack, rank, sample};
+use crate::uncertainty::{allocate, bootstrap_weights, pack, sample};
 
 /// Largest number of trial sources times time shifts.
 pub const MAX_CELLS: usize = 2_000_000;
@@ -26,7 +24,7 @@ pub const MAX_SHIFTS: usize = 100_000;
 pub const MAX_SAMPLES: usize = 10_000_000;
 /// Largest number of bootstrap replicates.
 pub const MAX_BOOTSTRAP: usize = 100_000;
-/// Largest number of bootstrap solutions kept in all.
+/// Largest number of bootstrap replicates times trial sources.
 pub const MAX_KEPT: usize = 20_000_000;
 /// Largest record (samples).
 pub const MAX_RECORD: usize = 1 << 20;
@@ -40,23 +38,21 @@ pub const WINDOW_SAMPLES: usize = 301;
 pub struct Params {
     /// The constraint on the tensor.
     pub mode: Mode,
-    /// Strike, dip, rake (degrees) of the `Fixed` mode.
-    pub mechanism: Vec<f64>,
+    /// Strike, dip, rake (degrees) of the `Fixed` mode, and of no other.
+    pub mechanism: Option<[f64; 3]>,
     /// Ground motion of data and elementary seismograms.
     pub motion: Motion,
-    /// The first time shift of the centroid from the records' start (s).
-    pub time_shift_min: f64,
-    /// The last time shift (s).
-    pub time_shift_max: f64,
+    /// The first and last time shift of the centroid from the records'
+    /// start (s).
+    pub time_shift: [f64; 2],
     /// The step of the shifts (s); one sample if `None`. Shifts are
     /// rounded to whole samples.
     pub time_shift_step: Option<f64>,
     /// The data covariance.
     pub covariance: Kind,
     /// `sigma^2` (m², per sample) of `Kind::None`, for the posterior; if
-    /// `None`, the
-    /// square of the largest filtered displacement of the farthest used
-    /// station (ISOLA's guide), or of the weakest without distances.
+    /// `None`, the square of the largest filtered displacement of the
+    /// farthest used station (ISOLA's guide).
     pub data_variance: Option<f64>,
     /// Correlation time of `exponential` (s); 100 samples if `None`.
     pub correlation_time: Option<f64>,
@@ -71,10 +67,6 @@ pub struct Params {
     pub n_samples: usize,
     /// Bayesian-bootstrap replicates.
     pub n_bootstrap: usize,
-    /// Solutions kept per replicate, by correlation.
-    pub n_best: usize,
-    /// Repeat the search without each station.
-    pub jackknife: bool,
     /// Seed of the random streams.
     pub seed: u64,
     /// ISOLA's unshifted Gram matrix for every shift, with a covariance
@@ -87,10 +79,9 @@ impl Default for Params {
     fn default() -> Self {
         Self {
             mode: Mode::Deviatoric,
-            mechanism: Vec::new(),
+            mechanism: None,
             motion: Motion::Velocity,
-            time_shift_min: -10.0,
-            time_shift_max: 10.0,
+            time_shift: [-10.0, 10.0],
             time_shift_step: None,
             covariance: Kind::None,
             data_variance: None,
@@ -100,8 +91,6 @@ impl Default for Params {
             covariance_iterations: 1,
             n_samples: 3000,
             n_bootstrap: 100,
-            n_best: 1,
-            jackknife: false,
             seed: 0,
             legacy_isola: false,
         }
@@ -111,12 +100,19 @@ impl Default for Params {
 impl Params {
     /// Check the parameters that do not depend on the records.
     pub fn validate(&self) -> Result<()> {
-        if self.mode == Mode::Fixed
-            && (self.mechanism.len() != 3 || !self.mechanism.iter().all(|v| v.is_finite()))
-        {
-            return Err(IsolaError::invalid(
-                "the fixed mode needs a mechanism of strike, dip and rake (degrees)",
-            ));
+        match (self.mode, self.mechanism) {
+            (Mode::Fixed, Some(m)) if m.iter().all(|v| v.is_finite()) => {}
+            (Mode::Fixed, _) => {
+                return Err(IsolaError::invalid(
+                    "mechanism: mode=\"fixed\" needs this setting: strike, dip and rake (degrees)",
+                ));
+            }
+            (_, Some(_)) => {
+                return Err(IsolaError::invalid(
+                    "mechanism: has no effect but with mode=\"fixed\"",
+                ));
+            }
+            (_, None) => {}
         }
         for (name, value) in [
             ("data_variance", self.data_variance),
@@ -134,18 +130,20 @@ impl Params {
                 "a covariance from residuals needs covariance_iterations of at least 1",
             ));
         }
-        if self.n_samples > MAX_SAMPLES || self.n_bootstrap > MAX_BOOTSTRAP || self.n_best == 0 {
-            return Err(IsolaError::invalid(format!(
-                "n_samples must be at most {MAX_SAMPLES}, n_bootstrap at most {MAX_BOOTSTRAP} \
-             and n_best at least 1"
-            )));
+        for (name, value, most) in [
+            ("n_samples", self.n_samples, MAX_SAMPLES),
+            ("n_bootstrap", self.n_bootstrap, MAX_BOOTSTRAP),
+        ] {
+            if value > most {
+                return Err(IsolaError::invalid(format!(
+                    "{name}: must be at most {most}, got {value}"
+                )));
+            }
         }
-        if !(self.time_shift_min.is_finite() && self.time_shift_max.is_finite())
-            || self.time_shift_max < self.time_shift_min
-        {
+        let [first, last] = self.time_shift;
+        if !(first.is_finite() && last.is_finite()) || last < first {
             return Err(IsolaError::invalid(format!(
-                "time_shift_min ({}) and time_shift_max ({}) must be finite and ordered",
-                self.time_shift_min, self.time_shift_max
+                "time_shift: must be finite and in order, got ({first}, {last})"
             )));
         }
         Ok(())
@@ -165,7 +163,7 @@ pub struct Inputs<'a> {
     /// Per station (Hz).
     pub freq_max: ArrayView1<'a, f64>,
     /// Per station epicentral distance (m), for the default data variance.
-    pub distance: Option<ArrayView1<'a, f64>>,
+    pub distance: ArrayView1<'a, f64>,
     /// (station, component, time): noise before the event for
     /// `Kind::Noise`.
     pub noise: Option<ArrayView3<'a, f64>>,
@@ -210,32 +208,24 @@ impl Elementary for Arrays<'_> {
     }
 }
 
-/// Solutions of replicates, one row each.
+/// Solutions, one row each.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Replicates {
-    /// Replicate (bootstrap) or left-out station (jackknife).
-    pub replicate: Vec<usize>,
+pub struct Solutions {
     /// Trial source.
     pub point: Vec<usize>,
     /// Time shift index.
     pub shift: Vec<usize>,
     /// Tensors (N·m, QuakeML's order).
     pub tensor: Vec<[f64; 6]>,
-    /// Correlation.
-    pub correlation: Vec<f64>,
-    /// Variance reduction.
-    pub variance_reduction: Vec<f64>,
 }
 
-impl Replicates {
-    fn push(&mut self, r: usize, c: &Candidate) {
-        self.replicate.push(r);
-        self.point.push(c.point);
-        self.shift.push(c.shift);
-        self.tensor.push(tensor(&c.a));
-        self.correlation.push(c.correlation);
-        self.variance_reduction.push(c.variance_reduction);
-    }
+/// The solution of a cell.
+#[derive(Debug, Clone, Copy)]
+struct Best {
+    point: usize,
+    shift: usize,
+    a: [f64; 6],
+    correlation: f64,
 }
 
 /// The result.
@@ -243,8 +233,6 @@ impl Replicates {
 pub struct Output {
     /// The time shifts (s).
     pub shifts: Vec<f64>,
-    /// (point, shift, 6): ISOLA's coefficients.
-    pub coefficients: Array3<f64>,
     /// (point, shift, 6): tensors (N·m, QuakeML's order).
     pub tensor: Array3<f64>,
     /// (point, shift).
@@ -258,36 +246,19 @@ pub struct Output {
     /// (point, shift): posterior probability (NaN unless full or
     /// deviatoric).
     pub probability: Array2<f64>,
-    /// Per point: the shift of highest correlation.
-    pub point_shift: Vec<usize>,
     /// The best trial source.
     pub best_point: usize,
     /// Its shift index.
     pub best_shift: usize,
-    /// Variance reduction of the best solution weighted by `Cd^-1`
-    /// (`1 - r^T Cd^-1 r / d^T Cd^-1 d`).
-    pub variance_reduction_cd: f64,
-    /// (6, 6): covariance of the best tensor (QuakeML's order,
-    /// `sigma^2 (G^T Cd^-1 G)^-1`; ISOLA's, over `dt`, with
-    /// `legacy_isola`); NaN unless full or deviatoric.
-    pub model_covariance: Array2<f64>,
     /// (station, component, time): the processed data (filtered
     /// displacement).
     pub data: Array3<f64>,
     /// (station, component, time): the synthetic of the best solution.
     pub synthetic: Array3<f64>,
-    /// (station, component): `1 - |d - s|^2 / |d|^2`, NaN without data.
-    pub station_variance_reduction: Array2<f64>,
-    /// `sigma^2` of `Kind::None` (m²); NaN for other covariances.
-    pub data_variance: f64,
-    /// Searches run (covariance iterations plus one).
-    pub passes: usize,
-    /// Posterior samples: cell (point, shift) and tensor.
-    pub samples: Replicates,
-    /// Bootstrap solutions.
-    pub bootstrap: Replicates,
-    /// Jackknife solutions.
-    pub jackknife: Replicates,
+    /// Posterior samples.
+    pub samples: Solutions,
+    /// The best solution of each bootstrap replicate that has one.
+    pub bootstrap: Solutions,
 }
 
 /// What a point contributes to a pass.
@@ -295,8 +266,7 @@ struct PointOut {
     cells: Vec<Cell>,
     log_weight: Vec<f64>,
     factors: Vec<[f64; 21]>,
-    boot: Vec<Vec<Candidate>>,
-    jack: Vec<Option<Candidate>>,
+    boot: Vec<Option<Best>>,
 }
 
 /// The extra work of the final pass.
@@ -304,24 +274,22 @@ struct Extras<'a> {
     scoring: Scoring,
     keep_factors: bool,
     boot: &'a [Vec<f64>],
-    n_best: usize,
-    jack: &'a [(usize, Vec<f64>)],
 }
 
-fn best_by_correlation(cells: impl Iterator<Item = (usize, usize, Cell)>) -> Option<Candidate> {
-    let mut best: Option<Candidate> = None;
-    for (point, shift, c) in cells {
-        if c.valid() && best.is_none_or(|b| c.correlation > b.correlation) {
-            best = Some(Candidate {
-                point,
-                shift,
-                a: c.a,
-                correlation: c.correlation,
-                variance_reduction: c.variance_reduction,
-            });
-        }
-    }
-    best
+/// The first solution of highest correlation.
+fn highest(all: impl Iterator<Item = Best>) -> Option<Best> {
+    all.reduce(|b, c| if c.correlation > b.correlation { c } else { b })
+}
+
+/// The first of the cells (point, shift, cell) of highest correlation.
+fn best_cell(cells: impl Iterator<Item = (usize, usize, Cell)>) -> Option<Best> {
+    let solved = cells.filter(|(_, _, c)| c.valid());
+    highest(solved.map(|(point, shift, c)| Best {
+        point,
+        shift,
+        a: c.a,
+        correlation: c.correlation,
+    }))
 }
 
 fn search_point(ev: &Event<'_>, g: ArrayView4<'_, f64>, point: usize, x: &Extras<'_>) -> PointOut {
@@ -346,44 +314,19 @@ fn search_point(ev: &Event<'_>, g: ArrayView4<'_, f64>, point: usize, x: &Extras
         condition_number: false,
         posterior: None,
     };
-    let solve_all = |u: &[f64]| {
-        let sums = Sums::new(ev, &blocks, Some(u));
-        (0..nt)
-            .map(move |t| (t, cell(ev, &sums, t, quiet).0))
-            .collect::<Vec<_>>()
-    };
     let boot = x
         .boot
         .iter()
         .map(|u| {
-            let mut c: Vec<Candidate> = solve_all(u)
-                .into_iter()
-                .filter(|(_, c)| c.valid())
-                .map(|(t, c)| Candidate {
-                    point,
-                    shift: t,
-                    a: c.a,
-                    correlation: c.correlation,
-                    variance_reduction: c.variance_reduction,
-                })
-                .collect();
-            rank(&mut c);
-            c.truncate(x.n_best);
-            c.shrink_to_fit();
-            c
+            let sums = Sums::new(ev, &blocks, Some(u));
+            best_cell((0..nt).map(|t| (point, t, cell(ev, &sums, t, quiet).0)))
         })
-        .collect();
-    let jack = x
-        .jack
-        .iter()
-        .map(|(_, u)| best_by_correlation(solve_all(u).into_iter().map(|(t, c)| (point, t, c))))
         .collect();
     PointOut {
         cells,
         log_weight,
         factors,
         boot,
-        jack,
     }
 }
 
@@ -453,11 +396,10 @@ fn time_shifts(p: &Params, dt: f64, n: usize) -> Result<Vec<i64>> {
     let step = p
         .time_shift_step
         .map_or(1, |s| ((s / dt).round() as i64).max(1));
-    let lo = (p.time_shift_min / dt).round();
-    let hi = (p.time_shift_max / dt).round();
+    let [lo, hi] = p.time_shift.map(|t| (t / dt).round());
     if lo.abs() >= n as f64 || hi.abs() >= n as f64 {
         return Err(IsolaError::invalid(format!(
-            "time shifts must be shorter than the records ({} s)",
+            "time_shift: must be shorter than the records ({} s)",
             n as f64 * dt
         )));
     }
@@ -501,9 +443,7 @@ fn check_inputs(inp: &Inputs<'_>, p: &Params) -> Result<(usize, usize)> {
             )));
         }
     }
-    if let Some(d) = &inp.distance
-        && (d.len() != ns || !d.iter().all(|v| v.is_finite() && *v >= 0.0))
-    {
+    if inp.distance.len() != ns || !inp.distance.iter().all(|v| v.is_finite() && *v >= 0.0) {
         return Err(IsolaError::invalid(format!(
             "distance must be {ns} finite non-negative values"
         )));
@@ -530,33 +470,22 @@ fn check_inputs(inp: &Inputs<'_>, p: &Params) -> Result<(usize, usize)> {
     Ok((ns, n))
 }
 
-/// The data variance of `Kind::None` by ISOLA's guide.
+/// The data variance of `Kind::None` by ISOLA's guide: the squared peak of
+/// the farthest used station.
 fn default_variance(
     data: &[[Vec<f64>; 3]],
     used: &[[bool; 3]],
-    distance: Option<ArrayView1<'_, f64>>,
+    distance: ArrayView1<'_, f64>,
 ) -> f64 {
-    let peak = |s: usize| {
-        (0..3)
-            .filter(|&c| used[s][c])
-            .flat_map(|c| data[s][c].iter())
-            .fold(0.0f64, |m, v| m.max(v.abs()))
-    };
-    let stations: Vec<usize> = (0..data.len())
+    let far = (0..data.len())
         .filter(|&s| used[s].iter().any(|u| *u))
-        .collect();
-    let pick = match distance {
-        Some(d) => stations
-            .iter()
-            .copied()
-            .fold(stations[0], |b, s| if d[s] > d[b] { s } else { b }),
-        None => stations
-            .iter()
-            .copied()
-            .fold(stations[0], |b, s| if peak(s) < peak(b) { s } else { b }),
-    };
-    let a = peak(pick);
-    a * a
+        .reduce(|b, s| if distance[s] > distance[b] { s } else { b })
+        .unwrap_or(0); // (a station is used: `run` has checked for a signal)
+    let peak = (0..3)
+        .filter(|&c| used[far][c])
+        .flat_map(|c| data[far][c].iter())
+        .fold(0.0f64, |m, v| m.max(v.abs()));
+    peak * peak
 }
 
 /// Invert one event.
@@ -575,13 +504,11 @@ pub fn run(inp: &Inputs<'_>, source: &mut dyn Elementary, p: &Params) -> Result<
             "{np} trial sources times {nt} time shifts are more than {MAX_CELLS}"
         )));
     }
-    let kept = p
-        .n_bootstrap
-        .saturating_mul(np)
-        .saturating_mul(p.n_best.min(nt));
+    let kept = p.n_bootstrap.saturating_mul(np);
     if kept > MAX_KEPT {
         return Err(IsolaError::TooLarge(format!(
-            "the bootstrap would keep {kept} solutions, more than {MAX_KEPT}"
+            "n_bootstrap ({}) times {np} trial sources is more than {MAX_KEPT}",
+            p.n_bootstrap
         )));
     }
     let filters: Vec<Option<Filter>> = (0..ns)
@@ -610,11 +537,10 @@ pub fn run(inp: &Inputs<'_>, source: &mut dyn Elementary, p: &Params) -> Result<
             "no used component has a signal (all weights zero or all data zero)",
         ));
     }
-    let fixed = if p.mode == Mode::Fixed {
-        double_couple(p.mechanism[0], p.mechanism[1], p.mechanism[2], 1.0)
-    } else {
-        [0.0; 6]
-    };
+    // (given in the fixed mode alone: Params::validate)
+    let fixed = p.mechanism.map_or([0.0; 6], |[strike, dip, rake]| {
+        double_couple(strike, dip, rake, 1.0)
+    });
     let settings = covariance::Settings {
         kind: p.covariance,
         correlation_samples: p.correlation_time.map_or(CORRELATION_SAMPLES, |t| t / dt),
@@ -652,19 +578,6 @@ pub fn run(inp: &Inputs<'_>, source: &mut dyn Elementary, p: &Params) -> Result<
     let boot: Vec<Vec<f64>> = (0..p.n_bootstrap as u64)
         .map(|r| bootstrap_weights(p.seed, r, &station_used))
         .collect();
-    let n_used = station_used.iter().filter(|u| **u).count();
-    let jack: Vec<(usize, Vec<f64>)> = if p.jackknife && n_used > 1 {
-        (0..ns)
-            .filter(|&s| station_used[s])
-            .map(|s| {
-                let mut u = vec![1.0; ns];
-                u[s] = 0.0;
-                (s, u)
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
     let mut done = 0;
     loop {
         done += 1;
@@ -690,16 +603,21 @@ pub fn run(inp: &Inputs<'_>, source: &mut dyn Elementary, p: &Params) -> Result<
             },
             keep_factors: last && posterior && p.n_samples > 0,
             boot: if last { &boot } else { &none },
-            n_best: p.n_best,
-            jack: if last { &jack } else { &[] },
         };
         let outs = pass(&ev, source, &extras)?;
-        let best = best_by_correlation(
+        let best = best_cell(
             outs.iter()
                 .enumerate()
                 .flat_map(|(i, o)| o.cells.iter().enumerate().map(move |(t, c)| (i, t, *c))),
         )
-        .ok_or_else(|| IsolaError::invalid("no trial source and time shift gives a solution"))?;
+        .ok_or_else(|| {
+            IsolaError::invalid(if p.mode == Mode::DoubleCouple {
+                "no trial source and time shift gives a double couple that keeps half of the \
+                 deviatoric tensor's fit"
+            } else {
+                "no trial source and time shift gives a solution"
+            })
+        })?;
         let g = fetch(&ev, source, best.point)?;
         let syn = synthetic(&g, &best.a, shifts[best.shift], n);
         if !last {
@@ -708,7 +626,7 @@ pub fn run(inp: &Inputs<'_>, source: &mut dyn Elementary, p: &Params) -> Result<
             continue;
         }
         return Ok(finish(
-            &ev, &data, p, outs, best, &g, &syn, &shifts, np, done, variance, noise, posterior,
+            &ev, &data, p, &outs, best, &syn, &shifts, noise, posterior,
         ));
     }
 }
@@ -718,31 +636,24 @@ fn finish(
     ev: &Event<'_>,
     data: &[[Vec<f64>; 3]],
     p: &Params,
-    outs: Vec<PointOut>,
-    best: Candidate,
-    g: &[[[Vec<f64>; 6]; 3]],
+    outs: &[PointOut],
+    best: Best,
     syn: &[[Vec<f64>; 3]],
     shifts: &[i64],
-    np: usize,
-    passes: usize,
-    variance: f64,
     noise: f64,
     posterior: bool,
 ) -> Output {
-    let (ns, n, nt) = (ev.n_stations(), ev.n, shifts.len());
-    let mut coefficients = Array3::from_elem((np, nt, 6), f64::NAN);
+    let (np, ns, n, nt) = (outs.len(), ev.n_stations(), ev.n, shifts.len());
     let mut tens = Array3::from_elem((np, nt, 6), f64::NAN);
     let mut correlation = Array2::from_elem((np, nt), f64::NAN);
     let mut vr = Array2::from_elem((np, nt), f64::NAN);
     let mut cn = Array2::from_elem((np, nt), f64::NAN);
     let mut constrained = Array2::from_elem((np, nt), false);
-    let mut point_shift = Vec::with_capacity(np);
     for (i, o) in outs.iter().enumerate() {
         for (t, c) in o.cells.iter().enumerate() {
             if c.valid() {
                 let m = tensor(&c.a);
                 for k in 0..6 {
-                    coefficients[[i, t, k]] = c.a[k];
                     tens[[i, t, k]] = m[k];
                 }
             }
@@ -751,14 +662,12 @@ fn finish(
             cn[[i, t]] = c.condition_number;
             constrained[[i, t]] = c.constrained;
         }
-        let b = best_by_correlation(o.cells.iter().enumerate().map(|(t, c)| (i, t, *c)));
-        point_shift.push(b.map_or(0, |b| b.shift));
     }
     // posterior
     let k = p.mode.n_coefficients();
     let scale = noise / ev.interval();
     let mut probability = Array2::from_elem((np, nt), f64::NAN);
-    let mut samples = Replicates::default();
+    let mut samples = Solutions::default();
     if posterior {
         let lw: Vec<f64> = outs
             .iter()
@@ -779,129 +688,35 @@ fn finish(
                     .collect();
                 let (cells, draws) = sample(&counts, &a, &factors, k, scale, p.seed);
                 for (c, m) in cells.into_iter().zip(draws) {
-                    samples.replicate.push(0);
                     samples.point.push(c / nt);
                     samples.shift.push(c % nt);
                     samples.tensor.push(m);
-                    samples.correlation.push(correlation[[c / nt, c % nt]]);
-                    samples.variance_reduction.push(vr[[c / nt, c % nt]]);
                 }
             }
         }
     }
-    // bootstrap and jackknife
-    let mut bootstrap = Replicates::default();
+    let mut bootstrap = Solutions::default();
     for r in 0..p.n_bootstrap {
-        let mut all: Vec<Candidate> = outs
-            .iter()
-            .flat_map(|o| o.boot[r].iter().copied())
-            .collect();
-        rank(&mut all);
-        for c in all.iter().take(p.n_best) {
-            bootstrap.push(r, c);
+        if let Some(b) = highest(outs.iter().filter_map(|o| o.boot[r])) {
+            bootstrap.point.push(b.point);
+            bootstrap.shift.push(b.shift);
+            bootstrap.tensor.push(tensor(&b.a));
         }
     }
-    let mut jackknife = Replicates::default();
-    let n_jack = outs.first().map_or(0, |o| o.jack.len());
-    let left: Vec<usize> = (0..ns)
-        .filter(|&s| ev.weights[s].iter().any(|w| *w > 0.0))
-        .collect();
-    for j in 0..n_jack {
-        let mut best: Option<Candidate> = None;
-        for o in &outs {
-            if let Some(c) = o.jack[j]
-                && best.is_none_or(|b| c.correlation > b.correlation)
-            {
-                best = Some(c);
-            }
-        }
-        if let Some(b) = best {
-            jackknife.push(left[j], &b);
-        }
-    }
-    // the best solution's fit and covariance
-    let mut data_out = Array3::zeros((ns, 3, n));
-    let mut syn_out = Array3::zeros((ns, 3, n));
-    let mut station_vr = Array2::from_elem((ns, 3), f64::NAN);
-    let mut rcr = 0.0;
-    for s in 0..ns {
-        for c in 0..3 {
-            let (d, y) = (&data[s][c], &syn[s][c]);
-            for t in 0..n {
-                data_out[[s, c, t]] = d[t];
-                syn_out[[s, c, t]] = y[t];
-            }
-            let dd = dotv(d, d);
-            if dd > 0.0 {
-                let rr: f64 = d.iter().zip(y).map(|(a, b)| (a - b) * (a - b)).sum();
-                station_vr[[s, c]] = 1.0 - rr / dd;
-            }
-            let w = ev.weights[s][c];
-            if w > 0.0 {
-                let r: Vec<f64> = d.iter().zip(y).map(|(a, b)| (a - b) * w).collect();
-                rcr += ev.ops[s][c].quadratic(&r);
-            }
-        }
-    }
-    let vr_cd = 1.0 - rcr / ev.dcd.iter().sum::<f64>();
-    let mut model_covariance = Array2::from_elem((6, 6), f64::NAN);
-    if posterior {
-        let gw: Vec<[[Vec<f64>; 6]; 3]> = g
-            .iter()
-            .zip(ev.weights)
-            .map(|(st, w)| {
-                std::array::from_fn(|c| {
-                    std::array::from_fn(|e| {
-                        if w[c] > 0.0 {
-                            st[c][e].iter().map(|v| v * w[c]).collect()
-                        } else {
-                            Vec::new()
-                        }
-                    })
-                })
-            })
-            .collect();
-        let blocks = Blocks::new(ev, &gw);
-        let sums = Sums::new(ev, &blocks, None);
-        if let Some(l) = cholesky(sums.gram(ev, best.shift), k) {
-            let mut cm = [0.0; 36];
-            for j in 0..k {
-                let mut e = [0.0; 6];
-                e[j] = 1.0;
-                let col = solve(&l, k, &e);
-                for i in 0..k {
-                    cm[i * 6 + j] = scale * col[i];
-                }
-            }
-            let m = tensor_covariance(&cm);
-            for i in 0..6 {
-                for j in 0..6 {
-                    model_covariance[[i, j]] = m[i * 6 + j];
-                }
-            }
-        }
-    }
+    let stack = |x: &[[Vec<f64>; 3]]| Array3::from_shape_fn((ns, 3, n), |(s, c, t)| x[s][c][t]);
     Output {
         shifts: shifts.iter().map(|&t| t as f64 * ev.dt).collect(),
-        coefficients,
         tensor: tens,
         correlation,
         variance_reduction: vr,
         condition_number: cn,
         constrained,
         probability,
-        point_shift,
         best_point: best.point,
         best_shift: best.shift,
-        variance_reduction_cd: vr_cd,
-        model_covariance,
-        data: data_out,
-        synthetic: syn_out,
-        station_variance_reduction: station_vr,
-        data_variance: variance,
-        passes,
+        data: stack(data),
+        synthetic: stack(syn),
         samples,
         bootstrap,
-        jackknife,
     }
 }

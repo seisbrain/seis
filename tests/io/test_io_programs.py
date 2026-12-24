@@ -46,8 +46,6 @@ NOT_ONE_TEXT_FILE = {
     hio.read_inputs,
     dio.read_inputs,
     nio.read_scatter,
-    isola_io.read_elemse,
-    isola_io.read_elemse_inputs,
 }
 
 
@@ -411,8 +409,8 @@ def test_every_reader_and_writer_has_the_form():
     """Each public reader and writer of each io module has the documented
     signature, and the tests above cover it."""
     tested = {r[0] for r in READERS} | NOT_ONE_TEXT_FILE
-    # binary files, tested in tests/nonlinloc and tests/isola
-    binary = {nio.write_scatter, isola_io.write_elemse}
+    # a binary file, tested in tests/nonlinloc
+    binary = {nio.write_scatter}
     tested_writers = {w[0] for w in WRITERS} | binary
     for module in PROGRAMS.values():
         for func in _public_functions(module):

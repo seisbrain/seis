@@ -211,7 +211,7 @@ impl Operator {
     }
 
     /// `v^T Cd^-1 v`.
-    #[must_use]
+    #[cfg(test)]
     pub fn quadratic(&self, v: &[f64]) -> f64 {
         dot(v, &self.solve(v))
     }

@@ -256,7 +256,7 @@ def test_profile_checks():
         tcore._model(good.assign(vp=["a", "b", "c", "d"]))
     with pytest.raises(ValueError):
         tcore._model(good.assign(vp=[5000.0, 5000.0, -1.0, 6000.0]))
-    with pytest.raises(ValueError, match=r"in m/s, got at most .*\(km/s\?\)"):
+    with pytest.raises(ValueError, match=r"in m/s .*, got at most .*\(km/s\?\)"):
         tcore._model(good.assign(vp=good["vp"] / 1e3, vs=good["vs"] / 1e3))
     # the binding, not the radius check, refuses depths that are not finite
     with pytest.raises(ValueError, match=r"(?i)depth") as e:

@@ -1089,7 +1089,7 @@ def test_models_in_km_per_s_are_refused(kind, dataset):
     model = KM_MODELS[kind]()
     assert model.kind == kind
     good = layered()
-    rule = r"must be in m/s, got at most 6 \(km/s\?\)"
+    rule = r"must be in m/s \(and depths in m\), got at most 6 \(km/s\?\)"
     catalog, stations = dataset.catalog, dataset.inventory
     with pytest.raises(ValueError, match=f"^velocity_model: {rule}"):
         locate(catalog, stations, model, vp_vs_ratio=1.73)

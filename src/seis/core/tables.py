@@ -196,11 +196,11 @@ class EventTables:
       ``rake_2``, the principal axes ``t_azimuth``, ``t_plunge``,
       ``t_length``, ``p_*`` and ``n_*`` (degrees, the plunge below the
       horizontal as GCMT and ObsPy's NDK reader give it; length N·m), and
-      seis's own ``quality`` (a grade, "A" best), ``probability`` and
-      ``n_acceptable`` (HASH's). QuakeML's principal axes need the T and P
-      axes, each with its length: objects hold the axes there when they
-      are complete, otherwise (HASH's, which have no length) as seis's own
-      fields, so that written QuakeML stays valid.
+      seis's own ``quality`` (a grade, "A" best), ``probability``,
+      ``n_acceptable`` and ``sp_misfit`` (HASH's). QuakeML's principal axes
+      need the T and P axes, each with its length: objects hold the axes there
+      when they are complete, otherwise (HASH's, which have no length) as
+      seis's own fields, so that written QuakeML stays valid.
     - ``amplitudes`` and ``magnitudes``, one per amplitude or magnitude.
 
     Ids are text: ``event_id`` is the event's resource id (made unique) and
@@ -506,7 +506,10 @@ def concat_tables(tables) -> EventTables:
     Returns
     -------
     EventTables
-        New tables with the rows of each table of every input, in order.
+        New tables with the rows of each table of every input, in order. A
+        pick that two inputs hold is there twice: when joining the events
+        of two associators, leave out the events of one that the other
+        found too.
 
     Raises
     ------

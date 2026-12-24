@@ -270,12 +270,13 @@ def full_event(k: int) -> ev.Event:
         )
         for m in range(3)
     ]
-    # seis's own fields (HASH's grade, probability and count).
+    # seis's own fields (HASH's grade, probability, count and S/P misfit).
     for m, fm in enumerate(mechanisms):
         fm.extra = AttribDict(
             quality={"value": "ABC"[m], "namespace": schema.NAMESPACE},
             probability={"value": d.f(), "namespace": schema.NAMESPACE},
             n_acceptable={"value": d.f(), "namespace": schema.NAMESPACE},
+            sp_misfit={"value": d.f(), "namespace": schema.NAMESPACE},
         )
     magnitudes = [
         ev.Magnitude(

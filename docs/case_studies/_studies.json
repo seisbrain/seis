@@ -500,6 +500,31 @@
       "slug": "34-borrego-springs-detection",
       "subtitle": "Two days around the magnitude 5.2 of 10 June 2016",
       "title": "Borrego Springs: small aftershocks"
+    },
+    {
+      "description": "From continuous records to relocated events with seis’s defaults, and the step at which events of the operator’s catalog are missed; then a velocity model from the operator’s picks.",
+      "path": "studies/35-hengill-records-to-catalog/",
+      "programs": [
+        "Process · Waveforms",
+        "Process · Cross-correlation",
+        "Pick · PhaseNet, EQTransformer",
+        "Pick · Classic pickers",
+        "Associate · Octo",
+        "Locate · Hypoinverse",
+        "Locate · NonLinLoc",
+        "Relocate · GrowClust",
+        "Relocate · HypoDD",
+        "Locate · Velocity model",
+        "Measure · Source"
+      ],
+      "recorded": "at the end of the run",
+      "region": "Hengill, Iceland",
+      "run_date": "2026-12-24",
+      "seis_commit": "a219e1a8ab4a55d155a98b1d5be333e79ff5ba1f",
+      "seis_version": "0.0.1",
+      "slug": "35-hengill-records-to-catalog",
+      "subtitle": "Two days of a dense network on Icelandic volcanoes, 2019 and 2020",
+      "title": "Hengill: from records to a catalog"
     }
   ]
 }

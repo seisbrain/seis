@@ -14,7 +14,7 @@ from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import positive, require_columns
 from seis.core._keys import keys
-from seis.core.geo import gps2dist_azimuth, metres_to_degrees
+from seis.core.geo import azimuthal_gaps, gps2dist_azimuth, metres_to_degrees
 from seis.core.select import (
     NSLC,
     PHASE_CODES,
@@ -56,14 +56,14 @@ def warn_depth_edges(
     if deep:
         ends.append(
             f"{deep} of {n} events are at the bottom of the depths searched "
-            f"({bottom:.0f} m below sea level): they may be deeper, and their "
-            "epicentres are then wrong too. Give a larger max_depth"
+            f"({bottom:.0f} m below sea level): they may be deeper, with "
+            "wrong epicentres too, or false. Try a larger max_depth"
         )
     if high:
         ends.append(
             f"{high} of {n} events are at the top of the depths searched "
             f"({top:.0f} m below sea level), under stations higher up: they may be "
-            "shallower. Give a smaller min_depth"
+            "shallower. Try a smaller min_depth"
         )
     if ends:
         _warn.warn(SearchEdgeWarning, ". ".join(ends))
@@ -212,14 +212,21 @@ def new_associations(
     `seis.core.tables.new_events()`: origin rows
     (`seis.core.tables.new_rows()`) at ``time`` (s after ``reference``),
     ``latitude``, ``longitude`` (degrees) and ``depth`` (m below sea level)
-    of ``n_picks`` picks each, with the number of their stations, and the
-    ``event`` and ``pick`` (rows of ``prepared``) of each assignment, its
-    phase, time ``residual`` (s), and epicentral distance (degrees) and
-    azimuth (degrees) on the WGS84 ellipsoid.
+    of ``n_picks`` picks each, with the number of their stations, and
+    their azimuthal gap, and the ``event`` and ``pick`` (rows of ``prepared``)
+    of each assignment, its phase, time ``residual`` (s), and epicentral
+    distance (degrees) and azimuth (degrees) on the WGS84 ellipsoid.
     """
     n = len(time)
     pairs = pd.DataFrame({"event": event, "station": prepared.station[pick]})
     n_stations = np.bincount(pairs.drop_duplicates()["event"], minlength=n)
+    place = prepared.stations.iloc[prepared.station[pick]]
+    distance, azimuth, _ = gps2dist_azimuth(
+        np.asarray(latitude)[event],
+        np.asarray(longitude)[event],
+        place["latitude"].to_numpy(),
+        place["longitude"].to_numpy(),
+    )
     origins = T.new_rows(
         "origins",
         program,
@@ -231,13 +238,8 @@ def new_associations(
         associated_phase_count=np.asarray(n_picks, dtype=float),
         used_phase_count=np.asarray(n_picks, dtype=float),
         associated_station_count=n_stations.astype(float),
-    )
-    place = prepared.stations.iloc[prepared.station[pick]]
-    distance, azimuth, _ = gps2dist_azimuth(
-        np.asarray(latitude)[event],
-        np.asarray(longitude)[event],
-        place["latitude"].to_numpy(),
-        place["longitude"].to_numpy(),
+        used_station_count=n_stations.astype(float),
+        azimuthal_gap=azimuthal_gaps(event, azimuth, n),
     )
     arrivals = {
         "arrival_origin": event,

@@ -87,7 +87,8 @@ Each solution is a row of `cat.focal_mechanisms` (for an ObsPy catalog, a `Focal
 | `station_polarity_count` | the same | Polarities used. |
 | `azimuthal_gap` | the same | Largest gap (°) between the azimuths used. |
 | `station_distribution_ratio` | the same | Low where most rays are near the nodal planes; without S/P ratios, grade A needs 0.5, B 0.4 and C 0.3. |
-| `comments` | `comments` | Also the uncertainties of the two planes and the takeoff gap (°), and with S/P ratios their number and misfit. |
+| `sp_misfit` | `extra.sp_misfit.value` | Mean misfit of the [S/P ratios](#sp-ratios) (log10); missing without them. |
+| `comments` | `comments` | Also the uncertainties of the two planes, the takeoff gap (°) and the number of S/P ratios. |
 
 : Results of an event {tbl-colwidths="[30,30,40]"}
 
@@ -102,43 +103,33 @@ A grade measures how well the acceptable mechanisms agree, not whether a double 
 
 ### Find a reversed station {#stations}
 
-The polarities of a station that is wired the wrong way round disagree with most mechanisms, and nothing else tells. Compare how often each station disagrees, here with the polarities of one station reversed. The rays are those of the catalog's arrivals:
+The polarities of a station that is wired the wrong way round disagree with most mechanisms, and nothing else tells. Turn the stations round one after the other: the one whose turn lowers the `misfit` most is suspect. Here the polarities of S010 were reversed:
 
 ```{python}
-#| code-fold: true
-#| code-summary: "Setup: reverse the polarities of station S010"
-import numpy as np
+import pandas as pd
 
-picks = located.picks
-swap = {"positive": "negative", "negative": "positive"}
-wrong = picks["station"] == "S010"
-picks.loc[wrong, "polarity"] = picks.loc[wrong, "polarity"].replace(swap)
-found = hash.focal_mechanisms(located.replace(picks=picks), ex.inventory, ex.model)
+
+def turned(catalog, station):
+    """The catalog with the polarities of a station the other way round."""
+    picks = catalog.picks
+    swapped = picks["polarity"].replace({"positive": "negative", "negative": "positive"})
+    swapped = swapped.where(picks["station"] == station, picks["polarity"])
+    return catalog.replace(picks=picks.assign(polarity=swapped))
+
+
+def misfit(catalog):
+    """The mean share of the polarities that don't fit."""
+    found = hash.focal_mechanisms(catalog, ex.inventory, ex.model)
+    return found.focal_mechanisms.query("preferred")["misfit"].mean()
+
+
+observed = turned(located, "S010")
+now = misfit(observed)
+change = {s: misfit(turned(observed, s)) - now for s in observed.picks["station"].unique()}
+pd.Series(change).sort_values().head(3).round(3)
 ```
 
-```{python}
-def direction(azimuth, plunge):
-    a, p = np.radians(azimuth), np.radians(plunge)
-    return np.stack([np.cos(p) * np.cos(a), np.cos(p) * np.sin(a), np.sin(p)])
-
-
-picks = found.picks.query("polarity in ['positive', 'negative']")
-picks = picks[["event_id", "resource_id", "network", "station", "polarity"]]
-used = found.arrivals["origin_id"].isin(found.events["preferred_origin_id"])
-rays = found.arrivals.loc[used, ["event_id", "pick_id", "azimuth", "takeoff_angle"]]
-rays = rays.rename(columns={"pick_id": "resource_id"})
-best = found.focal_mechanisms.query("preferred").drop(columns="resource_id")
-seen = picks.merge(rays, on=["event_id", "resource_id"]).merge(best, on="event_id")
-ray = direction(seen["azimuth"], 90 - seen["takeoff_angle"])
-t, p = (
-    abs((ray * direction(seen[f"{axis}_azimuth"], seen[f"{axis}_plunge"])).sum(axis=0))
-    for axis in "tp"
-)
-disagrees = (t > p) != (seen["polarity"] == "positive")  # up nearer to T than to P
-disagrees.groupby([seen["network"], seen["station"]]).mean().sort_values(ascending=False).head(3).round(2)
-```
-
-In made-up networks of 20 and 40 stations with one reversed, 40 events of different mechanisms and one polarity in ten wrong, the reversed station always came first, with 44 to 86 %; without one, no station had more than 33 %. It is less than 100 %, as the station bends the mechanisms toward itself. With few events, or events that all have one mechanism, a station near a nodal plane can come first instead. So reverse the station you suspect and run again: if it is wired wrong, the `misfit` falls.
+In 22 made-up networks with one station reversed (20 or 40 stations, 40 events, one polarity in ten wrong) that station came first in 21, with a drop of 0.010 to 0.046. A small drop proves nothing: of 20 stations that are all right, one can lower the misfit by 0.019, of 40 by 0.002. So check the station on a large distant earthquake or a blast, whose first motions you know.
 
 ## Compare mechanisms
 
@@ -166,7 +157,7 @@ Wrong ratios can still give a good grade. Of 480 made-up events in 12 networks o
 | divided by $(v_P/v_S)^3$ | 201 | 19 % | 61 |
 | P/S instead of S/P | 187 | 54 % | 235 |
 
-This `PoorFitWarning` names events whose ratios misfit their mechanism by far more than `qbadfac` (0.3, in `settings`). It doesn't see a missing station correction of a factor of 3 or ratios of the right size at random, so look at the misfit in the comment too: right ratios give a median of 0.2 to 0.35 over the events; above 0.4, doubt them.
+This `PoorFitWarning` names events whose ratios misfit their mechanism by far more than `qbadfac` (0.3, in `settings`). It doesn't see a missing station correction of a factor of 3 or ratios of the right size at random, so look at `sp_misfit` too: right ratios give a median of 0.2 to 0.35 over the events; above 0.4, doubt them.
 
 ## Plot a mechanism {#plot}
 
@@ -180,15 +171,17 @@ import matplotlib.pyplot as plt
 import numpy as np
 from obspy.imaging.beachball import beach
 
-picks = cat.picks[["resource_id", "polarity"]].rename(columns={"resource_id": "pick_id"})
+from seis.core import geo, traveltime
+
 origin = cat.origins.query("preferred").iloc[0]
-rays = cat.arrivals[cat.arrivals["origin_id"] == origin.resource_id].merge(picks)
-rays = rays[(rays["phase"] == "P") & rays["polarity"].isin(["positive", "negative"])]
-up = (rays["polarity"] == "positive").to_numpy()
-upgoing = rays["takeoff_angle"] > 90  # plotted at its lower-hemisphere antipode
-takeoff = rays["takeoff_angle"].where(~upgoing, 180 - rays["takeoff_angle"])
-azimuth = np.radians(rays["azimuth"] + 180 * upgoing).to_numpy()
-r = np.sqrt(2) * np.sin(np.radians(takeoff.to_numpy()) / 2)  # equal-area radius
+picks = cat.picks[(cat.picks["event_id"] == origin.event_id) & (cat.picks["polarity"] != "")]
+up = (picks["polarity"] == "positive").to_numpy()
+at = ex.inventory.stations.set_index("station").loc[picks["station"]]
+distance, azimuth, _ = geo.gps2dist_azimuth(origin.latitude, origin.longitude, at.latitude, at.longitude)
+takeoff = np.array([traveltime.first_arrival(ex.model, origin.depth, d, "P")[1] for d in distance])
+upgoing = takeoff > 90  # plotted at its lower-hemisphere antipode
+azimuth = np.radians(azimuth + 180 * upgoing)
+r = np.sqrt(2) * np.sin(np.radians(np.where(upgoing, 180 - takeoff, takeoff)) / 2)  # equal area
 x, y = r * np.sin(azimuth), r * np.cos(azimuth)
 
 fig, axes = plt.subplots(1, 2, figsize=(6, 3.2), layout="constrained")

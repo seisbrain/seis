@@ -21,7 +21,6 @@ from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import each, floats, positive
 from seis.core._params import Defaults, check_settings, takes_settings
-from seis.core.geo import azimuthal_gaps
 from seis.core.stations import StationsLike, receiver_elevation
 from seis.core.velocity import _checked_1d, velocity_at
 from seis.taup import travel_time_table
@@ -400,12 +399,7 @@ def run(
         pick=np.flatnonzero(use)[out["pick_row"]],
         residual=out["pick_residual"],
     )
-    origins = origins.assign(
-        used_station_count=origins["associated_station_count"],
-        standard_error=out["rms"],
-        # the gap of the origin's own arrivals (REAL's is of the grid node's)
-        azimuthal_gap=azimuthal_gaps(event, arrivals["azimuth"], len(origins)),
-    )
+    origins = origins.assign(standard_error=out["rms"])
     # QuakeML's degrees, REAL's arc
     arrivals["distance"] = out["pick_distance"] / _M_PER_DEGREE
     return T.new_events("real", origins, picks, **arrivals)

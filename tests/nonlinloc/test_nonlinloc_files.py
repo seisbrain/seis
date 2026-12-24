@@ -32,6 +32,7 @@ from seis._seis import common as _common
 from seis._seis import nonlinloc as _nll
 from shared import SAMPLE_SEED, make_synthetic, written
 
+import seis.io as sio
 from seis.core import to_tables
 from seis.locate import nonlinloc as nll
 from seis.test import assert_strings_moved
@@ -501,7 +502,7 @@ def test_read_inputs_refuse_what_a_catalog_cannot_hold(project, column, value, m
     obs[column] = values.astype(np.float64) if number else values.tolist()
     (folder / "obs" / "a.obs").write_text(_nll.format_obs(**obs))
     with pytest.raises(
-        ValueError, match=f"^LOCFILES: the P pick of XX_S03_-- .*{match}"
+        ValueError, match=f"^NLLOC_OBS: the P pick of XX_S03_-- .*{match}"
     ):
         nll.io.read_inputs(folder / "nll.in", root=folder)
 
@@ -552,6 +553,8 @@ def test_a_catalog_comes_back_from_the_files(project):
     np.testing.assert_allclose(
         back.picks["uncertainty"], want["uncertainty"], rtol=5e-3
     )
+    alone = sio.read_events(path).picks[[*shared, "time"]]  # without the project
+    pd.testing.assert_frame_equal(alone, back.picks[[*shared, "time"]])
 
 
 def test_text_columns_are_moved():

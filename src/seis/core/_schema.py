@@ -270,9 +270,10 @@ AMPLITUDE_SCHEMA = MappingProxyType(
 )
 
 #: One row per focal mechanism: both nodal planes, the principal axes and
-#: the quality attributes. ``quality`` (a grade, "A" best), ``probability``
-#: and ``n_acceptable`` (the number of acceptable mechanisms) are seis's own
-#: (`OWN_FIELDS`), filled by programs that grade their mechanisms (HASH).
+#: the quality attributes. ``quality`` (a grade, "A" best), ``probability``,
+#: ``n_acceptable`` (the number of acceptable mechanisms) and ``sp_misfit`` (of
+#: the S/P ratios, log10) are seis's own (`OWN_FIELDS`), filled by programs that
+#: grade their mechanisms (HASH).
 FOCAL_MECHANISM_SCHEMA = MappingProxyType(
     {
         "event_id": "str",
@@ -302,6 +303,7 @@ FOCAL_MECHANISM_SCHEMA = MappingProxyType(
         "quality": "str",
         "probability": "float",
         "n_acceptable": "float",
+        "sp_misfit": "float",
         "method_id": "str",
         "evaluation_mode": "str",
         "evaluation_status": "str",
@@ -383,6 +385,7 @@ OWN_FIELDS = MappingProxyType(
             "quality",
             "probability",
             "n_acceptable",
+            "sp_misfit",
             *AXIS_FIELDS,
         ),
     }

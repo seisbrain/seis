@@ -518,6 +518,8 @@ def measure(waves, periods, wanted, distance, options, reference) -> SimpleNames
     found.fault = np.where(np.isnan(found.snr), "short", "weak")
     found.fault[np.nan_to_num(found.snr) >= options.min_snr] = ""
     starts, why = _starts(found, periods, wanted, distance, options)
+    if not distance:  # (no wave travels between channels at one place)
+        starts, why[:] = [], "near"
     why = why[np.searchsorted(periods, 1.01 * wanted, "right") - 1]
     out = SimpleNamespace(why=why, settled=True)
     for name in ("velocity", "uncertainty", "cycles_from_reference"):

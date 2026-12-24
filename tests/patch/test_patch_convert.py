@@ -536,6 +536,13 @@ class TestDascore:
             same = patch.to_dascore() == other.to_dascore()
             assert (patch == other) is bool(same)
 
+    def test_a_correlation_in_a_file(self, dascore, tmp_path):
+        """As the guide on patches saves it."""
+        patch = make_patch()
+        pairs = patch.correlate(seed_id=patch.get_array("seed_id")[0])
+        pairs.to_dascore().io.write(tmp_path / "pairs.h5", "dasdae")
+        assert seis.spool(dascore.spool(tmp_path / "pairs.h5"))[0] == pairs
+
     def test_spools(self, dascore):
         patches = [make_patch(), make_patch(start=START + np.timedelta64(1, "s"))]
         there = dascore.spool([p.to_dascore() for p in patches])

@@ -157,7 +157,6 @@ def test_every_program_uses_the_first_reading(data, program):
     )
     skipped = [m for kind, m in said if kind is PickSkippedWarning]
     for text in (
-        "1 pick(s) with the evaluation_status rejected left out",
         "1 pick(s) without a station code left out",
         "1 pick(s) left out, as seis knows no such phase: '?'",
     ):
@@ -214,6 +213,11 @@ def test_association_takes_every_reading_but_the_rejected(data, program, options
         picks.assign(evaluation_status=status), data.inventory, model, **options
     )
     everything = program.associate(picks, data.inventory, model, **options)
+    with pytest.warns(PickSkippedWarning, match="every P and S pick is rejected"):
+        nothing = program.associate(
+            picks.assign(evaluation_status="rejected"), data.inventory, model, **options
+        )
+    assert nothing.arrivals.empty
     first = picks["resource_id"].iloc[0]
     assert first in set(everything.arrivals["pick_id"])
     assert set(out.arrivals["pick_id"]) == set(everything.arrivals["pick_id"]) - {first}
@@ -233,7 +237,6 @@ def test_a_frame_of_picks_follows_the_rules(data):
     said = sorted(str(w.message).split(":")[0] for w in record)
     assert said == [
         "1 pick(s) left out, as seis knows no such phase",
-        "1 pick(s) with the evaluation_status rejected left out",
         "1 pick(s) without a station code left out",
         "1 pick(s) without a time left out",
     ]

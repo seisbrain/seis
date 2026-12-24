@@ -124,6 +124,15 @@ class Prepared:
     station: np.ndarray
 
 
+def not_rejected(picks: pd.DataFrame, usable: np.ndarray) -> np.ndarray:
+    """The ``usable`` picks without the rejected ones, with one
+    `seis.warnings.PickSkippedWarning` where that leaves none."""
+    left = usable & ~rejected(picks)
+    if usable.any() and not left.any():
+        _warn.warn(PickSkippedWarning, "every P and S pick is rejected: none is left")
+    return left
+
+
 def prepare(picks: pd.DataFrame, stations: StationsLike) -> Prepared:
     """
     Read a pick table (network, station, phase_hint and time columns, and
@@ -132,10 +141,11 @@ def prepare(picks: pd.DataFrame, stations: StationsLike) -> Prepared:
     codes, so that two sensors at one site do not count as two stations, at its
     first listed channel (`seis.core.stations.first_channels()`). One
     `seis.warnings.PickSkippedWarning` for picks that are no P or S first
-    arrival or have no time, one `seis.warnings.MissingStationWarning` for
-    stations without coordinates, and one `seis.warnings.AdjustedWarning` for
-    those without an elevation, taken at sea level. ``ValueError`` where different
-    picks have one ``resource_id``, by which the arrivals find their picks.
+    arrival or have no time, one where all others are rejected, one
+    `seis.warnings.MissingStationWarning` for stations without coordinates, and
+    one `seis.warnings.AdjustedWarning` for those without an elevation, taken at
+    sea level. ``ValueError`` where different picks have one ``resource_id``, by
+    which the arrivals find their picks.
     """
     require_columns(picks, ("network", "station", "phase_hint", "time"), "picks")
     picks = picks.reset_index(drop=True)
@@ -152,7 +162,7 @@ def prepare(picks: pd.DataFrame, stations: StationsLike) -> Prepared:
         noun="pick(s)",
         count=int((~usable).sum()),
     )
-    candidate = usable & ~rejected(picks)
+    candidate = not_rejected(picks, usable)
     key = picks["network"] + "." + picks["station"]
     wanted = keys(picks[candidate], "network", "station")
     places = station_places(first_channels(channel_table(stations), wanted))

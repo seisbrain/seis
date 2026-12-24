@@ -913,8 +913,9 @@ class Processing(ABC):
         ------
         ValueError
             If a channel has no response in the inventory (the error names
-            every such channel), an argument is out of its range, or
-            ``"DISP"`` or ``"ACC"`` is asked of a sensor of something else
+            every such channel), the samples are ground motion already (m,
+            m/s or m/s² in ``data_units``), an argument is out of its range,
+            or ``"DISP"`` or ``"ACC"`` is asked of a sensor of something else
             than ground motion.
         TypeError
             For the path of an inventory, which `seis.read_inventory()` reads.
@@ -995,7 +996,8 @@ class Processing(ABC):
         ------
         ValueError
             If a channel has no response in the inventory, or one whose
-            sensitivity is missing, zero or not finite.
+            sensitivity is missing, zero or not finite, or if the samples are
+            ground motion already.
         TypeError
             For the path of an inventory, which `seis.read_inventory()` reads.
 

@@ -3,6 +3,7 @@
 - Text labels of a patch are a numpy array of `str`, as in DASCore, so `patch.get_array("station")[0] == "ANMO"` is true. They were a pyarrow array, whose labels equal no text. Write `.tolist()` for `.to_pylist()`, and leave out `.as_py()`.
 - `seis.spool()` of a folder, and every function given its path, sees files that are new, changed or gone since the folder was opened first. They were seen only after `update()`. The look at 10,000 files takes 0.1 s.
 - `wf.local_slopes` gives NaN in both results where the best slope is the first or the last one tried, as the end of a range is no measurement. An arrival steeper than the range had the slope of its end, with a semblance above 0.9 at some samples. Slopes within the range keep every digit.
+- `remove_response` and `remove_sensitivity` refuse a patch whose `data_units` are m, m/s or m/s²: a second removal gave samples some 1e9 times too small. A negative `water_level` is refused too: -60 gave samples 1000 times too small.
 - `resample` refuses an interval that leaves no sample of the record, as `resample(time=50)` for 50 Hz does, and says how a rate is written. It gave a patch without samples or "division by zero".
 
 ### Fixed

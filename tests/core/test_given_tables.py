@@ -334,10 +334,26 @@ def test_ids_of_picks_to_associate():
 @pytest.mark.parametrize(
     ("events", "left_out", "lacks"),
     [
-        (EVENTS.drop(columns=["latitude", "longitude"]), "abcd", "latitude, longitude"),
-        (EVENTS.drop(columns="time"), "abcd", "time"),
-        (EVENTS.assign(latitude=[37.1, *[np.nan] * 3]), "bcd", "latitude"),
-        (None, "abc", "time, latitude, longitude, depth"),
+        (EVENTS.drop(columns="time"), "abcd", "without an origin time"),
+        (
+            EVENTS.assign(latitude=[37.1, *[np.nan] * 3]),
+            "bcd",
+            "without an origin latitude",
+        ),
+        (
+            EVENTS.drop(columns=["latitude", "longitude"]),
+            "abcd",
+            "missing one or more of origin latitude, longitude",
+        ),
+        (  # (b has no latitude, c and d no time)
+            EVENTS.assign(
+                latitude=[37.1, np.nan, 37.1, 37.1],
+                time=EVENTS["time"].where(EVENTS.index < 2),
+            ),
+            "bcd",
+            "missing one or more of origin time, latitude",
+        ),
+        (None, "abc", "missing one or more of origin time, latitude, longitude, depth"),
     ],
 )
 def test_events_that_leave_no_pair(events, left_out, lacks):
@@ -345,8 +361,7 @@ def test_events_that_leave_no_pair(events, left_out, lacks):
     pairs = partial(catalog_differential_times, max_separation=50e3)
     assert len(silent(pairs, {"events": EVENTS, "picks": PICKS})) == 3
     message = (
-        f"{len(left_out)} event(s) without an origin {lacks} left out of the pairs: "
-        f"{', '.join(left_out)}"
+        f"{len(left_out)} event(s) {lacks} left out of the pairs: {', '.join(left_out)}"
     )
     given = {"events": events, "picks": PICKS}
     assert not len(one_warning(EventSkippedWarning, message, pairs, given))

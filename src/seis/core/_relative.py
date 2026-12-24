@@ -424,10 +424,11 @@ def pick_pairs(
     # epicentre was never located, which is news where that leaves no pair.
     located = ~(missing["time"] | missing["latitude"] | missing["longitude"])
     lost = ~usable & (located | (usable.sum() < 2))
-    lacks = ", ".join(name for name, rows in missing.items() if rows[lost].any())
+    lacks = [name for name, rows in missing.items() if rows[lost].any()]
+    without = "missing one or more of" if len(lacks) > 1 else "without an"
     _warn.warn_events(
         EventSkippedWarning,
-        f"without an origin {lacks} left out of the pairs",
+        f"{without} origin {', '.join(lacks)} left out of the pairs",
         origins["event_id"][lost],
     )
     origins = origins[usable].set_index("event_id", drop=False)

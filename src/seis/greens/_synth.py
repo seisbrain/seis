@@ -624,8 +624,11 @@ def seismograms(
         computed at, else its reference origin, timed as
         [Conventions](../about/conventions.qmd#greens-functions) say.
     stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
-        Anything `seis.core.stations.channel_table()` reads; one output per
-        network and station, at its first channel's position.
+        An inventory, or a table with ``network``, ``station``, ``latitude``,
+        ``longitude`` and ``elevation`` (m; NaN counts as 0, with a warning) and,
+        if you like, the other columns that `seis.core.stations.channel_table()`
+        reads. One output per network and station, at its first channel's
+        position.
     quantity : str, default "displacement"
         ``"displacement"`` (m), ``"velocity"`` (m/s) or ``"acceleration"``
         (m/s²).

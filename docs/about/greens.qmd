@@ -92,7 +92,7 @@ The largest error of the interpolation, midway between the distances of the grid
 
 : Error of the interpolated seismograms {tbl-colwidths="[16,24,24,18,18]"}
 
-Unfiltered, they are further off, as the store also holds frequencies above `max_frequency`. With stations at 0 to 600 m and sources at 4 to 14 km, each at depths of its own, the seismograms are within 0.8 % of those of each pair computed by itself. A model with a water layer is refused, as hspec96 has no fluid layers.
+Shallow sources do as well: 24 pairs of 0.6 to 4.4 km depth, 8 to 51 km apart, in a crust with an interface at 2 km, are within 3.2 % in 0.02–0.2 Hz. Unfiltered, they are further off, as the store also holds frequencies above `max_frequency`. With stations at 0 to 600 m and sources at 4 to 14 km, each at depths of its own, the seismograms are within 0.8 % of those of each pair computed by itself. A model with a water layer is refused, as hspec96 has no fluid layers.
 
 ## How it was made
 

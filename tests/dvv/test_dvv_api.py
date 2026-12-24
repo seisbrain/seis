@@ -123,15 +123,14 @@ class TestDates:
     """Waveforms with dates, such as records of earthquakes."""
 
     @every_method
-    @pytest.mark.parametrize("before", [0.0, 5.0])
+    @pytest.mark.parametrize("before", [0.0, 5.0, 70.0])
     def test_zero_lag(self, method, before):
-        """Is so many seconds after the first sample. A record that begins there
-        has one side, which nobody has to name."""
+        """Is so many seconds after the first sample. The coda is after it, which
+        nobody has to say, however early the record begins."""
         reference, current = examples.make_dvv_pair(CHANGES, seed=4)
         want = run(method, reference, current, side="causal")
         records = [dated(patch, before) for patch in current]
-        side = {"side": "causal"} if before else {}
-        got = run(method, dated(reference, before), records, zero_lag=before, **side)
+        got = run(method, dated(reference, before), records, zero_lag=before)
         np.testing.assert_allclose(got.dvv, want.dvv, atol=1e-8)
         early = want.starttime - pd.Timedelta(before, "s")
         assert got.starttime.tolist() == early.tolist()
@@ -144,12 +143,12 @@ class TestDates:
             run("dtw", *pair, zero_lag=0.0)
         with pytest.raises(ValueError, match=r"^zero_lag: must be finite"):
             run("dtw", *map(dated, (reference, current[0])), zero_lag=np.nan)
-        # some lags before zero, but not those of the window
         records = [dated(patch, 5.0) for patch in (reference, current[0])]
-        with pytest.raises(
-            ValueError, match=r"from -5 to 80 s, not .* side or zero_lag"
-        ):
-            run("dtw", *records, zero_lag=5.0)
+        for wrong in ({"side": "acausal"}, {"lag_window": (10.0, 90.0)}):
+            with pytest.raises(
+                ValueError, match=r"from -5 to 80 s, not .* side or zero_lag"
+            ):
+                run("dtw", *records, zero_lag=5.0, **wrong)
 
     def test_kinds_of_waveforms(self, pair):
         """Streams, patches of several channels in either order, spools."""

@@ -48,6 +48,8 @@ change = dvv.mwcs(
 )
 ```
 
+`zero_lag` can lie anywhere in the record: the lags after the origin are measured, not the noise before it.
+
 Origin times are off by some hundredths of a second, and a shift of the whole coda looks like a change to `stretching`. `mwcs` tells the two apart: the shift is its `intercept`.
 
 Bring both to one clock first: one that drifts by 10 s in a day looks like a change of 1e-4 to every method.

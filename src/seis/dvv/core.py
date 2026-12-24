@@ -85,6 +85,8 @@ def _measure(
         zero = (on if abs(zero - on) <= rate / 1e9 else zero) / rate
     elif not np.isfinite(zero):
         raise ValueError(f"zero_lag: must be finite, got {zero}")
+    elif params["side"] == "both":  # (a coda is after its origin)
+        params["side"] = "causal"
     # (zero lag must be at the same sample, to a hundredth of one)
     first, start = (x.start * x.rate * x.speed for x in (one, lanes))
     match = _lanes.same_rate(lanes.rate, rate) & (lanes.npts == npts)
@@ -171,9 +173,9 @@ def stretching(
         zero lag, the origin, after the first sample of each (s). Correlations
         say it themselves.
     side : str, default "both"
-        ``"both"`` for every side of zero lag that the waveforms have: the two of a
-        correlation, the one of a coda. ``"causal"`` for the positive lags alone,
-        ``"acausal"`` for the negative ones.
+        ``"both"`` for every side of zero lag that correlations have, and for the
+        positive lags of waveforms with dates, a coda. ``"causal"`` for the positive
+        lags alone, ``"acausal"`` for the negative ones.
     max_dvv : float, default 0.1
         The largest change to look for, as a fraction.
     settings : dict, optional

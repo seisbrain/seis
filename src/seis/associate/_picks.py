@@ -35,13 +35,19 @@ _SHORT_RANGE = 500.0
 
 
 def warn_depth_edges(
-    depth, top: float, bottom: float, within: float, above: bool = False
+    depth,
+    top: float,
+    bottom: float,
+    within: float,
+    above: bool = False,
+    outer: int = 0,
 ) -> None:
     """
     One `seis.warnings.SearchEdgeWarning` for the events whose ``depth`` is
     ``within`` m of the ``bottom`` of the depths searched (m below sea level),
-    and, where stations stand well ``above`` it, of the ``top``; or for a range so
-    short that it was probably meant in km.
+    and, where stations stand well ``above`` it, of the ``top``, and for the number
+    of ``outer`` ones, at the edge of the area; or for a range so short that it was
+    probably meant in km.
     """
     if 0 < bottom - top < _SHORT_RANGE:
         _warn.warn(
@@ -64,6 +70,12 @@ def warn_depth_edges(
             f"{high} of {n} events are at the top of the depths searched "
             f"({top:.0f} m below sea level), under stations higher up: they may be "
             "shallower. Try a smaller min_depth"
+        )
+    if outer:
+        ends.append(
+            f"{outer} of {n} events are at the edge of the area searched: they may be "
+            "farther out, with wrong depths and times too, or false. Try a larger "
+            "margin"
         )
     if ends:
         _warn.warn(SearchEdgeWarning, ". ".join(ends))

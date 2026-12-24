@@ -1,6 +1,6 @@
 """What `octo.associate` and `real.associate` say of doubtful events: at the ends
-of the depths searched, candidates left out, and lengths in another unit; and that
-they are quiet otherwise."""
+of the depths or the edge of the area searched, candidates left out, and lengths in
+another unit; and that they are quiet otherwise."""
 
 from __future__ import annotations
 
@@ -71,6 +71,18 @@ class TestOcto:
         assert said == {}
         _, said = run(octo.associate, picks, up, V, min_depth=-2000.0)
         assert said == {}
+
+    def test_events_outside_the_area_searched(self):
+        """Events some 37 km east of the stations that saw them."""
+        ds, picks = synthetic(n_stations=60, station_radius=80e3, event_radius=5e3)
+        channels = channel_table(ds.inventory)
+        west = channels[channels["longitude"] < -120.4]
+        given = picks[picks["station"].isin(west["station"])], west, V
+        _, said = run(octo.associate, *given)
+        message = "5 of 5 events are at the edge of the area searched"
+        assert said.pop(SearchEdgeWarning).startswith(message) and said == {}
+        out, said = run(octo.associate, *given, margin=60e3)
+        assert len(out.events) == 5 and said == {}
 
     def test_depths_in_km(self):
         ds, picks = synthetic()

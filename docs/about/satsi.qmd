@@ -149,6 +149,17 @@ The condition number misses many groups whose faults have nearly one direction, 
 
 Faults that scatter by 15° cannot be told from faults that are all close to failure, for which the stress is right. Those are of two families, 60° apart, and halfway between them lies a direction from which each mechanism has a nodal plane only about 15° away. Of the measures tried, among them the length of the mean moment tensor, none caught more than a fifth of the groups of 20 with a scatter of 15° without marking more than 5 % of some kind of varied faults. With three to five mechanisms, 12 to 42 % of the groups of random faults are marked as well: so few can have one direction by chance.
 
+**Larger errors.** Both numbers take the errors of the mechanisms for variety of the faults. 450 groups of 20, 60 or 200 mechanisms for each kind of faults and each error, faults that scatter by 3° or 10° about one to three directions, either plane given; "passed" is the share with a `condition_number` below 2.8 and a `plane_spread` above 24°, and the error of S1 (median) and how often its uncertainty held it are those of the groups that passed:
+
+| Faults | 5°: passed | Error of S1 | Held | 15°: passed | Error of S1 | Held | 25°: passed | Error of S1 | Held |
+|---|---|---|---|---|---|---|---|---|---|
+| One | 0 % | | | 19 % | 28° | 9 % | 100 % | 26° | 20 % |
+| Two | 24 % | 15° | 35 % | 75 % | 18° | 33 % | 100 % | 20° | 41 % |
+| Three | 52 % | 13° | 35 % | 90 % | 14° | 39 % | 100 % | 18° | 53 % |
+| Any direction | 100 % | 3° | 98 % | 100 % | 5° | 96 % | 100 % | 7° | 94 % |
+
+So from errors of about 15° on, good values prove nothing. HASH's grades A, B, C and D are 14°, 22°, 30° and 46° from the truth (median rotation, in the networks of [its guide](../user-guide/hash.qmd#depths)), which are errors of 9°, 14°, 19° and 30° about each axis.
+
 ### Fields of stress {#fields}
 
 Fields of 6 by 6 cells of a known stress, with 4 or 20 mechanisms in a cell on average, on faults of random directions, with errors of 10° and either plane given. 40 fields for each row; the error of S1 is the median over the cells, and "held" is the share of the cells whose 95 % uncertainty holds an axis, each axis on its own, from the least to the most of S1, S2 and S3:

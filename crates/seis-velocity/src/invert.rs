@@ -343,8 +343,8 @@ impl Problem {
     }
 
     /// The best end of the search from the start model and from `n_trials`
-    /// others, and where these ended. If tops may be wrong, the trials given
-    /// back are those from start models drawn at random.
+    /// others, and where each of them ended. If tops may be wrong, the trials
+    /// given back are instead those from start models drawn at random.
     pub fn run(&self, setting: &mut Setting, n_trials: usize, seed: u64) -> (End, Vec<Trial>) {
         let from: Vec<Hypocentre> = self.events.iter().map(|e| e.start).collect();
         let first = DVector::zeros(self.n_unknowns());
@@ -352,17 +352,20 @@ impl Problem {
         let mut best = self.settle(setting, first);
         let trial = |trial: usize| {
             // All layers are slower or faster together: that decides how deep
-            // the search first puts the events, on which its end depends.
-            let faster = WIDEST * ((2 * trial + 1) as f64 / n_trials as f64 - 1.0);
+            // the search first puts the events, on which its end depends. An
+            // even number of steps leaves out the start model itself.
+            let steps = n_trials.next_multiple_of(2) as f64;
+            let faster = WIDEST * ((2 * trial + 1) as f64 / steps - 1.0);
             self.trial(setting, &self.top, vec![faster; self.scale.len()])
         };
         let trials: Vec<State> = (0..n_trials).into_par_iter().map(trial).collect();
-        let sums = trials.iter().map(|t| t.objective);
-        let least = sums.fold(best.state.objective, f64::min);
+        let first = (n_trials > 0).then_some(&best.state);
+        let all: Vec<&State> = trials.iter().chain(first).collect();
+        let sums = all.iter().map(|t| t.objective);
+        let least = sums.fold(f64::INFINITY, f64::min);
         // A model that fits worse counts less: as its probability does.
         let weight = |t: &State| ((least - t.objective) / 2.0).exp();
-        let end = |t: &State| (weight(t), t.model.velocity.clone());
-        let mut ends = trials.iter().map(end).collect();
+        let mut ends = (all.iter().map(|t| (weight(t), t.model.velocity.clone()))).collect();
         if least < best.state.objective - STALLED
             && let Some(lowest) = trials.into_iter().find(|t| t.objective == least)
         {

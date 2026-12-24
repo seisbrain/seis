@@ -338,6 +338,15 @@ fn results_do_not_depend_on_threads() {
     assert_eq!(run(1), run(5));
 }
 
+/// Ends 0, 3 and 4 from the result, and one that fits too badly to count.
+#[test]
+fn the_spread_is_weighted() {
+    let ends = [(1.0, 10.0), (1.0, 13.0), (0.5, 6.0), (0.0, 99.0)];
+    let expected = ((9.0 + 0.5 * 16.0) / 2.5_f64).sqrt();
+    assert_relative_eq!(spread(10.0, ends.into_iter()), expected);
+    assert!(spread(10.0, [].into_iter()).is_nan());
+}
+
 /// The tops of the trials alone move, not those of the result.
 #[test]
 fn moved_tops_change_the_spread_alone() {

@@ -322,13 +322,13 @@ def test_a_start_model_that_is_too_fast():
     data.start = earth.assign(vp=1.2 * earth["vp"], vs=1.2 * earth["vs"])
     true = ex.truth.set_index("event_id")["depth"]
     wrong = []
-    for n_trials in (0, 20):
+    for n_trials in (0, 1, 20):
         model, _, located, _ = quiet(data, n_trials=n_trials)
         velocities = model[["vp", "vs"]] / earth[["vp", "vs"]] - 1.0
         deeper = new_origins(located)["depth"] - true
         wrong.append((np.abs(velocities[2:]).max(axis=None), deeper.median()))
     assert wrong[0][0] > 0.1 and wrong[0][1] < -200.0
-    assert wrong[1][0] < 0.02 and abs(wrong[1][1]) < 40.0
+    assert all(off < 0.02 and abs(deeper) < 40.0 for off, deeper in wrong[1:])
 
 
 def test_wrong_tops(few):

@@ -396,6 +396,17 @@ fn check(
     })
 }
 
+/// The root mean square distance from `center` of values with weights, NaN
+/// without any.
+fn spread(center: f64, values: impl Iterator<Item = (f64, f64)>) -> f64 {
+    let (mut squares, mut weights) = (0.0, 0.0);
+    for (weight, value) in values {
+        squares += weight * (value - center).powi(2);
+        weights += weight;
+    }
+    (squares / weights).sqrt()
+}
+
 fn output(
     problem: &Problem,
     setting: &Setting,
@@ -427,10 +438,7 @@ fn output(
             })
             .collect();
         out.velocity_spread[phase] = (0..n_layers)
-            .map(|k| {
-                let squares = (trials.iter()).map(|(w, t)| w * (t[phase][k] - v[k]).powi(2));
-                1000.0 * (squares.sum::<f64>() / trials.len() as f64).sqrt()
-            })
+            .map(|k| 1000.0 * spread(v[k], trials.iter().map(|(w, t)| (*w, t[phase][k]))))
             .collect();
         let columns = &problem.columns.delay[phase];
         out.delay[phase] = (columns.iter().zip(&model.delay[phase]))

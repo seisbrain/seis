@@ -92,9 +92,9 @@ def invert_velocity_model(
         ready for every program that takes a velocity model, and more columns
         for each of the two (here of ``vp``): ``vp_uncertainty``, one standard
         deviation; ``vp_spread``, the root mean square distance from ``vp`` at
-        which the other start models ended, those that fit worse counting less,
-        or with ``top_uncertainty`` those drawn (both m/s; NaN if none was
-        tried);
+        which the search ended from all start models, those that fit worse
+        counting less, or with ``top_uncertainty`` from those drawn (both m/s;
+        NaN if ``n_trials`` is 0);
         ``vp_resolution``, the part of the start model's variance that the picks
         remove (0: none, near 1: almost all); and ``start_vp`` and
         ``start_vp_uncertainty`` (m/s), those of the start model, as used. The

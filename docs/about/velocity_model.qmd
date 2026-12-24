@@ -37,7 +37,7 @@ The first term is the misfit of the arrival times, with residuals $r$ and uncert
 
 **The search** takes Gauss-Newton steps, damped as Levenberg and Marquardt do where one doesn't lower the sum. Damping changes the path, not what is sought. The sum has edges where the first arrival changes from one ray to another, and an earthquake can have a least misfit in more than one layer. So before the search may end, every earthquake is located again from the middle of each layer. The search ends when a full step would lower the sum by less than 1e-6, or when five steps lowered it by less than 1e-3. In the second case it counts as converged if a full step would move no unknown by more than its uncertainty.
 
-**Other start models.** The search is run from `n_trials` more start models, and if one ends lower, it becomes the result. In each, all layers are slower or faster than in yours by the same number of uncertainties, from 2 slower to 2 faster in even steps. This decides how deep the earthquakes lie at first, and the search can't always move them all to another depth: from a start model that is too fast it can end in a poorer one, with the earthquakes too shallow. `vp_spread` and `vs_spread` are the root mean square distance at which the others ended from the result. An end whose sum is higher by $d$ counts with the weight $e^{-d/2}$, its probability against that of the best one. With a `top_uncertainty` the spread is that of `n_trials` more start models, whose velocities and tops are drawn from the uncertainties, the tops kept in order. The result keeps the tops that were given, so none of these replaces it, and the uncertainties of the velocities are the root of the sum of the squares of their own and the spread.
+**Other start models.** The search is run from `n_trials` more start models, and if one ends lower, it becomes the result. In each, all layers are slower or faster than in yours by the same number of uncertainties, from 2 slower to 2 faster in even steps. This decides how deep the earthquakes lie at first, and the search can't always move them all to another depth: from a start model that is too fast it can end in a poorer one, with the earthquakes too shallow. `vp_spread` and `vs_spread` are the root mean square distance from the result at which the search ended, from your start model too. An end whose sum is higher by $d$ than the lowest counts with the weight $e^{-d/2}$, its probability against that of the best one. With a `top_uncertainty` the spread is that of `n_trials` more start models, whose velocities and tops are drawn from the uncertainties, the tops kept in order. These all count alike, also where they end in a poorer model. The result keeps the tops that were given, so none of these replaces it, and the uncertainties of the velocities are the root of the sum of the squares of their own and the spread.
 
 **The uncertainties** are those of all unknowns together, at the answer: those of a depth include the doubt about the velocities.
 
@@ -52,12 +52,12 @@ The uncertainties hold if the picks and the tops of the layers are right. `scrip
 | nothing | 0.23 % | 66, 94 % | 105 m | 67, 93 % | 1 % |
 | 1 % of the picks, by 2 s | 0.24 % | 68, 95 % | 104 m | 69, 94 % | 1 % |
 | 5 % of the picks, by 2 s | 0.25 % | 80, 99 % | 108 m | 82, 98 % | 0 % |
-| the tops, by 500 m | 0.75 % | 27, 48 % | 261 m | 35, 60 % | 3 % |
-| the tops, by 1000 m | 1.2 % | 19, 34 % | 475 m | 22, 41 % | 10 % |
+| the tops, by 500 m | 0.75 % | 27, 48 % | 261 m | 35, 60 % | 8 % |
+| the tops, by 1000 m | 1.2 % | 19, 34 % | 475 m | 22, 41 % | 18 % |
 
 : What the errors come to {tbl-colwidths="[24,15,17,14,15,15]"}
 
-- **Wrong tops are the danger**, and a warning of them is rare. The first layer takes the blame: its P velocity came out 35 % too low in the worst of the 100 earths with tops off by 1000 m.
+- **Wrong tops are the danger**, and mostly nothing warns of them. The first layer takes the blame: its P velocity came out 35 % too low in the worst of the 100 earths with tops off by 1000 m.
 - **`top_uncertainty` gives them their part** of the uncertainties of the velocities:
 
 | Tops off by | `top_uncertainty` | Velocities within 1, 2 uncertainties |

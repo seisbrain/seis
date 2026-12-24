@@ -19,7 +19,7 @@ from seis._patch import Spool
 from seis._seis import common
 from seis.core import _warn
 from seis.core import tables as T
-from seis.core._checks import floats, require_columns
+from seis.core._checks import code_text, floats, require_columns
 from seis.core._uncertainty import standard_deviation
 from seis.core.geo import degrees_to_metres, gps2dist_azimuth
 from seis.core.select import (
@@ -348,8 +348,10 @@ def _sp_rows(
     sp = pd.DataFrame(
         {
             "key": key[ok],
-            "network": sp_ratios["network"].astype(str).to_numpy(dtype=object)[ok],
-            "station": sp_ratios["station"].astype(str).to_numpy(dtype=object)[ok],
+            **{
+                name: code_text(sp_ratios[name], f"sp_ratios.{name}").to_numpy()[ok]
+                for name in ("network", "station")
+            },
             "log_sp": np.log10(ratio[ok]),
         }
     )

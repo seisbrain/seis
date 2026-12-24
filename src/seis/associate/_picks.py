@@ -12,7 +12,7 @@ import pandas as pd
 
 from seis.core import _warn
 from seis.core import tables as T
-from seis.core._checks import positive, require_columns
+from seis.core._checks import code_text, positive, require_columns
 from seis.core._keys import keys
 from seis.core.geo import azimuthal_gaps, gps2dist_azimuth, metres_to_degrees
 from seis.core.select import (
@@ -150,8 +150,7 @@ def prepare(picks: pd.DataFrame, stations: StationsLike) -> Prepared:
     require_columns(picks, ("network", "station", "phase_hint", "time"), "picks")
     picks = picks.reset_index(drop=True)
     for col in NSLC:
-        codes = picks[col] if col in picks else pd.Series("", index=picks.index)
-        picks[col] = codes.astype(object).where(codes.notna(), "").astype(str)
+        picks[col] = code_text(picks[col], f"picks.{col}") if col in picks else ""
     kind = phase_kind(picks["phase_hint"])
     ns = to_datetime64(picks["time"])
     usable = (kind != "") & ~np.isnat(ns)

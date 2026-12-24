@@ -90,6 +90,31 @@ def floats(values, name: str | None = None) -> np.ndarray:
     return numbers.to_numpy(dtype=np.float64, na_value=np.nan)
 
 
+def code_text(values, name: str) -> pd.Series:
+    """
+    ``values``, the codes in the column ``name`` of a table (as
+    ``"stations.location"``), as text, "" where one is missing. ``ValueError``
+    for the number that pandas makes of a code when it reads a file: a float
+    (``0.0``), and in a column of locations an integer too (``0`` for ``00``).
+    Other codes may be integers: a station ``1001``.
+    """
+    column = pd.Series(values, copy=False)
+    if column.dtype == "str" and not column.hasnans:
+        return column
+    given = column.dropna()
+    if column.dtype != object:  # (values of one type: the first tells it)
+        given = given.head(1)
+    code = name.rpartition(".")[2]
+    wrong = (float, np.floating, *((int, np.integer) if code == "location" else ()))
+    for value in given:
+        if isinstance(value, wrong):
+            raise ValueError(
+                f"{name}: must be text, got {value} (a code read as a number? read "
+                f'the file with dtype={{"{code}": str}})'
+            )
+    return column.astype(object).where(column.notna(), "").astype("str")
+
+
 def each(name: str, values, good, rule: str) -> None:
     """``ValueError`` naming the first of ``values`` that isn't ``good``."""
     bad = np.flatnonzero(~np.asarray(good))
@@ -128,6 +153,7 @@ def one_or_each(name: str, values, n: int, of: str) -> np.ndarray:
 
 __all__ = [
     "as_1d",
+    "code_text",
     "each",
     "floats",
     "not_negative",

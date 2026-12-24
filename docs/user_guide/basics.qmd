@@ -39,7 +39,7 @@ A `seis.Patch` is the channels of one record over time, as an array with labelle
 
 ## Stations
 
-An inventory (`seis.Inventory` or `obspy.Inventory`), or a DataFrame with `network`, `station`, `latitude`, `longitude` and `elevation` (m), optionally `location`, `channel`, `depth` (burial depth, m) and the epoch's `start_date` and `end_date`. Picks at unknown stations are left out with a `MissingStationWarning`; a station without an elevation is taken at sea level, with an `AdjustedWarning`.
+An inventory (`seis.Inventory` or `obspy.Inventory`), or a DataFrame with `network`, `station`, `latitude`, `longitude` and `elevation` (m), optionally `location`, `channel`, `depth` (burial depth, m) and the epoch's `start_date` and `end_date`. Picks at unknown stations are left out with a `MissingStationWarning`; a station without an elevation is taken at sea level, with an `AdjustedWarning`. Codes are text, and pandas makes the number 0 of a location `00` in a CSV file, which is refused: read the file with `seis.io.read_stations("stations.csv")` or `pd.read_csv("stations.csv", dtype={"location": str})`.
 
 Every program finds a pick's receiver with the same rule: a pick is at the first listed channel that fits its codes and is open at its time; if none fits, at the first listed channel of its station that is open then, else at the first listed.
 

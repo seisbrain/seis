@@ -22,7 +22,7 @@ from seis.citations import cite
 from seis.citations._bib import OBSPY
 from seis.core import _lanes, _warn
 from seis.core import tables as T
-from seis.core._checks import floats, not_negative, positive
+from seis.core._checks import code_text, floats, not_negative, positive
 from seis.core._mechanism import tensor_from_planes
 from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.velocity import _check_density, _checked_1d, velocity_at
@@ -1108,6 +1108,8 @@ def spectral_magnitudes(catalog, fits: pd.DataFrame, *, n_iqr: float = 1.5):
     More in the [guide](../user-guide/source.qmd#example).
     """
     good, par, weights = _averages(fits, _n_iqr(n_iqr))
+    for name in _SPECTRUM_CODES[1:]:  # (they go into the catalog)
+        code_text(fits[name], f"fits.{name}")
     T.check_input(catalog)
     tables = T.to_tables(catalog)
     refs = C.origins(tables)

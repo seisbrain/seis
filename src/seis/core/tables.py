@@ -82,7 +82,7 @@ import pandas as pd
 
 import seis
 from seis.core import _objects, _warn
-from seis.core._checks import floats
+from seis.core._checks import code_text, floats
 from seis.core._keys import (
     id_string,
     id_strings,
@@ -99,6 +99,7 @@ from seis.core._schema import (
     TABLES,
     empty_table,
 )
+from seis.core.stations import _CODES
 from seis.core.times import _checked_ns, to_datetime64
 from seis.warnings import AdjustedWarning, DataSkippedWarning, EventSkippedWarning
 
@@ -636,7 +637,8 @@ def conform(df: pd.DataFrame | None, name: str, *, _bad: dict | None = None):
     """
     ``df`` with exactly the columns of table ``name``, in schema order and
     with schema dtypes; missing columns are filled with missing values and
-    extra columns dropped. Enumerated text columns must hold allowed values;
+    extra columns dropped. Enumerated text columns must hold allowed values,
+    and codes must be text (`seis.core._checks.code_text()`);
     times outside the ``datetime64[ns]`` range raise ``ValueError``.
     """
     schema = SCHEMAS[name]
@@ -650,6 +652,8 @@ def conform(df: pd.DataFrame | None, name: str, *, _bad: dict | None = None):
         values = df[col] if col in df.columns else None
         if values is not None and isinstance(values, pd.Series):
             values = values.reset_index(drop=True)
+        if values is not None and col in _CODES:
+            values = code_text(values, f"{name}.{col}")
         try:
             cols[col] = _column(kind, values, n, _bad, col)
         except (TypeError, ValueError) as e:

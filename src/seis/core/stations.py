@@ -32,7 +32,7 @@ import numpy as np
 import pandas as pd
 
 from seis.core import _warn
-from seis.core._checks import floats, require_columns
+from seis.core._checks import code_text, floats, require_columns
 from seis.core._keys import is_inventory, isin, keys
 from seis.core.times import _checked_ns, _scalar_ns
 from seis.warnings import (
@@ -160,7 +160,7 @@ def _all_rows(stations: StationsLike) -> pd.DataFrame:
             f"{type(stations).__name__} (read a file with seis.io.read_stations())"
         )
     for col in _CODES:
-        df[col] = df[col].astype(object).where(df[col].notna(), "").astype(str)
+        df[col] = code_text(df[col], f"stations.{col}")
     for col in ("latitude", "longitude", "elevation"):
         df[col] = floats(df[col], f"stations.{col}")
     depth = floats(df["depth"], "stations.depth")

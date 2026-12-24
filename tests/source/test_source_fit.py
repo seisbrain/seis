@@ -661,6 +661,12 @@ def test_fits_of_a_csv(tmp_path):
 
     assert len(found(fits)) == 2 * 2 * 8 and found(read) == found(fits)
     assert found(read)[0][0] == "XX.S000..HH"
+    # A location 00 must be read as text, as it goes into the catalog.
+    fits.assign(location="00").to_csv(tmp_path / "fits.csv", index=False)
+    with pytest.raises(ValueError, match=r"^fits\.location: must be text, got 0 "):
+        found(pd.read_csv(tmp_path / "fits.csv"))
+    read = pd.read_csv(tmp_path / "fits.csv", dtype={"location": str})
+    assert found(read)[0][0] == "XX.S000.00.HH"
 
 
 def test_spectral_magnitudes_warn_for_events_without_one():

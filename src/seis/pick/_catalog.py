@@ -16,7 +16,8 @@ import pandas as pd
 from seis._seis import pick as _pick
 from seis.core import _lanes, _objects, _warn
 from seis.core import tables as T
-from seis.core.select import _hints, phase_kind, pick_errors
+from seis.core._checks import code_text
+from seis.core.select import NSLC, _hints, phase_kind, pick_errors
 from seis.core.times import to_datetime64
 from seis.warnings import MissingWaveformWarning, PickSkippedWarning
 from seis.waveform._xcorr import CHANNELS
@@ -67,6 +68,8 @@ def _text(df: pd.DataFrame, name: str) -> np.ndarray:
     """Column ``name`` as str ("" where missing or absent), object array."""
     if name not in df:
         return np.full(len(df), "", dtype=object)
+    if name in NSLC:
+        return code_text(df[name], f"picks.{name}").to_numpy()
     return df[name].astype(object).where(df[name].notna(), "").astype(str).to_numpy()
 
 

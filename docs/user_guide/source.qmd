@@ -99,7 +99,7 @@ Outliers are left out parameter by parameter, so a fit can count in the Mw avera
 params.filter(regex=r"^event_id$|^n_stations$|_count$|_stations$")
 ```
 
-To choose the fits yourself, leave out rows of the table before you average: `source.source_parameters(fits[fits.snr >= 5])`. A table that you wrote to CSV needs `pd.read_csv(path, dtype={"location": str})`, or a location code of 00 comes back as 0.
+To choose the fits yourself, leave out rows of the table before you average: `source.source_parameters(fits[fits.snr >= 5])`. A table that you wrote to CSV needs `pd.read_csv(path, dtype={"location": str})`: a location code of 00 comes back as 0 otherwise, which `spectral_magnitudes` refuses.
 
 Write the averages into the catalog as `Mw` and `Me` magnitudes, with a station magnitude per fit and its weight in the average. To leave out events, leave out their fits:
 

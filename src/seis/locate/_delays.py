@@ -15,7 +15,7 @@ from collections.abc import Collection, Sequence
 import numpy as np
 import pandas as pd
 
-from seis.core._checks import floats, require_columns
+from seis.core._checks import code_text, floats, require_columns
 
 _COLUMNS = {"p_delay": "P", "s_delay": "S"}
 
@@ -48,7 +48,8 @@ def check_delays(
             s = p if vp_vs_ratio is None else vp_vs_ratio * p
             delays = delays.assign(p_delay=p, s_delay=s)
         require_columns(delays, ("network", "station", *_COLUMNS), "delays")
-        names = delays["network"] + "." + delays["station"]
+        codes = [code_text(delays[c], f"delays.{c}") for c in ("network", "station")]
+        names = codes[0] + "." + codes[1]
         delays = [
             (name, phase, delay)
             for column, phase in _COLUMNS.items()

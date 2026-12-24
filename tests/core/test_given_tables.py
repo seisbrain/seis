@@ -14,7 +14,7 @@ import pandas as pd
 import pytest
 
 import seis
-from seis import Inventory, core
+from seis import Inventory, catalog, core
 from seis.associate import _picks as associate
 from seis.associate.real import io as real
 from seis.core._relative import check_differential_times
@@ -26,6 +26,7 @@ from seis.pick._catalog import pick_labels
 from seis.simulate.specfem2d.core import _stations
 from seis.source.hash._catalog import _sp_rows
 from seis.source.isola._catalog import check_station_settings
+from seis.warnings import DataSkippedWarning
 from seis.waveform._window import _pick_table
 
 
@@ -228,3 +229,91 @@ def test_a_time_of_every_kind_of_table():
             read(day)
         assert "." not in name or str(error.value).startswith(f"{name}: ")
         silent(read, right)
+
+
+# ------------------------------------------------------- tables of events
+
+#: Four events in California, as a user has them.
+EVENTS = pd.DataFrame(
+    {
+        "event_id": ["a", "b", "c", "d"],
+        "time": pd.date_range("2024-01-01", periods=4, freq="h"),
+        "latitude": [37.1, 37.2, 37.3, 37.4],
+        "longitude": -119.5,
+        "depth": [7850.0, 12300.0, 9000.0, 10000.0],
+        "magnitude": [2.0, 1.1, 1.7, 2.4],
+    }
+)
+PICKS = pd.DataFrame(
+    {
+        "event_id": ["a", "b", "c"],
+        "station": "S",
+        "phase_hint": "P",
+        "time": EVENTS["time"][:3] + pd.Timedelta(seconds=5),
+    }
+)
+
+
+def one_warning(category, message: str, call, *args, **kwargs):
+    """What ``call`` returns, after this one warning."""
+    with pytest.warns(category, match=f"^{re.escape(message)}$") as record:
+        out = call(*args, **kwargs)
+    assert len(record) == 1
+    return out
+
+
+def test_columns_that_no_table_has():
+    names = {"latitude": "lat", "longitude": "lon", "magnitude": "mag"}
+    slip = {"events": EVENTS.rename(columns=names)}
+    left_out = "are not columns of this table and are left out"
+    message = f"events: columns ['lat', 'lon', 'mag'] {left_out}"
+    tables = one_warning(DataSkippedWarning, message, core.to_tables, slip)
+    assert not len(tables.origins) and not len(tables.magnitudes)
+    slip["picks"] = PICKS.rename(columns={"phase_hint": "phase"})
+    message = f"{message}; picks: columns ['phase'] {left_out}"
+    one_warning(DataSkippedWarning, message, core.EventTables, **slip)
+
+    tables = silent(core.to_tables, {"events": EVENTS, "picks": PICKS})
+    # Tables that seis made, whatever a program or a user adds to them.
+    more = {name: df.assign(mine=1) for name, df in tables.as_dict().items()}
+    silent(core.to_tables, more)
+    silent(tables.replace, **more)
+    silent(core.to_tables, {"picks": more["picks"].drop(columns="event_id")[:0]})
+
+
+def test_columns_that_programs_add():
+    """The tables by event of the programs, joined to a user's events."""
+    rng, n = np.random.default_rng(1), 40
+    events = pd.DataFrame(
+        {
+            "event_id": [f"smi:local/{k}" for k in range(n)],
+            "time": pd.date_range("2024-01-01", periods=n, freq="D"),
+            "latitude": rng.normal(37.0, 0.01, n),
+            "longitude": rng.normal(-119.5, 0.01, n),
+            "depth": rng.normal(8000.0, 500.0, n),
+            "magnitude": rng.exponential(0.4, n) + 1.0,
+        }
+    )
+    given = {"events": events}
+    errors = {"horizontal_uncertainty": 100.0, "depth_uncertainty": 100.0}
+    planes = {"max_separation": 5000.0, "n_trials": 5, **errors}
+    region = [(36.5, -120.0), (36.5, -119.0), (37.5, -119.0), (37.5, -120.0)]
+    parameters = {
+        **{"background_rate": 1.0, "k": 0.1, "alpha": 1.5, "c": 600.0, "p": 1.1},
+        **{"tau": 1e8, "d": 1e6, "gamma": 1.2, "q": 1.7, "b_value": 1.0},
+        "reference_magnitude": 1.0,
+    }
+    with warnings.catch_warnings():  # (of what so few events can tell)
+        warnings.simplefilter("ignore")
+        joined = [
+            catalog.decluster(given),
+            catalog.event_planes(given, **planes),
+            catalog.fault_planes(given, **planes)[1],
+            catalog.fit_etas(given, 1.0, region)[1],
+        ]
+    for rows in joined:
+        assert len(rows) and len(rows.columns) > 2
+        silent(core.to_tables, {"events": events.merge(rows, on="event_id")})
+    days = "2024-01-01", "2024-02-01"
+    _, parents = catalog.simulate_etas(parameters, region, *days, seed=1)
+    silent(core.to_tables, {"events": parents})

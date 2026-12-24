@@ -416,6 +416,75 @@ SCHEMAS = MappingProxyType(
 #: Table names, in the order of `SCHEMAS`.
 TABLES = tuple(SCHEMAS)
 
+#: Columns beside its own that a table of events, picks, ... of obsplus or of seis
+#: can have: they are left out without a warning. An events table can hold the
+#: origins and magnitudes too.
+MORE_COLUMNS = MappingProxyType(
+    {
+        "events": (
+            *ORIGIN_SCHEMA,
+            "magnitude",
+            "magnitude_type",
+            # obsplus.events_to_df()
+            "duration_magnitude",
+            "local_magnitude",
+            "moment_magnitude",
+            "p_phase_count",
+            "p_pick_count",
+            "s_phase_count",
+            "s_pick_count",
+            "station_count",
+            "stations",
+            "updated",
+            "vertical_uncertainty",
+            # seis.catalog.decluster()
+            "cluster_id",
+            "is_mainshock",
+            "nearest_neighbor_distance",
+            "parent_event_id",
+            "rescaled_distance",
+            "rescaled_time",
+            # seis.catalog.event_planes() and fault_planes()
+            "dip",
+            "membership",
+            "n_events",
+            "normal_uncertainty",
+            "planarity",
+            "plane_fraction",
+            "plane_id",
+            "strike",
+            # seis.catalog.fit_etas() and simulate_etas()
+            "background_probability",
+            "expected_aftershocks",
+            "is_background",
+            "n_aftershocks",
+            "parent_probability",
+            # seis.locate.growclust.io.read_catalog()
+            "catalog_depth",
+            "catalog_latitude",
+            "catalog_longitude",
+            "event_number",
+            "n_pairs",
+            "relocated",
+            "rms_p",
+            "rms_s",
+        ),
+        # obsplus.picks_to_df(), arrivals_to_df(), amplitudes_to_df() and
+        # magnitudes_to_df()
+        "picks": ("event_time", "seed_id"),
+        "arrivals": (
+            "channel",
+            "location",
+            "network",
+            "origin_time",
+            "seed_id",
+            "station",
+        ),
+        "amplitudes": ("event_time", "seed_id"),
+        "magnitudes": ("event_time", "seed_id"),
+    }
+)
+
 
 #: Allowed values of the enumerated text columns: the QuakeML enumerations
 #: as obsplus's pydantic schema spells them (a test keeps them equal to its
@@ -575,6 +644,7 @@ __all__ = [
     "EVENT_SCHEMA",
     "FOCAL_MECHANISM_SCHEMA",
     "MAGNITUDE_SCHEMA",
+    "MORE_COLUMNS",
     "NAMESPACE",
     "OBJECT_CLASSES",
     "ORIGIN_SCHEMA",

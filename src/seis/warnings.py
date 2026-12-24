@@ -87,8 +87,8 @@ class FileSkippedWarning(SkippedWarning):
 class DataSkippedWarning(SkippedWarning):
     """
     Other data left out: differential times, polarities and amplitude ratios,
-    periods of a dispersion curve, phases a model cannot have, or objects of a
-    catalog that repeat an id.
+    periods of a dispersion curve, phases a model cannot have, objects of a
+    catalog that repeat an id, or columns that no event table has.
     """
 
 

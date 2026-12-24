@@ -94,6 +94,7 @@ from seis.core._keys import (
 )
 from seis.core._schema import (
     ENUMS,
+    MORE_COLUMNS,
     OBJECT_CLASSES,
     SCHEMAS,
     TABLES,
@@ -279,6 +280,12 @@ class EventTables:
     ValueError
         If a column cannot take its schema dtype or an enumerated column holds
         a value that is not allowed.
+
+    Warns
+    -----
+    DataSkippedWarning
+        For the columns of your own tables that no table has (``lat``), which
+        are left out.
 
     Examples
     --------
@@ -749,6 +756,7 @@ def _normalize(
     """The tables of ``frames`` normalized and their links checked; those
     named in ``kept`` already follow the schemas (`EventTables.replace()`)
     and are not conformed again."""
+    given = {n: df for n, df in frames.items() if df is not None and n not in kept}
     # The table that has the coordinates.
     places = "events" if frames.get("origins") is None else "origins"
     frames = _derive_from_summary(dict(frames))
@@ -779,7 +787,30 @@ def _normalize(
     out = _finish(out, bad)
     for name, column in PREFERRED.items():
         out[name] = _set_preferred(out[name], out["events"], column)
+    plain = {n: df for n, df in given.items() if len(df) and not _is_own(df, n)}
+    _warn_unknown_columns(plain)
     return out
+
+
+def _is_own(df: pd.DataFrame, name: str) -> bool:
+    """Whether seis made the table ``name``: it has every column then (a picker's
+    has no ``event_id``), and a user's table does not."""
+    return SCHEMAS[name].keys() - {"event_id"} <= set(df.columns)
+
+
+def _warn_unknown_columns(plain: Mapping[str, pd.DataFrame]) -> None:
+    """One warning of the columns of a user's tables that the tables don't have:
+    ``lat`` for ``latitude``, or ``phase`` for ``phase_hint``."""
+    found = []
+    for name, df in plain.items():
+        known = {*SCHEMAS[name], *MORE_COLUMNS.get(name, ())}
+        if unknown := [str(c) for c in df.columns if c not in known]:
+            found.append(
+                f"{name}: columns {unknown} are not columns of this table and are "
+                "left out"
+            )
+    if found:
+        _warn.warn(DataSkippedWarning, "; ".join(found))
 
 
 def _fill_arrival_events(arrivals: pd.DataFrame, origin_frames: list) -> pd.DataFrame:
@@ -1071,9 +1102,9 @@ def to_tables(obj, *, read_picks: bool = True) -> EventTables:
         table names to DataFrames (normalized; e.g. ``{"events":
         obsplus.events_to_df(cat), "picks": obsplus.picks_to_df(cat)}``, where
         an ``events_to_df``-style events table also gives the origins and
-        magnitudes), a pydantic Catalog or Event, or an ObsPy Catalog
-        or Event (read directly, without obsplus extractors; the input is
-        never modified).
+        magnitudes; `EventTables` says what is checked), a pydantic Catalog
+        or Event, or an ObsPy Catalog or Event (read directly, without
+        obsplus extractors; the input is never modified).
     read_picks : bool, default True
         False is for programs that read no picks (e.g. ones that take their
         data from differential time tables): the tables ``picks``,

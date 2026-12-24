@@ -99,9 +99,9 @@ def warn_cut(magnitudes: np.ndarray, lowest: float, magnitude_bin: float) -> Non
         warn(
             RiskySettingWarning,
             f"no magnitude is just below {lowest:g}, the centre of the lowest bin: "
-            "half of that bin is missing and b is too small. Give completeness_magnitude="
-            f"{lowest + magnitude_bin:g}, or the rounding of the magnitudes as "
-            "magnitude_bin (0.01 for two decimals, 0 for none)",
+            "half of that bin is missing and b is too small. Give "
+            f"completeness_magnitude={lowest + magnitude_bin:g}, or the rounding of "
+            "the magnitudes as magnitude_bin (0.01 for two decimals, 0 for none)",
         )
 
 

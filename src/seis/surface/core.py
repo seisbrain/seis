@@ -562,6 +562,7 @@ def measure_dispersion(
         curves.append(curve)
         if not curve.settled:
             unsettled.append(f"{record.source_seed_id} {record.seed_id}".strip())
+    table = _measurement.result(found.table, wave, asked, curves)
     left = np.array([curve.why for curve in curves])
     _left_out(
         left.size,
@@ -576,7 +577,15 @@ def measure_dispersion(
         noun="curve(s)",
         count=len(unsettled),
     )
-    return _measurement.result(found.table, wave, asked, curves)
+    if not lags:
+        _warn.warn_events(
+            sw.PoorFitWarning,
+            "whose wave is measured for more than one event; keep only the rows of "
+            "the event it is from",
+            _measurement.shared_waves(found.table, table),
+            noun="record(s)",
+        )
+    return table
 
 
 @cite("dziewonski1969", "herrmann1973")

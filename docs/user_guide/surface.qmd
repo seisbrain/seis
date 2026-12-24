@@ -224,6 +224,7 @@ A period that can't be trusted has no row. Each option that leaves periods out h
 - **Ask for periods 20 % apart or more** if the curve goes into an inversion. The filters of closer ones overlap, so their errors are alike, and the inversion then states uncertainties that are too small.
 - **See where a curve ends.** Two modes that arrive together make one wave of neither velocity, so the curve ends there, whatever the options ([why](../about/surface.qmd#measuring-a-curve)). `guide` picks a mode only where it arrives apart.
 - **Compare several earthquakes.** Where a source sends out few waves of a period, its curve can be off by up to half a period of time.
+- **Look for a `PoorFitWarning`** if events follow each other within minutes. Each gets the strongest wave that arrives while its own can, so one wave may be measured for two events. The velocities of one of them are then wrong, by 20 to 30 % for events 30 s apart at 400 km. The warning names the record and the events. Keep only the rows of the event that sent the wave, mostly the larger one.
 
 ## Measure curves from noise
 

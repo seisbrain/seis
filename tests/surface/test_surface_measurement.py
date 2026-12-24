@@ -225,6 +225,33 @@ def test_one_record_of_many_events(earthquakes, measured):
     assert got.event_id.tolist() == want.event_id.tolist()
 
 
+@pytest.mark.parametrize("later, size", [(30, 0.0), (90, 0.5)])
+def test_one_wave_of_two_events_is_named(truth, later, size):
+    """A second event 30 s later, whose waves the record doesn't show: that of the
+    first is measured for both. With a wave of its own, 90 s later, each has the
+    right one, though the first event's window holds both."""
+    x = pulse(truth, 400e3, first=-600)
+    call = event_at(S=400e3)
+    time = ORIGIN + np.array([0, later], "timedelta64[s]")
+    events = pd.DataFrame({"event_id": ["a", "b"], "time": time})
+    call["catalog"] = {"events": events.assign(latitude=0.0, longitude=0.0)}
+    x = record(x + size * np.roll(x, later), start=-600)
+    with warnings.catch_warnings(record=True) as said:
+        warnings.simplefilter("always")
+        # (a period asked for twice is no second event)
+        got = surface.measure_dispersion(x, [*PERIODS, 10.0, 10.0], **call)
+    first, second = (errors(got[got.event_id == e], truth)[0] for e in "ab")
+    assert len(first) > 5 and np.abs(first).max() < 0.02
+    if size:
+        assert not said
+        assert len(second) > 5 and np.abs(second).max() < 0.02
+    else:
+        assert len(second) > 5 and second.min() > 0.2
+        assert [w.category for w in said] == [sw.PoorFitWarning]
+        assert str(said[0].message).startswith("1 record(s) whose wave is measured for")
+        assert str(said[0].message).endswith(": XX.S..HHZ (a, b)")
+
+
 def test_a_real_earthquake():
     """The curves of the 2011 Mineral, Virginia, earthquake (Mw 5.8) at COWI,
     Wisconsin, 1300 km away, against those of a published model of the region:
@@ -739,8 +766,10 @@ def test_a_record_of_no_event_is_named(truth, n_events):
     with pytest.warns() as said:
         got = surface.measure_dispersion(records, [10.0, 15.0, 20.0], **call)
     assert set(got.seed_id) == {"XX.A..HHZ"} and len(got) == 3 * n_events
-    # (the station without coordinates is in a warning of its own)
-    station, short = (str(w.message) for w in said)
+    # (the station without coordinates is in a warning of its own,
+    # and so is that both events have the wave of XX.A)
+    station, short, *shared = (str(w.message) for w in said)
+    assert len(shared) == n_events - 1
     assert "XX.C" in station and short.endswith(": XX.B..HHZ")
     assert short.startswith("1 of 2 record(s) hold the surface waves of no event; they")
     lags = correlations(np.stack([x, x])[:, 500:750], first=-100)

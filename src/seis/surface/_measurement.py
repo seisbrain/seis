@@ -637,3 +637,16 @@ def result(records, wave: str, periods, curves) -> pd.DataFrame:
             "cycles_settled": settled | (kind == 0),
         }
     )
+
+
+def shared_waves(records, curves) -> list[str]:
+    """The records in which one wave is measured for several events, with these: at
+    one period it arrives less than a period apart."""
+    rows = curves.drop_duplicates(["record", "period"])
+    rows = rows.join(records[["lane", "start"]], on="record")
+    rows["arrival"] = rows["distance"] / rows["velocity"] - rows["start"]
+    rows = rows.sort_values(["lane", "period", "arrival"])
+    near = rows.groupby(["lane", "period"])["arrival"].diff() < rows["period"]
+    rows = rows[near | near.shift(-1, fill_value=False)].sort_index()
+    events = rows.groupby(["lane", "seed_id"])["event_id"].unique()
+    return [f"{name} ({', '.join(ids)})" for (_, name), ids in events.items()]

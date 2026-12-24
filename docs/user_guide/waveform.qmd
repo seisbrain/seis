@@ -211,7 +211,7 @@ print("arrivals (s):", peak, "true:", along[[10, 20, 30]] / 400.0)
   )
   ```
 
-- **Gaps:** leave them open rather than filling them with zeros. `chunk` leaves out the windows that they fall in.
+- **Gaps:** leave them open rather than filling them with zeros. `chunk` leaves out the windows that they fall in, and a last one that isn't full; `keep_partial=True` keeps what there is of them.
 - **`water_level` of `whiten`** is relative to the loudest channel of the patch. Use it before `concatenate`, or not at all.
 - **Memory:** a window holds the square of the number of channels times the number of lags. An hour of 100 stations at 20 Hz, up to 60 s, takes about 0.8 GB in float32 and 1.1 GB in float64: give the records as float32. With all lags the result alone would take 6 GB.
 - **Phase correlation** compares the phases alone, without `whiten` and `normalize` [@schimmel1999; @ventosa2019]: correlate the two parts of the phase and add them.

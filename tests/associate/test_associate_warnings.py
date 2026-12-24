@@ -56,7 +56,7 @@ class TestOcto:
         _, said = run(octo.associate, picks, ds.inventory, V, max_depth=15e3)
         assert said.pop(SearchEdgeWarning).startswith(
             "5 of 5 events are at the bottom of the depths searched (15000 m below "
-            "sea level): they may be deeper"
+            "sea level): they may be deeper, with wrong epicentres too, or false"
         )
         assert said == {}
 
@@ -90,7 +90,7 @@ class TestReal:
         np.testing.assert_allclose(out.origins["depth"], 12e3, atol=0.1)
         message = said.pop(SearchEdgeWarning)
         assert message.startswith("5 of 5 events are at the bottom")
-        assert message.endswith("Give a larger max_depth")
+        assert message.endswith("Try a larger max_depth")
 
     def test_events_below_the_deepest_node(self):
         """Without the relocation the search ends there, not at ``max_depth``."""

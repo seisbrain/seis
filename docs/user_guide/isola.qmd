@@ -104,7 +104,7 @@ The model is a table of layers with density and Q: the columns `depth` (or `top`
 | `mode` | `"deviatoric"` | What the tensor can be: `"full"`, `"deviatoric"`, `"double_couple"`, or `"fixed"` with the strike, dip and rake of the setting `mechanism`. |
 | `covariance` | `"none"` | How the noise is described, [below](#noise). |
 | `store` | None | [Green's functions computed before](#store), in place of the model. |
-| `station_settings` | None | The stations to use, below. |
+| `station_settings` | None | The stations to use, below; all others are left out. |
 | `seed` | 0 | Seed of the random numbers. |
 
 - **Mines, volcanoes and explosions** need `mode="full"`. The default has no change of volume: it gives even a collapse as a tensor without one, which can look like a clean double couple. Compare the variance reductions of the two modes: only a clear gain speaks for a change of volume.
@@ -134,7 +134,7 @@ They are the lowest of five bands that found 11 of 12 mechanisms to 12° or bett
 | Table | What is new for each event |
 |---|---|
 | `focal_mechanisms` | A preferred row: `strike_1`, `dip_1`, `rake_1` and those of plane 2, the axes, `waveform_ids` (the channels used), `comments`, and `moment_tensor`, a tuple of one tensor |
-| `origins` | The centroid (`origin_type` `"centroid"`), its place and time, `depth_uncertainty` and `time_uncertainty`; not preferred |
+| `origins` | The centroid (`origin_type` `"centroid"`), its place and time, `depth_uncertainty` and `time_uncertainty`; not preferred, unless you set the `preferred_origin_id` of `events` to it |
 | `magnitudes` | `mag`, of type `Mw`, and `mag_uncertainty`; preferred if the event had no preferred magnitude |
 
 - **Moment tensor:** `mt.tensor.m_rr`, `m_tt`, `m_pp`, `m_rt`, `m_rp`, `m_tp` (N·m; [Conventions](../about/conventions.qmd)) with `mt.tensor.m_rr_errors.uncertainty` and so on, `mt.scalar_moment`, the shares `mt.double_couple`, `mt.clvd` and `mt.iso`, and `mt.variance_reduction` (%).
@@ -159,9 +159,32 @@ A good fit and small uncertainties do not show an error of the model or of a sta
 
 None of these gave a warning. So:
 
-- **Repeat the inversion with other models**, 5 to 10 % slower and faster, and take the spread as the uncertainty. The stated ones are of the noise alone: with a model 5 to 10 % and an epicenter 4 km off, the true errors were 6 times the stated ones with the default covariance and 34 times with `"noise"`.
+- **Repeat the inversion with other models**, 5 to 10 % slower and faster, and take the spread as the uncertainty, and the model that fits best as the result: 99 % of the variance is explained by a model 4 % too fast as well. The stated uncertainties are of the noise alone: with a model 5 to 10 % and an epicenter 4 km off, the true errors were 6 times the stated ones with the default covariance and 34 times with `"noise"`.
 - **A part that is no double couple** means nothing until other models give it too.
-- **A station whose fit is below 0, where that of all together is good, contradicts the solution** (in an event lost in noise many are): look at its components, leave it out by `station_settings` and see whether the mechanism moves. With the vertical of one station reversed, or its north and east exchanged, that station was below 0 in half of 480 runs and the worst in 9 of 10; the other stations never were below 0. These events, too, had Mw 4.0.
+- **A station whose fit is below 0, where that of all together is good, contradicts the solution** (in an event lost in noise many are): look at its components, leave it out by `station_settings` and see whether the mechanism moves. With the vertical of one station reversed, or its north and east exchanged, that station was below 0 in half of 480 runs and the worst in 9 of 10; the other stations never were below 0. These events, too, had Mw 4.0. A station well below the others, such as 60 % where they have more than 90 %, may have a dead channel: look at its records.
+
+### Plot the fit {#plot}
+
+`greens.seismograms` makes the seismograms of a result. In the band of the inversion, records black and seismograms red:
+
+```{python}
+#| code-fold: true
+#| code-summary: "Plot code"
+#| fig-alt: "Twelve small panels, a station in each row and Z, N and E in the columns: the red seismograms lie on the black records."
+import matplotlib.pyplot as plt
+
+made = greens.seismograms(store, out, stations, quantity="velocity")
+fig, axes = plt.subplots(len(stations), 3, figsize=(8, 5), sharex=True, layout="constrained")
+for row, station in zip(axes, stations["station"]):
+    for ax, component in zip(row, "ZNE"):
+        for spool, style in ((records, "k-"), (made, "r--")):
+            patch = spool.select(station=station, channel=f"*{component}").pass_filter(time=(0.02, 0.1))[0]
+            seconds = (patch.get_array("time") - t0) / np.timedelta64(1, "s")
+            ax.plot(seconds, patch.data[0], style, linewidth=1)
+        ax.set(xlim=(0, 100), yticks=[], title=f"{station} {component}")
+fig.supxlabel("Time after the catalog's origin time (s)")
+plt.show()
+```
 
 ## Compute the Green's functions once {#store}
 
@@ -181,7 +204,7 @@ If a store of distant stations and high frequencies is too large to compute, an 
 
 ## Describe the noise {#noise}
 
-`covariance` decides how samples count, and how large the stated uncertainties are. The default, `"none"`, weighs every sample alike, by the largest one of the farthest station: its uncertainties are a rough guide. `"noise"` measures the noise in the records before the event, over four times `window_length` (the setting `noise_length`; stations without them are left out): its uncertainties are the best, 1 to 1.4 times too small. It is slow for windows of many samples: resample records of a high rate first. [Three others](#residuals) take the noise from the residuals.
+`covariance` decides how samples count, and how large the stated uncertainties are. The default, `"none"`, weighs every sample alike, by the largest one of the farthest station: its uncertainties are a rough guide, and smaller for a higher sampling rate, as every sample counts as a measurement of its own. `"noise"` measures the noise in the records before the event, over four times `window_length` (the setting `noise_length`; stations without them are left out): its uncertainties of the noise are the best, 1 to 1.4 times too small if the model is right. It is slow for windows of many samples: resample records of a high rate first. [Three others](#residuals) take the noise from the residuals.
 
 ## Settings {#settings}
 

@@ -233,6 +233,10 @@ def run(
         pick=out["assignment_pick"],
         residual=out["assignment_residual"],
     )
+    squares = np.bincount(
+        out["assignment_event"], out["assignment_residual"] ** 2, len(origins)
+    )
+    origins = origins.assign(standard_error=np.sqrt(squares / out["n_picks"]))
     return T.new_events("octo", origins, prepared.picks, **arrivals)
 
 

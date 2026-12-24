@@ -367,7 +367,9 @@ def _check_metres(vp: np.ndarray, name: str = "velocity_model.vp") -> None:
     """Refuse P velocities that are all below 50: km/s, not m/s. None, or one
     that is not positive, is another fault, which the caller refuses."""
     if vp.size and vp.min() > 0 and (fastest := vp.max()) < _SLOWEST_VP:
-        raise ValueError(f"{name}: must be in m/s, got at most {fastest:g} (km/s?)")
+        raise ValueError(
+            f"{name}: must be in m/s (and depths in m), got at most {fastest:g} (km/s?)"
+        )
 
 
 def _check_density(density: np.ndarray, name: str = "density") -> None:

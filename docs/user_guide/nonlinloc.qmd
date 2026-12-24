@@ -36,7 +36,7 @@ Files too: `nll.locate(sio.read_events("picks.xml"), sio.read_stations("stations
 
 ## Read the results
 
-- **Origin** (new, preferred): the most probable time and place, `time_uncertainty` and `depth_uncertainty` (one standard deviation), and the 68 % ellipse and ellipsoid (m); `horizontal_uncertainty` is the longer half-axis of the ellipse.
+- **Origin** (new, preferred): the most probable time and place, `time_uncertainty` and `depth_uncertainty` (one standard deviation), and the 68 % ellipse and ellipsoid (m); `horizontal_uncertainty` is the longer half-axis of the ellipse, 1.5 standard deviations (Hypoinverse's is one).
 - **Quality:** phase and station counts, `standard_error` (RMS, s), gaps, station distances (degrees). `used_phase_count` counts every pick that took part, outliers too.
 - **Arrivals:** linked to picks, with residual, posterior weight, distance, azimuth (to the station), take-off angle and the ray's `takeoff_azimuth`, which HASH uses.
 - **Comments:** of an origin, the Vp/Vs of its picks and whether its depth may be at the top of the search; of an event that was not located, why.
@@ -233,7 +233,7 @@ from_files = nll.locate(catalog, stations, model, **options)
 os.chdir(home)
 ```
 
-`nll.io.write_obs(catalog, stations, "picks.obs")` writes the picks that `locate` uses. Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-files).
+`nll.io.write_obs(catalog, stations, "picks.obs")` writes the picks that `locate` uses, with the labels `NETWORK_STATION_LOCATION`, or the plain station codes if neither picks nor stations name a network; `sio.read_events("picks.obs")` reads such a file. Every reader and writer: [NonLinLoc files](../reference/index.qmd#nonlinloc-files).
 
 ## Coming from NonLinLoc
 

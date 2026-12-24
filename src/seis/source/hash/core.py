@@ -291,9 +291,9 @@ def _failure(out: dict, i, options: dict) -> str:
         text += f", {n} of min_picks {options['min_picks']}" if n else ", none"
     elif code == 2:
         text += (
-            f"; azimuthal gap {out['azimuthal_gap'][i]:.9g} deg "
+            f"; azimuthal gap {out['azimuthal_gap'][i]:.4g} deg "
             f"(max_azimuthal_gap {options['max_azimuthal_gap']:g}), "
-            f"takeoff gap {out['takeoff_gap'][i]:.9g} deg "
+            f"takeoff gap {out['takeoff_gap'][i]:.4g} deg "
             f"(max_takeoff_gap {options['max_takeoff_gap']:g})"
         )
     return text

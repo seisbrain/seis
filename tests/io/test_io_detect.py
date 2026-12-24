@@ -220,17 +220,21 @@ def test_formats_table():
     assert df["name"].tolist() == [f.name for f in _registry.all_formats()]
     assert set(sio.formats("events")["name"]) == {
         "quakeml",
+        "nonlinloc.obs",
         "hash.fpfit_phase",
         "hash.scedc_phase",
     }
     assert set(sio.formats("grid")["name"]) == {"netcdf", "zarr", "nonlinloc.grid"}
     # (hypoDD.inp only by name: its model section is not a model file;
-    # TauP's models by extension; GrowClust's is a plain table of numbers)
+    # TauP's models and NonLinLoc's phase files by extension, as NonLinLoc's
+    # reader passes over the lines of other files; GrowClust's is a plain
+    # table of numbers)
     assert df.loc[~df["detect"], "name"].tolist() == [
         "growclust.vzmodel",
         "hypodd.inp",
         "taup.nd",
         "taup.tvel",
+        "nonlinloc.obs",
     ]
     assert set(KINDS) == {k for kinds in df["reads"] for k in kinds}
     with pytest.raises(ValueError, match="kind: must be one of"):

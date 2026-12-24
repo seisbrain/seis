@@ -114,7 +114,7 @@ def test_the_number_of_dimensions(data):
     whole = dh.make(ex.catalog, records, min_cc=0.3, energy=1.0)
     assert (whole.table["n_dimensions"] == whole.table["n_events"]).all()
     assert whole.table["energy_captured"].to_numpy() == pytest.approx(1.0)
-    single = dh.make(ex.catalog, records, min_cc=0.9999)
+    single = dh.make(ex.catalog, records)  # (the default)
     assert (single.table["n_dimensions"] == 1).all() and len(single.table) == 24
 
 
@@ -220,7 +220,7 @@ def test_picks_far_off_are_lined_up_along_a_chain_of_events():
     order = picks["time"].groupby(picks["event_id"]).transform("min")
     late = pd.to_timedelta(0.4 * (order.rank(method="dense") - 4.5), unit="s")
     catalog = ex.catalog.replace(picks=picks.assign(time=picks["time"] + late))
-    made = dh.make(catalog, records, max_lag=0.5)
+    made = dh.make(catalog, records, max_lag=0.5, min_cc=0.5)
     assert made.table["n_events"].tolist() == whole.table["n_events"].tolist() == [8]
     shift = made.events["time"].to_numpy() - whole.events["time"].to_numpy()
     assert np.ptp(shift) <= np.timedelta64(50, "ms")
@@ -249,7 +249,7 @@ def test_order_and_kind_of_input_change_nothing(data, detections):
     backwards = seis.spool(patches[::-1])
 
     def run(catalog, waveforms):
-        made = dh.make(catalog, waveforms, waveforms)
+        made = dh.make(catalog, waveforms, waveforms, min_cc=0.5)
         return made, detect.scan(waveforms, made)
 
     made, found = run(shuffled, backwards)
@@ -257,7 +257,7 @@ def test_order_and_kind_of_input_change_nothing(data, detections):
     pd.testing.assert_frame_equal(found, detections, check_exact=True)
     # ObsPy's objects, and detections in another order.
     stream = records.to_obspy()
-    made = dh.make(to_catalog(ex.catalog), stream)
+    made = dh.make(to_catalog(ex.catalog), stream, min_cc=0.5)
     pd.testing.assert_frame_equal(made.table.iloc[:, :8], detectors.table.iloc[:, :8])
     events = detect.associate(detections, detectors)
     mixed = detections.iloc[rng.permutation(len(detections))]
@@ -464,7 +464,7 @@ def test_overlapping_events_where_two_parts_meet():
 def test_no_two_detections_at_the_same_sample(data):
     """Of several detectors the best counts, however close detections may be."""
     ex, records, _ = data
-    single = dh.make(ex.catalog, records, min_cc=0.9999)
+    single = dh.make(ex.catalog, records)
     found = detect.scan(records, single, min_separation=0.0)
     assert len(found) > 24
     assert not found.duplicated(["station", "time"]).any()
@@ -591,7 +591,7 @@ def test_an_archive_longer_than_a_day_gives_its_noise_in_parts(data):
 def test_events_without_magnitudes_or_origins(data, detections):
     ex, records, _ = data
     bare = ex.catalog.replace(magnitudes=ex.catalog.magnitudes.iloc[:0])
-    made = dh.make(bare, records, records)
+    made = dh.make(bare, records, records, min_cc=0.5)
     found = detect.scan(records, made)
     pd.testing.assert_series_equal(found["time"], detections["time"])
     assert found[["magnitude", "magnitude_uncertainty"]].isna().all(axis=None)

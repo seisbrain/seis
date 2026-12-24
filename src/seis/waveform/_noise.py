@@ -151,7 +151,7 @@ def stack(
 ) -> Spool:
     """
     The mean of the correlations of many windows, pair by pair: of all, or of
-    those of each day or month.
+    those of each day or 30 days.
 
     Parameters
     ----------

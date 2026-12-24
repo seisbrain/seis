@@ -56,7 +56,7 @@ pub use kernel::Boundary;
 pub use model::Model;
 
 use integrate::{PairModel, Plan};
-use model::{Layer, insert, layer_index, slowest};
+use model::{Layer, insert, layer_index, same_depth, slowest};
 
 /// Errors of [`compute`].
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -348,12 +348,6 @@ pub struct Output {
     pub nfft: usize,
     /// The damping (1/s).
     pub alpha: f64,
-    /// Per depth pair, shape `(ns, nr)`: whether the low-frequency
-    /// wavenumber cap ends the sum below what the static displacement
-    /// needs, so that the static and the late displacement may be far off
-    /// (source and receiver at one depth under a free surface, or near it
-    /// with one of them on it; PORTING.md 16). Never with `legacy_hspec96`.
-    pub cap_limited: Vec<bool>,
 }
 
 fn check_request(req: &Request) -> Result<(), Error> {
@@ -402,21 +396,6 @@ fn check_request(req: &Request) -> Result<(), Error> {
 /// nothing).
 fn same_properties(a: &Layer, b: &Layer) -> bool {
     (a.a, a.b, a.rho, a.qa, a.qb) == (b.a, b.b, b.rho, b.qa, b.qb)
-}
-
-/// The layers with identical neighbours merged (a half-space that
-/// continues the layer above it stays a half-space).
-fn distinct_layers(layers: &[Layer]) -> Vec<Layer> {
-    let mut out: Vec<Layer> = Vec::with_capacity(layers.len());
-    for l in layers {
-        match out.last_mut() {
-            Some(last) if same_properties(last, l) => {
-                last.d = if l.d == 0.0 { 0.0 } else { last.d + l.d };
-            }
-            _ => out.push(*l),
-        }
-    }
-    out
 }
 
 /// The first P arrival (s) between depths `hs` and `hr` at distance `x`
@@ -629,31 +608,24 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
                 .into(),
         ));
     }
-    // the average thickness of the layers (`deep` of wvlimit): hspec96's
-    // is that of the model with every requested depth inserted, so that
-    // each trace depends on the other depths requested; seis's is that of
-    // the model's distinct layers
-    let deep = if params.legacy_hspec96 {
-        let mut all = base.clone();
-        for &d in sd.iter().chain(&rd) {
-            insert(&mut all, d);
-        }
-        all.iter().map(|l| l.d).sum::<f64>() / all.len() as f64
-    } else {
-        let distinct = distinct_layers(&base);
-        distinct.iter().map(|l| l.d).sum::<f64>() / distinct.len() as f64
-    };
+    // the average thickness of the layers with every requested depth
+    // inserted (`deep` of wvlimit), which ends the sums of legacy alone
+    let mut all = base.clone();
+    for &d in sd.iter().chain(&rd) {
+        insert(&mut all, d);
+    }
+    let deep = all.iter().map(|l| l.d).sum::<f64>() / all.len() as f64;
     // the depths (km) of the interfaces where a property changes, and of
-    // the boundaries that reflect
+    // the boundaries that reflect (true)
     let mut reflectors = Vec::new();
     let mut z = 0.0;
     if params.top_boundary != Boundary::Halfspace {
-        reflectors.push(0.0);
+        reflectors.push((0.0, true));
     }
     for w in base.windows(2) {
         z += w[0].d;
         if !same_properties(&w[0], &w[1]) {
-            reflectors.push(z);
+            reflectors.push((z, false));
         }
     }
     if params.bottom_boundary != Boundary::Halfspace {
@@ -671,7 +643,7 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
                 z * 1000.0
             )));
         }
-        reflectors.push(z);
+        reflectors.push((z, true));
     }
     let mut pairs = Vec::with_capacity(ns * nr);
     for &hs in &sd {
@@ -682,25 +654,32 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
             let ls = layer_index(&layers, hs);
             let lr = layer_index(&layers, hr);
             let z = (hs - hr).abs();
-            let paths: Vec<f64> = reflectors
-                .iter()
-                .map(|r| (hs - r).abs() + (hr - r).abs())
-                .collect();
-            // (a path is at least z; within rounding, a reflector is on the
-            // way)
-            let longer = |p: &f64| *p > z * (1.0 + 1e-9) + 1e-12;
+            let path = |r: f64| (hs - r).abs() + (hr - r).abs();
+            let shortest = |boundary: bool, at_depths: bool| {
+                reflectors
+                    .iter()
+                    .filter(|&&(r, b)| {
+                        b == boundary && (at_depths || !same_depth(r, hs) && !same_depth(r, hr))
+                    })
+                    .map(|&(r, _)| path(r))
+                    .fold(f64::INFINITY, f64::min)
+            };
+            // a reflector at either depth adds no path: the trend follows the
+            // direct wave with its reflection there. Between two of them the
+            // wave goes back and forth
+            let at = |h: f64| reflectors.iter().position(|&(r, _)| same_depth(r, h));
+            let between = match (at(hs), at(hr)) {
+                (Some(a), Some(b)) if a != b => 3.0 * z,
+                _ => f64::INFINITY,
+            };
             pairs.push(PairModel {
                 layers,
                 ls,
                 lr,
                 z,
-                reflector: paths.iter().copied().fold(f64::INFINITY, f64::min),
-                longer_reflector: paths
-                    .iter()
-                    .copied()
-                    .filter(longer)
-                    .fold(f64::INFINITY, f64::min),
-                on_reflector: paths.iter().any(|p| !longer(p)),
+                interface: shortest(false, false).min(between),
+                image: shortest(true, false),
+                nearest_interface: shortest(false, true),
             });
         }
     }
@@ -717,23 +696,24 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
             causal: params.causal_q,
             reference_frequency: params.reference_frequency,
             alpha,
+            static_ratio: if params.legacy_hspec96 {
+                f64::INFINITY
+            } else {
+                integrate::STATIC_RATIO
+            },
         },
         bounds: (params.top_boundary, params.bottom_boundary),
-        cap_wavenumbers: !params.legacy_hspec96,
-        one_depth_trends: !params.legacy_hspec96,
+        legacy: params.legacy_hspec96,
     };
-    let cap_limited = pairs
-        .iter()
-        .map(|pm| integrate::cap_limited(&plan, pm))
-        .collect();
     // per wavenumber: the layer matrices and a Bessel sum per distance
-    let layers = pairs.iter().map(|p| p.layers.len()).sum::<usize>() as f64 / npairs;
-    let work = integrate::work(&plan, n2) * (layers + nd as f64);
+    let work = integrate::work(&plan, n2);
     if work > MAX_WORK {
         return Err(Error::Input(format!(
             "the request needs about {work:.1e} wavenumber evaluations (at most \
              {MAX_WORK:.0e}): lower max_frequency or the distances, raise the slowest \
-             velocity, or split the request"
+             velocity, or split the request. If source and receiver are both within tens \
+             of metres of the surface or a layer boundary, raise max_frequency or put the \
+             receiver at the surface"
         )));
     }
     let map: Vec<(usize, f64)> = req.components.iter().map(|c| c.cps_index()).collect();
@@ -838,7 +818,6 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
         xleng: xleng * 1000.0,
         nfft,
         alpha,
-        cap_limited,
     })
 }
 

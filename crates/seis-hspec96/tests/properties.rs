@@ -407,9 +407,39 @@ fn bad_requests_are_refused() {
     assert!(compute(&raised, &at_top, &params).is_ok());
 }
 
-/// Pairs close in depth sum like a pair at the same depth: the wavenumber
-/// cap at low frequency applies to both (a few metres apart, hspec96's
-/// limit 5 / depth reaches wavenumbers where the propagators are noise).
+/// The sum has converged at the default `xfac` (PORTING.md 17): moment
+/// tensors and forces of shallow sources under a surface receiver, in a
+/// band to 0.1 Hz.
+#[test]
+fn a_larger_xfac_changes_little() {
+    let of = |xfac: f64| {
+        let req = Request {
+            source_depths: &[600.0, 2000.0, 6000.0],
+            receiver_depths: &[0.0],
+            distances: &[10000.0, 30000.0],
+            dt: 2.0,
+            n: 100,
+            components: &Component::ALL,
+        };
+        let params = Params {
+            max_frequency: Some(0.1),
+            xleng: XLENG,
+            xfac,
+            ..Params::default()
+        };
+        compute(&crust(), &req, &params).unwrap().data
+    };
+    let (ours, larger) = (of(Params::default().xfac), of(12.0));
+    // per depth and distance: ten moment-tensor traces, then five of forces
+    for (a, b) in ours.chunks(1500).zip(larger.chunks(1500)) {
+        assert_close(&a[..1000], &b[..1000], 0.005);
+        assert_close(&a[1000..], &b[1000..], 0.002);
+    }
+}
+
+/// Pairs close in depth sum like a pair at the same depth (a few metres
+/// apart, the sum's end at 5 / depth reaches wavenumbers where the matrices
+/// of the lowest frequencies are noise; PORTING.md 9).
 #[test]
 fn close_depths_are_continuous() {
     let model = Model {
@@ -523,6 +553,8 @@ fn far_short_windows_in_a_crust_match_long_ones() {
             let kind = usize::from(comp.name().ends_with('F'));
             let a = &short.data[(d * nc + c) * 21..][..21];
             let b = &long.data[(d * nc + c) * 601..][..21];
+            // (f64::max drops a NaN)
+            assert!(a.iter().chain(b).all(|v| v.is_finite()));
             for (x, y) in a.iter().zip(b) {
                 err[kind] = err[kind].max((x - y).abs());
                 peak[kind] = peak[kind].max(y.abs());
@@ -572,4 +604,33 @@ fn windows_that_fill_their_period_keep_the_static() {
         let peak = a.iter().fold(0.0f64, |m, v| m.max(v.abs()));
         assert!((short.static_[c] - long.static_[c]).abs() <= 0.01 * peak);
     }
+}
+
+/// Each distance has its own end of the wavenumber sum, so another distance
+/// changes nothing (at the same `xleng` and FFT), also where the surface's
+/// image sets the end.
+#[test]
+fn another_distance_changes_nothing() {
+    let run = |distances: &[f64]| {
+        let req = Request {
+            source_depths: &[200.0],
+            receiver_depths: &[100.0],
+            distances,
+            dt: 0.5,
+            n: 100,
+            components: &Component::ALL,
+        };
+        let params = Params {
+            max_frequency: Some(0.5),
+            xleng: Some(200000.0),
+            vred: Some(f64::INFINITY),
+            ..Params::default()
+        };
+        compute(&crust(), &req, &params).unwrap()
+    };
+    let (alone, both) = (run(&[5000.0]), run(&[200.0, 5000.0]));
+    assert_eq!(alone.nfft, both.nfft);
+    let nc = Component::ALL.len();
+    assert_eq!(alone.static_, both.static_[nc..]);
+    assert_eq!(alone.data, both.data[nc * 100..]);
 }

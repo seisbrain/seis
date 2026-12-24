@@ -17,10 +17,6 @@ const RHO: f64 = 2700.0;
 /// extreme values.
 const TOLERANCE: f64 = 0.03;
 
-/// A known limit (component, check, the most it may be off): the error of
-/// today, recorded so that it cannot grow unnoticed.
-type Limit<'a> = (&'a str, &'a str, f64);
-
 /// The elementary source of a component: a moment tensor (NED) or a force
 /// (NED), and the receiver direction read (0 Z up, 1 R north, 2 T east).
 type Source = (Option<[[f64; 3]; 3]>, Option<[f64; 3]>, usize);
@@ -129,10 +125,10 @@ fn impulses(c: Component, x: [f64; 3]) -> [[f64; 3]; 2] {
     w
 }
 
-/// Every basis trace against the closed form, within `tolerance` but for
-/// the known `limits`: between P and S where they are a second apart or
+/// Every basis trace against the closed form, within `tolerance`:
+/// between P and S where they are a second apart or
 /// more, across both where they are closer, 2 s after S and the static.
-fn check(hs: f64, hr: f64, dist: f64, tolerance: f64, limits: &[Limit]) {
+fn check(hs: f64, hr: f64, dist: f64, tolerance: f64) {
     let model = Model {
         top: vec![0.0],
         vp: vec![VP],
@@ -253,13 +249,6 @@ fn check(hs: f64, hr: f64, dist: f64, tolerance: f64, limits: &[Limit]) {
         for (what, ours, want) in checks {
             let rel = (ours - want).abs() / scale;
             worst = worst.max(rel);
-            let limit = limits
-                .iter()
-                .find(|(name, check, _)| *name == c.name() && *check == what);
-            if let Some(l) = limit {
-                eprintln!("{} {what}: {rel:.2e} (a known limit, at most {})", l.0, l.2);
-            }
-            let tolerance = limit.map_or(tolerance, |e| e.2);
             if rel.is_nan() || rel > tolerance {
                 failures.push(format!(
                     "{} {what}: {ours:.4e}, closed form {want:.4e} ({rel:.1e})",
@@ -274,17 +263,17 @@ fn check(hs: f64, hr: f64, dist: f64, tolerance: f64, limits: &[Limit]) {
 
 #[test]
 fn receiver_above_the_source() {
-    check(20000.0, 4000.0, 15000.0, TOLERANCE, &[]);
+    check(20000.0, 4000.0, 15000.0, TOLERANCE);
 }
 
 #[test]
 fn receiver_below_the_source() {
-    check(3000.0, 16000.0, 12000.0, TOLERANCE, &[]);
+    check(3000.0, 16000.0, 12000.0, TOLERANCE);
 }
 
 #[test]
 fn same_depth() {
-    check(10000.0, 10000.0, 20000.0, TOLERANCE, &[]);
+    check(10000.0, 10000.0, 20000.0, TOLERANCE);
 }
 
 /// At one depth the kernels tend to a constant (ZVF's to d / k), which
@@ -295,26 +284,14 @@ fn same_depth() {
 /// today).
 #[test]
 fn same_depth_near_the_source() {
-    check(10000.0, 10000.0, 100.0, 0.01, &[]);
+    check(10000.0, 10000.0, 100.0, 0.01);
 }
 
-/// Known limits: 100 m apart in depth, 8 km from the source, the sum stops
-/// at 5 / 100 m, short of what the late displacement needs; the statics of
-/// the bounds below are off by up to 0.9 of the trace's scale (a near-nodal
-/// one), with hspec96's forms of the trend as well (PORTING.md 16). The
-/// bounds are today's errors and a quarter more, for the follow-up.
+/// 100 m apart in depth, 8 km from the source, the late displacement needs
+/// wavenumbers to 5 / 100 m at every frequency, far beyond the lowest over
+/// the S velocity: with a cap there, the statics were off by up to 0.9 of
+/// a trace's scale (PORTING.md 9). Within 1 % (0.1 % today).
 #[test]
-fn close_depths_settle_off() {
-    let limits = [
-        ("ZDD", "after S", 0.145),
-        ("ZDD", "static", 1.13),
-        ("ZSS", "after S", 0.076),
-        ("ZSS", "static", 0.59),
-        ("RDS", "after S", 0.07),
-        ("RDS", "static", 0.55),
-        ("TDS", "after S", 0.073),
-        ("TDS", "static", 0.57),
-        ("ZEX", "static", 0.2),
-    ];
-    check(10000.0, 10100.0, 8000.0, TOLERANCE, &limits);
+fn close_depths_match() {
+    check(10000.0, 10100.0, 8000.0, 0.01);
 }

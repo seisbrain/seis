@@ -43,7 +43,6 @@ from seis.core.grid import (
     time_grids,
 )
 from seis.core.proj import Projection, _centre_projection, as_projection
-from seis.core.select import phase_kind
 from seis.core.stations import (
     StationLookup,
     StationsLike,
@@ -660,24 +659,6 @@ def _known_phases(grids, phase_ids) -> set[str]:
     return known | {c for p, codes in ids for c in (p, *codes)}
 
 
-def _used_delays(delays: dict, known: set[str]) -> dict[tuple[str, str], float]:
-    """``delays`` (`seis.locate._delays.check_delays()`) with each phase as the
-    picks have it, a code of ``known`` or else P or S; ``ValueError`` for one that
-    no pick can have."""
-    out = {}
-    for (station, phase), value in delays.items():
-        code = phase if phase in known else str(phase_kind([phase])[0])
-        if not code:
-            raise ValueError(
-                f"delays: {phase!r} ({station}) is no phase of a pick that is used: "
-                f"give one of {', '.join(sorted(known))}"
-            )
-        if (station, code) in out:
-            raise ValueError(f"delays: {station} {code} is given twice")
-        out[station, code] = value
-    return out
-
-
 @cite("tarantola1982", "podvin1991")
 @takes_settings(_LOCATE_SETTINGS)
 def locate(
@@ -728,7 +709,7 @@ def locate(
         How much later than in the model the picks of a station come (s): a
         table with ``network``, ``station``, ``p_delay`` and ``s_delay``, such
         as that of `seis.locate.invert_velocity_model()`, or a list of
-        ``(station, phase, delay)``.
+        ``(station, phase, delay)`` with the phase P or S.
     grid_spacing : float, default 500.0
         Spacing (m) of the travel-time grids of a layered model.
     margin : float, default 30000.0
@@ -1007,11 +988,9 @@ def _locate(
         **({} if search_grid is None else _search_inputs(search_grid)),
         **params,
     )
-    known = {"P", "S"} | _known_phases(grids or (), settings.get("phase_ids"))
-    station_delays = _used_delays(station_delays, known)
     tables = T.to_tables(catalog)
     picks, receivers = _catalog.collect(tables, stations, pick_uncertainty)
-    label_delays = _catalog.label_delays(station_delays, receivers, picks["label"])
+    label_delays = _catalog.label_delays(station_delays, receivers)
     # A channel without coordinates neither sizes nor centres the grids.
     located = np.isfinite(receivers[["latitude", "longitude"]]).all(axis=1)
     receivers = receivers[located]
@@ -1088,12 +1067,15 @@ def _locate(
         _check_sources(grids, used, projection, set(lab))
 
     known = _known_phases(grids, settings.get("phase_ids"))
-    # the pick's own phase code (Pn, Pg...) selects grids, phase ids and
-    # delays, unless only its P/S is known
+    # the pick's own phase code (Pn, Pg...) selects grids and phase ids,
+    # unless only its P/S is known
     hint = picks["phase_hint"].astype(str).str.strip().to_numpy(dtype=object)
     phase = np.where(
         np.isin(hint, list(known)), hint, picks["phase"].to_numpy(dtype=object)
     )
+    # NLLoc finds a delay by the pick's code: that of P is given for every code of P
+    codes = dict.fromkeys(zip(picks["label"], phase, picks["phase"], strict=True))
+    found = {(label, code): label_delays.get((label, of)) for label, code, of in codes}
     event = picks["event"].to_numpy(dtype=np.int64)
     offsets = np.append(np.searchsorted(event, order), len(picks))
     out = _nll.locate(
@@ -1106,7 +1088,7 @@ def _locate(
         **_search_inputs(search_grid),
         random_stream=T.stream_ids(tables)[order],
         projection=projection,
-        delays=label_delays,
+        delays=[(*to, value) for to, value in found.items() if value is not None],
         keep_scatter=keep_scatter,
         legacy=legacy,
         **params,
@@ -1134,7 +1116,7 @@ def _locate(
         count=len(left),
     )
     sides = _side_labels(projection, search_grid)
-    why = _failed(out, search_grid, sides)
+    why = _failed(out, search_grid, sides, settings.get("max_dist_sta_grid", math.inf))
     located = np.ones(len(order), dtype=bool)
     located[list(why)] = False
     why = {ids[order[k]]: reason for k, reason in why.items()}
@@ -1195,10 +1177,11 @@ _WHY = {
 }
 
 
-def _failed(out: dict, search_grid, sides) -> dict[int, str]:
+def _failed(out: dict, search_grid, sides, limit: float) -> dict[int, str]:
     """
     Why each event of ``out`` that was not located wasn't (row: reason). An
     event is rejected where its best point is at a side of the search volume.
+    ``limit`` is the ``max_dist_sta_grid``.
     """
     distance, spacing = _to_sides(out["hypocenter"], search_grid)
     nodes = distance / spacing
@@ -1213,7 +1196,10 @@ def _failed(out: dict, search_grid, sides) -> dict[int, str]:
                 f"({_side_names(near, sides)}): enlarge the volume at that side"
             )
         else:
-            failed[k] = _WHY[_nll.REASONS[int(out["reason"][k])]]
+            reason = _nll.REASONS[int(out["reason"][k])]
+            failed[k] = _WHY[reason]
+            if reason == "too_few_phases" and limit < math.inf:
+                failed[k] += f" within max_dist_sta_grid={limit:g} m"
     return failed
 
 

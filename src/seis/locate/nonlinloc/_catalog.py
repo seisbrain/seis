@@ -83,13 +83,12 @@ def grid_stations(channels: pd.DataFrame, picks: pd.DataFrame) -> pd.DataFrame:
 
 
 def label_delays(
-    delays: dict[tuple[str, str], float], channels: pd.DataFrame, labels
-) -> list[tuple[str, str, float]]:
+    delays: dict[tuple[str, str], float], channels: pd.DataFrame
+) -> dict[tuple[str, str], float]:
     """
     Station delays keyed by station code or ``NET.STA``
-    (`seis.locate._delays.check_delays()`) as NLLoc's ``LOCDELAY``
-    entries of the grid ``labels`` (``NET_STA_LOC``) the picks use, every
-    label of a station getting its delay. The keys are checked against
+    (`seis.locate._delays.check_delays()`) by grid label (``NET_STA_LOC``) and
+    P or S, every label of a station getting its delay. The keys are checked against
     every channel of ``channels`` (`seis.locate._delays.station_delays()`),
     so a station without picks in this call is no error.
     """
@@ -97,19 +96,12 @@ def label_delays(
         delays, channels["network"], channels["station"]
     )
     rows = channels.loc[:, ["network", "station", "location"]].drop_duplicates()
-    used = set(labels)
-    out = []
-    for net, sta, loc in rows.itertuples(index=False):
-        label = station_label(net, sta, loc)
-        if label not in used:
-            continue
-        used.discard(label)  # one entry per label, though epochs repeat it
-        out += [
-            (label, phase, value)
-            for (n, s, phase), value in by_station.items()
-            if (n, s) == (net, sta)
-        ]
-    return out
+    return {
+        (station_label(net, sta, loc), phase): value
+        for net, sta, loc in rows.itertuples(index=False)
+        for (n, s, phase), value in by_station.items()
+        if (n, s) == (net, sta)
+    }
 
 
 #: In the comment of an origin whose depth is not told from the top of the search.

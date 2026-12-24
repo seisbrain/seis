@@ -504,6 +504,9 @@ def test_a_bad_fit_is_told(few, monkeypatch):
     [
         (dict(vp_uncertainty=[1.0, 2.0]), "vp_uncertainty: must be one number, or one"),
         (dict(vs_uncertainty=-1.0), "uncertaint"),
+        # (in km/s, or as a part of the velocity)
+        (dict(vp_uncertainty=0.1), "vp_uncertainty: must be in m/s, got 0.1 .*; 0 h"),
+        (dict(vs_uncertainty=[0, 300, 0.3, 300]), "vs_uncertainty: .* m/s, got 0.3"),
         (dict(top_uncertainty=-1.0), "top_uncertainty: must be"),
         (dict(top_uncertainty=[1.0, 2.0]), "top_uncertainty: must be one number"),
         (dict(vs_uncertainty=np.nan), "uncertaint"),

@@ -66,9 +66,9 @@ DT_TOLERANCE = 2e-6
 #: hold 1 - exp(-1.96**2 / 2) = 85.4%.
 _ELLIPSE_95 = math.sqrt(-2.0 * math.log(0.05)) / 1.96
 
-#: The event status of the events of a cluster that failed numerically
-#: (``EVENT_STATUS``).
-_CLUSTER_FAILED = 9
+#: The event statuses (``EVENT_STATUS``) of an event without a time after the
+#: selection, and of the events of a cluster that failed numerically.
+_NO_TIME, _CLUSTER_FAILED = 5, 9
 
 #: The weight below which the crate does not use a differential time.
 MIN_WEIGHT = 1e-5
@@ -293,7 +293,7 @@ def checked_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
         raise ValueError(
             "differential times: nothing to relocate, as the table has no rows: it is "
             "of a single event, of a selection that matches none, or of limits "
-            "(min_obs, max_separation) that leave no pair"
+            "(min_obs, max_separation, maxdist) that leave no pair"
         )
     values = table["dt"].to_numpy(np.float64)
     if {"travel_time_1", "travel_time_2"} <= set(table.columns):
@@ -408,11 +408,14 @@ def _comment(row) -> str:
     )
 
 
-def result_rows(inputs: Inputs, out: dict, stations: StationsLike) -> dict:
+def result_rows(
+    inputs: Inputs, out: dict, stations: StationsLike, limit: float
+) -> dict:
     """
     The new ``origins`` of the relocated events, with the ``arrivals`` of the
     origins they started from, and the ``events`` rows with a comment that says
-    why another was not relocated, from the binding's results ``out``.
+    why another was not relocated, from the binding's results ``out`` with a
+    ``max_station_distance`` of ``limit``.
     """
     ev = pd.DataFrame(out["events"]).assign(event_id=inputs.event_ids)
     failed = ev[ev["status"] != 0]
@@ -459,6 +462,7 @@ def result_rows(inputs: Inputs, out: dict, stations: StationsLike) -> dict:
     # (the message is of a cluster that failed, not of events that left it)
     why = [
         _hypodd.EVENT_STATUS[status]
+        + (f" (max_station_distance={limit:g} m)" if status == _NO_TIME else "")
         + (f": {messages[cluster]}" if status == _CLUSTER_FAILED else "")
         for status, cluster in zip(failed["status"], failed["cluster"], strict=True)
     ]

@@ -497,6 +497,17 @@ def _nodes(model: pd.DataFrame, bottom: float, wave: str):
     return np.array(depths), np.array(values)
 
 
+def model_from(model: pd.DataFrame, top: float) -> pd.DataFrame:
+    """A checked 1D ``model`` that begins at the depth ``top`` (m below sea
+    level), where a program puts its stations: it is cut there, or its first
+    layer extended up to it."""
+    tops = model["depth"].to_numpy()
+    # The layer at the new top and those below it.
+    first = max(int(np.searchsorted(tops, top, side="right")) - 1, 0)
+    layers = model.iloc[first:].reset_index(drop=True)
+    return layers.assign(depth=np.r_[top, tops[first + 1 :]])
+
+
 def velocity_at(model: pd.DataFrame, depth, wave: str = "P") -> np.ndarray:
     """The velocity (m/s) of ``wave`` (``"P"`` or ``"S"``) of a 1D model at a
     depth (m) or an array of them: that of the layer whose top is the deepest

@@ -13,7 +13,13 @@ from seis._patch import Patch
 from seis._seis import surface as _surface
 from seis.citations import cite
 from seis.core import _warn
-from seis.core._checks import each, not_negative, numbers, one_or_each, positive
+from seis.core._checks import (
+    each,
+    not_negative,
+    numbers,
+    positive,
+    velocity_uncertainty,
+)
 from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.velocity import _layer_table, layered_model
 from seis.surface import _inversion, _measurement, _picking
@@ -334,7 +340,7 @@ def invert_dispersion(
         raise ValueError("velocity_model: vs must be positive, so no water on top")
     if vs_uncertainty is None:
         vs_uncertainty = 0.4 * vs
-    doubt = one_or_each("vs_uncertainty", vs_uncertainty, len(vs), "layers")
+    doubt = velocity_uncertainty("vs_uncertainty", vs_uncertainty, len(vs))
     if smoothing_length is None:
         smoothing_length = (data["velocity"] * data["period"]).max() / 40.0
     smoothing_length = positive("smoothing_length", smoothing_length)

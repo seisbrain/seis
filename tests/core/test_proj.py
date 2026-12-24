@@ -12,8 +12,9 @@ import numpy as np
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from obspy.geodetics import gps2dist_azimuth
 
-from seis.core.proj import Projection, as_projection
+from seis.core.proj import Projection, _centre_projection, as_projection
 from seis.test import assert_runs_on_seis_pool
 
 NLL_TRANS = [
@@ -205,6 +206,29 @@ def test_from_string_names_from_trans_for_trans_text(text):
     with pytest.raises(ValueError, match=r"NonLinLoc TRANS text.*from_trans\(\)"):
         Projection.from_string(text)
     Projection.from_trans(text)
+
+
+def test_a_network_as_wide_as_the_globe_has_no_default_map():
+    lat, lon = np.array([0.0, 10.0, 60.0]), np.array([0.0, 176.0, 90.0])
+    with pytest.raises(ValueError, match=r"^stations: 1 too far .* \(23.33, 89.87"):
+        _centre_projection(lat, lon)
+    assert _centre_projection(lat[1:], lon[1:]).kind == "tmerc"
+
+
+@pytest.mark.parametrize("lat", [0.0, 20.0, 40.0, 65.0, -41.0])
+def test_the_default_map_keeps_distances(lat):
+    """Against geodesics, some 100 km from the middle of the stations, and from a
+    place 300 km east of it."""
+    frame = _centre_projection(np.array([lat - 1.0, lat + 1.0]), np.array([24.0, 26.0]))
+    stretch = 1.0 / math.cos(math.radians(lat))
+    for east, tolerance in ((0.0, 5e-5), (2.7 * stretch, 1.7e-3)):
+        for north, side in ((0.9, 0.0), (0.0, 0.9), (0.7, -0.6), (-0.6, 0.7)):
+            ends = [lat, 25.0 + east], [lat + north, 25.0 + east + side * stretch]
+            x, y = frame.to_xy(*np.transpose(ends))
+            truth = gps2dist_azimuth(*ends[0], *ends[1])[0]
+            assert math.hypot(*np.diff([x, y]).ravel()) == pytest.approx(
+                truth, rel=tolerance
+            )
 
 
 def test_arrays_broadcast_and_scalars():

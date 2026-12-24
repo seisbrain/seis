@@ -20,7 +20,7 @@ from seis.core.velocity import (
     _checked_1d,
     check_layered_model,
     layer_nodes,
-    layered_model,
+    model_from,
 )
 from seis.locate._relocated import carried_arrivals, read_arrivals
 from seis.locate.growclust._catalog import PROGRAM, inputs, result_rows
@@ -330,12 +330,10 @@ def model_nodes(
     extended up to it; the part of a model above the datum is cut off.
     """
     given = check_layered_model(velocity_model)
-    tops, vp, vs = (given[n].values for n in ("depth", "vp", "vs"))
-    bottom = max(max_source_depth * 2 + 20000.0, float(tops[-1]) + 10000.0)
+    deepest = float(given["depth"].iloc[-1])
+    bottom = max(max_source_depth * 2 + 20000.0, deepest + 10000.0)
     top = -float(datum)
-    # The layer at the datum and those below it, the first from the datum.
-    first = max(int(np.searchsorted(tops, top, side="right")) - 1, 0)
-    model = layered_model(np.r_[top, tops[first + 1 :]], vp[first:], vs[first:])
+    model = model_from(given, top)
     # (new arrays: the layers as piecewise-linear profiles)
     depth, vp = layer_nodes(model, bottom, "P")
     _, vs = layer_nodes(model, bottom, "S")

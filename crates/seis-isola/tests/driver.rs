@@ -429,7 +429,7 @@ fn rejects_bad_inputs() {
             mode: Mode::Fixed,
             ..params()
         })
-        .contains("needs one")
+        .contains("needs this setting")
     );
     assert!(
         bad(Params {
@@ -437,7 +437,7 @@ fn rejects_bad_inputs() {
             mechanism: Some([0.0, f64::NAN, 0.0]),
             ..params()
         })
-        .contains("needs one")
+        .contains("needs this setting")
     );
     assert!(
         bad(Params {

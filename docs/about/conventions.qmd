@@ -188,7 +188,7 @@ What two programs both take has one name, whatever the originals call it:
 | Random numbers | `seed` for the run, `random_stream` for the stream of each event in arrays | HASH; `seed` in every program that draws |
 
 - **No limit is `inf`.** Every setting that leaves out data, stations or events beyond a largest distance, gap, residual or time accepts it, but where the search needs a number: Octo's `max_residual` and REAL's `max_rms` set how far around a time it looks. `None` is not "no limit" but the default, which some programs work out from the data, as REAL its `max_station_distance`. Values that switch a limit off in an original's files, such as hypoDD's -9, are read as `inf`, or 0 for a smallest value.
-- **Two kinds of repeats.** `n_bootstrap` draws the data again, with replacement; `n_trials` is any other random repeat, such as start models or events moved within their errors. 0 repeats switch off what the repeats give (the `vp_spread` of `invert_velocity_model`, whose `vp_uncertainty` stays; the uncertainties of SATSI), in programs whose result stands without it; the others need at least 1.
+- **Two kinds of repeats.** `n_bootstrap` draws the data again, with replacement; `n_trials` is any other repeat, such as from other start models or with events moved within their errors. 0 repeats switch off what the repeats give (the `vp_spread` of `invert_velocity_model`, whose `vp_uncertainty` stays; the uncertainties of SATSI), in programs whose result stands without it; the others need at least 1.
 - **A refusal has one form:** the parameter, the row where one row of a column is wrong, the rule and the value, as `max_distance: must be finite and positive, got 0` and `stations.latitude[3]: must be finite, got NaN`.
 
 ## Data model

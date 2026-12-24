@@ -27,6 +27,9 @@ const LEAST_ERROR: f64 = 1e-3;
 /// A pick whose residual is more than this many times its uncertainty is
 /// taken for a wrong one: its uncertainty becomes the residual over this.
 const OUTLIER: f64 = 3.0;
+/// The trials start from velocities up to this many of their uncertainties
+/// slower and faster.
+const WIDEST: f64 = 2.0;
 /// The least thickness (km) of a layer whose top a trial has moved.
 const THINNEST: f64 = 0.01;
 
@@ -51,6 +54,10 @@ pub(crate) struct Problem {
     pub delays: [Range<usize>; 2],
     pub bounds: Vec<Difference>,
 }
+
+/// The velocities (km/s) of P and of S where a trial ended, after its weight
+/// in their spread.
+pub(crate) type Trial = (f64, [Vec<f64>; 2]);
 
 /// A model, the events in it, and the value that the search lowers.
 #[derive(Clone)]
@@ -324,48 +331,54 @@ impl Problem {
         unreachable!("the last round returns")
     }
 
-    /// The best end of the search from the start model and from `n_trials`
-    /// random ones, and the velocities (km/s) where these ended.
-    pub fn run(
-        &self,
-        setting: &mut Setting,
-        n_trials: usize,
-        seed: u64,
-    ) -> (End, Vec<[Vec<f64>; 2]>) {
+    /// Where the search ends from these tops and the velocities `y`, which
+    /// move as little as the bounds between the layers need.
+    fn trial(&self, setting: &Setting, top: &[f64], y: Vec<f64>) -> State {
         let n = self.n_unknowns();
+        let y = DVector::from_vec(y).resize_vertically(n, 0.0);
+        let unit = factor(DMatrix::identity(n, n));
+        let y = step(&unit, &y, &self.start, &self.scale, &self.bounds);
         let from: Vec<Hypocentre> = self.events.iter().map(|e| e.start).collect();
-        let first = self.state(setting, &self.top, DVector::zeros(n), &from);
+        self.search(setting, self.state(setting, top, y, &from)).0
+    }
+
+    /// The best end of the search from the start model and from `n_trials`
+    /// others, and where each of them ended. If tops may be wrong, the trials
+    /// given back are instead those from start models drawn at random.
+    pub fn run(&self, setting: &mut Setting, n_trials: usize, seed: u64) -> (End, Vec<Trial>) {
+        let from: Vec<Hypocentre> = self.events.iter().map(|e| e.start).collect();
+        let first = DVector::zeros(self.n_unknowns());
+        let first = self.state(setting, &self.top, first, &from);
         let mut best = self.settle(setting, first);
-        let moves = self.top_error.iter().skip(1).any(|e| *e > 0.0);
         let trial = |trial: usize| {
-            // The velocities are drawn from what the start model allows, and
-            // moved as little as the bounds between the layers need.
-            let mut random = Rng::for_stream(seed, trial as u64);
-            let drawn = (0..n).map(|i| {
-                if i < self.scale.len() {
-                    random.normal()
-                } else {
-                    0.0
-                }
-            });
-            let drawn = DVector::from_iterator(n, drawn);
-            let unit = factor(DMatrix::identity(n, n));
-            let y = step(&unit, &drawn, &self.start, &self.scale, &self.bounds);
-            let top = match moves {
-                true => moved_tops(&self.top, &self.top_error, &mut random),
-                false => self.top.clone(),
-            };
-            self.search(setting, self.state(setting, &top, y, &from)).0
+            // All layers are slower or faster together: that decides how deep
+            // the search first puts the events, on which its end depends. An
+            // even number of steps leaves out the start model itself.
+            let steps = n_trials.next_multiple_of(2) as f64;
+            let faster = WIDEST * ((2 * trial + 1) as f64 / steps - 1.0);
+            self.trial(setting, &self.top, vec![faster; self.scale.len()])
         };
-        let mut trials: Vec<State> = (0..n_trials).into_par_iter().map(trial).collect();
-        let ends = trials.iter().map(|t| t.model.velocity.clone()).collect();
-        let lower = |&i: &usize, &j: &usize| trials[i].objective.total_cmp(&trials[j].objective);
-        // (A model with other tops is not the one asked for.)
-        if let Some(i) = (0..n_trials).min_by(lower)
-            && !moves
-            && trials[i].objective < best.state.objective - STALLED
+        let trials: Vec<State> = (0..n_trials).into_par_iter().map(trial).collect();
+        let first = (n_trials > 0).then_some(&best.state);
+        let all: Vec<&State> = trials.iter().chain(first).collect();
+        let sums = all.iter().map(|t| t.objective);
+        let least = sums.fold(f64::INFINITY, f64::min);
+        // A model that fits worse counts less: as its probability does.
+        let weight = |t: &State| ((least - t.objective) / 2.0).exp();
+        let mut ends = (all.iter().map(|t| (weight(t), t.model.velocity.clone()))).collect();
+        if least < best.state.objective - STALLED
+            && let Some(lowest) = trials.into_iter().find(|t| t.objective == least)
         {
-            best = self.settle(setting, trials.swap_remove(i));
+            best = self.settle(setting, lowest);
+        }
+        if self.top_error.iter().skip(1).any(|e| *e > 0.0) {
+            let trial = |trial: usize| {
+                let mut random = Rng::for_stream(seed, trial as u64);
+                let y = self.scale.iter().map(|_| random.normal()).collect();
+                let top = moved_tops(&self.top, &self.top_error, &mut random);
+                (1.0, self.trial(setting, &top, y).model.velocity)
+            };
+            ends = (0..n_trials).into_par_iter().map(trial).collect();
         }
         (best, ends)
     }

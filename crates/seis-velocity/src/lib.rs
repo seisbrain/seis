@@ -31,8 +31,9 @@
 //! * `invert`: the search, the trials and the variances of the times.
 //!
 //! Inputs and outputs are in m and m/s, and the work in km and km/s. The
-//! trials run in parallel on the current rayon pool, each with a random
-//! stream of its own, so results do not depend on the number of threads.
+//! trials run in parallel on the current rayon pool, those that are drawn each
+//! with a random stream of its own, so results do not depend on the number of
+//! threads.
 
 mod bounded;
 mod event;
@@ -109,7 +110,8 @@ pub struct Params {
     pub delay_uncertainty: f64,
     /// Whether a layer may be slower than the one above it.
     pub low_velocity_layers: bool,
-    /// How many random start models to try besides the one given.
+    /// How many slower and faster start models to try besides the one given,
+    /// and how many to draw with this seed if tops may be wrong.
     pub n_trials: usize,
     pub seed: u64,
 }
@@ -137,9 +139,9 @@ impl Params {
 #[derive(Clone, Debug, Default)]
 pub struct Output {
     /// The velocities (m/s) of P and of S in each layer, their
-    /// uncertainties, how far those of the trials ended from them (the root
-    /// mean square), and the part of the start model's variance that the
-    /// picks remove (0 to 1).
+    /// uncertainties, how far those of the trials ended from them (the
+    /// weighted root mean square), and the part of the start model's variance
+    /// that the picks remove (0 to 1).
     pub velocity: [Vec<f64>; 2],
     pub velocity_uncertainty: [Vec<f64>; 2],
     pub velocity_spread: [Vec<f64>; 2],
@@ -394,11 +396,22 @@ fn check(
     })
 }
 
+/// The root mean square distance from `center` of values with weights, NaN
+/// without any.
+fn spread(center: f64, values: impl Iterator<Item = (f64, f64)>) -> f64 {
+    let (mut squares, mut weights) = (0.0, 0.0);
+    for (weight, value) in values {
+        squares += weight * (value - center).powi(2);
+        weights += weight;
+    }
+    (squares / weights).sqrt()
+}
+
 fn output(
     problem: &Problem,
     setting: &Setting,
     end: &invert::End,
-    trials: &[[Vec<f64>; 2]],
+    trials: &[invert::Trial],
     frame: &LocalFrame,
 ) -> Output {
     let n_layers = problem.top.len();
@@ -425,10 +438,7 @@ fn output(
             })
             .collect();
         out.velocity_spread[phase] = (0..n_layers)
-            .map(|k| {
-                let squares = trials.iter().map(|t| (t[phase][k] - v[k]).powi(2));
-                1000.0 * (squares.sum::<f64>() / trials.len() as f64).sqrt()
-            })
+            .map(|k| 1000.0 * spread(v[k], trials.iter().map(|(w, t)| (*w, t[phase][k]))))
             .collect();
         let columns = &problem.columns.delay[phase];
         out.delay[phase] = (columns.iter().zip(&model.delay[phase]))

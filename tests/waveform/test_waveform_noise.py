@@ -51,20 +51,14 @@ def changed(patch, change) -> seis.Patch:
 
 class TestRejectWindows:
     def test_an_earthquake(self):
-        """Takes the channel out of its window, and no more."""
+        """Takes the channel out of its window, and no more, without a warning."""
         windows = noise()
 
         def shake(data):
             data[1, 200:260] += 100 * np.hanning(60)
 
         windows[2] = changed(windows[2], shake)
-        with pytest.warns(sw.MissingWaveformWarning) as said:
-            out = wf.reject_windows(windows)
-        (text,) = texts(said)
-        assert text == (
-            "1 channel(s) left out of windows, for samples above 10 times the usual "
-            "level: XX.B..HHZ at 2024-01-01T02:00:00"
-        )
+        out = wf.reject_windows(windows)
         assert isinstance(out, seis.Spool) and out[2]._raw.is_pending
         for k, (got, given) in enumerate(zip(out, windows, strict=True)):
             assert got.dims == given.dims and dict(got.coords) == dict(given.coords)
@@ -84,8 +78,9 @@ class TestRejectWindows:
         out = wf.reject_windows(windows, max_over_std=6.0)
         assert all(a == b for a, b in zip(out, windows, strict=True))
         # (the peaks of 500 samples are above 2.5 standard deviations)
-        with pytest.warns(sw.MissingWaveformWarning, match="18 .* above 2 times"):
-            wf.reject_windows(windows, max_over_std=2.0)
+        with pytest.warns(sw.MissingWaveformWarning, match=r"^no channel is left"):
+            out = wf.reject_windows(windows, max_over_std=2.0)
+        assert sum(np.isnan(patch.data).all(axis=1).sum() for patch in out) == 18
 
     def test_dead_and_broken(self):
         windows = noise(4)
@@ -98,6 +93,7 @@ class TestRejectWindows:
             out = wf.reject_windows(windows)
         (text,) = texts(said)
         assert text.startswith("2 channel(s)") and "all the same or not all" in text
+        assert "XX.A..HHZ at 2024-01-01T01:00:00" in text
         lost = [np.isnan(patch.data).all(axis=1).tolist() for patch in out]
         assert lost == [[False] * 3, [True, False, True], [False] * 3, [False] * 3]
 
@@ -125,15 +121,14 @@ class TestRejectWindows:
         windows = seis.Spool([record(data), record(other, "B")])
         windows = windows.chunk(time=100, align=True).concatenate(seed_id=None)
         assert [patch.shape[0] for patch in windows] == [2, 2, 2, 2, 2, 1]
-        with pytest.warns(sw.MissingWaveformWarning, match=r"^1 .* XX\.A\.\.HHZ at"):
-            out = wf.reject_windows(windows)
+        out = wf.reject_windows(windows)
         assert np.isnan(out[5].data).all()
 
     @pytest.mark.parametrize("turned", [False, True])
     def test_a_fibre(self, turned):
         """One patch, cut or not, of whole numbers and in either order."""
         data = np.random.default_rng(1).integers(-50, 50, (4, 3000), "i2")
-        data[3, 1500] = 5000
+        data[3, 1000:2000] = 5
         fibre = seis.Patch.from_timeseries(
             data, start=START, step=0.01, distance=np.arange(4) * 10.0
         )
@@ -147,8 +142,7 @@ class TestRejectWindows:
         want = windows[1].data.astype("f8")
         want[(slice(None), 3) if turned else 3] = np.nan
         np.testing.assert_array_equal(out[1].data, want)
-        with pytest.warns(sw.MissingWaveformWarning):
-            whole = wf.reject_windows(fibre)
+        whole = wf.reject_windows(fibre)
         assert isinstance(whole, seis.Patch) and whole.shape == fibre.shape
 
     def test_a_trace_and_no_samples(self):
@@ -159,10 +153,7 @@ class TestRejectWindows:
         times = seis.get_coord(start=START, step=0.1, shape=1000)
         trace = seis.Patch(data, {"time": times}, ("time",))
         windows = seis.spool(trace).chunk(time=20)
-        with pytest.warns(
-            sw.MissingWaveformWarning, match=r"^1 .* 0 at 2024-01-01T00:"
-        ):
-            out = wf.reject_windows(windows)
+        out = wf.reject_windows(windows)
         assert [np.isnan(p.data).all() for p in out] == [k == 3 for k in range(5)]
         nothing = noise(1)[0].select(time=(0, 0), samples=True)
         assert wf.reject_windows(nothing) == nothing
@@ -171,8 +162,7 @@ class TestRejectWindows:
         """Changes nothing."""
         windows = noise()
         windows[4] = changed(windows[4], lambda data: data.__setitem__((0, 9), 1e3))
-        with pytest.warns(sw.MissingWaveformWarning):
-            out, back = (wf.reject_windows(w) for w in (windows, windows[::-1]))
+        out, back = (wf.reject_windows(w) for w in (windows, windows[::-1]))
         assert [a.data.tobytes() for a in out] == [b.data.tobytes() for b in back][::-1]
 
     def test_refused(self):
@@ -459,10 +449,7 @@ class TestFromRecords:
             windows = seis.Spool(parts).chunk(time=600, align=True)
             windows = windows.concatenate(seed_id=None)
             assert len(windows) == 12
-            with pytest.warns(
-                sw.MissingWaveformWarning, match=r"^1 .* XX\.E\.\.HHZ at"
-            ):
-                windows = wf.reject_windows(windows)
+            windows = wf.reject_windows(windows)
             lags = (
                 windows.detrend("time")
                 .taper(time=0.05)

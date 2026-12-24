@@ -66,12 +66,11 @@ def _check_wave(wave) -> None:
 
 
 def _left_out(total: int, reasons: Mapping[str, int]) -> None:
-    """One warning of how many of ``total`` periods have no velocity, and why."""
-    if sum(reasons.values()):
+    """A warning of why, if none of the ``total`` periods has a velocity."""
+    if 0 < total == sum(reasons.values()):
         why = "; ".join(f"{n} {reason}" for reason, n in reasons.items() if n)
         _warn.warn(
-            sw.DataSkippedWarning,
-            f"{sum(reasons.values())} of {total} periods have no velocity: {why}",
+            sw.DataSkippedWarning, f"none of {total} periods has a velocity: {why}"
         )
 
 
@@ -488,8 +487,8 @@ def measure_dispersion(
         ``n_wavelengths`` (the distance in wavelengths), ``cycles_from_reference``
         (how many cycles a phase velocity is from that of ``velocity_model``) and
         ``cycles_settled`` (False for phase velocities that may be off by whole
-        cycles). A period that can't be measured has no row, and a warning says how
-        many and why.
+        cycles). A period that can't be measured has no row, and a warning says why
+        if none can.
 
     Examples
     --------
@@ -701,9 +700,9 @@ def pick_dispersion(
         name another with ``curve.assign(mode=1)``), ``period`` (s), ``velocity``
         (m/s), ``uncertainty`` (m/s, one standard deviation), ``height`` (that of
         the peak: how well the channels agree, 1 at best) and ``n_wavelengths``
-        (the length of the line in wavelengths). A warning says how many periods
-        have no velocity and why, and another one if a second curve is at least
-        half as high.
+        (the length of the line in wavelengths). A period without a peak on the
+        curve has no row. A warning says why if none has one, and another if a
+        second curve is at least half as high.
 
     Examples
     --------

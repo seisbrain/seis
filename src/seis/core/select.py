@@ -426,30 +426,18 @@ def rejected(picks: pd.DataFrame) -> np.ndarray:
     return (picks["evaluation_status"].astype(object) == "rejected").to_numpy()
 
 
-def warn_rejected(names: pd.Series) -> None:
-    """One `seis.warnings.PickSkippedWarning` counting the rejected picks, one
-    of ``names`` each."""
-    _warn.warn_events(
-        PickSkippedWarning,
-        "with the evaluation_status rejected left out",
-        names,
-        noun="pick(s)",
-        count=len(names),
-    )
-
-
 def _keep(picks: pd.DataFrame, hint: np.ndarray, kind: np.ndarray, phases):
     """
     Whether each pick, of the phase ``hint`` and its ``kind``
     (`phase_kind()`), is one of ``phases`` that a program can use. The
     others are counted in one `seis.warnings.PickSkippedWarning` for each
-    reason: rejected, without a station code, of a phase that seis does not
-    know. Those of a known phase that was not asked for (``pP``) are not.
+    reason: without a station code, of a phase that seis does not know. The
+    rejected ones and those of a known phase that was not asked for (``pP``)
+    are not.
     """
     asked = np.isin(kind, list(phases))
     bad = rejected(picks)
     named = picks["station"].to_numpy(dtype=object) != ""
-    warn_rejected(seed_ids(picks[asked & bad]))
     lost = picks[asked & ~bad & ~named]
     _warn.warn_events(
         PickSkippedWarning,
@@ -874,5 +862,4 @@ __all__ = [
     "timed_picks",
     "usable_origins",
     "used_picks",
-    "warn_rejected",
 ]

@@ -82,7 +82,7 @@ for ax in axes[-1]:
     ax.set_xlabel("Time after the origin (s)")
 ```
 
-`sources` is a `greens.source(...)` with a moment tensor or force, a catalog, event tables, or a list of them. An event has a moment tensor or else a nodal plane with Mw, placed and timed as the [Conventions](../about/conventions.qmd#greens-functions) say: an ISOLA or GCMT result at its centroid. The seismograms of all are summed. A force is `force=[east, north, up]` in N, constant or as a history sampled at `sampling_rate`. The source time function is `"step"` (the default), `"triangle"`, `"boxcar"` or `"brune"` with a `duration`, or a moment-rate array of unit area with its `sampling_rate`.
+`sources` is a `greens.source(...)` with a moment tensor or force, a catalog, event tables, or a list of them. An event has a moment tensor or else a nodal plane with Mw, placed and timed as the [Conventions](../about/conventions.qmd#greens-functions) say: an ISOLA or GCMT result at its centroid. The seismograms of all are summed into one record for each station: for one of each event, call it once for each. In a sum, the amplitudes of every source but the earliest are up to 5 % too small at a tenth of the store's sampling rate and 29 % at a quarter of it; with a `sampling_rate` four times the store's they are 2 % too small there. A force is `force=[east, north, up]` in N, constant or as a history sampled at `sampling_rate`. The source time function is `"step"` (the default), `"triangle"`, `"boxcar"` or `"brune"` with a `duration`, or a moment-rate array of unit area with its `sampling_rate`.
 
 | Option | Meaning |
 |---|---|

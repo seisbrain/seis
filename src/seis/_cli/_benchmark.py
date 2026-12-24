@@ -36,15 +36,8 @@ def add(commands) -> None:
         metavar="NAME",
         help=f"programs to run (default: all): {', '.join(PROGRAMS)}",
     )
-    sizes = sub.add_mutually_exclusive_group()
-    sizes.add_argument(
+    sub.add_argument(
         "--quick", action="store_true", help="the small sizes, 2 repetitions"
-    )
-    sizes.add_argument(
-        "--sizes",
-        type=_ints,
-        metavar="N,N",
-        help="these input sizes for every case (in each case's unit)",
     )
     sub.add_argument(
         "--threads",
@@ -86,7 +79,6 @@ def run(args) -> int:
         benchmark(
             args.program,
             quick=args.quick,
-            sizes=args.sizes,
             threads=args.threads,
             seis_only=args.seis_only,
             reps=args.reps,

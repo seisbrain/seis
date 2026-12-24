@@ -157,11 +157,9 @@ def plan(mod, options, ncpu: int):
     curve = sorted({t for t in CURVE if t <= ncpu} | {ncpu})
     parallel = getattr(mod, "PARALLEL", True)
     for case, spec in mod.CASES.items():
-        sizes, quick = (spec.quick, True) if options.quick else (spec.sizes, False)
-        if options.sizes:
-            sizes, quick = tuple(options.sizes), True
+        sizes = spec.quick if options.quick else spec.sizes
+        at = max(sizes) if options.quick else spec.realistic
         for size in sizes:
-            at = max(sizes) if quick else spec.realistic
             ours = curve if parallel and size == at else every
             if options.threads:
                 ours = options.threads
@@ -224,7 +222,7 @@ def run_program(name: str, options, ncpu: int, cache) -> tuple[list, dict]:
     print(f"wrote {path} ({len(rows)} rows)", flush=True)
     return rows, {
         "date": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
-        "quick": bool(options.quick or options.sizes),
+        "quick": bool(options.quick),
         "load_start": None if start is None else round(start, 2),
         "load_end": None if end is None else round(end, 2),
         "under_load": options.under_load,
@@ -376,7 +374,6 @@ def run(
     programs=None,
     *,
     quick: bool = False,
-    sizes=None,
     threads=None,
     seis_only: bool = False,
     reps: int | None = None,
@@ -393,8 +390,6 @@ def run(
         The programs to run (`PROGRAMS`); default all.
     quick : bool, default False
         The small sizes of each case, 2 repetitions.
-    sizes : list of int, optional
-        These input sizes for every case (in each case's unit).
     threads : list of int, optional
         seis's thread counts; default 1 and all CPUs, and 1, 2, 4, 8 and
         16 at the realistic size.
@@ -422,10 +417,8 @@ def run(
         raise ValueError(
             f"programs: {unknown or programs} not among {', '.join(PROGRAMS)}"
         )
-    _positive("sizes", sizes)
     _positive("threads", threads)
     _positive("reps", None if reps is None else [reps])
-    sizes = None if sizes is None else sorted(set(sizes))
     threads = None if threads is None else sorted(set(threads))
     if out is None:
         out = _new_folder(Path(f"seis-benchmark-{dt.date.today().isoformat()}"))
@@ -434,7 +427,6 @@ def run(
     print(f"writing to {out}", flush=True)
     options = SimpleNamespace(
         quick=quick,
-        sizes=sizes,
         threads=threads,
         seis_only=seis_only,
         reps=reps,

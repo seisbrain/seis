@@ -670,6 +670,83 @@ fn time_window_skips_picks() {
     assert_eq!(out.status, vec![Status::Insufficient as i64]);
 }
 
+/// `synth::layered_p` or its S model at `ratio`, the layers below sea level
+/// from `top` (km) on.
+fn sea_level(model: &VelocityModel, top: f64, ratio: f64) -> VelocityModel {
+    let VelocityModel::Layered(m) = model else {
+        panic!("layers");
+    };
+    let velocity: Vec<f64> = m.velocity().iter().map(|v| v / ratio).collect();
+    let depth: Vec<f64> = m.top().iter().map(|z| z + top).collect();
+    let layers = LayeredModel::below_sea_level(aview1(&velocity), aview1(&depth)).unwrap();
+    VelocityModel::Layered(layers)
+}
+
+#[test]
+fn layers_below_sea_level_begin_at_the_trial_datum() {
+    // The model starts 0.3 km above the sea, as high as every station, so its
+    // cut is the model that made the times.
+    let mut net = network(12, 40.0);
+    net.elev.fill(300.0);
+    let truth = CrustModel::with_ratio(layered(), 1.73);
+    let p = exact_picks(&truth, &net, &EVENTS);
+    let n = EVENTS.len();
+    let (below, s) = (
+        sea_level(&layered(), -0.3, 1.0),
+        sea_level(&layered(), -0.3, 1.73),
+    );
+    let run =
+        |model: &CrustModel| locate(&config(), model, &net.stations(), &p.picks(), None).unwrap();
+    let (hung, cut) = (
+        run(&truth),
+        run(&CrustModel::with_ratio(below.clone(), 1.73)),
+    );
+    let two = run(&CrustModel::with_s_model(below, s));
+    for e in 0..n {
+        for out in [&hung, &cut, &two] {
+            assert!((out.depth[e] - (EVENTS[e].2 - 0.3)).abs() < 0.02);
+            assert_eq!(out.depth_datum[e], 300.0);
+        }
+        assert!((hung.depth[e] - cut.depth[e]).abs() < 1e-9);
+        assert!((two.depth[e] - cut.depth[e]).abs() < 1e-3);
+    }
+
+    // Among stations of other heights the datum is that of the trial, also
+    // where the solution's is another.
+    let net = network(12, 40.0);
+    let model = CrustModel::with_ratio(sea_level(&layered(), 0.0, 1.0), 1.73);
+    let far = offset(LAT0, LON0, 38.0, 0.0);
+    let t = TrialSet {
+        lat: vec![far.0; n],
+        lon: vec![far.1; n],
+        z: vec![5.0; n],
+        ot: vec![f64::NAN; n],
+        fix: vec![0; n],
+    };
+    let (picks, trials) = (p.picks(), t.trials());
+    let out = locate(&config(), &model, &net.stations(), &picks, Some(&trials)).unwrap();
+    let datum = trial_datums(&config(), &model, &net.stations(), &picks, &trials).unwrap();
+    assert_eq!(out.depth_datum, datum);
+    let solution = TrialSet {
+        lat: out.latitude.clone(),
+        lon: out.longitude.clone(),
+        ..t
+    };
+    let there = trial_datums(
+        &config(),
+        &model,
+        &net.stations(),
+        &picks,
+        &solution.trials(),
+    )
+    .unwrap();
+    assert!(there.iter().zip(&datum).any(|(a, b)| (a - b).abs() > 10.0));
+    for e in 0..n {
+        let depth = out.model_depth[e] - datum[e] / 1000.0;
+        assert!((out.depth[e] - depth).abs() < 1e-12);
+    }
+}
+
 #[test]
 fn trial_datums_match_the_solution_datum() {
     // The datum at a solution's epicenter is the solution's datum, so a

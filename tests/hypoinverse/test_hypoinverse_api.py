@@ -525,12 +525,12 @@ def test_picks_of_a_large_uncertainty_have_the_weight_0(dataset):
 def test_depth_datum_counts_each_site_once(dataset):
     # Different elevations per station; the P (HHZ) and S (HHE) channels of
     # a station are one site, so the datum is the mean of the 5 closest
-    # stations, not of fewer stations counted twice.
+    # stations to the start, not of fewer stations counted twice.
     elevation = {k: 37.0 * k + 11.0 for k in range(16)}
     stations = station_table(dataset, lambda k: elevation[k])
     out = locate(dataset.catalog[:2], stations, dataset.model)
     table = hp.origin_table(out)
-    for event, row in zip(out, table.itertuples(), strict=True):
+    for event, row in zip(dataset.catalog[:2], table.itertuples(), strict=True):
         origin = event.preferred_origin()
         sta = dataset.inventory[0]
         dist = sorted(
@@ -1105,7 +1105,7 @@ def test_the_check_of_the_units_copies_no_table(monkeypatch):
 
     monkeypatch.setattr(hp.core, "CrustModel", Model)
     model = Model()
-    assert hp.core._models(model, None, 1.7) == (model, {"vp_vs_ratio": 1.7})
+    assert hp.core._models(model, None, 1.7) == (model, {"vp_vs_ratio": 1.7}, False)
 
 
 def test_shallow_events_need_a_shallow_start():

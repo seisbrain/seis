@@ -39,9 +39,13 @@ pub fn model(b: &mut Bytes) -> Option<VelocityModel> {
                 top.as_slice_mut().unwrap().sort_by(f64::total_cmp);
                 top[0] = 0.0;
             }
-            LayeredModel::new(v.view(), top.view())
-                .ok()
-                .map(VelocityModel::Layered)
+            let layers = if b.bool() {
+                top.mapv_inplace(|z| z - 10.0);
+                LayeredModel::below_sea_level(v.view(), top.view())
+            } else {
+                LayeredModel::new(v.view(), top.view())
+            };
+            layers.ok().map(VelocityModel::Layered)
         }
         1 => Some(VelocityModel::Gradient(LinearGradient {
             reference_elevation: b.f64(0.0, 3.0),

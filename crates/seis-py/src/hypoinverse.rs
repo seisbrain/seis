@@ -30,9 +30,9 @@ use seis_hypoinverse::formats::{
     DelayRecord, StationRecord,
 };
 use seis_hypoinverse::{
-    CARD_CENTISECONDS, Config, CrustModel, GradientOverHalfspace, LayeredModel, LinearGradient,
-    Locations, MAX_EVENTS, MAX_PICKS, MAX_STATIONS, MAX_TABLE_POINTS, MAX_TRIAL_DEPTHS, Picks,
-    SModel, Stations, TableGrid, TravelTimeTable, Trials, VelocityModel,
+    CARD_CENTISECONDS, Config, CrustModel, GradientOverHalfspace, HypoError, LayeredModel,
+    LinearGradient, Locations, MAX_EVENTS, MAX_PICKS, MAX_STATIONS, MAX_TABLE_POINTS,
+    MAX_TRIAL_DEPTHS, Picks, SModel, Stations, TableGrid, TravelTimeTable, Trials, VelocityModel,
 };
 
 use crate::common::settings::{Setting, apply, dump};
@@ -63,6 +63,19 @@ fn wrap(model: VelocityModel) -> PyResult<PyCrustModel> {
     Ok(PyCrustModel(Arc::new(model)))
 }
 
+/// The layers that ``build`` makes of velocities (m/s) and depths (m).
+fn layers(
+    velocity: &PyReadonlyArray1<'_, f64>,
+    (name, depth): (&str, &PyReadonlyArray1<'_, f64>),
+    build: fn(ArrayView1<f64>, ArrayView1<f64>) -> Result<LayeredModel, HypoError>,
+) -> PyResult<PyCrustModel> {
+    let of = "the number of layers";
+    let velocity = km_bounded(of, view(velocity, "velocity")?, MAX_TABLE_POINTS)?;
+    let depth = km_bounded(of, view(depth, name)?, MAX_TABLE_POINTS)?;
+    let layers = build(velocity.view(), depth.view()).map_err(value_error)?;
+    wrap(VelocityModel::Layered(layers))
+}
+
 #[pymethods]
 impl PyCrustModel {
     /// Homogeneous layers (CRH): layer ``velocity`` (m/s) and ``top``
@@ -73,16 +86,18 @@ impl PyCrustModel {
         velocity: PyReadonlyArray1<'_, f64>,
         top: PyReadonlyArray1<'_, f64>,
     ) -> PyResult<Self> {
-        let (velocity, top) = (
-            km_bounded(
-                "the number of layers",
-                view(&velocity, "velocity")?,
-                MAX_TABLE_POINTS,
-            )?,
-            km_bounded("the number of layers", view(&top, "top")?, MAX_TABLE_POINTS)?,
-        );
-        let layers = LayeredModel::new(velocity.view(), top.view()).map_err(value_error)?;
-        wrap(VelocityModel::Layered(layers))
+        layers(&velocity, ("top", &top), LayeredModel::new)
+    }
+
+    /// The layers of a velocity table: ``velocity`` (m/s) and ``depth`` (m
+    /// below sea level) of their tops. :func:`locate` cuts them at the depth
+    /// datum of each event's trial epicenter, or extends the first up to it.
+    #[staticmethod]
+    fn _below_sea_level(
+        velocity: PyReadonlyArray1<'_, f64>,
+        depth: PyReadonlyArray1<'_, f64>,
+    ) -> PyResult<Self> {
+        layers(&velocity, ("depth", &depth), LayeredModel::below_sea_level)
     }
 
     /// Linear velocity increase with depth (CRL): ``velocity`` (m/s) at

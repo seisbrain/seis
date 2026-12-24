@@ -122,6 +122,10 @@ struct Event<'e, 'a> {
     slot: Vec<usize>,
     /// Reference time (earliest pick) subtracted from all times.
     tref: f64,
+    /// Depth datum (m above sea level) at which the model is cut, and the
+    /// number of sites it averages; `None` for a model that is hung at the
+    /// datum of the solution.
+    cut: Option<(f64, i64)>,
 }
 
 /// The picks of event `e` kept by the time window (`hyphs.for`): global
@@ -204,6 +208,7 @@ impl<'e, 'a> Event<'e, 'a> {
             stations,
             slot,
             tref,
+            cut: None,
         }
     }
 }
@@ -231,7 +236,17 @@ fn locate_one(
         Some(None) => return failed(Status::InvalidData, -1),
     };
     let kept = window(picks, &trial, e);
-    let ev = Event::new(cfg, model, net, picks, &kept);
+    let mut ev = Event::new(cfg, model, net, picks, &kept);
+    // Layers below sea level begin at the datum of the trial epicenter.
+    let below;
+    if !ev.obs.is_empty() {
+        let datum = ev.datum_at(ev.epicenter(&trial));
+        if let Some(cut) = model.cut(datum.0 / 1000.0) {
+            below = cut;
+            ev.model = &below;
+            ev.cut = Some(datum);
+        }
+    }
     let depths: Vec<f64> = if trial.depth.is_finite() {
         vec![trial.depth]
     } else if cfg.fix_depth || trial.fix != FixMode::Free {
@@ -260,7 +275,8 @@ fn locate_one(
 }
 
 /// Depth datum (m above sea level) of each event at its trial epicenter,
-/// as [`Location::depth_datum`] would be for a solution there: the mean
+/// where [`locate`] cuts layers below sea level, and as
+/// [`Location::depth_datum`] would be for a solution there: the mean
 /// elevation of up to 5 sites closest to the epicenter among the stations
 /// of the event's picks (within the time window). 0 for models with depths
 /// below sea level; NaN without a trial epicenter or picks. Adding it (in
@@ -297,18 +313,7 @@ pub fn trial_datums(
             if ev.obs.is_empty() {
                 return f64::NAN;
             }
-            let bigmo = origin_meridian(trial.latitude);
-            let dist: Vec<f64> = ev
-                .obs
-                .iter()
-                .map(|o| {
-                    let j = o.station;
-                    net.terms[j]
-                        .distance_azimuth(bigmo, trial.longitude, net.longitude[j])
-                        .0
-                })
-                .collect();
-            ev.datum(&dist).0
+            ev.datum_at(ev.epicenter(&trial)).0
         })
         .collect())
 }
@@ -473,6 +478,23 @@ impl Event<'_, '_> {
             .unwrap_or(0)
     }
 
+    /// Trial epicenter (`hytrl`): the one given, else next to the station of
+    /// the first arrival.
+    fn epicenter(&self, trial: &Trial) -> (f64, f64) {
+        let first = self.obs[self.first_arrival()].station;
+        let lat = if trial.latitude.is_finite() {
+            trial.latitude
+        } else {
+            self.net.latitude[first] + 0.005
+        };
+        let lon = if trial.longitude.is_finite() {
+            trial.longitude
+        } else {
+            self.net.longitude[first] - 0.005
+        };
+        (lat, lon)
+    }
+
     /// Locate from trial depth `z0`.
     fn locate(&self, trial: &Trial, z0: f64) -> (Location, Vec<PickRow>) {
         let n_obs = self.obs.len();
@@ -499,17 +521,7 @@ impl Event<'_, '_> {
 
         // Trial hypocenter (hytrl).
         let first = &self.obs[self.first_arrival()];
-        let fst = first.station;
-        let mut lat = if trial.latitude.is_finite() {
-            trial.latitude
-        } else {
-            self.net.latitude[fst] + 0.005
-        };
-        let mut lon = if trial.longitude.is_finite() {
-            trial.longitude
-        } else {
-            self.net.longitude[fst] - 0.005
-        };
+        let (mut lat, mut lon) = self.epicenter(trial);
         let mut t1 = if trial.origin_time.is_finite() {
             trial.origin_time - self.tref
         } else {
@@ -843,6 +855,22 @@ impl Event<'_, '_> {
         })
     }
 
+    /// [`Event::datum`] for an epicenter (degrees).
+    fn datum_at(&self, (lat, lon): (f64, f64)) -> (f64, i64) {
+        let bigmo = origin_meridian(lat);
+        let dist: Vec<f64> = self
+            .obs
+            .iter()
+            .map(|o| {
+                let j = o.station;
+                self.net.terms[j]
+                    .distance_azimuth(bigmo, lon, self.net.longitude[j])
+                    .0
+            })
+            .collect();
+        self.datum(&dist)
+    }
+
     /// Depth datum (m above sea level) and the number of sites it averages
     /// (`hydatum.for`): the mean elevation of up to 5 sites within 100 km
     /// and at or above `min_datum_elevation`, closest first by the reading
@@ -898,10 +926,10 @@ impl Event<'_, '_> {
         }
         let gap = largest_gap(weighted.iter().map(|&i| s.az[i]).collect());
 
-        let (datum, datum_stations) = if self.model.p.depth_below_surface() {
-            self.datum(&s.dist)
-        } else {
-            (0.0, 0)
+        let (datum, datum_stations) = match self.cut {
+            Some(datum) => datum,
+            None if self.model.p.depth_below_surface() => self.datum(&s.dist),
+            None => (0.0, 0),
         };
         let depth = s.z - datum / 1000.0;
 

@@ -8,7 +8,7 @@
 //! | CRV (gradient layer over a half space) | [`GradientOverHalfspace`] |
 //! | SAL / POS / PSM (S travel times) | [`SModel`] |
 
-use ndarray::{Array2, ArrayView1, ArrayView2};
+use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
 
 use crate::error::{HypoError, bad_model};
 use crate::input::MAX_DELAY;
@@ -17,13 +17,17 @@ use seis_core::units::in_m;
 use std::sync::Arc;
 
 /// Homogeneous layers over a half space (CRH). Stations are on the model
-/// surface; depths are below the surface.
+/// surface; depths are below the surface. Layers whose depths are below sea
+/// level ([`LayeredModel::below_sea_level`]) are cut at each event's depth
+/// datum, their surface there, before an event is located in them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LayeredModel {
     pub(crate) velocity: Vec<f64>,
     pub(crate) top: Vec<f64>,
     pub(crate) thickness: Vec<f64>,
     pub(crate) vsq: Vec<f64>,
+    /// The layer tops below sea level (km), where they are known.
+    sea_level: Option<Vec<f64>>,
 }
 
 impl LayeredModel {
@@ -76,7 +80,42 @@ impl LayeredModel {
             top: tops,
             thickness,
             vsq,
+            sea_level: None,
         })
+    }
+
+    /// Build a model from layer velocities (km/s) and the depths of the
+    /// layer tops in km below sea level, which start anywhere.
+    pub fn below_sea_level(
+        velocity: ArrayView1<f64>,
+        depth: ArrayView1<f64>,
+    ) -> Result<Self, HypoError> {
+        let first = depth.first().copied().unwrap_or(0.0);
+        let mut model = Self::new(velocity, depth.mapv(|z| z - first).view())?;
+        // (of adjacent layers of one velocity the first alone, as in `new`)
+        let kept = (0..velocity.len()).filter(|&i| i == 0 || velocity[i] > velocity[i - 1]);
+        model.sea_level = Some(kept.map(|i| depth[i]).collect());
+        Ok(model)
+    }
+
+    /// The layers of a model below sea level from `datum` (km above sea
+    /// level) down: what lies above it is cut off, and a model that starts
+    /// below it has its first layer extended up to it. `None` for a model
+    /// whose depths are below its surface.
+    fn cut(&self, datum: f64) -> Option<Self> {
+        let tops: Vec<f64> = self.sea_level.as_ref()?.iter().map(|z| z + datum).collect();
+        // The layers that have some thickness below the surface, to which the
+        // first reaches up (rounding can close a thin one).
+        let from = |i: usize| if i == 0 { 0.0 } else { tops[i].max(0.0) };
+        let kept = |&i: &usize| tops.get(i + 1).is_none_or(|&next| next > from(i));
+        let kept: Vec<usize> = (0..tops.len()).filter(kept).collect();
+        let velocity = kept
+            .iter()
+            .map(|&i| self.velocity[i])
+            .collect::<Array1<f64>>();
+        let mut top = kept.iter().map(|&i| tops[i]).collect::<Array1<f64>>();
+        top[0] = 0.0;
+        Some(Self::new(velocity.view(), top.view()).expect("layers of a valid model"))
     }
 
     /// Layer velocities (km/s) after merging equal adjacent layers.
@@ -490,6 +529,25 @@ pub struct CrustModel {
 }
 
 impl CrustModel {
+    /// The models for an event with the depth datum `datum` (km above sea
+    /// level): layers below sea level from there down, any other as it is.
+    /// `None` if there is nothing to cut.
+    pub(crate) fn cut(&self, datum: f64) -> Option<Self> {
+        let cut = |model: &VelocityModel| match model {
+            VelocityModel::Layered(m) => m.cut(datum).map(|m| Arc::new(VelocityModel::Layered(m))),
+            _ => None,
+        };
+        let p = cut(&self.p);
+        let s = match &self.s {
+            SModel::Model(m) => cut(m).map(SModel::Model),
+            SModel::Ratio { .. } => None,
+        };
+        (p.is_some() || s.is_some()).then(|| Self {
+            p: p.unwrap_or_else(|| Arc::clone(&self.p)),
+            s: s.unwrap_or_else(|| self.s.clone()),
+        })
+    }
+
     /// A P model with S times from a P to S velocity ratio (POS).
     pub fn with_ratio(p: impl Into<Arc<VelocityModel>>, vp_vs: f64) -> Self {
         Self {
@@ -547,6 +605,46 @@ mod tests {
         assert!(layered(&[4.0, 5.0], &[0.0, 0.0]).is_err());
         assert!(layered(&[-4.0], &[0.0]).is_err());
         assert!(layered(&[4.0, 5.0], &[0.0]).is_err());
+    }
+
+    #[test]
+    fn layers_below_sea_level_begin_at_the_datum() {
+        let below = |v: &[f64], z: &[f64]| LayeredModel::below_sea_level(aview1(v), aview1(z));
+        let v = [4.0, 5.0, 5.0, 6.0, 8.0];
+        let model = below(&v, &[-2.0, -1.3, 0.5, 3.0, 30.0]).unwrap();
+        for (datum, velocity, top) in [
+            (2.0, &[4.0, 5.0, 6.0, 8.0][..], &[0.0, 0.7, 5.0, 32.0][..]), // its own top
+            (3.0, &[4.0, 5.0, 6.0, 8.0], &[0.0, 1.7, 6.0, 33.0]),         // extended
+            (1.3, &[5.0, 6.0, 8.0], &[0.0, 4.3, 31.3]),                   // from a layer top
+            (0.0, &[5.0, 6.0, 8.0], &[0.0, 3.0, 30.0]),
+            (-3.5, &[6.0, 8.0], &[0.0, 26.5]),
+            (-30.0, &[8.0], &[0.0]), // the half space alone
+            (-900.0, &[8.0], &[0.0]),
+        ] {
+            let cut = model.cut(datum).unwrap();
+            assert_eq!(cut, layered(velocity, cut.top()).unwrap());
+            assert_eq!(cut.top().len(), top.len(), "{datum}");
+            assert!(
+                cut.top()
+                    .iter()
+                    .zip(top)
+                    .all(|(a, b)| (a - b).abs() < 1e-12)
+            );
+        }
+        // from sea level nothing changes
+        let model = below(&v, &[0.0, 1.1, 2.0, 3.3, 30.7]).unwrap();
+        let same = layered(&v, &[0.0, 1.1, 2.0, 3.3, 30.7]).unwrap();
+        assert_eq!(model.cut(0.0).unwrap(), same);
+        assert!(same.cut(1.0).is_none());
+        // a layer that rounding closes is left out
+        let thin = below(&[4.0, 5.0, 6.0], &[0.0, 1e-17, 2e-17]).unwrap();
+        assert_eq!(
+            thin.cut(1.5).unwrap(),
+            layered(&[4.0, 6.0], &[0.0, 1.5]).unwrap()
+        );
+        assert!(below(&[], &[]).is_err());
+        assert!(below(&[4.0], &[f64::NAN]).is_err());
+        assert!(below(&[4.0, 5.0], &[1.0, 1.0]).is_err());
     }
 
     fn grid() -> TableGrid {

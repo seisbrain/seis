@@ -16,14 +16,14 @@ from seis import examples
 # These stand in for your own: lags -80 to 80 s at 20 Hz, noise from 0.5 to 2 Hz,
 # and four changes that are known.
 truth = [0.004, -0.002, 0.0, 0.005]
-reference, current = examples.make_dvv_pair(dvv=truth, noise=0.2)
+reference, current = examples.make_dvv_pair(dvv=truth, noise_level=0.2)
 ```
 
 ```{python}
 from seis import dvv
 
 band = dict(frequency_min=0.5, frequency_max=2.0)
-change = dvv.stretching(reference, current, lag_window=(10.0, 60.0), **band)
+change = dvv.stretching(reference, current, lag_min=10.0, lag_max=60.0, **band)
 change
 ```
 
@@ -43,7 +43,7 @@ for record, origin in zip(records, origins):  # an origin is a numpy.datetime64
     time = seis.get_coord(start=origin, step=0.01, shape=6000)
     codas.append(record.interpolate(time=time, method="lanczos"))
 change = dvv.mwcs(
-    codas[0], codas[1:], zero_lag=0.0, lag_window=(10.0, 50.0), window_length=5.0,
+    codas[0], codas[1:], zero_lag=0.0, lag_min=10.0, lag_max=50.0, window_length=5.0,
     frequency_min=1.0, frequency_max=5.0,
 )
 ```
@@ -61,7 +61,7 @@ Each takes the same waveforms and lags:
 ```{python}
 import pandas as pd
 
-lags = dict(lag_window=(10.0, 60.0))
+lags = dict(lag_min=10.0, lag_max=60.0)
 tables = {
     "stretching": change,
     "mwcs": dvv.mwcs(reference, current, window_length=10.0, **band, **lags),
@@ -96,10 +96,12 @@ For a change of `x`, `mwcs`, `wcc` and `dtw` give the slope of the delays, `x / 
 
 ```{python}
 parts = {
-    window: dvv.mwcs(reference, current, lag_window=window, window_length=10.0, **band)
-    for window in ((10.0, 35.0), (35.0, 60.0))
+    f"{a:g} to {b:g} s": dvv.mwcs(
+        reference, current, lag_min=a, lag_max=b, window_length=10.0, **band
+    )
+    for a, b in ((10.0, 35.0), (35.0, 60.0))
 }
-pd.DataFrame({f"{a:g} to {b:g} s": t["dvv"] for (a, b), t in parts.items()}).round(4)
+pd.DataFrame({name: table["dvv"] for name, table in parts.items()}).round(4)
 ```
 
 Leave out waveforms that fail such a check before you average over days or pairs of stations.
@@ -126,8 +128,8 @@ The parameters of `settings=`, only those you change, such as `dvv.dtw(..., max_
 |---|---|
 | `mwcs_low`, `mwcs_high` | `frequency_min`, `frequency_max` |
 | `mwcs_wlen`, `mwcs_step` | `window_length`, and `window_step` in `settings` |
-| `dtt_minlag=5`, `dtt_width=30` | `lag_window=(5.0, 35.0)`, the first and the last lag |
-| `dtt_lag="dynamic"`, `dtt_v` | a `lag_window` for each pair, from the distance over the velocity |
+| `dtt_minlag=5`, `dtt_width=30` | `lag_min=5.0`, `lag_max=35.0` |
+| `dtt_lag="dynamic"`, `dtt_v` | `lag_min` and `lag_max` for each pair, from the distance over the velocity |
 | `dtt_sides`: `left`, `right`, `both` | `side`: `"acausal"`, `"causal"`, `"both"` |
 | `dtt_mincoh`, `dtt_maxerr` | `min_coherence`, `max_delay_error` in `settings`, with the same defaults |
 | `dtt_maxdt`, in seconds | `max_dvv`, a share of the lag |

@@ -308,7 +308,7 @@ def make_source(
     fc=5.0,
     t_star: float = 0.02,
     density: float = 2500.0,
-    noise: float = 1e-3,
+    noise_level: float = 1e-3,
     sampling_rate: float = 100.0,
     seed: int = 7,
 ) -> SourceExample:
@@ -338,7 +338,7 @@ def make_source(
         Attenuation t* (s) of every path.
     density : float, default 2500.0
         Density at the source and the stations (kg/m³).
-    noise : float, default 1e-3
+    noise_level : float, default 1e-3
         Standard deviation of the white noise, relative to the largest
         velocity of each station's records.
     sampling_rate : float, default 100.0
@@ -398,7 +398,7 @@ def make_source(
             pulse = _pulse(n, sampling_rate, t0, omega0, fcs[e], t_star)
             for c in chans:
                 comps[c] += pulse / np.sqrt(len(chans))
-        scale = noise * max(np.abs(comps["N"]).max(), np.abs(comps["Z"]).max())
+        scale = noise_level * max(np.abs(comps["N"]).max(), np.abs(comps["Z"]).max())
         records = np.stack(list(comps.values()))
         records += scale * rng.standard_normal(records.shape)
         patches.append(
@@ -431,7 +431,7 @@ def make_dvv_pair(
     duration: float = 80.0,
     frequency_min: float = 0.5,
     frequency_max: float = 2.0,
-    noise: float = 0.0,
+    noise_level: float = 0.0,
     seed: int = 0,
 ) -> tuple[Patch, Spool]:
     """
@@ -444,8 +444,8 @@ def make_dvv_pair(
     exponential envelope decaying over ``duration / 3``. Current waveform ``k``
     is the reference with its lag axis stretched by ``dvv[k]``,
     ``current(t) = reference(t (1 + dvv[k]))`` (evaluated exactly, not
-    interpolated), plus independent band-limited noise of ``noise`` times
-    the reference's rms amplitude.
+    interpolated), plus independent band-limited noise of
+    ``noise_level`` times the reference's rms amplitude.
 
     Parameters
     ----------
@@ -458,7 +458,7 @@ def make_dvv_pair(
         The largest lag (s): the lags are ``-duration..duration``.
     frequency_min, frequency_max : float, default 0.5 and 2.0
         The band of the waveforms (Hz).
-    noise : float, default 0.0
+    noise_level : float, default 0.0
         The rms of the noise added to each current waveform, relative to
         the reference's.
     seed : int, default 0
@@ -468,7 +468,7 @@ def make_dvv_pair(
     -------
     tuple of seis.Patch and seis.Spool
         The reference (one channel, ``XX.DVV..HHZ``, on ``lag_time``, its
-        ``starttime`` 2020-01-01) and one such patch per value of ``dvv``, each a
+        ``time_min`` 2020-01-01) and one such patch per value of ``dvv``, each a
         day later.
     """
     rng = np.random.default_rng(seed)
@@ -492,16 +492,16 @@ def make_dvv_pair(
     def patch(data, day) -> Patch:
         start = np.datetime64("2020-01-01", "ns") + np.timedelta64(day, "D")
         coords = {"seed_id": ["XX.DVV..HHZ"], "lag_time": labels}
-        coords["starttime"] = (), start
+        coords["time_min"] = (), start
         return Patch(data[np.newaxis], coords, ("seed_id", "lag_time"))
 
     current = []
     for k, change in enumerate(values):
         data = _coda(lag * (1.0 + change), freqs, amplitudes, phases, decay)
-        if noise > 0:
+        if noise_level > 0:
             f, a, p = draw()
             extra = _coda(lag, f, a, p, np.inf)
-            data = data + noise * rms * extra / np.sqrt(np.mean(extra**2))
+            data = data + noise_level * rms * extra / np.sqrt(np.mean(extra**2))
         current.append(patch(data, k + 1))
     return patch(reference, 0), Spool(current)
 

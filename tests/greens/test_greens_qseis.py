@@ -83,7 +83,7 @@ def test_compute_gives_a_store():
     manifest = store.manifest
     assert manifest["engine"] == "qseis"
     assert "QSEIS 2006a" in manifest["engine_version"]
-    pd.testing.assert_frame_equal(store.model, MODEL, check_dtype=False)
+    pd.testing.assert_frame_equal(store.velocity_model, MODEL, check_dtype=False)
 
 
 def test_compute_matches_the_binding():

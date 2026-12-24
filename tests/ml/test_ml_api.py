@@ -44,7 +44,7 @@ T0 = UTCDateTime(2024, 1, 1)
 
 @pytest.fixture(scope="module")
 def data():
-    return source_example(n_events=2, n_stations=2, noise=0.03).stream
+    return source_example(n_events=2, n_stations=2, noise_level=0.03).stream
 
 
 def low(**extra):

@@ -518,13 +518,13 @@ def velocity_at(model: pd.DataFrame, depth, wave: str = "P") -> np.ndarray:
 
 
 def layered_to_grid(
-    velocity_model: pd.DataFrame, x, y, depth, projection, *, spacing=None
+    velocity_model: pd.DataFrame, x, y, depth, projection, *, grid_spacing=None
 ) -> Spool:
     """
     A 1D model sampled onto a 3D model grid (`velocity_grid()`).
 
     Each node holds the velocity at the centre of its cell
-    (``depth + spacing / 2``), so the grid is the one NonLinLoc's Vel2Grid
+    (``depth + grid_spacing / 2``), so the grid is the one NonLinLoc's Vel2Grid
     makes of this model.
 
     Parameters
@@ -539,7 +539,7 @@ def layered_to_grid(
         Evenly spaced depth node coordinates in m.
     projection : seis.core.proj.Projection or str
         The frame of x and y: a `~~seis.core.proj.Projection` or its text.
-    spacing : float or sequence of float, optional
+    grid_spacing : float or sequence of float, optional
         Node spacing in m, one value or three (x, y, depth); needed only for
         an axis of one node.
 
@@ -557,7 +557,7 @@ def layered_to_grid(
         valid.
     """
     model = check_layered_model(velocity_model)
-    origin, spacing, shape = _axes(x, y, depth, spacing)
+    origin, spacing, shape = _axes(x, y, depth, grid_spacing)
     dz = spacing[2]
     steps = np.full(shape[2], dz)
     steps[0] = origin[2] + dz / 2
@@ -576,7 +576,7 @@ def _axis(name: str, values, spacing: float | None) -> tuple[float, float, int]:
         raise ValueError(f"{name}: must be 1-D finite node coordinates (m)")
     if spacing is None:
         if len(c) < 2:
-            raise ValueError(f"{name} has one node; give its spacing")
+            raise ValueError(f"{name}: has one node; give grid_spacing")
         spacing = (c[-1] - c[0]) / (len(c) - 1)
     if not spacing > 0:
         raise ValueError(f"{name}: must increase")
@@ -589,7 +589,7 @@ def _axes(x, y, depth, spacing):
     if spacing is None or np.ndim(spacing) == 0:
         spacing = (spacing,) * 3
     if len(spacing) != 3:
-        raise ValueError("spacing: must be one value or three (x, y, depth)")
+        raise ValueError("grid_spacing: must be one value or three (x, y, depth)")
     axes = [
         _axis(n, v, None if s is None else float(s))
         for n, v, s in zip(("x", "y", "depth"), (x, y, depth), spacing, strict=True)
@@ -608,7 +608,7 @@ def _model(vp, vs, origin, spacing, projection) -> Spool:
         make_grid(
             values,
             origin=origin,
-            spacing=spacing,
+            grid_spacing=spacing,
             grid_type="VELOCITY_METERS",
             projection=projection,
             quantity=quantity,
@@ -619,7 +619,7 @@ def _model(vp, vs, origin, spacing, projection) -> Spool:
     return check_velocity_grid(Spool(grids))
 
 
-def velocity_grid(vp, vs=None, *, x, y, depth, projection, spacing=None) -> Spool:
+def velocity_grid(vp, vs=None, *, x, y, depth, projection, grid_spacing=None) -> Spool:
     """
     A 3D velocity model on evenly spaced nodes.
 
@@ -647,7 +647,7 @@ def velocity_grid(vp, vs=None, *, x, y, depth, projection, spacing=None) -> Spoo
         Evenly spaced depth node coordinates in m below sea level.
     projection : seis.core.proj.Projection or str
         The frame of x and y: a `~~seis.core.proj.Projection` or its text.
-    spacing : float or sequence of float, optional
+    grid_spacing : float or sequence of float, optional
         Node spacing in m, one value or three (x, y, depth); needed only for
         an axis of one node.
 
@@ -665,7 +665,7 @@ def velocity_grid(vp, vs=None, *, x, y, depth, projection, spacing=None) -> Spoo
         Vp/Vs ratio is not finite and above 1, the projection is missing, or
         the model is not valid.
     """
-    origin, spacing, shape = _axes(x, y, depth, spacing)
+    origin, spacing, shape = _axes(x, y, depth, grid_spacing)
     vp = np.asarray(vp)
     if vs is not None and np.ndim(vs) == 0:
         ratio = float(vs)

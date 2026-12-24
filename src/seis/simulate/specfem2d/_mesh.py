@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from seis._seis import specfem2d as _specfem2d
-from seis.core._checks import positive, require_columns
+from seis.core._checks import in_order, positive, require_columns
 from seis.core.velocity import _layer_table, _read_1d, check_layered_model
 
 #: The columns of a velocity model a section needs.
@@ -210,7 +210,7 @@ class Section:
     layers : pandas.DataFrame
         The layers from the top down: ``depth`` of the top (m), ``vp`` and
         ``vs`` (m/s, 0 for a fluid), ``density`` (kg/m³), ``qp`` and ``qs``.
-    x : tuple of float
+    x_min, x_max : float
         The two ends of the section (m).
     depth_max : float
         Depth of its bottom (m below sea level).
@@ -221,7 +221,8 @@ class Section:
     """
 
     layers: pd.DataFrame
-    x: tuple[float, float]
+    x_min: float
+    x_max: float
     depth_max: float
     lines: tuple[tuple[np.ndarray, np.ndarray], ...]
     bodies: tuple[Body, ...]
@@ -313,7 +314,14 @@ class Mesh:
 
 
 def section(
-    velocity_model, *, x, depth_max: float, surface=None, interfaces=None, bodies=()
+    velocity_model,
+    *,
+    x_min: float,
+    x_max: float,
+    depth_max: float,
+    surface=None,
+    interfaces=None,
+    bodies=(),
 ) -> Section:
     """
     The model of a vertical section: layers between two ends, maybe under a
@@ -329,7 +337,7 @@ def section(
         has a ``vs`` of 0 and no attenuation, in a table of your own
         (`layered_model()` takes none). The first layer's ``depth`` is the
         free surface, and the last layer goes down to ``depth_max``.
-    x : (float, float)
+    x_min, x_max : float
         The two ends of the section (m).
     depth_max : float
         Depth of the bottom (m below sea level).
@@ -365,21 +373,15 @@ def section(
     model = velocity.layered_model(
         [0.0, 200.0], [1800.0, 3000.0], [900.0, 1700.0], density=[2000.0, 2300.0]
     )
-    section = sf2.section(model, x=(0.0, 2000.0), depth_max=1000.0)
+    section = sf2.section(model, x_min=0.0, x_max=2000.0, depth_max=1000.0)
     ```
     """
     model = _read_1d(velocity_model, "SPECFEM2D", "give a layered model")
     given = [c for c in QUALITY if c in getattr(model, "columns", ())]
     layers = _layer_table(model, (*COLUMNS, *given), program="SPECFEM2D")
     layers = _checked(layers)
-    try:
-        ends = [float(v) for v in x]
-    except (TypeError, ValueError):
-        ends = []
-    if len(ends) != 2 or not np.all(np.isfinite(ends)) or not ends[0] < ends[1]:
-        raise ValueError(f"x: must be two increasing numbers, got {x!r}")
+    ends = in_order("x", x_min, x_max)
     depth_max = float(depth_max)
-    ends = ends[0], ends[1]
     if not isinstance(interfaces, dict | None):
         raise TypeError(
             "interfaces: must be a dict of tables by the number of their layer, such "
@@ -416,7 +418,7 @@ def section(
     bodies = tuple(bodies)
     if not all(isinstance(b, Body) for b in bodies):
         raise TypeError("bodies: must be a sequence of body()")
-    return Section(layers, ends, depth_max, tuple(lines), bodies)
+    return Section(layers, *ends, depth_max, tuple(lines), bodies)
 
 
 def mesh(
@@ -483,8 +485,9 @@ def mesh(
     ).fillna(np.inf)
     slowest = materials["vs"].where(materials["vs"] > 0, materials["vp"]).to_numpy()
     size = slowest / (fmax * per)
-    lines = [*section.lines, (np.array(section.x), np.full(2, section.depth_max))]
-    left, right = section.x
+    left, right = section.x_min, section.x_max
+    bottom = np.array([left, right]), np.full(2, section.depth_max)
+    lines = [*section.lines, bottom]
     # the thickest place of each layer, its steepest line, and the slowest
     # material in it
     at = np.unique(np.concatenate([x for x, _ in lines]).clip(left, right))
@@ -601,7 +604,7 @@ def _clipped(b: Body, section, rails) -> Body:
         for k, m in enumerate(n)
     ]
     x, depth = np.concatenate(parts, axis=1)
-    x = x.clip(*section.x)
+    x = x.clip(section.x_min, section.x_max)
     depth = np.maximum(depth, np.interp(x, *rails[0])).clip(None, section.depth_max)
     apart = np.hypot(x - np.roll(x, 1), depth - np.roll(depth, 1)) > 1e-9 * size
     return Body(x[apart], depth[apart], b.material)

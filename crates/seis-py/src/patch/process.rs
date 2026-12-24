@@ -355,7 +355,7 @@ fn correlate_text(
 }
 
 /// Correlations of `from` along its dates, with those of its first and last
-/// sample, which lags do not tell, as `starttime` and `endtime`.
+/// sample, which lags do not tell, as `time_min` and `time_max`.
 fn dated(made: Patch, from: &Patch) -> Result<Patch> {
     let mut lags = made
         .dims()
@@ -366,7 +366,7 @@ fn dated(made: Patch, from: &Patch) -> Result<Patch> {
         return Ok(made);
     };
     match engine::extremes(dates.coord())? {
-        Some((first, last)) => engine::dated(&made, [("starttime", first), ("endtime", last)]),
+        Some((first, last)) => engine::dated(&made, [("time_min", first), ("time_max", last)]),
         None => Ok(made),
     }
 }

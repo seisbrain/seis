@@ -146,7 +146,7 @@ def test_store_blocks_and_manifest():
     assert store.index["lead"].tolist() == [4.0 / 1.25] * 2
     manifest = store.manifest
     assert manifest["engine"] == "hspec96"
-    pd.testing.assert_frame_equal(store.model, crust())
+    pd.testing.assert_frame_equal(store.velocity_model, crust())
     params = json.loads(manifest["parameters"])
     assert params["vred"] is None and params["alp"] == 2.5
     assert params["legacy"] is False

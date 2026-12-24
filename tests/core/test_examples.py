@@ -192,12 +192,12 @@ def test_dvv_correlations_are_a_day_apart():
         lag = patch.get_array("lag_time") / np.timedelta64(1, "s")
         np.testing.assert_allclose(lag, np.arange(-200, 201) * 0.05, atol=1e-9)
         start = np.datetime64("2020-01-01") + np.timedelta64(day, "D")
-        assert patch.get_array("starttime").item() == start.astype("M8[ns]").item()
+        assert patch.get_array("time_min").item() == start.astype("M8[ns]").item()
         assert patch.get_array("seed_id").tolist() == ["XX.DVV..HHZ"]
 
 
 def test_a_swarm_is_in_its_records():
-    ex = examples.make_swarm(3, 5, 2, duration=1200.0, noise=1e-9, seed=4)
+    ex = examples.make_swarm(3, 5, 2, duration=1200.0, noise_level=1e-9, seed=4)
     truth = ex.truth
     assert len(truth) == 8 and truth["known"].sum() == 3
     assert truth["time"].is_monotonic_increasing
@@ -221,5 +221,5 @@ def test_a_swarm_is_in_its_records():
         else:
             assert n[near].max() > 100e-9
     # Of a seed the same.
-    again = examples.make_swarm(3, 5, 2, duration=1200.0, noise=1e-9, seed=4)
+    again = examples.make_swarm(3, 5, 2, duration=1200.0, noise_level=1e-9, seed=4)
     np.testing.assert_array_equal(again.waveforms[1].data, ex.waveforms[1].data)

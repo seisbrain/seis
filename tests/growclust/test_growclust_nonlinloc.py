@@ -180,7 +180,7 @@ def test_a_three_d_velocity_model():
     cat1, res1 = with_arrays(relocate, *args, one_d, differential_times=dts)
     vp = ex.model[0]
     sampled = layered_to_grid(
-        one_d, *map(vp.get_array, vp.dims), projection, spacing=1000.0
+        one_d, *map(vp.get_array, vp.dims), projection, grid_spacing=1000.0
     )
     cats, ress = with_arrays(
         relocate,

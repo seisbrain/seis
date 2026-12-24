@@ -172,7 +172,7 @@ def stack(
     -------
     Spool
         A patch for each period that has a correlation, in order, with all pairs
-        of channels that it has. The coordinates ``starttime`` and ``endtime`` are
+        of channels that it has. The coordinates ``time_min`` and ``time_max`` are
         the first and the last sample that went into each pair, and ``n_windows``
         how many correlations did; a pair without any is NaN. A warning says
         in how many periods all those of a pair were left out.
@@ -296,10 +296,10 @@ def _windows(of: Spool, dated: bool) -> Iterator[_Window]:
                     "window_length: must be given for the correlations of the windows "
                     f"themselves, got a stack in correlations[{at}]"
                 )
-            starts = _of_pairs(patch, "starttime")
+            starts = _of_pairs(patch, "time_min")
             if starts is None:
                 raise ValueError(
-                    "window_length: the correlations have no starttime, as those of "
+                    "window_length: the correlations have no time_min, as those of "
                     "seis.Spool.correlate() along dates have"
                 )
             interval = (lags[2] - lags[1]) / max(lags[0] - 1, 1)
@@ -366,7 +366,7 @@ class _Stack:
         self.given = np.zeros(shape, dtype=bool)
         self.start = np.full(shape, np.iinfo(np.int64).max)
         self.end = np.full(shape, _NAT)
-        self.dated = "starttime" in first.coords
+        self.dated = "time_min" in first.coords
 
     def _joined(
         self, of: Spool, dim: str, held: dict[tuple, int]
@@ -405,7 +405,7 @@ class _Stack:
             count = np.ones_like(self.count, shape=good.shape)
         else:  # (a stack counts as its windows)
             data = data * np.expand_dims(count, self.axis)
-        start, end = (_of_pairs(patch, name) for name in ("starttime", "endtime"))
+        start, end = (_of_pairs(patch, name) for name in ("time_min", "time_max"))
         at = [of[x] for of, x in zip(self.places, window.labels, strict=True)]
         pairs = np.ix_(*at)
         self.count[pairs] += np.where(good, count, 0)
@@ -430,7 +430,7 @@ class _Stack:
         coords = self.coords | {"n_windows": (self.pairs, self.count)}
         if self.dated:
             self.start[self.count == 0] = _NAT
-            for name, times in (("starttime", self.start), ("endtime", self.end)):
+            for name, times in (("time_min", self.start), ("time_max", self.end)):
                 coords[name] = self.pairs, times.view("M8[ns]")
         made = Patch(self.sum.astype(self.dtype), coords, self.dims, self.attrs)
         return made, without

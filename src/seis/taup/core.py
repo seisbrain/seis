@@ -1015,7 +1015,7 @@ def travel_time_grids(
                 tables[zi][k],
                 grid_type="TIME2D",
                 origin=(0.0, float(z0i)),
-                spacing=(spacing, spacing),
+                grid_spacing=(spacing, spacing),
                 projection=projection,
                 x0=0.0,
                 dx=spacing,

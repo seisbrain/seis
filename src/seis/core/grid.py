@@ -170,14 +170,14 @@ def make_grid(
     data,
     *,
     origin,
-    spacing,
+    grid_spacing,
     grid_type: str,
     projection=None,
     dims=None,
     **attrs,
 ) -> Patch:
     """
-    A grid of values with node ``i`` of each axis at ``origin + i * spacing``.
+    A grid of values with node ``i`` of each axis at ``origin + i * grid_spacing``.
 
     Parameters
     ----------
@@ -186,7 +186,7 @@ def make_grid(
         without a copy: the grid holds a read-only view of them.
     origin : sequence of float
         Coordinate of the first node of each axis in m, one value per dim.
-    spacing : sequence of float
+    grid_spacing : sequence of float
         Node spacing of each axis in m, one value per dim.
     grid_type : str
         One of `GRID_TYPES`.
@@ -225,7 +225,7 @@ def make_grid(
             f"{data.shape}"
         )
     origin = _floats("origin", origin, data.ndim)
-    spacing = _floats("spacing", spacing, data.ndim)
+    spacing = _floats("grid_spacing", grid_spacing, data.ndim)
     coords = {
         d: get_coord(start=o, step=s, shape=n, units="m")
         for d, o, s, n in zip(dims, origin, spacing, data.shape, strict=True)
@@ -809,7 +809,7 @@ def _read_one(
     return make_grid(
         data,
         origin=origin,
-        spacing=spacing,
+        grid_spacing=spacing,
         grid_type=grid_type,
         projection=h["projection"],
         **attrs,

@@ -253,7 +253,7 @@ def _compute(
     parameters["frequency_max"] = parameters.pop("max_frequency")
     return Store(
         blocks,
-        model=table,
+        velocity_model=table,
         engine="qseis",
         engine_version="QSEIS 2006a (fomosto-qseis 48f2b6b)",
         parameters=parameters | {"legacy": legacy, "lead": lead, "blocks": sampling},

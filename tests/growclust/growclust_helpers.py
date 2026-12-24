@@ -202,7 +202,7 @@ def heterogeneous_dataset(n_events=12, n_stations=8, seed=3, noise=0.002):
         make_grid(
             (true_time(X, Y, Z, sx[k], sy[k]) * f).astype(np.float32),
             origin=(-6000.0, -6000.0, 0.0),
-            spacing=(250.0, 250.0, 500.0),
+            grid_spacing=(250.0, 250.0, 500.0),
             grid_type="TIME",
             projection=proj,
             station=station_label("XX", names[k]),

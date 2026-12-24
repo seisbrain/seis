@@ -222,7 +222,7 @@ def _compute(
     parameters["frequency_max"] = parameters.pop("max_frequency")
     return Store(
         blocks,
-        model=model,
+        velocity_model=model,
         engine="hspec96",
         parameters=parameters | {"blocks": groups},
     )

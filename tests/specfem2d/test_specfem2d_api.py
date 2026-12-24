@@ -26,7 +26,7 @@ CABLE = sf2.cable([700.0, 900.0], 1.0, spacing=10.0, gauge_length=10.0)
 
 
 def small(**more) -> sf2.Mesh:
-    section = sf2.section(MODEL, x=(0.0, 1200.0), depth_max=600.0)
+    section = sf2.section(MODEL, x_min=0.0, x_max=1200.0, depth_max=600.0)
     return sf2.mesh(section, **{"frequency_max": 10.0, **more})
 
 
@@ -74,15 +74,16 @@ def test_bad_meshes(change, message):
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        ({"x": (5.0, 5.0)}, "x: must be two increasing numbers"),
-        ({"x": 5.0}, "x: must be two increasing numbers"),
+        ({"x_max": 0.0}, "x_min: must be below x_max, got 0.0 and 0.0"),
+        ({"x_min": np.nan}, "x_min: must be finite, got nan"),
         ({"depth_max": 200.0}, "depth_max: must be below"),
         ({"velocity_model": MODEL.drop(columns="density")}, "it has no density"),
         ({"velocity_model": MODEL.assign(vs=[-1.0, 900.0])}, "must be positive"),
     ],
 )
 def test_bad_sections(change, message):
-    given = {"velocity_model": MODEL, "x": (0.0, 1200.0), "depth_max": 600.0}
+    given = {"x_min": 0.0, "x_max": 1200.0, "depth_max": 600.0}
+    given["velocity_model"] = MODEL
     with pytest.raises(ValueError, match=message):
         sf2.section(**(given | change))
 
@@ -186,7 +187,8 @@ def smooth(n):
 own, long = smooth(1000), smooth(2_000_000)
 one = pd.DataFrame({"x": [110.0], "depth": [0.0]})
 bent = sf2.cable(np.linspace(0, 200, 5001), 0.0, spacing=1.0, gauge_length=100.0)
-thin = sf2.mesh(sf2.section(MODEL, x=(0, 2000), depth_max=250.0), frequency_max=30.0)
+layers = sf2.section(MODEL, x_min=0, x_max=2000, depth_max=250.0)
+thin = sf2.mesh(layers, frequency_max=30.0)
 slope = sf2.cable([1.0, 1999.0], [10.0, 90.0], spacing=0.1, gauge_length=30.0)
 for m, shot, receivers, duration in (
     (m, sf2.source(50.0, 0.0, **push), one, 1e-3),  # (loads what is needed)
@@ -224,7 +226,7 @@ def test_a_flat_mesh_takes_a_block_in_each_strip():
     """Of 8 elements, however few are used."""
     model = velocity.layered_model([0.0], [1800.0], [900.0], density=[2000.0])
     flat = sf2.mesh(
-        sf2.section(model, x=(0.0, 3840.0), depth_max=60.0), frequency_max=10
+        sf2.section(model, x_min=0.0, x_max=3840.0, depth_max=60.0), frequency_max=10
     )
     assert flat.material.shape == (1, 64)
     assert flat._check()["memory"] > 64 * 8 * 25 * 6 * 8
@@ -354,7 +356,7 @@ def test_arguments_of_another_kind_are_type_errors():
         sf2.source(0, 0, **SHOT, source_time_function=np.sin)
     with pytest.raises(TypeError, match="receivers: must be a table"):
         sf2.simulate(small(), shot, [1.0], duration=1.0)
-    section = sf2.section(MODEL, x=(0.0, 1200.0), depth_max=600.0)
+    section = sf2.section(MODEL, x_min=0.0, x_max=1200.0, depth_max=600.0)
     with pytest.raises(TypeError, match=r"mesh: must be a Mesh, .*, got Section"):
         sf2.simulate(section, shot, RECEIVERS, duration=1.0)
     with pytest.raises(TypeError, match=r"section: must be a Section, .* DataFrame"):
@@ -738,7 +740,7 @@ def sea(**quality) -> sf2.Mesh:
         {"depth": [0.0, 200.0], "vp": [1500.0, 3000.0], "vs": [0.0, 1700.0]}
     ).assign(density=[1000.0, 2300.0], **quality)
     return sf2.mesh(
-        sf2.section(model, x=(0.0, 1500.0), depth_max=800.0), frequency_max=10
+        sf2.section(model, x_min=0.0, x_max=1500.0, depth_max=800.0), frequency_max=10
     )
 
 
@@ -773,7 +775,7 @@ def test_water():
         sf2.section(
             pd.DataFrame({"depth": [0.0, 200.1], "vp": [1500.0, 1800.0],
                           "vs": [0.0, 900.0], "density": [1000.0, 2050.0]}),
-            x=(0.0, 1200.0), depth_max=600.0),
+            x_min=0.0, x_max=1200.0, depth_max=600.0),
         frequency_max=10.0,
     )  # fmt: skip
     rows = np.array([20.0, 200.1, 210.0], dtype=np.float32)
@@ -821,7 +823,7 @@ def test_quality_factors():
 ROCK = velocity.layered_model(
     [0.0, 300.0], [1800.0, 3000.0], [900.0, 1700.0], density=[1900.0, 2300.0]
 )
-KEYS = {"x": (0.0, 2000.0), "depth_max": 1000.0}
+KEYS = {"x_min": 0.0, "x_max": 2000.0, "depth_max": 1000.0}
 
 
 def line(*depth, x=(0.0, 1000.0, 2000.0)) -> pd.DataFrame:
@@ -957,7 +959,9 @@ def test_a_body_touches_only_what_its_outline_does():
         return sf2.body([left, right, right, left], [top, top, bottom, bottom])
 
     def cut(*bodies, per=1.5):
-        section = sf2.section(ROCK, x=(0.0, 200.0), depth_max=350.0, bodies=bodies)
+        section = sf2.section(
+            ROCK, x_min=0.0, x_max=200.0, depth_max=350.0, bodies=bodies
+        )
         return sf2.mesh(section, frequency_max=60.0, elements_per_wavelength=per)
 
     shallow = cavity(90.0, 110.0, 4.0, 14.0)
@@ -1103,7 +1107,7 @@ def test_a_cable_must_not_cross_a_valley():
     dent = pd.DataFrame({"x": [0, 80, 100, 120, 200], "depth": [0, 0, 5, 0, 0]})
     rock = velocity.layered_model([0.0], [1800.0], [900.0], density=[2050.0])
     dented = sf2.mesh(
-        sf2.section(rock, x=(0.0, 200.0), depth_max=100.0, surface=dent),
+        sf2.section(rock, x_min=0.0, x_max=200.0, depth_max=100.0, surface=dent),
         frequency_max=28.0,
     )
     shot = sf2.source(40.0, 1.0, force=[0.0, 0.0, -1e4])

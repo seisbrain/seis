@@ -910,7 +910,7 @@ def ends(store: Store, points: np.ndarray) -> np.ndarray:
 @takes_settings(_BASIS)
 def basis_seismograms(
     store: Store,
-    location,
+    source_location,
     stations,
     *,
     elements=None,
@@ -932,7 +932,7 @@ def basis_seismograms(
     ----------
     store : Store
         A layered store.
-    location : Source, Event, EventTables or tuple
+    source_location : Source, Event, EventTables or tuple
         Where the source is: a `seis.greens.source()` (its position, depth
         and origin time alone, not its source time function); one event, as
         `seismograms()` takes them (its origin as there, the source time
@@ -993,16 +993,16 @@ def basis_seismograms(
     More in the [guide](../user-guide/greens.qmd#invert-for-a-moment-tensor).
     """
     interpolation = _settings(settings, _BASIS)["interpolation"]
-    if isinstance(location, Source):
-        src = location
-    elif isinstance(location, tuple):
-        if len(location) != 3:
-            raise ValueError("location: must be (latitude, longitude, depth)")
-        src = source(*location, _EPOCH, moment_tensor=np.zeros(6))
+    if isinstance(source_location, Source):
+        src = source_location
+    elif isinstance(source_location, tuple):
+        if len(source_location) != 3:
+            raise ValueError("source_location: must be (latitude, longitude, depth)")
+        src = source(*source_location, _EPOCH, moment_tensor=np.zeros(6))
     else:
-        found = events(location)
+        found = events(source_location)
         if len(found) != 1:
-            raise ValueError(f"location: must be one event, got {len(found)}")
+            raise ValueError(f"source_location: must be one event, got {len(found)}")
         # Its origin only (a design matrix is for the mechanism unknown),
         # the one its seismograms() would use, with the keyword function.
         src = at_origin(

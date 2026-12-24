@@ -371,7 +371,7 @@ def _moment_tensors(
                 "negative moment: try its rake + 180)"
             )
             continue
-        layers = model if store is None else store.model
+        layers = model if store is None else store.velocity_model
         short.extend(_before_s(rec, origin, layers))
         # rows now: the records and grids of each event are not kept
         events.append(_event_rows(origin, rec, points, out, opts, mode, layers))
@@ -424,7 +424,7 @@ def _check_ends(store, points: np.ndarray, until: np.ndarray) -> None:
     follow would stand for waves."""
     from seis.greens import _synth
 
-    vs = store.model["vs"]
+    vs = store.velocity_model["vs"]
     slowest = np.hypot(points[:, 0] - points[:, 1], points[:, 2]) / vs[vs > 0].min()
     missing = (np.fmin(until, slowest) - _synth.ends(store, points)).max()
     if missing > 1e-6:

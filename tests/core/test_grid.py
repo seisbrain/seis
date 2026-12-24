@@ -35,7 +35,7 @@ def linear(dtype=np.float64, grid_type="VELOCITY", **attrs):
     return G.make_grid(
         (x + 2 * y + 3 * z).astype(dtype),
         origin=ORIGIN,
-        spacing=SPACING,
+        grid_spacing=SPACING,
         grid_type=grid_type,
         projection=FRAME,
         **attrs,
@@ -96,7 +96,9 @@ def decode_angles(packed: np.ndarray):
 class TestMakeAndCheck:
     def test_layout_and_zero_copy(self):
         data = np.zeros((4, 5, 6), dtype=np.float32)
-        da = G.make_grid(data, origin=ORIGIN, spacing=SPACING, grid_type="VELOCITY")
+        da = G.make_grid(
+            data, origin=ORIGIN, grid_spacing=SPACING, grid_type="VELOCITY"
+        )
         assert da.dims == ("x", "y", "depth") and np.shares_memory(da.data, data)
         assert not da.data.flags.writeable and data.flags.writeable
         assert da.attrs["data_units"] == "m/s"
@@ -116,7 +118,7 @@ class TestMakeAndCheck:
         da = G.make_grid(
             np.zeros((1, 1, 1)),
             origin=(0,) * 3,
-            spacing=(1,) * 3,
+            grid_spacing=(1,) * 3,
             grid_type="VELOCITY",
             projection=proj,
         )
@@ -126,7 +128,7 @@ class TestMakeAndCheck:
         da = G.make_grid(
             np.zeros((3, 4), np.float32),
             origin=(0, -1),
-            spacing=(1, 1),
+            grid_spacing=(1, 1),
             grid_type="TIME2D",
             station="XX_A_--",
             source=(1, 2, 0),
@@ -139,7 +141,7 @@ class TestMakeAndCheck:
             G.make_grid(
                 np.zeros((3, 4)),
                 origin=(0, 0),
-                spacing=(1, 1),
+                grid_spacing=(1, 1),
                 grid_type="TIME2D",
                 dims=("x", "depth"),
             )
@@ -147,7 +149,7 @@ class TestMakeAndCheck:
             G.make_grid(
                 np.zeros((1, 3, 4)),
                 origin=(0,) * 3,
-                spacing=(1,) * 3,
+                grid_spacing=(1,) * 3,
                 grid_type="TIME2D",
             )
 
@@ -180,7 +182,7 @@ class TestMakeAndCheck:
             G.make_grid(
                 np.zeros((1, 1, 1)),
                 origin=(0,) * 3,
-                spacing=(1,) * 3,
+                grid_spacing=(1,) * 3,
                 grid_type="ANGLE",
                 station="A",
                 source=(0, 0, 0),
@@ -189,7 +191,7 @@ class TestMakeAndCheck:
             G.make_grid(
                 np.zeros((1, 1, 1)),
                 origin=(0,) * 3,
-                spacing=(1,) * 3,
+                grid_spacing=(1,) * 3,
                 grid_type="ANGEL",
             )
 
@@ -207,8 +209,8 @@ class TestMakeAndCheck:
         """Codex F3: far from the origin a coordinate off by 1e-5 of the
         spacing is refused; one off by less is the even one, where
         interpolating gives the node's value."""
-        da = G.make_grid(np.zeros((3, 1, 1)), origin=(1000, 0, 0), spacing=(1, 1, 1),
-                         grid_type="VELOCITY")  # fmt: skip
+        da = G.make_grid(np.zeros((3, 1, 1)), origin=(1000, 0, 0),
+                         grid_spacing=(1, 1, 1), grid_type="VELOCITY")  # fmt: skip
         with pytest.raises(ValueError, match="make_grid"):
             G.check_grid(with_coords(da, x=[1000.0, 1001.00001, 1002.0]))
         near = with_coords(da, x=[1000.0, 1001.0000005, 1002.0])
@@ -216,7 +218,7 @@ class TestMakeAndCheck:
             x = grid.get_array("x")
             assert x[1] == 1001.0 and not G.interpolate(grid, x, 0.0, 0.0).any()
         fine = G.make_grid(np.zeros((5, 1, 1)), origin=(5000, 0, 0),
-                           spacing=(1e-6, 1, 1), grid_type="VELOCITY")  # fmt: skip
+                           grid_spacing=(1e-6, 1, 1), grid_type="VELOCITY")  # fmt: skip
         assert G.geometry(fine.select(x=(1, None), samples=True))[1][0] == 1e-6
 
     def test_coordinates_off_the_float_lattice(self):
@@ -231,7 +233,7 @@ class TestMakeAndCheck:
         da = G.make_grid(
             t,
             origin=(0, 0, 0),
-            spacing=(0.1, 1, 1),
+            grid_spacing=(0.1, 1, 1),
             grid_type="TIME",
             station="A",
             source=(0, 0, 0),
@@ -274,7 +276,7 @@ class TestMakeAndCheck:
             da = G.make_grid(
                 np.zeros(shape, np.float32),
                 origin=origin,
-                spacing=spacing,
+                grid_spacing=spacing,
                 grid_type="SLOW_LEN",
             )
             first = int(rng.integers(0, shape[0]))
@@ -323,7 +325,7 @@ class TestInterpolate:
         da = G.make_grid(
             d + z,
             origin=(0, 0),
-            spacing=(1, 1),
+            grid_spacing=(1, 1),
             grid_type="TIME2D",
             station="A",
             source=(0, 0, 0),
@@ -336,7 +338,7 @@ class TestInterpolate:
         da = G.make_grid(
             np.zeros((1, 1, 1), np.float32),
             origin=(0,) * 3,
-            spacing=(1,) * 3,
+            grid_spacing=(1,) * 3,
             grid_type="ANGLE",
             station="A",
             source=(0, 0, 0),
@@ -615,7 +617,9 @@ class TestFiles:
         """R7: a strided grid is written without a whole-grid copy."""
         base = np.arange(4 * 10 * 6, dtype=np.float64).reshape(4, 10, 6)
         view = base[:, ::2, :]
-        da = G.make_grid(view, origin=ORIGIN, spacing=SPACING, grid_type="SLOW_LEN")
+        da = G.make_grid(
+            view, origin=ORIGIN, grid_spacing=SPACING, grid_type="SLOW_LEN"
+        )
         assert not view.flags.c_contiguous and np.shares_memory(da.data, view)
         assert not da.data.flags.c_contiguous
         G._write_grid(da, tmp_path / "s")
@@ -778,7 +782,7 @@ from seis.core import grid as G
 rng = np.random.default_rng(5)
 data = rng.uniform(0, 10, (40, 50, 60))
 data[rng.uniform(size=data.shape) < 0.01] = np.nan
-da = G.make_grid(data, origin=(0, 0, 0), spacing=(0.5, 0.5, 0.5), grid_type="VELOCITY")
+da = G.make_grid(data, origin=(0, 0, 0), grid_spacing=(0.5,) * 3, grid_type="VELOCITY")
 x, y, z = (rng.uniform(-1, 31, 200_000) for _ in range(3))
 print(hashlib.sha256(G.interpolate(da, x, y, z).tobytes()).hexdigest())
 """
@@ -881,5 +885,5 @@ def test_grid_types_name_their_units(grid_type, units):
     """Every grid type with a physical unit names the SI units of its values
     (docs/about/conventions.qmd, Units), whatever its file holds."""
     data = np.zeros((2, 2, 2), dtype=np.float32)
-    da = G.make_grid(data, origin=ORIGIN, spacing=SPACING, grid_type=grid_type)
+    da = G.make_grid(data, origin=ORIGIN, grid_spacing=SPACING, grid_type=grid_type)
     assert da.attrs["data_units"] == units

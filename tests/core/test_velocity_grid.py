@@ -34,7 +34,7 @@ def test_to_grid_is_vel2grid(spacing):
     x = -3000.0 + spacing * np.arange(5)
     y = 1000.0 + spacing * np.arange(3)
     z = -1000.0 + spacing * np.arange(int(30000 / spacing))
-    grids = grids_of(layered_to_grid(MODEL, x, y, z, FRAME, spacing=spacing))
+    grids = grids_of(layered_to_grid(MODEL, x, y, z, FRAME, grid_spacing=spacing))
     origin, sp, shape = G.geometry(grids["vp"])
     assert sp == (spacing,) * 3 and shape == (5, 3, len(z))
     layers = _layers(MODEL, z[0])
@@ -66,7 +66,9 @@ def test_to_grid_infers_the_spacing():
     assert G.geometry(ds[0])[1] == (1.0, 1.0, 2.0)
     with pytest.raises(ValueError, match="one node"):
         layered_to_grid(MODEL, [0.0], [0.0, 1.0], [0.0, 1.0], FRAME)
-    one = layered_to_grid(MODEL, [0.0], [0.0], [5.0], FRAME, spacing=(1.0, 1.0, 2.0))
+    one = layered_to_grid(
+        MODEL, [0.0], [0.0], [5.0], FRAME, grid_spacing=(1.0, 1.0, 2.0)
+    )
     assert one[0].data[0, 0, 0] == velocity_at(MODEL, 6.0)
     with pytest.raises(ValueError, match="evenly"):
         layered_to_grid(MODEL, [0.0, 1.0, 3.0], [0.0, 1.0], [0.0, 1.0], FRAME)
@@ -76,7 +78,7 @@ def test_to_grid_infers_the_spacing():
         layered_to_grid(MODEL, [0.0, np.nan], [0.0, 1.0], [0.0, 1.0], FRAME)
     with pytest.raises(ValueError, match="three"):
         layered_to_grid(
-            MODEL, [0.0, 1.0], [0.0, 1.0], [0.0, 1.0], FRAME, spacing=(1.0, 1.0)
+            MODEL, [0.0, 1.0], [0.0, 1.0], [0.0, 1.0], FRAME, grid_spacing=(1.0, 1.0)
         )
     with pytest.raises(ValueError, match="projection"):
         layered_to_grid(MODEL, [0.0, 1.0], [0.0, 1.0], [0.0, 1.0], None)
@@ -152,5 +154,7 @@ def test_check_velocity_grid():
 
 def test_grids_hold_read_only_arrays():
     data = np.ones((2, 2, 2))
-    grid = G.make_grid(data, origin=(0, 0, 0), spacing=(1e3,) * 3, grid_type="VELOCITY")
+    grid = G.make_grid(
+        data, origin=(0, 0, 0), grid_spacing=(1e3,) * 3, grid_type="VELOCITY"
+    )
     assert not grid.data.flags.writeable and data.flags.writeable

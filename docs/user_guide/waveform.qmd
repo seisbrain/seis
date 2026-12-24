@@ -178,7 +178,7 @@ from seis import dvv
 periods = wf.stack(correlations, window_length=6 * 3600)
 dvv.stretching(
     stack.select(**pair), periods.select(**pair),
-    lag_window=(8.0, 28.0), frequency_min=0.1, frequency_max=1.0,
+    lag_min=8.0, lag_max=28.0, frequency_min=0.1, frequency_max=1.0,
 )[["time_min", "dvv", "dvv_uncertainty", "cc"]]
 ```
 

@@ -261,7 +261,10 @@ def test_validation(grids, picks):
         with pytest.raises(ValueError):
             run(**kw)
     velocity = G.make_grid(
-        np.zeros((2, 2, 2)), origin=(0, 0, 0), spacing=(1, 1, 1), grid_type="VELOCITY"
+        np.zeros((2, 2, 2)),
+        origin=(0, 0, 0),
+        grid_spacing=(1, 1, 1),
+        grid_type="VELOCITY",
     )
     with pytest.raises(ValueError, match="TIME or TIME2D"):
         run(g=[velocity])
@@ -416,7 +419,7 @@ def test_low_level_grid_functions():
             G.make_grid(
                 r[name][0],
                 origin=(0, -1),
-                spacing=(0.5, 0.5),
+                grid_spacing=(0.5, 0.5),
                 grid_type=grid_type,
                 station="A",
                 source=(0, 0, 0),

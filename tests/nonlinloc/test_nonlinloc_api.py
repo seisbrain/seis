@@ -527,7 +527,7 @@ def test_given_grids_and_their_projection(synthetic):
             nll.locate(ds.catalog, ds.inventory, model, grids=grids)
     # not grids
     velocity = G.make_grid(
-        np.ones((2, 2, 2)), origin=(0,) * 3, spacing=(1,) * 3, grid_type="VELOCITY"
+        np.ones((2, 2, 2)), origin=(0,) * 3, grid_spacing=(1,) * 3, grid_type="VELOCITY"
     )
     for bad, match in (
         ([np.zeros(3)], "a grid is a seis.Patch, not ndarray"),

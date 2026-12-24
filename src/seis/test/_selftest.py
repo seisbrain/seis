@@ -350,7 +350,12 @@ def _check_dvv(data: _Data) -> str:
     truth = [0.004, -0.002]
     reference, current = examples.make_dvv_pair(dvv=truth)
     out = dvv.stretching(
-        reference, current, frequency_min=0.5, frequency_max=2.0, lag_window=(5.0, 60.0)
+        reference,
+        current,
+        frequency_min=0.5,
+        frequency_max=2.0,
+        lag_min=5.0,
+        lag_max=60.0,
     )
     error = float(np.abs(out["dvv"].to_numpy() - truth).max())
     _expect(np.isfinite(error), "dv/v not finite")
@@ -556,7 +561,7 @@ def _check_specfem2d(data: _Data) -> str:
 
     rock = {"velocity_p": 3464.0, "velocity_s": 2000.0, "density": 2300.0}
     model = velocity.layered_model([0.0], [3464.0], [2000.0], density=[2300.0])
-    section = sf2.section(model, x=(0.0, 4000.0), depth_max=2000.0)
+    section = sf2.section(model, x_min=0.0, x_max=4000.0, depth_max=2000.0)
     mesh = sf2.mesh(section, frequency_max=10.0)
     source = sf2.source(2000.0, 300.0, moment_tensor=[1.0, 1.0, 1.0, 0.0, 0.0, 0.0])
     receiver = pd.DataFrame({"x": [2500.0], "depth": [0.0]})

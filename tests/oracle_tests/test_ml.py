@@ -80,7 +80,7 @@ def stream():
 
 def messy():
     data = examples.make_source(
-        n_events=3, n_stations=6, noise=0.03, fc=3.0, t_star=0.08
+        n_events=3, n_stations=6, noise_level=0.03, fc=3.0, t_star=0.08
     )
     st = data.waveforms.to_obspy()  # writable ObsPy traces
     out = type(st)()
@@ -531,7 +531,9 @@ def test_a_seisbench_object_gives_what_seisbench_gives(stream, model):
 def test_picks_match_known_arrivals():
     """PhaseNet picks 39 of the 40 P and 39 of the 40 S arrivals of Brune pulses
     with 3% noise, a corner at 3 Hz and t* of 0.08 s, and these give the events."""
-    data = source_example(n_events=4, n_stations=10, noise=0.03, fc=3.0, t_star=0.08)
+    data = source_example(
+        n_events=4, n_stations=10, noise_level=0.03, fc=3.0, t_star=0.08
+    )
     picks = model_pick(data.stream, "phasenet", p_threshold=0.1, s_threshold=0.1)
     known = core.to_tables(data.catalog).picks
     pairs = picks.merge(

@@ -123,7 +123,7 @@ def _synthetic3d() -> Example:
     data = make_synthetic(n_events=12, n_stations=16, seed=3)
     projection = Projection.from_trans(_FRAME)
     layers = grids_of(
-        layered_to_grid(data.model, _X, _X, _DEPTH, projection, spacing=_SPACING)
+        layered_to_grid(data.model, _X, _X, _DEPTH, projection, grid_spacing=_SPACING)
     )
     # 10% faster toward the east, varying over about 30 km
     factor = 1.0 + 0.05 * np.tanh(_X[:, None, None] / 15000.0)

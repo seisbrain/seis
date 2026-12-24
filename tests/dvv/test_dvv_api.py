@@ -17,7 +17,7 @@ from seis.core import _lanes
 from seis.warnings import FitFailedWarning, RiskySettingWarning
 
 CHANGES = [0.004, -0.002, 0.0]
-WINDOW = {"lag_window": (10.0, 60.0)}
+WINDOW = {"lag_min": 10.0, "lag_max": 60.0}
 BAND = {"frequency_min": 0.5, "frequency_max": 2.0}
 
 #: The options of a call of each method on the default pair, and the tolerance
@@ -33,12 +33,12 @@ COLUMNS = {
     "stretching": ["dvv", "dvv_uncertainty", "cc", "status"],
     "mwcs": ["dvv", "dvv_uncertainty", "intercept", "coherence", "n_windows", "status"],
     "wcc": ["dvv", "dvv_uncertainty", "intercept", "cc", "n_windows", "status"],
-    "dtw": ["dvv", "dvv_uncertainty", "intercept", "distance", "status"],
+    "dtw": ["dvv", "dvv_uncertainty", "intercept", "misfit", "status"],
 }
 
 #: The options and columns with another name in the bindings.
 COMPILED = {"frequency_min": "freqmin", "frequency_max": "freqmax"}
-COMPILED |= {"dvv_uncertainty": "dvv_error"}
+COMPILED |= {"dvv_uncertainty": "dvv_error", "misfit": "distance"}
 
 every_method = pytest.mark.parametrize("method", CALLS)
 
@@ -50,14 +50,17 @@ def run(method, reference, current, **options):
 
 def compiled(options: dict) -> dict:
     """The ``options`` as the bindings name them."""
-    return {COMPILED.get(name, name): value for name, value in options.items()}
+    options = dict(options)
+    window = options.pop("lag_min"), options.pop("lag_max")
+    named = {COMPILED.get(name, name): value for name, value in options.items()}
+    return {"lag_window": window} | named
 
 
 def dated(patch, before=0.0) -> seis.Patch:
     """The positive lags as a record that starts ``before`` zero lag (s)."""
     seconds = np.timedelta64(round(before * 1e9), "ns")
     part = patch.select(lag_time=(-seconds, None))
-    start = patch.get_coord("starttime").values - seconds
+    start = patch.get_coord("time_min").values - seconds
     return seis.Patch.from_timeseries(
         part.data, start=start, step=0.05, channel="XX.DVV..HHZ"
     )
@@ -71,7 +74,7 @@ def labelled(patch, labels, units=None, dims=("channel", "time")) -> seis.Patch:
 
 @pytest.fixture(scope="module")
 def pair() -> tuple[seis.Patch, seis.Spool]:
-    return examples.make_dvv_pair(CHANGES, noise=0.1, seed=4)
+    return examples.make_dvv_pair(CHANGES, noise_level=0.1, seed=4)
 
 
 @every_method
@@ -173,10 +176,9 @@ class TestDates:
         with pytest.raises(ValueError, match=r"^zero_lag: must be finite"):
             run("dtw", *map(dated, (reference, current[0])), zero_lag=np.nan)
         records = [dated(patch, 5.0) for patch in (reference, current[0])]
-        for wrong in ({"side": "acausal"}, {"lag_window": (10.0, 90.0)}):
-            with pytest.raises(
-                ValueError, match=r"from -5 to 80 s, not .* side or zero_lag"
-            ):
+        for wrong in ({"side": "acausal"}, {"lag_min": 10.0, "lag_max": 90.0}):
+            match = r"^lag_min and lag_max: .* from -5 to 80 s, not .*; change lag_min"
+            with pytest.raises(ValueError, match=match):
                 run("dtw", *records, zero_lag=5.0, **wrong)
 
     def test_kinds_of_waveforms(self, pair):
@@ -239,7 +241,7 @@ class TestRows:
     def test_channels_of_the_correlations_of_records(self):
         """Straight from `Patch.correlate()`: impulses at a station, and at the
         sensors of another what the ground between makes of them."""
-        reference, current = examples.make_dvv_pair(CHANGES, noise=0.05)
+        reference, current = examples.make_dvv_pair(CHANGES, noise_level=0.05)
         npts = reference.shape[1]
         impulse = np.eye(1, npts, npts // 2)
 
@@ -347,14 +349,14 @@ class TestLags:
     def test_a_step_of_no_whole_nanoseconds(self, method, cut):
         """The labels are rounded, zero lag is at its sample all the same."""
         pair = examples.make_dvv_pair(
-            0.008, sampling_rate=30.0, duration=30.0, noise=0.2
+            0.008, sampling_rate=30.0, duration=30.0, noise_level=0.2
         )
         part = slice(cut, 1801 - cut)
         given = [
             patch.select(lag_time=(part.start, part.stop), samples=True)
             for patch in (pair[0], *pair[1])
         ]
-        options = CALLS[method][0] | {"lag_window": (2.0, 10.0), "max_dvv": 0.01}
+        options = CALLS[method][0] | {"lag_min": 2.0, "lag_max": 10.0, "max_dvv": 0.01}
         options.pop("settings", None)
         if "window_length" in options:
             options["window_length"] = 4.0
@@ -396,11 +398,12 @@ class TestLags:
 
     def test_lags_after_zero(self, pair):
         """A patch need not hold zero lag."""
-        late = (50.0, 60.0)  # (so that both have all the samples it reads)
-        want = run("stretching", *pair, side="causal", lag_window=late)
+        # (so that both have all the samples it reads)
+        late = {"lag_min": 50.0, "lag_max": 60.0}
+        want = run("stretching", *pair, side="causal", **late)
         second = np.timedelta64(1, "s")
         later = [p.select(lag_time=(5 * second, None)) for p in (pair[0], *pair[1])]
-        got = run("stretching", later[0], later[1:], lag_window=late)
+        got = run("stretching", later[0], later[1:], **late)
         np.testing.assert_allclose(got.dvv, want.dvv, atol=1e-9)
 
     def test_other_first_lags(self, pair):
@@ -433,9 +436,7 @@ class TestLags:
         current = [patch(step, 0.002) for step in steps]
         current += [patch(0.05, 0.002, 1), patch(0.05 * (1 + 2e-5), 0.002)]
         with pytest.warns(FitFailedWarning, match="2 of 6"):
-            table = run(
-                "stretching", patch(0.05), current, lag_window=(10, 100), side="both"
-            )
+            table = run("stretching", patch(0.05), current, lag_max=100, side="both")
         assert table.status.tolist() == [0, 0, 0, 0, 6, 6]
         np.testing.assert_allclose(table.dvv[:4], 0.002, atol=2e-4)
 
@@ -494,10 +495,9 @@ class TestLags:
 def test_small_changes_by_stretching():
     """No change is no special point: with few samples in a period and some noise,
     one of 1e-4 is not made larger, and none scatters no more than others."""
-    options = {"noise": 0.2, "frequency_min": 4.0, "frequency_max": 8.0}
     band = {"frequency_min": 4.0, "frequency_max": 8.0}
     for change in (0.0, 1e-4):
-        pair = examples.make_dvv_pair([change] * 16, **options)
+        pair = examples.make_dvv_pair([change] * 16, noise_level=0.2, **band)
         got = run("stretching", *pair, **band).dvv
         assert got.mean() == pytest.approx(change, abs=1e-5)
         assert got.std() < 2e-5
@@ -506,15 +506,15 @@ def test_small_changes_by_stretching():
 @pytest.mark.parametrize("side", ["causal", "both"])
 def test_the_error_of_stretching_is_the_scatter(side):
     """Of a coda that decays to a twentieth over the lags."""
-    pair = examples.make_dvv_pair([0.003] * 64, noise=0.2)
-    table = run("stretching", *pair, side=side, lag_window=(5.0, 75.0))
+    pair = examples.make_dvv_pair([0.003] * 64, noise_level=0.2)
+    table = run("stretching", *pair, side=side, lag_min=5.0, lag_max=75.0)
     assert 0.8 < table.dvv_uncertainty.mean() / table.dvv.std() < 1.5
 
 
 def test_dtw_error_is_at_least_a_sample():
     """Shifts of whole samples say no more, and none at all is no exact 0."""
     changes = [0.0, 1e-5, 0.01]
-    reference, current = examples.make_dvv_pair(changes, noise=1e-6)
+    reference, current = examples.make_dvv_pair(changes, noise_level=1e-6)
     for side, span in (("causal", 50.0), ("both", 120.0)):
         out = run("dtw", reference, current, side=side)
         least = 1 / (20.0 * span)
@@ -526,7 +526,7 @@ def test_dtw_error_is_at_least_a_sample():
 
 def test_dtw_in_noise():
     """The path of the defaults follows the coda, not the noise."""
-    pair = examples.make_dvv_pair([0.003] * 8, noise=0.5)
+    pair = examples.make_dvv_pair([0.003] * 8, noise_level=0.5)
     table = dvv.dtw(*pair, **WINDOW)
     np.testing.assert_allclose(table.dvv, 0.003, atol=2e-3)
 
@@ -545,8 +545,8 @@ def test_wcc_says_which_max_dvv_is_safe():
     """Noisy 1 to 7 Hz correlations in windows of 4 s: without a bound the window
     at -8 s takes a peak 0.6 s away, and the sign of dv/v is wrong."""
     band = dict(frequency_min=1.0, frequency_max=7.0, duration=20.0)
-    pair = examples.make_dvv_pair(-0.005, **band, noise=0.6, seed=7)
-    options = dict(lag_window=(2.0, 10.0), side="both", window_length=4.0)
+    pair = examples.make_dvv_pair(-0.005, **band, noise_level=0.6, seed=7)
+    options = dict(lag_min=2.0, lag_max=10.0, side="both", window_length=4.0)
     with pytest.warns(RiskySettingWarning, match="max_dvv=inf lets") as said:
         free = dvv.wcc(*pair, max_dvv=np.inf, **options)
     assert free.dvv[0] > 0.01
@@ -571,7 +571,8 @@ def test_errors(pair):
     # Checked before any waveform is read.
     for method, options, match in (
         ("stretching", {"settings": {"n_stretch": 2**61}}, "^n_stretch: must be in"),
-        ("dtw", {"lag_window": (60.0, 10.0)}, "^lag_window: must be"),
+        ("dtw", {"lag_min": 60.0, "lag_max": 10.0}, "^lag_min: must be below lag_max"),
+        ("wcc", {"lag_min": -1.0}, "^lag_min: must be finite and not negative"),
         ("dtw", {"side": "left"}, "^side: must be one of"),
         ("wcc", {"max_dvv": 0.0}, "^max_dvv: must be positive"),
         ("mwcs", {"frequency_min": 3.0}, "frequency_max .* must be above"),
@@ -581,7 +582,7 @@ def test_errors(pair):
 
 
 def test_example_pair():
-    reference, current = examples.make_dvv_pair([0.01], noise=0.5)
+    reference, current = examples.make_dvv_pair([0.01], noise_level=0.5)
     assert reference.shape == (1, 3201) and len(current) == 1
     rms = np.sqrt(np.mean(reference.data**2))
     _, clean = examples.make_dvv_pair([0.01])

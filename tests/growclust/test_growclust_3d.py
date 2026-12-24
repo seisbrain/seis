@@ -161,7 +161,10 @@ def test_missing_grids_and_projection_checks(data):
     # Grids that are not travel-time grids, or not grids, and bad labels.
     grid = grids[0]
     velocity = make_grid(
-        np.ones((2, 2, 2)), origin=(0, 0, 0), spacing=(1, 1, 1), grid_type="VELOCITY"
+        np.ones((2, 2, 2)),
+        origin=(0, 0, 0),
+        grid_spacing=(1, 1, 1),
+        grid_type="VELOCITY",
     )
     for bad, match in (
         ([velocity], "not a VELOCITY grid"),
@@ -474,7 +477,7 @@ def test_grid_inputs_are_not_copied(data):
     flat = make_grid(
         np.ones((60, 40))[:, ::-1],
         origin=(0, 0),
-        spacing=(1000.0, 1000.0),
+        grid_spacing=(1000.0, 1000.0),
         grid_type="TIME2D",
         **{k: volume.attrs[k] for k in ("station", "source", "projection")},
         phase="S",

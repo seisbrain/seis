@@ -627,7 +627,12 @@ class TestVelocity:
     def test_require_1d(self):
         m = layered_model([0.0], [5000.0], [3000.0])
         grid = velocity.layered_to_grid(
-            m, [0.0], [0.0], [0.0], "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0", spacing=1.0
+            m,
+            [0.0],
+            [0.0],
+            [0.0],
+            "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0",
+            grid_spacing=1.0,
         )
         velocity.require_1d(m, "P", "alt")
         velocity.require_1d("anything else", "P", "alt")
@@ -646,7 +651,12 @@ class TestVelocity:
         with pytest.raises(ValueError, match="must be positive"):
             velocity._checked_1d(m.assign(vp=-1.0), "P", "alt")
         grid = velocity.layered_to_grid(
-            m, [0.0], [0.0], [0.0], "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0", spacing=1.0
+            m,
+            [0.0],
+            [0.0],
+            [0.0],
+            "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0",
+            grid_spacing=1.0,
         )
         with pytest.raises(ValueError, match="P supports 1D velocity models only; alt"):
             velocity._checked_1d(grid, "P", "alt")

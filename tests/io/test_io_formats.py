@@ -194,7 +194,7 @@ def test_grid_round_trip_keeps_every_bit(tmp_path, fmt):
     slab = make_grid(
         np.ones((1, 2, 3)),
         origin=(7.0, 0.0, -1.0),
-        spacing=(5.0, 1.0, 0.1),
+        grid_spacing=(5.0, 1.0, 0.1),
         grid_type="MISFIT",
     )
     sio.write_grid(slab, tmp_path / f"u.{fmt}")

@@ -155,7 +155,7 @@ def compute(
     medium = {"velocity_p": vp, "velocity_s": vs, "density": density}
     return Store(
         blocks,
-        model=model,
+        velocity_model=model,
         engine="wholespace",
         engine_version=ENGINE_VERSION,
         parameters=medium | {"lead": lead, "blocks": groups},

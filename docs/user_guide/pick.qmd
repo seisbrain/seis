@@ -14,7 +14,7 @@ Give `pick.model_pick` the raw waveforms, at any sampling rate: the model filter
 from seis import examples, pick
 
 # Synthetic 3-component records of 4 events at 10 stations.
-data = examples.make_source(n_events=4, n_stations=10, noise=0.03, fc=3.0, t_star=0.08)
+data = examples.make_source(n_events=4, n_stations=10, noise_level=0.03, fc=3.0, t_star=0.08)
 
 picks = pick.model_pick(data.waveforms, "phasenet", p_threshold=0.1, s_threshold=0.1)
 picks[["time", "station", "phase_hint", "probability"]].head()

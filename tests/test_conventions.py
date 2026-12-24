@@ -8,7 +8,8 @@ methods of the extension's documented classes):
   table column or column of the locators' and HASH's array results names
   its unit (``_km``, ``_deg``, ``_ms``);
 - no parameter or ``DEFAULTS`` entry spells a band other than ``frequency_min``
-  and ``frequency_max``, or puts a phase last (``radiation_s``);
+  and ``frequency_max``, or puts a phase last (``radiation_s``), and none, nor a
+  column of a table, has a name that seis no longer uses (``starttime``);
 - a documented parameter named for a physical quantity (distance, depth,
   elevation, thickness, velocity, density, time, period, frequency, moment,
   angle, gap)
@@ -237,9 +238,20 @@ OTHER_SPELLINGS = (
     "freq_max",
     *(f"{w}_{p}" for w in ("radiation", "lta", "sta", "window", "order") for p in "ps"),
 )
+#: Names that went when each thing got one name, of options and of columns.
+FORMER_NAMES = {
+    # the two ends of a range or of an axis are quantity_min and quantity_max
+    *("freqmin", "freqmax", "max_frequency", "max_magnitude"),
+    *("min_depth", "max_depth", "depth_range", "max_distance"),
+    *("min_slope", "max_slope", "min_velocity", "max_velocity"),
+    *("start_time", "end_time", "starttime", "endtime", "start_date", "end_date"),
+    *("minlatitude", "maxlatitude", "minlongitude", "maxlongitude", "lag_window"),
+    # one name for one thing
+    *("mag", "mag_uncertainty", "takeoff", "takeoff_uncertainty", "dvv_error"),
+}
 #: Names that programs gave what conventions.qmd's table of shared names has
 #: under another.
-OTHER_NAMES = {
+OTHER_NAMES = FORMER_NAMES | {
     "stream",
     "max_gap",
     "association_cutoff_distance",
@@ -251,14 +263,7 @@ OTHER_NAMES = {
     "num_scatter",
     "vp_vs",
     "vpvs_factor",
-    # the ends of a range are its name with _min and _max
-    *("freqmin", "freqmax", "max_frequency", "max_magnitude"),
-    *("min_depth", "max_depth", "depth_range", "max_distance"),
-    *("min_slope", "max_slope", "min_velocity", "max_velocity"),
-    *("start_time", "end_time", "starttime", "endtime", "start_date", "end_date"),
-    *("minlatitude", "maxlatitude", "minlongitude", "maxlongitude"),
-    # one name for one thing
-    *("sample_rate", "takeoff", "mag"),
+    "sample_rate",
 }
 
 
@@ -281,6 +286,7 @@ def spelt_another_way(name: str) -> bool:
         ("vp_vs", True),
         ("freqmin", True),
         ("max_depth", True),
+        ("mag_uncertainty", True),
         ("frequency_min", False),
         ("max_separation", False),
         ("s_radiation", False),
@@ -294,10 +300,18 @@ def test_spelt_another_way(name, other):
 
 
 def test_one_spelling_per_concept():
-    """Parameters and ``DEFAULTS`` entries spell a band and a phase one way.
-    (What ``from_obspy`` takes is an ObsPy ``Stream``.)"""
+    """Parameters and ``DEFAULTS`` entries spell a band and a phase one way, and
+    none has a name that went: a branch from before that brings it back, and git
+    merges it without a conflict. (What ``from_obspy`` takes is an ObsPy
+    ``Stream``.)"""
+    legacy = [
+        f"{owner}.{name}".removeprefix("seis.")
+        for owner, name in public_names()
+        if owner.endswith(".legacy")
+    ]
+    assert "pick.legacy.ar_aic" in legacy
     bad = []
-    for name, obj in OBJECTS + COMPILED:
+    for name, obj in OBJECTS + COMPILED + [(n, resolve(n)) for n in legacy]:
         if name.endswith(".from_obspy"):
             continue
         names = parameter_names(obj)
@@ -305,6 +319,18 @@ def test_one_spelling_per_concept():
             names += defaults_keys(obj)
         bad += [f"seis.{name}: {n}" for n in names if spelt_another_way(n)]
     assert not bad, f"names spelt another way: {bad}"
+
+
+def test_former_names_are_gone_from_tables():
+    """From the shared tables, and from what a docstring says of the others.
+    (``tr`` takes ObsPy's names.)"""
+    held = table_columns()
+    for name, obj in OBJECTS:
+        if not name.endswith(".tr"):
+            held[name] = re.findall(r"`(?:\w+\.)*(\w+)[`=]", inspect.getdoc(obj) or "")
+    held = {name: FORMER_NAMES.intersection(words) for name, words in held.items()}
+    bad = {name: words for name, words in held.items() if words}
+    assert not bad, f"former names: {bad}"
 
 
 def public_names() -> list[tuple[str, str]]:

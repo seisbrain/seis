@@ -175,11 +175,11 @@ def test_store_is_immutable():
         s.foo = 1
     with pytest.raises(AttributeError):
         del s._index
-    index, model = s.index, s.model
+    index, model = s.index, s.velocity_model
     index.loc[0, "geometry"] = "x"
     model.loc[0, "vp"] = 1.0
     assert s.index.loc[0, "geometry"] == "layered"
-    assert s.model.loc[0, "vp"] == MEDIUM["velocity_p"]
+    assert s.velocity_model.loc[0, "vp"] == MEDIUM["velocity_p"]
     with pytest.raises(TypeError):
         s.manifest["engine"] = "x"
     with pytest.raises(ValueError):
@@ -197,7 +197,7 @@ def test_index_and_manifest():
     assert row["shape"][:4] == (2, 1, 3, 15)
     assert s.manifest["conventions"] == _module.CONVENTIONS
     assert s.manifest["engine"] == "wholespace"
-    assert list(s.model.columns) == list(_module.MODEL_COLUMNS)
+    assert list(s.velocity_model.columns) == list(_module.MODEL_COLUMNS)
     assert len(s.store_id) == 32
 
 
@@ -223,18 +223,18 @@ def test_model_table():
             "qs": [100.0, 200.0],
         }
     )
-    s = _store(b, model=model)
-    pd.testing.assert_frame_equal(s.model, model)
+    s = _store(b, velocity_model=model)
+    pd.testing.assert_frame_equal(s.velocity_model, model)
     with pytest.raises(ValueError, match="no column qs"):
-        _store(b, model=model.drop(columns="qs"))
+        _store(b, velocity_model=model.drop(columns="qs"))
     with pytest.raises(ValueError, match="NaN"):
-        _store(b, model=model.assign(qp=np.nan))
+        _store(b, velocity_model=model.assign(qp=np.nan))
     with pytest.raises(ValueError, match="depth must increase"):
-        _store(b, model=model.assign(depth=[1.0, 0.0]))
+        _store(b, velocity_model=model.assign(depth=[1.0, 0.0]))
     for other in ([1, 2], xr.Dataset.from_dataframe(model.set_index("depth"))):
         with pytest.raises(TypeError, match=r"DataFrame of layers .*layered_model"):
-            _store(b, model=other)
-    assert _store(b).model.empty
+            _store(b, velocity_model=other)
+    assert _store(b).velocity_model.empty
 
 
 def test_parameters():
@@ -333,14 +333,16 @@ def test_concat():
     other = small_store(velocity_p=6100.0)
     with pytest.raises(ValueError, match="models"):
         greens.concat([a, other])
-    x = _store(_block(lead=a.index["lead"].iloc[0]), model=a.model)
+    x = _store(_block(lead=a.index["lead"].iloc[0]), velocity_model=a.velocity_model)
     mixed = greens.concat([a, x])
     assert mixed.manifest["engine"] == "wholespace+test"
     # Stores of different leads would misalign arrivals between them.
     with pytest.raises(ValueError, match=r"different leads .* lead=0\.04\)"):
-        greens.concat([a, _store(_block(), model=a.model)])
+        greens.concat([a, _store(_block(), velocity_model=a.velocity_model)])
     with pytest.raises(ValueError, match="projection"):
-        greens.concat([x, _store(_block(), model=a.model, projection="utm:11N")])
+        greens.concat(
+            [x, _store(_block(), velocity_model=a.velocity_model, projection="utm:11N")]
+        )
     with pytest.raises(ValueError, match="at least one"):
         greens.concat([])
     with pytest.raises(TypeError, match="Stores"):
@@ -354,7 +356,10 @@ def test_concat_of_engine_versions():
     def of_version(version, engine="wholespace"):
         block = _block(lead=a.index["lead"].iloc[0])
         return greens.Store(
-            [block], model=a.model, engine=engine, engine_version=version
+            [block],
+            velocity_model=a.velocity_model,
+            engine=engine,
+            engine_version=version,
         )
 
     for old in ("", "1"):

@@ -13,10 +13,10 @@ const SAMPLE_TOLERANCE: f64 = 1e-6;
 /// The side of zero lag the lag window covers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
-    /// Positive lags, `[min_lag, max_lag]` (the causal side of a
+    /// Positive lags, `[lag_min, lag_max]` (the causal side of a
     /// correlation function; an event coda).
     Causal,
-    /// Negative lags, `[-max_lag, -min_lag]`.
+    /// Negative lags, `[-lag_max, -lag_min]`.
     Acausal,
     /// Every side that the waveforms have, measured together: both of a
     /// correlation function, the positive lags of an event coda.
@@ -63,8 +63,8 @@ pub struct Input<'a> {
     /// Samples per second (Hz).
     pub sampling_rate: f64,
     /// The lag of the first sample (s): 0 for a coda that starts at the
-    /// origin time, `-max_lag` for a correlation function of lags
-    /// `-max_lag..=max_lag`.
+    /// origin time, `-lag_max` for a correlation function of lags
+    /// `-lag_max..=lag_max`.
     pub start_lag: f64,
 }
 
@@ -118,16 +118,16 @@ impl Geometry {
     }
 }
 
-/// The lag window `(min_lag, max_lag)`, required and checked.
+/// The lag window `(lag_min, lag_max)`, required and checked.
 pub(crate) fn lag_window(window: Option<(f64, f64)>) -> Result<(f64, f64)> {
     let Some((lo, hi)) = window else {
         return Err(DvvError::invalid(
-            "lag_window is required: (min_lag, max_lag) in s",
+            "lag_window is required: (lag_min, lag_max) in s",
         ));
     };
     if !(lo.is_finite() && hi.is_finite() && lo >= 0.0 && hi > lo) {
         return Err(DvvError::invalid(format!(
-            "lag_window: must be (min_lag, max_lag) with 0 <= min_lag < max_lag (s), got \
+            "lag_window: must be (lag_min, lag_max) with 0 <= lag_min < lag_max (s), got \
              ({lo}, {hi})"
         )));
     }
@@ -204,8 +204,8 @@ impl Input<'_> {
                 let (a, c) = (segment(-hi, -lo)?, segment(lo, hi)?);
                 if a.first + a.len > c.first {
                     return Err(DvvError::invalid(
-                        "lag_window: with side=\"both\" and min_lag 0 the two sides share \
-                         the zero-lag sample; use min_lag > 0",
+                        "lag_window: with side=\"both\" and lag_min 0 the two sides share \
+                         the zero-lag sample; use lag_min > 0",
                     ));
                 }
                 vec![a, c]
@@ -337,7 +337,7 @@ pub(crate) fn check_spectra(windows: usize, values: usize) -> Result<()> {
     if windows.saturating_mul(values) > MAX_SPECTRUM_VALUES {
         return Err(DvvError::invalid(format!(
             "{windows} windows of {values} spectral values exceed {MAX_SPECTRUM_VALUES}; \
-             raise window_step or shorten window_length or lag_window"
+             raise window_step, or shorten window_length or the lag window"
         )));
     }
     Ok(())

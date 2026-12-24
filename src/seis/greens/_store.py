@@ -64,7 +64,7 @@ SOURCE_COMPONENTS_3D = ("Mxx", "Myy", "Mzz", "Mxy", "Mxz", "Myz", "Fx", "Fy", "F
 """The source components of a 3D block (x east, y north, z up)."""
 
 MODEL_COLUMNS = ("depth", "vp", "vs", "density", "qp", "qs")
-"""The columns of a store's model (`Store.model`): m, m/s, kg/m³."""
+"""The columns of a store's model (`Store.velocity_model`): m, m/s, kg/m³."""
 
 BLOCK_ATTRS = ("geometry", "lead", "frequency_max", "quantity", "source")
 """The block attributes every block has."""
@@ -367,20 +367,20 @@ def _model_table(model) -> pd.DataFrame:
         return pd.DataFrame({c: np.empty(0) for c in MODEL_COLUMNS})
     if not isinstance(model, pd.DataFrame):
         raise TypeError(
-            "model: must be a DataFrame of layers "
+            "velocity_model: must be a DataFrame of layers "
             f"(seis.core.velocity.layered_model()), got {type(model).__name__}"
         )
     missing = [c for c in MODEL_COLUMNS if c not in model.columns]
     if missing:
-        raise ValueError(f"model: it has no column {', '.join(missing)}")
+        raise ValueError(f"velocity_model: it has no column {', '.join(missing)}")
     out = pd.DataFrame(
         {c: model[c].to_numpy(dtype=np.float64, copy=True) for c in MODEL_COLUMNS}
     )
     if np.any(np.isnan(out.to_numpy())):
-        raise ValueError("model: values must not be NaN")
+        raise ValueError("velocity_model: values must not be NaN")
     depth = out["depth"].to_numpy()
     if np.any(np.diff(depth) <= 0):
-        raise ValueError("model: depth must increase strictly")
+        raise ValueError("velocity_model: depth must increase strictly")
     return out
 
 
@@ -445,7 +445,7 @@ class Store:
     blocks : sequence of seis.Patch
         The blocks, kept as float32. As for
         any patch, the arrays they were made of must not change.
-    model : pandas.DataFrame, optional
+    velocity_model : pandas.DataFrame, optional
         The model as a table, one row per layer, with the columns ``depth``
         (of its top, m), ``vp`` and ``vs`` (m/s), ``density`` (kg/m³), ``qp`` and
         ``qs``.
@@ -483,7 +483,7 @@ class Store:
         self,
         blocks: Iterable[Patch],
         *,
-        model=None,
+        velocity_model=None,
         engine: str,
         engine_version: str = "",
         parameters=None,
@@ -498,7 +498,7 @@ class Store:
         _raise(problems)
         if not isinstance(engine, str) or not engine:
             raise ValueError("engine: must be a non-empty str")
-        table = _model_table(model)
+        table = _model_table(velocity_model)
         index = _index([_index_row(b, "") for b in blocks])
         params = _parameters_json(parameters)
         manifest = {
@@ -558,7 +558,7 @@ class Store:
         return self._manifest
 
     @property
-    def model(self) -> pd.DataFrame:
+    def velocity_model(self) -> pd.DataFrame:
         """The model as a table: a new DataFrame."""
         return self._model.copy()
 

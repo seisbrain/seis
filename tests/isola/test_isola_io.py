@@ -102,13 +102,15 @@ def test_inpinv(tmp_path):
 def test_raw(tmp_path):
     data = np.random.default_rng(0).standard_normal((3, 50)) * 1e-6
     path = tmp_path / "AAAraw.dat"
-    io.write_raw(data, path, dt=0.25)
+    io.write_raw(data, path, sampling_rate=4.0)
     got = io.read_raw(path)
     assert list(got.columns) == ["time", "n", "e", "z"]
     np.testing.assert_allclose(got["time"], np.arange(50) * 0.25)
     np.testing.assert_allclose(got[["n", "e", "z"]].to_numpy().T, data, rtol=1e-6)
     with pytest.raises(ValueError, match="shape"):
-        io.write_raw(data[:2], path, dt=0.25)
+        io.write_raw(data[:2], path, sampling_rate=4.0)
+    with pytest.raises(ValueError, match=r"^sampling_rate: must be finite and posit"):
+        io.write_raw(data, path, sampling_rate=0.0)
     path.write_text("0.0 1.0 2.0\n")
     with pytest.raises(ValueError, match="raw record"):
         io.read_raw(path)

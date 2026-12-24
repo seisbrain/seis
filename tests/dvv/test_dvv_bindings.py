@@ -18,7 +18,7 @@ from seis.test import assert_runs_on_seis_pool
 
 FS = 20.0
 START = -80.0
-REF, CUR = examples.make_dvv_pair([0.004, -0.002], noise=0.1)
+REF, CUR = examples.make_dvv_pair([0.004, -0.002], noise_level=0.1)
 R = REF.data[0]
 C = np.concatenate([patch.data for patch in CUR])
 
@@ -216,8 +216,8 @@ SCRIPT = """
 import pickle, sys
 import numpy as np
 from seis import dvv, examples
-pair = examples.make_dvv_pair(np.linspace(-0.006, 0.006, 24), noise=0.3, seed=5)
-kw = dict(lag_window=(10.0, 60.0), side="both")
+pair = examples.make_dvv_pair(np.linspace(-0.006, 0.006, 24), noise_level=0.3, seed=5)
+kw = dict(lag_min=10.0, lag_max=60.0, side="both")
 band = dict(frequency_min=0.5, frequency_max=2.0)
 out = [
     dvv.stretching(*pair, **band, **kw),
@@ -240,6 +240,6 @@ def test_runs_on_the_seis_pool():
     assert_runs_on_seis_pool(
         "from seis import dvv, examples\n"
         "ref, cur = examples.make_dvv_pair(dvv=[0.001] * 8)\n"
-        "dvv.dtw(ref, cur, lag_window=(10.0, 60.0))\n",
+        "dvv.dtw(ref, cur, lag_min=10.0, lag_max=60.0)\n",
         threads=3,
     )

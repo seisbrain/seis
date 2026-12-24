@@ -77,9 +77,9 @@ FS = 20.0
 
 #: The synthetic datasets: (label, make_dvv_pair keywords).
 DATA = {
-    "coda": dict(dvv=[0.004, -0.002, 0.0, 0.008], noise=0.1, seed=1),
-    "noisy-coda": dict(dvv=[0.003, -0.005], noise=0.4, seed=2),
-    "correlation": dict(dvv=[0.004, -0.002, 0.0, 0.01], noise=0.2, seed=3),
+    "coda": dict(dvv=[0.004, -0.002, 0.0, 0.008], noise_level=0.1, seed=1),
+    "noisy-coda": dict(dvv=[0.003, -0.005], noise_level=0.4, seed=2),
+    "correlation": dict(dvv=[0.004, -0.002, 0.0, 0.01], noise_level=0.2, seed=3),
     # Noisy 1-7 Hz correlation functions on which WCC over every lag skips
     # a cycle (one current trace).
     "skipping": dict(
@@ -87,7 +87,7 @@ DATA = {
         frequency_min=1.0,
         frequency_max=7.0,
         duration=20.0,
-        noise=0.6,
+        noise_level=0.6,
         seed=7,
     ),
     # Noisy 1-7 Hz correlation functions for MWCS's 2 s (40-sample)
@@ -99,7 +99,7 @@ DATA = {
             frequency_min=1.0,
             frequency_max=7.0,
             duration=20.0,
-            noise=1.0,
+            noise_level=1.0,
             seed=seed,
         )
         for seed in range(1, 7)

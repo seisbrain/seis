@@ -372,7 +372,7 @@ def test_which_depths_in_different_layers_warn():
             "qs": [9e9] * 2,
         }
         blocks = list(small_store(distances=[0.0, 50.0], **kwargs))
-        return greens.Store(blocks, model=pd.DataFrame(layers), engine="x")
+        return greens.Store(blocks, velocity_model=pd.DataFrame(layers), engine="x")
 
     def warned(store, depth, **settings):
         src = greens.source(0.0, 0.0, depth, 0.0, moment_tensor=M_ISO)

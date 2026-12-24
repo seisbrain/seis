@@ -191,7 +191,7 @@ def _velocity(scale: float = 1.0, shape=(4, 5, 6)) -> Patch:
     return G.make_grid(
         ((i + 2 * j + 3 * k) * scale + 1).astype(np.float32),
         origin=(-1.0, 2.0, 0.5),
-        spacing=(0.5, 1.0, 0.25),
+        grid_spacing=(0.5, 1.0, 0.25),
         grid_type="VELOCITY_METERS",
         projection=PROJECTION,
     )

@@ -89,7 +89,7 @@ def test_radiated_energy_matches_the_brune_closed_form():
 def test_noise_beyond_the_signal_adds_no_energy():
     """At 30 Hz, undoing a t* of 0.08 s multiplies the energy of what is left of
     the noise by 3.5 million."""
-    d = source_example(n_events=1, mw=3.0, fc=5.0, t_star=0.08, noise=5e-3)
+    d = source_example(n_events=1, mw=3.0, fc=5.0, t_star=0.08, noise_level=5e-3)
     spec = source.spectra(d.catalog, d.stream)
     fits = source.fit_spectra(d.catalog, d.inventory, d.model, spec)
     assert (fits.energy_status == 0).all()
@@ -296,6 +296,8 @@ def test_equal_bounds_fix_t_star_and_fc():
     for name in ("t_star", "fc"):
         with pytest.raises(ValueError, match=f"^{name}_min: "):
             fit(**{f"{name}_min": 0.03, f"{name}_max": 0.02})
+    with pytest.raises(ValueError, match=r"^fc_min and fc_max: must both be given"):
+        fit(fc_max=40.0)
 
 
 def test_t_star_at_a_bound_counts_in_the_averages():
@@ -332,7 +334,7 @@ def test_the_snr_of_an_event_tells_its_noise():
     kw = dict(n_events=2, n_stations=8, mw=3.0, fc=8.0, t_star=T_STAR)
 
     def average(noise):
-        d = source_example(**kw, noise=noise)
+        d = source_example(**kw, noise_level=noise)
         fits = source.fit_spectra(
             d.catalog, d.inventory, d.model, source.spectra(d.catalog, d.stream)
         )

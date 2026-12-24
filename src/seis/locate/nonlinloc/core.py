@@ -145,13 +145,13 @@ _MODEL_VARIABLE = {"P": "vp", "S": "vs"}
 
 def _grids(r: dict, mode, origin, spacing, projection, attrs) -> list[Patch]:
     """The ``TIME``/``TIME2D`` grid of one result, and its angles if any."""
-    kw = dict(origin=origin, spacing=spacing, projection=projection, **attrs)
+    kw = dict(origin=origin, grid_spacing=spacing, projection=projection, **attrs)
     two = ""
     times, angles = r["times"], r.get("angles")
     if mode == "2D":
         # a 2D grid keeps its header x axis (one node) in x0 and dx
         two = "2D"
-        kw.update(origin=origin[1:], spacing=spacing[1:])
+        kw.update(origin=origin[1:], grid_spacing=spacing[1:])
         kw.update(x0=float(origin[0]), dx=float(spacing[0]))
         times = times[0]
         angles = None if angles is None else angles[0]

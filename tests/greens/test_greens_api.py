@@ -731,7 +731,7 @@ def test_wholespace_options():
         sampling_rate=10.0,
     )
     assert s.index["frequency_max"].iloc[0] == 1.0
-    assert np.isneginf(s.model["depth"].iloc[0])
+    assert np.isneginf(s.velocity_model["depth"].iloc[0])
 
 
 def test_source_replace():

@@ -244,22 +244,22 @@ def read_events(path=None, *, text: str | None = None) -> pd.DataFrame:
     return pd.DataFrame({k: d[k] for k in ("id", *_EVENT_FLOATS)})
 
 
-def write_events(events, path) -> None:
+def write_events(catalog, path) -> None:
     """
     Write event.dat.
 
     Parameters
     ----------
-    events : Catalog, EventTables or pandas.DataFrame
+    catalog : Catalog, EventTables or pandas.DataFrame
         The catalog of `seis.locate.hypodd.relocate()`, or the table of
         `read_events()`, whose last four columns are optional. Latitudes and
         longitudes are written to 1e-4 degrees (10 m), as ph2dt does.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
     """
-    if not isinstance(events, pd.DataFrame):
-        events = _event_table(events)
-    write_text(path, _hypodd.format_events(_event_columns(events)))
+    if not isinstance(catalog, pd.DataFrame):
+        catalog = _event_table(catalog)
+    write_text(path, _hypodd.format_events(_event_columns(catalog)))
 
 
 def read_phase(

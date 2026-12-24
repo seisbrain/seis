@@ -119,11 +119,13 @@ def test_smaller_events_than_one_template_and_an_energy_trigger():
     of its own."""
     rate, sizes = 20.0, []
     for seed in range(3):
-        ex = examples.make_swarm(8, 200, 1, duration=6 * 3600.0, noise=3e-7, seed=seed)
+        ex = examples.make_swarm(
+            8, 200, 1, duration=6 * 3600.0, noise_level=3e-7, seed=seed
+        )
         records, truth = dh.filtered(ex.waveforms), ex.truth
         arrival = dh.arrivals(ex)["S000"]
         quiet = dh.filtered(
-            examples.make_swarm(1, 0, 1, duration=86400.0, noise=3e-7).waveforms
+            examples.make_swarm(1, 0, 1, duration=86400.0, noise_level=3e-7).waveforms
         )
         hidden = ~truth["known"].to_numpy()
 
@@ -209,7 +211,7 @@ def test_events_of_a_swarm(min_cc):
 
 def test_overlapping_events():
     """Two events 3 s apart in windows of 9 s, one three times as large."""
-    ex, records, detectors = dh.swarm(n_hidden=0, n_stations=2, noise=2e-8)
+    ex, records, detectors = dh.swarm(n_hidden=0, n_stations=2, noise_level=2e-8)
     station = dh.arrivals(ex)["S000"]
     known = ex.catalog.events["event_id"].tolist()
     whole = records[0]
@@ -259,7 +261,7 @@ def test_the_uncertainty_of_one_magnitude_in_noise(kind, size):
     not that of the windows before. In coloured noise it changes by more; noise that
     doubles within an hour changes no more than other noise from one window to the
     next."""
-    ex = examples.make_swarm(1, 0, 1, duration=180.0, noise=1e-12)
+    ex = examples.make_swarm(1, 0, 1, duration=180.0, noise_level=1e-12)
     detectors = dh.make(ex.catalog, ex.waveforms)
     event = detectors.waveforms[0][0][::-1]
     rng, n, every = np.random.default_rng(42), 300, 1200

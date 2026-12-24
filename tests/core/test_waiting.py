@@ -115,7 +115,7 @@ def with_picks(**options) -> tuple:
 
 WINDOW = {"pre": 1.0, "post": 8.0}
 NETWORK = {"weights": "synthetic"}
-LAGS = {"lag_window": (10.0, 60.0)}
+LAGS = {"lag_min": 10.0, "lag_max": 60.0}
 BAND = {**LAGS, "frequency_min": 0.5, "frequency_max": 2.0}
 
 #: The patches that each function is given, and how it is called with them.

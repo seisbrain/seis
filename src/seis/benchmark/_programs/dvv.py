@@ -66,7 +66,7 @@ def missing() -> str | None:
 
 def setup(case, size):
     ref, cur = examples.make_dvv_pair(
-        dvv=np.linspace(-0.01, 0.01, size), noise=0.2, duration=199.95, seed=1
+        dvv=np.linspace(-0.01, 0.01, size), noise_level=0.2, duration=199.95, seed=1
     )
     after = (0, None)  # the positive lags
     return ref.select(lag_time=after), cur.select(lag_time=after), PARAMS[case]
@@ -77,7 +77,8 @@ def run_seis(case, inputs, threads):
     settings = {name: v for name, v in params.items() if name in dvv.SETTINGS}
     options = {name: v for name, v in params.items() if name not in settings}
     function = getattr(dvv, case)
-    function(ref, cur, lag_window=LAG_WINDOW, **options, settings=settings)
+    first, last = LAG_WINDOW
+    function(ref, cur, lag_min=first, lag_max=last, **options, settings=settings)
 
 
 def run_original_batch(case, inputs, threads, reps):

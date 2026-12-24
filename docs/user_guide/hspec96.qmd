@@ -105,16 +105,22 @@ store = greens.hspec96.compute(
 [b.shape for b in store]
 ```
 
-## Accuracy limits
+## Short distances in a low band
 
-Take `settings={"xfac": 32}` for sources less than 10 km deep, with receivers at another depth, in a band far below 1 Hz: at 0.02 to 0.1 Hz, weak traces of sources at 2 to 6 km are 3 to 18 % off with the default and at most 1.5 % with 32, which takes about four times as long.
+Take a higher `max_frequency` for forces on or a few hundred metres under the free surface, recorded near them, and filter the seismograms afterwards. The horizontal displacement of a vertical force (`RVF`) and the vertical one of a horizontal force (`ZHF`) are off by a part of the largest displacement that oscillates with distance times `max_frequency`. For a force on a half-space whose P velocity is 1.73 times its S velocity:
 
-Two geometries settle less accurately than the rest ([About hspec96](../about/hspec96.qmd#known-limits) gives the measurements):
+| Largest error, about | `max_frequency` at least | for 3.5 km/s, 500 m |
+|---|---|---|
+| 5 % | 0.035 times the S velocity over the distance | 0.25 Hz |
+| 1 % | 0.14 times | 1 Hz |
+| 0.2 % | 0.2 times | 1.4 Hz |
 
-- **Near a free surface**: a force on the surface or within a few hundred metres of it, recorded at the surface, or a borehole receiver level with the source. The static and late displacement can be tens of percent off, near the source several times. `compute` then warns, naming the depth pairs. A larger `alp`, a shorter duration or a higher `max_frequency` reduce it.
-- **A buried source and receiver a few metres to a few hundred metres apart in depth**: far from the source the final displacement can be off by some percent of the static (12 % at 20 km for 100 m apart in a whole space), a few percent of the peak.
+Other rock differs a little: with 1.5 times, 5.7 % instead of 5 %. Below these bands the error grows fast, to 40 % at 250 m with 0.1 Hz. The other components and the moment tensors are not affected.
 
-Sources a kilometre or more under a surface receiver, the usual geometry, are not affected.
+**Soft ground over rock** is harder, with source and receiver in it: far away the displacement is a tiny part of that near the source. For a source 5 m deep in 30 m of ground, a receiver on it and a band to 0.24 Hz, the final displacement of moment tensors is off by up to 4 % with an S velocity of 250 m/s; with 100 m/s by 1 % up to 300 m away, 17 % at 600 m and 7 % at 1.2 km. Two things to do:
+
+- **Give the layer attenuation.** Without it, it rings for long at its resonance (S velocity over four times the thickness) if `max_frequency` is above half of that, and the final displacement may not have settled at the end of the trace.
+- **Raise `max_frequency` if `compute` refuses the call or takes minutes**, or put the receiver at the surface. With both depths within some tens of metres of the surface or a layer boundary, a low band needs very many wavenumbers: 10 and 5 m deep in this ground are refused at 0.1 Hz, and at 0.24 Hz too with a few distances or long traces in one call.
 
 ## Settings {#settings}
 
@@ -123,8 +129,8 @@ The parameters of `settings=`, with the names of `hprep96` where it has one, len
 | Setting | Default | Meaning |
 |---|---|---|
 | `xleng` | None | Distance between the periodic images of the source (m). None: so long that their waves arrive after the traces. |
-| `xfac` | 4 | Highest wavenumber, as a multiple of angular frequency over the slowest velocity. No effect with source and receiver at one depth. |
-| `alp` | 2.5 | Damping of what wraps around from after the period of the transform, at most 10. A larger one helps with [the static displacement near a free surface](#accuracy-limits). |
+| `xfac` | 4 | Highest wavenumber, as a multiple of angular frequency over the slowest velocity. |
+| `alp` | 2.5 | Damping of what wraps around from after the period of the transform, at most 10. |
 | `top_boundary` | free | `"free"` for the free surface, `"halfspace"` for none, or `"rigid"`. |
 | `bottom_boundary` | halfspace | The same below the last layer. |
 | `causal_q` | True | Attenuation with the dispersion that goes with it; False for velocities that are the same at every frequency. |

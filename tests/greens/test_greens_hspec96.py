@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import sys
-import warnings
 from pathlib import Path
 
 import numpy as np
@@ -24,7 +23,6 @@ from seis.greens import hspec96
 from seis.greens._engine import LEAD_PERIODS
 from seis.greens._store import MODEL_COLUMNS
 from seis.test import assert_runs_on_seis_pool
-from seis.warnings import RiskySettingWarning
 
 MEDIUM = {"vp": 6000.0, "vs": 3464.0, "density": 2700.0}
 COMPONENTS = greens.MOMENT_COMPONENTS + greens.FORCE_COMPONENTS
@@ -563,33 +561,6 @@ def _band(x, rate, lo, hi):
     return np.fft.irfft(spec, x.shape[-1], axis=-1)
 
 
-def test_warns_where_the_wavenumber_cap_limits_the_statics():
-    """Forces on a free surface 500 m from a receiver on it: the cap ends
-    the sum short of the static (RVF 18 % off Boussinesq's;
-    crates/seis-hspec96/tests/free_surface.rs), and one warning per call,
-    pointing at the caller, names the pair. From 2 km the sum reaches what
-    the static needs."""
-    model = whole_space_model()  # (a free surface on top by default)
-    kw = dict(source_depths=[0.0, 8000.0], receiver_depths=[0.0])
-    kw |= dict(components=["ZVF", "RVF"], duration=8.4)
-    message = r"^1 depth pair\(s\) \(source/receiver, m\) end .* the cap\): 0/0$"
-    out = hspec96_arrays(model, distances=[500.0, 2000.0], sampling_rate=10.0, **kw)
-    assert out["cap_limited"].tolist() == [[True], [False]]
-    # two blocks, both limited: one warning
-    with pytest.warns(RiskySettingWarning, match=message) as record:
-        store = hspec96.compute(
-            model,
-            distances=[500.0, 1000.0, 2000.0],
-            sampling_rate=[(0.0, 10.0), (800.0, 5.0)],
-            **kw,
-        )
-    assert len(store) == 2
-    assert [w.filename for w in record] == [__file__]
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", RiskySettingWarning)
-        hspec96.compute(model, distances=[2000.0], sampling_rate=10.0, **kw)
-
-
 @pytest.mark.parametrize(
     ("distance", "rate", "xleng", "depths", "tolerances", "original"),
     [
@@ -612,8 +583,8 @@ def test_shallow_sources_under_a_free_surface(
     whose wavenumber sum the whole-space test checks), and their traces
     match the original's (``legacy``) in the band both resolve.
 
-    The wavenumber cap at low frequency must apply to them: without it,
-    statics were off by up to 100 times at 1 m to 100 m. The original
+    With the layer matrices of the lowest frequencies themselves, statics
+    were off by up to 100 times at 1 m to 100 m. The original
     itself is noisy at low frequency within about 10 m of the receiver
     depth (the same loss of precision), so it is compared deeper there."""
     kw = dict(

@@ -38,7 +38,7 @@ seis is slower on 15 of the 132 inputs that are timed. Most of them are small jo
 
 - **Hypoinverse with 10 and 100 events:** 48 and 64 ms against 7 and 47 ms, nearly all of it for reading the catalog and the stations and making the located catalog, while from 1,000 events on seis is twice as fast.
 - **Getting TauP's models ready:** 22 ms for one model against 6 ms, as ObsPy loads a model that it ships ready-made and seis builds it from the model file, once per process.
-- **A single trace of 100,000 samples:** taper and merge, and on all threads also filter and integrate, by 0.1 to 0.9 ms, as each call has a fixed cost of about 0.6 ms, mostly for looking up how much memory is free, and one trace gains nothing from more threads.
+- **A single trace of 100,000 samples:** taper and merge, and on all threads also filter and integrate, by 0.1 to 0.9 ms, as each call has a fixed cost, mostly for looking up how much memory is free, and one trace gains nothing from more threads.
 - **Phase velocities of surface waves on one thread:** by 0.3 ms with 5 layers and 0.1 ms with 20, as seis computes the group velocities too and about 0.9 ms of its call is Python around the calculation.
 - **Classic STA/LTA:** on one thread at every size, 0.40 against 0.32 s for 300 traces, and for a single trace on all threads too. Recursive STA/LTA is slower for a single trace, by 0.1 ms.
 
@@ -46,7 +46,7 @@ seis is slower on 15 of the 132 inputs that are timed. Most of them are small jo
 
 - Both implementations use the same synthetic inputs.
 - Speed-ups compare seis's whole call with the time of the original that the table names, the one most favourable to the original. Cross-correlation, pickers, moment tensors (ISOLA), source spectra and TauP are called with arrays, below the functions that take patches and catalogs.
-- In the case plots, *seis engine* is the calculation on arrays, without reading and making tables or catalogs. The original's *Python call* includes its wrapper.
+- In the case plots, *seis engine* is the time in seis's array-level functions. The original's *Python call* includes its wrapper.
 - Each thread count runs in a fresh process. PyOcto and REAL run on as many threads as seis, pySATSI in as many processes; the other originals on one, so the all-threads bars include parallelism they lack.
 - Timings show the median of repeated runs after a warm-up. Error bars show the range.
 

@@ -11,6 +11,7 @@ many times faster than ``Series.isin`` with Python values on Arrow strings.
 
 from __future__ import annotations
 
+import os
 import sys
 
 import numpy as np
@@ -104,6 +105,11 @@ def is_obspy(obj, *names: str) -> bool:
     return _of_schema(obj, "obspy.core.event", names)
 
 
+def is_path(obj) -> bool:
+    """Whether ``obj`` is a path: a ``str`` always is one, never content."""
+    return isinstance(obj, str | os.PathLike)
+
+
 def is_event(obj) -> bool:
     """Whether ``obj`` is one event (not a catalog), ObsPy's or pydantic."""
     return is_obspy(obj, "Event") or is_pydantic(obj, "Event")
@@ -123,6 +129,7 @@ __all__ = [
     "is_event",
     "is_inventory",
     "is_obspy",
+    "is_path",
     "is_pydantic",
     "isin",
     "keys",

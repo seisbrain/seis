@@ -65,10 +65,10 @@ def decluster(
 
     Parameters
     ----------
-    catalog : Catalog, Event or EventTables
-        Any catalog, or ``{"events": df}``. An event counts with its preferred
-        origin and magnitude, else its last; one without a magnitude, an origin
-        time or an epicentre is left out with a warning.
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
+        Any catalog, or a table of events. An event counts with its preferred origin and
+        magnitude, else its last; one without a magnitude, an origin time or an
+        epicentre is left out with a warning.
     method : str, default "nearest_neighbors"
         ``"nearest_neighbors"`` (Zaliapin and others, 2008): an event is of the
         cluster of an earlier one that is close in space, time and magnitude
@@ -110,7 +110,7 @@ def decluster(
             "magnitude": [5.6, 3.1, 3.4],
         }
     )
-    tables = core.to_tables({"events": events})
+    tables = core.to_tables(events)
     clusters = catalog.decluster(tables, method="windows")
     mainshocks = tables.select(clusters.query("is_mainshock")["event_id"])
     print(list(mainshocks.events["event_id"]))  # ['main', 'elsewhere']

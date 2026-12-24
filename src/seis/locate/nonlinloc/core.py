@@ -27,6 +27,7 @@ from seis.citations import cite
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import not_negative, positive
+from seis.core._keys import is_path
 from seis.core._params import (
     Defaults,
     check_given,
@@ -60,7 +61,7 @@ from seis.core.velocity import (
     grids_of,
     is_layered,
 )
-from seis.io._source import is_path, open_source
+from seis.io._source import open_source
 from seis.io._table import read_layers
 from seis.locate import _delays
 from seis.locate._failed import output_results, warn_not_located
@@ -223,11 +224,10 @@ def travel_time_grids(
 
     Parameters
     ----------
-    stations : Inventory or pandas.DataFrame
-        An Inventory (seis's or ObsPy's), or a table with ``network``,
-        ``station``, ``latitude``, ``longitude`` (degrees), ``elevation`` (m)
-        and maybe ``location``. Each of these codes has a grid, at its first
-        channel.
+    stations : path, Inventory or pandas.DataFrame
+        A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
+        ``station``, ``latitude``, ``longitude`` (degrees), ``elevation`` (m) and maybe
+        ``location``. Each of these codes has a grid, at its first channel.
     velocity_model : pandas.DataFrame, seis.Spool, str or PathLike
         A layered model (`seis.core.velocity.layered_model()`), a 3D model
         (`seis.core.velocity.velocity_grid()`) or a file of one.
@@ -701,13 +701,13 @@ def locate(
 
     Parameters
     ----------
-    catalog : Catalog, Event or EventTables
-        An ObsPy or pydantic catalog or event, or event tables. Of each event
-        the first P and the first S pick at a station count.
-    stations : Inventory or pandas.DataFrame
-        An Inventory (seis's or ObsPy's), or a table with ``network``,
-        ``station``, ``latitude``, ``longitude`` (degrees), ``elevation`` (m)
-        and maybe ``location`` and ``channel``.
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
+        Events with picks: anything `seis.core.to_tables()` reads. Of each event the
+        first P and the first S pick at a station count.
+    stations : path, Inventory or pandas.DataFrame
+        A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
+        ``station``, ``latitude``, ``longitude`` (degrees), ``elevation`` (m) and maybe
+        ``location`` and ``channel``.
     velocity_model : pandas.DataFrame, seis.Spool, str or PathLike, optional
         A layered model (`seis.core.velocity.layered_model()`), a 3D model
         (`seis.core.velocity.velocity_grid()`) or a file of one. Not with
@@ -805,7 +805,7 @@ def location_samples(
     ----------
     catalog
         The events, as `locate()` takes them; so are the others.
-    stations : Inventory or pandas.DataFrame
+    stations : path, Inventory or pandas.DataFrame
         The stations.
     velocity_model : pandas.DataFrame, seis.Spool or file, optional
         The velocity model; not with ``grids``.
@@ -936,7 +936,6 @@ def _locate(
     """
     # parameters first, so errors come before any work on the catalog
     given = locals()
-    T.check_input(catalog)
     names = (
         "margin",
         "pick_uncertainty",

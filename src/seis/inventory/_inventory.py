@@ -371,13 +371,9 @@ class Inventory(_Immutable):
         TypeError
             If ``stations`` is not a DataFrame.
         ValueError
-            For a value StationXML does not allow (see
-            `seis.io.write_stations()`).
+            If a column is missing, or has another name (``lat``), or for a value
+            StationXML does not allow (see `seis.io.write_stations()`).
         """
-        if not isinstance(stations, pd.DataFrame):
-            raise TypeError(
-                f"stations: must be a DataFrame, got {type(stations).__name__}"
-            )
         return _parsed(_stationxml._document(stations))
 
     @classmethod

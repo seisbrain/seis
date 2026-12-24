@@ -7,13 +7,14 @@ from pathlib import Path
 import pandas as pd
 
 from seis._patch import Spool
+from seis.core._keys import is_path
 from seis.core.tables import EventTables
 from seis.core.velocity import check_velocity_model, require_1d
 from seis.exceptions import FormatError
 from seis.io import _obspy, _registry
 from seis.io._grid import _header_path
 from seis.io._models import model_roots
-from seis.io._source import Source, is_path, open_source, suffix
+from seis.io._source import Source, open_source, suffix
 
 #: Kinds that content no seis format recognizes is tried with ObsPy for.
 _OBSPY_KINDS = ("events", "stations")
@@ -385,8 +386,9 @@ def write_stations(stations, path, file_format=None) -> None:
 
     Parameters
     ----------
-    stations : Inventory or DataFrame
-        An ObsPy or seis Inventory, or a station or channel table.
+    stations : path, Inventory or pandas.DataFrame
+        A file, of which the channel table is written (`read_stations()`), an ObsPy
+        or seis Inventory, or a station or channel table.
     path : str, os.PathLike or file object
         A path, written atomically (compressed by a ``.gz``, ``.bz2``,
         ``.xz`` or ``.zst`` suffix for text formats), or a binary file object.
@@ -403,6 +405,7 @@ def write_stations(stations, path, file_format=None) -> None:
     ValueError
         If the format cannot hold a value (StationXML a latitude of 91).
     """
+    stations = read_stations(stations) if is_path(stations) else stations
     _write("stations", stations, path, file_format)
 
 
@@ -412,8 +415,8 @@ def write_events(catalog, path, file_format=None) -> None:
 
     Parameters
     ----------
-    catalog : EventTables or Catalog
-        Event tables, an ObsPy or a pydantic catalog.
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
+        Anything `seis.core.to_tables()` reads.
     path : str, os.PathLike or file object
         A path, written atomically (compressed by a ``.gz``, ``.bz2``,
         ``.xz`` or ``.zst`` suffix), or a binary file object.

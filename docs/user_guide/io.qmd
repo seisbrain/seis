@@ -2,7 +2,7 @@
 title: "Files and formats"
 ---
 
-`seis.io` reads and writes stations, events, differential times, velocity models and grids, whatever the file format, so any program takes what any reader returns. How formats are detected, decoded and written: [About file handling](../about/io.qmd).
+`seis.io` reads and writes stations, events, differential times, velocity models and grids, whatever the file format. Any program takes what any reader returns, and the paths of events, stations and velocity models themselves: `hypo.locate("picks.xml", "stations.xml", "model.csv")`. How formats are detected, decoded and written: [About file handling](../about/io.qmd).
 
 | Kind | Reader | Returns | Writer |
 |---|---|---|---|
@@ -181,7 +181,7 @@ print(back.attrs["grid_type"], back.shape, sio.detect_format(folder / "layer.P.m
 
 ## Read events
 
-`read_events` returns event tables, which every program takes; events without an origin are kept. `seis.core.to_catalog` and `seis.core.to_pydantic` convert them to catalogs.
+`read_events` returns event tables, which every program takes; events without an origin are kept. A CSV file of events is a table instead: `pd.read_csv("events.csv")` ([its columns](basics.qmd#events-and-picks)). `seis.core.to_catalog` and `seis.core.to_pydantic` convert them to catalogs.
 
 ```{python}
 tables = sio.read_events(folder / "catalog.xml")

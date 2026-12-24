@@ -20,17 +20,20 @@ from seis.associate import _picks as associate
 from seis.associate.real import io as real
 from seis.core import velocity
 from seis.core._relative import catalog_differential_times, check_differential_times
-from seis.core.select import phase_picks
+from seis.core.select import join_stations, phase_picks
 from seis.core.stations import StationLookup, channel_table
 from seis.core.times import to_datetime64
 from seis.core.traveltime import first_arrival
 from seis.locate._delays import check_delays
+from seis.locate.growclust import _catalog as growclust
+from seis.locate.hypodd.io import _event_columns
 from seis.locate.hypoinverse.core import _models
 from seis.locate.nonlinloc.core import _model, travel_time_grids
 from seis.pick._catalog import pick_labels
 from seis.simulate.specfem2d.core import _stations
 from seis.source.hash._catalog import _sp_rows
 from seis.source.isola._catalog import check_station_settings
+from seis.surface._inversion import check_curves
 from seis.taup.core import _layered_model
 from seis.warnings import DataSkippedWarning, EventSkippedWarning, RiskySettingWarning
 from seis.waveform._window import _pick_table
@@ -257,15 +260,83 @@ def one_warning(category, message: str, call, *args, **kwargs):
     return out
 
 
+STATIONS = pd.DataFrame(
+    {
+        "network": ["XX", "XX"],
+        "station": "S",
+        "latitude": 37.0,
+        "longitude": -119.0,
+        "elevation": 0.0,
+        "time_min": ["2020-01-01", "2022-01-01"],
+        "time_max": ["2022-01-01", ""],
+    }
+)
+
+
+PAIRS = pd.DataFrame(
+    {"event_id_1": ["a"], "event_id_2": "b", "network": "XX", "station": "S"}
+).assign(phase="P", dt=0.1, cc=0.9)
+
+CURVES = pd.DataFrame(
+    {"wave": ["love"], "velocity_type": "phase", "period": 5.0, "velocity": 3e3}
+).assign(uncertainty=10.0, mode=1)
+
+
+@pytest.mark.parametrize(
+    "what, read, table, others",
+    [
+        ("events", core.to_tables, EVENTS, "event_id=id latitude=lat magnitude=mag"),
+        ("events", core.to_tables, EVENTS, "event_id=#EventID time=Time"),
+        ("picks", core.to_tables, PICKS, "phase_hint=phase"),
+        ("picks", core.to_tables, PICKS, "station=sta"),
+        ("picks", phase_picks, PICKS, "phase_hint=phase"),
+        ("stations", core.channel_table, STATIONS, "time_min=start_date"),
+        (
+            "stations",
+            core.channel_table,
+            STATIONS,
+            "time_min=StartTime time_max=EndTime",
+        ),
+        (
+            "stations",
+            seis.Inventory.from_table,
+            STATIONS,
+            "latitude=lat time_max=endtime",
+        ),
+        (
+            "rows",
+            lambda rows: join_stations(rows, STATIONS),
+            ROWS,
+            "station=sta time=Time",
+        ),
+        ("events", _event_columns, EVENTS.assign(id=1), "magnitude=mag"),
+        ("curves", check_curves, CURVES, "mode=Mode"),
+        (
+            "differential times",
+            lambda table: growclust.inputs(core.to_tables(EVENTS), STATIONS, table, 1),
+            PAIRS,
+            "cc=CC",
+        ),
+    ],
+)
+def test_columns_with_other_names(what, read, table, others):
+    """An error that has them and the right names, never a result without them."""
+    names = dict(pair.split("=") for pair in others.split())
+    said = f"{what}: there is no column {', '.join(names)}; is it "
+    said += ", ".join(f"`{other}`" for other in names.values()) + "?"
+    with pytest.raises(ValueError, match=f"^{re.escape(said)}$"):
+        read(table.rename(columns=names))
+
+
 def test_columns_that_no_table_has():
-    names = {"latitude": "lat", "longitude": "lon", "magnitude": "mag"}
-    slip = {"events": EVENTS.rename(columns=names)}
     left_out = "are not columns of this table and are left out"
-    message = f"events: columns ['lat', 'lon', 'mag'] {left_out}"
-    tables = one_warning(DataSkippedWarning, message, core.to_tables, slip)
-    assert np.isnan(tables.origins["latitude"]).all() and not len(tables.magnitudes)
-    slip["picks"] = PICKS.rename(columns={"phase_hint": "phase"})
-    message = f"{message}; picks: columns ['phase'] {left_out}"
+    message = f"events: columns ['remarks'] {left_out}"
+    slip = {"events": EVENTS.assign(remarks="")}
+    for given in (slip, slip["events"]):
+        tables = one_warning(DataSkippedWarning, message, core.to_tables, given)
+        assert len(tables.origins) == len(tables.magnitudes) == 4
+    slip["picks"] = PICKS.assign(quality=1)
+    message = f"{message}; picks: columns ['quality'] {left_out}"
     one_warning(DataSkippedWarning, message, core.EventTables, **slip)
 
     tables = silent(core.to_tables, {"events": EVENTS, "picks": PICKS})

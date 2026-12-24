@@ -205,7 +205,7 @@ def check_differential_times(differential_times: pd.DataFrame) -> pd.DataFrame:
     [About the shared methods](../about/shared_methods.qmd).
     """
     dt = differential_times
-    require_columns(dt, DT_REQUIRED, "differential times")
+    require_columns(dt, DT_REQUIRED, "differential times", DT_ALL_COLUMNS)
     # (No copy: pandas copies a column on write, and only a few change.)
     out = dt[[c for c in DT_ALL_COLUMNS if c in dt.columns]]
     for c in (*_EVENTS, *_CODES):
@@ -503,9 +503,8 @@ def catalog_differential_times(
 
     Parameters
     ----------
-    catalog : Catalog or EventTables
-        The events and their picks: anything
-        `seis.core.tables.to_tables()` accepts.
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
+        The events and their picks: anything `seis.core.to_tables()` reads.
     max_separation : float, default 10000.0
         Largest distance between the hypocentres of a pair (m, straight
         line on the 6371 km sphere).
@@ -611,8 +610,8 @@ def events_table(catalog) -> pd.DataFrame:
 
     Parameters
     ----------
-    catalog : Catalog, Event, EventTables or Mapping
-        Anything `seis.core.tables.to_tables()` reads.
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
+        Anything `seis.core.to_tables()` reads.
 
     Returns
     -------

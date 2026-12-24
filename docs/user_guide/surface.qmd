@@ -137,7 +137,7 @@ records = wf.rotate(records, "NE->RT", back_azimuth=float(back_azimuth))
 ```
 
 ```{python}
-source = {"catalog": {"events": earthquake}, "stations": inventory}
+source = {"catalog": earthquake, "stations": inventory}
 asked = np.geomspace(8.0, 45.0, 9)          # s
 of_rayleigh = surface.measure_dispersion(records, asked, **source)
 of_love = surface.measure_dispersion(records, asked, wave="love", **source)
@@ -187,7 +187,7 @@ for ink, muted, paper, colors in themes.values():
 
 | You have | Give |
 |---|---|
-| records of earthquakes | `catalog=` and `stations=`: any catalog that seis reads and an inventory or a table of stations. Each record is measured for every event whose waves it holds |
+| records of earthquakes | `catalog=` and `stations=`: any catalog and stations that seis reads, such as their files. Each record is measured for every event whose waves it holds |
 | correlations of noise | `stations=`, or `distance=` (m), one for all or one for each channel ([below](#measure-curves-from-noise)) |
 
 : Where the sources are {tbl-colwidths="[35,65]"}
@@ -203,13 +203,11 @@ for ink, muted, paper, colors in themes.values():
 
 ::: {.callout-note title="Instead: your own files"}
 ```python
-import seis.io as sio
-
 inventory = seis.read_inventory("stations.xml")  # StationXML
 curves = surface.measure_dispersion(
     seis.spool("records.mseed").remove_response(inventory, output="VEL"),
     asked,
-    catalog=sio.read_events("catalog.xml"),      # QuakeML
+    catalog="catalog.xml",                       # QuakeML
     stations=inventory,
 )
 ```
@@ -228,7 +226,7 @@ A period that can't be trusted has no row. Each option that leaves periods out h
 
 ## Measure curves from noise
 
-Correlate the records of two stations with `patch.correlate()`; `seed_id` is the channel to correlate the others with. The ids of both stay in the patch, so `measure_dispersion` needs only `stations`, an inventory or a table like the one below. With a `velocity_model` it measures phase velocities too.
+Correlate the records of two stations with `patch.correlate()`; `seed_id` is the channel to correlate the others with. The ids of both stay in the patch, so `measure_dispersion` needs only `stations`, such as a table like the one below. With a `velocity_model` it measures phase velocities too.
 
 ::: {.callout-important title="Two errors that the uncertainty doesn't show"}
 - **A wrong number of cycles.** A correlation tells the phase velocities up to a whole number of cycles, and the `velocity_model` decides which. A wrong number changes them by 10 % where the stations are 10 wavelengths apart, by 20 % where they are 5. A `RiskySettingWarning` names the pairs whose number the model doesn't settle, and `cycles_settled` is False for their phase velocities: leave these out, as below. Ask for longer periods too, measure a nearer pair first, or give a better model. A model that is far off can also be wrong without a warning, in up to 2 % of the curves ([numbers](../about/surface.qmd#number-of-cycles)).

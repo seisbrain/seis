@@ -175,15 +175,15 @@ class TestTravelTimeTable:
 
     def test_rejects_other_tables(self, tmp_path):
         t = constant_table(5_000.0, 2_000.0)
-        with pytest.raises(ValueError, match="table has no column travel_time"):
+        with pytest.raises(ValueError, match="table: there is no column travel_t"):
             rio.write_travel_time_table(t.drop(columns="travel_time"), tmp_path / "x")
-        with pytest.raises(TypeError, match=r"pandas\.DataFrame .* not dict"):
+        with pytest.raises(TypeError, match="travel-time table: must be a D"):
             rio.write_travel_time_table(t.to_dict(), tmp_path / "x")
         at = (t["phase"] == "S") & (t["distance"] == 2_000.0) & (t["depth"] == 1_000.0)
         node = r"S at distance 2000 m and depth 1000 m"
         slopes = t.drop(columns=["vertical_slowness", "takeoff_angle"], errors="ignore")
         for table, match in (
-            (slopes, r"no column vertical_slowness \(or takeoff_angle\)"),
+            (slopes, "there is no column vertical_slowness; "),
             (t[t["phase"] == "P"], r"no phase \['S'\]"),
             (t.assign(depth=t["depth"].mask(at)), "depth must be finite"),
             (t[~at], f"not a full grid: it has no row of {node}"),

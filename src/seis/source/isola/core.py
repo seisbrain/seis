@@ -133,10 +133,10 @@ def moment_tensors(
 
     Parameters
     ----------
-    catalog : Catalog, Event or EventTables
-        Located events: an ObsPy or pydantic catalog or event, or event tables.
-    stations : Inventory or pandas.DataFrame
-        An Inventory (seis's or ObsPy's), or a table with ``network``,
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
+        Located events: anything `seis.core.to_tables()` reads.
+    stations : path, Inventory or pandas.DataFrame
+        A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
     velocity_model : pandas.DataFrame, str, PathLike or None
         A 1D model with density and Q (`seis.core.velocity.layered_model()`), or
@@ -258,7 +258,6 @@ def _moment_tensors(
     """`moment_tensors()`, or that of `seis.source.isola.legacy`."""
     from seis.greens import _pairs
 
-    T.check_input(catalog)
     if (velocity_model is None) == (store is None):
         raise ValueError("give either a velocity_model or a store")
     settings = check_settings(settings, SETTINGS)

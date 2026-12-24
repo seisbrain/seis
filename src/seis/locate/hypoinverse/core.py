@@ -156,13 +156,12 @@ def locate(
 
     Parameters
     ----------
-    catalog : Catalog, Event or EventTables
-        An ObsPy or pydantic catalog or event, or event tables. Of each event
-        the first P and the first S pick at a station count. A pick
-        uncertainty above 0.4 s takes the pick out (``weight_thresholds`` of
-        `SETTINGS`).
-    stations : Inventory or pandas.DataFrame
-        An Inventory (seis's or ObsPy's), or a table with ``network``,
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
+        Events with picks: anything `seis.core.to_tables()` reads. Of each event the
+        first P and the first S pick at a station count. A pick uncertainty above 0.4 s
+        takes the pick out (``weight_thresholds`` of `SETTINGS`).
+    stations : path, Inventory or pandas.DataFrame
+        A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
     velocity_model : pandas.DataFrame, CrustModel, str or PathLike
         A 1D model (`seis.core.velocity.layered_model()`), the path of a file
@@ -256,7 +255,6 @@ def _locate(
     **options,
 ):
     """`locate()`, or with ``legacy`` that of `seis.locate.hypoinverse.legacy`."""
-    T.check_input(catalog)
     check_given({"reading_error": reading_error, **options})
     options["pick_uncertainty"] = reading_error
     _catalog.check_start(start_from)
@@ -419,9 +417,9 @@ def origin_table(catalog) -> pd.DataFrame:
 
     Parameters
     ----------
-    catalog : Catalog, Event or EventTables
-        Anything `seis.core.tables.to_tables()` reads, e.g. the result
-        of `locate()` or a QuakeML file of it read with `obspy.read_events`.
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
+        Anything `seis.core.to_tables()` reads, such as the result of `locate()` or a
+        QuakeML file of it.
 
     Returns
     -------

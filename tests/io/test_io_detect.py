@@ -133,11 +133,12 @@ def test_a_csv_file_of_events_is_a_table(tmp_path):
         "01,2020-01-01T00:00:05,35.0,-117.0,8000,2.5\n"
         "02,2020-01-01T00:01:05,35.0,-117.0,9000,\n"
     )
-    with pytest.raises(FormatError, match=r'pandas\.read_csv\(path, dtype=\{"event_id'):
-        sio.read_events(path)
+    for read in (sio.read_events, to_tables):
+        with pytest.raises(FormatError, match=r"takes as pandas\.read_csv\(path\), "):
+            read(path)
     # or all of it as text, as a table of codes is read
     for options in {"dtype": {"event_id": str}}, {"dtype": str, "na_filter": False}:
-        tables = to_tables({"events": pd.read_csv(path, **options)})
+        tables = to_tables(pd.read_csv(path, **options))
         assert tables.events["event_id"].tolist() == ["01", "02"]
         assert tables.origins["depth"].tolist() == [8000.0, 9000.0]
         assert tables.magnitudes["magnitude"].tolist() == [2.5]
@@ -268,7 +269,7 @@ def test_obspy_event_formats_by_name_and_by_content(tmp_path, synthetic):
     with pytest.raises(ValueError, match="cannot write the events as SHAPEFILE"):
         sio.write_events(cat, tmp_path / "c.shp", file_format="shapefile")
     with pytest.raises(TypeError):
-        sio.write_events("not a catalog", tmp_path / "c.xml")
+        sio.write_events(["not a catalog"], tmp_path / "c.xml")
     # writers that take only a file name (NORDIC), or write several files
     sio.write_events(cat, tmp_path / "c.nordic", file_format="nordic")
     nordic = sio.read_events(tmp_path / "c.nordic", file_format="nordic")

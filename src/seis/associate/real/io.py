@@ -25,9 +25,16 @@ import numpy as np
 import pandas as pd
 
 from seis._seis import real as _real
+from seis.associate._picks import station_places
 from seis.associate.real.core import _M_PER_DEGREE, _floats, _vertical_slowness
 from seis.core._checks import code_text, require_columns
-from seis.core.select import phase_kind, rejected
+from seis.core.select import check_picks, phase_kind, rejected
+from seis.core.stations import (
+    StationsLike,
+    channel_table,
+    first_channels,
+    receiver_elevation,
+)
 from seis.core.times import to_datetime64
 from seis.core.traveltime import _nodes
 from seis.io._source import creating_directory, open_source, write_text
@@ -106,15 +113,15 @@ def read_stations(path=None, *, text: str | None = None) -> pd.DataFrame:
     )
 
 
-def write_stations(stations: pd.DataFrame, path) -> None:
+def write_stations(stations: StationsLike, path) -> None:
     """
     Write a station list for REAL.
 
     Parameters
     ----------
-    stations : pandas.DataFrame
-        Columns network, station, latitude, longitude (degrees) and
-        elevation (m), and optionally channel (default ``"HHZ"``).
+    stations : path, Inventory or pandas.DataFrame
+        The stations of `seis.associate.real.associate()`, each written at its first
+        listed channel (``"HHZ"`` if it has none).
     path : str, os.PathLike or binary file object
         Where to write.
 
@@ -123,31 +130,14 @@ def write_stations(stations: pd.DataFrame, path) -> None:
     ValueError
         If a column is missing, or a code is empty or holds whitespace.
     """
-    require_columns(
-        stations,
-        ("network", "station", "latitude", "longitude", "elevation"),
-        "stations",
-    )
-    channel = (
-        code_text(stations["channel"], "stations.channel")
-        if "channel" in stations.columns
-        else ["HHZ"] * len(stations)
-    )
+    places = station_places(first_channels(channel_table(stations)))
+    places["elevation"] = receiver_elevation(places) / _M_PER_KM
     lines = []
-    for net, sta, cha, lat, lon, elev in zip(
-        code_text(stations["network"], "stations.network"),
-        code_text(stations["station"], "stations.station"),
-        channel,
-        stations["latitude"],
-        stations["longitude"],
-        stations["elevation"],
-        strict=True,
-    ):
-        for code in (net, sta, cha):
+    names = ["longitude", "latitude", "network", "station", "channel", "elevation"]
+    for lon, lat, net, sta, cha, elev in places[names].itertuples(index=False):
+        for code in (net, sta, cha := cha or "HHZ"):
             _check_code(code)
-        lines.append(
-            f"{float(lon)!r} {float(lat)!r} {net} {sta} {cha} {elev / _M_PER_KM!r}\n"
-        )
+        lines.append(f"{lon!r} {lat!r} {net} {sta} {cha} {elev!r}\n")
     write_text(path, "".join(lines))
 
 
@@ -166,7 +156,7 @@ def _check_code(code) -> None:
         )
 
 
-def read_picks(directory, stations: pd.DataFrame, *, date) -> pd.DataFrame:
+def read_picks(directory, stations: StationsLike, *, date) -> pd.DataFrame:
     """
     Read REAL's pick files of the stations of a station list.
 
@@ -175,8 +165,8 @@ def read_picks(directory, stations: pd.DataFrame, *, date) -> pd.DataFrame:
     directory : str or os.PathLike
         The directory of pick files (``<NET>.<STA>.P.txt`` and
         ``<NET>.<STA>.S.txt``; a missing file has no picks).
-    stations : pandas.DataFrame
-        The stations (`read_stations()`): columns network and station.
+    stations : path, Inventory or pandas.DataFrame
+        The stations of `seis.associate.real.associate()`.
     date : str, datetime64 or UTCDateTime
         The day of the picks (REAL's ``-D``): pick times are seconds after
         its midnight (UTC).
@@ -194,11 +184,10 @@ def read_picks(directory, stations: pd.DataFrame, *, date) -> pd.DataFrame:
     ValueError
         If a pick file cannot be read.
     """
-    require_columns(stations, ("network", "station"), "stations")
     day = _day(date)
     frames = []
-    codes = [code_text(stations[c], f"stations.{c}") for c in ("network", "station")]
-    for net, sta in zip(*codes, strict=True):
+    codes = channel_table(stations)[["network", "station"]].drop_duplicates()
+    for net, sta in codes.itertuples(index=False):
         for phase in ("P", "S"):
             path = Path(directory) / f"{net}.{sta}.{phase}.txt"
             if not path.is_file():
@@ -261,7 +250,7 @@ def write_picks(picks: pd.DataFrame, directory, *, date) -> None:
     FileExistsError
         If ``directory`` exists.
     """
-    require_columns(picks, ("network", "station", "phase_hint", "time"), "picks")
+    check_picks(picks)
     day = _day(date)
     kind = phase_kind(picks["phase_hint"])
     seconds = (to_datetime64(picks["time"]) - day) / np.timedelta64(1, "s")
@@ -329,16 +318,9 @@ def _table_rows(table: pd.DataFrame) -> dict[str, pd.DataFrame]:
     depth over the distances. ``ValueError`` unless they are a full grid, the
     same for P and S.
     """
-    if not isinstance(table, pd.DataFrame):
-        raise TypeError(
-            "a travel-time table is a pandas.DataFrame with a row for each node, "
-            f"not {type(table).__name__}"
-        )
-    missing = [c for c in _TABLE_COLUMNS if c not in table]
-    if "vertical_slowness" not in table and "takeoff_angle" not in table:
-        missing.append("vertical_slowness (or takeoff_angle)")
-    if missing:
-        raise ValueError(f"the travel-time table has no column {', '.join(missing)}")
+    require_columns(table, _TABLE_COLUMNS, "travel-time table")
+    if "takeoff_angle" not in table:
+        require_columns(table, ["vertical_slowness"], "travel-time table")
     names = table["phase"].to_numpy(dtype=object)
     missing = [p for p in _TABLE_PHASES if not (names == p).any()]
     if missing:

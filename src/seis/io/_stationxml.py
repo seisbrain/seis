@@ -15,8 +15,9 @@ import pandas as pd
 
 from seis._seis import stationxml as _sx
 from seis.core import _warn
+from seis.core._checks import require_columns
 from seis.core._keys import is_inventory
-from seis.core.stations import _channel_rows, channel_table
+from seis.core.stations import CHANNEL_COLUMNS, _channel_rows, channel_table
 from seis.core.times import ExactTime, text_ns
 from seis.io._format import Format
 from seis.io._source import Source, text_arrays, write_bytes
@@ -34,10 +35,12 @@ def _document(stations) -> bytes:
     """
     import seis
 
+    names = [*_CHANNEL_VALUES, "site"]
+    require_columns(stations, (), "stations", (*CHANNEL_COLUMNS, *names))
     table = _channel_rows(stations)
     codes = ["network", "station", "location", "channel"]
     table = table.assign(**{c: table[c].str.strip() for c in codes})
-    more = stations.reindex(columns=[*_CHANNEL_VALUES, "site"]).iloc[table.index]
+    more = stations.reindex(columns=names).iloc[table.index]
     for name in _CHANNEL_VALUES:
         table[name] = pd.to_numeric(more[name]).array
     table["site"] = more["site"].astype(object).where(more["site"].notna(), "").array

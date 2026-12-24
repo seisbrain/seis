@@ -199,7 +199,7 @@ def test_given_catalog_and_cross_correlation_times(dataset):
     # The differential times are required: HypoDD selects no pairs itself.
     with pytest.raises(TypeError, match="differential_times"):
         hypodd.relocate(*args)
-    with pytest.raises(TypeError, match="must be a pandas DataFrame"):
+    with pytest.raises(TypeError, match="must be a DataFrame, got dict"):
         hypodd.relocate(*args, differential_times=dt.to_dict())
 
 
@@ -1079,7 +1079,7 @@ def test_table_and_type_errors(dataset):
     stations = station_table(dataset.inventory)
     m = dataset.model
     kw = dict(differential_times=ONE_DT)
-    with pytest.raises(ValueError, match="missing columns"):
+    with pytest.raises(ValueError, match="stations: there is no column elevation"):
         hypodd.relocate(tables, stations.drop(columns="elevation"), m, **kw)
     with pytest.raises(TypeError, match="ObsPy or pydantic Catalog"):
         hypodd.relocate([1], stations, m, **kw)
@@ -1088,8 +1088,8 @@ def test_table_and_type_errors(dataset):
     with pytest.raises(TypeError, match=r"layered_model\(\) makes it"):
         hypodd.relocate(tables, stations, 1, **kw)
     for match, dt in (
-        ("missing columns", ONE_DT[["event_id_1"]]),
-        (r"missing columns \['weight'\]", ONE_DT.drop(columns="weight")),
+        ("no column event_id_2, network, st", ONE_DT[["event_id_1"]]),
+        ("differential times: .* no column weight", ONE_DT.drop(columns="weight")),
         (r'add \.assign\(kind="ct"\)', ONE_DT.drop(columns="kind")),
     ):
         with pytest.raises(ValueError, match=match):
@@ -1105,15 +1105,19 @@ def test_table_and_type_errors(dataset):
         (dict(max_station_distance=0.0), ValueError, "max_station_distance: must"),
         (dict(schedule=[1, 2, 3]), TypeError, "schedule"),
         (dict(schedule=PLAIN.drop(columns="damping")), ValueError, "damping"),
-        (dict(schedule=PLAIN.assign(dampin=1)), ValueError, "'dampin'; there are"),
+        (
+            dict(schedule=PLAIN.assign(dampin=1)),
+            ValueError,
+            "takes no column dampin, only",
+        ),
         (dict(schedule=PLAIN.assign(max_residual_ct=-9)), ValueError, "set 1: max_res"),
         (dict(schedule=PLAIN.assign(damping=-1), solver="lsqr"), ValueError, "damping"),
         (dict(settings={"maxds": np.nan}), ValueError, "maxds: must"),
         (dict(settings={"maxds": -1.0}), ValueError, "maxds: must be above 0"),
         (dict(settings={"maxgap": 0.0}), ValueError, "maxgap: must be above 0"),
-        (dict(differential_times=pd.DataFrame()), ValueError, "missing columns"),
+        (dict(differential_times=pd.DataFrame()), ValueError, "no column event_id_1"),
         (dict(differential_times=ONE_DT[:0]), ValueError, "nothing to relocate"),
-        (dict(differential_times=None), TypeError, "must be a pandas DataFrame"),
+        (dict(differential_times=None), TypeError, "must be a DataFrame"),
         # (The pair selection is ph2dt_differential_times'.)
         (dict(max_separation=1000.0), TypeError, "unexpected keyword"),
         (dict(settings={"maxdist": 1e5}), ValueError, "maxdist"),

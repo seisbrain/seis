@@ -12,12 +12,13 @@ import pandas as pd
 
 from seis.core import _warn
 from seis.core import tables as T
-from seis.core._checks import code_text, positive, require_columns
+from seis.core._checks import code_text, positive
 from seis.core._keys import keys
 from seis.core.geo import azimuthal_gaps, gps2dist_azimuth, metres_to_degrees
 from seis.core.select import (
     NSLC,
     PHASE_CODES,
+    check_picks,
     phase_kind,
     rejected,
 )
@@ -190,7 +191,7 @@ def prepare(picks: pd.DataFrame, stations: StationsLike) -> Prepared:
     sea level. ``ValueError`` where different picks have one ``resource_id``, by
     which the arrivals find their picks.
     """
-    require_columns(picks, ("network", "station", "phase_hint", "time"), "picks")
+    check_picks(picks)
     picks = picks.drop(columns="event_id", errors="ignore").reset_index(drop=True)
     for col in (*NSLC, "resource_id"):
         picks[col] = code_text(picks[col], f"picks.{col}") if col in picks else ""

@@ -55,7 +55,7 @@ from seis.core.velocity import (
 from seis.io._format import Format
 from seis.io._source import PREFIX, Source, write_bytes, write_text
 
-#: Columns a table of each kind must have, and its numeric columns.
+#: Columns that tell a table of each kind, and its numeric columns.
 _REQUIRED = {
     "stations": ("network", "station", "latitude", "longitude", "elevation"),
     "differential_times": tuple(DT_REQUIRED),
@@ -135,9 +135,6 @@ def read_layers(src: Source, file_format: str) -> pd.DataFrame:
 def _to_kind(df: pd.DataFrame, kind: str, name: str, vp_vs_ratio=None):
     """A table read from ``name`` as the shared type of ``kind``; a velocity
     model without ``vs`` needs ``vp_vs_ratio``."""
-    missing = [c for c in _REQUIRED[kind] if c not in df.columns]
-    if missing:
-        raise ValueError(f"{name}: a {kind} table needs columns {missing}")
     df = _numbers(df, kind, name)
     try:
         if kind == "stations":

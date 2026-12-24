@@ -132,7 +132,9 @@ def test_table_kind_errors(tmp_path):
         sio.read_velocity_model(text="depth,vp\n0,5000\n", file_format="csv")
     p_only = sio.read_velocity_model(text="depth,vp\n0,5000\n", vp_vs_ratio=2.0)
     assert p_only.values.tolist() == [[0.0, 5000.0, 2500.0]]
-    with pytest.raises(ValueError, match=r"needs columns \['vp'\]"):
+    with pytest.raises(
+        ValueError, match="<text>: velocity_model: there is no column vp"
+    ):
         sio.read_velocity_model(text="depth,vs\n0,5\n", file_format="csv")
     with pytest.raises(ValueError, match="column 'vp'"):
         sio.read_velocity_model(text="depth,vp,vs\n0,fast,3\n", file_format="csv")

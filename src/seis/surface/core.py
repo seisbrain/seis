@@ -453,10 +453,10 @@ def measure_dispersion(
         instrument's response out first, as it delays the waves.
     periods : array_like of float
         The periods (s) to measure at.
-    catalog : Catalog, Event or EventTables, optional
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame, optional
         The earthquakes: each record is measured for every event whose surface
         waves it holds. Not for correlations.
-    stations : Inventory or pandas.DataFrame, optional
+    stations : path, Inventory or pandas.DataFrame, optional
         Where the channels are, for earthquakes and for correlations, which name
         their two stations.
     distance : float or array_like, optional

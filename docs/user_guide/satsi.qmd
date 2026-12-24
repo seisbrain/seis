@@ -60,7 +60,7 @@ catalog = core.EventTables(
 )
 ```
 
-Your own catalog comes from [`sio.read_events`](io.qmd#read-and-write-events), or from a DataFrame with a row for each mechanism: `{"focal_mechanisms": table}`, with the columns `event_id`, `strike_1`, `dip_1` and `rake_1` (degrees, Aki & Richards).
+Your own catalog is any that seis reads, such as the path of a file ([Files and formats](io.qmd#read-events)), or a DataFrame with a row for each mechanism: `{"focal_mechanisms": table}`, with the columns `event_id`, `strike_1`, `dip_1` and `rake_1` (degrees, Aki & Richards).
 
 ```{python}
 import seis.source.satsi as satsi

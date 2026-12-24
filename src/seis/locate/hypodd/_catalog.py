@@ -95,13 +95,8 @@ def schedule_frame(sets: np.ndarray) -> pd.DataFrame:
 
 
 def schedule_array(schedule: pd.DataFrame) -> np.ndarray:
-    """The binding's iteration sets of a ``schedule``. ``ValueError`` for a
-    column that it hasn't."""
-    require_columns(schedule, SCHEDULE_COLUMNS, "schedule")
-    for name in schedule.columns:
-        if name not in SCHEDULE_COLUMNS:
-            there = ", ".join(SCHEDULE_COLUMNS)
-            raise ValueError(f"schedule: no column {name!r}; there are {there}")
+    """The binding's iteration sets of a ``schedule``."""
+    require_columns(schedule, SCHEDULE_COLUMNS, "schedule", only=True)
     return schedule[list(SCHEDULE_COLUMNS)].to_numpy(np.float64)
 
 

@@ -434,7 +434,7 @@ def test_sp_ratios(dataset):
         "2 observation(s) at stations without coordinates left out: XX.NOPE, XX.GONE"
     )
     assert "S/P" not in cat[0].preferred_focal_mechanism().comments[0].text
-    with pytest.raises(ValueError, match="missing columns"):
+    with pytest.raises(ValueError, match="sp_ratios: there is no column sp_ratio"):
         focal_mechanisms(dataset.catalog, sp_ratios=junk.drop(columns="sp_ratio"))
 
 
@@ -1156,7 +1156,11 @@ def test_invalid_arguments(dataset):
             dict(sp_ratios=ratios, settings={"qbadfac": -0.2}),
             "qbadfac",
         ),
-        (models, dict(sp_ratios=ratios.assign(p=1.0)), "sp_ratio alone, not p$"),
+        (
+            models,
+            dict(sp_ratios=ratios.assign(p=1.0)),
+            "takes no column p, only event_id, ",
+        ),
         (models, dict(depth_uncertainty=5e3, n_trials=1), "no effect with n_trials 1"),
         ((), dict(settings={"sazi": 5.0}, n_trials=1), "'sazi' .* n_trials 1"),
         ((), dict(settings={"sthe": 5.0}, n_trials=1), "'sthe' .* n_trials 1"),

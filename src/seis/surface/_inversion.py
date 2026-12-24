@@ -25,7 +25,7 @@ COLUMNS = {
 
 def check_curves(curves) -> dict[str, np.ndarray]:
     """The columns of ``curves``; ``ValueError`` naming the first bad row."""
-    require_columns(curves, [c for c in COLUMNS if c != "mode"], "curves")
+    require_columns(curves, [c for c in COLUMNS if c != "mode"], "curves", COLUMNS)
     curves = curves if "mode" in curves else curves.assign(mode=0)
     if curves.empty:
         raise ValueError("curves: the table has no rows")

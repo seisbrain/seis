@@ -637,18 +637,16 @@ class TestRefused:
             wf.rotate(traces, "NE->RT")
         with pytest.raises(ValueError, match="takes stations, and not back_azimuth"):
             wf.rotate(traces, "->ZNE", back_azimuth=1.0, stations=inventory())
-        for given_ in ("stations.xml", [inventory()]):
-            with pytest.raises(
-                TypeError, match=r"^stations: must be.*read a file first"
-            ):
-                wf.rotate(traces, "->ZNE", stations=given_)
+        with pytest.raises(TypeError, match=r"^stations: must be a path, .* got list$"):
+            wf.rotate(traces, "->ZNE", stations=[inventory()])
         with pytest.raises(ValueError, match=r"back_azimuth: none for XX\.A"):
             wf.rotate(traces, "NE->RT", back_azimuth={"XX.B": 1.0})
         for angle in (np.nan, "N", {"XX.A": None}):
             with pytest.raises(ValueError, match=r"^back_azimuth: .* for XX\.A, not a"):
                 wf.rotate(traces, "NE->RT", back_azimuth=angle)
-        with pytest.raises(ValueError, match="azimuth"):
-            table = pd.DataFrame({"network": ["XX"], "station": ["A"]})
+        table = pd.DataFrame({"network": ["XX"], "station": "A", "elevation": 0.0})
+        with pytest.raises(ValueError, match="stations: there is no column azimuth, d"):
+            table = table.assign(latitude=0.0, longitude=0.0)
             wf.rotate(traces, "->ZNE", stations=table)
 
     def test_units(self):

@@ -31,6 +31,7 @@ import pyarrow as pa
 from seis.core import _warn
 from seis.core._checks import code_text, require_columns
 from seis.core._keys import isin, keys
+from seis.core._schema import SCHEMAS
 from seis.core._uncertainty import standard_deviation
 from seis.core.stations import StationLookup, StationsLike
 from seis.core.times import seconds_since
@@ -458,10 +459,17 @@ def _keep(picks: pd.DataFrame, hint: np.ndarray, kind: np.ndarray, phases):
     return asked & ~bad & named
 
 
+def check_picks(picks, columns=("network", "station", "phase_hint", "time")) -> None:
+    """`seis.core._checks.require_columns()` of a pick table without events, such as
+    a picker's."""
+    known = [name for name in SCHEMAS["picks"] if name != "event_id"]
+    require_columns(picks, columns, "picks", known)
+
+
 def _pick_table(picks: pd.DataFrame) -> pd.DataFrame:
     """A pick table without events (a picker's, or one read from a file) with
     every column that `phase_picks()` reads."""
-    require_columns(picks, ("station", "phase_hint"), "picks")
+    check_picks(picks, ("station", "phase_hint"))
     text = (*NSLC, "event_id", "phase_hint")
     errors = ("uncertainty", "lower_uncertainty", "upper_uncertainty")
     new = {
@@ -721,8 +729,8 @@ def located_picks(tables, stations: StationsLike, *, phases=("P", "S")) -> Locat
     ----------
     tables : seis.core.tables.EventTables
         The event tables (`seis.core.tables.to_tables()` of a catalog).
-    stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
-        Anything `seis.core.stations.channel_table()` reads.
+    stations : path, Inventory or pandas.DataFrame
+        Anything `seis.core.channel_table()` reads.
     phases : tuple of str, default ("P", "S")
         The phase kinds of the picks to keep (`phase_picks()`).
 
@@ -808,6 +816,7 @@ def join_stations(
     """
     if how not in ("inner", "left"):
         raise ValueError(f"how: must be 'inner' or 'left', got {how!r}")
+    require_columns(rows, NSLC, "rows", ("time",))
     times = rows["time"] if "time" in rows.columns else None
     out, pos = StationLookup(stations).join_with_positions(rows, times)
     if how == "inner":
@@ -828,9 +837,8 @@ def missing_stations(rows: pd.DataFrame, stations: StationsLike) -> list[str]:
     rows : pandas.DataFrame
         Rows with ``network``, ``station``, ``location`` and ``channel``
         columns, and optionally ``time``, e.g. a pick table.
-    stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
-        Anything `seis.core.stations` reads: an inventory, or a station or
-        channel table (`seis.core.channel_table()`).
+    stations : path, Inventory or pandas.DataFrame
+        Anything `seis.core.channel_table()` reads.
 
     Returns
     -------

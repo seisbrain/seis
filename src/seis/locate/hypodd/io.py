@@ -30,6 +30,7 @@ import pandas as pd
 from seis._seis import hypodd as _hypodd
 from seis.core import _warn
 from seis.core import tables as T
+from seis.core._checks import require_columns
 from seis.core._params import check_settings, takes_settings
 from seis.core._relative import check_differential_times
 from seis.core.select import (
@@ -84,19 +85,9 @@ def _phase_labels(codes: np.ndarray) -> np.ndarray:
     return np.where(np.asarray(codes) == PHASE_CODES["S"], "S", "P")
 
 
-def _columns(frame: pd.DataFrame, names: dict[str, type]) -> dict[str, np.ndarray]:
-    """The columns ``names`` of ``frame`` as contiguous arrays of their
-    types; event ids (``np.int64``) must be integers or their decimal text
-    (`seis.io.number_events()` numbers others)."""
-    missing = [n for n in names if n not in frame.columns]
-    if missing:
-        raise ValueError(f"missing columns {missing}")
-    return {
-        n: integer_ids(frame[n], n)
-        if t is np.int64
-        else np.ascontiguousarray(frame[n].to_numpy(t))
-        for n, t in names.items()
-    }
+def _floats(frame: pd.DataFrame, names) -> dict[str, np.ndarray]:
+    """The columns ``names`` of ``frame`` as contiguous arrays."""
+    return {n: np.ascontiguousarray(frame[n].to_numpy(np.float64)) for n in names}
 
 
 _EVENT_FLOATS = (
@@ -112,24 +103,17 @@ _EVENT_FLOATS = (
 
 
 def _event_columns(events: pd.DataFrame) -> dict[str, np.ndarray]:
-    out = _columns(
-        events,
-        {
-            "id": np.int64,
-            "time": np.float64,
-            "latitude": np.float64,
-            "longitude": np.float64,
-            "depth": np.float64,
-        },
-    )
-    for k in _EVENT_FLOATS[4:]:
-        if k in events.columns:
-            out[k] = np.ascontiguousarray(events[k].to_numpy(np.float64))
-    return out
+    """The arrays of a table of `read_events()`. Its ids must be integers or their
+    decimal text (`seis.io.number_events()` numbers others)."""
+    require_columns(events, ("id", *_EVENT_FLOATS[:4]), "events", _EVENT_FLOATS)
+    there = [name for name in _EVENT_FLOATS if name in events]
+    return {"id": integer_ids(events["id"], "id"), **_floats(events, there)}
 
 
 def _event_table(catalog) -> pd.DataFrame:
-    """The located events of a catalog as `read_events()` gives them."""
+    """The table of `read_events()`, or the located events of a catalog as one."""
+    if isinstance(catalog, pd.DataFrame) and "id" in catalog:
+        return catalog
     tables = T.to_tables(catalog, read_picks=False)
     origins = _located_origins(tables)
     magnitudes = preferred_magnitudes(tables).reindex(origins["event_id"])
@@ -144,8 +128,10 @@ def _event_table(catalog) -> pd.DataFrame:
 
 
 def _station_table(stations: StationsLike) -> pd.DataFrame:
-    """The stations as `read_stations()` gives them, each at its first listed
-    channel, as `seis.locate.hypodd.relocate()` takes them."""
+    """The table of `read_stations()`, or other stations as one, each at its first
+    listed channel, as `seis.locate.hypodd.relocate()` takes them."""
+    if isinstance(stations, pd.DataFrame) and "code" in stations:
+        return stations
     first = at_sea_level(first_channels(channel_table(stations)))
     _require_one_network(first)
     return pd.DataFrame(
@@ -169,14 +155,9 @@ def _require_one_network(table: pd.DataFrame) -> None:
         )
 
 
-def _station_columns(stations: pd.DataFrame) -> tuple[list[str], dict[str, np.ndarray]]:
-    cols = _columns(
-        stations,
-        {"latitude": np.float64, "longitude": np.float64, "elevation": np.float64},
-    )
-    if "code" not in stations.columns:
-        raise ValueError("missing columns ['code']")
-    return [str(c) for c in stations["code"]], cols
+def _codes(stations: StationsLike) -> list[str]:
+    """The codes of `_station_table()`."""
+    return [str(code) for code in _station_table(stations)["code"]]
 
 
 def read_stations(path=None, *, text: str | None = None) -> pd.DataFrame:
@@ -209,17 +190,18 @@ def write_stations(stations: StationsLike, path) -> None:
 
     Parameters
     ----------
-    stations : Inventory or pandas.DataFrame
+    stations : path, Inventory or pandas.DataFrame
         The stations of `seis.locate.hypodd.relocate()`, or the table of
         `read_stations()`. The file has no networks: a code in two of them is
         an error.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
     """
-    if not isinstance(stations, pd.DataFrame) or "station" in stations:
-        stations = _station_table(stations)
-    codes, cols = _station_columns(stations)
-    write_text(path, _hypodd.format_stations(codes, cols))
+    table = _station_table(stations)
+    where = ("latitude", "longitude", "elevation")
+    require_columns(table, where, "stations")
+    text = _hypodd.format_stations(_codes(table), _floats(table, where))
+    write_text(path, text)
 
 
 def read_events(path=None, *, text: str | None = None) -> pd.DataFrame:
@@ -250,20 +232,19 @@ def write_events(catalog, path) -> None:
 
     Parameters
     ----------
-    catalog : Catalog, EventTables or pandas.DataFrame
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
         The catalog of `seis.locate.hypodd.relocate()`, or the table of
         `read_events()`, whose last four columns are optional. Latitudes and
         longitudes are written to 1e-4 degrees (10 m), as ph2dt does.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
     """
-    if not isinstance(catalog, pd.DataFrame):
-        catalog = _event_table(catalog)
-    write_text(path, _hypodd.format_events(_event_columns(catalog)))
+    columns = _event_columns(_event_table(catalog))
+    write_text(path, _hypodd.format_events(columns))
 
 
 def read_phase(
-    path=None, *, text: str | None = None, stations: pd.DataFrame
+    path=None, *, text: str | None = None, stations: StationsLike
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
     Read phase.dat as written.
@@ -275,9 +256,9 @@ def read_phase(
         (compressed or not).
     text : str, optional
         Its text, instead of ``path``.
-    stations : pandas.DataFrame
-        Stations, as `read_stations()` gives them; picks or rows at other stations
-        are dropped.
+    stations : path, Inventory or pandas.DataFrame
+        The stations of `write_stations()`; picks or rows at other stations are
+        dropped.
 
     Returns
     -------
@@ -291,7 +272,7 @@ def read_phase(
         Picks at stations not in ``stations``, left out: one warning with
         their number and the stations' codes.
     """
-    codes = [str(c) for c in stations["code"]]
+    codes = _codes(stations)
     d = _parsed(_hypodd.parse_phase, path, text, codes)
     _warn.warn_events(
         MissingStationWarning,
@@ -377,7 +358,7 @@ def read_dt_ct(
     *,
     text: str | None = None,
     events: pd.DataFrame,
-    stations: pd.DataFrame,
+    stations: StationsLike,
 ) -> pd.DataFrame:
     """
     Read dt.ct as written.
@@ -391,9 +372,9 @@ def read_dt_ct(
         Its text, instead of ``path``.
     events : pandas.DataFrame
         Events, as `read_events()` gives them; rows of other events are dropped.
-    stations : pandas.DataFrame
-        Stations, as `read_stations()` gives them; picks or rows at other stations
-        are dropped.
+    stations : path, Inventory or pandas.DataFrame
+        The stations of `write_stations()`; picks or rows at other stations are
+        dropped.
 
     Returns
     -------
@@ -402,7 +383,7 @@ def read_dt_ct(
         phase.
     """
     ids = np.ascontiguousarray(events["id"].to_numpy(np.int64))
-    codes = [str(c) for c in stations["code"]]
+    codes = _codes(stations)
     return _dt_frame(
         _parsed(_hypodd.parse_dt_ct, path, text, ids, codes), ids, codes, "ct"
     )
@@ -413,7 +394,7 @@ def read_dt_cc(
     *,
     text: str | None = None,
     events: pd.DataFrame,
-    stations: pd.DataFrame,
+    stations: StationsLike,
 ) -> pd.DataFrame:
     """
     Read dt.cc as written.
@@ -427,9 +408,9 @@ def read_dt_cc(
         Its text, instead of ``path``.
     events : pandas.DataFrame
         Events, as `read_events()` gives them; rows of other events are dropped.
-    stations : pandas.DataFrame
-        Stations, as `read_stations()` gives them; picks or rows at other stations
-        are dropped.
+    stations : path, Inventory or pandas.DataFrame
+        The stations of `write_stations()`; picks or rows at other stations are
+        dropped.
 
     Returns
     -------
@@ -438,7 +419,7 @@ def read_dt_cc(
         origin_time_correction (s; NaN for unknown, written as -999).
     """
     ids = np.ascontiguousarray(events["id"].to_numpy(np.int64))
-    codes = [str(c) for c in stations["code"]]
+    codes = _codes(stations)
     return _dt_frame(
         _parsed(_hypodd.parse_dt_cc, path, text, ids, codes), ids, codes, "cc"
     )

@@ -16,7 +16,7 @@ from seis.catalog._magnitudes import EVENT_PLANES, FAULT_PLANES, SETTINGS
 from seis.citations import cite
 from seis.core import geo
 from seis.core import tables as T
-from seis.core._checks import positive
+from seis.core._checks import positive, require_columns
 from seis.core._mechanism import mechanisms
 from seis.core._params import check_settings, takes_settings
 from seis.core._uncertainty import standard_deviation
@@ -131,9 +131,9 @@ def event_planes(
 
     Parameters
     ----------
-    catalog : Catalog, Event or EventTables
-        Relocated events, or ``{"events": df}``. One counts with its preferred
-        origin, else its last; one without a hypocentre or location errors is
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
+        Relocated events: any catalog, or a table of events. One counts with its
+        preferred origin, else its last; one without a hypocentre or location errors is
         left out with a warning, as a neighbour too.
     max_separation : float
         The distance (m) from an event up to which others are its neighbours.
@@ -177,7 +177,6 @@ def event_planes(
     north, east = np.random.default_rng(0).uniform(-300, 300, (2, 200))
     events = pd.DataFrame(
         {
-            "event_id": [f"event {i}" for i in range(200)],
             "latitude": north / 111_000,
             "longitude": east / 111_000,
             "depth": 5000 + east,
@@ -185,7 +184,7 @@ def event_planes(
             "depth_uncertainty": 10.0,
         }
     )
-    planes = catalog.event_planes({"events": events}, max_separation=150)
+    planes = catalog.event_planes(events, max_separation=150)
     print(planes["dip"].median().round())  # 45.0
     ```
 
@@ -236,9 +235,9 @@ def fault_planes(
 
     Parameters
     ----------
-    catalog : Catalog, Event or EventTables
-        Relocated events, or ``{"events": df}``. One counts with its preferred
-        origin, else its last; one without a hypocentre or location errors is
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
+        Relocated events: any catalog, or a table of events. One counts with its
+        preferred origin, else its last; one without a hypocentre or location errors is
         left out with a warning.
     max_neighbors : int, default 50
         How many events give the orientation at one of them, the nearest ones
@@ -290,7 +289,6 @@ def fault_planes(
     slope = np.arange(400) < 200
     events = pd.DataFrame(
         {
-            "event_id": [f"event {i}" for i in range(400)],
             "latitude": a / 111_000,
             "longitude": np.where(slope, b, 1000) / 111_000,
             "depth": 5000 + b,
@@ -298,7 +296,7 @@ def fault_planes(
             "depth_uncertainty": 10.0,
         }
     )
-    planes, members = catalog.fault_planes({"events": events})
+    planes, members = catalog.fault_planes(events)
     print(planes["n_events"].tolist())  # [200, 200]
     ```
 
@@ -334,7 +332,7 @@ def compare_planes(planes: pd.DataFrame, catalog, *, stress=None) -> pd.DataFram
         A table with ``event_id``, ``strike`` and ``dip`` (degrees, right-hand
         rule; NaN is no plane): the result of `event_planes()`, or
         ``members.merge(planes, on="plane_id")`` of `fault_planes()`.
-    catalog : Catalog, Event or EventTables
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
         The focal mechanisms: of each event the preferred, else the first. An
         event without one is named in a warning. Without ``stress`` one event at
         least must have both.
@@ -371,6 +369,7 @@ def compare_planes(planes: pd.DataFrame, catalog, *, stress=None) -> pd.DataFram
 
     More in the [guide](../user-guide/catalog.qmd#mechanisms).
     """
+    require_columns(planes, ("event_id", "strike", "dip"), "planes")
     tensor = None if stress is None else _tensor(stress)
     strike, dip = (planes[name].to_numpy(np.float64) for name in ("strike", "dip"))
     if np.isinf(strike).any():

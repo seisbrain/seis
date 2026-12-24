@@ -45,7 +45,7 @@ def associate(
     detections : pandas.DataFrame
         Detections of `scan()`, all or some of the rows. Join those of several scans,
         such as one for each day, with `pandas.concat()`, and call this function once.
-    catalog : Catalog or EventTables
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
         The known events, with their origins and picks: those that the detectors were
         made of, also if you have located them since, or a larger catalog that has
         them.

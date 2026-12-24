@@ -86,8 +86,8 @@ def correlation_differential_times(
         End of the window (s after the pick). A window of P has to end before the S
         wave: a `RiskySettingWarning` counts those that reach the S pick.
     max_lag : float, default 0.3
-        Longest delay (s) that is looked for, either way. A highest correlation there
-        is no measurement.
+        Longest delay (s) that is looked for, either way, at most the length of the
+        window. A highest correlation there is no measurement.
     settings : dict, optional
         What is rarely changed, such as ``{"combine": "best"}``: see `SETTINGS`.
 
@@ -129,6 +129,12 @@ def correlation_differential_times(
     settings = check_settings(settings, SETTINGS)
     params = dict(pre=pre, post=post, max_lag=max_lag, **settings)
     _xcorr.check_params(**params)
+    window = round(pre + post, 9)
+    if max_lag > window:
+        raise ValueError(
+            "max_lag: must be in s and at most as long as the window, "
+            f"pre + post = {window:g} s, got {max_lag:g}"
+        )
     rule = _letters(components)
     min_obs = _checks.count("min_obs", min_obs)
     links = pick_pairs(catalog, max_separation=max_separation)

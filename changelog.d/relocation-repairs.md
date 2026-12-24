@@ -5,6 +5,7 @@
 - The GrowClust guide says how far to trust depths without a near station.
 - The HypoDD guide says what the 95% of SVD hold where errors are independent, and in a catalog that is off as a whole.
 - The GrowClust guide says that correlations with two or three decimals tie.
+- `max_lag` of `wf.correlation_differential_times` is an error where it is longer than the window, `pre` + `post`, as given in samples or ms.
 
 ### Fixed
 

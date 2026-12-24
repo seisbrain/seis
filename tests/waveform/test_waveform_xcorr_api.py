@@ -680,6 +680,19 @@ def test_parameters_are_checked_before_the_catalog():
         wf.correlation_differential_times(None, [], pre=0.0, post=0.0)
 
 
+def test_max_lag_is_no_longer_than_the_window(data):
+    """In samples or ms it finds delays all over a record. As long as the window it
+    is taken, also where the sum of the two ends is rounded (0.7 + 0.1 < 0.8)."""
+    noisy, st, *_ = data
+    wanted = r"max_lag: must be in s and at most .*window, .* = 1\.25 s, got 12$"
+    with pytest.raises(ValueError, match=wanted):
+        wf.correlation_differential_times(noisy, st, max_lag=12)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        as_long = dict(pre=0.7, post=0.1, max_lag=0.8)
+        assert len(wf.correlation_differential_times(noisy, st, **as_long))
+
+
 # -------------------------------------------------------------- ObsPy oracle
 
 

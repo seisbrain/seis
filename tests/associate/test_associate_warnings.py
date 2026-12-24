@@ -104,11 +104,12 @@ class TestReal:
     def test_events_lost_to_the_spread_after_the_pick_selection(self):
         """And one that another rule leaves out too isn't said to be lost to it."""
         ds, picks = synthetic(n_events=1, seed=8, pick_noise=0.35)
-        out, said = run(associate, picks, ds.inventory)
+        coarse = {"horizontal_spacing": 8e3}
+        out, said = run(associate, picks, ds.inventory, **coarse)
         assert len(out.events) == 0
         message = "no events: all 1 candidates left out: origin times of the picks"
         assert said[EventSkippedWarning].startswith(message)
-        assert len(associate(picks, ds.inventory, max_rms=0.55).events) == 1
+        assert len(associate(picks, ds.inventory, max_rms=0.55, **coarse).events) == 1
         ds, picks = synthetic(n_events=1)
         for spread in (0.4, 2.0):
             options = {"max_rms": spread, "settings": {"gap": 10}}
@@ -117,7 +118,7 @@ class TestReal:
 
     def test_one_event_lost_of_many(self):
         ds, picks = synthetic(n_events=12, n_stations=16, seed=0, pick_noise=0.3)
-        out, said = run(associate, picks, ds.inventory)
+        out, said = run(associate, picks, ds.inventory, horizontal_spacing=8e3)
         assert len(out.events) == 11 and said == {}
 
     def test_depths_in_km(self):
@@ -149,10 +150,10 @@ class TestReal:
         ds, picks = synthetic(
             n_events=10, n_stations=24, station_radius=300e3, event_radius=150e3
         )
-        out, said = run(associate, picks, ds.inventory, search_radius=200e3)
-        assert len(out.events) < 9 and said == {}
-        options = {"search_radius": 200e3, "max_rms": 2.0}
+        options = {"search_radius": 200e3, "horizontal_spacing": 40e3}
         out, said = run(associate, picks, ds.inventory, **options)
+        assert len(out.events) < 9 and said == {}
+        out, said = run(associate, picks, ds.inventory, max_rms=2.0, **options)
         assert len(out.events) == 10 and EventSkippedWarning not in said
 
     @pytest.mark.parametrize(

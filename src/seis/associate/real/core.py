@@ -51,6 +51,10 @@ _M_PER_DEGREE = float(_real.M_PER_DEGREE)
 #: A smaller ``search_radius`` (m) is one in REAL's degrees, or in km.
 _SHORTEST_RADIUS = 100.0
 
+#: The widest default ``horizontal_spacing`` (m). S needs 1.2 s for it; from 5 km on
+#: the origin times of an event's picks scatter by more than ``max_rms``.
+_WIDEST_SPACING = 4_000.0
+
 
 def _floats(rows: pd.DataFrame, column: str) -> np.ndarray:
     return rows[column].to_numpy(dtype=np.float64, na_value=np.nan)
@@ -130,8 +134,7 @@ def _reach(places: pd.DataFrame, params: dict) -> float:
         latitudes = np.array([params["latref0"]])
     cosine = min((stations @ centre).min() for centre in centres)
     farthest = np.degrees(np.arccos(np.clip(cosine, -1.0, 1.0))) * _M_PER_DEGREE
-    step = params["horizontal_spacing"] or params["search_radius"] / 5
-    half = params["search_radius"] + 3 * step
+    half = params["search_radius"] + 3 * params["horizontal_spacing"]
     # (its width in longitude is that of the stations' mean latitude)
     nearest = max(np.abs(latitudes).min() - half / _M_PER_DEGREE, 0.0)
     wide = np.cos(np.radians(nearest)) / np.cos(np.radians(lat.mean()))
@@ -149,8 +152,7 @@ def _times(model: pd.DataFrame, places: pd.DataFrame, params: dict, legacy: bool
     to ``max_depth`` and out to `_reach()`. Between the nodes REAL corrects the
     times by their slownesses.
     """
-    horizontal = params["horizontal_spacing"] or params["search_radius"] / 5
-    spacing = min(horizontal, params["depth_spacing"]) / 2
+    spacing = min(params["horizontal_spacing"], params["depth_spacing"]) / 2
     reach, bottom = _reach(places, params), params["max_depth"]
     if legacy:
         # (REAL doesn't use the last 0.05 degrees of a table)
@@ -257,7 +259,7 @@ def associate(
         regional network.
     horizontal_spacing : float, optional
         Horizontal spacing (m) of the sources tried; a fifth of
-        ``search_radius`` if not given.
+        ``search_radius``, and at most 4000, if not given.
     max_depth : float, default 20000.0
         Deepest source tried (m below sea level). The first is at 0.
     depth_spacing : float, default 2000.0
@@ -335,6 +337,9 @@ def run(
             f"search_radius: must be in metres and at least {_SHORTEST_RADIUS:g}, got "
             f"{params['search_radius']:g}"
         )
+    if params["horizontal_spacing"] is None:
+        widest = np.inf if legacy_real else _WIDEST_SPACING
+        params["horizontal_spacing"] = min(params["search_radius"] / 5, widest)
     if not isinstance(velocity_model, tuple | list):
         velocity_model = _checked_1d(velocity_model, "REAL", "give a 1D model")
         # Depths are from sea level, so what the model has above it is left out:

@@ -121,7 +121,9 @@ const STEPS: usize = 53;
 /// The finer samples that a stretched trace is read from, for each of its own.
 const FINER: usize = 32;
 
-/// Puts the part of a trace that the stretches read on finer samples.
+/// Puts the part of a trace that the stretches read on finer samples, with
+/// as much again on each side where the trace has it: a trace cut at a strong
+/// arrival rings near the cut.
 struct Finer {
     /// The part's first sample and its number of samples.
     first: usize,
@@ -153,6 +155,8 @@ impl Finer {
         let (a, b) = (lags[0], lags[lags.len() - 1]);
         let first = at((a / low).min(a / high)).floor().max(0.0) as usize;
         let last = at((b / low).max(b / high)).ceil().min((n - 1) as f64) as usize;
+        let more = last - first + 1;
+        let (first, last) = (first.saturating_sub(more), (last + more).min(n - 1));
         let len = last - first + 1;
         let size = fft_len(len);
         let mut planner = RealFftPlanner::<f64>::new();
@@ -645,11 +649,13 @@ mod tests {
 
     #[test]
     fn finer_samples_of_a_trace() {
-        // Its own samples are kept, and those between are on the wave, though
-        // the part that is read ends in the middle of it.
+        // Its own samples are kept. Those between are on the wave in the
+        // middle third, which stretches read, though the trace is cut out
+        // of the wave.
         let fs = 10.0;
         let wave = |t: f64| (2.0 * std::f64::consts::PI * 1.3 * t).sin() + 0.1 * t + 7.0;
-        for n in [400, 401] {
+        let mut parity = Vec::new();
+        for n in [240, 243] {
             let x: Vec<f64> = (0..n).map(|i| wave(i as f64 / fs)).collect();
             let r = ArrayView1::from(&x);
             let inp = Input {
@@ -658,19 +664,44 @@ mod tests {
                 sampling_rate: fs,
                 start_lag: 0.0,
             };
-            let g = inp.geometry((10.0, 30.0), Side::Causal).unwrap();
+            let g = inp.geometry((3.0, 15.0), Side::Causal).unwrap();
             let finer = Finer::new(&g, &Window::new(r, &g).lags, 0.1, n);
-            assert_eq!((finer.first, finer.len), (90, 245)); // 9.09 to 33.3 s
+            assert_eq!((finer.first, finer.len), (0, n));
             let mut work = finer.work();
+            parity.push(work.input.len() % 2);
             let fine = finer.read(&x, &mut work);
-            assert_eq!(fine.len(), 244 * FINER + 1);
+            assert_eq!(fine.len(), (n - 1) * FINER + 1);
             for (k, v) in fine.iter().enumerate() {
-                let off = (v + x[90] - wave(9.0 + k as f64 / FINER as f64 / fs)).abs();
-                let inside = k.min(fine.len() - 1 - k) > 20 * FINER;
+                let off = (v + x[0] - wave(k as f64 / FINER as f64 / fs)).abs();
+                let inside = k.min(fine.len() - 1 - k) >= fine.len() / 3;
                 assert!(k % FINER != 0 || off < 1e-12, "{k}: {off}");
                 assert!(!inside || off < 3e-3, "{k}: {off}");
             }
         }
+        assert_eq!(parity, [0, 1]);
+    }
+
+    #[test]
+    fn a_strong_arrival_before_the_window() {
+        // A hundred times the coda, just where the largest stretch begins to
+        // read (9.09 s): cut there, the trace rang and gave 4e-5.
+        let wave = |t: f64| {
+            let x = t - 9.0;
+            (7.0 * t).sin()
+                + (10.0 * t).sin()
+                + (6.3 * t).sin()
+                + 100.0 * (-(x / 0.3).powi(2)).exp() * (12.0 * x).sin()
+        };
+        let r = Array1::from_shape_fn(801, |i| wave(i as f64 / 10.0));
+        let c = Array2::from_shape_fn((1, 801), |(_, i)| wave(1.0001 * i as f64 / 10.0));
+        let inp = Input {
+            reference: r.view(),
+            current: c.view(),
+            sampling_rate: 10.0,
+            start_lag: 0.0,
+        };
+        let out = stretching(&inp, &params((10.0, 20.0), Side::Causal)).unwrap();
+        assert_relative_eq!(out.dvv[0], 1e-4, max_relative = 0.02);
     }
 
     #[test]

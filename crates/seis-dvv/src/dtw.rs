@@ -482,7 +482,7 @@ mod tests {
         let out = dtw(&inp, &params((5.0, 35.0), Side::Causal)).unwrap();
         assert_eq!(out.status, vec![1, 2]);
         let mut p = params((5.0, 35.0), Side::Causal);
-        p.max_dvv = 0.99;
+        (p.max_dvv, p.b) = (0.99, 1);
         assert!(dtw(&inp, &p).is_err());
         // Shifts can't follow a change larger than 1 / b.
         for b in 2..=1000 {

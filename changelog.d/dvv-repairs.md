@@ -1,6 +1,6 @@
 ### Changed
 
-- The guide to dv/v says what shows a record of noise, which has `status` 0 too, and when to measure one side of zero lag alone.
+- The guide to dv/v says what shows a record of noise, which mostly has `status` 0 too, and when to measure one side of zero lag alone.
 - The guide to dv/v says that `dvv.dtw` gives too small a value for a change beyond `max_dvv`.
 - `dvv.dtw`: `b` is 10 by default; it was 1. In noise, dv/v came out too high: by 0.0013 for noise of a fifth of the record's strength, and by 0.025 for half of it. `settings={"b": 1}` gives the former values.
 - `dvv.dtw`: a `max_dvv` above `1 / b` is refused. Such a call gave far too small a value for changes above `1 / b`, with status 0. A `max_dvv` above 0.1 needs a smaller `b` than the default, such as 5 for 0.2.

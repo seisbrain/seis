@@ -113,7 +113,7 @@ def _measure(
         zero = (on if abs(zero - on) <= rate / 1e9 else zero) / rate
     elif not np.isfinite(zero):
         raise ValueError(f"zero_lag: must be finite, got {zero}")
-    elif params["side"] == "both":  # (a coda is after its origin)
+    elif params["side"] in (None, "both"):  # (a coda is after its origin)
         params["side"] = "causal"
     # (zero lag must be at the same sample, to a hundredth of one)
     first, start = (x.start * x.rate * x.speed for x in (one, lanes))
@@ -223,8 +223,8 @@ def stretching(
         ``dvv_error`` (about one standard deviation, missing for the reference itself),
         ``cc`` (the correlation with the reference at that change) and ``status``.
         Where the status isn't 0 nothing was measured, for the reason in
-        `STATUS`, and a warning counts such rows. A waveform of noise alone has
-        status 0 too, at a low ``cc``.
+        `STATUS`, and a warning counts such rows. A waveform of noise alone mostly
+        has status 0 too, at a low ``cc``.
 
     Examples
     --------
@@ -404,8 +404,8 @@ def dtw(
         The largest change to look for: shifts go up to this fraction of the
         largest lag. At most ``1 / b``, as they can't follow a larger change.
     settings : dict, optional
-        The rarely used parameters, only those you change, such as ``{"b": 50}``
-        for very noisy waveforms: see `SETTINGS`.
+        The rarely used parameters, only those you change: see `SETTINGS`. For
+        very noisy waveforms ``{"b": 50}``, with a ``max_dvv`` of 0.02.
 
     Returns
     -------

@@ -134,14 +134,22 @@ class TestDates:
     """Waveforms with dates, such as records of earthquakes."""
 
     @every_method
+    @pytest.mark.parametrize("side", ["both", None])
     @pytest.mark.parametrize("before", [0.0, 5.0, 70.0])
-    def test_zero_lag(self, method, before):
+    def test_zero_lag(self, method, before, side):
         """Is so many seconds after the first sample. The coda is after it, which
         nobody has to say, however early the record begins."""
         reference, current = examples.make_dvv_pair(CHANGES, seed=4)
+        half = reference.shape[1] // 2
+        early = reference.data[:, :half]  # (nothing changes before the origin)
+        current = [
+            patch.update(data=np.hstack([early, patch.data[:, half:]]))
+            for patch in current
+        ]
         want = run(method, reference, current, side="causal")
         records = [dated(patch, before) for patch in current]
-        got = run(method, dated(reference, before), records, zero_lag=before)
+        options = {"zero_lag": before, "side": side}
+        got = run(method, dated(reference, before), records, **options)
         np.testing.assert_allclose(got.dvv, want.dvv, atol=1e-8)
         early = want.starttime - pd.Timedelta(before, "s")
         assert got.starttime.tolist() == early.tolist()
@@ -378,10 +386,11 @@ class TestLags:
 
     def test_lags_after_zero(self, pair):
         """A patch need not hold zero lag."""
-        want = run("stretching", *pair, side="causal")
+        late = (50.0, 60.0)  # (so that both have all the samples it reads)
+        want = run("stretching", *pair, side="causal", lag_window=late)
         second = np.timedelta64(1, "s")
         later = [p.select(lag_time=(5 * second, None)) for p in (pair[0], *pair[1])]
-        got = run("stretching", later[0], later[1:])
+        got = run("stretching", later[0], later[1:], lag_window=late)
         np.testing.assert_allclose(got.dvv, want.dvv, atol=1e-9)
 
     def test_other_first_lags(self, pair):

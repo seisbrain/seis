@@ -151,6 +151,8 @@ print(left[["event_id", "comments"]].to_string(index=False))
 - **How many:** 100 to look, 1000 to publish. For 40 events the MADs scattered by 12% from seed to seed with 100, and by 4% with 1000.
 - **Too small with catalog times:** the bootstrap draws differential times, but catalog times share picks. For made-up clusters with the right velocity model, the MADs held the true relative depth in 40% of the events, not 50%, and in 21% with velocities 8% too low. Relocate again with velocities 5% higher and lower and another Vp/Vs, and do not read what changes.
 
+- **Depths without a near station:** the default misfit (`irelonorm` 1) holds them poorly. In eight made-up swarms of 300 m at 8 km depth, with stations from 20 km on, the relative depths were 12 to 475 m off (RMS), and 9 to 16 m with `settings={"irelonorm": 2}`. With 5% of the times off by 0.1 s, though, 2 was no better than 1. The depth uncertainty tells: it was 79 m, ten times the horizontal one. Where no station is within about two focal depths, relocate with both and use the depths that agree.
+
 ## Relocate in a 3D velocity model {#3d-velocity-models}
 
 A [3D model of your own](io.qmd#read-and-write-velocity-models) goes in as travel-time grids, which `seis.locate.nonlinloc.travel_time_grids` computes; GrowClust3D then relocates in their map projection. [Locate in the 3D model](nonlinloc.qmd#locate-in-a-3d-model) first and make the differential times from that catalog. Those of the `synthetic3d` example come from a laterally varying model:

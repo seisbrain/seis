@@ -168,6 +168,7 @@ GrowClust is Copyright 2016-2024 Daniel T. Trugman (with Peter M. Shearer), and 
 
 ## Limits
 
+- **Depths without a near station:** the default misfit holds them poorly, in the original as in seis, which agree within 0.6 m ([how much, and what to do](../user-guide/growclust.qmd#uncertainties)).
 - **Errors with catalog times:** too small, in the original as in seis, as the times share picks. The depth MAD held the true relative depth in 36% of the events of made-up clusters in GrowClust and in 40% in seis; a MAD holds 50%.
 - **Equal similarities:** GrowClust has no rule for pairs of equal similarity, and their order in the input decides which merges first, in the original as in seis. With catalog times of one `cc` most pairs tie. In a case study of 2,658 events 91 % of the pairs did, and two clusters of 496 and 397 events merged or stayed apart depending on two of 7.9 million times, or on the order of the pairs. An event's place depends on it too: another order of the pairs moved 39 % of its events in the original by more than the study's bootstrap uncertainty.
 - **Not included:** reading the control file (its numbers are [options and settings](../user-guide/growclust.qmd#from-growclust-files)), writing GrowClust's output files, and binary `xcordata`.

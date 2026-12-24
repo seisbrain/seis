@@ -702,34 +702,6 @@ class TestColumns:
             want = [_expected(*r, path) for r in rows]
             assert got == want, (table, column)
 
-    def test_brief_read_matches_the_full_one(self, full, full_tables):
-        # pick_table's shortcut: pick columns it does not use are blank.
-        brief = T._read(full, brief=True)
-        used = [
-            "event_id",
-            "resource_id",
-            "time",
-            "network",
-            "station",
-            "location",
-            "channel",
-            "waveform_resource_uri",
-            "phase_hint",
-            "polarity",
-            "onset",
-            "uncertainty",
-            "lower_uncertainty",
-            "upper_uncertainty",
-            "confidence_level",
-        ]
-        pd.testing.assert_frame_equal(brief.picks[used], full_tables.picks[used])
-        assert list(brief.picks.columns) == list(schema.PICK_SCHEMA)
-        for name in schema.TABLES:
-            if name != "picks":
-                pd.testing.assert_frame_equal(
-                    getattr(brief, name), getattr(full_tables, name)
-                )
-
 
 class TestRoundTrip:
     @pytest.mark.parametrize("output", ["pydantic", "obspy"])
@@ -1051,16 +1023,13 @@ class TestMappingInput:
         assert T.object_kind(picks) == "tables"
         assert_tables_equal(T.to_tables(picks), T.to_tables({"picks": picks}))
         for obj in (picks, {"picks": picks}):
-            for read in (True, False):
-                t = T.to_tables(obj, read_picks=read)
-                assert t.events["event_id"].tolist() == events["event_id"].tolist()
-                assert len(t.picks) == read * len(picks)
-        # The picks give the order of the events, also unread.
+            t = T.to_tables(obj, read_picks=False)  # (tables keep them)
+            assert_tables_equal(t, T.to_tables(picks))
+            assert t.events["event_id"].tolist() == events["event_id"].tolist()
+        # The picks give the order of the events.
         named = {"focal_mechanisms": pd.DataFrame({"event_id": ["b", "a"]})}
         named["picks"] = pd.DataFrame({"event_id": ["a", "b"], "time": 0.0})
-        for read in (True, False):
-            t = T.to_tables(named, read_picks=read)
-            assert t.events["event_id"].tolist() == ["a", "b"]
+        assert T.to_tables(named).events["event_id"].tolist() == ["a", "b"]
         assert_tables_equal(T.to_tables(events), T.to_tables({"events": events}))
         with pytest.raises(
             ValueError, match=r"^picks: there is no column event_id, time"

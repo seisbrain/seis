@@ -95,7 +95,7 @@ def pick_table(catalog, phases=("P", "S")) -> pd.DataFrame:
         warning) have no rows.
     """
     events = tables.events_of(catalog)
-    picks = select.phase_picks(tables._read(catalog, brief=True), phases)
+    picks = select.phase_picks(tables.to_tables(catalog), phases)
     index = pd.Index(_objects.event_keys(events)).get_indexer(picks["event_id"])
     ids = np.array([id_string(e.resource_id) for e in events], dtype=object)
     return pd.DataFrame(

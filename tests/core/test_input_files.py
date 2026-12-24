@@ -6,7 +6,7 @@ too, reads it once, and gives what it gives for the objects read from it.
 from __future__ import annotations
 
 import inspect
-from functools import cache, partial
+from functools import cache
 from tempfile import TemporaryDirectory
 
 import numpy as np
@@ -17,7 +17,9 @@ from shared import documented_objects, resolve, written
 import seis
 import seis.io as sio
 from seis import core, examples, greens, locate, source
+from seis import waveform as wf
 from seis.associate import real
+from seis.io import _api
 from seis.locate import hypoinverse
 
 DATA = examples.make_source(n_events=6, n_stations=8)
@@ -144,7 +146,7 @@ CALLS = {
     "io.write_events": lambda f, c, s: sio.read_events(
         text=written(f, c, file_format="quakeml")
     ),
-    "io.write_stations": lambda f, c, s: written(f, s, file_format="csv"),
+    "io.write_stations": lambda f, c, s: written(f, s, file_format="stationxml"),
     "locate.catalog_differential_times": lambda f, c, s: f(c),
     "locate.growclust.relocate": lambda f, c, s: f(
         c, s, MODEL, differential_times=times()
@@ -223,19 +225,25 @@ CALLS = {
 }
 
 
-def numbers(result) -> list:
-    """What a result holds, without the ids, some of which are new in every run."""
+#: What is new in every id and in every object that seis makes.
+NEW = r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|creation_time=[^)]*"
+
+
+def tables_of(result) -> list:
+    """What a result holds, without what is new in every run."""
     if isinstance(result, core.EventTables):
         result = [*result.as_dict().values()]
     if isinstance(result, dict):
         result = [*result.values()]
     if isinstance(result, pd.DataFrame):
         result = result.drop(columns="creation_time", errors="ignore")
-        return [result.select_dtypes(["number", "bool", "datetime"])]
+        numbers = result.select_dtypes(["number", "bool", "datetime"])
+        text = result.drop(columns=numbers.columns).astype(str)
+        return [numbers, text.replace(NEW, "", regex=True)]
     if isinstance(result, seis.Spool):
         result = [patch.data for patch in result]
     if isinstance(result, tuple | list):
-        return [x for one in result for x in numbers(one)]
+        return [x for one in result for x in tables_of(one)]
     return [pd.DataFrame({"value": np.ravel(result)})]
 
 
@@ -270,12 +278,31 @@ def test_a_file_gives_what_its_objects_give(name, files, monkeypatch):
     """A function without a row in ``CALLS`` needs one."""
     call, function = CALLS[name.replace(".legacy", "")], resolve(name)
     want = call(function, sio.read_events(files[0]), seis.read_inventory(files[1]))
-    read = []
-    for reader in (sio.read_events, sio.read_stations):
-        noted = partial(lambda f, *a, **k: read.extend(a) or f(*a, **k), reader)
-        monkeypatch.setattr(sio, reader.__name__, noted)
-    want, got = numbers(want), numbers(call(function, *files))
-    assert len(set(read)) == len(read)
+    read, reader = [], _api._read
+
+    def noted(kind, source, *args, **kwargs):
+        read.append(source)
+        return reader(kind, source, *args, **kwargs)
+
+    monkeypatch.setattr(_api, "_read", noted)
+    want, got = tables_of(want), tables_of(call(function, *files))
+    assert len(set(read)) == len(read) > 0
     assert sum(map(len, want))
     for a, b in zip(got, want, strict=True):
         pd.testing.assert_frame_equal(a, b, check_exact=True)
+
+
+@pytest.mark.parametrize("suffix", ["csv", "parquet"])
+def test_a_file_of_a_station_table_gives_what_the_table_gives(suffix, tmp_path):
+    """Also what a channel table doesn't have: the angles and sampling rates."""
+    table = DATA.inventory.channels
+    path = tmp_path / f"stations.{suffix}"
+    (table.to_csv if suffix == "csv" else table.to_parquet)(path, index=False)
+    sio.write_stations(path, tmp_path / "stations.xml")
+    again = seis.read_inventory(tmp_path / "stations.xml").channels
+    names = ["azimuth", "dip", "sampling_rate"]
+    assert table[names].notna().all(axis=None)
+    pd.testing.assert_frame_equal(again[names], table[names])
+    got, want = (wf.rotate(WAVES, "->ZNE", stations=s) for s in (path, table))
+    for a, b in zip(got, want, strict=True):
+        np.testing.assert_array_equal(a.data, b.data)

@@ -1,7 +1,6 @@
 """
 ObsPy's event and inventory formats other than QuakeML and StationXML,
-read and written through ObsPy: events become `seis.core.EventTables`
-(`seis.core.to_tables()`), inventories channel tables.
+read and written through ObsPy.
 """
 
 from __future__ import annotations
@@ -15,7 +14,7 @@ import tempfile
 from collections.abc import Generator
 
 from seis._seis import common as _common
-from seis.core.tables import EventTables, to_catalog, to_tables
+from seis.core.tables import to_catalog
 from seis.io import _stationxml
 from seis.io._format import Format
 from seis.io._source import Source, write_bytes
@@ -49,22 +48,18 @@ def on_disk(src: Source) -> Generator[str]:
         yield path
 
 
-def read_events(src: Source, format: str | None = None) -> EventTables:
-    """
-    The event tables of a file read by ``obspy.read_events`` (``format``
-    None: detected by ObsPy).
-    """
+def read(src: Source, kind: str, format: str | None = None):
+    """The ObsPy catalog (of the ``kind`` events) or inventory (stations) of a file
+    in ``format`` (None: ObsPy detects it)."""
     import obspy
 
+    reader = obspy.read_events if kind == "events" else obspy.read_inventory
     try:
         with on_disk(src) as path:
-            catalog = obspy.read_events(path, format=format)
-    except TypeError:
-        raise  # (ObsPy's "unknown format")
+            return reader(path, format=format)
     except Exception as e:  # (ObsPy's readers raise many kinds)
-        what = format or "an event file"
+        what = format or f"a file of {kind}"
         raise ValueError(f"{src.name}: not readable as {what}: {e}") from e
-    return to_tables(catalog)
 
 
 def _written(obj, target, format: str):
@@ -149,11 +144,6 @@ def fallback(name: str, kind: str, mode: str) -> Format | None:
         return None
     upper = name.upper()
 
-    def read(src, kind):
-        if kind == "stations":
-            return _stationxml._read_stations(src, upper)
-        return read_events(src, upper)
-
     def write(data, dest, kind) -> None:
         if kind == "stations":
             _stationxml._write_inventory(data, dest, upper)
@@ -165,15 +155,6 @@ def fallback(name: str, kind: str, mode: str) -> Format | None:
         description=f"ObsPy's {upper} format",
         reads=(kind,),
         writes=(kind,),
-        read=read,
+        read=lambda src, kind: read(src, kind, upper),
         write=write,
     )
-
-
-def detected(src: Source, kind: str):
-    """Content no seis format recognized, read by ObsPy's own detection
-    (events: ``obspy.read_events``; stations:
-    ``seis.read_inventory``)."""
-    if kind == "stations":
-        return _stationxml._read_stations(src)
-    return read_events(src)

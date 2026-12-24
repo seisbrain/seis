@@ -15,7 +15,7 @@ A program's own files are read and written by its `io` module (`seis.locate.hypo
 Without `file_format`, the format is found in this order:
 
 1. the file's extension (after a compression suffix: `stations.csv.gz` is CSV), when exactly one format of the kind has it;
-2. otherwise the content: each remaining format's own parser looks at the start of the content (64 KiB), and exactly one must recognize it;
+2. otherwise the content: each remaining format's own parser looks at the start of the content (64 KiB), and exactly one must recognize it (CSV of events or picks is known by its extension or name alone);
 3. otherwise, for events and stations, ObsPy's detection.
 
 An explicit `file_format` always wins. Content detection tells the program model files apart where their extension does not; a file that more than one format recognizes raises `FormatError` naming them.

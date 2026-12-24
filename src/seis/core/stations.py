@@ -213,19 +213,19 @@ def _obspy_rows(inventory, more: tuple[str, ...] = ()) -> pd.DataFrame:
 def orientation_table(stations) -> pd.DataFrame:
     """`channel_table()` with the ``azimuth`` (degrees clockwise from north)
     and ``dip`` (degrees down from horizontal) of each channel, NaN where
-    ``stations`` have none, or several for one epoch. A file is read by
-    `seis.read_inventory()`: `seis.io.read_stations()` gives no angles."""
+    ``stations`` have none, or several for one epoch."""
     if is_path(stations):
-        from seis.inventory import read_inventory  # (which imports this module)
+        from seis.io._api import _read  # (which imports this module)
 
-        stations = read_inventory(stations)
+        stations = _read("stations", stations, whole=True)
     angles = ["azimuth", "dip"]
     if is_inventory(stations):
         stations = _obspy_rows(stations, tuple(angles))
     table = getattr(stations, "channels", stations)  # (a `seis.Inventory`)
     rows = _all_rows(table)
     require_columns(table, angles, "stations")
-    rows = rows.join(table.reset_index(drop=True)[angles].astype("float64"))
+    for name in angles:  # (aligned: ``rows`` has the positions of the rows it keeps)
+        rows[name] = pd.Series(floats(table[name], f"stations.{name}"))
     epoch = [*_CODES, "time_min"]
     of = rows.groupby(epoch, dropna=False)[angles]
     several = (of.transform("min") != of.transform("max")).any(axis=1)

@@ -20,13 +20,13 @@ from seis.associate import _picks as associate
 from seis.associate.real import io as real
 from seis.core import velocity
 from seis.core._relative import catalog_differential_times, check_differential_times
-from seis.core.select import join_stations, phase_picks
+from seis.core.select import join_stations, missing_stations, phase_picks
 from seis.core.stations import StationLookup, channel_table
 from seis.core.times import to_datetime64
 from seis.core.traveltime import first_arrival
+from seis.locate import hypodd
 from seis.locate._delays import check_delays
 from seis.locate.growclust import _catalog as growclust
-from seis.locate.hypodd.io import _event_columns
 from seis.locate.hypoinverse.core import _models
 from seis.locate.nonlinloc.core import _model, travel_time_grids
 from seis.pick._catalog import pick_labels
@@ -309,7 +309,18 @@ CURVES = pd.DataFrame(
             ROWS,
             "station=sta time=Time",
         ),
-        ("events", _event_columns, EVENTS.assign(id=1), "magnitude=mag"),
+        (
+            "picks",
+            lambda picks: real.write_picks(picks, "picks", date="2024-01-01"),
+            ROWS.assign(probability=0.9, amplitude=1.0),
+            "probability=Probability amplitude=Amplitude",
+        ),
+        (
+            "events",
+            lambda events: hypodd.io.write_events(events, io.BytesIO()),
+            EVENTS.rename(columns={"event_id": "id"}),
+            "magnitude=mag",
+        ),
         ("curves", check_curves, CURVES, "mode=Mode"),
         (
             "differential times",
@@ -326,6 +337,40 @@ def test_columns_with_other_names(what, read, table, others):
     said += ", ".join(f"`{other}`" for other in names.values()) + "?"
     with pytest.raises(ValueError, match=f"^{re.escape(said)}$"):
         read(table.rename(columns=names))
+
+
+def test_the_time_of_a_pick_is_not_that_of_the_origin():
+    """A table can have both."""
+    rows = ROWS.drop(columns="time").assign(origin_time=ROWS["time"])
+    assert silent(join_stations, rows, STATIONS)["latitude"].tolist() == []
+    with pytest.raises(ValueError, match=r"there is no column time; the columns are"):
+        core.to_tables(rows.assign(event_id="a"))
+
+
+def test_a_table_of_seis_or_of_hypodd():
+    """One with the ids or the codes of both would lose one of them."""
+    both = {
+        "events: must have the column id or event_id": lambda: hypodd.io.write_events(
+            EVENTS.assign(id=range(4)), io.BytesIO()
+        ),
+        "stations: must have the column code or station": lambda: hypodd.io.read_dt_cc(
+            text="# 1 2 0.0\n001 0.1 1.0 P\n",
+            events=pd.DataFrame({"id": [1, 2]}),
+            stations=STATIONS.assign(code="001"),
+        ),
+    }
+    for message, call in both.items():
+        with pytest.raises(ValueError, match=f"^{message}, not both$"):
+            call()
+    # (HypoDD's times are seconds)
+    events = EVENTS.drop(columns="event_id").assign(id=range(4))
+    with pytest.raises(ValueError, match=r"^time: must be numbers, got datetime64"):
+        hypodd.io.write_events(events, io.BytesIO())
+
+
+def test_stations_whose_codes_are_integers():
+    assert missing_stations(ROWS, ROWS) == []
+    assert missing_stations(ROWS, ROWS[:1]) == ["XX.1002"]
 
 
 def test_columns_that_no_table_has():
@@ -364,9 +409,6 @@ ID_READERS = {
     ("picks", "picks.event_id"): lambda ids: core.to_tables(
         {"picks": PICKS.assign(event_id=ids)}
     ),
-    ("unread picks", "picks.event_id"): lambda ids: core.to_tables(
-        {"picks": PICKS.assign(event_id=ids)}, read_picks=False
-    ),
     ("phase picks", "picks.event_id"): lambda ids: phase_picks(
         PICKS.assign(event_id=ids)
     ),
@@ -375,6 +417,14 @@ ID_READERS = {
     ),
     ("S/P ratios", "sp_ratios.event_id"): lambda ids: _sp_rows(
         _NUMBERED, PICKS.assign(network="XX", event_id=ids, sp_ratio=2.0), _NUMBERED
+    ),
+    ("planes", "planes.event_id"): lambda ids: catalog.compare_planes(
+        pd.DataFrame({"event_id": ids, "strike": 30.0, "dip": 60.0}),
+        {
+            "focal_mechanisms": _NUMBERED[["event_id"]].assign(
+                strike_1=30.0, dip_1=60.0, rake_1=90.0
+            )
+        },
     ),
 }
 
@@ -539,7 +589,9 @@ def test_events_without_coordinates():
     tables = silent(core.to_tables, {"events": plain})
     assert tables.origins["event_id"].tolist() == ["b", "c", "d"]
     assert len(silent(core.to_pydantic, tables).events) == 4
-    assert not len(core.to_tables({"events": EVENTS[["event_id", "depth"]]}).origins)
+    # (a depth alone is a place)
+    depths = core.to_tables(EVENTS[["depth"]]).origins["depth"]
+    assert depths.tolist() == EVENTS["depth"].tolist()
 
 
 def test_event_depths_in_km():

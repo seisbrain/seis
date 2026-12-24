@@ -1,6 +1,6 @@
 """
-CSV and Parquet tables: station tables, differential times and 1D velocity
-models.
+CSV and Parquet tables: station tables, events or picks, differential times and 1D
+velocity models.
 
 - CSV is UTF-8 with a header line, comma separated, ``\\n`` line endings,
   no index column; a missing number is an empty field. A field cannot
@@ -16,6 +16,9 @@ The columns of each kind:
   ``elevation`` (m), optionally ``location``, ``channel`` and ``depth``
   (m, burial depth): a channel table
   (`seis.core.stations.channel_table()`).
+- events: a table of picks if there is a column ``station``, else of events, with
+  the columns that `seis.core.to_tables()` takes. They are only read, and a CSV
+  file is known by its extension or by ``file_format``.
 - differential times: ``event_id_1``, ``event_id_2``, ``network``,
   ``station``, ``phase``, ``dt`` (s), for HypoDD ``weight`` and ``kind``,
   optionally ``location``, ``channel``, ``cc`` and
@@ -63,6 +66,7 @@ _REQUIRED = {
 }
 _NUMERIC = {
     "stations": ("latitude", "longitude", "elevation", "depth"),
+    "events": (),  # (`seis.core.to_tables()` reads their text)
     "differential_times": (
         "dt",
         "weight",
@@ -133,17 +137,18 @@ def read_layers(src: Source, file_format: str) -> pd.DataFrame:
 
 
 def _to_kind(df: pd.DataFrame, kind: str, name: str, vp_vs_ratio=None):
-    """A table read from ``name`` as the shared type of ``kind``; a velocity
-    model without ``vs`` needs ``vp_vs_ratio``."""
+    """A table read from ``name`` as the shared type of ``kind``, of stations and
+    events with all its columns; a velocity model without ``vs`` needs
+    ``vp_vs_ratio``."""
     df = _numbers(df, kind, name)
     try:
-        if kind == "stations":
-            return channel_table(df)
         if kind == "differential_times":
             return check_differential_times(df)
-        return check_layered_model(_with_vs(df, vp_vs_ratio))
+        if kind == "velocity_model":
+            return check_layered_model(_with_vs(df, vp_vs_ratio))
     except (TypeError, ValueError) as e:
         raise ValueError(f"{name}: {e}") from e
+    return df
 
 
 def _from_kind(data, kind: str) -> pd.DataFrame:
@@ -174,7 +179,10 @@ def _sniff_csv(src: Source, kind: str | None) -> bool:
 
 
 def _read_csv(src: Source, kind: str, vp_vs_ratio=None):
-    return _to_kind(_csv(src), kind, src.name, vp_vs_ratio)
+    table = _csv(src)
+    if kind == "events":  # (one whose fields are all empty has no origin)
+        table = table.replace("", None)
+    return _to_kind(table, kind, src.name, vp_vs_ratio)
 
 
 def _write_csv(data, dest, kind: str) -> None:
@@ -203,7 +211,7 @@ _FORMATS = (
     Format(
         name="csv",
         description="CSV table (UTF-8, header line, comma separated)",
-        reads=_KINDS,
+        reads=(*_KINDS, "events"),
         writes=_KINDS,
         read=_read_csv,
         write=_write_csv,
@@ -214,7 +222,7 @@ _FORMATS = (
     Format(
         name="parquet",
         description="Apache Parquet table",
-        reads=_KINDS,
+        reads=(*_KINDS, "events"),
         writes=_KINDS,
         read=_read_parquet,
         write=_write_parquet,

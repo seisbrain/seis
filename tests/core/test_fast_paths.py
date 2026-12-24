@@ -224,36 +224,18 @@ class TestReadPicks:
         assert all(not e.picks for e in as_kind(part, kind).events)
 
     @pytest.mark.parametrize("kind", ["obspy", "pydantic"])
-    def test_new_ids_checked_against_the_source(self, kind):
-        # Unread pick tables are not empty ones: a new pick (amplitude,
-        # arrival) repeating a source object's id raises, as with full tables.
+    def test_unread_tables_are_not_empty_ones(self, kind):
         cat = as_kind(_catalog(), kind)
-        part = T.to_tables(cat, read_picks=False)
+        full, part = T.to_tables(cat), T.to_tables(cat, read_picks=False)
         assert part.unread == set(T.PICK_TABLES)
-        assert "unread=" in repr(part) and not T.to_tables(cat).unread
-        first = T.to_tables(cat).picks.iloc[[0]]
-        for full in (T.to_tables(cat), part):
-            with pytest.raises(ValueError, match="new picks repeat resource ids"):
-                T.output_results(cat, full, {"picks": first})
-        amp = T.to_tables(cat).amplitudes.iloc[[1]]
-        with pytest.raises(ValueError, match="new amplitudes repeat"):
-            T.output_results(cat, part, {"amplitudes": amp})
-        origins = T.to_tables(cat).origins.iloc[[0]]
-        arrivals = T.to_tables(cat).arrivals.iloc[[0]]
-        with pytest.raises(ValueError, match="new arrivals repeat"):
-            T.output_results(
-                cat,
-                part,
-                {
-                    "origins": origins.assign(resource_id="smi:o"),
-                    "arrivals": arrivals.assign(origin_id="smi:o"),
-                },
-            )
-        # A new id is fine, and the output keeps the source's pick.
+        assert "unread=" in repr(part) and not full.unread
+        first = full.picks.iloc[[0]]
+        with pytest.raises(ValueError, match="new picks repeat resource ids"):
+            T.output_results(cat, full, {"picks": first})
+        # The output keeps the source's pick, and which tables were not read.
         fresh = first.assign(resource_id="smi:fp/new")
         out = T.output_results(cat, part, {"picks": fresh})
         assert [len(e.picks) for e in out.events] == [2, 1]
-        # A tables source has no objects to repeat (its output is the tables').
         out = T.output_results(part, part, {"picks": first})
         assert len(out.picks) == 1 and out.unread == part.unread
 
@@ -266,16 +248,6 @@ class TestReadPicks:
         ):
             t = T.to_tables(cat, read_picks=False)
         assert len(t.events) == 2 and t.origins["time"].isna().sum() == 1
-
-    def test_frames_skip_the_pick_tables(self):
-        # The pick tables of frames are not read (nor checked) either.
-        origins = pd.DataFrame({"event_id": ["a"], "time": [0.0]})
-        bad = pd.DataFrame({"event_id": [""], "time": [0.0]})  # (an error)
-        frames = {"origins": origins, "picks": bad, "arrivals": bad}
-        with pytest.raises(ValueError):
-            T.to_tables(frames)
-        t = T.to_tables(frames, read_picks=False)
-        assert t.events["event_id"].tolist() == ["a"] and len(t.picks) == 0
 
     def test_speed(self):
         """Without picks, reading 200 events x 100 picks costs about what

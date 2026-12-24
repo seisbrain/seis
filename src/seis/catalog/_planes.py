@@ -16,7 +16,7 @@ from seis.catalog._magnitudes import EVENT_PLANES, FAULT_PLANES, SETTINGS
 from seis.citations import cite
 from seis.core import geo
 from seis.core import tables as T
-from seis.core._checks import positive, require_columns
+from seis.core._checks import code_text, positive, require_columns
 from seis.core._mechanism import mechanisms
 from seis.core._params import check_settings, takes_settings
 from seis.core._uncertainty import standard_deviation
@@ -376,7 +376,8 @@ def compare_planes(planes: pd.DataFrame, catalog, *, stress=None) -> pd.DataFram
         raise ValueError("strike: must be finite, or NaN for no plane")
     if ((dip < 0) | (dip > 90)).any():
         raise ValueError("dip: must be from 0 to 90 degrees, or NaN for no plane")
-    of_event = mechanisms(catalog).set_index("event_id").reindex(planes["event_id"])
+    ids = code_text(planes["event_id"], "planes.event_id")
+    of_event = mechanisms(catalog).set_index("event_id").reindex(ids)
     given = [of_event[name].to_numpy(np.float64) for name in ("strike", "dip", "rake")]
     other = common.auxiliary_plane(*given)
     normal = _normals(strike, dip)

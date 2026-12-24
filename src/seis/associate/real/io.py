@@ -37,7 +37,7 @@ from seis.core.stations import (
 )
 from seis.core.times import to_datetime64
 from seis.core.traveltime import _nodes
-from seis.io._source import creating_directory, open_source, write_text
+from seis.io._source import creating_directory, source_text, write_text
 
 #: m per km.
 _M_PER_KM = 1000.0
@@ -46,10 +46,6 @@ _M_PER_KM = 1000.0
 #: beside a vertical slowness or a takeoff angle.
 _TABLE_PHASES = ("P", "S")
 _TABLE_COLUMNS = ("phase", "depth", "distance", "travel_time", "ray_parameter")
-
-
-def _text(path, text) -> str:
-    return open_source(path, text=text).text()
 
 
 def _str(values) -> pd.Series:
@@ -100,7 +96,7 @@ def read_stations(path=None, *, text: str | None = None) -> pd.DataFrame:
     ValueError
         If the list cannot be read (the message names the station).
     """
-    d = _real.parse_stations(_text(path, text))
+    d = _real.parse_stations(source_text(path, text=text))
     return pd.DataFrame(
         {
             "network": pd.array(d["network"], dtype="str"),
@@ -411,7 +407,7 @@ def read_travel_time_table(path=None, *, text: str | None = None) -> pd.DataFram
     ValueError
         If the table cannot be read or its rows are not a grid.
     """
-    return _table(_real.parse_table(_text(path, text)))
+    return _table(_real.parse_table(source_text(path, text=text)))
 
 
 def write_travel_time_table(table: pd.DataFrame, path) -> None:
@@ -493,7 +489,7 @@ def read_catalog_sel(path=None, *, text: str | None = None) -> pd.DataFrame:
     ValueError
         If a line cannot be read (the message names it).
     """
-    return _catalog_frame(_real.parse_catalog(_text(path, text)))
+    return _catalog_frame(_real.parse_catalog(source_text(path, text=text)))
 
 
 def read_phase_sel(
@@ -524,7 +520,7 @@ def read_phase_sel(
     ValueError
         If a line cannot be read (the message names it).
     """
-    d = _real.parse_phase_sel(_text(path, text))
+    d = _real.parse_phase_sel(source_text(path, text=text))
     events = _catalog_frame(d)
     ev = d["pick_event"]
     # the picks' times are seconds after midnight of REAL's -D
@@ -585,7 +581,7 @@ def read_hypoloc_sa(path=None, *, text: str | None = None) -> pd.DataFrame:
     ValueError
         If a line cannot be read (the message names it).
     """
-    return _hypo_frame(_real.parse_hypoloc(_text(path, text)), True)
+    return _hypo_frame(_real.parse_hypoloc(source_text(path, text=text)), True)
 
 
 def read_hypophase(
@@ -617,7 +613,7 @@ def read_hypophase(
     ValueError
         If a line cannot be read (the message names it).
     """
-    d = _real.parse_hypophase(_text(path, text))
+    d = _real.parse_hypophase(source_text(path, text=text))
     events = _hypo_frame(d, False)
     ev = d["pick_event"]
     picks = pd.DataFrame(

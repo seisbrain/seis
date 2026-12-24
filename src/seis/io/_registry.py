@@ -64,17 +64,18 @@ def resolve(name, kind: str, mode: str) -> Format:
     """
     The format named ``name`` (a name or alias, case-insensitive) that
     reads (``mode="read"``) or writes ``kind``; ObsPy's format of that name
-    for events and stations when seis has none for the kind.
-    `FormatError` otherwise.
+    for events and stations when seis has none for the kind, to read or to
+    write. `FormatError` otherwise.
     """
     if not isinstance(name, str):
         raise TypeError(f"file_format: must be a str, got {type(name).__name__}")
     fmt = _by_name().get(name.lower())
     if fmt is not None and kind in _kinds(fmt, mode):
         return fmt
-    obspy = _obspy.fallback(name, kind, mode)
-    if obspy is not None:
-        return obspy
+    if fmt is None or kind not in fmt.reads:
+        obspy = _obspy.fallback(name, kind, mode)
+        if obspy is not None:
+            return obspy
     choices = f"the formats that {mode} {kind}: {_names(kind, mode)}"
     if fmt is not None:
         raise FormatError(f"format {fmt.name!r} does not {mode} {kind}; {choices}")
@@ -125,12 +126,6 @@ def detect(src: Source, kind: str | None) -> Format:
             "constant in each layer. If they are linear between the lines, read it "
             'with seis.io.read_velocity_model(path, "growclust.vzmodel"); else write '
             "it as CSV with the columns depth, vp, vs (m, m/s)"
-        )
-    if kind == "events" and src.extension == ".csv":
-        raise FormatError(
-            f"{src.name}: a CSV file of events is a table, which every program takes "
-            "as pandas.read_csv(path), with the columns time (UTC), latitude, "
-            "longitude, depth (m, positive down) and magnitude"
         )
     raise FormatError(
         f"no format{of} recognized in {src.name}; give file_format, one of "

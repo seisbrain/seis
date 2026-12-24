@@ -41,7 +41,6 @@ _OTHER_NAMES = {
         "site": "sitename",
         "station": "sta station_code",
         "strike_1": "strike",
-        "time": "origin_time",
         "time_max": "end_date endtime",
         "time_min": "start_date starttime",
     }.items()

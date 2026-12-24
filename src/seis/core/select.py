@@ -461,9 +461,9 @@ def _keep(picks: pd.DataFrame, hint: np.ndarray, kind: np.ndarray, phases):
 
 def check_picks(picks, columns=("network", "station", "phase_hint", "time")) -> None:
     """`seis.core._checks.require_columns()` of a pick table without events, such as
-    a picker's."""
+    a picker's, which may have REAL's ``probability`` and ``amplitude``."""
     known = [name for name in SCHEMAS["picks"] if name != "event_id"]
-    require_columns(picks, columns, "picks", known)
+    require_columns(picks, columns, "picks", (*known, "probability", "amplitude"))
 
 
 def _pick_table(picks: pd.DataFrame) -> pd.DataFrame:
@@ -847,7 +847,8 @@ def missing_stations(rows: pd.DataFrame, stations: StationsLike) -> list[str]:
     """
     joined = join_stations(rows, stations, how="left")
     lost = joined[joined["latitude"].isna()]
-    return list(dict.fromkeys(lost["network"] + "." + lost["station"]))
+    net, sta = (code_text(lost[c], f"rows.{c}") for c in ("network", "station"))
+    return list(dict.fromkeys(net + "." + sta))
 
 
 __all__ = [

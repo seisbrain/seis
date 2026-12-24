@@ -23,6 +23,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from pathlib import Path
+from typing import TypeGuard
 
 import numpy as np
 import pandas as pd
@@ -30,7 +31,7 @@ import pandas as pd
 from seis._seis import hypodd as _hypodd
 from seis.core import _warn
 from seis.core import tables as T
-from seis.core._checks import require_columns
+from seis.core._checks import floats, require_columns
 from seis.core._params import check_settings, takes_settings
 from seis.core._relative import check_differential_times
 from seis.core.select import (
@@ -87,7 +88,7 @@ def _phase_labels(codes: np.ndarray) -> np.ndarray:
 
 def _floats(frame: pd.DataFrame, names) -> dict[str, np.ndarray]:
     """The columns ``names`` of ``frame`` as contiguous arrays."""
-    return {n: np.ascontiguousarray(frame[n].to_numpy(np.float64)) for n in names}
+    return {n: np.ascontiguousarray(floats(frame[n], n)) for n in names}
 
 
 _EVENT_FLOATS = (
@@ -110,9 +111,19 @@ def _event_columns(events: pd.DataFrame) -> dict[str, np.ndarray]:
     return {"id": integer_ids(events["id"], "id"), **_floats(events, there)}
 
 
+def _is_own(table, name: str, own: str, shared: str) -> TypeGuard[pd.DataFrame]:
+    """Whether ``table`` is one of this module's readers, by its column ``own`` in
+    place of ``shared``, that of every program. ``ValueError`` for one with both."""
+    if not isinstance(table, pd.DataFrame) or own not in table:
+        return False
+    if shared in table:
+        raise ValueError(f"{name}: must have the column {own} or {shared}, not both")
+    return True
+
+
 def _event_table(catalog) -> pd.DataFrame:
     """The table of `read_events()`, or the located events of a catalog as one."""
-    if isinstance(catalog, pd.DataFrame) and "id" in catalog:
+    if _is_own(catalog, "events", "id", "event_id"):
         return catalog
     tables = T.to_tables(catalog, read_picks=False)
     origins = _located_origins(tables)
@@ -130,7 +141,7 @@ def _event_table(catalog) -> pd.DataFrame:
 def _station_table(stations: StationsLike) -> pd.DataFrame:
     """The table of `read_stations()`, or other stations as one, each at its first
     listed channel, as `seis.locate.hypodd.relocate()` takes them."""
-    if isinstance(stations, pd.DataFrame) and "code" in stations:
+    if _is_own(stations, "stations", "code", "station"):
         return stations
     first = at_sea_level(first_channels(channel_table(stations)))
     _require_one_network(first)
@@ -752,20 +763,11 @@ def read_inputs(path) -> dict:
         "id", kind="stable", ignore_index=True
     )
     stations = read_stations(file("stations"))
-    # (text ids, as in every events and differential time table)
-    table = events[["time", "latitude", "longitude", "depth"]].assign(
-        event_id=pd.array(events["id"].astype(str), dtype="str")
-    )
+    table = events[["id", "time", "latitude", "longitude", "depth"]]
     out: dict = {
-        "catalog": T.to_tables({"events": table}),
+        "catalog": T.to_tables(table.rename(columns={"id": "event_id"})),
         "stations": pd.DataFrame(
-            {
-                "network": "",
-                "station": stations["code"],
-                "latitude": stations["latitude"],
-                "longitude": stations["longitude"],
-                "elevation": stations["elevation"],
-            }
+            {"network": "", **stations.rename(columns={"code": "station"})}
         ),
         "velocity_model": model,
         **{

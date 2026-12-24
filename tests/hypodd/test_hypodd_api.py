@@ -1344,9 +1344,7 @@ def test_picks_are_read_only_where_needed(dataset, monkeypatch):
     assert [a.pick_id for a in out[0].preferred_origin().arrivals] == [
         cat[0].picks[0].resource_id
     ]
-    read.clear()
     out = hypodd.relocate(tables, *args, **kw)
-    assert read == [True]
     assert len(out.picks) == len(tables.picks) > 0
     read.clear()
     hypodd.ph2dt_differential_times(dataset.catalog, *args[:1], **PH)

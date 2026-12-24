@@ -304,7 +304,7 @@ def _moment_tensors(
     station_settings = C.check_station_settings(station_settings)
     model = None if velocity_model is None else _pairs.model_table(velocity_model)
     lookup = StationLookup(stations)
-    tables = T.to_tables(catalog, read_picks=False)
+    tables = T.to_tables(catalog)
     refs = _located_origins(tables)
     missing_waveforms: dict[str, list[str]] = {}
     missing_stations: list[str] = []

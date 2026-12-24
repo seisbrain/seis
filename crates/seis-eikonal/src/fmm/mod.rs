@@ -193,7 +193,7 @@ impl Taus {
     #[inline(always)]
     fn done(&self, i: usize) -> Option<f32> {
         let v = self.raw(i);
-        (v.to_bits() & DONE != 0).then(|| -v)
+        (v.to_bits() & DONE != 0).then_some(-v)
     }
 
     #[inline(always)]

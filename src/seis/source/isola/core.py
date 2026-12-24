@@ -361,9 +361,10 @@ def _moment_tensors(
                 "negative moment: try its rake + 180)"
             )
             continue
-        short.extend(_before_s(rec, origin, model if store is None else store.model))
+        layers = model if store is None else store.model
+        short.extend(_before_s(rec, origin, layers))
         # rows now: the records and grids of each event are not kept
-        events.append(_event_rows(origin, rec, points, out, opts, mode))
+        events.append(_event_rows(origin, rec, points, out, opts, mode, layers))
     warn_skipped(list(dict.fromkeys(logs)))
     _warn.warn_events(
         MissingStationWarning,
@@ -424,14 +425,21 @@ def _check_ends(store, points: np.ndarray, until: np.ndarray) -> None:
         )
 
 
+def _direct(rec, source, model, velocity: str) -> np.ndarray:
+    """When the direct wave of ``source`` can be at each station at the earliest (s
+    after its time): a straight ray at the fastest ``velocity`` ("vp" or "vs")
+    above it."""
+    dist = C.geometry(pd.DataFrame([source]), rec.stations)[0][0]
+    depth = np.maximum(source.depth + rec.stations["top"].to_numpy(), 0.0)
+    fastest = np.array([model[velocity][model["top"] <= z].max() for z in depth])
+    return np.hypot(dist, depth) / fastest
+
+
 def _before_s(rec, origin, model) -> list[str]:
     """The event, if the window ends before the direct S wave can be at one of
-    the stations: a straight ray at the fastest S velocity above the source."""
-    dist = C.geometry(pd.DataFrame([origin]), rec.stations)[0][0]
-    depth = np.maximum(origin.depth + rec.stations["top"].to_numpy(), 0.0)
-    fastest = np.array([model["vs"][model["top"] <= z].max() for z in depth])
+    the stations."""
     end = rec.start + (rec.data.shape[-1] - 1) / rec.sampling_rate
-    late = np.hypot(dist, depth) > fastest * end
+    late = _direct(rec, origin, model, "vs") > end
     if not late.any():
         return []
     return [
@@ -535,10 +543,10 @@ def _invert(
     )
 
 
-def _event_rows(origin, rec, points, out, opts, mode) -> tuple:
+def _event_rows(origin, rec, points, out, opts, mode, model) -> tuple:
     """The new origin, magnitude and focal mechanism rows of one event's
-    solution, and its notes for a `PoorFitWarning`, a
-    `PoorFitWarning` and a `SearchEdgeWarning` (None if not)."""
+    solution, and its notes for two `PoorFitWarning`, a `RiskySettingWarning`
+    and a `SearchEdgeWarning` (None if not)."""
     from seis import source
 
     p, s = out["best_point"], out["best_shift"]
@@ -632,9 +640,14 @@ def _event_rows(origin, rec, points, out, opts, mode) -> tuple:
         ),
         "comments": (text,),
     }
+    early = bound = None
     ends = _search_ends(points, p, out["shifts"], s, solved[p])
-    bound = f"{origin.event_id} ({', '.join(ends)})" if ends else None
-    return origin_row, magnitude_row, mechanism_row, ill, poor, bound
+    first = shift + _direct(rec, points.iloc[p], model, "vp").min()
+    if first < 0:  # (an end of the search then says nothing)
+        early = f"{origin.event_id} (time shift {shift:g} s, P wave at {first:.3g} s)"
+    elif ends:
+        bound = f"{origin.event_id} ({', '.join(ends)})"
+    return origin_row, magnitude_row, mechanism_row, ill, poor, early, bound
 
 
 def _worst_stations(rec, out) -> str:
@@ -668,7 +681,7 @@ def _search_ends(points: pd.DataFrame, p: int, shifts, s: int, solved) -> list[s
 def _rows(events: list[tuple], tables: T.EventTables) -> dict[str, pd.DataFrame]:
     """The new origins, magnitudes and focal mechanisms of the events'
     `_event_rows()`, events of ``tables``."""
-    origin_rows, magnitude_rows, mechanism_rows, ill, poor, bound = zip(
+    origin_rows, magnitude_rows, mechanism_rows, ill, poor, early, bound = zip(
         *events, strict=True
     )
     _warn.warn_events(
@@ -682,7 +695,12 @@ def _rows(events: list[tuple], tables: T.EventTables) -> dict[str, pd.DataFrame]
         f"{100 * MIN_VARIANCE_REDUCTION:g} %",
         [x for x in poor if x is not None],
     )
-
+    _warn.warn_events(
+        RiskySettingWarning,
+        "whose window begins after the first P wave at the nearest station: give an "
+        "earlier origin time",
+        [x for x in early if x is not None],
+    )
     _warn.warn_events(
         SearchEdgeWarning,
         "with the best solution at an end of the search, which bounds it: widen "

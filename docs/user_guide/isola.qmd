@@ -111,6 +111,7 @@ The model is a table of layers with density and Q: the columns `depth` (or `top`
 - **A double couple** that keeps less than half of the deviatoric tensor's fit is no solution.
 - **Search around the epicenter** out to about twice its error: with an epicenter 4 km off, the mechanism was 9° off without a search and 2° with one.
 - **At an end of the search**, a best depth, position or time is a `SearchEdgeWarning`: widen that range. A time next to one without a solution counts as an end.
+- **A source long before the catalog's origin time:** the window begins at that time, and a source earlier by more than the first P wave needs to the nearest station is found wrong. With a P wave of 1.1 s and a source 2 s early, the depth was 750 m too shallow and the moment 13 % too large, at a variance reduction of 88 %. A best time as early as that is a `RiskySettingWarning`: give an origin time some seconds earlier, and a `window_length` longer by as much.
 - **Single stations:** give `station_settings`, a table of the stations to use with `network` and `station` and, where they differ, `weight`, `freqmin`, `freqmax`, and `use_z`, `use_n`, `use_e`, False to leave a component out.
 
 Every option is in the [API reference](../reference/source.isola.moment_tensors.qmd).

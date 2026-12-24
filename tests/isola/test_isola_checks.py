@@ -141,6 +141,24 @@ def test_a_given_window_that_ends_before_the_s_waves():
     assert RiskySettingWarning not in run(dataset().stream, window_length=30.0)[1]
 
 
+@pytest.mark.parametrize(("start", "said_p"), [(-5.5, None), (-6.5, "-0.")])
+def test_a_source_whose_waves_begin_before_the_window(start, said_p):
+    """The nearest station is 36 km away, at least 5.8 s for a P wave. A source
+    earlier than that is not found as it was."""
+    out, said = run(records(shift=start), time_shift=(-8.0, 3.0))
+    (mt,) = out.focal_mechanisms["moment_tensor"].iloc[0]
+    names = ("m_rr", "m_tt", "m_pp", "m_rt", "m_rp", "m_tp")
+    found = np.array([getattr(mt.tensor, name) for name in names])
+    off = np.linalg.norm(found - TRUTH) / np.linalg.norm(TRUTH)
+    if said_p is None:
+        assert off < 0.01 and not said
+        return
+    (message,) = said.pop(RiskySettingWarning)
+    assert "give an earlier origin time: " in message
+    assert f"(time shift {start} s, P wave at {said_p}" in message
+    assert off > 0.1 and not said
+
+
 def test_errors_of_the_centroid_are_not_below_its_grid():
     """A strong signal leaves the probability to one cell; its width is known."""
     out, _ = run(dataset().stream, settings=dict(n_samples=10, data_variance=1e-30))

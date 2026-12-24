@@ -9,3 +9,4 @@
 ### Fixed
 
 - `grow.relocate` relocates a swarm that lies on the date line. It ended with an error on the size of the travel-time table.
+- `hdd.SCHEDULE` is a new table each time: `mine = hdd.SCHEDULE`, then changed, no longer changes the default schedule of the session.

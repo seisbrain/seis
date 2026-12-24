@@ -58,9 +58,9 @@ function takes each one and what it does.
 
 SCHEDULE = schedule_frame(_hypodd.SCHEDULE)
 """
-The default ``schedule`` of `relocate()`, a DataFrame with a row for each set of
-iterations; the [guide](../user-guide/hypodd.qmd#the-schedule) has its columns.
-``hdd.SCHEDULE.assign(weight_ct_s=0.5)`` is one with another weight.
+The default ``schedule`` of `relocate()`, a new DataFrame each time, with a row for
+each set of iterations; the [guide](../user-guide/hypodd.qmd#the-schedule) has its
+columns. ``hdd.SCHEDULE.assign(weight_ct_s=0.5)`` is one with another weight.
 """
 
 #: What to do instead of giving HypoDD a 3D velocity model.

@@ -37,7 +37,7 @@ The first term is the misfit of the arrival times, with residuals $r$ and uncert
 
 **The search** takes Gauss-Newton steps, damped as Levenberg and Marquardt do where one doesn't lower the sum. Damping changes the path, not what is sought. The sum has edges where the first arrival changes from one ray to another, and an earthquake can have a least misfit in more than one layer. So before the search may end, every earthquake is located again from the middle of each layer. The search ends when a full step would lower the sum by less than 1e-6, or when five steps lowered it by less than 1e-3. In the second case it counts as converged if a full step would move no unknown by more than its uncertainty.
 
-**Other start models.** `n_trials` start models are drawn from the uncertainties, and the search is run from each. If one ends lower, it becomes the result. `vp_spread` and `vs_spread` say how far the others ended from it. With a `top_uncertainty` each start model has tops of its own too, drawn from a normal distribution and kept in order. The result keeps the tops that were given, so none of these replaces it, and the uncertainties of the velocities are the root of the sum of the squares of their own and the spread. The edges make several shallow minima, so another `seed` can move a velocity a little: by up to 0.2 of its uncertainty in the data set where this was tried.
+**Other start models.** The search is run from `n_trials` more start models, and if one ends lower, it becomes the result. In each, all layers are slower or faster than in yours by the same number of uncertainties, from 2 slower to 2 faster in even steps. This decides how deep the earthquakes lie at first, and the search can't always move them all to another depth: from a start model that is too fast it can end in a poorer one, with the earthquakes too shallow. `vp_spread` and `vs_spread` are the root mean square distance at which the others ended from the result. An end whose sum is higher by $d$ counts with the weight $e^{-d/2}$, its probability against that of the best one. With a `top_uncertainty` the spread is that of `n_trials` more start models, whose velocities and tops are drawn from the uncertainties, the tops kept in order. The result keeps the tops that were given, so none of these replaces it, and the uncertainties of the velocities are the root of the sum of the squares of their own and the spread.
 
 **The uncertainties** are those of all unknowns together, at the answer: those of a depth include the doubt about the velocities.
 
@@ -49,33 +49,34 @@ The uncertainties hold if the picks and the tops of the layers are right. `scrip
 
 | What is wrong | Median error of velocities | within 1, 2 uncertainties | Median error of depths | within 1, 2 | Runs that warned |
 |---|---|---|---|---|---|
-| nothing | 0.23 % | 66, 94 % | 105 m | 67, 93 % | 17 % |
-| 1 % of the picks, by 2 s | 0.24 % | 68, 95 % | 104 m | 69, 94 % | 13 % |
-| 5 % of the picks, by 2 s | 0.25 % | 80, 99 % | 109 m | 82, 98 % | 12 % |
-| the tops, by 500 m | 0.75 % | 27, 47 % | 260 m | 35, 60 % | 35 % |
-| the tops, by 1000 m | 1.2 % | 19, 35 % | 469 m | 22, 41 % | 50 % |
+| nothing | 0.23 % | 66, 94 % | 105 m | 67, 93 % | 1 % |
+| 1 % of the picks, by 2 s | 0.24 % | 68, 95 % | 104 m | 69, 94 % | 1 % |
+| 5 % of the picks, by 2 s | 0.25 % | 80, 99 % | 108 m | 82, 98 % | 0 % |
+| the tops, by 500 m | 0.75 % | 27, 48 % | 261 m | 35, 60 % | 3 % |
+| the tops, by 1000 m | 1.2 % | 19, 34 % | 475 m | 22, 41 % | 10 % |
 
 : What the errors come to {tbl-colwidths="[24,15,17,14,15,15]"}
 
-- **Wrong tops are the danger**, and often nothing warns of them. The first layer takes the blame: its P velocity came out 35 % too low in the worst of the 100 earths with tops off by 1000 m.
+- **Wrong tops are the danger**, and a warning of them is rare. The first layer takes the blame: its P velocity came out 35 % too low in the worst of the 100 earths with tops off by 1000 m.
 - **`top_uncertainty` gives them their part** of the uncertainties of the velocities:
 
 | Tops off by | `top_uncertainty` | Velocities within 1, 2 uncertainties |
 |---|---|---|
-| 500 m | 0 | 27, 47 % |
-| 500 m | 500 m | 65, 88 % |
-| 1000 m | 0 | 19, 35 % |
+| 500 m | 0 | 27, 48 % |
+| 500 m | 500 m | 66, 88 % |
+| 1000 m | 0 | 19, 34 % |
 | 1000 m | 1000 m | 78, 94 % |
-| 0 | 1000 m | 98, 100 % |
+| 0 | 1000 m | 99, 100 % |
 
 : Velocities with and without `top_uncertainty` {tbl-colwidths="[30,30,40]"}
 
-- **Depths, origin times and delays** don't have this part: with tops off by 1000 m, 42 % of the depths were within two uncertainties.
+- **Depths, origin times and delays** don't have this part: with tops off by 1000 m, 41 % of the depths were within two uncertainties.
+- **A start model that is too fast** needs the other start models. In ten made-up networks (40 earthquakes 1 to 5 km deep, 16 stations within 8 km, layers of 500 m) it was 15 or 20 % too fast. With `n_trials=0` nine of them ended in the poorer model: velocities below 1 km up to 13 % too high, and earthquakes 40 to 270 m too shallow. With the default all ten were within 1.4 % there and the median depths within 25 m.
 - **Real earths have structure in all directions**, and thousands of picks don't average it out: see [On real data](#on-real-data).
 
 ## How it was made
 
-There is no original program that was ported: the Rust crate `seis-velocity` is written from the papers. VELEST states no licence, so its source was not opened, nor the translations of it that others published. Its user's guide was read, and its results on made-up picks. The random start models are tried in parallel, each with a random stream of its own, so results are identical for any number of threads. The crate's [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-velocity/PORTING.md) lists what differs from VELEST on purpose, with the tests.
+There is no original program that was ported: the Rust crate `seis-velocity` is written from the papers. VELEST states no licence, so its source was not opened, nor the translations of it that others published. Its user's guide was read, and its results on made-up picks. The start models are tried in parallel, and those drawn at random have a random stream each, so results are identical for any number of threads. The crate's [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-velocity/PORTING.md) lists what differs from VELEST on purpose, with the tests.
 
 ## Validation
 
@@ -131,7 +132,7 @@ These follow from VELEST's user's guide and from its results on made-up picks. I
 
 ## Performance
 
-| Earthquakes | Stations | Picks | Start model alone | With 20 random ones |
+| Earthquakes | Stations | Picks | Start model alone | With 20 more |
 |---|---|---|---|---|
 | 100 | 16 | 3200 | 0.3 s | 2.2 s |
 | 1000 | 40 | 56 072 | 4.4 s | 31 s |
@@ -139,7 +140,7 @@ These follow from VELEST's user's guide and from its results on made-up picks. I
 
 : Made-up catalogs, picks with errors of 0.1 s {tbl-colwidths="[18,16,16,25,25]"}
 
-These are upper limits: the processor (Intel Core Ultra 9 290HX Plus, 24 threads) was busy with other work. The number of stations matters most, as the equations have two unknowns for each. While you try things out, `n_trials=0` is quicker.
+These are upper limits: the processor (Intel Core Ultra 9 290HX Plus, 24 threads) was busy with other work. The number of stations matters most, as the equations have two unknowns for each. A `top_uncertainty` doubles the number of searches. While you try things out, `n_trials=0` is quicker.
 
 ## Licence and attribution
 

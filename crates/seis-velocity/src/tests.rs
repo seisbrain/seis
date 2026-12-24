@@ -350,10 +350,8 @@ fn moved_tops_change_the_spread_alone() {
     let moved = made.invert(&few_trials());
     assert_eq!(still.velocity, moved.velocity);
     assert_eq!(still.velocity_uncertainty, moved.velocity_uncertainty);
-    let pairs = still.velocity_spread.iter().flatten();
-    for (still, moved) in pairs.zip(moved.velocity_spread.iter().flatten()) {
-        assert!(*moved > 2.0 * still, "{still} {moved}");
-    }
+    let all = |out: &Output| out.velocity_spread.iter().flatten().sum::<f64>();
+    assert!(all(&moved) > 2.0 * all(&still), "{still:?} {moved:?}");
 }
 
 /// A top without an error stays, whatever the ones above it do.

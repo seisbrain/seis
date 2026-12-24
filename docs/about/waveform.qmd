@@ -447,10 +447,12 @@ dv/v on 1000 current traces of 4000 samples (200 s at 20 Hz, lags 20 to 180 s), 
 
 | Method | Settings | SeisDvv.jl | seis, 1 thread | seis, 16 threads |
 |---|---|---:|---:|---:|
-| stretching | 101 trials, ±0.02 | 33.5 | 1.84 | 0.25 |
+| stretching | 101 trials, ±0.02 | 33.5 | 2.60 | 0.38 |
 | MWCS | 10 s windows, 5 s apart, 0.5-2 Hz | 4.78 | 0.16 | 0.03 |
 | WCC | 10 s windows, 5 s apart | 2.12 | 0.16 | 0.03 |
 | DTW | shifts up to ±72 samples, `b=1` | 6.26 | 2.86 | 0.41 |
+
+With its default `b` of 10, DTW takes seis 3 to 5 times as long.
 
 Local slopes: 1000 channels of 1050 samples with 51 slopes and windows of 9 channels take 0.11 s on 16 threads and 0.53 s on one, however long the window in time.
 

@@ -26,11 +26,16 @@ may have other units; every input is converted to nanoseconds explicitly.
 The units accepted are weeks to nanoseconds (and the generic unit of
 ``np.datetime64("NaT")``); calendar units (years, months) and units finer
 than a nanosecond raise ``ValueError``.
+
+Text has the year first (`_iso8601()`, `_other_text()`): in ``01.03.2007`` the
+day and the month would be a guess, so it raises ``ValueError``.
 """
 
 from __future__ import annotations
 
+import contextlib
 import datetime as _dt
+import re
 import sys
 
 import numpy as np
@@ -48,6 +53,19 @@ _EPOCH = _dt.datetime(1970, 1, 1)
 MAX_SECONDS = 9_223_372_036.0
 
 _RANGE = "times: must lie between 1677-09-21 and 2262-04-11 (datetime64[ns])"
+
+#: Text of a missing time, as pandas has it (in lower case).
+_NO_TIME = ("", "nat", "nan")
+#: Words that pandas reads as the time of the call.
+_NOW = ("now", "today")
+#: A whole date with the year first, its month a number or a name, alone or with a
+#: clock: what pandas reads as it is meant in any form (``12:30 PM``, ``12:30,5``).
+#: Not with ``UTC+2``, whose sign it turns round, or hyphens for the colons, a time
+#: zone to it (``2007-03-01-12-05``, ``2007/03/01 12-30-45``).
+_WHOLE_DATE = re.compile(
+    r"(\d{8}|\d{4}([-/. ])\d\d?\2\d\d?|\d{4}[-/., ]*[A-Za-z]{3,}[-/., ]*\d\d?)"
+    r"(([Tt]|,?\s+|[-/](?!\d\d?-\d\d?$))(?!.*([A-Za-z]{3,}[+-]|-\d+-)).*)?"
+)
 
 # Nanoseconds per unit of the accepted datetime64 units.
 _NS_PER = {
@@ -140,18 +158,37 @@ def _scalar_ns(value) -> int | None:
             return _MAX_NS + 1
         return round(value * 1e9)
     if isinstance(value, str):
-        value = str(value)  # np.str_ is a str that older pandas refuse
-        if not value.strip():
-            return None
-        try:  # keeps nanoseconds, which ObsPy's forms round to microseconds
-            return _scalar_ns(pd.Timestamp(value))
-        except ValueError:
-            pass
-        try:
-            return _scalar_ns(parse_utc(value))
-        except ValueError as e:
-            raise ValueError(f"cannot read {value!r} as a time") from e
+        time = _iso8601(value)
+        if time is pd.NaT or value in _NOW:
+            return _other_text(value)
+        return _scalar_ns(time)
     raise TypeError(f"cannot read {value!r} ({type(value).__name__}) as a time")
+
+
+def _iso8601(values):
+    """Text, one or a Series, as pandas reads ISO 8601, to the nanosecond; NaT
+    for other text."""
+    return pd.to_datetime(values, utc=True, format="ISO8601", errors="coerce")
+
+
+def _other_text(value) -> int | None:
+    """
+    Nanoseconds since 1970 of one text that `_iso8601()` doesn't read; None if it
+    is missing. The year is first here too: a whole date as pandas reads it, and
+    the other forms of ObsPy, to the microsecond. ``ValueError`` for the rest,
+    whose day and month would be a guess.
+    """
+    if _missing(value) or (text := value.strip()).lower() in _NO_TIME:
+        return None
+    whole = _WHOLE_DATE.fullmatch(text)
+    for read in (pd.Timestamp, parse_utc) if whole else (parse_utc,):
+        with contextlib.suppress(ValueError):
+            return _scalar_ns(read(text))
+    raise ValueError(
+        f"cannot read {str(value)!r} as a time: write the year first, as "
+        "2007-03-01T12:30:00 (a column of other text: "
+        'pandas.to_datetime(column, format="%d.%m.%Y %H:%M"))'
+    )
 
 
 def _datetime_ns(arr: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -193,9 +230,9 @@ def to_datetime64(values) -> np.ndarray:
     ``values`` is any sequence, Series, Index or array of: ``datetime64``
     (weeks to nanoseconds), timezone-aware or naive datetimes (naive means
     UTC), ``UTCDateTime``, ``pd.Timestamp``, numbers (seconds since 1970),
-    strings (ISO 8601), or None/NaN/NaT/``pd.NA``. A scalar gives a 0-d
-    array. Times outside the range of ``datetime64[ns]`` (infinities
-    included) raise ``ValueError``.
+    text with the year first (ISO 8601), or None/NaN/NaT/``pd.NA``. A scalar
+    gives a 0-d array. Other text (``01.03.2007``) and times outside the range
+    of ``datetime64[ns]`` (infinities included) raise ``ValueError``.
     """
     ns, bad = _checked_ns(values)
     if bad.any():
@@ -242,18 +279,14 @@ def _checked_ns(values) -> tuple[np.ndarray, np.ndarray]:
             pd.array(values, dtype="datetime64[us]").to_numpy().reshape(shape)
         )
     if values and all(isinstance(v, str) or _missing(v) for v in values):
-        # Vectorized ISO 8601 parsing; the unit pandas picks is converted
-        # (and range checked) explicitly.
-        try:
-            parsed = pd.to_datetime(
-                pd.Series(values, dtype=object), utc=True, format="ISO8601"
-            )
-        except (ValueError, OverflowError):
-            pass  # each value on its own, for the error or the range
-        else:
-            ns, bad = _datetime_ns(parsed.dt.tz_localize(None).to_numpy())
-            return ns.reshape(shape), bad.reshape(shape)
-    ns, bad = _from_ints([_scalar_ns(v) for v in values])
+        # The unit pandas picks is converted (and range checked) explicitly.
+        column = pd.Series(values, dtype=object)
+        times = _iso8601(column)
+        ns, bad = _datetime_ns(times.dt.tz_localize(None).to_numpy())
+        rest = np.flatnonzero(times.isna() | column.isin(_NOW))
+        ns[rest], bad[rest] = _from_ints([_other_text(values[i]) for i in rest])
+    else:
+        ns, bad = _from_ints([_scalar_ns(v) for v in values])
     return ns.reshape(shape), bad.reshape(shape)
 
 

@@ -13,12 +13,14 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import seis
 from seis import Inventory, core
 from seis.associate import _picks as associate
 from seis.associate.real import io as real
 from seis.core._relative import check_differential_times
 from seis.core.select import phase_picks
 from seis.core.stations import channel_table
+from seis.core.times import to_datetime64
 from seis.locate._delays import check_delays
 from seis.pick._catalog import pick_labels
 from seis.simulate.specfem2d.core import _stations
@@ -122,7 +124,9 @@ def test_a_station_read_as_a_float(reader, tmp_path, monkeypatch):
     """A station 1001 beside one without a code."""
     monkeypatch.chdir(tmp_path)
     read = READERS[reader]
-    message = rf'^{reader[1]}\.station: must be text, got 1001\.0 .*\{{"station": str\}}\)$'
+    message = (
+        rf'^{reader[1]}\.station: must be text, got 1001\.0 .*\{{"station": str\}}\)$'
+    )
     with pytest.raises(ValueError, match=message):
         read(ROWS.assign(station=[1001.0, np.nan]))
     silent(read, ROWS)
@@ -137,3 +141,90 @@ def test_codes_of_mixed_types():
             channel_table(mixed)
     mixed = table.assign(station=pd.Series([1001, "A"], dtype=object))
     assert silent(channel_table, mixed)["station"].tolist() == ["1001", "A"]
+
+
+# --------------------------------------------------------------- times as text
+
+NOON = np.datetime64("2007-03-01T12:30:00", "ns")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "01.03.2007",  # pandas reads 3 January
+        "03/04/2020 12:30:00",
+        "24.08.2009",
+        "07-03-01",
+        "1 March 2007",
+        "12:30",  # today
+        "now",
+        "today",
+        "2007-13-01",
+        "2007-03-01 12:30 UTC+2",  # pandas adds the two hours
+        "2007-03-21 12.30",  # ObsPy reads 2 March, 01:01:02.3
+        "2007-03-21T12.30",  # ObsPy reads 12:00:00.3
+        "2007 060.5",
+        "2007-03 12:30",  # no day
+    ],
+)
+def test_text_that_is_no_time(text):
+    """Its date would be a guess."""
+    message = re.escape(f"cannot read {text!r} as a time: write the year first, as ")
+    for given in (text, [text], ["2007-03-01", None, text], [text, NOON]):
+        with pytest.raises(ValueError, match=rf"^{message}2007-03-01T12:30:00 \("):
+            to_datetime64(given)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "2007-03-01T12:30:00",
+        "2007-03-01 12:30",
+        "20070301T1230",
+        "2007/03/01 12:30:00",
+        "2007-03-01T14:30:00+02:00",
+        "2007-060T12:30",
+        "2007,3,1,12,30",
+        "2007 060 12:30",  # ObsPy reads 12:03
+        "2007-3-1 12-30-00",
+        "2007-03-01\t12:30",
+        "2007.03.01, 12:30",
+        "2007/03/01-12:30:00 UTC",
+        "2007 Mar 1 12:30",
+        "2007-March-01 12:30",
+        "2007-03-01 12:30:00 UTC",
+        "2007-03-01 12:30 PM",
+        " 2007-03-01T12:30:00Z ",
+    ],
+)
+def test_text_with_the_year_first(text):
+    for given in (text, [text], ["2007-03-01", None, text], [text, NOON]):
+        times = np.ravel(silent(to_datetime64, given))
+        assert times[0 if len(times) == 2 else -1] == NOON
+
+
+def test_minutes_after_a_hyphen():
+    """A time zone to pandas."""
+    assert to_datetime64("2007-03-01-12-05") == np.datetime64("2007-03-01T12:05")
+
+
+def test_a_time_of_every_kind_of_table():
+    """One reader serves them all."""
+    day, right = "01.03.2007", "2007-03-01"
+    event = pd.DataFrame({"event_id": ["a"], "latitude": 48.0, "longitude": 11.0})
+    stations = stations_file(["00"], dtype={"location": str})
+    patch = seis.Patch.from_timeseries(np.zeros(3), start=right, step=1.0)
+    readers = {
+        "events.time": lambda time: core.to_tables({"events": event.assign(time=time)}),
+        "stations.start_date": lambda time: channel_table(
+            stations.assign(start_date=time)
+        ),
+        "starttime": lambda time: Inventory.from_table(stations).select(starttime=time),
+        "time": lambda time: patch.select(time=(time, None)),
+    }
+    for name, read in readers.items():
+        message = f"cannot read '{day}' as a time: write the year first"
+        with pytest.raises(ValueError, match=message) as error:
+            read(day)
+        assert "." not in name or str(error.value).startswith(f"{name}: ")
+        silent(read, right)

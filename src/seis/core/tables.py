@@ -633,15 +633,18 @@ def _comment_tuple(value) -> tuple:
     return tuple(str(v) for v in value)
 
 
-def conform(df: pd.DataFrame | None, name: str, *, _bad: dict | None = None):
+def conform(
+    df: pd.DataFrame | None, name: str, *, _bad: dict | None = None, _given: str = ""
+):
     """
     ``df`` with exactly the columns of table ``name``, in schema order and
     with schema dtypes; missing columns are filled with missing values and
     extra columns dropped. Enumerated text columns must hold allowed values,
     and codes must be text (`seis.core._checks.code_text()`);
-    times outside the ``datetime64[ns]`` range raise ``ValueError``.
+    times outside the ``datetime64[ns]`` range raise ``ValueError``, which names
+    the table (``_given``: that whose columns these are).
     """
-    schema = SCHEMAS[name]
+    schema, given = SCHEMAS[name], _given or name
     if df is None:
         return empty_table(name)
     if not isinstance(df, pd.DataFrame):
@@ -653,16 +656,16 @@ def conform(df: pd.DataFrame | None, name: str, *, _bad: dict | None = None):
         if values is not None and isinstance(values, pd.Series):
             values = values.reset_index(drop=True)
         if values is not None and col in _CODES:
-            values = code_text(values, f"{name}.{col}")
+            values = code_text(values, f"{given}.{col}")
         try:
             cols[col] = _column(kind, values, n, _bad, col)
         except (TypeError, ValueError) as e:
-            raise ValueError(f"{name}.{col}: {e}") from e
+            raise ValueError(f"{given}.{col}: {e}") from e
         if kind == "objects" and values is not None and n:
             cls = OBJECT_CLASSES[col]
             wrong = {type(x).__name__ for v in cols[col] for x in v} - {cls}
             if wrong:
-                raise ValueError(f"{name}.{col} holds {sorted(wrong)}, not {cls}")
+                raise ValueError(f"{given}.{col} holds {sorted(wrong)}, not {cls}")
         allowed = ENUMS.get(col)
         if allowed is not None and values is not None and n:
             bad = sorted(
@@ -672,7 +675,7 @@ def conform(df: pd.DataFrame | None, name: str, *, _bad: dict | None = None):
             )
             if bad:
                 raise ValueError(
-                    f"{name}.{col} has values {bad} not in {list(allowed)}"
+                    f"{given}.{col} has values {bad} not in {list(allowed)}"
                 )
     return pd.DataFrame(cols)
 
@@ -746,6 +749,8 @@ def _normalize(
     """The tables of ``frames`` normalized and their links checked; those
     named in ``kept`` already follow the schemas (`EventTables.replace()`)
     and are not conformed again."""
+    # The table that has the coordinates.
+    places = "events" if frames.get("origins") is None else "origins"
     frames = _derive_from_summary(dict(frames))
     out, bad = {}, {}
     for name in TABLES:
@@ -753,7 +758,9 @@ def _normalize(
         if name in kept:
             out[name] = frames[name]
             continue
-        out[name] = _fill_ids(conform(frames.get(name), name, _bad=bad[name]), name)
+        table = places if name == "origins" else name
+        df = conform(frames.get(name), name, _bad=bad[name], _given=table)
+        out[name] = _fill_ids(df, name)
     arrivals = out["arrivals"]
     # Arrivals take the event of their origin when they do not name one.
     if len(arrivals) and (arrivals["event_id"] == "").any():

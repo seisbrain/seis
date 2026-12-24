@@ -239,7 +239,10 @@ def _bounds(values: pd.Series) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Nanoseconds of epoch bounds (int64, NaT for missing and out of
     range) and the masks of those before and after ``datetime64[ns]``."""
     objects = values.to_numpy(dtype=object)
-    ns, bad = _checked_ns(objects)
+    try:
+        ns, bad = _checked_ns(objects)
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"stations.{values.name}: {e}") from e
     late = np.zeros(len(ns), dtype=bool)
     late[bad] = [_after_range(v) for v in objects[bad]]
     return ns, bad & ~late, late

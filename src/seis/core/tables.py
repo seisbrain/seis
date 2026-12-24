@@ -171,7 +171,8 @@ class EventTables:
     The tables and their main columns (units):
 
     - ``events``, one row per event: ``event_id`` (unique),
-      ``preferred_origin_id``, ``preferred_focal_mechanism_id``.
+      ``preferred_origin_id``, ``preferred_focal_mechanism_id``, and seis's own
+      ``is_new`` (True for an event that `seis.detect.associate()` found).
     - ``origins``, one per origin: ``event_id``, ``resource_id``,
       ``preferred`` (True for at most one an event: its reference origin,
       where the events table names none; without one it is the event's last),
@@ -302,15 +303,11 @@ class EventTables:
     print(origins[["event_id", "latitude", "longitude", "depth"]].head(2))
     ```
 
-    Your own picks need only an events table of ids:
+    Your own picks need no other table:
 
     ```python
-    import pandas as pd
-
     picks = tables.picks[["event_id", "network", "station", "phase_hint", "time"]]
-    events = pd.DataFrame({"event_id": picks["event_id"].unique()})
-    own = core.EventTables(events=events, picks=picks)
-    located = hypo.locate(own, ex.inventory, ex.model)
+    located = hypo.locate(picks, ex.inventory, ex.model)
     ```
 
     More in [Key concepts](../user-guide/basics.qmd#event-tables).
@@ -757,11 +754,19 @@ def _derive_from_summary(frames: dict) -> dict:
 
 
 def _normalize(
-    frames: Mapping[str, pd.DataFrame | None], kept: Collection[str] = ()
+    frames: Mapping[str, pd.DataFrame | None],
+    kept: Collection[str] = (),
+    unread: Collection[str] = (),
 ) -> dict[str, pd.DataFrame]:
     """The tables of ``frames`` normalized and their links checked; those
     named in ``kept`` already follow the schemas (`EventTables.replace()`)
-    and are not conformed again."""
+    and are not conformed again. Those in ``unread`` only name their events."""
+    ids = {
+        name: pd.DataFrame({"event_id": code_text(df["event_id"], f"{name}.event_id")})
+        for name in unread
+        if (df := frames.get(name)) is not None and "event_id" in df
+    }
+    frames = {name: df for name, df in frames.items() if name not in unread}
     given = {n: df for n, df in frames.items() if df is not None and n not in kept}
     # The table that has the coordinates.
     places = "events" if frames.get("origins") is None else "origins"
@@ -788,14 +793,14 @@ def _normalize(
     if places not in kept:
         check_latitudes(out["origins"], places, ["event_id"])
     # (First, so an event whose rows are all left out stays an event.)
-    out["events"] = _add_missing_events(out, kept)
+    out["events"] = _add_missing_events(out | ids, kept)
     out["events"] = _prefer_flagged(
         out, [name for name in PREFERRED if name not in kept], "events" in kept
     )
     out = _finish(out, bad)
     for name, column in PREFERRED.items():
         out[name] = _set_preferred(out[name], out["events"], column)
-    plain = {n: df for n, df in given.items() if len(df) and not _is_own(df, n)}
+    plain = {n: df for n, df in given.items() if not _is_own(df, n)}
     _warn_unknown_columns(plain)
     if places in plain:
         warn_km(out["origins"]["depth"].to_numpy(), f"{places}.depth")
@@ -814,7 +819,7 @@ def _warn_unknown_columns(plain: Mapping[str, pd.DataFrame]) -> None:
     found = []
     for name, df in plain.items():
         known = {*SCHEMAS[name], *MORE_COLUMNS.get(name, ())}
-        if unknown := [str(c) for c in df.columns if c not in known]:
+        if len(df) and (unknown := [str(c) for c in df.columns if c not in known]):
             found.append(
                 f"{name}: columns {unknown} are not columns of this table and are "
                 "left out"
@@ -1080,6 +1085,10 @@ def _set_preferred(df: pd.DataFrame, events: pd.DataFrame, column: str) -> pd.Da
 # --------------------------------------------------------------- conversion
 
 
+#: The columns that a table of picks needs to be a catalog by itself.
+_PICKS = ("event_id", "station", "phase_hint", "time")
+
+
 def object_kind(obj) -> str:
     """``"obspy"``, ``"pydantic"`` or ``"tables"``: the kind of an input."""
     if is_obspy(obj, "Catalog", "Event"):
@@ -1088,10 +1097,19 @@ def object_kind(obj) -> str:
         return "pydantic"
     if isinstance(obj, EventTables | Mapping):
         return "tables"
+    if isinstance(obj, pd.DataFrame):
+        missing = [c for c in _PICKS if c not in obj.columns]
+        if not missing:
+            return "tables"
+        raise TypeError(
+            "a DataFrame is taken as a table of picks, and this one has no column "
+            f"{', '.join(missing)}; give other tables by name, as "
+            '{"events": events}'
+        )
     raise TypeError(
-        "expected an ObsPy or pydantic Catalog or Event, EventTables, or a "
-        f"mapping of DataFrames, not {type(obj).__name__} (read a file with "
-        "seis.io.read_events())"
+        "expected an ObsPy or pydantic Catalog or Event, EventTables, a mapping "
+        f"of DataFrames, or a table of picks, not {type(obj).__name__} (read a "
+        "file with seis.io.read_events())"
     )
 
 
@@ -1106,7 +1124,7 @@ PICK_TABLES = ("picks", "arrivals", "amplitudes")
 
 def to_tables(obj, *, read_picks: bool = True) -> EventTables:
     """
-    Event tables of an ObsPy or pydantic catalog, or of a mapping of tables.
+    Event tables of an ObsPy or pydantic catalog, or of tables of your own.
 
     Events that repeat an event id get unique ids in the tables (``x#2``);
     other ids may repeat across events. Objects without an id get one. A time
@@ -1117,21 +1135,24 @@ def to_tables(obj, *, read_picks: bool = True) -> EventTables:
 
     Parameters
     ----------
-    obj : EventTables, Mapping, or an ObsPy or pydantic Catalog or Event
+    obj : EventTables, Mapping, DataFrame, or an ObsPy or pydantic Catalog or Event
         `EventTables` (returned as is, whatever the options), a mapping of
         table names to DataFrames (normalized; e.g. ``{"events":
         obsplus.events_to_df(cat), "picks": obsplus.picks_to_df(cat)}``, where
         an ``events_to_df``-style events table also gives the origins and
-        magnitudes; `EventTables` says what is checked), a pydantic Catalog
-        or Event, or an ObsPy Catalog or Event (read directly, without
-        obsplus extractors; the input is never modified).
+        magnitudes; `EventTables` says what is checked), a DataFrame of picks
+        (as ``{"picks": obj}``; it needs the columns ``event_id``, ``station``,
+        ``phase_hint`` and ``time``), a pydantic Catalog or Event, or an ObsPy
+        Catalog or Event (read directly, without obsplus extractors; the input
+        is never modified).
     read_picks : bool, default True
         False is for programs that read no picks (e.g. ones that take their
         data from differential time tables): the tables ``picks``,
         ``arrivals`` and ``amplitudes`` are left empty, unread (and so
         unchecked), which saves most of the time on catalogs with picks.
-        Everything else is read and checked as usual, and the partial tables
-        work with `to_catalog()` and `to_pydantic()` (events without picks).
+        The events that they name are kept. Everything else is read and checked
+        as usual, and the partial tables work with `to_catalog()` and
+        `to_pydantic()` (events without picks).
 
     Returns
     -------
@@ -1148,14 +1169,15 @@ def to_tables(obj, *, read_picks: bool = True) -> EventTables:
     if kind == "tables":
         if isinstance(obj, EventTables):
             return obj
+        if isinstance(obj, pd.DataFrame):
+            # (the user is told, also if seis made it)
+            _warn_unknown_columns({"picks": obj})
+            obj = {"picks": obj.filter(list(SCHEMAS["picks"]))}
         unknown = sorted(set(obj) - set(TABLES))
         if unknown:
             raise TypeError(f"unknown tables {unknown}; known: {list(TABLES)}")
-        frames = dict(obj)
-        if not read_picks:
-            frames = {n: df for n, df in frames.items() if n not in PICK_TABLES}
         unread = () if read_picks else PICK_TABLES
-        return EventTables._trusted(_normalize(frames), unread)
+        return EventTables._trusted(_normalize(obj, unread=unread), unread)
     return _read(obj, read_picks=read_picks)
 
 

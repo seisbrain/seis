@@ -356,6 +356,7 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
     ):
         o[name] = events.texts(name)
     events.creation(o)
+    o["is_new"] = events.own(o["comments"], "events")["is_new"] == 1.0
     out["events"] = o
 
     # Origins.

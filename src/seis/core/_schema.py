@@ -19,7 +19,7 @@ Kinds and missing values ("no value" is NaN):
 ``time``
     ``datetime64[ns]``, NaT when missing. Times are UTC; ns precision.
 ``bool``
-    numpy bool (the ``preferred`` flags).
+    numpy bool, False when missing (the ``preferred`` flags, ``is_new``).
 ``optional_bool``
     pandas nullable ``boolean`` (``<NA>`` when missing).
 ``comments``
@@ -78,6 +78,8 @@ def _errors(prefix: str) -> dict:
 #: may repeat; events built from the tables take it. ``preferred_*_id`` are the source
 #: of truth for the preferred objects; the ``preferred`` flags of the other
 #: tables mirror them.
+#: ``is_new`` is seis's own (`OWN_FIELDS`): whether `seis.detect.associate()` found
+#: the event.
 EVENT_SCHEMA = MappingProxyType(
     {
         "event_id": "str",
@@ -91,6 +93,7 @@ EVENT_SCHEMA = MappingProxyType(
         "preferred_origin_id": "str",
         "preferred_magnitude_id": "str",
         "preferred_focal_mechanism_id": "str",
+        "is_new": "bool",
         **_CREATION,
     }
 )
@@ -373,12 +376,13 @@ NAMESPACE = "https://seisbrain.github.io/seis"
 #: moment) as own fields.
 AXIS_FIELDS = tuple(f"{a}_{n}" for a in "tpn" for n in ("azimuth", "plunge", "length"))
 
-#: seis's own fields, which QuakeML lacks or cannot hold, by table (numbers,
-#: or text where the schema says ``"str"``): ObsPy objects hold them in ``extra``
-#: (`NAMESPACE`), pydantic objects (which have no ``extra``) as a
+#: seis's own fields, which QuakeML lacks or cannot hold, by table (numbers, 1 for
+#: True, or text where the schema says ``"str"``): ObsPy objects hold them in
+#: ``extra`` (`NAMESPACE`), pydantic objects (which have no ``extra``) as a
 #: comment ``"seis:<name>=<value>"`` (`OWN_FIELD_TAG`).
 OWN_FIELDS = MappingProxyType(
     {
+        "events": ("is_new",),
         "arrivals": ("takeoff_azimuth",),
         "origins": ("cluster", "cluster_size", "n_dt_p", "n_dt_s"),
         "focal_mechanisms": (
@@ -393,7 +397,12 @@ OWN_FIELDS = MappingProxyType(
 
 #: The table of the objects of each class that have own fields.
 OWN_FIELD_CLASSES = MappingProxyType(
-    {"Arrival": "arrivals", "Origin": "origins", "FocalMechanism": "focal_mechanisms"}
+    {
+        "Event": "events",
+        "Arrival": "arrivals",
+        "Origin": "origins",
+        "FocalMechanism": "focal_mechanisms",
+    }
 )
 
 #: The start of the text of a comment that holds one of seis's own fields

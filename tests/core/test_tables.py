@@ -301,7 +301,7 @@ def full_event(k: int) -> ev.Event:
         )
         for m in range(3)
     ]
-    return ev.Event(
+    event = ev.Event(
         resource_id=ev.ResourceIdentifier(rid),
         event_type="earthquake",
         event_type_certainty="known",
@@ -322,6 +322,8 @@ def full_event(k: int) -> ev.Event:
         preferred_magnitude_id=magnitudes[0].resource_id,
         preferred_focal_mechanism_id=mechanisms[0].resource_id,
     )
+    event.extra = AttribDict(is_new={"value": k % 2, "namespace": schema.NAMESPACE})
+    return event
 
 
 @pytest.fixture(scope="module")
@@ -439,6 +441,7 @@ COLUMN_PATHS = {
         "preferred_origin_id": "preferred_origin_id",
         "preferred_magnitude_id": "preferred_magnitude_id",
         "preferred_focal_mechanism_id": "preferred_focal_mechanism_id",
+        "is_new": "extra.is_new.value",
         **_CREATION_PATHS,
     },
     "origins": {
@@ -1038,6 +1041,31 @@ class TestMappingInput:
         with pytest.raises(TypeError, match="expected an ObsPy"):
             T.to_tables(42)
 
+    def test_a_table_of_picks_is_a_catalog(self, full_tables):
+        """By itself, and no other table is."""
+        picks, events = full_tables.picks, full_tables.events
+        assert T.object_kind(picks) == "tables"
+        assert_tables_equal(T.to_tables(picks), T.to_tables({"picks": picks}))
+        for obj in (picks, {"picks": picks}):
+            for read in (True, False):
+                t = T.to_tables(obj, read_picks=read)
+                assert t.events["event_id"].tolist() == events["event_id"].tolist()
+                assert len(t.picks) == read * len(picks)
+        # The picks give the order of the events, also unread.
+        named = {"focal_mechanisms": pd.DataFrame({"event_id": ["b", "a"]})}
+        named["picks"] = pd.DataFrame({"event_id": ["a", "b"], "time": 0.0})
+        for read in (True, False):
+            t = T.to_tables(named, read_picks=read)
+            assert t.events["event_id"].tolist() == ["a", "b"]
+        for table, lacks in (
+            (picks.drop(columns="event_id"), "event_id"),
+            (events, "station, phase_hint, time"),
+        ):
+            with pytest.raises(
+                TypeError, match=f"no column {lacks}; give other tables"
+            ):
+                T.to_tables(table)
+
 
 class TestOutput:
     def test_check_input(self, full, full_tables):
@@ -1628,6 +1656,7 @@ def _without_own_fields(cat):
         return n
 
     for event in cat.events:
+        strip(event)
         for origin in event.origins:
             strip(origin)
             for arrival in origin.arrivals:

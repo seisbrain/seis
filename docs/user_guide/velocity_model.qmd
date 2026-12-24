@@ -101,7 +101,7 @@ truth
 The uncertainties, one standard deviation each, hold only if the tops of the layers are right and the earth is layered. In made-up earths whose tops were 500 m off, fewer than half of the velocities were within two uncertainties of the truth, and most runs gave no warning. [Say how sure you are of the tops, and compare two halves of the earthquakes](#check), before you use a model.
 :::
 
-Locate the rest of your catalog with the first two. A delay belongs to its model, so use them together. Where stations are high above sea level, use [NonLinLoc](nonlinloc.qmd), which has the layers at the same depths as here. Hypoinverse hangs them from [the stations' elevation](hypoinverse.qmd#depth-datum).
+Locate the rest of your catalog with the first two. A delay belongs to its model, so use them together. Hypoinverse puts all stations of an event at [one height](hypoinverse.qmd#depth-datum): where theirs differ much, use [NonLinLoc](nonlinloc.qmd).
 
 ```{python}
 import seis.locate.hypoinverse as hypo

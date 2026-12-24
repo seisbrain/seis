@@ -15,7 +15,7 @@ from seis.core import tables as T
 from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.stations import StationsLike
 from seis.core.velocity import _check_metres, _with_vs, is_layered, require_1d
-from seis.locate._failed import not_located
+from seis.locate._failed import output_results, warn_not_located
 from seis.locate.hypoinverse import _catalog
 from seis.warnings import PickSkippedWarning
 
@@ -273,8 +273,10 @@ def _locate(
         **s_model,
         **params,
     )
-    results = _results(inputs, out, fix_depth, from_origins)
-    return T.output_results(catalog, inputs.tables, results)
+    results, failed = _results(inputs, out, fix_depth, from_origins)
+    return output_results(
+        catalog, inputs.tables, results, _catalog.PROGRAM, "Hypoinverse", failed
+    )
 
 
 def _reasons(picks: pd.DataFrame, status, stopped_far) -> dict[int, str]:
@@ -304,11 +306,11 @@ def _reasons(picks: pd.DataFrame, status, stopped_far) -> dict[int, str]:
 
 def _results(
     inputs: _catalog.Inputs, out: dict, fix_depth: bool, from_origins: bool
-) -> dict:
+) -> tuple[dict, dict[str, str]]:
     """
-    The origin and arrival rows of the located events and the comments of the
-    others, with one warning about the picks skipped by the time window and one
-    about the events not located.
+    The origin and arrival rows of the located events and why the others were
+    not located (id: reason), with one warning about the picks skipped by the
+    time window and one about the events not located.
     """
     picks = inputs.picks
     skipped = out["pick_skipped"]
@@ -326,7 +328,8 @@ def _results(
         count=int(skipped.sum()),
     )
     ids = inputs.events["event_id"].to_numpy(dtype=object)
-    left = not_located(_catalog.PROGRAM, "Hypoinverse", ids, failed)
+    why = {ids[e]: failed[e] for e in sorted(failed)}
+    warn_not_located(why)
     event = picks["event"].to_numpy(dtype=np.int64)
     is_located = np.zeros(len(inputs.events), dtype=bool)
     is_located[located] = True
@@ -370,7 +373,7 @@ def _results(
         held_depth=np.full(len(located), fix_depth),
         pick_rows=np.flatnonzero(rows),
     )
-    return new | {"events": left}
+    return new, why
 
 
 def origin_table(catalog) -> pd.DataFrame:

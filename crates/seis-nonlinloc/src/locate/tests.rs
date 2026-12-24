@@ -1004,9 +1004,6 @@ fn code_names() {
     for (i, (d, _)) in DropReason::NAMES.iter().enumerate() {
         assert_eq!(*d as usize, i + 1);
     }
-    for (i, (r, _)) in IgnoreReason::NAMES.iter().enumerate() {
-        assert_eq!(*r as usize, i);
-    }
 }
 
 #[test]

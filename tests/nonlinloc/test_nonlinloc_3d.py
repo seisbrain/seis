@@ -67,8 +67,7 @@ def test_a_1d_model_on_the_grid_nodes_gives_the_1d_grids():
     one = nll.travel_time_grids(
         sta,
         MODEL,
-        projection=PROJECTION,
-        settings={"grid_mode": "3D"},
+        settings={"projection": PROJECTION, "grid_mode": "3D"},
         angles=True,
         **kw,
     )
@@ -112,11 +111,21 @@ def test_default_search_spans_the_model(ex, monkeypatch):
     and in its frame."""
     seen = searches(monkeypatch)
     cat = fresh().catalog
-    nll.locate(cat, ex.inventory, velocity_model=ex.model, search_spacing=2000.0)
+    nll.locate(
+        cat, ex.inventory, velocity_model=ex.model, settings={"search_spacing": 4000.0}
+    )
     nll.locate(cat, ex.inventory, velocity_model=ex.model, max_depth=20500.0)
     (search, kw), (deeper, _) = seen
-    assert search == ([46, 46, 14], [-45000.0, -45000.0, -1000.0], [2000.0] * 3)
-    assert deeper == ([91, 91, 22], [-45000.0, -45000.0, -1000.0], [1000.0] * 3)
+    assert search == (
+        [23, 23, 7],
+        [-45000.0, -45000.0, -1000.0],
+        [4000.0] * 3,
+    )
+    assert deeper == (
+        [91, 91, 22],
+        [-45000.0, -45000.0, -1000.0],
+        [1000.0] * 3,
+    )
     assert kw["projection"] == projection_of(ex.model[0])
     assert len(kw["grid_times"]) == 32
     origin, spacing, shape = geometry(ex.model[0])
@@ -167,7 +176,7 @@ def by_halves_of_the_stations(grids):
 
 def test_the_search_covers_the_grids_of_a_3d_model(ex, model_grids, monkeypatch):
     """``grids=`` of a 3D model are searched as ``velocity_model=`` is: all of
-    their volume, whatever the ``margin``, and no pick is dropped."""
+    their volume, and no pick is dropped."""
     seen = searches(monkeypatch)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -175,8 +184,7 @@ def test_the_search_covers_the_grids_of_a_3d_model(ex, model_grids, monkeypatch)
         nll.locate(ex.catalog, ex.inventory, velocity_model=ex.model)
     epi, depth, _, _ = errors(out, ex.truth, projection_of(ex.model[0]))
     assert len(epi) == 12 and epi.max() < 0.04 and depth.max() < 0.1
-    nll.locate(ex.catalog, ex.inventory, grids=model_grids, margin=60000.0)
-    assert seen[0][0] == seen[1][0] == seen[2][0]
+    assert seen[0][0] == seen[1][0]
 
 
 def test_the_search_ends_at_the_area_that_all_grids_share(ex, model_grids, monkeypatch):
@@ -236,7 +244,9 @@ def test_the_last_node_is_inside_in_the_km_of_the_locator(ex, monkeypatch):
 def test_a_given_search_grid_beyond_the_grids(ex, model_grids):
     search = ([61, 41, 16], [-60000.0, -20000.0, 0.0], [2000.0, 1000.0, 1000.0])
     extent = "x -60000 to 60000 m, y -20000 to 20000 m and depth 0 to 15000 m"
-    with pytest.raises(ValueError, match=f"none reaches all .* is {extent}"):
+    with pytest.raises(
+        ValueError, match=f"none reaches all .* is {extent}.* search_grid$"
+    ):
         nll.locate(
             ex.catalog,
             ex.inventory,
@@ -262,7 +272,7 @@ def test_invalid_3d_arguments(ex):
     cat = ex.catalog
     other = "AZIMUTHAL_EQUIDIST WGS-84 41 -120 0"
     for kw, match in [
-        (dict(projection=other), "not the frame"),
+        (dict(settings={"projection": other}), "not the frame"),
         (dict(max_depth=30000.0), "max_depth: 30000.0 is outside"),
         (dict(max_depth=-1000.0), "max_depth: -1000.0 is outside"),
         (
@@ -285,9 +295,14 @@ def test_invalid_3d_arguments(ex):
         with pytest.raises(ValueError, match=match):
             nll.locate(cat, sta, velocity_model=model, **kw)
     # the model's own frame is accepted, as text or object
-    nll.locate(cat[:1], sta, velocity_model=model, projection=projection_of(model[0]))
+    nll.locate(
+        cat[:1],
+        sta,
+        velocity_model=model,
+        settings={"projection": projection_of(model[0])},
+    )
     for kw, match in [
-        (dict(projection=other), "not the frame"),
+        (dict(settings={"projection": other}), "not the frame"),
         (dict(phases=["P", "Pn"]), "phase: must be 'P' or 'S'"),
     ]:
         with pytest.raises(ValueError, match=match):
@@ -395,7 +410,7 @@ def test_thread_count_does_not_change_3d_results():
     # tests/nonlinloc (nll_helpers), and tests for shared.py
     here = os.path.dirname(os.path.abspath(__file__))
     (arrays, times, _), _ = run_with_threads(SCRIPT, path=[here, os.path.dirname(here)])
-    assert len(times) == 32 and (arrays["status"] == 0).all()
+    assert len(times) == 32 and list(arrays["status"]) == [0] * 12
 
 
 def small_model(x0: float = 100.0, n: int = 4, spacing: float = 0.1):
@@ -429,14 +444,13 @@ def test_spacings_rounded_from_the_node_coordinates():
     assert g.shape == (4, 4, 4) and geometry(g)[1] == (sp[0],) * 3
     _, *bounds, _ = _velocity_model(model, None)
     volume = core._shared_volume([bounds])
-    assert core._volume_search_grid(volume, None, None, sp[0]) == (
-        [4, 4, 4],
-        bounds[0],
-        [sp[0]] * 3,
-    )
+    lo, hi = core._in_volume(volume, None)
+    shape, origin, step = core._box(lo, hi, sp[0])
+    assert shape == [4, 4, 4] and origin == bounds[0]
+    assert step == pytest.approx([sp[0]] * 3)
     # a search spacing that does not fit keeps the nodes inside
-    shape = core._volume_search_grid(volume, None, None, 0.25)[0]
-    assert shape == [2, 2, 2]
+    shape, _, step = core._box(lo, hi, 0.25)
+    assert shape == [2, 2, 2] and step == [0.25] * 3
 
 
 def test_model_checks(ex):
@@ -473,7 +487,7 @@ def test_grids_without_a_projection():
         )
     )
     grids = nll.travel_time_grids(
-        sta, MODEL, projection="NONE", margin=2000.0, max_depth=3000.0
+        sta, MODEL, settings={"projection": "NONE"}, margin=2000.0, max_depth=3000.0
     )
     assert grids[0].attrs["source"][:2] == (1000.0, 2000.0)
 
@@ -481,9 +495,7 @@ def test_grids_without_a_projection():
 def test_the_phase_of_a_grid_selects_picks():
     """A grid's own phase is known to the pick-phase selection, as to the
     location."""
-    [g] = nll.travel_time_grids(
-        stations(), MODEL, projection=PROJECTION, phases=["P"], labels=["XX_S00_--"]
-    )
+    [g] = nll.travel_time_grids(stations(), MODEL, phases=["P"], labels=["XX_S00_--"])
     pairs = core._grid_pairs([g.update_attrs(phase="Pb")])
     assert "Pb" in core._known_phases(pairs, None)
     # a grid without one is refused

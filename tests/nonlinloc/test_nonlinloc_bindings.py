@@ -490,7 +490,11 @@ def test_control_kwargs():
     assert (kw["max_num_nodes"], kw["num_scatter"]) == (100, 50)
     assert kw["stop_on_min_node_size"] is True and out["search_shape"] == [5, 5, 5]
     _nll.check_params(**kw)
-    assert set(kw) == set(_nll.DEFAULTS) - {"search_grid"}
+    assert set(kw) == set(_nll.DEFAULTS) - {
+        "projection",
+        "search_grid",
+        "search_spacing",
+    }
     with pytest.raises(ValueError, match="LOCSEARCH: seis searches with an oct-tree"):
         _nll.control_inputs(text.replace("OCT 4 4 2 0.1 100 50 0 1", "GRID 50"))
 
@@ -500,7 +504,7 @@ def test_check_params():
     grid when it is given."""
     _nll.check_params()
     _nll.check_params(**{k: None for k in ("method", "min_picks")})
-    _nll.check_params(model_uncertainty=False, phase_ids=[("P", ["P"])])
+    _nll.check_params(model_uncertainty=(0.0, 0.1, 0.1), phase_ids=[("P", ["P"])])
     with pytest.raises(TypeError, match="unexpected keyword argument 'nonsense'"):
         _nll.check_params(nonsense=1)
     for kw, match in [
@@ -901,8 +905,8 @@ def test_locate_runs_on_the_seis_pool(tmp_path):
         "import seis.io as sio\n"
         "grids = [g for p in paths for g in sio.read_grid(p)]\n"
         f"assert len(grids) == {len(grids)}\n"
-        "nll.locate(catalog, stations, grids=grids, search_spacing=2000.0, "
-        f"projection={G.projection_of(grids[0]).trans!r})\n",
+        "nll.locate(catalog, stations, grids=grids, "
+        f"settings=dict(projection={G.projection_of(grids[0]).trans!r}))\n",
         given=inputs,
         threads=3,
     )

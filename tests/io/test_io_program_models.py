@@ -168,7 +168,7 @@ def test_hypoinverse_crh_path_is_the_crust_model(tmp_path):
 def test_nonlinloc(files, tmp_path):
     ds = dataset()
     tables = to_tables(ds.catalog)
-    kw = dict(search_spacing=2000.0, grid_spacing=2000.0, max_depth=30000.0)
+    kw = dict(grid_spacing=2000.0, max_depth=30000.0)
     # the model as a control file's LAYER statements (km, km/s)
     km = (ds.model[n].values / 1000 for n in ("depth", "vp", "vs"))
     layers = "\n".join(

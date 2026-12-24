@@ -168,7 +168,7 @@ _HYPODD = dict(min_obs=4, max_station_distance=200000.0)
 #: limits on cluster shifts.
 _GROWCLUST = dict(settings=dict(hshiftmax=10000.0, vshiftmax=10000.0))
 #: Coarse travel-time and search grids, for speed.
-_NONLINLOC = dict(grid_spacing=1000.0, search_spacing=2000.0)
+_NONLINLOC = dict(grid_spacing=1000.0)
 
 #: What a 1D velocity model may have besides ``vp`` and ``vs``.
 _MORE = dict(density=2700.0, qp=200.0, qs=100.0)

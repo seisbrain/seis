@@ -21,6 +21,8 @@ pub struct Locations {
     pub hypocenter: Array2<f64>,
     /// Origin time (s since 1970-01-01).
     pub origin_time: Vec<f64>,
+    /// Standard deviation of the origin time (s), NaN without samples.
+    pub origin_time_uncertainty: Vec<f64>,
     /// Latitude (deg).
     pub latitude: Vec<f64>,
     /// Longitude (deg).
@@ -134,6 +136,7 @@ impl Locations {
                 .push(l.failure_index.map_or(-1, |i| i as i64));
             hypo.push(l.hypocenter);
             o.origin_time.push(l.origin_time);
+            o.origin_time_uncertainty.push(l.origin_time_uncertainty);
             o.latitude.push(l.latitude);
             o.longitude.push(l.longitude);
             o.prob_max.push(l.prob_max);

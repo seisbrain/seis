@@ -582,18 +582,6 @@ pub enum IgnoreReason {
     Excluded = 5,
 }
 
-impl IgnoreReason {
-    /// Every ignore reason with its name.
-    pub const NAMES: [(IgnoreReason, &'static str); 6] = [
-        (IgnoreReason::Used, "used"),
-        (IgnoreReason::ZeroWeight, "zero_weight"),
-        (IgnoreReason::Distance, "distance"),
-        (IgnoreReason::Relative, "relative_time"),
-        (IgnoreReason::MaxArrivals, "max_picks"),
-        (IgnoreReason::Excluded, "excluded"),
-    ];
-}
-
 /// An arrival with its location results (hyp file phase line).
 #[derive(Clone, Debug, PartialEq)]
 pub struct LocatedArrival {
@@ -693,6 +681,10 @@ pub struct EventLocation {
     pub hypocenter: [f64; 3],
     /// Origin time (s since 1970-01-01).
     pub origin_time: f64,
+    /// Standard deviation of the origin time (s): its spread over the scatter
+    /// samples and the error of the mean of the picks (see PORTING.md); NaN
+    /// without samples.
+    pub origin_time_uncertainty: f64,
     /// Latitude (deg).
     pub latitude: f64,
     /// Longitude (deg).
@@ -769,6 +761,7 @@ impl EventLocation {
             failure_index: None,
             hypocenter: nan3,
             origin_time: f64::NAN,
+            origin_time_uncertainty: f64::NAN,
             latitude: f64::NAN,
             longitude: f64::NAN,
             prob_max: f64::NAN,
@@ -1389,19 +1382,25 @@ impl Ctx<'_, '_> {
             loc.status = Status::Rejected;
         }
         let mut scatter_volume = None;
-        if p.num_scatter > 0 && integral.is_finite() && integral > 0.0 {
+        let normal = integral.is_finite() && integral > 0.0;
+        if p.num_scatter > 0 && normal {
             let (s, vol) = tree.scatter(p.num_scatter, vmax, integral, rng);
             scatter_volume = Some(vol);
-            let mean = stats::sample_mean(&s);
-            let cov = stats::sample_covariance(&s, mean);
+            loc.scatter = s;
+        }
+        if loc.scatter.len() >= 4 {
+            let mean = stats::sample_mean(&loc.scatter);
+            let cov = stats::sample_covariance(&loc.scatter, mean);
             self.set_statistics(&mut loc, mean, cov);
-            if self.cfg.keep_scatter {
-                loc.scatter = s;
-            }
-        } else if integral.is_finite() && integral > 0.0 {
-            // No scatter requested: integrate over the leaves (see PORTING.md).
+            loc.origin_time_uncertainty = self.origin_time_uncertainty(&loc.scatter);
+        } else if normal {
+            // Fewer samples than a covariance in space needs: integrate over
+            // the leaves (see PORTING.md).
             let (mean, cov) = tree.moments(vmax, integral);
             self.set_statistics(&mut loc, mean, cov);
+        }
+        if !self.cfg.keep_scatter {
+            loc.scatter = Vec::new();
         }
         if self.cfg.keep_pdf {
             let norm = vmax + integral.ln();
@@ -1547,6 +1546,27 @@ impl Ctx<'_, '_> {
         loc.covariance = cov;
         loc.ellipsoid = stats::error_ellipsoid(&cov, DELTA_CHI_SQR_68_3);
         loc.ellipse = stats::horizontal_ellipse(&cov, DELTA_CHI_SQR_68_2);
+    }
+
+    /// The standard deviation of the origin time (s), from its spread over the
+    /// `samples` and the error of the weighted mean of the picks at the best
+    /// point (whose weights and errors `save_best` has set).
+    fn origin_time_uncertainty(&mut self, samples: &[[f64; 4]]) -> f64 {
+        let (mut variance, mut total) = (0.0, 0.0);
+        for w in &self.work[..self.n_loc] {
+            variance += w.weight * w.weight * (w.error * w.error + w.tt_error * w.tt_error);
+            total += w.weight;
+        }
+        let mut times = Vec::with_capacity(samples.len());
+        for s in samples {
+            if self.travel_times([s[0], s[1], s[2]]) == 0 {
+                times.push(self.ev.evaluate(true).otime);
+            }
+        }
+        let n = times.len() as f64;
+        let mean = times.iter().sum::<f64>() / n;
+        let spread = times.iter().map(|t| (t - mean) * (t - mean)).sum::<f64>() / n;
+        (spread + variance / (total * total)).sqrt()
     }
 
     /// `SaveBestLocation`: predicted times, angles and origin time at the

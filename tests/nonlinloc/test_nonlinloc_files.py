@@ -357,7 +357,6 @@ def test_read_inputs_are_those_of_locate(project):
     assert list(catalog.events["event_id"]) == ["one", "2"]
     assert len(catalog.picks) == 32 and set(catalog.picks["network"]) == {"XX"}
     assert set(options) == {
-        "projection",
         "vp_vs_ratio",
         "model_uncertainty",
         "min_picks",
@@ -370,7 +369,8 @@ def test_read_inputs_are_those_of_locate(project):
         "min_picks",
         "model_uncertainty",
         "vp_vs_ratio",
-        "sigma_time",  # (LOCGAU2 takes its place)
+        "sigma_time",  # (for GAU_ANALYTIC)
+        "search_spacing",  # (the search_grid has its own)
     }
     assert settings["search_grid"] == (
         (21, 21, 13),
@@ -401,22 +401,44 @@ def test_read_inputs_of_other_statements(project):
     change(control, "LOCGAU2 0.02 0.05 2.0\n", "LOCDELAY XX_S01_-- P 9 0.2\n")
     change(control, "GTSRCE XX_S02_--", "GTSRCE S02")
     _, sta, options = nll.io.read_inputs(control, root=folder)
-    assert options["vp_vs_ratio"] == 1.7 and options["model_uncertainty"] is False
-    assert options["settings"]["sigma_time"] == 0.1
+    assert options["vp_vs_ratio"] == 1.7
+    assert options["model_uncertainty"] == (0.0, 0.1, 0.1)
+    assert "sigma_time" not in options["settings"]
     assert options["delays"] == [("XX.S01", "P", 0.2)]
     assert tuple(sta.loc[2, ["network", "station", "location"]]) == ("", "S02", "")
-    # GAU_ANALYTIC reads both errors; a station's locations have one delay
+    # GAU_ANALYTIC has the error of LOCGAU alone; a station has one delay for all
+    # its locations, and a label that is no station's has none
     change(control, "EDT_OT_WT", "GAU_ANALYTIC")
     with control.open("a") as file:
         file.write("LOCGAU2 0.02 0.05 2.0\nLOCDELAY S02 P 9 0.1\n")
-        file.write("LOCDELAY XX_S01_00 P 9 0.2\n")
+        file.write("LOCDELAY XX_S01_00 P 9 0.5\n")
     _, _, options = nll.io.read_inputs(control, root=folder)
-    assert options["settings"]["sigma_time"] == 0.1 and options["model_uncertainty"]
+    assert options["settings"]["sigma_time"] == 0.1
+    assert "model_uncertainty" not in options
     assert options["delays"] == [("XX.S01", "P", 0.2), ("S02", "P", 0.1)]
-    with control.open("a") as file:
-        file.write("LOCDELAY XX_S01_10 P 9 0.3\n")
-    with pytest.raises(ValueError, match=r"LOCDELAY: the locations of XX\.S01 have"):
-        nll.io.read_inputs(control, root=folder)
+    given = control.read_text()
+    source = "GTSRCE XX_S01_10 LATLON 40.1 -120.0 0 0\n"
+    for more in (source, source + "LOCDELAY XX_S01_10 P 9 0.3\n"):
+        control.write_text(given + more)
+        with pytest.raises(ValueError, match=r"LOCDELAY: the locations of XX\.S01"):
+            nll.io.read_inputs(control, root=folder)
+    control.write_text(given + source + "LOCDELAY XX_S01_10 P 9 0.2\n")
+    _, _, options = nll.io.read_inputs(control, root=folder)
+    assert options["delays"] == [("XX.S01", "P", 0.2), ("S02", "P", 0.1)]
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["LOCINCLUDE XX P", "LOCSTAWT 1 5.0", "LOCALIAS A B 0 0 0 0 0 0", "LOCSRCE A XYZ"],
+)
+def test_read_inputs_refuse_what_would_change_the_locations(project, line):
+    folder, _, _ = project
+    text = (folder / "nll.in").read_text()
+    # (the output and magnitudes don't)
+    fine = text + "LOCPHSTAT 9999.0 -1 9999.0 1.0 1.0\nLOCMAG ML_HB 1 1 0\n"
+    nll.io.read_inputs(fine.encode(), root=folder)
+    with pytest.raises(ValueError, match=f"{line.split()[0]}: seis has none"):
+        nll.io.read_inputs((text + line + "\n").encode(), root=folder)
 
 
 def test_read_inputs_reject_the_picks_that_nlloc_leaves_out(project):

@@ -70,12 +70,11 @@ def nll_grids():
         grids = nll.travel_time_grids(
             inv,
             DEFAULT_MODEL,
-            projection=FRAME,
             grid_spacing=500.0,
             max_depth=8000.0,
             margin=4000.0,
             angles=True,
-            settings={"grid_mode": mode},
+            settings={"projection": FRAME, "grid_mode": mode},
         )
         out[mode] = list(by_station(grids).values())
     return out

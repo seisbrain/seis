@@ -204,6 +204,21 @@ pub const SCHEMAS: &[(&str, &[(&str, Kind)])] = &[
     ("LOCEXCLUDE", &[("label", Kind::Str), ("phase", Kind::Str)]),
 ];
 
+/// The statements of NLLoc that choose or change its observations, stations or
+/// locations and that [`Control::locate_config`] has no counterpart of.
+const NOT_LOCATED_WITH: &[&str] = &[
+    "LOCINCLUDE",
+    "LOCALIAS",
+    "LOCSTAWT",
+    "LOCSRCE",
+    "LOCELEVCORR",
+    "LOCDELAY_SURFACE",
+    "LOCTOPO_SURFACE",
+    "LOCFIXOTIME",
+    "LOCPRIOR",
+    "LOCPOSTERIOR",
+];
+
 const GRID_FIELDS: &[(&str, Kind)] = &[
     ("x_num", Kind::Int),
     ("y_num", Kind::Int),
@@ -556,8 +571,16 @@ impl Control {
 
     /// The location configuration (`LOCGRID`, `LOCSEARCH`, `LOCMETH`,
     /// `LOCGAU`, `LOCGAU2`, `LOCPHASEID`, `LOCANGLES`, `LOCDELAY`,
-    /// `LOCEXCLUDE`, `TRANS`, `CONTROL` seed).
+    /// `LOCEXCLUDE`, `TRANS`, `CONTROL` seed). A statement that would change
+    /// the locations and is none of these is an error.
     pub fn locate_config(&self) -> Result<LocateConfig> {
+        let unknown = |s: &&Statement| NOT_LOCATED_WITH.contains(&s.keyword.as_str());
+        if let Some(s) = self.statements.iter().find(unknown) {
+            return Err(NllError::InvalidParameter(format!(
+                "{}: seis has none, and it changes the locations",
+                s.keyword
+            )));
+        }
         let g = self
             .last("LOCGRID")
             .ok_or_else(|| missing("LOCGRID", "statement"))?;
@@ -756,6 +779,9 @@ LOCTOPO_SURFACE topo.grd 1
         assert_eq!(st[1].z, 0.25);
         assert_eq!(st[0].z, -0.5);
         assert!(st[0].x.abs() < 15.0 && st[0].y > 10.0);
+        let refused = c.locate_config().unwrap_err().to_string();
+        assert!(refused.contains("LOCTOPO_SURFACE: "), "{refused}");
+        let c = Control::parse(&TEXT.replace("LOCTOPO_SURFACE", "LOCPHSTAT")).unwrap();
         let cfg = c.locate_config().unwrap();
         assert_eq!(cfg.method, Method::EdtOtWt);
         assert_eq!(cfg.min_num_arrivals, 4);

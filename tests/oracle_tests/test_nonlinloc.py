@@ -118,10 +118,8 @@ def cap(name: str) -> float:
 def search_of(wd: Path) -> dict:
     """Options of `locate` for the projection and search grid of a run."""
     _, _, options = nll.io.read_inputs(wd / "nll_P.in", root=wd)
-    grid = options["settings"]["search_grid"]
     return dict(
-        projection=options["projection"],
-        settings={"search_grid": grid},
+        settings={k: options["settings"][k] for k in ("projection", "search_grid")}
     )
 
 
@@ -350,7 +348,7 @@ def test_travel_times_match_grid2time(run):
     new = nll.travel_time_grids(
         ds.inventory,
         ds.model,
-        projection=proj,
+        settings={"projection": proj},
         max_distance=130000.0,
         min_depth=-1000.0,
         max_depth=40000.0,

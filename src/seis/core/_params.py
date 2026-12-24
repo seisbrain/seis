@@ -31,6 +31,7 @@ dicts to edit, and ``json.dumps(SETTINGS)`` works.
 from __future__ import annotations
 
 import functools
+import inspect
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
@@ -121,6 +122,18 @@ def check_settings(
         if name in unused:
             raise ValueError(f"settings: {name!r} has no effect with {given}")
     return {k: v for k, v in settings.items() if v is not None}
+
+
+def refuse_unused(
+    function: Callable, given: Mapping[str, Any], names: Iterable[str], beside: str
+) -> None:
+    """``ValueError`` for the first of ``names``, options of ``function`` that
+    have no effect ``beside`` another (e.g. ``"grids"``), that is ``given``
+    another value than its default."""
+    options = inspect.signature(function).parameters
+    for name in names:
+        if given[name] != options[name].default:
+            raise ValueError(f"{name}: has no effect with {beside}")
 
 
 def takes_settings[**P, R](

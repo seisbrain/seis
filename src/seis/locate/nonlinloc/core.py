@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 import os
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,7 +27,12 @@ from seis.citations import cite
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import not_negative, positive
-from seis.core._params import Defaults, check_settings, takes_settings
+from seis.core._params import (
+    Defaults,
+    check_settings,
+    refuse_unused,
+    takes_settings,
+)
 from seis.core.grid import (
     _nll_arrays,
     geometry,
@@ -36,6 +42,7 @@ from seis.core.grid import (
     time_grids,
 )
 from seis.core.proj import Projection, _centre_projection, as_projection
+from seis.core.select import phase_kind
 from seis.core.stations import (
     StationLookup,
     StationsLike,
@@ -52,9 +59,10 @@ from seis.core.velocity import (
     grids_of,
     is_layered,
 )
-from seis.io._source import is_path
+from seis.io._source import is_path, open_source
+from seis.io._table import read_layers
 from seis.locate import _delays
-from seis.locate._failed import not_located
+from seis.locate._failed import output_results, warn_not_located
 from seis.locate.nonlinloc import _catalog
 from seis.warnings import (
     FitFailedWarning,
@@ -195,7 +203,6 @@ def travel_time_grids(
     stations: StationsLike,
     velocity_model: pd.DataFrame | Spool | str | os.PathLike,
     *,
-    projection=None,
     phases: Sequence[str] = ("P", "S"),
     grid_spacing: float = 500.0,
     max_distance: float | None = None,
@@ -222,10 +229,6 @@ def travel_time_grids(
     velocity_model : pandas.DataFrame, seis.Spool, str or PathLike
         A layered model (`seis.core.velocity.layered_model()`), a 3D model
         (`seis.core.velocity.velocity_grid()`) or a file of one.
-    projection : Projection or str, optional
-        Map projection (`seis.core.proj.Projection`) that the stations are
-        placed in. Without it, one around the middle of the stations, or that
-        of the 3D model.
     phases : sequence of str, default ("P", "S")
         ``"P"``, ``"S"`` or both, the first arrivals.
     grid_spacing : float, default 500.0
@@ -251,16 +254,16 @@ def travel_time_grids(
         ``seis.<phase>.<station>.time``, and map them from the disk.
     settings : dict, optional
         NonLinLoc's other parameters by its own names, of which the grids take
-        ``max_memory`` and ``grid_mode``: see `SETTINGS`.
+        ``projection``, ``grid_mode`` and ``max_memory``: see `SETTINGS`.
 
     Returns
     -------
     seis.Spool
         A grid of travel times (s) by distance and depth for each phase and
         station: ``grids.select(station="XX_S01_--", phase="P")[0]``. A
-        3D model gives grids by x, y and depth, on the model's own nodes:
-        ``grid_spacing``, ``margin`` and the distances and depths have no
-        effect. A station outside the model has no grid; a warning names it.
+        3D model gives grids by x, y and depth, on the model's own nodes and
+        without the spacing, distances and depths above. A station outside the
+        model has no grid; a warning names it.
 
     Examples
     --------
@@ -274,13 +277,23 @@ def travel_time_grids(
 
     More in the [NonLinLoc guide](../user-guide/nonlinloc.qmd#grids).
     """
+    given = locals()
     settings = check_settings(settings, _nll.GRID_DEFAULTS)
     _nll.check_params(grid_mode=settings.get("grid_mode"))
     velocity_model = sio.as_velocity_model(velocity_model, program="NonLinLoc")
+    if _is_3d(velocity_model):
+        beside = "a 3D model, which has its own nodes"
+        check_settings(settings, _nll.GRID_DEFAULTS, ("grid_mode",), beside)
+        names = ("grid_spacing", "margin", "max_distance", "max_depth", "min_depth")
+        refuse_unused(travel_time_grids, given, names, beside)
+    elif settings.get("grid_mode") == "3D":
+        beside = "grid_mode 3D: give margin"
+        refuse_unused(travel_time_grids, given, ("max_distance",), beside)
+    elif max_distance is not None:
+        refuse_unused(travel_time_grids, given, ("margin",), "max_distance")
     return _travel_time_grids(
         stations,
         velocity_model,
-        projection=projection,
         phases=phases,
         grid_spacing=positive("grid_spacing", grid_spacing),
         max_distance=max_distance,
@@ -298,7 +311,6 @@ def _travel_time_grids(
     stations,
     velocity_model,
     *,
-    projection,
     phases,
     grid_spacing,
     max_distance,
@@ -308,6 +320,7 @@ def _travel_time_grids(
     angles,
     labels,
     directory,
+    projection=None,
     max_memory=None,
     grid_mode=None,
     warn=True,
@@ -475,7 +488,42 @@ def _grid_pairs(grids) -> list[tuple[Patch, Patch | None]]:
                 "locate needs travel-time grids with a phase; that of station "
                 f"{times.attrs['station']} has {times.attrs.get('phase')!r}"
             )
+    of = [(times.attrs["station"], times.attrs["phase"]) for times, _ in pairs]
+    if not of:
+        raise ValueError("grids: there are no travel-time grids")
+    if twice := next((key for key, n in Counter(of).items() if n > 1), None):
+        raise ValueError("grids: there are two of station {} for {}".format(*twice))
     return pairs
+
+
+def _check_sources(pairs, receivers: pd.DataFrame, projection, labels) -> None:
+    """``ValueError`` for a grid of one of ``labels`` that is not of a place that
+    the station has in ``receivers`` (within a metre)."""
+    x, y = projection.to_xy(
+        receivers["latitude"].to_numpy(dtype=np.float64),
+        receivers["longitude"].to_numpy(dtype=np.float64),
+    )
+    places = np.column_stack([x, y, -receiver_elevation(receivers)])
+    rows: dict[str, list] = {}
+    for row, code in enumerate(
+        zip(
+            receivers["network"],
+            receivers["station"],
+            receivers["location"],
+            strict=True,
+        )
+    ):
+        rows.setdefault(station_label(*code), []).append(row)
+    for times, _ in pairs:
+        label = times.attrs["station"]
+        if label not in labels:
+            continue
+        off = np.linalg.norm(places[rows[label]] - times.attrs["source"], axis=1).min()
+        if off > 1.0:
+            raise ValueError(
+                f"grids: those of station {label} are of a place {off:.0f} m from that "
+                "in stations: compute them again"
+            )
 
 
 def _grid_inputs(pairs) -> dict:
@@ -516,29 +564,12 @@ def _search_inputs(search_grid) -> dict:
     }
 
 
-def _nodes_inside(lo: float, hi: float, spacing: float) -> int:
-    """Nodes ``lo + i * spacing`` from ``lo`` up to ``hi`` at most."""
-    n = math.floor((hi - lo) / spacing) + 1
-    if n > 1 and lo + (n - 1) * spacing > hi:  # rounded past hi
-        n -= 1
-    return n
-
-
-def _search_grid(xy_points, z_top, max_depth, margin, spacing):
-    """
-    The automatic search grid: horizontally, nodes from the stations' box
-    minus ``margin`` (as the reference wrapper's LOCGRID) and inside the
-    box plus ``margin``, so any grid covering that box (as those of
-    ``travel_time_grids`` with the same ``margin``) covers it whatever the
-    spacing; vertically, from ``z_top`` down to ``max_depth``.
-    """
-    origin, shape = [], []
-    for v in xy_points:
-        lo, hi = min(v) - margin, max(v) + margin
-        origin.append(lo)
-        shape.append(_nodes_inside(lo, hi, spacing))
-    nz = math.ceil((max_depth - z_top) / spacing - 1e-9) + 1
-    return [*shape, nz], [*origin, z_top], [spacing] * 3
+def _box(lo, hi, spacing: float) -> tuple[list[int], list[float], list[float]]:
+    """The search grid from ``lo`` (x, y and depth), with nodes ``spacing`` apart
+    up to ``hi`` at most."""
+    cells = np.floor(np.subtract(hi, lo) / spacing + 1e-9)
+    shape = [int(n) + 1 for n in cells]
+    return shape, [float(v) for v in lo], [spacing] * 3
 
 
 def _shared_volume(boxes) -> tuple[list[float], list[float]]:
@@ -555,38 +586,34 @@ def _shared_volume(boxes) -> tuple[list[float], list[float]]:
     return np.max(lo, axis=0).tolist(), np.min(hi, axis=0).tolist()
 
 
-def _volume_search_grid(volume, search_grid, max_depth, spacing):
-    """
-    The search grid in a 3D ``volume`` (the first and last x, y and depth):
-    by default all of it (to ``max_depth``), with a last node that is outside
-    only by rounding; a given ``search_grid`` or ``max_depth`` must lie inside.
-    """
+def _in_volume(volume, max_depth):
+    """The first and last x, y and depth of the search in a 3D ``volume``
+    (`_shared_volume()`): all of it, or to ``max_depth``, which it must hold."""
     lo, hi = volume
     if any(a > b for a, b in zip(lo, hi, strict=True)):
         raise ValueError(
             "grids: the 3D grids share no volume; leave out those of other areas"
         )
-    if max_depth is not None:
-        if not lo[2] < float(max_depth) <= hi[2]:
-            raise ValueError(
-                f"max_depth: {max_depth} is outside the 3D velocity model or grids "
-                f"(depth {lo[2]} to {hi[2]} m)"
-            )
-        hi = [*hi[:2], float(max_depth)]
-    if search_grid is None:
-        ends = [h + 1e-9 * spacing for h in hi]
-        shape = [_nodes_inside(a, b, spacing) for a, b in zip(lo, ends, strict=True)]
-        return shape, lo, [spacing] * 3
-    g_shape, g_origin, g_sp = search_grid
+    if max_depth is None:
+        return lo, hi
+    if not lo[2] < max_depth <= hi[2]:
+        raise ValueError(
+            f"max_depth: {max_depth} is outside the 3D velocity model or grids "
+            f"(depth {lo[2]} to {hi[2]} m)"
+        )
+    return lo, [*hi[:2], max_depth]
+
+
+def _check_inside(search_grid, volume) -> None:
+    """``ValueError`` for a ``search_grid`` that leaves the 3D model (``volume``)."""
     for a, name in enumerate(("x", "y", "depth")):
-        first = float(g_origin[a])
-        last = first + (int(g_shape[a]) - 1) * float(g_sp[a])
-        if first < lo[a] or last > hi[a]:
+        n, first, step = (float(v[a]) for v in search_grid)
+        last = first + (n - 1) * step
+        if first < volume[0][a] or last > volume[1][a]:
             raise ValueError(
                 f"search_grid: {name} {first} to {last} m is outside the 3D velocity "
-                f"model ({lo[a]} to {hi[a]} m)"
+                f"model ({volume[0][a]} to {volume[1][a]} m)"
             )
-    return search_grid
 
 
 def _projection(grids, projection: Projection | None) -> Projection | None:
@@ -630,6 +657,24 @@ def _known_phases(grids, phase_ids) -> set[str]:
     return known | {c for p, codes in ids for c in (p, *codes)}
 
 
+def _used_delays(delays: dict, known: set[str]) -> dict[tuple[str, str], float]:
+    """``delays`` (`seis.locate._delays.check_delays()`) with each phase as the
+    picks have it, a code of ``known`` or else P or S; ``ValueError`` for one that
+    no pick can have."""
+    out = {}
+    for (station, phase), value in delays.items():
+        code = phase if phase in known else str(phase_kind([phase])[0])
+        if not code:
+            raise ValueError(
+                f"delays: {phase!r} ({station}) is no phase of a pick that is used: "
+                f"give one of {', '.join(sorted(known))}"
+            )
+        if (station, code) in out:
+            raise ValueError(f"delays: {station} {code} is given twice")
+        out[station, code] = value
+    return out
+
+
 @cite("tarantola1982", "podvin1991")
 @takes_settings(SETTINGS)
 def locate(
@@ -638,15 +683,13 @@ def locate(
     velocity_model: pd.DataFrame | Spool | str | os.PathLike | None = None,
     *,
     grids: Spool | Sequence[Patch] | None = None,
-    projection: Projection | str | None = None,
     vp_vs_ratio: float | None = None,
     delays: Sequence[tuple[str, str, float]] | pd.DataFrame | None = None,
     grid_spacing: float = 500.0,
-    search_spacing: float = 1000.0,
     margin: float = 30000.0,
     max_depth: float | None = None,
     pick_uncertainty: float = 0.05,
-    model_uncertainty: Sequence[float] | bool = (0.02, 0.05, 2.0),
+    model_uncertainty: Sequence[float] = (0.02, 0.05, 2.0),
     min_picks: int = 4,
     settings: Mapping | None = None,
 ):
@@ -673,13 +716,10 @@ def locate(
     grids : seis.Spool, optional
         Travel-time grids of the stations, such as those of
         `travel_time_grids()`, in place of a model.
-    projection : Projection or str, optional
-        Map projection (`seis.core.proj.Projection`) that the stations are
-        placed in. Without it, that of the ``grids`` or the 3D model, or one
-        around the middle of the stations.
     vp_vs_ratio : float, optional
         S travel times are this ratio times those of P. Without it, S has
-        travel times of its own.
+        travel times of its own. With S ``grids`` too, it counts for the S picks
+        of stations with a P pick; give the P grids alone for one rule.
     delays : pandas.DataFrame or sequence of (str, str, float), optional
         How much later than in the model the picks of a station come (s): a
         table with ``network``, ``station``, ``p_delay`` and ``s_delay``, such
@@ -687,20 +727,18 @@ def locate(
         ``(station, phase, delay)``.
     grid_spacing : float, default 500.0
         Spacing (m) of the travel-time grids of a layered model.
-    search_spacing : float, default 1000.0
-        Spacing (m) of the search volume's nodes, which place its sides.
     margin : float, default 30000.0
         How far the search reaches beyond the stations on every side (m).
-        A 3D model is searched whole.
+        A 3D model, or 3D ``grids``, are searched whole.
     max_depth : float, optional
         Bottom of the search (m below sea level). Without it 40000, or that of
         the ``grids`` or the 3D model.
     pick_uncertainty : float, default 0.05
-        Standard deviation (s) of the picks that have none.
-    model_uncertainty : sequence of float or False, default (0.02, 0.05, 2.0)
-        Error of the travel times: the fraction of a travel time, and the least
-        and the largest error (s). False for the one ``sigma_time`` of
-        ``settings``.
+        For picks without one (or of 0), P and S: their standard deviation (s).
+    model_uncertainty : sequence of float, default (0.02, 0.05, 2.0)
+        Error of the travel times, beside that of the picks: the fraction of a
+        travel time, and the least and the largest error (s). The method
+        ``"GAU_ANALYTIC"`` has ``sigma_time`` of ``settings`` instead.
     min_picks : int, default 4
         Fewest picks that locate an event.
     settings : dict, optional
@@ -713,8 +751,11 @@ def locate(
         The catalog, of the kind given. Each located event has a new preferred
         origin (depth in m below sea level) at its most probable place, with
         its uncertainties and confidence ellipsoid, and arrivals with the
-        residual and weight of each pick. The others keep their origins; a
-        warning names them and a comment of the event says why.
+        residual and weight of each pick. Its ``time_uncertainty`` (s, one
+        standard deviation) holds the spread of the origin time over the
+        possible places and the errors of the picks and travel times. The
+        others keep their origins; a warning names them and a comment of the
+        event says why.
 
     Examples
     --------
@@ -741,15 +782,13 @@ def location_samples(
     velocity_model: pd.DataFrame | Spool | str | os.PathLike | None = None,
     *,
     grids: Spool | Sequence[Patch] | None = None,
-    projection: Projection | str | None = None,
     vp_vs_ratio: float | None = None,
     delays: Sequence[tuple[str, str, float]] | pd.DataFrame | None = None,
     grid_spacing: float = 500.0,
-    search_spacing: float = 1000.0,
     margin: float = 30000.0,
     max_depth: float | None = None,
     pick_uncertainty: float = 0.05,
-    model_uncertainty: Sequence[float] | bool = (0.02, 0.05, 2.0),
+    model_uncertainty: Sequence[float] = (0.02, 0.05, 2.0),
     min_picks: int = 4,
     settings: Mapping | None = None,
 ) -> pd.DataFrame:
@@ -770,16 +809,14 @@ def location_samples(
         The velocity model; not with ``grids``.
     grids : seis.Spool, optional
         Travel-time grids in place of a model.
-    projection : Projection or str, optional
-        Map projection of the stations.
     vp_vs_ratio, max_depth : float, optional
         Vp/Vs of the S times, and the bottom of the search (m).
     delays : pandas.DataFrame or sequence of (str, str, float), optional
         Delays of the stations (s).
-    grid_spacing, search_spacing, margin, pick_uncertainty : float
-        Spacings of the grids and of the search and its reach beyond the
-        stations (m), and the error of picks that have none (s).
-    model_uncertainty : sequence of float or False
+    grid_spacing, margin, pick_uncertainty : float
+        Spacing of the grids and reach of the search beyond the stations (m),
+        and the error of picks that have none (s).
+    model_uncertainty : sequence of float
         Error of the travel times.
     min_picks : int
         Fewest picks that locate an event.
@@ -792,7 +829,8 @@ def location_samples(
         A row for each sample of each located event: ``event_id``,
         ``latitude``, ``longitude`` (degrees) and ``depth`` (m below sea
         level). The more probable a place, the more samples it has, some
-        ``num_scatter`` of ``settings`` for an event.
+        ``num_scatter`` of ``settings`` for an event. An event that is not
+        located has none, and a warning names it.
 
     Examples
     --------
@@ -808,15 +846,18 @@ def location_samples(
 
     More in the [NonLinLoc guide](../user-guide/nonlinloc.qmd#samples).
     """
-    r = _locate(False, keep_scatter=True, **locals())
+    if (settings or {}).get("num_scatter") == 0:
+        raise ValueError("settings: num_scatter must be above 0 to give samples")
+    _, _, r = _locate(False, keep_scatter=True, **locals())
     if r is None:
         event, xyz = np.zeros(0, dtype=np.int64), np.zeros((0, 3))
         lat = lon = np.zeros(0)
+        ids = np.zeros(0, dtype=object)
     else:
-        keep = r.located[r.out["scatter_event"]]
-        event, xyz = r.out["scatter_event"][keep], r.out["scatter"][keep]
+        keep = r.located[r.res["scatter_event"]]
+        event, xyz = r.res["scatter_event"][keep], r.res["scatter"][keep]
         lat, lon = r.projection.to_latlon(xyz[:, 0], xyz[:, 1])
-    ids = np.zeros(0, dtype=object) if r is None else r.event_ids
+        ids = r.event_ids
     return pd.DataFrame(
         {
             "event_id": pd.array(ids[event], dtype="str"),
@@ -830,54 +871,39 @@ def location_samples(
 @dataclass
 class _Located:
     """
-    What a call located: the binding's results ``out`` of the events ``order``
-    (rows of ``tables.events``, ``event_ids`` their ids) from ``picks``
+    What a call located: the binding's results ``res`` of the events
+    ``event_ids`` from ``picks``
     (`seis.locate.nonlinloc._catalog.collect()`) in ``projection``, which of
-    them are ``located``, which have their best point ``at_top`` of the search,
-    and why the others ``failed`` (row: reason).
+    them are ``located``, and which of these have a depth that cannot be told
+    from the top of the search (``at_top``).
     """
 
-    tables: T.EventTables
+    event_ids: np.ndarray
     picks: pd.DataFrame
-    order: np.ndarray
-    out: dict
+    res: dict
     projection: Projection
     located: np.ndarray
     at_top: np.ndarray
-    failed: dict[int, str]
-
-    @property
-    def event_ids(self) -> np.ndarray:
-        return self.tables.events["event_id"].to_numpy(dtype=object)[self.order]
 
 
 def _locate_catalog(legacy: bool, catalog, stations: StationsLike, *args, **options):
     """`locate()`, or with ``legacy`` that of `seis.locate.nonlinloc.legacy`."""
-    r = _locate(legacy, catalog, stations, *args, **options)
-    if r is None:
-        return T.output_results(catalog, T.to_tables(catalog), {})
-    rows = _catalog.result_rows(
-        r.tables, r.picks, r.order, r.out, r.projection, r.located, r.at_top
-    )
-    rows["events"] = not_located(_catalog.PROGRAM, "NonLinLoc", r.event_ids, r.failed)
-    return T.output_results(catalog, r.tables, rows)
-
-
-#: The formats of layered models that may have P velocities alone.
-_P_ALONE = ("csv", "hypoinverse.crh", "parquet")
+    tables, failed, r = _locate(legacy, catalog, stations, *args, **options)
+    rows = {} if r is None else _catalog.result_rows(**vars(r))
+    return output_results(catalog, tables, rows, _catalog.PROGRAM, "NonLinLoc", failed)
 
 
 def _model(velocity_model, vp_vs_ratio) -> pd.DataFrame | Spool:
     """The velocity model of `locate()`, checked. With ``vp_vs_ratio`` S needs no
     velocities; a layered model without them gets them by it."""
-    given = {}
-    if (
-        vp_vs_ratio is not None
-        and is_path(velocity_model)
-        and sio.detect_format(velocity_model, "velocity_model") in _P_ALONE
-    ):
-        given = {"vp_vs_ratio": vp_vs_ratio}
-    model = sio.as_velocity_model(velocity_model, program="NonLinLoc", **given)
+    model, given = velocity_model, {}
+    if vp_vs_ratio is not None and is_path(model):
+        kind = sio.detect_format(model, "velocity_model")
+        if kind in ("csv", "parquet"):
+            model = read_layers(open_source(model), kind)
+        elif kind == "hypoinverse.crh":  # (P velocities alone)
+            given = {"vp_vs_ratio": vp_vs_ratio}
+    model = sio.as_velocity_model(model, program="NonLinLoc", **given)
     if is_layered(model) and "vs" not in model:
         model = _with_vs(model, vp_vs_ratio)
     return check_velocity_model(model)
@@ -890,11 +916,9 @@ def _locate(
     velocity_model,
     *,
     grids,
-    projection,
     vp_vs_ratio,
     delays,
     grid_spacing,
-    search_spacing,
     margin,
     max_depth,
     pick_uncertainty,
@@ -902,36 +926,52 @@ def _locate(
     min_picks,
     settings: Mapping | None,
     keep_scatter: bool = False,
-) -> _Located | None:
-    """What `locate()` finds, None without a usable pick; ``legacy``: with the
-    errors of NLLoc."""
+) -> tuple[T.EventTables, dict[str, str], _Located | None]:
+    """
+    The event tables of the ``catalog``, why each event that `locate()` does not
+    locate isn't (id: reason), with its warnings, and what it finds, None
+    without a usable pick; ``legacy``: with the errors of NLLoc.
+    """
     # parameters first, so errors come before any work on the catalog
+    given = locals()
     T.check_input(catalog)
     if (velocity_model is None) == (grids is None):
         raise ValueError("velocity_model: give one, or grids, and not both")
     settings = check_settings(settings, _LOCATE_SETTINGS)
-    if model_uncertainty is not False and settings.get("method") != "GAU_ANALYTIC":
-        check_settings(
-            settings,
-            _LOCATE_SETTINGS,
-            ("sigma_time",),
-            "a model_uncertainty, which replaces it (give False, or the error as "
-            "(fraction, least, largest))",
-        )
+
+    def refuse(options, beside, names=()):
+        """What has no effect beside something else is an error."""
+        refuse_unused(locate, given, options, beside)
+        check_settings(settings, _LOCATE_SETTINGS, names, beside)
+
+    if settings.get("method") == "GAU_ANALYTIC":
+        beside = "the method GAU_ANALYTIC: give sigma_time in settings"
+        refuse(["model_uncertainty"], beside)
+    else:
+        refuse([], "the EDT methods: give model_uncertainty", ["sigma_time"])
+    if grids is not None:
+        refuse(["grid_spacing"], "grids")
+    if "search_grid" in settings:
+        beside = "search_grid, which takes its place"
+        refuse(["margin", "max_depth"], beside, ["search_spacing"])
     search_grid = settings.pop("search_grid", None)
+    projection = as_projection(settings.pop("projection", None))
+    spacing = settings.pop("search_spacing", SETTINGS["search_spacing"])
+    spacing = positive("search_spacing", spacing)
     params = {
         "min_picks": min_picks,
-        "model_uncertainty": model_uncertainty,
         "vp_vs_ratio": vp_vs_ratio,
+        "model_uncertainty": model_uncertainty,
         **settings,
     }
     station_delays = _delays.check_delays(() if delays is None else delays, vp_vs_ratio)
     pick_uncertainty = positive("pick_uncertainty", pick_uncertainty)
-    spacing = positive("search_spacing", search_spacing)
     grid_spacing = positive("grid_spacing", grid_spacing)
     margin = not_negative("margin", margin)
-    if max_depth is not None and not math.isfinite(float(max_depth)):
-        raise ValueError(f"max_depth: must be finite, got {max_depth!r}")
+    if max_depth is not None:
+        max_depth = float(max_depth)
+        if not math.isfinite(max_depth):
+            raise ValueError(f"max_depth: must be finite, got {max_depth!r}")
     volume = None
     if grids is None:
         model = _model(velocity_model, vp_vs_ratio)
@@ -943,13 +983,20 @@ def _locate(
         grids = _grid_pairs(grids)
         three_d = any(g.ndim == 3 for g, _ in grids)
         volume = _shared_volume(geometry(g) for g, _ in grids)
-    projection = _projection(grids, as_projection(projection))
-    if three_d and (grids is None or search_grid is None):
-        search_grid = _volume_search_grid(volume, search_grid, max_depth, spacing)
+    projection = _projection(grids, projection)
+    if three_d:
+        names = ["margin"] if grids is not None else ["margin", "grid_spacing"]
+        refuse(names, "a 3D model or 3D grids, which are searched whole")
+        if search_grid is None:
+            search_grid = _box(*_in_volume(volume, max_depth), spacing)
+        elif grids is None:
+            _check_inside(search_grid, volume)
     _nll.check_params(
         **({} if search_grid is None else _search_inputs(search_grid)),
         **params,
     )
+    known = {"P", "S"} | _known_phases(grids or (), settings.get("phase_ids"))
+    station_delays = _used_delays(station_delays, known)
     tables = T.to_tables(catalog)
     picks, receivers = _catalog.collect(tables, stations, pick_uncertainty)
     label_delays = _catalog.label_delays(station_delays, receivers, picks["label"])
@@ -960,8 +1007,9 @@ def _locate(
     ids = tables.events["event_id"].to_numpy(dtype=object)
     skipped = ids[np.setdiff1d(np.arange(len(ids)), order)].tolist()
     _warn.skip_events("without usable picks", skipped)
+    failed = dict.fromkeys(skipped, _WHY["no_picks"])
     if not len(order):
-        return None
+        return tables, failed, None
 
     # The projection, search grid and depths come from the stations and
     # the parameters only, so an event's location does not depend on the
@@ -972,16 +1020,22 @@ def _locate(
         projection = _centre_projection(lat, lon)
     lab = list(dict.fromkeys(picks["label"]))
     ax, ay = projection.to_xy(lat, lon)
+    whole = search_grid
     if search_grid is None:
         bottom = 40000.0 if volume is None else volume[1][2]
         if max_depth is not None:
-            bottom = float(max_depth)
+            bottom = max_depth
         z_top = math.floor(az.min() / spacing) * spacing - spacing
         if volume is not None:
             # inside the grids: NLLoc rejects grids the search grid leaves
             z_top = max(z_top, volume[0][2])
-            bottom = z_top + math.floor((bottom - z_top) / spacing) * spacing
-        search_grid = _search_grid((ax, ay), z_top, bottom, margin, spacing)
+        if volume is None:  # (the last node at or below it)
+            bottom = z_top + math.ceil((bottom - z_top) / spacing - 1e-9) * spacing
+        search_grid = _box(
+            [ax.min() - margin, ay.min() - margin, z_top],
+            [ax.max() + margin, ay.max() + margin, bottom],
+            spacing,
+        )
     shape, origin, sp = search_grid
     if grids is None:
         # S times from the P grids with vp_vs_ratio, as NLLoc's GTFILES P
@@ -1016,7 +1070,10 @@ def _locate(
             directory=None,
             warn=False,
         )
-        grids = _grid_pairs(computed)
+        # (none where every station is outside a 3D model)
+        grids = _grid_pairs(computed) if len(computed) else []
+    else:
+        _check_sources(grids, receivers, projection, set(lab))
 
     known = _known_phases(grids, settings.get("phase_ids"))
     # the pick's own phase code (Pn, Pg...) selects grids, phase ids and
@@ -1047,12 +1104,13 @@ def _locate(
         raise ValueError(
             "grids: none reaches all of the search volume, which is x {} to {} m, "
             "y {} to {} m and depth {} to {} m: give larger ones, or a smaller "
-            "margin or max_depth".format(
+            "{}".format(
                 *(
                     round(o + k * d)
                     for n, o, d in zip(*search_grid, strict=True)
                     for k in (0, n - 1)
-                )
+                ),
+                "margin or max_depth" if whole is None else "search_grid",
             )
         )
     left = picks["resource_id"].to_numpy(dtype=object)[out["dropped_pick"]]
@@ -1064,14 +1122,20 @@ def _locate(
         count=len(left),
     )
     sides = _side_labels(projection, search_grid)
-    failed = _failed(out, search_grid, sides)
+    why = _failed(out, search_grid, sides)
     located = np.ones(len(order), dtype=bool)
-    located[list(failed)] = False
+    located[list(why)] = False
+    why = {ids[order[k]]: reason for k, reason in why.items()}
+    warn_not_located(why)
     _warn_edges(ids[order], out, search_grid, sides)
     _warn_misfit(ids[order], out, picks["error"].to_numpy(dtype=np.float64))
-    distance, spacing = _to_sides(out["hypocenter"], search_grid)
-    at_top = distance[:, 2, 0] <= spacing[2, 0] / 2
-    return _Located(tables, picks, order, out, projection, located, at_top, failed)
+    # a depth that is within its own uncertainty, or a smallest cell, of the top
+    distance, _ = _to_sides(out["hypocenter"], search_grid)
+    deviation = np.sqrt(np.maximum(out["covariance"][:, 2, 2], 0.0))
+    cell = settings.get("min_node_size", SETTINGS["min_node_size"])
+    at_top = distance[:, 2, 0] <= np.maximum(deviation, cell)
+    found = _Located(ids[order], picks, out, projection, located, at_top)
+    return tables, failed | why, found
 
 
 #: The sides of the search grid: names of the low and the high end of an axis.
@@ -1107,12 +1171,15 @@ def _side_names(near: np.ndarray, sides) -> str:
 
 #: Why an event was not located, by the binding's names (``REASONS``).
 _WHY = {
+    "no_picks": "no usable picks",
     "no_grid": "its stations have no travel-time grids",
     "too_few_phases": "fewer than min_picks picks",
     "too_few_s_phases": "fewer than min_num_s_phases S picks",
     "no_travel_times": "no place has a travel time to each of its stations",
     "singular_covariance": "the errors of its picks are the same (corr_len)",
     "grid_too_small": "its travel-time grids do not reach all of the search volume",
+    "origin_time": "its origin time is out of range",
+    "invalid_pick": "a pick has a time or an error that is not finite",
 }
 
 

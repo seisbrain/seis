@@ -170,8 +170,9 @@ def read_inputs(path, root=None) -> tuple[T.EventTables, pd.DataFrame, dict]:
     FileNotFoundError
         A file that the control file names is missing.
     ValueError
-        For a statement that does not parse, and for what `locate()` does not
-        have; the message names it.
+        For a statement that does not parse, and for one that changes the
+        locations and that `locate()` has no counterpart of, such as
+        ``LOCINCLUDE``; the message names it.
     """
     root = _root(path, root)
     c = _nll.control_inputs(source_text(path), root=root)
@@ -196,21 +197,23 @@ def read_inputs(path, root=None) -> tuple[T.EventTables, pd.DataFrame, dict]:
         latitude=lat, longitude=lon, elevation=-c["station_xyz"][:, 2]
     )
     params = c["params"]
+    # LOCGAU is for GAU_ANALYTIC, and LOCGAU2 for the EDT methods
+    analytic = params["method"] == "GAU_ANALYTIC"
+    del params["model_uncertainty" if analytic else "sigma_time"]
+    names = ("vp_vs_ratio", "model_uncertainty", "min_picks")
     options = {
-        "projection": projection,
-        **{k: params.pop(k) for k in ("vp_vs_ratio", "model_uncertainty", "min_picks")},
-        "delays": _delays(c["delays"]),
+        **{k: params.pop(k) for k in names if k in params},
+        "delays": _delays(c["delays"], c["station"]),
         "settings": params
         | {
+            "projection": projection,
             "search_grid": (
                 tuple(c["search_shape"]),
                 tuple(c["search_origin"]),
                 tuple(c["search_spacing"]),
-            )
+            ),
         },
     }
-    if options["model_uncertainty"] and params["method"] != "GAU_ANALYTIC":
-        del options["settings"]["sigma_time"]  # (LOCGAU2 takes its place)
     return _events(obs, c["exclude"]), stations, options
 
 
@@ -224,24 +227,32 @@ def _codes(labels) -> pd.DataFrame:
     )
 
 
-def _delays(delays: list[tuple[str, str, float]]) -> list[tuple[str, str, float]]:
-    """Delays by grid label (``LOCDELAY``) as `locate()` takes them, by station."""
-    if not delays:
-        return []
-    label, phase, value = zip(*delays, strict=True)
-    codes = _codes(label)
-    station = codes["station"].where(
-        codes["network"] == "", codes["network"] + "." + codes["station"]
-    )
-    table = pd.DataFrame({"station": station, "phase": phase, "delay": value})
-    table = table.drop_duplicates()
-    twice = table.duplicated(["station", "phase"])
-    if twice.any():
-        raise ValueError(
-            f"LOCDELAY: the locations of {table['station'][twice].iloc[0]} have "
-            "different delays; locate() has one for a station"
-        )
-    return list(table.itertuples(index=False, name=None))
+def _delays(
+    delays: list[tuple[str, str, float]], labels: list[str]
+) -> list[tuple[str, str, float]]:
+    """
+    Delays by grid label (``LOCDELAY``) as `locate()` takes them, by station: the
+    ``labels`` (``GTSRCE``) of a station must have the same, one without any 0.
+    NLLoc takes the first of two of a label and phase, and none of another label.
+    """
+    given: dict[tuple[str, str], float] = {}
+    for label, phase, value in delays:
+        given.setdefault((label, phase), value)
+    phases = dict.fromkeys(phase for _, phase, _ in delays)
+    out: dict[tuple[str, str], float] = {}
+    codes = _codes(labels)
+    for label, network, name in zip(
+        labels, codes["network"], codes["station"], strict=True
+    ):
+        station = f"{network}.{name}" if network else name
+        for phase in phases:
+            value = given.get((label, phase), 0.0)
+            if out.setdefault((station, phase), value) != value:
+                raise ValueError(
+                    f"LOCDELAY: the locations of {station} have different delays for "
+                    f"{phase}; locate() has one for a station"
+                )
+    return [(*key, value) for key, value in out.items() if value != 0.0]
 
 
 def _events(files: list[dict], exclude: list[tuple[str, str]]) -> T.EventTables:

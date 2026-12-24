@@ -16,7 +16,6 @@ import pandas as pd
 
 from seis._patch import Patch, Spool
 from seis.core._params import takes_settings
-from seis.core.proj import Projection
 from seis.core.stations import StationsLike
 from seis.locate.nonlinloc.core import SETTINGS, _locate_catalog
 
@@ -28,15 +27,13 @@ def locate(
     velocity_model: pd.DataFrame | Spool | str | os.PathLike | None = None,
     *,
     grids: Spool | Sequence[Patch] | None = None,
-    projection: Projection | str | None = None,
     vp_vs_ratio: float | None = None,
     delays: Sequence[tuple[str, str, float]] | pd.DataFrame | None = None,
     grid_spacing: float = 500.0,
-    search_spacing: float = 1000.0,
     margin: float = 30000.0,
     max_depth: float | None = None,
     pick_uncertainty: float = 0.05,
-    model_uncertainty: Sequence[float] | bool = (0.02, 0.05, 2.0),
+    model_uncertainty: Sequence[float] = (0.02, 0.05, 2.0),
     min_picks: int = 4,
     settings: Mapping | None = None,
 ):

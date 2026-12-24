@@ -52,9 +52,8 @@ def small_grids(mode: str = "2D", *, angles: bool = True, **kw) -> Spool:
     return travel_time_grids(
         stations(),
         MODEL,
-        projection=PROJECTION,
         angles=angles,
-        settings={"grid_mode": mode},
+        settings={"projection": PROJECTION, "grid_mode": mode},
         **kw,
     )
 

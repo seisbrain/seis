@@ -301,7 +301,6 @@ OPTIONS = {
     "sampling_rate": "samples per second (Hz)",
     "schedule": "the sets of iterations, a row for each",
     "search_radius": "half the width of the grid of trial sources (m)",
-    "search_spacing": "spacing of the volume that is searched (m)",
     "seed": "seed of the random numbers",
     "settings": "the original program's other parameters, by its own names",
     "side": "the lags of a correlation that are used: causal, acausal or both",

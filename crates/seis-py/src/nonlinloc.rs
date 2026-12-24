@@ -34,7 +34,7 @@ use std::path::PathBuf;
 use numpy::ndarray::{Array1, Array2, ArrayView3};
 use numpy::{IntoPyArray, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3};
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyBytes, PyDict, PyList};
+use pyo3::types::{PyBytes, PyDict, PyList};
 
 use crate::common::grid::{Grid3, geometry, shape3};
 use crate::common::proj::PyProjection;
@@ -408,8 +408,7 @@ impl Setting for Method {
     }
 }
 
-/// ``model_uncertainty``: ``LOCGAU2`` ``(fraction, min, max)``, or ``False`` for
-/// none.
+/// ``model_uncertainty``: ``LOCGAU2`` ``(fraction, min, max)``.
 struct ModelError(Option<Gaussian2>);
 
 impl From<ModelError> for Option<Gaussian2> {
@@ -426,19 +425,14 @@ impl From<Option<Gaussian2>> for ModelError {
 
 impl Setting for ModelError {
     fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
-        if value.extract::<bool>().is_ok_and(|b| !b) {
-            return Ok(Self(None));
-        }
         let (fraction, min, max) = value
             .extract::<(f64, f64, f64)>()
-            .map_err(|_| expected(name, "(fraction, min, max) or False", value))?;
+            .map_err(|_| expected(name, "(fraction, min, max)", value))?;
         Ok(Self(Some(Gaussian2 { fraction, min, max })))
     }
     fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        Ok(match self.0 {
-            Some(g) => (g.fraction, g.min, g.max).into_pyobject(py)?.into_any(),
-            None => PyBool::new(py, false).to_owned().into_any(),
-        })
+        let g = self.0.map(|g| (g.fraction, g.min, g.max));
+        Ok(g.into_pyobject(py)?.into_any())
     }
 }
 
@@ -792,7 +786,8 @@ fn to_metres(mut o: Locations, legacy: bool) -> Locations {
 /// ``search_info`` text of `o`'s searches, built without the GIL.
 fn columns(py: Python<'_>, o: Locations, search_info: Text) -> PyResult<Bound<'_, PyDict>> {
     let out = columns!(py, o;
-        status, reason, failure_index, array hypocenter, origin_time, latitude, longitude,
+        status, reason, failure_index, array hypocenter, origin_time, origin_time_uncertainty,
+        latitude, longitude,
         prob_max, misfit, misfit_max, rms, "used_phase_count" => n_phases,
         "azimuthal_gap" => gap, "secondary_azimuthal_gap" => gap_secondary,
         associated_phase_count, used_station_count, "minimum_distance" => min_distance,
@@ -1377,7 +1372,14 @@ fn control_inputs<'py>(
     root: Option<PathBuf>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let c = read_control(py, text, root)?;
-    let config = c.locate_config().map_err(value_error)?;
+    let mut config = c.locate_config().map_err(value_error)?;
+    // without LOCGAU2 the EDT methods take SigmaT for each travel time
+    let sigma = config.gaussian.sigma_t;
+    config.gaussian2.get_or_insert(Gaussian2 {
+        fraction: 0.0,
+        min: sigma,
+        max: sigma,
+    });
     let d = PyDict::new(py);
     let st = c.stations().map_err(value_error)?;
     d.set_item(
@@ -1454,18 +1456,22 @@ fn control_layers<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, numpy
     Ok(rows.into_pyarray(py))
 }
 
-/// ``DEFAULTS``: those of ``locate``, and the ``search_grid`` (None: around the
-/// stations).
+/// ``DEFAULTS``: those of ``locate``, and what Python makes its other arguments
+/// of: the ``projection`` (None: around the stations), the spacing (m) of the
+/// search grid and the ``search_grid`` itself (None: around the stations).
 fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     let d = dump(py, &params(None, "defaults")?)?;
     debug_assert_eq!(d.len(), Params::NAMES.len());
+    d.set_item("projection", py.None())?;
+    d.set_item("search_spacing", 1000.0)?;
     d.set_item("search_grid", py.None())?;
     Ok(d)
 }
 
-/// ``GRID_DEFAULTS``: those of ``grid2time``.
+/// ``GRID_DEFAULTS``: those of ``grid2time``, and the ``projection``.
 fn grid_defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     let d = PyDict::new(py);
+    d.set_item("projection", py.None())?;
     let t = TimeGridOptions::default();
     d.set_item(
         "grid_mode",
@@ -1502,7 +1508,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         }
         Ok(d)
     };
-    use seis_nonlinloc::{DropReason, IgnoreReason, Reason, Status};
+    use seis_nonlinloc::{DropReason, Reason, Status};
     m.add(
         "STATUS",
         names(Status::NAMES.iter().map(|&(c, n)| (c as i64, n)).collect())?,
@@ -1515,15 +1521,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         "DROP_REASONS",
         names(
             DropReason::NAMES
-                .iter()
-                .map(|&(c, n)| (c as i64, n))
-                .collect(),
-        )?,
-    )?;
-    m.add(
-        "IGNORE_REASONS",
-        names(
-            IgnoreReason::NAMES
                 .iter()
                 .map(|&(c, n)| (c as i64, n))
                 .collect(),

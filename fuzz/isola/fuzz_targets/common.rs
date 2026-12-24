@@ -40,17 +40,17 @@ impl Bytes<'_> {
     /// Parameters of a small run (few samples, replicates and shifts).
     pub fn params(&mut self) -> Params {
         let mode = self.mode();
-        let n_mech = self.below(4);
         Params {
             mode,
-            mechanism: self.floats(n_mech, -360.0, 360.0),
+            // (mostly as the mode wants it)
+            mechanism: ((mode == Mode::Fixed) != (self.below(16) == 1))
+                .then(|| [(); 3].map(|()| self.f64(-360.0, 360.0))),
             motion: if self.bool() {
                 Motion::Velocity
             } else {
                 Motion::Displacement
             },
-            time_shift_min: self.f64(-5.0, 1.0),
-            time_shift_max: self.f64(-1.0, 5.0),
+            time_shift: [self.f64(-5.0, 1.0), self.f64(-1.0, 5.0)],
             time_shift_step: self.option(0.1, 3.0),
             covariance: self.kind(),
             data_variance: self.option(1e-6, 10.0),
@@ -60,8 +60,6 @@ impl Bytes<'_> {
             covariance_iterations: self.below(3),
             n_samples: self.below(40),
             n_bootstrap: self.below(4),
-            n_best: self.below(3),
-            jackknife: self.bool(),
             seed: self.u8() as u64,
             legacy_isola: self.bool(),
         }

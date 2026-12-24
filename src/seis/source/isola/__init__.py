@@ -1,27 +1,15 @@
 """
-ISOLA centroid moment tensors (Sokos & Zahradník; ISOLA-BaBoo 2024) from
-three-component waveforms: a grid search over trial sources and time
-shifts with Green's functions of a 1D model (`seis.greens`), ISOLA
-2024's data covariances, the Bayesian posterior of Vackář et al. (2017)
-and the Bayesian bootstrap of ISOLA-BaBoo. See `moment_tensors()` for
-catalogs (ObsPy, pydantic or event tables) and
-`moment_tensors_arrays()` for plain arrays; `io` reads and writes ISOLA's
-own files.
+ISOLA (Sokos & Zahradník, 2008; ISOLA-BaBoo 2024): centroid moment tensors from
+three-component waveforms and a 1D model.
 
-```python
-import seis.source.isola as isola
-```
+`moment_tensors()` takes a catalog and gives one back; `SETTINGS` has the names and
+defaults of its rarely used ``settings``. `seis.source.isola.io` reads and writes
+ISOLA's own files, and `seis.source.isola.legacy` has the function with the
+original's errors.
 """
 
-from seis.source.isola import io
-from seis.source.isola.core import (
-    DEFAULTS,
-    LIMITS,
-    MAX_CONDITION_NUMBER,
-    MIN_VARIANCE_REDUCTION,
-    moment_tensors,
-    moment_tensors_arrays,
-)
+from seis.source.isola import io, legacy
+from seis.source.isola.core import SETTINGS, moment_tensors
 
 #: What to cite for anything used from this package (`seis.citations`).
 __cite__ = (
@@ -34,12 +22,4 @@ __cite__ = (
     "vackar2017",
 )
 
-__all__ = [
-    "DEFAULTS",
-    "LIMITS",
-    "MAX_CONDITION_NUMBER",
-    "MIN_VARIANCE_REDUCTION",
-    "io",
-    "moment_tensors",
-    "moment_tensors_arrays",
-]
+__all__ = ["SETTINGS", "io", "legacy", "moment_tensors"]

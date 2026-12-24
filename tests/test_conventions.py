@@ -527,7 +527,9 @@ def test_datum_keywords_have_a_datum_row():
     programs = set()
     for name, obj in OBJECTS:
         try:
-            params = inspect.signature(obj).parameters
+            params = (
+                obj if name.endswith(".SETTINGS") else inspect.signature(obj).parameters
+            )
         except (TypeError, ValueError):
             continue
         if "datum" in params:

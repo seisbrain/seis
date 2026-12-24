@@ -24,14 +24,13 @@ fuzz_target!(|data: &[u8]| {
     let distance = Array1::from(b.floats(ns, 0.0, 1e5));
     let nn = b.below(48);
     let noise = Array3::from_shape_vec((ns, 3, nn), b.floats(ns * 3 * nn, -1.0, 1.0)).unwrap();
-    let with_distance = b.bool();
     let with_noise = b.bool();
     let inputs = Inputs {
         data: records.view(),
         weights: weights.view(),
         freq_min: fmin.view(),
         freq_max: fmax.view(),
-        distance: with_distance.then(|| distance.view()),
+        distance: distance.view(),
         noise: with_noise.then(|| noise.view()),
         sampling_rate: b.f64(0.5, 20.0),
     };
@@ -40,7 +39,7 @@ fuzz_target!(|data: &[u8]| {
         let k = out.shifts.len();
         assert_eq!(out.tensor.shape(), &[np, k, 6]);
         assert_eq!(out.correlation.shape(), &[np, k]);
-        assert_eq!(out.point_shift.len(), np);
+        assert!(out.bootstrap.tensor.len() <= params.n_bootstrap);
         assert!(out.best_point < np && out.best_shift < k);
         assert_eq!(out.data.shape(), &[ns, 3, n]);
         assert!(

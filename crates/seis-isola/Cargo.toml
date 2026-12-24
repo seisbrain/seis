@@ -1,6 +1,6 @@
 [package]
 name = "seis-isola"
-description = "ISOLA moment-tensor inversion: least squares over a space-time grid of trial centroids with data covariance, posterior sampling, Bayesian bootstrap and jackknife"
+description = "ISOLA moment-tensor inversion: least squares over a space-time grid of trial centroids with data covariance, posterior sampling and the Bayesian bootstrap"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

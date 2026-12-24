@@ -1,4 +1,4 @@
-"""ISOLA: `moment_tensors_arrays` against ``isola_nocova`` of ISOLA-BaBoo
+"""ISOLA: the search of `moment_tensors` against ``isola_nocova`` of ISOLA-BaBoo
 2024 on the same records and elementary seismograms: 12 stations of 1024
 samples, a deviatoric tensor, 15 time shifts, no uncertainty, more and
 more trial sources (ISOLA reads at most 51)."""
@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import numpy as np
 
-import seis.source.isola as isola
 import seis.test.reference.isola.core as reference
+from seis._seis import isola as _isola
 from seis.benchmark._harness import Case, timed
 from seis.benchmark._programs import _data
 
@@ -46,16 +46,20 @@ def setup(case, size):
 
 def run_seis(case, inputs, threads):
     data, g = inputs
-    with timed((isola.core._isola, "moment_tensors")) as engine:
-        isola.moment_tensors_arrays(
+    each = np.ones(N_STATIONS)
+    with timed((_isola, "moment_tensors")) as engine:
+        _isola.moment_tensors(
             data,
-            g,
-            sampling_rate=1 / DT,
-            freqmin=BAND[0],
-            freqmax=BAND[1],
+            lambda start, stop: g[start:stop],
+            np.ones((N_STATIONS, 3)),
+            BAND[0] * each,
+            BAND[1] * each,
+            1 / DT,
+            each,
+            n_points=len(g),
+            chunk_points=len(g),
             mode="deviatoric",
-            time_shift_min=-SHIFTS * DT,
-            time_shift_max=SHIFTS * DT,
+            time_shift=(-SHIFTS * DT, SHIFTS * DT),
             n_samples=0,
             n_bootstrap=0,
         )

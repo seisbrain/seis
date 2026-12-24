@@ -74,6 +74,31 @@ def _elemse(elements: np.ndarray, dt: float) -> bytes:
     return out.tobytes()
 
 
+def read_elemse_inputs(path: str | os.PathLike, *, n_stations: int) -> np.ndarray:
+    """
+    Read a file of elementary seismograms (``elemse<nn>.dat``, `_elemse()`) as
+    those of the unit elements.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        The file.
+    n_stations : int
+        Stations in the file (the lines of ``allstat.dat``).
+
+    Returns
+    -------
+    numpy.ndarray
+        Shape (station, 3, 6, time): the seismograms (m) of the unit elements
+        ``Mrr .. Mtp`` (1 N·m each) at the components NS, EW, Z.
+    """
+    raw = np.fromfile(path, dtype="<f4").reshape(n_stations, 6, -1, 4)
+    e1, e2, e3, e4, e5, e6 = np.moveaxis(raw[..., 1:].astype(np.float64), 1, 0)
+    rr = (e4 + e5 + e6) / 3
+    # (station, time, component) of each element
+    return np.stack([rr, rr - e4, rr - e5, e2, e3, -e1], axis=1).transpose(0, 3, 1, 2)
+
+
 def _crustal(model: pd.DataFrame) -> str:
     """crustal.dat: each layer's top (km), vp, vs (km/s), density (g/cm³),
     Qp and Qs."""
@@ -115,7 +140,7 @@ def invert(
         at the origin time.
     elementary : array_like of float
         Shape (trial source, station, 3, 6, 1024): the seismograms of the
-        unit elements ``Mrr .. Mtp`` (`seis.source.isola.io.read_elemse_inputs()`).
+        unit elements ``Mrr .. Mtp`` (`read_elemse_inputs()`).
     dt : float
         s.
     freqmin, freqmax : float or array_like of float
@@ -253,4 +278,4 @@ def elementary_seismograms(
         (wd / "soutype.dat").write_text("7\n0.0\n0.0\n2\n", newline="\n")
         run_program("isola_gr_xyz", cwd=wd, timeout=timeout)
         run_program("isola_elemse", cwd=wd, timeout=timeout)
-        return io.read_elemse_inputs(wd / "elemse.dat", n_stations=ns)
+        return read_elemse_inputs(wd / "elemse.dat", n_stations=ns)

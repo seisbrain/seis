@@ -1157,6 +1157,35 @@ def test_an_archive_with_picks_of_code_4_keeps_the_depths(dataset, tmp_path):
     np.testing.assert_allclose(again.origins["depth"], want, atol=5.001)
 
 
+def test_a_rejected_pick_does_not_displace_one_that_counts(dataset, tmp_path):
+    """Of a station's two sensors the first has a pick of code 4."""
+    catalog = T.to_tables(dataset.catalog)
+    stations = channel_table(dataset.inventory).assign(elevation=0.0)
+    upper = stations.assign(location="01", elevation=1000.0)
+    picks = catalog.picks
+    poor = picks.assign(location="", uncertainty=0.5)
+    good = picks.assign(location="01", uncertainty=0.01)
+    good["resource_id"] += "/01"
+    io.write_stations(pd.concat([stations, upper]), tmp_path / "a.sta")
+    io.write_archive(catalog.replace(picks=good), upper, tmp_path / "good.phs")
+    io.write_archive(catalog.replace(picks=poor), stations, tmp_path / "poor.phs")
+    good, poor = (io.read_archive(tmp_path / f"{x}.phs") for x in ("good", "poor"))
+    event = poor["phase_event"]
+    order = np.argsort(np.r_[event, good["phase_event"]], kind="stable")
+    both = {
+        k: np.concatenate([poor[k], v])[order]
+        if k.startswith(("phase", "has_p", "has_s", "p_", "s_"))
+        else v
+        for k, v in good.items()
+    }
+    (tmp_path / "both.phs").write_text(_hyp.write_archive(both))
+    read, _, _ = io.read_inputs(tmp_path / "a.sta", tmp_path / "both.phs")
+    assert len(read.picks) == 2 * len(picks) > 0
+    np.testing.assert_allclose(
+        read.origins["depth"], good["header_depth"] - 1000.0, atol=1e-6
+    )
+
+
 @pytest.mark.parametrize("name", ["latitude", "longitude"])
 @pytest.mark.parametrize("value", [0.0, 0.00005, -0.00005])
 def test_an_archive_has_no_coordinate_of_0(dataset, tmp_path, name, value):
@@ -1169,7 +1198,7 @@ def test_an_archive_has_no_coordinate_of_0(dataset, tmp_path, name, value):
         io.write_archive(
             catalog.replace(origins=origins), dataset.inventory, tmp_path / "a.phs"
         )
-    origins.loc[1, name] = 0.0001
+    origins.loc[1, name] = 0.005 / 60.0  # (rounds up in the file)
     io.write_archive(
         catalog.replace(origins=origins), dataset.inventory, tmp_path / "a.phs"
     )

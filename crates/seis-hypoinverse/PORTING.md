@@ -95,7 +95,7 @@ Each entry gives the original location, the reason and the test that demonstrate
 
 - Original: `hytrh.for` takes the straight ray of a source in the top layer only if there is a layer below (`IF (JL.EQ.NL) GOTO 100`). In a model of one layer it searches the ray as from a lower layer, with `TKJSQ=TKJ**2+0.000001`, which adds 1 m to the depth in the sine of the ray but not in the time. Stations next to a shallow source are early, and a source at the surface divides 0 by 0 (`XLIT=DX*TKJ/Z1`).
 - Port: the straight ray, as in the top layer of any other model.
-- Effect, at 5 km/s, from `HYTRH` called alone: a source 1 m deep reaches a station at 50 m in 7.1 instead of 10.0 ms, one 2 m deep a station at 100 m in 17.9 instead of 20.0 ms, one at the surface gives NaN (0 in legacy mode). Beyond some 70 times the depth and from 10 m of depth on the error is below 1 ms.
+- Effect, at 5 km/s, from `HYTRH` called alone: a source 1 m deep reaches a station at 50 m in 7.1 instead of 10.0 ms, one 2 m deep a station at 100 m in 17.9 instead of 20.0 ms, one at the surface gives NaN (0 in legacy mode). From 10 m of depth on it is below 1 ms. Farther than some 70 times the depth the original takes a horizontal ray (below), early by `z^2 / (2 dx v)`: 1.2 ms for a source at 1 km and a station at 80 km.
 - Test: `travel::layered::tests::half_space_and_special_cases`.
 
 ### Adjacent layers of equal velocity are merged (`hycrh.for`, `hytrh.for`)

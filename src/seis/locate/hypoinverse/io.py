@@ -315,7 +315,7 @@ def write_archive(catalog, stations: StationsLike, path) -> None:
     time = np.round(trial["origin_time"].to_numpy(), 2)
     minute = 60.0 * np.floor(time / 60.0)
     for name in ("latitude", "longitude"):
-        none = np.round(60.0 * trial[name].abs(), 2) == 0.0
+        none = 60.0 * trial[name].abs() < 0.005
         if none.any():
             raise ValueError(
                 f"catalog: event {trial['event_id'][none].iloc[0]} has the {name} 0 to "
@@ -385,7 +385,8 @@ def read_inputs(
         trial on its terminator line, else from its header. Its depth is below
         sea level: a depth below the top of the model, as every trial is, is
         converted for a model of layers and the default ``ielmin``, by the
-        stations of all its picks.
+        stations of all its picks. `locate()` takes that of the picks it uses, so
+        the depth below its model top can be another than in the file.
     stations : pandas.DataFrame
         The station table, without the channels of weight 0.
     delays : pandas.DataFrame
@@ -547,7 +548,9 @@ def _below_sea_level(
         for name in ("events", "origins", "picks")
         for rows in (getattr(catalog, name),)
     }
-    some["picks"] = some["picks"].assign(evaluation_status="")
+    # (the first pick of a station counts: one that is not rejected, if any)
+    picks = some["picks"].sort_values("evaluation_status", kind="stable")
+    some["picks"] = picks.assign(evaluation_status="")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         inputs = _inputs(T.to_tables(some), stations)

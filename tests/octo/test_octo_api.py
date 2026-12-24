@@ -334,6 +334,10 @@ class TestAssociate:
             arr = origin.arrivals[0]
             assert abs(arr.time_residual) < 1.5 and 0 <= arr.azimuth < 360
             assert 0 < arr.distance < 1
+            residuals = [a.time_residual for a in origin.arrivals]
+            rms = np.sqrt(np.mean(np.square(residuals)))
+            assert origin.quality.standard_error == pytest.approx(rms)
+            assert origin.quality.azimuthal_gap == pytest.approx(22.5, abs=20)
 
     def test_feeds_the_locators(self, dataset):
         import seis.locate.hypoinverse as hypo

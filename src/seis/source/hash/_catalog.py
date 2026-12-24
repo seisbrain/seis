@@ -545,8 +545,8 @@ def mechanism_rows(
     solution, plane 2 its auxiliary plane, and solution 1 becomes the
     event's preferred mechanism. The principal axes are those of the
     solution (without a length, so own fields in objects), and the quality
-    grade, probability and number of acceptable mechanisms seis's own
-    columns; these, the plane uncertainties and the
+    grade, probability, number of acceptable mechanisms and misfit of the S/P
+    ratios seis's own columns; these, the plane uncertainties and the
     takeoff gap also go into a comment, which ends with the ``notes``, one text
     for each event.
     """
@@ -580,6 +580,7 @@ def mechanism_rows(
         quality=s["quality"].astype(str).to_numpy(dtype=object),
         probability=s["probability"].to_numpy(dtype=np.float64),
         n_acceptable=s["n_acceptable"].to_numpy(dtype=np.float64),
+        sp_misfit=np.where(s["n_sp_ratios"] > 0, s["sp_misfit"], np.nan),
         azimuthal_gap=s["azimuthal_gap"].to_numpy(dtype=np.float64),
         station_polarity_count=s["n_polarities"].to_numpy(dtype=np.float64),
         misfit=s["misfit"].to_numpy(dtype=np.float64),

@@ -20,6 +20,7 @@ from io_helpers import (
 from shared import assert_same_grids
 
 import seis.io as sio
+import seis.locate.nonlinloc as nll
 from seis.core import to_tables
 from seis.core.stations import channel_table
 from seis.exceptions import FormatError
@@ -58,6 +59,8 @@ def _samples(tmp_path, synthetic) -> list:
     out["stationxml"] = (tmp_path / "s.xml", "stations")
     sio.write_events(synthetic.catalog, tmp_path / "c.xml")
     out["quakeml"] = (tmp_path / "c.xml", "events")
+    nll.io.write_obs(synthetic.catalog, synthetic.inventory, tmp_path / "c.obs")
+    out["nonlinloc.obs"] = (tmp_path / "c.obs", "events")
     return [(name, path, kind) for name, (path, kind) in out.items()] + [
         (name, VENDOR / file, kind) for name, file, kind in VENDOR_SAMPLES
     ]
@@ -220,6 +223,7 @@ def test_formats_table():
     assert df["name"].tolist() == [f.name for f in _registry.all_formats()]
     assert set(sio.formats("events")["name"]) == {
         "quakeml",
+        "nonlinloc.obs",
         "hash.fpfit_phase",
         "hash.scedc_phase",
     }

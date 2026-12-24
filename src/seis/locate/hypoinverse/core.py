@@ -179,7 +179,9 @@ def locate(
         Depth at which every event starts (m below those stations, in a
         gradient model below sea level); of several, the usable result with the
         smallest residuals stays. Without it, an event starts at the depth of
-        its origin, or at 5000 m if it has none or one above the model.
+        its origin, or at 5000 m if it has none or one above the model. The
+        depth found can depend on the start, and nothing in the result says so
+        ([how to check](../user-guide/hypoinverse.qmd#unresolved-depths)).
     fix_depth : bool, default False
         Hold the depths where they start, an origin above the top of the model
         at the top. An event without a depth is not located.

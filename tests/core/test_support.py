@@ -420,7 +420,8 @@ class TestVelocity:
     def test_a_model_in_km_is_refused(self, vp, refused):
         """1D and 3D; a slow layer in a model in m/s is none."""
         got = re.escape(
-            f"velocity_model.vp: must be in m/s, got at most {vp:g} (km/s?)"
+            f"velocity_model.vp: must be in m/s (and depths in m), got at most {vp:g} "
+            "(km/s?)"
         )
         x = np.array([0.0, 1.0])
         grids = np.full((2, 2, 2), vp)

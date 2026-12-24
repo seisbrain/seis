@@ -198,6 +198,7 @@ def test_mechanism_catalogs_are_valid_quakeml(dataset, tmp_path):
     assert fm.principal_axes is None
     assert fm.extra.t_plunge.value == want["t_plunge"].iloc[0]
     assert fm.extra.quality.value == want["quality"].iloc[0]
+    assert want["sp_misfit"].isna().all()  # no ratios
     path = tmp_path / "hash.xml"
     cat.write(str(path), format="QUAKEML", validate=True)
     names = ["t_azimuth", "t_plunge", "p_azimuth", "p_plunge", "n_azimuth"]
@@ -350,7 +351,9 @@ def test_sp_ratios(dataset):
     )
     # Off by up to 18 degrees over several seeds (the original: 13).
     check_catalog(cat, dataset.catalog, 20.0)
-    assert "S/P ratios" in cat[0].preferred_focal_mechanism().comments[0].text
+    text = cat[0].preferred_focal_mechanism().comments[0].text
+    misfit = to_tables(cat).focal_mechanisms.query("preferred")["sp_misfit"].iloc[0]
+    assert re.search(rf"S/P ratios \d+, misfit {misfit:.2f}$", text)
     # Ratios that are not positive finite numbers, or of unknown stations, are
     # left out, each kind with one warning.
     eid = str(dataset.catalog[0].resource_id)
@@ -1040,8 +1043,8 @@ def test_warnings(dataset):
     ((_, gaps),) = calls
     assert gaps["status"][0] == 2
     assert str(w[0].message).endswith(
-        f"; azimuthal gap {gaps['azimuthal_gap'][0]:.9g} deg (max_azimuthal_gap 1.5), "
-        f"takeoff gap {gaps['takeoff_gap'][0]:.9g} deg (max_takeoff_gap 60))"
+        f"; azimuthal gap {gaps['azimuthal_gap'][0]:.4g} deg (max_azimuthal_gap 1.5), "
+        f"takeoff gap {gaps['takeoff_gap'][0]:.4g} deg (max_takeoff_gap 60))"
     )
 
 

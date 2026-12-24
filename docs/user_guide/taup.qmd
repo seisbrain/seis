@@ -252,6 +252,7 @@ print(at.data.item(), "s at 50 km from a source at 10 km")
 | `TauPyModel` | The same in `seis.taup.compat`, without the plots and planet flattening |
 | km, degrees, s/rad | m, m along the surface, s/m, but for `seis.taup.compat` |
 | `get_travel_times_geo`, `get_ray_paths_geo`, `get_pierce_points_geo` in a loop | `travel_times`, `ray_paths`, `pierce_points` of a whole catalog, in parallel |
+| Stations at the model's surface, whatever their elevation | The same, but the event's depth counts from sea level, so it is deeper below a high station; [`datum`](#datum) changes it |
 | `add_depth=` (km), which moves a conversion near it | `extra_depths=` (m), which moves none |
 | `P'P'` is refused | Read as `PKPPKP` |
 

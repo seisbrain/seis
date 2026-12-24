@@ -10,7 +10,8 @@ picks of a catalog. `read_control()`, `read_obs()`, `read_hyp()`,
 reader takes a ``path`` (a path, ``bytes`` or a file object, compressed or
 not) or ``text=`` (not the binary scatter files). Writers take the ``path``
 last: a path (written atomically) or a binary file object. NonLinLoc grids are
-read and written by `seis.io.read_grid()` and `seis.io.write_grid()`.
+read and written by `seis.io.read_grid()` and `seis.io.write_grid()`, and
+`seis.io.read_events()` reads observations as a catalog.
 
 Times are float seconds since 1970-01-01 (UTC, no leap seconds).
 Coordinates, lengths and velocities read from or written to the files are
@@ -35,7 +36,10 @@ from seis.core.grid import _label_codes
 from seis.core.select import phase_kind
 from seis.core.stations import StationsLike
 from seis.core.times import epoch_seconds, to_datetime64
+from seis.io._format import Format
 from seis.io._source import (
+    PREFIX,
+    Source,
     is_path,
     open_source,
     source_text,
@@ -279,7 +283,7 @@ def _events(files: list[dict], exclude: list[tuple[str, str]]) -> T.EventTables:
         bad = np.flatnonzero(bad & ~out)
         if len(bad):
             raise ValueError(
-                f"LOCFILES: the {phase[bad[0]]} pick of {label[bad[0]]} has {what}"
+                f"NLLOC_OBS: the {phase[bad[0]]} pick of {label[bad[0]]} has {what}"
             )
 
     refuse(d["weight"] != 1.0, "a weight between 0 and 1: give it 1 or 0")
@@ -319,6 +323,8 @@ def read_obs(
 ) -> dict:
     """
     Read every column of an NLLOC_OBS observation file, as written.
+
+    For a catalog with the picks: ``seis.io.read_events("picks.obs")``.
 
     Phases are kept as written. ``QUAL`` errors are quality classes, turned
     into errors by ``qual2err`` as NLLoc reads them (``error_type`` ``GAU``
@@ -520,6 +526,39 @@ def read_grid_header(path=None, *, text: str | None = None) -> dict:
     seis.io.read_grid : Read a grid file.
     """
     return _common.parse_grid_header(source_text(path, text=text))
+
+
+# ------------------------------------------------------------------ kinds
+
+
+def _read_events(src: Source, kind: str) -> T.EventTables:
+    return _events([read_obs(src.data())], [])
+
+
+def _sniff_obs(src: Source, kind: str | None) -> bool:
+    """Whether the start of the content are observations."""
+    head = src.prefix()
+    if len(head) >= PREFIX:
+        head = head[: head.rfind(b"\n") + 1]
+    try:
+        return len(read_obs(head)["time"]) > 0
+    except ValueError:
+        return False
+
+
+#: The formats of `seis.io`'s kind-level readers.
+_FORMATS = (
+    Format(
+        name="nonlinloc.obs",
+        description="NonLinLoc phase file (NLLOC_OBS)",
+        reads=("events",),
+        writes=(),
+        read=_read_events,
+        sniff=_sniff_obs,
+        extensions=(".obs",),
+        aliases=("nlloc_obs",),
+    ),
+)
 
 
 __all__ = [

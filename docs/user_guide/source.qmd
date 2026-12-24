@@ -279,7 +279,7 @@ table = source.clipped_traces([*saturated, *data.waveforms.select(station="S00[1
 table[table.clipped][["station", "channel", "starttime", "flat_samples"]]
 ```
 
-The column `patch` says which patch of the spool a row is of. `flat_samples` is the number of samples at the largest value of the channel or at the smallest, whichever is more.
+The column `patch` says which patch of the spool a row is of. A dead channel is marked too, as all its samples have one value. `flat_samples` is the number of samples at the largest value of the channel or at the smallest, whichever is more.
 
 **Where a channel clips once, look at all its rows** with `flat_samples` above 1: short peaks reach full scale with a few samples only. In one test two records with 3 and 7 such samples were not marked, and gave an fc of 5.8 and 2.6 Hz where the other stations had 9.8 and 7.9.
 

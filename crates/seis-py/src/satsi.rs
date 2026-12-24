@@ -91,9 +91,9 @@ fn plane_columns(py: Python<'_>, planes: Planes) -> PyResult<Bound<'_, PyDict>> 
 /// ``tensor`` (QuakeML's order, tension positive, ``S1 - S3 = 1``), the axes
 /// (``s1_azimuth``, ``s1_plunge``, ``s1_uncertainty``, ...),
 /// ``shmax_azimuth``, ``phi``, their uncertainties, ``confidence_level``,
-/// ``misfit_angle``, ``condition_number`` and ``plane_spread`` (degrees, how far
-/// the faults are from having one direction), and dicts of the columns of
-/// ``planes`` (one row per mechanism) and, with ``samples``, of ``samples``
+/// ``misfit_angle``, ``condition_number``, ``plane_spread`` (degrees, how far
+/// the faults are from having one direction) and ``converged``, and dicts of the
+/// columns of ``planes`` (one row per mechanism) and, with ``samples``, of ``samples``
 /// (one row per sample). ``_n_iterations`` is the most updates of the
 /// probabilities with ``choose_planes``, for the comparison with pySATSI.
 #[pyfunction]
@@ -142,6 +142,7 @@ fn stress_tensor<'py>(
         .put_value("misfit_angle", s.misfit_angle)?
         .put_value("condition_number", s.condition_number)?
         .put_value("plane_spread", s.plane_spread)?
+        .put_value("converged", o.converged)?
         .put_value("planes", plane_columns(py, o.planes)?)?;
     if let Some(columns) = samples {
         let samples = Columns::new(py);
@@ -159,7 +160,8 @@ fn stress_tensor<'py>(
 /// ``damping`` the one that predicts best is taken. A dict of the columns of
 /// ``stress`` (one row per group with mechanisms; the values of
 /// ``stress_tensor``), ``planes`` (one per mechanism) and ``trade_off`` (one
-/// per damping tried), and the value ``damping``. A ``ValueError`` about one group has its number as ``group``.
+/// per damping tried), and the values ``damping`` and ``converged``. A
+/// ``ValueError`` about one group has its number as ``group``.
 #[pyfunction]
 #[pyo3(signature = (
     strike, dip, rake, group, n_groups, neighbors, damping=None, *,
@@ -247,7 +249,8 @@ fn stress_field<'py>(
     cols.put_value("stress", stress.into_dict())?
         .put_value("planes", plane_columns(py, o.planes)?)?
         .put_value("trade_off", trade_off.into_dict())?
-        .put_value("damping", o.damping)?;
+        .put_value("damping", o.damping)?
+        .put_value("converged", o.converged)?;
     let dict = cols.into_dict();
     a.attach(&dict)?;
     Ok(dict)

@@ -205,6 +205,22 @@ fn iterations_find_the_fault_planes() {
 }
 
 #[test]
+fn the_result_says_whether_the_planes_came_to_rest() {
+    let group = faults(&oblique(0.5), 40, 5.0, 0.0, true);
+    let converged = |choose_planes: bool, n_iterations: usize| {
+        let p = Params {
+            choose_planes,
+            n_iterations,
+            ..params(0)
+        };
+        group.run(&p).converged
+    };
+    assert!(converged(false, 1));
+    assert!(!converged(true, 1));
+    assert!(converged(true, 100));
+}
+
+#[test]
 fn threads_change_nothing_and_the_seed_does() {
     let group = faults(&oblique(0.4), 30, 10.0, 0.0, true);
     let params = Params {
@@ -328,7 +344,7 @@ fn invalid_input_is_an_error() {
         run(&group.view(), &p).unwrap_err().to_string()
     };
     type Change<'a> = &'a dyn Fn(&mut Group, &mut Params);
-    let cases: [(Change, &str); 13] = [
+    let cases: [(Change, &str); 15] = [
         (&|g, _| g.strike[2] = f64::NAN, "strike[2]"),
         (&|g, _| g.dip[1] = 91.0, "dip[1]"),
         (&|g, _| g.rake[0] = f64::INFINITY, "rake[0]"),
@@ -340,6 +356,14 @@ fn invalid_input_is_an_error() {
         (
             &|_, p| p.fault_plane_probability = 1.5,
             "fault_plane_probability: must be",
+        ),
+        (
+            &|_, p| (p.choose_planes, p.fault_plane_probability) = (true, 1.0),
+            "fault_plane_probability: must be above 0 and below 1",
+        ),
+        (
+            &|_, p| (p.choose_planes, p.fault_plane_probability) = (true, 0.0),
+            "fault_plane_probability: must be above 0 and below 1",
         ),
         (&|_, p| p.n_bootstrap = MAX_BOOTSTRAP + 1, "n_bootstrap"),
         (&|_, p| p.confidence_level = 100.0, "confidence_level"),
@@ -577,15 +601,18 @@ fn neighbours_without_mechanisms_say_nothing() {
     let one = faults(&oblique(0.5), 20, 5.0, 0.0, true);
     let row = Row::new(vec![one, Group::new(&[], 0.5), Group::new(&[], 0.5)]);
     let pairs = row.neighbors.view().split_at(ndarray::Axis(0), 1).1;
-    let alone = row.run(Some(0.0), &params(20));
-    for damping in [None, Some(5e-324), Some(f64::MAX)] {
-        let out = row.run_with(pairs, damping, &params(20));
-        assert!(out.trials.is_empty() && out.damping.is_nan() == damping.is_none());
-        assert_eq!(out.group, [0]);
-        assert_eq!(
-            format!("{:?}", out.stresses),
-            format!("{:?}", alone.stresses)
-        );
+    let none = Array2::zeros((0, 2));
+    let alone = row.run_with(none.view(), None, &params(20));
+    let out = row.run_with(pairs, None, &params(20));
+    assert!(out.trials.is_empty() && out.damping.is_nan());
+    assert_eq!(out.group, [0]);
+    assert_eq!(
+        format!("{:?}", out.stresses),
+        format!("{:?}", alone.stresses)
+    );
+    for damping in [5e-324, f64::MAX] {
+        let e = row.result(pairs, Some(damping), &params(20)).unwrap_err();
+        assert!(e.to_string().starts_with("damping: has no effect"), "{e}");
     }
 }
 
@@ -644,7 +671,9 @@ fn mechanisms_of_one_kind_count_as_one() {
     assert!(least(&out.stresses[0]) < 30.0 && least(&out.stresses[1]) > 60.0);
     // The only group with mechanisms is as it is alone.
     let row = Row::new(vec![one_fault(1, 40), empty()]);
-    let [beside, alone] = [Some(1.0), Some(0.0)].map(|d| row.run(d, &params(50)));
+    let none = Array2::zeros((0, 2));
+    let [beside, alone] =
+        [row.neighbors.view(), none.view()].map(|n| row.run_with(n, None, &params(50)));
     for (a, b) in beside.stresses[0].axes.iter().zip(&alone.stresses[0].axes) {
         assert!((a.uncertainty / b.uncertainty - 1.0).abs() < 1e-6 && a.uncertainty < 20.0);
     }
@@ -753,7 +782,7 @@ fn too_many_mechanisms_on_one_plane_are_an_error() {
         (vec![copies(), varied()], Some(1e-10), 0),
         (vec![copies(), varied()], None, 0),
         (vec![cancelling, copies()], Some(15_000.0), 1),
-        (vec![copies(), empty()], Some(1.0 / 64.0), 0),
+        (vec![copies(), empty()], None, 0),
         (vec![varied(), copies(), copies()], Some(1e6), 1),
     ] {
         let row = Row::new(groups);
@@ -926,6 +955,15 @@ fn invalid_groups_are_an_error() {
         ),
         (message(vec![0; 3], 2, vec![0, 1], 2, -1.0), "damping"),
         (message(vec![0; 3], 2, vec![0, 1], 2, f64::NAN), "damping"),
+        // (group 1 has no mechanism)
+        (
+            message(vec![0; 3], 2, vec![0, 1], 2, 1.0),
+            "damping: has no effect",
+        ),
+        (
+            message(vec![0, 1, 1], 2, vec![], 2, 0.0),
+            "damping: has no effect",
+        ),
     ] {
         assert!(error.starts_with(expected), "{error} for {expected}");
     }

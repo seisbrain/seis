@@ -106,6 +106,11 @@ impl Params {
     pub fn validate(&self) -> std::result::Result<(), CheckError> {
         let prior = self.fault_plane_probability;
         within("fault_plane_probability", prior, 0.0, 1.0)?;
+        if self.choose_planes && (prior == 0.0 || prior == 1.0) {
+            let rule = "must be above 0 and below 1 with choose_planes, which would \
+                        change the planes that are known";
+            return Err(CheckError::value("fault_plane_probability", rule).got(prior));
+        }
         check_size("n_bootstrap", self.n_bootstrap, MAX_BOOTSTRAP)?;
         between("confidence_level", self.confidence_level, 0.0, 100.0)?;
         within("iteration_weight", self.iteration_weight, 0.0, 1.0)?;
@@ -185,6 +190,8 @@ pub struct GroupStress {
 pub struct Output {
     pub stress: GroupStress,
     pub planes: Planes,
+    /// As [`FieldOutput::converged`].
+    pub converged: bool,
     /// The stress of each sample: first the mechanisms themselves, on their
     /// more probable planes, then the bootstrap samples.
     pub samples: Vec<Stress>,
@@ -202,6 +209,9 @@ pub struct FieldOutput {
     pub trials: Vec<Trial>,
     /// The damping given, else the best of those tried; NaN without either.
     pub damping: f64,
+    /// Whether the probabilities of the planes came to rest
+    /// (`convergence_threshold`); true without `choose_planes`.
+    pub converged: bool,
 }
 
 /// A mechanism as the inversion uses it.
@@ -222,6 +232,7 @@ pub fn run(mechanisms: &Mechanisms<'_>, params: &Params) -> Result<Output> {
     Ok(Output {
         stress: stress.ok_or(SatsiError::Undetermined(n))?,
         planes: out.planes,
+        converged: out.converged,
         samples: stresses(&samples, 0),
     })
 }
@@ -229,7 +240,8 @@ pub fn run(mechanisms: &Mechanisms<'_>, params: &Params) -> Result<Output> {
 /// The stresses of many groups at once, with the squared differences between
 /// neighbours, times `damping`, added to the squared misfit; by default the
 /// damping that predicts best the mechanisms left out ([`Trial`]). With a
-/// damping of 0 no group has neighbours.
+/// damping of 0 no group has neighbours. A damping for groups with mechanisms
+/// none of which is connected with another is an error.
 pub fn run_field(
     mechanisms: &Mechanisms<'_>,
     groups: &Groups<'_>,
@@ -240,6 +252,14 @@ pub fn run_field(
         nonnegative("damping", damping)?;
     }
     let (mut field, group) = Field::checked(groups, mechanisms.strike.len())?;
+    let mut seen = vec![None; field.n];
+    let tied = group
+        .iter()
+        .any(|g| *seen[field.region[*g]].get_or_insert(*g) != *g);
+    if damping.is_some() && !tied {
+        let error = CheckError::value("damping", "has no effect on groups without neighbors");
+        return Err(error.into());
+    }
     if damping == Some(0.0) {
         field = Field::new(field.n, vec![]);
     }
@@ -313,6 +333,7 @@ fn invert(
     };
     let (mut samples, mut mean) = source.sample(&first, params)?;
     let updates = usize::from(params.choose_planes) * params.n_iterations;
+    let mut converged = updates == 0;
     for _ in 0..updates {
         let new: Vec<f64> = mechs
             .par_iter()
@@ -339,7 +360,8 @@ fn invert(
             / mechs.len() as f64;
         first = new;
         (samples, mean) = source.sample(&first, params)?;
-        if change < params.convergence_threshold {
+        converged = change < params.convergence_threshold;
+        if converged {
             break;
         }
     }
@@ -383,6 +405,7 @@ fn invert(
             planes,
             trials,
             damping,
+            converged,
         },
         samples,
     ))

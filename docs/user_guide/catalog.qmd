@@ -518,7 +518,7 @@ faults, members = catalog.fault_planes({"events": relocated})
 faults.round(2)
 ```
 
-Each fault is a rectangle: its centre (`latitude`, `longitude`, `depth` in m), its `length` along the strike and `width` along the dip (m). It is the one that events with this scatter fill evenly, so a few stray events hardly change it, and some events lie outside. In made-up catalogs of three faults with 10 % scattered events and location errors of 50 or 200 m, length and width were typically 2 to 7 % off. Where the events crowd in the middle of a fault, it is smaller than the fault. If every fault has a dip near 0, look at the depths: they are in km instead of m, or most were fixed. `members` has the fault of each event, −1 for none:
+Each fault is a rectangle: its centre (`latitude`, `longitude`, `depth` in m), its `length` along the strike and `width` along the dip (m). It is the one that events with this scatter fill evenly, so a few stray events hardly change it, and some events lie outside. In made-up catalogs of three faults with 10 % scattered events and location errors of 50 or 200 m, length and width were typically 2 to 7 % off. Where the events crowd in the middle of a fault, it is smaller than the fault. If every fault has a dip near 0, look at the depths: they are in km instead of m, or most were fixed. One level plane across a whole region is no fault either: with few events, spread evenly over an area much wider than the seismogenic layer is thick, the layer itself is returned, with a `plane_fraction` near 1 and a `thickness` of kilometres. `members` has the fault of each event, −1 for none:
 
 ```{python}
 members.head().round(2)

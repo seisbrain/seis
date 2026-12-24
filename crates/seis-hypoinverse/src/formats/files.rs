@@ -264,23 +264,31 @@ pub fn read_crh(text: &str) -> Result<(String, LayeredModel), HypoError> {
     Ok((name, model))
 }
 
-/// Write a CRH model (name to 30 characters, values to 0.01).
+/// Write a CRH model (name to 30 characters), the values with three decimals
+/// where the five columns hold them, else with two (the original reads a
+/// decimal point as it stands).
 pub fn write_crh(name: &str, model: &LayeredModel) -> Result<String, HypoError> {
-    let mut out = code(name, 30, "model name")?.trim_end().to_string();
-    out.push('\n');
-    for (v, z) in model.velocity().iter().zip(model.top()) {
-        out.push_str(&decimal(*v, 5, 2, "velocity")?);
-        out.push_str(&decimal(*z, 5, 2, "depth")?);
+    let number = |x: f64, what: &str| decimal(x, 5, 3, what).or_else(|_| decimal(x, 5, 2, what));
+    let text = |model: &LayeredModel| -> Result<String, HypoError> {
+        let mut out = code(name, 30, "model name")?.trim_end().to_string();
         out.push('\n');
-    }
-    // Rounding to hundredths can leave a velocity of zero.
-    read_crh(&out).map_err(|e| {
+        for (v, z) in model.velocity().iter().zip(model.top()) {
+            out.push_str(&number(*v, "velocity")?);
+            out.push_str(&number(*z, "depth")?);
+            out.push('\n');
+        }
+        Ok(out)
+    };
+    // Rounding can leave a velocity of zero, and neighbours of the same
+    // velocity, for which the original finds wrong travel times: the model as
+    // read has them as one layer.
+    let (_, rounded) = read_crh(&text(model)?).map_err(|e| {
         format_error(
             0,
             format!("the model is invalid after rounding to the CRH format: {e}"),
         )
     })?;
-    Ok(out)
+    text(&rounded)
 }
 
 const CRT_EOF: &str = "CRT file ends early";
@@ -624,22 +632,33 @@ mod tests {
         let deep = LayeredModel::new(aview1(&[5.0, 8.0]), aview1(&[0.0, 150.0])).unwrap();
         assert_eq!(
             write_crh("deep", &deep).unwrap(),
-            "deep\n 5.00 0.00\n 8.00150.0\n"
+            "deep\n5.0000.000\n8.000150.0\n"
         );
         let deep = LayeredModel::new(aview1(&[5.0, 8.0]), aview1(&[0.0, 1500.0])).unwrap();
         assert_eq!(
             write_crh("deep", &deep).unwrap(),
-            "deep\n 5.00 0.00\n 8.001500.\n"
+            "deep\n5.0000.000\n8.0001500.\n"
         );
         let (_, back) = read_crh(&write_crh("deep", &deep).unwrap()).unwrap();
         assert_eq!(back.top(), deep.top());
         let deep = LayeredModel::new(aview1(&[5.0, 8.0]), aview1(&[0.0, 150.25])).unwrap();
         assert!(write_crh("deep", &deep).is_err());
         // Found by fuzzing: values that round together do not read back
-        // (here a layer top written as 0.00).
-        let thin = LayeredModel::new(aview1(&[5.0, 6.0]), aview1(&[0.0, 0.001])).unwrap();
+        // (here a layer top written as 0.000).
+        let thin = LayeredModel::new(aview1(&[5.0, 6.0]), aview1(&[0.0, 0.0001])).unwrap();
         let e = write_crh("thin", &thin).unwrap_err();
         assert!(e.to_string().contains("after rounding"), "{e}");
+        // Three decimals below 10, else two; layers of one velocity in the
+        // file are one layer.
+        let near = LayeredModel::new(
+            aview1(&[6.32, 6.3216, 6.3219, 10.25]),
+            aview1(&[0.0, 7.6543, 9.0, 12.346]),
+        )
+        .unwrap();
+        assert_eq!(
+            write_crh("near", &near).unwrap(),
+            "near\n6.3200.000\n6.3227.654\n10.2512.35\n"
+        );
         // Found by fuzzing: 89 degrees 99 minutes is off the globe.
         let e = read_stations("XYZ   NC  HHZ  89 99.0000 120  0.0000E  50\n").unwrap_err();
         assert!(e.to_string().contains("off the globe"), "{e}");

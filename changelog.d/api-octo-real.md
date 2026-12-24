@@ -10,7 +10,7 @@
   | `grid_spacing` | `delta` in `settings` |
   | `min_p_and_s_picks`, `queue_memory_protection_dfs_size`, `xlim`, `ylim`, `projection`, `location_model` | none |
   | `octo.station_tables(..., max_distance=, depth_range=)` | `octo.station_tables(..., margin=, min_depth=, max_depth=)`, the values given to `associate`; `grid_spacing` stays |
-  | `octo.station_tables(..., solver="fmm")` | none: always `"plfd"` |
+  | `solver="fmm"`, of `octo.station_tables` too | none: always `"plfd"` |
   | `legacy_pyocto=True` | `octo.legacy.associate` |
   | all others | the same names in `settings` |
 

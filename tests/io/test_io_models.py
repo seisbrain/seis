@@ -99,15 +99,15 @@ def test_crh_with_a_vp_vs_ratio(tmp_path):
 
 def test_crh_round_trips_the_hypoinverse_model():
     """The model's P layers are the CRH file's (as Hypoinverse reads it)."""
-    _, crust = hpf.read_crh(VENDOR_CRH)
+    crust = hpf.read_crh(VENDOR_CRH)
     model = sio.read_velocity_model(VENDOR_CRH, vp_vs_ratio=1.78)
     params = crust.parameters()
     np.testing.assert_array_equal(model["depth"], params["top"])
     np.testing.assert_array_equal(model["vp"], params["velocity"])
     np.testing.assert_array_equal(model["vs"], params["velocity"] / 1.78)
-    from seis.locate.hypoinverse._catalog import layered_model
+    from seis.locate.hypoinverse._catalog import crust_model
 
-    again = layered_model(model, "P").parameters()
+    again = crust_model(model, "P").parameters()
     for key in ("top", "velocity"):
         np.testing.assert_array_equal(again[key], params[key])
 
@@ -131,7 +131,7 @@ def test_crh_with_an_s_file(tmp_path):
 
 def test_crh_errors(tmp_path):
     (tmp_path / "p.crh").write_text(CRH)
-    with pytest.raises(ValueError, match=r"one wave; give vp_vs_ratio .*read_velocity"):
+    with pytest.raises(ValueError, match=r"one wave; give vp_vs_ratio .* second CRH"):
         sio.read_velocity_model(tmp_path / "p.crh")
     with pytest.raises(ValueError, match="not both"):
         sio.read_velocity_model(
@@ -550,7 +550,7 @@ def test_a_path_is_read_and_checked(tmp_path):
     (tmp_path / "p.crh").write_text(CRH)
     got = sio.as_velocity_model(tmp_path / "p.crh", program="X", vp_vs_ratio=1.75)
     assert len(got) == 3
-    with pytest.raises(TypeError, match="read as csv, which takes no vp_vs_ratio"):
+    with pytest.raises(ValueError, match=r"own S velocities \(vs\)"):
         sio.as_velocity_model(tmp_path / "m.csv", program="X", vp_vs_ratio=1.7)
     with pytest.raises(ValueError, match="one wave"):
         sio.as_velocity_model(tmp_path / "p.crh", program="X")

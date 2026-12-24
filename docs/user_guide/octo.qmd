@@ -121,15 +121,9 @@ The parameters of `settings=` with PyOcto's names, lengths in m and times in s. 
 | `location_split_return` | 4 | How many of these it goes back up from the best one. |
 | `exponential_edt` | False | Locate with a misfit that gives outliers little weight. |
 | `edt_pick_std` | 1 | Standard deviation (s) of the picks. No effect unless `exponential_edt` is True. |
+| `delta` | 1000 | Spacing (m) of the nodes of the travel-time table that is made of a layered model. |
 
-: Every run {tbl-colwidths="[24,12,64]"}
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `delta` | 1000 | Spacing (m) of the nodes of the table. |
-| `solver` | plfd | How the table is computed: `"plfd"` (Podvin–Lecomte finite differences) or `"fmm"` (fast marching). |
-
-: The travel-time table of a 1D model {tbl-colwidths="[24,12,64]"}
+: {tbl-colwidths="[24,12,64]"}
 
 ## Search above sea level {#above-sea-level}
 

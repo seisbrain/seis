@@ -49,18 +49,17 @@ def seconds(origins: pd.DataFrame) -> pd.DataFrame:
 
 class TestTables:
     def test_half_space(self):
-        t = models.eikonal_table(HALF_SPACE, 1000.0, 60000.0, 30000.0, solver="plfd")
+        t = models.eikonal_table(HALF_SPACE, 1000.0, 60000.0, 30000.0)
         x = np.arange(t.nx)[:, None] * 1000.0
         z = np.arange(t.nz)[None, :] * 1000.0
         np.testing.assert_allclose(t.p_times, np.hypot(x, z) / 6000.0, atol=1e-3)
 
-    @pytest.mark.parametrize("solver", ["plfd", "fmm"])
-    def test_two_layers_head_wave(self, solver):
+    def test_two_layers_head_wave(self):
         """Surface-to-surface times of a layer over a half-space: the
         direct wave, then the head wave beyond the crossover distance."""
         h, v1, v2 = 10000.0, 5000.0, 8000.0
         model = layered_model(depth=[0.0, h], vp=[v1, v2], vs=[3000.0, 4600.0])
-        t = models.eikonal_table(model, 500.0, 150000.0, 20000.0, solver=solver)
+        t = models.eikonal_table(model, 500.0, 150000.0, 20000.0)
         x = np.arange(t.nx) * 500.0
         head = x / v2 + 2 * h * np.sqrt(1 / v1**2 - 1 / v2**2)
         analytic = np.minimum(x / v1, head)
@@ -71,7 +70,7 @@ class TestTables:
     def test_rows_are_constant_layers(self):
         """Not PyOcto's points of velocities linear between them."""
         model = layered_model([0.0, 10000.0], [5000.0, 7000.0], [3000.0, 4000.0])
-        t = models.eikonal_table(model, 1000.0, 20000.0, 15000.0, solver="plfd")
+        t = models.eikonal_table(model, 1000.0, 20000.0, 15000.0)
         assert (t.nx, t.nz) == (22, 17)
         assert t.p_times[0, 1] == pytest.approx(1000.0 / 5000.0, rel=1e-4)
         assert t.p_times[0, 12] == pytest.approx(2.0 + 2000.0 / 7000.0, rel=1e-3)
@@ -90,7 +89,7 @@ class TestTables:
         """Both included, whatever the rounding of extent / spacing and of the
         binding's km (2333.1 m of 333.3 m was not): the interpolation serves no
         point at the last node."""
-        t = models.eikonal_table(HALF_SPACE, spacing, extent, extent, solver="plfd")
+        t = models.eikonal_table(HALF_SPACE, spacing, extent, extent)
         far = np.array([extent])
         for phase in "PS":
             assert np.isfinite(t.interpolate(far, far, phase)).all()
@@ -99,8 +98,7 @@ class TestTables:
 
 
 def _table(model, deepest=60e3):
-    table = {"delta": 1000.0, "solver": "plfd"}
-    return octo_core._table_model(model, 100e3, deepest, table, {"tolerance": 1.0})
+    return octo_core._table_model(model, 100e3, deepest, 1000.0, {"tolerance": 1.0})
 
 
 class TestTableModel:
@@ -610,7 +608,7 @@ class TestAboveSeaLevel:
     def test_settings_that_station_tables_do_not_use(self, mountain):
         picks, channels, _ = mountain
         tables = octo.station_tables(HALF_SPACE, channels, min_depth=-3000.0)
-        for name in ("delta", "solver", "location_cutoff_distance"):
+        for name in ("delta", "location_cutoff_distance"):
             with pytest.raises(ValueError, match=f"{name}.*station tables"):
                 octo.associate(
                     picks, channels, tables, settings={name: octo.SETTINGS["delta"]}

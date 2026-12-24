@@ -19,7 +19,7 @@ $$
 r_k = t_k - t_0 - T_k(\mathbf{x}) - d_k ,
 $$
 
-where $t_k$ is the arrival time (s) of pick $k$, $t_0$ the origin time (s), $T_k(\mathbf{x})$ the travel time (s) from the hypocentre $\mathbf{x} = (x, y, z)$ (east, north, depth; m) to the receiver of pick $k$ and $d_k$ its station delay (s) [@klein2002, p. 109]. Without an S model, an S travel time is `vp_vs_ratio` times the P time plus `s_offset`, its delay `vp_vs_ratio` times the P delay unless an S delay is given, and its derivatives below are `vp_vs_ratio` times the P derivatives.
+where $t_k$ is the arrival time (s) of pick $k$, $t_0$ the origin time (s), $T_k(\mathbf{x})$ the travel time (s) from the hypocentre $\mathbf{x} = (x, y, z)$ (east, north, depth; m) to the receiver of pick $k$ and $d_k$ its station delay (s) [@klein2002, p. 109]. Without an S model, an S travel time is `vp_vs_ratio` times the P time plus `posb`, its delay the one given for S (with the table of a delay file, `vp_vs_ratio` times that of P), and its derivatives below are `vp_vs_ratio` times the P derivatives.
 
 Each iteration solves, in the least-squares sense, the weighted linearised equations for the adjustment $\delta\mathbf{m} = (\delta t_0, \delta x, \delta y, \delta z)$:
 
@@ -35,7 +35,7 @@ $$
 \delta\mathbf{m} = \gamma \sum_{j:\, s_j > \epsilon} \mathbf{v}_j \, \frac{\mathbf{u}_j^T \mathbf{b}}{s_j + 0.006} ,
 $$
 
-where $\epsilon$ is `eigtol` and $\gamma$ is `damp`, halved once the iteration count exceeds 3/5 of `max_iterations` [@klein2002, p. 110]. The guide gives the undamped $\mathbf{V}\mathbf{S}^{-1}\mathbf{U}^T\mathbf{b}$; the 0.006 added to each singular value and the halving after 3/5 (the guide says the last third) are the program's (`hysol.for`), and $s_j$, $\epsilon$ and 0.006 are those of the matrix as Hypoinverse scales it, with the origin-time column as above (no unit) and the spatial columns in s/km, not the s/m that distances in m give above. The step is then limited, in this order: a step above the model top is scaled as a whole to move up by the fraction `dzair` of the depth, a depth step larger than `dzmax` is scaled by `dzmax` / ($|\delta z|$ + `dzmax`), and a step longer than `dxmax` is scaled to that length. When the RMS exceeds its smallest value so far by more than `rback`, the last step is reversed by the fraction `bacfac` (further back-steps scale it by 1 − `bacfac`) [@klein2002, p. 108]. Iteration stops when the step is shorter than `min_adjustment` or the RMS changes by less than `min_rms_change`, once both weightings have started and the depth is free (or fixed for the event), or after `max_iterations`, provided the RMS is less than `rback` above its smallest value.
+where $\epsilon$ is `eigtol` and $\gamma$ is `damp`, halved once the iteration count exceeds 3/5 of `itrlim` [@klein2002, p. 110]. The guide gives the undamped $\mathbf{V}\mathbf{S}^{-1}\mathbf{U}^T\mathbf{b}$; the 0.006 added to each singular value and the halving after 3/5 (the guide says the last third) are the program's (`hysol.for`), and $s_j$, $\epsilon$ and 0.006 are those of the matrix as Hypoinverse scales it, with the origin-time column as above (no unit) and the spatial columns in s/km, not the s/m that distances in m give above. The step is then limited, in this order: a step above the model top is scaled as a whole to move up by the fraction `dzair` of the depth, a depth step larger than `dzmax` is scaled by `dzmax` / ($|\delta z|$ + `dzmax`), and a step longer than `dxmax` is scaled to that length. When the RMS exceeds its smallest value so far by more than `rback`, the last step is reversed by the fraction `bacfac` (further back-steps scale it by 1 − `bacfac`) [@klein2002, p. 108]. Iteration stops when the step is shorter than `dquit` or the RMS changes by less than `drqt`, once both weightings have started and the depth is free (or fixed for the event), or after `itrlim`, provided the RMS is less than `rback` above its smallest value.
 
 The weight of a reading is the product
 
@@ -43,27 +43,27 @@ $$
 w_k = c \, w_{\mathrm{code}} \, w_{\mathrm{sta}} \, w_S \, \tau\!\left( \frac{\Delta_k - a_1 D}{(a_2 - a_1) D} \right) \prod_{p=1}^{2} \tau\!\left( \frac{|r_k| - b_1 R_p}{(b_2 - b_1) R_p} \right), \qquad \tau(u) = \begin{cases} 1 & u \le 0 \\ \tfrac{1}{2} + \tfrac{1}{2}\cos(\pi u) & 0 < u \le 1 \\ 0 & u > 1 \end{cases}
 $$
 
-where $w_{\mathrm{code}}$ is the weight of the pick's weight code (`code_weights` for codes 0 to 3, by default 1, 0.75, 0.5 and 0.25; 0 for codes 4 to 9), $w_{\mathrm{sta}}$ the station weight, $w_S$ is `s_weight` for S and 1 for P [@klein2002, p. 58-59, 85]. The distance taper (`distance_weighting`, or `initial_distance_weighting` before it starts) has $D = \max(\Delta_{(2)}, \Delta_c)$, with $\Delta_{(2)}$ the second-smallest distinct distance (m) to a station with a weight code of 0 to 3 (the smallest if there is no second), $\Delta_c$ the minimum scale distance (m) and $a_1$, $a_2$ the taper start and end factors [@klein2002, p. 59]. The residual taper (`residual_weighting`) is applied twice per iteration: pass $p$ has $R_p = \max(\mathrm{RMS}_p, R_c)$, with $\mathrm{RMS}_p$ the weighted RMS (s) of the weights before that pass, $R_c$ the minimum RMS (s) and $b_1$, $b_2$ the factors [@klein2002, p. 60]. The factor $c$ scales the weights to a mean of 1 over the readings the residual taper kept (all readings before it starts), as the program does; the guide describes a mean square weight of 1 [@klein2002, p. 59]. seis assigns weight codes from the pick uncertainties with `weight_thresholds`.
+where $w_{\mathrm{code}}$ is the weight of the pick's weight code (`wtvals` for codes 0 to 3, by default 1, 0.75, 0.5 and 0.25; 0 for codes 4 to 9), $w_{\mathrm{sta}}$ the station weight, $w_S$ is `swt` for S and 1 for P [@klein2002, p. 58-59, 85]. The distance taper of `itrdis` works from that iteration on, that of `itrdi1` from its own, after `itrdis` on the stations that the first leaves at full weight. Each has $D = \max(\Delta_{(2)}, \Delta_c)$, with $\Delta_{(2)}$ the second-smallest distinct distance (m) to a station with a weight code of 0 to 3 (the smallest if there is no second), $\Delta_c$ the minimum scale distance (`full_weight_distance`, m; `discu1`) and $a_1$, $a_2$ the factors `disw1` and `disw2` (`disw11` and `disw21`) [@klein2002, p. 59]. The residual taper (from iteration `itrres`) is applied twice per iteration: pass $p$ has $R_p = \max(\mathrm{RMS}_p, R_c)$, with $\mathrm{RMS}_p$ the weighted RMS (s) of the weights before that pass, $R_c$ the minimum RMS (`rmscut`, s) and $b_1$, $b_2$ the factors `rmsw1` and `rmsw2` [@klein2002, p. 60]. The factor $c$ scales the weights to a mean of 1 over the readings the residual taper kept (all readings before it starts), as the program does; the guide describes a mean square weight of 1 [@klein2002, p. 59]. seis assigns weight codes from the pick uncertainties with `weight_thresholds`.
 
-The RMS residual, minimised by the iterations and reported as `rms`, is [@klein2002, p. 107]
+The RMS residual, minimised by the iterations and reported as `standard_error`, is [@klein2002, p. 107]
 
 $$
 \mathrm{RMS} = \sqrt{ \frac{\sum_k (w_k r_k)^2}{\sum_k w_k^2} }
 $$
 
-The covariance of the origin time and hypocentre at the final location (`covariance`, ordered origin time, north, east, depth) is
+The covariance of the origin time and hypocentre at the final location, ordered origin time, north, east, depth, is
 
 $$
 \mathbf{C} = \sigma^2 \sum_j \frac{\mathbf{v}_j \mathbf{v}_j^T}{s_j^2 + \epsilon^2}, \qquad \sigma^2 = \sigma_r^2 + f \, \mathrm{RMS}^2 ,
 $$
 
-where $\sigma_r$ is `reading_error` (s) and $f$ is `rms_error_factor` [@klein2002, p. 110, 112]. The sum runs over every solved parameter; the $\epsilon^2$ term is the program's (the guide gives $\sigma^2 \mathbf{V}\mathbf{S}^{-2}\mathbf{V}^T$), and a parameter not solved for (a held depth) gets the placeholder variance 999 km². $\mathbf{C}$ is computed in s and km; seis returns it in s and m, each spatial row and column scaled by 1000. ERH and ERZ (`erh`, `erz`) are the largest horizontal and vertical projections of the principal standard errors:
+where $\sigma_r$ is `reading_error` (s) and $f$ is `ercof` [@klein2002, p. 110, 112]. The sum runs over every solved parameter; the $\epsilon^2$ term is the program's (the guide gives $\sigma^2 \mathbf{V}\mathbf{S}^{-2}\mathbf{V}^T$), and a parameter not solved for (a held depth) gets the placeholder variance 999 km². ERH and ERZ are the largest horizontal and vertical projections of the principal standard errors:
 
 $$
 \mathrm{ERH} = \max_i L_i \sqrt{e_{i,x}^2 + e_{i,y}^2}, \qquad \mathrm{ERZ} = \max_i L_i \, |e_{i,z}| , \qquad L_i = \min\!\left(\sqrt{\lambda_i}, 99\ \mathrm{km}\right),
 $$
 
-where $\lambda_i$ (m²) and the unit vectors $\mathbf{e}_i$ are the eigenvalues and eigenvectors of the spatial $3 \times 3$ block of $\mathbf{C}$ [@klein2002, p. 113]; $L_i$ are `error_axis_length`, and ERH and ERZ are also capped at 99 000 m (Hypoinverse's 99 km). seis records ERZ as a one-standard-deviation uncertainty (confidence level 68.27), and ERH without a level, which means the same: of a horizontal uncertainty, 68.27 % would be 1.5 standard deviations.
+where $\lambda_i$ (m²) and the unit vectors $\mathbf{e}_i$ are the eigenvalues and eigenvectors of the spatial $3 \times 3$ block of $\mathbf{C}$ [@klein2002, p. 113]; ERH and ERZ are also capped at 99 000 m (Hypoinverse's 99 km). seis records ERZ as a one-standard-deviation uncertainty (confidence level 68.27), and ERH without a level, which means the same: of a horizontal uncertainty, 68.27 % would be 1.5 standard deviations.
 
 Where seis departs from this (precision, defaults, the guard on iterations): [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-hypoinverse/PORTING.md).
 
@@ -81,7 +81,7 @@ The compiled original (`hyp2000`, built from the distributed source) is the refe
 
 Main tolerances, set by the original's file precision and single-precision arithmetic:
 
-| Quantity | Default | `legacy_hypoinverse141` |
+| Quantity | `hypo.locate` | `hypo.legacy.locate` |
 |---|---|---|
 | Epicenter | 100 m | 50 m |
 | Depth below the model top | 100 m | 100 m |
@@ -91,7 +91,7 @@ Main tolerances, set by the original's file precision and single-precision arith
 
 A few events per case take another branch of a discrete decision (a ray branch at a crossover distance, a singular value at the `eigtol` cutoff, a depth trapped at a layer top) and are accepted only under stated rules. The full tolerance table, the rules and the last run's counts are in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-hypoinverse/PORTING.md).
 
-The convergence test is one of these decisions. When the depth is poorly resolved, the RMS changes little from one iteration to the next, and from the fifth iteration, once the depth is free or fixed, the first iteration that changes it by less than `min_rms_change` (0.001 s), or steps less than `min_adjustment`, ends the location. The rounding of the trial and the model to the original's files, or the default mode's exact travel times and azimuths, can move that iteration, and so the hypocenter and origin time, by more than 100 m and 0.015 s: in the case studies [Delta](../case-studies/delta-waveforms-to-catalog.qmd) and [Bingham Canyon](../case-studies/bingham-canyon-detection.qmd) the two stopped up to 170 m and 0.13 s apart. On the files the original read in both studies, legacy mode stops where the original does; on other events it can stop at another iteration, because a travel time in the original's single precision can lie on the other side of a hundredth of a second from the one in double precision, and both are truncated (PORTING.md, "Reference inputs and the stop test").
+The convergence test is one of these decisions. When the depth is poorly resolved, the RMS changes little from one iteration to the next, and from the fifth iteration, once the depth is free or fixed, the first iteration that changes it by less than `drqt` (0.001 s), or steps less than `dquit`, ends the location. The rounding of the trial and the model to the original's files, or the default mode's exact travel times and azimuths, can move that iteration, and so the hypocenter and origin time, by more than 100 m and 0.015 s: in the case studies [Delta](../case-studies/delta-waveforms-to-catalog.qmd) and [Bingham Canyon](../case-studies/bingham-canyon-detection.qmd) the two stopped up to 170 m and 0.13 s apart. On the files the original read in both studies, legacy mode stops where the original does; on other events it can stop at another iteration, because a travel time in the original's single precision can lie on the other side of a hundredth of a second from the one in double precision, and both are truncated (PORTING.md, "Reference inputs and the stop test").
 
 ### The test event
 
@@ -102,63 +102,60 @@ The convergence test is one of these decisions. When the depth is poorly resolve
 #| code-summary: "Setup: locate testone"
 import os
 
-import numpy as np
-
 import seis.locate.hypoinverse as hypo
 
 os.chdir("../user-guide/data/hypoinverse")
-data, lines = hypo.io.read_inputs("testone.sta", "testone.phs", delays="testone.del")
-_, crh = hypo.io.read_crh("gey.crh")
-out = hypo.locate_arrays(
-    **data,
-    p_model=crh,
+catalog, stations, delays = hypo.io.read_inputs(
+    "testone.sta", "testone.phs", delays="testone.del"
+)
+one = hypo.locate(
+    catalog,
+    stations,
+    "gey.crh",
+    delays=delays,
+    start_from="station",
     vp_vs_ratio=1.78,
-    residual_weighting=(4, 0.1, 2, 3),
-    distance_weighting=(4, 15000, 3.5, 7),
-    initial_distance_weighting=(1, 50000, 3, 6),
-    code_weights=(1, 0.5, 0.2, 0.1),
+    full_weight_distance=15000.0,
+    settings={
+        "disw1": 3.5, "disw2": 7.0, "itrdi1": 1, "rmscut": 0.1, "rmsw1": 2.0,
+        "wtvals": (1.0, 0.5, 0.2, 0.1),
+    },
 )
 os.chdir("../../../about")
 ```
 
 ```{python}
-print(f"{out['latitude'][0]:.3f} {out['longitude'][0]:.3f}")
+(row,) = hypo.origin_table(one).query("preferred").itertuples()
+print(f"{row.latitude:.3f} {row.longitude:.3f}")
 print(
-    f"depth {out['depth'][0]:.0f} m below sea level"
-    f" = model depth {out['model_depth'][0]:.0f} m"
-    f" - depth datum {out['depth_datum'][0]:.0f} m"
+    f"depth {row.depth:.0f} m below sea level = model depth {row.model_depth:.0f} m"
+    f" - depth datum {row.depth_datum:.0f} m"
 )
-print(f"quality {out['quality'][0].as_py()}, remark {out['remark'][0].as_py()!r}")
+print(f"quality {row.quality}, remark {row.remark!r}")
 ```
 
-Hypoinverse 1.41 (the version that heads `testone.prt`, run in April 2016; the `readme` still describes an earlier 1.40 run) gives 38°48.82′ N, 122°48.97′ W, quality A and no remark in `testone.sum2`, and in `testone.arc` the same model depth to the file's 10 m precision (2.45 km), with a 710 m datum and 1.74 km below sea level. The depth of a HYPO71 summary such as `testone.sum2` is the model depth (with Hypoinverse's default `GEO F`; `GEO T` prints the depth below sea level).
+Hypoinverse 1.41 (the version that heads `testone.prt`, run in April 2016; the `readme` still describes an earlier 1.40 run) gives 38°48.82′ N, 122°48.97′ W, quality A and no remark in `testone.sum2`, and in `testone.arc` the same model depth to the file's 10 m precision (2.45 km), with a 710 m datum and 1.74 km below sea level. The depth of a HYPO71 summary such as `testone.sum2` is the model depth (with Hypoinverse's default `GEO F`; with `GEO T` it is the depth below sea level).
 
-The weights and RMS follow Hypoinverse's definitions: `pick_weight` is each reading's final weight, scaled to a mean of 1 over the readings the residual weighting kept; `n_weighted` counts readings with a final weight above 0.1; `rms` is the weighted RMS of the residuals:
-
-```{python}
-w, r = out["pick_weight"], out["pick_residual"]
-print(out["n_weighted"][0], np.sum(w > 0.1))
-print(f"{out['rms'][0]:.6f} {np.sqrt(np.sum((w * r) ** 2) / np.sum(w**2)):.6f}")
-```
+The weight of an arrival is Hypoinverse's final weight, scaled to a mean of 1 over the readings that the residual weighting kept.
 
 ## Differences from the original
 
 - **Precision:** double throughout; no truncation of travel times (0.01 s), azimuths (1°), station coordinates (0.01 min) or the datum (1 m). Truncated times bias residuals by about 0.005 s.
-- **Bugs fixed:** CRL models shifted by the reference elevation, CRT depth interpolation testing the distance grid, the layered direct-ray search stopping at the midpoint of a wide bracket, the same search taking a nearly horizontal trial ray that comes up beyond the station for the station's own (early, with a takeoff angle near 90°, for a source on a layer top or a few metres below it), an azimuth of 0 for a station due north or south, and layered travel times for a source in a layer whose lower neighbour has the same velocity (a division by zero: the original's times there can be early and independent of depth). seis merges adjacent layers of equal velocity into one, in legacy mode too, so `legacy_hypoinverse141` does not reproduce the original on such a model.
-- **Robustness:** no array limits (the original reads only the first 20 layers of a CRH model and ignores the rest); bad data or an uncomputable travel time fails one event, not the run; iterations always end (a guard 100 iterations after `max_iterations`).
+- **Bugs fixed:** CRL models shifted by the reference elevation, CRT depth interpolation testing the distance grid, the layered direct-ray search stopping at the midpoint of a wide bracket, the same search taking a nearly horizontal trial ray that comes up beyond the station for the station's own (early, with a takeoff angle near 90°, for a source on a layer top or a few metres below it), an azimuth of 0 for a station due north or south, and layered travel times for a source in a layer whose lower neighbour has the same velocity (a division by zero: the original's times there can be early and independent of depth). seis merges adjacent layers of equal velocity into one, in `hypo.legacy.locate` too, so `hypo.legacy.locate` does not reproduce the original on such a model.
+- **Robustness:** no array limits (the original reads only the first 20 layers of a CRH model and ignores the rest); bad data or an uncomputable travel time fails one event, not the run; iterations always end (a guard 100 iterations after `itrlim`).
 - **Added:** several trial depths per call; independent P and S station `delays` (with a separate S model the original locates S readings with the P delays), named by station code or `NET.STA` as NonLinLoc's, a station not among the stations raising `ValueError`; networks across the antimeridian; both the depth below sea level and the model depth are reported (no `GEO` switch).
-- **Trial depths near a layer top:** a free trial depth within 200 m of a layer top, also one from an event's own origin, starts 500 m below it; of two such tops the deeper one counts. If the layer there is thinner than 1 km, the start is below the next top instead (once), or in the middle of the next layer if that is thin too. Hypoinverse starts at the trial depth itself, where rays to distant stations may have no depth derivative, so that the depth never moves. `legacy_hypoinverse141` and fixed depths start as given.
-- **A second look at free depths:** the iterations can stop at a depth kilometres wrong, as the original's do: of 20 events at depths up to 300 m with noisy picks, both programs placed the median event more than 8 km too deep. `locate` starts each event again 500 m and 12 km below the model top and gives a `PoorFitWarning` where one of them ends more than 1 km away with an RMS lower by a fifth; the result stays Hypoinverse's ([why](#one-start-or-three)). The two starts take about twice the time of the location itself, a tenth or less of a call.
+- **Trial depths near a layer top:** a free trial depth within 200 m of a layer top, also one from an event's own origin, starts 500 m below it; of two such tops the deeper one counts. If the layer there is thinner than 1 km, the start is below the next top instead (once), or in the middle of the next layer if that is thin too. Hypoinverse starts at the trial depth itself, where rays to distant stations may have no depth derivative, so that the depth never moves. `hypo.legacy.locate` and fixed depths start as given.
+- **Where an event starts:** at the epicentre, time and depth of its origin in the catalog; one without an epicentre starts below its earliest station, as in the original. An origin above the model top, which hangs at the mean elevation of the closest stations, is no error: a free depth starts at 5000 m and a fixed one is held at the top. In mountains and in catalogs with depths above sea level such origins are common: 73 of the 121 events of the [Green River study](../case-studies/green-river-wyoming.qmd), none of 2,662 around Trona, California.
 - **Station elevation:** each channel is given the elevation of its sensor, the inventory's elevation less its burial depth, in the channel's epoch at the pick time (see [Stations](../user-guide/basics.qmd#stations)); the depth datum is computed from these elevations.
-- **Defaults:** `seis.locate.hypoinverse.DEFAULTS` differs from Hypoinverse's (`hypo.HYPOINVERSE_DEFAULTS`) in `trial_depth` (5000 m for events without a depth, not 7000 m) and `reading_error` (0.10 s, not 0.15 s).
-- **Pick weights:** uncertainties follow seis's shared rule (the uncertainty, else the mean of both bounds, else the one given, converted from its confidence level to one standard deviation); picks with an infinite or negative uncertainty are left out with a warning; `weight_thresholds` must be 1 to 4 finite, non-negative, increasing values. ERZ is recorded at the one-sigma confidence level (68.27), ERH without a level; a held or unsolved depth or epicentre, which Hypoinverse gives its placeholder error of 31.61 km (a variance of 999 km²), gets no uncertainty in the catalog (the raw value stays in the result table).
-- `legacy_hypoinverse141=True` restores the truncation, rounding and four travel-time bugs.
+- **Defaults:** Hypoinverse's, but for the trial depth (5000 m for events without a depth, not 7000 m) and `reading_error` (0.10 s, not 0.15 s).
+- **Pick weights:** uncertainties follow seis's shared rule (the uncertainty, else the mean of both bounds, else the one given, converted from its confidence level to one standard deviation); picks with an infinite or negative uncertainty are left out with a warning; `weight_thresholds` must be 1 to 4 finite, non-negative, increasing values. ERZ is recorded at the one-sigma confidence level (68.27), ERH without a level; a held or unsolved depth or epicentre, which Hypoinverse gives its placeholder error of 31.61 km (a variance of 999 km²), gets no uncertainty in the catalog.
+- `hypo.legacy.locate` restores the truncation, rounding and four travel-time bugs.
 
 Each difference, with the original routine and the test that shows it: [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-hypoinverse/PORTING.md).
 
 ### One start or three {#one-start-or-three}
 
-One start stays the default, as in the original, because the lowest RMS of three moves well located events too and is not always the better depth: with velocities 5 % too high it spoils 13 depths and repairs 1. The table compares the default start (5000 m) with the lowest RMS of starts at 500, 5000 and 12 000 m. *Moved* counts the events whose depth changes by more than 2 km, *bad* those more than 2 km wrong from one start, *repaired* the bad ones that three starts bring within 1 km of the truth, and *spoiled* those within 1 km from one start that three take more than 2 km away.
+The iterations can stop at a depth kilometres wrong, as the original's do: of 20 events at depths up to 300 m with noisy picks, both programs placed the median event more than 8 km too deep. A single start stays the default, as in the original, because the lowest RMS of three moves well located events too and is not always the better depth: with velocities 5 % too high it spoils 13 depths and repairs 1. The table compares the default start (5000 m) with the lowest RMS of starts at 500, 5000 and 12 000 m. *Moved* counts the events whose depth changes by more than 2 km, *bad* those more than 2 km wrong from one start, *repaired* the bad ones that three starts bring within 1 km of the truth, and *spoiled* those within 1 km from one start that three take more than 2 km away.
 
 The data are made up, 60 events for each row: three networks of 14 stations within 40 km and 20 events each, at depths of 3.5 to 18 km, P and S times in a model of five layers, with noise of 0.05 s (P) and 0.1 s (S) unless stated.
 
@@ -176,33 +173,34 @@ The data are made up, 60 events for each row: three networks of 14 stations with
 | Vp/Vs of 1.68 for a true 1.75 | 12 | 41 | 1 | 2 |
 | 12 more cases together (720 events): few stations, P only, other wrong models, station delays, outliers | 115 | 282 | 28 | 21 |
 
-In a real catalog, some 120 events of the [Green River study](../case-studies/green-river-wyoming.qmd), Wyoming, with the picks of the University of Utah Seismograph Stations, whose true depths are not known, 33 to 47 events move by more than 2 km, depending on `distance_weighting` and `use_catalog_trial`. Three starts take the location itself from 3.5 to 4.9 ms there to 9.5 to 11.2 ms, in a call of 127 to 160 ms.
+In a real catalog, some 120 events of the [Green River study](../case-studies/green-river-wyoming.qmd), Wyoming, with the picks of the University of Utah Seismograph Stations, whose true depths are not known, 33 to 47 events move by more than 2 km, depending on `full_weight_distance` and `start_from`. Three starts take the location itself from 3.5 to 4.9 ms there to 9.5 to 11.2 ms, in a call of 127 to 160 ms.
+
+A warning for events that another start fits better (one at 500 m or 12 km that ends more than 1 km away with an RMS lower by a fifth) would not help on real data. In the right model it names every misplaced event at 20 to 300 m and no other. But of the 26 events it names among 2,657 around Trona, the start with the lowest RMS is farther from the network's own depth in 21, and in 6 of 7 near La Habra. With velocities 5 % too high it is farther from the truth in 189 of the 193 it names among 500 events at depths up to 3 km.
 
 ## Controls of the original
 
-Hypoinverse's commands and the keywords that replace them (lengths in m, not km):
+Hypoinverse's commands and what replaces them (lengths in m, not km). The settings are described [in the guide](../user-guide/hypoinverse.qmd#settings).
 
-| Keyword | Command | Note |
+| Command | Options | Settings |
 |---|---|---|
-| `trial_depth`, `fix_depth` | `ZTR` | Trial depth and its fix flag. |
-| `min_picks` | `MIN` | |
-| `vp_vs_ratio`, `s_offset` | `POS` (`POSB`, `PSM`) | |
-| `s_velocity_model` | `SAL` | |
-| `use_catalog_trial` | trial in the phase file | Epicentre and time, and the depth without `trial_depth`, which in Hypoinverse counts only for events without a depth. |
-| `reading_error` | `ERR` | |
-| `rms_error_factor` | `ERC` | |
-| `distance_weighting` | `DIS` | (start iteration, minimum scale distance, taper start, taper end) |
-| `initial_distance_weighting` | `DI1` | |
-| `residual_weighting` | `RMS` | |
-| `keep_weak_events` | `JUN` | |
-| `s_weight` | `SWT` | |
-| `code_weights` | `WET` | |
-| `min_datum_elevation` | `GEO` (`IELMIN`) | |
-| `max_iterations`, `min_adjustment`, `min_rms_change` | `CON` | |
-| `dxfix`, `dzmax`, `dzair`, `damp`, `eigtol`, `rback`, `bacfac`, `dxmax`, `d2far` | `DAM` | |
-| `weight_thresholds`, `legacy_hypoinverse141` | none | |
+| `ZTR` | `trial_depths`, `fix_depth` | |
+| `MIN` | `min_picks` | |
+| `POS` | `vp_vs_ratio` | |
+| `PSM` (ratio and constant of one model) | `vp_vs_ratio` | `posb` |
+| `SAL` | `s_velocity_model` | |
+| `DEL` | `delays` | |
+| `H71`, trials in the phase file | `start_from` | |
+| `ERR`, `ERC` | `reading_error` | `ercof` |
+| `DIS` | `full_weight_distance` | `itrdis`, `disw1`, `disw2` |
+| `DI1` | | `itrdi1`, `discu1`, `disw11`, `disw21` |
+| `RMS` | | `itrres`, `rmscut`, `rmsw1`, `rmsw2` |
+| `JUN` | | `ljunk` |
+| `WET`, `SWT` | | `wtvals`, `swt` |
+| `GEO` | | `ielmin` |
+| `CON` | | `itrlim`, `dquit`, `drqt` |
+| `DAM` | | `dxfix`, `dzmax`, `dzair`, `damp`, `eigtol`, `rback`, `bacfac`, `dxmax`, `d2far` |
 
-The reference wrapper's `commands`, `workdir` and `timeout` raise `TypeError` in `seis.locate.hypoinverse.locate`.
+In Hypoinverse the trial depth of `ZTR` counts only for events without a depth in the phase file; `trial_depths` counts for all.
 
 ## Licence and attribution
 

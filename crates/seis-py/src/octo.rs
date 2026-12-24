@@ -457,7 +457,6 @@ fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     d.set_item("association_cutoff_distance", py.None())?;
     d.set_item("location_cutoff_distance", py.None())?;
     d.set_item("delta", 1000.0)?;
-    d.set_item("solver", "plfd")?;
     Ok(d)
 }
 

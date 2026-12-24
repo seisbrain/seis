@@ -314,10 +314,12 @@ pub fn trial_datums(
 }
 
 /// Ordering of candidate solutions from different trial depths: usable
-/// status first, then the smallest RMS.
+/// solutions first (one stopped far from the stations is none), then the
+/// smallest RMS.
 fn rank(loc: &Location) -> (u8, f64) {
     let s = match loc.status {
-        Status::Located => 0,
+        Status::Located if !loc.stopped_far => 0,
+        Status::Located => 1,
         Status::TooFewReadings => 1,
         _ => 2,
     };
@@ -1117,6 +1119,17 @@ mod tests {
     use super::*;
     use crate::model::{LayeredModel, VelocityModel};
     use proptest::prelude::*;
+
+    #[test]
+    fn a_solution_stopped_far_away_ranks_behind_a_usable_one() {
+        let of = |stopped_far, rms| Location {
+            stopped_far,
+            rms,
+            ..Location::failed(Status::Located, 5.0, 1)
+        };
+        assert!(rank(&of(false, 0.3)) < rank(&of(false, 0.4)));
+        assert!(rank(&of(false, 0.3)) < rank(&of(true, 0.01)));
+    }
 
     #[test]
     fn quality_letters() {

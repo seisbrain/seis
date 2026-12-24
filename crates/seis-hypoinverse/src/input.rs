@@ -297,9 +297,7 @@ impl Picks<'_> {
 /// given": the location then starts below the station with the earliest
 /// weighted P, 2 s before that arrival, at the configured trial depths
 /// (`hytrl.for`). The trial origin time also sets the event's time window
-/// (see [`PHASE_WINDOW_MINUTES`]). (The seis reference wrapper gives a
-/// trial, from the catalog origin or the earliest pick, only with
-/// `use_catalog_trial`; otherwise it starts as described here.)
+/// (see [`PHASE_WINDOW_MINUTES`]).
 #[derive(Debug, Clone, Copy)]
 pub struct Trials<'a> {
     /// Trial latitude (degrees north).

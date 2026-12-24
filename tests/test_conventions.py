@@ -364,7 +364,7 @@ def array_runs():
     return [
         (
             "hypoinverse",
-            "seis.locate.hypoinverse.core.locate_arrays",
+            "seis._seis.hypoinverse.locate",
             hypo.locate,
             None,
         ),

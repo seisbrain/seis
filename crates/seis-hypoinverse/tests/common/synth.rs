@@ -114,6 +114,7 @@ fn header(t: f64, lat: f64, lon: f64, depth: f64, id: i64) -> ArchiveHeader {
         n_valid: 0,
         crust_model: String::new(),
         event_id: id,
+        depth_type: ' ',
         datum: 0.0,
         geoid_depth: 0.0,
     }

@@ -46,9 +46,7 @@ lengths in m and times in s. Give only those that you change; the
 [guide](../user-guide/octo.qmd#settings) says what each one does.
 """
 
-#: The settings of a travel-time table that `associate()` computes, and of the
-#: travel times, which the association itself doesn't take.
-_TABLE_SETTINGS = ("delta", "solver")
+#: The settings of the travel times, which the association itself doesn't take.
 _MODEL_SETTINGS = (
     "tolerance",
     "association_cutoff_distance",
@@ -158,11 +156,11 @@ def run(
         velocity_model = _checked_1d(velocity_model, "Octo", THREE_D_ALTERNATIVE)
     unused, given = (), ""
     if isinstance(velocity_model, StationTables):
-        unused = (*_TABLE_SETTINGS, "location_cutoff_distance")
+        unused = ("delta", "location_cutoff_distance")
         given = "station tables"
     elif not isinstance(velocity_model, pd.DataFrame):
         velocity_model = constant_velocities(velocity_model)
-        unused, given = _TABLE_SETTINGS, "constant velocities"
+        unused, given = ("delta",), "constant velocities"
     settings = check_settings(settings, SETTINGS, unused, given)
     if not settings.get("exponential_edt"):
         check_settings(settings, SETTINGS, ("edt_pick_std",), "exponential_edt False")
@@ -170,7 +168,7 @@ def run(
     each("settings: min_pick_fraction", fraction, fraction <= 1, "must be at most 1")
     travel = {k: settings.pop(k) for k in _MODEL_SETTINGS if k in settings}
     travel = {"tolerance": SETTINGS["tolerance"], **travel}
-    table = {k: settings.pop(k, SETTINGS[k]) for k in _TABLE_SETTINGS}
+    delta = settings.pop("delta", SETTINGS["delta"])
     time_before = settings.pop("time_before", None)
     params = options | settings
     # Bad values fail before the picks are read.
@@ -189,7 +187,7 @@ def run(
         model = velocity_model.model(places["key"], **travel)
     elif isinstance(velocity_model, pd.DataFrame):
         deepest = depth_range[1] + 2 * margin
-        model = _table_model(velocity_model, reach, deepest, table, travel)
+        model = _table_model(velocity_model, reach, deepest, delta, travel)
         _check_search_top(model.datum, depth_range[0], depth)
     else:
         model = TravelTimeModel.homogeneous(*velocity_model, **travel)
@@ -239,7 +237,7 @@ def run(
 
 
 def _table_model(
-    model: pd.DataFrame, reach: float, deepest: float, table: dict, travel: dict
+    model: pd.DataFrame, reach: float, deepest: float, delta: float, travel: dict
 ) -> TravelTimeModel:
     """
     The travel times of a 1D model in a table, for distances up to ``reach``
@@ -249,9 +247,7 @@ def _table_model(
     """
     top = min(float(model["depth"].iloc[0]), 0.0)
     return TravelTimeModel.table(
-        eikonal_table(
-            model, table["delta"], reach, deepest - top, solver=table["solver"], top=top
-        ),
+        eikonal_table(model, delta, reach, deepest - top, top=top),
         datum=top,
         surface_p_velocity=float(velocity_at(model, top, "P")),
         surface_s_velocity=float(velocity_at(model, top, "S")),

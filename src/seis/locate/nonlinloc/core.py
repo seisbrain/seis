@@ -1623,7 +1623,7 @@ def locate(
     # parameters first, so errors come before any work on the catalog
     params = DEFAULTS.collect(locals(), _CATALOG_KEYWORDS)
     delays = DEFAULTS.value("delays", params.pop("delays", None))
-    station_delays = _delays.check_delays(delays)
+    station_delays = _delays.check_delays(delays, vp_vs_ratio)
     _check_octree(octree)
     _check_sigma_time(sigma_time, method, gau2)
     T.check_input(catalog)

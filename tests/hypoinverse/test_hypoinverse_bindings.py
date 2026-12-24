@@ -3,8 +3,10 @@ formats, fuzzing and thread-count determinism."""
 
 from __future__ import annotations
 
+import io
 import os
 import sys
+import warnings
 from contextlib import suppress
 from functools import partial
 from pathlib import Path
@@ -20,24 +22,22 @@ from hypothesis.extra.numpy import arrays
 from obspy import UTCDateTime
 from seis._seis import common
 from seis._seis import hypoinverse as _hyp
-from shared import run_with_threads, slow, written
+from shared import run_with_threads, written
 
 import seis.locate.hypoinverse as hp
 from seis.io._source import text_arrays
-from seis.locate.hypoinverse import CrustModel, locate_arrays
+from seis.locate.hypoinverse import SETTINGS, CrustModel, _catalog
 from seis.test import assert_runs_on_seis_pool
 
 TESTONE = Path(__file__).parents[2] / "vendor" / "hypoinverse" / "testone"
 
 
-def test_layered_model_reaches_rust_without_a_copy(monkeypatch):
-    """``layered_model`` gives Rust the vp and vs buffers of the checked model
+def test_crust_model_reaches_rust_without_a_copy(monkeypatch):
+    """``crust_model`` gives Rust the vp and vs buffers of the checked model
     (its layer tops below the model top are a new array)."""
     from types import SimpleNamespace
 
-    from seis.core import velocity
     from seis.core.velocity import layered_model
-    from seis.locate.hypoinverse import _catalog
 
     vp, vs = [5000.0, 6000.0, 6600.0], [2900.0, 3500.0, 3800.0]
     model = layered_model([-1000.0, 4000.0, 15000.0], vp, vs)
@@ -49,8 +49,8 @@ def test_layered_model_reaches_rust_without_a_copy(monkeypatch):
 
     proxy = SimpleNamespace(CrustModel=SimpleNamespace(layered=layered))
     monkeypatch.setattr(_catalog, "_hyp", proxy)
-    monkeypatch.setattr(velocity, "check_layered_model", lambda model: model)
-    p, s = hp.layered_model(model, "P"), hp.layered_model(model, "S")
+    monkeypatch.setattr(_catalog, "check_layered_model", lambda model: model)
+    p, s = (_catalog.crust_model(model, wave) for wave in "PS")
     assert p.parameters()["velocity"].tolist() == vp
     assert s.parameters()["velocity"].tolist() == vs
     (vp, top_p), (vs, top_s) = seen
@@ -103,16 +103,14 @@ def test_inputs_are_not_copied():
     data.update(
         station_p_delay=np.zeros(12),
         station_s_delay=np.zeros(12),
-        station_weight=np.ones(12),
         station_site=np.arange(12),
         trial_latitude=np.full(n, np.nan),
         trial_longitude=np.full(n, np.nan),
         trial_model_depth=np.full(n, np.nan),
         trial_origin_time=np.full(n, np.nan),
-        trial_fix=np.zeros(n, dtype=np.int64),
     )
     s_model = layered()
-    out = locate_arrays(
+    out = _hyp.locate(
         **data, p_model=model, s_model=s_model, _debug_input_addresses=True
     )
     seen = out.pop("_input_addresses")
@@ -121,13 +119,16 @@ def test_inputs_are_not_copied():
         assert seen[key] == a.ctypes.data, key
     assert (out["status"] == 0).all()
     # A copied model would have a new address on every call.
-    again = locate_arrays(
+    again = _hyp.locate(
         **data, p_model=model, s_model=s_model, _debug_input_addresses=True
     )["_input_addresses"]
     assert (again["p_model"], again["s_model"]) == (seen["p_model"], seen["s_model"])
     assert seen["p_model"] != seen["s_model"]
     ratio = _hyp.locate(
-        **exact_picks(model, EVENTS), p_model=model, _debug_input_addresses=True
+        **exact_picks(model, EVENTS),
+        p_model=model,
+        vp_vs_ratio=1.73,
+        _debug_input_addresses=True,
     )
     assert ratio["_input_addresses"]["p_model"] == seen["p_model"]
     assert "s_model" not in ratio["_input_addresses"]
@@ -140,23 +141,27 @@ def test_misaligned_and_odd_strides_are_rejected():
     packed["t"] = data["pick_time"]
     assert packed["t"].strides[0] % 8 != 0
     with pytest.raises(ValueError, match="ascontiguousarray"):
-        _hyp.locate(**dict(data, pick_time=packed["t"]), p_model=model)
+        _hyp.locate(
+            **dict(data, pick_time=packed["t"]), p_model=model, vp_vs_ratio=1.73
+        )
     raw = np.zeros(8 * 12 + 1, dtype=np.uint8)
     unaligned = raw[1:].view(np.float64)
     assert not unaligned.flags.aligned
     with pytest.raises(ValueError, match="ascontiguousarray"):
-        _hyp.locate(**dict(data, station_elevation=unaligned), p_model=model)
+        _hyp.locate(
+            **dict(data, station_elevation=unaligned), p_model=model, vp_vs_ratio=1.73
+        )
     with pytest.raises(ValueError, match="ascontiguousarray"):
         model.ray(unaligned, unaligned, unaligned)
     # Broadcast inputs are views without memory; their counts are bounded.
     huge = np.broadcast_to(np.float64(1.0), (10**8,))
     with pytest.raises(ValueError, match=r"broadcast inputs: .*, got 100000000"):
         model.ray(huge, huge, huge)
-    with pytest.raises(ValueError, match="must be at most"):
-        _hyp.distance_azimuth(huge, huge, huge, huge)
     offsets = np.broadcast_to(np.int64(0), (10**8,))
     with pytest.raises(ValueError, match="must be at most"):
-        _hyp.locate(**dict(data, event_offsets=offsets), p_model=model)
+        _hyp.locate(
+            **dict(data, event_offsets=offsets), p_model=model, vp_vs_ratio=1.73
+        )
     with pytest.raises(ValueError, match="must be at most"):
         _hyp.write_delays(["A"], ["B"], huge)
     # The km copies of metre inputs are bounded before they are made.
@@ -176,36 +181,9 @@ def test_misaligned_and_odd_strides_are_rejected():
     with pytest.raises(
         ValueError, match=r"length of trial_model_depth: must be at most"
     ):
-        _hyp.locate(**dict(data, trial_model_depth=huge), p_model=model)
-
-
-def test_real_arrays_are_not_limited():
-    # Only broadcast inputs are limited (common.MAX_ROWS): real arrays
-    # already hold memory in proportion to the outputs. 10 000 001 rows
-    # were refused before the migration (the pick limit).
-    n = 10_000_001
-    x = np.full(n, 38.0)
-    dist, az = _hyp.distance_azimuth(x, x, x, x)
-    assert len(dist) == n and not dist.any() and not az.any()
-    # A broadcast input of the same length is within common.MAX_ROWS.
-    one = np.broadcast_to(np.float64(38.0), (n,))
-    assert len(_hyp.distance_azimuth(x, one, x, one)[0]) == n
-
-
-@slow  # needs 0.8 GB
-def test_real_arrays_beyond_max_rows_are_accepted():
-    # common.rows_checked limits the rows only when no input stores them: a
-    # real array of MAX_ROWS + 1 rows is accepted, alone or with broadcast
-    # inputs, and only broadcast inputs of that length are refused.
-    n = common.MAX_ROWS + 1
-    x = np.full(n, 38.0)
-    dist, az = _hyp.distance_azimuth(x, x, x, x)
-    assert len(dist) == len(az) == n
-    del dist, az
-    one = np.broadcast_to(np.float64(38.0), (n,))
-    assert len(_hyp.distance_azimuth(x, one, one, one)[0]) == n
-    with pytest.raises(ValueError, match=f"broadcast inputs: .*, got {n}"):
-        _hyp.distance_azimuth(one, one, one, one)
+        _hyp.locate(
+            **dict(data, trial_model_depth=huge), p_model=model, vp_vs_ratio=1.73
+        )
 
 
 def test_offset_errors_name_the_argument():
@@ -216,7 +194,11 @@ def test_offset_errors_name_the_argument():
         ValueError,
         match=rf"event_offsets\[\d+\]: must be the number of rows {n}, got {n + 1}",
     ):
-        _hyp.locate(**dict(data, event_offsets=np.array([0, n + 1])), p_model=model)
+        _hyp.locate(
+            **dict(data, event_offsets=np.array([0, n + 1])),
+            p_model=model,
+            vp_vs_ratio=1.73,
+        )
 
 
 def owns_nothing(out: dict):
@@ -266,18 +248,12 @@ def test_text_is_arrow_and_round_trips():
 def test_outputs_are_moved_not_copied():
     model = layered()
     data = exact_picks(model, EVENTS)
-    out = _hyp.locate(**data, p_model=model)
-    assert len(out) == 37
+    out = _hyp.locate(**data, p_model=model, vp_vs_ratio=1.73)
+    assert len(out) == 26
     owns_nothing(out)
     owns_nothing(model.ray(np.ones(3), np.ones(3), np.zeros(3)))
-    owns_nothing(dict(enumerate(_hyp.distance_azimuth(*[np.zeros(2)] * 4))))
     owns_nothing(_hyp.read_archive((TESTONE / "testone.arc").read_text()))
     assert out["quality"].type == pa.large_string()
-    low = locate_arrays(**data, p_model=model)
-    # The binding's letters, passed on as its pyarrow strings.
-    assert low["quality"].type == pa.large_string()
-    residual = low["pick_residual"]
-    assert residual.flags.owndata is False and residual.base is not None
 
 
 def test_strided_inputs_match_contiguous():
@@ -288,8 +264,8 @@ def test_strided_inputs_match_contiguous():
         doubled = np.repeat(a, 2)
         strided[key] = doubled[::2]
         assert not strided[key].flags.c_contiguous or len(a) < 2
-    a = _hyp.locate(**data, p_model=model, **TIGHT)
-    b = _hyp.locate(**strided, p_model=model, **TIGHT)
+    a = _hyp.locate(**data, p_model=model, vp_vs_ratio=1.73, **TIGHT)
+    b = _hyp.locate(**strided, p_model=model, vp_vs_ratio=1.73, **TIGHT)
     for key in a:
         np.testing.assert_array_equal(a[key], b[key], err_msg=key)
 
@@ -362,21 +338,8 @@ def test_rays():
     # the derivatives are s/m: dt/dr at most the slowness of the fastest layer
     # passed, here the source layer's
     assert 0.0 < r["dtdr"][0] < 1.0 / 6000.0 + 1e-12
-    crl = CrustModel.linear_gradient(5000.0, 0.1, reference_elevation=1000.0)
-    one = np.ones(1)
-    legacy = crl.ray(one * 10000, one * 3000, one * 0, legacy_hypoinverse141=True)
-    shifted = crl.ray(one * 10000, one * 2000, one * 0)
-    assert legacy["time"][0] == shifted["time"][0]
     with pytest.raises(ValueError, match="depth has 3 elements but distance has 2"):
         m.ray(np.ones(2), np.ones(3), np.ones(2))
-    d, az = _hyp.distance_azimuth(
-        np.array([38.0]), np.array([-122.0]), np.array([38.1]), np.array([-122.0])
-    )
-    assert d[0] == pytest.approx(11100.0, abs=50.0) and az[0] == pytest.approx(
-        0.0, abs=1e-6
-    )
-    with pytest.raises(ValueError, match="longitude has 2 elements"):
-        _hyp.distance_azimuth(np.ones(1), np.ones(2), np.ones(1), np.ones(1))
 
 
 def test_model_errors_state_si_units():
@@ -414,56 +377,55 @@ def test_model_errors_state_si_units():
         ),
     ):
         with pytest.raises(ValueError, match=match):
-            _hyp.check_params(p_model=model, trial_depths=depths)
+            _hyp.check_params(p_model=model, vp_vs_ratio=1.73, trial_depths=depths)
 
 
 # Configuration.
 
 
+def _settings() -> dict:
+    """The defaults of the binding's settings."""
+    own = ("trial_depths", "vp_vs_ratio", "posb", "weight_thresholds")
+    return {k: v for k, v in _hyp.DEFAULTS.items() if k not in own}
+
+
 def test_settings():
-    c = _hyp.defaults()
-    h = _hyp.defaults(hypoinverse=True)
-    assert c["reading_error"] == 0.1 and h["reading_error"] == 0.15
-    assert c["distance_weighting"] == (4, 50000.0, 1.0, 3.0)
-    assert c["trial_depths"] == [5000.0] and c["dxfix"] == 7000.0
-    assert c["min_adjustment"] == 40.0 and c["d2far"] == 250000.0
-    assert {"dxfix", "d2far", "residual_weighting"} <= set(c)
+    c = _settings()
+    assert c["reading_error"] == 0.1 and c["dxfix"] == 7000.0
+    assert c["dquit"] == 40.0 and c["d2far"] == 250000.0
+    assert c["full_weight_distance"] == 50000.0
+    assert "legacy" not in _hyp.DEFAULTS
     model = layered()
     data = exact_picks(model, EVENTS[:1])
     # Every setting round-trips; None means the default.
-    out = _hyp.locate(**data, p_model=model, **c)
+    out = _hyp.locate(**data, p_model=model, vp_vs_ratio=1.73, **c)
     assert out["status"][0] == 0
-    out = _hyp.locate(**data, p_model=model, min_picks=None)
+    out = _hyp.locate(**data, p_model=model, vp_vs_ratio=1.73, min_picks=None)
     assert out["status"][0] == 0
-    out = _hyp.locate(**data, p_model=model, hypoinverse_defaults=True)
-    assert out["trial_depth"][0] == 7000.0
-    # The public preset, passed as keywords, is the binding's switch.
-    own = locate_arrays(**data, p_model=model, **hp.HYPOINVERSE_DEFAULTS)
-    assert set(own) == set(out)
-    for key in out:
-        np.testing.assert_array_equal(np.asarray(own[key]), np.asarray(out[key]))
+    assert out["trial_depth"][0] == 5000.0
     for settings_, match in (
         ({"damping": 3}, "unexpected keyword argument 'damping'"),
         ({"config": {}}, "unexpected keyword argument 'config'"),
     ):
         with pytest.raises(TypeError, match=match):
-            _hyp.locate(**data, p_model=model, **settings_)
+            _hyp.locate(**data, p_model=model, vp_vs_ratio=1.73, **settings_)
     for settings_, match in (
         ({"min_picks": "four"}, "min_picks"),
         ({"min_picks": 3}, "min_picks"),
-        ({"residual_weighting": (1, 2.0)}, "residual_weighting"),
+        ({"rmsw1": 3.0}, "rmsw1 and rmsw2"),
         ({"trial_depths": [1000.0, 2000.0], "fix_depth": True}, "fix"),
-        ({"max_iterations": 2**62}, "iteration"),
+        ({"itrlim": 2**62}, "itrlim"),
         ({"trial_depths": 5000.0}, "trial_depths"),
         ({"trial_depths": range(10**12)}, "more than 100 depths"),
     ):
         with pytest.raises(ValueError, match=match):
-            _hyp.locate(**data, p_model=model, **settings_)
+            _hyp.locate(**data, p_model=model, vp_vs_ratio=1.73, **settings_)
     # check_params checks the models and the S model choice with p_model.
     _hyp.check_params(p_model=model, s_model=model, min_picks=4)
     for kw, match in (
-        ({"s_model": model, "vp_vs_ratio": 1.7}, "either s_model or vp_vs_ratio"),
-        ({"trial_depths": [-1000.0]}, "above the model top"),
+        ({"s_model": model, "vp_vs_ratio": 1.7}, "either s_model, or vp_vs_ratio"),
+        ({}, "either s_model, or vp_vs_ratio"),
+        ({"vp_vs_ratio": 1.7, "trial_depths": [-1000.0]}, "above the model top"),
         ({"vp_vs_ratio": -1.0}, "vp_vs_ratio"),
     ):
         with pytest.raises(ValueError, match=match):
@@ -482,8 +444,7 @@ def test_testone_files_round_trip():
     stations = hp.io.read_stations(TESTONE / "allseed.sta")
     assert len(stations["station"]) == 9325
     assert stations["latitude"].dtype == np.float64
-    text = written(
-        hp.io.write_stations,
+    text = _hyp.write_stations(
         stations["station"],
         stations["network"],
         stations["channel"],
@@ -507,13 +468,11 @@ def test_testone_files_round_trip():
     assert len(delays["delay"]) > 300
     # The file has no header (hydel.for): its first line is CML's delay.
     assert (delays["station"][0], delays["delay"][0]) == ("CML", 0.11)
-    text = written(
-        hp.io.write_delays, delays["station"], delays["network"], delays["delay"]
-    )
+    text = _hyp.write_delays(delays["station"], delays["network"], delays["delay"])
     assert np.array_equal(hp.io.read_delays(text=text)["delay"], delays["delay"])
-    name, crh = hp.io.read_crh(TESTONE / "gey.crh")
-    assert crh.kind == "layered" and name
-    assert hp.io.read_crh(text=written(hp.io.write_crh, name, crh))[1].parameters()[
+    crh = hp.io.read_crh(TESTONE / "gey.crh")
+    assert crh.kind == "layered"
+    assert hp.io.read_crh(text=written(hp.io.write_crh, crh)).parameters()[
         "top"
     ].tolist() == (crh.parameters()["top"].tolist())
     table, _ = table_model()
@@ -522,7 +481,7 @@ def test_testone_files_round_trip():
         hp.io.read_crt(text=text).parameters()["kt"], table.parameters()["kt"]
     )
     with pytest.raises(ValueError, match="layered"):
-        written(hp.io.write_crh, "X", table)
+        written(hp.io.write_crh, table)
     with pytest.raises(ValueError, match="table"):
         written(hp.io.write_crt, crh)
 
@@ -586,16 +545,13 @@ def test_writers_refuse_control_characters():
 
 
 @pytest.mark.parametrize("code", ["", "    A", "$ABC"])
-def test_write_archive_refuses_codes_that_do_not_read_back(code, tmp_path):
+def test_write_archive_refuses_codes_that_do_not_read_back(code):
     # Blank columns 1-4 end the event, and a line starting with $ is skipped.
     arc = hp.io.read_archive(TESTONE / "testone.arc")
     station = arc["phase_station"].astype(object)
     station[1] = code
     with pytest.raises(ValueError, match=r"station .* starts with"):
-        hp.io.write_archive(
-            dict(arc, phase_station=station.astype(str)), tmp_path / "x.arc"
-        )
-    assert not (tmp_path / "x.arc").exists()
+        _hyp.write_archive(dict(arc, phase_station=station.astype(str)))
 
 
 def test_archive_round_trip():
@@ -603,7 +559,7 @@ def test_archive_round_trip():
     assert len(arc["header_minute"]) == 1
     assert len(arc["phase_station"]) == 126
     assert arc["header_error_length"].shape == (1, 3)
-    text = written(hp.io.write_archive, arc)
+    text = _hyp.write_archive(arc)
     again = hp.io.read_archive(text=text)
     assert again.keys() == arc.keys()
     # The writer writes input fields only (not the location results).
@@ -649,79 +605,208 @@ def test_archive_round_trip():
         _hyp.write_archive(broken)
     for key, value in (
         ("header_seconds", np.zeros(2)),
-        ("header_error_dip", np.zeros((1, 2))),
-        ("header_remark", ["ab"]),
+        ("terminator_fix", ["ab"]),
         ("has_p", np.zeros(126)),
     ):
         with pytest.raises(ValueError, match=key):
             _hyp.write_archive(dict(arc, **{key: value}))
+    # without the results and the terminators, the same file but for the latter
+    few = {k: arc[k] for k in inputs if "terminator" not in k}
+    lines = text.splitlines()
+    assert _hyp.write_archive(few).splitlines()[:-1] == lines[:-1]
     missing = dict(arc)
     del missing["p_time"]
     with pytest.raises(ValueError, match="missing archive column"):
         _hyp.write_archive(missing)
-    # An error-axis column broadcast to far more rows than events (2**40,
-    # terabytes if copied) is refused by its row count, before any copy.
-    huge = np.broadcast_to(np.zeros(3), (2**40, 3))
-    with pytest.raises(ValueError, match="header_error_azimuth"):
-        _hyp.write_archive(dict(arc, header_error_azimuth=huge))
 
 
-def test_dataset_locates_testone():
-    data, lines = hp.io.read_inputs(
-        TESTONE / "allseed.sta",
-        TESTONE / "testone.phs",
-        delays=TESTONE / "gey4.del",
+def test_inputs_of_testone_locate_it():
+    """The files' stations, picks, origin and delays go into `locate()`, which
+    finds the location of the original's archive."""
+    catalog, stations, delays = hp.io.read_inputs(
+        TESTONE / "allseed.sta", TESTONE / "testone.phs", delays=TESTONE / "gey4.del"
     )
-    assert len(data["event_offsets"]) == 2
-    _, crh = hp.io.read_crh(TESTONE / "gey.crh")
-    # The location inputs pass directly; the line bookkeeping is apart.
-    assert set(lines) == {"pick_line", "skipped_event", "skipped_line"}
-    assert not set(lines) & set(data)
-    assert len(lines["pick_line"]) == len(data["pick_time"])
-    assert len(lines["skipped_event"]) == len(lines["skipped_line"])
-    out = locate_arrays(**data, p_model=crh, vp_vs_ratio=1.78)
-    assert out["status"].tolist() == [0]
-    # the two dicts split the binding's columns, values unchanged
-    flat = _hyp.read_dataset(
-        (TESTONE / "allseed.sta").read_text(),
-        (TESTONE / "testone.phs").read_text(),
-        delays=(TESTONE / "gey4.del").read_text(),
-    )
-    assert set(flat) == set(data) | set(lines)
-    for key, value in flat.items():
-        np.testing.assert_array_equal((lines if key in lines else data)[key], value)
-    # with stations missing, lines are skipped; pick_line and skipped_line
-    # index the archive's station lines of each event
-    arc_text = (TESTONE / "testone.arc").read_text()
-    some, some_lines = hp.io.read_inputs(
-        "\n".join(STA_LINES).encode(), arc_text.encode()
-    )
-    arc = hp.io.read_archive(text=arc_text)
-    known = set(hp.io.read_stations(text="\n".join(STA_LINES))["station"])
-    first = np.searchsorted(arc["phase_event"], np.arange(len(arc["header_minute"])))
-    n = np.diff(some["event_offsets"])
-    event = np.repeat(np.arange(len(n)), n)
-    picked = arc["phase_station"][first[event] + some_lines["pick_line"]]
-    skipped = arc["phase_station"][
-        first[some_lines["skipped_event"]] + some_lines["skipped_line"]
-    ]
-    assert (
-        len(picked)
-        and len(skipped)
-        and len(picked) + len(skipped) == len(arc["phase_station"])
-    )
-    assert set(picked) <= known and not set(skipped) & known
-    for key in lines:
-        with pytest.raises(TypeError, match=key):
-            locate_arrays(**data, **{key: lines[key]}, p_model=crh)
+    written = hp.io.read_archive(TESTONE / "testone.phs")
+    assert catalog.events["event_id"].tolist() == ["71329580"]
+    (origin,) = catalog.origins.itertuples()
+    assert origin.latitude == written["header_latitude"][0]
+    # below the top of the model, which is 710 m high (that of testone.arc)
+    assert origin.depth == written["header_depth"][0] - 710.0
+    # a line has a P, an S or both, each with its weight code
+    picks = catalog.picks
+    assert len(picks) == written["has_p"].sum() + written["has_s"].sum()
+    code = np.concatenate([written[f"{p}_weight_code"] for p in "ps"])
+    limits = SETTINGS["weight_thresholds"]
+    for c in (1, 2, 3):
+        assert (picks["uncertainty"] == limits[c]).sum() == (code == c).sum()
+    rejected = picks["evaluation_status"] == "rejected"
+    assert rejected.sum() == (code >= 4).sum() > 0
+    assert delays.columns.tolist() == ["network", "station", "delay"]
+    assert set(delays["station"]) <= set(stations["station"])
+    crh = hp.io.read_crh(TESTONE / "gey.crh")
+    kw = dict(delays=delays, vp_vs_ratio=1.78)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        located = hp.locate(catalog, stations, crh, start_from="station", **kw)
     arc = hp.io.read_archive(TESTONE / "testone.arc2")
-    assert out["latitude"][0] == pytest.approx(arc["header_latitude"][0], abs=0.01)
-    for trials in ("none", "header"):
-        assert len(hp.io.read_inputs(b"", b"", trials=trials)[0]["event_offsets"]) == 1
-    with pytest.raises(ValueError, match="trials"):
-        hp.io.read_inputs(b"", b"", trials="x")
-    with pytest.raises(ValueError, match="letters"):
-        hp.io.read_inputs(b"", b"", letters=(6, 2, 3, 2))
+    (row,) = hp.origin_table(located).itertuples()
+    assert row.latitude == pytest.approx(arc["header_latitude"][0], abs=0.01)
+    assert row.longitude == pytest.approx(arc["header_longitude"][0], abs=0.01)
+
+
+def small_files(**changes):
+    """A station and an archive file of ``testone``, ``changes`` to the columns
+    of the archive."""
+    phases = hp.io.read_archive(TESTONE / "testone.phs")
+    phases = {k: np.array(v, copy=True) for k, v in phases.items()} | changes
+    return (TESTONE / "allseed.sta").read_bytes(), _hyp.write_archive(phases).encode()
+
+
+def test_a_delay_counts_for_s_with_the_ratio():
+    """The delay of a file is that of P and, times Vp/Vs, of S."""
+    delay = pd.DataFrame({"network": ["NC"], "station": ["GAC"], "delay": [0.2]})
+    for ratio, s in ((None, 0.2), (1.78, 0.356)):
+        got = _catalog.check_delays(delay, ratio)
+        assert got == {("NC.GAC", "P"): 0.2, ("NC.GAC", "S"): pytest.approx(s)}
+    files = [TESTONE / "allseed.sta", TESTONE / "testone.phs"]
+    catalog, stations, delays = hp.io.read_inputs(*files, delays=TESTONE / "gey4.del")
+    kw = dict(vp_vs_ratio=1.78, start_from="station", delays=delays)
+    out = hp.locate(catalog, stations, hp.io.read_crh(TESTONE / "gey.crh"), **kw)
+    own = delays.set_index(["network", "station"])["delay"]
+    picks = out.arrivals.merge(out.picks, left_on="pick_id", right_on="resource_id")
+    want = own.reindex(pd.MultiIndex.from_frame(picks[["network", "station"]]))
+    want = want.fillna(0.0).to_numpy() * np.where(picks["phase"] == "S", 1.78, 1.0)
+    assert (picks["phase"] == "S").sum() > 1 and (want[picks["phase"] == "S"] > 0).any()
+    np.testing.assert_allclose(picks["time_correction"].fillna(0.0), want)
+    hp.io.write_delays(delays, stations, back := io.BytesIO())
+    again = pd.DataFrame(hp.io.read_delays(back.getvalue()))
+    assert sorted(again["delay"]) == sorted(delays["delay"])
+
+
+def test_weights_of_channels():
+    """Picks of a channel of weight 0 are left out, though the station has
+    others; a weight between 0 and 1 is an error where a pick has it."""
+    sta, phs = small_files()
+    codes = pd.DataFrame(hp.io.read_stations(sta))
+    first = hp.io.read_inputs(sta, phs)[0].picks.iloc[0]
+    mine = (codes["station"] == first["station"]) & (
+        codes["channel"] == first["channel"]
+    )
+    other = codes[mine].assign(channel="XYZ")
+
+    def file(weight):
+        table = pd.concat(
+            [codes.assign(weight=codes["weight"].mask(mine, weight)), other]
+        )
+        names = ["station", "network", "channel", "location"]
+        names += ["latitude", "longitude", "elevation"]
+        return _hyp.write_stations(
+            *(table[n].reset_index(drop=True) for n in names[:4]),
+            *(table[n].to_numpy() for n in names[4:]),
+            weight=table["weight"].to_numpy(),
+        ).encode()
+
+    picks = hp.io.read_inputs(file(0.0), phs)[0].picks
+    off = (picks["station"] == first["station"]) & (
+        picks["channel"] == first["channel"]
+    )
+    assert off.any() and (picks["evaluation_status"][off] == "rejected").all()
+    with pytest.raises(ValueError, match="has a weight between 0 and 1, and picks"):
+        hp.io.read_inputs(file(0.5), phs)
+
+
+def test_trials_of_an_archive():
+    """The terminator line before the header; what an event can't hold is an
+    error that names it."""
+    one = np.ones(1)
+    header = hp.io.read_archive(small_files()[1])
+    assert header["header_minute"] % 3600 == 33 * 60  # (the picks', at 08:33)
+    named = dict(has_terminator=one > 0, terminator_event_id=header["header_event_id"])
+    trial = dict(
+        named,
+        terminator_latitude=one * 38.8,
+        terminator_longitude=one * -122.75,
+        terminator_depth=one * 3000.0,
+        terminator_hour=np.array([8]),
+        terminator_minute=np.array([33]),
+        terminator_seconds=one * 2.5,
+    )
+    catalog, stations, _ = hp.io.read_inputs(*small_files(**trial))
+    (origin,) = catalog.origins.itertuples()
+    assert (origin.latitude, origin.longitude) == (38.8, -122.75)
+    assert (origin.time.minute, origin.time.second) == (33, 2)
+    # the depth is below the top of the model: locate() starts there
+    crh = hp.io.read_crh(TESTONE / "gey.crh")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        held = hp.locate(catalog, stations, crh, vp_vs_ratio=1.78, fix_depth=True)
+    (row,) = hp.origin_table(held).itertuples()
+    assert row.model_depth == pytest.approx(3000.0, abs=1e-3)
+    # below the mean elevation of the five stations closest to the trial: JKR,
+    # TCH, MNS, FUM and FNF (1067, 951, 789, 673 and 870 m)
+    assert origin.depth == pytest.approx(3000.0 - 870.0, abs=1e-6)
+    blank = dict(header_latitude=one * 0, header_longitude=one * 0)
+    number = header["header_event_id"][0]
+    for changes, what in (
+        (dict(named, terminator_fix=np.array(["-"])), "a fix code"),
+        (blank | dict(header_depth=one * 5000.0), "a trial depth and no epicentre"),
+    ):
+        with pytest.raises(ValueError, match=f"archive: event {number} has {what}"):
+            hp.io.read_inputs(*small_files(**changes))
+
+
+def test_files_without_network_codes():
+    sta, phs = small_files()
+    blank = np.array([""] * len(hp.io.read_archive(phs)["phase_network"]))
+    with pytest.raises(ValueError, match="the archive file has no network code for"):
+        hp.io.read_inputs(*small_files(phase_network=blank))
+    codes = hp.io.read_stations(sta)
+    names = ["station", "network", "channel", "location"]
+    codes["network"] = np.array([""] * len(codes["station"]))
+    places = [codes[n] for n in ("latitude", "longitude", "elevation")]
+    bare = _hyp.write_stations(*(codes[n] for n in names), *places).encode()
+    with pytest.raises(ValueError, match="the station file has no network code for"):
+        hp.io.read_inputs(bare, phs)
+    catalog, _, _ = hp.io.read_inputs(bare, small_files(phase_network=blank)[1])
+    assert len(catalog.picks) > 100
+
+
+def test_inputs_of_odd_files():
+    """Events of one number, blank origins, stations out of use and delays given
+    twice."""
+    lines = (TESTONE / "allseed.sta").read_text().splitlines()[:3]
+    codes = pd.DataFrame(hp.io.read_stations(text="\n".join(lines)))
+    columns = ["station", "network", "channel", "location"]
+    places = ["latitude", "longitude", "elevation"]
+    arrays = [codes[c] for c in columns] + [codes[c].to_numpy() for c in places]
+
+    def stations(weight):
+        return _hyp.write_stations(*arrays, weight=np.array(weight)).encode()
+
+    phases = (TESTONE / "testone.phs").read_text()
+    archive = hp.io.read_archive(text=phases + phases)
+    for name in ("latitude", "longitude", "depth"):
+        archive[f"header_{name}"] = np.array([0.0, 1.0]) * archive[f"header_{name}"]
+    two = _hyp.write_archive(archive).encode()
+    first = (codes["station"][0], codes["network"][0])
+    twice = _hyp.write_delays(
+        [first[0], first[0], "NOPE"],
+        [first[1], first[1], "XX"],
+        np.array([0.1, 0.2, 0.3]),
+    ).encode()
+    catalog, table, delays = hp.io.read_inputs(
+        stations([1.0, 0.0, 1.0]), two, delays=twice
+    )
+    assert catalog.events["event_id"].tolist() == ["71329580", "71329580#2"]
+    assert catalog.origins["event_id"].tolist() == ["71329580#2"]
+    assert len(table) == 2 and table.columns.tolist() == [
+        *("station", "network", "channel", "location"),
+        *places,
+    ]
+    assert delays.values.tolist() == [[first[1], first[0], 0.2]]
+    assert len(hp.io.read_inputs(stations([1.0] * 3), b"")[0].events) == 0
+    # (a weight that no pick has)
+    assert len(hp.io.read_inputs(stations([1.0, 0.5, 1.0]), two)[1]) == 2
 
 
 def test_read_archive_known_values():
@@ -789,11 +874,11 @@ def test_card_field_endpoints():
         pick_time=np.array([t for s in ends for t in (base + 10, base + s)]),
         pick_weight_code=np.zeros(8, dtype=np.int64),
         p_model=layered(),
+        vp_vs_ratio=1.73,
         trial_latitude=np.full(4, np.nan),
         trial_longitude=np.full(4, np.nan),
         trial_model_depth=np.full(4, np.nan),
         trial_origin_time=np.array([np.nan, np.nan, late, late]),
-        trial_fix=np.zeros(4, dtype=np.int64),
     )
     assert out["pick_skipped"].tolist() == [
         False,
@@ -812,7 +897,7 @@ def test_trial_datums_and_skipped_picks():
     model = layered()
     data = exact_picks(model, EVENTS)
     data["station_elevation"] = np.arange(12) * 100.0
-    out = _hyp.locate(**data, p_model=model, **TIGHT)
+    out = _hyp.locate(**data, p_model=model, vp_vs_ratio=1.73, **TIGHT)
     assert not out["pick_skipped"].any()
     trials = dict(
         trial_latitude=out["latitude"],
@@ -837,10 +922,10 @@ def test_trial_datums_and_skipped_picks():
     assert data["pick_phase"][4:6].tolist() == [0, 1]
     assert data["pick_station"][4] == data["pick_station"][5]
     data["pick_time"][5] += 600.0
-    out = _hyp.locate(**data, p_model=model, **TIGHT)
+    out = _hyp.locate(**data, p_model=model, vp_vs_ratio=1.73, **TIGHT)
     assert not out["pick_skipped"].any()
     data["pick_time"][5] += 600.0
-    out = _hyp.locate(**data, p_model=model, **TIGHT)
+    out = _hyp.locate(**data, p_model=model, vp_vs_ratio=1.73, **TIGHT)
     assert np.flatnonzero(out["pick_skipped"]).tolist() == [5]
     assert np.isnan(out["pick_residual"][5])
     assert (out["status"] == 0).all()
@@ -968,7 +1053,6 @@ PERTURBATIONS = [
     "vp_vs_ratio",
     "settings",
     "site",
-    "weight",
 ]
 
 
@@ -1016,7 +1100,6 @@ def pick_sets(d: Draws):
             trial_longitude=d.reals(m, -123, -122),
             trial_model_depth=d.reals(m, -5000, 50000, wild=True),
             trial_origin_time=1.6e9 + d.wilds(m),
-            trial_fix=d.integers(m, -1, 4),
         )
     elif how == "vp_vs_ratio":
         kw["vp_vs_ratio"] = d.choice([0.0, -1.0, np.nan, 1.0, 3.0])
@@ -1024,9 +1107,9 @@ def pick_sets(d: Draws):
         kw.update(
             d.choice(
                 [
-                    {"legacy_hypoinverse141": True},
-                    {"max_iterations": 0},
-                    {"keep_weak_events": True},
+                    {"legacy": True},
+                    {"itrlim": 0},
+                    {"ljunk": True},
                     {"min_picks": 20},
                     {"trial_depths": [0.0, 10000.0, 30000.0]},
                     {"reading_error": -1.0},
@@ -1035,15 +1118,13 @@ def pick_sets(d: Draws):
         )
     elif how == "site":
         kw["station_site"] = d.integers(n_sta, -1, 3)
-    elif how == "weight":
-        kw["station_weight"] = d.reals(n_sta, -0.5, 1.5, wild=True)
     return kw
 
 
 @FUZZ_MODES
 def test_fuzz_locate(sampled):
     def check(kw):
-        out = _hyp.locate(**kw, p_model=layered())
+        out = _hyp.locate(**({"vp_vs_ratio": 1.73} | kw), p_model=layered())
         n_ev = len(kw["event_offsets"]) - 1
         assert len(out["status"]) == n_ev
         assert len(out["pick_residual"]) == len(kw["pick_time"])
@@ -1082,13 +1163,13 @@ def model_parameters(d: Draws):
     x = d.reals(4, 0, 300000, wild=True)
     z = d.reals(4, -2000, 60000, wild=True)
     e = d.reals(4, -500, 3000)
-    return velocity, top, params, (x, z, e), d.boolean()
+    return velocity, top, params, (x, z, e)
 
 
 @FUZZ_MODES
 def test_fuzz_models_and_rays(sampled):
     def check(example):
-        velocity, top, params, (x, z, e), legacy = example
+        velocity, top, params, (x, z, e) = example
         models = []
         for build in (
             lambda: CrustModel.layered(velocity, top),
@@ -1103,7 +1184,7 @@ def test_fuzz_models_and_rays(sampled):
                 models.append(build())
         valid = 0
         for m in models:
-            r = m.ray(x, z, e, legacy_hypoinverse141=legacy)
+            r = m.ray(x, z, e)
             assert np.isnan(r["time"][~r["valid"]]).all()
             ok = r["valid"]
             assert np.isfinite(r["time"][ok]).all() and (r["time"][ok] >= 0).all()
@@ -1153,6 +1234,7 @@ def test_fuzz_table(sampled):
     run_fuzz(tables, check, (0.25, 0.5), sampled=sampled, max_examples=80)
 
 
+ARCHIVE = (TESTONE / "testone.arc").read_bytes()
 ARC_LINES = (TESTONE / "testone.arc").read_text().splitlines()
 STA_LINES = (TESTONE / "allseed.sta").read_text().splitlines()[:40]
 
@@ -1212,15 +1294,15 @@ def test_fuzz_station_files(sampled):
         with suppress(ValueError):
             stations = _hyp.read_stations(text)
             ok.append(len(stations["station"]) > 0)
-            data = _hyp.read_dataset(text, "\n".join(ARC_LINES), delays=other)
-            ok.append(len(data["pick_time"]) > 0)
+            catalog, table, _ = hp.io.read_inputs(text.encode(), ARCHIVE)
+            ok.append(catalog.picks["station"].isin(table["station"]).any())
         return all(ok) and len(ok) == 2
 
     def build(d):
         return mutated(d, STA_LINES), d.text(100)
 
-    # Sampled success measured at 77 of 150 (0.51).
-    run_fuzz(build, check, (0.4, 0.65), sampled=sampled)
+    # Sampled success measured at 115 of 150 (0.77).
+    run_fuzz(build, check, (0.65, 0.88), sampled=sampled)
 
 
 def station_columns(d: Draws):
@@ -1278,7 +1360,7 @@ def test_fuzz_writers(sampled):
         changed = dict(
             arc, header_depth=one(abs(values[2]) * 10), header_latitude=one(values[0])
         )
-        changed["header_remark"] = [codes[0][:1]]
+        changed["terminator_fix"] = [" "]
         assert len(_hyp.read_archive(_hyp.write_archive(changed))["header_minute"]) == 1
         return True
 
@@ -1309,7 +1391,7 @@ def value_like(d: Draws, v):
 def setting_sets(d: Draws):
     """Up to two settings changed from their defaults, sometimes to the
     wrong type."""
-    defaults = _hyp.defaults()
+    defaults = _settings()
     out = {}
     for _ in range(d.integer(0, 2)):
         key = d.choice(sorted(defaults))
@@ -1326,7 +1408,7 @@ def test_fuzz_settings(sampled):
     data = exact_picks(model, EVENTS[:1])
 
     def check(settings_):
-        out = _hyp.locate(**data, p_model=model, **settings_)
+        out = _hyp.locate(**data, p_model=model, vp_vs_ratio=1.73, **settings_)
         assert len(out["status"]) == 1
         return out["status"][0] == 0
 
@@ -1340,14 +1422,14 @@ SCRIPT = """
 import pickle, sys
 import numpy as np
 from hypoinverse_helpers import exact_picks, layered
-from seis.locate.hypoinverse import locate_arrays
+from seis._seis import hypoinverse as _hyp
 rng = np.random.default_rng(3)
 events = [(38.5 + rng.uniform(-0.2, 0.2), -122.5 + rng.uniform(-0.2, 0.2),
            rng.uniform(2, 20), 1.6e9 + 100 * i) for i in range(40)]
 model = layered()
 data = exact_picks(model, events)
 data["pick_time"] = data["pick_time"] + rng.normal(0, 0.05, len(data["pick_time"]))
-out = [locate_arrays(**data, p_model=model, legacy_hypoinverse141=legacy)
+out = [_hyp.locate(**data, p_model=model, vp_vs_ratio=1.73, legacy=legacy)
        for legacy in (False, True)]
 sys.stdout.buffer.write(pickle.dumps(out))
 """
@@ -1370,12 +1452,10 @@ import seis.locate.hypoinverse as hp
 from shared import make_synthetic
 model = layered()
 data = exact_picks(model, EVENTS)
-out = _hyp.locate(**data, p_model=model)
+out = _hyp.locate(**data, p_model=model, vp_vs_ratio=1.73)
 trials = {{"trial_" + k: out[k] for k in ("latitude", "longitude", "origin_time")}}
 _hyp.trial_datums(**data, p_model=model, **trials)
 model.ray(np.linspace(0, 50, 100), np.full(100, 5.0), np.zeros(100))
-x = np.full(100, 38.0)
-_hyp.distance_azimuth(x, x, x, x)
 d = make_synthetic()
 hp.locate(d.catalog, d.inventory, d.model)
 """
@@ -1384,8 +1464,8 @@ hp.locate(d.catalog, d.inventory, d.model)
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux /proc")
 @pytest.mark.parametrize("threads", [1, 3])
 def test_parallel_work_runs_on_the_seis_pool(threads):
-    # Every rayon entry point (locate, trial_datums, CrustModel.ray,
-    # distance_azimuth, and the catalog API) runs on seis's pool
+    # Every rayon entry point (locate, trial_datums, CrustModel.ray and the
+    # catalog API) runs on seis's pool
     # (common::detach): the process ends with `threads` seis-<i> threads
     # and no new unnamed ones (rayon's global pool would leave them).
     here = os.path.dirname(os.path.abspath(__file__))

@@ -102,23 +102,22 @@ def eikonal_table(
     max_distance: float,
     max_depth: float,
     *,
-    solver: str,
     top: float = 0.0,
 ) -> TravelTimeTable:
     """
     The travel-time table of a 1D ``model`` (`check_layered_model()`), by seis's
-    2D eikonal ``solver``, ``"plfd"`` or ``"fmm"``, on nodes ``grid_spacing`` m
-    apart, for a station at depth ``top`` (m below sea level). It serves every
-    epicentral distance up to ``max_distance`` and every depth down to
-    ``max_depth`` below ``top``, both included: it ends at the first node past
-    each. The layers are constant: each cell of the solver takes the velocity
-    at its centre. (PyOcto reads the rows of a model as points with velocities
-    linear between them, as `seis.associate.octo.compat` does.)
+    2D eikonal solver, on nodes ``grid_spacing`` m apart, for a station at depth
+    ``top`` (m below sea level). It serves every epicentral distance up to
+    ``max_distance`` and every depth down to ``max_depth`` below ``top``, both
+    included: it ends at the first node past each. The layers are constant: each
+    cell of the solver takes the velocity at its centre. (PyOcto reads the rows
+    of a model as points with velocities linear between them, as
+    `seis.associate.octo.compat` does.)
     """
     positive("delta", grid_spacing)
     nx, nz = _nodes(grid_spacing, max_distance), _nodes(grid_spacing, max_depth)
     velocities = _cell_velocities(model, grid_spacing, nz, -top)
-    return _table(velocities, grid_spacing, nx, nz, solver=solver)
+    return _table(velocities, grid_spacing, nx, nz)
 
 
 def _cell_velocities(
@@ -136,7 +135,7 @@ def _table(
     nx: int,
     nz: int,
     *,
-    solver: str,
+    solver: str = "plfd",
     source: int = 0,
 ) -> TravelTimeTable:
     """
@@ -356,9 +355,7 @@ def station_tables(
         above = n_padding * grid_spacing
         nz = _nodes(grid_spacing, above + max_depth - z)
         velocities = _cell_velocities(model, grid_spacing, nz, above - z)
-        tables[key] = _table(
-            velocities, grid_spacing, nx, nz, solver="plfd", source=n_padding
-        )
+        tables[key] = _table(velocities, grid_spacing, nx, nz, source=n_padding)
     return StationTables(
         tables,
         n_padding,

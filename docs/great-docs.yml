@@ -413,19 +413,11 @@ reference:
       desc: Absolute earthquake location in layered velocity models.
       contents:
         - locate.hypoinverse.locate
-        - locate.hypoinverse.locate_arrays
         - locate.hypoinverse.origin_table
         - locate.hypoinverse.CrustModel
-        - locate.hypoinverse.layered_model
-        - locate.hypoinverse.weight_codes
-        - locate.hypoinverse.weight_code
-        - locate.hypoinverse.distance_azimuth
-        - locate.hypoinverse.DEFAULTS
-        - locate.hypoinverse.REMARKS
-        - locate.hypoinverse.STATUS
-        - locate.hypoinverse.HYPOINVERSE_DEFAULTS
+        - locate.hypoinverse.SETTINGS
     - subtitle: Hypoinverse files
-      desc: read_inputs gives the arguments of locate_arrays; the other readers give one file as written.
+      desc: read_inputs gives the inputs of locate; the other readers give one file as written.
       contents:
         - locate.hypoinverse.io.read_inputs
         - locate.hypoinverse.io.read_stations

@@ -15,6 +15,7 @@ import pandas as pd
 import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
+from scipy.special import jv
 from surface_helpers import correlations, curve, pulse
 
 import seis
@@ -224,6 +225,33 @@ def test_one_record_of_many_events(earthquakes, measured):
     assert got.event_id.tolist() == want.event_id.tolist()
 
 
+@pytest.mark.parametrize("later, size", [(30, 0.0), (90, 0.5)])
+def test_one_wave_of_two_events_is_named(truth, later, size):
+    """A second event 30 s later, whose waves the record doesn't show: that of the
+    first is measured for both. With a wave of its own, 90 s later, each has the
+    right one, though the first event's window holds both."""
+    x = pulse(truth, 400e3, first=-600)
+    call = event_at(S=400e3)
+    time = ORIGIN + np.array([0, later], "timedelta64[s]")
+    events = pd.DataFrame({"event_id": ["a", "b"], "time": time})
+    call["catalog"] = {"events": events.assign(latitude=0.0, longitude=0.0)}
+    x = record(x + size * np.roll(x, later), start=-600)
+    with warnings.catch_warnings(record=True) as said:
+        warnings.simplefilter("always")
+        # (a period asked for twice is no second event)
+        got = surface.measure_dispersion(x, [*PERIODS, 10.0, 10.0], **call)
+    first, second = (errors(got[got.event_id == e], truth)[0] for e in "ab")
+    assert len(first) > 5 and np.abs(first).max() < 0.02
+    if size:
+        assert not said
+        assert len(second) > 5 and np.abs(second).max() < 0.02
+    else:
+        assert len(second) > 5 and second.min() > 0.2
+        assert [w.category for w in said] == [sw.PoorFitWarning]
+        assert str(said[0].message).startswith("1 record(s) whose wave is measured for")
+        assert str(said[0].message).endswith(": XX.S..HHZ (a, b)")
+
+
 def test_a_real_earthquake():
     """The curves of the 2011 Mineral, Virginia, earthquake (Mw 5.8) at COWI,
     Wisconsin, 1300 km away, against those of a published model of the region:
@@ -265,11 +293,11 @@ def test_a_real_earthquake():
 
 @pytest.fixture(scope="module")
 def noise(truth):
-    """Six days at three stations on a line: 500 sources all around them, one
+    """Twelve days at three stations on a line: 1000 sources all around them, one
     after the other, and noise of the stations' own. Patches of vertical and of
     transverse channels."""
     rng = np.random.default_rng(11)
-    n, count, position = 1100, 500, np.array([-200e3, 0.0, 250e3])
+    n, count, position = 1100, 1000, np.array([-200e3, 0.0, 250e3])
     f = np.fft.rfftfreq(n, 1.0)
     band = np.clip((f - 1 / 100) * 150, 0, 1) * np.clip((0.3 - f) * 10, 0, 1)
     use = np.flatnonzero(band)
@@ -278,10 +306,12 @@ def noise(truth):
     for wave, code in (("rayleigh", "Z"), ("love", "T")):
         k = 2.0 * np.pi * f[use] / truth(1.0 / f[use], wave, "phase")
         middle = np.exp(-1j * np.pi * f[use] * n)  # of the time each source has
+        # a Love wave moves T by the cosine of its angle to the line
+        size = np.cos(azimuth)[:, None] if wave == "love" else 1.0
         spectra = np.zeros((3, count, len(f)), complex)
         for s, x in enumerate(position):
             later = -np.cos(azimuth)[:, None] * x
-            spectra[s][:, use] = band[use] * middle * np.exp(-1j * k * later)
+            spectra[s][:, use] = size * band[use] * middle * np.exp(-1j * k * later)
         x = np.fft.irfft(spectra, n).reshape(3, -1)
         x = noisy(x, 0.05, rng)
         ids = [f"XX.{s}..HH{code}" for s in "ABC"]
@@ -346,6 +376,24 @@ def test_the_stated_uncertainty_is_the_scatter(model, truth, share, least):
         assert len(ratio) > least
         assert 0.7 < np.sqrt(np.mean(ratio**2)) < 1.3
         assert np.mean(np.abs(ratio) < 2.0) > 0.88
+
+
+@pytest.mark.parametrize("slope", [0.0, 900.0, -900.0])
+@pytest.mark.parametrize("bend", [1500.0, -1500.0])
+def test_the_width_of_the_filter_is_taken_out(slope, bend):
+    """Of a wave whose arrival time is a parabola in frequency."""
+    f, middle, distance = np.fft.rfftfreq(8192, 1.0), 2.0 * np.pi / 15.0, 1500e3
+    w = 2.0 * np.pi * f - middle
+    phase = 500.0 * w + slope * w**2 / 2.0 + bend * w**3 / 6.0
+    band = np.clip((f - 0.01) * 100, 0, 1) * np.clip((0.3 - f) * 20, 0, 1)
+    waves = correlations(np.fft.irfft(band * np.exp(-1j * phase)), first=0)
+    got = surface.measure_dispersion(
+        waves, PERIODS[2:7], distance=distance, velocities=(1500.0, 9000.0)
+    )
+    w = 2.0 * np.pi / got.period - middle
+    arrival = 500.0 + slope * w + bend * w**2 / 2.0
+    assert len(got) == 5
+    np.testing.assert_allclose(distance / got.velocity, arrival, rtol=0, atol=0.2)
 
 
 def test_one_side_of_a_correlation(truth):
@@ -510,6 +558,35 @@ def test_an_earthquake_in_line_with_two_stations(model, truth):
                 waves, periods, settings={"source_phase": phase}, **given
             )
         given["velocity_model"] = None
+
+
+@pytest.mark.parametrize(
+    "wave, spectrum, phase",
+    [
+        ("rayleigh", lambda kr: jv(0, kr), {}),
+        ("love", lambda kr: jv(0, kr) - jv(2, kr), {}),
+        ("love", np.cos, {"source_phase": 0.0}),
+    ],
+)
+def test_the_phase_of_each_correlation(model, truth, wave, spectrum, phase):
+    """Of noise from everywhere the vertical channels record J0(kr) in common. A
+    Love wave that crosses the line of the stations at an angle moves the
+    transverse ones by its cosine, which makes J0 - J2: 1/kr ahead, 0.3 % of the
+    velocity at three wavelengths. That of an earthquake in line is not ahead."""
+    distance, f = 300e3, np.fft.rfftfreq(2048, 1.0)[1:]
+    kr = 2.0 * np.pi * f * distance / truth(1.0 / f, wave, "phase")
+    band = np.clip((f - 1 / 100) * 150, 0, 1) * np.clip((0.3 - f) * 10, 0, 1)
+    x = np.roll(np.fft.irfft(np.r_[0.0, band * spectrum(kr)]), 1024)
+    got = surface.measure_dispersion(
+        correlations(x, channel="HHT" if wave == "love" else "HHZ"),
+        PERIODS[:8],
+        distance=distance,
+        wave=wave,
+        velocity_model=model,
+        settings=phase,
+    )
+    off, _ = errors(got, truth, "phase")
+    assert len(off) == 8 and np.abs(off).max() < 5e-4
 
 
 def test_doubtful_curves_are_left_out_by_their_column(model, truth):
@@ -689,8 +766,10 @@ def test_a_record_of_no_event_is_named(truth, n_events):
     with pytest.warns() as said:
         got = surface.measure_dispersion(records, [10.0, 15.0, 20.0], **call)
     assert set(got.seed_id) == {"XX.A..HHZ"} and len(got) == 3 * n_events
-    # (the station without coordinates is in a warning of its own)
-    station, short = (str(w.message) for w in said)
+    # (the station without coordinates is in a warning of its own,
+    # and so is that both events have the wave of XX.A)
+    station, short, *shared = (str(w.message) for w in said)
+    assert len(shared) == n_events - 1
     assert "XX.C" in station and short.endswith(": XX.B..HHZ")
     assert short.startswith("1 of 2 record(s) hold the surface waves of no event; they")
     lags = correlations(np.stack([x, x])[:, 500:750], first=-100)
@@ -731,7 +810,7 @@ def test_a_higher_min_snr_keeps_less(truth):
     x=st.lists(st.sampled_from([0.0, 1.0, -1.0, 1e-300, 1e30]), min_size=1).flatmap(
         lambda some: st.integers(2, 600).map(lambda n: np.resize(some, n))
     ),
-    lags=st.booleans(),
+    lags=st.sampled_from(["", "rayleigh", "love"]),
     first=st.integers(-600, 0),
     distance=st.just(0.0) | st.floats(1.0, 1e6),
     periods=st.lists(st.floats(2.5, 200.0), min_size=1, max_size=5),
@@ -740,7 +819,7 @@ def test_a_higher_min_snr_keeps_less(truth):
 )
 @example(  # (the products of these samples are 0)
     x=np.resize([0.0, 1e-300, 1e-300], 148),
-    lags=False,
+    lags="",
     first=-3,
     distance=67477.0,
     periods=[6.0, 11.0],
@@ -749,7 +828,7 @@ def test_a_higher_min_snr_keeps_less(truth):
 )
 @example(  # (a channel with itself)
     x=np.resize([1.0, -1.0, 0.0], 600),
-    lags=True,
+    lags="rayleigh",
     first=-300,
     distance=0.0,
     periods=[3.0, 6.0, 12.0],
@@ -760,7 +839,9 @@ def test_any_record_has_a_sound_curve_or_none(
     x, lags, first, distance, periods, alpha, least
 ):
     if lags:
-        waves, source = correlations(x, first=first), {"distance": distance}
+        channel = "HHT" if lags == "love" else "HHZ"
+        waves = correlations(x, first=first, channel=channel)
+        source = {"distance": distance, "wave": lags}
         source["velocity_model"] = velocity.layered_model(
             [0.0, 3000.0], [4500.0, 6500.0], [2500.0, 3700.0], density=[2400.0, 2800.0]
         )
@@ -784,9 +865,13 @@ def test_any_record_has_a_sound_curve_or_none(
     assert (np.isfinite(got.uncertainty) & (got.uncertainty >= 0.0)).all()
     assert (np.isfinite(got.velocity) & (got.velocity > 0.0)).all()
     got = got[got.velocity_type == "group"]
-    # only the correction for the filter's width leads out of the range searched
-    beyond = got.velocity - got.velocity.clip(2000.0, 5000.0)
-    assert (beyond.abs() <= 2.0 * got.uncertainty).all()
+    # out of the times searched lead only the correction for the filter's width, which
+    # the uncertainty covers, and half a sample of the filtered waves, which have at
+    # least four in a period
+    time = distance / got.velocity
+    beyond = time - time.clip(distance / 5000.0, distance / 2000.0)
+    error = time * got.uncertainty / got.velocity
+    assert (beyond.abs() <= error + got.period / 8.0).all()
 
 
 # ---------------------------------------------------------------------- energy

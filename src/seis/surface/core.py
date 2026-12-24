@@ -426,7 +426,9 @@ def _filtered(found, periods, velocities, alpha):
     )
 
 
-@cite("dziewonski1969", "herrmann1973", "levshin1992", "bensen2007", "lin2008")
+@cite(
+    "aki1957", "dziewonski1969", "herrmann1973", "levshin1992", "bensen2007", "lin2008"
+)
 @takes_settings(_MEASURE)
 def measure_dispersion(
     waveforms,
@@ -498,8 +500,9 @@ def measure_dispersion(
         ``seed_id``, ``wave``, ``velocity_type`` (``"group"`` or ``"phase"``),
         ``mode`` (0), ``period`` (s), ``distance`` (m), ``snr`` (NaN with a
         ``min_snr`` of 0 where the record is too short to tell the noise),
-        ``n_wavelengths`` (the distance in wavelengths), ``cycles_from_reference``
-        (how many cycles a phase velocity is from that of ``velocity_model``) and
+        ``n_wavelengths`` (the arrival time in periods, in the crust some 10 % more
+        than the distance in wavelengths), ``cycles_from_reference`` (how many
+        cycles a phase velocity is from that of ``velocity_model``) and
         ``cycles_settled`` (False for phase velocities that may be off by whole
         cycles). A period that can't be measured has no row, and a warning says why
         if none can.
@@ -541,6 +544,8 @@ def measure_dispersion(
         raise ValueError("guide: its period must be within periods")
     lags = bool(found.lanes.lag[0])
     options.source_error = 0.0 if lags else _measurement.SOURCE_ERROR
+    # noise from everywhere gives J0(kr), but Love waves on T J0 - J2, 1 / kr ahead
+    options.ahead = float(wave == "love" and options.source_phase != 0)
     reference = None
     if velocity_model is not None:
         if not lags:
@@ -565,6 +570,7 @@ def measure_dispersion(
         curves.append(curve)
         if not curve.settled:
             unsettled.append(f"{record.source_seed_id} {record.seed_id}".strip())
+    table = _measurement.result(found.table, wave, asked, curves)
     left = np.array([curve.why for curve in curves])
     _left_out(
         left.size,
@@ -579,7 +585,15 @@ def measure_dispersion(
         noun="curve(s)",
         count=len(unsettled),
     )
-    return _measurement.result(found.table, wave, asked, curves)
+    if not lags:
+        _warn.warn_events(
+            sw.PoorFitWarning,
+            "whose wave is measured for two events; keep only the rows of the one it "
+            "is from",
+            _measurement.shared_waves(found.table, table),
+            noun="record(s)",
+        )
+    return table
 
 
 @cite("dziewonski1969", "herrmann1973")

@@ -315,9 +315,9 @@ const STATIC_GUARD_PERIODS: f64 = 4.0;
 pub const MAX_ALP: f64 = 10.0;
 
 /// The most kernel evaluations and Bessel sums (over wavenumber,
-/// frequency, depth pair and distance) a call may need: some minutes on
-/// one core.
-pub const MAX_WORK: f64 = 1.0e10;
+/// frequency, depth pair and distance) a call may need: about three
+/// hours of one core, to stop a slip of the hand.
+pub const MAX_WORK: f64 = 1.0e11;
 
 /// The largest grid and trace accepted (a guard against requests that
 /// cannot fit in memory).

@@ -23,6 +23,7 @@ from seis.core.velocity import (
     model_from,
 )
 from seis.locate._relocated import carried_arrivals, read_arrivals
+from seis.locate._spacing import spacing_around
 from seis.locate.growclust._catalog import PROGRAM, inputs, result_rows
 from seis.warnings import MissingStationWarning, SearchEdgeWarning
 
@@ -34,6 +35,9 @@ _OPTIONS = (
     "n_bootstrap",
     "seed",
 )
+
+#: The steps of the travel-time tables, of which the network's width decides.
+_STEPS = ("tt_ddep", "tt_ddel")
 
 SETTINGS = Defaults({k: v for k, v in _growclust.DEFAULTS.items() if k not in _OPTIONS})
 """
@@ -177,7 +181,11 @@ def relocate(
     channels = channel_table(stations)
     events, sites, arrays = inputs(tables, channels, differential_times, fill_cc)
     if grids is None:
-        out, top = _relocate_1d(arrays, sites, model, params)
+        given = {k: v for k, v in params.items() if k not in _STEPS or v is not None}
+        spacing = spacing_around(channels["latitude"], channels["longitude"])
+        # (twice as far apart in distance as in depth)
+        steps = {"tt_ddep": spacing, "tt_ddel": 2.0 * spacing}
+        out, top = _relocate_1d(arrays, sites, model, steps | given)
     else:
         out, top = _relocate_3d(arrays, sites, grids, params)
     if out["warnings"]:

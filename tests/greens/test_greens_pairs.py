@@ -271,9 +271,19 @@ def test_the_band(hspec):
         (kw,) = hspec(distances=np.linspace(nearest, 90e3, 60), **pairs)
         assert kw["max_frequency"] == pytest.approx(band)
         assert kw["duration"] == 100.0
-        assert kw["lead"] is None
+        assert kw["lead"] == 4.0 / 0.4  # of the usual band, whatever the pairs
     (kw,) = hspec(distances=0.0, source_depths=0.0)
     assert kw["max_frequency"] == 0.5
+
+
+def test_stores_of_other_depths_join():
+    """The band differs, as one source is near the station, and the lead doesn't."""
+    kw = dict(distances=[2000.0], max_frequency=0.1, sampling_rate=2.0, duration=10.0)
+    parts = [
+        greens.compute_for_pairs(MODEL, source_depths=z, components=["ZDD"], **kw)
+        for z in (2000.0, 40e3)
+    ]
+    assert len(set(greens.concat(parts).index["lead"])) == 1
 
 
 def test_what_hspec96_refuses(hspec):

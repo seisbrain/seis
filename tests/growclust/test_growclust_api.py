@@ -15,6 +15,7 @@ from obspy.core.event import Comment, Event, FocalMechanism, Origin
 from shared import Unreadable, make_synthetic, station_table
 
 import seis.locate.nonlinloc as nll
+from seis import examples
 from seis.core import tables as T
 from seis.core import to_catalog
 from seis.core.geo import wrap_longitude
@@ -727,3 +728,41 @@ def test_stations_without_an_elevation_are_at_sea_level(dataset, dts):
     with pytest.warns(AdjustedWarning, match=r"^1 station.*: XX\.S000$"):
         out = run(np.nan)
     assert out == run(0.0)
+
+
+@pytest.mark.parametrize(
+    ("width", "depth_step"),
+    [(300.0, 20.0), (5000.0, 100.0), (25_000.0, 500.0), (0.0, 500.0)],
+)
+def test_table_steps_follow_the_network(monkeypatch, width, depth_step):
+    """In proportion below 25 km, twice as far in distance as in depth; a step
+    that is given holds."""
+    from seis.locate.growclust import core
+
+    asked = []
+
+    def run(arrays, sites, model, params):
+        asked.append((params["tt_ddep"], params["tt_ddel"]))
+        raise RuntimeError("enough")
+
+    monkeypatch.setattr(core, "_relocate_1d", run)
+    ex = examples.load()
+    table = channel_table(ex.inventory)
+    names = table["station"].unique()
+    place = dict(zip(names, np.linspace(-0.5, 0.5, len(names)) * width, strict=True))
+    table = table.assign(
+        latitude=40.0 + table["station"].map(place) / 111_035.0, longitude=-110.0
+    )
+    for settings in (None, {"tt_ddep": None}, {"tt_ddel": 70.0}):
+        with pytest.raises(RuntimeError, match="enough"):
+            relocate(
+                ex.catalog,
+                table,
+                ex.model,
+                differential_times=ex.differential_times,
+                fill_cc=1.0,
+                settings=settings,
+            )
+    usual = (depth_step, 2 * depth_step)
+    assert np.allclose(asked[:2], [usual] * 2, rtol=2e-3)
+    assert asked[2] == (asked[0][0], 70.0)

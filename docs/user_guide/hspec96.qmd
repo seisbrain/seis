@@ -38,7 +38,7 @@ The traces are displacement for a step source, zero phase, flat to `max_frequenc
 - **Depths** are below the model's first top. A source on a layer boundary is in the layer below it. The seismograms of a moment tensor jump there, so where your sources lie on both sides give `source_depths` one at the boundary and one 1 mm above it (`1999.999, 2000.0`): a source between depths in different layers can be 28 % off (a warning says so).
 - **Distances** a tenth of the shortest S wavelength apart are enough to [interpolate](greens.qmd#compute-seismograms) between; give closer ones for shallow sources.
 - **Attenuation** makes high frequencies faster; the model's velocities hold at 1 Hz (`reference_frequency`). [QSEIS](qseis.qmd) leaves that out, so the two differ by 3 to 7 % (37 to 92 km, 0.05 to 0.5 Hz), and with `settings={"causal_q": False}` by about 0.1 %.
-- **Stores join** (`greens.concat`) only with equal leads.
+- **Stores join** (`greens.concat`) only with equal leads. Those of `greens.compute_for_pairs` have them for one `max_frequency` and `sampling_rate`, whatever the depths and distances.
 
 ```{python}
 #| fig-cap: "The vertical strike-slip basis trace (ZSS) at three distances, source at 8 km"
@@ -120,7 +120,7 @@ Other rock differs a little: with 1.5 times, 5.7 % instead of 5 %. Below these b
 **Soft ground over rock** is harder, with source and receiver in it: far away the displacement is a tiny part of that near the source. For a source 5 m deep in 30 m of ground, a receiver on it and a band to 0.24 Hz, the final displacement of moment tensors is off by up to 4 % with an S velocity of 250 m/s; with 100 m/s by 1 % up to 300 m away, 17 % at 600 m and 7 % at 1.2 km. Two things to do:
 
 - **Give the layer attenuation.** Without it, it rings for long at its resonance (S velocity over four times the thickness) if `max_frequency` is above half of that, and the final displacement may not have settled at the end of the trace.
-- **Raise `max_frequency` if `compute` refuses the call or takes minutes**, or put the receiver at the surface. With both depths within some tens of metres of the surface or a layer boundary, a low band needs very many wavenumbers: 10 and 5 m deep in this ground are refused at 0.1 Hz, and at 0.24 Hz too with a few distances or long traces in one call.
+- **Raise `max_frequency` if `compute` refuses the call or takes minutes**, or put the receiver at the surface. With both depths within some tens of metres of the surface or a layer boundary, a low band needs very many wavenumbers: 10 and 5 m deep in this ground take a minute on 12 cores at 0.1 Hz, and half as long at 0.24 Hz, for one distance. `compute` refuses a call of more than about three hours of one core.
 
 ## Settings {#settings}
 

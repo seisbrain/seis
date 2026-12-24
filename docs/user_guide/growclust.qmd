@@ -233,7 +233,7 @@ os.chdir("../..")
 
 : `ssprings.inp` (GrowClust's EXAMPLE) in seis {tbl-colwidths="[40,60]"}
 
-- **Travel-time table:** without the `tt_...` settings depths are every 500 m and distances every 1000 m, as far as the events and stations need. The depth spacing is also the model's sampling step, so another one can change merges. An event deeper than the last table depth, or a station farther than the last distance, is an error; when the spacing does not divide the range, the last node falls short of `tt_dep1` or `tt_del1` (0 to 10500 m by 2000 m ends at 10000 m).
+- **Travel-time table:** without the `tt_...` settings depths are every 500 m and distances every 1000 m, as far as the events and stations need. For a network less than 25 km wide (the longer side of the box around the stations) both steps shrink in proportion, to 20 and 40 m at the least. One station far from the others makes the network wide: give the steps then. The depth spacing is also the model's sampling step, so another one can change merges. An event deeper than the last table depth, or a station farther than the last distance, is an error; when the spacing does not divide the range, the last node falls short of `tt_dep1` or `tt_del1` (0 to 10500 m by 2000 m ends at 10000 m).
 - **Model datum:** the file's depths are below GrowClust's datum (mean station elevation with station format 2, else sea level); subtract that elevation from them, as above, for depths below sea level.
 - **The original's output:** `grow.io.read_catalog` and `grow.io.read_clusters` read its catalog and cluster files as tables, to compare. All readers: [reference](../reference/index.qmd#growclust-files).
 
@@ -273,10 +273,10 @@ The parameters of `settings=` with GrowClust's names, lengths in m and times in 
 |---|---|---|
 | `tt_dep0` | 0 | First depth (m below the datum). |
 | `tt_dep1` | None | Last depth (m below the datum); None: as deep as the events need. |
-| `tt_ddep` | 500 | Spacing of the depths (m), and of the points at which the model is sampled. |
+| `tt_ddep` | None | Spacing of the depths (m); None: 500, or a fiftieth of the width of a network under 25 km, at least 20. Also the spacing of the points at which the model is sampled. |
 | `tt_del0` | 0 | First distance (m). |
 | `tt_del1` | None | Last distance (m); None: as far as the stations need. |
-| `tt_ddel` | 1000 | Spacing of the distances (m). |
+| `tt_ddel` | None | Spacing of the distances (m); None: 1000, or a 25th of the width of a network under 25 km, at least 40. |
 | `rayparam_min` | 0 | Smallest ray parameter (s/m) of a downgoing P ray, to leave out head waves of deep layers; below 0 GrowClust's own two for P and S. |
 | `vpvs_factor` | 1.732 | `rayparam_min` for S is this times that for P. Not the Vp/Vs of your model, and without effect while `rayparam_min` is 0. |
 

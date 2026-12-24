@@ -64,6 +64,7 @@ from seis.io._source import is_path, open_source
 from seis.io._table import read_layers
 from seis.locate import _delays
 from seis.locate._failed import output_results, warn_not_located
+from seis.locate._spacing import WIDEST, default_spacing
 from seis.locate.nonlinloc import _catalog
 from seis.warnings import (
     FitFailedWarning,
@@ -379,7 +380,7 @@ def _travel_time_grids(
     xyz = np.column_stack([sx, sy, sources[:, 2]])
     if not three_d:
         if grid_spacing is None:
-            grid_spacing = _default_spacing(x, y) if mode == "2D" else _WIDEST
+            grid_spacing = default_spacing(x, y) if mode == "2D" else WIDEST
         models, origin, spacings = _layer_inputs(
             velocity_model,
             x,
@@ -430,20 +431,6 @@ def _travel_time_grids(
         count=len(failed),
     )
     return Spool(out)
-
-
-#: The default ``grid_spacing`` (m) of a wide network, the smallest one, and how
-#: many of them a small network is wide.
-_WIDEST, _FINEST, _ACROSS = 500.0, 20.0, 50
-
-
-def _default_spacing(x: np.ndarray, y: np.ndarray) -> float:
-    """The ``grid_spacing`` (m) for stations at ``x`` and ``y`` (m)."""
-    width = float(max(np.ptp(x), np.ptp(y)))
-    if not width:  # (all at one place)
-        return _WIDEST
-    # (rounded, as a projection moves the stations by less than a mm)
-    return min(max(round(width / _ACROSS, 3), _FINEST), _WIDEST)
 
 
 def _optional_spacing(grid_spacing: float | None) -> float | None:
@@ -1058,7 +1045,7 @@ def _locate(
     if grids is None:
         if grid_spacing is None:
             # (the original's grids have the spacing that they are given)
-            grid_spacing = _WIDEST if legacy else _default_spacing(ax, ay)
+            grid_spacing = WIDEST if legacy else default_spacing(ax, ay)
         # S times from the P grids with vp_vs_ratio, as NLLoc's GTFILES P
         phases = ["P"] if vp_vs_ratio is not None else ["P", "S"]
         if _is_3d(model):

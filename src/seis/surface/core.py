@@ -492,8 +492,9 @@ def measure_dispersion(
         ``seed_id``, ``wave``, ``velocity_type`` (``"group"`` or ``"phase"``),
         ``mode`` (0), ``period`` (s), ``distance`` (m), ``snr`` (NaN with a
         ``min_snr`` of 0 where the record is too short to tell the noise),
-        ``n_wavelengths`` (the distance in wavelengths), ``cycles_from_reference``
-        (how many cycles a phase velocity is from that of ``velocity_model``) and
+        ``n_wavelengths`` (the arrival time in periods, in the crust some 10 % more
+        than the distance in wavelengths), ``cycles_from_reference`` (how many
+        cycles a phase velocity is from that of ``velocity_model``) and
         ``cycles_settled`` (False for phase velocities that may be off by whole
         cycles). A period that can't be measured has no row, and a warning says why
         if none can.

@@ -610,7 +610,7 @@ The parameters of `settings=`, only those you change, such as `settings={"alpha"
 | Setting | Default | Of | Meaning |
 |---|---|---|---|
 | `alpha` | 50 | `measure_dispersion`, `dispersion_energy` | How narrow the filters are: a larger one separates periods better, and waves in time worse. |
-| `min_wavelengths` | 3 | `measure_dispersion` | Periods with fewer wavelengths between source and station have no velocity. |
+| `min_wavelengths` | 3 | `measure_dispersion` | Periods with a smaller `n_wavelengths` have no velocity. That is the arrival time in periods, in the crust some 10 % more than the distance in wavelengths. |
 | `source_phase` | 0.785398 | `measure_dispersion` | The phase (rad) that the source gives the waves of a correlation: π/4 for noise from everywhere, 0 for one in line with the stations. |
 | `spherical` | False | `dispersion`, `sensitivity`, `invert_dispersion` | Whether the layers are those of a sphere of 6371 km, not of a flat earth. |
 | `max_iterations` | 100 | `invert_dispersion` | Steps of the search for the model before it gives up, with a `PoorFitWarning`. |

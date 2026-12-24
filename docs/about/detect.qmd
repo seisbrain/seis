@@ -12,7 +12,7 @@ seis takes these methods and what Detex learned about them, not its structure: n
 
 ## Method
 
-**Groups.** At a station, all components of an instrument are one waveform, with one shift. The peak correlations of the windows around the picks group the events (single linkage at `min_cc`) and line them up along the dendrogram, as in `seis.waveform.cluster()`.
+**Events and groups.** Each event is a detector of its own at each station, unless `min_cc` is below 1. At a station, all components of an instrument are one waveform, with one shift. The peak correlations of the windows around the picks group the events (single linkage at `min_cc`) and line them up along the dendrogram, as in `seis.waveform.cluster()`.
 
 **Detectors.** The lined-up windows of a group, each component without its mean, are the rows of a matrix. Its first $d$ right singular vectors $\mathbf u_i$ span the subspace that captures the most energy of the events with $d$ waveforms; $d$ is the smallest number that captures the share `energy` on average. The amplitudes of the events are left as they are, since a large event says more of the shape of the waveforms than a small one in noise.
 
@@ -131,6 +131,7 @@ The errors of the smallest events are not normal: some of 4 % of the picks are o
 | | Detex | seis |
 |---|---|---|
 | Threshold | the level that one sample in 1e12 exceeds, by the fitted beta distribution | the level that noise reaches a given number of times a day |
+| Events of a detector | groups that correlate with at least 0.5 | one event; groups with `min_cc=0.5` |
 | Noise for it | windows at random, all samples | up to a day, the largest statistics of it, without the known events |
 | Magnitude | two: by the energy in the subspace, too small for events that are little like the known ones, and by the standard deviations, too large for small events | one between them: by all energy, without that of the noise |
 | Several detectors for one event | the best within a time | the best, then the next in what is left of the record |

@@ -82,11 +82,12 @@ def instrument_names(rows: pd.DataFrame) -> list[str]:
 
 def magnitude_variance(detectors: Detectors) -> float:
     """How far the magnitudes of the events are from what their amplitudes say,
-    those of the events of one detector compared with each other: the variance,
-    0 if no detector has two events with magnitudes."""
-    events = detectors.events
+    those of the events at one instrument compared with each other: the variance,
+    0 if no instrument has two events with magnitudes."""
+    events, codes = detectors.events, ["network", "station", "location", "instrument"]
     off = events["magnitude"] - np.log10(events["amplitude"])
-    groups = off.groupby(events["detector"])
+    at = detectors.table[codes].loc[events["detector"]]
+    groups = off.groupby([at[code].to_numpy() for code in codes])
     free = np.maximum(groups.count() - 1, 0).sum()
     return float(((off - groups.transform("mean")) ** 2).sum() / max(free, 1))
 

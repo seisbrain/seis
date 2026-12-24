@@ -101,12 +101,12 @@ def statistic(record, basis) -> np.ndarray:
 
 
 @functools.cache
-def swarm(**options) -> tuple:
+def swarm(min_cc: float = 0.5, **options) -> tuple:
     """A swarm, its records in the band of the detectors, and these with their
-    thresholds."""
+    thresholds: of groups, as these have all that single events have, and more."""
     ex = examples.make_swarm(**options)
     records = filtered(ex.waveforms)
-    return ex, records, make(ex.catalog, records, records)
+    return ex, records, make(ex.catalog, records, records, min_cc=min_cc)
 
 
 def arrivals(ex) -> pd.DataFrame:

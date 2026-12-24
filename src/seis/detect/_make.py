@@ -30,17 +30,17 @@ def make_detectors(
     post: float,
     phase: str = "P",
     max_lag: float = 1.0,
-    min_cc: float = 0.5,
+    min_cc: float = 1.0,
     energy: float = 0.9,
     false_alarm_rate: float = 1.0,
 ) -> Detectors:
     """
-    Make subspace detectors of the events of a catalog that look alike.
+    Make detectors of the events of a catalog, one of each event at each station.
 
-    At each station the events are grouped by the correlation of their waveforms and
-    lined up. The few waveforms that a group is made of are its detector, and the
-    noise says from which likeness on it detects. An event like no other makes a
-    detector by itself.
+    A detector finds what looks like its event, and the noise says from which likeness
+    on it detects. With a lower `min_cc` the events that look alike are lined up and
+    share a detector, made of the few waveforms that they have in common (a subspace
+    detector).
 
     Parameters
     ----------
@@ -65,13 +65,15 @@ def make_detectors(
     phase : str, default "P"
         Which picks to cut around, ``"P"`` or ``"S"``.
     max_lag : float, default 1.0
-        How far a pick may be off (s): the longest delay between two events. It takes
-        nothing off the windows, which are read with what lies beside them.
-    min_cc : float, default 0.5
-        Lowest correlation with which events are joined in a group.
+        For groups: how far a pick may be off (s), the longest delay between two
+        events. It takes nothing off the windows, which are read with what lies beside
+        them.
+    min_cc : float, default 1.0
+        Lowest correlation with which events share a detector: 1 for a detector of
+        each event, 0.5 for groups.
     energy : float, default 0.9
-        Share of the energy of its events, on average, that the waveforms of a
-        detector must hold. It has as few waveforms as that needs.
+        For groups: share of the energy of its events, on average, that the waveforms
+        of a detector must hold. It has as few waveforms as that needs.
     false_alarm_rate : float, default 1.0
         How often noise may give a detection at a station (a day), all of its
         detectors together. At most 1000.

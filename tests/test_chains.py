@@ -175,8 +175,11 @@ def test_records_to_more_events():
     after = misses(origins_of(moved, "hypodd"), ex.truth)
     assert len(after) > 1.5 * known
     # (The places are relative to each other: the swarm as a whole stays off.)
-    axes = ["north", "east", "down"]
-    assert (after[axes].std() < 0.5 * before[axes].std()).all()
+    # (The middle of them: some 1 % of the picks are a cycle off, and one of these
+    # moves an event with few others far away.)
+    before, after = (x[["north", "east", "down"]] for x in (before, after))
+    scatter = [(x - x.median()).abs().median() for x in (before, after)]
+    assert (scatter[1] < 0.5 * scatter[0]).all()
     clusters = catalog.decluster(found)
     assert len(clusters) == len(found.events)
 

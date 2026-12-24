@@ -154,10 +154,11 @@ def test_smaller_events_than_one_template_and_an_energy_trigger():
     assert subspace < energy - 0.05
 
 
-def test_events_of_a_swarm():
+@pytest.mark.parametrize("min_cc", [1.0, 0.5], ids=["events", "groups"])
+def test_events_of_a_swarm(min_cc):
     """Every event is a true one, most of the small ones are among them, and
     times, picks and magnitudes are as far off as they say."""
-    ex, records, detectors = dh.swarm(n_hidden=40, seed=3)
+    ex, records, detectors = dh.swarm(min_cc, n_hidden=40, seed=3)
     before = dh.filtered(examples.make_swarm(1, 0).waveforms)
     detectors = dh.thresholds(detectors, before)
     truth = ex.truth

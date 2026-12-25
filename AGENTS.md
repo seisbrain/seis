@@ -17,7 +17,7 @@ A task namespace holds its program subpackages and the code they share (such as 
 - `crates/seis-testsupport`: helpers of the crates' tests: the on/off switches, golden pins, finding the original programs, scratch directories and thread counts.
 - `crates/seis-<prog>`: the pure-Rust rewrite of one program. No Python types here. What dasrust computes too, a crate takes from its kernels on slices, one lane at a time and on seis's threads: `dasrust_core::kernels` (`design`, `detect`, `filter`, `level`, `spectral`, `sum`), at the revision that the root `Cargo.toml` pins. What two crates add to a kernel is in `seis-waveform` (`butterworth`, `level`).
 - `crates/seis-py/src/<prog>.rs`: pyo3 bindings for one program, registered as `seis._seis.<prog>`. `common/mod.rs` is the reference example of the binding pattern.
-- `src/seis/<task>/<prog>/` (`<task>` is `pick`, `associate`, `locate` or `source`): the ObsPy-level Python API of one program (ObsPy or pydantic catalogs, event tables or arrays in; the same kind out) calling `seis._seis.<prog>`. `src/seis/<task>/__init__.py` holds the code its programs share.
+- `src/seis/<task>/<prog>/` (`<task>` is `pick`, `associate`, `locate` or `source`): the ObsPy-level Python API of one program (ObsPy catalogs, event tables or arrays in; the same kind out) calling `seis._seis.<prog>`. `src/seis/<task>/__init__.py` holds the code its programs share.
 - `src/seis/core/`: shared Python: public modules users import (`tables`, `stations`, `select`, `velocity`, `traveltime`, `grid`, `proj`, `geo`, `times`) and private plumbing (`_lanes`, how functions take waveforms: the channels of patches, spools and streams as the bindings read them, one patch after the other, so that a patch that waits is computed once: `tests/core/test_waiting.py` lists every such function; `_params`, `_checks`, `_warn`, `_schema`, `_relative`, ...). Everything about ObsPy's event objects is in `_obspy`.
 - `src/seis/examples/`: every example dataset: `load(name)` for the named ones, `make_synthetic`, `make_source` and `make_dvv_pair` for new ones.
 - `src/seis/_patch/`: `seis.Patch`, `seis.Spool` and their conversions, thin classes with DASCore's names and semantics (DASCore and xarray are optional, and only `_convert.py` imports them) over `crates/seis-py/src/patch/`. What dasrust lacks is added there (DASDAE/dasrust), not here; what the bindings call of its unstable engine (`dasrust-core`) stays in `patch/engine.rs`.
@@ -72,7 +72,7 @@ seis handles events and stations without ObsPy: reading and writing QuakeML and 
 
 - No module imports ObsPy at its top, except the boundary module `seis.core._obspy` (`tests/core/test_without_obspy.py`), the benchmarks and `seis.test.reference`.
 - A function that makes ObsPy objects imports ObsPy or `_obspy` inside itself. Names for annotations are imported under `if TYPE_CHECKING:`.
-- Ask whether a value is ObsPy's with `seis.core._keys.is_obspy(obj, "Catalog")`, `is_event` or `is_inventory`, which import nothing, never with `isinstance` of an imported class.
+- Ask whether a value is ObsPy's with `seis.core._keys.is_obspy(obj, "Catalog")` or `is_inventory`, which import nothing, never with `isinstance` of an imported class.
 - Inside seis, times are `datetime64`, integer nanoseconds or `seis.core.times.ExactTime`, not `UTCDateTime`.
 
 ## Program API conventions
@@ -95,7 +95,7 @@ Every program package has the same shape and the same names. A new program copie
 | Concept | Rule | Examples |
 |---|---|---|
 | Files | `__init__.py` re-exports only; `_catalog.py` (private) collects inputs from event tables and builds result rows; `core.py` holds the public functions and `SETTINGS`; `io.py` reads and writes the original's files, exposed as the package's `io` (its readers and writers are not re-exported) | `seis.locate.hypodd.io` |
-| Kinds | what takes a catalog reads anything `seis.core.tables.to_tables` reads (a path, ObsPy, pydantic, `EventTables`, a DataFrame of events or of picks) and returns the input's kind (`EventTables` for a path or a DataFrame), but a statistic of a whole catalog or group is a float or a dict of single values; `seis.core.tables.to_catalog`, `to_pydantic` and `to_tables` convert between kinds. No program reads or checks a catalog or stations by itself, and `seis.core._checks.require_columns` checks the columns of every table that a user gives | `located = hypo.locate(catalog, stations, model)` |
+| Kinds | what takes a catalog reads anything `seis.core.tables.to_tables` reads (a path, ObsPy, `EventTables`, a DataFrame of events or of picks) and returns the input's kind (`EventTables` for a path or a DataFrame), but a statistic of a whole catalog or group is a float or a dict of single values; `seis.core.tables.to_catalog` and `to_tables` convert between kinds. No program reads or checks a catalog or stations by itself, and `seis.core._checks.require_columns` checks the columns of every table that a user gives | `located = hypo.locate(catalog, stations, model)` |
 | Immutability | new APIs return new objects; object arrays are read-only. No function changes its input (catalogs, tables, DataFrames, arrays, inventories, traces) and there is no `inplace=`; a patch never changes (`patch.update(data=x)` gives one of other samples, `patch.update_attrs(data_units=...)` of other attrs; codes and times are coordinates, not attrs). An ObsPy catalog seis returns is an ordinary one that shares nothing with the input: build outputs with `seis.core.tables.output_results` | `band = patch.pass_filter(time=(1.0, 10.0))`; `patch = patch.update(data=2 * patch.data)` |
 | One kind of result | no keyword changes a function's return type (no `output=`, no `return_samples=`): a different result is a different function | `seis.locate.nonlinloc.location_samples()` beside `locate()` |
 | Several results | a `typing.NamedTuple` beside the function, with a line for each field; the entries of the docstring's `Returns` are its fields | `seis.catalog.fault_planes()` |
@@ -162,7 +162,7 @@ export SEIS_BIN_DIR=$SEIS_ROOT/build/reference/seis/bin  # reference binaries
 export SEIS_HYPODD_GOLDEN_DIR=$SEIS_ROOT/build/reference/golden/hypodd  # example pins, never committed
 uv venv --python 3.14 .venv && VIRTUAL_ENV=$PWD/.venv uv pip install -e ".[test,io]"
 # the originals that the oracle tests run: docs/developers/00-tests.qmd
-VIRTUAL_ENV=$PWD/.venv uv pip install --group obsplus       # optional: the tests of obsplus's catalogs and tables
+VIRTUAL_ENV=$PWD/.venv uv pip install --group obsplus       # optional: the test of obsplus's tables
 VIRTUAL_ENV=$PWD/.venv uv pip install --group dascore       # optional: the comparisons of seis.Patch with DASCore
 cargo test -p seis-<prog>
 cargo clippy -p seis-<prog> --all-targets -- -D warnings
@@ -184,7 +184,7 @@ Every on/off switch (`SEIS_ORACLE`, `SEIS_SLOW_TESTS`, `SEIS_GOLDEN_EXACT`, `SEI
 
 The oracle tests (`tests/oracle_tests/`) are skipped unless pytest runs with `--oracle` (`pytest tests --oracle`). With it they run, and a missing oracle fails the run with an error that names it and how to get it. [Running the tests](docs/developers/00-tests.qmd) lists the originals and how to get each. The Rust differential tests in `crates/*/tests` skip a missing reference binary, and fail instead with `SEIS_ORACLE=1`, the cargo counterpart of `--oracle`.
 
-Tests must hold on Linux, macOS and Windows against an installed wheel (`.github/workflows/release.yaml` runs them with `src/` removed): no fixed CPU-time bounds (compare best-of-N ratios), skip POSIX-only checks (`resource`, `/proc`, fork) elsewhere, and never rely on hypothesis's example sequence for statistics (hypothesis mixes in constants from local modules).
+Tests must hold on Linux, macOS and Windows against an installed wheel (`.github/workflows/release.yaml` runs them with `src/` removed): no bounds on times (`seis benchmark` measures them), skip POSIX-only checks (`resource`, `/proc`, fork) elsewhere, and never rely on hypothesis's example sequence for statistics (hypothesis mixes in constants from local modules).
 
 Documentation: `docs/` (great-docs; needs Quarto 1.9.18 or newer). Build with `great-docs build`; `.github/workflows/docs.yaml` publishes it to GitHub Pages from main. Releases: set the version in `pyproject.toml` on main, then publish a GitHub release from main with the tag `v<that version>`; `release.yaml` checks the tag and commit, builds the wheels and publishes to PyPI through the `pypi` environment.
 

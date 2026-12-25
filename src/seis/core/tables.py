@@ -17,43 +17,23 @@ which returns the kind of catalog it was given in every program::
             catalog, tables, {"origins": origins, "arrivals": arrivals}
         )
 
-Kinds: ObsPy (a ``Catalog`` or ``Event``), pydantic (a
-``schema.Catalog``, or a ``schema.Event`` for one Event) or tables
-(`EventTables`, a DataFrame or a mapping of them, or the path of a file). A
-catalog API returns the kind it was given: ObsPy in, ObsPy out; pydantic in,
-pydantic out; tables in, `EventTables` out.
-`to_catalog()`, `to_pydantic()` and `to_tables()` convert
-between them. Released obsplus (0.3.5) gives its pydantic ``Catalog`` no
-sequence behaviour, so use ``catalog.events`` for its length, indexing
-and iteration (``len(cat.events)``, ``cat.events[0]``).
+Kinds: ObsPy (a ``Catalog`` or ``Event``) or tables (`EventTables`, a DataFrame
+or a mapping of them, or the path of a file). A catalog API returns the kind it
+was given: ObsPy in, ObsPy out; tables in, `EventTables` out. `to_catalog()` and
+`to_tables()` convert between them. An ObsPy output is a copy of the input with
+the results in it, which shares nothing with it. A single input Event gives an
+Event.
 
-An ObsPy output is a copy of the input with the results in it, which shares
-nothing with it.
-For a pydantic input, results share unchanged objects with the input;
-every event of the output (changed or not) is a shallow copy of the
-input's with lists of its own (picks, origins, magnitudes, comments,
-...), and so is the catalog with its events and comments. The input
-itself is never changed.
-`to_catalog()` and `to_pydantic()` copy an input of the other
-object kind (`seis.core._objects.Converter`), so the result
-shares nothing with it, and an ObsPy input loses in pydantic the fields
-obsplus cannot hold (see below); a tables input they build from the
-tables. A single input Event gives an Event, of either object kind.
+The tables hold every field of ObsPy's event objects except those in
+`seis.core._schema.UNREPRESENTED` (the catalog's own attributes, the ids and
+creation info of comments, and the errors of nodal planes and principal axes)
+and ``extra`` elements that are not seis's own; those are lost only when objects
+are built from tables. Text that is empty or None becomes ``""`` in the tables
+and None in objects. Times are exact to the nanosecond.
 
-The tables hold every field of the pydantic schema except those in
-`seis.core._schema.UNREPRESENTED` (the catalog's own attributes, the
-ids and creation info of comments, and the derived ``seed_string``); those
-are lost only when objects are built from tables. ObsPy fields that
-obsplus cannot hold (e.g. nodal-plane and principal-axis errors) are lost
-in the tables and in pydantic objects. Text that is empty or None becomes
-``""`` in the tables and None in objects. Times are exact to the
-nanosecond in tables, from ObsPy and in ObsPy outputs, and rounded to the
-microsecond in pydantic objects (Python ``datetime``). Objects without a
-resource id get one (`seis.core._objects.child_ids()`, never one a
-sibling has), which object outputs carry too; an event without one gets
-an id from its content (`seis.core._objects.content_digest()`).
-
-One bad object never aborts a catalog, and costs as little as it can:
+An object of a row (an event, an origin, a pick, ...) without a resource id is an
+error; only the rows of your own DataFrames get ids. Other bad objects never abort
+a catalog, and cost as little as they can:
 
 - objects that repeat a resource id within an event's origins, picks,
   focal mechanisms or magnitudes (so references to it are ambiguous):
@@ -62,9 +42,7 @@ One bad object never aborts a catalog, and costs as little as it can:
 - a time outside 1677 to 2262 counts as missing, with one
   ``AdjustedWarning`` naming the objects;
 - the whole event is left out (``EventSkippedWarning``) only when, in tables
-  given as input, its arrivals name an origin it does not have;
-- `to_pydantic()` leaves out events with an origin without a time
-  (which obsplus requires), with one warning too.
+  given as input, its arrivals name an origin it does not have.
 
 Objects left out of the tables stay in an object output (it is made from
 the input's objects).
@@ -92,10 +70,8 @@ from seis.core._checks import (
 from seis.core._keys import (
     id_string,
     id_strings,
-    is_event,
     is_obspy,
     is_path,
-    is_pydantic,
     isin,
     keys,
 )
@@ -172,8 +148,8 @@ class EventTables:
     tables are empty, missing columns take their missing value, dtypes are
     set, enumerations checked, links verified, bad events left out). The
     location, relocation and focal-mechanism programs take it and return
-    it, and `seis.associate.octo.associate()` returns it; `to_catalog()` and
-    `to_pydantic()` convert it to a catalog.
+    it, and `seis.associate.octo.associate()` returns it; `to_catalog()`
+    converts it to an ObsPy catalog.
 
     The tables and their main columns (units):
 
@@ -238,7 +214,7 @@ class EventTables:
     seis's own fields (named above) are not in QuakeML:
     ObsPy objects hold them in ``extra`` (namespace
     ``https://seisbrain.github.io/seis``, written to QuakeML as elements of
-    it), pydantic objects as a comment ``"seis:<name>=<value>"``.
+    it).
     Names follow obsplus (``picks_to_df``, ``arrivals_to_df``,
     ``events_to_df``), and ``seis.core.tables.SCHEMAS`` lists every column
     of every table.
@@ -1079,23 +1055,21 @@ def given_tables(catalog, *, read_picks: bool = True) -> EventTables:
 
 
 def object_kind(obj) -> str:
-    """``"obspy"``, ``"pydantic"`` or ``"tables"``: the kind of an input, which its
-    results have too; ``TypeError`` for anything `to_tables()` does not read."""
+    """``"obspy"`` or ``"tables"``: the kind of an input, which its results have
+    too; ``TypeError`` for anything `to_tables()` does not read."""
     if is_obspy(obj, "Catalog", "Event"):
         return "obspy"
-    if is_pydantic(obj, "Catalog", "Event"):
-        return "pydantic"
     if is_path(obj) or isinstance(obj, EventTables | pd.DataFrame | Mapping):
         return "tables"
     raise TypeError(
-        "catalog: must be a path, an ObsPy or pydantic Catalog or Event, EventTables, "
-        f"a DataFrame or a mapping of them, got {type(obj).__name__}"
+        "catalog: must be a path, an ObsPy Catalog or Event, EventTables, a DataFrame "
+        f"or a mapping of them, got {type(obj).__name__}"
     )
 
 
 def events_of(obj) -> list:
-    """The events of an ObsPy or pydantic catalog, or ``[obj]`` for one event."""
-    return [obj] if is_event(obj) else list(obj.events)
+    """The events of an ObsPy catalog, or ``[obj]`` for one event."""
+    return [obj] if is_obspy(obj, "Event") else list(obj.events)
 
 
 #: The tables that ``to_tables(..., read_picks=False)`` leaves empty.
@@ -1104,20 +1078,19 @@ PICK_TABLES = ("picks", "arrivals", "amplitudes")
 
 def to_tables(obj, *, read_picks: bool = True) -> EventTables:
     """
-    Event tables of a file, of an ObsPy or pydantic catalog, or of your own tables.
+    Event tables of a file, of an ObsPy catalog, or of your own tables.
 
     Events that repeat an event id get unique ids in the tables (``x#2``);
-    other ids may repeat across events. Objects without an id get one. A time
-    outside 1677 to 2262 counts as missing, with an
-    `seis.warnings.AdjustedWarning` that names the objects. Objects that repeat
-    an id within an event are left out, with a
+    other ids may repeat across events. A time outside 1677 to 2262 counts as
+    missing, with an `seis.warnings.AdjustedWarning` that names the objects.
+    Objects that repeat an id within an event are left out, with a
     `seis.warnings.DataSkippedWarning`.
 
     Parameters
     ----------
     obj : path, Catalog, Event, EventTables, pandas.DataFrame or Mapping
-        A file, read by `seis.io.read_events()`; an ObsPy or pydantic catalog or
-        event; `EventTables`, returned as they are; or tables of your own, which
+        A file, read by `seis.io.read_events()`; an ObsPy catalog or event;
+        `EventTables`, returned as they are; or tables of your own, which
         `EventTables` checks. A DataFrame with a column ``station`` is one of
         picks, and needs ``event_id``, ``station``, ``phase_hint`` and ``time``. Any
         other is one of events, a row for each: ``time``, ``latitude``,
@@ -1128,11 +1101,11 @@ def to_tables(obj, *, read_picks: bool = True) -> EventTables:
     read_picks : bool, default True
         False is for programs that read no picks (e.g. ones that take their
         data from differential time tables): the tables ``picks``,
-        ``arrivals`` and ``amplitudes`` of an ObsPy or pydantic catalog are left
-        empty, unread (and so unchecked), which saves most of the time on catalogs
-        with picks. Everything else is read and checked as usual, and the partial
-        tables work with `to_catalog()` and `to_pydantic()` (events without
-        picks). A file and tables have them all the same.
+        ``arrivals`` and ``amplitudes`` of an ObsPy catalog are left empty, unread
+        (and so unchecked), which saves most of the time on catalogs with picks.
+        Everything else is read and checked as usual, and the partial tables work
+        with `to_catalog()` (events without picks). A file and tables have them all
+        the same.
 
     Returns
     -------
@@ -1145,7 +1118,9 @@ def to_tables(obj, *, read_picks: bool = True) -> EventTables:
         If ``obj`` is none of the accepted kinds, or a mapping names unknown
         tables.
     ValueError
-        If a table lacks a column, or has one under another name (``lat``).
+        If a table lacks a column, or has one under another name (``lat``), or if
+        an event, origin, pick, arrival, amplitude, focal mechanism or magnitude
+        of a catalog has no resource id.
     """
     if object_kind(obj) != "tables":
         with _objects.paused_gc():  # many lists over a large heap of objects
@@ -1187,15 +1162,18 @@ def tables_of_columns(columns: dict, read_picks: bool = True) -> EventTables:
 
 
 def _frame(columns: dict, name: str) -> pd.DataFrame:
-    """A table from reader columns (already of the right kinds)."""
+    """A table from reader columns (already of the right kinds; missing text is
+    None)."""
     import pyarrow as pa
+    import pyarrow.compute as pc
 
     schema = SCHEMAS[name]
     out = {}
     for col, kind in schema.items():
         v = columns[col]
         if kind == "str":  # (through pyarrow: twice as fast as from the list)
-            out[col] = pd.array(pa.array(v, pa.large_string()), dtype="str")
+            text = pc.fill_null(pa.array(v, pa.large_string()), "")
+            out[col] = pd.array(text, dtype="str")
         elif kind == "optional_bool":
             out[col] = pd.array(v, dtype="boolean")
         else:
@@ -1213,7 +1191,9 @@ def to_catalog(obj):
 
     The result holds every field ObsPy holds and is made without validation.
     Event tables are built into objects: only what the tables hold is
-    built (see the module docstring).
+    built (see the module docstring). ObsPy objects are copied as they are: a pick
+    or other object of an event that has no resource id keeps none, though
+    `to_tables()` refuses it.
 
     Parameters
     ----------
@@ -1235,53 +1215,9 @@ def to_catalog(obj):
     cat.write("catalog.xml", format="QUAKEML")
     ```
     """
-    return _converted(obj, "obspy")
-
-
-def to_pydantic(obj):
-    """
-    A pydantic catalog of any catalog input.
-
-    Its classes are seis's, with the names and fields of obsplus's (of an
-    obsplus catalog they stay obsplus's). It is made without validation.
-    Use it, not obsplus's ``Catalog.model_validate(obspy_catalog)``, to
-    make a pydantic catalog of an ObsPy one: obsplus's validators write into
-    the ObsPy input (``seed_string`` onto every ``WaveformStreamID``, with
-    ObsPy's ``Setting attribute "seed_string"`` warning) and reject valid
-    QuakeML (None location codes, objects without ids). The result shares
-    nothing with an ObsPy input; of a pydantic input it is a shallow copy
-    as `output_results()` makes it. Event tables are built into
-    objects: only what the tables hold is built (see the module
-    docstring).
-
-    Parameters
-    ----------
-    obj : path, Catalog, Event, EventTables, pandas.DataFrame or Mapping
-        Anything `to_tables()` accepts.
-
-    Returns
-    -------
-    pydantic Catalog or Event
-        A pydantic ``Catalog`` (an ``Event`` for one Event).
-
-    Raises
-    ------
-    ValueError
-        If ``obj`` is one Event with an origin without a time.
-
-    Warns
-    -----
-    EventSkippedWarning
-        Events with an origin without a time are left out, with one warning.
-    """
-    return _converted(obj, "pydantic")
-
-
-def _converted(obj, kind: str):
-    """`to_catalog()` or `to_pydantic()` (``kind``) of ``obj``."""
     if object_kind(obj) == "tables":
-        return _objects.build_catalog(to_tables(obj), kind)
-    return _output(obj, EventTables._trusted({}), {}, kind)
+        return _objects.build_catalog(to_tables(obj), "obspy")
+    return output_results(obj, EventTables._trusted({}), {})
 
 
 # ----------------------------------------------------------------- results
@@ -1352,9 +1288,8 @@ def new_station_magnitudes(program: str, **columns) -> pd.DataFrame:
     """
     New station magnitudes made by ``program``, as rows of the ``"events"``
     results of `output_results()`: one row per event, its ``event_id`` and
-    a ``station_magnitudes`` cell (a tuple of pydantic
-    ``StationMagnitude``), which are appended to the event's station
-    magnitudes.
+    a ``station_magnitudes`` cell (a tuple of ``StationMagnitude``), which
+    are appended to the event's station magnitudes.
 
     The columns (arrays or scalars, one value per station magnitude) are
     those of a new magnitudes row (`new_rows()`: ``event_id``,
@@ -1373,7 +1308,7 @@ def new_station_magnitudes(program: str, **columns) -> pd.DataFrame:
     kind = columns.pop("station_magnitude_type", "")
     rows = new_rows("magnitudes", program, magnitude_type=kind, **columns)
     rows = rows.assign(**{c: _text(v, len(rows)) for c, v in extra.items()})
-    objs = _objects.build_station_magnitudes(rows, _objects.kit("pydantic"))
+    objs = _objects.build_station_magnitudes(rows, _objects.kit("plain"))
     by_event = _objects.group(objs, rows["event_id"].tolist())
     return pd.DataFrame(
         {
@@ -1393,12 +1328,12 @@ def _text(values, n: int) -> list:
 def magnitude_contributions(station_magnitude_id, weight=None, residual=None) -> tuple:
     """
     One magnitude's ``station_magnitude_contributions`` cell (a
-    magnitudes column of `new_rows()`): a tuple of pydantic
+    magnitudes column of `new_rows()`): a tuple of
     ``StationMagnitudeContribution``, one per id of
     ``station_magnitude_id``, with its ``weight`` and ``residual`` (arrays
     as long, NaN or None for none).
     """
-    k = _objects.kit("pydantic")
+    k = _objects.kit("plain")
     ids = [str(i) for i in station_magnitude_id]
 
     def values(v):
@@ -1439,16 +1374,6 @@ def _ids_of(df: pd.DataFrame, program: str, kind: str) -> np.ndarray:
     return ids
 
 
-def _unique(ids: list[str]) -> list[str]:
-    """``ids`` with ``#2``, ``#3`` ... appended to repeats."""
-    seen: dict[str, int] = {}
-    out = []
-    for x in ids:
-        seen[x] = seen.get(x, 0) + 1
-        out.append(x if seen[x] == 1 else f"{x}#{seen[x]}")
-    return out
-
-
 def new_events(
     program: str,
     origins: pd.DataFrame,
@@ -1476,7 +1401,7 @@ def new_events(
     ``phase``, ``time_residual``). Each event gets a copy of each of its
     picks, which keeps the pick's resource id (picks without one get a new
     one, the same in every event). Combine with `attach()`, or convert
-    with `to_catalog()` or `to_pydantic()`, for the output.
+    with `to_catalog()`, for the output.
     """
     if "event_id" in origins.columns and (origins["event_id"].fillna("") != "").any():
         raise ValueError("new events take origins without event ids")
@@ -1500,7 +1425,9 @@ def new_events(
     first = pd.DataFrame({"o": linked["o"], "id": pick_ids[linked["p"].to_numpy()]})
     kept = ~first.duplicated().to_numpy()
     digests = _pick_digests(rows[kept], linked["o"].to_numpy()[kept], n)
-    event_ids = _unique([f"smi:local/seis/{program}/event/{d.hex()}" for d in digests])
+    event_ids = _objects.unique_keys(
+        [f"smi:local/seis/{program}/event/{d.hex()}" for d in digests]
+    )
     origins = conform(origins.assign(event_id=event_ids), "origins")
     origins["resource_id"] = _ids_of(origins, program, "origin")
     events = {
@@ -1529,7 +1456,7 @@ def new_events(
 def _per_row(kind: str, value) -> bool:
     """Whether ``value`` holds one value per row (else one for every row)."""
     if kind in ("comments", "objects"):
-        # Cells are tuples (or texts, or models): only these hold rows.
+        # Cells are tuples (or texts, or objects): only these hold rows.
         return isinstance(value, list | np.ndarray | pd.Series | pd.Index)
     return np.ndim(value) == 1
 
@@ -1640,16 +1567,18 @@ def output_results(
     ``results`` attached, of the kind of ``source`` (see
     `object_kind()`).
 
-    An ObsPy result is a copy of the input, which shares nothing with it. A
-    pydantic result has shallow copies of the input's events, with lists of
-    their own, sharing the unchanged objects (deepcopy it to edit them). The
-    input is never changed. Objects without a resource id carry the id the
-    tables gave them in the result, so new objects can refer to them. Rows for a
-    table that was not read (`EventTables.unread`) are added beside the catalog's own.
-    A tables input gives tables, a single input Event an Event, of either object kind.
+    An ObsPy result is a copy of the input, which shares nothing with it. The
+    input is never changed. Rows for a table that was not read
+    (`EventTables.unread`) are added beside the catalog's own. A tables input gives
+    tables, a single input Event an Event.
     """
-    kind = object_kind(source)
-    return _output(source, tables, results, kind)
+    # The collector's passes over a large catalog would take most of the time.
+    with _objects.paused_gc():
+        results = _normalize_results(results, tables)
+        combined = _attach(tables, results)
+        if object_kind(source) == "tables":
+            return combined
+        return _attach_objects(source, combined, results)
 
 
 def update_children(source, name: str, changes: Mapping[str, Mapping[str, Callable]]):
@@ -1660,8 +1589,8 @@ def update_children(source, name: str, changes: Mapping[str, Mapping[str, Callab
 
     Parameters
     ----------
-    source : Catalog or Event
-        An ObsPy or pydantic catalog or event, which is not changed.
+    source : obspy.Catalog or obspy.core.event.Event
+        A catalog or event, which is not changed.
     name : str
         The list of the events the objects are in (``"picks"``, ...).
     changes : mapping
@@ -1672,67 +1601,27 @@ def update_children(source, name: str, changes: Mapping[str, Mapping[str, Callab
 
     Returns
     -------
-    Catalog or Event
-        Of the kind of ``source``, copied as the results of
-        `output_results()` are.
+    obspy.Catalog or obspy.core.event.Event
+        A copy of ``source``.
     """
-    if object_kind(source) == "obspy":
-        from seis.core import _obspy
+    from seis.core import _obspy
 
-        source = _obspy.copied(source)
-    events = events_of(source)
-    out = []
+    out = _obspy.copied(source)
+    events = events_of(out)
     for event, key in zip(events, _objects.event_keys(events), strict=True):
-        objects = list(getattr(event, name))
         wanted = dict(changes.get(key, {}))
-        ids = _objects.child_ids(objects, key, _objects.KINDS[name])
-        for i, rid in enumerate(ids):
+        for obj in getattr(event, name):
+            rid = id_string(obj.resource_id)
             if rid in wanted:
-                old, new = objects[i], wanted.pop(rid)(objects[i])
-                objects[i] = _objects.updated(old, _objects.own_lists(old, new))
-        lists = _objects.own_lists(event, {name: objects})
-        out.append(_objects.updated(event, lists))
-    if len(events) == 1 and events[0] is source:
-        return out[0]
-    return _objects.updated(source, _objects.own_lists(source, {"events": out}))
+                obj.__dict__.update(wanted.pop(rid)(obj))
+    return out
 
 
-def _output(source, tables: EventTables, results, output: str):
-    """
-    `output_results()` as ``output`` (``"obspy"``, ``"pydantic"`` or
-    ``"tables"``): an object input of the other object kind is first
-    copied into the output kind, so the output shares nothing with it (and
-    an ObsPy input loses in pydantic the fields obsplus cannot hold). A
-    tables ``source`` gives tables (`to_catalog()` and `to_pydantic()`
-    build objects of tables themselves).
-    """
-    # The collector's passes over a large catalog would take most of the time.
-    with _objects.paused_gc():
-        results = _normalize_results(results, tables)
-        origins = results.get("origins")
-        if (
-            output == "pydantic"
-            and origins is not None
-            and origins["time"].isna().any()
-        ):
-            raise ValueError(
-                "new origins without a time cannot be pydantic origins, "
-                "which require one; pass an ObsPy catalog or EventTables"
-            )
-        combined = _attach(tables, results)
-        if output == "tables":
-            return combined
-        return _attach_objects(source, combined, results, output)
+def _attach_objects(source, combined: EventTables, results):
+    """The ObsPy output of `output_results()`: a copy of ``source`` with the
+    objects of ``results``, whose rows ``combined`` holds too."""
+    from seis.core import _obspy
 
-
-def _attach_objects(source, combined: EventTables, results, output: str):
-    """
-    The object output of `_output()`. The caller's objects are never
-    changed: ObsPy events, and events converted from the other object kind,
-    are copies, and of pydantic ones the changed events and objects are
-    shallow copies.
-    """
-    converted = False
     new = {name: df for name, df in results.items() if len(df)}
     if "arrivals" in new:
         origins = new.get("origins", combined.origins.iloc[:0])
@@ -1744,29 +1633,12 @@ def _attach_objects(source, combined: EventTables, results, output: str):
                 "are its own); arrivals of other origins: "
                 f"{new['arrivals'].loc[orphans, 'resource_id'].iloc[:5].tolist()}"
             )
-    k = _objects.kit(output, source)
+    k = _objects.kit("obspy")
     children = _objects.build_children(
         EventTables._trusted({n: df for n, df in new.items() if n != "events"}), k
     )
-    single = is_event(source)
-    if output == "obspy":
-        from seis.core import _obspy
-
-        if object_kind(source) == "obspy":
-            source = _obspy.copied(source)
-    events = events_of(source)
-    event_keys = _objects.event_keys(events)
-    if object_kind(source) != output:
-        # A copy of the other kind, which the new objects then join.
-        events, event_keys, skipped = _objects.convert_events(events, event_keys, k)
-        if single and not events:
-            raise ValueError(
-                "the event has an origin without a time, which pydantic "
-                "origins require; use to_catalog or to_tables"
-            )
-        _objects.warn_untimed(skipped)
-        attributes = None if single else _objects.catalog_attributes(source, k)
-        source, converted = None, True
+    out = _obspy.copied(source)
+    events = events_of(out)
     notes, station_mags = {}, {}
     if "events" in new:
         for eid, texts, mags in zip(
@@ -1794,41 +1666,24 @@ def _attach_objects(source, combined: EventTables, results, output: str):
         )
         for name, column in PREFERRED.items()
     }
-    out_events = []
-    for event, key in zip(events, event_keys, strict=True):
-        # (Every event, with results or not, carries the ids of its tables.)
-        lacks = _objects.lacks_ids(event)
-        updates = _objects.with_ids(event, key, k) if lacks or key in affected else {}
-        if key not in affected and not updates:
-            out_events.append(
-                event
-                if converted or output == "obspy"
-                else _objects.updated(event, _objects.own_lists(event))
-            )
+    for event, key in zip(events, _objects.event_keys(events), strict=True):
+        if key not in affected:
             continue
         added = {
             n: by_event[key] for n, by_event in children.items() if key in by_event
         }
         if key in station_mags:
-            added["station_magnitudes"] = k.models(tuple(station_mags[key]))
-        for n, v in added.items():
-            updates[n] = updates.get(n, list(getattr(event, n))) + v
+            added["station_magnitudes"] = k.models(station_mags[key])
+        updates = {n: getattr(event, n) + v for n, v in added.items()}
         if key in notes:
             updates["comments"] = _comments(event, key, notes[key], k)
         for name, column in PREFERRED.items():
             if name in added and preferred[name][key]:
                 updates[column] = k.rid(preferred[name][key])
-        target = _objects.updated(event, _objects.own_lists(event, updates))
-        if output == "obspy":  # (references to the new ids, or of the new objects)
-            new_objects = [o for objects in added.values() for o in objects]
-            _obspy.scope_references(target, None if lacks else new_objects)
-        out_events.append(target)
-    if single:
-        return out_events[0]
-    if source is None:  # converted
-        assert attributes is not None  # converted and not single
-        return k.catalog(out_events, **attributes)
-    return _objects.updated(source, _objects.own_lists(source, {"events": out_events}))
+        event.__dict__.update(updates)
+        new_objects = [o for objects in added.values() for o in objects]
+        _obspy.scope_references(event, new_objects)
+    return out
 
 
 def _comments(event, key: str, texts: list, k) -> list:
@@ -1861,9 +1716,8 @@ def _pick_digests(picks: pd.DataFrame, groups, n: int) -> list[bytes]:
     An 8-byte BLAKE2b digest of each group ``0 .. n - 1`` of ``picks`` (a
     picks table; ``groups`` holds the group of each row, -1 for none): of
     the sorted keys of its picks, each the pick's time in microseconds
-    since 1970 (rounded half up, as `to_pydantic()` rounds, so an ObsPy
-    event and the pydantic copy it makes agree; empty for a missing
-    time), network, station, location and channel codes and phase hint.
+    since 1970 (rounded half up; empty for a missing time), network,
+    station, location and channel codes and phase hint.
     Resource ids, the order of the picks and the other groups do not
     enter it; a group without picks gets the digest of no picks.
     """
@@ -1947,7 +1801,6 @@ __all__ = [
     "output_results",
     "stream_ids",
     "to_catalog",
-    "to_pydantic",
     "to_tables",
     "update_children",
 ]

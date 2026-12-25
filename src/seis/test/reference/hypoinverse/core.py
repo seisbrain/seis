@@ -226,10 +226,10 @@ def locate(
     Parameters
     ----------
     catalog
-        An ObsPy or pydantic ``Catalog`` (or ``Event``) or event
-        tables, with P and S picks. Picks on channels without coordinates
-        or without a time, and second P or S picks of a channel, are left
-        out with a warning.
+        An ObsPy ``Catalog`` (or ``Event``) or event tables, with P and S
+        picks. Picks on channels without coordinates
+        or without a time, and second picks of a channel and phase hint, are
+        left out with a warning.
     stations
         Inventory or DataFrame with the coordinates of the picked channels.
     velocity_model

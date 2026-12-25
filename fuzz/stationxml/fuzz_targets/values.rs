@@ -2,8 +2,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use seis_stationxml::text::{Num, py_float, py_int, py_strip};
-use seis_stationxml::time::parse_iso;
+use seis_stationxml::text::{Num, parse_utc, py_float, py_int, py_strip};
 
 fuzz_target!(|data: &[u8]| {
     let Ok(s) = std::str::from_utf8(data) else {
@@ -26,7 +25,7 @@ fuzz_target!(|data: &[u8]| {
         );
     }
     let _ = py_strip(s);
-    if let Some(ns) = parse_iso(s) {
+    if let Some(ns) = parse_utc(s) {
         assert_eq!(ns % 1000, 0); // microseconds, as ObsPy's times of a text
     }
 });

@@ -2,8 +2,7 @@
 Event collection and focal mechanism rows shared by `seis.source.hash` and
 the reference wrapper `seis.test.reference.hash`, so both read a catalog
 the same way. Both work on the shared event tables
-(`seis.core.tables`), so ObsPy and pydantic catalogs and
-event tables are all accepted.
+(`seis.core.tables`), so ObsPy catalogs and event tables are both accepted.
 """
 
 from __future__ import annotations
@@ -18,7 +17,7 @@ import pandas as pd
 
 from seis._patch import Spool
 from seis._seis import common
-from seis.core import _objects, _warn
+from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import code_text, floats, require_columns
 from seis.core._keys import id_string
@@ -639,18 +638,14 @@ def add_rays(result, inputs: Inputs, out: dict):
     for event, origin, position, *ray in rays.itertuples(index=False, name=None):
         ray = dict(zip(RAY_COLUMNS, ray, strict=True))
         new.setdefault((event, origin), {})[position] = ray
-    # (the lists of the events are the result's own)
+    # (the result is a copy of the input)
     ids = inputs.tables.events["event_id"]
     for event, key in zip(T.events_of(result), ids, strict=True):
-        for i, origin in enumerate(event.origins):
+        for origin in event.origins:
             # (of origins that repeat an id, the tables hold the first)
-            traced = new.pop((key, id_string(origin.resource_id)), None)
-            if traced is None:
-                continue
-            arrivals = list(origin.arrivals)
+            traced = new.pop((key, id_string(origin.resource_id)), {})
             for k, ray in traced.items():
-                arrivals[k] = _objects.updated(arrivals[k], ray)
-            event.origins[i] = _objects.updated(origin, {"arrivals": arrivals})
+                vars(origin.arrivals[k]).update(ray)
     return result
 
 

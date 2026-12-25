@@ -30,10 +30,11 @@ csv = """network,station,location,channel,latitude,longitude,elevation
 NA,STA1,00,HHZ,35.1,-117.2,650.0
 NA,STA2,,,35.3,-117.4,700.5
 """
-stations = sio.read_stations(text=csv)
+stations = sio.read_stations(text=csv, file_format="csv")
 (folder / "stations.csv").write_text(csv)
-for src in (folder / "stations.csv", csv.encode(), io.BytesIO(csv.encode())):
-    assert sio.read_stations(src).equals(stations)
+assert sio.read_stations(folder / "stations.csv").equals(stations)
+for src in (csv.encode(), io.BytesIO(csv.encode())):
+    assert sio.read_stations(src, "csv").equals(stations)
 stations
 ```
 
@@ -41,15 +42,14 @@ CSV columns are read as text first, so codes such as location `00` and network `
 
 ## Choose the format
 
-The format comes from the extension, else from the content. `detect_format` names the format a reader would use; `file_format`, the second argument of every reader, overrides it, and `seis.exceptions.FormatError` (a `ValueError`) lists the candidates when no format, or several, match:
+The format comes from the extension. Without one, XML, Parquet and NetCDF are known by their first bytes; name any other format in `file_format`, the second argument of every reader, which also overrides the extension. `detect_format` names the format a reader would use, and `seis.exceptions.FormatError` (a `ValueError`) lists the candidates when none is recognized:
 
 ```{python}
 import seis.exceptions as se
 
-print(sio.detect_format(csv.encode()))
-print(sio.detect_format(folder / "stations.csv", "stations"))
+print(sio.detect_format(folder / "stations.csv"))
 try:
-    sio.read_differential_times(b"\x00 not a table")
+    sio.read_differential_times(csv.encode())
 except se.FormatError as e:
     print(e)
 ```
@@ -60,23 +60,23 @@ sio.formats()[["name", "reads", "writes", "extensions"]]
 
 | Format | Kinds | Note |
 |---|---|---|
-| `csv`, `parquet` | stations, events, differential times, 1D velocity models | [events or picks](#read-events) are only read, CSV by its extension or by name; a velocity model without `vs`: give `vp_vs_ratio` |
+| `csv`, `parquet` | stations, events, differential times, 1D velocity models | [events or picks](#read-events) are only read; a velocity model without `vs`: give `vp_vs_ratio` |
 | `netcdf`, `zarr` | 1D and 3D velocity models, grids | read whole; they need [`seis[io]`](#install-the-optional-formats) |
 | `nonlinloc.grid` | grids | `<root>.hdr` and `<root>.buf`, memory-mapped |
-| `stationxml` | stations | FDSN StationXML |
-| `quakeml` | events | QuakeML 1.2, read and written in Rust as ObsPy reads and writes it. Values the format does not allow (a latitude of `35,1`) are read as missing, and one `AdjustedWarning` names them |
+| `stationxml` | stations | FDSN StationXML. Dates in a form the format does not allow (`2010-001`) are read as missing, and one `AdjustedWarning` names them |
+| `quakeml` | events | QuakeML 1.2, read and written in Rust as ObsPy reads and writes it. Values the format does not allow (a latitude of `35,1`, a time of `2020-001`) are read as missing, and one `AdjustedWarning` names them |
 | `hypoinverse.crh` | 1D velocity models | one wave: give `vp_vs_ratio` or a second CRH file (`s_source`) |
-| `growclust.vzmodel` | 1D velocity models | only by name, as its velocities are linear between the lines: write a table of layers as CSV; [gradients](#gradients); `vp_vs_ratio` where its S velocities are 0 |
+| `growclust.vzmodel` | 1D velocity models | velocities linear between the lines: write a table of layers as CSV; [gradients](#gradients); `vp_vs_ratio` where its S velocities are 0 |
 | `nonlinloc.layer` | 1D velocity models | `LAYER` statements; [gradients](#gradients) |
 | `nonlinloc.model` | 3D velocity models | `<root>.P.mod` and `<root>.S.mod` grids |
-| `hypodd.inp` | 1D velocity models | only by name |
+| `hypodd.inp` | 1D velocity models | the model of `hypoDD.inp` |
 | `taup.nd`, `taup.tvel` | 1D velocity models | TauP's model files (`.nd`, `.tvel`), as layers; [gradients](#gradients); for travel times in a whole-planet file give its path to [`seis.taup`](taup.qmd), which keeps the file's profile and core; a crustal file goes to it as the layered model read here |
-| `nonlinloc.obs` | events | NonLinLoc's phase files (`NLLOC_OBS`), as picks, by name or by the ending `.obs`; [written](nonlinloc.qmd#files) by `nll.io.write_obs` |
+| `nonlinloc.obs` | events | NonLinLoc's phase files (`NLLOC_OBS`), as picks; [written](nonlinloc.qmd#files) by `nll.io.write_obs` |
 | `hash.fpfit_phase`, `hash.scedc_phase` | events | read only; see [HASH](hash.qmd) |
 | `hash.stations`, `hash.stations_5char` | stations | read only |
 | `hash.velocity` | 1D velocity models | read only, with `vp_vs_ratio`; [gradients](#gradients) |
 
-ObsPy's other event and inventory formats are read by name (`sio.read_events(path, "NORDIC")`, `sio.read_stations(path, "STATIONTXT")`). ObsPy writes them: `seis.core.to_catalog(catalog).write(path, "NORDIC")`, and `write(path, "STATIONTXT")` of an ObsPy inventory (`seis.Inventory.to_obspy()` gives one). Names are case-insensitive, with aliases such as `nc` for `netcdf`.
+ObsPy's other event and inventory formats are read by name (`sio.read_events(path, "NORDIC")`, `sio.read_stations(path, "STATIONTXT")`). ObsPy writes them: `seis.core.to_catalog(catalog).write(path, "NORDIC")`, and `write(path, "STATIONTXT")` of an ObsPy inventory (`seis.Inventory.to_obspy()` gives one). Names are case-insensitive.
 
 ## Write a file
 
@@ -181,7 +181,7 @@ print(back.attrs["grid_type"], back.shape, sio.detect_format(folder / "layer.P.m
 
 ## Read events
 
-`read_events` returns event tables, which every program takes; events without an origin are kept. A CSV or Parquet file has a row for each event, or for each pick if it has a column `station` ([the columns](basics.qmd#events-and-picks)). `seis.core.to_catalog` and `seis.core.to_pydantic` convert them to catalogs.
+`read_events` returns event tables, which every program takes; events without an origin are kept. A CSV or Parquet file has a row for each event, or for each pick if it has a column `station` ([the columns](basics.qmd#events-and-picks)). `seis.core.to_catalog` converts them to an ObsPy catalog.
 
 ```{python}
 tables = sio.read_events(folder / "catalog.xml")

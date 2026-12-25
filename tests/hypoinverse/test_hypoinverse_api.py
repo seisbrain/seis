@@ -866,7 +866,6 @@ def test_origin_table(dataset, tmp_path):
     columns = ["event_id", "model_depth", "depth_datum", "remark", "quality"]
     for other, n in (
         (T.to_tables(cat), 3),
-        (T.to_pydantic(cat), 3),
         (obspy.read_events(str(path)), 3),
         (cat[0], 1),
     ):

@@ -21,7 +21,7 @@ A new program starts with an entry in [`docs/programs.toml`](https://github.com/
 
 - Every program has Rust unit and property tests, Python tests against known truth, hypothesis fuzzing of its bindings, zero-copy and thread-count checks, oracle tests against its original with stated tolerances, and a cargo-fuzz crate.
 - Python line coverage stays at 100%, with no coverage exclusions.
-- Tests run against an installed wheel on Linux, macOS and Windows: no fixed CPU-time bounds and no POSIX-only checks without a skip.
+- Tests run against an installed wheel on Linux, macOS and Windows: no bounds on times, and no POSIX-only checks without a skip.
 - [Running the tests](tests.qmd) has the commands.
 
 ## Documentation

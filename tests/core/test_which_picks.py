@@ -123,17 +123,18 @@ def _trim_to(d, t):
 
 
 #: Each program that reads the picks of a catalog, with the picks that it
-#: counts as duplicates among those that `crowded()` adds.
+#: counts as duplicates among those that `crowded()` adds: the second S, but
+#: neither the P on another channel nor the Pn.
 PROGRAMS = {
-    _hypoinverse: 3,
-    _nonlinloc: 3,
-    _ph2dt: 3,
-    _catalog_times: 3,
-    _correlation_times: 3,
-    _velocity_model: 3,
-    _spectra: 3,
-    _local_magnitudes: 3,
-    _hash: 2,  # it reads no S
+    _hypoinverse: 1,
+    _nonlinloc: 1,
+    _ph2dt: 1,
+    _catalog_times: 1,
+    _correlation_times: 1,
+    _velocity_model: 1,
+    _spectra: 1,
+    _local_magnitudes: 1,
+    _hash: 0,  # it reads no S
     _trim_to: 0,  # each record is cut at the pick on its own channel
 }
 
@@ -263,10 +264,13 @@ def test_phases_that_are_known_need_no_warning(data):
 def test_first_picks_keeps_order_and_index(data):
     picks = phase_picks(to_tables(data.catalog))
     twice = pd.concat([picks, picks.assign(location="00")]).iloc[::-1]
-    with pytest.warns(DuplicatePickWarning, match=f"^{len(picks)} duplicate"):
-        kept = first_picks(twice)
+    kept = first_picks(twice)  # (no warning: another sensor)
     assert kept["location"].eq("00").all()
     assert kept.index.tolist() == picks.index[::-1].tolist()
+    padded = picks.assign(phase_hint=picks["phase_hint"] + " ")  # (the same hint)
+    for more in (picks, padded):
+        with pytest.warns(DuplicatePickWarning, match=f"^{len(picks)} duplicate"):
+            first_picks(pd.concat([twice, more]))
 
 
 @pytest.mark.parametrize(

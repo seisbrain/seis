@@ -593,15 +593,10 @@ def spy_arrays(spied: str, call, *args, also=None, **kwargs):
 
 def as_kind(obj, kind: str):
     """``obj`` (anything :func:`seis.core.to_tables` reads) as ``kind``:
-    ``"obspy"``, ``"pydantic"`` or ``"tables"``."""
+    ``"obspy"`` or ``"tables"``."""
     from seis.core import tables as T
 
-    convert = {
-        "obspy": T.to_catalog,
-        "pydantic": T.to_pydantic,
-        "tables": T.to_tables,
-    }
-    return convert[kind](obj)
+    return {"obspy": T.to_catalog, "tables": T.to_tables}[kind](obj)
 
 
 class Unreadable(Catalog):

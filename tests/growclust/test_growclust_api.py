@@ -193,7 +193,7 @@ def test_unrelocated_and_unusable_events(dataset, dts):
     assert kinds[MissingStationWarning].endswith(": ZZ.NONE")
     assert kinds[DataSkippedWarning].startswith("1 event(s) not in the catalog")
     assert kinds[DataSkippedWarning].endswith(": smi:local/nowhere")
-    assert kinds[EventSkippedWarning].startswith("1 event(s) without a usable")
+    assert kinds[EventSkippedWarning].startswith("1 event(s) have no reference")
     assert kinds[EventSkippedWarning].endswith(": smi:local/empty")
     assert "1 with no usable differential times" in kinds[LocationFailedWarning]
     assert len(out[12].origins) == 1
@@ -514,39 +514,31 @@ def test_results_are_the_bindings(dataset, dts):
 
 
 def test_input_kinds_and_unchanged_input(dataset, dts):
-    from seis.core import _pydantic as pyd
-    from seis.core.tables import EventTables, to_pydantic, to_tables
+    from seis.core.tables import EventTables, to_tables
 
     args = (dataset.inventory, dataset.model)
     with pytest.raises(TypeError, match="inplace"):
         relocate(dataset.catalog, *args, differential_times=dts, inplace=True)
-    with pytest.raises(TypeError, match="ObsPy or pydantic Catalog"):
+    with pytest.raises(TypeError, match="ObsPy Catalog"):
         relocate(list(dataset.catalog), *args, differential_times=dts)
 
-    # Every input kind gives its own kind, with the same origins.
+    # Tables give tables, with the same origins.
     tables = to_tables(
         relocate(dataset.catalog, *args, differential_times=dts, **SHIFTS)
     )
     new = tables.origins[tables.origins["method_id"].str.endswith("growclust")]
     assert len(new) == 12 and new["preferred"].all()
-    pydantic = to_pydantic(dataset.catalog)
-    from_pydantic = relocate(pydantic, *args, differential_times=dts, **SHIFTS)
-    assert isinstance(from_pydantic, pyd.Catalog)
     from_tables = relocate(
         to_tables(dataset.catalog), *args, differential_times=dts, **SHIFTS
     )
     assert isinstance(from_tables, EventTables)
-    for other in (from_pydantic, from_tables):
-        o = to_tables(other).origins
-        o = o[o["method_id"].str.endswith("growclust")]
-        for col in ("latitude", "longitude", "depth", "standard_error"):
-            np.testing.assert_array_equal(o[col], new[col], err_msg=col)
-        # (ObsPy and pydantic times hold microseconds.)
-        dt = (o["time"].to_numpy() - new["time"].to_numpy()).astype(np.int64)
-        assert np.abs(dt).max() < 1000
+    o = from_tables.origins
+    o = o[o["method_id"].str.endswith("growclust")]
+    for col in ("latitude", "longitude", "depth", "standard_error", "time"):
+        np.testing.assert_array_equal(o[col], new[col], err_msg=col)
 
     # The input is untouched; the result's events are new objects with
-    # their own lists (the objects in them are shared).
+    # their own lists.
     cat = to_catalog(dataset.catalog)
     cat.comments.append(Comment(text="input"))
     deep = cat.copy()

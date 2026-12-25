@@ -307,14 +307,12 @@ def test_events_that_are_left_out():
     assert stress["n_mechanisms"].tolist() == [39]
 
 
-@pytest.mark.parametrize("kind", ["obspy", "pydantic"])
-def test_catalogs_give_the_same(kind):
+def test_catalogs_give_the_same():
     _, planes, group = field([20, 20], 10)
     given = located(planes, latitude=0.1 * group)
-    convert = {"obspy": core.to_catalog, "pydantic": core.to_pydantic}[kind]
     options = dict(horizontal_spacing=9e3, n_bootstrap=0)
     want = satsi.stress_field(given, **options)
-    got = satsi.stress_field(convert(given), **options)
+    got = satsi.stress_field(core.to_catalog(given), **options)
     pd.testing.assert_frame_equal(got[0], want[0], rtol=1e-6)
     pd.testing.assert_frame_equal(got[2], want[2], rtol=1e-6)
 

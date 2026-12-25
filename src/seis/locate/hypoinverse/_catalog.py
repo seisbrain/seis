@@ -3,8 +3,7 @@ Event collection, weight codes and result rows shared by
 `seis.locate.hypoinverse` and the reference wrapper
 `seis.test.reference.hypoinverse`, so that both read a catalog and write
 their results the same way. Both work on the shared event tables
-(`seis.core.tables`), so ObsPy and pydantic catalogs and
-event tables are all accepted.
+(`seis.core.tables`), so ObsPy catalogs and event tables are both accepted.
 """
 
 from __future__ import annotations
@@ -309,13 +308,12 @@ def collect(
     (`seis.core.select.located_picks()`) with a time, on channels with
     coordinates and without an infinite or negative time uncertainty, the
     first of each event, station and phase is used
-    (`seis.core.select.first_picks()`); warnings name the others. Its weight
-    code is that of its uncertainty as one standard deviation. Each event's
-    picks are ordered as the phase cards of a
-    Hypoinverse phase file: one card per channel, in the order the channels
-    first appear among the event's picks, with its P before its S. With
-    ``start_from="catalog"`` the trial is the reference origin's epicenter,
-    depth and time (see `_trials()`); otherwise nothing is given and
+    (`seis.core.select.first_picks()`). Its weight code is that of its
+    uncertainty as one standard deviation. Each event's picks are ordered as
+    the phase cards of a Hypoinverse phase file: one card per channel, in the
+    order the channels first appear among the event's picks, with its P before
+    its S. With ``start_from="catalog"`` the trial is the reference origin's
+    epicenter, depth and time (see `_trials()`); otherwise nothing is given and
     Hypoinverse's own rule applies.
     """
     tables = T.given_tables(catalog)

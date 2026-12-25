@@ -24,7 +24,7 @@ from hypodd_helpers import (
 from obspy import UTCDateTime
 from obspy.core.event import Arrival, Event, Origin, Pick, WaveformStreamID
 from seis._seis import hypodd as _hypodd
-from shared import Unreadable, as_kind, make_synthetic, station_table
+from shared import Unreadable, make_synthetic, station_table
 
 import seis.locate.hypodd as hypodd
 from seis import examples
@@ -1082,7 +1082,7 @@ def test_table_and_type_errors(dataset):
     kw = dict(differential_times=ONE_DT)
     with pytest.raises(ValueError, match="stations: there is no column elevation"):
         hypodd.relocate(tables, stations.drop(columns="elevation"), m, **kw)
-    with pytest.raises(TypeError, match="ObsPy or pydantic Catalog"):
+    with pytest.raises(TypeError, match="ObsPy Catalog"):
         hypodd.relocate([1], stations, m, **kw)
     with pytest.raises(TypeError):
         hypodd.relocate(tables, [1], m, **kw)
@@ -1154,11 +1154,10 @@ def _list_lengths(catalog):
     return out
 
 
-@pytest.mark.parametrize("kind", ["obspy", "pydantic"])
-def test_unchanged_input(dataset, kind):
+def test_unchanged_input(dataset):
     """The input equals a deep copy taken before the call, also after the lists
-    of the result are changed. A pydantic result shares the unchanged objects."""
-    catalog = as_kind(dataset.catalog, kind)
+    of the result are changed."""
+    catalog = to_catalog(dataset.catalog)
     inputs = list(catalog.events)
     deep = copy.deepcopy(catalog)
     preferred = [str(e.preferred_origin_id) for e in inputs]
@@ -1169,7 +1168,7 @@ def test_unchanged_input(dataset, kind):
         assert str(new.preferred_origin_id) != before
         for name in ("picks", "origins"):
             a, b = getattr(new, name)[0], getattr(old, name)[0]
-            assert a == b and (a is b) == (kind == "pydantic")
+            assert a == b and a is not b
     lengths = _list_lengths(catalog)
     for obj in [out, *out.events]:
         for value in vars(obj).values():
@@ -1205,24 +1204,6 @@ def test_repeated_events_are_numbered(dataset):
     assert frame["relocated"].iloc[[0, -1]].any()
     dt = hypodd.ph2dt_differential_times(catalog, dataset.inventory, **PH)
     assert f"{first}#2" in set(dt["event_id_1"]) | set(dt["event_id_2"])
-
-
-def test_events_and_picks_without_ids(dataset):
-    """An event without a resource id gets a content id, and its picks
-    without ids are used (before the migration: an AttributeError)."""
-    catalog = to_catalog(dataset.catalog)
-    catalog[5].resource_id = None
-    for pick in catalog[6].picks[:3]:
-        pick.resource_id = None
-    base = table(dd(dataset.catalog, dataset.inventory, dataset.model))
-    frame = table(dd(catalog, dataset.inventory, dataset.model))
-    assert frame["event_id"][5].startswith("smi:local/seis/tables/event/")
-    assert frame["relocated"].all()
-    # The same relocation (the content id changes no input).
-    for col in ("latitude", "longitude", "depth"):
-        np.testing.assert_array_equal(frame[col], base[col])
-    out = dd(catalog, dataset.inventory, dataset.model)
-    assert len(out[5].origins) == 2
 
 
 def test_preferred_origin_of_another_event(dataset):

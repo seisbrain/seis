@@ -19,9 +19,8 @@ from obspy.core.event import Origin, ResourceIdentifier
 from shared import make_synthetic, station_table
 
 from seis import Inventory
-from seis.core import to_catalog
-from seis.core._relative import events_table
-from seis.core.tables import to_pydantic, to_tables
+from seis.core import select, to_catalog
+from seis.core.tables import to_tables
 from seis.locate import catalog_differential_times
 from seis.locate.growclust import relocate
 from seis.warnings import (
@@ -81,7 +80,7 @@ def test_reference_origin_is_the_events_own(dataset, dts, clean):
     to the other event's origin, which the port used before)."""
     cat = to_catalog(dataset.catalog)
     cat[1].preferred_origin_id = cat[2].origins[0].resource_id
-    ev = events_table(cat)
+    ev = select.reference_origins(to_tables(cat))
     own = cat[1].origins[-1]
     assert (ev["latitude"][1], ev["depth"][1]) == (own.latitude, own.depth)
     rows, _ = run(cat, dataset, dts)
@@ -93,16 +92,13 @@ def test_reference_origin_is_the_events_own(dataset, dts, clean):
     assert run(cat, dataset, dts)[0] == clean[0]
 
 
-def test_events_without_ids_and_repeated_events(dataset):
-    """Events without a resource id get one from their content and repeated
-    events ``x#2``, as the differential times name them (before: a
-    ``ValueError`` "event_id values must be unique")."""
+def test_repeated_events(dataset):
+    """A repeated event is ``x#2``, as the differential times name it (before:
+    a ``ValueError`` "event_id values must be unique")."""
     cat = to_catalog(dataset.catalog)
-    cat[0].resource_id = None
-    cat[1].resource_id = None
     cat.append(cat[2].copy())
     dts = catalog_differential_times(cat).assign(cc=1.0)
-    ids = events_table(cat)["event_id"]
+    ids = to_tables(cat).events["event_id"]
     assert ids.is_unique and ids[12] == f"{cat[2].resource_id}#2"
     assert {*dts["event_id_1"], *dts["event_id_2"]} <= set(ids)
     with warnings.catch_warnings():
@@ -111,11 +107,8 @@ def test_events_without_ids_and_repeated_events(dataset):
             cat, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
         )
     assert all(len(e.origins) == 2 for e in out)
-    # Id-less output events carry the tables' ids, a repeated event keeps its
-    # own; the input is not changed.
     assert [str(e.resource_id) for e in out[:12]] == list(ids[:12])
-    assert out[12].resource_id == cat[2].resource_id
-    assert cat[0].resource_id is None
+    assert out[12].resource_id == cat[2].resource_id  # (its own)
 
 
 def test_an_event_without_an_origin_time_is_left_out(dataset, dts):
@@ -290,13 +283,13 @@ def test_correlations(dataset, dts, clean):
     assert rows(none.iloc[:0]) == [None] * len(dataset.catalog)
 
 
-def test_events_table_keeps_nanoseconds(dataset):
+def test_times_keep_their_nanoseconds(dataset):
     """Times are exact to the ns also when an event has none (before: a
     float column, rounded to about 0.1 us)."""
     cat = to_catalog(dataset.catalog)
     cat[3].origins = []
     cat[3].preferred_origin_id = None
-    ev = events_table(cat)
+    ev = select.reference_origins(to_tables(cat))
     assert pd.isna(ev["time"][3]) and ev["time"].dtype == "datetime64[ns]"
     for k in (0, 1, 2, 4):
         assert ev["time"][k].value == cat[k].preferred_origin().time.ns
@@ -333,9 +326,9 @@ def test_new_origins(dataset, dts):
 
 
 def test_ids_in_any_form(dataset, dts, clean):
-    """The ids of the differential times as pydantic resource ids, and text as
+    """The ids of the differential times as ObsPy's resource ids, and text as
     pyarrow large_string (the binding text convention)."""
-    objects = [e.resource_id for e in to_pydantic(dataset.catalog).events]
+    objects = [e.resource_id for e in dataset.catalog.events]
     names = to_tables(dataset.catalog).events["event_id"]
     to_rid = dict(zip(names, objects, strict=True))
     assert not any(isinstance(rid, str) for rid in to_rid.values())

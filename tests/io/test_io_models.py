@@ -15,7 +15,6 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from io_helpers import model_1d, model_3d, needs_hdf5
-from seis._seis import hypoinverse as _hyp
 from shared import assert_same_grids, assert_same_layers, layers_dataset, written
 
 import seis.io as sio
@@ -35,22 +34,6 @@ VENDOR_CRH = (
 #: A CRH file and its velocities and tops.
 CRH = "socal\n 5.00 0.00\n 6.00 4.00\n 6.60 15.0\n"
 S_CRH = "socal S\n 2.90 0.00\n 3.50 5.00\n"
-
-
-def _crt() -> str:
-    """A small valid CRT travel-time table."""
-    dd1, nd1, dd2, nd2, dz1, nz1, dz2, nz2 = 1000.0, 4, 2000.0, 2, 1000.0, 3, 2000.0, 2
-    nd, nz = 1 + nd1 + nd2, 1 + nz1 + nz2
-    table = _hyp.CrustModel.table(
-        "TABLE",
-        0.000125,  # s/m
-        np.array([0.0, 30000.0]),
-        np.array([5000.0, 6000.0]),
-        (dd1, nd1, dd2, nd2, dz1, nz1, dz2, nz2),
-        np.arange(nz, dtype=np.int64),
-        np.zeros((nz, nd), dtype=np.int64),
-    )
-    return written(hpf.write_crt, table)
 
 
 def _layer_text(gradient: float = 0.0, last: float = 0.0) -> str:
@@ -91,10 +74,12 @@ def test_crh_with_a_vp_vs_ratio(tmp_path):
         np.array([5000.0, 6000.0, 6600.0]) / 1.75,
     )
     assert_same_layers(got, want)
-    # the same by content alone (no extension), from bytes and text
-    assert sio.detect_format(CRH.encode(), "velocity_model") == "hypoinverse.crh"
-    assert_same_layers(sio.read_velocity_model(CRH.encode(), vp_vs_ratio=1.75), got)
-    assert_same_layers(sio.read_velocity_model(text=CRH, vp_vs_ratio=1.75), got)
+    # the same from bytes and text, by name
+    for source in ({"path": CRH.encode()}, {"text": CRH}):
+        again = sio.read_velocity_model(
+            **source, file_format="hypoinverse.crh", vp_vs_ratio=1.75
+        )
+        assert_same_layers(again, got)
 
 
 def test_crh_round_trips_the_hypoinverse_model():
@@ -125,7 +110,9 @@ def test_crh_with_an_s_file(tmp_path):
     )
     assert_same_layers(got, want)
     # the S file as bytes or a file object
-    got = sio.read_velocity_model(CRH.encode(), s_source=io.BytesIO(S_CRH.encode()))
+    got = sio.read_velocity_model(
+        tmp_path / "p.crh", s_source=io.BytesIO(S_CRH.encode())
+    )
     assert_same_layers(got, want)
 
 
@@ -151,26 +138,9 @@ def test_crh_errors(tmp_path):
 
 
 def test_crt_is_refused(tmp_path):
-    text = _crt()
-    (tmp_path / "t.crt").write_text(text)
-    assert sio.detect_format(text.encode(), "velocity_model") == "hypoinverse.crt"
-    for source in (tmp_path / "t.crt", text.encode()):
-        with pytest.raises(ValueError, match="travel-time table, not a velocity"):
-            sio.read_velocity_model(source)
-
-
-def test_crt_detected_from_a_prefix():
-    """A table longer than the detection prefix ends early there, and is
-    still a CRT table; other content cut there is not."""
-    text = _crt()
-    head, body = text.split("\n", 1)
-    long = head + "\n" + body * 4000  # (repeats past the 64 KiB prefix)
-    assert len(long) > 64 << 10
-    assert sio.detect_format(long.encode(), "velocity_model") == "hypoinverse.crt"
-    with pytest.raises(FormatError):
-        sio.detect_format(b"x" * (70 << 10), "velocity_model")
-    with pytest.raises(FormatError):
-        sio.detect_format(b"x\n" + b"y" * (70 << 10), "velocity_model")
+    (tmp_path / "t.crt").write_text("TABLE\n")
+    with pytest.raises(ValueError, match="travel-time table, not a velocity"):
+        sio.read_velocity_model(tmp_path / "t.crt")
 
 
 # --------------------------------------------------------------- GrowClust
@@ -214,11 +184,10 @@ def test_gradients_need_a_step(tmp_path, file_format, text):
     kw["gradient_step"] = 1000.0
     got = sio.read_velocity_model(text=text, file_format=file_format, **kw)
     assert got["depth"].tolist() == [0.0, 1000.0, 2000.0, 3000.0, 4000.0]
-    path = tmp_path / f"model{'.nd' if file_format == 'taup.nd' else ''}"
-    path.write_text(text)
-    if file_format in ("nonlinloc.layer", "taup.nd"):  # (told by a path alone)
+    if file_format == "taup.nd":  # (told by its extension)
+        (tmp_path / "model.nd").write_text(text)
         with pytest.raises(ValueError, match=match):
-            sio.as_velocity_model(path, program="X")
+            sio.as_velocity_model(tmp_path / "model.nd", program="X")
 
 
 def test_profile_layers():
@@ -249,8 +218,7 @@ def test_profile_layers():
 def test_layer_statements(tmp_path):
     path = tmp_path / "nlloc.in"
     path.write_text(_layer_text())
-    assert sio.detect_format(path, "velocity_model") == "nonlinloc.layer"
-    got = sio.read_velocity_model(path)
+    got = sio.read_velocity_model(path, "nonlinloc.layer")
     want = velocity.layered_model(
         [0.0, 4000.0, 15000.0], [5000.0, 6000.0, 6600.0], [2900.0, 3500.0, 3800.0]
     )
@@ -259,12 +227,14 @@ def test_layer_statements(tmp_path):
     lines = "# model\n" + "\n".join(
         line for line in _layer_text().splitlines() if line.startswith("LAYER")
     )
-    assert_same_layers(sio.read_velocity_model(text=lines), want)
+    assert_same_layers(
+        sio.read_velocity_model(text=lines, file_format="nonlinloc.layer"), want
+    )
 
 
 def test_layer_gradients():
-    text = _layer_text(gradient=0.1)
-    got = sio.read_velocity_model(text=text, gradient_step=4000.0)
+    text, name = _layer_text(gradient=0.1), "nonlinloc.layer"
+    got = sio.read_velocity_model(text=text, file_format=name, gradient_step=4000.0)
     # 4-15 km at 6.0 + 0.1 km/s per km (0.1 m/s per m): three layers of
     # 11/3 km at their middles
     thick = 11000.0 / 3.0
@@ -275,7 +245,9 @@ def test_layer_gradients():
     )
     pd.testing.assert_frame_equal(got, want, rtol=1e-15, atol=0)
     with pytest.raises(ValueError, match="half-space"):
-        sio.read_velocity_model(text=_layer_text(last=0.1), gradient_step=1000.0)
+        sio.read_velocity_model(
+            text=_layer_text(last=0.1), file_format=name, gradient_step=1000.0
+        )
 
 
 def test_layer_errors():
@@ -286,32 +258,14 @@ def test_layer_errors():
     for top in (0, 4):  # (at one depth, the first would be no layer)
         with pytest.raises(ValueError, match="tops of its LAYERs must strictly"):
             sio.read_velocity_model(
-                text=f"LAYER 4 5 0 2.9 0 2.7 0\nLAYER {top} 6 0 3.5 0 2.7 0\n"
+                text=f"LAYER 4 5 0 2.9 0 2.7 0\nLAYER {top} 6 0 3.5 0 2.7 0\n",
+                file_format="nonlinloc.layer",
             )
     # statements that change the model beyond its layers are not dropped
     for other in ("SPHERE 5 0 0 2 7 4 2.7", "INCLUDE more.in"):
         text = f"LAYER 0 5 0 3 0 2.7 0\n{other}\n"
         with pytest.raises(ValueError, match="1D model of its LAYERs would drop"):
             sio.read_velocity_model(text=text, file_format="nonlinloc.layer")
-        with pytest.raises(FormatError):
-            sio.read_velocity_model(text=text)
-
-
-def test_layer_detection_past_the_prefix():
-    """A control file whose LAYERs come after long comments is detected; text
-    that is not a control file is not read whole."""
-    text = "# model comment\n" * 4600 + "LAYER 0 5 0 3 0 2.7 0\n"
-    got = sio.read_velocity_model(text=text)
-    assert_same_layers(got, velocity.layered_model([0.0], [5000.0], [3000.0]))
-    with pytest.raises(FormatError):
-        sio.read_velocity_model(text="x y\n" * 20000 + "LAYER 0 5 0 3 0 2.7 0\n")
-    with pytest.raises(FormatError):
-        sio.read_velocity_model(text="# comment\n" * 5000)
-
-
-def test_grid_header_is_not_a_growclust_model():
-    with pytest.raises(FormatError):
-        sio.read_velocity_model(text="2 6 3 0 0 0 1 1 1 VELOCITY FLOAT\n")
 
 
 def _write_model_grids(folder: Path, model: Spool, p_type: str = "SLOW_LEN"):
@@ -362,15 +316,13 @@ def test_model_grids(tmp_path, p_type):
     )
     _write_model_grids(tmp_path, model, p_type)
     for name in ("m", "m.P.mod", "m.S.mod", "m.P.mod.hdr", "m.S.mod.buf"):
-        assert sio.detect_format(tmp_path / name, "velocity_model") == "nonlinloc.model"
-        got = sio.read_velocity_model(tmp_path / name)
+        got = sio.read_velocity_model(tmp_path / name, "nonlinloc.model")
         for g, m in zip(got, model, strict=True):
             assert g.attrs == m.attrs
             np.testing.assert_allclose(g.data, m.data, rtol=1e-6)
     # the grid files themselves are grids
     assert sio.detect_format(tmp_path / "m.P.mod.hdr") == "nonlinloc.grid"
-    # resolved for a program, the values are read, not mapped from the files
-    got = sio.as_velocity_model(tmp_path / "m", program="X")
+    # the values are read, not mapped from the files
     for values in (grid.data for grid in got):
         assert not values.flags.writeable  # (seis objects are immutable)
         while values is not None:
@@ -389,40 +341,29 @@ def test_model_grids_errors(tmp_path):
     vp, vs = model
     small = vp.update(vp.data.astype("float32"))
     sio.write_grid(small, tmp_path / "p.P.mod", "nonlinloc.grid")
-    got = sio.read_velocity_model(tmp_path / "p")
+    got = sio.read_velocity_model(tmp_path / "p", "nonlinloc.model")
     assert [grid.attrs["quantity"] for grid in got] == ["vp"]
     # not a model grid type
     length = vp.update_attrs(grid_type="LENGTH", data_units="m")
     sio.write_grid(length, tmp_path / "t.P.mod", "nonlinloc.grid")
-    assert not _sniff(tmp_path / "t")
     with pytest.raises(ValueError, match="not a velocity model grid"):
         sio.read_velocity_model(tmp_path / "t", file_format="nonlinloc.model")
-    # a header that does not parse
-    (tmp_path / "h.P.mod.hdr").write_text("nonsense\n")
-    assert not _sniff(tmp_path / "h")
     # SLOW_LEN with unequal spacings
     slow = vp.update(1 / vp.data).update_attrs(grid_type="SLOW_LEN")
     sio.write_grid(slow, tmp_path / "u.P.mod", "nonlinloc.grid")
     with pytest.raises(ValueError, match="equal spacings"):
-        sio.read_velocity_model(tmp_path / "u")
+        sio.read_velocity_model(tmp_path / "u", "nonlinloc.model")
     # S on other nodes
     sio.write_grid(vp, tmp_path / "d.P.mod", "nonlinloc.grid")
     cut = vs.select(x=(0, 1), samples=True)
     sio.write_grid(cut, tmp_path / "d.S.mod", "nonlinloc.grid")
     with pytest.raises(ValueError, match="differ in nodes"):
-        sio.read_velocity_model(tmp_path / "d")
+        sio.read_velocity_model(tmp_path / "d", "nonlinloc.model")
     # no projection
     frameless = vp.update_attrs(projection=None, nll_transform=None)
     sio.write_grid(frameless, tmp_path / "n.P.mod", "nonlinloc.grid")
     with pytest.raises(ValueError, match="needs a projection"):
-        sio.read_velocity_model(tmp_path / "n")
-
-
-def _sniff(path: Path) -> bool:
-    from seis.io import _models
-    from seis.io._api import _source
-
-    return _models._sniff_model(_source(path, None), "velocity_model")
+        sio.read_velocity_model(tmp_path / "n", "nonlinloc.model")
 
 
 @needs_hdf5
@@ -456,7 +397,6 @@ def test_a_time_grid_is_not_a_model(tmp_path):
         source=(0.0, 0.0, 0.0),
     )
     sio.write_grid(time, tmp_path / "t.P.mod", "nonlinloc.grid")
-    assert not _sniff(tmp_path / "t")
     with pytest.raises(ValueError, match="TIME2D grid, not a velocity model"):
         sio.read_velocity_model(tmp_path / "t", file_format="nonlinloc.model")
 
@@ -497,17 +437,7 @@ def test_hypodd_inp(tmp_path):
 # ---------------------------------------------------------------- detection
 
 
-def test_detection_lists_the_candidates():
-    """Content more than one parser takes is ambiguous: FormatError names
-    them, and file_format decides."""
-    # a CRH file whose lines are also HASH's points
-    text = "1 2\n 5.00 0.00\n 6.00 4.00\n"
-    with pytest.raises(FormatError, match=r"hypoinverse\.crh.*hash\.velocity"):
-        sio.read_velocity_model(text=text)
-    got = sio.read_velocity_model(
-        text=text, file_format="hypoinverse.crh", vp_vs_ratio=2.0
-    )
-    assert list(got["depth"].values) == [0.0, 4000.0]
+def test_undetected_models():
     with pytest.raises(FormatError, match="no format of velocity_model"):
         sio.read_velocity_model(b"\x00\x01")
     # (paths without a name are no NonLinLoc grid or model root)
@@ -573,9 +503,6 @@ def test_3d_models(tmp_path):
     with pytest.raises(ValueError, match=message):
         sio.as_velocity_model(tmp_path / "m.nc", program="HASH", only_1d="do this")
     (tmp_path / "m.nc").unlink()
-    sio.write_grid(model[0], tmp_path / "g.P.mod", "nonlinloc.grid")
-    with pytest.raises(ValueError, match=message):
-        sio.as_velocity_model(tmp_path / "g", program="HASH", only_1d="do this")
     # an old 1D NetCDF model for a 1D-only program
     layers_dataset(model_1d()).to_netcdf(tmp_path / "one.nc", engine="scipy")
     got = sio.as_velocity_model(tmp_path / "one.nc", program="HASH", only_1d="x")

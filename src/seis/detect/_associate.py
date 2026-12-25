@@ -8,7 +8,7 @@ import pandas as pd
 from seis.citations import cite
 from seis.core import _checks, _objects, _warn, select
 from seis.core import tables as T
-from seis.core._keys import is_event
+from seis.core._keys import is_obspy
 from seis.core.times import to_datetime64
 from seis.warnings import DataSkippedWarning, EventSkippedWarning
 
@@ -87,18 +87,12 @@ def associate(
     if not len(detections):
         what = "detections: there are none, so no event is added"
         _warn.warn(DataSkippedWarning, what)
-    origins, usable, _ = select.usable_origins(tables)
-    if len(detections) and not usable.any():
+    known = select._located_origins(tables).set_index("event_id")
+    if len(detections) and not len(known):
         raise ValueError(
             "catalog: no event has an origin with a time, position and depth: locate "
             "them first"
         )
-    _warn.warn_events(
-        EventSkippedWarning,
-        "have no reference origin with a time, position and depth",
-        origins["event_id"][~usable],
-    )
-    known = origins[usable].set_index("event_id")
     found = _with_origins(detections, known["time"], tables)
     stations = found["site"].nunique()
     if 0 < stations < min_stations:
@@ -118,7 +112,7 @@ def associate(
     time = first + pd.to_timedelta(events.median().to_numpy(), unit="s")
     time = time[events.size() >= min_stations].sort_values(kind="stable")
     # (an event is known by its time, also without a place)
-    times = origins["time"].dropna().sort_values()
+    times = select.reference_origins(tables)["time"].dropna().sort_values()
     earlier = times.searchsorted(time - width)
     time = time[earlier == times.searchsorted(time + width, "right")]
     # (numbered in order of time)
@@ -300,11 +294,11 @@ def _joined(catalog, tables: T.EventTables, made: T.EventTables):
     if len(marked):
         tables = tables.replace(events=tables.events.assign(is_new=False))
     made = made.replace(events=made.events.assign(is_new=True))
-    both, kind = T.concat_tables([tables, made]), T.object_kind(catalog)
-    if kind == "tables":
+    both = T.concat_tables([tables, made])
+    if T.object_kind(catalog) == "tables":
         return both
-    kit, out = _objects.kit(kind, catalog), T.output_results(catalog, tables, {})
-    out = kit.catalog([out]) if is_event(out) else out
+    kit, out = _objects.kit("obspy"), T.to_catalog(catalog)
+    out = kit.catalog([out]) if is_obspy(out, "Event") else out
     for i in marked:
         kit.set_own(out.events[i], "is_new", 0.0)
     out.events.extend(_objects.build_events(made, kit))

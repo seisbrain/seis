@@ -1343,7 +1343,7 @@ def test_parameters_are_checked_before_the_catalog(synthetic):
     for kwargs in bad:
         with pytest.raises(ValueError):
             nll.locate(Unreadable(), ds.inventory, ds.model, **kwargs)
-    with pytest.raises(TypeError, match="ObsPy or pydantic Catalog"):
+    with pytest.raises(TypeError, match="ObsPy Catalog"):
         nll.locate(list(ds.catalog), ds.inventory, ds.model)
 
 

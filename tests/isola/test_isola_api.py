@@ -105,7 +105,7 @@ def test_recovers_the_source(result):
     assert "variance reduction" in text and "bootstrap median Kagan angle" in text
 
 
-@pytest.mark.parametrize("kind", ["tables", "pydantic"])
+@pytest.mark.parametrize("kind", ["tables", "obspy"])
 def test_kinds(result, kind):
     from shared import as_kind
 

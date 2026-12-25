@@ -141,66 +141,53 @@ class TestObsPyFiles:
         tables_equal(direct, via)
 
 
-def assert_writes_as_obspy(obj) -> None:
-    """Event tables, or a pydantic catalog or event, written without ObsPy
-    objects: the file ObsPy writes of `seis.core.to_catalog()` of it, with the
-    warnings of writing that."""
-    cat = to_catalog(obj)
-    if isinstance(cat, obspy.core.event.Event):
-        cat = obspy.Catalog([cat])
+def assert_writes_as_obspy(tables) -> None:
+    """Event tables, written without ObsPy objects: the file ObsPy writes of
+    `seis.core.to_catalog()` of them, with the warnings of writing that."""
+    cat = to_catalog(tables)
     with warnings.catch_warnings(record=True) as ours_w:
         warnings.simplefilter("always")
-        ours = quakeml.quakeml_bytes(obj)
+        ours = quakeml.quakeml_bytes(tables)
     with warnings.catch_warnings(record=True) as theirs_w:
         warnings.simplefilter("always")
         assert quakeml.quakeml_bytes(cat) == obspy_text(cat)
     assert {str(w.message) for w in ours_w} == {str(w.message) for w in theirs_w}
-    theirs = obspy_text(cat)
-    if getattr(obj, "events", None) is None or isinstance(obj, core.EventTables):
-        # (Tables and an event have no id of their catalog: a new random one.)
-        ours, theirs = without_catalog_id(ours), without_catalog_id(theirs)
-    assert ours == theirs
+    # (Tables have no id of their catalog: a new random one.)
+    assert without_catalog_id(ours) == without_catalog_id(obspy_text(cat))
 
 
-class TestTablesAndPydantic:
+class TestTables:
     @pytest.mark.parametrize("path", FILES, ids=[p.name for p in FILES])
     def test_obspy_files(self, path):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             tables = sio.read_events(path, file_format="quakeml")
         assert_writes_as_obspy(tables)
-        cat = core.to_pydantic(tables)
-        assert_writes_as_obspy(cat)
-        for event in cat.events:
-            assert_writes_as_obspy(event)
 
     def test_every_field(self):
         cat = rich_catalog()
-        assert_writes_as_obspy(cat)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            assert quakeml.quakeml_bytes(cat) == obspy_text(cat)
         tables = to_tables(cat)
         assert_writes_as_obspy(tables)
-        assert_writes_as_obspy(to_catalog(tables))
-        # ObsPy reads back all of it but what QuakeML has no place for: a
-        # seed_string, fractions in the errors of whole numbers.
+        # ObsPy reads back all of it but what QuakeML has no place for: fractions
+        # in the errors of whole numbers.
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             back = obspy.read_events(io.BytesIO(quakeml.quakeml_bytes(tables)))
-        pairs = zip(
-            core.to_pydantic(tables).events, core.to_pydantic(back).events, strict=True
-        )
+        pairs = zip(to_catalog(tables), back, strict=True)
         assert set().union(*(lost_fields(a, b) for a, b in pairs)) == {
             "QuantityError.lower_uncertainty",
             "QuantityError.uncertainty",
             "QuantityError.upper_uncertainty",
-            "WaveformStreamID.seed_string",
         }
 
     def test_ids_and_times_as_obspy(self):
         # Ids ObsPy prefixes or cannot make valid, blank ones; times of whole
         # nanoseconds, before 1970 and of the first and last years of
         # datetime64; seis's own fields, numbers and text.
-        t = rich_catalog(1)
-        t = to_tables(t)
+        t = to_tables(rich_catalog(1))
         origins, picks = t.origins, t.picks
         origins.loc[0, "method_id"] = "a method"
         origins.loc[1, "method_id"] = "quakeml:xyz/m"
@@ -224,7 +211,6 @@ class TestTablesAndPydantic:
             event.focal_mechanisms[0].waveform_id[0],
         ):
             waveform_id.resource_uri.id = ""
-        assert_writes_as_obspy(cat)
         assert_writes_as_obspy(to_tables(cat))
 
     def test_empty_elements(self):
@@ -258,12 +244,9 @@ class TestTablesAndPydantic:
         located = hypo.locate(tables, synthetic.inventory, synthetic.model)
         out = hash.focal_mechanisms(located, synthetic.inventory, synthetic.model)
         assert_writes_as_obspy(out)
-        assert_writes_as_obspy(core.to_pydantic(out))
 
     def test_empty(self):
-        tables = to_tables(obspy.Catalog())
-        assert_writes_as_obspy(tables)
-        assert_writes_as_obspy(core.to_pydantic(tables))
+        assert_writes_as_obspy(to_tables(obspy.Catalog()))
 
 
 @settings(max_examples=300, deadline=None)
@@ -315,8 +298,8 @@ def test_values_the_format_does_not_allow():
         "bad</value></time><latitude><value>35,1</value><uncertainty>x</uncertainty>"
         "</latitude><longitude><value>7.5</value></longitude><depth><value>inf"
         "</value></depth><evaluationMode>no</evaluationMode><quality>"
-        "<usedPhaseCount>1.5</usedPhaseCount></quality><arrival><phase>P</phase>"
-        "<timeWeight>1,5</timeWeight></arrival></origin>"
+        '<usedPhaseCount>1.5</usedPhaseCount></quality><arrival publicID="r">'
+        "<phase>P</phase><timeWeight>1,5</timeWeight></arrival></origin>"
         '<amplitude publicID="a"><snr>x</snr></amplitude><focalMechanism '
         'publicID="f"><nodalPlanes preferredPlane="x"/></focalMechanism></event>'
     ).encode()
@@ -328,8 +311,8 @@ def test_values_the_format_does_not_allow():
             "missing: type 'quarry' of event e, time 'bad' of origin o, latitude "
             "'35,1' of origin o, latitude uncertainty 'x' of origin o, depth 'inf' of "
             "origin o, quality usedPhaseCount '1.5' of origin o, evaluationMode 'no' "
-            "of origin o, arrival timeWeight '1,5' of origin o, snr 'x' of amplitude "
-            "a, nodalPlanes preferredPlane 'x' of focalMechanism f"
+            "of origin o, timeWeight '1,5' of arrival r, snr 'x' of amplitude a, "
+            "nodalPlanes preferredPlane 'x' of focalMechanism f"
         ]
         assert caught[0].filename == __file__
     (origin,) = got.origins.itertuples()
@@ -377,8 +360,8 @@ def test_other_quakeml_versions_as_obspy():
         # Numbers and times of other forms.
         '<event publicID="e"><origin publicID="o"><time><value>'
         "2020-01-01T00:00:00.123456789Z</value></time><latitude><value> 1_0 "
-        "</value></latitude></origin><pick><time><value>2500-01-01T00:00:00Z</value></time></pick>"
-        "</event>",
+        '</value></latitude></origin><pick publicID="p"><time><value>'
+        "2500-01-01T00:00:00Z</value></time></pick></event>",
         '<event publicID="e"><focalMechanism publicID="f"><nodalPlanes '
         'preferredPlane="x"><nodalPlane1><strike><value>1</value></strike>'
         '</nodalPlane1></nodalPlanes></focalMechanism><focalMechanism publicID="g">'
@@ -391,7 +374,7 @@ def test_other_quakeml_versions_as_obspy():
         '<x:c>1</x:c><event publicID="e" x:a="1"><x:n><x:m k="v">1</x:m><x:m>2</x:m>'
         '</x:n><x:e k="v"/><x:a>3</x:a><origin publicID="o"><time x:t="1"><value>'
         "2020-01-01T00:00:00Z</value><x:u>u</x:u></time></origin></event>",
-        # No ids (the tables give digests), and a catalog without one.
+        # No ids (an error in the tables), and a catalog without one.
         "<event><origin><time><value>2020-01-01T00:00:00Z</value></time></origin>"
         "<pick><time><value>2020-01-01T00:00:01Z</value></time></pick></event>",
     ],
@@ -414,9 +397,33 @@ def test_reads_as_obspy_in_odd_cases(events):
         tables_equal(sio.read_events(data, file_format="quakeml"), via)
 
 
+@pytest.mark.parametrize(
+    ("event", "named"),
+    [
+        ("<event/>", "events[1]"),
+        (
+            '<event publicID="f"><pick publicID="p"/><pick/></event>',
+            "picks[1] of event f",
+        ),
+        (
+            '<event publicID="f"><origin publicID="n"/><origin publicID="o"><arrival '
+            'publicID="a"/><arrival/></origin></event>',
+            "arrivals[1] of origin o",
+        ),
+    ],
+)
+def test_a_missing_id_is_an_error_that_names_file_and_object(tmp_path, event, named):
+    path = tmp_path / "events.xml"
+    first = '<event publicID="e"><pick publicID="p"/><pick publicID="q"/></event>'
+    path.write_text(doc(first + event))
+    with pytest.raises(ValueError) as error:
+        sio.read_events(path)
+    assert str(error.value).startswith(f"{path}: {named} has no resource id: give it")
+
+
 def test_tables_of_unusual_catalogs():
     # Times out of the datetime64 range, deferred values in children,
-    # several descriptions, own fields in extra, objects without ids.
+    # several descriptions, own fields in extra, a moment tensor without an id.
     ns = "https://seisbrain.github.io/seis"
     events = (
         f'<event publicID="e" xmlns:s="{ns}"><description><text>a</text></description>'
@@ -426,19 +433,21 @@ def test_tables_of_unusual_catalogs():
         "</creationInfo><s:cluster>3</s:cluster><s:n_dt_p><s:x>1</s:x></s:n_dt_p>"
         "<compositeTime><year><value>2020</value></year><month><value>x</value>"
         "</month></compositeTime>"
-        "<arrival><pickID>p</pickID><phase>P</phase></arrival><arrival/></origin>"
-        "<origin><time><value>2500-01-01T00:00:00.1234567891Z</value></time></origin>"
-        "<pick><time><value>2020-01-01T00:00:01Z</value></time><waveformID "
-        'networkCode="N" stationCode="S"/></pick>'
-        "<amplitude><genericAmplitude><value>1</value></genericAmplitude>"
+        '<arrival publicID="a"><pickID>p</pickID><phase>P</phase></arrival>'
+        '<arrival publicID="a2"/></origin><origin publicID="o2"><time><value>'
+        "2500-01-01T00:00:00.1234567891Z</value></time></origin>"
+        '<pick publicID="p"><time><value>2020-01-01T00:00:01Z</value></time>'
+        '<waveformID networkCode="N" stationCode="S"/></pick>'
+        '<amplitude publicID="x"><genericAmplitude><value>1</value></genericAmplitude>'
         "<timeWindow><begin>0</begin><end>1</end><reference>bad</reference>"
         "</timeWindow></amplitude>"
-        '<focalMechanism><momentTensor publicID="m"><scalarMoment><value>1</value>'
+        '<focalMechanism publicID="f"><momentTensor><scalarMoment><value>1</value>'
         "</scalarMoment><creationInfo><creationTime>1500-01-01T00:00:00.1234567Z"
         '</creationTime></creationInfo></momentTensor><waveformID networkCode="N"/>'
         "<principalAxes><tAxis><azimuth><value>1</value></azimuth></tAxis>"
         "</principalAxes><s:quality>A</s:quality></focalMechanism>"
-        "<magnitude><mag><value>1</value></mag><stationMagnitudeContribution>"
+        '<magnitude publicID="m"><mag><value>1</value></mag>'
+        "<stationMagnitudeContribution>"
         "<stationMagnitudeID>sm</stationMagnitudeID></stationMagnitudeContribution>"
         '</magnitude><stationMagnitude publicID="sm"><mag><value>1</value></mag>'
         "</stationMagnitude></event>"
@@ -553,21 +562,16 @@ def test_differences_from_obspy():
     with pytest.raises(AttributeError):
         obspy.read_events(io.BytesIO(data.encode()))
     assert dict(quakeml.read_quakeml(data.encode())[0].origins[0].extra.n.value) == {}
-    # A time with a space and a time zone: ObsPy drops it, or reads the zone
-    # as seconds.
-    for text, utc, theirs in (
-        ("2020-01-01 12:00:00-05:00", UTCDateTime(2020, 1, 1, 17), None),
-        (
-            "2020-01-01 12:00-08",
-            UTCDateTime(2020, 1, 1, 20),
-            UTCDateTime(2020, 1, 1, 12, 0, 8),
-        ),
+    # A time in a form that QuakeML does not allow: ObsPy reads some.
+    for text, theirs in (
+        ("2020-001", UTCDateTime(2020, 1, 1)),
+        ("2020-01-01 12:00", UTCDateTime(2020, 1, 1, 12)),
+        ("2020-01-01 12:00-08", UTCDateTime(2020, 1, 1, 12, 0, 8)),
     ):
         data = doc(origin.format(f"<time><value>{text}</value></time>")).encode()
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            assert obspy.read_events(io.BytesIO(data))[0].origins[0].time == theirs
-        assert quakeml.read_quakeml(data)[0].origins[0].time == utc
+        assert obspy.read_events(io.BytesIO(data))[0].origins[0].time == theirs
+        with pytest.warns(AdjustedWarning, match=f"time '{text}' of origin o"):
+            assert quakeml.read_quakeml(data)[0].origins[0].time is None
     # Principal axes with an axis of None: ObsPy raises AttributeError; the
     # axis is left out (and read back empty, as ObsPy reads a missing one).
     cat = obspy.read_events(DATA / "quakeml_1.2_focalmechanism.xml")

@@ -133,7 +133,6 @@ def outside(root, places) -> None:
 def write_folder(spool, folder, writer: _bindings.Writer, name) -> None:
     """Each patch to a file of its own (`seis.Spool.write()`)."""
     from seis.core import _warn  # (it imports pandas)
-    from seis.core._progress import Progress
     from seis.warnings import FileSkippedWarning
 
     outside(spool._raw.root, [folder])
@@ -171,12 +170,10 @@ def write_folder(spool, folder, writer: _bindings.Writer, name) -> None:
         os.makedirs(path, exist_ok=True)
     paths = iter(paths)
     jobs = [(k, [next(paths) for _ in range(n)]) for k, n in files]
-    with Progress(len(jobs), "patches done") as progress:
-        for batch in _memory.batches(list(sizes.values())):
-            now = jobs[batch.start : batch.stop]
-            errors = spool._raw.write_each(now, writer)
-            failed += [(k, e) for (k, _), e in zip(now, errors, strict=True) if e]
-            progress.update(batch.stop)
+    for batch in _memory.batches(list(sizes.values())):
+        now = jobs[batch.start : batch.stop]
+        errors = spool._raw.write_each(now, writer)
+        failed += [(k, e) for (k, _), e in zip(now, errors, strict=True) if e]
     failed.sort(key=lambda of: of[0])
     if failed and len(failed) == len(spool):
         (k, error), *_ = failed

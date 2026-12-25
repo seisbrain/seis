@@ -22,7 +22,7 @@ import seis.locate.nonlinloc as nll
 import seis.source.hash as hash
 import seis.source.satsi as satsi
 import seis.waveform as wf
-from seis import catalog, detect, examples, locate, pick, source, surface, taup
+from seis import catalog, detect, dvv, examples, locate, pick, source, surface, taup
 from seis.warnings import SeisWarning
 
 
@@ -66,12 +66,28 @@ class Given:
         )
         self.image = shots.dispersion_phase_shift(speeds, approx_freq=(5.0, 50.0))
         self.correlations = seis.spool(shots).correlate(distance=0)
+        self.line, self.no_picks = shots, self.catalog
+        self.no_image = self.image
+        self.pair = examples.make_dvv_pair([0.001])
+        self.current = self.pair.current
+        ex = self.shots
+        self.spectra = source.spectra(ex.catalog, ex.waveforms)
+        self.fits = source.fit_spectra(ex.catalog, ex.inventory, ex.model, self.spectra)
         if some:
             return
         self.catalog = self.shot_catalog = self.catalog.select([])
         self.swarm = self.swarm.select([])
         for name in ("picks", "times", "events", "planes", "detections"):
             setattr(self, name, getattr(self, name).iloc[:0])
+        self.no_picks = self.no_picks.replace(picks=self.no_picks.picks.iloc[:0])
+        self.spectra = source.spectra(self.catalog, self.of_shots)
+        self.fits = self.fits.iloc[:0]
+        self.no_image = seis.Patch(
+            np.zeros((0, *self.image.shape)),
+            {name: self.image.get_coord(name) for name in self.image.dims},
+            ("record", *self.image.dims),
+        )
+        self.current = self.line = seis.spool([])
         self.records = self.of_shots = self.image = self.correlations = seis.spool([])
 
 
@@ -143,6 +159,34 @@ PROGRAMS = {
     "pick.characteristic": lambda g: pick.characteristic(g.of_shots),
     "pick.refine": lambda g: pick.refine(g.of_shots, g.shot_catalog.picks),
     "pick.polarity": lambda g: pick.polarity(g.of_shots, g.shot_catalog.picks),
+    "source.fit_spectra": lambda g: source.fit_spectra(
+        g.shots.catalog, g.shots.inventory, g.shots.model, g.spectra
+    ),
+    "source.source_parameters": lambda g: source.source_parameters(g.fits),
+    "dvv.stretching": lambda g: dvv.stretching(
+        g.pair.reference,
+        g.current,
+        lag_min=10.0,
+        lag_max=60.0,
+        frequency_min=0.5,
+        frequency_max=2.0,
+    ),
+    "waveform.rotate": lambda g: wf.rotate(g.of_shots, "NE->RT", back_azimuth=57.1),
+    "waveform.local_slopes": lambda g: wf.local_slopes(
+        g.line, -1e-2, 1e-2, distance=10.0, time=0.1
+    ),
+    "surface.pick_dispersion, no records": lambda g: surface.pick_dispersion(
+        g.no_image
+    ),
+    "hypodd.ph2dt_differential_times, no picks": lambda g: hdd.ph2dt_differential_times(
+        g.no_picks, g.stations
+    ),
+    "surface.measure_dispersion, no events": lambda g: surface.measure_dispersion(
+        g.shots.waveforms,
+        [0.5, 1.0],
+        catalog=g.shot_catalog,
+        stations=g.shots.inventory,
+    ),
     "source.clipped_traces": lambda g: source.clipped_traces(g.of_shots),
     "source.peak_ground_motion": lambda g: source.peak_ground_motion(g.of_shots),
     "source.horizontal_peaks": lambda g: source.horizontal_peaks(g.of_shots),
@@ -172,7 +216,7 @@ def tables_of(result) -> list[pd.DataFrame]:
     if isinstance(result, pd.DataFrame):
         return [result]
     if isinstance(result, tuple):
-        return list(result)
+        return [x for x in result if isinstance(x, pd.DataFrame)]
     return []
 
 

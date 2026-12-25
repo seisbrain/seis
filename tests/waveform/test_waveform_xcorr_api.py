@@ -557,7 +557,7 @@ def test_missing_and_partial_waveforms():
         part = wf.correlation_differential_times(noisy, odd)
     assert 0 < len(part) < len(full)
     # No pairs at all.
-    with pytest.warns(EventSkippedWarning, match="catalog: no two events within"):
+    with pytest.warns(EventSkippedWarning, match="catalog: it has fewer than two"):
         assert not len(wf.correlation_differential_times(noisy[:1], st))
 
 

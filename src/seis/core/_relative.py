@@ -444,7 +444,7 @@ def pick_pairs(
     )
     if not len(origins):
         if not lost.any():  # (else that warning tells why)
-            _warn.if_none(origins, none)
+            _warn.if_none(origins, "catalog: it has fewer than two events")
         return empty
     travel = select.relative_seconds(picks, origins)
     obs = pd.DataFrame(

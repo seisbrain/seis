@@ -466,8 +466,3 @@ def flat(data=1.0, velocity=None, name="frequency", labels=None, **attrs):
 def test_refused_images(given, words):
     with pytest.raises(ValueError, match=words):
         surface.pick_dispersion(given)
-
-
-def test_no_images(shots):
-    with pytest.raises(ValueError, match="holds no images"):
-        surface.pick_dispersion(image(shots(2)).select(shot=(0, 0), samples=True))

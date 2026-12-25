@@ -98,7 +98,7 @@ def rotate(
     if given[needed] is None or given[other] is not None:
         raise ValueError(f"{method!r} takes {needed}, and not {other}")
     sets, into = _METHODS[method]
-    lanes = _lanes.lanes(waveforms)
+    lanes = _lanes.given_lanes(waveforms)
     found, alone = _instruments(lanes, sets)
     lanes.check_codes([*alone, *(k for group, _ in found for k in group)])
     aligned: set[int] = set()

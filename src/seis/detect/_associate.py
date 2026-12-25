@@ -84,9 +84,11 @@ def associate(
     width = _checks.positive("max_time_difference", max_time_difference)
     _checks.require_columns(detections, (*_TEXT, *_TIMES, *_NUMBERS), "detections")
     tables = T.to_tables(catalog)
-    _warn.if_none(detections, "detections: there are none", DataSkippedWarning)
+    if not len(detections):
+        what = "detections: there are none, so no event is added"
+        _warn.warn(DataSkippedWarning, what)
     origins, usable, _ = select.usable_origins(tables)
-    if not usable.any():
+    if len(detections) and not usable.any():
         raise ValueError(
             "catalog: no event has an origin with a time, position and depth: locate "
             "them first"

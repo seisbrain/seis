@@ -154,7 +154,9 @@ def ph2dt_differential_times(
         **check_settings(settings, _PH2DT),
     )
     _hypodd.check_ph2dt_params(**params)
-    inputs = collect(T.given_tables(catalog), stations)
+    tables = T.to_tables(catalog)
+    _warn.if_none(tables.picks, "catalog: it has no picks")
+    inputs = collect(tables, stations)
     cols, picks = catalog_picks(inputs)
     dt = _hypodd.ph2dt(inputs.events, inputs.stations, cols, **params)
     return dt_frame(dt, picks, cols["time"])
@@ -235,7 +237,7 @@ def relocate(
         differential times used (``n_dt_p``, ``n_dt_s``) and, with
         ``solver="svd"``, 95 % uncertainties; its comment has the RMS residuals
         and the condition number. The others keep their origins, and a comment of
-        the event says why.
+        the event says why. Without any differential times nothing is changed.
 
     Notes
     -----
@@ -291,6 +293,7 @@ def relocate(
     _hypodd.check_params(data=data, model=layers, **params)
     # HypoDD reads no picks, but the new origins carry the arrivals.
     tables = T.given_tables(catalog, read_picks=read_arrivals(catalog))
+    channels = channel_table(stations)
     if not len(times):
         if len(tables.events):
             what = (
@@ -300,7 +303,6 @@ def relocate(
             )
             _warn.warn(LocationFailedWarning, what)
         return T.output_results(catalog, tables, {})
-    channels = channel_table(stations)
     inputs = collect(tables, channels, times)
     columns, dropped = differential_time_columns(times, inputs)
     dropped.warn()

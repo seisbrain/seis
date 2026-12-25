@@ -52,7 +52,7 @@ def read(given) -> SimpleNamespace | None:
     patches, with the ``length`` and ``spacing`` of the line (NaN where not
     stated), whether the values are ``coherent``, how well the channels agree,
     and the ``wave`` and ``velocity_type`` that are stated, or None. Frequencies
-    and slownesses increase. None without a patch.
+    and slownesses increase. None without an image.
     """
     patches = spool(given)
     if not len(patches):
@@ -110,7 +110,7 @@ def read(given) -> SimpleNamespace | None:
         total += data.sum(axis=0)
         count += len(data)
     if not count:
-        raise ValueError("image: holds no images")
+        return None
     return SimpleNamespace(
         mean=total / count,
         frequency=frequency[rising],

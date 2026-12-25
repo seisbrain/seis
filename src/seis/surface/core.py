@@ -778,7 +778,7 @@ def pick_dispersion(
     guide = None if guide is None else _points(guide)
     images = _picking.read(image)
     if images is None:
-        _warn.if_none((), "image: holds no patches", sw.MissingWaveformWarning)
+        _warn.if_none((), "image: there is none", sw.MissingWaveformWarning)
         return pd.DataFrame(columns=list(_picking.COLUMNS)).astype(_picking.COLUMNS)
     shortest = _picking.SHORTEST * images.spacing
     longest = _picking.LONGEST * images.length

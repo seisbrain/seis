@@ -512,12 +512,6 @@ pub struct Clusters {
     pub n_events: Vec<i64>,
     /// Status ([`cluster_status`]).
     pub status: Vec<i64>,
-    /// Centroid latitude of the initial locations (NaN unless relocated).
-    pub lat: Vec<f64>,
-    /// Centroid longitude.
-    pub lon: Vec<f64>,
-    /// Centroid depth (km).
-    pub depth: Vec<f64>,
     /// Failure message (empty unless failed).
     pub message: Vec<String>,
 }
@@ -974,9 +968,6 @@ pub fn relocate(
         } else {
             cluster_status::NOT_SELECTED
         });
-        cl.lat.push(f64::NAN);
-        cl.lon.push(f64::NAN);
-        cl.depth.push(f64::NAN);
         cl.message.push(String::new());
     }
     let mut cluster_obs: Vec<Vec<Obs>> = vec![Vec::new(); ncl];
@@ -1031,9 +1022,6 @@ pub fn relocate(
                     // events keep their own statuses.
                     out.clusters.status[c] = cluster_status::FAILED;
                     out.clusters.message[c] = format!("none of its {n} events was relocated");
-                    out.clusters.lat[c] = f64::NAN;
-                    out.clusters.lon[c] = f64::NAN;
-                    out.clusters.depth[c] = f64::NAN;
                 }
             }
             Err(e) => {
@@ -1067,8 +1055,6 @@ struct EventRow {
 
 /// Results of one cluster, merged into [`Relocation`] in cluster order.
 struct ClusterOutput {
-    number: usize,
-    centroid: (f64, f64, f64),
     events: Vec<EventRow>,
     residuals: DataResiduals,
     iterations: IterationLog,
@@ -1076,10 +1062,6 @@ struct ClusterOutput {
 
 impl ClusterOutput {
     fn append_to(self, out: &mut Relocation) {
-        let c = self.number - 1;
-        out.clusters.lat[c] = self.centroid.0;
-        out.clusters.lon[c] = self.centroid.1;
-        out.clusters.depth[c] = self.centroid.2;
         let ev = &mut out.events;
         for r in self.events {
             let i = r.row;
@@ -1508,8 +1490,6 @@ fn relocate_cluster(
         .map(|w| w.weight)
         .unwrap_or_else(|| vec![0.0; obs.len()]);
     let mut out = ClusterOutput {
-        number,
-        centroid: (frame.lat0, frame.lon0, z0),
         events: Vec::with_capacity(n),
         residuals: DataResiduals::default(),
         iterations: log,
@@ -2906,7 +2886,6 @@ mod tests {
             vec!["none of its 2 events was relocated"]
         );
         assert_eq!(r.clusters.n_events, vec![2]);
-        assert!(r.clusters.lat[0].is_nan() && r.clusters.depth[0].is_nan());
         assert!(r.events.depth.iter().all(|d| d.is_nan()));
         // With a residual cutoff that removes all their data before they
         // move, the cutoffs are the reason.
@@ -2927,7 +2906,6 @@ mod tests {
         assert_eq!(r.events.status, vec![EventStatus::Relocated.code(); 2]);
         assert_eq!(r.clusters.status, vec![cluster_status::RELOCATED]);
         assert_eq!(r.clusters.message, vec![String::new()]);
-        assert!(r.clusters.lat[0].is_finite());
     }
 
     #[test]

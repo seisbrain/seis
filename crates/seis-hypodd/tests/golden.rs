@@ -62,7 +62,13 @@
 //! mean-shift rows (PORTING.md, *Mean-shift constraint*), with the
 //! `synthetic_40_svd` fixture and the example1 svd pins. All five
 //! relocations' changed once more, with their fixtures and pins, when the
-//! event column `invalid_row` went, and nothing else in them. The other
+//! event column `invalid_row` went, and nothing else in them, and again,
+//! with the ph2dt digests and fixtures, when columns that nothing read
+//! went (five of the iteration log, the residuals by station, the centroids
+//! of the clusters, ph2dt's outliers and event status), nothing else in
+//! them. The digests of example1 svd and lsqr and the pins of all example
+//! cases are still those from before that: rewrite them where the example
+//! data are. The other
 //! fixtures were written by this file at commit cf4edaf (copied into its
 //! `tests/`) and are the same bytes after the migration onto the shared
 //! core. The committed digests are 64-bit hashes, not data.
@@ -96,14 +102,14 @@ const GOLDEN: &[(&str, u64)] = &[
     ("example1 lsqr", 0x02599969998c23f1),
     ("synthetic 40 ph2dt", 0x1518b90af12285d4),
     ("synthetic 40 dt.ct", 0xfb06ae4bc94185ee),
-    ("synthetic 40 svd", 0x7a6ba1c3bfb274fb),
+    ("synthetic 40 svd", 0xbef921a5212ad0f6),
     ("synthetic 150 ph2dt", 0x8b8e392c372bdc0e),
     ("synthetic 150 dt.ct", 0x1bff853568b31198),
-    ("synthetic 150 lsqr", 0xe5d56284d866155c),
+    ("synthetic 150 lsqr", 0x812b8cc21c783475),
     ("synthetic 50 ph2dt", 0x331f270b02b41fc4),
     ("synthetic 50 dt.ct", 0x99acab2cca2be4c0),
     ("synthetic 50 dt.cc", 0x36c769a8c13ef0a6),
-    ("synthetic 50 both", 0xa48c66017f202181),
+    ("synthetic 50 both", 0xf6cf0aeba958e6bc),
 ];
 
 /// The digest `d` of `case` against [`GOLDEN`]: asserted with
@@ -658,7 +664,7 @@ fn pins_read_every_field() {
     let rel = runs.iter().find(|r| r.name == "synthetic 40 svd").unwrap();
     for (prefix, n) in [
         ("events.", 22),
-        ("clusters.", 7),
+        ("clusters.", 4),
         ("residuals.", 11),
         ("iterations.", 18),
         ("selection.", 9),

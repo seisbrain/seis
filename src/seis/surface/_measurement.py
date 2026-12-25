@@ -527,7 +527,7 @@ def measure(waves, periods, wanted, distance, options, reference) -> SimpleNames
         starts, why[:] = [], "near"
     why = why[np.searchsorted(periods, 1.01 * wanted, "right") - 1]
     out = SimpleNamespace(why=why, settled=True)
-    for name in ("velocity", "uncertainty", "cycles_from_reference"):
+    for name in ("velocity", "uncertainty"):
         setattr(out, name, np.full((2, len(wanted)), np.nan))
     for name in ("snr", "n_wavelengths"):
         setattr(out, name, np.full(len(wanted), np.nan))
@@ -575,8 +575,8 @@ def measure(waves, periods, wanted, distance, options, reference) -> SimpleNames
 
 
 def _phases(out, found, chain, other, ask, distance, reference, options) -> None:
-    """Add to the curve ``out`` its phase velocities and how many cycles they are
-    from the ``reference``, and whether that settles their number (``settled``)."""
+    """Add to the curve ``out`` its phase velocities, and whether the ``reference``
+    settles their number of cycles (``settled``)."""
     omega, time, band = found.omega[chain], found.time[chain], found.band[chain]
     # the phase k r, less the turn that the filter's band gives it, unwrapped
     turned = 0.5 * np.arctan(band**2 * _slope(omega, time, band))
@@ -588,7 +588,6 @@ def _phases(out, found, chain, other, ask, distance, reference, options) -> None
     # One count of cycles for the curve: a wrong one adds the same phase at all
     # periods, and a wrong reference about the same share of the phase.
     expected = ask * distance / reference.velocity
-    cycles = (expected - kr) / (2.0 * np.pi)
     use = np.flatnonzero(out.why == "")
     covariance = reference.covariance[np.ix_(use, use)]
     covariance = covariance + np.diag(REST**2 + (error[use] / expected[use]) ** 2)
@@ -609,14 +608,13 @@ def _phases(out, found, chain, other, ask, distance, reference, options) -> None
     kr /= 1.0 + options.ahead / kr**2  # (less 1 / kr, but never negative)
     out.velocity[1] = ask * distance / kr
     out.uncertainty[1] = out.velocity[1] / kr * error
-    out.cycles_from_reference[1] = cycles - count[best]
 
 
 def result(records, wave: str, periods, curves) -> pd.DataFrame:
     """The table of the ``curves`` of ``records``, a row for each velocity."""
     v = {
         k: np.reshape([getattr(c, k) for c in curves], (-1, 2, len(periods)))
-        for k in ("velocity", "uncertainty", "cycles_from_reference")
+        for k in ("velocity", "uncertainty")
     }
     curve, kind, p = at = np.nonzero(np.isfinite(v["velocity"]))
     of_wave = {
@@ -638,7 +636,6 @@ def result(records, wave: str, periods, curves) -> pd.DataFrame:
             "uncertainty": v["uncertainty"][at],
             "distance": of["distance"],
             **of_wave,
-            "cycles_from_reference": v["cycles_from_reference"][at],
             "cycles_settled": settled | (kind == 0),
         }
     )

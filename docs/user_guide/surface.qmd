@@ -241,7 +241,7 @@ curves.pivot(index="period", columns="velocity_type", values=["velocity", "uncer
 - **Keep the lags** up to the distance over the least velocity plus 14 times the longest period, here 620 s, with `max_lag` or `select`: the noise is taken from after the wave here too.
 - **Two files, two stations:** `correlate` works within a patch, so put the channels into one first, as `windows.concatenate(seed_id=None)` does.
 - **Months of records:** correlate windows of an hour or a day and average them with `wf.stack`, whose stack goes in as it is. [Correlate ambient noise](waveform.qmd#correlate-ambient-noise) has the steps before that, such as leaving earthquakes out. [Save the stack](patch.qmd#save-anything): miniSEED can't hold it.
-- **The number of cycles** is taken once for the whole curve. `cycles_from_reference` tells how far each velocity is from the model's. Leave out the curves whose number is in doubt before [the inversion](#find-s-velocities-from-measured-curves); their group velocities stay:
+- **The number of cycles** is taken once for the whole curve. Leave out the curves whose number is in doubt before [the inversion](#find-s-velocities-from-measured-curves); their group velocities stay:
 
   ```python
   curves = curves[curves.cycles_settled]

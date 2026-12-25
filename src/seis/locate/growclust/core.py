@@ -45,9 +45,9 @@ _MOST_STEPS = 1000
 
 SETTINGS = Defaults({k: v for k, v in _growclust.DEFAULTS.items() if k not in _OPTIONS})
 """
-The ``settings`` of `relocate()` and their defaults, under GrowClust's own names,
-lengths in m and times in s. Give only those that you change; the
-[guide](../user-guide/growclust.qmd#settings) says what each one does.
+The ``settings`` of `relocate()` and their defaults, under GrowClust's own
+names, lengths in m and times in s. Give only those that you change. Its
+docstring says what each one does.
 """
 
 #: The settings of the travel-time tables, which a run with grids has not.
@@ -127,8 +127,61 @@ def relocate(
     seed : int, default 0
         Seed of the bootstrap's random numbers.
     settings : dict, optional
-        GrowClust's other parameters by its own names, only those you change,
-        such as ``{"hshiftmax": 5000.0}``: see `SETTINGS`.
+        GrowClust's other parameters by its own names, only those you change, such
+        as ``{"hshiftmax": 5000.0}``:
+
+        - ``rpsavgmin``, default 0: Smallest mean correlation of a pair of events,
+          over all its times.
+        - ``delmax``, default 80000: Farthest station (m), from the middle of a
+          pair, of a good time. It leaves no station out: select the rows of
+          ``differential_times`` for that.
+        - ``distmax``, default 8000: Largest distance (m) of two clusters' centroids
+          in the catalog to try a merge.
+        - ``distmax2``, default 6000: The same distance as relocated: a merge that
+          leaves the centroids farther apart is not made.
+        - ``hshiftmax``, default 2000: Largest horizontal shift (m) of a cluster in
+          a merge.
+        - ``vshiftmax``, default 2000: Largest vertical shift (m) of a cluster in a
+          merge.
+        - ``nclustshiftmin``, default 1: Smallest cluster that the two limits of the
+          shift apply to.
+        - ``rmedmax``, default 0.1: Largest median absolute residual (s) of a merge.
+        - ``boxwid``, default 3000: First width (m) of the box of the grid search.
+        - ``nit``, default 15: Iterations of the grid search, each in a smaller box.
+        - ``irelonorm``, default 1: Misfit of the grid search: 1 for the mean
+          absolute residual (L1), 2 for the mean square (L2), 3 for the robust mean,
+          which gives outliers little weight.
+        - ``samp_type``, default 2: What the bootstrap draws from: 1 for the times
+          of each pair, 2 for all times.
+        - ``tt_dep0``, default 0: First depth (m below the datum) of the travel-time
+          table. Like the other ``tt_`` settings, ``rayparam_min`` and
+          ``vpvs_factor``, for a ``velocity_model``.
+        - ``tt_dep1``, default None: Last depth (m below the datum) of the table;
+          None: as deep as the events need.
+        - ``tt_ddep``, default None: Spacing (m) of the depths of the table, and of
+          the points at which the model is sampled; None: 500, or a fiftieth of the
+          width of a network under 25 km, at least 20.
+        - ``tt_del0``, default 0: First distance (m) of the table.
+        - ``tt_del1``, default None: Last distance (m) of the table; None: as far as
+          the stations need.
+        - ``tt_ddel``, default None: Spacing (m) of the distances of the table;
+          None: 1000, or a 25th of the width of a network under 25 km, at least 40.
+        - ``rayparam_min``, default 0: Smallest ray parameter (s/m) of a downgoing P
+          ray, to leave out head waves of deep layers; below 0 GrowClust's own two
+          for P and S.
+        - ``vpvs_factor``, default 1.732: ``rayparam_min`` for S is this times that
+          for P. Not the Vp/Vs of your model, and without effect while
+          ``rayparam_min`` is 0.
+        - ``maxlink``, default 12: With ``grids``: most pairs of events that
+          relocate two clusters (10 with a ``velocity_model``).
+        - ``nbeststa``, default 24: With ``grids``: a pair is ranked by the mean of
+          its so many best correlations, those below ``min_good_cc`` too; with
+          fewer, zeros fill up.
+        - ``torgdifmax``, default 10: With ``grids``: largest origin-time shift (s)
+          of a merge.
+        - ``shallowmode``, default "flat": With ``grids``: travel times above the
+          top of a grid, ``"flat"`` (those at the top), ``"reflect"``, ``"linear"``
+          or ``"throw"`` (an error).
 
     Returns
     -------

@@ -82,31 +82,7 @@ print(len(left), "picks of no event")
 
 ## Settings {#settings}
 
-The parameters of `settings=` with REAL's names, velocities in m/s, times in s and angles in degrees. `seis.associate.real.SETTINGS` has the defaults. Give only those you change; a wrong name is an error, and so is one that has no effect in the run.
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `tint` | 0 | Of two events closer in time (s), one is left out: the one with fewer picks near it. Never less than `nrt` times the time of S across a cell of the grid, so that 0 leaves out close events too. |
-| `gap` | 360 | Largest azimuthal gap (degrees) of an event; 360 is no limit. |
-| `nxd` | None | Largest distance of the nearest station from an event, its depth included, as a share of `max_station_distance`; None: no limit. |
-| `nrt` | 1.2 | Width of the time windows in which a source finds its picks, in units of the time across a cell of the grid. |
-| `drt` | 0 | The P picks within so many windows of an event start no search of their own; with 0 only its first. |
-| `dtps` | 0.1 | An S pick is at least so much (s) after the station's P pick. |
-| `rsel` | 4 | The final picks of an event are within so many standard deviations of their times. |
-| `rweig` | 0.85 | Smallest mean weight of an event's picks, which falls with the distance of the station. |
-| `rnps` | 2 | `rweig` counts for events of at most so many times `min_picks` picks. |
-| `vp0` | None | Average P velocity (m/s), from which the time windows follow; None: that of a vertical ray from `depth_max` to sea level. |
-| `vs0` | None | The same for S. |
-| `s_vp0` | None | P velocity (m/s) between sea level and the stations; None: `vp0`, whether given or not. |
-| `s_vs0` | None | The same for S; None: `vs0`. |
-| `ielev` | True | Use the elevations of the stations. |
-| `latref0` | None | Search around this latitude (degrees) and `lonref0`, not the station of the first P pick. |
-| `lonref0` | None | The longitude (degrees), with `latref0`. |
-| `SAnum` | 1000 | Trials of the refined location; 0 leaves the event at the source tried. |
-| `SAcoef` | 0.99 | How slowly the trials close in. |
-| `seed` | 0 | Seed of the trials. |
-
-: Settings of REAL {tbl-colwidths="[20,12,68]"}
+The API reference of [`real.associate`](../reference/associate.real.associate.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `real.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
 
 ## Coming from REAL
 

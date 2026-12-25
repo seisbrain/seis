@@ -150,7 +150,13 @@ def event_planes(
         One standard deviation (m) of the epicentre in any direction, and of
         the depth, for events without their own.
     settings : dict, optional
-        ``min_planarity`` and ``confidence_level``: see `SETTINGS`.
+        The rarely used parameters, only those you change:
+
+        - ``min_planarity``, default 5: How flat the events around one, or those of
+          a fault, must be: the ratio of the middle to the smallest eigenvalue of
+          the covariance of their positions.
+        - ``confidence_level``, default 95: The part (%, above 1 and below 100) of
+          the trials whose normals ``normal_uncertainty`` holds.
 
     Returns
     -------
@@ -256,8 +262,15 @@ def fault_planes(
         One standard deviation (m) of the epicentre in any direction, and of
         the depth, for events without their own.
     settings : dict, optional
-        ``min_planarity``, ``min_plane_fraction`` and ``confidence_level``: see
-        `SETTINGS`.
+        The rarely used parameters, only those you change:
+
+        - ``min_planarity``, default 5: How flat the events around one, or those of
+          a fault, must be: the ratio of the middle to the smallest eigenvalue of
+          the covariance of their positions.
+        - ``confidence_level``, default 95: The part (%, above 1 and below 100) of
+          the trials whose normals ``normal_uncertainty`` holds.
+        - ``min_plane_fraction``, default 0.8: ``fault_planes``: the least part of
+          the trials that found a plane.
 
     Returns
     -------

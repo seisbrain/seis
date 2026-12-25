@@ -48,7 +48,7 @@ SETTINGS = Defaults({k: v for k, v in _real.DEFAULTS.items() if k not in _OPTION
 """
 The ``settings`` of `associate()` and their defaults, under REAL's own names,
 velocities in m/s, times in s and angles in degrees. Give only those that you
-change; the [guide](../user-guide/real.qmd#settings) says what each one does.
+change. The function's docstring says what each one does.
 """
 
 #: Metres of a degree of arc (REAL's 111.19 km).
@@ -286,8 +286,45 @@ def associate(
         the root of their mean squared difference from the median, over one less
         than their number.
     settings : dict, optional
-        REAL's other parameters by its own names, only those you change, such
-        as ``{"tint": 10.0}``: see `SETTINGS`.
+        REAL's other parameters by its own names, only those you change, such as
+        ``{"tint": 10.0}``:
+
+        - ``tint``, default 0: Of two events closer in time (s), one is left out:
+          the one with fewer picks near it. Never less than ``nrt`` times the time
+          of S across a cell of the grid, so that 0 leaves out close events too.
+        - ``gap``, default 360: Largest azimuthal gap (degrees) of an event; 360 is
+          no limit.
+        - ``nxd``, default None: Largest distance of the nearest station from an
+          event, its depth included, as a share of ``max_station_distance``; None:
+          no limit.
+        - ``nrt``, default 1.2: Width of the time windows in which a source finds
+          its picks, in units of the time across a cell of the grid.
+        - ``drt``, default 0: The P picks within so many windows of an event start
+          no search of their own; with 0 only its first.
+        - ``dtps``, default 0.1: An S pick is at least so much (s) after the
+          station's P pick.
+        - ``rsel``, default 4: The final picks of an event are within so many
+          standard deviations of their times.
+        - ``rweig``, default 0.85: Smallest mean weight of an event's picks, which
+          falls with the distance of the station.
+        - ``rnps``, default 2: ``rweig`` counts for events of at most so many times
+          ``min_picks`` picks.
+        - ``vp0``, default None: Average P velocity (m/s), from which the time
+          windows follow; None: that of a vertical ray from ``depth_max`` to sea
+          level.
+        - ``vs0``, default None: Average S velocity (m/s), as ``vp0`` for P.
+        - ``s_vp0``, default None: P velocity (m/s) between sea level and the
+          stations; None: ``vp0``, whether given or not.
+        - ``s_vs0``, default None: S velocity (m/s) between sea level and the
+          stations; None: ``vs0``.
+        - ``ielev``, default True: Use the elevations of the stations.
+        - ``latref0``, default None: Search around this latitude (degrees) and
+          ``lonref0``, not the station of the first P pick.
+        - ``lonref0``, default None: The longitude (degrees), with ``latref0``.
+        - ``SAnum``, default 1000: Trials of the refined location; 0 leaves the
+          event at the source tried.
+        - ``SAcoef``, default 0.99: How slowly the trials close in.
+        - ``seed``, default 0: Seed of the trials.
 
     Returns
     -------
@@ -341,9 +378,9 @@ def run(
     binding as they are."""
     settings = check_settings(settings, SETTINGS)
     if settings.get("SAnum") == 0:
-        check_settings(settings, SETTINGS, ("SAcoef", "seed"), "SAnum 0")
+        settings = check_settings(settings, SETTINGS, ("SAcoef", "seed"), "SAnum 0")
     if settings.get("ielev") is False:
-        check_settings(settings, SETTINGS, ("s_vp0", "s_vs0"), "ielev False")
+        settings = check_settings(settings, SETTINGS, ("s_vp0", "s_vs0"), "ielev False")
     params = options | {"max_depth": depth_max} | settings
     # Bad values fail before the picks are read.
     positive("max_rms", params["max_rms"])

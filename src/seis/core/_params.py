@@ -18,7 +18,8 @@ names of the package's ``SETTINGS``::
         settings = check_settings(settings, SETTINGS)
         _growclust.relocate(..., min_good_cc=min_good_cc, **settings)
 
-``tests/core/test_api.py`` compares both with the Rust defaults.
+``tests/core/test_api.py`` compares both with the Rust defaults, and the lines of
+the docstring on ``settings`` with ``SETTINGS``.
 
 `Defaults` is a ``dict`` that refuses changes: ``SETTINGS.copy()``,
 ``dict(SETTINGS)``, ``{**SETTINGS}`` and ``SETTINGS | {...}`` give plain
@@ -56,11 +57,20 @@ class Defaults(dict):
     A read-only dict of parameter names to their (Rust) defaults. Arrays
     within are read-only views, lists are frozen to tuples and dicts to
     ``Defaults``; every change raises ``TypeError``. ``copy()`` and ``|``
-    return plain dicts.
+    return plain dicts. ``whole``: those that they are a `part()` of.
     """
+
+    whole: Defaults
 
     def __init__(self, values: Mapping[str, Any]):
         super().__init__((k, _frozen(v)) for k, v in dict(values).items())
+        self.whole = self
+
+    def part(self, names: Iterable[str]) -> Defaults:
+        """Those of ``names``: the settings of one function of several."""
+        out = Defaults({name: self[name] for name in names})
+        out.whole = self
+        return out
 
     __setitem__ = __delitem__ = __ior__ = _read_only
     clear = pop = popitem = setdefault = update = _read_only
@@ -76,25 +86,41 @@ class Defaults(dict):
         return f"Defaults({dict.__repr__(self)})"
 
 
+def _plain(value: Any) -> Any:
+    """``value`` with arrays and lists as tuples, to compare."""
+    value = value.tolist() if hasattr(value, "tolist") else value
+    return tuple(map(_plain, value)) if isinstance(value, list | tuple) else value
+
+
 def check_settings(
     settings: Mapping[str, Any] | None,
-    known: Iterable[str],
+    known: Mapping[str, Any],
     unused: Iterable[str] = (),
     given: str = "",
 ) -> dict[str, Any]:
     """
     The ``settings`` that were given to a function (None: none), without those
-    that are None. ``known`` names the ones that it takes. Another name that isn't one
-    of them is a ``ValueError`` that lists them, and so is one of ``unused``,
+    that are None. ``known`` has the ones that it takes, with their defaults.
+    Another name is a ``ValueError`` that lists them, and so is one of ``unused``,
     those that have no effect in a run with ``given`` (e.g. ``"grids"``).
+
+    A setting at its default is never an error: one of ``unused``, or of another
+    function of the package (``known.whole``), is then left out.
     """
-    settings = dict(settings or {})
-    for name in settings:
-        if name not in known:
+    whole = known.whole if isinstance(known, Defaults) else known
+    out = {}
+    for name, value in dict(settings or {}).items():
+        used = name in known and name not in unused
+        if value is not None and used:
+            out[name] = value
+        elif not used and (
+            name not in whole
+            or (value is not None and _plain(value) != _plain(whole[name]))
+        ):
+            if name in known:
+                raise ValueError(f"settings: {name!r} has no effect with {given}")
             raise ValueError(f"settings: no {name!r}; there are {', '.join(known)}")
-        if name in unused:
-            raise ValueError(f"settings: {name!r} has no effect with {given}")
-    return {k: v for k, v in settings.items() if v is not None}
+    return out
 
 
 def check_given(options: Mapping[str, Any]) -> None:

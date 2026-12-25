@@ -381,41 +381,6 @@ for step in range(4):
 
 ## Settings {#settings}
 
-The names are Hypoinverse's, the defaults too; lengths are in m, times in s. The settings of depth steps (`dxfix`, `dzmax`, `dzair`) have no effect with `fix_depth`.
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `itrdis` | 4 | Iteration from which far stations count less. |
-| `disw1` | 1 | They count less from this times the scale distance, which is `full_weight_distance` or the distance of the second closest station, whichever is larger; |
-| `disw2` | 3 | and not at all from this times it. |
-| `itrdi1` | 100 | Iteration from which another such rule holds, for the stations that the first one leaves at full weight, so for all before `itrdis`. With 100 it holds only in locations that take more iterations. |
-| `discu1` | 50000 | Least scale distance (m) of that rule. This and the next two have no effect before iteration `itrdi1`. |
-| `disw11` | 3 | Its first |
-| `disw21` | 6 | and its second factor. |
-| `itrres` | 4 | Iteration from which large residuals count less. |
-| `rmscut` | 0.16 | They are compared with the RMS residual, or with this (s) if it is larger: |
-| `rmsw1` | 1.5 | less weight from this times it, |
-| `rmsw2` | 3 | none from this times it. |
-| `ljunk` | False | Locate an event without these two rules where they would leave fewer than 4 picks, instead of giving it up. |
-| `weight_thresholds` | (0.05, 0.1, 0.2, 0.4) | Largest uncertainties (s) of the weight codes 0 to 3; a pick above the last has no weight. The name is seis's, as Hypoinverse reads codes. |
-| `wtvals` | (1.0, 0.75, 0.5, 0.25) | Weights of the codes 0 to 3. Without pick uncertainties every pick has code 0. |
-| `swt` | 1 | Weight of S beside P. |
-| `posb` | 0 | Constant (s) added to the S times that `vp_vs_ratio` gives, for a `CrustModel` only. |
-| `ielmin` | -120 | Lowest station (m above sea level) that counts for the [depth datum](#depth-datum); without one the closest station does. No effect in a gradient model, which has none. |
-| `itrlim` | 20 | Iterations, 1 or more with `fix_depth`, after which the location ends as soon as the RMS is near its smallest value, with the remark `#`. It is no hard limit. |
-| `dquit` | 40 | A step shorter than this (m) ends the location, |
-| `drqt` | 0.001 | and so does a change of the RMS by less than this (s). |
-| `dxfix` | 7000 | The depth stays at the start until a step of the epicentre is shorter than this (m). |
-| `dzmax` | 30000 | Longer depth steps (m) are damped. |
-| `dzair` | 0.5 | A step that would end above the model goes up by this part of the depth. |
-| `dxmax` | 50000 | Longest step (m). |
-| `d2far` | 250000 | An event whose second closest station is farther than this (m) is given up. |
-| `damp` | 0.9 | Factor of every step. |
-| `eigtol` | 0.012 | Directions with a smaller singular value are left out: unresolved, remark `-`. It has Hypoinverse's own scale, not that of SI units. |
-| `rback` | 0.02 | If the RMS rises by more than this (s), |
-| `bacfac` | 0.6 | the event goes back by this part of the step. |
-| `ercof` | 1 | Weight of the RMS residual beside `reading_error` in ERH and ERZ. |
-
-: Settings, with their defaults (`hypo.SETTINGS`) {tbl-colwidths="[20,22,58]"}
+The API reference of [`hypo.locate`](../reference/locate.hypoinverse.locate.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `hypo.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
 
 ## References

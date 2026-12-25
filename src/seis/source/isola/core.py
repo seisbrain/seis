@@ -51,9 +51,8 @@ _OPTIONS = ("mode", "time_shift", "covariance", "seed")
 
 SETTINGS = Defaults({k: v for k, v in _isola.DEFAULTS.items() if k not in _OPTIONS})
 """
-The ``settings`` of `moment_tensors()` and their defaults, in SI units. Give only
-those that you change; the [guide](../user-guide/isola.qmd#settings) says what each
-one does.
+The ``settings`` of `moment_tensors()` and their defaults, in SI units. Give
+only those that you change. The function's docstring says what each one does.
 """
 
 #: The settings of what is prepared here for the binding's search.
@@ -184,7 +183,41 @@ def moment_tensors(
         default.
     settings : dict, optional
         The other parameters, only those you change, such as
-        ``{"time_shift_step": 0.5}``: see `SETTINGS`.
+        ``{"time_shift_step": 0.5}``:
+
+        - ``mechanism``, default None: For ``mode="fixed"``: strike, dip and rake
+          (degrees).
+        - ``horizontal_spacing``, default 1000: Spacing (m) of the positions within
+          ``search_radius``.
+        - ``time_shift_step``, default None: Step of the trial times (s); None: one
+          sample.
+        - ``source_time_function``, default "step": Of the source: ``"step"``,
+          ``"triangle"`` or ``"boxcar"``, which start at the trial time: the
+          centroid's time is that of their middle, half the duration later.
+        - ``source_duration``, default None: Duration (s) of a triangle or boxcar.
+        - ``datum``, default None: Elevation (m) of the model's top; None: the
+          ground of each station.
+        - ``receiver_depth``, default None: Depth (m) of all receivers below the
+          model's top; None: that of each sensor.
+        - ``n_bootstrap``, default 100: Bootstrap resamples of the stations; 0 for
+          none. None are made of a single station.
+        - ``noise_length``, default None: For ``covariance="noise"``: seconds before
+          the origin time in which the noise is measured; None: four times
+          ``window_length``.
+        - ``n_samples``, default 3000: Samples of the tensor from which its
+          uncertainties come, at least 2; none with the modes ``"double_couple"``
+          and ``"fixed"``, and no effect with ``"none"`` without ``data_variance``.
+        - ``data_variance``, default None: For ``"none"``: variance of the noise
+          (m²) in the filtered displacement; None: no uncertainties.
+        - ``correlation_time``, default None: For ``"exponential"``: time (s) over
+          which the noise is correlated; None: 100 samples.
+        - ``moving_window``, default None: For ``"nonstationary"``: window (s) in
+          which the size of the residuals is taken; None: 301 samples.
+        - ``regularization``, default 0.01: For ``"toeplitz"``, ``"nonstationary"``
+          and ``"noise"``: share of the largest variance that is added to the
+          diagonal.
+        - ``covariance_iterations``, default 1: For the covariances of the
+          residuals: how often they are made anew and the search repeated.
 
     Returns
     -------
@@ -268,16 +301,18 @@ def _moment_tensors(
         if value is None:
             raise ValueError(f"{name}: must not be None")
     params["time_shift"] = in_order("time_shift", *shifts.values(), equal=True)
-    params |= settings
-    _isola.check_params(**params)
+    _isola.check_params(**params, **settings)
     others = {name for names in _OF_COVARIANCE.values() for name in names}
     others -= {*_OF_COVARIANCE[covariance]}
-    check_settings(settings, SETTINGS, others, f"covariance={covariance!r}")
+    settings = check_settings(settings, SETTINGS, others, f"covariance={covariance!r}")
     if mode in ("double_couple", "fixed"):
-        check_settings(settings, SETTINGS, _OF_POSTERIOR, f"mode={mode!r}")
+        settings = check_settings(settings, SETTINGS, _OF_POSTERIOR, f"mode={mode!r}")
     if mode == "fixed":  # (a resample would find the same mechanism)
-        check_settings(settings, SETTINGS, ("n_bootstrap",), f"mode={mode!r}")
+        settings = check_settings(
+            settings, SETTINGS, ("n_bootstrap",), f"mode={mode!r}"
+        )
         params["n_bootstrap"] = 0
+    params |= settings
     opts = {k: params.pop(k, SETTINGS[k]) for k in _PREPARED}
     low = not_negative("frequency_min", frequency_min)
     frequency_min, frequency_max = in_order("frequency", low, frequency_max)

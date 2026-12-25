@@ -1038,8 +1038,14 @@ def simulate(
         The direction of x (degrees clockwise from north), for the forces and
         moment tensors.
     settings : dict, optional
-        Rarely needed: ``time``, ``channel_prefix`` and ``max_memory``: see
-        `SETTINGS`.
+        The rarely used parameters, only those you change:
+
+        - ``time``, default "1970-01-01": The time of the sources' time 0 (UTC).
+        - ``channel_prefix``, default "XX": The band and instrument codes of the
+          channels: ``"GP"`` gives ``GPZ`` and ``GPX``. Only for a table of
+          receivers.
+        - ``max_memory``, default 4 GiB: A run that takes more memory (bytes) is
+          refused.
 
     Returns
     -------

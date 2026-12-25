@@ -44,9 +44,9 @@ _OPTIONS = ("max_frequency", "lead")
 
 SETTINGS = Defaults({k: v for k, v in _hspec96.DEFAULTS.items() if k not in _OPTIONS})
 """
-The ``settings`` of `compute()` and their defaults, by hprep96's own names
-where it has one. None is chosen for each run. The
-[guide](../user-guide/hspec96.qmd#settings) says what each one does.
+The ``settings`` of `compute()` and their defaults, by hprep96's own names where
+it has one. None is chosen for each run. The function's docstring says what each
+one does.
 """
 
 
@@ -100,8 +100,26 @@ def compute(
         every block; at least 1 / ``frequency_max``, by default four times
         that, as the traces ring before a wave arrives.
     settings : dict, optional
-        hspec96's other parameters, such as ``{"xleng": 200000.0}``: see
-        `SETTINGS`.
+        hspec96's other parameters, only those you change, such as
+        ``{"xleng": 200000.0}``:
+
+        - ``xleng``, default None: Distance between the periodic images of the
+          source (m). None: so long that their waves arrive after the traces.
+        - ``xfac``, default 4: Highest wavenumber, as a multiple of angular
+          frequency over the slowest velocity.
+        - ``alp``, default 2.5: Damping of what wraps around from after the period
+          of the transform, at most 10.
+        - ``top_boundary``, default "free": ``"free"`` for the free surface,
+          ``"halfspace"`` for none, or ``"rigid"``.
+        - ``bottom_boundary``, default "halfspace": The same below the last layer:
+          ``"halfspace"``, ``"free"`` or ``"rigid"``.
+        - ``causal_q``, default True: Attenuation with the dispersion that goes with
+          it; False for velocities that are the same at every frequency.
+        - ``reference_frequency``, default 1: Frequency (Hz) at which the model's
+          velocities hold. No effect with ``causal_q=False``.
+        - ``vred``, default None: Reduction velocity (m/s): traces start ``lead``
+          before distance / ``vred`` and not before the first P wave; ``inf`` for
+          the origin time. None: ``lead`` before the first P wave.
 
     Returns
     -------
@@ -160,7 +178,7 @@ def _compute(
     settings = check_settings(settings, SETTINGS)
     if settings.get("causal_q") is False:
         unused = ["reference_frequency"]
-        check_settings(settings, SETTINGS, unused, "causal_q=False")
+        settings = check_settings(settings, SETTINGS, unused, "causal_q=False")
     options = {"max_frequency": frequency_max, "lead": lead}
     params = settings | {k: v for k, v in options.items() if v is not None}
     _hspec96.check_params(legacy, **params)

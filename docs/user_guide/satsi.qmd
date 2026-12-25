@@ -290,11 +290,6 @@ plt.show()
 
 ## Settings {#settings}
 
-What `choose_planes` weighs, for `stress_tensor(..., settings={...})` by pySATSI's names, with the defaults of `satsi.SETTINGS`:
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `instability_weight` | 0.5 | At 0 the plane closer to failure is preferred by as much as the two differ; at 1 it is taken as the fault, however little they differ. |
-| `friction` | (0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1.0) | Friction coefficients of the faults; the median over them is taken. |
+The API reference of [`satsi.stress_tensor`](../reference/source.satsi.stress_tensor.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `satsi.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
 
 ## References

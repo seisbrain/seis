@@ -104,28 +104,7 @@ Many events from shifted picks mean that `min_picks` is too low. Few of them do 
 
 ## Settings {#settings}
 
-The parameters of `settings=` with PyOcto's names, lengths in m and times in s. `seis.associate.octo.SETTINGS` has the defaults. Give only those you change: a wrong name is an error, and so is one that has no effect in the run.
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `min_interevent_time` | 3 | Of two events closer in time (s), the one with fewer picks is left out. |
-| `max_pick_overlap` | 4 | Of two events that share more picks, the one with fewer is left out. |
-| `tolerance` | 2 | How far (s) a pick may be from what a box of the search predicts to count for it. It may be smaller than `max_residual`, which decides what the event takes. |
-| `association_cutoff_distance` | None | A box counts only stations this close (m). It leaves no station out: the event found may have picks of farther ones. |
-| `location_cutoff_distance` | None | The location uses only stations this close (m). |
-| `time_slicing` | 1200 | Length (s) of the slices of time searched one by one. |
-| `time_before` | None | How far (s) each slice reaches back; None: the longest S travel time. |
-| `min_node_size` | 10000 | Size (m) of the boxes at which an event is tried. |
-| `min_node_size_location` | 1500 | Size (m) of the boxes at which its location ends. |
-| `min_pick_fraction` | 0.25 | Picks beyond the distance at which fewer of the stations have one do not count. |
-| `refinement_iterations` | 3 | How often an event is located and its picks are taken again. |
-| `location_split_depth` | 6 | How often the location halves a box at a time. |
-| `location_split_return` | 4 | How many of these it goes back up from the best one. |
-| `exponential_edt` | False | Locate with a misfit that gives outliers little weight. |
-| `edt_pick_std` | 1 | Standard deviation (s) of the picks. No effect unless `exponential_edt` is True. |
-| `delta` | 1000 | Spacing (m) of the nodes of the travel-time table that is made of a layered model. |
-
-: {tbl-colwidths="[24,12,64]"}
+The API reference of [`octo.associate`](../reference/associate.octo.associate.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `octo.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
 
 ## Search above sea level {#above-sea-level}
 

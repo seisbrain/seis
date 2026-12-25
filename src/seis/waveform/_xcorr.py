@@ -16,9 +16,8 @@ from seis.warnings import MissingWaveformWarning, RiskySettingWarning
 
 SETTINGS = Defaults({k: _xcorr.DEFAULTS[k] for k in ("combine", "allow_negative")})
 """
-The ``settings`` of `correlation_differential_times()` and their defaults. Give only
-those that you change; the [guide](../user-guide/xcorr.qmd#settings) says what each
-one does.
+The ``settings`` of `correlation_differential_times()` and their defaults. Give
+only those that you change. The function's docstring says what each one does.
 """
 
 #: The components on which the waves of each phase are looked for, here and in
@@ -89,7 +88,15 @@ def correlation_differential_times(
         Longest delay (s) that is looked for, either way, at most the length of the
         window. A highest correlation there is no measurement.
     settings : dict, optional
-        What is rarely changed, such as ``{"combine": "best"}``: see `SETTINGS`.
+        The rarely used parameters, only those you change, such as
+        ``{"combine": "best"}``:
+
+        - ``combine``, default "mean": Of several components, such as those of S:
+          ``"mean"`` averages their correlations before the peak is taken;
+          ``"best"`` takes the component with the highest peak.
+        - ``allow_negative``, default False: Whether the largest negative
+          correlation counts too, for events of opposite polarity. Without it their
+          delay is wrong by up to half a period, and ``cc`` can still be high.
 
     Returns
     -------

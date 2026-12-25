@@ -1147,7 +1147,7 @@ def test_invalid_arguments(dataset):
         (models, dict(settings={"prob_max": np.nan}), "prob_max"),
         (models, dict(settings={"dep2": -5000.0}), "depth"),
         (models, dict(settings={"nmc": 5}), "no 'nmc'; there are dang, nmax0"),
-        (models, dict(settings={"sazi": 5.0}), "'sazi' has no effect with a vel"),
+        (models, dict(settings={"sazi": 6.0}), "'sazi' has no effect with a vel"),
         (models, dict(settings={"sthe": 5.0}), "'sthe' has no effect with a vel"),
         ((), dict(settings={"dep2": 5e4}), "'dep2' has no effect with the rays"),
         (models, dict(settings={"qbadfac": 0.2}), "'qbadfac' .* polarities alone"),
@@ -1158,7 +1158,7 @@ def test_invalid_arguments(dataset):
         ),
         (models, dict(sp_ratios=ratios.assign(p=1.0)), "sp_ratio alone, not p$"),
         (models, dict(depth_uncertainty=5e3, n_trials=1), "no effect with n_trials 1"),
-        ((), dict(settings={"sazi": 5.0}, n_trials=1), "'sazi' .* n_trials 1"),
+        ((), dict(settings={"sazi": 6.0}, n_trials=1), "'sazi' .* n_trials 1"),
         ((), dict(settings={"sthe": 5.0}, n_trials=1), "'sthe' .* n_trials 1"),
         *(
             ((), {name: None}, f"^{name}: must be given, got None")

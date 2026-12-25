@@ -76,14 +76,17 @@ from seis.warnings import (
 #: The defaults that are options of `locate()`.
 _OPTIONS = ("min_picks", "model_uncertainty", "vp_vs_ratio")
 
-_LOCATE_SETTINGS = {k: v for k, v in _nll.DEFAULTS.items() if k not in _OPTIONS}
-
-SETTINGS = Defaults(_LOCATE_SETTINGS | _nll.GRID_DEFAULTS)
+SETTINGS = Defaults(
+    {k: v for k, v in _nll.DEFAULTS.items() if k not in _OPTIONS} | _nll.GRID_DEFAULTS
+)
 """
 NonLinLoc's other parameters and their defaults, for the ``settings`` of
-`locate()` and `travel_time_grids()`: the
-[guide](../user-guide/nonlinloc.qmd#settings) says what each does.
+`locate()` and `travel_time_grids()`. Their docstrings say what each one does.
 """
+
+#: The settings of `locate()` and of `travel_time_grids()`.
+_LOCATE_SETTINGS = SETTINGS.part(k for k in _nll.DEFAULTS if k not in _OPTIONS)
+_GRID_SETTINGS = SETTINGS.part(_nll.GRID_DEFAULTS)
 
 
 # ------------------------------------------------------------- grids
@@ -200,7 +203,7 @@ def _model_inputs(model, phases: list[str], projection):
 
 
 @cite("podvin1991")
-@takes_settings(_nll.GRID_DEFAULTS)
+@takes_settings(_GRID_SETTINGS)
 def travel_time_grids(
     stations: StationsLike,
     velocity_model: pd.DataFrame | Spool | str | os.PathLike,
@@ -259,8 +262,19 @@ def travel_time_grids(
         Write the grids there as NonLinLoc's files,
         ``seis.<phase>.<station>.time``, and map them from the disk.
     settings : dict, optional
-        NonLinLoc's other parameters by its own names, of which the grids take
-        ``projection``, ``grid_mode`` and ``max_memory``: see `SETTINGS`.
+        NonLinLoc's other parameters, only those you change:
+
+        - ``projection``, default None: Map projection of the search, such as
+          ``"LAMBERT WGS-84 35.0 -117.0 34.0 36.0 0.0"``. Without it, that of the
+          grids or 3D model, or a transverse Mercator map about the middle of the
+          stations: within 300 km of there its distances are good to 0.15 %, but
+          1000 km east or west of it they are 1.4 % too long.
+        - ``grid_mode``, default "2D": ``"3D"`` computes the grids of a layered
+          model by x, y and depth, as those of a 3D model, instead of by distance
+          and depth.
+        - ``max_memory``, default 2 GiB: Memory (bytes) for working on stations at
+          the same time; at least one is always worked on, and the finished grids
+          come on top.
 
     Returns
     -------
@@ -284,14 +298,14 @@ def travel_time_grids(
     More in the [NonLinLoc guide](../user-guide/nonlinloc.qmd#grids).
     """
     given = locals()
-    settings = check_settings(settings, _nll.GRID_DEFAULTS)
+    settings = check_settings(settings, _GRID_SETTINGS)
     _nll.check_params(grid_mode=settings.get("grid_mode"))
     velocity_model = sio.as_velocity_model(velocity_model, program="NonLinLoc")
     if is_layered(velocity_model):
         velocity_model = _checked_layers(velocity_model)
     if _is_3d(velocity_model):
         beside = "a 3D model, which has its own nodes"
-        check_settings(settings, _nll.GRID_DEFAULTS, ("grid_mode",), beside)
+        settings = check_settings(settings, _GRID_SETTINGS, ("grid_mode",), beside)
         names = ("grid_spacing", "margin", "distance_max", "depth_max", "depth_min")
         refuse_unused(travel_time_grids, given, names, beside)
     elif settings.get("grid_mode") == "3D":
@@ -744,8 +758,48 @@ def locate(
     min_picks : int, default 4
         Fewest picks that locate an event.
     settings : dict, optional
-        NonLinLoc's other parameters by its own names, for the few that you
-        change, such as ``{"method": "GAU_ANALYTIC"}``: see `SETTINGS`.
+        NonLinLoc's other parameters by its own names, only those you change, such
+        as ``{"method": "GAU_ANALYTIC"}``:
+
+        - ``method``, default "EDT_OT_WT": ``"EDT"``, ``"EDT_OT_WT"``,
+          ``"EDT_OT_WT_ML"`` or ``"GAU_ANALYTIC"``. The EDT methods hardly notice a
+          few wrong picks; ``"GAU_ANALYTIC"`` does: with one pick of 28 wrong by 2
+          s, its 68 % ellipse held 13 % of 60 epicentres.
+        - ``sigma_time``, default 0.2: With ``"GAU_ANALYTIC"``: one error (s) for
+          all travel times, in place of ``model_uncertainty``.
+        - ``corr_len``, default 0: Stations closer together than about this distance
+          (m) count less, as their errors are alike. 0: every station counts by
+          itself.
+        - ``init_num_cells``, default (10, 10, 5): Cells of the search volume in x,
+          y and depth with which the search begins.
+        - ``min_node_size``, default 10: Cells with a side shorter than this (m) are
+          not divided further.
+        - ``max_num_nodes``, default 20000: The search ends after this many cells.
+        - ``stop_on_min_node_size``, default True: The search ends as soon as the
+          most probable cell has reached ``min_node_size``. ``False``: it goes on
+          with the others, to ``max_num_nodes``.
+        - ``num_scatter``, default 1000: Samples of the probability, from which the
+          uncertainties come. With fewer than 4 they come from the cells of the
+          search, and there is no ``time_uncertainty``.
+        - ``max_num_phases``, default 2000: Most picks of an event that are used.
+        - ``min_num_s_phases``, default 0: Fewest S picks that locate an event.
+        - ``max_dist_sta_grid``, default inf: Stations farther than this (m) from
+          the middle of the search volume do not count.
+        - ``min_dist_sta_grid``, default 0: Stations nearer than this (m) to the
+          middle of the search volume do not count.
+        - ``seed``, default 0: Seed of the samples.
+        - ``phase_ids``, default (('P', ('P', 'p', 'Pn', 'Pg')), ('S', ('S', 's',
+          'Sn', 'Sg'))): The phase codes that count as P and as S.
+        - ``search_grid``, default None: ``(shape, origin, spacing)`` of the search
+          volume, x, y and depth in the projection, in place of ``margin``,
+          ``depth_max`` and ``search_spacing``.
+        - ``search_spacing``, default 1000: The top of the search is one to two of
+          these (m) above the highest station.
+        - ``projection``, default None: Map projection of the search, such as
+          ``"LAMBERT WGS-84 35.0 -117.0 34.0 36.0 0.0"``. Without it, that of the
+          grids or 3D model, or a transverse Mercator map about the middle of the
+          stations: within 300 km of there its distances are good to 0.15 %, but
+          1000 km east or west of it they are 1.4 % too long.
 
     Returns
     -------
@@ -823,7 +877,47 @@ def location_samples(
     min_picks : int
         Fewest picks that locate an event.
     settings : dict, optional
-        NonLinLoc's other parameters: see `SETTINGS`.
+        NonLinLoc's other parameters by its own names, only those you change:
+
+        - ``method``, default "EDT_OT_WT": ``"EDT"``, ``"EDT_OT_WT"``,
+          ``"EDT_OT_WT_ML"`` or ``"GAU_ANALYTIC"``. The EDT methods hardly notice a
+          few wrong picks; ``"GAU_ANALYTIC"`` does: with one pick of 28 wrong by 2
+          s, its 68 % ellipse held 13 % of 60 epicentres.
+        - ``sigma_time``, default 0.2: With ``"GAU_ANALYTIC"``: one error (s) for
+          all travel times, in place of ``model_uncertainty``.
+        - ``corr_len``, default 0: Stations closer together than about this distance
+          (m) count less, as their errors are alike. 0: every station counts by
+          itself.
+        - ``init_num_cells``, default (10, 10, 5): Cells of the search volume in x,
+          y and depth with which the search begins.
+        - ``min_node_size``, default 10: Cells with a side shorter than this (m) are
+          not divided further.
+        - ``max_num_nodes``, default 20000: The search ends after this many cells.
+        - ``stop_on_min_node_size``, default True: The search ends as soon as the
+          most probable cell has reached ``min_node_size``. ``False``: it goes on
+          with the others, to ``max_num_nodes``.
+        - ``num_scatter``, default 1000: Samples of the probability, from which the
+          uncertainties come. With fewer than 4 they come from the cells of the
+          search, and there is no ``time_uncertainty``.
+        - ``max_num_phases``, default 2000: Most picks of an event that are used.
+        - ``min_num_s_phases``, default 0: Fewest S picks that locate an event.
+        - ``max_dist_sta_grid``, default inf: Stations farther than this (m) from
+          the middle of the search volume do not count.
+        - ``min_dist_sta_grid``, default 0: Stations nearer than this (m) to the
+          middle of the search volume do not count.
+        - ``seed``, default 0: Seed of the samples.
+        - ``phase_ids``, default (('P', ('P', 'p', 'Pn', 'Pg')), ('S', ('S', 's',
+          'Sn', 'Sg'))): The phase codes that count as P and as S.
+        - ``search_grid``, default None: ``(shape, origin, spacing)`` of the search
+          volume, x, y and depth in the projection, in place of ``margin``,
+          ``depth_max`` and ``search_spacing``.
+        - ``search_spacing``, default 1000: The top of the search is one to two of
+          these (m) above the highest station.
+        - ``projection``, default None: Map projection of the search, such as
+          ``"LAMBERT WGS-84 35.0 -117.0 34.0 36.0 0.0"``. Without it, that of the
+          grids or 3D model, or a transverse Mercator map about the middle of the
+          stations: within 300 km of there its distances are good to 0.15 %, but
+          1000 km east or west of it they are 1.4 % too long.
 
     Returns
     -------
@@ -949,20 +1043,21 @@ def _locate(
     settings = check_settings(settings, _LOCATE_SETTINGS)
 
     def refuse(options, beside, names=()):
-        """What has no effect beside something else is an error."""
+        """What has no effect beside something else is an error; the settings."""
         refuse_unused(locate, given, options, beside)
-        check_settings(settings, _LOCATE_SETTINGS, names, beside)
+        return check_settings(settings, _LOCATE_SETTINGS, names, beside)
 
     if settings.get("method") == "GAU_ANALYTIC":
         beside = "the method GAU_ANALYTIC: give sigma_time in settings"
         refuse(["model_uncertainty"], beside)
     else:
-        refuse([], "the EDT methods: give model_uncertainty", ["sigma_time"])
+        beside = "the EDT methods: give model_uncertainty"
+        settings = refuse([], beside, ["sigma_time"])
     if grids is not None:
         refuse(["grid_spacing"], "grids")
     if "search_grid" in settings:
         beside = "search_grid, which takes its place"
-        refuse(["margin", "depth_max"], beside, ["search_spacing"])
+        settings = refuse(["margin", "depth_max"], beside, ["search_spacing"])
     search_grid = settings.pop("search_grid", None)
     projection = as_projection(settings.pop("projection", None))
     spacing = settings.pop("search_spacing", SETTINGS["search_spacing"])

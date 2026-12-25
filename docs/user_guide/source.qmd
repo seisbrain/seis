@@ -141,14 +141,15 @@ qc["fc_weight"] = [
 qc.drop(columns=["network", "location", "channel"]).round(3).head()
 ```
 
-To see a fit on its spectrum, scale the shape of `source.source_spectrum` to the `spectral_level` (m·s), the level of the fitted displacement spectrum far below the corner:
+To see a fit on its spectrum, scale the shape of `source.source_spectrum` to the `spectral_level` (m·s), the level of the fitted displacement spectrum far below the corner. With a `geom_spread_model` of `"boatwright"`, the curve holds from 0.25 Hz on:
 
 ```{python}
 #| fig-alt: "The displacement spectrum of one station and the fitted curve, which follows it from the flat level at low frequencies past the corner."
 fit = fits.iloc[0]
+observed = combined.select(event_id=fit.event_id, station=fit.station)
 shape = source.source_spectrum(frequency, fit.mw, fit.fc, fit.t_star) - fit.mw
 fig, ax = plt.subplots(figsize=(6, 3.2), layout="constrained")
-ax.loglog(frequency, combined.data[0], label=f"{fit.event_id}, {fit.station}")
+ax.loglog(frequency, observed.data[0], label=f"{fit.event_id}, {fit.station}")
 ax.loglog(frequency, fit.spectral_level * 10 ** (1.5 * shape), "k--", label="fit")
 ax.set(xlabel="Frequency (Hz)", ylabel="Displacement amplitude (m·s)")
 ax.legend()

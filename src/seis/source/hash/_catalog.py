@@ -631,7 +631,8 @@ def _missing_rays(inputs: Inputs, out: dict) -> pd.DataFrame:
     arrivals = inputs.tables.arrivals
     origin = ["event_id", "origin_id"]
     arrivals["position"] = arrivals.groupby(origin).cumcount()
-    rows = arrivals.loc[_reference_arrivals(inputs.tables).index]
+    rows = _reference_arrivals(inputs.tables, one_per_pick=False)
+    rows = arrivals.loc[rows.index]
     rows = rows[rows[RAY_COLUMNS].isna().any(axis=1)]
     # (An S/P ratio has no pick. An inner merge keeps the order of the left keys.)
     found = rows.reset_index().merge(

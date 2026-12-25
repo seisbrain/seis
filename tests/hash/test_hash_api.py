@@ -1463,10 +1463,14 @@ def test_arrivals_without_a_ray_get_that_of_hash(dataset, with_arrivals, kind):
     theirs = arrivals.iloc[[7]].assign(
         origin_id="smi:local/other", resource_id="smi:local/arrival"
     )
+    # A second arrival of the pick of the first one, whose ray HASH traces too.
+    twin = arrivals.iloc[[0]].assign(
+        azimuth=np.nan, takeoff_angle=np.nan, resource_id="smi:local/twin"
+    )
     given = known.replace(
         picks=picks,
         origins=pd.concat([other, known.origins], ignore_index=True),
-        arrivals=pd.concat([arrivals, theirs], ignore_index=True),
+        arrivals=pd.concat([twin, arrivals, theirs], ignore_index=True),
     )
     source = KINDS[kind](given)
     before = to_tables(source)
@@ -1479,7 +1483,9 @@ def test_arrivals_without_a_ray_get_that_of_hash(dataset, with_arrivals, kind):
     old, new = before.arrivals, to_tables(out).arrivals
     pd.testing.assert_frame_equal(new.drop(columns=RAY), old.drop(columns=RAY))
     key = ["event_id", "origin_id", "resource_id"]
-    truth = old[key].merge(known.arrivals[[*key, *RAY]], how="left", on=key)[RAY]
+    rays = known.arrivals[[*key, *RAY]]
+    rays = pd.concat([rays, rays.iloc[:1].assign(resource_id="smi:local/twin")])
+    truth = old[key].merge(rays, how="left", on=key)[RAY]
     index = old.reset_index().set_index("resource_id")["index"]
     row = [index[rid] for rid in arrivals["resource_id"]]
     unused = [row[5], index["smi:local/arrival"]]
@@ -1489,7 +1495,8 @@ def test_arrivals_without_a_ray_get_that_of_hash(dataset, with_arrivals, kind):
     assert new.loc[row[2], "takeoff_angle"] == 4.0
     filled = old[RAY].isna()
     filled.loc[unused] = False
-    assert filled.sum().tolist() == [len(arrivals) - 3, len(arrivals) - 3]
+    assert filled.sum().tolist() == [len(arrivals) - 2, len(arrivals) - 2]
+    assert not (filled & new[RAY].isna()).any(axis=None)
     off = (new[RAY] - truth).abs().where(filled)
     assert off["azimuth"].max() < 1e-6 and off["takeoff_angle"].max() < 1.5
     # The mechanisms are those of the catalog without arrivals.

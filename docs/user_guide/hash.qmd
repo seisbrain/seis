@@ -95,7 +95,7 @@ Each solution is a row of `cat.focal_mechanisms` (for an ObsPy catalog, a `Focal
 
 An event without a mechanism has a comment that says why, such as `HASH: no mechanism in this run (F: too few observations, 5 of min_picks 8 within max_station_distance=120000 m)`: grade E is a gap, F too few observations, and an event without a grade has no origin to start from, or one below the model's tables. A new run replaces these comments, but the mechanisms of earlier runs stay. A `FitFailedWarning` comes only if no event has a mechanism.
 
-With a `velocity_model`, the arrivals of the event's origin that lack an `azimuth` or a `takeoff_angle` get that of HASH's ray (of its first trial: the first model, the depth of the origin), for the polarities it used. Rays already in the catalog stay, so they can differ from HASH's: for HASH's own, empty the two columns of `arrivals` first. No arrivals are added to an origin without any.
+With a `velocity_model`, the arrivals of the event's preferred (else last) origin that lack an `azimuth` or a `takeoff_angle` get that of HASH's ray (of its first trial: the first model, the depth of the origin), for the polarities it used. Rays already in the catalog stay, so they can differ from HASH's. No arrivals are added, so an origin without any stays so.
 
 ## Check what the polarities constrain {#coverage}
 

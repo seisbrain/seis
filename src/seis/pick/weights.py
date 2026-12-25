@@ -50,7 +50,7 @@ MODELS = MappingProxyType({"phasenet": "original", "eqtransformer": "original"})
 _USER_AGENT = "seis"
 _TIMEOUT = 60.0
 _CHUNK = 1 << 16
-#: Larger than any picker's weights (bytes), as `seis.pick._pt` reads them.
+#: Larger than any picker's weights (bytes).
 _MAX_DOWNLOAD = 16 << 20
 
 

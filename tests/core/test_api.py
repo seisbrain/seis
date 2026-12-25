@@ -152,7 +152,6 @@ INPUTS = {
     "differential_times": "the table of seis.locate.check_differential_times()",
     "distance": "from the source to each channel, in place of stations (m)",
     "end": "the end of a section (latitude, longitude; degrees)",
-    "events": "a catalog, or any table of places",
     "fit": "the result of seis.catalog.b_value()",
     "fits": "the table of seis.source.fit_spectra()",
     "grids": "travel-time grids of the stations",

@@ -13,6 +13,7 @@ from matplotlib.dates import date2num
 
 import seis
 from seis import core, examples, pick, surface, viz
+from seis import warnings as sw
 from seis import waveform as wf
 from seis.core import velocity
 from seis.locate import hypoinverse
@@ -135,7 +136,7 @@ def test_picks():
     three = patch(np.ones((3, 101)), ["XX.A..HHZ", "XX.A..HHN", "XX.B..HHZ"])
     at = picks(
         ("XX", "A", "Pg", 2.0),
-        ("", "B", "S", 3.0),
+        ("XX", "B", "S", 3.0),
         ("XX", "B", "pP", 4.0),
         ("XX", "A", "S", 11.0),
         ("YY", "A", "S", 5.0),
@@ -156,9 +157,26 @@ def test_picks():
 
 
 def test_records_without_picks():
-    ax = viz.records(ONE, picks(("XX", "C", "P", 1.0)))
+    """One warning if there are some, and none is on a record."""
+    others = picks(("XX", "C", "P", 1.0), ("", "A", "P", 1.0), ("XX", "A", "P", 99.0))
+    with pytest.warns(sw.PickSkippedWarning, match="picks: none has") as said:
+        ax = viz.records(ONE, others)
+    assert len(said) == 1
     assert not ax.collections
     assert not viz.records(ONE, picks()).collections
+
+
+def test_the_station_of_a_pick():
+    """The same network and station code; a code may be a number."""
+    ids = ["XX.1001..HHZ", "YY.1001..HHZ", ".1001..HHZ"]
+    three = patch(np.ones((3, 101)), ids)
+    at = picks(("YY", 1001, "P", 1.0), ("", 1001, "P", 2.0))
+    ax = viz.records(three, at, reference_time=START)
+    assert marks(ax, "P") == {(1, 1), (2, 2)}
+    made = patch(np.ones((1, 101)), ids[2:])
+    ax = viz.records(three, synthetics=made)
+    lines = [line for line in ax.lines if line.get_color() == "C3"]
+    assert [round(line.get_ydata()[0] + 0.45) for line in lines] == [2]
 
 
 def test_synthetics():
@@ -441,6 +459,11 @@ def test_the_phase(channel):
     np.testing.assert_allclose(phase[shown], want[shown])
     assert 0 < (~shown).sum() < 5
     assert ax.get_ylabel() == "Phase (°)"
+
+
+def test_a_response_from_too_high_a_frequency(channel):
+    with pytest.raises(ValueError, match="frequency_min: must be below 100 Hz"):
+        viz.response(channel, frequency_min=100.0)
 
 
 def test_two_responses(channel, inventory):

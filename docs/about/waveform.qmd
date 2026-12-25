@@ -22,7 +22,7 @@ The equations below are those the Rust code computes. $\Delta t$ is the sample i
 
 `pass_filter` designs its filters as SciPy's `iirfilter` does [@virtanen2020]: the analogue Butterworth low-pass prototype of order $N$ (`corners`) is moved to the corner frequencies, which are prewarped so that the digital filter has them where they are asked for, and the bilinear transform makes it digital. Band filters have order $2N$. A corner at or above the Nyquist frequency is refused.
 
-The poles and zeros are paired into second-order sections (SciPy's `zpk2sos`, nearest pairing), applied one after the other with zero initial state. By default (`zerophase=True`) the sections run forwards over the record and then backwards, with both ends padded as SciPy's `sosfiltfilt` pads them, which cancels the phase and squares the magnitude: the order is doubled ($2N$, or $4N$ for band filters), and the response at each corner is $-6$ dB instead of $-3$ dB.
+The poles and zeros are paired into second-order sections (SciPy's `zpk2sos`, nearest pairing), applied one after the other. By default (`zerophase=True`) the sections run forwards over the record and then backwards, which cancels the phase and squares the magnitude: the order is doubled ($2N$, or $4N$ for band filters), and the response at each corner is $-6$ dB instead of $-3$ dB. As in SciPy's `sosfiltfilt`, both ends are padded and each pass starts from a steady state. With `zerophase=False` the sections run forwards once, from zero initial state.
 
 ### Rotation
 

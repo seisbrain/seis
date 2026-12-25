@@ -984,6 +984,13 @@ def _listed(names, last: str = "and") -> str:
     return f"{', '.join(some)} {last} {end}" if some else end
 
 
+def way_to_layers(velocity_model) -> str:
+    """The way out where a user gave gradients, or the path of a file with them, which
+    must be read first."""
+    model = "seis.io.read_velocity_model(path)" if is_path(velocity_model) else "model"
+    return f"give {model}.to_layers(step=250)"
+
+
 def model_for(program: str, velocity_model, *, vp_vs_ratio=None) -> Any:
     """
     The ``velocity_model`` that a user gave to a ``program``, in any form that
@@ -995,7 +1002,7 @@ def model_for(program: str, velocity_model, *, vp_vs_ratio=None) -> Any:
     kind = type(model)
     if kind not in takes.kinds:
         way = {
-            GradientModel: "give model.to_layers(step=250)",
+            GradientModel: way_to_layers(velocity_model),
             SectionModel: "give model.layers",
         }.get(kind, takes.grid)
         raise ValueError(

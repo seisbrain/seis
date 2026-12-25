@@ -132,7 +132,7 @@ def test_model_inputs(tmp_path):
     path.write_text(TVEL)
     assert p_time(path) == pytest.approx(p_time(CRUST), abs=1e-9)
     csv = tmp_path / "crust.csv"
-    sio.write_velocity_model(CRUST, csv)
+    sio.write_velocity_model(CRUST.rename(columns={"depth": "depth_min"}), csv)
     assert p_time(str(csv)) == p_time(CRUST)
     with pytest.raises(TypeError, match="velocity_model"):
         p_time(42)
@@ -685,7 +685,7 @@ def test_small_planets_and_the_antipode(tmp_path, synthetic):
     crust.write_text("0 5.8 3.3\n20 5.8 3.3\n20 6.5 3.75\n35 6.5 3.75\n60 8 4.5\n")
     with pytest.raises(ValueError, match=r"radius 60000 m.*read_velocity_model"):
         taup.travel_time_table(crust)
-    layered = sio.read_velocity_model(crust, gradient_step=1000.0)
+    layered = sio.read_velocity_model(crust).to_layers(step=1000.0)
     t = taup.travel_time_table(layered, distance_max=300000.0, depth_max=10000.0)
     assert node_grid(t, "P").loc[300000.0, 0.0] > 40.0
     profile = taup.io.read_nd(crust)
@@ -752,30 +752,6 @@ def test_a_model_in_metres_is_refused(tmp_path):
     path.write_text("m\nm\n0 5800 3400\n6371000 5800 3400\n")
     with pytest.raises(ValueError, match=r"slowness layers.*units, m and m/s \(km"):
         th.travel_times(0.0, 1000.0, phases="P", velocity_model=path)
-
-
-def test_seis_io_formats(tmp_path):
-    path = tmp_path / "crust.tvel"
-    path.write_text(TVEL)
-    m = sio.read_velocity_model(path)
-    assert (
-        m.depth.values.tolist() == [0.0, 20000.0, 35000.0]
-        and m.attrs["name"] == "crust"
-    )
-    graded = tmp_path / "graded.nd"
-    graded.write_text("0 5 3\n10 6 3.5\nmantle\n10 8 4.5\n20 8 4.5\n")
-    with pytest.raises(ValueError, match="gradient_step"):
-        sio.read_velocity_model(graded)
-    m = sio.read_velocity_model(graded, gradient_step=5000.0)
-    assert m.vp.values.tolist() == [5250.0, 5750.0, 8000.0]
-    with pytest.raises(ValueError, match="fluid"):
-        sio.read_velocity_model(_bundled("prem.nd"), gradient_step=1000.0)
-    with pytest.raises(ValueError, match="not a TauP model"):
-        sio.read_velocity_model(text="1 2\n", file_format="taup.nd")
-    assert (
-        sio.read_velocity_model(text=TVEL, file_format="taup.tvel").attrs["name"]
-        == "seis"
-    )
 
 
 # ---------------------------------------------------------------- review

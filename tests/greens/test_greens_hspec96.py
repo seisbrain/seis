@@ -250,17 +250,14 @@ def test_a_model_file(tmp_path, name):
     kw = dict(source_depths=[8000.0], distances=[10000.0], sampling_rate=4.0)
     kw |= dict(duration=4.0, components=["ZDD"])
     m, path = crust(), tmp_path / name
-    if name == "model.parquet":
-        columns = {c: m[c] for c in m.columns if c != "depth"}
-        sio.write_velocity_model(layered_model(m["depth"], **columns), path)
-    else:
-        m.to_csv(path, index=False)
+    sio.write_velocity_model(m.rename(columns={"depth": "depth_min"}), path)
     got, want = hspec96.compute(path, **kw), hspec96.compute(m, **kw)
     assert got[0] == want[0]
 
 
 def test_a_model_file_without_density(tmp_path):
-    crust().drop(columns=["density"]).to_csv(tmp_path / "m.csv", index=False)
+    layers = crust().rename(columns={"depth": "depth_min"}).drop(columns="density")
+    layers.to_csv(tmp_path / "m.csv", index=False)
     with pytest.raises(ValueError, match="it has no density"):
         hspec96.compute(
             tmp_path / "m.csv",

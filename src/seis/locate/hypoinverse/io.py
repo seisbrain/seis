@@ -34,7 +34,7 @@ from seis.core.stations import (
     receiver_elevation,
 )
 from seis.core.times import to_datetime64
-from seis.core.velocity import _with_vs
+from seis.core.velocity import _with_vs, old_form
 from seis.io._source import source_text, text_arrays, write_text
 from seis.locate import _delays
 from seis.locate.hypoinverse import _catalog
@@ -199,6 +199,7 @@ def write_crh(velocity_model, path, *, phase: str = "P") -> None:
     if phase not in ("P", "S"):
         raise ValueError(f"phase: must be 'P' or 'S', got {phase!r}")
     if not isinstance(velocity_model, _hyp.CrustModel):
+        velocity_model = old_form(velocity_model)
         if phase == "P" and "vs" not in velocity_model:
             # (any ratio: the check of the table asks for vs, the file does not)
             velocity_model = _with_vs(velocity_model, 2.0)

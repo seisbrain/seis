@@ -213,7 +213,7 @@ def below_ground(model) -> dict:
 def test_a_model_below_sea_level_matches_the_reference_from_the_datum(dataset):
     """`locate` finds what the original does in the layers from the stations
     down, whether the model starts at their height, above them or below."""
-    m = dataset.model
+    m = velocity.old_form(dataset.model)
     stations = elevated(dataset, 400.0)
     depth = m["depth"].to_numpy() - 400.0
     level = velocity.layered_model(depth, m["vp"], m["vs"])
@@ -297,10 +297,9 @@ def test_remark_and_quality_match_the_printed_ones(dataset, case, ours, tmp_path
     # above the 0.04 km of CON, and goes on to a sixth (remark "#", past the
     # limit), while the port's step is below 0.04 km (remark " "): a near
     # tie of the convergence test, not a difference of the letters' rules.
-    m = dataset.model
+    m = velocity.old_form(dataset.model)
     model = velocity.layered_model(
-        *(np.round(m[k].values, -1) for k in ("depth", "vp", "vs")),
-        name=m.attrs["name"],
+        *(np.round(m[k].values, -1) for k in ("depth", "vp", "vs"))
     )
     # The wrapper's H71 terminator format: 1 with trials on the terminators.
     on_terminator = both.get("fix_depth", False) or "start_from" in both

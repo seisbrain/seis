@@ -14,7 +14,7 @@ from shared import load
 from seis import Spool, examples
 from seis.core.grid import projection_of, station_label, travel_time
 from seis.core.proj import Projection
-from seis.core.velocity import layered_model, layered_to_grid, velocity_grid
+from seis.core.velocity import layered_model, velocity_grid
 from seis.locate.growclust import relocate
 from seis.locate.nonlinloc import travel_time_grids
 from seis.warnings import (
@@ -168,7 +168,8 @@ def test_a_three_d_velocity_model():
     layered model and 353 m (107 m; 43 ms) for the 1D path."""
     ex = load("synthetic3d")
     one_d = examples.load("synthetic").model
-    projection = projection_of(ex.model[0])
+    vp = ex.model.patches["vp"]
+    projection = projection_of(vp)
     args, dts = (ex.catalog, ex.inventory), ex.differential_times.assign(cc=1.0)
     grids = model_grids(ex.inventory, ex.model)
     with warnings.catch_warnings():
@@ -177,10 +178,7 @@ def test_a_three_d_velocity_model():
         warnings.simplefilter("ignore", LocationFailedWarning)
         cat3, res3 = with_arrays(relocate, *args, differential_times=dts, grids=grids)
     cat1, res1 = with_arrays(relocate, *args, one_d, differential_times=dts)
-    vp = ex.model[0]
-    sampled = layered_to_grid(
-        one_d, *map(vp.get_array, vp.dims), projection, grid_spacing=1000.0
-    )
+    sampled = one_d.to_grid(**vp.coords, projection=projection)
     cats, ress = with_arrays(
         relocate,
         *args,

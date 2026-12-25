@@ -21,7 +21,7 @@ from seis.core._relative import (
 )
 from seis.core.select import PHASE_CODES
 from seis.core.tables import to_tables
-from seis.core.velocity import layer_nodes
+from seis.core.velocity import layer_nodes, old_form
 from seis.locate.growclust import io
 from seis.warnings import DataSkippedWarning
 
@@ -44,10 +44,10 @@ XCOR = """\
 VZMODEL = """\
   0.0 3.0 0.0
   1.0 3.0 0.0
-  1.0 4.5 2.5
+  1.0 4.5 0
 
-  2.0 5.5 3.0
-  2.0 6.0 3.5
+  2.0 5.5 0.0
+  2.0 6.0 0.0
 """
 
 
@@ -127,18 +127,17 @@ def test_read_xcordat_inputs_keeps_the_otc(tmp_path):
 
 
 def test_read_velocity_model(tmp_path):
+    """The file's points, in m and m/s; a Vs of 0 is none, which vp_vs_ratio gives."""
     path = write(tmp_path, "vzmodel.txt", VZMODEL)
-    model = read_vzmodel(path, gradient_step=500.0, vp_vs_ratio=1.732)
-    # The file's km and km/s in m and m/s: 0-1000 m constant, 1000-2000 m
-    # a gradient in two layers of their mean velocities, then the
-    # half-space; a Vs of 0 is Vp / vp_vs_ratio.
-    np.testing.assert_allclose(model.depth, [0.0, 1000.0, 1500.0, 2000.0])
-    np.testing.assert_allclose(model.vp, [3000.0, 4750.0, 5250.0, 6000.0])
-    np.testing.assert_allclose(model.vs, [3000.0 / 1.732, 2625.0, 2875.0, 3500.0])
-    with pytest.raises(ValueError, match="point 1"):
-        read_vzmodel(path, vp_vs_ratio=0.5)  # Vs 6 > Vp 3
-    with pytest.raises(ValueError, match=r"no S velocities.*give vp_vs_ratio"):
-        read_vzmodel(path)
+    points = read_vzmodel(path).to_frame()
+    np.testing.assert_allclose(points["depth"], [0.0, 1000.0, 1000.0, 2000.0, 2000.0])
+    np.testing.assert_allclose(points["vp"], [3000.0, 3000.0, 4500.0, 5500.0, 6000.0])
+    assert "vs" not in points
+    vs = read_vzmodel(path, vp_vs_ratio=1.732).to_frame()["vs"]
+    np.testing.assert_array_equal(vs, points["vp"] / 1.732)
+    some = write(tmp_path, "some.txt", "0 3 0\n1 3 1.7\n")
+    with pytest.raises(ValueError, match="S velocities are 0, which is none, at some"):
+        read_vzmodel(some, vp_vs_ratio=1.732)
 
 
 def test_layered_velocity_model_reads_back_exactly(tmp_path):
@@ -148,45 +147,35 @@ def test_layered_velocity_model_reads_back_exactly(tmp_path):
     divided by 1000 and multiplied back may differ by one unit in the last
     place (rtol 1e-15)."""
     model = make_synthetic(n_events=2, n_stations=3).model
-    depth, vp = layer_nodes(model, 60000.0, "P")
-    _, vs = layer_nodes(model, 60000.0, "S")
+    depth, vp = layer_nodes(old_form(model), 60000.0, "P")
+    _, vs = layer_nodes(old_form(model), 60000.0, "S")
     lines = [
         f"{d / 1000} {p / 1000} {s / 1000}"
         for d, p, s in zip(depth, vp, vs, strict=True)
     ]
     path = write(tmp_path, "vzmodel.txt", "\n".join(lines) + "\n")
-    back = read_vzmodel(path)
-    for name in ("depth", "vp", "vs"):
-        np.testing.assert_allclose(
-            getattr(back, name), getattr(model, name), rtol=1e-15, atol=0
-        )
+    back = read_vzmodel(path).to_layers().to_frame()
+    pd.testing.assert_frame_equal(back, model.to_frame(), rtol=1e-15, atol=0)
 
 
 @pytest.mark.parametrize(
     ("text", "match"),
     [
-        ("", "must be non-empty"),
-        ("1.0 3.0 1.7\n0.5 3.0 1.7\n", "must not decrease"),
+        ("", r"vzmodel\.txt: depth: must be at least one"),
+        ("1.0 3.0 1.7\n0.5 3.0 1.7\n", r"depth\[1\]: must not be above the point"),
         ("0.0 3.0\n", "expected depth, vp and vs"),
         ("0.0 x 0.0\n", "cannot read"),
         # Invalid points fail even where an interface would hide them.
-        ("0.0 3.0 4.0\n", "point 1 of the profile must be finite with 0 < vs < vp"),
-        ("0 -3 1\n0 4 2\n1 4 2\n", "point 1 of the profile"),
-        ("0 4 2\n1 4 -2\n1 5 3\n", "point 2 of the profile"),
-        ("0 4 2\ninf 4 2\n", "point 2 of the profile"),
-        ("0 4 2\n1D999 4 2\n", "point 2 of the profile"),
+        ("0.0 3.0 4.0\n", r"vs\[0\]: must be .* below vp"),
+        ("0 -3 1\n0 4 2\n1 4 2\n", r"vp\[0\]: must be finite and positive"),
+        ("0 4 2\n1 4 -2\n1 5 3\n", r"vs\[1\]: must be at least 0"),
+        ("0 4 2\ninf 4 2\n", r"depth\[1\]: must be finite"),
+        ("0 4 2\n1D999 4 2\n", r"depth\[1\]: must be finite"),
     ],
 )
 def test_bad_velocity_models(tmp_path, text, match):
     with pytest.raises(ValueError, match=match):
         read_vzmodel(write(tmp_path, "vzmodel.txt", text))
-
-
-def test_bad_gradient_step(tmp_path):
-    path = write(tmp_path, "vzmodel.txt", VZMODEL)
-    for step in (0.0, -1.0, float("nan")):
-        with pytest.raises(ValueError, match="gradient_step"):
-            read_vzmodel(path, gradient_step=step)
 
 
 @pytest.mark.parametrize(

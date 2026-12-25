@@ -1,0 +1,211 @@
+"""What each program can take: the table `earth.PROGRAMS`, as the guide prints it."""
+
+from __future__ import annotations
+
+import re
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import seis
+from seis import GradientModel, GridModel, LayeredModel, SectionModel
+from seis.core import earth
+
+FRAME = "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
+#: The numbers of three layers, points or depths of nodes.
+MATERIAL = {
+    "vp": [5000.0, 6000.0, 8000.0],
+    "vs": [2900.0, 3500.0, 4600.0],
+    "density": [2600.0, 2800.0, 3300.0],
+    "qp": [300.0, 600.0, 900.0],
+    "qs": [150.0, 300.0, 450.0],
+}
+#: Every program that takes the models by itself: how it is run with one. The others
+#: still take their models as they were, and only `earth.model_for()` is asked.
+RUNS = {}
+
+
+def made(kind: type, names, fluid: int | None = None):
+    """A model with the numbers ``names``, whose layer or point ``fluid`` is one."""
+    material = {n: np.array(MATERIAL[n]) for n in names}
+    if fluid is not None:
+        material["vs"][fluid] = 0.0
+    if kind is GradientModel:  # (down to the centre, for TauP)
+        return GradientModel(depth=[0.0, 3000e3, 6371e3], **material)
+    if kind is GridModel:
+        cells = {n: np.broadcast_to(v, (2, 2, 3)) for n, v in material.items()}
+        nodes = 1000.0 * np.arange(3)
+        return GridModel(
+            x=nodes[:2], y=nodes[:2], depth=nodes, projection=FRAME, **cells
+        )
+    layers = LayeredModel(depth_min=[0.0, 4000.0, 15000.0], **material)
+    if kind is LayeredModel:
+        return layers
+    hill = pd.DataFrame({"x": [0.0, 2e4, 4e4], "depth": [0.0, -500.0, 0.0]})
+    return SectionModel(layers, surface=hill)
+
+
+def refusal(program: str, kind: type, names, fluid: int | None) -> str | None:
+    """How the sentence begins with which a program refuses a model, by the guide."""
+    takes = earth.PROGRAMS[program]
+    if kind not in takes.kinds:
+        return rf"{program} takes .+, and this is a {kind.__name__}: \w+"
+    if missing := set(takes.needs) - set(names):
+        words = [n for n in MATERIAL if n in missing]
+        listed = ", ".join(words[:-1]) + " and " * (len(words) > 1) + words[-1]
+        return rf"{program} needs {listed}, which this model doesn't have: give \w+"
+    if fluid is not None and fluid >= {"no": 0, "on top": 1, "yes": 9}[takes.fluid]:
+        return rf"{program} takes (no fluid|a fluid only on top), and this .+: \w+"
+    return None
+
+
+@pytest.mark.parametrize("program", earth.PROGRAMS)
+def test_it_runs_or_says_why_not(program):
+    """All kinds of models, with and without the numbers and with a fluid."""
+    run = RUNS.get(program, lambda model: earth.model_for(program, model))
+    cases = [([*MATERIAL], fluid) for fluid in (None, 0, 1)]
+    cases += [([n for n in MATERIAL if n != left_out], None) for left_out in MATERIAL]
+    cases[3] = (["vp"], None)  # (every model has vp)
+    for kind in (LayeredModel, GradientModel, SectionModel, GridModel):
+        for names, fluid in cases:
+            model, message = (
+                made(kind, names, fluid),
+                refusal(program, kind, names, fluid),
+            )
+            if message is None:
+                run(model)
+            else:
+                with pytest.raises(ValueError, match=f"^{message}"):
+                    run(model)
+
+
+@pytest.mark.parametrize(
+    "program, model, message",
+    [
+        (
+            "HypoDD",
+            made(GradientModel, ["vp", "vs"]),
+            "HypoDD takes layers, and this is a GradientModel: give "
+            "model.to_layers(step=250)",
+        ),
+        (
+            "hspec96",
+            made(LayeredModel, ["vp", "vs", "density"]),
+            "hspec96 needs qp and qs, which this model doesn't have: give "
+            "model.replace(qp=..., qs=...)",
+        ),
+        (
+            "Hypoinverse",
+            made(LayeredModel, ["vp"]),
+            "Hypoinverse needs vs, which this model doesn't have: give "
+            "model.replace(vs=...) or vp_vs_ratio",
+        ),
+        (
+            "HASH",
+            made(GridModel, ["vp"]),
+            "HASH takes layers or gradients, and this is a GridModel: locate with "
+            "seis.locate.nonlinloc and give HASH its catalog, without a model",
+        ),
+        (
+            "GrowClust",
+            made(SectionModel, ["vp", "vs"]),
+            "GrowClust takes layers or gradients, and this is a SectionModel: give "
+            "model.layers",
+        ),
+        (
+            "SPECFEM2D",
+            made(SectionModel, ["vp"]),
+            "SPECFEM2D needs vs and density, which this model doesn't have: give its "
+            "layers and bodies vs and density",
+        ),
+        (
+            "NonLinLoc",
+            made(LayeredModel, ["vp", "vs"], 0),
+            "NonLinLoc takes no fluid, and this model has one (vs is 0): begin it "
+            "below the fluid",
+        ),
+        (
+            "GrowClust",
+            made(GradientModel, ["vp", "vs"], 1),
+            "GrowClust takes no fluid, and this model has one (vs is 0): end it above "
+            "the fluid",
+        ),
+        (
+            "NonLinLoc",
+            made(GridModel, ["vp", "vs"], 0),
+            "NonLinLoc takes no fluid, and this model has one (vs is 0): give those "
+            "cells an S velocity",
+        ),
+        (
+            "seis.surface",
+            made(LayeredModel, MATERIAL, 1),
+            "seis.surface takes a fluid only on top, and this model has one deeper "
+            "(vs is 0): end it above the fluid",
+        ),
+    ],
+)
+def test_the_sentences(program, model, message):
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        earth.model_for(program, model)
+
+
+def test_a_ratio_gives_the_s_velocities():
+    p_only = made(LayeredModel, ["vp", "qp"])
+    got = earth.model_for("Hypoinverse", p_only, vp_vs_ratio=1.75).to_frame()
+    want = p_only.replace(vs=np.array(MATERIAL["vp"]) / 1.75).to_frame()
+    pd.testing.assert_frame_equal(got, want)
+    for ratio in (0.0, -1.0, np.nan):
+        with pytest.raises(ValueError, match=r"^vp_vs_ratio: must be"):
+            earth.model_for("Hypoinverse", p_only, vp_vs_ratio=ratio)
+    with pytest.raises(ValueError, match=r"^vp_vs_ratio: the model has S velocities"):
+        earth.model_for("NonLinLoc", made(GridModel, ["vp", "vs"]), vp_vs_ratio=1.7)
+
+
+def test_depths_in_km():
+    """Layers within 100 m are a site's in one program, and in km in another."""
+    shallow = LayeredModel(depth_min=[0, 4, 15], vp=6000, vs=3500, density=2700)
+    assert earth.model_for("seis.surface", shallow) is shallow
+    with pytest.warns(seis.warnings.RiskySettingWarning, match=r"velocity_model\.dep"):
+        earth.model_for("Octo", shallow)
+
+
+class TestPoints:
+    """A model as points, for the programs that trace rays between them."""
+
+    layers = LayeredModel(depth_min=[0, 4000], vp=[5000, 6000])
+    ramp = GradientModel(depth=[0, 1000, 1000, 3000], vp=[4000, 5000, 5500, 6500])
+
+    @pytest.mark.parametrize(
+        "model, top, depth, vp",
+        [
+            (layers, 0.0, [0, 4000, 4000, 9000], [5000, 5000, 6000, 6000]),
+            (layers, -500.0, [-500, 4000, 4000, 9000], [5000, 5000, 6000, 6000]),
+            (layers, 100.0, [100, 4000, 4000, 9000], [5000, 5000, 6000, 6000]),
+            (layers, 4000.0, [4000, 9000], [6000, 6000]),
+            (
+                ramp,
+                -500.0,
+                [-500, 0, 1000, 1000, 3000, 9000],
+                [4000, 4000, 5000, 5500, 6500, 6500],
+            ),
+            (
+                ramp,
+                500.0,
+                [500, 1000, 1000, 3000, 9000],
+                [4500, 5000, 5500, 6500, 6500],
+            ),
+            (ramp, 1000.0, [1000, 3000, 9000], [5500, 6500, 6500]),
+        ],
+    )
+    def test_between_two_depths(self, model, top, depth, vp):
+        want = pd.DataFrame({"depth": depth, "vp": vp}, dtype=np.float64)
+        pd.testing.assert_frame_equal(earth.points(model, top, 9000.0), want)
+
+    def test_the_bottom_is_below_all(self):
+        """The step at the last boundary would be a ramp down to it."""
+        for model, top, last in ((self.layers, 0.0, 4000), (self.ramp, 5000.0, 5000)):
+            with pytest.raises(
+                ValueError, match=f"^bottom: must be below {last} m, got"
+            ):
+                earth.points(model, top, last)

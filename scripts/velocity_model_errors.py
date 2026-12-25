@@ -9,12 +9,11 @@ import numpy as np
 import pandas as pd
 
 import seis.warnings as sw
-from seis import examples, locate
-from seis.core import velocity
+from seis import LayeredModel, examples, locate
 
 TOPS = np.array([0.0, 3000.0, 8000.0, 15000.0])
 VP = np.array([5000.0, 5700.0, 6200.0, 6800.0])
-START = velocity.layered_model(TOPS, VP, VP / 1.73)
+START = LayeredModel(depth_min=TOPS, vp=VP, vs=VP / 1.73).to_frame()
 #: What is wrong with the data, for each setting: how many picks are 2 s off, and
 #: how far the tops of the earth are from those of the model (m).
 SETTINGS = {
@@ -34,7 +33,7 @@ def earth(rng, moved):
         tops = np.r_[0.0, TOPS[1:] + moved * rng.normal(size=3)]
         steps = [np.diff(vp), np.diff(vs), np.diff(tops) - 1000.0, vp - 1.5 * vs]
         if min(s.min() for s in steps) > 0.0:
-            return velocity.layered_model(tops, vp, vs)
+            return LayeredModel(depth_min=tops, vp=vp, vs=vs).to_frame()
 
 
 def run(seed, wrong, moved):
@@ -68,7 +67,7 @@ def run(seed, wrong, moved):
         fine = np.linspace(0.0, 1.0, 1001)[:-1]
         inside = np.append(TOPS, 18000.0)
         z = inside[:-1, None] + np.diff(inside)[:, None] * fine
-        rows = truth.iloc[np.searchsorted(truth["depth"], z.ravel(), "right") - 1]
+        rows = truth.iloc[np.searchsorted(truth["depth_min"], z.ravel(), "right") - 1]
         slowness = 1.0 / rows[names].to_numpy().reshape(*z.shape, 2)
         true = 1.0 / slowness.mean(axis=1)
     else:

@@ -52,10 +52,10 @@ from shared import (
 
 import seis.io as sio
 import seis.locate.hypodd as hypodd
+from seis import LayeredModel
 from seis.core import to_catalog, to_tables
 from seis.core._relative import DT_COLUMNS, catalog_differential_times
 from seis.core.stations import channel_table
-from seis.core.velocity import layered_model
 from seis.locate.hypodd import io
 from seis.locate.hypodd._catalog import schedule_array
 from seis.test.reference import hypodd as reference
@@ -490,7 +490,8 @@ def test_cross_correlation_and_datum_match(noisy, tmp_path):
     """Cross-correlation data, catalog data given as a table, and a model
     whose top is 1500 m above sea level (stations below it are put on
     it)."""
-    model = layered_model(noisy.model.depth - 1500.0, noisy.model.vp, noisy.model.vs)
+    layers = noisy.model.to_frame()
+    model = layers.assign(depth_min=layers["depth_min"] - 1500.0)
     dt = hypodd.ph2dt_differential_times(
         noisy.catalog,
         noisy.inventory,
@@ -670,7 +671,9 @@ def test_borehole_stations_under_a_velocity_inversion(tmp_path):
     borehole under a fast lid never gets the refracted path along the
     lid's base: the port does the same, and the residuals of one
     iteration agree."""
-    model = layered_model([0.0, 5000.0], [8000.0, 4000.0], [4600.0, 2300.0])
+    model = LayeredModel(
+        depth_min=[0.0, 5000.0], vp=[8000.0, 4000.0], vs=[4600.0, 2300.0]
+    )
     dataset = make_synthetic(
         n_events=10,
         n_stations=12,

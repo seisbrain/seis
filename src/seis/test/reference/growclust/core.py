@@ -329,7 +329,7 @@ def write_inputs(
     datum_km = sum(finite) / len(finite) / 1000.0 if finite else 0.0
     bottom = max(
         max(depths, default=10.0) * 2 + 20.0,
-        float(velocity_model["depth"].values[-1]) / 1000.0 + 10.0,
+        float(km_model(velocity_model)["depth"].iloc[-1]) + 10.0,
     )
     model = datum_model(velocity_model, datum_km)
     depth, vp = _nodes(model, bottom, "P")

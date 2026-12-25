@@ -260,7 +260,8 @@ def test_crh_files_and_crust_models_are_below_the_ground(two_groups, tmp_path):
     assert columns(by_path) != columns(locate(catalog, stations, read))
     # at one elevation, the table moved up to it is the file
     group = catalog.select(catalog.events["event_id"][:30].tolist())
-    moved = read.assign(depth=read["depth"] - 1500.0)
+    layers = read.to_frame()
+    moved = layers.assign(depth_min=layers["depth_min"] - 1500.0)
     own = locate(group, stations, moved)
     np.testing.assert_allclose(
         own["depth"], by_path["depth"].iloc[:30], rtol=0, atol=0.01

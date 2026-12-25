@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from shared import assert_same_grids, grids_dataset, layers_dataset, make_synthetic
+from shared import assert_same_grids, grids_dataset, make_synthetic
 
 import seis.associate.octo as octo
 import seis.associate.real as real
@@ -22,9 +22,9 @@ import seis.locate.hypodd as hdd
 import seis.locate.hypoinverse as hypo
 import seis.locate.nonlinloc as nll
 import seis.source.hash as hash
-from seis import Spool, taup
+from seis import GridModel, taup
 from seis.associate.octo.models import TravelTimeTable
-from seis.core import to_tables, velocity
+from seis.core import to_tables
 from seis.core._relative import catalog_differential_times
 from seis.exceptions import FormatError
 from seis.locate.hypoinverse import io as hpf
@@ -41,22 +41,20 @@ def dataset():
 
 @pytest.fixture(scope="module")
 def files(tmp_path_factory) -> dict[str, Path]:
-    """The dataset's model as a CSV table and as an old NetCDF file."""
+    """The dataset's model as CSV and as Parquet."""
     folder = tmp_path_factory.mktemp("models")
-    model = dataset().model
-    out = {"csv": folder / "model.csv", "nc": folder / "model.nc"}
-    sio.write_velocity_model(model, out["csv"])
-    layers_dataset(model).to_netcdf(out["nc"], engine="scipy")
+    out = {name: folder / f"model.{name}" for name in ("csv", "parquet")}
+    for path in out.values():
+        sio.write_velocity_model(dataset().model, path)
     return out
 
 
-def _model_3d() -> Spool:
+def _model_3d() -> GridModel:
     """The dataset's model on a grid."""
     x = np.arange(-80000.0, 81000.0, 4000.0)
     depth = np.arange(-2000.0, 41000.0, 4000.0)
-    return velocity.layered_to_grid(
-        dataset().model, x, x, depth, "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
-    )
+    projection = "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
+    return dataset().model.to_grid(x=x, y=x, depth=depth, projection=projection)
 
 
 def test_the_file_of_a_3d_model_is_refused(tmp_path):
@@ -95,13 +93,6 @@ def same_tables(a, b) -> None:
         )
 
 
-def test_the_files_hold_the_model(files):
-    for path in (files["csv"], files["nc"]):
-        # (CSV keeps no model name)
-        got = sio.as_velocity_model(path, program="X")
-        pd.testing.assert_frame_equal(got, dataset().model, check_exact=True)
-
-
 # --------------------------------------------------------------------- HASH
 
 
@@ -111,7 +102,7 @@ def test_hash(files):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         want = hash.focal_mechanisms(tables, ds.inventory, ds.model, n_trials=5)
-        for models in (files["csv"], str(files["nc"]), [files["csv"], ds.model]):
+        for models in (files["csv"], str(files["parquet"]), [files["csv"], ds.model]):
             got = hash.focal_mechanisms(tables, ds.inventory, models, n_trials=5)
             if isinstance(models, list):
                 twice = hash.focal_mechanisms(
@@ -144,9 +135,9 @@ def test_hypoinverse(files, tmp_path):
             }
             got = hypo.locate(tables, ds.inventory, tmp_path / "p.crh", **mine)
             same_tables(got, hypo.locate(tables, ds.inventory, model))
-    with pytest.raises(ValueError, match="one wave; give vp_vs_ratio "):
+    with pytest.raises(ValueError, match="give vp_vs_ratio"):
         hypo.locate(tables, ds.inventory, tmp_path / "p.crh")
-    with pytest.raises(ValueError, match=r"own S velocities \(vs\)"):
+    with pytest.raises(ValueError, match=r"S velocities \(vs\) of its own"):
         hypo.locate(tables, ds.inventory, files["csv"], vp_vs_ratio=1.7)
     with pytest.raises(ValueError, match="posb"):
         hypo.locate(
@@ -168,7 +159,8 @@ def test_hypoinverse_crh_path_is_the_crust_model(tmp_path):
 
     (tmp_path / "p.crh").write_text(CRH)
     crust = hpf.read_crh(text=CRH)
-    model = sio.read_velocity_model(tmp_path / "p.crh", vp_vs_ratio=1.75)
+    options = {"program": "Hypoinverse", "vp_vs_ratio": 1.75}
+    model = sio.as_velocity_model(tmp_path / "p.crh", **options)
     for key, value in crust_model(model, "P").parameters().items():
         np.testing.assert_array_equal(value, crust.parameters()[key])
 
@@ -181,7 +173,7 @@ def test_nonlinloc(files, tmp_path):
     tables = to_tables(ds.catalog)
     kw = dict(grid_spacing=2000.0, depth_max=30000.0)
     # the model as a control file's LAYER statements (km, km/s)
-    km = (ds.model[n].values / 1000 for n in ("depth", "vp", "vs"))
+    km = (ds.model.to_frame()[n].values / 1000 for n in ("depth_min", "vp", "vs"))
     layers = "\n".join(
         f"LAYER {float(d)!r} {float(p)!r} 0.0 {float(s)!r} 0.0 2.7 0.0"
         for d, p, s in zip(*km, strict=True)
@@ -202,7 +194,7 @@ def test_nonlinloc_model_grids(tmp_path):
     """A 3D model from NetCDF or from NonLinLoc model grids."""
     model = _model_3d()
     grids_dataset(model).to_netcdf(tmp_path / "m.nc", engine="scipy")
-    for wave, grid in zip("PS", model, strict=True):
+    for wave, grid in zip("PS", model.patches.values(), strict=True):
         sio.write_grid(grid, tmp_path / f"m.{wave}.mod", "nonlinloc.grid")
     grids = sio.read_velocity_model(tmp_path / "m", "nonlinloc.model")
     stations = dataset().inventory.select(station="S00*")

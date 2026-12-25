@@ -150,10 +150,11 @@ Shallow events can stay kilometres too deep, as in the original, and only someti
 import numpy as np
 import pandas as pd
 
-from seis.core import velocity
+from seis import LayeredModel
 
 vp = np.array([4500.0, 5600.0, 6100.0, 6700.0, 7900.0])
-model = velocity.layered_model([0.0, 3000.0, 10_000.0, 20_000.0, 32_000.0], vp, vp / 1.75)
+tops = [0.0, 3000.0, 10_000.0, 20_000.0, 32_000.0]
+model = LayeredModel(depth_min=tops, vp=vp, vs=vp / 1.75)
 shallow = examples.make_synthetic(
     n_events=8, n_stations=14, velocity_model=model, station_radius=60_000.0,
     depth_min=20.0, depth_max=300.0, pick_noise=0.03, seed=5,
@@ -252,8 +253,8 @@ The depths of a layered model are below sea level, as everywhere in seis: for ea
 from seis import core
 
 stations = core.channel_table(ex.inventory).assign(elevation=2000.0)
-m = ex.model
-high = velocity.layered_model(m["depth"] - 2000.0, m["vp"], m["vs"])
+layers = ex.model.to_frame()
+high = layers.assign(depth_min=layers["depth_min"] - 2000.0)
 table = hypo.origin_table(hypo.locate(ex.catalog, stations, high, start_from="station"))
 error = table["depth"].to_numpy() - (ex.truth["depth"].to_numpy() - 2000.0)
 print(f"datum {table['depth_datum'].max():.0f} m, largest depth error {abs(error).max():.0f} m")
@@ -263,8 +264,8 @@ A model whose depths are "below the ground", as in many papers, is yours to shif
 
 ```{python}
 ground = 2000.0  # m above sea level
-same = velocity.layered_model(m["depth"] - ground, m["vp"], m["vs"])
-print(same["depth"].tolist())
+same = layers.assign(depth_min=layers["depth_min"] - ground)
+print(same["depth_min"].tolist())
 ```
 
 - **Hypoinverse's own models:** the depths of a CRH file given by its path, and of a CRH or CRT `CrustModel`, are below the ground, as in Hypoinverse: their top is at the stations wherever those are. Gradient models (CRL and CRV) are below sea level.

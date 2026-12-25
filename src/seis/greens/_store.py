@@ -18,6 +18,7 @@ import pandas as pd
 from seis._patch import Patch, get_coord
 from seis._patch._coords import as_given
 from seis.core._checks import positive
+from seis.core.velocity import old_form
 
 if TYPE_CHECKING:
     from seis.greens._io import StoredBlock
@@ -294,6 +295,7 @@ def _check_leads(index: pd.DataFrame) -> None:
 def _model_table(model) -> pd.DataFrame:
     if model is None:
         return pd.DataFrame({c: np.empty(0) for c in MODEL_COLUMNS})
+    model = old_form(model)
     if not isinstance(model, pd.DataFrame):
         raise TypeError(
             "velocity_model: must be a DataFrame of layers "

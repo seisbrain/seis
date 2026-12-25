@@ -25,6 +25,7 @@ from shared import (
 )
 
 import seis.locate.hypoinverse as hp
+from seis import LayeredModel
 from seis.core import channel_table, to_catalog, velocity
 from seis.core import tables as T
 from seis.core.geo import metres_to_degrees
@@ -275,7 +276,7 @@ def test_free_trial_depths_near_a_layer_top_do_not_trap():
     500 m below it, in the default mode."""
     top = 5000.0  # the default trial depth
     vp = np.array([5000.0, 6000.0, 6600.0, 8000.0])
-    model = velocity.layered_model([0.0, top, 15000.0, 30000.0], vp, vp / 1.75)
+    model = LayeredModel(depth_min=[0.0, top, 15000.0, 30000.0], vp=vp, vs=vp / 1.75)
     data = make_synthetic(
         velocity_model=model,
         n_events=40,
@@ -335,9 +336,8 @@ def test_free_trial_depths_near_a_thin_layer_start_below_it():
     """The middle of a thin layer is close to two layer tops, and as bad a
     start as they are. Under a layer thinner than 1 km the next top counts."""
     vp = np.array([4500.0, 5500.0, 6200.0, 6800.0, 8000.0])
-    model = velocity.layered_model(
-        [0.0, 5000.0, 5500.0, 18000.0, 32000.0], vp, vp / 1.75
-    )
+    tops = [0.0, 5000.0, 5500.0, 18000.0, 32000.0]
+    model = LayeredModel(depth_min=tops, vp=vp, vs=vp / 1.75)
     data = make_synthetic(
         velocity_model=model,
         n_events=200,
@@ -363,7 +363,7 @@ def test_layer_tops_of_s_do_not_start_an_event_without_s():
     has alone (vp is the same on both sides) must not move the start of an
     event without S picks, whose result would then depend on the others."""
     vp, vs = np.array([5000.0, 5000.0, 7000.0]), np.array([2800.0, 3000.0, 4000.0])
-    model = velocity.layered_model([0.0, 5000.0, 25000.0], vp, vs)
+    model = LayeredModel(depth_min=[0.0, 5000.0, 25000.0], vp=vp, vs=vs)
     data = make_synthetic(velocity_model=model, n_events=2, n_stations=12, seed=3)
     both = to_catalog(data.catalog)
     event = both[0]
@@ -438,7 +438,8 @@ def test_s_models_and_delays():
 
 def test_the_models_of_a_table(dataset):
     m = crust_model(dataset.model, "S")
-    np.testing.assert_allclose(m.parameters()["velocity"], dataset.model.vs)
+    vs = dataset.model.to_frame()["vs"]
+    np.testing.assert_allclose(m.parameters()["velocity"], vs)
 
 
 def test_time_scale_is_preserved():
@@ -674,7 +675,11 @@ def test_options_that_contradict_each_other(dataset):
         (dataset.model, dict(settings={"itrlim": -1}), "itrlim"),
         (dataset.model, dict(vp_vs_ratio=1.7), "own S velocities"),
         (dataset.model, dict(s_velocity_model=p), "own S velocities"),
-        (dataset.model.drop(columns="vs"), {}, "has no vs: give vp_vs_ratio"),
+        (
+            dataset.model.to_frame().drop(columns="vs"),
+            {},
+            "has no vs: give vp_vs_ratio",
+        ),
         (p, {}, "either vp_vs_ratio or s_velocity_model"),
         (p, dict(vp_vs_ratio=1.7, s_velocity_model=p), "either vp_vs_ratio or"),
     ]:
@@ -722,15 +727,15 @@ def test_settings(dataset):
 @pytest.mark.parametrize("kind", ["table", "csv", "parquet"])
 def test_a_table_without_vs(dataset, tmp_path, kind):
     """``vp_vs_ratio`` gives its S velocities; without it the error says so."""
-    model = dataset.model.drop(columns="vs")
-    want = dataset.model.assign(vs=dataset.model["vp"] / 1.75)
+    layers = dataset.model.to_frame()
+    model, want = layers.drop(columns="vs"), layers.assign(vs=layers["vp"] / 1.75)
     inputs = dataset.catalog[:2], dataset.inventory
     if kind != "table":
         path = tmp_path / f"model.{kind}"
         for table, file in ((model, path), (want, whole := tmp_path / f"whole.{kind}")):
             table.to_csv(file, index=False) if kind == "csv" else table.to_parquet(file)
         model = path
-        with pytest.raises(ValueError, match="own S velocities"):
+        with pytest.raises(ValueError, match=r"S velocities .* of its own"):
             locate(*inputs, whole, vp_vs_ratio=1.75)
         with pytest.raises(TypeError, match=r"^s_velocity_model: got str\. There"):
             locate(*inputs, str(model), s_velocity_model=str(model))
@@ -753,14 +758,13 @@ def test_crust_models(dataset, tmp_path):
     base = locate(cat, dataset.inventory, dataset.model)[0].preferred_origin()
     p, s = (crust_model(dataset.model, wave) for wave in "PS")
     crh = io.read_crh(text=written(io.write_crh, dataset.model))
+    layers = dataset.model.to_frame()
     for kwargs in [
         dict(velocity_model=p, s_velocity_model=s),
         dict(velocity_model=crh, s_velocity_model=s),
         dict(
             velocity_model=p,
-            vp_vs_ratio=float(
-                np.mean(dataset.model.vp.values / dataset.model.vs.values)
-            ),
+            vp_vs_ratio=float(np.mean(layers["vp"].values / layers["vs"].values)),
         ),
     ]:
         origin = locate(cat, dataset.inventory, **kwargs)[0].preferred_origin()
@@ -788,8 +792,7 @@ def test_crust_models(dataset, tmp_path):
         with pytest.raises(ValueError, match=r"1D velocity models only.*nonlinloc"):
             locate(cat, dataset.inventory, **pair)
     # S velocities are only needed for S picks.
-    m = dataset.model
-    slow = velocity.layered_model(m.depth, m.vp, np.full(len(m.vp), 0.5))  # < 1 m/s
+    slow = dataset.model.replace(vs=0.5)  # < 1 m/s
     p_only = cat.copy()
     p_only[0].picks = [p for p in cat[0].picks if p.phase_hint == "P"]
     origin = locate(p_only, dataset.inventory, slow)[0].preferred_origin()
@@ -1122,8 +1125,8 @@ def test_shallow_events_need_a_shallow_start():
     data = make_synthetic(
         n_events=8,
         n_stations=14,
-        velocity_model=velocity.layered_model(
-            [0.0, 3000.0, 10000.0, 20000.0, 32000.0], vp, vp / 1.75
+        velocity_model=LayeredModel(
+            depth_min=[0.0, 3000.0, 10000.0, 20000.0, 32000.0], vp=vp, vs=vp / 1.75
         ),
         station_radius=60000.0,
         depth_min=20.0,

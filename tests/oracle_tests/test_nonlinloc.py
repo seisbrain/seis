@@ -646,7 +646,7 @@ def test_nlloc_on_3d_grids(tmp_path):
     from seis.test.reference.nonlinloc.core import write_observations
 
     ex = load("synthetic3d")
-    frame = G.projection_of(ex.model[0])
+    frame = G.projection_of(ex.model.patches["vp"])
     wd = tmp_path
     for sub in ("time", "loc"):
         (wd / sub).mkdir()

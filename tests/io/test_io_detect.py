@@ -18,7 +18,7 @@ from io_helpers import (
     stations,
     time_grid,
 )
-from shared import assert_same_grids
+from shared import assert_same_grids, assert_same_model
 
 import seis.io as sio
 from seis.core import to_catalog, to_tables
@@ -359,12 +359,12 @@ def test_obspy_names_of_other_kinds_are_unknown():
 
 @needs_zarr
 def test_a_model_file_is_a_file_of_grids(tmp_path):
-    """The grids of a 3D model file, read as a model or as grids."""
-    sio.write_velocity_model(model_3d(), tmp_path / "m.zarr")
-    assert_same_grids(sio.read_grid(tmp_path / "m.zarr"), model_3d())
-    sio.write_velocity_model(model_3d()[:1], tmp_path / "vp.zarr")
-    for read in (sio.read_velocity_model, sio.read_grid):
-        assert_same_grids(read(tmp_path / "vp.zarr"), model_3d()[:1])
+    """The file of a grid model, read as a model or as grids."""
+    for name, model in {"m": model_3d(), "vp": model_3d().replace(vs=None)}.items():
+        path = tmp_path / f"{name}.zarr"
+        sio.write_velocity_model(model, path)
+        assert_same_grids(sio.read_grid(path), model.patches.values())
+        assert_same_model(sio.read_velocity_model(path), model)
 
 
 def test_velocity_tables_of_numbers():

@@ -12,11 +12,9 @@ from R seen from above: point samples of the zero-phase response, flat to
 from __future__ import annotations
 
 import math
-import os
 from collections.abc import Mapping, Sequence
 
 import numpy as np
-import pandas as pd
 
 from seis._seis import qseis as _qseis
 from seis.core._params import (
@@ -180,9 +178,6 @@ def _compute(
     if frequency_max is not None:
         frequency_max = float(frequency_max)
     _qseis.check_params(legacy, max_frequency=frequency_max, **settings)
-    if isinstance(velocity_model, str | os.PathLike):
-        # (`seis.io` would refuse the layers of water that QSEIS takes)
-        velocity_model = pd.read_csv(velocity_model)
     table = _layer_table(velocity_model, MODEL_COLUMNS, program="QSEIS")
     model = [np.ascontiguousarray(table[c].to_numpy()) for c in MODEL_COLUMNS]
     _check_metres(model[1])

@@ -14,7 +14,7 @@ from velocity_helpers import EARTH, first_arrivals, make
 import seis.locate.hypoinverse as hypo
 import seis.locate.nonlinloc as nll
 import seis.warnings as sw
-from seis import examples, locate
+from seis import LayeredModel, examples, locate
 from seis.core import velocity
 from seis.core.geo import gps2dist_azimuth
 from seis.core.stations import channel_table, first_channels
@@ -300,16 +300,17 @@ def test_a_start_model_that_is_too_fast():
     earthquakes too shallow, and from there the search ends in a poorer model.
     From a slower one it finds the truth, but for the layers above all of the
     earthquakes, which only their sum tells."""
-    earth = velocity.layered_model(
-        [0.0, 500.0, 1000.0, 1500.0, 2000.0, 4000.0],
-        [2800.0, 3300.0, 3800.0, 4300.0, 4900.0, 5800.0],
-        [1600.0, 1900.0, 2200.0, 2500.0, 2800.0, 3350.0],
+    layers = LayeredModel(
+        depth_min=[0.0, 500.0, 1000.0, 1500.0, 2000.0, 4000.0],
+        vp=[2800.0, 3300.0, 3800.0, 4300.0, 4900.0, 5800.0],
+        vs=[1600.0, 1900.0, 2200.0, 2500.0, 2800.0, 3350.0],
     )
     ex = examples.make_synthetic(
-        n_events=40, velocity_model=earth, station_radius=8000.0, event_radius=4000.0,
+        n_events=40, velocity_model=layers, station_radius=8000.0, event_radius=4000.0,
         depth_min=1000.0, depth_max=5000.0, seed=0,
     )  # fmt: skip
     data = SimpleNamespace(tables=ex.catalog, inventory=ex.inventory)
+    earth = layers.to_frame()
     data.start = earth.assign(vp=1.2 * earth["vp"], vs=1.2 * earth["vs"])
     true = ex.truth.set_index("event_id")["depth"]
     wrong = []
@@ -326,12 +327,14 @@ def test_a_start_model_of_one_velocity():
     """Slower or faster in all layers together it remains one velocity, and
     from there the search ends with the upper layers too fast."""
     tops = [0.0, 2000.0, 5000.0, 10000.0]
-    earth = velocity.layered_model(
-        tops, [4600.0, 5500.0, 6000.0, 6400.0], [2450.0, 3050.0, 3400.0, 3630.0]
+    layers = LayeredModel(
+        depth_min=tops,
+        vp=[4600.0, 5500.0, 6000.0, 6400.0],
+        vs=[2450.0, 3050.0, 3400.0, 3630.0],
     )
     ex = examples.make_synthetic(
         n_events=80,
-        velocity_model=earth,
+        velocity_model=layers,
         pick_noise=0.0,
         depth_min=1000.0,
         depth_max=15000.0,
@@ -342,7 +345,7 @@ def test_a_start_model_of_one_velocity():
     wrong = []
     for n_trials in (0, 20):
         model, *_ = quiet(data, n_trials=n_trials)
-        velocities = model[["vp", "vs"]] / earth[["vp", "vs"]] - 1.0
+        velocities = model[["vp", "vs"]] / layers.to_frame()[["vp", "vs"]] - 1.0
         wrong.append(np.abs(velocities).max(axis=None))
     assert wrong[0] > 0.2 and wrong[1] < 0.03
 

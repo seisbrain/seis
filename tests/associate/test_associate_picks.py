@@ -11,10 +11,10 @@ import pytest
 
 import seis.associate.octo as octo
 import seis.associate.real as real
+from seis import LayeredModel
 from seis.associate import _picks
 from seis.core import tables as T
 from seis.core.stations import channel_table
-from seis.core.velocity import layered_model
 from seis.examples import make_synthetic
 from seis.warnings import AdjustedWarning, MissingStationWarning, PickSkippedWarning
 
@@ -120,7 +120,7 @@ def test_a_station_with_several_positions():
 def borehole():
     """Picks of an event at stations with a borehole sensor (location 10), and
     the stations."""
-    model = layered_model([0.0], [6000.0], [3500.0])
+    model = LayeredModel(depth_min=[0.0], vp=[6000.0], vs=[3500.0])
     ds = make_synthetic(
         n_events=1,
         n_stations=12,
@@ -187,7 +187,7 @@ PROGRAMS = {
 def two_sensors():
     """A dataset whose stations have a second sensor (location 20), picked 20 ms
     after the first."""
-    model = layered_model([0.0], [6000.0], [3500.0])
+    model = LayeredModel(depth_min=[0.0], vp=[6000.0], vs=[3500.0])
     ds = make_synthetic(n_events=4, n_stations=16, velocity_model=model)
     picks = ds.catalog.picks.drop(columns="event_id")
     late = picks["time"] + pd.Timedelta("20ms")

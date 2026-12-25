@@ -616,7 +616,6 @@ reference:
       desc: Event and station tables, velocity models and differential times shared by every program.
       contents:
         - core.velocity.layered_model
-        - core.velocity.layered_model_from_profile
         - core.velocity.layered_to_grid
         - core.EventTables
         - core.to_tables

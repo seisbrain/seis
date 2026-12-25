@@ -782,23 +782,6 @@ class TestGeo:
             kilometers2degrees(150.0), rel=1e-15
         )
 
-    def test_synthetic_datasets_have_their_own_models(self):
-        from seis import examples
-
-        first = examples.make_synthetic(n_events=1, n_stations=2)
-        second = examples.make_synthetic(n_events=1, n_stations=2)
-        default_vp = examples.DEFAULT_MODEL.vp.copy()
-        assert first.model is not examples.DEFAULT_MODEL
-        first.model.loc[0, "vp"] = 5500.0
-        assert second.model.vp[0] == default_vp[0]
-        np.testing.assert_array_equal(examples.DEFAULT_MODEL.vp, default_vp)
-        third = examples.make_synthetic(n_events=1, n_stations=2)
-        assert third.model.vp[0] == default_vp[0]
-        # A given model is copied too.
-        given = examples.make_synthetic(1, 2, velocity_model=second.model)
-        given.model.loc[0, "vp"] = 7000.0
-        assert second.model.vp[0] == default_vp[0]
-
     def test_thread_census_reads_task_names(self, tmp_path, monkeypatch):
         # A stand-in for /proc/self/task, so this runs on every platform:
         # the main thread, a pool worker, an unnamed and a named thread, and

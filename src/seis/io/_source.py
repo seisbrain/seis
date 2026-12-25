@@ -164,6 +164,15 @@ class Source:
             raise ValueError(f"{what} needs a path on disk, not {self.name}")
         return self.path
 
+    @contextlib.contextmanager
+    def named(self, what: str = "") -> Generator[None]:
+        """Within it a ``ValueError`` begins with the name of the source, and with
+        ``what``."""
+        try:
+            yield
+        except ValueError as e:
+            raise ValueError(f"{self.name}: {what}{e}") from e
+
     def __repr__(self) -> str:
         return f"Source({self.name!r})"
 

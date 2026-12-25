@@ -29,8 +29,9 @@ def make(seed=0, n_events=60, noise=0.05, delay=0.15, off=0.06, earth=EARTH):
     earthquakes: velocities of the start model that are wrong by ``off`` (a
     part of them), delays of the stations and ``noise`` of the picks (s, both
     standard deviations)."""
+    layers = earth.rename(columns={"depth": "depth_min"})
     ex = examples.make_synthetic(
-        n_events=n_events, velocity_model=earth, pick_noise=noise, seed=seed,
+        n_events=n_events, velocity_model=layers, pick_noise=noise, seed=seed,
         event_radius=25000.0, depth_min=1000.0, depth_max=18000.0,
     )  # fmt: skip
     rng = np.random.default_rng(seed)

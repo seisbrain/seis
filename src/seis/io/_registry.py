@@ -128,7 +128,7 @@ def detect(src: Source, kind: str | None) -> Format:
             f"{src.name}: a table of numbers does not say if its velocities are "
             "constant in each layer. If they are linear between the lines, read it "
             'with seis.io.read_velocity_model(path, "growclust.vzmodel"); else write '
-            "it as CSV with the columns depth, vp, vs (m, m/s)"
+            "it as CSV with the columns depth_min, vp, vs (m, m/s)"
         )
     raise FormatError(
         f"no format{of} recognized in {src.name}; give file_format, one of "

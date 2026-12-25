@@ -14,6 +14,7 @@ from shared import make_synthetic
 
 from seis.core import to_catalog, to_tables
 from seis.core._relative import station_codes
+from seis.core.velocity import old_form
 from seis.locate.hypodd import io
 from seis.locate.hypodd._catalog import (
     catalog_picks,
@@ -73,6 +74,7 @@ def assert_same(a, b) -> None:
 
 def layers(model) -> tuple[np.ndarray, ...]:
     """The binding's arrays of a model whose top is at 0."""
+    model = old_form(model)
     return tuple(model[k].to_numpy(np.float64) for k in ("depth", "vp", "vs"))
 
 
@@ -197,7 +199,7 @@ def write_hypodd_files(
     tops moved by ``top_shift`` m (the events and stations stay).
     """
     inputs, picks, _ = synthetic_arrays()
-    model = exact_dataset().model
+    layers = exact_dataset().model.to_frame()
     ids, codes = inputs.events["id"], np.asarray(codes_of(inputs), dtype=object)
     stations = pd.DataFrame({"code": codes, **inputs.stations})
     columns = ("id", "time", "latitude", "longitude", "depth")
@@ -235,7 +237,7 @@ def write_hypodd_files(
     }
     io.write_hypodd_inp(
         files,
-        model.assign(depth=model["depth"] + top_shift),
+        layers.assign(depth_min=layers["depth_min"] + top_shift),
         directory / "hypoDD.inp",
         data=data,
         **params,

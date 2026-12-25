@@ -12,8 +12,8 @@ Coordinates are metres (the headers' km converted) and values are SI
 ``SLOWNESS``, ``VEL2``, ``SLOW2``, ``DEPTH`` and ``LENGTH``) are converted,
 which takes a copy instead of a map; the values of every other type are
 the file's. ``PROB_DENSITY`` is the one type that is then not SI: NLLoc's
-files hold a density per km³. `seis.io.read_velocity_model()` gives ``vp`` and
-``vs`` in m/s whatever the model's grid type.
+files hold a density per km³. `seis.io.read_velocity_model()` gives a
+`seis.GridModel` in m/s whatever the model's grid type.
 """
 
 from __future__ import annotations

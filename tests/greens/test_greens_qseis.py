@@ -292,7 +292,7 @@ def test_models_from_layered_model_and_a_csv_file(tmp_path):
     want = greens.qseis.compute(MODEL, **kw)
     layered = layered_model(**MODEL)
     path = tmp_path / "model.csv"
-    MODEL.to_csv(path, index=False)
+    MODEL.rename(columns={"depth": "depth_min"}).to_csv(path, index=False)
     for model in (layered, path, str(path)):
         got = greens.qseis.compute(model, **kw)
         assert got[0] == want[0]

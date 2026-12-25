@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 import pandas as pd
 from obspy import UTCDateTime
 
+from seis.core.velocity import old_form
 from seis.locate.hypoinverse import io
 from seis.test.reference.hypoinverse._fortran import implied, read_field, read_text
 
@@ -90,6 +91,7 @@ MAX_CRH_LAYERS = 20
 def write_crh(path, model: pd.DataFrame, phase: str = "P") -> None:
     """The CRH file of `seis.locate.hypoinverse.io.write_crh()`; ``ValueError``
     for more layers than Hypoinverse reads."""
+    model = old_form(model)
     if len(model) > MAX_CRH_LAYERS:
         raise ValueError(
             f"Hypoinverse reads at most {MAX_CRH_LAYERS} CRH layers and ignores the "

@@ -1,12 +1,11 @@
 """
-The velocity model files of the programs, read as velocity models
-(`seis.io.read_velocity_model()`) by each program's own parser.
+The velocity model files of the programs, read by each program's own parser as one of
+the classes of `seis.core.earth`: the format says which.
 
-Files of points whose velocities are linear between them (``growclust.vzmodel``,
-``nonlinloc.layer`` with gradients, ``taup.nd`` and ``taup.tvel``) become layers
-by `seis.core.velocity.layered_model_from_profile()`, which refuses gradients
-without ``gradient_step``. ``growclust.vzmodel`` and ``hypodd.inp`` are read only
-where ``file_format`` names them.
+``hypoinverse.crh`` and ``hypodd.inp`` are layers; ``growclust.vzmodel``,
+``hash.velocity``, ``nonlinloc.layer``, ``taup.nd`` and ``taup.tvel`` are points with
+gradients between them; ``nonlinloc.model`` is a grid. ``growclust.vzmodel`` and
+``hypodd.inp`` are read only where ``file_format`` names them.
 
 The text formats are recognized by their own parsers on the first 64 KiB
 of the content (cut at a line end), never on content with a NUL byte.
@@ -18,23 +17,24 @@ import re
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 
-from seis._patch import Patch, Spool
+from seis._patch import Patch
 from seis._seis import common as _common
 from seis._seis import growclust as _growclust
 from seis._seis import hypoinverse as _hyp
 from seis._seis import nonlinloc as _nll
 from seis._seis import taup as _taup
 from seis.core import grid as _grid
-from seis.core.velocity import (
-    layered_model,
-    layered_model_from_profile,
-    velocity_grid,
+from seis.core.earth import (
+    BOUNDARIES,
+    MATERIAL,
+    GradientModel,
+    GridModel,
+    LayeredModel,
 )
 from seis.io._format import Format
 from seis.io._grid import _header_path
-from seis.io._source import PREFIX, Source, open_source
+from seis.io._source import PREFIX, Source, open_source, write_text
 
 _KIND = ("velocity_model",)
 
@@ -71,10 +71,8 @@ def _parses(src: Source, parse) -> bool:
 
 def _crh_layers(src: Source) -> tuple[np.ndarray, np.ndarray]:
     """The velocities (m/s) and tops (m) of a CRH file."""
-    try:
+    with src.named("not a CRH file: "):
         _, model = _hyp.read_crh(src.text())
-    except ValueError as e:
-        raise ValueError(f"{src.name}: not a CRH file: {e}") from e
     params = model.parameters()
     return params["velocity"], params["top"]
 
@@ -84,23 +82,18 @@ def _at(tops: np.ndarray, values: np.ndarray, depth: np.ndarray) -> np.ndarray:
     return values[np.searchsorted(tops, depth, side="right") - 1]
 
 
-def _read_crh(src: Source, kind: str, vp_vs_ratio=None, s_source=None) -> pd.DataFrame:
-    if (vp_vs_ratio is None) == (s_source is None):
-        raise ValueError(
-            f"{src.name}: a Hypoinverse CRH file holds the layers of one wave; "
-            "give vp_vs_ratio (S = P / vp_vs_ratio) or a second CRH file, with the "
-            "layers of S, and not both"
-        )
-    vp, top = _crh_layers(src)
-    if vp_vs_ratio is not None:
-        return layered_model(top, vp, vp / float(vp_vs_ratio))
-    vs, s_top = _crh_layers(open_source(s_source))
-    # every top of either file (both start at 0): no velocity is changed
-    tops = np.union1d(top, s_top)
-    return layered_model(tops, _at(top, vp, tops), _at(s_top, vs, tops))
+def _read_crh(src: Source, kind: str, s_source=None) -> LayeredModel:
+    (vp, top), vs = _crh_layers(src), None
+    if s_source is not None:
+        vs, s_top = _crh_layers(open_source(s_source))
+        # every top of either file (both start at 0): no velocity is changed
+        tops = np.union1d(top, s_top)
+        vp, vs, top = _at(top, vp, tops), _at(s_top, vs, tops), tops
+    with src.named():
+        return LayeredModel(depth_min=top, vp=vp, vs=vs)
 
 
-def _read_crt(src: Source, kind: str) -> pd.DataFrame:
+def _read_crt(src: Source, kind: str) -> LayeredModel:
     raise ValueError(
         f"{src.name}: a Hypoinverse CRT file is a travel-time table, not a "
         "velocity model; seis.locate.hypoinverse.locate takes it as a CrustModel "
@@ -124,24 +117,18 @@ def _sniff_crt(src: Source, kind: str | None) -> bool:
 # --------------------------------------------------------------- GrowClust
 
 
-def _read_vzmodel(
-    src: Source, kind: str, vp_vs_ratio=None, gradient_step=None
-) -> pd.DataFrame:
-    """The ``depth vp vs`` points (km, km/s) of a GrowClust model, linear between
-    points at different depths. A Vs of 0 is none."""
+def _read_vzmodel(src: Source, kind: str) -> GradientModel:
+    """The ``depth vp vs`` points (km, km/s) of a GrowClust model. A Vs of 0 is none."""
     d = _growclust.parse_velocity_model(src.text(), src.name)
-    depth, vp, vs = d["depth"], d["vp"], d["vs"]
-    if np.any(vs == 0.0):
-        if vp_vs_ratio is None:
-            raise ValueError(
-                f"{src.name}: it has no S velocities (0) at some depths: give "
-                "vp_vs_ratio (S = P / vp_vs_ratio)"
-            )
-        vs = np.where(vs == 0.0, vp / float(vp_vs_ratio), vs)
-    try:
-        return layered_model_from_profile(depth, vp, vs, gradient_step=gradient_step)
-    except ValueError as e:
-        raise ValueError(f"{src.name}: {e}") from e
+    none = d["vs"] == 0.0
+    if none.any() and not none.all():
+        raise ValueError(
+            f"{src.name}: its S velocities are 0, which is none, at some depths: give "
+            "all of them, or none and vp_vs_ratio"
+        )
+    with src.named():
+        vs = None if none.all() else d["vs"]
+        return GradientModel(depth=d["depth"], vp=d["vp"], vs=vs)
 
 
 def is_table_of_numbers(src: Source) -> bool:
@@ -230,28 +217,24 @@ def _sniff_layer(src: Source, kind: str | None) -> bool:
     return True
 
 
-def _read_layer(src: Source, kind: str, gradient_step=None) -> pd.DataFrame:
-    try:
+def _read_layer(src: Source, kind: str) -> GradientModel:
+    with src.named("no NonLinLoc LAYER model: "):
         layers = _layers(src.text())
-    except ValueError as e:
-        raise ValueError(f"{src.name}: no NonLinLoc LAYER model: {e}") from e
     depth, vp, vp_grad, vs, vs_grad = layers[:, :5].T
     if np.any(np.diff(depth) <= 0):  # (in a profile, equal depths are an interface)
         raise ValueError(f"{src.name}: the tops of its LAYERs must strictly increase")
     if vp_grad[-1] or vs_grad[-1]:
         raise ValueError(
             f"{src.name}: its last LAYER (the half-space) has a velocity gradient, "
-            "which has no bottom to cut into layers"
+            "which has no bottom to be a point"
         )
-    # the profile of points: each layer's top and its bottom (the next top)
+    # the points: each layer's top and its bottom (the next top)
     thick = np.diff(depth)
     z = np.repeat(depth, 2)[1:]
     p = np.append(np.column_stack([vp[:-1], vp[:-1] + vp_grad[:-1] * thick]), vp[-1])
     s = np.append(np.column_stack([vs[:-1], vs[:-1] + vs_grad[:-1] * thick]), vs[-1])
-    try:
-        return layered_model_from_profile(z, p, s, gradient_step=gradient_step)
-    except ValueError as e:
-        raise ValueError(f"{src.name}: {e}") from e
+    with src.named():
+        return GradientModel(depth=z, vp=p, vs=s)
 
 
 #: NonLinLoc model grid types (``VELOCITY`` km/s, ``SLOWNESS`` s/km, ...)
@@ -306,33 +289,36 @@ def _model_grid(root: Path) -> tuple[np.ndarray, Patch]:
     return values, grid
 
 
-def _read_model(src: Source, kind: str) -> Spool:
+def _read_model(src: Source, kind: str) -> GridModel:
     path = src.require_path("a NonLinLoc model grid")
     roots = model_roots(path)
     if "P" not in roots:
         raise ValueError(f"{src.name}: no NonLinLoc P model grid (<root>.P.mod.hdr)")
-    vp, grid = _model_grid(roots["P"])
-    vs = None
-    if "S" in roots:
-        vs, s_grid = _model_grid(roots["S"])
-        if _grid.geometry(s_grid) != _grid.geometry(grid) or s_grid.attrs.get(
-            "projection"
-        ) != grid.attrs.get("projection"):
-            raise ValueError(
-                f"{src.name}: the P and S model grids differ in nodes or projection"
-            )
-    try:
-        return velocity_grid(
-            vp,
-            vs,
-            x=grid.get_array("x"),
-            y=grid.get_array("y"),
-            depth=grid.get_array("depth"),
-            projection=grid.attrs.get("projection"),
-            grid_spacing=_grid.geometry(grid)[1],
+    grids = {f"v{wave.lower()}": _model_grid(root) for wave, root in roots.items()}
+    with src.named():
+        return grid_model({n: grid.update(v) for n, (v, grid) in grids.items()})
+
+
+def grid_model(patches: dict[str, Patch]) -> GridModel:
+    """The model of patches on one grid, by the names of their numbers."""
+    dims = _grid.DIMS_3D
+    numbers = "vp" in patches and patches.keys() <= MATERIAL.keys()
+    if not numbers or any(patch.dims != dims for patch in patches.values()):
+        has = (
+            f"{name} on {', '.join(p.dims) or 'none'}" for name, p in patches.items()
         )
-    except ValueError as e:
-        raise ValueError(f"{src.name}: {e}") from e
+        raise ValueError(
+            "not a velocity model, which has vp, and may have vs, density, qp and qs, "
+            f"on x, y, depth: it has {'; '.join(has)}"
+        )
+    frames = [
+        (patch.attrs.get("projection"), *map(patch.get_coord, dims))
+        for patch in patches.values()
+    ]
+    if any(frame != frames[0] for frame in frames):
+        raise ValueError("its grids differ in their nodes or projection")
+    axes = dict(zip(("projection", *dims), frames[0], strict=True))
+    return GridModel(**axes, **{name: patch.data for name, patch in patches.items()})
 
 
 def _sniff_model(src: Source, kind: str | None) -> bool:
@@ -355,14 +341,14 @@ def _sniff_model(src: Source, kind: str | None) -> bool:
 # ------------------------------------------------------------------ HypoDD
 
 
-def _read_hypodd_inp(src: Source, kind: str) -> pd.DataFrame:
+def _read_hypodd_inp(src: Source, kind: str) -> LayeredModel:
     from seis.locate.hypodd.io import _velocity_model_of, read_hypodd_inp
 
-    try:
+    with src.named("not a hypoDD.inp file: "):
         inp = read_hypodd_inp(text=src.text())
-    except ValueError as e:
-        raise ValueError(f"{src.name}: not a hypoDD.inp file: {e}") from e
-    return _velocity_model_of(inp["velocity_model"], src.name)
+    layers = _velocity_model_of(inp["velocity_model"], src.name)
+    with src.named():
+        return LayeredModel(**layers.rename(columns={"depth": "depth_min"}))
 
 
 # -------------------------------------------------------------------- TauP
@@ -371,42 +357,59 @@ def _read_hypodd_inp(src: Source, kind: str) -> pd.DataFrame:
 def _taup_reader(parse):
     """The reader of a TauP model format, with ``parse`` its points."""
 
-    def read(src: Source, kind: str, gradient_step=None) -> pd.DataFrame:
-        try:
+    def read(src: Source, kind: str) -> GradientModel:
+        with src.named("not a TauP model: "):
             points = parse(src.text())
-        except ValueError as e:
-            raise ValueError(f"{src.name}: not a TauP model: {e}") from e
-        depth, vp, vs = points["depth"], points["vp"], points["vs"]
-        if np.any(vs <= 0.0):
-            z = float(depth[np.argmax(vs <= 0.0)])
-            raise ValueError(
-                f"{src.name}: a fluid layer (S velocity 0) at {z} m, which a 1D "
-                "velocity model cannot hold; seis.taup reads the whole model "
-                "(velocity_model=path), or cut the file above it"
+        # (nan at all points says that there are no densities)
+        has = [n for n in MATERIAL if n in points and not np.isnan(points[n]).all()]
+        numbers = {n: points[n] for n in has}
+        for q in {"qp", "qs"} & numbers.keys():
+            # (0 is no attenuation, as of S in the outer core)
+            numbers[q] = np.where(numbers[q] == 0.0, np.inf, numbers[q])
+        named = {n: points[n] for n in BOUNDARIES if points[n] is not None}
+        names = np.full(len(points["depth"]), "", dtype=object)
+        for name, depth in named.items():
+            first = np.argmax(points["depth"] == depth)
+            names[first] = f"{names[first]} {name}".strip()
+        with src.named():
+            return GradientModel(
+                depth=points["depth"],
+                **numbers,
+                discontinuity=names if named else None,
             )
-        from seis.taup.io import _name
-
-        try:
-            return layered_model_from_profile(
-                depth, vp, vs, gradient_step=gradient_step, name=_name(src)
-            )
-        except ValueError as e:
-            raise ValueError(f"{src.name}: {e}") from e
 
     return read
+
+
+def _write_nd(model: GradientModel, dest, kind: str) -> None:
+    """TauP's ``.nd`` file of a model: km, km/s and g/cm³."""
+    table, has = model.to_frame(), model._numbers
+    if has not in ([*MATERIAL][:n] for n in (2, 3, 5)) or table["depth"].iloc[0] != 0:
+        raise ValueError(
+            "a TauP .nd file begins at depth 0 and holds vp and vs, then density, then "
+            f"qp and qs; this model begins at {table['depth'].iloc[0]:g} m and has "
+            f"{', '.join(has)}"
+        )
+    names, lines = model._boundaries(), []
+    for row in table[["depth", *has]].itertuples(index=False):
+        km = [x / 1000 for x in row[:4]]
+        q = [0.0 if x == np.inf else x for x in row[4:]]
+        lines.append(" ".join(map(repr, km + q)))
+        lines += [name for name, depth in names.items() if depth == row.depth]
+        names = {name: depth for name, depth in names.items() if depth != row.depth}
+    write_text(dest, "\n".join(lines) + "\n")
 
 
 FORMATS = (
     Format(
         name="hypoinverse.crh",
-        description="Hypoinverse CRH layered model (one wave: needs vp_vs_ratio or "
-        "s_source)",
+        description="Hypoinverse CRH layers (of one wave; s_source has those of S)",
         reads=_KIND,
         writes=(),
         read=_read_crh,
         sniff=lambda src, kind: _parses(src, _hyp.read_crh),
         extensions=(".crh",),
-        read_options=("vp_vs_ratio", "s_source"),
+        read_options=("s_source",),
     ),
     Format(
         name="hypoinverse.crt",
@@ -419,26 +422,23 @@ FORMATS = (
     ),
     Format(
         name="growclust.vzmodel",
-        description="GrowClust velocity model (depth vp vs points; only with "
-        "file_format; gradients need gradient_step)",
+        description="GrowClust velocity model (points of depth, vp and vs; only with "
+        "file_format)",
         reads=_KIND,
         writes=(),
         read=_read_vzmodel,
-        read_options=("vp_vs_ratio", "gradient_step"),
     ),
     Format(
         name="nonlinloc.layer",
-        description="NonLinLoc LAYER statements (a control file or a file of "
-        "them; gradients need gradient_step)",
+        description="NonLinLoc LAYER statements (a control file or a file of them)",
         reads=_KIND,
         writes=(),
         read=_read_layer,
         sniff=_sniff_layer,
-        read_options=("gradient_step",),
     ),
     Format(
         name="nonlinloc.model",
-        description="NonLinLoc model grids <root>.P.mod and <root>.S.mod (3D)",
+        description="NonLinLoc model grids <root>.P.mod and <root>.S.mod",
         reads=_KIND,
         writes=(),
         read=_read_model,
@@ -454,20 +454,19 @@ FORMATS = (
     ),
     Format(
         name="taup.nd",
-        description="TauP .nd model (gradients need gradient_step; no fluid layers)",
+        description="TauP .nd model (points, with the boundaries that they name)",
         reads=_KIND,
-        writes=(),
+        writes=_KIND,
         read=_taup_reader(_taup.parse_nd),
+        write=_write_nd,
         extensions=(".nd",),
-        read_options=("gradient_step",),
     ),
     Format(
         name="taup.tvel",
-        description="TauP .tvel model (gradients need gradient_step; no fluid layers)",
+        description="TauP .tvel model (points)",
         reads=_KIND,
         writes=(),
         read=_taup_reader(_taup.parse_tvel),
         extensions=(".tvel",),
-        read_options=("gradient_step",),
     ),
 )

@@ -823,10 +823,11 @@ class GridModel(_Model):
         )
         patches = {}
         for name in self._numbers:
-            attrs = {"quantity": name, "data_units": MATERIAL[name][0]}
+            unit = MATERIAL[name][0]
+            attrs = {**vp.attrs, "quantity": name, "data_units": unit}
             if name not in ("vp", "vs"):  # (NonLinLoc has no such grids)
-                attrs["grid_type"] = None
-            patches[name] = vp.update(self._args[name]).update_attrs(**attrs)
+                del attrs["grid_type"]
+            patches[name] = Patch(self._args[name], vp.coords, vp.dims, attrs)
         return patches
 
     def at(self, *, x, y, depth) -> dict[str, Any]:
@@ -875,15 +876,22 @@ _KINDS: dict[type, str] = {
 }
 
 
-def to_model(velocity_model: ModelLike) -> Model:
+def to_model(velocity_model: ModelLike, *, vp_vs_ratio: float | None = None) -> Any:
     """
     A velocity model from any form that a user gives it in: a model, returned as it is;
     a table of layers, whose columns are the arguments of `LayeredModel`; or the path of
     a file, which `seis.io.read_velocity_model()` reads. ``TypeError`` for anything
-    else.
+    else. ``vp_vs_ratio`` gives a model without S velocities those of P over it.
     """
+    if vp_vs_ratio is not None:
+        model = to_model(velocity_model)
+        if "vs" in model._numbers:
+            raise ValueError("vp_vs_ratio: the model has S velocities (vs) of its own")
+        return model.replace(
+            vs=model._args["vp"] / positive("vp_vs_ratio", vp_vs_ratio)
+        )
     if isinstance(velocity_model, _Model):
-        return velocity_model  # ty: ignore
+        return velocity_model
     if is_path(velocity_model):
         from seis.io import read_velocity_model  # (which imports this module)
 
@@ -908,9 +916,9 @@ class _Takes(NamedTuple):
     """
     What a program can take: the kinds of models, the numbers it needs beside ``vp``,
     and whether there may be a fluid (``"no"``, ``"on top"`` or ``"yes"``). ``ratio``:
-    its ``vp_vs_ratio`` stands in for ``vs``. ``shallow``: all layers may lie within
-    100 m of sea level, which in a program of earthquakes were meant in km, probably.
-    ``grid``: what to do with a grid instead.
+    it has the option ``vp_vs_ratio``. ``shallow``: all layers may lie within 100 m of
+    sea level, which in a program of earthquakes were meant in km, probably. ``grid``:
+    what to do with a grid instead.
     """
 
     kinds: tuple[type, ...]
@@ -941,8 +949,10 @@ PROGRAMS = {
     "HASH": _Takes(
         _DEPTH, (), "no", grid=f"{_LOCATE} and give HASH its catalog, without a model"
     ),
-    "NonLinLoc": _Takes((*_DEPTH, GridModel), ("vs",), "no", ratio=True),
+    # (it locates with P alone where there is no vs)
+    "NonLinLoc": _Takes((*_DEPTH, GridModel), (), "no"),
     "TauP": _Takes(_DEPTH, ("vs",), "yes"),
+    "first_arrival": _Takes(_LAYERS, ("vs",), "no"),
     "seis.surface": _Takes(_LAYERS, ("vs", "density"), "on top", shallow=True),
     "hspec96": _Takes(_LAYERS, _WAVES, "no", shallow=True),
     "ISOLA": _Takes(_LAYERS, _WAVES, "no", shallow=True),
@@ -963,8 +973,8 @@ def model_for(program: str, velocity_model, *, vp_vs_ratio=None) -> Any:
     """
     The ``velocity_model`` that a user gave to a ``program``, in any form that
     `to_model()` takes, as a model that the program can take (`PROGRAMS`).
-    ``vp_vs_ratio`` is that option of a program that has it. What doesn't fit is a
-    ``ValueError`` of one sentence with the way out.
+    ``vp_vs_ratio`` is that option of a program that has it: the model gets its S
+    velocities. What doesn't fit is a ``ValueError`` of one sentence with the way out.
     """
     takes, model = PROGRAMS[program], to_model(velocity_model)
     kind = type(model)
@@ -977,8 +987,8 @@ def model_for(program: str, velocity_model, *, vp_vs_ratio=None) -> Any:
             f"{program} takes {_listed([_KINDS[k] for k in takes.kinds], 'or')}, and "
             f"this is a {kind.__name__}: {way}"
         )
-    has = [*model._numbers, *(["vs"] if vp_vs_ratio is not None else [])]
-    if missing := [n for n in takes.needs if n not in has]:
+    model = to_model(model, vp_vs_ratio=vp_vs_ratio)
+    if missing := [n for n in takes.needs if n not in model._numbers]:
         way = f"model.replace({', '.join(f'{n}=...' for n in missing)})"
         if kind is SectionModel:
             way = f"its layers and bodies {_listed(missing)}"
@@ -989,24 +999,22 @@ def model_for(program: str, velocity_model, *, vp_vs_ratio=None) -> Any:
             f"{way}"
         )
     if takes.fluid != "yes" and "vs" in model._numbers:
-        top = takes.fluid == "on top"
-        if (model._values("vs")[1 if top else 0 :] == 0).any():
+        fluid = model._values("vs") == 0
+        on_top = takes.fluid == "on top"
+        if fluid[1 if on_top else 0 :].any():
+            way = "end it above the fluid"
+            if kind is GridModel:
+                way = "give those cells an S velocity"
+            elif fluid[0] and not on_top:
+                way = "begin it below the fluid"
             raise ValueError(
-                f"{program} takes {'a fluid only on top' if top else 'no fluid'}, and "
-                f"this model has one{' deeper' if top else ''}: give it without the "
-                "rows where vs is 0"
+                f"{program} takes {'a fluid only on top' if on_top else 'no fluid'}, "
+                f"and this model has one{' deeper' if on_top else ''} (vs is 0): {way}"
             )
     if isinstance(model, _Table) and not takes.shallow:
         name = model._args.columns[0]
         warn_km(model._args[name].to_numpy(), f"velocity_model.{name}")
     return model
-
-
-def with_ratio(model, vp_vs_ratio: float):
-    """A ``model`` without S velocities with those of P over ``vp_vs_ratio``."""
-    if "vs" in model._numbers:
-        raise ValueError("vp_vs_ratio: the model has S velocities (vs) of its own")
-    return model.replace(vs=model._args["vp"] / positive("vp_vs_ratio", vp_vs_ratio))
 
 
 def points(model: LayeredModel | GradientModel, top: float, bottom: float):
@@ -1017,12 +1025,14 @@ def points(model: LayeredModel | GradientModel, top: float, bottom: float):
     must be below its last layer or point.
     """
     table = model.to_frame()
+    if bottom <= (last := max(top, table.iloc[-1, 0])):
+        raise ValueError(f"bottom: must be below {last:g} m, got {bottom:g}")
     if isinstance(model, LayeredModel):
         # (at each top but the first the layer above it, and its own)
         tops = table.pop("depth_min").to_numpy()
         row = np.repeat(np.arange(len(tops)), 2)
         table = table.iloc[row[1:-1]].assign(depth=tops[row[2:]])
-    inside = table[(table["depth"] > top) & (table["depth"] < bottom)]
+    inside = table[table["depth"] > top]
     ends = pd.DataFrame({"depth": [top, bottom], **model.at(depth=[top, bottom])})
     return pd.concat([ends[:1], inside, ends[1:]], ignore_index=True)
 

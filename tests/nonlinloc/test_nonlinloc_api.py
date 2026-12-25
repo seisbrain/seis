@@ -1425,7 +1425,8 @@ def test_locate_with_vp_vs_ratio_computes_p_grids_only(synthetic):
     """``locate`` with ``vp_vs_ratio`` computes P grids only, as a control
     file with ``GTFILES ... P`` and a positive ``VpVsRatio``; the model's
     own ratio locates as its S grids do."""
-    ratio = float(synthetic.model["vp"][0] / synthetic.model["vs"][0])
+    first = synthetic.model.at(depth=0.0)
+    ratio = first["vp"] / first["vs"]
     _, res = with_arrays(
         nll.locate,
         synthetic.catalog,
@@ -1456,7 +1457,7 @@ def test_a_model_without_s_velocities_takes_a_ratio(synthetic, tmp_path):
     """A table or a file with P velocities alone locates as with S velocities by
     the same ratio."""
     ds = synthetic
-    p_only = ds.model.drop(columns="vs")
+    p_only = ds.model.to_frame().drop(columns="vs")
     path = tmp_path / "model.csv"
     p_only.to_csv(path, index=False)
     kw = dict(vp_vs_ratio=1.75, grid_spacing=1000.0)
@@ -1475,7 +1476,7 @@ def test_a_file_is_as_the_same_table_in_memory(synthetic, tmp_path, suffix):
     """A ratio beside the model's own S velocities too: S comes from P by it."""
     ds = synthetic
     path = tmp_path / f"model.{suffix}"
-    getattr(ds.model, f"to_{suffix}")(path, index=False)
+    getattr(ds.model.to_frame(), f"to_{suffix}")(path, index=False)
     a, b = (
         nll.locate(
             ds.catalog[:1], ds.inventory, m, vp_vs_ratio=1.7, grid_spacing=1000.0
@@ -1490,10 +1491,10 @@ def test_a_crh_file_takes_the_ratio(synthetic, tmp_path):
     """It has P velocities alone, in the file's km: as such a table does."""
     ds = synthetic
     path = tmp_path / "model.crh"
-    rows = zip(ds.model["vp"] / 1e3, ds.model["depth"] / 1e3, strict=True)
+    table = ds.model.to_frame()[["depth_min", "vp"]]
+    rows = zip(table["vp"] / 1e3, table["depth_min"] / 1e3, strict=True)
     path.write_text("TEST\n" + "".join(f"{v:.2f} {z:.2f}\n" for v, z in rows))
     kw = dict(vp_vs_ratio=1.7, grid_spacing=1000.0)
-    table = ds.model[["depth", "vp"]]
     a, b = (
         nll.locate(ds.catalog[:1], ds.inventory, m, **kw)[0].preferred_origin()
         for m in (table, path)

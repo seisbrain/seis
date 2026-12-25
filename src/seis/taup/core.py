@@ -43,6 +43,7 @@ from seis.core.velocity import (
     _checked_layers,
     is_layered,
     layer_nodes,
+    old_form,
     require_1d,
 )
 from seis.warnings import AdjustedWarning, DataSkippedWarning
@@ -224,6 +225,7 @@ def _model(value):
         )
     if isinstance(value, str | os.PathLike):
         value = _read_model(value)
+    value = old_form(value, "TauP")
     if _is_profile(value):
         return _profile_model(value)
     if is_layered(value):

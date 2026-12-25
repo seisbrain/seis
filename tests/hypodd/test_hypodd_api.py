@@ -218,7 +218,8 @@ def test_unknown_keywords_are_errors(dataset, function):
 def test_model_datum(dataset):
     """Moving the model, the events and the stations up by 1000 m together
     moves the results by 1000 m."""
-    up = layered_model(dataset.model.depth - 1000.0, dataset.model.vp, dataset.model.vs)
+    layers = dataset.model.to_frame()
+    up = layers.assign(depth_min=layers["depth_min"] - 1000.0)
     catalog = to_catalog(dataset.catalog)
     for event in catalog:
         event.preferred_origin().depth -= 1000.0
@@ -498,7 +499,8 @@ def test_data_without_channel_codes_are_used(dataset, function):
     dt = hypodd.ph2dt_differential_times(bare, first, **PH)
     assert len(dt) == 1529 and (dt["channel"] == "").all()
     # (its first top at the sensors, so that none is raised to it)
-    model = dataset.model.assign(depth=dataset.model["depth"].clip(lower=1.2))
+    layers = dataset.model.to_frame()
+    model = layers.assign(depth_min=layers["depth_min"].clip(lower=1.2))
 
     def run(stations):
         if function == "ph2dt":
@@ -647,7 +649,8 @@ def test_stations_below_the_model_are_named(dataset):
     deep = channels.assign(depth=channels["depth"].mask(first, 300.0))
 
     def relocate(stations, rows, top=0.0):
-        model = dataset.model.assign(depth=dataset.model["depth"].clip(lower=top))
+        layers = dataset.model.to_frame()
+        model = layers.assign(depth_min=layers["depth_min"].clip(lower=top))
         return hypodd.relocate(
             dataset.catalog, stations, model, differential_times=rows, **SMALL
         )

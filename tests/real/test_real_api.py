@@ -26,15 +26,17 @@ from seis._seis import real as _real
 from shared import Unreadable, layers_dataset, make_synthetic, node_grid, station_table
 
 import seis.associate.real as real
-from seis import core, taup
+from seis import LayeredModel, core, taup
 from seis.associate.real import core as real_core
 from seis.core.geo import gps2dist_azimuth
-from seis.core.velocity import layered_model
+from seis.core.velocity import layered_model, old_form
 from seis.warnings import MissingStationWarning, PickSkippedWarning
 
 V = (VP, VS)
-MODEL = layered_model([0.0], [VP], [VS])
-LAYERS = layered_model([0.0, 6e3, 16e3], [5e3, 6e3, 6.8e3], [2.9e3, 3.5e3, 3.9e3])
+MODEL = LayeredModel(depth_min=[0.0], vp=VP, vs=VS)
+LAYERS = LayeredModel(
+    depth_min=[0.0, 6e3, 16e3], vp=[5e3, 6e3, 6.8e3], vs=[2.9e3, 3.5e3, 3.9e3]
+)
 ORIGIN = ["time", "latitude", "longitude", "depth", "standard_error"]
 
 
@@ -257,7 +259,7 @@ class TestVelocityModels:
         """A pair, a model of one velocity and a file of it are straight rays."""
         ds, pk = synthetic
         two = layered_model([0.0, 1e4], [VP, VP], [VS, VS])
-        MODEL.to_csv(tmp_path / "model.csv", index=False)
+        MODEL.to_frame().to_csv(tmp_path / "model.csv", index=False)
         want = real.associate(pk, ds.inventory, V, **WIDE)
         for model in (MODEL, two, tmp_path / "model.csv", list(V)):
             got = real.associate(pk, ds.inventory, model, **WIDE)
@@ -293,7 +295,7 @@ class TestVelocityModels:
                 "time": (pk["time"] - day).dt.total_seconds(),
             }
         )
-        speeds = real_core._windows(LAYERS, 40e3)
+        speeds = real_core._windows(old_form(LAYERS), 40e3)
         out = associate(
             st,
             by_hand,
@@ -330,12 +332,12 @@ class TestVelocityModels:
     def test_window_velocities(self):
         """Those of a vertical ray from ``depth_max``: here 6 km at 5000 m/s,
         10 km at 6000 and 4 km at 6800."""
-        got = real_core._windows(LAYERS, 20e3)
+        got = real_core._windows(old_form(LAYERS), 20e3)
         assert got["vp0"] == pytest.approx(20e3 / (6 / 5 + 10 / 6 + 4 / 6.8))
         assert got["vs0"] == pytest.approx(20e3 / (6 / 2.9 + 10 / 3.5 + 4 / 3.9))
         shallow = {"vp0": pytest.approx(5e3), "vs0": pytest.approx(2.9e3)}
-        assert real_core._windows(LAYERS, 5e3) == shallow
-        assert real_core._windows(LAYERS, 0.0) == shallow
+        assert real_core._windows(old_form(LAYERS), 5e3) == shallow
+        assert real_core._windows(old_form(LAYERS), 0.0) == shallow
         # what the model has above sea level doesn't count
         high = layered_model([-2e3, 0.0], [3e3, 5e3], [1.7e3, 2.9e3])
         assert real_core._windows(high, 5e3) == shallow
@@ -449,7 +451,7 @@ class TestVelocityModels:
             real.associate(pk, st, LAYERS, search_radius=500.0)
 
     def test_other_models(self):
-        for bad in (6000.0, layers_dataset(MODEL)):
+        for bad in (6000.0, layers_dataset(MODEL.to_frame())):
             with pytest.raises(TypeError, match=r"layered_model\(\)"):
                 real.associate(Unreadable(), None, bad, **WIDE)
 

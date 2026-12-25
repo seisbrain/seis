@@ -11,20 +11,19 @@ import pandas as pd
 
 from seis._patch import Patch, Spool
 from seis.core._mechanism import tensor_from_planes
+from seis.core.earth import LayeredModel, ModelLike, model_for
 from seis.core.geo import gps2dist_azimuth, wrap_longitude
 from seis.core.tables import EventTables
 from seis.core.times import to_datetime64
 from seis.core.traveltime import _first_arrival
-from seis.core.velocity import _checked_layers, layered_model, velocity_at
+from seis.core.velocity import old_form
 from seis.inventory import Inventory
 
-#: A simple crustal model used by default (each dataset gets its own copy):
-#: layer tops in m, velocities in m/s, Vp/Vs 1.75.
-DEFAULT_MODEL = layered_model(
-    [0.0, 4000.0, 15000.0, 30000.0],
-    np.array([5000.0, 6000.0, 6600.0, 8000.0]),
-    np.array([5000.0, 6000.0, 6600.0, 8000.0]) / 1.75,
-    name="synth",
+_VP = np.array([5000.0, 6000.0, 6600.0, 8000.0])
+#: A simple crustal model used by default: layer tops in m, velocities in m/s,
+#: Vp/Vs 1.75.
+DEFAULT_MODEL = LayeredModel(
+    depth_min=[0.0, 4000.0, 15000.0, 30000.0], vp=_VP, vs=_VP / 1.75
 )
 
 
@@ -41,8 +40,8 @@ class SyntheticExample:
         a few kilometres from the true locations.
     inventory : seis.Inventory
         The stations (network ``XX``).
-    model : pandas.DataFrame
-        The 1D velocity model the picks were computed in.
+    model : LayeredModel
+        The model the picks were computed in.
     truth : pandas.DataFrame
         The true origins, one row per event: ``event_id``, ``time``,
         ``latitude``, ``longitude`` and ``depth`` (m below sea level).
@@ -50,7 +49,7 @@ class SyntheticExample:
 
     catalog: EventTables
     inventory: Inventory
-    model: pd.DataFrame
+    model: LayeredModel
     truth: pd.DataFrame
 
 
@@ -111,7 +110,7 @@ def radiation(moment_tensor, azimuth: float, takeoff_angle: float) -> Radiation:
 def make_synthetic(
     n_events: int = 6,
     n_stations: int = 16,
-    velocity_model: pd.DataFrame | None = None,
+    velocity_model: ModelLike | None = None,
     center: tuple[float, float] = (40.0, -120.0),
     station_radius: float = 40000.0,
     event_radius: float = 8000.0,
@@ -137,10 +136,8 @@ def make_synthetic(
         Number of events, one per hour from ``time_min``.
     n_stations : int, default 16
         Number of stations (network ``XX``).
-    velocity_model : pandas.DataFrame, optional
-        Layered velocity model (default `DEFAULT_MODEL`). It is copied: each
-        dataset's ``model`` is its own, so changing it changes neither the
-        model given nor any other dataset.
+    velocity_model : LayeredModel, pandas.DataFrame or path-like, optional
+        Layers with S velocities (default `DEFAULT_MODEL`).
     center : tuple of float, default (40.0, -120.0)
         Latitude and longitude (degrees) of the center of the station ring and
         of the event cluster.
@@ -169,7 +166,8 @@ def make_synthetic(
         ``depth`` (m below sea level)).
     """
     given = DEFAULT_MODEL if velocity_model is None else velocity_model
-    model = _checked_layers(given)
+    model = model_for("first_arrival", given)
+    layers = old_form(model)
     rng = np.random.default_rng(seed)
     (first,) = to_datetime64([time_min])
     if np.isnat(first):
@@ -220,7 +218,7 @@ def make_synthetic(
         away = gps2dist_azimuth(lat, lon, channels["latitude"], channels["longitude"])
         for station, dist_m, az in zip(channels["station"], *away[:2], strict=True):
             for phase, channel in (("P", "HHZ"), ("S", "HHE")):
-                tt, takeoff = _first_arrival(model, depth, dist_m, phase)
+                tt, takeoff = _first_arrival(layers, depth, dist_m, phase)
                 noise = rng.normal(0, pick_noise) if pick_noise else 0.0
                 p_amp, _ = radiation(tensor, az, takeoff)
                 sign = "positive" if p_amp > 0 else "negative"
@@ -283,8 +281,8 @@ class SourceExample:
         The events, with P and S picks, as `make_synthetic()` makes them.
     inventory : seis.Inventory
         The stations, with HHZ, HHN and HHE channels.
-    model : pandas.DataFrame
-        The 1D velocity model.
+    model : LayeredModel
+        The model the picks were computed in.
     waveforms : seis.Spool
         Velocity records (m/s): a patch of three channels for every event at
         every station.
@@ -295,7 +293,7 @@ class SourceExample:
 
     catalog: EventTables
     inventory: Inventory
-    model: pd.DataFrame
+    model: LayeredModel
     waveforms: Spool
     truth: pd.DataFrame
 
@@ -396,12 +394,11 @@ def make_source(
         e = refs.index.get_loc(pk["event_id"])
         start = int(geo.origin_ns[k]) - 20 * C.NS
         n = int(80 * sampling_rate)
-        depth, elev = geo.depth[k : k + 1], -geo.elevation[k : k + 1]
+        here = ds.model.at(depth=[geo.depth[k], -geo.elevation[k]])
         comps = {c: np.zeros(n) for c in "ZNE"}
         for phase, radiation, chans in (("P", 0.52, "Z"), ("S", 0.62, "NE")):
             when = pk["p_time"] if phase == "P" else pk["s_time"]
-            v_src = velocity_at(ds.model, depth, phase)[0]
-            v_sta = velocity_at(ds.model, elev, phase)[0]
+            v_src, v_sta = here["vp" if phase == "P" else "vs"]
             coeff = 4 * np.pi * density * v_src**2.5 * v_sta**0.5 / (2.0 * radiation)
             omega0 = truth.m0[e] / (coeff * geo.distance[k])
             t0 = (pd.Timestamp(when).value - start) / C.NS

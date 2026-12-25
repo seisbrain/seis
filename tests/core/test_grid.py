@@ -497,7 +497,7 @@ class TestFiles:
         assert back.attrs["grid_type"] == "VELOCITY" and back.dtype == np.float32
         exact = km_s.data.astype(np.float64) * 1000.0
         np.testing.assert_array_equal(back.data, exact.astype(np.float32))
-        [vp] = sio.read_velocity_model(root)
+        [vp] = sio.read_velocity_model(root).patches.values()
         np.testing.assert_array_equal(vp.data, exact)
         assert (exact != exact.astype(np.float32)).any()
 

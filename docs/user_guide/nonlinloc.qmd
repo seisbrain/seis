@@ -34,7 +34,7 @@ from seis import core
 
 picks = ex.catalog.picks[["event_id", "network", "station", "phase_hint", "time", "uncertainty"]]
 stations = core.channel_table(ex.inventory)[["network", "station", "latitude", "longitude", "elevation"]]
-model = ex.model[["depth", "vp", "vs"]]
+model = ex.model.to_frame()  # the columns depth_min, vp and vs
 from_tables = nll.locate(picks, stations, model)
 picks.head(3)
 ```
@@ -196,7 +196,7 @@ stations = "".join(  # the file's km
 )
 layers = "".join(
     f"LAYER {z / 1000} {vp / 1000} 0.0 {vs / 1000} 0.0 2.7 0.0\n"
-    for z, vp, vs in zip(ex.model.depth, ex.model.vp, ex.model.vs)
+    for z, vp, vs in ex.model.to_frame().itertuples(index=False)
 )
 Path("nlloc.in").write_text(f"""\
 CONTROL 1 54321

@@ -4,8 +4,8 @@ Files: one place to read and write every kind of data seis uses.
 One type per kind of data, whatever the file format, so that every program takes
 what any reader returns: `read_stations()` (a channel table), `read_events()`
 (`seis.core.EventTables`), `read_differential_times()` (a table),
-`read_velocity_model()` (a table of layers for a 1D model, a `seis.Spool` of
-``vp`` and ``vs`` for a 3D one: the file decides), `read_grid()` (a `seis.Spool`)
+`read_velocity_model()` (a `seis.LayeredModel`, `seis.GradientModel` or
+`seis.GridModel`: the format decides), `read_grid()` (a `seis.Spool`)
 and `read_greens()` (a `seis.greens.Store`), with a ``write_<kind>`` for each.
 ``seis.spool`` reads waveforms and ``seis.read_inventory`` inventories with
 their responses. `seis.io.quakeml.read_quakeml()` reads QuakeML as an ObsPy
@@ -41,9 +41,9 @@ None. ``file_format`` defaults to the format the extension names.
 Programs. Every program's ``catalog`` and ``stations`` take a path too, which
 `read_events()` and `read_stations()` read.
 Every program's ``velocity_model`` takes a path as well as a model.
-A file that needs an option (a CRH file's Vp/Vs, the ``gradient_step`` of a
-model with gradients) is read with `read_velocity_model()` first. Its depths
-are below sea level then, those of a CRH file too.
+A file that needs an option (the ``vp_vs_ratio`` of one without S velocities) is
+read with `read_velocity_model()` first. Its depths are below sea level then, those
+of a CRH file too.
 
 A program's own files are read and written by its ``io`` module
 (``seis.locate.hypoinverse.io``, ``seis.locate.nonlinloc.io``,

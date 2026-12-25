@@ -34,7 +34,7 @@ from seis.core.select import (
     usable_origins,
 )
 from seis.core.stations import StationsLike, receiver_elevation
-from seis.core.velocity import _checked_1d
+from seis.core.velocity import _checked_1d, old_form
 from seis.warnings import DataSkippedWarning, MissingStationWarning
 
 PROGRAM = "hash"
@@ -57,6 +57,7 @@ def checked_model(model) -> pd.DataFrame:
 def models(velocity_model) -> list[pd.DataFrame]:
     """The checked 1D velocity models of one, a table or a path
     (`checked_model()`), or of a sequence of them."""
+    velocity_model = old_form(velocity_model, "HASH")
     # (a mapping of columns is no list of models: refused below)
     one = pd.DataFrame | Spool | Mapping | str | os.PathLike
     if isinstance(velocity_model, one):

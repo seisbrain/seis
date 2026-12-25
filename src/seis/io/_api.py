@@ -9,17 +9,30 @@ import pandas as pd
 
 from seis._patch import Spool
 from seis.core._keys import is_path
+from seis.core.earth import (
+    GradientModel,
+    GridModel,
+    LayeredModel,
+    SectionModel,
+    to_model,
+)
 from seis.core.stations import channel_table
 from seis.core.tables import EventTables, to_tables
-from seis.core.velocity import check_velocity_model, require_1d
+from seis.core.velocity import old_form, require_1d
 from seis.exceptions import FormatError
 from seis.io import _obspy, _registry
 from seis.io._grid import _header_path
 from seis.io._models import model_roots
 from seis.io._source import Source, open_source, suffix
 
-#: The kinds that ObsPy reads too, and what makes the shared type of what a file has.
-_SHARED: dict[str, Callable] = {"events": to_tables, "stations": channel_table}
+#: What makes the shared type of what a file has.
+_SHARED: dict[str, Callable] = {
+    "events": to_tables,
+    "stations": channel_table,
+    "velocity_model": to_model,
+}
+#: The kinds that ObsPy reads too.
+_OBSPY = ("events", "stations")
 
 
 def _source(source, text) -> Source:
@@ -51,7 +64,7 @@ def _read(
         try:
             fmt = _registry.detect(src, kind)
         except FormatError as e:
-            if kind not in _SHARED:
+            if kind not in _OBSPY:
                 raise
             _obspy.require(str(e), FormatError)
             try:
@@ -76,7 +89,8 @@ def _read(
         raise ValueError(f"{src.name}: {e}") from e
 
 
-def _write(kind: str, data, path, file_format) -> None:
+def _writer(kind: str, path, file_format) -> tuple[str, Callable]:
+    """The name of the format to write ``kind`` to ``path`` in, and its writer."""
     if file_format is None:
         extension = suffix(str(Path(path))) if is_path(path) else ""
         named = _registry.by_extension(extension, kind, "write") if extension else []
@@ -89,7 +103,12 @@ def _write(kind: str, data, path, file_format) -> None:
     else:
         fmt = _registry.resolve(file_format, kind, "write")
     assert fmt.write is not None  # (resolve and by_extension give writers)
-    fmt.write(data, path, kind)
+    return fmt.name, fmt.write
+
+
+def _write(kind: str, data, path, file_format) -> None:
+    _, write = _writer(kind, path, file_format)
+    write(data, path, kind)
 
 
 # ------------------------------------------------------------------ readers
@@ -214,19 +233,13 @@ def read_velocity_model(
     text=None,
     vp_vs_ratio: float | None = None,
     s_source=None,
-    gradient_step: float | None = None,
-) -> pd.DataFrame | Spool:
+) -> LayeredModel | GradientModel | GridModel:
     """
-    Read a 1D or 3D velocity model.
+    Read an earth model. The format says which kind it is.
 
-    A 1D model is a table of layers (`seis.core.velocity.layered_model()`), a
-    3D model a `seis.Spool` of ``vp`` (and ``vs``) grids
-    (`seis.core.velocity.velocity_grid()`): the file decides which.
-
-    ``csv`` and ``parquet`` hold a table of layers (``depth`` of the top in m,
-    ``vp`` and ``vs`` in m/s, optionally ``density`` in kg/m³, ``qp`` and
-    ``qs``), ``netcdf`` and ``zarr`` a 3D model. The files of the programs are
-    in the [io guide](../user-guide/io.qmd#choose-the-format).
+    ``csv`` and ``parquet`` hold layers, with the arguments of `seis.LayeredModel` as
+    columns, and ``netcdf`` and ``zarr`` a grid. The files of the programs are in the
+    [io guide](../user-guide/io.qmd#choose-the-format).
 
     Parameters
     ----------
@@ -239,67 +252,52 @@ def read_velocity_model(
     text : str, optional
         Literal text to read instead of ``path``.
     vp_vs_ratio : float, optional
-        Gives the S velocities, P / ``vp_vs_ratio``, of a file that has none:
-        ``csv``, ``parquet``, ``hypoinverse.crh``, ``hash.velocity``, and
-        ``growclust.vzmodel`` where they are 0.
+        Gives the S velocities, P over this, of a file that has none.
     s_source : str, os.PathLike, bytes or file object, optional
-        The CRH file of the S layers, of a ``hypoinverse.crh`` in place of
-        ``vp_vs_ratio``. The model has the layer tops of both files.
-    gradient_step : float, optional
-        Cuts velocity gradients into layers of at most this thickness (m), each
-        at its mean velocity. Without it a file with gradients is refused:
-        ``growclust.vzmodel``, ``hash.velocity``, ``nonlinloc.layer``,
-        ``taup.nd`` and ``taup.tvel`` may have them.
+        The CRH file of the S layers, of a ``hypoinverse.crh``. The model has the layer
+        tops of both files.
 
     Returns
     -------
-    pandas.DataFrame or seis.Spool
-        The 1D or 3D velocity model.
+    LayeredModel, GradientModel or GridModel
+        The model, with the numbers that the file has.
 
     Raises
     ------
     FormatError
         If the format is unknown or cannot be detected.
     TypeError
-        If the format doesn't take an option that is given.
+        If ``s_source`` is given for another format.
     ValueError
-        For a file that needs ``vp_vs_ratio`` or ``gradient_step``, or that
-        holds no such model.
+        If the file holds no such model, or has S velocities beside ``vp_vs_ratio``.
 
     Examples
     --------
     ```python
     import seis.io as sio
 
-    model = sio.read_velocity_model("model.csv")
-    model_3d = sio.read_velocity_model("model.nc")
-    p_only = sio.read_velocity_model("model.crh", vp_vs_ratio=1.78)
-    gradients = sio.read_velocity_model("model.tvel", gradient_step=250.0)
+    crust = sio.read_velocity_model("model.csv")
+    tomography = sio.read_velocity_model("model.nc")
+    planet = sio.read_velocity_model("prem.nd")
+    p_layers = sio.read_velocity_model("model.crh", vp_vs_ratio=1.78)
     ```
     """
-    return _read(
-        "velocity_model",
-        path,
-        file_format,
-        text,
-        vp_vs_ratio=vp_vs_ratio,
-        s_source=s_source,
-        gradient_step=gradient_step,
-    )
+    model = _read("velocity_model", path, file_format, text, s_source=s_source)
+    return to_model(model, vp_vs_ratio=vp_vs_ratio)
 
 
 def as_velocity_model(value, *, program: str, only_1d: str | None = None, **options):
     """
-    The velocity model a program is given: read (`read_velocity_model()`, which
-    takes the ``options``) and checked if it is a path, else the same object,
-    which the program checks. ``only_1d`` is for a program that takes layers
-    only and says what to do with a 3D model instead (`require_1d()`).
+    The velocity model a program is given, in the form of `seis.core.velocity`: read
+    (`read_velocity_model()`, which takes the ``options``) if it is a path. ``only_1d``
+    is for a program that takes layers only and says what to do with a 3D model instead
+    (`require_1d()`).
     """
-    path = is_path(value)
-    model = read_velocity_model(value, **options) if path else value
+    given = read_velocity_model(value, **options) if is_path(value) else value
+    model = old_form(given, program)
     if only_1d is not None:
         require_1d(model, program, only_1d)
-    return check_velocity_model(model) if path else model
+    return model
 
 
 def read_grid(path, file_format=None, *, phase: str | None = None) -> Spool:
@@ -471,32 +469,56 @@ def write_differential_times(differential_times, path, file_format=None) -> None
     _write("differential_times", differential_times, path, file_format)
 
 
+#: The formats that hold each kind of model.
+_MODEL_FORMATS: dict[type, tuple[str, ...]] = {
+    LayeredModel: ("csv", "parquet"),
+    GradientModel: ("taup.nd",),
+    SectionModel: (),
+    GridModel: ("netcdf", "zarr"),
+}
+
+
 def write_velocity_model(velocity_model, path, file_format=None) -> None:
     """
-    Write a 1D velocity model as a table, a 3D one as NetCDF or zarr.
+    Write an earth model.
+
+    Layers are written as CSV or Parquet, gradients as TauP's ``.nd``, and a grid as
+    NetCDF or zarr. A `seis.SectionModel` has no file format.
 
     Parameters
     ----------
-    velocity_model : pandas.DataFrame or seis.Spool
-        A model of layers (`seis.core.velocity.layered_model()`) or of grids
-        (`seis.core.velocity.velocity_grid()`).
+    velocity_model : model, pandas.DataFrame or path-like
+        A model, a table of layers, or a file of either.
     path : str, os.PathLike or file object
         A path, written atomically (compressed by a ``.gz``, ``.bz2``,
-        ``.xz`` or ``.zst`` suffix for CSV), or a binary file object for a
-        table.
+        ``.xz`` or ``.zst`` suffix for text formats), or a binary file object for
+        layers and gradients.
     file_format : str, optional
-        ``csv`` or ``parquet``, ``netcdf`` or ``zarr``. By default the extension
-        of ``path`` says it.
+        ``csv``, ``parquet``, ``taup.nd``, ``netcdf`` or ``zarr``. By default the
+        extension of ``path`` says it.
 
     Raises
     ------
     FormatError
         If the format is unknown, does not write velocity models, or cannot be
         told from the extension of ``path``.
+    ValueError
+        If the format holds another kind of model.
     FileExistsError
         If ``path`` exists and the format is ``zarr``.
     """
-    _write("velocity_model", velocity_model, path, file_format)
+    model = to_model(velocity_model)
+    formats = _MODEL_FORMATS[type(model)]
+    if not formats:
+        raise ValueError(
+            "a SectionModel has no file format: write its layers, model.layers"
+        )
+    name, write = _writer("velocity_model", path, file_format)
+    if name not in formats:
+        raise ValueError(
+            f"a {type(model).__name__} is written as {' or '.join(formats)}, not {name}"
+        )
+    write(model, path, "velocity_model")
 
 
 def write_grid(grid, path, file_format=None) -> None:

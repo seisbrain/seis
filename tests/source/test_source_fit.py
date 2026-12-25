@@ -588,7 +588,7 @@ def test_energy_below_the_noise_has_its_own_status():
 def test_density_scales_the_moment():
     """That of the model, else the option."""
     d = dataset()
-    assert "density" not in d.model
+    assert "density" not in d.model.to_frame()
 
     def m0(model, **kw):
         fits = source.fit_spectra(d.catalog, d.inventory, model, s_spectra(), **kw)
@@ -597,16 +597,17 @@ def test_density_scales_the_moment():
     half, double = m0(d.model, density=2500.0), m0(d.model, density=5000.0)
     np.testing.assert_array_equal(half, s_fits().m0)
     np.testing.assert_allclose(double / half, 2.0, rtol=1e-3)
-    np.testing.assert_array_equal(m0(d.model.assign(density=5000.0)), double)
+    np.testing.assert_array_equal(m0(d.model.replace(density=5000.0)), double)
     # (the moment has the density at the source and that below the station)
-    layers = d.model.assign(density=np.linspace(2000.0, 3000.0, len(d.model)))
+    n = len(d.model.to_frame())
+    layers = d.model.replace(density=np.linspace(2000.0, 3000.0, n))
     assert not np.isclose(m0(layers), half, rtol=1e-3).all()
     with pytest.raises(ValueError, match=r"^density: the velocity model has a density"):
         m0(layers, density=2700.0)
     with pytest.raises(ValueError, match=r"density: must be in kg/m³ .*2\.7"):
         m0(d.model, density=2.7)
-    with pytest.raises(ValueError, match=r"density: must be in kg/m³ .*2\.7"):
-        m0(d.model.assign(density=2.7))
+    with pytest.raises(ValueError, match=r"density: must be in kg/m³.*2\.7"):
+        m0(d.model.to_frame().assign(density=2.7))
 
 
 def test_missing_station_coordinates_warn():

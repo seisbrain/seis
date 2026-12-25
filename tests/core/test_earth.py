@@ -402,7 +402,7 @@ class TestGrid:
             assert patch.attrs["quantity"] == name
             assert patch.attrs["projection"] == Projection.from_trans(FRAME).to_string()
         assert patches["vp"].attrs["grid_type"] == "VELOCITY_METERS"
-        assert patches["vp"].attrs["data_units"] == "m / s"
+        assert patches["vp"].attrs["data_units"] == "m/s"
         assert patches["qp"].attrs.get("grid_type") is None
         assert repr(model) == (
             "GridModel, 2 x 3 x 4 cells:\n"

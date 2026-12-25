@@ -20,6 +20,7 @@ from octo_helpers import (
 from shared import Unreadable, layers_dataset, load, make_synthetic
 
 import seis.associate.octo as octo
+from seis import LayeredModel
 from seis.associate.octo import core as octo_core
 from seis.associate.octo import models
 from seis.core import tables as T
@@ -279,7 +280,8 @@ class TestSearchArea:
 
     def test_events_outside_the_network(self):
         """A larger `margin` finds those that the default can't place."""
-        ds = make_synthetic(n_events=1, n_stations=16, velocity_model=HALF_SPACE)
+        model = LayeredModel(depth_min=[0.0], vp=6000.0, vs=3500.0)
+        ds = make_synthetic(n_events=1, n_stations=16, velocity_model=model)
         picks = _unassociated(ds, 0)
         far = channel_table(ds.inventory)
         west = far["longitude"] < far["longitude"].median()
@@ -364,7 +366,8 @@ class TestAssociate:
     def test_velocity_models(self, dataset, tmp_path):
         """A table, a file of it and a pair of velocities."""
         picks = _unassociated(dataset, 0)
-        HALF_SPACE.to_csv(tmp_path / "model.csv", index=False)
+        layers = HALF_SPACE.rename(columns={"depth": "depth_min"})
+        layers.to_csv(tmp_path / "model.csv", index=False)
         table = octo.associate(picks, dataset.inventory, HALF_SPACE)
         file = octo.associate(picks, dataset.inventory, tmp_path / "model.csv")
         pair = octo.associate(picks, dataset.inventory, V)

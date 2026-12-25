@@ -9,7 +9,7 @@ title: "Files and formats"
 | stations | `read_stations` | channel table (network, station, location, channel, latitude, longitude, elevation and depth in m, epoch time_min and time_max) | `write_stations` |
 | events | `read_events` | `seis.core.EventTables` (picks are its `picks` table) | `write_events` |
 | differential times | `read_differential_times` | the table of `seis.locate.check_differential_times` | `write_differential_times` |
-| velocity models | `read_velocity_model` | a `DataFrame` with a row per layer (1D), or a spool of grids (3D) | `write_velocity_model` |
+| velocity models | `read_velocity_model` | an [earth model](earth_models.qmd): layers, gradients or a grid, as the format says | `write_velocity_model` |
 | grids | `read_grid` | a spool of grids (`seis.core.grid`), of one or several | `write_grid` |
 
 Waveforms are read by `seis.spool` ([Work with patches](patch.qmd#read-files)), inventories by `seis.read_inventory` ([Instrument responses](inventory.qmd)), everything else by `seis.io`. Program files without a kind here (Hypoinverse archives, HypoDD and GrowClust inputs) are read by each program's own `io` module ([below](#read-and-write-a-programs-own-files)).
@@ -60,21 +60,21 @@ sio.formats()[["name", "reads", "writes", "extensions"]]
 
 | Format | Kinds | Note |
 |---|---|---|
-| `csv`, `parquet` | stations, events, differential times, 1D velocity models | [events or picks](#read-events) are only read, CSV by its extension or by name; a velocity model without `vs`: give `vp_vs_ratio` |
-| `netcdf`, `zarr` | 1D and 3D velocity models, grids | read whole; they need [`seis[io]`](#install-the-optional-formats) |
+| `csv`, `parquet` | stations, events, differential times, layers | [events or picks](#read-events) are only read, CSV by its extension or by name |
+| `netcdf`, `zarr` | velocity models on a grid, grids | read whole; they need [`seis[io]`](#install-the-optional-formats) |
 | `nonlinloc.grid` | grids | `<root>.hdr` and `<root>.buf`, memory-mapped |
 | `stationxml` | stations | FDSN StationXML |
 | `quakeml` | events | QuakeML 1.2, read and written in Rust as ObsPy reads and writes it. Values the format does not allow (a latitude of `35,1`) are read as missing, and one `AdjustedWarning` names them |
-| `hypoinverse.crh` | 1D velocity models | one wave: give `vp_vs_ratio` or a second CRH file (`s_source`) |
-| `growclust.vzmodel` | 1D velocity models | only by name, as its velocities are linear between the lines: write a table of layers as CSV; [gradients](#gradients); `vp_vs_ratio` where its S velocities are 0 |
-| `nonlinloc.layer` | 1D velocity models | `LAYER` statements; [gradients](#gradients) |
-| `nonlinloc.model` | 3D velocity models | `<root>.P.mod` and `<root>.S.mod` grids |
-| `hypodd.inp` | 1D velocity models | only by name |
-| `taup.nd`, `taup.tvel` | 1D velocity models | TauP's model files (`.nd`, `.tvel`), as layers; [gradients](#gradients); for travel times in a whole-planet file give its path to [`seis.taup`](taup.qmd), which keeps the file's profile and core; a crustal file goes to it as the layered model read here |
+| `hypoinverse.crh` | layers | of one wave: `vp_vs_ratio` or a second CRH file (`s_source`) gives the S velocities |
+| `growclust.vzmodel` | gradients | only by name, as a file of layers looks the same; `vp_vs_ratio` where its S velocities are 0 |
+| `nonlinloc.layer` | gradients | `LAYER` statements |
+| `nonlinloc.model` | velocity models on a grid | `<root>.P.mod` and `<root>.S.mod` |
+| `hypodd.inp` | layers | only by name |
+| `taup.nd`, `taup.tvel` | gradients | TauP's model files, of a planet or its crust; `.nd` is written too |
 | `nonlinloc.obs` | events | NonLinLoc's phase files (`NLLOC_OBS`), as picks, by name or by the ending `.obs`; [written](nonlinloc.qmd#files) by `nll.io.write_obs` |
 | `hash.fpfit_phase`, `hash.scedc_phase` | events | read only; see [HASH](hash.qmd) |
 | `hash.stations`, `hash.stations_5char` | stations | read only |
-| `hash.velocity` | 1D velocity models | read only, with `vp_vs_ratio`; [gradients](#gradients) |
+| `hash.velocity` | gradients | read only; P velocities alone, which is what HASH needs |
 
 ObsPy's other event and inventory formats are read by name (`sio.read_events(path, "NORDIC")`, `sio.read_stations(path, "STATIONTXT")`). ObsPy writes them: `seis.core.to_catalog(catalog).write(path, "NORDIC")`, and `write(path, "STATIONTXT")` of an ObsPy inventory (`seis.Inventory.to_obspy()` gives one). Names are case-insensitive, with aliases such as `nc` for `netcdf`.
 
@@ -122,57 +122,46 @@ Only QuakeML brings back a whole catalog. Its ids are URIs, so an event `101` co
 
 ## Read and write velocity models
 
-A table of layers (`depth` of each layer's top in m below sea level, `vp` and `vs` in m/s, optionally `density` in kg/m³, `qp` and `qs`) is a 1D model, a CSV or Parquet file; NetCDF and zarr hold 3D models (and are read where they hold a 1D one):
+`read_velocity_model` returns an [earth model](earth_models.qmd), and the format says which kind: layers from CSV, Parquet, Hypoinverse and HypoDD; points with gradients between them from GrowClust, HASH, TauP and NonLinLoc's `LAYER` lines; a grid from NetCDF, zarr and NonLinLoc's model grids.
 
 ```{python}
-from seis.core import velocity
+import seis
 
-model = velocity.layered_model(
-    [0.0, 5000.0, 25000.0], [5500.0, 6200.0, 8000.0], [3200.0, 3600.0, 4600.0]
+crust = seis.LayeredModel(
+    depth_min=[0.0, 5000.0, 25000.0],
+    vp=[5500.0, 6200.0, 8000.0],
+    vs=[3200.0, 3600.0, 4600.0],
 )
-sio.write_velocity_model(model, folder / "model.csv")
+sio.write_velocity_model(crust, folder / "model.csv")  # columns depth_min, vp, vs
 print(sio.read_velocity_model(folder / "model.csv"))
 
-model_3d = velocity.layered_to_grid(
-    model,
+block = crust.to_grid(
     x=[0.0, 10000.0, 20000.0],  # m east
     y=[0.0, 10000.0],  # m north
     depth=[0.0, 10000.0, 20000.0, 30000.0],  # m below sea level
     projection="SIMPLE 35.0 -117.0 0.0",  # NonLinLoc TRANS: origin latitude, longitude, rotation
 )
-sio.write_velocity_model(model_3d, folder / "model.nc")
-vp, vs = sio.read_velocity_model(folder / "model.nc")
-print(vp.dims, vp.shape, vp.attrs["quantity"], vp.attrs["data_units"])
+sio.write_velocity_model(block, folder / "model.nc")
+print(sio.read_velocity_model(folder / "model.nc"))
 ```
 
-A 3D model is a spool of its grids, which are patches: `vp`, then `vs` if it has one.
+Gradients are written as TauP's `.nd`. A section has no file format: write its layers, `model.layers`.
 
-Program model files read the same way. A file of one wave needs the velocities of the other:
+A file with P velocities alone gets those of S by their ratio:
 
 ```{python}
 (folder / "model.crh").write_text("P model\n 5.50 0.00\n 6.20 5.00\n 8.00 25.00\n")
 print(sio.read_velocity_model(folder / "model.crh", vp_vs_ratio=1.73))
 ```
 
-Every program's `velocity_model` also takes a path. Where the file needs an option, read it with `read_velocity_model` first and give the model. As a table its depths count as below sea level; those in a Hypoinverse file are below the ground, so [shift them](hypoinverse.qmd#depth-datum), or give `hypo.locate` the path.
-
-### Models with gradients {#gradients}
-
-A layer has one velocity. A file whose velocities change linearly with depth is refused, by the reader and by every program that takes its path, unless you say how thick the layers may be that it is cut into (m):
-
-```{python}
-nd = "0.0 5.0 2.9 2.7\n10.0 6.0 3.5 2.8\n30.0 6.0 3.5 2.8\n"
-sio.read_velocity_model(text=nd, file_format="taup.nd", gradient_step=2500.0)
-```
-
-Each layer has the velocity at its middle, so thinner layers give times and angles closer to those of the gradient, and a model of more layers. A step at least as thick as the widest interval between the file's points makes one layer of each interval (1000 m for the models that come with HASH, such as `vz.socal`: 61 layers, and 241 with 250 m).
+Every program's `velocity_model` also takes a path. Where the file needs an option, read it first and give the model. A model that was read has its depths below sea level; those in a Hypoinverse file are below the ground, so [shift them](hypoinverse.qmd#depth-datum), or give `hypo.locate` the path.
 
 ## Read NonLinLoc grids
 
 `read_grid` memory-maps NonLinLoc's grid files. Coordinates are in m and values are SI (`attrs["data_units"]`): the grid types whose files are in km (`VELOCITY` km/s, `SLOWNESS` s/km, `VEL2`, `SLOW2`, `DEPTH`, `LENGTH`) are converted as they are read, a copy, and back as they are written. `read_velocity_model` returns m/s whatever the type:
 
 ```{python}
-vp = model_3d.select(quantity="vp")[0]
+vp = block.patches["vp"]
 vp = vp.update(vp.data.astype("float32"))
 sio.write_grid(vp, folder / "layer.P.mod", "nonlinloc.grid")
 [back] = sio.read_grid(folder / "layer.P.mod")

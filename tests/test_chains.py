@@ -155,10 +155,10 @@ def test_picks_to_probabilities_to_double_differences(network):
 
 def test_records_and_picks_to_a_moment_tensor():
     """NonLinLoc's place and time of an earthquake, ISOLA with its records."""
-    model = velocity.layered_model(
-        [0.0, 3000.0, 25_000.0],
-        [5000.0, 6200.0, 7800.0],
-        [2900.0, 3600.0, 4400.0],
+    model = seis.LayeredModel(
+        depth_min=[0.0, 3000.0, 25_000.0],
+        vp=[5000.0, 6200.0, 7800.0],
+        vs=[2900.0, 3600.0, 4400.0],
         density=[2500.0, 2800.0, 3300.0],
         qp=[300.0, 600.0, 1000.0],
         qs=[150.0, 300.0, 500.0],

@@ -37,7 +37,7 @@ from obspy import UTCDateTime
 from shared import make_synthetic, requires_reference
 
 from seis.core import to_catalog
-from seis.core.velocity import layered_model
+from seis.core.velocity import layered_model, old_form
 from seis.locate import catalog_differential_times
 from seis.locate.growclust import io, relocate
 from seis.test.reference.growclust import read_catalog
@@ -314,7 +314,7 @@ def test_model_depths_are_below_sea_level(dataset, elevation, top):
     for sta in inventory[0]:
         for item in (sta, *sta.channels):
             item.elevation = elevation
-    base = dataset.model
+    base = old_form(dataset.model)
     assert base.depth[0] == 0.0
     model = layered_model(depth=np.r_[top, base.depth[1:]], vp=base.vp, vs=base.vs)
     # The model the former rule used: its top at the datum.
@@ -362,9 +362,8 @@ def test_reference_files_relocate_as_the_original(tmp_path):
     for sta in inventory[0]:
         for item in (sta, *sta.channels):
             item.elevation = 1000.0
-    model = layered_model(
-        depth=np.r_[1500.0, ds.model.depth[1:]], vp=ds.model.vp, vs=ds.model.vs
-    )
+    base = old_form(ds.model)
+    model = layered_model(depth=np.r_[1500.0, base.depth[1:]], vp=base.vp, vs=base.vs)
     dts = catalog_differential_times(ds.catalog)
     dts["cc"] = np.random.default_rng(0).uniform(0.5, 1.0, len(dts)).round(4)
     with warnings.catch_warnings():
@@ -377,14 +376,12 @@ def test_reference_files_relocate_as_the_original(tmp_path):
     stations = io.read_stlist_inputs(tmp_path / "stlist.txt", fmt=2)
     datum = stations["elevation"].mean()
     assert datum == 1000.0
-    model_in = read_vzmodel(
-        tmp_path / "vzmodel.txt", vp_vs_ratio=float((model.vp / model.vs).mean())
-    )  # (depths below the datum)
+    model_in = read_vzmodel(tmp_path / "vzmodel.txt")  # (depths below the datum)
     out, results = with_arrays(
         relocate,
         io.read_evlist_inputs(tmp_path / "evlist.txt", fmt=1),
         stations,
-        model_in.assign(depth=model_in["depth"] - datum),
+        model_in.replace(depth=model_in.to_frame()["depth"] - datum),
         differential_times=io.read_xcordat_inputs(
             tmp_path / "xcordata.txt", tdif_fmt=12
         ),
@@ -519,8 +516,8 @@ def test_example_from_files(tmp_path):
         relocate,
         io.read_evlist_inputs(EXAMPLE / "IN/evlist.txt", fmt=1),
         io.read_stlist_inputs(EXAMPLE / "IN/stlist.txt", fmt=1),
-        read_vzmodel(
-            EXAMPLE / "IN/vzmodel.txt", vp_vs_ratio=1.732, gradient_step=250.0
+        read_vzmodel(EXAMPLE / "IN/vzmodel.txt", vp_vs_ratio=1.732).to_layers(
+            step=250.0
         ),
         differential_times=io.read_xcordat_inputs(xcor, tdif_fmt=12),
         **SSPRINGS,

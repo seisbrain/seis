@@ -29,7 +29,7 @@ from seis.core import to_catalog
 from seis.core.stations import channel_table
 from seis.core.tables import EventTables, stream_ids, to_tables
 from seis.core.traveltime import first_arrival
-from seis.core.velocity import layered_model, layered_to_grid
+from seis.core.velocity import layered_model, layered_to_grid, old_form
 from seis.examples import radiation
 from seis.source import double_couple_tensor
 from seis.source.hash import focal_mechanisms, legacy
@@ -266,10 +266,10 @@ def test_model_depths_are_below_sea_level(dataset):
     b = focal_mechanisms(raised, stations, high, **kw)
     assert [m[0][0] for m in mechanisms(a)] == [m[0][0] for m in mechanisms(b)]
     # The tables follow the model: they start at its surface.
-    table = takeoff_table(high, 98e3, 300e3)
+    table = takeoff_table(old_form(high), 98e3, 300e3)
     assert table.depths[0] == -2000.0
     np.testing.assert_array_equal(
-        table.angles, takeoff_table(dataset.model, 100e3, 300e3).angles
+        table.angles, takeoff_table(old_form(dataset.model), 100e3, 300e3).angles
     )
 
 
@@ -1204,7 +1204,7 @@ def test_input_equals_its_deep_copy(dataset):
 
 
 def test_takeoff_table(dataset):
-    table = takeoff_table(dataset.model, 100e3, 300e3)
+    table = takeoff_table(old_form(dataset.model), 100e3, 300e3)
     assert table.angles.shape == (151, 51)
     np.testing.assert_allclose(table.depths, np.arange(0.0, 101e3, 2e3))
     np.testing.assert_allclose(table.distances, np.arange(0.0, 301e3, 2e3))
@@ -1231,7 +1231,7 @@ def test_takeoff_table(dataset):
     a, _ = table.takeoff(table.distances[[5, 20]], table.depths[[3, 3]])
     np.testing.assert_allclose(a, table.angles[[5, 20], 3])
     # In whole steps from the top of the model, down to the depth asked for.
-    high = takeoff_table(shifted(dataset.model, -300.0), 100e3, 300e3)
+    high = takeoff_table(old_form(shifted(dataset.model, -300.0)), 100e3, 300e3)
     assert (high.depths[0], high.depths[-1]) == (-300.0, 101_700.0)
 
 
@@ -1512,7 +1512,7 @@ def test_the_rays_are_those_of_the_first_trial(with_arrivals):
     data = with_arrivals
     known = to_tables(data.catalog)
     bare = known.replace(arrivals=known.arrivals.drop(columns=RAY))
-    slow = data.model.assign(vp=[4800.0, 6000.0, 6800.0, 8000.0])
+    slow = data.model.replace(vp=[4800.0, 6000.0, 6800.0, 8000.0])
 
     def rays(model, **kw):
         out = focal_mechanisms(bare, data.inventory, model, **kw)

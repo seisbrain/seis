@@ -100,10 +100,9 @@ def test_sensitivity_predicts_a_change_of_the_model(model):
 
 def test_models_as_tables_and_files(model, table, tmp_path):
     want = surface.dispersion(model, PERIODS)
-    sio.write_velocity_model(model, tmp_path / "model.csv")
-    sio.write_velocity_model(model, tmp_path / "model.parquet")
-    layers_dataset(model).to_netcdf(tmp_path / "old.nc", engine="scipy")
-    for name in ("model.csv", "model.parquet", "old.nc"):
+    layers = model.rename(columns={"depth": "depth_min"})
+    for name in ("model.csv", "model.parquet"):
+        sio.write_velocity_model(layers, tmp_path / name)
         pd.testing.assert_frame_equal(
             surface.dispersion(tmp_path / name, PERIODS), want, check_exact=True
         )

@@ -14,13 +14,12 @@ The example is made up, so that the truth is known: 80 earthquakes at 16 station
 import numpy as np
 import pandas as pd
 
-from seis import examples
-from seis.core import velocity
+from seis import LayeredModel, examples
 
-truth = velocity.layered_model(
-    [0.0, 3000.0, 8000.0, 15000.0],     # tops, m
-    [5000.0, 5700.0, 6200.0, 6800.0],   # vp, m/s
-    [2900.0, 3300.0, 3550.0, 3900.0],   # vs, m/s
+truth = LayeredModel(
+    depth_min=[0.0, 3000.0, 8000.0, 15000.0],
+    vp=[5000.0, 5700.0, 6200.0, 6800.0],
+    vs=[2900.0, 3300.0, 3550.0, 3900.0],
 )
 data = examples.make_synthetic(
     n_events=80, velocity_model=truth, pick_noise=0.05, depth_min=1000.0, depth_max=18000.0, seed=1
@@ -40,12 +39,12 @@ catalog = data.catalog.replace(picks=picks)
 The start model is what you know without the picks, such as the model that located the catalog: the top of each layer in m below sea level, and its velocities in m/s. This one is 4 to 8 % off:
 
 ```{python}
-from seis import locate
+from seis import LayeredModel, locate
 
-start = velocity.layered_model(
-    [0.0, 3000.0, 8000.0, 15000.0],
-    [5400.0, 6000.0, 6500.0, 7100.0],
-    [2700.0, 3150.0, 3350.0, 3700.0],
+start = LayeredModel(
+    depth_min=[0.0, 3000.0, 8000.0, 15000.0],
+    vp=[5400.0, 6000.0, 6500.0, 7100.0],
+    vs=[2700.0, 3150.0, 3350.0, 3700.0],
 )
 found = locate.invert_velocity_model(
     catalog, data.inventory, start
@@ -63,11 +62,11 @@ import seis.io as sio
 catalog = sio.read_events("catalog.xml")          # QuakeML
 stations = seis.read_inventory("stations.xml")    # StationXML
 found = locate.invert_velocity_model(
-    catalog, stations, "start.csv"                # columns depth (m), vp, vs (m/s)
+    catalog, stations, "start.csv"                # columns depth_min (m), vp, vs (m/s)
 )
 ```
 
-Without S velocities to start from, take `vp / 1.73`. A model file whose velocities change linearly with depth is read with `sio.read_velocity_model(path, gradient_step=1000.0)` ([Models with gradients](io.qmd#gradients)). To save the result with its uncertainties: `found.model.to_parquet("model.parquet")`, which every program takes as a velocity model, and `found.delays.to_parquet("delays.parquet")`.
+Without S velocities to start from, take `vp / 1.73`. Velocities that change linearly with depth are cut into layers: `sio.read_velocity_model(path).to_layers(step=1000.0)`. To save the result with its uncertainties: `found.model.to_parquet("model.parquet")` and `found.delays.to_parquet("delays.parquet")`.
 
 From CSV files, times in UTC and depths in m:
 
@@ -150,13 +149,14 @@ You don't need uncertainties for the picks. What the model can't explain is foun
 
 ```{python}
 runs = {}
+tops = start.to_frame()["depth_min"]
 for move in (0.0, -1000.0, 1000.0):
-    tops = start["depth"].where(start["depth"] == 0.0, start["depth"] + move)
-    other = locate.invert_velocity_model(catalog, data.inventory, start.assign(depth=tops))
+    moved = start.replace(depth_min=tops + move * (tops > 0.0))
+    other = locate.invert_velocity_model(catalog, data.inventory, moved)
     runs[move] = {
         "vp": other.model["vp"].round().tolist(),
-        "median depth": other.located.origins.query("preferred")["depth"].median().round(),
-        "largest P delay": other.delays["p_delay"].abs().max().round(2),
+        "median depth": round(other.located.origins.query("preferred")["depth"].median()),
+        "largest P delay": round(other.delays["p_delay"].abs().max(), 2),
         "p_time_uncertainty": round(other.model.attrs["p_time_uncertainty"], 3),
     }
 pd.DataFrame(runs).T.rename_axis("tops moved by")

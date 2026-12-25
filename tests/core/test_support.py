@@ -456,20 +456,19 @@ class TestVelocity:
     )
     def test_a_density_in_g_cm3_is_refused(self, tmp_path, density, refused):
         """In whatever takes one, as the velocities in km/s are."""
-        got = re.escape(
-            f"density: must be in kg/m³ (2700, not 2.7), got at most {density:g}"
-        )
+        got = rf"density: must be in kg/m³.* got at most {re.escape(f'{density:g}')}"
         rho = np.array([density / 2, density])
         table = pd.DataFrame(
             {"depth": [0.0, 4e3], "vp": [5e3, 6e3], "vs": [2.9e3, 3.5e3]}
         ).assign(density=rho, qp=300.0, qs=150.0)
-        table.to_csv(path := tmp_path / "model.csv", index=False)
+        path = tmp_path / "model.csv"
+        table.rename(columns={"depth": "depth_min"}).to_csv(path, index=False)
         grid = dict(source_depths=[2e3], distances=[1e4], sampling_rate=2.0)
         medium = dict(velocity_p=5e3, velocity_s=2.9e3, density=density)
         data = examples.make_source(n_events=1, n_stations=2)
         spectra = source.spectra(data.catalog, data.waveforms)
         fit = partial(source.fit_spectra, data.catalog, data.inventory)
-        model = data.model
+        model = velocity.old_form(data.model)
         for make in (
             lambda: layered_model(
                 table["depth"], table["vp"], table["vs"], density=rho
@@ -608,7 +607,7 @@ class TestVelocity:
             {"depth": [0.0, 4.0], "vp": [5000.0, 6000.0], "vs": [3000.0, 3500.0]}
         ).assign(discontinuity="")
         for check in (velocity.check_layered_model, velocity.check_velocity_model):
-            with pytest.raises(ValueError, match=r"TauP profile.*from_profile\("):
+            with pytest.raises(ValueError, match=r"TauP profile.*GradientModel\("):
                 check(profile)
 
     def test_check_velocity_model(self):
@@ -646,7 +645,8 @@ class TestVelocity:
     def test_checked_1d(self, tmp_path):
         """A table or a path of one, checked; a 3D model is refused."""
         m = layered_model([0.0, 4000.0], [5000.0, 6000.0], [3000.0, 3500.0])
-        m.to_csv(tmp_path / "model.csv", index=False)
+        new = m.rename(columns={"depth": "depth_min"})
+        new.to_csv(tmp_path / "model.csv", index=False)
         for given in (m, tmp_path / "model.csv"):
             got = velocity._checked_1d(given, "P", "alt")
             pd.testing.assert_frame_equal(got[list(m.columns)], m)

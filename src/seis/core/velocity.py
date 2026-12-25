@@ -21,9 +21,7 @@ len(model), model.vp[1]  # (2, 6000.0)
 Any table with these columns is a 1D model: ``model.loc[1, "vp"] = 6100.0``
 changes a layer, ``model[model.depth <= 15000.0]`` cuts the model, and
 ``model.vp / model.vs`` are its Vp/Vs ratios. The velocities of a layer are
-constant. A table with a column ``discontinuity`` is no layered model but a
-TauP profile, whose velocities are linear between its points
-(`seis.taup.io`): `layered_model_from_profile()` cuts one into layers.
+constant. Points with gradients between them are a `seis.GradientModel`.
 
 A 3D model is a spool of ``vp`` and optionally ``vs``: a grid each (m/s,
 ``VELOCITY_METERS`` grids on ``("x", "y", "depth")`` in metres, see
@@ -55,13 +53,13 @@ import numpy as np
 import pandas as pd
 
 from seis._patch import Patch, Spool
+from seis.core import earth
 from seis.core._checks import positive, require_columns, warn_km
 from seis.core.grid import evenly_spaced, geometry, make_grid, projection_of
 from seis.core.proj import as_projection
 
 __all__ = [
     "layered_model",
-    "layered_model_from_profile",
     "layered_to_grid",
     "velocity_grid",
 ]
@@ -75,14 +73,6 @@ _PROFILE_COLUMN = "discontinuity"
 _SLOWEST_VP = 50.0
 #: Nor is one lighter everywhere (kg/m³): one that is, is in g/cm³.
 _LEAST_DENSITY = 50.0
-#: What every program that takes layers says of a profile. (No whole call: some
-#: files need more in it.)
-_GRADIENTS = (
-    "its velocities change linearly with depth, and a layer has one: add "
-    "gradient_step=250.0, the largest thickness (m) of the layers to cut it into, to "
-    "the call of seis.io.read_velocity_model() or, for a table, of "
-    "seis.core.velocity.layered_model_from_profile()"
-)
 
 
 def layered_model(
@@ -158,93 +148,30 @@ def layered_model(
     return check_layered_model(model)
 
 
-def layered_model_from_profile(
-    depth, vp, vs, *, gradient_step: float | None = None, name: str = "seis"
-) -> pd.DataFrame:
+def old_form(model, program: str = "this program"):
     """
-    A `layered_model()` of a piecewise-linear velocity profile.
-
-    The profile's velocities are linear between points at different depths,
-    two points that share a depth make an interface, and the last point's
-    velocities continue below it as the half-space. A velocity gradient
-    becomes layers of at most ``gradient_step`` m, each at the velocity at
-    its middle (the mean over the layer); two points at different depths
-    with the same velocities make one layer, and neighbouring layers with
-    the same velocities are merged. `seis.io.read_velocity_model()` makes the
-    layers of a file with gradients in this way.
-
-    Parameters
-    ----------
-    depth : array_like of float
-        Depths of the profile's points (m), not decreasing.
-    vp : array_like of float
-        P velocities at the points (m/s).
-    vs : array_like of float
-        S velocities at the points (m/s).
-    gradient_step : float, optional
-        Largest thickness (m) of the layers a gradient is cut into. Without it a
-        profile with gradients is refused.
-    name : str, default "seis"
-        The model's name (``attrs["name"]``).
-
-    Returns
-    -------
-    pandas.DataFrame
-        The 1D model of constant layers.
-
-    Raises
-    ------
-    ValueError
-        If the profile has gradients and ``gradient_step`` is not given,
-        ``gradient_step`` is not positive, the arrays are empty or of
-        different lengths, a point is not finite with 0 < vs < vp, or the
-        depths decrease.
+    A model of `seis.core.earth`, or a table of its layers, in the form that this
+    module's functions take: a table with the column ``depth``, or a spool of grids.
+    Anything else is returned as it is. It goes with this module, when every program
+    checks its model with `seis.core.earth.model_for()`.
     """
-    depth, vp, vs = (
-        _floats(np.atleast_1d(np.asarray(v)), n)
-        for v, n in zip((depth, vp, vs), ("depth", "vp", "vs"), strict=True)
-    )
-    if gradient_step is not None and not gradient_step > 0:
-        raise ValueError(f"gradient_step: must be positive, got {gradient_step}")
-    if not (len(depth) == len(vp) == len(vs)) or len(depth) == 0:
-        raise ValueError("depth, vp and vs must be non-empty and equally long")
-    bad = ~(np.isfinite([depth, vp, vs]).all(axis=0) & (vs > 0) & (vs < vp))
-    if bad.any():
+    if isinstance(model, earth.GridModel):
+        grids = model.patches
+        return Spool([grids[name] for name in ("vp", "vs") if name in grids])
+    given, way = model, "layers"
+    if isinstance(model, earth.GradientModel):
+        with contextlib.suppress(ValueError):  # (of boundaries alone)
+            model = model.to_layers()
+        way = "to_layers(step=250)"
+    if isinstance(model, earth.GradientModel | earth.SectionModel):
         raise ValueError(
-            f"point {np.argmax(bad) + 1} of the profile must be finite with 0 < vs < vp"
+            f"{program} takes layers, and this is a {type(given).__name__}: give "
+            f"model.{way}"
         )
-    if np.any(np.diff(depth) < 0):
-        raise ValueError("profile depths must not decrease")
-    tops, layer_vp, layer_vs = [], [], []
-    for k in range(len(depth) - 1):
-        z1, z2 = depth[k], depth[k + 1]
-        if z2 == z1:
-            continue  # an interface
-        n = 1
-        if vp[k] != vp[k + 1] or vs[k] != vs[k + 1]:
-            if gradient_step is None:
-                raise ValueError(_GRADIENTS)
-            n = max(1, int(np.ceil((z2 - z1) / gradient_step - 1e-9)))
-        # Mean velocity of each sublayer: the linear profile at its middle.
-        frac = (np.arange(n) + 0.5) / n
-        tops.extend(z1 + (z2 - z1) * np.arange(n) / n)
-        layer_vp.extend(vp[k] + (vp[k + 1] - vp[k]) * frac)
-        layer_vs.extend(vs[k] + (vs[k + 1] - vs[k]) * frac)
-    tops.append(depth[-1])  # the half-space
-    layer_vp.append(vp[-1])
-    layer_vs.append(vs[-1])
-    # Neighbouring layers with the same velocities are one layer.
-    keep = [0] + [
-        k
-        for k in range(1, len(tops))
-        if (layer_vp[k], layer_vs[k]) != (layer_vp[k - 1], layer_vs[k - 1])
-    ]
-    return layered_model(
-        np.asarray(tops)[keep],
-        np.asarray(layer_vp)[keep],
-        np.asarray(layer_vs)[keep],
-        name=name,
-    )
+    layers = model.to_frame() if isinstance(model, earth.LayeredModel) else model
+    if isinstance(layers, pd.DataFrame) and "depth_min" in layers:
+        return layers.rename(columns={"depth_min": "depth"})
+    return layers
 
 
 def is_layered(model) -> TypeGuard[pd.DataFrame]:
@@ -260,6 +187,7 @@ def _is_3d(model) -> TypeGuard[Spool]:
 def _layers(model) -> pd.DataFrame:
     """``model``, a table of layers: ``TypeError`` for anything but a table,
     ``ValueError`` for a TauP profile."""
+    model = old_form(model)
     if not is_layered(model):
         raise TypeError(
             "a 1D velocity model is a table (pandas.DataFrame) with a row for each "
@@ -268,7 +196,9 @@ def _layers(model) -> pd.DataFrame:
         )
     if _PROFILE_COLUMN in model.columns:
         raise ValueError(
-            f"a table with a column {_PROFILE_COLUMN} is a TauP profile: {_GRADIENTS}"
+            f"a table with a column {_PROFILE_COLUMN} is a TauP profile, whose "
+            "velocities change linearly with depth: give "
+            "seis.GradientModel(**table).to_layers(step=250)"
         )
     return model
 
@@ -354,6 +284,7 @@ def _floats(values: np.ndarray, name: str) -> np.ndarray:
 def check_velocity_model(model, *, cubic: bool = False) -> pd.DataFrame | Spool:
     """A 1D or 3D model as `check_layered_model()` or `check_velocity_grid()`
     (which takes ``cubic``) returns it; ``TypeError`` if it is neither."""
+    model = old_form(model)
     if is_layered(model):
         return check_layered_model(model)
     if _is_3d(model):
@@ -643,7 +574,7 @@ def require_1d(velocity_model, program: str, alternative: str) -> None:
     """Refuse a 3D model given to a ``program`` (its name) that takes layers
     only; ``alternative`` says what to do instead. The program checks anything
     else."""
-    if _is_3d(velocity_model):
+    if _is_3d(old_form(velocity_model, program)):
         raise ValueError(f"{program} supports 1D velocity models only; {alternative}")
 
 

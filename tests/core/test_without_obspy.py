@@ -97,6 +97,7 @@ for name in (
 ):
     importlib.import_module(f"seis.{name}")
 
+import seis
 import seis.associate.octo as octo
 import seis.associate.real as real
 import seis.io as sio
@@ -108,7 +109,7 @@ import seis.source.hash as hash
 from seis import citations, core, examples, greens, locate, taup
 
 tmp = Path(sys.argv[1])
-model = core.velocity.layered_model([0.0], [6000.0], [3500.0])
+model = seis.LayeredModel(depth_min=[0.0], vp=6000.0, vs=3500.0)
 ex = examples.make_synthetic(velocity_model=model, n_events=8)
 ex.truth.to_pickle(tmp / "truth.pickle")
 sio.write_events(ex.catalog, tmp / "events.xml")

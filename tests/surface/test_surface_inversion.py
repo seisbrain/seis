@@ -138,9 +138,10 @@ def test_the_model_goes_where_a_velocity_model_goes(data, tmp_path):
     plain = velocity.check_layered_model(model)
     assert list(plain.columns) == ["depth", "vp", "vs", "density"]
     for name in ("model.csv", "model.parquet"):
-        io.write_velocity_model(model, tmp_path / name)
-        back = io.read_velocity_model(tmp_path / name)
-        pd.testing.assert_frame_equal(back, plain, check_exact=True)
+        new = plain.rename(columns={"depth": "depth_min"})
+        io.write_velocity_model(new, tmp_path / name)
+        back = io.read_velocity_model(tmp_path / name).to_frame()
+        pd.testing.assert_frame_equal(back, new, check_exact=True)
     # pandas compares the attrs of the tables it joins
     assert pd.concat([model, model]).attrs == model.attrs
     waves = surface.sensitivity(model, PERIODS[:2]).merge(model, on="depth")

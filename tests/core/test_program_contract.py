@@ -528,18 +528,19 @@ def test_a_model_may_have_density_and_quality_factors(prog):
     data = prog.data()
     if not hasattr(data, "model"):
         pytest.skip("its registry row has no velocity model")
-    model = data.model.assign(**_MORE)
+    model = data.model.replace(**_MORE)
     more = prog._replace(data=lambda: SimpleNamespace(**vars(data) | {"model": model}))
     want = prog.summary(prog.run(data.input))
     assert_same_summary(prog.summary(more.run(data.input)), want)
 
 
-def test_a_layered_model_is_a_table(prog):
-    """The error for the Dataset a 1D model once was says how to make one."""
+def test_a_model_of_another_kind(prog):
+    """The error for anything but layers, such as a Dataset, says how to make them."""
     data = prog.data()
     if not hasattr(data, "model"):
         pytest.skip("its registry row has no velocity model")
-    data = SimpleNamespace(**vars(data) | {"model": layers_dataset(data.model)})
+    dataset = layers_dataset(data.model.to_frame())
+    data = SimpleNamespace(**vars(data) | {"model": dataset})
     with pytest.raises(TypeError, match=r"seis\.core\.velocity\.layered_model"):
         prog._replace(data=lambda: data).run(data.input)
 

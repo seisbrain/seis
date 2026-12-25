@@ -16,7 +16,7 @@ import pytest
 from shared import written
 
 import seis
-from seis import Inventory, catalog, core, examples
+from seis import Inventory, catalog, core
 from seis.associate import _picks as associate
 from seis.associate.real import io as real
 from seis.core import velocity
@@ -635,9 +635,6 @@ MODEL_READERS = {
     ),
     "TauP": _layered_model,
     "a ray": lambda model: first_arrival(model, 10.0, 5.0, "P"),
-    "the examples": lambda model: examples.make_synthetic(
-        velocity_model=model, n_events=2
-    ),
 }
 
 

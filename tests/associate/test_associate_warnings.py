@@ -12,14 +12,14 @@ import pytest
 
 import seis.associate.octo as octo
 import seis.associate.real as real
+from seis import LayeredModel
 from seis.associate import _picks
 from seis.core.stations import channel_table
-from seis.core.velocity import layered_model
 from seis.examples import make_synthetic
 from seis.warnings import EventSkippedWarning, SearchEdgeWarning
 
 V = (6000.0, 3500.0)
-MODEL = layered_model([0.0], [V[0]], [V[1]])
+MODEL = LayeredModel(depth_min=[0.0], vp=V[0], vs=V[1])
 
 
 def synthetic(**options):

@@ -26,6 +26,7 @@ from seis.core.velocity import (
     _checked_layers,
     _with_vs,
     is_layered,
+    old_form,
     require_1d,
 )
 from seis.locate._failed import output_results, warn_not_located
@@ -84,6 +85,7 @@ def _models(velocity_model, s_velocity_model, vp_vs_ratio):
     ``s_velocity_model``, a second file, and is a table then.
     """
     is_crh = False
+    velocity_model = old_form(velocity_model, "Hypoinverse")
     given = {"velocity_model": velocity_model, "s_velocity_model": s_velocity_model}
     for model in given.values():
         if not isinstance(model, str | os.PathLike):

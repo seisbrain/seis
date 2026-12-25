@@ -27,7 +27,6 @@ from seis.citations import cite
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import not_negative, positive
-from seis.core._keys import is_path
 from seis.core._params import (
     Defaults,
     check_given,
@@ -61,8 +60,6 @@ from seis.core.velocity import (
     grids_of,
     is_layered,
 )
-from seis.io._source import open_source
-from seis.io._table import read_layers
 from seis.locate import _delays
 from seis.locate._failed import output_results, warn_not_located
 from seis.locate._spacing import WIDEST, default_spacing
@@ -992,14 +989,7 @@ def _locate_catalog(legacy: bool, catalog, stations: StationsLike, *args, **opti
 def _model(velocity_model, vp_vs_ratio) -> pd.DataFrame | Spool:
     """The velocity model of `locate()`, checked. With ``vp_vs_ratio`` S needs no
     velocities; a layered model without them gets them by it."""
-    model, given = velocity_model, {}
-    if vp_vs_ratio is not None and is_path(model):
-        kind = sio.detect_format(model, "velocity_model")
-        if kind in ("csv", "parquet"):
-            model = read_layers(open_source(model), kind)
-        elif kind == "hypoinverse.crh":  # (P velocities alone)
-            given = {"vp_vs_ratio": vp_vs_ratio}
-    model = sio.as_velocity_model(model, program="NonLinLoc", **given)
+    model = sio.as_velocity_model(velocity_model, program="NonLinLoc")
     if is_layered(model) and "vs" not in model:
         model = _with_vs(model, vp_vs_ratio)
     return _checked_layers(model) if is_layered(model) else check_velocity_model(model)

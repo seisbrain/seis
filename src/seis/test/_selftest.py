@@ -380,6 +380,7 @@ def _check_slopes(data: _Data) -> str:
 
 
 def _check_io(data: _Data) -> str:
+    import seis
     import seis.io as sio
     from seis import core
 
@@ -400,7 +401,8 @@ def _check_io(data: _Data) -> str:
         sio.write_velocity_model(ex.model, d / "model.csv")
         model = sio.read_velocity_model(d / "model.csv")
         _expect(
-            isinstance(model, pd.DataFrame) and model.equals(ex.model),
+            isinstance(model, seis.LayeredModel)
+            and model.to_frame().equals(ex.model.to_frame()),
             "CSV velocity model changed",
         )
         dt = ex.differential_times
@@ -778,7 +780,8 @@ def _check_velocity(data: _Data) -> str:
     from seis import locate
 
     ex = data.example
-    start = ex.model.assign(vp=1.04 * ex.model["vp"], vs=0.96 * ex.model["vs"])
+    true = ex.model.to_frame()
+    start = true.assign(vp=1.04 * true["vp"], vs=0.96 * true["vs"])
     model, *_ = locate.invert_velocity_model(
         ex.catalog, ex.inventory, start, n_trials=0
     )
@@ -786,7 +789,7 @@ def _check_velocity(data: _Data) -> str:
         (model["vp_resolution"] > 0.1).tolist() == [True, True, False, False],
         "the picks say something of other layers than the upper two",
     )
-    off = np.abs(model[["vp", "vs"]] / ex.model[["vp", "vs"]] - 1.0)
+    off = np.abs(model[["vp", "vs"]] / true[["vp", "vs"]] - 1.0)
     wrong = float(off[:2].max(None))
     _expect(wrong < 0.02, f"a velocity {100 * wrong:.1f} % from the truth")
     return f"two layers within {100 * wrong:.1f} % from a model 4 % off"

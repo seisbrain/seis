@@ -102,6 +102,8 @@ where $W_i = \ell_i + u_i$ is the full width of the interval; a zero width takes
 
 $\sigma_{\bar{x}}$ is the spread of the stations, not the error of the mean, and does not hold what is wrong at all of them alike: a velocity model 10 % off moves $M_w$ by 0.09. An average of one station has no spread, so no interval (NaN), where SourceSpec gives 0.
 
+[]{#t-star-at-a-bound}Fits with $t^*$ at one of its limits count, as in SourceSpec: in 1,002 earthquakes near [Trona, California](../case-studies/trona-california.qmd), 29 % of the fits have $t^*$ at the lower limit, under 1 % at some stations and 62 to 79 % at others, and without them the averages scatter more about their trend with magnitude, by 0.157 instead of 0.076 in $\log_{10} f_c$ and by 0.343 instead of 0.205 in that of the stress drop.
+
 **Local magnitude.** The Wood-Anderson response to a record of displacement, velocity or acceleration ($m$ = 0, 1, 2) is ObsPy's,
 
 $$

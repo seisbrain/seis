@@ -129,6 +129,13 @@ print("       auxiliary plane", f"{fm.strike_2:.0f}/{fm.dip_2:.0f}/{fm.rake_2:.0
 
 Either nodal plane may come first. The mechanisms differ by the Monte-Carlo noise of the two programs' random numbers (a few degrees), which can also move a grade by one; the oracle tests compare all 24 events, with the uncertainties of HASH: the last 139 cards of the file state none, for which HASH doesn't vary the ray and `focal_mechanisms` varies it by the defaults. Here the rays have the uncertainties of the file for the takeoff angles, but 5° for all azimuths where the file has 1°, or none, and the station that event 3150947 has twice counts once.
 
+### Made-up networks {#made-up-networks}
+
+- **Gap limits:** of 960 events in 24 networks of 20 stations within 60 km, 58 % pass the default `max_takeoff_gap` of 60° and all pass one of 90° (with 40 stations 78 % and all), with a median error of 28° with the default limits and 32° without (18° and 20°).
+- **Grades:** of the 1920 events in these networks, with one polarity in ten wrong and no S/P ratios, about 6 % of grade A are more than 30° from the truth, 30 % of B, half of C and 70 % of D, and in single networks up to 27 % of A and 73 % of B.
+- **A wrong model:** with interfaces 1.5 to 2 km and velocities 2 to 6 % off, 29 % of grade A are more than 30° wrong, and 10 % in the right one (12 networks of 40 stations).
+- **A reversed station** comes first in [the guide's comparison](../user-guide/hash.qmd#stations) in 31 of 32 networks (40 events, 5 to 20 % of the other polarities wrong), with a drop of the misfit of 0.007 to 0.049. With the default gap limits it comes first in 24 of 25 networks with more than 15 events with a mechanism, but in 10 of 16 with fewer.
+
 ## Differences from the original
 
 - **Bug fixes:** misfits computed from the wrong mechanism (radians passed where degrees are expected), gaps truncated to whole degrees, the largest rotation truncated in MECH_PROB. Grades are better on average; `seis.source.hash.legacy` has the originals.

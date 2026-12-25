@@ -21,7 +21,7 @@ located = hypo.locate(events, ex.inventory, ex.model).catalog
 cat = core.to_catalog(located)  # an ObsPy catalog
 ```
 
-- **Picks:** a table with `network`, `station`, `phase_hint` (P or S; rename a column `phase`) and `time`, as the pickers of [`seis.pick`](pick.qmd) give it. P and S first arrivals count (`Pg`, `Sn` ...); a warning counts the others. P picks alone will do where at least `min_picks` stations have one, S picks alone will not.
+- **Picks:** a table with `network`, `station`, `phase_hint` (P or S; rename a column `phase`) and `time`, as the pickers of [`seis.pick`](pick.qmd) give it. From a file: `pd.read_csv("picks.csv", dtype=str, na_filter=False)`, or `sio.read_events("picks.xml").picks` of [`seis.io`](io.qmd). P and S first arrivals count (`Pg`, `Sn` ...); a warning counts the others. P picks alone will do where at least `min_picks` stations have one, S picks alone will not.
 - **`probability`**, a column of the picks, decides which of two close picks of a station and phase counts, and nothing else. The pickers with a [model](model_pick.qmd) give it; the `strength` of the classic pickers is none. A pick without one counts as 1, before all others: give an analyst's picks no number, but those of a trigger a low one.
 - **Stations:** the path of a file, an inventory, or a table with `network`, `station`, `latitude`, `longitude` and `elevation`. Two sensors of a station count as one. Where they are at different positions, the station is at its first listed channel, with an `AdjustedWarning`: leave the others out of the stations to change it.
 - **Velocity model:** a [model of layers](earth_models.qmd) with `vs`, a table of them or a file. For one velocity everywhere, give `velocity_p=6000.0, velocity_s=3500.0` (m/s) in its place. A model with gradients becomes layers by `model.to_layers(step=250.0)`.
@@ -37,7 +37,7 @@ cat = core.to_catalog(located)  # an ObsPy catalog
 | `min_picks` | 8 | Fewest picks of an event, P and S together. The option that matters most: [choose it](octo.qmd#shifted-picks) for your network. |
 | `min_p_picks`, `min_s_picks` | 3, 0 | Fewest P and S picks of an event (Octo counts stations). |
 | `max_rms` | 0.5 | Largest scatter (s) of the origin times that the picks give, about their median. Events above it are left out ([what a larger one brings](#min-picks)). The default is for sources tried at most 1.2 s of S travel time apart (4 km at 3500 m/s). Raise it in proportion where they are farther apart: in slow rocks, or with a coarser `horizontal_spacing`. |
-| `max_station_distance` | the extent of the network | Farthest station (m) whose picks count, more the nearer they are. `inf` is no limit, and gives all stations nearly the same weight: give it with 8 stations or fewer, where `rweig` else leaves out events away from the middle. |
+| `max_station_distance` | the extent of the network | Farthest station (m) whose picks count, more the nearer they are. `inf` is no limit, and gives all stations nearly the same weight: give it with 8 stations or fewer, where the setting `rweig` else leaves out events away from the middle. |
 
 The other parameters of REAL go in `settings` by its own names, only those you change: `settings={"tint": 10.0}`. [All settings](#settings).
 
@@ -45,7 +45,7 @@ The other parameters of REAL go in `settings` by its own names, only those you c
 
 ### Choose `search_radius` {#search-radius}
 
-The first P pick of an event is mostly that of its nearest station, so `search_radius` has to be the largest distance of an event from its nearest station. Inside the network that is about the distance between stations, its width over the square root of their number: 25 km for 16 stations over 100 km. For events outside, take as far as you want to search: one farther out comes out too, up to tens of km off and seconds late, often without a warning. From 20 km on, twice the radius makes the run four times as long, as the sources tried stay 4 km apart: 640 P picks of 100 stations took 4 s at 40 km, 20 s at 100 km and 1.6 minutes at 224 km, on 6 cores. Half the `depth_max` halves that. A coarser `horizontal_spacing` is faster, but needs a larger `max_rms`. A search too wide or deep for the grid's largest size is an error: give a coarser one.
+The first P pick of an event is mostly that of its nearest station, so `search_radius` has to be the largest distance of an event from its nearest station. Inside the network that is about the distance between stations, its width over the square root of their number: 25 km for 16 stations over 100 km. For events outside, take as far as you want to search: one farther out comes out too, up to tens of km off and seconds late, often without a warning. From 20 km on, twice the radius makes the run four times as long, as the sources tried stay 4 km apart. Half the `depth_max` halves it. A coarser `horizontal_spacing` is faster, but needs a larger `max_rms`. A search too wide or deep for the grid's largest size is an error: give a coarser one.
 
 ### Check `min_picks` and `max_rms` {#min-picks}
 
@@ -58,7 +58,7 @@ chance = real.associate(
 print(len(chance.events), "events from shifted picks")
 ```
 
-`max_rms` has two sides too: with 1 s in place of 0.5 s, REAL found 59 in place of 45 catalogued earthquakes in the picks of a study at La Habra and 30 in place of 26 at Ridgecrest, but from shifted picks 15 events in place of 1 and 165 in place of 20.
+`max_rms` has two sides too: a larger one finds more true events and more false ones ([numbers](../about/real.qmd#limits)).
 
 ## Read the result {#result}
 
@@ -73,7 +73,7 @@ print(len(left), "picks of no event")
 
 ## Settings {#settings}
 
-The API reference of [`real.associate`](../reference/associate.real.associate.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `real.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
+Every setting with its default: `real.SETTINGS`, explained in the reference of [`real.associate`](../reference/associate.real.associate.qmd).
 
 ## Coming from REAL
 

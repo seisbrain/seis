@@ -78,7 +78,7 @@ len(dt)
 | `start_from` | `"catalog"` | Start from the locations of the `"catalog"`, or from the `"centroid"` of each cluster. |
 | `max_station_distance` | 150000 | Farthest station (m) that is used, from the mean epicenter of all events of the catalog, whatever their cluster. |
 
-**The model** is one of [layers](earth_models.qmd); cut gradients into some with `model.to_layers(step=250)`. **Its first `depth_min`** is HypoDD's surface: an event above it is not relocated, and a station below it is raised to it, with an `AdjustedWarning`. To stations above it the first layer goes on up. So write it above the events and at or below the lowest station, a borehole sensor included. A surface 1000 m above the stations put the depths of a made-up cluster 37 % too far apart.
+**The model** is one of [layers](earth_models.qmd); cut gradients into some with `model.to_layers(step=250)`. **Its first `depth_min`** is the surface: an event above it is not relocated, and a station below it is raised to it, with an `AdjustedWarning`. To stations above it the first layer goes on up. So write it above the events and at or below the lowest station, a borehole sensor included. A surface 1000 m above the stations put the depths of a made-up cluster 37 % too far apart.
 
 ### The schedule {#the-schedule}
 
@@ -107,7 +107,7 @@ hdd.SCHEDULE.assign(weight_ct_s=0.5)  # the same value in every set
 
 ### More than 200 events {#large-clusters}
 
-The time of SVD grows with the cube of the number of events (a minute or so for 200), so a cluster of more than 200 needs `solver="lsqr"`. It gives no uncertainties, and its damping has to be chosen: set it so that the condition number, which is in the comment of each relocated origin, is between about 40 and 80, as HypoDD's user guide advises [@waldhauser2001]; more damping lowers it. The default of 70 is too much for a small cluster and holds its events near where they started: for 12 made-up events it gave a condition number of 6 and depths 1300 m off, and a damping of 10 one of 38 and 100 m.
+The time of SVD grows with the cube of the number of events (a minute or so for 200), so a cluster of more than 200 needs `solver="lsqr"`. It gives no uncertainties, and its damping has to be chosen: set it so that the condition number, which is in the comment of each relocated origin, is between about 40 and 80, as HypoDD's user guide advises [@waldhauser2001]; more damping lowers it. The default of 70 is too much for a small cluster and holds its events near where they started: for the events of the example it gives a condition number of 6 and depths 1.8 km off within the cluster (median), and a damping of 10, as below, one of 35 and 60 m.
 
 ```{python}
 out = hdd.relocate(
@@ -198,7 +198,7 @@ hdd.io.write_hypodd_inp(
 )
 ```
 
-`write_hypodd_inp` has the options, `schedule` and `settings` of `relocate`; `hdd.io.write_dt_cc` writes the cross-correlation times of a table (`data="both"` for both kinds). The files have no networks, so station codes must differ, and hypoDD's surface is depth 0, not the top of the model.
+`write_hypodd_inp` has the options, `schedule` and `settings` of `relocate`; `hdd.io.write_dt_cc` writes the cross-correlation times of a table (`data="both"` for both kinds). The files have no networks, so station codes must differ, and the original's surface is depth 0, wherever your model starts.
 
 ## Coming from HypoDD
 
@@ -215,6 +215,6 @@ All differences: [About HypoDD](../about/hypodd.qmd#differences-from-the-origina
 
 ## Settings {#settings}
 
-The API reference of [`hdd.relocate`](../reference/locate.hypodd.relocate.qmd) and [`hdd.ph2dt_differential_times`](../reference/locate.hypodd.ph2dt_differential_times.qmd) says what each of their settings does, with its default and unit. Give only those you change, or a copy of `hdd.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
+Every setting with its default: `hdd.SETTINGS`, explained in the reference of [`hdd.relocate`](../reference/locate.hypodd.relocate.qmd) and [`hdd.ph2dt_differential_times`](../reference/locate.hypodd.ph2dt_differential_times.qmd).
 
 ## References

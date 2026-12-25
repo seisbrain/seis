@@ -19,10 +19,10 @@ located = hypo.locate(events, ex.inventory, ex.model).catalog
 cat = core.to_catalog(located)  # an ObsPy catalog
 ```
 
-- **Picks:** a table with `network`, `station`, `phase_hint` (P or S; rename a column `phase`) and `time`, as the pickers of [`seis.pick`](pick.qmd) give it. P and S first arrivals count (`Pg`, `Sn` ...); a warning counts the others. P picks alone will do where at least `min_picks` stations have one. Keep one pick of an arrival: a second one, of another picker or component, adds no event, and can make the run 100 times as long.
+- **Picks:** a table with `network`, `station`, `phase_hint` (P or S; rename a column `phase`) and `time`, as the pickers of [`seis.pick`](pick.qmd) give it. From a file: `pd.read_csv("picks.csv", dtype=str, na_filter=False)`, or `sio.read_events("picks.xml").picks` of [`seis.io`](io.qmd). P and S first arrivals count (`Pg`, `Sn` ...); a warning counts the others. P picks alone will do where at least `min_picks` stations have one. Keep one pick of an arrival: a second one, of another picker or component, adds no event, and can make the run 100 times as long.
 - **Stations:** the path of a file, an inventory, or a table with `network`, `station`, `latitude`, `longitude` and `elevation`. Two sensors of a station count as one, and an event takes the earlier of their picks of a phase. Where they are at different positions, the station is at its first listed channel, with an `AdjustedWarning`: leave the others out of the stations to change it.
 - **Velocity model:** a [model of layers](earth_models.qmd) with `vs`, a table of them or a file. For one velocity everywhere, give `velocity_p=6000.0, velocity_s=3500.0` (m/s) in its place. A model with gradients becomes layers by `model.to_layers(step=250.0)`.
-- **[Result](#result):** event tables, each event with an origin and its picks. The origins are rough, with P picks alone up to 6 km off in the example and 8 km in depth: locate the events, as here. `located.origins` then has two origins of each event, and `located.origins.query("preferred")` the located ones.
+- **[Result](#result):** event tables, each event with an origin and its picks. The origins are rough, with P picks alone up to 0.5 km off in the example and 0.9 km in depth, and more with poorer picks: locate the events, as here. `located.origins` then has two origins of each event, and `located.origins.query("preferred")` the located ones.
 
 ## Choose the main options {#options}
 
@@ -37,7 +37,7 @@ cat = core.to_catalog(located)  # an ObsPy catalog
 The other parameters of PyOcto go in `settings` by its own names, only those you change: `settings={"min_interevent_time": 10.0}`. [All settings](#settings).
 
 - **S picks at the time of a P pick**, as a [picker of horizontals](pick.qmd#phases) gives them, make the depths kilometres too shallow: leave them out first.
-- **P picks of S waves:** a trigger often picks the S wave on the vertical again, and enough of them make a second event some seconds after the first. FilterPicker does that seldom; for the picks of a trigger set `min_interevent_time` to 10 s, which also loses the smaller of two real events closer than that.
+- **P picks of S waves:** a trigger often picks the S wave on the vertical again, and enough of them make a second event some seconds after the first. FilterPicker does it less often, but with strong S waves still: for the picks of either set `min_interevent_time` to 10 s, which also loses the smaller of two real events closer than that.
 
 ## Read the result {#result}
 
@@ -100,13 +100,13 @@ for n in (8, 14, 20):
     print(f"min_picks={n}: {len(found.events)} events, {len(chance.events)} from shifted picks")
 ```
 
-Here a higher `min_picks` costs almost nothing, as each event has 32 picks. In a swarm of 150 events, one every 10 s with 40 picks, 10 made 62 false events of the picks of two neighbours, lost 23 true ones and put others up to 73 km off; 30, where shifted picks give none, gave the 150 alone. With your picks it costs the smallest events: compare the two numbers, with several seeds where they are small. In 70 minutes of the Ridgecrest sequence in 2019, 14 instead of 10 left 1 event from shifted picks in place of 126, and kept 29 of the 30 catalogued earthquakes found.
+Here a higher `min_picks` costs almost nothing, as each event has 32 picks. With your picks it costs the smallest events: compare the two numbers, with several seeds where they are small ([examples](../about/octo.qmd#differences-from-the-original)).
 
-Many events from shifted picks mean that `min_picks` is too low. Few of them do not prove that the catalog is clean: false events of other kinds, as of a trigger's P picks of S waves, do not show here, and their number is not that of the false events in your catalog: on made-up records with FilterPicker's picks it showed 0.2 an hour where 3.3 were false ([study 25](../case-studies/continuous-records.qmd)). Where picks are sparse, some per hour and station, the check finds nothing whatever `min_picks` is, and tells you nothing.
+Many events from shifted picks mean that `min_picks` is too low. Few of them do not prove that the catalog is clean: false events of other kinds, as of a trigger's P picks of S waves, do not show here, and their number is not that of the false events in your catalog ([study 25](../case-studies/continuous-records.qmd)). Where picks are sparse, some per hour and station, the check finds nothing whatever `min_picks` is, and tells you nothing.
 
 ## Settings {#settings}
 
-The API reference of [`octo.associate`](../reference/associate.octo.associate.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `octo.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
+Every setting with its default: `octo.SETTINGS`, explained in the reference of [`octo.associate`](../reference/associate.octo.associate.qmd).
 
 ## Search above sea level {#above-sea-level}
 

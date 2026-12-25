@@ -163,6 +163,7 @@ p = cf.select(channel="PhaseNet_P", station="S000")
   location: 3: , ,
   channel: 3: PhaseNet_N, PhaseNet_P, PhaseNet_S
   time: 7499: 2024-05-01T12:00:15.139474049 to 2024-05-01T12:01:30.119474049, step 0.01 s
+  attrs: instrument='HH'
 ```
 
 ![Station S003's vertical record of the first event and PhaseNet's P and S probabilities, with the picks (dashed).](images/seisbench-characteristic.png)

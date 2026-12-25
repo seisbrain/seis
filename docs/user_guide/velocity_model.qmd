@@ -173,7 +173,7 @@ pd.DataFrame(runs).T.rename_axis("tops moved by")
 found.layers[["depth_min", "vp_spread", "vp_resolution", "vs_spread", "vs_resolution"]].round(2)
 ```
 
-- **Look for wrong picks.** A pick far from its prediction counts little, so one in a hundred that is 2 s off, as when a later wave was picked, moves the velocities by less than their uncertainty. Still, remove them and run again. Go by the `residual`, not by its ratio to the `uncertainty`, whose absolute value stays near 3: a pick further off gets a third of its residual as its uncertainty.
+- **Look for wrong picks.** A pick far from its prediction counts little, so one in a hundred that is 2 s off, as when a later wave was picked, moves the velocities by less than their uncertainty. Go by the `residual`, not by its ratio to the `uncertainty`, whose absolute value stays near 3: a pick further off gets a third of its residual as its uncertainty.
 
 ```{python}
 wrong = found.fit[found.fit["residual"].abs() > 0.5]
@@ -181,7 +181,7 @@ clean = catalog.replace(picks=picks[~picks["resource_id"].isin(wrong["pick_id"])
 len(wrong)
 ```
 
-- **Run it again without the picks that fit badly,** more than 0.5 s off: in a made-up 3D earth this moved 79 of 200 velocities by more than their uncertainty, in an earth of layers 10 of 200.
+- **Run it again without the picks that fit badly,** more than 0.5 s off. If many velocities move by more than their uncertainty, the earth is less layered than the model: 79 of 200 did in a made-up 3D earth, 10 in one of layers.
 
 - **Look at the delays on a map.** Neighbours should be alike, late on sediments and early on hard rock. One that stands out may have a wrong clock or wrong coordinates. If they are wrong by degrees, the result can converge to nonsense without a warning, with a `p_time_uncertainty` of seconds.
 

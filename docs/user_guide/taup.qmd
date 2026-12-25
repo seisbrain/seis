@@ -31,7 +31,7 @@ arrivals[["station", "distance", "phase", "time", "travel_time"]].head(4)
 
 : The columns of `travel_times` {tbl-colwidths="[34,12,54]"}
 
-The Earth's flattening is left out: distances are between geographic latitudes on a sphere, as in ObsPy and TauP. In 300 random pairs of a far event and a station that put the first P off by 0.6 s in the median and 2.3 s at most, the first S by 0.8 s and 4.3 s; at 300 km from an event P is at most 0.2 s off and S 0.4 s.
+The Earth's flattening is left out: distances are between geographic latitudes on a sphere, as in ObsPy and TauP ([how far off that is](../about/taup.qmd#limits)).
 
 ### Get the first P and S {#first}
 
@@ -96,7 +96,7 @@ It is ObsPy's class, with its arguments and units: an ObsPy script needs only an
 : Names of phases {tbl-colwidths="[45,55]"}
 
 - **First arrivals** at any distance are among the default phases ([one for each station](#first)). With `["P", "S"]` alone the stations near an event have no arrival. A warning comes only when no station has one.
-- **A name ends** with the leg that reaches the station, P or S (`Pv410p`, not `Pv410`), or is the speed of a surface wave (`4kmps`). Any other is an error. A phase that the model cannot have is left out, with a warning.
+- **A name ends** with the leg that reaches the station, P or S (`Pv410p`, not `Pv410`), or is the speed of a surface wave (`4kmps`). Any other is an error. A phase that the model cannot have, such as `PKP` without a core, is left out without a warning.
 - **A station deeper than the event** gets no direct wave, as in ObsPy. `travel_time_table` and `travel_time_grids` have it.
 
 ## Choose a model {#choose-a-model}
@@ -157,8 +157,6 @@ points = taup.pierce_points(
 at_5_km = points[points["point_depth"] == 5000.0]
 at_5_km[["station", "point_latitude", "point_longitude"]].head(3)
 ```
-
-Pierce points are interpolated, as in ObsPy. Where a path crosses the same depth they mostly agree to a few metres, but near the turning point of a ray they can be many km apart.
 
 The rays of the figure are from `TauPyModel`, with distances in radians and depths in km:
 

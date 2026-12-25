@@ -79,7 +79,7 @@ A numpy array is made a patch first, as in the setup above: `seis.Patch.from_tim
 
 The triggers, FilterPicker and Baer pick only vertical components and label their picks P ([Phases](#phases)); `ar_aic` gives P and S. [Octo](octo.qmd) and [REAL](real.qmd) take P picks alone; [S picks too](#continuous-p-and-s) make the depths better.
 
-An S wave often triggers the vertical again, as a P pick, and six of them make a second event some seconds after the first. FilterPicker takes fewer S waves for P than the triggers do, but strong ones still: make the associator leave out the second of two events within 10 s: `settings={"min_interevent_time": 10.0}` of Octo, `settings={"tint": 10.0}` of REAL.
+An S wave often triggers the vertical again, as a P pick, and six of them make a second event some seconds after the first. FilterPicker takes fewer S waves for P than the triggers do, but strong ones still: make the associator leave out the smaller of two events within 10 s: `settings={"min_interevent_time": 10.0}` of Octo, `settings={"tint": 10.0}` of REAL.
 :::
 
 ## Choose a method
@@ -222,7 +222,7 @@ The channels of a patch need codes: the component comes from the text coordinate
 
 ## Find first-motion polarities {#polarities}
 
-`polarity` adds first-motion polarities to picks you already have (from any picker, or analyst picks in a catalog). It does not move the picks. It returns the kind it was given: a pick table gets `polarity`, `p_up` and `p_down` (the probabilities of an up and a down first motion); a catalog's picks get `polarity` alone. For the probabilities of a catalog, pass the table of its P picks, `select.phase_picks(core.to_tables(catalog), phases=("P",))`.
+`polarity` adds first-motion polarities to picks you already have (from any picker, or analyst picks in a catalog). It does not move the picks. It returns the kind it was given: a pick table gets `polarity`, `p_up` and `p_down` (the probabilities of an up and a down first motion); a catalog's picks get `polarity` alone. For the probabilities of a catalog, pass the table of its P picks: `select.phase_picks(core.to_tables(catalog), phases=("P",))`, with `from seis import core` and `from seis.core import select`.
 
 ```{python}
 picks = pick.polarity(patch, picks, overwrite=True)
@@ -233,20 +233,11 @@ Only P picks are measured, on the vertical channel of their station; picks of ot
 
 **`"positive"` is up.** A vertical channel with a `dip` of 90 in the inventory points down, and its polarities come out reversed. Turn its records first, `wf.rotate(waveforms, "->ZNE", stations=inventory)`, or swap the polarities of a station that has the vertical alone.
 
-**Refine the picks of a trigger first.** They come after the first motion, where a later swing gives the wrong polarity with a high probability, so `polarity` leaves them unchanged too until [`refine`](#refine) has moved them. Of 1,800 trigger picks of weak synthetic arrivals of 3 to 25 Hz, 2 of the 1,269 polarities found after `refine` were wrong. Refine the picks of `filterpicker` and `baer` too: of those on 12,800 sharp synthetic arrivals, 16,811 instead of 13,850 then got a polarity, with 11 wrong instead of 50.
+**Refine the picks of a trigger first.** They come after the first motion, where a later swing gives the wrong polarity with a high probability, so `polarity` leaves them unchanged too until [`refine`](#refine) has moved them. Refine the picks of `filterpicker` and `baer` too: more of them then get a polarity, and fewer a wrong one ([numbers](../about/pick.qmd#first-motion-polarity)).
 
-**A polarity is no sign of an arrival.** The probabilities say which way the trace goes at the pick, and in noise it goes up or down too: at 100 samples a second, a fifth of the picks in white noise got a polarity, and two thirds of those in noise below 10 Hz. They mean something only for picks on a clear onset.
+**A polarity is no sign of an arrival.** The probabilities say which way the trace goes at the pick, and in noise it goes up or down too. They mean something only for picks on a clear onset.
 
-**Give `refine` and `polarity` the raw records.** A high-pass near the wave's own frequency makes its first swing small and the next one large, and then that one is found, with a high probability. Of 72 P waves of some 5 Hz, picked by FilterPicker and then refined and measured on records with this high-pass, so many got the wrong polarity:
-
-| Corner | Causal | Zero-phase |
-|---|---|---|
-| none (raw) | 0 | 0 |
-| 0.5 or 1 Hz | 0 | 0 |
-| 2 Hz | 10 | 0 |
-| 4 Hz | 61 | 53 |
-
-Where low frequencies are noisy, a corner well below the frequency of the waves helps: at 1 Hz and below, at most 1 of the 72 stayed undecidable, and 15 on the raw records.
+**Give `refine` and `polarity` the raw records.** Where low frequencies are noisy, a high-pass well below the frequency of the waves helps. One near that frequency makes the first swing small and the next one large, and then that one is found, with a high probability.
 
 A `"positive"` or `"negative"` that a pick already has is kept unless `overwrite=True`; `"undecidable"` counts as no polarity and is measured again.
 

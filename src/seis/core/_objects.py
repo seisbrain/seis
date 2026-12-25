@@ -20,8 +20,8 @@ from __future__ import annotations
 
 import gc
 import hashlib
-import os
 import re
+import uuid
 from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from itertools import repeat
@@ -1072,21 +1072,11 @@ for _schema in SCHEMAS.values():
 def new_ids(prefix: str, n: int) -> list[str]:
     """
     ``n`` new resource ids ``smi:local/seis/<prefix>/<uuid>``: the one id
-    minter of seis (`seis.core.tables.new_ids()` adds the program). The
-    uuids are random (version 4) as `uuid.uuid4()` makes them, from one
-    `os.urandom()` call for all.
+    minter of seis (`seis.core.tables.new_ids()` adds the program).
     """
     n = max(index(n), 0)  # (any integer, as ``range(n)``)
     head = f"smi:local/seis/{prefix}/"
-    raw = np.frombuffer(os.urandom(16 * n), dtype=np.uint8).reshape(n, 16).copy()
-    raw[:, 6] = raw[:, 6] & 0x0F | 0x40  # version 4
-    raw[:, 8] = raw[:, 8] & 0x3F | 0x80  # RFC 4122 variant
-    h = raw.tobytes().hex()
-    return [
-        f"{head}{h[i : i + 8]}-{h[i + 8 : i + 12]}-{h[i + 12 : i + 16]}-"
-        f"{h[i + 16 : i + 20]}-{h[i + 20 : i + 32]}"
-        for i in range(0, 32 * n, 32)
-    ]
+    return [f"{head}{uuid.uuid4()}" for _ in range(n)]
 
 
 class _Columns:

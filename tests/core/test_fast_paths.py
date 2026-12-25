@@ -398,16 +398,7 @@ class TestObsPyMakers:
     def test_new_ids_are_random_uuids(self):
         import uuid
 
-        calls, urandom = [], O.os.urandom
-
-        def spy(n):
-            calls.append(n)
-            return urandom(n)
-
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(O.os, "urandom", spy)
-            ids = O.new_ids("pick", 500)
-        assert calls == [16 * 500]  # (one call for all)
+        ids = O.new_ids("pick", 500)
         assert len(set(ids)) == 500 and O.new_ids("pick", 0) == []
         # Any integer counts, as range(n) did.
         assert O.new_ids("pick", -3) == [] and len(O.new_ids("pick", True)) == 1

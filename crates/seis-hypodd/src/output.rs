@@ -1,4 +1,4 @@
-//! The output files hypoDD.reloc, hypoDD.loc, hypoDD.res and hypoDD.sta
+//! The output files hypoDD.reloc, hypoDD.loc and hypoDD.res
 //! (user guide, appendix B.4): writers of hypoDD.reloc and hypoDD.res from
 //! a [`Relocation`] and readers that return the columns as written.
 //!
@@ -251,57 +251,6 @@ pub fn parse_res(text: &str) -> Result<ResTable> {
     Ok(t)
 }
 
-/// Columns of hypoDD.sta.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct StaTable {
-    /// Station code.
-    pub station: Vec<String>,
-    /// Latitude.
-    pub lat: Vec<f64>,
-    /// Longitude.
-    pub lon: Vec<f64>,
-    /// NCCP.
-    pub n_cc_p: Vec<i64>,
-    /// NCCS.
-    pub n_cc_s: Vec<i64>,
-    /// NCTP.
-    pub n_ct_p: Vec<i64>,
-    /// NCTS.
-    pub n_ct_s: Vec<i64>,
-    /// RCC (s).
-    pub rms_cc: Vec<f64>,
-    /// RCT (s).
-    pub rms_ct: Vec<f64>,
-    /// Cluster number.
-    pub cluster: Vec<i64>,
-}
-
-/// Read hypoDD.sta.
-pub fn parse_sta(text: &str) -> Result<StaTable> {
-    const F: &str = "hypoDD.sta";
-    let mut t = StaTable::default();
-    for (ln, f) in records(text) {
-        if f.len() < 12 {
-            return Err(Error::parse(F, ln, "expected 12 columns"));
-        }
-        t.station.push(f[0].to_string());
-        t.lat.push(float(F, ln, f[1], "LAT")?);
-        t.lon.push(float(F, ln, f[2], "LON")?);
-        for (col, i) in [
-            (&mut t.n_cc_p, 5),
-            (&mut t.n_cc_s, 6),
-            (&mut t.n_ct_p, 7),
-            (&mut t.n_ct_s, 8),
-        ] {
-            col.push(num(F, ln, f[i], "count")?);
-        }
-        t.rms_cc.push(float(F, ln, f[9], "RCC")?);
-        t.rms_ct.push(float(F, ln, f[10], "RCT")?);
-        t.cluster.push(num(F, ln, f[11], "CID")?);
-    }
-    Ok(t)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -345,10 +294,6 @@ mod tests {
         assert!((s.residual[0] - 1.394783e-3).abs() < 1e-12);
         assert!((s.separation[0] - 0.0585).abs() < 1e-12);
         assert!(parse_res("NCCAI 0.1 1 2\n").is_err());
-        let sta = "NCCAI     37.8613 -122.4300    0.0000    0.0000      65      42      91       0    0.0052    0.0137   1\n";
-        let t = parse_sta(sta).unwrap();
-        assert_eq!((t.n_cc_p[0], t.n_cc_s[0], t.n_ct_p[0]), (65, 42, 91));
-        assert!(parse_sta("NCCAI 1 2\n").is_err());
     }
 
     /// Lines of the original's hypoDD.reloc and .res (example 3)
@@ -471,9 +416,7 @@ mod tests {
         assert!(res.kind.iter().all(|&k| k == 3 || k == 4));
         assert!(res.residual.iter().all(|v| v.abs() < 1e-6));
         assert!(
-            parse_res("\n").unwrap().station.is_empty()
-                && parse_sta("\n").unwrap().station.is_empty()
-                && parse_reloc("\n").unwrap().id.is_empty()
+            parse_res("\n").unwrap().station.is_empty() && parse_reloc("\n").unwrap().id.is_empty()
         );
         // Writers check that the tables fit together.
         let mut short = catalog.clone();

@@ -479,7 +479,6 @@ reference:
         - locate.hypodd.io.read_dt_cc
         - locate.hypodd.io.read_reloc
         - locate.hypodd.io.read_res
-        - locate.hypodd.io.read_sta
         - locate.hypodd.io.write_hypodd_inp
         - locate.hypodd.io.write_ph2dt_inp
         - locate.hypodd.io.write_stations

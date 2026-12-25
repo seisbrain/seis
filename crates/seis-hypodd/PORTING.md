@@ -33,7 +33,7 @@ Implemented:
   - Damped LSQR with the condition number estimate and Paige–Saunders standard errors.
 - **File formats.**
   - Readers and writers: phase.dat, station.dat (decimal degrees or degrees:minutes), event.dat, dt.ct, dt.cc, ph2dt.inp and hypoDD.inp (version 2).
-  - Writers for hypoDD.reloc and .res (the tests compare with the original through them), and readers for hypoDD.loc, .reloc, .res and .sta. Of the residuals by station (hypoDD.sta) seis has no table: they are sums over the residual table.
+  - Writers for hypoDD.reloc and .res (the tests compare with the original through them), and readers for hypoDD.loc, .reloc and .res. Of the residuals by station (hypoDD.sta) seis has no table: they are sums over the residual table.
 - **Parallelism.** Rayon is used per event in ph2dt, per ray, per G row, per cluster, and in the matrix products and the TSQR chunks. All reductions run in a fixed order, so results are bit-identical for any thread count, and a test checks this.
 
 Out of scope:

@@ -119,7 +119,6 @@ RELOC = (
     "   109 -9.000  0.005   1\n"
 )
 RES = "S013      -0.7528607         1         2 4    1.0000     0.340640    0.499993   1592.9\n"  # noqa: E501
-STA = "S000      40.2282 -120.0000    0.0000    0.0000       0       0      48      36    0.0000    0.0046   1\n"  # noqa: E501
 
 
 ALLSTAT = "AAA 1 1 1 2 0.0200 0.0300 0.0800 0.1000\nBBB 0 0 0.5 1 0.03 0.04 0.09 0.11\n"
@@ -195,7 +194,6 @@ READERS = [
     (dio.read_hypodd_inp, lambda: HYPODD_INP, dict),
     (dio.read_reloc, lambda: RELOC, dict),
     (dio.read_res, lambda: RES, dict),
-    (dio.read_sta, lambda: STA, dict),
     (hash_io.read_fpfit_phase, lambda: vendor("hash", "north1.phase"), dict),
     (hash_io.read_scedc_phase, lambda: vendor("hash", "north2.phase"), dict),
     (hash_io.read_amplitudes, lambda: vendor("hash", "north3.amp"), dict),

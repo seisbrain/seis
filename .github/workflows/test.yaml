@@ -113,7 +113,7 @@ jobs:
       - name: ty
         run: |
           uv venv --python 3.14 .venv
-          uv pip install --python .venv -e ".[obspy]"
+          uv pip install --python .venv -e ".[obspy,viz]"
           uvx "ty@${TY_VERSION}" check --python .venv
 
   coverage-python:

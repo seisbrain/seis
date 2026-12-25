@@ -139,69 +139,50 @@ fn model_grid<'py>(
 
 type NllResult<T> = Result<T, NllError>;
 
-/// One value or a list of them.
-#[derive(FromPyObject)]
-enum OneOrMany<T> {
-    One(T),
-    Many(Vec<T>),
-}
-
-impl<T> OneOrMany<T> {
-    fn into_vec(self) -> Vec<T> {
-        match self {
-            Self::One(v) => vec![v],
-            Self::Many(v) => v,
-        }
-    }
-}
-
-/// Travel-time grids (Grid2Time) of ``SLOW_LEN`` model grid ``model``
-/// (float64, borrowed) on the grid of ``origin`` and ``spacing`` (m) for
-/// stations ``station`` at ``station_xyz`` ``(n, 3)`` (m), computed in parallel with at most about ``max_memory``
-/// bytes of working memory. ``model`` and ``phase`` may also be equal-length
-/// lists (one model per phase, same geometry): the grids of all phases
-/// then run in one parallel loop. Returns one dict per phase and station
-/// (phase-major): ``times`` (s, float32) and with angles ``angles``
+/// Travel-time grids (Grid2Time) of the ``SLOW_LEN`` grids ``models``
+/// (float64, borrowed), one for each phase of ``phase``, on the grid of
+/// ``origin`` and ``spacing`` (m) for stations ``station`` at ``station_xyz``
+/// ``(n, 3)`` (m), computed in one parallel loop with at most about
+/// ``max_memory`` bytes of working memory. Returns one dict per phase and
+/// station (phase-major): ``times`` (s, float32) and with angles ``angles``
 /// (packed float32 NonLinLoc words), or ``error`` (a message) for a station
 /// that failed. With ``directory`` each grid is written as it finishes, to
-/// ``<directory>/<prefix>.<phase>.<station>.time`` (and ``.angle``) with
+/// ``<directory>/seis.<phase>.<station>.time`` (and ``.angle``) with
 /// the ``TRANSFORM`` line of ``projection`` (a ``Projection`` NonLinLoc can
 /// express; ``NONE`` without one) in the headers, and the dict holds that
 /// ``root`` instead of arrays.
 #[pyfunction]
 #[pyo3(signature = (
-    model, origin, spacing, station, station_xyz, *, phase, mode=None, angles=None,
-    max_memory=None, directory=None, prefix=None, projection=None,
+    models, origin, spacing, station, station_xyz, *, phase, mode=None, angles=None,
+    max_memory=None, directory=None, projection=None,
     _debug_input_addresses=false
 ))]
 #[allow(clippy::too_many_arguments)]
 fn grid2time<'py>(
     py: Python<'py>,
-    model: OneOrMany<PyReadonlyArray3<'py, f64>>,
+    models: Vec<PyReadonlyArray3<'py, f64>>,
     origin: Vec<f64>,
     spacing: Vec<f64>,
     station: &Bound<'py, PyAny>,
     station_xyz: PyReadonlyArray2<'py, f64>,
-    phase: OneOrMany<String>,
+    phase: Vec<String>,
     mode: Option<&str>,
     angles: Option<bool>,
     max_memory: Option<&Bound<'py, PyAny>>,
     directory: Option<std::path::PathBuf>,
-    prefix: Option<String>,
     projection: Option<PyRef<'py, PyProjection>>,
     _debug_input_addresses: bool,
 ) -> PyResult<Bound<'py, PyList>> {
     let station = Strings::extract_owned(station, "station")?;
-    let (arrays, phases) = (model.into_vec(), phase.into_vec());
-    if arrays.len() != phases.len() {
+    if models.len() != phase.len() {
         return Err(value_error(format!(
             "{} models for {} phases",
-            arrays.len(),
-            phases.len()
+            models.len(),
+            phase.len()
         )));
     }
     let mut addresses = Addresses::new(_debug_input_addresses);
-    let views = arrays
+    let views = models
         .iter()
         .enumerate()
         .map(|(i, a)| addresses.view(a, &format!("model[{i}]")))
@@ -211,7 +192,7 @@ fn grid2time<'py>(
     };
     let (nx, ny, nz) = first.dim();
     let g = geometry([nx, ny, nz], origin, spacing)?;
-    let models: Vec<(&str, ArrayView3<f64>)> = phases
+    let models: Vec<(&str, ArrayView3<f64>)> = phase
         .iter()
         .map(String::as_str)
         .zip(views.iter().cloned())
@@ -256,13 +237,8 @@ fn grid2time<'py>(
     let out: Vec<NllResult<Out>> = match &directory {
         None => each(&|_, _, r| r.map(|g| Out::Grid(Box::new(g))))?,
         Some(dir) => {
-            let prefix = prefix.unwrap_or_else(|| "seis".into());
             let transform = transform_line(projection.as_deref())?;
-            for name in [prefix.as_str()]
-                .into_iter()
-                .chain(phases.iter().map(String::as_str))
-                .chain(station.iter().map(String::as_str))
-            {
+            for name in phase.iter().chain(station.iter()) {
                 if name.is_empty()
                     || name.contains(['/', '\\', '\0'])
                     || name == "."
@@ -284,12 +260,9 @@ fn grid2time<'py>(
             // angle file of different grids. Names are compared ignoring
             // case, as case-insensitive file systems (the macOS and
             // Windows defaults) do.
-            let names: Vec<String> = phases
+            let names: Vec<String> = phase
                 .iter()
-                .flat_map(|p| {
-                    let prefix = &prefix;
-                    station.iter().map(move |s| format!("{prefix}.{p}.{s}"))
-                })
+                .flat_map(|p| station.iter().map(move |s| format!("seis.{p}.{s}")))
                 .collect();
             let mut seen = std::collections::HashSet::with_capacity(names.len());
             if let Some(dup) = names.iter().find(|n| !seen.insert(n.to_lowercase())) {

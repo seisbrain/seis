@@ -931,7 +931,7 @@ mod tests {
             min_cc in -0.99..1.0f64,
         ) {
             let n = data.len();
-            let p = Params { max_lag, min_cc, ..params() };
+            let p = Params { max_lag, min_cc };
             let a = cluster(&data, &vec![50.0; n], &starts[..n], &p).unwrap();
             prop_assert_eq!(a.shift.len(), n);
             prop_assert_eq!(a.linkage.len(), n.saturating_sub(1));

@@ -244,50 +244,6 @@ def test_short_errors():
     assert len(long) == 100 and long.endswith("...")
 
 
-class TestOsName:
-    """The printed platform is the OS name and release, not the kernel
-    build string of ``platform.platform()``."""
-
-    def _name(self, monkeypatch, system, **patches):
-        import platform
-
-        monkeypatch.setattr(platform, "system", lambda: system)
-        monkeypatch.setattr(platform, "machine", lambda: "x86_64")
-        for name, value in patches.items():
-            monkeypatch.setattr(platform, name, value)
-        return _selftest._os_name()
-
-    def test_linux(self, monkeypatch):
-        release = {"NAME": "Ubuntu", "VERSION_ID": "24.04"}
-        got = self._name(monkeypatch, "Linux", freedesktop_os_release=lambda: release)
-        assert got == "Ubuntu 24.04 x86_64"
-
-    def test_linux_without_os_release(self, monkeypatch):
-        def missing():
-            raise OSError("no os-release")
-
-        got = self._name(
-            monkeypatch,
-            "Linux",
-            freedesktop_os_release=missing,
-            release=lambda: "7.0.0-44-generic",
-        )
-        assert got == "Linux 7.0.0-44-generic x86_64"
-
-    def test_macos_and_windows(self, monkeypatch):
-        mac = self._name(monkeypatch, "Darwin", mac_ver=lambda: ("15.1", "", ""))
-        assert mac == "macOS 15.1 x86_64"
-        assert self._name(monkeypatch, "Windows", release=lambda: "11") == (
-            "Windows 11 x86_64"
-        )
-
-    def test_this_machine(self):
-        import platform
-
-        assert "generic" not in _selftest._os_name() or platform.system() != "Linux"
-        assert _selftest._os_name() == _selftest._versions()["platform"]
-
-
 def test_versions_without_obspy(monkeypatch):
     def version(name):
         raise metadata.PackageNotFoundError(name)

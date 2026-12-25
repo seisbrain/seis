@@ -11,6 +11,7 @@ use seis_response::model::{C, Filter, PzTransfer, Response, Sensitivity, Stage, 
 use seis_response::plan::{Options, Output};
 use seis_response::spectrum::spectrum;
 use seis_response::spline::Spline;
+use seis_testsupport::on_threads;
 
 fn taps() -> impl Strategy<Value = Vec<f64>> {
     prop::collection::vec(-1.0..1.0f64, 1..120)
@@ -148,9 +149,8 @@ proptest! {
         let o = RemoveOptions::default();
         let mut serial = data.clone();
         remove_response(&r, &specs, &mut serial, &o, false).unwrap();
-        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
         let mut par = data;
-        pool.install(|| remove_response(&r, &specs, &mut par, &o, true)).unwrap();
+        on_threads(threads, || remove_response(&r, &specs, &mut par, &o, true)).unwrap();
         prop_assert_eq!(par, serial);
     }
 

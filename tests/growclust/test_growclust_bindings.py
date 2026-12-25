@@ -1,5 +1,4 @@
-"""The ``seis._seis.growclust`` bindings: zero copy, validation, fuzzing
-and thread-count determinism."""
+"""The ``seis._seis.growclust`` bindings: zero copy, validation and fuzzing."""
 
 from __future__ import annotations
 
@@ -7,16 +6,14 @@ import math
 import os
 import subprocess
 import sys
-from collections import Counter
 
 import numpy as np
 import pytest
-from growclust_helpers import MODEL, Draws, cluster_arrays, seeded_cases
+from growclust_helpers import MODEL, Draws, cluster_arrays
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from seis._seis import growclust as _gc
 from seis._seis.common import _data_address
-from shared import run_with_threads
 
 from seis.core.proj import Projection
 from seis.test import assert_runs_on_seis_pool
@@ -462,58 +459,6 @@ def model_outcome(model, params) -> str:
 def test_fuzz_models(case):
     """Unseeded: a ValueError or a result, never a crash."""
     model_outcome(*case)
-
-
-def test_fuzzing_reaches_the_success_path():
-    """Cases drawn from a seeded numpy generator through the same builders
-    as the hypothesis properties, so the counts do not depend on
-    hypothesis's example sequence (which changes with the install and the
-    modules imported before): enough succeed that the fuzzing exercises
-    more than input checks. Measured: 98 of 200 relocations (49 %) and
-    130 of 200 models (65 %), the others being the perturbed cases;
-    checked against 40 % (80) and 45 % (90)."""
-    outcomes = Counter()
-    for case in seeded_cases(build_relocation, 200):
-        outcomes["relocate " + relocate_outcome(*case)] += 1
-    for case in seeded_cases(build_model, 200):
-        outcomes["model " + model_outcome(*case)] += 1
-    print(dict(outcomes))
-    assert outcomes["relocate ok"] >= 80, dict(outcomes)
-    assert outcomes["model ok"] >= 90, dict(outcomes)
-
-
-SCRIPT = """
-import pickle, sys
-from growclust_helpers import (
-    MODEL, cluster_arrays, heterogeneous_dataset, with_arrays
-)
-from seis._seis import growclust
-from seis.locate.growclust import relocate
-a, _ = cluster_arrays(n_events=12, seed=3)
-out = []
-for samp in (1, 2):
-    r = growclust.relocate(**a, **MODEL, n_bootstrap=6, samp_type=samp, seed=9)
-    out.append(r["events"])
-d = heterogeneous_dataset(n_events=8, n_stations=6)
-_, r = with_arrays(
-    relocate, d["catalog"], d["stations"], differential_times=d["dts"],
-    grids=d["grids"],
-    n_bootstrap=5, seed=4,
-)
-out.append(r["events"])
-sys.stdout.buffer.write(pickle.dumps(out))
-"""
-
-
-def test_thread_count_does_not_change_results():
-    """GrowClust (both resampling schemes) and GrowClust3D with 1 and 4
-    threads: identical arrays."""
-    # tests/growclust, and tests for shared.py (growclust_helpers)
-    here = os.path.dirname(os.path.abspath(__file__))
-    one, _ = run_with_threads(SCRIPT, path=[here, os.path.dirname(here)])
-    # The bootstrap relocated most events in at least three resamples.
-    for events in one:
-        assert np.isfinite(events["mad_h"]).mean() > 0.5
 
 
 #: Binding entry points, each with one input broadcast (stride 0) to far

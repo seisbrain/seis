@@ -3,6 +3,7 @@ use approx::assert_relative_eq;
 use super::*;
 use seis_core::ray::layered::{HeadWaves, Scratch, first_arrival};
 use seis_core::rng::Rng;
+use seis_testsupport::on_threads;
 
 /// Arrival times made in a known model.
 struct Made {
@@ -323,13 +324,7 @@ fn results_do_not_depend_on_threads() {
         n_events: 40,
         ..Truth::default()
     });
-    let run = |threads: usize| {
-        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
-        format!(
-            "{:?}",
-            pool.build().unwrap().install(|| made.invert(&few_trials()))
-        )
-    };
+    let run = |threads: usize| format!("{:?}", on_threads(threads, || made.invert(&few_trials())));
     assert_eq!(run(1), run(5));
 }
 

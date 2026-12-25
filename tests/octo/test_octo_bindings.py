@@ -1,5 +1,5 @@
 """The Rust bindings ``seis._seis.octo``: tables, models, validation,
-zero copy, fuzzing and thread-count determinism."""
+zero copy and fuzzing."""
 
 from __future__ import annotations
 
@@ -21,7 +21,6 @@ from octo_helpers import (
     synthetic_picks,
 )
 from seis._seis import octo as R
-from shared import run_with_threads
 
 from seis.test import assert_runs_on_seis_pool
 
@@ -466,39 +465,6 @@ def test_fuzz_table_files(nx, nz, grid_spacing, rest, tmp_path_factory):
     except ValueError:
         return
     assert t.p_times.shape == (nx, nz)
-
-
-DETERMINISM = """
-import pickle, sys
-import numpy as np
-from octo_helpers import (SMALL, VP_M, VS_M, grid_stations, in_metres, limits_m,
-    synthetic_picks)
-from seis._seis import octo as R
-stations = grid_stations(6)
-picks, _ = synthetic_picks(stations, 40, gap=20.0, false_per_event=20)
-stations = in_metres(stations)
-ids = {s: i for i, s in enumerate(stations["id"])}
-v = np.full(80, VP_M)
-table = R.TravelTimeTable.from_velocities(v, v * VS_M / VP_M, 1000.0, 200, 81)
-out = {}
-for name, model in [("0d", R.TravelTimeModel.homogeneous(VP_M, VS_M, 1.0)),
-                    ("1d", R.TravelTimeModel.table(table, 1.0))]:
-    for legacy in (False, True):
-        r = R.associate(stations["x"].to_numpy(), stations["y"].to_numpy(),
-            stations["depth"].to_numpy(), picks["time"].to_numpy(),
-            picks["station"].map(ids).to_numpy(np.int64),
-            (picks["phase"] == "S").to_numpy(np.int64), model=model,
-            time_slicing=200.0, legacy_pyocto=legacy, **limits_m(stations), **SMALL)
-        out[f"{name}{legacy}"] = dict(r)
-pickle.dump(out, sys.stdout.buffer)
-"""
-
-
-def test_same_results_for_any_thread_count():
-    runs = run_with_threads(
-        DETERMINISM, threads=("1", "3", None), path=[os.path.dirname(__file__)]
-    )
-    assert all(len(r["time"]) > 30 for r in runs[0].values())
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux /proc")

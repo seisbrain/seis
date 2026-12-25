@@ -3,15 +3,12 @@
 /// An error of a Green's-function computation or retrieval.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum GreensError {
-    /// An input is malformed (shape, value, missing component).
+    /// An input or parameter is invalid; the message says which and why.
     #[error("{0}")]
     Invalid(String),
     /// A value is not finite or out of range.
     #[error(transparent)]
     Check(#[from] seis_check::CheckError),
-    /// A requested point lies outside the store.
-    #[error("{0}")]
-    OutOfRange(String),
 }
 
 /// The crate's result type.

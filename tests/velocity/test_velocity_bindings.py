@@ -1,5 +1,5 @@
 """The Rust bindings ``seis._seis.velocity``: parameters, validation, zero
-copy, fuzzing and thread-count determinism."""
+copy and fuzzing."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from seis._seis import velocity as V
-from shared import assert_same, run_fuzz, run_with_threads
+from shared import run_fuzz
 from velocity_helpers import columns
 
 from seis import locate
@@ -119,28 +119,18 @@ def test_wrong_kinds_of_columns(case):
         V.invert(**case | {"layers": missing})
 
 
-SCRIPT = """
-import pickle
-from seis._seis import velocity as V
-from velocity_helpers import columns
-sys.stdout.buffer.write(pickle.dumps(V.invert(**columns(n_events=12), n_trials=3)))
-"""
-
-
-def test_threads(case):
-    one = run_with_threads(SCRIPT, path=[Path(__file__).parent])[0]
-    assert_same(one, V.invert(**case, n_trials=3))
-
-
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
 def test_runs_on_the_pool_of_seis():
     path = str(Path(__file__).parent)
-    code = SCRIPT.replace("sys.stdout.buffer.write(pickle.dumps(", "((")
-    assert_runs_on_seis_pool(f"import sys\nsys.path[:0] = [{path!r}]\n{code}")
+    assert_runs_on_seis_pool(
+        f"import sys\nsys.path[:0] = [{path!r}]\n"
+        "from seis._seis import velocity as V\n"
+        "from velocity_helpers import columns\n"
+        "V.invert(**columns(n_events=12), n_trials=3)\n"
+    )
 
 
-@pytest.mark.parametrize("sampled", [True, False])
-def test_fuzz(case, sampled):
+def test_fuzz(case):
     """Any columns give an error or finite results."""
 
     def build(d):
@@ -166,6 +156,5 @@ def test_fuzz(case, sampled):
         for name, values in out.items():
             none = "delay" in name or ("spread" in name and params["n_trials"] == 0)
             assert np.all(np.isfinite(values) | (none & np.isnan(values))), name
-        return True
 
-    run_fuzz(build, check, (0.2, 0.9), sampled=sampled, max_examples=60)
+    run_fuzz(build, check, max_examples=60)

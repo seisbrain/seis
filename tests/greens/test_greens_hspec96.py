@@ -1,11 +1,10 @@
 """greens.hspec96: the layered-model engine against the whole space, its
-Python API and its binding (zero copy, fuzzing, thread counts)."""
+Python API and its binding (zero copy, fuzzing)."""
 
 from __future__ import annotations
 
 import json
 import sys
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -13,7 +12,7 @@ import pytest
 from greens_helpers import hspec96_arrays
 from seis._seis import hspec96 as _hspec96
 from seis._seis.common import _data_address
-from shared import Draws, layers_dataset, run_fuzz, run_with_threads, slow
+from shared import Draws, layers_dataset, run_fuzz, slow
 
 import seis
 from seis import greens
@@ -471,7 +470,7 @@ def _build(d: _Draws):
     }
 
 
-def _check(case) -> bool:
+def _check(case) -> None:
     out = _hspec96.compute(
         *case["model"],
         *case["grid"],
@@ -481,31 +480,10 @@ def _check(case) -> bool:
         **case["params"],
     )
     assert np.isfinite(out["data"]).all()
-    return True
 
 
-@pytest.mark.parametrize("sampled", [False, True])
-def test_fuzz_binding(sampled):
-    # measured 21 of 60
-    run_fuzz(_build, _check, (0.2, 0.5), sampled=sampled, max_examples=60, draws=_Draws)
-
-
-SCRIPT = """
-import pickle, sys
-import numpy as np, pandas as pd
-from greens_helpers import hspec96_arrays
-m = pd.DataFrame({"depth": [0.0, 2000.0], "vp": [4500.0, 6000.0],
-                  "vs": [2600.0, 3460.0], "density": [2400.0, 2700.0],
-                  "qp": [200.0, 600.0], "qs": [100.0, 300.0]})
-out = hspec96_arrays(m, source_depths=[3000.0, 6000.0],
-                             distances=[2000.0, 8000.0], sampling_rate=4.0,
-                             duration=8.0)
-sys.stdout.buffer.write(pickle.dumps({k: out[k] for k in ("data", "t0", "static")}))
-"""
-
-
-def test_thread_count_does_not_change_results():
-    run_with_threads(SCRIPT, threads=("1", "4", None), path=[Path(__file__).parent])
+def test_fuzz_binding():
+    run_fuzz(_build, _check, max_examples=60, draws=_Draws)
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")

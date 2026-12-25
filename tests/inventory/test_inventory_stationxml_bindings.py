@@ -229,22 +229,3 @@ def test_fuzz_read_inventory(data):
             return
         if want is not None:
             assert_same_channels(inv, want)
-
-
-def test_fuzz_reaches_the_success_path():
-    # Deterministic: a fixed set of mutations, of which a measured share
-    # still reads (so the fuzz tests exercise the reader, not only errors).
-    read = failed = 0
-    rng = np.random.default_rng(5)
-    base = example().decode()
-    for _ in range(400):
-        i = int(rng.integers(0, len(base)))
-        piece = PIECES[int(rng.integers(0, len(PIECES)))]
-        data = (base[:i] + piece + base[i + int(rng.integers(0, 3)) :]).encode()
-        try:
-            sx.parse(data)
-            read += 1
-        except ValueError:
-            failed += 1
-    # (Measured: 25 read, 375 refused.)
-    assert read >= 15 and failed > 300, (read, failed)

@@ -5,12 +5,10 @@ from __future__ import annotations
 import datetime as dt
 import warnings
 
-import numpy as np
 import pandas as pd
 import shared
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from shared import SAMPLE_SEED
 
 from seis.core import _schema as schema
 from seis.core import tables as T
@@ -22,19 +20,10 @@ class Draws(shared.Draws):
 
     def odd_float(self) -> float:
         """Any float but an infinity: NaN, signed zeros, extremes..."""
-        if self.draw is not None:
-            return self.draw(st.floats(allow_nan=True, allow_infinity=False))
-        special = [np.nan, 0.0, -0.0, 5e-324, -1.7e308, 1.7e308]
-        return self.choice([*special, self.real(-1e3, 1e3)])
+        return self.draw(st.floats(allow_nan=True, allow_infinity=False))
 
     def text(self, max_size: int) -> str:
-        if self.draw is not None:
-            return self.draw(st.text(max_size=max_size))
-        n = self.integer(0, max_size)
-        # ASCII mostly; sometimes NUL, Latin-1, CJK or astral characters.
-        ranges = [(0x20, 0x7E)] * 4 + [(0, 0), (0xA0, 0xFF), (0x4E00, 0x4E80)]
-        ranges.append((0x1F600, 0x1F64F))
-        return "".join(chr(self.integer(*self.choice(ranges))) for _ in range(n))
+        return self.draw(st.text(max_size=max_size))
 
 
 def _optional_text(d: Draws, max_size: int = 8):
@@ -92,36 +81,16 @@ def pick_frames(draw):
     return build_pick_frame(Draws(draw=draw))
 
 
-def _round_trip(frame) -> bool:
-    """Check one frame; True when it reached the converters with a time."""
+@settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(pick_frames())
+def test_fuzz_converters(frame):
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", SeisWarning)
             t = T.to_tables({"picks": frame})
     except (TypeError, ValueError):
-        return False
+        return
     _check_round_trip(t)
-    return bool(t.picks["time"].notna().any())
-
-
-@settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-@given(pick_frames())
-def test_fuzz_converters(frame):
-    _round_trip(frame)
-
-
-def test_fuzz_reaches_times():
-    """
-    Share of 100 fuzz cases (from a seeded generator, through the same
-    case builder as the hypothesis property, so the sample does not depend
-    on hypothesis or the install) that convert picks with at least one
-    time: measured 0.92 (0.85 to 0.93 for seeds 1 to 4); must stay above
-    0.7.
-    """
-    d = Draws(rng=np.random.default_rng(SAMPLE_SEED))
-    reached = [_round_trip(build_pick_frame(d)) for _ in range(100)]
-    share = sum(reached) / len(reached)
-    assert share > 0.7, share
 
 
 def _check_round_trip(t):

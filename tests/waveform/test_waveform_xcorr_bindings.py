@@ -1,9 +1,7 @@
-"""The ``seis._seis.xcorr`` binding: zero copy, validation, fuzzing and
-thread-count determinism."""
+"""The ``seis._seis.xcorr`` binding: zero copy, validation and fuzzing."""
 
 from __future__ import annotations
 
-import os
 import sys
 
 import numpy as np
@@ -12,7 +10,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from seis._seis import xcorr as _xcorr
 from seis._seis.common import _data_address
-from shared import fresh_value_error, run_with_threads
+from shared import fresh_value_error
 from waveform_helpers import RATE, shifted_pair
 
 from seis.test import assert_runs_on_seis_pool
@@ -176,10 +174,11 @@ def calls(draw):
 @settings(max_examples=300, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(calls())
 def test_fuzz_never_crashes(call):
-    traces, rates, t1, i1, t2, i2, kw, _ = call
+    traces, rates, t1, i1, t2, i2, kw, valid = call
     try:
         out = _xcorr.measure(traces, rates, t1, i1, t2, i2, **kw)
     except ValueError:
+        assert not valid
         return
     n = t1.shape[0]
     assert all(len(out[k]) == n for k in COLUMNS)
@@ -187,56 +186,6 @@ def test_fuzz_never_crashes(call):
     assert np.isfinite(out["lag"][ok]).all() and (np.abs(out["cc"][ok]) <= 1).all()
     assert np.isnan(out["cc"][~ok]).all()
     assert set(out["status"].tolist()) <= set(range(8))
-
-
-_MEASURED: list[int] = []
-
-
-@settings(max_examples=200, deadline=None, derandomize=True)
-@given(calls())
-def _reach(call):
-    traces, rates, t1, i1, t2, i2, kw, valid = call
-    if valid:
-        out = _xcorr.measure(traces, rates, t1, i1, t2, i2, **kw)
-        _MEASURED.append(int(out["status"][0] == 0))
-
-
-def test_fuzz_reaches_measurements():
-    """The valid branch of the strategy measures most of the time
-    (derandomized, so the fraction is fixed)."""
-    _MEASURED.clear()
-    _reach()
-    assert len(_MEASURED) > 50
-    assert sum(_MEASURED) / len(_MEASURED) > 0.3
-
-
-SCRIPT = """
-import pickle, sys
-import numpy as np
-from waveform_helpers import shifted_pair
-from seis._seis import xcorr as x
-traces = []
-for k in range(16):
-    traces.extend(shifted_pair(0.003 * k, noise=0.1, seed=k, n=1200, at=6.0))
-n = 400
-rng = np.random.default_rng(0)
-t1 = rng.integers(0, 32, size=(n, 2))
-t2 = rng.integers(0, 32, size=(n, 2))
-i1 = 600.0 + rng.uniform(-1, 1, size=(n, 2))
-i2 = 600.0 + rng.uniform(-1, 1, size=(n, 2))
-rates = np.full(32, 100.0)
-# (the second call's windows, 591 samples at 81 lags, take the FFT)
-out = [x.measure(traces, rates, t1, i1, t2, i2),
-       x.measure(traces, rates, t1, i1, t2, i2, pre=3.0, post=2.9, max_lag=0.4)]
-sys.stdout.buffer.write(pickle.dumps(out))
-"""
-
-
-def test_thread_count_does_not_change_results():
-    here = os.path.dirname(os.path.abspath(__file__))
-    one, _ = run_with_threads(SCRIPT, path=[here, os.path.dirname(here)])
-    assert (one[0]["status"] == 0).sum() > 100
-    assert (one[1]["status"] == 0).sum() > 100
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")

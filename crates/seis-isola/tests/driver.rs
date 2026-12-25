@@ -3,6 +3,7 @@
 use approx::assert_abs_diff_eq;
 use ndarray::{Array1, Array2, Array3, Array5, ArrayView5, s};
 use seis_isola::{Arrays, Elementary, Inputs, IsolaError, Kind, Mode, Motion, Params, Result, run};
+use seis_testsupport::on_threads;
 
 const NS: usize = 4;
 const N: usize = 256;
@@ -229,11 +230,9 @@ fn chunks_and_threads_change_nothing() {
     let whole = run(&setup.inputs(), &mut Arrays(g.view()), &p).unwrap();
     let chunked = run(&setup.inputs(), &mut Chunked(g.clone()), &p).unwrap();
     assert_eq!(text(&whole), text(&chunked));
-    let one = rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .unwrap();
-    let single = one.install(|| run(&setup.inputs(), &mut Arrays(g.view()), &p).unwrap());
+    let single = on_threads(1, || {
+        run(&setup.inputs(), &mut Arrays(g.view()), &p).unwrap()
+    });
     assert_eq!(text(&whole), text(&single));
     // other seeds, other draws
     let other = run(
@@ -473,15 +472,19 @@ fn rejects_bad_inputs() {
 fn limits() {
     let g = elements(1);
     let setup = Setup::new(records(&g, 0, TRUTH, 3, 0.0));
-    // replicates times trial sources, before any is computed
-    let p = Params {
-        n_bootstrap: 100_000,
-        ..params()
-    };
-    assert!(matches!(
-        run(&setup.inputs(), &mut Many, &p),
-        Err(IsolaError::TooLarge(_))
-    ));
+    // trial sources times time shifts, and replicates times trial sources,
+    // before any is computed
+    for (time_shift, why) in [([0.0, 2.0], "sources times"), ([0.0; 2], "n_bootstrap")] {
+        let p = Params {
+            time_shift,
+            n_bootstrap: 100_000,
+            ..params()
+        };
+        assert!(matches!(
+            run(&setup.inputs(), &mut Many, &p),
+            Err(IsolaError::Invalid(m)) if m.contains(why)
+        ));
+    }
     assert!(
         run(
             &setup.inputs(),

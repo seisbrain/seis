@@ -1280,6 +1280,7 @@ pub fn simulate(
 mod tests {
     use super::*;
     use approx::assert_relative_eq;
+    use seis_testsupport::on_threads;
 
     /// The corners of a region of about 440 by 440 km across the antimeridian.
     const CORNERS: [[f64; 2]; 4] = [[40.0, 177.5], [40.0, 182.5], [44.0, 182.5], [44.0, 177.5]];
@@ -1961,8 +1962,7 @@ mod tests {
         let catalog = Catalog::new(&MODEL, 4);
         let fit = catalog.fit();
         for threads in [1, 3] {
-            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
-            let other = pool.build().unwrap().install(|| catalog.fit());
+            let other = on_threads(threads, || catalog.fit());
             assert_eq!(format!("{fit:?}"), format!("{other:?}"));
         }
         let n = catalog.time.len();

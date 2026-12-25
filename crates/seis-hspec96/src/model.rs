@@ -52,7 +52,7 @@ impl Model {
     pub fn validate(&self) -> Result<(), Error> {
         let n = self.top.len();
         if n == 0 {
-            return Err(Error::Model("the model needs at least one layer".into()));
+            return Err(Error::Input("the model needs at least one layer".into()));
         }
         let lens = [
             self.vp.len(),
@@ -62,37 +62,37 @@ impl Model {
             self.qs.len(),
         ];
         if lens.iter().any(|&l| l != n) {
-            return Err(Error::Model(
+            return Err(Error::Input(
                 "top, vp, vs, density, qp and qs must have the same length".into(),
             ));
         }
         for i in 0..n {
             let (vp, vs) = (self.vp[i], self.vs[i]);
             if !self.top[i].is_finite() {
-                return Err(Error::Model("layer tops must be finite".into()));
+                return Err(Error::Input("layer tops must be finite".into()));
             }
             if i > 0 && self.top[i] <= self.top[i - 1] {
-                return Err(Error::Model(
+                return Err(Error::Input(
                     "layer tops must be strictly increasing".into(),
                 ));
             }
             if !(vp.is_finite() && vp > 0.0) {
-                return Err(Error::Model("vp must be finite and positive".into()));
+                return Err(Error::Input("vp must be finite and positive".into()));
             }
             if !(vs.is_finite() && vs < vp) {
-                return Err(Error::Model("vs must be finite and smaller than vp".into()));
+                return Err(Error::Input("vs must be finite and smaller than vp".into()));
             }
             if vs <= 1.0e-4 * vp {
-                return Err(Error::Model(
+                return Err(Error::Input(
                     "fluid layers (vs = 0) are not supported yet".into(),
                 ));
             }
             let rho = self.density[i];
             if !(rho.is_finite() && rho > 0.0) {
-                return Err(Error::Model("density must be finite and positive".into()));
+                return Err(Error::Input("density must be finite and positive".into()));
             }
             if !(self.qp[i] > 0.0 && self.qs[i] > 0.0) {
-                return Err(Error::Model(
+                return Err(Error::Input(
                     "qp and qs must be positive (infinity for no attenuation)".into(),
                 ));
             }

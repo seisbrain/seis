@@ -14,6 +14,7 @@ seis-check = { path = "../seis-check" }
 seis-core = { path = "../seis-core" }
 
 [dev-dependencies]
+seis-testsupport = { path = "../seis-testsupport" }
 approx.workspace = true
 proptest.workspace = true
 

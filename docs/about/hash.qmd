@@ -92,7 +92,7 @@ The reference is `hash_seis`, a driver built from the unmodified HASH subroutine
 - **Takeoff tables** of HASH's five velocity models at 201 depths and 310 distances: 99 % within 0.002°; the few larger differences are where two ray branches arrive within single-precision rounding of each other.
 - **One-trial searches** (deterministic) on 40 synthetic events and the 24 events of `north1.phase`, with and without S/P ratios: the same observations and rays, and with `legacy` the same gaps and quality codes.
 - **Monte-Carlo runs**, whose random numbers differ: the rewrite's difference from the original is held to the original's own run-to-run noise (the original run twice with other random numbers).
-- **The catalog API** against `seis.test.reference.hash` on 24 synthetic events: with one trial and `legacy`, from given rays, from takeoff tables and with S/P ratios, identical grades, polarity counts and gaps and probabilities within 0.01 (0.02 with S/P ratios; 0.03 more for events with over 500 acceptable mechanisms, which the original samples); with 30 trials, a mean rotation from the true mechanism within 3° of the original's.
+- **The catalog API** against `seis.test.reference.hash` on 24 synthetic events: with one trial and `legacy`, from given rays, from takeoff tables and with S/P ratios, identical grades, polarity counts and gaps and probabilities within 0.01 (0.02 with S/P ratios; 0.03 more for events with over 500 acceptable mechanisms, which the original samples).
 
 Details and measured values: [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-hash/PORTING.md).
 

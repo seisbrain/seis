@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from functools import partial
 
 import numpy as np
 import pandas as pd
@@ -232,58 +231,33 @@ def relative_error(xyz, true_xyz):
 
 #: Any float, the non-finite values included.
 ANY_FLOAT = st.floats(allow_nan=True, allow_infinity=True, width=64)
-#: The values a seeded ``Draws`` takes for "any float".
-SPECIAL_FLOATS = (np.nan, np.inf, -np.inf, 0.0, -0.0, -1.0, 1e-300, 1e300, -1e300)
 
 
 class Draws(shared.Draws):
-    """:class:`shared.Draws` that also takes any iterable to choose from,
-    with any floats, arrays and optional keywords."""
-
-    def choice(self, items):
-        items = list(items)
-        if self.draw is not None:
-            return self.draw(st.sampled_from(items))
-        return items[int(self.rng.integers(len(items)))]
+    """:class:`shared.Draws` with any floats, arrays and optional keywords."""
 
     def any_real(self) -> float:
         """Any float (finite or not)."""
-        if self.draw is not None:
-            return self.draw(ANY_FLOAT)
-        if self.boolean():
-            return self.choice(SPECIAL_FLOATS)
-        return float(self.rng.normal(0.0, 1e3))
+        return self.draw(ANY_FLOAT)
 
     def reals(self, shape, lo: float, hi: float, dtype=np.float64) -> np.ndarray:
         """An array of floats in [lo, hi]."""
-        if self.draw is not None:
-            width = 32 if dtype == np.float32 else 64
-            return self.draw(
-                arrays(dtype, shape, elements=st.floats(lo, hi, width=width))
-            )
-        return self.rng.uniform(lo, hi, shape).astype(dtype)
+        width = 32 if dtype == np.float32 else 64
+        return self.draw(arrays(dtype, shape, elements=st.floats(lo, hi, width=width)))
 
     def any_reals(self, n: int) -> np.ndarray:
         """An array of any floats."""
-        if self.draw is not None:
-            return self.draw(arrays(np.float64, n, elements=ANY_FLOAT))
-        return np.array([self.any_real() for _ in range(n)], dtype=np.float64)
+        return self.draw(arrays(np.float64, n, elements=ANY_FLOAT))
 
     def integers(self, n: int, lo: int, hi: int) -> np.ndarray:
         """An int64 array of integers in [lo, hi]."""
-        if self.draw is not None:
-            return self.draw(arrays(np.int64, n, elements=st.integers(lo, hi)))
-        return self.rng.integers(lo, hi, n, endpoint=True, dtype=np.int64)
+        return self.draw(arrays(np.int64, n, elements=st.integers(lo, hi)))
 
     def options(self, builders: dict) -> dict:
         """Each optional keyword included or not (``fixed_dictionaries``
         with only optional keys); ``builders`` map names to functions of
         this object."""
         return {k: make(self) for k, make in builders.items() if self.boolean()}
-
-
-#: :func:`shared.seeded_cases` with the draws above.
-seeded_cases = partial(shared.seeded_cases, draws=Draws)
 
 
 def with_arrays(call, *args, **kwargs):

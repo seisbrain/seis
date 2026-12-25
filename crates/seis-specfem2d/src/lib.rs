@@ -44,15 +44,9 @@ pub enum Error {
     /// A value is not allowed.
     #[error(transparent)]
     Check(#[from] seis_check::CheckError),
-    /// The mesh cannot be.
+    /// An input or parameter is invalid; the message says which and why.
     #[error("{0}")]
-    Mesh(String),
-    /// A source or a receiver is where it cannot be.
-    #[error("{0}")]
-    Place(String),
-    /// Quality factors that no Zener bodies give.
-    #[error("{0}")]
-    Attenuation(String),
+    Input(String),
     /// The motion is not made of numbers any more.
     #[error("the motion is too large for numbers {0} s after the start; are the forces?")]
     TooLarge(String),

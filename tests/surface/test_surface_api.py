@@ -13,12 +13,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from seis._seis import surface as _surface
-from shared import (
-    Draws,
-    layers_dataset,
-    run_fuzz,
-    run_with_threads,
-)
+from shared import Draws, layers_dataset, run_fuzz
 
 from seis import io as sio
 from seis import surface
@@ -186,21 +181,6 @@ def test_outputs_are_the_arrays_of_rust(table):
             )
 
 
-def test_threads_change_nothing():
-    run_with_threads(
-        """
-import pickle, sys
-import numpy as np
-from seis import surface
-from seis.core import velocity
-model = velocity.layered_model([0.0, 3000.0, 30000.0], [5000.0, 6500.0, 8000.0],
-                               [2900.0, 3700.0, 4500.0], density=[2800.0] * 3)
-s = surface.sensitivity(model, np.linspace(0.5, 60.0, 200), n_modes=4)
-sys.stdout.buffer.write(pickle.dumps({k: v.to_numpy() for k, v in s.items()}))
-"""
-    )
-
-
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
 def test_runs_on_the_seis_pool():
     assert_runs_on_seis_pool(
@@ -218,8 +198,8 @@ def _case(d: Draws):
     n = d.integer(0, 5)
     odd = [np.nan, np.inf, 0.0, -1.0, 1e300]
 
-    def chance(p):
-        return d.real(0.0, 1.0) < p
+    def chance(p):  # (hypothesis draws small numbers more often)
+        return d.real(0.0, 1.0) > 1.0 - p
 
     def column(low, high, size):
         values = np.array([d.real(low, high) for _ in range(size)])
@@ -244,7 +224,7 @@ def _case(d: Draws):
     return columns, periods, keywords
 
 
-def _check(case) -> bool:
+def _check(case) -> None:
     columns, periods, keywords = case
     out = _surface.sensitivity(*columns, periods, **keywords)
     c, u = out["phase_velocity"], out["group_velocity"]
@@ -257,9 +237,7 @@ def _check(case) -> bool:
         assert np.isfinite(values[exists]).all(), name
     # a mode exists only where the ones below it do
     assert (exists[1:] <= exists[:-1]).all()
-    return True
 
 
-@pytest.mark.parametrize("sampled", [True, False])
-def test_any_input_gives_modes_or_a_value_error(sampled):
-    run_fuzz(_case, _check, (0.35, 0.95), sampled=sampled)
+def test_any_input_gives_modes_or_a_value_error():
+    run_fuzz(_case, _check)

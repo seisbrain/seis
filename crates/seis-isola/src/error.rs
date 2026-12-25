@@ -3,15 +3,9 @@
 /// What went wrong.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum IsolaError {
-    /// An input or parameter is out of range or inconsistent.
+    /// An input or parameter is invalid; the message says which and why.
     #[error("{0}")]
     Invalid(String),
-    /// A data covariance matrix could not be built or factored.
-    #[error("{0}")]
-    Covariance(String),
-    /// The request needs more memory than the limits allow.
-    #[error("{0}")]
-    TooLarge(String),
 }
 
 impl From<seis_check::CheckError> for IsolaError {

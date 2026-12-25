@@ -216,7 +216,7 @@ fn bad_requests_are_refused() {
     };
     let params = Params::default();
     let refuse = |req: &Request, p: &Params, m: &Model, what: &str| match compute(m, req, p) {
-        Err(Error::Input(msg)) | Err(Error::Model(msg)) => {
+        Err(Error::Input(msg)) => {
             assert!(msg.contains(what), "{msg:?} lacks {what:?}")
         }
         Ok(_) => panic!("accepted: {what}"),

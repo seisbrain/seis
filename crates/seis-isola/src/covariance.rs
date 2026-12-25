@@ -480,20 +480,20 @@ pub fn station(
     n: usize,
 ) -> Result<[Operator; 3]> {
     if n == 0 || settings.window_samples == 0 {
-        return Err(IsolaError::Covariance(
+        return Err(IsolaError::Invalid(
             "a covariance needs one or more samples and a moving window of one or more".into(),
         ));
     }
     let reg = settings.regularization;
     if !(reg.is_finite() && reg >= 0.0) {
-        return Err(IsolaError::Covariance(format!(
+        return Err(IsolaError::Invalid(format!(
             "a covariance needs a non-negative finite regularization, not {reg}"
         )));
     }
     for c in (0..3).filter(|&c| used[c]) {
         let m = records[c].len();
         if m == 0 || (settings.kind.from_residual() && m != n) {
-            return Err(IsolaError::Covariance(format!(
+            return Err(IsolaError::Invalid(format!(
                 "a component's record has {m} samples; the covariance needs {} samples",
                 if settings.kind.from_residual() {
                     format!("{n}")
@@ -516,7 +516,7 @@ pub fn station(
         .flatten()
         .fold(0.0f64, |m, s| m.max(s.max_variance()));
     if top.is_nan() || top <= 0.0 {
-        return Err(IsolaError::Covariance(
+        return Err(IsolaError::Invalid(
             "a station's residual (or noise) is zero: its covariance cannot be estimated".into(),
         ));
     }
@@ -543,7 +543,7 @@ pub fn station(
 
 fn factor(n: usize, a: impl Fn(usize, usize) -> f64, eps: f64) -> Result<Cholesky> {
     Cholesky::new(n, |i, j| if i == j { a(i, j) + eps } else { a(i, j) }).ok_or_else(|| {
-        IsolaError::Covariance(
+        IsolaError::Invalid(
             "a data covariance matrix is not positive definite; raise the regularization".into(),
         )
     })
@@ -562,7 +562,7 @@ pub fn stations(
         .saturating_mul(row(n))
         .saturating_mul(std::mem::size_of::<f64>());
     if settings.kind != Kind::None && bytes > MAX_COVARIANCE_BYTES {
-        return Err(IsolaError::TooLarge(format!(
+        return Err(IsolaError::Invalid(format!(
             "the covariance matrices of {count} components of {n} samples need {bytes} bytes, \
              more than {MAX_COVARIANCE_BYTES}; use fewer samples or components"
         )));
@@ -872,12 +872,12 @@ mod tests {
         let s = settings(Kind::Toeplitz);
         assert!(matches!(
             station(&s, [&zero, &zero, &zero], [true; 3], n),
-            Err(IsolaError::Covariance(_))
+            Err(IsolaError::Invalid(m)) if m.contains("is zero")
         ));
         // a singular matrix without regularization
         assert!(matches!(
             factor(2, |_, _| 1.0, 0.0),
-            Err(IsolaError::Covariance(_))
+            Err(IsolaError::Invalid(m)) if m.contains("positive definite")
         ));
         assert!(factor(2, |_, _| 1.0, 0.1).is_ok());
         // a flat nonstationary residual
@@ -923,7 +923,7 @@ mod tests {
         let recs = vec![[vec![], vec![], vec![]]; 3];
         assert!(matches!(
             stations(&settings(Kind::Toeplitz), &recs, &used, big),
-            Err(IsolaError::TooLarge(_))
+            Err(IsolaError::Invalid(m)) if m.contains("bytes")
         ));
         assert!(Kind::Toeplitz.from_residual() && !Kind::Noise.from_residual());
     }

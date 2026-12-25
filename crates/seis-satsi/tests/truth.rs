@@ -246,10 +246,7 @@ fn threads_change_nothing_and_the_seed_does() {
         n_iterations: 3,
         ..params(64)
     };
-    let on = |threads: usize, params: &Params| {
-        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
-        pool.build().unwrap().install(|| group.run(params))
-    };
+    let on = |threads: usize, params: &Params| on_threads(threads, || group.run(params));
     let one = on(1, &params);
     assert_eq!(one, on(5, &params));
     let seed = Params { seed: 1, ..params };
@@ -752,9 +749,7 @@ fn threads_and_the_order_of_neighbours_change_nothing() {
         ..params(40)
     };
     let on = |threads: usize, neighbors: &Array2<i64>| {
-        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
-        let run = || row.run_with(neighbors.view(), None, &params);
-        pool.build().unwrap().install(run)
+        on_threads(threads, || row.run_with(neighbors.view(), None, &params))
     };
     let one = on(1, &row.neighbors);
     assert_eq!(one, on(5, &row.neighbors));

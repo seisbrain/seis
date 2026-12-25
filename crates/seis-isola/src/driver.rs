@@ -389,7 +389,7 @@ fn time_shifts(p: &Params, dt: f64, n: usize) -> Result<Vec<i64>> {
     let (lo, hi) = (lo as i64, hi as i64);
     let count = ((hi - lo) / step + 1) as usize;
     if count > MAX_SHIFTS {
-        return Err(IsolaError::TooLarge(format!(
+        return Err(IsolaError::Invalid(format!(
             "{count} time shifts are more than {MAX_SHIFTS}; use a larger step"
         )));
     }
@@ -460,13 +460,13 @@ pub fn run(inp: &Inputs<'_>, source: &mut dyn Elementary, p: &Params) -> Result<
     }
     let cells = np.saturating_mul(nt);
     if cells > MAX_CELLS {
-        return Err(IsolaError::TooLarge(format!(
+        return Err(IsolaError::Invalid(format!(
             "{np} trial sources times {nt} time shifts are more than {MAX_CELLS}"
         )));
     }
     let kept = p.n_bootstrap.saturating_mul(np);
     if kept > MAX_KEPT {
-        return Err(IsolaError::TooLarge(format!(
+        return Err(IsolaError::Invalid(format!(
             "n_bootstrap ({}) times {np} trial sources is more than {MAX_KEPT}",
             p.n_bootstrap
         )));

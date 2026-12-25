@@ -56,7 +56,7 @@ fn axis(values: &[f64], x: f64, method: Method, name: &str) -> Result<[(usize, f
     let (lo, hi) = (values[0], values[values.len() - 1]);
     let tol = 1e-9 * (hi - lo).abs().max(x.abs()).max(1.0);
     if !x.is_finite() || x < lo - tol || x > hi + tol {
-        return Err(GreensError::OutOfRange(format!(
+        return Err(GreensError::Invalid(format!(
             "{name} {x} is outside the store ({lo} to {hi})"
         )));
     }
@@ -148,7 +148,7 @@ mod tests {
     #[test]
     fn out_of_range() {
         let e = corners([&SD, &RD, &D], [500.0, 0.0, 0.0], Method::Linear).unwrap_err();
-        assert!(matches!(e, GreensError::OutOfRange(m) if m.contains("source_depth")));
+        assert!(matches!(e, GreensError::Invalid(m) if m.contains("source_depth")));
         assert!(corners([&SD, &RD, &D], [1000.0, 1.0, 0.0], Method::Linear).is_err());
         assert!(corners([&SD, &RD, &D], [1000.0, 0.0, f64::NAN], Method::Linear).is_err());
         // Within the tolerance of an end.

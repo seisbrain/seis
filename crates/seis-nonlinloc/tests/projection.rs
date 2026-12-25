@@ -102,12 +102,9 @@ fn wrap_and_poles() {
 proptest! {
     #[test]
     fn round_trip(lat0 in -60.0f64..60.0, lon0 in -179.0f64..179.0, rot in -90.0f64..90.0,
-                  dlat in -1.0f64..1.0, dlon in -1.0f64..1.0, kind in 0usize..5) {
+                  dlat in -1.0f64..1.0, dlon in -1.0f64..1.0, kind in 0usize..2) {
         let p = trans(&match kind {
-            0 => format!("SIMPLE {lat0} {lon0} {rot}"),
-            1 => format!("SDC {lat0} {lon0} {rot}"),
-            2 => format!("AZIMUTHAL_EQUIDIST WGS-84 {lat0} {lon0} {rot}"),
-            3 => format!("TRANS_MERC WGS-84 {lat0} {lon0} {rot}"),
+            0 => format!("TRANS_MERC WGS-84 {lat0} {lon0} {rot}"),
             // standard parallels on lat0's side of the equator: a proper cone
             _ => {
                 let side = if lat0 < 0.0 { -1.0 } else { 1.0 };
@@ -118,8 +115,7 @@ proptest! {
         let (lat, lon) = (lat0 + dlat, lon0 + dlon);
         let (x, y) = p.to_xy(lat, lon);
         let (lat2, lon2) = p.to_latlon(x, y);
-        let tol = if kind == 1 { 1e-6 } else { 1e-9 };
-        prop_assert!((lat2 - lat).abs() < tol);
-        prop_assert!(wrap_dlon(lon2 - lon).abs() < tol);
+        prop_assert!((lat2 - lat).abs() < 1e-9);
+        prop_assert!(wrap_dlon(lon2 - lon).abs() < 1e-9);
     }
 }

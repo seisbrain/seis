@@ -21,7 +21,7 @@ from seis.associate import octo, real
 from seis.core import channel_table, to_tables
 from seis.core.select import first_picks, phase_picks, rejected
 from seis.examples import make_source
-from seis.locate import hypodd, hypoinverse, nonlinloc
+from seis.locate import growclust, hypodd, hypoinverse, nonlinloc
 from seis.source.hash import _catalog as hash_inputs
 from seis.warnings import (
     AdjustedWarning,
@@ -86,6 +86,11 @@ def _ph2dt(d, t):
 
 def _catalog_times(d, t):
     return locate.catalog_differential_times(t, max_separation=50000.0)
+
+
+def _relocated(program, d, t, stations, **kw):
+    kw["differential_times"] = _catalog_times(d, t)
+    return program.relocate(t, stations, d.model, **kw).catalog.origins
 
 
 def _correlation_times(d, t):
@@ -277,9 +282,15 @@ def test_first_picks_keeps_order_and_index(data):
             first_picks(pd.concat([twice, more]))
 
 
+#: Limits of GrowClust that the two events are within.
+_FAR = dict.fromkeys(("distmax", "distmax2", "hshiftmax", "vshiftmax"), 5e4)
+
+
 @pytest.mark.parametrize(
     "run",
     [
+        lambda d, t, s: _relocated(growclust, d, t, s, fill_cc=1.0, settings=_FAR),
+        lambda d, t, s: _relocated(hypodd, d, t, s, min_obs=4),
         lambda d, t, s: hypoinverse.locate(t, s, d.model).catalog.origins,
         lambda d, t, s: nonlinloc.locate(t, s, d.model, depth_max=3e4).catalog.origins,
         lambda d, t, s: octo.associate(t.picks, s, d.model).catalog.origins,
@@ -291,7 +302,16 @@ def test_first_picks_keeps_order_and_index(data):
         lambda d, t, s: taup.travel_times(t, s, phases=("p", "P")),
         lambda d, t, s: _local_magnitudes(d, t, s),
     ],
-    ids=["hypoinverse", "nonlinloc", "octo", "real", "taup", "source"],
+    ids=[
+        "growclust",
+        "hypodd",
+        "hypoinverse",
+        "nonlinloc",
+        "octo",
+        "real",
+        "taup",
+        "source",
+    ],
 )
 def test_stations_without_an_elevation_are_at_sea_level(data, run):
     """The programs that located with an elevation of 0 do so without one;

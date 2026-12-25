@@ -1,5 +1,4 @@
-"""The seis._seis.taup binding: zero copy, fuzzing, thread-count
-determinism."""
+"""The seis._seis.taup binding: zero copy and fuzzing."""
 
 from __future__ import annotations
 
@@ -11,7 +10,6 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from seis._seis import common as _common
 from seis._seis import taup as _taup
-from shared import run_with_threads
 
 MODEL = _taup.Model.builtin("iasp91")
 
@@ -121,22 +119,3 @@ def test_fuzz_model_files(text):
     for parse in (_taup.parse_nd, _taup.parse_tvel):
         with contextlib.suppress(ValueError):
             parse(text)
-
-
-def test_thread_count_determinism():
-    script = """
-import pickle, sys
-import numpy as np
-from seis._seis import taup
-m = taup.Model.builtin("ak135")
-sd = np.repeat([0.0, 10e3, 35e3, 410e3, 660e3], 40)
-d = np.tile(np.linspace(0.0, 2.0e7, 40), 5)
-out = m.travel_times(sd, d, np.zeros(200), ["ttall"])
-first = m.first_arrivals(np.linspace(0, 2e6, 50), np.linspace(0, 6e5, 13), 0.0, ["ttp"])
-text = ("phase", "purist_name", "skipped")
-r = {k: np.asarray(v) for k, v in out.items() if k not in text}
-r["phase"] = out["phase"].to_pylist()
-r.update({"first_" + k: v for k, v in first.items()})
-sys.stdout.buffer.write(pickle.dumps(r))
-"""
-    run_with_threads(script, threads=("1", "4", None))

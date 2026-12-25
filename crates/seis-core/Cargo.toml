@@ -16,5 +16,6 @@ ndarray.workspace = true
 rayon.workspace = true
 
 [dev-dependencies]
+seis-testsupport = { path = "../seis-testsupport" }
 proptest.workspace = true
 approx.workspace = true

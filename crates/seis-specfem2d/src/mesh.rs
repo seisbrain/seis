@@ -195,7 +195,7 @@ impl Mesh {
         let row = |k: usize| &corners[k * (nx + 1)..(k + 1) * (nx + 1)];
         // (turned by half a circle, no cell is folded, but every side is another)
         if row(0)[0][0] >= row(0)[nx][0] || row(0)[0][1] >= row(nz)[0][1] {
-            return Err(Error::Mesh(
+            return Err(Error::Input(
                 "the mesh must have its top row of corners above the bottom one and x must increase along a row"
                     .into(),
             ));
@@ -203,7 +203,7 @@ impl Mesh {
         let straight =
             (0..=nz).all(|k| row(k)[0][0] == row(0)[0][0] && row(k)[nx][0] == row(0)[nx][0]);
         if !straight || row(0).iter().any(|c| c[1] != row(0)[0][1]) {
-            return Err(Error::Mesh(
+            return Err(Error::Input(
                 "the sides of the mesh must be vertical and its bottom flat".into(),
             ));
         }
@@ -222,7 +222,7 @@ impl Mesh {
                 let (p, j) = map(&c, xi, gamma);
                 let det = j[0] * j[3] - j[1] * j[2];
                 if det.is_nan() || det <= 0.0 {
-                    return Err(Error::Mesh(format!(
+                    return Err(Error::Input(format!(
                         "the cell at x = {:.6}, z = {:.6} m is folded or has no area",
                         p[0], p[1]
                     )));
@@ -575,7 +575,7 @@ mod tests {
             let mut c = square(1.0);
             c[corner] = [c[corner][0] + by[0], c[corner][1] + by[1]];
             let got = new(c, vec![0], ROCK);
-            assert!(matches!(got, Err(Error::Mesh(m)) if m.contains("must be vertical")));
+            assert!(matches!(got, Err(Error::Input(m)) if m.contains("must be vertical")));
         }
         assert!(new(square(-0.1), vec![0], ROCK).is_err());
         assert!(new(square(f64::NAN), vec![0], ROCK).is_err());

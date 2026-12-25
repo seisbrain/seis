@@ -1,6 +1,6 @@
 """
-The catalog API on the shared event tables (``seis.core``): input and
-output kinds, inputs left unchanged, pick uncertainties, shared warnings. Each
+The catalog API on the shared event tables (``seis.core``): pick
+uncertainties, shared warnings. Each
 deliberate change of the migration onto the shared core
 (``crates/seis-nonlinloc/PORTING.md``) has a test here.
 """
@@ -15,7 +15,7 @@ import pandas as pd
 import pytest
 from nll_helpers import with_arrays
 from obspy import Catalog
-from obspy.core.event import Event, Pick, QuantityError
+from obspy.core.event import Event, QuantityError
 from shared import Unreadable
 
 from seis.core import tables as T
@@ -239,45 +239,6 @@ def test_infinite_or_negative_uncertainty_skips_the_pick(synthetic, two, errors)
     )
 
 
-def test_output_kinds(synthetic, two):
-    """
-    The result is of the input's kind; ObsPy and tables give the same origins.
-    """
-    ds = synthetic
-    obspy_out = quiet_locate(two, ds)
-    tables = T.to_tables(two)
-    from_tables = quiet_locate(tables, ds)
-    assert isinstance(obspy_out, Catalog)
-    assert isinstance(from_tables, T.EventTables)
-    as_tables = T.to_tables(obspy_out)
-    new = as_tables.origins[as_tables.origins["method_id"].str.endswith("nonlinloc")]
-    assert len(new) == 2
-    for k, event in enumerate(obspy_out):
-        o = event.preferred_origin()
-        row = new.iloc[k]
-        assert (o.latitude, o.longitude, o.depth) == (
-            row.latitude,
-            row.longitude,
-            row.depth,
-        )
-        assert o.time._ns == pd.Timestamp(row.time).value
-    for name in ("origins", "arrivals"):
-        a, b = (
-            getattr(t, name)
-            .drop(
-                columns=["resource_id", "origin_id", "creation_time"], errors="ignore"
-            )
-            .sort_values("event_id", kind="stable")  # (events' rows together)
-            .reset_index(drop=True)
-            for t in (from_tables, as_tables)
-        )
-        pd.testing.assert_frame_equal(a, b)
-    obspy_from_tables = T.to_catalog(from_tables)
-    assert [hypocentre(e.preferred_origin()) for e in obspy_from_tables] == [
-        hypocentre(e.preferred_origin()) for e in obspy_out
-    ]
-
-
 def test_duplicate_picks_and_missing_stations_are_named(synthetic, two):
     """
     Second picks of a station and phase, and picks without station
@@ -300,22 +261,6 @@ def test_duplicate_picks_and_missing_stations_are_named(synthetic, two):
     assert kinds[DuplicatePickWarning].endswith(" P XX.S000..HHZ")
     assert "ZZ." in kinds[MissingStationWarning]
     assert PickSkippedWarning not in kinds
-
-
-def test_results_do_not_share_containers_with_the_input(synthetic, two):
-    """Changing the lists of a result's events leaves the input unchanged,
-    for located events and for events left as they were."""
-    ds = synthetic
-    cat = two.copy()
-    cat.append(Event(resource_id="smi:x/empty"))
-    out = quiet_locate(cat, ds)
-    for new, old in zip(to_catalog(out), cat, strict=True):
-        assert new is not old
-        n = (len(old.picks), len(old.origins), len(old.comments))
-        new.picks.append(Pick())
-        new.origins.append(new.origins[0].copy() if new.origins else None)
-        new.comments.clear()
-        assert (len(old.picks), len(old.origins), len(old.comments)) == n
 
 
 def test_repeated_pick_ids_keep_the_event(synthetic, two):

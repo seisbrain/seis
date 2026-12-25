@@ -718,6 +718,7 @@ mod tests {
     use crate::spectrum::spectrum;
     use crate::units::Unit;
     use rustfft::FftPlanner;
+    use seis_testsupport::on_threads;
     use seis_waveform::window::cosine_taper;
 
     fn sensor(gain: f64, corner: f64) -> Stage {
@@ -912,12 +913,10 @@ mod tests {
         let mut serial = base.clone();
         remove_response(&responses, &traces, &mut serial, &o, false).unwrap();
         for threads in [1, 2, 5] {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build()
-                .unwrap();
             let mut par = base.clone();
-            pool.install(|| remove_response(&responses, &traces, &mut par, &o, true).unwrap());
+            on_threads(threads, || {
+                remove_response(&responses, &traces, &mut par, &o, true).unwrap()
+            });
             assert_eq!(par, serial, "{threads} threads");
         }
         // The traces reversed and the responses rotated: the same results.

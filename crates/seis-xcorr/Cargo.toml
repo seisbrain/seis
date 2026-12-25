@@ -16,5 +16,6 @@ seis-slopes = { path = "../seis-slopes" }
 thiserror.workspace = true
 
 [dev-dependencies]
+seis-testsupport = { path = "../seis-testsupport" }
 approx.workspace = true
 proptest.workspace = true

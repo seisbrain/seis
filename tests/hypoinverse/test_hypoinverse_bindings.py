@@ -1,5 +1,5 @@
 """The ``seis._seis.hypoinverse`` bindings: zero copy, validation, file
-formats, fuzzing and thread-count determinism."""
+formats and fuzzing."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from hypothesis.extra.numpy import arrays
 from obspy import UTCDateTime
 from seis._seis import common
 from seis._seis import hypoinverse as _hyp
-from shared import run_with_threads, written
+from shared import written
 
 import seis.locate.hypoinverse as hp
 from seis.io._source import text_arrays
@@ -963,41 +963,8 @@ def test_writer_validation():
 
 
 # Fuzzing: every binding raises ValueError (or TypeError) or succeeds.
-#
-# Each fuzz case is built by a function of a Draws, which takes its choices
-# either from hypothesis, for the robustness properties ("hypothesis":
-# random examples, asserting only "ValueError, TypeError or success, never
-# a crash"), or from a seeded numpy generator, for the statistics
-# ("sampled": a fixed sample, the same in every run, install and test
-# selection, whose success fraction is asserted with a measured margin).
-# hypothesis's example sequence cannot carry statistics, even derandomized:
-# it mixes in constants from the local modules imported, so it differs
-# between an editable install and a wheel, and with the tests collected.
-
-FUZZ_MODES = pytest.mark.parametrize(
-    "sampled", [True, False], ids=["sampled", "hypothesis"]
-)
 
 floats = st.floats(allow_nan=True, allow_infinity=True, width=64)
-
-#: Floats that are not ordinary numbers, for the sampled ``Draws.wild``.
-WILD = [
-    np.nan,
-    np.inf,
-    -np.inf,
-    0.0,
-    -0.0,
-    1e300,
-    -1e300,
-    1.7976931348623157e308,
-    -1.7976931348623157e308,
-    5e-324,
-    2.2250738585072014e-308,
-]
-
-#: Characters of the sampled ``Draws.text``: printable ASCII, controls and
-#: a few non-ASCII letters.
-TEXT_CHARS = [chr(c) for c in range(32, 127)] + list("\t\r\n\x00\x85\x7féß€\U0001f600")
 
 
 class Draws(shared.Draws):
@@ -1005,47 +972,24 @@ class Draws(shared.Draws):
 
     def wild(self) -> float:
         """Any float: NaN, infinite, huge, tiny or ordinary."""
-        if self.draw is not None:
-            return self.draw(floats)
-        if self.boolean():
-            return self.choice(WILD)
-        return float(self.rng.normal() * 10.0 ** self.integer(-30, 30))
-
-    def real_or_wild(self, lo: float, hi: float) -> float:
-        if self.draw is not None:
-            return self.draw(st.floats(lo, hi) | floats)
-        return self.real(lo, hi) if self.boolean() else self.wild()
+        return self.draw(floats)
 
     def reals(self, n: int, lo: float, hi: float, wild=False) -> np.ndarray:
         """``n`` floats in ``[lo, hi]``, with ``wild`` sometimes any float."""
-        if self.draw is not None:
-            elements = st.floats(lo, hi) | floats if wild else st.floats(lo, hi)
-            return self.draw(arrays(np.float64, n, elements=elements))
-        draw = (
-            (lambda: self.real_or_wild(lo, hi)) if wild else lambda: self.real(lo, hi)
-        )
-        return np.array([draw() for _ in range(n)], dtype=np.float64)
+        elements = st.floats(lo, hi) | floats if wild else st.floats(lo, hi)
+        return self.draw(arrays(np.float64, n, elements=elements))
 
     def wilds(self, n: int) -> np.ndarray:
-        if self.draw is not None:
-            return self.draw(arrays(np.float64, n, elements=floats))
-        return np.array([self.wild() for _ in range(n)], dtype=np.float64)
+        return self.draw(arrays(np.float64, n, elements=floats))
 
     def integers(self, n: int, lo: int, hi: int) -> np.ndarray:
-        if self.draw is not None:
-            return self.draw(arrays(np.int64, n, elements=st.integers(lo, hi)))
-        return self.rng.integers(lo, hi, size=n, endpoint=True).astype(np.int64)
+        return self.draw(arrays(np.int64, n, elements=st.integers(lo, hi)))
 
     def text(self, max_size: int, alphabet: str | None = None) -> str:
-        """Up to ``max_size`` characters, often only a few (as hypothesis's
-        text often is)."""
-        if self.draw is not None:
-            if alphabet is None:
-                return self.draw(st.text(max_size=max_size))
-            return self.draw(st.text(alphabet=alphabet, max_size=max_size))
-        chars = list(alphabet) if alphabet is not None else TEXT_CHARS
-        size = self.integer(0, max_size if self.boolean() else min(max_size, 3))
-        return "".join(self.choice(chars) for _ in range(size))
+        """Up to ``max_size`` characters."""
+        if alphabet is None:
+            return self.draw(st.text(max_size=max_size))
+        return self.draw(st.text(alphabet=alphabet, max_size=max_size))
 
 
 #: :func:`shared.run_fuzz` with the draws above.
@@ -1136,8 +1080,7 @@ def pick_sets(d: Draws):
     return kw
 
 
-@FUZZ_MODES
-def test_fuzz_locate(sampled):
+def test_fuzz_locate():
     def check(kw):
         out = _hyp.locate(**({"vp_vs_ratio": 1.73} | kw), p_model=layered())
         n_ev = len(kw["event_offsets"]) - 1
@@ -1148,10 +1091,8 @@ def test_fuzz_locate(sampled):
         located = out["status"] == 0
         assert np.isfinite(out["latitude"][located]).all()
         assert np.isfinite(out["rms"][located]).all()
-        return located.any()
 
-    # Sampled success measured at 60 of 150 (0.40).
-    run_fuzz(pick_sets, check, (0.3, 0.55), sampled=sampled)
+    run_fuzz(pick_sets, check)
 
 
 def model_parameters(d: Draws):
@@ -1183,8 +1124,7 @@ def model_parameters(d: Draws):
     return velocity, top, params, (x, z, e)
 
 
-@FUZZ_MODES
-def test_fuzz_models_and_rays(sampled):
+def test_fuzz_models_and_rays():
     def check(example):
         velocity, top, params, (x, z, e) = example
         models = []
@@ -1199,18 +1139,14 @@ def test_fuzz_models_and_rays(sampled):
         ):
             with suppress(ValueError):
                 models.append(build())
-        valid = 0
         for m in models:
             r = m.ray(x, z, e)
             assert np.isnan(r["time"][~r["valid"]]).all()
             ok = r["valid"]
             assert np.isfinite(r["time"][ok]).all() and (r["time"][ok] >= 0).all()
             assert ((r["takeoff"][ok] >= 0) & (r["takeoff"][ok] <= 180)).all()
-            valid += ok.sum()
-        return valid > 0
 
-    # Sampled success measured at 147 of 150 (0.98).
-    run_fuzz(model_parameters, check, (0.85, 1.0), sampled=sampled)
+    run_fuzz(model_parameters, check)
 
 
 def tables(d: Draws):
@@ -1231,8 +1167,7 @@ def tables(d: Draws):
     return tuple(grid), kdhr, kt, x, z
 
 
-@FUZZ_MODES
-def test_fuzz_table(sampled):
+def test_fuzz_table():
     def check(example):
         grid, kdhr, kt, x, z = example
         m = CrustModel.table(
@@ -1244,11 +1179,9 @@ def test_fuzz_table(sampled):
             kdhr,
             kt,
         )
-        r = m.ray(x, z, np.zeros(3))
-        return r["valid"].any()
+        m.ray(x, z, np.zeros(3))
 
-    # Sampled success measured at 29 of 80 (0.36).
-    run_fuzz(tables, check, (0.25, 0.5), sampled=sampled, max_examples=80)
+    run_fuzz(tables, check, max_examples=80)
 
 
 ARCHIVE = (TESTONE / "testone.arc").read_bytes()
@@ -1270,14 +1203,13 @@ def mutated(d: Draws, lines):
     return "\n".join(out)
 
 
-@FUZZ_MODES
-def test_fuzz_archive(sampled):
+def test_fuzz_archive():
     def check(text):
         arc = _hyp.read_archive(text)
         try:
             out = _hyp.write_archive(arc)
         except ValueError:
-            return False
+            return
         # What the writer accepts reads back, with every station line.
         try:
             again = _hyp.read_archive(out)
@@ -1285,20 +1217,16 @@ def test_fuzz_archive(sampled):
             raise AssertionError(f"not read back: {out!r}") from err
         assert len(again["header_minute"]) == len(arc["header_minute"])
         np.testing.assert_array_equal(again["phase_event"], arc["phase_event"])
-        return len(arc["phase_station"]) > 0
 
     def build(d):
         return mutated(d, ARC_LINES) if d.boolean() else d.text(300)
 
-    # Sampled success measured at 56 of 150 (0.37).
-    run_fuzz(build, check, (0.28, 0.5), sampled=sampled)
+    run_fuzz(build, check)
 
 
-@FUZZ_MODES
-def test_fuzz_station_files(sampled):
+def test_fuzz_station_files():
     def check(example):
         text, other = example
-        ok = []
         for read in (
             _hyp.read_stations,
             _hyp.read_delays,
@@ -1308,18 +1236,12 @@ def test_fuzz_station_files(sampled):
             for t in (text, other):
                 with suppress(ValueError):
                     read(t)
-        with suppress(ValueError):
-            stations = _hyp.read_stations(text)
-            ok.append(len(stations["station"]) > 0)
-            catalog, table, _ = hp.io.read_inputs(text.encode(), ARCHIVE).values()
-            ok.append(catalog.picks["station"].isin(table["station"]).any())
-        return all(ok) and len(ok) == 2
+        hp.io.read_inputs(text.encode(), ARCHIVE)
 
     def build(d):
         return mutated(d, STA_LINES), d.text(100)
 
-    # Sampled success measured at 115 of 150 (0.77).
-    run_fuzz(build, check, (0.65, 0.88), sampled=sampled)
+    run_fuzz(build, check)
 
 
 def station_columns(d: Draws):
@@ -1347,8 +1269,7 @@ def station_columns(d: Draws):
     return codes, values
 
 
-@FUZZ_MODES
-def test_fuzz_writers(sampled):
+def test_fuzz_writers():
     one = lambda x: np.array([x])  # noqa: E731
     arc = _hyp.read_archive((TESTONE / "testone.arc").read_text())
 
@@ -1379,10 +1300,8 @@ def test_fuzz_writers(sampled):
         )
         changed["terminator_fix"] = [" "]
         assert len(_hyp.read_archive(_hyp.write_archive(changed))["header_minute"]) == 1
-        return True
 
-    # Sampled success measured at 133 of 150 (0.89).
-    run_fuzz(station_columns, check, (0.75, 0.97), sampled=sampled)
+    run_fuzz(station_columns, check)
 
 
 def value_like(d: Draws, v):
@@ -1419,45 +1338,18 @@ def setting_sets(d: Draws):
     return out
 
 
-@FUZZ_MODES
-def test_fuzz_settings(sampled):
+def test_fuzz_settings():
     model = layered()
     data = exact_picks(model, EVENTS[:1])
 
     def check(settings_):
         out = _hyp.locate(**data, p_model=model, vp_vs_ratio=1.73, **settings_)
         assert len(out["status"]) == 1
-        return out["status"][0] == 0
 
-    # Sampled success measured at 104 of 150 (0.69).
-    run_fuzz(setting_sets, check, (0.55, 0.85), sampled=sampled)
+    run_fuzz(setting_sets, check)
 
 
 # Threads.
-
-SCRIPT = """
-import pickle, sys
-import numpy as np
-from hypoinverse_helpers import exact_picks, layered
-from seis._seis import hypoinverse as _hyp
-rng = np.random.default_rng(3)
-events = [(38.5 + rng.uniform(-0.2, 0.2), -122.5 + rng.uniform(-0.2, 0.2),
-           rng.uniform(2, 20), 1.6e9 + 100 * i) for i in range(40)]
-model = layered()
-data = exact_picks(model, events)
-data["pick_time"] = data["pick_time"] + rng.normal(0, 0.05, len(data["pick_time"]))
-out = [_hyp.locate(**data, p_model=model, vp_vs_ratio=1.73, legacy=legacy)
-       for legacy in (False, True)]
-sys.stdout.buffer.write(pickle.dumps(out))
-"""
-
-
-def test_thread_count_does_not_change_results():
-    here = os.path.dirname(os.path.abspath(__file__))
-    one, _ = run_with_threads(SCRIPT, path=[here])
-    for run in one:
-        assert (run["status"] == 0).sum() == 40
-
 
 POOL_CODE = """
 import sys

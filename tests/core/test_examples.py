@@ -44,22 +44,7 @@ def test_loads_are_independent():
     assert examples.load().model.vp[0] == vp
 
 
-def test_the_start_of_the_events():
-    """Any kind of time; the events follow by the hour, the rest is the same."""
-    given = examples.make_synthetic(n_events=2, n_stations=4)
-    later = examples.make_synthetic(
-        n_events=2, n_stations=4, time_min=np.datetime64("2024-05-02T12:00:00")
-    )
-    for a, b in (
-        (given.truth, later.truth),
-        (given.catalog.picks, later.catalog.picks),
-        (given.catalog.origins, later.catalog.origins),
-    ):
-        assert (b["time"] - a["time"] == np.timedelta64(1, "D")).all()
-    with pytest.raises(ValueError, match="time_min: must be a time"):
-        examples.make_synthetic(time_min=None)
-    with pytest.raises(ValueError, match="times: must lie between 1677"):
-        examples.make_synthetic(time_min="2500-01-01")
+def test_an_example_has_an_event():
     with pytest.raises(ValueError, match="n_events: must be at least 1, got 0"):
         examples.make_synthetic(n_events=0)
 

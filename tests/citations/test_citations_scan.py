@@ -77,9 +77,10 @@ def test_marimo_cells_share_their_names(project):
     assert uses_of(project, "marimo_app.py") == found
 
 
-def test_scan_table(project):
+def test_scan_table(project, monkeypatch):
+    monkeypatch.chdir(project)
     with pytest.warns(FileSkippedWarning, match="2 files or cells") as record:
-        table = citations.scan(project, root=project)
+        table = citations.scan()
     message = str(record[0].message)
     assert "broken.py:3" in message and "notebook.ipynb[cell 3]:1" in message
     assert list(table.columns) == ["path", "cell", "line", "name", "key"]

@@ -73,7 +73,7 @@ The nearest neighbours are found by comparing all pairs, on all threads: 0.05 s 
 
 ### Deliberate differences
 
-1. **Kent's distribution** of the normals (from the package `sphere`) is replaced by the main axis of their orientation tensor and by the angle about it that holds `confidence_level` % of them. Its `kappa` and `beta` are cut to whole numbers there, and set to -999 and then to the largest in the catalog where the fit fails. Mean normals agree within the scatter of the samples.
+1. **Kent's distribution** of the normals (from the package `sphere`) is replaced by the main axis of their orientation tensor and by the angle about it that holds 95 % of them. Its `kappa` and `beta` are cut to whole numbers there, and set to -999 and then to the largest in the catalog where the fit fails. Mean normals agree within the scatter of the samples.
 2. **`min_events`** is 8 by default instead of 5; [the about page](../../docs/about/catalog.qmd) has the numbers.
 3. **Rounding.** The program rounds the mean location error to whole metres before it is squared for the smallest middle eigenvalue, and strike and dip to whole degrees. seis rounds nothing.
 4. **Times.** The program writes origin times with `%H:%H:%S`, so the minutes are lost, and compares differences cut to whole hours. seis takes seconds.

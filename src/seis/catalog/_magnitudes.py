@@ -30,8 +30,8 @@ DECLUSTER = {
     "windows": (),
 }
 
-#: The settings of `fault_planes()`; `event_planes()` has the first two.
-_PLANES = ("min_planarity", "confidence_level", "min_plane_fraction")
+#: The settings of `fault_planes()`; `event_planes()` has the first.
+_PLANES = ("min_planarity", "min_plane_fraction")
 
 _DEFAULTS = {
     **_catalog.COMPLETENESS_MAGNITUDE_DEFAULTS,
@@ -52,7 +52,7 @@ Their docstrings say what each one does.
 """
 
 #: The settings of `event_planes()`, and of `fault_planes()`.
-EVENT_PLANES = SETTINGS.part(_PLANES[:2])
+EVENT_PLANES = SETTINGS.part(_PLANES[:1])
 FAULT_PLANES = SETTINGS.part(_PLANES)
 
 

@@ -21,7 +21,6 @@ fuzz_target!(|data: &[u8]| {
         min_planarity: b.f64(0.0, 10.0),
         n_trials: b.below(12),
         seed: b.i64() as u64,
-        confidence_level: b.f64(0.0, 100.0),
     };
     let max_separation = b.f64(0.0, 2000.0);
     let odd = b.bool();

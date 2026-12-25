@@ -53,12 +53,11 @@ settings! { SimulationParams { max_magnitude, seed } }
 
 settings! { PlanesParams {
     max_time_separation, min_events, min_planarity, n_trials, seed,
-    confidence_level,
 } }
 
 settings! { FaultsParams {
     max_neighbors, max_separation, min_events, min_planarity, n_trials, min_plane_fraction, seed,
-    confidence_level, as_original,
+    as_original,
 } }
 
 /// The parameters that a function of ``seis.catalog`` reads of those it shares

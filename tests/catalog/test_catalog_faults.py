@@ -367,22 +367,13 @@ def test_options_are_checked_before_the_catalog_is_read():
     for name, value in {
         "min_planarity": np.nan,
         "min_plane_fraction": 0.0,
-        "confidence_level": 0.95,
     }.items():
         with pytest.raises(ValueError, match=f"^{name}: "):
             catalog.fault_planes(Unreadable(), settings={name: value})
 
 
-def test_levels():
+def test_no_event_has_another_in_reach():
     events = {"events": located(places()[0])}
-    low, exact, high = (
-        catalog.fault_planes(events, settings={"confidence_level": level}, **GIVEN)[0]
-        for level in (50.0, None, 99.99)
-    )
-    assert (low["normal_uncertainty"] < exact["normal_uncertainty"]).all()
-    assert (exact["normal_uncertainty"] < high["normal_uncertainty"]).all()
-    assert low.attrs["confidence_level"] == 50.0
-    # No event has another in reach.
     assert len(catalog.fault_planes(events, max_separation=1.0, **GIVEN)[0]) == 0
 
 

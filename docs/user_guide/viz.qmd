@@ -78,14 +78,16 @@ Curves that are computed, measured or picked, and the images that they are picke
 
 ```{python}
 #| fig-alt: "Phase and group velocity of Rayleigh waves from 1 to 40 s."
+import seis
 from seis import surface
-from seis.core import velocity
 
-model = velocity.layered_model(
-    [0.0, 5_000.0, 30_000.0], [5_500.0, 6_300.0, 8_100.0], [3_200.0, 3_600.0, 4_500.0],
+crust = seis.LayeredModel(
+    depth_min=[0.0, 5_000.0, 30_000.0],
+    vp=[5_500.0, 6_300.0, 8_100.0],
+    vs=[3_200.0, 3_600.0, 4_500.0],
     density=[2_600.0, 2_800.0, 3_300.0],
 )
-ax = viz.dispersion(surface.dispersion(model, np.geomspace(1.0, 40.0, 50)))
+ax = viz.dispersion(surface.dispersion(crust, np.geomspace(1.0, 40.0, 50)))
 ```
 
 To draw curves on their image, draw the image first and then the curves on the same axes ([example](surface.qmd#measure-curves-from-earthquakes)). `against="frequency"` and `units="m"` suit soil.

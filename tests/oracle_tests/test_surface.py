@@ -64,8 +64,9 @@ ORIGINALS = requires_reference("srfdis96", "srfdrr96", "srfdrl96")
 
 
 def layers(*rows) -> pd.DataFrame:
-    """A model of rows of depth, vp, vs and density."""
-    return pd.DataFrame(rows, columns=["depth", "vp", "vs", "density"], dtype=float)
+    """A model of rows of depth_min, vp, vs and density."""
+    names = ["depth_min", "vp", "vs", "density"]
+    return pd.DataFrame(rows, columns=names, dtype=float)
 
 
 MODELS = {
@@ -189,7 +190,7 @@ def test_where_the_originals_disagree_with_themselves():
     velocities = []
     for by in (200.0, -200.0):
         moved = model.copy()
-        moved.loc[2:, "depth"] += by
+        moved.loc[2:, "depth_min"] += by
         velocities.append(reference.sensitivity(moved, periods, **keywords))
     deeper, shallower = (arrays(v)["group_velocity"][0] for v in velocities)
     truth = (deeper - shallower) / 400.0
@@ -210,7 +211,7 @@ def test_disba(name, wave):
     import disba
 
     model, periods = MODELS[name], periods_of(name)
-    thickness = np.append(np.diff(model["depth"]), 0.0)
+    thickness = np.append(np.diff(model["depth_min"]), 0.0)
     columns = [v / 1000.0 for v in (thickness, model.vp, model.vs, model.density)]
     columns = [np.asarray(c, dtype=np.float64) for c in columns]
     got = arrays(surface.dispersion(model, periods, wave=wave, n_modes=3))

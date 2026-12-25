@@ -517,19 +517,18 @@ def _check_taup(data: _Data) -> str:
 
 
 def _check_surface(data: _Data) -> str:
-    from seis import Patch, surface
-    from seis.core import velocity
+    from seis import LayeredModel, Patch, surface
 
     # Rayleigh's own case: vp = sqrt(3) vs has c = sqrt(2 - 2 / sqrt(3)) vs
-    rock = velocity.layered_model(
-        [0.0], [np.sqrt(3.0) * 3000.0], [3000.0], density=[2700.0]
-    )
+    vp = np.sqrt(3.0) * 3000.0
+    rock = LayeredModel(depth_min=0.0, vp=vp, vs=3000.0, density=2700.0)
     [c, _] = surface.dispersion(rock, [10.0]).velocity
     off = abs(c / (3000.0 * np.sqrt(2.0 - 2.0 / np.sqrt(3.0))) - 1.0)
     _expect(off < 1e-9, f"Rayleigh wave of a half-space {off:.1e} off")
     # a crust's Love waves: mu1 s1 tan(k h s1) = mu2 s2
-    crust = velocity.layered_model(
-        [0.0, 3e4], [6200.0, 8100.0], [3500.0, 4600.0], density=[2700.0, 3300.0]
+    vs, density = np.array([3500.0, 4600.0]), [2700.0, 3300.0]
+    crust = LayeredModel(
+        depth_min=[0.0, 3e4], vp=[6200.0, 8100.0], vs=vs, density=density
     )
     love = surface.dispersion(crust, [5.0], wave="love", n_modes=3)
     c = love.velocity[love.velocity_type == "phase"].to_numpy()
@@ -543,9 +542,9 @@ def _check_surface(data: _Data) -> str:
     curves = surface.dispersion(crust, np.geomspace(4.0, 40.0, 10))
     curves = curves[curves.velocity_type == "phase"]
     curves = curves.assign(uncertainty=curves.velocity * 1e-4)
-    start = crust.assign(vs=crust.vs * 1.1)
-    found, _ = surface.invert_dispersion(curves, start, vp_rule="fixed")
-    off = float(np.abs(found.vs / crust.vs - 1.0).max())
+    start = crust.replace(vs=1.1 * vs)
+    found = surface.invert_dispersion(curves, start, vp_rule="fixed")
+    off = float(np.abs(found.layers.vs / vs - 1.0).max())
     _expect(off < 1e-4, f"S velocities from dispersion curves {off:.1e} off")
     # an impulse that comes over 900 km in 300 s does so at every period
     lags = {"time": np.arange(1200.0)}

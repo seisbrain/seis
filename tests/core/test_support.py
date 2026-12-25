@@ -441,9 +441,9 @@ class TestVelocity:
                 make()
         layered_model([0.0, 4.0], [20.0, 1500.0], [10.0, 500.0])
         # what takes the table without layered_model(), or Hypoinverse's own model
-        table = pd.DataFrame({"depth": [0.0], "vp": vp, "vs": vp / 2, "density": 2e3})
+        table = pd.DataFrame({"depth": [0.0], "vp": vp})
         with pytest.raises(ValueError, match=got) if refused else nullcontext():
-            dispersion(table, [1.0, 2.0])
+            velocity._layer_table(table, ["depth", "vp"], program="QSEIS")
         data = examples.make_synthetic(n_events=1)
         crust = hypo.CrustModel.layered(np.array([vp]), np.zeros(1))
         # (a CrustModel has no vp)
@@ -474,7 +474,7 @@ class TestVelocity:
                 table["depth"], table["vp"], table["vs"], density=rho
             ),
             lambda: greens.hspec96.compute(path, duration=20.0, **grid),
-            lambda: dispersion(table, [1.0, 2.0]),
+            lambda: dispersion(path, [1.0, 2.0]),
             lambda: greens.hspec96.compute(table, duration=20.0, **grid),
             lambda: greens.qseis.compute(table, duration=20.0, **grid),
             lambda: greens.wholespace.compute(**medium, **grid),

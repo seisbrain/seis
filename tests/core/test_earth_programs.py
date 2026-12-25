@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 
 import seis
-from seis import GradientModel, GridModel, LayeredModel, SectionModel, taup
+from seis import GradientModel, GridModel, LayeredModel, SectionModel, surface, taup
 from seis.core import earth
 
 FRAME = "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
@@ -24,7 +24,8 @@ MATERIAL = {
 #: Every program that takes the models by itself: how it is run with one. The others
 #: still take their models as they were, and only `earth.model_for()` is asked.
 RUNS = {
-    "TauP": lambda model: taup.travel_time_table(model, distance_max=5e3, depth_max=5e3)
+    "TauP": lambda m: taup.travel_time_table(m, distance_max=5e3, depth_max=5e3),
+    "seis.surface": lambda model: surface.dispersion(model, [10.0]),
 }
 
 
@@ -61,7 +62,7 @@ def refusal(program: str, kind: type, names, fluid: int | None) -> str | None:
     if missing := set(takes.needs) - set(names):
         words = [n for n in MATERIAL if n in missing]
         listed = ", ".join(words[:-1]) + " and " * (len(words) > 1) + words[-1]
-        return rf"{program} needs {listed}, which this model doesn't have: give \w+"
+        return rf"{program} needs {listed}, which this model doesn't have: add \w+"
     allowed = {"no": [], "on top": [0], "not on top": [1], "yes": [0, 1]}
     if fluid is not None and fluid not in allowed[takes.fluid]:
         return rf"{program} takes (no|a) fluid.*, and this model has one.*: \w+"
@@ -100,14 +101,13 @@ def test_it_runs_or_says_why_not(program):
         (
             "hspec96",
             made(LayeredModel, ["vp", "vs", "density"]),
-            "hspec96 needs qp and qs, which this model doesn't have: give "
-            "model.replace(qp=..., qs=...)",
+            "hspec96 needs qp and qs, which this model doesn't have: add them",
         ),
         (
             "Hypoinverse",
             made(LayeredModel, ["vp"]),
-            "Hypoinverse needs vs, which this model doesn't have: give "
-            "model.replace(vs=...) or vp_vs_ratio",
+            "Hypoinverse needs vs, which this model doesn't have: add it, or give "
+            "vp_vs_ratio",
         ),
         (
             "HASH",
@@ -124,8 +124,8 @@ def test_it_runs_or_says_why_not(program):
         (
             "SPECFEM2D",
             made(SectionModel, ["vp"]),
-            "SPECFEM2D needs vs and density, which this model doesn't have: give its "
-            "layers and bodies vs and density",
+            "SPECFEM2D needs vs and density, which this model doesn't have: add them "
+            "to its layers and bodies",
         ),
         (
             "NonLinLoc",

@@ -646,4 +646,4 @@ def test_layers_in_km(reader):
     silent(read, model.assign(depth=model["depth"] * 1000))
     silent(read, model[:1])
     # Soil is ordinary there.
-    silent(velocity._layer_table, model, ["depth", "vp"], program="seis.surface")
+    silent(velocity._layer_table, model, ["depth", "vp"], program="QSEIS")

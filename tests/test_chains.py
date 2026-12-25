@@ -22,8 +22,18 @@ import seis.locate.nonlinloc as nll
 import seis.source.hash as hash
 import seis.source.isola as isola
 import seis.waveform as wf
-from seis import catalog, detect, examples, greens, locate, pick, source, surface
-from seis.core import earth, geo, velocity
+from seis import (
+    LayeredModel,
+    catalog,
+    detect,
+    examples,
+    greens,
+    locate,
+    pick,
+    source,
+    surface,
+)
+from seis.core import earth, geo
 from seis.warnings import LocationFailedWarning
 
 #: No defaults of one program make another warn.
@@ -253,7 +263,8 @@ def test_noise_to_a_velocity_profile():
 
     def crust(vs):
         vp = earth.vp_from_vs(vs)
-        return velocity.layered_model(tops, vp, vs, density=earth.density_from_vp(vp))
+        density = earth.density_from_vp(vp)
+        return LayeredModel(depth_min=tops, vp=vp, vs=vs, density=density)
 
     def truth(periods, wave, kind):
         return curve(crust(vs), periods, kind, wave=wave)
@@ -265,11 +276,11 @@ def test_noise_to_a_velocity_profile():
         distance=300e3,
         velocity_model=start,
     )
-    model, fit = surface.invert_dispersion(curves, start)
-    assert model.attrs["converged"]
+    _, layers, fit = surface.invert_dispersion(curves, start)
+    assert layers.attrs["converged"]
     assert np.abs(fit["residual"]).max() < 10
     upper = tops < 30e3  # what waves of 6 to 30 s feel
-    np.testing.assert_allclose(model["vs"][upper], vs[upper], rtol=0.02)
+    np.testing.assert_allclose(layers["vs"][upper], vs[upper], rtol=0.02)
 
 
 def test_a_catalog_to_its_statistics():

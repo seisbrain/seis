@@ -11,9 +11,10 @@ import numpy as np
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
+from scipy.interpolate import interpn
 from seis._seis import common
 from seis._seis import hash as _hash
-from shared import SAMPLE_SEED, Draws, run_with_threads, slow
+from shared import SAMPLE_SEED, Draws, run_with_threads
 
 from seis.core import channel_table
 from seis.examples import make_synthetic, radiation
@@ -106,7 +107,7 @@ def test_inputs_reach_rust_without_copies(table):
     assert "_input_addresses" not in engine(**ev, n_trials=1)
 
 
-def test_misaligned_or_odd_strided_inputs_are_rejected(table):
+def test_misaligned_or_odd_strided_inputs_are_rejected():
     """A field of a structured array is neither aligned nor strided in
     whole float64 items; reading it as one would give garbage."""
     ev = events(n_events=1, n_obs=12)
@@ -119,8 +120,6 @@ def test_misaligned_or_odd_strided_inputs_are_rejected(table):
     packed = np.zeros(12, dtype=[("tag", "u1"), ("pol", "i8")])
     with pytest.raises(ValueError, match="polarity"):
         run(**dict(ev, polarity=packed["pol"]))
-    with pytest.raises(ValueError, match="ascontiguousarray"):
-        table.takeoff(record["az"], np.zeros(12))
     with pytest.raises(ValueError, match="ascontiguousarray"):
         TakeoffTable(np.zeros(12, dtype=[("t", "u1"), ("d", "f8")])["d"], np.ones(12))
     # `engine` passes such arrays on unchanged: same error.
@@ -212,13 +211,7 @@ def test_validation(table):
         TakeoffTable(*LAYERS, max_depth=1000.0, depth_spacing=0.0)
     with pytest.raises(ValueError, match="grid 0 to 1000 m by 2000 m must have 2 to"):
         TakeoffTable(*LAYERS, max_depth=1000.0, depth_spacing=2000.0)
-    with pytest.raises(ValueError, match="depth has 3 elements but distance has 2"):
-        table.takeoff(np.zeros(2), np.zeros(3))
-    # Lookups are allocated per row: inputs that are all broadcast cannot ask
-    # for more than common.MAX_ROWS.
     many = np.broadcast_to(np.zeros(1), common.MAX_ROWS + 1)
-    with pytest.raises(ValueError, match="must be at most"):
-        table.takeoff(many, many)
     # The km copies of metre inputs are checked first: broadcast inputs
     # (no memory of their own) cannot ask for an allocation beyond the limits
     with pytest.raises(ValueError, match="must be at most"):
@@ -229,36 +222,6 @@ def test_validation(table):
     for name in ("depth", "depth_sigma"):
         with pytest.raises(ValueError, match=f"length of {name}: must be at most"):
             run(**dict(ev, **{name: per_event}))
-    # With an array in memory, broadcasting the other input is fine.
-    distance = np.linspace(0.0, 100000.0, 5)
-    for depth in (np.broadcast_to(10000.0, 5), np.full(5, 10000.0)):
-        angle, kind = table.takeoff(distance, depth)
-        assert angle.shape == kind.shape == (5,)
-    np.testing.assert_array_equal(
-        table.takeoff(distance, np.broadcast_to(10000.0, 5))[0],
-        table.takeoff(distance, np.full(5, 10000.0))[0],
-    )
-
-
-@slow  # needs about 1.3 GB
-def test_takeoff_takes_any_number_of_lookups_in_memory(table):
-    """
-    Arrays in memory are not limited: a 6000 x 6000 mesh, flattened, also
-    with the depth broadcast.
-    """
-    mesh = np.meshgrid(np.linspace(0, 120e3, 6000), np.linspace(0, 25e3, 6000))
-    distance, depth = (a.ravel() for a in mesh)
-    del mesh
-    assert distance.size > common.MAX_ROWS
-    angle, kind = table.takeoff(distance, depth)
-    assert angle.shape == kind.shape == distance.shape
-    k = 1234567
-    one = table.takeoff(distance[k : k + 1], depth[k : k + 1])
-    assert (angle[k], kind[k]) == (one[0][0], one[1][0])
-    del angle, kind
-    flat = np.broadcast_to(depth[k], distance.shape)
-    angle, kind = table.takeoff(distance, flat)
-    assert (angle[k], kind[k]) == (one[0][0], one[1][0])
 
 
 def test_invalid_observation_fails_only_its_event():
@@ -302,7 +265,8 @@ def build_inputs(d: Draws):
     if use_tables:
         depth = rng.uniform(1.0, 19.0, n_events) * 1000.0
         per_obs = np.repeat(depth, counts)
-        takeoff, _ = FUZZ_TABLE.takeoff(kw["distance"], per_obs)
+        nodes = (FUZZ_TABLE.distances, FUZZ_TABLE.depths)
+        takeoff = interpn(nodes, FUZZ_TABLE.angles, (kw["distance"], per_obs))
         kw.update(
             tables=[FUZZ_TABLE] * d.integer(1, 2),
             depth=depth,
@@ -441,9 +405,9 @@ def build_model(d: Draws):
     return perturb, depth, velocity, grid
 
 
-def check_takeoff_table(case, seed, outcomes: Counter) -> None:
-    """Build one fuzz table and look up angles; ValueError only for an
-    invalid model or grid. Counts the outcome in ``outcomes``."""
+def check_takeoff_table(case, outcomes: Counter) -> None:
+    """Build one fuzz table; ValueError only for an invalid model or grid.
+    Counts the outcome in ``outcomes``."""
     perturb, depth, velocity, grid = case
     try:
         table = TakeoffTable(depth, velocity, **grid)
@@ -452,23 +416,15 @@ def check_takeoff_table(case, seed, outcomes: Counter) -> None:
         assert perturb is not None
         return
     outcomes["tables"] += 1
-    rng = np.random.default_rng(seed)
-    x = rng.uniform(-5000.0, grid["max_distance"] * 1.5, 20)
-    z = rng.uniform(grid["min_depth"] - 2000.0, grid["max_depth"] + 2000.0, 20)
-    x[:3] = [np.nan, np.inf, 1e300]
-    angle, kind = table.takeoff(x, z)
-    assert np.all(np.isnan(angle) == (kind == 0))
-    assert np.all(np.isin(kind, [0, 1, 2]))
-    inside = (z >= table.depths[0]) & (z <= table.depths[-1]) & (x >= 0)
-    inside &= x <= table.distances[-1]
-    outcomes["table lookups"] += int(inside.sum())
-    outcomes["table angles"] += int((kind[inside] > 0).sum())
+    angles = table.angles
+    assert angles.shape == (len(table.distances), len(table.depths))
+    assert np.all(np.isnan(angles) | ((angles >= 0) & (angles <= 180)))
 
 
 @settings(FUZZ, max_examples=100)
-@given(models(), st.integers(0, 2**32 - 1))
-def test_fuzz_takeoff_table(case, seed):
-    check_takeoff_table(case, seed, Counter())
+@given(models())
+def test_fuzz_takeoff_table(case):
+    check_takeoff_table(case, Counter())
 
 
 def test_fuzz_inputs_reach_the_success_path():
@@ -494,24 +450,22 @@ def test_fuzz_inputs_reach_the_success_path():
 
 def test_fuzz_tables_reach_the_success_path():
     """
-    Over a fixed sample of fuzz models (seeded as above) most build a table
-    and most lookups inside the grid give an angle. Measured: 36 valid
-    models of 100 (two of the five perturbation choices are none), 40
-    tables built (every valid model and 4 perturbed ones that stay valid),
-    271 of 282 lookups inside the grids with an angle (0.96).
+    Over a fixed sample of fuzz models (seeded as above) many build a table.
+    Measured: 40 valid models of 100 (two of the five perturbation choices are
+    none), 45 tables built (every valid model and 5 perturbed ones that stay
+    valid).
     """
     outcomes: Counter = Counter()
     rng = np.random.default_rng(SAMPLE_SEED)
     for _ in range(100):
         case = build_model(Draws(rng=rng))
         outcomes["valid models"] += case[0] is None
-        check_takeoff_table(case, int(rng.integers(2**32)), outcomes)
+        check_takeoff_table(case, outcomes)
     print(dict(outcomes))
     assert outcomes["tables"] + outcomes["table error"] == 100
     # Every valid model builds (a perturbed one may too), and they are a
     # real share of the sample.
     assert outcomes["tables"] >= outcomes["valid models"] >= 25
-    assert outcomes["table angles"] >= 0.8 * outcomes["table lookups"]
 
 
 SCRIPT = """
@@ -543,7 +497,6 @@ POOL_CODE = {
         "from seis._seis import hash as h\n"
         "t = h.TakeoffTable(np.array([0.0, 30e3]), np.array([5e3, 7e3]),"
         " n_rays=500, max_depth=20e3)\n"
-        "t.takeoff(np.linspace(0, 100e3, 1000), np.full(1000, 5e3))\n"
     ),
 }
 

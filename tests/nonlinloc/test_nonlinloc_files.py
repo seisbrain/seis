@@ -389,7 +389,7 @@ def test_read_inputs_are_those_of_locate(project):
     np.testing.assert_allclose(sta["longitude"], want["longitude"], atol=1e-6)
     np.testing.assert_allclose(sta["elevation"], want["elevation"], atol=1e-6)
     for model in ({"grids": grids}, {"velocity_model": MODEL}):
-        out = nll.locate(catalog, sta, **model, **options)
+        out = nll.locate(catalog, sta, **model, **options).catalog
         o = out.origins[out.origins["preferred"]]
         x, y = PROJECTION.to_xy(o["latitude"], o["longitude"])
         got = np.column_stack([x, y, o["depth"]])

@@ -10,6 +10,7 @@ import pandas as pd
 
 from seis._seis import octo as _octo
 from seis.associate._picks import (
+    Association,
     constant_velocities,
     new_associations,
     prepare,
@@ -75,7 +76,7 @@ def associate(
     min_s_picks: int = 0,
     max_residual: float = 1.5,
     settings: Mapping | None = None,
-) -> T.EventTables:
+) -> Association:
     """
     Put the picks of many stations together into events.
 
@@ -149,7 +150,7 @@ def associate(
 
     Returns
     -------
-    seis.core.EventTables
+    catalog : seis.core.EventTables
         The events, in order of time, each with a rough origin and its picks,
         for any function that takes a catalog (`seis.core.to_catalog()` makes
         an ObsPy catalog of them).
@@ -162,23 +163,25 @@ def associate(
 
     ex = examples.load()
     picks = ex.catalog.picks.drop(columns="event_id")
-    events = octo.associate(picks, ex.inventory, ex.model)
+    events = octo.associate(picks, ex.inventory, ex.model).catalog
     print(len(events.events), "events,", len(events.picks), "picks")  # 12, 384
     ```
 
     More in the [Octo guide](../user-guide/octo.qmd).
     """
-    return run(
-        picks,
-        stations,
-        velocity_model,
-        margin=margin,
-        depth_range=(depth_min, depth_max),
-        settings=settings,
-        min_picks=min_picks,
-        min_p_picks=min_p_picks,
-        min_s_picks=min_s_picks,
-        max_residual=max_residual,
+    return Association(
+        run(
+            picks,
+            stations,
+            velocity_model,
+            margin=margin,
+            depth_range=(depth_min, depth_max),
+            settings=settings,
+            min_picks=min_picks,
+            min_p_picks=min_p_picks,
+            min_s_picks=min_s_picks,
+            max_residual=max_residual,
+        )
     )
 
 

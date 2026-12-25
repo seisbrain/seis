@@ -626,7 +626,7 @@ def test_picks_of_high_frequencies(picker):
 def test_hash_takes_the_polarities():
     """locate, then polarity, then HASH on the catalog polarity returns."""
     ex, st_, _ = mechanism_waveforms(100.0)
-    located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+    located = hypo.locate(ex.catalog, ex.inventory, ex.model).catalog
     with_polarities = pick.polarity(st_, located)
     picks = T.to_tables(with_polarities).picks
     decided = picks[picks["polarity"].isin(["positive", "negative"])]

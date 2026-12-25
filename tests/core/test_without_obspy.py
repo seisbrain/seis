@@ -120,11 +120,11 @@ tables = sio.read_events(tmp / "events.xml")
 assert citations.of(hypo.locate)
 assert len(taup.travel_times(tables, stations, phases=["p", "P"]))
 
-located = hypo.locate(tables, stations, model)
+located = hypo.locate(tables, stations, model).catalog
 mechanisms = hash.focal_mechanisms(located, stations, model)
 sio.write_events(mechanisms, tmp / "mechanisms.xml")
 sio.write_events(core.to_pydantic(mechanisms), tmp / "pydantic.xml")
-assert len(nll.locate(tables, stations, model).origins) > len(tables.origins)
+assert len(nll.locate(tables, stations, model).catalog.origins) > len(tables.origins)
 dt = locate.catalog_differential_times(located)
 hdd.relocate(located, stations, model, differential_times=dt)
 grow.relocate(located, stations, model, differential_times=dt, fill_cc=1.0)
@@ -143,9 +143,9 @@ greens.basis_seismograms(store, event, stations, settings=nearest)
 
 picks = tables.picks.drop(columns="event_id")
 speeds = 6000.0, 3500.0
-found = real.associate(picks, stations, speeds, search_radius=40_000.0)
+found = real.associate(picks, stations, speeds, search_radius=40_000.0).catalog
 sio.write_events(found, tmp / "real.xml")
-sio.write_events(octo.associate(picks, stations, model), tmp / "octo.xml")
+sio.write_events(octo.associate(picks, stations, model).catalog, tmp / "octo.xml")
 assert not [m for m in sys.modules if m.startswith("obspy.")]
 """
 

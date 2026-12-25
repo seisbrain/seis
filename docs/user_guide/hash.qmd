@@ -24,7 +24,7 @@ import seis.locate.hypoinverse as hypo
 from seis import examples
 
 ex = examples.load()
-located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+located = hypo.locate(ex.catalog, ex.inventory, ex.model).catalog
 cat = hash.focal_mechanisms(located, ex.inventory, ex.model)
 fm = cat.focal_mechanisms.query("preferred").iloc[0]
 print(f"strike {fm.strike_1:.0f}, dip {fm.dip_1:.0f}, rake {fm.rake_1:.0f}")

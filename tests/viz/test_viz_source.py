@@ -148,7 +148,7 @@ def test_axes_of_a_mechanism():
 def test_mechanisms_of_hash():
     """That of an event with its polarities, the true one over it, and all."""
     data = examples.load()
-    located = hypoinverse.locate(data.catalog, data.inventory, data.model)
+    located = hypoinverse.locate(data.catalog, data.inventory, data.model).catalog
     found = core.to_tables(hash.focal_mechanisms(located, data.inventory, data.model))
     one = found.focal_mechanisms["event_id"].iloc[0]
     ax = viz.stereonet(found, event_id=one, label="HASH")

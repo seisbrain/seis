@@ -13,9 +13,11 @@ from seis import core, examples
 
 ex = examples.load()  # (ex.truth has the true events)
 picks = ex.catalog.picks.drop(columns="event_id")  # picks without events
-events = real.associate(picks, ex.inventory, ex.model, search_radius=40_000.0)
+events = real.associate(
+    picks, ex.inventory, ex.model, search_radius=40_000.0
+).catalog
 print(len(events.events), "events,", len(events.picks), "of", len(picks), "picks")
-located = hypo.locate(events, ex.inventory, ex.model)
+located = hypo.locate(events, ex.inventory, ex.model).catalog
 cat = core.to_catalog(located)  # an ObsPy catalog, e.g. to write QuakeML
 ```
 
@@ -50,7 +52,9 @@ The first P pick of an event is mostly that of its nearest station, so `search_r
 [Shift the picks](octo.qmd#shifted-picks) of each station at random, and associate them again: every event found is then false.
 
 ```python
-chance = real.associate(shifted, ex.inventory, ex.model, search_radius=40_000.0)
+chance = real.associate(
+    shifted, ex.inventory, ex.model, search_radius=40_000.0
+).catalog
 print(len(chance.events), "events from shifted picks")
 ```
 

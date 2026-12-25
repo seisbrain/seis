@@ -468,7 +468,7 @@ def test_the_results_go_into_the_locators(few, module, options):
         for phase, delay in zip("PS", both, strict=True)
     ]
     one, two = (
-        module.locate(few.tables, few.inventory, model, delays=d, **options)
+        module.locate(few.tables, few.inventory, model, delays=d, **options).catalog
         for d in (delays, as_list)
     )
     got, want = new_origins(one), new_origins(two)

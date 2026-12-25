@@ -601,7 +601,7 @@ def catalog_differential_times(
     from seis import examples, locate
 
     ex = examples.load()
-    located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+    located = hypo.locate(ex.catalog, ex.inventory, ex.model).catalog
     dt = locate.catalog_differential_times(located)
     print(len(dt), list(dt.columns))  # 1824 ['event_id_1', 'event_id_2', ...]
     ```

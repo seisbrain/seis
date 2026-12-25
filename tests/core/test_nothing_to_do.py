@@ -144,23 +144,25 @@ MECHANISMS = {"focal_mechanisms": pd.DataFrame({"event_id": ["e0"], "strike_1": 
 
 #: Every program that gives tables, a catalog or records of its data.
 PROGRAMS = {
-    "octo.associate": lambda g: octo.associate(g.picks, g.stations, g.model),
-    "real.associate": lambda g: real.associate(
-        g.picks, g.stations, g.model, search_radius=4e4
+    "octo.associate": lambda g: octo.associate(g.picks, g.stations, g.model).catalog,
+    "real.associate": lambda g: (
+        real.associate(g.picks, g.stations, g.model, search_radius=4e4).catalog
     ),
-    "hypoinverse.locate": lambda g: hypo.locate(g.catalog, g.stations, g.model),
-    "nonlinloc.locate": lambda g: nll.locate(g.catalog, g.stations, g.model),
+    "hypoinverse.locate": lambda g: hypo.locate(g.catalog, g.stations, g.model).catalog,
+    "nonlinloc.locate": lambda g: nll.locate(g.catalog, g.stations, g.model).catalog,
     "nonlinloc.location_samples": lambda g: nll.location_samples(
         g.catalog, g.stations, g.model
     ),
-    "hypodd.relocate": lambda g: hdd.relocate(
-        g.catalog, g.stations, g.model, differential_times=g.times
+    "hypodd.relocate": lambda g: (
+        hdd.relocate(g.catalog, g.stations, g.model, differential_times=g.times).catalog
     ),
     "hypodd.ph2dt_differential_times": lambda g: hdd.ph2dt_differential_times(
         g.catalog, g.stations
     ),
-    "growclust.relocate": lambda g: grow.relocate(
-        g.catalog, g.stations, g.model, differential_times=g.times, fill_cc=1.0
+    "growclust.relocate": lambda g: (
+        grow.relocate(
+            g.catalog, g.stations, g.model, differential_times=g.times, fill_cc=1.0
+        ).catalog
     ),
     "locate.catalog_differential_times": lambda g: locate.catalog_differential_times(
         g.catalog

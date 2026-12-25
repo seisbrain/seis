@@ -113,8 +113,10 @@ def depth_error(catalog):
     return (both["depth"] - both["depth_true"]).abs().median()
 
 
-before = hypo.locate(catalog, data.inventory, start)
-after = hypo.locate(catalog, data.inventory, found.model, delays=found.delays)
+before = hypo.locate(catalog, data.inventory, start).catalog
+after = hypo.locate(
+    catalog, data.inventory, found.model, delays=found.delays
+).catalog
 print(f"median depth error {depth_error(before):.0f} m, then {depth_error(after):.0f} m")
 ```
 

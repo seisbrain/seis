@@ -94,13 +94,13 @@ def test_locations_recover_the_truth(ex):
     projection = projection_of(ex.model[0])
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        out = nll.locate(ex.catalog, ex.inventory, velocity_model=ex.model)
+        out = nll.locate(ex.catalog, ex.inventory, velocity_model=ex.model).catalog
     epi, depth, time, rms = errors(out, ex.truth, projection)
     # measured 0.023 km, 0.067 km, 0.007 s, 0.0041 s
     assert epi.max() < 0.04 and depth.max() < 0.1
     assert time.max() < 0.012 and rms.max() < 0.006
     one_d = examples.load("synthetic").model
-    out1 = nll.locate(ex.catalog, ex.inventory, velocity_model=one_d)
+    out1 = nll.locate(ex.catalog, ex.inventory, velocity_model=one_d).catalog
     epi1, _, _, rms1 = errors(out1, ex.truth, projection)
     assert epi1.min() > 0.5 and rms1.min() > 0.04
 
@@ -158,7 +158,7 @@ def caught(category, *args, **kw) -> tuple:
     """The catalog that ``locate`` gives and its one warning of ``category``."""
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter("always")
-        out = nll.locate(*args, **kw)
+        out = nll.locate(*args, **kw).catalog
     [said] = [str(w.message) for w in record if w.category is category]
     return out, said
 
@@ -180,7 +180,7 @@ def test_the_search_covers_the_grids_of_a_3d_model(ex, model_grids, monkeypatch)
     seen = searches(monkeypatch)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        out = nll.locate(ex.catalog, ex.inventory, grids=model_grids)
+        out = nll.locate(ex.catalog, ex.inventory, grids=model_grids).catalog
         nll.locate(ex.catalog, ex.inventory, velocity_model=ex.model)
     epi, depth, _, _ = errors(out, ex.truth, projection_of(ex.model[0]))
     assert len(epi) == 12 and epi.max() < 0.04 and depth.max() < 0.1
@@ -264,7 +264,7 @@ def test_a_given_search_grid_inside_the_model(ex):
         ex.inventory,
         velocity_model=ex.model,
         settings={"search_grid": search},
-    )
+    ).catalog
     epi, depth, _, _ = errors(out, ex.truth, projection_of(ex.model[0]))
     assert epi.max() < 0.04 and depth.max() < 0.1
 
@@ -338,7 +338,7 @@ def test_stations_outside_the_model(ex):
         pytest.warns(FitFailedWarning),
         pytest.warns(PickSkippedWarning, match="no_grid"),
     ):
-        out = nll.locate(fresh().catalog, ex.inventory, velocity_model=small)
+        out = nll.locate(fresh().catalog, ex.inventory, velocity_model=small).catalog
     epi, depth, _, _ = errors(out, ex.truth, projection_of(small[0]))
     assert epi.max() < 0.1 and depth.max() < 0.3
 
@@ -381,7 +381,7 @@ def test_cropped_mapped_grids_are_borrowed(ex, tmp_path, monkeypatch):
     search = ([41, 41, 20], [-20000.0, -20000.0, 0.0], [1000.0] * 3)
     out = nll.locate(
         ex.catalog, ex.inventory, grids=cropped, settings={"search_grid": search}
-    )
+    ).catalog
     (a,) = addresses
     for i, t in enumerate(times):
         assert a[f"grid_times[{i}]"] == t.ctypes.data  # float32

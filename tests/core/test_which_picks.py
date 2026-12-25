@@ -70,11 +70,13 @@ def arrivals(out):
 
 
 def _hypoinverse(d, t):
-    return arrivals(hypoinverse.locate(t, d.inventory, d.model))
+    return arrivals(hypoinverse.locate(t, d.inventory, d.model).catalog)
 
 
 def _nonlinloc(d, t):
-    return arrivals(nonlinloc.locate(t, d.inventory, d.model, depth_max=30000.0))
+    return arrivals(
+        nonlinloc.locate(t, d.inventory, d.model, depth_max=30000.0).catalog
+    )
 
 
 def _ph2dt(d, t):
@@ -169,7 +171,9 @@ def test_every_program_uses_the_first_reading(data, program):
 def test_picks_of_weight_0_are_not_used(data, program):
     """As those a locator rejected: the differential times are those without
     them, though the first of a station and phase counts."""
-    located = hypoinverse.locate(to_tables(data.catalog), data.inventory, data.model)
+    located = hypoinverse.locate(
+        to_tables(data.catalog), data.inventory, data.model
+    ).catalog
     pick = located.picks["resource_id"].iloc[0]
     of_it = located.arrivals["pick_id"] == pick
     weight = located.arrivals["time_weight"].mask(of_it, 0.0)
@@ -211,12 +215,12 @@ def test_association_takes_every_reading_but_the_rejected(data, program, options
     model = (6000.0, 3500.0)
     out = program.associate(
         picks.assign(evaluation_status=status), data.inventory, model, **options
-    )
-    everything = program.associate(picks, data.inventory, model, **options)
+    ).catalog
+    everything = program.associate(picks, data.inventory, model, **options).catalog
     with pytest.warns(PickSkippedWarning, match="every P and S pick is rejected"):
         nothing = program.associate(
             picks.assign(evaluation_status="rejected"), data.inventory, model, **options
-        )
+        ).catalog
     assert nothing.arrivals.empty
     first = picks["resource_id"].iloc[0]
     assert first in set(everything.arrivals["pick_id"])
@@ -272,11 +276,13 @@ def test_first_picks_keeps_order_and_index(data):
 @pytest.mark.parametrize(
     "run",
     [
-        lambda d, t, s: hypoinverse.locate(t, s, d.model).origins,
-        lambda d, t, s: nonlinloc.locate(t, s, d.model, depth_max=3e4).origins,
-        lambda d, t, s: octo.associate(t.picks, s, d.model).origins,
+        lambda d, t, s: hypoinverse.locate(t, s, d.model).catalog.origins,
+        lambda d, t, s: nonlinloc.locate(t, s, d.model, depth_max=3e4).catalog.origins,
+        lambda d, t, s: octo.associate(t.picks, s, d.model).catalog.origins,
         lambda d, t, s: (
-            real.associate(t.picks, s, (6000.0, 3500.0), search_radius=4e4).origins
+            real.associate(
+                t.picks, s, (6000.0, 3500.0), search_radius=4e4
+            ).catalog.origins
         ),
         lambda d, t, s: taup.travel_times(t, s, phases=("p", "P")),
         lambda d, t, s: _local_magnitudes(d, t, s),

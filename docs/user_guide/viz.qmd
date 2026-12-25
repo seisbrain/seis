@@ -103,7 +103,7 @@ The lower hemisphere in equal area, with the nodal planes and the letters P and 
 import seis.locate.hypoinverse as hypo
 import seis.source.hash as hash
 
-located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+located = hypo.locate(ex.catalog, ex.inventory, ex.model).catalog
 mechanisms = hash.focal_mechanisms(located, ex.inventory, ex.model)
 event_id = mechanisms.events["event_id"].iloc[0]
 ax = viz.stereonet(mechanisms, event_id=event_id)

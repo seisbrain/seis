@@ -470,22 +470,106 @@ fn log_value(line: &str) -> f64 {
     value.split_whitespace().next().unwrap().parse().unwrap()
 }
 
-/// Iteration table rows of a hypoDD log: (CT %, CC %) per iteration.
-fn log_percentages(log: &str) -> Vec<(f64, f64)> {
+/// Columns of [`log_iterations`].
+const LOG: [&str; 14] = [
+    "IT", "IS", "EV", "CT", "CC", "RMSCT", "RMSCC", "DX", "DY", "DZ", "DT", "OS", "AQ", "CND",
+];
+
+/// The table of iterations of a hypoDD log as [`LOG`]'s columns, in its units
+/// (%, ms, m): IT counts all tries and IS the successful ones. NaN: what it
+/// does not have, as IS in a try that found air quakes and is repeated.
+fn log_iterations(log: &str) -> Vec<[f64; 14]> {
     let mut rows = Vec::new();
-    let mut header = false;
+    let mut header = None;
     for line in log.lines() {
         if line.trim_start().starts_with("IT   EV") {
-            header = true;
+            header = Some((line.contains(" CC "), line.contains("CND")));
             continue;
         }
-        let f: Vec<&str> = line.split_whitespace().collect();
-        if header && f.len() >= 16 && f[0].parse::<usize>().is_ok() {
-            rows.push((f[3].parse().unwrap(), f[4].parse().unwrap()));
-            header = false;
+        let (Some((cc, cnd)), false) = (header, line.contains('%')) else {
+            continue;
+        };
+        header = None;
+        let mut f: Vec<f64> = line
+            .split_whitespace()
+            .map(|v| v.parse().unwrap())
+            .collect();
+        let full = if cc { 16 } else { 13 } + usize::from(cnd);
+        if f.len() == full - 1 {
+            f.insert(1, f64::NAN);
         }
+        assert_eq!(f.len(), full, "{line}");
+        if !cc {
+            f.insert(4, f64::NAN);
+            f.splice(7..7, [f64::NAN; 2]);
+        }
+        if !cnd {
+            f.push(f64::NAN);
+        }
+        // (without the changes of the RMS and RMSST)
+        rows.push([0, 1, 2, 3, 4, 5, 7, 10, 11, 12, 13, 14, 15, 16].map(|i| f[i]));
     }
     rows
+}
+
+/// The port's `log` is the original's table of iterations in `dir`: the same
+/// tries, successes and air quakes, the first iteration to the print unit (1 %,
+/// ms or m; not CND), and the largest difference of all iterations within
+/// `caps`: of EV to RMSCC and of DX to OS in print units, and of CND relative
+/// to it (1.3 times the measured one).
+fn iterations_agree(dir: &Path, log: &IterationLog, caps: [f64; 3]) {
+    let theirs = log_iterations(&oracle_log(dir));
+    assert_eq!(theirs.len(), log.iteration.len());
+    let mut worst = [[0.0f64; 11]; 2];
+    for (k, row) in theirs.iter().enumerate() {
+        assert_eq!(row[0], log.iteration[k] as f64);
+        assert_eq!(row[12], log.airquakes[k] as f64, "iteration {}", k + 1);
+        // The port has no residuals and shifts of a try that it takes back.
+        let done = !row[1].is_nan();
+        assert_eq!(done, log.rms_ct[k].is_finite());
+        if done {
+            assert_eq!(row[1], log.successful[k] as f64);
+        }
+        let ours = [
+            log.events_pct[k],
+            log.ct_pct[k],
+            log.cc_pct[k],
+            log.rms_ct[k] * 1e3,
+            log.rms_cc[k] * 1e3,
+            log.dx[k],
+            log.dy[k],
+            log.dz[k],
+            log.dt[k] * 1e3,
+            log.os[k],
+            log.cnd[k],
+        ];
+        for (c, a) in ours.into_iter().enumerate() {
+            let b = row[if c < 10 { c + 2 } else { 13 }];
+            if b.is_nan() || !done && (3..10).contains(&c) {
+                continue;
+            }
+            // (without data the original has an RMS of 0)
+            let a = if a.is_nan() { 0.0 } else { a };
+            let d = (a - b).abs() / if c < 10 { 1.0 } else { b };
+            for w in &mut worst[usize::from(k > 0)..] {
+                w[c] = w[c].max(d);
+            }
+        }
+    }
+    for (when, w) in ["first iteration", "all"].iter().zip(&worst) {
+        let line: Vec<String> = (LOG[2..12].iter().chain(&LOG[13..]).zip(w))
+            .map(|(name, d)| format!("{name} {d:.3}"))
+            .collect();
+        eprintln!("table of iterations, {when}: {}", line.join(", "));
+    }
+    let [first, all] = worst;
+    assert!(first[..10].iter().all(|&d| d < 0.55), "{first:?}");
+    assert!(
+        all[..5].iter().all(|&d| d < caps[0])
+            && all[5..10].iter().all(|&d| d < caps[1])
+            && all[10] <= caps[2],
+        "{all:?}"
+    );
 }
 
 #[test]
@@ -874,6 +958,8 @@ fn example1_hypodd_svd_matches_oracle() {
         ratios.iter().all(|r| (0.9798..1.0143).contains(r)),
         "{ratios:?}"
     );
+    // Measured: 0.51 and 0.58 units; SVD prints no CND.
+    iterations_agree(&dir, &port.log, [0.67, 0.76, 0.0]);
     // The first four iterations agree to the print precision (measured RMS
     // up to 0.40 m horizontally and 0.50 m in depth; bounds 35% above).
     first_iterations_agree(&dir, "hypoDD.inp", &[(0.54, 0.68); 4], 16);
@@ -957,6 +1043,8 @@ fn example1_hypodd_lsqr_matches_oracle() {
         c.time < 1.05e-3 && c.counts < 0.016 && c.rms < 1.05e-3,
         "{c:?}"
     );
+    // Measured: 0.50 and 1.2 units (DT), CND 6.4%.
+    iterations_agree(&dir, &port.log, [0.65, 1.6, 0.084]);
     // LSQR errors are not reported by default (written as 0).
     assert!(ours.ex.iter().chain(&ours.ez).all(|&e| e == 0.0));
     let _ = std::fs::remove_dir_all(&dir);
@@ -995,6 +1083,8 @@ fn example2_hypodd_lsqr_statistics() {
         s.rms_h < 1.0 && s.rms_z < 7.8 && s.max_h < 6.4 && s.max_z < 64.0,
         "{s:?}"
     );
+    // Measured: 0.50 and 2.6 units (DZ), CND 8.1%.
+    iterations_agree(&dir, &port.log, [0.65, 3.4, 0.11]);
     // The first iteration agrees to the print precision (measured RMS
     // 0.26 m horizontally, 0.46 m in depth; bounds 35% above). Without the
     // boundary rule of the ray tracer it differs by 2.6 m (PORTING.md).
@@ -1047,22 +1137,8 @@ fn example3_hypodd_removal_rules() {
     // 0.38 m horizontally and 0.40 to 0.59 m in depth; bounds 35% above
     // the largest).
     first_iterations_agree(&dir, "hypoDD.inp", &[(0.51, 0.8); 3], 517);
-    // The kept-data percentages of every iteration (printed as integers).
-    let log = oracle_log(&dir);
-    let theirs = log_percentages(&log);
-    assert_eq!(theirs.len(), 25);
-    assert_eq!(port.log.ct_pct.len(), 25);
-    // Measured at most 0.6 points apart; cap 1 point, the print unit of
-    // the oracle's integer percentages (tighter than the rule's 1.6).
-    for (k, (ct, cc)) in theirs.iter().enumerate() {
-        let (a, b) = (port.log.ct_pct[k], port.log.cc_pct[k]);
-        eprintln!("iteration {}: CT {ct} vs {a:.1}, CC {cc} vs {b:.1}", k + 1);
-        assert!(
-            (a - ct).abs() <= 1.0 && (b - cc).abs() <= 1.0,
-            "iteration {}",
-            k + 1
-        );
-    }
+    // Measured: 0.51 and 1.6 units (DZ), CND 6.5%.
+    iterations_agree(&dir, &port.log, [0.66, 2.0, 0.085]);
     // Observations used in the last iteration, by type.
     let oracle_res = parse_res(&read_file(dir.join("hypoDD.res")).unwrap()).unwrap();
     let (a, b) = (kind_counts(&oracle_res), kind_counts(&port.res));
@@ -1243,31 +1319,6 @@ fn matched_weights(oracle: &ResTable, port: &ResTable) -> (Vec<(i64, f64, f64)>,
         .collect();
     let (only_oracle, only_port) = (oracle.kind.len() - pairs.len(), ours.len() - pairs.len());
     (pairs, only_oracle, only_port)
-}
-
-/// Iteration table rows of a hypoDD log: (iteration, successful
-/// iterations, AQ), the successful count None in a try that found air
-/// quakes and is repeated without them.
-fn log_iterations(log: &str) -> Vec<(usize, Option<usize>, usize)> {
-    let mut rows = Vec::new();
-    let mut header = false;
-    for line in log.lines() {
-        if line.trim_start().starts_with("IT   EV") {
-            header = true;
-            continue;
-        }
-        let f: Vec<&str> = line.split_whitespace().collect();
-        if header && (f.len() == 15 || f.len() == 16) && f[0].parse::<usize>().is_ok() {
-            let successful = (f.len() == 16).then(|| f[1].parse().unwrap());
-            rows.push((
-                f[0].parse().unwrap(),
-                successful,
-                f[f.len() - 1].parse().unwrap(),
-            ));
-            header = false;
-        }
-    }
-    rows
 }
 
 /// Largest differences, cross-correlation and catalog, between the final
@@ -1590,15 +1641,8 @@ fn example1_airquake_repeat_is_not_tapered() {
     let res = ctl.files.res.as_ref().unwrap();
     let oracle = parse_res(&read_file(dir.join(res)).unwrap()).unwrap();
     // Both try iteration 1, find air quakes and repeat it.
-    let log = oracle_log(&dir);
-    let rows = log_iterations(&log);
-    assert_eq!(rows.len(), 2, "{rows:?}");
-    assert!(rows[0].1.is_none() && rows[0].2 > 0, "{rows:?}");
-    assert_eq!(
-        (rows[1].0, rows[1].1, rows[1].2),
-        (2, Some(1), 0),
-        "{rows:?}"
-    );
+    // Measured: 2.2 (CC) and 4.9 units (DZ).
+    iterations_agree(&dir, &port.log, [2.9, 6.4, 0.0]);
     assert!(port.log.airquakes[0] > 0, "{:?}", port.log.airquakes);
     assert_eq!(port.log.iteration, [1, 2]);
     assert_eq!(port.log.successful, [0, 1]);

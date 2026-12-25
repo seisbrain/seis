@@ -178,7 +178,10 @@ def test_stream_does_not_depend_on_ids(synthetic):
         event.resource_id = ResourceIdentifier()
     args = (synthetic.inventory, synthetic.model)
     kw = dict(settings={"num_scatter": 40})
-    a, b = nll.locate(cat, *args, **kw), nll.locate(renamed, *args, **kw)
+    a, b = (
+        nll.locate(cat, *args, **kw).catalog,
+        nll.locate(renamed, *args, **kw).catalog,
+    )
     for x, y in zip(a, b, strict=True):
         assert x.resource_id != y.resource_id
         ox, oy = x.preferred_origin(), y.preferred_origin()
@@ -230,7 +233,7 @@ def test_catalog_events_alone_or_together(synthetic, located):
     other.origins[0].latitude += 0.5
     for event in [cat[2], cat[4]]:
         for extra in ([], [other]):
-            out = nll.locate(Catalog([event, *extra]), ds.inventory, ds.model)
+            out = nll.locate(Catalog([event, *extra]), ds.inventory, ds.model).catalog
             a = out[0].preferred_origin()
             b = batch[cat.events.index(event)].preferred_origin()
             for key in ("time", "latitude", "longitude", "depth"):
@@ -259,8 +262,8 @@ def test_default_grids_ignore_which_stations_are_picked():
     low = to_catalog(ds.catalog[0])
     low.picks = [p for p in low.picks if p.waveform_id.station_code != high.code]
     kw = dict(grid_spacing=1000.0)
-    alone = nll.locate(Catalog([low]), ds.inventory, model, **kw)
-    both = nll.locate(Catalog([low, ds.catalog[1]]), ds.inventory, model, **kw)
+    alone = nll.locate(Catalog([low]), ds.inventory, model, **kw).catalog
+    both = nll.locate(Catalog([low, ds.catalog[1]]), ds.inventory, model, **kw).catalog
     a, b = alone[0].preferred_origin(), both[0].preferred_origin()
     for key in ("time", "latitude", "longitude", "depth"):
         assert a[key] == b[key], key
@@ -278,8 +281,10 @@ def test_grid_labels_are_those_of_the_receivers(synthetic):
         ["network", "station", "latitude", "longitude", "elevation"]
     ]
     kw = dict(grid_spacing=1000.0)
-    got = nll.locate(cat, stations, synthetic.model, **kw)
-    want = nll.locate(synthetic.catalog[:1], synthetic.inventory, synthetic.model, **kw)
+    got = nll.locate(cat, stations, synthetic.model, **kw).catalog
+    want = nll.locate(
+        synthetic.catalog[:1], synthetic.inventory, synthetic.model, **kw
+    ).catalog
     a, b = got[0].preferred_origin(), want[0].preferred_origin()
     for key in ("time", "latitude", "longitude", "depth"):
         assert a[key] == b[key], key
@@ -347,8 +352,8 @@ def test_default_grids_ignore_which_epochs_are_picked():
         p for p in low.picks if p.waveform_id.station_code != table["station"].iloc[0]
     ]
     kw = dict(grid_spacing=1000.0)
-    alone = nll.locate(Catalog([low]), stations, ds.model, **kw)
-    both = nll.locate(Catalog([low, ds.catalog[1]]), stations, ds.model, **kw)
+    alone = nll.locate(Catalog([low]), stations, ds.model, **kw).catalog
+    both = nll.locate(Catalog([low, ds.catalog[1]]), stations, ds.model, **kw).catalog
     a, b = alone[0].preferred_origin(), both[0].preferred_origin()
     for key in ("time", "latitude", "longitude", "depth"):
         assert a[key] == b[key], key
@@ -364,9 +369,11 @@ def test_grids_count_each_receiver_once(synthetic):
     more = pd.concat([table, extra], ignore_index=True)
     kw = dict(grid_spacing=1000.0)
     cat = synthetic.catalog[:1]
-    want = nll.locate(cat, table, synthetic.model, **kw)[0].preferred_origin()
+    want = nll.locate(cat, table, synthetic.model, **kw).catalog[0].preferred_origin()
     for given in (more, table.iloc[::-1]):
-        got = nll.locate(cat, given, synthetic.model, **kw)[0].preferred_origin()
+        got = (
+            nll.locate(cat, given, synthetic.model, **kw).catalog[0].preferred_origin()
+        )
         for key in ("time", "latitude", "longitude", "depth"):
             assert got[key] == want[key], key
 
@@ -445,7 +452,7 @@ def test_warnings_and_skipped_data(synthetic):
 def test_nothing_to_locate(synthetic):
     cat = Catalog([Event()])
     with pytest.warns(EventSkippedWarning):
-        out = nll.locate(cat, synthetic.inventory, synthetic.model)
+        out = nll.locate(cat, synthetic.inventory, synthetic.model).catalog
     assert len(out) == 1 and out is not cat
     with pytest.warns(EventSkippedWarning):
         assert (
@@ -468,7 +475,7 @@ def test_given_grids_and_their_projection(synthetic):
     assert len(grids) == 64 and {g.attrs["phase"] for g in grids} == {"P", "S"}
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        cat = nll.locate(ds.catalog, ds.inventory, grids=grids)
+        cat = nll.locate(ds.catalog, ds.inventory, grids=grids).catalog
     for event, truth in zip(cat, ds.truth.itertuples(index=False), strict=True):
         o = event.preferred_origin()
         assert (
@@ -477,7 +484,7 @@ def test_given_grids_and_their_projection(synthetic):
         )
         assert proj.trans in o.comments[-1].text
     # the grids as a list and as a spool locate alike
-    as_list = nll.locate(ds.catalog[:1], ds.inventory, grids=list(grids))
+    as_list = nll.locate(ds.catalog[:1], ds.inventory, grids=list(grids)).catalog
     assert as_list[0].preferred_origin().latitude == cat[0].preferred_origin().latitude
 
     def framed(g, projection):
@@ -501,7 +508,7 @@ def test_given_grids_and_their_projection(synthetic):
             ds.inventory,
             grids=none,
             settings={"projection": proj},
-        )
+        ).catalog
         assert proj.trans in cat[0].preferred_origin().comments[-1].text
     with pytest.raises(ValueError, match="not NONE"):
         nll.locate(ds.catalog, ds.inventory, ds.model, settings={"projection": "NONE"})
@@ -535,7 +542,7 @@ def test_given_grids_and_their_projection(synthetic):
     tm = Projection.from_proj("tmerc", "WGS84", 40.0, -120.0)
     kw = dict(grid_spacing=1000.0, settings={"projection": tm})
     grids = nll.travel_time_grids(ds.inventory, ds.model, **kw)
-    cat = nll.locate(ds.catalog[:1], ds.inventory, grids=grids)
+    cat = nll.locate(ds.catalog[:1], ds.inventory, grids=grids).catalog
     assert tm.to_string() in cat[0].preferred_origin().comments[-1].text
 
 
@@ -723,7 +730,7 @@ def test_phase_codes_select_grids(synthetic):
     index = next(i for i, q in enumerate(event.picks) if q is p)
     for pick, name in ((p, "Pn"), (pg, "Pg")):
         event.picks[index] = pick
-        out = nll.locate(cat[:1], ds.inventory, grids=[*grids, *pn])
+        out = nll.locate(cat[:1], ds.inventory, grids=[*grids, *pn]).catalog
         [a] = [
             a
             for a in out[0].preferred_origin().arrivals
@@ -734,7 +741,7 @@ def test_phase_codes_select_grids(synthetic):
     # unknown codes (no grid, no phase id) fall back to P or S
     p.phase_hint = "Pb"
     p.time += 0.5
-    out = nll.locate(cat[:1], ds.inventory, grids=grids)
+    out = nll.locate(cat[:1], ds.inventory, grids=grids).catalog
     (a,) = [
         a
         for a in out[0].preferred_origin().arrivals
@@ -774,7 +781,7 @@ def test_rotation_does_not_change_geographic_results(synthetic):
                 "num_scatter": 20000,
                 "max_num_nodes": 100000,
             },
-        )
+        ).catalog
         out.append([e.preferred_origin() for e in located])
     for a, b in zip(*out, strict=True):
         assert epicentral_m(a.latitude, a.longitude, b.latitude, b.longitude) < 600.0
@@ -1065,8 +1072,8 @@ def test_pick_uncertainty_default(synthetic):
     for p in cat[0].picks:
         p.time_errors = QuantityError()
     kw = dict(model_uncertainty=(0.0, 0.0, 0.0))
-    small = nll.locate(cat, ds.inventory, ds.model, pick_uncertainty=0.01, **kw)
-    large = nll.locate(cat, ds.inventory, ds.model, pick_uncertainty=0.2, **kw)
+    small = nll.locate(cat, ds.inventory, ds.model, pick_uncertainty=0.01, **kw).catalog
+    large = nll.locate(cat, ds.inventory, ds.model, pick_uncertainty=0.2, **kw).catalog
     a = (
         small[0]
         .preferred_origin()
@@ -1098,7 +1105,7 @@ def test_each_method_has_its_model_error(synthetic):
             nll.locate(Unreadable(), ds.inventory, ds.model, **kw)
 
     def error(**kw):
-        out = nll.locate(ds.catalog[:1], ds.inventory, ds.model, **kw)
+        out = nll.locate(ds.catalog[:1], ds.inventory, ds.model, **kw).catalog
         return out[0].preferred_origin().depth_errors.uncertainty
 
     small, large = (
@@ -1202,9 +1209,9 @@ def test_the_search_ends_at_the_last_node_of_the_grids(spacing, bottom):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SeisWarning)
         one, two = (
-            nll.locate(ds.catalog, ds.inventory, grids=grids, **kw)[
-                0
-            ].preferred_origin()
+            nll.locate(ds.catalog, ds.inventory, grids=grids, **kw)
+            .catalog[0]
+            .preferred_origin()
             for kw in ({}, {"depth_max": bottom})
         )
     assert one.depth == two.depth
@@ -1223,7 +1230,7 @@ def test_an_event_whose_phases_are_left_out(synthetic):
     with pytest.warns(SeisWarning):
         out = nll.locate(
             cat, synthetic.inventory, synthetic.model, settings={"phase_ids": ids}
-        )
+        ).catalog
     said = "NonLinLoc: not located (no usable picks)"
     assert [c.text for c in out[0].comments] == [said]
     assert str(out[1].preferred_origin().method_id).endswith("nonlinloc")
@@ -1234,7 +1241,9 @@ def test_time_uncertainty(synthetic):
     with fewer; none without samples."""
     noisy = make_synthetic(n_events=40, pick_noise=0.05, seed=3)
     args = noisy.inventory, noisy.model
-    out = T.to_tables(nll.locate(noisy.catalog, *args)).origins.query("preferred")
+    out = T.to_tables(nll.locate(noisy.catalog, *args).catalog).origins.query(
+        "preferred"
+    )
     at = noisy.truth.set_index("event_id").loc[out["event_id"], "time"]
     at = pd.to_datetime(at.astype(str)).dt.tz_localize(None).to_numpy()
     wrong = np.abs((out["time"].to_numpy() - at) / np.timedelta64(1, "s"))
@@ -1244,9 +1253,9 @@ def test_time_uncertainty(synthetic):
     assert 0.01 < np.median(sigma) < 0.2
     few = to_catalog(noisy.catalog[:1])
     few[0].picks = few[0].picks[:5]
-    o = nll.locate(few, *args)[0].preferred_origin()
+    o = nll.locate(few, *args).catalog[0].preferred_origin()
     assert o.time_errors.uncertainty > 1.5 * sigma[0]
-    none = nll.locate(noisy.catalog[:1], *args, settings={"num_scatter": 0})
+    none = nll.locate(noisy.catalog[:1], *args, settings={"num_scatter": 0}).catalog
     assert none[0].preferred_origin().time_errors.uncertainty is None
 
 
@@ -1255,9 +1264,9 @@ def test_too_few_samples_for_a_covariance(synthetic, n):
     """The uncertainties come from the cells of the search, as without samples."""
     ds = synthetic
     few, none = (
-        nll.locate(ds.catalog[:1], ds.inventory, ds.model, settings={"num_scatter": v})[
-            0
-        ].preferred_origin()
+        nll.locate(ds.catalog[:1], ds.inventory, ds.model, settings={"num_scatter": v})
+        .catalog[0]
+        .preferred_origin()
         for v in (n, 0)
     )
     assert few.depth_errors.uncertainty == none.depth_errors.uncertainty > 0
@@ -1279,7 +1288,7 @@ def test_picks_at_the_same_time_in_any_order():
 
     def hypocentres(rows):
         catalog = data.catalog.replace(picks=rows)
-        out = nll.locate(catalog, data.inventory, grids=grids)
+        out = nll.locate(catalog, data.inventory, grids=grids).catalog
         best = out.origins[out.origins["preferred"].astype(bool)]
         return best.set_index("event_id")[["latitude", "longitude", "depth", "time"]]
 
@@ -1308,7 +1317,7 @@ def test_input_untouched(synthetic):
     ds = synthetic
     cat = to_catalog(ds.catalog[:2])
     before = [(len(e.origins), e.preferred_origin_id) for e in cat]
-    out = nll.locate(cat, ds.inventory, ds.model)
+    out = nll.locate(cat, ds.inventory, ds.model).catalog
     assert out is not cat and out.resource_id == cat.resource_id
     assert [(len(e.origins), e.preferred_origin_id) for e in cat] == before
     for new, old in zip(out, cat, strict=True):
@@ -1368,7 +1377,7 @@ def test_networks_across_the_antimeridian():
             o.longitude = turn(o.longitude)
     lons = [s.longitude for s in ds.inventory[0]]
     assert min(lons) < -179 and max(lons) > 179
-    cat = nll.locate(ds.catalog, ds.inventory, ds.model)
+    cat = nll.locate(ds.catalog, ds.inventory, ds.model).catalog
     for event, truth in zip(cat, ds.truth.itertuples(index=False), strict=True):
         o = event.preferred_origin()
         assert o.method_id.id.endswith("nonlinloc")
@@ -1446,9 +1455,9 @@ def test_a_model_without_s_velocities_takes_a_ratio(synthetic, tmp_path):
     path = tmp_path / "model.csv"
     p_only.to_csv(path, index=False)
     kw = dict(vp_vs_ratio=1.75, grid_spacing=1000.0)
-    want = nll.locate(ds.catalog[:1], ds.inventory, ds.model, **kw)
+    want = nll.locate(ds.catalog[:1], ds.inventory, ds.model, **kw).catalog
     for model in (p_only, path):
-        got = nll.locate(ds.catalog[:1], ds.inventory, model, **kw)
+        got = nll.locate(ds.catalog[:1], ds.inventory, model, **kw).catalog
         a, b = got[0].preferred_origin(), want[0].preferred_origin()
         assert str(a.method_id).endswith("nonlinloc") and a is not b
         assert (a.time, a.latitude, a.depth) == (b.time, b.latitude, b.depth)
@@ -1465,7 +1474,9 @@ def test_a_file_is_as_the_same_table_in_memory(synthetic, tmp_path, suffix):
     a, b = (
         nll.locate(
             ds.catalog[:1], ds.inventory, m, vp_vs_ratio=1.7, grid_spacing=1000.0
-        )[0].preferred_origin()
+        )
+        .catalog[0]
+        .preferred_origin()
         for m in (ds.model, path)
     )
     assert str(a.method_id).endswith("nonlinloc")
@@ -1481,7 +1492,7 @@ def test_a_crh_file_takes_the_ratio(synthetic, tmp_path):
     kw = dict(vp_vs_ratio=1.7, grid_spacing=1000.0)
     table = ds.model[["depth", "vp"]]
     a, b = (
-        nll.locate(ds.catalog[:1], ds.inventory, m, **kw)[0].preferred_origin()
+        nll.locate(ds.catalog[:1], ds.inventory, m, **kw).catalog[0].preferred_origin()
         for m in (table, path)
     )
     assert str(a.method_id).endswith("nonlinloc")
@@ -1554,16 +1565,18 @@ def test_shallow_events_of_a_small_network():
                 )
     names = ["event_id", "network", "station", "phase_hint", "time", "uncertainty"]
     picks = {"picks": pd.DataFrame(rows, columns=names)}
-    found = nll.locate(picks, stations, model).origins.set_index("event_id")["depth"]
+    found = nll.locate(picks, stations, model).catalog.origins.set_index("event_id")[
+        "depth"
+    ]
     for event, depth in depths.items():
         assert abs(found[event] - depth) < 60.0
     # the spacing of each: that of the tables, and the original's
     tables = nll.travel_time_grids(stations, model, phases=["P"])[0]
     spacing = float(np.diff(tables.get_array("depth"))[0])
-    given = nll.locate(picks, stations, model, grid_spacing=spacing).origins
+    given = nll.locate(picks, stations, model, grid_spacing=spacing).catalog.origins
     assert np.allclose(given["depth"], found.to_numpy(), atol=1e-6)
-    legacy = nll.legacy.locate(picks, stations, model).origins["depth"]
-    wide = nll.legacy.locate(picks, stations, model, grid_spacing=500.0).origins
+    legacy = nll.legacy.locate(picks, stations, model).catalog.origins["depth"]
+    wide = nll.legacy.locate(picks, stations, model, grid_spacing=500.0).catalog.origins
     assert np.array_equal(legacy, wide["depth"])
     assert (legacy - found.to_numpy()).abs().max() > 100.0
 

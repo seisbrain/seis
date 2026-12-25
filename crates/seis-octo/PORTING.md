@@ -22,7 +22,7 @@ The original is PyOcto 0.2.2 by Jannes Münchmeyer (MIT; Münchmeyer, 2024, Seis
 | `associator.py`: `OctoAssociator` (`associate`, second passes, `associate_seisbench`, `associate_gamma`, `associate_real`, `inventory_to_df`, `get_crs`, `from_area`, `transform_stations`, `transform_events`, `to_nonlinloc`) | `seis.associate.octo.compat` |
 | `python_bindings.cpp` | `crates/seis-py/src/octo.rs` (`seis._seis.octo`) |
 
-New: `seis.associate.octo`, in SI units. `associate` takes a seis pick table, stations and a velocity model and gives event tables; it computes one travel-time table of a 1D model for its search, or one per station for a search above stations. PyOcto's parameters are its options or, under PyOcto's names, its `settings`. PyOcto's own interface, in km, is `seis.associate.octo.compat`: scripts run with `import seis.associate.octo.compat as pyocto`.
+New: `seis.associate.octo`, in SI units. `associate` takes a seis pick table, stations and a velocity model and gives event tables, the `catalog` of its result; it computes one travel-time table of a 1D model for its search, or one per station for a search above stations. PyOcto's parameters are its options or, under PyOcto's names, its `settings`. PyOcto's own interface, in km, is `seis.associate.octo.compat`: scripts run with `import seis.associate.octo.compat as pyocto`.
 
 ## Out of scope
 

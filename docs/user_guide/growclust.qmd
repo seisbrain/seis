@@ -16,11 +16,11 @@ import seis.locate.hypoinverse as hypo
 from seis import examples, locate
 
 ex = examples.load()
-located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+located = hypo.locate(ex.catalog, ex.inventory, ex.model).catalog
 dt = locate.catalog_differential_times(located)
 relocated = grow.relocate(
     located, ex.inventory, ex.model, differential_times=dt, fill_cc=1.0
-)
+).catalog
 origins = relocated.origins.query("preferred").set_index("event_id")
 o, t = origins.loc[ex.truth.event_id[0]], ex.truth.loc[0]
 print(f"depth {o.depth:.0f} m (true {t.depth:.0f} m)")
@@ -41,7 +41,7 @@ relocated = grow.relocate(
     "stations.xml",  # StationXML, or CSV
     sio.read_velocity_model("model.csv"),  # depth, vp, vs of each layer
     differential_times=sio.read_differential_times("dt.csv"),  # the columns below
-)  # fill_cc=1.0 if they have no cc
+).catalog  # fill_cc=1.0 if they have no cc
 sio.write_events(relocated, "relocated.xml")
 ```
 
@@ -129,7 +129,7 @@ grids = nll.travel_time_grids(ex3.inventory, ex3.model)
 three_d = grow.relocate(
     ex3.catalog, ex3.inventory, grids=grids,
     differential_times=ex3.differential_times, fill_cc=1.0,
-)
+).catalog
 origins = three_d.origins.query("preferred and cluster_size > 1")
 truth = ex3.truth.set_index("event_id")["depth"]
 origins.assign(true_depth=origins["event_id"].map(truth))[
@@ -173,7 +173,7 @@ relocated = grow.relocate(
         tt_dep1=26000.0, tt_ddep=1000.0,  # the file's km in m
         tt_del1=200000.0, tt_ddel=2000.0,
     ),
-)
+).catalog
 origins = relocated.origins.query("preferred and cluster_size > 1")
 print(origins[["event_id", "cluster", "depth"]].head(3))
 ```

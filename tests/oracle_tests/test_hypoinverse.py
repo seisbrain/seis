@@ -523,6 +523,24 @@ def test_datum_matches_the_reference(one_event, ours):
     assert abs(datum[1] - expected) <= 0.5, (datum, expected)
 
 
+def test_a_datum_too_deep_for_the_archive_is_not_given(dataset):
+    """Hypoinverse writes ``****`` for a datum below -999 m: the events keep
+    their places, and the datum is NaN."""
+    stations = channel_table(dataset.inventory)
+    tables = [
+        origin_table(
+            reference(
+                dataset.catalog, stations.assign(elevation=elevation), dataset.model
+            )
+        ).query("preferred")
+        for elevation in (0.0, -1500.0)
+    ]
+    assert [len(t) for t in tables] == [12, 12]
+    assert (tables[0]["depth_datum"] == 0.0).all()
+    assert tables[1]["depth_datum"].isna().all()
+    np.testing.assert_allclose(tables[1]["depth"] - tables[0]["depth"], 1500, atol=20)
+
+
 @pytest.mark.parametrize("ours", ["default", "legacy"])
 def test_buried_and_moved_receivers_match_the_reference(one_event, ours):
     # Sensors buried 300 m at every other station and an earlier epoch of

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 from collections.abc import Iterable, Sequence
 from typing import Any, cast
 
@@ -325,7 +326,10 @@ def locate(
         arc = os.path.join(wd, "seis.arc")
         if not os.path.exists(arc):
             raise ProgramError("hyp2000", proc.returncode, proc.stdout, proc.stderr)
-        archive = io.read_archive(arc)
+        with open(arc, encoding="utf-8", errors="replace") as fh:
+            # A datum below -999 m overflows its columns; no station is at 9999 m.
+            text = re.sub(r"(?m)^(.{170})\*{4}", r"\g<1>9999", fh.read())
+        archive = io.read_archive(text=text)
     n_events = len(inputs.events)
     number = archive["header_event_id"]
     number = np.where(number != 0, number, archive["terminator_event_id"])
@@ -357,6 +361,7 @@ def _results(
     events = np.array(sorted(located), dtype=np.int64)
     rows = np.array([located[e] for e in events.tolist()], dtype=np.int64)
     header = {k: np.asarray(archive[f"header_{k}"])[rows] for k in _HEADER}
+    header["datum"] = np.where(header["datum"] == 9999, np.nan, header["datum"])
     # A blank depth below sea level is read as 0; its type is blank too.
     below_sea = np.isin(header["depth_type"], ["G", "M"])
     solutions = {

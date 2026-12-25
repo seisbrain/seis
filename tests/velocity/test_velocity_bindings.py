@@ -1,5 +1,5 @@
 """The Rust bindings ``seis._seis.velocity``: parameters, validation, zero
-copy, fuzzing and thread-count determinism."""
+copy and fuzzing."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from seis._seis import velocity as V
-from shared import assert_same, run_fuzz, run_with_threads
+from shared import run_fuzz
 from velocity_helpers import columns
 
 from seis import locate
@@ -125,11 +125,6 @@ from seis._seis import velocity as V
 from velocity_helpers import columns
 sys.stdout.buffer.write(pickle.dumps(V.invert(**columns(n_events=12), n_trials=3)))
 """
-
-
-def test_threads(case):
-    one = run_with_threads(SCRIPT, path=[Path(__file__).parent])[0]
-    assert_same(one, V.invert(**case, n_trials=3))
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")

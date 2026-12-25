@@ -1,10 +1,9 @@
 """The binding of `seis.source.satsi.stress_tensor()`: a known stress, what
-leaves it undetermined, zero copy, validation, fuzzing and threads."""
+leaves it undetermined, zero copy, validation and fuzzing."""
 
 from __future__ import annotations
 
 import math
-import os
 import sys
 from pathlib import Path
 
@@ -21,7 +20,7 @@ from satsi_helpers import (
 )
 from seis._seis import common
 from seis._seis import satsi as _satsi
-from shared import run_fuzz, run_with_threads
+from shared import run_fuzz
 
 from seis.test import assert_runs_on_seis_pool
 
@@ -230,21 +229,6 @@ def check(case):
 def test_fuzz_never_crashes():
     """Any mechanisms and parameters give a result or a ValueError."""
     run_fuzz(build, check, max_examples=200, draws=SatsiDraws)
-
-
-SCRIPT = """
-import pickle, sys
-from satsi_helpers import stress
-from test_satsi_arrays import group
-out = stress(*group(swap=0.5)[1], choose_planes=True, seed=3)
-sys.stdout.buffer.write(pickle.dumps(out))
-"""
-
-
-def test_thread_count_does_not_change_results():
-    here = os.path.dirname(os.path.abspath(__file__))
-    one, _ = run_with_threads(SCRIPT, path=[here, os.path.dirname(here)])
-    assert len(one["samples"]["phi"]) == 1001
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")

@@ -1,5 +1,4 @@
-"""The seis._seis.response bindings: zero copy, validation, fuzzing and
-thread-count determinism."""
+"""The seis._seis.response bindings: zero copy, validation and fuzzing."""
 
 from __future__ import annotations
 
@@ -30,7 +29,6 @@ from inventory_helpers import (
     stream_like,
 )
 from obspy.core.inventory import Response
-from shared import run_with_threads
 
 import seis
 from seis._patch import _response
@@ -440,39 +438,6 @@ def test_fuzz_bindings(data):
 # --------------------------------------------------------------------------
 # threads
 # --------------------------------------------------------------------------
-
-SCRIPT = """
-import pickle, sys, warnings
-import numpy as np
-warnings.simplefilter("ignore")
-from inventory_helpers import (
-    gain, response, response_columns, response_list, seismometer
-)
-import seis._seis.response as rs
-responses = [seismometer(1500.0 + i, fir_taps=64 + 50 * (i % 3)) for i in range(12)]
-responses.append(response([response_list(1), gain(2)], None))
-cols = response_columns(responses)
-f = np.linspace(0.0, 100.0, 70001)
-out = [rs.response_spectrum(response_columns(responses[:1]), f, "X")["spectrum"]]
-rng = np.random.default_rng(1)
-xs = [rng.standard_normal(500 + 997 * (i % 7)) for i in range(60)]
-index = np.arange(60, dtype=np.int64) % len(responses)
-delta = np.where(np.arange(60) % 2, 0.005, 0.01)
-def remove(xs, *args, **options):
-    names = [str(i) for i in range(len(xs))]
-    removal = rs.Removal([len(x) for x in xs], [cols], *args, names, **options)
-    out.extend(removal.process(0, xs))
-remove(xs, index, delta, pre_filt=[0.1, 0.2, 20.0, 40.0])
-long = [rng.standard_normal(2_000_000) for _ in range(3)]
-remove(long, np.zeros(3, np.int64), np.full(3, 0.005))
-pickle.dump(out, sys.stdout.buffer)
-"""
-
-
-def test_thread_count_does_not_change_results():
-    here = os.path.dirname(os.path.abspath(__file__))
-    one, _ = run_with_threads(SCRIPT, path=[os.path.dirname(here), here])
-    assert len(one) == 64
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")

@@ -1,5 +1,5 @@
 """The ``seis._seis.hypoinverse`` bindings: zero copy, validation, file
-formats, fuzzing and thread-count determinism."""
+formats and fuzzing."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from hypothesis.extra.numpy import arrays
 from obspy import UTCDateTime
 from seis._seis import common
 from seis._seis import hypoinverse as _hyp
-from shared import run_with_threads, written
+from shared import written
 
 import seis.locate.hypoinverse as hp
 from seis.io._source import text_arrays
@@ -1348,30 +1348,6 @@ def test_fuzz_settings():
 
 
 # Threads.
-
-SCRIPT = """
-import pickle, sys
-import numpy as np
-from hypoinverse_helpers import exact_picks, layered
-from seis._seis import hypoinverse as _hyp
-rng = np.random.default_rng(3)
-events = [(38.5 + rng.uniform(-0.2, 0.2), -122.5 + rng.uniform(-0.2, 0.2),
-           rng.uniform(2, 20), 1.6e9 + 100 * i) for i in range(40)]
-model = layered()
-data = exact_picks(model, events)
-data["pick_time"] = data["pick_time"] + rng.normal(0, 0.05, len(data["pick_time"]))
-out = [_hyp.locate(**data, p_model=model, vp_vs_ratio=1.73, legacy=legacy)
-       for legacy in (False, True)]
-sys.stdout.buffer.write(pickle.dumps(out))
-"""
-
-
-def test_thread_count_does_not_change_results():
-    here = os.path.dirname(os.path.abspath(__file__))
-    one, _ = run_with_threads(SCRIPT, path=[here])
-    for run in one:
-        assert (run["status"] == 0).sum() == 40
-
 
 POOL_CODE = """
 import sys

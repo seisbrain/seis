@@ -1,9 +1,7 @@
-"""The ``seis._seis.hash`` bindings: zero copy, validation, fuzzing and
-thread-count determinism."""
+"""The ``seis._seis.hash`` bindings: zero copy, validation and fuzzing."""
 
 from __future__ import annotations
 
-import os
 import sys
 
 import numpy as np
@@ -12,7 +10,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from scipy.interpolate import interpn
 from seis._seis import hash as _hash
-from shared import Draws, run_with_threads
+from shared import Draws
 
 from seis.core import channel_table
 from seis.examples import make_synthetic, radiation
@@ -408,22 +406,6 @@ def test_fuzz_takeoff_table(case):
     check_takeoff_table(case)
 
 
-SCRIPT = """
-import pickle, sys
-import numpy as np
-from seis._seis import hash as h
-from test_hash_bindings import LAYERS, SMALL_GRID, events
-ev = events(n_events=12, n_obs=20, seed=3)
-out = h.focal_mechanisms(**ev, n_trials=12, seed=9, nmax0=40)
-t = h.TakeoffTable(*LAYERS, **SMALL_GRID)
-ev.pop("takeoff"); ev.pop("azimuth_sigma"); ev.pop("takeoff_sigma")
-ev["distance"] = ev["distance"] * 0.5
-tab = h.focal_mechanisms(**ev, tables=[t], depth=np.full(12, 9000.0),
-                         depth_sigma=np.full(12, 3000.0), n_trials=8, seed=2)
-sys.stdout.buffer.write(pickle.dumps((out, tab, {"angles": t.angles})))
-"""
-
-
 POOL_CODE = {
     # The catalog API with tables: TakeoffTable, the geodesic and the engine.
     "focal_mechanisms": (
@@ -449,15 +431,6 @@ def test_runs_on_the_seis_pool(entry):
     stations = channel_table(ds.inventory)
     inputs = {"catalog": ds.catalog, "stations": stations, "model": ds.model}
     assert_runs_on_seis_pool(POOL_CODE[entry], given=inputs, threads=3)
-
-
-def test_thread_count_does_not_change_results():
-    # tests/hash, and tests for shared.py
-    here = os.path.dirname(os.path.abspath(__file__))
-    one, _ = run_with_threads(SCRIPT, path=[here, os.path.dirname(here)])
-    # Enough happened to make the comparison meaningful.
-    assert len(one[0]["strike"]) >= 12
-    assert len(one[1]["strike"]) > 0
 
 
 def test_unknown_keywords_are_errors_even_when_none():

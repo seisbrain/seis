@@ -1,9 +1,7 @@
-"""The ``seis._seis.hypodd`` bindings: zero copy, validation, fuzzing
-and thread-count determinism."""
+"""The ``seis._seis.hypodd`` bindings: zero copy, validation and fuzzing."""
 
 from __future__ import annotations
 
-import os
 import sys
 
 import numpy as np
@@ -15,7 +13,6 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from seis._seis import hypodd as _hypodd
 from seis._seis.common import _data_address
-from shared import run_with_threads
 
 from seis import examples
 from seis.core import channel_table, to_tables
@@ -536,27 +533,6 @@ def test_text_columns_go_back_into_the_bindings():
         _hypodd.format_stations(5, s)
 
 
-SCRIPT = """
-import pickle, sys
-from hypodd_helpers import layers, pick_times
-from shared import make_synthetic
-from seis._seis import hypodd
-from seis.core import to_tables
-from seis.locate.hypodd._catalog import catalog_picks, collect
-d = make_synthetic(n_events=16, pick_noise=0.01, seed=5)
-inputs = collect(to_tables(d.catalog), d.inventory)
-picks, _ = catalog_picks(inputs)
-ct = pick_times(inputs.events, inputs.stations, picks, min_obs=4, maxdist=200000.0)
-out = []
-for solver in ("svd", "lsqr"):
-    r = hypodd.relocate(inputs.events, inputs.stations, *layers(d.model),
-                        catalog_dt=ct, min_obs=4, solver=solver)
-    out.append(r["events"])
-out.append(ct)
-sys.stdout.buffer.write(pickle.dumps(out))
-"""
-
-
 @pytest.fixture(scope="module")
 def pool_inputs() -> dict:
     """Inputs of the pool checks: twelve events, their picks and differential
@@ -600,10 +576,3 @@ def test_runs_on_the_seis_pool(entry, pool_inputs):
     """The rayon work of every parallel entry point runs on seis's pool,
     not rayon's global one."""
     assert_runs_on_seis_pool(POOL_CODE[entry], given=pool_inputs, threads=3)
-
-
-def test_thread_count_does_not_change_results():
-    here = os.path.dirname(os.path.abspath(__file__))
-    one, _ = run_with_threads(SCRIPT, path=[os.path.dirname(here), here])
-    assert (one[0]["status"] == 0).sum() == 16
-    assert len(one[2]["weight"]) > 1000

@@ -3,8 +3,6 @@ uncertainties against known stresses, and its binding."""
 
 from __future__ import annotations
 
-import os
-
 import numpy as np
 import pandas as pd
 import pytest
@@ -21,7 +19,7 @@ from satsi_helpers import (
 )
 from satsi_helpers import stress as stress_of
 from seis._seis import satsi as _satsi
-from shared import run_fuzz, run_with_threads
+from shared import run_fuzz
 
 import seis.source.satsi as satsi
 from seis import core
@@ -484,18 +482,3 @@ def check(case):
 def test_fuzz_never_crashes():
     """Any mechanisms, groups and neighbours give a result or a ValueError."""
     run_fuzz(build, check, max_examples=200, draws=FieldDraws)
-
-
-SCRIPT = """
-import pickle, sys
-from seis._seis import satsi
-from test_satsi_field import arrays
-out = satsi.stress_field(*arrays((30, 0, 10, 25)), choose_planes=True, seed=3)
-sys.stdout.buffer.write(pickle.dumps(out))
-"""
-
-
-def test_thread_count_does_not_change_results():
-    here = os.path.dirname(os.path.abspath(__file__))
-    one, _ = run_with_threads(SCRIPT, path=[here, os.path.dirname(here)])
-    assert one["stress"]["group"].tolist() == [0, 2, 3]

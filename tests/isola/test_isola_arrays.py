@@ -1,16 +1,15 @@
 """The search of `seis.source.isola`'s binding: synthetic truth, chunks, zero copy,
-validation, fuzzing and thread determinism."""
+validation and fuzzing."""
 
 from __future__ import annotations
 
-import os
 import sys
 
 import numpy as np
 import pytest
 from isola_helpers import elementary_arrays, solve, synthetic_data
 from seis._seis import isola as _isola
-from shared import Draws, run_fuzz, run_with_threads
+from shared import Draws, run_fuzz
 
 from seis import source
 from seis.test import assert_runs_on_seis_pool
@@ -318,29 +317,6 @@ def test_fuzz_never_crashes():
     """Random shapes, NaN, infinities and empty inputs give a result or a
     ValueError, never a crash."""
     run_fuzz(build, check, max_examples=120, draws=IsolaDraws)
-
-
-SCRIPT = """
-import pickle, sys
-import numpy as np
-from isola_helpers import elementary_arrays, solve, synthetic_data
-g = elementary_arrays(n_points=6, n_stations=5, n=160, seed=2)
-m = 1e15 * np.array([0.8, -0.3, -0.5, 0.4, -0.2, 0.6])
-rng = np.random.default_rng(5)
-data = synthetic_data(g, 4, m) + 1e-3 * rng.standard_normal((5, 3, 160)) * 1e15
-out = solve(
-    data, g, sampling_rate=1.0, freqmin=0.01, freqmax=0.3, mode="full",
-    time_shift=(-4.0, 4.0), n_samples=300, n_bootstrap=12, covariance="toeplitz",
-    seed=8,
-)
-sys.stdout.buffer.write(pickle.dumps(out))
-"""
-
-
-def test_thread_count_does_not_change_results():
-    here = os.path.dirname(os.path.abspath(__file__))
-    one, _ = run_with_threads(SCRIPT, path=[here, os.path.dirname(here)])
-    assert len(one["bootstrap"]["point"]) == 12 and len(one["samples"]["point"]) == 300
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")

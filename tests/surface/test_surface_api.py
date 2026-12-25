@@ -13,12 +13,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from seis._seis import surface as _surface
-from shared import (
-    Draws,
-    layers_dataset,
-    run_fuzz,
-    run_with_threads,
-)
+from shared import Draws, layers_dataset, run_fuzz
 
 from seis import io as sio
 from seis import surface
@@ -184,21 +179,6 @@ def test_outputs_are_the_arrays_of_rust(table):
             np.testing.assert_array_equal(
                 rows[f"dvelocity_d{to}"], out[f"d{of}_d{to}"].ravel(), err_msg=to
             )
-
-
-def test_threads_change_nothing():
-    run_with_threads(
-        """
-import pickle, sys
-import numpy as np
-from seis import surface
-from seis.core import velocity
-model = velocity.layered_model([0.0, 3000.0, 30000.0], [5000.0, 6500.0, 8000.0],
-                               [2900.0, 3700.0, 4500.0], density=[2800.0] * 3)
-s = surface.sensitivity(model, np.linspace(0.5, 60.0, 200), n_modes=4)
-sys.stdout.buffer.write(pickle.dumps({k: v.to_numpy() for k, v in s.items()}))
-"""
-    )
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")

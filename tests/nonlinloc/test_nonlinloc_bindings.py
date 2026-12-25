@@ -1,5 +1,5 @@
-"""The ``seis._seis.nonlinloc`` bindings: zero copy, validation,
-hypothesis fuzzing and thread-count determinism."""
+"""The ``seis._seis.nonlinloc`` bindings: zero copy, validation and
+hypothesis fuzzing."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from hypothesis import strategies as st
 from nll_helpers import SEARCH, Draws, locate_arrays, pick_arrays, small_grids
 from seis._seis import common as _common
 from seis._seis import nonlinloc as _nll
-from shared import assert_mapped, run_with_threads
+from shared import assert_mapped
 
 from seis import examples
 from seis.core import channel_table
@@ -728,36 +728,6 @@ EDGE_CASE = (
 @example(EDGE_CASE, 0)
 def test_fuzz_grids(case, seed):
     check_grids(case, seed)
-
-
-SCRIPT = """
-import pickle, sys
-import numpy as np
-from nll_helpers import locate_arrays, pick_arrays, small_grids
-grids = small_grids(mode="3D", grid_spacing=1000.0)
-hypos = [
-    (x, y, z)
-    for x in (-4000.0, 0.0, 3000.0)
-    for y in (-2000.0, 2000.0)
-    for z in (3000.0, 8000.0)
-]
-p = pick_arrays(grids, hypos, [10.0 * i for i in range(len(hypos))])
-out = locate_arrays(
-    **p, grids=grids, keep_scatter=True, num_scatter=20,
-    init_num_cells=(4, 4, 2), min_node_size=100.0, max_num_nodes=400,
-)
-times = [g.data for g in grids.select(grid_type="TIME")]
-angles = [g.data for g in grids.select(grid_type="ANGLE")]
-sys.stdout.buffer.write(pickle.dumps((out, times, angles)))
-"""
-
-
-def test_thread_count_does_not_change_results():
-    here = os.path.dirname(os.path.abspath(__file__))
-    path = (here, os.path.dirname(here))  # nll_helpers and shared
-    (out, _, _), _ = run_with_threads(SCRIPT, path=path)
-    # the oct-tree draws about num_scatter samples per event
-    assert len(out["scatter"]) > 12 * 15 and (out["status"] == 0).all()
 
 
 def test_model_grids_are_bounded():

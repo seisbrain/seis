@@ -54,7 +54,7 @@ import pandas as pd
 
 from seis._patch import Patch, Spool
 from seis.core import earth
-from seis.core._checks import positive, require_columns, warn_km
+from seis.core._checks import warn_km
 from seis.core.grid import evenly_spaced, geometry, make_grid, projection_of
 from seis.core.proj import as_projection
 
@@ -601,22 +601,6 @@ def _checked_layers(velocity_model) -> pd.DataFrame:
         model["depth"].to_numpy(), "velocity_model.depth", "the deepest layer starts at"
     )
     return model
-
-
-def _with_vs(layers: pd.DataFrame, vp_vs_ratio: float | None) -> pd.DataFrame:
-    """A table of layers with its S velocities: ``vp`` over ``vp_vs_ratio`` where
-    it has no ``vs``; ``ValueError`` for neither and for both."""
-    require_columns(layers, ("depth", "vp"), "velocity_model")
-    if "vs" in layers:
-        if vp_vs_ratio is not None:
-            raise ValueError(
-                "velocity_model: the table has its own S velocities (vs): give no "
-                "vp_vs_ratio"
-            )
-        return layers
-    if vp_vs_ratio is None:
-        raise ValueError("the velocity model has no vs: give vp_vs_ratio")
-    return layers.assign(vs=layers["vp"] / positive("vp_vs_ratio", vp_vs_ratio))
 
 
 def _layer_table(velocity_model, columns, *, program: str) -> pd.DataFrame:

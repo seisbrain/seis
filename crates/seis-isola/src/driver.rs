@@ -1,5 +1,5 @@
-//! The whole inversion of one event: processing, the data covariance and
-//! its iterations, the grid search, the best solution and its
+//! The whole inversion of one event: processing, the data covariance,
+//! the grid search, the best solution and its
 //! uncertainty.
 
 use ndarray::{
@@ -56,8 +56,6 @@ pub struct Params {
     /// Diagonal loading of `Cd` as a fraction of the station's largest
     /// variance (ISOLA's 1/100).
     pub regularization: f64,
-    /// Inversions with a covariance from the previous residual.
-    pub covariance_iterations: usize,
     /// Posterior samples (full and deviatoric modes).
     pub n_samples: usize,
     /// Bayesian-bootstrap replicates.
@@ -82,7 +80,6 @@ impl Default for Params {
             data_variance: None,
             moving_window: None,
             regularization: 0.01,
-            covariance_iterations: 1,
             n_samples: 3000,
             n_bootstrap: 100,
             seed: 0,
@@ -118,11 +115,6 @@ impl Params {
             }
         }
         nonnegative("regularization", self.regularization)?;
-        if self.covariance.from_residual() && self.covariance_iterations == 0 {
-            return Err(IsolaError::invalid(
-                "a covariance from residuals needs covariance_iterations of at least 1",
-            ));
-        }
         for (name, value, most) in [
             ("n_samples", self.n_samples, MAX_SAMPLES),
             ("n_bootstrap", self.n_bootstrap, MAX_BOOTSTRAP),
@@ -522,11 +514,7 @@ pub fn run(inp: &Inputs<'_>, source: &mut dyn Elementary, p: &Params) -> Result<
         (Kind::Noise, Some(z)) => covariance::stations(&settings, &processed(z), &used, n)?,
         _ => identity,
     };
-    let passes = if p.covariance.from_residual() {
-        p.covariance_iterations + 1
-    } else {
-        1
-    };
+    let passes = if p.covariance.from_residual() { 2 } else { 1 };
     // sigma^2 of the posterior: none without a variance of the data
     let variance = match p.covariance {
         Kind::None => p.data_variance,

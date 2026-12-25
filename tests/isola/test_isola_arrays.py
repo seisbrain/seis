@@ -246,7 +246,6 @@ def test_outputs_are_moved_not_copied():
         (dict(time_shift=(0.0, 500.0)), "shorter than the records"),
         (dict(regularization=-1.0), "regularization"),
         (dict(data_variance=0.0), "data_variance"),
-        (dict(covariance="toeplitz", covariance_iterations=0), "covariance_iterations"),
         (dict(covariance="noise"), "noise"),
         (dict(freqmin=[0.1, 0.2]), "freqmin"),
         (dict(weights=np.ones((4, 2))), "weights"),

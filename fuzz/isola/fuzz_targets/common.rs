@@ -50,7 +50,6 @@ impl Bytes<'_> {
             data_variance: self.option(1e-6, 10.0),
             moving_window: self.option(0.1, 20.0),
             regularization: self.f64(0.0, 1.0),
-            covariance_iterations: self.below(3),
             n_samples: self.below(40),
             n_bootstrap: self.below(4),
             seed: self.u8() as u64,

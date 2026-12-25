@@ -80,7 +80,7 @@ named!(CovarianceName, Kind, COVARIANCES);
 settings! { Params {
     mode as ModeName, mechanism, time_shift, time_shift_step,
     covariance as CovarianceName, data_variance, moving_window,
-    regularization, covariance_iterations, n_samples, n_bootstrap, seed,
+    regularization, n_samples, n_bootstrap, seed,
     motion as MotionName, legacy_isola,
 } }
 

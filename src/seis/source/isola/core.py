@@ -68,8 +68,8 @@ _PREPARED = (
 #: The settings that a covariance uses, of those that not all of them use.
 _OF_COVARIANCE = {
     "none": ("data_variance",),
-    "toeplitz": ("regularization", "covariance_iterations"),
-    "nonstationary": ("moving_window", "regularization", "covariance_iterations"),
+    "toeplitz": ("regularization",),
+    "nonstationary": ("moving_window", "regularization"),
     "noise": ("noise_length", "regularization"),
 }
 
@@ -213,8 +213,6 @@ def moment_tensors(
         - ``regularization``, default 0.01: For ``"toeplitz"``, ``"nonstationary"``
           and ``"noise"``: share of the largest variance that is added to the
           diagonal.
-        - ``covariance_iterations``, default 1: For the covariances of the
-          residuals: how often they are made anew and the search repeated.
 
     Returns
     -------

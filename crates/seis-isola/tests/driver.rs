@@ -189,7 +189,6 @@ fn covariances() {
     ] {
         let p = Params {
             covariance: kind,
-            covariance_iterations: 2,
             moving_window: Some(20.0),
             ..params()
         };
@@ -441,14 +440,6 @@ fn rejects_bad_inputs() {
             ..params()
         })
         .contains("regularization")
-    );
-    assert!(
-        bad(Params {
-            covariance: Kind::Toeplitz,
-            covariance_iterations: 0,
-            ..params()
-        })
-        .contains("covariance_iterations")
     );
     for time_shift in [[0.0, -1.0], [f64::NAN, 2.0], [0.0, f64::INFINITY]] {
         assert!(

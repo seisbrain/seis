@@ -13,6 +13,7 @@ import pytest
 import seis.io as sio
 from seis import core
 from seis.core import geo, velocity
+from seis.core.traveltime import first_arrival
 from seis.locate import hypoinverse as hypo
 
 RATIO = 1.75
@@ -24,43 +25,6 @@ ICELAND = (
     [-1000.0, 0.0, 3000.0, 12000.0, 30000.0],
     [3500.0, 4500.0, 5700.0, 6500.0, 8000.0],
 )
-
-
-def first_arrival(tops, v, source, receiver, distance) -> float:
-    """
-    Time (s) of the first arrival in flat layers whose first reaches up without
-    end, from depth ``source`` to a higher ``receiver`` (m below sea level).
-    """
-    tops = np.r_[-1e5, tops[1:]]
-    base = np.r_[tops[1:], 1e6]
-
-    def crossed(depth):
-        """Thickness of each layer between the receiver and ``depth``."""
-        thick = np.minimum(base, depth) - np.maximum(tops, receiver)
-        return np.clip(thick, 0.0, None)
-
-    def leg(thick, p):
-        """Distance and intercept time of a leg at the slowness ``p``."""
-        used = thick > 0
-        h, u = thick[used], v[used]
-        cos = np.sqrt(1.0 - (p * u) ** 2)
-        return (h * p * u / cos).sum(), (h * cos / u).sum()
-
-    up = crossed(source)
-    low, high = 0.0, (1.0 - 1e-13) / v[up > 0].max()
-    for _ in range(100):
-        p = 0.5 * (low + high)
-        low, high = (p, high) if leg(up, p)[0] < distance else (low, p)
-    best = low * distance + leg(up, low)[1]
-    for k in range(1, len(tops)):
-        if tops[k] < source or (v[:k][base[:k] > receiver] >= v[k]).any():
-            continue
-        # down to the top of layer k and up to the receiver
-        thick = 2.0 * crossed(tops[k]) - up
-        reached, time = leg(thick, 1.0 / v[k])
-        if reached <= distance:
-            best = min(best, distance / v[k] + time)
-    return best
 
 
 def made_up(model, stations: np.ndarray, sources: np.ndarray):
@@ -99,17 +63,21 @@ def made_up(model, stations: np.ndarray, sources: np.ndarray):
             )[0]
             if distance > 60_000.0:
                 continue
-            time = first_arrival(tops, vp, event.depth, -site.elevation, distance)
             picks += [
                 {
                     "resource_id": f"{event.event_id}/{site.station}{phase}",
                     "event_id": event.event_id,
                     "network": "XX",
                     "station": site.station,
-                    "time": origin + pd.Timedelta(seconds=time * ratio),
+                    "time": origin
+                    + pd.Timedelta(
+                        seconds=first_arrival(
+                            table, event.depth, distance, phase, -site.elevation
+                        )[0]
+                    ),
                     "phase_hint": phase,
                 }
-                for phase, ratio in (("P", 1.0), ("S", RATIO))
+                for phase in ("P", "S")
             ]
     catalog = core.EventTables(events=truth[["event_id"]], picks=pd.DataFrame(picks))
     return catalog, sites, table, truth

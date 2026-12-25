@@ -26,8 +26,8 @@ SETTINGS = Defaults(
 )
 """
 The ``settings`` of `stress_tensor()` and their defaults, under pySATSI's own
-names. Give only those that you change; the
-[guide](../user-guide/satsi.qmd#settings) says what each one does.
+names. Give only those that you change. The function's docstring says what each
+one does.
 """
 
 
@@ -109,7 +109,14 @@ def stress_tensor(
         Seed of the bootstrap samples.
     settings : dict, optional
         The parameters of ``choose_planes`` by pySATSI's names, only those you
-        change, such as ``{"friction": [0.6]}``: see `SETTINGS`.
+        change, such as ``{"friction": [0.6]}``:
+
+        - ``instability_weight``, default 0.5: At 0 the plane closer to failure is
+          preferred by as much as the two differ; at 1 it is taken as the fault,
+          however little they differ.
+        - ``friction``, default (0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8,
+          0.85, 0.9, 0.95, 1.0): Friction coefficients of the faults; the median
+          over them is taken.
 
     Returns
     -------

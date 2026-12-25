@@ -254,23 +254,6 @@ All differences: [About HypoDD](../about/hypodd.qmd#differences-from-the-origina
 
 ## Settings {#settings}
 
-The parameters of `settings=` with the names of HypoDD's files, lengths in m. `seis.locate.hypodd.SETTINGS` has the defaults. Give only those you change: a wrong name is an error, and so is one of the other function. They are not keywords of their own: `settings={"maxgap": 200.0}`.
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `minds` | 0 | Smallest distance (m) of a station from a pair of events, measured from the middle of the two. |
-| `maxds` | inf | Largest distance (m) of a station from a pair of events, measured alike. |
-| `maxgap` | inf | Largest azimuthal gap (degrees) of the stations of a pair of events. |
-| `iaq` | True | Leave out events that move above the surface ("air quakes"). False keeps them and resets their depth. |
-
-: `relocate` {tbl-colwidths="[20,12,68]"}
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `minwght` | 1e-05 | Smallest weight of a pick; 0 takes those of weight 0 too. A negative weight counts with its size, and such a pick is always used. |
-| `maxdist` | 500000 | Farthest station (m) from a pair of events. |
-| `minlnk` | 1 | Times that make a pair count as one of the `max_neighbors`, where that is more than `min_obs`. |
-
-: `ph2dt_differential_times` {tbl-colwidths="[20,12,68]"}
+The API reference of [`hdd.relocate`](../reference/locate.hypodd.relocate.qmd) and [`hdd.ph2dt_differential_times`](../reference/locate.hypodd.ph2dt_differential_times.qmd) says what each of their settings does, with its default and unit. Give only those you change, or a copy of `hdd.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
 
 ## References

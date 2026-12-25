@@ -124,19 +124,6 @@ Other rock differs a little: with 1.5 times, 5.7 % instead of 5 %. Below these b
 
 ## Settings {#settings}
 
-The parameters of `settings=`, with the names of `hprep96` where it has one, lengths in m, velocities in m/s and times in s. `greens.hspec96.SETTINGS` has the defaults. Give only those you change; a wrong name is an error.
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `xleng` | None | Distance between the periodic images of the source (m). None: so long that their waves arrive after the traces. |
-| `xfac` | 4 | Highest wavenumber, as a multiple of angular frequency over the slowest velocity. |
-| `alp` | 2.5 | Damping of what wraps around from after the period of the transform, at most 10. |
-| `top_boundary` | free | `"free"` for the free surface, `"halfspace"` for none, or `"rigid"`. |
-| `bottom_boundary` | halfspace | The same below the last layer. |
-| `causal_q` | True | Attenuation with the dispersion that goes with it; False for velocities that are the same at every frequency. |
-| `reference_frequency` | 1 | Frequency (Hz) at which the model's velocities hold. No effect, and so an error, with `causal_q=False`. |
-| `vred` | None | Traces start `lead` before distance / `vred` and not before the first P wave; `inf` for the origin time. |
-
-: hspec96 {tbl-colwidths="[22,13,65]"}
+The API reference of [`greens.hspec96.compute`](../reference/greens.hspec96.compute.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `greens.hspec96.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
 
 `greens.hspec96.legacy.compute` takes the same arguments and does it as the original programs, where seis [departs from them](../about/hspec96.qmd#what-seis-changes).

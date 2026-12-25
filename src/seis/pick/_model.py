@@ -323,8 +323,25 @@ def model_pick(
         The probability that a pick needs, by default that of the weights
         (`seis.pick.weights.info()`).
     settings : dict, optional
-        How the model is run, by SeisBench's names, only those you change, such
-        as ``{"strict": True}``: see the [guide](../user-guide/model_pick.qmd#settings).
+        How the model is run, by SeisBench's names, only those you change, such as
+        ``{"strict": True}``. None is the default of the weights:
+
+        - ``overlap``, default None: How much the windows overlap that the model
+          sees one after the other (s).
+        - ``blinding``, default None: What is not used at the start and the end of a
+          window (s, s). With an ``overlap`` below the sum of both, parts of the
+          waveforms are not picked.
+        - ``stacking``, default None: ``"avg"`` or ``"max"``: how overlapping
+          windows are combined.
+        - ``strict``, default None: Pick only where every component has data; else a
+          missing component is zeros.
+        - ``flexible_horizontal_components``, default None: Take components 1 and 2
+          for N and E.
+        - ``zerophase_resample``, default None: Filter with zero phase where the
+          sampling rate falls by a whole factor, such as from 200 to 100 Hz; no
+          effect at other rates.
+        - ``batch_size``, default None: Windows in memory at once; no effect on the
+          result.
 
     Returns
     -------
@@ -372,7 +389,25 @@ def model_detection(
     detection_threshold : float, optional
         The probability that a detection needs, by default that of the weights.
     settings : dict, optional
-        As for `model_pick()`.
+        How the model is run, by SeisBench's names, only those you change, such as
+        ``{"strict": True}``. None is the default of the weights:
+
+        - ``overlap``, default None: How much the windows overlap that the model
+          sees one after the other (s).
+        - ``blinding``, default None: What is not used at the start and the end of a
+          window (s, s). With an ``overlap`` below the sum of both, parts of the
+          waveforms are not picked.
+        - ``stacking``, default None: ``"avg"`` or ``"max"``: how overlapping
+          windows are combined.
+        - ``strict``, default None: Pick only where every component has data; else a
+          missing component is zeros.
+        - ``flexible_horizontal_components``, default None: Take components 1 and 2
+          for N and E.
+        - ``zerophase_resample``, default None: Filter with zero phase where the
+          sampling rate falls by a whole factor, such as from 200 to 100 Hz; no
+          effect at other rates.
+        - ``batch_size``, default None: Windows in memory at once; no effect on the
+          result.
 
     Returns
     -------
@@ -413,7 +448,25 @@ def model_characteristic(
     weights : str, optional
         As for `model_pick()`.
     settings : dict, optional
-        As for `model_pick()`.
+        How the model is run, by SeisBench's names, only those you change, such as
+        ``{"strict": True}``. None is the default of the weights:
+
+        - ``overlap``, default None: How much the windows overlap that the model
+          sees one after the other (s).
+        - ``blinding``, default None: What is not used at the start and the end of a
+          window (s, s). With an ``overlap`` below the sum of both, parts of the
+          waveforms are not picked.
+        - ``stacking``, default None: ``"avg"`` or ``"max"``: how overlapping
+          windows are combined.
+        - ``strict``, default None: Pick only where every component has data; else a
+          missing component is zeros.
+        - ``flexible_horizontal_components``, default None: Take components 1 and 2
+          for N and E.
+        - ``zerophase_resample``, default None: Filter with zero phase where the
+          sampling rate falls by a whole factor, such as from 200 to 100 Hz; no
+          effect at other rates.
+        - ``batch_size``, default None: Windows in memory at once; no effect on the
+          result.
 
     Returns
     -------

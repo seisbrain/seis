@@ -31,9 +31,8 @@ DECLUSTER = {
     "windows": (),
 }
 
-#: The settings of `event_planes()`, and of `fault_planes()`.
-EVENT_PLANES = ("min_planarity", "confidence_level")
-FAULT_PLANES = (*EVENT_PLANES, "min_plane_fraction")
+#: The settings of `fault_planes()`; `event_planes()` has the first two.
+_PLANES = ("min_planarity", "confidence_level", "min_plane_fraction")
 
 _DEFAULTS = {
     **_catalog.COMPLETENESS_MAGNITUDE_DEFAULTS,
@@ -44,15 +43,18 @@ _DEFAULTS = {
 SETTINGS = Defaults(
     {
         name: _DEFAULTS[name]
-        for names in (*COMPLETENESS.values(), *DECLUSTER.values(), FAULT_PLANES)
+        for names in (*COMPLETENESS.values(), *DECLUSTER.values(), _PLANES)
         for name in names
     }
 )
 """
-The ``settings`` of the functions of this module and their defaults, times in
-s. The [guide](../user-guide/catalog.qmd#settings) says which function takes
-which, and what each one does.
+The ``settings`` of the functions of this module and their defaults, times in s.
+Their docstrings say what each one does.
 """
+
+#: The settings of `event_planes()`, and of `fault_planes()`.
+EVENT_PLANES = SETTINGS.part(_PLANES[:2])
+FAULT_PLANES = SETTINGS.part(_PLANES)
 
 
 def of_method(settings, method: str, names: Mapping[str, tuple]) -> dict:
@@ -61,7 +63,7 @@ def of_method(settings, method: str, names: Mapping[str, tuple]) -> dict:
     if method not in names:
         choices = ", ".join(map(repr, names))
         raise ValueError(f"method: must be one of {choices}, got {method!r}")
-    known = sum(names.values(), ())
+    known = SETTINGS.part(sum(names.values(), ()))
     others = set(known) - set(names[method])
     return check_settings(settings, known, others, f"method={method!r}")
 
@@ -132,7 +134,14 @@ def completeness_magnitude(
         catalog's rounding, or a multiple of it.
     settings : dict, optional
         The numbers of the method, only those you change, such as
-        ``{"correction": 0.0}``: see `SETTINGS`.
+        ``{"correction": 0.0}``:
+
+        - ``correction``, default 0.2: With ``"maximum_curvature"``: what is added
+          to the magnitude with the most events.
+        - ``min_goodness``, default 95: With ``"goodness_of_fit"``: the least fit of
+          the law (%).
+        - ``stability_range``, default 0.5: With ``"b_value_stability"``: the range
+          of magnitudes over which b must hold.
 
     Returns
     -------

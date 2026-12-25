@@ -314,6 +314,7 @@ ELEVATIONS = {"V": "6.0/3.5/5.5/3.0/1"}
         (True, (6, 12, 40.0), ELEVATIONS),
         (False, (6, 12, 40.0), ELEVATIONS | {"S": "3/2/8/2/0.5/0.1/1.2/0/0.5/4"}),
         (False, (6, 12, 40.0), {"R": "0.12/16/0.03/4/2/300/0.4/42.75/13.25"}),
+        (False, (7, 40, 6.0), {"S": "3/2/6/2/0.6/0.1/1.6/0.5/0.6/4"}),
         (
             False,
             (7, 40, 6.0),
@@ -324,6 +325,7 @@ ELEVATIONS = {"V": "6.0/3.5/5.5/3.0/1"}
         "table-and-elevations",
         "elevations",
         "gap-cutoff-and-centre",
+        "events-close-in-time",
         "no-least-time-between-events",
     ],
 )

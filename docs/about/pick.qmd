@@ -202,7 +202,7 @@ Which lower corner is best depends on the waves and on the low-frequency noise. 
 | 61 at [La Habra](../case-studies/la-habra-pipeline.qmd), California (SCSN), magnitude 0.8 to 5.1 | 293 of 325, 90 % | 325 of 352, 92 % | 338 of 353, 96 % | 320 of 354, 90 % |
 | Two days at [Hengill](../case-studies/hengill-records-to-catalog.qmd), Iceland, nearly all below magnitude 1.5 | 400 of 597, 67 % | 543 of 888, 61 % | 709 of 937, 76 % | 883 of 960, 92 % |
 
-Without the upper corner, 2 Hz decides fewer at Hengill and errs less: 775 of 796, 97 %.
+In the best band of each row, the picks that were not refined have 452 of 473 (96 %), 248 of 287 (86 %) and 557 of 572 (97 %). Without the upper corner, 2 Hz decides fewer at Hengill and errs less: 775 of 796, 97 %.
 
 An analyst's own picks do best where they are, without a low-pass, which delays the onset:
 
@@ -212,7 +212,7 @@ An analyst's own picks do best where they are, without a low-pass, which delays 
 | La Habra | 320 of 320, 100 % | 318 of 319, 100 % | 205 of 255, 80 % | 294 of 327, 90 % |
 | Hengill | 729 of 810, 90 % | 988 of 988, 100 % | 715 of 795, 90 % | 564 of 783, 72 % |
 
-With `pick_offset=1`, 499 of 506 of the Italian ones are the same on raw records. Of PhaseNet's picks at La Habra, 312 of 339 are the same on 1 to 20 Hz as they are, and 353 of 371 refined; on raw records 300 of 333 and 306 of 341.
+With `pick_offset=1`, 499 of 506 of the Italian ones are the same on raw records. Of PhaseNet's picks at La Habra, 351 of 374 are the same refined and measured on 1 to 20 Hz, and 646 of 671 get a polarity at all; as they are, on raw records, 262 of 281 and 398 ([study 19](../case-studies/la-habra-pipeline.qmd)).
 
 ## Differences from the originals
 

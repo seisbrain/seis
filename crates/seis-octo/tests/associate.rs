@@ -208,6 +208,7 @@ fn finds_the_events_with_station_tables() {
         n_padding: 0,
         tolerance: 1.0,
         association_cutoff_distance: 1e9,
+        location_cutoff_distance: 1e9,
     });
     check_recovered(&run(&st, &s, &config(&st), &m), &s, 4.0, 0.6);
 }
@@ -381,6 +382,7 @@ fn rejects_bad_inputs() {
         n_padding: 0,
         tolerance: 1.0,
         association_cutoff_distance: 1e9,
+        location_cutoff_distance: 1e9,
     });
     let r = associate(
         &st,
@@ -445,6 +447,7 @@ fn the_output_is_pinned() {
         n_padding: 0,
         tolerance: 1.0,
         association_cutoff_distance: 1e9,
+        location_cutoff_distance: 1e9,
     });
     type Case<'a> = (
         &'a VelocityModel,

@@ -106,7 +106,7 @@ import seis.locate.hypoinverse as hypo
 
 os.chdir("../user-guide/data/hypoinverse")
 inputs = hypo.io.read_inputs("testone.sta", "testone.phs", delays="testone.del")
-one = hypo.locate(
+one = hypo.legacy.locate(
     **inputs,
     velocity_model="gey.crh",
     start_from="station",

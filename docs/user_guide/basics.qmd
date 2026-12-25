@@ -63,7 +63,7 @@ model = velocity.layered_model([0.0, 4000.0, 15000.0, 30000.0], vp, vp / 1.75)
 model
 ```
 
-It is plain pandas: `model.vp / model.vs` gives the Vp/Vs ratios, `model[model.depth < 20000]` the upper layers, and a table of your own with these columns is a model too. A 3D model is a spool of the grids `vp` and `vs` on dims `(x, y, depth)`, a value applying from its depth downward. Hypoinverse also takes its own `CrustModel`.
+It is plain pandas: `model.vp / model.vs` gives the Vp/Vs ratios, `model[model.depth < 20000]` the upper layers, and a table of your own with these columns is a model too. A 3D model is a spool of the grids `vp` and `vs` on dims `(x, y, depth)`, a value applying from its depth downward. `hypo.legacy.locate` also takes Hypoinverse's own `CrustModel`.
 
 Every program also takes a velocity model as a file path, read with `seis.io.read_velocity_model` ([Files and formats](io.qmd)):
 

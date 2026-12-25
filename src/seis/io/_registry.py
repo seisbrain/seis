@@ -57,6 +57,8 @@ def choices(kind: str, mode: str) -> str:
     names = f"{[f.name for f in all_formats() if kind in _kinds(f, mode)]}"
     if kind not in ("events", "stations"):
         return names
+    if mode == "write":
+        return f"{names}; ObsPy writes more: {_obspy.WRITERS[kind]}"
     more = " or a format name of ObsPy" if _obspy.installed() else _obspy.MISSING
     return names + more
 
@@ -68,17 +70,17 @@ def _kinds(fmt: Format, mode: str) -> tuple[str, ...]:
 def resolve(name, kind: str, mode: str) -> Format:
     """
     The format named ``name`` (a name or alias, case-insensitive) that
-    reads (``mode="read"``) or writes ``kind``; ObsPy's format of that name
-    for events and stations when seis has none for the kind, to read or to
-    write. `FormatError` otherwise.
+    reads (``mode="read"``) or writes ``kind``; to read, ObsPy's format of
+    that name for events and stations when seis has none for the kind.
+    `FormatError` otherwise.
     """
     if not isinstance(name, str):
         raise TypeError(f"file_format: must be a str, got {type(name).__name__}")
     fmt = _by_name().get(name.lower())
     if fmt is not None and kind in _kinds(fmt, mode):
         return fmt
-    if fmt is None or kind not in fmt.reads:
-        obspy = _obspy.fallback(name, kind, mode)
+    if mode == "read":
+        obspy = _obspy.fallback(name, kind)
         if obspy is not None:
             return obspy
     wrong = f"unknown format {name!r}"
@@ -138,9 +140,9 @@ def formats(kind: str | None = None) -> pd.DataFrame:
     """
     List the formats of `seis.io`, one row each.
 
-    ObsPy's event and inventory formats are read and written too, by name
-    (``"NORDIC"``), and content no format recognizes is tried with ObsPy for
-    events and stations.
+    ObsPy's event and inventory formats are read too, by name (``"NORDIC"``),
+    and content no format recognizes is tried with ObsPy for events and
+    stations.
 
     Parameters
     ----------

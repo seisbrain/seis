@@ -24,8 +24,8 @@ case-insensitive. Without it, the format is the one the file's extension names
 (after a compression suffix), else the one whose own parser recognizes the start
 of the content (`detect_format()`); `seis.exceptions.FormatError` (a
 ``ValueError``) if none or several do. For events and stations, ObsPy's formats
-are read and written by their names (``"NORDIC"``) and content no seis format
-recognizes is tried with ObsPy.
+are read by their names (``"NORDIC"``) and content no seis format recognizes is
+tried with ObsPy.
 
 Writers. A writer's ``path`` is a path, written atomically (a temporary
 file next to it renamed over it: readers see the old file or the new one,

@@ -214,7 +214,7 @@ import seis.exceptions as se
 import seis.io as sio
 
 for call in (
-    lambda: sio.write_events(None, "x", file_format="typo"),
+    lambda: sio.read_events(b"x", file_format="typo"),
     lambda: sio.read_events(b"not an event file"),
     lambda: sio.read_stations(b"not a station file"),
 ):
@@ -228,9 +228,7 @@ for call in (
 def test_unknown_formats():
     lines = _blocked(FORMATS).splitlines()
     assert len(lines) == 3
-    assert all(
-        "ObsPy, which is not installed, reads and writes more" in t for t in lines
-    )
+    assert all("ObsPy, which is not installed, reads more" in t for t in lines)
     assert "unknown format 'typo'" in lines[0]
 
 

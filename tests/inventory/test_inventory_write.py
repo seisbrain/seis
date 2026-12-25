@@ -158,7 +158,7 @@ def test_files(tmp_path):
 
 
 def test_inventories_of_obspys(tmp_path):
-    """Written by ObsPy."""
+    """As ObsPy writes them."""
     inv = read(TWO)
     sio.write_stations(inv, tmp_path / "a.xml")
     assert (tmp_path / "a.xml").read_bytes() == _by_obspy(inv)
@@ -230,13 +230,6 @@ def test_tables_of_padded_codes_and_unused_rows():
         ValueError, match=r"stations: the latitude of XX\.A: must be finite, got NaN"
     ):
         sio.write_stations(table[::-1], buf, file_format="stationxml")
-
-
-def test_tables_in_obspys_other_formats(tmp_path):
-    table = _table().query("channel != ''")
-    sio.write_stations(table, tmp_path / "s.txt", file_format="STATIONTXT")
-    lines = (tmp_path / "s.txt").read_text().splitlines()[1:]
-    assert sorted(line.split("|")[1] for line in lines) == ["A", "A", "A", "C"]
 
 
 def test_dropped_channels_are_warned_of_at_the_call():

@@ -161,6 +161,14 @@ class TestReal:
         assert (out.origins["depth"] == 0.0).all()
         assert said[SearchEdgeWarning].startswith("the depths searched span only 0 m")
 
+    def test_the_spread_after_the_pick_selection(self):
+        """An event that the search finds and `max_rms` then leaves out."""
+        ds, picks = synthetic(n_events=1, seed=8, pick_noise=0.35)
+        for spread, n in ((0.5, 0), (0.55, 1)):
+            options = {"max_rms": spread, "horizontal_spacing": 8e3}
+            out, said = run(associate, picks, ds.inventory, **options)
+            assert len(out.events) == n and said == {}
+
     def test_quiet_where_a_threshold_leaves_no_event(self):
         ds, picks = synthetic(n_events=1)
         for spread in (0.4, 2.0):

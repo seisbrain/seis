@@ -79,7 +79,7 @@ len(dt)
 - **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)), weighted by their arrival's `time_weight` (else 1). Picks of weight 0, such as those a locator rejected, are not used unless `minwght` of the [settings](#settings) is 0; one of negative weight always is.
 - **Origin times:** make the times from the catalog you relocate. Times made from another catalog, whose origin times differ by 0.5 s, gave origin times 0.5 s wrong with a stated error of 0.008 s.
 - **Sign:** `dt` is the travel time of event 1 less that of event 2, not the lag of the correlation. A reversed sign gives a wrong cluster that is compact and has small residuals, and nothing warns of it.
-- **Cross-correlation times:** `pd.concat` rows of `kind` "cc" ([measured on waveforms](xcorr.qmd#cross-correlation-differential-times)); the kinds present are the data used, each with its own weights. The same table goes to [GrowClust](growclust.qmd).
+- **Cross-correlation times:** [measure them on waveforms](xcorr.qmd#cross-correlation-differential-times) and give both tables, `differential_times=pd.concat([dt, cc])`; the kinds present are the data used, each with its own weights. The same table goes to [GrowClust](growclust.qmd).
 - **P or S only:** select the rows, `dt[dt["phase"] == "P"]`.
 
 ## Choose the options
@@ -117,39 +117,6 @@ hdd.SCHEDULE
 
 ```{python}
 hdd.SCHEDULE.assign(weight_ct_s=0.5)  # the same value in every set
-```
-
-[Cross-correlate and cluster](xcorr.qmd#cross-correlation-differential-times) has the times measured on waveforms:
-
-```{python}
-#| code-fold: true
-#| code-summary: "Setup: waveforms"
-# Waveforms stand in for your own: a wavelet at each pick, P on HHZ, S on HHN.
-import numpy as np
-import seis
-from seis import core
-
-x = np.arange(2000) / 100.0 - 10.0  # s from the pick
-wavelet = np.exp(-((5 * x) ** 2)) * np.cos(2 * np.pi * 5 * x)
-waveforms = seis.Spool(
-    seis.Patch.from_timeseries(
-        wavelet, start=p.time - np.timedelta64(10, "s"), step=0.01,
-        channel=f"{p.network}.{p.station}..{'HHZ' if p.phase_hint == 'P' else 'HHN'}",
-    )
-    for p in core.to_tables(ex.catalog).picks.itertuples()
-)
-```
-
-```{python}
-import pandas as pd
-
-import seis.waveform as wf
-
-filtered = waveforms.pass_filter(time=(1.0, 15.0))  # 1 to 15 Hz
-cc = wf.correlation_differential_times(ex.catalog, filtered)
-with_cc = hdd.relocate(
-    ex.catalog, ex.inventory, ex.model, differential_times=pd.concat([dt, cc])
-)
 ```
 
 ### More than 200 events {#large-clusters}

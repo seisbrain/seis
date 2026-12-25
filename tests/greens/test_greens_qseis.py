@@ -299,7 +299,6 @@ def test_models_from_layered_model_and_a_csv_file(tmp_path):
     MODEL.to_csv(path, index=False)
     for model in (layered, path, str(path)):
         got = greens.qseis.compute(model, **kw)
-        assert got.store_id == want.store_id
         assert got[0] == want[0]
 
 

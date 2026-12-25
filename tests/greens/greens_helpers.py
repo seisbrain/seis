@@ -251,7 +251,6 @@ def check(store) -> None:
         pd.testing.assert_frame_equal(_store._index(rows), store._index)
     manifest = store.manifest
     assert manifest["conventions"] == _store.CONVENTIONS and manifest["seis_version"]
-    assert store.store_id == _store._store_id(store._index, store._model, manifest)
 
 
 def _grid(source_depths, receiver_depths, distances) -> list[np.ndarray]:

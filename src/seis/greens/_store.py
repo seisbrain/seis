@@ -6,7 +6,6 @@ manifest (`Store`), with `layered_block()` and `concat()`.
 from __future__ import annotations
 
 import fnmatch
-import hashlib
 import json
 import math
 import operator
@@ -160,8 +159,8 @@ def _single(block: Patch) -> Patch:
 
 def labels(block: _Handle, dim: str) -> np.ndarray:
     """The numbers that label a dimension. Lags are multiples of their step,
-    from which the labels of a patch differ by rounding: the digests of
-    stores and the output rate need the step itself."""
+    from which the labels of a patch differ by rounding: the output rate
+    needs the step itself."""
     if dim == "time" and isinstance(block, Patch):
         step = block.get_coord(dim).step
         if step is not None:
@@ -312,29 +311,14 @@ def _index_row(block: _Handle, location: str) -> dict:
         row[key] = float(attrs[key]) if geometry == "3d" else math.nan
     dim = "component" if geometry == "layered" else "source_component"
     row["components"] = ",".join(names(block, dim))
-    row["grid_id"] = _grid_id(block)
     row["shape"] = tuple(int(n) for n in block.shape)
     row["location"] = location
     return row
 
 
-def _grid_id(block: _Handle) -> str:
-    """BLAKE2b digest (hex) of a block's grid: its spatial coordinates,
-    component names and time sampling (the index keeps only their ends
-    and steps)."""
-    h = hashlib.blake2b(digest_size=16)
-    for dim in block.dims:
-        h.update(dim.encode())
-        if dim in _ALL_DIMS:
-            h.update(labels(block, dim).tobytes())
-        else:
-            h.update(repr(names(block, dim)).encode())
-    return h.hexdigest()
-
-
 def _index_columns() -> list[str]:
     cols = [f"{d}_{s}" for d in _ALL_DIMS for s in ("min", "max", "step")]
-    return [*cols, *_ATTR_COLUMNS, "grid_id", "shape", "location"]
+    return [*cols, *_ATTR_COLUMNS, "shape", "location"]
 
 
 def _index(rows: list[dict]) -> pd.DataFrame:
@@ -382,27 +366,6 @@ def _model_table(model) -> pd.DataFrame:
     if np.any(np.diff(depth) <= 0):
         raise ValueError("velocity_model: depth must increase strictly")
     return out
-
-
-# ---------------------------------------------------------------- store id
-
-
-def _store_id(index: pd.DataFrame, model: pd.DataFrame, manifest: Mapping) -> str:
-    """BLAKE2b digest (hex) of the index (the blocks' grids included,
-    their locations not), the model, and the manifest's engine, engine
-    version, parameters and projection."""
-    h = hashlib.blake2b(digest_size=16)
-    for key in ("engine", "engine_version", "parameters", "projection"):
-        h.update(f"{key}={manifest.get(key)!r};".encode())
-    for col in index.columns:
-        if col == "location":
-            continue
-        h.update(col.encode())
-        h.update(repr(index[col].tolist()).encode())
-    for col in MODEL_COLUMNS:
-        h.update(col.encode())
-        h.update(np.ascontiguousarray(model[col].to_numpy(np.float64)).tobytes())
-    return h.hexdigest()
 
 
 def _parameters_json(parameters) -> str:
@@ -509,7 +472,6 @@ class Store:
             "projection": projection,
             "conventions": CONVENTIONS,
         }
-        manifest["store_id"] = _store_id(index, table, manifest)
         self._set(blocks, index, manifest, table)
 
     def _set(self, handles, index, manifest, model) -> None:
@@ -539,7 +501,7 @@ class Store:
     def __repr__(self) -> str:
         geometries = sorted(set(self._index["geometry"])) or ["empty"]
         return (
-            f"<seis.greens.Store {self.store_id[:12]}: {len(self)} blocks, "
+            f"<seis.greens.Store: {len(self)} blocks, "
             f"{'/'.join(geometries)}, engine {self._manifest['engine']}>"
         )
 
@@ -552,8 +514,8 @@ class Store:
     def manifest(self) -> Mapping[str, Any]:
         """
         The store-wide metadata, read-only: ``engine``, ``engine_version``,
-        ``parameters`` (JSON text), ``seis_version``, ``projection``,
-        ``conventions`` and ``store_id``.
+        ``parameters`` (JSON text), ``seis_version``, ``projection``
+        and ``conventions``.
         """
         return self._manifest
 
@@ -561,12 +523,6 @@ class Store:
     def velocity_model(self) -> pd.DataFrame:
         """The model as a table: a new DataFrame."""
         return self._model.copy()
-
-    @property
-    def store_id(self) -> str:
-        """BLAKE2b digest (hex) of the index (with each block's grid), the
-        model, the engine and its parameters, and the projection."""
-        return str(self._manifest["store_id"])
 
     def __getitem__(self, i: int) -> Patch:
         i = operator.index(i)
@@ -601,7 +557,7 @@ class Store:
         Returns
         -------
         Store
-            The selected blocks, trimmed, with a new index and ``store_id``.
+            The selected blocks, trimmed, with a new index.
 
         Raises
         ------
@@ -635,12 +591,7 @@ class Store:
                 handles.append(handle)
                 rows.append(row)
         index = _index(rows) if rows else self._index.iloc[:0].reset_index(drop=True)
-        return self._derived(handles, index)
-
-    def _derived(self, handles, index) -> Store:
-        manifest = dict(self._manifest)
-        manifest["store_id"] = _store_id(index, self._model, manifest)
-        return Store._from_parts(handles, index, manifest, self._model)
+        return Store._from_parts(handles, index, self._manifest, self._model)
 
     def traces(
         self,
@@ -914,5 +865,4 @@ def concat(stores: Iterable[Store]) -> Store:
                 manifest[key] = "+".join(dict.fromkeys(values))
     handles = [h for s in stores for h in s._handles]
     index = pd.concat([s._index for s in stores], ignore_index=True)
-    manifest["store_id"] = _store_id(index, first._model, manifest)
     return Store._from_parts(handles, index, manifest, first._model)

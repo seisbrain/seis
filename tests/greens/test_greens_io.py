@@ -29,7 +29,6 @@ def test_round_trip(tmp_path):
     path = tmp_path / "store.zarr"
     sio.write_greens(a, path)
     b = sio.read_greens(path)
-    assert b.store_id == a.store_id
     assert dict(b.manifest) == dict(a.manifest)
     assert list(b.index["location"]) == ["blocks/0", "blocks/1"]
     assert b.index.drop(columns="location").equals(a.index.drop(columns="location"))

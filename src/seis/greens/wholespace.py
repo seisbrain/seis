@@ -27,7 +27,7 @@ from seis.greens._store import FORCE_COMPONENTS, MOMENT_COMPONENTS, Store, layer
 
 __all__ = ["compute"]
 
-#: Part of a store's id: raised when the same inputs give other samples. 2:
+#: Part of a store's manifest: raised when the same inputs give other samples. 2:
 #: triangle-weighted means (stores without a version hold interval means).
 ENGINE_VERSION = "2"
 

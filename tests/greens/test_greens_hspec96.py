@@ -256,7 +256,6 @@ def test_a_model_file(tmp_path, name):
     else:
         m.to_csv(path, index=False)
     got, want = hspec96.compute(path, **kw), hspec96.compute(m, **kw)
-    assert got.store_id == want.store_id
     assert got[0] == want[0]
 
 

@@ -46,7 +46,6 @@ _TEXT_COLUMNS = (
     "source",
     "station",
     "components",
-    "grid_id",
     "location",
 )
 
@@ -286,7 +285,6 @@ def read_greens(path) -> Store:
             "seis_version",
             "projection",
             "conventions",
-            "store_id",
         )
     }
     return Store._from_parts(handles, index, manifest, model)

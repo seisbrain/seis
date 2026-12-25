@@ -1,5 +1,5 @@
 """Edge cases of seis.greens found in review: sampling ties, alignment
-across rates, immutability, store ids, input shapes and clocks."""
+across rates, immutability, input shapes and clocks."""
 
 from __future__ import annotations
 
@@ -115,24 +115,6 @@ def test_stores_cannot_be_changed_through_their_parts():
             held[...] = 1.0
     with pytest.raises(TypeError):
         b.attrs["engine"] = "changed"
-
-
-def test_store_ids_see_the_whole_grid():
-    medium = {"velocity_p": 6000.0, "velocity_s": 3000.0, "density": 2700.0}
-    a = greens.wholespace.compute(
-        **medium,
-        source_depths=[100.0, 200.0, 500.0],
-        distances=[6300.0],
-        sampling_rate=50.0,
-    )
-    b = greens.wholespace.compute(
-        **medium,
-        source_depths=[100.0, 250.0, 500.0],
-        distances=[6300.0],
-        sampling_rate=50.0,
-    )
-    assert a.store_id != b.store_id
-    assert a.index["grid_id"].iloc[0] != b.index["grid_id"].iloc[0]
 
 
 def test_to_xarray_rejects_overlapping_blocks():

@@ -198,17 +198,6 @@ def test_index_and_manifest():
     assert s.manifest["conventions"] == _module.CONVENTIONS
     assert s.manifest["engine"] == "wholespace"
     assert list(s.velocity_model.columns) == list(_module.MODEL_COLUMNS)
-    assert len(s.store_id) == 32
-
-
-def test_store_id_is_stable():
-    # The digest of the index, model and parameters, fixed for a fixed
-    # store: a change here means stored ids change too.
-    a = small_store(distances=[0.0, 1000.0], components=["ZEX", "REX"])
-    b = small_store(distances=[0.0, 1000.0], components=["ZEX", "REX"])
-    assert a.store_id == b.store_id == "1c4335729ce6f4e15e7c10ef6097f737"
-    c = small_store(distances=[0.0, 1000.0], components=["ZEX"])
-    assert c.store_id != a.store_id
 
 
 def test_model_table():
@@ -255,7 +244,6 @@ def test_select_ranges_and_boxes():
     np.testing.assert_array_equal(block.get_array("distance"), [1000.0, 2000.0])
     np.testing.assert_array_equal(block.get_array("source_depth"), [3000.0])
     assert sub.index.iloc[0]["distance_min"] == 1000.0
-    assert sub.store_id != s.store_id
     assert len(s.select(distance=(5000.0, 6000.0))) == 0
     assert len(s.select(distance=(np.nan, np.nan))) == 1
     assert len(s.select(distance=None)) == 1
@@ -287,7 +275,6 @@ def test_a_grid_keeps_the_numbers_it_was_given(tmp_path):
     last digit."""
     distances, depths = [0.0, 0.1, 0.2, 0.3], np.arange(5, 9) * 333.3
     s = small_store(distances=distances, source_depths=depths, components=["ZEX"])
-    assert s.store_id == "3cd1e1dabc09db2a7785651808d9ed63"
     stores = [s]
     if importlib.util.find_spec("zarr"):
         sio.write_greens(s, tmp_path / "s.zarr")
@@ -328,8 +315,6 @@ def test_concat():
     assert len(s) == 2
     assert s.manifest["engine"] == "wholespace"
     assert s.manifest["parameters"].startswith('{"stores"')
-    c = greens.concat([a])
-    assert c.store_id == a.store_id
     other = small_store(velocity_p=6100.0)
     with pytest.raises(ValueError, match="models"):
         greens.concat([a, other])

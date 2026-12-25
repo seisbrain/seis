@@ -307,19 +307,13 @@ fn thread_count_does_not_change_results() {
 }
 
 #[test]
-fn multiple_trial_depths_keep_the_best() {
+fn a_fixed_depth_is_held() {
     let model = CrustModel::with_ratio(layered(), 1.73);
     let net = network(12, 40.0);
     let p = exact_picks(&model, &net, &[(38.52, -122.47, 9.0, T0)]);
     let mut c = config();
-    c.trial_depths = vec![0.5, 5.0, 20.0];
-    let out = locate(&c, &model, &net.stations(), &p.picks(), None).unwrap();
-    assert!((out.model_depth[0] - 9.0).abs() < 0.02);
-    assert!(c.trial_depths.contains(&out.trial_depth[0]));
-    // With a fixed depth a single trial depth is needed.
+    c.trial_depth = 0.5;
     c.fix_depth = true;
-    assert!(locate(&c, &model, &net.stations(), &p.picks(), None).is_err());
-    c.trial_depths = vec![0.5];
     let out = locate(&c, &model, &net.stations(), &p.picks(), None).unwrap();
     assert_eq!(out.model_depth[0], 0.5);
     assert_eq!(out.trial_depth[0], 0.5);
@@ -906,12 +900,12 @@ fn single_weighted_station() {
 }
 
 #[test]
-fn trial_depths_above_the_model_are_errors() {
+fn a_trial_depth_above_the_model_is_an_error() {
     let model = CrustModel::with_ratio(layered(), 1.73);
     let net = network(12, 40.0);
     let p = exact_picks(&model, &net, &[(38.52, -122.47, 7.0, T0)]);
     let mut c = config();
-    c.trial_depths = vec![-1.0, 5.0];
+    c.trial_depth = -1.0;
     let e = locate(&c, &model, &net.stations(), &p.picks(), None).unwrap_err();
     assert!(e.to_string().contains("model top"), "{e}");
     // Gradient models start at their reference elevation.
@@ -924,9 +918,9 @@ fn trial_depths_above_the_model_are_errors() {
         }),
         1.75,
     );
-    c.trial_depths = vec![-0.9];
+    c.trial_depth = -0.9;
     assert!(locate(&c, &crl, &net.stations(), &p.picks(), None).is_ok());
-    c.trial_depths = vec![-1.1];
+    c.trial_depth = -1.1;
     assert!(locate(&c, &crl, &net.stations(), &p.picks(), None).is_err());
 }
 
@@ -938,7 +932,7 @@ fn shallow_events_stay_below_the_surface() {
     let net = network(12, 40.0);
     let p = exact_picks(&model, &net, &[(38.52, -122.47, 0.05, T0)]);
     let mut c = config();
-    c.trial_depths = vec![12.0];
+    c.trial_depth = 12.0;
     let out = locate(&c, &model, &net.stations(), &p.picks(), None).unwrap();
     let z = out.model_depth[0];
     assert!((0.0..0.5).contains(&z), "{z}");
@@ -1176,7 +1170,7 @@ fn invalid_inputs_are_errors() {
     let layers = seis_hypoinverse::MAX_TABLE_POINTS + 1;
     assert!(LayeredModel::new(wide(layers), wide(layers)).is_err());
     let bad_config = Config {
-        trial_depths: vec![],
+        trial_depth: f64::NAN,
         ..Config::default()
     };
     assert!(matches!(
@@ -1256,10 +1250,12 @@ proptest! {
         let (lat, lon) = offset(LAT0, LON0, north, east);
         let net = network(12, 40.0);
         let p = exact_picks(&model, &net, &[(lat, lon, z, T0 + ot)]);
-        let mut c = config();
-        c.trial_depths = vec![5.0, 15.0];
-        let out = locate(&c, &model, &net.stations(), &p.picks(), None).unwrap();
-        let loc = out.event(0);
+        // One start can stop at a wrong depth: the better of two.
+        let [a, b] = [5.0, 15.0].map(|trial_depth| {
+            let c = Config { trial_depth, ..config() };
+            locate(&c, &model, &net.stations(), &p.picks(), None).unwrap().event(0)
+        });
+        let loc = if b.rms < a.rms { b } else { a };
         prop_assert_eq!(loc.status, Status::Located);
         // The depth derivative jumps at layer tops, so a source near one
         // (or near the edge of the network) can converge to a nearby point
@@ -1294,7 +1290,7 @@ proptest! {
             code: codes[..n].to_vec(),
         };
         let c = Config {
-            trial_depths: vec![z],
+            trial_depth: z,
             legacy_hypoinverse141: legacy,
             ..Config::default()
         };

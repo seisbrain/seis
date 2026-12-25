@@ -1139,8 +1139,7 @@ def test_shallow_events_need_a_shallow_start():
         return np.abs(hp.origin_table(out)["depth"] - data.truth["depth"])
 
     assert (errors() > 2000.0).sum() >= 5
-    for depths in (500.0, [500.0, 5000.0, 12000.0]):
-        assert errors(trial_depths=depths).max() < 300.0
+    assert errors(trial_depths=500.0).max() < 300.0
 
 
 def test_an_archive_with_picks_of_code_4_keeps_the_depths(dataset, tmp_path):

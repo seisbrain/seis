@@ -258,7 +258,7 @@ pub struct Locations {
     /// `damping.d2far`.
     pub stopped_far: Vec<bool>,
     /// Trial depth (km, model depth) of the solution, as given: near a layer
-    /// top the iterations start elsewhere (see `Config::trial_depths`).
+    /// top the iterations start elsewhere (see `Config::trial_depth`).
     pub trial_depth: Vec<f64>,
 
     /// Observed minus calculated arrival time (s), including delays.

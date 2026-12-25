@@ -31,11 +31,11 @@ use seis_hypoinverse::formats::{
 };
 use seis_hypoinverse::{
     CARD_CENTISECONDS, Config, CrustModel, GradientOverHalfspace, HypoError, LayeredModel,
-    LinearGradient, Locations, MAX_EVENTS, MAX_PICKS, MAX_STATIONS, MAX_TABLE_POINTS,
-    MAX_TRIAL_DEPTHS, Picks, SModel, Stations, TableGrid, TravelTimeTable, Trials, VelocityModel,
+    LinearGradient, Locations, MAX_EVENTS, MAX_PICKS, MAX_STATIONS, MAX_TABLE_POINTS, Picks,
+    SModel, Stations, TableGrid, TravelTimeTable, Trials, VelocityModel,
 };
 
-use crate::common::settings::{Setting, apply, dump};
+use crate::common::settings::{apply, dump};
 use crate::common::units::{Metres, km, km_bounded, m, to_m};
 use crate::common::{
     Addresses, Built, Columns, MAX_ROWS, Strings, Table, Text, Unlocked, columns, detach,
@@ -338,10 +338,10 @@ impl PyCrustModel {
 }
 
 // The options of :func:`locate` and Hypoinverse's other parameters by its own
-// names, as flat keyword arguments. Lengths are metres (``as Metres``,
-// ``TrialDepths``); ``ielmin`` is metres in the crate too.
+// names, as flat keyword arguments. Lengths are metres (``as Metres``);
+// ``ielmin`` is metres in the crate too.
 settings! { Config {
-    trial_depths as TrialDepths, fix_depth, "min_picks" => min_stations,
+    "trial_depths" => trial_depth as Metres, fix_depth, "min_picks" => min_stations,
     "pick_uncertainty" => pick_uncertainty,
     "full_weight_distance" => distance_weighting.cutoff as Metres,
     "itrdis" => distance_weighting.start_iteration,
@@ -361,36 +361,6 @@ settings! { Config {
     "dxmax" => damping.dxmax as Metres, "d2far" => damping.d2far as Metres,
     "ielmin" => min_datum_elevation, "legacy" => legacy_hypoinverse141,
 } }
-
-/// The trial depths (m in Python, km in the crate), at most
-/// [`MAX_TRIAL_DEPTHS`] (checked before a sequence is read).
-struct TrialDepths(Vec<f64>);
-
-impl From<Vec<f64>> for TrialDepths {
-    fn from(v: Vec<f64>) -> Self {
-        Self(v.into_iter().map(m).collect())
-    }
-}
-
-impl From<TrialDepths> for Vec<f64> {
-    fn from(v: TrialDepths) -> Self {
-        v.0.into_iter().map(km).collect()
-    }
-}
-
-impl Setting for TrialDepths {
-    fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
-        if value.len().is_ok_and(|n| n > MAX_TRIAL_DEPTHS) {
-            return Err(value_error(format!(
-                "{name}: more than {MAX_TRIAL_DEPTHS} depths"
-            )));
-        }
-        Vec::get(value, name).map(Self)
-    }
-    fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        self.0.put(py)
-    }
-}
 
 /// The default configuration with the given settings (flat keyword
 /// arguments of `function`).

@@ -366,18 +366,18 @@ def test_model_errors_state_si_units():
         with pytest.raises(ValueError, match=match):
             make()
     model = layered()
-    for depths, match in (
+    for depth, match in (
         (
-            [2.0e6],
-            r"trial_depths\[0\]: must be finite and at most 1000000 m, got 2000000",
+            2.0e6,
+            r"trial_depths: must be finite and at most 1000000 m, got 2000000",
         ),
         (
-            [-1500.0],
-            r"trial_depths\[0\]: must not be above the model top \(0 m\), got -1500",
+            -1500.0,
+            r"trial_depths: must not be above the model top \(0 m\), got -1500",
         ),
     ):
         with pytest.raises(ValueError, match=match):
-            _hyp.check_params(p_model=model, vp_vs_ratio=1.73, trial_depths=depths)
+            _hyp.check_params(p_model=model, vp_vs_ratio=1.73, trial_depths=depth)
 
 
 # Configuration.
@@ -413,10 +413,8 @@ def test_settings():
         ({"min_picks": "four"}, "min_picks"),
         ({"min_picks": 3}, "min_picks"),
         ({"rmsw1": 3.0}, "rmsw1 and rmsw2"),
-        ({"trial_depths": [1000.0, 2000.0], "fix_depth": True}, "fix"),
         ({"itrlim": 2**62}, "itrlim"),
-        ({"trial_depths": 5000.0}, "trial_depths"),
-        ({"trial_depths": range(10**12)}, "more than 100 depths"),
+        ({"trial_depths": [5000.0]}, "trial_depths"),
     ):
         with pytest.raises(ValueError, match=match):
             _hyp.locate(**data, p_model=model, vp_vs_ratio=1.73, **settings_)
@@ -425,7 +423,7 @@ def test_settings():
     for kw, match in (
         ({"s_model": model, "vp_vs_ratio": 1.7}, "either s_model, or vp_vs_ratio"),
         ({}, "either s_model, or vp_vs_ratio"),
-        ({"vp_vs_ratio": 1.7, "trial_depths": [-1000.0]}, "above the model top"),
+        ({"vp_vs_ratio": 1.7, "trial_depths": -1000.0}, "above the model top"),
         ({"vp_vs_ratio": -1.0}, "vp_vs_ratio"),
     ):
         with pytest.raises(ValueError, match=match):
@@ -1126,7 +1124,7 @@ def pick_sets(d: Draws):
                     {"itrlim": 0},
                     {"ljunk": True},
                     {"min_picks": 20},
-                    {"trial_depths": [0.0, 10000.0, 30000.0]},
+                    {"trial_depths": 30000.0},
                     {"pick_uncertainty": -1.0},
                 ]
             )

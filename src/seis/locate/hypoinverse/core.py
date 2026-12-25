@@ -140,7 +140,7 @@ def locate(
     s_velocity_model: CrustModel | str | os.PathLike | None = None,
     delays: Sequence[tuple[str, str, float]] | pd.DataFrame | None = None,
     start_from: str = "catalog",
-    trial_depths: float | Sequence[float] | None = None,
+    trial_depths: float | None = None,
     fix_depth: bool = False,
     min_picks: int = 4,
     reading_error: float = 0.1,
@@ -186,12 +186,12 @@ def locate(
         ``"catalog"``: each event starts at the epicentre and time of its
         preferred origin (else its last one). ``"station"``: below the station
         with the earliest P, as an event without an epicentre always does.
-    trial_depths : float or sequence of float, optional
+    trial_depths : float, optional
         Depth at which every event starts (m below those stations, in a
-        gradient model below sea level); of several, the usable result with the
-        smallest residuals stays. Without it, an event starts at the depth of
-        its origin, or at 5000 m if it has none or one above the model. The
-        depth found can depend on the start, and nothing in the result says so
+        gradient model below sea level). Without it, an event starts at the
+        depth of its origin, or at 5000 m if it has none or one above the
+        model. The depth found can depend on the start, and nothing in the
+        result says so
         ([how to check](../user-guide/hypoinverse.qmd#unresolved-depths)).
     fix_depth : bool, default False
         Hold the depths where they start, an origin above the top of the model
@@ -336,9 +336,7 @@ def _locate(
     )
     params = {"fix_depth": fix_depth, "legacy": legacy, **options, **settings}
     if trial_depths is not None:
-        params["trial_depths"] = (
-            [trial_depths] if np.ndim(trial_depths) == 0 else trial_depths
-        )
+        params["trial_depths"] = trial_depths
     layers = partial(_catalog.crust_model, model, below_ground=legacy or is_crh)
     p_model = layers("P") if is_layered(model) else model
     # Bad settings and models fail before the catalog is read.

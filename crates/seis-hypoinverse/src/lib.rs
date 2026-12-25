@@ -29,8 +29,7 @@ pub mod travel;
 mod utm;
 
 pub use config::{
-    Config, Damping, DistanceWeighting, MAX_DEPTH, MAX_ITERATIONS, MAX_TRIAL_DEPTHS,
-    ResidualWeighting,
+    Config, Damping, DistanceWeighting, MAX_DEPTH, MAX_ITERATIONS, ResidualWeighting,
 };
 pub use error::HypoError;
 pub use input::{

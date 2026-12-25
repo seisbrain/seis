@@ -55,15 +55,15 @@ pub fn locate(
 }
 
 /// The checks of [`locate`] that need no data: the configuration, the
-/// models, and the trial depths against the top of the P model.
+/// models, and the trial depth against the top of the P model.
 pub fn check(config: &Config, model: &CrustModel) -> Result<(), HypoError> {
     config.validate()?;
     model.validate()?;
     let top = model.p.min_depth();
-    if let Some(i) = config.trial_depths.iter().position(|&z| z < top) {
+    if config.trial_depth < top {
         let rule = format!("must not be above the model top ({} m)", in_m(top));
-        let e = CheckError::value("trial_depths", rule).at(i);
-        return Err(e.got(in_m(config.trial_depths[i])).into());
+        let e = CheckError::value("trial_depths", rule);
+        return Err(e.got(in_m(config.trial_depth)).into());
     }
     Ok(())
 }
@@ -245,29 +245,17 @@ fn locate_one(
         ev.model = &below;
         ev.cut = Some(datum);
     }
-    let depths: Vec<f64> = if trial.depth.is_finite() {
-        vec![trial.depth]
-    } else if cfg.fix_depth || trial.fix != FixMode::Free {
-        vec![cfg.trial_depths[0]]
+    let mut z0 = if trial.depth.is_finite() {
+        trial.depth
     } else {
-        cfg.trial_depths.clone()
+        cfg.trial_depth
     };
-    // A source on a layer top is below it, however the sums with the datum round.
-    let on_top = |z0: f64| {
+    if ev.cut.is_some() {
+        // A source on a layer top is below it, however the sums with the datum round.
         let mut tops = layer_tops(ev.model, ev.has_s());
-        tops.find(|t| (t - z0).abs() <= MM).unwrap_or(z0)
-    };
-    let cut = ev.cut.is_some();
-    let depths = depths.into_iter().map(|z| if cut { on_top(z) } else { z });
-    let mut best: Option<(Location, Vec<PickRow>)> = None;
-    for z0 in depths {
-        let cand = ev.locate(&trial, z0);
-        if best.as_ref().is_none_or(|(b, _)| rank(&cand.0) < rank(b)) {
-            best = Some(cand);
-        }
+        z0 = tops.find(|t| (t - z0).abs() <= MM).unwrap_or(z0);
     }
-    // There is at least one trial depth.
-    let (loc, rows) = best.unwrap_or_else(|| failed(Status::Insufficient, -1));
+    let (loc, rows) = ev.locate(&trial, z0);
     if kept.len() == range.len() {
         return (loc, rows);
     }
@@ -318,24 +306,6 @@ pub fn trial_datums(
             ev.datum_at(ev.epicenter(&trial)).0
         })
         .collect())
-}
-
-/// Ordering of candidate solutions from different trial depths: usable
-/// solutions first (one stopped far from the stations is none), then the
-/// smallest RMS.
-fn rank(loc: &Location) -> (u8, f64) {
-    let s = match loc.status {
-        Status::Located if !loc.stopped_far => 0,
-        Status::Located => 1,
-        Status::TooFewReadings => 1,
-        _ => 2,
-    };
-    let rms = if loc.rms.is_nan() {
-        f64::INFINITY
-    } else {
-        loc.rms
-    };
-    (s, rms)
 }
 
 /// Travel-time quantities of one reading at the current hypocenter.
@@ -1153,17 +1123,6 @@ mod tests {
     use super::*;
     use crate::model::{LayeredModel, VelocityModel};
     use proptest::prelude::*;
-
-    #[test]
-    fn a_solution_stopped_far_away_ranks_behind_a_usable_one() {
-        let of = |stopped_far, rms| Location {
-            stopped_far,
-            rms,
-            ..Location::failed(Status::Located, 5.0, 1)
-        };
-        assert!(rank(&of(false, 0.3)) < rank(&of(false, 0.4)));
-        assert!(rank(&of(false, 0.3)) < rank(&of(true, 0.01)));
-    }
 
     #[test]
     fn quality_letters() {

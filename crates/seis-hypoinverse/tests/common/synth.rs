@@ -547,7 +547,7 @@ impl Case {
         cmd.extend([
             format!(
                 "ZTR {:.2} {}",
-                c.trial_depths[0],
+                c.trial_depth,
                 if c.fix_depth { 'T' } else { 'F' }
             ),
             format!("MIN {}", c.min_stations),

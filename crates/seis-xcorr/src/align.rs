@@ -518,25 +518,9 @@ fn pearson(x: &[f64], y: &[f64]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wavelet;
     use approx::assert_relative_eq;
     use proptest::prelude::*;
-
-    /// A Gabor wavelet of `freq` Hz at `t0` s, `n` samples at `rate` Hz,
-    /// plus `noise` times a deterministic noise of `seed`.
-    fn wavelet(n: usize, rate: f64, t0: f64, freq: f64, noise: f64, seed: u64) -> Vec<f64> {
-        let mut state = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        (0..n)
-            .map(|k| {
-                state = state
-                    .wrapping_mul(6_364_136_223_846_793_005)
-                    .wrapping_add(1_442_695_040_888_963_407);
-                let r = ((state >> 11) as f64 / (1u64 << 53) as f64) - 0.5;
-                let t = k as f64 / rate - t0;
-                (-(t * freq / 0.6).powi(2)).exp() * (2.0 * std::f64::consts::PI * freq * t).cos()
-                    + noise * r
-            })
-            .collect()
-    }
 
     fn params() -> Params {
         Params {

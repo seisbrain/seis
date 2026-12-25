@@ -9,7 +9,7 @@ use seis_core::text::{
 };
 
 use super::fortran::{check_format, parse_int};
-use crate::config::{Config, Datum, Norm, SampleType, TdifFormat, VzModelType};
+use crate::config::{Config, Datum, Norm, SampleType, TdifFormat};
 use crate::error::{GrowClustError, Result};
 
 /// Contents of a GrowClust control file. The algorithm parameters are in
@@ -308,7 +308,11 @@ pub fn apply_namelist(text: &str, config: &mut Config, path: &str) -> Result<()>
             "mad_nan" => config.mad_nan = real("MAD_nan")?,
             "se_nan" => config.se_nan = real("SE_nan")?,
             "samp_type" => config.samp_type = SampleType::from_code(int("samp_type")?)?,
-            "vzmodel_type" => config.vzmodel_type = VzModelType::from_code(int("vzmodel_type")?)?,
+            "vzmodel_type" => {
+                let code = int("vzmodel_type")?;
+                let rule = "must be 1 or 3, a model by depth (not 2, by radius)";
+                require("vzmodel_type", code, matches!(code, 1 | 3), rule)?;
+            }
             other => {
                 return Err(GrowClustError::parse(
                     path,
@@ -326,7 +330,7 @@ pub fn format_namelist(c: &Config) -> String {
     format!(
         "&growclust_params\n  distmax = {:?},\n  distmax2 = {:?},\n  nclustshiftmin = {},\n  hshiftmax = {:?},\n  \
          vshiftmax = {:?},\n  rmedmax = {:?},\n  boxwid = {:?},\n  nit = {},\n  irelonorm = {},\n  tdifmax = {:?},\n  \
-         iseed = {},\n  rms_nan = {:?},\n  MAD_nan = {:?},\n  SE_nan = {:?},\n  samp_type = {},\n  vzmodel_type = {}\n/\n",
+         iseed = {},\n  rms_nan = {:?},\n  MAD_nan = {:?},\n  SE_nan = {:?},\n  samp_type = {}\n/\n",
         c.distmax,
         c.distmax2,
         c.nclustshiftmin,
@@ -342,7 +346,6 @@ pub fn format_namelist(c: &Config) -> String {
         c.mad_nan,
         c.se_nan,
         c.samp_type.code(),
-        c.vzmodel_type.code(),
     )
 }
 
@@ -428,7 +431,6 @@ mod tests {
             norm: Norm::RobustL2,
             seed: 42,
             samp_type: SampleType::PerPair,
-            vzmodel_type: VzModelType::Radius,
             mad_nan: -9.0,
             ..Config::default()
         };
@@ -454,6 +456,7 @@ mod tests {
             "&growclust_params boxwid = x /",
             "&growclust_params foo = 1 /",
             "&growclust_params irelonorm = 4 /",
+            "&growclust_params vzmodel_type = 2 /",
         ] {
             assert!(
                 apply_namelist(bad, &mut Config::default(), "x").is_err(),

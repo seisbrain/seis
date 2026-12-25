@@ -68,34 +68,6 @@ impl SampleType {
     }
 }
 
-/// Meaning of the first column of the velocity model (`vzmodel_type`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VzModelType {
-    /// Depth below the surface in km (`vzmodel_type = 1`; 3 is an alias).
-    Depth,
-    /// Radius from the Earth's center in km (`vzmodel_type = 2`).
-    Radius,
-}
-
-impl VzModelType {
-    /// The `vzmodel_type` code.
-    pub fn code(self) -> i64 {
-        match self {
-            VzModelType::Depth => 1,
-            VzModelType::Radius => 2,
-        }
-    }
-
-    /// Model type from its `vzmodel_type` code.
-    pub fn from_code(code: i64) -> std::result::Result<Self, CheckError> {
-        match code {
-            1 | 3 => Ok(VzModelType::Depth),
-            2 => Ok(VzModelType::Radius),
-            _ => Err(CheckError::value("vzmodel_type", "must be 1, 2 or 3").got(code)),
-        }
-    }
-}
-
 /// Sign convention of differential times (`tdif_fmt`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TdifFormat {
@@ -232,8 +204,6 @@ pub struct Config {
     pub se_nan: f64,
     /// Bootstrap resampling scheme.
     pub samp_type: SampleType,
-    /// Meaning of the velocity model's first column.
-    pub vzmodel_type: VzModelType,
     // ---- inputs ----
     /// Reference level of depths (the original uses the mean station
     /// elevation for station list format 2, else zero).
@@ -278,7 +248,6 @@ impl Default for Config {
             mad_nan: -1.0,
             se_nan: -1.0,
             samp_type: SampleType::Global,
-            vzmodel_type: VzModelType::Depth,
             datum: Datum::Zero,
             tdif_fmt: TdifFormat::T1MinusT2,
         }
@@ -460,13 +429,8 @@ mod tests {
         for s in [SampleType::PerPair, SampleType::Global] {
             assert_eq!(SampleType::from_code(s.code()).unwrap(), s);
         }
-        for v in [VzModelType::Depth, VzModelType::Radius] {
-            assert_eq!(VzModelType::from_code(v.code()).unwrap(), v);
-        }
-        assert_eq!(VzModelType::from_code(3).unwrap(), VzModelType::Depth);
         assert!(Norm::from_code(0).is_err());
         assert!(SampleType::from_code(3).is_err());
-        assert!(VzModelType::from_code(4).is_err());
         for t in [TdifFormat::T1MinusT2, TdifFormat::T2MinusT1] {
             assert_eq!(TdifFormat::from_code(t.code()).unwrap(), t);
         }

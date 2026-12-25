@@ -145,7 +145,7 @@ impl PyTakeoffTable {
 fn columns(py: Python<'_>, r: FocalMechanisms) -> PyResult<Bound<'_, PyDict>> {
     let out = columns!(py, r;
         "status" => failure, quality, n_polarities, n_sp_ratios, azimuthal_gap, takeoff_gap,
-        n_acceptable, n_depth_above_table, n_depth_below_table, invalid_observation,
+        n_acceptable, n_depth_below_table,
         solution_event, strike, dip, rake, fault_plane_uncertainty, aux_plane_uncertainty,
         probability, misfit_fraction, sp_misfit, station_distribution_ratio,
         solution_quality, used_event, used_observation, used_azimuth, used_takeoff,

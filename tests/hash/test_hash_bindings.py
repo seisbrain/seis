@@ -166,11 +166,10 @@ def test_tables_source(table):
         n_trials=6,
     )
     assert len(out["status"]) == 3
-    # The deep event's perturbed depths leave the 20000 m table, the shallow
-    # one's go above the surface.
+    # The deep event's perturbed depths leave the 20000 m table; the shallow
+    # one's go above the surface, which is not counted.
     assert out["n_depth_below_table"][1] > 0
-    assert out["n_depth_above_table"][2] > 0
-    assert out["n_depth_below_table"][0] == out["n_depth_above_table"][0] == 0
+    assert out["n_depth_below_table"][0] == out["n_depth_below_table"][2] == 0
 
 
 def test_validation(table):
@@ -229,9 +228,7 @@ def test_invalid_observation_fails_only_its_event():
     ev["takeoff"][20] = np.nan
     out = run(**ev, n_trials=2)
     assert list(out["status"])[1] == 3
-    assert out["invalid_observation"][1] == 20
     assert out["status"][0] != 3 and out["status"][2] != 3
-    assert out["invalid_observation"][0] == -1
 
 
 # Hypothesis: valid inputs (polarities of a random mechanism) that solve,

@@ -42,15 +42,13 @@ use seis_hash::{FocalMechanisms, HashParams, TakeoffTable};
 use seis_testsupport::{Fnv, exact_golden, note, on_threads};
 
 /// The integer and text columns of `out` (the discrete results).
-fn discrete_columns(out: &FocalMechanisms) -> [&[i64]; 10] {
+fn discrete_columns(out: &FocalMechanisms) -> [&[i64]; 8] {
     [
         &out.failure,
         &out.n_polarities,
         &out.n_sp_ratios,
         &out.n_acceptable,
-        &out.n_depth_above_table,
         &out.n_depth_below_table,
-        &out.invalid_observation,
         &out.solution_event,
         &out.used_event,
         &out.used_observation,
@@ -108,14 +106,12 @@ fn digest(out: &FocalMechanisms) -> u64 {
 }
 
 /// Names of [`discrete_columns`], in order.
-const DISCRETE_NAMES: [&str; 10] = [
+const DISCRETE_NAMES: [&str; 8] = [
     "failure",
     "n_polarities",
     "n_sp_ratios",
     "n_acceptable",
-    "n_depth_above_table",
     "n_depth_below_table",
-    "invalid_observation",
     "solution_event",
     "used_event",
     "used_observation",
@@ -377,23 +373,23 @@ fn cases() -> Vec<Golden> {
 
 /// Digests of the default and the legacy mode of each case, bit for bit.
 const GOLDEN: &[(&str, [u64; 2])] = &[
-    ("polarity_5", [0x9de8ef87553b2d63, 0x0fe48aee3b8a0d5f]),
+    ("polarity_5", [0x464fe75fe0d75ee3, 0x229d93ba5ea25fdf]),
     (
         "polarity_7_tables",
-        [0xf1d0e590de47721f, 0x6c92ebfb5da07aac],
+        [0xb50d89f23dc7bf9f, 0x7bd6bd9f82c1a22c],
     ),
     (
         "polarity_13_small",
-        [0x333df90532039993, 0x78bf3c70e3328a6c],
+        [0x17d061357bd4f68b, 0xf7febe50342b2134],
     ),
-    ("amplitude_5", [0x0d0ed5df06f0bf63, 0xb0dedf245b1ab5cf]),
+    ("amplitude_5", [0xc1f10c256592740b, 0x07b53083f0dd9247]),
     (
         "amplitude_7_tables",
-        [0x0182647a7fd580d0, 0x7d21576a63a6714b],
+        [0x9729665e0b540078, 0x2559d1bfba68bb03],
     ),
     (
         "amplitude_20_small",
-        [0x9c9b94069706573b, 0x7678b11950702b18],
+        [0x454490077cc3a513, 0xd57771e872240360],
     ),
 ];
 
@@ -458,7 +454,7 @@ fn outputs_match_golden_results() {
     for ((name, outs), (golden_name, golden)) in results.iter().zip(GOLDEN) {
         assert_eq!(name, golden_name);
         let fixture = read_fixture(name);
-        assert_eq!(fixture.len(), 2 * 25, "{name}: columns of the fixture");
+        assert_eq!(fixture.len(), 2 * 23, "{name}: columns of the fixture");
         for (mode, out) in MODES.iter().zip(outs) {
             let bad = check_pins(out, mode, &fixture);
             assert!(bad.is_empty(), "{name} {mode}: {}", first_few(&bad));

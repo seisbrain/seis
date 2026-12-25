@@ -2,9 +2,7 @@ default	failure	1	0	0
 default	n_polarities	0	1	8
 default	n_sp_ratios	0	0	0
 default	n_acceptable	0	1540	477
-default	n_depth_above_table	0	0	0
 default	n_depth_below_table	0	0	0
-default	invalid_observation	-1	-1	-1
 default	solution_event	1	1	1	1	2	2	2	2
 default	used_event	1	2	2	2	2	2	2	2	2
 default	used_observation	0	1	2	3	4	5	6	7	8
@@ -27,9 +25,7 @@ legacy	failure	1	0	0
 legacy	n_polarities	0	1	8
 legacy	n_sp_ratios	0	0	0
 legacy	n_acceptable	0	1540	477
-legacy	n_depth_above_table	0	0	0
 legacy	n_depth_below_table	0	0	0
-legacy	invalid_observation	-1	-1	-1
 legacy	solution_event	1	1	1	2	2	2
 legacy	used_event	1	2	2	2	2	2	2	2	2
 legacy	used_observation	0	1	2	3	4	5	6	7	8

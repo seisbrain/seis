@@ -157,10 +157,9 @@ pub enum RaySource<'a> {
     /// every trial but the first the source ``depth`` (km, per event) is
     /// perturbed by ``depth_sigma`` (km; values not above zero mean
     /// 1 km as in HASH) and the tables are cycled through (hash_driver2). Trial
-    /// depths outside a table are clamped to it, as in `seis_driver.f`, and counted in
-    /// [`FocalMechanisms::n_depth_above_table`] and
-    /// [`FocalMechanisms::n_depth_below_table`]. Depths are on the tables'
-    /// scale (see [`TakeoffTable::new`]).
+    /// depths outside a table are clamped to it, as in `seis_driver.f`; those
+    /// below it are counted in [`FocalMechanisms::n_depth_below_table`].
+    /// Depths are on the tables' scale (see [`TakeoffTable::new`]).
     Tables {
         tables: &'a [&'a TakeoffTable],
         depth: ArrayView1<'a, f64>,
@@ -201,8 +200,7 @@ pub enum Failure {
     LargeGap = 2,
     /// A used observation or the event has a value that cannot be used
     /// (NaN or negative distance, non-finite angle, uncertainty, S/P ratio
-    /// or depth, or a perturbed ray that overflows); see
-    /// [`FocalMechanisms::invalid_observation`]. Code F.
+    /// or depth, or a perturbed ray that overflows). Code F.
     InvalidData = 3,
 }
 
@@ -262,9 +260,7 @@ pub struct EventResult {
     pub azimuthal_gap: f64,
     pub takeoff_gap: f64,
     pub n_acceptable: usize,
-    pub n_depth_above_table: usize,
     pub n_depth_below_table: usize,
-    pub invalid_observation: Option<usize>,
     /// Indices (into the observation arrays) of the observations used.
     pub used: Vec<usize>,
     /// First-trial azimuth of each used observation.
@@ -307,17 +303,10 @@ pub struct FocalMechanisms {
     pub takeoff_gap: Vec<f64>,
     /// Number of acceptable grid mechanisms over all trials.
     pub n_acceptable: Vec<i64>,
-    /// Number of trials whose source depth was above the takeoff table
-    /// (its first depth, the model's surface) and was clamped to it (0 with
-    /// given rays).
-    pub n_depth_above_table: Vec<i64>,
     /// Number of trials whose source depth was below the takeoff table and
     /// was clamped to its last depth (0 with given rays). A clamped first
     /// trial means the event lies outside the table.
     pub n_depth_below_table: Vec<i64>,
-    /// For [`Failure::InvalidData`]: the offending observation, or -1 if
-    /// the event's depth or depth uncertainty is invalid. -1 otherwise.
-    pub invalid_observation: Vec<i64>,
 
     pub solution_event: Vec<i64>,
     pub strike: Vec<f64>,
@@ -388,9 +377,7 @@ impl FocalMechanisms {
             azimuthal_gap: self.azimuthal_gap[i],
             takeoff_gap: self.takeoff_gap[i],
             n_acceptable: self.n_acceptable[i] as usize,
-            n_depth_above_table: self.n_depth_above_table[i] as usize,
             n_depth_below_table: self.n_depth_below_table[i] as usize,
-            invalid_observation: usize::try_from(self.invalid_observation[i]).ok(),
             used: self.used_observation[used.clone()]
                 .iter()
                 .map(|&k| k as usize)
@@ -409,10 +396,7 @@ impl FocalMechanisms {
         self.azimuthal_gap.push(r.azimuthal_gap);
         self.takeoff_gap.push(r.takeoff_gap);
         self.n_acceptable.push(r.n_acceptable as i64);
-        self.n_depth_above_table.push(r.n_depth_above_table as i64);
         self.n_depth_below_table.push(r.n_depth_below_table as i64);
-        self.invalid_observation
-            .push(r.invalid_observation.map_or(-1, |k| k as i64));
         for m in &r.mechanisms {
             self.solution_event.push(e);
             self.strike.push(m.strike);
@@ -595,19 +579,16 @@ fn empty_result() -> EventResult {
         azimuthal_gap: 360.0,
         takeoff_gap: 90.0,
         n_acceptable: 0,
-        n_depth_above_table: 0,
         n_depth_below_table: 0,
-        invalid_observation: None,
         used: Vec::new(),
         azimuth: Vec::new(),
         takeoff: Vec::new(),
     }
 }
 
-fn invalid(observation: Option<usize>) -> EventResult {
+fn invalid() -> EventResult {
     EventResult {
         failure: Some(Failure::InvalidData),
-        invalid_observation: observation,
         ..empty_result()
     }
 }
@@ -616,7 +597,6 @@ fn invalid(observation: Option<usize>) -> EventResult {
 struct Trials {
     depth: Vec<f64>,
     table: Vec<usize>,
-    n_above: usize,
     n_below: usize,
 }
 
@@ -635,7 +615,6 @@ fn table_trials(
     let mut out = Trials {
         depth: vec![depth; ntr],
         table: vec![0; ntr],
-        n_above: 0,
         n_below: 0,
     };
     for t in 0..ntr {
@@ -646,7 +625,6 @@ fn table_trials(
         let d = tables[out.table[t]].depths();
         let (top, bottom) = (d[0], d[d.len() - 1]);
         if out.depth[t] < top {
-            out.n_above += 1;
             out.depth[t] = top;
         } else if out.depth[t] > bottom {
             out.n_below += 1;
@@ -675,7 +653,7 @@ struct Kept {
     to: Vec<f64>,
 }
 
-/// The observations `start..end` that count; the error is one with a value
+/// The observations `start..end` that count; an error if one has a value
 /// that cannot be used.
 fn keep(
     (start, end): (usize, usize),
@@ -683,7 +661,7 @@ fn keep(
     obs: &Observations,
     p: &HashParams,
     rng: &mut Rng,
-) -> Result<Kept, usize> {
+) -> Result<Kept, ()> {
     let ntr = p.n_trials;
     let (mut used, mut az, mut to) = (Vec::new(), Vec::new(), Vec::new());
     for i in start..end {
@@ -696,14 +674,14 @@ fn keep(
         }
         let dist = obs.distance[i];
         if dist.is_nan() || dist < 0.0 {
-            return Err(i);
+            return Err(());
         }
         if dist > p.max_distance {
             continue;
         }
         let sp_bad = pol == 0 && obs.log_sp_ratio.is_some_and(|sp| !sp[i].is_finite());
         if !obs.azimuth[i].is_finite() || sp_bad {
-            return Err(i);
+            return Err(());
         }
         match source {
             Source::Tables(tables, tr) => {
@@ -724,14 +702,14 @@ fn keep(
                 let (a0, t0) = (obs.azimuth[i], 180.0 - takeoff[i]);
                 let (sa, st) = (azimuth_sigma[i], takeoff_sigma[i]);
                 if !(t0.is_finite() && sa.is_finite() && sa >= 0.0 && st.is_finite() && st >= 0.0) {
-                    return Err(i);
+                    return Err(());
                 }
                 az.push(a0);
                 to.push(t0);
                 for _ in 1..ntr {
                     let (a, t) = (a0 + sa * rng.normal(), t0 + st * rng.normal());
                     if !(a.is_finite() && t.is_finite()) {
-                        return Err(i);
+                        return Err(());
                     }
                     az.push(a);
                     to.push(t);
@@ -761,7 +739,7 @@ fn run_event(
             depth_sigma,
         } => {
             if !(depth[ev].is_finite() && depth_sigma[ev].is_finite()) {
-                return invalid(None);
+                return invalid();
             }
             let trials = table_trials(tables, depth[ev], depth_sigma[ev], ntr, &mut rng);
             Source::Tables(tables, trials)
@@ -793,7 +771,7 @@ fn run_event(
     }
     let Kept { used, az, to } = match kept {
         Ok(kept) => kept,
-        Err(i) => return invalid(Some(i)),
+        Err(()) => return invalid(),
     };
     let npol = used.len();
     let polarity: Array1<i64> = used.iter().map(|&i| obs.polarity[i]).collect();
@@ -822,10 +800,6 @@ fn run_event(
         n_sp_ratios: n_sp,
         azimuthal_gap: agap,
         takeoff_gap: pgap,
-        n_depth_above_table: match &source {
-            Source::Tables(_, tr) => tr.n_above,
-            Source::Given(..) => 0,
-        },
         n_depth_below_table: match &source {
             Source::Tables(_, tr) => tr.n_below,
             Source::Given(..) => 0,
@@ -1087,7 +1061,7 @@ mod tests {
             assert_eq!(m.sp_misfit, 0.0);
             assert_eq!(r.n_polarities, 40);
             assert_eq!(r.used, (ev * 40..ev * 40 + 40).collect::<Vec<_>>());
-            assert_eq!((r.n_depth_above_table, r.n_depth_below_table), (0, 0));
+            assert_eq!(r.n_depth_below_table, 0);
             assert_eq!(res.quality[ev], r.quality_code() as u8);
             assert!(matches!(r.quality_code(), 'A'..='D'));
         }
@@ -1162,6 +1136,11 @@ mod tests {
         let mut d = data(3, 30, [120.0, 45.0, -90.0], 3);
         d.distance[0] = 500.0; // beyond the table: extrapolated, kept
         d.depth[1] = 100.0; // below the table: every trial clamped
+        // A trial above the table is clamped to its first depth.
+        assert_eq!(
+            table_trials(&tables, -1.0, 1.0, 1, &mut Rng::new(0)).depth,
+            [0.0]
+        );
         d.depth[2] = 0.1; // near the surface: some trials above the table
         d.depth_sigma[2] = 5.0;
         let p = HashParams {
@@ -1179,10 +1158,8 @@ mod tests {
             assert!(m.sp_misfit >= 0.0 && m.sp_misfit.is_finite());
         }
         assert_eq!(res.n_depth_below_table[1], 6);
-        assert_eq!(res.n_depth_above_table[1], 0);
         assert!(res.n_depth_below_table[0] < 6);
         assert_eq!(res.n_depth_below_table[2], 0);
-        assert!(res.n_depth_above_table[2] > 0);
         // Without S/P ratios they are dropped and emergent polarities used.
         let res = focal_mechanisms(
             &d.observations(),
@@ -1215,7 +1192,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(res.failure[2], Failure::InvalidData as i64);
-        assert_eq!(res.invalid_observation[2], -1);
         assert_eq!(res.failure[0], 0);
     }
 
@@ -1252,7 +1228,7 @@ mod tests {
         }
         assert_eq!(Failure::from_code(0), None);
         let mut empty = FocalMechanisms::default();
-        empty.push(0, invalid(None));
+        empty.push(0, invalid());
         assert_eq!(empty.event(0).quality_code(), 'F');
         assert_eq!(
             EventResult {
@@ -1291,8 +1267,6 @@ mod tests {
             };
             let res = b.run(&p).unwrap();
             assert_eq!(res.failure[1], Failure::InvalidData as i64, "edit {edit}");
-            assert_eq!(res.invalid_observation[1], i as i64);
-            assert_eq!(res.event(1).invalid_observation, Some(i));
             assert_eq!(res.quality[1], b'F');
             if edit != 7 {
                 assert_eq!(res.event(0), good.event(0));

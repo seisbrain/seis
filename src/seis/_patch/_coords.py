@@ -149,15 +149,16 @@ class Coord:
         raw = self._raw
         shape = "x".join(map(str, raw.shape)) or "1"
         units = "" if raw.units is None or raw.is_text else f" {raw.units}"
+        of_labels = "" if self.dtype.kind == "M" else units  # (dates have none)
         if raw.is_blank or not raw.size:
-            return f"{shape} without labels{units}"
+            return f"{shape} without labels{of_labels}"
         if raw.is_text or raw.size <= 3:
             shown = [_shown(v) for v in self.values.ravel()[:3]]
             more = ", ..." if raw.size > len(shown) else ""
-            return f"{shape}: {', '.join(shown)}{more}{units}"
+            return f"{shape}: {', '.join(shown)}{more}{of_labels}"
         low, high = self._extremes()
-        step = f", step {_shown(raw.step)}" if raw.step is not None else ""
-        return f"{shape}: {_shown(low)} to {_shown(high)}{step}{units}"
+        step = of_labels if raw.step is None else f", step {_shown(raw.step)}{units}"
+        return f"{shape}: {_shown(low)} to {_shown(high)}{step}"
 
 
 def _unpickled(request: dict) -> Coord:

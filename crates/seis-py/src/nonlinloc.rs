@@ -461,10 +461,8 @@ settings! { Params {
     "max_num_nodes" => octree.max_num_nodes,
     "stop_on_min_node_size" => octree.stop_on_min_node_size,
     "num_scatter" => octree.num_scatter,
-    "max_num_phases" => config.max_num_arrivals,
     "min_num_s_phases" => config.min_num_s_arrivals,
     "max_dist_sta_grid" => config.max_dist_sta_grid as Metres,
-    "min_dist_sta_grid" => config.min_dist_sta_grid as Metres,
     "phase_ids" => config.phase_ids,
     "seed" => config.seed,
 } }

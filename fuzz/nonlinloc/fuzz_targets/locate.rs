@@ -135,7 +135,6 @@ fuzz_target!(|data: &[u8]| {
         c.gaussian2 = None;
     }
     c.min_num_arrivals = b.below(6);
-    c.max_num_arrivals = b.below(30);
     c.min_num_s_arrivals = b.below(3);
     c.keep_scatter = b.bool();
     c.keep_pdf = b.bool();

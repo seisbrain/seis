@@ -49,8 +49,7 @@ pub const MAX_SCATTER: usize = 1_000_000;
 /// before locating; callers chunk larger catalogs).
 pub const MAX_EVENTS: usize = 1 << 20;
 /// Largest number of arrivals used to locate one event (the weight
-/// matrices hold `n^2` values); later arrivals are ignored as for
-/// `max_num_arrivals`.
+/// matrices hold `n^2` values); later arrivals are ignored.
 pub const MAX_ARRIVALS: usize = 2000;
 
 /// Likelihood function (`LOCMETH`).
@@ -208,12 +207,8 @@ pub struct LocateConfig {
     pub phase_ids: PhaseIds,
     /// Ignore stations farther than this from the grid centre (km; infinite or <= 0: off).
     pub max_dist_sta_grid: f64,
-    /// Ignore stations nearer than this to the grid centre (km; <= 0: off).
-    pub min_dist_sta_grid: f64,
     /// Minimum number of arrivals to locate.
     pub min_num_arrivals: usize,
-    /// Maximum number of arrivals used (at most [`MAX_ARRIVALS`]).
-    pub max_num_arrivals: usize,
     /// Minimum number of S arrivals to locate.
     pub min_num_s_arrivals: usize,
     /// `LOCMETH` `VpVsRatio`: S travel times are the P grids' times this
@@ -270,9 +265,7 @@ impl LocateConfig {
             gaussian2: None,
             phase_ids: PhaseIds::standard(),
             max_dist_sta_grid: f64::INFINITY,
-            min_dist_sta_grid: 0.0,
             min_num_arrivals: 0,
-            max_num_arrivals: MAX_ARRIVALS,
             min_num_s_arrivals: 0,
             vp_vs_ratio: None,
             angles: true,
@@ -302,13 +295,13 @@ impl LocateConfig {
         if let Some(r) = self.vp_vs_ratio {
             positive("vp_vs_ratio", r)?;
         }
-        for (name, v) in [
-            ("max_dist_sta_grid", self.max_dist_sta_grid),
-            ("min_dist_sta_grid", self.min_dist_sta_grid),
-        ] {
-            require(name, v, !v.is_nan(), "must be a number")?;
-        }
-        check_size("max_num_phases", self.max_num_arrivals, MAX_ARRIVALS)?;
+        let limit = self.max_dist_sta_grid;
+        require(
+            "max_dist_sta_grid",
+            limit,
+            !limit.is_nan(),
+            "must be a number",
+        )?;
         check_size("num_scatter", self.search.num_scatter(), MAX_SCATTER)?;
         all_finite("delays", self.delays.iter().map(|d| &d.delay))?;
         match self.search {
@@ -501,9 +494,9 @@ pub enum IgnoreReason {
     Used = 0,
     /// Zero weight: `*` phase or error >= 9998.
     ZeroWeight = 1,
-    /// Station outside the distance limits from the grid centre.
+    /// Station farther than `max_dist_sta_grid` from the grid centre.
     Distance = 2,
-    /// Beyond `max_num_arrivals`.
+    /// Beyond [`MAX_ARRIVALS`].
     MaxArrivals = 4,
 }
 
@@ -811,13 +804,8 @@ impl Work {
 }
 
 fn dist_ok(cfg: &LocateConfig, sta: &Station, cx: f64, cy: f64) -> bool {
-    let (dmin, dmax) = (cfg.min_dist_sta_grid, cfg.max_dist_sta_grid);
-    let d = sta.distance(cx, cy);
-    if dmin < dmax {
-        !((dmin > SMALL_DOUBLE && d < dmin) || (dmax > SMALL_DOUBLE && d > dmax))
-    } else {
-        !(dmin > SMALL_DOUBLE && dmax > SMALL_DOUBLE && d < dmin && d > dmax)
-    }
+    let limit = cfg.max_dist_sta_grid;
+    !(limit > SMALL_DOUBLE && sta.distance(cx, cy) > limit)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -990,7 +978,7 @@ fn locate_event(
             IgnoreReason::ZeroWeight
         } else if check == GridCheck::Ignore {
             IgnoreReason::Distance
-        } else if n_loc >= cfg.max_num_arrivals {
+        } else if n_loc >= MAX_ARRIVALS {
             IgnoreReason::MaxArrivals
         } else {
             IgnoreReason::Used

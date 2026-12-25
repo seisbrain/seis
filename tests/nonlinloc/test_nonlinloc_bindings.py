@@ -517,8 +517,6 @@ def test_check_params():
         ({"sigma_time": -1.0}, "sigma_time: "),
         ({"corr_len": np.inf}, "corr_len: "),
         ({"max_dist_sta_grid": np.nan}, "max_dist_sta_grid: "),
-        ({"min_dist_sta_grid": np.nan}, "min_dist_sta_grid: "),
-        ({"max_num_phases": 10**6}, "max_num_phases: "),
         ({"num_scatter": 10**9}, "num_scatter: "),
         ({"search_shape": [2, 2, 2]}, "all of search_shape"),
         (
@@ -547,7 +545,6 @@ LOCATE_PARAMS = [
     ("sigma_time", np.nan),
     ("corr_len", np.inf),
     ("min_picks", -3),
-    ("max_num_phases", -1),
     ("min_node_size", np.nan),
     ("max_num_nodes", -10),
     ("seed", 0.5),

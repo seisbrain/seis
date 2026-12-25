@@ -407,17 +407,21 @@ fn not_located_and_invalid_events() {
         c.search = search;
         assert_eq!(reason(&arr, &none, &c), nl(Reason::NoTravelTimes));
     }
-    // max arrivals: only 3 used, the rest ignored
-    let mut c3 = cfg.clone();
-    c3.max_num_arrivals = 3;
-    let loc = locate_one(&arr, g, &c3);
-    assert_eq!(loc.nphs, 3);
-    let n_max = loc
-        .arrivals
+    // more picks than are used of an event
+    let codes: Vec<String> = (0..=MAX_ARRIVALS).map(|i| format!("P{i}")).collect();
+    let mut many = cfg.clone();
+    many.phase_ids
+        .add("P", &codes.iter().map(String::as_str).collect::<Vec<_>>());
+    many.min_num_arrivals = codes.len();
+    let picks: Vec<Arrival> = codes
         .iter()
-        .filter(|a| a.ignored == IgnoreReason::MaxArrivals)
-        .count();
-    assert_eq!(n_max, 7);
+        .map(|code| {
+            let mut a = arr[0].clone();
+            a.phase = code.clone();
+            a
+        })
+        .collect();
+    assert_eq!(reason(&picks, g, &many), nl(Reason::TooFewArrivals));
 }
 
 #[test]
@@ -461,9 +465,6 @@ fn parameter_errors() {
     let mut c = cfg.clone();
     c.search = Search::Grid { num_scatter: 0 };
     c.grid = GridGeometry::new([4097, 4097, 2], [0.0; 3], [1.0; 3]).unwrap();
-    assert!(err(&c));
-    let mut c = cfg.clone();
-    c.max_num_arrivals = MAX_ARRIVALS + 1;
     assert!(err(&c));
     let mut c = cfg.clone();
     c.grid = GridGeometry::new([1, 31, 16], [0.0, -15.0, 0.0], [1.0; 3]).unwrap();

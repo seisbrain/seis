@@ -764,12 +764,9 @@ def locate(
         - ``num_scatter``, default 1000: Samples of the probability, from which the
           uncertainties come. With fewer than 4 they come from the cells of the
           search, and there is no ``time_uncertainty``.
-        - ``max_num_phases``, default 2000: Most picks of an event that are used.
         - ``min_num_s_phases``, default 0: Fewest S picks that locate an event.
         - ``max_dist_sta_grid``, default inf: Stations farther than this (m) from
           the middle of the search volume do not count.
-        - ``min_dist_sta_grid``, default 0: Stations nearer than this (m) to the
-          middle of the search volume do not count.
         - ``seed``, default 0: Seed of the samples.
         - ``phase_ids``, default (('P', ('P', 'p', 'Pn', 'Pg')), ('S', ('S', 's',
           'Sn', 'Sg'))): The phase codes that count as P and as S.
@@ -882,12 +879,9 @@ def location_samples(
         - ``num_scatter``, default 1000: Samples of the probability, from which the
           uncertainties come. With fewer than 4 they come from the cells of the
           search, and there is no ``time_uncertainty``.
-        - ``max_num_phases``, default 2000: Most picks of an event that are used.
         - ``min_num_s_phases``, default 0: Fewest S picks that locate an event.
         - ``max_dist_sta_grid``, default inf: Stations farther than this (m) from
           the middle of the search volume do not count.
-        - ``min_dist_sta_grid``, default 0: Stations nearer than this (m) to the
-          middle of the search volume do not count.
         - ``seed``, default 0: Seed of the samples.
         - ``phase_ids``, default (('P', ('P', 'p', 'Pn', 'Pg')), ('S', ('S', 's',
           'Sn', 'Sg'))): The phase codes that count as P and as S.

@@ -130,9 +130,9 @@ The options and settings of `locate` and `travel_time_grids` and the NonLinLoc s
 | `method` | `LOCMETH` method |
 | `sigma_time`, `corr_len` | `LOCGAU` `SigmaT`, `CorrLen` |
 | `model_uncertainty` | `LOCGAU2`, for the EDT methods. seis takes no `sigma_time` with them: an error of `s` for all is `(0, s, s)`, as `nll.io.read_inputs` gives for a file without `LOCGAU2` |
-| `min_picks`, `max_num_phases`, `min_num_s_phases` | `LOCMETH` `minNumberPhases`, `maxNumberPhases`, `minNumberSphases` |
+| `min_picks`, `min_num_s_phases` | `LOCMETH` `minNumberPhases`, `minNumberSphases` |
 | `vp_vs_ratio` | `LOCMETH` `VpVsRatio` |
-| `max_dist_sta_grid`, `min_dist_sta_grid` | `LOCMETH` `maxDistStaGrid`, `minDistStaGrid` |
+| `max_dist_sta_grid` | `LOCMETH` `maxDistStaGrid` |
 | `angles` | `GTMODE` `ANGLES_YES` |
 | `phase_ids` | `LOCPHASEID` |
 | `delays` | `LOCDELAY` |

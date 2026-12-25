@@ -12,7 +12,7 @@ Ported:
 - Grid2Time: `GTMODE GRID3D/GRID2D ANGLES_YES/ANGLES_NO` with two solvers (below), Podvin-Lecomte finite differences (Grid2Time's method; the default) and an independent fast-marching solver, and take-off angles (`CalcAnglesGradient`). Stations, and the phases of one call, run in parallel under a working-memory budget (`src/fmm/`, `src/plfd/`, `src/grid2time.rs`, `src/angles.rs`).
 - NLLoc (`src/locate/`):
   - `NLLOC_OBS` observations, `LOCPHASEID`, `LOCQUAL2ERR`, `LOCGAU`, `LOCGAU2`, `LOCANGLES`, `LOCDELAY` and `LOCEXCLUDE`.
-  - `LOCMETH`: `EDT`, `EDT_OT_WT`, `EDT_OT_WT_ML` and `GAU_ANALYTIC`, with the arrival-count limits, station-distance limits and a positive `VpVsRatio` (S times from the P grids, below).
+  - `LOCMETH`: `EDT`, `EDT_OT_WT`, `EDT_OT_WT_ML` and `GAU_ANALYTIC`, with the fewest arrivals and S arrivals, the largest station distance and a positive `VpVsRatio` (S times from the P grids, below).
   - `LOCSEARCH`: `OCT` and `GRID`.
   - 2D/3D travel-time and angle interpolation from borrowed `f32` or `f64` grids.
   - Outputs: maximum-likelihood hypocentre and origin time; expectation, covariance, 68% ellipsoid and ellipse, the QuakeML confidence ellipsoid; the scatter sample and (opt-in) the pdf (oct-tree leaves or the grid-search likelihood grid); RMS, gaps, station counts and distances; the Vp/Vs estimate; per-arrival predicted times, residuals, weights, distances, azimuths and take-off angles. Events run in parallel.

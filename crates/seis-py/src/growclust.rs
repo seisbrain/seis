@@ -19,7 +19,7 @@
 //! The relocations run on seis's rayon pool (``common::detach``).
 
 use numpy::PyReadonlyArray1;
-use numpy::ndarray::{Array1, Array2, ArrayView1, ShapeBuilder};
+use numpy::ndarray::{Array1, ArrayView1, ShapeBuilder};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyTuple};
 use seis_check::CheckError;
@@ -302,46 +302,15 @@ fn parse_catalog<'py>(py: Python<'py>, text: &str, path: &str) -> PyResult<Bound
     Ok(out.into_dict())
 }
 
-/// `out` with every length but `datum_km` in m (the crate's are km).
-fn to_metres(mut out: Output) -> Output {
+/// The result dict of `out`, lengths in m.
+fn into_dict(py: Python<'_>, mut out: Output) -> PyResult<Bound<'_, PyDict>> {
     let e = &mut out.events;
-    for v in [
-        &mut e.depth,
-        &mut e.x_km,
-        &mut e.y_km,
-        &mut e.z_km,
-        &mut e.mad_h,
-        &mut e.mad_z,
-        &mut e.se_h,
-        &mut e.se_z,
-        &mut out.clusters.depth,
-        &mut out.merges.ddep,
-        &mut out.merges.distance,
-    ] {
+    for v in [&mut e.depth, &mut e.mad_h, &mut e.mad_z] {
         to_m(v);
     }
-    if let Some(b) = &mut out.bootstrap {
-        to_m(&mut b.depth);
-        to_m(&mut b.depth_mean);
-    }
-    out
-}
-
-/// The result dict of `out`, lengths in m.
-fn into_dict<'py>(py: Python<'py>, out: Output, nq: usize) -> PyResult<Bound<'py, PyDict>> {
-    let out = to_metres(out);
     let events = columns!(py, out.events;
-        event_index, "latitude" => lat, "longitude" => lon, depth, time, time_offset,
-        cluster, cluster_size, "x" => x_km, "y" => y_km, "z" => z_km, n_pairs, n_dt_p, n_dt_s, rms, rms_p, rms_s,
-        mad_h, mad_z, mad_t, se_h, se_z, se_t,
-    );
-    let clusters = columns!(py, out.clusters;
-        size, "latitude" => lat, "longitude" => lon, depth, time_offset,
-    );
-    let merges = columns!(py, out.merges;
-        "event_1" => event1, "event_2" => event2, cluster, size1, size2, n_pairs, n_dt,
-        "delta_latitude" => dlat,
-        "delta_longitude" => dlon, "delta_depth" => ddep, distance, rms, rmed,
+        "latitude" => lat, "longitude" => lon, depth, time_offset, cluster, cluster_size,
+        n_pairs, n_dt_p, n_dt_s, rms, rms_p, rms_s, mad_h, mad_z, mad_t,
     );
     let mut s = out.summary;
     // The crate keeps the original's mean residuals, observed less predicted
@@ -351,48 +320,17 @@ fn into_dict<'py>(py: Python<'py>, out: Output, nq: usize) -> PyResult<Bound<'py
     s.mean_res_p = 0.0 - s.mean_res_p;
     s.mean_res_s = 0.0 - s.mean_res_s;
     let summary = columns!(py, s;
-        scalar n_events, scalar n_relocated, scalar n_pairs, scalar n_pairs_used,
+        scalar n_events, scalar n_relocated, scalar n_pairs,
         scalar n_dt_p, scalar n_dt_s, scalar rms_p, scalar rms_s, scalar mean_res_p,
         scalar mean_res_s,
     );
-    summary.put(
-        "n_clusters_min",
-        s.n_clusters_min
-            .iter()
-            .map(|&n| n as i64)
-            .collect::<Vec<i64>>(),
-    )?;
 
     let result = Columns::new(py);
     result
         .put_value("events", events.into_dict())?
-        .put_value("clusters", clusters.into_dict())?
-        .put_value("merges", merges.into_dict())?
         .put_value("summary", summary.into_dict())?
         .put_value("datum", m(out.datum_km))?
         .put_value("warnings", out.warnings)?;
-    match out.bootstrap {
-        None => {
-            result.put_value("bootstrap", py.None())?;
-        }
-        Some(b) => {
-            let shape = (b.nboot, nq);
-            let grid = |v: Vec<f64>| Array2::from_shape_vec(shape, v).expect("nboot x n_events");
-            let igrid = |v: Vec<i64>| Array2::from_shape_vec(shape, v).expect("nboot x n_events");
-            let d = Columns::new(py);
-            d.put_array("latitude", grid(b.lat))?
-                .put_array("longitude", grid(b.lon))?
-                .put_array("depth", grid(b.depth))?
-                .put_array("time_offset", grid(b.time_offset))?
-                .put_array("cluster", igrid(b.cluster))?
-                .put_array("cluster_size", igrid(b.cluster_size))?;
-            columns!(into d, b;
-                size_mean, size_min, size_max, "latitude_mean" => lat_mean,
-                "longitude_mean" => lon_mean, depth_mean,
-            );
-            result.put_value("bootstrap", d.into_dict())?;
-        }
-    }
     Ok(result.into_dict())
 }
 
@@ -474,14 +412,11 @@ impl<'py> Arrays<'py> {
 /// returned.
 ///
 /// Returns a dict with column dicts ``events`` (one row per input event;
-/// lengths in m), ``clusters``, ``merges``, a ``summary``
-/// dict (``mean_res_p`` and ``mean_res_s``: the mean observed less
-/// predicted ``dt`` of the good P and S data, s, of every pair and 0
-/// without any; GrowClust3D's of the pairs within one cluster and NaN
-/// without any), ``bootstrap`` (None, or resampled locations of shape
-/// ``(n_bootstrap, n_events)`` and per-event statistics), ``datum``,
-/// ``warnings`` and ``settings`` (every parameter as resolved). Missing
-/// values are NaN. With ``_debug_input_addresses``, also
+/// lengths in m), a ``summary`` dict (``mean_res_p`` and ``mean_res_s``: the
+/// mean observed less predicted ``dt`` of the good P and S data, s, of every
+/// pair and 0 without any; GrowClust3D's of the pairs within one cluster and
+/// NaN without any), ``datum``, ``warnings`` and ``settings`` (every
+/// parameter as resolved). Missing values are NaN. With ``_debug_input_addresses``, also
 /// ``_input_addresses``: the data address of each input array as Rust read
 /// it.
 #[pyfunction]
@@ -535,7 +470,6 @@ fn relocate<'py>(
         stations,
         dts,
     } = arrays.inputs(&mut addresses, depth.view())?;
-    let nq = events.len();
     let mut points = |a, name| {
         let n = seis_growclust::MAX_FINE_POINTS;
         km_bounded("the number of model points", addresses.view(a, name)?, n)
@@ -553,7 +487,7 @@ fn relocate<'py>(
     let out = detach(py, || {
         seis_growclust::relocate(&events, &stations, &dts, &model, &cfg)
     })?;
-    let result = into_dict(py, out.map_err(value_error)?, nq)?;
+    let result = into_dict(py, out.map_err(value_error)?)?;
     result.set_item("settings", dump(py, &cfg)?)?;
     addresses.attach(&result)?;
     Ok(result)
@@ -691,7 +625,6 @@ fn relocate_3d<'py>(
             spacing: *spacing,
         });
     }
-    let nq = events.len();
     // The grid indices below are allocated per station.
     let ns = crate::common::limit(
         "the number of stations",
@@ -706,7 +639,7 @@ fn relocate_3d<'py>(
     let out = detach(py, || {
         seis_growclust::relocate_3d(&events, &stations, &dts, model, proj, &cfg, &opts)
     })?;
-    let result = into_dict(py, out.map_err(value_error)?, nq)?;
+    let result = into_dict(py, out.map_err(value_error)?)?;
     let settings = dump(py, &cfg)?;
     opts.dump(&settings)?;
     result.set_item("settings", settings)?;

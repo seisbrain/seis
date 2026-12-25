@@ -22,17 +22,12 @@ from seis.core.proj import Projection
 from seis.test import assert_runs_on_seis_pool
 
 EVENT_COLUMNS = {
-    "event_index",
     "latitude",
     "longitude",
     "depth",
-    "time",
     "time_offset",
     "cluster",
     "cluster_size",
-    "x",
-    "y",
-    "z",
     "n_pairs",
     "n_dt_p",
     "n_dt_s",
@@ -42,9 +37,6 @@ EVENT_COLUMNS = {
     "mad_h",
     "mad_z",
     "mad_t",
-    "se_h",
-    "se_z",
-    "se_t",
 }
 
 
@@ -160,25 +152,9 @@ def test_mean_residuals_include_the_predictions(run):
 def test_outputs_are_moved_not_copied(data):
     out = run(data, n_bootstrap=3)
     assert set(out["events"]) == EVENT_COLUMNS
-    groups = ["events", "clusters", "merges", "bootstrap"]
-    for group in groups:
-        for key, arr in out[group].items():
-            assert arr.flags.owndata is False, (group, key)
-            assert arr.base is not None, (group, key)
-    for key, arr in out["summary"].items():
-        if isinstance(arr, np.ndarray):
-            assert arr.flags.owndata is False and arr.base is not None, key
-    assert out["bootstrap"]["latitude"].shape == (3, len(data["time"]))
-    assert set(out["clusters"]) == {
-        "size",
-        "latitude",
-        "longitude",
-        "depth",
-        "time_offset",
-    }
-    assert {"delta_latitude", "delta_longitude", "delta_depth"} <= set(out["merges"])
-    assert out["bootstrap"]["cluster"].dtype == np.int64
-    assert len(out["merges"]["event_1"]) == len(data["time"]) - 1
+    for key, arr in out["events"].items():
+        assert arr.flags.owndata is False, key
+        assert arr.base is not None, key
 
 
 def test_strided_inputs_match_contiguous(data):
@@ -186,9 +162,8 @@ def test_strided_inputs_match_contiguous(data):
     assert not strided["dt"].flags.c_contiguous
     a = run(data, n_bootstrap=3, seed=4)
     b = run(strided, n_bootstrap=3, seed=4)
-    for group in ("events", "merges", "bootstrap"):
-        for key in a[group]:
-            np.testing.assert_array_equal(a[group][key], b[group][key], err_msg=key)
+    for key, column in a["events"].items():
+        np.testing.assert_array_equal(column, b["events"][key], err_msg=key)
 
 
 def test_config_parameters(data):
@@ -223,7 +198,6 @@ def test_config_parameters(data):
     # The settings as resolved, in the units given (m).
     assert out["settings"] == given
     assert out["datum"] == 100.0
-    assert out["bootstrap"] is None
     assert np.isnan(out["events"]["mad_h"]).all()
     # None is the default.
     default, none = run(data), run(data, max_rms=None)
@@ -524,14 +498,14 @@ a, _ = cluster_arrays(n_events=12, seed=3)
 out = []
 for samp in (1, 2):
     r = growclust.relocate(**a, **MODEL, n_bootstrap=6, samp_type=samp, seed=9)
-    out.append((r["events"], r["merges"], r["bootstrap"]))
+    out.append(r["events"])
 d = heterogeneous_dataset(n_events=8, n_stations=6)
 _, r = with_arrays(
     relocate, d["catalog"], d["stations"], differential_times=d["dts"],
     grids=d["grids"],
     n_bootstrap=5, seed=4,
 )
-out.append((r["events"], r["merges"], r["bootstrap"]))
+out.append(r["events"])
 sys.stdout.buffer.write(pickle.dumps(out))
 """
 
@@ -542,9 +516,9 @@ def test_thread_count_does_not_change_results():
     # tests/growclust, and tests for shared.py (growclust_helpers)
     here = os.path.dirname(os.path.abspath(__file__))
     one, _ = run_with_threads(SCRIPT, path=[here, os.path.dirname(here)])
-    # The bootstrap clustered something in most resamples.
-    for run in one:
-        assert (run[2]["cluster_size"] > 1).mean() > 0.5
+    # The bootstrap relocated most events in at least three resamples.
+    for events in one:
+        assert np.isfinite(events["mad_h"]).mean() > 0.5
 
 
 #: Binding entry points, each with one input broadcast (stride 0) to far

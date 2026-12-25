@@ -120,7 +120,6 @@ def test_bootstrap_and_options(data):
         seed=2,
         settings=dict(maxlink=6, nbeststa=10, shallowmode="reflect"),
     )
-    assert res["bootstrap"]["latitude"].shape == (4, 12)
     assert np.isfinite(res["events"]["mad_h"]).all()
     h = cat[0].preferred_origin().origin_uncertainty.horizontal_uncertainty
     assert 0 < h < 200.0
@@ -277,20 +276,19 @@ def test_nonlinloc_grid_files(tmp_path, data):
         )
         ev = r["events"]
         cols = ("latitude", "longitude", "depth", "time_offset", "mad_h")
-        return np.column_stack([ev[c] for c in cols]), r["bootstrap"]["latitude"]
+        return np.column_stack([ev[c] for c in cols])
 
     # GrowClust3D's reading of the WGS-84 header, PROJ's WGS84, given to the
     # grids by hand: the frame of the in-memory grids, so the results are
     # those, bit for bit.
     proj_frame = run(data["grids"])
     theirs = run(with_attrs(files, projection=data["projection"]))
-    for a, b in zip(theirs, proj_frame, strict=True):
-        np.testing.assert_array_equal(a, b)
+    np.testing.assert_array_equal(theirs, proj_frame)
     # NonLinLoc's own WGS-84 (1/f = 298.254 instead of 298.257223563)
     # moves the events of this dataset (within 3000 m of the projection
     # origin) by 0.04 mm (PORTING.md, deviation 41).
-    default = run(files)[0]
-    x0, y0 = data["projection"].to_xy(proj_frame[0][:, 0], proj_frame[0][:, 1])
+    default = run(files)
+    x0, y0 = data["projection"].to_xy(proj_frame[:, 0], proj_frame[:, 1])
     x1, y1 = data["projection"].to_xy(default[:, 0], default[:, 1])
     shift = np.hypot(x1 - x0, y1 - y0)
     assert 0 < shift.max() < 1e-3, shift.max()

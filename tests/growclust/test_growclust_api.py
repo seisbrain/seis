@@ -123,7 +123,6 @@ def test_result_catalog(dataset, dts):
         assert o.depth == ev["depth"][k]
     assert res["summary"]["n_relocated"] == 12
     assert res["datum"] == 0.0
-    assert res["bootstrap"] is None
 
 
 def test_bootstrap_uncertainties(dataset, dts):
@@ -139,7 +138,6 @@ def test_bootstrap_uncertainties(dataset, dts):
         seed=3,
         **SHIFTS,
     )
-    assert res["bootstrap"]["latitude"].shape == (8, 12)
     for k, event in enumerate(cat):
         o = event.preferred_origin()
         h = o.origin_uncertainty.horizontal_uncertainty

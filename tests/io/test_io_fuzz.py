@@ -39,7 +39,7 @@ READERS = {
     "velocity_model": sio.read_velocity_model,
     "grid": sio.read_grid,
 }
-COMPRESSIONS = [None, "gzip", "bz2", "xz", *(["zstd"] if _source._zstd() else [])]
+COMPRESSIONS = [None, "gzip", "bz2", "xz", "zstd"]
 
 
 def _valid_files() -> list[bytes]:

@@ -33,7 +33,7 @@ from seis.core.tables import to_tables
 from seis.core.velocity import check_velocity_grid
 from seis.io import _netcdf, _source, _table
 
-COMPRESSED = ["", ".gz", ".bz2", ".xz", *([".zst"] if _source._zstd() else [])]
+COMPRESSED = ["", ".gz", ".bz2", ".xz", ".zst"]
 
 
 # ----------------------------------------------------------------- tables

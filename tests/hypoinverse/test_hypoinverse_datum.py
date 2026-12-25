@@ -108,7 +108,7 @@ def columns(table: pd.DataFrame) -> list:
 def locate(catalog, stations, model, program=hypo, **options) -> pd.DataFrame:
     """The origins of every event of the catalog."""
     options.setdefault("start_from", "station")
-    out = hypo.origin_table(program.locate(catalog, stations, model, **options))
+    out = hypo.origin_table(program.locate(catalog, stations, model, **options).catalog)
     out = out.query("preferred").set_index("event_id")
     assert out.index.tolist() == catalog.events["event_id"].tolist()
     assert len(out) > 0

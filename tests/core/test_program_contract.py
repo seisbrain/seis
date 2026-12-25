@@ -73,7 +73,8 @@ class Program(NamedTuple):
     def run(self, data_input, **kw):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            return self.call(self.function(), data_input, self.data(), **kw)
+            result = self.call(self.function(), data_input, self.data(), **kw)
+        return getattr(result, "catalog", result)
 
 
 def origins(result) -> tuple[np.ndarray, np.ndarray]:
@@ -570,7 +571,7 @@ def _run_and_warnings(prog: Program, stations):
     seen = [w for w in record if issubclass(w.category, SeisWarning)]
     messages = {w.category: str(w.message) for w in seen}
     assert len(messages) == len(seen)
-    return result, messages
+    return getattr(result, "catalog", result), messages
 
 
 def _run_with_stations(prog: Program, stations):

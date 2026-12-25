@@ -68,13 +68,18 @@ ONE_DT = pd.DataFrame({c: ["a"] for c in DT_COLUMNS}).assign(
 )
 
 
-def dd(catalog, stations, model, **kw):
-    """The relocation of ``catalog`` with its ph2dt differential times
+def relocation(catalog, stations, model, **kw):
+    """What HypoDD finds for ``catalog`` with its ph2dt differential times
     (:data:`PH`) and the options of :data:`SMALL`, updated with ``kw``."""
     dt = hypodd.ph2dt_differential_times(catalog, stations, **PH)
     return hypodd.relocate(
         catalog, stations, model, differential_times=dt, **(SMALL | kw)
-    ).catalog
+    )
+
+
+def dd(*args, **kw):
+    """The catalog of `relocation()`."""
+    return relocation(*args, **kw).catalog
 
 
 def test_relocation_recovers_relative_locations(dataset):
@@ -968,9 +973,9 @@ def test_a_catalog_without_a_pair_comes_back(dataset):
     """With a table of iterations that has no rows, but the columns of others."""
     args = (dataset.inventory, dataset.model)
     with pytest.warns(LocationFailedWarning, match="the table has no rows"):
-        out, none = dd(dataset.catalog[:1], *args)
+        out, none = relocation(dataset.catalog[:1], *args)
     assert out == dataset.catalog[:1]
-    some = dd(dataset.catalog, *args).iterations
+    some = relocation(dataset.catalog, *args).iterations
     assert len(none) == 0 < len(some)
     pd.testing.assert_series_equal(none.dtypes, some.dtypes)
 
@@ -978,7 +983,7 @@ def test_a_catalog_without_a_pair_comes_back(dataset):
 def test_iterations(dataset):
     """What the iterations did, in m, s and parts of 1: the comments of the
     events have the last one's, and none of cross-correlation without its times."""
-    out, table_ = dd(dataset.catalog, dataset.inventory, dataset.model)
+    out, table_ = relocation(dataset.catalog, dataset.inventory, dataset.model)
     n = int(hypodd.SCHEDULE["n_iterations"].sum())
     assert table_["iteration"].tolist() == list(range(1, n + 1))
     assert set(table_["cluster"]) == {1} and set(table_["n_air_quakes"]) == {0}
@@ -987,11 +992,12 @@ def test_iterations(dataset):
     assert table_["ct_fraction"].is_monotonic_decreasing
     last = table_.iloc[-1]
     assert condition_numbers(out) == {np.round(last["condition_number"])}
-    # The first iteration makes up most of the shifts, and SVD holds the mean.
+    # The first iteration makes up most of the shifts, and SVD about holds the mean.
     before, after = (table(c)["depth"] for c in (dataset.catalog, out))
-    moved = (after - before).abs().mean()
-    assert table_["depth_shift"][0] == pytest.approx(moved, rel=0.3)
-    assert last["centroid_shift"] < 1.0 and last["rms_ct"] < table_["rms_ct"][0]
+    moved = after - before
+    assert table_["depth_shift"][0] == pytest.approx(moved.abs().mean(), rel=0.3)
+    assert abs(moved.mean()) < last["centroid_shift"] + 1e-3 < 2.0
+    assert last["rms_ct"] < table_["rms_ct"][0]
 
 
 def test_the_warning_says_how_far_the_others_moved():

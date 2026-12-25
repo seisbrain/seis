@@ -243,8 +243,8 @@ def test_associators(files, tmp_path, name):
     picks = to_tables(ds.catalog).picks.drop(columns="event_id")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        want = program.associate(picks, ds.inventory, ds.model, **needs)
-        got = program.associate(picks, ds.inventory, files["csv"], **needs)
+        want = program.associate(picks, ds.inventory, ds.model, **needs).catalog
+        got = program.associate(picks, ds.inventory, files["csv"], **needs).catalog
     same_tables(got, want)
     assert len(want.events)
     with pytest.raises(ValueError, match="supports 1D velocity models only"):

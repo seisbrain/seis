@@ -92,7 +92,7 @@ def test_records_to_events(trigger, associate):
     ]
     picks = pick.refine(records, pick.ar_aic(seis.Spool(windows)))
     picks = picks.drop_duplicates(["network", "station", "phase_hint", "time"])
-    found = ASSOCIATORS[associate](picks, ex.inventory, ex.model)
+    found = ASSOCIATORS[associate](picks, ex.inventory, ex.model).catalog
     located = hypo.locate(found, ex.inventory, ex.model).catalog
     origins = origins_of(located, "hypoinverse")
     apart = np.abs(origins["time"].to_numpy()[:, None] - ex.truth["time"].to_numpy())

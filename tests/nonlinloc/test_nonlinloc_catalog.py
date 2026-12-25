@@ -668,7 +668,7 @@ def test_a_depth_at_the_top_of_the_search_has_a_comment(synthetic, locate):
     assert depth.min() < top - 1500.0 and depth.max() > top + 1500.0
     grid = ((101, 101, 21), (-50000.0, -50000.0, top), (1000.0, 1000.0, 1000.0))
     two = T.to_tables(ds.catalog).select(depth.index)
-    out = locate(two, ds.inventory, ds.model, settings={"search_grid": grid})
+    out = locate(two, ds.inventory, ds.model, settings={"search_grid": grid}).catalog
     origins = out.origins.query("preferred").set_index("event_id")
     said = {
         e: any(TOP in c for c in comments)

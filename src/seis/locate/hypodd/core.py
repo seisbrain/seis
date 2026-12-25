@@ -311,7 +311,8 @@ def relocate(
     ex = examples.load()
     located = hypo.locate(ex.catalog, ex.inventory, ex.model).catalog
     dt = hdd.ph2dt_differential_times(located, ex.inventory)
-    relocated = hdd.relocate(located, ex.inventory, ex.model, differential_times=dt).catalog
+    result = hdd.relocate(located, ex.inventory, ex.model, differential_times=dt)
+    relocated = result.catalog
     ```
 
     More in the [HypoDD guide](../user-guide/hypodd.qmd).

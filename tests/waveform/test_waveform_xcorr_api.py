@@ -471,7 +471,7 @@ class TestInstruments:
                 warnings.simplefilter("ignore")
                 out = program.relocate(
                     to_tables(noisy), stations, DEFAULT_MODEL, differential_times=table
-                )
+                ).catalog
             return out.origins[["event_id", "latitude", "longitude", "depth"]]
 
         for program in (hdd, grow):

@@ -181,7 +181,7 @@ def test_matches_reference(dataset, oracle, case, ours):
         warnings.simplefilter("error")
         located = ours(
             dataset.catalog, elevated(dataset, elevation), **model, **options
-        )
+        ).catalog
     # Legacy mode has the original's integer azimuths (gap as in PORTING.md).
     tol = dict(TOLERANCE, gap=1.0) if ours is legacy.locate else dict(TOLERANCE)
     if options.get("fix_depth"):
@@ -319,7 +319,7 @@ def test_remark_and_quality_match_the_printed_ones(dataset, case, ours, tmp_path
         )
         located = ours(
             dataset.catalog, dataset.inventory, model, **both, settings=settings
-        )
+        ).catalog
     printed = printed_letters(tmp_path / "seis.sum")
     number = {str(e.resource_id): i + 1 for i, e in enumerate(dataset.catalog)}
 
@@ -373,7 +373,7 @@ def assert_close(ours, theirs):
 
 def locate_below_ground(catalog, stations, model, **options):
     """`locate` with the depths of the table ``model`` below the stations."""
-    return locate(catalog, stations, **below_ground(model), **options).catalog
+    return locate(catalog, stations, **below_ground(model), **options)
 
 
 #: As Hypoinverse, whose layers hang from the stations at the place found.

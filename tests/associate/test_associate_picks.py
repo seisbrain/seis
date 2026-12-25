@@ -155,11 +155,11 @@ def test_events_do_not_depend_on_which_sensor_has_picks(program, options, boreho
     v = (6000.0, 3500.0)
     both = pd.concat([picks, deep], ignore_index=True)
     first = table[table["location"] == ""]
-    alone = program.associate(picks, first, v, **options).origins
+    alone = program.associate(picks, first, v, **options).catalog.origins
     assert len(alone) == 1
     for p in (picks, both, both.iloc[::-1]):
         with pytest.warns(AdjustedWarning, match="12 station.*first listed"):
-            got = program.associate(p, table, v, **options).origins
+            got = program.associate(p, table, v, **options).catalog.origins
         want = alone[["latitude", "depth"]]
         np.testing.assert_allclose(got[["latitude", "depth"]], want, rtol=1e-12)
 

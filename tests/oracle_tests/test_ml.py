@@ -550,7 +550,7 @@ def test_picks_match_known_arrivals():
     print(f"PhaseNet picks: {len(picks)}, matching known arrivals: {counts} of 40 each")
     assert len(matched) == len(picks)
     assert counts["P"] >= 36 and counts["S"] >= 36
-    events = quiet(octo.associate, picks, data.inventory, data.model)
+    events = quiet(octo.associate, picks, data.inventory, data.model).catalog
     assert len(events.events) == 4
     assert len(events.picks) >= 0.9 * len(picks)
 

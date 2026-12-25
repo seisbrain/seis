@@ -335,7 +335,7 @@ class TestAssociate:
         ).catalog
         for program in (hypo, nll):
             located = T.to_catalog(
-                program.locate(out, dataset.inventory, dataset.model)
+                program.locate(out, dataset.inventory, dataset.model).catalog
             )
             assert len(located) == len(dataset.truth)
             for event in located:

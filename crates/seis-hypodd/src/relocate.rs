@@ -522,27 +522,6 @@ pub struct Clusters {
     pub message: Vec<String>,
 }
 
-/// Station residual statistics of the last iteration (hypoDD.sta).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct StationResiduals {
-    /// Station row.
-    pub station: Vec<i64>,
-    /// Cross-correlation P observations.
-    pub n_cc_p: Vec<i64>,
-    /// Cross-correlation S observations.
-    pub n_cc_s: Vec<i64>,
-    /// Catalog P observations.
-    pub n_ct_p: Vec<i64>,
-    /// Catalog S observations.
-    pub n_ct_s: Vec<i64>,
-    /// RMS residual of cross-correlation data (s; NaN if none).
-    pub rms_cc: Vec<f64>,
-    /// RMS residual of catalog data (s; NaN if none).
-    pub rms_ct: Vec<f64>,
-    /// Cluster number.
-    pub cluster: Vec<i64>,
-}
-
 /// Residuals of the data used in the last iteration (hypoDD.res).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DataResiduals {
@@ -646,8 +625,6 @@ pub struct Relocation {
     pub events: EventResults,
     /// One row per cluster.
     pub clusters: Clusters,
-    /// Station statistics.
-    pub stations: StationResiduals,
     /// Data residuals.
     pub residuals: DataResiduals,
     /// Iteration log.
@@ -1093,7 +1070,6 @@ struct ClusterOutput {
     number: usize,
     centroid: (f64, f64, f64),
     events: Vec<EventRow>,
-    stations: StationResiduals,
     residuals: DataResiduals,
     iterations: IterationLog,
 }
@@ -1141,18 +1117,6 @@ impl ClusterOutput {
         macro_rules! extend {
             ($dst:expr, $src:expr, $($f:ident),*) => { $( $dst.$f.extend($src.$f); )* };
         }
-        extend!(
-            out.stations,
-            self.stations,
-            station,
-            n_cc_p,
-            n_cc_s,
-            n_ct_p,
-            n_ct_s,
-            rms_cc,
-            rms_ct,
-            cluster
-        );
         extend!(
             out.residuals,
             self.residuals,
@@ -1547,14 +1511,11 @@ fn relocate_cluster(
         number,
         centroid: (frame.lat0, frame.lon0, z0),
         events: Vec::with_capacity(n),
-        stations: StationResiduals::default(),
         residuals: DataResiduals::default(),
         iterations: log,
     };
     let mut counts = vec![[0i64; 4]; n];
     let mut sq = vec![[0.0f64; 2]; n];
-    let mut st_counts = vec![[0i64; 4]; st_rows.len()];
-    let mut st_sq = vec![[0.0f64; 2]; st_rows.len()];
     for (l, o) in obs.iter().enumerate() {
         if !state.usable(l, o) {
             continue;
@@ -1572,8 +1533,6 @@ fn relocate_cluster(
             counts[e][kind as usize - 1] += 1;
             sq[e][class] += res * res;
         }
-        st_counts[o.station][kind as usize - 1] += 1;
-        st_sq[o.station][class] += res * res;
         let r = &mut out.residuals;
         r.station.push(st_rows[o.station] as i64);
         r.ev1.push(members[o.ev1] as i64);
@@ -1629,21 +1588,6 @@ fn relocate_cluster(
                 rms(sq[k][1], counts[k][2] + counts[k][3]),
             ],
         });
-    }
-    for (s, &row) in st_rows.iter().enumerate() {
-        let c = st_counts[s];
-        if c.iter().sum::<i64>() == 0 {
-            continue;
-        }
-        let r = &mut out.stations;
-        r.station.push(row as i64);
-        r.n_cc_p.push(c[0]);
-        r.n_cc_s.push(c[1]);
-        r.n_ct_p.push(c[2]);
-        r.n_ct_s.push(c[3]);
-        r.rms_cc.push(rms(st_sq[s][0], c[0] + c[1]));
-        r.rms_ct.push(rms(st_sq[s][1], c[2] + c[3]));
-        r.cluster.push(number as i64);
     }
     Ok(out)
 }
@@ -2275,7 +2219,6 @@ mod tests {
         assert_eq!(r.clusters.status, vec![cluster_status::RELOCATED]);
         assert!(r.events.initial_x.iter().all(|v| v.is_finite()));
         assert_eq!(r.events.cluster, vec![1; 10]);
-        assert_eq!(r.stations.station.len(), 12);
         assert_eq!(r.selection.ct_kept, ct.len());
     }
 

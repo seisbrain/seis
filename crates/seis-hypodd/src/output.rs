@@ -1,6 +1,6 @@
 //! The output files hypoDD.reloc, hypoDD.loc, hypoDD.res and hypoDD.sta
-//! (user guide, appendix B.4): writers from a [`Relocation`] and readers
-//! that return the columns as written.
+//! (user guide, appendix B.4): writers of hypoDD.reloc and hypoDD.res from
+//! a [`Relocation`] and readers that return the columns as written.
 //!
 //! Writers write unknown values (NaN, e.g. LSQR errors) as 0, except the
 //! RMS columns of hypoDD.reloc, which are -9 without data as in the
@@ -10,15 +10,15 @@
 
 use std::fmt::Write as _;
 
-use crate::data::{Col, EventsRef, MAX_EVENTS, StationsRef};
+use crate::data::{Col, EventsRef, MAX_EVENTS};
 use crate::error::{Error, Result};
 use crate::io::{epoch, float, num, optional, records, required};
-use crate::relocate::{DataResiduals, EventResults, EventStatus, StationResiduals};
-use seis_check::{Rows, check_indices, require_len};
+use crate::relocate::{DataResiduals, EventResults, EventStatus};
+use seis_check::{Rows, check_indices};
 use seis_core::time::CivilTime;
 
 /// Borrowed per-event result columns ([`EventResults`]) for the
-/// hypoDD.reloc and hypoDD.loc writers.
+/// hypoDD.reloc writer.
 #[derive(Clone, Copy, Debug)]
 pub struct EventColumns<'a> {
     /// See [`EventResults::status`].
@@ -53,12 +53,6 @@ pub struct EventColumns<'a> {
     pub ey: Col<'a, f64>,
     /// See [`EventResults::ez`].
     pub ez: Col<'a, f64>,
-    /// See [`EventResults::initial_x`].
-    pub initial_x: Col<'a, f64>,
-    /// See [`EventResults::initial_y`].
-    pub initial_y: Col<'a, f64>,
-    /// See [`EventResults::initial_z`].
-    pub initial_z: Col<'a, f64>,
     /// See [`EventResults::rms_cc`].
     pub rms_cc: Col<'a, f64>,
     /// See [`EventResults::rms_ct`].
@@ -85,9 +79,6 @@ impl EventResults {
             ex: Col::from(&self.ex[..]),
             ey: Col::from(&self.ey[..]),
             ez: Col::from(&self.ez[..]),
-            initial_x: Col::from(&self.initial_x[..]),
-            initial_y: Col::from(&self.initial_y[..]),
-            initial_z: Col::from(&self.initial_z[..]),
             rms_cc: Col::from(&self.rms_cc[..]),
             rms_ct: Col::from(&self.rms_ct[..]),
         }
@@ -117,9 +108,6 @@ impl EventColumns<'_> {
             ("ex", self.ex.len()),
             ("ey", self.ey.len()),
             ("ez", self.ez.len()),
-            ("initial_x", self.initial_x.len()),
-            ("initial_y", self.initial_y.len()),
-            ("initial_z", self.initial_z.len()),
             ("rms_cc", self.rms_cc.len()),
             ("rms_ct", self.rms_ct.len()),
         ] {
@@ -178,42 +166,6 @@ pub fn format_reloc(r: &EventColumns<'_>, events: EventsRef<'_>) -> Result<Strin
 /// original writes it.
 fn or_missing(v: f64) -> f64 {
     if v.is_finite() { v } else { -9.0 }
-}
-
-/// Write hypoDD.loc: the initial locations of the events of the clusters
-/// whose relocation ran (whether or not any of their events relocated; not
-/// those that failed numerically or were not selected), by cluster and row
-/// (errors are the catalog EH, EH and EZ in m).
-pub fn format_loc(r: &EventColumns<'_>, events: EventsRef<'_>) -> Result<String> {
-    const T: &str = "events";
-    r.validate(&events)?;
-    let mut rows: Vec<usize> = (0..r.status.len())
-        .filter(|&i| r.cluster[i] > 0 && r.initial_x[i].is_finite())
-        .collect();
-    rows.sort_by_key(|&i| (r.cluster[i], i));
-    let mut out = String::new();
-    for i in rows {
-        let c = CivilTime::from_epoch_round_seconds(required(T, "time", i, events.time[i])?, 2);
-        let (y, mo, d, h, mi, s) = (c.year, c.month, c.day, c.hour, c.minute, c.second);
-        let eh = optional(events.eh_at(i)) * 1000.0;
-        let _ = writeln!(
-            out,
-            "{:9} {:10.6} {:11.6} {:9.3} {:10.1} {:10.1} {:10.1} {:8.1} {:8.1} {:8.1} {y:4} {mo:2} {d:2} {h:2} {mi:2} {s:5.2} {:5.2} {:3}",
-            events.id[i],
-            required(T, "latitude", i, events.lat[i])?,
-            required(T, "longitude", i, events.lon[i])?,
-            required(T, "depth", i, events.depth[i])?,
-            r.initial_x[i],
-            optional(r.initial_y[i]),
-            optional(r.initial_z[i]),
-            eh,
-            eh,
-            optional(events.ez_at(i)) * 1000.0,
-            optional(events.mag_at(i)),
-            r.cluster[i]
-        );
-    }
-    Ok(out)
 }
 
 /// Borrowed data residual columns ([`DataResiduals`]) for the hypoDD.res
@@ -292,91 +244,6 @@ pub fn format_res(r: &ResidualColumns<'_>, ids: Col<'_, i64>, codes: &[String]) 
             optional(r.residual[k]) * 1000.0,
             optional(r.weight[k]),
             optional(r.separation[k]) * 1000.0
-        );
-    }
-    Ok(out)
-}
-
-/// Borrowed station residual columns ([`StationResiduals`]) for the
-/// hypoDD.sta writer.
-#[derive(Clone, Copy, Debug)]
-pub struct StationColumns<'a> {
-    /// See [`StationResiduals::station`].
-    pub station: Col<'a, i64>,
-    /// See [`StationResiduals::n_cc_p`].
-    pub n_cc_p: Col<'a, i64>,
-    /// See [`StationResiduals::n_cc_s`].
-    pub n_cc_s: Col<'a, i64>,
-    /// See [`StationResiduals::n_ct_p`].
-    pub n_ct_p: Col<'a, i64>,
-    /// See [`StationResiduals::n_ct_s`].
-    pub n_ct_s: Col<'a, i64>,
-    /// See [`StationResiduals::rms_cc`].
-    pub rms_cc: Col<'a, f64>,
-    /// See [`StationResiduals::rms_ct`].
-    pub rms_ct: Col<'a, f64>,
-    /// See [`StationResiduals::cluster`].
-    pub cluster: Col<'a, i64>,
-}
-
-impl StationResiduals {
-    /// Borrowed columns for the writer.
-    pub fn columns(&self) -> StationColumns<'_> {
-        StationColumns {
-            station: Col::from(&self.station[..]),
-            n_cc_p: Col::from(&self.n_cc_p[..]),
-            n_cc_s: Col::from(&self.n_cc_s[..]),
-            n_ct_p: Col::from(&self.n_ct_p[..]),
-            n_ct_s: Col::from(&self.n_ct_s[..]),
-            rms_cc: Col::from(&self.rms_cc[..]),
-            rms_ct: Col::from(&self.rms_ct[..]),
-            cluster: Col::from(&self.cluster[..]),
-        }
-    }
-}
-
-/// Write hypoDD.sta, with the station `codes` and coordinates. DIST and
-/// AZ are written as 0, as in the original.
-pub fn format_sta(
-    r: &StationColumns<'_>,
-    codes: &[String],
-    stations: StationsRef<'_>,
-) -> Result<String> {
-    const T: &str = "station_residuals";
-    stations.validate()?;
-    require_len("stations.code", codes.len(), stations.len())?;
-    let rows = Rows::unlimited(T, r.station.len());
-    let n = rows.count();
-    for (c, len) in [
-        ("n_cc_p", r.n_cc_p.len()),
-        ("n_cc_s", r.n_cc_s.len()),
-        ("n_ct_p", r.n_ct_p.len()),
-        ("n_ct_s", r.n_ct_s.len()),
-        ("rms_cc", r.rms_cc.len()),
-        ("rms_ct", r.rms_ct.len()),
-        ("cluster", r.cluster.len()),
-    ] {
-        rows.column(c, len)?;
-    }
-    check_indices("station_residuals.station", r.station, stations.len())?;
-    let mut out = String::new();
-    for k in 0..n {
-        let s = r.station[k] as usize;
-        let _ = writeln!(
-            out,
-            "{:<7} {:9.4} {:9.4} {:9.4} {:9.4} {:7} {:7} {:7} {:7} {:9.4} {:9.4} {:3}",
-            codes[s],
-            optional(stations.lat[s]),
-            optional(stations.lon[s]),
-            0.0,
-            0.0,
-            r.n_cc_p[k],
-            r.n_cc_s[k],
-            r.n_ct_p[k],
-            r.n_ct_s[k],
-            optional(r.rms_cc[k]),
-            optional(r.rms_ct[k]),
-            r.cluster[k]
         );
     }
     Ok(out)
@@ -637,7 +504,7 @@ mod tests {
         assert!(parse_sta("NCCAI 1 2\n").is_err());
     }
 
-    /// Lines of the original's hypoDD.reloc, .loc, .res and .sta (example 3)
+    /// Lines of the original's hypoDD.reloc and .res (example 3)
     /// written back from their values reproduce the lines byte for byte:
     /// this pins the column order and units of the writers.
     #[test]
@@ -653,7 +520,6 @@ mod tests {
             events.push(t.id[i], t.time[i], v);
         }
         let status = [EventStatus::Relocated.code(); 2];
-        let nan = [f64::NAN; 2];
         fn c(v: &[f64]) -> Col<'_, f64> {
             Col::from(v)
         }
@@ -674,59 +540,10 @@ mod tests {
             ex: c(&t.ex),
             ey: c(&t.ey),
             ez: c(&t.ez),
-            initial_x: c(&nan),
-            initial_y: c(&nan),
-            initial_z: c(&nan),
             rms_cc: c(&t.rms_cc),
             rms_ct: c(&t.rms_ct),
         };
         assert_eq!(format_reloc(&cols, events.view()).unwrap(), reloc);
-
-        // hypoDD.loc: catalog locations, offsets and errors (EH twice, EZ;
-        // m).
-        let loc = concat!(
-            " 10085435  35.972698 -120.535301    10.150    -1597.9     1363.2     2239.4    190.0    190.0    280.0 1987 11 17  4 11 58.72  2.10   1\n",
-            "   110568  35.963001 -120.530701     9.680    -1183.0      287.2     1769.4    690.0    690.0    510.0 1988  1  6  7  3 37.12  1.00   1\n",
-        );
-        let t = parse_reloc(loc).unwrap();
-        let mut events = crate::data::Events::default();
-        for i in 0..2 {
-            let v = [
-                t.lat[i],
-                t.lon[i],
-                t.depth[i],
-                t.mag[i],
-                t.ex[i] / 1000.0,
-                t.ez[i] / 1000.0,
-                0.0,
-            ];
-            events.push(t.id[i], t.time[i], v);
-        }
-        let zero = [0; 2];
-        let cols = EventColumns {
-            n_cc_p: Col::from(&zero[..]),
-            n_cc_s: Col::from(&zero[..]),
-            n_ct_p: Col::from(&zero[..]),
-            n_ct_s: Col::from(&zero[..]),
-            cluster: Col::from(&t.cluster[..]),
-            lat: c(&nan),
-            lon: c(&nan),
-            depth: c(&nan),
-            time: c(&nan),
-            x: c(&nan),
-            y: c(&nan),
-            z: c(&nan),
-            ex: c(&nan),
-            ey: c(&nan),
-            ez: c(&nan),
-            initial_x: c(&t.x),
-            initial_y: c(&t.y),
-            initial_z: c(&t.z),
-            rms_cc: c(&nan),
-            rms_ct: c(&nan),
-            ..cols
-        };
-        assert_eq!(format_loc(&cols, events.view()).unwrap(), loc);
 
         // hypoDD.res: residuals in ms, distances in m.
         let res = concat!(
@@ -755,31 +572,6 @@ mod tests {
             separation: c(&t.separation),
         };
         assert_eq!(format_res(&cols, Col::from(&ids[..]), &codes).unwrap(), res);
-
-        // hypoDD.sta: station coordinates, counts and RMS residuals (s).
-        let sta = concat!(
-            "NCBAP     36.1804 -121.6444    0.0000    0.0000     126      23     220       0    0.0053    0.0615   1\n",
-            "NCBAV     36.6460 -121.0302    0.0000    0.0000      45      52       4       0    0.0056    0.0546   1\n",
-        );
-        let t = parse_sta(sta).unwrap();
-        let stations = crate::data::Stations {
-            code: t.station.clone(),
-            lat: t.lat.clone(),
-            lon: t.lon.clone(),
-            elev: vec![0.0; 2],
-        };
-        let station = [0, 1];
-        let cols = StationColumns {
-            station: Col::from(&station[..]),
-            n_cc_p: Col::from(&t.n_cc_p[..]),
-            n_cc_s: Col::from(&t.n_cc_s[..]),
-            n_ct_p: Col::from(&t.n_ct_p[..]),
-            n_ct_s: Col::from(&t.n_ct_s[..]),
-            rms_cc: c(&t.rms_cc),
-            rms_ct: c(&t.rms_ct),
-            cluster: Col::from(&t.cluster[..]),
-        };
-        assert_eq!(format_sta(&cols, &t.station, stations.view()).unwrap(), sta);
     }
 
     #[test]
@@ -826,10 +618,6 @@ mod tests {
         }
         // No cross-correlation data: RCC is written as -9.
         assert!(reloc.rms_cc.iter().all(|&v| v == -9.0));
-        let loc = parse_reloc(&format_loc(&ev.columns(), catalog.view()).unwrap()).unwrap();
-        assert_eq!(loc.id.len(), 5);
-        assert!((loc.ez[0] - catalog.ez[0] * 1000.0).abs() < 0.1);
-        assert!((loc.time[0] - catalog.time[0]).abs() < 0.01);
         let ids = Col::from(&catalog.id[..]);
         let res = parse_res(&format!(
             "STA DT ID1 ID2 IDX WGHT RES WT DIST\n{}",
@@ -839,17 +627,6 @@ mod tests {
         assert_eq!(res.station.len(), r.residuals.station.len());
         assert!(res.kind.iter().all(|&k| k == 3 || k == 4));
         assert!(res.residual.iter().all(|v| v.abs() < 1e-6));
-        let sta = parse_sta(
-            &format_sta(&r.stations.columns(), &s.stations.code, s.stations.view()).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(sta.station.len(), 8);
-        assert_eq!(
-            sta.station[0],
-            s.stations.code[r.stations.station[0] as usize]
-        );
-        assert_eq!(sta.n_ct_p[0], r.stations.n_ct_p[0]);
-        assert_eq!(sta.rms_cc[0], 0.0);
         assert!(
             parse_res("\n").unwrap().station.is_empty()
                 && parse_sta("\n").unwrap().station.is_empty()
@@ -859,7 +636,6 @@ mod tests {
         let mut short = catalog.clone();
         short.id.pop();
         assert!(format_reloc(&ev.columns(), short.view()).is_err());
-        assert!(format_loc(&ev.columns(), short.view()).is_err());
         let mut cut = ev.clone();
         cut.rms_ct.pop();
         assert!(format_reloc(&cut.columns(), catalog.view()).is_err());
@@ -869,14 +645,6 @@ mod tests {
         let mut cut = r.residuals.clone();
         cut.weight.pop();
         assert!(format_res(&cut.columns(), ids, &s.stations.code).is_err());
-        let mut bad = r.stations.clone();
-        bad.station[0] = -1;
-        let sv = s.stations.view();
-        assert!(format_sta(&bad.columns(), &s.stations.code, sv).is_err());
-        let mut cut = r.stations.clone();
-        cut.cluster.pop();
-        assert!(format_sta(&cut.columns(), &s.stations.code, sv).is_err());
-        assert!(format_sta(&r.stations.columns(), &s.stations.code[1..], sv).is_err());
         let mut bad = ev.clone();
         bad.lat[0] = f64::NAN;
         assert!(format_reloc(&bad.columns(), catalog.view()).is_err());

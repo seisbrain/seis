@@ -46,7 +46,6 @@ const SPREADINGS: &[(&str, SpreadingModel)] = &[
 const CORRECTIONS: &[(&str, DistanceCorrection)] = &[
     ("hutton_boore_1987", DistanceCorrection::HuttonBoore1987),
     ("bakun_joyner_1984", DistanceCorrection::BakunJoyner1984),
-    ("iaspei_2013", DistanceCorrection::Iaspei2013),
 ];
 
 named!(MotionName, Motion, MOTIONS);

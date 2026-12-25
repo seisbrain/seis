@@ -114,13 +114,7 @@ $$
 M_L = \log_{10} A + a \log_{10}\!\left( \frac{r}{100} \right) + b \, (r - 100) + c,
 $$
 
-where $A$ is the zero-to-peak Wood-Anderson amplitude (mm) and $r$ the hypocentral distance (km), as the formula is published; @hutton1987: $a = 1.110$, $b = 0.00189\ \mathrm{km^{-1}}$, $c = 3.0$ (default); @bakun1984: $a = 1.0$, $b = 0.00301\ \mathrm{km^{-1}}$, $c = 3.0$. The standard of @iaspei2013 [eq. 1] is
-
-$$
-M_L = \log_{10} A_{\mathrm{nm}} + 1.11 \log_{10} r + 0.00189 \, r - 2.09,
-$$
-
-with $A_{\mathrm{nm}}$ the amplitude in nm at a static magnification of 1 (the simulated amplitude divided by 2080). A station's $M_L$ is the mean of its horizontal channels, and the event's the mean of its stations after the outlier test above, with their standard deviation as its uncertainty (none for one station). A channel counts only if its peak is at least `min_snr` = 2 times that of a noise window as long, which ends `pre` before P. In 20 made-up events of pure noise, white or falling as $1/f$, none of 640 channels reached 2 and 10 reached 1.5; with noise of a tenth of the peak, a limit of 3 left out 100 of 320 channels, although the magnitudes with all of them were right within 0.03.
+where $A$ is the zero-to-peak Wood-Anderson amplitude (mm) and $r$ the hypocentral distance (km), as the formula is published; @hutton1987: $a = 1.110$, $b = 0.00189\ \mathrm{km^{-1}}$, $c = 3.0$ (default); @bakun1984: $a = 1.0$, $b = 0.00301\ \mathrm{km^{-1}}$, $c = 3.0$. A station's $M_L$ is the mean of its horizontal channels, and the event's the mean of its stations after the outlier test above, with their standard deviation as its uncertainty (none for one station). A channel counts only if its peak is at least `min_snr` = 2 times that of a noise window as long, which ends `pre` before P. In 20 made-up events of pure noise, white or falling as $1/f$, none of 640 channels reached 2 and 10 reached 1.5; with noise of a tenth of the peak, a limit of 3 left out 100 of 320 channels, although the magnitudes with all of them were right within 0.03.
 
 **Horizontal peaks** [@boore2006; @boore2010]: RotD50 and RotD100 are the median and largest peaks of the pair rotated through 0–179°.
 
@@ -158,13 +152,12 @@ Against the network's Ml, for the 52 events that have one in both cases, the med
 
 `source.wood_anderson` applies ObsPy's Wood-Anderson response with a static magnification of 2080, the value @uhrhammer1990 measured, not the manufacturer's nominal 2800. Every distance correction reads its amplitudes at 2080:
 
-- The standard of @iaspei2013 is `ML = log10(A) + 1.11 log10(R) + 0.00189 R − 2.09`, with A in nm "measured on output from a horizontal-component instrument that is filtered so that the response of the seismograph/filter system replicates that of a Wood-Anderson standard seismograph but with a static magnification of 1" and R the hypocentral distance in km. `"iaspei_2013"` divides the simulated amplitude by 2080.
-- IASPEI calls its equation an expansion of Hutton & Boore's, and its constant "is based on an experimentally determined static magnification of the Wood-Anderson of 2080, rather than the theoretical magnification of 2800". Hutton & Boore's c = 3.0 at 2080 is −2.091 in IASPEI's form, so `"iaspei_2013"` and the default differ by 0.0009.
-- The same ground motion simulated at 2800 and read with a correction calibrated at 2080 (Hutton & Boore's, Bakun & Joyner's, or IASPEI's with 2080 divided out) reads log10(2800/2080) = 0.129 higher. A difference of about 0.13 between two agencies points to the magnification convention only if one of them simulates at 2800 and keeps a 2080 constant.
+- Hutton & Boore's correction at 2080 is the standard of @iaspei2013 [eq. 1] to 0.001. IASPEI's constant "is based on an experimentally determined static magnification of the Wood-Anderson of 2080, rather than the theoretical magnification of 2800".
+- The same ground motion simulated at 2800 and read with a correction calibrated at 2080 (Hutton & Boore's or Bakun & Joyner's) reads log10(2800/2080) = 0.129 higher. A difference of about 0.13 between two agencies points to the magnification convention only if one of them simulates at 2800 and keeps a 2080 constant.
 
 Otherwise, ML differs between agencies because of:
 
-- the distance correction (all three curves here are Californian);
+- the distance correction (both curves here are Californian);
 - station corrections, which seis does not apply;
 - the amplitude: seis takes zero-to-peak, IASPEI half of peak-to-adjacent-trough;
 - the response's damping: 0.8 in ObsPy's poles, 0.7 in IASPEI's Table 1;

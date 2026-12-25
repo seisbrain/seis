@@ -207,11 +207,10 @@ ML comes out 0.3 to 0.4 above Mw (2.5 and 3.5) here: ML and Mw are different sca
 
 | `distance_correction=` | Curve |
 |---|---|
-| `"hutton_boore_1987"` (default) | Hutton & Boore (1987), southern California |
+| `"hutton_boore_1987"` (default) | Hutton & Boore (1987), southern California; the IASPEI (2013) standard to 0.001 |
 | `"bakun_joyner_1984"` | Bakun & Joyner (1984), as ObsPy's `estimate_magnitude` |
-| `"iaspei_2013"` | the IASPEI (2013) standard |
 
-**Calibrate for your region.** Each curve was fitted to one region's records: Hutton & Boore to southern California, Bakun & Joyner to central California, IASPEI's to southern California's as the global standard. Elsewhere attenuation differs and ML can be off by several tenths (in southwest Wyoming, Hutton & Boore gave 0.46 below the regional network's ML). Compare with the regional network's ML on common events, keep the curve that agrees best, and correct by the mean difference if one remains.
+**Calibrate for your region.** Each curve was fitted to one region's records: Hutton & Boore to southern California, Bakun & Joyner to central California. Elsewhere attenuation differs and ML can be off by several tenths (in southwest Wyoming, Hutton & Boore gave 0.46 below the regional network's ML). Compare with the regional network's ML on common events, keep the curve that agrees best, and correct by the mean difference if one remains.
 
 Each channel's amplitude is in the catalog as an `AML` amplitude (zero-to-peak, m) with its pick, its window and its `snr` (the channel's peak over that of the noise before P), and its `ML` as a station magnitude that refers to it; the magnitude's contributions give each station an equal share of the average (0 for an outlier), split between its channels. No station corrections are applied.
 

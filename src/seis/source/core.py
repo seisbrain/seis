@@ -63,7 +63,7 @@ _CITE_FIT = (
     "wyss1968",
     *_CITE_ENERGY_MAGNITUDE,
 )
-_CITE_LOCAL = ("hutton1987", "bakun1984", "iaspei2013")
+_CITE_LOCAL = ("hutton1987", "bakun1984")
 
 _DEFAULTS = {**_src.SPECTRA_DEFAULTS, **_src.FIT_SPECTRA_DEFAULTS}
 SETTINGS = Defaults(
@@ -469,9 +469,8 @@ def local_magnitude(
     distance : float or array_like
         Hypocentral distance (m).
     distance_correction : str, default "hutton_boore_1987"
-        That curve is of southern California; ``"bakun_joyner_1984"`` is of
-        central California, and ``"iaspei_2013"`` the IASPEI standard, within
-        0.001 of the default.
+        That curve is of southern California, and the IASPEI standard to 0.001;
+        ``"bakun_joyner_1984"`` is of central California.
 
     Returns
     -------

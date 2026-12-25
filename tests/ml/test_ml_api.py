@@ -660,6 +660,17 @@ class TestTwoInstruments:
         same_rows(got, self.picks(waiting.load()))
 
 
+def test_records_of_two_data_types_are_joined(synthetic):
+    st = recording(80)
+    one, two = st[2].slice(endtime=T0 + 39.99), st[2].slice(T0 + 40)
+    two.data = two.data.astype("f4")
+    call = dict(weights="synthetic", **low())
+    want = model_pick(st, "phasenet", **call)
+    assert len(want)
+    parts = obspy.Stream([*st[:2], one, two])
+    same_rows(model_pick(parts, "phasenet", **call), want)
+
+
 def test_errors_name_the_channel(synthetic):
     """Two records that follow each other, at two rates."""
     st = recording(80)

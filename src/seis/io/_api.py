@@ -18,7 +18,6 @@ from seis.core.earth import (
 )
 from seis.core.stations import channel_table
 from seis.core.tables import EventTables, to_tables
-from seis.core.velocity import old_form, require_1d
 from seis.exceptions import FormatError
 from seis.io import _obspy, _registry
 from seis.io._grid import _header_path
@@ -284,20 +283,6 @@ def read_velocity_model(
     """
     model = _read("velocity_model", path, file_format, text, s_source=s_source)
     return to_model(model, vp_vs_ratio=vp_vs_ratio)
-
-
-def as_velocity_model(value, *, program: str, only_1d: str | None = None, **options):
-    """
-    The velocity model a program is given, in the form of `seis.core.velocity`: read
-    (`read_velocity_model()`, which takes the ``options``) if it is a path. ``only_1d``
-    is for a program that takes layers only and says what to do with a 3D model instead
-    (`require_1d()`).
-    """
-    given = read_velocity_model(value, **options) if is_path(value) else value
-    model = old_form(given, program)
-    if only_1d is not None:
-        require_1d(model, program, only_1d)
-    return model
 
 
 def read_grid(path, file_format=None, *, phase: str | None = None) -> Spool:

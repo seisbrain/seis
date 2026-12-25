@@ -444,6 +444,9 @@ class TestVelocityModels:
         pk = st.assign(phase_hint="P", time=pd.Timestamp("2024-01-01T01:00:00"))
         out = real.associate(pk, st, LAYERS, search_radius=500.0, depth_max=20e3)
         assert len(out.events) == 1 and len(out.picks) == 9
+        # So fine a grid of 100 km does not go to 40 km.
+        with pytest.raises(ValueError, match="too small for travel times out to"):
+            real.associate(pk, st, LAYERS, search_radius=500.0)
 
     def test_other_models(self):
         for bad in (6000.0, layers_dataset(MODEL)):
@@ -651,7 +654,7 @@ def test_the_grid_of_a_search_is_what_the_table_covers(monkeypatch, layered):
             real.associate(pk, ds.inventory, LAYERS, **WIDE, **options)
         kwargs, table = made.pop()
         assert kwargs["grid_spacing"] == spacing
-        assert table["depth"].max() >= options.get("depth_max", 20e3)
+        assert table["depth"].max() >= options.get("depth_max", 40e3)
         st = station_table(ds.inventory)
         apart = [
             gps2dist_azimuth(a.latitude, a.longitude, st["latitude"], st["longitude"])[

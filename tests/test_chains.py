@@ -101,6 +101,7 @@ def test_records_to_events(trigger, associate):
     assert near.any(axis=0)[ex.truth["known"]].all()
     off = misses(origins, ex.truth)
     assert off["down"].abs().median() < 500 and off["time"].median() < 0.2
+    assert (off[["north", "east"]].abs().median() < 200).all()
 
 
 def test_picks_to_mechanisms(network):

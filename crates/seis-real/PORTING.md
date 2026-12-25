@@ -36,6 +36,8 @@ The port keeps REAL's units (degrees of arc at 111.19 km, km, km/s, s) and its a
 25. **The pick minima.** `ns0` and `npsboth0` are 2 and 2 in LOC-FLOW's settings, so that P picks alone give no event. The default mode has 0 for both; only `seis.associate.real.compat` sets the second. Test: `tests/real/test_real_api.py::TestAssociate::test_recovers_the_events`.
 26. **The table and the average velocities from one model.** REAL reads a table made beforehand (`-G`) and `vp0` and `vs0` (`-V`). `seis.associate.real.associate` makes the table of the layered model for its search, with nodes at half the spacing of the sources tried, and takes for `vp0` and `vs0` the average velocities of a vertical ray from `max_depth` to sea level. Tests: `tests/real/test_real_api.py::TestVelocityModels`.
 
+27. **Searched to 40 km.** `rh` is 20 km in LOC-FLOW's settings; `max_depth` is 40 km by default. Test: `tests/real/test_real_api.py::test_the_grid_of_a_search_is_what_the_table_covers`.
+
 ## Kept as the algorithm
 
 These look odd but are REAL's method; both modes keep them.

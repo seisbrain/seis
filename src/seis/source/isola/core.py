@@ -30,18 +30,9 @@ from seis.warnings import (
     EventSkippedWarning,
     MissingStationWarning,
     MissingWaveformWarning,
-    PoorFitWarning,
     RiskySettingWarning,
     SearchEdgeWarning,
 )
-
-#: A condition number above it is an ill-posed inversion (Zahradník & Sokos,
-#: 2018).
-MAX_CONDITION_NUMBER = 10.0
-
-#: A variance reduction below it is a poor fit (Vackář et al., 2017; Zahradník &
-#: Sokos, 2018).
-MIN_VARIANCE_REDUCTION = 0.5
 
 #: Trial-source data per call of the elementary seismograms (bytes).
 CHUNK_BYTES = 256 * 2**20
@@ -587,8 +578,8 @@ def _invert(
 
 def _event_rows(origin, rec, points, out, opts, mode, model) -> tuple:
     """The new origin, magnitude and focal mechanism rows of one event's
-    solution, and its notes for two `PoorFitWarning`, a `RiskySettingWarning`
-    and a `SearchEdgeWarning` (None if not)."""
+    solution, and its notes for a `RiskySettingWarning` and a
+    `SearchEdgeWarning` (None if not)."""
     from seis import source
 
     p, s = out["best_point"], out["best_shift"]
@@ -596,13 +587,6 @@ def _event_rows(origin, rec, points, out, opts, mode, model) -> tuple:
     row = source.decompose_moment_tensor(best[None]).iloc[0]
     vr = float(out["variance_reduction"][p, s])
     cn = float(out["condition_number"][p, s])
-    ill = f"{origin.event_id} (CN {cn:.1f})" if cn > MAX_CONDITION_NUMBER else None
-    worst = _worst_stations(rec, out)
-    poor = (
-        f"{origin.event_id} ({100 * vr:.0f} %; worst: {worst})"
-        if vr < MIN_VARIANCE_REDUCTION
-        else None
-    )
 
     stats = _posterior(out["samples"], out["probability"], points, out["shifts"])
     solved = np.isfinite(out["correlation"])
@@ -667,7 +651,8 @@ def _event_rows(origin, rec, points, out, opts, mode, model) -> tuple:
     text = (
         f"ISOLA variance reduction {100 * vr:.2f} %; condition number {cn:.2f}; "
         f"trial source {p + 1} of {len(points)}; time shift "
-        f"{shift:g} s; stations {data_used['station_count']}; worst fits {worst}"
+        f"{shift:g} s; stations {data_used['station_count']}; worst fits "
+        f"{_worst_stations(rec, out)}"
     )
     if (kagan := _bootstrap_kagan(out["bootstrap"], row)) is not None:
         text += f"; bootstrap median Kagan angle {kagan:.1f} deg"
@@ -688,7 +673,7 @@ def _event_rows(origin, rec, points, out, opts, mode, model) -> tuple:
         early = f"{origin.event_id} (time shift {shift:g} s, P wave at {first:.3g} s)"
     if ends := _search_ends(points, p, out["shifts"], s, solved[p]):
         bound = f"{origin.event_id} ({', '.join(ends)})"
-    return origin_row, magnitude_row, mechanism_row, ill, poor, early, bound
+    return origin_row, magnitude_row, mechanism_row, early, bound
 
 
 def _worst_stations(rec, out) -> str:
@@ -722,19 +707,8 @@ def _search_ends(points: pd.DataFrame, p: int, shifts, s: int, solved) -> list[s
 def _rows(events: list[tuple], tables: T.EventTables) -> dict[str, pd.DataFrame]:
     """The new origins, magnitudes and focal mechanisms of the events'
     `_event_rows()`, events of ``tables``."""
-    origin_rows, magnitude_rows, mechanism_rows, ill, poor, early, bound = zip(
+    origin_rows, magnitude_rows, mechanism_rows, early, bound = zip(
         *events, strict=True
-    )
-    _warn.warn_events(
-        PoorFitWarning,
-        f"with a condition number above {MAX_CONDITION_NUMBER:g}",
-        [x for x in ill if x is not None],
-    )
-    _warn.warn_events(
-        PoorFitWarning,
-        f"with a variance reduction, of all stations together, below "
-        f"{100 * MIN_VARIANCE_REDUCTION:g} %",
-        [x for x in poor if x is not None],
     )
     _warn.warn_events(
         RiskySettingWarning,

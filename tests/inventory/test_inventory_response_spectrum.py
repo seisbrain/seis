@@ -743,7 +743,7 @@ def test_response_list_at_0_hz_only():
 
 def test_warnings():
     mismatched = seis_response(response([pz(1), gain(2)], 1.0))
-    match = r"sensitivities differ.*: XX\.S0\.\.HHZ\."
+    match = r"sensitivities differ.*: XX\.S0\.\.HHZ$"
     with pytest.warns(ResponseWarning, match=match) as w:
         mismatched.spectrum(F)
     assert w[0].filename == __file__

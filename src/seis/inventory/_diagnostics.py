@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import warnings
 from collections.abc import Sequence
 
 import numpy as np
 
+from seis.core import _warn
 from seis.warnings import ResponseWarning
 
 __all__ = ["every", "warn", "warn_diagnostics"]
@@ -21,46 +21,31 @@ def every(ids: Sequence[str]) -> str:
     return f"{len(ids)} channels ({', '.join(ids)})"
 
 
-def _listing(ids: Sequence[str]) -> str:
-    ids = list(dict.fromkeys(ids))
-    if len(ids) > 10:
-        return ", ".join(ids[:10]) + f" and {len(ids) - 10} more"
-    return ", ".join(ids)
-
-
-def warn(kind: str, ids: Sequence[str], stacklevel: int) -> None:
-    """One `ResponseWarning` of ``kind`` for ``ids`` (none for no
-    ids), attributed ``stacklevel`` frames above the caller (1: the
-    caller itself)."""
-    if not len(ids):
-        return
+def warn(kind: str, ids: Sequence[str]) -> None:
+    """One `ResponseWarning` of ``kind`` about the channels ``ids``, if any."""
     text = {
-        "several": "Found more than one matching response; using the first",
+        "several": "with more than one matching response; using the first",
         "changed": (
-            "Another response begins before the record ends, and the one at its "
-            "start was used to its end (cut the record there first, with "
+            "with another response that begins before the record ends, where the one "
+            "at its start was used to its end (cut the record there first, with "
             "select(time=...))"
         ),
         "list": (
-            "A response list stage is extrapolated beyond its frequencies; "
+            "with a response list stage extrapolated beyond its frequencies; "
             "consider adjusting 'pre_filt' and/or 'water_level'"
         ),
         "polynomial": (
-            "A polynomial stage has a DC offset, which is ignored in frequency "
-            "domain calculations"
+            "with a polynomial stage whose DC offset is ignored in frequency domain "
+            "calculations"
         ),
         "mismatch": (
-            "The computed and reported sensitivities differ by more than 5 percent"
+            "whose computed and reported sensitivities differ by more than 5 percent"
         ),
     }[kind]
-    warnings.warn(
-        f"{text}: {_listing(ids)}.", ResponseWarning, stacklevel=stacklevel + 1
-    )
+    _warn.warn_events(ResponseWarning, text, ids, noun="channel(s)")
 
 
-def warn_diagnostics(
-    res: dict, ids: Sequence[str], hide_mismatch: bool, stacklevel: int
-) -> None:
+def warn_diagnostics(res: dict, ids: Sequence[str], hide_mismatch: bool) -> None:
     """The warnings of the diagnostics of the bindings' result ``res``
     (one entry per id), as `warn()`."""
     keys = {
@@ -70,5 +55,4 @@ def warn_diagnostics(
     }
     for kind, key in keys.items():
         if kind != "mismatch" or not hide_mismatch:
-            flagged = [ids[int(i)] for i in np.flatnonzero(res[key])]
-            warn(kind, flagged, stacklevel + 1)
+            warn(kind, [ids[int(i)] for i in np.flatnonzero(res[key])])

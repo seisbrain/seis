@@ -183,7 +183,7 @@ def remove_sensitivity(patches, inventory) -> list:
         dtype = "float32" if patch.dtype == np.float32 else "float64"
         made.append(_made(patch, run, kind, "remove_sensitivity", "()", dtype))
         first += len(own)
-    found.warn(4, lambda a, i, b, j: a.sensitivity(i) != b.sensitivity(j))
+    found.warn(lambda a, i, b, j: a.sensitivity(i) != b.sensitivity(j))
     return made
 
 
@@ -250,13 +250,13 @@ class _Responses:
         first = np.unique(of, return_index=True)[1]
         self.which, self.rows = which[first], rows[first]
 
-    def warn(self, stacklevel: int, differ: Callable) -> None:
+    def warn(self, differ: Callable) -> None:
         """``differ(document, row, document, row)`` says whether two responses
         do."""
         from seis.inventory._diagnostics import warn
 
-        warn("several", self._several, stacklevel + 1)
-        warn("changed", self._changes(differ), stacklevel + 1)
+        warn("several", self._several)
+        warn("changed", self._changes(differ))
 
     def _changes(self, differ: Callable) -> list[str]:
         """The channels with a response that differs from the one used and begins
@@ -277,8 +277,7 @@ class _Responses:
 
 def _removal(found: _Responses, options: dict, hide_mismatch: bool) -> _rs.Removal:
     """The removal of these responses from samples that come later, those of a
-    patch at a time and as often as needed. Warnings are attributed to the
-    caller of the method of the patch or spool."""
+    patch at a time and as often as needed."""
     from seis.inventory._diagnostics import warn_diagnostics
 
     stages = {name: options[name] for name in _STAGES[:2]}
@@ -300,6 +299,6 @@ def _removal(found: _Responses, options: dict, hide_mismatch: bool) -> _rs.Remov
         names=names,
         **options,
     )
-    warn_diagnostics(removal.report, names, hide_mismatch, 5)
-    found.warn(5, lambda a, i, b, j: not a.same_response(i, b, j))
+    warn_diagnostics(removal.report, names, hide_mismatch)
+    found.warn(lambda a, i, b, j: not a.same_response(i, b, j))
     return removal

@@ -286,7 +286,7 @@ class Response(_Immutable):
                 f"{self.seed_id}: no response to {output}: the first stage used does "
                 "not take ground motion; use output='DEF' for its own input units"
             )
-        _diagnostics.warn_diagnostics(res, [self.seed_id], False, stacklevel=2)
+        _diagnostics.warn_diagnostics(res, [self.seed_id], False)
         return res["spectrum"]
 
 
@@ -689,7 +689,7 @@ class Inventory(_Immutable):
         if len(rows) > 1:
             if time is None:
                 raise ValueError(f"{seed_id}: {len(rows)} responses; give a time")
-            _diagnostics.warn("several", [seed_id], stacklevel=2)
+            _diagnostics.warn("several", [seed_id])
         return Response._of(Inventory._of(self._contents, self._above(rows[:1])))
 
     def _responses(

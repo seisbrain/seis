@@ -17,6 +17,7 @@ from seis import (
     LayeredModel,
     SectionModel,
     examples,
+    locate,
     surface,
     taup,
 )
@@ -44,6 +45,9 @@ RUNS = {
     "NonLinLoc": lambda model: nll.travel_time_grids(STATION, model, phases=["P"]),
     "HypoDD": lambda model: relocated(hypodd, model),
     "GrowClust": lambda model: relocated(growclust, model, fill_cc=1.0),
+    "invert_velocity_model": lambda model: locate.invert_velocity_model(
+        DATA.catalog, DATA.inventory, model, n_trials=0
+    ),
     "TauP": lambda m: taup.travel_time_table(m, distance_max=5e3, depth_max=5e3),
     "seis.surface": lambda model: surface.dispersion(model, [10.0]),
 }

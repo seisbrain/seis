@@ -13,15 +13,14 @@ import numpy as np
 import pandas as pd
 from seis._seis import velocity as bindings
 
-from seis import examples, locate
-from seis.core import velocity
+from seis import LayeredModel, examples, locate
 from seis.test.reference._programs import run_program
 
-EARTH = velocity.layered_model(
-    [0.0, 3000.0, 8000.0, 15000.0],
-    [5000.0, 5700.0, 6200.0, 6800.0],
-    [2900.0, 3300.0, 3550.0, 3900.0],
-)
+EARTH = LayeredModel(
+    depth_min=[0.0, 3000.0, 8000.0, 15000.0],
+    vp=[5000.0, 5700.0, 6200.0, 6800.0],
+    vs=[2900.0, 3300.0, 3550.0, 3900.0],
+).to_frame()
 
 
 def make(seed=0, n_events=60, noise=0.05, delay=0.15, off=0.06, earth=EARTH):
@@ -29,9 +28,8 @@ def make(seed=0, n_events=60, noise=0.05, delay=0.15, off=0.06, earth=EARTH):
     earthquakes: velocities of the start model that are wrong by ``off`` (a
     part of them), delays of the stations and ``noise`` of the picks (s, both
     standard deviations)."""
-    layers = earth.rename(columns={"depth": "depth_min"})
     ex = examples.make_synthetic(
-        n_events=n_events, velocity_model=layers, pick_noise=noise, seed=seed,
+        n_events=n_events, velocity_model=earth, pick_noise=noise, seed=seed,
         event_radius=25000.0, depth_min=1000.0, depth_max=18000.0,
     )  # fmt: skip
     rng = np.random.default_rng(seed)
@@ -139,7 +137,7 @@ def velest(tables, places, start, *, iterations=20, vthet=1.0, stathet=0.1):
     model = ["start"]
     for v in ("vp", "vs"):
         model.append(f"{len(start):2d}")
-        top = start["depth"].to_numpy() / 1000.0
+        top = start["depth_min"].to_numpy() / 1000.0
         # (the first layer has to begin above the stations)
         top[0] = -3.0
         for speed, z in zip(start[v] / 1000.0, top, strict=True):

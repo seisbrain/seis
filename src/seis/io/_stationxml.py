@@ -216,7 +216,7 @@ def _write(stations, dest, kind: str) -> None:
         write_bytes(dest, _document(stations))
 
 
-def _sniff(src: Source, kind: str | None) -> bool:
+def _sniff(src: Source) -> bool:
     from seis.io._obspy import xml_root
 
     return xml_root(src) == "fdsnstationxml"

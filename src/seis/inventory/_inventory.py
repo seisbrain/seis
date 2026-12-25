@@ -1014,7 +1014,7 @@ def read_inventory(path, file_format: str | None = None) -> Inventory:
         If the file cannot be read.
     """
     src = open_source(path)
-    if file_format is None and _stationxml._sniff(src, None):
+    if file_format is None and _stationxml._sniff(src):
         file_format = "STATIONXML"
     if file_format is not None and file_format.upper() == "STATIONXML":
         found = _stationxml._read(src, "stations")

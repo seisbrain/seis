@@ -561,7 +561,7 @@ def _write_zarr(data, dest, kind: str) -> None:
     write_zarr(patches, dest, attrs=attrs)
 
 
-def _sniff_zarr(src: Source, kind: str | None) -> bool:
+def _sniff_zarr(src: Source) -> bool:
     path = src.path
     return (
         path is not None
@@ -580,9 +580,8 @@ _FORMATS = (
         writes=_KINDS,
         read=lambda src, kind: _of_kind(*_netcdf_variables(src), kind, src.name),
         write=_write_netcdf,
-        sniff=lambda src, kind: src.prefix().startswith((HDF5, *_CDF)),
+        sniff=lambda src: src.prefix().startswith((HDF5, *_CDF)),
         extensions=(".nc", ".nc4", ".cdf", ".netcdf", ".h5", ".hdf5"),
-        aliases=("nc",),
     ),
     Format(
         name="zarr",

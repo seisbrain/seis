@@ -211,7 +211,7 @@ os.chdir("data/hash")
 ```{python}
 import seis.io as sio
 
-northridge = sio.read_events("north1.phase")
+northridge = sio.read_events("north1.phase", "hash.fpfit_phase")
 reversals = hash.io.read_reversals("scsn.reverse")  # by station and date
 fixed = hash.io.apply_reversals(northridge.picks, northridge.origins, reversals)
 print((fixed["polarity"] != northridge.picks["polarity"]).sum(), "polarities reversed")

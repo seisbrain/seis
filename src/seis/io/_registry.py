@@ -1,12 +1,11 @@
 """
-The registry of `seis.io`: every format by name, alias and
-extension, the resolution of ``file_format`` and content detection.
+The registry of `seis.io`: every format by name and extension, the resolution of
+``file_format`` and detection.
 
-Detection, in order: an explicit ``file_format`` (case-insensitive; a name or
-an alias); else the file's extension (after a compression suffix), if one
-format of the kind has it; else the content: each remaining candidate's
-sniffer looks at the start of the content (or at a directory or grid
-header) with the format's own parser, and exactly one must recognize it.
+Detection, in order: an explicit ``file_format`` (case-insensitive); else the
+file's extension (after a compression suffix), if one format of the kind has it;
+else its signature: the root element of XML, the first bytes of Parquet and
+NetCDF, the files of a zarr store or the header of a NonLinLoc grid.
 """
 
 from __future__ import annotations
@@ -42,7 +41,7 @@ def all_formats() -> tuple[Format, ...]:
 
 @functools.cache
 def _by_name() -> dict[str, Format]:
-    return {n: f for f in all_formats() for n in (f.name, *f.aliases)}
+    return {f.name: f for f in all_formats()}
 
 
 def check_kind(kind: str | None, allow_none: bool = True) -> None:
@@ -67,10 +66,9 @@ def _kinds(fmt: Format, mode: str) -> tuple[str, ...]:
 
 def resolve(name, kind: str, mode: str) -> Format:
     """
-    The format named ``name`` (a name or alias, case-insensitive) that
-    reads (``mode="read"``) or writes ``kind``; ObsPy's format of that name
-    for events and stations when seis has none for the kind, to read or to
-    write. `FormatError` otherwise.
+    The format named ``name`` (case-insensitive) that reads (``mode="read"``) or
+    writes ``kind``; ObsPy's format of that name for events and stations when
+    seis has none for the kind, to read or to write. `FormatError` otherwise.
     """
     if not isinstance(name, str):
         raise TypeError(f"file_format: must be a str, got {type(name).__name__}")
@@ -96,15 +94,10 @@ def by_extension(extension: str, kind: str, mode: str) -> list[Format]:
     ]
 
 
-def _sniffs(fmt: Format, src: Source, kind: str | None) -> bool:
-    return fmt.sniff is not None and bool(fmt.sniff(src, kind))
-
-
 def detect(src: Source, kind: str | None) -> Format:
     """
-    The format of ``src`` for reading ``kind`` (None: any kind), by
-    extension and then content (see the module docstring);
-    `FormatError` if none or several are recognized.
+    The format of ``src`` for reading ``kind`` (None: any kind), by extension
+    and then signature (see the module docstring); `FormatError` if it has none.
     """
     candidates = [f for f in all_formats() if kind is None or kind in f.reads]
     if src.extension:
@@ -112,24 +105,12 @@ def detect(src: Source, kind: str | None) -> Format:
         if len(named) == 1:
             return named[0]
         candidates = named or candidates
-    hits = [f for f in candidates if _sniffs(f, src, kind)]
-    if len(hits) == 1:
-        return hits[0]
-    of = "" if kind is None else f" of {kind}"
-    if hits:
-        raise FormatError(
-            f"{src.name} reads as several formats{of}: {[f.name for f in hits]}; "
-            "give file_format"
-        )
-    if kind == "velocity_model" and _models.is_table_of_numbers(src):
-        raise FormatError(
-            f"{src.name}: a table of numbers does not say if its velocities are "
-            "constant in each layer. If they are linear between the lines, read it "
-            'with seis.io.read_velocity_model(path, "growclust.vzmodel"); else write '
-            "it as CSV with the columns depth, vp, vs (m, m/s)"
-        )
+    for fmt in candidates:
+        if fmt.sniff is not None and fmt.sniff(src):
+            return fmt
+    of, to = ("", "") if kind is None else (f" of {kind}", f" to seis.io.read_{kind}()")
     raise FormatError(
-        f"no format{of} recognized in {src.name}; give file_format, one of "
+        f"no format{of} recognized in {src.name}; give file_format{to}, one of "
         f"{[f.name for f in candidates]}"
     )
 
@@ -139,8 +120,8 @@ def formats(kind: str | None = None) -> pd.DataFrame:
     List the formats of `seis.io`, one row each.
 
     ObsPy's event and inventory formats are read and written too, by name
-    (``"NORDIC"``), and content no format recognizes is tried with ObsPy for
-    events and stations.
+    (``"NORDIC"``), and a file of events or stations that no format recognizes is
+    tried with ObsPy.
 
     Parameters
     ----------
@@ -152,9 +133,9 @@ def formats(kind: str | None = None) -> pd.DataFrame:
     -------
     DataFrame
         One row per format: ``name`` (the ``file_format`` of the readers and
-        writers), ``aliases``, ``reads`` and ``writes`` (the kinds),
-        ``extensions`` (that detect it), ``detect`` (whether its content is
-        recognized) and ``description``.
+        writers), ``reads`` and ``writes`` (the kinds), ``extensions`` (that
+        detect it), ``detect`` (whether its first bytes do, too) and
+        ``description``.
 
     Raises
     ------
@@ -165,7 +146,6 @@ def formats(kind: str | None = None) -> pd.DataFrame:
     rows = [
         {
             "name": f.name,
-            "aliases": f.aliases,
             "reads": f.reads,
             "writes": f.writes,
             "extensions": f.extensions,

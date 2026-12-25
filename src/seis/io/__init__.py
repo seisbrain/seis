@@ -19,13 +19,12 @@ the same on every platform: UTF-8 with invalid bytes replaced by U+FFFD, a
 leading byte order mark dropped, and ``\n``, ``\r\n`` and lone ``\r``
 line endings all read as line ends (the locale's encoding is never used).
 
-Formats. ``file_format`` takes a format's name or alias (`formats()`),
-case-insensitive. Without it, the format is the one the file's extension names
-(after a compression suffix), else the one whose own parser recognizes the start
-of the content (`detect_format()`); `seis.exceptions.FormatError` (a
-``ValueError``) if none or several do. For events and stations, ObsPy's formats
-are read and written by their names (``"NORDIC"``) and content no seis format
-recognizes is tried with ObsPy.
+Formats. ``file_format`` takes a format's name (`formats()`), case-insensitive.
+Without it, the format is the one the file's extension names (after a compression
+suffix), else the one its first bytes name, for XML, Parquet and NetCDF
+(`detect_format()`); `seis.exceptions.FormatError` (a ``ValueError``) if none
+does. For events and stations, ObsPy's formats are read and written by their names
+(``"NORDIC"``), and what no seis format recognizes is tried with ObsPy.
 
 Writers. A writer's ``path`` is a path, written atomically (a temporary
 file next to it renamed over it: readers see the old file or the new one,

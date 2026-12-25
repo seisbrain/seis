@@ -118,14 +118,16 @@ def test_csv_reads_every_column_as_text():
 
 
 def test_csv_with_spaces_after_the_commas():
-    """They count neither in the header, by which the file is known, nor in codes, and
-    a field of spaces is empty."""
+    """They count neither in the header nor in codes, and a field of spaces is
+    empty."""
     header = "network, station, latitude, longitude, elevation, depth"
-    table = sio.read_stations(text=f"{header}\nXX, 001, 35 ,-117, , \n")
+    table = sio.read_stations(
+        text=f"{header}\nXX, 001, 35 ,-117, , \n", file_format="csv"
+    )
     assert table["station"].tolist() == ["001"]
     numbers = table[["latitude", "longitude", "elevation", "depth"]]
     np.testing.assert_array_equal(numbers, [[35.0, -117.0, np.nan, 0.0]])
-    model = sio.read_velocity_model(text="depth, vp, vs\n0, 5000, 3000 \n")
+    model = sio.read_velocity_model(b"depth, vp, vs\n0, 5000, 3000 \n", "csv")
     assert model.values.tolist() == [[0.0, 5000.0, 3000.0]]
 
 
@@ -142,7 +144,7 @@ def test_table_kind_errors(tmp_path):
         sio.write_velocity_model(model_3d(), tmp_path / "m.csv")
     with pytest.raises(ValueError, match=r"no vs: give vp_vs_ratio"):
         sio.read_velocity_model(text="depth,vp\n0,5000\n", file_format="csv")
-    p_only = sio.read_velocity_model(text="depth,vp\n0,5000\n", vp_vs_ratio=2.0)
+    p_only = sio.read_velocity_model(b"depth,vp\n0,5000\n", "csv", vp_vs_ratio=2.0)
     assert p_only.values.tolist() == [[0.0, 5000.0, 2500.0]]
     with pytest.raises(
         ValueError, match="<text>: velocity_model: there is no column vp"
@@ -297,7 +299,7 @@ def test_nonlinloc_grid_round_trip(tmp_path):
     for path in (root, root.with_name("layer.P.mod.hdr"), str(root) + ".buf"):
         [got] = sio.read_grid(path)
         assert same_bits(got.data, model.data)
-    [got] = sio.read_grid(root, file_format="NLLOC_GRID")
+    [got] = sio.read_grid(root, file_format="NONLINLOC.GRID")
     assert same_bits(got.data, model.data)
     assert sio.detect_format(root, "grid") == "nonlinloc.grid"
     # the phase that the name says, or that of the call

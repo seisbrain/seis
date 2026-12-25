@@ -289,7 +289,7 @@ def test_example1_from_the_files():
     )
     # and through the function: the rays then vary by its defaults, 5 degrees in
     # azimuth, where the file has 1 or none
-    tables = sio.read_events(vendor / "north1.phase")
+    tables = sio.read_events(vendor / "north1.phase", "hash.fpfit_phase")
     fixed = hio.apply_reversals(
         tables.picks, tables.origins, hio.read_reversals(vendor / "scsn.reverse")
     )

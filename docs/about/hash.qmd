@@ -110,7 +110,7 @@ import seis.io as sio
 import seis.source.hash as hash
 
 os.chdir("../user-guide/data/hash")
-events = sio.read_events("north1.phase")
+events = sio.read_events("north1.phase", "hash.fpfit_phase")
 reversals = hash.io.read_reversals("scsn.reverse")
 fixed = hash.io.apply_reversals(events.picks, events.origins, reversals)
 mechanisms = hash.legacy.focal_mechanisms(

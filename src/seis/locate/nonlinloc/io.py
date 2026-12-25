@@ -560,9 +560,7 @@ _FORMATS = (
         reads=("events",),
         writes=(),
         read=_read_events,
-        sniff=None,  # (`read_obs` passes over the lines of other files)
         extensions=(".obs",),
-        aliases=("nlloc_obs",),
     ),
 )
 

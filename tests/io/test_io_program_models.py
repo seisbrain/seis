@@ -173,8 +173,9 @@ def test_nonlinloc(files, tmp_path):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         want = nll.locate(tables, ds.inventory, ds.model, **kw)
-        for path in (files["csv"], tmp_path / "nlloc.in"):
-            same_tables(nll.locate(tables, ds.inventory, path, **kw), want)
+        layers = sio.read_velocity_model(tmp_path / "nlloc.in", "nonlinloc.layer")
+        for model in (files["csv"], layers):
+            same_tables(nll.locate(tables, ds.inventory, model, **kw), want)
         grids = nll.travel_time_grids(ds.inventory, files["csv"], grid_spacing=2000.0)
         again = nll.travel_time_grids(ds.inventory, ds.model, grid_spacing=2000.0)
         assert len(grids)
@@ -188,8 +189,9 @@ def test_nonlinloc_model_grids(files, tmp_path):
     for wave, grid in zip("PS", model, strict=True):
         sio.write_grid(grid, tmp_path / f"m.{wave}.mod", "nonlinloc.grid")
     stations = ds.inventory.select(station="S00*")
-    for path in (files["3d"], tmp_path / "m"):
-        got = nll.travel_time_grids(stations, path)
+    grids = sio.read_velocity_model(tmp_path / "m", "nonlinloc.model")
+    for source in (files["3d"], grids):
+        got = nll.travel_time_grids(stations, source)
         want = nll.travel_time_grids(stations, model)
         assert len(got)
         assert_same_grids(got, want)

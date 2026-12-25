@@ -480,7 +480,6 @@ def test_travel_time_table():
     )
     assert pd.MultiIndex.from_frame(t[["phase", "depth", "distance"]]).equals(nodes)
     assert t["phase"].dtype == "str" and t.index.equals(pd.RangeIndex(len(nodes)))
-    assert t.attrs == {"model": "seis", "spacing": 5000.0, "receiver_depth": 0.0}
     # the first of the P phases at one node, from the arrays
     r = th.travel_times(10000.0, 50000.0, phases="ttp", velocity_model=CRUST)
     k = np.argmin(r["time"])

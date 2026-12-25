@@ -886,9 +886,7 @@ def travel_time_table(
     _warn_skipped(skipped)
     values = {"travel_time": values.pop("time"), **values}
     table = _nodes(labels, depth, distance)
-    table = table.assign(**{k: v.swapaxes(1, 2).ravel() for k, v in values.items()})
-    table.attrs = {"model": tm.name, "spacing": spacing, "receiver_depth": rd}
-    return table
+    return table.assign(**{k: v.swapaxes(1, 2).ravel() for k, v in values.items()})
 
 
 def _receivers(stations: StationsLike, datum):

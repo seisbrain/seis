@@ -738,6 +738,9 @@ def test_which_events_are_known(data, detections):
     for tables in (days, sets):
         again = detect.associate(pd.concat(tables), ex.catalog)
         assert again.events["event_id"].tolist() == whole.events["event_id"].tolist()
+    # The same detections once more add nothing.
+    again = detect.associate(detections, whole)
+    assert again.events["event_id"].tolist() == whole.events["event_id"].tolist()
 
 
 def test_new_events_go_with_the_origins_of_the_known_ones(data, detections):

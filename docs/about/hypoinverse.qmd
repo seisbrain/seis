@@ -105,14 +105,10 @@ import os
 import seis.locate.hypoinverse as hypo
 
 os.chdir("../user-guide/data/hypoinverse")
-catalog, stations, delays = hypo.io.read_inputs(
-    "testone.sta", "testone.phs", delays="testone.del"
-)
+inputs = hypo.io.read_inputs("testone.sta", "testone.phs", delays="testone.del")
 one = hypo.locate(
-    catalog,
-    stations,
-    "gey.crh",
-    delays=delays,
+    **inputs,
+    velocity_model="gey.crh",
     start_from="station",
     vp_vs_ratio=1.78,
     full_weight_distance=15000.0,

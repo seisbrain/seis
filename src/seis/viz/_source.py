@@ -113,8 +113,8 @@ def stereonet(
     ----------
     result : path, Catalog, Event, EventTables, pandas.DataFrame or dict
         Events with focal mechanisms (each counts with its preferred, else first,
-        one); a table of planes with ``strike`` and ``dip`` (degrees), such as that of
-        `seis.catalog.fault_planes()`; or the ``stress`` of
+        one); a table of planes with ``strike`` and ``dip`` (degrees), such as the
+        ``planes`` of `seis.catalog.fault_planes()`; or the ``stress`` of
         `seis.source.satsi.stress_tensor()`, drawn as its three axes in their cones
         of uncertainty.
     event_id : str, optional

@@ -169,7 +169,7 @@ Number the events as in the event file you write with it (`sio.number_events`), 
 import seis.locate.hypodd as hdd
 import seis.io as sio
 
-_, ids = sio.number_events(cat)
+ids = sio.number_events(cat).numbers
 numbered = cc.assign(event_id_1=cc.event_id_1.map(ids), event_id_2=cc.event_id_2.map(ids))
 hdd.io.write_dt_cc(numbered, "dt.cc")                                    # HypoDD
 hdd.io.write_dt_cc(numbered.assign(weight=numbered.cc), "xcordata.txt")  # GrowClust, tdif_fmt 12
@@ -278,8 +278,8 @@ first = lined_up.select(cluster=(0, 0))  # those of cluster 0: a range of number
 at_picks = windows.select(event_id=clusters.traces.query("cluster == 0")["event_id"])
 
 fig, axes = plt.subplots(2, 1, figsize=(7, 6), sharex=True, layout="constrained")
-viz.records(at_picks, reference_time="reference_time", ax=axes[0])
-viz.records(first, reference_time="reference_time", ax=axes[1]).set_xlim(-0.5, 1.5)
+viz.records(at_picks, reference_time="reference_time", ax=axes[0]).set_title("At the picks")
+viz.records(first, reference_time="reference_time", ax=axes[1]).set(title="Lined up", xlim=(-0.5, 1.5));
 ```
 
 Windows hold whole samples: each starts at the sample nearest the reference time less `pre` (within half a sample; `offset` is the difference), with `floor((pre + post) * sampling_rate + 0.5) + 1` samples. For the lags between samples, use the `time_shift` of each trace (and each pair's `lag`), or `wf.correlation_differential_times` for the differential times of pick pairs.

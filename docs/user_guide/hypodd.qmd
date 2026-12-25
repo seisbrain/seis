@@ -211,7 +211,7 @@ os.chdir(tempfile.mkdtemp())
 ```{python}
 import seis.io as sio
 
-numbered, ids = sio.number_events(ex.catalog)  # ids: the number of each event id
+numbered = sio.number_events(ex.catalog).tables
 dt = hdd.ph2dt_differential_times(numbered, ex.inventory)
 
 hdd.io.write_events(numbered, "event.dat")

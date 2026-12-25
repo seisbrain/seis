@@ -10,11 +10,13 @@ import pandas as pd
 
 from seis.core import _lanes, select
 from seis.core._checks import require_columns
+from seis.core._warn import warn
 from seis.core.times import epoch_ns
 from seis.inventory import Response
-from seis.pick._catalog import read_picks
+from seis.pick._catalog import _text, read_picks
 from seis.surface import _picking
 from seis.viz import _axes
+from seis.warnings import PickSkippedWarning
 
 if TYPE_CHECKING:
     from matplotlib.axes import Axes
@@ -64,12 +66,9 @@ def _rows(lanes: _lanes.Lanes, zeros: np.ndarray) -> list[list[int]]:
     return rows
 
 
-def _of_station(rows, lanes: _lanes.Lanes, k: int) -> np.ndarray:
-    """Which ``rows`` are of the station of lane ``k``, and of its network where both
-    say one."""
-    network = np.asarray(rows.network)
-    same = (network == lanes.network[k]) | (network == "") | (not lanes.network[k])
-    return same & (np.asarray(rows.station) == lanes.station[k])
+def _of_station(network, station, lanes: _lanes.Lanes, k: int) -> np.ndarray:
+    """Which of the codes are those of lane ``k``."""
+    return (network == lanes.network[k]) & (station == lanes.station[k])
 
 
 def _pairs(lanes: _lanes.Lanes, made: _lanes.Lanes) -> dict[int, np.ndarray]:
@@ -78,7 +77,9 @@ def _pairs(lanes: _lanes.Lanes, made: _lanes.Lanes) -> dict[int, np.ndarray]:
     component = np.array([code[-1:] for code in made.channel])
     pairs = {}
     for k in range(len(lanes)):
-        same = _of_station(made, lanes, k) & (component == lanes.channel[k][-1:])
+        same = _of_station(made.network, made.station, lanes, k) & (
+            component == lanes.channel[k][-1:]
+        )
         same &= (made.start <= lanes.end[k]) & (made.end >= lanes.start[k])
         if same.any():
             pairs[k] = np.flatnonzero(same)
@@ -92,26 +93,31 @@ def _pairs(lanes: _lanes.Lanes, made: _lanes.Lanes) -> dict[int, np.ndarray]:
 def _draw_picks(ax: Axes, picks, lanes, rows, axis) -> None:
     """A mark for each pick on every row of its station that has its time."""
     given = read_picks(picks)
-    hint = given.picks["phase_hint"].to_numpy(dtype=object)
-    if given.tables is not None:  # (with those of the arrivals)
-        hint = select._hints(given.tables)[0]
-    kind = select.phase_kind(hint)
+    if given.tables is None:
+        kind = select.phase_kind(given.picks["phase_hint"])
+    else:  # (with those of the arrivals)
+        kind = select.phase_kind(select._hints(given.tables)[0])
     time = epoch_ns(given.picks["time"])
     usable = ~select.rejected(given.picks)
+    codes = [_text(given.picks, c) for c in ("network", "station")]
+    drawn = 0
     for phase, (color, style) in _PICKS.items():
         x, y = [], []
         for height, row in enumerate(rows):
             for k in row:
-                here = usable & (kind == phase) & _of_station(given.picks, lanes, k)
+                here = usable & (kind == phase) & _of_station(*codes, lanes, k)
                 here &= (time >= lanes.start[k]) & (time <= lanes.end[k])
                 x.append(axis(time[here], k))
                 y.append(np.full(here.sum(), height))
         x, y = np.concatenate(x), np.concatenate(y)
+        drawn += len(x)
         if len(x):
             # (the onset itself stays free, and large waves lie on the marks)
             look: dict[str, Any] = {"color": color, "ls": style, "lw": 1.8}
             ax.vlines(x, y - 0.46, y - 0.3, label=phase or "other", zorder=1.5, **look)
             ax.vlines(x, y + 0.3, y + 0.46, zorder=1.5, **look)
+    if usable.any() and not drawn:
+        warn(PickSkippedWarning, "picks: none has the station and the time of a record")
 
 
 def records(
@@ -127,10 +133,10 @@ def records(
     """
     Draw waveforms, a row for each channel, with picks and synthetic seismograms.
 
-    The rows are in the order of the waveforms, from the top down, each scaled by the
-    largest amplitude in it, with zero at its name. Records of a channel that overlap on
-    the time axis, such as the windows of several events lined up at their picks, have
-    rows of their own.
+    The channels are in the order of their first records, from the top down. Each row is
+    scaled by the largest amplitude in it, with zero at its name. Records of a channel
+    that overlap on the time axis, such as the windows of several events lined up at
+    their picks, have rows of their own, one below another.
 
     Parameters
     ----------
@@ -139,8 +145,9 @@ def records(
         `patch.detrend()` takes it out.
     picks : path, Catalog, Event, EventTables or pandas.DataFrame, optional
         A catalog or a table of picks. A pick is marked above and below the trace on
-        every row of its station that has a record at its time: solid for P, dashed for
-        S and dotted for other phases. Rejected picks are left out.
+        every row of its station (the same network and station code) that has a record
+        at its time: solid for P, dashed for S and dotted for other phases. Rejected
+        picks are left out.
     synthetics : Patch, Spool or anything `seis.spool()` reads, optional
         Seismograms to draw over the records of the same station, component (the last
         letter of the channel code) and time, on one scale with them: in the same unit
@@ -246,7 +253,7 @@ def dispersion(
     ----------
     result : pandas.DataFrame, Patch or Spool
         Curves: a table of `seis.surface.dispersion()`, `measure_dispersion()` or
-        `pick_dispersion()`, or the second result of `invert_dispersion()`. Velocities
+        `pick_dispersion()`, or the ``fit`` of `invert_dispersion()`. Velocities
         with an ``uncertainty`` are points with bars, others lines, and those
         ``predicted`` lines too. Or an image: the patch of
         `seis.surface.dispersion_energy()` for one record, or those of DASCore's
@@ -410,6 +417,10 @@ def response(
     More in the [guide](../user-guide/viz.qmd#response).
     """
     half = response._inventory.channels["sampling_rate"].iloc[0] / 2
+    if frequency_min >= half:
+        raise ValueError(
+            f"frequency_min: must be below {half:g} Hz, got {frequency_min}"
+        )
     frequency = np.geomspace(frequency_min, half, 1000)
     values = response.spectrum(frequency, output=output)
     ax = _axes.begin(ax)

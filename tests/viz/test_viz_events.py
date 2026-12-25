@@ -174,6 +174,18 @@ def test_a_section_draws_what_is_near_it():
     assert ax.get_ylabel() == "Depth (m)"
 
 
+@pytest.mark.parametrize("end", [(40.0, -119.9), (40.1, -119.93), (39.7, -120.2)])
+def test_events_at_the_ends_of_a_section(end):
+    table = events(latitude=[40.0, end[0], 0], longitude=[-120.0, end[1], 0])
+    ax = viz.section(table, (40.0, -120.0), end)
+    np.testing.assert_allclose(points(ax)[:, 0], ax.get_xlim())
+
+
+def test_a_section_without_a_length():
+    with pytest.raises(ValueError, match="end: must be another place than start"):
+        viz.section(events(), (40.0, -120.0), (40.0, -120.0))
+
+
 def test_no_event_near_a_section():
     with pytest.warns(sw.EventSkippedWarning, match="there are none"):
         ax = viz.section(events(), (50.0, 0.0), (50.0, 1.0))

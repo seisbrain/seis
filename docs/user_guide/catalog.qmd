@@ -269,8 +269,8 @@ Give the catalog, its [completeness magnitude](#completeness), and the region as
 
 ```{python}
 region = [(33.6, -118.7), (33.6, -115.3), (36.4, -115.3), (36.4, -118.7)]  # latitude, longitude
-parameters, events = catalog.fit_etas(tables, 2.0, region, magnitude_bin=0.01)
-parameters.set_index("parameter").map("{:.4g}".format)
+etas = catalog.fit_etas(tables, 2.0, region, magnitude_bin=0.01)
+etas.parameters.set_index("parameter").map("{:.4g}".format)
 ```
 
 - There are 0.11 background events a day in the region. A `resolution` near 1 says that the catalog decided a value, one near 0 that it was assumed. `k` has none (NaN), nor have the last three rows: `k` is computed from other parameters that were fitted, and nothing is assumed about it alone.
@@ -280,18 +280,18 @@ parameters.set_index("parameter").map("{:.4g}".format)
 - Their density falls with the distance $r$ as $(r^2 + d \, e^{\gamma (M - M_0)})^{-q}$, with `d` in m².
 - `branching_ratio` is the mean number of direct aftershocks of an event. With an `alpha` as large as here it is that of rare, very large events, and tells little.
 
-`events` has the probability of each event to be a background event, the most probable parent of the others, and the numbers of aftershocks found and expected:
+`etas.events` has the probability of each event to be a background event, the most probable parent of the others, and the numbers of aftershocks found and expected:
 
 ```{python}
-print(f"{events['background_probability'].sum():.0f} background events")
-events.sort_values("n_aftershocks", ascending=False).head().round(2)
+print(f"{etas.events['background_probability'].sum():.0f} background events")
+etas.events.sort_values("n_aftershocks", ascending=False).head().round(2)
 ```
 
 The truth is 400. Where one catalog without aftershocks is needed, draw it: keep each event with its probability [@zhuang2002]. Repeat this to see how much a result depends on the draw.
 
 ```{python}
 rng = np.random.default_rng(5)
-drawn = events[rng.random(len(events)) < events["background_probability"]]
+drawn = etas.events[rng.random(len(etas.events)) < etas.events["background_probability"]]
 background = tables.select(drawn["event_id"])
 ```
 
@@ -307,13 +307,13 @@ truth = {
 }  # fmt: skip
 wide = [(33, -119), (33, -115), (37, -115), (37, -119)]
 band = [(34.8, -119), (34.8, -115), (35.2, -115), (35.2, -119)]
-narrow, parents = catalog.simulate_etas(truth, band, "2010-01-01", "2020-01-01")
-print(parents["is_background"].sum(), "background events, branching ratio 0.57")
+narrow = catalog.simulate_etas(truth, band, "2010-01-01", "2020-01-01")
+print(narrow.parents["is_background"].sum(), "background events, branching ratio 0.57")
 for name, corners in {"the whole region": wide, "the band": band}.items():
-    fit, found = catalog.fit_etas(narrow, 3.0, corners)
-    value = fit.set_index("parameter")["value"]
+    fit = catalog.fit_etas(narrow.events, 3.0, corners)
+    value = fit.parameters.set_index("parameter")["value"]
     print(
-        f"{name:17} {found['background_probability'].sum():.0f} background events, "
+        f"{name:17} {fit.events['background_probability'].sum():.0f} background events, "
         f"branching ratio {value['branching_ratio']:.2f}, tau {value['tau'] / 86400 / 365:.0f} years"
     )
 ```
@@ -330,7 +330,7 @@ After a large earthquake small events are missed for hours to days. The model th
 #| code-fold: true
 #| code-summary: "Setup: example data"
 truth |= {"background_rate": 0.4, "c": 300, "d": 5e5, "reference_magnitude": 1.95}
-complete, _ = catalog.simulate_etas(truth, wide, "2010-01-01", "2020-01-01")
+complete = catalog.simulate_etas(truth, wide, "2010-01-01", "2020-01-01").events
 complete = complete.origins[["event_id", "time", "latitude", "longitude"]].assign(
     magnitude=complete.magnitudes["magnitude"].round(1).to_numpy()
 )
@@ -348,8 +348,7 @@ for name, table, mc in [
     ("some missing", complete[found], 2.0),
     ("some missing, from 2.5", complete[found], 2.5),
 ]:
-    fit, _ = catalog.fit_etas(table, mc, wide)
-    fit = fit.set_index("parameter")
+    fit = catalog.fit_etas(table, mc, wide).parameters.set_index("parameter")
     compared[name] = fit["value"].map("{:.3g}".format) + " ± " + fit["uncertainty"].map("{:.2g}".format)
 print(len(complete), "events,", (~found).sum(), "of them missing")
 pd.DataFrame(compared).loc[["alpha", "k", "p", "c"]]
@@ -377,10 +376,10 @@ large = {"event_id": "large", "time": now, "latitude": 35.0, "longitude": -117.0
 known = core.to_tables(pd.concat([sequences, pd.DataFrame([large])]))
 numbers, largest = [], []
 for seed in range(300):
-    future, _ = catalog.simulate_etas(
-        parameters, region, now, now + pd.Timedelta("7D"),
+    future = catalog.simulate_etas(
+        etas.parameters, region, now, now + pd.Timedelta("7D"),
         catalog=known, magnitude_max=7.0, seed=seed,
-    )  # fmt: skip
+    ).events  # fmt: skip
     late = (future.origins["time"] >= now + pd.Timedelta("1h")).to_numpy()
     magnitudes = future.magnitudes["magnitude"][late]
     numbers.append(len(magnitudes))
@@ -509,21 +508,21 @@ Leave out events whose depth was fixed. They lie on a level plane that is no fau
 For the two faults above:
 
 ```{python}
-faults, members = catalog.fault_planes(relocated)
-faults.round(2)
+found = catalog.fault_planes(relocated)
+found.planes.round(2)
 ```
 
-Each fault is a rectangle: its centre (`latitude`, `longitude`, `depth` in m), its `length` along the strike and `width` along the dip (m). It is the one that events with this scatter fill evenly, so a few stray events hardly change it, and some events lie outside. In made-up catalogs of three faults with 10 % scattered events and location errors of 50 or 200 m, length and width were typically 2 to 7 % off. Where the events crowd in the middle of a fault, it is smaller than the fault. If every fault has a dip near 0, look at the depths: they may be in km instead of m, or fixed. If it is one plane across the whole region with a `thickness` of kilometres, it is more likely the seismogenic layer than a fault, even with a `plane_fraction` near 1. `members` has the fault of each event, −1 for none:
+Each fault is a rectangle: its centre (`latitude`, `longitude`, `depth` in m), its `length` along the strike and `width` along the dip (m). It is the one that events with this scatter fill evenly, so a few stray events hardly change it, and some events lie outside. In made-up catalogs of three faults with 10 % scattered events and location errors of 50 or 200 m, length and width were typically 2 to 7 % off. Where the events crowd in the middle of a fault, it is smaller than the fault. If every fault has a dip near 0, look at the depths: they may be in km instead of m, or fixed. If it is one plane across the whole region with a `thickness` of kilometres, it is more likely the seismogenic layer than a fault, even with a `plane_fraction` near 1. `found.members` has the fault of each event, −1 for none:
 
 ```{python}
-members.head().round(2)
+found.members.head().round(2)
 ```
 
 ::: {.callout-note title="Instead: your own events"}
 ```python
 events = pd.read_csv("relocated.csv")
 events = events[events["depth"] != 10_000]   # a depth at which many were fixed
-faults, members = catalog.fault_planes(events)
+found = catalog.fault_planes(events)
 ```
 
 The columns are `time`, `latitude`, `longitude`, `depth`, `horizontal_uncertainty` and `depth_uncertainty`, the last three in m and the errors one standard deviation. For events without errors, state them with `horizontal_uncertainty=` and `depth_uncertainty=`, as for [`event_planes`](#planes).
@@ -537,10 +536,10 @@ Use `event_planes` for the orientation at each event, such as where a fault bend
 #| fig-alt: "Map of the events of two faults that meet. The events of each are in a colour of their own, with a line for the strike and the length of the fault. A few events near the place where the faults meet are grey, as they are on neither."
 fig, ax = plt.subplots(figsize=(6, 4), layout="constrained")
 for name, color in ((-1, "0.6"), (0, "#2a78b5"), (1, "#c8691c")):
-    on = (members["plane_id"] == name).to_numpy()
+    on = (found.members["plane_id"] == name).to_numpy()
     label = "on neither" if name < 0 else f"plane {name}"
     ax.plot(places["east"][on], places["north"][on], ".", ms=3, color=color, label=label)
-for fault_plane in faults.itertuples():
+for fault_plane in found.planes.itertuples():
     strike, half = np.radians(fault_plane.strike), fault_plane.length / 2
     east = (fault_plane.longitude - 7.4) * 77_460 + half * np.sin(strike) * np.array([-1, 1])
     north = (fault_plane.latitude - 46.0) * 111_150 + half * np.cos(strike) * np.array([-1, 1])
@@ -603,7 +602,7 @@ stress = {"tensor": [0.0, 0.0, 0.0, 0.0, 0.0, 0.5]}
 ```
 
 ```{python}
-on_faults = members.merge(faults, on="plane_id")
+on_faults = found.members.merge(found.planes, on="plane_id")
 compared = catalog.compare_planes(on_faults, mechanisms, stress=stress)
 compared.groupby("plane_id")[["mechanism_angle", "instability"]].median().round(2)
 ```

@@ -29,10 +29,10 @@ def _warn_none(n: int) -> None:
         warn(EventSkippedWarning, "events: there are none to draw")
 
 
-def _places(events, require: tuple[str, ...]) -> pd.DataFrame:
+def _places(catalog, require: tuple[str, ...]) -> pd.DataFrame:
     """The preferred origin of each event that has what is ``require``d, and its
     ``magnitude``."""
-    tables = T.to_tables(events, read_picks=False)
+    tables = T.to_tables(catalog, read_picks=False)
     origins, usable, _ = usable_origins(tables, require=require)
     skip_events(f"without a {', '.join(require)}", origins["event_id"][~usable])
     origins["magnitude"] = preferred_magnitudes(tables).to_numpy()
@@ -79,7 +79,7 @@ def _scatter(ax: Axes, x, y, origins: pd.DataFrame, color_by, label) -> None:
 
 
 def map_events(
-    events,
+    catalog,
     *,
     stations=None,
     center: tuple[float, float] | None = None,
@@ -93,7 +93,7 @@ def map_events(
 
     Parameters
     ----------
-    events : path, Catalog, Event, EventTables or pandas.DataFrame
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
         Any catalog, or a table with ``latitude`` and ``longitude`` (degrees). An event
         is at its preferred origin, else its last; one without a place is left out with
         a warning.
@@ -131,7 +131,7 @@ def map_events(
 
     More in the [guide](../user-guide/viz.qmd#map).
     """
-    origins = _places(events, ("latitude", "longitude"))
+    origins = _places(catalog, ("latitude", "longitude"))
     placed = None if stations is None else first_channels(channel_table(stations))
     ax = _axes.begin(ax)
     drawn = [origins] if placed is None else [origins, placed]
@@ -161,7 +161,7 @@ def map_events(
 
 
 def section(
-    events,
+    catalog,
     start: tuple[float, float],
     end: tuple[float, float],
     *,
@@ -182,7 +182,7 @@ def section(
 
     Parameters
     ----------
-    events : path, Catalog, Event, EventTables or pandas.DataFrame
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
         Any catalog, or a table with ``latitude`` and ``longitude`` (degrees) and
         ``depth`` (m). An event is at its preferred origin, else its last; one without a
         place or a depth is left out with a warning.
@@ -222,14 +222,20 @@ def section(
     around = Projection.from_proj("aeqd", "WGS84", *start)
     line = np.array(around.to_xy(*end))
     length = float(np.hypot(*line))
-    origins = _places(events, ("latitude", "longitude", "depth"))
+    if not length:
+        raise ValueError(f"end: must be another place than start, got {end}")
+    origins = _places(catalog, ("latitude", "longitude", "depth"))
     x, y = around.to_xy(origins["latitude"], origins["longitude"])
-    along = (x * line[0] + y * line[1]) / length
+    along = x * line[0] + y * line[1]
     aside = np.abs(x * line[1] - y * line[0]) / length
-    near = (along >= 0) & (along <= length) & (aside <= distance_max)
+    # (compared before the division, whose rounding could lose an event at the end)
+    near = (along >= 0) & (along <= line[0] * line[0] + line[1] * line[1])
+    near &= aside <= distance_max
     ax = _axes.begin(ax)
     depth = origins["depth"].to_numpy() / unit
-    _scatter(ax, along[near] / unit, depth[near], origins[near], color_by, label)
+    _scatter(
+        ax, along[near] / length / unit, depth[near], origins[near], color_by, label
+    )
     # (from sea level down, so that the depth can be seen)
     ax.update_datalim([(0.0, 0.0)], updatex=False)
     ax.autoscale_view(scalex=False)

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from glob import glob
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -127,9 +128,9 @@ def write_control(statements, path) -> None:
     write_text(path, _nll.format_control([(k, dict(v)) for k, v in statements]))
 
 
-def read_inputs(path, root=None) -> tuple[T.EventTables, pd.DataFrame, dict]:
+def read_inputs(path, root=None) -> dict:
     """
-    Read a control file as the inputs of `seis.locate.nonlinloc.locate()`.
+    Read a control file as the keywords of `seis.locate.nonlinloc.locate()`.
 
     It reads the observations that the file names (``LOCFILES``) too. The
     velocity model or the travel-time grids you read on their own:
@@ -138,9 +139,9 @@ def read_inputs(path, root=None) -> tuple[T.EventTables, pd.DataFrame, dict]:
     import seis.io as sio
     import seis.locate.nonlinloc as nll
 
-    catalog, stations, options = nll.io.read_inputs("nlloc.in")
+    inputs = nll.io.read_inputs("nlloc.in")
     model = sio.read_velocity_model("nlloc.in", "nonlinloc.layer")
-    located = nll.locate(catalog, stations, model, **options)
+    located = nll.locate(**inputs, velocity_model=model)
     ```
 
     Parameters
@@ -155,18 +156,17 @@ def read_inputs(path, root=None) -> tuple[T.EventTables, pd.DataFrame, dict]:
 
     Returns
     -------
-    catalog : seis.core.tables.EventTables
-        The events of the observations, by their ``PUBLIC_ID`` or else their
-        number, with their picks. A pick that NLLoc does not use, of a ``*`` or
-        ``$`` phase, a ``BOX`` error, the weight 0 or a ``LOCEXCLUDE``, is
-        rejected.
-    stations : pandas.DataFrame
-        The stations (``GTSRCE``): ``network``, ``station``, ``location``,
-        ``latitude``, ``longitude`` (degrees) and ``elevation`` (m). A label
-        ``NET_STA_LOC`` is the three codes, any other a station code.
-    options : dict
-        Options of `seis.locate.nonlinloc.locate()`: those of the ``LOC*``
-        statements and ``TRANS``.
+    dict
+        - ``catalog`` (`seis.core.tables.EventTables`): the events of the
+          observations, by their ``PUBLIC_ID`` or else their number, with their
+          picks. A pick that NLLoc does not use, of a ``*`` or ``$`` phase, a
+          ``BOX`` error, the weight 0 or a ``LOCEXCLUDE``, is rejected.
+        - ``stations`` (pandas.DataFrame): those of ``GTSRCE``, with ``network``,
+          ``station``, ``location``, ``latitude``, ``longitude`` (degrees) and
+          ``elevation`` (m). A label ``NET_STA_LOC`` is the three codes, any
+          other a station code.
+        - the options and the ``settings`` of the ``LOC*`` statements and
+          ``TRANS``.
 
     Raises
     ------
@@ -204,7 +204,9 @@ def read_inputs(path, root=None) -> tuple[T.EventTables, pd.DataFrame, dict]:
     analytic = params["method"] == "GAU_ANALYTIC"
     del params["model_uncertainty" if analytic else "sigma_time"]
     names = ("vp_vs_ratio", "model_uncertainty", "min_picks")
-    options = {
+    return {
+        "catalog": _events(obs, c["exclude"]),
+        "stations": stations,
         **{k: params.pop(k) for k in names if k in params},
         "delays": _delays(c["delays"], c["station"]),
         "settings": params
@@ -217,7 +219,6 @@ def read_inputs(path, root=None) -> tuple[T.EventTables, pd.DataFrame, dict]:
             ),
         },
     }
-    return _events(obs, c["exclude"]), stations, options
 
 
 def _codes(labels) -> pd.DataFrame:
@@ -464,7 +465,16 @@ def read_hyp(path=None, *, text: str | None = None) -> list[dict]:
     return events
 
 
-def read_scatter(path) -> tuple[float, np.ndarray]:
+class Scatter(NamedTuple):
+    """What a scatter file holds."""
+
+    #: The maximum in its header, as the program that wrote it scaled it.
+    prob_max: float
+    #: x, y, z (m) and the pdf value of each sample, as written.
+    samples: np.ndarray
+
+
+def read_scatter(path) -> Scatter:
     """
     Read a NonLinLoc scatter (``.scat``) file as written.
 
@@ -476,10 +486,13 @@ def read_scatter(path) -> tuple[float, np.ndarray]:
 
     Returns
     -------
-    tuple of (float, numpy.ndarray)
-        ``prob_max`` and the samples ``(n, 4)``: x, y, z (m) and pdf value.
+    prob_max : float
+        The maximum in its header, as the program that wrote it scaled it.
+    samples : numpy.ndarray
+        The samples ``(n, 4)``: x, y, z (m) and the pdf value as written: of
+        NLLoc's oct-tree, the logarithm of a density.
     """
-    return _nll.parse_scatter(open_source(path).data())
+    return Scatter(*_nll.parse_scatter(open_source(path).data()))
 
 
 def write_scatter(samples, path, *, prob_max: float | None = None) -> None:

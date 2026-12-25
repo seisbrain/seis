@@ -284,11 +284,9 @@ os.chdir("data/hypoinverse")
 ```
 
 ```{python}
-catalog, stations, delays = hypo.io.read_inputs(
-    "testone.sta", "testone.phs", delays="testone.del"
-)
+inputs = hypo.io.read_inputs("testone.sta", "testone.phs", delays="testone.del")
 one = hypo.locate(
-    catalog, stations, "gey.crh", delays=delays, start_from="station",
+    **inputs, velocity_model="gey.crh", start_from="station",
     vp_vs_ratio=1.78,  # the commands POS, DIS, DI1, RMS and WET
     full_weight_distance=15000.0,
     settings={

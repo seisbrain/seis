@@ -57,8 +57,9 @@ pub struct TimeGridOptions {
     /// Budget (bytes) of the working memory of stations computed at the
     /// same time, [`station_bytes`] each; at least one station runs.
     /// Finished grids are not counted (see [`grid2time_each`] to write them
-    /// out as they finish, which needs [`crate::io::WRITE_BUFFER`] bytes
-    /// more), nor the one copy of a model that is not in standard layout.
+    /// out as they finish, which needs [`seis_core::text::WRITE_BUFFER`]
+    /// bytes more), nor the one copy of a model that is not in standard
+    /// layout.
     pub max_memory: usize,
 }
 

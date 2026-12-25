@@ -10,6 +10,7 @@ use ndarray::Array3;
 use super::{
     FloatType, GridData, GridError, GridHeader, GridValues, MAX_GRID_NODES, Result, check_alloc,
 };
+use crate::text::write_temporary;
 
 /// `root` with `ext` appended (`root.hdr`, `root.buf`, ...).
 pub fn with_ext(root: &Path, ext: &str) -> PathBuf {
@@ -98,39 +99,10 @@ pub fn write_grid(root: &Path, header: &GridHeader, data: &GridValues) -> Result
         Ok(t) => t,
         Err(e) => {
             let _ = std::fs::remove_file(&tmp_buf);
-            return Err(e);
+            return Err(e.into());
         }
     };
     Ok(replace_files(&[(buf, tmp_buf), (hdr, tmp_hdr)])?)
-}
-
-/// Size (bytes) of the buffer that [`write_grid`] writes values through,
-/// the only memory it needs beyond the grid.
-pub const WRITE_BUFFER: usize = crate::text::WRITE_BUFFER;
-
-/// Write `bytes` to a new file next to `path` and rename it over `path`,
-/// so maps of the old file (e.g. the grid being written) stay valid
-/// ([`crate::text::replace_file`]).
-pub fn replace_file(path: &Path, bytes: &[u8]) -> Result<()> {
-    Ok(crate::text::replace_file(path, bytes)?)
-}
-
-/// [`replace_file`] with the contents written by `write` through a
-/// [`WRITE_BUFFER`]-byte buffer.
-pub fn replace_file_with(
-    path: &Path,
-    write: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()>,
-) -> Result<()> {
-    Ok(crate::text::replace_file_with(path, write)?)
-}
-
-/// Write a new file next to `path` through a [`WRITE_BUFFER`]-byte buffer
-/// and return its name; nothing is left behind on an error.
-pub fn write_temporary(
-    path: &Path,
-    write: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()>,
-) -> Result<PathBuf> {
-    Ok(crate::text::write_temporary(path, write)?)
 }
 
 /// Put the written temporaries of `(path, temporary)` pairs in place as a
@@ -297,15 +269,6 @@ mod tests {
         let e = MappedFile::open(&dir.join("e.buf")).unwrap();
         assert!(e.values::<f32>(0).unwrap().is_empty());
         assert!(MappedFile::open(&dir.join("missing")).is_err());
-        // replacing a mapped file keeps the map; failures leave no temp file
-        replace_file(&path, &[0u8; 8]).unwrap();
-        assert_eq!(m.values::<f32>(3).unwrap(), &vals);
-        assert_eq!(std::fs::read(&path).unwrap(), [0u8; 8]);
-        assert!(replace_file(&dir.join("no/such/dir"), &[1]).is_err());
-        assert!(replace_file(&dir, &[1]).is_err());
-        let failing = replace_file_with(&dir.join("f.buf"), |_| Err(std::io::Error::other("x")));
-        assert!(matches!(failing, Err(GridError::Io(_))));
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -100,27 +100,16 @@ pub fn read_text(path: &Path) -> std::io::Result<String> {
 }
 
 /// Write `bytes` to `path` as they are, atomically: a temporary file next
-/// to `path` is written and renamed over it ([`replace_file_with`]).
+/// to `path` is written and renamed over it. On an error nothing is left
+/// behind and the old file, if any, is unchanged. `std::fs::rename` falls
+/// back to POSIX semantics on Windows, so a file that is open or
+/// memory-mapped elsewhere is replaced too (NTFS, Windows 10 1607 or
+/// later).
 pub fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    replace_file_with(path, |w| w.write_all(bytes))
+    rename_over(&write_temporary(path, |w| w.write_all(bytes))?, path)
 }
 
-/// [`replace_file`] with the contents written by `write` through a
-/// [`WRITE_BUFFER`]-byte buffer. On an error nothing is left behind and
-/// the old file, if any, is unchanged. `std::fs::rename` falls back to
-/// POSIX semantics on Windows, so a file that is open or memory-mapped
-/// elsewhere is replaced too (NTFS, Windows 10 1607 or later).
-pub fn replace_file_with(
-    path: &Path,
-    write: impl FnOnce(&mut dyn Write) -> std::io::Result<()>,
-) -> std::io::Result<()> {
-    let tmp = write_temporary(path, write)?;
-    std::fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
-}
-
-/// Rename the file `from` over `to` ([`replace_file_with`]'s last step),
+/// Rename the file `from` over `to` ([`replace_file`]'s last step),
 /// removing `from` if the rename fails.
 pub fn rename_over(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::rename(from, to).inspect_err(|_| {
@@ -242,7 +231,7 @@ mod tests {
         // failures leave the old file and no temporary
         assert!(replace_file(&dir.join("no/such/dir/x"), b"1").is_err());
         assert!(replace_file(&dir, b"1").is_err());
-        assert!(replace_file_with(&path, |_| Err(std::io::Error::other("disk full"))).is_err());
+        assert!(write_temporary(&path, |_| Err(std::io::Error::other("disk full"))).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"new\n");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         // rename_over replaces, or removes the source on failure

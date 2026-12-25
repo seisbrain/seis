@@ -1414,8 +1414,8 @@ def local_magnitudes(
         Length of the window (s). From a P pick it must hold the S wave too.
     min_snr : float, default 2.0
         The least ratio of a channel's peak to that of the noise before P, 0 for
-        no check. One that starts less than 2 s + ``pre`` before the P pick isn't
-        checked.
+        no check. A channel below it is left out. One that starts less than
+        2 s + ``pre`` before the P pick isn't checked.
     n_iqr : float, default 1.5
         Stations farther than this many interquartile ranges from the quartiles
         are left out; ``numpy.inf`` keeps all.
@@ -1428,7 +1428,7 @@ def local_magnitudes(
         deviation as its uncertainty (none from one station). Each channel has an
         ``AML`` amplitude (m, zero to peak) with its ``snr``, and a station
         magnitude with its weight (0 for an outlier) and residual. Warnings name
-        the channels that were left out and the events without a magnitude.
+        the channels without a usable record and the events without a magnitude.
 
     Examples
     --------
@@ -1534,16 +1534,6 @@ def local_magnitudes(
         noun="channel(s)",
     )
     weak = (table["status"] == 0) & (table["snr"] < min_snr)
-    _warn.warn_events(
-        MissingWaveformWarning,
-        f"with a peak less than {min_snr:g} times that of the noise before P left out",
-        [
-            f"{r.network}.{r.station}.{r.location}.{r.channel} "
-            f"({r.event_id}: {r.snr:.1f})"
-            for r in cast(Iterable[Any], table[weak].itertuples())
-        ],
-        noun="channel(s)",
-    )
     good = table[(table["status"] == 0) & ~weak]
     amplitudes = T.new_rows(
         "amplitudes",

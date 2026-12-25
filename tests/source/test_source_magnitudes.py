@@ -137,20 +137,19 @@ def test_noise_has_no_local_magnitude():
         warnings.simplefilter("error")
         good = ml(records([]))
         blind = ml(records(codes), min_snr=0)
+        some = ml(records(codes[:3]))
         # Records that start less than 3 s before P have too little noise.
-        assert len(ml(records(codes, before_p=2.9))) == 2
+        unchecked = ml(records(codes, before_p=2.9))
+        assert len(unchecked) == 2
     every = ml(records([]), min_snr=0)
     pd.testing.assert_series_equal(good["magnitude"], every["magnitude"])
     assert len(blind) == 2  # the magnitude of the noise
-    with pytest.warns(MissingWaveformWarning, match=r"^12 .* less than 2 times") as got:
-        some = ml(records(codes[:3]))
-    assert len(got) == 1
     assert (some.station_count <= 5).all()
     np.testing.assert_allclose(some.magnitude, good.magnitude, atol=0.1)
-    with pytest.warns(FitFailedWarning), pytest.warns(MissingWaveformWarning):
+    with pytest.warns(FitFailedWarning):
         assert ml(records(codes)).empty
-    with pytest.warns(MissingWaveformWarning):
-        ml(records(codes, before_p=3.1))
+    checked = ml(records(codes, before_p=3.1))
+    assert checked.station_count.sum() < unchecked.station_count.sum() / 2
 
 
 def test_the_first_record_that_holds_the_window_is_measured():
@@ -234,7 +233,7 @@ def test_the_noise_ends_at_the_origin_time_without_a_p_pick():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         assert len(magnitudes(1.0)) == 2  # too little noise, so no check
-    with pytest.warns(FitFailedWarning), pytest.warns(MissingWaveformWarning):
+    with pytest.warns(FitFailedWarning):
         assert magnitudes(10.0).empty
 
 

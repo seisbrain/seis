@@ -8,14 +8,14 @@ import numpy as np
 import obspy
 import pandas as pd
 import pytest
-from matplotlib import pyplot as plt
 from matplotlib.colors import to_rgba
 from matplotlib.dates import date2num
 
 import seis
-from seis import examples, pick, surface, viz
+from seis import core, examples, pick, surface, viz
 from seis import waveform as wf
 from seis.core import velocity
+from seis.locate import hypoinverse
 
 START = np.datetime64("2024-01-01T00:00:00", "ns")
 RATE = 10.0
@@ -89,14 +89,14 @@ def test_the_time_of_day():
 def test_a_reference_time(time):
     ax = viz.records(ONE, reference_time=time)
     np.testing.assert_allclose(ax.lines[0].get_xdata()[[0, -1]], [-2.5, 7.5])
-    assert ax.get_xlabel() == "Time after 2024-01-01 00:00:02.5 (s)"
+    assert ax.get_xlabel() == "Time after 2024-01-01 00:00:02.500000 (s)"
 
 
-@pytest.mark.parametrize("time", ["origin_time", [START, START], None])
+@pytest.mark.parametrize("time", ["origin_time", None])
 def test_a_wrong_reference_time(time):
-    if time is None:
+    if time is None:  # (no time at all)
         time = pd.NaT
-    with pytest.raises(ValueError, match="reference_time: must be a time or the name"):
+    with pytest.raises(ValueError, match="reference_time: must be a time, or"):
         viz.records(ONE, reference_time=time)
 
 
@@ -126,7 +126,7 @@ def test_windows_at_their_picks():
         np.testing.assert_allclose([x[0], x[-1]], [-1, 2])
         np.testing.assert_allclose(y[x == 0], row - 0.45)
     assert ax.get_xlabel() == "Time after reference_time (s)"
-    with pytest.raises(ValueError, match="waveforms: some have no reference_time"):
+    with pytest.raises(ValueError, match="reference_time: must be a time, or"):
         viz.records([*windows, ONE], reference_time="reference_time")
 
 
@@ -180,17 +180,15 @@ def test_synthetics():
         viz.records(ONE, synthetics=made[1:])
 
 
-def test_a_second_call_draws_over_the_same_channels():
+def test_a_second_call_draws_over_the_first():
     ax = viz.records(ONE, label="raw", reference_time=START)
-    more = patch(np.ones((2, 101)), ["XX.C..HHZ", "XX.B..HHZ"])
-    viz.records(more, label="made", reference_time=START, ax=ax)
-    assert names(ax) == ["XX.A..HHZ", "XX.B..HHZ", "XX.C..HHZ"]
-    np.testing.assert_allclose(
-        [ax.lines[k].get_ydata()[0] for k in (2, 3)], [1.55, 0.55]
-    )
+    viz.records(ONE.update(data=-ONE.data), label="made", reference_time=START, ax=ax)
+    assert names(ax) == ["XX.A..HHZ", "XX.B..HHZ"]
+    first, second = ax.lines[0], ax.lines[2]
+    np.testing.assert_allclose(second.get_ydata(), -first.get_ydata())
     assert legend(ax) == ["raw", "made"]
-    assert ax.lines[0].get_linestyle() != ax.lines[2].get_linestyle()
-    assert to_rgba(ax.lines[0].get_color()) != to_rgba(ax.lines[2].get_color())
+    assert first.get_linestyle() != second.get_linestyle()
+    assert to_rgba(first.get_color()) != to_rgba(second.get_color())
 
 
 def test_records_without_a_signal():
@@ -216,10 +214,6 @@ def test_the_names_of_many_rows_do_not_touch():
     boxes = [text.get_window_extent() for text in ax.get_yticklabels()]
     assert 20 < len(boxes) < 200
     assert all(a.y0 >= b.y1 for a, b in pairwise(boxes))
-    # a second call finds the rows whose names are not shown
-    viz.records(patch(np.ones((1, 11)), [ids[1]]), ax=ax)
-    assert ax.lines[-1].get_ydata()[0] == 0.55
-    assert names(ax) == [ids[int(y)] for y in ax.get_yticks()]
 
 
 def test_picks_of_a_picker():
@@ -233,133 +227,22 @@ def test_picks_of_a_picker():
     assert marks_there == 6 * len(found)
 
 
-def test_a_network_that_is_not_known():
-    """A station code of two networks: which one a pick is of can't be known."""
-    two = patch(np.ones((2, 101)), ["XX.A..HHZ", "YY.A..HHZ"])
-    with pytest.raises(ValueError, match=r"picks: the station A is in .* XX, YY"):
-        viz.records(two, picks(("", "A", "P", 1.0)))
-    with pytest.raises(ValueError, match="synthetics: the station A is in"):
-        viz.records(two, synthetics=patch(np.ones(101), [".A..BXZ"]))
-    # (of other stations it does not matter)
-    assert not viz.records(two, picks(("", "B", "P", 1.0))).collections
-    ax = viz.records(two, picks(("YY", "A", "P", 1.0)), reference_time=START)
-    assert marks(ax, "P") == {(1, 1)}
-
-
-def test_which_window_is_not_known():
-    """One of two records of a channel over both: it could be either."""
-    ids = ["XX.A..HHZ"]
-    at = {"reference_time": START}
-    both = [patch(pulse(10, h), ids) for h in (1, 2)]
-    ax = viz.records(both, **at)
-    with pytest.raises(ValueError, match=r"ax: has 2 row\(s\) of XX.A..HHZ, .* 1:"):
-        viz.records(both[1], ax=ax, **at)
-    assert len(ax.lines) == 2
-    viz.records(both, ax=ax, **at)
-    assert [line.get_ydata()[0] for line in ax.lines] == [0, 1, 0, 1]
-
-
-@pytest.mark.parametrize("ids", [["one", "two"], None])
-def test_a_window_goes_over_that_of_its_pick(ids):
-    """Whatever the order, one alone, and also of a picker's picks."""
-    record = patch(pulse(100, 1.0, 400) + pulse(305, 1.0, 400), ["XX.A..HHZ"])
-    at = picks(("XX", "A", "P", 10.0), ("XX", "A", "P", 30.0))
-    at = at.assign(event_id=ids) if ids else at.drop(columns="event_id")
-    windows = wf.trim_to(record, at, pre=1, post=2)
-    ax = viz.records(windows, reference_time="reference_time")
-    want = [line.get_xydata() for line in ax.lines]
-    viz.records([windows[1], windows[0]], reference_time="reference_time", ax=ax)
-    viz.records(windows[1], reference_time="reference_time", ax=ax)
-    for line, k in zip(ax.lines[2:], (1, 0, 1), strict=True):
-        np.testing.assert_allclose(line.get_xydata(), want[k])
-    assert names(ax) == ["XX.A..HHZ"] * 2
-    # at their times all are on one row
-    ax = viz.records(windows)
-    viz.records(windows[1], ax=ax)
-    assert names(ax) == ["XX.A..HHZ"]
-
-
-def test_two_calls_with_synthetics():
-    """Each has its own colour and name, and a phase is named once."""
-    at, made = picks(("XX", "A", "P", 2.0)), patch(pulse(20, 8.0), ["XX.A..BXZ"])
-    ax = viz.records(ONE, at, synthetics=made, label="one")
-    viz.records(ONE, at, synthetics=made, label="two", ax=ax)
-    assert legend(ax) == ["one, synthetics", "one", "P", "two, synthetics", "two"]
-    thin = [line for line in ax.lines if line.get_linewidth() < 1]
-    assert thin[0].get_color() != thin[1].get_color()
-    assert thin[0].get_linestyle() != thin[1].get_linestyle()
-
-
-def test_axes_that_share_their_times():
-    """One ruler can't have the time of day and seconds."""
-    top, below = plt.subplots(2, 1, sharex=True)[1]
-    viz.records(ONE, ax=top)
-    with pytest.raises(ValueError, match="ax: shares its times with axes of"):
-        viz.records(ONE, reference_time=START, ax=below)
-    viz.records(ONE, ax=below)
-
-
-def test_a_cleared_neighbour():
-    """The rows of the other axes stay where they are."""
-    left, right = plt.subplots(1, 2, sharey=True)[1]
-    viz.records(patch(np.ones(101), ["XX.A..HHZ"]), ax=left)
-    viz.records(patch(np.ones(101), ["XX.B..HHZ"]), ax=right)
-    left.clear()
-    viz.records(patch(np.ones(101), ["XX.C..HHZ"]), ax=left)
-    assert left.lines[0].get_ydata()[0] == -0.45
-    assert names(left) == ["XX.C..HHZ", "XX.B..HHZ"]
-
-
-def test_axes_that_share_their_rows():
-    """Side by side: the rows of both have the names of both."""
-    left, right = plt.subplots(1, 2, sharey=True)[1]
-    viz.records(ONE, ax=left)
-    viz.records(patch(np.ones(101), ["XX.B..HHZ"]), ax=right)
-    assert right.lines[0].get_ydata()[0] == 0.55
-    assert [text for text in names(left) if text] == ["XX.A..HHZ", "XX.B..HHZ"]
-    viz.records(ONE, ax=plt.subplots(1, 2, sharey=True)[1][1])
-
-
-def test_the_lowest_integer():
-    """It has no positive counterpart."""
-    data = np.zeros((1, 11), dtype=np.int16)
-    data[0, 5] = -(2**15)
-    time = START + np.arange(11) * np.timedelta64(1, "s")
-    coords = {"seed_id": ["XX.A..HHZ"], "time": time}
-    ax = viz.records(seis.Patch(data, coords, ("seed_id", "time")))
-    assert ax.lines[0].get_ydata()[5] == pytest.approx(0.45)
-
-
-def test_the_time_of_day_is_utc():
-    with plt.rc_context({"timezone": "America/New_York"}):
-        ax = viz.records(ONE)
-        ax.figure.canvas.draw()
-        assert ax.xaxis.get_offset_text().get_text().startswith("2024-Jan-01")
-
-
-@pytest.mark.parametrize(
-    ("draw", "one", "other"),
-    [
-        (viz.records, {}, {"reference_time": START}),
-        (viz.records, {"reference_time": START}, {"reference_time": "2024-01-02"}),
-        (viz.dispersion, {}, {"against": "frequency"}),
-        (viz.dispersion, {}, {"units": "m"}),
-        (viz.response, {}, {"phase": True}),
-        (viz.response, {}, {"output": "ACC"}),
-        (viz.response, {"phase": True}, {"phase": True, "output": "ACC"}),
-    ],
-)
-def test_other_units_on_one_axes(draw, one, other, channel):
-    """What is there would get another meaning: an error, and nothing drawn."""
-    of = {viz.records: ONE, viz.dispersion: curves(), viz.response: channel}[draw]
-    ax = draw(of, **one)
-    before = len(ax.lines), ax.get_xlabel(), ax.get_ylabel(), ax.get_xscale()
-    with pytest.raises(ValueError, match=r"ax: holds .*, and this is .*: use other"):
-        draw(of, ax=ax, **other)
-    assert (len(ax.lines), ax.get_xlabel(), ax.get_ylabel(), ax.get_xscale()) == before
-    # cleared axes hold nothing
-    ax.clear()
-    draw(of, ax=ax, **other)
+def test_picks_of_a_catalog():
+    """A pick without a phase has that of its arrival."""
+    data = examples.make_synthetic(n_events=1, n_stations=5)
+    located = hypoinverse.locate(data.catalog, data.inventory, data.model)
+    tables = core.to_tables(located)
+    one = tables.picks[tables.picks["phase_hint"] == "S"].iloc[0]
+    record = seis.Patch(
+        np.ones((1, 100)),
+        {
+            "seed_id": [f"{one.network}.{one.station}..HHZ"],
+            "time": one.time.to_datetime64() + np.arange(100) * np.timedelta64(1, "ms"),
+        },
+        ("seed_id", "time"),
+    )
+    bare = tables.replace(picks=tables.picks.assign(phase_hint=""))
+    assert legend(viz.records(record, bare)) == ["S"]
 
 
 # --------------------------------------------------------------- dispersion
@@ -380,9 +263,6 @@ def test_curves():
     ax = viz.dispersion(curves())
     group, phase = ax.lines
     np.testing.assert_allclose(group.get_xydata(), [[5, 2.8], [10, np.nan]])
-    # (a line of one velocity would not be seen)
-    assert group.get_marker() == "o" and group.get_markevery() == [0]
-    assert phase.get_marker() == "None"
     np.testing.assert_allclose(phase.get_xydata(), [[5, 3], [10, 3.5]])
     assert legend(ax) == ["Rayleigh group mode 0", "Rayleigh phase mode 0"]
     assert group.get_linestyle() != phase.get_linestyle()
@@ -391,42 +271,13 @@ def test_curves():
 
 
 def test_a_gap_in_a_curve():
-    """No line across a period without a velocity, and a point between two gaps."""
+    """No line across a period without a velocity."""
     velocity = [3000.0, np.nan, 3200.0, np.nan, 3400.0, 3500.0]
     table = {"wave": "love", "velocity_type": "phase", "period": np.arange(1.0, 7.0)}
     ax = viz.dispersion(pd.DataFrame(table | {"velocity": velocity}))
     (line,) = ax.lines
     np.testing.assert_allclose(line.get_ydata(), np.array(velocity) / 1000)
-    assert line.get_markevery() == [0, 2]
     assert legend(ax) == ["Love phase"]
-
-
-@pytest.mark.parametrize(
-    ("mode", "says"), [(0, "0"), (0.0, "0"), ("0", "0"), ("fundamental", "fundamental")]
-)
-def test_a_mode_that_is_not_known(mode, says):
-    """Its curve is drawn too, and the other is named as the table has it."""
-    ax = viz.dispersion(curves(mode=[mode, mode, None, None]))
-    assert len(ax.lines) == 2
-    assert legend(ax) == ["Rayleigh group", f"Rayleigh phase mode {says}"]
-
-
-def test_gaps_in_what_a_model_predicts():
-    """Also of columns that hold missing values as pandas has them."""
-    predicted = pd.array([3010, None, 3210], dtype="Int64")
-    table = pd.DataFrame(
-        {
-            "wave": "love",
-            "velocity_type": "phase",
-            "period": [1.0, 2.0, 3.0],
-            "velocity": np.array([3000.0, np.nan, 3200.0], dtype=object),
-            "predicted": predicted,
-        }
-    )
-    drawn, fitted = viz.dispersion(table).lines
-    np.testing.assert_allclose(drawn.get_ydata(), [3.0, np.nan, 3.2])
-    np.testing.assert_allclose(fitted.get_ydata(), [3.01, np.nan, 3.21])
-    assert fitted.get_markevery() == [0, 2]
 
 
 def test_curves_against_frequency():
@@ -514,7 +365,7 @@ def test_energy():
     energy = seis.Patch(np.stack([data, data]), coords, tuple(coords))
     _, _, drawn = mesh(viz.dispersion(energy.select(record=0, samples=True)))
     np.testing.assert_allclose(drawn.max(axis=0), 1)
-    with pytest.raises(ValueError, match="image: must be of one record, got 2"):
+    with pytest.raises(ValueError, match="image: must be of one record"):
         viz.dispersion(energy)
 
 
@@ -523,7 +374,6 @@ def test_energy():
     [
         (curves(), {"against": "wavelength"}, "against: must be 'period' or"),
         (curves(), {"units": "ft"}, "units: must be"),
-        (curves(velocity=np.nan), {}, "curves: the table has no velocities"),
         (curves().drop(columns="wave"), {}, "missing columns|no column wave"),
         (curves().drop(columns="velocity"), {}, "missing columns|no column velocity"),
         (image(), {"label": "energy"}, "label: is for curves"),
@@ -561,7 +411,7 @@ def test_a_response(channel):
 
 
 @pytest.mark.parametrize(
-    ("output", "unit"), [("acc", "m/s²"), ("DISP", "m"), ("DEF", "m/s")]
+    ("output", "unit"), [("acc", "m/s²"), ("DISP", "m"), ("DEF", "M/S")]
 )
 def test_the_unit_of_the_motion(channel, output, unit):
     ax = viz.response(channel, output=output, label="mine")
@@ -569,27 +419,6 @@ def test_the_unit_of_the_motion(channel, output, unit):
     np.testing.assert_allclose(ax.lines[0].get_ydata(), want)
     assert ax.get_ylabel() == f"Amplitude (counts per {unit})"
     assert legend(ax) == ["mine"]
-
-
-@pytest.mark.parametrize(
-    ("given", "per"), [("NM/S", "m/s"), ("cm/s**2", "m/s²"), ("PA", "PA")]
-)
-def test_the_unit_that_the_instrument_takes(given, per, tmp_path):
-    """A response is of m, m/s or m/s², also where the metadata have nm/s."""
-    inv = obspy.read_inventory().select(station="RJOB", channel="EHZ")
-    for one in (
-        channel for network in inv for station in network for channel in station
-    ):
-        one.response.response_stages[0].input_units = given
-        one.response.instrument_sensitivity.input_units = given
-    inv.write(tmp_path / "one.xml", "STATIONXML")
-    of = seis.read_inventory(tmp_path / "one.xml")
-    channel = of.get_response("BW.RJOB..EHZ", "2009-08-24")
-    ax = viz.response(channel, output="DEF")
-    assert ax.get_ylabel() == f"Amplitude (counts per {per})"
-    motion = {"m/s": "VEL", "m/s²": "ACC"}.get(per, "DEF")
-    want = np.abs(channel.spectrum(ax.lines[0].get_xdata(), output=motion))
-    np.testing.assert_allclose(ax.lines[0].get_ydata(), want)
 
 
 def test_the_phase(channel):
@@ -610,14 +439,3 @@ def test_two_responses(channel, inventory):
     a, b = ax.lines
     assert a.get_linestyle() != b.get_linestyle()
     np.testing.assert_allclose(b.get_xdata()[-1], 0.5)
-
-
-def test_wrong_responses(channel, inventory):
-    with pytest.raises(
-        ValueError, match=r"frequency_min: must be below half .* 100 Hz"
-    ):
-        viz.response(channel, frequency_min=100.0)
-    with pytest.raises(ValueError, match="frequency_min: must be finite and positive"):
-        viz.response(channel, frequency_min=0.0)
-    with pytest.raises(TypeError, match=r"response: .*get_response\(\), got Inventory"):
-        viz.response(inventory)

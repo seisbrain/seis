@@ -12,8 +12,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from io_helpers import needs_hdf5
-from shared import assert_same_grids, layers_dataset, make_synthetic
+from shared import assert_same_grids, grids_dataset, layers_dataset, make_synthetic
 
 import seis.associate.octo as octo
 import seis.associate.real as real
@@ -60,7 +59,6 @@ def _model_3d() -> Spool:
     )
 
 
-@needs_hdf5
 def test_the_file_of_a_3d_model_is_refused(tmp_path):
     """Every program that takes layers only says so."""
     ds = dataset()
@@ -68,7 +66,7 @@ def test_the_file_of_a_3d_model_is_refused(tmp_path):
     picks = tables.picks.drop(columns="event_id")
     dts = catalog_differential_times(ds.catalog).assign(cc=1.0)
     path = tmp_path / "m.nc"
-    sio.write_velocity_model(_model_3d(), path)
+    grids_dataset(_model_3d()).to_netcdf(path, engine="scipy")
     for program, call, first, needs in (
         ("HASH", hash.focal_mechanisms, tables, {}),
         ("Hypoinverse", hypo.locate, tables, {}),
@@ -200,11 +198,10 @@ def test_nonlinloc(files, tmp_path):
         assert_same_grids(grids, again)
 
 
-@needs_hdf5
 def test_nonlinloc_model_grids(tmp_path):
     """A 3D model from NetCDF or from NonLinLoc model grids."""
     model = _model_3d()
-    sio.write_velocity_model(model, tmp_path / "m.nc")
+    grids_dataset(model).to_netcdf(tmp_path / "m.nc", engine="scipy")
     for wave, grid in zip("PS", model, strict=True):
         sio.write_grid(grid, tmp_path / f"m.{wave}.mod", "nonlinloc.grid")
     grids = sio.read_velocity_model(tmp_path / "m", "nonlinloc.model")

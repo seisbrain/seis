@@ -20,7 +20,12 @@ from io_helpers import (
     time_grid,
 )
 from obspy import read_inventory
-from shared import assert_same_grids, assert_same_layers, layers_dataset
+from shared import (
+    assert_same_grids,
+    assert_same_layers,
+    grids_dataset,
+    layers_dataset,
+)
 
 import seis
 import seis.io as sio
@@ -167,6 +172,17 @@ def test_table_kind_errors(tmp_path):
 
 
 # ------------------------------------------------------- NetCDF and zarr
+
+
+def test_3d_velocity_models_of_netcdf3_are_read(tmp_path):
+    """Without the optional packages: a file, its bytes, and a compressed one."""
+    path, packed = tmp_path / "model.nc", tmp_path / "model.nc.gz"
+    grids_dataset(model_3d()).to_netcdf(path, engine="scipy")
+    data = path.read_bytes()
+    assert data.startswith(b"CDF")
+    packed.write_bytes(gzip.compress(data))
+    for source in (path, data, packed):
+        assert_same_grids(sio.read_velocity_model(source), model_3d())
 
 
 @needs_hdf5

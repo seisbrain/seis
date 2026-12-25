@@ -229,8 +229,9 @@ pub struct LocateConfig {
     /// Return the scatter samples (the expectation, covariance and
     /// ellipsoid are computed either way).
     pub keep_scatter: bool,
-    /// Return the location pdf: the oct-tree leaf cells or all grid-search
-    /// nodes.
+    /// Give the location pdf, the oct-tree leaf cells or all grid-search
+    /// nodes, in [`EventLocation::pdf`] of [`locate_events`]. The columns of
+    /// [`locate`] do not have it.
     pub keep_pdf: bool,
     /// Reproduce the original's defects listed in `PORTING.md`
     /// (minimum-misfit grid search, adjacent-label station count and

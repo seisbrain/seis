@@ -11,8 +11,9 @@ labels are the attr ``units``. Samples are read whole, and written without a
 fill value, so every bit pattern (NaN payloads of packed angle words included)
 reads back unchanged.
 
-NetCDF 3 is read and written with scipy, which is always installed, NetCDF 4
-(HDF5) with h5netcdf and h5py, and zarr with zarr: ``pip install 'seis[io]'``.
+NetCDF 4 (HDF5) is read and written with h5netcdf and h5py, and zarr with zarr:
+``pip install 'seis[io]'``. NetCDF 3 is read with scipy, which is always
+installed.
 """
 
 from __future__ import annotations
@@ -47,15 +48,6 @@ _EXTRA = "pip install 'seis[io]'"
 #: Attrs that say how the values of a variable are stored.
 _FILLS = ("_FillValue", "missing_value")
 _PACKINGS = ("scale_factor", "add_offset", "_Unsigned")
-
-#: The integers NetCDF 3 lacks, and those that xarray writes in their place.
-_NETCDF3 = {
-    "int64": "int32",
-    "uint64": "int32",
-    "uint32": "int32",
-    "uint16": "int16",
-    "uint8": "int8",
-}
 
 
 class Variable(NamedTuple):
@@ -185,47 +177,6 @@ def _read_netcdf3(target) -> tuple[dict[str, Variable], dict]:
         return variables, _attrs(file._attributes)
 
 
-def _write_netcdf3(path, variables: dict[str, Variable], attrs: dict) -> None:
-    from scipy.io import netcdf_file
-
-    with netcdf_file(path, "w", version=2) as file:
-        for name, (dims, values, own) in variables.items():
-            own = dict(own)
-            if values.dtype.kind == "U":
-                values = np.strings.encode(values, "utf-8")
-                width = values.dtype.itemsize
-                values = values[..., None].view("S1")
-                dims, own["_Encoding"] = (*dims, f"string{width}"), "utf-8"
-            else:
-                values = _netcdf3(name, values)
-            for dim, size in zip(dims, values.shape, strict=True):
-                if not size:  # (0 says that an axis grows, only the first may)
-                    raise ValueError(
-                        f"{dim}: NetCDF 3 has no axis without samples; write NetCDF 4"
-                    )
-                if dim not in file.dimensions:
-                    file.createDimension(dim, size)
-            held = file.createVariable(name, values.dtype, dims)
-            held.data[...] = values
-            _set_netcdf3(held, own)
-        _set_netcdf3(file, attrs)
-
-
-def _netcdf3(name: str, values: np.ndarray) -> np.ndarray:
-    """Numbers in a type NetCDF 3 has."""
-    out = values.astype(_NETCDF3.get(values.dtype.name, values.dtype), copy=False)
-    if out is not values and not np.array_equal(out, values):
-        raise ValueError(f"{name}: integers too large for NetCDF 3; write NetCDF 4")
-    return out
-
-
-def _set_netcdf3(held, attrs: dict) -> None:
-    for name, value in attrs.items():
-        if not isinstance(value, str):
-            value = _netcdf3(name, np.atleast_1d(value))
-        setattr(held, name, value)
-
-
 def _read_netcdf4(target) -> tuple[dict[str, Variable], dict]:
     import h5netcdf
 
@@ -280,14 +231,10 @@ def _read(read: Callable, target, name: str) -> tuple[dict[str, Variable], dict]
 
 
 def write_netcdf(
-    patches: Mapping[str, Patch],
-    path,
-    *,
-    attrs: Mapping | None = None,
-    engine: str | None = None,
+    patches: Mapping[str, Patch], path, *, attrs: Mapping | None = None
 ) -> None:
     """
-    Write patches to a NetCDF file, atomically.
+    Write patches to a NetCDF 4 file, atomically.
 
     Parameters
     ----------
@@ -298,14 +245,11 @@ def write_netcdf(
         The file.
     attrs : mapping, optional
         The attrs of the file.
-    engine : {"h5netcdf", "scipy"}, optional
-        What writes it: NetCDF 4 or 3. NetCDF 4 where h5netcdf is installed
-        if None.
 
     Raises
     ------
     ImportError
-        For NetCDF 4 without h5netcdf and h5py.
+        If h5netcdf or h5py is not installed.
     ValueError
         If ``path`` has a compression suffix, or the format cannot hold the
         patches.
@@ -316,16 +260,10 @@ def write_netcdf(
             f"NetCDF files are written uncompressed, not as {dest.name} (NetCDF 4 "
             "compresses variables internally)"
         )
-    if engine is None:
-        engine = "h5netcdf" if _installed("h5netcdf", "h5py") else "scipy"
-    if engine not in ("h5netcdf", "scipy"):
-        raise ValueError(f"engine: must be 'h5netcdf' or 'scipy', got {engine!r}")
-    if engine == "h5netcdf":
-        _require_netcdf4("NetCDF 4")
-    write = _write_netcdf4 if engine == "h5netcdf" else _write_netcdf3
+    _require_netcdf4("writing NetCDF")
     variables = variables_of(patches)
     with replacing(dest) as tmp:
-        write(tmp, variables, dict(attrs or {}))
+        _write_netcdf4(tmp, variables, dict(attrs or {}))
 
 
 # ------------------------------------------------------------------- zarr
@@ -524,7 +462,7 @@ _KINDS = ("velocity_model", "grid")
 _FORMATS = (
     Format(
         name="netcdf",
-        description="NetCDF 3 or 4 (HDF5) grids and 3D velocity models",
+        description="NetCDF 4 (HDF5) grids and 3D velocity models; reads NetCDF 3 too",
         reads=_KINDS,
         writes=_KINDS,
         read=lambda src, kind: _of_kind(*_netcdf_variables(src), kind, src.name),

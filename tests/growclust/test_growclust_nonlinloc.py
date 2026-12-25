@@ -251,8 +251,9 @@ def test_a_three_d_velocity_model_is_refused(tmp_path):
     naming the grids that replace it."""
     ex = load("synthetic3d")
     args, dts = (ex.catalog, ex.inventory), ex.differential_times.assign(cc=1.0)
-    path = tmp_path / "model.nc"
-    sio.write_velocity_model(ex.model, path)
+    path = tmp_path / "m"
+    for wave, grid in zip("PS", ex.model, strict=True):
+        sio.write_grid(grid, tmp_path / f"m.{wave}.mod", "nonlinloc.grid")
     match = "GrowClust supports 1D velocity models only; .*travel_time_grids.*grids="
     for model in (ex.model, path, str(path)):
         with pytest.raises(ValueError, match=match):

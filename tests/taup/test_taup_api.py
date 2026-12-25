@@ -158,9 +158,9 @@ def _grid_path(tmp_path):
         depth=[0.0, 1000.0],
         projection=Projection.from_trans("AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"),
     )
-    path = tmp_path / "grid.nc"
-    sio.write_velocity_model(model, path)
-    return path
+    for wave, grid in zip("PS", model, strict=True):
+        sio.write_grid(grid, tmp_path / f"m.{wave}.mod", "nonlinloc.grid")
+    return tmp_path / "m"
 
 
 def test_layered_model(monkeypatch):

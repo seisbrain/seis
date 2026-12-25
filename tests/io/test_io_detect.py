@@ -29,6 +29,7 @@ from seis.io._format import KINDS
 from seis.io._grid import _header_path
 from seis.warnings import DataSkippedWarning
 
+DATA = Path(__file__).parent / "data"
 VENDOR = Path(__file__).parents[2] / "vendor"
 #: Program files of vendor/: (format, file, kind).
 VENDOR_SAMPLES = (
@@ -49,8 +50,6 @@ def _samples(tmp_path, synthetic) -> list:
     for fmt in ("csv", "parquet"):
         sio.write_stations(stations(), tmp_path / f"s.{fmt}")
         out[fmt] = (tmp_path / f"s.{fmt}", "stations")
-    sio.write_velocity_model(model_3d(), tmp_path / "m.nc")
-    out["netcdf"] = (tmp_path / "m.nc", "velocity_model")
     if _netcdf._installed("zarr"):
         sio.write_velocity_model(model_3d(), tmp_path / "m.zarr")
         out["zarr"] = (tmp_path / "m.zarr", "velocity_model")
@@ -60,8 +59,10 @@ def _samples(tmp_path, synthetic) -> list:
     out["stationxml"] = (tmp_path / "s.xml", "stations")
     sio.write_events(synthetic.catalog, tmp_path / "c.xml")
     out["quakeml"] = (tmp_path / "c.xml", "events")
-    return [(name, path, kind) for name, (path, kind) in out.items()] + [
-        (name, VENDOR / file, kind) for name, file, kind in VENDOR_SAMPLES
+    return [
+        *((name, path, kind) for name, (path, kind) in out.items()),
+        *(("netcdf", DATA / f"model_{v}.nc", "velocity_model") for v in (3, 4)),
+        *((name, VENDOR / file, kind) for name, file, kind in VENDOR_SAMPLES),
     ]
 
 
@@ -94,8 +95,8 @@ def test_explicit_format_wins(tmp_path):
     with pytest.raises(ValueError, match=r"not a CSV table|needs columns"):
         sio.read_stations(tmp_path / "s.csv")
     # names and aliases are case-insensitive
-    sio.write_grid(time_grid(), tmp_path / "g.nc", file_format="NC")
-    [g] = sio.read_grid(tmp_path / "g.nc", "NetCDF")
+    sio.write_grid(time_grid(), tmp_path / "g", file_format="NLLOC_GRID")
+    [g] = sio.read_grid(tmp_path / "g", "NonLinLoc.Grid")
     assert g.attrs["grid_type"] == "TIME"
 
 
@@ -230,7 +231,7 @@ def test_extension_shared_by_formats_falls_back_to_content(tmp_path):
 
 
 def test_options_are_checked(tmp_path):
-    sio.write_grid(time_grid(), tmp_path / "g.nc")
+    (tmp_path / "g.nc").touch()
     with pytest.raises(
         TypeError, match=r"g\.nc is read as netcdf, which takes no phase"
     ):

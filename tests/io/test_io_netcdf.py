@@ -28,6 +28,8 @@ FORMATS = [
     pytest.param("z", marks=needs_zarr),
 ]
 formats = pytest.mark.parametrize("fmt", FORMATS)
+#: (NetCDF 3 is only read.)
+written = pytest.mark.parametrize("fmt", FORMATS[1:])
 
 
 def stored(name: str, fmt: str, tmp_path: Path) -> Path:
@@ -48,8 +50,7 @@ def write(patches, fmt: str, tmp_path: Path, attrs=None) -> Path:
     if fmt == "z":
         _netcdf.write_zarr(patches, tmp_path / "new.zarr", attrs=attrs)
         return tmp_path / "new.zarr"
-    engine = {"3": "scipy", "4": "h5netcdf"}[fmt]
-    _netcdf.write_netcdf(patches, tmp_path / "new.nc", attrs=attrs, engine=engine)
+    _netcdf.write_netcdf(patches, tmp_path / "new.nc", attrs=attrs)
     return tmp_path / "new.nc"
 
 
@@ -93,6 +94,8 @@ def test_packed_angles_keep_every_bit(fmt, tmp_path):
     np.testing.assert_array_equal(patches["angles"].data.view(np.uint32).ravel(), words)
     assert patches["time"].attrs["source"] == (1000.0, 2000.0, 3000.0)
     assert attrs["station"] == "XX_B_"
+    if fmt == "3":
+        return
     again, _ = read(write(patches, fmt, tmp_path))
     np.testing.assert_array_equal(again["angles"].data.view(np.uint32).ravel(), words)
 
@@ -145,6 +148,8 @@ def test_xarray_and_seis_read_the_same(name, fmt, tmp_path):
     theirs, their_attrs = through_xarray(path)
     same(patches, theirs)
     assert attrs == their_attrs
+    if fmt == "3":
+        return
     new = write(patches, fmt, tmp_path, attrs)
     same(patches, read(new)[0])
     assert read(new)[1] == attrs
@@ -166,17 +171,7 @@ def test_netcdf_from_bytes_and_compressed(tmp_path):
         same(want, read(io.BytesIO(gzip.compress(content)))[0])
 
 
-def test_the_default_format(tmp_path, monkeypatch):
-    path = tmp_path / "p.nc"
-    _netcdf.write_netcdf({"a": patch()}, path)
-    assert path.read_bytes().startswith(b"\x89HDF" if HAS_HDF5 else b"CDF")
-    monkeypatch.setattr(_netcdf, "_installed", lambda *modules: False)
-    _netcdf.write_netcdf({"a": patch()}, path)  # replaces the file
-    assert path.read_bytes().startswith(b"CDF")
-    same({"a": patch()}, read(path)[0])
-
-
-@formats
+@written
 def test_what_a_file_cannot_hold(fmt, tmp_path):
     for bad, message in [
         ({"a": patch(np.zeros(3, complex))}, "a: these files hold numbers"),
@@ -191,36 +186,21 @@ def test_what_a_file_cannot_hold(fmt, tmp_path):
     bare = seis.Patch(
         np.zeros((2, 3)), {}, ("y", "x"), {"none": None, "names": ["a", "b"]}
     )
-    if fmt == "3":
-        bare = seis.Patch(bare.data, {}, bare.dims, {"none": None})
     [got] = read(write({"a": bare}, fmt, tmp_path))[0].values()
     assert got == bare and "none" not in got.attrs
-    assert got.attrs.get("names") == bare.attrs.get("names")
+    assert got.attrs["names"] == bare.attrs["names"]
 
 
-def test_integers_in_netcdf3(tmp_path):
-    [got] = read(write({"a": patch(np.array([1, 2, -3]))}, "3", tmp_path))[0].values()
-    assert got.data.dtype == np.int32 and got.data.tolist() == [1, 2, -3]
-    with pytest.raises(ValueError, match="too large for NetCDF 3"):
-        write({"a": patch(np.array([1, 2, 2**40]))}, "3", tmp_path)
-
-
-@formats
+@written
 def test_axes_without_samples(fmt, tmp_path):
     full = seis.Patch(
         np.ones((2, 3)), {"x": [0.0, 1.0], "y": [0.0, 1.0, 2.0]}, ("x", "y")
     )
     for axes in ({"x": (0, 0)}, {"y": (0, 0)}, {"x": (0, 0), "y": (0, 0)}):
         empty = full.select(**axes, samples=True)
-        if fmt == "3":
-            message = f"{min(axes)}: NetCDF 3 has no axis without samples; write NetCDF"
-            with pytest.raises(ValueError, match=message):
-                write({"a": empty}, fmt, tmp_path)
-            assert not list(tmp_path.iterdir())
-        else:
-            path = write({"a": empty}, fmt, tmp_path)
-            same({"a": empty}, read(path)[0])
-            shutil.rmtree(path) if path.is_dir() else path.unlink()
+        path = write({"a": empty}, fmt, tmp_path)
+        same({"a": empty}, read(path)[0])
+        shutil.rmtree(path) if path.is_dir() else path.unlink()
 
 
 def test_a_netcdf3_axis_that_grows_may_be_empty(tmp_path):
@@ -333,8 +313,6 @@ def test_bad_files_and_places(tmp_path):
         _netcdf.write_netcdf({"a": patch()}, tmp_path / "a.nc.gz")
     with pytest.raises(TypeError, match="written to a path"):
         _netcdf.write_netcdf({"a": patch()}, io.BytesIO())
-    with pytest.raises(ValueError, match="engine: must be"):
-        _netcdf.write_netcdf({"a": patch()}, tmp_path / "a.nc", engine="netcdf4")
     assert not list(tmp_path.iterdir())
 
 
@@ -353,7 +331,7 @@ def test_missing_libraries_are_named(tmp_path, monkeypatch):
     monkeypatch.setattr(_netcdf, "_installed", lambda *modules: False)
     calls = [
         lambda: read(b"\x89HDF\r\n\x1a\n" + bytes(100)),
-        lambda: _netcdf.write_netcdf({"a": patch()}, tmp_path / "a", engine="h5netcdf"),
+        lambda: _netcdf.write_netcdf({"a": patch()}, tmp_path / "a"),
     ]
     for call in calls:
         with pytest.raises(ImportError, match=r"h5netcdf and h5py.*seis\[io\]"):

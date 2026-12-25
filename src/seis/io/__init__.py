@@ -54,8 +54,8 @@ Event ids. Formats whose event ids are integers (HypoDD's and
 GrowClust's) never number events when written: `number_events()`
 numbers the events of tables first and returns the mapping.
 
-NetCDF 4 (HDF5) and zarr need the optional extra ``pip install
-'seis[io]'`` (h5netcdf, h5py and zarr); NetCDF 3 needs nothing more.
+NetCDF and zarr need the optional extra ``pip install 'seis[io]'``
+(h5netcdf, h5py and zarr), but for reading NetCDF 3 files.
 """
 
 from typing import TYPE_CHECKING

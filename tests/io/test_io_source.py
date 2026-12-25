@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from io_helpers import stations, time_grid
+from io_helpers import stations
 from seis._seis import common as _common
 
 import seis.io as sio
@@ -165,8 +165,6 @@ def test_library_writers_replace_atomically(tmp_path):
     (store / "keep").write_bytes(b"1")
     with pytest.raises(IsADirectoryError), _source.replacing(store):
         pass
-    with pytest.raises(IsADirectoryError):
-        sio.write_grid(time_grid(), store, file_format="netcdf")
     assert [p.name for p in store.iterdir()] == ["keep"]
 
 

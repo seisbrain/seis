@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from io_helpers import needs_hdf5
 from shared import assert_same_grids, layers_dataset, make_synthetic
 
 import seis.associate.octo as octo
@@ -47,8 +48,9 @@ def files(tmp_path_factory) -> dict[str, Path]:
     out = {"csv": folder / "model.csv", "nc": folder / "model.nc"}
     sio.write_velocity_model(model, out["csv"])
     layers_dataset(model).to_netcdf(out["nc"], engine="scipy")
-    out["3d"] = folder / "model3d.nc"
-    sio.write_velocity_model(_model_3d(model), out["3d"])
+    out["3d"] = folder / "m"
+    for wave, grid in zip("PS", _model_3d(model), strict=True):
+        sio.write_grid(grid, folder / f"m.{wave}.mod", "nonlinloc.grid")
     return out
 
 
@@ -181,14 +183,14 @@ def test_nonlinloc(files, tmp_path):
         assert_same_grids(grids, again)
 
 
+@needs_hdf5
 def test_nonlinloc_model_grids(files, tmp_path):
     """A 3D model from NetCDF or from NonLinLoc model grids."""
     ds = dataset()
     model = sio.read_velocity_model(files["3d"])
-    for wave, grid in zip("PS", model, strict=True):
-        sio.write_grid(grid, tmp_path / f"m.{wave}.mod", "nonlinloc.grid")
+    sio.write_velocity_model(model, tmp_path / "m.nc")
     stations = ds.inventory.select(station="S00*")
-    for path in (files["3d"], tmp_path / "m"):
+    for path in (files["3d"], tmp_path / "m.nc"):
         got = nll.travel_time_grids(stations, path)
         want = nll.travel_time_grids(stations, model)
         assert len(got)

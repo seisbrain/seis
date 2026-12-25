@@ -9,8 +9,8 @@ use common::{Bytes, small_config};
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array3;
 use seis_growclust::{
-    DiffTimes, Events, GridKind, GridValues, GrowClust3DOptions, Projection,
-    StationGrids, Stations, TravelTimeGrid, relocate_3d,
+    DiffTimes, Events, GridKind, GridValues, GrowClust3DOptions, Projection, StationGrids,
+    Stations, TravelTimeGrid, relocate_3d,
 };
 
 fuzz_target!(|data: &[u8]| {

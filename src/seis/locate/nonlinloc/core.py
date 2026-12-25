@@ -522,7 +522,8 @@ def _check_sources(pairs, receivers: pd.DataFrame, projection, labels) -> None:
         if off > 1.0:
             raise ValueError(
                 f"grids: those of station {label} are of a place {off:.0f} m from "
-                "that of its picks: compute them for the channels with picks alone"
+                "that of its picks: compute them again, for the channels with picks "
+                "alone"
             )
 
 
@@ -720,7 +721,7 @@ def locate(
     depth_max : float, optional
         Bottom of the search (m below sea level). Without it 40000, or that of
         the ``grids`` or the 3D model. The travel times in a 1D model take in its
-        deeper layers too, to 40000: for rays below that, compute the ``grids``.
+        deeper layers too.
     pick_uncertainty : float, default 0.05
         For picks without one (or of 0), P and S: their standard deviation (s).
     model_uncertainty : sequence of float, default (0.02, 0.05, 2.0)
@@ -1112,8 +1113,9 @@ def _locate(
         top = math.floor(az.min() / grid_spacing) * grid_spacing - grid_spacing
         deepest = origin[2] + (shape[2] - 1) * sp[2]
         if volume is None:
-            # (a first arrival can run below the search, along a deeper layer)
-            deepest = max(deepest, min(model.to_frame().iloc[-1, 0], 40000.0))
+            # (a first arrival can run below the search, along a layer that is less
+            # deep than the stations are far)
+            deepest = max(deepest, min(model.to_frame().iloc[-1, 0], reach))
         computed = _travel_time_grids(
             receivers,
             model,

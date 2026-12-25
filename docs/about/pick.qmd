@@ -146,7 +146,7 @@ the `p_up` and `p_down` of `polarity`; the denominator makes $p_+ + p_- = 1$ exa
 
 ## How it was made
 
-The Rust crate `seis-pick` translates both originals into double precision; traces run in parallel, with results identical for any number of threads. Windows given in seconds become samples by rounding, except in AR-AIC, which truncates as `arpicker.c` does, and FilterPicker, which rounds as filterpicker 1.1.0's `_sec2sample` does.
+The Rust crate `seis-pick` translates both originals into double precision; traces run in parallel, with results identical for any number of threads. Windows given in seconds become samples by rounding, except in AR-AIC, which truncates as `arpicker.c` does, and FilterPicker, which rounds as filterpicker 1.1.0's `_sec2sample` does. `sta` must have fewer samples than `lta`.
 
 ## Validation
 

@@ -146,7 +146,7 @@ To see a fit on its spectrum, scale the shape of `source.source_spectrum` to the
 ```{python}
 #| fig-alt: "The displacement spectrum of one station and the fitted curve, which follows it from the flat level at low frequencies past the corner."
 fit = fits.iloc[0]
-observed = combined.select(event_id=fit.event_id, station=fit.station)
+observed = combined.select(**fit[keys])  # its event and channel
 shape = source.source_spectrum(frequency, fit.mw, fit.fc, fit.t_star) - fit.mw
 fig, ax = plt.subplots(figsize=(6, 3.2), layout="constrained")
 ax.loglog(frequency, observed.data[0], label=f"{fit.event_id}, {fit.station}")

@@ -535,7 +535,7 @@ def _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre):
     a, other = ("an", "P") if phase == "S" else ("a", "S")
     _warn.skip_events(
         f"without {a} {phase} pick (phase={other!r} takes {other} picks)",
-        refs.index[~refs.index.isin(picked)],
+        refs.index if picked.empty else [],
     )
     origin_ns = refs["time"].to_numpy().astype("datetime64[ns]").view(np.int64)
     origin_of = dict(zip(refs.index, origin_ns, strict=True))
@@ -598,8 +598,8 @@ def spectra(
     Parameters
     ----------
     catalog : path, Catalog, Event, EventTables or pandas.DataFrame
-        Events with picks. One without a pick of ``phase`` is left out with a
-        warning.
+        Events with picks. One without a pick of ``phase`` is left out, with a
+        warning if all are.
     waveforms : Patch, Spool or obspy.Stream
         Ground motion, the response removed with corners outside ``frequency_min`` to
         ``frequency_max``: anything that `seis.spool()` reads. Select the components to

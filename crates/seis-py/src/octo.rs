@@ -265,20 +265,22 @@ impl PyModel {
     }
 
     /// One table per station (by station row), each with the station
-    /// ``n_padding`` nodes below its top; the cutoff is in m.
+    /// ``n_padding`` nodes below its top; cutoffs are epicentral (m).
     #[staticmethod]
-    #[pyo3(signature = (tables, n_padding, tolerance, *, association_cutoff_distance=None))]
+    #[pyo3(signature = (tables, n_padding, tolerance, *, association_cutoff_distance=None, location_cutoff_distance=None))]
     fn station_tables(
         tables: Vec<PyRef<'_, PyTable>>,
         n_padding: u32,
         tolerance: f64,
         association_cutoff_distance: Option<f64>,
+        location_cutoff_distance: Option<f64>,
     ) -> PyResult<Self> {
         let s = StationTables {
             tables: tables.iter().map(|t| t.0.clone()).collect(),
             n_padding,
             tolerance,
             association_cutoff_distance: cutoff(association_cutoff_distance),
+            location_cutoff_distance: cutoff(location_cutoff_distance),
         }
         .checked()
         .map_err(value_error)?;

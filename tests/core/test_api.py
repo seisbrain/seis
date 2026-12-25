@@ -31,7 +31,6 @@ from seis.examples import DEFAULT_MODEL as MODEL
 #: besides the parameters without a default.
 PROGRAMS = {
     "seis.associate.octo.associate": ("octo.DEFAULTS", {"velocity_model": MODEL}),
-    "seis.associate.octo.station_tables": (None, {"velocity_model": MODEL}),
     "seis.associate.real.associate": (
         "real.DEFAULTS",
         {"velocity_model": MODEL, "search_radius": 4e4},

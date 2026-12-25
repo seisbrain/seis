@@ -247,7 +247,7 @@ def test_a_network_that_is_not_known():
 
 
 def test_which_window_is_not_known():
-    """One of two windows of a channel over both: it could be either."""
+    """One of two records of a channel over both: it could be either."""
     ids = ["XX.A..HHZ"]
     at = {"reference_time": START}
     both = [patch(pulse(10, h), ids) for h in (1, 2)]
@@ -257,6 +257,51 @@ def test_which_window_is_not_known():
     assert len(ax.lines) == 2
     viz.records(both, ax=ax, **at)
     assert [line.get_ydata()[0] for line in ax.lines] == [0, 1, 0, 1]
+
+
+def test_a_window_goes_over_that_of_its_event():
+    """Whatever the order, and one alone."""
+    record = patch(pulse(100, 1.0, 400) + pulse(305, 1.0, 400), ["XX.A..HHZ"])
+    at = picks(("XX", "A", "P", 10.0), ("XX", "A", "P", 30.0))
+    windows = wf.trim_to(record, at.assign(event_id=["one", "two"]), pre=1, post=2)
+    ax = viz.records(windows, reference_time="reference_time")
+    want = [line.get_xydata() for line in ax.lines]
+    viz.records([windows[1], windows[0]], reference_time="reference_time", ax=ax)
+    viz.records(windows[1], reference_time="reference_time", ax=ax)
+    for line, k in zip(ax.lines[2:], (1, 0, 1), strict=True):
+        np.testing.assert_allclose(line.get_xydata(), want[k])
+    assert names(ax) == ["XX.A..HHZ"] * 2
+
+
+def test_two_calls_with_synthetics():
+    """Each has its own colour and name, and a phase is named once."""
+    at, made = picks(("XX", "A", "P", 2.0)), patch(pulse(20, 8.0), ["XX.A..BXZ"])
+    ax = viz.records(ONE, at, synthetics=made, label="one")
+    viz.records(ONE, at, synthetics=made, label="two", ax=ax)
+    assert legend(ax) == ["one, synthetics", "one", "P", "two, synthetics", "two"]
+    thin = [line for line in ax.lines if line.get_linewidth() < 1]
+    assert thin[0].get_color() != thin[1].get_color()
+    assert thin[0].get_linestyle() != thin[1].get_linestyle()
+
+
+def test_axes_that_share_their_times():
+    """One ruler can't have the time of day and seconds."""
+    top, below = plt.subplots(2, 1, sharex=True)[1]
+    viz.records(ONE, ax=top)
+    with pytest.raises(ValueError, match="ax: shares its times with axes of"):
+        viz.records(ONE, reference_time=START, ax=below)
+    viz.records(ONE, ax=below)
+
+
+def test_a_cleared_neighbour():
+    """The rows of the other axes stay where they are."""
+    left, right = plt.subplots(1, 2, sharey=True)[1]
+    viz.records(patch(np.ones(101), ["XX.A..HHZ"]), ax=left)
+    viz.records(patch(np.ones(101), ["XX.B..HHZ"]), ax=right)
+    left.clear()
+    viz.records(patch(np.ones(101), ["XX.C..HHZ"]), ax=left)
+    assert left.lines[0].get_ydata()[0] == 1.55 or left.lines[0].get_ydata()[0] == 2.55
+    assert set(names(left)) == {"XX.B..HHZ", "XX.C..HHZ"}
 
 
 def test_axes_that_share_their_rows():
@@ -353,7 +398,25 @@ def test_a_gap_in_a_curve():
 def test_a_mode_that_is_not_known():
     """Its curve is drawn too."""
     ax = viz.dispersion(curves(mode=[0, 0, np.nan, np.nan]))
-    assert len(ax.lines) == 2
+    assert legend(ax) == ["Rayleigh group", "Rayleigh phase mode 0"]
+
+
+def test_gaps_in_what_a_model_predicts():
+    """Also of columns that hold missing values as pandas has them."""
+    predicted = pd.array([3010, None, 3210], dtype="Int64")
+    table = pd.DataFrame(
+        {
+            "wave": "love",
+            "velocity_type": "phase",
+            "period": [1.0, 2.0, 3.0],
+            "velocity": np.array([3000.0, np.nan, 3200.0], dtype=object),
+            "predicted": predicted,
+        }
+    )
+    drawn, fitted = viz.dispersion(table).lines
+    np.testing.assert_allclose(drawn.get_ydata(), [3.0, np.nan, 3.2])
+    np.testing.assert_allclose(fitted.get_ydata(), [3.01, np.nan, 3.21])
+    assert fitted.get_markevery() == [0, 2]
 
 
 def test_curves_against_frequency():
@@ -501,11 +564,22 @@ def test_the_unit_of_the_motion(channel, output, unit):
 @pytest.mark.parametrize(
     ("given", "per"), [("NM/S", "m/s"), ("cm/s**2", "m/s²"), ("PA", "PA")]
 )
-def test_the_unit_that_the_instrument_takes(channel, given, per, monkeypatch):
+def test_the_unit_that_the_instrument_takes(given, per, tmp_path):
     """A response is of m, m/s or m/s², also where the metadata have nm/s."""
-    monkeypatch.setattr(type(channel), "input_units", given)
+    inv = obspy.read_inventory().select(station="RJOB", channel="EHZ")
+    for one in (
+        channel for network in inv for station in network for channel in station
+    ):
+        one.response.response_stages[0].input_units = given
+        one.response.instrument_sensitivity.input_units = given
+    inv.write(tmp_path / "one.xml", "STATIONXML")
+    of = seis.read_inventory(tmp_path / "one.xml")
+    channel = of.get_response("BW.RJOB..EHZ", "2009-08-24")
     ax = viz.response(channel, output="DEF")
     assert ax.get_ylabel() == f"Amplitude (counts per {per})"
+    motion = {"m/s": "VEL", "m/s²": "ACC"}.get(per, "DEF")
+    want = np.abs(channel.spectrum(ax.lines[0].get_xdata(), output=motion))
+    np.testing.assert_allclose(ax.lines[0].get_ydata(), want)
 
 
 def test_the_phase(channel):

@@ -65,17 +65,12 @@ def _check_color(ax: Axes | None, origins: pd.DataFrame, color_by) -> None:
         raise ValueError(
             f"color_by: must be one of the columns {columns}, got {color_by!r}"
         )
-    says = _NAMES.get(color_by, color_by)
-    there = [a.get_ylabel() for a in ax.child_axes if a.get_gid()] if ax else []
-    if any(name != says for name in there):
+    ids = [str(one.get_gid()) for one in ax.child_axes] if ax else []
+    there = [i.removeprefix("seis-bar-") for i in ids if i.startswith("seis-bar-")]
+    if there and there != [color_by]:
         raise ValueError(
             f"color_by: the colours of the axes are of {there[0]!r}, got {color_by!r}"
         )
-
-
-def _drawn(ax: Axes) -> list:
-    """The events that are on the axes, a collection for each call."""
-    return [c for c in ax.collections if str(c.get_gid()).startswith("seis-events-")]
 
 
 def _scatter(ax: Axes, x, y, origins: pd.DataFrame, color_by, label) -> None:
@@ -92,6 +87,8 @@ def _scatter(ax: Axes, x, y, origins: pd.DataFrame, color_by, label) -> None:
     import matplotlib as mpl
 
     values = origins[color_by]
+    if values.dtype.kind == "f":
+        values = values.where(np.isfinite(values))
     if not values.notna().any():  # (nor has a colour bar anything to say)
         _axes.mark(ax, ax.scatter(x, y, color="0.6", **look), "events")
         return
@@ -108,33 +105,31 @@ def _scatter(ax: Axes, x, y, origins: pd.DataFrame, color_by, label) -> None:
     # (an edge, as the darkest colour is not seen on dark paper)
     look |= {"lw": 0.8, "edgecolors": _axes.ink(ax)}
     # (the events of all calls have one scale, and one bar)
-    scale = next((c.norm for c in _drawn(ax) if c.get_array() is not None), None)
-    if scale is not None:
-        scale.vmin = min(scale.vmin, values.min())
-        scale.vmax = max(scale.vmax, values.max())
-    drawn = ax.scatter(
+    there: list[Any] = [
+        c
+        for c in ax.collections
+        if str(c.get_gid()).startswith("seis-events-") and c.get_array() is not None
+    ]
+    scale = there[0].norm if there else None
+    drawn: Any = ax.scatter(
         x, y, c=values, cmap=colors, norm=scale, plotnonfinite=True, **look
     )
+    every = [np.ma.filled(c.get_array(), np.nan) for c in (drawn, *there)]
+    drawn.set_clim(np.nanmin(np.concatenate(every)), np.nanmax(np.concatenate(every)))
     _axes.mark(ax, drawn, "events")
-    if scale is None:
-        _axes.bar(ax, drawn, _NAMES.get(color_by, color_by), **dates)
+    if not there:
+        _axes.bar(ax, drawn, color_by, _NAMES.get(color_by, color_by), **dates)
 
 
-def _middle(ax: Axes | None, tables: list[pd.DataFrame]) -> float:
+def _middle(tables: list[pd.DataFrame]) -> float | None:
     """The longitude that those of a map lie around, within 180 degrees of it, so
-    that they go on past 180 where the map lies across it: that of the events on the
-    axes, else of the ``tables``."""
-    there = [c.get_offsets()[:, 0] for c in _drawn(ax)] if ax else []
-    east = np.concatenate([[], *there])
-    if not len(east):
-        east = np.concatenate([table["longitude"] for table in tables])
-        if len(east) and np.ptp(east) > 180:
-            east = east % 360
-    if not len(east):
-        return 0.0
-    if np.ptp(east) <= 180:
-        return float(np.mean(east))
-    return 180.0 if east.max() > 180 else 0.0
+    that they go on past 180 where the map lies across it; None without a place."""
+    east = np.concatenate([table["longitude"] for table in tables])
+    if len(east) and np.ptp(east) > 180:
+        east = east % 360
+        if np.ptp(east) > 180:  # (all around the world)
+            return 180.0
+    return float(np.mean(east)) if len(east) else None
 
 
 def map_events(
@@ -196,11 +191,15 @@ def map_events(
     _check_color(ax, origins, color_by)
     holds = "a map in degrees"
     if center is None:
-        middle_east = _middle(ax, [t for t in (origins, placed) if t is not None])
+        # (the first call with a place decides it for the axes)
+        known = vars(ax).get("_seis_middle") if ax and _axes.number(ax, "") else None
+        if known is None:
+            known = _middle([t for t in (origins, placed) if t is not None])
+        around_east = known or 0.0
 
         def where(rows):
-            x = (rows["longitude"].to_numpy() - middle_east + 180) % 360 - 180
-            return x + middle_east, rows["latitude"].to_numpy()
+            x = (rows["longitude"].to_numpy() - around_east + 180) % 360 - 180
+            return x + around_east, rows["latitude"].to_numpy()
 
         names = {"xlabel": "Longitude (°)", "ylabel": "Latitude (°)"}
         middle = origins["latitude"].mean() if len(origins) else 0.0
@@ -216,6 +215,8 @@ def map_events(
         names = {"xlabel": "East (km)", "ylabel": "North (km)"}
         aspect = 1.0
     ax = _axes.begin(ax, holds)
+    if center is None:
+        vars(ax)["_seis_middle"] = known
     _scatter(ax, *where(origins), origins, color_by, label)
     if placed is not None:
         ax.plot(*where(placed), "^", mfc="none", mec=_axes.ink(ax), zorder=0.9)
@@ -252,7 +253,7 @@ def section(
     The events between the two ends of the line are drawn, at the distance from its
     start to the point of the line that is closest to them. Depth and distance have one
     scale: `ax.set_aspect("auto")` stretches a flat section. Distances are measured on a
-    flat map around ``start``: up to 2000 km from it they are right within 2 %.
+    flat map around ``start``: over thousands of km they are some per cent off.
 
     Parameters
     ----------
@@ -305,7 +306,7 @@ def section(
     x, y = around.to_xy(origins["latitude"].to_numpy(), origins["longitude"].to_numpy())
     along = (x * line[0] + y * line[1]) / length
     # (an event at an end is on the section, whatever the rounding)
-    near = (along >= -1e-6 * length) & (along <= (1 + 1e-6) * length)
+    near = (along >= -1e-9 * length) & (along <= (1 + 1e-9) * length)
     near &= np.abs(x * line[1] - y * line[0]) / length <= distance_max
     if len(origins) and not near.any():
         _warn_none(0)

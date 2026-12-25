@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections import Counter
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 import numpy as np
@@ -23,6 +24,8 @@ if TYPE_CHECKING:
 
 #: The id of a line of `records()`: the call, the height and the name of its row.
 _ROW = re.compile(r"seis-records-(\d+)-(\d+)-(.*)")
+#: What the axes hold where the horizontal axis has the time of day.
+_BY_DAY = "records at their times"
 #: Colour and line style of the picks of a phase.
 _PICKS = {"P": ("C0", "-"), "S": ("C1", "--"), "other": ("C2", ":")}
 
@@ -81,17 +84,19 @@ def _heights(ax: Axes, names: list[str]) -> tuple[list[int], int]:
     ]
     calls = 1 + max((int(call) for one, call, *_ in drawn if one is ax), default=-1)
     there = dict(sorted({(int(height), name) for _, _, height, name in drawn}))
-    for name in dict.fromkeys(n for n in names if n in there.values()):
-        old, new = list(there.values()).count(name), names.count(name)
-        if old != new:
+    left: dict[str, list[int]] = {}
+    for height, name in there.items():
+        left.setdefault(name, []).append(height)
+    for name, count in Counter(names).items():
+        if name in left and len(left[name]) != count:
             raise ValueError(
-                f"ax: has {old} row(s) of {name}, and the waveforms {new}: which "
-                "belong together is not known; draw all of them, or use other axes"
+                f"ax: has {len(left[name])} row(s) of {name}, and the waveforms "
+                f"{count}: which belong together is not known; draw all of them, or "
+                "use other axes"
             )
-    left, heights = dict(there), []
+    heights = []
     for name in names:
-        height = next((h for h in left if left[h] == name), len(there))
-        left.pop(height, None)
+        height = left[name].pop(0) if name in left else max(there, default=-1) + 1
         there[height] = name
         heights.append(height)
     from matplotlib import rcParams
@@ -101,9 +106,11 @@ def _heights(ax: Axes, names: list[str]) -> tuple[list[int], int]:
     room = ax.get_window_extent().height / ax.figure.dpi * 72.0
     font = FontProperties(size=rcParams["ytick.labelsize"])
     size = 1.2 * font.get_size_in_points()
-    shown = range(0, len(there), math.ceil(len(there) * size / room))
-    ax.set_yticks(shown, [there[height] for height in shown])
-    ax.set_ylim(len(there) - 0.4, -0.6)
+    bottom = max(there) + 1
+    shown = sorted(there)[:: math.ceil(bottom * size / room)]
+    # (after the codes of a row's channel is its event)
+    ax.set_yticks(shown, [there[height].split(" ")[0] for height in shown])
+    ax.set_ylim(bottom - 0.4, -0.6)
     return heights, calls
 
 
@@ -157,16 +164,17 @@ def _read_picks(picks) -> tuple[pd.DataFrame, np.ndarray]:
     return table[usable], np.where(kind == "", "other", kind)[usable]
 
 
-def _draw_picks(ax: Axes, picks, kind, on: list[tuple], axis) -> None:
-    """A mark for each of the ``picks`` at each place that it is ``on``: the row's
-    height, the lane, and which picks are of its station and time."""
-    time = epoch_ns(picks["time"])
+def _draw_picks(ax: Axes, time, kind, on: list[tuple], axis) -> None:
+    """A mark for each pick, of its ``time`` (ns) and ``kind``, at each place that it
+    is ``on``: the row's height, the lane, and which picks are of its station and
+    time."""
+    named = ax.get_legend_handles_labels()[1]
     for phase, (color, style) in _PICKS.items():
         x, y = [], []
         for height, k, of_lane in on:
-            here = of_lane & (kind == phase)
+            here = of_lane[kind[of_lane] == phase]
             x.append(axis(time[here], k))
-            y.append(np.full(here.sum(), height))
+            y.append(np.full(len(here), height))
         x, y = np.concatenate(x), np.concatenate(y)
         if len(x):
             # (the onset itself stays free, and large waves lie on the marks)
@@ -176,7 +184,8 @@ def _draw_picks(ax: Axes, picks, kind, on: list[tuple], axis) -> None:
                 "lw": 1.8,
                 "zorder": 1.5,
             }
-            ax.vlines(x, y - 0.46, y - 0.3, label=phase, **look)
+            name = "" if phase in named else phase
+            ax.vlines(x, y - 0.46, y - 0.3, label=name, **look)
             ax.vlines(x, y + 0.3, y + 0.46, **look)
 
 
@@ -221,8 +230,8 @@ def records(
         The name of these records in the legend.
     ax : matplotlib.axes.Axes, optional
         Where to draw; without it, a new figure. A second call on the same axes draws
-        over the rows of the same channels, in another colour and line style; where a
-        channel has several rows, it must have as many, in the same order.
+        over the rows of the same channels, or of the same ``event_id`` where windows
+        have one, in another colour and line style, and on a scale of its own.
     show : bool, default False
         Show the figure on the screen.
 
@@ -249,24 +258,38 @@ def records(
         zeros, name = _zeros(lanes, reference_time)
     rows = _rows(lanes, zeros)
     over = {} if made is None else _pairs(lanes, made)
-    marks = None
+    time = kind = np.empty(0)
+    of_lane = []
     if picks is not None:
-        marks = _read_picks(picks)
-        time = epoch_ns(marks[0]["time"])
-        of_lane = [
-            _of_station("picks", marks[0], lanes, k)
-            & (time >= lanes.start[k])
-            & (time <= lanes.end[k])
-            for k in range(len(lanes))
-        ]
+        table, kind = _read_picks(picks)
+        time = epoch_ns(table["time"])
+        for k in range(len(lanes)):
+            here = _of_station("picks", table, lanes, k)
+            here &= (time >= lanes.start[k]) & (time <= lanes.end[k])
+            of_lane.append(np.flatnonzero(here))
 
     def axis(ns, k):
         """Times (ns) of lane ``k`` as the axis has them."""
         after = np.asarray(ns, dtype=np.int64) - zeros[k]
         return after / 1e9 if name else after.view("M8[ns]")
 
-    names = [lanes.ids[row[0]] for row in rows]
-    holds = f"records in seconds after {name}" if name else "records at their times"
+    # (a window of an event goes over that of the same event)
+    event = lanes.coordinate("event_id")
+    names = [
+        lanes.ids[k] if event[k] is None else f"{lanes.ids[k]} {event[k]}"
+        for k, *_ in rows
+    ]
+    holds = f"records in seconds after {name}" if name else _BY_DAY
+    for one in ax.get_shared_x_axes().get_siblings(ax) if ax else []:
+        there = vars(one).get("_seis_holds", holds)
+        if (
+            one is not ax
+            and _axes.number(one, "records")
+            and (there == _BY_DAY) != (holds == _BY_DAY)
+        ):
+            raise ValueError(
+                f"ax: shares its times with axes of {there}, and this is {holds}"
+            )
     ax = _axes.begin(ax, holds, height=min(1.0 + 0.3 * len(rows), 12.0))
     heights, n = _heights(ax, names)
     color = f"C{n + 3}" if n else _axes.ink(ax)
@@ -276,14 +299,17 @@ def records(
         "ls": _axes.LINES[n % len(_axes.LINES)],
     }
     if over:  # (wide and pale below the synthetics, so that both can be seen)
+        thin = {"color": f"C{n + 3}", "lw": 0.9, "ls": look["ls"]}
         look |= {"lw": 2.5, "alpha": 0.4, "ls": "-"}
     for row, height, code in zip(rows, heights, names, strict=True):
         shown = [lanes.samples(k) for k in row]
         over_row = [(made, k) for k in row if made is not None and k in over]
         shown += [of.samples(j) for of, k in over_row for j in over[k]]
         # (as floats: the lowest integer has no absolute value)
-        sizes = [np.abs(x[np.isfinite(x)].astype(np.float64)) for x in shown]
-        size = 0.45 / (max(x.max(initial=0.0) for x in sizes) or 1.0)
+        ends = [
+            f(x[np.isfinite(x)], initial=0) for x in shown for f in (np.min, np.max)
+        ]
+        size = 0.45 / (max(abs(float(end)) for end in ends) or 1.0)
 
         def draw(of, j, k, look, size=size, height=height):
             """Lane ``j`` of ``of`` in this row, at the times of lane ``k``."""
@@ -295,14 +321,14 @@ def records(
             drawn = draw(lanes, k, k, look)
             drawn.set_gid(f"seis-records-{n}-{height}-{code}")
             for j in over.get(k, ()):
-                made_line = draw(made, j, k, {"color": "C3", "lw": 0.9})
+                made_line = draw(made, j, k, thin)
     drawn.set_label(label)
     if over:
-        made_line.set_label("synthetics")
-    if marks is not None:
+        made_line.set_label("synthetics" if label is None else f"{label}, synthetics")
+    if of_lane:
         lanes_of = zip(rows, heights, strict=True)
         on = [(height, k, of_lane[k]) for row, height in lanes_of for k in row]
-        _draw_picks(ax, *marks, on, axis)
+        _draw_picks(ax, time, kind, on, axis)
     if name:
         ax.set_xlabel(f"Time after {name} (s)")
     else:
@@ -435,11 +461,17 @@ def _draw_curves(ax: Axes, curves: pd.DataFrame, against, label, unit) -> None:
         wave, velocity_type, *mode = cast(tuple, names)
         n = _axes.number(ax, "curve")
         rows = rows.sort_values("period")
+        columns = [c for c in ("velocity", "uncertainty", "predicted") if c in rows]
+        rows = rows[["period", *columns]].astype("Float64").astype(np.float64)
         x = rows["period"].to_numpy()
         x = x if against == "period" else 1.0 / x
         y = rows["velocity"].to_numpy() / unit
         name = " ".join(
-            [str(wave).capitalize(), str(velocity_type), *(f"mode {m}" for m in mode)]
+            [
+                str(wave).capitalize(),
+                str(velocity_type),
+                *(f"mode {m:g}" for m in mode if pd.notna(m)),
+            ]
         )
         name = (
             name if label is None else label if len(groups) == 1 else f"{label}, {name}"
@@ -456,14 +488,19 @@ def _draw_curves(ax: Axes, curves: pd.DataFrame, against, label, unit) -> None:
             }
             drawn = ax.errorbar(x, y, bars, color=color, label=name, **look)[0]
         else:
-            (drawn,) = ax.plot(x, y, line, color=color, label=name)
-            # (a velocity between two that are missing is a point)
-            gap = np.concatenate([[True], np.isnan(y), [True]])
-            if (alone := np.flatnonzero(gap[:-2] & ~gap[1:-1] & gap[2:])).size:
-                drawn.set(marker="o", markersize=4, markevery=alone.tolist())
+            drawn = _line(ax, x, y, line, color=color, label=name)
         _axes.mark(ax, drawn, "curve")
         if "predicted" in rows:
-            ax.plot(x, rows["predicted"].to_numpy() / unit, line, color=color)
+            _line(ax, x, rows["predicted"].to_numpy() / unit, line, color=color)
+
+
+def _line(ax: Axes, x, y, style: str, **look):
+    """A line with gaps where ``y`` is NaN; a value between two gaps is a point."""
+    (drawn,) = ax.plot(x, y, style, **look)
+    gap = np.concatenate([[True], np.isnan(y), [True]])
+    if (alone := np.flatnonzero(gap[:-2] & ~gap[1:-1] & gap[2:])).size:
+        drawn.set(marker="o", markersize=4, markevery=alone.tolist())
+    return drawn
 
 
 # ----------------------------------------------------------------- response

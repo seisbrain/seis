@@ -11,7 +11,7 @@ matplotlib.style.use("data/seis.mplstyle")
 
 `seis.viz` draws catalogs, records, dispersion and instrument responses with [matplotlib](https://matplotlib.org). It needs `pip install 'seis[viz]'`.
 
-Each function draws on one axes and returns it, for what you want to add or change (`ax.set_title(...)`). Without `ax=` it makes a figure; `show=True` puts it on the screen. Two calls on the same axes take different colours, markers and line styles; the axes must be the same, such as their units, `center` or `reference_time`. `label=` names the calls in the legend, which stands beside the axes: make your own figures with `layout="constrained"`, which leaves room for it.
+Each function draws on one axes and returns it, for what you want to add or change (`ax.set_title(...)`). Without `ax=` it makes a figure; `show=True` puts it on the screen. Two calls on the same axes look different, also in grey, and must have the same units, `center` or `reference_time`. `label=` names them in the legend, which mostly stands beside the axes: make your own figures with `layout="constrained"`, which leaves room for it.
 
 ```{python}
 from seis import examples, viz

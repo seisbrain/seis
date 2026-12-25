@@ -34,10 +34,11 @@ def begin(ax: Axes | None, holds: str, height: float = 0.0) -> Axes:
     return ax
 
 
-def bar(ax: Axes, drawn, label: str, **ticks) -> None:
-    """A colour bar of what is ``drawn``, as high as the axes and right of them."""
+def bar(ax: Axes, drawn, of: str, label: str, **ticks) -> None:
+    """A colour bar of what is ``drawn``, as high as the axes and right of them,
+    that knows what the colours are ``of``."""
     beside = ax.inset_axes((1.03, 0.0, 0.04, 1.0))
-    mark(ax, beside, "bar")
+    beside.set_gid(f"seis-bar-{of}")
     ax.figure.colorbar(drawn, cax=beside, label=label, **ticks)
 
 

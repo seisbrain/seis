@@ -81,6 +81,20 @@ def test_a_map_across_180_degrees():
     np.testing.assert_allclose(points(ax, 1)[:, 0], 180.5)
 
 
+def test_a_map_keeps_its_longitudes():
+    """What the first call decides, also one with stations alone."""
+    far = STATIONS.assign(longitude=[179.5, 179.5, -179.5])
+    with pytest.warns(sw.EventSkippedWarning, match="there are none"):
+        ax = viz.map_events(events()[:0], stations=far)
+    np.testing.assert_allclose(ax.lines[0].get_xdata(), [179.5, 180.5])
+    viz.map_events(events(longitude=-179.5), ax=ax)
+    np.testing.assert_allclose(points(ax, 1)[:, 0], 180.5)
+    ax = viz.map_events(events(longitude=-120.0))
+    for call in (1, 2):
+        viz.map_events(events(longitude=[50.0, 55.0, 59.0]), ax=ax)
+        np.testing.assert_allclose(points(ax, call)[:, 0], [50, 55, 59])
+
+
 def test_a_map_of_the_world():
     ax = viz.map_events(events(longitude=[-170.0, 0.0, 170.0]))
     np.testing.assert_allclose(points(ax)[:, 0], [190, 0, 170])
@@ -190,9 +204,30 @@ def test_one_scale_of_colours():
     np.testing.assert_allclose(a[2], b[0])
     (bar,) = ax.child_axes
     np.testing.assert_allclose(bar.get_ylim(), [5, 8])
-    with pytest.raises(ValueError, match=r"color_by: the colours .* 'Depth \(km\)'"):
+    with pytest.raises(ValueError, match=r"color_by: the colours .* 'depth'"):
         viz.map_events(events(), color_by="magnitude", ax=ax)
     assert len(ax.collections) == 2
+
+
+def test_the_scale_does_not_depend_on_the_order():
+    """Also where the first events have one value, for which a bar alone has a wider
+    scale, and with a value that is none."""
+    one = events(magnitude=2.0)
+    more = events(magnitude=[2.1, 2.2, np.inf])
+    for first, second in ((one, more), (more, one)):
+        ax = viz.map_events(first, color_by="magnitude")
+        viz.map_events(second, color_by="magnitude", ax=ax)
+        ax.figure.canvas.draw()
+        assert [c.get_clim() for c in ax.collections] == [(2.0, 2.2)] * 2
+        np.testing.assert_allclose(ax.child_axes[0].get_ylim(), [2.0, 2.2])
+
+
+def test_the_text_of_the_bar_is_the_users():
+    ax = viz.map_events(events(), color_by="depth")
+    ax.child_axes[0].set_ylabel("Tiefe (km)")
+    viz.map_events(events(), color_by="depth", ax=ax)
+    with pytest.raises(ValueError, match=r"color_by: the colours .* 'depth'"):
+        viz.map_events(events(), color_by="time", ax=ax)
 
 
 def test_colours_of_times_are_utc():
@@ -201,6 +236,7 @@ def test_colours_of_times_are_utc():
         ax.figure.canvas.draw()
         first = ax.child_axes[0].get_yticklabels()[0]
         assert first.get_position()[1] == date2num(np.datetime64("2024-01-01"))
+        assert first.get_text() == "Jan-01"  # (midnight, not 19:00 of the day before)
 
 
 @pytest.mark.parametrize("color_by", [None, "depth"])

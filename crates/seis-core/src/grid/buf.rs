@@ -379,13 +379,8 @@ mod tests {
         let a = Array3::from_shape_vec((1, 1, 3), words.to_vec()).unwrap();
         let bytes = encode(&GridValues::F32(a.view()), FloatType::Float);
         let back = decode(&bytes, [1, 1, 3], FloatType::Float).unwrap();
-        let back = back.view();
-        let bits: Vec<u32> = back
-            .as_slice_f32()
-            .unwrap()
-            .iter()
-            .map(|v| v.to_bits())
-            .collect();
+        let GridData::F32(back) = back else { panic!() };
+        let bits: Vec<u32> = back.iter().map(|v| v.to_bits()).collect();
         assert_eq!(bits, words.map(f32::to_bits));
         assert!(decode(&[], [100000, 100000, 100000], FloatType::Double).is_err());
         assert!(decode(&[0, 0, 0], [1, 1, 1], FloatType::Float).is_err());

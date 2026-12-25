@@ -8,9 +8,6 @@
 /// writes it (`degkm`, ten significant digits).
 pub const DEGKM: f64 = 111.194_926_6;
 
-/// Kilometres per degree of Hypoinverse (`111.19`).
-pub const KM_PER_DEG_HYPOINVERSE: f64 = 111.19;
-
 /// Kilometres per degree of HypoDD's ph2dt event separations (`111.195`,
 /// from black-box probes of the binary).
 pub const KM_PER_DEG_HYPODD: f64 = 111.195;
@@ -226,7 +223,6 @@ mod tests {
     fn constants() {
         assert!((DEGKM - std::f64::consts::PI * 6371.0 / 180.0).abs() < 1e-7);
         assert!((KM_PER_DEG_NONLINLOC - 111.19508).abs() < 1e-5);
-        assert_eq!(KM_PER_DEG_HYPOINVERSE, 111.19);
         assert_eq!(KM_PER_DEG_HYPODD, 111.195);
     }
 

@@ -95,12 +95,11 @@ Against exact solutions, in layers, gradients and contrasts of 1:5, the times ar
 
 ## Differences from the original
 
-- **Travel times** match Grid2Time to 1.0% (see above).
 - **Picks at the same time** (times rounded to 0.1 s, for example), of those used, are taken by station and phase; of repeated picks of a station and phase the first listed counts. NLLoc keeps the order of the observation file, and exchanging two lines can then move an event located with `EDT_OT_WT`, by 130 m in depth in one made-up case.
 - **Random draws:** one stream per event (from `seed` and the event's picks, not its resource id), so the same on every run and independent of threads and other events.
 - **NaN** for missing values; failures reported per event and station, not fatal.
 - **Search-grid edge:** a located event whose maximum likelihood is at a side or the bottom of the search volume gives a `SearchEdgeWarning`. As in NLLoc, one on the side itself or the bottom is rejected, one at the top is not. The comment of an origin whose depth is within its own uncertainty of the top, or within `min_node_size`, says that the depth is not resolved.
-- **Events outside the grid:** NLLoc rejects them or places them inside with small uncertainties, and so does seis: of 20 made-up events some 100 km from the network's centre, NLLoc placed 11, a median of 39 km wrong, and seis 10, 41 km wrong, both with a semi-major axis of 7 km. The warning of a rejection names the side of the grid; a `SearchEdgeWarning` names events of which the expectation is within one standard deviation of a side or the bottom; and a `PoorFitWarning` those whose RMS is over 3 times the root mean square of their pick and model errors.
+- **Events outside the grid:** NLLoc rejects them or places them inside with small uncertainties, and so does seis: of 20 made-up events some 100 km from the network's centre, NLLoc placed 11, a median of 39 km wrong, and seis 10, 41 km wrong, both with a semi-major axis of 7 km.
 - **Control files:** text after a statement's values must be a `#` comment (NLLoc ignores any); an `INCLUDE` inside an included file raises (NLLoc loses the rest of the outer control file).
 - **No fixed array limits:** sizes beyond what a computer holds are errors, and several undefined or looping cases are fixed.
 - **Projections:** `TRANS_MERC` uses Krüger's series, exact where the original's series drifts (3 mm at 500 000 m, 0.4 m at 1 000 000 m) and has a domain; degenerate `LAMBERT` cones are refused. NLLoc needs a `TRANS`; without `projection` seis takes `TRANS_MERC WGS-84` about the middle of the stations. `AZIMUTHAL_EQUIDIST` is on a sphere, so its distances are up to 0.7 % too long at the equator, 0.3 % at 40° and 0.3 % too short near the poles.
@@ -120,8 +119,6 @@ The options and settings of `locate` and `travel_time_grids` and the NonLinLoc s
 
 | Option or setting | NonLinLoc statement |
 |---|---|
-| `velocity_model` | `LAYER`, model grid |
-| `grids` | Grid2Time output |
 | `projection` | `TRANS` |
 | `search_grid` | `LOCGRID` |
 | `grid_spacing` | `VGGRID` `dx` |
@@ -143,8 +140,6 @@ The options and settings of `locate` and `travel_time_grids` and the NonLinLoc s
 | `phases` | `VGTYPE` |
 | `depth_min` | `VGGRID` `z_orig` |
 | `grid_mode` | `GTMODE` `GRID2D`/`GRID3D` |
-| `directory` | `GTFILES` |
-| `max_memory` | none |
 
 A catalog has a pick of a station and phase once, so there is nothing to choose for `iRejectDuplicateArrivals`, and a pick that `LOCEXCLUDE` leaves out is a rejected one there.
 

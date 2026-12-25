@@ -98,8 +98,8 @@ def associate(
         How far (m) outside the network events are searched: beyond the
         westernmost, easternmost, southernmost and northernmost station.
     depth_min, depth_max : float, default 0.0 and 40000.0
-        The depths searched (m below sea level, negative above it). Above sea level
-        a layered model has to reach up to ``depth_min``.
+        The depths searched (m below sea level, negative above it). Above the
+        top of a layered model its first layer counts.
     min_picks : int, default 8
         Fewest picks of an event, P and S together.
     min_p_picks, min_s_picks : int, default 3 and 0
@@ -144,8 +144,7 @@ def associate(
         - ``edt_pick_std``, default 1: Standard deviation (s) of the picks. No
           effect unless ``exponential_edt`` is True.
         - ``delta``, default 1000: Spacing (m) of the nodes of the travel-time table
-          that is made of a layered model. Each station has a table of its own where
-          the search starts above a station, from sea level down by more than this.
+          that is made of a layered model.
 
     Returns
     -------
@@ -223,17 +222,16 @@ def run(
     depth = -receiver_elevation(places)
     each("stations: depth", depth, np.isfinite(depth), "must be finite")
     # (waves may come from deeper layers than the search has)
-    deepest = depth_range[1] + 2 * margin
+    extent = (depth_range[0], depth_range[1] + 2 * margin)
     projection, x, y, xlim, ylim, reach = search_area(places, margin)
     if not isinstance(velocity_model, pd.DataFrame):
         model = TravelTimeModel.homogeneous(*velocity_model, **travel)
-    elif _above_stations(_top(velocity_model), depth_range[0], depth, delta):
+    elif depth_range[0] < depth.max():  # one table is wrong above a station
         keys = places["key"]
-        extent = (depth_range[0], deepest)
         tables = station_tables(velocity_model, keys, depth, extent, reach, delta)
         model = tables.model(keys, **travel)
     else:
-        model = _table_model(velocity_model, reach, deepest, delta, travel)
+        model = _table_model(velocity_model, reach, extent, delta, travel)
     if time_before is None:
         time_before = _time_before(model, x, y, depth, xlim, ylim, depth_range)
         time_before += travel["tolerance"]
@@ -288,47 +286,23 @@ def run(
     return T.new_events("octo", origins, prepared.picks, **arrivals)
 
 
-def _top(model: pd.DataFrame) -> float:
-    """The depth (m below sea level) of the top of a model's travel-time table: the
-    model's own, or sea level if the model starts below it."""
-    return min(float(model["depth"].iloc[0]), 0.0)
-
-
 def _table_model(
-    model: pd.DataFrame, reach: float, deepest: float, delta: float, travel: dict
+    model: pd.DataFrame, reach: float, extent: tuple, delta: float, travel: dict
 ) -> TravelTimeModel:
     """
     The travel times of a 1D model in a table, for distances up to ``reach``
-    and depths down to ``deepest`` (m below sea level). It starts at `_top()` and
-    moves the stations to that depth at the model's velocities there.
+    and the depths ``extent`` (m below sea level). It starts at the model's top, or
+    at sea level or the top of ``extent`` if these are higher, and moves the stations
+    to that depth at the model's velocities there.
     """
-    top = _top(model)
+    top = min(float(model["depth"].iloc[0]), 0.0, extent[0])
     return TravelTimeModel.table(
-        eikonal_table(model, delta, reach, deepest - top, top=top),
+        eikonal_table(model, delta, reach, extent[1] - top, top=top),
         datum=top,
         surface_p_velocity=float(velocity_at(model, top, "P")),
         surface_s_velocity=float(velocity_at(model, top, "S")),
         **travel,
     )
-
-
-def _above_stations(
-    datum: float, top: float, station_depth: np.ndarray, delta: float
-) -> bool:
-    """
-    Whether a search that starts at a depth ``top`` (m below sea level) needs a
-    travel-time table for each station: where it starts above one, from sea level
-    down by more than a node of the table (``delta``, m). One table, whose top is at
-    ``datum``, moves every station there, which gives one below it a negative
-    correction, wrong for sources above the station. A ``top`` above the model's is
-    refused.
-    """
-    if top < datum:
-        raise ValueError(
-            f"depth_min = {top:g} m is above the top of the velocity model "
-            f"({datum:g} m below sea level): start the model at depth_min"
-        )
-    return bool((station_depth - top > (0.0 if top < 0 else delta)).any())
 
 
 def _time_before(model, sx, sy, sz, xlim, ylim, depth_range) -> float:

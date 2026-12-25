@@ -23,7 +23,7 @@ use numpy::PyReadonlyArray1;
 use numpy::ndarray::Array1;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
-use seis_real::io::{self, CatalogLine, HypoLine, HypoPhaseLine, TableLine};
+use seis_real::io::{self, CatalogLine, HypoLine, HypoPhaseLine};
 use seis_real::{Config, Model, Phase, Picks, Row, Station, Table, associate as run_associate};
 
 use crate::common::settings::{apply, dump};
@@ -476,14 +476,13 @@ fn parse_picks<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>>
 }
 
 /// REAL's travel-time table as columns (REAL's units: degrees, km, s,
-/// s/degree, s/km) and the phase names ``p_phase`` and ``s_phase``.
+/// s/degree, s/km).
 #[pyfunction]
 fn parse_table<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
     // Every column is built, and the lines freed, without the GIL.
-    let built = detach_with(py, |u| {
+    let built = detach(py, || {
         io::parse_table(text).map(|t| {
-            let col = |f: fn(&Row) -> f64| t.iter().map(|l| f(&l.row)).collect::<Vec<f64>>();
-            let [p_phase, s_phase] = u.fields(&t, [|l: &TableLine| &l.p_phase, |l| &l.s_phase]);
+            let col = |f: fn(&Row) -> f64| t.iter().map(f).collect::<Vec<f64>>();
             let mut b = Built::default();
             b.add("distance", col(|r| r.distance))
                 .add("depth", col(|r| r.depth))
@@ -492,9 +491,7 @@ fn parse_table<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>>
                 .add("p_ray_parameter", col(|r| r.p_ray_parameter))
                 .add("s_ray_parameter", col(|r| r.s_ray_parameter))
                 .add("p_vertical_slowness", col(|r| r.p_vertical_slowness))
-                .add("s_vertical_slowness", col(|r| r.s_vertical_slowness))
-                .add("p_phase", p_phase)
-                .add("s_phase", s_phase);
+                .add("s_vertical_slowness", col(|r| r.s_vertical_slowness));
             b
         })
     })?

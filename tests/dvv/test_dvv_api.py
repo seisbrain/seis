@@ -131,7 +131,7 @@ def test_the_settings_are_those_of_the_methods():
     for method in CALLS:
         for name in dvv.SETTINGS.keys() - _dvv.DEFAULTS[method].keys():
             with pytest.raises(ValueError, match=f"no '{name}'; there are"):
-                run(method, None, None, settings={name: 1})
+                run(method, None, None, settings={name: 7})
 
 
 @every_method

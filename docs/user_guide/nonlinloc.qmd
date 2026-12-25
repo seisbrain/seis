@@ -250,30 +250,6 @@ Details: [Differences from the original](../about/nonlinloc.qmd#differences-from
 
 ## Settings {#settings}
 
-Lengths are in m, times in s. The names are NonLinLoc's, but for the last seven. `travel_time_grids` takes the last three.
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `method` | EDT_OT_WT | `"EDT"`, `"EDT_OT_WT"`, `"EDT_OT_WT_ML"` or `"GAU_ANALYTIC"`. The EDT methods hardly notice a few wrong picks; `"GAU_ANALYTIC"` does: with one pick of 28 wrong by 2 s, its 68 % ellipse held 13 % of 60 epicentres. |
-| `sigma_time` | 0.2 | One error (s) for all travel times, for `"GAU_ANALYTIC"` alone, which takes it in place of `model_uncertainty`. |
-| `corr_len` | 0 | Stations closer together than about this distance (m) count less, as their errors are alike. 0: every station counts by itself. |
-| `init_num_cells` | (10, 10, 5) | Cells of the search volume in x, y and depth with which the search begins. |
-| `min_node_size` | 10 | Cells with a side shorter than this (m) are not divided further. |
-| `max_num_nodes` | 20000 | The search ends after this many cells. |
-| `stop_on_min_node_size` | True | The search ends as soon as the most probable cell has reached `min_node_size`. `False`: it goes on with the others, to `max_num_nodes`. |
-| `num_scatter` | 1000 | Samples of the probability, from which the uncertainties come. With fewer than 4 they come from the cells of the search, and there is no `time_uncertainty`. |
-| `max_num_phases` | 2000 | Most picks of an event that are used. |
-| `min_num_s_phases` | 0 | Fewest S picks that locate an event. |
-| `max_dist_sta_grid` | inf | Stations farther than this (m) from the middle of the search volume do not count. |
-| `min_dist_sta_grid` | 0 | Stations nearer than this (m) to the middle of the search volume do not count. |
-| `seed` | 0 | Seed of the samples. |
-| `phase_ids` | (('P', ('P', 'p', 'Pn', 'Pg')), ('S', ('S', 's', 'Sn', 'Sg'))) | The phase codes that count as P and as S. |
-| `search_grid` | None | `(shape, origin, spacing)` of the search volume, x, y and depth in the projection, in place of `margin`, `depth_max` and `search_spacing`. |
-| `search_spacing` | 1000 | The top of the search is one to two of these (m) above the highest station. |
-| `projection` | None | Map projection of the search, such as `"LAMBERT WGS-84 35.0 -117.0 34.0 36.0 0.0"`. Without it, that of the grids or 3D model, or a transverse Mercator map about the middle of the stations: within 300 km of there its distances are good to 0.15 %, but 1000 km east or west of it they are 1.4 % too long. |
-| `grid_mode` | 2D | `"3D"` computes the grids of a layered model by x, y and depth, as those of a 3D model, instead of by distance and depth. For `travel_time_grids` alone. |
-| `max_memory` | 2147483648 | Memory (bytes) for working on stations at the same time; at least one is always worked on, and the finished grids come on top. For `travel_time_grids` alone. |
-
-: Settings, with their defaults (`nll.SETTINGS`) {tbl-colwidths="[20,22,58]"}
+The API reference of [`nll.locate`](../reference/locate.nonlinloc.locate.qmd), [`nll.location_samples`](../reference/locate.nonlinloc.location_samples.qmd) and [`nll.travel_time_grids`](../reference/locate.nonlinloc.travel_time_grids.qmd) says what each of their settings does, with its default and unit. Give only those you change, or a copy of `nll.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
 
 ## References

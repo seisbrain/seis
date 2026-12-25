@@ -1147,7 +1147,7 @@ def test_invalid_arguments(dataset):
         (models, dict(settings={"prob_max": np.nan}), "prob_max"),
         (models, dict(settings={"dep2": -5000.0}), "depth"),
         (models, dict(settings={"nmc": 5}), "no 'nmc'; there are dang, nmax0"),
-        (models, dict(settings={"sazi": 5.0}), "'sazi' has no effect with a vel"),
+        (models, dict(settings={"sazi": 6.0}), "'sazi' has no effect with a vel"),
         (models, dict(settings={"sthe": 5.0}), "'sthe' has no effect with a vel"),
         ((), dict(settings={"dep2": 5e4}), "'dep2' has no effect with the rays"),
         (models, dict(settings={"qbadfac": 0.2}), "'qbadfac' .* polarities alone"),
@@ -1162,7 +1162,7 @@ def test_invalid_arguments(dataset):
             "takes no column p, only event_id, ",
         ),
         (models, dict(depth_uncertainty=5e3, n_trials=1), "no effect with n_trials 1"),
-        ((), dict(settings={"sazi": 5.0}, n_trials=1), "'sazi' .* n_trials 1"),
+        ((), dict(settings={"sazi": 6.0}, n_trials=1), "'sazi' .* n_trials 1"),
         ((), dict(settings={"sthe": 5.0}, n_trials=1), "'sthe' .* n_trials 1"),
         *(
             ((), {name: None}, f"^{name}: must be given, got None")
@@ -1435,3 +1435,118 @@ def test_narrow_rings_are_in_the_comment():
     first, second, third, last = _ring_notes(out)
     assert "a ring from 27 to 35 deg from the vertical" in first
     assert second == third == "" and "from 40 to 40 deg" in last
+
+
+KINDS = {"obspy": to_catalog, "pydantic": T.to_pydantic, "tables": to_tables}
+RAY = ["azimuth", "takeoff_angle"]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_arrivals_without_a_ray_get_that_of_hash(dataset, with_arrivals, kind):
+    """
+    The arrivals lose some or all of their known rays: HASH's own, traced from
+    its table of takeoff angles, take the place of what is missing (within 1.5
+    degrees, as in `test_takeoff_table()`), and nothing else changes.
+    """
+    known = to_tables(with_arrivals.catalog)
+    arrivals, picks = known.arrivals, known.picks
+    arrivals[RAY] = np.nan
+    # Rays of the catalog, whole or half, which HASH traces otherwise.
+    arrivals.loc[0, RAY] = [1.0, 2.0]
+    arrivals.loc[1, "azimuth"] = 3.0
+    arrivals.loc[2, "takeoff_angle"] = 4.0
+    # Arrivals that HASH does not use: without a polarity, of another origin.
+    picks.loc[picks["resource_id"] == arrivals.loc[5, "pick_id"], "polarity"] = ""
+    other = known.origins.iloc[:1].assign(
+        resource_id="smi:local/other", preferred=False
+    )
+    theirs = arrivals.iloc[[7]].assign(
+        origin_id="smi:local/other", resource_id="smi:local/arrival"
+    )
+    # A second arrival of the pick of the first one, whose ray HASH traces too.
+    twin = arrivals.iloc[[0]].assign(
+        azimuth=np.nan, takeoff_angle=np.nan, resource_id="smi:local/twin"
+    )
+    given = known.replace(
+        picks=picks,
+        origins=pd.concat([other, known.origins], ignore_index=True),
+        arrivals=pd.concat([twin, arrivals, theirs], ignore_index=True),
+    )
+    source = KINDS[kind](given)
+    before = to_tables(source)
+    args = (dataset.inventory, dataset.model)
+    out = focal_mechanisms(source, *args, n_trials=5)
+    assert type(out) is type(source)
+    for name, table in to_tables(source).as_dict().items():
+        pd.testing.assert_frame_equal(table, before.as_dict()[name])
+
+    old, new = before.arrivals, to_tables(out).arrivals
+    pd.testing.assert_frame_equal(new.drop(columns=RAY), old.drop(columns=RAY))
+    key = ["event_id", "origin_id", "resource_id"]
+    rays = known.arrivals[[*key, *RAY]]
+    rays = pd.concat([rays, rays.iloc[:1].assign(resource_id="smi:local/twin")])
+    truth = old[key].merge(rays, how="left", on=key)[RAY]
+    index = old.reset_index().set_index("resource_id")["index"]
+    row = [index[rid] for rid in arrivals["resource_id"]]
+    unused = [row[5], index["smi:local/arrival"]]
+    assert new.loc[unused, RAY].isna().all(axis=None)
+    assert new.loc[row[0], RAY].tolist() == [1.0, 2.0]
+    assert new.loc[row[1], "azimuth"] == 3.0
+    assert new.loc[row[2], "takeoff_angle"] == 4.0
+    filled = old[RAY].isna()
+    filled.loc[unused] = False
+    assert filled.sum().tolist() == [len(arrivals) - 2, len(arrivals) - 2]
+    assert not (filled & new[RAY].isna()).any(axis=None)
+    off = (new[RAY] - truth).abs().where(filled)
+    assert off["azimuth"].max() < 1e-6 and off["takeoff_angle"].max() < 1.5
+    # The mechanisms are those of the catalog without arrivals.
+    bare = given.replace(arrivals=arrivals.iloc[:0])
+    assert mechanisms(out) == mechanisms(focal_mechanisms(bare, *args, n_trials=5))
+
+
+def test_the_rays_are_those_of_the_first_trial(with_arrivals):
+    """
+    The first model and the origin's depth, whatever the other trials take,
+    for the events without a mechanism too.
+    """
+    data = with_arrivals
+    known = to_tables(data.catalog)
+    bare = known.replace(arrivals=known.arrivals.drop(columns=RAY))
+    slow = data.model.assign(vp=[4800.0, 6000.0, 6800.0, 8000.0])
+
+    def rays(model, **kw):
+        out = focal_mechanisms(bare, data.inventory, model, **kw)
+        return out.arrivals[RAY]
+
+    one = rays(data.model, n_trials=1)
+    assert one.notna().all(axis=None)
+    many = rays([data.model, slow], n_trials=7, depth_uncertainty=3000.0)
+    pd.testing.assert_frame_equal(many, one)
+    assert (rays(slow, n_trials=1)["takeoff_angle"] != one["takeoff_angle"]).any()
+    with pytest.warns(FitFailedWarning, match="gap too large"):
+        failed = rays(data.model, n_trials=1, max_azimuthal_gap=1.0)
+    pd.testing.assert_frame_equal(failed, one)
+
+
+def test_no_ray_is_added_without_an_arrival_or_a_model(dataset, with_arrivals):
+    """An origin without arrivals gets none, and the rays of the catalog,
+    the only ones without a model, stay as they are."""
+    tables = to_tables(dataset.catalog)
+    assert tables.arrivals.empty
+    out = focal_mechanisms(tables, dataset.inventory, dataset.model, n_trials=2)
+    assert out.arrivals.empty
+    # (HASH takes the ray of another P pick of the station for that arrival)
+    known = to_tables(with_arrivals.catalog)
+    first = known.picks[known.picks["resource_id"] == known.arrivals["pick_id"][0]]
+    twin = first.assign(resource_id="smi:local/twin", polarity="")
+    arrivals = known.arrivals
+    link = arrivals.iloc[[0]].assign(
+        pick_id="smi:local/twin", resource_id="smi:local/a"
+    )
+    arrivals.loc[0, RAY] = np.nan
+    known = known.replace(
+        picks=pd.concat([known.picks, twin], ignore_index=True),
+        arrivals=pd.concat([arrivals, link], ignore_index=True),
+    )
+    out = focal_mechanisms(known, n_trials=2)
+    pd.testing.assert_frame_equal(out.arrivals, known.arrivals)

@@ -81,7 +81,28 @@ def decluster(
         don't take it.
     settings : dict, optional
         The numbers of the method, only those you change, such as
-        ``{"threshold": 1e-5}``: see `SETTINGS`.
+        ``{"threshold": 1e-5}``; those of ``"links"`` by the names of Reasenberg's
+        program:
+
+        - ``fractal_dimension``, default 1.6: With ``"nearest_neighbors"``: that of
+          the epicentres.
+        - ``b_value``, default 1: With ``"nearest_neighbors"``: the slope of the
+          magnitudes.
+        - ``threshold``, default None: With ``"nearest_neighbors"``: the distance
+          (years times km to the power of ``fractal_dimension``) below which an
+          event belongs to the cluster of its nearest neighbour; None: the gap
+          between the two peaks.
+        - ``taumin``, default 86400: With ``"links"``: the time (s) to look ahead
+          from an event that is alone or the largest of its cluster, and the least
+          from any.
+        - ``taumax``, default 864000: With ``"links"``: the longest time (s) to look
+          ahead.
+        - ``p1``, default 0.95: With ``"links"``: the probability of having the next
+          event of the cluster within the time to look ahead, which it sets.
+        - ``xk``, default 0.5: With ``"links"``: the completeness magnitude is
+          higher during a cluster, by this part of its largest magnitude.
+        - ``rfact``, default 10: With ``"links"``: the distance within which an
+          event is linked, in radii of its source.
 
     Returns
     -------

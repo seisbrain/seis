@@ -67,7 +67,7 @@ fit
 
 By default, the completeness magnitude is 0.2 above the magnitude with the most events. In most catalogs small events go missing gradually, as here, and the magnitude with the most events is too low. `settings={"correction": 0}` leaves out the 0.2, for a catalog that has every event from some magnitude on and few or none below it, such as one that was cut there. [Other methods](#completeness) are a check.
 
-`b_value_uncertainty` is one standard deviation. `a_value` is for the time and the region of the whole catalog: for a yearly one, subtract $\log_{10}$ of the number of years. In bins of 0.1, the number of events of magnitude `m` or larger is `10 ** (a_value - b_value * (m - 0.05))`, as the bin of `m` begins at `m - 0.05`.
+`b_value_uncertainty` is one standard deviation. `a_value` is for the time and the region of the whole catalog: for a yearly one, subtract $\log_{10}$ of the number of years. The number of events of magnitude `m` or larger is `10 ** (a_value - b_value * (m - magnitude_bin / 2))`, as the bin of `m` begins half a bin below it; `magnitude_bin` is the one that was used, here 0.1.
 
 Always look at the distribution. The law should follow the cumulative numbers from the completeness magnitude on:
 
@@ -631,35 +631,6 @@ Every difference is in [About catalog statistics](../about/catalog.qmd#differenc
 
 ## Settings {#settings}
 
-The parameters of `settings=` with their defaults, `seis.catalog.SETTINGS`; those of links with the names of Reasenberg's program, times in s. Give only those you change: a wrong name is an error, and so is one that the `method` does not use.
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `correction` | 0.2 | `"maximum_curvature"`: what is added to the magnitude with the most events. |
-| `min_goodness` | 95 | `"goodness_of_fit"`: the least fit of the law (%). |
-| `stability_range` | 0.5 | `"b_value_stability"`: the range of magnitudes over which b must hold. |
-
-: `completeness_magnitude` {tbl-colwidths="[24,12,64]"}
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `fractal_dimension` | 1.6 | `"nearest_neighbors"`: that of the epicentres. |
-| `b_value` | 1 | `"nearest_neighbors"`: the slope of the magnitudes. |
-| `threshold` | None | `"nearest_neighbors"`: the distance below which an event is an aftershock; None: the gap between the two peaks. |
-| `taumin` | 86400 | `"links"`: the time (s) to look ahead from an event that is alone or the largest of its cluster, and the least from any. |
-| `taumax` | 864000 | `"links"`: the longest time (s) to look ahead. |
-| `p1` | 0.95 | `"links"`: the probability of having the next event of the cluster within the time to look ahead, which it sets. |
-| `xk` | 0.5 | `"links"`: the completeness magnitude is higher during a cluster, by this part of its largest magnitude. |
-| `rfact` | 10 | `"links"`: the distance within which an event is linked, in radii of its source. |
-
-: `decluster` {tbl-colwidths="[24,12,64]"}
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `min_planarity` | 5 | How flat the events around one, or those of a fault, must be: the ratio of the middle to the smallest eigenvalue of the covariance of their positions. |
-| `confidence_level` | 95 | The part (%, above 1 and below 100) of the trials whose normals `normal_uncertainty` holds. |
-| `min_plane_fraction` | 0.8 | `fault_planes`: the least part of the trials that found a plane. |
-
-: `event_planes` and `fault_planes` {tbl-colwidths="[24,12,64]"}
+The API reference of [`catalog.completeness_magnitude`](../reference/catalog.completeness_magnitude.qmd), [`catalog.decluster`](../reference/catalog.decluster.qmd), [`catalog.event_planes`](../reference/catalog.event_planes.qmd) and [`catalog.fault_planes`](../reference/catalog.fault_planes.qmd) says what each of their settings does, with its default and unit. Give only those you change, or a copy of `catalog.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
 
 ## References

@@ -43,19 +43,24 @@ _OPTIONS = (
     "max_neighbors",
     "max_obs",
 )
-#: The settings of `relocate()` and of `ph2dt_differential_times()`.
-_HYPODD, _PH2DT = (
-    {k: v for k, v in defaults.items() if k not in _OPTIONS}
-    for defaults in (_hypodd.DEFAULTS, _hypodd.PH2DT_DEFAULTS)
+SETTINGS = Defaults(
+    {
+        k: v
+        for k, v in (_hypodd.DEFAULTS | _hypodd.PH2DT_DEFAULTS).items()
+        if k not in _OPTIONS
+    }
 )
-
-SETTINGS = Defaults(_HYPODD | _PH2DT)
 """
 The ``settings`` of `relocate()` and `ph2dt_differential_times()` and their
 defaults, under the names of HypoDD's and ph2dt's files, lengths in m. Give only
-those that you change; the [guide](../user-guide/hypodd.qmd#settings) says which
-function takes each one and what it does.
+those that you change. Their docstrings say what each one does.
 """
+
+#: The settings of `relocate()` and of `ph2dt_differential_times()`.
+_HYPODD, _PH2DT = (
+    SETTINGS.part(k for k in defaults if k not in _OPTIONS)
+    for defaults in (_hypodd.DEFAULTS, _hypodd.PH2DT_DEFAULTS)
+)
 
 SCHEDULE = schedule_frame(_hypodd.SCHEDULE)
 """
@@ -108,7 +113,14 @@ def ph2dt_differential_times(
         weight are used besides.
     settings : dict, optional
         ph2dt's other parameters by its own names, only those you change, such as
-        ``{"maxdist": 200000.0}``: see `SETTINGS`.
+        ``{"maxdist": 200000.0}``:
+
+        - ``minwght``, default 1e-05: Smallest weight of a pick; 0 takes those of
+          weight 0 too. A negative weight counts with its size, and such a pick is
+          always used.
+        - ``maxdist``, default 500000: Farthest station (m) from a pair of events.
+        - ``minlnk``, default 1: Times that make a pair count as one of the
+          ``max_neighbors``, where that is more than ``min_obs``.
 
     Returns
     -------
@@ -203,8 +215,17 @@ def relocate(
         Start from the locations of the ``"catalog"``, or from the ``"centroid"``
         of each cluster.
     settings : dict, optional
-        HypoDD's other parameters by its own names, only those you change, such
-        as ``{"maxgap": 200.0}``: see `SETTINGS`.
+        HypoDD's other parameters by its own names, only those you change, such as
+        ``{"maxgap": 200.0}``:
+
+        - ``minds``, default 0: Smallest distance (m) of a station from a pair of
+          events, measured from the middle of the two.
+        - ``maxds``, default inf: Largest distance (m) of a station from a pair of
+          events, measured alike.
+        - ``maxgap``, default inf: Largest azimuthal gap (degrees) of the stations
+          of a pair of events.
+        - ``iaq``, default True: Leave out events that move above the surface ("air
+          quakes"). False keeps them and resets their depth.
 
     Returns
     -------

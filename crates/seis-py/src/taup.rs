@@ -123,19 +123,6 @@ impl PyModel {
         m(self.0.radius())
     }
 
-    /// Depths (m) of the Moho, the core-mantle and the inner-core
-    /// boundaries as TauP uses them (a boundary the model lacks is at its
-    /// centre).
-    #[getter]
-    fn discontinuities<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        let t = &self.0.tau;
-        let d = PyDict::new(py);
-        d.set_item("moho", m(t.moho_depth))?;
-        d.set_item("cmb", m(t.cmb_depth))?;
-        d.set_item("iocb", m(t.iocb_depth))?;
-        Ok(d)
-    }
-
     /// The arrivals of ``phases`` for each query ``k``: a source at
     /// ``source_depth[k]`` and a receiver at ``receiver_depth[k]`` (m),
     /// ``distance[k]`` apart (m along the model's surface). A dict of
@@ -250,7 +237,7 @@ impl PyModel {
     /// of ``ray_paths``; depths within 1 mm of each other or of a
     /// discontinuity are one.
     /// ``points_before``: the points earlier calls made toward the limit
-    /// ``LIMITS["max_points"]`` of one result.
+    /// of points of one result.
     #[pyo3(signature = (source_depth, distance, receiver_depth, phases, extra_depths, points_before=0, _debug_input_addresses=false))]
     #[allow(clippy::too_many_arguments)]
     fn pierce_points<'py>(
@@ -640,12 +627,8 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(m; parse_nd, parse_tvel);
     let names: Vec<&str> = seis_taup::BUILTIN.iter().map(|b| b.0).collect();
     m.add("BUILTIN", names)?;
-    // The largest inputs of a call.
     let limits = PyDict::new(m.py());
     limits.set_item("max_queries", MAX_QUERIES)?;
-    limits.set_item("max_points", MAX_POINTS)?;
-    limits.set_item("max_extra_depths", seis_taup::MAX_EXTRA_DEPTHS)?;
-    limits.set_item("max_slowness_layers", seis_taup::slowness::MAX_LAYERS)?;
     m.add("LIMITS", limits)?;
     Ok(())
 }

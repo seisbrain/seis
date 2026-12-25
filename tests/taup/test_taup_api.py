@@ -12,7 +12,6 @@ import numpy as np
 import pandas as pd
 import pytest
 import taup_helpers as th
-from seis._seis import taup as _taup
 from shared import layers_dataset, node_grid, station_table
 
 import seis.io as sio
@@ -236,7 +235,6 @@ def test_layered_models_have_no_core():
         [5800.0, 6500.0, 8000.0, 8100.0],
         [3300.0, 3700.0, 4500.0, 4600.0],
     )
-    assert tcore._model(m).discontinuities["cmb"] == R
     r = th.travel_times(
         60000.0, [0.0, 1000.0, 300000.0], phases=["ttall"], velocity_model=m
     )
@@ -297,7 +295,11 @@ def test_model_cache_evicts_and_reuses():
 
 def test_model_with_named_discontinuities():
     m = tcore._model(_no_moho().assign(discontinuity=["", "moho cmb", "", ""]))
-    assert m.discontinuities["moho"] == 3000e3
+    # (a reflection from the top of the Moho)
+    moho = m.pierce_points(
+        np.zeros(1), np.full(1, 1e6), np.zeros(1), ["PvmP"], np.empty(0)
+    )
+    assert moho["point_depth"].tolist() == [0.0, 3000e3, 0.0]
     assert m.name == "two" and m.radius == R
     # both points of a depth may name it, and an empty cell of a file is NaN
     named = [None, "moho", "moho cmb", np.nan]
@@ -900,11 +902,6 @@ def test_results_are_read_only():
     t = taup.travel_time_table(distance_max=2000.0, depth_max=2000.0)
     for name in t.columns.drop("phase"):
         assert not t[name].values.flags.writeable
-
-
-def test_limits():
-    assert _taup.LIMITS["max_queries"] == 2**26
-    assert _taup.LIMITS["max_slowness_layers"] == 10_000
 
 
 def test_import_seis_reaches_taup():

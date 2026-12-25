@@ -821,7 +821,7 @@ def test_catalog_antipodes(synthetic):
 
 def test_catalog_pierce_points_share_the_limit(synthetic, monkeypatch):
     """The calls of `pierce_points()` (one per height of the model's top)
-    share ``LIMITS["max_points"]``: each is given the points made before."""
+    share the limit of 2**21 points: each is given the points made before."""
     calls = []
 
     class Recording:
@@ -841,7 +841,7 @@ def test_catalog_pierce_points_share_the_limit(synthetic, monkeypatch):
     taup.pierce_points(synthetic.catalog[:1], chans, CRUST, phases="p")
     assert len(calls) == 4 and calls[0] == 0 and calls[2] == calls[1] > 0
     sd, d, rd = np.array([10000.0]), np.array([3e6]), np.zeros(1)
-    limit = _taup.LIMITS["max_points"]
+    limit = 2**21
     with pytest.raises(ValueError, match=f"more than {limit} points"):
         MODEL.pierce_points(sd, d, rd, ["P"], np.empty(0), points_before=limit - 5)
     ok = MODEL.pierce_points(sd, d, rd, ["P"], np.empty(0), points_before=limit - 50)
@@ -880,7 +880,6 @@ def test_nearly_equal_depths_are_one(synthetic):
     assert len(ends) and (ends == -99.9).all()
     with pytest.raises(ValueError, match="extra_depths: must be at most 64, got 65"):
         th.pierce_points(0.0, 3e6, phases="P", extra_depths=np.arange(65) * 1000.0)
-    assert _taup.LIMITS["max_extra_depths"] == 64
 
 
 def test_depths_near_a_discontinuity_are_on_it():
@@ -989,7 +988,6 @@ def test_binding_shape_errors():
         )
     with pytest.raises(ValueError, match="extra depth"):
         MODEL.paths_taup(10.0, 30.0, 0.0, ["P"], [7000.0])
-    assert _taup.LIMITS["max_points"] == 2**21
 
 
 finite = st.one_of(

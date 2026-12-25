@@ -1168,7 +1168,9 @@ def model_parameters(d: Draws):
         which = d.integer(0, 6)
         value = d.wild()
         if which < 5:
-            params[which] = value
+            # A half space no faster than rock: with one of 1e8 m/s and more
+            # Hypoinverse's times can be negative (PORTING.md).
+            params[which] = min(value, 10000.0) if which == 3 else value
         elif which == 5:
             velocity[d.integer(0, n - 1)] = value
         else:

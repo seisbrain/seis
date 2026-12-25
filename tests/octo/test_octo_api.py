@@ -617,9 +617,7 @@ class TestAboveSeaLevel:
         tables = octo.station_tables(HALF_SPACE, channels, depth_min=-3000.0)
         for name in ("delta", "location_cutoff_distance"):
             with pytest.raises(ValueError, match=f"{name}.*station tables"):
-                octo.associate(
-                    picks, channels, tables, settings={name: octo.SETTINGS["delta"]}
-                )
+                octo.associate(picks, channels, tables, settings={name: 500.0})
 
     def test_missing_elevations_are_sea_level(self, dataset):
         picks = _unassociated(dataset, 0)

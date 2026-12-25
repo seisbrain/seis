@@ -97,19 +97,6 @@ greens.seismograms(full, event, stations, quantity="velocity")[0]
 
 ## Settings {#settings}
 
-The parameters of `settings=`, with the names of QSEIS's input file and in SI units. `greens.qseis.SETTINGS` has the defaults. Give only those you change; a wrong name is an error.
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `slw` | (0.0, 0.0, 0.0, 0.0) | Four slownesses (s/m) between which waves are kept, with a taper from the first to the second and from the third to the fourth. All 0: every wave. |
-| `sample_rate` | None | Fineness of the wavenumbers, relative to the largest distance. None: as fine as the traces are long; a number holds for short traces only. |
-| `supp_factor` | 0.1 | What is left of the waves that wrap around from after the period of the transform, between 0 and 1. |
-| `isurf` | 0 | 0 with the free surface, 1 without it, 2 without it and the amplitude at a receiver on the surface corrected. |
-| `sw_flat_earth_transform` | False | Flatten a spherical Earth: for distant stations. |
-| `vp_res` | 0.001 | Largest step of P velocity (a fraction, QSEIS's is in percent) between the thin layers that flattening makes of one. |
-| `vs_res` | 0.001 | The same for the S velocity. |
-| `ro_res` | 0.001 | The same for the density. These three need `sw_flat_earth_transform`. |
-
-: QSEIS {tbl-colwidths="[25,17,58]"}
+The API reference of [`greens.qseis.compute`](../reference/greens.qseis.compute.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `greens.qseis.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
 
 `greens.qseis.legacy.compute` takes the same arguments and does it as the original program, where seis [departs from it](../about/qseis.qmd#method). Its `settings` have two more: `sw_algorithm` (0; how many transforms speed up the sum over wavenumbers) and `wavelet_duration` (4 samples; the wavelet that limits the band in place of `frequency_max`).

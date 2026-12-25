@@ -374,3 +374,18 @@ def test_the_examples_of_the_docstrings(name, capsys):
         exec(example, {})
     said = re.findall(r"^print\(.*\)  # (.*)$", example, re.M)
     assert said and capsys.readouterr().out.splitlines() == said
+
+
+@pytest.mark.parametrize("magnitude_bin", [0.1, 0.05, 1, 0])
+def test_b_value_says_the_bin_it_used(magnitude_bin):
+    """With it the law gives the number of events from the lowest bin on."""
+    m = 1.45 + np.random.default_rng(3).exponential(0.434, 2000)
+    table = event_table(m if magnitude_bin == 0 else np.round(m, 2))
+    fit = catalog.b_value(table, 2.0, magnitude_bin=magnitude_bin)
+    assert isinstance(fit["magnitude_bin"], float)
+    assert fit["magnitude_bin"] == magnitude_bin
+    edge = fit["completeness_magnitude"] - fit["magnitude_bin"] / 2
+    expected = 10 ** (fit["a_value"] - fit["b_value"] * edge)
+    assert expected == pytest.approx(fit["n_events"])
+    if magnitude_bin == 0.1:
+        assert catalog.b_value(table, 2.0) == fit

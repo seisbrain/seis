@@ -217,27 +217,7 @@ If a store of distant stations and high frequencies is too large to compute, an 
 
 ## Settings {#settings}
 
-The other parameters, in `settings=`, in SI units. `seis.source.isola.SETTINGS` has the defaults. Give only those you change: a wrong name is an error, and so is one that the `covariance` or `mode` does not use.
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `mechanism` | None | For `mode="fixed"`: strike, dip and rake (degrees). |
-| `horizontal_spacing` | 1000 | Spacing (m) of the positions within `search_radius`. |
-| `time_shift_step` | None | Step of the trial times (s); None: one sample. |
-| `source_time_function` | step | Of the source: `"step"`, `"triangle"` or `"boxcar"`, which start at the trial time: the centroid's time is that of their middle, half the duration later. |
-| `source_duration` | None | Duration (s) of a triangle or boxcar. |
-| `datum` | None | Elevation (m) of the model's top; None: the ground of each station. |
-| `receiver_depth` | None | Depth (m) of all receivers below the model's top; None: that of each sensor. |
-| `n_bootstrap` | 100 | Bootstrap resamples of the stations; 0 for none. None are made of a single station. |
-| `noise_length` | None | For `covariance="noise"`: seconds before the origin time in which the noise is measured; None: four times `window_length`. |
-| `n_samples` | 3000 | Samples of the tensor from which its uncertainties come, at least 2; none with the modes `"double_couple"` and `"fixed"`, and no effect with `"none"` without `data_variance`. |
-| `data_variance` | None | For `"none"`: variance of the noise (m²) in the filtered displacement; None: no uncertainties. |
-| `correlation_time` | None | For `"exponential"`: time (s) over which the noise is correlated; None: 100 samples. |
-| `moving_window` | None | For `"nonstationary"`: window (s) in which the size of the residuals is taken; None: 301 samples. |
-| `regularization` | 0.01 | For `"toeplitz"`, `"nonstationary"` and `"noise"`: share of the largest variance that is added to the diagonal. |
-| `covariance_iterations` | 1 | For the covariances of the residuals: how often they are made anew and the search repeated. |
-
-: {tbl-colwidths="[26,12,62]"}
+The API reference of [`isola.moment_tensors`](../reference/source.isola.moment_tensors.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `isola.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
 
 ## Use ISOLA's files {#from-isola-files}
 

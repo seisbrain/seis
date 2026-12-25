@@ -168,6 +168,19 @@ class Relocation(NamedTuple):
 
     #: The catalog, of the kind given, with the new origins.
     catalog: Any
+    #: A row for each iteration of each cluster.
+    iterations: pd.DataFrame
+
+
+#: The columns of `Relocation.iterations` and their types.
+_ITERATIONS = dict.fromkeys(
+    [
+        *("cluster", "iteration", "event_fraction", "ct_fraction", "cc_fraction"),
+        *("rms_ct", "rms_cc", "x_shift", "y_shift", "depth_shift", "time_shift"),
+        *("centroid_shift", "n_air_quakes", "condition_number"),
+    ],
+    np.float64,
+) | dict.fromkeys(("cluster", "iteration", "n_air_quakes"), np.int64)
 
 
 @cite("paige1982")
@@ -246,6 +259,28 @@ def relocate(
         ``solver="svd"``, 95 % uncertainties; its comment has the RMS residuals
         and the condition number. The others keep their origins, and a comment of
         the event says why. Without any differential times nothing is changed.
+    iterations : pandas.DataFrame
+        A row for each iteration of each ``cluster``, as in the table that HypoDD
+        prints, with the columns
+
+        - ``iteration``: its number. One that finds air quakes is taken back and
+          repeated without them, which counts as an iteration too.
+        - ``event_fraction``, ``ct_fraction``, ``cc_fraction``: the parts of the
+          cluster's events, of its times from picks and of those from
+          cross-correlation still in use.
+        - ``rms_ct``, ``rms_cc``: the RMS (s) of the weighted residuals of these
+          times after the iteration.
+        - ``x_shift`` (east), ``y_shift`` (north), ``depth_shift`` (m) and
+          ``time_shift`` (s): how far the iteration moved the events, as means of
+          the absolute values.
+        - ``centroid_shift``: how far (m) the mean of the events is from where it
+          started, in the one of the three directions where that is most.
+        - ``n_air_quakes``: events found above the surface.
+        - ``condition_number``: that of the equations, for ``solver="lsqr"`` an
+          estimate.
+
+        The residuals and shifts are missing in an iteration that was taken back,
+        and the ``ct`` or ``cc`` columns without such times.
 
     Notes
     -----
@@ -310,7 +345,8 @@ def relocate(
                 "event is relocated"
             )
             _warn.warn(LocationFailedWarning, what)
-        return Relocation(T.output_results(catalog, tables, {}))
+        none = pd.DataFrame(columns=list(_ITERATIONS)).astype(_ITERATIONS)
+        return Relocation(T.output_results(catalog, tables, {}), none)
     inputs = collect(tables, channels, times)
     columns = differential_time_columns(times, inputs)
     check_weights(schedule, columns)
@@ -326,7 +362,8 @@ def relocate(
     _warn_unlinked(out)
     out["events"]["depth"] += tops[0]
     results = result_rows(inputs, out, channels, max_station_distance)
-    return Relocation(T.output_results(catalog, tables, results))
+    iterations = pd.DataFrame(out["iterations"])
+    return Relocation(T.output_results(catalog, tables, results), iterations)
 
 
 def _warn_raised(inputs: Inputs, result: dict, top: float) -> None:

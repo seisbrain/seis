@@ -1004,6 +1004,32 @@ class TestNumbering:
         assert list(numbers)[1].startswith("smi:local/seis/tables/event/")
 
 
+def _iterations_match(iterations, log):
+    """Every value of hypoDD's own table of iterations, within a print unit
+    (1 %, ms or m)."""
+    lines = log.read_text(encoding="latin-1").splitlines()
+    heads = [i for i, line in enumerate(lines) if line.split()[:2] == ["IT", "EV"]]
+    kinds = [k for k in ("CT", "CC") if k in lines[heads[0]].split()]
+    # (all the original's columns: without their kind where it has just one)
+    names = [
+        *("iteration", "successful", "event_fraction"),
+        *(f"{k.lower()}_fraction" for k in kinds),
+        *(f"{c}_{k.lower()}" for k in kinds for c in ("rms", "change")),
+        *("station", "x_shift", "y_shift", "depth_shift", "time_shift"),
+        *("centroid_shift", "n_air_quakes"),
+    ]
+    rows = [[float(v) for v in lines[i + 2].split()] for i in heads]
+    theirs = pd.DataFrame(rows, columns=names)
+    assert (theirs["iteration"] == theirs["successful"]).all()
+    theirs = theirs.drop(columns=["successful", "station"])
+    theirs = theirs.loc[:, ~theirs.columns.str.startswith("change")]
+    assert len(theirs) == len(iterations) > 3
+    for name, values in theirs.items():
+        unit = 1e2 if name.endswith("_fraction") else 1.0
+        unit = 1e3 if name.startswith(("rms", "time")) else unit
+        assert np.abs(iterations[name] * unit - values).max() < 1.0, name
+
+
 @pytest.mark.parametrize(
     ("data", "top_shift"),
     [("both", 0.0), ("ct", 0.0), ("cc", 0.0), ("ct", -1500.0), ("ct", 1500.0)],
@@ -1040,7 +1066,9 @@ def test_read_inputs_matches_the_compiled_hypodd(tmp_path, data, top_shift):
         inputs = io.read_inputs(tmp_path / "hypoDD.inp")
     dropped = [] if data == "ct" else [DataSkippedWarning]
     assert [w.category for w in caught] == dropped
-    out = table(hypodd.relocate(**inputs))
+    result = hypodd.relocate(**inputs)
+    _iterations_match(result.iterations, tmp_path / "hypoDD.log")
+    out = table(result.catalog)
     # The table keeps dt as read and the OTC beside it, so it relocates the
     # same after a round trip through a file (before: dt held DT - OTC).
     path = tmp_path / "dt.parquet"

@@ -9,7 +9,7 @@ description = "Seismology Environment of Integrated Software"
 readme = "README.md"
 requires-python = ">=3.14"
 license = "GPL-3.0-only"
-license-files = ["LICENSE", "THIRD_PARTY_LICENSES.txt", "crates/*/LICENSE-*", "src/seis/core/LICENSE-*"]
+license-files = ["LICENSE", "THIRD_PARTY_LICENSES.txt", "crates/*/LICENSE-*"]
 authors = [
   { name = "Derrick Chambers" },
 ]
@@ -28,7 +28,6 @@ dependencies = [
   "numpy>=2.5",
   "pandas>=3.1",
   "pyarrow>=22",
-  "pydantic>=2.12",
   "scipy>=1.16.1",
 ]
 

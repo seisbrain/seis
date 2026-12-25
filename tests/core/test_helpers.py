@@ -467,17 +467,6 @@ class TestTimes:
         assert times.to_utcdatetimes(t[0])[0].ns == utc[0].ns
         with pytest.raises(ValueError):
             times.to_utcdatetimes("not a time")
-        py = times.to_pydatetimes(t)
-        assert py == [dt.datetime(2024, 1, 1, 0, 0, 0, 123457), None]
-
-    def test_microseconds_round_to_nearest(self):
-        # 499 ns rounds down, 500 ns up (not up from 1 ns, not to even).
-        base = 1_704_067_200_000_000_000
-        ns = np.array([base + 1, base + 499, base + 500, base + 1499, base + 1500])
-        us = [d.microsecond for d in times.to_pydatetimes(ns.view("datetime64[ns]"))]
-        assert us == [0, 0, 1, 1, 2]
-        neg = np.array([-1, -500, -501]).view("datetime64[ns]")
-        assert [d.microsecond for d in times.to_pydatetimes(neg)] == [0, 0, 999999]
 
     def test_scalar_inputs(self):
         assert times.epoch_seconds("2024-01-01") == 1_704_067_200.0
@@ -1304,8 +1293,6 @@ def test_join_empty_station_table():
 
 
 def test_times_at_the_range_edges():
-    top = np.array([np.iinfo(np.int64).max], dtype="int64").view("datetime64[ns]")
-    assert times.to_pydatetimes(top)[0] == dt.datetime(2262, 4, 11, 23, 47, 16, 854776)
     far = times.seconds_since(["2200-01-01"], "1700-01-01")[0]
     assert far == pytest.approx(500 * 365.2425 * 86400, rel=1e-4)
     assert times.seconds_since(["1700-01-01"], "2200-01-01")[0] == -far

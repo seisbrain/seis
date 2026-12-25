@@ -3,9 +3,8 @@ Time columns: conversion to ``datetime64[ns]`` and to the float seconds
 that the Rust bindings take.
 
 Precision. The event tables store times as ``datetime64[ns]`` (UTC). ObsPy
-``UTCDateTime`` values convert exactly (they hold integer nanoseconds);
-Python ``datetime`` values, which the pydantic models hold, have
-microseconds. Rust takes times as float64 seconds, either since 1970
+``UTCDateTime`` values convert exactly (they hold integer nanoseconds).
+Rust takes times as float64 seconds, either since 1970
 (`epoch_seconds()`) or relative to a reference such as the origin
 time (`seconds_since()`). Integer nanoseconds become the float64
 seconds nearest to the exact value: beyond 2**53 ns (about 104 days)
@@ -251,14 +250,6 @@ def _checked_ns(values) -> tuple[np.ndarray, np.ndarray]:
         values = arr.ravel().tolist()
     else:
         shape = (len(values),)
-    if values and all(
-        (type(v) is _dt.datetime and v.tzinfo is None) or v is None for v in values
-    ):
-        # Naive datetimes (pydantic times) at once: pandas reads
-        # them to the microsecond, over their whole range.
-        return _datetime_ns(
-            pd.array(values, dtype="datetime64[us]").to_numpy().reshape(shape)
-        )
     if values and all(isinstance(v, str) or _missing(v) for v in values):
         # The unit pandas picks is converted (and range checked) explicitly.
         times = _iso8601(values).dt.tz_localize(None)
@@ -434,30 +425,6 @@ def to_utcdatetimes(times) -> list:
     return [None if n == _NAT else utc(ns=n) for n in ns]
 
 
-def pydatetime(ns: int) -> _dt.datetime:
-    """
-    The naive UTC ``datetime`` of integer nanoseconds since 1970, rounded
-    to the nearest microsecond as `to_pydatetimes()` rounds.
-    """
-    return _EPOCH + _dt.timedelta(microseconds=ns // 1000 + (ns % 1000 >= 500))
-
-
-def to_pydatetimes(times) -> list:
-    """
-    Naive UTC ``datetime`` objects (as the pydantic models hold
-    them) of times, rounded to the nearest microsecond; None for NaT.
-    """
-    ns = epoch_ns(times).ravel()
-    missing = ns == _NAT
-    ns = np.where(missing, 0, ns)
-    us = ns // 1000 + (ns % 1000 >= 500)  # rounds half up without overflow
-    out = (us.astype("datetime64[us]")).astype(object).tolist()
-    if missing.any():
-        for i in np.flatnonzero(missing):
-            out[i] = None
-    return out
-
-
 __all__ = [
     "epoch_ns",
     "epoch_seconds",
@@ -465,6 +432,5 @@ __all__ = [
     "from_seconds",
     "seconds_since",
     "to_datetime64",
-    "to_pydatetimes",
     "to_utcdatetimes",
 ]

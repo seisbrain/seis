@@ -19,7 +19,6 @@ from obspy import Catalog
 from obspy.core.event import Event, Pick, QuantityError
 from shared import Unreadable
 
-from seis.core import _pydantic as schema
 from seis.core import tables as T
 from seis.core import to_catalog
 from seis.core.stations import channel_table
@@ -239,17 +238,13 @@ def test_infinite_or_negative_uncertainty_skips_the_pick(synthetic, two, errors)
 
 def test_output_kinds(synthetic, two):
     """
-    The result is of the input's kind; ObsPy, pydantic and tables give the
-    same origins.
+    The result is of the input's kind; ObsPy and tables give the same origins.
     """
     ds = synthetic
     obspy_out = quiet_locate(two, ds)
     tables = T.to_tables(two)
-    pyd = T.to_pydantic(tables)
-    from_pyd = quiet_locate(pyd, ds)
     from_tables = quiet_locate(tables, ds)
     assert isinstance(obspy_out, Catalog)
-    assert isinstance(from_pyd, schema.Catalog)
     assert isinstance(from_tables, T.EventTables)
     as_tables = T.to_tables(obspy_out)
     new = as_tables.origins[as_tables.origins["method_id"].str.endswith("nonlinloc")]
@@ -263,13 +258,6 @@ def test_output_kinds(synthetic, two):
             row.depth,
         )
         assert o.time._ns == pd.Timestamp(row.time).value
-        p = from_pyd.events[k]
-        po = next(x for x in p.origins if x.resource_id.id == p.preferred_origin_id.id)
-        assert (po.latitude, po.longitude, po.depth) == (
-            o.latitude,
-            o.longitude,
-            o.depth,
-        )
     for name in ("origins", "arrivals"):
         a, b = (
             getattr(t, name)
@@ -791,7 +779,7 @@ def test_the_comment_is_the_newest_runs(synthetic, two):
     tables = tables.replace(
         events=tables.events.assign(comments=[("mine", "NonLinLoc: fine"), ()])
     )
-    for kind in (tables, T.to_catalog(tables), T.to_pydantic(tables)):
+    for kind in (tables, T.to_catalog(tables)):
 
         def texts(cat):
             return [list(c) for c in T.to_tables(cat).events["comments"]]

@@ -24,7 +24,6 @@ from shared import PICK_WEIGHTS, env_flag, weighted_picks_catalog
 import seis
 import seis.locate.hypoinverse as hypo
 from seis import examples, greens, source
-from seis.core import _pydantic as sc
 from seis.core import _relative as relative
 from seis.core import select, to_catalog, traveltime, velocity
 from seis.core import tables as T
@@ -182,7 +181,7 @@ class TestRelative:
         # count of components int64, float64 where some are missing.
         picks = relative.check_differential_times(
             dt.assign(
-                pick_id_1=[sc.ResourceIdentifier(id="smi:a/p1")],
+                pick_id_1=[ev.ResourceIdentifier("smi:a/p1")],
                 pick_id_2=[None],
                 n_components=[2.0],
                 weight=[1],
@@ -1101,9 +1100,8 @@ class TestRelocationInputs:
         assert {float(v) for v in rxcor} == {0.25}
 
     def test_ids_as_text(self):
-        # astype(str) of a pydantic id is its repr; the ids must come back.
         table = self._table(cc=[0.8, 0.9]).astype({"event_id_1": object})
-        table["event_id_1"] = [sc.ResourceIdentifier(id="smi:a")] * 2
+        table["event_id_1"] = [ev.ResourceIdentifier("smi:a")] * 2
         table["event_id_2"] = [ev.ResourceIdentifier("smi:b"), "smi:b"]
         out = relative.check_differential_times(table)
         assert out["event_id_1"].tolist() == ["smi:a", "smi:a"]

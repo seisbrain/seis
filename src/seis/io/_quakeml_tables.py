@@ -178,7 +178,7 @@ class _View:
             out[name] = w.texts(f"{name}_code")
         out["waveform_resource_uri"] = w.texts("resource_uri")
 
-    def own(self, comments, table: str) -> dict:
+    def own(self, table: str) -> dict:
         """As ``_objects._own_fields``, from the items of ``extra``."""
         names, namespaces, _attribute, text, nested = self.s.extras
         wanted = OWN_FIELDS[table]
@@ -197,7 +197,7 @@ class _View:
                     value = text[i] if sub is None else self.s.builder.extra(*sub)
                     found[names[i]] = {"namespace": namespaces[i], "value": value}
             extras.append(found or None)
-        return obj.own_fields(extras, comments, table)
+        return obj.own_fields(extras, table)
 
 
 def _ids(view: _View, owner: np.ndarray, parents: list[str], kind: str) -> list[str]:
@@ -356,7 +356,7 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
     ):
         o[name] = events.texts(name)
     events.creation(o)
-    o["is_new"] = events.own(o["comments"], "events")["is_new"] == 1.0
+    o["is_new"] = events.own("events")["is_new"] == 1.0
     out["events"] = o
 
     # Origins.
@@ -395,7 +395,7 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
         objects.lists(origins, "composite_times"), "composite_times", orids
     )
     origins.creation(o)
-    o.update(origins.own(o["comments"], "origins"))
+    o.update(origins.own("origins"))
     out["origins"] = o
 
     # Picks.
@@ -438,7 +438,7 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
         o[name] = arrivals.floats(name)
     o["earth_model_id"] = arrivals.texts("earth_model_id")
     arrivals.creation(o)
-    o.update(arrivals.own(o["comments"], "arrivals"))
+    o.update(arrivals.own("arrivals"))
     out["arrivals"] = o
 
     # Amplitudes.
@@ -508,7 +508,7 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
         objects.lists(fms, "waveform_id"), "waveform_ids", fids
     )
     fms.creation(o)
-    own = fms.own(o["comments"], "focal_mechanisms")
+    own = fms.own("focal_mechanisms")
     for name in AXIS_FIELDS:
         value = own.pop(name)
         o[name] = np.where(np.isnan(o[name]), value, o[name])

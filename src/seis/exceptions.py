@@ -29,10 +29,6 @@ class FormatError(SeisError, ValueError):
     for ``file_format``."""
 
 
-class MissingOriginTimeError(SeisError, ValueError):
-    """An origin without a time, which pydantic origins require."""
-
-
 class GreensStoreError(SeisError, ValueError):
     """The Green's functions of a velocity model cannot be computed for the
     sources and receivers given (`seis.greens.compute_for_pairs()`), or for an
@@ -84,7 +80,6 @@ class _ControlFilesWritten(_Signal):
 __all__ = [
     "FormatError",
     "GreensStoreError",
-    "MissingOriginTimeError",
     "ProgramError",
     "ProgramNotFoundError",
     "SeisError",

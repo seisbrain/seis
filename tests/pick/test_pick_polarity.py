@@ -26,7 +26,7 @@ from pick_helpers import (
 )
 from seis._seis import pick as _pick
 from seis._seis.common import _data_address
-from shared import run_with_threads
+from shared import as_kind, run_with_threads
 
 import seis
 import seis.locate.hypoinverse as hypo
@@ -345,15 +345,10 @@ def test_filterpicker_picks():
     assert list(out.columns) == [*fp.columns, "p_up", "p_down"]
 
 
-@pytest.mark.parametrize("kind", ["obspy", "pydantic", "tables"])
+@pytest.mark.parametrize("kind", ["obspy", "tables"])
 def test_catalogs(kind):
     st_ = stream_of(1.0, -1.0)
-    cat = catalog_of(st_)
-    given = {
-        "obspy": cat,
-        "pydantic": T.to_pydantic(cat),
-        "tables": T.to_tables(cat),
-    }[kind]
+    given = as_kind(catalog_of(st_), kind)
     out = pick.polarity(st_, given)
     assert T.object_kind(out) == kind
     picks = T.to_tables(out).picks
@@ -371,10 +366,7 @@ def test_catalogs(kind):
     noted = T.to_tables(out)
     picks = noted.picks
     picks["comments"] = [("checked", *c) for c in picks["comments"]]
-    noted = noted.replace(picks=picks)
-    noted = {"obspy": T.to_catalog, "pydantic": T.to_pydantic}.get(kind, lambda t: t)(
-        noted
-    )
+    noted = as_kind(noted.replace(picks=picks), kind)
     again = T.to_tables(pick.polarity(flipped, noted, overwrite=True)).picks
     assert again["polarity"].tolist() == ["negative", "positive"]
     assert [c[0] for c in again["comments"]] == ["checked", "checked"]
@@ -445,8 +437,6 @@ def test_catalog_unchanged_and_references():
     single = pick.polarity(st_, catalog_of(st_)[0])
     assert isinstance(single, obspy.core.event.Event)
     assert single.picks[1].polarity == "negative"
-    pyd = T.to_pydantic(catalog_of(st_)).events[0]
-    assert type(pick.polarity(st_, pyd)) is type(pyd)
 
 
 @pytest.mark.parametrize("kind", ["obspy", "tables"])

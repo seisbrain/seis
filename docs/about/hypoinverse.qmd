@@ -69,7 +69,7 @@ Where seis departs from this (precision, defaults, the guard on iterations): [PO
 
 ## How it was made
 
-The location engine is a Rust rewrite of the original Fortran (`hyloc.for` for the iterations, `hytrl.for` for the trial hypocenter, `hysol.for` for the SVD solution and errors, the travel-time routines `hytra.for`, `hytrh.for`, `hytrt.for`, `hylin.for`, `linv.for` and `linvol.for`, `hydatum.for` for the depth datum and `QUALITY` in `hysum.for`), in double precision throughout (the original is mostly single precision). Events are located in parallel. The Python layer reads ObsPy, obsplus or event-table catalogs and writes the results back as origins. Readers and writers cover the files needed to run the original's examples: station format #2, delays, CRH and CRT models and Y2000 archive (phase) files. The writers produce input files for the original, not its output files.
+The location engine is a Rust rewrite of the original Fortran (`hyloc.for` for the iterations, `hytrl.for` for the trial hypocenter, `hysol.for` for the SVD solution and errors, the travel-time routines `hytra.for`, `hytrh.for`, `hytrt.for`, `hylin.for`, `linv.for` and `linvol.for`, `hydatum.for` for the depth datum and `QUALITY` in `hysum.for`), in double precision throughout (the original is mostly single precision). Events are located in parallel. The Python layer reads ObsPy catalogs or event tables and writes the results back as origins. Readers and writers cover the files needed to run the original's examples: station format #2, delays, CRH and CRT models and Y2000 archive (phase) files. The writers produce input files for the original, not its output files.
 
 ## Validation
 

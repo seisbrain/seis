@@ -347,9 +347,9 @@ def write_tables(tables: T.EventTables, res: Results) -> T.EventTables:
 
 
 def write_objects(source, rows: Rows, res: Results):
-    """The ObsPy or pydantic input with the picks' new polarities and
-    comments (`seis.core.tables.update_children()`)."""
-    kit = _objects.kit(rows.kind, source)
+    """A copy of the ObsPy input with the picks' new polarities and comments
+    (`seis.core.tables.update_children()`)."""
+    kit = _objects.kit("obspy")
 
     def change(rid: str, polarity: str | None, text: str | None):
         """The new attributes of a pick (None: unchanged; a ``text`` of "":

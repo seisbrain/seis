@@ -158,7 +158,7 @@ def check_differential_times(differential_times: pd.DataFrame) -> pd.DataFrame:
 
     The table is the one of `seis.locate.catalog_differential_times()`
     (columns in the [io guide](../user-guide/io.qmd#differential-times)).
-    Ids become text (ObsPy and pydantic resource ids give their id), the
+    Ids become text (ObsPy's resource ids give their id), the
     station codes text (missing ``""``) and ``phase`` P or S (a first
     arrival: ``P``, ``Pg``, ``Pn``...; ``pP``, ``PKP`` and other phases
     are a ``ValueError``). No ``cc`` is made up: a table without one stays
@@ -650,7 +650,7 @@ def event_numbers(catalog) -> dict[str, int]:
     resource id, ``x#2`` for the second event with id ``x`` (as the
     differential time tables name events), and
     ``smi:local/seis/tables/event/<digest>`` (from its content) for an event
-    without one. ``catalog`` is an ObsPy or pydantic catalog or event.
+    without one. ``catalog`` is an ObsPy catalog or event.
     """
     keys = _objects.event_keys(tables.events_of(catalog))
     return {key: i + 1 for i, key in enumerate(keys)}

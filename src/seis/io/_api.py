@@ -139,10 +139,9 @@ def read_events(path=None, file_format=None, *, text=None) -> EventTables:
     """
     Read events as event tables, which every program takes as its catalog.
 
-    Events without an origin are kept. For an ObsPy or pydantic catalog,
-    convert the tables with `seis.core.to_catalog()` or
-    `seis.core.to_pydantic()`. A CSV or Parquet file is one table, of picks if it
-    has a column ``station``, else of events (`seis.core.to_tables()`).
+    Events without an origin are kept. For an ObsPy catalog, convert the tables
+    with `seis.core.to_catalog()`. A CSV or Parquet file is one table, of picks if
+    it has a column ``station``, else of events (`seis.core.to_tables()`).
 
     Parameters
     ----------

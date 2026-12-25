@@ -82,12 +82,6 @@ def test_input_kinds_agree(dataset):
     assert len(result.arrivals) - len(tables.arrivals) == sum(
         len(ev.preferred_origin().arrivals) for ev in out
     )
-    # pydantic catalogs hold times to the microsecond, so their
-    # picks move by up to 0.5 us and the locations by far less than that.
-    result = run(T.to_pydantic(tables), dataset)
-    assert T.object_kind(result) == "pydantic"
-    diff = np.abs(located(result) - want).max(axis=0)
-    assert (diff < [1e-7, 1e-7, 0.01, 2e3]).all(), diff  # deg, deg, m, ns
     one = run(cat[0], dataset)
     assert isinstance(one, Event)
     np.testing.assert_array_equal(located(one), want[:1])

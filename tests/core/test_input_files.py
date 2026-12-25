@@ -144,7 +144,6 @@ CALLS = {
     "core.select.located_picks": lambda f, c, s: f(DATA.catalog, s).channels,
     "core.select.missing_stations": lambda f, c, s: f(PICKS.assign(station="X"), s),
     "core.to_catalog": lambda f, c, s: core.to_tables(f(c)),
-    "core.to_pydantic": lambda f, c, s: core.to_tables(f(c)),
     "core.to_tables": lambda f, c, s: f(c),
     "detect.associate": lambda f, c, s: f(detections(), c),
     "detect.make_detectors": lambda f, c, s: f(c, WAVES, pre=0.5, post=1.5).table,

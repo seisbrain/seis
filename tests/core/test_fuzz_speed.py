@@ -7,14 +7,13 @@ import warnings
 
 import numpy as np
 import pandas as pd
-import pytest
 import shared
 from _timing import best_time
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from obspy import UTCDateTime
 from obspy.core import event as ev
-from shared import SAMPLE_SEED, as_kind
+from shared import SAMPLE_SEED
 
 from seis.core import _schema as schema
 from seis.core import tables as T
@@ -96,7 +95,7 @@ def pick_frames(draw):
     return build_pick_frame(Draws(draw=draw))
 
 
-def _round_trip(frame, output) -> bool:
+def _round_trip(frame) -> bool:
     """Check one frame; True when it reached the converters with a time."""
     try:
         with warnings.catch_warnings():
@@ -104,14 +103,14 @@ def _round_trip(frame, output) -> bool:
             t = T.to_tables({"picks": frame})
     except (TypeError, ValueError):
         return False
-    _check_round_trip(t, output)
+    _check_round_trip(t)
     return bool(t.picks["time"].notna().any())
 
 
 @settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-@given(pick_frames(), st.sampled_from(["pydantic", "obspy"]))
-def test_fuzz_converters(frame, output):
-    _round_trip(frame, output)
+@given(pick_frames())
+def test_fuzz_converters(frame):
+    _round_trip(frame)
 
 
 def test_fuzz_reaches_times():
@@ -123,27 +122,18 @@ def test_fuzz_reaches_times():
     0.7.
     """
     d = Draws(rng=np.random.default_rng(SAMPLE_SEED))
-    reached = [
-        _round_trip(build_pick_frame(d), d.choice(["pydantic", "obspy"]))
-        for _ in range(100)
-    ]
+    reached = [_round_trip(build_pick_frame(d)) for _ in range(100)]
     share = sum(reached) / len(reached)
     assert share > 0.7, share
 
 
-def _check_round_trip(t, output):
+def _check_round_trip(t):
     assert list(t.picks.columns) == list(schema.PICK_SCHEMA)
-    back = T.to_tables(as_kind(t, output))
-    cols = [c for c, k in schema.PICK_SCHEMA.items() if k != "time"]
-    pd.testing.assert_frame_equal(
-        t.picks[cols].sort_values("resource_id").reset_index(drop=True),
-        back.picks[cols].sort_values("resource_id").reset_index(drop=True),
+    a, b = (
+        x.picks.sort_values("resource_id").reset_index(drop=True)
+        for x in (t, T.to_tables(T.to_catalog(t)))
     )
-    a = t.picks.sort_values("resource_id")["time"].to_numpy()
-    b = back.picks.sort_values("resource_id")["time"].to_numpy()
-    assert (np.isnat(a) == np.isnat(b)).all()
-    ok = ~np.isnat(a)
-    assert np.all(np.abs((a[ok] - b[ok]).astype(np.int64)) <= 500)
+    pd.testing.assert_frame_equal(a, b)
 
 
 def _bench_tables(n_events: int, n_picks: int) -> T.EventTables:
@@ -188,57 +178,44 @@ def _unit() -> float:
     return best_time(bare, rounds=3)
 
 
-@pytest.mark.parametrize("output", ["pydantic", "obspy"])
-def test_speed(output):
+def test_speed():
     """
     Building and reading 200 events x 32 picks, in units of building 6400
-    bare ObsPy Picks (:func:`_unit`): measured build 0.23 (pydantic) and
-    0.62 (ObsPy), read 0.07 to 0.08; 0.33, 0.74 and 0.12 under coverage.
-    The bounds are about 3 times those, so they catch a regression to
-    per-value work, not noise.
+    bare ObsPy Picks (:func:`_unit`): measured build 0.62, read 0.07 to
+    0.08; 0.74 and 0.12 under coverage. The bounds are about 3 times those,
+    so they catch a regression to per-value work, not noise.
     Validation and deep copies are too cheap on these sparse objects for a
     time bound to catch; test_no_validation_or_deepcopy pins them.
     """
     t = _bench_tables(200, 32)
-    obj = as_kind(t, output)
+    obj = T.to_catalog(t)
     assert len(T.to_tables(obj).picks) == 6400
     unit = _unit()
-    build = best_time(lambda: as_kind(t, output), rounds=3) / unit
+    build = best_time(lambda: T.to_catalog(t), rounds=3) / unit
     read = best_time(lambda: T.to_tables(obj), rounds=3) / unit
     assert read < 0.4, read
-    assert build < (1.0 if output == "pydantic" else 2.5), build
+    assert build < 2.5, build
 
 
 def test_no_validation_or_deepcopy(monkeypatch):
     """
-    Building objects from tables, and converting a catalog to the other
-    kind, never validates, inits or deep-copies (pydantic's model_copy binds
-    its own deepcopy, so that is patched too), on fully populated tables.
+    Building ObsPy objects from tables, and attaching results to a catalog,
+    never validates, inits or deep-copies, on fully populated tables.
     """
     import copy
 
-    import pydantic
-    import pydantic.main
     from _rich import rich_catalog
     from obspy.core import event as ev
-
-    from seis.core import _pydantic as sc
 
     def forbidden(*args, **kwargs):
         raise AssertionError("per-object validation or copy")
 
     rich = rich_catalog(3)
     t = T.to_tables(rich)
-    obspy_cat = T.to_catalog(t)
-    obspy_t = T.to_tables(obspy_cat)
     origins = T.new_rows(
         "origins", "p", event_id=t.events["event_id"].iloc[:1], time=[0.0]
     )
     monkeypatch.setattr(copy, "deepcopy", forbidden)
-    monkeypatch.setattr(pydantic.main, "deepcopy", forbidden)
-    monkeypatch.setattr(pydantic.BaseModel, "__deepcopy__", forbidden, raising=False)
-    monkeypatch.setattr(sc._ObsPyModel, "__init__", forbidden)
-    monkeypatch.setattr(sc._ObsPyModel, "model_validate", classmethod(forbidden))
     for name in dir(ev):
         cls = getattr(ev, name)
         # (ObsPy's Catalog makes its own empty CreationInfo, once a call.)
@@ -248,13 +225,9 @@ def test_no_validation_or_deepcopy(monkeypatch):
             and cls is not ev.CreationInfo
         ):
             monkeypatch.setattr(cls, "__init__", forbidden)
-    assert len(T.to_pydantic(t).events) == 3
     assert len(T.to_catalog(t).events) == 3
-    results = {"origins": origins}
-    out = T.output_results(rich, t, results)
+    out = T.output_results(rich, t, {"origins": origins})
     assert len(out.events[0].origins) == len(rich.events[0].origins) + 1
-    out = T.output_results(obspy_cat, obspy_t, results)
-    assert len(out.events[0].origins) == len(obspy_cat.events[0].origins) + 1
 
 
 def test_pick_table_speed():

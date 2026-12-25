@@ -348,20 +348,24 @@ OBJECT_CLASSES = MappingProxyType(
     }
 )
 
-#: Fields of the pydantic schema that the tables do not hold (lost
-#: only when objects are built from tables): the catalog's own attributes,
-#: the ids (rebuilt as ``<parent id>/comment/<i>``) and creation info of
-#: comments, and ``WaveformStreamID.seed_string`` (rebuilt from the codes). A test
-#: derives this list from a catalog with every field set, so it cannot
-#: drift.
+#: Fields of ObsPy's event objects that the tables do not hold (lost only when
+#: objects are built from tables): the catalog's own attributes, the ids (rebuilt
+#: as ``<parent id>/comment/<i>``) and creation info of comments, and the errors
+#: of nodal planes and principal axes. A test derives this list from a catalog
+#: with every field set, so it cannot drift.
 UNREPRESENTED = (
+    "Axis.azimuth_errors",
+    "Axis.length_errors",
+    "Axis.plunge_errors",
     "Catalog.comments",
     "Catalog.creation_info",
     "Catalog.description",
     "Catalog.resource_id",
     "Comment.creation_info",
     "Comment.resource_id",
-    "WaveformStreamID.seed_string",
+    "NodalPlane.dip_errors",
+    "NodalPlane.rake_errors",
+    "NodalPlane.strike_errors",
 )
 
 #: The QuakeML namespace of seis's own fields: ObsPy objects hold them in
@@ -377,9 +381,8 @@ NAMESPACE = "https://seisbrain.github.io/seis"
 AXIS_FIELDS = tuple(f"{a}_{n}" for a in "tpn" for n in ("azimuth", "plunge", "length"))
 
 #: seis's own fields, which QuakeML lacks or cannot hold, by table (numbers, 1 for
-#: True, or text where the schema says ``"str"``): ObsPy objects hold them in
-#: ``extra`` (`NAMESPACE`), pydantic objects (which have no ``extra``) as a
-#: comment ``"seis:<name>=<value>"`` (`OWN_FIELD_TAG`).
+#: True, or text where the schema says ``"str"``): objects hold them in ``extra``
+#: (`NAMESPACE`).
 OWN_FIELDS = MappingProxyType(
     {
         "events": ("is_new",),
@@ -394,20 +397,6 @@ OWN_FIELDS = MappingProxyType(
         ),
     }
 )
-
-#: The table of the objects of each class that have own fields.
-OWN_FIELD_CLASSES = MappingProxyType(
-    {
-        "Event": "events",
-        "Arrival": "arrivals",
-        "Origin": "origins",
-        "FocalMechanism": "focal_mechanisms",
-    }
-)
-
-#: The start of the text of a comment that holds one of seis's own fields
-#: in a pydantic object.
-OWN_FIELD_TAG = "seis:"
 
 #: The schema of each table of `seis.core.tables.EventTables`.
 SCHEMAS = MappingProxyType(
@@ -506,9 +495,8 @@ MORE_COLUMNS = MappingProxyType(
 
 
 #: Allowed values of the enumerated text columns: the QuakeML enumerations
-#: as obsplus's pydantic schema spells them (a test keeps them equal to its
-#: ``Literal`` types; ``""`` is always allowed). Other values raise
-#: ``ValueError``, so that objects built without validation stay valid.
+#: (a test keeps them equal to ObsPy's; ``""`` is always allowed). Other values
+#: raise ``ValueError``, so that objects built without validation stay valid.
 ENUMS = MappingProxyType(
     {
         "polarity": (  # PickPolarity
@@ -668,8 +656,6 @@ __all__ = [
     "OBJECT_CLASSES",
     "ORIGIN_SCHEMA",
     "OWN_FIELDS",
-    "OWN_FIELD_CLASSES",
-    "OWN_FIELD_TAG",
     "PICK_SCHEMA",
     "SCHEMAS",
     "TABLES",

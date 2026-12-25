@@ -123,7 +123,6 @@ assert len(taup.travel_times(tables, stations, phases=["p", "P"]))
 located = hypo.locate(tables, stations, model)
 mechanisms = hash.focal_mechanisms(located, stations, model)
 sio.write_events(mechanisms, tmp / "mechanisms.xml")
-sio.write_events(core.to_pydantic(mechanisms), tmp / "pydantic.xml")
 assert len(nll.locate(tables, stations, model).origins) > len(tables.origins)
 dt = locate.catalog_differential_times(located)
 hdd.relocate(located, stations, model, differential_times=dt)
@@ -169,20 +168,17 @@ def test_programs_and_quakeml(tmp_path):
         assert (np.abs(late).min(axis=0) < np.timedelta64(1, "s")).all(), name
 
 
-#: Reads each file into tables and writes it again, from tables and pydantic.
+#: Reads each file into tables and writes it again.
 READS_AND_WRITES = """
 import pickle
 from pathlib import Path
 
 import seis.io as sio
-from seis import core
 
 for path in Path(sys.argv[1]).glob("*.in"):
     tables = sio.read_events(path, file_format="quakeml")
     path.with_suffix(".pickle").write_bytes(pickle.dumps(tables))
-    sio.write_events(tables, path.with_suffix(".tables"), file_format="quakeml")
-    cat = core.to_pydantic(tables)
-    sio.write_events(cat, path.with_suffix(".pydantic"), file_format="quakeml")
+    sio.write_events(tables, path.with_suffix(".out"), file_format="quakeml")
 """
 
 
@@ -203,10 +199,9 @@ def test_files_as_with_obspy(tmp_path):
         for name, table in tables.as_dict().items():
             pd.testing.assert_frame_equal(blocked.as_dict()[name], table)
             pd.testing.assert_frame_equal(via.as_dict()[name], table)
-        for kind, cat in (("tables", tables), ("pydantic", core.to_pydantic(tables))):
-            written = path.with_suffix(f".{kind}").read_bytes()
-            expected = quakeml.quakeml_bytes(cat)
-            assert without_catalog_id(written) == without_catalog_id(expected)
+        written = path.with_suffix(".out").read_bytes()
+        expected = quakeml.quakeml_bytes(tables)
+        assert without_catalog_id(written) == without_catalog_id(expected)
 
 
 FORMATS = """
@@ -258,12 +253,9 @@ from seis import core, examples
 from seis.core import times
 
 ex = examples.load()
-pydantic = core.to_pydantic(ex.catalog)
 text = "<!DOCTYPE q:quakeml><q:quakeml/>"
 for convert in (
     lambda: core.to_catalog(ex.catalog),
-    lambda: core.to_catalog(ex.catalog),
-    pydantic.to_obspy,
     ex.inventory.to_obspy,
     lambda: times.to_utcdatetimes([0]),
     lambda: seis.io.read_events(text=text),

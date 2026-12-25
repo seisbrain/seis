@@ -1,5 +1,5 @@
 """
-Conversions between ObsPy and pydantic catalogs, the ids the tables
+Conversions between ObsPy catalogs and event tables, the ids the tables
 give objects without one, and events that cannot be used: the caller's
 objects are never changed, and one bad event never aborts the catalog.
 """
@@ -8,11 +8,8 @@ from __future__ import annotations
 
 import copy
 import io
-import pathlib
 import re
-import subprocess
 import sys
-import tokenize
 import types
 import warnings
 
@@ -23,16 +20,13 @@ from _rich import rich_catalog
 from obspy import UTCDateTime, read_events
 from obspy.core import event as ev
 from obspy.core.util import AttribDict
-from shared import as_kind
 
 from seis.core import _keys, to_catalog
-from seis.core import _pydantic as sc
 from seis.core import tables as T
 from seis.test.reference import _events as E
 from seis.warnings import AdjustedWarning, DataSkippedWarning, EventSkippedWarning
 
 T0 = UTCDateTime("2024-05-01T12:00:00.123456")
-CORE = pathlib.Path(T.__file__).parent
 
 
 def _picks(n: int, location=None) -> list:
@@ -48,8 +42,8 @@ def _picks(n: int, location=None) -> list:
 
 def _awkward_catalog() -> ev.Catalog:
     """
-    Valid QuakeML that obsplus's conversion trips on: None location
-    codes, a pick and arrivals without a publicID, an origin without time.
+    Unusual events that ObsPy allows: None location codes, a pick and arrivals
+    without a publicID, an origin without time.
     """
     picks = _picks(3)
     picks[0].resource_id = None
@@ -115,16 +109,14 @@ def _new_origin(t: T.EventTables, eid: str) -> dict:
 
 
 class TestInputUnchanged:
-    def test_obspy_to_pydantic(self):
+    def test_of_results(self):
         cat = _awkward_catalog()
         before, names = copy.deepcopy(cat), _attribute_names(cat)
         t = T.to_tables(cat)
         for results in ({}, _new_origin(t, "smi:local/awkward/2")):
-            with pytest.warns(EventSkippedWarning, match="smi:local/awkward/1"):
-                out = T.to_pydantic(T.output_results(cat, t, results))
-            assert [e.resource_id.id for e in out.events] == [
-                "smi:local/awkward/0",
-                "smi:local/awkward/2",
+            out = T.output_results(cat, t, results)
+            assert [e.resource_id.id for e in out] == [
+                f"smi:local/awkward/{i}" for i in range(3)
             ]
         assert cat == before and _attribute_names(cat) == names
         first = out.events[0]
@@ -134,31 +126,6 @@ class TestInputUnchanged:
         assert [a.resource_id.id for a in origin.arrivals] == [
             f"{origin.resource_id.id}/arrival/{j}" for j in range(2)
         ]
-
-    def test_pydantic_to_obspy(self):
-        cat = rich_catalog(3)
-        for e in cat.events:
-            e.picks[0].waveform_id.location_code = None
-            e.picks[1].waveform_id.channel_code = None
-        before = cat.model_dump()
-        names = [(type(x), sorted(x.__dict__)) for x in _models(cat)]
-        t = T.to_tables(cat)
-        eid = t.events["event_id"].iloc[1]
-        out = T.to_catalog(T.output_results(cat, t, _new_origin(t, eid)))
-        assert cat.model_dump() == before
-        assert [(type(x), sorted(x.__dict__)) for x in _models(cat)] == names
-        assert out.events[0].picks[0].waveform_id.location_code is None
-        assert len(out.events[1].origins) == len(cat.events[1].origins) + 1
-
-
-def _models(model) -> list:
-    """Every pydantic model within ``model``."""
-    out = [model]
-    for value in model.__dict__.values():
-        for x in value if isinstance(value, list) else [value]:
-            if hasattr(type(x), "model_fields"):
-                out += _models(x)
-    return out
 
 
 class TestObsPyOutput:
@@ -185,7 +152,7 @@ class TestObsPyOutput:
         ]
 
     def test_shares_nothing_and_can_be_edited(self):
-        cat = T.to_catalog(rich_catalog())
+        cat = rich_catalog()
         cat[0].extra = AttribDict(note=AttribDict(value=[1, 2], namespace="n"))
         cat[0].extra.number = np.float64(1.5)
         before = copy.deepcopy(cat)
@@ -209,7 +176,7 @@ class TestObsPyOutput:
 
     def test_references_stay_within_each_catalog(self):
         """Also those of the input that were bound to nothing."""
-        cat = T.to_catalog(rich_catalog())
+        cat = rich_catalog()
         event = cat[0]
         origin = event.origins[0]
         event.preferred_origin_id = origin.resource_id.id
@@ -277,34 +244,24 @@ class TestNeverAbort:
 
 
 class TestConvert:
-    """``to_catalog``, ``to_pydantic`` and ``to_tables``: kinds into kinds,
-    without obsplus's validators."""
+    """``to_catalog`` and ``to_tables``."""
 
-    def test_obspy_and_pydantic_without_warnings(self, small_synthetic):
+    def test_a_catalog_is_copied_as_it_is(self, small_synthetic):
         cat = to_catalog(small_synthetic.catalog)
         names = _attribute_names(cat)
         with warnings.catch_warnings():
-            warnings.simplefilter("error")  # (no 'Setting attribute "seed_string"')
-            pyd = T.to_pydantic(cat)
-            back = T.to_catalog(pyd)
+            warnings.simplefilter("error")
             same = T.to_catalog(cat)
         assert _attribute_names(cat) == names  # nothing written into the input
-        assert isinstance(pyd, sc.Catalog) and isinstance(back, ev.Catalog)
-        assert pyd.events[0].picks[0].waveform_id.seed_string.startswith("XX.")
-        for out in (back, same):
-            a, b = T.to_tables(out).picks, T.to_tables(cat).picks
-            cols = ["event_id", "resource_id", "network", "station", "phase_hint"]
-            pd.testing.assert_frame_equal(a[cols], b[cols])
-        # Of its own kind: an ordinary copy, sharing no object.
-        assert same is not cat and same.events[0] is not cat.events[0]
+        assert same == cat and same is not cat
+        assert same.events[0] is not cat.events[0]
         assert same.events[0].picks is not cat.events[0].picks
         assert same.events[0].picks[0] is not cat.events[0].picks[0]
-        assert same.events[0].picks[0] == cat.events[0].picks[0]
 
     def test_events_and_tables(self, small_synthetic):
         event = small_synthetic.catalog.events[0]
-        one = T.to_pydantic(event)
-        assert isinstance(one, sc.Event) and len(one.picks) == len(event.picks)
+        one = T.to_catalog(event)
+        assert isinstance(one, ev.Event) and len(one.picks) == len(event.picks)
         t = T.to_tables(event)
         assert isinstance(t, T.EventTables) and len(t.picks) == len(event.picks)
         assert isinstance(T.to_catalog(t), ev.Catalog)
@@ -413,209 +370,27 @@ class TestStreams:
         assert len(set(streams[:n])) == n
 
 
-#: Ways an id becomes text without ``id_string``: ``str(x.resource_id)``,
-#: an f-string field ``{x.resource_id}``, and ``.astype(str)`` (or
-#: ``.map(str)``) of an id column; ``str`` of a pydantic id is its repr.
-_ID_TEXT = {
-    "str": re.compile(r"\bstr\([^()]*(resource_id|_id\b|\brid\b)"),
-    "f-string": re.compile(
-        r"(?<!\{)\{\s*[\w.]*(resource_id|_id|\brid)\s*(![rsa])?(:[^{}]*)?\}"
-    ),
-    "astype": re.compile(
-        r"(resource_id|_id(_\d)?|\brid)\b[^=\n]*?\.(astype|map|apply)\(\s*[\"']?str\b"
-    ),
-}
-
-
-def _fstrings(source: str) -> list[tuple[int, str]]:
-    """(line, text) of each f-string of a module's source."""
-    lines = source.splitlines(keepends=True)
-    starts = [0]
-    for line in lines:
-        starts.append(starts[-1] + len(line))
-    out, begin = [], []
-    for tok in tokenize.generate_tokens(io.StringIO(source).readline):
-        if tok.type == tokenize.FSTRING_START:
-            begin.append(tok.start)
-        elif tok.type == tokenize.FSTRING_END:
-            (row, col) = begin.pop()
-            a = starts[row - 1] + col
-            b = starts[tok.end[0] - 1] + tok.end[1]
-            out.append((row, source[a:b]))
-    return out
-
-
-def _id_text_hits(path: pathlib.Path) -> list[str]:
-    source = path.read_text()
-    hits = [
-        f"{path.name}:{i}: {kind}: {line.strip()}"
-        for i, line in enumerate(source.splitlines(), 1)
-        for kind in ("str", "astype")
-        if _ID_TEXT[kind].search(line)
-    ]
-    hits += [
-        f"{path.name}:{i}: f-string: {text}"
-        for i, text in _fstrings(source)
-        if _ID_TEXT["f-string"].search(text)
-    ]
-    return hits
-
-
 class TestIdStrings:
-    def test_no_str_of_ids_in_core(self):
-        """Ids become text through ``id_string`` or ``id_strings``."""
-        hits = [
-            hit
-            for path in [*CORE.glob("*.py"), CORE.parent / "examples" / "_synthetic.py"]
-            for hit in _id_text_hits(path)
-        ]
-        assert hits == []
-
-    @pytest.mark.parametrize(
-        "line, kind",
-        [
-            ("x = str(e.resource_id)", "str"),
-            ('x = f"{e.resource_id}"', "f-string"),
-            ('x = f"a {row.event_id!s:>10} b"', "f-string"),
-            ("x = f'{rid}'", "f-string"),
-            ('out["event_id_1"] = out["event_id_1"].astype(str)', "astype"),
-            ('ids = ev["event_id"].astype("str")', "astype"),
-            ("x = arrival_id[keep].astype(str)", "astype"),
-            ("x = df.pick_id.map(str)", "astype"),
-        ],
-    )
-    def test_lint_catches(self, tmp_path, line, kind):
-        path = tmp_path / "m.py"
-        path.write_text(f"{line}\nok = f'{{{{rid}}}} {{name}}'\n")
-        hits = _id_text_hits(path)
-        assert len(hits) == 1 and f": {kind}: " in hits[0], hits
-
     def test_id_string(self):
         from seis.core._keys import id_string, id_strings
 
         assert id_string(None) == "" and id_string("smi:x") == "smi:x"
         assert id_string(ev.ResourceIdentifier("smi:x")) == "smi:x"
-        assert id_string(sc.ResourceIdentifier(id="smi:x")) == "smi:x"
         assert id_string(7) == "7"
-        mixed = pd.Series(
-            [ev.ResourceIdentifier("smi:a"), sc.ResourceIdentifier(id="smi:b"), "c", 4]
-        )
-        assert id_strings(mixed).tolist() == ["smi:a", "smi:b", "c", "4"]
+        mixed = pd.Series([ev.ResourceIdentifier("smi:a"), "c", 4])
+        assert id_strings(mixed).tolist() == ["smi:a", "c", "4"]
         for dtype in ("str", object):
             text = pd.Series(["smi:a", "b"], dtype=dtype)
             assert id_strings(text).tolist() == ["smi:a", "b"]
             assert str(id_strings(text).dtype) == "str"
 
 
-def test_reading_tables_imports_no_obsplus():
-    """Importing seis and reading tables imports neither obsplus nor
-    pydantic (obsplus's import pulls in matplotlib and sets a pandas
-    option)."""
-    code = (
-        "import sys, pandas as pd\n"
-        "from seis.core import tables, select\n"
-        "picks = pd.DataFrame({'event_id': ['a'], 'time': [0.0]})\n"
-        "t = tables.to_tables({'picks': picks})\n"
-        "select.phase_picks(t)\n"
-        "print(sorted(m for m in ('obsplus', 'pydantic') if m in sys.modules))\n"
-    )
-    out = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, check=True
-    )
-    assert out.stdout.strip() == "[]"
-
-
-def _modules(x) -> set:
-    """The modules of the pydantic classes in ``x``."""
-    if hasattr(type(x), "model_fields"):
-        fields = (getattr(x, f) for f in type(x).model_fields)
-        return {type(x).__module__}.union(*map(_modules, fields))
-    return set().union(*map(_modules, x)) if isinstance(x, list | tuple) else set()
-
-
-def test_the_catalog_functions_need_no_obsplus():
-    """Every catalog kind, a program's results and ISOLA's moment tensors
-    with an obsplus that cannot be imported."""
-    code = (
-        "import sys; sys.modules['obsplus'] = None\n"
-        "from seis import core, examples\n"
-        "from seis.source import hash\n"
-        "from seis.source.isola import _catalog\n"
-        "data = examples.load()\n"
-        "cat = core.to_pydantic(data.catalog.select(data.truth['event_id'][:2]))\n"
-        "out = hash.focal_mechanisms(cat, data.inventory, data.model, n_trials=2)\n"
-        "ids = _catalog.waveform_ids([('XX', 'A', '', 'HHZ')])\n"
-        "print(type(out).__module__, type(core.to_catalog(out)).__name__,\n"
-        "      len(core.to_tables(out).picks) > 0, ids[0].station_code)\n"
-    )
-    out = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, check=True
-    )
-    assert out.stdout.split() == ["seis.core._pydantic", "Catalog", "True", "A"]
-
-
-def test_obsplus_catalogs_keep_their_classes():
-    """An obsplus catalog is read as seis's own pydantic one, and results
-    attached to it are obsplus's objects too."""
-    schema = pytest.importorskip("obsplus.events.schema")
-    own = rich_catalog(2)
-    theirs = schema.Catalog(**own.model_dump())
-    assert _modules(theirs) == {"obsplus.events.schema"}
-    tables = T.to_tables(theirs)
-    for name, frame in T.to_tables(own).as_dict().items():
-        pd.testing.assert_frame_equal(getattr(tables, name), frame)
-    new = T.new_rows(
-        "origins", "test", event_id=tables.events["event_id"], time=T0.datetime
-    )
-    for source, module in ((theirs, "obsplus.events.schema"), (own, sc.__name__)):
-        out = T.output_results(source, tables, {"origins": new})
-        assert _modules(out) == {module}
-        assert [len(e.origins) for e in out.events] == [4, 4]
-    assert _modules(T.to_pydantic(tables)) == {sc.__name__}
-    with pytest.raises(TypeError, match="ObsPy or pydantic Catalog"):
-        T.to_tables(theirs.events)
-
-
-def test_validating_an_obspy_catalog_leaves_it_as_it_was():
-    """obsplus's validator wrote the seed string into ObsPy's waveform ids and
-    refused a missing code."""
-    wid = ev.WaveformStreamID("XX", "S1", None, "HHZ")
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        out = sc.WaveformStreamID.model_validate(wid)
-        assert out.seed_string == "XX.S1..HHZ" and out.location_code is None
-    assert "seed_string" not in wid.__dict__
-    given = {"seed_string": "XX.S2.00.HHN"}
-    out = sc.WaveformStreamID(**given)
-    assert (out.network_code, out.station_code) == ("XX", "S2")
-    assert (out.location_code, out.channel_code) == ("00", "HHN")
-    for wrong in ("XX.S1..HHZ", 123, ["XX", "S1"]):  # no codes to read
-        with pytest.raises(ValueError, match="waveform_id"):
-            sc.Pick(waveform_id=wrong)
-
-
-def test_a_schema_that_another_thread_is_importing(monkeypatch):
+def test_obspy_that_another_thread_is_importing(monkeypatch):
     """The module is in ``sys.modules`` before its classes exist."""
-    name = "seis.core._pydantic"
+    event, name = ev.Event(), "obspy.core.event"
+    assert _keys.is_obspy(event, "Catalog", "Event")
     monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
-    assert not _keys.is_pydantic(ev.Event(), "Catalog", "Event")
-
-
-class TestUntimedOrigins:
-    def test_tables_to_pydantic_leave_the_event_out(self):
-        origins = pd.DataFrame(
-            {"event_id": ["a", "b"], "time": [0.0, np.nan], "latitude": [1.0, 2.0]}
-        )
-        t = T.to_tables({"origins": origins})
-        with pytest.warns(EventSkippedWarning, match="b"):
-            cat = T.to_pydantic(t)
-        assert [e.resource_id.id for e in cat.events] == ["a"]
-        assert len(T.to_catalog(t).events) == 2
-
-    def test_single_event_to_pydantic_raises(self):
-        event = _awkward_catalog().events[1]
-        with pytest.raises(ValueError, match="use to_catalog or to_tables"):
-            T.to_pydantic(event)
+    assert not _keys.is_obspy(event, "Catalog", "Event")
 
 
 class TestOddObjects:
@@ -631,15 +406,12 @@ class TestOddObjects:
 
         origin = ev.Origin(time=T0, latitude=np.float64(1.5), depth=np.float32(2.0))
         origin.region = Text("somewhere")
-        event = ev.Event(origins=[origin], picks=_picks(3))
-        out = T.to_pydantic(event)
-        got = out.origins[0]
-        assert type(got.latitude) is float and got.latitude == 1.5
-        assert got.depth == 2.0 and got.region == "somewhere"
+        (got,) = T.to_tables(ev.Event(origins=[origin])).origins.itertuples()
+        assert (got.latitude, got.depth, got.region) == (1.5, 2.0, "somewhere")
 
     def test_objects_column_of_the_wrong_class(self):
         events = pd.DataFrame(
-            {"event_id": ["a"], "station_magnitudes": [(sc.Comment(text="x"),)]}
+            {"event_id": ["a"], "station_magnitudes": [(ev.Comment(text="x"),)]}
         )
         with pytest.raises(ValueError, match=r"station_magnitudes holds \['Comment'\]"):
             T.to_tables({"events": events})
@@ -651,7 +423,7 @@ class TestOddObjects:
 class TestCounterpartFindings:
     """Generated ids of copies, preferred ids of copied lists, numpy values."""
 
-    def test_copy_ids_follow_the_tables_across_kinds(self):
+    def test_copy_ids_follow_the_tables(self):
         event = ev.Event(resource_id=ev.ResourceIdentifier("smi:x/e"), picks=_picks(3))
         event.picks[0].resource_id = None
         cat = ev.Catalog(events=[event, event.copy()])
@@ -662,7 +434,7 @@ class TestCounterpartFindings:
             n: pd.concat([p[n] for p in parts], ignore_index=True)
             for n in ("origins", "arrivals")
         }
-        out = T.to_pydantic(T.output_results(cat, t, results))
+        out = T.output_results(cat, t, results)
         for e in out.events:
             pick_ids = {p.resource_id.id for p in e.picks}
             assert e.origins[-1].arrivals[0].pick_id.id in pick_ids
@@ -690,14 +462,11 @@ class TestCounterpartFindings:
         assert event.preferred_origin() is origin
         assert origin.arrivals[0].resource_id is None
 
-    @pytest.mark.parametrize("output", ["pydantic", "obspy"])
-    def test_numpy_values_in_quantity_errors(self, output):
-        picks = _picks(3)
-        picks[0].time_errors = ev.QuantityError(uncertainty=np.std([0.1, 0.2]))
-        assert type(picks[0].time_errors.uncertainty) is np.float64
-        cat = ev.Catalog(events=[ev.Event(picks=picks, origins=[ev.Origin(time=T0)])])
-        source = cat if output == "pydantic" else T.to_pydantic(T.to_tables(cat))
-        source.events[0].picks[0].time_errors.uncertainty = np.float64(0.05)
-        out = as_kind(source, output)
-        value = out.events[0].picks[0].time_errors.uncertainty
+    def test_numpy_values_in_quantity_errors(self):
+        """ObsPy keeps them; the objects that tables hold have plain numbers."""
+        error = ev.QuantityError(uncertainty=np.float64(0.05))
+        mag = ev.StationMagnitude(mag=1.0, mag_errors=error)
+        assert type(mag.mag_errors.uncertainty) is np.float64
+        t = T.to_tables(ev.Event(station_magnitudes=[mag]))
+        value = t.events["station_magnitudes"][0][0].mag_errors.uncertainty
         assert value == 0.05 and type(value) is float

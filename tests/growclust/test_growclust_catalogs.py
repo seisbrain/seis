@@ -21,7 +21,7 @@ from shared import make_synthetic, station_table
 from seis import Inventory
 from seis.core import to_catalog
 from seis.core._relative import events_table
-from seis.core.tables import to_pydantic, to_tables
+from seis.core.tables import to_tables
 from seis.locate import catalog_differential_times
 from seis.locate.growclust import relocate
 from seis.warnings import (
@@ -333,9 +333,9 @@ def test_new_origins(dataset, dts):
 
 
 def test_ids_in_any_form(dataset, dts, clean):
-    """The ids of the differential times as pydantic resource ids, and text as
+    """The ids of the differential times as ObsPy's resource ids, and text as
     pyarrow large_string (the binding text convention)."""
-    objects = [e.resource_id for e in to_pydantic(dataset.catalog).events]
+    objects = [e.resource_id for e in dataset.catalog.events]
     names = to_tables(dataset.catalog).events["event_id"]
     to_rid = dict(zip(names, objects, strict=True))
     assert not any(isinstance(rid, str) for rid in to_rid.values())

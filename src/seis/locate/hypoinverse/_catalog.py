@@ -3,8 +3,7 @@ Event collection, weight codes and result rows shared by
 `seis.locate.hypoinverse` and the reference wrapper
 `seis.test.reference.hypoinverse`, so that both read a catalog and write
 their results the same way. Both work on the shared event tables
-(`seis.core.tables`), so ObsPy and pydantic catalogs and
-event tables are all accepted.
+(`seis.core.tables`), so ObsPy catalogs and event tables are both accepted.
 """
 
 from __future__ import annotations

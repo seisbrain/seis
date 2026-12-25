@@ -1,17 +1,13 @@
 """
-Event objects to columns, columns to pydantic, plain or ObsPy objects,
-and objects of one kind to another. The maker of ObsPy objects is in
-`seis.core._obspy`, imported only when one is made.
+Event objects to columns, and columns to ObsPy or plain objects. The maker of
+ObsPy objects is in `seis.core._obspy`, imported only when one is made.
 
-The reader walks ObsPy and pydantic objects the same way (both
-keep their attributes in ``__dict__``, resource ids have ``.id``) and
-gathers one list per column, so no ObsPy property or setter runs per
-value. The builders make objects without validation (pydantic's
-``model_construct``, ObsPy's ``__new__`` with the attributes ``__init__``
-would set); the table normalization in `seis.core.tables` keeps the
-values valid (enumerations, types). `Converter` copies objects of
-either kind into either kind the same way, never through obsplus's
-validators (which write into ObsPy inputs and reject valid QuakeML).
+The reader walks ObsPy and plain objects the same way (both keep their
+attributes in ``__dict__``, resource ids have ``.id``) and gathers one list per
+column, so no ObsPy property or setter runs per value. The builders make objects
+without validation (ObsPy's ``__new__`` with the attributes ``__init__`` would
+set); the table normalization in `seis.core.tables` keeps the values valid
+(enumerations, types).
 
 An object without a resource id gets `generated_id()`, made from its
 parent's id and its position (made unique among its siblings by
@@ -22,7 +18,6 @@ content (`content_digest()`), not its position.
 
 from __future__ import annotations
 
-import datetime as _dt
 import gc
 import hashlib
 import os
@@ -37,8 +32,6 @@ import numpy as np
 import pandas as pd
 
 from seis._seis import quakeml as _quakeml
-from seis.core import _warn
-from seis.core._keys import isin, pydantic_schema
 from seis.core._schema import (
     _ELLIPSOID,
     _QUALITY_COUNTS,
@@ -49,8 +42,6 @@ from seis.core._schema import (
     NAMESPACE,
     OBJECT_CLASSES,
     ORIGIN_SCHEMA,
-    OWN_FIELD_CLASSES,
-    OWN_FIELD_TAG,
     OWN_FIELDS,
     SCHEMAS,
 )
@@ -60,11 +51,7 @@ from seis.core.times import (
     _from_ints,
     _scalar_ns,
     exact_types,
-    pydatetime,
-    to_pydatetimes,
 )
-from seis.exceptions import MissingOriginTimeError
-from seis.warnings import EventSkippedWarning
 
 # ---------------------------------------------------------------- reading
 
@@ -104,9 +91,8 @@ def _fields(objs, *attrs: str) -> list[list]:
     """
     One list per attribute of ``attrs``: its value on each object (None
     for a None object or a missing attribute). Read from the instance
-    dicts, where ObsPy and pydantic both keep their fields, one object at
-    a time (``itemgetter`` and ``zip`` do the rest in C), not through
-    ObsPy's attribute machinery.
+    dicts, one object at a time (``itemgetter`` and ``zip`` do the rest in C),
+    not through ObsPy's attribute machinery.
     """
     n = len(objs)
     if _nothing(objs):  # (also no objects)
@@ -242,8 +228,7 @@ CONTENT_KEY_PREFIX = "smi:local/seis/tables/event/"
 
 
 def _us(t) -> int | None:
-    """Microseconds since 1970 of a time of either kind, rounded as
-    `seis.core.times.pydatetime()` rounds (so both kinds agree)."""
+    """Microseconds since 1970 of a time, rounded half up."""
     ns = _scalar_ns(t)
     return None if ns is None else ns // 1000 + (ns % 1000 >= 500)
 
@@ -259,10 +244,8 @@ def content_digest(event) -> str:
     longitude and depth of each origin; the resource id, time, network,
     station, location and channel codes and phase hint of each pick; the
     resource id, value and type of each magnitude; in their order. It
-    depends on nothing else (not the event's position, the rest of the
-    catalog or the object kind): an ObsPy event and a pydantic copy with
-    times rounded to the microsecond as seis rounds them (half up) get the
-    same digest. (obsplus itself refuses an event without a resource id.)
+    depends on nothing else (not the event's position or the rest of the
+    catalog).
     """
     parts = []
     for o in event.origins:
@@ -396,7 +379,7 @@ KINDS = {
 
 def read_events(events: list, read_picks: bool = True) -> dict[str, dict]:
     """
-    Columns of every table of a list of ObsPy or pydantic events. A table's
+    Columns of every table of a list of ObsPy or plain events. A table's
     ``OUT_OF_RANGE`` entry, when present, maps time columns to the rows
     whose times lie outside the ``datetime64[ns]`` range (stored as NaT);
     the arrivals' ``ORIGIN_ROW`` entry is the origins row of each arrival.
@@ -444,7 +427,7 @@ def _event_columns(events, keys) -> dict:
         ],
     }
     _creation(events, out)
-    out["is_new"] = _own_fields(events, out["comments"], "events")["is_new"] == 1.0
+    out["is_new"] = _own_fields(events, "events")["is_new"] == 1.0
     return out
 
 
@@ -496,7 +479,7 @@ def _origin_columns(events, keys) -> dict:
         _get(objs, "composite_times"), "composite_times", rids
     )
     _creation(objs, out)
-    out.update(_own_fields(objs, out["comments"], "origins"))
+    out.update(_own_fields(objs, "origins"))
     return out
 
 
@@ -572,7 +555,7 @@ def _arrival_columns(events, keys) -> dict:
         out[name] = _floats(v[name])
     out["earth_model_id"] = _rids(v["earth_model_id"])
     _creation(objs, out, v["creation_info"])
-    out.update(_own_fields(objs, out["comments"], "arrivals"))
+    out.update(_own_fields(objs, "arrivals"))
     return out
 
 
@@ -592,14 +575,9 @@ def _own_value(value, kind: str):
         return np.nan
 
 
-def _missing(value) -> bool:
-    """Whether a value of an own field is missing (NaN or "")."""
-    return value == "" if isinstance(value, str) else bool(np.isnan(value))
-
-
 def _extra_fields(extra, table: str) -> dict:
-    """seis's own fields of ``table`` (`OWN_FIELDS`) in an ObsPy
-    ``extra``: those in seis's `NAMESPACE`."""
+    """seis's own fields of ``table`` (`OWN_FIELDS`) in an ``extra``: those in
+    seis's `NAMESPACE`."""
     out = {}
     for name in OWN_FIELDS[table]:
         item = extra.get(name)
@@ -608,84 +586,26 @@ def _extra_fields(extra, table: str) -> dict:
     return out
 
 
-def _tagged(text: str, table: str) -> tuple[str, Any] | None:
-    """The field and value of a comment text holding one of seis's own
-    fields of ``table`` (``"seis:<name>=<value>"``, a number for a number
-    field), else None (a comment like any other)."""
-    if not text.startswith(OWN_FIELD_TAG):
-        return None
-    name, sep, value = text[len(OWN_FIELD_TAG) :].partition("=")
-    if not sep or name not in OWN_FIELDS[table]:
-        return None
-    if _own_kind(table, name) == "str":
-        return name, value
-    try:
-        return name, float(value)
-    except ValueError:
-        return None
-
-
-def _comment_fields(texts, table: str) -> tuple[list[bool], dict]:
-    """Which comment ``texts`` hold one of seis's own fields of ``table``
-    (`_tagged()`), and the fields' values: the first that is not missing
-    of each."""
-    tags = [_tagged(t or "", table) for t in texts]
-    values: dict = {}
-    for tag in tags:
-        if tag is not None and (tag[0] not in values or _missing(values[tag[0]])):
-            values[tag[0]] = tag[1]
-    return [t is not None for t in tags], values
-
-
-def _fill(own: dict, values: dict) -> None:
-    """Fill the fields of ``own`` that are missing from ``values``: an
-    ObsPy ``extra`` first, then a comment."""
-    for name, value in values.items():
-        if name not in own or _missing(own[name]):
-            own[name] = value
-
-
-def own_text(name: str, value) -> str:
-    """The comment text that holds one of seis's own fields in a pydantic
-    object."""
-    if not isinstance(value, str):
-        value = repr(float(value))
-    return f"{OWN_FIELD_TAG}{name}={value}"
-
-
-def _own_fields(objs, comments, table: str) -> dict[str, Any]:
+def _own_fields(objs, table: str) -> dict[str, Any]:
     """
-    seis's own fields of ``table`` (`OWN_FIELDS`) of ``objs``: from an
-    ObsPy ``extra`` in seis's `NAMESPACE`, else from a comment
-    ``"seis:<name>=<value>"`` (a pydantic object's), which
-    ``comments`` (the objects' comment texts, changed in place) then
-    loses. NaN (a number) or "" (text) where an object has none.
+    seis's own fields of ``table`` (`OWN_FIELDS`) of ``objs``, from their
+    ``extra`` in seis's `NAMESPACE`. NaN (a number) or "" (text) where an
+    object has none.
     """
-    return own_fields([o.__dict__.get("extra") for o in objs], comments, table)
+    return own_fields([o.__dict__.get("extra") for o in objs], table)
 
 
-def own_fields(extras: list, comments, table: str) -> dict[str, Any]:
-    """`_own_fields()` of objects of ``extras`` (an ObsPy ``extra``, a
-    mapping of items, or None, per object)."""
+def own_fields(extras: list, table: str) -> dict[str, Any]:
+    """`_own_fields()` of objects of ``extras`` (an ``extra``, a mapping of
+    items, or None, per object)."""
     n = len(extras)
-    names = OWN_FIELDS[table]
     out: dict[str, Any] = {
         name: [""] * n if _own_kind(table, name) == "str" else np.full(n, np.nan)
-        for name in names
+        for name in OWN_FIELDS[table]
     }
     for i in [i for i, x in enumerate(extras) if x]:
         for name, value in _extra_fields(extras[i], table).items():
             out[name][i] = value
-    for i in [i for i, texts in enumerate(comments) if texts]:
-        tagged, values = _comment_fields(comments[i], table)
-        if values:
-            comments[i] = tuple(
-                t for t, x in zip(comments[i], tagged, strict=True) if not x
-            )
-            own = {name: out[name][i] for name in names}
-            _fill(own, values)
-            for name, value in own.items():
-                out[name][i] = value
     return out
 
 
@@ -775,7 +695,7 @@ def _focal_mechanism_columns(events, keys) -> dict:
     out["moment_tensor"] = _models(_get(objs, "moment_tensor"), "moment_tensor", rids)
     out["waveform_ids"] = _models(_get(objs, "waveform_id"), "waveform_ids", rids)
     _creation(objs, out)
-    own = _own_fields(objs, out["comments"], "focal_mechanisms")
+    own = _own_fields(objs, "focal_mechanisms")
     # Axes that QuakeML could not hold are own fields (`AXIS_FIELDS`).
     for name in AXIS_FIELDS:
         value = own.pop(name)
@@ -812,34 +732,16 @@ def _magnitude_columns(events, keys) -> dict:
 # ---------------------------------------------------------------- building
 
 
-_setattr = object.__setattr__
-
-
-def _model(cls, data: dict, fields_set: set):
-    """A pydantic model of ``data`` without validation (``model_construct``)."""
-    obj = cls.__new__(cls)
-    _setattr(obj, "__dict__", data)
-    _setattr(obj, "__pydantic_fields_set__", fields_set)
-    _setattr(obj, "__pydantic_extra__", None)
-    _setattr(obj, "__pydantic_private__", None)
-    return obj
-
-
 class Kit:
     """
     Makes the event objects of one kind (`kit()`): `new()` one of the class
-    named, `rid()` a resource id, `exact()`, `times()` and `time()` times;
-    ``kind`` is its name and `fields()` the attributes of a class.
+    named, `rid()` a resource id, `exact()` and `times()` times; ``kind`` is
+    its name and `fields()` the attributes of a class.
     """
 
     kind: str
     new: Callable
     rid: Callable
-    exact: Callable
-
-    def time(self, value):
-        """A time of any kind as this kind's."""
-        return self.exact(_scalar_ns(value))
 
     def new_each(self, name: str, columns: dict[str, list]) -> list:
         """`new()` of each row of ``columns`` (lists of one length)."""
@@ -854,7 +756,7 @@ class Kit:
         rid = self.rid
         return [None if v is None else rid(v) for v in values]
 
-    def waveform_id(self, net, sta, loc, cha, uri, **more):
+    def waveform_id(self, net, sta, loc, cha, uri):
         return self.new(
             "WaveformStreamID",
             network_code=net,
@@ -862,7 +764,6 @@ class Kit:
             location_code=loc,
             channel_code=cha,
             resource_uri=uri,
-            **more,
         )
 
     def finish_event(self, event):
@@ -876,97 +777,6 @@ class Kit:
     def catalog(self, events: list, **attributes):
         attributes.setdefault("resource_id", self.rid(new_ids("tables/catalog", 1)[0]))
         return self.new("Catalog", events=events, **attributes)
-
-
-class PydanticKit(Kit):
-    """
-    Makes the pydantic objects of the module ``schema`` (seis's or
-    obsplus's) as ``model_construct`` does (no validation), with each
-    class's defaults looked up once.
-    """
-
-    kind = "pydantic"
-
-    def __init__(self, schema):
-        self._sc = sc = schema
-        self._specs = {}
-        self._rid_cls = sc.ResourceIdentifier
-        # rid() builds ResourceIdentifiers directly from their one field.
-        assert set(sc.ResourceIdentifier.model_fields) == {"id"}
-
-    def fields(self, name: str) -> tuple:
-        """The fields of class ``name``."""
-        return tuple(getattr(self._sc, name).model_fields)
-
-    def _spec(self, name):
-        spec = self._specs.get(name)
-        if spec is None:
-            cls = getattr(self._sc, name)
-            assert not (
-                cls.__pydantic_post_init__
-                or cls.__private_attributes__
-                or cls.__pydantic_root_model__
-                or cls.model_config.get("extra") == "allow"
-            ), f"{name} needs model_construct"
-            static, factories = {}, []
-            for field, info in cls.model_fields.items():
-                if info.default_factory is not None:
-                    factories.append((field, info.default_factory))
-                elif isinstance(info.default, list | dict):
-                    factories.append((field, type(info.default)))
-                else:
-                    static[field] = info.default
-            required = tuple(f for f, i in cls.model_fields.items() if i.is_required())
-            spec = self._specs[name] = (
-                cls,
-                static,
-                tuple(factories),
-                frozenset(cls.model_fields),
-                required,
-            )
-        return spec
-
-    def new(self, name: str, **values):
-        # The hot path of every pydantic build: keep it lean.
-        spec = self._specs.get(name) or self._spec(name)
-        cls, static, factories, known, required = spec
-        assert known.issuperset(values), set(values) - known
-        # (Origin.time: the callers leave out or refuse origins without it.)
-        assert all(values.get(f) is not None for f in required), (name, required)
-        data = static.copy()
-        for field, factory in factories:
-            if field not in values:
-                data[field] = factory()
-        data.update(values)
-        return _model(cls, data, set(values))
-
-    def rid(self, rid: str):
-        return _model(self._rid_cls, {"id": rid}, {"id"})
-
-    def times(self, values: np.ndarray) -> list:
-        return to_pydatetimes(values)
-
-    def time(self, value):
-        """A time of any kind as this kind's."""
-        return pydatetime(value.ns) if isinstance(value, exact_types()) else value
-
-    def waveform_id(self, net, sta, loc, cha, uri, **more):
-        seed = f"{net}.{sta}.{loc}.{cha}"
-        return super().waveform_id(net, sta, loc, cha, uri, seed_string=seed, **more)
-
-    def set_own(self, obj, name: str, value) -> None:
-        """Give ``obj`` one of seis's own fields: a pydantic object has no
-        ``extra``, so a comment ``"seis:<name>=<value>"`` (replacing one
-        the object has)."""
-        comments = obj.__dict__["comments"]
-        table = OWN_FIELD_CLASSES[type(obj).__name__]
-        comments[:] = [
-            c for c in comments if (_tagged(c.text or "", table) or ("",))[0] != name
-        ]
-        rid = self.rid(f"{obj.resource_id.id}/{name}")
-        comments.append(
-            self.new("Comment", resource_id=rid, text=own_text(name, value))
-        )
 
 
 class _Plain:
@@ -1075,25 +885,17 @@ _PLAIN = frozenset({str, float, int, bool})
 
 class Converter:
     """
-    Copies of ObsPy or pydantic event objects as objects of the
-    kind of kit ``k``, made as the kit makes them (no validation, no ObsPy
-    setters) and sharing nothing mutable with the source.
-
-    Fields the target class lacks are dropped (ObsPy-only fields such as
-    nodal-plane errors and ``extra`` going to pydantic, ``seed_string``
-    going to ObsPy, where it is derived); pydantic waveform ids get
-    ``seed_string`` from their codes. Times convert exactly to ObsPy and
-    to the nearest microsecond to pydantic. An object without a resource
-    id gets `generated_id()` from the id of the object holding it, as
-    the reader gives it. A pydantic origin needs a time
-    (`MissingOriginTimeError`).
+    Copies of ObsPy or plain event objects as objects of the kind of kit
+    ``k``, made as the kit makes them (no validation, no ObsPy setters) and
+    sharing nothing mutable with the source. Fields the target class lacks are
+    dropped. An object without a resource id gets `generated_id()` from the id
+    of the object holding it, as the reader gives it.
     """
 
     def __init__(self, k):
         self.k = k
         self.new = k.new
         self.rid = k.rid
-        self.to_pydantic = k.kind == "pydantic"
         self._plans: dict = {}
 
     def _plan(self, name: str) -> tuple:
@@ -1107,15 +909,11 @@ class Converter:
             )
         return plan
 
-    def obj(
-        self, x, parent: str, i: int, rid: str | None = None, key: str | None = None
-    ):
+    def obj(self, x, parent: str, i: int, rid: str | None = None):
         """
         ``x`` as the target kind; ``parent`` and ``i`` make its id when it
         has none (``rid`` overrides it; a list's items get theirs from
-        `child_ids()`). The ids made for its children start with its
-        id, or with ``key`` when given (an event's id in the tables, ``x#2``
-        for a copy, as the reader makes them).
+        `child_ids()`). The ids made for its children start with its id.
         """
         name = type(x).__name__
         if name == "ResourceIdentifier":
@@ -1129,43 +927,12 @@ class Converter:
                 r = d.get("resource_id")
                 rid = r.id if r is not None and r.id else generated_id(parent, kind, i)
             values["resource_id"] = self.rid(rid)
-            own = rid if key is None else key
+            own = rid
         for f in fields:
             v = d.get(f)
             if v is not None:
                 values[f] = self.value(v, own)
-        if self.to_pydantic:
-            if name == "WaveformStreamID" and values.get("seed_string") is None:
-                values["seed_string"] = ".".join(
-                    values.get(f"{c}_code") or ""
-                    for c in ("network", "station", "location", "channel")
-                )
-            if name == "Origin" and values.get("time") is None:
-                raise MissingOriginTimeError(own)
-        out = self.new(name, **values)
-        table = OWN_FIELD_CLASSES.get(name)
-        if table is not None:
-            self._own_fields(d, out, table)
-        return out
-
-    def _own_fields(self, d: dict, out, table: str) -> None:
-        """seis's own fields of an object of ``table`` (``d``, its
-        ``__dict__``) on its copy ``out``: from an ObsPy ``extra`` or a
-        pydantic comment, as the target kind holds them
-        (`ObsPyKit.set_own()`)."""
-        extra = d.get("extra")
-        own = _extra_fields(extra, table) if extra else {}
-        if not self.to_pydantic:
-            comments = out.__dict__["comments"]
-            tagged, values = _comment_fields([c.text for c in comments], table)
-            if values:
-                out.__dict__["comments"] = [
-                    c for c, x in zip(comments, tagged, strict=True) if not x
-                ]
-                _fill(own, values)
-        for name, value in own.items():
-            if not _missing(value):
-                self.k.set_own(out, name, value)
+        return self.new(name, **values)
 
     def value(self, v, parent: str):
         t = type(v)
@@ -1184,8 +951,8 @@ class Converter:
         return self.value_at(v, parent, 0)
 
     def value_at(self, v, parent: str, i: int, rid: str | None = None):
-        if isinstance(v, (_dt.datetime, *exact_types())):
-            return self.k.time(v)
+        if isinstance(v, exact_types()):
+            return self.k.exact(v.ns)
         if isinstance(v, np.generic):  # (ObsPy's QuantityError keeps them)
             return v.item()
         return self.obj(v, parent, i, rid)
@@ -1193,84 +960,6 @@ class Converter:
 
 def _snake(name: str) -> str:
     return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
-
-
-def convert_events(events: list, keys: list, k) -> tuple[list, list, list]:
-    """
-    The events converted by `Converter`, their keys, and the keys
-    of the events left out because a pydantic origin lacks a time. An
-    event keeps its id; one without gets its key.
-    """
-    convert = Converter(k)
-    out, kept, skipped = [], [], []
-    for e, key in zip(events, keys, strict=True):
-        try:
-            event = convert.obj(e, key, 0, rid=_rid(e.resource_id) or key, key=key)
-        except MissingOriginTimeError:
-            skipped.append(key)
-            continue
-        out.append(k.finish_event(event))
-        kept.append(key)
-    return out, kept, skipped
-
-
-def warn_untimed(skipped: list) -> None:
-    """One warning about events left out of a pydantic output."""
-    _warn.warn_events(
-        EventSkippedWarning,
-        "have origins without a time, which pydantic origins require, "
-        "and are left out; convert with to_catalog or to_tables to keep them",
-        skipped,
-    )
-
-
-def catalog_attributes(catalog, k) -> dict:
-    """The catalog's own attributes (id, description, comments, creation
-    info) as kit ``k`` builds them."""
-    convert = Converter(k)
-    d = catalog.__dict__
-    rid = _rid(d.get("resource_id")) or new_ids("tables/catalog", 1)[0]
-    comments = d.get("comments") or []
-    return {
-        "resource_id": k.rid(rid),
-        "description": d.get("description"),
-        "comments": [convert.obj(c, rid, i) for i, c in enumerate(comments)],
-        "creation_info": (
-            None
-            if d.get("creation_info") is None
-            else convert.obj(d["creation_info"], rid, 0)
-        ),
-    }
-
-
-def updated(obj, updates: dict):
-    """
-    ``obj`` with the attributes ``updates``: of a pydantic object a shallow
-    copy, sharing every other attribute; an ObsPy object itself, as outputs
-    hold copies of their own. A new ObsPy resource id is bound to its object.
-    """
-    if hasattr(type(obj), "model_fields"):  # pydantic
-        return _model(
-            type(obj),
-            {**obj.__dict__, **updates},
-            obj.__pydantic_fields_set__ | updates.keys(),
-        )
-    from seis.core import _obspy
-
-    return _obspy.updated(obj, updates)
-
-
-def own_lists(obj, updates: dict | None = None) -> dict[str, list]:
-    """
-    ``updates`` plus a copy of every other list attribute of ``obj`` (an
-    ObsPy or pydantic event or catalog: picks, origins, comments, events,
-    ...), so that a shallow copy made with them (`updated()`) shares
-    the elements with ``obj`` but none of its lists.
-    """
-    updates = {} if updates is None else updates
-    out = {k: list(v) for k, v in obj.__dict__.items() if type(v) is list}
-    out.update(updates)
-    return out
 
 
 def with_ids(event, key: str, k) -> dict:
@@ -1282,6 +971,7 @@ def with_ids(event, key: str, k) -> dict:
     object shared by events carries in each the id of that event's tables
     (``.../e/pick/0``, ``.../f/pick/0``).
     """
+    from seis.core._obspy import updated
 
     def has_id(o) -> bool:
         return bool(_rid(o.resource_id))
@@ -1359,23 +1049,18 @@ def paused_gc():
 _KITS: dict = {}
 
 
-def kit(output: str, like=None):
-    """
-    The object maker of an output type (``"pydantic"``, ``"obspy"`` or
-    ``"plain"``), made once (its caches are of classes, not of objects).
-    Pydantic objects are of seis's classes, or of obsplus's where ``like`` is
-    an obsplus Catalog or Event that they join.
-    """
-    key = pydantic_schema(like) if output == "pydantic" else output
-    k = _KITS.get(key)
+def kit(kind: str):
+    """The object maker of a ``kind`` (``"obspy"`` or ``"plain"``), made once
+    (its caches are of classes, not of objects)."""
+    k = _KITS.get(kind)
     if k is None:
-        if output == "obspy":
+        if kind == "obspy":
             from seis.core._obspy import ObsPyKit
 
             k = ObsPyKit()
         else:
-            k = PlainKit() if output == "plain" else PydanticKit(key)
-        _KITS[key] = k
+            k = PlainKit()
+        _KITS[kind] = k
     return k
 
 
@@ -1962,52 +1647,28 @@ def build_events(tables, k) -> list:
     return out
 
 
-def build_catalog(tables, output: str = "pydantic"):
+def build_catalog(tables, kind: str):
     """
-    A pydantic, ObsPy or plain catalog of event tables. An event takes its
-    ``source_id`` as its resource id (its ``event_id`` without one). Events
-    with an origin without a time are left out of a pydantic catalog, with
-    one warning.
+    The catalog of event tables, of objects of ``kind`` (`kit()`). An event takes
+    its ``source_id`` as its resource id (its ``event_id`` without one).
     """
-    k = kit(output)
-    if output == "pydantic":
-        untimed = tables.origins["time"].isna().to_numpy()
-        if untimed.any():
-            skipped = pd.unique(
-                tables.origins["event_id"].to_numpy(dtype=object)[untimed]
-            )
-            warn_untimed(skipped.tolist())
-            tables = drop_events(tables, set(skipped))
+    k = kit(kind)
     with paused_gc():
         return k.catalog(build_events(tables, k))
-
-
-def drop_events(tables, gone: set):
-    """Event tables without the events ``gone``."""
-    return type(tables)._trusted(
-        {
-            name: df[~isin(df["event_id"], gone)].reset_index(drop=True)
-            for name, df in tables.as_dict().items()
-        }
-    )
 
 
 __all__ = [
     "Converter",
     "PlainKit",
-    "PydanticKit",
     "build_catalog",
     "build_children",
     "build_events",
     "child_ids",
     "content_digest",
-    "convert_events",
     "generated_id",
     "kit",
     "lacks_ids",
-    "own_lists",
     "paused_gc",
     "read_events",
-    "updated",
     "with_ids",
 ]

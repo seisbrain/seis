@@ -465,10 +465,9 @@ Since core round 5, core's `epoch_seconds` is exact, and moves about a quarter o
 
 Behaviour that changed:
 
-- **Inputs and outputs.** `locate` and the reference wrapper take ObsPy or obsplus pydantic catalogs or events, or event tables. They return the input's kind (no keyword changes the return type) and never change the input (the former `inplace=` was removed).
-  - Before, both took only ObsPy catalogs and returned a deep copy. Now results share unchanged objects with the input; deepcopy to edit them. Every output event is an event of its own with its own lists (an unlocated event equals its input event), and shares its picks, older origins and other objects with the input.
+- **Inputs and outputs.** `locate` and the reference wrapper take ObsPy catalogs or events, or event tables. They return the input's kind (no keyword changes the return type) and never change the input (the former `inplace=` was removed).
+  - An ObsPy result shares nothing with the input; an unlocated event equals its input event.
   - The settings, the weight thresholds and the models are checked before the catalog is read.
-  - obsplus pydantic catalogs hold times to the microsecond, so their locations differ from those of the same ObsPy catalog by up to 0.5 microseconds of pick time.
   - Tests: `tests/hypoinverse/test_hypoinverse_catalog.py::test_input_kinds_agree`, `test_tables_with_events_interleaved`, `test_input_is_unchanged`, `test_checks_come_before_the_catalog_is_read` (a catalog whose `.events` and `__iter__` fail).
 - **Preferred origins** are looked up within the event (`select.preferred_origins`), else the event's last origin.
   - Before, ObsPy resolved a preferred origin id of another event's origin to that origin. Its time then skipped the event's picks, and the event was not located.

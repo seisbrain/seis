@@ -141,53 +141,42 @@ class TestObsPyFiles:
         tables_equal(direct, via)
 
 
-def assert_writes_as_obspy(obj) -> None:
-    """Event tables, or a pydantic catalog or event, written without ObsPy
-    objects: the file ObsPy writes of `seis.core.to_catalog()` of it, with the
-    warnings of writing that."""
-    cat = to_catalog(obj)
-    if isinstance(cat, obspy.core.event.Event):
-        cat = obspy.Catalog([cat])
+def assert_writes_as_obspy(tables) -> None:
+    """Event tables, written without ObsPy objects: the file ObsPy writes of
+    `seis.core.to_catalog()` of them, with the warnings of writing that."""
+    cat = to_catalog(tables)
     with warnings.catch_warnings(record=True) as ours_w:
         warnings.simplefilter("always")
-        ours = quakeml.quakeml_bytes(obj)
+        ours = quakeml.quakeml_bytes(tables)
     with warnings.catch_warnings(record=True) as theirs_w:
         warnings.simplefilter("always")
         assert quakeml.quakeml_bytes(cat) == obspy_text(cat)
     assert {str(w.message) for w in ours_w} == {str(w.message) for w in theirs_w}
-    theirs = obspy_text(cat)
-    if getattr(obj, "events", None) is None or isinstance(obj, core.EventTables):
-        # (Tables and an event have no id of their catalog: a new random one.)
-        ours, theirs = without_catalog_id(ours), without_catalog_id(theirs)
-    assert ours == theirs
+    # (Tables have no id of their catalog: a new random one.)
+    assert without_catalog_id(ours) == without_catalog_id(obspy_text(cat))
 
 
-class TestTablesAndPydantic:
+class TestTables:
     @pytest.mark.parametrize("path", FILES, ids=[p.name for p in FILES])
     def test_obspy_files(self, path):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             tables = sio.read_events(path, file_format="quakeml")
         assert_writes_as_obspy(tables)
-        cat = core.to_pydantic(tables)
-        assert_writes_as_obspy(cat)
-        for event in cat.events:
-            assert_writes_as_obspy(event)
 
     def test_every_field(self):
         cat = rich_catalog()
-        assert_writes_as_obspy(cat)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            assert quakeml.quakeml_bytes(cat) == obspy_text(cat)
         tables = to_tables(cat)
         assert_writes_as_obspy(tables)
-        assert_writes_as_obspy(to_catalog(tables))
         # ObsPy reads back all of it but what QuakeML has no place for: fractions
         # in the errors of whole numbers.
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             back = obspy.read_events(io.BytesIO(quakeml.quakeml_bytes(tables)))
-        pairs = zip(
-            core.to_pydantic(tables).events, core.to_pydantic(back).events, strict=True
-        )
+        pairs = zip(to_catalog(tables), back, strict=True)
         assert set().union(*(lost_fields(a, b) for a, b in pairs)) == {
             "QuantityError.lower_uncertainty",
             "QuantityError.uncertainty",
@@ -198,8 +187,7 @@ class TestTablesAndPydantic:
         # Ids ObsPy prefixes or cannot make valid, blank ones; times of whole
         # nanoseconds, before 1970 and of the first and last years of
         # datetime64; seis's own fields, numbers and text.
-        t = rich_catalog(1)
-        t = to_tables(t)
+        t = to_tables(rich_catalog(1))
         origins, picks = t.origins, t.picks
         origins.loc[0, "method_id"] = "a method"
         origins.loc[1, "method_id"] = "quakeml:xyz/m"
@@ -223,7 +211,6 @@ class TestTablesAndPydantic:
             event.focal_mechanisms[0].waveform_id[0],
         ):
             waveform_id.resource_uri.id = ""
-        assert_writes_as_obspy(cat)
         assert_writes_as_obspy(to_tables(cat))
 
     def test_empty_elements(self):
@@ -257,12 +244,9 @@ class TestTablesAndPydantic:
         located = hypo.locate(tables, synthetic.inventory, synthetic.model)
         out = hash.focal_mechanisms(located, synthetic.inventory, synthetic.model)
         assert_writes_as_obspy(out)
-        assert_writes_as_obspy(core.to_pydantic(out))
 
     def test_empty(self):
-        tables = to_tables(obspy.Catalog())
-        assert_writes_as_obspy(tables)
-        assert_writes_as_obspy(core.to_pydantic(tables))
+        assert_writes_as_obspy(to_tables(obspy.Catalog()))
 
 
 @settings(max_examples=300, deadline=None)

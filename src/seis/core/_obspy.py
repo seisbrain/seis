@@ -3,7 +3,7 @@ ObsPy's event objects: how seis makes and copies them, and binds their
 references.
 
 The module that needs ObsPy: `seis.core` imports it only to take or make ObsPy
-objects, so event tables and pydantic catalogs work without it.
+objects, so event tables work without it.
 """
 
 from __future__ import annotations
@@ -293,7 +293,8 @@ class ObsPyKit(_objects.Kit):
 
 
 def updated(obj, updates: dict):
-    """`seis.core._objects.updated()` of an ObsPy object: ``obj`` itself."""
+    """``obj`` itself, with the attributes ``updates``: a new resource id is
+    bound to it."""
     obj.__dict__.update(updates)
     rid = updates.get("resource_id")
     if rid is not None:

@@ -8,7 +8,7 @@ import pandas as pd
 from seis.citations import cite
 from seis.core import _checks, _objects, _warn, select
 from seis.core import tables as T
-from seis.core._keys import is_event
+from seis.core._keys import is_obspy
 from seis.core.times import to_datetime64
 from seis.warnings import DataSkippedWarning, EventSkippedWarning
 
@@ -300,11 +300,11 @@ def _joined(catalog, tables: T.EventTables, made: T.EventTables):
     if len(marked):
         tables = tables.replace(events=tables.events.assign(is_new=False))
     made = made.replace(events=made.events.assign(is_new=True))
-    both, kind = T.concat_tables([tables, made]), T.object_kind(catalog)
-    if kind == "tables":
+    both = T.concat_tables([tables, made])
+    if T.object_kind(catalog) == "tables":
         return both
-    kit, out = _objects.kit(kind, catalog), T.output_results(catalog, tables, {})
-    out = kit.catalog([out]) if is_event(out) else out
+    kit, out = _objects.kit("obspy"), T.to_catalog(catalog)
+    out = kit.catalog([out]) if is_obspy(out, "Event") else out
     for i in marked:
         kit.set_own(out.events[i], "is_new", 0.0)
     out.events.extend(_objects.build_events(made, kit))

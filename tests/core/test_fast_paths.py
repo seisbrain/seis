@@ -6,7 +6,6 @@ checks the fast path against the general rule it replaces.
 
 from __future__ import annotations
 
-import datetime as dt
 from fractions import Fraction
 
 import numpy as np
@@ -18,7 +17,6 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from obspy import UTCDateTime
 from obspy.core import event as ev
-from shared import as_kind
 
 from seis.core import _objects as O
 from seis.core import _obspy as B
@@ -185,9 +183,8 @@ def _catalog(read_far=False):
 
 
 class TestReadPicks:
-    @pytest.mark.parametrize("kind", ["obspy", "pydantic"])
-    def test_same_tables_without_picks(self, kind):
-        cat = as_kind(_catalog(), kind)
+    def test_same_tables_without_picks(self):
+        cat = _catalog()
         full = T.to_tables(cat)
         part = T.to_tables(cat, read_picks=False)
         for name in T.TABLES:
@@ -208,11 +205,10 @@ class TestReadPicks:
         assert [len(e.picks) for e in out.events] == [1, 1]  # the source's
         assert [len(e.origins) for e in out.events] == [2, 2]
         assert len(T.attach(part, res).origins) == 4
-        assert all(not e.picks for e in as_kind(part, kind).events)
+        assert all(not e.picks for e in T.to_catalog(part))
 
-    @pytest.mark.parametrize("kind", ["obspy", "pydantic"])
-    def test_unread_tables_are_not_empty_ones(self, kind):
-        cat = as_kind(_catalog(), kind)
+    def test_unread_tables_are_not_empty_ones(self):
+        cat = _catalog()
         full, part = T.to_tables(cat), T.to_tables(cat, read_picks=False)
         assert part.unread == set(T.PICK_TABLES)
         assert "unread=" in repr(part) and not full.unread
@@ -454,28 +450,6 @@ class TestExactSeconds:
         assert whole[4] == np.iinfo(np.int64).min and np.isnan(fraction[4])
 
 
-class TestNaiveDatetimes:
-    @settings(max_examples=100, deadline=None)
-    @given(
-        st.lists(
-            st.one_of(st.none(), st.datetimes(min_value=dt.datetime(1, 1, 1))),
-            min_size=1,
-            max_size=20,
-        )
-    )
-    def test_at_once_as_one_by_one(self, values):
-        ns, bad = times._checked_ns(values)
-        one = [times._checked_ns([v]) for v in values]
-        assert ns.tolist() == [n[0] for n, _ in one]
-        assert bad.tolist() == [b[0] for _, b in one]
-        ints = [times._scalar_ns(v) for v in values]
-        for n, b, i in zip(ns, bad, ints, strict=True):
-            if i is None or b:
-                assert n == np.iinfo(np.int64).min
-            else:
-                assert n == i
-
-
 class TestObsPyMakers:
     """seis makes ObsPy resource ids, errors and attribute dicts by giving
     them their state directly (`seis.core._objects`), checked once against
@@ -572,9 +546,9 @@ class TestObsPyMakers:
             is other
         )
 
-    @pytest.mark.parametrize("output", ["obspy", "pydantic"])
-    def test_new_each_is_new_of_each_row(self, output):
-        k = O.kit(output)
+    @pytest.mark.parametrize("kind", ["obspy", "plain"])
+    def test_new_each_is_new_of_each_row(self, kind):
+        k = O.kit(kind)
         names = ["smi:local/a/1", "smi:local/a/2"]
         rids = k.rids(names)
         columns = {
@@ -595,7 +569,7 @@ class TestObsPyMakers:
         got = k.new_each("Arrival", columns)  # (bound after want: the newest)
         assert got == want
         assert [a.resource_id.id for a in got] == names
-        if output == "obspy":
+        if kind == "obspy":
             for rid, a, b in zip(rids, got, want, strict=True):
                 assert rid.get_referred_object() is a and a is not b
                 assert ev.ResourceIdentifier(rid.id).get_referred_object() is a

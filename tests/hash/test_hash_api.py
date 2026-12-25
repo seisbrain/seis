@@ -23,7 +23,6 @@ from obspy.core.event import Comment, Event, Origin, ResourceIdentifier
 from obspy.geodetics import gps2dist_azimuth
 from shared import Unreadable, make_synthetic, rotation
 
-from seis.core import _pydantic as sc
 from seis.core import tables as T
 from seis.core import to_catalog
 from seis.core.stations import channel_table
@@ -104,8 +103,8 @@ def check_catalog(cat, original, max_rotation, max_misfit=0.1):
 
 def mechanisms(cat):
     """
-    Every focal mechanism's planes and comment, per event, of an ObsPy or
-    pydantic catalog or of event tables.
+    Every focal mechanism's planes and comment, per event, of an ObsPy catalog
+    or of event tables.
     """
     if isinstance(cat, EventTables):
         fms = cat.focal_mechanisms
@@ -841,7 +840,7 @@ def test_shallow_events_in_a_half_space(dataset):
         assert [bool(event.focal_mechanisms) for event in out] == [True, True]
 
 
-@pytest.mark.parametrize("kind", [to_catalog, to_tables, T.to_pydantic])
+@pytest.mark.parametrize("kind", [to_catalog, to_tables])
 def test_a_run_replaces_the_comments_of_the_last(dataset, kind):
     cat = to_catalog(dataset.catalog)[:3]
     cat[2].origins, cat[2].comments = [], [Comment(text="my own")]
@@ -985,18 +984,15 @@ def test_results_do_not_depend_on_other_events(dataset):
 
 def test_input_and_output_kinds(dataset):
     """
-    ObsPy, pydantic and table inputs give the same mechanisms, as
-    the input's kind.
+    ObsPy and table inputs give the same mechanisms, as the input's kind.
     """
     args = (dataset.inventory, dataset.model)
     kw = dict(n_trials=4, seed=2)
     want = mechanisms(focal_mechanisms(dataset.catalog, *args, **kw))
     assert all(want)
-    pyd = T.to_pydantic(dataset.catalog)
-    out = focal_mechanisms(pyd, *args, **kw)
-    assert isinstance(out, sc.Catalog) and out is not pyd
-    assert mechanisms(out) == want
-    assert all(not e.focal_mechanisms for e in pyd.events)
+    out = focal_mechanisms(dataset.catalog, *args, **kw)
+    assert isinstance(out, Catalog) and out is not dataset.catalog
+    assert all(not e.focal_mechanisms for e in dataset.catalog)
     for event in out.events:
         fm = event.focal_mechanisms[0]
         assert event.preferred_focal_mechanism_id == fm.resource_id
@@ -1437,7 +1433,7 @@ def test_narrow_rings_are_in_the_comment():
     assert second == third == "" and "from 40 to 40 deg" in last
 
 
-KINDS = {"obspy": to_catalog, "pydantic": T.to_pydantic, "tables": to_tables}
+KINDS = {"obspy": to_catalog, "tables": to_tables}
 RAY = ["azimuth", "takeoff_angle"]
 
 

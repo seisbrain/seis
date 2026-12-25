@@ -6,9 +6,10 @@ second), a year with a ``+`` is always refused (ObsPy reads a few such texts,
 as another date), and so are ten characters with a control character third
 (ObsPy reads some as a pickled ``datetime``).
 
-Ported from ``UTCDateTime`` of ObsPy 1.5.2 (``obspy.core.utcdatetime``) by the
-ObsPy Development Team (https://obspy.org), GNU Lesser General Public License
-version 3 (its text is in ``LICENSE-OBSPLUS``).
+Ported from ``UTCDateTime`` of ObsPy 1.5.2 (``obspy.core.utcdatetime``),
+Copyright The ObsPy Development Team (https://obspy.org), GNU Lesser General
+Public License version 3. This module is distributed under the repository's
+GPL-3.0-only license.
 """
 
 from __future__ import annotations

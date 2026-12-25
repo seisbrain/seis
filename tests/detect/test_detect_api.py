@@ -12,12 +12,12 @@ import numpy as np
 import pandas as pd
 import pytest
 from obspy.core import AttribDict
+from obspy.core.event import Comment, CreationInfo
 from seis._seis import xcorr as _xcorr
 from shared import as_kind, run_with_threads
 
 import seis
 from seis import detect, examples
-from seis.core import _objects
 from seis.core.tables import object_kind, to_catalog, to_tables
 from seis.detect._detectors import magnitude_variance
 from seis.exceptions import SeisError
@@ -778,7 +778,7 @@ def test_groups_of_which_some_events_have_magnitudes(data):
         assert found["magnitude_uncertainty_shared"].to_numpy() == pytest.approx(shared)
 
 
-@pytest.mark.parametrize("kind", ["tables", "obspy", "pydantic"])
+@pytest.mark.parametrize("kind", ["tables", "obspy"])
 def test_new_events_are_marked(data, detections, kind, tmp_path):
     """In a catalog of the kind that was given, and in a file of it. To the next call
     they are known."""
@@ -802,21 +802,18 @@ def test_new_events_are_marked(data, detections, kind, tmp_path):
         detect.associate(detections, late)
 
 
-@pytest.mark.parametrize("kind", ["obspy", "pydantic"])
-def test_known_events_keep_what_no_table_has(data, detections, kind):
-    given, kit = as_kind(data[0].catalog, kind), _objects.kit(kind)
+def test_known_events_keep_what_no_table_has(data, detections):
+    given = to_catalog(data[0].catalog)
     given.description, first = "a swarm", given.events[0]
-    note = {"text": "mine", "creation_info": kit.new("CreationInfo", author="me")}
-    first.comments.append(kit.new("Comment", **note))
-    marked = (first, first.picks[0]) if kind == "obspy" else ()
-    for obj in marked:
+    first.comments.append(Comment(text="mine", creation_info=CreationInfo(author="me")))
+    for obj in (first, first.picks[0]):
         obj.extra = AttribDict(mine={"value": "1", "namespace": "http://my.own"})
     before = copy.deepcopy(given)
     events = detect.associate(detections, given)
     assert events.description == "a swarm" and len(events.events) > 8
     assert events.events[:8] == given.events and given == before
     copied = events.events[0]
-    for obj in (copied, copied.picks[0])[: len(marked)]:
+    for obj in (copied, copied.picks[0]):
         assert obj.extra.mine.value == "1"
     # One event is a catalog too.
     like = detections[detections["event_id"] == first.resource_id.id]

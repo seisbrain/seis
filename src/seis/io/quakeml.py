@@ -23,7 +23,7 @@ import numpy as np
 from seis._optional import import_obspy
 from seis._seis import quakeml as _q
 from seis.core import _objects, _warn
-from seis.core._keys import is_event, is_obspy
+from seis.core._keys import is_obspy
 from seis.core._objects import kit, paused_gc
 from seis.core.times import ExactTime, text_ns
 from seis.io._format import Format
@@ -433,31 +433,19 @@ class _Store:
         }
 
 
-def _plain_catalog(obj):
-    """The plain catalog (`seis.core._objects.PlainKit`) of event tables or a
-    pydantic catalog or event: the objects `seis.core.to_catalog()` makes of
-    it, without ObsPy."""
-    from seis.core.tables import events_of, object_kind, to_tables
-
-    k = kit("plain")
-    if object_kind(obj) == "tables":
-        return _objects.build_catalog(to_tables(obj), "plain")
-    events = events_of(obj)
-    events, _, _ = _objects.convert_events(events, _objects.event_keys(events), k)
-    attributes = {} if is_event(obj) else _objects.catalog_attributes(obj, k)
-    return k.catalog(events, **attributes)
-
-
 def quakeml_bytes(catalog) -> bytes:
-    """The QuakeML file of an ObsPy catalog, event tables or a
-    pydantic catalog or event, as ObsPy's writer writes it."""
+    """The QuakeML file of an ObsPy catalog or event, or of event tables (of the
+    objects `seis.core.to_catalog()` makes of them, without ObsPy), as ObsPy's
+    writer writes it."""
+    from seis.core.tables import to_tables
+
     with paused_gc():
         if is_obspy(catalog, "Event"):  # (as ObsPy's Event.write)
             from obspy.core.event import Catalog
 
             catalog = Catalog(events=[catalog])
         elif not is_obspy(catalog, "Catalog"):
-            catalog = _plain_catalog(catalog)
+            catalog = _objects.build_catalog(to_tables(catalog), "plain")
         return _q.write(_Store().store(catalog))
 
 

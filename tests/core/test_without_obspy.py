@@ -141,8 +141,8 @@ event = mechanisms.select(mechanisms.events["event_id"][:1])
 greens.basis_seismograms(store, event, stations, settings=nearest)
 
 picks = tables.picks.drop(columns="event_id")
-speeds = 6000.0, 3500.0
-found = real.associate(picks, stations, speeds, search_radius=40_000.0).catalog
+speeds = {"velocity_p": 6000.0, "velocity_s": 3500.0}
+found = real.associate(picks, stations, **speeds, search_radius=40_000.0).catalog
 sio.write_events(found, tmp / "real.xml")
 sio.write_events(octo.associate(picks, stations, model).catalog, tmp / "octo.xml")
 assert not [m for m in sys.modules if m.startswith("obspy.")]

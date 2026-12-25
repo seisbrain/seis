@@ -40,7 +40,7 @@ PROGRAM = "hash"
 def models(velocity_model) -> list[LayeredModel | GradientModel]:
     """The models of a ``velocity_model``: one, in any form that
     `seis.core.earth.to_model()` takes, or a list of them."""
-    if not isinstance(velocity_model, list | tuple):
+    if isinstance(velocity_model, str) or not isinstance(velocity_model, Sequence):
         velocity_model = [velocity_model]
     out = [model_for("HASH", model) for model in velocity_model]
     if not out:

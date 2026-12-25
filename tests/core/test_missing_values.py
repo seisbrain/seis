@@ -124,12 +124,13 @@ def test_associators_take_a_station_without_an_elevation(dataset, program, kind)
     picks = dataset.catalog.picks.drop(columns="event_id")
     stations = channel_table(dataset.inventory).drop_duplicates("station")
     values = [None, *stations["elevation"][1:]]
-    needs = {"search_radius": 4e4} if program is real else {}
+    needs = {"velocity_p": 6000.0, "velocity_s": 3464.0}
+    needs |= {"search_radius": 4e4} if program is real else {}
     results = []
     for given in (np.array(values, dtype=float), column(values, kind)):
         table = stations.assign(elevation=given)
         with pytest.warns(AdjustedWarning, match="without an elevation"):
-            out = program.associate(picks, table, (6000.0, 3464.0), **needs).catalog
+            out = program.associate(picks, table, **needs).catalog
         columns = ["time", "latitude", "longitude", "depth"]
         results.append(out.origins[columns])
     assert len(results[0])

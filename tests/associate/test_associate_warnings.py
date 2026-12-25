@@ -231,12 +231,12 @@ class TestReal:
 
 @pytest.mark.parametrize("program", [octo.associate, associate_at_40_km])
 def test_constant_velocities(program):
-    """They are refused as those of a layer are: swapped, in km/s, as text."""
+    """They are refused as those of a layer are: swapped, in km/s, negative."""
     ds, picks = synthetic(n_events=1)
     for vp, vs, message in (
         (3500.0, 6000.0, "vs.*: must be .* below vp, got 6000"),
         (6.0, 3.5, r"vp: must be in m/s, got at most 6 \(km/s\?\)"),
-        ("6000", "3500", "vp must be real numbers"),
+        (6000.0, -1.0, "vs.*: must be at least 0"),
     ):
         with pytest.raises(ValueError, match=message):
             program(picks, ds.inventory, velocity_p=vp, velocity_s=vs)

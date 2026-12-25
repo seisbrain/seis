@@ -14,7 +14,7 @@ import pandas as pd
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._params import check_settings
-from seis.core.earth import GradientModel, LayeredModel, points
+from seis.core.earth import GradientModel, LayeredModel, ModelLike, points
 from seis.core.stations import StationsLike
 from seis.exceptions import ProgramError
 from seis.source.hash import SETTINGS
@@ -68,8 +68,8 @@ def _velocity_file(path, model: LayeredModel | GradientModel) -> None:
     top, last = (float(model.to_frame().iloc[k, 0]) for k in (0, -1))
     profile = points(model, top, max(200e3, last + 100e3))
     with open(path, "w") as fh:
-        for d, v in zip(profile["depth"] - top, profile["vp"], strict=True):
-            fh.write(f"{d / 1000.0:.4f} {v / 1000.0:.4f}\n")
+        for d, v in zip(profile["depth"], profile["vp"], strict=True):
+            fh.write(f"{d / 1000.0 - top / 1000.0:.4f} {v / 1000.0:.4f}\n")
 
 
 def write_input(
@@ -160,7 +160,7 @@ def read_output(path) -> tuple[list[Mechanism], pd.DataFrame, pd.DataFrame]:
 def focal_mechanisms(
     catalog,
     stations: StationsLike | None = None,
-    velocity_model: pd.DataFrame | Sequence[pd.DataFrame] | None = None,
+    velocity_model: ModelLike | Sequence[ModelLike] | None = None,
     *,
     sp_ratios: pd.DataFrame | None = None,
     min_picks: int = 8,

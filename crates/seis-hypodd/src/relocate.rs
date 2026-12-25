@@ -3238,11 +3238,7 @@ mod tests {
         for solver in [Solver::Svd, Solver::Lsqr] {
             let cfg = config(solver, DataTypes::Both, vec![set(2, 5.0), it]);
             let go = |threads: usize| {
-                rayon::ThreadPoolBuilder::new()
-                    .num_threads(threads)
-                    .build()
-                    .unwrap()
-                    .install(|| run(&s, Some(&ct), Some(&cc), &cfg))
+                seis_testsupport::on_threads(threads, || run(&s, Some(&ct), Some(&cc), &cfg))
             };
             // Debug strings compare NaN entries as equal.
             let one = format!("{:?}", go(1));

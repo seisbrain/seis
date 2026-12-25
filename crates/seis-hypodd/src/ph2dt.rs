@@ -1104,11 +1104,9 @@ mod tests {
             ..Default::default()
         };
         let run = |threads: usize| {
-            rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build()
-                .unwrap()
-                .install(|| ph2dt(ev.view(), st.view(), pk.view(), &cfg).unwrap())
+            seis_testsupport::on_threads(threads, || {
+                ph2dt(ev.view(), st.view(), pk.view(), &cfg).unwrap()
+            })
         };
         // Debug strings compare NaN statistics as equal.
         assert_eq!(format!("{:?}", run(1)), format!("{:?}", run(4)));

@@ -45,7 +45,7 @@ def warn(kind: str, items: Sequence[str]) -> None:
     _warn.warn_events(ResponseWarning, text, items, noun=noun)
 
 
-def warn_diagnostics(res: dict, ids: Sequence[str], hide_mismatch: bool) -> None:
+def warn_diagnostics(res: dict, ids: Sequence[str]) -> None:
     """The warnings of the diagnostics of the bindings' result ``res``
     (one entry per id), as `warn()`."""
     keys = {
@@ -54,5 +54,4 @@ def warn_diagnostics(res: dict, ids: Sequence[str], hide_mismatch: bool) -> None
         "mismatch": "sensitivity_mismatch",
     }
     for kind, key in keys.items():
-        if kind != "mismatch" or not hide_mismatch:
-            warn(kind, [ids[int(i)] for i in np.flatnonzero(res[key])])
+        warn(kind, [ids[int(i)] for i in np.flatnonzero(res[key])])

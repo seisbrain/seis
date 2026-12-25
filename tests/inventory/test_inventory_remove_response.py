@@ -331,6 +331,7 @@ def test_an_inventory_file_is_read_first(tmp_path):
     assert_like_obspy(ours(st, seis.read_inventory(path)), expected)
 
 
+@pytest.mark.filterwarnings("ignore:.*sensitivities differ")
 def test_the_first_listed_epoch_counts():
     """Of several that hold the start of the record, with a warning."""
     st = stream_of([seismometer(1500.0)])
@@ -338,9 +339,7 @@ def test_the_first_listed_epoch_counts():
     for given in (invs, invs[::-1]):
         for inv in (given, given[0] + given[1]):
             with pytest.warns(ResponseWarning, match="more than one matching"):
-                spool = seis.Spool.from_obspy(st).remove_response(
-                    inv, hide_sensitivity_mismatch_warning=True
-                )
+                spool = seis.Spool.from_obspy(st).remove_response(inv)
             assert_like_obspy(spool, theirs(st, given[0]))
 
 
@@ -420,7 +419,8 @@ def test_several_matches_use_the_first():
     inv = inventory_of(st, rs, extra=[("S0", second, T0 + 100, None)])
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        given.remove_response(inv, hide_sensitivity_mismatch_warning=True)
+        warnings.filterwarnings("ignore", ".*sensitivities differ", ResponseWarning)
+        given.remove_response(inv)
 
 
 class TestChangesDuringTheRecord:
@@ -738,7 +738,7 @@ def test_parameter_forms():
     for kw in (
         {"output": "disp", "pre_filt": [0.01, 0.02, 30, 40]},
         {"water_level": 10, "taper": False, "taper_fraction": 7},
-        {"start_stage": 1, "end_stage": 2.0, "hide_sensitivity_mismatch_warning": True},
+        {"start_stage": 1, "end_stage": 2.0},
         {"zero_mean": False, "taper_fraction": 1},
     ):
         same_as_obspy(st, inv, **kw)
@@ -761,10 +761,6 @@ def test_warnings_are_aggregated():
     assert len(texts) == 2, texts
     assert "extrapolated" in texts[0] and texts[0].endswith("XX.S2..HHZ")
     assert texts[1].endswith("more than 5 percent: XX.S0..HHZ, XX.S1..HHZ")
-    with warnings.catch_warnings(record=True) as w:
-        warnings.simplefilter("always")
-        spool.remove_response(inv, hide_sensitivity_mismatch_warning=True)
-    assert not any("percent" in str(x.message) for x in w)
     many = stream_of([mismatched] * 23)
     with pytest.warns(ResponseWarning, match=r"^23 .* XX\.S19\.\.HHZ and 3 more$"):
         seis.Spool.from_obspy(many).remove_response(

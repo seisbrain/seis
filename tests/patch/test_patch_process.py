@@ -512,13 +512,14 @@ class TestRemoveResponse:
             other.remove_response(inventory).data, patch.remove_response(inventory).data
         )
 
+    @pytest.mark.filterwarnings("ignore:.*sensitivities differ")
     def test_options(self):
         patch, inventory = seis.Patch.from_obspy(obspy.read()), obspy.read_inventory()
         for options, units in (
             ({"zero_mean": False, "taper": False}, "m/s"),
             ({"taper_fraction": 0.2, "water_level": None}, "m/s"),
             # (counts are left in the result)
-            ({"end_stage": 1, "hide_sensitivity_mismatch_warning": True}, ""),
+            ({"end_stage": 1}, ""),
         ):
             out = patch.remove_response(inventory, **options)
             expected = obspy.read().remove_response(inventory, **options)

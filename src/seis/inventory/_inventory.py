@@ -286,7 +286,7 @@ class Response(_Immutable):
                 f"{self.seed_id}: no response to {output}: the first stage used does "
                 "not take ground motion; use output='DEF' for its own input units"
             )
-        _diagnostics.warn_diagnostics(res, [self.seed_id], False)
+        _diagnostics.warn_diagnostics(res, [self.seed_id])
         return res["spectrum"]
 
 

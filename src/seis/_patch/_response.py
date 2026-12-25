@@ -20,7 +20,7 @@ from seis._seis import response as _rs
 
 #: The motion that each output is, where a channel records ground motion.
 _OUTPUTS = {"DISP": "displacement", "VEL": "velocity", "ACC": "acceleration"}
-_STAGES = ("start_stage", "end_stage", "hide_sensitivity_mismatch_warning")
+_STAGES = ("start_stage", "end_stage")
 #: The types the kernel reads; others become float64 first.
 _READ = frozenset(np.dtype(t) for t in ("f8", "f4", "i8", "i4", "i2"))
 
@@ -66,7 +66,7 @@ def _options(
     fraction = _number("taper_fraction", taper_fraction) if taper else 0.0
     if not 0.0 <= fraction <= 1.0:
         raise ValueError(f"taper_fraction: {fraction} is not between 0 and 1")
-    for name in _STAGES[:2]:
+    for name in _STAGES:
         stage = stages.get(name)
         if stage is not None and not _number(name, stage).is_integer():
             raise TypeError(f"{name}: {stage!r} is not a whole number")
@@ -77,7 +77,7 @@ def _options(
         "zero_mean": bool(zero_mean),
         "taper": bool(taper),
         "taper_fraction": fraction,
-        **{n: None if (s := stages.get(n)) is None else int(s) for n in _STAGES[:2]},
+        **{n: None if (s := stages.get(n)) is None else int(s) for n in _STAGES},
     }
 
 
@@ -136,8 +136,7 @@ def remove_response(patches, inventory, output, *, stages, **options) -> list:
     kernel = _options(output, stages=stages, **options)
     held = _channels(patches, "remove_response")
     found = _Responses(list(chain(*held)), inventory)
-    hide = bool(stages.get(_STAGES[2], False))
-    removal = _removal(found, kernel, hide)
+    removal = _removal(found, kernel)
     motion = removal.report["ground_motion"]
     said = sorted({"output": output, **options, **stages}.items())
     call = ",".join(f"{name}='{value}'" for name, value in said)
@@ -275,12 +274,12 @@ class _Responses:
         return [f"{ids[k]} at {at}" for k, at in zip(sorted(first), texts, strict=True)]
 
 
-def _removal(found: _Responses, options: dict, hide_mismatch: bool) -> _rs.Removal:
+def _removal(found: _Responses, options: dict) -> _rs.Removal:
     """The removal of these responses from samples that come later, those of a
     patch at a time and as often as needed."""
     from seis.inventory._diagnostics import warn_diagnostics
 
-    stages = {name: options[name] for name in _STAGES[:2]}
+    stages = {name: options[name] for name in _STAGES}
     # (one removal for all inventories: it bounds the spectra that it holds)
     columns, before = [], 0
     place = np.empty(len(found.channels), dtype=np.int64)
@@ -299,6 +298,6 @@ def _removal(found: _Responses, options: dict, hide_mismatch: bool) -> _rs.Remov
         names,
         **options,
     )
-    warn_diagnostics(removal.report, names, hide_mismatch)
+    warn_diagnostics(removal.report, names)
     found.warn(lambda a, i, b, j: not a.same_response(i, b, j))
     return removal

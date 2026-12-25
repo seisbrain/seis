@@ -9,7 +9,7 @@ import matplotlib.style
 matplotlib.style.use("data/seis.mplstyle")
 ```
 
-`seis.viz` draws catalogs, records, dispersion and instrument responses with [matplotlib](https://matplotlib.org). It needs `pip install 'seis[viz]'`.
+`seis.viz` draws catalogs, records, dispersion, instrument responses, focal mechanisms and spectra with [matplotlib](https://matplotlib.org). It needs `pip install 'seis[viz]'`.
 
 Each function draws on one axes and returns it, for what you want to add or change (`ax.set_title(...)`). Without `ax=` it makes a figure; `show=True` puts it on the screen. Two calls on the same axes look different, also in grey, and must have the same units, `center` or `reference_time`. `label=` names them in the legend, which mostly stands beside the axes: make your own figures with `layout="constrained"`, which leaves room for it.
 
@@ -93,3 +93,33 @@ To draw curves on their image, draw the image first and then the curves on the s
 ## Draw an instrument response {#response}
 
 `viz.response(inv.get_response("BW.RJOB..EHZ", "2009-08-24"))`, with `phase=True` for its phase ([example](inventory.qmd#look-at-a-response)).
+
+## Draw a focal mechanism on a stereonet {#stereonet}
+
+The lower hemisphere in equal area, with the nodal planes and the letters P and T at the axes. Of one event it also has the first motions of its P picks, full for up and open for down:
+
+```{python}
+#| fig-alt: "Two nodal planes on a stereonet. The full points of the first motions up lie between the planes, with the letter T, and the open ones of those down outside, with the letter P."
+import seis.locate.hypoinverse as hypo
+import seis.source.hash as hash
+
+located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+mechanisms = hash.focal_mechanisms(located, ex.inventory, ex.model)
+event_id = mechanisms.events["event_id"].iloc[0]
+ax = viz.stereonet(mechanisms, event_id=event_id)
+```
+
+The first motions need the rays of the arrivals, which HASH writes for the located events that it has a `velocity_model` for. Without `event_id=` it draws the mechanisms of all events. It takes a table with `strike` and `dip` as well, such as that of [`catalog.fault_planes`](catalog.qmd), and the [stress of SATSI](satsi.qmd#plot).
+
+## Draw spectra and their fits {#spectra}
+
+```{python}
+#| fig-alt: "The displacement spectrum of one station on logarithmic axes, flat at low frequencies and falling past the corner, with the fit over it and the noise far below."
+from seis import source
+
+spec = source.spectra(one.catalog, one.waveforms)
+fits = source.fit_spectra(one.catalog, one.inventory, one.model, spec)
+ax = viz.spectra(spec.select(station="S000"), fits)
+```
+
+Noise is dotted and the fit dashed. Without `fits` it draws the spectra alone.

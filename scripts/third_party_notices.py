@@ -48,43 +48,32 @@ LICENCE_COPY = {
 }
 
 
-def _metadata(target):
-    out = subprocess.run(
-        [
-            "cargo",
-            "metadata",
-            "--format-version=1",
-            "--locked",
-            f"--filter-platform={target}",
-            f"--manifest-path={MANIFEST}",
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
-    return json.loads(out)
+def _cargo(command, *options):
+    """What ``cargo command`` prints about seis-py."""
+    out = ["cargo", command, "--locked", f"--manifest-path={MANIFEST}", *options]
+    return subprocess.run(out, check=True, capture_output=True, text=True).stdout
 
 
-def _runtime_crates(meta):
-    """Third-party packages linked into seis-py for one target."""
-    packages = {p["id"]: p for p in meta["packages"]}
-    deps = {n["id"]: n["deps"] for n in meta["resolve"]["nodes"]}
-    workspace = set(meta["workspace_members"])
-    root = next(i for i in workspace if packages[i]["name"] == "seis-py")
-    seen, stack = set(), [root]
-    while stack:
-        for dep in deps[stack.pop()]:
-            pkg = packages[dep["pkg"]]
-            normal = any(k["kind"] is None for k in dep["dep_kinds"])
-            macro = all(
-                "proc-macro" in t["kind"]
-                for t in pkg["targets"]
-                if "lib" in t["kind"] or "proc-macro" in t["kind"]
-            )
-            if normal and not macro and dep["pkg"] not in seen:
-                seen.add(dep["pkg"])
-                stack.append(dep["pkg"])
-    return [packages[i] for i in seen if i not in workspace]
+def _runtime_crates():
+    """The third-party packages linked into seis-py for some target, by name
+    and version. (``cargo metadata`` alone would add optional ones of which
+    only the features are named.)"""
+    linked = set()
+    for target in TARGETS:
+        tree = _cargo(
+            "tree",
+            f"--target={target}",
+            "--edges=normal,no-proc-macro",
+            "--prefix=none",
+            "--format={p}",
+        )
+        linked |= {tuple(line.split()[:2]) for line in tree.splitlines()}
+    packages = json.loads(_cargo("metadata", "--format-version=1"))["packages"]
+    return {
+        (p["name"], p["version"]): p
+        for p in packages
+        if p["source"] and (p["name"], f"v{p['version']}") in linked
+    }
 
 
 def _licence_files(pkg):
@@ -105,10 +94,7 @@ def _licence_files(pkg):
 
 
 def render():
-    crates = {}
-    for target in TARGETS:
-        for pkg in _runtime_crates(_metadata(target)):
-            crates[(pkg["name"], pkg["version"])] = pkg
+    crates = _runtime_crates()
     texts = defaultdict(list)
     missing = []
     for key in sorted(crates):

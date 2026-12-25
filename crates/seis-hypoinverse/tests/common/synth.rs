@@ -7,7 +7,7 @@ use ndarray::{Array1, Array2};
 use seis_core::rng::Rng;
 use seis_hypoinverse::formats::{
     ArchiveEvent, ArchiveHeader, ArchivePhase, ArchiveReading, ArchiveTerminator, Dataset,
-    DelayRecord, Letters, StationRecord, TrialSource, build_dataset, read_archive, read_delays,
+    DelayRecord, StationRecord, TrialSource, build_dataset, read_archive, read_delays,
     read_stations, write_archive, write_crt, write_delays, write_stations,
 };
 use seis_hypoinverse::{
@@ -293,10 +293,8 @@ impl Synth {
             &read_stations(&stations).unwrap(),
             &delay_records,
             &input,
-            Letters::default(),
             trial_source,
-        )
-        .unwrap();
+        );
         Inputs {
             stations,
             delays,

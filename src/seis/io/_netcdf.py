@@ -35,7 +35,6 @@ from seis.io._source import (
     COMPRESSIONS,
     Source,
     creating_directory,
-    open_source,
     replacing,
     require_path,
 )
@@ -280,32 +279,6 @@ def _read(read: Callable, target, name: str) -> tuple[dict[str, Variable], dict]
         raise ValueError(f"{name}: not a readable file of patches: {e}") from e
 
 
-def read_netcdf(source) -> tuple[dict[str, Patch], dict]:
-    """
-    Read a NetCDF file, version 3 or 4.
-
-    Parameters
-    ----------
-    source : str, os.PathLike, bytes or file object
-        The file, compressed or not.
-
-    Returns
-    -------
-    patches : dict of str to seis.Patch
-        The patches by the names of their variables.
-    attrs : dict
-        The attrs of the file.
-
-    Raises
-    ------
-    ImportError
-        For NetCDF 4 without h5netcdf and h5py.
-    ValueError
-        If it cannot be read.
-    """
-    return _patches(*_netcdf_variables(open_source(source)))
-
-
 def write_netcdf(
     patches: Mapping[str, Patch],
     path,
@@ -399,30 +372,6 @@ def write_zarr_group(
             config={"write_empty_chunks": True},
         )
         array[...] = values
-
-
-def read_zarr(path) -> tuple[dict[str, Patch], dict]:
-    """
-    Read a zarr store.
-
-    Parameters
-    ----------
-    path : str or os.PathLike
-        The store, a directory.
-
-    Returns
-    -------
-    patches, attrs
-        As `read_netcdf()`.
-
-    Raises
-    ------
-    ImportError
-        If zarr is not installed.
-    ValueError
-        If ``path`` is not a directory or cannot be read.
-    """
-    return _patches(*_zarr_variables(open_source(path)))
 
 
 def _zarr_variables(src: Source) -> tuple[dict[str, Variable], dict]:

@@ -15,6 +15,7 @@ from io_helpers import HAS_HDF5, HAS_ZARR, same_bits
 
 import seis
 from seis.io import _netcdf
+from seis.io._source import open_source
 
 DATA = Path(__file__).parent / "data"
 UNNAMED = "__xarray_dataarray_variable__"
@@ -37,8 +38,10 @@ def stored(name: str, fmt: str, tmp_path: Path) -> Path:
     return tmp_path / f"{name}.zarr"
 
 
-def read(path: Path):
-    return (_netcdf.read_zarr if path.is_dir() else _netcdf.read_netcdf)(path)
+def read(source):
+    src = open_source(source)
+    variables = _netcdf._zarr_variables if src.is_dir else _netcdf._netcdf_variables
+    return _netcdf._patches(*variables(src))
 
 
 def write(patches, fmt: str, tmp_path: Path, attrs=None) -> Path:
@@ -159,8 +162,8 @@ def test_netcdf_from_bytes_and_compressed(tmp_path):
     for fmt in ("3", "4") if HAS_HDF5 else ("3",):
         content = stored("model", fmt, tmp_path).read_bytes()
         want, _ = read(stored("model", fmt, tmp_path))
-        same(want, _netcdf.read_netcdf(content)[0])
-        same(want, _netcdf.read_netcdf(io.BytesIO(gzip.compress(content)))[0])
+        same(want, read(content)[0])
+        same(want, read(io.BytesIO(gzip.compress(content)))[0])
 
 
 def test_the_default_format(tmp_path, monkeypatch):
@@ -170,7 +173,7 @@ def test_the_default_format(tmp_path, monkeypatch):
     monkeypatch.setattr(_netcdf, "_installed", lambda *modules: False)
     _netcdf.write_netcdf({"a": patch()}, path)  # replaces the file
     assert path.read_bytes().startswith(b"CDF")
-    same({"a": patch()}, _netcdf.read_netcdf(path)[0])
+    same({"a": patch()}, read(path)[0])
 
 
 @formats
@@ -325,7 +328,7 @@ def test_text_of_fixed_width_in_netcdf4(tmp_path):
 
 def test_bad_files_and_places(tmp_path):
     with pytest.raises(ValueError, match="not a readable file"):
-        _netcdf.read_netcdf(b"CDF\x01garbage")
+        read(b"CDF\x01garbage")
     with pytest.raises(ValueError, match="uncompressed"):
         _netcdf.write_netcdf({"a": patch()}, tmp_path / "a.nc.gz")
     with pytest.raises(TypeError, match="written to a path"):
@@ -338,9 +341,9 @@ def test_bad_files_and_places(tmp_path):
 @needs_zarr
 def test_zarr_errors(tmp_path):
     with pytest.raises(ValueError, match="a zarr store is a directory"):
-        _netcdf.read_zarr(b"bytes")
+        _netcdf._zarr_variables(open_source(b"bytes"))
     with pytest.raises(ValueError, match="not a readable file"):
-        _netcdf.read_zarr(tmp_path)
+        read(tmp_path)
     _netcdf.write_zarr({"a": patch()}, tmp_path / "a.zarr")
     with pytest.raises(FileExistsError, match="remove it"):
         _netcdf.write_zarr({"a": patch()}, tmp_path / "a.zarr")
@@ -349,12 +352,12 @@ def test_zarr_errors(tmp_path):
 def test_missing_libraries_are_named(tmp_path, monkeypatch):
     monkeypatch.setattr(_netcdf, "_installed", lambda *modules: False)
     calls = [
-        lambda: _netcdf.read_netcdf(b"\x89HDF\r\n\x1a\n" + bytes(100)),
+        lambda: read(b"\x89HDF\r\n\x1a\n" + bytes(100)),
         lambda: _netcdf.write_netcdf({"a": patch()}, tmp_path / "a", engine="h5netcdf"),
     ]
     for call in calls:
         with pytest.raises(ImportError, match=r"h5netcdf and h5py.*seis\[io\]"):
             call()
-    for call in (_netcdf.read_zarr, lambda path: _netcdf.write_zarr({}, path)):
+    for call in (read, lambda path: _netcdf.write_zarr({}, path)):
         with pytest.raises(ImportError, match=r"zarr package.*seis\[io\]"):
             call(tmp_path)

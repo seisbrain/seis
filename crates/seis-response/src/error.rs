@@ -55,15 +55,6 @@ impl ResponseError {
             other => other,
         }
     }
-
-    /// The error attributed to trace `index` of a batch.
-    #[must_use]
-    pub fn at_trace(self, index: usize) -> Self {
-        match self {
-            Self::Invalid(message) => Self::Trace { index, message },
-            other => other,
-        }
-    }
 }
 
 /// Result of the response functions.
@@ -77,13 +68,8 @@ mod tests {
     fn attribution() {
         let e = ResponseError::invalid("bad");
         assert_eq!(e.message(), "bad");
-        let r = e.clone().at_response(2);
+        let r = e.at_response(2);
         assert_eq!(r.to_string(), "response 2: bad");
-        assert_eq!(r.clone().at_trace(5), r);
         assert_eq!(r.message(), "bad");
-        let t = e.at_trace(3);
-        assert_eq!(t.to_string(), "trace 3: bad");
-        assert_eq!(t.clone().at_response(1), t);
-        assert_eq!(t.message(), "bad");
     }
 }

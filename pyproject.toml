@@ -42,7 +42,7 @@ obspy = ["obspy>=1.5"]
 # SeisBench's models for seis.pick.model_pick() (pulls in torch); tested with 0.13.0.
 seisbench = ["seisbench>=0.5"]
 # The pictures of seis.viz.
-viz = ["matplotlib>=3.10"]
+viz = ["matplotlib>=3.11"]
 test = [
   "seis[obspy,viz]",
   # griffe parses the docstrings as the docs do (tests/core/test_docstrings.py)

@@ -160,8 +160,8 @@ def relocate(
         - ``tt_ddel``, default None: Spacing (m) of the distances of the table;
           None: 1000, or a 25th of the width of a network under 25 km, at least 40.
         - ``rayparam_min``, default 0: Smallest ray parameter (s/m) of a downgoing P
-          ray, to leave out head waves of deep layers, and 1.732 times that of an S
-          ray; below 0 GrowClust's own two for P and S.
+          ray, to leave out head waves of deep layers; that of an S ray is 1.732
+          times as large. Below 0: GrowClust's own two for P and S.
         - ``maxlink``, default 12: With ``grids``: most pairs of events that
           relocate two clusters (10 with a ``velocity_model``).
         - ``nbeststa``, default 24: With ``grids``: a pair is ranked by the mean of

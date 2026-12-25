@@ -326,14 +326,14 @@ impl Config {
         )?;
         if self.tt_dep0 < 0.0 || self.tt_dep1 < self.tt_dep0 || self.tt_ddep > self.tt_dep1 {
             return Err(GrowClustError::param(
-                "tt_dep0, tt_dep1, tt_ddep",
-                "need 0 <= tt_dep0 <= tt_dep1 and tt_ddep <= tt_dep1",
+                "tt_dep1, tt_ddep",
+                "tt_dep1 must be at least tt_ddep and the first depth, which must not be negative",
             ));
         }
         if self.tt_del0 < 0.0 || self.tt_del1 < self.tt_del0 || self.tt_ddel > self.tt_del1 {
             return Err(GrowClustError::param(
-                "tt_del0, tt_del1, tt_ddel",
-                "need 0 <= tt_del0 <= tt_del1 and tt_ddel <= tt_del1",
+                "tt_del1, tt_ddel",
+                "tt_del1 must be at least tt_ddel and the first distance, which must not be negative",
             ));
         }
         // (the message in m, the check on the km as given)
@@ -344,13 +344,13 @@ impl Config {
         let nodes = |n: Option<usize>| n.is_some_and(|n| n >= 2);
         if !nodes(grid_count(self.tt_dep0, self.tt_dep1, self.tt_ddep)) {
             return Err(GrowClustError::param(
-                "tt_dep0, tt_dep1, tt_ddep",
+                "tt_dep1, tt_ddep",
                 format!("table needs 2 to {MAX_GRID_NODES} depths"),
             ));
         }
         if !nodes(grid_count(self.tt_del0, self.tt_del1, self.tt_ddel)) {
             return Err(GrowClustError::param(
-                "tt_del0, tt_del1, tt_ddel",
+                "tt_del1, tt_ddel",
                 format!("table needs 2 to {MAX_GRID_NODES} distances"),
             ));
         }

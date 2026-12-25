@@ -8,18 +8,14 @@ constructors, with the ids, method and creation info of
 
 from __future__ import annotations
 
-import math
-
 import numpy as np
 import pandas as pd
 from obspy import UTCDateTime
 from obspy.core.event import (
-    Arrival,
     Comment,
     CreationInfo,
     Event,
     Origin,
-    OriginQuality,
     ResourceIdentifier,
 )
 
@@ -166,46 +162,8 @@ def make_origin(
     return origin
 
 
-def make_arrival(program: str, pick_id: str, phase: str, **kwargs) -> Arrival:
-    """
-    A new ObsPy arrival referencing a pick, with the id and creation info
-    of `seis.core.tables.new_rows()`; ``kwargs`` are further
-    ``Arrival`` arguments (the id and creation info too), None and NaN
-    meaning missing.
-    """
-    clean = {
-        k: v
-        for k, v in kwargs.items()
-        if v is not None and not (isinstance(v, float) and math.isnan(v))
-    }
-    clean.setdefault("resource_id", new_id(program, "arrival"))
-    clean.setdefault("creation_info", creation_info(program))
-    return Arrival(pick_id=ResourceIdentifier(id_string(pick_id)), phase=phase, **clean)
-
-
 def attach_origin(event: Event, origin: Origin, preferred: bool = True) -> None:
     """Append an origin to an event and optionally make it preferred."""
     event.origins.append(origin)
     if preferred:
         event.preferred_origin_id = origin.resource_id
-
-
-def origin_quality(
-    origin: Origin, pick_stations: dict[str, tuple[str, str]], **kwargs
-) -> OriginQuality:
-    """
-    Return an OriginQuality with phase and station counts of the origin's
-    arrivals; ``pick_stations`` maps pick ids to (network, station).
-    """
-    used = [a for a in origin.arrivals if (a.time_weight is None or a.time_weight > 0)]
-    stations = {pick_stations.get(id_string(a.pick_id)) for a in used} - {None}
-    kwargs.setdefault("used_phase_count", len(used))
-    kwargs.setdefault("associated_phase_count", len(origin.arrivals))
-    kwargs.setdefault("used_station_count", len(stations))
-    kwargs.setdefault(
-        "associated_station_count",
-        len(
-            {pick_stations.get(id_string(a.pick_id)) for a in origin.arrivals} - {None}
-        ),
-    )
-    return OriginQuality(**kwargs)

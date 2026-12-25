@@ -83,7 +83,9 @@ def test_a_missing_delay_is_none(dataset, program, kind):
     delays = pd.DataFrame({"network": ["XX"], "station": ["S000"], "p_delay": [0.1]})
     catalog = dataset.catalog.select(dataset.catalog.events["event_id"][:1])
     want, got, without = (
-        program.locate(catalog, dataset.inventory, dataset.model, delays=d).origins
+        program.locate(
+            catalog, dataset.inventory, dataset.model, delays=d
+        ).catalog.origins
         for d in (
             delays.assign(s_delay=np.nan),
             delays.assign(s_delay=column([None], kind)),
@@ -100,7 +102,7 @@ def test_growclust_leaves_out_an_event_without_a_depth(dataset, kind):
     dt = locate.catalog_differential_times(dataset.catalog, max_separation=50e3)
     origins = dataset.catalog.origins
     depth = [*origins["depth"][:-1], None]
-    with pytest.warns(match=r"^1 event\(s\) without a usable origin"):
+    with pytest.warns(match=r"^1 event\(s\) have no reference origin"):
         want, got = (
             grow.relocate(
                 dataset.catalog.as_dict() | {"origins": origins.assign(depth=d)},
@@ -108,7 +110,7 @@ def test_growclust_leaves_out_an_event_without_a_depth(dataset, kind):
                 dataset.model,
                 differential_times=dt,
                 fill_cc=1.0,
-            ).origins
+            ).catalog.origins
             for d in (np.array(depth, dtype=float), column(depth, kind))
         )
     place = ["event_id", "preferred", "time", "latitude", "longitude", "depth"]
@@ -127,7 +129,7 @@ def test_associators_take_a_station_without_an_elevation(dataset, program, kind)
     for given in (np.array(values, dtype=float), column(values, kind)):
         table = stations.assign(elevation=given)
         with pytest.warns(AdjustedWarning, match="without an elevation"):
-            out = program.associate(picks, table, (6000.0, 3464.0), **needs)
+            out = program.associate(picks, table, (6000.0, 3464.0), **needs).catalog
         columns = ["time", "latitude", "longitude", "depth"]
         results.append(out.origins[columns])
     assert len(results[0])

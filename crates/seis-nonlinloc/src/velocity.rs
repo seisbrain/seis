@@ -71,63 +71,6 @@ impl WaveType {
     }
 }
 
-/// Quantity stored in a model grid (`VGGRID` grid type).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ModelGridType {
-    /// Velocity, km/s.
-    Velocity,
-    /// Velocity, m/s.
-    VelocityMeters,
-    /// Slowness, s/km.
-    Slowness,
-    /// Slowness times node spacing (s); required by Grid2Time.
-    SlowLen,
-    /// Squared slowness, (s/m)^2.
-    Slow2Meters,
-}
-
-impl ModelGridType {
-    /// All model grid types.
-    pub const ALL: [ModelGridType; 5] = [
-        ModelGridType::Velocity,
-        ModelGridType::VelocityMeters,
-        ModelGridType::Slowness,
-        ModelGridType::SlowLen,
-        ModelGridType::Slow2Meters,
-    ];
-
-    /// Parse a NonLinLoc grid type name.
-    pub fn parse(s: &str) -> Result<Self> {
-        Self::ALL.into_iter().find(|t| t.as_str() == s).map_or_else(
-            || invalid(format!("model grid type {s:?} not supported")),
-            Ok,
-        )
-    }
-
-    /// The model value of velocity `vel` (km/s) on a grid of node spacing
-    /// `dx` (km) (`VelModToGrid3d`).
-    pub fn from_velocity(self, vel: f64, dx: f64) -> f64 {
-        match self {
-            ModelGridType::Velocity => vel,
-            ModelGridType::VelocityMeters => 1000.0 * vel,
-            ModelGridType::Slowness => 1.0 / vel,
-            ModelGridType::SlowLen => dx / vel,
-            ModelGridType::Slow2Meters => (1.0e-3 / vel) * (1.0e-3 / vel),
-        }
-    }
-
-    /// NonLinLoc name of the grid type.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ModelGridType::Velocity => "VELOCITY",
-            ModelGridType::VelocityMeters => "VELOCITY_METERS",
-            ModelGridType::Slowness => "SLOWNESS",
-            ModelGridType::SlowLen => "SLOW_LEN",
-            ModelGridType::Slow2Meters => "SLOW2_METERS",
-        }
-    }
-}
-
 /// Velocity at `depth` of a layered model (`get_layer_vel`): the deepest
 /// layer whose top is not below `depth` (in input order), with its
 /// gradient; above the first layer the first layer is extrapolated.
@@ -147,17 +90,13 @@ pub fn layer_velocity(layers: &[Layer], depth: f64, wave: WaveType) -> Option<f6
     })
 }
 
-/// Build a model grid (Vel2Grid). Velocities are evaluated at the cell
+/// Build a model grid (Vel2Grid) of the type `SLOW_LEN`, which Grid2Time
+/// needs: the slowness times the node spacing (s). Velocities are evaluated at the cell
 /// centres `origin + spacing/2 + i*spacing` (staggered grid), so node
 /// `(ix, iy, iz)` holds the value of the cell extending from it in +x, +y
 /// and +z. Errors on an empty model, a negative velocity or more than
 /// [`crate::MAX_GRID_NODES`] nodes.
-pub fn vel2grid(
-    layers: &[Layer],
-    geometry: &GridGeometry,
-    wave: WaveType,
-    grid_type: ModelGridType,
-) -> Result<Array3<f64>> {
+pub fn vel2grid(layers: &[Layer], geometry: &GridGeometry, wave: WaveType) -> Result<Array3<f64>> {
     geometry.validate()?;
     crate::grid::check_alloc(geometry.shape, "model grid")?;
     if layers.is_empty() {
@@ -177,25 +116,19 @@ pub fn vel2grid(
                 in_m(zdepth)
             ));
         }
-        column.push(grid_type.from_velocity(vel, dx));
+        column.push(dx / vel);
         zdepth += geometry.spacing[2];
     }
     Ok(Array3::from_shape_fn((nx, ny, nz), |(_, _, iz)| column[iz]))
 }
 
-/// Model grid of a 3D velocity model given on the grid's nodes (km/s,
-/// `f32` or `f64`, any strides): each value converted to `grid_type` as
-/// [`vel2grid`] converts its velocities (`SLOW_LEN` = `dx / v`). The
-/// values are NonLinLoc's cell values, as [`vel2grid`] makes them: the
-/// value at a node is the velocity of the cell that extends from it in
-/// +x, +y and +z. Errors on a velocity that is not finite and positive
-/// (with its node), a spacing `dx` that is not, or more than
-/// [`crate::MAX_GRID_NODES`] nodes.
-pub fn model_from_velocity(
-    velocity: GridValues,
-    dx: f64,
-    grid_type: ModelGridType,
-) -> Result<Array3<f64>> {
+/// The velocities of a 3D model on its grid's nodes (`f32` or `f64`, any
+/// strides) as they are, for a model grid of node spacing `dx`. The values are
+/// NonLinLoc's cell values, as [`vel2grid`] makes them: the value at a node is
+/// the velocity of the cell that extends from it in +x, +y and +z. Errors on a
+/// velocity that is not finite and positive (with its node), a spacing that is
+/// not, or more than [`crate::MAX_GRID_NODES`] nodes.
+pub fn node_velocities(velocity: GridValues, dx: f64) -> Result<Array3<f64>> {
     if !(dx.is_finite() && dx > 0.0) {
         return invalid(format!("node spacing {dx} must be finite and > 0"));
     }
@@ -215,8 +148,8 @@ pub fn model_from_velocity(
         return invalid(format!("velocity {v} at node {i:?} must be finite and > 0"));
     }
     Ok(match velocity {
-        GridValues::F32(a) => a.mapv(|v| grid_type.from_velocity(f64::from(v), dx)),
-        GridValues::F64(a) => a.mapv(|v| grid_type.from_velocity(v, dx)),
+        GridValues::F32(a) => a.mapv(f64::from),
+        GridValues::F64(a) => a.to_owned(),
     })
 }
 
@@ -261,70 +194,38 @@ mod tests {
     fn grid_values() {
         let g = GridGeometry::new([2, 3, 4], [0.0, 0.0, 0.0], [2.0, 2.0, 2.0]).unwrap();
         let m = model();
-        let slow = vel2grid(&m, &g, WaveType::P, ModelGridType::SlowLen).unwrap();
+        let slow = vel2grid(&m, &g, WaveType::P).unwrap();
         assert_eq!(slow.dim(), (2, 3, 4));
         // cell centre depth 1 -> v = 5.1
         assert!((slow[[1, 2, 0]] - 2.0 / 5.1).abs() < 1e-12);
-        let types = [
-            (ModelGridType::Velocity, 5.1),
-            (ModelGridType::VelocityMeters, 5100.0),
-            (ModelGridType::Slowness, 1.0 / 5.1),
-            (ModelGridType::Slow2Meters, (1e-3 / 5.1) * (1e-3 / 5.1)),
-        ];
-        for (t, v) in types {
-            let a = vel2grid(&m, &g, WaveType::P, t).unwrap();
-            assert!((a[[0, 0, 0]] - v).abs() < 1e-12 * v.abs().max(1.0));
-            assert!(!t.as_str().is_empty());
-        }
-        assert_eq!(ModelGridType::SlowLen.as_str(), "SLOW_LEN");
-        for t in ModelGridType::ALL {
-            assert_eq!(ModelGridType::parse(t.as_str()).unwrap(), t);
-        }
-        assert!(ModelGridType::parse("PROB_DENSITY").is_err());
         assert_eq!(WaveType::parse("S").unwrap().as_str(), "S");
         assert!(WaveType::parse("X").is_err());
-        assert!(vel2grid(&[], &g, WaveType::P, ModelGridType::SlowLen).is_err());
+        assert!(vel2grid(&[], &g, WaveType::P).is_err());
         let neg = vec![layer([0.0, 1.0, -1.0, 1.0, 0.0, 2.7, 0.0])];
         assert_eq!(
-            vel2grid(&neg, &g, WaveType::P, ModelGridType::SlowLen)
-                .unwrap_err()
-                .to_string(),
+            vel2grid(&neg, &g, WaveType::P).unwrap_err().to_string(),
             "invalid parameter: velocity -2000 m/s < 0 at depth 3000 m"
         );
         let huge = GridGeometry::new([1 << 10, 1 << 10, 1 << 8], [0.0; 3], [1.0; 3]).unwrap();
-        assert!(vel2grid(&model(), &huge, WaveType::P, ModelGridType::SlowLen).is_err());
+        assert!(vel2grid(&model(), &huge, WaveType::P).is_err());
     }
 
-    /// A 1D model sampled at the cell centres, as a 3D model, gives
-    /// Vel2Grid's grid bit for bit, in every grid type, from float64 and
-    /// from strided input.
+    /// The values follow their nodes whatever the strides, and float32
+    /// velocities are widened.
     #[test]
-    fn three_d_model_of_a_one_d_model() {
-        let g = GridGeometry::new([3, 4, 9], [-1.0, 2.0, -0.75], [0.5; 3]).unwrap();
-        let m = model();
-        let vel = vel2grid(&m, &g, WaveType::P, ModelGridType::Velocity).unwrap();
-        for t in ModelGridType::ALL {
-            let want = vel2grid(&m, &g, WaveType::P, t).unwrap();
-            let got = model_from_velocity(GridValues::F64(vel.view()), 0.5, t).unwrap();
-            assert_eq!(got.mapv(f64::to_bits), want.mapv(f64::to_bits), "{t:?}");
-        }
-        // strided (reversed y) input: the values follow their nodes
-        let rev = vel.slice(ndarray::s![.., ..;-1, ..]);
-        let got = model_from_velocity(GridValues::F64(rev), 0.5, ModelGridType::SlowLen).unwrap();
-        assert_eq!(got[[1, 0, 3]], 0.5 / vel[[1, 3, 3]]);
-        // float32 velocities are widened first
-        let v32 = vel.mapv(|v| v as f32);
-        let got =
-            model_from_velocity(GridValues::F32(v32.view()), 0.5, ModelGridType::SlowLen).unwrap();
-        assert_eq!(got[[2, 3, 8]], 0.5 / f64::from(v32[[2, 3, 8]]));
+    fn three_d_model_of_any_layout() {
+        let v = Array3::from_shape_fn((3, 4, 9), |(i, j, k)| 5.1 + (i + 7 * j + 31 * k) as f64);
+        let got = node_velocities(GridValues::F64(v.slice(ndarray::s![.., ..;-1, ..])), 0.5);
+        assert_eq!(got.unwrap()[[1, 0, 3]], v[[1, 3, 3]]);
+        let v32 = v.mapv(|v| v as f32);
+        let got = node_velocities(GridValues::F32(v32.view()), 0.5).unwrap();
+        assert_eq!(got, v32.mapv(f64::from));
     }
 
     #[test]
     fn three_d_model_errors() {
         let mut v = Array3::from_elem((2, 2, 2), 5.0);
-        let ok = |v: &Array3<f64>, dx| {
-            model_from_velocity(GridValues::F64(v.view()), dx, ModelGridType::SlowLen)
-        };
+        let ok = |v: &Array3<f64>, dx| node_velocities(GridValues::F64(v.view()), dx);
         assert!(ok(&v, 1.0).is_ok());
         for dx in [0.0, -1.0, f64::NAN, f64::INFINITY] {
             assert!(ok(&v, dx).is_err(), "{dx}");
@@ -335,32 +236,13 @@ mod tests {
             assert!(e.contains("(1, 0, 1)"), "{e}");
         }
         let v32 = Array3::from_elem((1, 1, 2), f32::NAN);
-        assert!(
-            model_from_velocity(GridValues::F32(v32.view()), 1.0, ModelGridType::SlowLen).is_err()
-        );
+        assert!(node_velocities(GridValues::F32(v32.view()), 1.0).is_err());
         // the node count is checked before anything is read or allocated
         let one = [5.0f64];
         use ndarray::ShapeBuilder;
         let huge = ndarray::ArrayView3::from_shape((1 << 14, 1 << 14, 2).strides((0, 0, 0)), &one)
             .unwrap();
-        let e = model_from_velocity(GridValues::F64(huge), 1.0, ModelGridType::SlowLen);
+        let e = node_velocities(GridValues::F64(huge), 1.0);
         assert!(e.unwrap_err().to_string().contains("nodes"));
-    }
-
-    proptest::proptest! {
-        /// `SLOW_LEN` of a 3D model is `dx / v` node by node (an
-        /// independent conversion).
-        #[test]
-        fn slow_len_is_spacing_over_velocity(
-            v in proptest::collection::vec(0.1f64..10.0, 8),
-            dx in 0.01f64..5.0,
-        ) {
-            let a = Array3::from_shape_vec((2, 2, 2), v).unwrap();
-            let m = model_from_velocity(GridValues::F64(a.view()), dx, ModelGridType::SlowLen)
-                .unwrap();
-            for (x, y) in m.iter().zip(a.iter()) {
-                proptest::prop_assert_eq!(*x, dx / y);
-            }
-        }
     }
 }

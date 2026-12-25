@@ -7,17 +7,15 @@ use std::ops::Range;
 
 use seis_response::model::C;
 
-use crate::time::Time;
-
 /// A network.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Network {
     /// The code (``code`` attribute, stripped).
     pub code: String,
-    /// ``startDate``.
-    pub start: Time,
+    /// ``startDate`` (nanoseconds since 1970, as ``UTCDateTime._ns``).
+    pub start: Option<i128>,
     /// ``endDate``.
-    pub end: Time,
+    pub end: Option<i128>,
     /// Its byte range.
     pub element: Range<usize>,
     /// Its stations (indices into [`Document::stations`]).
@@ -30,9 +28,9 @@ pub struct Station {
     /// The code (stripped).
     pub code: String,
     /// ``startDate``.
-    pub start: Time,
+    pub start: Option<i128>,
     /// ``endDate``.
-    pub end: Time,
+    pub end: Option<i128>,
     /// ``Latitude``.
     pub latitude: f64,
     /// ``Longitude``.
@@ -62,9 +60,9 @@ pub struct Channel {
     /// The location code (stripped).
     pub location: String,
     /// ``startDate``.
-    pub start: Time,
+    pub start: Option<i128>,
     /// ``endDate``.
-    pub end: Time,
+    pub end: Option<i128>,
     /// ``Latitude``.
     pub latitude: f64,
     /// ``Longitude``.
@@ -247,6 +245,9 @@ pub struct Document {
     pub responses: Vec<Response>,
     /// Channels ObsPy drops with a warning, in document order.
     pub dropped: Vec<Dropped>,
+    /// The dates that the format does not allow, which are read as none: the
+    /// attribute, its text and the code of what has it.
+    pub noted: Vec<(String, String, String)>,
 }
 
 impl Document {
@@ -256,54 +257,5 @@ impl Document {
         let station = &self.stations[c.station];
         let network = &self.networks[station.network].code;
         format!("{network}.{}.{}.{}", station.code, c.location, c.code)
-    }
-
-    /// Every time attribute that is still text, in a fixed order (networks,
-    /// stations, channels; start before end).
-    pub fn times_mut(&mut self) -> impl Iterator<Item = &mut Time> {
-        let n = self
-            .networks
-            .iter_mut()
-            .flat_map(|x| [&mut x.start, &mut x.end]);
-        let s = self
-            .stations
-            .iter_mut()
-            .flat_map(|x| [&mut x.start, &mut x.end]);
-        let c = self
-            .channels
-            .iter_mut()
-            .flat_map(|x| [&mut x.start, &mut x.end]);
-        n.chain(s).chain(c)
-    }
-
-    /// The texts of the time attributes not converted by the reader, in the
-    /// order of [`Document::resolve_times`].
-    #[must_use]
-    pub fn time_texts(&mut self) -> Vec<String> {
-        self.times_mut()
-            .filter_map(|t| match t {
-                Time::Text(s) => Some(s.clone()),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// Replace the time attributes still text by `values` (in the order of
-    /// [`Document::time_texts`]; `None`: not a time).
-    ///
-    /// # Panics
-    ///
-    /// If `values` does not have one value per text.
-    pub fn resolve_times(&mut self, values: &[Option<i128>]) {
-        let mut it = values.iter();
-        for t in self.times_mut() {
-            if matches!(t, Time::Text(_)) {
-                *t = match it.next().expect("one value per text") {
-                    Some(ns) => Time::Ns(*ns),
-                    None => Time::None,
-                };
-            }
-        }
-        assert!(it.next().is_none(), "one value per text");
     }
 }

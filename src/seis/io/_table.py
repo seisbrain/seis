@@ -17,8 +17,7 @@ The columns of each kind:
   (m, burial depth): a channel table
   (`seis.core.stations.channel_table()`).
 - events: a table of picks if there is a column ``station``, else of events, with
-  the columns that `seis.core.to_tables()` takes. They are only read, and a CSV
-  file is known by its extension or by ``file_format``.
+  the columns that `seis.core.to_tables()` takes. They are only read.
 - differential times: ``event_id_1``, ``event_id_2``, ``network``,
   ``station``, ``phase``, ``dt`` (s), for HypoDD ``weight`` and ``kind``,
   optionally ``location``, ``channel``, ``cc`` and
@@ -35,7 +34,6 @@ The columns of each kind:
 
 from __future__ import annotations
 
-import csv
 import io
 import warnings
 
@@ -43,18 +41,11 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 
-from seis._seis import common as _common
-from seis.core._relative import DT_REQUIRED, check_differential_times
+from seis.core._relative import check_differential_times
 from seis.core.stations import channel_table
 from seis.io._format import Format
-from seis.io._source import PREFIX, Source, write_bytes, write_text
+from seis.io._source import Source, write_bytes, write_text
 
-#: Columns that tell a table of each kind.
-_REQUIRED = {
-    "stations": ("network", "station", "latitude", "longitude", "elevation"),
-    "differential_times": tuple(DT_REQUIRED),
-    "velocity_model": ("vp",),
-}
 #: The numeric columns of differential times (`seis.io._api._read()` makes the numbers
 #: of the other kinds).
 _NUMERIC = (
@@ -139,23 +130,6 @@ def _from_kind(data, kind: str) -> pd.DataFrame:
     return data.to_frame()
 
 
-def _sniff_csv(src: Source, kind: str | None) -> bool:
-    """A header line (in the first 64 KiB, which hold no NUL byte) naming
-    the columns of ``kind``, or of any table kind for ``None``. Only the
-    header is looked at: the data rows (whose quoted fields may span
-    lines) are the reader's."""
-    head = src.prefix()
-    if b"\x00" in head:
-        return False
-    text = _common.decode_text(head)
-    line, newline, _ = text.partition("\n")
-    if "," not in line or not (newline or len(head) < PREFIX):
-        return False
-    columns = set(next(csv.reader([line], skipinitialspace=True)))
-    kinds = _KINDS if kind is None else (kind,)
-    return any(set(_REQUIRED[k]) <= columns for k in kinds if k in _REQUIRED)
-
-
 def _read_csv(src: Source, kind: str):
     return _to_kind(_csv(src), kind, src.name)
 
@@ -190,7 +164,6 @@ _FORMATS = (
         writes=_KINDS,
         read=_read_csv,
         write=_write_csv,
-        sniff=_sniff_csv,
         extensions=(".csv",),
     ),
     Format(
@@ -200,7 +173,7 @@ _FORMATS = (
         writes=_KINDS,
         read=_read_parquet,
         write=_write_parquet,
-        sniff=lambda src, kind: src.prefix().startswith(b"PAR1"),
+        sniff=lambda src: src.prefix().startswith(b"PAR1"),
         extensions=(".parquet", ".pq"),
     ),
 )

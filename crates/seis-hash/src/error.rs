@@ -18,10 +18,6 @@ pub enum HashError {
     /// The 1D velocity model cannot be used for ray tracing.
     #[error("invalid velocity model: {0}")]
     VelocityModel(String),
-    /// The environment variable ``SEIS_HASH_KERNEL`` names an unknown
-    /// fit kernel, or one this CPU cannot run.
-    #[error("invalid SEIS_HASH_KERNEL: {0}")]
-    Kernel(String),
     /// A line of a HASH input file ([`crate::files`]) cannot be read.
     #[error("line {line}: {reason}")]
     Format { line: usize, reason: String },

@@ -79,9 +79,8 @@ fuzz_target!(|data: &[u8]| {
         origin_time: tt.view(),
         fix: tf.view(),
     };
-    let n_depths = 1 + b.below(3);
     let config = Config {
-        trial_depths: b.floats(n_depths, 0.0, 30.0).to_vec(),
+        trial_depth: b.f64(0.0, 30.0),
         fix_depth: b.u8() > 230,
         max_iterations: b.below(30) as i64,
         keep_weak_events: b.bool(),

@@ -301,7 +301,7 @@ def test_read_inputs_relocates_as_the_files(tmp_path):
     write_hypodd_files(tmp_path, **INP)
     with pytest.warns(DataSkippedWarning, match=r"OTC -999\) left out"):
         inputs = io.read_inputs(tmp_path / "hypoDD.inp")
-    out = table(hypodd.relocate(**inputs))
+    out = table(hypodd.relocate(**inputs).catalog)
     expected = _hypodd.relocate(**file_arrays(tmp_path))["events"]
     assert out["relocated"].all() and (expected["status"] == 0).all()
     assert list(out["event_id"].astype(int)) == list(range(1, len(out) + 1))
@@ -321,7 +321,7 @@ def test_read_inputs_without_elevations(tmp_path):
     path.write_text("\n".join(lines) + "\n")
     inputs = io.read_inputs(tmp_path / "hypoDD.inp")
     assert (inputs["stations"]["elevation"] == 0.0).all()
-    assert table(hypodd.relocate(**inputs))["relocated"].all()
+    assert table(hypodd.relocate(**inputs).catalog)["relocated"].all()
 
 
 def test_read_inputs_numbers_equal_clusters_as_the_files(tmp_path):
@@ -348,7 +348,7 @@ def test_read_inputs_numbers_equal_clusters_as_the_files(tmp_path):
     result = _hypodd.relocate(**{**arrays, "cross_dt": None})
     expected = pd.Series(result["events"]["cluster"], index=events["id"])
     assert (expected == np.repeat([1, 2], half)).all()
-    out = table(hypodd.relocate(**io.read_inputs(tmp_path / "hypoDD.inp")))
+    out = table(hypodd.relocate(**io.read_inputs(tmp_path / "hypoDD.inp")).catalog)
     cluster = out.set_index(out["event_id"].astype(int))["cluster"]
     assert (cluster.sort_index() == expected.sort_index()).all()
 
@@ -401,7 +401,7 @@ def test_read_inputs_by_data_selection(tmp_path):
         sio.write_differential_times(got, tmp_path / name)
         pd.testing.assert_frame_equal(sio.read_differential_times(tmp_path / name), got)
     # The same as the binding on the files, unknown OTCs included.
-    out = table(hypodd.relocate(**cc))
+    out = table(hypodd.relocate(**cc).catalog)
     arrays = file_arrays(tmp_path)
     del arrays["catalog_dt"]
     expected = _hypodd.relocate(**arrays)["events"]
@@ -448,7 +448,7 @@ def test_the_alternative_to_an_event_selection(tmp_path):
     dt = inputs["differential_times"]
     pairs = dt["event_id_1"].isin(ids) & dt["event_id_2"].isin(ids)
     inputs |= dict(catalog=inputs["catalog"].select(ids), differential_times=dt[pairs])
-    out = table(hypodd.relocate(**inputs))
+    out = table(hypodd.relocate(**inputs).catalog)
     assert out["relocated"].all() and out["event_id"].tolist() == ids
     # The file's selection: the rows of the other events are not given either.
     arrays = file_arrays(tmp_path)
@@ -473,7 +473,7 @@ def test_no_time_of_the_selected_phase(tmp_path):
     path.write_text("".join(x for x in lines if not x.rstrip().endswith("P")))
     inputs = io.read_inputs(tmp_path / "hypoDD.inp")
     with pytest.warns(LocationFailedWarning, match="the table has no rows"):
-        out = hypodd.relocate(**inputs)
+        out = hypodd.relocate(**inputs).catalog
     pd.testing.assert_frame_equal(out.origins, inputs["catalog"].origins)
 
 
@@ -624,7 +624,7 @@ def test_both_kinds_selected_one_without_rows(tmp_path):
         inputs = io.read_inputs(tmp_path / "hypoDD.inp")
     assert set(inputs["differential_times"]["kind"]) == {"ct"}
     assert inputs["min_obs"] == 7
-    out = table(hypodd.relocate(**inputs))
+    out = table(hypodd.relocate(**inputs).catalog)
     expected = _hypodd.relocate(**file_arrays(tmp_path))["events"]
     np.testing.assert_array_equal(out["relocated"], expected["status"] == 0)
     np.testing.assert_allclose(out["latitude"], expected["latitude"], atol=1e-9)
@@ -657,7 +657,7 @@ def test_read_inputs_keeps_the_frame_of_the_files(tmp_path, top_shift):
     np.testing.assert_array_equal(
         inputs["velocity_model"].depth, [0.0, *inp["velocity_model"].depth[1:]]
     )
-    out = table(hypodd.relocate(**inputs))
+    out = table(hypodd.relocate(**inputs).catalog)
     raw = relocate_in_file_frame(tmp_path, kinds=("ct",))
     assert out["relocated"].all()
     for column in ("latitude", "longitude"):

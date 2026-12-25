@@ -40,7 +40,7 @@ ETAS = {
 def write_catalog(path) -> None:
     """The events of ``DATA``, located, with a magnitude, a mechanism and location
     errors, and 100 more without picks."""
-    located = hypoinverse.locate(DATA.catalog, DATA.inventory, MODEL)
+    located = hypoinverse.locate(DATA.catalog, DATA.inventory, MODEL).catalog
     rng = np.random.default_rng(0)
     ids = [*IDS, *(f"smi:local/more/{i}" for i in range(100))]
     north, east = rng.uniform(-300, 300, (2, 100))
@@ -119,9 +119,6 @@ def points(ax) -> list:
 #: How each function is called (``f``) with a catalog ``c`` and stations ``s``.
 CALLS = {
     "associate.octo.associate": lambda f, c, s: f(PICKS, s, MODEL),
-    "associate.octo.station_tables": lambda f, c, s: (
-        f(MODEL, s, depth_min=0, depth_max=2e4).depths
-    ),
     "associate.real.associate": lambda f, c, s: f(PICKS, s, MODEL, search_radius=3e4),
     "associate.real.io.read_picks": lambda f, c, s: real_picks(f, s),
     "associate.real.io.write_stations": lambda f, c, s: written(f, s),
@@ -144,7 +141,6 @@ CALLS = {
     "core.select.located_picks": lambda f, c, s: f(DATA.catalog, s).channels,
     "core.select.missing_stations": lambda f, c, s: f(PICKS.assign(station="X"), s),
     "core.to_catalog": lambda f, c, s: core.to_tables(f(c)),
-    "core.to_pydantic": lambda f, c, s: core.to_tables(f(c)),
     "core.to_tables": lambda f, c, s: f(c),
     "detect.associate": lambda f, c, s: f(detections(), c),
     "detect.make_detectors": lambda f, c, s: f(c, WAVES, pre=0.5, post=1.5).table,

@@ -126,14 +126,16 @@ def test_csv_reads_every_column_as_text():
 
 
 def test_csv_with_spaces_after_the_commas():
-    """They count neither in the header, by which the file is known, nor in codes, and
-    a field of spaces is empty."""
+    """They count neither in the header nor in codes, and a field of spaces is
+    empty."""
     header = "network, station, latitude, longitude, elevation, depth"
-    table = sio.read_stations(text=f"{header}\nXX, 001, 35 ,-117, , \n")
+    table = sio.read_stations(
+        text=f"{header}\nXX, 001, 35 ,-117, , \n", file_format="csv"
+    )
     assert table["station"].tolist() == ["001"]
     numbers = table[["latitude", "longitude", "elevation", "depth"]]
     np.testing.assert_array_equal(numbers, [[35.0, -117.0, np.nan, 0.0]])
-    model = sio.read_velocity_model(text="depth_min, vp, vs\n0, 5000, 3000 \n")
+    model = sio.read_velocity_model(b"depth_min, vp, vs\n0, 5000, 3000 \n", "csv")
     assert_same_model(model, seis.LayeredModel(depth_min=[0], vp=5000, vs=3000))
 
 
@@ -150,6 +152,8 @@ def test_table_kind_errors():
         sio.read_velocity_model(text="depth_min,vs\n0,5\n", file_format="csv")
     with pytest.raises(ValueError, match="<text>: vp: must be numbers"):
         sio.read_velocity_model(text="depth_min,vp\n0,fast\n", file_format="csv")
+    with pytest.raises(ValueError, match="<text>: column 'dt'"):
+        sio.read_differential_times(text="dt\nlate\n", file_format="csv")
     # (as of a table in memory)
     header = "network,station,latitude,longitude,elevation"
     with pytest.raises(ValueError, match=r"^<text>: stations\.latitude: must be num"):
@@ -303,7 +307,7 @@ def test_nonlinloc_grid_round_trip(tmp_path):
     for path in (root, root.with_name("layer.P.mod.hdr"), str(root) + ".buf"):
         [got] = sio.read_grid(path)
         assert same_bits(got.data, model.data)
-    [got] = sio.read_grid(root, file_format="NLLOC_GRID")
+    [got] = sio.read_grid(root, file_format="NONLINLOC.GRID")
     assert same_bits(got.data, model.data)
     assert sio.detect_format(root, "grid") == "nonlinloc.grid"
     # the phase that the name says, or that of the call

@@ -103,6 +103,7 @@ def cluster(
     waveforms,
     *,
     max_lag: float = 0.3,
+    linkage: str = "single",
     min_cc: float = 0.5,
 ) -> Clusters:
     """
@@ -123,9 +124,12 @@ def cluster(
     max_lag : float, default 0.3
         Longest delay (s) that is looked for between two traces, either way. So much
         at each end of a trace is not compared.
+    linkage : str, default "single"
+        How clusters are joined: by their most similar pair (``"single"``), the least
+        similar one (``"complete"``), or the mean of the pairs (``"average"``) or of
+        the clusters that were joined (``"weighted"``).
     min_cc : float, default 0.5
-        Clusters are joined where their two most similar traces correlate by at least
-        this.
+        Lowest correlation with which clusters are joined, from 0 to 1.
 
     Returns
     -------
@@ -153,7 +157,7 @@ def cluster(
 
     More in the [guide](../user-guide/xcorr.qmd#cluster-similar-waveforms).
     """
-    params = dict(max_lag=max_lag, min_cc=min_cc)
+    params = dict(max_lag=max_lag, linkage=linkage, min_cc=min_cc)
     _xcorr.check_cluster_params(**params)
     lanes = _lanes.some(waveforms)
     ids, rates, n = lanes.ids, _lanes.equal_rates(lanes.rate), len(lanes)

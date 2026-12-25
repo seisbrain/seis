@@ -518,7 +518,7 @@ def _origins(d: dict, ids: pd.Series) -> tuple[pd.DataFrame, pd.Series]:
     refuse(
         ~known & np.isfinite(depth),
         "a trial depth and no epicentre, which a catalog cannot hold: take it out, "
-        "and locate with trial_depths",
+        "and locate with trial_depth",
     )
     clock = 60.0 * (60.0 * d["terminator_hour"] + d["terminator_minute"])
     clock = np.where(d["has_terminator"], clock + d["terminator_seconds"], 0.0)

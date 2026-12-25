@@ -1,4 +1,5 @@
-"""Pictures of sources: mechanisms and stresses on a stereonet, and spectra."""
+"""Pictures of sources: mechanisms and stresses on a stereonet, the fit at the trial
+depths of a moment tensor, and spectra."""
 
 from __future__ import annotations
 
@@ -141,7 +142,7 @@ def stereonet(
     import seis.source.hash as hash
     from seis import viz
 
-    mechanisms = hash.focal_mechanisms(catalog, inventory, model)
+    mechanisms = hash.focal_mechanisms(catalog, inventory, model).catalog
     ax = viz.stereonet(mechanisms, event_id=event_id)
     ```
 
@@ -187,6 +188,75 @@ def stereonet(
             ax.plot(x, y, color=f"C{n}", **letter)
     if tables is not None and polarities and len(tables.events) == 1:
         _draw_polarities(ax, tables)
+    return _axes.end(ax, show)
+
+
+# ------------------------------------------------------------- trial depths
+
+
+def source_depth(
+    trials: pd.DataFrame, *, ax: Axes | None = None, show: bool = False
+) -> Axes:
+    """
+    How well a moment tensor fits at each trial depth, with a star at the best one,
+    which the catalog has. The flatter the curve, the less the records say of the
+    depth.
+
+    Of several places at a depth it draws the best. The colour is the share of the
+    double couple. A depth without a solution is a gap.
+
+    Parameters
+    ----------
+    trials : pandas.DataFrame
+        The ``trials`` of `seis.source.isola.moment_tensors()`, of one event.
+    ax : matplotlib.axes.Axes, optional
+        Where to draw; without it, a new figure.
+    show : bool, default False
+        Show the figure on the screen.
+
+    Returns
+    -------
+    matplotlib.axes.Axes
+        The axes, for what you want to add or change.
+
+    Examples
+    --------
+    ```python
+    import seis.source.isola as isola
+    from seis import viz
+
+    result = isola.moment_tensors(
+        catalog, inventory, model, records,
+        frequency_min=0.02, frequency_max=0.1, window_length=100.0,
+    )
+    ax = viz.source_depth(result.trials.query("event_id == @event_id"))
+    ```
+
+    More in the [guide](../user-guide/viz.qmd#source-depth).
+    """
+    require_columns(
+        trials, ("event_id", "depth", "correlation", "double_couple"), "trials"
+    )
+    if (n := trials["event_id"].nunique()) > 1:
+        raise ValueError(f"trials: must be of one event, got {n}: select one")
+    if_none(trials, "trials: there are none")
+    # (of equal ones the first, as the search)
+    ranked = trials.sort_values("correlation", ascending=False, kind="stable")
+    best = ranked.drop_duplicates("depth").sort_values("depth")
+    ax = _axes.begin(ax)
+    ink, n = ax.xaxis.label.get_color(), len(ax.collections)
+    depth, fit = best["depth"] / 1000, best["correlation"]
+    ax.plot(depth, fit, _axes.LINES[n % len(_axes.LINES)], color=ink, lw=1)
+    look: dict[str, Any] = {"marker": _axes.MARKERS[n % len(_axes.MARKERS)], "s": 40}
+    look |= {"cmap": "cividis", "vmin": 0, "vmax": 1, "ec": ink, "zorder": 3}
+    drawn = ax.scatter(depth, fit, c=best["double_couple"], **look)
+    top = ranked[:1]
+    star: dict[str, Any] = {"ms": 18, "mfc": "none", "mec": ink}
+    ax.plot(top["depth"] / 1000, top["correlation"], "*", **star)
+    if not ax.child_axes:  # (the scale of all is the same)
+        beside = ax.inset_axes((1.03, 0.0, 0.04, 1.0))
+        ax.figure.colorbar(drawn, cax=beside, label="Share of the double couple")
+    ax.set(xlabel="Depth (km)", ylabel="Correlation")
     return _axes.end(ax, show)
 
 
@@ -243,7 +313,7 @@ def spectra(
     amplitude, noise = spectra.data[combined], spectra.get_array("noise")[combined]
     if_none(rows, "spectra: there are no combined ones", MissingWaveformWarning)
     if fits is not None:
-        model = ["spectral_level", "fc", "t_star", "n", "gamma"]
+        model = ["spectral_level", "fc", "t_star"]
         require_columns(fits, (*keys, "phase", *model), "fits")
         fits = fits[fits["phase"] == spectra.attrs["phase"]]
         fitted = rows.merge(fits[keys + model], on=keys)
@@ -258,8 +328,8 @@ def spectra(
         ax.plot(frequency, noise[k], ":", color=color, lw=0.8)
     if fits is not None:
         ink, label = ax.xaxis.label.get_color(), "fit"
-        for level, *shape, n, gamma in fitted[model].dropna().to_numpy():
-            size = source_spectrum(frequency, 0.0, *shape, n=n, gamma=gamma)
+        for level, *shape in fitted[model].dropna().to_numpy():
+            size = source_spectrum(frequency, 0.0, *shape)
             curve = level * 10 ** (1.5 * size)
             ax.plot(frequency, curve, "--", color=ink, lw=1.2, label=label)
             label = None

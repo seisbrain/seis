@@ -1,58 +1,44 @@
-"""Locate and run the compiled programs bundled with seis."""
+"""Find and run the original programs."""
 
 from __future__ import annotations
 
 import os
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
-from importlib.resources import files
 from pathlib import Path
 
 from seis.exceptions import ProgramError, ProgramNotFoundError
 
-#: Environment variable with extra directories (os.pathsep separated) that
-#: are searched for programs before the package's own ``bin`` directory.
+#: Environment variable with the directories (os.pathsep separated) that are
+#: searched for programs.
 BIN_DIR_ENV = "SEIS_BIN_DIR"
 
-#: Programs seis knows about, mapped to the upstream package providing them.
-PROGRAMS = {
-    "hash_seis": "HASH",
-    "hyp2000": "Hypoinverse",
-    "NLLoc": "NonLinLoc",
-    "Vel2Grid": "NonLinLoc",
-    "Vel2Grid3D": "NonLinLoc",
-    "Grid2Time": "NonLinLoc",
-    "Time2Angles": "NonLinLoc",
-    "Time2EQ": "NonLinLoc",
-    "LocSum": "NonLinLoc",
-    "NLDiffLoc": "NonLinLoc",
-    "Loc2ddct": "NonLinLoc",
-    "Loc2ssst": "NonLinLoc",
-    "growclust": "GrowClust",
-    "qseis": "QSEIS",
-    "hypoDD": "HypoDD",
-    "ph2dt": "HypoDD",
-    "hprep96": "Computer Programs in Seismology",
-    "hspec96": "Computer Programs in Seismology",
-    "hpulse96": "Computer Programs in Seismology",
-    "srfdis96": "Computer Programs in Seismology",
-    "srfdrr96": "Computer Programs in Seismology",
-    "srfdrl96": "Computer Programs in Seismology",
-    "sacmft96": "Computer Programs in Seismology",
-    "isola_nocova": "ISOLA",
-    "isola_gr_xyz": "ISOLA",
-    "isola_elemse": "ISOLA",
-    "REAL": "REAL",
-    "cluster2000x": "CLUSTER2000",
-    "xmeshfem2D": "SPECFEM2D",
-    "xspecfem2D": "SPECFEM2D",
-    "velest": "VELEST",
-}
-
-_HYPODD_HINT = (
-    " HypoDD is not bundled because its license does not allow "
-    "redistribution; build seis from source with SEIS_HYPODD=ON to "
-    "include it (see the README)."
+#: The original programs that seis runs.
+PROGRAMS = (
+    "hash_seis",
+    "hyp2000",
+    "NLLoc",
+    "Vel2Grid",
+    "Grid2Time",
+    "growclust",
+    "qseis",
+    "hypoDD",
+    "ph2dt",
+    "hprep96",
+    "hspec96",
+    "hpulse96",
+    "srfdis96",
+    "srfdrr96",
+    "srfdrl96",
+    "sacmft96",
+    "isola_nocova",
+    "isola_gr_xyz",
+    "isola_elemse",
+    "REAL",
+    "cluster2000x",
+    "xmeshfem2D",
+    "xspecfem2D",
+    "velest",
 )
 
 
@@ -60,34 +46,24 @@ def _executable_name(name: str) -> str:
     return f"{name}.exe" if os.name == "nt" else name
 
 
-def package_bin_dir() -> Path:
-    """
-    Return the package's bin directory. importlib.resources also finds it
-    for editable installs, where the programs live in site-packages.
-    """
-    return Path(str(files("seis").joinpath("bin")))
-
-
 def bin_dirs() -> list[Path]:
     """Return the directories searched for programs, in order."""
     extra = os.environ.get(BIN_DIR_ENV, "")
-    dirs = [Path(p) for p in extra.split(os.pathsep) if p]
-    dirs.append(package_bin_dir())
-    return dirs
+    return [Path(p) for p in extra.split(os.pathsep) if p]
 
 
 def program_path(name: str) -> Path:
-    """Return the path of a bundled program, raising if it is missing."""
+    """Return the path of a program, raising if it is missing."""
     exe = _executable_name(name)
     for directory in bin_dirs():
         candidate = directory / exe
         if candidate.is_file() and os.access(candidate, os.X_OK):
             # Absolute: the programs run in another working directory.
             return candidate.absolute()
-    msg = f"Program {name!r} was not found in {[str(d) for d in bin_dirs()]}."
-    if PROGRAMS.get(name) == "HypoDD":
-        msg += _HYPODD_HINT
-    raise ProgramNotFoundError(msg)
+    raise ProgramNotFoundError(
+        f"Program {name!r} was not found in {BIN_DIR_ENV}="
+        f"{os.environ.get(BIN_DIR_ENV, '')!r}."
+    )
 
 
 def available_programs() -> dict[str, Path]:
@@ -126,7 +102,7 @@ def run_program(
     memory_limit: int | None = None,
 ) -> subprocess.CompletedProcess:
     """
-    Run a bundled program in ``cwd`` and return the completed process.
+    Run a program in ``cwd`` and return the completed process.
 
     Output is captured as text. With ``check`` a non-zero exit code raises
     ProgramError; several of the legacy programs exit with zero on error, so

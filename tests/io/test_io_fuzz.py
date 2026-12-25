@@ -201,8 +201,8 @@ def test_valid_tables_read_the_same_however_encoded(data):
     ):
         buf = io.BytesIO()
         sample.to_csv(buf, index=False)
-        want = reader(buf.getvalue())
-        got = reader(data.draw(perturbed(buf.getvalue())))
+        want = reader(buf.getvalue(), "csv")
+        got = reader(data.draw(perturbed(buf.getvalue())), "csv")
         pd.testing.assert_frame_equal(got, want, obj=kind)
 
 

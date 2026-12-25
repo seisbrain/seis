@@ -105,7 +105,7 @@ def test_one_station_has_no_uncertainty():
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             par = source.source_parameters(table)
-            cat = source.spectral_magnitudes(d.catalog, table)
+            cat = source.spectral_magnitudes(d.catalog, table).catalog
         ends = [c for c in par if c.endswith("_uncertainty")]
         assert len(ends) == 20
         assert par.loc[0, ends].isna().all()
@@ -241,9 +241,9 @@ def test_the_exponent_of_the_spreading():
     )
 
 
-def curve(frequency, fit, **shape) -> np.ndarray:
+def curve(frequency, fit) -> np.ndarray:
     """The displacement spectrum (m·s) that a row of the fits stands for."""
-    size = source.source_spectrum(frequency, fit.mw, fit.fc, fit.t_star, **shape)
+    size = source.source_spectrum(frequency, fit.mw, fit.fc, fit.t_star)
     return fit.spectral_level * 10 ** (1.5 * (size - fit.mw))
 
 
@@ -262,8 +262,7 @@ def test_the_spectral_level_of_a_made_up_source():
 
 @pytest.mark.parametrize("phase", ["P", "S"])
 @pytest.mark.parametrize("spreading", ["r_power_n", "boatwright"])
-@pytest.mark.parametrize("shape", [{}, {"n": 3.0, "gamma": 2.0}])
-def test_the_curve_of_a_fit_lies_on_its_spectrum(phase, spreading, shape):
+def test_the_curve_of_a_fit_lies_on_its_spectrum(phase, spreading):
     """The distance of the user's spectrum from the curve that is drawn from the
     level is the misfit of the fit, and has no offset."""
     d = dataset()
@@ -271,18 +270,14 @@ def test_the_curve_of_a_fit_lies_on_its_spectrum(phase, spreading, shape):
     settings = {"geom_spread_model": spreading}
     if spreading == "boatwright":  # (all stations but the nearest are beyond it)
         settings["geom_spread_cutoff_distance"] = 10_000.0
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", FitFailedWarning)  # (fc at its bound)
-        fits = source.fit_spectra(
-            d.catalog, d.inventory, d.model, spec, settings=settings, **shape
-        )
+    fits = source.fit_spectra(d.catalog, d.inventory, d.model, spec, settings=settings)
     assert (fits.distance > 10_000.0).any()
     combined = spec.select(combined=labels(spec, "combined"))
     frequency = combined.get_array("frequency")
     for fit, signal, weight in zip(
         fits.itertuples(), combined.data, combined.get_array("weight"), strict=True
     ):
-        off = np.log10(signal / curve(frequency, fit, **shape)) / 1.5
+        off = np.log10(signal / curve(frequency, fit)) / 1.5
         used = np.isfinite(off) & (weight > 0)
         assert used.sum() == fit.n_frequencies
         off, w = off[used], weight[used]
@@ -398,6 +393,7 @@ def test_t_star_at_a_bound_counts_in_the_averages():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         less = fit(t_star_min=0.001, t_star_max=T_STAR / 2)
+        more = fit(t_star_min=2 * T_STAR, t_star_max=0.25)
     assert (less.status == 0).all() and (less.t_star == T_STAR / 2).all()
     # Less attenuation than the true one: a lower fc makes up for it.
     assert (less.fc < s_fits().fc).all()
@@ -405,10 +401,7 @@ def test_t_star_at_a_bound_counts_in_the_averages():
     np.testing.assert_allclose(average.t_star, T_STAR / 2, rtol=1e-12)
     assert (average.fc_count >= 6).all()
     # (With t* too high, some fits reach the upper bound of fc.)
-    match = rf"^\d+ spectra have no usable fit.*\({re.escape(source.STATUS[4])}\)"
-    with pytest.warns(FitFailedWarning, match=match) as caught:
-        more = fit(t_star_min=2 * T_STAR, t_star_max=0.25)
-    assert len(caught) == 1 and set(more.status) == {0, 4}
+    assert set(more.status) == {0, 4}
     assert (more.t_star[more.status == 0] == 2 * T_STAR).all()
     with pytest.warns(FitFailedWarning, match=r"^16 spectra"):
         none = source.fit_spectra(
@@ -475,51 +468,6 @@ def test_missing_values_of_nullable_types_are_nan(backend):
         source.source_parameters(objects), source.source_parameters(unknown)
     )
     assert source.source_parameters(fits).fc_snr.isna().tolist() == [True, False]
-
-
-def test_spectral_shapes():
-    """The synthetic pulses are Brune's: the default shape fits them best,
-    and the sharper corner of Boatwright (1980) misfits them more, with a
-    lower fc and t* (or, once, fc at its upper bound); its energy has its
-    own finite-bandwidth correction. A shape with an infinite energy
-    (n <= 1.5) keeps its fit."""
-    d = dataset()
-    brune = s_fits()
-    with pytest.warns(FitFailedWarning, match=re.escape(source.STATUS[4])):
-        boat = source.fit_spectra(
-            d.catalog, d.inventory, d.model, s_spectra(), gamma=2.0
-        )
-    explicit = source.fit_spectra(
-        d.catalog, d.inventory, d.model, s_spectra(), n=2.0, gamma=1.0
-    )
-    pd.testing.assert_frame_equal(explicit, brune, check_exact=True)
-    ok = boat.status == 0
-    assert ok.sum() == 15
-    assert (boat.misfit > 5 * brune.misfit).all()
-    assert (boat.fc[ok] < brune.fc[ok]).all()
-    assert (boat.t_star[ok] < brune.t_star[ok]).all()
-    assert np.isfinite(boat.energy[ok]).all()
-    flat = source.fit_spectra(
-        *(d.catalog, d.inventory, d.model, s_spectra()),
-        n=1.4,
-        settings={"weighting": "no_weight"},
-    )
-    assert (flat.energy_status == 5).all() and flat.energy.isna().all()
-    assert source.ENERGY_STATUS[5].startswith("no finite-bandwidth correction")
-    # A spectrum of shape (3, 2) and fc 4 Hz is recovered with it, not with the
-    # default.
-    f = np.geomspace(0.5, 60, 60)
-    per = [np.array([v]) for v in (2e4, 6.0, 2.5e3, 3.5e3, 3.5e3, 2.5e3, 3.5e3)]
-    coeff = 4 * np.pi * 2500.0 * 3500.0**3 / (2.0 * 0.62)
-    mw = source.source_spectrum(f, 3.0, 4.0, 0.01, n=3.0, gamma=2.0)
-    signal = (source.seismic_moment(mw) / (coeff * 2e4))[None, :]
-    args = (f, signal, signal * 1e-6, np.ones_like(signal), *per)
-    shaped = _src.fit_spectra(*args, n=3.0, gamma=2.0, weighting="no_weight")
-    brune_fit = _src.fit_spectra(*args, weighting="no_weight")
-    assert shaped["status"][0] == 0
-    np.testing.assert_allclose(shaped["fc"], 4.0, rtol=1e-5)
-    np.testing.assert_allclose(shaped["mw"], 3.0, atol=1e-6)
-    assert abs(brune_fit["fc"][0] - 4.0) > 0.1
 
 
 def test_an_attenuation_that_may_be_none_leaves_q_unbounded():
@@ -642,8 +590,6 @@ def test_missing_station_coordinates_warn():
             "'geom_spread_n_exponent' has no effect with geom_spread_model='boatw",
         ),
         ("ok", dict(settings={"geom_spread_n_exponent": -1.0}), "geom_spread_n_exp"),
-        ("ok", dict(n=0.0), "n: must"),
-        ("ok", dict(gamma=-2.0), "gamma"),
     ],
 )
 def test_bad_fit_inputs(spec, kw, match):
@@ -690,7 +636,7 @@ def test_some_of_the_spectra_are_fitted_as_among_all():
 
 def test_spectral_magnitudes():
     d = dataset()
-    cat = source.spectral_magnitudes(d.catalog, s_fits())
+    cat = source.spectral_magnitudes(d.catalog, s_fits()).catalog
     assert cat is not d.catalog
     for ev, mw in zip(cat, MW, strict=True):
         types = {m.magnitude_type: m for m in ev.magnitudes}
@@ -717,7 +663,7 @@ def test_spectral_magnitudes():
             assert w.sum() == pytest.approx(1.0)
             assert w @ m == pytest.approx(mag.mag, abs=1e-9)
     # The newest Mw is the preferred magnitude, not the Me after it.
-    again = source.spectral_magnitudes(cat, s_fits())
+    again = source.spectral_magnitudes(cat, s_fits()).catalog
     kinds = [m.magnitude_type for m in again[0].magnitudes]
     newest = [m for m in again[0].magnitudes if m.magnitude_type == "Mw"][-1]
     assert kinds.count("Mw") == 2 and again[0].preferred_magnitude() is newest
@@ -725,7 +671,7 @@ def test_spectral_magnitudes():
     tables = T.to_tables(d.catalog)
     frames = copy.deepcopy(tables.as_dict())
     before = to_catalog(d.catalog)
-    out = source.spectral_magnitudes(tables, s_fits())
+    out = source.spectral_magnitudes(tables, s_fits()).catalog
     assert out is not tables and len(out.magnitudes) == 4
     for name, df in tables.as_dict().items():
         pd.testing.assert_frame_equal(df, frames[name])
@@ -747,15 +693,16 @@ def test_fits_of_a_csv(tmp_path):
     assert read["location"].isna().all() and read["event_id"].dtype == np.int64
 
     def found(fits):
-        events = source.spectral_magnitudes(tables, fits).events
+        events = source.spectral_magnitudes(tables, fits).catalog.events
         return [
-            (m.waveform_id.seed_string, m.station_magnitude_type, m.mag)
+            (m.waveform_id, m.station_magnitude_type, m.mag)
             for cell in events["station_magnitudes"]
             for m in cell
         ]
 
     assert len(found(fits)) == 2 * 2 * 8 and found(read) == found(fits)
-    assert found(read)[0][0] == "XX.S000..HH"
+    first = found(read)[0][0]
+    assert (first.station_code, first.location_code) == ("S000", "")
     with pytest.raises(ValueError, match=r"^fits\.event_id: must be text, got 0\.0 "):
         found(read.astype({"event_id": float}))
     # A location 00 must be read as text, as it goes into the catalog.
@@ -763,7 +710,7 @@ def test_fits_of_a_csv(tmp_path):
     with pytest.raises(ValueError, match=r"^fits\.location: must be text, got 0 "):
         found(pd.read_csv(tmp_path / "fits.csv"))
     read = pd.read_csv(tmp_path / "fits.csv", dtype={"location": str})
-    assert found(read)[0][0] == "XX.S000.00.HH"
+    assert found(read)[0][0].location_code == "00"
 
 
 def test_ids_that_are_partly_numbers():
@@ -797,7 +744,7 @@ def test_spectral_magnitudes_warn_for_events_without_one():
     fits.loc[~first, "status"] = 3  # no usable fit of the second event
     fits.loc[first, "energy"] = np.nan  # no energy of the first
     with pytest.warns(FitFailedWarning, match="event/1"):
-        cat = source.spectral_magnitudes(d.catalog, fits)
+        cat = source.spectral_magnitudes(d.catalog, fits).catalog
     assert [m.magnitude_type for m in cat[0].magnitudes] == ["Mw"]
     assert not cat[1].magnitudes
     assert {m.station_magnitude_type for m in cat[0].station_magnitudes} == {"Mw"}
@@ -810,13 +757,15 @@ def test_spectral_magnitudes_average_as_source_parameters():
     bad.loc[0, "mw"] = 6.0
     for kw in ({}, {"n_iqr": np.inf}):
         par = source.source_parameters(bad, **kw)
-        m = T.to_tables(source.spectral_magnitudes(d.catalog, bad, **kw)).magnitudes
+        m = T.to_tables(
+            source.spectral_magnitudes(d.catalog, bad, **kw).catalog
+        ).magnitudes
         mw = m[m.magnitude_type == "Mw"]
         assert mw.magnitude.tolist() == par.mw.tolist()
         assert mw.station_count.tolist() == par.mw_stations.tolist()
     one = bad[bad.event_id != bad.event_id[0]]
     with pytest.warns(FitFailedWarning, match="event/0"):
-        cat = source.spectral_magnitudes(d.catalog, one)
+        cat = source.spectral_magnitudes(d.catalog, one).catalog
     assert [len(event.magnitudes) for event in cat] == [0, 2]
 
 
@@ -890,9 +839,9 @@ def test_station_magnitudes_round_trip(tmp_path):
         return sorted(out)
 
     want = None
-    for events in (d.catalog, T.to_tables(d.catalog), T.to_pydantic(d.catalog)):
-        out = source.spectral_magnitudes(events, fits)
-        out = source.local_magnitudes(out, d.inventory, wa)
+    for events in (d.catalog, T.to_tables(d.catalog)):
+        out = source.spectral_magnitudes(events, fits).catalog
+        out = source.local_magnitudes(out, d.inventory, wa).catalog
         cat = T.to_catalog(out)
         got = summary(cat)
         assert all(linked for *_, linked in got)

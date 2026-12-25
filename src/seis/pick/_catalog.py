@@ -315,7 +315,7 @@ def write_tables(tables: T.EventTables, res: Results) -> T.EventTables:
 
 
 def write_objects(source, rows: Rows, res: Results):
-    """The ObsPy or pydantic input with the picks' new polarities
+    """A copy of the ObsPy input with the picks' new polarities
     (`seis.core.tables.update_children()`)."""
     changes: dict[str, dict] = {}
     ids = rows.picks[["event_id", "resource_id"]].itertuples(index=False, name=None)

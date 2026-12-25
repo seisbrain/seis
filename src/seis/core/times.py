@@ -3,9 +3,8 @@ Time columns: conversion to ``datetime64[ns]`` and to the float seconds
 that the Rust bindings take.
 
 Precision. The event tables store times as ``datetime64[ns]`` (UTC). ObsPy
-``UTCDateTime`` values convert exactly (they hold integer nanoseconds);
-Python ``datetime`` values, which the pydantic models hold, have
-microseconds. Rust takes times as float64 seconds, either since 1970
+``UTCDateTime`` values convert exactly (they hold integer nanoseconds).
+Rust takes times as float64 seconds, either since 1970
 (`epoch_seconds()`) or relative to a reference such as the origin
 time (`seconds_since()`). Integer nanoseconds become the float64
 seconds nearest to the exact value: beyond 2**53 ns (about 104 days)
@@ -17,8 +16,7 @@ Seconds since 1970 still resolve only about 0.24 microseconds for
 present-day dates (the spacing of float64 near 1.7e9); differences
 formed in integer nanoseconds (`seconds_since()`) are exact to 1 ns
 up to about 104 days. Where a program needs more, `epoch_ns()`
-gives int64 nanoseconds and `epoch_split()` the whole seconds
-(int64) and the fraction (float64, exact to well below 1 ns).
+gives int64 nanoseconds.
 
 Units are never assumed: pandas 3 gives ``datetime64[us]`` for ``datetime``
 objects and for strings without sub-microsecond digits, and numpy arrays
@@ -40,7 +38,6 @@ import numpy as np
 import pandas as pd
 
 from seis._optional import import_obspy
-from seis.core._utc import parse_utc
 
 _NAT = np.iinfo(np.int64).min
 _MAX_NS = np.iinfo(np.int64).max
@@ -72,8 +69,8 @@ class ExactTime:
     A time of any year, as ObsPy's ``UTCDateTime`` holds it: integer
     nanoseconds since 1970 (``ns``) and the decimals of a second its text
     has (``precision``: 6, or the ``UTCDateTime.DEFAULT_PRECISION`` a user of
-    ObsPy has set). seis's own, for times between a file and the tables or
-    pydantic objects.
+    ObsPy has set). seis's own, for the times of the objects in event tables and
+    those between a file and the tables.
     """
 
     __slots__ = ("ns", "precision")
@@ -82,20 +79,18 @@ class ExactTime:
         self.ns = ns
         self.precision = getattr(_utcdatetime(), "DEFAULT_PRECISION", 6)
 
+    def __eq__(self, other) -> bool:
+        return isinstance(other, ExactTime) and other.ns == self.ns
+
+    def __repr__(self) -> str:
+        seconds, ns = divmod(self.ns, 10**9)
+        return f"ExactTime({np.datetime64(seconds, 's')}.{ns:09d})"
+
 
 def _utcdatetime() -> type | None:
     """ObsPy's ``UTCDateTime`` once ObsPy is imported (before, no value is one
     and no user has changed it)."""
     return getattr(sys.modules.get("obspy.core.utcdatetime"), "UTCDateTime", None)
-
-
-def text_ns(text: str) -> int | None:
-    """Nanoseconds since 1970 of a file's text of a time, read as
-    ``UTCDateTime`` reads it; None where it is not a time."""
-    try:
-        return _scalar_ns(parse_utc(text))
-    except ValueError:
-        return None
 
 
 def exact_types() -> tuple[type, ...]:
@@ -244,14 +239,6 @@ def _checked_ns(values) -> tuple[np.ndarray, np.ndarray]:
         values = arr.ravel().tolist()
     else:
         shape = (len(values),)
-    if values and all(
-        (type(v) is _dt.datetime and v.tzinfo is None) or v is None for v in values
-    ):
-        # Naive datetimes (pydantic times) at once: pandas reads
-        # them to the microsecond, over their whole range.
-        return _datetime_ns(
-            pd.array(values, dtype="datetime64[us]").to_numpy().reshape(shape)
-        )
     if values and all(isinstance(v, str) or _missing(v) for v in values):
         # The unit pandas picks is converted (and range checked) explicitly.
         times = _iso8601(values).dt.tz_localize(None)
@@ -351,22 +338,6 @@ def epoch_seconds(times):
     return out[()] if out.ndim == 0 else out
 
 
-def epoch_split(times) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Times since 1970 as whole seconds (int64, floor) and the fraction of a
-    second (float64 in [0, 1), exact to well below a nanosecond:
-    ``round(fraction * 1e9)`` is the nanoseconds); ``-2**63`` and NaN for
-    NaT. For programs that need times since 1970 finer than float64 epoch
-    seconds resolve (about 0.24 microseconds).
-    """
-    ns = epoch_ns(times)
-    missing = ns == _NAT
-    ns = np.where(missing, 0, ns)
-    whole = np.where(missing, _NAT, ns // 1_000_000_000)
-    fraction = np.where(missing, np.nan, (ns % 1_000_000_000) / 1e9)
-    return whole, fraction
-
-
 def _add_ns(a: np.ndarray, b: np.ndarray, sign: int) -> tuple:
     """
     ``a + sign * b`` of int64 ns arrays without wrapping: the int64 sums,
@@ -427,37 +398,11 @@ def to_utcdatetimes(times) -> list:
     return [None if n == _NAT else utc(ns=n) for n in ns]
 
 
-def pydatetime(ns: int) -> _dt.datetime:
-    """
-    The naive UTC ``datetime`` of integer nanoseconds since 1970, rounded
-    to the nearest microsecond as `to_pydatetimes()` rounds.
-    """
-    return _EPOCH + _dt.timedelta(microseconds=ns // 1000 + (ns % 1000 >= 500))
-
-
-def to_pydatetimes(times) -> list:
-    """
-    Naive UTC ``datetime`` objects (as the pydantic models hold
-    them) of times, rounded to the nearest microsecond; None for NaT.
-    """
-    ns = epoch_ns(times).ravel()
-    missing = ns == _NAT
-    ns = np.where(missing, 0, ns)
-    us = ns // 1000 + (ns % 1000 >= 500)  # rounds half up without overflow
-    out = (us.astype("datetime64[us]")).astype(object).tolist()
-    if missing.any():
-        for i in np.flatnonzero(missing):
-            out[i] = None
-    return out
-
-
 __all__ = [
     "epoch_ns",
     "epoch_seconds",
-    "epoch_split",
     "from_seconds",
     "seconds_since",
     "to_datetime64",
-    "to_pydatetimes",
     "to_utcdatetimes",
 ]

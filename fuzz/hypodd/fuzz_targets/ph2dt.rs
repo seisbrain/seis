@@ -25,7 +25,6 @@ fuzz_target!(|data: &[u8]| {
         max_obs: b.below(20),
     };
     if let Ok(r) = ph2dt(events.view(), stations.view(), picks.view(), &config) {
-        assert_eq!(r.status.len(), n_ev);
         assert!(r.dt.ev1.iter().all(|&e| (e as usize) < n_ev));
     }
 });

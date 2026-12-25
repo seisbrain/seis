@@ -117,12 +117,12 @@ def test_grid2time_inputs_are_borrowed():
     )
     xyz = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 1000.0]])
     out = _nll.grid2time(
-        model,
+        [model],
         [0.0, 0.0, -1000.0],
         [500.0] * 3,
         ["A", "B"],
         xyz,
-        phase="P",
+        phase=["P"],
         _debug_input_addresses=True,
     )
     assert out[-1] == {
@@ -164,7 +164,7 @@ def test_grid2time_phases(tmp_path):
     one = [
         r
         for m, p in zip(models, ("P", "S"), strict=True)
-        for r in _nll.grid2time(m, *args, phase=p)
+        for r in _nll.grid2time([m], *args, phase=[p])
     ]
     assert len(both) == 4
     for a, b in zip(both, one, strict=True):
@@ -172,14 +172,10 @@ def test_grid2time_phases(tmp_path):
         np.testing.assert_array_equal(a["angles"], b["angles"])
     homogeneous = np.full(shape, 0.5 / 5.0)
     exact = np.hypot(*np.meshgrid(np.arange(31), np.arange(21) - 6.0, indexing="ij"))
-    (r,) = _nll.grid2time(homogeneous, origin, spacing, ["A"], xyz[1:], phase="P")
+    (r,) = _nll.grid2time([homogeneous], origin, spacing, ["A"], xyz[1:], phase=["P"])
     np.testing.assert_allclose(r["times"][0], exact * 0.5 / 5.0, rtol=1e-6)
-    for bad, match in [
-        ({"phase": ["P"]}, "2 models for 1 phases"),
-        ({"phase": "P"}, "2 models for 1 phases"),
-    ]:
-        with pytest.raises(ValueError, match=match):
-            _nll.grid2time(models, *args, **{"phase": ["P", "S"], **bad})
+    with pytest.raises(ValueError, match="2 models for 1 phases"):
+        _nll.grid2time(models, *args, phase=["P"])
     with pytest.raises(ValueError, match="no models"):
         _nll.grid2time([], *args, phase=[])
     # grids written to one file root (repeated phase or station names,
@@ -202,7 +198,7 @@ def test_grid2time_phases(tmp_path):
     bad = models[0].copy()
     bad[0, 3, 4] = 1e-310
     with pytest.raises(ValueError, match="subnormal"):
-        _nll.grid2time(bad, *args, phase="P")
+        _nll.grid2time([bad], *args, phase=["P"])
     with pytest.raises(ValueError, match="shape"):
         _nll.grid2time([models[0], models[1][:, :-1]], *args, phase=["P", "S"])
 
@@ -308,7 +304,6 @@ def test_invalid_pick_fails_only_its_event(grids, picks):
     out = locate_arrays(**{**picks, "time": time}, grids=grids, search_grid=SEARCH)
     assert [_nll.STATUS[s] for s in out["status"]] == ["located", "invalid", "located"]
     assert _nll.REASONS[out["reason"][1]] == "invalid_pick"
-    assert out["failure_index"].tolist() == [-1, n0 + 2, -1]
     assert np.isnan(out["hypocenter"][1]).all()
 
 
@@ -332,7 +327,6 @@ def test_dropped_picks_are_counted(grids, picks):
         )
     )
     assert dropped == [(0, "no_grid"), (1, "dollar_phase")]
-    assert out["dropped_event"].tolist() == [0, 0]
 
 
 def test_grid2time_to_files(tmp_path):
@@ -341,11 +335,11 @@ def test_grid2time_to_files(tmp_path):
     model = _nll.vel2grid(
         LAYERS, [2, 21, 11], [0.0, 0.0, -1000.0], [500.0] * 3, wave="P"
     )
-    args = (model, [0, 0, -1000], [500.0] * 3, ["A", "B"], np.zeros((2, 3)))
-    kw = dict(phase="P", mode="2D", directory=str(tmp_path), max_memory=0)
-    out = _nll.grid2time(*args, **kw, prefix="m")
-    assert [r["root"] for r in out] == [str(tmp_path / f"m.P.{s}") for s in "AB"]
-    mem = _nll.grid2time(*args, phase="P", mode="2D")
+    args = ([model], [0, 0, -1000], [500.0] * 3, ["A", "B"], np.zeros((2, 3)))
+    kw = dict(phase=["P"], mode="2D", directory=str(tmp_path), max_memory=0)
+    out = _nll.grid2time(*args, **kw)
+    assert [r["root"] for r in out] == [str(tmp_path / f"seis.P.{s}") for s in "AB"]
+    mem = _nll.grid2time(*args, phase=["P"], mode="2D")
     for r, m in zip(out, mem, strict=True):
         t, a = G._read_grid(r["root"] + ".time")
         assert G.projection_of(t) is None
@@ -355,22 +349,18 @@ def test_grid2time_to_files(tmp_path):
         )
     # the TRANSFORM line of a projection
     proj = Projection.from_trans("SIMPLE 40 -120 10")
-    (r, _) = _nll.grid2time(*args, **kw, prefix="p", projection=proj)
+    (r, _) = _nll.grid2time(*args, **kw, projection=proj)
     assert G.projection_of(G._read_grid(r["root"] + ".time")[0]) == proj
-    # a station outside the grid fails alone; default prefix "seis"
+    # a station outside the grid fails alone
     xyz = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 99000.0]])
-    out = _nll.grid2time(model, [0, 0, -1000], [500.0] * 3, ["A", "B"], xyz, **kw)
+    out = _nll.grid2time([model], [0, 0, -1000], [500.0] * 3, ["A", "B"], xyz, **kw)
     assert out[0]["root"].endswith("seis.P.A") and "error" in out[1]
-    for bad in (
-        dict(projection=Projection.from_proj("tmerc", "WGS84", 40, -120)),
-        dict(prefix="a/b"),
-        dict(prefix=".."),
-        dict(prefix=""),
-    ):
-        with pytest.raises(ValueError):
-            _nll.grid2time(*args, **kw, **bad)
-    with pytest.raises(ValueError, match="cannot be part of a file name"):
-        _nll.grid2time(*args, **{**kw, "phase": "P/S"})
+    with pytest.raises(ValueError):
+        unknown = Projection.from_proj("tmerc", "WGS84", 40, -120)
+        _nll.grid2time(*args, **kw, projection=unknown)
+    for bad in ("P/S", "..", ""):
+        with pytest.raises(ValueError, match="cannot be part of a file name"):
+            _nll.grid2time(*args, **{**kw, "phase": [bad]})
     with pytest.raises(ValueError, match="does not exist"):
         _nll.grid2time(*args, **{**kw, "directory": str(tmp_path / "nope")})
     # a directory that cannot be written: each station reports the error
@@ -392,22 +382,17 @@ def test_low_level_grid_functions():
     )
     assert model.shape == (2, 41, 21)
     np.testing.assert_allclose(model[0, 0, :3], 0.5 / 5.0)  # SLOW_LEN: spacing / v
-    vel = _nll.vel2grid(
-        LAYERS,
-        [2, 4, 21],
-        [0.0, 0.0, -1000.0],
-        [500.0] * 3,
-        wave="S",
-        grid_type="VELOCITY",
+    s_model = _nll.vel2grid(
+        LAYERS, [2, 4, 21], [0.0, 0.0, -1000.0], [500.0] * 3, wave="S"
     )
-    assert vel[0, 0, 0] == 2.9 and vel[0, 0, -1] == 3.4
+    assert s_model[0, 0, 0] == 0.5 / 2.9 and s_model[0, 0, -1] == 0.5 / 3.4
     res = _nll.grid2time(
-        model,
+        [model],
         [0, 0, -1000],
         [500.0] * 3,
         ["A"],
         np.zeros((1, 3)),
-        phase="P",
+        phase=["P"],
         mode="2D",
         angles=True,
     )
@@ -434,26 +419,31 @@ def test_low_level_grid_functions():
     assert 80 < t["takeoff_angle"] < 100 and t["ray_quality"] > 0
     with pytest.raises(ValueError):
         _nll.grid2time(
-            model, [0, 0, -1000], [500.0] * 3, ["A", "B"], np.zeros((1, 3)), phase="P"
+            [model],
+            [0, 0, -1000],
+            [500.0] * 3,
+            ["A", "B"],
+            np.zeros((1, 3)),
+            phase=["P"],
         )
     with pytest.raises(ValueError):
         _nll.grid2time(
-            model,
+            [model],
             [0, 0, -1000],
             [500.0] * 3,
             ["A"],
             np.zeros((1, 3)),
-            phase="P",
+            phase=["P"],
             mode="4D",
         )
     # a station outside the grid fails alone
     res = _nll.grid2time(
-        model,
+        [model],
         [0, 0, -1000],
         [500.0] * 3,
         ["A", "B"],
         np.array([[0, 0, 0], [0, 0, 50000.0]]),
-        phase="P",
+        phase=["P"],
     )
     assert (
         "times" in res[0] and "outside" in res[1]["error"].lower()
@@ -476,8 +466,6 @@ def test_low_level_grid_functions():
     ):
         with pytest.raises((ValueError, TypeError), match=match):
             _nll.model_grid(*bad)
-    with pytest.raises(ValueError, match="grid type"):
-        _nll.model_grid(np.full((2, 2, 2), 5.0), 1.0, grid_type="BANANA")
 
 
 def test_control_kwargs():
@@ -522,8 +510,6 @@ def test_check_params():
         ({"sigma_time": -1.0}, "sigma_time: "),
         ({"corr_len": np.inf}, "corr_len: "),
         ({"max_dist_sta_grid": np.nan}, "max_dist_sta_grid: "),
-        ({"min_dist_sta_grid": np.nan}, "min_dist_sta_grid: "),
-        ({"max_num_phases": 10**6}, "max_num_phases: "),
         ({"num_scatter": 10**9}, "num_scatter: "),
         ({"search_shape": [2, 2, 2]}, "all of search_shape"),
         (
@@ -552,7 +538,6 @@ LOCATE_PARAMS = [
     ("sigma_time", np.nan),
     ("corr_len", np.inf),
     ("min_picks", -3),
-    ("max_num_phases", -1),
     ("min_node_size", np.nan),
     ("max_num_nodes", -10),
     ("seed", 0.5),
@@ -695,7 +680,14 @@ def check_grids(case, seed: int, outcomes: Counter) -> None:
     try:
         model = _nll.vel2grid(layers, shape, origin, [spacing] * 3, wave="P")
         (res,) = _nll.grid2time(
-            model, origin, [spacing] * 3, ["S"], sta, phase="P", mode=mode, angles=True
+            [model],
+            origin,
+            [spacing] * 3,
+            ["S"],
+            sta,
+            phase=["P"],
+            mode=mode,
+            angles=True,
         )
     except ValueError:
         outcomes["grid error"] += 1
@@ -794,7 +786,6 @@ out = locate_arrays(
     **p, grids=grids, keep_scatter=True, num_scatter=20,
     init_num_cells=(4, 4, 2), min_node_size=100.0, max_num_nodes=400,
 )
-out["search_info"] = out["search_info"].to_pylist()
 times = [g.data for g in grids.select(grid_type="TIME")]
 angles = [g.data for g in grids.select(grid_type="ANGLE")]
 sys.stdout.buffer.write(pickle.dumps((out, times, angles)))
@@ -838,11 +829,10 @@ def velocity_arrays(draw):
 @given(
     velocity_arrays(),
     st.one_of(st.floats(0.01, 5.0), st.sampled_from(SPECIAL)),
-    st.sampled_from([None, "SLOW_LEN", "VELOCITY", "SLOWNESS", "SLOW2_METERS"]),
 )
-def test_fuzz_model_grid(velocity, spacing, grid_type):
+def test_fuzz_model_grid(velocity, spacing):
     """Any velocities, spacings, strides and float types: a model grid of
-    the same shape (``spacing / v`` for SLOW_LEN), or ValueError for a
+    the same shape (``spacing / v``), or ValueError for a
     velocity or spacing that is not finite and positive."""
     wide = velocity.astype(np.float64)
     ok = (
@@ -851,14 +841,13 @@ def test_fuzz_model_grid(velocity, spacing, grid_type):
         and bool(np.all(np.isfinite(wide) & (wide > 0)))
     )
     try:
-        out = _nll.model_grid(velocity, spacing, grid_type=grid_type)
+        out = _nll.model_grid(velocity, spacing)
     except ValueError:
         assert not ok
         return
     assert ok and out.shape == velocity.shape and out.dtype == np.float64
-    if grid_type in (None, "SLOW_LEN"):
-        # (in km and km/s, as Vel2Grid divides: to rounding of the m values)
-        np.testing.assert_allclose(out, spacing / wide, rtol=1e-15)
+    # (in km and km/s, as Vel2Grid divides: to rounding of the m values)
+    np.testing.assert_allclose(out, spacing / wide, rtol=1e-15)
 
 
 def test_model_grid_inputs_are_borrowed():

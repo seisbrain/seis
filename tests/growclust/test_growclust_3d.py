@@ -118,9 +118,8 @@ def test_bootstrap_and_options(data):
         grids=data["grids"],
         n_bootstrap=4,
         seed=2,
-        settings=dict(maxlink=6, nbeststa=10, shallowmode="reflect"),
+        settings=dict(maxlink=6, nbeststa=10),
     )
-    assert res["bootstrap"]["latitude"].shape == (4, 12)
     assert np.isfinite(res["events"]["mad_h"]).all()
     h = cat[0].preferred_origin().origin_uncertainty.horizontal_uncertainty
     assert 0 < h < 200.0
@@ -277,20 +276,19 @@ def test_nonlinloc_grid_files(tmp_path, data):
         )
         ev = r["events"]
         cols = ("latitude", "longitude", "depth", "time_offset", "mad_h")
-        return np.column_stack([ev[c] for c in cols]), r["bootstrap"]["latitude"]
+        return np.column_stack([ev[c] for c in cols])
 
     # GrowClust3D's reading of the WGS-84 header, PROJ's WGS84, given to the
     # grids by hand: the frame of the in-memory grids, so the results are
     # those, bit for bit.
     proj_frame = run(data["grids"])
     theirs = run(with_attrs(files, projection=data["projection"]))
-    for a, b in zip(theirs, proj_frame, strict=True):
-        np.testing.assert_array_equal(a, b)
+    np.testing.assert_array_equal(theirs, proj_frame)
     # NonLinLoc's own WGS-84 (1/f = 298.254 instead of 298.257223563)
     # moves the events of this dataset (within 3000 m of the projection
     # origin) by 0.04 mm (PORTING.md, deviation 41).
-    default = run(files)[0]
-    x0, y0 = data["projection"].to_xy(proj_frame[0][:, 0], proj_frame[0][:, 1])
+    default = run(files)
+    x0, y0 = data["projection"].to_xy(proj_frame[:, 0], proj_frame[:, 1])
     x1, y1 = data["projection"].to_xy(default[:, 0], default[:, 1])
     shift = np.hypot(x1 - x0, y1 - y0)
     assert 0 < shift.max() < 1e-3, shift.max()
@@ -359,32 +357,6 @@ def test_nonlinloc_frames_are_accepted(tmp_path, data, transform, kind):
         assert 3 < shift.max() < 30, shift.max()
 
 
-def test_projection_pins():
-    """The shared projection reproduces GrowClust3D's PROJ frames: PROJ 9
-    through GrowClust3D's Proj.jl (see seis-core's projection tests), in
-    m (the km pins times 1000, to 1 um)."""
-    p = Projection.from_proj("tmerc", "WGS84", 39.665, -119.69, 0.0)
-    x, y = p.to_xy(np.array([38.1]), np.array([-118.2]))
-    assert x[0] == pytest.approx(130696.00657286443, abs=1e-6)
-    assert y[0] == pytest.approx(-172687.01954157729, abs=1e-6)
-    lat, lon = p.to_latlon(x, y)
-    assert (lat[0], lon[0]) == pytest.approx((38.1, -118.2), abs=1e-9)
-    utm = Projection.from_proj(
-        "tmerc", "WGS84", 36.0, -117.0, scale=0.9996, false_easting=500000.0
-    )
-    x, y = utm.to_xy(np.array([36.5, 35.4]), np.array([-117.5, -116.2]))
-    np.testing.assert_allclose(
-        x, [455222.2001952508, 572645.0758234498], atol=1e-6, rtol=0
-    )
-    np.testing.assert_allclose(
-        y, [55575.84742478494, -66251.6442119232], atol=1e-6, rtol=0
-    )
-    # Outside the transverse Mercator's domain, PROJ and the port give
-    # infinity (and relocation refuses such events).
-    x, _ = Projection.from_proj("tmerc", "WGS84", 0.0, 0.0).to_xy(0.0, [80.0, 85.0])
-    assert np.isfinite(x[0]) and np.isinf(x[1])
-
-
 def raw_args(n_events=3, n_stations=2):
     e = np.zeros(n_events)
     s = np.zeros(n_stations)
@@ -442,8 +414,6 @@ def test_relocate_3d_binding_checks():
     bad("nbeststa", nbeststa="many")
     bad("torgdifmax", torgdifmax="x")
     bad("torgdifmax", torgdifmax=-1.0)
-    bad("shallowmode", shallowmode="deep")
-    bad("shallowmode", shallowmode=1)
     bad("unknown parameter", bogus=1)
     # Strides that are not a multiple of the item size.
     odd = np.lib.stride_tricks.as_strided(np.ones(16), (2, 2, 2), (36, 12, 4))
@@ -558,7 +528,6 @@ def build_grid_case(d: Draws):
     params = d.options(
         {
             "n_bootstrap": lambda d: d.choice([0, 3]),
-            "shallowmode": lambda d: d.choice(["flat", "reflect", "linear", "throw"]),
             "maxlink": lambda d: d.integer(1, 3),
             "irelonorm": lambda d: d.integer(1, 3),
         }

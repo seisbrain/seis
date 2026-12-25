@@ -184,7 +184,7 @@ def event_planes(
         }
     )
     planes = catalog.event_planes(events, max_separation=150)
-    print(planes["dip"].median().round())  # 45.0
+    print(round(planes["dip"].median()))  # 45
     ```
 
     More in the [guide](../user-guide/catalog.qmd#planes).

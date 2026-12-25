@@ -110,12 +110,12 @@ import seis.io as sio
 import seis.source.hash as hash
 
 os.chdir("../user-guide/data/hash")
-events = sio.read_events("north1.phase")
+events = sio.read_events("north1.phase", "hash.fpfit_phase")
 reversals = hash.io.read_reversals("scsn.reverse")
 fixed = hash.io.apply_reversals(events.picks, events.origins, reversals)
 mechanisms = hash.legacy.focal_mechanisms(
     events.replace(picks=fixed), settings={"prob_max": 0.25}
-)
+).catalog
 hash_out = Path("example1.out").read_text().splitlines()[0].split()
 os.chdir("../../../about")
 ```
@@ -145,7 +145,6 @@ Either nodal plane may come first. The mechanisms differ by the Monte-Carlo nois
 - **Events without an observation:** with an `npolmin` of 0, HASH's search accepts every mechanism for them. seis gives none.
 - **Events without ratios:** hash_driver3 searches and grades every event as with ratios, so an event without any loses its emergent polarities and is graded without its misfit and its station distribution. seis treats it as hash_driver2 does; `legacy` as hash_driver3.
 - **Shallow sources:** where no layer is faster than the top one, as in a half-space, HASH's takeoff tables have no ray for a source at the top, and so none for any depth above 2 km, their first step. hash_driver2 and hash_driver3 then take the 999° that the lookup returns for the angle. seis has the ray along the top, 90° from the vertical, in `legacy` too.
-- **Narrow rings:** the comment of a mechanism says if its rays leave in a ring narrower than 15° about the vertical, upgoing and downgoing ones folded together; the original grades it silently.
 - **Fixed depths:** the comment of a mechanism says if its depth is of the type `operator assigned`; the original grades it silently. Of 40 made-up events 5 to 14 km deep with 30 stations and all depths fixed at 0, 31 were graded A or B with the default uncertainty of 1000 m (26 of them more than 30° from the truth), 22 with 2000 m (19), 13 with 3000 m (9) and 5 with 5000 m (3).
 - **Unknown onsets:** a pick counts as impulsive unless its `onset` says otherwise, as most pickers write none. hash_driver2 gives such a pick half the weight, and hash_driver3, with S/P ratios, leaves it out. Without ratios that matters only where some picks of an event state an onset and others don't.
 - **Ratios that don't fit:** S/P ratios whose summed misfit in the preferred mechanism is more than 1.5 times $Q_\mathrm{tot} + Q_\mathrm{extra}$ give a `PoorFitWarning`; the original prints the misfit only. With 297 made-up events for each of 8, 16 and 30 stations and a scatter of 0.3 (the default `qbadfac`), no event is named, or 1 to 4 where the P amplitudes near the nodal planes are kept. Given as P/S, 284, 297 and 297 are; as logarithms, 122, 273 and 284. In `legacy` there is no such warning, as v1.2's misfit is that of a wrong mechanism.
@@ -158,20 +157,9 @@ Each difference, with the original routine and the test that shows it: [PORTING.
 
 ## Controls of the original
 
-| Option | HASH | Note |
-|---|---|---|
-| `sp_ratios` | S/P amplitude file (hash_driver3) | |
-| `min_picks` | `npolmin` | |
-| `max_azimuthal_gap`, `max_takeoff_gap` | `max_agap`, `max_pgap` | |
-| `n_trials` | `nmc` | |
-| `bad_fraction` | `badfrac` | |
-| `max_station_distance` | `delmax` | m, not km |
-| `depth_uncertainty` | `sez` | m |
-| `seed` | none | |
+The [settings](../user-guide/hash.qmd#settings) have HASH's names. `seed` has no counterpart in HASH. `maxout`, how many of the acceptable mechanisms the drivers write to their `.out2` file, has none in seis, which gives the solutions only.
 
-The [settings](../user-guide/hash.qmd#settings) have HASH's names. `maxout`, how many of the acceptable mechanisms the drivers write to their `.out2` file, has no counterpart: seis gives the solutions only.
-
-The controls of the three example drivers:
+The controls of the three example drivers, and what a run reads from its files:
 
 | HASH control | ex. 1 | ex. 2 | ex. 3 | In seis |
 |---|---|---|---|---|
@@ -187,6 +175,8 @@ The controls of the three example drivers:
 | `cangle` | 45 | 45 | 45 | `cangle` in `settings` |
 | `prob_max` | 0.25 | 0.25 | 0.25 | `prob_max` in `settings` (0.1 by default) |
 | `ratmin` | | | 3 | none: applied when [preparing S/P ratios](../user-guide/hash.qmd#sp-ratios) |
+| `sez` (of each event in the phase file) | | | | `depth_uncertainty` in m |
+| S/P amplitude file | | | `north3.amp` | `sp_ratios` |
 
 Driver 3 reads `npolmin` and `delmax` but never applies them, and has no gap test.
 

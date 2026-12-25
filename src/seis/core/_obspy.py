@@ -3,7 +3,7 @@ ObsPy's event objects: how seis makes and copies them, and binds their
 references.
 
 The module that needs ObsPy: `seis.core` imports it only to take or make ObsPy
-objects, so event tables and pydantic catalogs work without it.
+objects, so event tables work without it.
 """
 
 from __future__ import annotations
@@ -174,8 +174,6 @@ class ObsPyKit(_objects.Kit):
     resource id bound to its object), from values of the right types.
     """
 
-    kind = "obspy"
-
     def __init__(self):
         self._specs = {}
         self.error = obspy_error
@@ -183,10 +181,10 @@ class ObsPyKit(_objects.Kit):
 
     def fields(self, name: str) -> tuple:
         """The attributes of class ``name`` (its properties and containers)."""
-        cls = getattr(_ev, name)
-        if not hasattr(cls, "_properties"):  # QuantityError, an AttribDict
+        _, static, containers, _, _ = self._spec(name)
+        if static is None:  # QuantityError, an AttribDict
             return ERROR_FIELDS
-        return tuple(k for k, _ in cls._properties) + tuple(cls._containers)
+        return (*static, *containers)
 
     def _spec(self, name):
         spec = self._specs.get(name)
@@ -268,11 +266,6 @@ class ObsPyKit(_objects.Kit):
     def times(self, values: np.ndarray) -> list:
         return to_utcdatetimes(values)
 
-    def time(self, value):
-        """A time of either kind as this kind's (a new object; a UTCDateTime
-        copies its nanoseconds)."""
-        return UTCDateTime(value)
-
     def finish_event(self, event):
         scope_references(event)
         return event
@@ -287,23 +280,6 @@ class ObsPyKit(_objects.Kit):
         if not isinstance(value, str):
             value = float(value)
         extra.__dict__[name] = self.attribs(value=value, namespace=NAMESPACE)
-
-    def catalog(self, events: list, **attributes):
-        attributes.setdefault(
-            "resource_id", self.rid(_objects.new_ids("tables/catalog", 1)[0])
-        )
-        if attributes.get("comments") is None:
-            attributes["comments"] = []  # (QuakeML writing iterates them)
-        return _ev.Catalog(events=events, **attributes)
-
-
-def updated(obj, updates: dict):
-    """`seis.core._objects.updated()` of an ObsPy object: ``obj`` itself."""
-    obj.__dict__.update(updates)
-    rid = updates.get("resource_id")
-    if rid is not None:
-        obspy_bind(rid, obj)
-    return obj
 
 
 #: The values that copies of an object share with it.
@@ -409,9 +385,8 @@ def _event_references(event, visit, parts=None) -> None:
 
 
 def _objects_of(event):
-    for name in _objects.KINDS:
-        if name != "arrivals":  # (their origins hold them)
-            yield from getattr(event, name)
+    for name in (*_objects.CHILDREN, "station_magnitudes"):
+        yield from getattr(event, name)
 
 
 def scope_references(event, parts=None) -> None:

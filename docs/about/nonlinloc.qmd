@@ -17,7 +17,7 @@ $$
 \sigma(\mathbf{x}) \propto \rho(\mathbf{x}) \, L(\mathbf{x}) ,
 $$
 
-where $\mathbf{x} = (x, y, z)$ is the hypocentre (m, rectangular frame of the projection, depth below sea level), $\rho(\mathbf{x})$ the prior density (uniform over the search grid: seis has no priors) and $L(\mathbf{x})$ the likelihood of `method`. A point where a used pick has no travel time has zero probability. Below, $t_k$ is the arrival time (s) of pick $k$, after its `delays` correction, $T_k(\mathbf{x})$ its travel time (s) from the grid of its station and phase, $\sigma_{t,k}$ its pick error (s) and $p_k$ its prior weight (1: seis gives every pick the same). Only picks with a travel time count. A pick without absolute timing (instrument starting with `*`) is left out of the `GAU_ANALYTIC` sums; in the EDT sum it is paired with the picks listed after it only if they share its station and instrument, but, as in NLLoc, a pick with absolute timing listed before it is paired with it whatever its station.
+where $\mathbf{x} = (x, y, z)$ is the hypocentre (m, rectangular frame of the projection, depth below sea level), $\rho(\mathbf{x})$ the prior density (uniform over the search grid: seis has no priors) and $L(\mathbf{x})$ the likelihood of `method`. A point where a used pick has no travel time has zero probability. Below, $t_k$ is the arrival time (s) of pick $k$, after its `delays` correction, $T_k(\mathbf{x})$ its travel time (s) from the grid of its station and phase, and $\sigma_{t,k}$ its pick error (s). Only picks with a travel time count.
 
 The travel-time (model) errors are correlated between stations as Gaussian in their distance [@tarantola1982; @lomax2000]:
 
@@ -33,12 +33,12 @@ $$
 \ln L(\mathbf{x}) = -\frac{1}{2} \sum_{k,l} \hat r_k W_{kl} \hat r_l , \qquad \hat r_k = (t_k - \bar t) - \left( T_k(\mathbf{x}) - \bar T(\mathbf{x}) \right), \qquad \mathbf{W} = (\mathbf{C}_t + \mathbf{C}_T)^{-1} ,
 $$
 
-where $\mathbf{C}_t$ is diagonal with $\sigma_{t,k}^2$, $W_{kl}$ is then multiplied by $\sqrt{p_k p_l}$, and $\bar t = \sum_{k,l} W_{kl} t_l / \sum_{k,l} W_{kl}$ and $\bar T$ alike are weighted means over the picks with absolute timing. The maximum-likelihood origin time is $\hat t_0 = \bar t - \bar T(\mathbf{x})$, and `rms` is $\sqrt{\sum_k w_k r_k^2 / \sum_k w_k}$ with the residuals $r_k = t_k - \hat t_0 - T_k(\mathbf{x})$ and the weights $w_k \propto \sum_l W_{kl}$.
+where $\mathbf{C}_t$ is diagonal with $\sigma_{t,k}^2$, and $\bar t = \sum_{k,l} W_{kl} t_l / \sum_{k,l} W_{kl}$ and $\bar T$ alike are weighted means over the picks. The maximum-likelihood origin time is $\hat t_0 = \bar t - \bar T(\mathbf{x})$, and `rms` is $\sqrt{\sum_k w_k r_k^2 / \sum_k w_k}$ with the residuals $r_k = t_k - \hat t_0 - T_k(\mathbf{x})$ and the weights $w_k \propto \sum_l W_{kl}$.
 
 The `EDT` methods use the equal differential-time likelihood, which needs no origin time and tolerates outliers [@lomax2009]:
 
 $$
-\ln L(\mathbf{x}) = N \ln \sum_{a<b} P_{ab}, \qquad P_{ab} = \frac{\sqrt{p_a p_b} \, (1 - K_{ab})}{\sqrt{\sigma_a^2 + \sigma_b^2}} \exp\!\left( -\frac{\left\{ [t_a - t_b] - [T_a(\mathbf{x}) - T_b(\mathbf{x})] \right\}^2}{2 (\sigma_a^2 + \sigma_b^2)} \right),
+\ln L(\mathbf{x}) = N \ln \sum_{a<b} P_{ab}, \qquad P_{ab} = \frac{1 - K_{ab}}{\sqrt{\sigma_a^2 + \sigma_b^2}} \exp\!\left( -\frac{\left\{ [t_a - t_b] - [T_a(\mathbf{x}) - T_b(\mathbf{x})] \right\}^2}{2 (\sigma_a^2 + \sigma_b^2)} \right),
 $$
 
 where the sum runs once over each pair of picks (floored at $10^{-20}$), $N$ is the number of picks and with `model_uncertainty` = $(f, \sigma_{\min}, \sigma_{\max})$ (`LOCGAU2`), $\sigma_a^2 = \sigma_{t,a}^2 + \min(\max(f\,T_a(\mathbf{x}), \sigma_{\min}), \sigma_{\max})^2$. The factor 1/2 in the exponent, the pair sum taken once and the correlation factor $1 - K_{ab}$ are the program's (`CalcSolutionQuality_EDT`); the published form has $\sigma_a^2 + \sigma_b^2$ without the 1/2 [@lomax2009].
@@ -52,7 +52,7 @@ $$
 where $\overline{\sigma^2}$ is the mean of $\sigma_a^2$ and $\operatorname{var}(t_0)$ the variance of the single-pick origin times $t_a - T_a(\mathbf{x})$: for `EDT_OT_WT` weighted by $\sum_{b>a} P_{ab}$ about their weighted mean, for `EDT_OT_WT_ML` as below. The origin time of an EDT location, and with `EDT_OT_WT_ML` at every point, is the maximum of
 
 $$
-L(t_0) = \sum_a \frac{Q_a}{\sigma_a} \exp\!\left( -\frac{(t_a - T_a(\mathbf{x}) - t_0)^2}{2\sigma_a^2} \right), \qquad Q_a = p_a \sum_{b \ne a} P_{ab} ,
+L(t_0) = \sum_a \frac{Q_a}{\sigma_a} \exp\!\left( -\frac{(t_a - T_a(\mathbf{x}) - t_0)^2}{2\sigma_a^2} \right), \qquad Q_a = \sum_{b \ne a} P_{ab} ,
 $$
 
 searched from the best single-pick origin time in steps of 1/100 of the RMS $\sigma_a$ each way, stopping where $L(t_0)$ first decreases or at 3 times that RMS (a local maximum). The spread of the single-pick origin times about it is $\operatorname{var}(t_0) = \sum_a (Q_a/\sigma_a)(t_a - T_a - \hat t_0)^2 / \sum_a (Q_a/\sigma_a)$. For the EDT methods `rms` is its square root, as NLLoc reports: the RMS of the residuals $r_a = t_a - \hat t_0 - T_a(\mathbf{x})$ weighted by $Q_a/\sigma_a$, not by the arrival weights $w_a \propto \sum_{b \ne a} P_{ab}$ (scaled to sum to $N$).
@@ -73,7 +73,7 @@ $$
 
 The one-sigma origin-time uncertainty is an addition: its square is the variance of the best origin time over the samples plus $\sum_k w_k^2 \sigma_k^2 / (\sum_k w_k)^2$, that of the weighted mean of the picks, with their errors and those of the model, at the hypocentre. Without samples, or with fewer than 4 (`num_scatter`), there is none, and the moments are integrated over the leaves, each a uniform cell. The 68% confidence ellipsoid (`ellipsoid`) has the eigenvectors of $\mathbf{C}$ as axes and semi-axes $\sqrt{\Delta\chi^2 \lambda_i}$, with $\lambda_i$ the eigenvalues (m²) and $\Delta\chi^2 = 3.53$ (3 degrees of freedom); the horizontal ellipse (`ellipse`) is that of the horizontal $2 \times 2$ block with $\Delta\chi^2 = 2.30$.
 
-Where seis departs from NLLoc in these steps (largest probability, statistics without scatter, cells without travel times): [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-nonlinloc/PORTING.md#deliberate-differences).
+Where seis departs from NLLoc in these steps (statistics without scatter, cells without travel times): [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-nonlinloc/PORTING.md#deliberate-differences).
 
 ## How it was made
 
@@ -95,18 +95,17 @@ Against exact solutions, in layers, gradients and contrasts of 1:5, the times ar
 
 ## Differences from the original
 
-- **Travel times** match Grid2Time to 1.0% (see above).
 - **Picks at the same time** (times rounded to 0.1 s, for example), of those used, are taken by station and phase; of repeated picks of a station and phase the first listed counts. NLLoc keeps the order of the observation file, and exchanging two lines can then move an event located with `EDT_OT_WT`, by 130 m in depth in one made-up case.
 - **Random draws:** one stream per event (from `seed` and the event's picks, not its resource id), so the same on every run and independent of threads and other events.
 - **NaN** for missing values; failures reported per event and station, not fatal.
 - **Search-grid edge:** a located event whose maximum likelihood is at a side or the bottom of the search volume gives a `SearchEdgeWarning`. As in NLLoc, one on the side itself or the bottom is rejected, one at the top is not. The comment of an origin whose depth is within its own uncertainty of the top, or within `min_node_size`, says that the depth is not resolved.
-- **Events outside the grid:** NLLoc rejects them or places them inside with small uncertainties, and so does seis: of 20 made-up events some 100 km from the network's centre, NLLoc placed 11, a median of 39 km wrong, and seis 10, 41 km wrong, both with a semi-major axis of 7 km. The warning of a rejection names the side of the grid; a `SearchEdgeWarning` names events of which the expectation is within one standard deviation of a side or the bottom; and a `PoorFitWarning` those whose RMS is over 3 times the root mean square of their pick and model errors.
+- **Events outside the grid:** NLLoc rejects them or places them inside with small uncertainties, and so does seis: of 20 made-up events some 100 km from the network's centre, NLLoc placed 11, a median of 39 km wrong, and seis 10, 41 km wrong, both with a semi-major axis of 7 km.
 - **Control files:** text after a statement's values must be a `#` comment (NLLoc ignores any); an `INCLUDE` inside an included file raises (NLLoc loses the rest of the outer control file).
 - **No fixed array limits:** sizes beyond what a computer holds are errors, and several undefined or looping cases are fixed.
 - **Projections:** `TRANS_MERC` uses Krüger's series, exact where the original's series drifts (3 mm at 500 000 m, 0.4 m at 1 000 000 m) and has a domain; degenerate `LAMBERT` cones are refused. NLLoc needs a `TRANS`; without `projection` seis takes `TRANS_MERC WGS-84` about the middle of the stations. `AZIMUTHAL_EQUIDIST` is on a sphere, so its distances are up to 0.7 % too long at the equator, 0.3 % at 40° and 0.3 % too short near the poles.
 - **Station delays:** `locate` takes `delays` by station code or `NET.STA`, as Hypoinverse's, and gives each the station's every grid label; a delay naming no station raises `ValueError`, where NLLoc ignores the `LOCDELAY` without a word. The phase is P or S, for all picks of it, however they are named; NLLoc also has delays for the picks named `Pg` alone.
 - **Catalogs:** arrivals keep the ray's take-off azimuth as seis's `takeoff_azimuth` (ObsPy `arrival.extra`), next to QuakeML's station `azimuth`; one-sigma uncertainties are recorded at confidence level 68.27, and so are the horizontal ellipse and the ellipsoid, whose levels are their coverage in two and three dimensions (NLLoc's Δχ² of 2.30 and 3.53 hold 68.34 % and 68.31 %).
-- **`nll.legacy.locate`** restores four original behaviors: station counts and distances, the QuakeML ellipsoid rotation, the Vp/Vs estimate, and the largest probability, which is not normalized.
+- **`nll.legacy.locate`** restores three original behaviors: station counts and distances, the QuakeML ellipsoid rotation, and the Vp/Vs estimate.
 
 Each difference, with the original routine and the test that shows it: [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-nonlinloc/PORTING.md#deliberate-differences).
 
@@ -120,8 +119,6 @@ The options and settings of `locate` and `travel_time_grids` and the NonLinLoc s
 
 | Option or setting | NonLinLoc statement |
 |---|---|
-| `velocity_model` | `LAYER`, model grid |
-| `grids` | Grid2Time output |
 | `projection` | `TRANS` |
 | `search_grid` | `LOCGRID` |
 | `grid_spacing` | `VGGRID` `dx` |
@@ -133,20 +130,17 @@ The options and settings of `locate` and `travel_time_grids` and the NonLinLoc s
 | `method` | `LOCMETH` method |
 | `sigma_time`, `corr_len` | `LOCGAU` `SigmaT`, `CorrLen` |
 | `model_uncertainty` | `LOCGAU2`, for the EDT methods. seis takes no `sigma_time` with them: an error of `s` for all is `(0, s, s)`, as `nll.io.read_inputs` gives for a file without `LOCGAU2` |
-| `min_picks`, `max_num_phases`, `min_num_s_phases` | `LOCMETH` `minNumberPhases`, `maxNumberPhases`, `minNumberSphases` |
+| `min_picks`, `min_num_s_phases` | `LOCMETH` `minNumberPhases`, `minNumberSphases` |
 | `vp_vs_ratio` | `LOCMETH` `VpVsRatio` |
-| `max_dist_sta_grid`, `min_dist_sta_grid` | `LOCMETH` `maxDistStaGrid`, `minDistStaGrid` |
+| `max_dist_sta_grid` | `LOCMETH` `maxDistStaGrid` |
 | `angles` | `GTMODE` `ANGLES_YES` |
 | `phase_ids` | `LOCPHASEID` |
 | `delays` | `LOCDELAY` |
 | `seed` | `CONTROL` seed |
 | `phases` | `VGTYPE` |
-| `distance_max` | `VGGRID` `y_num` (400000 m at 1000 m spacing: 401 nodes, as `VGGRID 2 401`) |
 | `depth_min` | `VGGRID` `z_orig` |
 | `grid_mode` | `GTMODE` `GRID2D`/`GRID3D` |
 | `labels` | `GTSRCE` |
-| `directory` | `GTFILES` |
-| `max_memory` | none |
 
 A catalog has a pick of a station and phase once, so there is nothing to choose for `iRejectDuplicateArrivals`, and a pick that `LOCEXCLUDE` leaves out is a rejected one there.
 

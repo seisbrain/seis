@@ -41,8 +41,7 @@ use std::process::Command;
 use common::three_d::*;
 use ndarray::Array3;
 use seis_growclust::{
-    Config, GridKind, GridValues, GrowClust3DOptions, Output, ShallowMode, StationGrids,
-    TravelTimeGrid, TravelTimeModel,
+    Config, GridKind, GridValues, GrowClust3DOptions, Output, StationGrids, TravelTimeGrid,
 };
 use seis_testsupport::oracle::skip;
 
@@ -409,11 +408,7 @@ fn three_d_grids_match_growclust3d_jl() {
     };
     let out = data
         .sc
-        .run(
-            TravelTimeModel::Grids(&grids),
-            &cfg,
-            &GrowClust3DOptions::default(),
-        )
+        .run(&grids, &cfg, &GrowClust3DOptions::default())
         .unwrap();
     assert!(out.summary.n_relocated >= 20, "{:?}", out.summary);
     compare(&rows, &out, "3-D grids", true);
@@ -477,11 +472,7 @@ fn distance_grids_match_growclust3d_jl() {
     };
     let out = data
         .sc
-        .run(
-            TravelTimeModel::Grids(&grids),
-            &Config::default(),
-            &GrowClust3DOptions::default(),
-        )
+        .run(&grids, &Config::default(), &GrowClust3DOptions::default())
         .unwrap();
     // GrowClust3D's 1-D misfit statistics count every observation (see
     // PORTING.md), so only locations and clusters are compared.
@@ -489,15 +480,12 @@ fn distance_grids_match_growclust3d_jl() {
 }
 
 /// GrowClust3D's interpolator (`make_smtrace_table`: linear, `Line()` in
-/// distance, the shallow mode at the top in depth, `Line()` at the bottom)
-/// against `TravelTimeGrid::time` on a curved (distance, depth) field, at
-/// points inside, beyond every edge and far above the top (several
-/// reflections). Below the bottom, GrowClust3D's `reflect` also folds the
-/// depth back (`Interpolations.jl` applies `reflect` on both sides before
-/// the bottom's `Line()`); the port extrapolates linearly there as in the
-/// other modes (PORTING.md), so those points are compared with `line`.
+/// distance, `flat` at the top in depth, `Line()` at the bottom) against
+/// `TravelTimeGrid::time` on a curved (distance, depth) field, at points
+/// inside, beyond every edge and far above the top. The points below
+/// the bottom are compared with `line`.
 #[test]
-fn shallow_modes_match_interpolations_jl() {
+fn flat_grids_match_interpolations_jl() {
     let Some(julia) = julia() else { return };
     let field = |d: f64, z: f64| (d * d + z * z + 1.0).sqrt() / 6.0 + 0.05 * d * z;
     let (dists, depths) = ([0.0, 1.0, 2.0, 3.0, 4.0], [0.0, 0.5, 1.0, 1.5, 2.0]);
@@ -532,7 +520,7 @@ fn shallow_modes_match_interpolations_jl() {
     let script = format!(
         "using GrowClust3D\n\
          tt = [{tt}]\n\
-         for m in (\"flat\", \"reflect\", \"line\")\n\
+         for m in (\"flat\", \"line\")\n\
            itp = make_smtrace_table(0.0:1.0:4.0, 0.0:0.5:2.0, tt, m)\n\
            for (d, z) in [{}]\n\
              println(m, \" \", repr(itp(d, z)))\n\
@@ -558,38 +546,22 @@ fn shallow_modes_match_interpolations_jl() {
             (m.to_string(), v.parse().unwrap())
         })
         .collect();
-    assert_eq!(values.len(), 3 * points.len());
+    assert_eq!(values.len(), 2 * points.len());
     let julia_value =
         |mode: &str, k: usize| values.iter().filter(|v| v.0 == mode).nth(k).unwrap().1;
-    for (m, mode) in [
-        ("flat", ShallowMode::Flat),
-        ("reflect", ShallowMode::Reflect),
-        ("line", ShallowMode::Linear),
-    ] {
-        for (k, &(d, z)) in points.iter().enumerate() {
-            let below_bottom = z > 2.0;
-            let expected = julia_value(if below_bottom { "line" } else { m }, k);
-            let got = grid.time(d, 0.0, z, 0.0, 0.0, mode).unwrap();
-            assert!(
-                (got - expected).abs() < 1e-12,
-                "{m} at ({d}, {z}): {got} vs Julia {expected}"
-            );
-        }
+    for (k, &(d, z)) in points.iter().enumerate() {
+        let below_bottom = z > 2.0;
+        let expected = julia_value(if below_bottom { "line" } else { "flat" }, k);
+        let got = grid.time(d, 0.0, z, 0.0, 0.0).unwrap();
+        assert!(
+            (got - expected).abs() < 1e-12,
+            "at ({d}, {z}): {got} vs Julia {expected}"
+        );
     }
-    // The reflection at -3 km on the 0-2 km axis lands at 1 km.
-    assert!(
-        (grid
-            .time(2.3, 0.0, -3.0, 0.0, 0.0, ShallowMode::Reflect)
-            .unwrap()
-            - field(2.3, 1.0))
-        .abs()
-            < 0.01
-    );
 }
 
-/// Non-default GrowClust3D options on a harder case: `maxlink` 4,
-/// `nbeststa` 6 and `shallowmode = "reflect"` (the driver's constants
-/// replaced), grids that start 1 km below the surface and end at x = 3 km,
+/// Non-default GrowClust3D options on a harder case: `maxlink` 4 and
+/// `nbeststa` 6 (the driver's constants replaced), grids that start 1 km below the surface and end at x = 3 km,
 /// one cluster around 1.5 km depth (catalog depths down to -0.6 km, so the
 /// search reaches above the grids) and one that straddles the grids' east
 /// edge (linear extrapolation).
@@ -635,11 +607,7 @@ fn options_shallow_sources_and_extrapolation_match_growclust3d_jl() {
             data.station_xy(k),
         );
     }
-    let edits = [
-        ("maxlink", "4"),
-        ("nbeststa", "6"),
-        ("shallowmode", "\"reflect\""),
-    ];
+    let edits = [("maxlink", "4"), ("nbeststa", "6")];
     let rows = run_julia_with(&julia, dir, &control_with(true, 0, "0.0 20.0"), &edits);
     let n = data.sc.st_xy.len();
     let grids = StationGrids {
@@ -650,24 +618,16 @@ fn options_shallow_sources_and_extrapolation_match_growclust3d_jl() {
     let opts = GrowClust3DOptions {
         maxlink: 4,
         nbeststa: 6,
-        shallow: ShallowMode::Reflect,
         ..GrowClust3DOptions::default()
     };
-    let out = data
-        .sc
-        .run(TravelTimeModel::Grids(&grids), &Config::default(), &opts)
-        .unwrap();
+    let out = data.sc.run(&grids, &Config::default(), &opts).unwrap();
     assert!(out.summary.n_relocated >= 15, "{:?}", out.summary);
     assert!(out.warnings.iter().any(|w| w.contains("extrapolated")));
     compare(&rows, &out, "options, shallow sources, extrapolation", true);
     // The options matter here: the defaults give another solution.
     let default = data
         .sc
-        .run(
-            TravelTimeModel::Grids(&grids),
-            &Config::default(),
-            &GrowClust3DOptions::default(),
-        )
+        .run(&grids, &Config::default(), &GrowClust3DOptions::default())
         .unwrap();
     assert_ne!(format!("{:?}", default.events), format!("{:?}", out.events));
 }

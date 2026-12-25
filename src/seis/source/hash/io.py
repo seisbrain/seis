@@ -44,7 +44,7 @@ Kinds (`seis.io.formats()`): `seis.io.read_events()` reads the phase files
 picks and rays, `seis.io.read_stations()` the station files
 (``hash.stations``, ``hash.stations_5char``) as channel tables and
 `seis.io.read_velocity_model()` a velocity file (``hash.velocity``) as a
-`seis.GradientModel` of its P velocities, each recognized by its content. The
+`seis.GradientModel` of its P velocities, each by its name in ``file_format``. The
 amplitude, correction and reversal files are no kind of their own and are read only
 here.
 """
@@ -54,14 +54,13 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from seis._seis import common as _common
 from seis._seis import hash as _hash
 from seis.core import tables as T
 from seis.core._schema import EventsAndPicks
 from seis.core.earth import GradientModel
 from seis.core.geo import metres_to_degrees
 from seis.io._format import Format
-from seis.io._source import PREFIX, Source, open_source
+from seis.io._source import Source, open_source
 
 __all__ = [
     "apply_reversals",
@@ -578,92 +577,6 @@ def _read_velocity(src: Source, kind: str) -> GradientModel:
         return GradientModel(depth=d["depth"], vp=d["vp"])
 
 
-def _head(src: Source) -> str | None:
-    """The start of the content as text, cut at its last line end when the
-    prefix may not hold all of it; None for binary content."""
-    head = src.prefix()
-    if b"\x00" in head:
-        return None
-    if len(head) >= PREFIX:
-        head = head[: max(head.rfind(b"\n"), head.rfind(b"\r")) + 1]
-    return _common.decode_text(head)
-
-
-def _sniffer(parser, check, layout=None):
-    """A sniffer: the start of the content parses, ``check`` is true of the
-    result and ``layout`` (if given) of the text."""
-
-    def sniff(src: Source, kind: str | None) -> bool:
-        text = _head(src)
-        if not text or (layout is not None and not layout(text)):
-            return False
-        try:
-            d = parser(text)
-        except ValueError:
-            return False
-        return bool(check(d))
-
-    return sniff
-
-
-def _phase_like(d: dict) -> bool:
-    """Events with ids (the last columns of an event line), and cards."""
-    ids = d["events"]["event_id"].to_pylist()
-    return len(ids) > 0 and all(ids) and len(d["cards"]["station"]) > 0
-
-
-def _separated(columns: tuple[int, ...], cards_only: bool):
-    """A check of the text: the given columns (1-based; FORMAT ``x`` skips)
-    are blank on every line, or on every card of a phase file, where an
-    event line is followed by cards up to a line of blank columns 1-4."""
-
-    def check(text: str) -> bool:
-        in_event = False
-        for line in text.splitlines():
-            if not line.strip():
-                in_event = False if cards_only else in_event
-                continue
-            if cards_only and not in_event:
-                in_event = True  # an event line
-                continue
-            if cards_only and not line[:4].strip():
-                in_event = False  # the trailer
-                continue
-            if any(line[c - 1 : c].strip() for c in columns):
-                return False
-        return True
-
-    return check
-
-
-def _located(d: dict) -> bool:
-    """Every station has a latitude and longitude on the globe."""
-    lat, lon = d["latitude"], d["longitude"]
-    return bool(
-        len(lat) and np.all(np.abs(lat) <= 90.0) and np.all(np.abs(lon) <= 360.0)
-    )
-
-
-def _two_numbers(text: str) -> bool:
-    """Every line holds two numbers, as a HASH velocity file does (GrowClust's
-    vzmodel, ``growclust.vzmodel``, has three or more a line)."""
-    return all(
-        len(line.replace(",", " ").split()) == 2
-        for line in text.splitlines()
-        if line.strip()
-    )
-
-
-def _sniff_velocity(src: Source, kind: str | None) -> bool:
-    text = _head(src)
-    if not text or not _two_numbers(text):
-        return False
-    try:
-        return len(_hash.parse_velocity(text)["depth"]) > 1
-    except ValueError:
-        return False
-
-
 #: The HASH formats of `seis.io`'s kind-level readers.
 _FORMATS = (
     Format(
@@ -672,7 +585,6 @@ _FORMATS = (
         reads=("events",),
         writes=(),
         read=_events_reader(_fpfit_tables),
-        sniff=_sniffer(_hash.parse_fpfit_phase, _phase_like),
     ),
     Format(
         name="hash.scedc_phase",
@@ -680,9 +592,6 @@ _FORMATS = (
         reads=("events",),
         writes=(),
         read=_events_reader(_scedc_tables),
-        sniff=_sniffer(
-            _hash.parse_scedc_phase, _phase_like, _separated((5, 8, 9, 13, 15), True)
-        ),
     ),
     Format(
         name="hash.stations",
@@ -690,7 +599,6 @@ _FORMATS = (
         reads=("stations",),
         writes=(),
         read=_read_stations(_hash.parse_stations),
-        sniff=_sniffer(_hash.parse_stations, _located, _separated((5,), False)),
     ),
     Format(
         name="hash.stations_5char",
@@ -699,9 +607,6 @@ _FORMATS = (
         reads=("stations",),
         writes=(),
         read=_read_stations(_hash.parse_stations_5char),
-        sniff=_sniffer(
-            _hash.parse_stations_5char, _located, _separated((3, 4, 10), False)
-        ),
     ),
     Format(
         name="hash.velocity",
@@ -709,6 +614,5 @@ _FORMATS = (
         reads=("velocity_model",),
         writes=(),
         read=_read_velocity,
-        sniff=_sniff_velocity,
     ),
 )

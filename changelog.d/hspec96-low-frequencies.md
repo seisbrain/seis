@@ -1,7 +1,0 @@
-### Changed
-
-- `greens.hspec96.compute` no longer warns of depth pairs near a free surface. What it warned of is repaired, but for the cases below.
-
-### Fixed
-
-- `greens.hspec96.compute`, `greens.compute_for_pairs` and ISOLA's own stores had large errors at low frequencies: hspec96's layer matrices lose their precision there, it drops the trend of its kernels too early, and it ends its sum over wavenumbers abruptly and, for some depths, too early. With a band to 0.1 Hz, sources 0.5 to 6 km deep in two crusts were up to 17 % of the largest trace off, and depths near each other, sources at a layer boundary and sources just under a soft layer up to several times it. Measured now: within 1.8 % of `greens.qseis` in the two crusts, and within 1 % of exact static displacements of moment tensors for depths 100 m apart in a half-space, a source at the boundary of a crust and a source just under a soft layer. Larger errors remain for `RVF` and `ZHF` of forces near the surface at short distances, and for source and receiver in very soft ground on rock; the [guide](../docs/user_guide/hspec96.qmd#short-distances-in-a-low-band) says how large and what to do. A source and a receiver both within tens of metres of the surface or a layer boundary take longer in a low band, or are refused. The defaults of `alp` and `xfac` stay, and a larger `xfac` is not needed. `greens.hspec96.legacy.compute` does not change.

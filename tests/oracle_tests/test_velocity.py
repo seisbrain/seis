@@ -34,7 +34,7 @@ def runs():
     for seed in range(4):
         data = make(seed, n_events=80)
         assert np.abs(data.start["vp"] / EARTH["vp"] - 1.0).max() > 0.03
-        model, delays, located, _ = locate.invert_velocity_model(
+        located, model, delays, _ = locate.invert_velocity_model(
             data.tables, data.inventory, data.start
         )
         places = first_channels(channel_table(data.inventory))

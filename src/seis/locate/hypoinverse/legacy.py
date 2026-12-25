@@ -16,6 +16,7 @@ import pandas as pd
 
 from seis.core._params import compiled_names, takes_settings
 from seis.core.stations import StationsLike
+from seis.locate._failed import Location
 from seis.locate.hypoinverse.core import SETTINGS, CrustModel, _locate
 
 
@@ -30,13 +31,13 @@ def locate(
     s_velocity_model: CrustModel | str | os.PathLike | None = None,
     delays: Sequence[tuple[str, str, float]] | pd.DataFrame | None = None,
     start_from: str = "catalog",
-    trial_depths: float | Sequence[float] | None = None,
+    trial_depth: float | None = None,
     fix_depth: bool = False,
     min_picks: int = 4,
     reading_error: float = 0.1,
     full_weight_distance: float = 50000.0,
     settings: Mapping | None = None,
-):
+) -> Location:
     """
     Locate the events of a catalog as Hypoinverse 1.41 does, errors included.
 

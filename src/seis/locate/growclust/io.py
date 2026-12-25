@@ -8,10 +8,9 @@ with ``file_format="growclust.vzmodel"``). `read_evlist_inputs()`,
 `read_stlist_inputs()` and `read_xcordat_inputs()` read the first three
 as the catalog, stations and ``differential_times`` of
 `seis.locate.growclust.relocate()`, given the format codes of the control
-file (``evlist_fmt``, ``stlist_fmt``, ``tdif_fmt``). `read_catalog()` and
-`read_clusters()` read the relocated catalog (``fout_cat``) and cluster
-file (``fout_clust``) of a run as written (raw), depths in m below sea
-level. Each reader takes a ``path`` (a path, ``bytes`` or a file
+file (``evlist_fmt``, ``stlist_fmt``, ``tdif_fmt``). `read_catalog()` reads
+the relocated catalog (``fout_cat``) of a run as written (raw), depths in m
+below sea level. Each reader takes a ``path`` (a path, ``bytes`` or a file
 object, compressed or not) or ``text=``. The files are parsed by the Rust
 crate's readers, the ones its control-file driver uses.
 """
@@ -302,72 +301,8 @@ def read_catalog(path=None, *, text: str | None = None) -> pd.DataFrame:
     )
 
 
-def read_clusters(path=None, *, text: str | None = None) -> pd.DataFrame:
-    """
-    Read a GrowClust cluster file (``fout_clust``, e.g.
-    ``out.growclust_clust``) as written: its cluster headers and the
-    locations of its event lines (each event's time, magnitude and errors
-    are those of `read_catalog()`).
-
-    Parameters
-    ----------
-    path : str, os.PathLike, bytes or file object, optional
-        The cluster file: a path, its contents, or a binary or text file object
-        (compressed or not).
-    text : str, optional
-        Its text, instead of ``path``.
-
-    Returns
-    -------
-    pandas.DataFrame
-        One row per event line, in file order (the clusters of at least
-        ``nbranch_min`` events): ``cluster``, ``cluster_size`` (its
-        header's), ``event_id`` (text), ``event_number`` (1-based serial
-        number), ``latitude``, ``longitude``, ``depth`` (m below sea
-        level), ``x``, ``y`` and ``z`` (m east, north and down of the
-        cluster's centroid), ``catalog_depth`` (m; GrowClust adds its
-        datum here with station list format 2, the rewrite does not), and
-        the centroid of its cluster, from the header:
-        ``cluster_latitude``, ``cluster_longitude``, ``cluster_depth`` (m
-        below sea level) and ``cluster_time_offset`` (s).
-
-    Raises
-    ------
-    ValueError
-        For both or neither of ``path`` and ``text``, a line that cannot be
-        read, or a header not followed by as many event lines of its
-        cluster as its size.
-    """
-    src = open_source(path, text=text)
-    d = _growclust.parse_clusters(src.text(), src.name)
-    heads, members = d["clusters"], d["members"]
-    # (the parser checks that each header is followed by its events)
-    sizes = heads["size"]
-    head = np.repeat(np.arange(len(sizes)), sizes)
-    return pd.DataFrame(
-        {
-            "cluster": members["cluster"],
-            "cluster_size": sizes[head],
-            "event_id": pd.array(members["id"].astype(str), dtype="str"),
-            "event_number": members["qid"],
-            "latitude": members["latitude"],
-            "longitude": members["longitude"],
-            "depth": members["depth"],
-            "x": members["x"],
-            "y": members["y"],
-            "z": members["z"],
-            "catalog_depth": members["depth_cat"],
-            "cluster_latitude": heads["latitude"][head],
-            "cluster_longitude": heads["longitude"][head],
-            "cluster_depth": heads["depth"][head],
-            "cluster_time_offset": heads["time_offset"][head],
-        }
-    )
-
-
 __all__ = [
     "read_catalog",
-    "read_clusters",
     "read_evlist_inputs",
     "read_stlist_inputs",
     "read_xcordat_inputs",

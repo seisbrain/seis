@@ -466,7 +466,7 @@ class TestInstruments:
                 warnings.simplefilter("ignore")
                 out = program.relocate(
                     to_tables(noisy), stations, DEFAULT_MODEL, differential_times=table
-                )
+                ).catalog
             return out.origins[["event_id", "latitude", "longitude", "depth"]]
 
         for program in (hdd, grow):
@@ -773,13 +773,15 @@ def test_growclust_and_hypodd_take_the_table(measured):
                 DEFAULT_MODEL,
                 differential_times=d,
                 fill_cc=1.0,
-            ).origins.query("preferred")
+            ).catalog.origins.query("preferred")
             for d in (dt, both)
         )
-        relocated = hdd.relocate(catalog, inv, DEFAULT_MODEL, differential_times=dt)
+        relocated = hdd.relocate(
+            catalog, inv, DEFAULT_MODEL, differential_times=dt
+        ).catalog
         joined = hdd.relocate(
             to_tables(catalog), inv, DEFAULT_MODEL, differential_times=both
-        ).origins
+        ).catalog.origins
     assert len(alone) == len(catalog) and len(relocated) == len(catalog)
     # The measured times are used, alone and next to the catalog's.
     assert alone["n_dt_p"].sum() > 0

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import re
 import warnings
 from pathlib import Path
@@ -387,11 +388,18 @@ def test_thresholds_in_the_wrong_order(stream):
         ap.trigger(stream, trigger_threshold=2.0, detrigger_threshold=3.0)
 
 
+def test_thresholds_are_above_zero():
+    """The functions are never below it, and in a record of zeros they are 0."""
+    match = "detrigger_threshold: must be finite and positive, got 0"
+    with pytest.raises(ValueError, match=match):
+        ap.trigger(Unreadable(), trigger_threshold=0.0, detrigger_threshold=0.0)
+
+
 def test_filterpicker_has_its_own_function():
     """Its triggers need its confirmation, so it is no method of trigger()."""
     with pytest.raises(ValueError, match="unknown method"):
         ap.trigger(Unreadable(), method="filterpicker")
-    with pytest.raises(ValueError, match='has no option "sta"; it has filter_window'):
+    with pytest.raises(ValueError, match="sta: has no effect with method='filterp"):
         ap.characteristic(Unreadable(), method="filterpicker", sta=1.0)
 
 
@@ -477,14 +485,28 @@ def test_no_channel_of_the_component(stream):
         ap.filterpicker(stream.select(channel="HHN"))
 
 
+def test_characteristic_has_the_defaults_of_its_methods():
+    """In its signature, as in Rust."""
+    options = inspect.signature(ap.characteristic).parameters
+    for own in _pick.METHODS.values():
+        assert own == {name: options[name].default for name in own}
+
+
 def test_the_guide_has_every_option_of_a_method():
-    """In its tables, with the defaults of the methods, which are not in the
-    signatures."""
+    """In its tables, with the defaults."""
     guide = Path(__file__).parents[2] / "docs" / "user_guide" / "pick.qmd"
-    text, ours = guide.read_text(encoding="utf-8"), ap.trigger.compiled_names
-    for methods in (_pick.METHODS, _pick.POLARITY_METHODS):
+    rows = [x.split("|") for x in guide.read_text(encoding="utf-8").splitlines()]
+    trigger = {
+        ap.trigger.compiled_names.get(k, k): v
+        for k, v in _pick.TRIGGER_DEFAULTS.items()
+    }
+    del trigger["max_length"]  # (which belongs to no method)
+    for methods in (
+        _pick.METHODS | dict.fromkeys(TRIGGERS, trigger),
+        _pick.POLARITY_METHODS,
+    ):
         for method, options in methods.items():
-            row = next(x for x in text.splitlines() if f"| `{method}` |" in x)
+            row = next(x[2] for x in rows if len(x) == 4 and f"`{method}`" in x[1])
             for name, value in options.items():
-                shown = f"`{ours.get(name, name)}` {value:g}".replace("-", "−")
+                shown = f"`{name}` {value:g}".replace("-", "−")
                 assert shown in row, (method, name)

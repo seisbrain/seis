@@ -32,12 +32,6 @@ pub const MAX_EVENTS: usize = 1 << 22;
 /// stands for, as in HASH (`if (sez.le.0.) sez=1.`).
 const DEFAULT_DEPTH_SIGMA: f64 = 1.0;
 
-/// Largest accepted number of acceptable-mechanism rows that a call may
-/// return: 2^25, about 33 million rows of 32 bytes (1 GB). Checked before
-/// the search as the number of events with at least ``min_observations``
-/// observations times ``max_output`` (at most the grid size).
-pub const MAX_OUTPUT_ROWS: usize = 1 << 25;
-
 /// Control parameters of [`focal_mechanisms`]. The defaults are those
 /// suggested by the HASH example drivers.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,8 +51,6 @@ pub struct HashParams {
     /// Number of acceptable mechanisms used for the preferred solution; a
     /// random subset is drawn when there are more (HASH ``nmax0``).
     pub max_mechanisms: usize,
-    /// Number of acceptable mechanisms reported per event (HASH ``maxout``).
-    pub max_output: usize,
     /// Assumed fraction of wrong polarities (HASH ``badfrac``), 0 to 1.
     pub bad_fraction: f64,
     /// Maximum source-station distance (km).
@@ -103,7 +95,6 @@ impl Default for HashParams {
             grid_spacing: 5.0,
             n_trials: 30,
             max_mechanisms: 500,
-            max_output: 500,
             bad_fraction: 0.1,
             max_distance: 120.0,
             cutoff_angle: 45.0,
@@ -164,10 +155,9 @@ pub enum RaySource<'a> {
     /// every trial but the first the source ``depth`` (km, per event) is
     /// perturbed by ``depth_sigma`` (km; values not above zero mean
     /// 1 km as in HASH) and the tables are cycled through (hash_driver2). Trial
-    /// depths outside a table are clamped to it, as in `seis_driver.f`, and counted in
-    /// [`FocalMechanisms::n_depth_above_table`] and
-    /// [`FocalMechanisms::n_depth_below_table`]. Depths are on the tables'
-    /// scale (see [`TakeoffTable::new`]).
+    /// depths outside a table are clamped to it, as in `seis_driver.f`; those
+    /// below it are counted in [`FocalMechanisms::n_depth_below_table`].
+    /// Depths are on the tables' scale (see [`TakeoffTable::new`]).
     Tables {
         tables: &'a [&'a TakeoffTable],
         depth: ArrayView1<'a, f64>,
@@ -208,8 +198,7 @@ pub enum Failure {
     LargeGap = 2,
     /// A used observation or the event has a value that cannot be used
     /// (NaN or negative distance, non-finite angle, uncertainty, S/P ratio
-    /// or depth, or a perturbed ray that overflows); see
-    /// [`FocalMechanisms::invalid_observation`]. Code F.
+    /// or depth, or a perturbed ray that overflows). Code F.
     InvalidData = 3,
 }
 
@@ -220,17 +209,6 @@ impl Failure {
             Failure::LargeGap => 'E',
             _ => 'F',
         }
-    }
-
-    /// The failure with the given [`FocalMechanisms::failure`] code.
-    pub fn from_code(code: i64) -> Option<Self> {
-        [
-            Failure::TooFewObservations,
-            Failure::LargeGap,
-            Failure::InvalidData,
-        ]
-        .into_iter()
-        .find(|f| *f as i64 == code)
     }
 }
 
@@ -256,8 +234,7 @@ pub struct Mechanism {
     pub quality: Quality,
 }
 
-/// Result of one event, gathered from [`FocalMechanisms`] by
-/// [`FocalMechanisms::event`].
+/// Result of one event.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EventResult {
     /// Why there is no mechanism, if there is none.
@@ -269,11 +246,7 @@ pub struct EventResult {
     pub azimuthal_gap: f64,
     pub takeoff_gap: f64,
     pub n_acceptable: usize,
-    pub n_depth_above_table: usize,
     pub n_depth_below_table: usize,
-    pub invalid_observation: Option<usize>,
-    /// Up to ``max_output`` acceptable mechanisms as (strike, dip, rake).
-    pub acceptable: Vec<[f64; 3]>,
     /// Indices (into the observation arrays) of the observations used.
     pub used: Vec<usize>,
     /// First-trial azimuth of each used observation.
@@ -295,10 +268,11 @@ impl EventResult {
     }
 }
 
-/// Results of [`focal_mechanisms`] as columns, ready to be moved into
-/// numpy arrays. Event columns have one entry per event; solution,
-/// acceptable-mechanism and used-observation columns have one entry per
-/// row, in event order, with the event index in their ``*_event`` column.
+/// Results of [`focal_mechanisms`] as columns
+/// ([`FocalMechanisms::from_events`]), ready to be moved into numpy arrays.
+/// Event columns have one entry per event; solution and used-observation
+/// columns have one entry per row, in event order, with the event index in
+/// their ``*_event`` column.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FocalMechanisms {
     /// [`Failure`] code of each event, 0 if it has a mechanism.
@@ -316,17 +290,10 @@ pub struct FocalMechanisms {
     pub takeoff_gap: Vec<f64>,
     /// Number of acceptable grid mechanisms over all trials.
     pub n_acceptable: Vec<i64>,
-    /// Number of trials whose source depth was above the takeoff table
-    /// (its first depth, the model's surface) and was clamped to it (0 with
-    /// given rays).
-    pub n_depth_above_table: Vec<i64>,
     /// Number of trials whose source depth was below the takeoff table and
     /// was clamped to its last depth (0 with given rays). A clamped first
     /// trial means the event lies outside the table.
     pub n_depth_below_table: Vec<i64>,
-    /// For [`Failure::InvalidData`]: the offending observation, or -1 if
-    /// the event's depth or depth uncertainty is invalid. -1 otherwise.
-    pub invalid_observation: Vec<i64>,
 
     pub solution_event: Vec<i64>,
     pub strike: Vec<f64>,
@@ -341,11 +308,6 @@ pub struct FocalMechanisms {
     /// Quality letter (ASCII) of each solution.
     pub solution_quality: Vec<u8>,
 
-    pub acceptable_event: Vec<i64>,
-    pub acceptable_strike: Vec<f64>,
-    pub acceptable_dip: Vec<f64>,
-    pub acceptable_rake: Vec<f64>,
-
     pub used_event: Vec<i64>,
     /// Index into the observation arrays.
     pub used_observation: Vec<i64>,
@@ -355,73 +317,14 @@ pub struct FocalMechanisms {
     pub used_takeoff: Vec<f64>,
 }
 
-fn rows(events: &[i64], i: usize) -> std::ops::Range<usize> {
-    let i = i as i64;
-    events.partition_point(|&e| e < i)..events.partition_point(|&e| e <= i)
-}
-
 impl FocalMechanisms {
-    /// Number of events.
-    pub fn len(&self) -> usize {
-        self.failure.len()
-    }
-
-    /// True if there are no events.
-    pub fn is_empty(&self) -> bool {
-        self.failure.is_empty()
-    }
-
-    /// The result of event ``i`` gathered into one struct.
-    pub fn event(&self, i: usize) -> EventResult {
-        let sol = rows(&self.solution_event, i);
-        let acc = rows(&self.acceptable_event, i);
-        let used = rows(&self.used_event, i);
-        let grade = |q: u8| match q {
-            b'A' => Quality::A,
-            b'B' => Quality::B,
-            b'C' => Quality::C,
-            _ => Quality::D,
-        };
-        EventResult {
-            failure: Failure::from_code(self.failure[i]),
-            mechanisms: sol
-                .map(|k| Mechanism {
-                    strike: self.strike[k],
-                    dip: self.dip[k],
-                    rake: self.rake[k],
-                    fault_plane_uncertainty: self.fault_plane_uncertainty[k],
-                    aux_plane_uncertainty: self.aux_plane_uncertainty[k],
-                    probability: self.probability[k],
-                    misfit_fraction: self.misfit_fraction[k],
-                    sp_misfit: self.sp_misfit[k],
-                    station_distribution_ratio: self.station_distribution_ratio[k],
-                    quality: grade(self.solution_quality[k]),
-                })
-                .collect(),
-            n_polarities: self.n_polarities[i] as usize,
-            n_sp_ratios: self.n_sp_ratios[i] as usize,
-            azimuthal_gap: self.azimuthal_gap[i],
-            takeoff_gap: self.takeoff_gap[i],
-            n_acceptable: self.n_acceptable[i] as usize,
-            n_depth_above_table: self.n_depth_above_table[i] as usize,
-            n_depth_below_table: self.n_depth_below_table[i] as usize,
-            invalid_observation: usize::try_from(self.invalid_observation[i]).ok(),
-            acceptable: acc
-                .map(|k| {
-                    [
-                        self.acceptable_strike[k],
-                        self.acceptable_dip[k],
-                        self.acceptable_rake[k],
-                    ]
-                })
-                .collect(),
-            used: self.used_observation[used.clone()]
-                .iter()
-                .map(|&k| k as usize)
-                .collect(),
-            azimuth: self.used_azimuth[used.clone()].to_vec(),
-            takeoff: self.used_takeoff[used].to_vec(),
+    /// The columns of the results of [`focal_mechanisms`], in event order.
+    pub fn from_events(results: Vec<EventResult>) -> Self {
+        let mut out = Self::default();
+        for (ev, r) in results.into_iter().enumerate() {
+            out.push(ev, r);
         }
+        out
     }
 
     fn push(&mut self, ev: usize, r: EventResult) {
@@ -433,10 +336,7 @@ impl FocalMechanisms {
         self.azimuthal_gap.push(r.azimuthal_gap);
         self.takeoff_gap.push(r.takeoff_gap);
         self.n_acceptable.push(r.n_acceptable as i64);
-        self.n_depth_above_table.push(r.n_depth_above_table as i64);
         self.n_depth_below_table.push(r.n_depth_below_table as i64);
-        self.invalid_observation
-            .push(r.invalid_observation.map_or(-1, |k| k as i64));
         for m in &r.mechanisms {
             self.solution_event.push(e);
             self.strike.push(m.strike);
@@ -450,12 +350,6 @@ impl FocalMechanisms {
             self.station_distribution_ratio
                 .push(m.station_distribution_ratio);
             self.solution_quality.push(m.quality.code() as u8);
-        }
-        for a in &r.acceptable {
-            self.acceptable_event.push(e);
-            self.acceptable_strike.push(a[0]);
-            self.acceptable_dip.push(a[1]);
-            self.acceptable_rake.push(a[2]);
         }
         for (k, &i) in r.used.iter().enumerate() {
             self.used_event.push(e);
@@ -563,8 +457,8 @@ fn check_input(
 /// computed from (a random subset of) them, and each solution is graded A
 /// to D.
 ///
-/// Errors are returned only for invalid parameters, inconsistent array
-/// shapes and an invalid ``SEIS_HASH_KERNEL`` (see [`crate::fit_kernel`]).
+/// Errors are returned only for invalid parameters and inconsistent array
+/// shapes.
 /// Results do not depend on the number of threads: event ``i`` draws its
 /// random numbers from stream ``Events::stream[i]`` (default ``i``) of
 /// ``seed``.
@@ -573,36 +467,18 @@ pub fn focal_mechanisms(
     events: &Events,
     rays: &RaySource,
     params: &HashParams,
-) -> Result<FocalMechanisms, HashError> {
+) -> Result<Vec<EventResult>, HashError> {
     check_params(params)?;
     let ranges = check_input(obs, events, rays, params)?;
     let grid = &RotationGrid::new(params.grid_spacing)?;
-    let candidates = ranges
-        .iter()
-        .filter(|(a, b)| b - a >= params.min_observations)
-        .count();
-    let rows = candidates.saturating_mul(params.max_output.min(grid.len()));
-    if rows > MAX_OUTPUT_ROWS {
-        let rule = format!(
-            "must give at most {MAX_OUTPUT_ROWS} rows of acceptable mechanisms for the \
-             {candidates} events"
-        );
-        let e = CheckError::new("max_output", rule);
-        return Err(e.got(params.max_output).into());
-    }
-    let results: Vec<EventResult> = ranges
+    Ok(ranges
         .par_iter()
         .enumerate()
         .map(|(ev, &range)| {
             let stream = events.stream.map_or(ev as u64, |s| s[ev] as u64);
             run_event(ev, range, stream, obs, rays, params, grid)
         })
-        .collect();
-    let mut out = FocalMechanisms::default();
-    for (ev, r) in results.into_iter().enumerate() {
-        out.push(ev, r);
-    }
-    Ok(out)
+        .collect())
 }
 
 /// Polarity and amplitude search limits of an event with ``n_pol``
@@ -638,20 +514,16 @@ fn empty_result() -> EventResult {
         azimuthal_gap: 360.0,
         takeoff_gap: 90.0,
         n_acceptable: 0,
-        n_depth_above_table: 0,
         n_depth_below_table: 0,
-        invalid_observation: None,
-        acceptable: Vec::new(),
         used: Vec::new(),
         azimuth: Vec::new(),
         takeoff: Vec::new(),
     }
 }
 
-fn invalid(observation: Option<usize>) -> EventResult {
+fn invalid() -> EventResult {
     EventResult {
         failure: Some(Failure::InvalidData),
-        invalid_observation: observation,
         ..empty_result()
     }
 }
@@ -660,7 +532,6 @@ fn invalid(observation: Option<usize>) -> EventResult {
 struct Trials {
     depth: Vec<f64>,
     table: Vec<usize>,
-    n_above: usize,
     n_below: usize,
 }
 
@@ -679,7 +550,6 @@ fn table_trials(
     let mut out = Trials {
         depth: vec![depth; ntr],
         table: vec![0; ntr],
-        n_above: 0,
         n_below: 0,
     };
     for t in 0..ntr {
@@ -690,7 +560,6 @@ fn table_trials(
         let d = tables[out.table[t]].depths();
         let (top, bottom) = (d[0], d[d.len() - 1]);
         if out.depth[t] < top {
-            out.n_above += 1;
             out.depth[t] = top;
         } else if out.depth[t] > bottom {
             out.n_below += 1;
@@ -719,7 +588,7 @@ struct Kept {
     to: Vec<f64>,
 }
 
-/// The observations `start..end` that count; the error is one with a value
+/// The observations `start..end` that count; an error if one has a value
 /// that cannot be used.
 fn keep(
     (start, end): (usize, usize),
@@ -727,7 +596,7 @@ fn keep(
     obs: &Observations,
     p: &HashParams,
     rng: &mut Rng,
-) -> Result<Kept, usize> {
+) -> Result<Kept, ()> {
     let ntr = p.n_trials;
     let (mut used, mut az, mut to) = (Vec::new(), Vec::new(), Vec::new());
     for i in start..end {
@@ -740,14 +609,14 @@ fn keep(
         }
         let dist = obs.distance[i];
         if dist.is_nan() || dist < 0.0 {
-            return Err(i);
+            return Err(());
         }
         if dist > p.max_distance {
             continue;
         }
         let sp_bad = pol == 0 && obs.log_sp_ratio.is_some_and(|sp| !sp[i].is_finite());
         if !obs.azimuth[i].is_finite() || sp_bad {
-            return Err(i);
+            return Err(());
         }
         match source {
             Source::Tables(tables, tr) => {
@@ -768,14 +637,14 @@ fn keep(
                 let (a0, t0) = (obs.azimuth[i], 180.0 - takeoff[i]);
                 let (sa, st) = (azimuth_sigma[i], takeoff_sigma[i]);
                 if !(t0.is_finite() && sa.is_finite() && sa >= 0.0 && st.is_finite() && st >= 0.0) {
-                    return Err(i);
+                    return Err(());
                 }
                 az.push(a0);
                 to.push(t0);
                 for _ in 1..ntr {
                     let (a, t) = (a0 + sa * rng.normal(), t0 + st * rng.normal());
                     if !(a.is_finite() && t.is_finite()) {
-                        return Err(i);
+                        return Err(());
                     }
                     az.push(a);
                     to.push(t);
@@ -805,7 +674,7 @@ fn run_event(
             depth_sigma,
         } => {
             if !(depth[ev].is_finite() && depth_sigma[ev].is_finite()) {
-                return invalid(None);
+                return invalid();
             }
             let trials = table_trials(tables, depth[ev], depth_sigma[ev], ntr, &mut rng);
             Source::Tables(tables, trials)
@@ -837,7 +706,7 @@ fn run_event(
     }
     let Kept { used, az, to } = match kept {
         Ok(kept) => kept,
-        Err(i) => return invalid(Some(i)),
+        Err(()) => return invalid(),
     };
     let npol = used.len();
     let polarity: Array1<i64> = used.iter().map(|&i| obs.polarity[i]).collect();
@@ -866,10 +735,6 @@ fn run_event(
         n_sp_ratios: n_sp,
         azimuthal_gap: agap,
         takeoff_gap: pgap,
-        n_depth_above_table: match &source {
-            Source::Tables(_, tr) => tr.n_above,
-            Source::Given(..) => 0,
-        },
         n_depth_below_table: match &source {
             Source::Tables(_, tr) => tr.n_below,
             Source::Given(..) => 0,
@@ -908,14 +773,6 @@ fn run_event(
     let sample = sample_acceptable(&accepted, p.max_mechanisms, &mut rng);
     let normals: Vec<_> = sample.iter().map(|&i| grid.normal(i)).collect();
     let slips: Vec<_> = sample.iter().map(|&i| grid.slip(i)).collect();
-    result.acceptable = sample
-        .iter()
-        .take(p.max_output)
-        .map(|&i| {
-            let (s, d, r) = grid.sdr(i);
-            [s, d, r]
-        })
-        .collect();
 
     let solutions = probability(
         &normals,
@@ -1125,8 +982,9 @@ mod tests {
         let d = data(3, 40, mech, 0);
         let res = d.run(&params()).unwrap();
         assert_eq!(res.len(), 3);
+        let columns = FocalMechanisms::from_events(res.clone());
         for ev in 0..3 {
-            let r = res.event(ev);
+            let r = &res[ev];
             assert!(r.failure.is_none());
             let m = &r.mechanisms[0];
             let (n1, s1) = seis_core::geom::sdr_to_vectors(mech[0], mech[1], mech[2]);
@@ -1139,15 +997,13 @@ mod tests {
             assert_eq!(m.sp_misfit, 0.0);
             assert_eq!(r.n_polarities, 40);
             assert_eq!(r.used, (ev * 40..ev * 40 + 40).collect::<Vec<_>>());
-            assert!(r.n_acceptable >= r.acceptable.len());
-            assert_eq!((r.n_depth_above_table, r.n_depth_below_table), (0, 0));
-            assert_eq!(res.quality[ev], r.quality_code() as u8);
+            assert_eq!(r.n_depth_below_table, 0);
+            assert_eq!(columns.quality[ev], r.quality_code() as u8);
             assert!(matches!(r.quality_code(), 'A'..='D'));
         }
         // Column lengths agree.
-        assert_eq!(res.solution_event.len(), res.strike.len());
-        assert_eq!(res.used_event.len(), 120);
-        assert_eq!(res.acceptable_event.len(), res.acceptable_rake.len());
+        assert_eq!(columns.solution_event.len(), columns.strike.len());
+        assert_eq!(columns.used_event.len(), 120);
     }
 
     #[test]
@@ -1165,16 +1021,16 @@ mod tests {
             ..params()
         };
         let (alone, both) = (d.run(&params()).unwrap(), d.run(&with).unwrap());
-        assert_eq!(both.event(1), alone.event(1));
-        assert_ne!(both.event(0), alone.event(0));
+        assert_eq!(both[1], alone[1]);
+        assert_ne!(both[0], alone[0]);
         let legacy = HashParams {
             legacy_hash_v12: true,
             ..with
         };
         let emergent = (40..80).filter(|&i| d.polarity[i] != 0 && !d.impulsive[i]);
         assert_eq!(emergent.clone().count(), 8);
-        let n = d.run(&legacy).unwrap().n_polarities[1] as usize;
-        assert_eq!(n + emergent.count(), alone.n_polarities[1] as usize);
+        let n = d.run(&legacy).unwrap()[1].n_polarities;
+        assert_eq!(n + emergent.count(), alone[1].n_polarities);
     }
 
     #[test]
@@ -1188,8 +1044,8 @@ mod tests {
                 ..params()
             };
             let r = d.run(&p).unwrap();
-            assert_eq!(r.event(0).failure, Some(Failure::TooFewObservations));
-            assert_eq!(r.event(1).failure, None);
+            assert_eq!(r[0].failure, Some(Failure::TooFewObservations));
+            assert_eq!(r[1].failure, None);
         }
     }
 
@@ -1206,7 +1062,7 @@ mod tests {
         };
         let res = d.run(&p).unwrap();
         let grid = RotationGrid::new(p.grid_spacing).unwrap();
-        assert_eq!(res.n_acceptable[0] as usize, grid.len());
+        assert_eq!(res[0].n_acceptable, grid.len());
     }
 
     #[test]
@@ -1216,6 +1072,11 @@ mod tests {
         let mut d = data(3, 30, [120.0, 45.0, -90.0], 3);
         d.distance[0] = 500.0; // beyond the table: extrapolated, kept
         d.depth[1] = 100.0; // below the table: every trial clamped
+        // A trial above the table is clamped to its first depth.
+        assert_eq!(
+            table_trials(&tables, -1.0, 1.0, 1, &mut Rng::new(0)).depth,
+            [0.0]
+        );
         d.depth[2] = 0.1; // near the surface: some trials above the table
         d.depth_sigma[2] = 5.0;
         let p = HashParams {
@@ -1223,8 +1084,7 @@ mod tests {
             ..params()
         };
         let res = focal_mechanisms(&d.observations(), &d.events(), &d.tables(&tables), &p).unwrap();
-        for ev in 0..3 {
-            let r = res.event(ev);
+        for r in &res {
             assert!(r.failure.is_none(), "{r:?}");
             assert!(r.n_sp_ratios > 0);
             // Emergent polarities are dropped with S/P ratios.
@@ -1232,11 +1092,9 @@ mod tests {
             let m = &r.mechanisms[0];
             assert!(m.sp_misfit >= 0.0 && m.sp_misfit.is_finite());
         }
-        assert_eq!(res.n_depth_below_table[1], 6);
-        assert_eq!(res.n_depth_above_table[1], 0);
-        assert!(res.n_depth_below_table[0] < 6);
-        assert_eq!(res.n_depth_below_table[2], 0);
-        assert!(res.n_depth_above_table[2] > 0);
+        assert_eq!(res[1].n_depth_below_table, 6);
+        assert!(res[0].n_depth_below_table < 6);
+        assert_eq!(res[2].n_depth_below_table, 0);
         // Without S/P ratios they are dropped and emergent polarities used.
         let res = focal_mechanisms(
             &d.observations(),
@@ -1245,8 +1103,8 @@ mod tests {
             &params(),
         )
         .unwrap();
-        assert_eq!(res.n_sp_ratios[0], 0);
-        assert_eq!(res.n_polarities[0], 20);
+        assert_eq!(res[0].n_sp_ratios, 0);
+        assert_eq!(res[0].n_polarities, 20);
         // Takeoff angles are not read with tables (none given).
         let mut no_takeoff = d.clone();
         no_takeoff.takeoff.fill(f64::NAN);
@@ -1268,15 +1126,14 @@ mod tests {
             &params(),
         )
         .unwrap();
-        assert_eq!(res.failure[2], Failure::InvalidData as i64);
-        assert_eq!(res.invalid_observation[2], -1);
-        assert_eq!(res.failure[0], 0);
+        assert_eq!(res[2].failure, Some(Failure::InvalidData));
+        assert_eq!(res[0].failure, None);
     }
 
     #[test]
     fn failure_codes() {
         let d = data(1, 6, [10.0, 50.0, 0.0], 0);
-        let r = d.run(&params()).unwrap().event(0);
+        let r = d.run(&params()).unwrap().remove(0);
         assert_eq!(r.failure, Some(Failure::TooFewObservations));
         assert_eq!(r.quality_code(), 'F');
         assert!(r.mechanisms.is_empty());
@@ -1285,7 +1142,7 @@ mod tests {
             max_azimuthal_gap: 5.0,
             ..params()
         };
-        let r = d.run(&p).unwrap().event(0);
+        let r = d.run(&p).unwrap().remove(0);
         assert_eq!(r.failure, Some(Failure::LargeGap));
         assert_eq!(r.quality_code(), 'E');
         // Too far, bad polarity codes: dropped, whatever their values.
@@ -1294,20 +1151,10 @@ mod tests {
         d.azimuth[0] = f64::NAN;
         d.polarity[1] = 5;
         d.takeoff[1] = f64::NAN;
-        let r = d.run(&params()).unwrap().event(0);
+        let r = d.run(&params()).unwrap().remove(0);
         assert_eq!(r.used.len(), 8);
         assert!(!r.used.contains(&0) && !r.used.contains(&1));
-        for f in [
-            Failure::TooFewObservations,
-            Failure::LargeGap,
-            Failure::InvalidData,
-        ] {
-            assert_eq!(Failure::from_code(f as i64), Some(f));
-        }
-        assert_eq!(Failure::from_code(0), None);
-        let mut empty = FocalMechanisms::default();
-        empty.push(0, invalid(None));
-        assert_eq!(empty.event(0).quality_code(), 'F');
+        assert_eq!(invalid().quality_code(), 'F');
         assert_eq!(
             EventResult {
                 failure: None,
@@ -1344,36 +1191,13 @@ mod tests {
                 ..params()
             };
             let res = b.run(&p).unwrap();
-            assert_eq!(res.failure[1], Failure::InvalidData as i64, "edit {edit}");
-            assert_eq!(res.invalid_observation[1], i as i64);
-            assert_eq!(res.event(1).invalid_observation, Some(i));
-            assert_eq!(res.quality[1], b'F');
+            assert_eq!(res[1].failure, Some(Failure::InvalidData), "edit {edit}");
+            assert_eq!(res[1].quality_code(), 'F');
             if edit != 7 {
-                assert_eq!(res.event(0), good.event(0));
-                assert_eq!(res.event(2), good.event(2));
+                assert_eq!(res[0], good[0]);
+                assert_eq!(res[2], good[2]);
             }
         }
-    }
-
-    #[test]
-    fn subsets_and_output_limits() {
-        // Few, noisy polarities: many acceptable mechanisms.
-        let mut d = data(2, 10, [10.0, 50.0, 0.0], 0);
-        for k in [0, 3, 7] {
-            d.polarity[k] = -d.polarity[k];
-        }
-        let p = HashParams {
-            max_mechanisms: 50,
-            max_output: 20,
-            ..params()
-        };
-        let r = d.run(&p).unwrap().event(0);
-        assert!(r.n_acceptable > 50);
-        assert_eq!(r.acceptable.len(), 20);
-        // Different seeds draw different subsets.
-        let p2 = HashParams { seed: 99, ..p };
-        let r2 = d.run(&p2).unwrap().event(0);
-        assert_ne!(r.acceptable, r2.acceptable);
     }
 
     #[test]
@@ -1424,9 +1248,9 @@ mod tests {
             };
             focal_mechanisms(&obs, &ev, &rays, &params())
                 .unwrap()
-                .event(0)
+                .remove(0)
         };
-        let mut expect = all.event(2);
+        let mut expect = all[2].clone();
         expect.used = expect.used.iter().map(|i| i - 28).collect();
         assert_eq!(one(Some(aview1(&[12i64]))), expect);
         assert_ne!(one(None), expect);
@@ -1483,12 +1307,12 @@ mod tests {
                 ..p.clone()
             })
             .unwrap();
-        assert_eq!(fixed.failure[0], Failure::LargeGap as i64);
-        assert!(fixed.azimuthal_gap[0] > 90.0);
-        assert_eq!(legacy.failure[0], 0);
-        assert_eq!(legacy.azimuthal_gap[0], 90.0);
+        assert_eq!(fixed[0].failure, Some(Failure::LargeGap));
+        assert!(fixed[0].azimuthal_gap > 90.0);
+        assert_eq!(legacy[0].failure, None);
+        assert_eq!(legacy[0].azimuthal_gap, 90.0);
         // The legacy misfit is GET_MISF's, at the legacy solution.
-        let r = legacy.event(0);
+        let r = &legacy[0];
         let m = r.mechanisms[0];
         let pol: Array1<i64> = r.used.iter().map(|&i| d.polarity[i]).collect();
         let imp: Array1<bool> = r.used.iter().map(|&i| d.impulsive[i]).collect();
@@ -1514,7 +1338,7 @@ mod tests {
             legacy_hash_v12: true,
             ..params()
         };
-        let r = d.run(&p).unwrap().event(0);
+        let r = d.run(&p).unwrap().remove(0);
         let m = r.mechanisms[0];
         let pol: Array1<i64> = r.used.iter().map(|&i| d.polarity[i]).collect();
         let sp: Array1<f64> = r.used.iter().map(|&i| d.log_sp_ratio[i]).collect();
@@ -1567,7 +1391,7 @@ mod tests {
     }
 
     #[test]
-    fn event_and_output_counts_are_bounded() {
+    fn the_number_of_events_is_bounded() {
         // Offsets broadcast from one value describe many empty events in a
         // few bytes; they are rejected before anything is allocated.
         let zero = aview1(&[0i64]);
@@ -1595,28 +1419,6 @@ mod tests {
             err,
             HashError::Check(e) if e.name == "the number of events"
         ));
-        // Acceptable-mechanism rows: events times max_output (at most the
-        // grid size) is checked before the search.
-        let grid = RotationGrid::new(params().grid_spacing).unwrap();
-        let n = MAX_OUTPUT_ROWS / grid.len() + 1;
-        let d = data(n, 1, [10.0, 50.0, 0.0], 0);
-        let p = HashParams {
-            min_observations: 1,
-            max_output: usize::MAX,
-            ..params()
-        };
-        let err = d.run(&p).unwrap_err();
-        assert!(matches!(
-            err,
-            HashError::Check(e) if e.name == "max_output"
-        ));
-        let p = HashParams {
-            max_output: 0,
-            n_trials: 1,
-            max_mechanisms: 1,
-            ..p
-        };
-        assert!(d.run(&p).is_ok());
     }
 
     #[test]
@@ -1731,7 +1533,7 @@ mod tests {
         };
         let res = d.run(&params()).unwrap();
         assert_eq!(res.len(), 2);
-        assert_eq!(res.event(1).failure, Some(Failure::TooFewObservations));
-        assert_eq!((res.azimuthal_gap[1], res.takeoff_gap[1]), (360.0, 90.0));
+        assert_eq!(res[1].failure, Some(Failure::TooFewObservations));
+        assert_eq!((res[1].azimuthal_gap, res[1].takeoff_gap), (360.0, 90.0));
     }
 }

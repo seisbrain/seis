@@ -18,30 +18,19 @@ import zipfile
 
 import numpy as np
 
-#: torch's storage classes and their numpy types, little-endian as
+#: torch's storage classes in the weights and their numpy types, little-endian as
 #: ``torch.save`` writes them on every host seis builds for.
-_STORAGES = {
-    "FloatStorage": "<f4",
-    "DoubleStorage": "<f8",
-    "HalfStorage": "<f2",
-    "LongStorage": "<i8",
-    "IntStorage": "<i4",
-    "BoolStorage": "|b1",
-}
+_STORAGES = {"FloatStorage": "<f4", "LongStorage": "<i8"}
 
 
 def _tensor(storage, offset, size, stride, *_rest) -> np.ndarray:
-    """``torch._utils._rebuild_tensor_v2``: the tensor as a numpy array,
-    copied out of its storage after checking that it lies inside it."""
-    dtype = storage.dtype
-    if 0 in size:
-        return np.zeros(size, dtype.newbyteorder("="))
-    last = offset + sum((n - 1) * s for n, s in zip(size, stride, strict=True))
-    if min((offset, *size, *stride)) < 0 or last >= storage.size:
-        raise ValueError(f"a tensor reaches past its storage of {storage.size} values")
-    strides = [s * dtype.itemsize for s in stride]
-    view = np.ndarray(size, dtype, storage, offset * dtype.itemsize, strides)
-    return view.astype(dtype.newbyteorder("="))  # a copy
+    """``torch._utils._rebuild_tensor_v2``: the tensor as a numpy array. Those of
+    the weights are all of their storage in one piece; any other is an error."""
+    tensor = storage.reshape(size)
+    strides = tuple(s * storage.itemsize for s in stride)
+    if (offset, tensor.shape, tensor.strides) != (0, size, strides):
+        raise ValueError("a tensor that is not its storage in one piece")
+    return tensor
 
 
 class _Unpickler(pickle.Unpickler):

@@ -55,13 +55,10 @@ class TestPrograms:
             == 3
         )
 
-    def test_missing(self, tmp_path, monkeypatch):
-        monkeypatch.setenv(programs.BIN_DIR_ENV, str(tmp_path))
-        with pytest.raises(ProgramNotFoundError, match="not bundled"):
-            programs.program_path("hypoDD")
-        with pytest.raises(ProgramNotFoundError, match="was not found"):
+    def test_missing(self, monkeypatch):
+        monkeypatch.delenv(programs.BIN_DIR_ENV, raising=False)
+        with pytest.raises(ProgramNotFoundError, match="not found in SEIS_BIN_DIR"):
             programs.program_path("hash_seis")
-        assert programs.package_bin_dir().name == "bin"
 
     def test_executable_name(self, monkeypatch):
         assert programs._executable_name("x") == ("x.exe" if os.name == "nt" else "x")
@@ -74,12 +71,6 @@ class TestFortran:
         assert fortran.implied(math.nan, 3, 1) == "   "
         with pytest.raises(ValueError, match="does not fit"):
             fortran.implied(1000.0, 3, 1)
-        line = "  125 1.5   abc  xy"
-        assert fortran.read_field(line, 1, 5, 2) == 1.25
-        assert fortran.read_field(line, 6, 9) == 1.5
-        assert math.isnan(fortran.read_field(line, 10, 11))
-        assert math.isnan(fortran.read_field(line, 12, 14))
-        assert fortran.read_text(line, 17, 19) == "xy"
 
 
 class TestWorkdir:

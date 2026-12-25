@@ -1,13 +1,12 @@
 """
 The catalog API on the shared event tables (``seis.core``): input and
-output kinds, inputs left unchanged, pick uncertainties, shared warnings, events and
-picks without ids. Each deliberate change of the migration onto the shared
-core (``crates/seis-nonlinloc/PORTING.md``) has a test here.
+output kinds, inputs left unchanged, pick uncertainties, shared warnings. Each
+deliberate change of the migration onto the shared core
+(``crates/seis-nonlinloc/PORTING.md``) has a test here.
 """
 
 from __future__ import annotations
 
-import copy
 import math
 import warnings
 
@@ -19,7 +18,6 @@ from obspy import Catalog
 from obspy.core.event import Event, Pick, QuantityError
 from shared import Unreadable
 
-from seis.core import _pydantic as schema
 from seis.core import tables as T
 from seis.core import to_catalog
 from seis.core.stations import channel_table
@@ -53,7 +51,7 @@ def two(synthetic):
 def quiet_locate(cat, ds, **kw):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SeisWarning)
-        return nll.locate(cat, ds.inventory, ds.model, **KW, **kw)
+        return nll.locate(cat, ds.inventory, ds.model, **KW, **kw).catalog
 
 
 def hypocentre(origin) -> tuple:
@@ -170,14 +168,18 @@ def test_uncertainties_at_the_edge_levels(synthetic, two):
             warnings.simplefilter("ignore", SeisWarning)
             # (after the ignore filter, so that it comes first)
             warnings.simplefilter("error", PickSkippedWarning)
-            origin = nll.locate(cat, ds.inventory, ds.model, **KW)[0].preferred_origin()
+            origin = (
+                nll.locate(cat, ds.inventory, ds.model, **KW)
+                .catalog[0]
+                .preferred_origin()
+            )
         # every pick is used
         assert len(origin.arrivals) == len(cat[0].picks)
         return hypocentre(origin)
 
     top = float(np.nextafter(100.0, 0.0))
     edge = float(standard_deviation(0.1, top))
-    assert edge == pytest.approx(0.1 / 8.262956, rel=1e-6)
+    assert edge == pytest.approx(0.1 / 8.292361, rel=1e-6)
     assert located(QuantityError(uncertainty=0.1, confidence_level=top)) == located(
         QuantityError(uncertainty=edge)
     )
@@ -220,7 +222,7 @@ def test_infinite_or_negative_uncertainty_skips_the_pick(synthetic, two, errors)
     with pytest.warns(
         PickSkippedWarning, match="infinite or negative time uncertainty"
     ) as record:
-        out = nll.locate(cat, ds.inventory, ds.model, **KW)
+        out = nll.locate(cat, ds.inventory, ds.model, **KW).catalog
     assert str(bad.resource_id) in str(record[0].message)
     if errors.uncertainty is not None:
         level = errors.confidence_level
@@ -239,17 +241,13 @@ def test_infinite_or_negative_uncertainty_skips_the_pick(synthetic, two, errors)
 
 def test_output_kinds(synthetic, two):
     """
-    The result is of the input's kind; ObsPy, pydantic and tables give the
-    same origins.
+    The result is of the input's kind; ObsPy and tables give the same origins.
     """
     ds = synthetic
     obspy_out = quiet_locate(two, ds)
     tables = T.to_tables(two)
-    pyd = T.to_pydantic(tables)
-    from_pyd = quiet_locate(pyd, ds)
     from_tables = quiet_locate(tables, ds)
     assert isinstance(obspy_out, Catalog)
-    assert isinstance(from_pyd, schema.Catalog)
     assert isinstance(from_tables, T.EventTables)
     as_tables = T.to_tables(obspy_out)
     new = as_tables.origins[as_tables.origins["method_id"].str.endswith("nonlinloc")]
@@ -263,13 +261,6 @@ def test_output_kinds(synthetic, two):
             row.depth,
         )
         assert o.time._ns == pd.Timestamp(row.time).value
-        p = from_pyd.events[k]
-        po = next(x for x in p.origins if x.resource_id.id == p.preferred_origin_id.id)
-        assert (po.latitude, po.longitude, po.depth) == (
-            o.latitude,
-            o.longitude,
-            o.depth,
-        )
     for name in ("origins", "arrivals"):
         a, b = (
             getattr(t, name)
@@ -285,78 +276,6 @@ def test_output_kinds(synthetic, two):
     assert [hypocentre(e.preferred_origin()) for e in obspy_from_tables] == [
         hypocentre(e.preferred_origin()) for e in obspy_out
     ]
-
-
-def test_input_is_unchanged(synthetic, two):
-    """The input (a catalog or event tables) equals a deep copy taken
-    before the call."""
-    ds = synthetic
-    cat = two.copy()
-    before = cat.copy()
-    out = quiet_locate(cat, ds)
-    assert cat == before
-    assert [len(e.origins) for e in out] == [len(e.origins) + 1 for e in cat]
-    tables = T.to_tables(cat)
-    frames = copy.deepcopy(tables.as_dict())
-    quiet_locate(tables, ds)
-    for name, df in tables.as_dict().items():
-        pd.testing.assert_frame_equal(df, frames[name])
-
-
-def test_parameters_fail_before_the_catalog_is_read(synthetic):
-    """Parameter errors come before the catalog is read (the
-    sentinel itself fails when read)."""
-    ds = synthetic
-    cat = Unreadable()
-    with pytest.raises(AssertionError, match="was read"):
-        nll.locate(cat, ds.inventory, ds.model, **KW)
-    for kwargs in (
-        {"pick_uncertainty": math.inf},
-        {"pick_uncertainty": -1.0},
-        {"min_picks": -1},
-        {"settings": {"method": "nope"}},
-        {"settings": {"projection": "TRANS NONSENSE"}},
-    ):
-        with pytest.raises(ValueError):
-            nll.locate(cat, ds.inventory, ds.model, **kwargs)
-    with pytest.raises(ValueError, match="velocity_model: give one, or grids"):
-        nll.locate(cat, ds.inventory)
-
-
-def test_events_and_picks_without_ids(synthetic, two):
-    """
-    An event without a resource id gets the content id of the event tables
-    (its random stream follows its picks, not its position or id), and
-    arrivals of picks without ids link to the ids the tables gave them.
-    """
-    ds = synthetic
-    cat = two.copy()
-    cat[0].resource_id = None
-    for pick in cat[1].picks:
-        pick.resource_id = None
-    out = quiet_locate(cat, ds)
-    assert str(out[0].resource_id).startswith("smi:local/seis/tables/event/")
-    for event in out:
-        ids = {str(p.resource_id) for p in event.picks}
-        arrivals = event.preferred_origin().arrivals
-        assert arrivals and all(str(a.pick_id) in ids for a in arrivals)
-    # the input keeps its missing ids
-    assert cat[0].resource_id is None or str(cat[0].resource_id) in ("", "None")
-    # position-independent: alone or after another event, the same result,
-    # errors and ellipsoid (from the random stream) included
-    alone = quiet_locate(Catalog([cat[0]]), ds)
-    swapped = quiet_locate(Catalog([cat[1], cat[0]]), ds)
-    for other in (alone[0], swapped[1]):
-        a, b = other.preferred_origin(), out[0].preferred_origin()
-        assert hypocentre(a) == hypocentre(b)
-        assert errors(a) == errors(b)
-    # the stream comes from the picks, not from any id: named, the event
-    # gives the same errors
-    named = cat[0].copy()
-    named.resource_id = "smi:local/named"
-    on_name = quiet_locate(Catalog([named]), ds)[0].preferred_origin()
-    assert hypocentre(on_name) == hypocentre(out[0].preferred_origin())
-    assert errors(on_name) == errors(out[0].preferred_origin())
 
 
 def test_duplicate_picks_and_missing_stations_are_named(synthetic, two):
@@ -416,46 +335,6 @@ def test_repeated_pick_ids_keep_the_event(synthetic, two):
     assert hypocentre(out[0].preferred_origin()) == hypocentre(
         quiet_locate(clean, ds)[0].preferred_origin()
     )
-
-
-def test_search_info_is_a_text_column(synthetic, two):
-    """``search_info`` follows seis's text-column convention: a pyarrow
-    string array, one entry per event."""
-    import pyarrow as pa
-
-    ds = synthetic
-    _, res = with_arrays(quiet_locate, two, ds)
-    info = res["search_info"]
-    assert isinstance(info, pa.Array) and pa.types.is_large_string(info.type)
-    assert len(info) == len(res["status"]) == 2
-    text = pd.array(info, dtype="str")
-    assert all(t.startswith("OCTREE nInitial") for t in text)
-    assert info[0].as_py() == text[0] == info.to_pylist()[0]
-
-
-@pytest.mark.parametrize("n_samples", [200, 0])
-def test_search_info_is_in_metres(synthetic, two, n_samples):
-    """The lengths of ``search_info`` are m and m³: the sides of the smallest
-    cell are the search volume's over the first cells and a power of 2, and the
-    integrals over the volume are those of a normal distribution with the
-    location's own covariance and largest probability, to its shape."""
-    grid = ([41, 41, 21], [-20000.0, -20000.0, 0.0], [1000.0] * 3)
-    kw = dict(settings={"num_scatter": n_samples, "search_grid": grid})
-    _, res = with_arrays(quiet_locate, two, synthetic, **kw)
-    first = np.array([40000.0, 40000.0, 20000.0]) / nll.SETTINGS["init_num_cells"]
-    for k, text in enumerate(res["search_info"].to_pylist()):
-        fields = text.split()
-        info = dict(zip(fields[1::2], fields[2::2], strict=True))
-        smallest = np.array([float(v) for v in info["smallestNodeSide"].split("/")])
-        halvings = np.log2(first / smallest)
-        np.testing.assert_allclose(halvings, np.round(halvings[0]), atol=1e-6)
-        integral = float(info["oct_tree_integral"])
-        assert integral * res["prob_max"][k] == pytest.approx(1.0, rel=1e-5)
-        normal = np.sqrt((2 * np.pi) ** 3 * np.linalg.det(res["covariance"][k]))
-        assert 0.4 * normal < integral < 1.5 * normal
-        assert ("scatter_volume" in info) == (n_samples > 0)
-        if n_samples:
-            assert float(info["scatter_volume"]) == pytest.approx(integral, rel=0.05)
 
 
 def new_origin_times(out, res, positions) -> None:
@@ -578,26 +457,9 @@ def test_each_uncertainty_bound_is_checked(synthetic, two, errors):
     bad = cat[0].picks[0]
     bad.time_errors = errors
     with pytest.warns(PickSkippedWarning, match="infinite or negative"):
-        out = nll.locate(cat, ds.inventory, ds.model, **KW)
+        out = nll.locate(cat, ds.inventory, ds.model, **KW).catalog
     used = {str(a.pick_id) for a in out[0].preferred_origin().arrivals}
     assert str(bad.resource_id) not in used
-
-
-def test_shared_pick_without_id(synthetic, two):
-    """Arrivals of a Pick object without an id that two events share link
-    to the id the Pick carries in each output event; the input's Pick keeps
-    no id."""
-    ds = synthetic
-    cat = two.copy()
-    shared = cat[0].picks[0]
-    shared.resource_id = None
-    cat[1].picks.append(shared)
-    out = quiet_locate(cat, ds)
-    assert shared.resource_id is None
-    for event in out:
-        ids = {str(p.resource_id) for p in event.picks}
-        arrivals = event.preferred_origin().arrivals
-        assert all(str(a.pick_id) in ids for a in arrivals)
 
 
 def _corrections(cat) -> pd.DataFrame:
@@ -651,7 +513,7 @@ def test_a_station_without_coordinates_is_left_out(synthetic, two, column, value
     def locate(cat, stations, missing):
         with warnings.catch_warnings(record=True) as record:
             warnings.simplefilter("always")
-            out = nll.locate(cat, stations, ds.model, **KW)
+            out = nll.locate(cat, stations, ds.model, **KW).catalog
         assert [w.category for w in record] == [MissingStationWarning] * missing
         origins = [e.preferred_origin() for e in out]
         return [(hypocentre(o), errors(o)) for o in origins]
@@ -677,7 +539,7 @@ def test_a_delay_of_p_is_for_every_name_of_p(synthetic, two, name, own_grid):
 
     def corrections(tables, grids):
         kw = dict(grids=grids, delays=[(code, "P", 0.3)])
-        return _corrections(nll.locate(tables, ds.inventory, **kw))
+        return _corrections(nll.locate(tables, ds.inventory, **kw).catalog)
 
     want = corrections(tables, grids)
     got = corrections(named, own if own_grid else grids)
@@ -741,7 +603,7 @@ def test_a_depth_at_the_top_of_the_search_has_a_comment(synthetic, locate):
     assert depth.min() < top - 1500.0 and depth.max() > top + 1500.0
     grid = ((101, 101, 21), (-50000.0, -50000.0, top), (1000.0, 1000.0, 1000.0))
     two = T.to_tables(ds.catalog).select(depth.index)
-    out = locate(two, ds.inventory, ds.model, settings={"search_grid": grid})
+    out = locate(two, ds.inventory, ds.model, settings={"search_grid": grid}).catalog
     origins = out.origins.query("preferred").set_index("event_id")
     said = {
         e: any(TOP in c for c in comments)
@@ -768,7 +630,7 @@ def test_a_resolved_depth_near_the_top_has_no_comment(synthetic):
                 ds.model,
                 model_uncertainty=(0.0, 0.03, 0.03),
                 settings={"search_grid": grid},
-            )
+            ).catalog
             o = out.origins.query("preferred").iloc[0]
             said.append((above, TOP in o["comments"][0]))
             assert above < 0.0 or o["depth_uncertainty"] < 500.0
@@ -791,7 +653,7 @@ def test_the_comment_is_the_newest_runs(synthetic, two):
     tables = tables.replace(
         events=tables.events.assign(comments=[("mine", "NonLinLoc: fine"), ()])
     )
-    for kind in (tables, T.to_catalog(tables), T.to_pydantic(tables)):
+    for kind in (tables, T.to_catalog(tables)):
 
         def texts(cat):
             return [list(c) for c in T.to_tables(cat).events["comments"]]

@@ -83,7 +83,6 @@ pub(crate) fn svd(a: &[[f64; 4]], n: usize) -> Svd {
 
 /// Error estimates of a solution (the `done` branch of `hysol`).
 pub(crate) struct Errors {
-    pub covariance: [[f64; 4]; 4],
     /// Principal standard errors (km), decreasing.
     pub axis_length: [f64; 3],
     /// Azimuth (degrees) of each principal error.
@@ -101,8 +100,6 @@ pub(crate) struct Step {
     /// Number of singular values above the cutoff.
     pub nfree: usize,
     pub singular_values: [f64; 4],
-    /// Diagonal of `U U^T` for each reading.
-    pub importance: Vec<f64>,
     pub errors: Option<Errors>,
 }
 
@@ -110,7 +107,7 @@ pub(crate) struct Step {
 pub(crate) struct SolveParams {
     pub eigtol: f64,
     pub damp: f64,
-    /// Whether to compute importances and error estimates.
+    /// Whether to compute error estimates.
     pub final_step: bool,
     /// Variance of the arrival times, `ERR^2 + ERC * RMS^2`.
     pub sigma_sq: f64,
@@ -139,15 +136,9 @@ pub(crate) fn hysol(a: &[[f64; 4]], rhs: &[f64], n: usize, p: &SolveParams) -> S
             y,
             nfree,
             singular_values,
-            importance: Vec::new(),
             errors: None,
         };
     }
-    let importance = dec
-        .u
-        .iter()
-        .map(|row| row[..n].iter().map(|x| x * x).sum())
-        .collect();
     let tol_sq = p.eigtol * p.eigtol;
     let mut cov = [[0.0; 4]; 4];
     for i in 0..4 {
@@ -173,22 +164,20 @@ pub(crate) fn hysol(a: &[[f64; 4]], rhs: &[f64], n: usize, p: &SolveParams) -> S
         .iter()
         .flatten()
         .all(|c| c.is_finite())
-        .then(|| ellipsoid(cov, &svd(&spatial, 3)))
+        .then(|| ellipsoid(&svd(&spatial, 3)))
         .filter(|e| e.erh.is_finite() && e.erz.is_finite());
     Step {
         y,
         nfree,
         singular_values,
-        importance,
         errors,
     }
 }
 
-/// The errors of the covariance `cov` (finite) from the singular value
-/// decomposition `ell` of its spatial part.
-fn ellipsoid(cov: [[f64; 4]; 4], ell: &Svd) -> Errors {
+/// The errors from the singular value decomposition `ell` of the spatial part
+/// of the covariance (finite).
+fn ellipsoid(ell: &Svd) -> Errors {
     let mut errors = Errors {
-        covariance: cov,
         axis_length: [0.0; 3],
         axis_azimuth: [0.0; 3],
         axis_dip: [0.0; 3],
@@ -297,9 +286,6 @@ mod tests {
         let flat: Vec<Vec<f64>> = a.iter().map(|r| [&r[..], &[0.0]].concat()).collect();
         assert!(hysol(&rows(&flat), &rhs, 4, &p).errors.is_none());
         // Depth is not solved for: its variance is the 999 placeholder.
-        assert_eq!(e.covariance[3][3], 999.0);
         assert!((e.erz - 999f64.sqrt()).abs() < 1e-9);
-        let imp: f64 = step.importance.iter().sum();
-        assert!((imp - 3.0).abs() < 1e-9);
     }
 }

@@ -20,22 +20,17 @@ import pandas as pd
 
 def id_string(resource_id) -> str:
     """
-    The id string of a str, an ObsPy or a pydantic resource
-    identifier (whose ``str()`` is a repr, never the id); ``""`` for None;
-    ``str()`` of anything else (e.g. an integer event number).
+    The id string of a str or a resource identifier (ObsPy's, or one from a cell
+    of the tables); ``""`` for None; ``str()`` of anything else (e.g. an integer
+    event number).
     """
-    if resource_id is None:
-        return ""
-    if isinstance(resource_id, str):
-        return resource_id
-    return str(getattr(resource_id, "id", resource_id))
+    return "" if resource_id is None else str(resource_id)
 
 
 def id_strings(values: pd.Series) -> pd.Series:
     """
     A column of ids as text: a str column as ``astype(str)`` gives it, any
-    other column through `id_string()` per value (``astype(str)`` of
-    a pydantic id is its repr, ``"id='smi:...'"``).
+    other column through `id_string()` per value.
     """
     if isinstance(values.dtype, pd.StringDtype) or (
         pd.api.types.infer_dtype(values, skipna=False) == "string"
@@ -63,38 +58,11 @@ def isin(values, allowed) -> np.ndarray:
     return np.fromiter((v in allowed for v in values), bool, len(values))
 
 
-#: The modules whose pydantic event classes seis reads: its own and
-#: obsplus's, the same classes by name.
-PYDANTIC_SCHEMAS = ("seis.core._pydantic", "obsplus.events.schema")
-
-
-def pydantic_schema(like=None):
-    """
-    The module of pydantic event classes: that of ``like`` when it is a
-    pydantic Catalog or Event (obsplus's for an obsplus object), else seis's,
-    imported on first use.
-    """
-    for name in PYDANTIC_SCHEMAS:
-        if _of_schema(like, name, ("Catalog", "Event")):
-            return sys.modules[name]
-    import seis.core._pydantic as sc
-
-    return sc
-
-
-def _of_schema(obj, module: str, names: tuple) -> bool:
+def _of_module(obj, module: str, names: tuple) -> bool:
     # (No object of a module exists before it is imported; while another thread
     # imports it, its classes may not be there yet.)
     sc = sys.modules.get(module)
     return isinstance(obj, tuple(getattr(sc, n) for n in names if hasattr(sc, n)))
-
-
-def is_pydantic(obj, *names: str) -> bool:
-    """
-    Whether ``obj`` is a pydantic object, seis's or obsplus's, of one of the
-    classes ``names``. Imports neither.
-    """
-    return any(_of_schema(obj, name, names) for name in PYDANTIC_SCHEMAS)
 
 
 def is_obspy(obj, *names: str) -> bool:
@@ -102,7 +70,7 @@ def is_obspy(obj, *names: str) -> bool:
     Whether ``obj`` is an object of one of ObsPy's event classes ``names``.
     Does not import ObsPy.
     """
-    return _of_schema(obj, "obspy.core.event", names)
+    return _of_module(obj, "obspy.core.event", names)
 
 
 def is_path(obj) -> bool:
@@ -110,28 +78,20 @@ def is_path(obj) -> bool:
     return isinstance(obj, str | os.PathLike)
 
 
-def is_event(obj) -> bool:
-    """Whether ``obj`` is one event (not a catalog), ObsPy's or pydantic."""
-    return is_obspy(obj, "Event") or is_pydantic(obj, "Event")
-
-
 def is_inventory(obj, *names: str) -> bool:
     """
     Whether ``obj`` is an ObsPy Inventory, or one of ObsPy's inventory classes
     ``names``. Does not import ObsPy.
     """
-    return _of_schema(obj, "obspy.core.inventory", names or ("Inventory",))
+    return _of_module(obj, "obspy.core.inventory", names or ("Inventory",))
 
 
 __all__ = [
     "id_string",
     "id_strings",
-    "is_event",
     "is_inventory",
     "is_obspy",
     "is_path",
-    "is_pydantic",
     "isin",
     "keys",
-    "pydantic_schema",
 ]

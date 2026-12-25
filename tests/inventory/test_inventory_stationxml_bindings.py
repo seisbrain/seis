@@ -25,7 +25,6 @@ from stationxml_helpers import (
 )
 
 import seis
-from seis.io._stationxml import parse_document
 
 
 def address(b: bytes) -> int:
@@ -61,7 +60,7 @@ def test_the_input_is_read_in_place():
 
 
 def test_columns_and_results_are_moved_out_of_rust():
-    doc = parse_document(example())
+    doc = sx.parse(example())
     cols = doc.columns()
     numeric = [
         v
@@ -84,7 +83,7 @@ def test_channel_indices_are_read_with_their_strides():
         channel("HH" + c, inner=RESPONSE.replace("10000", str(v)))
         for c, v in zip("ZNE", (1, 2, 3), strict=True)
     )
-    doc = parse_document(document(network("XX", station("AAA", channels))))
+    doc = sx.parse(document(network("XX", station("AAA", channels))))
     idx = np.array([1, 0, 2], dtype=np.int64)[::-1]
     assert not idx.flags.c_contiguous
     assert doc.response_columns(idx)["sensitivity"].tolist() == [3.0, 1.0, 2.0]
@@ -98,54 +97,68 @@ def test_channel_indices_are_read_with_their_strides():
         (lambda d: d.sensitivity(7), "channel index 7"),
         (lambda d: d.response_columns(np.array([3])), r"XX\.AAA\.\.LHZ: no response"),
         (lambda d: d.response_columns(np.array([-2])), "channel index -2"),
-        (lambda d: d.resolve_times([None]), "1 values for 0 dates"),
     ],
 )
 def test_bad_arguments(call, match):
     with pytest.raises(ValueError, match=match):
-        call(parse_document(example()))
+        call(sx.parse(example()))
 
 
-def test_lookups_need_resolved_dates():
-    doc = sx.parse(document(network("A", station("S", channel(start="2010-001")))))
-    assert doc.time_texts() == ["2010-001"]
-    with pytest.raises(ValueError, match="not resolved"):
-        doc.lookup(["A.S..HHZ"])
-    doc.resolve_times([None])
-    assert doc.columns()["channels"]["start"] == [None]
+def read_date(text: str) -> tuple[int | None, bool]:
+    """The start of a channel of ``startDate`` ``text``, and whether it is
+    noted."""
+    doc = sx.parse(document(network("A", station("S", channel(start=text)))))
+    noted = doc.noted()
+    assert noted in ([], [("startDate", text, "S.00.HHZ")])
+    return doc.columns()["channels"]["start"][0], bool(noted)
 
 
-DATES = [
-    "2010-01-01", "2010-01-01T00:00:00", "2010-01-01T12:34:56.789Z",
-    "2010-01-01T23:59:59.9999995", "2010-01-01T23:59:59.1234565",
-    "1969-12-31T23:59:59.5", "1600-02-29T00:00:00", "2599-12-31T23:59:59.999999",
-    "0001-01-01T00:00:00", "9999-12-31T23:59:59.999999999", "2010-02-30",
-    "2010-1-1", " 2010-01-01", "2010-01-01T24:00:00", "2010-001", "20100101",
-    "2010-01-01T00:00", "2010-01-01T00:00:00+01:00", "2010-01-01t00:00:00",
-    "2010-01-01T00:00:60", "",
-]  # fmt: skip
-
-
-@pytest.mark.parametrize("text", DATES)
+@pytest.mark.parametrize(
+    "text",
+    [
+        "2010-01-01", " 2010-01-01", "2010-01-01T00:00:00", "2010-01-01T12:34:56.789Z",
+        "2010-01-01T23:59:59.9999995", "2010-01-01T23:59:59.1234565",
+        "1969-12-31T23:59:59.5", "1600-02-29T00:00:00", "2599-12-31T23:59:59.999999",
+        "2010-01-01T00:00:00+01:00", "2010-01-01T00:00:00.5-23:59",
+        "0001-01-01T00:00:00", "0001-01-01T00:00:00+00:01",
+        "9999-12-31T23:59:59.9999994", "9999-12-31T23:59:59.9999999Z",
+        "2010-02-30", "2010-01-01T24:00:00", "2010-01-01T00:00:60", "garbage", "",
+    ],
+)  # fmt: skip
 def test_dates_like_utcdatetime(text):
-    # Dates converted in Rust, and those left to `text_ns`, are those
-    # UTCDateTime converts to the same nanoseconds.
-    doc = parse_document(document(network("A", station("S", channel(start=text)))))
-    assert doc.columns()["channels"]["start"][0] == utc_ns(text)
+    ns, noted = read_date(text)
+    assert ns == utc_ns(text) and noted == (ns is None)
 
 
-# Seconds of 0001-01-01 and 9999-12-31T23:59:59.
+@pytest.mark.parametrize(
+    "text",
+    [
+        "2010-001", "2010-W01-5", "20100101", "2010-1-1", "2010-01-01 00:00:00",
+        "2010-01-01T00:00", "2010-01-01T00:00:00+0100",
+    ],
+)  # fmt: skip
+def test_dates_that_only_obspy_reads(text):
+    assert utc_ns(text) is not None
+    assert read_date(text) == (None, True)
+
+
+# Seconds of 0001-01-02 and 9999-12-30T23:59:59. (Where the zone leads out of the
+# years 1 to 9999, ObsPy reads it as digits of the second.)
 @given(
-    st.integers(-62_135_596_800, 253_402_300_799),
-    st.integers(0, 999_999_999),
-    st.booleans(),
+    st.integers(-62_135_510_400, 253_402_214_399),
+    st.one_of(st.just(""), st.from_regex(r"\.[0-9]{1,12}", fullmatch=True)),
+    st.one_of(
+        st.sampled_from(["", "Z", "+00:00"]),
+        st.from_regex(r"[+-]([01][0-9]|2[0-3]):[0-5][0-9]", fullmatch=True),
+    ),
 )
-@settings(max_examples=300, deadline=None)
-def test_generated_dates_like_utcdatetime(seconds, nanos, zulu):
+@settings(max_examples=1000, deadline=None)
+@with_example(0, ".0000005", "+01:00")
+@with_example(1, ".1234565", "-14:00")
+def test_generated_dates_like_utcdatetime(seconds, decimals, zone):
     t = UTCDateTime(ns=seconds * 10**9)
-    text = t.strftime("%Y-%m-%dT%H:%M:%S") + f".{nanos:09d}".rstrip("0") + "Z" * zulu
-    doc = parse_document(document(network("A", station("S", channel(start=text)))))
-    assert doc.columns()["channels"]["start"][0] == utc_ns(text)
+    text = t.strftime("%Y-%m-%dT%H:%M:%S") + decimals + zone
+    assert read_date(text)[0] == utc_ns(text)
 
 
 # --------------------------------------------------------------------------
@@ -189,11 +202,11 @@ def broken_documents(draw):
 def test_fuzz_parse(data):
     # A ValueError or a document, never a crash.
     try:
-        doc = parse_document(data)
+        doc = sx.parse(data)
     except ValueError:
         return
     doc.columns()
-    again = parse_document(doc.write())
+    again = sx.parse(doc.write())
     assert again.write() == doc.write()
 
 
@@ -229,7 +242,7 @@ def test_fuzz_reaches_the_success_path():
         piece = PIECES[int(rng.integers(0, len(PIECES)))]
         data = (base[:i] + piece + base[i + int(rng.integers(0, 3)) :]).encode()
         try:
-            parse_document(data)
+            sx.parse(data)
             read += 1
         except ValueError:
             failed += 1

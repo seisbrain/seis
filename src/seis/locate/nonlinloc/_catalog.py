@@ -2,8 +2,7 @@
 The catalog side of `seis.locate.nonlinloc.locate()`: the picks of event
 tables (`seis.core.tables`) in, origin and arrival rows of the
 results out. Catalogs are read and results returned through the shared
-event tables, so ObsPy and pydantic catalogs and event tables are
-all accepted.
+event tables, so ObsPy catalogs and event tables are both accepted.
 """
 
 from __future__ import annotations
@@ -35,11 +34,10 @@ def collect(tables: T.EventTables, stations: StationsLike, uncertainty: float):
     """
     The first usable P and S pick of each station of the events of
     ``tables`` (`seis.core.select.located_picks()` and
-    `seis.core.select.first_picks()`, which name the others in
-    warnings), in event order and, within an event, in pick order, with
-    ``label`` (the grid label of its receiver, so a pick keeps its own
-    codes) and ``error`` (s): the pick's uncertainty as one standard
-    deviation when above 0, ``uncertainty`` when missing or 0.
+    `seis.core.select.first_picks()`), in event order and, within an event,
+    in pick order, with ``label`` (the grid label of its receiver, so a pick
+    keeps its own codes) and ``error`` (s): the pick's uncertainty as one
+    standard deviation when above 0, ``uncertainty`` when missing or 0.
     Also returns the stations of the grids: a channel table with one row
     per label, the receiver of the label's first pick listed first
     (`grid_stations()`).

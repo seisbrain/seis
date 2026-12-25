@@ -19,9 +19,8 @@ from obspy.core.event import Origin, ResourceIdentifier
 from shared import make_synthetic, station_table
 
 from seis import Inventory
-from seis.core import to_catalog
-from seis.core._relative import events_table
-from seis.core.tables import to_pydantic, to_tables
+from seis.core import select, to_catalog
+from seis.core.tables import to_tables
 from seis.locate import catalog_differential_times
 from seis.locate.growclust import relocate
 from seis.warnings import (
@@ -81,7 +80,7 @@ def test_reference_origin_is_the_events_own(dataset, dts, clean):
     to the other event's origin, which the port used before)."""
     cat = to_catalog(dataset.catalog)
     cat[1].preferred_origin_id = cat[2].origins[0].resource_id
-    ev = events_table(cat)
+    ev = select.reference_origins(to_tables(cat))
     own = cat[1].origins[-1]
     assert (ev["latitude"][1], ev["depth"][1]) == (own.latitude, own.depth)
     rows, _ = run(cat, dataset, dts)
@@ -93,29 +92,23 @@ def test_reference_origin_is_the_events_own(dataset, dts, clean):
     assert run(cat, dataset, dts)[0] == clean[0]
 
 
-def test_events_without_ids_and_repeated_events(dataset):
-    """Events without a resource id get one from their content and repeated
-    events ``x#2``, as the differential times name them (before: a
-    ``ValueError`` "event_id values must be unique")."""
+def test_repeated_events(dataset):
+    """A repeated event is ``x#2``, as the differential times name it (before:
+    a ``ValueError`` "event_id values must be unique")."""
     cat = to_catalog(dataset.catalog)
-    cat[0].resource_id = None
-    cat[1].resource_id = None
     cat.append(cat[2].copy())
     dts = catalog_differential_times(cat).assign(cc=1.0)
-    ids = events_table(cat)["event_id"]
+    ids = to_tables(cat).events["event_id"]
     assert ids.is_unique and ids[12] == f"{cat[2].resource_id}#2"
     assert {*dts["event_id_1"], *dts["event_id_2"]} <= set(ids)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         out = relocate(
             cat, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
-        )
+        ).catalog
     assert all(len(e.origins) == 2 for e in out)
-    # Id-less output events carry the tables' ids, a repeated event keeps its
-    # own; the input is not changed.
     assert [str(e.resource_id) for e in out[:12]] == list(ids[:12])
-    assert out[12].resource_id == cat[2].resource_id
-    assert cat[0].resource_id is None
+    assert out[12].resource_id == cat[2].resource_id  # (its own)
 
 
 def test_an_event_without_an_origin_time_is_left_out(dataset, dts):
@@ -125,7 +118,7 @@ def test_an_event_without_an_origin_time_is_left_out(dataset, dts):
     with pytest.warns(EventSkippedWarning, match="1 event"):
         out = relocate(
             cat, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
-        )
+        ).catalog
     assert len(out[1].origins) == 1 and out[1].origins[0].time.year == 1500
     assert all(len(e.origins) == 2 for k, e in enumerate(out) if k != 1)
 
@@ -190,7 +183,7 @@ def test_results_reach_the_events_of_a_mapping_of_tables(dataset, dts, dropped):
     for given in (mapping, {"origins": tables.origins}):
         out = relocate(
             given, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
-        )
+        ).catalog
         assert out.origins["method_id"].str.endswith("growclust").sum() == 12
 
 
@@ -219,8 +212,8 @@ def test_a_mapping_of_tables_keeps_its_picks(dataset, dts):
     given = dict(tables.as_dict(), arrivals=arrivals, amplitudes=amplitudes)
     tables = to_tables(given)
     args = (dataset.inventory, dataset.model)
-    want = relocate(tables, *args, differential_times=dts, **SHIFTS)
-    got = relocate(tables.as_dict(), *args, differential_times=dts, **SHIFTS)
+    want = relocate(tables, *args, differential_times=dts, **SHIFTS).catalog
+    got = relocate(tables.as_dict(), *args, differential_times=dts, **SHIFTS).catalog
     for name in ("picks", "arrivals", "amplitudes"):
         assert len(getattr(tables, name)), name
         for out in (got, want):
@@ -290,13 +283,13 @@ def test_correlations(dataset, dts, clean):
     assert rows(none.iloc[:0]) == [None] * len(dataset.catalog)
 
 
-def test_events_table_keeps_nanoseconds(dataset):
+def test_times_keep_their_nanoseconds(dataset):
     """Times are exact to the ns also when an event has none (before: a
     float column, rounded to about 0.1 us)."""
     cat = to_catalog(dataset.catalog)
     cat[3].origins = []
     cat[3].preferred_origin_id = None
-    ev = events_table(cat)
+    ev = select.reference_origins(to_tables(cat))
     assert pd.isna(ev["time"][3]) and ev["time"].dtype == "datetime64[ns]"
     for k in (0, 1, 2, 4):
         assert ev["time"][k].value == cat[k].preferred_origin().time.ns
@@ -311,7 +304,7 @@ def test_new_origins(dataset, dts):
         dataset.model,
         differential_times=dts,
         **SHIFTS,
-    )
+    ).catalog
     o = out[0].preferred_origin()
     assert str(o.resource_id).startswith("smi:local/seis/growclust/origin/")
     assert o.method_id == ResourceIdentifier("smi:local/seis/method/growclust")
@@ -325,7 +318,7 @@ def test_new_origins(dataset, dts):
         differential_times=dts,
         n_bootstrap=4,
         **SHIFTS,
-    )
+    ).catalog
     o = boot[0].preferred_origin()
     assert o.origin_uncertainty.preferred_description == "horizontal uncertainty"
     assert o.origin_uncertainty.horizontal_uncertainty > 0
@@ -333,9 +326,9 @@ def test_new_origins(dataset, dts):
 
 
 def test_ids_in_any_form(dataset, dts, clean):
-    """The ids of the differential times as pydantic resource ids, and text as
+    """The ids of the differential times as ObsPy's resource ids, and text as
     pyarrow large_string (the binding text convention)."""
-    objects = [e.resource_id for e in to_pydantic(dataset.catalog).events]
+    objects = [e.resource_id for e in dataset.catalog.events]
     names = to_tables(dataset.catalog).events["event_id"]
     to_rid = dict(zip(names, objects, strict=True))
     assert not any(isinstance(rid, str) for rid in to_rid.values())
@@ -580,7 +573,7 @@ def test_every_differential_time_of_a_cluster_counts(dataset, dts):
         dataset.model,
         differential_times=dts.assign(cc=0.9),
         **SHIFTS,
-    )
+    ).catalog
     new = out.origins[out.origins["preferred"]]
     assert new["cluster_size"].eq(12).all()
     for phase, column in (("P", "n_dt_p"), ("S", "n_dt_s")):
@@ -606,7 +599,9 @@ def test_relocated_origins_carry_the_arrivals(dataset, dts):
     import seis.source.hash as hash
     from seis.core.select import phase_picks
 
-    located = to_catalog(hypo.locate(dataset.catalog, dataset.inventory, dataset.model))
+    located = to_catalog(
+        hypo.locate(dataset.catalog, dataset.inventory, dataset.model).catalog
+    )
     for event in located:
         for pick in event.picks:  # phases only from the arrivals
             pick.phase_hint = None
@@ -620,7 +615,7 @@ def test_relocated_origins_carry_the_arrivals(dataset, dts):
         warnings.simplefilter("ignore", EventSkippedWarning)
         out = relocate(
             located, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
-        )
+        ).catalog
     assert check_carried_arrivals(located, out, dataset.inventory) == len(out)
     assert out[0].preferred_origin().arrivals[-1].phase == twin.phase
     picks = phase_picks(to_tables(out))
@@ -634,7 +629,7 @@ def test_relocated_origins_carry_the_arrivals(dataset, dts):
         differential_times=dts,
         n_bootstrap=5,
         **SHIFTS,
-    )
+    ).catalog
     origin = boot[0].preferred_origin()
     assert origin.depth_errors.uncertainty > 0
     assert origin.depth_errors.confidence_level == 50.0
@@ -659,7 +654,7 @@ def test_picks_a_locator_rejected_do_not_hold_events_back():
     late[np.random.default_rng(0).choice(len(late), 30, replace=False)] = 3.0
     time = tables.picks["time"] + pd.to_timedelta(late, "s")
     tables = tables.replace(picks=tables.picks.assign(time=time))
-    located = hypo.locate(tables, data.inventory, data.model)
+    located = hypo.locate(tables, data.inventory, data.model).catalog
     assert (located.arrivals["time_weight"] == 0.0).sum() == 30
     out = relocate(
         located,
@@ -667,5 +662,5 @@ def test_picks_a_locator_rejected_do_not_hold_events_back():
         data.model,
         differential_times=catalog_differential_times(located),
         fill_cc=1.0,
-    )
+    ).catalog
     assert out.origins["method_id"].str.endswith("growclust").sum() >= 29

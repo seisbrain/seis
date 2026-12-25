@@ -4,11 +4,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use seis_core::text::{
-    BOM,
-    fixed::{constant, items, records},
-    lines,
-};
+use seis_core::text::fixed::{constant, items, records};
 
 use super::fortran::{
     check_format, date_fields, f_fit, f_sep, fixed_int, fixed_real, id_field, parse_int,
@@ -276,7 +272,6 @@ impl StationList {
         Stations {
             lat: (&self.lat[..]).into(),
             lon: (&self.lon[..]).into(),
-            elev: (&self.elev[..]).into(),
         }
     }
 
@@ -524,10 +519,7 @@ impl<'a> Resolver<'a> {
 }
 
 impl XcorData {
-    /// Resolve event IDs and station names to indices. With [`parse_xcor`]
-    /// this is the in-memory form of [`read_xcor`], kept for data built in
-    /// memory, for [`format_xcor`] round trips and as the reference that
-    /// tests and the fuzz target compare [`read_xcor`] with.
+    /// Resolve event IDs and station names to indices.
     pub fn resolve(&self, events: &EventList, stations: &StationList) -> Result<DiffTimeArrays> {
         let r = Resolver::new(events, stations)?;
         let mut out = DiffTimeArrays::with_capacity(self.dt.len());
@@ -626,8 +618,7 @@ impl XcorScanner {
 
 /// Parse a dt.cc file: `# id1 id2 [otc]` pair lines followed by
 /// `sta dt rxcor phase` lines. Phases other than `S`/`s` are P, as in the
-/// original. The driver reads dt.cc with [`read_xcor`] instead; see
-/// [`XcorData::resolve`] for the uses of this form.
+/// original.
 pub fn parse_xcor(text: &str, path: &str) -> Result<XcorData> {
     let mut x = XcorData::default();
     let mut scan = XcorScanner::default();
@@ -643,83 +634,6 @@ pub fn parse_xcor(text: &str, path: &str) -> Result<XcorData> {
         }
     }
     Ok(x)
-}
-
-/// [`parse_xcor`] then [`XcorData::resolve`] in one pass over `reader`,
-/// without holding the file or the station names in memory (a file with
-/// lone CR line endings is held whole). The bytes are decoded as by
-/// [`super::read_text`]. Errors are those of reading the
-/// whole text and then the two steps: a read error, else the first parse
-/// error, else the first resolution error. `path` names the file in all
-/// errors.
-pub fn read_xcor(
-    reader: impl std::io::BufRead,
-    path: &str,
-    events: &EventList,
-    stations: &StationList,
-) -> Result<DiffTimeArrays> {
-    scan_xcor(reader, std::path::Path::new(path), path, events, stations)?
-}
-
-/// [`read_xcor`] with the read and parse errors (outer) apart from the
-/// resolution errors (inner). Read errors name `file`, parse errors `name`.
-pub(super) fn scan_xcor(
-    mut reader: impl std::io::BufRead,
-    file: &std::path::Path,
-    name: &str,
-    events: &EventList,
-    stations: &StationList,
-) -> Result<Result<DiffTimeArrays>> {
-    // Read errors take precedence over parse errors, which take precedence
-    // over resolution errors: after a parse error the rest is only read.
-    let resolver = Resolver::new(events, stations);
-    let mut unresolved: Option<GrowClustError> = None;
-    let mut unparsed: Option<GrowClustError> = None;
-    let mut out = DiffTimeArrays::default();
-    let mut scan = XcorScanner::default();
-    let mut buf = Vec::new();
-    let mut ln = 0;
-    loop {
-        buf.clear();
-        // (a piece ends at a \n, so it never splits a \r\n)
-        let n = reader
-            .read_until(b'\n', &mut buf)
-            .map_err(|e| GrowClustError::io(file, e))?;
-        if n == 0 {
-            break;
-        }
-        if unparsed.is_some() {
-            continue;
-        }
-        let bytes = match buf.strip_prefix(BOM) {
-            Some(rest) if ln == 0 => rest,
-            _ => &buf,
-        };
-        for line in lines(&String::from_utf8_lossy(bytes)) {
-            ln += 1;
-            match scan.line(line, ln, name) {
-                Err(e) => {
-                    unparsed = Some(e);
-                    break;
-                }
-                Ok(Some(o)) => {
-                    if let (Ok(r), None) = (&resolver, &unresolved)
-                        && let Err(e) = r.push(&o, &mut out)
-                    {
-                        unresolved = Some(e);
-                    }
-                }
-                Ok(None) => {}
-            }
-        }
-    }
-    if let Some(e) = unparsed {
-        return Err(e);
-    }
-    Ok(match (resolver, unresolved) {
-        (Err(e), _) | (Ok(_), Some(e)) => Err(e),
-        (Ok(_), None) => Ok(out),
-    })
 }
 
 /// Format differential times as dt.cc. Consecutive observations of the
@@ -750,7 +664,7 @@ pub fn format_xcor(x: &XcorData) -> String {
 /// A velocity model file (owned columns).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct VelocityModelData {
-    /// Depth (or radius) (km).
+    /// Depth (km).
     pub depth: Vec<f64>,
     /// Vp (km/s).
     pub vp: Vec<f64>,
@@ -1119,72 +1033,6 @@ mod tests {
         ] {
             assert!(parse_xcor(bad, "x").is_err(), "{bad}");
         }
-    }
-
-    #[test]
-    fn streamed_xcor_matches_parse_and_resolve() {
-        let st = parse_station_list("PAH 39.7 -119.4\nSRV2 39.6 -120.3\n", 1, "x").unwrap();
-        let both = |text: &[u8], ev: &EventList| {
-            let lossy = String::from_utf8_lossy(text.strip_prefix(BOM).unwrap_or(text));
-            let two = parse_xcor(&lossy, "x").and_then(|x| x.resolve(ev, &st));
-            let one = read_xcor(text, "x", ev, &st);
-            assert_eq!(format!("{one:?}"), format!("{two:?}"), "{lossy:?}");
-        };
-        let mut dup = events();
-        dup.id[1] = dup.id[0];
-        let good: &[u8] = b"#   956586   17  0.000\r\n    PAH -0.05600 0.9300 P\r\n   SRV2 0.1 0.5 s\n\n# 17 956586\nPAH 0.2 0.8 S";
-        for text in [
-            good,
-            b"",
-            b"# 17 956586\nPAH 0.2 0.8 S\r",
-            // lone CR line endings, a byte order mark and an error in line 3
-            b"# 17 956586\rPAH 0.2 0.8 S\r\r\nSRV2 0.1 0.5 s\r",
-            b"\xEF\xBB\xBF# 17 956586\nPAH 0.2 0.8 S\n",
-            b"# 17 956586\rPAH 0.2 0.8 S\rPAH x 0.8 S\rPAH",
-            // invalid UTF-8 in a station name: an unknown station
-            b"# 17 956586\nPA\xffH 0.2 0.8 S\n",
-            // an unknown event, then a parse error: the parse error wins
-            b"# 17 5\nPAH 0.2 0.8 S\n# 1\n",
-            b"# 17 5\nPAH 0.2 0.8 S\nXYZ 0.2 0.8 S\n",
-            b"# 17 956586\nXYZ 0.2 0.8 S\n# 17 5\nPAH 0.2 0.8 S\n",
-        ] {
-            both(text, &events());
-            // duplicate event ids come after parse errors, before unknown ones
-            both(text, &dup);
-        }
-        // what the file holds, whatever its line endings
-        let n = |text: &[u8]| read_xcor(text, "x", &events(), &st).map(|d| d.dt.len());
-        assert_eq!(n(good).unwrap(), 3);
-        let cr = String::from_utf8_lossy(good)
-            .replace("\r\n", "\n")
-            .replace('\n', "\r");
-        assert_eq!(n(cr.as_bytes()).unwrap(), 3);
-        let err = n(b"# 17 956586\rPAH 0.2 0.8 S\rPAH x 0.8 S\r").unwrap_err();
-        assert!(err.to_string().contains("x:3"), "{err}");
-    }
-
-    /// A read error after a bad line is reported, as when the file is read
-    /// whole before it is parsed.
-    #[test]
-    fn streamed_xcor_read_error_beats_parse_error() {
-        struct Fail;
-        impl std::io::Read for Fail {
-            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
-                Err(std::io::Error::other("disk"))
-            }
-        }
-        let st = parse_station_list("PAH 39.7 -119.4\n", 1, "x").unwrap();
-        let reader = std::io::BufReader::new(std::io::Read::chain(&b"# 1\n"[..], Fail));
-        match read_xcor(reader, "dt.cc", &events(), &st) {
-            Err(GrowClustError::Io { path, .. }) => assert_eq!(path, std::path::Path::new("dt.cc")),
-            r => panic!("{r:?}"),
-        }
-        // without the read error, the parse error
-        let err = read_xcor(&b"# 1\n"[..], "dt.cc", &events(), &st).unwrap_err();
-        assert!(
-            matches!(err, GrowClustError::Parse { line: 1, .. }),
-            "{err}"
-        );
     }
 
     #[test]

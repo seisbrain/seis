@@ -4,9 +4,8 @@
 //! control file named by `GROWCLUST_BENCH_CTL` (relative paths in it are
 //! resolved against its directory). Reports the minimum of
 //! `GROWCLUST_BENCH_REPS` (default 3) runs of: the table build, the 1-D
-//! relocation with nboot 0 and 10, and the 3-D relocation with the same
-//! tables and with volume grids (homogeneous 6 km/s) with nboot 0, all
-//! without file I/O. Each line gives the minimum wall time and the minimum
+//! relocation with nboot 0 and 10, and the 3-D relocation with volume grids
+//! (homogeneous 6 km/s) with nboot 0, all without file I/O. Each line gives the minimum wall time and the minimum
 //! CPU time of the process over the runs (CPU time is read from
 //! `/proc/self/task/*/schedstat`, so it is Linux-only and `-` elsewhere).
 //! Set `RAYON_NUM_THREADS` to fix the thread count. `cargo test
@@ -20,8 +19,8 @@ use std::time::Instant;
 use ndarray::Array3;
 use seis_growclust::io::read_control_inputs;
 use seis_growclust::{
-    Config, Datum, GridKind, GridValues, GrowClust3DOptions, Projection, StationGrids,
-    TravelTimeGrid, TravelTimeModel, TravelTimeTables, relocate_3d, relocate_with_tables,
+    Config, GridKind, GridValues, GrowClust3DOptions, Projection, StationGrids, TravelTimeGrid,
+    TravelTimeTables, relocate_3d, relocate_with_tables,
 };
 
 /// CPU time (s) used so far by all threads of the process (Linux).
@@ -103,33 +102,17 @@ fn main() {
         );
     }
 
-    // 3-D: the same tables, then homogeneous volume grids around the events.
+    // 3-D: homogeneous volume grids around the events.
     let lat0 = events.lat.mean().expect("events");
     let lon0 = events.lon.mean().expect("events");
     let proj =
         Projection::from_proj_names("tmerc", "WGS84", lat0, lon0, 0.0, None).expect("projection");
     let cfg3 = Config {
         nboot: 0,
-        datum: Datum::Zero,
+        datum_km: 0.0,
         ..cfg.clone()
     };
     let opts = GrowClust3DOptions::default();
-    let (t, out) = best_of(reps, || {
-        relocate_3d(
-            &events,
-            &stations,
-            &dts,
-            TravelTimeModel::Tables(&tables),
-            &proj,
-            &cfg3,
-            &opts,
-        )
-        .expect("relocate_3d with tables")
-    });
-    println!(
-        "3-D tables       {t}  ({} relocated)",
-        out.summary.n_relocated
-    );
     let xy: Vec<(f64, f64)> = (0..events.len())
         .map(|i| proj.to_xy(events.lat[i], events.lon[i]))
         .collect();
@@ -168,16 +151,8 @@ fn main() {
         s: vec![None; stations.len()],
     };
     let (t, out) = best_of(reps, || {
-        relocate_3d(
-            &events,
-            &stations,
-            &dts,
-            TravelTimeModel::Grids(&grids),
-            &proj,
-            &cfg3,
-            &opts,
-        )
-        .expect("relocate_3d with grids")
+        relocate_3d(&events, &stations, &dts, &grids, &proj, &cfg3, &opts)
+            .expect("relocate_3d with grids")
     });
     println!(
         "3-D grids        {t}  ({} relocated)",

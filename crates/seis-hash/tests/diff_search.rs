@@ -20,7 +20,7 @@ use ndarray::Array2;
 use seis_hash::misfit::{amplitude_misfit, polarity_misfit};
 use seis_hash::prob::mech_prob;
 use seis_hash::search::{amplitude_search, polarity_search};
-use seis_hash::{EventResult, Failure, FocalMechanisms, RotationGrid, focal_mechanisms};
+use seis_hash::{EventResult, Failure, RotationGrid, focal_mechanisms};
 
 #[derive(Default, Debug)]
 struct Stats {
@@ -78,7 +78,7 @@ fn rotation(a: [f64; 3], b: [f64; 3]) -> f64 {
     r
 }
 
-fn run(flat: &common::Flat, control: &Control, legacy: bool) -> FocalMechanisms {
+fn run(flat: &common::Flat, control: &Control, legacy: bool) -> Vec<EventResult> {
     focal_mechanisms(
         &flat.observations(),
         &flat.events(),
@@ -100,14 +100,13 @@ fn compare(tag: &str, events: &[Event], control: &Control) -> Stats {
     let fixed = run(&flat, control, false);
     let grid = RotationGrid::new(control.dang).unwrap();
     let mut st = Stats::default();
-    for ie in 0..legacy.len() {
-        let (r, rf) = (legacy.event(ie), fixed.event(ie));
+    for (ie, (r, rf)) in legacy.iter().zip(&fixed).enumerate() {
         st.events += 1;
         // Same observations, same first-trial rays.
         let oobs = out.obs.get(&ie).cloned().unwrap_or_default();
         assert_eq!(oobs.len(), r.used.len(), "event {ie}");
         let start = flat.offsets[ie] as usize;
-        let (raz, rth) = common::rays_of(&r);
+        let (raz, rth) = common::rays_of(r);
         for (k, &(i, az, th)) in oobs.iter().enumerate() {
             assert_eq!(start + i, r.used[k]);
             assert!((az - raz[k]).abs() < 6e-4 && (th - rth[k]).abs() < 6e-4);
@@ -132,9 +131,9 @@ fn compare(tag: &str, events: &[Event], control: &Control) -> Stats {
         };
         let ocodes: String = om.iter().map(|m| m.qual).collect();
         let check_codes = |st: &mut Stats| {
-            if ocodes != codes(&r) {
+            if ocodes != codes(r) {
                 st.codes_differ_legacy
-                    .push(format!("event {ie}: oracle {ocodes} legacy {}", codes(&r)));
+                    .push(format!("event {ie}: oracle {ocodes} legacy {}", codes(r)));
             }
         };
         if (o.qual == 'E') != (rf.failure == Some(Failure::LargeGap)) {
@@ -154,7 +153,7 @@ fn compare(tag: &str, events: &[Event], control: &Control) -> Stats {
             continue;
         }
         st.compared += 1;
-        let all = all_acceptable(&grid, &flat, &r, control);
+        let all = all_acceptable(&grid, &flat, r, control);
         assert_eq!(all.len(), r.n_acceptable);
         let all_sdr: Vec<[f64; 3]> = all
             .iter()
@@ -226,8 +225,8 @@ fn compare(tag: &str, events: &[Event], control: &Control) -> Stats {
             }
         }
         // Misfit of the oracle's own solution with the FPCOOR bug.
-        let (pol, imp, sp) = flat.used_obs(&r);
-        let (az, to) = common::rays_of(&r);
+        let (pol, imp, sp) = flat.used_obs(r);
+        let (az, to) = common::rays_of(r);
         let mech = [o.strike, o.dip, o.rake];
         let mut n = 0;
         if control.use_amp {

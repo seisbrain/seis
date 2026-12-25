@@ -337,7 +337,7 @@ fn station_grid(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::velocity::{Layer, ModelGridType, WaveType, vel2grid};
+    use crate::velocity::{Layer, WaveType, vel2grid};
     use approx::assert_abs_diff_eq;
     use seis_testsupport::on_threads;
 
@@ -347,10 +347,7 @@ mod tests {
             Layer::constant(-1.0, 5.0, 3.0),
             Layer::constant(6.0, 6.5, 3.7),
         ];
-        (
-            vel2grid(&layers, &g, WaveType::P, ModelGridType::SlowLen).unwrap(),
-            g,
-        )
+        (vel2grid(&layers, &g, WaveType::P).unwrap(), g)
     }
 
     #[test]
@@ -576,7 +573,7 @@ mod tests {
                 Layer::constant(-1.0, 5.0, 3.0),
                 Layer::constant(2.0, 6.5, 3.7),
             ];
-            let c = vel2grid(&layers, &g, WaveType::P, ModelGridType::SlowLen).unwrap();
+            let c = vel2grid(&layers, &g, WaveType::P).unwrap();
             let mut f = Array3::zeros((shape[0], shape[1], shape[2]).f());
             f.assign(&c);
             assert!(!f.is_standard_layout());
@@ -728,7 +725,7 @@ mod tests {
             (TimeGridMode::Grid3D, [25, 21, 19]),
         ] {
             let g = GridGeometry::new(shape, [0.0, 0.0, -1.0], [0.5; 3]).unwrap();
-            let m = vel2grid(&layers, &g, WaveType::P, ModelGridType::SlowLen).unwrap();
+            let m = vel2grid(&layers, &g, WaveType::P).unwrap();
             for solver in [Solver::PodvinLecomte, Solver::FastMarching] {
                 let opts = TimeGridOptions {
                     mode,
@@ -775,7 +772,7 @@ mod tests {
             Layer::constant(5.5, 6.8, 3.9),
         ];
         let g = GridGeometry::new([25, 21, 19], [0.0, 0.0, -1.0], [0.5; 3]).unwrap();
-        let m = vel2grid(&layers, &g, WaveType::P, ModelGridType::SlowLen).unwrap();
+        let m = vel2grid(&layers, &g, WaveType::P).unwrap();
         let opts = TimeGridOptions {
             mode: TimeGridMode::Grid3D,
             solver: Solver::PodvinLecomte,

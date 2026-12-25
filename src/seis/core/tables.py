@@ -1374,16 +1374,6 @@ def _ids_of(df: pd.DataFrame, program: str, kind: str) -> np.ndarray:
     return ids
 
 
-def _unique(ids: list[str]) -> list[str]:
-    """``ids`` with ``#2``, ``#3`` ... appended to repeats."""
-    seen: dict[str, int] = {}
-    out = []
-    for x in ids:
-        seen[x] = seen.get(x, 0) + 1
-        out.append(x if seen[x] == 1 else f"{x}#{seen[x]}")
-    return out
-
-
 def new_events(
     program: str,
     origins: pd.DataFrame,
@@ -1435,7 +1425,9 @@ def new_events(
     first = pd.DataFrame({"o": linked["o"], "id": pick_ids[linked["p"].to_numpy()]})
     kept = ~first.duplicated().to_numpy()
     digests = _pick_digests(rows[kept], linked["o"].to_numpy()[kept], n)
-    event_ids = _unique([f"smi:local/seis/{program}/event/{d.hex()}" for d in digests])
+    event_ids = _objects.unique_keys(
+        [f"smi:local/seis/{program}/event/{d.hex()}" for d in digests]
+    )
     origins = conform(origins.assign(event_id=event_ids), "origins")
     origins["resource_id"] = _ids_of(origins, program, "origin")
     events = {

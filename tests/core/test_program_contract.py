@@ -60,8 +60,8 @@ class Program(NamedTuple):
     call: Callable[..., Any]
     #: A bad keyword and a fragment of its ValueError's message.
     bad: tuple[dict, str]
-    #: The numbers of a result to compare: ``(values, times)``, floats
-    #: compared exactly and times (ns) to a microsecond.
+    #: The numbers of a result to compare exactly: ``(values, times)``, floats
+    #: and times (ns).
     summary: Callable[[Any], tuple[np.ndarray, np.ndarray]]
     #: Contract items that do not apply, with the reason.
     skip: Mapping[str, str] = MappingProxyType({})
@@ -302,10 +302,8 @@ def fresh(data_input, kind: str | None = None):
 
 
 def assert_same_summary(a, b) -> None:
-    (values_a, times_a), (values_b, times_b) = a, b
-    np.testing.assert_array_equal(values_a, values_b)
-    assert times_a.shape == times_b.shape
-    assert (np.abs(times_a - times_b) < 1000).all(), times_a - times_b
+    for one, other in zip(a, b, strict=True):  # (values, times)
+        np.testing.assert_array_equal(one, other)
 
 
 @pytest.fixture(params=sorted(PROGRAMS))

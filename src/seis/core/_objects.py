@@ -585,11 +585,10 @@ def _magnitude_columns(events, keys) -> dict:
 class Kit:
     """
     Makes the event objects of one kind (`kit()`): `new()` one of the class
-    named, `rid()` a resource id, `exact()` and `times()` times; ``kind`` is
-    its name and `fields()` the attributes of a class.
+    named, `rid()` a resource id, `exact()` and `times()` times; `fields()` are
+    the attributes of a class.
     """
 
-    kind: str
     new: Callable
     rid: Callable
     exact: Callable
@@ -646,9 +645,9 @@ class Kit:
                 values[f] = x if type(x) in _PLAIN else self._copy(x)
         return self.new(name, **values)
 
-    def catalog(self, events: list, **attributes):
-        attributes.setdefault("resource_id", self.rid(new_ids("tables/catalog", 1)[0]))
-        return self.new("Catalog", events=events, **attributes)
+    def catalog(self, events: list):
+        (rid,) = new_ids("tables/catalog", 1)
+        return self.new("Catalog", events=events, resource_id=self.rid(rid))
 
 
 #: The types of values that copies share with their source.
@@ -697,8 +696,6 @@ class PlainKit(Kit):
     writer (`seis.io.quakeml`) between a file and the tables. Their times are
     exact (`seis.core.times.ExactTime`), and their ``extra`` is a dict.
     """
-
-    kind = "plain"
 
     def __init__(self):
         self._specs = {}
@@ -1020,12 +1017,8 @@ def _set_own(objs: list, c: _Columns, table: str, k, names=None) -> None:
                 k.set_own(obj, name, value)
 
 
-def _optional(new, name: str, values: dict, **extra):
-    return (
-        new(name, **values, **extra)
-        if _any(*values.values(), *extra.values())
-        else None
-    )
+def _optional(new, name: str, values: dict):
+    return new(name, **values) if _any(*values.values()) else None
 
 
 def build_origins(df: pd.DataFrame, arrivals: dict[tuple, list], k) -> list:

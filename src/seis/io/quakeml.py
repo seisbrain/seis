@@ -163,20 +163,15 @@ class _Builder:
             objs = held
         self.objects[i] = objs
 
-    def events(self) -> list:
-        """The events of the catalog."""
-        for i in range(len(_SCHEMA)):
-            if i != _CATALOG:
-                self.build(i)
-        return self.objects[_EVENT]
-
     def catalog(self):
         """The ObsPy catalog, built as ObsPy's reader builds it."""
         from obspy.core.event import Catalog, ResourceIdentifier
 
         from seis.core._obspy import obspy_bind, obspy_rid
 
-        self.events()
+        for i in range(len(_SCHEMA)):
+            if i != _CATALOG:
+                self.build(i)
         _, _, _, cols = _SCHEMA[_CATALOG]
         t = self.store["tables"][_CATALOG]
         values = {a: self.column(a, c, ch, t[a])[0] for a, c, ch, _ in cols}

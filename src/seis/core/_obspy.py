@@ -174,8 +174,6 @@ class ObsPyKit(_objects.Kit):
     resource id bound to its object), from values of the right types.
     """
 
-    kind = "obspy"
-
     def __init__(self):
         self._specs = {}
         self.error = obspy_error
@@ -282,14 +280,6 @@ class ObsPyKit(_objects.Kit):
         if not isinstance(value, str):
             value = float(value)
         extra.__dict__[name] = self.attribs(value=value, namespace=NAMESPACE)
-
-    def catalog(self, events: list, **attributes):
-        attributes.setdefault(
-            "resource_id", self.rid(_objects.new_ids("tables/catalog", 1)[0])
-        )
-        if attributes.get("comments") is None:
-            attributes["comments"] = []  # (QuakeML writing iterates them)
-        return _ev.Catalog(events=events, **attributes)
 
 
 #: The values that copies of an object share with it.

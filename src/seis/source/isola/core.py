@@ -22,7 +22,6 @@ from seis.core.earth import ModelLike, model_for
 from seis.core.select import _located_origins
 from seis.core.stations import StationLookup, StationsLike, warn_sea_level
 from seis.core.traveltime import _first_arrival
-from seis.core.velocity import check_layered_model
 from seis.exceptions import GreensStoreError
 from seis.source.isola import _catalog as C
 from seis.warnings import (
@@ -408,7 +407,7 @@ def _moment_tensors(
                 "negative moment: try its rake + 180)"
             )
             continue
-        layers = model if store is None else store.velocity_model
+        layers = _from_top(model if store is None else store.velocity_model)
         short.extend(_before_s(rec, origin, layers))
         # rows now: the records and grids of each event are not kept
         events.append(_event_rows(origin, rec, points, out, opts, mode, layers))
@@ -474,6 +473,13 @@ def _check_ends(store, points: np.ndarray, until: np.ndarray) -> None:
         )
 
 
+def _from_top(model) -> pd.DataFrame:
+    """The layers with their depths below the model's top, as those of the sources
+    are (the top of a whole space is -inf)."""
+    below = model["depth"].iloc[1:] - model["depth"].iloc[0]
+    return model.assign(depth=np.r_[0.0, below])
+
+
 def _before_s(rec, origin, model) -> list[str]:
     """The event, if the window ends before the direct S wave can be at one of
     the stations: a straight ray at the fastest S velocity above the source."""
@@ -495,9 +501,7 @@ def _first_p(rec, source, model) -> float:
     dist = C.geometry(pd.DataFrame([source]), rec.stations)[0][0]
     top, receiver = rec.stations[["top", "receiver_depth"]].to_numpy()[dist.argmin()]
     depth = max(source.depth + top, receiver)
-    # (the top of a whole space is -inf)
-    layers = check_layered_model(model.assign(depth=model["depth"].clip(lower=0.0)))
-    return _first_arrival(layers, depth, dist.min(), "P", receiver)[0]
+    return _first_arrival(model, depth, dist.min(), "P", receiver)[0]
 
 
 def _invert(

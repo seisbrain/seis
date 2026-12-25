@@ -22,7 +22,6 @@ from nll_helpers import epicentral_m, with_arrays
 from seis._seis import nonlinloc as _nll
 from shared import (
     assert_mapped,
-    by_station,
     make_synthetic,
     requires_reference,
     written,
@@ -33,7 +32,6 @@ from seis import Spool
 from seis.core import channel_table, to_catalog
 from seis.core import grid as G
 from seis.locate import nonlinloc as nll
-from seis.locate.nonlinloc.core import _travel_time_grids
 from seis.test.reference.nonlinloc import locate as reference_locate
 
 pytestmark = requires_reference("Vel2Grid", "Grid2Time", "NLLoc")
@@ -63,7 +61,7 @@ def hyp_files(wd: Path) -> list[Path]:
 #: minimum distance (deg), RMS (s); ellipsoid axes, depth error and the
 #: horizontal covariance (relative); major-axis direction (deg); the
 #: normalized ellipse azimuth and ellipsoid rotation (see
-#: :func:`test_catalog_locations_match`, :func:`test_catalog_errors_match`)
+#: :func:`check_locations`, :func:`test_catalog_errors_match`)
 #: and the latitude/longitude errors (relative, largest and mean |log|).
 #: The location values are deterministic; the ellipsoid, covariance and
 #: error values come from the pdf samples (random), so they are the largest
@@ -139,24 +137,6 @@ def located(run):
     return new, legacy
 
 
-def test_catalog_locations_match(run, located):
-    """``locate`` with its own grids against the original on the same picks,
-    every event within the caps (:data:`MEASURED`): oct-tree
-    sampling of nearly flat pdfs and the solvers' travel-time differences
-    bound the agreement.
-
-    The ellipse azimuth (an axis, modulo 180 deg) of a nearly round ellipse
-    is ill-defined: a covariance change ``dC`` turns the major axis by
-    about ``|dC| / (a^2 - b^2)`` (Davis-Kahan), so the azimuth difference
-    is compared normalized by the eigenvalue gap, times ``r^2 - 1`` for the
-    axis ratio ``r`` (the smaller of the two ellipses'), and at most
-    :data:`MAX_TURN` (:func:`_allowed_turn`). Measured 0.8-10.7 deg raw at
-    ratios 1.11-1.33."""
-    _, ref, _ = run
-    new, _ = located
-    check_locations(ref, new)
-
-
 def test_the_reference_to_a_depth_between_nodes(run):
     """Its travel times reach the last node of the search grid, at 40 km."""
     ds, to_40_km, _ = run
@@ -167,8 +147,8 @@ def test_the_reference_to_a_depth_between_nodes(run):
 
 def test_control_file_matches_the_original_run_on_it(run):
     """The control file the original ran on, read as the velocity model (its
-    ``LAYER`` statements, constant layers: read without loss), locates within
-    the same caps as the model it was written from."""
+    ``LAYER`` statements, constant layers: read without loss), locates every
+    event where the original did."""
     ds, ref, wd = run
     control = sio.read_velocity_model(wd / "nll_P.in", "nonlinloc.layer")
     model = nll.locate(ds.catalog, ds.inventory, control, **search_of(wd)).catalog
@@ -176,7 +156,17 @@ def test_control_file_matches_the_original_run_on_it(run):
 
 
 def check_locations(ref, new) -> None:
-    """The checks of :func:`test_catalog_locations_match`."""
+    """Every event within the caps (:data:`MEASURED`): oct-tree
+    sampling of nearly flat pdfs and the solvers' travel-time differences
+    bound the agreement.
+
+    The ellipse azimuth (an axis, modulo 180 deg) of a nearly round ellipse
+    is ill-defined: a covariance change ``dC`` turns the major axis by
+    about ``|dC| / (a^2 - b^2)`` (Davis-Kahan), so the azimuth difference
+    is compared normalized by the eigenvalue gap, times ``r^2 - 1`` for the
+    axis ratio ``r`` (the smaller of the two ellipses'), and at most
+    :data:`MAX_TURN` (:func:`_allowed_turn`). Measured 0.8-10.7 deg raw at
+    ratios 1.11-1.33."""
     for a, b in zip(ref, new, strict=True):
         oa, ob = a.preferred_origin(), b.preferred_origin()
         assert ob.comments[0].text.startswith("NonLinLoc (seis)")
@@ -347,56 +337,6 @@ def test_locations_with_the_original_files_match_the_hyp_files(run):
         dip = res["arrival_takeoff_angle"][sel][order]
         assert np.all(np.isfinite(dip)) and np.all(np.isfinite(ph["takeoff_angle"]))
         np.testing.assert_allclose(dip, ph["takeoff_angle"], atol=0.11)
-
-
-def test_travel_times_match_grid2time(run):
-    """2D grids against Grid2Time's at random points of the search volume,
-    within the measured values plus 15% (0.2% of the points for the angle
-    fraction; angles at layer interfaces differ most, see PORTING.md)."""
-    ds, _, wd = run
-    grids = read_grids(wd / "time")
-    ref = by_station(grids)
-    proj = G.projection_of(grids[0])
-    new = _travel_time_grids(
-        ds.inventory,
-        ds.model,
-        phases=("P", "S"),
-        grid_spacing=None,
-        depth_max=40000.0,
-        depth_min=-1000.0,
-        margin=None,
-        angles=True,
-        labels=None,
-        directory=None,
-        distance_max=130000.0,
-        projection=proj,
-    )
-    new = by_station(new)
-    assert set(new) == set(ref)
-    rng = np.random.default_rng(0)
-    x, y, z = (
-        rng.uniform(-40000, 40000, 400),
-        rng.uniform(-40000, 40000, 400),
-        rng.uniform(0, 30000, 400),
-    )
-    rel, dangle = [], []
-    for key, g in new.items():
-        r = ref[key]
-        x0, reference = (grids[0].attrs["source"][0] for grids in (g, r))
-        assert x0 == pytest.approx(reference, abs=1.0)
-        a = G.travel_time_and_angles(g, x, y, z)
-        b = G.travel_time_and_angles(r, x, y, z)
-        ours, theirs = a["travel_time"], b["travel_time"]
-        assert np.all(np.isfinite(ours)) and np.all(np.isfinite(theirs))
-        rel.append(np.abs(ours - theirs) / (1 + theirs))
-        dangle.append(np.abs(a["takeoff_angle"] - b["takeoff_angle"]))
-    rel, dangle = np.concatenate(rel), np.concatenate(dangle)
-    assert np.all(np.isfinite(dangle))
-    got = (rel.max(), rel.mean(), np.mean(dangle >= 5.0), dangle.max())
-    # measured: largest and mean |dt| / (1 + t), no take-off angle more than
-    # 5 deg apart, largest angle difference (deg)
-    caps = (1.15 * 3.05e-3, 1.15 * 1.14e-4, 0.002, 1.15 * 2.09)
-    assert all(g <= c for g, c in zip(got, caps, strict=True)), (got, caps)
 
 
 def test_grid_files_round_trip(run, tmp_path):

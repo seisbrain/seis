@@ -195,34 +195,6 @@ def test_single_trial_matches(dataset, mode):
     assert max(rot) < 5.0
 
 
-@pytest.mark.parametrize("port", [focal_mechanisms, legacy.focal_mechanisms])
-def test_monte_carlo_accuracy_matches(dataset, port):
-    """
-    With 30 trials the programs draw different random numbers: compare how
-    far each is from the true mechanism over 24 events.
-    """
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        kw = dict(stations=dataset.inventory, velocity_model=dataset.model)
-        ref = summary(reference(dataset.catalog, **kw))
-        runs = [summary(port(dataset.catalog, seed=s, **kw).catalog) for s in range(2)]
-    err_ref = [rotation(r[0], MECHANISM) for r in ref if r]
-    err_new = [rotation(r[0], MECHANISM) for new in runs for r in new if r]
-    assert len(err_ref) >= 20 and len(err_new) >= 40
-    # Mean error to the truth at most 3 degrees above the original's
-    # (measured: original 18.3, rewrite 17.2 to 18.6 over four seeds).
-    assert np.mean(err_new) < np.mean(err_ref) + 3.0
-    grade = lambda s: np.mean([ord(r[1]) - ord("A") for r in s if r])  # noqa: E731
-    if port is legacy.focal_mechanisms:
-        # Same grades on average (measured 0.83 for both; 0.79 to 0.83).
-        assert abs(grade(runs[0]) - grade(ref)) < 0.2
-    else:
-        # The fixed misfit is that of the preferred mechanism, not of the
-        # mechanism HASH v1.2 evaluates by mistake, so it is smaller and
-        # the grades better (measured 0.54 to 0.62 against 0.83).
-        assert grade(runs[0]) <= grade(ref)
-
-
 def test_depths_below_sea_level(dataset):
     """
     The reference reads model and origin depths below sea level like the

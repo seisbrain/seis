@@ -6,7 +6,6 @@ The association of PyOcto 0.2.2, its errors included, to compare with it:
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 
 import pandas as pd
@@ -16,6 +15,7 @@ from seis.associate.octo.core import SETTINGS, run
 from seis.citations import cite
 from seis.citations._bib import EIKONAL
 from seis.core._params import compiled_names, takes_settings
+from seis.core.earth import ModelLike
 from seis.core.stations import StationsLike
 
 
@@ -25,8 +25,10 @@ from seis.core.stations import StationsLike
 def associate(
     picks: pd.DataFrame,
     stations: StationsLike,
-    velocity_model: pd.DataFrame | str | os.PathLike | tuple,
+    velocity_model: ModelLike | None = None,
     *,
+    velocity_p: float | None = None,
+    velocity_s: float | None = None,
     margin: float = 20_000.0,
     depth_min: float = 0.0,
     depth_max: float = 40_000.0,
@@ -45,8 +47,10 @@ def associate(
         A pick table; all parameters are those of `seis.associate.octo.associate()`.
     stations : path, Inventory or pandas.DataFrame
         The stations.
-    velocity_model : pandas.DataFrame, str, PathLike or tuple of float
+    velocity_model : LayeredModel, pandas.DataFrame, str or PathLike, optional
         The velocity model.
+    velocity_p, velocity_s : float, optional
+        Its velocities (m/s), in place of it.
     margin, depth_min, depth_max : float, default 20000.0, 0.0 and 40000.0
         Where events are searched (m).
     min_picks, min_p_picks, min_s_picks : int, default 8, 3 and 0
@@ -66,6 +70,8 @@ def associate(
             picks,
             stations,
             velocity_model,
+            velocity_p,
+            velocity_s,
             margin=margin,
             depth_range=(depth_min, depth_max),
             settings=settings,

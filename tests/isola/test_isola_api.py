@@ -466,6 +466,27 @@ def test_skipped_events_and_poor_fits():
     assert mt.variance_reduction < 50.0
 
 
+@pytest.mark.parametrize("top", [-4000.0, 700.0])
+def test_the_depths_of_a_model_count_from_its_top(top):
+    """Also where two of its layers begin above 0."""
+    d = dataset()
+    stream = d.stream.select(station="[AB]")
+    settings = {"n_bootstrap": 0, "n_samples": 0}
+    want, got = (
+        isola.moment_tensors(
+            catalog(),
+            STATIONS.iloc[:2],
+            MODEL.replace(depth_min=MODEL.to_frame()["depth_min"] + first),
+            stream,
+            **quick(trial_depths=[8000.0], settings=settings),
+        )
+        .catalog[0]
+        .focal_mechanisms[0]
+        for first in (0.0, top)
+    )
+    assert got.moment_tensor.tensor == want.moment_tensor.tensor
+
+
 def test_trial_grids_and_mapping_streams():
     """A 3 x 3 grid of nodes 1 km apart (between the store's distances)
     finds the epicentre, without a warning; streams by event id."""
@@ -668,10 +689,27 @@ def test_store_beyond_hspec96s_limit(monkeypatch):
         isola.moment_tensors(catalog(), STATIONS, MODEL, stream, **quick())
 
 
-def test_model_without_shear_velocities():
+@pytest.mark.parametrize(
+    "model",
+    [MODEL.replace(vs=None), MODEL.to_frame().assign(vs=np.nan)],
+    ids=["none", "nan"],
+)
+def test_model_without_shear_velocities(model):
     """An error that names them, not a skipped event."""
-    d, model = dataset(), MODEL.replace(vs=None)
-    with pytest.raises(ValueError, match=r"^ISOLA needs vs"):
+    d = dataset()
+    with pytest.raises(ValueError, match="vs"):
+        isola.moment_tensors(catalog(), STATIONS, model, d.stream, **quick())
+
+
+@pytest.mark.parametrize(
+    "model",
+    [MODEL.to_frame()[:0], MODEL.to_frame().assign(depth_min=[np.nan, 1.0, 2.0])],
+)
+def test_model_without_layers(model):
+    d = dataset()
+    with pytest.raises(
+        ValueError, match=r"^depth_min.*: must be (at least one|finite)"
+    ):
         isola.moment_tensors(catalog(), STATIONS, model, d.stream, **quick())
 
 

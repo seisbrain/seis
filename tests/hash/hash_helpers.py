@@ -87,8 +87,7 @@ def true_origins(dataset):
 
 def shifted(model, metres):
     """``model`` with every layer ``metres`` deeper (negative: shallower)."""
-    layers = model.to_frame()
-    return layers.assign(depth_min=layers["depth_min"] + metres)
+    return model.replace(depth_min=model.to_frame()["depth_min"] + metres)
 
 
 @contextmanager

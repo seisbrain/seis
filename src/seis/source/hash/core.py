@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import os
 from collections.abc import Mapping, Sequence
 from typing import Any, NamedTuple
 
@@ -20,8 +19,8 @@ from seis.core._params import (
     check_settings,
     takes_settings,
 )
+from seis.core.earth import GradientModel, LayeredModel, ModelLike, points
 from seis.core.stations import StationsLike, channel_table
-from seis.core.velocity import layer_nodes, model_from
 from seis.source.hash._catalog import (
     PROGRAM,
     add_rays,
@@ -36,9 +35,6 @@ from seis.warnings import (
     FitFailedWarning,
     PoorFitWarning,
 )
-
-#: A 1D velocity model or a file of one.
-ModelLike = pd.DataFrame | str | os.PathLike
 
 #: The parameters of the binding that are options of `focal_mechanisms()`.
 _OPTIONS = (
@@ -74,21 +70,21 @@ _STEP = 2000.0
 
 
 def takeoff_table(
-    model: pd.DataFrame, depth_max: float, distance_max: float
+    model: LayeredModel | GradientModel,
+    top: float,
+    depth_max: float,
+    distance_max: float,
 ) -> _hash.TakeoffTable:
     """
-    The takeoff angles of P in a checked 1D ``model``, for sources from its top,
-    where the rays arrive, in whole steps down to ``depth_max`` (m below sea
-    level) or just below it, out to ``distance_max`` (m).
+    The takeoff angles of P in a ``model``, for sources from ``top``, where the rays
+    arrive, in whole steps down to ``depth_max`` (both m below sea level) or just below
+    it, out to ``distance_max`` (m).
     """
-    tops = model["depth"].to_numpy()
-    top = float(tops[0])
-    bottom = max(200e3, float(tops[-1]) + 100e3, float(depth_max) + 100e3)
-    # (new arrays: the layers as a piecewise-linear profile)
-    depth, vel = layer_nodes(model, bottom, "P")
+    last = float(model.to_frame().iloc[-1, 0])
+    profile = points(model, top, max(200e3, last + 100e3, depth_max + 100e3))
     return _hash.TakeoffTable(
-        np.ascontiguousarray(depth, dtype=np.float64),
-        np.ascontiguousarray(vel, dtype=np.float64),
+        np.ascontiguousarray(profile["depth"]),
+        np.ascontiguousarray(profile["vp"]),
         min_depth=top,
         max_depth=top + math.ceil((depth_max - top) / _STEP) * _STEP,
         depth_spacing=_STEP,
@@ -213,8 +209,8 @@ def run(
         "legacy_hash_v12": legacy,
     }
     _hash.check_params(**params)
-    top = max((float(m["depth"].iloc[0]) for m in model_list), default=-math.inf)
-    if not top < dep2 < math.inf:
+    tops = [float(m.to_frame().iloc[0, 0]) for m in model_list]
+    if not max(tops, default=-math.inf) < dep2 < math.inf:
         raise ValueError(
             "settings: dep2 must be a depth (m) below the top of the velocity_model, "
             f"got {dep2:g}"
@@ -245,11 +241,14 @@ def run(
     if traced:
         # The rays arrive at the stations, in HASH at the first depth of the model.
         if not legacy and not math.isnan(inputs.height):
-            model_list = [model_from(m, 0.0 - inputs.height) for m in model_list]
+            tops = [0.0 - inputs.height] * len(model_list)
         if farthest == math.inf:
             farthest = float(obs["distance"].max())
         reach = max(_REACH, farthest)
-        tables = [takeoff_table(m, dep2, reach) for m in model_list]
+        tables = [
+            takeoff_table(m, top, dep2, reach)
+            for m, top in zip(model_list, tops, strict=True)
+        ]
         rays = dict(tables=tables, depth=ev["depth"], depth_sigma=ev["depth_error"])
     else:
         rays = dict(
@@ -353,10 +352,10 @@ def focal_mechanisms(
         A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m). Needed with a
         ``velocity_model``.
-    velocity_model : pandas.DataFrame, str, PathLike or a list of them, optional
-        A 1D model (`seis.core.velocity.layered_model()`) to trace the rays in,
-        or the path of a file of one. It is cut at the mean elevation of the
-        stations used, or its top layer extended up to it. Of several, the trials
+    velocity_model : LayeredModel, GradientModel, table, path or a list, optional
+        The model to trace the rays in: layers, points with gradients between them, a
+        table of layers or the path of a file. It needs ``vp`` alone. It is cut at the
+        mean elevation of the stations used, or goes on up to it. Of several, the trials
         take one each in turn: the first trial the first, the second the third and
         so on. Without one, the takeoff angles and azimuths of the arrivals count.
     sp_ratios : pandas.DataFrame, optional

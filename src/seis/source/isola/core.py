@@ -146,9 +146,9 @@ def moment_tensors(
     stations : path, Inventory or pandas.DataFrame
         A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
-    velocity_model : LayeredModel, pandas.DataFrame, path or None
-        The [earth model](../user-guide/earth_models.qmd): layers with ``vs``,
-        ``density``, ``qp`` and ``qs``, none of them a fluid. None with a ``store``.
+    velocity_model : LayeredModel, pandas.DataFrame, str, PathLike or None
+        The layers, with ``vs``, ``density``, ``qp`` and ``qs``: a model, a table or the
+        path of a file. None with a ``store``.
     waveforms : Spool, Patch, Stream or mapping
         The records of all events, or a mapping of event ids to those of each:
         velocity or displacement, without the instrument response, at one
@@ -253,8 +253,9 @@ def moment_tensors(
     import seis.source.isola as isola
     from seis import core, source, synthetic
 
-    model = seis.LayeredModel(depth_min=[0, 3000], vp=[5000, 6200], vs=[2900, 3600],
-                              density=[2500, 2800], qp=[300, 600], qs=[150, 300])
+    model = pd.DataFrame({"depth_min": [0.0, 3000.0], "vp": [5000.0, 6200.0],
+                          "vs": [2900.0, 3600.0], "density": [2500.0, 2800.0],
+                          "qp": [300.0, 600.0], "qs": [150.0, 300.0]})
     stations = pd.DataFrame({"network": "XX", "station": ["A", "B", "C"],
                              "latitude": [0.3, -0.2, 0.05],
                              "longitude": [0.1, 0.3, -0.4], "elevation": 0.0})
@@ -357,6 +358,8 @@ def _moment_tensors(
         raise ValueError(
             "store: must have its velocity_model, for the times of the first waves"
         )
+    top = model._values("depth_min")  # (the depths of the sources count from it)
+    model = model.replace(depth_min=top - top[0])
     lookup = StationLookup(stations)
     tables = T.given_tables(catalog)
     refs = _located_origins(tables)

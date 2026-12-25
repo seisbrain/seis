@@ -28,8 +28,9 @@ import seis
 from seis import source, synthetic
 
 model = seis.LayeredModel(
-    depth_min=[0, 3000, 25000], vp=[5000, 6200, 7800], vs=[2900, 3600, 4400],
-    density=[2500, 2800, 3300], qp=[300, 600, 1000], qs=[150, 300, 500],
+    depth_min=[0.0, 3000.0, 25000.0], vp=[5000.0, 6200.0, 7800.0],
+    vs=[2900.0, 3600.0, 4400.0], density=[2500.0, 2800.0, 3300.0],
+    qp=[300.0, 600.0, 1000.0], qs=[150.0, 300.0, 500.0],
 )
 stations = pd.DataFrame({
     "network": "XX", "station": ["A", "B", "C", "D"],
@@ -108,7 +109,7 @@ out = isola.moment_tensors(
 sio.write_events(out, "tensors.xml")
 ```
 
-The [earth model](earth_models.qmd) has layers with density and quality factors. It begins at the ground of each station: if its depths count from sea level and the stations are high, move its interfaces down by their mean elevation. For stations at 2000 m, leaving this out moved a mechanism by 4°, Mw by 0.04 and the depth by 1 km.
+The model is a `seis.LayeredModel` with `vs`, `density`, `qp` and `qs`, a table of the same columns, or a [file](io.qmd#read-and-write-velocity-models). Its top, whatever its depth, is at the ground of each station. If its depths are below sea level and the stations are high, it must therefore begin at their mean height: at `-2000.0` for stations at 2000 m. There, a top at 0 moved a mechanism by 4°, Mw by 0.04 and the depth by 1 km.
 
 ## Prepare the records
 

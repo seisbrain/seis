@@ -29,10 +29,9 @@ import seis.associate.real as real
 from seis import LayeredModel, core, taup
 from seis.associate.real import core as real_core
 from seis.core.geo import gps2dist_azimuth
-from seis.core.velocity import layered_model, old_form
 from seis.warnings import MissingStationWarning, PickSkippedWarning
 
-V = (VP, VS)
+V = {"velocity_p": VP, "velocity_s": VS}
 MODEL = LayeredModel(depth_min=[0.0], vp=VP, vs=VS)
 LAYERS = LayeredModel(
     depth_min=[0.0, 6e3, 16e3], vp=[5e3, 6e3, 6.8e3], vs=[2.9e3, 3.5e3, 3.9e3]
@@ -95,7 +94,7 @@ class TestAssociate:
         """With the defaults, from P picks alone too."""
         ds, pk = synthetic
         pk = pk[pk["phase_hint"].isin(list(phases))]
-        ev = real.associate(pk, ds.inventory, V, **WIDE).catalog
+        ev = real.associate(pk, ds.inventory, **V, **WIDE).catalog
         assert len(ev.events) == 6
         assert len(ev.arrivals) == len(pk)
         epi, dep, dt = _errors(ev.origins, ds.truth)
@@ -118,9 +117,9 @@ class TestAssociate:
 
     def test_same_ids_every_run(self, synthetic):
         ds, pk = synthetic
-        a = real.associate(pk, ds.inventory, V, **WIDE).catalog
+        a = real.associate(pk, ds.inventory, **V, **WIDE).catalog
         b = real.associate(
-            pk.sample(frac=1, random_state=3), ds.inventory, V, **WIDE
+            pk.sample(frac=1, random_state=3), ds.inventory, **V, **WIDE
         ).catalog
         assert list(a.events["event_id"]) == list(b.events["event_id"])
 
@@ -134,10 +133,10 @@ class TestAssociate:
             ({"settings": {"SAnum": 0}}, 6),
             ({"settings": {"tint": 1e5}}, 1),
         ):
-            out = real.associate(pk, ds.inventory, V, **WIDE, **options).catalog
+            out = real.associate(pk, ds.inventory, **V, **WIDE, **options).catalog
             assert len(out.events) == found, options
         near = real.associate(
-            pk, ds.inventory, V, max_station_distance=20e3, min_picks=5, **WIDE
+            pk, ds.inventory, **V, max_station_distance=20e3, min_picks=5, **WIDE
         ).catalog
         assert 0 < len(near.picks) < len(pk)
 
@@ -156,16 +155,12 @@ class TestAssociate:
     )
     def test_bad_values_fail_before_the_picks_are_read(self, options, match):
         with pytest.raises(ValueError, match=match):
-            real.associate(Unreadable(), Unreadable(), V, **WIDE, **options)
+            real.associate(Unreadable(), Unreadable(), **V, **WIDE, **options)
 
     def test_errors_name_the_option(self, synthetic):
         ds, pk = synthetic
         with pytest.raises(TypeError, match=r"tint is no option.*settings"):
-            real.associate(pk, ds.inventory, V, tint=10.0, **WIDE)
-        with pytest.raises(ValueError, match=r"a pair \(vp, vs\), got \(6000"):
-            real.associate(pk, ds.inventory, (6000.0,), **WIDE)
-        with pytest.raises(ValueError, match="velocity_model: vs: must be finite"):
-            real.associate(pk, ds.inventory, (6000.0, -1.0), **WIDE)
+            real.associate(pk, ds.inventory, **V, tint=10.0, **WIDE)
         with pytest.raises(ValueError, match=r"^horizontal_spacing, depth_sp"):
             real.associate(pk, ds.inventory, LAYERS, depth_spacing=1.0, **WIDE)
 
@@ -180,17 +175,17 @@ class TestAssociate:
             pytest.warns(PickSkippedWarning, match="AMP"),
             pytest.warns(MissingStationWarning, match="NOPE"),
         ):
-            ev = real.associate(both, ds.inventory, V, **WIDE).catalog
+            ev = real.associate(both, ds.inventory, **V, **WIDE).catalog
         assert len(ev.events) == 6
 
     def test_no_usable_picks(self, synthetic):
         ds, pk = synthetic
-        for model in (V, LAYERS):
-            ev = real.associate(pk.iloc[:0], ds.inventory, model, **WIDE).catalog
+        for model in (V, {"velocity_model": LAYERS}):
+            ev = real.associate(pk.iloc[:0], ds.inventory, **model, **WIDE).catalog
             assert len(ev.events) == 0
         with pytest.warns(MissingStationWarning):
             ev = real.associate(
-                pk.assign(station="NOPE"), ds.inventory, V, **WIDE
+                pk.assign(station="NOPE"), ds.inventory, **V, **WIDE
             ).catalog
         assert len(ev.events) == 0
 
@@ -198,34 +193,34 @@ class TestAssociate:
         ds, pk = synthetic
         few = pk[["network", "station", "phase_hint", "time"]]
         want, got = (
-            real.associate(p, ds.inventory, V, **WIDE).catalog for p in (pk, few)
+            real.associate(p, ds.inventory, **V, **WIDE).catalog for p in (pk, few)
         )
         pd.testing.assert_frame_equal(got.origins[ORIGIN], want.origins[ORIGIN])
         with pytest.raises(ValueError, match="phase_hint"):
-            real.associate(pk.drop(columns="phase_hint"), ds.inventory, V, **WIDE)
+            real.associate(pk.drop(columns="phase_hint"), ds.inventory, **V, **WIDE)
 
     def test_probability_weights(self, synthetic):
         ds, pk = synthetic
         w = pk.assign(probability=np.where(np.arange(len(pk)) % 2, 0.5, np.nan))
-        ev = real.associate(w, ds.inventory, V, **WIDE).catalog
+        ev = real.associate(w, ds.inventory, **V, **WIDE).catalog
         assert len(ev.events) == 6
         for bad, says in (("high", "must be numbers"), (np.inf, r"\[1\]: must be fin")):
             values = [None, bad, *[0.5] * (len(pk) - 2)]
             with pytest.raises(ValueError, match=f"^picks.probability.*{says}"):
-                real.associate(pk.assign(probability=values), ds.inventory, V, **WIDE)
+                real.associate(pk.assign(probability=values), ds.inventory, **V, **WIDE)
 
     def test_only_the_probabilities_used_are_read(self, synthetic):
         ds, pk = synthetic
-        want = real.associate(pk, ds.inventory, V, **WIDE).catalog
+        want = real.associate(pk, ds.inventory, **V, **WIDE).catalog
         extra = pk.iloc[[0]].assign(probability="?", evaluation_status="rejected")
-        got = real.associate(pd.concat([pk, extra]), ds.inventory, V, **WIDE).catalog
+        got = real.associate(pd.concat([pk, extra]), ds.inventory, **V, **WIDE).catalog
         pd.testing.assert_frame_equal(got.origins[ORIGIN], want.origins[ORIGIN])
 
     def test_quiet_for_clean_input(self, synthetic):
         ds, pk = synthetic
         with warnings.catch_warnings():
             warnings.simplefilter("error")
-            real.associate(pk, ds.inventory, V, **WIDE)
+            real.associate(pk, ds.inventory, **V, **WIDE)
 
     def test_quiet_stations_change_nothing(self, synthetic):
         """Only the stations with picks count, for the extent of the network and
@@ -233,9 +228,9 @@ class TestAssociate:
         ds, pk = synthetic
         st = station_table(ds.inventory)
         far = st.iloc[:1].assign(station="FAR", latitude=st["latitude"].max() + 1.0)
-        want = real.associate(pk, st, V, **WIDE).catalog
+        want = real.associate(pk, st, **V, **WIDE).catalog
         got = real.associate(
-            pk, pd.concat([st, far], ignore_index=True), V, **WIDE
+            pk, pd.concat([st, far], ignore_index=True), **V, **WIDE
         ).catalog
         pd.testing.assert_frame_equal(got.origins[ORIGIN], want.origins[ORIGIN])
 
@@ -243,7 +238,7 @@ class TestAssociate:
         """The distances of the arrivals are QuakeML's degrees, and the gap of
         an origin that of its own arrivals."""
         ds, pk = synthetic
-        ev = real.associate(pk, ds.inventory, V, **WIDE).catalog
+        ev = real.associate(pk, ds.inventory, **V, **WIDE).catalog
         origin, a = ev.origins.iloc[0], ev.arrivals
         a = a[a["origin_id"] == origin["resource_id"]].merge(
             ev.picks, left_on="pick_id", right_on="resource_id"
@@ -264,12 +259,12 @@ class TestAssociate:
 
 class TestVelocityModels:
     def test_constant_model(self, synthetic, tmp_path):
-        """A pair, a model of one velocity and a file of it are straight rays."""
+        """Velocities, a model of one velocity and a file of it are straight rays."""
         ds, pk = synthetic
-        two = layered_model([0.0, 1e4], [VP, VP], [VS, VS])
+        two = LayeredModel(depth_min=[0.0, 1e4], vp=[VP, VP], vs=[VS, VS])
         MODEL.to_frame().to_csv(tmp_path / "model.csv", index=False)
-        want = real.associate(pk, ds.inventory, V, **WIDE).catalog
-        for model in (MODEL, two, tmp_path / "model.csv", list(V)):
+        want = real.associate(pk, ds.inventory, **V, **WIDE).catalog
+        for model in (MODEL, two, tmp_path / "model.csv"):
             got = real.associate(pk, ds.inventory, model, **WIDE).catalog
             pd.testing.assert_frame_equal(got.origins[ORIGIN], want.origins[ORIGIN])
 
@@ -303,7 +298,7 @@ class TestVelocityModels:
                 "time": (pk["time"] - day).dt.total_seconds(),
             }
         )
-        speeds = real_core._windows(old_form(LAYERS), 40e3)
+        speeds = real_core._windows(LAYERS, 40e3)
         out = associate(
             st,
             by_hand,
@@ -329,37 +324,37 @@ class TestVelocityModels:
             seed=1,
             velocity_model=MODEL,
         )
-        given = unassociated(ds), ds.inventory, V
-        ev = real.associate(*given, search_radius=50e3).catalog
+        given = unassociated(ds), ds.inventory
+        ev = real.associate(*given, **V, search_radius=50e3).catalog
         assert len(ev.events) == 6
         epi, _, dt = _errors(ev.origins, ds.truth)
         assert epi.max() < 1_000 and np.abs(dt).max() < 0.2
         coarse = real.associate(
-            *given, search_radius=50e3, horizontal_spacing=10e3
+            *given, **V, search_radius=50e3, horizontal_spacing=10e3
         ).catalog
         assert len(coarse.events) == 5
 
     def test_window_velocities(self):
         """Those of a vertical ray from ``depth_max``: here 6 km at 5000 m/s,
         10 km at 6000 and 4 km at 6800."""
-        got = real_core._windows(old_form(LAYERS), 20e3)
+        got = real_core._windows(LAYERS, 20e3)
         assert got["vp0"] == pytest.approx(20e3 / (6 / 5 + 10 / 6 + 4 / 6.8))
         assert got["vs0"] == pytest.approx(20e3 / (6 / 2.9 + 10 / 3.5 + 4 / 3.9))
         shallow = {"vp0": pytest.approx(5e3), "vs0": pytest.approx(2.9e3)}
-        assert real_core._windows(old_form(LAYERS), 5e3) == shallow
-        assert real_core._windows(old_form(LAYERS), 0.0) == shallow
+        assert real_core._windows(LAYERS, 5e3) == shallow
+        assert real_core._windows(LAYERS, 0.0) == shallow
         # what the model has above sea level doesn't count
-        high = layered_model([-2e3, 0.0], [3e3, 5e3], [1.7e3, 2.9e3])
+        high = LayeredModel(depth_min=[-2e3, 0.0], vp=[3e3, 5e3], vs=[1.7e3, 2.9e3])
         assert real_core._windows(high, 5e3) == shallow
 
     def test_a_model_from_above_sea_level(self, layered):
         """Its layers above sea level are left out: REAL moves the stations to
         sea level at ``s_vp0`` and ``s_vs0``."""
         ds, pk = layered
-        above = layered_model(
-            [-3e3, -1e3, 6e3, 16e3],
-            [4e3, 5e3, 6e3, 6.8e3],
-            [2.3e3, 2.9e3, 3.5e3, 3.9e3],
+        above = LayeredModel(
+            depth_min=[-3e3, -1e3, 6e3, 16e3],
+            vp=[4e3, 5e3, 6e3, 6.8e3],
+            vs=[2.3e3, 2.9e3, 3.5e3, 3.9e3],
         )
         want = real.associate(pk, ds.inventory, LAYERS, **WIDE).catalog
         got = real.associate(pk, ds.inventory, above, **WIDE).catalog
@@ -466,7 +461,7 @@ class TestVelocityModels:
 
     def test_other_models(self):
         for bad in (6000.0, layers_dataset(MODEL.to_frame())):
-            with pytest.raises(TypeError, match=r"layered_model\(\)"):
+            with pytest.raises(TypeError, match=r"seis\.LayeredModel\(\)"):
                 real.associate(Unreadable(), None, bad, **WIDE)
 
 
@@ -632,8 +627,8 @@ class TestLegacy:
     def test_finds_the_events(self, synthetic, layered):
         """REAL's own limit on the nearest station, and its way of reading a
         table, included."""
-        for (ds, pk), model in ((synthetic, V), (layered, LAYERS)):
-            ev = real.legacy.associate(pk, ds.inventory, model, **WIDE).catalog
+        for (ds, pk), model in ((synthetic, V), (layered, {"velocity_model": LAYERS})):
+            ev = real.legacy.associate(pk, ds.inventory, **model, **WIDE).catalog
             assert len(ev.events) == 6
             epi, _, dt = _errors(ev.origins, ds.truth)
             assert epi.max() < 2_000 and np.abs(dt).max() < 0.3
@@ -642,10 +637,10 @@ class TestLegacy:
         st, pk = table_case
         late = pk["time"] > pk["time"].median()
         moved = pk.assign(time=pk["time"].where(~late, pk["time"] + 32 * 86_400.0))
-        given = pick_table(moved), named_stations(st), V
-        assert len(real.associate(*given, **WIDE).catalog.events) == 6
+        given = pick_table(moved), named_stations(st)
+        assert len(real.associate(*given, **V, **WIDE).catalog.events) == 6
         with pytest.warns(PickSkippedWarning, match="2,700,000 s"):
-            ev = real.legacy.associate(*given, **WIDE).catalog
+            ev = real.legacy.associate(*given, **V, **WIDE).catalog
         assert 0 < len(ev.events) < 6
 
 
@@ -686,6 +681,6 @@ def test_the_grid_of_a_search_is_what_the_table_covers(monkeypatch, layered):
 def test_constant_table_is_the_bindings_rays(table_case):
     """The tests' own table."""
     a = associate(*table_case, constant_table())
-    b = _real.associate(**arrays(*table_case), model=V, **FAST)
+    b = _real.associate(**arrays(*table_case), model=(VP, VS), **FAST)
     assert len(a["time"]) == len(b["time"]) == 6
     np.testing.assert_allclose(a["latitude"], b["latitude"], atol=0.01)

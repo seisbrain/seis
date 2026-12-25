@@ -6,13 +6,18 @@ import functools
 import re
 from pathlib import Path
 
+import isola_helpers
 import numpy as np
 import pandas as pd
 import pytest
 
 import seis
+import seis.associate.octo as octo
+import seis.associate.real as real
 import seis.locate.hypoinverse as hypo
 import seis.locate.nonlinloc as nll
+import seis.source.hash as hash
+import seis.source.isola as isola
 import seis.synthetic.specfem2d as sf2
 from seis import (
     GradientModel,
@@ -39,6 +44,7 @@ MATERIAL = {
     "qs": [150.0, 300.0, 450.0],
 }
 DATA = examples.load()
+PICKS = DATA.catalog.picks.drop(columns="event_id")
 #: In the first cell of a grid.
 STATION = pd.DataFrame(
     {"network": "XX", "station": "S1", "latitude": [40.001], "longitude": -119.999}
@@ -46,9 +52,26 @@ STATION = pd.DataFrame(
 #: Of Green's functions; the source and the station are not in the fluid.
 GRID = dict(source_depths=[2e4], receiver_depths=[2e4], distances=[1e4])
 GRID |= dict(sampling_rate=1.0, duration=4.0, components=["ZDD"])
-#: Every program that takes the models by itself: how it is run with one. The others
-#: still take their models as they were, and only `earth.model_for()` is asked.
+
+
+def moment_tensors(model):
+    """ISOLA's from two stations and one trial depth."""
+    kw = isola_helpers.quick(
+        trial_depths=[8000.0], settings={"n_bootstrap": 0, "n_samples": 0}
+    )
+    records = isola_helpers.dataset().stream.select(station="[AB]")
+    stations = isola_helpers.STATIONS.iloc[:2]
+    isola.moment_tensors(isola_helpers.catalog(), stations, model, records, **kw)
+
+
+#: How each program is run with a model.
 RUNS = {
+    "Octo": lambda model: octo.associate(PICKS, DATA.inventory, model),
+    "REAL": lambda model: real.associate(
+        PICKS, DATA.inventory, model, search_radius=4e4
+    ),
+    "HASH": lambda model: hash.focal_mechanisms(DATA.catalog, DATA.inventory, model),
+    "ISOLA": moment_tensors,
     "Hypoinverse": lambda model: hypo.locate(DATA.catalog, DATA.inventory, model),
     "NonLinLoc": lambda model: nll.travel_time_grids(STATION, model, phases=["P"]),
     "HypoDD": lambda model: relocated(hypodd, model),
@@ -136,7 +159,7 @@ def refusal(program: str, kind: type, names, fluid: int | None) -> str | None:
 @pytest.mark.parametrize("program", earth.PROGRAMS)
 def test_it_runs_or_says_why_not(program):
     """All kinds of models, with and without the numbers and with a fluid."""
-    run = RUNS.get(program, lambda model: earth.model_for(program, model))
+    run = RUNS[program]
     cases = [([*MATERIAL], fluid) for fluid in (None, 0, 1)]
     cases += [([n for n in MATERIAL if n != left_out], None) for left_out in MATERIAL]
     cases[3] = (["vp"], None)  # (every model has vp)

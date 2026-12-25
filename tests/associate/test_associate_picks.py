@@ -152,14 +152,14 @@ SMALL = pytest.mark.parametrize(
 def test_events_do_not_depend_on_which_sensor_has_picks(program, options, borehole):
     """Nor on the order of the picks."""
     picks, deep, table, _ = borehole
-    v = (6000.0, 3500.0)
+    v = {"velocity_p": 6000.0, "velocity_s": 3500.0}
     both = pd.concat([picks, deep], ignore_index=True)
     first = table[table["location"] == ""]
-    alone = program.associate(picks, first, v, **options).catalog.origins
+    alone = program.associate(picks, first, **v, **options).catalog.origins
     assert len(alone) == 1
     for p in (picks, both, both.iloc[::-1]):
         with pytest.warns(AdjustedWarning, match="12 station.*first listed"):
-            got = program.associate(p, table, v, **options).catalog.origins
+            got = program.associate(p, table, **v, **options).catalog.origins
         want = alone[["latitude", "depth"]]
         np.testing.assert_allclose(got[["latitude", "depth"]], want, rtol=1e-12)
 
@@ -170,7 +170,9 @@ PROGRAMS = {
     ),
     "real": lambda picks, ds, **kw: (
         real.associate(
-            picks, ds.inventory, (6000.0, 3500.0), **{"search_radius": 4e4, **kw}
+            picks,
+            ds.inventory,
+            **{"velocity_p": 6000.0, "velocity_s": 3500.0, "search_radius": 4e4, **kw},
         ).catalog
     ),
 }

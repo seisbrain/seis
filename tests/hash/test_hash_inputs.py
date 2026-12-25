@@ -13,10 +13,10 @@ from obspy.core.event import Event, Origin, Pick, WaveformStreamID
 from shared import make_synthetic
 
 import seis.io as sio
+from seis import LayeredModel
 from seis.core import to_catalog
 from seis.core.geo import gps2dist_azimuth
 from seis.core.tables import to_tables
-from seis.core.velocity import layered_model
 from seis.source import double_couple_tensor
 from seis.source.hash import focal_mechanisms, legacy
 from seis.warnings import EventSkippedWarning
@@ -159,7 +159,9 @@ def test_station_distances_and_azimuths_are_geodesic():
     origin = Origin(time=t0, latitude=lat0, longitude=lon0, depth=18000.0)
     event = Event(origins=[origin], picks=picks)
     event.preferred_origin_id = origin.resource_id
-    model = layered_model([0.0, 10000.0], [5500.0, 6300.0], [3200.0, 3600.0])
+    model = LayeredModel(
+        depth_min=[0.0, 10000.0], vp=[5500.0, 6300.0], vs=[3200.0, 3600.0]
+    )
     # The rows shuffled, so each pick must find its own station's coordinates.
     shuffled = stations.iloc[np.random.default_rng(0).permutation(n)]
     catalog = obspy.Catalog([event])

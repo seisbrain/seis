@@ -1191,7 +1191,9 @@ def to_catalog(obj):
 
     The result holds every field ObsPy holds and is made without validation.
     Event tables are built into objects: only what the tables hold is
-    built (see the module docstring).
+    built (see the module docstring). ObsPy objects are copied as they are: a pick
+    or other object of an event that has no resource id keeps none, though
+    `to_tables()` refuses it.
 
     Parameters
     ----------

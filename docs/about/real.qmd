@@ -6,7 +6,7 @@ Background on `seis.associate.real`; to use it, see [REAL](../user-guide/real.qm
 
 ## Based on
 
-`seis.associate.real` is seis's port of REAL, the Rapid Earthquake Association and Location of Miao Zhang, William Ellsworth and Gregory Beroza [@zhang2019real]: the C program `REAL.c` of `github.com/Dal-mzhang/REAL` at commit `6435ace` (its usage string calls it the August 2021 version), vendored in `vendor/real`. Its defaults follow the settings for machine-learning picks of LOC-FLOW [@zhang2022locflow], the workflow that runs REAL after PhaseNet, but for the [minima of S picks and `nxd`](#differences-from-the-original).
+`seis.associate.real` is seis's port of REAL, the Rapid Earthquake Association and Location of Miao Zhang, William Ellsworth and Gregory Beroza [@zhang2019real]: the C program `REAL.c` of `github.com/Dal-mzhang/REAL` at commit `6435ace` (its usage string calls it the August 2021 version), vendored in `vendor/real`. Its defaults follow the settings for machine-learning picks of LOC-FLOW [@zhang2022locflow], the workflow that runs REAL after PhaseNet, but for the depths searched, to 40 km and not 20, and the [minima of S picks and `nxd`](#differences-from-the-original).
 
 ## Method
 
@@ -51,7 +51,7 @@ What the choice does was measured on two sets of PhaseNet picks, with the same t
 |---|---|---|
 | 6059, the vertical ray | 103, 26 | 107, 45 |
 | 6000 | 100, 26 | 108, 46 |
-| 6504, at `depth_max` | 108, 27 | 112, 48 |
+| 6504, at 20 km, then `depth_max` | 108, 27 | 112, 48 |
 | 4700, at the top | 56, 19 | 86, 37 |
 
 Only the velocity at the top is a poor choice: its windows are a quarter wider.

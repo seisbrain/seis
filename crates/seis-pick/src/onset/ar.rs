@@ -46,7 +46,8 @@ pub struct ArParams {
 }
 
 impl Default for ArParams {
-    /// The values of ObsPy's trigger tutorial.
+    /// The values of ObsPy's trigger tutorial, but for the band (to 20 Hz there) and
+    /// the coefficients of S (8 there).
     fn default() -> Self {
         Self {
             freqmin: 1.0,

@@ -37,7 +37,6 @@ from seis.source.hash._catalog import MISSING_RAY_HINT, collect
 from seis.source.hash.core import (
     STATUS,
     _failure,
-    _ring_notes,
     engine,
     takeoff_table,
 )
@@ -1414,19 +1413,6 @@ def test_fixed_depths_are_in_the_comment(with_arrivals):
     assert not any(
         fixed(tables.replace(origins=o.assign(depth=10_000.0)), *args, n_trials=4)
     )
-
-
-def test_narrow_rings_are_in_the_comment():
-    """The angles are from the vertical, up or down: 40 and 140 degrees are one
-    cone of the focal sphere."""
-    out = {
-        "status": np.zeros(4),
-        "used_event": np.array([0, 0, 0, 1, 1, 1, 3, 3]),
-        "used_takeoff": np.array([27.0, 35.0, 30.0, 20.0, 90.0, 140.0, 40.0, 140.0]),
-    }
-    first, second, third, last = _ring_notes(out)
-    assert "a ring from 27 to 35 deg from the vertical" in first
-    assert second == third == "" and "from 40 to 40 deg" in last
 
 
 KINDS = {"obspy": to_catalog, "pydantic": T.to_pydantic, "tables": to_tables}

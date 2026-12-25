@@ -1,6 +1,7 @@
 use approx::assert_abs_diff_eq;
 use ndarray::{Array2, s};
 use proptest::prelude::*;
+use seis_testsupport::on_threads;
 
 use super::*;
 
@@ -257,10 +258,7 @@ fn any_number_of_threads_gives_the_same() {
     let mut data = plane(20, 9000, 1e-4) + noise(20, 9000);
     data.slice_mut(s![3, 4000..5000]).fill(f64::NAN);
     let on = |threads| {
-        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build();
-        let out = pool
-            .unwrap()
-            .install(|| local_slopes(data.view(), &PARAMS).unwrap());
+        let out = on_threads(threads, || local_slopes(data.view(), &PARAMS).unwrap());
         (
             out.slope.mapv(f64::to_bits),
             out.semblance.mapv(f64::to_bits),

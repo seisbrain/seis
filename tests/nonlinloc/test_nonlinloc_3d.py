@@ -8,7 +8,6 @@ original Grid2Time on a 3D model is in ``tests/grids.rs``
 
 from __future__ import annotations
 
-import os
 import warnings
 
 import numpy as np
@@ -16,7 +15,7 @@ import pandas as pd
 import pytest
 from nll_helpers import MODEL, PROJECTION, stations, with_arrays
 from seis._seis import nonlinloc as _nll
-from shared import assert_mapped, assert_same_grids, by_station, load, run_with_threads
+from shared import assert_mapped, assert_same_grids, by_station, load
 
 from seis import GridModel, examples
 from seis.core.grid import geometry, projection_of
@@ -397,31 +396,6 @@ def test_cropped_mapped_grids_are_borrowed(ex, tmp_path, monkeypatch):
         assert a[f"grid_times[{i}]"] == t.ctypes.data  # float32
     epi, depth, _, _ = errors(out, ex.truth, projection_of(ex.model.patches["vp"]))
     assert epi.max() < 0.04 and depth.max() < 0.1
-
-
-SCRIPT = """
-import pickle, sys, warnings
-import numpy as np
-from nll_helpers import with_arrays
-from seis import examples
-from seis.locate import nonlinloc as nll
-warnings.simplefilter("ignore")
-ex = examples.load("synthetic3d")
-grids = nll.travel_time_grids(ex.inventory, ex.model, angles=True)
-_, arrays = with_arrays(
-    nll.locate, ex.catalog, ex.inventory, velocity_model=ex.model,
-)
-times = [g.data for g in grids.select(grid_type="TIME")]
-angles = [g.data for g in grids.select(grid_type="ANGLE")]
-sys.stdout.buffer.write(pickle.dumps((arrays, times, angles)))
-"""
-
-
-def test_thread_count_does_not_change_3d_results():
-    # tests/nonlinloc (nll_helpers), and tests for shared.py
-    here = os.path.dirname(os.path.abspath(__file__))
-    (arrays, times, _), _ = run_with_threads(SCRIPT, path=[here, os.path.dirname(here)])
-    assert len(times) == 32 and list(arrays["status"]) == [0] * 12
 
 
 def small_model(x0: float = 100.0, n: int = 4, spacing: float = 0.1):

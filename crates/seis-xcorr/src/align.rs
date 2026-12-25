@@ -525,6 +525,7 @@ mod tests {
     use crate::wavelet;
     use approx::assert_relative_eq;
     use proptest::prelude::*;
+    use seis_testsupport::on_threads;
 
     fn params() -> Params {
         Params {
@@ -875,13 +876,7 @@ mod tests {
             max_lag: 1.0,
             ..params()
         };
-        let run_on = |threads| {
-            rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build()
-                .unwrap()
-                .install(|| run(&traces, &starts, &p).unwrap())
-        };
+        let run_on = |threads| on_threads(threads, || run(&traces, &starts, &p).unwrap());
         let one = run_on(1);
         // Bit for bit (Debug prints each f64 exactly; NaN != NaN).
         assert_eq!(format!("{one:?}"), format!("{:?}", run_on(7)));

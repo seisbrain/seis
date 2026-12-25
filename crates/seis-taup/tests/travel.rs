@@ -9,6 +9,7 @@ use seis_taup::{
     Model, Profile, TaupError, builtin, first_arrivals, parse_nd, parse_tvel, phase_names,
     travel_times,
 };
+use seis_testsupport::on_threads;
 
 fn names(list: &[&str]) -> Vec<String> {
     list.iter().map(|s| s.to_string()).collect()
@@ -104,11 +105,11 @@ fn bad_inputs_are_errors() {
     let p = names(&["P"]);
     assert!(matches!(
         travel_times(&m, &[0.0], &[0.0], &[1.0, 2.0], &p),
-        Err(TaupError::Input(_))
+        Err(TaupError::Input(s)) if s.contains("same length")
     ));
     assert!(matches!(
         travel_times(&m, &[0.0], &[0.0], &[f64::NAN], &p),
-        Err(TaupError::Input(_))
+        Err(TaupError::Input(s)) if s.contains("distance must be finite")
     ));
     assert!(travel_times(&m, &[-1.0], &[0.0], &[1.0], &p).is_err());
     assert!(travel_times(&m, &[0.0], &[6371.0], &[1.0], &p).is_err());
@@ -316,13 +317,7 @@ fn results_do_not_depend_on_the_thread_count() {
     let d: Vec<f64> = (0..60).map(|k| k as f64 * 3.0).collect();
     let r = vec![0.0; 60];
     let p = names(&["ttall"]);
-    let run = |n: usize| {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(n)
-            .build()
-            .unwrap();
-        pool.install(|| travel_times(&m, &s, &r, &d, &p).unwrap())
-    };
+    let run = |n: usize| on_threads(n, || travel_times(&m, &s, &r, &d, &p).unwrap());
     assert_eq!(run(1), run(4));
 }
 

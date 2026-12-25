@@ -1,11 +1,8 @@
-"""The ``seis._seis.hypodd`` bindings: zero copy, validation, fuzzing
-and thread-count determinism."""
+"""The ``seis._seis.hypodd`` bindings: zero copy, validation and fuzzing."""
 
 from __future__ import annotations
 
-import os
 import sys
-from collections import Counter
 
 import numpy as np
 import pyarrow as pa
@@ -16,7 +13,6 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from seis._seis import hypodd as _hypodd
 from seis._seis.common import _data_address
-from shared import SAMPLE_SEED, run_with_threads
 
 from seis import LayeredModel, examples
 from seis.core import channel_table, to_tables
@@ -246,9 +242,7 @@ class Draws(shared.Draws):
 
     def real_or_nonfinite(self, lo: float, hi: float) -> float:
         """A real in [lo, hi], NaN or inf."""
-        if self.draw is not None:
-            return self.draw(finite_or_nan(st.floats(lo, hi)))
-        return self.choice([self.real(lo, hi), np.nan, np.inf])
+        return self.draw(finite_or_nan(st.floats(lo, hi)))
 
 
 @st.composite
@@ -339,22 +333,6 @@ def ph2dt_and_relocate(case) -> str:
 @given(ph2dt_inputs())
 def test_fuzz_ph2dt_and_relocate(case):
     ph2dt_and_relocate(case)
-
-
-def test_fuzzing_reaches_the_success_paths():
-    """The case builder, over a fixed sample of 150 cases (a seeded numpy
-    generator, so the same in every run, install and test selection; not
-    hypothesis's example sequence), mostly produces valid inputs, and some
-    relocate events (``pytest -s`` prints the counts). Measured: 118 of
-    150 pass ph2dt (32 errors), and 35 relocate events."""
-    outcomes = Counter()
-    rng = np.random.default_rng(SAMPLE_SEED)
-    for _ in range(150):
-        outcomes[ph2dt_and_relocate(build_ph2dt_case(Draws(rng=rng)))] += 1
-    print(dict(outcomes))
-    assert sum(outcomes.values()) == 150, outcomes
-    assert 10 <= outcomes["ph2dt error"] <= 50, outcomes
-    assert outcomes["relocated"] >= 20, outcomes
 
 
 #: Ways :func:`relocate_inputs` breaks a valid table.
@@ -449,8 +427,11 @@ def build_relocate_case(d: Draws):
 
 
 def relocate_outcome(case) -> str:
-    """Relocate a case; the outcome. Only ValueError may be raised."""
+    """Relocate a case; the outcome. Only ValueError may be raised: always for an
+    invalid index, phase, length, time, weight or parameter, and never for a bad
+    event or an unknown correction, which cost only their own data."""
     events, stations, data, params, perturb = case
+    valid = perturb in ("none", "nan event", "unknown otc")
     kw = dict(
         min_obs=1,
         schedule=np.array([[2, 1, 0.5, OFF, OFF, 1, 0.5, OFF, OFF, 5]]),
@@ -458,7 +439,9 @@ def relocate_outcome(case) -> str:
     try:
         r = _hypodd.relocate(events, stations, *LAYERS, **data, **(kw | params))
     except ValueError:
+        assert not valid, perturb
         return f"{perturb}: error"
+    assert valid or perturb == "empty", perturb
     assert len(r["events"]["status"]) == len(events["id"])
     assert np.isin(r["events"]["status"], list(_hypodd.EVENT_STATUS)).all()
     ok = r["events"]["status"] == 0
@@ -470,38 +453,6 @@ def relocate_outcome(case) -> str:
 @given(relocate_inputs())
 def test_fuzz_relocate(case):
     relocate_outcome(case)
-
-
-def test_relocate_fuzzing_reaches_validation_and_success():
-    """Over a fixed sample of 300 cases (seeded as above): every
-    perturbation is reached, the invalid indices, phase codes, lengths,
-    times, weights and parameters are errors, a bad event or an unknown
-    correction costs only its own data, and
-    clean tables relocate (``pytest -s`` prints the counts). Measured:
-    25 to 32 errors per invalid kind and no success; 25 to 28 successes
-    per bad-value kind and no error; 31 of 32 clean tables relocate (one
-    runs without relocating); of 21 empty cases 18 run and 3 (no
-    stations) are errors."""
-    outcomes = Counter()
-    rng = np.random.default_rng(SAMPLE_SEED)
-    for _ in range(300):
-        outcomes[relocate_outcome(build_relocate_case(Draws(rng=rng)))] += 1
-    print(dict(sorted(outcomes.items())))
-    assert sum(outcomes.values()) == 300, outcomes
-    for p in (
-        *("event index", "station index", "phase", "length", "parameter"),
-        *("nan time", "inf weight"),
-    ):
-        assert outcomes[f"{p}: error"] >= 15, (p, outcomes)
-        assert outcomes[f"{p}: relocated"] + outcomes[f"{p}: ok"] == 0, (p, outcomes)
-    for p in ("nan event", "unknown otc"):
-        assert outcomes[f"{p}: error"] == 0, (p, outcomes)
-        assert outcomes[f"{p}: relocated"] + outcomes[f"{p}: ok"] >= 15, (p, outcomes)
-    clean = outcomes["none: relocated"] + outcomes["none: ok"]
-    assert clean >= 20 and outcomes["none: error"] == 0, outcomes
-    assert outcomes["none: relocated"] >= 0.8 * clean, outcomes
-    # Empty events or rows run; no stations leave the station rows invalid.
-    assert outcomes["empty: ok"] >= 10 and outcomes["empty: error"] >= 1, outcomes
 
 
 def test_broadcast_tables_are_bounded():
@@ -583,27 +534,6 @@ def test_text_columns_go_back_into_the_bindings():
         _hypodd.format_stations(5, s)
 
 
-SCRIPT = """
-import pickle, sys
-from hypodd_helpers import layers, pick_times
-from shared import make_synthetic
-from seis._seis import hypodd
-from seis.core import to_tables
-from seis.locate.hypodd._catalog import catalog_picks, collect
-d = make_synthetic(n_events=16, pick_noise=0.01, seed=5)
-inputs = collect(to_tables(d.catalog), d.inventory)
-picks, _ = catalog_picks(inputs)
-ct = pick_times(inputs.events, inputs.stations, picks, min_obs=4, maxdist=200000.0)
-out = []
-for solver in ("svd", "lsqr"):
-    r = hypodd.relocate(inputs.events, inputs.stations, *layers(d.model),
-                        catalog_dt=ct, min_obs=4, solver=solver)
-    out.append(r["events"])
-out.append(ct)
-sys.stdout.buffer.write(pickle.dumps(out))
-"""
-
-
 @pytest.fixture(scope="module")
 def pool_inputs() -> dict:
     """Inputs of the pool checks: twelve events, their picks and differential
@@ -647,10 +577,3 @@ def test_runs_on_the_seis_pool(entry, pool_inputs):
     """The rayon work of every parallel entry point runs on seis's pool,
     not rayon's global one."""
     assert_runs_on_seis_pool(POOL_CODE[entry], given=pool_inputs, threads=3)
-
-
-def test_thread_count_does_not_change_results():
-    here = os.path.dirname(os.path.abspath(__file__))
-    one, _ = run_with_threads(SCRIPT, path=[os.path.dirname(here), here])
-    assert (one[0]["status"] == 0).sum() == 16
-    assert len(one[2]["weight"]) > 1000

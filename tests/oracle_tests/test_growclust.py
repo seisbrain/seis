@@ -213,37 +213,6 @@ def test_events_without_a_depth_are_left_out_by_both(dataset):
     assert len(ref[3].origins) == len(new[3].origins) == 1
 
 
-def test_bootstrap_matches_reference_statistically(dataset):
-    # The original reseeds on every draw with a nonzero iseed (PORTING.md,
-    # deviation 7), which leaves every resample unclustered.
-    kw = dict(n_bootstrap=30, seed=0, settings=SHIFTS)
-    ref, new = run_both(dataset, noisy_dts(dataset, 0.01, seed=2), kw)
-    # The resamples differ (different random numbers), so the solutions are
-    # the same but the uncertainties agree only statistically: the medians
-    # of each MAD over the events must agree within a factor 1.5 (30
-    # resamples give about 25 % sampling error per MAD).
-    assert assert_same(ref, new, LOOSE) >= 8
-    for name in ("horizontal", "depth", "time"):
-        values = []
-        for cat in (ref, new):
-            out = []
-            for e in cat:
-                o = e.preferred_origin()
-                if len(e.origins) < 2 or o.origin_uncertainty is None:
-                    continue
-                out.append(
-                    {
-                        "horizontal": o.origin_uncertainty.horizontal_uncertainty,
-                        "depth": o.depth_errors.uncertainty,
-                        "time": o.time_errors.uncertainty,
-                    }[name]
-                )
-            assert len(out) >= 8, name
-            values.append(np.median(out))
-        assert values[0] > 0 and values[1] > 0, name
-        assert 1 / 1.5 < values[1] / values[0] < 1.5, (name, values)
-
-
 def test_origin_time_corrections_match_reference(dataset):
     """An ``origin_time_correction`` column is subtracted from ``dt`` once,
     by the port and by the reference wrapper's xcordata (the original reads

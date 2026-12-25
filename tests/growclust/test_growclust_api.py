@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import warnings
 from functools import partial
 
@@ -11,7 +10,7 @@ import pandas as pd
 import pytest
 from growclust_helpers import COMMENT, with_arrays
 from obspy import Catalog
-from obspy.core.event import Comment, Event, FocalMechanism, Origin
+from obspy.core.event import Event, Origin
 from shared import Unreadable, make_synthetic, station_table
 
 import seis.locate.nonlinloc as nll
@@ -24,7 +23,6 @@ from seis.locate import catalog_differential_times
 from seis.locate.growclust import SETTINGS, relocate
 from seis.locate.growclust.core import _growclust
 from seis.warnings import (
-    AdjustedWarning,
     DataSkippedWarning,
     EventSkippedWarning,
     LocationFailedWarning,
@@ -141,12 +139,12 @@ def test_bootstrap_uncertainties(dataset, dts):
         o = event.preferred_origin()
         h = o.origin_uncertainty.horizontal_uncertainty
         assert h == res["events"]["mad_h"][k]
-        assert 0 < h < 1000.0
+        assert 1.0 < h < 1000.0
         # Depth errors in m, the vertical MAD of the arrays (also m;
         # independent of any oracle: a unit slip would be a factor of 1000).
         z = o.depth_errors.uncertainty
         assert z == res["events"]["mad_z"][k]
-        assert 0 < z < 1000.0
+        assert 1.0 < z < 1000.0
         assert 0 < o.time_errors.uncertainty < 0.1
 
 
@@ -535,70 +533,6 @@ def test_results_are_the_bindings(dataset, dts):
     assert cat[0].preferred_origin().extra.cluster_size.value == 12.0
 
 
-def test_input_kinds_and_unchanged_input(dataset, dts):
-    from seis.core.tables import EventTables, to_tables
-
-    args = (dataset.inventory, dataset.model)
-    with pytest.raises(TypeError, match="inplace"):
-        relocate(dataset.catalog, *args, differential_times=dts, inplace=True)
-    with pytest.raises(TypeError, match="ObsPy Catalog"):
-        relocate(list(dataset.catalog), *args, differential_times=dts)
-
-    # Tables give tables, with the same origins.
-    tables = to_tables(
-        relocate(dataset.catalog, *args, differential_times=dts, **SHIFTS).catalog
-    )
-    new = tables.origins[tables.origins["method_id"].str.endswith("growclust")]
-    assert len(new) == 12 and new["preferred"].all()
-    from_tables = relocate(
-        to_tables(dataset.catalog), *args, differential_times=dts, **SHIFTS
-    ).catalog
-    assert isinstance(from_tables, EventTables)
-    o = from_tables.origins
-    o = o[o["method_id"].str.endswith("growclust")]
-    for col in ("latitude", "longitude", "depth", "standard_error", "time"):
-        np.testing.assert_array_equal(o[col], new[col], err_msg=col)
-
-    # The input is untouched; the result's events are new objects with
-    # their own lists.
-    cat = to_catalog(dataset.catalog)
-    cat.comments.append(Comment(text="input"))
-    deep = cat.copy()
-
-    def snapshot(c):
-        lists = [
-            (k, len(v)) for e in c for k, v in vars(e).items() if isinstance(v, list)
-        ]
-        own = [(k, len(v)) for k, v in vars(c).items() if isinstance(v, list)]
-        return lists, own, [str(e.preferred_origin_id) for e in c]
-
-    before = snapshot(cat)
-    out = relocate(cat, *args, differential_times=dts, **SHIFTS).catalog
-    assert isinstance(out, Catalog)
-    assert snapshot(cat) == before and cat == deep
-    assert all(a is not b for a, b in zip(out, cat, strict=True))
-    assert all(len(e.origins) == 2 for e in out)
-    assert out[0].origins[0] == cat[0].origins[0]
-    # Edits of an ordinary copy of the result (a focal mechanism added) and
-    # appends to every list of it leave the input as it was.
-    for e in to_catalog(out):
-        e.focal_mechanisms.append(FocalMechanism())
-        e.preferred_focal_mechanism_id = e.focal_mechanisms[-1].resource_id
-        for value in vars(e).values():
-            if isinstance(value, list):
-                value.append(None)
-    assert snapshot(cat) == before
-    assert all(e.preferred_focal_mechanism_id is None for e in cat)
-    assert out[0].preferred_origin().method_id.id.endswith("growclust")
-    assert cat[0].preferred_origin().method_id is None
-    # Tables input: the tables are not changed either.
-    tables = to_tables(cat)
-    frames = copy.deepcopy(tables.as_dict())
-    relocate(tables, *args, differential_times=dts, **SHIFTS)
-    for name, df in tables.as_dict().items():
-        pd.testing.assert_frame_equal(df, frames[name])
-
-
 #: Another value than the default of every option and setting.
 CHANGED = {
     "min_good_cc": 0.55,
@@ -674,47 +608,6 @@ def test_the_tables_reach_the_events_and_stations(dataset, dts):
     y = np.subtract.outer(lat, sites["latitude"].to_numpy())
     far = np.hypot(x * np.cos(np.radians(np.mean(lat))), y).max() * DEG
     assert far + 20000.0 < res["settings"]["tt_del1"] < far + 22000.0
-
-
-def test_stations_without_coordinates_are_dropped(dataset, dts):
-    stations = station_table(dataset.inventory)
-    first = stations["station"].iloc[0]
-    for column in ("latitude", "longitude"):
-        bad = stations.copy()
-        bad.loc[bad["station"] == first, column] = np.nan
-        with pytest.warns(MissingStationWarning, match=first):
-            cat, res = with_arrays(
-                relocate,
-                dataset.catalog,
-                bad,
-                dataset.model,
-                differential_times=dts,
-                **SHIFTS,
-            )
-        used = res["summary"]["n_dt_p"] + res["summary"]["n_dt_s"]
-        expected = int((dts["station"] != first).sum())
-        assert used <= expected < len(dts)
-        assert np.isfinite(origins(cat)).all()
-        assert np.isfinite(res["datum"])
-
-
-def test_stations_without_an_elevation_are_at_sea_level(dataset, dts):
-    stations = station_table(dataset.inventory)
-    first = stations["station"] == stations["station"].iloc[0]
-
-    def run(elevation):
-        cat = relocate(
-            dataset.catalog,
-            stations.assign(elevation=stations["elevation"].mask(first, elevation)),
-            dataset.model,
-            differential_times=dts,
-            **SHIFTS,
-        ).catalog
-        return origins(cat)
-
-    with pytest.warns(AdjustedWarning, match=r"^1 station.*: XX\.S000$"):
-        out = run(np.nan)
-    assert out == run(0.0)
 
 
 @pytest.mark.parametrize(

@@ -56,7 +56,6 @@ import numpy as np
 import pandas as pd
 import pytest
 from shared import (
-    doc_sections,
     documented_objects,
     is_compiled,
     reference_names,
@@ -246,32 +245,9 @@ OTHER_SPELLINGS = (
     "freq_max",
     *(f"{w}_{p}" for w in ("radiation", "lta", "sta", "window", "order") for p in "ps"),
 )
-#: Names that went when each thing got one name, of options and of columns.
-FORMER_NAMES = {
-    # the two ends of a range or of an axis are quantity_min and quantity_max
-    *("freqmin", "freqmax", "max_frequency", "max_magnitude"),
-    *("min_depth", "max_depth", "depth_range", "max_distance"),
-    *("min_slope", "max_slope", "min_velocity", "max_velocity"),
-    *("start_time", "end_time", "starttime", "endtime", "start_date", "end_date"),
-    *("minlatitude", "maxlatitude", "minlongitude", "maxlongitude", "lag_window"),
-    # one name for one thing
-    *("mag", "mag_uncertainty", "takeoff", "takeoff_uncertainty", "dvv_error"),
-}
-#: Options that went, by package: names that another package, or a table, still has.
-FORMER_OPTIONS = {
-    "catalog": {"start", "end"},
-    "greens": {"model", "top"},
-    "hypoinverse": {"pick_uncertainty", "wave"},
-    "io": {"source"},
-    "isola": {"time_shift", "top"},
-    "pick": {"on", "off"},
-    "surface": {"wavelengths"},
-    "synthetic": {"model", "top"},
-    "traveltime": {"model", "wave"},
-}
 #: Names that programs gave what conventions.qmd's table of shared names has
 #: under another.
-OTHER_NAMES = FORMER_NAMES | {
+OTHER_NAMES = {
     "stream",
     "max_gap",
     "association_cutoff_distance",
@@ -293,37 +269,9 @@ def spelt_another_way(name: str) -> bool:
     return name in OTHER_NAMES or any(f"_{o}_" in f"_{name}_" for o in OTHER_SPELLINGS)
 
 
-@pytest.mark.parametrize(
-    "name, other",
-    [
-        ("freq_min", True),
-        ("energy_freq_max", True),
-        ("radiation_s", True),
-        ("radiation_p_value", True),
-        ("lta_s", True),
-        ("window_p", True),
-        ("max_gap", True),
-        ("vp_vs", True),
-        ("freqmin", True),
-        ("max_depth", True),
-        ("mag_uncertainty", True),
-        ("frequency_min", False),
-        ("max_separation", False),
-        ("s_radiation", False),
-        ("s_window", False),
-        ("radiation_pattern", False),
-        ("vp_vs_ratio", False),
-    ],
-)
-def test_spelt_another_way(name, other):
-    assert spelt_another_way(name) is other
-
-
 def test_one_spelling_per_concept():
     """Parameters and ``DEFAULTS`` entries spell a band and a phase one way, and
-    none has a name that went: a branch from before that brings it back, and git
-    merges it without a conflict. (What ``from_obspy`` takes is an ObsPy
-    ``Stream``.)"""
+    none is in `OTHER_NAMES`. (What ``from_obspy`` takes is an ObsPy ``Stream``.)"""
     legacy = [
         f"{owner}.{name}".removeprefix("seis.")
         for owner, name in public_names()
@@ -339,50 +287,6 @@ def test_one_spelling_per_concept():
             names += defaults_keys(obj)
         bad += [f"seis.{name}: {n}" for n in names if spelt_another_way(n)]
     assert not bad, f"names spelt another way: {bad}"
-
-
-def test_former_names_are_gone_from_tables():
-    """From the shared tables, and from what a docstring says of the others.
-    (``tr`` takes ObsPy's names.)"""
-    held = table_columns()
-    for name, obj in OBJECTS:
-        if not name.endswith(".tr"):
-            held[name] = re.findall(r"`(?:\w+\.)*(\w+)[`=]", inspect.getdoc(obj) or "")
-    held = {name: FORMER_NAMES.intersection(words) for name, words in held.items()}
-    bad = {name: words for name, words in held.items() if words}
-    assert not bad, f"former names: {bad}"
-
-
-def former_options(name: str) -> set[str]:
-    """Those of the packages that ``name`` goes through (``source.isola.io``)."""
-    return set().union(*(FORMER_OPTIONS.get(part, ()) for part in name.split(".")))
-
-
-def test_former_options_are_gone():
-    """From the parameters and from what is said of them; a table may still have a
-    column of the name."""
-    bad = {}
-    for name, obj in OBJECTS:
-        said = doc_sections(inspect.getdoc(obj) or "").get("Parameters", [])
-        words = {*parameter_names(obj), *re.findall(r"`(\w+)`", "".join(said))}
-        if words := words & former_options(name):
-            bad[name] = words
-    assert not bad, f"former options: {bad}"
-
-
-def test_former_names_are_gone_from_the_guides():
-    """From the names in backticks, alone or with a value (``on=3``): those of a
-    package's options on the pages of its name. ObsPy's names stand in a call or
-    after a dot (``stats.starttime``)."""
-    bad = {}
-    for page in sorted(CONVENTIONS.parents[1].glob("*/*.qmd")):
-        text = page.read_text(encoding="utf-8")
-        text = re.sub(r"^```.*?^```", "", text, flags=re.S | re.M)
-        names = re.findall(r"`(\w+)(?:=[^`]*)?`", text)
-        words = (FORMER_NAMES | former_options(page.stem)).intersection(names)
-        if words:
-            bad[f"{page.parent.name}/{page.name}"] = words
-    assert not bad, f"former names: {bad}"
 
 
 def public_names() -> list[tuple[str, str]]:

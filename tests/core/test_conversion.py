@@ -134,11 +134,9 @@ class TestObsPyOutput:
 
     def _outputs(self, cat) -> list:
         t = T.to_tables(cat)
-        first = {cat[0].picks[0].resource_id.id: lambda pick: {"polarity": "negative"}}
         return [
             T.to_catalog(cat),
             T.output_results(cat, t, _new_origin(t, t.events["event_id"][0])),
-            T.update_children(cat, "picks", {t.events["event_id"][0]: first}),
         ]
 
     def test_shares_nothing_and_can_be_edited(self):

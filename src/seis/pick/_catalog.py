@@ -13,9 +13,10 @@ import numpy as np
 import pandas as pd
 
 from seis._seis import pick as _pick
-from seis.core import _lanes, _warn
+from seis.core import _lanes, _objects, _warn
 from seis.core import tables as T
 from seis.core._checks import code_text
+from seis.core._keys import id_string
 from seis.core.select import NSLC, _hints, check_picks, phase_kind, pick_errors
 from seis.core.times import to_datetime64
 from seis.warnings import MissingWaveformWarning, PickSkippedWarning
@@ -315,12 +316,16 @@ def write_tables(tables: T.EventTables, res: Results) -> T.EventTables:
 
 
 def write_objects(source, rows: Rows, res: Results):
-    """A copy of the ObsPy input with the picks' new polarities
-    (`seis.core.tables.update_children()`)."""
-    changes: dict[str, dict] = {}
+    """A copy of the ObsPy input with the picks' new polarities. Of picks that
+    repeat an id only the first changes: the tables hold no other."""
+    from seis.core import _obspy
+
     ids = rows.picks[["event_id", "resource_id"]].itertuples(index=False, name=None)
-    for (event, rid), polarity in zip(ids, res.polarity, strict=True):
-        if polarity is not None:
-            new = {"polarity": polarity}
-            changes.setdefault(event, {})[rid] = lambda _pick, new=new: new
-    return T.update_children(source, "picks", changes)
+    new = {i: p for i, p in zip(ids, res.polarity, strict=True) if p is not None}
+    out = _obspy.copied(source)
+    events = T.events_of(out)
+    for event, key in zip(events, _objects.event_keys(events), strict=True):
+        for pick in event.picks:
+            if polarity := new.pop((key, id_string(pick.resource_id)), None):
+                pick.polarity = polarity
+    return out

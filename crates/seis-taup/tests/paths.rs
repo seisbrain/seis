@@ -7,6 +7,7 @@ use seis_taup::{
     Arrival, Model, PATH_RAY_PARAM_TOL, PathPoint, Paths, Query, SplitDepths, TaupError, builtin,
     pierce_points_by, ray_paths_by,
 };
+use seis_testsupport::on_threads;
 
 fn names(list: &[&str]) -> Vec<String> {
     list.iter().map(|s| s.to_string()).collect()
@@ -183,12 +184,15 @@ fn bad_inputs_are_errors() {
     let m = builtin("iasp91").unwrap();
     for extra in [-1.0, f64::NAN, 6371.0, f64::INFINITY] {
         let e = pierce_points_by(&m, 1, query(0.0, 0.0, 30.0), &names(&["P"]), &[extra], 10);
-        assert!(matches!(e, Err(TaupError::Input(_))), "{extra}");
+        assert!(
+            matches!(e, Err(TaupError::Input(ref s)) if s.contains("extra depth")),
+            "{extra}"
+        );
     }
     let e = ray_paths_by(&m, 1, query(-1.0, 0.0, 30.0), &names(&["P"]), 10);
-    assert!(matches!(e, Err(TaupError::Input(_))));
+    assert!(matches!(e, Err(TaupError::Input(ref s)) if s.contains("source depth")));
     let e = ray_paths_by(&m, 1, query(0.0, 0.0, f64::NAN), &names(&["P"]), 10);
-    assert!(matches!(e, Err(TaupError::Input(_))));
+    assert!(matches!(e, Err(TaupError::Input(ref s)) if s.contains("distance")));
     let e = ray_paths_by(&m, 1, query(0.0, 0.0, 30.0), &names(&["Pv410"]), 10);
     assert!(matches!(e, Err(TaupError::Phase(_))));
 }
@@ -370,11 +374,7 @@ fn results_do_not_depend_on_the_thread_count() {
         distance: k as f64 * 4.4,
     };
     let run = |threads| {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .unwrap();
-        pool.install(|| {
+        on_threads(threads, || {
             (
                 ray_paths_by(&m, n, q, &names(&["ttbasic"]), usize::MAX).unwrap(),
                 pierce_points_by(&m, n, q, &names(&["ttbasic"]), &[500.0], usize::MAX).unwrap(),

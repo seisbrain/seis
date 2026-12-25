@@ -5,15 +5,9 @@ use thiserror::Error;
 /// Everything that can go wrong; no input makes the crate panic.
 #[derive(Debug, Error)]
 pub enum PyOctoError {
-    /// A setting of [`crate::Config`] or of a velocity model is invalid.
-    #[error("{0}")]
-    Config(String),
-    /// Stations or picks are invalid (lengths, values, indices).
+    /// An input or parameter is invalid; the message says which and why.
     #[error("{0}")]
     Input(String),
-    /// A travel-time table is invalid, or its file cannot be read.
-    #[error("{0}")]
-    Table(String),
     /// A single value out of range, or a size beyond a documented limit.
     #[error(transparent)]
     Check(#[from] seis_check::CheckError),

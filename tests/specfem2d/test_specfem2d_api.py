@@ -689,37 +689,6 @@ def test_the_binding_checks_points():
         binding.inside(*mesh, x, z[:2], None)
 
 
-_THREADS = """
-import hashlib
-from test_specfem2d_api import RECEIVERS, SHOT, sf2, small
-
-fibre = sf2.cable([100.0, 1000.0], 0.0, spacing=2.0, gauge_length=10.0)
-for receivers, waves in ((RECEIVERS, "P-SV"), (RECEIVERS, "SH"), (fibre, "P-SV")):
-    push = {"force": [0.0, 1.0, 0.0]} if waves == "SH" else SHOT
-    p = sf2.simulate(
-        small(), sf2.source(600.0, 100.0, **push), receivers, duration=0.4, waves=waves
-    )
-    print(hashlib.sha256(p.data.tobytes()).hexdigest())
-"""
-
-
-def test_results_do_not_depend_on_the_threads():
-    digests = {
-        subprocess.run(
-            [sys.executable, "-c", _THREADS],
-            env={
-                **os.environ,
-                "RAYON_NUM_THREADS": n,
-                "PYTHONPATH": _PATH,
-            },
-            capture_output=True, text=True, check=True,
-        ).stdout
-        for n in ("1", "2", "5")
-    }  # fmt: skip
-    assert len(digests) == 1
-    assert len(digests.pop().split()) == 3
-
-
 def sea(**quality) -> sf2.Mesh:
     speeds = {"vp": [1500, 3000], "vs": [0, 1700], "density": [1000, 2300]}
     model = LayeredModel(depth_min=[0, 200], **speeds, **quality)

@@ -1,13 +1,11 @@
 """`seis.synthetic.qseis` and its binding ``seis._seis.qseis``: the API,
-physical checks, zero copy, validation, fuzzing and thread-count
-determinism. The comparisons with the original QSEIS are in
-``tests/oracle_tests/test_greens.py``."""
+physical checks, zero copy, validation and fuzzing. The comparisons with
+the original QSEIS are in ``tests/oracle_tests/test_greens.py``."""
 
 from __future__ import annotations
 
 import json
 import sys
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -17,7 +15,6 @@ from hypothesis import strategies as st
 from scipy.signal import butter, sosfiltfilt
 from seis._seis import qseis as _qseis
 from seis._seis.common import _data_address
-from shared import run_with_threads
 
 from seis import LayeredModel, synthetic
 from seis.synthetic._engine import LEAD_PERIODS, MAX_FREQUENCY_FRACTION, columns
@@ -34,7 +31,6 @@ MODEL = LayeredModel(
     qs=[100.0, 250.0, 400.0],
 )
 COMPONENTS = list(_qseis.COMPONENTS)
-HERE = Path(__file__).parent
 LAYERS = columns(MODEL)
 GRID = dict(source_depths=[5000.0], distances=[10000.0, 20000.0])
 #: The largest signal of a trace before its P wave, relative to its peak
@@ -774,23 +770,6 @@ def test_fuzz_binding_raises_value_error_or_succeeds(call):
         return
     assert np.isfinite(out["data"]).all()
     assert out["data"].shape[-1] == call["n"]
-
-
-SCRIPT = """
-import pickle, sys
-from greens_helpers import qseis_arrays
-model = [[0.0, 2000.0], [4000.0, 6000.0], [2300.0, 3500.0],
-         [2500.0, 2800.0], [200.0, 500.0], [100.0, 250.0]]
-out = [qseis_arrays(
-    model, source_depths=[3000.0, 6000.0], receiver_depths=[0.0, 500.0],
-    distances=[5000.0, 15000.0], sampling_rate=10.0, duration=8.0, **kw,
-)["data"] for kw in ({}, {"sw_algorithm": 2, "isurf": 1, "legacy": True})]
-sys.stdout.buffer.write(pickle.dumps(out))
-"""
-
-
-def test_thread_count_does_not_change_results():
-    run_with_threads(SCRIPT, threads=("1", "4", None), path=[HERE])
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")

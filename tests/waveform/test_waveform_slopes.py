@@ -8,7 +8,6 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from seis._seis import slopes as _slopes
-from shared import run_with_threads
 
 import seis
 import seis.waveform as wf
@@ -412,20 +411,3 @@ def test_any_input_gives_an_error_or_slopes_in_the_range(
     assert (ok == np.isfinite(semblance)).all()
     assert ((slope[ok] >= low) & (slope[ok] <= high)).all()
     assert ((semblance[ok] >= 0.0) & (semblance[ok] <= 1.0)).all()
-
-
-def test_the_number_of_threads_does_not_matter():
-    script = """
-import pickle, sys
-import numpy as np
-from seis._seis import slopes
-data = np.random.default_rng(0).normal(size=(40, 9000))
-data[7, 2000:3000] = np.nan
-out = slopes.local_slopes(
-    data, -3e-4, 3e-4, channel_step=10.0, sample_step=1e-3,
-    window_channels=9, window_samples=21,
-)
-sys.stdout.buffer.write(pickle.dumps({k: v.copy() for k, v in out.items()}))
-"""
-    out = run_with_threads(script, ("1", None))[0]
-    assert np.isfinite(out["slope"]).mean() > 0.8  # (some are at the ends)

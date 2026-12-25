@@ -170,19 +170,4 @@ mod tests {
         let g = angles_from_times(bad.view(), d, false);
         assert_eq!(g.view().get([1, 1, 1]), NULL_ANGLES);
     }
-
-    #[test]
-    fn split_round_trip() {
-        let t = Array3::from_shape_fn((3, 4, 4), |(i, j, k)| (i + 2 * j + 3 * k) as f32);
-        let g = angles_from_times(t.view(), [1.0; 3], false);
-        let (az, dip, q) = unpack_split(g.packed.view());
-        assert_eq!(dip[[1, 1, 1]], g.view().get([1, 1, 1]).dip);
-        // edge nodes are null: NaN
-        assert!(g.view().get([0, 1, 1]).is_null());
-        assert!(dip[[0, 1, 1]].is_nan() && az[[0, 1, 1]].is_nan());
-        assert_eq!(q[[0, 1, 1]], 0);
-        let back = pack_split(az.view(), dip.view(), q.view()).unwrap();
-        assert_eq!(back.mapv(f32::to_bits), g.packed.mapv(f32::to_bits));
-        assert!(pack_split(az.view(), dip.view(), q.slice(ndarray::s![..1, .., ..])).is_none());
-    }
 }

@@ -119,7 +119,7 @@ type Weights = Vec<(usize, f64)>;
 fn place(mesh: &Mesh, x: f64, z: f64, fluid: bool, what: &str) -> Result<Place> {
     all_finite(what, &[x, z])?;
     mesh.locate(x, z, |m| m.fluid() == fluid)
-        .ok_or_else(|| Error::Place(format!("{what}: ({x}, {z}) m is not inside the mesh")))
+        .ok_or_else(|| Error::Input(format!("{what}: ({x}, {z}) m is not inside the mesh")))
 }
 
 /// What each source pushes, for 1 of its time function: on the solid field
@@ -133,7 +133,7 @@ fn pushes(mesh: &Mesh, g: &Gll, waves: Waves, k: usize, s: &Source) -> Result<[W
         |c: usize, width: usize| move |q: usize| width * mesh.point(p.element, q % N, q / N) + c;
     let [fx, fy, fz] = s.force;
     let [xx, zz, xz, xy, yz] = s.moment;
-    let bad = |rule: &str| Err(Error::Place(format!("{name}: {rule}")));
+    let bad = |rule: &str| Err(Error::Input(format!("{name}: {rule}")));
     let (inside, outside) = (
         [fx, fz, xx, zz, xz].iter().any(|&v| v != 0.0),
         [fy, xy, yz].iter().any(|&v| v != 0.0),
@@ -197,7 +197,7 @@ fn reads(
             .copied()
             .filter(crate::Material::fluid);
         if quantity == Quantity::Pressure && fluid.is_none() {
-            return Err(Error::Place(format!(
+            return Err(Error::Input(format!(
                 "{name}: pressure is recorded in fluids, and ({x}, {z}) m is in a solid"
             )));
         }

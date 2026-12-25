@@ -4,8 +4,9 @@
 //! ([`pins`]); each program keeps its own serialization order, precision,
 //! tolerances and fixture locations. For the others: the on/off switches
 //! ([`env`]), finding the original programs ([`oracle`]), scratch
-//! directories and thread counts.
+//! directories, thread counts and peak memory ([`alloc`]).
 
+pub mod alloc;
 pub mod env;
 pub mod oracle;
 pub mod pins;

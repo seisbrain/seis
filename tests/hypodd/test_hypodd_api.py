@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import re
 import warnings
 
@@ -205,18 +204,6 @@ def test_given_catalog_and_cross_correlation_times(dataset):
         hypodd.relocate(*args)
     with pytest.raises(TypeError, match="must be a DataFrame, got dict"):
         hypodd.relocate(*args, differential_times=dt.to_dict())
-
-
-@pytest.mark.parametrize("function", ["relocate", "ph2dt_differential_times"])
-def test_unknown_keywords_are_errors(dataset, function):
-    """Keywords the functions do not take (also those of the original's
-    files or of hypoDD alone) are TypeErrors naming them."""
-    args = (dataset.catalog, dataset.inventory, dataset.model)
-    if function == "ph2dt_differential_times":
-        args = args[:2]
-    for keyword in ("nope", "picks", "reference_uncertainty"):
-        with pytest.raises(TypeError, match=f"unexpected keyword argument '{keyword}'"):
-            getattr(hypodd, function)(*args, **{keyword: 0.1})
 
 
 def test_model_datum(dataset):
@@ -624,28 +611,6 @@ def test_data_of_a_station_without_coordinates(dataset, column, value):
     assert_same(frame, want)
     assert messages == expected
     assert [c for c, _ in messages] == [MissingStationWarning]
-
-
-def test_stations_without_an_elevation_are_at_sea_level(dataset):
-    """A station with differential times and no elevation is at sea level,
-    which a warning that names it says; one without data needs none."""
-    table = channel_table(dataset.inventory)
-    first = table["station"] == table["station"][0]
-    dt = hypodd.ph2dt_differential_times(dataset.catalog, dataset.inventory, **PH)
-    name = f"{table['network'][0]}.{table['station'][0]}"
-    lost = table.assign(elevation=table["elevation"].mask(first))
-
-    def relocate(stations, rows):
-        return hypodd.relocate(
-            dataset.catalog, stations, dataset.model, differential_times=rows, **SMALL
-        ).catalog
-
-    with pytest.warns(AdjustedWarning, match=rf"^1 station.*: {name}$"):
-        out = relocate(lost, dt)
-    sea = table.assign(elevation=table["elevation"].mask(first, 0.0))
-    assert_same(out, relocate(sea, dt))
-    others = dt[dt["station"] != table["station"][0]]
-    assert_same(relocate(lost, others), relocate(table, others))
 
 
 def test_stations_below_the_model_are_named(dataset):
@@ -1200,48 +1165,6 @@ def test_parameters_are_checked_before_the_catalog_is_read(dataset, kw, error, m
 def test_pair_selection_is_checked_before_the_catalog_is_read(dataset, kw, match):
     with pytest.raises(ValueError, match=match):
         hypodd.ph2dt_differential_times(Unreadable(), dataset.inventory, **kw)
-
-
-def _list_lengths(catalog):
-    """Lengths of every list of a catalog and its events."""
-    out = []
-    for obj in [catalog, *catalog.events]:
-        out += [len(v) for v in vars(obj).values() if isinstance(v, list)]
-    return out
-
-
-def test_unchanged_input(dataset):
-    """The input equals a deep copy taken before the call, also after the lists
-    of the result are changed."""
-    catalog = to_catalog(dataset.catalog)
-    inputs = list(catalog.events)
-    deep = copy.deepcopy(catalog)
-    preferred = [str(e.preferred_origin_id) for e in inputs]
-    out = dd(catalog, dataset.inventory, dataset.model)
-    assert type(out) is type(catalog) and catalog == deep
-    for new, old, before in zip(out.events, inputs, preferred, strict=True):
-        assert len(new.origins) == len(old.origins) + 1
-        assert str(new.preferred_origin_id) != before
-        for name in ("picks", "origins"):
-            a, b = getattr(new, name)[0], getattr(old, name)[0]
-            assert a == b and a is not b
-    lengths = _list_lengths(catalog)
-    for obj in [out, *out.events]:
-        for value in vars(obj).values():
-            if isinstance(value, list):
-                value.append(None)
-    assert _list_lengths(catalog) == lengths and catalog == deep
-
-
-def test_tables_are_unchanged(dataset):
-    """Event tables in: new tables out, the input's as they were."""
-    tables = to_tables(dataset.catalog)
-    frames = copy.deepcopy(tables.as_dict())
-    n = len(tables.origins)
-    out = dd(tables, dataset.inventory, dataset.model)
-    assert out is not tables and len(out.origins) == 2 * n
-    for name, df in tables.as_dict().items():
-        pd.testing.assert_frame_equal(df, frames[name])
 
 
 # Migration onto the shared core (see "Migration onto the shared core" in

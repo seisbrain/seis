@@ -61,10 +61,7 @@ use model::{Layer, insert, layer_index, same_depth, slowest};
 /// Errors of [`compute`].
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum Error {
-    /// The velocity model is invalid.
-    #[error("{0}")]
-    Model(String),
-    /// A request or parameter is invalid.
+    /// An input or parameter is invalid; the message says which and why.
     #[error("{0}")]
     Input(String),
 }

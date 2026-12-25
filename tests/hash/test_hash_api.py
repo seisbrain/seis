@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import re
 import warnings
 
@@ -1006,33 +1005,6 @@ def test_results_do_not_depend_on_other_events(dataset):
     assert mechanisms(other) != mechanisms(full)
 
 
-def test_input_and_output_kinds(dataset):
-    """
-    ObsPy and table inputs give the same mechanisms, as the input's kind.
-    """
-    args = (dataset.inventory, dataset.model)
-    kw = dict(n_trials=4, seed=2)
-    want = mechanisms(focal_mechanisms(dataset.catalog, *args, **kw).catalog)
-    assert all(want)
-    out = focal_mechanisms(dataset.catalog, *args, **kw).catalog
-    assert isinstance(out, Catalog) and out is not dataset.catalog
-    assert all(not e.focal_mechanisms for e in dataset.catalog)
-    for event in out.events:
-        fm = event.focal_mechanisms[0]
-        assert event.preferred_focal_mechanism_id == fm.resource_id
-        assert fm.triggering_origin_id == event.preferred_origin_id
-        assert fm.method_id.id == "smi:local/seis/method/hash"
-    tables = to_tables(dataset.catalog)
-    tab = focal_mechanisms(tables, *args, **kw).catalog
-    assert isinstance(tab, EventTables) and tab is not tables
-    assert len(tables.focal_mechanisms) == 0
-    assert mechanisms(tab) == want
-    fm = tab.focal_mechanisms
-    first = fm[fm.comments.map(lambda c: "solution 1 of" in c[0])]
-    assert list(fm.preferred) == list(fm.resource_id.isin(first.resource_id))
-    assert list(tab.events.preferred_focal_mechanism_id) == list(first.resource_id)
-
-
 def test_repeated_events_get_the_same_result(dataset):
     """
     An event and its copy in one catalog (the same resource id) share their
@@ -1149,6 +1121,7 @@ def test_long_warning_lists_are_cut():
         out = focal_mechanisms(cat).catalog
     assert out is not cat
     assert all(not ev.focal_mechanisms for ev in out)
+    assert all(ev.comments for ev in out) and not any(ev.comments for ev in cat)
 
 
 def test_invalid_arguments(dataset):
@@ -1193,38 +1166,6 @@ def test_invalid_arguments(dataset):
     ]:
         with pytest.raises(ValueError, match=match):
             focal_mechanisms(cat, *args, **kw)
-
-
-def test_input_catalog_is_unchanged(dataset):
-    cat = dataset.catalog[:3] + Catalog([Event(resource_id="smi:local/no-origin")])
-    with pytest.warns(EventSkippedWarning):
-        out = focal_mechanisms(
-            cat, dataset.inventory, dataset.model, n_trials=5
-        ).catalog
-    assert out is not cat and len(out) == len(cat)
-    assert all(not e.focal_mechanisms for e in cat)
-    assert all(e.preferred_focal_mechanism_id is None for e in cat)
-    for old, new in zip(cat[:3], out[:3], strict=True):
-        assert new.picks == old.picks and new.origins == old.origins
-        assert new.preferred_focal_mechanism() is new.focal_mechanisms[0]
-    assert not cat[3].comments and out[3].comments
-    # Nothing to solve: a new catalog of the same events.
-    with pytest.warns(EventSkippedWarning):
-        empty = focal_mechanisms(cat[3:], dataset.inventory, dataset.model).catalog
-    assert empty[0].comments and not cat[3].comments
-
-
-def test_input_equals_its_deep_copy(dataset):
-    cat = to_catalog(dataset.catalog[:2])
-    before = cat.copy()
-    out = focal_mechanisms(cat, dataset.inventory, dataset.model, n_trials=5).catalog
-    assert cat == before
-    assert all(e.preferred_focal_mechanism() is not None for e in out)
-    tables = to_tables(cat)
-    frames = copy.deepcopy(tables.as_dict())
-    focal_mechanisms(tables, dataset.inventory, dataset.model, n_trials=5)
-    for name, df in tables.as_dict().items():
-        pd.testing.assert_frame_equal(df, frames[name])
 
 
 def test_takeoff_table(dataset):

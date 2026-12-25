@@ -88,7 +88,7 @@ impl Table {
     /// only; legacy mode refuses such tables, as REAL has no such node).
     pub fn new(rows: Vec<Row>, g: Option<[f64; 4]>, irregular_ok: bool) -> Result<Self> {
         if rows.is_empty() {
-            return Err(RealError::Table("the travel-time table has no rows".into()));
+            return Err(RealError::Input("the travel-time table has no rows".into()));
         }
         let mut complete = true;
         for (i, r) in rows.iter().enumerate() {
@@ -103,7 +103,7 @@ impl Table {
             if !(r.distance.is_finite() && r.depth.is_finite())
                 || values.iter().any(|x| x.is_infinite())
             {
-                return Err(RealError::Table(format!(
+                return Err(RealError::Input(format!(
                     "row {} of the travel-time table (distance {} degrees, depth {} km) is \
                      not finite",
                     i + 1,
@@ -138,7 +138,7 @@ impl Table {
             ],
         };
         if [trx, trh, tdx, tdh].iter().any(|v| !v.is_finite()) || tdx <= 0.0 || tdh <= 0.0 {
-            return Err(RealError::Table(format!(
+            return Err(RealError::Input(format!(
                 "the table's extent and spacing must be finite with positive spacings, got \
                  {trx}/{trh}/{tdx}/{tdh}"
             )));
@@ -247,7 +247,7 @@ impl Grid {
     /// increasing, evenly spaced distances; depths evenly spaced.
     fn of(rows: &[Row]) -> Result<Self> {
         let bad = |what: &str| {
-            RealError::Table(format!(
+            RealError::Input(format!(
                 "the travel-time table is not a regular grid ({what}): give its rows depth by \
                  depth, each depth over the same evenly spaced distances"
             ))

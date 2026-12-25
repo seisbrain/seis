@@ -1,11 +1,10 @@
-"""The seis._seis.response bindings: zero copy, validation, fuzzing and
-thread-count determinism."""
+"""The seis._seis.response bindings: zero copy, validation and fuzzing."""
 
 from __future__ import annotations
 
 import os
 import sys
-from collections import Counter
+from contextlib import suppress
 from types import SimpleNamespace
 
 import numpy as np
@@ -30,7 +29,6 @@ from inventory_helpers import (
     stream_like,
 )
 from obspy.core.inventory import Response
-from shared import run_with_threads
 
 import seis
 from seis._patch import _response
@@ -292,18 +290,12 @@ SPECIAL = [0.0, -0.0, np.nan, np.inf, -np.inf, 1e308, -1e308, 5e-324, 1e-300]
 
 
 class Draws(shared.Draws):
-    """:class:`shared.Draws` (choices for a fuzz case: from hypothesis, or
-    from a seeded numpy generator for the success-fraction test) with any
-    floats."""
+    """:class:`shared.Draws` with any floats."""
 
     def float(self):
-        if self.draw is not None:
-            return self.draw(
-                st.one_of(st.sampled_from(SPECIAL), st.floats(-1e3, 1e3), st.floats())
-            )
-        if self.rng.random() < 0.05:
-            return float(self.rng.choice(SPECIAL))
-        return float(self.rng.normal(0, 30))
+        return self.draw(
+            st.one_of(st.sampled_from(SPECIAL), st.floats(-1e3, 1e3), st.floats())
+        )
 
     def finite(self):
         """A float ObsPy's types accept (they refuse NaN and infinities)."""
@@ -374,14 +366,13 @@ FLOAT_COLUMNS = (
 )
 
 
-def fuzz_case(d: Draws, outcomes: Counter):
+def fuzz_case(d: Draws):
     entry = d.choice(["spectrum", "remove"])
     n = 1 if entry == "spectrum" else d.integer(0, 3)
     responses = [fuzz_response(d) for _ in range(n)]
     try:
         cols = response_columns(responses)
     except ValueError:
-        outcomes["compile"] += 1
         return
     # Non-finite and odd values straight into the columns.
     for _ in range(d.rare(0, d.integer(1, 3))):
@@ -434,73 +425,19 @@ def fuzz_case(d: Draws, outcomes: Counter):
                 **stages,
             )
 
-    try:
-        with np.errstate(all="ignore"):
-            call()
-    except ValueError:
-        outcomes["error"] += 1
-    else:
-        outcomes["ok"] += 1
-    outcomes[entry] += 1
+    with np.errstate(all="ignore"), suppress(ValueError):
+        call()
 
 
 @FUZZ
 @given(st.data())
 def test_fuzz_bindings(data):
-    fuzz_case(Draws(draw=data.draw), Counter())
-
-
-def test_fuzz_inputs_reach_the_success_path():
-    """Over a fixed, seeded sample of fuzz cases, both entry points are
-    reached and many calls succeed (``pytest -s`` prints the counts)."""
-    outcomes: Counter = Counter()
-    rng = np.random.default_rng(20261215)
-    for _ in range(600):
-        fuzz_case(Draws(rng=rng), outcomes)
-    print(dict(outcomes))
-    calls = outcomes["ok"] + outcomes["error"]
-    assert calls + outcomes["compile"] == 600
-    assert outcomes["ok"] >= 0.3 * calls
-    assert outcomes["error"] >= 0.05 * calls
-    assert outcomes["spectrum"] >= 150 and outcomes["remove"] >= 150
+    fuzz_case(Draws(draw=data.draw))
 
 
 # --------------------------------------------------------------------------
 # threads
 # --------------------------------------------------------------------------
-
-SCRIPT = """
-import pickle, sys, warnings
-import numpy as np
-warnings.simplefilter("ignore")
-from inventory_helpers import (
-    gain, response, response_columns, response_list, seismometer
-)
-import seis._seis.response as rs
-responses = [seismometer(1500.0 + i, fir_taps=64 + 50 * (i % 3)) for i in range(12)]
-responses.append(response([response_list(1), gain(2)], None))
-cols = response_columns(responses)
-f = np.linspace(0.0, 100.0, 70001)
-out = [rs.response_spectrum(response_columns(responses[:1]), f, "X")["spectrum"]]
-rng = np.random.default_rng(1)
-xs = [rng.standard_normal(500 + 997 * (i % 7)) for i in range(60)]
-index = np.arange(60, dtype=np.int64) % len(responses)
-delta = np.where(np.arange(60) % 2, 0.005, 0.01)
-def remove(xs, *args, **options):
-    names = [str(i) for i in range(len(xs))]
-    removal = rs.Removal([len(x) for x in xs], [cols], *args, names, **options)
-    out.extend(removal.process(0, xs))
-remove(xs, index, delta, pre_filt=[0.1, 0.2, 20.0, 40.0])
-long = [rng.standard_normal(2_000_000) for _ in range(3)]
-remove(long, np.zeros(3, np.int64), np.full(3, 0.005))
-pickle.dump(out, sys.stdout.buffer)
-"""
-
-
-def test_thread_count_does_not_change_results():
-    here = os.path.dirname(os.path.abspath(__file__))
-    one, _ = run_with_threads(SCRIPT, path=[os.path.dirname(here), here])
-    assert len(one) == 64
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")

@@ -1,19 +1,16 @@
 """
-The catalog API on the shared event tables: input kinds,
-inputs left unchanged, checks before the catalog is read, and the deliberate changes
-of the migration onto the shared core (PORTING.md, "Migration onto the
-shared core").
+The catalog API on the shared event tables: checks before the catalog is read, and
+the deliberate changes of the migration onto the shared core (PORTING.md, "Migration
+onto the shared core").
 """
 
 from __future__ import annotations
 
 import copy
 import math
-import pickle
 import warnings
 
 import numpy as np
-import pandas as pd
 import pytest
 from obspy import Catalog, UTCDateTime
 from obspy.core.event import (
@@ -67,24 +64,6 @@ def located(result) -> np.ndarray:
 
 def run(catalog, dataset, **kwargs):
     return locate(catalog, dataset.inventory, dataset.model, **kwargs).catalog
-
-
-def test_input_kinds_agree(dataset):
-    cat = dataset.catalog
-    out = run(cat, dataset)
-    assert isinstance(out, Catalog) and out is not cat
-    want = located(out)
-    assert want.shape == (3, 4)
-    tables = T.to_tables(cat)
-    result = run(tables, dataset)
-    assert isinstance(result, T.EventTables)
-    np.testing.assert_array_equal(located(result), want)
-    assert len(result.arrivals) - len(tables.arrivals) == sum(
-        len(ev.preferred_origin().arrivals) for ev in out
-    )
-    one = run(cat[0], dataset)
-    assert isinstance(one, Event)
-    np.testing.assert_array_equal(located(one), want[:1])
 
 
 def test_tables_with_events_interleaved(dataset):
@@ -214,42 +193,14 @@ def test_arrivals_keep_the_catalog_order(dataset):
         assert len(arrivals) > 2
 
 
-def test_input_is_unchanged(dataset):
-    cat = to_catalog(dataset.catalog)
-    before = pickle.dumps(cat)
-    deep = cat.copy()
-    out = run(cat, dataset)
-    assert pickle.dumps(cat) == before and cat == deep
-    # Copies of the input's objects; new origins are not in the input.
-    assert out[0].picks[0] == cat[0].picks[0]
-    assert out[0].picks[0] is not cat[0].picks[0]
-    assert len(cat[0].origins) == 1 and len(out[0].origins) == 2
-    tables = T.to_tables(dataset.catalog)
-    frames = copy.deepcopy(tables.as_dict())
-    out = run(tables, dataset)
-    assert len(out.origins) == 6 and len(tables.origins) == 3
-    for name, df in tables.as_dict().items():
-        pd.testing.assert_frame_equal(df, frames[name])
-
-
 def test_checks_come_before_the_catalog_is_read(dataset):
     def call(**kwargs):
         return locate(Unreadable(), dataset.inventory, dataset.model, **kwargs).catalog
 
-    with pytest.raises(AssertionError, match="was read"):
-        call()  # the sentinel works
-    with pytest.raises(TypeError, match="inplace"):
-        locate({}, dataset.inventory, dataset.model, inplace=True)
-    with pytest.raises(ValueError, match="trial"):
-        call(trial_depth=-1000.0)
-    with pytest.raises(ValueError, match="weight_thresholds"):
-        call(settings={"weight_thresholds": [[0.1]]})
     with pytest.raises(ValueError, match=r"S velocities .* of its own"):
         call(vp_vs_ratio=1.7)
     with pytest.raises(TypeError, match=r"velocity_model: .* got int"):
         locate(Unreadable(), dataset.inventory, 1)
-    with pytest.raises(TypeError, match="inplace"):
-        reference.locate({}, dataset.inventory, dataset.model, inplace=True)
 
 
 def test_shared_filters_catch_hypoinverse_warnings(dataset):

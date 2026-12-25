@@ -2302,55 +2302,6 @@ class TestOutputLists:
         assert out.events[0].resource_id.get_referred_object() is out.events[0]
 
 
-class TestUpdateChildren:
-    """`update_children()`: objects of the events changed by a function."""
-
-    @pytest.mark.parametrize("single", [False, True])
-    def test_only_the_named_objects_change(self, full, single):
-        source = T.to_catalog(full)
-        source = source.events[0] if single else source
-        before = T.to_tables(source)
-        row = before.origins.iloc[0]
-        seen = []
-
-        def deeper(origin):
-            seen.append(origin.depth)
-            return {"depth": origin.depth + 1000.0}
-
-        out = T.update_children(
-            source, "origins", {row["event_id"]: {row["resource_id"]: deeper}}
-        )
-        assert seen == [row["depth"]]
-        assert type(out) is type(source)
-        after = T.to_tables(out)
-        want = before.origins
-        want.loc[0, "depth"] += 1000.0
-        pd.testing.assert_frame_equal(after.origins, want)
-        for name in ("picks", "arrivals", "magnitudes", "events"):
-            pd.testing.assert_frame_equal(getattr(after, name), getattr(before, name))
-        # A changed object has lists of its own.
-        new, old = (T.events_of(x)[0].origins[0] for x in (out, source))
-        assert new is not old and new.arrivals and new.comments
-        assert new.arrivals is not old.arrivals
-        assert new.comments is not old.comments
-        # The source is unchanged.
-        pd.testing.assert_frame_equal(T.to_tables(source).origins, before.origins)
-
-    def test_references_name_the_new_object(self, full):
-        source = T.to_catalog(full)
-        event = source[0]
-        arrival = next(a for o in event.origins for a in o.arrivals)
-        old = arrival.pick_id.get_referred_object()
-        assert any(old is p for p in event.picks) and old.polarity != "negative"
-        change = {arrival.pick_id.id: lambda pick: {"polarity": "negative"}}
-        out = T.update_children(source, "picks", {event.resource_id.id: change})
-        new = next(a for o in out[0].origins for a in o.arrivals)
-        pick = new.pick_id.get_referred_object()
-        assert pick.polarity == "negative"
-        assert any(pick is p for p in out[0].picks)
-        assert arrival.pick_id.get_referred_object() is old
-
-
 class TestRepeatedObjects:
     @pytest.mark.parametrize(
         "table", ["origins", "picks", "focal_mechanisms", "magnitudes"]

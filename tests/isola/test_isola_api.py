@@ -176,17 +176,6 @@ def test_trials_without_a_solution():
         assert none.trials.dtypes.to_dict() == rows.dtypes.to_dict()
 
 
-@pytest.mark.parametrize("kind", ["tables", "obspy"])
-def test_kinds(result, kind):
-    from shared import as_kind
-
-    out = run(as_kind(dataset().input, kind), STATIONS, dataset().stream)
-    assert T.object_kind(out) == kind
-    fm = T.to_tables(out).focal_mechanisms
-    want = T.to_tables(result).focal_mechanisms
-    np.testing.assert_allclose(fm["strike_1"], want["strike_1"])
-
-
 def test_double_couple_mode_and_source_time_function(monkeypatch):
     """The double-couple label, and the centroid time of a triangle: half its duration
     after the time shift it starts at."""

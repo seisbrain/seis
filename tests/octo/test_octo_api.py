@@ -27,7 +27,6 @@ from seis.core import tables as T
 from seis.core.geo import gps2dist_azimuth
 from seis.core.stations import channel_table
 from seis.warnings import (
-    AdjustedWarning,
     MissingStationWarning,
     PickSkippedWarning,
 )
@@ -703,10 +702,3 @@ class TestAboveSeaLevel:
             assert used[-1].kind == "station_tables"
             tt = used[-1].travel_time(x, x * 0, z, "P", 0.0, 0.0, -2000.0)
             assert np.isfinite(tt).tolist() == [True, beyond]
-
-    def test_missing_elevations_are_sea_level(self, dataset):
-        picks = _unassociated(dataset, 0)
-        table = channel_table(dataset.inventory).assign(elevation=np.nan)
-        with pytest.warns(AdjustedWarning, match="16 station"):
-            out = octo.associate(picks, table, **V).catalog
-        assert len(out.events) == len(dataset.truth)

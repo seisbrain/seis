@@ -421,7 +421,7 @@ pub struct Band {
 fn moduli(mesh: &Mesh, waves: Waves, band: &Band, dt: f64) -> Result<Vec<Moduli>> {
     let of = |(k, m): (usize, &Material)| {
         Moduli::new(m, waves, band, dt)
-            .map_err(|e| Error::Attenuation(format!("materials[{k}] ({m}): {e}")))
+            .map_err(|e| Error::Input(format!("materials[{k}] ({m}): {e}")))
     };
     mesh.materials().iter().enumerate().map(of).collect()
 }

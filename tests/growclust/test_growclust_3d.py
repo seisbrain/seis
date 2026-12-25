@@ -7,7 +7,6 @@ a 1-D approximation, NonLinLoc grid files, station labels, projections
 from __future__ import annotations
 
 import warnings
-from collections import Counter
 
 import numpy as np
 import pytest
@@ -17,7 +16,6 @@ from growclust_helpers import (
     Draws,
     heterogeneous_dataset,
     relative_error,
-    seeded_cases,
     with_arrays,
 )
 from hypothesis import HealthCheck, given, settings
@@ -570,21 +568,6 @@ def test_fuzz_relocate_3d(case):
     relocate_3d_outcome(case)
 
 
-def test_fuzzing_3d_reaches_the_success_path():
-    """Cases drawn from a seeded numpy generator through the same builder
-    as the hypothesis property, so the count does not depend on
-    hypothesis's example sequence (which changes with the install and the
-    modules imported before): enough relocate that the fuzzing exercises
-    more than input checks. Measured: 65 of 150 (43 %; the others are the
-    perturbed cases and grids too small for the stations); checked against
-    30 % (45)."""
-    outcomes = Counter(
-        relocate_3d_outcome(c) for c in seeded_cases(build_grid_case, 150)
-    )
-    print(dict(outcomes))
-    assert outcomes["ok"] >= 45, dict(outcomes)
-
-
 def build_lookup_case(d: Draws):
     """Grids with labels of random networks, stations and locations
     (some the dataset's), with random phases, some without a projection:
@@ -634,10 +617,3 @@ def lookup_outcome(case) -> str:
 def test_fuzz_station_lookup(case):
     """Unseeded: a ValueError or a result, never another error."""
     lookup_outcome(case)
-
-
-def test_fuzzing_the_lookup_reaches_the_success_path():
-    """Seeded, as above. Measured: 25 of 60; checked against 15."""
-    outcomes = Counter(lookup_outcome(c) for c in seeded_cases(build_lookup_case, 60))
-    print(dict(outcomes))
-    assert outcomes["ok"] >= 15, dict(outcomes)

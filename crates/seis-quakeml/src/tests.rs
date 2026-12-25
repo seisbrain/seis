@@ -1,6 +1,7 @@
 //! Tests of reading and writing.
 
 use proptest::prelude::*;
+use seis_testsupport::on_threads;
 
 use crate::error::ErrorKind;
 use crate::schema::Cls;
@@ -213,11 +214,7 @@ fn reads_in_parallel_as_serially() {
     assert_eq!(a.tables, b.tables);
     assert_eq!(a.extras, b.extras);
     assert_eq!(a.noted, b.noted);
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .unwrap();
-    let c = pool.install(|| read(text.as_bytes(), true)).unwrap();
+    let c = on_threads(1, || read(text.as_bytes(), true)).unwrap();
     assert_eq!(a.tables, c.tables);
 }
 

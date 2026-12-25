@@ -184,7 +184,7 @@ fn positive(name: &str, v: f64) -> Result<()> {
     if v.is_finite() && v > 0.0 {
         Ok(())
     } else {
-        Err(PyOctoError::Config(format!(
+        Err(PyOctoError::Input(format!(
             "{name}: must be finite and positive, got {} m/s",
             in_m(v)
         )))
@@ -196,7 +196,7 @@ fn non_negative(name: &str, v: f64) -> Result<()> {
     if v >= 0.0 && !v.is_nan() {
         Ok(())
     } else {
-        Err(PyOctoError::Config(format!(
+        Err(PyOctoError::Input(format!(
             "{name}: must not be negative or NaN, got {} m",
             in_m(v)
         )))
@@ -602,7 +602,7 @@ impl VelocityModel {
             Self::Table(m) => Self::Table(m.checked()?),
             Self::StationTables(m) => {
                 if m.tables.len() != n_stations {
-                    return Err(PyOctoError::Config(format!(
+                    return Err(PyOctoError::Input(format!(
                         "a station-specific model needs one table per station: {} tables for \
                          {n_stations} stations",
                         m.tables.len()

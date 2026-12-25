@@ -69,14 +69,14 @@ fn numbers(fields: &[&str], line_no: usize) -> Result<Vec<f64>> {
         .iter()
         .map(|f| {
             f.parse::<f64>()
-                .map_err(|_| TaupError::Parse(format!("line {line_no}: {f:?} is not a number")))
+                .map_err(|_| TaupError::Input(format!("line {line_no}: {f:?} is not a number")))
         })
         .collect()
 }
 
 fn push_row(p: &mut Profile, row: &[f64], ncol: usize, line_no: usize) -> Result<()> {
     if row.len() != ncol {
-        return Err(TaupError::Parse(format!(
+        return Err(TaupError::Input(format!(
             "line {line_no}: {} values where the first row has {ncol}",
             row.len()
         )));
@@ -96,7 +96,7 @@ fn push_row(p: &mut Profile, row: &[f64], ncol: usize, line_no: usize) -> Result
 
 fn first_row(p: &mut Profile, row: &[f64], line_no: usize) -> Result<usize> {
     if row.len() < 3 {
-        return Err(TaupError::Parse(format!(
+        return Err(TaupError::Input(format!(
             "line {line_no}: a point needs depth, P and S velocity, not {} values",
             row.len()
         )));
@@ -151,7 +151,7 @@ pub fn parse_nd(text: &str) -> Result<Profile> {
                 "outer-core" | "cmb" => &mut p.cmb,
                 "inner-core" | "iocb" => &mut p.iocb,
                 _ => {
-                    return Err(TaupError::Parse(format!(
+                    return Err(TaupError::Input(format!(
                         "line {}: unrecognized discontinuity name {:?}",
                         i + 1,
                         fields[0]
@@ -178,12 +178,12 @@ pub fn parse_nd(text: &str) -> Result<Profile> {
 pub fn check_points(p: &Profile) -> Result<()> {
     let n = p.depth.len();
     if n < 2 {
-        return Err(TaupError::Parse(format!(
+        return Err(TaupError::Input(format!(
             "a model needs at least two points, not {n}"
         )));
     }
     if p.vp.len() != n || p.vs.len() != n {
-        return Err(TaupError::Parse(
+        return Err(TaupError::Input(
             "depth, vp and vs must have the same length".into(),
         ));
     }
@@ -192,39 +192,39 @@ pub fn check_points(p: &Profile) -> Result<()> {
         .iter()
         .any(|c| c.as_ref().is_some_and(|c| c.len() != n))
     {
-        return Err(TaupError::Parse(
+        return Err(TaupError::Input(
             "every column must have a value at every point".into(),
         ));
     }
     let all = p.depth.iter().chain(&p.vp).chain(&p.vs);
     if all.clone().any(|v| !v.is_finite()) {
-        return Err(TaupError::Parse(
+        return Err(TaupError::Input(
             "depths and velocities must be finite".into(),
         ));
     }
     if p.depth[0] != 0.0 {
-        return Err(TaupError::Parse(format!(
+        return Err(TaupError::Input(format!(
             "a model starts at depth 0 (its surface), not {}",
             p.depth[0]
         )));
     }
     if p.depth.windows(2).any(|w| w[1] < w[0]) {
-        return Err(TaupError::Parse("depths must not decrease".into()));
+        return Err(TaupError::Input("depths must not decrease".into()));
     }
     if p.depth[n - 1] <= 0.0 {
-        return Err(TaupError::Parse(
+        return Err(TaupError::Input(
             "the deepest point (the centre) must be below the surface".into(),
         ));
     }
     if let Some(k) = (0..n).find(|&k| p.vs[k] > p.vp[k]) {
-        return Err(TaupError::Parse(format!(
+        return Err(TaupError::Input(format!(
             "S velocity is greater than the P velocity at depth {}",
             p.depth[k]
         )));
     }
     for (name, d) in [("moho", p.moho), ("cmb", p.cmb), ("iocb", p.iocb)] {
         if d.is_some_and(|d| !d.is_finite()) {
-            return Err(TaupError::Parse(format!("{name} must be finite")));
+            return Err(TaupError::Input(format!("{name} must be finite")));
         }
     }
     Ok(())
@@ -324,7 +324,7 @@ impl VelocityModel {
 
     /// Internal consistency checks (`validate`).
     pub fn validate(&self) -> Result<()> {
-        let bad = |m: String| Err(TaupError::Model(m));
+        let bad = |m: String| Err(TaupError::Input(m));
         if self.radius <= 0.0 {
             return bad(format!(
                 "radius of the planet is not positive: {}",
@@ -395,7 +395,7 @@ impl VelocityModel {
     pub fn evaluate_above(&self, depth: f64, wave: Wave) -> Result<f64> {
         let i = self
             .layer_above(depth)
-            .ok_or_else(|| TaupError::Model(format!("no layer contains depth {depth}")))?;
+            .ok_or_else(|| TaupError::Input(format!("no layer contains depth {depth}")))?;
         Ok(self.layers[i].at(depth, wave))
     }
 
@@ -403,7 +403,7 @@ impl VelocityModel {
     pub fn evaluate_below(&self, depth: f64, wave: Wave) -> Result<f64> {
         let i = self
             .layer_below(depth)
-            .ok_or_else(|| TaupError::Model(format!("no layer contains depth {depth}")))?;
+            .ok_or_else(|| TaupError::Input(format!("no layer contains depth {depth}")))?;
         Ok(self.layers[i].at(depth, wave))
     }
 

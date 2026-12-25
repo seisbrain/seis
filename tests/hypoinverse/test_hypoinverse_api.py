@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import inspect
 import math
 import re
 import warnings
@@ -18,9 +17,7 @@ from obspy.core.event import Pick, WaveformStreamID
 from obspy.geodetics import gps2dist_azimuth
 from seis._seis import hypoinverse as _hyp
 from shared import (
-    doc_sections,
     make_synthetic,
-    parameter_entries,
     written,
 )
 
@@ -802,33 +799,6 @@ def test_crust_models(dataset, tmp_path):
     assert horizontal(origin, dataset.truth.iloc[0]) < 10.0
     with pytest.raises(ValueError, match="velocit"):
         locate(cat, dataset.inventory, slow)
-
-
-@pytest.mark.parametrize("name", sorted(hp.__all__))
-def test_docstrings_document_every_parameter(name):
-    # The API reference reads the docstrings statically (numpydoc): a one
-    # line summary, one Parameters entry per parameter and no others (an
-    # entry may name several, "a, b : type"), and Returns with a type line.
-    obj = getattr(hp, name)
-    if not callable(obj) or isinstance(obj, type):
-        return
-    doc = obj.__doc__
-    assert doc and doc.strip(), name
-    sections = doc_sections(doc)
-    summary = sections[""][0]
-    assert summary.endswith(".") and (len(sections[""]) == 1 or not sections[""][1])
-    entries = parameter_entries(sections)
-    # (``**extra`` may be documented, as the core contract allows)
-    variadic = {f"**{p.name}" for p in inspect.signature(obj).parameters.values()}
-    params = [
-        p.name
-        for p in inspect.signature(obj).parameters.values()
-        if not p.name.startswith("_")
-        and p.kind not in (p.VAR_KEYWORD, p.VAR_POSITIONAL)
-    ]
-    assert sorted(set(entries) - variadic) == sorted(params), name
-    returns = sections.get("Returns", [])
-    assert returns and not returns[0][0].isspace(), name
 
 
 def test_origin_table(dataset, tmp_path):

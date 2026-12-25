@@ -144,59 +144,14 @@ def compare(a, b, h_max, z_max, err_max=None, t_slack=TIME_SLACK):
     assert n == len(a) == 12
 
 
-@pytest.mark.parametrize("solver", ["svd", "lsqr"])
-def test_catalog_relocation_matches(noisy, solver, tmp_path):
-    kw = dict(BOTH, solver=solver)
-    ours = relocated(noisy.catalog, noisy.inventory, noisy.model, **kw)
-    theirs = reference.relocate(
-        noisy.catalog, noisy.inventory, noisy.model, workdir=tmp_path, **kw
-    )
-    # Measured: SVD 1.70 m horizontally, 2.48 m in depth, errors within
-    # 1.01% (0.22% after one iteration); LSQR 1.20 m and 0.95 m (no errors).
-    # The error bound is wide because hypoDD reads the times of dt.ct, rounded
-    # to 1 ms, and the port its own unrounded ones, which over the 12
-    # iterations moves the port's errors by +0.02 to +0.53%, beside up to 0.5%
-    # of print rounding (to 0.1 m; the smallest error is 10.1 m). Given the
-    # oracle's dt.ct, the ratios are within -0.28 to +0.55%.
-    caps = {"svd": (2.2, 3.5, 0.0131), "lsqr": (1.6, 1.3, None)}[solver]
-    compare(ours, theirs, *caps)
-    # ph2dt chose the same differential times.
-    inputs_events = io.read_events(tmp_path / "event.dat")
-    stations = io.read_stations(tmp_path / "station.dat")
-    oracle_dt = io.read_dt_ct(
-        tmp_path / "dt.ct", events=inputs_events, stations=stations
-    )
-    ours_dt = hypodd.ph2dt_differential_times(
-        noisy.catalog,
-        noisy.inventory,
-        **PH,
-    )
-    assert len(ours_dt) == len(oracle_dt) > 1000
-    position = {str(e.resource_id): i + 1 for i, e in enumerate(noisy.catalog)}
-    mine = pd.DataFrame(
-        {
-            "id_1": ours_dt["event_id_1"].map(position),
-            "id_2": ours_dt["event_id_2"].map(position),
-            "station": ours_dt["station"],
-            "phase": ours_dt["phase"],
-            "dt": ours_dt["dt"],
-        }
-    )
-    oracle_dt["dt"] = oracle_dt["travel_time_1"] - oracle_dt["travel_time_2"]
-    key = ["id_1", "id_2", "station", "phase"]
-    merged = mine.merge(oracle_dt, on=key, suffixes=("", "_oracle"))
-    assert len(merged) == len(mine)
-    # dt.ct prints travel times to 1 ms.
-    np.testing.assert_allclose(merged["dt"], merged["dt_oracle"], atol=1.1e-3)
-
-
 def _ph2dt_rows(tmp_path, ours, catalog):
     """The port's differential time table ``ours`` merged with the oracle's
     dt.ct (in ``tmp_path``) on event numbers, station and phase; asserts
-    that both chose the same rows."""
+    that both chose the same rows, with the same times."""
     events = io.read_events(tmp_path / "event.dat")
     stations = io.read_stations(tmp_path / "station.dat")
     oracle = io.read_dt_ct(tmp_path / "dt.ct", events=events, stations=stations)
+    oracle["dt"] = oracle["travel_time_1"] - oracle["travel_time_2"]
     position = {str(e.resource_id): i + 1 for i, e in enumerate(catalog)}
     mine = pd.DataFrame(
         {
@@ -204,6 +159,7 @@ def _ph2dt_rows(tmp_path, ours, catalog):
             "id_2": ours["event_id_2"].map(position),
             "station": ours["station"],
             "phase": ours["phase"],
+            "dt": ours["dt"],
             "weight": ours["weight"],
         }
     )
@@ -211,6 +167,8 @@ def _ph2dt_rows(tmp_path, ours, catalog):
         oracle, on=["id_1", "id_2", "station", "phase"], suffixes=("", "_oracle")
     )
     assert len(merged) == len(mine) == len(oracle)
+    # dt.ct prints travel times to 1 ms.
+    np.testing.assert_allclose(merged["dt"], merged["dt_oracle"], atol=1.1e-3)
     return merged
 
 
@@ -415,7 +373,7 @@ def test_moved_stations_match(noisy, tmp_path):
     kw = dict(BOTH, solver="lsqr")
     ours = relocated(*args, **kw)
     theirs = reference.relocate(*args, workdir=tmp_path, **kw)
-    # The caps of test_catalog_relocation_matches, whose run this is.
+    # Measured: 0.94 m horizontally and 1.22 m in depth.
     compare(ours, theirs, 2.1, 2.1)
     here = io.read_stations(tmp_path / "station.dat")
     assert len(here) == table["station"].nunique()

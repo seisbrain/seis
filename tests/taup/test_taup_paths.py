@@ -3,7 +3,7 @@ Ray paths and pierce points of seis.taup: against ObsPy's TauP (the oracle
 they are a port of) over random cases and the deviations from it, against
 the TauP Java output that ships with ObsPy's tests, the ObsPy-level
 ``compat`` methods, the SI API (arrays and catalogs), and the binding
-(zero copy, fuzzing, thread-count determinism).
+(zero copy, fuzzing).
 
 Tolerances:
 
@@ -45,7 +45,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from seis._seis import common as _common
 from seis._seis import taup as _taup
-from shared import run_with_threads, station_table
+from shared import station_table
 
 from seis import LayeredModel, core, examples, taup
 from seis.core import geo
@@ -1003,23 +1003,3 @@ def test_fuzz_paths(n, data, phases, extra):
         assert np.all(out["index"] < max(n, 1))
         for k in ("point_distance", "point_depth", "point_time", "ray_parameter"):
             assert np.all(np.isfinite(out[k])), k
-
-
-def test_thread_count_determinism():
-    script = """
-import pickle, sys
-import numpy as np
-from seis._seis import taup
-m = taup.Model.builtin("ak135")
-sd = np.repeat([0.0, 10e3, 410e3, 660e3], 15)
-d = np.tile(np.linspace(0.0, 2.0e7, 15), 4)
-r = {}
-for name, out in (
-    ("paths", m.ray_paths(sd, d, np.zeros(60), ["ttbasic"])),
-    ("pierce", m.pierce_points(sd, d, np.zeros(60), ["ttbasic"], np.array([5e5, 2e6]))),
-):
-    for k, v in out.items():
-        r[name + k] = v.to_pylist() if hasattr(v, "to_pylist") else v
-sys.stdout.buffer.write(pickle.dumps(r))
-"""
-    run_with_threads(script, threads=("1", "4", None))

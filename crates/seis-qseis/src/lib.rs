@@ -114,9 +114,6 @@ pub enum QseisError {
     /// A size limit was exceeded.
     #[error(transparent)]
     Limit(#[from] CheckError),
-    /// The computation cannot proceed (QSEIS would stop).
-    #[error("{0}")]
-    Failed(String),
 }
 
 pub type Result<T> = std::result::Result<T, QseisError>;
@@ -460,7 +457,7 @@ pub fn compute_with_starts(
                 for ic in 0..components.len() {
                     let trace = &run.traces[ic][j];
                     if trace.iter().any(|v| !v.is_finite()) {
-                        return Err(QseisError::Failed(format!(
+                        return Err(QseisError::Invalid(format!(
                             "non-finite values in the traces of source depth {zs} m, \
                              receiver depth {zr} m, distance {} m (a window starting \
                              long after the origin with strong supp_factor \

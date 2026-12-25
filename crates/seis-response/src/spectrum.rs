@@ -158,6 +158,7 @@ mod tests {
     use crate::model::{Filter, PzTransfer, Sensitivity, Stage, Symmetry};
     use crate::plan::Output;
     use crate::units::Unit;
+    use seis_testsupport::on_threads;
 
     fn seismometer(gain: f64) -> Response {
         Response {
@@ -250,11 +251,7 @@ mod tests {
             assert!((d[k] - want * w).norm() <= 1e-12 * (want * w).norm(), "{k}");
         }
         // Parallel is bit-identical.
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(3)
-            .build()
-            .unwrap();
-        assert_eq!(pool.install(|| on(Output::Velocity, None, true)).0, h);
+        assert_eq!(on_threads(3, || on(Output::Velocity, None, true)).0, h);
     }
 
     #[test]

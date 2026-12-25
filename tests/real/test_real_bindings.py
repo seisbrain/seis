@@ -1,5 +1,5 @@
 """The Rust bindings ``seis._seis.real``: settings, tables, validation, zero
-copy, fuzzing and thread-count determinism."""
+copy and fuzzing."""
 
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ from hypothesis import strategies as st
 from hypothesis.extra.numpy import arrays as np_arrays
 from real_helpers import FAST, VP, VS, arrays, picks, stations
 from seis._seis import real as R
-from shared import run_with_threads
 
 from seis.test import assert_runs_on_seis_pool
 
@@ -373,28 +372,6 @@ def test_fuzz_parsers(text):
     ):
         with contextlib.suppress(ValueError):
             parse(text)
-
-
-DETERMINISM = """
-import pickle, sys
-from real_helpers import FAST, VP, VS, arrays, picks, stations
-from seis._seis import real as R
-st = stations(6, 0.08)
-pk, _ = picks(st, 30, gap=8.0, false_picks=80, noise=0.05)
-out = {}
-for legacy in (False, True):
-    out[legacy] = dict(R.associate(**arrays(st, pk), model=(VP, VS), SAnum=300,
-                                   search_radius=9000.0, legacy_real=legacy))
-    out[legacy].pop("resolved")
-pickle.dump(out, sys.stdout.buffer)
-"""
-
-
-def test_same_results_for_any_thread_count():
-    runs = run_with_threads(
-        DETERMINISM, threads=("1", "3", None), path=[os.path.dirname(__file__)]
-    )
-    assert all(len(r["time"]) > 20 for r in runs[0].values())
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux /proc")

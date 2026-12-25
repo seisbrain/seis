@@ -491,6 +491,7 @@ mod tests {
     use super::*;
     use crate::rng::Rng;
     use approx::assert_abs_diff_eq;
+    use seis_testsupport::on_threads;
 
     fn random_sparse(m: usize, n: usize, seed: u64) -> (SparseMatrix, Vec<f64>) {
         let mut rng = Rng::new(seed);
@@ -527,15 +528,6 @@ mod tests {
         assert_eq!(norm_with_max(&[0.0], 0.0), 0.0);
     }
 
-    /// `f` run on a rayon pool of `threads` threads.
-    fn in_pool<R: Send>(threads: usize, f: impl FnOnce() -> R + Send) -> R {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .unwrap()
-            .install(f)
-    }
-
     /// The chunked norm: accurate across chunks of very different scales,
     /// and the same for any thread count.
     #[test]
@@ -547,14 +539,14 @@ mod tests {
         let exact = x[NORM_CHUNK..].iter().map(|v| v * v).sum::<f64>().sqrt();
         let n = par_norm(&x);
         assert!((n / exact - 1.0).abs() < 1e-14, "{n} {exact}");
-        assert_eq!(in_pool(1, || par_norm(&x)).to_bits(), n.to_bits());
-        assert_eq!(in_pool(4, || par_norm(&x)).to_bits(), n.to_bits());
+        assert_eq!(on_threads(1, || par_norm(&x)).to_bits(), n.to_bits());
+        assert_eq!(on_threads(4, || par_norm(&x)).to_bits(), n.to_bits());
         // A chunk of subnormals (whose maximum has no finite reciprocal)
         // next to one of unit scale.
         let mut z = vec![1e-310; NORM_CHUNK];
         z.push(1.0);
-        assert_eq!(in_pool(1, || par_norm(&z)), 1.0);
-        assert_eq!(in_pool(4, || par_norm(&z)), 1.0);
+        assert_eq!(on_threads(1, || par_norm(&z)), 1.0);
+        assert_eq!(on_threads(4, || par_norm(&z)), 1.0);
         let tiny = par_norm(&[3e-310, 4e-310]);
         assert!((tiny / 5e-310 - 1.0).abs() < 1e-3, "{tiny}");
         // NaNs are not hidden: alone in a chunk, beside an infinity in a
@@ -573,8 +565,8 @@ mod tests {
             for &(at, v) in *case {
                 y[at] = v;
             }
-            assert!(in_pool(1, || par_norm(&y)).is_nan(), "case {k}");
-            assert!(in_pool(4, || par_norm(&y)).is_nan(), "case {k}");
+            assert!(on_threads(1, || par_norm(&y)).is_nan(), "case {k}");
+            assert!(on_threads(4, || par_norm(&y)).is_nan(), "case {k}");
         }
         // Infinities give an infinite norm; zeros a zero norm.
         let mut y = x.clone();

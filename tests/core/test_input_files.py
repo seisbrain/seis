@@ -242,6 +242,8 @@ def tables_of(result) -> list:
     """What a result holds, without what is new in every run."""
     if isinstance(result, core.EventTables):
         result = [*result.as_dict().values()]
+    if isinstance(result, seis.LayeredModel):
+        result = result.to_frame()
     if isinstance(result, dict):
         result = [*result.values()]
     if isinstance(result, pd.DataFrame):

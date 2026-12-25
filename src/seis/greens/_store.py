@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pandas as pd
 
-from seis._patch import Patch, _convert, get_coord
+from seis._patch import Patch, get_coord
 from seis._patch._coords import as_given
 from seis.core._checks import positive
 
@@ -580,53 +580,6 @@ class Store:
             interpolation=interpolation,
             sampling_rate=sampling_rate,
         )
-
-    def to_xarray(self):
-        """
-        Return the store as one xarray array, if its blocks form one
-        (``pip install xarray``).
-
-        Returns
-        -------
-        xarray.DataArray
-            The blocks combined by their coordinates.
-
-        Raises
-        ------
-        ValueError
-            If the store is empty, or its blocks differ in geometry,
-            components, sampling or length, or do not tile one grid.
-        """
-        xr = _convert.import_xarray()
-        if not len(self):
-            raise ValueError("the store is empty")
-        index = self._index
-        same = ["geometry", "components", "time_step", "time_max"]
-        if any(index[c].nunique(dropna=False) > 1 for c in same):
-            raise ValueError(
-                "the blocks differ in geometry, components, sampling or length: "
-                "select a uniform subset first"
-            )
-        blocks = [block.to_xarray() for block in self]
-        if len(blocks) == 1:
-            return blocks[0]
-        try:
-            ds = xr.combine_by_coords(
-                [b.to_dataset(name="data") for b in blocks],
-                combine_attrs="drop_conflicts",
-                join="outer",
-            )
-        except ValueError as e:
-            raise ValueError(f"the blocks do not tile one grid: {e}") from e
-        da = ds["data"].transpose(*blocks[0].dims)
-        nodes = sum(math.prod(b.sizes[d] for d in _SPATIAL) for b in blocks)
-        grid = math.prod(da.sizes[d] for d in _SPATIAL)
-        if nodes > grid or not all(da.indexes[d].is_unique for d in _SPATIAL):
-            raise ValueError("the blocks do not tile one grid (they overlap)")
-        if nodes < grid:
-            raise ValueError("the blocks do not tile one grid (it has holes)")
-        da.attrs = dict(blocks[0].attrs)
-        return da
 
 
 def _attr_match(column: pd.Series, value) -> np.ndarray:

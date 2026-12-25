@@ -233,7 +233,7 @@ def test_a_grid_keeps_the_numbers_it_was_given(tmp_path):
         assert some[0].get_array("distance").tolist() == distances[:3]
         assert some[0].get_array("source_depth").tolist() == depths.tolist()
         assert len(some.select(distance=(0.2, 0.2))) == 1
-    assert s[0] == stores[-1][0] == seis.Patch.from_xarray(s.to_xarray())
+    assert s[0] == stores[-1][0]
     # an axis that a start and a step give to the bit has a step
     assert small_store()[0].get_coord("distance").step == 2000.0
 
@@ -292,25 +292,3 @@ def test_concat_of_engine_versions():
     assert len(greens.concat([a, of_version("2")])) == 2
     # Versions of different engines have nothing to do with each other.
     assert len(greens.concat([a, of_version("1", engine="test")])) == 2
-
-
-def test_to_xarray():
-    a = small_store(distances=[0.0, 1000.0], duration=1.0)
-    b = small_store(distances=[2000.0, 3000.0], duration=1.0)
-    da = greens.concat([a, b]).to_xarray()
-    assert da.sizes["distance"] == 4
-    assert da.dtype == np.float32
-    assert da.attrs["geometry"] == "layered"
-    assert seis.Patch.from_xarray(a.to_xarray()) == a[0]
-    with pytest.raises(ValueError, match="empty"):
-        a.select(distance=(9e9, 9e9)).to_xarray()
-    c = small_store(distances=[0.0, 1000.0], duration=2.0)
-    with pytest.raises(ValueError, match="uniform"):
-        greens.concat([a, c]).to_xarray()
-    holes = greens.concat(
-        [a, small_store(distances=[2000.0], source_depths=[3000.0], duration=1.0)]
-    )
-    with pytest.raises(ValueError, match="tile"):
-        holes.to_xarray()
-    with pytest.raises(ValueError, match="tile"):
-        greens.concat([a, a]).to_xarray()

@@ -117,16 +117,6 @@ def test_stores_cannot_be_changed_through_their_parts():
         b.attrs["engine"] = "changed"
 
 
-def test_to_xarray_rejects_overlapping_blocks():
-    store = small_store(distances=[100.0, 200.0, 300.0, 400.0])
-    with pytest.raises(ValueError, match="overlap"):
-        store.select(distance=[[100.0, 400.0], [100.0, 200.0]]).to_xarray()
-    with pytest.raises(ValueError, match="overlap"):
-        store.select(distance=[[100.0, 200.0], [200.0, 400.0]]).to_xarray()
-    tiles = store.select(distance=[[100.0, 200.0], [300.0, 400.0]]).to_xarray()
-    assert tiles.sizes["distance"] == 4
-
-
 def test_blocks_need_explicit_coordinates():
     block = small_store()[0]
     coords = {n: (block.coords.dim_map[n], c) for n, c in block.coords.items()}

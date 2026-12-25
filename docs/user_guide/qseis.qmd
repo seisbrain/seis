@@ -33,67 +33,19 @@ store = greens.qseis.compute(
 store.index[["distance_min", "distance_max", "time_step", "frequency_max"]]
 ```
 
-The traces are displacement for a step source, zero phase, flat to `frequency_max` (by default a quarter of the sampling rate; each block records it) and tapered to zero at twice it. Each starts `lead` before its first P wave, as it rings before a wave arrives (by default four periods of `frequency_max`, at least one), and goes on for `duration` after it (by default 1.25 times as long as the slowest wave takes over the largest distance).
+What the traces are, which depths and distances to give, and coarser rates far away: [Layered media](greens.qmd#layered-media).
 
-- **Depths** are below the model's first top. A source on a layer boundary is in the layer below it. The seismograms of a moment tensor jump there, so where your sources lie on both sides give `source_depths` one at the boundary and one 1 mm above it (`1999.999, 2000.0`): a source between depths in different layers can be 28 % off (a warning says so).
-- **Distances** a tenth of the shortest S wavelength apart are enough to [interpolate](greens.qmd#compute-seismograms) between; give closer ones for shallow sources.
-- **Attenuation** leaves velocities the same at every frequency. In [hspec96](hspec96.qmd#compute-a-store-for-a-layered-model) it does not, so the two differ by 3 to 7 % (37 to 92 km, 0.05 to 0.5 Hz), and with its `causal_q` off by about 0.1 %.
-- **Stores join** (`greens.concat`) only with equal leads.
-
-```{python}
-#| fig-cap: "The vertical strike-slip basis trace (ZSS) at three distances, source at 8 km"
-#| fig-alt: "Three step-response traces of the ZSS basis at 2, 10 and 20 km."
-import matplotlib.pyplot as plt
-
-block = store[0].select(source_depth=(8000.0, 8000.0), component="ZSS")
-fig, ax = plt.subplots(figsize=(7, 3))
-for d in [2000.0, 10000.0, 20000.0]:
-    trace = block.select(distance=(d, d))
-    after_origin = trace.get_array("t0").item() + trace.get_array("time")
-    ax.plot(after_origin, trace.data.ravel(), label=f"{d / 1000:.0f} km")
-ax.set_xlabel("time after origin (s)")
-ax.set_ylabel("m per N·m")
-ax.legend();
-```
+Attenuation leaves velocities the same at every frequency. In [hspec96](hspec96.qmd#compute-a-store-for-a-layered-model) it does not, so the two differ by 3 to 7 % (37 to 92 km, 0.05 to 0.5 Hz), and with its `causal_q` off by about 0.1 %.
 
 ## Keep a run short
 
-Large distances, long traces, a high `frequency_max` and many depths cost most. So do soft ground at high frequencies and distances much shorter than a wavelength, most of all with source and receiver at one depth ([more](../about/qseis.qmd#limits)). A short trace costs as much as 128 periods of `frequency_max` ([why](../about/qseis.qmd#method)). Compute coarse rates far away with a table of rates:
+Large distances, long traces, a high `frequency_max` and many depths cost most. So do soft ground at high frequencies and distances much shorter than a wavelength, most of all with source and receiver at one depth ([more](../about/qseis.qmd#limits)). A short trace costs as much as 128 periods of `frequency_max` ([why](../about/qseis.qmd#method)).
 
-```{python}
-far = greens.qseis.compute(
-    model,
-    source_depths=[8000.0],
-    distances=[5000.0, 10000.0, 60000.0, 80000.0],
-    sampling_rate=[(0.0, 10.0), (50000.0, 2.0)],   # 10 Hz to 50 km, 2 Hz beyond
-    duration=[(0.0, 15.0), (50000.0, 30.0)],
-    components=["ZSS", "RSS", "TSS"],
-)
-[(b.shape, b.attrs["frequency_max"]) for b in far]
-```
-
-Give one `frequency_max` for every block to keep the store's band the same throughout.
+With a [table of rates](greens.qmd#layered-media), give one `frequency_max` for every block to keep the store's band the same throughout.
 
 ## Synthetic seismograms
 
-With [`greens.seismograms`](greens.qmd#compute-seismograms):
-
-```{python}
-event = greens.source(
-    latitude=0.0, longitude=0.0, depth=8000.0, time="2024-01-01T00:00:00",
-    moment_tensor=[0.0, 1e15, -1e15, 0.0, 0.0, 0.0],   # Mrr Mtt Mpp Mrt Mrp Mtp, N·m
-    source_time_function="triangle", duration=1.0,
-)
-stations = pd.DataFrame({
-    "network": "XX", "station": ["A"], "latitude": [0.05], "longitude": [0.03],
-    "elevation": 0.0,
-})
-full = greens.qseis.compute(
-    model, source_depths=[8000.0], distances=np.arange(250.0, 10001.0, 250.0),
-    sampling_rate=10.0, duration=13.0,
-)
-greens.seismograms(full, event, stations, quantity="velocity")[0]
-```
+The store goes into [`greens.seismograms`](greens.qmd#compute-seismograms), as that of any engine.
 
 ## Settings {#settings}
 

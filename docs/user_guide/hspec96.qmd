@@ -33,28 +33,9 @@ store = greens.hspec96.compute(
 store.index[["distance_min", "distance_max", "time_step", "frequency_max"]]
 ```
 
-The traces are displacement for a step source, zero phase, flat to `frequency_max` (by default a quarter of the sampling rate; each block records it) and tapered to zero at twice it. Each starts `lead` before its first P wave, as it rings before a wave arrives (by default four periods of `frequency_max`, at least one), and goes on for `duration` after it (by default 1.25 times as long as the slowest wave takes over the largest distance).
+What the traces are, which depths and distances to give, and coarser rates far away: [Layered media](greens.qmd#layered-media).
 
-- **Depths** are below the model's first top. A source on a layer boundary is in the layer below it. The seismograms of a moment tensor jump there, so where your sources lie on both sides give `source_depths` one at the boundary and one 1 mm above it (`1999.999, 2000.0`): a source between depths in different layers can be 28 % off (a warning says so).
-- **Distances** a tenth of the shortest S wavelength apart are enough to [interpolate](greens.qmd#compute-seismograms) between; give closer ones for shallow sources.
-- **Attenuation** makes high frequencies faster; the model's velocities hold at 1 Hz (`reference_frequency`). [QSEIS](qseis.qmd) leaves that out, so the two differ by 3 to 7 % (37 to 92 km, 0.05 to 0.5 Hz), and with `settings={"causal_q": False}` by about 0.1 %.
-- **Stores join** (`greens.concat`) only with equal leads. Those of `greens.compute_for_pairs` have them for one `frequency_max` and `sampling_rate`, whatever the depths and distances.
-
-```{python}
-#| fig-cap: "The vertical strike-slip basis trace (ZSS) at three distances, source at 8 km"
-#| fig-alt: "Three step-response traces of the ZSS basis at 2, 10 and 20 km."
-import matplotlib.pyplot as plt
-
-block = store[0].select(source_depth=(8000.0, 8000.0), component="ZSS")
-fig, ax = plt.subplots(figsize=(7, 3))
-for d in [2000.0, 10000.0, 20000.0]:
-    trace = block.select(distance=(d, d))
-    after_origin = trace.get_array("t0").item() + trace.get_array("time")
-    ax.plot(after_origin, trace.data.ravel(), label=f"{d / 1000:.0f} km")
-ax.set_xlabel("time after origin (s)")
-ax.set_ylabel("m per N·m")
-ax.legend();
-```
+Attenuation makes high frequencies faster; the model's velocities hold at 1 Hz (`reference_frequency`). [QSEIS](qseis.qmd) leaves that out, so the two differ by 3 to 7 % (37 to 92 km, 0.05 to 0.5 Hz), and with `settings={"causal_q": False}` by about 0.1 %.
 
 ## Compute a store for your stations
 
@@ -87,23 +68,12 @@ filtered
 - **Depths** are below the model's top, which is each station's ground by default: a source's is its depth plus the station's elevation, a buried receiver's its burial depth (`receiver_depths`).
 - **Start:** the store's band is up to four times wider than the one you ask for, so traces start one to four periods of your `frequency_max` before the first P wave.
 - **Many pairs:** for a catalog, give `distances` of the shape (events, stations) and `source_depths` of the shape (events, 1). The store then has a grid with fewer nodes, and the seismograms are interpolated: within 1 to 4 % of those at the exact distances, once they are filtered to `frequency_max` ([more](../about/greens.qmd#stores-for-given-pairs)).
+- **Stores join** (`greens.concat`) for one `frequency_max` and `sampling_rate`, whatever the depths and distances.
 - **Too large a store** raises `seis.exceptions.GreensStoreError`: take a lower `frequency_max` or `sampling_rate`, or compute stores of fewer pairs and make the seismograms from each.
 
 ## Keep a run short
 
-Large distances, long traces, a slow surface layer and a high `frequency_max` cost most. A short trace costs as much as 128 periods of `frequency_max` ([why](../about/hspec96.qmd#what-seis-changes)). Compute coarse rates far away with a table of rates:
-
-```{python}
-store = greens.hspec96.compute(
-    model,
-    source_depths=[8000.0],
-    distances=[5000.0, 10000.0, 60000.0, 80000.0],
-    sampling_rate=[(0.0, 10.0), (50000.0, 2.0)],   # 10 Hz to 50 km, 2 Hz beyond
-    duration=[(0.0, 15.0), (50000.0, 50.0)],
-    components=["ZSS", "RSS", "TSS"],
-)
-[b.shape for b in store]
-```
+Large distances, long traces, a slow surface layer and a high `frequency_max` cost most. A short trace costs as much as 128 periods of `frequency_max` ([why](../about/hspec96.qmd#what-seis-changes)).
 
 ## Short distances in a low band
 

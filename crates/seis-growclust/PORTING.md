@@ -17,7 +17,7 @@ The algorithm is ported routine by routine. This file lists every deliberate dif
 | residual statistics, bootstrap loop, `GET_SAMPLEVEC`, `RESAMPLE_*`, `DPMEAN_STDDEV`, `GETDPMAD` | `run.rs` |
 | `MEDIAN`, `MEAN`, `ROBOMEAN2`, `INDEXX` | `stats.rs` |
 | output writers in `growclust.f90` | `io/outputs.rs` |
-| main program | `io/mod.rs` (`run_control_file`), `examples/run_ctl.rs` |
+| main program | `io/mod.rs` (`run_control_file`) |
 
 ## Deviations
 
@@ -142,19 +142,7 @@ Timings in seconds, minimum of 3 interleaved runs, on a 16-core machine shared w
 
 GrowClust3D.jl's peak RSS on the 10k case is 4.5 GB, the port's 0.6 GB (both hold the grids in memory). The remaining memory above the Fortran program's is mostly the `i64`/`f64` differential-time arrays of the in-memory API, which the driver keeps for the whole run. Memory also grows with the thread count when nboot > 0: every resample in flight holds its own counts, similarities and pair lists next to the main run (the Fortran program runs its resamples one after another). The 50k case with nboot 10 on 16 threads peaks at 985 MB (111 s, 1148 s CPU).
 
-To reproduce (from the repository root, with the extension installed in the Python environment; `D` is any scratch directory):
-
-```bash
-python crates/seis-growclust/scripts/make_dataset.py $D/s1k 1000 70000      # also s10k: 10000 1000000, s50k: 50000 5000000
-python crates/seis-growclust/scripts/make_grids.py $D/s1k                   # 3-D grids and GrowClust3D.jl control files
-cargo build --release -p seis-growclust --examples
-cd $D/s1k && /usr/bin/time -f "%e s %U+%S CPU %M KB" $SEIS_BIN_DIR/growclust ctl0.inp
-cd $D/s1k && RAYON_NUM_THREADS=1 /usr/bin/time -f "%e s %U+%S CPU %M KB" target/release/examples/run_ctl ctl0.inp
-RAYON_NUM_THREADS=1 target/release/examples/relocate_3d_grids $D/s1k 0       # engine time: second TIMES value
-cd $D/s1k/jl && julia --project=build/growclust3d-julia -t 16 crates/seis-growclust/scripts/time_growclust3d.jl vendor/growclust3d/examples/run_growclust3D.jl run10.inp 3
-```
-
-(with `target`, `build`, `crates` and `vendor` given as absolute paths after `cd`). The generator reproduces the timed datasets byte for byte with these arguments (seed 1). The EXAMPLE rows use a copy of `vendor/growclust/EXAMPLE` with `IN/xcordata.txt` decompressed and `ssprings.inp` set to nboot 0 or 10. The 1-D "now" and "before" rows were timed with a scratch copy of `run_ctl` that performs the same steps without writing the log file. `cargo bench -p seis-growclust` (`benches/engine.rs`) is a quicker check: it times the table build and the engine without file I/O on the small fixture or on the control file named by `GROWCLUST_BENCH_CTL`, with homogeneous 6 km/s volume grids for its 3-D case, and prints wall and CPU time.
+These tables are a record of December 2026: the programs that made the datasets and timed them are gone, and the driver has read `dt.cc` whole since. The 1-D rows of the port were timed without writing the log file. `cargo bench -p seis-growclust` (`benches/engine.rs`) is a quicker check: it times the table build and the engine without file I/O on the small fixture or on the control file named by `GROWCLUST_BENCH_CTL`, with homogeneous 6 km/s volume grids for its 3-D case, and prints wall and CPU time.
 
 Not done: the main clustering loop is sequential, because each merge changes the clusters that later pairs link. A speculative scheme could run the grid searches of the next several candidate pairs in parallel and keep each result whose two clusters were not changed by an earlier accepted merge, rerunning the others, which would keep the results identical. Python-side costs (building the tables and attaching results) are not optimized.
 

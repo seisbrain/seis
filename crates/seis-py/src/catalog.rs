@@ -34,7 +34,7 @@ use crate::common::{
 };
 
 settings! { Params {
-    magnitude_bin, correction, min_goodness, stability_range, min_difference,
+    magnitude_bin, correction, stability_range, min_difference,
 } }
 
 settings! { DeclusterParams {
@@ -66,12 +66,7 @@ settings! { FaultsParams {
 const DEFAULTS: &[(&str, &[&str])] = &[
     (
         "COMPLETENESS_MAGNITUDE_DEFAULTS",
-        &[
-            "magnitude_bin",
-            "correction",
-            "min_goodness",
-            "stability_range",
-        ],
+        &["magnitude_bin", "correction", "stability_range"],
     ),
     ("B_VALUE_DEFAULTS", &["magnitude_bin"]),
     ("B_POSITIVE_DEFAULTS", &["magnitude_bin", "min_difference"]),
@@ -80,7 +75,6 @@ const DEFAULTS: &[(&str, &[&str])] = &[
 
 const COMPLETENESS_METHODS: &[(&str, Method)] = &[
     ("maximum_curvature", Method::MaximumCurvature),
-    ("goodness_of_fit", Method::GoodnessOfFit),
     ("b_value_stability", Method::BValueStability),
 ];
 
@@ -132,7 +126,7 @@ fn check_params(
 /// ``COMPLETENESS_METHODS``. Returns a dict of the float
 /// ``completeness_magnitude`` (NaN if no cutoff meets the criterion) and,
 /// one value per cutoff, ``cutoff``, ``n_events`` (int64), ``b_value``,
-/// ``b_value_uncertainty``, ``goodness_of_fit`` and ``mean_b_value``.
+/// ``b_value_uncertainty`` and ``mean_b_value``.
 #[pyfunction]
 #[pyo3(signature = (magnitudes, method, _debug_input_addresses=false, **params))]
 fn completeness_magnitude<'py>(
@@ -149,7 +143,7 @@ fn completeness_magnitude<'py>(
         |m| seis_catalog::completeness_magnitude(m, method, &p),
         |out, r| {
             columns!(into *out, r; scalar completeness_magnitude, cutoff, n_events, b_value,
-                b_value_uncertainty, goodness_of_fit, mean_b_value);
+                b_value_uncertainty, mean_b_value);
             Ok(())
         },
     )

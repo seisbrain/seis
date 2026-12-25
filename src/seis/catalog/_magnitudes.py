@@ -22,7 +22,6 @@ from seis.warnings import RiskySettingWarning
 #: `seis.catalog.decluster()`.
 COMPLETENESS = {
     "maximum_curvature": ("correction",),
-    "goodness_of_fit": ("min_goodness",),
     "b_value_stability": ("stability_range",),
 }
 DECLUSTER = {
@@ -126,9 +125,8 @@ def completeness_magnitude(
         Any catalog, or a table of events. An event counts with its preferred magnitude,
         else its last; one without is left out with a warning.
     method : str, default "maximum_curvature"
-        ``"maximum_curvature"``, the magnitude with the most events plus 0.2;
-        ``"goodness_of_fit"``, the lowest cutoff where the law fits to 95 %; or
-        ``"b_value_stability"``, the lowest from which the b-value holds.
+        ``"maximum_curvature"``, the magnitude with the most events plus 0.2, or
+        ``"b_value_stability"``, the lowest cutoff from which the b-value holds.
     magnitude_bin : float, default 0.1
         Width of the magnitude bins, whose centres are its multiples: the
         catalog's rounding, or a multiple of it.
@@ -138,8 +136,6 @@ def completeness_magnitude(
 
         - ``correction``, default 0.2: With ``"maximum_curvature"``: what is added
           to the magnitude with the most events.
-        - ``min_goodness``, default 95: With ``"goodness_of_fit"``: the least fit of
-          the law (%).
         - ``stability_range``, default 0.5: With ``"b_value_stability"``: the range
           of magnitudes over which b must hold.
 
@@ -170,23 +166,12 @@ def completeness_magnitude(
     values = _magnitudes(catalog)
     result = _catalog.completeness_magnitude(values, method, **params)
     if math.isnan(found := result["completeness_magnitude"]):
-        raise ValueError(_unmet(method, SETTINGS | params, result))
-    return found
-
-
-def _unmet(method: str, params: dict, result: dict) -> str:
-    """Why no cutoff of ``result`` meets the criterion of ``method``."""
-    if method == "goodness_of_fit":
-        fit, cutoff = result["goodness_of_fit"], result["cutoff"]
-        best = np.nanargmax(fit)
-        return (
-            f"no cutoff reaches min_goodness={params['min_goodness']:g}: the best "
-            f"fit is {fit[best]:.2f} % at {cutoff[best]:g}"
+        stability_range = (SETTINGS | params)["stability_range"]
+        raise ValueError(
+            "no cutoff has a b-value within its uncertainty of the mean over "
+            f"stability_range={stability_range:g}"
         )
-    return (
-        "no cutoff has a b-value within its uncertainty of the mean over "
-        f"stability_range={params['stability_range']:g}"
-    )
+    return found
 
 
 @cite("aki1965", "utsu1966", "tinti1987", "shi1982")

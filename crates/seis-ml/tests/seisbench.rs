@@ -27,7 +27,6 @@ struct Fake {
     channels: usize,
     samples: usize,
     classes: usize,
-    parallel: bool,
 }
 
 impl Network for Fake {
@@ -47,12 +46,6 @@ impl Network for Fake {
             let y = v * v;
             y / (1.0 + y)
         }))
-    }
-    fn parallel(&self) -> bool {
-        self.parallel
-    }
-    fn batch_size(&self) -> usize {
-        3
     }
 }
 
@@ -304,14 +297,13 @@ fn rows(c: &Case, found: &[classify::Found]) -> Vec<Row> {
     sorted(rows)
 }
 
-fn check(c: &Case, parallel: bool) {
+fn check(c: &Case) {
     let spec = c.spec.as_ref().unwrap();
     let params = c.params.as_ref().unwrap();
     let net = Fake {
         channels: spec.channels(),
         samples: spec.in_samples,
         classes: c.classes,
-        parallel,
     };
     let out = annotate(traces(c), &c.ids, spec, params, &net)
         .unwrap_or_else(|e| panic!("{}: {e}", c.name));
@@ -385,7 +377,7 @@ fn matches_seisbench() {
     let cases = parse();
     assert_eq!(cases.len(), 22);
     for c in &cases {
-        check(c, true);
+        check(c);
     }
 }
 
@@ -398,7 +390,6 @@ fn pieces_match_too() {
             channels: spec.channels(),
             samples: spec.in_samples,
             classes: c.classes,
-            parallel: true,
         };
         let spans: Vec<_> = traces(&c).iter().map(Trace::span).collect();
         let dtypes: Vec<i32> = c.traces.iter().map(|t| t.3).collect();
@@ -426,16 +417,6 @@ fn pieces_match_too() {
     }
 }
 
-#[test]
-fn batched_engines_match_too() {
-    for c in parse()
-        .iter()
-        .filter(|c| c.name.starts_with("eqt") || c.name == "gaps")
-    {
-        check(c, false);
-    }
-}
-
 /// The annotations do not depend on the number of threads.
 #[test]
 fn any_number_of_threads_gives_the_same() {
@@ -454,7 +435,6 @@ fn any_number_of_threads_gives_the_same() {
                         channels: spec.channels(),
                         samples: spec.in_samples,
                         classes: c.classes,
-                        parallel: true,
                     };
                     let out = annotate(traces(c), &c.ids, spec, c.params.as_ref().unwrap(), &net);
                     format!("{out:?}")

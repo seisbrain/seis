@@ -913,12 +913,6 @@ mod tests {
             let y = |x: f32| x * x / (1.0 + x * x);
             Ok(x.mapv(y))
         }
-        fn parallel(&self) -> bool {
-            true
-        }
-        fn batch_size(&self) -> usize {
-            3
-        }
     }
 
     fn spec(filter: Option<Bandpass>) -> ModelSpec {

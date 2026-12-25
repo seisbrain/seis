@@ -1,6 +1,5 @@
 //! The annotate pipeline on messy streams with a stand-in network: an
-//! error or annotations of the network's classes at the model's rate,
-//! the same whether windows run in parallel or in batches.
+//! error or annotations of the network's classes at the model's rate.
 #![no_main]
 
 mod common;
@@ -33,28 +32,23 @@ fuzz_target!(|data: &[u8]| {
     let params = b.params(spec.in_samples);
     let classes = 1 + b.below(3);
     let size = b.u8();
-    let run = |parallel: bool| {
-        let input: Vec<Trace<'_>> = traces
-            .iter()
-            .map(|(id, start, sr, dtype, calib, d)| Trace {
-                id: *id,
-                start: *start,
-                sampling_rate: *sr,
-                data: Cow::Borrowed(d),
-                dtype: *dtype,
-                calib: *calib,
-            })
-            .collect();
-        let net = Fake {
-            channels: spec.channels().max(1),
-            samples: spec.in_samples,
-            classes,
-            parallel,
-        };
-        annotate(input, &ids, &spec, &params, &net)
+    let net = Fake {
+        channels: spec.channels().max(1),
+        samples: spec.in_samples,
+        classes,
     };
-    let a = run(true);
-    if let Ok(out) = &a {
+    let input: Vec<Trace<'_>> = traces
+        .iter()
+        .map(|(id, start, sr, dtype, calib, d)| Trace {
+            id: *id,
+            start: *start,
+            sampling_rate: *sr,
+            data: Cow::Borrowed(d),
+            dtype: *dtype,
+            calib: *calib,
+        })
+        .collect();
+    if let Ok(out) = annotate(input, &ids, &spec, &params, &net) {
         for x in &out.annotations {
             // Empty when blinding or NaN leaves nothing (SeisBench's trim).
             assert!(x.id < ids.len() && x.label < classes);
@@ -62,8 +56,6 @@ fuzz_target!(|data: &[u8]| {
             assert!(x.data.iter().all(|v| v.is_nan() || (0.0..=1.0).contains(v)));
         }
     }
-    let b = run(false);
-    assert_eq!(format!("{a:?}"), format!("{b:?}"));
 
     // The picks in pieces of any size: those of the whole where no filter or
     // rate is involved.
@@ -74,12 +66,6 @@ fuzz_target!(|data: &[u8]| {
             kind: Kind::Pick,
         })
         .collect();
-    let net = Fake {
-        channels: spec.channels().max(1),
-        samples: spec.in_samples,
-        classes,
-        parallel: true,
-    };
     let spans: Vec<Span> = (traces.iter())
         .map(|(id, start, sampling_rate, .., d)| Span {
             id: *id,

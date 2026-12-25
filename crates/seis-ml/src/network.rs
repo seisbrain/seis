@@ -3,11 +3,8 @@
 //!
 //! A network takes float32 windows ``(batch, channels, samples)`` and
 //! returns ``(batch, classes, samples)``. The annotate pipeline calls
-//! [`Network::run`] with one window at a time from rayon's threads when
-//! [`Network::parallel`] is true (tract: each window single-threaded, so the
-//! result does not depend on the number of threads), or with batches of
-//! [`Network::batch_size`] windows from one thread otherwise (an engine that
-//! parallelises itself, such as a GPU).
+//! [`Network::run`] with one window at a time from rayon's threads, so that
+//! the result does not depend on the number of threads.
 
 use std::sync::Arc;
 
@@ -29,14 +26,6 @@ pub trait Network: Sync {
     /// Runs a batch ``(b, channels, samples)``, returning ``(b, classes,
     /// samples)``.
     fn run(&self, x: ArrayView3<'_, f32>) -> Result<Array3<f32>>;
-    /// Whether windows may be run one at a time from several threads.
-    fn parallel(&self) -> bool {
-        true
-    }
-    /// Windows per call when not [`Network::parallel`].
-    fn batch_size(&self) -> usize {
-        1
-    }
 }
 
 /// An ONNX network run by tract.
@@ -200,9 +189,8 @@ impl Network for TractNetwork {
     }
 }
 
-/// Runs `net` on every window of `x` (``(windows, channels, samples)``):
-/// in parallel one window at a time, or in sequential batches (see
-/// [`Network::parallel`]).
+/// Runs `net` on every window of `x` (``(windows, channels, samples)``), in
+/// parallel.
 pub fn run_windows(net: &dyn Network, x: ArrayView3<'_, f32>) -> Result<Array3<f32>> {
     use rayon::prelude::*;
     let (b, c, n) = x.dim();
@@ -214,38 +202,23 @@ pub fn run_windows(net: &dyn Network, x: ArrayView3<'_, f32>) -> Result<Array3<f
         )));
     }
     let k = net.classes();
-    let check = |y: &Array3<f32>, rows: usize| -> Result<()> {
-        if y.dim() == (rows, k, n) {
-            Ok(())
-        } else {
-            Err(MlError::network(format!(
-                "the network returned {:?} for {rows} windows, not ({rows}, {k}, {n})",
-                y.dim()
-            )))
-        }
-    };
+    let results: Vec<Result<Array3<f32>>> = (0..b)
+        .into_par_iter()
+        .map(|i| {
+            let y = net.run(x.slice(ndarray::s![i..i + 1, .., ..]))?;
+            if y.dim() != (1, k, n) {
+                return Err(MlError::network(format!(
+                    "the network returned {:?} for a window, not (1, {k}, {n})",
+                    y.dim()
+                )));
+            }
+            Ok(y)
+        })
+        .collect();
     let mut out = Array3::<f32>::zeros((b, k, n));
-    if net.parallel() {
-        let results: Vec<Result<Array3<f32>>> = (0..b)
-            .into_par_iter()
-            .map(|i| {
-                let y = net.run(x.slice(ndarray::s![i..i + 1, .., ..]))?;
-                check(&y, 1)?;
-                Ok(y)
-            })
-            .collect();
-        for (i, y) in results.into_iter().enumerate() {
-            out.index_axis_mut(ndarray::Axis(0), i)
-                .assign(&y?.index_axis(ndarray::Axis(0), 0));
-        }
-    } else {
-        let step = net.batch_size().max(1);
-        for lo in (0..b).step_by(step) {
-            let hi = (lo + step).min(b);
-            let y = net.run(x.slice(ndarray::s![lo..hi, .., ..]))?;
-            check(&y, hi - lo)?;
-            out.slice_mut(ndarray::s![lo..hi, .., ..]).assign(&y);
-        }
+    for (i, y) in results.into_iter().enumerate() {
+        out.index_axis_mut(ndarray::Axis(0), i)
+            .assign(&y?.index_axis(ndarray::Axis(0), 0));
     }
     Ok(out)
 }
@@ -350,10 +323,8 @@ mod tests {
         assert!(e.to_string().contains("fixed channels and samples"), "{e}");
     }
 
-    /// `y = x + k` for class `k`; counts its calls.
+    /// `y = x + k` for class `k`, and one class more if it is `bad`.
     struct Shift {
-        parallel: bool,
-        calls: std::sync::atomic::AtomicUsize,
         bad: bool,
     }
 
@@ -368,60 +339,25 @@ mod tests {
             2
         }
         fn run(&self, x: ArrayView3<'_, f32>) -> Result<Array3<f32>> {
-            self.calls
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let (b, _, n) = x.dim();
             let k = if self.bad { 3 } else { 2 };
             Ok(Array3::from_shape_fn((b, k, n), |(i, k, j)| {
                 x[[i, 0, j]] + k as f32
             }))
         }
-        fn parallel(&self) -> bool {
-            self.parallel
-        }
-        fn batch_size(&self) -> usize {
-            2
-        }
     }
 
     #[test]
-    fn runs_windows_alike_in_parallel_and_in_batches() {
+    fn runs_every_window() {
         let mut x = Array3::from_shape_fn((5, 1, 4), |(i, _, j)| (i * 4 + j) as f32);
         x[[2, 0, 1]] = f32::NAN;
-        let mut out = Vec::new();
-        for parallel in [true, false] {
-            let net = Shift {
-                parallel,
-                calls: 0.into(),
-                bad: false,
-            };
-            let y = run_windows(&net, x.view()).unwrap();
-            assert_eq!(y[[3, 1, 2]], 15.0);
-            assert!(y[[2, 0, 1]].is_nan() && y[[2, 0, 2]] == 10.0);
-            let calls = net.calls.into_inner();
-            assert_eq!(calls, if parallel { 5 } else { 3 });
-            out.push(y);
-        }
-        assert_eq!(
-            format!("{:?}", out[0]),
-            format!("{:?}", out[1]),
-            "the two ways differ"
-        );
-        for parallel in [true, false] {
-            let net = Shift {
-                parallel,
-                calls: 0.into(),
-                bad: true,
-            };
-            let e = run_windows(&net, x.view()).unwrap_err();
-            assert!(e.to_string().contains("the network returned"), "{e}");
-        }
-        let net = Shift {
-            parallel: true,
-            calls: 0.into(),
-            bad: false,
-        };
-        let e = run_windows(&net, Array3::zeros((1, 2, 4)).view()).unwrap_err();
+        let y = run_windows(&Shift { bad: false }, x.view()).unwrap();
+        assert_eq!(y[[3, 1, 2]], 15.0);
+        assert!(y[[2, 0, 1]].is_nan() && y[[2, 0, 2]] == 10.0);
+        let e = run_windows(&Shift { bad: true }, x.view()).unwrap_err();
+        assert!(e.to_string().contains("the network returned"), "{e}");
+        let x = Array3::zeros((1, 2, 4));
+        let e = run_windows(&Shift { bad: false }, x.view()).unwrap_err();
         assert!(e.to_string().contains("windows must be"), "{e}");
     }
 

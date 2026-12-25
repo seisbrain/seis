@@ -21,8 +21,9 @@ classifiers = [
   "Programming Language :: Rust",
   "Topic :: Scientific/Engineering :: Physics",
 ]
-# The lowest versions with which every test passes. pandas 3.0 takes two row
-# keys for one, and numpy 2.4 a time out of range for another time.
+# Here and in the extras: the lowest versions with which every test passes.
+# pandas 3.0 takes two row keys for one, and numpy 2.4 a time out of range for
+# another time.
 dependencies = [
   "numpy>=2.5",
   "pandas>=3.1",
@@ -34,9 +35,9 @@ dependencies = [
 [project.optional-dependencies]
 # NetCDF 4 (HDF5) files and zarr stores in seis.io; NetCDF 3 needs nothing more.
 io = [
-  "h5netcdf>=1.4",
-  "h5py>=3.10",
-  "zarr>=3",
+  "h5netcdf>=1.8",
+  "h5py>=3.15",
+  "zarr>=3.1",
 ]
 # ObsPy's objects (Stream, Catalog, Inventory) and the file formats that only
 # ObsPy reads; seis's own need nothing more.

@@ -13,7 +13,7 @@ These are the original programs that seis rewrites in Rust. They are kept only a
 | `real/` | REAL (Rapid Earthquake Association and Location) | Miao Zhang; https://github.com/Dal-mzhang/REAL | commit 6435ace552d1efe72e633e8f82a5f9d8467f1049 | MIT (`real/LICENSE`) |
 | (not vendored) | HypoDD | https://github.com/fwaldhauser/HypoDD, downloaded at build time by `cmake/hypodd` | commit fb40407fb768cbdc23a11e27bc841f5d4a98abb7 | none; the author asks that modified code not be redistributed |
 
-Removed from the upstream copies: object files, executables, archives (`.tgz`, `.zip`) and files marked `OLD`.
+Removed from the upstream copies: object files, executables, archives (`.tgz`, `.zip`), files marked `OLD` and the `.out2` files of HASH's examples (its lists of all acceptable mechanisms).
 
 ## Modifications
 

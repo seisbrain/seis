@@ -310,7 +310,7 @@ def test_the_guides_test_event_keeps_its_model():
     folder = Path(__file__).parents[2] / "docs/user_guide/data/hypoinverse"
     catalog, stations, delays = hypo.io.read_inputs(
         folder / "testone.sta", folder / "testone.phs", delays=folder / "testone.del"
-    )
+    ).values()
     settings = {"disw1": 3.5, "disw2": 7.0, "itrdi1": 1, "rmscut": 0.1, "rmsw1": 2.0}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -343,7 +343,7 @@ def test_a_depth_without_an_epicentre_is_held(two_groups, tmp_path):
     # an archive has no depth then, which its reader would refuse
     hypo.io.write_archive(catalog, stations, tmp_path / "a.phs")
     hypo.io.write_stations(stations, tmp_path / "a.sta")
-    again, _, _ = hypo.io.read_inputs(tmp_path / "a.sta", tmp_path / "a.phs")
+    again, _, _ = hypo.io.read_inputs(tmp_path / "a.sta", tmp_path / "a.phs").values()
     assert len(again.events) == 60 and len(again.origins) == 0
 
 

@@ -223,6 +223,7 @@ def test_of_plumbing_cites_seis_only():
     from seis import core
 
     assert keys(citations.of(core.to_tables)) == ["seis"]
+    assert keys(citations.of(core.geo.gps2dist_azimuth)) == ["seis", "karney2013"]
     assert keys(citations.of("seis.locate.nonlinloc.nope")) == [
         "seis",
         "lomax2000",

@@ -737,7 +737,7 @@ def test_the_original_locates_from_the_exported_files(dataset, tmp_path, without
     file = tmp_path / "my.del" if without == "delays" else None
     *inputs, late = io.read_inputs(
         tmp_path / "my.sta", tmp_path / "my.phs", delays=file
-    )
+    ).values()
     crh = [tmp_path / f"my_{wave}.crh" for wave in "PS"]
     same = legacy.locate(*inputs, crh[0], s_velocity_model=crh[1], delays=late)
     same = origin_table(same).query("preferred")
@@ -766,7 +766,7 @@ def test_archives_of_the_original_hold_their_depths(
     np.testing.assert_allclose(want, theirs["header_geoid_depth"], atol=1e-6)
     io.write_stations(stations.assign(elevation=300.0), tmp_path / "other.sta")
     for file in ("my.sta", "other.sta"):
-        read, table, _ = io.read_inputs(tmp_path / file, tmp_path / "my.arc")
+        read, table, _ = io.read_inputs(tmp_path / file, tmp_path / "my.arc").values()
         np.testing.assert_allclose(read.origins["depth"], want, atol=1e-6)
         held = legacy.locate(read, table, dataset.model, fix_depth=True)
         held = origin_table(held).query("preferred")
@@ -794,7 +794,7 @@ def test_the_original_counts_stations_of_code_4_for_the_datum(dataset, tmp_path)
         for name in ("terminator_latitude", "terminator_longitude", "terminator_depth")
     }
     (tmp_path / "again.phs").write_text(_hyp.write_archive(trials))
-    read, _, _ = io.read_inputs(tmp_path / "my.sta", tmp_path / "again.phs")
+    read, _, _ = io.read_inputs(tmp_path / "my.sta", tmp_path / "again.phs").values()
     got = theirs["header_depth"] - read.origins["depth"].to_numpy()
     assert len(got) == 12
     # (as in the original, the elevation of the top is rounded to 1 m)
@@ -825,7 +825,7 @@ def test_trials_of_terminators_hold_at_their_model_depth(dataset, tmp_path):
     theirs = run_on_files(tmp_path, changes)
     assert theirs["terminator_depth"].tolist() == [6000.0] * 12
     assert theirs["header_depth"].tolist() == [6000.0] * 12
-    read, table, _ = io.read_inputs(tmp_path / "my.sta", tmp_path / "my.arc")
+    read, table, _ = io.read_inputs(tmp_path / "my.sta", tmp_path / "my.arc").values()
     held = legacy.locate(read, table, dataset.model, fix_depth=True)
     held = origin_table(held).query("preferred")
     assert len(held) == 12

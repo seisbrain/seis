@@ -196,7 +196,7 @@ picks = cat.picks[(cat.picks["event_id"] == origin.event_id) & (cat.picks["polar
 up = (picks["polarity"] == "positive").to_numpy()
 at = ex.inventory.stations.set_index("station").loc[picks["station"]]
 distance, azimuth, _ = geo.gps2dist_azimuth(origin.latitude, origin.longitude, at.latitude, at.longitude)
-takeoff = np.array([traveltime.first_arrival(ex.model, origin.depth, d, "P")[1] for d in distance])
+takeoff = np.array([traveltime.first_arrival(ex.model, origin.depth, d, "P").takeoff_angle for d in distance])
 upgoing = takeoff > 90  # plotted at its lower-hemisphere antipode
 azimuth = np.radians(azimuth + 180 * upgoing)
 r = np.sqrt(2) * np.sin(np.radians(np.where(upgoing, 180 - takeoff, takeoff)) / 2)  # equal area

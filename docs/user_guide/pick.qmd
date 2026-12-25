@@ -297,10 +297,10 @@ rng = np.random.default_rng(1)
 records = []
 for p in picks[picks["phase_hint"] == "P"].itertuples():
     origin, sta = truth.loc[p.event_id], stations.loc[p.station]
-    dist, az, _ = geo.gps2dist_azimuth(origin.latitude, origin.longitude,
-                                       sta.latitude, sta.longitude)
-    _, takeoff = traveltime.first_arrival(ex.model, origin.depth, dist, "P")
-    amp, _ = examples.radiation(tensor, az, takeoff)  # signed P radiation
+    ray = geo.gps2dist_azimuth(origin.latitude, origin.longitude,
+                               sta.latitude, sta.longitude)
+    arrival = traveltime.first_arrival(ex.model, origin.depth, ray.distance, "P")
+    amp = examples.radiation(tensor, ray.azimuth, arrival.takeoff_angle).p
     after = np.clip(np.arange(1, 2001) / 100.0 - 10.0, 0, None)  # from the pick on
     x = 100 * amp * np.sin(2 * np.pi * 6 * after) * np.exp(-after)
     records.append(seis.Patch.from_timeseries(

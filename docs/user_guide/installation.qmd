@@ -7,12 +7,6 @@ pip install "seis>=0.0.1"
 python -c "import seis; print(seis.__version__)"
 ```
 
-<!-- Pre-release note: remove at the v0.0.1 release. -->
-::: {.callout-note}
-Before the first release, install from GitHub: `pip install git+https://github.com/seisbrain/seis` (needs a Rust toolchain, [rustup](https://rustup.rs)).
-:::
-<!-- End of pre-release note. -->
-
 Optional parts are extras, as in `pip install "seis[obspy,io]"`:
 
 | Extra | What it adds |

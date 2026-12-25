@@ -2,4 +2,8 @@
 
 ## Unreleased
 
-This is the time before the first release, which establishes the public API. Changes are recorded here from then on. What changed before can be read in the fragments of [`changelog.d/` at commit `0e65c3dbb40a4d1b9c3effbe1b412b0accd435c3`](https://github.com/seisbrain/seis/tree/0e65c3dbb40a4d1b9c3effbe1b412b0accd435c3/changelog.d).
+## 0.0.1 (DATE)
+
+The first release: the programs on the [home page](https://seisbrain.github.io/seis/), each compared with its original ([About seis](https://seisbrain.github.io/seis/about/seis.html)), and [35 case studies](https://seisbrain.github.io/seis/case-studies/) that put them to use.
+
+seis is highly experimental. From here on this page has what changes from one release to the next, and what to write in place of a name that is gone.

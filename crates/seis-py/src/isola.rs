@@ -68,7 +68,6 @@ const MOTIONS: &[(&str, Motion)] = &[
 ];
 const COVARIANCES: &[(&str, Kind)] = &[
     ("none", Kind::None),
-    ("exponential", Kind::Exponential),
     ("toeplitz", Kind::Toeplitz),
     ("nonstationary", Kind::Nonstationary),
     ("noise", Kind::Noise),
@@ -80,7 +79,7 @@ named!(CovarianceName, Kind, COVARIANCES);
 
 settings! { Params {
     mode as ModeName, mechanism, time_shift, time_shift_step,
-    covariance as CovarianceName, data_variance, correlation_time, moving_window,
+    covariance as CovarianceName, data_variance, moving_window,
     regularization, covariance_iterations, n_samples, n_bootstrap, seed,
     motion as MotionName, legacy_isola,
 } }

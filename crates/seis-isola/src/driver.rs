@@ -28,8 +28,6 @@ pub const MAX_BOOTSTRAP: usize = 100_000;
 pub const MAX_KEPT: usize = 20_000_000;
 /// Largest record (samples).
 pub const MAX_RECORD: usize = 1 << 20;
-/// ISOLA's correlation length of `exponential` (samples).
-pub const CORRELATION_SAMPLES: f64 = 100.0;
 /// ISOLA's moving window of `nonstationary` (samples).
 pub const WINDOW_SAMPLES: usize = 301;
 
@@ -53,8 +51,6 @@ pub struct Params {
     /// `sigma^2` (m², per sample) of `Kind::None`, which has no posterior
     /// without it.
     pub data_variance: Option<f64>,
-    /// Correlation time of `exponential` (s); 100 samples if `None`.
-    pub correlation_time: Option<f64>,
     /// Moving window of `nonstationary` (s); 301 samples if `None`.
     pub moving_window: Option<f64>,
     /// Diagonal loading of `Cd` as a fraction of the station's largest
@@ -84,7 +80,6 @@ impl Default for Params {
             time_shift_step: None,
             covariance: Kind::None,
             data_variance: None,
-            correlation_time: None,
             moving_window: None,
             regularization: 0.01,
             covariance_iterations: 1,
@@ -115,7 +110,6 @@ impl Params {
         }
         for (name, value) in [
             ("data_variance", self.data_variance),
-            ("correlation_time", self.correlation_time),
             ("moving_window", self.moving_window),
             ("time_shift_step", self.time_shift_step),
         ] {
@@ -517,7 +511,6 @@ pub fn run(inp: &Inputs<'_>, source: &mut dyn Elementary, p: &Params) -> Result<
     });
     let settings = covariance::Settings {
         kind: p.covariance,
-        correlation_samples: p.correlation_time.map_or(CORRELATION_SAMPLES, |t| t / dt),
         window_samples: p
             .moving_window
             .map_or(WINDOW_SAMPLES, |w| ((w / dt).round() as usize).max(1)),

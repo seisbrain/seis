@@ -183,7 +183,6 @@ fn covariances() {
     let g = elements(3);
     let setup = Setup::new(records(&g, 2, TRUTH, 5, 0.02));
     for kind in [
-        Kind::Exponential,
         Kind::Toeplitz,
         Kind::Nonstationary,
         Kind::Noise,
@@ -191,7 +190,6 @@ fn covariances() {
         let p = Params {
             covariance: kind,
             covariance_iterations: 2,
-            correlation_time: Some(4.0),
             moving_window: Some(20.0),
             ..params()
         };
@@ -436,13 +434,6 @@ fn rejects_bad_inputs() {
             ..params()
         })
         .contains("data_variance")
-    );
-    assert!(
-        bad(Params {
-            correlation_time: Some(f64::NAN),
-            ..params()
-        })
-        .contains("correlation_time")
     );
     assert!(
         bad(Params {

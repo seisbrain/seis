@@ -265,6 +265,5 @@ These covariances invert twice, the second time with the noise of the first inve
 |---|---|---|
 | `"toeplitz"` | The residuals' autocovariance | Up to 2 times too small in a narrow band |
 | `"nonstationary"` | The same, following their size through the window | Up to 2 times too small in a narrow band |
-| `"exponential"` | The residuals' size, with a correlation that you set | 2 to 19 times too small |
 
-The first two are as slow as `"noise"`. The [measurements](../about/isola.qmd#validation).
+They are as slow as `"noise"`. The [measurements](../about/isola.qmd#validation).

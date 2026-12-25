@@ -68,7 +68,6 @@ _PREPARED = (
 #: The settings that a covariance uses, of those that not all of them use.
 _OF_COVARIANCE = {
     "none": ("data_variance",),
-    "exponential": ("correlation_time", "covariance_iterations"),
     "toeplitz": ("regularization", "covariance_iterations"),
     "nonstationary": ("moving_window", "regularization", "covariance_iterations"),
     "noise": ("noise_length", "regularization"),
@@ -172,8 +171,8 @@ def moment_tensors(
         How the noise of the data is described: ``"none"`` (white noise, with
         uncertainties only if the setting ``data_variance`` says how strong it is),
         ``"noise"`` (from the records before the event, four times
-        ``window_length`` of them), or from the residuals,
-        ``"exponential"``, ``"toeplitz"`` or ``"nonstationary"``.
+        ``window_length`` of them), or from the residuals, ``"toeplitz"`` or
+        ``"nonstationary"``.
     seed : int, default 0
         Seed of the random numbers.
     station_settings : pandas.DataFrame, optional
@@ -209,8 +208,6 @@ def moment_tensors(
           and ``"fixed"``, and no effect with ``"none"`` without ``data_variance``.
         - ``data_variance``, default None: For ``"none"``: variance of the noise
           (m²) in the filtered displacement; None: no uncertainties.
-        - ``correlation_time``, default None: For ``"exponential"``: time (s) over
-          which the noise is correlated; None: 100 samples.
         - ``moving_window``, default None: For ``"nonstationary"``: window (s) in
           which the size of the residuals is taken; None: 301 samples.
         - ``regularization``, default 0.01: For ``"toeplitz"``, ``"nonstationary"``

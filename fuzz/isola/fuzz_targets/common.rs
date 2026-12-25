@@ -20,13 +20,7 @@ impl Bytes<'_> {
     }
 
     pub fn kind(&mut self) -> Kind {
-        [
-            Kind::None,
-            Kind::Exponential,
-            Kind::Toeplitz,
-            Kind::Nonstationary,
-            Kind::Noise,
-        ][self.below(5)]
+        [Kind::None, Kind::Toeplitz, Kind::Nonstationary, Kind::Noise][self.below(4)]
     }
 
     pub fn option(&mut self, lo: f64, hi: f64) -> Option<f64> {
@@ -54,7 +48,6 @@ impl Bytes<'_> {
             time_shift_step: self.option(0.1, 3.0),
             covariance: self.kind(),
             data_variance: self.option(1e-6, 10.0),
-            correlation_time: self.option(0.1, 20.0),
             moving_window: self.option(0.1, 20.0),
             regularization: self.f64(0.0, 1.0),
             covariance_iterations: self.below(3),

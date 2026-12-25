@@ -373,7 +373,7 @@ def shifted_stream(arrivals, n=1000, noise=0.02, seed=0, starts=None, freq=5.0):
 def test_the_three_parts():
     st = shifted_stream([5.0, 5.13, 4.91, 5.05])
     st += trace(st[0].data, T0, station="S00")  # a duplicate, kept apart
-    clusters = wf.cluster(st, max_lag=0.5, linkage="average", min_cc=0.6)
+    clusters = wf.cluster(st, max_lag=0.5, min_cc=0.6)
     assert isinstance(clusters, wf.Clusters)
     traces, pairs, linkage = clusters.traces, clusters.pairs, clusters.tree
     assert list(traces) == [
@@ -392,12 +392,7 @@ def test_the_three_parts():
     assert (traces["time_min"] == np.datetime64(T0.ns, "ns")).all()
     assert pairs.dims == ("trace", "other") and linkage.shape == (4, 4)
     assert pairs.get_coord("lag").units == "s"
-    assert pairs.attrs == {
-        "max_lag": 0.5,
-        "linkage": "average",
-        "min_cc": 0.6,
-        "sampling_rate": RATE,
-    }
+    assert pairs.attrs == {"max_lag": 0.5, "min_cc": 0.6, "sampling_rate": RATE}
     lag = pairs.get_array("lag")
     np.testing.assert_array_equal(pairs.data, pairs.data.T)
     np.testing.assert_array_equal(lag, -lag.T)
@@ -407,7 +402,7 @@ def test_the_three_parts():
     assert pair.data == pairs.data[0, 4] == pytest.approx(1.0)
     assert pair.get_array("lag") == lag[0, 4] == pytest.approx(0.0, abs=1e-6)
     # The binding's, in SciPy's condensed order.
-    out = cluster([tr.data for tr in st], max_lag=0.5, linkage="average", min_cc=0.6)
+    out = cluster([tr.data for tr in st], max_lag=0.5, min_cc=0.6)
     upper = np.triu_indices(5, 1)
     np.testing.assert_array_equal(lag[upper], out["lag"])
     np.testing.assert_array_equal(linkage, out["linkage"])
@@ -420,13 +415,12 @@ def test_the_three_parts():
     np.testing.assert_array_equal(traces["reference_time"].astype(np.int64), expected)
 
 
-@pytest.mark.parametrize("linkage", ["single", "complete", "average", "weighted"])
-def test_cluster_then_trim_to_lines_the_windows_up(linkage):
+def test_cluster_then_trim_to_lines_the_windows_up():
     rng = np.random.default_rng(3)
     arrivals = 5.0 + rng.uniform(-0.3, 0.3, 12)
     starts = rng.uniform(-0.05, 0.05, 12)  # off the sample grid too
     st = shifted_stream(arrivals, starts=starts)
-    clusters = wf.cluster(st, max_lag=0.8, linkage=linkage)
+    clusters = wf.cluster(st, max_lag=0.8)
     shift = clusters.traces.time_shift.to_numpy()
     assert np.ptp(arrivals + shift) < 2e-3
     assert abs(shift.mean()) < 1e-9
@@ -536,7 +530,7 @@ def test_stack_cc_is_the_correlation_with_the_other_traces():
 
 #: What the clustering of `test_same_bits_for_different_lengths` gave before
 #: traces of one length were compared both ways (#205): the shifted start
-#: times (ns) and ``stack_cc`` (hex), for single and average linkage alike.
+#: times (ns) and ``stack_cc`` (hex).
 GOLDEN_STARTS = [
     1704067200158175089, 1704067200069932377, 1704067200062279891,
     1704067199929091445, 1704067199938093384, 1704067200084793561,
@@ -560,8 +554,7 @@ EXACT = (
 )
 
 
-@pytest.mark.parametrize("linkage", ["single", "average"])
-def test_same_bits_for_different_lengths(linkage):
+def test_same_bits_for_different_lengths():
     """The clustering of traces of different lengths and its shifts are bit
     for bit as they were recorded."""
     rng = np.random.default_rng(11)
@@ -587,7 +580,7 @@ def test_same_bits_for_different_lengths(linkage):
     first = st[0].stats.starttime.ns
     starts = np.array([(tr.stats.starttime.ns - first) / 10**9 for tr in st])
     data = [tr.data for tr in st]
-    out = cluster(data, starts, max_lag=0.3, linkage=linkage, min_cc=0.6)
+    out = cluster(data, starts, max_lag=0.3, min_cc=0.6)
     moved = [
         tr.stats.starttime.ns + round(float(s) * 10**9)
         for tr, s in zip(st, out["shift"], strict=True)
@@ -682,8 +675,6 @@ def test_cluster_errors_name_the_traces():
     with pytest.raises(ValueError, match=r"max_lag: without 0\.5 s"):
         wf.cluster(short, max_lag=0.5)
     assert len(wf.cluster(st[:1], max_lag=5.0).traces) == 1  # (no pair)
-    with pytest.raises(ValueError, match="linkage: must be one of"):
-        wf.cluster(st, linkage="ward")
     with pytest.raises(ValueError, match="min_cc"):
         wf.cluster(st, min_cc=-1.0)
     with pytest.raises(TypeError):
@@ -693,12 +684,10 @@ def test_cluster_errors_name_the_traces():
 # ------------------------------------------------------- SciPy and ObsPy
 
 
-@pytest.mark.parametrize("method", ["single", "complete", "average", "weighted"])
 @pytest.mark.parametrize("seed", [0, 1, 2])
-def test_linkage_matches_scipy(method, seed):
+def test_linkage_matches_scipy(seed):
     """``scipy.cluster.hierarchy.linkage`` of the same distances gives the
-    same matrix (distances to 1e-12, merges exactly); ``fcluster`` at
-    ``1 - min_cc`` the same clusters."""
+    same matrix; ``fcluster`` at ``1 - min_cc`` the same clusters."""
     rng = np.random.default_rng(seed)
     t = np.arange(600) / RATE
     data = [
@@ -706,10 +695,9 @@ def test_linkage_matches_scipy(method, seed):
         + rng.uniform(0.05, 0.6) * rng.standard_normal(t.size)
         for _ in range(25)
     ]
-    out = cluster(data, max_lag=0.4, linkage=method, min_cc=0.4)
-    ref = scipy_linkage(np.nan_to_num(1.0 - out["cc"], nan=2.0), method=method)
-    np.testing.assert_array_equal(out["linkage"][:, [0, 1, 3]], ref[:, [0, 1, 3]])
-    np.testing.assert_allclose(out["linkage"][:, 2], ref[:, 2], rtol=0, atol=1e-12)
+    out = cluster(data, max_lag=0.4, min_cc=0.4)
+    ref = scipy_linkage(np.nan_to_num(1.0 - out["cc"], nan=2.0))
+    np.testing.assert_array_equal(out["linkage"], ref)
     labels = fcluster(ref, 1 - 0.4, criterion="distance")
     same = labels[:, None] == labels[None, :]
     ours = out["cluster"][:, None] == out["cluster"][None, :]

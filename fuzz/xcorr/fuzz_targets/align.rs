@@ -11,7 +11,6 @@ mod common;
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use seis_xcorr::align::{Params, cluster, pairs};
-use seis_xcorr::linkage::Method;
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);
@@ -30,7 +29,6 @@ fuzz_target!(|data: &[u8]| {
     let starts = b.floats(n, -1.0, 1.0);
     let params = Params {
         max_lag: b.f64(0.0, 0.5),
-        linkage: Method::from_name(Method::NAMES[b.below(4)]).unwrap(),
         min_cc: b.f64(-1.0, 1.0),
     };
     let Ok(c) = cluster(&traces, &rates, &starts, &params) else {

@@ -266,7 +266,6 @@ OPTIONS = {
     "lag_max": "largest lag that is compared (s)",
     "lag_min": "least lag that is compared (s)",
     "lead": "how long before the first P wave the traces start (s)",
-    "linkage": "how the similarity of two clusters follows from that of their members",
     "long_window": "length of the running averages (s)",
     "low_velocity_layers": "whether a layer may be slower than the one above",
     "lta": "length of the long-term average (s)",

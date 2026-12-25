@@ -289,8 +289,7 @@ Windows hold whole samples: each starts at the sample nearest the reference time
 | `pre`, `post` | required | Seconds before and after the reference time, to the nanosecond (`trim_to`) |
 | `phase` | `"P"` | The picks to cut at, `"P"` or `"S"` (`trim_to` with picks only) |
 | `max_lag` | 0.3 s | Largest lag searched between two waveforms (`cluster`). So much at each end of a window is not compared |
-| `min_cc` | 0.5 | Groups join, and are lined up, only at a correlation of at least this (`cluster`) |
-| `linkage` | `"single"` | How groups join: by their most similar pair; `"average"`, `"complete"` or `"weighted"` as in SciPy (`cluster`) |
+| `min_cc` | 0.5 | Groups join, and are lined up, only where their two most similar waveforms correlate by at least this (`cluster`) |
 
 : Options of `wf.trim_to` and `wf.cluster` {tbl-colwidths="[16,16,68]"}
 

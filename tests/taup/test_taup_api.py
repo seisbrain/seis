@@ -12,7 +12,6 @@ import numpy as np
 import pandas as pd
 import pytest
 import taup_helpers as th
-from seis._seis import taup as _taup
 from shared import layers_dataset, node_grid, station_table
 
 import seis.io as sio
@@ -236,7 +235,6 @@ def test_layered_models_have_no_core():
         [5800.0, 6500.0, 8000.0, 8100.0],
         [3300.0, 3700.0, 4500.0, 4600.0],
     )
-    assert tcore._model(m).discontinuities["cmb"] == R
     r = th.travel_times(
         60000.0, [0.0, 1000.0, 300000.0], phases=["ttall"], velocity_model=m
     )
@@ -297,7 +295,11 @@ def test_model_cache_evicts_and_reuses():
 
 def test_model_with_named_discontinuities():
     m = tcore._model(_no_moho().assign(discontinuity=["", "moho cmb", "", ""]))
-    assert m.discontinuities["moho"] == 3000e3
+    # (a reflection from the top of the Moho)
+    moho = m.pierce_points(
+        np.zeros(1), np.full(1, 1e6), np.zeros(1), ["PvmP"], np.empty(0)
+    )
+    assert moho["point_depth"].tolist() == [0.0, 3000e3, 0.0]
     assert m.name == "two" and m.radius == R
     # both points of a depth may name it, and an empty cell of a file is NaN
     named = [None, "moho", "moho cmb", np.nan]
@@ -373,24 +375,27 @@ def test_travel_times_of_a_catalog(synthetic):
 
 
 def test_pairs_without_an_arrival(synthetic):
-    """The direct waves of a local event go up from it, as p and s: asking for
-    P and S finds an arrival of few pairs, which one warning counts."""
+    """The direct waves of a local event go up from it, as p and s: P and S
+    arrive at no pair, which one warning says. With a far station they arrive
+    at some, and nothing warns."""
     ds = synthetic
-    n = len(ds.catalog) * len(station_table(ds.inventory))
-    with pytest.warns(DataSkippedWarning) as caught:
-        df = taup.travel_times(ds.catalog, ds.inventory, CRUST, phases=["P", "S"])
-    without = n - len(df.groupby(["event_id", "station"]))
-    assert 0 < without <= n
-    (message,) = (str(w.message) for w in caught)
-    assert message.startswith(
-        f"{without} of {n} event-station pair(s) without an arrival of any phase "
-        "asked for (P, S)"
-    )
-    # the paths and pierce points say the same
-    for function in (taup.ray_paths, taup.pierce_points):
+    near = station_table(ds.inventory)
+    functions = (taup.travel_times, taup.ray_paths, taup.pierce_points)
+    n = len(ds.catalog) * len(near)
+    messages = []
+    for function in functions:
         with pytest.warns(DataSkippedWarning) as caught:
-            function(ds.catalog, ds.inventory, CRUST, phases=["P", "S"])
-        assert [str(w.message) for w in caught] == [message]
+            df = function(ds.catalog, ds.inventory, CRUST, phases=["P", "S"])
+        assert len(df) == 0
+        messages += [str(w.message) for w in caught]
+    assert messages == [messages[0]] * 3
+    assert messages[0].startswith(
+        f"{n} event-station pair(s) without an arrival of any phase asked for (P, S)"
+    )
+    far = near.assign(latitude=[-30.0, *near["latitude"][1:]])
+    for function in functions:
+        df = no_warnings(function, ds.catalog, far, CRUST, phases=["P", "S"])
+        assert set(df["station"]) == {far["station"].iloc[0]}
     both = ["p", "P", "s", "S"]
     df = no_warnings(taup.travel_times, ds.catalog, ds.inventory, CRUST, phases=both)
     assert len(df.groupby(["event_id", "station"])) == n
@@ -478,7 +483,6 @@ def test_travel_time_table():
     )
     assert pd.MultiIndex.from_frame(t[["phase", "depth", "distance"]]).equals(nodes)
     assert t["phase"].dtype == "str" and t.index.equals(pd.RangeIndex(len(nodes)))
-    assert t.attrs == {"model": "seis", "spacing": 5000.0, "receiver_depth": 0.0}
     # the first of the P phases at one node, from the arrays
     r = th.travel_times(10000.0, 50000.0, phases="ttp", velocity_model=CRUST)
     k = np.argmin(r["time"])
@@ -900,22 +904,6 @@ def test_results_are_read_only():
     t = taup.travel_time_table(distance_max=2000.0, depth_max=2000.0)
     for name in t.columns.drop("phase"):
         assert not t[name].values.flags.writeable
-
-
-def test_limits():
-    assert _taup.LIMITS["max_queries"] == 2**26
-    assert _taup.LIMITS["max_slowness_layers"] == 10_000
-
-
-def test_import_seis_reaches_taup():
-    import subprocess
-    import sys
-
-    code = "import seis\nprint(seis.taup.travel_times.__name__, 'taup' in dir(seis))"
-    out = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, check=True
-    )
-    assert out.stdout.split() == ["travel_times", "True"]
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")

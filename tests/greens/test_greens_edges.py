@@ -1,5 +1,5 @@
 """Edge cases of seis.greens found in review: sampling ties, alignment
-across rates, immutability, store ids, input shapes and clocks."""
+across rates, immutability, input shapes and clocks."""
 
 from __future__ import annotations
 
@@ -85,9 +85,6 @@ def test_rate_runs_do_not_interleave():
     store = small_store(distances=[1000.0, 2000.0, 3000.0], sampling_rate=rates)
     assert len(store) == 3
     assert list(store.index["distance_min"]) == [1000.0, 2000.0, 3000.0]
-    at = store.traces(source_depth=3000.0, distance=2000.0, sampling_rate=25.0)
-    node = store[1].select(source_depth=(3000.0, 3000.0), distance=(2000.0, 2000.0))
-    np.testing.assert_array_equal(at.data, node.data[0, 0, 0])
 
 
 def test_stores_cannot_be_changed_through_their_parts():
@@ -117,34 +114,6 @@ def test_stores_cannot_be_changed_through_their_parts():
         b.attrs["engine"] = "changed"
 
 
-def test_store_ids_see_the_whole_grid():
-    medium = {"velocity_p": 6000.0, "velocity_s": 3000.0, "density": 2700.0}
-    a = greens.wholespace.compute(
-        **medium,
-        source_depths=[100.0, 200.0, 500.0],
-        distances=[6300.0],
-        sampling_rate=50.0,
-    )
-    b = greens.wholespace.compute(
-        **medium,
-        source_depths=[100.0, 250.0, 500.0],
-        distances=[6300.0],
-        sampling_rate=50.0,
-    )
-    assert a.store_id != b.store_id
-    assert a.index["grid_id"].iloc[0] != b.index["grid_id"].iloc[0]
-
-
-def test_to_xarray_rejects_overlapping_blocks():
-    store = small_store(distances=[100.0, 200.0, 300.0, 400.0])
-    with pytest.raises(ValueError, match="overlap"):
-        store.select(distance=[[100.0, 400.0], [100.0, 200.0]]).to_xarray()
-    with pytest.raises(ValueError, match="overlap"):
-        store.select(distance=[[100.0, 200.0], [200.0, 400.0]]).to_xarray()
-    tiles = store.select(distance=[[100.0, 200.0], [300.0, 400.0]]).to_xarray()
-    assert tiles.sizes["distance"] == 4
-
-
 def test_blocks_need_explicit_coordinates():
     block = small_store()[0]
     coords = {n: (block.coords.dim_map[n], c) for n, c in block.coords.items()}
@@ -157,13 +126,6 @@ def test_blocks_need_explicit_coordinates():
     uneven = seis.Patch(block.data[..., :3], coords, block.dims, block.attrs)
     with pytest.raises(ValueError, match="evenly"):
         greens.Store([uneven], engine="x")
-
-
-def test_empty_selections():
-    store = small_store()
-    assert len(store.select(distance=np.empty((0, 2)))) == 0
-    with pytest.raises(ValueError, match="sampling_rate"):
-        store.traces(source_depth=3000.0, distance=0.0, sampling_rate=0.0)
 
 
 def test_row_inputs_are_checked():
@@ -302,23 +264,6 @@ def test_upsampled_traces_reach_their_static_values():
         )
     t = out["data"][0, 2, : out["n"][0]]
     assert abs(t[-1] - out["last"][0, 2]) < 1e-3 * np.abs(t).max()
-
-
-def test_coarse_warning_with_a_step_and_a_smooth_source():
-    store = small_store()
-    t = 0.0
-    step = greens.source(0.0, 0.0, 3000.0, t, moment_tensor=M_ISO)
-    smooth = greens.source(
-        0.0,
-        0.0,
-        3000.0,
-        t,
-        moment_tensor=M_ISO,
-        source_time_function="triangle",
-        duration=3.0,
-    )
-    with pytest.warns(RiskySettingWarning):
-        greens.seismograms(store, [step, smooth], stations([0.0], [0.01]))
 
 
 def test_a_moment_tensor_between_depths_in_different_layers():

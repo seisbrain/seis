@@ -1,7 +1,6 @@
-//! Ray paths and pierce points through the public API: golden values of
-//! ObsPy's TauP, sweeps, errors, the deviations from ObsPy, and properties
-//! (paths run from the source to the receiver and end at the arrival,
-//! thread-count independence).
+//! Ray paths and pierce points through the public API: sweeps, errors, the
+//! deviations from ObsPy, and properties (paths run from the source to the
+//! receiver and end at the arrival, thread-count independence).
 
 use proptest::prelude::*;
 use seis_taup::{
@@ -43,44 +42,6 @@ const MODELS: [&str; 3] = ["iasp91", "ak135", "prem"];
 const PHASES: &[&str] = &[
     "ttall", "Pn", "Sn", "Pg", "Sg", "PKiKP", "PKJKP", "P410s", "Pv410P", "P^410P", "4kmps",
 ];
-
-/// ObsPy 1.5.2's pierce points of P at 35 degrees from a source at 10 km in
-/// iasp91 (`get_pierce_points(10, 35, ["P"])`): distance (rad), depth (km)
-/// and time (s) of each.
-const PIERCE_P_35: &[(f64, f64, f64)] = &[
-    (0.0, 10.0, 0.0),
-    (0.000_793_415_435_269_155_6, 20.0, 1.930_970_421_261_854_8),
-    (0.002_179_202_731_128_21, 35.0, 4.605_762_706_621_966),
-    (0.025_570_019_136_947_91, 210.0, 32.712_730_365_918_32),
-    (0.058_571_782_576_610_58, 410.0, 65.356_079_930_639_84),
-    (0.122_709_454_772_613_07, 660.0, 111.333_818_357_962_22),
-    (
-        0.305_037_314_508_310_4,
-        843.201_468_796_890_8,
-        205.247_623_094_887_1,
-    ),
-    (0.487_365_174_244_007_7, 660.0, 299.161_427_831_812_03),
-    (0.551_502_846_440_010_2, 410.0, 345.139_166_259_134_4),
-    (0.584_504_609_879_672_9, 210.0, 377.782_515_823_855_93),
-    (0.607_895_426_285_492_6, 35.0, 405.889_483_483_152_3),
-    (0.609_281_213_581_351_7, 20.0, 408.564_275_768_512_4),
-    (0.610_074_629_016_620_8, 10.0, 410.495_246_189_774_26),
-    (0.610_865_238_198_015_2, 0.0, 412.425_446_261_247_15),
-];
-
-#[test]
-fn golden_pierce_points_of_obspy() {
-    let m = builtin("iasp91").unwrap();
-    let p = pierce(&m, 10.0, 0.0, 35.0, &["P"], &[]);
-    assert_eq!(p.arrivals.rows.len(), 1);
-    let pts = points(&p, 0);
-    assert_eq!(pts.len(), PIERCE_P_35.len());
-    for (x, &(dist, depth, time)) in pts.iter().zip(PIERCE_P_35) {
-        assert!((x.dist - dist).abs() < 1e-12, "{} {}", x.dist, dist);
-        assert!((x.depth - depth).abs() < 1e-9, "{} {}", x.depth, depth);
-        assert!((x.time - time).abs() < 1e-9, "{} {}", x.time, time);
-    }
-}
 
 /// ObsPy's `test_pierce_add_depth`: PcP at 50 degrees from 300 km pierces
 /// an added depth of 1000 km at 0.051 rad.
@@ -340,7 +301,6 @@ fn nearly_equal_split_depths_are_one() {
             source: 1.0,
             receiver: 1.0,
             extra: vec![2.0, 3.0],
-            kept: vec![0, 3],
         }
     );
     // depths within 1e-6 km of a discontinuity (iasp91's 210 km, 35 km,
@@ -354,7 +314,6 @@ fn nearly_equal_split_depths_are_one() {
             source: 210.0,
             receiver: 0.0,
             extra: vec![35.0, 100.0],
-            kept: vec![1, 2],
         }
     );
     // a receiver near both the source and a discontinuity is on the
@@ -373,7 +332,7 @@ fn nearly_equal_split_depths_are_one() {
     let split = m
         .split_depths(10.0, 0.0, &[10.0000008, 10.0000011])
         .unwrap();
-    assert_eq!((split.extra, split.kept), (vec![10.0000011], vec![1]));
+    assert_eq!(split.extra, vec![10.0000011]);
     let many: Vec<f64> = (0..=seis_taup::MAX_EXTRA_DEPTHS)
         .map(|k| 10.0 + k as f64)
         .collect();

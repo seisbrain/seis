@@ -15,6 +15,47 @@ fn homogeneous() -> Model {
     Model::from_layers(&[0.0], &[VP], &[VS], &[RHO], &[inf], &[inf]).unwrap()
 }
 
+/// [`compute_with_starts`] with every window starting at `t_start` (s after the
+/// origin time).
+#[allow(clippy::too_many_arguments)]
+fn compute_from(
+    t_start: f64,
+    model: &Model,
+    source_depths: &[f64],
+    receiver_depths: &[f64],
+    distances: &[f64],
+    components: &[usize],
+    sampling: Sampling,
+    params: &Params,
+) -> Result<Output> {
+    let (zs, zr, r) = (source_depths, receiver_depths, distances);
+    let starts = Array3::from_elem((zs.len(), zr.len(), r.len()), t_start);
+    compute_with_starts(
+        model,
+        zs,
+        zr,
+        r,
+        components,
+        sampling,
+        starts.view(),
+        params,
+    )
+}
+
+/// [`compute_from`] the origin time.
+fn compute(
+    model: &Model,
+    source_depths: &[f64],
+    receiver_depths: &[f64],
+    distances: &[f64],
+    components: &[usize],
+    sampling: Sampling,
+    params: &Params,
+) -> Result<Output> {
+    let (zs, zr, r) = (source_depths, receiver_depths, distances);
+    compute_from(0.0, model, zs, zr, r, components, sampling, params)
+}
+
 /// QSEIS's wavelet centred on zero, (2/tau) sin²(pi (t + tau/2) / tau).
 fn wavelet(t: f64, tau: f64) -> f64 {
     if t.abs() >= 0.5 * tau {
@@ -415,21 +456,12 @@ fn distances_in_any_order() {
 }
 
 #[test]
-fn static_is_the_last_sample_and_t0_follows_the_reduction() {
-    let params = Params {
-        t_start: -1.0,
-        t_reduce: 8000.0,
-        ..Params::default()
-    };
-    let out = crust_run(&[8000.0, 16000.0], &params).unwrap();
+fn static_is_the_last_sample() {
+    let out = crust_run(&[8000.0, 16000.0], &Params::default()).unwrap();
     assert_eq!(
         out.static_,
         out.data.index_axis(ndarray::Axis(4), SAMPLING.n - 1)
     );
-    for ir in 0..2 {
-        assert_eq!(out.t0[[0, ir, 0]], 0.0);
-        assert_eq!(out.t0[[0, ir, 1]], 1.0);
-    }
     assert!(out.data.iter().all(|v| v.is_finite()));
 }
 
@@ -497,21 +529,7 @@ fn a_fluid_layer_and_gradients() {
 
 #[test]
 fn invalid_parameters() {
-    let cases: [(Params, &str); 15] = [
-        (
-            Params {
-                t_start: f64::NAN,
-                ..Params::default()
-            },
-            "t_start",
-        ),
-        (
-            Params {
-                t_reduce: -1.0,
-                ..Params::default()
-            },
-            "t_reduce",
-        ),
+    let cases: [(Params, &str); 13] = [
         (
             Params {
                 sw_algorithm: 5,
@@ -745,12 +763,9 @@ fn invalid_requests() {
         (1e-320, false, "too small"),
         (1e-320, true, "out of range"),
     ] {
-        let params = Params {
-            t_start: -6e307,
-            legacy_qseis,
-            ..p
-        };
-        let err = compute(
+        let params = Params { legacy_qseis, ..p };
+        let err = compute_from(
+            -6e307,
             &m,
             &[100.0],
             &[0.0],
@@ -792,7 +807,9 @@ fn invalid_requests() {
     // a wavenumber step of π / 1.4e9 m (a far distance's step, without its
     // long settling time)
     let fine = |params: Params| {
-        compute(
+        // (the window holds the P wave, 0.354 s)
+        compute_from(
+            0.3,
             &m,
             &[1e3],
             &[0.0],
@@ -800,8 +817,6 @@ fn invalid_requests() {
             &[0],
             Sampling { dt: 1e-3, n: 64 },
             &Params {
-                // the window holds the P wave (0.354 s)
-                t_start: 0.3,
                 sample_rate: Some(1e6),
                 ..params
             },
@@ -1004,11 +1019,15 @@ mod properties {
                 &[q, q], &[if vs0 > 0.0 { q } else { 0.0 }, q],
             ).unwrap();
             let params = Params {
-                t_start: -1.0, isurf: surface, sw_algorithm: sw,
+                isurf: surface, sw_algorithm: sw,
                 legacy_qseis: sw > 0, ..Params::default()
             };
             let sampling = Sampling { dt: 0.2, n: 64 };
-            let run = || compute(&model, &[zs], &[zr], &[r], &[0, 5, 11, 14], sampling, &params);
+            let run = || {
+                compute_from(
+                    -1.0, &model, &[zs], &[zr], &[r], &[0, 5, 11, 14], sampling, &params,
+                )
+            };
             match run() {
                 Ok(out) => {
                     prop_assert!(out.data.iter().all(|v| v.is_finite()));
@@ -1065,14 +1084,14 @@ fn narrow_bands_keep_the_static_displacement() {
     let r = 10000.0;
     let thf = component_indices(&["THF"]).unwrap();
     let run = |params: Params, smoothing: Smoothing| {
-        // (from 5 s before the origin, a lead of 1 / max_frequency)
         let params = Params {
-            t_start: -5.0,
             isurf: 1,
             sample_rate: Some(40.0),
             ..params
         };
-        let out = compute(
+        // (from 5 s before the origin, a lead of 1 / max_frequency)
+        let out = compute_from(
+            -5.0,
             &model,
             &[5000.0],
             &[0.0],
@@ -1193,18 +1212,15 @@ fn windows_must_hold_the_first_arrival() {
     let model =
         Model::from_layers(&[0.0], &[6000.0], &[3500.0], &[2700.0], &[500.0], &[250.0]).unwrap();
     let run = |t_start: f64, n: usize, zr: f64| {
-        let params = Params {
+        compute_from(
             t_start,
-            ..Params::default()
-        };
-        compute(
             &model,
             &[5000.0],
             &[zr],
             &[10000.0],
             &[0],
             Sampling { dt: 0.01, n },
-            &params,
+            &Params::default(),
         )
     };
     // Same depth: P arrives at 1.67 s; a window of 0.1 s from 0 sees nothing.
@@ -1246,18 +1262,15 @@ fn windows_start_before_head_waves_under_a_fast_lid() {
     );
     assert!(first < direct - 1.0);
     let run = |t_start: f64| {
-        let params = Params {
+        compute_from(
             t_start,
-            ..Params::default()
-        };
-        compute(
             &model,
             &[zs],
             &[zr],
             &[r],
             &[0],
             Sampling { dt: 0.05, n: 400 },
-            &params,
+            &Params::default(),
         )
     };
     let err = message(run(0.5 * (first + direct)).unwrap_err());
@@ -1266,17 +1279,15 @@ fn windows_start_before_head_waves_under_a_fast_lid() {
     // A window that ends before the direct wave holds the head wave alone:
     // the layers are kept down to the ends (the original keeps them only
     // for arrivals from below and finds no wave).
-    let short = compute(
+    let short = compute_from(
+        first - 1.0,
         &model,
         &[zs],
         &[zr],
         &[r],
         &[0],
         Sampling { dt: 0.05, n: 40 },
-        &Params {
-            t_start: first - 1.0,
-            ..Params::default()
-        },
+        &Params::default(),
     )
     .unwrap();
     let a = long.data.slice(ndarray::s![0, 0, 0, 0, ..40]);
@@ -1290,12 +1301,12 @@ fn windows_start_before_head_waves_under_a_fast_lid() {
     assert!(diff < 1e-3 * peak, "{diff} of {peak}");
     // QSEIS itself does not check.
     let legacy = Params {
-        t_start: 0.5 * (first + direct),
         legacy_qseis: true,
         ..Params::default()
     };
     assert!(
-        compute(
+        compute_from(
+            0.5 * (first + direct),
             &model,
             &[zs],
             &[zr],
@@ -1347,15 +1358,7 @@ fn first_p_times_are_the_runs() {
         assert!((tp - coarse).abs() < 0.01 * tp, "{tp} {coarse}");
         let lead = MIN_LEAD_PERIODS / (MAX_FREQUENCY_FRACTION / sampling.dt);
         let run = |t_start: f64| {
-            compute(
-                model,
-                &[zs],
-                &[0.0],
-                &[r],
-                &[0],
-                sampling,
-                &Params { t_start, ..params },
-            )
+            compute_from(t_start, model, &[zs], &[0.0], &[r], &[0], sampling, &params)
         };
         assert!(run(tp - lead).is_ok());
         let err = message(run(tp - lead + 1e-6).unwrap_err());
@@ -1414,13 +1417,12 @@ fn far_and_large_requests() {
 #[test]
 fn overflowing_windows_fail() {
     let params = Params {
-        t_start: -5.0,
-        t_reduce: 7000.0,
         supp_factor: 1e-8,
         sample_rate: Some(1.0),
         ..Params::default()
     };
-    let err = compute(
+    let err = compute_from(
+        -5.0 + 2.4e7 / 7000.0,
         &homogeneous(),
         &[1e3],
         &[0.0],
@@ -1437,7 +1439,8 @@ fn overflowing_windows_fail() {
         supp_factor: 1e-6,
         ..params
     };
-    let err = compute(
+    let err = compute_from(
+        -5.0 + 1e7 / 7000.0,
         &crust(),
         &[1e3],
         &[0.0],
@@ -1457,64 +1460,17 @@ fn a_start_per_trace() {
     let (sd, rd, d) = ([5000.0], [0.0, 1000.0], [8000.0, 16000.0]);
     let starts = ndarray::Array3::from_shape_vec((1, 2, 2), vec![0.0, 1.0, 0.5, 1.5]).unwrap();
     let p = Params::default();
-    let out = compute_with_starts(
-        &crust(),
-        &sd,
-        &rd,
-        &d,
-        &all,
-        SAMPLING,
-        Some(starts.view()),
-        &p,
-    )
-    .unwrap();
+    let out =
+        compute_with_starts(&crust(), &sd, &rd, &d, &all, SAMPLING, starts.view(), &p).unwrap();
     assert_eq!(out.t0, starts);
-    // Starts linear in distance are QSEIS's t_start and t_reduce.
-    for (ir, (&zr, t_start)) in rd.iter().zip([-1.0, -0.5]).enumerate() {
-        let linear = Params {
-            t_start,
-            t_reduce: 8000.0,
-            ..p
-        };
-        let want = compute(&crust(), &sd, &[zr], &d, &all, SAMPLING, &linear).unwrap();
-        assert_eq!(
-            out.data.slice(ndarray::s![0, ir, .., .., ..]),
-            want.data.slice(ndarray::s![0, 0, .., .., ..])
-        );
-    }
     let wrong = ndarray::Array3::<f64>::zeros((1, 1, 2));
-    let err = compute_with_starts(
-        &crust(),
-        &sd,
-        &rd,
-        &d,
-        &all,
-        SAMPLING,
-        Some(wrong.view()),
-        &p,
-    )
-    .unwrap_err();
+    let err =
+        compute_with_starts(&crust(), &sd, &rd, &d, &all, SAMPLING, wrong.view(), &p).unwrap_err();
     assert!(message(err).contains("shape"));
     let nan = ndarray::Array3::from_elem((1, 2, 2), f64::NAN);
-    let err = compute_with_starts(&crust(), &sd, &rd, &d, &all, SAMPLING, Some(nan.view()), &p)
-        .unwrap_err();
+    let err =
+        compute_with_starts(&crust(), &sd, &rd, &d, &all, SAMPLING, nan.view(), &p).unwrap_err();
     assert!(message(err).contains("finite"));
-    let both = Params {
-        t_reduce: 6000.0,
-        ..p
-    };
-    let err = compute_with_starts(
-        &crust(),
-        &sd,
-        &rd,
-        &d,
-        &all,
-        SAMPLING,
-        Some(starts.view()),
-        &both,
-    )
-    .unwrap_err();
-    assert!(message(err).contains("not both"));
 }
 
 /// A trace starting a period of `max_frequency` before its first P arrival
@@ -1544,7 +1500,7 @@ fn leads_of_a_period_keep_the_step() {
             &r,
             &moments,
             Sampling { dt, n },
-            Some(starts.view()),
+            starts.view(),
             &params,
         )
     };
@@ -1599,7 +1555,7 @@ fn deep_sources_under_near_receivers_keep_the_static() {
             &r,
             &ex,
             Sampling { dt, n },
-            Some(starts.view()),
+            starts.view(),
             &params,
         )
         .unwrap();
@@ -1646,7 +1602,7 @@ fn far_windows_long_after_the_origin_keep_their_amplitude() {
             &r,
             &moments,
             Sampling { dt, n },
-            Some(starts.view()),
+            starts.view(),
             &params,
         )
         .unwrap()
@@ -1695,7 +1651,7 @@ fn short_far_windows_in_a_crust_match_long_ones() {
             &r,
             &all,
             Sampling { dt, n },
-            Some(starts.view()),
+            starts.view(),
             &Params::default(),
         )
         .unwrap()
@@ -1798,7 +1754,7 @@ fn each_depth_pair_takes_its_own_frequencies() {
             &r,
             &[0, 5],
             Sampling { dt, n: 101 },
-            Some(starts.view()),
+            starts.view(),
             &Params::default(),
         )
         .unwrap()
@@ -2005,13 +1961,19 @@ fn a_trace_does_not_depend_on_nearer_distances() {
     for (zs, zr) in depths {
         let run = |r: &[f64]| {
             let sampling = Sampling { dt: 0.2, n: 201 };
-            let params = Params {
-                t_start: -4.0,
-                ..Params::default()
-            };
-            compute(&crust(), &[zs], &[zr], r, &components, sampling, &params)
-                .unwrap()
-                .data
+            let params = Params::default();
+            compute_from(
+                -4.0,
+                &crust(),
+                &[zs],
+                &[zr],
+                r,
+                &components,
+                sampling,
+                &params,
+            )
+            .unwrap()
+            .data
         };
         let (with, without) = (run(&all), run(&far));
         let same = with.slice(ndarray::s![.., .., 2.., .., ..]) == without;

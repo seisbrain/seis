@@ -402,10 +402,11 @@ def test_skipped_events_and_poor_fits(monkeypatch):
 
 
 def test_trial_grids_and_mapping_streams():
-    """A 3 x 3 grid of nodes 1 km apart (between the store's distances,
-    hence the warning) finds the epicentre; streams by event id."""
+    """A 3 x 3 grid of nodes 1 km apart (between the store's distances)
+    finds the epicentre, without a warning; streams by event id."""
     d = dataset()
-    with pytest.warns(RiskySettingWarning):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RiskySettingWarning)
         out = run(
             catalog(),
             STATIONS,

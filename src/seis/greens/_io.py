@@ -36,17 +36,15 @@ from seis.greens._store import (
 from seis.io import _netcdf
 from seis.io._netcdf import Variable
 
-#: Blocks are chunked by one source depth (or source z) and this many
-#: distances (or source x), whole along the other dims.
+#: Blocks are chunked by one source depth and this many distances, whole along
+#: the other dims.
 CHUNK_DISTANCES = 16
 
 _TEXT_COLUMNS = (
     "geometry",
     "quantity",
     "source",
-    "station",
     "components",
-    "grid_id",
     "location",
 )
 
@@ -59,12 +57,8 @@ def _zarr() -> Any:
 
 def _chunks(block: Patch) -> tuple[int, ...]:
     chunks = list(block.shape)
-    if block.attrs.get("geometry") == "layered":
-        chunks[0] = 1
-        chunks[2] = min(CHUNK_DISTANCES, chunks[2])
-    else:
-        chunks[2] = 1
-        chunks[4] = min(CHUNK_DISTANCES, chunks[4])
+    chunks[0] = 1
+    chunks[2] = min(CHUNK_DISTANCES, chunks[2])
     return tuple(chunks)
 
 
@@ -284,9 +278,7 @@ def read_greens(path) -> Store:
             "engine_version",
             "parameters",
             "seis_version",
-            "projection",
             "conventions",
-            "store_id",
         )
     }
     return Store._from_parts(handles, index, manifest, model)

@@ -95,7 +95,7 @@ It is ObsPy's class, with its arguments and units: an ObsPy script needs only an
 
 : Names of phases {tbl-colwidths="[45,55]"}
 
-- **First arrivals** at any distance are among the default phases ([one for each station](#first)). With `["P", "S"]` alone the stations near an event have no arrival; a warning counts them.
+- **First arrivals** at any distance are among the default phases ([one for each station](#first)). With `["P", "S"]` alone the stations near an event have no arrival. A warning comes only when no station has one.
 - **A name ends** with the leg that reaches the station, P or S (`Pv410p`, not `Pv410`), or is the speed of a surface wave (`4kmps`). Any other is an error. A phase that the model cannot have is left out, with a warning.
 - **A station deeper than the event** gets no direct wave, as in ObsPy. `travel_time_table` and `travel_time_grids` have it.
 
@@ -243,7 +243,7 @@ print(at.data.item(), "s at 50 km from a source at 10 km")
 
 : Options of the table and the grids {tbl-colwidths="[20,14,66]"}
 
-The grids of `seis.locate.nonlinloc.travel_time_grids` differ from these. They are for a flat Earth: for depths to 40 km TauP's P is up to 0.08 s earlier at 100 km and 0.21 s at 300 km, its S 0.15 s and 0.37 s. They also leave the layers at their depths below sea level and let the first one reach up to the stations, where TauP moves the whole model up.
+The grids of `seis.locate.nonlinloc.travel_time_grids` differ from these: they are for a flat Earth, and leave the layers at their depths below sea level ([by how much](../about/taup.qmd#limits)).
 
 ## Coming from ObsPy
 

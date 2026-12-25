@@ -5,10 +5,10 @@
 //! ``corners`` the interpolation nodes and weights of points on a layered
 //! grid; ``stf_weights`` the convolution weights of a source time
 //! function; ``synthesize`` the seismograms of source-receiver pairs from
-//! the gathered node traces; ``interpolate`` the basis traces at one
-//! point. Arrays are read as views without a copy; outputs are Rust
-//! arrays moved into numpy. Work that scales runs without the GIL on
-//! seis's pool, and results do not depend on the number of threads.
+//! the gathered node traces. Arrays are read as views without a copy;
+//! outputs are Rust arrays moved into numpy. Work that scales runs without
+//! the GIL on seis's pool, and results do not depend on the number of
+//! threads.
 
 use ndarray::{Array2, Array3};
 use numpy::{Ix1, Ix2, Ix3, PyReadonlyArray};
@@ -500,61 +500,8 @@ fn synthesize<'py>(
     Ok(out)
 }
 
-/// The basis traces at one point: the weighted sum of the corners' traces
-/// (``corner_set``, ``corner_node``, ``corner_weight``, one per corner)
-/// at interval ``dt``. Returns a dict of ``t0`` (float), ``slots`` (int64,
-/// the slots every corner has), ``data`` (slot, time) and ``static``.
-#[pyfunction]
-#[pyo3(signature = (sets, corner_set, corner_node, corner_weight, dt))]
-fn interpolate<'py>(
-    py: Python<'py>,
-    sets: &Bound<'py, PyList>,
-    corner_set: I64x2<'py>,
-    corner_node: I64x2<'py>,
-    corner_weight: F64x2<'py>,
-    dt: f64,
-) -> PyResult<Bound<'py, PyDict>> {
-    let mut a = Addresses::new(false);
-    let arrays = set_arrays(sets)?;
-    let node_sets = node_sets(&arrays, &mut a)?;
-    let rows = corner_rows(
-        view(&corner_set, "corner_set")?,
-        view(&corner_node, "corner_node")?,
-        view(&corner_weight, "corner_weight")?,
-    )?;
-    let [corners] = rows.as_slice() else {
-        return Err(value_error("interpolate takes one row of corners"));
-    };
-    let got = detach(py, || synth::interpolate(&node_sets, corners, dt))?.map_err(value_error)?;
-    let present: Vec<usize> = (0..N_SLOTS).filter(|&s| got.traces[s].is_some()).collect();
-    let len = present
-        .first()
-        .and_then(|&s| got.traces[s].as_ref())
-        .map_or(0, Vec::len);
-    let mut data = Array2::<f64>::zeros((present.len(), len));
-    for (i, &s) in present.iter().enumerate() {
-        if let Some(t) = &got.traces[s] {
-            for (k, x) in t.iter().enumerate() {
-                data[[i, k]] = *x;
-            }
-        }
-    }
-    let c = Columns::new(py);
-    c.put_value("t0", got.t0)?;
-    c.put(
-        "slots",
-        present.iter().map(|&s| s as i64).collect::<Vec<_>>(),
-    )?;
-    c.put_array("data", data)?;
-    c.put(
-        "static",
-        present.iter().map(|&s| got.statics[s]).collect::<Vec<_>>(),
-    )?;
-    Ok(c.into_dict())
-}
-
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    functions!(m; wholespace, corners, stf_weights, synthesize, interpolate);
+    functions!(m; wholespace, corners, stf_weights, synthesize);
     m.add("COMPONENTS", COMPONENTS.to_vec())?;
     m.add("MAX_SAMPLES", synth::MAX_SAMPLES)?;
     Ok(())

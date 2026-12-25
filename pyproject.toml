@@ -21,12 +21,14 @@ classifiers = [
   "Programming Language :: Rust",
   "Topic :: Scientific/Engineering :: Physics",
 ]
+# The lowest versions with which every test passes; lower ones give wrong
+# results without an error (pandas 3.0 takes two row keys for one).
 dependencies = [
-  "numpy>=1.26",
-  "pandas>=3.0",
-  "pyarrow>=19",
-  "pydantic>=2",
-  "scipy>=1.16",
+  "numpy>=2.5",
+  "pandas>=3.1",
+  "pyarrow>=22",
+  "pydantic>=2.12",
+  "scipy>=1.16.1",
 ]
 
 [project.optional-dependencies]

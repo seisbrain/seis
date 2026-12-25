@@ -130,10 +130,13 @@ jobs:
           toolchain: ${{ env.RUST_VERSION }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3 # zizmor: ignore[cache-poisoning]
         if: env.USE_CACHE == 'true'
+      # With the lowest versions that pyproject.toml allows; the wheels are
+      # tested with the newest.
       - name: install
         run: |
           uv venv --python 3.14 .venv
-          uv pip install --python .venv -e ".[test,io]" --group dascore
+          uv pip compile --python .venv --resolution lowest-direct --only-binary :all: pyproject.toml -o lowest.txt
+          uv pip install --python .venv -e ".[test,io]" --group dascore -c lowest.txt
       - name: test
         run: .venv/bin/python -m pytest tests -n 4 -q -ra -p no:cacheprovider --cov=src/seis --cov-report=
       - name: report

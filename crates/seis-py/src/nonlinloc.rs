@@ -23,25 +23,25 @@ use seis_nonlinloc::angles::AngleValues;
 use seis_nonlinloc::control::{Control, Statement, Value};
 use seis_nonlinloc::grid::GridValues;
 use seis_nonlinloc::hyp::{HypEvent, PHASE_VALUES, parse_hyp as rs_parse_hyp};
-use seis_nonlinloc::locate::{MAX_ARRIVALS, MAX_EVENTS, SearchInfo};
+use seis_nonlinloc::locate::{MAX_ARRIVALS, MAX_EVENTS};
 use seis_nonlinloc::{
-    Arrival, Events, Gaussian2, GridGeometry, Layer, LocateConfig, Locations, Method,
-    ModelGridType, NllError, ObsOptions, OctTreeParams, PhaseIds, Picks, Projection, Search,
-    Station, StationDelay, TimeGridMode, TimeGridOptions, TravelTimeGrid, WaveType,
+    Arrival, Events, Gaussian2, GridGeometry, Layer, LocateConfig, Locations, Method, NllError,
+    ObsOptions, OctTreeParams, PhaseIds, Picks, Projection, Search, Station, StationDelay,
+    TimeGridMode, TimeGridOptions, TravelTimeGrid, WaveType,
 };
 use std::path::PathBuf;
 
 use numpy::ndarray::{Array1, Array2, ArrayView3};
 use numpy::{IntoPyArray, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyDict, PyList};
+use pyo3::types::{PyDict, PyList};
 
 use crate::common::grid::{Grid3, geometry, shape3};
 use crate::common::proj::PyProjection;
 use crate::common::settings::{Setting, Settings, apply, dump, expected};
 use crate::common::units::{Metres, km, m, to_m};
 use crate::common::{
-    Addresses, Built, Columns, MAX_ROWS, Strings, Text, Unlocked, columns, detach, detach_serial,
+    Addresses, Built, Columns, MAX_ROWS, Strings, Unlocked, columns, detach, detach_serial,
     functions, limit, same_len, settings, value_error, view,
 };
 
@@ -54,10 +54,9 @@ const KG_M3_PER_G_CM3: f64 = 1000.0;
 /// Model grid of a 1D layered model (Vel2Grid). ``layers`` is ``(n, 7)``:
 /// top depth (m), vp, vp gradient, vs, vs gradient (m/s, 1/s), density
 /// (kg/m³), density gradient (kg/m³ per m); ``origin`` and ``spacing`` are m; ``wave`` is ``"P"``
-/// or ``"S"``; ``grid_type`` a NonLinLoc model grid type (``SLOW_LEN``, s,
-/// for Grid2Time), whose values are in NonLinLoc's units for the type.
+/// or ``"S"``. The values are NonLinLoc's ``SLOW_LEN`` (s), for Grid2Time.
 #[pyfunction]
-#[pyo3(signature = (layers, shape, origin, spacing, *, wave, grid_type=None))]
+#[pyo3(signature = (layers, shape, origin, spacing, *, wave))]
 fn vel2grid<'py>(
     py: Python<'py>,
     layers: PyReadonlyArray2<'py, f64>,
@@ -65,7 +64,6 @@ fn vel2grid<'py>(
     origin: Vec<f64>,
     spacing: Vec<f64>,
     wave: &str,
-    grid_type: Option<&str>,
 ) -> PyResult<Bound<'py, numpy::PyArray3<f64>>> {
     let l = view(&layers, "layers")?;
     if l.ncols() != 7 {
@@ -86,9 +84,8 @@ fn vel2grid<'py>(
         .collect();
     let g = geometry(shape3(shape)?, origin, spacing)?;
     let wave = WaveType::parse(wave).map_err(value_error)?;
-    let t = ModelGridType::parse(grid_type.unwrap_or("SLOW_LEN")).map_err(value_error)?;
     let m = py
-        .detach(|| seis_nonlinloc::vel2grid(&layers, &g, wave, t))
+        .detach(|| seis_nonlinloc::vel2grid(&layers, &g, wave))
         .map_err(value_error)?;
     Ok(m.into_pyarray(py))
 }
@@ -97,32 +94,28 @@ fn vel2grid<'py>(
 /// float64, shape ``(nx, ny, nz)``, any strides, borrowed) holds NonLinLoc's
 /// cell values (the velocity of the cell extending from each node in +x, +y
 /// and +z, as Vel2Grid writes them) on a grid of node ``spacing`` (m);
-/// each value is converted to ``grid_type`` as ``vel2grid`` converts its
-/// velocities (``SLOW_LEN``, the default, is ``spacing / velocity`` in s,
-/// the model Grid2Time reads; other types are in NonLinLoc's units).
+/// each value becomes ``SLOW_LEN``, ``spacing / velocity`` in s, the model
+/// Grid2Time reads.
 /// Returns a new float64 array.
 #[pyfunction]
-#[pyo3(signature = (velocity, spacing, *, grid_type=None, _debug_input_addresses=false))]
+#[pyo3(signature = (velocity, spacing, *, _debug_input_addresses=false))]
 fn model_grid<'py>(
     py: Python<'py>,
     velocity: &Bound<'py, PyAny>,
     spacing: f64,
-    grid_type: Option<&str>,
     _debug_input_addresses: bool,
 ) -> PyResult<Bound<'py, PyAny>> {
     let mut addresses = Addresses::new(_debug_input_addresses);
     let v = Grid3::extract("velocity", velocity)?;
     let values = v.values("velocity", &mut addresses)?;
-    let t = ModelGridType::parse(grid_type.unwrap_or("SLOW_LEN")).map_err(value_error)?;
     // checked and copied as they are (m/s), then each value converted in
-    // place from km/s and km
+    // place, in km/s and km as `vel2grid` does
     let m = py
         .detach(|| {
-            seis_nonlinloc::velocity::model_from_velocity(values, spacing, ModelGridType::Velocity)
-                .map(|mut a| {
-                    a.mapv_inplace(|v| t.from_velocity(km(v), km(spacing)));
-                    a
-                })
+            seis_nonlinloc::velocity::node_velocities(values, spacing).map(|mut a| {
+                a.mapv_inplace(|v| km(spacing) / km(v));
+                a
+            })
         })
         .map_err(value_error)?
         .into_pyarray(py)
@@ -139,69 +132,50 @@ fn model_grid<'py>(
 
 type NllResult<T> = Result<T, NllError>;
 
-/// One value or a list of them.
-#[derive(FromPyObject)]
-enum OneOrMany<T> {
-    One(T),
-    Many(Vec<T>),
-}
-
-impl<T> OneOrMany<T> {
-    fn into_vec(self) -> Vec<T> {
-        match self {
-            Self::One(v) => vec![v],
-            Self::Many(v) => v,
-        }
-    }
-}
-
-/// Travel-time grids (Grid2Time) of ``SLOW_LEN`` model grid ``model``
-/// (float64, borrowed) on the grid of ``origin`` and ``spacing`` (m) for
-/// stations ``station`` at ``station_xyz`` ``(n, 3)`` (m), computed in parallel with at most about ``max_memory``
-/// bytes of working memory. ``model`` and ``phase`` may also be equal-length
-/// lists (one model per phase, same geometry): the grids of all phases
-/// then run in one parallel loop. Returns one dict per phase and station
-/// (phase-major): ``times`` (s, float32) and with angles ``angles``
+/// Travel-time grids (Grid2Time) of the ``SLOW_LEN`` grids ``models``
+/// (float64, borrowed), one for each phase of ``phase``, on the grid of
+/// ``origin`` and ``spacing`` (m) for stations ``station`` at ``station_xyz``
+/// ``(n, 3)`` (m), computed in one parallel loop with at most about
+/// ``max_memory`` bytes of working memory. Returns one dict per phase and
+/// station (phase-major): ``times`` (s, float32) and with angles ``angles``
 /// (packed float32 NonLinLoc words), or ``error`` (a message) for a station
 /// that failed. With ``directory`` each grid is written as it finishes, to
-/// ``<directory>/<prefix>.<phase>.<station>.time`` (and ``.angle``) with
+/// ``<directory>/seis.<phase>.<station>.time`` (and ``.angle``) with
 /// the ``TRANSFORM`` line of ``projection`` (a ``Projection`` NonLinLoc can
 /// express; ``NONE`` without one) in the headers, and the dict holds that
 /// ``root`` instead of arrays.
 #[pyfunction]
 #[pyo3(signature = (
-    model, origin, spacing, station, station_xyz, *, phase, mode=None, angles=None,
-    max_memory=None, directory=None, prefix=None, projection=None,
+    models, origin, spacing, station, station_xyz, *, phase, mode=None, angles=None,
+    max_memory=None, directory=None, projection=None,
     _debug_input_addresses=false
 ))]
 #[allow(clippy::too_many_arguments)]
 fn grid2time<'py>(
     py: Python<'py>,
-    model: OneOrMany<PyReadonlyArray3<'py, f64>>,
+    models: Vec<PyReadonlyArray3<'py, f64>>,
     origin: Vec<f64>,
     spacing: Vec<f64>,
     station: &Bound<'py, PyAny>,
     station_xyz: PyReadonlyArray2<'py, f64>,
-    phase: OneOrMany<String>,
+    phase: Vec<String>,
     mode: Option<&str>,
     angles: Option<bool>,
     max_memory: Option<&Bound<'py, PyAny>>,
     directory: Option<std::path::PathBuf>,
-    prefix: Option<String>,
     projection: Option<PyRef<'py, PyProjection>>,
     _debug_input_addresses: bool,
 ) -> PyResult<Bound<'py, PyList>> {
     let station = Strings::extract_owned(station, "station")?;
-    let (arrays, phases) = (model.into_vec(), phase.into_vec());
-    if arrays.len() != phases.len() {
+    if models.len() != phase.len() {
         return Err(value_error(format!(
             "{} models for {} phases",
-            arrays.len(),
-            phases.len()
+            models.len(),
+            phase.len()
         )));
     }
     let mut addresses = Addresses::new(_debug_input_addresses);
-    let views = arrays
+    let views = models
         .iter()
         .enumerate()
         .map(|(i, a)| addresses.view(a, &format!("model[{i}]")))
@@ -211,7 +185,7 @@ fn grid2time<'py>(
     };
     let (nx, ny, nz) = first.dim();
     let g = geometry([nx, ny, nz], origin, spacing)?;
-    let models: Vec<(&str, ArrayView3<f64>)> = phases
+    let models: Vec<(&str, ArrayView3<f64>)> = phase
         .iter()
         .map(String::as_str)
         .zip(views.iter().cloned())
@@ -256,13 +230,8 @@ fn grid2time<'py>(
     let out: Vec<NllResult<Out>> = match &directory {
         None => each(&|_, _, r| r.map(|g| Out::Grid(Box::new(g))))?,
         Some(dir) => {
-            let prefix = prefix.unwrap_or_else(|| "seis".into());
             let transform = transform_line(projection.as_deref())?;
-            for name in [prefix.as_str()]
-                .into_iter()
-                .chain(phases.iter().map(String::as_str))
-                .chain(station.iter().map(String::as_str))
-            {
+            for name in phase.iter().chain(station.iter()) {
                 if name.is_empty()
                     || name.contains(['/', '\\', '\0'])
                     || name == "."
@@ -284,12 +253,9 @@ fn grid2time<'py>(
             // angle file of different grids. Names are compared ignoring
             // case, as case-insensitive file systems (the macOS and
             // Windows defaults) do.
-            let names: Vec<String> = phases
+            let names: Vec<String> = phase
                 .iter()
-                .flat_map(|p| {
-                    let prefix = &prefix;
-                    station.iter().map(move |s| format!("{prefix}.{p}.{s}"))
-                })
+                .flat_map(|p| station.iter().map(move |s| format!("seis.{p}.{s}")))
                 .collect();
             let mut seen = std::collections::HashSet::with_capacity(names.len());
             if let Some(dup) = names.iter().find(|n| !seen.insert(n.to_lowercase())) {
@@ -488,10 +454,8 @@ settings! { Params {
     "max_num_nodes" => octree.max_num_nodes,
     "stop_on_min_node_size" => octree.stop_on_min_node_size,
     "num_scatter" => octree.num_scatter,
-    "max_num_phases" => config.max_num_arrivals,
     "min_num_s_phases" => config.min_num_s_arrivals,
     "max_dist_sta_grid" => config.max_dist_sta_grid as Metres,
-    "min_dist_sta_grid" => config.min_dist_sta_grid as Metres,
     "phase_ids" => config.phase_ids,
     "seed" => config.seed,
 } }
@@ -634,8 +598,6 @@ fn locate<'py>(
         phase: &phase,
         time: addresses.view(&time, "time")?,
         error: addresses.view(&error, "error")?,
-        weight: None,
-        instrument: None,
     };
     let events = Events {
         offsets: addresses.view(&offsets, "offsets")?,
@@ -717,12 +679,8 @@ fn locate<'py>(
     })?
     .map_err(value_error)?;
     // serial: the GIL is released without seis's pool
-    let (out, search_info) = detach_serial(py, |u| {
-        let o = to_metres(Locations::from_events(&result, legacy), legacy);
-        let search: Vec<String> = o.search.iter().map(SearchInfo::text).collect();
-        (o, u.text(&search))
-    });
-    let d = columns(py, out, search_info)?;
+    let out = detach(py, || to_metres(Locations::from_events(&result, legacy)))?;
+    let d = columns(py, out)?;
     addresses.attach(&d)?;
     Ok(d)
 }
@@ -737,40 +695,14 @@ fn columns_to_m(a: &mut Array2<f64>, c: std::ops::Range<usize>) {
 }
 
 /// The crate's results (km) in metres: coordinates, distances and axis
-/// lengths in m, covariances in m², the search's smallest cell in m and its
-/// volumes (the integral and the scatter volume) in m³, and ``prob_max``, the
-/// pdf normalized to unit integral, per m³; with `legacy` it is NLLoc's
-/// unnormalized ``Pmax`` (a likelihood without a volume) and stays as it is.
-fn to_metres(mut o: Locations, legacy: bool) -> Locations {
+/// lengths in m, covariances in m².
+fn to_metres(mut o: Locations) -> Locations {
     o.hypocenter.mapv_inplace(m);
     o.expectation.mapv_inplace(m);
     o.covariance.mapv_inplace(|v| m(m(v)));
-    for c in [2, 5, 8] {
-        columns_to_m(&mut o.ellipsoid, c..c + 1);
-    }
     columns_to_m(&mut o.ellipse, 1..3);
     columns_to_m(&mut o.confidence_ellipsoid, 0..3);
-    o.arrival_station.mapv_inplace(m);
     columns_to_m(&mut o.scatter, 0..3);
-    if !legacy {
-        for p in &mut o.prob_max {
-            *p /= m(m(m(1.0)));
-        }
-    }
-    for s in &mut o.search {
-        if let SearchInfo::OctTree {
-            smallest,
-            integral,
-            scatter_volume,
-            ..
-        } = s
-        {
-            to_m(smallest);
-            for v in scatter_volume.iter_mut().chain([integral]) {
-                *v = m(m(m(*v)));
-            }
-        }
-    }
     for v in [
         &mut o.min_distance,
         &mut o.max_distance,
@@ -782,24 +714,22 @@ fn to_metres(mut o: Locations, legacy: bool) -> Locations {
     o
 }
 
-/// The result columns, moved into numpy without a copy, with the
-/// ``search_info`` text of `o`'s searches, built without the GIL.
-fn columns(py: Python<'_>, o: Locations, search_info: Text) -> PyResult<Bound<'_, PyDict>> {
+/// The result columns, moved into numpy without a copy.
+fn columns(py: Python<'_>, o: Locations) -> PyResult<Bound<'_, PyDict>> {
     let out = columns!(py, o;
-        status, reason, failure_index, array hypocenter, origin_time, origin_time_uncertainty,
+        status, reason, array hypocenter, origin_time, origin_time_uncertainty,
         latitude, longitude,
-        prob_max, misfit, misfit_max, rms, "used_phase_count" => n_phases,
+        rms, "used_phase_count" => n_phases,
         "azimuthal_gap" => gap, "secondary_azimuthal_gap" => gap_secondary,
         associated_phase_count, used_station_count, "minimum_distance" => min_distance,
         "maximum_distance" => max_distance, median_distance, vp_vs, vp_vs_pairs,
-        array expectation, array expectation_latlon, array covariance, array ellipsoid,
+        array expectation, array covariance,
         array ellipse, array confidence_ellipsoid, arrival_event, arrival_pick,
         arrival_ignored, arrival_travel_time, arrival_residual, arrival_weight,
-        array "arrival_station_xyz" => arrival_station, arrival_distance, arrival_azimuth,
-        arrival_ray_azimuth, "arrival_takeoff_angle" => arrival_ray_dip, arrival_ray_quality,
-        "arrival_travel_time_error" => arrival_tt_error, arrival_delay, dropped_event,
+        arrival_distance, arrival_azimuth,
+        arrival_ray_azimuth, "arrival_takeoff_angle" => arrival_ray_dip,
+        "arrival_travel_time_error" => arrival_tt_error, arrival_delay,
         dropped_pick, dropped_reason, scatter_event, array scatter,
-        text "search_info" = search_info,
     );
     Ok(out.into_dict())
 }
@@ -819,36 +749,6 @@ fn parse_scatter<'py>(
         .map_err(value_error)?;
     columns_to_m(&mut s, 0..3);
     Ok((p, s.into_pyarray(py)))
-}
-
-/// Scatter file bytes of ``samples`` ``(n, 4)``: x, y, z (m), pdf value
-/// (the inverse of ``parse_scatter``; float32 km on disk).
-#[pyfunction]
-fn format_scatter<'py>(
-    py: Python<'py>,
-    prob_max: f64,
-    samples: PyReadonlyArray2<'py, f64>,
-) -> PyResult<Bound<'py, PyBytes>> {
-    // checked before the km copy (a broadcast array may hold billions)
-    let v = view(&samples, "samples")?;
-    if v.ncols() != 4 {
-        return Err(value_error("scatter samples need 4 columns"));
-    }
-    limit(
-        "the number of scatter samples",
-        v.nrows(),
-        i32::MAX as usize,
-    )?;
-    let mut s = v.to_owned();
-    for mut row in s.rows_mut() {
-        for j in 0..3 {
-            row[j] = km(row[j]);
-        }
-    }
-    let b = py
-        .detach(|| seis_nonlinloc::io::format_scatter(prob_max, s.view()))
-        .map_err(value_error)?;
-    Ok(PyBytes::new(py, &b))
 }
 
 fn obs_options(
@@ -1420,11 +1320,11 @@ fn control_inputs<'py>(
         .map(|x| (x.station.clone(), x.phase.clone(), x.delay))
         .collect();
     d.set_item("delays", delays)?;
-    let exclude: Vec<_> = config
-        .exclude
-        .iter()
-        .map(|x| (x.station.clone(), x.phase.clone()))
-        .collect();
+    let mut exclude = Vec::new();
+    for x in c.all("LOCEXCLUDE") {
+        let word = |name| x.word(name).map(str::to_string).map_err(value_error);
+        exclude.push((word("label")?, word("phase")?));
+    }
     d.set_item("exclude", exclude)?;
     let g = &config.grid;
     d.set_item("search_shape", g.shape.to_vec())?;
@@ -1495,7 +1395,7 @@ fn control_fields(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(m; vel2grid, model_grid, grid2time, locate, check_params, parse_scatter,
-        format_scatter, parse_obs, format_obs, parse_hyp, parse_control,
+        parse_obs, format_obs, parse_hyp, parse_control,
         format_control, control_inputs, control_layers);
     m.add("DEFAULTS", defaults(m.py())?)?;
     m.add("GRID_DEFAULTS", grid_defaults(m.py())?)?;

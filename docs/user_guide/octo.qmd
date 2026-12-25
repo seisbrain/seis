@@ -108,18 +108,7 @@ The API reference of [`octo.associate`](../reference/associate.octo.associate.qm
 
 ## Search above sea level {#above-sea-level}
 
-For stations on mountains, and events above sea level under them, give a negative `depth_min` and a model that starts there: `layered_model([-2000.0, ...], ...)` and `depth_min=-2000.0`.
-
-A search that starts above some of the stations needs travel times of its own for each station:
-
-```{python}
-search = {"depth_min": -2000.0, "depth_max": 30_000.0}
-tables = octo.station_tables(ex.model, ex.inventory, **search)
-events = octo.associate(picks, ex.inventory, tables, **search)
-print(len(events.events), "events")
-```
-
-`associate` says which of the two you need. Above the model's top the tables take its first layer.
+For stations on mountains, and events above sea level under them, give a negative `depth_min`; above the model's top its first layer counts. Where the search starts above a station, every station gets travel times of its own.
 
 ## Coming from PyOcto
 
@@ -133,7 +122,7 @@ print(len(events.events), "events")
 | `zlim` | `depth_min`, `depth_max` |
 | `VelocityModel1D.create_model` reads the velocities as linear between the model's rows | a row is a layer of constant velocities |
 | tables by pyrocko | tables by seis's eikonal solvers: travel times differ slightly ([details](../about/octo.qmd#differences-from-the-original)) |
-| a search above a station's table runs with no travel times there | an error |
+| `StationSpecificVelocityModel1D` for sources above stations | the same 1D model: `associate` makes a table for each station where it needs them |
 | a rare cache bug regroups a few events | fixed; `octo.legacy.associate` has it |
 
 Details: [About Octo](../about/octo.qmd).

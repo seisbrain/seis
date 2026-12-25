@@ -141,7 +141,7 @@ CASES = {
     # terminators so that the original holds them fixed.
     "fixed_catalog_depth": ({"fix_depth": True}, 400.0),
     # A given depth counts for every event, at its catalog epicentre.
-    "given_depth": ({"trial_depths": 8000.0}, 0.0),
+    "given_depth": ({"trial_depth": 8000.0}, 0.0),
 }
 
 
@@ -521,6 +521,15 @@ def test_datum_matches_the_reference(one_event, ours):
     expected = sum(rows[i]["elevation"] for _, i in dist[:5]) / 5
     assert abs(datum[0] - expected) <= 0.5, (datum, expected)
     assert abs(datum[1] - expected) <= 0.5, (datum, expected)
+
+
+def test_a_datum_too_deep_for_the_archive_is_not_given(dataset):
+    """Hypoinverse writes ``****`` for a datum below -999 m: the events are
+    located all the same, and the datum is NaN."""
+    stations = channel_table(dataset.inventory).assign(elevation=-1500.0)
+    out = reference(dataset.catalog, stations, dataset.model)
+    table = origin_table(out).query("preferred")
+    assert len(table) == 12 and table["depth_datum"].isna().all()
 
 
 @pytest.mark.parametrize("ours", ["default", "legacy"])

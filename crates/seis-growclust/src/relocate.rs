@@ -330,7 +330,7 @@ pub(crate) fn difclust(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Config, VzModelType};
+    use crate::config::Config;
     use crate::velocity::{TravelTimeTables, VelocityModel};
 
     pub(crate) fn tables() -> TravelTimeTables {
@@ -341,7 +341,6 @@ mod tests {
             tt_dep1: 30.0,
             tt_del1: 100.0,
             tt_ddel: 1.0,
-            vzmodel_type: VzModelType::Depth,
             ..Config::default()
         };
         TravelTimeTables::build(&VelocityModel::from_slices(&depth, &vp, &vs), &cfg).unwrap()

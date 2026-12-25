@@ -172,7 +172,7 @@ NOTEBOOK = [
         "execution_count": None,
         "outputs": [],
         "source": [
-            "%time octo.station_tables\n",
+            "%time octo.SETTINGS\n",
             "%timeit -n 10 -r2 -q octo.compat\n",
             "def later():\n",
             "    return grow.relocate\n",

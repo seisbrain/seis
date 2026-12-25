@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use ndarray::ArrayView1;
 
-use seis_check::{CheckError, Rows, all_finite, check_indices, each};
+use seis_check::{Rows, all_finite, check_indices, each};
 
 use crate::config::Config;
 use crate::error::Result;
@@ -41,7 +41,7 @@ pub struct Events<'a> {
     pub lat: ArrayView1<'a, f64>,
     /// Catalog longitudes (degrees).
     pub lon: ArrayView1<'a, f64>,
-    /// Catalog depths (km below elevation 0, whatever the [`crate::Datum`]).
+    /// Catalog depths (km below elevation 0, whatever [`crate::Config::datum_km`]).
     pub depth: ArrayView1<'a, f64>,
 }
 
@@ -74,10 +74,6 @@ pub struct Stations<'a> {
     pub lat: ArrayView1<'a, f64>,
     /// Longitudes (degrees).
     pub lon: ArrayView1<'a, f64>,
-    /// Elevations in metres (the only input in metres). Only used for
-    /// [`crate::Datum::MeanStationElevation`], and then only for the
-    /// stations the differential times reference; other entries may be NaN.
-    pub elev: ArrayView1<'a, f64>,
 }
 
 impl Stations<'_> {
@@ -94,31 +90,7 @@ impl Stations<'_> {
     pub(crate) fn validate(&self) -> Result<()> {
         let rows = Rows::checked("stations", self.len(), MAX_STATIONS)?;
         rows.column("longitude", self.lon.len())?;
-        rows.column("elevation", self.elev.len())?;
         check_coordinates("stations", &self.lat, &self.lon)
-    }
-
-    /// Mean elevation (km) of the stations referenced by `dts`, summed in
-    /// station order; 0 if there are none (the original's `MEAN`).
-    pub(crate) fn mean_elevation_km(&self, dts: &DiffTimes) -> Result<f64> {
-        let mut used = vec![false; self.len()];
-        for &s in dts.station.iter() {
-            used[s as usize] = true;
-        }
-        let (mut sum, mut n) = (0.0, 0usize);
-        for (s, &u) in used.iter().enumerate() {
-            if u {
-                let e = self.elev[s];
-                if !e.is_finite() {
-                    let rule = "must be finite for stations used by the datum";
-                    let e = CheckError::value("stations.elevation", rule).got(e);
-                    return Err(e.at(s).into());
-                }
-                sum += e;
-                n += 1;
-            }
-        }
-        Ok(if n > 0 { sum / n as f64 / 1000.0 } else { 0.0 })
     }
 }
 
@@ -410,11 +382,7 @@ mod tests {
                 .contains("must be at most")
         );
         let b = f(MAX_STATIONS + 1);
-        let s = Stations {
-            lat: b,
-            lon: b,
-            elev: b,
-        };
+        let s = Stations { lat: b, lon: b };
         assert!(
             s.validate()
                 .unwrap_err()
@@ -500,20 +468,6 @@ mod tests {
     }
 
     #[test]
-    fn datum_uses_referenced_stations_only() {
-        let (mut st, mut d) = (stations(), dts());
-        st.elev[1] = f64::NAN;
-        // station 1 is referenced: its NaN elevation is an error
-        assert!(st.view().mean_elevation_km(&d.view()).is_err());
-        d.station = vec![0; 5];
-        assert!((st.view().mean_elevation_km(&d.view()).unwrap() - 1.0).abs() < 1e-15);
-        let empty = DiffTimeArrays::default();
-        assert_eq!(st.view().mean_elevation_km(&empty.view()).unwrap(), 0.0);
-        st.elev[1] = 500.0;
-        assert!((st.view().mean_elevation_km(&dts().view()).unwrap() - 0.75).abs() < 1e-15);
-    }
-
-    #[test]
     fn validation_errors() {
         let (ev, st, d) = (events(), stations(), dts());
         ev.view().validate().unwrap();
@@ -534,11 +488,8 @@ mod tests {
             s.view().validate()
         };
         assert!(edit_st(&|s| s.lon.truncate(1)).is_err());
-        assert!(edit_st(&|s| s.elev.truncate(1)).is_err());
         assert!(edit_st(&|s| s.lat[1] = f64::NAN).is_err());
         assert!(edit_st(&|s| s.lat[1] = -95.0).is_err());
-        // elevations are only checked where the datum needs them
-        assert!(edit_st(&|s| s.elev[1] = f64::NAN).is_ok());
 
         d.view().validate(3, 2).unwrap();
         assert!(!d.view().is_empty());

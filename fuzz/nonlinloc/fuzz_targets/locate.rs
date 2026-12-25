@@ -12,9 +12,8 @@ use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array1;
 use seis_nonlinloc::{
-    DuplicatePolicy, Events, GridGeometry, Layer, LocateConfig, Method, ModelGridType,
-    OctTreeParams, Picks, Search, Station, TimeGrid, TimeGridMode, TimeGridOptions, WaveType,
-    grid2time, locate_events, vel2grid,
+    Events, GridGeometry, Layer, LocateConfig, Method, OctTreeParams, Picks, Search, Station,
+    TimeGrid, TimeGridMode, TimeGridOptions, WaveType, grid2time, locate_events, vel2grid,
 };
 
 const LABELS: [&str; 4] = ["A", "B", "C", "D"];
@@ -44,7 +43,7 @@ fn grids() -> &'static Vec<TimeGrid> {
             .collect();
         let mut out = Vec::new();
         for (phase, wave) in [("P", WaveType::P), ("S", WaveType::S)] {
-            let m = vel2grid(&layers, &g, wave, ModelGridType::SlowLen).unwrap();
+            let m = vel2grid(&layers, &g, wave).unwrap();
             out.extend(
                 grid2time(m.view(), &g, phase, &stations, &opts)
                     .unwrap()
@@ -87,18 +86,8 @@ fuzz_target!(|data: &[u8]| {
     let phase: Vec<String> = (0..n)
         .map(|_| phases[b.below(phases.len())].to_string())
         .collect();
-    let instrument: Vec<String> = (0..n)
-        .map(|_| {
-            if b.u8() < 240 {
-                "?".into()
-            } else {
-                "*R".into()
-            }
-        })
-        .collect();
     let time = Array1::from_iter((0..n).map(|_| 1e9 + b.f64(0.0, 10.0)));
     let error = Array1::from_iter((0..n).map(|_| b.f64(0.01, 0.5)));
-    let weight = Array1::from_iter((0..n).map(|_| b.f64(0.0, 2.0)));
     let offsets = Array1::from(offsets);
     let stream =
         Array1::from_iter((0..offsets.len().saturating_sub(1)).map(|_| b.u8() as i64 - 100));
@@ -107,8 +96,6 @@ fuzz_target!(|data: &[u8]| {
         phase: &phase,
         time: time.view(),
         error: error.view(),
-        weight: b.bool().then(|| weight.view()),
-        instrument: b.bool().then_some(instrument.as_slice()),
     };
     let events = Events {
         offsets: offsets.view(),
@@ -147,13 +134,7 @@ fuzz_target!(|data: &[u8]| {
         c.gaussian2 = None;
     }
     c.min_num_arrivals = b.below(6);
-    c.max_num_arrivals = b.below(30);
     c.min_num_s_arrivals = b.below(3);
-    c.duplicates = [
-        DuplicatePolicy::RejectAll,
-        DuplicatePolicy::RejectSameTime,
-        DuplicatePolicy::Keep,
-    ][b.below(3)];
     c.keep_scatter = b.bool();
     c.keep_pdf = b.bool();
     c.legacy_nonlinloc = b.bool();

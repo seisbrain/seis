@@ -22,6 +22,8 @@
 
 mod common;
 
+use std::rc::Rc;
+
 use common::*;
 use ndarray::Array3;
 use seis_nonlinloc::angles::{AngleValues, TakeOff};
@@ -1041,5 +1043,103 @@ fn second_order_matters() {
             c.name
         );
         assert!(first > 1.8 * second, "{}: {first} vs {second}", c.name);
+    }
+}
+
+/// Fast marching is the check of Podvin-Lecomte where no exact time is known:
+/// models that vary along every axis (a dipping interface, a smooth model, a
+/// slow ball over a fast layer), sources near the surface, in a corner and at
+/// depth, 0.5 km cells.
+///
+/// Tolerance: a limit from experience, not a proven bound, as the errors in
+/// these models are not known. It is the sum of the errors that the two
+/// solvers have in the models with exact times above. Of those with the same
+/// cells and like velocities (no 1:5 contrast, no gradient of more than 5% per
+/// cell), the largest are fast marching's 0.0269 s (two layers) and Podvin-
+/// Lecomte's 0.0490 s (gradient), both with a slowest cell of 0.5 km at 4
+/// km/s. An error of a time grid is a share of the time through a cell, so the
+/// sum, 0.0759 s, is 0.61 of the time through the slowest cell.
+///
+/// The scale per cell was chosen with the differences known: as a plain time,
+/// 0.0759 s, the sum is less than two of the slow ball's differences.
+/// Measured: at most 0.088 s, 0.53 of the slowest cell (the slow ball).
+///
+/// The check that depends on neither the limit nor the scale is the second
+/// one, with cells of 0.25 km. A first-order error halves with the cell (ratio
+/// 0.5), a disagreement of the solvers stays (ratio 1); the test asks which of
+/// the two the largest difference is, so the bound is the middle, 0.75.
+/// Measured: 0.51 to 0.66. The slowest case, the dipping interface with the
+/// source near the surface (0.0476 s, then 0.0316 s), goes on falling with
+/// 0.125 km, to 0.0196 s.
+#[test]
+fn solvers_agree_without_exact_times() {
+    let wave = |p: [f64; 3]| (p[0] / 3.0).sin() * (p[1] / 4.0).cos();
+    let dipping = move |p: [f64; 3]| {
+        if p[2] < 9.0 + 0.2 * p[0] - 0.1 * p[1] {
+            4.0 + 0.08 * p[2] + 0.5 * wave(p)
+        } else {
+            6.5 + 0.5 * wave(p)
+        }
+    };
+    let smooth = move |p: [f64; 3]| 4.5 + 0.08 * p[2] + 0.6 * wave(p) * (p[2] / 5.0).cos();
+    let ball = |p: [f64; 3]| {
+        if dist(p, [12.0, 8.0, 9.0]) < 4.0 {
+            3.0
+        } else if p[2] > 14.0 {
+            7.0
+        } else {
+            5.0
+        }
+    };
+    type Shared = Rc<dyn Fn([f64; 3]) -> f64>;
+    let models: [(&str, Shared); 3] = [
+        ("dipping interface", Rc::new(dipping)),
+        ("smooth", Rc::new(smooth)),
+        ("slow ball", Rc::new(ball)),
+    ];
+    let known = recorded("two-layer 3D, source 2.00 km above").fmm
+        + recorded("gradient 3D surface corner").plfd;
+    let tol = known / (0.5 / 4.0);
+    // the largest difference (s) with cells of `h` km, and the slowest cell
+    let differ = |name: &str, vel: &Shared, src: [f64; 3], h: f64| {
+        let vel = Rc::clone(vel);
+        let c = Case {
+            name: name.into(),
+            mode: G3,
+            shape: [(20.0 / h) as usize + 1; 3],
+            h,
+            src,
+            vel: Box::new(move |p| vel(p)),
+            exact: Box::new(|_| None),
+        };
+        let g = GridGeometry::new(c.shape, [0.0; 3], [h; 3]).unwrap();
+        let md = model(&c);
+        let fmm = ours(&c, &md, &g, Solver::FastMarching).0;
+        let plfd = ours(&c, &md, &g, Solver::PodvinLecomte).0;
+        let most = (&fmm - &plfd)
+            .iter()
+            .inspect(|d| assert!(d.is_finite(), "{name} {src:?}"))
+            .fold(0.0, |m: f64, d| m.max(d.abs()));
+        (most, md.iter().copied().fold(0.0, f64::max))
+    };
+    for (name, vel) in models {
+        for src in [[10.1, 9.8, 2.2], [0.0; 3], [15.0, 6.0, 13.0]] {
+            let (most, slowest) = differ(name, &vel, src, 0.5);
+            let (half, _) = differ(name, &vel, src, 0.25);
+            eprintln!(
+                "{name}, source {src:?}: the solvers differ by at most {most:.4} s, \
+                 {:.2} of the slowest cell; {half:.4} s with half the cell, {:.3} of it",
+                most / slowest,
+                half / most
+            );
+            assert!(
+                most <= tol * slowest,
+                "{name}, source {src:?}: {most:.4} s, more than {tol:.2} x {slowest:.4} s"
+            );
+            assert!(
+                half < 0.75 * most,
+                "{name}, source {src:?}: the difference stays: {most:.4} s, then {half:.4} s"
+            );
+        }
     }
 }

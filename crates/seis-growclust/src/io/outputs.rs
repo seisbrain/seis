@@ -992,7 +992,6 @@ mod tests {
         let n = 3;
         let v = |a: f64| (0..n).map(|k| a + 0.001 * k as f64).collect::<Vec<f64>>();
         let events = RelocatedEvents {
-            event_index: vec![0, 1, 2],
             lat: c.lat.iter().map(|x| x + 0.001).collect(),
             lon: c.lon.clone(),
             depth: c.depth.iter().map(|x| x + 0.5).collect(),

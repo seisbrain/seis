@@ -107,6 +107,9 @@ pub struct StationTables {
     /// Picks at stations farther than this (km, epicentral) from a box are
     /// not in it.
     pub association_cutoff_distance: f64,
+    /// Travel times to stations farther than this (km, epicentral) are
+    /// NaN (the original has no such cutoff here).
+    pub location_cutoff_distance: f64,
 }
 
 /// A velocity model.
@@ -417,6 +420,7 @@ impl StationTables {
             "association_cutoff_distance",
             self.association_cutoff_distance,
         )?;
+        non_negative("location_cutoff_distance", self.location_cutoff_distance)?;
         Ok(self)
     }
 
@@ -433,7 +437,7 @@ impl StationTables {
             table,
             tolerance: self.tolerance,
             association_cutoff_distance: self.association_cutoff_distance,
-            location_cutoff_distance: NO_CUTOFF,
+            location_cutoff_distance: self.location_cutoff_distance,
             depth: 0.0,
             surface_p_velocity: 1e10,
             surface_s_velocity: 1e10,
@@ -680,6 +684,7 @@ mod tests {
             n_padding: 0,
             tolerance: 1.0,
             association_cutoff_distance: NO_CUTOFF,
+            location_cutoff_distance: NO_CUTOFF,
         };
         assert!(VelocityModel::StationTables(s.clone()).checked(1).is_ok());
         assert!(VelocityModel::StationTables(s.clone()).checked(2).is_err());
@@ -786,15 +791,24 @@ mod tests {
         // depth of an event at datum depth 5 is 5 + 1 + 2 = 8.
         let table = Arc::new(TravelTimeTable::homogeneous(6.0, 3.5, 1.0, 50, 30).unwrap());
         let st = [station(0.0, 0.0, -1.0)];
-        let model = VelocityModel::StationTables(StationTables {
+        let tables = StationTables {
             tables: vec![table.clone()],
             n_padding: 2,
             tolerance: 0.5,
             association_cutoff_distance: NO_CUTOFF,
-        });
+            location_cutoff_distance: 4.0,
+        };
+        let model = VelocityModel::StationTables(tables.clone());
         let v = Volume::new(0.0, 0.0, 5.0, 0.0, 0.0, 0.0, 0.0, 0.0);
         let tt = model.travel_time(&v, Phase::P, 0, &st);
         assert!((tt - (8.0 / 6.0 + 0.5)).abs() < 1e-9, "{tt}");
+        let far = Volume::new(0.0, 4.5, 5.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        assert!(model.travel_time(&far, Phase::P, 0, &st).is_nan());
+        let bad = StationTables {
+            location_cutoff_distance: -1.0,
+            ..tables
+        };
+        assert!(bad.checked().is_err());
         let bx = Volume::new(0.0, 0.0, 5.0, 0.0, 2.0, 2.0, 2.0, 0.0);
         assert!(model.contains(&bx, 8.0 / 6.0 + 0.5, Phase::P, 0, &st));
         assert!(!model.contains(&bx, 4.0, Phase::P, 0, &st));

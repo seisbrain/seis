@@ -3,58 +3,14 @@
 
 use super::archive::ArchiveEvent;
 use super::files::{DelayRecord, StationRecord};
-use crate::error::HypoError;
 use crate::input::{Picks, Stations, Trials};
 use ndarray::aview1;
-use seis_check::within;
 use seis_core::text::fixed::pad;
 use std::collections::HashMap;
 
-/// Number of letters compared when matching phase lines to stations (the
-/// `LET` command).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Letters {
-    /// Station letters, 0 to 5.
-    pub station: i64,
-    /// Network letters, 0 to 2.
-    pub network: i64,
-    /// Channel letters, 0 to 3.
-    pub channel: i64,
-    /// Location letters, 0 to 2.
-    pub location: i64,
-}
-
-impl Letters {
-    /// The letter counts as lengths, or an error if one is outside 0 to the
-    /// width of its archive field.
-    fn lengths(self) -> Result<[usize; 4], HypoError> {
-        let mut out = [0; 4];
-        for (k, (name, n, width)) in [
-            ("station", self.station, 5),
-            ("network", self.network, 2),
-            ("channel", self.channel, 3),
-            ("location", self.location, 2),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            out[k] = within(&format!("{name} letters"), n, 0, width)? as usize;
-        }
-        Ok(out)
-    }
-}
-
-impl Default for Letters {
-    /// `LET 5 2 3 2`, used by the seis wrapper and the test event.
-    fn default() -> Self {
-        Self {
-            station: 5,
-            network: 2,
-            channel: 3,
-            location: 2,
-        }
-    }
-}
+/// Number of letters compared of the station, network, channel and location
+/// codes: the widths of the archive fields (`LET 5 2 3 2`).
+const LETTERS: [usize; 4] = [5, 2, 3, 2];
 
 /// Where trial hypocenters come from (the second `H71` parameter).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,11 +47,6 @@ pub struct Dataset {
     pub trial_depth: Vec<f64>,
     pub trial_origin_time: Vec<f64>,
     pub trial_fix: Vec<i64>,
-    /// Archive event and phase line index of each phase line dropped
-    /// because its station is unknown or its time is more than 6 minutes
-    /// from the event's.
-    pub skipped_event: Vec<i64>,
-    pub skipped_line: Vec<i64>,
 }
 
 impl Dataset {
@@ -145,30 +96,22 @@ fn location_alternative(loc: &str) -> &str {
 }
 
 /// Station rows by their compared code letters; the first record wins.
-struct StationIndex {
-    rows: HashMap<(String, String, String, String), usize>,
-    letters: [usize; 4],
-}
+struct StationIndex(HashMap<(String, String, String, String), usize>);
 
 impl StationIndex {
-    fn new(stations: &[StationRecord], letters: [usize; 4]) -> Self {
+    fn new(stations: &[StationRecord]) -> Self {
         let mut rows = HashMap::new();
         for (j, s) in stations.iter().enumerate() {
             for loc in [s.location.as_str(), location_alternative(&s.location)] {
-                rows.entry(Self::key(letters, &s.station, &s.network, &s.channel, loc))
+                rows.entry(Self::key(&s.station, &s.network, &s.channel, loc))
                     .or_insert(j);
             }
         }
-        Self { rows, letters }
+        Self(rows)
     }
 
-    fn key(
-        l: [usize; 4],
-        sta: &str,
-        net: &str,
-        cha: &str,
-        loc: &str,
-    ) -> (String, String, String, String) {
+    fn key(sta: &str, net: &str, cha: &str, loc: &str) -> (String, String, String, String) {
+        let l = LETTERS;
         (
             pad(sta, l[0]),
             pad(net, l[1]),
@@ -178,9 +121,7 @@ impl StationIndex {
     }
 
     fn find(&self, sta: &str, net: &str, cha: &str, loc: &str) -> Option<usize> {
-        self.rows
-            .get(&Self::key(self.letters, sta, net, cha, loc))
-            .copied()
+        self.0.get(&Self::key(sta, net, cha, loc)).copied()
     }
 }
 
@@ -188,17 +129,16 @@ impl StationIndex {
 ///
 /// Every station record becomes a station row; delays apply to all
 /// channels whose station and network codes match. Phase lines are matched
-/// to the first station record with the same codes (compared over the
-/// `letters` lengths, an error if outside the field widths). Trial values of 0 mean "not given", as in the
-/// original files.
+/// to the first station record with the same codes; a line whose station is
+/// unknown or whose time is more than 6 minutes from the event's is left
+/// out. Trial values of 0 mean "not given", as in the original files.
 pub fn build_dataset(
     stations: &[StationRecord],
     delays: &[DelayRecord],
     events: &[ArchiveEvent],
-    letters: Letters,
     trials: TrialSource,
-) -> Result<Dataset, HypoError> {
-    let [ls, ln, lc, ll] = letters.lengths()?;
+) -> Dataset {
+    let [ls, ln, ..] = LETTERS;
     let mut d = Dataset::default();
     // Later delay lines override earlier ones, as in `hydel.for`.
     let delay_of: HashMap<(String, String), f64> = delays
@@ -219,9 +159,9 @@ pub fn build_dataset(
             .or_insert(n);
         d.site.push(site);
     }
-    let index = StationIndex::new(stations, [ls, ln, lc, ll]);
+    let index = StationIndex::new(stations);
     d.event_offsets.push(0);
-    for (e, ev) in events.iter().enumerate() {
+    for ev in events {
         let known: Vec<Option<usize>> = ev
             .phases
             .iter()
@@ -251,10 +191,7 @@ pub fn build_dataset(
                         }
                     }
                 }
-                _ => {
-                    d.skipped_event.push(e as i64);
-                    d.skipped_line.push(k as i64);
-                }
+                _ => {}
             }
         }
         d.event_offsets.push(d.pick_station.len() as i64);
@@ -313,7 +250,7 @@ pub fn build_dataset(
         d.trial_origin_time.push(ot);
         d.trial_fix.push(fix);
     }
-    Ok(d)
+    d
 }
 
 #[cfg(test)]
@@ -369,41 +306,11 @@ mod tests {
         ]
         .join("\n");
         let events = read_archive(&text).unwrap();
-        let d = build_dataset(
-            &stations,
-            &delays,
-            &events,
-            Letters::default(),
-            TrialSource::Terminator,
-        )
-        .unwrap();
+        let d = build_dataset(&stations, &delays, &events, TrialSource::Terminator);
         assert_eq!(d.p_delay, vec![0.2, 0.0, 0.2, 0.0]);
         assert_eq!(d.site, vec![0, 1, 2, 3]);
         assert_eq!(d.event_offsets, vec![0, 2, 3]);
         assert_eq!(d.pick_station, vec![0, 1, 3]);
-        assert_eq!(d.skipped_event, vec![0, 0, 1]);
-        assert_eq!(d.skipped_line, vec![2, 3, 0]);
-        for bad in [
-            Letters {
-                station: 6,
-                ..Letters::default()
-            },
-            Letters {
-                network: -1,
-                ..Letters::default()
-            },
-            Letters {
-                channel: 4,
-                ..Letters::default()
-            },
-            Letters {
-                location: i64::MAX,
-                ..Letters::default()
-            },
-        ] {
-            let e = build_dataset(&stations, &delays, &events, bad, TrialSource::None);
-            assert!(e.is_err(), "{bad:?}");
-        }
         assert_eq!(d.pick_line, vec![0, 1, 1]);
         let minute = 1_592_222_460.0;
         assert!((d.pick_time[0] - (minute + 10.0)).abs() < 1e-9);
@@ -455,14 +362,7 @@ mod tests {
             ]
             .join("\n");
             let events = read_archive(&text).unwrap();
-            let d = build_dataset(
-                &stations,
-                &[],
-                &events,
-                Letters::default(),
-                TrialSource::Terminator,
-            )
-            .unwrap();
+            let d = build_dataset(&stations, &[], &events, TrialSource::Terminator);
             let z = d.trial_depth[0];
             assert!(z == *depth || (z.is_nan() && depth.is_nan()), "{k}: {z}");
             let ot = d.trial_origin_time[0] - 1_592_222_460.0;
@@ -474,22 +374,18 @@ mod tests {
     }
 
     #[test]
-    fn header_trials_and_letters() {
+    fn header_trials() {
         let stations = vec![station("ABCDE", "")];
         let text = [
             HEADER.to_string(),
-            phase("ABCDX", "202006151201", "1000", "  "),
+            phase("ABCDE", "202006151201", "1000", "  "),
             format!("{:<62}{:>10}", "", 1),
             "202006151200   0 0 0.00  0 0.00    0".to_string(),
             phase("ABCDE", "202006151201", "1000", ""),
         ]
         .join("\n");
         let events = read_archive(&text).unwrap();
-        let letters = Letters {
-            station: 4,
-            ..Letters::default()
-        };
-        let d = build_dataset(&stations, &[], &events, letters, TrialSource::Header).unwrap();
+        let d = build_dataset(&stations, &[], &events, TrialSource::Header);
         assert_eq!(d.pick_station, vec![0, 0]);
         assert!((d.trial_origin_time[0] - (1_592_222_400.0 + 5.12)).abs() < 1e-9);
         assert!((d.trial_latitude[0] - 30.5).abs() < 1e-12);
@@ -498,8 +394,7 @@ mod tests {
         // Zeros in the header are "not given".
         assert!(d.trial_origin_time[1].is_nan() && d.trial_latitude[1].is_nan());
         assert!(d.trial_depth[1].is_nan());
-        let none = build_dataset(&stations, &[], &events, letters, TrialSource::None).unwrap();
+        let none = build_dataset(&stations, &[], &events, TrialSource::None);
         assert!(none.trial_latitude.iter().all(|x| x.is_nan()));
-        assert_eq!(Letters::default().location, 2);
     }
 }

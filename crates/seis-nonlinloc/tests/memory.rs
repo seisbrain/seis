@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use seis_nonlinloc::grid2time::{grid2time_each, station_bytes};
 use seis_nonlinloc::io::{WRITE_BUFFER, write_time_grid};
 use seis_nonlinloc::{
-    GridGeometry, Layer, ModelGridType, Solver, Station, TimeGridMode, TimeGridOptions, WaveType,
-    grid2time, vel2grid,
+    GridGeometry, Layer, Solver, Station, TimeGridMode, TimeGridOptions, WaveType, grid2time,
+    vel2grid,
 };
 
 struct Counting;
@@ -56,7 +56,7 @@ fn station_bytes_bounds_the_peak() {
         (TimeGridMode::Grid2D, [2, 9, 8], [0.0, 0.0, 0.3]),
     ] {
         let g = GridGeometry::new(shape, [0.0, 0.0, -1.0], [0.5; 3]).unwrap();
-        let m = vel2grid(&layers, &g, WaveType::P, ModelGridType::SlowLen).unwrap();
+        let m = vel2grid(&layers, &g, WaveType::P).unwrap();
         let sta = [Station {
             label: "S".into(),
             x: src[0],

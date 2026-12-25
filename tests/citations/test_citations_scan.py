@@ -94,7 +94,7 @@ def test_scan_table(project):
         (2, 3, "seis.associate.octo"),
         (4, 1, "seis.associate.octo.associate"),
         (6, 3, "seis.associate.octo.legacy"),  # under %%time
-        (7, 1, "seis.associate.octo.station_tables"),  # after %time
+        (7, 1, "seis.associate.octo.SETTINGS"),  # after %time
         (7, 2, "seis.associate.octo.compat"),  # after %timeit -n 10 ...
         (7, 4, "seis.locate.growclust.relocate"),  # imported in a later cell
         (8, 1, "seis.locate.growclust"),

@@ -13,6 +13,7 @@ from __future__ import annotations
 import importlib
 import inspect
 import io
+import struct
 from pathlib import Path
 
 import numpy as np
@@ -88,12 +89,6 @@ CATALOG = (
     "       6       2     1     4     6  0.01  0.00  -1.000  -1.000  -1.000"
     "    39.65383 -119.68083   6.720\n"
 )
-CLUSTERS = (
-    "       7       1  39.67480 -119.69170   9.730   0.000\n"
-    "       7      891   1107342  0.25 2013 10 28 10  4 12.836  39.67480 -119.69170"
-    "   9.730    0.0000    0.0000    0.0000  -1.000  -1.000  -1.000    39.67480"
-    " -119.69170   9.730\n"
-)
 STATION_DAT = "ABC 35.50000 -122.33333 320\nDEF 35.60000 -122.20000 0\n"
 EVENT_DAT = (
     "19970613  13443733   49.2424  -123.6192    3.42   1.5   0.03   0.05   0.10"
@@ -125,7 +120,6 @@ RELOC = (
     "   109 -9.000  0.005   1\n"
 )
 RES = "S013      -0.7528607         1         2 4    1.0000     0.340640    0.499993   1592.9\n"  # noqa: E501
-STA = "S000      40.2282 -120.0000    0.0000    0.0000       0       0      48      36    0.0000    0.0046   1\n"  # noqa: E501
 
 
 ALLSTAT = "AAA 1 1 1 2 0.0200 0.0300 0.0800 0.1000\nBBB 0 0 0.5 1 0.03 0.04 0.09 0.11\n"
@@ -192,7 +186,6 @@ READERS = [
     (gio.read_stlist_inputs, lambda: STLIST, lambda: {"fmt": 2}),
     (gio.read_xcordat_inputs, lambda: XCORDATA, lambda: {"tdif_fmt": 12}),
     (gio.read_catalog, lambda: CATALOG, dict),
-    (gio.read_clusters, lambda: CLUSTERS, dict),
     (dio.read_stations, lambda: STATION_DAT, dict),
     (dio.read_events, lambda: EVENT_DAT, dict),
     (dio.read_phase, lambda: PHASE_DAT, lambda: {"stations": _stations()}),
@@ -202,7 +195,6 @@ READERS = [
     (dio.read_hypodd_inp, lambda: HYPODD_INP, dict),
     (dio.read_reloc, lambda: RELOC, dict),
     (dio.read_res, lambda: RES, dict),
-    (dio.read_sta, lambda: STA, dict),
     (hash_io.read_fpfit_phase, lambda: vendor("hash", "north1.phase"), dict),
     (hash_io.read_scedc_phase, lambda: vendor("hash", "north2.phase"), dict),
     (hash_io.read_amplitudes, lambda: vendor("hash", "north3.amp"), dict),
@@ -381,9 +373,7 @@ def test_every_reader_and_writer_has_the_form():
     """Each public reader and writer of each io module has the documented
     signature, and the tests above cover it."""
     tested = {r[0] for r in READERS} | NOT_ONE_TEXT_FILE
-    # a binary file, tested in tests/nonlinloc
-    binary = {nio.write_scatter}
-    tested_writers = {w[0] for w in WRITERS} | binary
+    tested_writers = {w[0] for w in WRITERS}
     for module in PROGRAMS.values():
         for func in _public_functions(module):
             params = list(inspect.signature(func).parameters.values())
@@ -423,12 +413,11 @@ def test_programs_expose_io_not_readers():
 
 def test_scatter_is_binary(tmp_path):
     """The binary scatter file takes a path, bytes or a binary file object."""
-    samples = np.array([[1.0, 2.0, 3.0, -1.5], [4.0, 5.0, 6.0, -2.5]])
+    samples = np.array([[1.0, 2.0, 3.0, -1.5], [4.0, 5.0, 6.0, -2.5]], dtype="<f4")
+    data = struct.pack("<if8x", 2, 1.0) + samples.tobytes()
     path = tmp_path / "a.scat"
-    assert nio.write_scatter(samples, path, prob_max=1.0) is None
-    out = io.BytesIO()
-    assert nio.write_scatter(samples, out, prob_max=1.0) is None
-    assert out.getvalue() == path.read_bytes()
+    path.write_bytes(data)
     want = nio.read_scatter(path)
-    for source in (str(path), out.getvalue(), io.BytesIO(out.getvalue())):
+    assert want.samples.shape == (2, 4)
+    for source in (str(path), data, io.BytesIO(data)):
         same(nio.read_scatter(source), want)

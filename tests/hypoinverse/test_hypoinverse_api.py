@@ -1133,6 +1133,16 @@ def test_shallow_events_need_a_shallow_start():
     assert errors(trial_depth=500.0).max() < 300.0
 
 
+def test_the_times_of_an_archive_are_those_written(dataset, tmp_path):
+    """Of picks and origins, in 0.01 s: not the closest float64 of epoch seconds."""
+    io.write_stations(dataset.inventory, tmp_path / "a.sta")
+    io.write_archive(dataset.catalog, dataset.inventory, tmp_path / "a.arc")
+    read = io.read_inputs(tmp_path / "a.sta", tmp_path / "a.arc")["catalog"]
+    for times in (read.picks["time"], read.origins["time"]):
+        assert len(times) > 0
+        assert (times == times.dt.round("10ms")).all()
+
+
 def test_an_archive_with_picks_of_code_4_keeps_the_depths(dataset, tmp_path):
     """Hypoinverse counts their stations for the depth datum, and so do the writer
     and the reader."""

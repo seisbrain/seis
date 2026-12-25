@@ -25,7 +25,7 @@ pub struct Config {
     /// (degrees; REAL's `rx`). Required.
     pub search_radius: Option<f64>,
     /// Deepest grid node (km; `rh`).
-    pub max_depth: f64,
+    pub depth_max: f64,
     /// Grid spacing in latitude (degrees; `dx`); longitude spacing is
     /// `dx / cos(latitude_center)`. Default a fifth of `search_radius`.
     pub grid_spacing: Option<f64>,
@@ -106,7 +106,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             search_radius: None,
-            max_depth: 40.0,
+            depth_max: 40.0,
             grid_spacing: None,
             depth_spacing: 2.0,
             min_interevent_time: 0.0,
@@ -163,8 +163,8 @@ impl Config {
         if !self.grid_spacing.is_none_or(positive) {
             return err("horizontal_spacing: must be finite and positive");
         }
-        if !non_negative(self.max_depth) {
-            return err("max_depth: must be finite and not negative");
+        if !non_negative(self.depth_max) {
+            return err("depth_max: must be finite and not negative");
         }
         if !positive(self.depth_spacing) {
             return err("depth_spacing: must be finite and positive");
@@ -255,7 +255,7 @@ mod tests {
             Box::new(|c| c.search_radius = None),
             Box::new(|c| c.search_radius = Some(0.0)),
             Box::new(|c| c.grid_spacing = Some(f64::NAN)),
-            Box::new(|c| c.max_depth = -1.0),
+            Box::new(|c| c.depth_max = -1.0),
             Box::new(|c| c.depth_spacing = 0.0),
             Box::new(|c| c.min_interevent_time = -1.0),
             Box::new(|c| c.max_gap = f64::NAN),

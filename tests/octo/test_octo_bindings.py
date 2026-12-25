@@ -363,7 +363,7 @@ class TestAssociate:
             ),
             (
                 dict(depth_range=(1000, -1000)),
-                "min_depth, max_depth: must be finite with the lower limit first$",
+                "depth_min, depth_max: must be finite with the lower limit first$",
             ),
             (
                 dict(min_node_size=-1000.0),

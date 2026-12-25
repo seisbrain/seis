@@ -31,7 +31,7 @@ fuzz_target!(|data: &[u8]| {
         } else {
             None
         },
-        max_depth: b.f64(0.0, 25.0),
+        depth_max: b.f64(0.0, 25.0),
         depth_spacing: b.f64(0.5, 10.0),
         min_interevent_time: b.f64(0.0, 10.0),
         max_gap: b.f64(0.0, 360.0),

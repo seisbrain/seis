@@ -21,12 +21,7 @@ from seis.citations import cite
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import each, floats, positive
-from seis.core._params import (
-    Defaults,
-    check_settings,
-    compiled_names,
-    takes_settings,
-)
+from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.earth import LayeredModel, ModelLike
 from seis.core.stations import StationsLike, receiver_elevation
 from seis.taup import travel_time_table
@@ -35,7 +30,7 @@ from seis.warnings import PickSkippedWarning
 #: The parameters of the binding that are options of `associate()`.
 _OPTIONS = (
     "horizontal_spacing",
-    "max_depth",
+    "depth_max",
     "depth_spacing",
     "max_station_distance",
     "min_picks",
@@ -160,7 +155,7 @@ def _times(model: LayeredModel, places: pd.DataFrame, params: dict, legacy: bool
     """
     horizontal = params["horizontal_spacing"] or params["search_radius"] / 5
     spacing = min(horizontal, params["depth_spacing"]) / 2
-    reach, bottom = _reach(places, params), params["max_depth"]
+    reach, bottom = _reach(places, params), params["depth_max"]
     if legacy:
         # (REAL doesn't use the last 0.05 degrees of a table)
         reach += 0.06 * _M_PER_DEGREE
@@ -201,7 +196,6 @@ def _weights(picks: pd.DataFrame, use: np.ndarray) -> np.ndarray:
 
 
 @cite("zhang2019real", "zhang2022locflow", "ingber1989", "crotwell1999")
-@compiled_names(max_depth="depth_max")
 @takes_settings(SETTINGS)
 def associate(
     picks: pd.DataFrame,
@@ -358,7 +352,6 @@ def run(
     velocity_s,
     *,
     settings,
-    depth_max,
     legacy_real: bool = False,
     **options,
 ) -> T.EventTables:
@@ -369,7 +362,7 @@ def run(
         settings = check_settings(settings, SETTINGS, ("SAcoef", "seed"), "SAnum 0")
     if settings.get("ielev") is False:
         settings = check_settings(settings, SETTINGS, ("s_vp0", "s_vs0"), "ielev False")
-    params = options | {"max_depth": depth_max} | settings
+    params = options | settings
     # Bad values fail before the picks are read.
     positive("max_rms", params["max_rms"])
     _real.check_params(**params)
@@ -397,7 +390,7 @@ def run(
     if not len(places):
         return T.EventTables()
     if isinstance(model, LayeredModel):
-        params = _windows(model, params["max_depth"]) | params
+        params = _windows(model, params["depth_max"]) | params
         model = _times(model, places, params, legacy_real)
     seconds, phase, reference = relative_inputs(
         prepared.kind, picks["time"].to_numpy(), use, midnight=True
@@ -427,7 +420,7 @@ def run(
     if not len(out["time"]):
         warn_no_event(prepared, options)
     # (the relocation stops at the deepest depth itself)
-    warn_depth_edges(out["depth"], 0.0, out["resolved"]["max_depth"], within=1.0)
+    warn_depth_edges(out["depth"], 0.0, out["resolved"]["depth_max"], within=1.0)
     event = out["pick_event"]
     origins, arrivals = new_associations(
         "real",

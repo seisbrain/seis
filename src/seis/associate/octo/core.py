@@ -27,12 +27,7 @@ from seis.citations import cite
 from seis.citations._bib import EIKONAL
 from seis.core import tables as T
 from seis.core._checks import each, not_negative, positive
-from seis.core._params import (
-    Defaults,
-    check_settings,
-    compiled_names,
-    takes_settings,
-)
+from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.earth import LayeredModel, ModelLike
 from seis.core.geo import wrap_longitude
 from seis.core.stations import (
@@ -59,7 +54,6 @@ _MODEL_SETTINGS = (
 
 
 @cite("lomax2000", *EIKONAL)
-@compiled_names(min_depth="depth_min", max_depth="depth_max")
 @takes_settings(SETTINGS)
 def associate(
     picks: pd.DataFrame,

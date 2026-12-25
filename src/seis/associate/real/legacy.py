@@ -13,13 +13,12 @@ import pandas as pd
 from seis.associate._picks import Association
 from seis.associate.real.core import SETTINGS, run
 from seis.citations import cite
-from seis.core._params import compiled_names, takes_settings
+from seis.core._params import takes_settings
 from seis.core.earth import ModelLike
 from seis.core.stations import StationsLike
 
 
 @cite("zhang2019real", "zhang2022locflow", "ingber1989", "crotwell1999")
-@compiled_names(max_depth="depth_max")
 @takes_settings(SETTINGS)
 def associate(
     picks: pd.DataFrame,

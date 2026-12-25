@@ -430,7 +430,7 @@ fn config(
     c.checked().map_err(|e| {
         let msg = e.to_string();
         let names = [
-            ("zlim: ", "min_depth, max_depth"),
+            ("zlim: ", "depth_min, depth_max"),
             ("pick_match_tolerance: ", "max_residual"),
         ];
         let renamed = names

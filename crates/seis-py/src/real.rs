@@ -38,7 +38,7 @@ const M_PER_DEG: f64 = 111_190.0;
 
 // The settings of :func:`associate` (keyword arguments).
 settings! { Config {
-    search_radius, max_depth, "horizontal_spacing" => grid_spacing, depth_spacing,
+    search_radius, depth_max, "horizontal_spacing" => grid_spacing, depth_spacing,
     "max_station_distance" => association_cutoff_distance, "min_picks" => n_picks,
     "min_p_picks" => n_p_picks, "min_s_picks" => n_s_picks,
     "min_p_and_s_picks" => n_p_and_s_picks, "max_rms" => std0,
@@ -64,7 +64,7 @@ const ARCS: [&str; 3] = [
     "max_station_distance",
 ];
 /// Settings in m (m/s) that the crate takes in km (km/s).
-const KMS: [&str; 6] = ["max_depth", "depth_spacing", "vp0", "vs0", "s_vp0", "s_vs0"];
+const KMS: [&str; 6] = ["depth_max", "depth_spacing", "vp0", "vs0", "s_vp0", "s_vs0"];
 
 /// The settings (keyword arguments of `function`), validated
 /// (``Config::checked``): SI, or REAL's units with `native`.
@@ -423,7 +423,7 @@ fn associate<'py>(
     for (name, v) in [
         ("max_station_distance", arc(r.association_cutoff_distance)),
         ("vp0", to_m(r.vp0)),
-        ("max_depth", to_m(r.max_depth)),
+        ("depth_max", to_m(r.depth_max)),
     ] {
         resolved.set_item(name, v)?;
     }

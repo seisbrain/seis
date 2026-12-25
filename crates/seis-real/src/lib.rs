@@ -106,9 +106,9 @@ pub struct Resolved {
     /// Events whose nearest station is farther are dropped (km; `dxmin`;
     /// infinite without `nxd`).
     pub max_nearest_distance: f64,
-    /// The deepest depth searched (km): `max_depth` with the relocation, else
+    /// The deepest depth searched (km): `depth_max` with the relocation, else
     /// the deepest node.
-    pub max_depth: f64,
+    pub depth_max: f64,
     /// Grid nodes in latitude, longitude and depth.
     pub grid_shape: (usize, usize, usize),
 }
@@ -466,14 +466,14 @@ pub fn associate(
     });
     let rx = config.search_radius.expect("checked");
     let dx = config.grid_spacing.unwrap_or(rx / 5.0);
-    let (rh, dh) = (config.max_depth, config.depth_spacing);
+    let (rh, dh) = (config.depth_max, config.depth_spacing);
     // REAL reads past its table for deeper nodes (zeros); refuse them
     if let Model::Table(t) = model
         && !legacy
         && rh > t.extent().1 + 1e-9
     {
         return Err(RealError::Input(format!(
-            "max_depth ({rh} km) is deeper than the travel-time table ({} km)",
+            "depth_max ({rh} km) is deeper than the travel-time table ({} km)",
             t.extent().1
         )));
     }
@@ -560,7 +560,7 @@ pub fn associate(
         s_window: stw,
         min_interevent_time: tint,
         max_nearest_distance: dxmin,
-        max_depth: if config.sanum > 0 {
+        depth_max: if config.sanum > 0 {
             rh
         } else {
             (ndep - 1) as f64 * dh

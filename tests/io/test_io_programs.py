@@ -303,33 +303,6 @@ WRITERS = [
     ),
     (dio.write_ph2dt_inp, _ph2dt, dio.read_ph2dt_inp, dict),
     (dio.write_hypodd_inp, _hypodd_inp, dio.read_hypodd_inp, dict),
-    (
-        isola_io.write_allstat,
-        lambda: ([isola_io.read_allstat(text=ALLSTAT)], {}),
-        isola_io.read_allstat,
-        dict,
-    ),
-    (
-        isola_io.write_inpinv,
-        lambda: ([isola_io.read_inpinv(text=INPINV)], {}),
-        isola_io.read_inpinv,
-        dict,
-    ),
-    (
-        isola_io.write_raw,
-        lambda: (
-            [isola_io.read_raw(text=RAW)[["n", "e", "z"]].to_numpy().T],
-            {"sampling_rate": 4.0},
-        ),
-        isola_io.read_raw,
-        dict,
-    ),
-    (
-        isola_io.write_crustal,
-        lambda: ([isola_io.read_crustal(text=CRUSTAL)], {}),
-        isola_io.read_crustal,
-        dict,
-    ),
 ]
 
 

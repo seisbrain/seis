@@ -11,6 +11,7 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
+from matplotlib.figure import Figure
 
 import seis
 import seis.associate.octo as octo
@@ -22,7 +23,18 @@ import seis.locate.nonlinloc as nll
 import seis.source.hash as hash
 import seis.source.satsi as satsi
 import seis.waveform as wf
-from seis import catalog, detect, dvv, examples, locate, pick, source, surface, taup
+from seis import (
+    catalog,
+    detect,
+    dvv,
+    examples,
+    locate,
+    pick,
+    source,
+    surface,
+    taup,
+    viz,
+)
 from seis.warnings import PickSkippedWarning, SeisWarning
 
 
@@ -73,11 +85,19 @@ class Given:
         ex = self.shots
         self.spectra = source.spectra(ex.catalog, ex.waveforms)
         self.fits = source.fit_spectra(ex.catalog, ex.inventory, ex.model, self.spectra)
+        self.curves = pd.DataFrame(
+            {
+                "wave": "love",
+                "velocity_type": "group",
+                "period": [5.0, 9.0],
+                "velocity": 3e3,
+            }
+        )
         if some:
             return
         self.catalog = self.shot_catalog = self.catalog.select([])
         self.swarm = self.swarm.select([])
-        for name in ("picks", "times", "events", "planes", "detections"):
+        for name in ("picks", "times", "events", "planes", "detections", "curves"):
             setattr(self, name, getattr(self, name).iloc[:0])
         self.no_picks = self.no_picks.replace(picks=self.no_picks.picks.iloc[:0])
         self.spectra = source.spectra(self.catalog, self.of_shots)
@@ -103,6 +123,14 @@ def none() -> Given:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         return Given(False)
+
+
+def drawn(picture, *args) -> list:
+    """What a function of `seis.viz` draws."""
+    ax = picture(*args, ax=Figure().subplots())
+    ax.figure.canvas.draw()
+    points = [x for x in ax.collections if len(x.get_offsets())]
+    return [*points, *(line for line in ax.lines if len(line.get_xdata()))]
 
 
 GIVEN = dict(horizontal_uncertainty=50.0, depth_uncertainty=50.0)
@@ -212,6 +240,13 @@ PROGRAMS = {
     "surface.measure_dispersion": lambda g: surface.measure_dispersion(
         g.of_shots, [0.5, 1.0], catalog=g.shots.catalog, stations=g.shots.inventory
     ),
+    "viz.map_events": lambda g: drawn(viz.map_events, g.events),
+    "viz.section": lambda g: drawn(viz.section, g.events, (35, -118.1), (35, -117.9)),
+    "viz.magnitude_frequency": lambda g: drawn(viz.magnitude_frequency, g.events),
+    "viz.records": lambda g: drawn(viz.records, g.of_shots),
+    "viz.dispersion": lambda g: drawn(viz.dispersion, g.curves),
+    "viz.dispersion, image": lambda g: drawn(viz.dispersion, g.image),
+    "viz.dispersion, no records": lambda g: drawn(viz.dispersion, g.no_image),
 }
 
 

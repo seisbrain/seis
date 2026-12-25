@@ -394,7 +394,9 @@ def test_no_keyword_chooses_the_return_type(name):
     from ``seis.core.to_catalog``,
     ``to_pydantic`` and ``to_tables``, raw arrays from ``<verb>_arrays``,
     take-off angles from their own function
-    (``seis.core.grid.travel_time_and_angles``)."""
+    (``seis.core.grid.travel_time_and_angles``). The ``output`` of
+    ``seis.viz.response`` is the motion of the amplitudes, as in
+    ``Response.spectrum``: it returns the axes for each."""
     takers = []
     for package in [
         *DOC_PACKAGES,
@@ -407,7 +409,7 @@ def test_no_keyword_chooses_the_return_type(name):
             obj = getattr(module, attr)
             if inspect.isfunction(obj) and name in inspect.signature(obj).parameters:
                 takers.append(f"{package}.{attr}")
-    assert not takers, takers
+    assert takers == (["seis.viz.response"] if name == "output" else [])
 
 
 @pytest.mark.parametrize("kind", ["pydantic", "tables"])

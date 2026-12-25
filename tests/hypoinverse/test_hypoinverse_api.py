@@ -1222,7 +1222,8 @@ def test_exported_files_are_the_inputs(dataset, tmp_path):
         weight_thresholds=np.array(SETTINGS["weight_thresholds"]),
         start_from="catalog",
     )
-    _catalog.trial_model_depths(inputs, crust_model(dataset.model, "P"))
+    p_model = crust_model(dataset.model, "P")
+    _catalog.trial_model_depths(inputs, p_model, legacy=True)
     kw = dict(trials_on_terminator=False, fix_depth=False)
     write_inputs(tmp_path, inputs, dataset.inventory, dataset.model, **kw)
     mine, theirs = (io.read_archive(tmp_path / f) for f in ("a.phs", "seis.phs"))

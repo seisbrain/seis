@@ -2,6 +2,13 @@
 title: "Catalog statistics"
 ---
 
+```{python}
+#| echo: false
+import matplotlib
+
+matplotlib.style.use("data/seis.mplstyle")
+```
+
 `seis.catalog` computes statistics of a whole catalog: the magnitude from which it is complete, and the slope (b-value) and level (a-value) of its Gutenberg-Richter law, $\log_{10} N(M) = a - b M$ for the number $N(M)$ of events of magnitude $M$ or larger. It also finds main shocks and their aftershocks ([declustering](#declustering)), fits a model of background events and aftershocks that can go on into the future ([ETAS](#etas)), and finds faults from the locations of events: their [orientation](#planes) at each event, and [which events are on the same one](#faults).
 
 Background, method and validation: [About catalog statistics](../about/catalog.qmd).
@@ -65,22 +72,10 @@ By default, the completeness magnitude is 0.2 above the magnitude with the most 
 Always look at the distribution. The law should follow the cumulative numbers from the completeness magnitude on:
 
 ```{python}
-#| code-fold: true
-#| code-summary: "Plot code"
-#| fig-alt: "Cumulative and single-bin numbers of events against magnitude on a log scale; the fitted straight line follows the cumulative numbers from the completeness magnitude on, and lies above them below it."
-import matplotlib.pyplot as plt
+#| fig-alt: "Numbers of events of each magnitude or a larger one on a log scale; the fitted straight line follows them from the completeness magnitude on."
+from seis import viz
 
-m = np.arange(0.0, events["magnitude"].max() + 0.05, 0.1)
-n = np.array([(events["magnitude"] > cutoff - 0.05).sum() for cutoff in m])
-fig, ax = plt.subplots(figsize=(6, 3.5), layout="constrained")
-ax.semilogy(m, n, "o", ms=4, label="this magnitude or larger")
-ax.semilogy(m, n - np.append(n[1:], 0), "s", ms=3, color="0.6", label="this magnitude")
-edge = m - 0.05  # the lower edge of each bin
-ax.semilogy(m, 10 ** (fit["a_value"] - fit["b_value"] * edge), "C1", label=f"b = {fit['b_value']:.2f}")
-ax.axvline(mc, color="k", lw=0.8, ls=":")
-ax.set(xlabel="Magnitude", ylabel="Number of events", ylim=(0.7, None))
-ax.legend()
-plt.show()
+ax = viz.magnitude_frequency(events, fit)
 ```
 
 ## Choose the completeness magnitude {#completeness}
@@ -115,9 +110,11 @@ fits = pd.DataFrame(fits, index=cutoffs)
 #| code-fold: true
 #| code-summary: "Plot code"
 #| fig-alt: "The b-value against the cutoff magnitude with its uncertainty: it rises from about 0.3 at the smallest magnitudes to 1 at magnitude 1.2, and stays there with a growing uncertainty."
+import matplotlib.pyplot as plt
+
 fig, ax = plt.subplots(figsize=(6, 3), layout="constrained")
 ax.errorbar(cutoffs, fits["b_value"], fits["b_value_uncertainty"], fmt="o", ms=4, capsize=2)
-ax.axhline(1.0, color="k", lw=0.8, ls=":")
+ax.axhline(1.0, color="0.5", lw=0.8, ls=":")
 ax.set(xlabel="Cutoff magnitude", ylabel="b-value")
 plt.show()
 ```
@@ -233,8 +230,8 @@ left.xaxis.set_major_locator(YearLocator(3))
 left.set(ylabel="Number of events")
 left.legend()
 distance = np.log10(clusters["nearest_neighbor_distance"])
-right.hist(distance, bins=40, color="C0", edgecolor="w", lw=0.5)
-right.axvline(np.log10(clusters.attrs["threshold"]), color="k", lw=0.8, ls=":")
+right.hist(distance, bins=40, color="C0", rwidth=0.9, lw=0.5)
+right.axvline(np.log10(clusters.attrs["threshold"]), color="0.5", lw=0.8, ls=":")
 right.set(xlabel=r"$\log_{10}$ nearest-neighbour distance", ylabel="Number of events")
 plt.show()
 ```
@@ -547,7 +544,7 @@ for fault_plane in faults.itertuples():
     strike, half = np.radians(fault_plane.strike), fault_plane.length / 2
     east = (fault_plane.longitude - 7.4) * 77_460 + half * np.sin(strike) * np.array([-1, 1])
     north = (fault_plane.latitude - 46.0) * 111_150 + half * np.cos(strike) * np.array([-1, 1])
-    ax.plot(east, north, "k-", lw=1.5)
+    ax.plot(east, north, "-", color="0.5", lw=2)
 ax.set(aspect="equal", xlabel="East (m)", ylabel="North (m)")
 ax.legend(frameon=False)
 plt.show()

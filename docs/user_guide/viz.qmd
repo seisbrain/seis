@@ -1,0 +1,95 @@
+---
+title: "Pictures"
+---
+
+```{python}
+#| echo: false
+import matplotlib
+
+matplotlib.style.use("data/seis.mplstyle")
+```
+
+`seis.viz` draws catalogs, records, dispersion and instrument responses with [matplotlib](https://matplotlib.org). It needs `pip install 'seis[viz]'`.
+
+Each function draws on one axes and returns it, for what you want to add or change (`ax.set_title(...)`). Without `ax=` it makes a figure; `show=True` puts it on the screen. Two calls on the same axes take different colours, markers and line styles, and `label=` names them in the legend, which stands beside the axes: make your own figures with `layout="constrained"`, which leaves room for it.
+
+```{python}
+from seis import examples, viz
+
+ex = examples.load()
+```
+
+## Draw a map {#map}
+
+```{python}
+#| fig-alt: "Map of 12 events, coloured by depth, among 16 stations drawn as triangles."
+ax = viz.map_events(ex.catalog, stations=ex.inventory, color_by="depth")
+```
+
+The axes are degrees, or km east and north of a `center=(latitude, longitude)`.
+
+## Draw a depth section {#section}
+
+From one place to another, here of the events up to 5 km from the line:
+
+```{python}
+#| fig-alt: "Depths of the events along a line from west to east, from 8 to 14 km."
+ax = viz.section(ex.catalog, (40.0, -120.15), (40.0, -119.85), distance_max=5000.0)
+```
+
+For a map and its section, call both on axes of one figure ([example](hypodd.qmd#example)). A table with `latitude`, `longitude` and `depth` is drawn like a catalog, such as the [samples of a location](nonlinloc.qmd#samples).
+
+## Draw records with picks {#records}
+
+```{python}
+#| fig-alt: "Nine rows, the three components of three stations, with marks at the P and S picks above and below each trace."
+one = examples.make_source(n_events=1, n_stations=3)
+ax = viz.records(one.waveforms, one.catalog)
+```
+
+With a `reference_time`, such as the origin time, the axis is in seconds after it. `ax.set_xlim(...)` shows a part:
+
+```{python}
+#| fig-alt: "Seconds 4 to 11 after the origin time of one station: the marks of P and S are where the waves begin."
+origin_time = one.catalog.origins["time"].iloc[0]
+station = one.waveforms.select(station="S000")
+ax = viz.records(station, one.catalog, reference_time=origin_time)
+ax.set_xlim(4, 11);
+```
+
+`synthetics=` draws seismograms over the records, on the scale of each record ([example](isola.qmd#plot)). For windows of many events, name the coordinate that lines them up: `reference_time="reference_time"` ([example](xcorr.qmd)). For a fibre with thousands of channels, use DASCore: `patch.to_dascore().viz.waterfall()`.
+
+## Draw magnitudes and their law {#magnitudes}
+
+```{python}
+#| fig-alt: "Numbers of events of each magnitude or larger, with the fitted line from magnitude 1.2 on."
+import numpy as np
+import pandas as pd
+from seis import catalog
+
+magnitudes = 0.95 + np.random.default_rng(0).exponential(0.434, 5000)
+events = pd.DataFrame({"magnitude": magnitudes})
+ax = viz.magnitude_frequency(events, catalog.b_value(events, 1.2))
+```
+
+## Draw dispersion {#dispersion}
+
+Curves that are computed, measured or picked, and the images that they are picked on:
+
+```{python}
+#| fig-alt: "Phase and group velocity of Rayleigh waves from 1 to 40 s."
+from seis import surface
+from seis.core import velocity
+
+model = velocity.layered_model(
+    [0.0, 5_000.0, 30_000.0], [5_500.0, 6_300.0, 8_100.0], [3_200.0, 3_600.0, 4_500.0],
+    density=[2_600.0, 2_800.0, 3_300.0],
+)
+ax = viz.dispersion(surface.dispersion(model, np.geomspace(1.0, 40.0, 50)))
+```
+
+To draw curves on their image, draw the image first and then the curves on the same axes ([example](surface.qmd#measure-curves-from-earthquakes)). `against="frequency"` and `units="m"` suit soil.
+
+## Draw an instrument response {#response}
+
+`viz.response(inv.get_response("BW.RJOB..EHZ", "2009-08-24"))`, with `phase=True` for its phase ([example](inventory.qmd#look-at-a-response)).

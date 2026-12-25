@@ -186,6 +186,8 @@ CALLS: dict[str, tuple[Callable[[], list], Callable[[Any, seis.Spool], Any]]] = 
             **isola_helpers.QUICK,
         ),
     ),
+    "viz.records": of_records(),
+    "viz.dispersion": (images, lambda f, spool: f(spool)),
 }
 #: Functions that take waveforms and use no samples of a patch.
 OTHERS = {

@@ -129,6 +129,9 @@ user_guide:
       - qseis.qmd
       - hspec96.qmd
       - specfem2d.qmd
+  - section: Pictures
+    contents:
+      - viz.qmd
   # programs.py: end
   - section: Reference
     contents:
@@ -648,6 +651,15 @@ reference:
       desc: A few seconds' check that every program works in this installation.
       contents:
         - test.test
+    - title: Pictures
+      desc: Maps and depth sections, records with picks, magnitude-frequency plots, dispersion and instrument responses, with matplotlib (the extra seis[viz]).
+      contents:
+        - viz.map_events
+        - viz.section
+        - viz.records
+        - viz.magnitude_frequency
+        - viz.dispersion
+        - viz.response
     - title: Citations
       desc: What to cite for the seis functions, classes and modules a project uses.
       contents:

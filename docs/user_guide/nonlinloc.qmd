@@ -2,6 +2,13 @@
 title: "NonLinLoc"
 ---
 
+```{python}
+#| echo: false
+import matplotlib
+
+matplotlib.style.use("data/seis.mplstyle")
+```
+
 Probabilistic location: each hypocenter with its full uncertainty, from a likelihood map over a search volume [@lomax2000; @lomax2009].
 
 Background, validation and licence: [About NonLinLoc](../about/nonlinloc.qmd).
@@ -95,24 +102,16 @@ samples.groupby("event_id")["depth"].describe().round()
 ```
 
 ```{python}
-#| code-fold: true
-#| code-summary: "Plot code"
 #| fig-alt: "Map and depth section of the samples of three events, with the most probable place of each."
 import matplotlib.pyplot as plt
+from seis import viz
 
-best = located.origins.query("preferred").set_index("event_id")
-fig, axes = plt.subplots(1, 2, figsize=(8, 3.6), layout="constrained")
-for name, s in samples.groupby("event_id"):
-    o = best.loc[name]
-    for ax, y in zip(axes, ("latitude", "depth")):
-        ax.scatter(s.longitude, s[y], s=1, alpha=0.3, c="0.4", rasterized=True)
-        ax.scatter(o.longitude, o[y], s=14, c="#b4441f")
-        ax.set(xlabel="Longitude (°)", ylabel=y.capitalize())
-        ax.ticklabel_format(useOffset=False)
-axes[0].set_ylabel("Latitude (°)")
-axes[1].set_ylabel("Depth (m)")
-axes[1].invert_yaxis()
-plt.show()
+places = samples.drop(columns="event_id")  # each sample is drawn as an event
+best = located.select(few.events.event_id)
+fig, (left, right) = plt.subplots(1, 2, layout="constrained")
+for name, events in {"samples": places, "most probable": best}.items():
+    viz.map_events(events, label=name, ax=left)
+    viz.section(events, (40, -120.1), (40, -119.95), ax=right)
 ```
 
 ## Choose the main options {#options}

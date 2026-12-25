@@ -2,6 +2,13 @@
 title: "Surface waves"
 ---
 
+```{python}
+#| echo: false
+import matplotlib
+
+matplotlib.style.use("data/seis.mplstyle")
+```
+
 `seis.surface` computes the dispersion of surface waves in a layered model: the phase and group velocities of the modes of Rayleigh and Love waves, and how each depends on the properties of each layer [@herrmann2013cps]. It also measures these velocities on the records of earthquakes, on correlations of noise and along lines of sensors, and finds the S velocities of the layers from them. Background, validation and licence: [About surface waves](../about/surface.qmd).
 
 ## Compute dispersion curves
@@ -33,32 +40,13 @@ np.interp(20.0, curve.period, curve.velocity)
 ```
 
 ```{python}
-#| echo: false
-#| renderings: [light, dark]
 #| fig-alt: "Phase and group velocities of the first three modes of Rayleigh and Love waves from 1 to 60 s; the higher modes end where their phase velocity reaches 4.5 km/s."
 import matplotlib.pyplot as plt
+from seis import viz
 
-themes = {
-    "light": ("#191919", "#666666", "#ffffff", ["#257de0", "#f47230", "#00b894"]),
-    "dark": ("#efefef", "#9c9c9c", "#15191e", ["#338ced", "#e76624", "#00a888"]),
-}
-for ink, muted, paper, colors in themes.values():
-    fig, axes = plt.subplots(1, 2, figsize=(8, 3.4), sharey=True, facecolor=paper)
-    for ax, waves, title in zip(axes, (rayleigh, love), ("Rayleigh", "Love")):
-        ax.set_facecolor(paper)
-        for (of, m), curve in waves.groupby(["velocity_type", "mode"]):
-            style = dict(lw=2, label=f"mode {m}") if of == "phase" else dict(lw=1.4, ls="--")
-            ax.plot(curve.period, curve.velocity / 1000, color=colors[m], **style)
-        ax.set_xscale("log")
-        ax.set_title(title, color=ink, fontsize=10)
-        ax.set_xlabel("period (s)", color=ink)
-        ax.tick_params(colors=muted, which="both")
-        for side, spine in ax.spines.items():
-            spine.set_visible(side in ("left", "bottom"))
-            spine.set_color(muted)
-    axes[0].set_ylabel("velocity (km/s)\n— phase, - - group", color=ink)
-    axes[1].legend(frameon=False, labelcolor=ink, fontsize=8)
-    plt.show()
+fig, axes = plt.subplots(2, 1, figsize=(7, 6), sharex=True, layout="constrained")
+viz.dispersion(rayleigh, ax=axes[0])
+viz.dispersion(love, ax=axes[1]);
 ```
 
 ## Describe the model
@@ -158,31 +146,11 @@ energy[0].dims, energy[0].shape
 ```
 
 ```{python}
-#| echo: false
-#| renderings: [light, dark]
 #| fig-alt: "Energy of the vertical and transverse records over period (8 to 45 s) and group velocity (2.5 to 4.5 km/s), with the measured curves on the ridges: Rayleigh waves from 3.05 km/s at 8 s to 3.7 km/s at 45 s, Love waves from 3.4 to 3.9 km/s."
-from matplotlib.colors import LinearSegmentedColormap
-
-for ink, muted, paper, colors in themes.values():
-    fig, axes = plt.subplots(1, 2, figsize=(8, 3.4), sharey=True, facecolor=paper)
-    shade = LinearSegmentedColormap.from_list("energy", [paper, colors[0]])
-    for ax, patch, curve, title in zip(axes, energy, (of_rayleigh, of_love), ("Rayleigh (Z)", "Love (T)")):
-        ax.set_facecolor(paper)
-        ridge = patch.data[0] / patch.data[0].max(axis=1, keepdims=True)
-        ax.pcolormesh(grid[0], grid[1] / 1000, ridge.T, cmap=shade, shading="nearest", rasterized=True)
-        ax.errorbar(curve.period, curve.velocity / 1000, curve.uncertainty / 1000, fmt="o-", ms=4, lw=1.2, color=colors[1])
-        ax.set_xscale("log")
-        ax.set_xticks([10, 20, 40], ["10", "20", "40"])
-        ax.minorticks_off()
-        ax.set_title(title, color=ink, fontsize=10)
-        ax.set_xlabel("period (s)", color=ink)
-        ax.tick_params(colors=muted, which="both")
-        for side, spine in ax.spines.items():
-            spine.set_visible(side in ("left", "bottom"))
-            spine.set_color(muted)
-    axes[0].set_ylabel("group velocity (km/s)", color=ink)
-    fig.tight_layout()
-    plt.show()
+fig, axes = plt.subplots(2, 1, figsize=(7, 6), sharex=True, layout="constrained")
+for ax, image, curve in zip(axes, energy, (of_rayleigh, of_love)):
+    viz.dispersion(image, ax=ax)
+    viz.dispersion(curve, ax=ax)
 ```
 
 | You have | Give |
@@ -364,27 +332,10 @@ higher = surface.pick_dispersion(
 ```
 
 ```{python}
-#| echo: false
-#| renderings: [light, dark]
 #| fig-alt: "Image of the shots over frequency (4 to 60 Hz) and phase velocity (100 to 600 m/s) with two bright ridges, and the picks on them: the fundamental mode from 275 m/s at 10 Hz to 170 m/s at 42 Hz, the first higher mode from about 400 m/s at 13 Hz to 240 m/s at 48 Hz."
-stack = np.mean([one.data for one in images], axis=0)
-hertz = images[0].get_array("frequency")
-for ink, muted, paper, colors in themes.values():
-    fig, ax = plt.subplots(figsize=(8, 3.4), facecolor=paper)
-    shade = LinearSegmentedColormap.from_list("agreement", [paper, colors[0]])
-    ax.set_facecolor(paper)
-    ax.pcolormesh(hertz, speeds, stack, cmap=shade, shading="nearest", rasterized=True)
-    for picked, color, label in ((fundamental, colors[1], "mode 0"), (higher, colors[2], "mode 1")):
-        ax.errorbar(1 / picked.period, picked.velocity, picked.uncertainty, fmt="o", ms=3, lw=1, color=color, label=label)
-    ax.set_ylim(100, 600)
-    ax.set_xlabel("frequency (Hz)", color=ink)
-    ax.set_ylabel("phase velocity (m/s)", color=ink)
-    ax.tick_params(colors=muted, which="both")
-    for side, spine in ax.spines.items():
-        spine.set_visible(side in ("left", "bottom"))
-        spine.set_color(muted)
-    ax.legend(frameon=False, labelcolor=ink, fontsize=8)
-    plt.show()
+ax = viz.dispersion(images, against="frequency", units="m")
+viz.dispersion(pd.concat([fundamental, higher]), against="frequency", units="m", ax=ax)
+ax.set_ylim(100, 600);
 ```
 
 Both go into [the inversion](#find-s-velocities-from-measured-curves). Add to the uncertainty what it leaves out, the errors that all shots have in common, here 1 %:
@@ -545,39 +496,21 @@ pd.Series(resolution[10], index=found.depth).round(2)[:20]
 ```
 
 ```{python}
-#| echo: false
-#| renderings: [light, dark]
+#| code-fold: true
+#| code-summary: "Plot code"
 #| fig-alt: "S velocity against depth: the true model's steps, the straight start model, and the model found with a band of one standard deviation, which follows the steps smoothly and is wide between 15 and 50 km; and the measured group velocities with the curves of the model found."
-for ink, muted, paper, colors in themes.values():
-    fig, axes = plt.subplots(1, 2, figsize=(8, 3.8), facecolor=paper)
-    edges = np.append(tops, 70000.0) / 1000
-    v, sd = found.vs.to_numpy() / 1000, found.vs_uncertainty.to_numpy() / 1000
-    ax = axes[0]
-    ax.fill_betweenx(edges, np.append(v - sd, v[-1] - sd[-1]), np.append(v + sd, v[-1] + sd[-1]), step="post", color=colors[0], alpha=0.25, lw=0)
-    ax.step(np.append(v, v[-1]), edges, where="pre", color=colors[0], lw=2, label="found")
-    ax.step(np.append(vs, vs[-1]) / 1000, edges, where="pre", color=muted, lw=1.2, ls="--", label="start")
-    ax.step(np.append(model.vs, model.vs.iloc[-1]) / 1000, np.append(model.depth, 70000.0) / 1000, where="pre", color=ink, lw=1.4, label="true")
-    ax.set_ylim(62, 0)
-    ax.set_xlabel("S velocity (km/s)", color=ink)
-    ax.set_ylabel("depth (km)", color=ink)
-    for wave, color in zip(("rayleigh", "love"), colors[1:]):
-        rows = fit[(fit.wave == wave) & (fit.velocity_type == "group")]
-        axes[1].errorbar(rows.period, rows.velocity / 1000, rows.uncertainty / 1000, fmt="o", ms=4, color=color, label=wave.capitalize())
-        axes[1].plot(rows.period, rows.predicted / 1000, color=color, lw=2)
-    axes[1].set_xscale("log")
-    axes[1].set_xticks([3, 5, 10, 20, 40], ["3", "5", "10", "20", "40"])
-    axes[1].minorticks_off()
-    axes[1].set_xlabel("period (s)", color=ink)
-    axes[1].set_ylabel("group velocity (km/s)", color=ink)
-    for ax in axes:
-        ax.set_facecolor(paper)
-        ax.legend(frameon=False, labelcolor=ink, fontsize=8)
-        ax.tick_params(colors=muted, which="both")
-        for side, spine in ax.spines.items():
-            spine.set_visible(side in ("left", "bottom"))
-            spine.set_color(muted)
-    fig.tight_layout()
-    plt.show()
+fig, (left, right) = plt.subplots(1, 2, figsize=(8, 3.8), layout="constrained")
+bottom = 62000.0
+for layers, column, style, label in [
+    (found, "vs", "-", "found"), (found, "start_vs", ":", "start"), (model, "vs", "--", "true")
+]:
+    v, tops_km = layers[column] / 1000, layers.depth / 1000
+    left.stairs(v, [*tops_km, bottom / 1000], orientation="horizontal", baseline=None, ls=style, label=label)
+sd = found.vs_uncertainty / 1000
+left.fill_betweenx(found.depth / 1000, found.vs / 1000 - sd, found.vs / 1000 + sd, step="post", alpha=0.25, lw=0)
+left.set(xlabel="S velocity (km/s)", ylabel="Depth (km)", ylim=(bottom / 1000, 0))
+left.legend()
+viz.dispersion(fit.query("velocity_type == 'group'"), ax=right);
 ```
 
 | To say | Give |

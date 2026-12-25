@@ -3,6 +3,13 @@ title: "ISOLA"
 tbl-colwidths: [30, 20, 50]
 ---
 
+```{python}
+#| echo: false
+import matplotlib
+
+matplotlib.style.use("data/seis.mplstyle")
+```
+
 `seis.source.isola.moment_tensors` finds centroid moment tensors from three-component waveforms by ISOLA's grid search over trial sources and time shifts [@sokos2008; @zahradnik2018isola], with ISOLA 2024's data covariances [@zahradnik2025isola2024], posterior samples [@vackar2017] and the Bayesian bootstrap of ISOLA-BaBoo [@zahradnik2026baboo].
 
 Background, validation and licence: [About ISOLA](../about/isola.qmd).
@@ -174,25 +181,16 @@ A model that is too slow puts the event too deep. With one 10 % too slow the bes
 
 ### Plot the fit {#plot}
 
-`greens.seismograms` makes the seismograms of a result. In the band of the inversion, records black and seismograms red:
+`greens.seismograms` makes the seismograms of a result. In the band of the inversion, the seismograms thin on the wide records, each row on the scale of its record:
 
 ```{python}
-#| code-fold: true
-#| code-summary: "Plot code"
-#| fig-alt: "Twelve small panels, a station in each row and Z, N and E in the columns: the red seismograms lie on the black records."
-import matplotlib.pyplot as plt
+#| fig-alt: "A row for each station and component: the thin seismograms lie on the wide records."
+from seis import viz
 
 made = greens.seismograms(store, out, stations, quantity="velocity")
-fig, axes = plt.subplots(len(stations), 3, figsize=(8, 5), sharex=True, layout="constrained")
-for row, station in zip(axes, stations["station"]):
-    for ax, component in zip(row, "ZNE"):
-        for spool, style in ((records, "k-"), (made, "r--")):
-            patch = spool.select(station=station, channel=f"*{component}").pass_filter(time=(0.02, 0.1))[0]
-            seconds = (patch.get_array("time") - t0) / np.timedelta64(1, "s")
-            ax.plot(seconds, patch.data[0], style, linewidth=1)
-        ax.set(xlim=(0, 100), yticks=[], title=f"{station} {component}")
-fig.supxlabel("Time after the catalog's origin time (s)")
-plt.show()
+band = {"time": (0.02, 0.1)}
+ax = viz.records(records.pass_filter(**band), synthetics=made.pass_filter(**band), reference_time=t0)
+ax.set_xlim(0, 100);
 ```
 
 The stated variance reduction is not that of these curves. It is of displacement, filtered forward in time from the origin time on, and of all stations together. With records longer than the red seismograms, an exact fit, stated as 100 %, came out at 91 % from such curves, as the filter acts at the ends of the short ones.

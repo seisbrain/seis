@@ -208,7 +208,7 @@ def _codes(out: dict) -> list[tuple[str, ...]]:
 
 
 def _table(
-    codes, phase_hint, time, start_time, end_time, probability, polarity=None
+    codes, phase_hint, time, time_min, time_max, probability, polarity=None
 ) -> pd.DataFrame:
     """The table of the picks or detections of either engine, in one order."""
     df = T.new_rows(
@@ -222,7 +222,7 @@ def _table(
         evaluation_status="preliminary",
     ).drop(columns="event_id")
     df["probability"] = np.array(probability, dtype=np.float64)
-    df["start_time"], df["end_time"] = start_time, end_time
+    df["time_min"], df["time_max"] = time_min, time_max
     keys = ["time", *NSLC, "phase_hint"]
     return df.sort_values(keys, kind="stable", ignore_index=True)
 
@@ -261,8 +261,8 @@ def _found(waveforms, model, weights, outputs: tuple[str, ...], settings, **opti
         codes=_codes(out),
         phase_hint=[outputs[r] if picks else "" for r in out["rule"]],
         time=peak if picks else start,
-        start_time=start,
-        end_time=end,
+        time_min=start,
+        time_max=end,
         probability=out["peak_value"],
     )
 
@@ -330,7 +330,7 @@ def model_pick(
     -------
     pandas.DataFrame
         One row for each pick, by time, with its ``probability``, and the
-        ``start_time`` and ``end_time`` of the stretch. ``channel`` is the
+        ``time_min`` and ``time_max`` of the stretch. ``channel`` is the
         instrument's code, such as ``HH``.
 
     Examples
@@ -378,7 +378,7 @@ def model_detection(
     -------
     pandas.DataFrame
         One row for each detection: a pick table without phases, in which
-        ``time`` and ``start_time`` are the start, ``end_time`` the end and
+        ``time`` and ``time_min`` are the start, ``time_max`` the end and
         ``probability`` the highest one.
 
     Examples

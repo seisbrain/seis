@@ -414,9 +414,9 @@ def test_moved_stations_match(noisy, tmp_path):
         0, Pick(time=start - 60, phase_hint="PKP", waveform_id=picks[0].waveform_id)
     )
     assert picks[0].waveform_id.station_code == table["station"][0]
-    old = table[first].assign(end_date=start.datetime)
+    old = table[first].assign(time_max=start.datetime)
     old["latitude"] += 0.1
-    new = table.assign(start_date=table["start_date"].mask(first, start.datetime))
+    new = table.assign(time_min=table["time_min"].mask(first, start.datetime))
     args = (noisy.catalog, pd.concat([new, old]), noisy.model)
     kw = dict(BOTH, solver="lsqr")
     ours = relocated(*args, **kw)
@@ -674,8 +674,9 @@ def test_borehole_stations_under_a_velocity_inversion(tmp_path):
     dataset = make_synthetic(
         n_events=10,
         n_stations=12,
-        model=model,
-        depth_range=(6000.0, 9000.0),
+        velocity_model=model,
+        depth_min=6000.0,
+        depth_max=9000.0,
         seed=5,
         pick_noise=0.01,
     )

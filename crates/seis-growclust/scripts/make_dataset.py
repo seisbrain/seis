@@ -47,8 +47,8 @@ model = sio.read_velocity_model(
 )
 # seis takes and gives m, the files and this script km
 table = taup.travel_time_table(
-    model, grid_spacing=1e3, max_distance=200e3, max_depth=26e3
-).pivot(index=["phase", "distance"], columns="depth", values="time")
+    model, grid_spacing=1e3, distance_max=200e3, depth_max=26e3
+).pivot(index=["phase", "distance"], columns="depth", values="travel_time")
 TP, TS = table.loc["P"], table.loc["S"]
 D, Z = TP.index.to_numpy() / 1e3, TP.columns.to_numpy() / 1e3
 TP, TS = TP.to_numpy(), TS.to_numpy()

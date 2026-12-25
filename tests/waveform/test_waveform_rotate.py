@@ -106,8 +106,8 @@ def test_synthetics():
     """Synthetics in Z, N and E, rotated with the back azimuth of each
     station, are those made in Z, R and T."""
     store = wholespace.compute(
-        vp=5000.0,
-        vs=2900.0,
+        velocity_p=5000.0,
+        velocity_s=2900.0,
         density=2700.0,
         source_depths=[3000.0],
         receiver_depths=[0.0],
@@ -184,7 +184,7 @@ class TestOrientations:
         for tr, samples in zip(expected, rotated, strict=True):
             tr.data = samples
         for given_ in (traces, seis.Patch.from_obspy(traces)):
-            same(wf.rotate(given_, "->ZNE", inventory=inv), expected, rtol=1e-9)
+            same(wf.rotate(given_, "->ZNE", stations=inv), expected, rtol=1e-9)
         table = pd.DataFrame(
             {
                 "network": "XX",
@@ -197,9 +197,9 @@ class TestOrientations:
                 "dip": [d for _, d in of.values()],
             }
         )
-        same(wf.rotate(traces, "->ZNE", inventory=table), expected, rtol=1e-9)
+        same(wf.rotate(traces, "->ZNE", stations=table), expected, rtol=1e-9)
         model = seis.Inventory.from_table(table)
-        same(wf.rotate(traces, "->ZNE", inventory=model), expected, rtol=1e-9)
+        same(wf.rotate(traces, "->ZNE", stations=model), expected, rtol=1e-9)
 
     @given(
         st.lists(st.floats(0.0, 360.0), min_size=3, max_size=3),
@@ -219,7 +219,7 @@ class TestOrientations:
         )
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            found = channels(wf.rotate(traces, "->ZNE", inventory=inv))
+            found = channels(wf.rotate(traces, "->ZNE", stations=inv))
         with np.errstate(divide="ignore"):  # (numpy's, of angles near 0)
             volume = abs(np.linalg.det(axes))
         if volume <= 0.01:
@@ -237,11 +237,11 @@ class TestOrientations:
         spool = seis.Spool.from_obspy(obspy.Stream(traces))
         with warnings.catch_warnings():
             warnings.simplefilter("error")
-            same(wf.rotate(spool, "->ZNE", inventory=inv), obspy.Stream(traces))
+            same(wf.rotate(spool, "->ZNE", stations=inv), obspy.Stream(traces))
         # beside turned horizontals too, which are cut to the common stretch
         inv = inventory(("A", NORTH | {"N": (10.0, 0.0), "E": (100.0, 0.0)}))
         with pytest.warns(MissingWaveformWarning, match=r"1 record.*XX\.B\.\.HHZ"):
-            found = channels(wf.rotate(spool, "->ZNE", inventory=inv))
+            found = channels(wf.rotate(spool, "->ZNE", stations=inv))
         assert {code[-1]: len(x) for code, x in found.items()} == {
             "Z": 500,
             "N": 400,
@@ -271,7 +271,7 @@ class TestOrientations:
             given_ = seis.Spool([given_[0], seis.Patch.from_obspy(stream[1:])])
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            found = channels(wf.rotate(given_, "->ZNE", inventory=inv))
+            found = channels(wf.rotate(given_, "->ZNE", stations=inv))
         np.testing.assert_array_equal(found.pop("XX.A..HHZ"), z.data)
         if missing:
             assert not found and len(caught) == 1
@@ -301,13 +301,13 @@ class TestOrientations:
             if patches == "one"
             else [seis.Patch.from_obspy(tr) for day in days for tr in day]
         )
-        found = wf.rotate(seis.Spool(given_), "->ZNE", inventory=inv).to_obspy()
+        found = wf.rotate(seis.Spool(given_), "->ZNE", stations=inv).to_obspy()
         for tr, day in zip(found.select(component="Z"), days, strict=True):
             assert tr.stats.starttime == day[0].stats.starttime
             np.testing.assert_array_equal(tr.data, day[0].data)
         level = found.select(component="[NE]")
         assert not level.get_gaps()
-        expected = wf.rotate(whole, "->ZNE", inventory=inv)
+        expected = wf.rotate(whole, "->ZNE", stations=inv)
         same(level.merge(), expected.to_obspy().select(component="[NE]"))
 
     def test_epochs(self):
@@ -326,12 +326,12 @@ class TestOrientations:
         with pytest.warns(
             MissingWaveformWarning, match="cut the records at the change"
         ):
-            assert not len(wf.rotate(traces, "->ZNE", inventory=epochs(TILTED)))
-        expected = wf.rotate(traces, "->ZNE", inventory=inventory(("A", turned)))
-        same(wf.rotate(traces, "->ZNE", inventory=epochs(turned)), expected)
+            assert not len(wf.rotate(traces, "->ZNE", stations=epochs(TILTED)))
+        expected = wf.rotate(traces, "->ZNE", stations=inventory(("A", turned)))
+        same(wf.rotate(traces, "->ZNE", stations=epochs(turned)), expected)
         early = traces.slice(T0, change - 0.01)
         same(
-            wf.rotate(early, "->ZNE", inventory=epochs(TILTED)),
+            wf.rotate(early, "->ZNE", stations=epochs(TILTED)),
             expected.to_obspy().slice(T0, change - 0.01),
         )
 
@@ -351,13 +351,13 @@ class TestOrientations:
         )
         if n > 1:  # (one sample is in the epoch of its time)
             for traces, own in ((early, old), (late, new)):
-                found = wf.rotate(traces, "->ZNE", inventory=inv)
-                same(found, wf.rotate(traces, "->ZNE", inventory=own))
+                found = wf.rotate(traces, "->ZNE", stations=inv)
+                same(found, wf.rotate(traces, "->ZNE", stations=own))
         for tr in early:
             tr.stats.starttime = T0
         same(
-            wf.rotate(early, "->ZNE", inventory=inv),
-            wf.rotate(early, "->ZNE", inventory=new),
+            wf.rotate(early, "->ZNE", stations=inv),
+            wf.rotate(early, "->ZNE", stations=new),
         )
 
     def test_a_channel_listed_twice(self):
@@ -367,7 +367,7 @@ class TestOrientations:
             inv = inventory(("A", of), ("A", of | {"1": (one, 0.0)}))
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
-                found = wf.rotate(station(letters="Z12"), "->ZNE", inventory=inv)
+                found = wf.rotate(station(letters="Z12"), "->ZNE", stations=inv)
             assert len(found) == 3 - count
             assert [
                 f"{count} record(s) left out" in str(w.message) for w in caught
@@ -377,7 +377,7 @@ class TestOrientations:
         of = {"Z": (0.0, -90.0), "1": (30.0, 0.0), "2": (210.0, 0.0)}
         with pytest.warns(MissingWaveformWarning, match=r"2 record.*in one plane"):
             found = wf.rotate(
-                station(letters="Z12"), "->ZNE", inventory=inventory(("A", of))
+                station(letters="Z12"), "->ZNE", stations=inventory(("A", of))
             )
         assert [tr.id for tr in found.to_obspy()] == ["XX.A..HHZ"]
 
@@ -387,11 +387,11 @@ class TestOrientations:
         new = {"N": (10.0, 0.0), "E": (100.0, 0.0)}
         traces = station(letters="Z12") + station(start=10.0)
         inv = inventory(("A", turned | new))
-        found = wf.rotate(obspy.Stream(traces), "->ZNE", inventory=inv)
+        found = wf.rotate(obspy.Stream(traces), "->ZNE", stations=inv)
         for start, part in ((T0, traces[:3]), (T0 + 10.0, traces[3:])):
             own = [tr for tr in found.to_obspy() if tr.stats.starttime == start]
             same(
-                obspy.Stream(own), wf.rotate(obspy.Stream(part), "->ZNE", inventory=inv)
+                obspy.Stream(own), wf.rotate(obspy.Stream(part), "->ZNE", stations=inv)
             )
 
     def test_codes_that_change_beside_one_vertical(self):
@@ -400,12 +400,12 @@ class TestOrientations:
         z = trace("XX.A..HHZ", n=800)
         old, late = station(letters="12"), station(letters="NE", start=4.0)
         inv = inventory(("A", TILTED | new))
-        found = wf.rotate(obspy.Stream([z, *old, *late]), "->ZNE", inventory=inv)
+        found = wf.rotate(obspy.Stream([z, *old, *late]), "->ZNE", stations=inv)
         assert len(found) == 6
         for start, horizontals in ((T0, old), (T0 + 4.0, late)):
             own = [tr for tr in found.to_obspy() if tr.stats.starttime == start]
             part = obspy.Stream([z.slice(start, start + 3.99), *horizontals])
-            same(obspy.Stream(own), wf.rotate(part, "->ZNE", inventory=inv))
+            same(obspy.Stream(own), wf.rotate(part, "->ZNE", stations=inv))
 
     @pytest.mark.parametrize("seconds", [2.0, -2.0])
     def test_an_epoch_of_part_of_a_record(self, seconds):
@@ -415,9 +415,9 @@ class TestOrientations:
         end = T0 if seconds > 0 else traces[0].stats.endtime
         inv = inventory(("A", TILTED), **{name: end + seconds})
         with pytest.warns(MissingWaveformWarning, match="no one orientation"):
-            assert not len(wf.rotate(traces, "->ZNE", inventory=inv))
+            assert not len(wf.rotate(traces, "->ZNE", stations=inv))
         inv = inventory(("A", TILTED), **{name: end + seconds / 500.0})
-        assert len(wf.rotate(traces, "->ZNE", inventory=inv)) == 3
+        assert len(wf.rotate(traces, "->ZNE", stations=inv)) == 3
 
     def test_without_orientation(self):
         traces = station(letters="Z12") + station("B", letters="Z12")
@@ -425,7 +425,7 @@ class TestOrientations:
         inv = inventory(("A", missing))
         with pytest.warns(MissingWaveformWarning, match=r"5 record\(s\)"):
             found = wf.rotate(
-                seis.Spool(map(seis.Patch.from_obspy, traces)), "->ZNE", inventory=inv
+                seis.Spool(map(seis.Patch.from_obspy, traces)), "->ZNE", stations=inv
             )
         assert isinstance(found, seis.Spool)
         assert list(channels(found)) == ["XX.A..HHZ"]
@@ -503,10 +503,10 @@ class TestTimes:
     def test_horizontals_on_both_sides(self):
         """Of the vertical's samples, each less than half a sample away."""
         traces = station(letters="Z12")
-        expected = wf.rotate(traces, "->ZNE", inventory=inventory(("A", TILTED)))
+        expected = wf.rotate(traces, "->ZNE", stations=inventory(("A", TILTED)))
         traces[1].stats.starttime += 0.004
         traces[2].stats.starttime -= 0.004
-        found = wf.rotate(traces, "->ZNE", inventory=inventory(("A", TILTED)))
+        found = wf.rotate(traces, "->ZNE", stations=inventory(("A", TILTED)))
         found = found.to_obspy()
         assert all(tr.stats.starttime == T0 for tr in found)
         same(found, expected)
@@ -607,7 +607,7 @@ class TestPatches:
         assert len(spool) == 1
         inv = inventory(("A", NORTH), ("B", NORTH))
         with pytest.warns(MissingWaveformWarning, match=r"XX\.C\.\.HHZ"):
-            found = wf.rotate(spool, "->ZNE", inventory=inv)
+            found = wf.rotate(spool, "->ZNE", stations=inv)
         assert found[0].get_array("station").tolist() == ["A", "B"]
         assert not found[0]._raw.is_loaded
         expected = spool[0].data[:2]
@@ -633,15 +633,15 @@ class TestRefused:
         traces = obspy.Stream(station())
         with pytest.raises(ValueError, match="method: must be one of NE->RT"):
             wf.rotate(traces, "ZNE->LQT", back_azimuth=1.0)
-        with pytest.raises(ValueError, match="takes back_azimuth, and not inventory"):
+        with pytest.raises(ValueError, match="takes back_azimuth, and not stations"):
             wf.rotate(traces, "NE->RT")
-        with pytest.raises(ValueError, match="takes inventory, and not back_azimuth"):
-            wf.rotate(traces, "->ZNE", back_azimuth=1.0, inventory=inventory())
+        with pytest.raises(ValueError, match="takes stations, and not back_azimuth"):
+            wf.rotate(traces, "->ZNE", back_azimuth=1.0, stations=inventory())
         for given_ in ("stations.xml", [inventory()]):
             with pytest.raises(
-                TypeError, match=r"^inventory: must be.*read a file first"
+                TypeError, match=r"^stations: must be.*read a file first"
             ):
-                wf.rotate(traces, "->ZNE", inventory=given_)
+                wf.rotate(traces, "->ZNE", stations=given_)
         with pytest.raises(ValueError, match=r"back_azimuth: none for XX\.A"):
             wf.rotate(traces, "NE->RT", back_azimuth={"XX.B": 1.0})
         for angle in (np.nan, "N", {"XX.A": None}):
@@ -649,7 +649,7 @@ class TestRefused:
                 wf.rotate(traces, "NE->RT", back_azimuth=angle)
         with pytest.raises(ValueError, match="azimuth"):
             table = pd.DataFrame({"network": ["XX"], "station": ["A"]})
-            wf.rotate(traces, "->ZNE", inventory=table)
+            wf.rotate(traces, "->ZNE", stations=table)
 
     def test_units(self):
         north, east = map(seis.Patch.from_obspy, station(letters="NE"))

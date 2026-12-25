@@ -23,7 +23,7 @@ truth = velocity.layered_model(
     [2900.0, 3300.0, 3550.0, 3900.0],   # vs, m/s
 )
 data = examples.make_synthetic(
-    n_events=80, model=truth, pick_noise=0.05, depth_range=(1000.0, 18000.0), seed=1
+    n_events=80, velocity_model=truth, pick_noise=0.05, depth_min=1000.0, depth_max=18000.0, seed=1
 )
 rng = np.random.default_rng(1)
 picks = data.catalog.picks.copy()

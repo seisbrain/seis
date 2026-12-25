@@ -40,13 +40,17 @@ def simulated():
 
 @pytest.fixture(scope="module")
 def fitted(simulated):
-    return catalog.fit_etas(simulated[0], 3.0, REGION, start=TIMES[0], end=TIMES[1])
+    return catalog.fit_etas(
+        simulated[0], 3.0, REGION, time_min=TIMES[0], time_max=TIMES[1]
+    )
 
 
 def summary(tables) -> pd.DataFrame:
     """An event table that a test can change."""
     columns = ["event_id", "time", "latitude", "longitude"]
-    return tables.origins[columns].assign(magnitude=tables.magnitudes["mag"].to_numpy())
+    return tables.origins[columns].assign(
+        magnitude=tables.magnitudes["magnitude"].to_numpy()
+    )
 
 
 def test_a_fit_finds_the_parameters(fitted):
@@ -106,7 +110,7 @@ def test_a_simulation(simulated):
     assert tables.origins["latitude"].between(40, 44).all()
     assert (tables.origins["longitude"].abs() >= 177.5).all()
     assert tables.origins["depth"].isna().all()
-    assert (tables.magnitudes["mag"] >= 2.95).all()
+    assert (tables.magnitudes["magnitude"] >= 2.95).all()
     # Every parent is an earlier event, but for those outside the region.
     own = parents.dropna(subset="parent_event_id")
     assert not own["is_background"].any()
@@ -176,8 +180,8 @@ def test_a_forecast_of_aftershocks():
     assert of_main[0] == of_main[1] > 20 and of_main[2] == 0
     # A sequence without a background, no larger than an M4.
     model = {**MODEL, "background_rate": 0}
-    tables, parents = forecast(1, model, max_magnitude=4.0)
-    assert tables.magnitudes["mag"].max() < 4
+    tables, parents = forecast(1, model, magnitude_max=4.0)
+    assert tables.magnitudes["magnitude"].max() < 4
     assert not parents["is_background"].any()
 
 
@@ -195,7 +199,7 @@ def test_the_parameters_of_a_fit_make_catalogs(fitted):
 def test_events_before_the_start_and_outside_are_triggers_only(simulated):
     tables, _ = simulated
     south = [(40, 177.5), (40, 182.5), (42, 182.5), (42, 177.5)]
-    parameters, events = catalog.fit_etas(tables, 3.0, south, start="2012-01-01")
+    parameters, events = catalog.fit_etas(tables, 3.0, south, time_min="2012-01-01")
     origins = tables.origins
     explained = (origins["time"] >= "2012-01-01") & (origins["latitude"] < 42)
     given = events["background_probability"].notna()
@@ -212,7 +216,7 @@ def test_events_before_the_start_and_outside_are_triggers_only(simulated):
 def test_rounded_magnitudes(simulated, fitted):
     """Magnitudes with one decimal, whose lowest bin starts at 2.95."""
     table = summary(simulated[0])
-    window = {"start": TIMES[0], "end": TIMES[1]}
+    window = {"time_min": TIMES[0], "time_max": TIMES[1]}
     rounded = {"events": table.assign(magnitude=table["magnitude"].round(1))}
     exact, _ = catalog.fit_etas(
         {"events": table}, 2.95, REGION, magnitude_bin=0, **window
@@ -264,7 +268,7 @@ def test_small_events_count_for_the_time_of_a_catalog(simulated):
     more["time"] = pd.to_datetime(["2005-01-01", "2025-01-01"])
     more["magnitude"] = [1.0, np.nan]
     events = {"events": pd.concat([table, more])}
-    window = {"start": "2005-01-01", "end": "2025-01-01"}
+    window = {"time_min": "2005-01-01", "time_max": "2025-01-01"}
     given, _ = catalog.fit_etas(events, 3.0, REGION, **window)
     found, _ = catalog.fit_etas(events, 3.0, REGION)
     pd.testing.assert_frame_equal(found, given)
@@ -290,7 +294,7 @@ def in_a_band(part: float, years: int, tau: float, seed: int):
     end = f"{2010 + years}-01-01"
     model = {**MODEL, "tau": tau * 365.25 * 86400, "background_rate": 0.15 * 10 / years}
     tables, _ = catalog.simulate_etas(model, band, TIMES[0], end, seed=seed)
-    return tables, {"start": TIMES[0], "end": end}
+    return tables, {"time_min": TIMES[0], "time_max": end}
 
 
 @pytest.mark.parametrize("seed", [0, 1])
@@ -349,8 +353,8 @@ def test_input_that_makes_no_sense(simulated):
     ):
         with pytest.raises(ValueError, match="90, each before its longitude"):
             function()
-    with pytest.raises(ValueError, match="end: must be after the start"):
-        catalog.fit_etas(tables, 3.0, REGION, end="2009-01-01")
+    with pytest.raises(ValueError, match="time_max: must be after the start"):
+        catalog.fit_etas(tables, 3.0, REGION, time_max="2009-01-01")
     with pytest.raises(ValueError, match="completeness_magnitude"):
         catalog.fit_etas(tables, 11.0, REGION)
     unlocated = {"events": pd.DataFrame({"event_id": ["a"], "magnitude": [5.0]})}
@@ -360,7 +364,7 @@ def test_input_that_makes_no_sense(simulated):
     ):
         with pytest.raises(ValueError, match="no event has a magnitude, an origin ti"):
             function()
-    with pytest.raises(ValueError, match="start: must be finite"):
+    with pytest.raises(ValueError, match="time_min: must be finite"):
         catalog.simulate_etas(MODEL, REGION, pd.NaT, TIMES[1])
     some = {name: MODEL[name] for name in MODEL if name not in ("k", "q")}
     with pytest.raises(ValueError, match="parameters: must have k, q"):

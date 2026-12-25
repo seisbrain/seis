@@ -34,7 +34,7 @@ print(f"{sure.mean():.1%} of the samples, median {np.median(slopes.data[sure]):.
 
 | Argument | Meaning |
 |---|---|
-| `min_slope`, `max_slope` | the range of slopes (s/m), positive for arrivals that come later at larger distances. Take it wider than the slowest wave you expect (2e-3 for 500 m/s): where the best slope is an end of the range, both results are NaN |
+| `slope_min`, `slope_max` | the range of slopes (s/m), positive for arrivals that come later at larger distances. Take it wider than the slowest wave you expect (2e-3 for 500 m/s): where the best slope is an end of the range, both results are NaN |
 | `distance`, `time` | the window around each sample (m, s), or numbers of samples with `samples=True`. Some 9 channels, and one or two periods of the waves |
 
 : {tbl-colwidths="[24,76]"}

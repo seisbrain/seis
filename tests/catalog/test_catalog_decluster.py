@@ -209,7 +209,7 @@ def test_obspy_catalogs_and_the_declustered_catalog():
         assert found["is_mainshock"].tolist() == [False, True]
         tables = core.to_tables(source)
         kept = tables.select(found.query("is_mainshock")["event_id"])
-        assert kept.magnitudes["mag"].tolist() == [1.0, 5.0]
+        assert kept.magnitudes["magnitude"].tolist() == [1.0, 5.0]
 
 
 @pytest.mark.parametrize("method", METHODS)

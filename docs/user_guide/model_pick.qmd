@@ -16,7 +16,7 @@ import seis.locate.hypoinverse as hypo
 from seis import examples, pick
 
 # Synthetic 3-component records of 4 events at 10 stations, with known arrivals.
-data = examples.make_source(n_events=4, n_stations=10, noise=0.03, fc=3.0, t_star=0.08)
+data = examples.make_source(n_events=4, n_stations=10, noise_level=0.03, fc=3.0, t_star=0.08)
 
 picks = pick.model_pick(data.waveforms, "phasenet", p_threshold=0.1, s_threshold=0.1)
 picks[["time", "station", "phase_hint", "probability"]].head()
@@ -41,7 +41,7 @@ print(len(located.events), "events,", len(located.picks), "picks")
 4 events, 78 picks
 ```
 
-The table has the columns of every pick table, plus `probability` (the model's, at the pick) and `start_time` and `end_time` (where it rose above the threshold and fell below half of it). The model picks an instrument's components together, so `channel` is the instrument's code, such as `HH`; the associator and locators take the coordinates of its location.
+The table has the columns of every pick table, plus `probability` (the model's, at the pick) and `time_min` and `time_max` (where it rose above the threshold and fell below half of it). The model picks an instrument's components together, so `channel` is the instrument's code, such as `HH`; the associator and locators take the coordinates of its location.
 
 A path or a spool may hold more than fits in memory, such as a year of one station in day files: the pickers read about 4 million samples at a time. Files that follow each other or share samples are picked as one recording.
 
@@ -71,7 +71,7 @@ def slow(patch):
 
 
 picks = pick.model_pick(seis.Spool([slow(patch) for patch in records]), "phasenet")
-for name in ("time", "start_time", "end_time"):
+for name in ("time", "time_min", "time_max"):
     picks[name] = zero + (picks[name] - zero) / 2
 ```
 
@@ -123,15 +123,15 @@ pick.weights.fetch("eqtransformer", "original")  # the directory of its file
 
 ## Detections
 
-EQTransformer also detects events: `pick.model_detection` gives a table of event windows in the pick table's columns, without phase hints. `time` and `start_time` are a detection's start, `end_time` its end and `probability` the highest in it. PhaseNet finds none: `model_detection` raises a `ValueError` for it.
+EQTransformer also detects events: `pick.model_detection` gives a table of event windows in the pick table's columns, without phase hints. `time` and `time_min` are a detection's start, `time_max` its end and `probability` the highest in it. PhaseNet finds none: `model_detection` raises a `ValueError` for it.
 
 ```python
 detections = pick.model_detection(data.waveforms, "eqtransformer")
-detections[["time", "end_time", "station", "probability"]].head(3)
+detections[["time", "time_max", "station", "probability"]].head(3)
 ```
 
 ```
-                           time                      end_time station  probability
+                           time                      time_max station  probability
 0 2024-05-01 12:00:39.739474049 2024-05-01 12:00:46.349474049    S005      0.77603
 ```
 

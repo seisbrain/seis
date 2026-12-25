@@ -170,14 +170,14 @@ def make_grid(
     data,
     *,
     origin,
-    spacing,
+    grid_spacing,
     grid_type: str,
     projection=None,
     dims=None,
     **attrs,
 ) -> Patch:
     """
-    A grid of values with node ``i`` of each axis at ``origin + i * spacing``.
+    A grid of values with node ``i`` of each axis at ``origin + i * grid_spacing``.
 
     Parameters
     ----------
@@ -186,7 +186,7 @@ def make_grid(
         without a copy: the grid holds a read-only view of them.
     origin : sequence of float
         Coordinate of the first node of each axis in m, one value per dim.
-    spacing : sequence of float
+    grid_spacing : sequence of float
         Node spacing of each axis in m, one value per dim.
     grid_type : str
         One of `GRID_TYPES`.
@@ -225,7 +225,7 @@ def make_grid(
             f"{data.shape}"
         )
     origin = _floats("origin", origin, data.ndim)
-    spacing = _floats("spacing", spacing, data.ndim)
+    spacing = _floats("grid_spacing", grid_spacing, data.ndim)
     coords = {
         d: get_coord(start=o, step=s, shape=n, units="m")
         for d, o, s, n in zip(dims, origin, spacing, data.shape, strict=True)
@@ -584,7 +584,7 @@ def travel_time_and_angles(grids, x, y, depth) -> dict[str, np.ndarray]:
     Returns
     -------
     dict of str to numpy.ndarray
-        Arrays of the points' shape: ``time`` (s, as from `travel_time()`),
+        Arrays of the points' shape: ``travel_time`` (s, as from `travel_time()`),
         ``ray_azimuth`` (degrees clockwise from the grid's north),
         ``takeoff_angle`` (degrees from the downward vertical) and
         ``ray_quality`` (0-10). Missing angles (outside the grid, or at its
@@ -596,7 +596,8 @@ def travel_time_and_angles(grids, x, y, depth) -> dict[str, np.ndarray]:
         If ``grids`` is not one time grid and its angle grid, or the points
         are not valid (see `interpolate()`).
     """
-    return _travel_times(grids, x, y, depth, True)
+    found = _travel_times(grids, x, y, depth, True)
+    return {"travel_time": found.pop("time"), **found}
 
 
 def _travel_times(grids, x, y, depth, with_angles: bool) -> dict[str, np.ndarray]:
@@ -808,7 +809,7 @@ def _read_one(
     return make_grid(
         data,
         origin=origin,
-        spacing=spacing,
+        grid_spacing=spacing,
         grid_type=grid_type,
         projection=h["projection"],
         **attrs,

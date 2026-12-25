@@ -54,8 +54,9 @@ x = np.array([500.0, 1000.0, 1500.0, 2000.0, 3000.0, 4000.0])
 time = -0.4 + 5e-3 * np.arange(900)
 motion = [
     line_source.half_space(
-        x, 300.0, 0.0, vp=3464.0, vs=2000.0, density=2300.0, explosion=True, point=point,
-        series=line_source.ricker(time, 4.0), step=5e-3, max_frequency=20.0,
+        x, 300.0, 0.0, velocity_p=3464.0, velocity_s=2000.0, density=2300.0,
+        explosion=True, point=point, series=line_source.ricker(time, 4.0),
+        step=5e-3, frequency_max=20.0,
     )["up"]
     for point in (False, True)
 ]

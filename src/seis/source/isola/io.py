@@ -17,6 +17,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from seis.core._checks import positive
 from seis.io._source import source_text, write_text
 
 MODES = {1: "full", 2: "deviatoric", 3: "double_couple", 4: "fixed"}
@@ -231,7 +232,8 @@ def write_inpinv(settings: dict, path) -> None:
         ``data_variance`` (m²). ISOLA searches the time shifts
         ``shift_first``, ``shift_first + shift_step`` and on up to
         ``shift_last``, as `seis.source.isola.moment_tensors()` with these
-        times ``dt`` in ``time_shift`` and the setting ``time_shift_step``.
+        times ``dt`` as ``time_shift_min``, ``time_shift_max`` and the setting
+        ``time_shift_step``.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
     """
@@ -308,7 +310,7 @@ def read_raw(path=None, *, text: str | None = None) -> pd.DataFrame:
     )
 
 
-def write_raw(data, path, *, dt: float) -> None:
+def write_raw(data, path, *, sampling_rate: float) -> None:
     """
     Write an ISOLA record (``<station>raw.dat``).
 
@@ -318,13 +320,13 @@ def write_raw(data, path, *, dt: float) -> None:
         Shape (3, time): NS, EW and Z, sample 0 at the origin time.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
-    dt : float
-        The time step (s).
+    sampling_rate : float
+        Samples per second (Hz).
     """
     d = np.asarray(data, dtype=np.float64)
     if d.ndim != 2 or d.shape[0] != 3:
         raise ValueError(f"data must have shape (3, time), not {d.shape}")
-    t = np.arange(d.shape[1]) * dt
+    t = np.arange(d.shape[1]) / positive("sampling_rate", sampling_rate)
     _write_lines(
         path, [" ".join(f"{v:14.6e}" for v in row) for row in np.column_stack([t, d.T])]
     )
@@ -348,7 +350,7 @@ def read_crustal(path=None, *, text: str | None = None) -> pd.DataFrame:
     Returns
     -------
     pandas.DataFrame
-        A layered model of `seis.greens.hspec96.compute()`: ``top`` (m),
+        A layered model of `seis.greens.hspec96.compute()`: ``depth`` (m),
         ``vp``, ``vs`` (m/s), ``density`` (kg/m³), ``qp``, ``qs``.
 
     Raises
@@ -366,7 +368,7 @@ def read_crustal(path=None, *, text: str | None = None) -> pd.DataFrame:
     v = np.array([_numbers(r, 6, "layer") for r in rows], dtype=np.float64)
     return pd.DataFrame(
         {
-            "top": 1000.0 * v[:, 0],
+            "depth": 1000.0 * v[:, 0],
             "vp": 1000.0 * v[:, 1],
             "vs": 1000.0 * v[:, 2],
             "density": 1000.0 * v[:, 3],
@@ -376,13 +378,15 @@ def read_crustal(path=None, *, text: str | None = None) -> pd.DataFrame:
     )
 
 
-def write_crustal(model: pd.DataFrame, path, *, title: str = "Crustal model") -> None:
+def write_crustal(
+    velocity_model: pd.DataFrame, path, *, title: str = "Crustal model"
+) -> None:
     """
     Write ISOLA's crustal model (``crustal.dat``).
 
     Parameters
     ----------
-    model : pandas.DataFrame
+    velocity_model : pandas.DataFrame
         The columns of `read_crustal()`, in seis's units.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
@@ -392,14 +396,14 @@ def write_crustal(model: pd.DataFrame, path, *, title: str = "Crustal model") ->
     lines = [
         title,
         "number of layers ",
-        f"{len(model):5d}",
+        f"{len(velocity_model):5d}",
         "Parameters of the layers",
         "depth of layer top(km)   Vp(km/s)    Vs(km/s)    Rho(g/cm**3)    Qp     Qs",
     ]
     lines += [
-        f"{r.top / 1000:9.3f} {r.vp / 1000:20.3f} {r.vs / 1000:12.3f} "
+        f"{r.depth / 1000:9.3f} {r.vp / 1000:20.3f} {r.vs / 1000:12.3f} "
         f"{r.density / 1000:13.3f} {r.qp:14.1f} {r.qs:6.1f}"
-        for r in _rows(model)
+        for r in _rows(velocity_model)
     ]
     lines.append("*" * 73)
     _write_lines(path, lines)

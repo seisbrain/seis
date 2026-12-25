@@ -92,7 +92,7 @@ def time_grid() -> Patch:
     return make_grid(
         data,
         origin=(0.0, 0.0, -1000.0),
-        spacing=(1000.0, 1000.0, 500.0),
+        grid_spacing=(1000.0, 1000.0, 500.0),
         grid_type="TIME",
         projection=projection(),
         station="XX_B_",

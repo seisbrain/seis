@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import warnings
 from pathlib import Path
 
@@ -23,7 +24,7 @@ from seis.warnings import (
 )
 
 PICK_COLUMNS = [c for c in PICK_SCHEMA if c != "event_id"]
-PICK_COLUMNS += ["strength", "end_time", "period"]
+PICK_COLUMNS += ["strength", "time_max", "period"]
 TRIGGERS = [m for m in _pick.METHODS if m != "filterpicker"]
 
 
@@ -47,7 +48,7 @@ def check_table(df: pd.DataFrame, method: str):
 
 #: carl's function is in data units and its defaults (ObsPy's tutorial, for
 #: counts) too high and slow for unit noise.
-THRESHOLDS = {"carl": dict(on=1.0, off=0.0, sta=0.5)}
+THRESHOLDS = {"carl": dict(trigger_threshold=1.0, detrigger_threshold=0.0, sta=0.5)}
 
 
 @pytest.mark.parametrize("method", TRIGGERS)
@@ -394,6 +395,12 @@ def test_an_option_of_another_method(function):
         function(trace("HHZ", np.zeros(100)), sta=-2.0)
 
 
+def test_thresholds_in_the_wrong_order(stream):
+    match = "detrigger_threshold: must not exceed trigger_threshold (2), got 3"
+    with pytest.raises(ValueError, match=re.escape(match)):
+        ap.trigger(stream, trigger_threshold=2.0, detrigger_threshold=3.0)
+
+
 def test_filterpicker_has_its_own_function():
     """Its triggers need its confirmation, so it is no method of trigger()."""
     with pytest.raises(ValueError, match="unknown method"):
@@ -481,9 +488,10 @@ def test_the_guide_has_every_option_of_a_method():
     """In its tables, with the defaults of the methods, which are not in the
     signatures."""
     guide = Path(__file__).parents[2] / "docs" / "user_guide" / "pick.qmd"
-    text = guide.read_text(encoding="utf-8")
+    text, ours = guide.read_text(encoding="utf-8"), ap.trigger.compiled_names
     for methods in (_pick.METHODS, _pick.POLARITY_METHODS):
         for method, options in methods.items():
             row = next(x for x in text.splitlines() if f"| `{method}` |" in x)
             for name, value in options.items():
-                assert f"`{name}` {value:g}".replace("-", "−") in row, (method, name)
+                shown = f"`{ours.get(name, name)}` {value:g}".replace("-", "−")
+                assert shown in row, (method, name)

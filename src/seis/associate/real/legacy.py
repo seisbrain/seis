@@ -14,11 +14,12 @@ import pandas as pd
 from seis.associate.real.core import SETTINGS, run
 from seis.citations import cite
 from seis.core import tables as T
-from seis.core._params import takes_settings
+from seis.core._params import compiled_names, takes_settings
 from seis.core.stations import StationsLike
 
 
 @cite("zhang2019real", "zhang2022locflow", "ingber1989", "crotwell1999")
+@compiled_names(max_depth="depth_max")
 @takes_settings(SETTINGS)
 def associate(
     picks: pd.DataFrame,
@@ -27,7 +28,7 @@ def associate(
     *,
     search_radius: float,
     horizontal_spacing: float | None = None,
-    max_depth: float = 20_000.0,
+    depth_max: float = 20_000.0,
     depth_spacing: float = 2_000.0,
     max_station_distance: float | None = None,
     min_picks: int = 8,
@@ -52,7 +53,7 @@ def associate(
     horizontal_spacing : float, optional
         Horizontal spacing (m) of the sources tried; a fifth of
         ``search_radius`` if not given.
-    max_depth, depth_spacing : float, default 20000.0 and 2000.0
+    depth_max, depth_spacing : float, default 20000.0 and 2000.0
         Deepest source tried (m below sea level) and their vertical spacing (m).
     max_station_distance : float, optional
         Farthest station (m) whose picks count.
@@ -75,7 +76,7 @@ def associate(
         settings=settings,
         search_radius=search_radius,
         horizontal_spacing=horizontal_spacing,
-        max_depth=max_depth,
+        depth_max=depth_max,
         depth_spacing=depth_spacing,
         max_station_distance=max_station_distance,
         min_picks=min_picks,

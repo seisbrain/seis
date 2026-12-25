@@ -37,7 +37,7 @@ class Clusters:
     Parameters
     ----------
     traces : pandas.DataFrame
-        A row for each trace, in input order: its ``seed_id``, ``starttime`` and
+        A row for each trace, in input order: its ``seed_id``, ``time_min`` and
         ``patch`` (the place of its patch in ``seis.spool(waveforms)``), and
 
         - ``event_id``, of a window that `trim_to()` cut at a pick, else ``""``.
@@ -55,14 +55,14 @@ class Clusters:
         the delay of ``other`` behind ``trace``. Both are NaN for a pair that could
         not be measured: with too little overlap, or without a positive highest
         correlation within ``max_lag``. The attrs have the options of `cluster()`.
-    linkage : numpy.ndarray
+    tree : numpy.ndarray
         The dendrogram, a SciPy linkage matrix on the distance ``1 - cc`` (2 for a
         pair that was not measured).
     """
 
     traces: pd.DataFrame
     pairs: Patch
-    linkage: np.ndarray
+    tree: np.ndarray
 
 
 def _listed(ids: list[str]) -> str:
@@ -135,7 +135,7 @@ def cluster(
     -------
     Clusters
         ``traces``, a table with each trace's cluster and time shift; ``pairs``, the
-        correlation and lag of each pair; and ``linkage``, the dendrogram.
+        correlation and lag of each pair; and ``tree``, the dendrogram.
 
     Examples
     --------
@@ -185,7 +185,7 @@ def cluster(
     traces = pd.DataFrame(
         {
             "seed_id": pd.Series(ids, dtype="str"),
-            "starttime": starts.astype("datetime64[ns]"),
+            "time_min": starts.astype("datetime64[ns]"),
             "patch": lanes.patch,
             "event_id": pd.Series(
                 [x or "" for x in lanes.coordinate("event_id")], dtype="str"
@@ -265,7 +265,7 @@ def _check_clustering(lanes: _lanes.Lanes, clusters: Clusters) -> None:
     with the same ids, start times and sampling rate, in the same order, and
     valid reference times and shifts."""
     traces = clusters.traces
-    needed = ("reference_time", "time_shift", "cluster", "seed_id", "starttime")
+    needed = ("reference_time", "time_shift", "cluster", "seed_id", "time_min")
     require_columns(traces, needed, "the clusters' traces")
     if len(lanes) != len(traces):
         raise ValueError(
@@ -273,7 +273,7 @@ def _check_clustering(lanes: _lanes.Lanes, clusters: Clusters) -> None:
             f"{len(traces)}: pass the waveforms that were clustered"
         )
     ids = traces["seed_id"].tolist()
-    starts = traces["starttime"].to_numpy(dtype="datetime64[ns]")
+    starts = traces["time_min"].to_numpy(dtype="datetime64[ns]")
     rate = clusters.pairs.attrs["sampling_rate"]
     for k, (name, start) in enumerate(
         zip(lanes.ids, lanes.start.view("datetime64[ns]"), strict=True)

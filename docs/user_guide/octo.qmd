@@ -32,7 +32,7 @@ cat = core.to_catalog(located)  # an ObsPy catalog, e.g. to write QuakeML
 | `min_p_picks`, `min_s_picks` | 3, 0 | Fewest stations with a P and with an S pick (REAL counts picks). |
 | `max_residual` | 1.5 | How far (s) a pick may be from the time predicted for it, for the event to take it. Larger for a poor velocity model, smaller for a good one: with fewer false events `min_picks` can be lower. |
 | `margin` | 20000 | How far (m) outside the network events are searched, from its outermost stations. A gap inside the network is searched whatever its size. An event farther out comes out at the edge, with a wrong depth and time too: a `SearchEdgeWarning` counts them. |
-| `min_depth`, `max_depth` | 0, 50000 | The depths searched (m below sea level). An event outside comes out at the end, with a wrong epicentre too: a `SearchEdgeWarning` counts them. Above sea level: [below](#above-sea-level). |
+| `depth_min`, `depth_max` | 0, 50000 | The depths searched (m below sea level). An event outside comes out at the end, with a wrong epicentre too: a `SearchEdgeWarning` counts them. Above sea level: [below](#above-sea-level). |
 
 The other parameters of PyOcto go in `settings` by its own names, only those you change: `settings={"min_interevent_time": 10.0}`. [All settings](#settings).
 
@@ -129,12 +129,12 @@ The parameters of `settings=` with PyOcto's names, lengths in m and times in s. 
 
 ## Search above sea level {#above-sea-level}
 
-For stations on mountains, and events above sea level under them, give a negative `min_depth` and a model that starts there: `layered_model([-2000.0, ...], ...)` and `min_depth=-2000.0`.
+For stations on mountains, and events above sea level under them, give a negative `depth_min` and a model that starts there: `layered_model([-2000.0, ...], ...)` and `depth_min=-2000.0`.
 
 A search that starts above some of the stations needs travel times of its own for each station:
 
 ```{python}
-search = {"min_depth": -2000.0, "max_depth": 30_000.0}
+search = {"depth_min": -2000.0, "depth_max": 30_000.0}
 tables = octo.station_tables(ex.model, ex.inventory, **search)
 events = octo.associate(picks, ex.inventory, tables, **search)
 print(len(events.events), "events")
@@ -151,7 +151,7 @@ print(len(events.events), "events")
 | `n_p_and_s_picks` (3), the fewest stations with both phases | none |
 | `pick_match_tolerance` | `max_residual` |
 | `xlim`, `ylim` | `margin` around the stations |
-| `zlim` | `min_depth`, `max_depth` |
+| `zlim` | `depth_min`, `depth_max` |
 | `VelocityModel1D.create_model` reads the velocities as linear between the model's rows | a row is a layer of constant velocities |
 | tables by pyrocko | tables by seis's eikonal solvers: travel times differ slightly ([details](../about/octo.qmd#differences-from-the-original)) |
 | a search above a station's table runs with no travel times there | an error |

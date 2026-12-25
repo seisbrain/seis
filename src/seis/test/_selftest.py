@@ -350,7 +350,12 @@ def _check_dvv(data: _Data) -> str:
     truth = [0.004, -0.002]
     reference, current = examples.make_dvv_pair(dvv=truth)
     out = dvv.stretching(
-        reference, current, freqmin=0.5, freqmax=2.0, lag_window=(5.0, 60.0)
+        reference,
+        current,
+        frequency_min=0.5,
+        frequency_max=2.0,
+        lag_min=5.0,
+        lag_max=60.0,
     )
     error = float(np.abs(out["dvv"].to_numpy() - truth).max())
     _expect(np.isfinite(error), "dv/v not finite")
@@ -418,7 +423,12 @@ def _check_classic(data: _Data) -> str:
     from seis import pick
 
     patch, truth = data.onsets
-    trig = _pick_errors(pick.trigger(patch, method="recursive", on=3.5, off=1.5), truth)
+    trig = _pick_errors(
+        pick.trigger(
+            patch, method="recursive", trigger_threshold=3.5, detrigger_threshold=1.5
+        ),
+        truth,
+    )
     baer = _pick_errors(pick.baer(patch), truth)
     worst = max(trig.max(), baer.max())
     _expect(worst <= 0.05, f"a pick {worst:.2f} s from its onset")
@@ -549,10 +559,10 @@ def _check_specfem2d(data: _Data) -> str:
     from seis.core import velocity
     from seis.test import line_source
 
-    rock = {"vp": 3464.0, "vs": 2000.0, "density": 2300.0}
+    rock = {"velocity_p": 3464.0, "velocity_s": 2000.0, "density": 2300.0}
     model = velocity.layered_model([0.0], [3464.0], [2000.0], density=[2300.0])
-    section = sf2.section(model, x=(0.0, 4000.0), max_depth=2000.0)
-    mesh = sf2.mesh(section, max_frequency=10.0)
+    section = sf2.section(model, x_min=0.0, x_max=4000.0, depth_max=2000.0)
+    mesh = sf2.mesh(section, frequency_max=10.0)
     source = sf2.source(2000.0, 300.0, moment_tensor=[1.0, 1.0, 1.0, 0.0, 0.0, 0.0])
     receiver = pd.DataFrame({"x": [2500.0], "depth": [0.0]})
     patch = sf2.simulate(mesh, source, receiver, duration=0.7, quantity="displacement")
@@ -597,7 +607,9 @@ def _check_greens(data: _Data) -> str:
         return patch.data
 
     # what an explosion leaves behind 10 km away: M0 / (4 pi rho vp^2 r^2)
-    rock = wholespace.compute(vp=6000.0, vs=3464.0, density=2700.0, **grid)
+    rock = wholespace.compute(
+        velocity_p=6000.0, velocity_s=3464.0, density=2700.0, **grid
+    )
     left = at_station(rock, [1e15, 1e15, 1e15, 0.0, 0.0, 0.0])[:, -1]
     want = 1e15 / (4.0 * np.pi * 2700.0 * 6000.0**2 * 1e8) * np.array([0.8, 0.6, 0.0])
     off = float(np.abs(left - want).max() / want.max())
@@ -605,7 +617,7 @@ def _check_greens(data: _Data) -> str:
     # two methods, one layered model
     model = pd.DataFrame(
         {
-            "top": [0.0, 2000.0],
+            "depth": [0.0, 2000.0],
             "vp": [4500.0, 6000.0],
             "vs": [2600.0, 3464.0],
             "density": [2400.0, 2700.0],
@@ -616,7 +628,7 @@ def _check_greens(data: _Data) -> str:
     tensor = np.array([-0.4, 0.1, 0.3, 0.2, -0.5, 0.6]) * 1e15
     one, other = (
         at_station(
-            engine.compute(model, duration=12.0, max_frequency=1.0, **grid),
+            engine.compute(model, duration=12.0, frequency_max=1.0, **grid),
             tensor,
             source_time_function="brune",
             duration=1.0,
@@ -633,8 +645,9 @@ def _check_detect(data: _Data) -> str:
 
     ex = examples.make_swarm(4, 12, 3, duration=3600.0)
     band = ex.waveforms.pass_filter(time=(1.0, 10.0))
-    detectors = detect.make_detectors(ex.catalog, band, band, pre=1.0, post=8.0)
-    found = detect.associate(detect.scan(band, detectors), detectors, min_stations=3)
+    detectors = detect.make_detectors(ex.catalog, band, pre=1.0, post=8.0)
+    detections = detect.scan(band, detect.set_thresholds(detectors, band))
+    found = detect.associate(detections, ex.catalog, min_stations=3)
     new = found.origins.iloc[len(ex.catalog.events) :]
     apart = np.abs(new["time"].to_numpy()[:, None] - ex.truth["time"].to_numpy())
     error = apart.min(axis=1).max() / np.timedelta64(1, "s")
@@ -643,7 +656,7 @@ def _check_detect(data: _Data) -> str:
     of_all = f"{event['event_id'].nunique()} of 12"
     _expect(len(new) == len(set(event["event_id"])) > 3, f"{len(new)} events")
     _expect(error < 0.2, f"an origin time is {error:.2f} s from any true one")
-    size = found.magnitudes["mag"].iloc[len(ex.catalog.events) :].to_numpy()
+    size = found.magnitudes["magnitude"].iloc[len(ex.catalog.events) :].to_numpy()
     off = float(np.abs(size - event["magnitude"].to_numpy()).max())
     _expect(off < 0.3, f"a magnitude is {off:.2f} off")
     return f"{of_all} hidden events found with 4 known ones, magnitudes to {off:.2f}"
@@ -805,7 +818,7 @@ def _check_isola(data: _Data) -> str:
 
     model = pd.DataFrame(
         {
-            "top": [0.0, 4000.0],
+            "depth": [0.0, 4000.0],
             "vp": [5000.0, 6200.0],
             "vs": [2900.0, 3600.0],
             "density": [2500.0, 2800.0],
@@ -841,11 +854,12 @@ def _check_isola(data: _Data) -> str:
         None,
         spool,
         store=store,
-        freqmin=0.02,
-        freqmax=0.15,
+        frequency_min=0.02,
+        frequency_max=0.15,
         window_length=90.0,
         trial_depths=depths,
-        time_shift=(-2.0, 2.0),
+        time_shift_min=-2.0,
+        time_shift_max=2.0,
         settings={"data_variance": 1e-12, "n_samples": 100, "n_bootstrap": 5},
     )
     mechanisms = out.focal_mechanisms
@@ -915,7 +929,9 @@ def _check_magnitudes(data: _Data) -> str:
     src = data.source
     wa = source.wood_anderson(src.waveforms)
     cat = source.local_magnitudes(src.catalog, src.inventory, wa)
-    found = cat.magnitudes.query("magnitude_type == 'ML'").set_index("event_id")["mag"]
+    found = cat.magnitudes.query("magnitude_type == 'ML'").set_index("event_id")[
+        "magnitude"
+    ]
     _expect(len(found) == len(src.truth), f"{len(found)} of {len(src.truth)} ML")
     ml = found.loc[src.truth["event_id"]].to_numpy()
     mw = src.truth["mw"].to_numpy()  # 2.5 and 3.5

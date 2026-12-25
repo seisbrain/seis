@@ -357,9 +357,9 @@ def test_travel_times_match_grid2time(run):
         ds.inventory,
         ds.model,
         settings={"projection": proj},
-        max_distance=130000.0,
-        min_depth=-1000.0,
-        max_depth=40000.0,
+        distance_max=130000.0,
+        depth_min=-1000.0,
+        depth_max=40000.0,
         angles=True,
     )
     new = by_station(new)
@@ -377,8 +377,9 @@ def test_travel_times_match_grid2time(run):
         assert x0 == pytest.approx(reference, abs=1.0)
         a = G.travel_time_and_angles(g, x, y, z)
         b = G.travel_time_and_angles(r, x, y, z)
-        assert np.all(np.isfinite(a["time"])) and np.all(np.isfinite(b["time"]))
-        rel.append(np.abs(a["time"] - b["time"]) / (1 + b["time"]))
+        ours, theirs = a["travel_time"], b["travel_time"]
+        assert np.all(np.isfinite(ours)) and np.all(np.isfinite(theirs))
+        rel.append(np.abs(ours - theirs) / (1 + theirs))
         dangle.append(np.abs(a["takeoff_angle"] - b["takeoff_angle"]))
     rel, dangle = np.concatenate(rel), np.concatenate(dangle)
     assert np.all(np.isfinite(dangle))
@@ -541,8 +542,8 @@ def test_both_apply_the_same_uncertainty_rule(tmp_path):
     cat[1].picks.append(Pick(phase_hint="P", waveform_id=here))
     table = channel_table(ds.inventory)
     first = table["station"] == here.station_code
-    old = table[first].assign(end_date=start.datetime, latitude=table["latitude"] + 1)
-    new = table.assign(start_date=table["start_date"].mask(first, start.datetime))
+    old = table[first].assign(time_max=start.datetime, latitude=table["latitude"] + 1)
+    new = table.assign(time_min=table["time_min"].mask(first, start.datetime))
     stations = pd.concat([old, new])
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

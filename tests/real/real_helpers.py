@@ -125,14 +125,14 @@ def named_stations(st: pd.DataFrame) -> pd.DataFrame:
 
 
 def constant_table(
-    max_distance: float = 150_000.0,
-    max_depth: float = 30_000.0,
+    distance_max: float = 150_000.0,
+    depth_max: float = 30_000.0,
     spacing: float = 1_000.0,
 ) -> pd.DataFrame:
     """The travel-time table (as `seis.taup.travel_time_table()`'s, with REAL's
     vertical slownesses) of straight rays at `VP` and `VS`."""
-    distance = np.arange(round(max_distance / spacing) + 1) * spacing
-    depth = np.arange(round(max_depth / spacing) + 1) * spacing
+    distance = np.arange(round(distance_max / spacing) + 1) * spacing
+    depth = np.arange(round(depth_max / spacing) + 1) * spacing
     z, x = (a.ravel() for a in np.meshgrid(depth, distance, indexing="ij"))
     r = np.hypot(x, z)
     node = {
@@ -149,7 +149,7 @@ def constant_table(
                 node
                 | {
                     "phase": phase,
-                    "time": r / v,
+                    "travel_time": r / v,
                     "ray_parameter": along / v,
                     "vertical_slowness": down / v,
                 }
@@ -164,7 +164,7 @@ def associate(st: pd.DataFrame, pk: pd.DataFrame, table: pd.DataFrame, **setting
     """What the binding gives with a travel-time table."""
     p, s = (table[table["phase"] == phase] for phase in ("P", "S"))
     columns = [p["distance"], p["depth"]]
-    for name in ("time", "ray_parameter", "vertical_slowness"):
+    for name in ("travel_time", "ray_parameter", "vertical_slowness"):
         columns += [p[name], s[name]]
     model = _real.TravelTimeTable(*(c.to_numpy(np.float64) for c in columns))
     settings = {"vp0": VP, "vs0": VS, **FAST, **settings}

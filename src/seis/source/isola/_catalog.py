@@ -33,14 +33,14 @@ COMPONENTS = "ZNE"
 ELEMENTS = ("Mrr", "Mtt", "Mpp", "Mrt", "Mrp", "Mtp")
 
 #: The columns of ``station_settings`` beyond network and station, and
-#: their defaults (None: the function's ``freqmin`` or ``freqmax``).
+#: their defaults (None: the function's ``frequency_min`` or ``frequency_max``).
 STATION_SETTINGS = {
     "use_z": True,
     "use_n": True,
     "use_e": True,
     "weight": 1.0,
-    "freqmin": None,
-    "freqmax": None,
+    "frequency_min": None,
+    "frequency_max": None,
 }
 
 #: Sub-sample misalignment (fraction of a sample) allowed between the
@@ -84,7 +84,7 @@ def check_station_settings(settings: pd.DataFrame | None) -> pd.DataFrame | None
                     f"station_settings.{name}: must be True or False, got {use!r}"
                 )
         out[name] = np.array(flags, dtype=bool)
-    for name in ("weight", "freqmin", "freqmax"):
+    for name in ("weight", "frequency_min", "frequency_max"):
         out[name] = floats(out[name], f"station_settings.{name}")
     w = out["weight"].to_numpy()
     if not np.all(np.isfinite(w) & (w >= 0)):
@@ -142,8 +142,8 @@ class Records:
     noise: np.ndarray | None
     offset: np.ndarray
     weights: np.ndarray
-    freqmin: np.ndarray
-    freqmax: np.ndarray
+    frequency_min: np.ndarray
+    frequency_max: np.ndarray
     start: np.ndarray
     channels: list[tuple[str, str, str, str]]
     sampling_rate: float
@@ -237,8 +237,8 @@ def records(
     settings: pd.DataFrame | None,
     *,
     window_length: float,
-    freqmin: float,
-    freqmax: float,
+    frequency_min: float,
+    frequency_max: float,
     noise_length: float | None,
     datum: float | None,
     receiver_depth: float | None,
@@ -365,8 +365,8 @@ def records(
     table["top"] = top
     table["receiver_depth"] = depth
     weights = np.ones((len(table), 3))
-    fmin = np.full(len(table), float(freqmin))
-    fmax = np.full(len(table), float(freqmax))
+    fmin = np.full(len(table), float(frequency_min))
+    fmax = np.full(len(table), float(frequency_max))
     if settings is not None:
         s = settings.set_index(["network", "station"]).loc[
             list(zip(table["network"], table["station"], strict=True))
@@ -375,16 +375,16 @@ def records(
             s[["use_z", "use_n", "use_e"]].to_numpy(dtype=np.float64)
             * s["weight"].to_numpy()[:, None]
         )
-        fmin = np.where(s["freqmin"].isna(), fmin, s["freqmin"].to_numpy())
-        fmax = np.where(s["freqmax"].isna(), fmax, s["freqmax"].to_numpy())
+        fmin = np.where(s["frequency_min"].isna(), fmin, s["frequency_min"].to_numpy())
+        fmax = np.where(s["frequency_max"].isna(), fmax, s["frequency_max"].to_numpy())
     return Records(
         stations=table,
         data=np.ascontiguousarray(samples[..., before:]),
         noise=samples[..., :before] if before else None,
         offset=np.array(offset),
         weights=np.ascontiguousarray(weights),
-        freqmin=np.ascontiguousarray(fmin, dtype=np.float64),
-        freqmax=np.ascontiguousarray(fmax, dtype=np.float64),
+        frequency_min=np.ascontiguousarray(fmin, dtype=np.float64),
+        frequency_max=np.ascontiguousarray(fmax, dtype=np.float64),
         start=np.asarray(start, dtype=np.float64),
         channels=list(zip(*lanes.codes(used).values(), strict=True)),
         sampling_rate=float(rate),

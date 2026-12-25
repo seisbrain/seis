@@ -58,7 +58,7 @@ $$
 
 where $\rho$ is `ratio` and $q$ is `quiet` (in the data's units); each mean is 0 until its window fits in the trace, and $c_i$ is NaN for $i < n_l$.
 
-**Triggers.** A trigger switches on at the first sample where $c_i \ge c_\mathrm{on}$ and off at the last sample before $c_i < c_\mathrm{off}$, with $c_\mathrm{off} \le c_\mathrm{on}$ (`on`, `off`; NaN is below both), as ObsPy's `trigger_onset`. The pick is the on sample.
+**Triggers.** A trigger switches on at the first sample where $c_i \ge c_\mathrm{on}$ and off at the last sample before $c_i < c_\mathrm{off}$, with $c_\mathrm{off} \le c_\mathrm{on}$ (`trigger_threshold`, `detrigger_threshold`; NaN is below both), as ObsPy's `trigger_onset`. The pick is the on sample.
 
 ### FilterPicker
 
@@ -223,7 +223,7 @@ The full list, with the original locations and tests, is in [PORTING.md](https:/
 | `max_length` (s) | `max_len` (samples); `max_len_delete` is not ported |
 | `max_down`, `min_up`, `noise_length`, `amplitude_window` (s) | `pk_baer`'s `tdownmax`, `tupevent`, `preset_len`, `p_dur` (samples) |
 | `trigger_threshold`, `update_threshold` (Baer) | `thr1`, `thr2` |
-| `freqmin`, `freqmax` | `ar_pick`'s `f1`, `f2` |
+| `frequency_min`, `frequency_max` | `ar_pick`'s `f1`, `f2` |
 | `p_lta`, `p_sta`, `s_lta`, `s_sta` | `lta_p`, `sta_p`, `lta_s`, `sta_s` |
 | `p_order`, `s_order`, `p_window`, `s_window` | `m_p`, `m_s`, `l_p`, `l_s` |
 

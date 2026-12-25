@@ -37,7 +37,7 @@ import numpy as np
 from seis import dvv, examples
 n, method, params = int(sys.argv[1]), sys.argv[2], json.loads(sys.argv[3])
 params = {k: (np.inf if v == "inf" else v) for k, v in params.items()}
-ref, cur = examples.make_dvv_pair(dvv=np.linspace(-0.01, 0.01, n), noise=0.2,
+ref, cur = examples.make_dvv_pair(dvv=np.linspace(-0.01, 0.01, n), noise_level=0.2,
                                  duration=199.95, seed=1)
 ref, cur = (w.select(lag_time=(0, None)) for w in (ref, cur))
 settings = {k: params.pop(k) for k in list(params) if k in dvv.SETTINGS}
@@ -45,7 +45,7 @@ f = getattr(dvv, method)
 best = np.inf
 for _ in range(3):
     t0 = time.perf_counter()
-    f(ref, cur, lag_window=(20.0, 180.0), **params, settings=settings)
+    f(ref, cur, lag_min=20.0, lag_max=180.0, **params, settings=settings)
     best = min(best, time.perf_counter() - t0)
 print(best)
 """
@@ -72,7 +72,7 @@ def main():
     if len(sys.argv) > 1:
         N = int(sys.argv[1])
     reference, current = examples.make_dvv_pair(
-        dvv=np.linspace(-0.01, 0.01, N), noise=0.2, duration=199.95, seed=1
+        dvv=np.linspace(-0.01, 0.01, N), noise_level=0.2, duration=199.95, seed=1
     )
     after = (0, None)  # the positive lags
     r = reference.select(lag_time=after).data[0]

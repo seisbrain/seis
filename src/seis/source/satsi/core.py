@@ -252,8 +252,8 @@ def stress_field(
         One row per group with mechanisms. ``group`` is the label, or the
         number of the cell. For a grid, the directions that are divided
         follow: ``latitude`` and ``longitude`` of the centre of the cell,
-        ``min_depth`` and ``max_depth`` (infinite for the open layers),
-        ``start_time`` and ``end_time`` (NaT for the open ones). Then the
+        ``depth_min`` and ``depth_max`` (infinite for the open layers),
+        ``time_min`` and ``time_max`` (NaT for the open ones). Then the
         values of `stress_tensor()` for each group, with the tensor in the
         columns ``tensor_rr``, ``tensor_tt``, ``tensor_pp``, ``tensor_rt``,
         ``tensor_rp`` and ``tensor_tp``. ``misfit_angle``,

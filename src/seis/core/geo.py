@@ -15,13 +15,13 @@ from seis.citations import cite
 EARTH_RADIUS = 6371000.0
 
 
-def wrap_longitude(lon):
+def wrap_longitude(longitude):
     """
     Longitudes wrapped into [-180, 180) degrees (a float for a scalar, an
     array otherwise); values already in range are returned unchanged (bit
     for bit), NaN stays NaN.
     """
-    lon = np.asarray(lon, dtype=np.float64)
+    lon = np.asarray(longitude, dtype=np.float64)
     inside = (lon >= -180.0) & (lon < 180.0)
     wrapped = np.mod(lon + 180.0, 360.0)
     # A value a rounding error below -180 (mod 360) gives exactly 360.
@@ -77,12 +77,12 @@ def gps2dist_azimuth(lat1, lon1, lat2, lon2) -> tuple[np.ndarray, ...]:
     return tuple(out.reshape(shape) for out in common.wgs84_inverse(*arrays))
 
 
-def ecef(lat, lon, depth) -> np.ndarray:
+def ecef(latitude, longitude, depth) -> np.ndarray:
     """
     Cartesian coordinates (m, shape ``(n, 3)``) of points at a latitude,
     longitude (degrees) and depth (m below the sphere of `EARTH_RADIUS`).
     """
-    p, lam = np.radians(lat), np.radians(lon)
+    p, lam = np.radians(latitude), np.radians(longitude)
     r = EARTH_RADIUS - np.asarray(depth, dtype=np.float64)
     return np.column_stack(
         [r * np.cos(p) * np.cos(lam), r * np.cos(p) * np.sin(lam), r * np.sin(p)]

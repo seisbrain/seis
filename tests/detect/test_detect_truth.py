@@ -42,7 +42,7 @@ def test_false_alarms(kind, fitted, theory):
     made = dh.make(ex.catalog, records, min_cc=0.3)
     rng, rate, days = np.random.default_rng(1), 50.0, 3
     ready = [
-        dh.thresholds(made, noise, rate)
+        detect.set_thresholds(made, noise, false_alarm_rate=rate)
         for noise in (dh.noise_records(rng, kind, STATIONS), None)
     ]
     found = [[], []]
@@ -75,7 +75,9 @@ def test_false_alarms_with_a_channel_filled():
     noise = [noisy * dh.noise(rng, "white", dh.DAY) for _ in range(days + 1)]
     counts = []
     for first in (noise[0], np.nan_to_num(lost) * noise[0]):
-        ready = dh.thresholds(made, dh.patch(first, "S000"), rate)
+        ready = detect.set_thresholds(
+            made, dh.patch(first, "S000"), false_alarm_rate=rate
+        )
         found = [
             detect.scan(dh.patch(lost * x, "S000"), ready, fill_value=0.0)
             for x in noise[1:]
@@ -119,11 +121,13 @@ def test_smaller_events_than_one_template_and_an_energy_trigger():
     of its own."""
     rate, sizes = 20.0, []
     for seed in range(3):
-        ex = examples.make_swarm(8, 200, 1, duration=6 * 3600.0, noise=3e-7, seed=seed)
+        ex = examples.make_swarm(
+            8, 200, 1, duration=6 * 3600.0, noise_level=3e-7, seed=seed
+        )
         records, truth = dh.filtered(ex.waveforms), ex.truth
         arrival = dh.arrivals(ex)["S000"]
         quiet = dh.filtered(
-            examples.make_swarm(1, 0, 1, duration=86400.0, noise=3e-7).waveforms
+            examples.make_swarm(1, 0, 1, duration=86400.0, noise_level=3e-7).waveforms
         )
         hidden = ~truth["known"].to_numpy()
 
@@ -138,7 +142,7 @@ def test_smaller_events_than_one_template_and_an_energy_trigger():
         first = ex.catalog.select(ex.catalog.events["event_id"][:1])
         for catalog in (ex.catalog, first):
             made = dh.make(catalog, records, min_cc=0.5)
-            made = dh.thresholds(made, quiet, rate)
+            made = detect.set_thresholds(made, quiet, false_alarm_rate=rate)
             sizes.append(size(detect.scan(records, made)["time"]))
         noise = np.concatenate([stalta(p.data) for p in quiet])
         largest = noise[: len(noise) // 200 * 200].reshape(-1, 200).max(axis=1)
@@ -160,10 +164,10 @@ def test_events_of_a_swarm(min_cc):
     times, picks and magnitudes are as far off as they say."""
     ex, records, detectors = dh.swarm(min_cc, n_hidden=40, seed=3)
     before = dh.filtered(examples.make_swarm(1, 0).waveforms)
-    detectors = dh.thresholds(detectors, before)
+    detectors = detect.set_thresholds(detectors, before)
     truth = ex.truth
     detections = detect.scan(records, detectors)
-    catalog = detect.associate(detections, detectors, min_stations=3)
+    catalog = detect.associate(detections, ex.catalog, min_stations=3)
     assert (
         catalog.events["event_id"][:8].tolist()
         == ex.catalog.events["event_id"].tolist()
@@ -181,8 +185,8 @@ def test_events_of_a_swarm(min_cc):
     assert off.std() < 0.05 and abs(off.mean()) < 0.03
 
     magnitudes = new.magnitudes.set_index("event_id").loc[origins["event_id"]]
-    z = (magnitudes["mag"].to_numpy() - true["magnitude"]) / magnitudes[
-        "mag_uncertainty"
+    z = (magnitudes["magnitude"].to_numpy() - true["magnitude"]) / magnitudes[
+        "magnitude_uncertainty"
     ].to_numpy()
     assert (magnitudes["magnitude_type"] == "ML").all()
     assert 0.5 < np.sqrt((z**2).mean()) < 1.4
@@ -209,7 +213,7 @@ def test_events_of_a_swarm(min_cc):
 
 def test_overlapping_events():
     """Two events 3 s apart in windows of 9 s, one three times as large."""
-    ex, records, detectors = dh.swarm(n_hidden=0, n_stations=2, noise=2e-8)
+    ex, records, detectors = dh.swarm(n_hidden=0, n_stations=2, noise_level=2e-8)
     station = dh.arrivals(ex)["S000"]
     known = ex.catalog.events["event_id"].tolist()
     whole = records[0]
@@ -238,7 +242,7 @@ def test_a_magnitude_after_another_event():
     other -= (other * event).sum() / (event**2).sum() * event
     half = (event + other * np.linalg.norm(event) / np.linalg.norm(other)) / 2**0.5
     quiet = dh.patch(1e-7 * rng.standard_normal((3, 4 * 144000)), "S000")
-    detectors = dh.thresholds(detectors, quiet)
+    detectors = detect.set_thresholds(detectors, quiet)
     data, sizes = 1e-7 * rng.standard_normal((3, n * every)), np.array([1.0, 0.5])
     for at in range(3600, n * every, every):
         for begin, size in zip((at, at + 400), sizes, strict=True):
@@ -246,7 +250,7 @@ def test_a_magnitude_after_another_event():
     found = detect.scan(dh.patch(data, "S000"), detectors)
     assert len(found) == 2 * n
     off = found["magnitude"].to_numpy().reshape(n, 2) - np.log10(sizes)
-    off -= ex.catalog.magnitudes["mag"].iloc[0]
+    off -= ex.catalog.magnitudes["magnitude"].iloc[0]
     assert off.mean(axis=0) == pytest.approx([0.0, 0.0], abs=0.01)
 
 
@@ -259,7 +263,7 @@ def test_the_uncertainty_of_one_magnitude_in_noise(kind, size):
     not that of the windows before. In coloured noise it changes by more; noise that
     doubles within an hour changes no more than other noise from one window to the
     next."""
-    ex = examples.make_swarm(1, 0, 1, duration=180.0, noise=1e-12)
+    ex = examples.make_swarm(1, 0, 1, duration=180.0, noise_level=1e-12)
     detectors = dh.make(ex.catalog, ex.waveforms)
     event = detectors.waveforms[0][0][::-1]
     rng, n, every = np.random.default_rng(42), 300, 1200
@@ -272,13 +276,15 @@ def test_the_uncertainty_of_one_magnitude_in_noise(kind, size):
             x *= 2.0 ** (np.arange(count) / 144000)
         return 1e-7 * x / x[:, :every].std()
 
-    detectors = dh.thresholds(detectors, dh.patch(noise(4 * 144000), "S000"))
+    detectors = detect.set_thresholds(detectors, dh.patch(noise(4 * 144000), "S000"))
     data = noise(n * every)
     for at in range(480, n * every, every):
         data[:, at : at + 360] += size * event
     found = detect.scan(dh.patch(data, "S000"), detectors)
     assert len(found) == n
-    off = found["magnitude"] - ex.catalog.magnitudes["mag"].iloc[0] - np.log10(size)
+    off = (
+        found["magnitude"] - ex.catalog.magnitudes["magnitude"].iloc[0] - np.log10(size)
+    )
     z = off / found["magnitude_uncertainty"]
     assert np.sqrt((z**2).mean()) == pytest.approx(1.0, rel=0.25)
 
@@ -288,7 +294,10 @@ def test_a_known_event_in_noise():
     the energy of the window: magnitudes from all of it would be 0.15 too small."""
     ex, _, event = one_event()
     rng, at, day = np.random.default_rng(42), 4000, pd.Timedelta(days=1)
-    pick, known = ex.catalog.picks["time"].iloc[0], ex.catalog.magnitudes["mag"].iloc[0]
+    pick, known = (
+        ex.catalog.picks["time"].iloc[0],
+        ex.catalog.magnitudes["magnitude"].iloc[0],
+    )
     weak = event / np.linalg.norm(event) * 1e-7 * event.size**0.5
     still = 1e-7 * rng.standard_normal((3, 8000))
 

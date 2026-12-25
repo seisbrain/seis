@@ -77,7 +77,7 @@ These comparisons run `compat.OctoAssociator`, which takes all of PyOcto's param
 - A station is a network and station code, so that two sensors of a station (location codes) count as one in the minima. PyOcto counts the station ids it is given, and its `inventory_to_df` gives one for each location code, which `compat` keeps.
 - Projections do not apply datum transformations: pyproj shifts WGS84 coordinates to a CRS on another datum, seis projects them as given.
 - `min_s_picks` is 0 and not 3, and there is no minimum of stations with both phases (`n_p_and_s_picks`, 3): PyOcto's defaults find nothing in P picks alone. With picks of PhaseNet the change found the same catalogued earthquakes as before: 29 of 34 in 70 minutes at Ridgecrest, with 169 events in all instead of 166, and 58 of 61 in 4 hours at La Habra, with 135 before and after.
-- The volume searched is `margin` around the stations' box and `min_depth` to `max_depth`, not limits in projected coordinates.
+- The volume searched is `margin` around the stations' box and `depth_min` to `depth_max`, not limits in projected coordinates.
 
 The full list, with the original locations and tests, is in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-octo/PORTING.md).
 

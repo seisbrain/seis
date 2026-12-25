@@ -797,26 +797,26 @@ def _count(name: str, reach: float, spacing: float) -> int:
 
 
 def _axes(
-    max_distance, max_depth, spacing: float, radius: float, tops=(0.0, 0.0)
+    distance_max, depth_max, spacing: float, radius: float, tops=(0.0, 0.0)
 ) -> tuple[np.ndarray, np.ndarray]:
     """The distance and depth axes of a table (m; the depths below the
     model's top, which is from ``tops[0]`` to ``tops[1]`` m above sea level,
-    down to ``max_depth`` m below sea level under every top), checked before
+    down to ``depth_max`` m below sea level under every top), checked before
     they are made."""
-    nx = _count("max_distance", positive("max_distance", max_distance), spacing)
+    nx = _count("distance_max", positive("distance_max", distance_max), spacing)
     if (nx - 1) * spacing > math.pi * radius:
         raise ValueError(
             f"the distance axis reaches {(nx - 1) * spacing:g} m, past the antipode "
             f"({math.pi * radius:g} m along the model's surface), where distances "
-            "wrap: give a smaller max_distance"
+            "wrap: give a smaller distance_max"
         )
-    bottom = positive("max_depth", max_depth)
+    bottom = positive("depth_max", depth_max)
     if not bottom + tops[0] > 0:
         raise ValueError(
-            f"max_depth ({bottom:g} m below sea level) is above the model's top "
+            f"depth_max ({bottom:g} m below sea level) is above the model's top "
             f"({-tops[0]:g} m below sea level)"
         )
-    nz = _count("max_depth", bottom + tops[1], spacing)
+    nz = _count("depth_max", bottom + tops[1], spacing)
     if nx * nz > _MAX_QUERIES:
         raise ValueError(
             f"a table of {nx} distances and {nz} depths has more than "
@@ -847,8 +847,8 @@ def travel_time_table(
     *,
     phases: Sequence[str] = ("P", "S"),
     grid_spacing: float = 1000.0,
-    max_distance: float = 300_000.0,
-    max_depth: float = 100_000.0,
+    distance_max: float = 300_000.0,
+    depth_max: float = 100_000.0,
     receiver_depth: float = 0.0,
 ) -> pd.DataFrame:
     """
@@ -865,9 +865,9 @@ def travel_time_table(
         ``P``, ``Pn``, ...) and of any S wave.
     grid_spacing : float, default 1000.0
         Spacing (m) of the distances and depths.
-    max_distance : float, default 300000.0
+    distance_max : float, default 300000.0
         Largest distance (m along the model's surface).
-    max_depth : float, default 100000.0
+    depth_max : float, default 100000.0
         Largest source depth (m below the model's surface).
     receiver_depth : float, default 0.0
         Depth of the receiver (m below the model's surface).
@@ -876,7 +876,7 @@ def travel_time_table(
     -------
     pandas.DataFrame
         A row for each node: ``phase``, ``depth`` of the source and
-        ``distance`` (m), ``time`` (s), ``ray_parameter`` (s/m),
+        ``distance`` (m), ``travel_time`` (s), ``ray_parameter`` (s/m),
         ``takeoff_angle`` (degrees from the downward vertical) and
         ``incidence_angle`` (degrees from the vertical at the receiver), NaN
         where nothing arrives.
@@ -886,7 +886,7 @@ def travel_time_table(
     ```python
     from seis import taup
 
-    table = taup.travel_time_table("ak135", max_distance=200000.0, max_depth=40000.0)
+    table = taup.travel_time_table("ak135", distance_max=200000.0, depth_max=40000.0)
     table.query("phase == 'P' and depth == 10000")  # times by distance
     ```
 
@@ -895,11 +895,12 @@ def travel_time_table(
     tm = _model(velocity_model)
     labels = _first_phases(phases)
     spacing = positive("grid_spacing", grid_spacing)
-    distance, depth = _axes(max_distance, max_depth, spacing, tm.radius)
+    distance, depth = _axes(distance_max, depth_max, spacing, tm.radius)
     rd = float(receiver_depth)
     skipped: list = []
     values = _table(tm, labels, distance, depth, rd, skipped)
     _warn_skipped(skipped)
+    values = {"travel_time": values.pop("time"), **values}
     table = _nodes(labels, depth, distance)
     table = table.assign(**{k: v.swapaxes(1, 2).ravel() for k, v in values.items()})
     table.attrs = {"model": tm.name, "spacing": spacing, "receiver_depth": rd}
@@ -935,8 +936,8 @@ def travel_time_grids(
     projection=None,
     phases: Sequence[str] = ("P", "S"),
     grid_spacing: float = 1000.0,
-    max_distance: float = 300_000.0,
-    max_depth: float = 100_000.0,
+    distance_max: float = 300_000.0,
+    depth_max: float = 100_000.0,
     datum: float | None = None,
 ) -> Spool:
     """
@@ -959,9 +960,9 @@ def travel_time_grids(
         `travel_time_table()`.
     grid_spacing : float, default 1000.0
         Spacing (m) of the distances and depths.
-    max_distance : float, default 300000.0
+    distance_max : float, default 300000.0
         Largest distance (m) from a station.
-    max_depth : float, default 100000.0
+    depth_max : float, default 100000.0
         Largest depth (m below sea level).
     datum : float, optional
         Elevation of the model's surface (m above sea level), at or above
@@ -980,7 +981,7 @@ def travel_time_grids(
     from seis import examples, taup
 
     ex = examples.load()
-    grids = taup.travel_time_grids(ex.inventory, ex.model, max_depth=40000.0)
+    grids = taup.travel_time_grids(ex.inventory, ex.model, depth_max=40000.0)
     ```
 
     More in the [TauP guide](../user-guide/taup.qmd#tables).
@@ -993,7 +994,7 @@ def travel_time_grids(
         raise ValueError("no stations")
     lat, lon, top, z = (np.array(v) for v in zip(*rows.values(), strict=True))
     distance, depth = _axes(
-        max_distance, max_depth, spacing, tm.radius, (top.min(), top.max())
+        distance_max, depth_max, spacing, tm.radius, (top.min(), top.max())
     )
     if projection is None:
         projection = _centre_projection(lat, lon)
@@ -1014,7 +1015,7 @@ def travel_time_grids(
                 tables[zi][k],
                 grid_type="TIME2D",
                 origin=(0.0, float(z0i)),
-                spacing=(spacing, spacing),
+                grid_spacing=(spacing, spacing),
                 projection=projection,
                 x0=0.0,
                 dx=spacing,

@@ -83,7 +83,7 @@ def test_threshold(data):
     noise = dh.noise_records(rng, "white", ["S000"])
     here = detectors.table["station"] == "S000"
     with pytest.warns(UserWarning, match="thresholds of theory"):
-        ready = dh.thresholds(detectors, noise)
+        ready = detect.set_thresholds(detectors, noise)
     c = dh.statistic(noise[0].data[::-1], detectors.bases[0])
     a, b, _, _ = stats.beta.fit(c[::7], floc=0, fscale=1)
     detex = stats.beta.isf(1e-12, a, b)

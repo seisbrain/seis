@@ -20,6 +20,7 @@ import numpy as np
 import pandas as pd
 
 from seis.citations import cite
+from seis.core._params import compiled_names
 from seis.core.velocity import _check_density, _check_metres
 from seis.greens._engine import axis, rate_groups
 from seis.greens._store import FORCE_COMPONENTS, MOMENT_COMPONENTS, Store, layered_block
@@ -30,7 +31,7 @@ __all__ = ["compute"]
 #: triangle-weighted means (stores without a version hold interval means).
 ENGINE_VERSION = "2"
 
-#: The ``max_frequency`` of a block as a fraction of its sampling rate: the
+#: The ``frequency_max`` of a block as a fraction of its sampling rate: the
 #: triangle-weighted mean of a sample attenuates it by 3.2% on average.
 MAX_FREQUENCY_FRACTION = 0.1
 
@@ -40,10 +41,11 @@ LEAD_SAMPLES = 2
 
 
 @cite("aki2002")
+@compiled_names(vp="velocity_p", vs="velocity_s")
 def compute(
     *,
-    vp: float,
-    vs: float,
+    velocity_p: float,
+    velocity_s: float,
     density: float,
     source_depths,
     distances,
@@ -58,8 +60,8 @@ def compute(
 
     Parameters
     ----------
-    vp, vs : float
-        P and S velocities (m/s); vp must exceed vs·√(4/3).
+    velocity_p, velocity_s : float
+        P and S velocities (m/s); the first must exceed the second times √(4/3).
     density : float
         Density (kg/m³).
     source_depths, distances : array_like of float
@@ -85,7 +87,7 @@ def compute(
     -------
     seis.greens.Store
         One block per sampling rate and duration, its model one row
-        (``top`` -inf, Q infinite).
+        (``depth`` -inf, Q infinite).
 
     Raises
     ------
@@ -99,7 +101,7 @@ def compute(
     from seis import greens
 
     store = greens.wholespace.compute(
-        vp=6000.0, vs=3464.0, density=2700.0,
+        velocity_p=6000.0, velocity_s=3464.0, density=2700.0,
         source_depths=[4000.0, 5000.0], distances=[0.0, 1000.0, 2000.0],
         sampling_rate=100.0,
     )
@@ -109,8 +111,8 @@ def compute(
     """
     from seis._seis import greens as _greens
 
-    vp, vs, density = float(vp), float(vs), float(density)
-    _check_metres(np.array(vp), "vp")
+    vp, vs, density = float(velocity_p), float(velocity_s), float(density)
+    _check_metres(np.array(vp), "velocity_p")
     _check_density(np.array(density))
     d = axis(distances, "distances")
     sd = axis(source_depths, "source_depths")
@@ -139,21 +141,21 @@ def compute(
                 dt=dt,
                 t0=out["t0"],
                 static=out["static"],
-                max_frequency=MAX_FREQUENCY_FRACTION * rate,
+                frequency_max=MAX_FREQUENCY_FRACTION * rate,
                 lead=lead,
             )
         )
         groups.append(
             {"distances": near.tolist(), "sampling_rate": rate, "duration": dur}
         )
-    medium = {"vp": vp, "vs": vs, "density": density}
     model = pd.DataFrame(
-        {"top": [-math.inf], **{k: [v] for k, v in medium.items()}}
+        {"depth": [-math.inf], "vp": [vp], "vs": [vs], "density": [density]}
         | {"qp": [math.inf], "qs": [math.inf]}
     )
+    medium = {"velocity_p": vp, "velocity_s": vs, "density": density}
     return Store(
         blocks,
-        model=model,
+        velocity_model=model,
         engine="wholespace",
         engine_version=ENGINE_VERSION,
         parameters=medium | {"lead": lead, "blocks": groups},

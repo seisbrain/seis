@@ -241,7 +241,8 @@ def read_greens(path) -> Store:
     ImportError
         If zarr is not installed.
     ValueError
-        If ``path`` is not a store of the conventions `CONVENTIONS`.
+        If ``path`` is not a store, or one of another version of seis: compute
+        that again.
     """
     zarr = _zarr()
     # Absolute: blocks open later, whatever the working directory is then.
@@ -253,9 +254,13 @@ def read_greens(path) -> Store:
     except Exception as e:  # (zarr raises several kinds on bad stores)
         raise ValueError(f"{path}: not a zarr store: {e}") from e
     attrs = dict(root.attrs)
-    if attrs.get("conventions") != CONVENTIONS:
+    held = str(attrs.get("conventions"))
+    if not held.startswith("seis-greens-"):
+        raise ValueError(f"{path}: not a Green's-function store")
+    if held != CONVENTIONS:
         raise ValueError(
-            f"{path}: not a Green's-function store of conventions {CONVENTIONS!r}"
+            f"{path}: a Green's-function store of another version of seis, with "
+            f"other names ({held}, not {CONVENTIONS}): compute it again"
         )
     model = pd.DataFrame({c: _column(root, "model", c) for c in MODEL_COLUMNS})
     columns = {}

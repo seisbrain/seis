@@ -63,7 +63,7 @@ def same(got, want):
             and np.array_equal(a.get_array("time"), b.get_array("time"))
             for a, b in zip(got, want, strict=True)
         )
-    values = ["station", "phase_hint", "time", "start_time", "end_time", "probability"]
+    values = ["station", "phase_hint", "time", "time_min", "time_max", "probability"]
     return len(want) > 0 and got[values].equals(want[values])
 
 

@@ -178,9 +178,9 @@ def pairs_of(patches) -> dict[tuple[str, str], list[tuple]]:
     """The finite correlations of each pair in ``patches``, with the first and
     the last sample they are of, in the order of time."""
     found: dict = {}
-    for patch in sorted(patches, key=lambda p: p.coords["starttime"].values):
+    for patch in sorted(patches, key=lambda p: p.coords["time_min"].values):
         a, b = (patch.get_array(n).tolist() for n in ("seed_id", "source_seed_id"))
-        dates = [patch.coords[n].values for n in ("starttime", "endtime")]
+        dates = [patch.coords[n].values for n in ("time_min", "time_max")]
         for i, one in enumerate(a):
             for j, other in enumerate(b):
                 if np.isfinite(patch.data[i, :, j]).all():
@@ -195,7 +195,7 @@ def check(stack, patches) -> None:
     assert stack.dims == ("seed_id", "lag_time", "source_seed_id")
     a, b = (stack.get_array(n).tolist() for n in ("seed_id", "source_seed_id"))
     count, start, end = (
-        stack.get_array(n) for n in ("n_windows", "starttime", "endtime")
+        stack.get_array(n) for n in ("n_windows", "time_min", "time_max")
     )
     held = set()
     for i, one in enumerate(a):
@@ -309,7 +309,7 @@ class TestStack:
         want = {}
         for n in range(24):
             first = START + n * (step or length) * HOUR
-            starts = [p.coords["starttime"].values for p in windows]
+            starts = [p.coords["time_min"].values for p in windows]
             held = [
                 patch
                 for patch, start in zip(windows, starts, strict=True)
@@ -327,7 +327,7 @@ class TestStack:
         stacks = wf.stack(
             seis.Spool(hours).correlate(seed_id=None), window_length=4 * 3600
         )
-        starts = [stack.get_array("starttime")[0, 0] for stack in stacks]
+        starts = [stack.get_array("time_min")[0, 0] for stack in stacks]
         assert starts == [START + 3 * HOUR, START + 4 * HOUR]
 
     def test_stacks_of_stacks(self, windows):
@@ -336,7 +336,7 @@ class TestStack:
         parts = wf.stack(windows, window_length=3 * 3600)
         (again,) = wf.stack(parts)
         np.testing.assert_allclose(again.data, whole.data, atol=1e-5)
-        for name in ("n_windows", "starttime", "endtime"):
+        for name in ("n_windows", "time_min", "time_max"):
             np.testing.assert_array_equal(again.get_array(name), whole.get_array(name))
         with pytest.raises(
             ValueError, match=r"^window_length: .* got a stack in correlations\[0\]$"
@@ -352,7 +352,7 @@ class TestStack:
         (stack,), (whole,) = wf.stack(parts), wf.stack(windows)
         assert stack.dims == turn
         np.testing.assert_allclose(stack.data, whole.data.transpose(2, 1, 0), atol=1e-5)
-        for name in ("n_windows", "starttime", "endtime"):
+        for name in ("n_windows", "time_min", "time_max"):
             np.testing.assert_array_equal(
                 stack.get_array(name), whole.get_array(name).T
             )
@@ -367,7 +367,7 @@ class TestStack:
         (text,) = texts(said)
         assert " in 1 of 3 periods, first from 2024-01-01T00:00:00 on: " in text
         assert [part.get_array("n_windows").item() for part in parts] == [0, 1, 1]
-        assert np.isnat(parts[0].get_array("starttime")).all()
+        assert np.isnat(parts[0].get_array("time_min")).all()
         (stack,), (want,) = wf.stack(parts), wf.stack(lags)
         np.testing.assert_allclose(stack.data, want.data)
         assert stack.get_array("n_windows").item() == 2
@@ -400,12 +400,12 @@ class TestStack:
             seis.Patch(p.data, coords, ("channel", "time")).correlate(channel=1)
             for p in noise(2)
         ]
-        assert "starttime" not in lags[0].coords
+        assert "time_min" not in lags[0].coords
         (stack,) = wf.stack(lags)
         np.testing.assert_allclose(stack.data, (lags[0].data + lags[1].data) / 2)
-        assert "starttime" not in stack.coords
+        assert "time_min" not in stack.coords
         assert (stack.get_array("n_windows") == 2).all()
-        with pytest.raises(ValueError, match=r"^window_length: .* no starttime"):
+        with pytest.raises(ValueError, match=r"^window_length: .* no time_min"):
             wf.stack(lags, window_length=10)
 
     def test_refused(self, windows):
@@ -498,9 +498,11 @@ class TestFromRecords:
         np.testing.assert_array_equal(back.data, stack.data)
         # which dv/v and dispersion take as they are
         a = stack.select(source_seed_id="XX.A..HHZ", seed_id="XX.B..HHZ")
-        table = dvv.stretching(a, a, lag_window=(8.0, 18.0), freqmin=0.1, freqmax=1.0)
+        table = dvv.stretching(
+            a, a, lag_min=8.0, lag_max=18.0, frequency_min=0.1, frequency_max=1.0
+        )
         assert table["seed_id"].tolist() == ["XX.B..HHZ"]
-        assert table["starttime"].tolist() == [START.astype("M8[us]").item()]
+        assert table["time_min"].tolist() == [START.astype("M8[us]").item()]
         assert abs(table["dvv"][0]) < 1e-6
         one = stack.select(source_seed_id="XX.A..HHZ")
         curves = surface.measure_dispersion(
@@ -573,8 +575,8 @@ def test_obspys_lags(normalize):
     np.testing.assert_allclose(out.data[1, :, 0], want, atol=1e-9)
     lags = out.get_array("lag_time") / SECOND
     np.testing.assert_allclose(lags, np.arange(-30, 31) * 0.1)
-    assert out.coords["starttime"].values == START
-    assert out.coords["endtime"].values == patch.get_array("time")[-1]
+    assert out.coords["time_min"].values == START
+    assert out.coords["time_max"].values == patch.get_array("time")[-1]
 
 
 def test_nothing_is_read_before():

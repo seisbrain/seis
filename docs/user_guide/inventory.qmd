@@ -30,7 +30,7 @@ The file may be compressed (`.gz`, `.bz2`, `.xz`, `.zst`), and `bytes` or a bina
 `stations` and `channels` are pandas tables:
 
 ```{python}
-inv.channels[["network", "station", "channel", "latitude", "sampling_rate", "start_date"]].head()
+inv.channels[["network", "station", "channel", "latitude", "sampling_rate", "time_min"]].head()
 ```
 
 ## Select stations and channels
@@ -39,10 +39,10 @@ inv.channels[["network", "station", "channel", "latitude", "sampling_rate", "sta
 
 ```{python}
 part = inv.select(network="BW", channel="EH?", time="2009-08-24")
-part.channels[["station", "channel", "start_date", "end_date"]]
+part.channels[["station", "channel", "time_min", "time_max"]]
 ```
 
-A time also selects by `starttime` and `endtime`, a place by `minlatitude`, `maxlatitude`, `minlongitude` and `maxlongitude`. For anything else select in the tables with pandas.
+`time=(a, b)` keeps the epochs that have a part between two times. A place goes by `latitude=(a, b)` and `longitude=(a, b)`, with None for an open end. For anything else select in the tables with pandas.
 
 ```{python}
 part.get_coordinates("BW.RJOB..EHZ")
@@ -65,8 +65,8 @@ picks = pd.DataFrame({
 
 def running(epochs):
     """The rows of `epochs` whose channel ran at their time."""
-    began = epochs["start_date"].isna() | (epochs["start_date"] <= epochs["time"])
-    return epochs[began & ~(epochs["end_date"] <= epochs["time"])]
+    began = epochs["time_min"].isna() | (epochs["time_min"] <= epochs["time"])
+    return epochs[began & ~(epochs["time_max"] <= epochs["time"])]
 
 
 picked = running(picks.merge(inv.channels, on=["network", "station", "location", "channel"]))

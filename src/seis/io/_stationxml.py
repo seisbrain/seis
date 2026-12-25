@@ -87,7 +87,7 @@ def _stations(rows: dict[str, list]) -> list[tuple]:
 
 def _epoch(row) -> tuple[int | None, int | None]:
     """The epoch of a row of a channel table (ns since 1970, None: open)."""
-    start, end = row.start_date, row.end_date
+    start, end = row.time_min, row.time_max
     return (
         None if pd.isna(start) else start.value,
         None if pd.isna(end) else end.value,
@@ -168,9 +168,9 @@ def document_frames(doc) -> dict[str, pd.DataFrame]:
     def frame(kind: str, **names: str) -> pd.DataFrame:
         cols = text_arrays(columns[kind])
         out = pd.DataFrame({name: cols[key] for name, key in names.items()})
-        for name in ("start", "end"):
-            times = [None if t is None else ExactTime(t) for t in cols[name]]
-            out[f"{name}_date"] = pd.Series(times, dtype=object)
+        for name, end in (("time_min", "start"), ("time_max", "end")):
+            times = [None if t is None else ExactTime(t) for t in cols[end]]
+            out[name] = pd.Series(times, dtype=object)
         return out
 
     position = {k: k for k in ("latitude", "longitude", "elevation")}

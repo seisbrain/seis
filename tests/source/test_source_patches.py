@@ -64,9 +64,9 @@ def magnitudes(waveforms) -> pd.DataFrame:
     d = dataset()
     out = T.to_tables(source.local_magnitudes(d.catalog, d.inventory, waveforms))
     assert len(out.amplitudes) and len(out.magnitudes)
-    mag = out.magnitudes.set_index("event_id")["mag"]
+    mag = out.magnitudes.set_index("event_id")["magnitude"]
     amplitudes = out.amplitudes.drop(columns=NEW, errors="ignore")
-    return amplitudes.assign(mag=mag.reindex(amplitudes["event_id"]).to_numpy())
+    return amplitudes.assign(magnitude=mag.reindex(amplitudes["event_id"]).to_numpy())
 
 
 FUNCTIONS = {

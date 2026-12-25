@@ -63,7 +63,7 @@ def test_a_1d_model_on_the_grid_nodes_gives_the_1d_grids():
     (``velocity.layered_to_grid``) gives those grids exactly: the 3D path
     converts each cell velocity as Vel2Grid does."""
     sta = stations()
-    kw = dict(grid_spacing=500.0, max_depth=8000.0, margin=4000.0)
+    kw = dict(grid_spacing=500.0, depth_max=8000.0, margin=4000.0)
     one = nll.travel_time_grids(
         sta,
         MODEL,
@@ -107,14 +107,14 @@ def test_locations_recover_the_truth(ex):
 
 def test_default_search_spans_the_model(ex, monkeypatch):
     """The automatic search grid of a 3D model: the model's volume with
-    ``search_spacing``, to ``max_depth``; the grids are on the model's nodes
+    ``search_spacing``, to ``depth_max``; the grids are on the model's nodes
     and in its frame."""
     seen = searches(monkeypatch)
     cat = fresh().catalog
     nll.locate(
         cat, ex.inventory, velocity_model=ex.model, settings={"search_spacing": 4000.0}
     )
-    nll.locate(cat, ex.inventory, velocity_model=ex.model, max_depth=20500.0)
+    nll.locate(cat, ex.inventory, velocity_model=ex.model, depth_max=20500.0)
     (search, kw), (deeper, _) = seen
     assert search == (
         [24, 24, 8],
@@ -275,8 +275,8 @@ def test_invalid_3d_arguments(ex):
     other = "AZIMUTHAL_EQUIDIST WGS-84 41 -120 0"
     for kw, match in [
         (dict(settings={"projection": other}), "not the frame"),
-        (dict(max_depth=30000.0), "max_depth: 30000.0 is outside"),
-        (dict(max_depth=-1000.0), "max_depth: -1000.0 is outside"),
+        (dict(depth_max=30000.0), "depth_max: 30000.0 is outside"),
+        (dict(depth_max=-1000.0), "depth_max: -1000.0 is outside"),
         (
             dict(
                 settings={
@@ -471,9 +471,9 @@ def test_model_checks(ex):
     with pytest.raises(ValueError, match="nodes"):
         nll.travel_time_grids(ex.inventory, big, angles=True)
     # the model's bounds are checked also without events to locate
-    with pytest.raises(ValueError, match=r"max_depth: 100000\.0 is outside"):
+    with pytest.raises(ValueError, match=r"depth_max: 100000\.0 is outside"):
         nll.locate(
-            ex.catalog[:0], ex.inventory, velocity_model=model, max_depth=100000.0
+            ex.catalog[:0], ex.inventory, velocity_model=model, depth_max=100000.0
         )
 
 
@@ -489,7 +489,7 @@ def test_grids_without_a_projection():
         )
     )
     grids = nll.travel_time_grids(
-        sta, MODEL, settings={"projection": "NONE"}, margin=2000.0, max_depth=3000.0
+        sta, MODEL, settings={"projection": "NONE"}, margin=2000.0, depth_max=3000.0
     )
     assert grids[0].attrs["source"][:2] == (1000.0, 2000.0)
 

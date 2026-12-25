@@ -604,7 +604,7 @@ def _begin(k: int, s: Source, fmax: float) -> float:
     f = fmax / BAND if s.frequency is None else s.frequency
     if f > fmax / BAND * (1 + 1e-9):
         raise ValueError(
-            f"sources[{k}].frequency: must be at most the mesh's max_frequency / "
+            f"sources[{k}].frequency: must be at most the mesh's frequency_max / "
             f"{BAND} ({fmax / BAND:g} Hz), got {f:g}"
         )
     return s.delay - LEAD / f
@@ -632,7 +632,7 @@ def _check_samples(k: int, s: Source, fmax: float) -> None:
         got = f"{high:.2g} of it"
     raise ValueError(
         f"sources[{k}].source_time_function: samples need a rate of at least "
-        f"{SAMPLES * fmax:g} Hz, {SAMPLES} times the mesh's max_frequency, and less "
+        f"{SAMPLES * fmax:g} Hz, {SAMPLES} times the mesh's frequency_max, and less "
         f"than {LEAKAGE:g} of the peak of the spectrum of their rate of change above "
         f"{fmax:g} Hz, got {got}; low-pass them (and resample them after it), as the "
         "guide shows"
@@ -724,7 +724,7 @@ def _plan(
             f"channel_prefix: must be 2 characters, got {channel_prefix!r}"
         )
     duration = positive("duration", duration)
-    fmax = mesh.max_frequency
+    fmax = mesh.frequency_max
     middle = fmax / BAND
     if isinstance(receivers, Grid) and sampling_rate is None:
         raise ValueError("sampling_rate: give the pictures per second of a grid()")
@@ -733,7 +733,7 @@ def _plan(
         rate = positive("sampling_rate", sampling_rate)
     if rate < 2 * fmax and not isinstance(receivers, Grid):
         raise ValueError(
-            "sampling_rate: must be at least twice the mesh's max_frequency "
+            "sampling_rate: must be at least twice the mesh's frequency_max "
             f"({2 * fmax:g} Hz), got {rate:g}"
         )
 
@@ -1079,8 +1079,8 @@ def simulate(
     from seis.core import velocity
 
     model = velocity.layered_model([0.0], [3000.0], [1700.0], density=[2300.0])
-    section = sf2.section(model, x=(0.0, 2000.0), max_depth=1000.0)
-    mesh = sf2.mesh(section, max_frequency=20.0)
+    section = sf2.section(model, x_min=0.0, x_max=2000.0, depth_max=1000.0)
+    mesh = sf2.mesh(section, frequency_max=20.0)
     shot = sf2.source(800.0, 20.0, moment_tensor=[1e9, 1e9, 1e9, 0, 0, 0])
     receivers = pd.DataFrame({"x": [1000.0, 1200.0], "depth": 0.0})
     patch = sf2.simulate(mesh, shot, receivers, duration=0.5)

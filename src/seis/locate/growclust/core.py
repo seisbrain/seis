@@ -23,6 +23,7 @@ from seis.core.velocity import (
     model_from,
 )
 from seis.locate._relocated import carried_arrivals, read_arrivals
+from seis.locate._spacing import WIDEST, spacing_around
 from seis.locate.growclust._catalog import PROGRAM, inputs, result_rows
 from seis.warnings import MissingStationWarning, SearchEdgeWarning
 
@@ -34,6 +35,13 @@ _OPTIONS = (
     "n_bootstrap",
     "seed",
 )
+
+#: The extent and steps of the travel-time tables, None for the default.
+_TABLE = ("tt_dep1", "tt_del1", "tt_ddep", "tt_ddel")
+
+#: The most steps of a travel-time table for a small network, along depth and
+#: along distance, where an event is deep or far away.
+_MOST_STEPS = 1000
 
 SETTINGS = Defaults({k: v for k, v in _growclust.DEFAULTS.items() if k not in _OPTIONS})
 """
@@ -177,7 +185,10 @@ def relocate(
     channels = channel_table(stations)
     events, sites, arrays = inputs(tables, channels, differential_times, fill_cc)
     if grids is None:
-        out, top = _relocate_1d(arrays, sites, model, params)
+        # (a station is at its first channel, as in `inputs()`)
+        places = channels.drop_duplicates(["network", "station"])
+        spacing = spacing_around(places["latitude"], places["longitude"])
+        out, top = _relocate_1d(arrays, sites, model, params, spacing)
     else:
         out, top = _relocate_3d(arrays, sites, grids, params)
     if out["warnings"]:
@@ -199,9 +210,16 @@ def relocate(
     return T.output_results(catalog, tables, results)
 
 
-def _relocate_1d(arrays: dict, sites: pd.DataFrame, model: pd.DataFrame, params: dict):
+def _relocate_1d(
+    arrays: dict,
+    sites: pd.DataFrame,
+    model: pd.DataFrame,
+    params: dict,
+    spacing: float,
+):
     """The binding's results with travel-time tables of a 1D model, and the
-    top of the tables (m below sea level)."""
+    top of the tables (m below sea level). ``spacing`` (m) is that of the depths
+    for the network's width."""
     # GrowClust takes differences and means of longitudes as they are. Where an event
     # and its station are on two sides of the date line, those below 0 go on past 180.
     lon, site = arrays["longitude"], arrays["station_longitude"]
@@ -219,6 +237,16 @@ def _relocate_1d(arrays: dict, sites: pd.DataFrame, model: pd.DataFrame, params:
         "tt_dep1": 1000.0 * math.ceil(deepest / 1000.0 * 1.5 + 10.0),
         "tt_del1": 1000.0 * math.ceil(_farthest_station(arrays) / 1000.0 + 20.0),
     }
+    params = ends | {
+        k: v for k, v in params.items() if k not in _TABLE or v is not None
+    }
+    share = spacing / WIDEST
+    for step, first, last, usual in (
+        ("tt_ddep", "tt_dep0", "tt_dep1", 500.0),
+        ("tt_ddel", "tt_del0", "tt_del1", 1000.0),
+    ):
+        span = params[last] - params.get(first, SETTINGS[first])
+        params.setdefault(step, _table_step(usual * share, usual, span))
     depth, vp, vs = model_nodes(model, deepest, datum)
     out = _growclust.relocate(
         **arrays,
@@ -226,9 +254,19 @@ def _relocate_1d(arrays: dict, sites: pd.DataFrame, model: pd.DataFrame, params:
         model_vp=vp,
         model_vs=vs,
         datum=datum,
-        **{**ends, **params},
+        **params,
     )
     return out, 0.0 - datum
+
+
+def _table_step(step: float, usual: float, span: float) -> float:
+    """The step (m) of a travel-time table ``span`` m long: ``step``, or more where
+    that would be over `_MOST_STEPS`, so that the last node is at the end; or the
+    ``usual`` one, if that is no larger."""
+    step = max(step, span / _MOST_STEPS)
+    if not step < usual:
+        return usual
+    return span / max(math.ceil(span / step - 1e-9), 1) if span > 0 else step
 
 
 def _relocate_3d(arrays: dict, sites: pd.DataFrame, grids, params: dict):

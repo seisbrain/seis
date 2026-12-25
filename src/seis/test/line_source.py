@@ -117,14 +117,14 @@ def half_space(
     source_depth: float,
     receiver_depth: float,
     *,
-    vp,
-    vs,
+    velocity_p,
+    velocity_s,
     density: float,
     series,
     step: float,
     explosion: bool,
     point: bool = False,
-    max_frequency: float,
+    frequency_max: float,
 ) -> dict[str, np.ndarray]:
     """
     Displacement of a half-space from a line source: an explosion of 1 N·m or
@@ -136,7 +136,7 @@ def half_space(
         Distances of the receivers along the section (m).
     source_depth, receiver_depth : float
         Depths (m), not the same.
-    vp, vs : float or callable
+    velocity_p, velocity_s : float or callable
         Velocities (m/s), or functions of the complex frequency s (1/s).
     density : float
         Density (kg/m³).
@@ -149,7 +149,7 @@ def half_space(
     point : bool, default False
         One point instead of a line (N·m or N); ``x`` is then the distance
         from it, and there is no ``strain``.
-    max_frequency : float
+    frequency_max : float
         Frequencies (Hz) above it are left out.
 
     Returns
@@ -163,13 +163,13 @@ def half_space(
     x = np.atleast_1d(np.asarray(x, dtype=np.float64))
     s, spectrum, back = _transform(np.asarray(series, dtype=np.float64), step)
     end = 2 * np.pi / (s[1] - s[0]).imag
-    speed = [v if callable(v) else (lambda _, v=v: v) for v in (vp, vs)]
+    speed = [v if callable(v) else (lambda _, v=v: v) for v in (velocity_p, velocity_s)]
     fast, slow = abs(speed[0](s[-1])), abs(speed[1](s[1]))
     # a sum over wavenumber repeats the source at this distance
     dk = np.pi / (fast * end + np.abs(x).max())
     out = {name: np.zeros((len(x), len(s)), complex) for name in ("x", "up", "strain")}
     gaps = [source_depth + receiver_depth, abs(source_depth - receiver_depth)]
-    for n in np.flatnonzero(s.imag <= 2 * np.pi * max_frequency):
+    for n in np.flatnonzero(s.imag <= 2 * np.pi * frequency_max):
         top = s[n].imag / slow * 1.05 + 32 / min(gaps)
         k = (np.arange(int(top / dk) + 1) + 0.5) * dk
         args = (source_depth, receiver_depth, *(v(s[n]) for v in speed), density)
@@ -193,7 +193,14 @@ def half_space(
 
 
 def garvin(
-    times, x: float, source_depth: float, *, vp, vs, density, frequency
+    times,
+    x: float,
+    source_depth: float,
+    *,
+    velocity_p,
+    velocity_s,
+    density,
+    frequency,
 ) -> dict[str, np.ndarray]:
     """
     Displacement of the surface of a half-space from an explosion of 1 N·m
@@ -207,7 +214,7 @@ def garvin(
         Distance of the receiver along the section (m).
     source_depth : float
         Depth of the line (m).
-    vp, vs : float
+    velocity_p, velocity_s : float
         Velocities (m/s).
     density : float
         Density (kg/m³).
@@ -227,9 +234,9 @@ def garvin(
     from scipy.integrate import quad_vec
     from scipy.optimize import brentq
 
-    a, b, h = 1 / vp, 1 / vs, source_depth
+    a, b, h = 1 / velocity_p, 1 / velocity_s, source_depth
     r = np.hypot(x, h)
-    scale = 1 / (density * vp**2) / (4 * np.pi * vs**2)
+    scale = 1 / (density * velocity_p**2) / (4 * np.pi * velocity_s**2)
     c = (np.pi * frequency) ** 2
 
     def motion(at, t):
@@ -273,7 +280,14 @@ def garvin(
 
 
 def sh_half_space(
-    x, source_depth: float, receiver_depth: float, *, vs, density, series, step
+    x,
+    source_depth: float,
+    receiver_depth: float,
+    *,
+    velocity_s,
+    density,
+    series,
+    step,
 ) -> np.ndarray:
     """
     Displacement across the section, ``(receiver, time)``, of a half-space
@@ -285,7 +299,7 @@ def sh_half_space(
         Distances of the receivers along the section (m).
     source_depth, receiver_depth : float
         Depths (m).
-    vs : float or callable
+    velocity_s : float or callable
         S velocity (m/s), or a function of the complex frequency s (1/s).
     density : float
         Density (kg/m³).
@@ -297,7 +311,7 @@ def sh_half_space(
     from scipy.special import kv
 
     s, spectrum, back = _transform(np.asarray(series, dtype=np.float64), step)
-    v = vs(s) if callable(vs) else vs
+    v = velocity_s(s) if callable(velocity_s) else velocity_s
     out = 0.0
     for h in (source_depth, -source_depth):
         r = np.hypot(np.atleast_1d(x), receiver_depth - h)[:, None]
@@ -306,7 +320,7 @@ def sh_half_space(
 
 
 def fluid_half_space(
-    x, source_depth: float, receiver_depth: float, *, vp, series, step
+    x, source_depth: float, receiver_depth: float, *, velocity_p, series, step
 ) -> np.ndarray:
     """
     Pressure (Pa), ``(receiver, time)``, in a fluid half-space from an
@@ -319,7 +333,7 @@ def fluid_half_space(
         Distances of the receivers along the section (m).
     source_depth, receiver_depth : float
         Depths (m).
-    vp : float
+    velocity_p : float
         P velocity (m/s).
     series : array_like
         The source time function from the first sample on.
@@ -329,16 +343,17 @@ def fluid_half_space(
     from scipy.special import kv
 
     s, spectrum, back = _transform(np.asarray(series, dtype=np.float64), step)
+    k = s / velocity_p
     out = 0.0
     for h, sign in ((source_depth, 1), (-source_depth, -1)):
         r = np.hypot(np.atleast_1d(x), receiver_depth - h)[:, None]
-        out = out + sign * kv(0, s * r / vp) * (s / vp) ** 2 / (2 * np.pi)
+        out = out + sign * kv(0, s * r / velocity_p) * k**2 / (2 * np.pi)
     return back(out * spectrum)
 
 
 def sh_cylinder(
-    source, receivers, radius: float, *, vs, density, series, step,
-    inside=None, max_frequency: float,
+    source, receivers, radius: float, *, velocity_s, density, series, step,
+    inside=None, frequency_max: float,
 ) -> np.ndarray:  # fmt: skip
     """
     Displacement across the section, ``(receiver, time)``, from a line force
@@ -353,7 +368,7 @@ def sh_cylinder(
         Rows of x and z (m), outside the cylinder.
     radius : float
         Radius of the cylinder (m).
-    vs, density : float
+    velocity_s, density : float
         S velocity (m/s) and density (kg/m³) of the space.
     series : array_like
         The source time function from the first sample on.
@@ -361,23 +376,23 @@ def sh_cylinder(
         Time between samples (s).
     inside : (float, float), optional
         S velocity and density of the cylinder; a cavity if None.
-    max_frequency : float
+    frequency_max : float
         Frequencies (Hz) above it are left out.
     """
     from scipy.special import iv, ivp, kv, kvp
 
     s, spectrum, back = _transform(np.asarray(series, dtype=np.float64), step)
-    use = s.imag <= 2 * np.pi * max_frequency
-    k = (s[use] / vs)[:, None]
+    use = s.imag <= 2 * np.pi * frequency_max
+    k = (s[use] / velocity_s)[:, None]
     receivers = np.atleast_2d(np.asarray(receivers, dtype=np.float64))
     far, r = np.hypot(*source), np.hypot(*receivers.T)
     turn = np.arctan2(receivers[:, 1], receivers[:, 0]) - np.arctan2(*source[::-1])
     n = np.arange(int(1.5 * np.abs(k).max() * radius) + 12)
-    mu = density * vs**2
+    mu = density * velocity_s**2
     top, bottom = -ivp(n, k * radius), kvp(n, k * radius)
     if inside is not None:
         # displacement and traction are the same on both sides
-        k1, mu1 = k * vs / inside[0], inside[1] * inside[0] ** 2
+        k1, mu1 = k * velocity_s / inside[0], inside[1] * inside[0] ** 2
         i, slope = iv(n, k1 * radius), mu1 * k1 / (mu * k) * ivp(n, k1 * radius)
         top = slope * iv(n, k * radius) + top * i
         bottom = bottom * i - slope * kv(n, k * radius)

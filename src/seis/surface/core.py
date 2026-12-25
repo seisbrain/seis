@@ -15,6 +15,7 @@ from seis.citations import cite
 from seis.core import _warn
 from seis.core._checks import (
     each,
+    in_order,
     not_negative,
     numbers,
     positive,
@@ -51,14 +52,6 @@ _COLUMNS = ("depth", "vp", "vs", "density")
 def _settings(settings, known) -> SimpleNamespace:
     """`SETTINGS` with those given, of the ``known`` ones."""
     return SimpleNamespace(**SETTINGS | check_settings(settings, known))
-
-
-def _pair(name: str, values) -> tuple[float, float]:
-    """The least and the largest of an option such as ``velocities``."""
-    pair = numbers(name, values)
-    if len(pair) != 2 or pair[0] >= pair[1]:
-        raise ValueError(f"{name}: must be the least and the largest, got {values}")
-    return float(pair[0]), float(pair[1])
 
 
 def _points(guide) -> np.ndarray:
@@ -441,7 +434,8 @@ def measure_dispersion(
     velocity_model=None,
     guide: tuple[float, float] | None = None,
     min_snr: float = 5.0,
-    velocities: tuple[float, float] = (2000.0, 5000.0),
+    velocity_min: float = 2000.0,
+    velocity_max: float = 5000.0,
     settings: Mapping | None = None,
 ) -> pd.DataFrame:
     """
@@ -483,7 +477,7 @@ def measure_dispersion(
         The least signal-to-noise ratio: the wave's largest envelope over the
         standard deviation of the noise after it. With 0 every wave is measured,
         also in records too short to tell the noise.
-    velocities : tuple of float, default (2000.0, 5000.0)
+    velocity_min, velocity_max : float, default 2000.0 and 5000.0
         The least and the largest group velocity (m/s) to search. A record must
         hold the arrivals of both, and after them 14 times the longest period
         more, to tell the noise.
@@ -531,7 +525,11 @@ def measure_dispersion(
     if not np.isfinite(options.source_phase):
         raise ValueError(f"source_phase: must be finite, got {options.source_phase}")
     options.min_snr = not_negative("min_snr", min_snr)
-    velocities = _pair("velocities", velocities)
+    velocities = in_order(
+        "velocity",
+        positive("velocity_min", velocity_min),
+        positive("velocity_max", velocity_max),
+    )
     options.guide = None if guide is None else _points(guide)
     if options.guide is not None and len(options.guide) != 1:
         raise ValueError("guide: must be one point (period, velocity)")
@@ -692,7 +690,8 @@ def pick_dispersion(
     *,
     guide=None,
     min_height: float = 0.5,
-    wavelengths: tuple[float, float] | None = None,
+    wavelength_min: float | None = None,
+    wavelength_max: float | None = None,
 ) -> pd.DataFrame:
     """
     The dispersion curve along the strongest ridge of an image.
@@ -714,9 +713,9 @@ def pick_dispersion(
     min_height : float, default 0.5
         Leave out peaks lower than this, before they are followed. Waves of many
         sources at once, such as traffic, and higher modes need less.
-    wavelengths : tuple of float, optional
-        The least and the largest wavelength (m) to pick. The default is twice
-        the spacing of the line to a third of its length, where the image states
+    wavelength_min, wavelength_max : float, optional
+        The least and the largest wavelength (m) to pick. The defaults are twice
+        the spacing of the line and a third of its length, where the image states
         them.
 
     Returns
@@ -749,8 +748,15 @@ def pick_dispersion(
     images = _picking.read(image)
     shortest = _picking.SHORTEST * images.spacing
     longest = _picking.LONGEST * images.length
-    if wavelengths is not None:
-        shortest, longest = _pair("wavelengths", wavelengths)
+    if wavelength_min is not None:
+        shortest = positive("wavelength_min", wavelength_min)
+    if wavelength_max is not None:
+        longest = positive("wavelength_max", wavelength_max)
+    if shortest >= longest and not (wavelength_min is wavelength_max is None):
+        raise ValueError(
+            f"wavelength_min: must be below wavelength_max, got {shortest:g} and "
+            f"{longest:g}"
+        )
     options = SimpleNamespace(
         guide=guide,
         min_height=not_negative("min_height", min_height),

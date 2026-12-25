@@ -45,7 +45,7 @@ const MIN_ERROR_SAMPLES: f64 = 1e-9;
 /// Parameters of [`mwcs`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Params {
-    /// `(min_lag, max_lag)`, s, required.
+    /// `(lag_min, lag_max)`, s, required.
     pub lag_window: Option<(f64, f64)>,
     /// The side(s) of zero lag measured.
     pub side: Side,

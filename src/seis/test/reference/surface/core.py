@@ -113,7 +113,7 @@ def dispersion(
     Parameters
     ----------
     velocity_model : pandas.DataFrame
-        A row per layer: ``top`` (m), ``vp``, ``vs`` (m/s) and ``density``
+        A row per layer: ``depth`` (m), ``vp``, ``vs`` (m/s) and ``density``
         (kg/m³).
     periods : array_like of float
         Periods (s), increasing: the search for a mode starts at the last
@@ -165,7 +165,7 @@ def sensitivity(
     Parameters
     ----------
     velocity_model : pandas.DataFrame
-        A row per layer: ``top`` (m), ``vp``, ``vs`` (m/s) and ``density``
+        A row per layer: ``depth`` (m), ``vp``, ``vs`` (m/s) and ``density``
         (kg/m³).
     periods : array_like of float
         Periods (s), increasing: the search for a mode starts at the last
@@ -206,7 +206,7 @@ def sensitivity(
     out |= {k: v for k, v in both.items() if "group" in k}
     for of in ("phase", "group"):
         out[f"{of}_velocity"] *= 1000.0
-    depth = velocity_model["top"].to_numpy()
+    depth = velocity_model["depth"].to_numpy()
     return _mode_table(out, periods, depth, wave)
 
 

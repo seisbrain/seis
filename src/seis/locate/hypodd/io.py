@@ -244,22 +244,22 @@ def read_events(path=None, *, text: str | None = None) -> pd.DataFrame:
     return pd.DataFrame({k: d[k] for k in ("id", *_EVENT_FLOATS)})
 
 
-def write_events(events, path) -> None:
+def write_events(catalog, path) -> None:
     """
     Write event.dat.
 
     Parameters
     ----------
-    events : Catalog, EventTables or pandas.DataFrame
+    catalog : Catalog, EventTables or pandas.DataFrame
         The catalog of `seis.locate.hypodd.relocate()`, or the table of
         `read_events()`, whose last four columns are optional. Latitudes and
         longitudes are written to 1e-4 degrees (10 m), as ph2dt does.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
     """
-    if not isinstance(events, pd.DataFrame):
-        events = _event_table(events)
-    write_text(path, _hypodd.format_events(_event_columns(events)))
+    if not isinstance(catalog, pd.DataFrame):
+        catalog = _event_table(catalog)
+    write_text(path, _hypodd.format_events(_event_columns(catalog)))
 
 
 def read_phase(
@@ -486,31 +486,31 @@ def _dt_columns(dt: pd.DataFrame, floats: tuple[str, ...]):
     return cols, np.ascontiguousarray(ids), codes
 
 
-def write_dt_ct(dt: pd.DataFrame, path) -> None:
+def write_dt_ct(differential_times: pd.DataFrame, path) -> None:
     """
     Write dt.ct.
 
     Parameters
     ----------
-    dt : pandas.DataFrame
+    differential_times : pandas.DataFrame
         The differential times of `seis.locate.hypodd.relocate()`, of which
         those of ``kind`` "ct" are written, or the table of `read_dt_ct()`.
         Columns ``id_1`` and ``id_2`` are the events' numbers, if there are any.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
     """
-    dt = _dt_rows(dt, "ct")
+    dt = _dt_rows(differential_times, "ct")
     cols, ids, codes = _dt_columns(dt, ("travel_time_1", "travel_time_2", "weight"))
     write_text(path, _hypodd.format_dt_ct(cols, ids, codes))
 
 
-def write_dt_cc(dt: pd.DataFrame, path) -> None:
+def write_dt_cc(differential_times: pd.DataFrame, path) -> None:
     """
     Write dt.cc.
 
     Parameters
     ----------
-    dt : pandas.DataFrame
+    differential_times : pandas.DataFrame
         The differential times of `seis.locate.hypodd.relocate()`, of which
         those of ``kind`` "cc" are written, or the table of `read_dt_cc()`,
         whose origin_time_correction is optional, 0 when missing. Columns
@@ -518,7 +518,7 @@ def write_dt_cc(dt: pd.DataFrame, path) -> None:
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
     """
-    dt = _dt_rows(dt, "cc")
+    dt = _dt_rows(differential_times, "cc")
     cols, ids, codes = _dt_columns(dt, ("dt", "weight", "origin_time_correction"))
     write_text(path, _hypodd.format_dt_cc(cols, ids, codes))
 

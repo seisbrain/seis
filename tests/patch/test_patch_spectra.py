@@ -379,11 +379,11 @@ class TestDetection:
         # the dates that were correlated stay
         times = patch.get_array("time")
         for lags in (out, some, unit):
-            assert lags.coords["starttime"].values == times[0]
-            assert lags.coords["endtime"].values == times[-1]
-            assert lags.coords.dim_map["starttime"] == ()
+            assert lags.coords["time_min"].values == times[0]
+            assert lags.coords["time_max"].values == times[-1]
+            assert lags.coords.dim_map["time_min"] == ()
         along = patch.correlate(time=START, lag_dim="distance")
-        assert "starttime" not in along.coords
+        assert "time_min" not in along.coords
         with pytest.raises(ValueError, match="lag_dim"):
             patch.correlate(distance=0.0, lag_dim="depth")
         # up to a lag, those are the lags there are
@@ -664,7 +664,7 @@ class TestDascore:
         )
         back = seis.Patch.from_dascore(there)
         # (seis alone keeps the dates that were correlated)
-        dates = {"starttime", "endtime"} if name == "correlate" else set()
+        dates = {"time_min", "time_max"} if name == "correlate" else set()
         assert out.dims == back.dims and {*out.coords} == {*back.coords} | dates
         assert all(out.coords[c] == back.coords[c] for c in back.coords)
         assert out.attrs["history"] == back.attrs["history"]

@@ -26,7 +26,7 @@ def _block(**kw):
         "dt": 0.1,
         "t0": np.zeros((2, 1, 3)),
         "static": np.zeros((2, 1, 3, 2)),
-        "max_frequency": 2.0,
+        "frequency_max": 2.0,
         "lead": 0.0,
     }
     args.update(kw)
@@ -56,7 +56,7 @@ def block_3d(station="XX.A.", coords=None, **attrs):
         attrs={
             "geometry": "3d",
             "lead": 0.0,
-            "max_frequency": 2.0,
+            "frequency_max": 2.0,
             "quantity": "displacement",
             "source": "step",
             "station": station,
@@ -85,7 +85,7 @@ def test_layered_block_layout():
     assert b.attrs == {
         "geometry": "layered",
         "lead": 0.0,
-        "max_frequency": 2.0,
+        "frequency_max": 2.0,
         "quantity": "displacement",
         "source": "step",
     }
@@ -102,7 +102,7 @@ def test_layered_block_layout():
         ({"distances": [-1.0, 100.0, 200.0]}, "negative"),
         ({"components": ["ZEX", "ZEX"]}, "repeat"),
         ({"components": ["ZEX", "XYZ"]}, "unknown names"),
-        ({"max_frequency": 6.0}, "max_frequency"),
+        ({"frequency_max": 6.0}, "frequency_max"),
         ({"lead": -0.1}, "lead must be"),
         ({"lead": np.nan}, "lead must be"),
         ({"data": np.zeros((2, 1, 3, 2, 0)), "t0": np.zeros((2, 1, 3))}, "empty"),
@@ -175,11 +175,11 @@ def test_store_is_immutable():
         s.foo = 1
     with pytest.raises(AttributeError):
         del s._index
-    index, model = s.index, s.model
+    index, model = s.index, s.velocity_model
     index.loc[0, "geometry"] = "x"
     model.loc[0, "vp"] = 1.0
     assert s.index.loc[0, "geometry"] == "layered"
-    assert s.model.loc[0, "vp"] == MEDIUM["vp"]
+    assert s.velocity_model.loc[0, "vp"] == MEDIUM["velocity_p"]
     with pytest.raises(TypeError):
         s.manifest["engine"] = "x"
     with pytest.raises(ValueError):
@@ -197,7 +197,7 @@ def test_index_and_manifest():
     assert row["shape"][:4] == (2, 1, 3, 15)
     assert s.manifest["conventions"] == _module.CONVENTIONS
     assert s.manifest["engine"] == "wholespace"
-    assert list(s.model.columns) == list(_module.MODEL_COLUMNS)
+    assert list(s.velocity_model.columns) == list(_module.MODEL_COLUMNS)
     assert len(s.store_id) == 32
 
 
@@ -206,7 +206,7 @@ def test_store_id_is_stable():
     # store: a change here means stored ids change too.
     a = small_store(distances=[0.0, 1000.0], components=["ZEX", "REX"])
     b = small_store(distances=[0.0, 1000.0], components=["ZEX", "REX"])
-    assert a.store_id == b.store_id == "2d2c22b74ecc650d92198dec6b10e2dd"
+    assert a.store_id == b.store_id == "1c4335729ce6f4e15e7c10ef6097f737"
     c = small_store(distances=[0.0, 1000.0], components=["ZEX"])
     assert c.store_id != a.store_id
 
@@ -215,7 +215,7 @@ def test_model_table():
     b = _block()
     model = pd.DataFrame(
         {
-            "top": [0.0, 1000.0],
+            "depth": [0.0, 1000.0],
             "vp": [5000.0, 6000.0],
             "vs": [2900.0, 3500.0],
             "density": [2600.0, 2700.0],
@@ -223,18 +223,18 @@ def test_model_table():
             "qs": [100.0, 200.0],
         }
     )
-    s = _store(b, model=model)
-    pd.testing.assert_frame_equal(s.model, model)
+    s = _store(b, velocity_model=model)
+    pd.testing.assert_frame_equal(s.velocity_model, model)
     with pytest.raises(ValueError, match="no column qs"):
-        _store(b, model=model.drop(columns="qs"))
+        _store(b, velocity_model=model.drop(columns="qs"))
     with pytest.raises(ValueError, match="NaN"):
-        _store(b, model=model.assign(qp=np.nan))
-    with pytest.raises(ValueError, match="top must increase"):
-        _store(b, model=model.assign(top=[1.0, 0.0]))
-    for other in ([1, 2], xr.Dataset.from_dataframe(model.set_index("top"))):
+        _store(b, velocity_model=model.assign(qp=np.nan))
+    with pytest.raises(ValueError, match="depth must increase"):
+        _store(b, velocity_model=model.assign(depth=[1.0, 0.0]))
+    for other in ([1, 2], xr.Dataset.from_dataframe(model.set_index("depth"))):
         with pytest.raises(TypeError, match=r"DataFrame of layers .*layered_model"):
-            _store(b, model=other)
-    assert _store(b).model.empty
+            _store(b, velocity_model=other)
+    assert _store(b).velocity_model.empty
 
 
 def test_parameters():
@@ -287,7 +287,7 @@ def test_a_grid_keeps_the_numbers_it_was_given(tmp_path):
     last digit."""
     distances, depths = [0.0, 0.1, 0.2, 0.3], np.arange(5, 9) * 333.3
     s = small_store(distances=distances, source_depths=depths, components=["ZEX"])
-    assert s.store_id == "68a27e13824854ab7ca0c9a2bcf7e923"
+    assert s.store_id == "3cd1e1dabc09db2a7785651808d9ed63"
     stores = [s]
     if importlib.util.find_spec("zarr"):
         sio.write_greens(s, tmp_path / "s.zarr")
@@ -314,8 +314,8 @@ def test_select_attributes():
     b = small_store(sampling_rate=20.0, lead=0.1)
     s = greens.concat([a, b])
     assert len(s.select(lead=0.1)) == 2
-    assert len(s.select(max_frequency=2.0)) == 1
-    assert len(s.select(max_frequency=[2.0, 5.0])) == 2
+    assert len(s.select(frequency_max=2.0)) == 1
+    assert len(s.select(frequency_max=[2.0, 5.0])) == 2
     assert len(s.select(geometry="lay*")) == 2
     assert len(s.select(geometry="3d")) == 0
     assert len(s.select(components="ZSS,*")) == 2
@@ -330,17 +330,19 @@ def test_concat():
     assert s.manifest["parameters"].startswith('{"stores"')
     c = greens.concat([a])
     assert c.store_id == a.store_id
-    other = small_store(vp=6100.0)
+    other = small_store(velocity_p=6100.0)
     with pytest.raises(ValueError, match="models"):
         greens.concat([a, other])
-    x = _store(_block(lead=a.index["lead"].iloc[0]), model=a.model)
+    x = _store(_block(lead=a.index["lead"].iloc[0]), velocity_model=a.velocity_model)
     mixed = greens.concat([a, x])
     assert mixed.manifest["engine"] == "wholespace+test"
     # Stores of different leads would misalign arrivals between them.
     with pytest.raises(ValueError, match=r"different leads .* lead=0\.04\)"):
-        greens.concat([a, _store(_block(), model=a.model)])
+        greens.concat([a, _store(_block(), velocity_model=a.velocity_model)])
     with pytest.raises(ValueError, match="projection"):
-        greens.concat([x, _store(_block(), model=a.model, projection="utm:11N")])
+        greens.concat(
+            [x, _store(_block(), velocity_model=a.velocity_model, projection="utm:11N")]
+        )
     with pytest.raises(ValueError, match="at least one"):
         greens.concat([])
     with pytest.raises(TypeError, match="Stores"):
@@ -354,7 +356,10 @@ def test_concat_of_engine_versions():
     def of_version(version, engine="wholespace"):
         block = _block(lead=a.index["lead"].iloc[0])
         return greens.Store(
-            [block], model=a.model, engine=engine, engine_version=version
+            [block],
+            velocity_model=a.velocity_model,
+            engine=engine,
+            engine_version=version,
         )
 
     for old in ("", "1"):

@@ -26,7 +26,7 @@ The columns of each kind:
   [io guide](../user-guide/io.qmd#differential-times)). Other columns are
   not kept.
 - 1D velocity models (`seis.core.velocity.layered_model()`): ``depth`` (m,
-  top of each layer; a file may call it ``top``), ``vp``, ``vs`` (m/s; or
+  top of each layer), ``vp``, ``vs`` (m/s; or
   the option ``vp_vs_ratio``), optionally ``density`` (kg/m³), ``qp`` and
   ``qs``, one row per layer. Other columns are not kept, nor is the model's
   ``name`` in CSV.
@@ -48,7 +48,6 @@ from seis.core.stations import channel_table
 from seis.core.velocity import (
     _LAYER_COLUMNS,
     _OPTIONAL_LAYER_COLUMNS,
-    _with_depth,
     _with_vs,
     check_layered_model,
     require_1d,
@@ -129,15 +128,13 @@ def _numbers(df: pd.DataFrame, kind: str, name: str) -> pd.DataFrame:
 def read_layers(src: Source, file_format: str) -> pd.DataFrame:
     """The table of a velocity model in a ``csv`` or ``parquet`` file, as it would
     be given in memory: with or without ``vs``, and not checked."""
-    layers = _with_depth({"csv": _csv, "parquet": _parquet}[file_format](src))
+    layers = {"csv": _csv, "parquet": _parquet}[file_format](src)
     return _numbers(layers, "velocity_model", src.name)
 
 
 def _to_kind(df: pd.DataFrame, kind: str, name: str, vp_vs_ratio=None):
     """A table read from ``name`` as the shared type of ``kind``; a velocity
     model without ``vs`` needs ``vp_vs_ratio``."""
-    if kind == "velocity_model":
-        df = _with_depth(df)
     missing = [c for c in _REQUIRED[kind] if c not in df.columns]
     if missing:
         raise ValueError(f"{name}: a {kind} table needs columns {missing}")

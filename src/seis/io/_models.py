@@ -329,7 +329,7 @@ def _read_model(src: Source, kind: str) -> Spool:
             y=grid.get_array("y"),
             depth=grid.get_array("depth"),
             projection=grid.attrs.get("projection"),
-            spacing=_grid.geometry(grid)[1],
+            grid_spacing=_grid.geometry(grid)[1],
         )
     except ValueError as e:
         raise ValueError(f"{src.name}: {e}") from e

@@ -47,8 +47,8 @@ def run(seed, wrong, moved, given):
     rng = np.random.default_rng(seed)
     truth = earth(rng, moved)
     data = examples.make_synthetic(
-        n_events=60, model=truth, pick_noise=0.05, seed=seed,
-        event_radius=25000.0, depth_range=(1000.0, 18000.0),
+        n_events=60, velocity_model=truth, pick_noise=0.05, seed=seed,
+        event_radius=25000.0, depth_min=1000.0, depth_max=18000.0,
     )  # fmt: skip
     picks = data.catalog.picks.copy()
     stations = np.unique(picks["station"])

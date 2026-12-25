@@ -342,7 +342,7 @@ def test_event20_end_to_end():
         distances=ex.distance,
         sampling_rate=1 / dt,
         duration=1023 * dt - 8.0,  # (after a lead of 8 s)
-        max_frequency=0.5,
+        frequency_max=0.5,
     )
     ns = len(ex.distance)
 

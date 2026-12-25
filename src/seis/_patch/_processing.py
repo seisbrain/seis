@@ -728,8 +728,8 @@ class Processing(ABC):
             source, and the sources are a new last one:
             ``source_distance`` for ``distance``, and ``source_seed_id``, with
             the ids, for ``seed_id``. The dates of the first and the last sample
-            that were correlated are the coordinates ``starttime`` and
-            ``endtime``.
+            that were correlated are the coordinates ``time_min`` and
+            ``time_max``.
 
         See Also
         --------

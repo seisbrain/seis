@@ -83,20 +83,20 @@ def _write(kind: str, data, path, file_format) -> None:
 # ------------------------------------------------------------------ readers
 
 
-def read_stations(source=None, file_format=None, *, text=None) -> pd.DataFrame:
+def read_stations(path=None, file_format=None, *, text=None) -> pd.DataFrame:
     """
     Read stations as a channel table, which every program takes as ``stations``.
 
     Parameters
     ----------
-    source : str, os.PathLike, bytes or file object, optional
+    path : str, os.PathLike, bytes or file object, optional
         A path, ``bytes`` or a file object (compressed or not).
     file_format : str, optional
         ``csv``, ``parquet``, ``stationxml``, another of `formats()` or one of
         ObsPy's inventory formats (``"STATIONTXT"``). By default the extension
         says it, else the content.
     text : str, optional
-        Literal text to read instead of ``source``.
+        Literal text to read instead of ``path``.
 
     Returns
     -------
@@ -104,7 +104,7 @@ def read_stations(source=None, file_format=None, *, text=None) -> pd.DataFrame:
         A channel table (`seis.core.channel_table()`): network,
         station, location, channel, latitude, longitude, elevation (m above
         sea level) and depth (the burial depth, m below the ground surface),
-        and the epoch's start_date and end_date, one row per channel epoch.
+        and the epoch's time_min and time_max, one row per channel epoch.
 
     Raises
     ------
@@ -120,10 +120,10 @@ def read_stations(source=None, file_format=None, *, text=None) -> pd.DataFrame:
     stations = sio.read_stations("stations.xml")
     ```
     """
-    return _read("stations", source, file_format, text)
+    return _read("stations", path, file_format, text)
 
 
-def read_events(source=None, file_format=None, *, text=None) -> EventTables:
+def read_events(path=None, file_format=None, *, text=None) -> EventTables:
     """
     Read events as event tables, which every program takes as its catalog.
 
@@ -133,13 +133,13 @@ def read_events(source=None, file_format=None, *, text=None) -> EventTables:
 
     Parameters
     ----------
-    source : str, os.PathLike, bytes or file object, optional
+    path : str, os.PathLike, bytes or file object, optional
         A path, ``bytes`` or a file object (compressed or not).
     file_format : str, optional
         ``quakeml``, another of `formats()` or one of ObsPy's event formats
         (``"NORDIC"``). By default the extension says it, else the content.
     text : str, optional
-        Literal text to read instead of ``source``.
+        Literal text to read instead of ``path``.
 
     Returns
     -------
@@ -162,24 +162,22 @@ def read_events(source=None, file_format=None, *, text=None) -> EventTables:
     tables.origins
     ```
     """
-    return _read("events", source, file_format, text)
+    return _read("events", path, file_format, text)
 
 
-def read_differential_times(
-    source=None, file_format=None, *, text=None
-) -> pd.DataFrame:
+def read_differential_times(path=None, file_format=None, *, text=None) -> pd.DataFrame:
     """
     Read differential times as the table the relative relocation programs take.
 
     Parameters
     ----------
-    source : str, os.PathLike, bytes or file object, optional
+    path : str, os.PathLike, bytes or file object, optional
         A path, ``bytes`` or a file object (compressed or not).
     file_format : str, optional
         ``csv`` or ``parquet``. By default the extension says it, else the
         content.
     text : str, optional
-        Literal text to read instead of ``source``.
+        Literal text to read instead of ``path``.
 
     Returns
     -------
@@ -193,11 +191,11 @@ def read_differential_times(
     FormatError
         If the format is unknown or cannot be detected.
     """
-    return _read("differential_times", source, file_format, text)
+    return _read("differential_times", path, file_format, text)
 
 
 def read_velocity_model(
-    source=None,
+    path=None,
     file_format=None,
     *,
     text=None,
@@ -219,14 +217,14 @@ def read_velocity_model(
 
     Parameters
     ----------
-    source : str, os.PathLike, bytes or file object, optional
+    path : str, os.PathLike, bytes or file object, optional
         A path, ``bytes`` or a file object (compressed or not). NonLinLoc
         model grids need a path: ``<root>``, or either grid's file or root.
     file_format : str, optional
         The format's name (`formats()`). By default the extension says it,
         else the content.
     text : str, optional
-        Literal text to read instead of ``source``.
+        Literal text to read instead of ``path``.
     vp_vs_ratio : float, optional
         Gives the S velocities, P / ``vp_vs_ratio``, of a file that has none:
         ``csv``, ``parquet``, ``hypoinverse.crh``, ``hash.velocity``, and
@@ -268,7 +266,7 @@ def read_velocity_model(
     """
     return _read(
         "velocity_model",
-        source,
+        path,
         file_format,
         text,
         vp_vs_ratio=vp_vs_ratio,
@@ -291,7 +289,7 @@ def as_velocity_model(value, *, program: str, only_1d: str | None = None, **opti
     return check_velocity_model(model) if path else model
 
 
-def read_grid(source, file_format=None, *, phase: str | None = None) -> Spool:
+def read_grid(path, file_format=None, *, phase: str | None = None) -> Spool:
     """
     Read a grid (`seis.core.grid`), a travel-time grid with its take-off angles.
 
@@ -304,7 +302,7 @@ def read_grid(source, file_format=None, *, phase: str | None = None) -> Spool:
 
     Parameters
     ----------
-    source : str, os.PathLike, bytes or file object
+    path : str, os.PathLike, bytes or file object
         The file; for ``nonlinloc.grid``, either file or the root.
     file_format : str, optional
         ``nonlinloc.grid`` (``<root>.hdr`` and ``<root>.buf``), ``netcdf`` or
@@ -328,10 +326,10 @@ def read_grid(source, file_format=None, *, phase: str | None = None) -> Spool:
     ValueError
         If the file is not a grid of its format.
     """
-    return _read("grid", source, file_format, phase=phase)
+    return _read("grid", path, file_format, phase=phase)
 
 
-def detect_format(source=None, kind: str | None = None, *, text=None) -> str:
+def detect_format(path=None, kind: str | None = None, *, text=None) -> str:
     """
     Name the format of a source, detected as the readers detect it.
 
@@ -340,13 +338,13 @@ def detect_format(source=None, kind: str | None = None, *, text=None) -> str:
 
     Parameters
     ----------
-    source : str, os.PathLike, bytes or file object, optional
+    path : str, os.PathLike, bytes or file object, optional
         A path, ``bytes`` or a file object (compressed or not).
     kind : str, optional
         What is read: ``stations``, ``events``, ``differential_times``,
         ``velocity_model`` or ``grid``; any of them by default.
     text : str, optional
-        Literal text to look at instead of ``source``.
+        Literal text to look at instead of ``path``.
 
     Returns
     -------
@@ -370,7 +368,7 @@ def detect_format(source=None, kind: str | None = None, *, text=None) -> str:
     ```
     """
     _registry.check_kind(kind)
-    return _registry.detect(_source(source, text), kind).name
+    return _registry.detect(_source(path, text), kind).name
 
 
 # ------------------------------------------------------------------ writers
@@ -457,13 +455,13 @@ def write_differential_times(differential_times, path, file_format=None) -> None
     _write("differential_times", differential_times, path, file_format)
 
 
-def write_velocity_model(model, path, file_format=None) -> None:
+def write_velocity_model(velocity_model, path, file_format=None) -> None:
     """
     Write a 1D velocity model as a table, a 3D one as NetCDF or zarr.
 
     Parameters
     ----------
-    model : pandas.DataFrame or seis.Spool
+    velocity_model : pandas.DataFrame or seis.Spool
         A model of layers (`seis.core.velocity.layered_model()`) or of grids
         (`seis.core.velocity.velocity_grid()`).
     path : str, os.PathLike or file object
@@ -482,7 +480,7 @@ def write_velocity_model(model, path, file_format=None) -> None:
     FileExistsError
         If ``path`` exists and the format is ``zarr``.
     """
-    _write("velocity_model", model, path, file_format)
+    _write("velocity_model", velocity_model, path, file_format)
 
 
 def write_grid(grid, path, file_format=None) -> None:

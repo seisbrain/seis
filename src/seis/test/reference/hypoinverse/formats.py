@@ -87,7 +87,7 @@ def station_line(
 MAX_CRH_LAYERS = 20
 
 
-def write_crh(path, model: pd.DataFrame, wave: str = "P") -> None:
+def write_crh(path, model: pd.DataFrame, phase: str = "P") -> None:
     """The CRH file of `seis.locate.hypoinverse.io.write_crh()`; ``ValueError``
     for more layers than Hypoinverse reads."""
     if len(model) > MAX_CRH_LAYERS:
@@ -95,7 +95,7 @@ def write_crh(path, model: pd.DataFrame, wave: str = "P") -> None:
             f"Hypoinverse reads at most {MAX_CRH_LAYERS} CRH layers and ignores the "
             f"rest; the model has {len(model)}"
         )
-    io.write_crh(model, path, wave=wave)
+    io.write_crh(model, path, phase=phase)
 
 
 def _base_minute(time: UTCDateTime) -> UTCDateTime:

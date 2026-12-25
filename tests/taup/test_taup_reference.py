@@ -148,7 +148,7 @@ def test_obspy_dense_first_arrivals():
     theirs = obspy.taup.TauPyModel("iasp91")
     step = 111194.92664455873 * 3.25  # (3.25 degrees)
     table = taup.travel_time_table(
-        grid_spacing=step, max_distance=55 * step, max_depth=700000.0
+        grid_spacing=step, distance_max=55 * step, depth_max=700000.0
     )
     assert table["depth"].nunique() == 3  # (0, 361 and 723 km)
     assert len(table) == 2 * 3 * 56
@@ -156,7 +156,7 @@ def test_obspy_dense_first_arrivals():
         deg = math.degrees(node.distance / 6371000.0)
         group = {"P": "ttp", "S": "tts"}[node.phase]
         ref = _quiet(theirs.get_travel_times, node.depth / 1000.0, deg, [group])[0]
-        assert abs(node.time - ref.time) <= TIME_TOL
+        assert abs(node.travel_time - ref.time) <= TIME_TOL
         assert abs(node.takeoff_angle - ref.takeoff_angle) <= ANGLE_TOL
         assert math.isclose(
             node.ray_parameter,

@@ -142,7 +142,7 @@ def test_iaspei_local_magnitude_is_its_closed_form():
         )
     )
     np.testing.assert_allclose(
-        default.magnitudes.mag - iaspei.magnitudes.mag, offset, atol=1e-9
+        default.magnitudes.magnitude - iaspei.magnitudes.magnitude, offset, atol=1e-9
     )
     with pytest.raises(ValueError, match="distance_correction"):
         source.local_magnitude(1e-3, 1e5, distance_correction="richter")
@@ -179,7 +179,7 @@ def test_one_station_has_no_ml_uncertainty():
     with pytest.warns(MissingWaveformWarning):
         cat = source.local_magnitudes(d.catalog, d.inventory, wa)
     m = T.to_tables(cat).magnitudes
-    assert (m.station_count == 1).all() and m.mag.notna().all()
+    assert (m.station_count == 1).all() and m.magnitude.notna().all()
     errors = m[[c for c in m if "uncertainty" in c or "confidence" in c]]
     assert errors.isna().all(axis=None)
 
@@ -216,13 +216,14 @@ def test_noise_has_no_local_magnitude():
         blind = ml(records(codes), min_snr=0)
         # Records that start less than 3 s before P have too little noise.
         assert len(ml(records(codes, before_p=2.9))) == 2
-    pd.testing.assert_frame_equal(good[["mag"]], ml(records([]), min_snr=0)[["mag"]])
+    every = ml(records([]), min_snr=0)
+    pd.testing.assert_series_equal(good["magnitude"], every["magnitude"])
     assert len(blind) == 2  # the magnitude of the noise
     with pytest.warns(MissingWaveformWarning, match=r"^12 .* less than 2 times") as got:
         some = ml(records(codes[:3]))
     assert len(got) == 1
     assert (some.station_count <= 5).all()
-    np.testing.assert_allclose(some.mag, good.mag, atol=0.1)
+    np.testing.assert_allclose(some.magnitude, good.magnitude, atol=0.1)
     with pytest.warns(FitFailedWarning), pytest.warns(MissingWaveformWarning):
         assert ml(records(codes)).empty
     with pytest.warns(MissingWaveformWarning):
@@ -329,7 +330,8 @@ def test_local_magnitudes_of_the_synthetic_catalog():
     # One station of each event is an outlier (beyond 1.5 IQR).
     assert (ml.station_count >= 7).all()
     # Larger events have larger ML.
-    assert ml.mag.iloc[1] - ml.mag.iloc[0] == pytest.approx(MW[1] - MW[0], abs=0.3)
+    small, large = ml.magnitude
+    assert large - small == pytest.approx(MW[1] - MW[0], abs=0.3)
     assert cat[0].preferred_magnitude().magnitude_type == "ML"
     # One ML station magnitude per amplitude; the contributions' weighted
     # mean is the event's ML, and the outlier station weighs nothing.
@@ -442,7 +444,7 @@ def test_peak_ground_motion_of_each_segment():
     out = source.peak_ground_motion(tr)
     start = tr.stats.starttime.ns
     assert out.peak.tolist() == [4.0, 2.0] and out.patch.tolist() == [0, 1]
-    assert out.starttime.tolist() == [
+    assert out.time_min.tolist() == [
         pd.Timestamp(start),
         pd.Timestamp(start + 4_000_000_000),
     ]
@@ -455,7 +457,7 @@ def test_peak_ground_motion_of_each_segment():
         "station",
         "location",
         "channel",
-        "starttime",
+        "time_min",
         "patch",
         "peak",
         "time",

@@ -80,7 +80,7 @@ def stream():
 
 def messy():
     data = examples.make_source(
-        n_events=3, n_stations=6, noise=0.03, fc=3.0, t_star=0.08
+        n_events=3, n_stations=6, noise_level=0.03, fc=3.0, t_star=0.08
     )
     st = data.waveforms.to_obspy()  # writable ObsPy traces
     out = type(st)()
@@ -194,7 +194,7 @@ class Explainer:
 
     def annotation(self, row) -> tuple[np.ndarray, int, float]:
         label = self.names[row.phase_hint]
-        start = _ns(row.start_time)
+        start = _ns(row.time_min)
         for tr in self.traces:
             s = tr.stats
             if (s.network, s.station, s.location) != (
@@ -220,7 +220,7 @@ class Explainer:
         def index(t):
             return round((_ns(t) - t0) * rate / NS)
 
-        i0, i1, ip = index(row.start_time), index(row.end_time), index(row.time)
+        i0, i1, ip = index(row.time_min), index(row.time_max), index(row.time)
         start = self.near(a, (i0 - 1, i0), thr)
         end = self.near(a, (i1 - 1, i1, i1 + 1), thr / 2)
         split = self.near(a, range(i0, i1 + 1), thr / 2)
@@ -228,9 +228,9 @@ class Explainer:
             peak = float(np.nanmax(a[i0 : i1 + 1]))
             return abs(peak - thr) <= self.tol or start or end or split
         ok = True
-        if _ns(row.start_time) != _ns(other.start_time):
-            ok &= start or self.near(a, (index(other.start_time) - 1,), thr)
-        if _ns(row.end_time) != _ns(other.end_time):
+        if _ns(row.time_min) != _ns(other.time_min):
+            ok &= start or self.near(a, (index(other.time_min) - 1,), thr)
+        if _ns(row.time_max) != _ns(other.time_max):
             ok &= end or split
         if _ns(row.time) != _ns(other.time):
             jp = index(other.time)
@@ -246,7 +246,7 @@ def assert_same_table(ours, theirs, explain) -> int:
     theirs = theirs.drop(columns=NEW).reset_index(drop=True)
     exact = [c for c in ours.columns if c != "probability"]
     keyed = ["network", "station", "location", "phase_hint"]
-    times = ["time", "start_time", "end_time"]
+    times = ["time", "time_min", "time_max"]
     o = ours.assign(_o=np.arange(len(ours)))
     t = theirs.assign(_t=np.arange(len(theirs)))
     both = o.merge(t, on=keyed + times, how="outer", suffixes=("", "_sb"))
@@ -268,8 +268,8 @@ def assert_same_table(ours, theirs, explain) -> int:
                 for r in unpaired
                 if (r.network, r.station, r.location, r.phase_hint)
                 == (row.network, row.station, row.location, row.phase_hint)
-                and r.start_time <= row.end_time
-                and row.start_time <= r.end_time
+                and r.time_min <= row.time_max
+                and row.time_min <= r.time_max
             ),
             None,
         )
@@ -303,8 +303,8 @@ def assert_same_rows(table, found):
         )
         for x in found
     ]
-    names = ["network", "station", "location", "phase_hint", "time", "start_time"]
-    names += ["end_time", "probability"]
+    names = ["network", "station", "location", "phase_hint", "time", "time_min"]
+    names += ["time_max", "probability"]
     assert len(theirs)
     assert sorted(table[names].itertuples(index=False, name=None)) == sorted(theirs)
 
@@ -531,7 +531,9 @@ def test_a_seisbench_object_gives_what_seisbench_gives(stream, model):
 def test_picks_match_known_arrivals():
     """PhaseNet picks 39 of the 40 P and 39 of the 40 S arrivals of Brune pulses
     with 3% noise, a corner at 3 Hz and t* of 0.08 s, and these give the events."""
-    data = source_example(n_events=4, n_stations=10, noise=0.03, fc=3.0, t_star=0.08)
+    data = source_example(
+        n_events=4, n_stations=10, noise_level=0.03, fc=3.0, t_star=0.08
+    )
     picks = model_pick(data.stream, "phasenet", p_threshold=0.1, s_threshold=0.1)
     known = core.to_tables(data.catalog).picks
     pairs = picks.merge(

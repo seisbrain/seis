@@ -86,7 +86,8 @@ def dataset():
         n_events=16,
         n_stations=20,
         event_radius=2500.0,
-        depth_range=(6000.0, 10000.0),
+        depth_min=6000.0,
+        depth_max=10000.0,
         seed=21,
     )
     ds.catalog = to_catalog(ds.catalog)
@@ -353,7 +354,8 @@ def test_reference_files_relocate_as_the_original(tmp_path):
         n_events=16,
         n_stations=20,
         event_radius=2500.0,
-        depth_range=(6000.0, 10000.0),
+        depth_min=6000.0,
+        depth_max=10000.0,
         seed=21,
     )
     inventory = ds.inventory.copy()
@@ -427,7 +429,8 @@ def test_table_settings_give_the_original_grid(tmp_path):
         n_events=16,
         n_stations=20,
         event_radius=2500.0,
-        depth_range=(6000.0, 10000.0),
+        depth_min=6000.0,
+        depth_max=10000.0,
         seed=21,
     )
     dts = catalog_differential_times(ds.catalog)

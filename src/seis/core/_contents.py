@@ -32,8 +32,8 @@ def _records(spool) -> tuple[pd.DataFrame, np.ndarray]:
         {
             **{name: pd.array(codes, dtype="str") for name, codes in text.items()},
             "sampling_rate": lanes.rate,
-            "starttime": lanes.start.view("datetime64[ns]"),
-            "endtime": lanes.end.view("datetime64[ns]"),
+            "time_min": lanes.start.view("datetime64[ns]"),
+            "time_max": lanes.end.view("datetime64[ns]"),
             "n_samples": lanes.npts,
         }
     )
@@ -68,7 +68,7 @@ def channels(spool) -> pd.DataFrame:
     records, channel = _records(spool)
     of = records.groupby(channel)
     table = of.first()
-    table["starttime"], table["endtime"] = of["starttime"].min(), of["endtime"].max()
+    table["time_min"], table["time_max"] = of["time_min"].min(), of["time_max"].max()
     table["n_samples"] = of["n_samples"].sum()
     table["n_records"] = of.size()
     columns = [*table.columns.drop(COUNTS), *COUNTS]
@@ -78,22 +78,23 @@ def channels(spool) -> pd.DataFrame:
 def gaps(spool) -> pd.DataFrame:
     """The table of `seis.Spool.get_gaps()`."""
     records, channel = _records(spool)
-    order = np.lexsort((records["endtime"], records["starttime"], channel))
+    order = np.lexsort((records["time_max"], records["time_min"], channel))
     records, channel = records.iloc[order], channel[order]
     # (a record can end before an earlier one does: the next goes on from the
     # latest end of those before it)
-    reach = records.groupby(channel)["endtime"].cummax()
+    reach = records.groupby(channel)["time_max"].cummax()
     after = np.flatnonzero(channel[1:] == channel[:-1]) + 1
     table, reach = records.iloc[after], reach.iloc[after - 1].to_numpy()
     step = 1.0 / table["sampling_rate"].to_numpy()
-    start, end = table["starttime"].to_numpy(), table["endtime"].to_numpy()
+    start, end = table["time_min"].to_numpy(), table["time_max"].to_numpy()
     late = seconds_since(start, reach) - step
+    last = np.minimum(reach, end)  # (its own end for a record within another)
     table = pd.DataFrame(
         {
             **table[["seed_id", *NSLC, "sampling_rate"]],
-            "starttime": reach,
-            "endtime": start,
-            "duration": seconds_since(start, np.minimum(reach, end)) - step,
+            "time_min": np.minimum(last, start),
+            "time_max": np.maximum(last, start),
+            "duration": seconds_since(start, last) - step,
         }
     )
     apart = np.abs(late) > TOUCHING * step + PRECISION

@@ -116,7 +116,7 @@ def earthquakes(model):
         distances=[200e3, 400e3, 600e3],
         sampling_rate=1.0,
         duration=480.0,
-        max_frequency=0.2,
+        frequency_max=0.2,
     )
     rng, patches, events = np.random.default_rng(3), [], []
     mechanisms = (20.0, 80.0, 10.0), (110.0, 45.0, 90.0), (65.0, 60.0, -120.0)
@@ -267,7 +267,7 @@ def test_a_real_earthquake():
     _, _, back = gps2dist_azimuth(
         event["latitude"], event["longitude"], station.latitude, station.longitude
     )
-    records = wf.rotate(records, "->ZNE", inventory=inventory)
+    records = wf.rotate(records, "->ZNE", stations=inventory)
     records = wf.rotate(records, "NE->RT", back_azimuth=float(back))
     periods = np.array([8.0, 10.0, 12.5, 15.0, 18.0, 22.0, 27.0, 33.0, 40.0])
     rows = [
@@ -277,7 +277,7 @@ def test_a_real_earthquake():
         (20000.0, 6700.0, 3870.0, 2902.0),
         (40000.0, 8150.0, 4700.0, 3364.0),
     ]
-    region = pd.DataFrame(rows, columns=["top", "vp", "vs", "density"])
+    region = pd.DataFrame(rows, columns=["depth", "vp", "vs", "density"])
     catalog = T.EventTables(events=pd.DataFrame([event]))
     call = {"catalog": catalog, "stations": inventory}
     for wave, code in (("rayleigh", "Z"), ("love", "T")):
@@ -388,7 +388,7 @@ def test_the_width_of_the_filter_is_taken_out(slope, bend):
     band = np.clip((f - 0.01) * 100, 0, 1) * np.clip((0.3 - f) * 20, 0, 1)
     waves = correlations(np.fft.irfft(band * np.exp(-1j * phase)), first=0)
     got = surface.measure_dispersion(
-        waves, PERIODS[2:7], distance=distance, velocities=(1500.0, 9000.0)
+        waves, PERIODS[2:7], distance=distance, velocity_min=1500.0, velocity_max=9000.0
     )
     w = 2.0 * np.pi / got.period - middle
     arrival = 500.0 + slope * w + bend * w**2 / 2.0
@@ -950,8 +950,9 @@ def test_bad_input_is_a_value_error(noise, model, truth):
     refuses("^wave: must be", wave="P", **here)
     refuses("^alpha: ", settings={"alpha": 5.0}, **here)
     refuses("^min_snr: must be finite and not", min_snr=-1.0, **here)
-    for pair in ((6000.0, 5000.0), (0.0, 5000.0), 3000.0):
-        refuses("^velocities.*: must be", velocities=pair, **here)
+    refuses("^velocity_min: must be below velocity_max", velocity_min=6000.0, **here)
+    refuses("^velocity_min: must be", velocity_min=0.0, **here)
+    refuses("^velocity_max: must be", velocity_max=np.nan, **here)
     refuses("^guide.*: must be", guide=(10.0, -1.0), **here)
     refuses("^guide: must be", guide=(10.0,), **here)
     refuses("^guide: must be one point", guide=[(10.0, 3e3), (20.0, 3e3)], **here)

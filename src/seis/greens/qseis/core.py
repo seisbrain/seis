@@ -5,7 +5,7 @@ reflectivity method of QSEIS (Wang, 1999).
 The traces are the displacement for a step source in m per N·m (moment
 tensors) or m per N (forces), Z up, R away from the source, T 90° clockwise
 from R seen from above: point samples of the zero-phase response, flat to
-``max_frequency`` and tapered to zero at twice it by a half-cosine, as
+``frequency_max`` and tapered to zero at twice it by a half-cosine, as
 `seis.greens.hspec96` defines it.
 """
 
@@ -19,7 +19,12 @@ import numpy as np
 import pandas as pd
 
 from seis._seis import qseis as _qseis
-from seis.core._params import Defaults, check_settings, takes_settings
+from seis.core._params import (
+    Defaults,
+    check_settings,
+    compiled_names,
+    takes_settings,
+)
 from seis.core.velocity import _check_density, _check_metres, _layer_table
 from seis.greens._engine import (
     LEAD_PERIODS,
@@ -52,6 +57,7 @@ def _axis(values, name: str) -> np.ndarray:
     return arr
 
 
+@compiled_names(max_frequency="frequency_max")
 @takes_settings(SETTINGS)
 def compute(
     velocity_model,
@@ -62,7 +68,7 @@ def compute(
     sampling_rate: float | Callable | Sequence,
     duration: float | Callable | Sequence | None = None,
     components: Sequence[str] | None = None,
-    max_frequency: float | None = None,
+    frequency_max: float | None = None,
     lead: float | None = None,
     settings: Mapping | None = None,
 ) -> Store:
@@ -72,10 +78,10 @@ def compute(
     Parameters
     ----------
     velocity_model : pandas.DataFrame or path
-        Layers over a half-space, a row each: ``top`` (m, positive down;
-        ``depth`` is accepted too), ``vp``, ``vs`` (m/s; below 5 % of vp the
-        layer is a fluid), ``density`` (kg/m³), ``qp`` and ``qs`` (``inf`` for
-        no attenuation), the last the half-space; or a CSV file of one.
+        Layers over a half-space, a row each: ``depth`` (that of the top, m,
+        positive down), ``vp``, ``vs`` (m/s; below 5 % of vp the layer is a fluid),
+        ``density`` (kg/m³), ``qp`` and ``qs`` (``inf`` for no attenuation), the last
+        the half-space; or a CSV file of one.
     source_depths : array_like of float
         Depths (m) below the model's first top, the free surface, strictly
         increasing. A source on a layer boundary is in the layer below it.
@@ -93,12 +99,12 @@ def compute(
     components : sequence of str, optional
         Basis components (``ZSS`` ... ``REX`` for moment tensors, ``ZVF`` ...
         ``THF`` for forces); all fifteen if None.
-    max_frequency : float, optional
+    frequency_max : float, optional
         The traces are flat up to it (Hz) and tapered to zero at twice it; at
         most a quarter of the sampling rate, the default.
     lead : float, optional
         How long before the first P wave the traces start (s), the same in
-        every block; at least 1 / ``max_frequency``, by default four times
+        every block; at least 1 / ``frequency_max``, by default four times
         that, as the traces ring before a wave arrives.
     settings : dict, optional
         QSEIS's other parameters, such as ``{"isurf": 1}``: see `SETTINGS`.
@@ -121,7 +127,7 @@ def compute(
     from seis import greens
 
     model = pd.DataFrame({
-        "top": [0.0, 2000.0], "vp": [4000.0, 6000.0], "vs": [2300.0, 3500.0],
+        "depth": [0.0, 2000.0], "vp": [4000.0, 6000.0], "vs": [2300.0, 3500.0],
         "density": [2500.0, 2800.0], "qp": [200.0, 500.0], "qs": [100.0, 250.0],
     })
     store = greens.qseis.compute(
@@ -145,7 +151,7 @@ def _compute(
     sampling_rate,
     duration,
     components,
-    max_frequency,
+    frequency_max,
     lead,
     settings,
 ) -> Store:
@@ -155,9 +161,9 @@ def _compute(
     if not settings.get("sw_flat_earth_transform"):
         given = "layers unless sw_flat_earth_transform is on"
         check_settings(settings, known, _GRADIENTS, given)
-    if max_frequency is not None:
-        max_frequency = float(max_frequency)
-    _qseis.check_params(legacy, max_frequency=max_frequency, **settings)
+    if frequency_max is not None:
+        frequency_max = float(frequency_max)
+    _qseis.check_params(legacy, max_frequency=frequency_max, **settings)
     if isinstance(velocity_model, str | os.PathLike):
         # (`seis.io` would refuse the layers of water that QSEIS takes)
         velocity_model = pd.read_csv(velocity_model)
@@ -178,19 +184,19 @@ def _compute(
         default = samples / lowest
         shortest, what = 0.5 * default, "half the longest wavelet"
     else:
-        # The lowest max_frequency of the blocks.
+        # The lowest frequency_max of the blocks.
         fmax = MAX_FREQUENCY_FRACTION * lowest
-        if max_frequency is not None:
-            fmax = max_frequency
+        if frequency_max is not None:
+            fmax = frequency_max
         shortest, default = MIN_LEAD_PERIODS / fmax, LEAD_PERIODS / fmax
-        what = f"{MIN_LEAD_PERIODS:g} / max_frequency"
+        what = f"{MIN_LEAD_PERIODS:g} / frequency_max"
     lead = default if lead is None else float(lead)
     if not (math.isfinite(lead) and lead >= shortest):
         raise ValueError(
             f"lead: must be at least {what}, {shortest:g} s (the band-limited "
             f"response rings before the first arrival), got {lead}"
         )
-    params = settings | {"max_frequency": max_frequency}
+    params = settings | {"max_frequency": frequency_max}
     # (those the first P wave depends on)
     rays = ("sw_flat_earth_transform", *_GRADIENTS)
     rays = {k: v for k, v in settings.items() if k in rays}
@@ -232,7 +238,7 @@ def _compute(
                 dt=out["dt"],
                 t0=out["t0"],
                 static=out["static"],
-                max_frequency=out["max_frequency"],
+                frequency_max=out["max_frequency"],
                 lead=lead,
             )
         )
@@ -244,9 +250,10 @@ def _compute(
         k: list(v) if isinstance(v, tuple | list) else v
         for k, v in (known | params).items()
     }
+    parameters["frequency_max"] = parameters.pop("max_frequency")
     return Store(
         blocks,
-        model=table,
+        velocity_model=table,
         engine="qseis",
         engine_version="QSEIS 2006a (fomosto-qseis 48f2b6b)",
         parameters=parameters | {"legacy": legacy, "lead": lead, "blocks": sampling},

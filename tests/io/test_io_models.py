@@ -431,7 +431,7 @@ def test_labels_count_where_the_stated_spacing_is_another(tmp_path):
     grid = G.make_grid(
         np.ones((3, 4), dtype=np.float32),
         origin=(0.0, 0.0),
-        spacing=(2.0, 2.0),
+        grid_spacing=(2.0, 2.0),
         grid_type="TIME2D",
         station="S",
         phase="P",
@@ -449,7 +449,7 @@ def test_a_time_grid_is_not_a_model(tmp_path):
     time = G.make_grid(
         np.ones((3, 4), dtype=np.float32),
         origin=(0.0, 0.0),
-        spacing=(1000.0, 1000.0),
+        grid_spacing=(1000.0, 1000.0),
         grid_type="TIME2D",
         station="XX_A_",
         source=(0.0, 0.0, 0.0),

@@ -32,7 +32,7 @@ pub const MAX_DTW_CELLS: usize = 1 << 24;
 /// Parameters of [`dtw`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Params {
-    /// `(min_lag, max_lag)`, s, required.
+    /// `(lag_min, lag_max)`, s, required.
     pub lag_window: Option<(f64, f64)>,
     /// The side(s) of zero lag measured.
     pub side: Side,
@@ -221,7 +221,7 @@ pub fn dtw(input: &Input<'_>, params: &Params) -> Result<Output> {
         if s.len.saturating_mul(2 * max + 1) > MAX_DTW_CELLS {
             return Err(DvvError::invalid(format!(
                 "DTW of {} samples and {} shifts exceeds {MAX_DTW_CELLS} cells; shorten \
-                 lag_window or lower max_dvv",
+                 the lag window or lower max_dvv",
                 s.len,
                 2 * max + 1
             )));

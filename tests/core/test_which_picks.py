@@ -74,7 +74,7 @@ def _hypoinverse(d, t):
 
 
 def _nonlinloc(d, t):
-    return arrivals(nonlinloc.locate(t, d.inventory, d.model, max_depth=30000.0))
+    return arrivals(nonlinloc.locate(t, d.inventory, d.model, depth_max=30000.0))
 
 
 def _ph2dt(d, t):
@@ -273,7 +273,7 @@ def test_first_picks_keeps_order_and_index(data):
     "run",
     [
         lambda d, t, s: hypoinverse.locate(t, s, d.model).origins,
-        lambda d, t, s: nonlinloc.locate(t, s, d.model, max_depth=3e4).origins,
+        lambda d, t, s: nonlinloc.locate(t, s, d.model, depth_max=3e4).origins,
         lambda d, t, s: octo.associate(t.picks, s, d.model).origins,
         lambda d, t, s: (
             real.associate(t.picks, s, (6000.0, 3500.0), search_radius=4e4).origins

@@ -109,7 +109,7 @@ from seis import citations, core, examples, greens, locate, taup
 
 tmp = Path(sys.argv[1])
 model = core.velocity.layered_model([0.0], [6000.0], [3500.0])
-ex = examples.make_synthetic(model=model, n_events=8)
+ex = examples.make_synthetic(velocity_model=model, n_events=8)
 ex.truth.to_pickle(tmp / "truth.pickle")
 sio.write_events(ex.catalog, tmp / "events.xml")
 sio.write_stations(ex.inventory, tmp / "stations.xml")
@@ -130,8 +130,9 @@ hdd.relocate(located, stations, model, differential_times=dt)
 grow.relocate(located, stations, model, differential_times=dt, fill_cc=1.0)
 
 store = greens.wholespace.compute(
-    vp=6000.0, vs=3500.0, density=2700.0, source_depths=[5000.0, 15000.0],
-    distances=[0.0, 80000.0], sampling_rate=2.0, duration=60.0,
+    velocity_p=6000.0, velocity_s=3500.0, density=2700.0,
+    source_depths=[5000.0, 15000.0], distances=[0.0, 80000.0],
+    sampling_rate=2.0, duration=60.0,
 )
 source = greens.source(40.0, -120.0, 9000.0, "2024-01-01", force=[0.0, 0.0, -1e9])
 nearest = {"interpolation": "nearest"}
@@ -321,7 +322,7 @@ def test_station_tables(tmp_path):
     assert "ObsPy" not in errors[0]
     assert errors[1].endswith("is a directory, not a file")
     table = core.channel_table(inventory)
-    assert table["start_date"][0] == pd.Timestamp("2020-01-01T04:30:00")
+    assert table["time_min"][0] == pd.Timestamp("2020-01-01T04:30:00")
     read = pd.read_pickle(tmp_path / "table.pickle")
     pd.testing.assert_frame_equal(read, table)
     written = obspy.read_inventory(str(tmp_path / "out.xml"))

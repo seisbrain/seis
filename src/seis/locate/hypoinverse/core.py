@@ -13,7 +13,13 @@ import seis.io as sio
 from seis._seis import hypoinverse as _hyp
 from seis.core import _warn
 from seis.core import tables as T
-from seis.core._params import Defaults, check_given, check_settings, takes_settings
+from seis.core._params import (
+    Defaults,
+    check_given,
+    check_settings,
+    compiled_names,
+    takes_settings,
+)
 from seis.core.stations import StationsLike
 from seis.core.velocity import (
     _check_metres,
@@ -124,6 +130,7 @@ def _models(velocity_model, s_velocity_model, vp_vs_ratio):
     return velocity_model, {"vp_vs_ratio": vp_vs_ratio}, False
 
 
+@compiled_names(pick_uncertainty="reading_error")
 @takes_settings(SETTINGS)
 def locate(
     catalog,
@@ -137,7 +144,7 @@ def locate(
     trial_depths: float | Sequence[float] | None = None,
     fix_depth: bool = False,
     min_picks: int = 4,
-    pick_uncertainty: float = 0.1,
+    reading_error: float = 0.1,
     full_weight_distance: float = 50000.0,
     settings: Mapping | None = None,
 ):
@@ -194,7 +201,7 @@ def locate(
     min_picks : int, default 4
         Fewest picks that locate an event, 4 or more. Those count that keep a
         weight above 0.1, where the mean weight of the picks is 1.
-    pick_uncertainty : float, default 0.1
+    reading_error : float, default 0.1
         Error of the picks (s), from which the uncertainties are computed. The
         uncertainties of the picks themselves only weight them.
     full_weight_distance : float, default 50000.0
@@ -244,12 +251,14 @@ def _locate(
     start_from: str,
     trial_depths,
     fix_depth: bool,
+    reading_error,
     settings: Mapping | None,
     **options,
 ):
     """`locate()`, or with ``legacy`` that of `seis.locate.hypoinverse.legacy`."""
     T.check_input(catalog)
-    check_given(options)
+    check_given({"reading_error": reading_error, **options})
+    options["pick_uncertainty"] = reading_error
     _catalog.check_start(start_from)
     if fix_depth and start_from == "station" and trial_depths is None:
         raise ValueError(

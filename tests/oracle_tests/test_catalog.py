@@ -597,7 +597,7 @@ def test_etas_simulations():
     for seed in range(n):
         tables, parents = catalog.simulate_etas(model, region, start, end, seed=seed)
         rows = tables.origins.set_index("event_id")
-        rows["magnitude"] = tables.magnitudes["mag"].to_numpy()
+        rows["magnitude"] = tables.magnitudes["magnitude"].to_numpy()
         own = parents.dropna(subset="parent_event_id")
         after, before = rows.loc[own["event_id"]], rows.loc[own["parent_event_id"]]
         delays = after["time"].to_numpy() - before["time"].to_numpy()

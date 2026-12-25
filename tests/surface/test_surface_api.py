@@ -100,19 +100,16 @@ def test_sensitivity_predicts_a_change_of_the_model(model):
 
 def test_models_as_tables_and_files(model, table, tmp_path):
     want = surface.dispersion(model, PERIODS)
-    top = table.rename(columns={"depth": "top"})
-    top.to_csv(tmp_path / "top.csv", index=False)
     sio.write_velocity_model(model, tmp_path / "model.csv")
     sio.write_velocity_model(model, tmp_path / "model.parquet")
     layers_dataset(model).to_netcdf(tmp_path / "old.nc", engine="scipy")
-    for name in ("top.csv", "model.csv", "model.parquet", "old.nc"):
+    for name in ("model.csv", "model.parquet", "old.nc"):
         pd.testing.assert_frame_equal(
             surface.dispersion(tmp_path / name, PERIODS), want, check_exact=True
         )
-    for value in (table, top):
-        pd.testing.assert_frame_equal(
-            surface.dispersion(value, PERIODS), want, check_exact=True
-        )
+    pd.testing.assert_frame_equal(
+        surface.dispersion(table, PERIODS), want, check_exact=True
+    )
 
 
 def test_water_is_a_first_layer_without_s_waves(table):

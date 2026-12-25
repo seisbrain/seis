@@ -139,14 +139,14 @@ def _low_pass(x, dt, corner):
 )
 def test_finite_sources_match_the_closed_form(name, duration, quantity, worst):
     """Seismograms of finite sources, low-passed at the store's default
-    ``max_frequency``, against the exact solution, wherever S falls between
+    ``frequency_max``, against the exact solution, wherever S falls between
     two samples: level with the source, S is 50 to 51 samples after P. (The
     samples of the store and the source's weights attenuate by sinc³(0.1),
-    4.8 %, at ``max_frequency``; with S on the nearest sample the errors were
+    4.8 %, at ``frequency_max``; with S on the nearest sample the errors were
     up to 10 % for displacement and 20 % for velocity.)"""
     rate = 50.0
     dt = 1 / rate
-    per_metre = 1 / MEDIUM["vs"] - 1 / MEDIUM["vp"]
+    per_metre = 1 / MEDIUM["velocity_s"] - 1 / MEDIUM["velocity_p"]
     history = {"triangle": triangle, "boxcar": boxcar}[name](duration)
     mt = [0.2e15, -0.3e15, 0.1e15, 0.5e15, -0.4e15, 1e15]
     distances = (50 + np.arange(10) / 10) * dt / per_metre
@@ -422,7 +422,8 @@ import numpy as np
 from greens_helpers import seismograms_arrays
 from seis import greens
 warnings.simplefilter("ignore")
-store = greens.wholespace.compute(vp=6000.0, vs=3464.0, density=2700.0,
+store = greens.wholespace.compute(
+    velocity_p=6000.0, velocity_s=3464.0, density=2700.0,
     source_depths=[3000.0, 4000.0], distances=np.arange(0.0, 5001.0, 250.0),
     sampling_rate=[(0.0, 80.0), (2500.0, 40.0)])
 rng = np.random.default_rng(3)
@@ -441,7 +442,8 @@ def test_runs_on_the_seis_pool():
     assert_runs_on_seis_pool(
         "import numpy as np\n"
         "from seis import greens\n"
-        "s = greens.wholespace.compute(vp=6000.0, vs=3464.0, density=2700.0,"
+        "s = greens.wholespace.compute(velocity_p=6000.0, velocity_s=3464.0,"
+        " density=2700.0,"
         " source_depths=[3000.0], distances=np.arange(0.0, 3000.0, 100.0),"
         " sampling_rate=50.0)\n"
         "import pandas as pd\n"

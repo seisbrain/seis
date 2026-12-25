@@ -15,8 +15,9 @@ SourceSpec 1.8 on a current stack: run with
 ``pip install sourcespec==1.8 six``. Two incompatibilities are
 handled here, without changing the installed package. Its
 ``ssp_build_spectra`` imports ``scipy.integrate.cumtrapz``, which SciPy
-1.14 removed: `ssp()` supplies ``cumulative_trapezoid`` under that name
-for the import only (the functions compared never call it). Its
+1.14 removed: `seis.test.reference.source.modules()` supplies
+``cumulative_trapezoid`` under that name for the import only (the
+functions compared never call it). Its
 ``ssp_setup.configure`` (the command line's set-up) exits on Matplotlib
 3.9 or newer through ``_check_library_versions``: these tests never call
 it, but build each configuration as an ``AttributeDict`` of the settings
@@ -29,56 +30,18 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from obspy import Trace
 from seis._seis import source as _src
 from shared import requires_reference
 from source_helpers import dataset
 
 from seis import source
+from seis.test.reference.source.core import _spectrum, modules
 
 pytestmark = requires_reference("sourcespec")
 
 RATE = 100.0
 N = 501  # samples of each window (odd)
 FMAX = 30.0
-
-
-def ssp():
-    """The SourceSpec modules compared, imported with SciPy's
-    ``cumulative_trapezoid`` as ``cumtrapz`` (removed in SciPy 1.14) for
-    the import only; SciPy is left as it was."""
-    from unittest import mock
-
-    import scipy.integrate
-
-    with mock.patch.object(
-        scipy.integrate,
-        "cumtrapz",
-        scipy.integrate.cumulative_trapezoid,
-        create=True,
-    ):
-        from sourcespec import (
-            ssp_build_spectra,
-            ssp_data_types,
-            ssp_inversion,
-            ssp_radiated_energy,
-            ssp_spectral_model,
-            ssp_summary_statistics,
-            ssp_util,
-        )
-        from sourcespec.spectrum import AttributeDict, Spectrum
-
-    return {
-        "ssp_build_spectra": ssp_build_spectra,
-        "ssp_data_types": ssp_data_types,
-        "ssp_inversion": ssp_inversion,
-        "ssp_radiated_energy": ssp_radiated_energy,
-        "ssp_spectral_model": ssp_spectral_model,
-        "ssp_summary_statistics": ssp_summary_statistics,
-        "ssp_util": ssp_util,
-        "AttributeDict": AttributeDict,
-        "Spectrum": Spectrum,
-    }
 
 
 def window_data(event: int = 0):
@@ -108,14 +71,8 @@ def window_data(event: int = 0):
 
 
 def sourcespec_spectrum(x, first, smooth=0.2, n=N):
-    s = ssp()
-    sig = x[first : first + n].copy()
-    s["ssp_util"].cosine_taper(sig, width=0.05)
-    spec = s["Spectrum"](obspy_trace=Trace(sig, header={"delta": 1 / RATE}))
-    spec = spec.slice(3 * RATE / n, FMAX)
-    spec.data /= 2 * np.pi * spec.freq
-    s["ssp_build_spectra"]._smooth_spectrum(spec, smooth)
-    return spec
+    window = dict(rate=RATE, n=n, fmin=3 * RATE / n, fmax=FMAX, smooth=smooth)
+    return _spectrum(modules(), x, first, **window)
 
 
 def ours(x, signal_first, noise_first, smooth=0.2, n=N):
@@ -166,13 +123,13 @@ def check_spectra(smooth, n):
 
 
 def test_noise_weight_matches_sourcespec():
-    s = ssp()
+    s = modules()
     x, sf, nf = window_data()
     out = ours(x, sf, nf)
     spec = sourcespec_spectrum(x, sf)
     noise = sourcespec_spectrum(x, nf)
-    config = s["AttributeDict"](spectral_smooth_width_decades=0.2)
-    weight = s["ssp_build_spectra"]._build_weight_from_noise(config, spec, noise)
+    config = s.AttributeDict(spectral_smooth_width_decades=0.2)
+    weight = s.build._build_weight_from_noise(config, spec, noise)
     mine = out["weight"][0]
     ok = np.isfinite(mine)
     np.testing.assert_allclose(
@@ -183,20 +140,20 @@ def test_noise_weight_matches_sourcespec():
 
 
 def test_brune_model_and_conversions_match_sourcespec():
-    s = ssp()
+    s = modules()
     f = np.geomspace(0.1, 50, 30)
     for mw, fc, ts in [(2.0, 10.0, 0.01), (4.5, 0.8, 0.05)]:
-        want = s["ssp_spectral_model"].spectral_model(f, mw, fc, ts)
+        want = s.spectral_model.spectral_model(f, mw, fc, ts)
         np.testing.assert_allclose(
             source.source_spectrum(f, mw, fc, ts), want, atol=1e-12
         )
     m0 = np.array([1e10, 3e14, 5e19])
     np.testing.assert_allclose(
-        source.moment_magnitude(m0), s["ssp_util"].moment_to_mag(m0), atol=1e-12
+        source.moment_magnitude(m0), s.util.moment_to_mag(m0), atol=1e-12
     )
     np.testing.assert_allclose(
         source.seismic_moment(np.array([1.0, 5.0])),
-        s["ssp_util"].mag_to_moment(np.array([1.0, 5.0])),
+        s.util.mag_to_moment(np.array([1.0, 5.0])),
         rtol=1e-12,
     )
 
@@ -207,11 +164,11 @@ def test_fit_matches_sourcespec_tnc(event):
     on SourceSpec's spectrum and weight: Mw within 0.001, fc within 0.5%
     and t* within 5e-4 s (different optimizers on the same misfit; ours
     reaches a misfit at least as small)."""
-    s = ssp()
+    s = modules()
     x, sf, nf = window_data(event)
     spec = sourcespec_spectrum(x, sf)
     noise = sourcespec_spectrum(x, nf)
-    config = s["AttributeDict"](
+    config = s.AttributeDict(
         spectral_smooth_width_decades=0.2,
         weighting="noise",
         inv_algorithm="TNC",
@@ -225,20 +182,18 @@ def test_fit_matches_sourcespec_tnc(event):
         Qo_min_max=None,
         wave_type="S",
     )
-    weight = s["ssp_build_spectra"]._build_weight_from_noise(config, spec, noise)
+    weight = s.build._build_weight_from_noise(config, spec, noise)
     coeff, r = 1e15, 3e4
     f = spec.freq_logspaced
-    y = s["ssp_util"].moment_to_mag(spec.data_logspaced * coeff * r)
+    y = s.util.moment_to_mag(spec.data_logspaced * coeff * r)
     w = weight.data_logspaced
-    inv = s["ssp_inversion"]
+    inv = s.inversion
     idx0, idx1 = inv._freq_ranges_for_Mw0_and_tstar0(config, w, f, "X")
-    initial = s["ssp_data_types"].InitialValues(
-        np.nanmean(y[idx0:idx1]), f[idx1], 0.045
-    )
+    initial = s.data_types.InitialValues(np.nanmean(y[idx0:idx1]), f[idx1], 0.045)
     spec.stats.hypo_dist = r / 1e3
     spec.stats.instrtype = "vel"
     spec.data_mag_logspaced = y
-    bounds = s["ssp_data_types"].Bounds(config, spec, initial)
+    bounds = s.data_types.Bounds(config, spec, initial)
     bounds.Mw_min = np.nanmin(y[idx0:idx1]) * 0.9
     bounds.Mw_max = np.nanmax(y[idx0:idx1]) * 1.1
     want, want_err, _ = inv._curve_fit(config, spec, w, 1 / np.sqrt(w), initial, bounds)
@@ -264,7 +219,7 @@ def test_fit_matches_sourcespec_tnc(event):
     )
     assert got["status"][0] == 0
     # Our optimum fits at least as well.
-    model = s["ssp_spectral_model"].spectral_model
+    model = s.spectral_model.spectral_model
 
     def misfit(p):
         return np.sqrt(np.sum(w * (y - model(f, *p)) ** 2) / len(f))
@@ -279,8 +234,8 @@ def test_fit_matches_sourcespec_tnc(event):
 
 
 def test_energy_pieces_match_sourcespec():
-    s = ssp()
-    er = s["ssp_radiated_energy"]
+    s = modules()
+    er = s.radiated_energy
     # The finite-bandwidth correction and the coefficient.
     for fmax, fc in [(30.0, 5.0), (10.0, 20.0)]:
         r = er._finite_bandwidth_correction(None, fc, fmax)
@@ -300,7 +255,7 @@ def test_energy_matches_sourcespec(phase):
     The integral is the trapezoid on the common grid (PORTING difference
     11), evaluated here with SourceSpec's integrand. The weights are 1, so seis
     too takes the whole band, SourceSpec's default."""
-    er = ssp()["ssp_radiated_energy"]
+    er = modules().radiated_energy
     f = np.geomspace(0.5, 20.0, 60)
     u = 1e-6 / (1 + (f / 6.0) ** 2) * np.exp(-np.pi * f * 0.02)
     un = 0.05 * u * (f / 10.0) ** 0.5
@@ -330,8 +285,8 @@ def test_energy_matches_sourcespec(phase):
 
 
 def test_summary_statistics_match_sourcespec():
-    s = ssp()
-    stats = s["ssp_summary_statistics"]
+    s = modules()
+    stats = s.summary_statistics
     rng = np.random.default_rng(4)
     v = rng.uniform(1, 10, 12)
     err = rng.uniform(0.1, 0.5, 12)

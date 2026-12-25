@@ -129,7 +129,7 @@ def test_rays_of_the_origin_of_the_mechanism():
     new = one.origins.assign(resource_id="new", preferred=True)
     origins = pd.concat([one.origins.assign(preferred=False), new])
     found = one.focal_mechanisms.assign(triggering_origin_id="place")
-    picks = one.picks.assign(phase_hint="P", station="A")
+    picks = one.picks.assign(phase_hint="P")
     moved = one.replace(origins=origins, focal_mechanisms=found, picks=picks)
     np.testing.assert_allclose(dots(viz.stereonet(moved))["up"], [at(90, 60)])
 

@@ -106,7 +106,7 @@ def stereonet(
     one event it also has the first motions of the P picks, full for up and open for
     down, where the arrival of the pick has the azimuth and the takeoff angle of its
     ray, as in the result of `seis.source.hash.focal_mechanisms()`. The arrivals are
-    those of the origin that the mechanism was found for.
+    those of the origin that the mechanism was found for, else of the preferred one.
 
     Parameters
     ----------
@@ -240,7 +240,7 @@ def spectra(
         model = ["spectral_level", "fc", "t_star", "n", "gamma"]
         require_columns(fits, (*keys, "phase", *model), "fits")
         fits = fits[fits["phase"] == spectra.attrs["phase"]]
-        fitted = rows.merge(fits[keys + model], "left", on=keys)
+        fitted = rows.merge(fits[keys + model], on=keys)
     ax = _axes.begin(ax)
     colors: dict[str, str] = {}
     # (wide and pale below the fits, so that both can be seen)

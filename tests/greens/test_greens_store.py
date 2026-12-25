@@ -5,15 +5,14 @@ from __future__ import annotations
 import importlib.util
 
 import numpy as np
-import pandas as pd
 import pytest
-import xarray as xr
-from greens_helpers import MEDIUM, small_store
+from greens_helpers import small_store
+from shared import assert_same_model
 
 import seis
 import seis.io as sio
-from seis import greens
-from seis.greens import _store as _module
+from seis import LayeredModel, synthetic
+from seis.synthetic import _store as _module
 
 
 def _block(**kw):
@@ -34,7 +33,7 @@ def _block(**kw):
 
 
 def _store(*blocks, **kw):
-    return greens.Store(list(blocks), engine="test", **kw)
+    return synthetic.Store(list(blocks), engine="test", **kw)
 
 
 def changed(block, data=None, dims=None, drop=(), attrs=None, **coords):
@@ -105,7 +104,7 @@ def test_block_structure_problems():
     with pytest.raises(ValueError, match="evenly"):
         _store(changed(b, time=("time", [0.0, 0.1, 0.3, 0.4])))
     with pytest.raises(ValueError, match="engine"):
-        greens.Store([b], engine="")
+        synthetic.Store([b], engine="")
     # float64 values are stored as float32.
     s = _store(b.update(data=b.data.astype(np.float64)))
     assert s[0].dtype == np.float32
@@ -117,11 +116,9 @@ def test_store_is_immutable():
         s.foo = 1
     with pytest.raises(AttributeError):
         del s._index
-    index, model = s.index, s.velocity_model
+    index = s.index
     index.loc[0, "geometry"] = "x"
-    model.loc[0, "vp"] = 1.0
     assert s.index.loc[0, "geometry"] == "layered"
-    assert s.velocity_model.loc[0, "vp"] == MEDIUM["velocity_p"]
     with pytest.raises(TypeError):
         s.manifest["engine"] = "x"
     with pytest.raises(ValueError):
@@ -139,33 +136,28 @@ def test_index_and_manifest():
     assert row["shape"][:4] == (2, 1, 3, 15)
     assert s.manifest["conventions"] == _module.CONVENTIONS
     assert s.manifest["engine"] == "wholespace"
-    assert list(s.velocity_model.columns) == list(_module.MODEL_COLUMNS)
+    medium = {"depth_min": 0, "vp": 6000, "vs": 3464, "density": 2700}
+    want = LayeredModel(**medium, qp=np.inf, qs=np.inf)
+    assert_same_model(s.velocity_model, want)
 
 
-def test_model_table():
+def test_velocity_model():
     b = _block()
-    model = pd.DataFrame(
-        {
-            "depth": [0.0, 1000.0],
-            "vp": [5000.0, 6000.0],
-            "vs": [2900.0, 3500.0],
-            "density": [2600.0, 2700.0],
-            "qp": [200.0, 400.0],
-            "qs": [100.0, 200.0],
-        }
+    model = LayeredModel(
+        depth_min=[0.0, 1000.0],
+        vp=[5000.0, 6000.0],
+        vs=[2900.0, 3500.0],
+        density=[2600.0, 2700.0],
+        qp=[200.0, 400.0],
+        qs=[100.0, 200.0],
     )
-    s = _store(b, velocity_model=model)
-    pd.testing.assert_frame_equal(s.velocity_model, model)
-    with pytest.raises(ValueError, match="no column qs"):
-        _store(b, velocity_model=model.drop(columns="qs"))
-    with pytest.raises(ValueError, match="NaN"):
-        _store(b, velocity_model=model.assign(qp=np.nan))
-    with pytest.raises(ValueError, match="depth must increase"):
-        _store(b, velocity_model=model.assign(depth=[1.0, 0.0]))
-    for other in ([1, 2], xr.Dataset.from_dataframe(model.set_index("depth"))):
-        with pytest.raises(TypeError, match=r"DataFrame of layers .*layered_model"):
+    assert _store(b, velocity_model=model).velocity_model is model
+    assert _store(b).velocity_model is None
+    for other in (model.replace(qs=None), model.to_frame()):
+        with pytest.raises(
+            ValueError, match=r"^velocity_model: must be a seis\.Layered"
+        ):
             _store(b, velocity_model=other)
-    assert _store(b).velocity_model.empty
 
 
 def test_parameters():
@@ -231,43 +223,37 @@ def test_a_grid_keeps_the_numbers_it_was_given(tmp_path):
 def test_concat():
     a = small_store(distances=[0.0, 1000.0])
     b = small_store(distances=[2000.0, 3000.0])
-    s = greens.concat([a, b])
+    s = synthetic.concat([a, b])
     assert len(s) == 2
     assert s.manifest["engine"] == "wholespace"
     assert s.manifest["parameters"].startswith('{"stores"')
     other = small_store(velocity_p=6100.0)
     with pytest.raises(ValueError, match="models"):
-        greens.concat([a, other])
+        synthetic.concat([a, other])
     x = _store(_block(lead=a.index["lead"].iloc[0]), velocity_model=a.velocity_model)
-    mixed = greens.concat([a, x])
-    assert mixed.manifest["engine"] == "wholespace+test"
+    y = synthetic.Store(x, velocity_model=x.velocity_model, engine="other")
+    assert synthetic.concat([x, y]).manifest["engine"] == "test+other"
+    with pytest.raises(ValueError, match="a whole space has no free surface"):
+        synthetic.concat([a, x])
     # Stores of different leads would misalign arrivals between them.
     with pytest.raises(ValueError, match=r"different leads .* lead=0\.04\)"):
-        greens.concat([a, _store(_block(), velocity_model=a.velocity_model)])
+        synthetic.concat([x, _store(_block(), velocity_model=a.velocity_model)])
     with pytest.raises(ValueError, match="at least one"):
-        greens.concat([])
+        synthetic.concat([])
     with pytest.raises(TypeError, match="Stores"):
-        greens.concat([a, 1])
+        synthetic.concat([a, 1])
 
 
 def test_concat_of_engine_versions():
     """Versions of one engine may sample differently, so they do not mix."""
-    a = small_store(distances=[0.0, 1000.0])
 
-    def of_version(version, engine="wholespace"):
-        block = _block(lead=a.index["lead"].iloc[0])
-        return greens.Store(
-            [block],
-            velocity_model=a.velocity_model,
-            engine=engine,
-            engine_version=version,
-        )
+    def of_version(version, engine="test"):
+        return synthetic.Store([_block()], engine=engine, engine_version=version)
 
+    new = of_version("2")
     for old in ("", "1"):
-        with pytest.raises(
-            ValueError, match=f"versions of wholespace .*'2' and '{old}'"
-        ):
-            greens.concat([a, of_version(old)])
-    assert len(greens.concat([a, of_version("2")])) == 2
+        with pytest.raises(ValueError, match=f"versions of test .*'2' and '{old}'"):
+            synthetic.concat([new, of_version(old)])
+    assert len(synthetic.concat([new, of_version("2")])) == 2
     # Versions of different engines have nothing to do with each other.
-    assert len(greens.concat([a, of_version("1", engine="test")])) == 2
+    assert len(synthetic.concat([new, of_version("1", engine="other")])) == 2

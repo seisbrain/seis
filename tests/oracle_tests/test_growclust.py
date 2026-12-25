@@ -36,10 +36,10 @@ from growclust_helpers import COMMENT, read_vzmodel, with_arrays
 from obspy import UTCDateTime
 from shared import make_synthetic, requires_reference
 
-from seis.core import to_catalog
-from seis.core.velocity import layered_model
+from seis.core import to_catalog, to_tables
 from seis.locate import catalog_differential_times
 from seis.locate.growclust import io, relocate
+from seis.test.reference._programs import run_program
 from seis.test.reference.growclust import read_catalog
 from seis.test.reference.growclust import relocate as reference
 
@@ -283,14 +283,12 @@ def test_model_depths_are_below_sea_level(dataset, elevation, top):
     for sta in inventory[0]:
         for item in (sta, *sta.channels):
             item.elevation = elevation
-    base = dataset.model
-    assert base.depth[0] == 0.0
-    model = layered_model(depth=np.r_[top, base.depth[1:]], vp=base.vp, vs=base.vs)
+    tops = dataset.model.to_frame()["depth_min"]
+    assert tops[0] == 0.0
+    model = dataset.model.replace(depth_min=[top, *tops[1:]])
     # The model the former rule used: its top at the datum.
     datum = elevation
-    former = layered_model(
-        depth=model.depth - model.depth[0] - datum, vp=model.vp, vs=model.vs
-    )
+    former = model.replace(depth_min=model.to_frame()["depth_min"] - top - datum)
     assert top != -datum  # (otherwise the two rules agree)
     dts = noisy_dts(dataset, 0.0)
     with warnings.catch_warnings():
@@ -333,9 +331,8 @@ def test_reference_files_relocate_as_the_original(tmp_path):
     for sta in inventory[0]:
         for item in (sta, *sta.channels):
             item.elevation = 1000.0
-    model = layered_model(
-        depth=np.r_[1500.0, ds.model.depth[1:]], vp=ds.model.vp, vs=ds.model.vs
-    )
+    tops = ds.model.to_frame()["depth_min"]
+    model = ds.model.replace(depth_min=[1500.0, *tops[1:]])
     dts = catalog_differential_times(ds.catalog)
     dts["cc"] = np.random.default_rng(0).uniform(0.5, 1.0, len(dts)).round(4)
     with warnings.catch_warnings():
@@ -348,14 +345,12 @@ def test_reference_files_relocate_as_the_original(tmp_path):
     stations = io.read_stlist_inputs(tmp_path / "stlist.txt", fmt=2)
     datum = stations["elevation"].mean()
     assert datum == 1000.0
-    model_in = read_vzmodel(
-        tmp_path / "vzmodel.txt", vp_vs_ratio=float((model.vp / model.vs).mean())
-    )  # (depths below the datum)
+    model_in = read_vzmodel(tmp_path / "vzmodel.txt")  # (depths below the datum)
     out, results = with_arrays(
         relocate,
         io.read_evlist_inputs(tmp_path / "evlist.txt", fmt=1),
         stations,
-        model_in.assign(depth=model_in["depth"] - datum),
+        model_in.replace(depth=model_in.to_frame()["depth"] - datum),
         differential_times=io.read_xcordat_inputs(
             tmp_path / "xcordata.txt", tdif_fmt=12
         ),
@@ -450,6 +445,36 @@ def test_table_settings_give_the_original_grid(tmp_path):
     assert np.abs(automatic["depth"] - table["depth"]).max() > 2.0
 
 
+def test_gradients_are_those_of_the_original(dataset, tmp_path):
+    """A velocity model file whose points are far apart, with a step between two: seis
+    traces the same gradients as the original. Cut into layers of 250 m, as seis did
+    before, the model puts the events more than ten times as far from the original's."""
+    inventory = dataset.inventory.copy()
+    for sta in inventory[0]:
+        for item in (sta, *sta.channels):
+            item.elevation = 1000.0
+    dts = noisy_dts(dataset, 0.003)
+    args = (dataset.catalog, inventory)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        reference(*args, dataset.model, differential_times=dts, workdir=tmp_path)
+    path = tmp_path / "vzmodel.txt"
+    path.write_text("0 3.5 2.0\n3 5.5 3.1\n12 6.2 3.5\n12 6.6 3.8\n35 7.2 4.1\n")
+    run_program("growclust", ["growclust.inp"], cwd=tmp_path)
+    original = io.read_catalog(tmp_path / "out.growclust_cat")
+    moved = original["relocated"].to_numpy(bool)
+    assert moved.sum() >= 8
+    model = read_vzmodel(path)  # (depths below the datum)
+    model = model.replace(depth=model.to_frame()["depth"] - 1000.0)
+    off = []
+    for given in (model, model.to_layers(step=250.0)):
+        out = relocate(*args, given, differential_times=dts).catalog
+        table = locations(to_tables(out))
+        north = 111195.0 * (table["latitude"] - original["latitude"])
+        off.append(np.hypot(north, table["depth"] - original["depth"])[moved].median())
+    assert off[0] < 2.0 and off[1] > 10.0 * off[0]
+
+
 #: GrowClust's EXAMPLE (the Spanish Springs sequence, Trugman & Shearer,
 #: 2017) and what its control file sets.
 EXAMPLE = Path(__file__).resolve().parents[2] / "vendor/growclust/EXAMPLE"
@@ -487,9 +512,7 @@ def test_example_from_files(tmp_path):
         relocate,
         io.read_evlist_inputs(EXAMPLE / "IN/evlist.txt", fmt=1),
         io.read_stlist_inputs(EXAMPLE / "IN/stlist.txt", fmt=1),
-        read_vzmodel(
-            EXAMPLE / "IN/vzmodel.txt", vp_vs_ratio=1.732, gradient_step=250.0
-        ),
+        read_vzmodel(EXAMPLE / "IN/vzmodel.txt", vp_vs_ratio=1.732),
         differential_times=io.read_xcordat_inputs(xcor, tdif_fmt=12),
         **SSPRINGS,
     )

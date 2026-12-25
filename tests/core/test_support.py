@@ -1,6 +1,6 @@
 """
 Tests of the core helpers of the programs' Python APIs: ObsPy pick tables
-and result objects, differential times, velocity models, travel times.
+and result objects, differential times, travel times.
 """
 
 from __future__ import annotations
@@ -10,8 +10,6 @@ import itertools
 import math
 import re
 import warnings
-from contextlib import nullcontext
-from functools import partial
 
 import numpy as np
 import pandas as pd
@@ -21,17 +19,9 @@ from obspy.core import event as ev
 from shared import PICK_WEIGHTS, env_flag, weighted_picks_catalog
 
 import seis
-import seis.locate.hypoinverse as hypo
-from seis import examples, greens, source
 from seis.core import _relative as relative
-from seis.core import select, to_catalog, traveltime, velocity
+from seis.core import select, to_catalog, traveltime
 from seis.core import tables as T
-from seis.core.velocity import (
-    layer_nodes,
-    layered_model,
-    velocity_at,
-)
-from seis.surface import dispersion
 from seis.test.reference import _events as events
 from seis.warnings import (
     DataSkippedWarning,
@@ -355,286 +345,12 @@ class TestRelative:
         assert list(numbers.values()) == list(range(1, len(cat.events) + 1))
 
 
-class TestVelocity:
-    def test_model(self):
-        vp = np.array([5000.0, 6000.0])
-        m = layered_model([0, 5000], vp, vp / 1.75, name="m")
-        assert isinstance(m, pd.DataFrame) and m.attrs == {"name": "m"}
-        assert len(m) == 2 and (m.vp / m.vs).tolist() == pytest.approx([1.75] * 2)
-        assert list(m.columns) == ["depth", "vp", "vs"]
-        assert all(t == np.float64 for t in m.dtypes)
-        # a table's columns make the same model
-        back = layered_model(m["depth"], m["vp"], m["vs"], name="m")
-        pd.testing.assert_frame_equal(back, m)
-        assert back.attrs == m.attrs
-        depth, vel = layer_nodes(m, 10000.0, "S")
-        assert depth.tolist() == [0, 5000, 5000, 10000]
-        assert vel[0] == pytest.approx(5000 / 1.75)
-        got = velocity_at(m, [-1000.0, 0.0, 4900.0, 5000.0, 100000.0])
-        assert got.tolist() == [5000, 5000, 5000, 6000, 6000]
-        assert layered_model([0.0], [5000.0], [3000.0]).attrs["name"] == "seis"
-        with pytest.raises(ValueError, match="bottom"):
-            layer_nodes(m, 5000.0)
-
-    @pytest.mark.parametrize("phase", ["Pg", "compressional", "", "x", None, 1])
-    def test_phase_must_be_p_or_s(self, phase):
-        # finding 9: anything but P or S used to select the S velocities
-        m = layered_model([0.0, 5000.0], [5000.0, 6000.0], [2900.0, 3500.0])
-        for call in (
-            lambda: velocity_at(m, 100.0, phase),
-            lambda: layer_nodes(m, 9000.0, phase),
-            lambda: traveltime.first_arrival(m, 1000.0, 100.0, phase),
-        ):
-            with pytest.raises(ValueError, match="phase: must be 'P' or 'S'"):
-                call()
-        assert velocity_at(m, 100.0, "p") == 5000.0
-        assert velocity_at(m, 100.0, "s") == 2900.0
-
-    @pytest.mark.parametrize("vp, refused", [(8.0, True), (49.9, True), (50.0, False)])
-    def test_a_model_in_km_is_refused(self, vp, refused):
-        """1D and 3D; a slow layer in a model in m/s is none."""
-        got = re.escape(
-            f"velocity_model.vp: must be in m/s (and depths in m), got at most {vp:g} "
-            "(km/s?)"
-        )
-        x = np.array([0.0, 1.0])
-        grids = np.full((2, 2, 2), vp)
-        frame = "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
-        for make in (
-            lambda: layered_model([0.0, 4.0], [vp / 2, vp], [vp / 4, vp / 2]),
-            lambda: velocity.velocity_grid(
-                grids, grids / 2, x=x, y=x, depth=x, projection=frame
-            ),
-        ):
-            with pytest.raises(ValueError, match=got) if refused else nullcontext():
-                make()
-        layered_model([0.0, 4.0], [20.0, 1500.0], [10.0, 500.0])
-        # what takes the table without layered_model(), or Hypoinverse's own model
-        table = pd.DataFrame({"depth": [0.0], "vp": vp, "vs": vp / 2, "density": 2e3})
-        with pytest.raises(ValueError, match=got) if refused else nullcontext():
-            dispersion(table, [1.0, 2.0])
-        data = examples.make_synthetic(n_events=1)
-        crust = hypo.CrustModel.layered(np.array([vp]), np.zeros(1))
-        # (a CrustModel has no vp)
-        got = got.replace(re.escape("velocity_model.vp"), "velocity_model")
-        with pytest.raises(ValueError, match=got) if refused else nullcontext():
-            hypo.locate(data.catalog, data.inventory, crust, vp_vs_ratio=1.73)
-
-    @pytest.mark.parametrize(
-        "density, refused", [(2.8, True), (49.9, True), (50.0, False)]
-    )
-    def test_a_density_in_g_cm3_is_refused(self, tmp_path, density, refused):
-        """In whatever takes one, as the velocities in km/s are."""
-        got = re.escape(
-            f"density: must be in kg/m³ (2700, not 2.7), got at most {density:g}"
-        )
-        rho = np.array([density / 2, density])
-        table = pd.DataFrame(
-            {"depth": [0.0, 4e3], "vp": [5e3, 6e3], "vs": [2.9e3, 3.5e3]}
-        ).assign(density=rho, qp=300.0, qs=150.0)
-        table.to_csv(path := tmp_path / "model.csv", index=False)
-        grid = dict(source_depths=[2e3], distances=[1e4], sampling_rate=2.0)
-        medium = dict(velocity_p=5e3, velocity_s=2.9e3, density=density)
-        data = examples.make_source(n_events=1, n_stations=2)
-        spectra = source.spectra(data.catalog, data.waveforms)
-        fit = partial(source.fit_spectra, data.catalog, data.inventory)
-        model = data.model
-        for make in (
-            lambda: layered_model(
-                table["depth"], table["vp"], table["vs"], density=rho
-            ),
-            lambda: greens.hspec96.compute(path, duration=20.0, **grid),
-            lambda: dispersion(table, [1.0, 2.0]),
-            lambda: greens.hspec96.compute(table, duration=20.0, **grid),
-            lambda: greens.qseis.compute(table, duration=20.0, **grid),
-            lambda: greens.wholespace.compute(**medium, **grid),
-            lambda: fit(model, spectra, density=density),
-            lambda: fit(model.assign(density=density), spectra),
-        ):
-            with pytest.raises(ValueError, match=got) if refused else nullcontext():
-                make()
-
-    def test_a_checked_model_is_a_new_table(self):
-        depth, vp = np.array([0.0, 4.0]), np.array([5000.0, 6000.0])
-        m = layered_model(depth, vp, vp / 1.7)
-        vp[0] = 1000.0
-        assert m["vp"].tolist() == [5000.0, 6000.0]
-        got = velocity.check_layered_model(m)
-        got.loc[0, "vp"] = 5500.0
-        assert m["vp"].tolist() == [5000.0, 6000.0] and got["vp"].tolist() == [
-            5500.0,
-            6000.0,
-        ]
-        # any table with the columns will do: other dtypes, order, rows and columns
-        ints = pd.DataFrame(
-            {
-                "rock": ["a", "b"],
-                "vs": [3000, 4000],
-                "vp": [5000, 6000],
-                "depth": [0, 4],
-            },
-            index=[7, 3],
-        )
-        got = velocity.check_layered_model(ints)
-        want = layered_model([0.0, 4.0], [5000.0, 6000.0], [3000.0, 4000.0])
-        pd.testing.assert_frame_equal(got, want)
-        assert list(ints.columns) == ["rock", "vs", "vp", "depth"]
-        # as are some of the rows of a model
-        thin = layered_model(
-            np.arange(6.0), np.arange(5000.0, 5006), np.arange(3000.0, 3006)
-        )
-        got = velocity.check_layered_model(thin[::2])
-        assert got["depth"].tolist() == [0.0, 2.0, 4.0] and got.index.tolist() == [
-            0,
-            1,
-            2,
-        ]
-
-    @pytest.mark.parametrize(
-        "depth, vp, vs, match",
-        [
-            ([], [], [], "non-empty"),
-            ([0, 1], [5], [3], "equally long"),
-            ([[0, 1]], [[5, 6]], [[3, 3]], "one-dimensional"),
-            ([1, 0], [5, 6], [3, 3], "increasing"),
-            ([0], [-5], [3], "positive"),
-            ([0], [5000], [6000], "smaller"),
-            ([0, np.inf], [5, 6], [3, 3], "finite"),
-        ],
-    )
-    def test_validation(self, depth, vp, vs, match):
-        with pytest.raises(ValueError, match=match):
-            layered_model(depth, vp, vs)
-
-    def test_density_and_quality_factors(self):
-        density, qp = np.array([2600.0, 2700.0]), [200.0, np.inf]
-        m = layered_model(
-            [0.0, 4.0],
-            [5000.0, 6000.0],
-            [3000.0, 3500.0],
-            density=density,
-            qp=qp,
-            qs=[100, 200],
-        )
-        assert list(m) == ["depth", "vp", "vs", "density", "qp", "qs"]
-        assert m["qp"].tolist() == qp and m["qs"].dtype == np.float64
-        pd.testing.assert_frame_equal(velocity.check_layered_model(m), m)
-        only = layered_model(
-            [0.0, 4.0], [5000.0, 6000.0], [3000.0, 3500.0], density=density
-        )
-        assert list(only) == ["depth", "vp", "vs", "density"]
-
-    @pytest.mark.parametrize(
-        "columns, match",
-        [
-            (dict(density=[2600.0]), "density must be non-empty and equally long"),
-            (dict(density=[2600.0, 0.0]), "density: must be positive"),
-            (dict(density=[2600.0, np.inf]), "finite"),
-            (dict(qp=[np.nan, 100.0]), "finite"),
-            (dict(qs=[-np.inf, 100.0]), "qs: must be positive"),
-            (dict(density=np.ma.array([2600.0, 2700.0], mask=[0, 1])), "finite"),
-        ],
-    )
-    def test_bad_density_and_quality_factors(self, columns, match):
-        with pytest.raises(ValueError, match=match):
-            layered_model([0.0, 4.0], [5000.0, 6000.0], [3000.0, 3500.0], **columns)
-
-    def test_check_layered_model(self):
-        check = velocity.check_layered_model
-        m = layered_model([0.0, 4.0], [5000.0, 6000.0], [3000.0, 3500.0])
-        for other in (m.to_xarray(), m["vp"], [5.0], None):
-            with pytest.raises(TypeError, match=r"seis\.core\.velocity\.layered_model"):
-                check(other)
-        with pytest.raises(ValueError, match=r"this table has \['depth', 'vp'\]"):
-            check(m.drop(columns="vs"))
-        with pytest.raises(ValueError, match="at least one layer"):
-            check(m[:0])
-        with pytest.raises(ValueError, match="vp must be real numbers, not"):
-            check(m.assign(vp=["a", "b"]))
-        for bad in ("x", 1j):
-            with pytest.raises(ValueError, match="vs must be real numbers"):
-                check(m.assign(vs=np.array([3000.0, bad], dtype=object)))
-        with pytest.raises(ValueError, match="finite"):
-            check(m.assign(vs=[3000.0, None]))
-        with pytest.raises(ValueError, match="depth must be real numbers"):
-            layered_model(np.array(["2020", "NaT"], "datetime64[ns]"), [5, 6], [3, 3])
-        with pytest.raises(ValueError, match="vp must be real numbers"):
-            layered_model([0.0], [5000.0 + 1j], [3000.0])
-        objects = check(m.assign(vs=np.array([3000.0, 3500.0], dtype=object)))
-        assert objects["vs"].dtype == np.float64
-        # a model without a name gets the default
-        unnamed = pd.DataFrame(dict(m))
-        assert check(unnamed).attrs == {"name": "seis"} and unnamed.attrs == {}
-
-    def test_a_masked_value_is_a_missing_one(self):
-        vs = np.ma.masked_values([1800.0, -1.0], -1.0)
-        with pytest.raises(ValueError, match="must be finite"):
-            velocity.layered_model([0.0, 100.0], [3000.0, 4000.0], vs)
-
-    def test_a_taup_profile_is_no_layered_model(self):
-        """Its velocities are linear between the rows."""
-        profile = pd.DataFrame(
-            {"depth": [0.0, 4.0], "vp": [5000.0, 6000.0], "vs": [3000.0, 3500.0]}
-        ).assign(discontinuity="")
-        for check in (velocity.check_layered_model, velocity.check_velocity_model):
-            with pytest.raises(ValueError, match=r"TauP profile.*from_profile\("):
-                check(profile)
-
-    def test_check_velocity_model(self):
-        m = layered_model([0.0, 4.0], [5000.0, 6000.0], [3000.0, 3500.0])
-        pd.testing.assert_frame_equal(velocity.check_velocity_model(m), m)
-        grid = velocity.layered_to_grid(
-            m, [0.0, 1.0], [0.0, 1.0], [0.0, 1.0], "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
-        )
-        assert velocity.check_velocity_model(grid, cubic=True) is grid
-        assert velocity.is_layered(m) and not velocity.is_layered(grid)
-        old = m.set_index("depth").to_xarray()
-        assert not velocity.is_layered(old)
-        # models were Datasets once, a grid of one is no model
-        for other in ((5.0, 3.0), old, old.expand_dims(x=[0.0]), grid[0]):
-            with pytest.raises(TypeError, match=r"layered_model\(\).*3D"):
-                velocity.check_velocity_model(other)
-
-    def test_require_1d(self):
-        m = layered_model([0.0], [5000.0], [3000.0])
-        grid = velocity.layered_to_grid(
-            m,
-            [0.0],
-            [0.0],
-            [0.0],
-            "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0",
-            grid_spacing=1.0,
-        )
-        velocity.require_1d(m, "P", "alt")
-        velocity.require_1d("anything else", "P", "alt")
-        with pytest.raises(
-            ValueError, match=r"P supports 1D velocity models only; alt"
-        ):
-            velocity.require_1d(grid, "P", "alt")
-
-    def test_checked_1d(self, tmp_path):
-        """A table or a path of one, checked; a 3D model is refused."""
-        m = layered_model([0.0, 4000.0], [5000.0, 6000.0], [3000.0, 3500.0])
-        m.to_csv(tmp_path / "model.csv", index=False)
-        for given in (m, tmp_path / "model.csv"):
-            got = velocity._checked_1d(given, "P", "alt")
-            pd.testing.assert_frame_equal(got[list(m.columns)], m)
-        with pytest.raises(ValueError, match="must be positive"):
-            velocity._checked_1d(m.assign(vp=-1.0), "P", "alt")
-        grid = velocity.layered_to_grid(
-            m,
-            [0.0],
-            [0.0],
-            [0.0],
-            "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0",
-            grid_spacing=1.0,
-        )
-        with pytest.raises(ValueError, match="P supports 1D velocity models only; alt"):
-            velocity._checked_1d(grid, "P", "alt")
+def flat(depth_min, vp, vs):
+    return seis.LayeredModel(depth_min=depth_min, vp=vp, vs=vs)
 
 
 class TestTravelTime:
-    model = layered_model([0.0, 10000.0], [5000.0, 8000.0], [3000.0, 4600.0])
+    model = flat([0.0, 10000.0], [5000.0, 8000.0], [3000.0, 4600.0])
 
     def test_direct_and_vertical(self):
         t, takeoff = traveltime.first_arrival(self.model, 5000.0, 0.0)
@@ -652,8 +368,6 @@ class TestTravelTime:
         assert takeoff == pytest.approx(math.degrees(math.asin(5.0 / 8.0)))
 
     def test_errors(self):
-        with pytest.raises(ValueError, match=r"source_depth -1\.0 m is above"):
-            traveltime.first_arrival(self.model, -1.0, 1.0)
         with pytest.raises(ValueError, match="above the receiver"):
             traveltime.first_arrival(self.model, 1.0, 1.0, receiver_depth=2.0)
         for bad in (-math.inf, math.nan):
@@ -664,6 +378,11 @@ class TestTravelTime:
         with pytest.raises(ValueError, match="source_depth: must be finite"):
             traveltime.first_arrival(self.model, math.inf, 1.0)
 
+    @pytest.mark.parametrize("phase", ["Pg", "compressional", "", "x", None, 1])
+    def test_phase_must_be_p_or_s(self, phase):
+        with pytest.raises(ValueError, match="phase: must be 'P' or 'S'"):
+            traveltime.first_arrival(self.model, 1000.0, 100.0, phase)
+
     def test_receiver_above_the_model(self):
         """A receiver above the model's first depth (a station above a
         datum-hung model) gets the first layer extended up to it, as the
@@ -672,7 +391,10 @@ class TestTravelTime:
             self.model, 5000.0, 0.0, receiver_depth=-3000.0
         )
         assert t == pytest.approx(8.0 / 5.0) and takeoff == 180.0
-        moved = layered_model([-3000.0, 10000.0], [5000.0, 8000.0], [3000.0, 4600.0])
+        # (and the source, under a mountain)
+        t, _ = traveltime.first_arrival(self.model, -500.0, 0, receiver_depth=-3000.0)
+        assert t == pytest.approx(2.5 / 5.0)
+        moved = flat([-3000.0, 10000.0], [5000.0, 8000.0], [3000.0, 4600.0])
         for distance in (0.0, 7000.0, 200000.0):
             assert traveltime.first_arrival(
                 self.model, 5000.0, distance, receiver_depth=-3000.0
@@ -683,7 +405,7 @@ class TestTravelTime:
             )
 
     def test_slow_layer_below_has_no_head_wave(self):
-        slow = layered_model([0.0, 10000.0], [6000.0, 5000.0], [3500.0, 3000.0])
+        slow = flat([0.0, 10000.0], [6000.0, 5000.0], [3500.0, 3000.0])
         t, _ = traveltime.first_arrival(slow, 2000.0, 100000.0)
         assert t == pytest.approx(math.hypot(100.0, 2.0) / 6.0, rel=1e-6)
 
@@ -699,13 +421,13 @@ def _brute_force_time(model, source, distance, receiver=0.0, n=401) -> float:
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import dijkstra
 
-    tops = model["depth"].values
+    tops = model.to_frame()["depth_min"]
     levels = np.unique([receiver, source, *tops])
     xs = np.linspace(0.0, distance, n)
     ii, jj = np.meshgrid(np.arange(n), np.arange(n), indexing="ij")
     rows, cols, cost = [], [], []
     for k in range(len(levels) - 1):
-        v = float(velocity_at(model, 0.5 * (levels[k] + levels[k + 1])))
+        v = model.at(depth=0.5 * (levels[k] + levels[k + 1]))["vp"]
         t = (np.hypot(xs[ii] - xs[jj], levels[k + 1] - levels[k]) / v).ravel()
         a, b = (k * n + ii).ravel(), ((k + 1) * n + jj).ravel()
         rows += [a, b]
@@ -713,7 +435,7 @@ def _brute_force_time(model, source, distance, receiver=0.0, n=401) -> float:
         cost += [t, t]
     i = np.arange(n - 1)
     for k, z in enumerate(levels):
-        v = max(velocity_at(model, z), velocity_at(model, np.nextafter(z, -np.inf)))
+        v = model.at(depth=[z, np.nextafter(z, -np.inf)])["vp"].max()
         t = np.diff(xs) / v
         rows += [k * n + i, k * n + i + 1]
         cols += [k * n + i + 1, k * n + i]
@@ -731,12 +453,12 @@ def _brute_force_time(model, source, distance, receiver=0.0, n=401) -> float:
 class TestSourceOnInterface:
     """Finding 10: a source on an interface has the head wave along it."""
 
-    model = layered_model(
+    model = flat(
         [0.0, 1000.0, 3000.0], [4000.0, 6000.0, 8000.0], [2300.0, 3400.0, 4600.0]
     )
 
     def test_audit_example(self):
-        m = layered_model([0.0, 1000.0], [4000.0, 8000.0], [2300.0, 4600.0])
+        m = flat([0.0, 1000.0], [4000.0, 8000.0], [2300.0, 4600.0])
         t, takeoff = traveltime.first_arrival(m, 1000.0, 10000.0)
         head = 10000.0 / 8000.0 + 1000.0 * math.sqrt(1 - 0.25) / 4000.0
         assert t == pytest.approx(head, rel=1e-12) and takeoff == 90.0
@@ -756,7 +478,7 @@ class TestSourceOnInterface:
                 for z in (interface - dz, interface, interface + dz)
             )
             # a source dz deeper changes the time by at most dz / v
-            slowest = 1.0 / self.model["vs" if wave == "S" else "vp"].values.min()
+            slowest = 1.0 / self.model.to_frame()["vs" if wave == "S" else "vp"].min()
             assert abs(on - above) <= dz * slowest + 1e-12
             assert abs(below - on) <= dz * slowest + 1e-12
 
@@ -771,7 +493,7 @@ class TestSourceOnInterface:
             assert t <= bound + 1e-9 and bound - t < 5e-4
 
     #: A fast lid over slower layers.
-    lid = layered_model(
+    lid = flat(
         [0.0, 1000.0, 3000.0], [8000.0, 4000.0, 6000.0], [4600.0, 2300.0, 3400.0]
     )
 
@@ -794,7 +516,7 @@ class TestSourceOnInterface:
     def test_continuous_in_an_inversion(self):
         # Codex review: source on and just below an interface over a slower
         # layer, with the receiver on the interface
-        m = layered_model([0.0, 1000.0], [6000.0, 4000.0], [3400.0, 2300.0])
+        m = flat([0.0, 1000.0], [6000.0, 4000.0], [3400.0, 2300.0])
         times = [
             traveltime.first_arrival(m, z, 6000.0, receiver_depth=1000.0)[0]
             for z in (1000.0, 1000.001)
@@ -807,7 +529,7 @@ class TestSourceOnInterface:
 
     def test_receiver_and_source_on_one_interface(self):
         # horizontal ray along the faster side of the interface
-        slow_below = layered_model([0.0, 1000.0], [6000.0, 4000.0], [3400.0, 2300.0])
+        slow_below = flat([0.0, 1000.0], [6000.0, 4000.0], [3400.0, 2300.0])
         t, takeoff = traveltime.first_arrival(
             slow_below, 1000.0, 6000.0, receiver_depth=1000.0
         )

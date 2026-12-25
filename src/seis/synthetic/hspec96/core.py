@@ -2,7 +2,7 @@
 Layered models: the step-response basis traces of a stack of flat,
 homogeneous, attenuating layers over a half-space, by Herrmann's
 wavenumber integration (hspec96, Computer Programs in Seismology), as a
-`seis.greens.Store`.
+`seis.synthetic.Store`.
 
 The integral over wavenumber is a discrete sum (Bouchon's periodic
 sources, spacing ``xleng``) at complex frequencies (damping ``alp`` over
@@ -10,7 +10,7 @@ the FFT period), with the asymptotic part of each kernel integrated
 analytically; P-SV and SH propagate through compound matrices. Every
 trace is band-limited at ``frequency_max`` (flat to it, then a
 half-cosine taper to zero at twice it, with the same padding of the
-transform as `seis.greens.qseis`), zero phase, and starts and ends by the
+transform as `seis.synthetic.qseis`), zero phase, and starts and ends by the
 same rules as that engine's.
 """
 
@@ -29,15 +29,16 @@ from seis.core._params import (
     compiled_names,
     takes_settings,
 )
-from seis.core.velocity import _layer_table
-from seis.greens._engine import (
+from seis.core.earth import ModelLike, model_for
+from seis.synthetic._engine import (
     LEAD_PERIODS,
     MAX_FREQUENCY_FRACTION,
     axis,
+    columns,
     default_duration,
     rate_groups,
 )
-from seis.greens._store import MODEL_COLUMNS, Store, layered_block
+from seis.synthetic._store import Store, layered_block
 
 #: The parameters of the binding that are options of `compute()`.
 _OPTIONS = ("max_frequency", "lead")
@@ -53,7 +54,7 @@ one does.
 @compiled_names(max_frequency="frequency_max")
 @takes_settings(SETTINGS)
 def compute(
-    velocity_model,
+    velocity_model: ModelLike,
     *,
     source_depths,
     distances,
@@ -70,11 +71,9 @@ def compute(
 
     Parameters
     ----------
-    velocity_model : pandas.DataFrame or path
-        Layers over a half-space, a row each: ``depth`` (that of the top, m,
-        positive down), ``vp``, ``vs`` (m/s), ``density``
-        (kg/m³), ``qp`` and ``qs`` (``inf`` for no attenuation), the last the
-        half-space; or a file of one. No layer may be a fluid.
+    velocity_model : LayeredModel, pandas.DataFrame or path
+        The [earth model](../user-guide/earth_models.qmd): layers with ``vs``,
+        ``density``, ``qp`` and ``qs``, none of them a fluid.
     source_depths : array_like of float
         Depths (m) below the model's first top, the free surface. A source on
         a layer boundary is in the layer below it.
@@ -124,7 +123,7 @@ def compute(
 
     Returns
     -------
-    seis.greens.Store
+    seis.synthetic.Store
         A block for each sampling rate and duration.
 
     Raises
@@ -136,18 +135,14 @@ def compute(
     Examples
     --------
     ```python
-    import pandas as pd
-    from seis import greens
+    import seis
+    from seis import synthetic
 
-    model = pd.DataFrame({
-        "depth": [0.0, 2000.0, 20000.0],
-        "vp": [4500.0, 6000.0, 7800.0],
-        "vs": [2600.0, 3460.0, 4400.0],
-        "density": [2400.0, 2700.0, 3300.0],
-        "qp": [200.0, 600.0, 1000.0],
-        "qs": [100.0, 300.0, 500.0],
-    })
-    store = greens.hspec96.compute(
+    model = seis.LayeredModel(
+        depth_min=[0, 2000, 20000], vp=[4500, 6000, 7800], vs=[2600, 3460, 4400],
+        density=[2400, 2700, 3300], qp=[200, 600, 1000], qs=[100, 300, 500],
+    )
+    store = synthetic.hspec96.compute(
         model, source_depths=[8000.0], distances=[10000.0, 20000.0],
         sampling_rate=10.0, duration=20.0,
     )
@@ -183,8 +178,8 @@ def _compute(
     options = {"max_frequency": frequency_max, "lead": lead}
     params = settings | {k: v for k, v in options.items() if v is not None}
     _hspec96.check_params(legacy, **params)
-    model = _layer_table(velocity_model, MODEL_COLUMNS, program="hspec96")
-    layers = [np.ascontiguousarray(model[c].to_numpy()) for c in MODEL_COLUMNS]
+    model = model_for("hspec96", velocity_model)
+    layers = columns(model)
     d = axis(distances, "distances")
     sd = axis(source_depths, "source_depths")
     rd = axis([0.0] if receiver_depths is None else receiver_depths, "receiver_depths")

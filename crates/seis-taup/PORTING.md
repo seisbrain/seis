@@ -6,7 +6,7 @@ The original is `obspy.taup` of ObsPy 1.5.2 (LGPL-3.0), itself a port of the Jav
 
 | Original (file: routine) | Rust |
 |---|---|
-| `velocity_model.py`: `VelocityModel.read_nd_file`, `read_tvel_file` | `velocity::parse_nd`, `velocity::parse_tvel` (to a `Profile`), bound as `seis._seis.taup.parse_nd`/`parse_tvel` and read by `seis.taup.io` |
+| `velocity_model.py`: `VelocityModel.read_nd_file`, `read_tvel_file` | `velocity::parse_nd`, `velocity::parse_tvel` (to a `Profile`), bound as `seis._seis.taup.parse_nd`/`parse_tvel` and read by `seis.io.read_velocity_model` |
 | `velocity_model.py`: `VelocityModel` (`validate`, `fix_discontinuity_depths`, `layer_number_above`/`below`, `evaluate_above`/`below`), `velocity_layer.py` | `velocity::VelocityModel`, `velocity::VelocityLayer` |
 | `slowness_layer.py`: `create_from_vlayer`, `bullen_radial_slowness`, `bullen_depth_for`, `evaluate_at_bullen`; `inner_tau_loops.c`: `bullen_radial_slowness_inner_loop` | `slowness::from_velocity_layer`, `bullen_radial`, `bullen_depth_for`, `evaluate_at_bullen` |
 | `slowness_model.py`: `SlownessModel` (critical points, coarse sampling, `ray_param_inc_check`, `depth_inc_check`, `distance_check`, `add_slowness`, `split_layer`, `_fix_other_layers`, `layer_time_dist`, `approx_distance`, `validate`) | `slowness::SlownessModel` |

@@ -27,15 +27,14 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from seis._patch import Spool
 from seis.core._mechanism import tensor_from_planes
 from seis.core._relative import catalog_differential_times
+from seis.core.earth import GridModel, LayeredModel
 from seis.core.geo import gps2dist_azimuth
 from seis.core.grid import station_label, travel_time_and_angles
 from seis.core.proj import Projection
 from seis.core.tables import EventTables
 from seis.core.times import from_seconds
-from seis.core.velocity import grids_of, layered_to_grid, velocity_grid
 from seis.examples._swarm import SwarmExample, make_swarm
 from seis.examples._synthetic import (
     DEFAULT_MODEL,
@@ -77,10 +76,8 @@ class Example:
         an ObsPy catalog of them.
     inventory : seis.Inventory
         The stations.
-    model : pandas.DataFrame or seis.Spool
-        Velocity model the picks were computed in: a 1D model, a table
-        (`seis.core.velocity.layered_model()`), or for ``"synthetic3d"`` a 3D
-        one, a spool of grids (`seis.core.velocity.velocity_grid()`).
+    model : LayeredModel or GridModel
+        The model the picks were computed in: layers, or for ``"synthetic3d"`` a grid.
     differential_times : pandas.DataFrame
         Catalog differential times between event pairs of ``catalog``
         (`seis.locate.catalog_differential_times()`), relative to
@@ -93,7 +90,7 @@ class Example:
 
     catalog: EventTables
     inventory: Inventory
-    model: pd.DataFrame | Spool
+    model: LayeredModel | GridModel
     differential_times: pd.DataFrame
     truth: pd.DataFrame
 
@@ -112,9 +109,8 @@ def _synthetic() -> Example:
 #: Frame and nodes of the ``synthetic3d`` model (m): x and y east and north
 #: of 40°N 120°W, depth below sea level.
 _FRAME = "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
-_SPACING = 1000.0
-_X = np.arange(-45000.0, 45500.0, _SPACING)
-_DEPTH = np.arange(-1000.0, 25500.0, _SPACING)
+_X = np.arange(-45000.0, 45500.0, 1000.0)
+_DEPTH = np.arange(-1000.0, 25500.0, 1000.0)
 
 
 def _synthetic3d() -> Example:
@@ -122,18 +118,11 @@ def _synthetic3d() -> Example:
 
     data = make_synthetic(n_events=12, n_stations=16, seed=3)
     projection = Projection.from_trans(_FRAME)
-    layers = grids_of(
-        layered_to_grid(data.model, _X, _X, _DEPTH, projection, grid_spacing=_SPACING)
-    )
+    layers = data.model.to_grid(x=_X, y=_X, depth=_DEPTH, projection=projection)
     # 10% faster toward the east, varying over about 30 km
     factor = 1.0 + 0.05 * np.tanh(_X[:, None, None] / 15000.0)
-    model = velocity_grid(
-        layers["vp"].data * factor,
-        layers["vs"].data * factor,
-        x=_X,
-        y=_X,
-        depth=_DEPTH,
-        projection=projection,
+    model = layers.replace(
+        **{name: grid.data * factor for name, grid in layers.patches.items()}
     )
 
     # Named, so the dataset does not change with NonLinLoc's default.

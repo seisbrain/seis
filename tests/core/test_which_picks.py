@@ -218,14 +218,14 @@ def test_association_takes_every_reading_but_the_rejected(data, program, options
     tables = to_tables(data.catalog)
     picks = tables.picks.drop(columns="event_id")
     status = np.where(np.arange(len(picks)) == 0, "rejected", "")
-    model = (6000.0, 3500.0)
+    options = options | {"velocity_p": 6000.0, "velocity_s": 3500.0}
     out = program.associate(
-        picks.assign(evaluation_status=status), data.inventory, model, **options
+        picks.assign(evaluation_status=status), data.inventory, **options
     ).catalog
-    everything = program.associate(picks, data.inventory, model, **options).catalog
+    everything = program.associate(picks, data.inventory, **options).catalog
     with pytest.warns(PickSkippedWarning, match="every P and S pick is rejected"):
         nothing = program.associate(
-            picks.assign(evaluation_status="rejected"), data.inventory, model, **options
+            picks.assign(evaluation_status="rejected"), data.inventory, **options
         ).catalog
     assert nothing.arrivals.empty
     first = picks["resource_id"].iloc[0]
@@ -296,7 +296,7 @@ _FAR = dict.fromkeys(("distmax", "distmax2", "hshiftmax", "vshiftmax"), 5e4)
         lambda d, t, s: octo.associate(t.picks, s, d.model).catalog.origins,
         lambda d, t, s: (
             real.associate(
-                t.picks, s, (6000.0, 3500.0), search_radius=4e4
+                t.picks, s, velocity_p=6000.0, velocity_s=3500.0, search_radius=4e4
             ).catalog.origins
         ),
         lambda d, t, s: taup.travel_times(t, s, phases=("p", "P")),

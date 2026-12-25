@@ -33,7 +33,7 @@ from seis.core._checks import (
 )
 from seis.core._mechanism import tensor_from_planes
 from seis.core._params import Defaults, check_settings, compiled_names, takes_settings
-from seis.core.velocity import _check_density, _checked_1d, velocity_at
+from seis.core.earth import ModelLike, model_for
 from seis.source import _catalog as C
 from seis.warnings import (
     FitFailedWarning,
@@ -810,7 +810,7 @@ def _fit_rows(spectra: Patch) -> pd.DataFrame:
 def fit_spectra(
     catalog,
     stations,
-    velocity_model,
+    velocity_model: ModelLike,
     spectra: Patch,
     *,
     t_star_min: float = 0.001,
@@ -833,10 +833,9 @@ def fit_spectra(
         The events of ``spectra``, with origins.
     stations : path, Inventory or pandas.DataFrame
         Station coordinates. A station without them is left out with a warning.
-    velocity_model : pandas.DataFrame, str or PathLike
-        A 1D model (`seis.core.velocity.layered_model()`), or the path of a file
-        of one, for the velocities and the density at the source and below each
-        station.
+    velocity_model : LayeredModel, pandas.DataFrame or path
+        The [earth model](../user-guide/earth_models.qmd): layers with ``vs``, for the
+        velocities and the density at the source and below each station.
     spectra : Patch
         The result of `spectra()`, or a selection of it.
     t_star_min, t_star_max : float, default 0.001 and 0.25
@@ -919,13 +918,9 @@ def fit_spectra(
     _src.check_fit_params(**params)
     rows = _fit_rows(spectra)
     phase = spectra.attrs["phase"]
-    model = _checked_1d(
-        velocity_model, "seis.source", "use a 1D model of the source region"
-    )
-    if "density" not in model:
-        rho = positive("density", _src.DENSITY if density is None else density)
-        _check_density(np.array(rho))
-        model["density"] = rho
+    model = model_for("fit_spectra", velocity_model)
+    if "density" not in model._numbers:
+        model = model.replace(density=_src.DENSITY if density is None else density)
     elif density is not None:
         raise ValueError("density: the velocity model has a density, which is used")
     tables = T.to_tables(catalog)
@@ -946,10 +941,8 @@ def fit_spectra(
         values = values if dims == _SPECTRA_DIMS else values.T
         return np.ascontiguousarray(values[pos], dtype=np.float64)
 
-    def density_at(depth):
-        layer = np.searchsorted(model["depth"], depth, side="right") - 1
-        return model["density"].to_numpy()[np.maximum(layer, 0)]
-
+    source, station = model.at(depth=geo.depth), model.at(depth=-geo.elevation)
+    speed = f"v{phase.lower()}"
     out = _src.fit_spectra(
         np.ascontiguousarray(spectra.get_array("frequency"), dtype=np.float64),
         block(spectra.data, spectra.dims),
@@ -959,11 +952,11 @@ def fit_spectra(
         ),
         geo.distance,
         (pick_ns - geo.origin_ns) / C.NS,
-        density_at(geo.depth),
-        velocity_at(model, geo.depth, phase),
-        velocity_at(model, geo.depth, "S"),
-        density_at(-geo.elevation),
-        velocity_at(model, -geo.elevation, phase),
+        source["density"],
+        source[speed],
+        source["vs"],
+        station["density"],
+        station[speed],
         phase=phase,
         **params,
     )
@@ -1661,16 +1654,16 @@ def double_couple_tensor(
     -------
     numpy.ndarray
         ``(m_rr, m_tt, m_pp, m_rt, m_rp, m_tp)`` in N·m, with r up, t south, p east
-        ([Conventions](../about/conventions.qmd)), as `seis.greens.source()` and
+        ([Conventions](../about/conventions.qmd)), as `seis.synthetic.source()` and
         `decompose_moment_tensor()` take them.
 
     Examples
     --------
     ```python
-    from seis import greens, source
+    from seis import source, synthetic
 
     tensor = source.double_couple_tensor(30.0, 60.0, 90.0, 1e15)
-    src = greens.source(35.0, -117.0, 8000.0, "2020-01-01", moment_tensor=tensor)
+    src = synthetic.source(35.0, -117.0, 8000.0, "2020-01-01", moment_tensor=tensor)
     ```
     """
     return tensor_from_planes(strike, dip, rake, m0)

@@ -9,15 +9,16 @@ import matplotlib.style
 matplotlib.style.use("data/seis.mplstyle")
 ```
 
-`seis.greens` turns a store of Green's functions into synthetic seismograms for moment tensors and forces at stations. A store holds basis traces on a grid of source depth, receiver depth and distance; an engine computes it once, and `greens.seismograms` reads from it for any source and station. `greens.wholespace` is the exact solution in a homogeneous whole space, useful for tests and for short distances at depth; for a layered model, compute the store with [QSEIS](qseis.qmd) or [hspec96](hspec96.qmd). How a store is laid out is in [About Green's-function stores](../about/greens.qmd).
+`seis.synthetic` turns a store of Green's functions into synthetic seismograms for moment tensors and forces at stations. A store holds basis traces on a grid of source depth, receiver depth and distance; an engine computes it once, and `synthetic.seismograms` reads from it for any source and station. `synthetic.wholespace` is the exact solution in a homogeneous whole space, useful for tests and for short distances at depth; for a layered model, compute the store with [QSEIS](qseis.qmd) or [hspec96](hspec96.qmd). How a store is laid out is in [About Green's-function stores](../about/greens.qmd).
 
 ## Compute a store
 
 ```{python}
 import pandas as pd
-from seis import greens
+import seis
+from seis import synthetic
 
-store = greens.wholespace.compute(
+store = synthetic.wholespace.compute(
     velocity_p=6000.0, velocity_s=3464.0, density=2700.0,   # m/s, m/s, kg/m³
     source_depths=[9000.0, 9500.0, 10000.0, 10500.0, 11000.0],   # m
     distances=list(range(0, 20001, 250)),                        # m
@@ -26,7 +27,7 @@ store = greens.wholespace.compute(
 store
 ```
 
-A store is a sequence of blocks: `store[0]`, `len(store)` and `for block in store`. Each is a [`seis.Patch`](patch.qmd) with the dimensions `(source_depth, receiver_depth, distance, component, time)`, where `time` is the lag from the first sample of each trace and the coordinate `t0` the time of that sample after the origin. `store.index` describes the blocks, `store.manifest` the engine and conventions, and `store.velocity_model` the velocity model.
+A store is a sequence of blocks: `store[0]`, `len(store)` and `for block in store`. Each is a [`seis.Patch`](patch.qmd) with the dimensions `(source_depth, receiver_depth, distance, component, time)`, where `time` is the lag from the first sample of each trace and the coordinate `t0` the time of that sample after the origin. `store.index` describes the blocks, `store.manifest` the engine and conventions, and `store.velocity_model` is its [earth model](earth_models.qmd).
 
 ```{python}
 store[0].select(source_depth=(10000.0, 10000.0), distance=(0.0, 5000.0), component="ZSS")
@@ -37,27 +38,27 @@ store[0].select(source_depth=(10000.0, 10000.0), distance=(0.0, 5000.0), compone
 | `source_depths`, `distances` | the grid (m); `receiver_depths` is the surface by default |
 | `sampling_rate` | Hz; a number, or `(from_distance, rate)` rows for coarser rates far away |
 | `duration` | how long the traces go on after the first P wave (s), given the same ways; by default until the waves have passed |
-| `components` | the basis traces to keep (default: all 15, `greens.MOMENT_COMPONENTS` and `greens.FORCE_COMPONENTS`) |
+| `components` | the basis traces to keep (default: all 15, `synthetic.MOMENT_COMPONENTS` and `synthetic.FORCE_COMPONENTS`) |
 | `lead` | how long before the first P wave the traces start (s) |
 
 : Options of every engine {tbl-colwidths="[25,75]"}
 
 ### Layered media
 
-Two engines compute stores of layered, attenuating models with the same model table and the same options, `frequency_max` besides those above: `greens.qseis`, Wang's reflectivity method ([Layered models (QSEIS)](qseis.qmd)), and `greens.hspec96`, Herrmann's wavenumber integration ([Layered models (hspec96)](hspec96.qmd)). With attenuation they differ by a few percent ([why](hspec96.qmd#compute-a-store-for-a-layered-model)). `greens.compute_for_pairs` chooses the grid for your sources and stations and takes hspec96 ([example](hspec96.qmd#compute-a-store-for-your-stations)).
+Two engines compute stores of layered, attenuating [earth models](earth_models.qmd) with the same options, `frequency_max` besides those above: `synthetic.qseis`, Wang's reflectivity method ([Layered models (QSEIS)](qseis.qmd)), and `synthetic.hspec96`, Herrmann's wavenumber integration ([Layered models (hspec96)](hspec96.qmd)). With attenuation they differ by a few percent ([why](hspec96.qmd#compute-a-store-for-a-layered-model)). `synthetic.compute_for_pairs` chooses the grid for your sources and stations and takes hspec96 ([example](hspec96.qmd#compute-a-store-for-your-stations)).
 
 The traces are displacement for a step source, zero phase, flat to `frequency_max` (by default a quarter of the sampling rate; each block records it) and tapered to zero at twice it. Each starts `lead` before its first P wave, as it rings before a wave arrives (by default four periods of `frequency_max`, at least one), and goes on for `duration` after it (by default 1.25 times as long as the slowest wave takes over the largest distance). Coarse rates far away, by a table of rates, keep a run short:
 
 ```{python}
-model = pd.DataFrame({
-    "depth": [0.0, 2000.0, 20000.0],          # m
-    "vp": [4500.0, 6000.0, 7800.0],         # m/s
-    "vs": [2600.0, 3460.0, 4400.0],         # m/s
-    "density": [2400.0, 2700.0, 3300.0],    # kg/m³
-    "qp": [200.0, 600.0, 1000.0],
-    "qs": [100.0, 300.0, 500.0],
-})
-layered = greens.hspec96.compute(
+model = seis.LayeredModel(
+    depth_min=[0, 2000, 20000],     # m
+    vp=[4500, 6000, 7800],          # m/s
+    vs=[2600, 3460, 4400],          # m/s
+    density=[2400, 2700, 3300],     # kg/m³
+    qp=[200, 600, 1000],
+    qs=[100, 300, 500],
+)
+layered = synthetic.hspec96.compute(
     model,
     source_depths=[8000.0],
     distances=[2000.0, 10000.0, 20000.0, 60000.0, 80000.0],
@@ -86,14 +87,14 @@ ax.legend();
 
 - **Depths** are below the model's first top. A source on a layer boundary is in the layer below it. The seismograms of a moment tensor jump there, so where your sources lie on both sides give `source_depths` one at the boundary and one 1 mm above it (`1999.999, 2000.0`): a source between depths in different layers can be 28 % off (a `seis.warnings.RiskySettingWarning` says so).
 - **Distances** a tenth of the shortest S wavelength apart are enough to [interpolate](#compute-seismograms) between; give closer ones for shallow sources.
-- **Stores join** (`greens.concat`) only with equal leads.
+- **Stores join** (`synthetic.concat`) only with equal leads.
 
 ## Compute seismograms
 
 ```{python}
 from seis import source
 
-event = greens.source(
+event = synthetic.source(
     latitude=0.0, longitude=0.0, depth=10000.0, time="2024-01-01T00:00:00",
     # Mrr Mtt Mpp Mrt Mrp Mtp (N·m), of strike 30°, dip 60°, rake 90°, Mw 4
     moment_tensor=source.double_couple_tensor(30.0, 60.0, 90.0, source.seismic_moment(4.0)),
@@ -103,7 +104,7 @@ stations = pd.DataFrame({
     "network": "XX", "station": ["NEAR", "FAR"],
     "latitude": [0.03, 0.1], "longitude": [0.03, 0.05], "elevation": 0.0,
 })
-spool = greens.seismograms(store, event, stations, quantity="velocity")
+spool = synthetic.seismograms(store, event, stations, quantity="velocity")
 spool[0]
 ```
 
@@ -118,7 +119,7 @@ from seis import viz
 ax = viz.records(spool, reference_time="2024-01-01T00:00:00")
 ```
 
-`sources` is a `greens.source(...)` with a moment tensor or force, a catalog, event tables, or a list of them. An event has a moment tensor or else a nodal plane with Mw, placed and timed as the [Conventions](../about/conventions.qmd#greens-functions) say: an ISOLA or GCMT result at its centroid. The seismograms of all are summed into one record for each station: for one of each event, call it once for each. In a sum, the amplitudes of every source but the earliest are up to 5 % too small at a tenth of the store's sampling rate and 29 % at a quarter of it; with a `sampling_rate` four times the store's they are 2 % too small there. A force is `force=[east, north, up]` in N, constant or as a history sampled at `sampling_rate`. The source time function is `"step"` (the default), `"triangle"`, `"boxcar"` or `"brune"` with a `duration`, or a moment-rate array of unit area with its `sampling_rate`.
+`sources` is a `synthetic.source(...)` with a moment tensor or force, a catalog, event tables, or a list of them. An event has a moment tensor or else a nodal plane with Mw, placed and timed as the [Conventions](../about/conventions.qmd#greens-functions) say: an ISOLA or GCMT result at its centroid. The seismograms of all are summed into one record for each station: for one of each event, call it once for each. In a sum, the amplitudes of every source but the earliest are up to 5 % too small at a tenth of the store's sampling rate and 29 % at a quarter of it; with a `sampling_rate` four times the store's they are 2 % too small there. A force is `force=[east, north, up]` in N, constant or as a history sampled at `sampling_rate`. The source time function is `"step"` (the default), `"triangle"`, `"boxcar"` or `"brune"` with a `duration`, or a moment-rate array of unit area with its `sampling_rate`.
 
 | Option | Meaning |
 |---|---|
@@ -137,12 +138,12 @@ A source less than 8 km deep needs closer distances than that at low frequencies
 
 ## Invert for a moment tensor
 
-`greens.basis_seismograms` gives the seismograms of each moment-tensor element (and force component) for unit sources: the columns of the design matrix of a linear inversion. The result is a patch, and a source's seismograms are the sum over its elements. Give the source time function here: that of a `greens.source` that says where the source is isn't used.
+`synthetic.basis_seismograms` gives the seismograms of each moment-tensor element (and force component) for unit sources: the columns of the design matrix of a linear inversion. The result is a patch, and a source's seismograms are the sum over its elements. Give the source time function here: that of a `synthetic.source` that says where the source is isn't used.
 
 ```{python}
 import numpy as np
 
-basis = greens.basis_seismograms(
+basis = synthetic.basis_seismograms(
     store, (0.0, 0.0, 10000.0), stations, quantity="velocity",
     source_time_function="triangle", duration=1.0,
     elements=["Mrr", "Mtt", "Mpp", "Mrt", "Mrp", "Mtp"],
@@ -174,8 +175,8 @@ near = stored.select(distance=(0.0, 5000.0), source_depth=(9000.0, 11000.0))
 near.index[["source_depth_min", "source_depth_max", "distance_min", "distance_max", "shape"]]
 ```
 
-`select` takes a range of each dimension; `greens.concat` joins stores of one model.
+`select` takes a range of each dimension; `synthetic.concat` joins stores of one model.
 
 ## Settings {#settings}
 
-The API reference of [`greens.seismograms`](../reference/greens.seismograms.qmd) and [`greens.basis_seismograms`](../reference/greens.basis_seismograms.qmd) says what each of their settings does, with its default and unit. Give only those you change, or a copy of `greens.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
+The API reference of [`synthetic.seismograms`](../reference/synthetic.seismograms.qmd) and [`synthetic.basis_seismograms`](../reference/synthetic.basis_seismograms.qmd) says what each of their settings does, with its default and unit. Give only those you change, or a copy of `synthetic.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.

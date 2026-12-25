@@ -1,4 +1,4 @@
-"""First-arrival travel times and takeoff angles in 1D layered models."""
+"""First-arrival travel times and takeoff angles in flat layers."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import NamedTuple
 import numpy as np
 import pandas as pd
 
-from seis.core.velocity import _checked_layers, _velocities, _velocity_at
+from seis.core.earth import LayeredModel, ModelLike, model_for
 
 
 def _nodes(phases, depth, distance) -> pd.DataFrame:
@@ -77,7 +77,7 @@ class FirstArrival(NamedTuple):
 
 
 def first_arrival(
-    velocity_model: pd.DataFrame,
+    velocity_model: ModelLike,
     source_depth: float,
     distance: float,
     phase: str = "P",
@@ -86,8 +86,7 @@ def first_arrival(
     r"""
     Return the first-arrival travel time (s) and takeoff angle (degrees).
 
-    Rays are traced through the constant-velocity layers of ``velocity_model``
-    (a 1D model, `seis.core.velocity.layered_model()`) from a
+    Rays are traced through the layers of ``velocity_model`` from a
     source at ``source_depth`` m to a receiver at ``receiver_depth`` m and
     epicentral ``distance`` m (flat earth). Direct waves and head waves
     along every faster layer are considered (along its top at or below the
@@ -99,8 +98,8 @@ def first_arrival(
 
     Parameters
     ----------
-    velocity_model : pandas.DataFrame
-        A 1D velocity model (`seis.core.velocity.layered_model()`).
+    velocity_model : LayeredModel, pandas.DataFrame or path
+        The [earth model](../user-guide/earth_models.qmd): layers with ``vs``.
     source_depth : float
         Source depth (m below sea level).
     distance : float
@@ -122,8 +121,8 @@ def first_arrival(
     Raises
     ------
     ValueError
-        If a depth or the distance is not finite, or the source is above
-        the model's first depth or above the receiver.
+        If a depth or the distance is not finite, or the source is above the
+        receiver.
 
     Notes
     -----
@@ -155,21 +154,24 @@ def first_arrival(
     $180^\circ - \arcsin(v_s / v_n)$ upward. The smallest time wins. See
     [About the shared methods](../about/shared_methods.qmd).
     """
-    model = _checked_layers(velocity_model)
+    model = model_for("first_arrival", velocity_model)
     return FirstArrival(
         *_first_arrival(model, source_depth, distance, phase, receiver_depth)
     )
 
 
 def _first_arrival(
-    model: pd.DataFrame,
+    model: LayeredModel,
     source_depth: float,
     distance: float,
     phase: str,
     receiver_depth: float = 0.0,
 ) -> tuple[float, float]:
     """`first_arrival()` in a model that is checked."""
-    vel = _velocities(model, phase)
+    number = {"P": "vp", "S": "vs"}.get(phase.upper() if isinstance(phase, str) else "")
+    if number is None:
+        raise ValueError(f"phase: must be 'P' or 'S' (case-insensitive), got {phase!r}")
+    vel = model._values(number)
     for name, value in (
         ("source_depth", source_depth),
         ("distance", distance),
@@ -177,12 +179,7 @@ def _first_arrival(
     ):
         if not math.isfinite(value):
             raise ValueError(f"{name}: must be finite, got {value!r}")
-    tops = model["depth"].values.astype(np.float64)  # (a copy)
-    if source_depth < tops[0]:
-        raise ValueError(
-            f"source_depth {source_depth} m is above the model's first depth "
-            f"{tops[0]} m"
-        )
+    tops = model._values("depth_min").copy()
     # a receiver above the model: its first layer reaches up to it, as in
     # NonLinLoc's grids
     tops[0] = min(tops[0], receiver_depth)
@@ -195,9 +192,9 @@ def _first_arrival(
     h, v = _slabs(tops, vel, receiver_depth, source_depth)
     if len(h) == 0:  # source at receiver depth: straight horizontal ray
         # on an interface, along the faster side
-        above = _velocity_at(model, np.nextafter(source_depth, -np.inf), phase)
-        v_here = max(float(_velocity_at(model, source_depth, phase)), float(above))
-        best_t, best_takeoff = distance / v_here, 90.0
+        sides = [np.nextafter(source_depth, -np.inf), source_depth]
+        fastest = float(model.at(depth=sides)[number].max())
+        best_t, best_takeoff = distance / fastest, 90.0
     elif distance == 0.0:
         best_t, best_takeoff = float(np.sum(h / v)), 180.0
     else:

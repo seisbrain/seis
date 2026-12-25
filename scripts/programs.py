@@ -27,7 +27,8 @@ LISTS = ("functions", "crates", "papers", "selftest", "oracle_tests", "benchmark
 
 # What the places written by hand hold besides the programs.
 CRATES = {f"seis-{n}" for n in ("check", "core", "eikonal", "py", "testsupport", "xml")}
-GUIDES = {"basics", "check_picks", "citations", "installation", "workflow"}
+GUIDES = {"basics", "check_picks", "citations", "earth_models", "installation"}
+GUIDES |= {"workflow"}
 ABOUT = {"00-seis", "conventions", "shared_methods"}
 #: The tasks whose programs the tutorial's "Which program?" helps to choose.
 CHOICES = {"Picking", "Association", "Location", "Source"}
@@ -135,7 +136,7 @@ def by_hand(programs):
     parents = sorted({package.rpartition(".")[0] for package in packages})
     modules = {f"{parent}.{name}" for parent in parents for name in lazy(parent)}
     besides = {name for name in modules if name.count(".") == 1}  # namespaces
-    besides |= {"seis.source.core", "seis.greens.wholespace"}
+    besides |= {"seis.source.core", "seis.synthetic.wholespace"}
     yield "modules= of the __init__.py of a task", modules, packages, besides
     documented = (modules | packages) - {"seis.source.core"}
     for parent in parents:

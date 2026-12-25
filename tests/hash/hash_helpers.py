@@ -10,7 +10,6 @@ from obspy.core.event import Arrival, QuantityError
 from obspy.geodetics import gps2dist_azimuth, kilometers2degrees
 
 from seis.core.traveltime import first_arrival
-from seis.core.velocity import layered_model
 from seis.examples import radiation
 from seis.source.hash import core
 from seis.test.reference._events import reference_origin
@@ -88,9 +87,7 @@ def true_origins(dataset):
 
 def shifted(model, metres):
     """``model`` with every layer ``metres`` deeper (negative: shallower)."""
-    return layered_model(
-        model.depth + metres, model.vp, model.vs, name=model.attrs["name"]
-    )
+    return model.replace(depth_min=model.to_frame()["depth_min"] + metres)
 
 
 @contextmanager

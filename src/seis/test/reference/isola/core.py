@@ -101,11 +101,10 @@ def read_elemse_inputs(path: str | os.PathLike, *, n_stations: int) -> np.ndarra
 def _crustal(model: pd.DataFrame) -> str:
     """crustal.dat: each layer's top (km), vp, vs (km/s), density (g/cm³),
     Qp and Qs."""
-    columns = ["depth", "vp", "vs", "density", "qp", "qs"]
     layers = "".join(
         f"{top / 1000:9.3f} {vp / 1000:20.3f} {vs / 1000:12.3f} "
         f"{density / 1000:13.3f} {qp:14.1f} {qs:6.1f}\n"
-        for top, vp, vs, density, qp, qs in model[columns].itertuples(index=False)
+        for top, vp, vs, density, qp, qs in model.itertuples(index=False)
     )
     return (
         f"title\nnumber of layers\n{len(model):5d}\nparameters\ncolumns\n{layers}"
@@ -216,8 +215,8 @@ def elementary_seismograms(
 
     Parameters
     ----------
-    velocity_model : pandas.DataFrame
-        The columns of `seis.source.isola.io.read_crustal()`.
+    velocity_model : LayeredModel
+        A model with all numbers, as `seis.source.isola.io.read_crustal()` gives it.
     north, east : array_like of float
         The stations' offsets from the epicentre (m).
     depth : float
@@ -247,15 +246,14 @@ def elementary_seismograms(
     if ns > MAX_STATIONS:
         raise ValueError(f"ISOLA takes at most {MAX_STATIONS} stations")
     tl = MAX_SAMPLES * dt
+    model = velocity_model.to_frame()
     if xl is None:
-        xl = 2.0 * (
-            float(velocity_model["vp"].max()) * tl + float(np.hypot(x, y).max())
-        )
+        xl = 2.0 * (float(model["vp"].max()) * tl + float(np.hypot(x, y).max()))
     with working_directory(workdir) as wd:
-        (wd / "crustal.dat").write_text(_crustal(velocity_model), newline="\n")
+        (wd / "crustal.dat").write_text(_crustal(model), newline="\n")
         (wd / "grdat.hed").write_text(
             "&input\n"
-            f"nc={len(velocity_model)}\nnfreq={nfreq}\ntl={tl}\naw=1.0\n"
+            f"nc={len(model)}\nnfreq={nfreq}\ntl={tl}\naw=1.0\n"
             f"nr={ns}\nns=1\nxl={xl:.1f}\nikmax=100000\nuconv=0.1E-03\nfref=1.\n"
             "/end\n",
             newline="\n",

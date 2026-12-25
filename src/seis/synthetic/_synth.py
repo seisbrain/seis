@@ -19,7 +19,7 @@ from seis.core import _warn
 from seis.core._lanes import MOTION
 from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.times import from_seconds, seconds_since
-from seis.greens._source import (
+from seis.synthetic._source import (
     FORCE_ELEMENTS,
     TENSOR_ELEMENTS,
     Source,
@@ -28,7 +28,7 @@ from seis.greens._source import (
     events,
     source,
 )
-from seis.greens._store import (
+from seis.synthetic._store import (
     FORCE_COMPONENTS,
     MOMENT_COMPONENTS,
     Store,
@@ -307,10 +307,10 @@ def _warn_layers(plan: _Plan, rows: dict, sources: list[Source]) -> None:
     another layer than its own: they jump at an interface, by about the ratio of
     the elastic moduli."""
     model = plan.store._model
-    if len(model) < 2:
+    if model is None or len(layers := model.to_frame()) < 2:
         return
-    top = model["depth"].to_numpy() - model["depth"].iloc[0]
-    moduli = np.array([model["density"] * model[v] ** 2 for v in ("vp", "vs")])
+    top = layers["depth_min"].to_numpy() - layers["depth_min"].iloc[0]
+    moduli = np.array([layers["density"] * layers[v] ** 2 for v in ("vp", "vs")])
 
     def at(depth):  # (rounded: on an interface but for a rounding error is on it)
         layer = np.searchsorted(top, np.round(depth, 6), side="right") - 1
@@ -563,7 +563,7 @@ def seismograms(
     store : Store
         A layered store.
     sources : Source, path, Catalog, Event, EventTables or list
-        A `seis.greens.source()`; events, as `seis.core.to_tables()` reads them;
+        A `seis.synthetic.source()`; events, as `seis.core.to_tables()` reads them;
         or a list of either. An event's source is its moment tensor, or its nodal
         plane with the scalar moment or Mw, at the origin its moment tensor was
         computed at, else its reference origin, timed as
@@ -631,13 +631,13 @@ def seismograms(
     --------
     ```python
     import pandas as pd
-    from seis import greens
+    from seis import synthetic
 
-    store = greens.wholespace.compute(
+    store = synthetic.wholespace.compute(
         velocity_p=6000.0, velocity_s=3464.0, density=2700.0, source_depths=[8000.0],
         distances=[0.0, 5000.0, 10000.0], sampling_rate=50.0,
     )
-    src = greens.source(
+    src = synthetic.source(
         0.0, 0.0, 8000.0, "2020-01-01",
         moment_tensor=[1e15, -1e15, 0.0, 0.0, 0.0, 0.0],
         source_time_function="triangle", duration=0.5,
@@ -646,7 +646,7 @@ def seismograms(
         {"network": ["XX"], "station": ["A"], "latitude": [0.05],
          "longitude": [0.0], "elevation": [0.0]}
     )
-    spool = greens.seismograms(store, src, stations, quantity="velocity")
+    spool = synthetic.seismograms(store, src, stations, quantity="velocity")
     ```
 
     More in the [guide](../user-guide/greens.qmd#compute-seismograms).
@@ -889,7 +889,7 @@ def basis_seismograms(
     store : Store
         A layered store.
     source_location : Source, path, Catalog, Event, EventTables or tuple
-        Where the source is: a `seis.greens.source()` (its position, depth
+        Where the source is: a `seis.synthetic.source()` (its position, depth
         and origin time alone, not its source time function); one event, as
         `seismograms()` takes them (its origin as there, the source time
         function timed as [Conventions](../about/conventions.qmd#greens-functions)
@@ -904,7 +904,7 @@ def basis_seismograms(
     source_time_function : str or array_like, optional
         ``"step"`` (the default), ``"triangle"``, ``"boxcar"`` or
         ``"brune"`` with a `duration` (s), or a moment-rate array of unit
-        area sampled at `source_sampling_rate` (Hz), as `seis.greens.source()`.
+        area sampled at `source_sampling_rate` (Hz), as `seis.synthetic.source()`.
     duration, source_sampling_rate : float, optional
         Duration of a named shape (s) and sampling rate of an array (Hz);
         see `source_time_function`.
@@ -937,16 +937,16 @@ def basis_seismograms(
     --------
     ```python
     import pandas as pd
-    from seis import greens
+    from seis import synthetic
 
-    store = greens.wholespace.compute(
+    store = synthetic.wholespace.compute(
         velocity_p=6000.0, velocity_s=3464.0, density=2700.0, source_depths=[5000.0],
         distances=range(0, 10001, 50), sampling_rate=20.0,
     )
     stations = pd.DataFrame({"network": "XX", "station": ["A", "B"],
                              "latitude": [0.02, 0.0], "longitude": [0.0, 0.05],
                              "elevation": 0.0})
-    basis = greens.basis_seismograms(store, (0.0, 0.0, 5000.0), stations)
+    basis = synthetic.basis_seismograms(store, (0.0, 0.0, 5000.0), stations)
     ```
 
     More in the [guide](../user-guide/greens.qmd#invert-for-a-moment-tensor).

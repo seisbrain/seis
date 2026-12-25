@@ -1,4 +1,4 @@
-"""`greens.compute_for_pairs()`: the seismograms on the grid it chooses
+"""`synthetic.compute_for_pairs()`: the seismograms on the grid it chooses
 against those at the exact distances and depths, and what it asks hspec96
 for."""
 
@@ -7,30 +7,27 @@ from __future__ import annotations
 import warnings
 
 import numpy as np
-import pandas as pd
 import pytest
 from greens_helpers import stations
 from scipy.signal import butter, sosfilt
 from shared import slow
 
-from seis import greens
+from seis import LayeredModel, synthetic
 from seis.exceptions import GreensStoreError
-from seis.greens import hspec96
-from seis.greens._synth import basis_arrays
+from seis.synthetic import hspec96
+from seis.synthetic._synth import basis_arrays
 
 #: A three-layer crust over a half-space, with density and Q.
-MODEL = pd.DataFrame(
-    {
-        "depth": [0.0, 3000.0, 25000.0],
-        "vp": [5000.0, 6200.0, 7800.0],
-        "vs": [2900.0, 3600.0, 4400.0],
-        "density": [2500.0, 2800.0, 3300.0],
-        "qp": [300.0, 600.0, 1000.0],
-        "qs": [150.0, 300.0, 500.0],
-    }
+MODEL = LayeredModel(
+    depth_min=[0.0, 3000.0, 25000.0],
+    vp=[5000.0, 6200.0, 7800.0],
+    vs=[2900.0, 3600.0, 4400.0],
+    density=[2500.0, 2800.0, 3300.0],
+    qp=[300.0, 600.0, 1000.0],
+    qs=[150.0, 300.0, 500.0],
 )
 
-MOMENT = greens.MOMENT_COMPONENTS
+MOMENT = synthetic.MOMENT_COMPONENTS
 
 
 def seismograms(store, distance, source_depth, receiver_depth, frequency_max, rate):
@@ -70,7 +67,7 @@ def test_interpolated_distances(depth, frequency_max, far_error):
     source depths, a few percent beyond at low frequencies."""
     distances = np.linspace(1e3, 60e3, 700)
     rate = 2.0 if frequency_max < 0.1 else 3.0
-    store = greens.compute_for_pairs(
+    store = synthetic.compute_for_pairs(
         MODEL,
         distances=distances,
         source_depths=depth,
@@ -111,7 +108,7 @@ def test_sources_and_stations_at_depth():
     receivers = rng.uniform(0.0, 300.0, 12)
     frequency_max, rate = 0.08, 2.0
     kw = dict(sampling_rate=rate, duration=60.0, components=MOMENT)
-    store = greens.compute_for_pairs(
+    store = synthetic.compute_for_pairs(
         MODEL,
         distances=distances,
         source_depths=sources,
@@ -135,7 +132,7 @@ def test_the_seismograms_are_good_to_the_frequency_asked_for():
     """`seismograms()` neither warns of the grid, though its traces go on to
     four times the frequency, nor of a source shorter than its period."""
     distances = np.linspace(30e3, 50e3, 40)
-    store = greens.compute_for_pairs(
+    store = synthetic.compute_for_pairs(
         MODEL,
         distances=distances,
         source_depths=9e3,
@@ -146,13 +143,13 @@ def test_the_seismograms_are_good_to_the_frequency_asked_for():
     )
     assert len(store[0].get_array("distance")) < 10
     at = stations(np.zeros(40), np.linspace(0.3, 0.44, 40))
-    step = greens.source(0.0, 0.0, 9e3, 0.0, moment_tensor=[1e15, -1e15, 0, 0, 0, 0])
+    step = synthetic.source(0.0, 0.0, 9e3, 0.0, moment_tensor=[1e15, -1e15, 0, 0, 0, 0])
     long = step.replace(source_time_function="triangle", duration=20.0)
     short = long.replace(duration=1.0)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         for source in (step, long, short):
-            greens.seismograms(store, source, at)
+            synthetic.seismograms(store, source, at)
 
 
 def test_single_pair():
@@ -161,7 +158,7 @@ def test_single_pair():
     kw = dict(sampling_rate=4.0)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        store = greens.compute_for_pairs(
+        store = synthetic.compute_for_pairs(
             MODEL,
             distances=12e3,
             source_depths=8e3,
@@ -196,7 +193,7 @@ def hspec(monkeypatch):
         def __call__(self, refuse=0, **pairs) -> list[dict]:
             self.asked, self.refuse = [], refuse
             kw = dict(frequency_max=0.1, sampling_rate=2.0, duration=100.0) | pairs
-            assert greens.compute_for_pairs(MODEL, **kw) == "store"
+            assert synthetic.compute_for_pairs(MODEL, **kw) == "store"
             return self.asked
 
     fake = Hspec()
@@ -281,10 +278,10 @@ def test_stores_of_other_depths_join():
     """The band differs, as one source is near the station, and the lead doesn't."""
     kw = dict(distances=[2000.0], frequency_max=0.1, sampling_rate=2.0, duration=10.0)
     parts = [
-        greens.compute_for_pairs(MODEL, source_depths=z, components=["ZDD"], **kw)
+        synthetic.compute_for_pairs(MODEL, source_depths=z, components=["ZDD"], **kw)
         for z in (2000.0, 40e3)
     ]
-    assert len(set(greens.concat(parts).index["lead"])) == 1
+    assert len(set(synthetic.concat(parts).index["lead"])) == 1
 
 
 def test_what_hspec96_refuses(hspec):
@@ -307,7 +304,7 @@ def test_regional_store_at_1_hz():
         (r * np.cos(angle))[None, :] - x.ravel()[:, None],
         (r * np.sin(angle))[None, :] - y.ravel()[:, None],
     )
-    store = greens.compute_for_pairs(
+    store = synthetic.compute_for_pairs(
         MODEL,
         distances=dist[:, None, :],
         source_depths=np.arange(4000.0, 14001.0, 1000.0)[:, None],
@@ -323,13 +320,10 @@ def test_regional_store_at_1_hz():
 
 
 def test_water_on_top():
-    """hspec96 has no fluid layers: an error that says so, before it is asked."""
-    water = pd.DataFrame(
-        {"depth": [-2000.0], "vp": 1500.0, "vs": 0.0, "density": 1030.0}
-    )
-    model = pd.concat([water.assign(qp=np.inf, qs=np.inf), MODEL], ignore_index=True)
-    with pytest.raises(ValueError, match="no fluid layers") as e:
-        greens.compute_for_pairs(
+    """hspec96 takes no fluid: said of the model, before hspec96 is asked."""
+    model = MODEL.replace(vs=[0.0, 3600.0, 4400.0])
+    with pytest.raises(ValueError, match="hspec96 takes no fluid") as e:
+        synthetic.compute_for_pairs(
             model,
             distances=20e3,
             source_depths=8e3,
@@ -357,6 +351,6 @@ def test_water_on_top():
 def test_bad_values(kw, match):
     good = dict(distances=20e3, source_depths=8e3, frequency_max=0.1)
     with pytest.raises(ValueError, match=match):
-        greens.compute_for_pairs(
+        synthetic.compute_for_pairs(
             MODEL, **(good | dict(sampling_rate=2.0, duration=60.0) | kw)
         )

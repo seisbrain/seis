@@ -3,10 +3,10 @@ Green's-function stores as zarr v3 groups (`seis.io.read_greens()`,
 `seis.io.write_greens()`).
 
 Layout: the manifest in the root group's attributes; ``model``, a group of
-one array per model column; ``index``, a group of one array per index
-column (``shape`` as text); ``blocks/<i>``, one group per block, laid out
-as xarray does (the block as the variable ``data``, with its coordinates
-and attributes).
+one array per argument of the `LayeredModel` (none without a model); ``index``,
+a group of one array per index column (``shape`` as text); ``blocks/<i>``, one
+group per block, laid out as xarray does (the block as the variable ``data``,
+with its coordinates and attributes).
 """
 
 from __future__ import annotations
@@ -24,17 +24,17 @@ import pandas as pd
 
 from seis._patch import Patch, get_coord
 from seis._patch._coords import as_given
-from seis.greens._store import (
+from seis.core.earth import LayeredModel
+from seis.io import _netcdf
+from seis.io._netcdf import Variable
+from seis.synthetic._store import (
     _ALL_DIMS,
     CONVENTIONS,
-    MODEL_COLUMNS,
     Store,
     _index_columns,
     _step,
     labels,
 )
-from seis.io import _netcdf
-from seis.io._netcdf import Variable
 
 #: Blocks are chunked by one source depth and this many distances, whole along
 #: the other dims.
@@ -71,7 +71,7 @@ def write_greens(store: Store, path) -> None:
 
     Parameters
     ----------
-    store : seis.greens.Store
+    store : seis.synthetic.Store
         The store.
     path : str or os.PathLike
         The new zarr store (a directory).
@@ -83,13 +83,13 @@ def write_greens(store: Store, path) -> None:
     ImportError
         If zarr is not installed.
     TypeError
-        If ``store`` is not a `seis.greens.Store`.
+        If ``store`` is not a `seis.synthetic.Store`.
     """
     from seis.io._source import creating_directory, require_path
 
     if not isinstance(store, Store):
         raise TypeError(
-            f"write_greens takes a seis.greens.Store, not {type(store).__name__}"
+            f"write_greens takes a seis.synthetic.Store, not {type(store).__name__}"
         )
     zarr = _zarr()
     dest = require_path(path, "a zarr store")
@@ -100,9 +100,9 @@ def write_greens(store: Store, path) -> None:
         manifest = dict(store.manifest)
         root.attrs.update({k: v for k, v in manifest.items()})
         model = root.create_group("model")
-        for col in MODEL_COLUMNS:
-            values = store._model[col].to_numpy(np.float64)
-            model.create_array(col, data=values)
+        if store._model is not None:
+            for name, values in store._model.to_frame().items():
+                model.create_array(name, data=values.to_numpy())
         group = root.create_group("index")
         for col in index.columns:
             values = index[col]
@@ -175,7 +175,7 @@ class StoredBlock:
 
     def traces(self, nodes: np.ndarray) -> np.ndarray:
         """The traces at the nodes of a layered block
-        (`seis.greens._store.traces()`), of which one chunk is held at a
+        (`seis.synthetic._store.traces()`), of which one chunk is held at a
         time."""
         nodes = nodes + [part.start for part in self._part(self.dims)[:3]]
         samples = self._read()[0].values
@@ -218,7 +218,7 @@ def read_greens(path) -> Store:
 
     Needs the ``seis[io]`` extra. The manifest, model and index are read
     at once. A block is opened when it is first used: ``store[i]`` reads it
-    whole, and `seis.greens.seismograms()` the traces it needs.
+    whole, and `seis.synthetic.seismograms()` the traces it needs.
 
     Parameters
     ----------
@@ -227,7 +227,7 @@ def read_greens(path) -> Store:
 
     Returns
     -------
-    seis.greens.Store
+    seis.synthetic.Store
         The store; its index's ``location`` is each block's group.
 
     Raises
@@ -256,7 +256,8 @@ def read_greens(path) -> Store:
             f"{path}: a Green's-function store of another version of seis, with "
             f"other names ({held}, not {CONVENTIONS}): compute it again"
         )
-    model = pd.DataFrame({c: _column(root, "model", c) for c in MODEL_COLUMNS})
+    layers = {name: values[:] for name, values in root["model"].arrays()}
+    model = LayeredModel(**layers) if layers else None
     columns = {}
     for col in _index_columns():
         values = _column(root, "index", col)

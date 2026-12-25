@@ -26,14 +26,13 @@ from seis._seis import hypodd as _hypodd
 from shared import Unreadable, make_synthetic, station_table
 
 import seis.locate.hypodd as hypodd
-from seis import examples
+from seis import LayeredModel, examples
 from seis.core import to_catalog
 from seis.core._relative import DT_COLUMNS
 from seis.core._relative import catalog_differential_times as core_dt
 from seis.core.stations import channel_table
 from seis.core.tables import to_tables
 from seis.core.traveltime import first_arrival
-from seis.core.velocity import layered_model, layered_to_grid
 from seis.locate.hypodd._catalog import schedule_array
 from seis.warnings import (
     AdjustedWarning,
@@ -210,7 +209,8 @@ def test_given_catalog_and_cross_correlation_times(dataset):
 def test_model_datum(dataset):
     """Moving the model, the events and the stations up by 1000 m together
     moves the results by 1000 m."""
-    up = layered_model(dataset.model.depth - 1000.0, dataset.model.vp, dataset.model.vs)
+    layers = dataset.model.to_frame()
+    up = layers.assign(depth_min=layers["depth_min"] - 1000.0)
     catalog = to_catalog(dataset.catalog)
     for event in catalog:
         event.preferred_origin().depth -= 1000.0
@@ -492,7 +492,8 @@ def test_data_without_channel_codes_are_used(dataset, function):
     dt = hypodd.ph2dt_differential_times(bare, first, **PH)
     assert len(dt) == 1529 and (dt["channel"] == "").all()
     # (its first top at the sensors, so that none is raised to it)
-    model = dataset.model.assign(depth=dataset.model["depth"].clip(lower=1.2))
+    layers = dataset.model.to_frame()
+    model = layers.assign(depth_min=layers["depth_min"].clip(lower=1.2))
 
     def run(stations):
         if function == "ph2dt":
@@ -621,7 +622,8 @@ def test_stations_below_the_model_are_named(dataset):
     deep = channels.assign(depth=channels["depth"].mask(first, 300.0))
 
     def relocate(stations, rows, top=0.0):
-        model = dataset.model.assign(depth=dataset.model["depth"].clip(lower=top))
+        layers = dataset.model.to_frame()
+        model = layers.assign(depth_min=layers["depth_min"].clip(lower=top))
         return hypodd.relocate(
             dataset.catalog, stations, model, differential_times=rows, **SMALL
         ).catalog
@@ -754,7 +756,7 @@ def test_an_exact_fit_has_no_uncertainty():
     out = hypodd.relocate(
         {"events": events},
         stations,
-        layered_model([0.0], [6000.0], [3500.0]),
+        LayeredModel(depth_min=0.0, vp=6000.0, vs=3500.0),
         differential_times=times.assign(kind="ct"),
         schedule=PLAIN,
     ).catalog
@@ -1105,7 +1107,7 @@ def test_table_and_type_errors(dataset):
         hypodd.relocate([1], stations, m, **kw)
     with pytest.raises(TypeError):
         hypodd.relocate(tables, [1], m, **kw)
-    with pytest.raises(TypeError, match=r"layered_model\(\) makes it"):
+    with pytest.raises(TypeError, match=r"such as seis\.LayeredModel\(\)"):
         hypodd.relocate(tables, stations, 1, **kw)
     for match, dt in (
         ("no column event_id_2, network, st", ONE_DT[["event_id_1"]]),
@@ -1374,7 +1376,7 @@ def test_errors_number_iteration_sets_alike(dataset, column, value):
 def test_a_cluster_without_relocated_events_failed():
     # Issue #35: the second event relocates above the surface, which leaves
     # the first without data, although every cutoff is off.
-    model = layered_model([0.0], [6000.0], [3500.0])
+    model = LayeredModel(depth_min=0.0, vp=6000.0, vs=3500.0)
     events = dict(
         id=np.array([1, 2]),
         time=np.array([1e9, 1e9 + 100]),
@@ -1417,7 +1419,7 @@ def test_cutoffs_not_partners_when_partners_remain():
     # Event A loses partner B above the surface in set 1; in set 2 the
     # residual cutoff removes all its data with C, which stays in the
     # cluster. The cutoffs removed A, not its partners (PR #51 review).
-    model = layered_model([0.0], [6000.0], [3500.0])
+    model = LayeredModel(depth_min=0.0, vp=6000.0, vs=3500.0)
     lat0, lon0, m_per_deg = 39.0, -111.0, 111195.0
     xyz = np.array(
         [[0, 0, 3000.0], [0, 0, 300.0], [300, 200, 3000.0], [-200, 300, 3200.0]]
@@ -1477,22 +1479,6 @@ def test_cutoffs_not_partners_when_partners_remain():
         "relocated",
         "relocated",
     ]
-
-
-def test_a_3d_velocity_model_is_refused(dataset):
-    """HypoDD takes 1D models only and names the alternative."""
-    grid = layered_to_grid(
-        dataset.model,
-        [0.0, 1.0],
-        [0.0, 1.0],
-        [0.0, 1.0],
-        "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0",
-    )
-    match = "HypoDD supports 1D velocity models only; .*seis.locate.growclust.relocate"
-    with pytest.raises(ValueError, match=match):
-        hypodd.relocate(
-            dataset.catalog, dataset.inventory, grid, differential_times=ONE_DT
-        )
 
 
 def test_origin_time_corrections_are_applied_once(dataset):

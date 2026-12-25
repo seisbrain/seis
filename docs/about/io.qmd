@@ -6,9 +6,9 @@ How `seis.io` detects, decodes and writes files. To read and write files, see [F
 
 ## Design
 
-`seis.io` has one reader and one writer for each kind of data (`read_stations`, `read_events`, `read_differential_times`, `read_velocity_model`, `read_grid`). A reader returns one type, whatever the file format, so any program takes what any of them reads. A function's return type never depends on a keyword. Where a kind has two types, the file decides: a velocity model is a table of layers or, of a file of 3D grids, a spool. Grids are always a spool, of one grid or several. An option that the file's format does not take is an error. Writers return None.
+`seis.io` has one reader and one writer for each kind of data (`read_stations`, `read_events`, `read_differential_times`, `read_velocity_model`, `read_grid`). A reader returns one type, whatever the file format, so any program takes what any of them reads. A function's return type never depends on a keyword. Only a velocity model has several types, which the format decides: layers, gradients or a grid. Grids are always a spool, of one grid or several. An option that the file's format does not take is an error. Writers return None.
 
-A program's own files are read and written by its `io` module (`seis.locate.hypoinverse.io`, `seis.locate.nonlinloc.io`, `seis.locate.growclust.io`, `seis.locate.hypodd.io`, `seis.associate.real.io`, `seis.source.hash.io`, `seis.source.isola.io`, `seis.taup.io`), through the same sources and writers as `seis.io`; their velocity models, HASH's phase and station files are also read by `seis.io`'s functions. Octo's PyOcto tables are `seis.associate.octo`'s own.
+A program's own files are read and written by its `io` module (`seis.locate.hypoinverse.io`, `seis.locate.nonlinloc.io`, `seis.locate.growclust.io`, `seis.locate.hypodd.io`, `seis.associate.real.io`, `seis.source.hash.io`, `seis.source.isola.io`), through the same sources and writers as `seis.io`; their velocity models, HASH's phase and station files are also read by `seis.io`'s functions. Octo's PyOcto tables are `seis.associate.octo`'s own.
 
 ## Detection
 
@@ -61,17 +61,18 @@ The files keep their own units (a CRH file's km/s and km below), and the readers
 
 | Format | Details |
 |---|---|
-| `hypoinverse.crh` | a CRH file of one wave's layers; the other wave from `vp_vs_ratio` or a second CRH file (`s_source`), else `ValueError` |
+| `hypoinverse.crh` | a CRH file of one wave's layers; the S velocities from `vp_vs_ratio` or a second CRH file (`s_source`) |
 | `hypoinverse.crt` | a travel-time table, not a model: reading it raises `ValueError` |
-| `growclust.vzmodel` | GrowClust's depth, vp, vs points (three numbers or more a line); a vs of 0 is vp / `vp_vs_ratio` |
+| `growclust.vzmodel` | GrowClust's depth, vp, vs points (three numbers or more a line); a vs of 0 in every line is none, and in some of them an error |
 | `nonlinloc.layer` | the `LAYER` statements of a NonLinLoc control file; densities are dropped; a file with other model statements (`SPHERE`, `VERTEX`, `INCLUDE`, ...) is refused: read its Vel2Grid model grids instead |
 | `nonlinloc.model` | any velocity or slowness grid type, named by `<root>` or either grid |
 | `hypodd.inp` | the layered model of a `hypoDD.inp` control file (its first layer top is the surface) |
-| `hash.velocity` | HASH velocity profiles (`vz.socal`; two numbers a line, depth and vp); `seis.source.hash.io.read_velocity` gives the points |
+| `hash.velocity` | HASH velocity profiles (`vz.socal`; two numbers a line, depth and vp) |
+| `taup.nd`, `taup.tvel` | a quality factor of 0 is `inf`, no attenuation, as TauP's files have it for S in a fluid; densities that are all `nan` are none |
 
-GrowClust's and HASH's points, TauP's models and NonLinLoc's `LAYER`s with a gradient have velocities that change linearly with depth, where a 1D model of seis has layers of one velocity. They are cut into layers of at most `gradient_step` m, each at the velocity at its middle, by one function, `seis.core.velocity.layered_model_from_profile`, and refused without that option: the thickness decides the travel times, so seis does not choose it.
+The format says which kind of [earth model](../user-guide/earth_models.qmd) the reader returns. GrowClust's and HASH's points, TauP's models and NonLinLoc's `LAYER`s are a `GradientModel`, also where a file has steps alone.
 
-A program's `velocity_model` path is read once at the start of the call, with `seis.io.read_velocity_model`, and a model is taken as it is. The 1D-only programs (HASH, Hypoinverse, HypoDD, Octo) refuse a 3D model.
+A program's `velocity_model` path is read once at the start of the call, with `seis.io.read_velocity_model`, and a model is taken as it is. [Which program takes which kind](../user-guide/earth_models.qmd#programs).
 
 ## Event ids
 

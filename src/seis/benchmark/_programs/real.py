@@ -21,7 +21,7 @@ import seis.test.reference.real.core as reference
 from seis.associate.real import io as rio
 from seis.benchmark._harness import Case, timed
 from seis.benchmark._programs import _data
-from seis.core import velocity
+from seis.core.earth import LayeredModel
 from seis.core.stations import channel_table, first_channels
 from seis.examples import make_synthetic
 
@@ -47,7 +47,7 @@ def missing() -> str | None:
 
 
 def _dataset(size):
-    model = velocity.layered_model([0.0], [VP], [VS])
+    model = LayeredModel(depth_min=[0.0], vp=VP, vs=VS)
     return make_synthetic(n_events=size, velocity_model=model, pick_noise=0.01, seed=3)
 
 
@@ -94,7 +94,8 @@ def run_seis(case, inputs, threads):
     real.associate(
         picks,
         inventory,
-        (VP, VS),
+        velocity_p=VP,
+        velocity_s=VS,
         search_radius=RADIUS * M_PER_DEGREE,
         horizontal_spacing=SPACING * M_PER_DEGREE,
         depth_max=DEPTH * 1000.0,

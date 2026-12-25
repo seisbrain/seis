@@ -58,13 +58,13 @@ PROGRAMS = {
     "seis.dvv.mwcs": ("dvv.DEFAULTS:mwcs", {}),
     "seis.dvv.stretching": ("dvv.DEFAULTS:stretching", {}),
     "seis.dvv.wcc": ("dvv.DEFAULTS:wcc", {}),
-    "seis.greens.basis_seismograms": (None, {}),
-    "seis.greens.compute_for_pairs": (None, {}),
-    "seis.greens.concat": (None, {}),
-    "seis.greens.hspec96.compute": ("hspec96.DEFAULTS", {}),
-    "seis.greens.qseis.compute": ("qseis.DEFAULTS", {}),
-    "seis.greens.seismograms": (None, {}),
-    "seis.greens.source": (None, {}),
+    "seis.synthetic.basis_seismograms": (None, {}),
+    "seis.synthetic.compute_for_pairs": (None, {}),
+    "seis.synthetic.concat": (None, {}),
+    "seis.synthetic.hspec96.compute": ("hspec96.DEFAULTS", {}),
+    "seis.synthetic.qseis.compute": ("qseis.DEFAULTS", {}),
+    "seis.synthetic.seismograms": (None, {}),
+    "seis.synthetic.source": (None, {}),
     "seis.locate.growclust.relocate": ("growclust.DEFAULTS", {"velocity_model": MODEL}),
     "seis.locate.hypodd.ph2dt_differential_times": ("hypodd.PH2DT_DEFAULTS", {}),
     "seis.locate.hypodd.relocate": ("hypodd.DEFAULTS", {"velocity_model": MODEL}),
@@ -92,14 +92,12 @@ PROGRAMS = {
     "seis.pick.polarity": (None, {}),
     "seis.pick.refine": ("pick.REFINE_DEFAULTS", {}),
     "seis.pick.trigger": ("pick.TRIGGER_DEFAULTS", {}),
-    "seis.simulate.specfem2d.body": (None, {}),
-    "seis.simulate.specfem2d.cable": (None, {}),
-    "seis.simulate.specfem2d.grid": (None, {}),
-    "seis.simulate.specfem2d.mesh": (None, {}),
-    "seis.simulate.specfem2d.requirements": (None, {}),
-    "seis.simulate.specfem2d.section": (None, {}),
-    "seis.simulate.specfem2d.simulate": (None, {}),
-    "seis.simulate.specfem2d.source": (None, {}),
+    "seis.synthetic.specfem2d.cable": (None, {}),
+    "seis.synthetic.specfem2d.grid": (None, {}),
+    "seis.synthetic.specfem2d.mesh": (None, {}),
+    "seis.synthetic.specfem2d.requirements": (None, {}),
+    "seis.synthetic.specfem2d.simulate": (None, {}),
+    "seis.synthetic.specfem2d.source": (None, {}),
     "seis.source.clipped_traces": (None, {}),
     "seis.source.fit_spectra": ("source.FIT_SPECTRA_DEFAULTS", {}),
     "seis.source.hash.focal_mechanisms": ("hash.DEFAULTS", {}),
@@ -133,6 +131,7 @@ PROGRAMS = {
     "seis.viz.source_depth": (None, {}),
     "seis.viz.spectra": (None, {}),
     "seis.viz.stereonet": (None, {}),
+    "seis.viz.velocity_model": (None, {}),
     "seis.waveform.cluster": ("xcorr.CLUSTER_DEFAULTS", {}),
     "seis.waveform.correlation_differential_times": ("xcorr.DEFAULTS", {}),
     "seis.waveform.reject_windows": (None, {}),
@@ -161,7 +160,7 @@ INPUTS = {
     "image": "patches of heights by velocity and frequency",
     "latitude": "of a point (degrees)",
     "longitude": "of a point (degrees)",
-    "mesh": "that of seis.simulate.specfem2d.mesh()",
+    "mesh": "that of seis.synthetic.specfem2d.mesh()",
     "model": "a deep-learning picker: a name, or a SeisBench object",
     "neighbors": "pairs of the groups that are neighbours",
     "noise": "records without the events of the catalog",
@@ -176,7 +175,6 @@ INPUTS = {
     "response": "that of a channel, of an inventory",
     "result": "what a function computed, to draw",
     "s_velocity_model": "the S velocities, where velocity_model has the P alone",
-    "section": "that of seis.simulate.specfem2d.section()",
     "source_location": "the point of a source, or something with one",
     "sources": "one or several, of any kind",
     "sp_ratios": "a table of S/P amplitude ratios",
@@ -192,7 +190,7 @@ INPUTS = {
     "time_min": "the first time",
     "trials": "the table of seis.source.isola.moment_tensors()",
     "velocities": "a list of those of the waves (m/s)",
-    "velocity_model": "a table or a file",
+    "velocity_model": "a model, a table or a file",
     "waveforms": "anything seis.spool() reads",
     "windows": "patches of equal length",
     "x": "distance along a section (m)",
@@ -209,7 +207,6 @@ OPTIONS = {
     "ax": "the axes of matplotlib to draw on",
     "azimuth": "direction of a section or to a receiver (degrees from north)",
     "bad_fraction": "share of the data that may be wrong",
-    "bodies": "regions of another material",
     "center": "where the axes of a map begin (latitude, longitude; degrees)",
     "choose_planes": "whether the stress chooses between the nodal planes",
     "clip_samples": "samples at full scale that make a record clipped",
@@ -260,7 +257,6 @@ OPTIONS = {
     "guide": "points (period, velocity) that the curve passes",
     "horizontal_spacing": "horizontal spacing of the nodes or the cells (m)",
     "horizontal_uncertainty": "standard deviation of the epicentres (m)",
-    "interfaces": "tops of layers that are not flat",
     "label": "the name in the legend",
     "labels": "the grid labels of some of the stations",
     "lag_max": "largest lag that is compared (s)",
@@ -328,8 +324,6 @@ OPTIONS = {
     "post": "end of the window (s after the pick)",
     "pre": "start of the window (s before the pick)",
     "projection": "map projection of the frame",
-    "qp": "quality factor of P waves",
-    "qs": "quality factor of S waves",
     "quantity": "displacement, velocity or acceleration",
     "radiation": "average radiation pattern of a phase",
     "radius_constant": "k of the source radius k β / fc",
@@ -357,7 +351,6 @@ OPTIONS = {
     "spacing": "distance between channels (m)",
     "sta": "length of the short-term average (s)",
     "start_from": "the places that a location or relocation starts from",
-    "surface": "the free surface where it is not flat",
     "synthetics": "seismograms to draw over the records",
     "t_star_max": "highest attenuation time t* (s)",
     "t_star_min": "lowest attenuation time t* (s)",
@@ -372,8 +365,8 @@ OPTIONS = {
     "update_threshold": "level below which samples count as noise",
     "velocity_max": "highest velocity that is searched (m/s)",
     "velocity_min": "lowest velocity that is searched (m/s)",
-    "velocity_p": "of P waves (m/s)",
-    "velocity_s": "of S waves (m/s)",
+    "velocity_p": "of the whole earth, in place of a model (m/s)",
+    "velocity_s": "of the whole earth, in place of a model (m/s)",
     "vp_rule": "how vp follows vs",
     "vp_uncertainty": "of the start model (m/s)",
     "vp_vs_ratio": "S times from P times, where the model has no S velocities",
@@ -497,6 +490,9 @@ def test_legacy_functions_have_the_same_signatures(package):
     legacy = getattr(module, "legacy", None)
     for name in getattr(legacy, "__all__", ()):
         new, old = (parameters(getattr(m, name)) for m in (module, legacy))
+        # Hypoinverse's own kinds of models go into the legacy function alone
+        assert ("s_velocity_model" in old) == package.endswith("hypoinverse")
+        old.pop("s_velocity_model", None)
         assert [(p.name, p.kind, p.default) for p in old.values()] == [
             (p.name, p.kind, p.default) for p in new.values()
         ]
@@ -591,7 +587,8 @@ def test_a_wrong_setting_is_an_error(path):
     """It lists the right ones, before the catalog is read."""
     function = found(path)
     _, needs = PROGRAMS[path]
-    settings = rusts(path).keys() - options(function).keys()
+    # (posb is a setting of hypoinverse.legacy.locate alone)
+    settings = rusts(path).keys() - options(function).keys() - {"posb"}
     required = [k for k, p in parameters(function).items() if p.default is p.empty]
     call = dict.fromkeys(required, Unreadable()) | needs
     with pytest.raises(ValueError, match="no 'bogus'; there are") as error:

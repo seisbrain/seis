@@ -17,6 +17,7 @@ from seis._seis import hash as _hash
 
 import seis.io as sio
 import seis.source.hash as hash
+from seis import GradientModel
 from seis.core.geo import metres_to_degrees
 from seis.source.hash import io as hio
 
@@ -300,42 +301,24 @@ def test_registered_kinds():
     stations = sio.read_stations(HASH / "scsn.stations_5char", "hash.stations_5char")
     assert {"network", "station", "location", "channel"} <= set(stations.columns)
     assert len(sio.read_stations(HASH / "scsn.stations", "hash.stations")) == 9944
-    # (the widest interval between its points: a layer for each)
-    path, options = HASH / "vz.socal", {"vp_vs_ratio": 1.75, "gradient_step": 1000.0}
-    model = sio.read_velocity_model(path, "hash.velocity", **options)
-    assert model.attrs["name"] == "hash" and len(model) == 61
-    assert model["vp"][0] == pytest.approx((4700.0 + 4990.9) / 2)
-    assert model["vs"].iloc[-1] == pytest.approx(model["vp"].iloc[-1] / 1.75)
-    with pytest.raises(ValueError, match=r"add vp_vs_ratio=1.75 .*gradient_step="):
-        sio.read_velocity_model(path, "hash.velocity")
+    model = sio.read_velocity_model(HASH / "vz.socal", "hash.velocity")
+    assert isinstance(model, GradientModel)
+    pd.testing.assert_frame_equal(
+        model.to_frame(), hio.read_velocity(HASH / "vz.socal")
+    )
     # a catalog of the phase file runs through HASH
     result = hash.focal_mechanisms(tables, n_trials=2).catalog
     assert result.focal_mechanisms["azimuthal_gap"].notna().all()
 
 
-def test_velocity_profiles_become_layers():
-    """Points between which HASH interpolates: the mean of each interval,
-    an interface where two points share a depth, the last point below."""
-    model = sio.read_velocity_model(
-        text="0 4\n2 6\n2 6.5\n5 6.5\n",
-        file_format="hash.velocity",
-        vp_vs_ratio=2.0,
-        gradient_step=2000.0,
-    )
-    assert model["depth"].values.tolist() == [0.0, 2000.0]
-    assert model["vp"].values.tolist() == [5000.0, 6500.0]
+def test_bad_velocity_files():
     for text, match in (
-        ("3 4\n1 5\n", "must not decrease"),
-        ("0 -2\n10 6\n", "point 1 of the profile"),
-        ("\n", "must be non-empty"),
-        ("0 4\n", "vp_vs_ratio"),
+        ("3 4\n1 5\n", r"<text>: depth\[1\]: must not be above the point before"),
+        ("0 -2\n10 6\n", r"<text>: vp\[0\]: must be finite and positive"),
+        ("\n", "<text>: depth: must be at least one"),
     ):
         with pytest.raises(ValueError, match=match):
-            sio.read_velocity_model(
-                text=text,
-                file_format="hash.velocity",
-                vp_vs_ratio="x" if match == "vp_vs_ratio" else 2.0,
-            )
+            sio.read_velocity_model(text=text, file_format="hash.velocity")
 
 
 # ------------------------------------------------------------------ bindings

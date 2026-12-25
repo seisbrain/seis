@@ -404,7 +404,7 @@ def _arrivals(waves, periods, alpha) -> SimpleNamespace:
 
 def _follow(found, at: int, direction: int) -> tuple[list[int], str]:
     """The arrivals after ``at`` towards longer (1) or shorter periods (-1),
-    always the nearest one, and why they end."""
+    always the nearest one, and why they end ("" at the last filter)."""
     chain, row = [at], int(found.row[at]) + direction
     while 0 <= row < len(found.rows) - 1:
         here = np.arange(found.rows[row], found.rows[row + 1])
@@ -420,7 +420,7 @@ def _follow(found, at: int, direction: int) -> tuple[list[int], str]:
             return chain, found.fault[new]
         chain.append(new)
         row += direction
-    return chain, "weak"
+    return chain, ""
 
 
 def _starts(found, periods, wanted, distance, options) -> tuple[list[int], np.ndarray]:
@@ -475,7 +475,7 @@ def _curve(found, at: int) -> SimpleNamespace:
     chain, start = np.array(longer[:0:-1] + shorter), len(longer) - 1
     omega, band = found.omega[chain], found.band[chain]
     if omega[-1] - omega[0] < band[0]:  # (what only overlapping filters see)
-        return SimpleNamespace(chain=chain[:0], ends=(begin, begin))
+        return SimpleNamespace(chain=chain[:0], ends=(end, begin))
     single = 1.0 + (_slope(omega, found.time[chain], band) * band**2) ** 2
     odd = (found.width[chain] * band) ** 2 / single - 1.0
     torn = np.abs(odd) > MAX_ODD
@@ -501,7 +501,7 @@ def reference(layers, derivatives) -> SimpleNamespace:
     velocities are wrong as `MODEL_ERROR` has it. ``derivatives`` are the rows of
     `seis.surface.sensitivity()` for them.
     """
-    top, vs = layers["depth"].to_numpy(), layers["vs"].to_numpy()
+    top, vs = layers["depth_min"].to_numpy(), layers["vs"].to_numpy()
     top = top - top[0]
     by_layer = derivatives["dvelocity_dvs"].to_numpy().reshape(-1, len(top))
     velocity = derivatives["velocity"].to_numpy()[:: len(top)]
@@ -541,11 +541,11 @@ def measure(waves, periods, wanted, distance, options, reference) -> SimpleNames
             break
     else:
         if starts:
-            why[why == ""] = curve.ends[1]
+            why[why == ""] = curve.ends[1] or curve.ends[0] or "weak"
         return out
     ask = 2.0 * np.pi / wanted
     why[:] = ""
-    why[ask < omega[0]], why[ask > omega[-1]] = curve.ends
+    why[ask < omega[0]], why[ask > omega[-1]] = (end or "weak" for end in curve.ends)
 
     # Where the curve bends, the maximum of an envelope is late by half the curvature
     # over the envelope's squared width.

@@ -107,7 +107,7 @@ The first term is the misfit of the data $d$ with uncertainties $\sigma$. The se
 
 ### Measured curves {#measured-uncertainties}
 
-**Earthquakes:** 11,032 velocities at periods from 6 to 50 s were measured on synthetic seismograms (`seis.greens.hspec96`) for random mechanisms at depths of 4 to 24 km, with noise of 0, 1 and 3 % of the largest amplitude. 83 % are within the stated uncertainty of the model's curve, 96 % within twice and 98 % within three times; the median stated is 1.0 %. The 0.1 period for the source was chosen on seismograms of this kind.
+**Earthquakes:** 11,032 velocities at periods from 6 to 50 s were measured on synthetic seismograms (`seis.synthetic.hspec96`) for random mechanisms at depths of 4 to 24 km, with noise of 0, 1 and 3 % of the largest amplitude. 83 % are within the stated uncertainty of the model's curve, 96 % within twice and 98 % within three times; the median stated is 1.0 %. The 0.1 period for the source was chosen on seismograms of this kind.
 
 | Distance | 200 km | 350 km | 500 km | 800 km | 1200 km |
 |---|---|---|---|---|---|
@@ -146,7 +146,7 @@ How far apart the stations are matters most. Models good to 2 % never got the wa
 
 **Shots.** The picker's constants were set on made-up records of 179 soils. Then two other sets were picked with the constants as they are:
 
-- **39 soils** with full synthetic seismograms (`seis.greens.hspec96`), lines of 24 to 96 channels and 11.5 to 475 m, and 1 to 18 shots.
+- **39 soils** with full synthetic seismograms (`seis.synthetic.hspec96`), lines of 24 to 96 channels and 11.5 to 475 m, and 1 to 18 shots.
 - **60 soils** with the first two modes added up, the second 0 to 1 times as strong as the first, a line of 48 channels and 94 m, and 4 shots.
 
 This is the share of velocities more than 5 % off, from all shots of a soil and from one:

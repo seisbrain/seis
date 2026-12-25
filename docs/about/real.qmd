@@ -67,7 +67,7 @@ What a model has above sea level is left out: the time from there to the station
 | `-R` rx/rh/dx/dh (degrees, km; 0.1 degrees are 11119 m) | `search_radius`, `depth_max`, `horizontal_spacing`, `depth_spacing` (m) |
 | `-R` tint/gap, latref0/lonref0 | [`settings`](../user-guide/real.qmd#settings) |
 | `-R` GCarc0 | `max_station_distance` |
-| `-V` vp0/vs0/s_vp0/s_vs0/ielev (km/s) | `velocity_model`, and `settings` (m/s) |
+| `-V` vp0/vs0/s_vp0/s_vs0/ielev (km/s) | `velocity_p`, `velocity_s`, or a `velocity_model` in place of them, and `settings` (m/s) |
 | `-S` np0/ns0/nps0/std0 | `min_p_picks`, `min_s_picks`, `min_picks`, `max_rms` |
 | `-S` npsboth0, the fewest stations with both phases | none |
 | `-S` dtps/nrt/drt/nxd/rsel | `settings` |

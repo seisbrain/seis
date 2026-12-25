@@ -1,0 +1,140 @@
+---
+title: "Earth models"
+---
+
+**An earth model says which material is at each place.** It has two halves that don't depend on each other:
+
+- **Material: what is there.** Velocities, density, attenuation.
+- **Geometry: where it is.** Flat layers, gradients with depth, a section with topography and bodies, or a grid.
+
+So attenuation is not another kind of model, only two more numbers. And every program takes its earth in the same way, as `velocity_model=`: a model, a plain table of layers, or the path of a file.
+
+## The material: a few numbers with names {#material}
+
+| Name | Unit | |
+|---|---|---|
+| `vp` | m/s | every model has it |
+| `vs` | m/s | 0 in a fluid |
+| `density` | kg/m³ | |
+| `qp`, `qs` | | quality factors of P and S waves, `inf` for no attenuation |
+
+The names are the same everywhere: as arguments, as columns of tables and files, and in what a model answers. Nothing is made up. What a model doesn't have is missing, and a program that needs it says so. What rocks have on average is given by `vp_from_vs` and `density_from_vp` of `seis.core.earth` ([example](surface.qmd#find-s-velocities-from-measured-curves)).
+
+## The geometry: four kinds {#geometry}
+
+| Class | The material changes | Between the places given | For example |
+|---|---|---|---|
+| `LayeredModel` | with depth | the same within a layer | a local crust |
+| `GradientModel` | with depth | linear from point to point | a crust with gradients, or a whole planet such as iasp91 |
+| `SectionModel` | with depth and along a line | the same within a layer or a body | a valley, a tunnel under a hill |
+| `GridModel` | in all directions | the same within a cell | a tomography |
+
+```{python}
+import numpy as np
+import pandas as pd
+
+import seis
+
+vp = 1000 * np.array([5.0, 6.0, 6.6])  # a paper gives km/s and a ratio
+crust = seis.LayeredModel(depth_min=[0, 4000, 15000], vp=vp, vs=vp / 1.73)
+
+ramp = seis.GradientModel(depth=[0, 30000], vp=[5000, 7000], vs=[2900, 4000])
+
+ground = seis.LayeredModel(
+    depth_min=[0, 300], vp=[3000, 4500], vs=[1700, 2600], density=[2300, 2600]
+)
+hill = pd.DataFrame({"x": [0, 800, 1200, 1600, 3000], "depth": [0, 0, -90, 0, 0]})
+tunnel = pd.DataFrame({"x": [1180, 1220, 1220, 1180], "depth": [20, 20, 60, 60]})
+basin = seis.Body(x=[100, 700, 400], depth=[0, 0, 250], vp=1800, vs=700, density=1900)
+valley = seis.SectionModel(ground, surface=hill, bodies=[basin], cavities=[tunnel])
+
+x = y = np.arange(-20_000, 20_000, 1000)
+depth = np.arange(0, 15_000, 1000)
+vp_values = np.full((len(x), len(y), len(depth)), 6000.0)
+vp_values[x < 0] = 5700  # slower in the west
+projection = "AZIMUTHAL_EQUIDIST WGS-84 40.0 -120.0 0.0"
+block = seis.GridModel(
+    x=x, y=y, depth=depth, projection=projection, vp=vp_values, vs=vp_values / 1.73
+)
+```
+
+- **Depth** is in metres below sea level, so it is negative in a hill. A section's `interfaces=` bend the deeper layers as `surface=` bends the ground. `x` is metres along the line of a section; in a grid, `x` and `y` are metres east and north on a map projection.
+- **Flat models have no end:** the first layer reaches up to the highest station, the last one down. Green's functions, ISOLA and TauP set the top of the model at each station's ground, or at `datum=`, and in HypoDD the first top is the surface ([all programs](../about/conventions.qmd#datum)). A section ends at its surface, a grid at its sides.
+- **At a boundary the deeper side counts.** In a grid, a value holds for the cell that begins at its node.
+
+Velocities in km/s are an error. Depths in km can't be told from thin layers: where all lie within 100 m of sea level, the programs that work with earthquakes warn, and the others take them as soil.
+
+## What every model can do {#methods}
+
+| | |
+|---|---|
+| `crust.at(depth=5000)["vs"]` | **the material at a place.** Arrays give arrays; a section also wants `x`, a grid `x` and `y` |
+| `crust.replace(qp=600, qs=300)` | a copy with these arguments changed: one number for all layers, or one for each |
+| `print(crust)`, `viz.velocity_model(crust)` | look at it |
+| `sio.read_velocity_model(path)`, `sio.write_velocity_model(crust, path)` | [files](io.qmd#read-and-write-velocity-models); the format says which kind it is |
+| `ramp.to_layers(step=250)`, `crust.to_grid(...)` | another geometry: nothing is converted by itself |
+
+```{python}
+#| fig-alt: "The section from 0 to 3000 m: a slow, triangular basin 250 m deep on the left, a hill 90 m high with a tunnel under its top, and faster rock below 300 m."
+from seis import viz
+
+print(crust.at(depth=5000))
+ax = viz.velocity_model(valley, units="m")
+```
+
+Inside is plain data: a table for layers and gradients, patches for a grid (`block.patches["vp"]`). So one layer is changed in the table, and a table goes into every program:
+
+```{python}
+import seis.locate.hypoinverse as hypo
+from seis import examples
+
+ex = examples.load()
+layers = crust.to_frame()
+layers.loc[1, "vp"] = 6100
+located = hypo.locate(ex.catalog, ex.inventory, layers).catalog
+layers
+```
+
+A table of points goes back into its class first: `seis.GradientModel(**points)`.
+
+## What a program does with a model {#programs}
+
+Each program states three things: the geometry it takes, the numbers it needs, and whether it can deal with a fluid.
+
+| Program | Geometry | Needs beside `vp` | Fluid |
+|---|---|---|---|
+| Octo, REAL, HypoDD, `invert_velocity_model`, `first_arrival`, `fit_spectra`, `make_synthetic` | layers | `vs` | no |
+| Hypoinverse | layers | `vs`, or `vp_vs_ratio=` | no |
+| GrowClust | layers, gradients | `vs` | no |
+| HASH | layers, gradients | nothing | yes |
+| NonLinLoc | layers, gradients, grid | nothing; for S waves `vs`, or `vp_vs_ratio=` | no |
+| TauP | layers; gradients down to the centre | `vs` | not on top |
+| Surface waves (`seis.surface`) | layers | `vs`, `density` | on top |
+| hspec96, ISOLA | layers | `vs`, `density`, `qp`, `qs` | no |
+| QSEIS | layers | `vs`, `density`, `qp`, `qs` | yes |
+| SPECFEM2D | layers, section | `vs`, `density`; uses `qp`, `qs` | yes |
+
+What doesn't fit is an error of one sentence, with the way out:
+
+- `HypoDD takes layers, and this is a GradientModel: give model.to_layers(step=250)`
+- `hspec96 needs qp and qs, which this model doesn't have: add them`
+
+## What is not a model {#not-a-model}
+
+What a program computes from a model has a name and an option of its own:
+
+| | Made by | Goes into |
+|---|---|---|
+| a mesh | `sf2.mesh(valley, x_min=0, x_max=3000, depth_max=1000, frequency_max=10)` of `seis.synthetic.specfem2d` | `sf2.simulate(mesh, ...)` |
+| travel times on grids | `nll.travel_time_grids(...)`, `taup.travel_time_grids(...)` | NonLinLoc and GrowClust, `grids=` |
+| Green's functions | `hspec96.compute(...)`, `qseis.compute(...)` | `synthetic.seismograms(store, ...)`, and ISOLA, `store=` |
+
+**So a mesh is not a model.** It is how SPECFEM2D cuts a part of the earth into elements, for one frequency. When the mesh gets finer, the earth stays the same.
+
+The uncertainties of an inversion and the delays of stations stand beside a model. One velocity everywhere needs no model: Octo, REAL and `synthetic.wholespace` take `velocity_p=` and `velocity_s=`.
+
+## Three rules {#rules}
+
+1. **The class says what a model is.** Nothing is guessed from columns, the shape of an array or the size of a number. A plain table is always layers.
+2. **A model is checked once, when it is made, and never changes.**
+3. **What only one program needs is given to that program:** a region, a frequency, the step of a grid.

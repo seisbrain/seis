@@ -2,28 +2,28 @@
 title: "Layered models (hspec96)"
 ---
 
-`seis.greens.hspec96` computes a [Green's-function store](greens.qmd) for a stack of flat, homogeneous, attenuating layers over a half-space, by Herrmann's wavenumber integration [@herrmann2013cps].
+`seis.synthetic.hspec96` computes a [Green's-function store](greens.qmd) for a stack of flat, homogeneous, attenuating layers over a half-space, by Herrmann's wavenumber integration [@herrmann2013cps].
 
 Background, validation and licence: [About hspec96](../about/hspec96.qmd).
 
 ## Compute a store for a layered model
 
-The model is a table of layers, the last the half-space: `depth` (of its top, m, positive down from the free surface: by default the ground at each station, not sea level as in other models), `vp` and `vs` (m/s), `density` (kg/m³), `qp` and `qs` (quality factors, `inf` for no attenuation). Density and Q are required. The model may also be a `velocity.layered_model()` with those columns, or a file of one.
+The [earth model](earth_models.qmd) has layers with density and quality factors, `inf` for no attenuation. Its first top is the free surface: by default the ground at each station, not sea level as in other programs.
 
 ```{python}
 import numpy as np
-import pandas as pd
-from seis import greens
+import seis
+from seis import synthetic
 
-model = pd.DataFrame({
-    "depth": [0.0, 2000.0, 20000.0],          # m
-    "vp": [4500.0, 6000.0, 7800.0],         # m/s
-    "vs": [2600.0, 3460.0, 4400.0],         # m/s
-    "density": [2400.0, 2700.0, 3300.0],    # kg/m³
-    "qp": [200.0, 600.0, 1000.0],
-    "qs": [100.0, 300.0, 500.0],
-})
-store = greens.hspec96.compute(
+model = seis.LayeredModel(
+    depth_min=[0, 2000, 20000],     # m
+    vp=[4500, 6000, 7800],          # m/s
+    vs=[2600, 3460, 4400],          # m/s
+    density=[2400, 2700, 3300],     # kg/m³
+    qp=[200, 600, 1000],
+    qs=[100, 300, 500],
+)
+store = synthetic.hspec96.compute(
     model,
     source_depths=[8000.0, 10000.0],                # m
     distances=np.arange(0.0, 30001.0, 2000.0),      # m
@@ -39,12 +39,13 @@ Attenuation makes high frequencies faster; the model's velocities hold at 1 Hz (
 
 ## Compute a store for your stations
 
-`greens.compute_for_pairs` chooses the grid of an hspec96 store for you. Give it the distance and depths of each source-receiver pair and the highest frequency you need, and filter the seismograms to that: they are good up to it and hold more above it.
+`synthetic.compute_for_pairs` chooses the grid of an hspec96 store for you. Give it the distance and depths of each source-receiver pair and the highest frequency you need, and filter the seismograms to that: they are good up to it and hold more above it.
 
 ```{python}
+import pandas as pd
 from seis.core import geo
 
-event = greens.source(
+event = synthetic.source(
     latitude=0.0, longitude=0.0, depth=8000.0, time="2024-01-01T00:00:00",
     moment_tensor=[0.0, 1e15, -1e15, 0.0, 0.0, 0.0],   # Mrr Mtt Mpp Mrt Mrp Mtp, N·m
     source_time_function="triangle", duration=1.0,
@@ -56,11 +57,11 @@ stations = pd.DataFrame({
 distances = geo.gps2dist_azimuth(
     event.latitude, event.longitude, stations["latitude"], stations["longitude"]
 )[0]
-store = greens.compute_for_pairs(
+store = synthetic.compute_for_pairs(
     model, distances=distances, source_depths=event.depth,
     frequency_max=2.0, sampling_rate=10.0, duration=20.0,
 )
-spool = greens.seismograms(store, event, stations, quantity="velocity")
+spool = synthetic.seismograms(store, event, stations, quantity="velocity")
 filtered = spool[0].pass_filter(time=(None, 2.0))  # Hz
 filtered
 ```
@@ -68,7 +69,7 @@ filtered
 - **Depths** are below the model's top, which is each station's ground by default: a source's is its depth plus the station's elevation, a buried receiver's its burial depth (`receiver_depths`).
 - **Start:** the store's band is up to four times wider than the one you ask for, so traces start one to four periods of your `frequency_max` before the first P wave.
 - **Many pairs:** for a catalog, give `distances` of the shape (events, stations) and `source_depths` of the shape (events, 1). The store then has a grid with fewer nodes, and the seismograms are interpolated: within 1 to 4 % of those at the exact distances, once they are filtered to `frequency_max` ([more](../about/greens.qmd#stores-for-given-pairs)).
-- **Stores join** (`greens.concat`) for one `frequency_max` and `sampling_rate`, whatever the depths and distances.
+- **Stores join** (`synthetic.concat`) for one `frequency_max` and `sampling_rate`, whatever the depths and distances.
 - **Too large a store** raises `seis.exceptions.GreensStoreError`: take a lower `frequency_max` or `sampling_rate`, or compute stores of fewer pairs and make the seismograms from each.
 
 ## Keep a run short
@@ -94,6 +95,6 @@ Other rock differs a little: with 1.5 times, 5.7 % instead of 5 %. Below these b
 
 ## Settings {#settings}
 
-The API reference of [`greens.hspec96.compute`](../reference/greens.hspec96.compute.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `greens.hspec96.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
+The API reference of [`synthetic.hspec96.compute`](../reference/synthetic.hspec96.compute.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `synthetic.hspec96.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
 
-`greens.hspec96.legacy.compute` takes the same arguments and does it as the original programs, where seis [departs from them](../about/hspec96.qmd#what-seis-changes).
+`synthetic.hspec96.legacy.compute` takes the same arguments and does it as the original programs, where seis [departs from them](../about/hspec96.qmd#what-seis-changes).

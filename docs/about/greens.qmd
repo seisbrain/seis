@@ -2,11 +2,11 @@
 title: "About Green's-function stores"
 ---
 
-Background on `seis.greens`: the store format, its conventions, how seismograms are made from it, and how it is validated. To use it, see [Synthetic seismograms from Green's functions](../user-guide/greens.qmd).
+Background on `seis.synthetic`: the store format, its conventions, how seismograms are made from it, and how it is validated. To use it, see [Synthetic seismograms from Green's functions](../user-guide/greens.qmd).
 
 ## Based on
 
-- **Store layout:** after the Green's-function databases of Pyrocko's `fomosto` (Heimann et al., 2019) and Instaseis (van Driel et al., 2015): precomputed traces on a grid, read lazily. The format is seis's own (`seis-greens-2`), not compatible with either.
+- **Store layout:** after the Green's-function databases of Pyrocko's `fomosto` (Heimann et al., 2019) and Instaseis (van Driel et al., 2015): precomputed traces on a grid, read lazily. The format is seis's own (`seis-greens-3`), not compatible with either.
 - **Basis:** the ten moment-tensor and five force traces of a layered medium (the names of Herrmann's Computer Programs in Seismology, Herrmann, 2013), with seis's own signs, below.
 - **Whole space:** the exact solution for a point force and a moment tensor in a homogeneous, isotropic, unbounded medium (Aki and Richards, 2002, eqs. 4.23 and 4.29–4.33), written from the equations.
 
@@ -18,8 +18,8 @@ A store is a list of blocks, an index of the blocks, a manifest and a velocity m
 |---|---|
 | block attrs | `geometry` (`"layered"`), `lead` (s from each trace's first sample to the arrival its `t0` is set by; one value for every block of a store), `frequency_max` (Hz: the top of the band the traces are computed for, as [below](#conventions)), `quantity` (`"displacement"`), `source` (`"step"`) |
 | `store.index` | one row per block: `{dim}_min`, `{dim}_max` and `{dim}_step` for each grid axis and time (the step is NaN where the axis is uneven or has one value), the attrs, `components`, `shape`, and `location` (where a stored block is) |
-| `store.manifest` | `engine`, `engine_version`, `parameters` (JSON text), `seis_version` and `conventions` (`"seis-greens-2"`) |
-| `store.velocity_model` | the velocity model: `depth` (of the layer's top, m, positive down; the first is `-inf` for a whole space), `vp`, `vs` (m/s), `density` (kg/m³), `qp`, `qs` (`inf` without attenuation) |
+| `store.manifest` | `engine`, `engine_version`, `parameters` (JSON text), `seis_version` and `conventions` (`"seis-greens-3"`) |
+| `store.velocity_model` | the [earth model](../user-guide/earth_models.qmd), a `seis.LayeredModel` with all numbers; one layer for a whole space |
 
 : Parts of a store {tbl-colwidths="[22,78]"}
 
@@ -66,7 +66,7 @@ The interpolated basis traces are combined for the moment tensor and force at th
 
 ## Stores for given pairs
 
-`greens.compute_for_pairs` computes a hspec96 store for given source-receiver pairs. The store has the pairs' own distances and depths or, where that is fewer nodes, a grid between which `seismograms` interpolates:
+`synthetic.compute_for_pairs` computes a hspec96 store for given source-receiver pairs. The store has the pairs' own distances and depths or, where that is fewer nodes, a grid between which `seismograms` interpolates:
 
 - **Distances** at most a tenth of the shortest S wavelength at the given `frequency_max` apart. For a shallowest source under 8 km below the receivers it is less in proportion to its depth, down to a 30th: shallow sources' Green's functions change faster with distance, as their surface waves are rich in content above `frequency_max`, some of which a filter keeps.
 - Distances also at most a tenth of the distance from the shallowest source apart: near the source the Green's functions change with the takeoff angle, over a length set by the source depth rather than the wavelength.
@@ -92,7 +92,7 @@ Shallow sources do as well: 24 pairs of 0.6 to 4.4 km depth, 8 to 51 km apart, i
 
 ## How it was made
 
-The store, its files and the choice of a grid for given pairs are Python (`seis.greens`); the whole-space engine and the seismograms are Rust (crate `seis-greens`), written from the equations. The traces of layered media come from ports of [hspec96](hspec96.qmd) and [QSEIS](qseis.qmd). The grid that `compute_for_pairs` chooses is the one that seis's ISOLA took for its moment tensors; both now use the same code.
+The store, its files and the choice of a grid for given pairs are Python (`seis.synthetic`); the whole-space engine and the seismograms are Rust (crate `seis-greens`), written from the equations. The traces of layered media come from ports of [hspec96](hspec96.qmd) and [QSEIS](qseis.qmd). The grid that `compute_for_pairs` chooses is the one that seis's ISOLA took for its moment tensors; both now use the same code.
 
 ## Validation
 
@@ -107,7 +107,7 @@ The store, its files and the choice of a grid for given pairs are Python (`seis.
 
 ## Licence and attribution
 
-`seis-greens` and `seis.greens` are seis's own code, GPL-3.0-only. The engines for layered media have licences and authors of their own: see the pages on [hspec96](hspec96.qmd) and [QSEIS](qseis.qmd).
+`seis-greens` and `seis.synthetic` are seis's own code, GPL-3.0-only. The engines for layered media have licences and authors of their own: see the pages on [hspec96](hspec96.qmd) and [QSEIS](qseis.qmd).
 
 ## Limits
 

@@ -1,6 +1,6 @@
 """
 Exact motion of a uniform half-space from a line source, for the tests of
-`seis.simulate`: Garvin's (an explosion) and Lamb's problem (a force) for P-SV
+`seis.synthetic`: Garvin's (an explosion) and Lamb's problem (a force) for P-SV
 waves, and SH waves.
 
 `half_space()` sums plane waves over wavenumber at complex frequencies;

@@ -1,7 +1,7 @@
 """
 NetCDF and zarr files of patches, in the layout that xarray writes and opens,
-and those of them that hold grids and 3D velocity models (`seis.core.grid`,
-`seis.core.velocity`).
+and those of them that hold grids (`seis.core.grid`) and velocity models on one
+(`seis.GridModel`).
 
 A file holds each patch as a variable with a name, the coordinates of all of
 them as variables too, and attrs of its own. Patches of one file share their
@@ -25,13 +25,13 @@ from collections.abc import Callable, Mapping
 from typing import Any, NamedTuple
 
 import numpy as np
-import pandas as pd
 
 from seis._patch import Patch, Spool, get_coord
 from seis._patch._convert import labelled, of_labelled
-from seis.core.grid import geometry
-from seis.core.velocity import check_velocity_model, is_layered
+from seis.core.earth import MATERIAL
+from seis.core.grid import check_grid
 from seis.io._format import Format
+from seis.io._models import grid_model
 from seis.io._source import (
     COMPRESSIONS,
     Source,
@@ -362,7 +362,7 @@ def write_zarr(
 # ------------------------------------------------ grids and velocity models
 
 #: The names of travel-time grids and their take-off angles in a file. Those
-#: of a model are its quantities, and any other grid has xarray's name for an
+#: of a model are its numbers, and any other grid has xarray's name for an
 #: array without one.
 _NAMES = {"TIME": "time", "TIME2D": "time", "ANGLE": "angles", "ANGLE2D": "angles"}
 _UNNAMED = "__xarray_dataarray_variable__"
@@ -371,26 +371,16 @@ _UNNAMED = "__xarray_dataarray_variable__"
 _SHARED = ("projection", "nll_transform", "station", "source", "phase", "x0", "dx")
 
 
-def _of_kind(variables: dict[str, Variable], attrs: dict, kind: str, name: str):
-    """The spool of the grids of a file, or its velocity model, checked: a
-    spool, or a table for the 1D models that older files hold."""
-    model: pd.DataFrame | Spool
-    dims = {v.dims for v in variables.values() if v.dims}
-    if kind == "velocity_model" and dims == {("depth",)}:
-        model = pd.DataFrame({n: v.values for n, v in variables.items() if v.dims})
-        model.attrs["name"] = str(attrs.get("name", "seis"))
-    else:
-        patches, attrs = _patches(variables, attrs)
-        # (zarr lists its arrays in any order: times before angles, vp before vs)
-        names = sorted(patches, key=lambda name: (name == "angles", name))
-        model = Spool([_grid(name, patches[name], attrs) for name in names])
+def _of_kind(held: tuple[dict[str, Variable], dict], kind: str, src: Source):
+    """The spool of the grids of a file, or its velocity model."""
+    patches, attrs = _patches(*held)
+    # (zarr lists its arrays in any order: times before angles, vp before vs)
+    names = sorted(patches, key=lambda name: (name == "angles", name))
+    grids = {name: _grid(name, patches[name], attrs) for name in names}
     if kind == "grid":
-        return model
-    try:
-        return check_velocity_model(model)
-    except ValueError as e:
-        dimensions = "1D" if is_layered(model) else "3D"
-        raise ValueError(f"{name}: not a {dimensions} velocity model: {e}") from e
+        return Spool(list(grids.values()))
+    with src.named():
+        return grid_model(grids)
 
 
 def _grid(name: str, patch: Patch, shared: dict) -> Patch:
@@ -398,8 +388,9 @@ def _grid(name: str, patch: Patch, shared: dict) -> Patch:
     its labels have that spacing (those of a part taken with a step have not)."""
     attrs = shared | dict(patch.attrs)
     if name in ("vp", "vs"):
-        velocity = {"grid_type": "VELOCITY_METERS", "data_units": "m/s"}
-        attrs = {"quantity": name} | velocity | attrs
+        attrs = {"grid_type": "VELOCITY_METERS", "data_units": "m/s"} | attrs
+    if name in MATERIAL:
+        attrs = {"quantity": name} | attrs
     coords = {n: (patch.coords.dim_map[n], c) for n, c in patch.coords.items()}
     for dim, step in zip(patch.dims, attrs.pop("spacing", ()), strict=False):
         held = patch.get_coord(dim)
@@ -410,29 +401,26 @@ def _grid(name: str, patch: Patch, shared: dict) -> Patch:
 
 
 def _named(grids, kind: str) -> tuple[dict[str, Patch], dict]:
-    """The patches and attrs of a file of grids."""
+    """The patches and attrs of a file of grids, or of a `seis.GridModel`."""
     if kind == "velocity_model":
-        if is_layered(grids):
-            raise ValueError(
-                "a 1D velocity model is a table, written as csv or parquet; netcdf "
-                "and zarr hold 3D models"
-            )
-        check_velocity_model(grids)
-    if not isinstance(grids, Patch | Spool | list | tuple):
+        grids = list(grids.patches.values())
+    elif not isinstance(grids, Patch | Spool | list | tuple):
         raise TypeError(
             f"a grid is a seis.Patch or a seis.Spool, not {type(grids).__name__}"
         )
     named: dict[str, Patch] = {}
     attrs: dict = {}
     for grid in [grids] if isinstance(grids, Patch) else grids:
-        spacing = geometry(grid)[1]
+        if kind == "grid":  # (a density has no grid type)
+            check_grid(grid)
+        spacing = tuple(float(grid.get_coord(dim).step) for dim in grid.dims)
         attrs = {k: v for k in _SHARED if (v := grid.attrs.get(k)) is not None}
-        name = _NAMES.get(grid.attrs["grid_type"], _UNNAMED)
+        name = _NAMES.get(grid.attrs.get("grid_type"), _UNNAMED)
         name = grid.attrs.get("quantity") or name
         if name in named:
             raise ValueError(
                 "a file holds one grid, one travel-time grid and its angles, or one "
-                "3D model: select the grids of one station and phase"
+                "model: select the grids of one station and phase"
             )
         named[name] = grid.update_attrs(spacing=spacing, quantity=None)
     return named, attrs
@@ -462,20 +450,20 @@ _KINDS = ("velocity_model", "grid")
 _FORMATS = (
     Format(
         name="netcdf",
-        description="NetCDF 4 (HDF5) grids and 3D velocity models; reads NetCDF 3 too",
+        description="NetCDF 4 (HDF5) grids and grid models; reads NetCDF 3 too",
         reads=_KINDS,
         writes=_KINDS,
-        read=lambda src, kind: _of_kind(*_netcdf_variables(src), kind, src.name),
+        read=lambda src, kind: _of_kind(_netcdf_variables(src), kind, src),
         write=_write_netcdf,
         sniff=lambda src: src.prefix().startswith((HDF5, *_CDF)),
         extensions=(".nc", ".nc4", ".cdf", ".netcdf", ".h5", ".hdf5"),
     ),
     Format(
         name="zarr",
-        description="zarr store (a directory) of grids and 3D velocity models",
+        description="zarr store (a directory) of grids and grid models",
         reads=_KINDS,
         writes=_KINDS,
-        read=lambda src, kind: _of_kind(*_zarr_variables(src), kind, src.name),
+        read=lambda src, kind: _of_kind(_zarr_variables(src), kind, src),
         write=_write_zarr,
         sniff=_sniff_zarr,
         extensions=(".zarr",),

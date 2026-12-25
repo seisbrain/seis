@@ -18,9 +18,9 @@ import pandas as pd
 
 from seis._seis import octo as _po
 from seis.core._checks import positive
+from seis.core.earth import LayeredModel
 from seis.core.geo import wrap_longitude
 from seis.core.proj import Projection
-from seis.core.velocity import velocity_at
 
 #: A 1D travel-time table (`seis._seis.octo.TravelTimeTable`):
 #: P and S times on ``nx`` x ``nz`` nodes spaced ``grid_spacing`` m by epicentral
@@ -31,10 +31,6 @@ TravelTimeTable = _po.TravelTimeTable
 #: A model of the associator (`seis._seis.octo.TravelTimeModel`):
 #: ``TravelTimeModel.homogeneous``, ``.table`` or ``.station_tables``.
 TravelTimeModel = _po.TravelTimeModel
-
-
-#: What to do instead of giving Octo a 3D velocity model.
-THREE_D_ALTERNATIVE = "give a 1D model or a (vp, vs) pair"
 
 
 #: The projected area of a search: how much farther than its corners the tables
@@ -88,7 +84,7 @@ def _nodes(grid_spacing: float, extent: float) -> int:
 
 
 def eikonal_table(
-    model: pd.DataFrame,
+    model: LayeredModel,
     grid_spacing: float,
     distance_max: float,
     depth_max: float,
@@ -96,13 +92,12 @@ def eikonal_table(
     top: float = 0.0,
 ) -> TravelTimeTable:
     """
-    The travel-time table of a 1D ``model`` (`check_layered_model()`), by seis's
-    2D eikonal solver, on nodes ``grid_spacing`` m apart, for a station at depth
-    ``top`` (m below sea level). It serves every epicentral distance up to
-    ``distance_max`` and every depth down to ``depth_max`` below ``top``, both
-    included: it ends at the first node past each. The layers are constant: each
-    cell of the solver takes the velocity at its centre. (PyOcto reads the rows
-    of a model as points with velocities linear between them, as
+    The travel-time table of a layered ``model``, by seis's 2D eikonal solver, on nodes
+    ``grid_spacing`` m apart, for a station at depth ``top`` (m below sea level). It
+    serves every epicentral distance up to ``distance_max`` and every depth down to
+    ``depth_max`` below ``top``, both included: it ends at the first node past each. The
+    layers are constant: each cell of the solver takes the velocity at its centre.
+    (PyOcto reads the rows of a model as points with velocities linear between them, as
     `seis.associate.octo.compat` does.)
     """
     positive("delta", grid_spacing)
@@ -112,12 +107,13 @@ def eikonal_table(
 
 
 def _cell_velocities(
-    model: pd.DataFrame, grid_spacing: float, nz: int, shift: float
+    model: LayeredModel, grid_spacing: float, nz: int, shift: float
 ) -> tuple[np.ndarray, np.ndarray]:
     """P and S velocities at the centres of the ``nz - 1`` cells between the
     depth nodes of a table whose depth ``z`` is model depth ``z - shift``."""
     centres = (np.arange(nz - 1) + 0.5) * grid_spacing - shift
-    return velocity_at(model, centres, "P"), velocity_at(model, centres, "S")
+    material = model.at(depth=centres)
+    return material["vp"], material["vs"]
 
 
 def _table(
@@ -253,7 +249,7 @@ class StationTables:
 
 
 def station_tables(
-    model: pd.DataFrame,
+    model: LayeredModel,
     keys: Sequence[str],
     depth: np.ndarray,
     depth_range: tuple[float, float],
@@ -261,11 +257,10 @@ def station_tables(
     grid_spacing: float,
 ) -> StationTables:
     """
-    The travel times of a 1D ``model`` (`check_layered_model()`) for a search
-    above stations: a table for each of the stations ``keys`` at ``depth`` (m below
-    sea level), on nodes ``grid_spacing`` m apart, over ``depth_range`` (m
-    below sea level) and up to ``reach`` m away. Above the model's top its first layer
-    counts.
+    The travel times of a layered ``model`` for a search above stations: a table for
+    each of the stations ``keys`` at ``depth`` (m below sea level), on nodes
+    ``grid_spacing`` m apart, over ``depth_range`` (m below sea level) and up to
+    ``reach`` m away. Above the model's top its first layer counts.
     """
     depth_min, depth_max = depth_range
     # Padding nodes above the deepest station: one more than its height

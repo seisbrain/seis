@@ -9,7 +9,7 @@ import matplotlib.style
 matplotlib.style.use("data/seis.mplstyle")
 ```
 
-`seis.viz` draws catalogs, records, dispersion, instrument responses, focal mechanisms, trial depths and spectra with [matplotlib](https://matplotlib.org). It needs `pip install 'seis[viz]'`.
+`seis.viz` draws catalogs, records, earth models, dispersion, instrument responses, focal mechanisms, trial depths and spectra with [matplotlib](https://matplotlib.org). It needs `pip install 'seis[viz]'`.
 
 Each function draws on one axes and returns it, for what you want to add or change (`ax.set_title(...)`). Without `ax=` it makes a figure; `show=True` puts it on the screen. Two calls on the same axes look different, also in grey, and must have the same units, `center` or `reference_time`. `label=` names them in the legend, which mostly stands beside the axes: make your own figures with `layout="constrained"`, which leaves room for it.
 
@@ -72,6 +72,27 @@ events = pd.DataFrame({"magnitude": magnitudes})
 ax = viz.magnitude_frequency(events, catalog.b_value(events, 1.2))
 ```
 
+## Draw an earth model {#velocity-model}
+
+Layers and gradients are lines of the P and the S velocity, and a further model on the same axes is dashed:
+
+```{python}
+#| fig-alt: "P and S velocities down to 37.5 km: the steps of three layers, and dashed lines for a gradient."
+import seis
+
+crust = seis.LayeredModel(
+    depth_min=[0.0, 5_000.0, 30_000.0],
+    vp=[5_500.0, 6_300.0, 8_100.0],
+    vs=[3_200.0, 3_600.0, 4_500.0],
+    density=[2_600.0, 2_800.0, 3_300.0],
+)
+ramp = seis.GradientModel(depth=[0, 30_000], vp=[5_400, 7_000], vs=[3_100, 4_000])
+ax = viz.velocity_model(crust, label="layers")
+viz.velocity_model(ramp, label="gradient", ax=ax);
+```
+
+A section is an image of its P velocity ([example](earth_models.qmd#methods)), and so is a grid, cut along x through its middle.
+
 ## Draw dispersion {#dispersion}
 
 Curves that are computed, measured or picked, and the images that they are picked on:
@@ -79,13 +100,8 @@ Curves that are computed, measured or picked, and the images that they are picke
 ```{python}
 #| fig-alt: "Phase and group velocity of Rayleigh waves from 1 to 40 s."
 from seis import surface
-from seis.core import velocity
 
-model = velocity.layered_model(
-    [0.0, 5_000.0, 30_000.0], [5_500.0, 6_300.0, 8_100.0], [3_200.0, 3_600.0, 4_500.0],
-    density=[2_600.0, 2_800.0, 3_300.0],
-)
-ax = viz.dispersion(surface.dispersion(model, np.geomspace(1.0, 40.0, 50)))
+ax = viz.dispersion(surface.dispersion(crust, np.geomspace(1.0, 40.0, 50)))
 ```
 
 To draw curves on their image, draw the image first and then the curves on the same axes ([example](surface.qmd#measure-curves-from-earthquakes)). `against="frequency"` and `units="m"` suit soil.

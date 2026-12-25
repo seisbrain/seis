@@ -1,25 +1,20 @@
-"""The model of a section and its mesh."""
+"""The mesh of a section."""
 
 from __future__ import annotations
 
 import dataclasses
 import math
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
 
 from seis._seis import specfem2d as _specfem2d
-from seis.core._checks import in_order, positive, require_columns
-from seis.core._params import compiled_names
-from seis.core.velocity import (
-    _check_metres,
-    _layer_table,
-    _read_1d,
-    check_layered_model,
-)
+from seis.core._checks import in_order, positive
+from seis.core.earth import ModelLike, SectionModel, holds, model_for
 
-#: The columns of a velocity model a section needs.
-COLUMNS = ("depth", "vp", "vs", "density")
+#: The numbers of a material that a mesh needs.
+NEEDS = ("vp", "vs", "density")
 
 #: Those it may have: quality factors, infinite for no attenuation.
 QUALITY = ("qp", "qs")
@@ -42,198 +37,6 @@ WRONG = 0.25
 #: How often every corner is moved, and how many corners away from an outline
 #: they still are.
 SWEEPS, REACH = 60, 4
-
-
-@dataclasses.dataclass(frozen=True, eq=False)
-class Body:
-    """
-    A region of its own material in a section, or a cavity, made by `body()`.
-
-    Parameters
-    ----------
-    x, depth : numpy.ndarray
-        The corners of its outline (m, and m below sea level).
-    material : dict or None
-        ``vp`` and ``vs`` (m/s), ``density`` (kg/m³), ``qp`` and ``qs``; None
-        for a cavity.
-    """
-
-    x: np.ndarray
-    depth: np.ndarray
-    material: dict[str, float] | None
-
-    def _holds(self, x: np.ndarray, depth: np.ndarray) -> np.ndarray:
-        """Whether points are inside: a line from each crosses the outline an
-        odd number of times."""
-        inside = np.zeros(np.shape(x), dtype=bool)
-        ends = zip(np.roll(self.x, 1), np.roll(self.depth, 1), strict=True)
-        for (xa, da), xb, db in zip(ends, self.x, self.depth, strict=True):
-            if da != db:
-                at = xa + (depth - da) * (xb - xa) / (db - da)
-                inside ^= ((da > depth) != (db > depth)) & (x < at)
-        return inside
-
-    def _nearest(self, x: np.ndarray, depth: np.ndarray):
-        """The points of the outline nearest to some points."""
-        best = np.full(np.shape(x), np.inf)
-        near = np.array(x, dtype=float), np.array(depth, dtype=float)
-        ends = zip(np.roll(self.x, 1), np.roll(self.depth, 1), strict=True)
-        for (xa, da), xb, db in zip(ends, self.x, self.depth, strict=True):
-            dx, dd = xb - xa, db - da
-            along = ((x - xa) * dx + (depth - da) * dd) / (dx * dx + dd * dd)
-            along = np.clip(along, 0.0, 1.0)
-            px, pd_ = xa + along * dx, da + along * dd
-            off = np.hypot(px - x, pd_ - depth)
-            closer = off < best
-            best = np.where(closer, off, best)
-            near[0][closer], near[1][closer] = px[closer], pd_[closer]
-        return near
-
-
-@compiled_names(vp="velocity_p", vs="velocity_s")
-def body(
-    x,
-    depth,
-    *,
-    velocity_p: float | None = None,
-    velocity_s: float | None = None,
-    density: float | None = None,
-    qp: float | None = None,
-    qs: float | None = None,
-) -> Body:
-    """
-    A region of its own material in a section: a basin, a dyke, a tunnel.
-
-    Without ``velocity_p`` it is a cavity, whose wall is free.
-
-    Parameters
-    ----------
-    x : sequence of float
-        Where the corners of its outline are along the section (m), in order.
-        The last is joined to the first. A curve has many corners.
-    depth : sequence of float
-        Their depths (m below sea level). They may be outside the section, as
-        of a basin whose outline is closed above the ground.
-    velocity_p, velocity_s : float, optional
-        Velocities of P and S waves (m/s); an S velocity of 0 is a fluid.
-    density : float, optional
-        Density (kg/m³).
-    qp, qs : float, optional
-        Quality factors; None is no attenuation.
-
-    Returns
-    -------
-    Body
-        The region, for `section()`.
-
-    Raises
-    ------
-    ValueError
-        For an outline of fewer than three corners, or only some of
-        ``velocity_p``, ``velocity_s`` and ``density``.
-
-    Examples
-    --------
-    ```python
-    import numpy as np
-    import seis.simulate.specfem2d as sf2
-
-    basin = sf2.body(
-        [500.0, 900.0, 1500.0, 1700.0], [0.0, 120.0, 90.0, 0.0],
-        velocity_p=1500.0, velocity_s=600.0, density=1900.0,
-    )
-    around = np.linspace(0.0, 2 * np.pi, 60, endpoint=False)
-    tunnel = sf2.body(1000.0 + 40.0 * np.cos(around), 300.0 + 40.0 * np.sin(around))
-    ```
-    """
-    x, depth = frozen(x, np.float64), frozen(depth, np.float64)
-    if x.ndim != 1 or x.shape != depth.shape or len(x) < 3:
-        raise ValueError("x and depth: must be at least three points, equally many")
-    if not (np.all(np.isfinite(x)) and np.all(np.isfinite(depth))):
-        raise ValueError("x and depth: must be finite")
-    same = (x == np.roll(x, 1)) & (depth == np.roll(depth, 1))
-    if same.any():
-        raise ValueError("x and depth: two neighbouring points must not be the same")
-    given = {"vp": velocity_p, "vs": velocity_s, "density": density}
-    if all(v is None for v in given.values()):
-        if not (qp is None and qs is None):
-            raise ValueError("qp and qs: a cavity has none")
-        return Body(x, depth, None)
-    if any(v is None for v in given.values()):
-        raise ValueError(
-            "velocity_p, velocity_s and density: give all of them, or none for a cavity"
-        )
-    _check_metres(np.asarray(velocity_p, dtype=float), "velocity_p")
-    given |= {
-        "qp": math.inf if qp is None else qp,
-        "qs": math.inf if qs is None else qs,
-    }
-    row = pd.DataFrame({"depth": [0.0], **given})
-    return Body(x, depth, _checked(row).iloc[0, 1:].to_dict())
-
-
-def _checked(layers: pd.DataFrame) -> pd.DataFrame:
-    """Layers, checked; those with a ``vs`` of 0 are fluids."""
-    fluid = layers["vs"] == 0
-    if np.isfinite(layers.reindex(columns=QUALITY)[fluid]).any(axis=None):
-        raise ValueError(
-            "qp and qs: water (vs = 0) is not attenuated; leave them out or inf there"
-        )
-    # (an S velocity that is allowed stands in for that of water in the check)
-    held = layers["vs"].mask(fluid, layers["vp"] / 2)
-    layers = check_layered_model(layers.assign(vs=held))
-    layers["vs"] = layers["vs"].mask(fluid, 0.0)
-    return layers
-
-
-def _line(name: str, line, x: tuple[float, float]) -> tuple[np.ndarray, np.ndarray]:
-    """The corners of a line across the whole section."""
-    if isinstance(line, pd.DataFrame):
-        require_columns(line, ["x", "depth"], name)
-        at, depth = (line[c].to_numpy(dtype=np.float64) for c in ("x", "depth"))
-    else:
-        raise TypeError(
-            f"{name}: must be a table with the columns x and depth, "
-            f"got {type(line).__name__}"
-        )
-    if not (len(at) > 1 and np.all(np.isfinite(at)) and np.all(np.isfinite(depth))):
-        raise ValueError(f"{name}: must be at least two finite points")
-    if np.any(np.diff(at) <= 0):
-        raise ValueError(f"{name}: x must increase from row to row")
-    if at[0] > x[0] or at[-1] < x[1]:
-        raise ValueError(
-            f"{name}: must reach from {x[0]:g} to {x[1]:g} m, "
-            f"got {at[0]:g} to {at[-1]:g} m"
-        )
-    return frozen(at, float), frozen(depth, float)
-
-
-@dataclasses.dataclass(frozen=True, eq=False)
-class Section:
-    """
-    The model of a vertical section, made by `section()`.
-
-    Parameters
-    ----------
-    layers : pandas.DataFrame
-        The layers from the top down: ``depth`` of the top (m), ``vp`` and
-        ``vs`` (m/s, 0 for a fluid), ``density`` (kg/m³), ``qp`` and ``qs``.
-    x_min, x_max : float
-        The two ends of the section (m).
-    depth_max : float
-        Depth of its bottom (m below sea level).
-    lines : tuple of (numpy.ndarray, numpy.ndarray)
-        The top of each layer: the ``x`` and ``depth`` of its corners (m).
-    bodies : tuple of Body
-        The regions in it, a later one over an earlier one.
-    """
-
-    layers: pd.DataFrame
-    x_min: float
-    x_max: float
-    depth_max: float
-    lines: tuple[tuple[np.ndarray, np.ndarray], ...]
-    bodies: tuple[Body, ...]
 
 
 @dataclasses.dataclass(frozen=True, eq=False)
@@ -272,8 +75,7 @@ class Mesh:
             put(self, name, frozen(getattr(self, name), np.float64))
         put(self, "material", frozen(self.material, np.int64))
         columns = {
-            c: np.ascontiguousarray(self.materials[c], dtype=np.float64)
-            for c in COLUMNS[1:]
+            c: np.ascontiguousarray(self.materials[c], dtype=np.float64) for c in NEEDS
         }
         none = np.full(len(self.materials), np.inf)
         for c in QUALITY:
@@ -312,7 +114,7 @@ class Mesh:
     def _arrays(self) -> tuple[np.ndarray, ...]:
         """The mesh as the binding takes it: z up, from the bottom row."""
         up = (self.x, -self.depth, self.material)
-        columns = (self.materials[c].to_numpy() for c in (*COLUMNS[1:], *QUALITY))
+        columns = (self.materials[c].to_numpy() for c in (*NEEDS, *QUALITY))
         return *(np.ascontiguousarray(a[::-1]) for a in up), *columns
 
     def _check(self, *, sh: bool = False) -> dict:
@@ -321,122 +123,70 @@ class Mesh:
         return _specfem2d.check_mesh(*self._arrays(), sh=sh)
 
 
-def section(
-    velocity_model,
+class _Region(NamedTuple):
+    """A body or a cavity: its name in the model, its outline, and the row of its
+    material, -1 for a cavity."""
+
+    name: str
+    x: np.ndarray
+    depth: np.ndarray
+    row: int
+
+    def holds(self, x: np.ndarray, depth: np.ndarray) -> np.ndarray:
+        """Whether points are inside."""
+        return holds(self._asdict(), x, depth)
+
+    def nearest(self, x: np.ndarray, depth: np.ndarray):
+        """The points of the outline nearest to some points."""
+        best = np.full(np.shape(x), np.inf)
+        near = np.array(x, dtype=float), np.array(depth, dtype=float)
+        ends = zip(np.roll(self.x, 1), np.roll(self.depth, 1), strict=True)
+        for (xa, da), xb, db in zip(ends, self.x, self.depth, strict=True):
+            dx, dd = xb - xa, db - da
+            along = ((x - xa) * dx + (depth - da) * dd) / (dx * dx + dd * dd)
+            along = np.clip(along, 0.0, 1.0)
+            px, pd_ = xa + along * dx, da + along * dd
+            off = np.hypot(px - x, pd_ - depth)
+            closer = off < best
+            best = np.where(closer, off, best)
+            near[0][closer], near[1][closer] = px[closer], pd_[closer]
+        return near
+
+
+def _lines(section: SectionModel, x_min, x_max, depth_max):
+    """The two sides of the mesh, and the ``x`` and ``depth`` of the corners of the top
+    of each layer and of the bottom, checked."""
+    ends, bottom = in_order("x", x_min, x_max), float(depth_max)
+    first, last = section._ends
+    if not first <= ends[0] < ends[1] <= last:
+        raise ValueError(
+            f"x_min and x_max: must be from {first:g} to {last:g} m, where the lines "
+            f"of the model are, got {ends[0]:g} and {ends[1]:g}"
+        )
+    depths = [*section.layers._values("depth_min"), bottom]
+    lines = [(np.array(ends), np.full(2, depth)) for depth in depths]
+    for k, line in section._lines.items():
+        lines[k] = line["x"].to_numpy(), line["depth"].to_numpy()
+    top = float(np.interp(lines[-2][0].clip(*ends), *lines[-2]).max())
+    if not (math.isfinite(bottom) and bottom > top):
+        raise ValueError(
+            f"depth_max: must be below the top of the last layer ({top} m), got "
+            f"{bottom}"
+        )
+    return ends, lines
+
+
+def mesh(
+    velocity_model: ModelLike,
     *,
     x_min: float,
     x_max: float,
     depth_max: float,
-    surface=None,
-    interfaces=None,
-    bodies=(),
-) -> Section:
-    """
-    The model of a vertical section: layers between two ends, maybe under a
-    topography, between uneven interfaces and with bodies in them.
-
-    Parameters
-    ----------
-    velocity_model : pandas.DataFrame or path-like
-        The layers, as `seis.core.velocity.layered_model()` makes them, with
-        ``density``; or a file of them. With the quality factors ``qp`` and
-        ``qs`` waves are damped (``inf`` for no attenuation), and the velocities
-        hold at the mesh's ``frequency_max`` over 2.5. A layer of water
-        has a ``vs`` of 0 and no attenuation, in a table of your own
-        (`layered_model()` takes none). The first layer's ``depth`` is the
-        free surface, and the last layer goes down to ``depth_max``.
-    x_min, x_max : float
-        The two ends of the section (m).
-    depth_max : float
-        Depth of the bottom (m below sea level).
-    surface : pandas.DataFrame, optional
-        The free surface: a table with ``x`` (m, increasing) and ``depth`` (m
-        below sea level, so negative on a hill), straight between its rows.
-        It replaces the first layer's ``depth``.
-    interfaces : dict of int to pandas.DataFrame, optional
-        Tables like ``surface`` for the tops of other layers, by the number
-        of the layer's row in ``velocity_model``. They replace its ``depth``.
-    bodies : sequence of Body, default ()
-        Regions of another material or cavities, from `body()`. A later one
-        lies over an earlier one.
-
-    Returns
-    -------
-    Section
-        The model, for `mesh()`.
-
-    Raises
-    ------
-    ValueError
-        If the model is not a layered one with densities, or the ends or the
-        bottom enclose nothing, or a line does not reach from end to end or
-        meets another. A layer that ends is a `body()`.
-
-    Examples
-    --------
-    ```python
-    import seis.simulate.specfem2d as sf2
-    from seis.core import velocity
-
-    model = velocity.layered_model(
-        [0.0, 200.0], [1800.0, 3000.0], [900.0, 1700.0], density=[2000.0, 2300.0]
-    )
-    section = sf2.section(model, x_min=0.0, x_max=2000.0, depth_max=1000.0)
-    ```
-    """
-    model = _read_1d(velocity_model, "SPECFEM2D", "give a layered model")
-    given = [c for c in QUALITY if c in getattr(model, "columns", ())]
-    layers = _layer_table(model, (*COLUMNS, *given), program="SPECFEM2D")
-    layers = _checked(layers)
-    ends = in_order("x", x_min, x_max)
-    depth_max = float(depth_max)
-    if not isinstance(interfaces, dict | None):
-        raise TypeError(
-            "interfaces: must be a dict of tables by the number of their layer, such "
-            f"as {{1: table}}, got {type(interfaces).__name__}"
-        )
-    given = {} if surface is None else {0: ("surface", surface)}
-    for k, line in (interfaces or {}).items():
-        if k not in range(1, len(layers)):
-            raise ValueError(
-                f"interfaces: must be numbers of layers from 1 to {len(layers) - 1}, "
-                f"got {k!r}"
-            )
-        given[int(k)] = f"interfaces[{k}]", line
-    lines = []
-    for k, top in enumerate(layers["depth"]):
-        if k in given:
-            lines.append(_line(*given[k], ends))
-        else:
-            lines.append((frozen(ends, float), frozen([top, top], float)))
-    last = float(max(lines[-1][1]))
-    if not (math.isfinite(depth_max) and depth_max > last):
-        raise ValueError(
-            f"depth_max: must be below the top of the last layer ({last} m), "
-            f"got {depth_max}"
-        )
-    at = np.unique(np.concatenate([x for x, _ in lines]).clip(*ends))
-    tops = np.array([np.interp(at, *line) for line in lines])
-    if (thin := np.diff(tops, axis=0) <= 0).any():
-        k, n = np.argwhere(thin)[0]
-        raise ValueError(
-            f"interfaces: layer {k} must have some thickness everywhere, got none at "
-            f"x = {at[n]:g} m; make a layer that ends with body()"
-        )
-    bodies = tuple(bodies)
-    if not all(isinstance(b, Body) for b in bodies):
-        raise TypeError("bodies: must be a sequence of body()")
-    return Section(layers, *ends, depth_max, tuple(lines), bodies)
-
-
-def mesh(
-    section: Section,
-    *,
     frequency_max: float,
     elements_per_wavelength: float = 1.5,
 ) -> Mesh:
     """
-    Cut a section into elements.
+    Cut a vertical section of the ground into elements.
 
     The rows of elements follow the layers and their lines, and the columns
     are upright. In each layer they are at most the shortest S wavelength (in
@@ -452,8 +202,15 @@ def mesh(
 
     Parameters
     ----------
-    section : Section
-        The model.
+    velocity_model : SectionModel, LayeredModel, pandas.DataFrame or path
+        The [earth model](../user-guide/earth_models.qmd) with ``vs`` and ``density``:
+        layers, or a section with a topography, uneven layers, bodies and cavities.
+        With ``qp`` and ``qs`` waves are damped, and the velocities hold at
+        ``frequency_max`` over 2.5; in a fluid both must be ``inf``.
+    x_min, x_max : float
+        The two ends of the mesh (m along the section).
+    depth_max : float
+        Depth of its bottom (m below sea level).
     frequency_max : float
         The highest frequency (Hz) that must be right, about 1.5 times the
         highest useful one of a Ricker wavelet. A source may have no
@@ -469,33 +226,36 @@ def mesh(
 
     Raises
     ------
-    TypeError
-        If ``section`` is not a `Section`.
     ValueError
-        If ``elements_per_wavelength`` is below 1, the mesh would have more
-        than 4,000,000 elements, or a body is too small for them, would have the
+        If the ends or the bottom enclose nothing or a line of the model does not reach
+        from end to end, ``elements_per_wavelength`` is below 1, the mesh would have
+        more than 4,000,000 elements, or a body is too small for them, would have the
         wrong material in more than a quarter of its area, or would touch the
         surface or another body that its outline does not reach.
+
+    Examples
+    --------
+    ```python
+    import seis
+    import seis.synthetic.specfem2d as sf2
+
+    ground = seis.LayeredModel(
+        depth_min=[0, 200], vp=[1800, 3000], vs=[900, 1700], density=[2000, 2300]
+    )
+    mesh = sf2.mesh(ground, x_min=0, x_max=2000, depth_max=1000, frequency_max=20)
+    ```
     """
-    if not isinstance(section, Section):
-        raise TypeError(
-            f"section: must be a Section, from section(), got {type(section).__name__}"
-        )
+    model = model_for("SPECFEM2D", velocity_model)
+    section = model if isinstance(model, SectionModel) else SectionModel(model)
+    (left, right), lines = _lines(section, x_min, x_max, depth_max)
     fmax = positive("frequency_max", frequency_max)
     per = positive("elements_per_wavelength", elements_per_wavelength)
     if per < 1:
         raise ValueError(f"elements_per_wavelength: must be at least 1, got {per}")
-    layers = section.layers
-    solid = [b for b in section.bodies if b.material is not None]
-    materials = pd.concat(
-        [layers.drop(columns="depth"), pd.DataFrame([b.material for b in solid])],
-        ignore_index=True,
-    ).fillna(np.inf)
+    materials = pd.DataFrame({n: section._values(n) for n in section._numbers})
     slowest = materials["vs"].where(materials["vs"] > 0, materials["vp"]).to_numpy()
     size = slowest / (fmax * per)
-    left, right = section.x_min, section.x_max
-    bottom = np.array([left, right]), np.full(2, section.depth_max)
-    lines = [*section.lines, bottom]
+    n_layers = len(lines) - 1
     # the thickest place of each layer, its steepest line, and the slowest
     # material in it
     at = np.unique(np.concatenate([x for x, _ in lines]).clip(left, right))
@@ -503,12 +263,27 @@ def mesh(
     thick = np.diff(tops, axis=0).max(axis=1)
     slope = np.abs(np.diff(tops, axis=1) / np.diff(at)).max(axis=1)
     steep = np.hypot(1.0, np.maximum(slope[:-1], slope[1:]))
-    fine = size[: len(layers)].copy()
-    for b, h in zip(solid, size[len(layers) :], strict=True):
-        met = (tops[:-1].min(axis=1) < b.depth.max()) & (
-            tops[1:].max(axis=1) > b.depth.min()
-        )
-        fine[met] = np.minimum(fine[met], h)
+    regions = [
+        _Region(f"bodies[{i}]", b.x, b.depth, n_layers + i)
+        for i, b in enumerate(section.bodies)
+    ]
+    regions += [
+        _Region(f"cavities[{i}]", hole["x"].to_numpy(), hole["depth"].to_numpy(), -1)
+        for i, hole in enumerate(section.cavities)
+    ]
+    # (those wholly beside or below the mesh are left out, as the ground is there)
+    regions = [
+        b
+        for b in regions
+        if b.x.min() < right and b.x.max() > left and b.depth.min() < tops[-1, 0]
+    ]
+    fine = size[:n_layers].copy()
+    for b in regions:
+        if b.row >= 0:
+            met = (tops[:-1].min(axis=1) < b.depth.max()) & (
+                tops[1:].max(axis=1) > b.depth.min()
+            )
+            fine[met] = np.minimum(fine[met], size[b.row])
     # (a hair less, so that a layer of whole elements gets no more)
     cut = lambda length, h: np.maximum(np.ceil(length / h * (1 - 1e-9)), 1)  # noqa: E731
     columns, rows = cut(right - left, (fine / steep).min()), cut(thick, fine)
@@ -527,28 +302,25 @@ def mesh(
     ]
     depth = np.concatenate([*parts, edges[-1:]])
     x = np.broadcast_to(x, depth.shape).copy()
-    material = np.repeat(np.arange(len(layers)), rows)
+    material = np.repeat(np.arange(n_layers), rows)
     material = np.broadcast_to(material[:, None], (len(material), columns)).copy()
-    if section.bodies:
+    if regions:
         rails = dict(zip(np.append(0, np.cumsum(rows)).tolist(), lines, strict=True))
+        regions = [_clipped(b, left, right, lines) for b in regions]
         waves = slowest / fmax
-        (x, depth), material = _fit(section, x, depth, material, rails, waves)
+        (x, depth), material = _fit(regions, x, depth, material, rails, waves)
     return Mesh(
         x=x, depth=depth, material=material, materials=materials, frequency_max=fmax
     )
 
 
-def _fit(section, x, depth, material, rails, waves):
+def _fit(regions, x, depth, material, rails, waves):
     """The corners, moved onto the outlines of the bodies as far as the
     elements stay well shaped, and the materials of the elements. Corners on
     the lines of the layers (``rails``, by row) stay on them, and those of the
     outer sides stay there. ``waves`` are the shortest wavelengths of the
     materials, the most that an element may be long."""
-    p = np.array([x, depth])
-    bodies = [_clipped(b, section, rails) for b in section.bodies]
-    # the rows of their materials, -1 for a cavity
-    solid = np.array([b.material is not None for b in bodies])
-    rows = np.where(solid, len(section.layers) + np.cumsum(solid) - 1, -1)
+    p, rows = np.array([x, depth]), np.array([b.row for b in regions])
 
     def laid(ways):
         """The corners with some of the bodies in the mesh, the materials, and
@@ -562,12 +334,12 @@ def _fit(section, x, depth, material, rails, waves):
         return _moved(p, ways.values(), rails, most, made >= 0), made, whose
 
     ways = {}
-    for n, b in enumerate(bodies):
+    for n, b in enumerate(regions):
         # a block of elements bent onto the outline, or the elements inside
         tries = [_steps(p, b)]
         if not tries[0][0].any():
             raise ValueError(
-                f"bodies[{n}]: holds the middle of no element; leave it out, "
+                f"{b.name}: holds the middle of no element; leave it out, "
                 "or take smaller elements"
             )
         if (block := _block(p, b, rails)) is not None:
@@ -579,27 +351,27 @@ def _fit(section, x, depth, material, rails, waves):
             met = "the surface"
         for k in range(n):
             near = np.any(_around(ways[k][0]) & _around(ways[n][0]))
-            if near and not _meet(bodies[k], b):
-                met = f"bodies[{k}]"
+            if near and not _meet(regions[k], b):
+                met = regions[k].name
         if met:
             raise ValueError(
-                f"bodies[{n}]: would touch {met} in the mesh, though its outline does "
+                f"{b.name}: would touch {met} in the mesh, though its outline does "
                 "not; take smaller elements (a higher elements_per_wavelength)"
             )
     p, made, whose = laid(ways)
-    for n, b in enumerate(bodies):
-        wrong, own = _mismatch(p, b, whose == n, bodies[n + 1 :])
+    for n, b in enumerate(regions):
+        wrong, own = _mismatch(p, b, whose == n, regions[n + 1 :])
         if wrong > WRONG * own:
             raise ValueError(
-                f"bodies[{n}]: would be {np.count_nonzero(whose == n)} elements, with "
+                f"{b.name}: would be {np.count_nonzero(whose == n)} elements, with "
                 "more than a quarter of its area wrong; leave it out, or take smaller "
                 "elements, at least two across it (a higher elements_per_wavelength)"
             )
     return p, made
 
 
-def _clipped(b: Body, section, rails) -> Body:
-    """The body without what is outside the section: its outline pushed
+def _clipped(b: _Region, left, right, lines) -> _Region:
+    """The body without what is outside the mesh: its outline pushed
     straight onto the surface and the outer sides."""
     corners = np.array([b.x, b.depth])
     after = np.roll(corners, -1, axis=1)
@@ -612,10 +384,10 @@ def _clipped(b: Body, section, rails) -> Body:
         for k, m in enumerate(n)
     ]
     x, depth = np.concatenate(parts, axis=1)
-    x = x.clip(section.x_min, section.x_max)
-    depth = np.maximum(depth, np.interp(x, *rails[0])).clip(None, section.depth_max)
+    x = x.clip(left, right)
+    depth = np.maximum(depth, np.interp(x, *lines[0])).clip(None, lines[-1][1][0])
     apart = np.hypot(x - np.roll(x, 1), depth - np.roll(depth, 1)) > 1e-9 * size
-    return Body(x[apart], depth[apart], b.material)
+    return b._replace(x=x[apart], depth=depth[apart])
 
 
 def _around(inside):
@@ -624,31 +396,31 @@ def _around(inside):
     return a[:-1, :-1] | a[:-1, 1:] | a[1:, :-1] | a[1:, 1:]
 
 
-def _meet(a: Body, b: Body) -> bool:
+def _meet(a: _Region, b: _Region) -> bool:
     """Whether two bodies touch or lie over each other."""
     for one, other in ((a, b), (b, a)):
-        x, depth = other._nearest(one.x, one.depth)
+        x, depth = other.nearest(one.x, one.depth)
         off = np.hypot(x - one.x, depth - one.depth).min()
-        if off <= 1e-6 * np.ptp(one.x) or other._holds(one.x, one.depth).any():
+        if off <= 1e-6 * np.ptp(one.x) or other.holds(one.x, one.depth).any():
             return True
     return False
 
 
-def _steps(p, b: Body):
+def _steps(p, b: _Region):
     """The elements with their middle in a body, and the corners around them
     with the places nearest to them on its outline."""
     c = [p[:, :-1, :-1], p[:, :-1, 1:], p[:, 1:, 1:], p[:, 1:, :-1]]
-    inside = b._holds(*(0.25 * sum(c)))
+    inside = b.holds(*(0.25 * sum(c)))
     around = np.pad(inside, 1, mode="edge")
     four = [around[:-1, :-1], around[:-1, 1:], around[1:, :-1], around[1:, 1:]]
     held = np.any(four, axis=0) & ~np.all(four, axis=0)
     goal = p.copy()
     if len(b.x) and held.any():
-        goal[:, held] = b._nearest(*p[:, held])
+        goal[:, held] = b.nearest(*p[:, held])
     return inside, held, goal
 
 
-def _block(p, b: Body, rails):
+def _block(p, b: _Region, rails):
     """A block of whole rows and columns for a body, and the corners around it
     with places on its outline: those of the block's own corners are where the
     outline is furthest out along the two diagonals. None if there is none."""
@@ -726,7 +498,7 @@ def _block(p, b: Body, rails):
     return inside, held, goal
 
 
-def _mismatch(p, b: Body, inside, later=()) -> tuple[float, float]:
+def _mismatch(p, b: _Region, inside, later=()) -> tuple[float, float]:
     """The area that is in the body but not in its elements or the other way
     round, and that of the body, both without what ``later`` ones cover: from
     points spread over each element."""
@@ -745,9 +517,9 @@ def _mismatch(p, b: Body, inside, later=()) -> tuple[float, float]:
         for t in spots:
             at = (1 - r) * (1 - t) * c[0] + r * (1 - t) * c[1] + r * t * c[2]
             at += (1 - r) * t * c[3]
-            here = b._holds(*at)
+            here = b.holds(*at)
             for other in later:
-                here &= ~other._holds(*at)
+                here &= ~other.holds(*at)
             wrong += here != inside[close]
             own += here
     return float(np.sum(area * wrong)), float(np.sum(area * own))
@@ -759,6 +531,8 @@ def _moved(p, ways, rails, most, kept):
     for _, mine, places in ways:
         held |= mine
         goal[:, mine] = places[:, mine]
+    if not held.any():  # (a body that covers the whole mesh)
+        return p
     # the others follow them, in a window as wide as the bodies again
     rows, columns = (np.flatnonzero(held.any(axis=a)) for a in (1, 0))
     window = []

@@ -13,11 +13,10 @@ import numpy as np
 import pandas as pd
 import pytest
 from seis._seis import surface as _surface
-from shared import Draws, layers_dataset, run_fuzz
+from shared import Draws, run_fuzz
 
+from seis import LayeredModel, surface
 from seis import io as sio
-from seis import surface
-from seis.core import velocity
 from seis.test import assert_runs_on_seis_pool
 
 PERIODS = [40.0, 5.0, 20.0]
@@ -25,17 +24,17 @@ PERIODS = [40.0, 5.0, 20.0]
 
 @pytest.fixture(scope="module")
 def model():
-    return velocity.layered_model(
-        [0.0, 10000.0, 35000.0],
-        [5800.0, 6600.0, 8000.0],
-        [3400.0, 3800.0, 4500.0],
+    return LayeredModel(
+        depth_min=[0.0, 10000.0, 35000.0],
+        vp=[5800.0, 6600.0, 8000.0],
+        vs=[3400.0, 3800.0, 4500.0],
         density=[2700.0, 2900.0, 3300.0],
     )
 
 
 def by_mode(table: pd.DataFrame, of: str, value="velocity") -> pd.DataFrame:
     """A column for one velocity type, its modes by period (and layer)."""
-    columns = ["period", "depth"] if "depth" in table else "period"
+    columns = ["period", "depth_min"] if "depth_min" in table else "period"
     return table[table["velocity_type"] == of].pivot(
         index="mode", columns=columns, values=value
     )
@@ -43,10 +42,10 @@ def by_mode(table: pd.DataFrame, of: str, value="velocity") -> pd.DataFrame:
 
 @pytest.fixture(scope="module")
 def table(model):
-    return pd.DataFrame(dict(model))
+    return model.to_frame()
 
 
-def test_dispersion_has_a_row_for_each_velocity(model):
+def test_dispersion_has_a_row_for_each_velocity(model, table):
     d = surface.dispersion(model, PERIODS, n_modes=2)
     assert d.columns.tolist() == ["wave", "velocity_type", "mode", "period", "velocity"]
     labels = pd.MultiIndex.from_product(
@@ -60,45 +59,43 @@ def test_dispersion_has_a_row_for_each_velocity(model):
     # the first higher mode has a longest period
     assert np.isnan(c.loc[1, 40.0]) and c.loc[1, 5.0] > c.loc[0, 5.0]
     # the velocities are those of the binding
-    columns = [model[c].to_numpy() for c in ("depth", "vp", "vs", "density")]
+    columns = [table[c].to_numpy() for c in ("depth_min", "vp", "vs", "density")]
     out = _surface.dispersion(*columns, np.array(PERIODS), n_modes=2)
     want = np.stack([out["phase_velocity"], out["group_velocity"]])
     np.testing.assert_array_equal(d["velocity"], want.ravel())
     assert surface.dispersion(model, []).empty
 
 
-def test_the_inversion_takes_the_table_as_it_is(model):
+def test_the_inversion_takes_the_table_as_it_is(model, table):
     d = surface.dispersion(model, PERIODS, n_modes=2).dropna()
-    start = model.assign(vs=model["vs"] * 1.02)
-    _, fit = surface.invert_dispersion(d.assign(uncertainty=10.0), start)
+    start = model.replace(vs=table["vs"] * 1.02)
+    fit = surface.invert_dispersion(d.assign(uncertainty=10.0), start).fit
     # (three periods of the fundamental mode and one of the next, of each type)
     assert len(d) == 8
     pd.testing.assert_frame_equal(fit[d.columns], d)
 
 
-def test_sensitivity_predicts_a_change_of_the_model(model):
+def test_sensitivity_predicts_a_change_of_the_model(model, table):
     s = surface.sensitivity(model, PERIODS, wave="love")
     d = surface.dispersion(model, PERIODS, wave="love")
     # a row per layer of each row of the velocities
     pd.testing.assert_frame_equal(
-        s[s["depth"] == 0.0][d.columns].reset_index(drop=True), d
+        s[s["depth_min"] == 0.0][d.columns].reset_index(drop=True), d
     )
-    assert s["depth"].tolist() == model["depth"].tolist() * 6
-    faster = model.assign(vs=model.vs * 1.001)
+    assert s["depth_min"].tolist() == table["depth_min"].tolist() * 6
+    faster = model.replace(vs=table.vs * 1.001)
     new = surface.dispersion(faster, PERIODS, wave="love")
     for of in ("phase", "group"):
         change = by_mode(new, of) - by_mode(d, of)
-        slopes = by_mode(s, of, "dvelocity_dvs").loc[0].unstack("depth")
-        predicted = (slopes * 0.001 * model.set_index("depth")["vs"]).sum(axis=1)
+        slopes = by_mode(s, of, "dvelocity_dvs").loc[0].unstack("depth_min")
+        predicted = (slopes * 0.001 * table.set_index("depth_min")["vs"]).sum(axis=1)
         np.testing.assert_allclose(predicted, change.loc[0], rtol=5e-3)
 
 
 def test_models_as_tables_and_files(model, table, tmp_path):
     want = surface.dispersion(model, PERIODS)
-    sio.write_velocity_model(model, tmp_path / "model.csv")
-    sio.write_velocity_model(model, tmp_path / "model.parquet")
-    layers_dataset(model).to_netcdf(tmp_path / "old.nc", engine="scipy")
-    for name in ("model.csv", "model.parquet", "old.nc"):
+    for name in ("model.csv", "model.parquet"):
+        sio.write_velocity_model(model, tmp_path / name)
         pd.testing.assert_frame_equal(
             surface.dispersion(tmp_path / name, PERIODS), want, check_exact=True
         )
@@ -108,8 +105,9 @@ def test_models_as_tables_and_files(model, table, tmp_path):
 
 
 def test_water_is_a_first_layer_without_s_waves(table):
-    water = pd.DataFrame({"depth": [0.0], "vp": 1500.0, "vs": 0.0, "density": 1030.0})
-    ocean = pd.concat([water, table.assign(depth=table["depth"] + 4000.0)])
+    water = {"depth_min": [0.0], "vp": 1500.0, "vs": 0.0, "density": 1030.0}
+    below = table.assign(depth_min=table["depth_min"] + 4000.0)
+    ocean = pd.concat([pd.DataFrame(water), below])
     wet = surface.sensitivity(ocean, [10.0])
     dry = surface.dispersion(table, [10.0])
     # (the rows of the phase velocity and the first layer)
@@ -129,10 +127,10 @@ def test_a_spherical_earth_is_faster_at_long_periods(model):
 
 
 def test_bad_input_is_a_value_error(model, table):
-    bare = model.drop(columns="density")
+    bare = model.replace(density=None)
     buried = table.assign(vs=[3400.0, 0.0, 4500.0])
     cases = [
-        ("the density is missing", (bare, PERIODS), {}, "no density .*takes density="),
+        ("the density is missing", (bare, PERIODS), {}, "^seis.surface needs density"),
         ("a period of 0", (table, [1.0, 0.0]), {}, r"periods\[1\]: must be finite"),
         ("too short a period", (table, [1e-6]), {}, "too short for the thickness"),
         ("a negative count", (table, PERIODS), {"n_modes": -1}, "n_modes"),
@@ -140,34 +138,27 @@ def test_bad_input_is_a_value_error(model, table):
         ("another wave", (table, PERIODS), {"wave": "P"}, "'rayleigh' or 'love'"),
         ("no wave", (table, PERIODS), {"wave": None}, "'rayleigh' or 'love', got None"),
         ("periods in rows", (table, [[1.0], [2.0]]), {}, "periods"),
-        ("a buried ocean", (buried, PERIODS), {}, r"vs\[1\]: must be positive"),
+        ("a buried ocean", (buried, PERIODS), {}, "takes a fluid only on top"),
     ]  # fmt: skip
     for case, args, keywords, message in cases:
         for function in (surface.dispersion, surface.sensitivity):
             with pytest.raises(ValueError, match=message):
                 function(*args, **keywords)
                 pytest.fail(case)
-    nodes = [0.0, 1000.0]
-    grid = velocity.layered_to_grid(model, nodes, nodes, nodes, "SIMPLE 35 -117 0")
-    with pytest.raises(ValueError, match="1D velocity models only"):
-        surface.dispersion(grid, PERIODS)
-    with pytest.raises(TypeError, match=r"layered_model\(\)"):
-        surface.dispersion(layers_dataset(model), PERIODS)
-    with pytest.raises(TypeError, match="not list"):
+    with pytest.raises(TypeError, match="got list"):
         surface.dispersion([1.0, 2.0], PERIODS)
     with pytest.raises(ValueError, match="wave: expected a str"):
         _surface.check_params(wave=3)
 
 
 def test_too_many_layers():
-    n = 10_001
-    layers = {"depth": np.arange(n), "vp": 6000.0, "vs": 3500.0, "density": 2700.0}
+    layers = LayeredModel(depth_min=np.arange(10_001), vp=6e3, vs=3.5e3, density=2.7e3)
     with pytest.raises(ValueError, match="must be at most 10000, got 10001"):
-        surface.dispersion(pd.DataFrame(layers), [1.0])
+        surface.dispersion(layers, [1.0])
 
 
 def test_outputs_are_the_arrays_of_rust(table):
-    columns = [table[c].to_numpy() for c in ("depth", "vp", "vs", "density")]
+    columns = [table[c].to_numpy() for c in ("depth_min", "vp", "vs", "density")]
     out = _surface.sensitivity(*columns, np.array(PERIODS), n_modes=2)
     for name, values in out.items():
         assert values.flags.owndata is False and values.base is not None, name
@@ -185,10 +176,9 @@ def test_outputs_are_the_arrays_of_rust(table):
 def test_runs_on_the_seis_pool():
     assert_runs_on_seis_pool(
         "import numpy as np\n"
-        "from seis import surface\n"
-        "from seis.core import velocity\n"
-        "model = velocity.layered_model([0.0, 9e3], [5e3, 8e3], [2.9e3, 4.5e3],"
-        " density=[2.8e3] * 2)\n"
+        "from seis import LayeredModel, surface\n"
+        "model = LayeredModel(depth_min=[0.0, 9e3], vp=[5e3, 8e3], vs=[2.9e3, 4.5e3],"
+        " density=2.8e3)\n"
         "surface.sensitivity(model, np.linspace(0.5, 60.0, 500))\n"
     )
 

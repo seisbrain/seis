@@ -91,9 +91,9 @@ class Source:
         Examples
         --------
         ```python
-        from seis import greens
+        from seis import synthetic
 
-        src = greens.source(0.0, 0.0, 5000.0, "2020-01-01", moment_tensor=[1e15] * 6)
+        src = synthetic.source(0.0, 0.0, 5000.0, "2020-01-01", moment_tensor=[1e15] * 6)
         deeper = src.replace(depth=8000.0)
         ```
         """
@@ -146,7 +146,7 @@ def source(
     sampling_rate: float | None = None,
 ) -> Source:
     """
-    Build a point source for `seis.greens.seismograms()`.
+    Build a point source for `seis.synthetic.seismograms()`.
 
     Parameters
     ----------
@@ -195,9 +195,9 @@ def source(
     Examples
     --------
     ```python
-    from seis import greens
+    from seis import synthetic
 
-    src = greens.source(
+    src = synthetic.source(
         35.0, -117.0, 8000.0, "2020-01-01",
         moment_tensor=[1e15, -1e15, 0.0, 0.0, 0.0, 0.0],
         source_time_function="triangle", duration=1.0,

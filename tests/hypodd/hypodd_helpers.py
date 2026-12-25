@@ -73,7 +73,8 @@ def assert_same(a, b) -> None:
 
 def layers(model) -> tuple[np.ndarray, ...]:
     """The binding's arrays of a model whose top is at 0."""
-    return tuple(model[k].to_numpy(np.float64) for k in ("depth", "vp", "vs"))
+    model = model.to_frame()
+    return tuple(model[k].to_numpy() for k in ("depth_min", "vp", "vs"))
 
 
 def pick_times(events, stations, picks, **kw) -> dict:
@@ -235,7 +236,7 @@ def write_hypodd_files(
     }
     io.write_hypodd_inp(
         files,
-        model.assign(depth=model["depth"] + top_shift),
+        model.replace(depth_min=layers(model)[0] + top_shift),
         directory / "hypoDD.inp",
         data=data,
         **params,
@@ -269,8 +270,10 @@ def file_arrays(directory) -> dict:
             k: stations[k].to_numpy() for k in ("latitude", "longitude", "elevation")
         },
         **{
-            f"model_{k}": inp["velocity_model"][column].to_numpy(np.float64)
-            for k, column in (("top", "depth"), ("vp", "vp"), ("vs", "vs"))
+            f"model_{k}": values
+            for k, values in zip(
+                ("top", "vp", "vs"), layers(inp["velocity_model"]), strict=True
+            )
         },
         catalog_dt={
             **rows(ct),

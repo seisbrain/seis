@@ -43,10 +43,10 @@ Kinds (`seis.io.formats()`): `seis.io.read_events()` reads the phase files
 (``hash.fpfit_phase``, ``hash.scedc_phase``) as event tables with their
 picks and rays, `seis.io.read_stations()` the station files
 (``hash.stations``, ``hash.stations_5char``) as channel tables and
-`seis.io.read_velocity_model()` a velocity file (``hash.velocity``, with
-``vp_vs_ratio`` and ``gradient_step``) as a 1D model, each by its name in
-``file_format``. The amplitude, correction and reversal files are no kind of
-their own and are read only here.
+`seis.io.read_velocity_model()` a velocity file (``hash.velocity``) as a
+`seis.GradientModel` of its P velocities, each by its name in ``file_format``. The
+amplitude, correction and reversal files are no kind of their own and are read only
+here.
 """
 
 from __future__ import annotations
@@ -57,8 +57,8 @@ import pandas as pd
 from seis._seis import hash as _hash
 from seis.core import tables as T
 from seis.core._schema import EventsAndPicks
+from seis.core.earth import GradientModel
 from seis.core.geo import metres_to_degrees
-from seis.core.velocity import layered_model_from_profile
 from seis.io._format import Format
 from seis.io._source import Source, open_source
 
@@ -451,9 +451,7 @@ def read_velocity(path=None, *, text=None) -> pd.DataFrame:
     pandas.DataFrame
         ``depth`` and ``vp``: the points of a profile between which HASH
         interpolates (an interface is two points at one depth).
-        `seis.io.read_velocity_model()` (with ``vp_vs_ratio`` and
-        ``gradient_step``) gives a 1D model
-        of constant layers.
+        `seis.io.read_velocity_model()` makes a model of them.
 
     Raises
     ------
@@ -573,33 +571,10 @@ def _read_stations(parser):
     return read
 
 
-def _read_velocity(
-    src: Source, kind: str, vp_vs_ratio=None, gradient_step=None
-) -> pd.DataFrame:
-    if vp_vs_ratio is None:
-        raise ValueError(
-            f"{src.name}: a HASH velocity file holds P velocities, linear between "
-            "its points: add vp_vs_ratio=1.75 (S = P / vp_vs_ratio) and "
-            "gradient_step=250.0, the largest thickness (m) of the layers to cut "
-            "them into, to the call of seis.io.read_velocity_model()"
-        )
+def _read_velocity(src: Source, kind: str) -> GradientModel:
     d = _parse(_hash.parse_velocity, src)
-    try:
-        ratio = float(vp_vs_ratio)
-    except (TypeError, ValueError):
-        raise ValueError(
-            f"{src.name}: vp_vs_ratio must be a number, got {vp_vs_ratio!r}"
-        ) from None
-    try:
-        return layered_model_from_profile(
-            d["depth"],
-            d["vp"],
-            d["vp"] / ratio,
-            gradient_step=gradient_step,
-            name="hash",
-        )
-    except ValueError as e:
-        raise ValueError(f"{src.name}: {e}") from e
+    with src.named():
+        return GradientModel(depth=d["depth"], vp=d["vp"])
 
 
 #: The HASH formats of `seis.io`'s kind-level readers.
@@ -635,11 +610,9 @@ _FORMATS = (
     ),
     Format(
         name="hash.velocity",
-        description="HASH velocity profile, depth and P velocity (vz.socal; "
-        "needs vp_vs_ratio and gradient_step)",
+        description="HASH velocity file (points of depth and P velocity, vz.socal)",
         reads=("velocity_model",),
         writes=(),
         read=_read_velocity,
-        read_options=("vp_vs_ratio", "gradient_step"),
     ),
 )

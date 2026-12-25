@@ -11,6 +11,8 @@ namespaces, by task (with the alias the documentation imports them as):
   dimensions, of networks and of distributed acoustic sensing (DAS), with
   DASCore's names.
 - ``seis.read_inventory`` and ``seis.Inventory``: station metadata.
+- ``seis.LayeredModel``, ``seis.GradientModel``, ``seis.SectionModel`` (with
+  ``seis.Body``) and ``seis.GridModel``: earth models, which every program takes.
 - `seis.waveform` (``wf``): cross-correlation, alignment, rotation, and
   stacks of noise correlations.
 - `seis.dvv` (``dvv``): velocity changes (dv/v) from repeating earthquakes and
@@ -40,13 +42,12 @@ namespaces, by task (with the alias the documentation imports them as):
 - `seis.surface` (``surface``): dispersion of surface waves in layered
   models and its partial derivatives, curves measured from earthquakes and
   from noise, and S velocities from them.
-- `seis.core`: event and station tables, velocity models, grids and
+- `seis.core`: event and station tables, earth models, grids and
   projections shared by every task.
-- `seis.greens` (``greens``): Green's-function stores and synthetic
-  seismograms, with the engines `seis.greens.wholespace`,
-  `seis.greens.qseis` and `seis.greens.hspec96`.
-- `seis.simulate` (``simulate``): simulations of waves in the ground, with
-  `seis.simulate.specfem2d`.
+- `seis.synthetic` (``synthetic``): synthetic seismograms, from stores of
+  Green's functions with the engines `seis.synthetic.wholespace`,
+  `seis.synthetic.qseis` and `seis.synthetic.hspec96`, and simulations of waves in
+  a section of the ground with `seis.synthetic.specfem2d` (``sf2``).
 - `seis.viz` (``viz``): pictures of catalogs, records, dispersion and
   instrument responses, with matplotlib.
 - `seis.examples`: example datasets with known truth.
@@ -68,6 +69,11 @@ if TYPE_CHECKING:  # the lazy names below, for type checkers
     from seis._patch import Spool as Spool
     from seis._patch import get_coord as get_coord
     from seis._patch import spool as spool
+    from seis.core.earth import Body as Body
+    from seis.core.earth import GradientModel as GradientModel
+    from seis.core.earth import GridModel as GridModel
+    from seis.core.earth import LayeredModel as LayeredModel
+    from seis.core.earth import SectionModel as SectionModel
     from seis.inventory import Inventory as Inventory
     from seis.inventory import read_inventory as read_inventory
 
@@ -87,14 +93,13 @@ __getattr__, __dir__ = _lazy.attributes(
         "dvv",
         "examples",
         "exceptions",
-        "greens",
         "inventory",
         "io",
         "locate",
         "pick",
-        "simulate",
         "source",
         "surface",
+        "synthetic",
         "taup",
         "test",
         "viz",
@@ -107,6 +112,11 @@ __getattr__, __dir__ = _lazy.attributes(
         "Spool": "seis._patch",
         "get_coord": "seis._patch",
         "spool": "seis._patch",
+        "Body": "seis.core.earth",
+        "GradientModel": "seis.core.earth",
+        "GridModel": "seis.core.earth",
+        "LayeredModel": "seis.core.earth",
+        "SectionModel": "seis.core.earth",
         "Inventory": "seis.inventory",
         "read_inventory": "seis.inventory",
     },
@@ -116,9 +126,14 @@ __getattr__, __dir__ = _lazy.attributes(
 __cite__ = ("seis",)
 
 __all__ = [
+    "Body",
     "Coord",
+    "GradientModel",
+    "GridModel",
     "Inventory",
+    "LayeredModel",
     "Patch",
+    "SectionModel",
     "Spool",
     "__version__",
     "get_coord",

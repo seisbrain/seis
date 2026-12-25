@@ -8,10 +8,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from seis import Patch, Spool
+from seis import GridModel, LayeredModel, Patch
 from seis.core.grid import make_grid
 from seis.core.proj import Projection
-from seis.core.velocity import layered_model, velocity_grid
 
 #: Whether the optional ``seis[io]`` extra is installed.
 HAS_HDF5 = all(importlib.util.find_spec(m) for m in ("h5netcdf", "h5py"))
@@ -63,9 +62,11 @@ def differential_times() -> pd.DataFrame:
     )
 
 
-def model_1d() -> pd.DataFrame:
-    return layered_model(
-        [0.0, 5500.0, 32000.0], [5800.0, 6300.0, 8100.0], [3360.0, 3600.0, 4700.0]
+def model_1d() -> LayeredModel:
+    return LayeredModel(
+        depth_min=[0.0, 5500.0, 32000.0],
+        vp=[5800.0, 6300.0, 8100.0],
+        vs=[3360.0, 3600.0, 4700.0],
     )
 
 
@@ -73,15 +74,15 @@ def projection() -> Projection:
     return Projection.from_trans("SIMPLE 35.0 -117.0 0.0")
 
 
-def model_3d() -> Spool:
+def model_3d() -> GridModel:
     vp = np.linspace(5000.0, 7000.0, 2 * 3 * 4).reshape(2, 3, 4)
-    return velocity_grid(
-        vp,
-        vp / 1.75,
+    return GridModel(
         x=[0.0, 2000.0],
         y=[-1000.0, 1000.0, 3000.0],
         depth=[0.0, 1000.0, 2000.0, 3000.0],
         projection=projection(),
+        vp=vp,
+        vs=vp / 1.75,
     )
 
 

@@ -12,15 +12,14 @@ from hypothesis import strategies as st
 from obspy.geodetics import gps2dist_azimuth
 from seis._seis import nonlinloc as _nll
 
-from seis import Spool
+from seis import LayeredModel, Spool
 from seis.core import grid as G
 from seis.core.proj import Projection
-from seis.core.velocity import layered_model
 from seis.locate.nonlinloc import travel_time_grids
 from seis.locate.nonlinloc.core import _grid_inputs, _grid_pairs, _search_inputs
 
 VP = np.array([5000.0, 6000.0, 6800.0])
-MODEL = layered_model([0.0, 5000.0, 20000.0], VP, VP / 1.75)
+MODEL = LayeredModel(depth_min=[0.0, 5000.0, 20000.0], vp=VP, vs=VP / 1.75)
 PROJECTION = Projection.from_trans("AZIMUTHAL_EQUIDIST WGS-84 40.0 -120.0 0.0")
 #: Search grid ``(shape, origin, spacing)`` around the stations (m).
 SEARCH = ([21, 21, 13], [-10000.0, -10000.0, -1000.0], [1000.0, 1000.0, 1000.0])

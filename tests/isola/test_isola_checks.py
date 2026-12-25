@@ -23,7 +23,7 @@ from isola_helpers import (
 )
 from shared import restated
 
-from seis import greens
+from seis import synthetic
 from seis.core import tables as T
 from seis.source import isola
 from seis.source.isola import core
@@ -380,7 +380,7 @@ def test_the_first_sensor_by_its_codes():
 
 def test_a_store_that_does_not_reach_the_band():
     """The error says what to compute."""
-    store = greens.wholespace.compute(
+    store = synthetic.wholespace.compute(
         velocity_p=6000.0,
         velocity_s=3500.0,
         density=2700.0,
@@ -397,7 +397,7 @@ def test_a_store_that_does_not_reach_the_band():
 def test_the_band_is_checked_against_the_records():
     """Whatever the store holds: a band above their Nyquist frequency would
     become a high-pass."""
-    store = greens.wholespace.compute(
+    store = synthetic.wholespace.compute(
         velocity_p=6000.0,
         velocity_s=3500.0,
         density=2700.0,
@@ -415,7 +415,7 @@ def test_a_store_that_ends_before_the_window(duration, enough):
     """It must hold the slowest S wave of its model: to the farthest station, at
     59 km, 60 km / 2900 m/s after the origin time, 11 s after P. Both end long
     before the window does."""
-    store = greens.hspec96.compute(
+    store = synthetic.hspec96.compute(
         MODEL,
         source_depths=[8000.0],
         distances=np.arange(30e3, 62e3, 1e3),
@@ -437,8 +437,18 @@ def test_a_store_that_ends_before_the_window(duration, enough):
 
 def test_a_density_in_g_cm3_is_refused():
     """(It gave Mw 1.99 instead of 3.99.)"""
-    model = MODEL.assign(density=MODEL["density"] / 1000)
-    with pytest.raises(ValueError, match=r"density: must be in kg/m³ .*at most 3\.3"):
+    table = MODEL.to_frame()
+    model = table.assign(density=table["density"] / 1000)
+    with pytest.raises(
+        ValueError, match=r"density: must be in kg/m³, got at most 3\.3"
+    ):
         isola.moment_tensors(
             event_tables(), STATIONS, model, dataset().stream, **quick()
         )
+
+
+def test_a_store_without_its_model():
+    """The times of the first waves are computed with it."""
+    bare = synthetic.Store(dataset().store, engine="x")
+    with pytest.raises(ValueError, match=r"^store: must have its velocity_model"):
+        run(dataset().stream, store=bare)

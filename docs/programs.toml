@@ -411,8 +411,8 @@ benchmarks = ["etas"]
 name = "Green's functions, whole space"
 does = "stores of Green's functions and synthetic seismograms"
 task = "Synthetics"
-package = "seis.greens"
-import = "from seis import greens"
+package = "seis.synthetic"
+import = "from seis import synthetic"
 functions = ["seismograms", "wholespace.compute"]
 crates = ["seis-greens"]
 about = "greens"
@@ -425,10 +425,10 @@ benchmarks = []
 
 [qseis]
 name = "QSEIS"
-does = "`greens.qseis`, the reflectivity method for layered models"
+does = "`synthetic.qseis`, the reflectivity method for layered models"
 task = "Synthetics"
-package = "seis.greens.qseis"
-import = "from seis import greens"
+package = "seis.synthetic.qseis"
+import = "from seis import synthetic"
 functions = ["compute"]
 crates = ["seis-qseis"]
 about = "qseis"
@@ -441,10 +441,10 @@ benchmarks = []
 
 [hspec96]
 name = "hspec96"
-does = "`greens.hspec96`, wavenumber integration for layered models"
+does = "`synthetic.hspec96`, wavenumber integration for layered models"
 task = "Synthetics"
-package = "seis.greens.hspec96"
-import = "from seis import greens"
+package = "seis.synthetic.hspec96"
+import = "from seis import synthetic"
 functions = ["compute"]
 crates = ["seis-hspec96"]
 about = "hspec96"
@@ -459,9 +459,9 @@ benchmarks = []
 name = "SPECFEM2D"
 does = "waves in a vertical section through layered ground, by spectral elements"
 task = "Synthetics"
-package = "seis.simulate.specfem2d"
-import = "import seis.simulate.specfem2d as sf2"
-functions = ["section", "body", "mesh", "source", "cable", "simulate"]
+package = "seis.synthetic.specfem2d"
+import = "import seis.synthetic.specfem2d as sf2"
+functions = ["mesh", "source", "cable", "simulate"]
 crates = ["seis-specfem2d"]
 about = "specfem2d"
 original = "SPECFEM2D 8.1.0 (Komatitsch, Tromp and others)"
@@ -473,11 +473,11 @@ benchmarks = ["specfem2d"]
 
 [viz]
 name = "Pictures"
-does = "maps, sections, records, magnitude-frequency plots, dispersion, responses, stereonets, trial depths and spectra, with matplotlib"
+does = "maps, sections, records, magnitude-frequency plots, earth models, dispersion, responses, stereonets, trial depths and spectra, with matplotlib"
 task = "Pictures"
 package = "seis.viz"
 import = "from seis import viz"
-functions = ["map_events", "section", "records", "magnitude_frequency", "dispersion", "response", "stereonet", "source_depth", "spectra"]
+functions = ["map_events", "section", "records", "magnitude_frequency", "velocity_model", "dispersion", "response", "stereonet", "source_depth", "spectra"]
 crates = []
 about = ""
 original = ""

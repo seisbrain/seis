@@ -1,13 +1,10 @@
 """
-Write the files of the tests that xarray wrote: ``tests/io/data`` and
-``tests/greens/data``.
+Write the files of the tests that xarray wrote: ``tests/io/data``.
 
     python scripts/xarray_test_files.py [folder of the repository]
 
-The grids and models are written with xarray alone, in the layout seis has
-used since its first NetCDF files. The Green's-function store is what
-``write_greens`` writes, through xarray until the commit that added this
-script: with the seis of a later commit the script writes seis's own.
+They are written with xarray alone, in the layout seis has used since its first
+NetCDF files.
 """
 
 from __future__ import annotations
@@ -93,12 +90,8 @@ def pack(folder: Path, dest: Path) -> None:
 
 
 def main(root: Path) -> None:
-    from seis import greens
-    from seis import io as sio
-
     data = root / "tests/io/data"
     data.mkdir(exist_ok=True)
-    (root / "tests/greens/data").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         for name, ds in files().items():
             encoding = {v: {"_FillValue": None} for v in ds.variables}
@@ -107,19 +100,6 @@ def main(root: Path) -> None:
             store = Path(tmp) / f"{name}.zarr"
             ds.to_zarr(store, consolidated=False, encoding=encoding)
             pack(store, data / f"{name}_zarr.zip")
-        # The store of `greens_helpers.small_store()` with these arguments.
-        store = greens.wholespace.compute(
-            velocity_p=6000.0,
-            velocity_s=3464.0,
-            density=2700.0,
-            source_depths=[3000.0, 4000.0],
-            distances=[0.0, 1000.0, 2000.0],
-            sampling_rate=[(0.0, 50.0), (1500.0, 25.0)],
-            components=["ZEX", "REX"],
-            duration=1.0,
-        )
-        sio.write_greens(store, Path(tmp) / "store.zarr")
-        pack(Path(tmp) / "store.zarr", root / "tests/greens/data/store_zarr.zip")
 
 
 if __name__ == "__main__":

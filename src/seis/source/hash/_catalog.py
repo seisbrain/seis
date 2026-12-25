@@ -8,20 +8,19 @@ the same way. Both work on the shared event tables
 from __future__ import annotations
 
 import math
-import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
 
-from seis._patch import Spool
 from seis._seis import common
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import code_text, floats, require_columns
 from seis.core._keys import id_string
 from seis.core._uncertainty import standard_deviation
+from seis.core.earth import GradientModel, LayeredModel, model_for
 from seis.core.geo import degrees_to_metres, gps2dist_azimuth
 from seis.core.select import (
     _reference_arrivals,
@@ -33,34 +32,17 @@ from seis.core.select import (
     usable_origins,
 )
 from seis.core.stations import StationsLike, receiver_elevation
-from seis.core.velocity import _checked_1d
 from seis.warnings import DataSkippedWarning, MissingStationWarning
 
 PROGRAM = "hash"
 
 
-#: What to do instead of giving HASH a 3D velocity model.
-THREE_D_ALTERNATIVE = (
-    "locate with seis.locate.nonlinloc.locate, which takes the 3D velocity_model and "
-    "gives takeoff angles, then pass the located catalog without stations and "
-    "velocity_model (HASH then uses the takeoff angles of its arrivals)"
-)
-
-
-def checked_model(model) -> pd.DataFrame:
-    """A 1D velocity model, a table or a path, checked; 3D models are
-    refused."""
-    return _checked_1d(model, "HASH", THREE_D_ALTERNATIVE)
-
-
-def models(velocity_model) -> list[pd.DataFrame]:
-    """The checked 1D velocity models of one, a table or a path
-    (`checked_model()`), or of a sequence of them."""
-    # (a mapping of columns is no list of models: refused below)
-    one = pd.DataFrame | Spool | Mapping | str | os.PathLike
-    if isinstance(velocity_model, one):
+def models(velocity_model) -> list[LayeredModel | GradientModel]:
+    """The models of a ``velocity_model``: one, in any form that
+    `seis.core.earth.to_model()` takes, or a list of them."""
+    if isinstance(velocity_model, str) or not isinstance(velocity_model, Sequence):
         velocity_model = [velocity_model]
-    out = [checked_model(model) for model in velocity_model]
+    out = [model_for("HASH", model) for model in velocity_model]
     if not out:
         raise ValueError("velocity_model: give at least one")
     return out

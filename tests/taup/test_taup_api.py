@@ -1,5 +1,5 @@
-"""The seis.taup API: catalogs, arrays, tables and grids, model inputs,
-model files and their seis.io formats, and warnings."""
+"""The seis.taup API: catalogs, arrays, tables and grids, model inputs, and
+warnings."""
 
 from __future__ import annotations
 
@@ -12,11 +12,11 @@ import numpy as np
 import pandas as pd
 import pytest
 import taup_helpers as th
-from shared import layers_dataset, node_grid, station_table
+from shared import node_grid, station_table
 
+import seis
 import seis.io as sio
 from seis import core, taup
-from seis.core import velocity
 from seis.taup import core as tcore
 from seis.warnings import (
     AdjustedWarning,
@@ -26,8 +26,16 @@ from seis.warnings import (
 
 R = 6371000.0
 DEG = R * math.pi / 180.0
-CRUST = velocity.layered_model(
-    [0.0, 20000.0, 35000.0], [5800.0, 6500.0, 8040.0], [3360.0, 3750.0, 4470.0]
+CRUST = seis.LayeredModel(
+    depth_min=[0.0, 20000.0, 35000.0],
+    vp=[5800.0, 6500.0, 8040.0],
+    vs=[3360.0, 3750.0, 4470.0],
+)
+#: A planet of two layers, without a name for the boundary.
+PLANET = seis.GradientModel(
+    depth=[0.0, 3000e3, 3000e3, R],
+    vp=[5000.0, 5000.0, 6000.0, 6000.0],
+    vs=[3000.0, 3000.0, 3500.0, 3500.0],
 )
 TVEL = """crust
 model
@@ -93,20 +101,6 @@ def test_skipped_phases_warn_once(synthetic):
     assert len(df) and "Pb" not in set(df["phase"])
 
 
-def _no_moho():
-    """A two-layer planet without a Moho discontinuity near 35 km."""
-    profile = pd.DataFrame(
-        {
-            "depth": [0.0, 3000e3, 3000e3, R],
-            "vp": [5000.0, 5000.0, 6000.0, 6000.0],
-            "vs": [3000.0, 3000.0, 3500.0, 3500.0],
-            "discontinuity": "",
-        }
-    )
-    profile.attrs["name"] = "two"
-    return profile
-
-
 def test_p_prime_p_prime_is_pkppkp():
     a = th.travel_times(0.0, 60 * DEG, phases="P'P'")
     b = th.travel_times(0.0, 60 * DEG, phases="PKPPKP")
@@ -118,22 +112,23 @@ def test_p_prime_p_prime_is_pkppkp():
 
 
 def test_model_inputs(tmp_path):
-    """Names in any case, files, profiles and layered models."""
+    """Names in any case, models, tables of layers and files, also compressed ones."""
     d = 25 * DEG
 
     def p_time(model):
         return th.travel_times(10000.0, d, phases="P", velocity_model=model)["time"][0]
 
     assert p_time("PREM") == p_time("prem") == p_time(str(_bundled("prem.nd")))
-    profile = taup.io.read_nd(_bundled("prem.nd"))
-    assert tcore._is_profile(profile) and not tcore._is_profile(CRUST)
-    assert p_time(profile) == p_time("prem")
+    assert p_time(sio.read_velocity_model(_bundled("prem.nd"))) == p_time("prem")
     path = tmp_path / "crust.tvel"
     path.write_text(TVEL)
     assert p_time(path) == pytest.approx(p_time(CRUST), abs=1e-9)
     csv = tmp_path / "crust.csv"
     sio.write_velocity_model(CRUST, csv)
-    assert p_time(str(csv)) == p_time(CRUST)
+    assert p_time(str(csv)) == p_time(CRUST) == p_time(CRUST.to_frame())
+    gz = tmp_path / "ak135.tvel.gz"
+    gz.write_bytes(gzip.compress(_bundled("ak135.tvel").read_bytes()))
+    assert p_time(gz) == p_time("ak135")
     with pytest.raises(TypeError, match="velocity_model"):
         p_time(42)
 
@@ -144,30 +139,28 @@ def _bundled(name):
     return Path(__file__).resolve().parents[2] / "crates" / "seis-taup" / "data" / name
 
 
-def test_layered_model(monkeypatch):
+def test_layers(monkeypatch):
     built = []
 
-    def build(name, depth, vp, vs, bounds):
-        built.append((depth.tolist(), vp.tolist(), vs.tolist(), bounds))
-        return real(name, depth, vp, vs, bounds)
+    def build(depth, vp, vs, bounds):
+        built.append((*(np.frombuffer(x).tolist() for x in (depth, vp, vs)), bounds))
+        return real(depth, vp, vs, bounds)
 
     real = tcore._build
     monkeypatch.setattr(tcore, "_build", build)
-    shifted = velocity.layered_model(
-        [0.0, 18000.0, 35000.0], [5800.0, 6500.0, 8040.0], [3360.0, 3750.0, 4470.0]
-    )
-    tcore._model(shifted)
-    depth, vp, _, bounds = built.pop()
-    assert depth == [0.0, 18000.0, 18000.0, 35000.0, 35000.0, R]
+    tcore._model(CRUST)
+    depth, vp, vs, bounds = built.pop()
+    assert depth == [0.0, 20000.0, 20000.0, 35000.0, 35000.0, R]
     assert vp == [5800.0, 5800.0, 6500.0, 6500.0, 8040.0, 8040.0]
-    assert bounds == [None, R, R]  # no Moho named, and no core
-    above = velocity.layered_model(
-        [-5000.0, -1000.0], [4000.0, 6000.0], [2000.0, 3500.0]
+    assert vs == [3360.0, 3360.0, 3750.0, 3750.0, 4470.0, 4470.0]
+    assert bounds == (None, R, R)  # no Moho named, and no core
+    above = seis.LayeredModel(
+        depth_min=[-5000.0, -1000.0], vp=[4000.0, 6000.0], vs=[2000.0, 3500.0]
     )
-    with pytest.raises(ValueError, match=r"5000 m above sea level.*datum=5000.0"):
+    with pytest.raises(ValueError, match=r"begins 5000 m above sea level.*=5000.0"):
         tcore._model(above)
     # what the error says to do: 1 km below sea level is 6 km below the top
-    shifted = above.assign(depth=above["depth"] + 5000.0)
+    shifted = above.replace(depth_min=[0.0, 4000.0])
     at = {"velocity_model": shifted, "receiver_depth": 5000.0}
     arrays = th.travel_times(6000.0, 20000.0, phases="p", **at)
     table = taup.travel_time_table(
@@ -197,25 +190,20 @@ def test_layered_model(monkeypatch):
         {"origins": source}, station, shifted, phases="p", datum=5000.0
     )
     assert rows["travel_time"].tolist() == pytest.approx(arrays["time"], abs=1e-6)
-    deep = velocity.layered_model([0.0, 7e6], [5000.0, 6000.0], [3000.0, 3500.0])
-    with pytest.raises(ValueError, match="centre"):
-        tcore._model(deep)
-    # a first layer below sea level reaches up to it (as velocity_at)
-    low = velocity.layered_model(
-        [1000.0, 20000.0, 35000.0], [5800.0, 6500.0, 8040.0], [3360.0, 3750.0, 4470.0]
-    )
-    a = th.travel_times(10000.0, 50 * DEG / 10, phases="P", velocity_model=low)
-    b = th.travel_times(10000.0, 50 * DEG / 10, phases="P", velocity_model=CRUST)
-    assert a["time"].tolist() == b["time"].tolist()
+    with pytest.raises(ValueError, match=r"begins at 7e\+06 m, below the centre"):
+        tcore._model(CRUST.replace(depth_min=[0.0, 20000.0, 7e6]))
+    # a first layer below sea level reaches up to it
+    low = CRUST.replace(depth_min=[1000.0, 20000.0, 35000.0])
+    assert tcore._model(low) is tcore._model(CRUST)
 
 
-def test_layered_models_have_no_core():
-    """Discontinuities below the Moho are not a core (found by review: a
-    PKP at 300 km and no S from 60 km)."""
-    m = velocity.layered_model(
-        [0.0, 20000.0, 35000.0, 50000.0],
-        [5800.0, 6500.0, 8000.0, 8100.0],
-        [3300.0, 3700.0, 4500.0, 4600.0],
+def test_layers_have_no_core():
+    """Boundaries below the Moho are not a core (found by review: a PKP at 300 km
+    and no S from 60 km)."""
+    m = seis.LayeredModel(
+        depth_min=[0.0, 20000.0, 35000.0, 50000.0],
+        vp=[5800.0, 6500.0, 8000.0, 8100.0],
+        vs=[3300.0, 3700.0, 4500.0, 4600.0],
     )
     r = th.travel_times(
         60000.0, [0.0, 1000.0, 300000.0], phases=["ttall"], velocity_model=m
@@ -227,81 +215,41 @@ def test_layered_models_have_no_core():
         assert {"p", "s"} <= set(mine) or {"P", "S"} <= set(mine), mine
 
 
-def test_profile_checks():
-    good = _no_moho()
-    assert tcore._is_profile(good) and not tcore._is_profile(CRUST)
-    with pytest.raises(ValueError, match=r"needs the columns \['vs'\]"):
-        tcore._model(good.drop(columns="vs"))
-    with pytest.raises(ValueError, match="real numbers"):
-        tcore._model(good.assign(vp=["a", "b", "c", "d"]))
-    with pytest.raises(ValueError):
-        tcore._model(good.assign(vp=[5000.0, 5000.0, -1.0, 6000.0]))
-    with pytest.raises(ValueError, match=r"in m/s .*, got at most .*\(km/s\?\)"):
-        tcore._model(good.assign(vp=good["vp"] / 1e3, vs=good["vs"] / 1e3))
-    # the binding, not the radius check, refuses depths that are not finite
-    with pytest.raises(ValueError, match=r"(?i)depth") as e:
-        tcore._model(good.assign(depth=[0.0, np.nan, 3000e3, R]))
-    assert "radius" not in str(e.value)
-    with pytest.raises(ValueError, match="moho, cmb, iocb or empty, not 'crust'"):
-        tcore._model(good.assign(discontinuity=["", "crust", "", ""]))
-    with pytest.raises(ValueError, match="moho is at two depths"):
-        tcore._model(good.assign(discontinuity=["moho", "moho", "", ""]))
-    # a Dataset, as models were
-    with pytest.raises(TypeError, match=r"seis\.core\.velocity\.layered_model"):
-        tcore._model(layers_dataset(CRUST))
+def test_a_model_is_built_once():
+    built = tcore._model(PLANET)
+    assert tcore._model(seis.GradientModel(**PLANET.to_frame())) is built
+    assert tcore._model(PLANET.replace(vp=7000.0)) is not built
 
 
-def test_model_cache_evicts_and_reuses():
-    """The cache keeps the last used models (LRU), by content."""
-    tcore._CACHE.clear()
-
-    def named(k):
-        profile = _no_moho()
-        profile.attrs["name"] = f"m{k}"
-        return profile
-
-    oldest = tcore._model(named(0))
-    for k in range(1, tcore._CACHE_SIZE):
-        tcore._model(named(k))
-    # using the oldest keeps it; the next new model evicts m1 instead
-    assert tcore._model(named(0)) is oldest
-    tcore._model(named(tcore._CACHE_SIZE))
-    assert len(tcore._CACHE) == tcore._CACHE_SIZE
-    assert tcore._model(named(0)) is oldest
-    second = tcore._model(named(1))
-    assert tcore._model(named(1)) is second
-    # other velocities are another model
-    faster = named(1).assign(vp=named(1).vp * 1.1)
-    assert tcore._model(faster) is not second
-
-
-def test_model_with_named_discontinuities():
-    m = tcore._model(_no_moho().assign(discontinuity=["", "moho cmb", "", ""]))
+def test_a_planet_with_named_boundaries(tmp_path):
+    m = tcore._model(PLANET.replace(discontinuity=["", "moho cmb", "", ""]))
     # (a reflection from the top of the Moho)
     moho = m.pierce_points(
         np.zeros(1), np.full(1, 1e6), np.zeros(1), ["PvmP"], np.empty(0)
     )
     assert moho["point_depth"].tolist() == [0.0, 3000e3, 0.0]
-    assert m.name == "two" and m.radius == R
-    # both points of a depth may name it, and an empty cell of a file is NaN
-    named = [None, "moho", "moho cmb", np.nan]
-    again = tcore._model(_no_moho().assign(discontinuity=named))
-    assert again is m
+    assert m.radius == R
+    # both points of a depth may name it
+    both = PLANET.replace(discontinuity=["", "moho", "moho cmb", ""])
+    assert tcore._model(both) is m
+    # as a table it goes through a CSV file, where an empty cell is NaN
+    table = sio.read_velocity_model(_bundled("prem.nd")).to_frame()
+    named = table[table["discontinuity"] != ""]
+    assert named["discontinuity"].tolist() == ["moho", "cmb", "iocb"]
+    assert named["depth"].tolist() == [24400.0, 2891000.0, 5149500.0]
+    table.to_csv(tmp_path / "prem.csv", index=False)
+    back = seis.GradientModel(**pd.read_csv(tmp_path / "prem.csv"))
+    assert tcore._model(back) is tcore._model(_bundled("prem.nd"))
 
 
-def test_a_profile_is_a_table(tmp_path):
-    """It can be changed, and kept as any table."""
-    profile = taup.io.read_nd(_bundled("prem.nd"))
-    profile.to_csv(tmp_path / "prem.csv", index=False)
-    back = pd.read_csv(tmp_path / "prem.csv")
-    want = th.travel_times(1e4, 5e6, phases="PcP", velocity_model=profile)
-    got = th.travel_times(1e4, 5e6, phases="PcP", velocity_model=back)
-    assert got["time"].tolist() == want["time"].tolist() and len(want["time"]) == 1
-    # no name at all: an empty column read back is one of NaN
-    back = back.assign(discontinuity=np.nan)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        assert tcore._model(back).radius == R
+def test_a_fluid():
+    """Below the surface a layer may be one. S crosses it as P, as TauP has it."""
+    chamber = seis.LayeredModel(
+        depth_min=[0.0, 5000.0, 6000.0], vp=[5000.0, 2500.0, 6000.0], vs=[2900, 0, 3500]
+    )
+    found = th.travel_times(9000.0, 0.0, phases=["p", "s"], velocity_model=chamber)
+    up = [1.0 + 0.4 + 0.5, 5000 / 2900 + 0.4 + 3000 / 3500]
+    assert found["time"].tolist() == pytest.approx(up, rel=1e-6)
 
 
 # ---------------------------------------------------------------- catalogs
@@ -414,7 +362,7 @@ def test_sources_above_the_ground_warn_once(synthetic):
 
 def test_travel_times_receivers_below_and_above(synthetic):
     """The model hangs at each station's ground by default, or at ``datum``
-    (as in seis.greens): a source's model depth is ``depth + datum``, a
+    (as in seis.synthetic): a source's model depth is ``depth + datum``, a
     receiver's ``datum - elevation`` (found by review: stations above sea
     level were moved down to it without a word)."""
     chans = core.channel_table(synthetic.inventory)
@@ -512,7 +460,7 @@ def test_a_slower_layer_below_the_source():
     vp = [5000.0, 6200.0, 5500.0, 6600.0, 8000.0]
     vs = [2900.0, 3600.0, 3150.0, 3800.0, 4600.0]
     table = taup.travel_time_table(
-        velocity.layered_model(tops, vp, vs),
+        seis.LayeredModel(depth_min=tops, vp=vp, vs=vs),
         grid_spacing=750.0,
         distance_max=165000.0,
         depth_max=6750.0,
@@ -677,24 +625,16 @@ def test_phase_names_must_end_at_the_receiver():
             th.travel_times(0.0, 10 * DEG, phases=[name])
 
 
-def test_small_planets_and_the_antipode(tmp_path, synthetic):
-    """A crustal .nd read as a TauP profile is refused (found by review: a
-    planet of 60 km, P at 300 km in 12 s), and so is a table past the
-    antipode."""
+def test_a_crust_and_the_antipode(tmp_path, synthetic):
+    """A crust with gradients is no planet (found by review: one of 60 km, with P at
+    300 km in 12 s), and no table goes past the antipode."""
     crust = tmp_path / "crust.nd"
     crust.write_text("0 5.8 3.3\n20 5.8 3.3\n20 6.5 3.75\n35 6.5 3.75\n60 8 4.5\n")
-    with pytest.raises(ValueError, match=r"radius 60000 m.*read_velocity_model"):
+    with pytest.raises(ValueError, match=r"60000 m: give seis\..*\(path\).to_layers\("):
         taup.travel_time_table(crust)
-    layered = sio.read_velocity_model(crust, gradient_step=1000.0)
+    layered = sio.read_velocity_model(crust).to_layers(step=1000.0)
     t = taup.travel_time_table(layered, distance_max=300000.0, depth_max=10000.0)
     assert node_grid(t, "P").loc[300000.0, 0.0] > 40.0
-    profile = taup.io.read_nd(crust)
-    profile.attrs["radius"] = 1.0
-    with pytest.raises(ValueError, match="radius attr"):
-        th.travel_times(0.0, 1000.0, phases="P", velocity_model=profile)
-    profile.attrs["radius"] = 60000.0
-    small = th.travel_times(0.0, 1000.0, phases="P", velocity_model=profile)
-    assert len(small["time"]) and np.isfinite(small["time"]).all()
     with pytest.raises(ValueError, match="past the antipode"):
         taup.travel_time_table(distance_max=math.pi * R + 1.0)
     # (the last node, the first at or beyond distance_max, counts)
@@ -720,31 +660,6 @@ def test_unknown_model_names():
         th.travel_times(0.0, 1000.0, phases="P", velocity_model="models/iasp92")
 
 
-# ---------------------------------------------------------------- files
-
-
-def test_read_nd_and_tvel(tmp_path):
-    p = taup.io.read_nd(_bundled("prem.nd"))
-    assert p.attrs == {"name": "prem"}
-    columns = ["depth", "vp", "vs", "density", "qp", "qs", "discontinuity"]
-    assert list(p.columns) == columns and p.density[0] == 2600.0
-    named = p[p.discontinuity != ""]
-    assert named.discontinuity.tolist() == ["moho", "cmb", "iocb"]
-    assert named.depth.tolist() == [24400.0, 2891000.0, 5149500.0]
-    # on the first point of each depth, with the velocities above it
-    assert (p.depth.shift(-1)[named.index] == named.depth).all()
-    t = taup.io.read_tvel(text=TVEL)
-    assert t.attrs == {"name": "seis"} and t.depth.iloc[-1] == R
-    assert t.discontinuity.tolist() == [""] * len(t)
-    gz = tmp_path / "ak135.tvel.gz"
-    gz.write_bytes(gzip.compress(_bundled("ak135.tvel").read_bytes()))
-    assert taup.io.read_tvel(gz).attrs["name"] == "ak135"
-    with pytest.raises(ValueError):
-        taup.io.read_tvel(text="x\ny\n0 a b\n")
-    with pytest.raises(ValueError):
-        taup.io.read_nd(path=_bundled("prem.nd"), text=TVEL)
-
-
 def test_a_model_in_metres_is_refused(tmp_path):
     """A .tvel written in m (read as km: a planet of 6.4 million km) needs
     millions of slowness layers: an error, not a hang."""
@@ -752,30 +667,6 @@ def test_a_model_in_metres_is_refused(tmp_path):
     path.write_text("m\nm\n0 5800 3400\n6371000 5800 3400\n")
     with pytest.raises(ValueError, match=r"slowness layers.*units, m and m/s \(km"):
         th.travel_times(0.0, 1000.0, phases="P", velocity_model=path)
-
-
-def test_seis_io_formats(tmp_path):
-    path = tmp_path / "crust.tvel"
-    path.write_text(TVEL)
-    m = sio.read_velocity_model(path)
-    assert (
-        m.depth.values.tolist() == [0.0, 20000.0, 35000.0]
-        and m.attrs["name"] == "crust"
-    )
-    graded = tmp_path / "graded.nd"
-    graded.write_text("0 5 3\n10 6 3.5\nmantle\n10 8 4.5\n20 8 4.5\n")
-    with pytest.raises(ValueError, match="gradient_step"):
-        sio.read_velocity_model(graded)
-    m = sio.read_velocity_model(graded, gradient_step=5000.0)
-    assert m.vp.values.tolist() == [5250.0, 5750.0, 8000.0]
-    with pytest.raises(ValueError, match="fluid"):
-        sio.read_velocity_model(_bundled("prem.nd"), gradient_step=1000.0)
-    with pytest.raises(ValueError, match="not a TauP model"):
-        sio.read_velocity_model(text="1 2\n", file_format="taup.nd")
-    assert (
-        sio.read_velocity_model(text=TVEL, file_format="taup.tvel").attrs["name"]
-        == "seis"
-    )
 
 
 # ---------------------------------------------------------------- review
@@ -837,25 +728,6 @@ def test_sizes_are_checked_before_arrays_are_made(synthetic, monkeypatch):
         taup.travel_times(synthetic.catalog, synthetic.inventory, phases="P")
 
 
-def test_model_inputs_review(tmp_path):
-    # a compressed TauP file is read as one (ak135 has a fluid core)
-    gz = tmp_path / "ak135.tvel.gz"
-    gz.write_bytes(gzip.compress(_bundled("ak135.tvel").read_bytes()))
-    a = th.travel_times(10000.0, 150 * DEG, phases="PKP", velocity_model=gz)
-    b = th.travel_times(10000.0, 150 * DEG, phases="PKP", velocity_model="ak135")
-    assert a["time"].tolist() == b["time"].tolist() and len(a["time"])
-    # a 3D model is a ValueError, as its file is
-    grid = velocity.layered_to_grid(
-        CRUST,
-        x=[0.0, 1000.0],
-        y=[0.0, 1000.0],
-        depth=[0.0, 1000.0],
-        projection="AZIMUTHAL_EQUIDIST WGS-84 40 -120 0",
-    )
-    with pytest.raises(ValueError, match="1D velocity models only"):
-        th.travel_times(0.0, 1000.0, phases="P", velocity_model=grid)
-
-
 def test_errors_name_the_first_bad_query_in_metres():
     z = np.full(64, 10000.0)
     z[3], z[40] = -1.0, 7e6
@@ -881,8 +753,6 @@ def test_catalog_times_past_2262_are_errors(synthetic):
 
 
 def test_results_are_read_only():
-    p = taup.io.read_nd(_bundled("prem.nd"))
-    assert not p.vp.values.flags.writeable and not p.depth.values.flags.writeable
     t = taup.travel_time_table(distance_max=2000.0, depth_max=2000.0)
     for name in t.columns.drop("phase"):
         assert not t[name].values.flags.writeable

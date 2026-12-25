@@ -18,11 +18,12 @@ import pandas as pd
 from seis._patch import Patch, get_coord
 from seis._patch._coords import as_given
 from seis.core._checks import positive
+from seis.core.earth import MATERIAL, LayeredModel
 
 if TYPE_CHECKING:
-    from seis.greens._io import StoredBlock
+    from seis.synthetic._io import StoredBlock
 
-CONVENTIONS = "seis-greens-2"
+CONVENTIONS = "seis-greens-3"
 """The conventions a store follows (`Store.manifest`)."""
 
 LAYERED_DIMS = ("source_depth", "receiver_depth", "distance", "component", "time")
@@ -44,9 +45,6 @@ MOMENT_COMPONENTS = (
 
 FORCE_COMPONENTS = ("ZVF", "RVF", "ZHF", "RHF", "THF")
 """The basis components of forces in a layered block."""
-
-MODEL_COLUMNS = ("depth", "vp", "vs", "density", "qp", "qs")
-"""The columns of a store's model (`Store.velocity_model`): m, m/s, kg/m³."""
 
 BLOCK_ATTRS = ("geometry", "lead", "frequency_max", "quantity", "source")
 """The block attributes every block has."""
@@ -283,34 +281,9 @@ def _check_leads(index: pd.DataFrame) -> None:
         raise ValueError(
             f"the blocks have different leads ({', '.join(map(str, leads))} s): "
             "interpolation between them would misalign their arrivals; compute "
-            f"the stores with one lead (e.g. greens.wholespace.compute(..., "
+            f"the stores with one lead (e.g. synthetic.wholespace.compute(..., "
             f"lead={leads[-1]}))"
         )
-
-
-# ------------------------------------------------------------------- model
-
-
-def _model_table(model) -> pd.DataFrame:
-    if model is None:
-        return pd.DataFrame({c: np.empty(0) for c in MODEL_COLUMNS})
-    if not isinstance(model, pd.DataFrame):
-        raise TypeError(
-            "velocity_model: must be a DataFrame of layers "
-            f"(seis.core.velocity.layered_model()), got {type(model).__name__}"
-        )
-    missing = [c for c in MODEL_COLUMNS if c not in model.columns]
-    if missing:
-        raise ValueError(f"velocity_model: it has no column {', '.join(missing)}")
-    out = pd.DataFrame(
-        {c: model[c].to_numpy(dtype=np.float64, copy=True) for c in MODEL_COLUMNS}
-    )
-    if np.any(np.isnan(out.to_numpy())):
-        raise ValueError("velocity_model: values must not be NaN")
-    depth = out["depth"].to_numpy()
-    if np.any(np.diff(depth) <= 0):
-        raise ValueError("velocity_model: depth must increase strictly")
-    return out
 
 
 def _parameters_json(parameters) -> str:
@@ -338,12 +311,12 @@ class Store:
     with the dims ``source_depth``, ``receiver_depth``, ``distance``,
     ``component`` and ``time``. ``store[i]`` is a block, ``len(store)``
     their number, and a loop over the store gives each. A block of a store
-    on disk is read whole each time, and `seis.greens.seismograms()` reads
+    on disk is read whole each time, and `seis.synthetic.seismograms()` reads
     only the traces it uses. The index has one row per block:
     ``{dim}_min``, ``{dim}_max`` and ``{dim}_step`` for every dimensional
     coordinate (the step NaN where it is uneven), the block attributes, the
     block's ``shape`` and its ``location`` in storage. Engines build stores
-    (`seis.greens.wholespace.compute()`); `seis.io.read_greens()` opens a
+    (`seis.synthetic.wholespace.compute()`); `seis.io.read_greens()` opens a
     stored one lazily.
 
     Parameters
@@ -351,10 +324,9 @@ class Store:
     blocks : sequence of seis.Patch
         The blocks, kept as float32. As for
         any patch, the arrays they were made of must not change.
-    velocity_model : pandas.DataFrame, optional
-        The model as a table, one row per layer, with the columns ``depth``
-        (of its top, m), ``vp`` and ``vs`` (m/s), ``density`` (kg/m³), ``qp`` and
-        ``qs``.
+    velocity_model : LayeredModel, optional
+        The [earth model](../user-guide/earth_models.qmd) that they were computed for:
+        layers with all numbers.
     engine : str
         The program that computed the blocks.
     engine_version : str, optional
@@ -370,9 +342,9 @@ class Store:
     Examples
     --------
     ```python
-    from seis import greens
+    from seis import synthetic
 
-    store = greens.wholespace.compute(
+    store = synthetic.wholespace.compute(
         velocity_p=6000.0, velocity_s=3464.0, density=2700.0,
         source_depths=[5000.0], distances=[1000.0, 2000.0], sampling_rate=50.0,
     )
@@ -387,7 +359,7 @@ class Store:
         self,
         blocks: Iterable[Patch],
         *,
-        velocity_model=None,
+        velocity_model: LayeredModel | None = None,
         engine: str,
         engine_version: str = "",
         parameters=None,
@@ -401,7 +373,6 @@ class Store:
         _raise(problems)
         if not isinstance(engine, str) or not engine:
             raise ValueError("engine: must be a non-empty str")
-        table = _model_table(velocity_model)
         index = _index([_index_row(b, "") for b in blocks])
         params = _parameters_json(parameters)
         manifest = {
@@ -411,9 +382,16 @@ class Store:
             "seis_version": seis.__version__,
             "conventions": CONVENTIONS,
         }
-        self._set(blocks, index, manifest, table)
+        self._set(blocks, index, manifest, velocity_model)
 
     def _set(self, handles, index, manifest, model) -> None:
+        if model is not None and (
+            not isinstance(model, LayeredModel) or model._numbers != [*MATERIAL]
+        ):
+            raise ValueError(
+                "velocity_model: must be a seis.LayeredModel with all numbers: "
+                f"{', '.join(MATERIAL)}"
+            )
         _check_leads(index)
         object.__setattr__(self, "_handles", tuple(handles))
         object.__setattr__(self, "_index", index)
@@ -440,7 +418,7 @@ class Store:
     def __repr__(self) -> str:
         geometries = sorted(set(self._index["geometry"])) or ["empty"]
         return (
-            f"<seis.greens.Store: {len(self)} blocks, "
+            f"<seis.synthetic.Store: {len(self)} blocks, "
             f"{'/'.join(geometries)}, engine {self._manifest['engine']}>"
         )
 
@@ -458,9 +436,9 @@ class Store:
         return self._manifest
 
     @property
-    def velocity_model(self) -> pd.DataFrame:
-        """The model as a table: a new DataFrame."""
-        return self._model.copy()
+    def velocity_model(self) -> LayeredModel | None:
+        """The model that the blocks were computed for, or None."""
+        return self._model
 
     def __getitem__(self, i: int) -> Patch:
         i = operator.index(i)
@@ -577,7 +555,7 @@ def concat(stores: Iterable[Store]) -> Store:
     Merge stores into one.
 
     For example a high-rate near-field store with a long-period one. Where
-    several blocks hold one grid node, `seis.greens.seismograms()` uses the
+    several blocks hold one grid node, `seis.synthetic.seismograms()` uses the
     one of the highest sampling rate. The stores must share one ``lead``, so
     that interpolation between their blocks aligns arrivals: compute them
     with the same ``lead=``.
@@ -597,24 +575,25 @@ def concat(stores: Iterable[Store]) -> Store:
     Raises
     ------
     ValueError
-        If there are no stores, their models or leads differ, or stores
-        of one engine have different ``engine_version``.
+        If there are no stores, their models or leads differ, stores of one
+        engine have different ``engine_version``, or only some are of a whole
+        space, which has no free surface.
 
     Examples
     --------
     ```python
-    from seis import greens
+    from seis import synthetic
 
-    medium = {"vp": 6000.0, "vs": 3500.0, "density": 2700.0}
-    near = greens.wholespace.compute(
+    medium = {"velocity_p": 6000.0, "velocity_s": 3500.0, "density": 2700.0}
+    near = synthetic.wholespace.compute(
         **medium, source_depths=[5000.0], distances=[0.0, 1000.0, 2000.0],
         sampling_rate=100.0, lead=0.2,
     )
-    far = greens.wholespace.compute(
+    far = synthetic.wholespace.compute(
         **medium, source_depths=[5000.0], distances=[3000.0, 6000.0],
         sampling_rate=10.0, lead=0.2,
     )
-    both = greens.concat([near, far])
+    both = synthetic.concat([near, far])
     ```
     """
     stores = list(stores)
@@ -623,9 +602,15 @@ def concat(stores: Iterable[Store]) -> Store:
     if not all(isinstance(s, Store) for s in stores):
         raise TypeError("concat takes Stores")
     first = stores[0]
-    for s in stores[1:]:
-        if not s._model.equals(first._model):
-            raise ValueError("the stores have different models")
+    models = [
+        pd.DataFrame() if s._model is None else s._model.to_frame() for s in stores
+    ]
+    if not all(model.equals(models[0]) for model in models):
+        raise ValueError("the stores have different models")
+    if len({s._manifest["engine"] == "wholespace" for s in stores}) > 1:
+        raise ValueError(
+            "a whole space has no free surface: its stores can't be joined to others"
+        )
     versions: dict[str, str] = {}
     for s in stores:
         engine, version = s._manifest["engine"], s._manifest["engine_version"]

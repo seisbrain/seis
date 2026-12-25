@@ -1,8 +1,8 @@
 """The example datasets the documentation uses."""
 
 import numpy as np
-import pandas as pd
 import pytest
+from shared import assert_same_model
 
 import seis
 import seis.locate.growclust
@@ -13,7 +13,6 @@ import seis.source.hash
 from seis import core, examples, source
 from seis.core import grid as G
 from seis.core import to_tables
-from seis.core.velocity import check_velocity_grid, layered_model
 
 
 def test_names():
@@ -37,11 +36,8 @@ def test_synthetic_has_everything_the_programs_take():
 
 def test_loads_are_independent():
     first, second = examples.load(), examples.load()
-    vp = second.model.vp[0]
     assert first.catalog is not second.catalog
-    first.model.loc[0, "vp"] += 1.0  # its own table
-    assert second.model.vp[0] == vp
-    assert examples.load().model.vp[0] == vp
+    assert_same_model(first.model, second.model)
 
 
 def test_an_example_has_an_event():
@@ -116,21 +112,24 @@ def test_every_program_runs_on_the_synthetic_example():
         assert len(origins) == 12 and made.sum() >= least, program
 
 
-def test_the_model_keeps_what_it_holds():
-    """Density too; another column is none of the model's."""
-    model = layered_model(
-        [0.0, 4000.0], [5000.0, 6000.0], [2900.0, 3500.0], density=[2600.0, 2700.0]
+def test_a_model_of_ones_own():
+    """It is kept with all its numbers; the picks need layers with S velocities."""
+    model = seis.LayeredModel(
+        depth_min=[0, 4000], vp=[5000, 6000], vs=[2900, 3500], density=[2600, 2700]
     )
-    got = examples.make_synthetic(velocity_model=model.assign(rock="granite"))
-    pd.testing.assert_frame_equal(got.model, model)
+    assert examples.make_synthetic(velocity_model=model).model is model
+    table = model.to_frame()
+    assert_same_model(examples.make_synthetic(velocity_model=table).model, model)
+    with pytest.raises(ValueError, match="make_synthetic needs vs"):
+        examples.make_synthetic(velocity_model=model.replace(vs=None))
 
 
 def test_synthetic3d_has_a_laterally_varying_model():
     ex, flat = examples.load("synthetic3d"), examples.load()
-    model = check_velocity_grid(ex.model, cubic=True)
-    vp = model[0].data
+    vp = ex.model.patches["vp"].data
     assert vp[-1, 0, 10] > vp[0, 0, 10] and np.all(vp[:, :, 10] == vp[:, :1, 10])
-    assert G.projection_of(model[0]).trans == "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
+    frame = G.projection_of(ex.model.patches["vp"])
+    assert frame.trans == "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
     assert ex.truth.equals(flat.truth)
     picks, flat_picks = ex.catalog.picks, flat.catalog.picks
     assert picks["resource_id"].equals(flat_picks["resource_id"])

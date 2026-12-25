@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-import pandas as pd
 from obspy import UTCDateTime
 
+from seis.core.earth import LayeredModel, ModelLike, to_model
 from seis.locate.hypoinverse import io
 from seis.test.reference.hypoinverse._fortran import implied
 
@@ -86,13 +86,15 @@ def station_line(
 MAX_CRH_LAYERS = 20
 
 
-def write_crh(path, model: pd.DataFrame, phase: str = "P") -> None:
+def write_crh(path, model: ModelLike, phase: str = "P") -> None:
     """The CRH file of `seis.locate.hypoinverse.io.write_crh()`; ``ValueError``
     for more layers than Hypoinverse reads."""
-    if len(model) > MAX_CRH_LAYERS:
+    model = to_model(model)  # (which io.write_crh() refuses if not of layers)
+    n = len(model.to_frame()) if isinstance(model, LayeredModel) else 0
+    if n > MAX_CRH_LAYERS:
         raise ValueError(
             f"Hypoinverse reads at most {MAX_CRH_LAYERS} CRH layers and ignores the "
-            f"rest; the model has {len(model)}"
+            f"rest; the model has {n}"
         )
     io.write_crh(model, path, phase=phase)
 

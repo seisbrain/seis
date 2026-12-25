@@ -380,6 +380,7 @@ def _check_slopes(data: _Data) -> str:
 
 
 def _check_io(data: _Data) -> str:
+    import seis
     import seis.io as sio
     from seis import core
 
@@ -400,7 +401,8 @@ def _check_io(data: _Data) -> str:
         sio.write_velocity_model(ex.model, d / "model.csv")
         model = sio.read_velocity_model(d / "model.csv")
         _expect(
-            isinstance(model, pd.DataFrame) and model.equals(ex.model),
+            isinstance(model, seis.LayeredModel)
+            and model.to_frame().equals(ex.model.to_frame()),
             "CSV velocity model changed",
         )
         dt = ex.differential_times
@@ -515,19 +517,18 @@ def _check_taup(data: _Data) -> str:
 
 
 def _check_surface(data: _Data) -> str:
-    from seis import Patch, surface
-    from seis.core import velocity
+    from seis import LayeredModel, Patch, surface
 
     # Rayleigh's own case: vp = sqrt(3) vs has c = sqrt(2 - 2 / sqrt(3)) vs
-    rock = velocity.layered_model(
-        [0.0], [np.sqrt(3.0) * 3000.0], [3000.0], density=[2700.0]
-    )
+    vp = np.sqrt(3.0) * 3000.0
+    rock = LayeredModel(depth_min=0.0, vp=vp, vs=3000.0, density=2700.0)
     [c, _] = surface.dispersion(rock, [10.0]).velocity
     off = abs(c / (3000.0 * np.sqrt(2.0 - 2.0 / np.sqrt(3.0))) - 1.0)
     _expect(off < 1e-9, f"Rayleigh wave of a half-space {off:.1e} off")
     # a crust's Love waves: mu1 s1 tan(k h s1) = mu2 s2
-    crust = velocity.layered_model(
-        [0.0, 3e4], [6200.0, 8100.0], [3500.0, 4600.0], density=[2700.0, 3300.0]
+    vs, density = np.array([3500.0, 4600.0]), [2700.0, 3300.0]
+    crust = LayeredModel(
+        depth_min=[0.0, 3e4], vp=[6200.0, 8100.0], vs=vs, density=density
     )
     love = surface.dispersion(crust, [5.0], wave="love", n_modes=3)
     c = love.velocity[love.velocity_type == "phase"].to_numpy()
@@ -541,9 +542,9 @@ def _check_surface(data: _Data) -> str:
     curves = surface.dispersion(crust, np.geomspace(4.0, 40.0, 10))
     curves = curves[curves.velocity_type == "phase"]
     curves = curves.assign(uncertainty=curves.velocity * 1e-4)
-    start = crust.assign(vs=crust.vs * 1.1)
-    found, _ = surface.invert_dispersion(curves, start, vp_rule="fixed")
-    off = float(np.abs(found.vs / crust.vs - 1.0).max())
+    start = crust.replace(vs=1.1 * vs)
+    found = surface.invert_dispersion(curves, start, vp_rule="fixed")
+    off = float(np.abs(found.layers.vs / vs - 1.0).max())
     _expect(off < 1e-4, f"S velocities from dispersion curves {off:.1e} off")
     # an impulse that comes over 900 km in 300 s does so at every period
     lags = {"time": np.arange(1200.0)}
@@ -555,14 +556,14 @@ def _check_surface(data: _Data) -> str:
 
 
 def _check_specfem2d(data: _Data) -> str:
-    import seis.simulate.specfem2d as sf2
-    from seis.core import velocity
+    import seis.synthetic.specfem2d as sf2
+    from seis import LayeredModel
     from seis.test import line_source
 
     rock = {"velocity_p": 3464.0, "velocity_s": 2000.0, "density": 2300.0}
-    model = velocity.layered_model([0.0], [3464.0], [2000.0], density=[2300.0])
-    section = sf2.section(model, x_min=0.0, x_max=4000.0, depth_max=2000.0)
-    mesh = sf2.mesh(section, frequency_max=10.0)
+    model = LayeredModel(depth_min=0.0, vp=3464.0, vs=2000.0, density=2300.0)
+    ends = {"x_min": 0.0, "x_max": 4000.0, "depth_max": 2000.0}
+    mesh = sf2.mesh(model, **ends, frequency_max=10.0)
     source = sf2.source(2000.0, 300.0, moment_tensor=[1.0, 1.0, 1.0, 0.0, 0.0, 0.0])
     receiver = pd.DataFrame({"x": [2500.0], "depth": [0.0]})
     patch = sf2.simulate(mesh, source, receiver, duration=0.7, quantity="displacement")
@@ -575,8 +576,8 @@ def _check_specfem2d(data: _Data) -> str:
 
 
 def _check_greens(data: _Data) -> str:
-    from seis import greens
-    from seis.greens import hspec96, qseis, wholespace
+    from seis import LayeredModel, synthetic
+    from seis.synthetic import hspec96, qseis, wholespace
 
     grid: dict[str, Any] = {
         "source_depths": [8000.0],
@@ -594,10 +595,10 @@ def _check_greens(data: _Data) -> str:
     )
 
     def at_station(store, tensor, **source):
-        source = greens.source(
+        source = synthetic.source(
             0.0, 0.0, 8000.0, "2024-01-01", moment_tensor=tensor, **source
         )
-        [patch] = greens.seismograms(
+        [patch] = synthetic.seismograms(
             store,
             source,
             station,
@@ -615,15 +616,13 @@ def _check_greens(data: _Data) -> str:
     off = float(np.abs(left - want).max() / want.max())
     _expect(off < 1e-6, f"displacement of an explosion {off:.1e} off")
     # two methods, one layered model
-    model = pd.DataFrame(
-        {
-            "depth": [0.0, 2000.0],
-            "vp": [4500.0, 6000.0],
-            "vs": [2600.0, 3464.0],
-            "density": [2400.0, 2700.0],
-            "qp": [300.0, 600.0],
-            "qs": [150.0, 300.0],
-        }
+    model = LayeredModel(
+        depth_min=[0.0, 2000.0],
+        vp=[4500.0, 6000.0],
+        vs=[2600.0, 3464.0],
+        density=[2400.0, 2700.0],
+        qp=[300.0, 600.0],
+        qs=[150.0, 300.0],
     )
     tensor = np.array([-0.4, 0.1, 0.3, 0.2, -0.5, 0.6]) * 1e15
     one, other = (
@@ -780,15 +779,16 @@ def _check_velocity(data: _Data) -> str:
     from seis import locate
 
     ex = data.example
-    start = ex.model.assign(vp=1.04 * ex.model["vp"], vs=0.96 * ex.model["vs"])
-    model = locate.invert_velocity_model(
+    true = ex.model.to_frame()
+    start = true.assign(vp=1.04 * true["vp"], vs=0.96 * true["vs"])
+    layers = locate.invert_velocity_model(
         ex.catalog, ex.inventory, start, n_trials=0
-    ).model
+    ).layers
     _expect(
-        (model["vp_resolution"] > 0.1).tolist() == [True, True, False, False],
+        (layers["vp_resolution"] > 0.1).tolist() == [True, True, False, False],
         "the picks say something of other layers than the upper two",
     )
-    off = np.abs(model[["vp", "vs"]] / ex.model[["vp", "vs"]] - 1.0)
+    off = np.abs(layers[["vp", "vs"]] / true[["vp", "vs"]] - 1.0)
     wrong = float(off[:2].max(None))
     _expect(wrong < 0.02, f"a velocity {100 * wrong:.1f} % from the truth")
     return f"two layers within {100 * wrong:.1f} % from a model 4 % off"
@@ -815,18 +815,16 @@ def _check_isola(data: _Data) -> str:
     import pandas as pd
 
     import seis.source.isola as isola
-    from seis import core, greens, source
-    from seis.greens import hspec96
+    from seis import LayeredModel, core, source, synthetic
+    from seis.synthetic import hspec96
 
-    model = pd.DataFrame(
-        {
-            "depth": [0.0, 4000.0],
-            "vp": [5000.0, 6200.0],
-            "vs": [2900.0, 3600.0],
-            "density": [2500.0, 2800.0],
-            "qp": [300.0, 600.0],
-            "qs": [150.0, 300.0],
-        }
+    model = LayeredModel(
+        depth_min=[0.0, 4000.0],
+        vp=[5000.0, 6200.0],
+        vs=[2900.0, 3600.0],
+        density=[2500.0, 2800.0],
+        qp=[300.0, 600.0],
+        qs=[150.0, 300.0],
     )
     stations = pd.DataFrame(
         {
@@ -848,8 +846,8 @@ def _check_isola(data: _Data) -> str:
     event = {"event_id": ["event"], "time": ["2024-01-01"], "depth": [8000.0]}
     event |= {"latitude": [0.0], "longitude": [0.0]}
     truth = source.double_couple_tensor(30.0, 60.0, 90.0, 1e15)
-    src = greens.source(0.0, 0.0, 8000.0, "2024-01-01", moment_tensor=truth)
-    spool = greens.seismograms(store, src, stations, quantity="velocity")
+    src = synthetic.source(0.0, 0.0, 8000.0, "2024-01-01", moment_tensor=truth)
+    spool = synthetic.seismograms(store, src, stations, quantity="velocity")
     out = isola.moment_tensors(
         core.EventTables(events=pd.DataFrame(event)),
         stations,

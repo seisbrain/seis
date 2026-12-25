@@ -15,6 +15,7 @@ from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import code_text, positive
 from seis.core._keys import keys
+from seis.core.earth import LayeredModel, model_for
 from seis.core.geo import azimuthal_gaps, gps2dist_azimuth, metres_to_degrees
 from seis.core.select import (
     NSLC,
@@ -30,7 +31,6 @@ from seis.core.stations import (
     first_channels,
 )
 from seis.core.times import from_seconds, seconds_since, to_datetime64
-from seis.core.velocity import layered_model
 from seis.warnings import (
     EventSkippedWarning,
     MissingStationWarning,
@@ -89,18 +89,19 @@ def warn_depth_edges(
         _warn.warn(SearchEdgeWarning, ". ".join(ends))
 
 
-def constant_velocities(pair) -> tuple[float, float]:
-    """The P and S velocities (m/s) of a ``velocity_model`` that is a pair, checked
-    as those of a table (`seis.core.velocity.layered_model()`)."""
-    if len(pair) != 2:
-        raise ValueError(
-            f"velocity_model: constant velocities are a pair (vp, vs), got {pair}"
-        )
-    vp, vs = pair
-    positive("velocity_model: vp", vp)
-    positive("velocity_model: vs", vs)
-    layer = layered_model(0.0, vp, vs).iloc[0]
-    return float(layer["vp"]), float(layer["vs"])
+def layers_or_velocities(
+    program: str, velocity_model, velocity_p, velocity_s
+) -> LayeredModel | tuple[float, float]:
+    """The layers that a user gave to a ``program``, or the P and S velocity (m/s)
+    given in place of them, checked as those of a layer."""
+    both = velocity_p is not None, velocity_s is not None
+    if both != (velocity_model is None,) * 2:
+        raise ValueError("give either a velocity_model or velocity_p and velocity_s")
+    if velocity_model is not None:
+        return model_for(program, velocity_model)
+    vp, vs = positive("velocity_p", velocity_p), positive("velocity_s", velocity_s)
+    LayeredModel(depth_min=0, vp=vp, vs=vs)  # (refuses km/s and vs above vp)
+    return vp, vs
 
 
 def relative_inputs(

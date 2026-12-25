@@ -10,12 +10,11 @@ The tables, models and helpers shared by every task.
 - `seis.core.select`: preferred origins, P/S picks
   (`~~seis.core.select.phase_picks()`), polarity codes, relative times,
   picks joined to stations.
-- `seis.core.velocity`: velocity models:
-  `~~seis.core.velocity.layered_model()` makes 1D models, tables with a row
-  for each layer, and `~~seis.core.velocity.velocity_grid()` 3D ones, spools of
-  grids.
+- `seis.core.earth`: earth models: the classes ``seis.LayeredModel``,
+  ``seis.GradientModel``, ``seis.SectionModel`` and ``seis.GridModel``, and the
+  P velocity and density that rocks have on average.
 - `seis.core.traveltime`: first-arrival travel times and takeoff angles
-  in 1D models.
+  in flat layers.
 - `seis.core.grid`: evenly sampled grids, which are patches (read and
   write NonLinLoc grid files with `seis.io.read_grid()` and
   `seis.io.write_grid()`).

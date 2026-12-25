@@ -22,8 +22,18 @@ import seis.locate.nonlinloc as nll
 import seis.source.hash as hash
 import seis.source.isola as isola
 import seis.waveform as wf
-from seis import catalog, detect, examples, greens, locate, pick, source, surface
-from seis.core import geo, velocity
+from seis import (
+    LayeredModel,
+    catalog,
+    detect,
+    examples,
+    locate,
+    pick,
+    source,
+    surface,
+    synthetic,
+)
+from seis.core import earth, geo
 from seis.warnings import LocationFailedWarning
 
 #: No defaults of one program make another warn.
@@ -161,10 +171,10 @@ def test_picks_to_probabilities_to_double_differences(network):
 
 def test_records_and_picks_to_a_moment_tensor():
     """NonLinLoc's place and time of an earthquake, ISOLA with its records."""
-    model = velocity.layered_model(
-        [0.0, 3000.0, 25_000.0],
-        [5000.0, 6200.0, 7800.0],
-        [2900.0, 3600.0, 4400.0],
+    model = seis.LayeredModel(
+        depth_min=[0.0, 3000.0, 25_000.0],
+        vp=[5000.0, 6200.0, 7800.0],
+        vs=[2900.0, 3600.0, 4400.0],
         density=[2500.0, 2800.0, 3300.0],
         qp=[300.0, 600.0, 1000.0],
         qs=[150.0, 300.0, 500.0],
@@ -173,7 +183,7 @@ def test_records_and_picks_to_a_moment_tensor():
         n_events=1, n_stations=6, velocity_model=model, station_radius=40_000.0, seed=2
     )
     true = ex.truth.iloc[0]
-    store = greens.hspec96.compute(
+    store = synthetic.hspec96.compute(
         model,
         source_depths=true["depth"] + np.array([-500.0, 0.0, 500.0]),
         distances=np.arange(5e3, 60e3, 500.0),
@@ -183,8 +193,8 @@ def test_records_and_picks_to_a_moment_tensor():
     )
     tensor = source.double_couple_tensor(30.0, 60.0, 90.0, 1e15)
     place = true["latitude"], true["longitude"], true["depth"], true["time"]
-    records = greens.seismograms(
-        store, greens.source(*place, moment_tensor=tensor), ex.inventory
+    records = synthetic.seismograms(
+        store, synthetic.source(*place, moment_tensor=tensor), ex.inventory
     )
     located = nll.locate(ex.catalog, ex.inventory, model).catalog
     band = dict(frequency_min=0.02, frequency_max=0.1, window_length=60.0)
@@ -260,10 +270,9 @@ def test_noise_to_a_velocity_profile():
     vs = np.interp(tops, [0.0, 40e3], [3100.0, 4400.0])
 
     def crust(vs):
-        vp = velocity.vp_from_vs(vs)
-        return velocity.layered_model(
-            tops, vp, vs, density=velocity.density_from_vp(vp)
-        )
+        vp = earth.vp_from_vs(vs)
+        density = earth.density_from_vp(vp)
+        return LayeredModel(depth_min=tops, vp=vp, vs=vs, density=density)
 
     def truth(periods, wave, kind):
         return curve(crust(vs), periods, kind, wave=wave)
@@ -275,11 +284,11 @@ def test_noise_to_a_velocity_profile():
         distance=300e3,
         velocity_model=start,
     )
-    model, fit = surface.invert_dispersion(curves, start)
-    assert model.attrs["converged"]
+    _, layers, fit = surface.invert_dispersion(curves, start)
+    assert layers.attrs["converged"]
     assert np.abs(fit["residual"]).max() < 10
     upper = tops < 30e3  # what waves of 6 to 30 s feel
-    np.testing.assert_allclose(model["vs"][upper], vs[upper], rtol=0.02)
+    np.testing.assert_allclose(layers["vs"][upper], vs[upper], rtol=0.02)
 
 
 def test_a_catalog_to_its_statistics():

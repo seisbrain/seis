@@ -1,5 +1,5 @@
 """`seis.source.isola.moment_tensors` on synthetic records of a known
-source, computed with a seis.greens store."""
+source, computed with a seis.synthetic store."""
 
 from __future__ import annotations
 
@@ -229,7 +229,7 @@ def test_double_couple_mode_and_source_time_function(monkeypatch):
         data = records(dc, source_time_function=shape, duration=duration)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            spool = seis.greens.seismograms(
+            spool = seis.synthetic.seismograms(
                 dataset().store,
                 out[0],
                 STATIONS,
@@ -455,6 +455,27 @@ def test_skipped_events_and_poor_fits():
     assert mt.variance_reduction < 50.0
 
 
+@pytest.mark.parametrize("top", [-4000.0, 700.0])
+def test_the_depths_of_a_model_count_from_its_top(top):
+    """Also where two of its layers begin above 0."""
+    d = dataset()
+    stream = d.stream.select(station="[AB]")
+    settings = {"n_bootstrap": 0, "n_samples": 0}
+    want, got = (
+        isola.moment_tensors(
+            catalog(),
+            STATIONS.iloc[:2],
+            MODEL.replace(depth_min=MODEL.to_frame()["depth_min"] + first),
+            stream,
+            **quick(trial_depths=[8000.0], settings=settings),
+        )
+        .catalog[0]
+        .focal_mechanisms[0]
+        for first in (0.0, top)
+    )
+    assert got.moment_tensor.tensor == want.moment_tensor.tensor
+
+
 def test_trial_grids_and_mapping_streams():
     """A 3 x 3 grid of nodes 1 km apart (between the store's distances)
     finds the epicentre, without a warning; streams by event id."""
@@ -563,7 +584,7 @@ def test_store_of_a_trial_grid_from_the_velocity_model(monkeypatch):
     interpolated. The true source is recovered; a store that cannot be
     computed is an error naming the event and its stations, not a
     skipped event."""
-    from seis.greens import hspec96
+    from seis.synthetic import hspec96
 
     d = dataset()
     kw = quick(
@@ -603,7 +624,7 @@ def test_store_of_a_station_near_the_epicentre():
     (Kagan) from the truth, at a centroid 1 km too deep; spaced by the
     source's depth too, the truth to within 2 % (measured 0.9 %, 0.2
     degrees)."""
-    from seis import greens
+    from seis import synthetic
     from seis.core.geo import gps2dist_azimuth
 
     near = pd.DataFrame(
@@ -612,15 +633,15 @@ def test_store_of_a_station_near_the_epicentre():
     stations = pd.concat([STATIONS, near.assign(elevation=0.0)], ignore_index=True)
     dist = gps2dist_azimuth(0.0, 0.0, stations["latitude"], stations["longitude"])[0]
     assert 3000.0 < dist.min() < 3200.0
-    exact = greens.hspec96.compute(
+    exact = synthetic.hspec96.compute(
         MODEL,
         source_depths=[TRUE_DEPTH],
         distances=np.unique(dist),
         sampling_rate=2.0,
         duration=142.0,
     )
-    src = greens.source(0.0, 0.0, TRUE_DEPTH, T0 + TRUE_SHIFT, moment_tensor=TRUTH)
-    spool = greens.seismograms(
+    src = synthetic.source(0.0, 0.0, TRUE_DEPTH, T0 + TRUE_SHIFT, moment_tensor=TRUTH)
+    spool = synthetic.seismograms(
         exact, src, stations, quantity="velocity", sampling_rate=2.0, datum=0.0
     )
     stream = spool.to_obspy().trim(T0 - 20, T0 + 200, pad=True, fill_value=0.0)
@@ -646,7 +667,7 @@ def test_store_of_a_station_near_the_epicentre():
 
 def test_store_beyond_hspec96s_limit(monkeypatch):
     """The error names the event, its stations and what to give."""
-    from seis.greens import hspec96
+    from seis.synthetic import hspec96
 
     def refuse(*args, **kwargs):
         raise ValueError("the request needs about 2e11 wavenumber evaluations")
@@ -658,7 +679,9 @@ def test_store_beyond_hspec96s_limit(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "model", [MODEL.drop(columns="vs"), MODEL.assign(vs=np.nan)], ids=["none", "nan"]
+    "model",
+    [MODEL.replace(vs=None), MODEL.to_frame().assign(vs=np.nan)],
+    ids=["none", "nan"],
 )
 def test_model_without_shear_velocities(model):
     """An error that names them, not a skipped event."""
@@ -667,10 +690,15 @@ def test_model_without_shear_velocities(model):
         isola.moment_tensors(catalog(), STATIONS, model, d.stream, **quick())
 
 
-@pytest.mark.parametrize("model", [MODEL[:0], MODEL.assign(depth=[np.nan, 1.0, 2.0])])
+@pytest.mark.parametrize(
+    "model",
+    [MODEL.to_frame()[:0], MODEL.to_frame().assign(depth_min=[np.nan, 1.0, 2.0])],
+)
 def test_model_without_layers(model):
     d = dataset()
-    with pytest.raises(ValueError, match="velocity_model: must have layers"):
+    with pytest.raises(
+        ValueError, match=r"^depth_min.*: must be (at least one|finite)"
+    ):
         isola.moment_tensors(catalog(), STATIONS, model, d.stream, **quick())
 
 
@@ -680,7 +708,7 @@ def test_tensor_of_stations_at_many_depths():
     Green's functions at its own depths, give the tensor to 2 % (measured 1
     %)."""
     import seis
-    from seis import greens
+    from seis import synthetic
     from seis.core.geo import gps2dist_azimuth
 
     n = 6
@@ -696,11 +724,11 @@ def test_tensor_of_stations_at_many_depths():
         }
     )
     dist = gps2dist_azimuth(0.0, 0.0, stations["latitude"], stations["longitude"])[0]
-    src = greens.source(0.0, 0.0, TRUE_DEPTH, T0, moment_tensor=TRUTH)
+    src = synthetic.source(0.0, 0.0, TRUE_DEPTH, T0, moment_tensor=TRUTH)
     patches = []
     for k in range(n):
         one = stations.iloc[[k]].reset_index(drop=True)
-        exact = greens.hspec96.compute(
+        exact = synthetic.hspec96.compute(
             MODEL,
             source_depths=[TRUE_DEPTH + 100.0 * k],
             receiver_depths=one["depth"],
@@ -709,7 +737,7 @@ def test_tensor_of_stations_at_many_depths():
             duration=135.0,
             lead=15.0,
         )
-        patches += greens.seismograms(exact, src, one, quantity="velocity")
+        patches += synthetic.seismograms(exact, src, one, quantity="velocity")
     out = isola.moment_tensors(
         catalog(),
         stations,
@@ -730,7 +758,7 @@ def test_a_short_window():
     is within 0.1 %. A source shorter than its band gives no warning: what the
     band lacks is filtered out."""
     import seis
-    from seis import greens
+    from seis import synthetic
     from seis.core.geo import gps2dist_azimuth
     from seis.warnings import RiskySettingWarning
 
@@ -747,8 +775,8 @@ def test_a_short_window():
     )
     dist = gps2dist_azimuth(0.0, 0.0, stations["latitude"], stations["longitude"])[0]
     stf = dict(source_time_function="triangle", duration=1.0)
-    src = greens.source(0.0, 0.0, TRUE_DEPTH, T0, moment_tensor=TRUTH, **stf)
-    exact = greens.hspec96.compute(
+    src = synthetic.source(0.0, 0.0, TRUE_DEPTH, T0, moment_tensor=TRUTH, **stf)
+    exact = synthetic.hspec96.compute(
         MODEL,
         source_depths=[TRUE_DEPTH],
         receiver_depths=[0.0],
@@ -757,7 +785,7 @@ def test_a_short_window():
         duration=65.0,
         lead=15.0,
     )
-    patches = greens.seismograms(exact, src, stations, quantity="velocity")
+    patches = synthetic.seismograms(exact, src, stations, quantity="velocity")
     with warnings.catch_warnings():
         warnings.simplefilter("error", RiskySettingWarning)
         out = isola.moment_tensors(

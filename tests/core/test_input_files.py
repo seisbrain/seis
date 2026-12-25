@@ -17,7 +17,7 @@ from shared import documented_objects, resolve, written
 
 import seis
 import seis.io as sio
-from seis import core, examples, greens, locate, source
+from seis import core, examples, locate, source, synthetic
 from seis import waveform as wf
 from seis.associate import real
 from seis.io import _api
@@ -96,9 +96,9 @@ def detections() -> pd.DataFrame:
 
 
 @cache
-def store() -> greens.Store:
+def store() -> synthetic.Store:
     medium = {"velocity_p": 6000, "velocity_s": 3464, "density": 2700}
-    return greens.wholespace.compute(
+    return synthetic.wholespace.compute(
         **medium, source_depths=[5e3, 3e4], distances=[0, 1e5], sampling_rate=5
     )
 
@@ -144,8 +144,8 @@ CALLS = {
     "core.to_tables": lambda f, c, s: f(c),
     "detect.associate": lambda f, c, s: f(detections(), c),
     "detect.make_detectors": lambda f, c, s: f(c, WAVES, pre=0.5, post=1.5).table,
-    "greens.basis_seismograms": lambda f, c, s: f(store(), (40, -120, 8e3), s),
-    "greens.seismograms": lambda f, c, s: f(store(), c, s),
+    "synthetic.basis_seismograms": lambda f, c, s: f(store(), (40, -120, 8e3), s),
+    "synthetic.seismograms": lambda f, c, s: f(store(), c, s),
     "io.number_events": lambda f, c, s: f(c),
     "io.write_events": lambda f, c, s: sio.read_events(
         text=written(f, c, file_format="quakeml")
@@ -242,6 +242,8 @@ def tables_of(result) -> list:
     """What a result holds, without what is new in every run."""
     if isinstance(result, core.EventTables):
         result = [*result.as_dict().values()]
+    if isinstance(result, seis.LayeredModel):
+        result = result.to_frame()
     if isinstance(result, dict):
         result = [*result.values()]
     if isinstance(result, pd.DataFrame):

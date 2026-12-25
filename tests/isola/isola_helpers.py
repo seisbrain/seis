@@ -1,4 +1,4 @@
-"""Synthetic ISOLA datasets with a known moment tensor, from a seis.greens
+"""Synthetic ISOLA datasets with a known moment tensor, from a seis.synthetic
 store, and small elementary-seismogram arrays."""
 
 from __future__ import annotations
@@ -13,16 +13,16 @@ import pandas as pd
 from obspy.core.event import Catalog, Event, Origin, ResourceIdentifier
 from seis._seis import isola as _isola
 
+from seis import LayeredModel
+
 #: A three-layer crust over a half-space, with density and Q.
-MODEL = pd.DataFrame(
-    {
-        "depth": [0.0, 3000.0, 25000.0],
-        "vp": [5000.0, 6200.0, 7800.0],
-        "vs": [2900.0, 3600.0, 4400.0],
-        "density": [2500.0, 2800.0, 3300.0],
-        "qp": [300.0, 600.0, 1000.0],
-        "qs": [150.0, 300.0, 500.0],
-    }
+MODEL = LayeredModel(
+    depth_min=[0.0, 3000.0, 25000.0],
+    vp=[5000.0, 6200.0, 7800.0],
+    vs=[2900.0, 3600.0, 4400.0],
+    density=[2500.0, 2800.0, 3300.0],
+    qp=[300.0, 600.0, 1000.0],
+    qs=[150.0, 300.0, 500.0],
 )
 
 #: Five stations 30 to 60 km around the epicentre (0, 0).
@@ -71,13 +71,13 @@ def quick(**kw) -> dict:
 def store():
     """A hspec96 store of `MODEL` at the stations' distances, and 1.5 km
     nearer and farther (for trial grids)."""
-    from seis import greens
+    from seis import synthetic
     from seis.core.geo import gps2dist_azimuth
 
     dist = gps2dist_azimuth(
         0.0, 0.0, STATIONS["latitude"].to_numpy(), STATIONS["longitude"].to_numpy()
     )[0]
-    return greens.hspec96.compute(
+    return synthetic.hspec96.compute(
         MODEL,
         source_depths=DEPTHS,
         distances=np.unique(np.r_[dist, dist.min() - 1500.0, dist.max() + 1500.0]),
@@ -90,16 +90,16 @@ def records(
     tensor=TRUTH, depth=TRUE_DEPTH, shift=TRUE_SHIFT, stations=STATIONS, **time_function
 ):
     """Velocity records of a source at the epicentre, padded with zeros to
-    start 20 s before `T0`; ``time_function``: `seis.greens.source()`'s
+    start 20 s before `T0`; ``time_function``: `seis.synthetic.source()`'s
     ``source_time_function`` and ``duration`` (a step by default)."""
-    from seis import greens
+    from seis import synthetic
 
-    src = greens.source(
+    src = synthetic.source(
         0.0, 0.0, depth, T0 + shift, moment_tensor=tensor, **time_function
     )
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        spool = greens.seismograms(
+        spool = synthetic.seismograms(
             store(), src, stations, quantity="velocity", sampling_rate=RATE, datum=0.0
         )
     return spool.to_obspy().trim(T0 - 20, T0 + 200, pad=True, fill_value=0.0)

@@ -22,12 +22,12 @@ from obspy.core.event import Comment, Event, Origin, ResourceIdentifier
 from obspy.geodetics import gps2dist_azimuth
 from shared import Unreadable, make_synthetic, rotation
 
+from seis import LayeredModel
 from seis.core import tables as T
 from seis.core import to_catalog
 from seis.core.stations import channel_table
 from seis.core.tables import EventTables, stream_ids, to_tables
 from seis.core.traveltime import first_arrival
-from seis.core.velocity import layered_model, layered_to_grid
 from seis.examples import radiation
 from seis.source import double_couple_tensor
 from seis.source.hash import focal_mechanisms, legacy
@@ -226,7 +226,7 @@ def test_two_models_are_cycled_through_the_trials(dataset):
     takeoff angles depend only on velocity ratios.)
     """
     vp = np.array([4800.0, 6000.0, 6800.0, 8000.0])
-    slow = layered_model([0.0, 3000.0, 15000.0, 30000.0], vp, vp / 1.75)
+    slow = LayeredModel(depth_min=[0.0, 3000.0, 15000.0, 30000.0], vp=vp, vs=vp / 1.75)
     kw = dict(n_trials=10, seed=1)
     one = focal_mechanisms(
         dataset.catalog, dataset.inventory, dataset.model, **kw
@@ -273,10 +273,10 @@ def test_model_depths_are_below_sea_level(dataset):
     b = focal_mechanisms(raised, stations, high, **kw).catalog
     assert [m[0][0] for m in mechanisms(a)] == [m[0][0] for m in mechanisms(b)]
     # The tables follow the model: they start at its surface.
-    table = takeoff_table(high, 98e3, 300e3)
+    table = takeoff_table(high, -2000.0, 98e3, 300e3)
     assert table.depths[0] == -2000.0
     np.testing.assert_array_equal(
-        table.angles, takeoff_table(dataset.model, 100e3, 300e3).angles
+        table.angles, takeoff_table(dataset.model, 0.0, 100e3, 300e3).angles
     )
 
 
@@ -309,7 +309,7 @@ def test_rays_end_at_the_mean_height_of_the_stations(dataset, height):
             run(
                 catalog,
                 stations,
-                layered_model([top], [6000.0], [3500.0]),
+                LayeredModel(depth_min=[top], vp=[6000.0], vs=[3500.0]),
                 n_trials=1,
                 max_station_distance=25e3,
                 max_takeoff_gap=90.0,
@@ -858,7 +858,7 @@ def test_shallow_events_in_a_half_space(dataset):
     cat = to_catalog(dataset.catalog)[:2]
     for event in cat:
         event.preferred_origin().depth = 1000.0
-    rock = layered_model([0.0], [6000.0], [3500.0])
+    rock = LayeredModel(depth_min=[0.0], vp=[6000.0], vs=[3500.0])
     for run in (focal_mechanisms, legacy.focal_mechanisms):
         out = run(cat, dataset.inventory, rock, max_takeoff_gap=90.0, n_trials=10)
         found = [bool(event.focal_mechanisms) for event in out.catalog]
@@ -1169,7 +1169,7 @@ def test_invalid_arguments(dataset):
 
 
 def test_takeoff_table(dataset):
-    table = takeoff_table(dataset.model, 100e3, 300e3)
+    table = takeoff_table(dataset.model, 0.0, 100e3, 300e3)
     assert table.angles.shape == (151, 51)
     np.testing.assert_allclose(table.depths, np.arange(0.0, 101e3, 2e3))
     np.testing.assert_allclose(table.distances, np.arange(0.0, 301e3, 2e3))
@@ -1188,7 +1188,7 @@ def test_takeoff_table(dataset):
         _, b = first_arrival(dataset.model, depth, dist, "P")
         assert a == pytest.approx(b, abs=1.5), (dist, depth)
     # In whole steps from the top of the model, down to the depth asked for.
-    high = takeoff_table(shifted(dataset.model, -300.0), 100e3, 300e3)
+    high = takeoff_table(shifted(dataset.model, -300.0), -300.0, 100e3, 300e3)
     assert (high.depths[0], high.depths[-1]) == (-300.0, 101_700.0)
 
 
@@ -1292,15 +1292,12 @@ def test_sp_ratios_without_a_ray_or_an_event_warn(with_arrivals):
 
 @pytest.mark.parametrize("wrap", [lambda m: m, lambda m: [m]])
 def test_a_3d_velocity_model_is_refused(dataset, wrap):
-    """HASH takes 1D models only and names the alternative."""
-    grid = layered_to_grid(
-        dataset.model,
-        [0.0, 1.0],
-        [0.0, 1.0],
-        [0.0, 1.0],
-        "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0",
+    """HASH takes layers or gradients and names the alternative."""
+    nodes = {"x": [0.0, 1.0], "y": [0.0, 1.0], "depth": [0.0, 1.0]}
+    grid = dataset.model.to_grid(
+        **nodes, projection="AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
     )
-    match = "HASH supports 1D velocity models only; .*seis.locate.nonlinloc.locate"
+    match = "HASH takes layers or gradients, .*locate with seis.locate.nonlinloc"
     with pytest.raises(ValueError, match=match):
         focal_mechanisms(dataset.catalog, dataset.inventory, wrap(grid))
 
@@ -1461,7 +1458,7 @@ def test_the_rays_are_those_of_the_first_trial(with_arrivals):
     data = with_arrivals
     known = to_tables(data.catalog)
     bare = known.replace(arrivals=known.arrivals.drop(columns=RAY))
-    slow = data.model.assign(vp=[4800.0, 6000.0, 6800.0, 8000.0])
+    slow = data.model.replace(vp=[4800.0, 6000.0, 6800.0, 8000.0])
 
     def rays(model, **kw):
         out = focal_mechanisms(bare, data.inventory, model, **kw).catalog

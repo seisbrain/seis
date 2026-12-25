@@ -33,7 +33,7 @@ from obspy import UTCDateTime
 from obspy.core import event as ev
 from obspy.core.event import Catalog
 
-from seis import Spool, examples
+from seis import GridModel, Spool, examples
 from seis.core import _lanes
 from seis.core.grid import geometry
 from seis.core.stations import channel_table, first_channels
@@ -677,10 +677,18 @@ def rotation(a, b) -> float:
 # --------------------------------------------------------------------------
 
 
-def assert_same_layers(got: pd.DataFrame, want: pd.DataFrame) -> None:
-    """Two 1D velocity models are equal to the last bit, and their names."""
-    pd.testing.assert_frame_equal(got, want, check_exact=True)
-    assert got.attrs == want.attrs
+def assert_same_model(got, want) -> None:
+    """Two earth models are of one kind, and equal to the last bit."""
+    assert type(got) is type(want)
+    if isinstance(want, GridModel):
+        assert [*got.patches] == [*want.patches]
+        for grid, other in zip(
+            got.patches.values(), want.patches.values(), strict=True
+        ):
+            assert grid.attrs == other.attrs and grid.coords == other.coords
+            assert grid.data.tobytes() == other.data.tobytes()
+    else:
+        pd.testing.assert_frame_equal(got.to_frame(), want.to_frame(), check_exact=True)
 
 
 def station_table(stations) -> pd.DataFrame:
@@ -725,12 +733,11 @@ def node_grid(
 
 
 def layers_dataset(model: pd.DataFrame) -> xr.Dataset:
-    """A 1D velocity model as seis once held it, a Dataset: no program takes
-    it, but files of it are read."""
-    return model.set_index("depth").to_xarray().assign_attrs(model.attrs)
+    """A table of layers as seis once held it, a Dataset, which no program takes."""
+    return model.set_index(model.columns[0]).to_xarray().assign_attrs(model.attrs)
 
 
-def grids_dataset(model: Spool) -> xr.Dataset:
-    """A 3D velocity model as xarray holds it, which writes the NetCDF 3 files
+def grids_dataset(model: GridModel) -> xr.Dataset:
+    """A model on a grid as xarray holds it, which writes the NetCDF 3 files
     that seis only reads."""
-    return xr.Dataset({grid.attrs["quantity"]: grid.to_xarray() for grid in model})
+    return xr.Dataset({name: grid.to_xarray() for name, grid in model.patches.items()})

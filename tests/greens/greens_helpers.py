@@ -1,4 +1,4 @@
-"""Helpers of the seis.greens tests: an independent closed form of the
+"""Helpers of the seis.synthetic tests: an independent closed form of the
 whole-space response (Aki and Richards, 2002, eqs. 4.23 and 4.29), small
 stores, and the engines and the synthesis on plain arrays."""
 
@@ -11,8 +11,9 @@ import pandas as pd
 from seis._seis import hspec96 as _hspec96
 from seis._seis import qseis as _qseis
 
-from seis import greens
-from seis.greens import _store, _synth
+from seis import synthetic
+from seis.synthetic import _store, _synth
+from seis.synthetic._engine import columns
 
 MEDIUM = {"velocity_p": 6000.0, "velocity_s": 3464.0, "density": 2700.0}
 
@@ -136,7 +137,7 @@ def stations(lat, lon, names=None) -> pd.DataFrame:
     )
 
 
-def small_store(**kwargs) -> greens.Store:
+def small_store(**kwargs) -> synthetic.Store:
     args = {
         **MEDIUM,
         "source_depths": [3000.0, 4000.0],
@@ -144,7 +145,7 @@ def small_store(**kwargs) -> greens.Store:
         "sampling_rate": 50.0,
     }
     args.update(kwargs)
-    return greens.wholespace.compute(**args)
+    return synthetic.wholespace.compute(**args)
 
 
 def seismograms_arrays(
@@ -167,7 +168,7 @@ def seismograms_arrays(
     sampling_rate=None,
     interpolation="linear",
 ) -> dict:
-    """`greens.seismograms()` of source-receiver rows (or one value for all):
+    """`synthetic.seismograms()` of source-receiver rows (or one value for all):
     depths and distance (m), azimuths (degrees), the origin time (s), the
     moment tensor and force. Rows of one ``group`` are summed. Returns ``data``
     (group, component, time), ``start`` (s), ``n`` and ``group``."""
@@ -271,11 +272,11 @@ def hspec96_arrays(
 ) -> dict:
     """hspec96 at one sampling rate; ``duration`` (s) is the length of the
     traces from their first sample."""
-    layers = [model[c].to_numpy() for c in _store.MODEL_COLUMNS]
     grid = _grid(source_depths, receiver_depths, distances)
     n = round(duration * sampling_rate) + 1
+    names = list(components)
     out = _hspec96.compute(
-        *layers, *grid, 1 / sampling_rate, n, list(components), legacy, **params
+        *columns(model), *grid, 1 / sampling_rate, n, names, legacy, **params
     )
     return out | {"components": list(components)}
 

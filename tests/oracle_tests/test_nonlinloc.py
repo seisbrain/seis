@@ -22,16 +22,18 @@ from nll_helpers import epicentral_m, with_arrays
 from seis._seis import nonlinloc as _nll
 from shared import (
     assert_mapped,
+    by_station,
     make_synthetic,
     requires_reference,
     written,
 )
 
 import seis.io as sio
-from seis import Spool
-from seis.core import channel_table, to_catalog
+from seis import GradientModel, Spool
+from seis.core import channel_table, to_catalog, to_tables
 from seis.core import grid as G
 from seis.locate import nonlinloc as nll
+from seis.locate.nonlinloc.core import _layer_rows
 from seis.test.reference.nonlinloc import locate as reference_locate
 
 pytestmark = requires_reference("Vel2Grid", "Grid2Time", "NLLoc")
@@ -339,6 +341,115 @@ def test_locations_with_the_original_files_match_the_hyp_files(run):
         np.testing.assert_allclose(dip, ph["takeoff_angle"], atol=0.11)
 
 
+#: Layers with gradients (km, km/s), from above the highest station down.
+GRADIENTS = """
+LAYER -3.0 4.8 0.12 2.75 0.07 2.7 0
+LAYER 5.0 5.9 0.05 3.4 0.03 2.7 0
+LAYER 15.0 6.5 0.02 3.75 0.01 2.7 0
+LAYER 32.0 8.0 0 4.6 0 3.3 0
+"""
+
+
+def test_gradients_match_vel2grid_and_grid2time(run, tmp_path):
+    """The model of a file with gradients: its velocities and travel times."""
+    ds, _, _ = run
+    model = sio.read_velocity_model(text=GRADIENTS, file_format="nonlinloc.layer")
+    reference_locate(ds.catalog, ds.inventory, model, workdir=tmp_path)
+    # the original read the lines of the file
+    given, wrote = (
+        np.array([x.split()[1:6] for x in text.splitlines() if x[:5] == "LAYER"], float)
+        for text in (GRADIENTS, (tmp_path / "nll_P.in").read_text())
+    )
+    np.testing.assert_allclose(wrote, given, atol=1e-8)
+    ref = by_station(read_grids(tmp_path / "time"))
+    spacing = [500.0] * 3
+    for wave in "PS":
+        path = tmp_path / "model" / f"layer.{wave}.mod"
+        slow_len = G._read_grid(path)[0]
+        origin, _, _ = G.geometry(slow_len)
+        shape = [2, 2, slow_len.shape[-1]]
+        rows = _layer_rows(model, origin[-1])
+        new = _nll.vel2grid(rows, shape, [0.0, 0.0, origin[-1]], spacing, wave=wave)
+        column = np.asarray(slow_len.data).reshape(-1, shape[-1])[0]
+        np.testing.assert_allclose(new[0, 0], column, rtol=1e-6)
+
+    def apart(model):
+        """|dt| / (1 + t) on the nodes that both grids have."""
+        new = nll.travel_time_grids(
+            ds.inventory, model, grid_spacing=500.0, depth_min=-1000.0
+        )
+        out = []
+        for key, [grid] in by_station(new).items():
+            theirs = ref[key][0]
+            assert G.geometry(grid)[0][-1] == G.geometry(theirs)[0][-1]
+            a, b = np.asarray(grid.data), np.asarray(theirs.data)
+            n, k = np.minimum(a.shape, b.shape)
+            a, b = a[:n, :k], b[:n, :k]
+            out.append((np.abs(a - b) / (1 + b)).ravel())
+        assert len(out) == len(ref) == 32
+        return np.concatenate(out)
+
+    got = apart(model)
+    # measured, and 15 %
+    assert got.max() <= 1.15 * 5.90e-3 and got.mean() <= 1.15 * 1.96e-4
+    # (the file cut into layers of 250 m was further off)
+    assert got.mean() < apart(model.to_layers(step=250)).mean() / 3
+
+
+def apart(ref, new) -> np.ndarray:
+    """How far apart two catalogs are: epicentre (m), depth (m), time (s), RMS (s)."""
+    out = []
+    for a, b in zip(ref, new, strict=True):
+        a, b = a.preferred_origin(), b.preferred_origin()
+        out.append(
+            [
+                epicentral_m(a.latitude, a.longitude, b.latitude, b.longitude),
+                abs(a.depth - b.depth),
+                abs(a.time - b.time),
+                abs(a.quality.standard_error - b.quality.standard_error),
+            ]
+        )
+    return np.array(out)
+
+
+def test_gradients_locate_as_the_original(run, tmp_path):
+    """A model that begins under the stations: its first velocities go on up."""
+    ds, _, _ = run
+    model = GradientModel(
+        depth=[1000, 15000, 15000, 32000],
+        vp=[5000, 6200, 6500, 8000],
+        vs=[2860, 3540, 3710, 4570],
+        discontinuity=["", "", "", "moho"],
+    )
+    ref = reference_locate(ds.catalog, ds.inventory, model, workdir=tmp_path)
+    same = search_of(tmp_path)
+    new = nll.locate(ds.catalog, ds.inventory, model, **same).catalog
+    # (measured, and 50 %; one event is a cell of the search apart, 18 and 24 m)
+    assert (apart(ref, new) <= 1.5 * np.array([18.0, 32.1, 0.0043, 0.0013])).all()
+
+
+def test_p_alone_locates_as_the_original(run, tmp_path):
+    """P picks need no S velocities."""
+    ds, _, _ = run
+    model, tables = ds.model.replace(vs=None), to_tables(ds.catalog)
+    catalog = to_catalog(tables.replace(picks=tables.picks.query("phase_hint == 'P'")))
+    ref = reference_locate(catalog, ds.inventory, model, workdir=tmp_path)
+    new = nll.locate(catalog, ds.inventory, model, **search_of(tmp_path))
+    for event in [*ref, *new.catalog]:
+        assert [x.phase for x in event.preferred_origin().arrivals] == ["P"] * 16
+    # (measured, and 50 %)
+    caps = 1.5 * np.array([0.052, 32.1, 0.0037, 0.00055])
+    assert (apart(ref, new.catalog) <= caps).all()
+
+
+def test_the_reference_takes_no_grid_model(run):
+    ds, _, _ = run
+    axes = dict(x=[0, 1000], y=[0, 1000], depth=[0, 1000])
+    model = ds.model.to_grid(**axes, projection="SIMPLE 40 -120 0")
+    with pytest.raises(ValueError, match=r"takes layers or gradients.*GridModel"):
+        reference_locate(ds.catalog, ds.inventory, model)
+
+
 def test_grid_files_round_trip(run, tmp_path):
     """Original model, time and angle grids are read (memory-mapped or not)
     and written back byte for byte. Grid2Time writes 2D grids with the
@@ -595,7 +706,7 @@ def test_nlloc_on_3d_grids(tmp_path):
     from seis.test.reference.nonlinloc.core import write_observations
 
     ex = load("synthetic3d")
-    frame = G.projection_of(ex.model[0])
+    frame = G.projection_of(ex.model.patches["vp"])
     wd = tmp_path
     for sub in ("time", "loc"):
         (wd / sub).mkdir()

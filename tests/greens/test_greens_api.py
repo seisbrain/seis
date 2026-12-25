@@ -1,4 +1,4 @@
-"""Sources, options, warnings and errors of the seis.greens API."""
+"""Sources, options, warnings and errors of the seis.synthetic API."""
 
 from __future__ import annotations
 
@@ -24,12 +24,12 @@ from obspy.core.event import (
     Tensor,
 )
 
-from seis import core, greens, source
+from seis import core, source, synthetic
 from seis.core._mechanism import tensor_from_planes
-from seis.greens._engine import rate_groups
-from seis.greens._source import as_sources
-from seis.greens._store import layered_block
-from seis.greens._synth import basis_arrays
+from seis.synthetic._engine import rate_groups
+from seis.synthetic._source import as_sources
+from seis.synthetic._store import layered_block
+from seis.synthetic._synth import basis_arrays
 from seis.warnings import (
     AdjustedWarning,
     MissingStationWarning,
@@ -39,7 +39,7 @@ from seis.warnings import (
 T = obspy.UTCDateTime(2020, 1, 1)
 
 
-def _source_of(event) -> greens.Source:
+def _source_of(event) -> synthetic.Source:
     (found,) = as_sources(event)
     return found
 
@@ -66,7 +66,7 @@ def _rows(store=None, **kw):
 
 
 def test_source_checks():
-    s = greens.source(1.0, 2.0, 3000.0, "2020-01-01", force=[1.0, 2.0, 3.0])
+    s = synthetic.source(1.0, 2.0, 3000.0, "2020-01-01", force=[1.0, 2.0, 3.0])
     assert s.time == np.datetime64("2020-01-01")
     assert s.time.dtype == "datetime64[ns]"
     assert not s.force.flags.writeable
@@ -106,8 +106,8 @@ def test_source_checks():
             **change,
         }
         with pytest.raises(ValueError, match=message):
-            greens.source(**args)
-    rate = greens.source(
+            synthetic.source(**args)
+    rate = synthetic.source(
         0,
         0,
         0,
@@ -163,7 +163,7 @@ def test_the_origin_of_an_event_as_a_source():
         warnings.simplefilter("ignore", SeisWarning)
         s = _source_of(ev)
         sta = stations([0.1], [0.21])  # 1.1 km from the middle origin
-        g = greens.basis_seismograms(small_store(), ev, sta, elements=["Mrr"])
+        g = synthetic.basis_seismograms(small_store(), ev, sta, elements=["Mrr"])
     assert s.moment_tensor[0] == 2e15
     assert (s.latitude, s.longitude, s.depth) == (0.1, 0.2, 4000.0)
     assert _after(s.time) == _after(g.attrs["origin_time"]) == 1.0
@@ -260,7 +260,7 @@ def test_a_centroid_events_basis_has_the_same_timing():
     ev = Event(origins=[centroid], focal_mechanisms=[FocalMechanism(moment_tensor=mt)])
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SeisWarning)
-        g = greens.basis_seismograms(
+        g = synthetic.basis_seismograms(
             store,
             ev,
             sta,
@@ -269,10 +269,10 @@ def test_a_centroid_events_basis_has_the_same_timing():
             duration=1.0,
             components="ZRT",
         )
-        (st,) = greens.seismograms(store, ev, sta, components="ZRT")
+        (st,) = synthetic.seismograms(store, ev, sta, components="ZRT")
 
         def start(**kw):
-            g = greens.basis_seismograms(store, ev, sta, elements=["Mrr"], **kw)
+            g = synthetic.basis_seismograms(store, ev, sta, elements=["Mrr"], **kw)
             return _after(g.attrs["origin_time"])
 
         assert start() == 0.0
@@ -354,15 +354,15 @@ def test_event_sources():
         with pytest.raises(ValueError, match=message):
             _source_of(bad)
     with pytest.raises(TypeError, match="Event"):
-        greens.seismograms(small_store(), [1], stations([0.0], [0.0]))
+        synthetic.seismograms(small_store(), [1], stations([0.0], [0.0]))
     with pytest.raises(ValueError, match="one event, got 2"):
-        greens.basis_seismograms(
+        synthetic.basis_seismograms(
             small_store(), obspy.Catalog([ev, ev.copy()]), stations([0.0], [0.0])
         )
     with pytest.raises(ValueError, match="latitude, longitude, depth"):
-        greens.basis_seismograms(small_store(), (0.0, 0.0), stations([0.0], [0.0]))
+        synthetic.basis_seismograms(small_store(), (0.0, 0.0), stations([0.0], [0.0]))
     with pytest.raises(ValueError, match="no sources"):
-        greens.seismograms(small_store(), [], stations([0.0], [0.0]))
+        synthetic.seismograms(small_store(), [], stations([0.0], [0.0]))
 
 
 def test_double_couple_tensor():
@@ -386,14 +386,15 @@ def test_event_seismograms_equal_source_seismograms(kind):
     ev = _event(
         focal_mechanisms=[FocalMechanism(moment_tensor=MomentTensor(tensor=tensor))]
     )
-    src = greens.source(0.0, 0.0, 3000.0, T, moment_tensor=[1e15, -1e15, 0, 0, 0, 0])
+    src = synthetic.source(0.0, 0.0, 3000.0, T, moment_tensor=[1e15, -1e15, 0, 0, 0, 0])
     sta = stations([0.01], [0.0])
     events = kind(obspy.Catalog([ev]))
-    a = greens.seismograms(small_store(), events, sta)
-    b = greens.seismograms(small_store(), src, sta)
-    twice = greens.seismograms(small_store(), [src, events], sta)
+    a = synthetic.seismograms(small_store(), events, sta)
+    b = synthetic.seismograms(small_store(), src, sta)
+    twice = synthetic.seismograms(small_store(), [src, events], sta)
     basis = [
-        greens.basis_seismograms(small_store(), where, sta) for where in (events, src)
+        synthetic.basis_seismograms(small_store(), where, sta)
+        for where in (events, src)
     ]
     assert len(a) == 1 and a == b
     np.testing.assert_array_equal(a[0].data, b[0].data)
@@ -404,10 +405,10 @@ def test_event_seismograms_equal_source_seismograms(kind):
 def test_stations_without_an_elevation_are_at_sea_level():
     store = small_store()
     table = stations([0.018, 0.036], [0.0, 0.0]).assign(station=["A", "B"])
-    src = greens.source(0.0, 0.0, 3000.0, T, moment_tensor=[1e15] * 3 + [0.0] * 3)
-    want = greens.seismograms(store, src, table.assign(elevation=0.0))
+    src = synthetic.source(0.0, 0.0, 3000.0, T, moment_tensor=[1e15] * 3 + [0.0] * 3)
+    want = synthetic.seismograms(store, src, table.assign(elevation=0.0))
     with pytest.warns(AdjustedWarning, match="^2 station"):
-        out = greens.seismograms(store, src, table.assign(elevation=np.nan))
+        out = synthetic.seismograms(store, src, table.assign(elevation=np.nan))
     for a, b in zip(out, want, strict=True):
         np.testing.assert_array_equal(a.data, b.data)
 
@@ -420,8 +421,8 @@ def test_seismograms_are_a_patch_per_station():
     codes = {"network": ["XX", "YY"], "station": ["A", "B"], "location": ["", "10"]}
     table = stations([0.018, 0.036], [0.0, 0.0]).assign(**codes)
     tensor = [1e15, -1e15, 0.0, 0.0, 0.0, 0.0]
-    src = greens.source(0.0, 0.0, 3000.0, T, moment_tensor=tensor)
-    spool = greens.seismograms(
+    src = synthetic.source(0.0, 0.0, 3000.0, T, moment_tensor=tensor)
+    spool = synthetic.seismograms(
         store,
         src,
         table,
@@ -468,8 +469,8 @@ def test_source_time_functions_and_forces():
         brune["data"][0, :, -1], ref["data"][0, :, -1], rtol=1e-9
     )
     history = np.array([[0.0, 0.0, 0.0], [1e9, 2e9, 3e9]])
-    src = greens.source(0.0, 0.0, 3000.0, T, force=history, sampling_rate=50.0)
-    ramp = greens.source(
+    src = synthetic.source(0.0, 0.0, 3000.0, T, force=history, sampling_rate=50.0)
+    ramp = synthetic.source(
         0.0,
         0.0,
         3000.0,
@@ -482,8 +483,8 @@ def test_source_time_functions_and_forces():
     nearest = {"interpolation": "nearest"}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SeisWarning)
-        (a,) = greens.seismograms(store, src, sta, settings=nearest)
-        (b,) = greens.seismograms(store, ramp, sta, settings=nearest)
+        (a,) = synthetic.seismograms(store, src, sta, settings=nearest)
+        (b,) = synthetic.seismograms(store, ramp, sta, settings=nearest)
     for x, y in zip(a.data, b.data, strict=True):
         np.testing.assert_allclose(x, y, atol=1e-12 * np.abs(y).max())
 
@@ -491,17 +492,17 @@ def test_source_time_functions_and_forces():
 def test_options_and_errors():
     store = small_store()
     sta = stations([0.01], [0.0])
-    src = greens.source(0.0, 0.0, 3000.0, T, moment_tensor=[1.0] * 6)
+    src = synthetic.source(0.0, 0.0, 3000.0, T, moment_tensor=[1.0] * 6)
     for change, match in [
         ({"quantity": "strain"}, "quantity: must be one of"),
         ({"components": "ENZ"}, "components: must be one of"),
         ({"settings": {"interpolation": "cubic"}}, "interpolation: must be one of"),
     ]:
-        for function in (greens.seismograms, greens.basis_seismograms):
+        for function in (synthetic.seismograms, synthetic.basis_seismograms):
             with pytest.raises(ValueError, match=match):
                 function(store, src, sta, **change)
     with pytest.raises(ValueError, match="no 'channel_prefix'; there are interp"):
-        greens.basis_seismograms(store, src, sta, settings={"channel_prefix": "HH"})
+        synthetic.basis_seismograms(store, src, sta, settings={"channel_prefix": "HH"})
     with pytest.raises(ValueError, match="sampling_rate: must be finite and positive"):
         _rows(store, sampling_rate=-1.0)
     with pytest.raises(ValueError, match="outside the store"):
@@ -512,22 +513,22 @@ def test_options_and_errors():
         _rows(store, azimuth=np.nan)
     with pytest.raises(ValueError, match="empty"):
         _rows(store.select(distance=(9e9, 9e9)))
-    mt_only = small_store(components=greens.MOMENT_COMPONENTS)
+    mt_only = small_store(components=synthetic.MOMENT_COMPONENTS)
     with pytest.raises(ValueError, match="force components"):
         _rows(mt_only, force=[1.0, 0.0, 0.0])
-    f_only = small_store(components=greens.FORCE_COMPONENTS)
+    f_only = small_store(components=synthetic.FORCE_COMPONENTS)
     with pytest.raises(ValueError, match="moment-tensor components"):
         _rows(f_only)
     with pytest.raises(ValueError, match="channel_prefix"):
-        greens.seismograms(store, src, sta, settings={"channel_prefix": "X"})
+        synthetic.seismograms(store, src, sta, settings={"channel_prefix": "X"})
     with pytest.raises(ValueError, match="no stations"):
-        greens.seismograms(store, src, sta.iloc[:0])
+        synthetic.seismograms(store, src, sta.iloc[:0])
     with (
         pytest.warns(MissingStationWarning, match="without a latitude"),
         pytest.raises(ValueError, match="no stations"),
     ):
-        greens.seismograms(store, src, sta.assign(latitude=np.nan))
-    (st,) = greens.seismograms(
+        synthetic.seismograms(store, src, sta.assign(latitude=np.nan))
+    (st,) = synthetic.seismograms(
         store,
         src,
         sta,
@@ -536,7 +537,7 @@ def test_options_and_errors():
     )
     assert st.get_array("channel").tolist() == ["HXZ", "HXN", "HXE"]
     with pytest.raises(ValueError, match="outside"):
-        greens.seismograms(store, src, sta, receiver_depth=10.0)
+        synthetic.seismograms(store, src, sta, receiver_depth=10.0)
 
 
 def test_grouping():
@@ -576,7 +577,7 @@ def test_one_sample_stores_need_a_rate():
         frequency_max=0.5,
         lead=0.0,
     )
-    statics = greens.Store([b], engine="okada")
+    statics = synthetic.Store([b], engine="okada")
     iso = [1.0, 1.0, 1.0, 0.0, 0.0, 0.0]
     with pytest.raises(ValueError, match="give a sampling_rate"):
         _rows(statics, moment_tensor=iso, distance=500.0)
@@ -589,7 +590,7 @@ def test_one_sample_stores_need_a_rate():
 def _no_elements(store):
     b = store[0].select(component="ZEX")
     return basis_arrays(
-        greens.Store([b], engine="x"),
+        synthetic.Store([b], engine="x"),
         source_depth=3000.0,
         receiver_depth=0.0,
         distance=0.0,
@@ -603,11 +604,11 @@ def test_gaps_between_blocks():
     b = small_store(distances=[2000.0, 3000.0])
     c = small_store(distances=[0.0, 3000.0], source_depths=[3000.0])
     whole = small_store(distances=[0.0, 1000.0, 2000.0, 3000.0])
-    joined = greens.concat([a, b])
+    joined = synthetic.concat([a, b])
     # Between the blocks: corners from both.
     out = _rows(joined, distance=1500.0, interpolation="linear")
     both = _rows(
-        greens.concat([a, b]).select(),
+        synthetic.concat([a, b]).select(),
         distance=[1000.0, 2000.0],
         interpolation="nearest",
         group=[0, 0],
@@ -618,7 +619,7 @@ def test_gaps_between_blocks():
     np.testing.assert_array_equal(out["start"], want["start"])
     assert both["data"].shape[0] == 1
     # A gap where a node is missing.
-    holes = greens.concat([a.select(source_depth=(3000.0, 3000.0)), b])
+    holes = synthetic.concat([a.select(source_depth=(3000.0, 3000.0)), b])
     with pytest.raises(ValueError, match="gap"):
         _rows(holes, source_depth=3500.0, distance=1500.0, interpolation="linear")
     assert len(c) == 1
@@ -628,14 +629,14 @@ def test_basis_options():
     store = small_store()
     sta = stations([0.01], [0.0])
     with pytest.raises(ValueError, match="elements"):
-        greens.basis_seismograms(store, (0.0, 0.0, 3000.0), sta, elements=["Mxx"])
+        synthetic.basis_seismograms(store, (0.0, 0.0, 3000.0), sta, elements=["Mxx"])
     with pytest.raises(ValueError, match="elements"):
-        greens.basis_seismograms(
+        synthetic.basis_seismograms(
             store, (0.0, 0.0, 3000.0), sta, elements=["Mrr", "Mrr"]
         )
     with pytest.raises(ValueError, match="location"):
-        greens.basis_seismograms(store, (0.0, 0.0), sta)
-    g = greens.basis_seismograms(
+        synthetic.basis_seismograms(store, (0.0, 0.0), sta)
+    g = synthetic.basis_seismograms(
         store, (0.0, 0.0, 3500.0), sta, elements=["Fz"], quantity="velocity"
     )
     assert g.attrs["quantity"] == "velocity"
@@ -662,11 +663,11 @@ def test_rate_groups():
 
 def test_wholespace_options():
     with pytest.raises(ValueError, match="sampling_rate: must be finite and positive"):
-        greens.wholespace.compute(
+        synthetic.wholespace.compute(
             **MEDIUM, source_depths=[1.0], distances=[1.0], sampling_rate=0.0
         )
     with pytest.raises(ValueError, match="duration: must be finite and positive"):
-        greens.wholespace.compute(
+        synthetic.wholespace.compute(
             **MEDIUM,
             source_depths=[1.0],
             distances=[1.0],
@@ -674,30 +675,33 @@ def test_wholespace_options():
             duration=-1.0,
         )
     with pytest.raises(ValueError, match="non-empty"):
-        greens.wholespace.compute(
+        synthetic.wholespace.compute(
             **MEDIUM, source_depths=[], distances=[1.0], sampling_rate=1.0
         )
-    with pytest.raises(ValueError, match="bulk modulus"):
-        greens.wholespace.compute(
-            velocity_p=1000.0,
-            velocity_s=1000.0,
-            density=1000.0,
-            source_depths=[1.0],
-            distances=[1.0],
-            sampling_rate=1.0,
-        )
-    s = greens.wholespace.compute(
+    for change, message in (
+        ({"velocity_s": 5500.0}, "bulk modulus"),
+        ({"velocity_p": 6.0}, r"^velocity_p: must be in m/s, got at most 6 \(km/s"),
+        ({"density": 2.7}, "^density: must be in kg/m³, got at most 2.7"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            synthetic.wholespace.compute(
+                **MEDIUM | change,
+                source_depths=[1.0],
+                distances=[1.0],
+                sampling_rate=1.0,
+            )
+    s = synthetic.wholespace.compute(
         **MEDIUM,
         source_depths=[1.0],
         distances=[1.0],
         sampling_rate=10.0,
     )
     assert s.index["frequency_max"].iloc[0] == 1.0
-    assert np.isneginf(s.velocity_model["depth"].iloc[0])
+    assert np.isinf(s.velocity_model.at(depth=0.0)["qp"])
 
 
 def test_source_replace():
-    src = greens.source(
+    src = synthetic.source(
         1.0, 2.0, 5000.0, "2020-01-01", moment_tensor=[1e15, -1e15, 0, 0, 0, 0]
     )
     deeper = src.replace(depth=8000.0, source_time_function="triangle", duration=1.0)

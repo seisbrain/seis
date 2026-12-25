@@ -22,20 +22,19 @@ from io_helpers import (
 from obspy import read_inventory
 from shared import (
     assert_same_grids,
-    assert_same_layers,
+    assert_same_model,
     grids_dataset,
     layers_dataset,
 )
 
 import seis
 import seis.io as sio
-from seis import Patch, Spool
-from seis.core import to_catalog, velocity
+from seis import Patch
+from seis.core import to_catalog
 from seis.core._relative import DT_PROVENANCE, check_differential_times
 from seis.core.grid import geometry, make_grid
 from seis.core.stations import channel_table
 from seis.core.tables import to_tables
-from seis.core.velocity import check_velocity_grid
 from seis.io import _netcdf, _source, _table
 
 COMPRESSED = ["", ".gz", ".bz2", ".xz", ".zst"]
@@ -67,48 +66,52 @@ def test_differential_times_round_trip(tmp_path, fmt):
 
 
 @pytest.mark.parametrize("fmt", ["csv", "parquet"])
-def test_1d_velocity_model_round_trip(tmp_path, fmt):
+def test_layers_round_trip(tmp_path, fmt):
     path = tmp_path / f"model.{fmt}"
-    model = model_1d().assign(
-        density=[2600.0, 2800.0, 3300.0], qs=[100.0, 200.0, np.inf]
-    )
-    model.attrs["name"] = "crust"
-    sio.write_velocity_model(model.assign(rock="granite"), path)
-    got = sio.read_velocity_model(path)
-    model.attrs["name"] = "seis" if fmt == "csv" else "crust"  # CSV has no names
-    assert_same_layers(got, model)
+    model = model_1d().replace(density=[2600.0, 2800.0, 3300.0], qs=[100, 200, np.inf])
+    for given in (model, model.to_frame(), model.replace(vs=None, qs=None)):
+        sio.write_velocity_model(given, path)
+        want = given if isinstance(given, seis.LayeredModel) else model
+        assert_same_model(sio.read_velocity_model(path), want)
 
 
-@pytest.mark.parametrize("fmt", ["nc", pytest.param("zarr", marks=needs_zarr)])
-def test_old_1d_files_are_read_and_no_new_ones_written(tmp_path, fmt):
-    """1D models were Datasets, written as NetCDF or zarr."""
-    path = tmp_path / f"model.{fmt}"
-    model = model_1d().assign(qs=[100.0, 200.0, np.inf])
-    model.attrs["name"] = "crust"
-    old = layers_dataset(model).assign_coords(x=2000.0)  # a column of a 3D model
-    old.to_netcdf(path, engine="scipy") if fmt == "nc" else old.to_zarr(path)
-    assert_same_layers(sio.read_velocity_model(path), model)
-    with pytest.raises(ValueError, match="a table, written as csv or parquet"):
-        sio.write_velocity_model(model, tmp_path / f"new.{fmt}")
-    assert not (tmp_path / f"new.{fmt}").exists()
-
-
-def test_1d_velocity_models_are_written_as_float64(tmp_path):
-    model = model_1d().assign(vs=model_1d().vs.astype(np.float32))
+def test_layers_are_written_as_float64(tmp_path):
+    model = model_1d().replace(vs=np.float32([3360.0, 3600.0, 4700.0]))
     sio.write_velocity_model(model, tmp_path / "m.parquet")
     assert pd.read_parquet(tmp_path / "m.parquet")["vs"].dtype == np.float64
 
 
-def test_bad_1d_velocity_model_file(tmp_path):
-    bad = model_1d().rename(columns={"vp": "vs", "vs": "vp"})
-    layers_dataset(bad).to_netcdf(tmp_path / "bad.nc", engine="scipy")
-    with pytest.raises(ValueError, match="not a 1D velocity model: vs: must be"):
-        sio.read_velocity_model(tmp_path / "bad.nc")
-    (tmp_path / "profile.csv").write_text(
-        "depth,vp,vs,discontinuity\n0,5000,2900,\n30000,6000,3500,moho\n"
+def test_a_file_of_another_table_is_no_model(tmp_path):
+    path = tmp_path / "points.csv"
+    path.write_text("depth,vp,vs\n0,5000,2900\n30000,6000,3500\n")
+    match = (
+        r"points\.csv: velocity_model: a table is of layers, .* depth_min, got depth"
     )
-    with pytest.raises(ValueError, match=r"profile\.csv: .* TauP profile"):
-        sio.read_velocity_model(tmp_path / "profile.csv")
+    with pytest.raises(ValueError, match=match):
+        sio.read_velocity_model(path)
+    path.write_text("depth_min,vp,rock\n0,5000,granite\n")
+    with pytest.raises(ValueError, match="takes no column rock, only depth_min"):
+        sio.read_velocity_model(path)
+
+
+def test_each_kind_of_model_has_its_formats(tmp_path):
+    points = seis.GradientModel(depth=[0, 4000], vp=[5000, 6000], vs=[2900, 3500])
+    files = {
+        model_1d(): ("m.csv", "m.parquet"),
+        points: ("m.nd",),
+        model_3d(): ("m.nc", "m.zarr"),
+    }
+    for model in files:
+        for name in sum(files.values(), ()):
+            if name not in files[model]:
+                kind = type(model).__name__
+                with pytest.raises(ValueError, match=f"a {kind} is written as .*, not"):
+                    sio.write_velocity_model(model, tmp_path / name)
+    with pytest.raises(ValueError, match="a SectionModel has no file format: write"):
+        sio.write_velocity_model(seis.SectionModel(model_1d()), tmp_path / "m.csv")
+    with pytest.raises(TypeError, match="velocity_model: must be a model"):
+        sio.write_velocity_model(3, tmp_path / "m.csv")
+    assert not list(tmp_path.iterdir())
 
 
 def read_csv(data) -> pd.DataFrame:
@@ -132,51 +135,43 @@ def test_csv_with_spaces_after_the_commas():
     assert table["station"].tolist() == ["001"]
     numbers = table[["latitude", "longitude", "elevation", "depth"]]
     np.testing.assert_array_equal(numbers, [[35.0, -117.0, np.nan, 0.0]])
-    model = sio.read_velocity_model(b"depth, vp, vs\n0, 5000, 3000 \n", "csv")
-    assert model.values.tolist() == [[0.0, 5000.0, 3000.0]]
+    model = sio.read_velocity_model(b"depth_min, vp, vs\n0, 5000, 3000 \n", "csv")
+    assert_same_model(model, seis.LayeredModel(depth_min=[0], vp=5000, vs=3000))
 
 
 def test_csv_numbers_read_back_exactly():
     depth = [-1.0 / 3.0, 1e-300, 0.1 + 0.2, 123456789.123456789]
-    model = velocity.layered_model(depth, np.full(4, 5000.0), np.full(4, 2900.0))
     out = io.BytesIO()
-    sio.write_velocity_model(model, out, "csv")
-    assert [float(v) for v in read_csv(out.getvalue())["depth"]] == depth
+    sio.write_velocity_model(seis.LayeredModel(depth_min=depth, vp=5e3), out, "csv")
+    assert [float(v) for v in read_csv(out.getvalue())["depth_min"]] == depth
 
 
-def test_table_kind_errors(tmp_path):
-    with pytest.raises(ValueError, match="write 3D models as netcdf or zarr"):
-        sio.write_velocity_model(model_3d(), tmp_path / "m.csv")
-    with pytest.raises(ValueError, match=r"no vs: give vp_vs_ratio"):
-        sio.read_velocity_model(text="depth,vp\n0,5000\n", file_format="csv")
-    p_only = sio.read_velocity_model(b"depth,vp\n0,5000\n", "csv", vp_vs_ratio=2.0)
-    assert p_only.values.tolist() == [[0.0, 5000.0, 2500.0]]
-    with pytest.raises(
-        ValueError, match="<text>: velocity_model: there is no column vp"
-    ):
-        sio.read_velocity_model(text="depth,vs\n0,5\n", file_format="csv")
-    with pytest.raises(ValueError, match="column 'vp'"):
-        sio.read_velocity_model(text="depth,vp,vs\n0,fast,3\n", file_format="csv")
+def test_table_kind_errors():
+    no_vp = "<text>: velocity_model: there is no column vp"
+    with pytest.raises(ValueError, match=no_vp):
+        sio.read_velocity_model(text="depth_min,vs\n0,5\n", file_format="csv")
+    with pytest.raises(ValueError, match="<text>: vp: must be numbers"):
+        sio.read_velocity_model(text="depth_min,vp\n0,fast\n", file_format="csv")
+    with pytest.raises(ValueError, match="<text>: column 'dt'"):
+        sio.read_differential_times(text="dt\nlate\n", file_format="csv")
     # (as of a table in memory)
     header = "network,station,latitude,longitude,elevation"
     with pytest.raises(ValueError, match=r"^<text>: stations\.latitude: must be num"):
         sio.read_stations(text=f"{header}\nXX,A,35N,-117,0\n", file_format="csv")
     with pytest.raises(ValueError, match=r"^<text>: events\.latitude: must be numbers"):
         sio.read_events(text="latitude,longitude\n35N,-117\n", file_format="csv")
-    with pytest.raises(ValueError, match="strictly increasing"):
-        sio.read_velocity_model(text="depth,vp,vs\n1,5,3\n0,6,3\n", file_format="csv")
+    with pytest.raises(ValueError, match=r"<text>: depth_min\[1\]: must be below"):
+        sio.read_velocity_model(text="depth_min,vp\n1,5\n0,6\n", file_format="csv")
     with pytest.raises(ValueError, match="not a Parquet table"):
         sio.read_stations(b"PAR1 but not parquet", "parquet")
     with pytest.raises(ValueError, match="not a CSV table"):
         sio.read_stations(text='a,b\n"unterminated', file_format="csv")
-    with pytest.raises(TypeError, match=r"1D velocity model is a table \(pandas"):
-        sio.write_velocity_model(layers_dataset(model_1d()), tmp_path / "m.csv")
 
 
 # ------------------------------------------------------- NetCDF and zarr
 
 
-def test_3d_velocity_models_of_netcdf3_are_read(tmp_path):
+def test_models_of_netcdf3_are_read(tmp_path):
     """Without the optional packages: a file, its bytes, and a compressed one."""
     path, packed = tmp_path / "model.nc", tmp_path / "model.nc.gz"
     grids_dataset(model_3d()).to_netcdf(path, engine="scipy")
@@ -184,34 +179,37 @@ def test_3d_velocity_models_of_netcdf3_are_read(tmp_path):
     assert data.startswith(b"CDF")
     packed.write_bytes(gzip.compress(data))
     for source in (path, data, packed):
-        assert_same_grids(sio.read_velocity_model(source), model_3d())
+        assert_same_model(sio.read_velocity_model(source), model_3d())
 
 
 @needs_hdf5
-def test_3d_velocity_model_netcdf_round_trip(tmp_path):
+def test_a_model_on_a_grid_in_netcdf(tmp_path):
     path = tmp_path / "model.nc"
-    sio.write_velocity_model(model_3d(), path)
-    got = sio.read_velocity_model(path)
-    assert_same_grids(got, model_3d())
-    assert check_velocity_grid(got) is got
+    for model in (model_3d(), _FULL):
+        sio.write_velocity_model(model, path)
+        assert_same_model(sio.read_velocity_model(path), model)
     # from bytes and from compressed files
     data = path.read_bytes()
     assert data.startswith(b"\x89HDF")
-    assert_same_grids(sio.read_velocity_model(data), model_3d())
+    assert_same_model(sio.read_velocity_model(data), _FULL)
     (tmp_path / "m.nc.gz").write_bytes(gzip.compress(data))
-    assert_same_grids(sio.read_velocity_model(tmp_path / "m.nc.gz"), model_3d())
+    assert_same_model(sio.read_velocity_model(tmp_path / "m.nc.gz"), _FULL)
     with pytest.raises(IsADirectoryError):
         sio.write_velocity_model(model_3d(), tmp_path, "netcdf")
 
 
+#: A model with all its numbers.
+_FULL = model_3d().replace(density=2700.0, qp=np.inf, qs=300.0)
+
+
 @needs_zarr
-def test_3d_velocity_model_zarr_round_trip(tmp_path):
+def test_a_model_on_a_grid_in_zarr(tmp_path):
     path = tmp_path / "model.zarr"
-    sio.write_velocity_model(model_3d(), path)
-    assert_same_grids(sio.read_velocity_model(path), model_3d())
+    sio.write_velocity_model(_FULL, path)
+    assert_same_model(sio.read_velocity_model(path), _FULL)
     # an existing store is not replaced (that cannot be done in one step)
     with pytest.raises(FileExistsError, match="remove it"):
-        sio.write_velocity_model(model_3d()[:1], path)
+        sio.write_velocity_model(model_3d(), path)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["model.zarr"]
 
 
@@ -232,7 +230,8 @@ def test_grid_round_trip_keeps_every_bit(tmp_path, fmt):
     )
     sio.write_grid(slab, tmp_path / f"u.{fmt}")
     assert_same_grids(sio.read_grid(tmp_path / f"u.{fmt}"), [slab])
-    unnamed = model_3d()[0].update_attrs(quantity=None, projection=None)
+    vp = model_3d().patches["vp"]
+    unnamed = vp.update_attrs(quantity=None, projection=None)
     sio.write_grid(unnamed, tmp_path / f"n.{fmt}")
     [got] = sio.read_grid(tmp_path / f"n.{fmt}")
     assert got == unnamed and not {"quantity", "projection"} & set(got.attrs)
@@ -254,7 +253,7 @@ def test_grids_that_xarray_reads(tmp_path):
     xr = pytest.importorskip("xarray")
     sio.write_velocity_model(model_3d(), tmp_path / "m.nc")
     ds = xr.load_dataset(tmp_path / "m.nc")
-    vp = model_3d()[0]
+    vp = model_3d().patches["vp"]
     assert list(ds.data_vars) == ["vp", "vs"] and ds["vp"].dims == vp.dims
     assert ds.attrs["projection"] == ds["vs"].attrs["projection"]
     assert ds["vp"].attrs["spacing"].tolist() == list(geometry(vp)[1])
@@ -263,7 +262,7 @@ def test_grids_that_xarray_reads(tmp_path):
     # a model without the attrs of a grid but for the projection
     del ds["vp"].attrs["grid_type"], ds["vs"].attrs["spacing"]
     ds.to_netcdf(tmp_path / "bare.nc", engine="scipy")
-    assert_same_grids(sio.read_velocity_model(tmp_path / "bare.nc"), model_3d())
+    assert_same_model(sio.read_velocity_model(tmp_path / "bare.nc"), model_3d())
 
 
 def test_netcdf_and_zarr_errors(tmp_path):
@@ -273,11 +272,6 @@ def test_netcdf_and_zarr_errors(tmp_path):
         sio.write_grid(1, tmp_path / "m.nc")
     with pytest.raises(TypeError, match="written to a path"):
         sio.write_grid(time_grid(), io.BytesIO(), file_format="netcdf")
-    for name in ("m.nc", "m.zarr"):
-        with pytest.raises(TypeError, match=r"layered_model\(\)"):
-            sio.write_velocity_model(layers_dataset(model_1d()), tmp_path / name)
-        with pytest.raises(ValueError, match="written as csv or parquet"):
-            sio.write_velocity_model(model_1d(), tmp_path / name)
     with pytest.raises(ValueError, match="not a readable"):
         sio.read_grid(b"CDF\x01garbage", "netcdf")
     assert not list(tmp_path.iterdir())
@@ -306,7 +300,7 @@ def test_missing_extras_name_the_extra(tmp_path, monkeypatch):
 
 def test_nonlinloc_grid_round_trip(tmp_path):
     root = tmp_path / "layer.P.mod"
-    vp = model_3d()[0]
+    vp = model_3d().patches["vp"]
     model = vp.update(vp.data.astype(np.float32))
     sio.write_grid(model, root, file_format="nonlinloc.grid")
     # the root, either file, by name or detected
@@ -328,7 +322,7 @@ def test_nonlinloc_buffers_are_never_decompressed(tmp_path):
     float32 is 1f 8b a0 40) reads as samples, and a header with a byte
     order mark is still detected."""
     root = tmp_path / "g.P.mod"
-    vp = model_3d()[0]
+    vp = model_3d().patches["vp"]
     values = vp.data.astype(np.float32)
     values[0, 0, 0] = np.float32(5.016982555389404)
     model = vp.update(values)
@@ -503,24 +497,24 @@ def test_parquet_with_bad_pandas_metadata_is_a_value_error():
 
 
 @needs_hdf5
-def test_velocity_models_are_checked(tmp_path):
-    vp, vs = model_3d()
-
-    def write(name, *grids, **attrs):
-        """A file of grids that no model has."""
-        named = dict(zip(("vp", "vs", "rho"), grids, strict=False))
-        _netcdf.write_netcdf(named, tmp_path / name, attrs=attrs)
-        return tmp_path / name
-
-    files = [
-        (write("t.nc", *[vp] * 3), "named by their attr quantity"),
-        (write("p.nc", vp.update_attrs(projection=None)), "need one projection"),
-        (write("f.nc", vp.select(depth=(0, 0), samples=True)), "no nodes"),
-    ]
-    for path, match in files:
-        match = f"{path.name}: not a 3D velocity model: .*{match}"
-        with pytest.raises(ValueError, match=match):
-            sio.read_velocity_model(path)
-    with pytest.raises(ValueError, match="named by their attr quantity"):
-        sio.write_velocity_model(Spool([vs]), tmp_path / "o.nc")
-    assert not (tmp_path / "o.nc").exists()
+def test_files_of_grids_that_are_no_model(tmp_path):
+    vp, vs = model_3d().patches.values()
+    time = time_grid()
+    for grids, match in (
+        (
+            {"vp": vp, "vs": vs, "rho": vs},
+            "not a velocity model, .* rho on x, y, depth",
+        ),
+        ({"vs": vs}, "not a velocity model, which has vp, .* it has vs on"),
+        ({"time": time}, "not a velocity model, .* it has time on"),
+        ({"vp": vp.update_attrs(projection=None)}, "projection: must say where"),
+        ({"vp": vp, "vs": vs.update_attrs(projection=None)}, "its grids differ in"),
+        ({"vp": vp.select(depth=(0, 0), samples=True)}, "depth: must be finite nodes"),
+        ({"vp": vs, "vs": vp}, r"vs\[0, 0, 0\]: must be at least 0 .* below vp"),
+    ):
+        _netcdf.write_netcdf(grids, tmp_path / "g.nc", attrs={})
+        with pytest.raises(ValueError, match=rf"g\.nc: {match}"):
+            sio.read_velocity_model(tmp_path / "g.nc")
+    layers_dataset(model_1d().to_frame()).to_netcdf(tmp_path / "g.nc", engine="scipy")
+    with pytest.raises(ValueError, match=r"not a velocity model, .* on depth_min"):
+        sio.read_velocity_model(tmp_path / "g.nc")

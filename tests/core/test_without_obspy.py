@@ -92,10 +92,11 @@ for name in (
     "taup.compat", "citations", "warnings", "exceptions", "associate.octo",
     "associate.octo.compat", "associate.real", "associate.real.compat",
     "locate.growclust", "locate.hypodd", "locate.hypoinverse",
-    "locate.nonlinloc", "source", "source.hash", "greens", "examples", "test",
+    "locate.nonlinloc", "source", "source.hash", "synthetic", "examples", "test",
 ):
     importlib.import_module(f"seis.{name}")
 
+import seis
 import seis.associate.octo as octo
 import seis.associate.real as real
 import seis.io as sio
@@ -104,10 +105,10 @@ import seis.locate.hypodd as hdd
 import seis.locate.hypoinverse as hypo
 import seis.locate.nonlinloc as nll
 import seis.source.hash as hash
-from seis import citations, core, examples, greens, locate, taup
+from seis import citations, core, examples, locate, synthetic, taup
 
 tmp = Path(sys.argv[1])
-model = core.velocity.layered_model([0.0], [6000.0], [3500.0])
+model = seis.LayeredModel(depth_min=[0.0], vp=6000.0, vs=3500.0)
 ex = examples.make_synthetic(velocity_model=model, n_events=8)
 ex.truth.to_pickle(tmp / "truth.pickle")
 sio.write_events(ex.catalog, tmp / "events.xml")
@@ -127,21 +128,21 @@ dt = locate.catalog_differential_times(located)
 hdd.relocate(located, stations, model, differential_times=dt)
 grow.relocate(located, stations, model, differential_times=dt, fill_cc=1.0)
 
-store = greens.wholespace.compute(
+store = synthetic.wholespace.compute(
     velocity_p=6000.0, velocity_s=3500.0, density=2700.0,
     source_depths=[5000.0, 15000.0], distances=[0.0, 80000.0],
     sampling_rate=2.0, duration=60.0,
 )
-source = greens.source(40.0, -120.0, 9000.0, "2024-01-01", force=[0.0, 0.0, -1e9])
+source = synthetic.source(40.0, -120.0, 9000.0, "2024-01-01", force=[0.0, 0.0, -1e9])
 nearest = {"interpolation": "nearest"}
-records = greens.seismograms(store, source, stations, settings=nearest)
+records = synthetic.seismograms(store, source, stations, settings=nearest)
 assert len(records) == len(core.channel_table(stations).drop_duplicates("station"))
 event = mechanisms.select(mechanisms.events["event_id"][:1])
-greens.basis_seismograms(store, event, stations, settings=nearest)
+synthetic.basis_seismograms(store, event, stations, settings=nearest)
 
 picks = tables.picks.drop(columns="event_id")
-speeds = 6000.0, 3500.0
-found = real.associate(picks, stations, speeds, search_radius=40_000.0).catalog
+speeds = {"velocity_p": 6000.0, "velocity_s": 3500.0}
+found = real.associate(picks, stations, **speeds, search_radius=40_000.0).catalog
 sio.write_events(found, tmp / "real.xml")
 sio.write_events(octo.associate(picks, stations, model).catalog, tmp / "octo.xml")
 assert not [m for m in sys.modules if m.startswith("obspy.")]

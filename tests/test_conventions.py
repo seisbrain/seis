@@ -27,8 +27,8 @@ methods of the extension's documented classes):
   sea level, positive down) are named ``depth``, in parameters, settings
   and returned columns (``z`` is up);
 - a moment tensor is in QuakeML's order, r up, t south, p east, in
-  `seis.source` and `seis.greens` alike: `double_couple_tensor` matches
-  an ObsPy ``Tensor`` filled by name, and `greens` gives the page's
+  `seis.source` and `seis.synthetic` alike: `double_couple_tensor` matches
+  an ObsPy ``Tensor`` filled by name, and `seismograms` gives the page's
   strike-slip its first motions;
 - every warning class is defined in `seis.warnings` and every exception
   class in `seis.exceptions`, each under its module's base, named once and
@@ -525,7 +525,7 @@ def test_datum_keywords_have_a_datum_row():
             continue
         if "datum" in params:
             programs.add(name.split(".")[-2])
-    assert {"greens", "isola", "taup"} <= programs
+    assert {"isola", "synthetic", "taup"} <= programs
     missing = [p for p in sorted(programs) if not any(p in row for row in rows)]
     assert not missing, f"no row in the Datum table of conventions.qmd: {missing}"
 
@@ -551,7 +551,7 @@ def test_event_origins():
     )
 
     from seis.core import select
-    from seis.greens._source import as_sources
+    from seis.synthetic._source import as_sources
 
     t = obspy.UTCDateTime(2020, 1, 1)
     origins = [
@@ -691,9 +691,9 @@ MECHANISMS = [(30.0, 60.0, 90.0), (0.0, 90.0, 0.0), (110.0, 35.0, -40.0)]
 
 @pytest.fixture(scope="module")
 def wholespace_store():
-    from seis import greens
+    from seis import synthetic
 
-    return greens.wholespace.compute(
+    return synthetic.wholespace.compute(
         velocity_p=6000.0,
         velocity_s=3464.0,
         density=2700.0,
@@ -706,13 +706,13 @@ def wholespace_store():
 @pytest.mark.parametrize("mechanism", MECHANISMS)
 def test_moment_tensor_order(wholespace_store, mechanism):
     """`source.double_couple_tensor` is in QuakeML's order (conventions.qmd,
-    Moment tensors): `greens.source` given it makes the same seismograms as
+    Moment tensors): `synthetic.source` given it makes the same seismograms as
     an ObsPy event whose ``Tensor`` is filled by name from the double couple
     in r, t, p, and a swap of two elements does not."""
     import obspy
     from obspy.core.event import Event, FocalMechanism, MomentTensor, Origin, Tensor
 
-    from seis import greens
+    from seis import synthetic
     from seis.source import double_couple_tensor
 
     m0, time = 1e15, obspy.UTCDateTime(2020, 1, 1)
@@ -742,11 +742,11 @@ def test_moment_tensor_order(wholespace_store, mechanism):
     def seismograms(sources):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RiskySettingWarning)
-            st = greens.seismograms(wholespace_store, sources, stations)
+            st = synthetic.seismograms(wholespace_store, sources, stations)
         return np.concatenate([patch.data for patch in st])
 
     def source(moment_tensor):
-        return greens.source(0.0, 0.0, 3500.0, time, moment_tensor=moment_tensor)
+        return synthetic.source(0.0, 0.0, 3500.0, time, moment_tensor=moment_tensor)
 
     want = seismograms(obspy.Catalog([event]))
     got = seismograms(source(vector))
@@ -761,10 +761,10 @@ def test_moment_tensor_frame(wholespace_store):
     """conventions.qmd's strike-slip (strike 0, dip 90, rake 0; m_tp =
     -1e15 N·m) through a whole-space store: the first motion on Z is up
     (compression) at a station to the north-east and down at one to the
-    south-east. This pins the frame of `seis.greens`, not only the order."""
+    south-east. This pins the frame of `seis.synthetic`, not only the order."""
     import obspy
 
-    from seis import greens, source
+    from seis import source, synthetic
 
     stations = pd.DataFrame(
         {
@@ -777,12 +777,12 @@ def test_moment_tensor_frame(wholespace_store):
     )
     tensor = source.double_couple_tensor(0.0, 90.0, 0.0, 1e15)
     np.testing.assert_allclose(tensor, [0, 0, 0, 0, 0, -1e15], atol=1.0)
-    src = greens.source(
+    src = synthetic.source(
         0.0, 0.0, 3500.0, obspy.UTCDateTime(2020, 1, 1), moment_tensor=tensor
     )
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RiskySettingWarning)
-        st = greens.seismograms(wholespace_store, src, stations)
+        st = synthetic.seismograms(wholespace_store, src, stations)
     first = {}
     for patch in st.select(channel="*Z"):
         (z,), (station,) = patch.data, patch.get_array("station").tolist()

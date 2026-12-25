@@ -1,4 +1,4 @@
-"""greens.hspec96: the layered-model engine against the whole space, its
+"""synthetic.hspec96: the layered-model engine against the whole space, its
 Python API and its binding (zero copy, fuzzing)."""
 
 from __future__ import annotations
@@ -7,51 +7,44 @@ import json
 import sys
 
 import numpy as np
-import pandas as pd
 import pytest
 from greens_helpers import hspec96_arrays
 from seis._seis import hspec96 as _hspec96
 from seis._seis.common import _data_address
-from shared import Draws, layers_dataset, run_fuzz, slow
+from shared import Draws, assert_same_model, run_fuzz, slow
 
 import seis
-from seis import greens
+from seis import LayeredModel, synthetic
 from seis import io as sio
-from seis.core.velocity import layered_model, layered_to_grid
-from seis.greens import hspec96
-from seis.greens._engine import LEAD_PERIODS
-from seis.greens._store import MODEL_COLUMNS
+from seis.synthetic import hspec96
+from seis.synthetic._engine import LEAD_PERIODS, columns
 from seis.test import assert_runs_on_seis_pool
 
 MEDIUM = {"velocity_p": 6000.0, "velocity_s": 3464.0, "density": 2700.0}
-COMPONENTS = greens.MOMENT_COMPONENTS + greens.FORCE_COMPONENTS
-MOMENT, FORCE = set(greens.MOMENT_COMPONENTS), set(greens.FORCE_COMPONENTS)
+COMPONENTS = synthetic.MOMENT_COMPONENTS + synthetic.FORCE_COMPONENTS
+MOMENT, FORCE = set(synthetic.MOMENT_COMPONENTS), set(synthetic.FORCE_COMPONENTS)
 
 
-def whole_space_model() -> pd.DataFrame:
+def whole_space_model() -> LayeredModel:
     """One layer, with the half-space boundary at its top too."""
-    return pd.DataFrame(
-        {
-            "depth": [0.0],
-            "vp": [MEDIUM["velocity_p"]],
-            "vs": [MEDIUM["velocity_s"]],
-            "density": [MEDIUM["density"]],
-            "qp": [np.inf],
-            "qs": [np.inf],
-        }
+    return LayeredModel(
+        depth_min=[0.0],
+        vp=[MEDIUM["velocity_p"]],
+        vs=[MEDIUM["velocity_s"]],
+        density=[MEDIUM["density"]],
+        qp=[np.inf],
+        qs=[np.inf],
     )
 
 
-def crust() -> pd.DataFrame:
-    return pd.DataFrame(
-        {
-            "depth": [0.0, 2000.0, 20000.0],
-            "vp": [4500.0, 6000.0, 7800.0],
-            "vs": [2600.0, 3460.0, 4400.0],
-            "density": [2400.0, 2700.0, 3300.0],
-            "qp": [200.0, 600.0, 1000.0],
-            "qs": [100.0, 300.0, 500.0],
-        }
+def crust() -> LayeredModel:
+    return LayeredModel(
+        depth_min=[0.0, 2000.0, 20000.0],
+        vp=[4500.0, 6000.0, 7800.0],
+        vs=[2600.0, 3460.0, 4400.0],
+        density=[2400.0, 2700.0, 3300.0],
+        qp=[200.0, 600.0, 1000.0],
+        qs=[100.0, 300.0, 500.0],
     )
 
 
@@ -103,7 +96,7 @@ def test_matches_the_whole_space(source_depth, receiver_depth, distance):
         receiver_depths=[receiver_depth],
         sampling_rate=rate,
     )
-    exact = greens.wholespace.compute(**MEDIUM, duration=12.0, **kw)[0]
+    exact = synthetic.wholespace.compute(**MEDIUM, duration=12.0, **kw)[0]
     ours = hspec96.compute(
         whole_space_model(),
         duration=12.0,
@@ -145,7 +138,7 @@ def test_store_blocks_and_manifest():
     assert store.index["lead"].tolist() == [4.0 / 1.25] * 2
     manifest = store.manifest
     assert manifest["engine"] == "hspec96"
-    pd.testing.assert_frame_equal(store.velocity_model, crust())
+    assert_same_model(store.velocity_model, crust())
     params = json.loads(manifest["parameters"])
     assert params["vred"] is None and params["alp"] == 2.5
     assert params["legacy"] is False
@@ -164,7 +157,7 @@ def test_both_engines_start_and_end_their_traces_alike(kw):
         components=["ZEX"],
         **kw,
     )
-    stores = [engine.compute(crust(), **kw) for engine in (hspec96, greens.qseis)]
+    stores = [engine.compute(crust(), **kw) for engine in (hspec96, synthetic.qseis)]
     for one, other in zip(*stores, strict=True):
         assert one.shape == other.shape
         assert one.attrs["lead"] == other.attrs["lead"]
@@ -175,13 +168,13 @@ def test_both_engines_start_and_end_their_traces_alike(kw):
         assert 0.0 <= after + 1e-9 < 1.0 / rate + 1e-9
 
 
-@pytest.mark.parametrize("engine", [hspec96, greens.qseis])
+@pytest.mark.parametrize("engine", [hspec96, synthetic.qseis])
 def test_the_default_traces_hold_the_waves(engine):
     """Low frequencies pass long after the S arrival at 5.9 s: with the end at
     1.25 times that, the velocity peaked at the last sample."""
-    model = crust().iloc[:1].assign(vp=6000.0, vs=3500.0)
+    model = LayeredModel(depth_min=0, vp=6000, vs=3500, density=2400, qp=200, qs=100)
     kw = dict(source_depths=[5e3], distances=[20e3], sampling_rate=10.0)
-    kw |= dict(frequency_max=0.2, components=greens.MOMENT_COMPONENTS)
+    kw |= dict(frequency_max=0.2, components=synthetic.MOMENT_COMPONENTS)
     default, long = (
         np.diff(engine.compute(model, duration=t, **kw)[0].data[0, 0, 0])
         for t in (None, 30.0)
@@ -191,7 +184,7 @@ def test_the_default_traces_hold_the_waves(engine):
     assert np.abs(long[:, default.shape[1] :]).max() < 0.1 * peak
 
 
-@pytest.mark.parametrize("engine", [hspec96, greens.qseis])
+@pytest.mark.parametrize("engine", [hspec96, synthetic.qseis])
 def test_a_lead_or_a_duration_too_short(engine):
     kw = dict(
         source_depths=[8000.0],
@@ -249,48 +242,9 @@ def test_a_model_file(tmp_path, name):
     kw = dict(source_depths=[8000.0], distances=[10000.0], sampling_rate=4.0)
     kw |= dict(duration=4.0, components=["ZDD"])
     m, path = crust(), tmp_path / name
-    if name == "model.parquet":
-        columns = {c: m[c] for c in m.columns if c != "depth"}
-        sio.write_velocity_model(layered_model(m["depth"], **columns), path)
-    else:
-        m.to_csv(path, index=False)
+    sio.write_velocity_model(m, path)
     got, want = hspec96.compute(path, **kw), hspec96.compute(m, **kw)
     assert got[0] == want[0]
-
-
-def test_a_model_file_without_density(tmp_path):
-    crust().drop(columns=["density"]).to_csv(tmp_path / "m.csv", index=False)
-    with pytest.raises(ValueError, match="it has no density"):
-        hspec96.compute(
-            tmp_path / "m.csv",
-            source_depths=[8000.0],
-            distances=[1e4],
-            sampling_rate=4.0,
-        )
-
-
-def test_model_forms():
-    m = crust()
-    kw = dict(
-        source_depths=[8000.0], distances=[10000.0], sampling_rate=4.0, duration=4.0
-    )
-    kw["components"] = ["ZDD"]
-    want = hspec96.compute(m, **kw)[0].data
-    model = layered_model(**m)
-    np.testing.assert_array_equal(hspec96.compute(model, **kw)[0].data, want)
-    with pytest.raises(ValueError, match="no density, qs"):
-        hspec96.compute(m.drop(columns=["density", "qs"]), **kw)
-    grid = layered_to_grid(model, *[[0.0, 1000.0]] * 3, "SIMPLE 35 -117 0")
-    with pytest.raises(ValueError, match="1D velocity models only"):
-        hspec96.compute(grid, **kw)
-    for other in (layers_dataset(model), [1, 2, 3]):
-        with pytest.raises(TypeError, match=r"layered_model\(\)"):
-            hspec96.compute(other, **kw)
-    fluid = m.assign(vs=[0.0, 3460.0, 4400.0])
-    with pytest.raises(ValueError, match="fluid layers"):
-        hspec96.compute(fluid, **kw)
-    with pytest.raises(ValueError, match="fluid layers"):
-        hspec96.compute(fluid, **{**kw, "duration": None})
 
 
 @pytest.mark.parametrize(
@@ -360,16 +314,7 @@ def test_settings_and_check_params():
 
 
 def _binding_args(sd, rd, d, n=16, components=("ZSS",)):
-    m = crust()
-    return [
-        *(m[c].to_numpy() for c in MODEL_COLUMNS),
-        sd,
-        rd,
-        d,
-        0.25,
-        n,
-        list(components),
-    ]
+    return [*columns(crust()), sd, rd, d, 0.25, n, list(components)]
 
 
 def test_inputs_are_not_copied():

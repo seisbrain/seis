@@ -11,8 +11,9 @@ from collections.abc import Mapping, Sequence
 import pandas as pd
 
 from seis.core._params import takes_settings
+from seis.core.earth import ModelLike
 from seis.core.stations import StationsLike
-from seis.source.hash.core import SETTINGS, FocalMechanisms, ModelLike, run
+from seis.source.hash.core import SETTINGS, FocalMechanisms, run
 
 
 @takes_settings(SETTINGS)
@@ -42,8 +43,8 @@ def focal_mechanisms(
         `seis.source.hash.focal_mechanisms()`.
     stations : path, Inventory or pandas.DataFrame, optional
         The stations.
-    velocity_model : pandas.DataFrame, str, PathLike or a list of them, optional
-        The 1D model to trace the rays in, up to its top, or several.
+    velocity_model : LayeredModel, GradientModel, table, path or a list, optional
+        The model to trace the rays in, up to its top, or several.
     sp_ratios : pandas.DataFrame, optional
         The S/P amplitude ratios.
     min_picks : int, default 8

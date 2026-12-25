@@ -40,7 +40,7 @@ Relative relocation sharpens a cluster's internal geometry but keeps the startin
 
 ## Your data
 
-You need picks, a station table and a 1D velocity model. The bundled example dataset stands in for them here:
+You need picks, a station table and a model of the earth, here flat layers. The bundled example dataset stands in for them here:
 
 ```{python}
 from seis import core, examples
@@ -58,7 +58,7 @@ import seis.io as sio
 
 picks = sio.read_events("picks.xml").picks    # QuakeML; CSV: pd.read_csv(path, dtype=str, na_filter=False)
 stations = sio.read_stations("stations.xml")  # StationXML, CSV or Parquet
-model = sio.read_velocity_model("model.csv")  # depth (m), vp, vs (m/s) columns
+model = sio.read_velocity_model("model.csv")  # columns depth_min (m), vp, vs (m/s)
 ```
 
 [An earthquake of your own](#download) fetches such files from a data centre.
@@ -75,7 +75,7 @@ model = sio.read_velocity_model("model.csv")  # depth (m), vp, vs (m/s) columns
 | `polarity`, `onset` | For HASH: `positive`/`negative` and `impulsive`/`emergent`. |
 
 - Stations: a DataFrame with `network`, `station`, `latitude`, `longitude`, `elevation` (m), or an inventory.
-- Model: a 1D velocity model, a table with a row per layer ([Velocity models](basics.qmd#velocity-models-and-grids)).
+- Model: an [earth model](earth_models.qmd), or a table with a row per layer: `depth_min`, the top (m below sea level), `vp` and `vs` (m/s).
 
 Picks can come from an analyst or from waveforms. The [deep-learning pickers](model_pick.qmd) take raw waveforms; for the [classic pickers](pick.qmd), [process the waveforms](waveform.qmd) first, filtering causally (`zerophase=False`) so the picks are not early.
 
@@ -164,8 +164,8 @@ Data centres serve events with their picks, stations and waveforms. ObsPy's clie
 ```python
 import obspy
 from obspy.clients.fdsn import Client
+import seis
 import seis.io as sio
-from seis.core import velocity
 
 client = Client("SCEDC")  # Southern California Earthquake Data Center
 start, end = obspy.UTCDateTime("2024-06-06T23:50"), obspy.UTCDateTime("2024-06-07T02:00")
@@ -183,9 +183,9 @@ client.get_waveforms(
     "CI", "DLA,LLS,SDD,STG", "*", "HH?", first - 30, first + 60, filename="event.mseed"
 )
 
-# The network's 1D model (Hutton et al., 2010): tops of the layers (m), vp (m/s).
+# The network's layers (Hutton et al., 2010): their tops (m), vp (m/s).
 tops, vp = [0.0, 5500.0, 16000.0, 32000.0], [5500.0, 6300.0, 6700.0, 7800.0]
-model = velocity.layered_model(tops, vp, [v / 1.73 for v in vp])
+model = seis.LayeredModel(depth_min=tops, vp=vp, vs=[v / 1.73 for v in vp])
 sio.write_velocity_model(model, "model.csv")
 ```
 

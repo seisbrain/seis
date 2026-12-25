@@ -52,10 +52,10 @@ from shared import (
 
 import seis.io as sio
 import seis.locate.hypodd as hypodd
+from seis import LayeredModel
 from seis.core import to_catalog, to_tables
 from seis.core._relative import DT_COLUMNS, catalog_differential_times
 from seis.core.stations import channel_table
-from seis.core.velocity import layered_model
 from seis.locate.hypodd import io
 from seis.locate.hypodd._catalog import schedule_array
 from seis.test.reference import hypodd as reference
@@ -244,7 +244,6 @@ def test_reference_inputs_keep_exact_values(noisy, tmp_path):
     binaries: 220 characters in hypoDD's dt.cc, dt.ct and event file, 180
     in ph2dt's phase file, 90 in its station file)."""
     from seis.core.stations import channel_table, first_channels, receiver_elevation
-    from seis.test.reference import km_model
 
     catalog, model = to_catalog(noisy.catalog), noisy.model
     rng = np.random.default_rng(5)
@@ -274,7 +273,7 @@ def test_reference_inputs_keep_exact_values(noisy, tmp_path):
         travel_time_2=tt2,
     )
     kw = dict(BOTH, workdir=tmp_path, solver="lsqr")
-    datum = float(km_model(model)["depth"].values[0])
+    datum = float(model.to_frame()["depth_min"][0]) / 1000.0
     stas = first_channels(channel_table(stations))
     elevation = receiver_elevation(stas) + datum * 1000.0
     origins = [e.preferred_origin() for e in catalog]
@@ -443,7 +442,8 @@ def test_cross_correlation_and_datum_match(noisy, tmp_path):
     """Cross-correlation data, catalog data given as a table, and a model
     whose top is 1500 m above sea level (stations below it are put on
     it)."""
-    model = layered_model(noisy.model.depth - 1500.0, noisy.model.vp, noisy.model.vs)
+    layers = noisy.model.to_frame()
+    model = layers.assign(depth_min=layers["depth_min"] - 1500.0)
     dt = hypodd.ph2dt_differential_times(
         noisy.catalog,
         noisy.inventory,
@@ -625,7 +625,9 @@ def test_borehole_stations_under_a_velocity_inversion(tmp_path):
     borehole under a fast lid never gets the refracted path along the
     lid's base: the port does the same, and the residuals of one
     iteration agree."""
-    model = layered_model([0.0, 5000.0], [8000.0, 4000.0], [4600.0, 2300.0])
+    model = LayeredModel(
+        depth_min=[0.0, 5000.0], vp=[8000.0, 4000.0], vs=[4600.0, 2300.0]
+    )
     dataset = make_synthetic(
         n_events=10,
         n_stations=12,
@@ -686,7 +688,8 @@ def test_borehole_stations_under_a_velocity_inversion(tmp_path):
     sites = pd.DataFrame(columns, index=codes).loc[rows["station"]]
     at = pd.DataFrame(arrays).set_index("id")
     wave = np.where(rows["kind"] == 4, "vs", "vp")
-    lid, below = (np.array([model[w][k] for w in wave]) for k in (0, 1))
+    speeds = model.to_frame()
+    lid, below = (np.array([speeds[w][k] for w in wave]) for k in (0, 1))
 
     def buried(event):
         ev = at.loc[rows[event]]

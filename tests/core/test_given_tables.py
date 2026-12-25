@@ -16,11 +16,11 @@ import pytest
 from shared import written
 
 import seis
-from seis import Inventory, catalog, core, examples
+from seis import Inventory, catalog, core
 from seis.associate import _picks as associate
 from seis.associate.real import io as real
-from seis.core import velocity
 from seis.core._relative import catalog_differential_times, check_differential_times
+from seis.core.earth import model_for
 from seis.core.select import join_stations, missing_stations, phase_picks
 from seis.core.stations import StationLookup, channel_table
 from seis.core.times import to_datetime64
@@ -28,14 +28,12 @@ from seis.core.traveltime import first_arrival
 from seis.locate import hypodd
 from seis.locate._delays import check_delays
 from seis.locate.growclust import _catalog as growclust
-from seis.locate.hypoinverse.core import _models
-from seis.locate.nonlinloc.core import _model, travel_time_grids
+from seis.locate.nonlinloc.core import travel_time_grids
 from seis.pick._catalog import pick_labels
-from seis.simulate.specfem2d.core import _stations
 from seis.source.hash._catalog import _sp_rows
 from seis.source.isola._catalog import check_station_settings
 from seis.surface._inversion import check_curves
-from seis.taup.core import _layered_model
+from seis.synthetic.specfem2d.core import _stations
 from seis.warnings import DataSkippedWarning, EventSkippedWarning, RiskySettingWarning
 from seis.waveform._window import _pick_table
 
@@ -621,11 +619,9 @@ def test_event_depths_in_km():
     silent(core.to_tables, {"origins": tables.origins})
 
 
-#: The readers of a layered model, of all the programs that have one.
+#: What reads a table of layers.
 MODEL_READERS = {
-    "most programs": lambda model: velocity._checked_1d(model, "HypoDD", ""),
-    "Hypoinverse": lambda model: _models(model, None, None),
-    "NonLinLoc": lambda model: _model(model, None),
+    "most programs": lambda model: model_for("HypoDD", model),
     "NonLinLoc's grids": lambda model: travel_time_grids(
         channel_table(stations_file(["00"], dtype=str)),
         model,
@@ -633,11 +629,7 @@ MODEL_READERS = {
         depth_max=3000.0,
         angles=False,
     ),
-    "TauP": _layered_model,
     "a ray": lambda model: first_arrival(model, 10.0, 5.0, "P"),
-    "the examples": lambda model: examples.make_synthetic(
-        velocity_model=model, n_events=2
-    ),
 }
 
 
@@ -645,10 +637,11 @@ MODEL_READERS = {
 def test_layers_in_km(reader):
     read = MODEL_READERS[reader]
     vp = np.array([5000.0, 6000.0, 8000.0])
-    model = silent(velocity.layered_model, [0.0, 4.0, 15.0], vp, vp / 1.75)
-    message = "velocity_model.depth: must be in m, the deepest layer starts at 15 (km?)"
-    one_warning(RiskySettingWarning, message, read, model)
-    silent(read, model.assign(depth=model["depth"] * 1000))
-    silent(read, model[:1])
+    table = seis.LayeredModel(depth_min=[0, 4, 15], vp=vp, vs=vp / 1.75).to_frame()
+    say = "velocity_model.depth_min: must be in m, the deepest is 15 (km?)"
+    one_warning(RiskySettingWarning, say, read, table)
+    silent(read, table.assign(depth_min=table["depth_min"] * 1000))
+    silent(read, table[:1])
     # Soil is ordinary there.
-    silent(velocity._layer_table, model, ["depth", "vp"], program="seis.surface")
+    layers = table.assign(density=2700.0, qp=300.0, qs=150.0)
+    silent(partial(model_for, "QSEIS"), layers)

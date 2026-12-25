@@ -110,14 +110,14 @@ def check_latitudes(rows: pd.DataFrame, name: str, ids: list[str]) -> None:
         )
 
 
-def warn_km(depth: np.ndarray, name: str, deepest: str = "the deepest is") -> None:
+def warn_km(depth: np.ndarray, name: str) -> None:
     """One `seis.warnings.RiskySettingWarning` for the depths ``name`` (m below sea
     level) if they were probably meant in km (`_NEAR_SEA_LEVEL`)."""
     known = depth[np.isfinite(depth)]
     if len(known) and np.ptp(known) > 0 and np.abs(known).max() < _NEAR_SEA_LEVEL:
         warn(
             RiskySettingWarning,
-            f"{name}: must be in m, {deepest} {known.max():g} (km?)",
+            f"{name}: must be in m, the deepest is {known.max():g} (km?)",
         )
 
 
@@ -211,11 +211,11 @@ def code_text(values, name: str) -> pd.Series:
 
 def each(name: str, values, good, rule: str) -> None:
     """``ValueError`` naming the first of ``values`` that isn't ``good``."""
-    bad = np.flatnonzero(~np.asarray(good))
+    bad = np.argwhere(~np.asarray(good))
     if len(bad):
-        row = f"[{bad[0]}]" if np.ndim(values) else ""
-        value = np.asarray(values).flat[bad[0]]
-        raise ValueError(f"{name}{row}: {rule}, got {value}")
+        at = f"[{', '.join(map(str, bad[0]))}]" if np.ndim(values) else ""
+        value = np.asarray(values)[tuple(bad[0])]
+        raise ValueError(f"{name}{at}: {rule}, got {value}")
 
 
 def numbers(name: str, values, *, zero: bool = False) -> np.ndarray:

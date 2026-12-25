@@ -2,28 +2,28 @@
 title: "Layered models (QSEIS)"
 ---
 
-`seis.greens.qseis` computes a [Green's-function store](greens.qmd) for a layered, attenuating half-space by the reflectivity method of QSEIS [@wang1999]. Layers may be fluid (an ocean on top), and the flat-earth transformation takes care of distant stations.
+`seis.synthetic.qseis` computes a [Green's-function store](greens.qmd) for a layered, attenuating half-space by the reflectivity method of QSEIS [@wang1999]. Layers may be fluid (an ocean on top), and the flat-earth transformation takes care of distant stations.
 
 Background, validation and licence: [About QSEIS](../about/qseis.qmd).
 
 ## Compute a store for a layered model
 
-The model is a table of layers, the last the half-space: `depth` (of its top, m, positive down from the free surface: by default the ground at each station, not sea level as in other models), `vp` and `vs` (m/s; `vs` below 5 % of `vp` is a fluid), `density` (kg/m³), `qp` and `qs` (quality factors, `inf` for no attenuation). Density and Q are required; a CSV file of the table, or a `seis.core.velocity.layered_model()` with density and Q, works too.
+The [earth model](earth_models.qmd) has layers with density and quality factors, `inf` for no attenuation. Its first top is the free surface: by default the ground at each station, not sea level as in other programs. A layer with `vs` below 5 % of `vp` counts as a fluid.
 
 ```{python}
 import numpy as np
-import pandas as pd
-from seis import greens
+import seis
+from seis import synthetic
 
-model = pd.DataFrame({
-    "depth": [0.0, 2000.0, 15000.0, 32000.0],                 # m
-    "vp": [4500.0, 5800.0, 6500.0, 8000.0],                 # m/s
-    "vs": [2600.0, 3350.0, 3750.0, 4600.0],                 # m/s
-    "density": [2500.0, 2700.0, 2900.0, 3300.0],            # kg/m³
-    "qp": [300.0, 600.0, 800.0, 1000.0],
-    "qs": [150.0, 300.0, 400.0, 500.0],
-})
-store = greens.qseis.compute(
+model = seis.LayeredModel(
+    depth_min=[0, 2000, 15000, 32000],     # m
+    vp=[4500, 5800, 6500, 8000],           # m/s
+    vs=[2600, 3350, 3750, 4600],           # m/s
+    density=[2500, 2700, 2900, 3300],      # kg/m³
+    qp=[300, 600, 800, 1000],
+    qs=[150, 300, 400, 500],
+)
+store = synthetic.qseis.compute(
     model,
     source_depths=[8000.0, 10000.0, 12000.0],     # m
     distances=np.arange(1000.0, 30001.0, 1000.0), # positive, m
@@ -45,10 +45,10 @@ With a [table of rates](greens.qmd#layered-media), give one `frequency_max` for 
 
 ## Synthetic seismograms
 
-The store goes into [`greens.seismograms`](greens.qmd#compute-seismograms), as that of any engine.
+The store goes into [`synthetic.seismograms`](greens.qmd#compute-seismograms), as that of any engine.
 
 ## Settings {#settings}
 
-The API reference of [`greens.qseis.compute`](../reference/greens.qseis.compute.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `greens.qseis.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
+The API reference of [`synthetic.qseis.compute`](../reference/synthetic.qseis.compute.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `synthetic.qseis.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
 
-`greens.qseis.legacy.compute` takes the same arguments and does it as the original program, where seis [departs from it](../about/qseis.qmd#method). Its `settings` have three more: `sw_algorithm` (0; how many transforms speed up the sum over wavenumbers), `wavelet_duration` (4 samples; the wavelet that limits the band in place of `frequency_max`) and `sample_rate` (10; how finely it samples the wavenumbers).
+`synthetic.qseis.legacy.compute` takes the same arguments and does it as the original program, where seis [departs from it](../about/qseis.qmd#method). Its `settings` have three more: `sw_algorithm` (0; how many transforms speed up the sum over wavenumbers), `wavelet_duration` (4 samples; the wavelet that limits the band in place of `frequency_max`) and `sample_rate` (10; how finely it samples the wavenumbers).

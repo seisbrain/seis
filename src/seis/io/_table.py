@@ -1,5 +1,5 @@
 """
-CSV and Parquet tables: station tables, events or picks, differential times and 1D
+CSV and Parquet tables: station tables, events or picks, differential times and layered
 velocity models.
 
 - CSV is UTF-8 with a header line, comma separated, ``\\n`` line endings, no index
@@ -27,11 +27,9 @@ The columns of each kind:
   (`seis.locate.check_differential_times()`; the
   [io guide](../user-guide/io.qmd#differential-times)). Other columns are
   not kept.
-- 1D velocity models (`seis.core.velocity.layered_model()`): ``depth`` (m,
-  top of each layer), ``vp``, ``vs`` (m/s; or
-  the option ``vp_vs_ratio``), optionally ``density`` (kg/m³), ``qp`` and
-  ``qs``, one row per layer. Other columns are not kept, nor is the model's
-  ``name`` in CSV.
+- velocity models: the arguments of `seis.LayeredModel`, one row per layer:
+  ``depth_min`` (m, its top), ``vp`` (m/s), and those that it has of ``vs`` (m/s),
+  ``density`` (kg/m³), ``qp`` and ``qs``.
 """
 
 from __future__ import annotations
@@ -45,31 +43,21 @@ import pyarrow as pa
 
 from seis.core._relative import check_differential_times
 from seis.core.stations import channel_table
-from seis.core.velocity import (
-    _LAYER_COLUMNS,
-    _OPTIONAL_LAYER_COLUMNS,
-    _with_vs,
-    check_layered_model,
-    require_1d,
-)
 from seis.io._format import Format
 from seis.io._source import Source, write_bytes, write_text
 
-#: The numeric columns of the tables that `_to_kind()` reads
-#: (`seis.io._api._read()` those of stations and events).
-_NUMERIC = {
-    "differential_times": (
-        "dt",
-        "weight",
-        "cc",
-        "origin_time_correction",
-        "travel_time_1",
-        "travel_time_2",
-        "lag",
-        "n_components",
-    ),
-    "velocity_model": (*_LAYER_COLUMNS, *_OPTIONAL_LAYER_COLUMNS),
-}
+#: The numeric columns of differential times (`seis.io._api._read()` makes the numbers
+#: of the other kinds).
+_NUMERIC = (
+    "dt",
+    "weight",
+    "cc",
+    "origin_time_correction",
+    "travel_time_1",
+    "travel_time_2",
+    "lag",
+    "n_components",
+)
 
 
 def _csv(src: Source) -> pd.DataFrame:
@@ -107,10 +95,10 @@ def _parquet(src: Source) -> pd.DataFrame:
 # ------------------------------------------------------------------- kinds
 
 
-def _numbers(df: pd.DataFrame, kind: str, name: str) -> pd.DataFrame:
+def _numbers(df: pd.DataFrame, name: str) -> pd.DataFrame:
     """The numeric columns of a CSV table as float64 (empty fields NaN)."""
     df = df.copy()
-    for col in _NUMERIC[kind]:
+    for col in _NUMERIC:
         if col in df.columns and df[col].dtype == "str":
             values = df[col].str.strip()
             try:
@@ -121,23 +109,14 @@ def _numbers(df: pd.DataFrame, kind: str, name: str) -> pd.DataFrame:
     return df
 
 
-def read_layers(src: Source, file_format: str) -> pd.DataFrame:
-    """The table of a velocity model in a ``csv`` or ``parquet`` file, as it would
-    be given in memory: with or without ``vs``, and not checked."""
-    layers = {"csv": _csv, "parquet": _parquet}[file_format](src)
-    return _numbers(layers, "velocity_model", src.name)
-
-
-def _to_kind(df: pd.DataFrame, kind: str, name: str, vp_vs_ratio=None):
-    """A table read from ``name`` as the shared type of ``kind``, one of stations or
-    events as it is; a velocity model without ``vs`` needs ``vp_vs_ratio``."""
-    if kind not in _NUMERIC:
+def _to_kind(df: pd.DataFrame, kind: str, name: str) -> pd.DataFrame:
+    """A table read from ``name``: of differential times checked, of another kind as it
+    is."""
+    if kind != "differential_times":
         return df
-    df = _numbers(df, kind, name)
+    df = _numbers(df, name)
     try:
-        if kind == "differential_times":
-            return check_differential_times(df)
-        return check_layered_model(_with_vs(df, vp_vs_ratio))
+        return check_differential_times(df)
     except (TypeError, ValueError) as e:
         raise ValueError(f"{name}: {e}") from e
 
@@ -148,12 +127,11 @@ def _from_kind(data, kind: str) -> pd.DataFrame:
         return channel_table(data)
     if kind == "differential_times":
         return check_differential_times(data)
-    require_1d(data, "a table", "write 3D models as netcdf or zarr")
-    return check_layered_model(data)
+    return data.to_frame()
 
 
-def _read_csv(src: Source, kind: str, vp_vs_ratio=None):
-    return _to_kind(_csv(src), kind, src.name, vp_vs_ratio)
+def _read_csv(src: Source, kind: str):
+    return _to_kind(_csv(src), kind, src.name)
 
 
 def _write_csv(data, dest, kind: str) -> None:
@@ -166,8 +144,8 @@ def _write_csv(data, dest, kind: str) -> None:
     write_text(dest, text)
 
 
-def _read_parquet(src: Source, kind: str, vp_vs_ratio=None):
-    return _to_kind(_parquet(src), kind, src.name, vp_vs_ratio)
+def _read_parquet(src: Source, kind: str):
+    return _to_kind(_parquet(src), kind, src.name)
 
 
 def _write_parquet(data, dest, kind: str) -> None:
@@ -187,7 +165,6 @@ _FORMATS = (
         read=_read_csv,
         write=_write_csv,
         extensions=(".csv",),
-        read_options=("vp_vs_ratio",),
     ),
     Format(
         name="parquet",
@@ -198,6 +175,5 @@ _FORMATS = (
         write=_write_parquet,
         sniff=lambda src: src.prefix().startswith(b"PAR1"),
         extensions=(".parquet", ".pq"),
-        read_options=("vp_vs_ratio",),
     ),
 )

@@ -6,17 +6,15 @@ The traces are the displacement for a step source in m per N·m (moment
 tensors) or m per N (forces), Z up, R away from the source, T 90° clockwise
 from R seen from above: point samples of the zero-phase response, flat to
 ``frequency_max`` and tapered to zero at twice it by a half-cosine, as
-`seis.greens.hspec96` defines it.
+`seis.synthetic.hspec96` defines it.
 """
 
 from __future__ import annotations
 
 import math
-import os
 from collections.abc import Mapping, Sequence
 
 import numpy as np
-import pandas as pd
 
 from seis._seis import qseis as _qseis
 from seis.core._params import (
@@ -25,16 +23,17 @@ from seis.core._params import (
     compiled_names,
     takes_settings,
 )
-from seis.core.velocity import _check_density, _check_metres, _layer_table
-from seis.greens._engine import (
+from seis.core.earth import ModelLike, model_for
+from seis.synthetic._engine import (
     LEAD_PERIODS,
     MAX_FREQUENCY_FRACTION,
     MIN_LEAD_PERIODS,
     axis,
+    columns,
     default_duration,
     rate_groups,
 )
-from seis.greens._store import MODEL_COLUMNS, Store, layered_block
+from seis.synthetic._store import Store, layered_block
 
 SETTINGS = Defaults({k: v for k, v in _qseis.DEFAULTS.items() if k != "max_frequency"})
 """
@@ -48,7 +47,7 @@ _GRADIENTS = ("vp_res", "vs_res", "ro_res")
 
 
 def _axis(values, name: str) -> np.ndarray:
-    """`seis.greens._engine.axis()`, whose nodes must increase strictly."""
+    """`seis.synthetic._engine.axis()`, whose nodes must increase strictly."""
     arr = axis(values, name)
     if not np.all(np.isfinite(arr)):
         raise ValueError(f"{name}: must be finite")
@@ -60,7 +59,7 @@ def _axis(values, name: str) -> np.ndarray:
 @compiled_names(max_frequency="frequency_max")
 @takes_settings(SETTINGS)
 def compute(
-    velocity_model,
+    velocity_model: ModelLike,
     *,
     source_depths,
     distances,
@@ -77,11 +76,10 @@ def compute(
 
     Parameters
     ----------
-    velocity_model : pandas.DataFrame or path
-        Layers over a half-space, a row each: ``depth`` (that of the top, m,
-        positive down), ``vp``, ``vs`` (m/s; below 5 % of vp the layer is a fluid),
-        ``density`` (kg/m³), ``qp`` and ``qs`` (``inf`` for no attenuation), the last
-        the half-space; or a CSV file of one.
+    velocity_model : LayeredModel, pandas.DataFrame or path
+        The [earth model](../user-guide/earth_models.qmd): layers with ``vs``,
+        ``density``, ``qp`` and ``qs``. One with ``vs`` below 5 % of ``vp`` counts as
+        a fluid.
     source_depths : array_like of float
         Depths (m) below the model's first top, the free surface, strictly
         increasing. A source on a layer boundary is in the layer below it.
@@ -127,7 +125,7 @@ def compute(
 
     Returns
     -------
-    seis.greens.Store
+    seis.synthetic.Store
         A block for each sampling rate and duration.
 
     Raises
@@ -139,14 +137,14 @@ def compute(
     Examples
     --------
     ```python
-    import pandas as pd
-    from seis import greens
+    import seis
+    from seis import synthetic
 
-    model = pd.DataFrame({
-        "depth": [0.0, 2000.0], "vp": [4000.0, 6000.0], "vs": [2300.0, 3500.0],
-        "density": [2500.0, 2800.0], "qp": [200.0, 500.0], "qs": [100.0, 250.0],
-    })
-    store = greens.qseis.compute(
+    model = seis.LayeredModel(
+        depth_min=[0, 2000], vp=[4000, 6000], vs=[2300, 3500], density=[2500, 2800],
+        qp=[200, 500], qs=[100, 250],
+    )
+    store = synthetic.qseis.compute(
         model, source_depths=[5000.0], distances=[10000.0, 20000.0],
         sampling_rate=10.0, duration=15.0,
     )
@@ -180,13 +178,8 @@ def _compute(
     if frequency_max is not None:
         frequency_max = float(frequency_max)
     _qseis.check_params(legacy, max_frequency=frequency_max, **settings)
-    if isinstance(velocity_model, str | os.PathLike):
-        # (`seis.io` would refuse the layers of water that QSEIS takes)
-        velocity_model = pd.read_csv(velocity_model)
-    table = _layer_table(velocity_model, MODEL_COLUMNS, program="QSEIS")
-    model = [np.ascontiguousarray(table[c].to_numpy()) for c in MODEL_COLUMNS]
-    _check_metres(model[1])
-    _check_density(model[3])
+    velocity_model = model_for("QSEIS", velocity_model)
+    model = columns(velocity_model)
     sd = _axis(source_depths, "source_depths")
     rd = _axis([0.0] if receiver_depths is None else receiver_depths, "receiver_depths")
     d = _axis(distances, "distances")
@@ -269,7 +262,7 @@ def _compute(
     parameters["frequency_max"] = parameters.pop("max_frequency")
     return Store(
         blocks,
-        velocity_model=table,
+        velocity_model=velocity_model,
         engine="qseis",
         engine_version="QSEIS 2006a (fomosto-qseis 48f2b6b)",
         parameters=parameters | {"legacy": legacy, "lead": lead, "blocks": sampling},

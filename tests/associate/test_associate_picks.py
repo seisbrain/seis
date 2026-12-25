@@ -11,10 +11,10 @@ import pytest
 
 import seis.associate.octo as octo
 import seis.associate.real as real
+from seis import LayeredModel
 from seis.associate import _picks
 from seis.core import tables as T
 from seis.core.stations import channel_table
-from seis.core.velocity import layered_model
 from seis.examples import make_synthetic
 from seis.warnings import AdjustedWarning, MissingStationWarning, PickSkippedWarning
 
@@ -120,7 +120,7 @@ def test_a_station_with_several_positions():
 def borehole():
     """Picks of an event at stations with a borehole sensor (location 10), and
     the stations."""
-    model = layered_model([0.0], [6000.0], [3500.0])
+    model = LayeredModel(depth_min=[0.0], vp=[6000.0], vs=[3500.0])
     ds = make_synthetic(
         n_events=1,
         n_stations=12,
@@ -152,14 +152,14 @@ SMALL = pytest.mark.parametrize(
 def test_events_do_not_depend_on_which_sensor_has_picks(program, options, borehole):
     """Nor on the order of the picks."""
     picks, deep, table, _ = borehole
-    v = (6000.0, 3500.0)
+    v = {"velocity_p": 6000.0, "velocity_s": 3500.0}
     both = pd.concat([picks, deep], ignore_index=True)
     first = table[table["location"] == ""]
-    alone = program.associate(picks, first, v, **options).catalog.origins
+    alone = program.associate(picks, first, **v, **options).catalog.origins
     assert len(alone) == 1
     for p in (picks, both, both.iloc[::-1]):
         with pytest.warns(AdjustedWarning, match="12 station.*first listed"):
-            got = program.associate(p, table, v, **options).catalog.origins
+            got = program.associate(p, table, **v, **options).catalog.origins
         want = alone[["latitude", "depth"]]
         np.testing.assert_allclose(got[["latitude", "depth"]], want, rtol=1e-12)
 
@@ -170,7 +170,9 @@ PROGRAMS = {
     ),
     "real": lambda picks, ds, **kw: (
         real.associate(
-            picks, ds.inventory, (6000.0, 3500.0), **{"search_radius": 4e4, **kw}
+            picks,
+            ds.inventory,
+            **{"velocity_p": 6000.0, "velocity_s": 3500.0, "search_radius": 4e4, **kw},
         ).catalog
     ),
 }
@@ -180,7 +182,7 @@ PROGRAMS = {
 def two_sensors():
     """A dataset whose stations have a second sensor (location 20), picked 20 ms
     after the first."""
-    model = layered_model([0.0], [6000.0], [3500.0])
+    model = LayeredModel(depth_min=[0.0], vp=[6000.0], vs=[3500.0])
     ds = make_synthetic(n_events=4, n_stations=16, velocity_model=model)
     picks = ds.catalog.picks.drop(columns="event_id")
     late = picks["time"] + pd.Timedelta("20ms")

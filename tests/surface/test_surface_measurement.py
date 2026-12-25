@@ -1,6 +1,6 @@
 """
 `seis.surface.measure_dispersion()` and `dispersion_energy()` against known
-truth: seismograms of `seis.greens.hspec96` and correlations of noise sources in
+truth: seismograms of `seis.synthetic.hspec96` and correlations of noise sources in
 models whose dispersion `seis.surface.dispersion()` computes. The comparison with
 sacmft96 is in ``tests/oracle_tests/test_surface.py``.
 """
@@ -21,9 +21,9 @@ from surface_helpers import correlations, curve, pulse
 import seis
 import seis.warnings as sw
 import seis.waveform as wf
-from seis import core, greens, surface
+from seis import LayeredModel, core, surface, synthetic
+from seis.core import earth
 from seis.core import tables as T
-from seis.core import velocity
 from seis.core.geo import gps2dist_azimuth
 from seis.source import double_couple_tensor
 
@@ -37,12 +37,16 @@ DEGREE = 111319.49079327358
 def model():
     """A crust with hardly any attenuation, whose dispersion is elastic."""
     vs = np.array([2600.0, 3300.0, 3600.0, 3850.0, 4400.0, 4500.0])
-    vp = velocity.vp_from_vs(vs)
-    return velocity.layered_model(
-        [0.0, 3000.0, 10000.0, 20000.0, 35000.0, 80000.0],
-        vp, vs, density=velocity.density_from_vp(vp),
-        qp=np.full(6, 1e5), qs=np.full(6, 1e5),
+    vp = earth.vp_from_vs(vs)
+    return LayeredModel(
+        depth_min=[0.0, 3000.0, 10000.0, 20000.0, 35000.0, 80000.0],
+        vp=vp, vs=vs, density=earth.density_from_vp(vp), qp=1e5, qs=1e5,
     )  # fmt: skip
+
+
+@pytest.fixture(scope="module")
+def vs(model):
+    return model.to_frame().vs
 
 
 @pytest.fixture(scope="module")
@@ -110,7 +114,7 @@ def earthquakes(model):
         }
     )
     stations["latitude"] /= 0.99330562  # a degree along a meridian is shorter there
-    store = greens.hspec96.compute(
+    store = synthetic.hspec96.compute(
         model,
         source_depths=[6e3, 18e3],
         distances=[200e3, 400e3, 600e3],
@@ -123,11 +127,11 @@ def earthquakes(model):
     for k, (depth, plane) in enumerate((d, m) for d in (6e3, 18e3) for m in mechanisms):
         begin = ORIGIN + np.timedelta64(k, "h")
         moment = double_couple_tensor(*plane, 1e17)
-        source = greens.source(
+        source = synthetic.source(
             0.0, 0.0, depth, begin, moment_tensor=moment,
             source_time_function="triangle", duration=8.0,
         )  # fmt: skip
-        for p in greens.seismograms(store, source, stations, components="ZRT"):
+        for p in synthetic.seismograms(store, source, stations, components="ZRT"):
             # (with 500 s before it, and enough after it to tell the noise)
             x = np.pad(p.data - p.data[:, :1], ((0, 0), (500, 700)), mode="edge")
             x = noisy(x, 0.002, rng)
@@ -169,13 +173,13 @@ def test_curves_of_earthquakes_are_those_of_the_model(measured, truth):
     assert np.mean(np.abs(ratio) < 2.0) > 0.9
 
 
-def test_from_seismograms_to_the_model(measured, model):
+def test_from_seismograms_to_the_model(measured, model, vs):
     """Both waves at one distance, inverted from layers 6 % too fast."""
     curves = measured[measured.distance > 500e3]
-    start = model.assign(vs=1.06 * model.vs)
-    found, _ = surface.invert_dispersion(curves, start, vs_uncertainty=300.0)
+    start = model.replace(vs=1.06 * vs)
+    found = surface.invert_dispersion(curves, start, vs_uncertainty=300.0).layers
     # the crust, which these periods see
-    np.testing.assert_allclose(found.vs.values[:4], model.vs.values[:4], rtol=0.025)
+    np.testing.assert_allclose(found.vs.values[:4], vs.values[:4], rtol=0.025)
 
 
 def test_what_is_measured_does_not_depend_on_the_order(earthquakes, measured):
@@ -277,7 +281,7 @@ def test_a_real_earthquake():
         (20000.0, 6700.0, 3870.0, 2902.0),
         (40000.0, 8150.0, 4700.0, 3364.0),
     ]
-    region = pd.DataFrame(rows, columns=["depth", "vp", "vs", "density"])
+    region = pd.DataFrame(rows, columns=["depth_min", "vp", "vs", "density"])
     catalog = T.EventTables(events=pd.DataFrame([event]))
     call = {"catalog": catalog, "stations": inventory}
     for wave, code in (("rayleigh", "Z"), ("love", "T")):
@@ -324,7 +328,7 @@ def noise(truth):
 
 
 @pytest.mark.parametrize("wave", ["rayleigh", "love"])
-def test_curves_of_noise_are_those_of_the_model(noise, model, truth, wave):
+def test_curves_of_noise_are_those_of_the_model(noise, model, vs, truth, wave):
     patches, stations = noise
     # every channel with every other: each pair twice, and each with itself
     pairs = [p.correlate(seed_id=None) for p in patches]
@@ -344,9 +348,9 @@ def test_curves_of_noise_are_those_of_the_model(noise, model, truth, wave):
         assert np.median(np.abs(off)) < most / 4 and np.abs(off).max() < 1.5 * most
         assert np.sqrt(np.mean(ratio**2)) < 2.5
     # what goes in goes to the inversion
-    start = model.assign(vs=model.vs * 1.03)
-    found, _ = surface.invert_dispersion(got, start, vs_uncertainty=200.0)
-    assert np.abs(found.vs / model.vs - 1.0).values[1:4].max() < 0.03
+    start = model.replace(vs=vs * 1.03)
+    found = surface.invert_dispersion(got, start, vs_uncertainty=200.0).layers
+    assert np.abs(found.vs / vs - 1.0).values[1:4].max() < 0.03
 
 
 def test_one_source_and_distances(noise, truth):
@@ -472,11 +476,11 @@ def cycles_warned(waves, periods, reference, distance) -> tuple[pd.DataFrame, bo
     [(0.90, True), (0.92, True), (0.95, True), (0.98, False), (1.0, False),
      (1.02, False), (1.08, True), (1.12, True)],
 )  # fmt: skip
-def test_the_whole_curve_tells_the_cycle(model, truth, factor, doubt):
+def test_the_whole_curve_tells_the_cycle(model, vs, truth, factor, doubt):
     """At 12 s the stations are 10 wavelengths apart. With a model 8 to 10 % too
     slow the next cycle is nearer there, but at 5 s it is not."""
     x = noisy(pulse(truth, 400e3), 0.01, np.random.default_rng(2))
-    reference = model.assign(vs=factor * model.vs)
+    reference = model.replace(vs=factor * vs)
     got, warned = cycles_warned(
         correlations(x), np.geomspace(5.0, 12.0, 8), reference, 400e3
     )
@@ -490,7 +494,7 @@ def test_the_best_cycle_can_suit_no_single_period(factor):
     the right number is up to 6 cycles from the reference at each period, and
     another one fits nearly as well."""
     whole, off = (
-        velocity.layered_model([0.0], [5500.0 * f], [3200.0 * f], density=[2700.0])
+        LayeredModel(depth_min=0.0, vp=5500.0 * f, vs=3200.0 * f, density=2700.0)
         for f in (1.0, factor)
     )
     true = curve(whole, [7.5], "phase", wave="rayleigh")[0]
@@ -502,9 +506,9 @@ def test_the_best_cycle_can_suit_no_single_period(factor):
 
 
 @pytest.mark.parametrize("factor", [0.97, 1.0, 1.08])
-def test_one_period_tells_the_cycle_of_near_stations_only(model, truth, factor):
+def test_one_period_tells_the_cycle_of_near_stations_only(model, vs, truth, factor):
     """At 10 wavelengths no model is good enough to be sure, at 5 each of these."""
-    reference = model.assign(vs=factor * model.vs)
+    reference = model.replace(vs=factor * vs)
     for distance, doubt in ((400e3, True), (200e3, False)):
         waves = correlations(pulse(truth, distance))
         got, warned = cycles_warned(waves, [12.0], reference, distance)
@@ -512,17 +516,17 @@ def test_one_period_tells_the_cycle_of_near_stations_only(model, truth, factor):
         assert warned or np.abs(errors(got, truth, "phase")[0]).max() < 5e-3
 
 
-def test_a_wrong_cycle_is_said(model, truth):
+def test_a_wrong_cycle_is_said(model, vs, truth):
     """Models whose layers are 5 % off at random: nearly all curves have the right
     number of cycles, and the others a warning."""
     rng, right, silent = np.random.default_rng(4), [], []
     for _ in range(100):
         distance = rng.uniform(250e3, 700e3)
-        off = np.exp(0.05 * rng.normal(size=len(model)))
+        off = np.exp(0.05 * rng.normal(size=len(vs)))
         periods = np.geomspace(5.0, 15.0, 6)
         waves = correlations(noisy(pulse(truth, distance), 0.03, rng))
         got, warned = cycles_warned(
-            waves, periods, model.assign(vs=off * model.vs), distance
+            waves, periods, model.replace(vs=off * vs), distance
         )
         right.append(np.abs(errors(got, truth, "phase")[0]).max() < 0.01)
         silent.append(not warned)
@@ -605,16 +609,22 @@ def test_doubtful_curves_are_left_out_by_their_column(model, truth):
 # ------------------------------------------------------- what is not the wave
 
 
-@pytest.mark.parametrize("distance, whole", [(1200e3, True), (500e3, False)])
-def test_the_fundamental_mode_is_followed(truth, model, distance, whole):
-    """Below 15 s a faster mode is five times larger. Far away the two are
-    apart in time; nearer they overlap, and the curve ends where they do."""
+@pytest.fixture(scope="module")
+def first(model):
+    """The velocities of the first higher mode at any periods."""
     fine = np.geomspace(2.0, 200.0, 400)
 
-    def first(periods, wave, kind):
+    def velocities(periods, wave, kind):
         c = curve(model, fine, kind, wave=wave, mode=1)
         return np.interp(periods, fine[np.isfinite(c)], c[np.isfinite(c)])
 
+    return velocities
+
+
+@pytest.mark.parametrize("distance, whole", [(1200e3, True), (500e3, False)])
+def test_the_fundamental_mode_is_followed(truth, first, distance, whole):
+    """Below 15 s a faster mode is five times larger. Far away the two are
+    apart in time; nearer they overlap, and the curve ends where they do."""
     f = np.fft.rfftfreq(2048, 1.0)
     part = np.clip((f - 1 / 15) * 60, 0, 1)
     x = pulse(first, distance, first=-600, wave="love")
@@ -635,6 +645,16 @@ def test_the_fundamental_mode_is_followed(truth, model, distance, whole):
     near = (8.0, first(8.0, "love", "group"))
     got = surface.measure_dispersion(x, wanted, guide=near, **call)
     np.testing.assert_allclose(got.velocity, first(wanted, "love", "group"), rtol=0.03)
+
+
+def test_two_modes_at_once_are_the_reason(truth, first):
+    """Of records without any noise, whatever the ``min_snr``."""
+    x = sum(pulse(mode, 300e3, first=-600, wave="love") for mode in (truth, first))
+    x = record(x, start=-600, channel="XX.S..HHT")
+    call = event_at(S=300e3) | {"wave": "love", "min_snr": 0}
+    with pytest.warns(sw.DataSkippedWarning) as said:
+        assert surface.measure_dispersion(x, PERIODS[:3], **call).empty
+    assert "3 beyond one whose envelope is not that of one wave" in str(said[0].message)
 
 
 def test_a_curve_ends_at_a_hole_of_the_spectrum(truth):
@@ -690,7 +710,7 @@ def test_a_record_too_short_to_tell_the_noise(truth, lags):
     with pytest.warns(sw.DataSkippedWarning) as said:
         assert measured(400).empty
     assert str(said[0].message).startswith("none of 5 periods has a velocity: ")
-    assert "4 with a record too short after the wave to" in str(said[0].message)
+    assert "5 with a record too short after the wave to" in str(said[0].message)
     # each period by itself: 550 s tell the noise at 20 s and less
     assert measured(550).index.tolist() == periods[:3].tolist()
 
@@ -839,9 +859,10 @@ def test_any_record_has_a_sound_curve_or_none(
         channel = "HHT" if lags == "love" else "HHZ"
         waves = correlations(x, first=first, channel=channel)
         source = {"distance": distance, "wave": lags}
-        source["velocity_model"] = velocity.layered_model(
-            [0.0, 3000.0], [4500.0, 6500.0], [2500.0, 3700.0], density=[2400.0, 2800.0]
-        )
+        source["velocity_model"] = pd.DataFrame(
+            {"depth_min": [0.0, 3e3], "vp": [4500.0, 6500.0], "vs": [2500.0, 3700.0],
+             "density": [2400.0, 2800.0]}
+        )  # fmt: skip
     else:
         waves, source = record(x, start=first), event_at(S=distance)
     with warnings.catch_warnings():
@@ -969,7 +990,7 @@ def test_bad_input_is_a_value_error(noise, model, truth):
     apart = [p.correlate(seed_id=None) for p in seis.spool(vertical.to_obspy())]
     refuses("with themselves only; .*concatenate", apart, stations=stations)
     refuses("^velocity_model: phase velocities", velocity_model=model, **here)
-    rock = velocity.layered_model([0.0], [6000.0], [3500.0], density=[2700.0])
+    rock = LayeredModel(depth_min=0.0, vp=6000.0, vs=3500.0, density=2700.0)
     nothing = {"distance": 4e5, "wave": "love", "velocity_model": rock}
     unnamed = seis.Patch(bare.data, {"lag_time": bare.get_array("lag_time")}, bare.dims)
     refuses("^velocity_model: has no love wave", unnamed, **nothing)

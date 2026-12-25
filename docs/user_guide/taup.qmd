@@ -59,7 +59,7 @@ arrivals.to_csv("arrivals.csv", index=False)
 `model.csv` has a row for each layer, with the depth of its top (m below the model's surface, the first 0) and its velocities (m/s):
 
 ```
-depth,vp,vs
+depth_min,vp,vs
 0,5000,2900
 4000,6000,3500
 30000,8000,4600
@@ -104,22 +104,22 @@ It is ObsPy's class, with its arguments and units: an ObsPy script needs only an
 | `velocity_model` | Model |
 |---|---|
 | `"iasp91"`, `"ak135"`, `"prem"` | Of the whole Earth; iasp91 is the default. |
-| `"model.nd"`, `"model.tvel"` | A TauP file of a whole planet, down to its centre. |
-| `"model.csv"`, ... or `velocity.layered_model(...)` as below | Layers of constant velocity, the last down to the centre of the Earth. It has no core, so no core phases. |
+| `"model.nd"`, `"model.tvel"`, `seis.GradientModel(...)` | A whole planet, down to its centre: a file of TauP, or points of your own. |
+| `"model.csv"`, `seis.LayeredModel(...)` | Layers, the last down to the centre of the Earth. There is no core, so no core phases. |
 
 : Velocity models {tbl-colwidths="[45,55]"}
 
 ```{python}
-from seis.core import velocity
+import seis
 
-model = velocity.layered_model(
-    [0.0, 4000.0, 30000.0],  # depths of the tops (m)
-    [5000.0, 6000.0, 8000.0],  # vp (m/s)
-    [2900.0, 3500.0, 4600.0],  # vs (m/s)
+model = seis.LayeredModel(
+    depth_min=[0.0, 4000.0, 30000.0],  # tops (m)
+    vp=[5000.0, 6000.0, 8000.0],  # m/s
+    vs=[2900.0, 3500.0, 4600.0],
 )
 ```
 
-- A `.nd` or `.tvel` file of the crust alone is an error, as TauP takes its last depth for the centre of the planet. Read it as layers, `sio.read_velocity_model(path, gradient_step=500.0)`, and give the result.
+- A `.nd` or `.tvel` file of the crust alone is an error, as TauP takes its last depth for the centre of the planet. Cut it into layers: `sio.read_velocity_model(path).to_layers(step=500.0)`.
 - ObsPy's other models (jb, sp6, ...) are files in its folder `obspy/taup/data`: give the path of the `.nd` or `.tvel` file.
 
 ### Say where the model's surface is {#datum}
@@ -128,7 +128,7 @@ Depths in a model count from its surface. By default that is the ground of each 
 
 - **Far events:** without `datum` their P and S arrive earlier at a higher station, not later: P by 0.3 s for 2000 m at 30 degrees. Give the `datum` for them.
 - **An event above the surface**, as in mountains, counts as at the surface, with a warning. In reality its waves arrive up to some tenths of a second later: 0.0 to 0.30 s for P and to 0.53 s for S, for an event 1500 m above a valley station in the example's model.
-- **Layers above sea level** (a negative `depth`) are an error: add the height of the first to all depths and give it as `datum`.
+- **Layers above sea level** (a negative `depth_min`) are an error: add the height of the first to all depths and give it as `datum`.
 
 ## Ray paths and pierce points {#rays}
 

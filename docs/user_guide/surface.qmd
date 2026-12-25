@@ -13,18 +13,18 @@ matplotlib.style.use("data/seis.mplstyle")
 
 ## Compute dispersion curves
 
-The model is a stack of layers over a half-space, with densities:
+The [model](earth_models.qmd) is a stack of layers over a half-space, with `vs` and `density`:
 
 ```{python}
 import numpy as np
+import seis
 from seis import surface
-from seis.core import velocity
 
-model = velocity.layered_model(
-    [0.0, 2000.0, 12000.0, 35000.0],        # tops, m
-    [4500.0, 5800.0, 6600.0, 8000.0],       # vp, m/s
-    [2500.0, 3400.0, 3800.0, 4500.0],       # vs, m/s
-    density=[2400.0, 2700.0, 2900.0, 3300.0],  # kg/m³
+model = seis.LayeredModel(
+    depth_min=[0.0, 2000.0, 12000.0, 35000.0],  # tops, m
+    vp=[4500.0, 5800.0, 6600.0, 8000.0],        # m/s
+    vs=[2500.0, 3400.0, 3800.0, 4500.0],
+    density=[2400.0, 2700.0, 2900.0, 3300.0],   # kg/m³
 )
 periods = np.geomspace(1.0, 60.0, 80)       # s
 rayleigh = surface.dispersion(model, periods, n_modes=3)
@@ -51,44 +51,40 @@ viz.dispersion(love, ax=axes[1]);
 
 ## Describe the model
 
-| Model | How |
+| Earth | Model |
 |---|---|
-| layers | `velocity.layered_model(tops, vp, vs, density=density)`, one value per layer |
-| a model without densities | `model.assign(density=1700 + 0.35 * model.vs)`, with a rule that suits your rocks |
-| a table | a DataFrame with a row per layer: `depth` (of its top), `vp`, `vs`, `density` |
-| a file | the path of such a table (CSV or Parquet) or of a `layered_model` written by `sio.write_velocity_model`. Other programs' files, such as a `.crh`, are read without densities: read one with `sio.read_velocity_model` and add them |
-| under water | a DataFrame whose first layer has a `vs` of 0 |
-| a spherical earth | the same layers with `settings={"spherical": True}`; it raises the phase velocity by about 0.2 % at 10 s, 0.8 % at 50 s and 3 % at 200 s. Cut layers thicker than 50 km, as each is flattened as one |
+| without known densities | `model.replace(density=1700 + 0.35 * vs)`, with a rule that suits your rocks. Densities are required: a guess would change the velocities unseen |
+| whose velocities change smoothly | a `seis.GradientModel` cut into thin layers: `ramp.to_layers(step=500)` |
+| under water | a first layer with a `vs` of 0 |
+| spherical | the same layers with `settings={"spherical": True}`; it raises the phase velocity by about 0.2 % at 10 s, 0.8 % at 50 s and 3 % at 200 s. Cut layers thicker than 50 km, as each is flattened as one |
 
-The last layer goes down without end. Densities are required: a guess would change the velocities unseen. Velocities that vary with depth are cut into thin layers. For the ocean:
+For the ocean:
 
 ```{python}
-import pandas as pd
-
-ocean = pd.DataFrame({
-    "depth": [0.0, 4000.0, 5000.0, 11000.0],
-    "vp": [1500.0, 2200.0, 6600.0, 8000.0],
-    "vs": [0.0, 600.0, 3700.0, 4500.0],
-    "density": [1030.0, 1900.0, 2900.0, 3300.0],
-})
+ocean = seis.LayeredModel(
+    depth_min=[0.0, 4000.0, 5000.0, 11000.0],
+    vp=[1500.0, 2200.0, 6600.0, 8000.0],
+    vs=[0.0, 600.0, 3700.0, 4500.0],
+    density=[1030.0, 1900.0, 2900.0, 3300.0],
+)
 waves = surface.dispersion(ocean, [5.0, 10.0, 30.0], n_modes=2)
 waves.pivot(index="period", columns=["velocity_type", "mode"], values="velocity").round(1)
 ```
 
 ## See which depths a period samples
 
-`sensitivity` has a row for each velocity and layer, with the partial derivatives of the velocity to `vp`, `vs`, `density` and the thickness of the layer whose top is at `depth`:
+`sensitivity` has a row for each velocity and layer, with the partial derivatives of the velocity to `vp`, `vs`, `density` and the thickness of the layer whose top is at `depth_min`:
 
 ```{python}
 s = surface.sensitivity(model, [5.0, 15.0, 40.0])
 phase = s[s.velocity_type == "phase"]
-phase.pivot(index="period", columns="depth", values="dvelocity_dvs").round(3)
+phase.pivot(index="period", columns="depth_min", values="dvelocity_dvs").round(3)
 ```
 
 At 5 s the wave feels the top 12 km, at 40 s the mantle. The change of the velocities for a small change of the model is the sum over the layers:
 
 ```{python}
-s = s.merge(model, on="depth")
+s = s.merge(model.to_frame(), on="depth_min")
 s["change"] = s.dvelocity_dvs * 0.01 * s.vs   # 1 % faster S waves
 s.groupby(["velocity_type", "period"]).change.sum().round(1)
 ```
@@ -104,7 +100,7 @@ This is for the crust. On soil the modes overlap: record shots or noise with a [
 First take out the instrument's response, which delays the waves, and turn the horizontal channels. Rayleigh waves are measured on the vertical channel (Z), Love waves on the transverse one (T), which depends on where the earthquake is:
 
 ```{python}
-import seis
+import pandas as pd
 import seis.waveform as wf
 from seis.core import geo
 
@@ -233,7 +229,7 @@ curves = surface.measure_dispersion(
     correlations,
     np.geomspace(6.0, 30.0, 7),
     stations=stations,
-    velocity_model=model.assign(vs=0.98 * model.vs),  # what you think is there
+    velocity_model=model.replace(vs=0.98 * model.to_frame().vs),  # what you think is there
 )
 curves.pivot(index="period", columns="velocity_type", values=["velocity", "uncertainty"]).round(1)
 ```
@@ -266,8 +262,8 @@ Shots, or the traffic beside a cable, recorded by a line of geophones or a fibre
 #| code-fold: true
 #| code-summary: "Setup: example data"
 soil_vs = np.array([180.0, 280.0, 500.0])
-soil = velocity.layered_model(
-    [0.0, 4.0, 14.0], 2.2 * soil_vs, soil_vs, density=[1800.0, 1900.0, 2100.0]
+soil = seis.LayeredModel(
+    depth_min=[0.0, 4.0, 14.0], vp=2.2 * soil_vs, vs=soil_vs, density=[1800.0, 1900.0, 2100.0]
 )
 fine = np.geomspace(0.01, 0.5, 200)
 modes = surface.dispersion(soil, fine, n_modes=2).query("velocity_type == 'phase'")
@@ -344,11 +340,11 @@ Both go into [the inversion](#find-s-velocities-from-measured-curves). Add to th
 both = pd.concat([fundamental, higher])
 both["uncertainty"] = np.hypot(both.uncertainty, 0.01 * both.velocity)
 
-start = soil.assign(vs=[220.0, 220.0, 400.0])     # what is known without the curves
+start = soil.replace(vs=[220.0, 220.0, 400.0])    # what is known without the curves
 below = surface.invert_dispersion(
     both, start, vs_uncertainty=100.0, vp_rule="fixed"  # P velocities known, as from first arrivals
 )
-below.model[["depth", "vs", "vs_uncertainty"]].round(1)  # 180, 280 and 500 m/s are true
+below.layers[["depth_min", "vs", "vs_uncertainty"]].round(1)  # 180, 280 and 500 m/s are true
 ```
 
 | To | Give |
@@ -463,15 +459,16 @@ The boundaries of the start model are taken for true, so a few thick layers come
 
 ```python
 tops = np.arange(0.0, 60000.0, 2000.0)
-layer = np.searchsorted(coarse.depth, tops, "right") - 1    # the one that each is in
-start = coarse.iloc[layer].assign(depth=tops)
+start = seis.LayeredModel(depth_min=tops, **coarse.at(depth=tops))
 ```
 
 ```{python}
+from seis.core import earth
+
 tops = np.arange(0.0, 60000.0, 2000.0)
 vs = np.interp(tops, [0.0, 40000.0], [3000.0, 4400.0])
-vp = velocity.vp_from_vs(vs)
-start = velocity.layered_model(tops, vp, vs, density=velocity.density_from_vp(vp))
+vp = earth.vp_from_vs(vs)
+start = seis.LayeredModel(depth_min=tops, vp=vp, vs=vs, density=earth.density_from_vp(vp))
 
 found = surface.invert_dispersion(
     curves,
@@ -479,20 +476,20 @@ found = surface.invert_dispersion(
     vs_uncertainty=400.0,       # how wrong vs may be, m/s
     smoothing_length=10000.0,   # and over what depth alike, m
 )
-found.model.attrs["rms_misfit"], found.model.attrs["converged"]
+found.layers.attrs["rms_misfit"], found.layers.attrs["converged"]
 ```
 
-`found.model` is a model for the other programs of seis, with how sure each layer is, and `found.fit` has the curves with what the model predicts and the residuals:
+`found.model` is a model for the other programs of seis, `found.layers` the same as a table that says how sure each layer is, and `found.fit` has the curves with what the model predicts and the residuals:
 
 ```{python}
-found.model.drop(columns="resolution").iloc[::6].round(2)
+found.layers.drop(columns="resolution").iloc[::6].round(2)
 ```
 
 `vs_uncertainty` is one standard deviation, and `start_vs` and `start_vs_uncertainty` are those of the start model. `vs_resolution` is the part of the start model's variance that the curves remove: 0 where they say nothing, near 1 where they settle the value. The smoothing ties layers together, so a layer that the curves do not see can be near 1 too, through its neighbours. `resolution` shows what the curves themselves see. It holds an array for each layer: the weight of each layer of the earth in its value. The value at 20 km is a mean over some 15 km:
 
 ```{python}
-resolution = np.stack(found.model.resolution)  # a row and a column for each layer
-pd.Series(resolution[10], index=found.model.depth).round(2)[:20]
+resolution = np.stack(found.layers.resolution)  # a row and a column for each layer
+pd.Series(resolution[10], index=found.layers.depth_min).round(2)[:20]
 ```
 
 ```{python}
@@ -502,13 +499,13 @@ pd.Series(resolution[10], index=found.model.depth).round(2)[:20]
 fig, (left, right) = plt.subplots(1, 2, figsize=(8, 3.8), layout="constrained")
 bottom = 62000.0
 for layers, column, style, label in [
-    (found.model, "vs", "-", "found"), (found.model, "start_vs", ":", "start"), (model, "vs", "--", "true")
+    (found.layers, "vs", "-", "found"), (found.layers, "start_vs", ":", "start"), (model.to_frame(), "vs", "--", "true")
 ]:
-    v, tops_km = layers[column] / 1000, layers.depth / 1000
+    v, tops_km = layers[column] / 1000, layers.depth_min / 1000
     left.stairs(v, [*tops_km, bottom / 1000], orientation="horizontal", baseline=None, ls=style, label=label)
-last = found.model.iloc[[*range(len(found.model)), -1]]  # (the last layer down to the bottom)
+last = found.layers.iloc[[*range(len(found.layers)), -1]]  # (the last layer down to the bottom)
 v, sd = last.vs / 1000, last.vs_uncertainty / 1000
-left.fill_betweenx([*found.model.depth / 1000, bottom / 1000], v - sd, v + sd, step="post", alpha=0.25, lw=0)
+left.fill_betweenx([*found.layers.depth_min / 1000, bottom / 1000], v - sd, v + sd, step="post", alpha=0.25, lw=0)
 left.set(xlabel="S velocity (km/s)", ylabel="Depth (km)", ylim=(bottom / 1000, 0))
 left.legend()
 viz.dispersion(found.fit.query("velocity_type == 'group'"), ax=right);

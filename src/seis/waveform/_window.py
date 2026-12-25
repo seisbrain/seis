@@ -380,9 +380,10 @@ def trim_to(
         sampling rate have the same number of samples: the first is the one nearest
         to ``reference - pre``. New coordinates say where each was cut:
         ``reference_time``, ``offset`` (s, from ``reference - pre`` to the first
-        sample), and ``event_id`` and ``pick_id``, or ``cluster``. A record without a
-        pick gives none, with a warning if that is so for all of them. Windows beyond
-        the data are left out, with a warning.
+        sample), and ``event_id`` and ``pick_id``, or ``cluster``. Of records of one
+        channel that overlap, the first with the whole window gives it. A record
+        without a pick gives none, with a warning if that is so for all of them.
+        Windows beyond the data are left out, with a warning.
 
     Examples
     --------
@@ -422,6 +423,7 @@ def trim_to(
         _check_clustering(lanes, references)
         rows, of = references.traces, list(range(len(lanes)))
         labels = pd.DataFrame({"cluster": rows["cluster"].astype(int)})
+        chosen = of
         times = rows["reference_time"].to_numpy("datetime64[ns]").astype(np.int64)
     else:
         picks = _pick_table(references, phase)
@@ -439,11 +441,15 @@ def trim_to(
                 noun="record(s)",
                 count=len(lanes),
             )
-    windows = [
-        _window(lanes, k, int(time), pre_ns, post_ns, info)
-        for k, time, info in zip(of, times, labels.to_dict("records"), strict=True)
-    ]
-    beyond = [lanes.ids[k] for k, w in zip(of, windows, strict=True) if w is None]
+    # (records of a channel may overlap: the first that holds a window has it)
+    windows: dict = {}
+    each = zip(of, chosen, times, labels.to_dict("records"), strict=True)
+    for k, pick, time, info in each:
+        key = (lanes.ids[k], pick)
+        if windows.get(key) is None:
+            windows.pop(key, None)
+            windows[key] = _window(lanes, k, int(time), pre_ns, post_ns, info)
+    beyond = [name for (name, _), window in windows.items() if window is None]
     _warn.warn_events(
         MissingWaveformWarning,
         "that reach beyond the data left out, of",
@@ -451,7 +457,7 @@ def trim_to(
         noun="window(s)",
         count=len(beyond),
     )
-    return Spool([w for w in windows if w is not None])
+    return Spool([w for w in windows.values() if w is not None])
 
 
 __all__ = [

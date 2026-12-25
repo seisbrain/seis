@@ -296,6 +296,26 @@ def test_a_window_for_each_event():
     assert [w.reference_time - T0 for w in out] == [60.5, 61.0]
 
 
+def test_records_that_overlap_give_a_pick_one_window():
+    """The first record with the whole window gives it, so that no cluster is made of
+    one waveform twice. Records of other channels and other picks have their own."""
+    x = np.random.default_rng(0).normal(size=3000)
+    first, second = trace(x[:1500]), trace(x[1000:], start=T0 + 10)
+    records = [first, second, trace(x, channel="HHN")]
+    names = [("e0", 12.0), ("e1", 14.5), ("e2", 20.0), ("e3", 29.5)]
+    picks = pd.DataFrame([pick_row(T0 + at, event=name) for name, at in names])
+    with pytest.warns(MissingWaveformWarning, match=r"^2 window\(s\)"):
+        spool = wf.trim_to(records, picks, pre=1.0, post=2.0)
+    vertical = [w for w in spool if w.get_array("channel")[0] == "HHZ"]
+    # (e1's window is whole in the second record alone, e3's in none)
+    assert [w.get_array("event_id")[0] for w in vertical] == ["e0", "e1", "e2"]
+    assert len(spool) == 6
+    for w, (_, at) in zip(vertical, names, strict=False):
+        begin = round((at - 1.0) * RATE)
+        np.testing.assert_array_equal(w.data.ravel(), x[begin : begin + 301])
+    assert len(wf.cluster(vertical, max_lag=0.3).traces) == 3
+
+
 def test_trim_to_errors():
     st, picks, _ = events_stream(n=1)
     with pytest.raises(ValueError, match="phase: must be 'P' or 'S'"):

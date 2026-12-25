@@ -158,7 +158,6 @@ impl Ctx<'_> {
             n_p: e.n_p,
             n_s: e.n_s,
             n_p_and_s: e.n_both,
-            weight: e.weight,
             time,
             latitude: lat,
             longitude: lon,

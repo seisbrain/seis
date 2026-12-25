@@ -293,7 +293,6 @@ fn event_columns(out: &seis_real::Association, native: bool) -> Vec<(&'static st
         ("n_p", count(|e| e.n_p)),
         ("n_s", count(|e| e.n_s)),
         ("n_p_and_s", count(|e| e.n_p_and_s)),
-        ("weight", f(&|e| e.weight)),
         ("time", f(&|e| e.time)),
         ("latitude", f(&|e| e.latitude)),
         ("longitude", f(&|e| e.longitude)),
@@ -327,7 +326,7 @@ fn event_columns(out: &seis_real::Association, native: bool) -> Vec<(&'static st
 ///
 /// Returns a dict: per event (by grid origin time) ``grid_time``,
 /// ``grid_latitude``, ``grid_longitude``, ``grid_depth`` (m), ``std``,
-/// ``gap``, ``n_p``, ``n_s``, ``n_p_and_s``, ``weight``, ``time``,
+/// ``gap``, ``n_p``, ``n_s``, ``n_p_and_s``, ``time``,
 /// ``latitude``, ``longitude``, ``depth`` (m), ``rms`` and ``n_picks``;
 /// per pick (grouped by event) ``pick_event``, ``pick_row``,
 /// ``pick_station``, ``pick_phase``, ``pick_time``, ``pick_weight``,
@@ -427,7 +426,6 @@ fn associate<'py>(
     for (name, v) in [
         ("max_station_distance", arc(r.association_cutoff_distance)),
         ("vp0", to_m(r.vp0)),
-        ("vs0", to_m(r.vs0)),
         ("max_depth", to_m(r.max_depth)),
     ] {
         resolved.set_item(name, v)?;

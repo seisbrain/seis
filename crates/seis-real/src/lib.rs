@@ -157,8 +157,6 @@ pub struct Event {
     pub n_s: usize,
     /// Stations with both a P and an S pick.
     pub n_p_and_s: usize,
-    /// Picks weighted by distance (REAL's `psweig`).
-    pub weight: f64,
     /// Refined origin time (s).
     pub time: f64,
     /// Refined latitude (degrees).

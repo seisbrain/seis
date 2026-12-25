@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import TypedDict
 
 import numpy as np
 import pandas as pd
@@ -124,28 +123,6 @@ def crust_model(
     return _hyp.CrustModel._below_sea_level(velocity, depth)
 
 
-class Arrays(TypedDict):
-    """The station and pick keywords of the binding's ``locate``."""
-
-    station_latitude: np.ndarray
-    station_longitude: np.ndarray
-    station_elevation: np.ndarray
-    event_offsets: np.ndarray
-    pick_station: np.ndarray
-    pick_phase: np.ndarray
-    pick_time: np.ndarray
-    pick_weight_code: np.ndarray
-
-
-class Trials(TypedDict):
-    """The trial keywords of the binding's ``locate``."""
-
-    trial_latitude: np.ndarray
-    trial_longitude: np.ndarray
-    trial_model_depth: np.ndarray
-    trial_origin_time: np.ndarray
-
-
 @dataclass
 class Inputs:
     """
@@ -179,7 +156,7 @@ class Inputs:
     stations: pd.DataFrame
     known: pd.DataFrame
 
-    def arrays(self) -> Arrays:
+    def arrays(self) -> dict[str, np.ndarray]:
         """Station and pick arrays for the binding's ``locate``."""
         st, pk = self.stations, self.picks
         return {
@@ -193,7 +170,7 @@ class Inputs:
             "pick_weight_code": pk["code"].to_numpy(dtype=np.int64),
         }
 
-    def trials(self) -> Trials:
+    def trials(self) -> dict[str, np.ndarray]:
         """Trial arrays for the binding's ``locate``."""
         ev = self.events
         return {
@@ -646,21 +623,3 @@ def results(
         time_correction=np.where(delay != 0.0, delay, np.nan),
     )
     return {"origins": origins, "arrivals": arrivals}
-
-
-__all__ = [
-    "NSLC",
-    "READING_COLUMNS",
-    "REMARKS",
-    "Inputs",
-    "check_delays",
-    "check_start",
-    "check_thresholds",
-    "collect",
-    "crust_model",
-    "quality_columns",
-    "results",
-    "trial_datums",
-    "trial_model_depths",
-    "weight_codes",
-]

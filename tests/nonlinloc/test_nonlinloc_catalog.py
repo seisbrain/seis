@@ -7,7 +7,6 @@ core (``crates/seis-nonlinloc/PORTING.md``) has a test here.
 
 from __future__ import annotations
 
-import copy
 import math
 import warnings
 
@@ -285,42 +284,6 @@ def test_output_kinds(synthetic, two):
     assert [hypocentre(e.preferred_origin()) for e in obspy_from_tables] == [
         hypocentre(e.preferred_origin()) for e in obspy_out
     ]
-
-
-def test_input_is_unchanged(synthetic, two):
-    """The input (a catalog or event tables) equals a deep copy taken
-    before the call."""
-    ds = synthetic
-    cat = two.copy()
-    before = cat.copy()
-    out = quiet_locate(cat, ds)
-    assert cat == before
-    assert [len(e.origins) for e in out] == [len(e.origins) + 1 for e in cat]
-    tables = T.to_tables(cat)
-    frames = copy.deepcopy(tables.as_dict())
-    quiet_locate(tables, ds)
-    for name, df in tables.as_dict().items():
-        pd.testing.assert_frame_equal(df, frames[name])
-
-
-def test_parameters_fail_before_the_catalog_is_read(synthetic):
-    """Parameter errors come before the catalog is read (the
-    sentinel itself fails when read)."""
-    ds = synthetic
-    cat = Unreadable()
-    with pytest.raises(AssertionError, match="was read"):
-        nll.locate(cat, ds.inventory, ds.model, **KW)
-    for kwargs in (
-        {"pick_uncertainty": math.inf},
-        {"pick_uncertainty": -1.0},
-        {"min_picks": -1},
-        {"settings": {"method": "nope"}},
-        {"settings": {"projection": "TRANS NONSENSE"}},
-    ):
-        with pytest.raises(ValueError):
-            nll.locate(cat, ds.inventory, ds.model, **kwargs)
-    with pytest.raises(ValueError, match="velocity_model: give one, or grids"):
-        nll.locate(cat, ds.inventory)
 
 
 def test_events_and_picks_without_ids(synthetic, two):

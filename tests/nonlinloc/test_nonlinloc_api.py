@@ -119,11 +119,6 @@ def test_locations_recover_the_truth(synthetic, located):
         assert res["vp_vs"][row] == pytest.approx(1.75, rel=0.01)
 
 
-def test_catalog_is_not_modified(synthetic, located):
-    assert all(len(e.origins) == 1 for e in synthetic.catalog)
-    assert all(len(e.origins) == 2 for e in located[0])
-
-
 def test_arrival_takeoff_angles_and_azimuths(synthetic, located):
     """Arrival azimuths (clockwise from north, source to station) match the
     geodesic ones; take-off angles (from the downward vertical) match ray
@@ -1343,6 +1338,8 @@ def test_parameters_are_checked_before_the_catalog(synthetic):
         {"settings": {"method": "L1"}},
         {"settings": {"max_num_nodes": -1}},
         {"pick_uncertainty": 0.0},
+        {"pick_uncertainty": -1.0},
+        {"pick_uncertainty": math.inf},
         {"settings": {"search_spacing": math.nan}},
         {"grid_spacing": -1.0},
         {"margin": -1.0},

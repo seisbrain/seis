@@ -43,7 +43,7 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 
-from seis.core._relative import DT_REQUIRED, check_differential_times
+from seis.core._relative import check_differential_times
 from seis.core.stations import channel_table
 from seis.core.velocity import (
     _LAYER_COLUMNS,
@@ -55,13 +55,8 @@ from seis.core.velocity import (
 from seis.io._format import Format
 from seis.io._source import Source, write_bytes, write_text
 
-#: Columns that tell a table of each kind, and the numeric columns of those that
-#: `_to_kind()` reads (`seis.io._api._read()` those of stations and events).
-_REQUIRED = {
-    "stations": ("network", "station", "latitude", "longitude", "elevation"),
-    "differential_times": tuple(DT_REQUIRED),
-    "velocity_model": ("depth", "vp"),  # (and vs, or vp_vs_ratio)
-}
+#: The numeric columns of the tables that `_to_kind()` reads
+#: (`seis.io._api._read()` those of stations and events).
 _NUMERIC = {
     "differential_times": (
         "dt",

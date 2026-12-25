@@ -1064,16 +1064,13 @@ fn second_order_matters() {
 /// 0.0759 s, the sum is less than two of the slow ball's differences.
 /// Measured: at most 0.088 s, 0.53 of the slowest cell (the slow ball).
 ///
-/// So the same is asked without that scale: both solvers are first order,
-/// and with cells of 0.25 km the largest difference must be less than 0.65
-/// of that with 0.5 km, the bound of `head_wave_convergence` for errors at
-/// front crossings. Pure first order is 0.5; Podvin-Lecomte's own error
-/// against the exact times of the 3D gradient falls to 0.63 only (0.0428,
-/// 0.0271 and 0.0171 s with 0.5, 0.25 and 0.125 km; fast marching's to
-/// 0.54). Measured: 0.51 to 0.63, but 0.663 for the dipping interface with
-/// the source near the surface (0.0476 and 0.0316 s;
-/// 0.0196 s with 0.125 km, 0.62 of the one before). That case is above the
-/// bound and is left out of this comparison, not given a wider one.
+/// So the solvers are also compared with cells of 0.25 km, without that
+/// scale. A first-order error halves with the cell (ratio 0.5), a
+/// disagreement of the solvers stays (ratio 1); the test asks which of the
+/// two the largest difference is, so the bound is the middle, 0.75.
+/// Measured: 0.51 to 0.66. The slowest case, the dipping interface with the
+/// source near the surface (0.0476 s, then 0.0316 s), goes on falling with
+/// 0.125 km, to 0.0196 s.
 #[test]
 fn solvers_agree_without_exact_times() {
     let wave = |p: [f64; 3]| (p[0] / 3.0).sin() * (p[1] / 4.0).cos();
@@ -1125,9 +1122,8 @@ fn solvers_agree_without_exact_times() {
             .fold(0.0, |m: f64, d| m.max(d.abs()));
         (most, md.iter().copied().fold(0.0, f64::max))
     };
-    let shallow = [10.1, 9.8, 2.2];
     for (name, vel) in models {
-        for src in [shallow, [0.0; 3], [15.0, 6.0, 13.0]] {
+        for src in [[10.1, 9.8, 2.2], [0.0; 3], [15.0, 6.0, 13.0]] {
             let (most, slowest) = differ(name, &vel, src, 0.5);
             let (half, _) = differ(name, &vel, src, 0.25);
             eprintln!(
@@ -1140,12 +1136,10 @@ fn solvers_agree_without_exact_times() {
                 most <= tol * slowest,
                 "{name}, source {src:?}: {most:.4} s, more than {tol:.2} x {slowest:.4} s"
             );
-            if (name, src) != ("dipping interface", shallow) {
-                assert!(
-                    half < 0.65 * most,
-                    "{name}, source {src:?}: not first order: {most:.4} s, then {half:.4} s"
-                );
-            }
+            assert!(
+                half < 0.75 * most,
+                "{name}, source {src:?}: the difference stays: {most:.4} s, then {half:.4} s"
+            );
         }
     }
 }

@@ -33,6 +33,7 @@ def event(strike, dip, rake, azimuth=(), takeoff=(), polarity=(), **arrivals):
     """An event with a mechanism, and P picks with rays."""
     ids = [f"pick/{k}" for k in range(len(azimuth))]
     picks = {"event_id": "one", "resource_id": ids, "polarity": list(polarity)}
+    picks |= {"station": "A", "time": pd.Timestamp("2024-01-01")}
     rays = {"pick_id": ids, "azimuth": azimuth, "takeoff_angle": takeoff}
     rays |= {"event_id": "one", "origin_id": "place", "phase": "P"} | arrivals
     place = {"latitude": 40.0, "longitude": -120.0, "depth": 8e3, "event_id": ["one"]}
@@ -122,6 +123,17 @@ def test_rays():
     assert not dots(viz.stereonet(one, polarities=False))
 
 
+def test_rays_of_the_origin_of_the_mechanism():
+    """A relocated event has them still, though its new origin has none."""
+    one = event(30, 60, 90, [90.0], [30.0], ["positive"], phase="")
+    new = one.origins.assign(resource_id="new", preferred=True)
+    origins = pd.concat([one.origins.assign(preferred=False), new])
+    found = one.focal_mechanisms.assign(triggering_origin_id="place")
+    picks = one.picks.assign(phase_hint="P", station="A")
+    moved = one.replace(origins=origins, focal_mechanisms=found, picks=picks)
+    np.testing.assert_allclose(dots(viz.stereonet(moved))["up"], [at(90, 60)])
+
+
 def test_axes_of_a_mechanism():
     ax = viz.stereonet(event(30, 60, 90))
     letters = {line.get_marker(): line.get_xydata()[0] for line in ax.lines[1:]}
@@ -195,12 +207,12 @@ def test_options_without_effect():
 def made():
     data = examples.make_source(n_events=2, n_stations=3)
     spec = source.spectra(data.catalog, data.waveforms)
-    return spec, source.fit_spectra(data.catalog, data.inventory, data.model, spec)
+    return data, spec
 
 
 def test_spectra(made):
     """The combined ones, each with its noise, in a colour for each event."""
-    spec, _ = made
+    _, spec = made
     ax = viz.spectra(spec)
     combined = spec.select(combined=spec.get_array("combined"))
     assert len(ax.lines) == 2 * 6
@@ -214,12 +226,21 @@ def test_spectra(made):
     assert ax.get_ylabel() == "Displacement amplitude (m·s)"
 
 
-def test_fits(made):
-    """Each on its own spectrum, and only on those drawn."""
-    spec, fits = made
-    ax = viz.spectra(spec.select(station="S001"), fits.iloc[::-1])
+@pytest.mark.parametrize("gamma", [1.0, 2.0])
+def test_fits(made, gamma):
+    """Each on its own spectrum, in its own shape, and only on those drawn."""
+    data, spec = made
+    fits = source.fit_spectra(
+        data.catalog, data.inventory, data.model, spec, gamma=gamma
+    )
+    of_p = fits.assign(phase="P", spectral_level=1.0)
+    ax = viz.spectra(spec.select(station="S001"), pd.concat([of_p, fits.iloc[::-1]]))
     assert legend(ax)[-1] == "fit" and len(legend(ax)) == 3
     drawn, models = ax.lines[:4:2], ax.lines[4:]
     for line, model in zip(drawn, models, strict=True):
         ratio = np.asarray(model.get_ydata() / line.get_ydata())
-        assert np.nanmax(np.abs(np.log10(ratio))) < 0.05
+        assert np.nanmax(np.abs(np.log10(ratio))) < 0.05 * gamma
+    fit = fits.query("station == 'S001'").iloc[0]
+    corner = np.interp(fit.fc, *models[0].get_data()) / fit.spectral_level
+    lost = np.exp(-np.pi * fit.fc * fit.t_star)
+    assert corner == pytest.approx(0.5 ** (1 / gamma) * lost, rel=0.01)

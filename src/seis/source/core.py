@@ -890,8 +890,8 @@ def fit_spectra(
     pandas.DataFrame
         One row per combined spectrum: ``event_id``, ``network``, ``station``,
         ``location``, ``channel``, ``snr``, ``phase``, ``distance`` (m), ``azimuth``
-        (degrees), ``travel_time`` (s), ``status`` (`STATUS`: 0 counts in the
-        averages), ``n_frequencies``, ``misfit`` (magnitude units),
+        (degrees), ``travel_time`` (s), the ``n`` and ``gamma`` given,
+        ``status`` (`STATUS`: 0 counts in the averages), ``n_frequencies``, ``misfit`` (magnitude units),
         ``spectral_level`` (m·s, that of the fitted displacement spectrum at low
         frequencies), ``energy`` (J), ``energy_status`` (`ENERGY_STATUS`) and
         ``me``; and ``mw``, ``fc`` (Hz),
@@ -988,6 +988,8 @@ def fit_spectra(
         distance=geo.distance,
         azimuth=geo.azimuth,
         travel_time=(pick_ns - geo.origin_ns) / C.NS,
+        n=float(n),
+        gamma=float(gamma),
     )
     table = pd.concat([table, pd.DataFrame(out)], axis=1)
 

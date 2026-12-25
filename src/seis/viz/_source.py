@@ -12,7 +12,7 @@ from seis.core import select
 from seis.core import tables as T
 from seis.core._checks import require_columns
 from seis.core._mechanism import mechanisms
-from seis.source.core import source_spectrum
+from seis.source.core import _SPECTRUM_CODES, source_spectrum
 from seis.viz import _axes
 from seis.viz._events import _warn_none
 
@@ -61,11 +61,14 @@ def _cone(azimuth: float, plunge: float, angle: float) -> np.ndarray:
 
 def _draw_polarities(ax: Axes, tables) -> None:
     """The first motions of the P picks, where their rays leave the source."""
-    picks = tables.picks[~select.rejected(tables.picks)]
-    rays = select._reference_arrivals(tables).merge(
+    picks = select.phase_picks(tables, ("P",), arrivals=False)
+    # (those of the origin of the mechanism: a relocated event has no rays)
+    origin = select.preferred_mechanisms(tables)["triggering_origin_id"]
+    own = tables.arrivals["origin_id"].isin(origin)
+    rays = tables.arrivals[own] if own.any() else select._reference_arrivals(tables)
+    rays = rays.merge(
         picks[["resource_id", "polarity"]], left_on="pick_id", right_on="resource_id"
     )
-    rays = rays[select.phase_kind(rays["phase"]) == "P"]
     azimuth = rays["takeoff_azimuth"].fillna(rays["azimuth"])  # (the ray's, if given)
     x, y = _project(_direction(azimuth, 90 - rays["takeoff_angle"]))
     motion = select.polarity_codes(rays["polarity"])
@@ -102,7 +105,8 @@ def stereonet(
     Of a mechanism it has both nodal planes, and the letters P and T at its axes. Of
     one event it also has the first motions of the P picks, full for up and open for
     down, where the arrival of the pick has the azimuth and the takeoff angle of its
-    ray, as in the result of `seis.source.hash.focal_mechanisms()`.
+    ray, as in the result of `seis.source.hash.focal_mechanisms()`. The arrivals are
+    those of the origin that the mechanism was found for.
 
     Parameters
     ----------
@@ -203,8 +207,8 @@ def spectra(
         Of `seis.source.spectra()`. It draws the combined spectrum of each instrument,
         in one colour for each event. Select those of an event or a station before.
     fits : pandas.DataFrame, optional
-        The table of `seis.source.fit_spectra()`, made with its own ``n`` and
-        ``gamma``. Those of other spectra are not drawn.
+        The table of `seis.source.fit_spectra()`. The fits of other spectra are not
+        drawn.
     ax : matplotlib.axes.Axes, optional
         Where to draw; without it, a new figure.
     show : bool, default False
@@ -228,14 +232,15 @@ def spectra(
 
     More in the [guide](../user-guide/viz.qmd#spectra).
     """
-    keys = ["event_id", "network", "station", "location", "channel"]
+    keys = [*_SPECTRUM_CODES]
     combined = spectra.select(combined=spectra.get_array("combined"))
     frequency, noise = combined.get_array("frequency"), combined.get_array("noise")
     rows = pd.DataFrame({key: combined.get_array(key).astype(str) for key in keys})
     if fits is not None:
-        model = ["spectral_level", "mw", "fc", "t_star"]
-        require_columns(fits, (*keys, *model), "fits")
-        fitted = rows.merge(fits[keys + model], "left", on=keys)[model].to_numpy()
+        model = ["spectral_level", "fc", "t_star", "n", "gamma"]
+        require_columns(fits, (*keys, "phase", *model), "fits")
+        fits = fits[fits["phase"] == spectra.attrs["phase"]]
+        fitted = rows.merge(fits[keys + model], "left", on=keys)
     ax = _axes.begin(ax)
     colors: dict[str, str] = {}
     # (wide and pale below the fits, so that both can be seen)
@@ -246,11 +251,12 @@ def spectra(
         ax.plot(frequency, combined.data[k], color=color, label=label, **look)
         ax.plot(frequency, noise[k], ":", color=color, lw=0.8)
     if fits is not None:
-        level, mw, fc, t_star = fitted[:, :, None].swapaxes(0, 1)
-        curves = level * 10 ** (1.5 * (source_spectrum(frequency, mw, fc, t_star) - mw))
-        ink = ax.xaxis.label.get_color()
-        lines = ax.plot(frequency, curves.T, "--", color=ink, lw=1.2)
-        lines[0].set_label("fit")
+        ink, label = ax.xaxis.label.get_color(), "fit"
+        for level, *shape, n, gamma in fitted[model].dropna().to_numpy():
+            size = source_spectrum(frequency, 0.0, *shape, n=n, gamma=gamma)
+            curve = level * 10 ** (1.5 * size)
+            ax.plot(frequency, curve, "--", color=ink, lw=1.2, label=label)
+            label = None
     ax.set(xscale="log", yscale="log")
     ax.set(xlabel="Frequency (Hz)", ylabel="Displacement amplitude (m·s)")
     return _axes.end(ax, show)

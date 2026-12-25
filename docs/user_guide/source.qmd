@@ -2,6 +2,13 @@
 title: "Source parameters and magnitudes"
 ---
 
+```{python}
+#| echo: false
+import matplotlib.style
+
+matplotlib.style.use("data/seis.mplstyle")
+```
+
 `seis.source` measures earthquake sources from response-removed records: displacement spectra, source-spectrum fits (Brune's by default; Mw, corner frequency, t* (whole-path attenuation, s), moment, radius, stress drop, radiated energy (Er), energy magnitude (Me), apparent stress) and their event averages, peak ground motion, and local magnitudes. Everything is in SI units: m, s, Hz, m/s, kg/m³, N·m, J, Pa.
 
 Background, method, validation and licence: [About source parameters](../about/source.qmd).
@@ -51,23 +58,13 @@ spec
 It is a [patch](patch.qmd) of the signals, by `spectrum` and `frequency`. The coordinates `noise` and `weight` lie along both, and those along `spectrum` say which each is, so a selection cuts all of them: `spec.select(station="S001")` takes the spectra of a station.
 
 ```{python}
-#| code-fold: true
-#| code-summary: "Plot code"
 #| fig-alt: "Log-log displacement spectra of the combined S windows of two events, with their noise spectra; the larger event has the higher plateau and the lower corner frequency."
-import matplotlib.pyplot as plt
+from seis import viz
 
-fig, ax = plt.subplots(figsize=(6, 3.5), layout="constrained")
-combined = spec.select(combined=spec.get_array("combined"))
-frequency = combined.get_array("frequency")
-for event_id, color in zip(data.truth.event_id, ("C0", "C1")):
-    event = combined.select(event_id=event_id)
-    ax.loglog(frequency, event.data.T, color=color, lw=1)
-    ax.loglog(frequency, event.get_array("noise").T, color=color, lw=0.5, ls=":")
-ax.set_xlabel("Frequency (Hz)")
-ax.set_ylabel("Displacement amplitude (m·s)")
-ax.set_title("Mw 2.5 (blue) and 3.5 (orange); noise dotted")
-plt.show()
+ax = viz.spectra(spec)
 ```
+
+The first event has Mw 2.5, the second 3.5; the noise is dotted.
 
 Fit each combined spectrum. The velocity model gives the velocities at the source and below each station, and the density too if it has a column `density`. Otherwise it is 2500 kg/m³, or `density=`:
 
@@ -141,19 +138,12 @@ qc["fc_weight"] = [
 qc.drop(columns=["network", "location", "channel"]).round(3).head()
 ```
 
-To see a fit on its spectrum, scale the shape of `source.source_spectrum` to the `spectral_level` (m·s), the level of the fitted displacement spectrum far below the corner. With a `geom_spread_model` of `"boatwright"`, the curve holds from 0.25 Hz on:
+The fit of a station on its spectrum. With a `geom_spread_model` of `"boatwright"`, the curve holds from 0.25 Hz on:
 
 ```{python}
 #| fig-alt: "The displacement spectrum of one station and the fitted curve, which follows it from the flat level at low frequencies past the corner."
 fit = fits.iloc[0]
-observed = combined.select(**fit[keys])  # its event and channel
-shape = source.source_spectrum(frequency, fit.mw, fit.fc, fit.t_star) - fit.mw
-fig, ax = plt.subplots(figsize=(6, 3.2), layout="constrained")
-ax.loglog(frequency, observed.data[0], label=f"{fit.event_id}, {fit.station}")
-ax.loglog(frequency, fit.spectral_level * 10 ** (1.5 * shape), "k--", label="fit")
-ax.set(xlabel="Frequency (Hz)", ylabel="Displacement amplitude (m·s)")
-ax.legend()
-plt.show()
+ax = viz.spectra(spec.select(event_id=fit.event_id, station=fit.station), fits)
 ```
 
 The band can have gaps, so a corner between its ends is not necessarily well recorded.
@@ -219,6 +209,8 @@ with $M_0(f)$ the source's moment spectrum and $M_0$ its plateau, the seismic mo
 #| code-fold: true
 #| code-summary: "Plot code"
 #| fig-alt: "Log-log source spectra normalized by their plateau against frequency over corner frequency: Brune, Boatwright with a sharper corner and the same slope, and an n = 3 shape falling faster above the corner."
+import matplotlib.pyplot as plt
+
 fig, ax = plt.subplots(figsize=(6, 3.5), layout="constrained")
 f = np.geomspace(0.01, 100, 400)
 for label, n, gamma in [("Brune", 2.0, 1.0), ("Boatwright, gamma=2", 2.0, 2.0), ("n=3", 3.0, 1.0)]:

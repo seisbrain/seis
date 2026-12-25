@@ -890,17 +890,17 @@ def fit_spectra(
     pandas.DataFrame
         One row per combined spectrum: ``event_id``, ``network``, ``station``,
         ``location``, ``channel``, ``snr``, ``phase``, ``distance`` (m), ``azimuth``
-        (degrees), ``travel_time`` (s), ``status`` (`STATUS`: 0 counts in the
-        averages), ``n_frequencies``, ``misfit`` (magnitude units),
-        ``spectral_level`` (m·s, that of the fitted displacement spectrum at low
-        frequencies), ``energy`` (J), ``energy_status`` (`ENERGY_STATUS`) and
-        ``me``; and ``mw``, ``fc`` (Hz), ``t_star`` (s), ``m0`` (N·m), ``radius``
-        (m), ``stress_drop`` (Pa), ``quality_factor`` and ``apparent_stress`` (Pa),
-        each with its ``<name>_lower_uncertainty`` and ``<name>_upper_uncertainty``
-        (NaN for a fixed one): the formal errors of the least squares, which weight
-        the averages. In made-up fits the values scatter 2 to 5 times as much. With
-        ``"boatwright"`` spreading, which changes with the frequency below 0.25 Hz,
-        the ``spectral_level`` is for the spectrum from there on. A
+        (degrees), ``travel_time`` (s), the ``n`` and ``gamma`` given, ``status``
+        (`STATUS`: 0 counts in the averages), ``n_frequencies``, ``misfit`` (magnitude
+        units), ``spectral_level`` (m·s, that of the fitted displacement spectrum at low
+        frequencies), ``energy`` (J), ``energy_status`` (`ENERGY_STATUS`) and ``me``;
+        and ``mw``, ``fc`` (Hz), ``t_star`` (s), ``m0`` (N·m), ``radius`` (m),
+        ``stress_drop`` (Pa), ``quality_factor`` and ``apparent_stress`` (Pa), each with
+        its ``<name>_lower_uncertainty`` and ``<name>_upper_uncertainty`` (NaN for a
+        fixed one): the formal errors of the least squares, which weight the averages.
+        In made-up fits the values scatter 2 to 5 times as much. With ``"boatwright"``
+        spreading, which changes with the frequency below 0.25 Hz, the
+        ``spectral_level`` is for the spectrum from there on. A
         `FitFailedWarning` names the fits that failed.
 
     Examples
@@ -991,6 +991,8 @@ def fit_spectra(
         distance=geo.distance,
         azimuth=geo.azimuth,
         travel_time=(pick_ns - geo.origin_ns) / C.NS,
+        n=float(n),
+        gamma=float(gamma),
     )
     table = pd.concat([table, pd.DataFrame(out)], axis=1)
 

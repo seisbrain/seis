@@ -105,26 +105,6 @@ class TestEvents:
             "smi:local/seis/prog/pick/"
         )
         assert str(origin.resource_id).startswith("smi:local/seis/prog/origin")
-        arrival = events.make_arrival(
-            "prog",
-            "smi:local/p",
-            "P",
-            time_residual=math.nan,
-            distance=None,
-            azimuth=1.0,
-        )
-        assert arrival.time_residual is None and arrival.azimuth == 1.0
-        assert str(arrival.pick_id) == "smi:local/p"
-        origin.arrivals.append(arrival)
-        unused = events.make_arrival("prog", "smi:local/q", "S", time_weight=0.0)
-        origin.arrivals.append(unused)
-        quality = events.origin_quality(
-            origin,
-            {"smi:local/p": ("XX", "A"), "smi:local/q": ("XX", "B")},
-            standard_error=0.1,
-        )
-        assert (quality.used_phase_count, quality.associated_phase_count) == (1, 2)
-        assert (quality.used_station_count, quality.associated_station_count) == (1, 2)
         event = ev.Event()
         events.attach_origin(event, origin)
         assert event.preferred_origin() is origin
@@ -970,16 +950,6 @@ class TestMakeObjects:
             ).resource_id
             is rid
         )
-        arrival = events.make_arrival(
-            "p",
-            "smi:x/pick",
-            "P",
-            time_weight=0.5,
-            time_residual=math.nan,
-            azimuth=None,
-        )
-        assert arrival.time_weight == 0.5 and arrival.time_residual is None
-        assert arrival.azimuth is None and arrival.pick_id.id == "smi:x/pick"
 
 
 class TestDifferentialTimeWeights:

@@ -21,28 +21,33 @@ classifiers = [
   "Programming Language :: Rust",
   "Topic :: Scientific/Engineering :: Physics",
 ]
+# Here and in the extras: the lowest versions with which every test passes.
+# pandas 3.0 takes two row keys for one, and numpy 2.4 a time out of range for
+# another time.
 dependencies = [
-  "numpy>=1.26",
-  "pandas>=3.0",
-  "pyarrow>=19",
-  "pydantic>=2",
-  "scipy>=1.16",
+  "numpy>=2.5",
+  "pandas>=3.1",
+  "pyarrow>=22",
+  "pydantic>=2.12",
+  "scipy>=1.16.1",
 ]
 
 [project.optional-dependencies]
 # NetCDF 4 (HDF5) files and zarr stores in seis.io; NetCDF 3 needs nothing more.
 io = [
-  "h5netcdf>=1.4",
-  "h5py>=3.10",
-  "zarr>=3",
+  "h5netcdf>=1.8",
+  "h5py>=3.15",
+  "zarr>=3.1",
 ]
 # ObsPy's objects (Stream, Catalog, Inventory) and the file formats that only
 # ObsPy reads; seis's own need nothing more.
 obspy = ["obspy>=1.5"]
 # SeisBench's models for seis.pick.model_pick() (pulls in torch); tested with 0.13.0.
 seisbench = ["seisbench>=0.5"]
+# The pictures of seis.viz.
+viz = ["matplotlib>=3.11"]
 test = [
-  "seis[obspy]",
+  "seis[obspy,viz]",
   # griffe parses the docstrings as the docs do (tests/core/test_docstrings.py)
   "griffe>=2.1",
   "hypothesis>=6",

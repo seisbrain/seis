@@ -20,6 +20,7 @@ Optional parts are extras, as in `pip install "seis[obspy,io]"`:
 | `obspy` | ObsPy's objects (`Stream`, `Catalog`, `Inventory`) as results, and the file formats that only ObsPy reads, such as SEED and SC3ML. miniSEED, SAC, QuakeML and StationXML need no ObsPy, but for a few unusual files, whose error says so. |
 | `io` | NetCDF 4 (HDF5) files and zarr stores of models, grids and Green's functions |
 | `seisbench` | SeisBench with PyTorch and ObsPy, to give its models to `seis.pick.model_pick()`; PhaseNet and EQTransformer need none of them |
+| `viz` | matplotlib, for the [pictures](viz.qmd) of `seis.viz` |
 
 Python 3.14 or newer. Wheels for Linux, macOS and Windows are self-contained: no compiler, no Fortran or C binaries.
 

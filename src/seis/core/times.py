@@ -154,7 +154,8 @@ def _iso8601(texts) -> pd.Series:
     ``ValueError`` for other text."""
     texts = pd.Series([None if _missing(t) else t.strip() for t in texts], dtype=object)
     times = pd.to_datetime(texts, utc=True, format="ISO8601", errors="coerce")
-    for text in texts[times.isna()]:
+    # (pandas takes "now" and "today" for the present time)
+    for text in texts[times.isna() | texts.isin(["now", "today"])]:
         if text is not None and text.lower() not in _NO_TIME:
             raise ValueError(
                 f"cannot read {str(text)!r} as a time: write it as 2007-03-01T12:30:00 "

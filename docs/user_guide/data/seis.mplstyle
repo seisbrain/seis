@@ -1,0 +1,17 @@
+# The figures of the guides: no paper, and inks of middle lightness, so that one
+# picture suits the light and the dark pages.
+figure.facecolor: none
+savefig.facecolor: none
+axes.facecolor: none
+legend.frameon: False
+text.color: 808080
+axes.labelcolor: 808080
+axes.edgecolor: 808080
+xtick.color: 808080
+ytick.color: 808080
+axes.prop_cycle: cycler("color", ["2f86de", "e8702a", "00a383", "d43f5e", "a865c9", "a08a00"])
+axes.spines.top: False
+axes.spines.right: False
+font.size: 9
+axes.titlesize: 10
+figure.figsize: 7, 3.8

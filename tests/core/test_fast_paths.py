@@ -11,7 +11,6 @@ from fractions import Fraction
 
 import numpy as np
 import pandas as pd
-import pyarrow as pa
 import pytest
 from _rich import rich_catalog
 from hypothesis import given, settings
@@ -43,7 +42,7 @@ def _phase_rule(hints) -> np.ndarray:
     return np.array(out, dtype=object)
 
 
-#: Hints and their kinds, for both paths.
+#: Hints and their kinds.
 PHASE_TABLE = {
     **{h: "P" for h in ("P", "p", "Pg", "Pn", "Pb", "P*", "PG", "PN", "PB")},
     **{h: "S" for h in ("S", "s", "Sg", "Sn", "Sb", "S*", "SG", "SN", "SB")},
@@ -70,14 +69,10 @@ _hints = st.lists(
 
 
 class TestPhaseKinds:
-    @pytest.mark.parametrize("path", ["objects", "arrow", "python"])
+    @pytest.mark.parametrize("dtype", [object, "str", pd.StringDtype("python")])
     @pytest.mark.parametrize(("hint", "kind"), list(PHASE_TABLE.items()))
-    def test_table(self, hint, kind, path):
-        hints = [hint, hint, None]
-        if path != "objects":
-            dtype = "str" if path == "arrow" else pd.StringDtype("python")
-            hints = pd.Series(hints, dtype=dtype)
-            assert (select._arrow_strings(hints) is not None) == (path == "arrow")
+    def test_table(self, hint, kind, dtype):
+        hints = pd.Series([hint, hint, None], dtype=dtype)
         assert list(select.phase_kind(hints)) == [kind, kind, ""]
         assert _phase_rule([hint]).tolist() == [kind]
 
@@ -87,7 +82,7 @@ class TestPhaseKinds:
 
     @settings(max_examples=200, deadline=None)
     @given(_hints, st.integers(0, 3))
-    def test_every_path_follows_the_rule(self, hints, cut):
+    def test_hints_of_every_kind_follow_the_rule(self, hints, cut):
         want = _phase_rule(hints)
         assert list(select.phase_kind(hints)) == list(want)  # (objects)
         for dtype in ("str", "string"):  # (Arrow storage, NaN or NA missing)
@@ -97,26 +92,6 @@ class TestPhaseKinds:
             assert list(select.phase_kind(series.iloc[cut:])) == list(want[cut:])
             both = pd.concat([series, series], ignore_index=True)
             assert list(select.phase_kind(both)) == list(want) * 2
-
-    def test_arrow_path_reads_bytes(self):
-        hints = pd.Series(
-            ["P", "s", " Pg", None, "", "x", "Ś", "pP", "Sn", "PKP"], dtype="str"
-        )
-        arrow = select._arrow_strings(hints)
-        codes, kinds = select._arrow_phase_codes(arrow)
-        assert list(kinds[codes]) == ["P", "S", "P", "", "", "", "", "", "S", ""]
-        assert select._arrow_strings(pd.Series(["P"], dtype=object)) is None
-        python = pd.Series(["P"], dtype=pd.StringDtype("python"))
-        assert select._arrow_strings(python) is None
-        empty = pd.Series(["", None], dtype="str")
-        codes, kinds = select._phase_kind_codes(empty)
-        assert list(kinds[codes]) == ["", ""]
-        chunked = pd.Series(
-            pd.arrays.ArrowStringArray(
-                pa.chunked_array([pa.array(["P"], pa.large_string())] * 2)
-            )
-        )
-        assert list(select.phase_kind(chunked)) == ["P", "P"]
 
 
 def _dt_frame(n, phases=("P", "S", "Pg", "s")):

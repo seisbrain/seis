@@ -26,7 +26,6 @@ from types import MappingProxyType, SimpleNamespace
 
 import numpy as np
 import pandas as pd
-import pyarrow as pa
 
 from seis.core import _warn
 from seis.core._checks import code_text, require_columns
@@ -218,90 +217,10 @@ def _phase_kind_codes(hints) -> tuple[np.ndarray, np.ndarray]:
     """
     if not isinstance(hints, pd.Series | pd.Index | pd.api.extensions.ExtensionArray):
         hints = np.asarray(hints, dtype=object)
-    arrow = _arrow_strings(hints)
-    if arrow is not None:
-        return _arrow_phase_codes(arrow)
     codes, uniques = pd.factorize(hints)
     text = pd.Series(np.asarray(uniques, dtype=object), dtype=object).astype(str)
     kinds = text.str.strip().map(FIRST_ARRIVALS).fillna("").to_numpy(dtype=object)
     return codes, np.append(kinds, "").astype(object)
-
-
-def _arrow_strings(values):
-    """The one pyarrow string array behind ``values`` (pandas ``str``), else None."""
-    array = getattr(values, "array", values)
-    if not (
-        isinstance(array.dtype, pd.StringDtype) and array.dtype.storage == "pyarrow"
-    ):
-        return None
-    chunked = array.__arrow_array__()
-    return chunked.combine_chunks() if chunked.num_chunks != 1 else chunked.chunk(0)
-
-
-#: The kinds that `_arrow_phase_codes()` codes refer to.
-_KINDS = np.array(["P", "S", ""], dtype=object)
-
-
-def _byte_tables() -> np.ndarray:
-    """
-    `FIRST_ARRIVALS` as codes into `_KINDS` by a hint's length
-    (0, 1, 2, or 3 for longer), first byte and last byte, flattened
-    (``length << 16 | first << 8 | last``), or 3 where the hint starts or
-    ends with a byte that may be stripped (ASCII whitespace as
-    ``str.strip`` takes it, and every non-ASCII byte, which may belong to
-    a Unicode space): those take the general rule.
-    """
-    codes = np.full((4, 256, 256), 2, np.int8)
-    for hint, kind in FIRST_ARRIVALS.items():
-        b = hint.encode("ascii")
-        codes[len(b), b[0], b[-1]] = "PS".index(kind)
-    strip = np.zeros(256, bool)
-    strip[[ord(c) for c in " \t\n\v\f\r\x1c\x1d\x1e\x1f"]] = True
-    strip[0x80:] = True
-    edge = strip[:, None] | strip[None, :]
-    codes[2:][:, edge] = 3  # (one byte: stripped empty, or not UTF-8)
-    return codes.ravel()
-
-
-_BYTE_CODES = _byte_tables()
-
-
-def _arrow_phase_codes(array) -> tuple[np.ndarray, np.ndarray]:
-    """
-    `_phase_kind_codes()` of a pyarrow string array from the bytes of
-    each string (no Python object per row): its length, first and last
-    byte give its code (`_byte_tables()`); only hints that start or
-    end with a byte that may be stripped take the general rule, once per
-    distinct hint.
-    """
-    n = len(array)
-    _, offsets_buf, data_buf = array.buffers()
-    width = np.int64 if pa.types.is_large_string(array.type) else np.int32
-    offsets = np.frombuffer(offsets_buf, dtype=width)[
-        array.offset : array.offset + n + 1
-    ]
-    data = np.frombuffer(data_buf, dtype=np.uint8) if data_buf is not None else None
-    if data is None or not len(data):
-        return np.full(n, 2, np.int8), _KINDS
-    # key = min(length, 3) << 16 | first byte << 8 | last byte, in place.
-    key = np.diff(offsets)
-    np.minimum(key, 3, out=key)
-    if array.null_count:  # (a null's bytes, if any, are not its value)
-        key *= array.is_valid().to_numpy(zero_copy_only=False)
-    key = key.astype(np.int32)
-    np.left_shift(key, 16, out=key)
-    # (Gathered without a mask, clipped: the bytes of an empty string are
-    # not used.)
-    key |= np.left_shift(data.take(offsets[:-1], mode="clip"), 8, dtype=np.int32)
-    key |= data.take(offsets[1:] - 1, mode="clip")
-    codes = _BYTE_CODES.take(key)
-    other = np.flatnonzero(codes == 3)
-    if len(other):
-        hints = array.take(pa.array(other)).dictionary_encode()
-        kinds = phase_kind(np.asarray(hints.dictionary.to_pylist(), dtype=object))
-        lookup = np.where(kinds == "P", 0, np.where(kinds == "S", 1, 2))
-        codes[other] = lookup[hints.indices.to_numpy()]
-    return codes, _KINDS
 
 
 def pick_weights(time_weight) -> np.ndarray:

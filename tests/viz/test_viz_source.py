@@ -124,7 +124,7 @@ def test_rays():
 
 
 def test_rays_of_the_origin_of_the_mechanism():
-    """A relocated event has them still, though its new origin has none."""
+    """A relocated event has them still, and those of another origin are not drawn."""
     one = event(30, 60, 90, [90.0], [30.0], ["positive"], phase="")
     new = one.origins.assign(resource_id="new", preferred=True)
     origins = pd.concat([one.origins.assign(preferred=False), new])
@@ -132,6 +132,10 @@ def test_rays_of_the_origin_of_the_mechanism():
     picks = one.picks.assign(phase_hint="P")
     moved = one.replace(origins=origins, focal_mechanisms=found, picks=picks)
     np.testing.assert_allclose(dots(viz.stereonet(moved))["up"], [at(90, 60)])
+    other = moved.replace(arrivals=one.arrivals.assign(origin_id="new"))
+    assert not dots(viz.stereonet(other))
+    unnamed = other.replace(focal_mechanisms=one.focal_mechanisms)
+    np.testing.assert_allclose(dots(viz.stereonet(unnamed))["up"], [at(90, 60)])
 
 
 def test_axes_of_a_mechanism():

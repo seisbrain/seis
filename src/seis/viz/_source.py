@@ -62,10 +62,10 @@ def _cone(azimuth: float, plunge: float, angle: float) -> np.ndarray:
 def _draw_polarities(ax: Axes, tables) -> None:
     """The first motions of the P picks, where their rays leave the source."""
     picks = select.phase_picks(tables, ("P",), arrivals=False)
-    # (those of the origin of the mechanism: a relocated event has no rays)
+    rays = select._reference_arrivals(tables)
     origin = select.preferred_mechanisms(tables)["triggering_origin_id"]
-    own = tables.arrivals["origin_id"].isin(origin)
-    rays = tables.arrivals[own] if own.any() else select._reference_arrivals(tables)
+    if (origin != "").any():  # (rays of another one would be in the wrong place)
+        rays = tables.arrivals[tables.arrivals["origin_id"].isin(origin)]
     rays = rays.merge(
         picks[["resource_id", "polarity"]], left_on="pick_id", right_on="resource_id"
     )
@@ -106,7 +106,8 @@ def stereonet(
     one event it also has the first motions of the P picks, full for up and open for
     down, where the arrival of the pick has the azimuth and the takeoff angle of its
     ray, as in the result of `seis.source.hash.focal_mechanisms()`. The arrivals are
-    those of the origin that the mechanism was found for, else of the preferred one.
+    those of the origin that the mechanism names or, if it names none, of the
+    preferred one.
 
     Parameters
     ----------

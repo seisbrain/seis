@@ -29,16 +29,6 @@ CONVENTIONS = "seis-greens-2"
 LAYERED_DIMS = ("source_depth", "receiver_depth", "distance", "component", "time")
 """The dims of a layered block, in order."""
 
-DIMS_3D = (
-    "receiver_component",
-    "source_component",
-    "source_z",
-    "source_y",
-    "source_x",
-    "time",
-)
-"""The dims of a 3D block, in order."""
-
 MOMENT_COMPONENTS = (
     "ZSS",
     "RSS",
@@ -56,33 +46,20 @@ MOMENT_COMPONENTS = (
 FORCE_COMPONENTS = ("ZVF", "RVF", "ZHF", "RHF", "THF")
 """The basis components of forces in a layered block."""
 
-RECEIVER_COMPONENTS_3D = ("E", "N", "Z")
-"""The receiver components of a 3D block (x east, y north, z up)."""
-
-SOURCE_COMPONENTS_3D = ("Mxx", "Myy", "Mzz", "Mxy", "Mxz", "Myz", "Fx", "Fy", "Fz")
-"""The source components of a 3D block (x east, y north, z up)."""
-
 MODEL_COLUMNS = ("depth", "vp", "vs", "density", "qp", "qs")
 """The columns of a store's model (`Store.velocity_model`): m, m/s, kg/m³."""
 
 BLOCK_ATTRS = ("geometry", "lead", "frequency_max", "quantity", "source")
 """The block attributes every block has."""
 
-_SPATIAL = {
-    "layered": ("source_depth", "receiver_depth", "distance"),
-    "3d": ("source_z", "source_y", "source_x"),
-}
-_ALL_DIMS = (*_SPATIAL["layered"], *_SPATIAL["3d"], "time")
+_SPATIAL = ("source_depth", "receiver_depth", "distance")
+_ALL_DIMS = (*_SPATIAL, "time")
 _ATTR_COLUMNS = (
     "geometry",
     "lead",
     "frequency_max",
     "quantity",
     "source",
-    "station",
-    "receiver_x",
-    "receiver_y",
-    "receiver_z",
     "components",
 )
 
@@ -191,33 +168,28 @@ def _step(values: np.ndarray) -> float:
     return math.nan
 
 
-def _geometry(block: _Handle) -> str:
-    return str(block.attrs.get("geometry", ""))
-
-
 def _block_problems(block, where: str = "the block") -> list[str]:
     """What makes ``block`` no block of a store (structure, coordinates,
     attributes; values are not read)."""
     if not isinstance(block, Patch):
         return [f"{where}: must be a seis.Patch, got {type(block).__name__}"]
-    geometry = _geometry(block)
-    if geometry not in _SPATIAL:
-        return [f"{where}: geometry must be 'layered' or '3d', not {geometry!r}"]
-    dims = LAYERED_DIMS if geometry == "layered" else DIMS_3D
-    if block.dims != dims:
-        return [f"{where}: dims must be {dims}, not {block.dims}"]
-    coords = [(d, block.coords[d]) for d in dims]
+    geometry = str(block.attrs.get("geometry", ""))
+    if geometry != "layered":
+        return [f"{where}: geometry must be 'layered', not {geometry!r}"]
+    if block.dims != LAYERED_DIMS:
+        return [f"{where}: dims must be {LAYERED_DIMS}, not {block.dims}"]
+    coords = [(d, block.coords[d]) for d in LAYERED_DIMS]
     missing = [d for d, coord in coords if len(coord) and coord._raw.is_blank]
     if missing:
         return [f"{where}: it has no coordinate for {missing}"]
     problems = []
     if 0 in block.shape:
         problems.append(f"{where}: no dim may be empty (shape {block.shape})")
-    for dim in _SPATIAL[geometry]:
+    for dim in _SPATIAL:
         values = np.asarray(block.get_array(dim), dtype=np.float64)
         if not np.all(np.isfinite(values)) or np.any(np.diff(values) <= 0):
             problems.append(f"{where}: {dim} must be finite and increase strictly")
-    if geometry == "layered" and np.any(block.get_array("distance") < 0):
+    if np.any(block.get_array("distance") < 0):
         problems.append(f"{where}: distance must not be negative")
     time = np.asarray(block.get_array("time"), dtype=np.float64)
     if len(time) and time[0] != 0:
@@ -225,22 +197,13 @@ def _block_problems(block, where: str = "the block") -> list[str]:
     step = _step(time)
     if len(time) > 1 and not (step > 0):
         problems.append(f"{where}: time must be evenly sampled")
-    if geometry == "layered":
-        allowed = {"component": MOMENT_COMPONENTS + FORCE_COMPONENTS}
-    else:
-        allowed = {
-            "receiver_component": RECEIVER_COMPONENTS_3D,
-            "source_component": SOURCE_COMPONENTS_3D,
-        }
-    for dim, known in allowed.items():
-        problems += _names(names(block, dim), known, f"{where}: {dim}")
-    spatial = _SPATIAL[geometry]
-    static_dims = (*spatial, "component") if geometry == "layered" else block.dims[:-1]
-    for name, want in (("t0", spatial), ("static", static_dims)):
+    known = MOMENT_COMPONENTS + FORCE_COMPONENTS
+    problems += _names(names(block, "component"), known, f"{where}: component")
+    for name, want in (("t0", _SPATIAL), ("static", LAYERED_DIMS[:-1])):
         if name not in block.coords:
             problems.append(f"{where}: it has no {name} coordinate")
-        elif block.coords.dim_map[name] != tuple(want):
-            problems.append(f"{where}: {name} must have dims {tuple(want)}")
+        elif block.coords.dim_map[name] != want:
+            problems.append(f"{where}: {name} must have dims {want}")
     attrs = block.attrs
     for key in BLOCK_ATTRS:
         if key not in attrs:
@@ -259,15 +222,6 @@ def _block_problems(block, where: str = "the block") -> list[str]:
             f"{where}: frequency_max must be positive and at most the Nyquist "
             f"frequency ({nyquist} Hz), not {fmax!r}"
         )
-    if geometry == "3d":
-        if not isinstance(attrs.get("station"), str) or not attrs["station"]:
-            problems.append(
-                f"{where}: a 3D block needs a station attribute (NET.STA.LOC)"
-            )
-        for key in ("receiver_x", "receiver_y", "receiver_z"):
-            value = attrs.get(key)
-            if not (isinstance(value, int | float) and math.isfinite(value)):
-                problems.append(f"{where}: a 3D block needs a finite {key} attribute")
     return problems
 
 
@@ -292,25 +246,17 @@ def _raise(problems: list[str]) -> None:
 def _index_row(block: _Handle, location: str) -> dict:
     row: dict[str, Any] = {}
     for dim in _ALL_DIMS:
-        if dim in block.dims:
-            values = labels(block, dim)
-            row[f"{dim}_min"] = float(values[0])
-            row[f"{dim}_max"] = float(values[-1])
-            row[f"{dim}_step"] = _step(values)
-        else:
-            row[f"{dim}_min"] = row[f"{dim}_max"] = row[f"{dim}_step"] = math.nan
+        values = labels(block, dim)
+        row[f"{dim}_min"] = float(values[0])
+        row[f"{dim}_max"] = float(values[-1])
+        row[f"{dim}_step"] = _step(values)
     attrs = block.attrs
-    geometry = _geometry(block)
-    row["geometry"] = geometry
+    row["geometry"] = str(attrs["geometry"])
     row["lead"] = float(attrs["lead"])
     row["frequency_max"] = float(attrs["frequency_max"])
     row["quantity"] = str(attrs["quantity"])
     row["source"] = str(attrs["source"])
-    row["station"] = str(attrs.get("station", "")) if geometry == "3d" else ""
-    for key in ("receiver_x", "receiver_y", "receiver_z"):
-        row[key] = float(attrs[key]) if geometry == "3d" else math.nan
-    dim = "component" if geometry == "layered" else "source_component"
-    row["components"] = ",".join(names(block, dim))
+    row["components"] = ",".join(names(block, "component"))
     row["shape"] = tuple(int(n) for n in block.shape)
     row["location"] = location
     return row
@@ -324,7 +270,7 @@ def _index_columns() -> list[str]:
 def _index(rows: list[dict]) -> pd.DataFrame:
     df = pd.DataFrame(rows, columns=_index_columns())
     for col in _index_columns():
-        numeric = col.endswith(("_min", "_max", "_step")) or col.startswith("receiver_")
+        numeric = col.endswith(("_min", "_max", "_step"))
         if numeric or col in ("lead", "frequency_max"):
             df[col] = df[col].astype(np.float64)
     return df
@@ -390,16 +336,14 @@ class Store:
     index and a manifest.
 
     A block is a `seis.Patch` of float32 displacement for a step source,
-    in a layered geometry (dims ``source_depth``, ``receiver_depth``,
-    ``distance``, ``component``, ``time``) or a 3D one (one block per
-    station; provisional, and may change in a later version). ``store[i]``
-    is a block, ``len(store)`` their number, and a loop over the store
-    gives each. A block of a store on disk is read whole each time, and
-    `seis.greens.seismograms()` reads only the traces it uses. The index
-    has one row per block: ``{dim}_min``, ``{dim}_max`` and ``{dim}_step``
-    for every dimensional coordinate (NaN where it does not apply or is
-    uneven), the block attributes, the block's ``shape`` and its
-    ``location`` in storage. Engines build stores
+    with the dims ``source_depth``, ``receiver_depth``, ``distance``,
+    ``component`` and ``time``. ``store[i]`` is a block, ``len(store)``
+    their number, and a loop over the store gives each. A block of a store
+    on disk is read whole each time, and `seis.greens.seismograms()` reads
+    only the traces it uses. The index has one row per block:
+    ``{dim}_min``, ``{dim}_max`` and ``{dim}_step`` for every dimensional
+    coordinate (the step NaN where it is uneven), the block attributes, the
+    block's ``shape`` and its ``location`` in storage. Engines build stores
     (`seis.greens.wholespace.compute()`); `seis.io.read_greens()` opens a
     stored one lazily.
 
@@ -418,8 +362,6 @@ class Store:
         Its version.
     parameters : mapping, optional
         The engine's parameters (JSON-serializable).
-    projection : str, optional
-        The projection of a 3D store (see `seis.core.proj`).
 
     Raises
     ------
@@ -450,7 +392,6 @@ class Store:
         engine: str,
         engine_version: str = "",
         parameters=None,
-        projection: str | None = None,
     ):
         import seis
 
@@ -469,7 +410,6 @@ class Store:
             "engine_version": str(engine_version),
             "parameters": params,
             "seis_version": seis.__version__,
-            "projection": projection,
             "conventions": CONVENTIONS,
         }
         self._set(blocks, index, manifest, table)
@@ -514,8 +454,7 @@ class Store:
     def manifest(self) -> Mapping[str, Any]:
         """
         The store-wide metadata, read-only: ``engine``, ``engine_version``,
-        ``parameters`` (JSON text), ``seis_version``, ``projection``
-        and ``conventions``.
+        ``parameters`` (JSON text), ``seis_version`` and ``conventions``.
         """
         return self._manifest
 
@@ -545,14 +484,13 @@ class Store:
         ----------
         **kwargs
             A dimensional coordinate (``source_depth``, ``receiver_depth``,
-            ``distance``, ``source_x``, ``source_y``, ``source_z``) takes
-            one ``(start, stop)`` range, inclusive (None or NaN is open), or
-            an ``(n, 2)`` array of ranges: row ``i`` of every array (they
-            need one row count) forms one box, and each box selects its own
-            pieces, in row order. An attribute (``geometry``,
-            ``station``, ``frequency_max``, ``quantity``, ``source``,
+            ``distance``) takes one ``(start, stop)`` range, inclusive
+            (None or NaN is open), or an ``(n, 2)`` array of ranges: row
+            ``i`` of every array (they need one row count) forms one box,
+            and each box selects its own pieces, in row order. An attribute
+            (``geometry``, ``frequency_max``, ``quantity``, ``source``,
             ``components``) takes a value, a glob pattern for text
-            (``station="XX.A*"``) or a list of values.
+            (``components="ZSS,*"``) or a list of values.
 
         Returns
         -------
@@ -663,7 +601,7 @@ class Store:
         if not len(self):
             raise ValueError("the store is empty")
         index = self._index
-        same = ["geometry", "components", "time_step", "time_max", "station"]
+        same = ["geometry", "components", "time_step", "time_max"]
         if any(index[c].nunique(dropna=False) > 1 for c in same):
             raise ValueError(
                 "the blocks differ in geometry, components, sampling or length: "
@@ -681,10 +619,9 @@ class Store:
         except ValueError as e:
             raise ValueError(f"the blocks do not tile one grid: {e}") from e
         da = ds["data"].transpose(*blocks[0].dims)
-        spatial = _SPATIAL[str(index["geometry"].iloc[0])]
-        nodes = sum(math.prod(b.sizes[d] for d in spatial) for b in blocks)
-        grid = math.prod(da.sizes[d] for d in spatial)
-        if nodes > grid or not all(da.indexes[d].is_unique for d in spatial):
+        nodes = sum(math.prod(b.sizes[d] for d in _SPATIAL) for b in blocks)
+        grid = math.prod(da.sizes[d] for d in _SPATIAL)
+        if nodes > grid or not all(da.indexes[d].is_unique for d in _SPATIAL):
             raise ValueError("the blocks do not tile one grid (they overlap)")
         if nodes < grid:
             raise ValueError("the blocks do not tile one grid (it has holes)")
@@ -743,14 +680,10 @@ def _boxes(coords: dict) -> list[dict]:
 def _overlaps(index: pd.DataFrame, box: dict) -> np.ndarray:
     keep = np.ones(len(index), dtype=bool)
     for name, (lo, hi) in box.items():
-        bmin = index[f"{name}_min"].to_numpy()
-        bmax = index[f"{name}_max"].to_numpy()
-        inside = ~np.isnan(bmin)
         if not np.isnan(lo):
-            inside &= bmax >= lo
+            keep &= index[f"{name}_max"].to_numpy() >= lo
         if not np.isnan(hi):
-            inside &= bmin <= hi
-        keep &= inside
+            keep &= index[f"{name}_min"].to_numpy() <= hi
     return keep
 
 
@@ -790,16 +723,16 @@ def concat(stores: Iterable[Store]) -> Store:
     """
     Merge stores into one.
 
-    For example a high-rate near-field store with a long-period one, or the
-    stores of more stations. Where several blocks hold one grid node,
-    `seis.greens.seismograms()` uses the one of the highest sampling rate.
-    The stores must share one ``lead``, so that interpolation between their
-    blocks aligns arrivals: compute them with the same ``lead=``.
+    For example a high-rate near-field store with a long-period one. Where
+    several blocks hold one grid node, `seis.greens.seismograms()` uses the
+    one of the highest sampling rate. The stores must share one ``lead``, so
+    that interpolation between their blocks aligns arrivals: compute them
+    with the same ``lead=``.
 
     Parameters
     ----------
     stores : iterable of Store
-        Stores of one model and conventions (and one projection).
+        Stores of one model.
 
     Returns
     -------
@@ -811,9 +744,8 @@ def concat(stores: Iterable[Store]) -> Store:
     Raises
     ------
     ValueError
-        If there are no stores, their models, conventions, projections
-        or leads differ, or stores of one engine have different
-        ``engine_version``.
+        If there are no stores, their models or leads differ, or stores
+        of one engine have different ``engine_version``.
 
     Examples
     --------
@@ -841,9 +773,6 @@ def concat(stores: Iterable[Store]) -> Store:
     for s in stores[1:]:
         if not s._model.equals(first._model):
             raise ValueError("the stores have different models")
-        for key in ("conventions", "projection"):
-            if s._manifest[key] != first._manifest[key]:
-                raise ValueError(f"the stores have different {key}")
     versions: dict[str, str] = {}
     for s in stores:
         engine, version = s._manifest["engine"], s._manifest["engine_version"]

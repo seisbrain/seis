@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
-from greens_helpers import MEDIUM, check, seismograms_arrays, small_store
+from greens_helpers import MEDIUM, small_store
 
 import seis
 import seis.io as sio
@@ -35,37 +35,6 @@ def _block(**kw):
 
 def _store(*blocks, **kw):
     return greens.Store(list(blocks), engine="test", **kw)
-
-
-def block_3d(station="XX.A.", coords=None, **attrs):
-    shape = (3, 2, 2, 2, 3, 5)
-    return seis.Patch(
-        np.zeros(shape, dtype=np.float32),
-        coords={
-            "receiver_component": ["E", "N", "Z"],
-            "source_component": ["Fx", "Fz"],
-            "source_z": [-2000.0, -1000.0],
-            "source_y": [0.0, 500.0],
-            "source_x": [0.0, 500.0, 1000.0],
-            "time": np.arange(5) * 0.1,
-            "t0": (("source_z", "source_y", "source_x"), np.zeros((2, 2, 3))),
-            "static": (_module.DIMS_3D[:-1], np.zeros(shape[:-1], dtype=np.float32)),
-        }
-        | (coords or {}),
-        dims=_module.DIMS_3D,
-        attrs={
-            "geometry": "3d",
-            "lead": 0.0,
-            "frequency_max": 2.0,
-            "quantity": "displacement",
-            "source": "step",
-            "station": station,
-            "receiver_x": 0.0,
-            "receiver_y": 0.0,
-            "receiver_z": 0.0,
-            **attrs,
-        },
-    )
 
 
 def changed(block, data=None, dims=None, drop=(), attrs=None, **coords):
@@ -140,33 +109,6 @@ def test_block_structure_problems():
     # float64 values are stored as float32.
     s = _store(b.update(data=b.data.astype(np.float64)))
     assert s[0].dtype == np.float32
-
-
-def test_3d_blocks_are_validated():
-    s = _store(block_3d(), block_3d("XX.B."), projection="utm:11N")
-    check(s)
-    assert list(s.index["station"]) == ["XX.A.", "XX.B."]
-    assert s.index["source_x_step"].iloc[0] == 500.0
-    assert np.isnan(s.index["distance_min"].iloc[0])
-    with pytest.raises(ValueError, match="station"):
-        _store(block_3d(""))
-    with pytest.raises(ValueError, match="receiver_x"):
-        _store(block_3d(receiver_x=float("nan")))
-    bad = block_3d(coords={"receiver_component": ["E", "N", "X"]})
-    with pytest.raises(ValueError, match="receiver_component"):
-        _store(bad)
-    bad = block_3d(coords={"source_component": ["Fx", "Mzx"]})
-    with pytest.raises(ValueError, match="source_component"):
-        _store(bad)
-    with pytest.raises(ValueError, match="3D stores are not implemented"):
-        seismograms_arrays(
-            s,
-            source_depth=0.0,
-            receiver_depth=0.0,
-            distance=0.0,
-            azimuth=0.0,
-            moment_tensor=[1.0] * 6,
-        )
 
 
 def test_store_is_immutable():
@@ -304,7 +246,6 @@ def test_select_attributes():
     assert len(s.select(frequency_max=2.0)) == 1
     assert len(s.select(frequency_max=[2.0, 5.0])) == 2
     assert len(s.select(geometry="lay*")) == 2
-    assert len(s.select(geometry="3d")) == 0
     assert len(s.select(components="ZSS,*")) == 2
 
 
@@ -324,10 +265,6 @@ def test_concat():
     # Stores of different leads would misalign arrivals between them.
     with pytest.raises(ValueError, match=r"different leads .* lead=0\.04\)"):
         greens.concat([a, _store(_block(), velocity_model=a.velocity_model)])
-    with pytest.raises(ValueError, match="projection"):
-        greens.concat(
-            [x, _store(_block(), velocity_model=a.velocity_model, projection="utm:11N")]
-        )
     with pytest.raises(ValueError, match="at least one"):
         greens.concat([])
     with pytest.raises(TypeError, match="Stores"):

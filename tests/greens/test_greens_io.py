@@ -150,19 +150,6 @@ def test_not_a_store(tmp_path):
         sio.write_greens(1, tmp_path / "x.zarr")
 
 
-def test_3d_round_trip(tmp_path):
-    from test_greens_store import block_3d
-
-    s = greens.Store(
-        [block_3d(), block_3d("XX.B.")], engine="specfem", projection="utm:11N"
-    )
-    sio.write_greens(s, tmp_path / "s.zarr")
-    b = sio.read_greens(tmp_path / "s.zarr")
-    check(b)
-    assert list(b.select(station="XX.B*").index["station"]) == ["XX.B."]
-    assert b.manifest["projection"] == "utm:11N"
-
-
 @slow
 def test_lazy_select_and_seismograms_timing(tmp_path):
     """The timing the store's design targets: a lazy select plus

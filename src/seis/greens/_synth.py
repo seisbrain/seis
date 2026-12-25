@@ -85,12 +85,6 @@ class _Plan:
     def __init__(self, store: Store, points: np.ndarray, method: str):
         if not len(store):
             raise ValueError("the store is empty")
-        geometry = store._index["geometry"]
-        if (geometry != "layered").any():
-            raise ValueError(
-                "seismograms from 3D stores are not implemented yet: select the "
-                "layered blocks (store.select(geometry='layered'))"
-            )
         self.store = store
         self._opened: dict[int, tuple] = {}
         index = store._index
@@ -663,8 +657,8 @@ def seismograms(
     ------
     ValueError
         For a point outside the store, a store without the components a
-        source needs, traces of several rates without ``sampling_rate``, a 3D
-        store, sources too far apart in time for one record of each station, or a
+        source needs, traces of several rates without ``sampling_rate``,
+        sources too far apart in time for one record of each station, or a
         bad option.
 
     Warns

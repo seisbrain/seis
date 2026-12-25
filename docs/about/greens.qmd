@@ -16,9 +16,9 @@ A store is a list of blocks, an index of the blocks, a manifest and a velocity m
 
 | Part | Holds |
 |---|---|
-| block attrs | `geometry` (`"layered"` or `"3d"`), `lead` (s from each trace's first sample to the arrival its `t0` is set by; one value for every block of a store), `frequency_max` (Hz: the top of the band the traces are computed for, as [below](#conventions)), `quantity` (`"displacement"`), `source` (`"step"`) |
-| `store.index` | one row per block: `{dim}_min`, `{dim}_max` and `{dim}_step` for each grid axis and time (NaN where the axis is missing or has one value), the attrs, `components`, `shape`, and `location` (where a stored block is) |
-| `store.manifest` | `engine`, `engine_version`, `parameters` (JSON text), `seis_version`, `projection` and `conventions` (`"seis-greens-2"`) |
+| block attrs | `geometry` (`"layered"`), `lead` (s from each trace's first sample to the arrival its `t0` is set by; one value for every block of a store), `frequency_max` (Hz: the top of the band the traces are computed for, as [below](#conventions)), `quantity` (`"displacement"`), `source` (`"step"`) |
+| `store.index` | one row per block: `{dim}_min`, `{dim}_max` and `{dim}_step` for each grid axis and time (the step is NaN where the axis is uneven or has one value), the attrs, `components`, `shape`, and `location` (where a stored block is) |
+| `store.manifest` | `engine`, `engine_version`, `parameters` (JSON text), `seis_version` and `conventions` (`"seis-greens-2"`) |
 | `store.velocity_model` | the velocity model: `depth` (of the layer's top, m, positive down; the first is `-inf` for a whole space), `vp`, `vs` (m/s), `density` (kg/m³), `qp`, `qs` (`inf` without attenuation) |
 
 : Parts of a store {tbl-colwidths="[22,78]"}
@@ -27,11 +27,9 @@ The index follows DASCore's spool contents (`time_min`, `time_max`, `time_step` 
 
 On disk a store is a zarr v3 group: the manifest in the root attributes, `model/` and `index/` groups of columns, and one group per block (`blocks/0`, …) in xarray's layout, chunked by one source depth and 16 distances. `seis.io.read_greens` reads only the index, a selection the coordinates of its blocks, `store[i]` a whole block, each time, and seismograms the chunks that hold their traces.
 
-A 3D store has blocks with dims `(receiver_component, source_component, source_z, source_y, source_x, time)` for one station each (attrs `station`, `receiver_x`, `receiver_y`, `receiver_z`), in a projection named in the manifest: the reciprocal layout of 3D strain Green's tensors. seis reads and writes 3D stores, but does not yet make seismograms from them. This 3D layout is provisional: it may change when seis reads the output of 3D programs ([issue 88](https://github.com/seisbrain/seis/issues/88)). Layered stores are not affected.
-
 ## Conventions
 
-All values are SI: m, s, m/s, kg/m³, N·m and N; angles are degrees. Depths are positive down; 3D axes are x east, y north, z up (ENU).
+All values are SI: m, s, m/s, kg/m³, N·m and N; angles are degrees. Depths are positive down.
 
 A store's depths are below its model's top, the free surface. `seismograms` and `basis_seismograms` place that top at the elevation `datum` (m above sea level). Source depths are below sea level, as everywhere in seis, so a source's store depth is `depth + datum`. A receiver sits at its elevation less its burial depth ([Conventions](conventions.qmd)), so its store depth is `datum - (elevation - depth)`. With the default `datum=None` each source-station pair takes the station's ground (its elevation) as the top: the model hangs below every station, and topography between stations is ignored. A receiver above a given datum is an error.
 
@@ -113,7 +111,7 @@ The store, its files and the choice of a grid for given pairs are Python (`seis.
 
 ## Limits
 
-- The engines take a whole space or layers. A store of a 3D earth (`geometry="3d"`) can be kept, but no engine here computes one.
+- The engines take a whole space or layers, not a 3D earth.
 - `seismograms` takes a store, not a model.
 - What an engine can't do, `compute_for_pairs` can't either: hspec96 has no fluid layers, and refuses very large requests. For 100 events at 5 to 10 km depth and 20 stations out to 60 km, a store up to 0.2 Hz takes 4 s; up to 1 Hz it is twice too large.
 - A store of `compute_for_pairs` has more frequencies than its `frequency_max`, and those are not exact between its nodes. Filter the seismograms to the band you asked for.

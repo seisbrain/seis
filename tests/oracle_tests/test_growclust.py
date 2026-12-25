@@ -440,8 +440,8 @@ def test_table_settings_give_the_original_grid(tmp_path):
     # test's digit (a double-precision build stays within 0.7 m and 0.5 m).
     dts["dt"] = dts["dt"].round(5)
     dts["cc"] = np.random.default_rng(0).uniform(0.5, 1.0, len(dts)).round(4)
-    grid = dict(tt_dep0=0.0, tt_dep1=24000.0, tt_ddep=2000.0)
-    grid |= dict(tt_del0=0.0, tt_del1=150000.0, tt_ddel=3000.0)
+    grid = dict(tt_dep1=24000.0, tt_ddep=2000.0)
+    grid |= dict(tt_del1=150000.0, tt_ddel=3000.0)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         reference(
@@ -488,12 +488,9 @@ SSPRINGS = dict(
     min_obs=0,
     n_bootstrap=0,
     settings=dict(
-        vpvs_factor=1.732,
         rayparam_min=0.0,
-        tt_dep0=0.0,
         tt_dep1=26000.0,
         tt_ddep=1000.0,
-        tt_del0=0.0,
         tt_del1=200000.0,
         tt_ddel=2000.0,
         delmax=80000.0,

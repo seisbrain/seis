@@ -185,12 +185,9 @@ def test_config_parameters(data):
         nit=8,
         irelonorm=2,
         samp_type=2,
-        vpvs_factor=1.75,
         rayparam_min=0.0,
-        tt_dep0=0.0,
         tt_dep1=30000.0,
         tt_ddep=1000.0,
-        tt_del0=0.0,
         tt_del1=60000.0,
         tt_ddel=2000.0,
     )
@@ -264,7 +261,7 @@ def test_invalid_models(data):
         dict(model_depth=depth[::-1].copy()),
         dict(tt_ddel=-1000.0),
         dict(tt_dep1=1e15, tt_ddep=1e-3),
-        dict(vpvs_factor=float("nan")),
+        dict(rayparam_min=float("nan")),
     ):
         with pytest.raises(ValueError):
             run(data, **kw)
@@ -393,7 +390,7 @@ MODEL_PERTURBATIONS = [None, None, None, None, "model", "values", "param"]
 
 def build_model(d: Draws):
     """A valid layered model (depths from 0, Vs below Vp or 0 for
-    Vp/vpvs_factor) and table parameters, then at most one aspect broken
+    Vp/1.732) and table parameters, then at most one aspect broken
     (arbitrary model arrays, one model value, or one parameter set to any
     float). Returns ``(model, params)``."""
     n = d.integer(1, 6)
@@ -412,7 +409,6 @@ def build_model(d: Draws):
             "tt_dep1": lambda d: d.real(10000.0, 100000.0),
             "tt_del1": lambda d: d.real(20000.0, 200000.0),
             "rayparam_min": lambda d: d.real(0.0, 0.2e-3),
-            "vpvs_factor": lambda d: d.real(1.5, 2.0),
         }
     )
     what = d.choice(MODEL_PERTURBATIONS)
@@ -431,7 +427,6 @@ def build_model(d: Draws):
                 "tt_dep1",
                 "tt_del1",
                 "rayparam_min",
-                "vpvs_factor",
             ]
         )
         params[name] = d.any_real()

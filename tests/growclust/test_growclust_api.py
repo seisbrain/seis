@@ -370,27 +370,6 @@ def test_the_datum_is_at_the_sensors(dataset, dts):
     assert res["datum"] == 0.0
 
 
-def test_vpvs_factor_scales_the_s_ray_parameter_cut(dataset, dts):
-    """The smallest ray parameter of the S tables is ``rayparam_min`` times
-    ``vpvs_factor``, GrowClust's 1.732 whatever the model's ratio."""
-    model = layered_model([0.0, 12000.0], vp=[6000.0, 8000.0], vs=[3500.0, 4500.0])
-
-    def run(**settings):
-        settings |= SHIFTS["settings"] | {"rayparam_min": 0.16e-3}
-        cat = relocate(
-            dataset.catalog,
-            dataset.inventory,
-            model,
-            differential_times=dts,
-            settings=settings,
-        )
-        return origins(cat)
-
-    base = run()
-    assert run(vpvs_factor=1.732) == base
-    assert run(vpvs_factor=1.2) != base
-
-
 def test_model_nodes_are_below_the_datum():
     """Model depths are m below sea level; the tables' nodes are m below
     the datum (m above sea level), the top layer extended up to it or
@@ -625,14 +604,11 @@ CHANGED = {
     "nit": 12,
     "irelonorm": 3,
     "samp_type": 1,
-    "tt_dep0": 100.0,
     "tt_dep1": 30000.0,
     "tt_ddep": 1000.0,
-    "tt_del0": 100.0,
     "tt_del1": 90000.0,
     "tt_ddel": 2000.0,
     "rayparam_min": 1e-5,
-    "vpvs_factor": 1.8,
     "maxlink": 5,
     "nbeststa": 7,
     "torgdifmax": 4.0,
@@ -648,7 +624,7 @@ def test_every_parameter_reaches_rust(dataset, dts):
     settings = {k: v for k, v in CHANGED.items() if k in SETTINGS}
     assert set(settings) == set(SETTINGS)
     for given in (dict(velocity_model=dataset.model), dict(grids=grids)):
-        tables = {k for k in SETTINGS if k.startswith(("tt_", "ray", "vpvs"))}
+        tables = {k for k in SETTINGS if k.startswith(("tt_", "ray"))}
         unused = tables if "grids" in given else three_d
         call = partial(
             with_arrays,

@@ -205,9 +205,9 @@ relocated = grow.relocate(
     differential_times=grow.io.read_xcordat_inputs("xcordata.txt", tdif_fmt=12),  # tdif_fmt 12: t1 - t2
     min_good_cc=0.6, max_rms=0.2, min_obs=0,
     settings=dict(
-        delmax=80000.0, rpsavgmin=0.0, rayparam_min=0.0, vpvs_factor=1.732,
-        tt_dep0=0.0, tt_dep1=26000.0, tt_ddep=1000.0,  # the file's km in m
-        tt_del0=0.0, tt_del1=200000.0, tt_ddel=2000.0,
+        delmax=80000.0, rpsavgmin=0.0, rayparam_min=0.0,
+        tt_dep1=26000.0, tt_ddep=1000.0,  # the file's km in m
+        tt_del1=200000.0, tt_ddel=2000.0,
     ),
 )
 origins = relocated.origins.query("preferred and cluster_size > 1")
@@ -229,6 +229,8 @@ os.chdir("../..")
 | `rmincut`, `iponly` | the rows: `dt[dt["cc"] >= rmincut]`, `dt[dt["phase"] == "P"]` |
 | `nbranch_min` | the result: `origins[origins["cluster_size"] >= nbranch_min]` |
 | `fout_*` | not written: the result is the catalog |
+| `tt_dep0`, `tt_del0` | 0 |
+| `vpvs_factor` | 1.732 for the smallest ray parameter of S; for the model's S velocities, `vp_vs_ratio` of its reader |
 | all others (`delmax`, `distmax`, `tt_...`) | `settings=`, by the same names, in m and s (km × 1000, s/km / 1000) |
 
 : `ssprings.inp` (GrowClust's EXAMPLE) in seis {tbl-colwidths="[40,60]"}

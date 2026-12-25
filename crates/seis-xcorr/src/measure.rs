@@ -159,79 +159,18 @@ fn center(index: f64) -> Option<i64> {
     (index.is_finite() && index.abs() < 1e18).then(|| index.round() as i64)
 }
 
-/// The data around one pick of one trace (a sample `c`), borrowed: the
-/// window `[c - before, c + after]` and the search span, `lag` more each
-/// side, where the trace has it.
-struct Slot<'a> {
-    /// The sample of the trace that `data[0]` is.
-    start: i128,
-    data: &'a [f64],
-    /// The window lies within the trace and is finite.
-    window: std::result::Result<(), Status>,
-    /// The search span lies within the trace and is finite.
-    search: std::result::Result<(), Status>,
-}
-
-/// Inputs shared by the slots and rows of one call.
-struct Call<'a, T> {
-    traces: &'a [T],
-    rates: ArrayView1<'a, f64>,
-    params: &'a Params,
-}
-
-impl<'a, T: AsRef<[f64]> + Sync> Call<'a, T> {
-    fn geometry(&self, trace: usize) -> Geometry {
-        Geometry::new(self.params, self.rates[trace])
+/// The samples of `x` from `before` to `after` its sample `c`, if it has them
+/// all and they are finite.
+fn around(x: &[f64], c: i64, before: i128, after: i128) -> std::result::Result<&[f64], Status> {
+    let (first, last) = (i128::from(c) - before, i128::from(c) + after);
+    if first < 0 || last >= x.len() as i128 {
+        return Err(Status::OutsideTrace);
     }
-
-    /// The span `[start, end]` of trace samples a slot keeps (empty when its
-    /// window is outside the trace).
-    fn span(&self, trace: usize, c: i64) -> (i128, i128) {
-        let g = self.geometry(trace);
-        let len = self.traces[trace].as_ref().len() as i128;
-        let c = i128::from(c);
-        let (w0, w1) = (c - g.before, c + g.after);
-        if w0 < 0 || w1 >= len {
-            return (0, -1);
-        }
-        ((w0 - g.lag).max(0), (w1 + g.lag).min(len - 1))
-    }
-
-    fn slot(&self, trace: usize, c: i64) -> Slot<'a> {
-        let g = self.geometry(trace);
-        let all = self.traces[trace].as_ref();
-        let (start, end) = self.span(trace, c);
-        if end < start {
-            return Slot {
-                start,
-                data: &[],
-                window: Err(Status::OutsideTrace),
-                search: Err(Status::OutsideTrace),
-            };
-        }
-        let data = &all[start as usize..=end as usize];
-        let c = i128::from(c);
-        let len = all.len() as i128;
-        let check = |lo: i128, hi: i128| {
-            if lo < 0 || hi >= len {
-                Err(Status::OutsideTrace)
-            } else if data[(lo - start) as usize..=(hi - start) as usize]
-                .iter()
-                .all(|v| v.is_finite())
-            {
-                Ok(())
-            } else {
-                Err(Status::NotFinite)
-            }
-        };
-        let window = check(c - g.before, c + g.after);
-        let search = check(c - g.before - g.lag, c + g.after + g.lag);
-        Slot {
-            start,
-            data,
-            window,
-            search,
-        }
+    let part = &x[first as usize..=last as usize];
+    if part.iter().all(|v| v.is_finite()) {
+        Ok(part)
+    } else {
+        Err(Status::NotFinite)
     }
 }
 
@@ -313,43 +252,35 @@ fn refine(ym: f64, y0: f64, yp: f64) -> (f64, f64) {
     (d, value.min(1.0))
 }
 
+/// The inputs of one call, checked, and the plans of its FFTs.
 struct Measure<'a, 'r, T> {
-    call: Call<'a, T>,
+    traces: &'a [T],
+    rates: ArrayView1<'a, f64>,
     rows: &'a Rows<'r>,
-    keys: Vec<(usize, i64)>,
-    slots: Vec<Slot<'a>>,
+    params: &'a Params,
     plans: Plans,
 }
 
 impl<T: AsRef<[f64]> + Sync> Measure<'_, '_, T> {
-    fn slot(&self, trace: usize, c: i64) -> &Slot<'_> {
-        let k = self.keys.binary_search(&(trace, c));
-        &self.slots[k.expect("every key of a row has a slot")]
-    }
-
     /// The correlation function of component `j` of row `r` into
     /// `work.functions`, or why there is none.
     fn component(&self, r: usize, j: usize, work: &mut RowWork) -> std::result::Result<(), Status> {
         let rows = self.rows;
         let (t1, t2) = (rows.trace_1[[r, j]] as usize, rows.trace_2[[r, j]] as usize);
-        let rate = self.call.rates[t1];
+        let rate = self.rates[t1];
         let (i1, i2) = (rows.index_1[[r, j]], rows.index_2[[r, j]]);
         let (Some(c1), Some(c2)) = (center(i1), center(i2)) else {
             return Err(Status::OutsideTrace);
         };
-        let (s1, s2) = (self.slot(t1, c1), self.slot(t2, c2));
-        s1.window?;
-        s2.search?;
-        let g = self.call.geometry(t1);
+        let g = Geometry::new(self.params, rate);
+        let template = around(self.traces[t1].as_ref(), c1, g.before, g.after)?;
+        let (before, after) = (g.before + g.lag, g.after + g.lag);
+        let segment = around(self.traces[t2].as_ref(), c2, before, after)?;
         // On one trace, the search reaches the template's own samples at
         // the lag c1 - c2: a perfect, meaningless match.
         if t1 == t2 && i128::from(c1).abs_diff(i128::from(c2)) <= g.lag as u128 {
             return Err(Status::SameSamples);
         }
-        let n = g.n() as usize;
-        let at = |s: &Slot, c: i64, back: i128| (i128::from(c) - back - s.start) as usize;
-        let template = &s1.data[at(s1, c1, g.before)..][..n];
-        let segment = &s2.data[at(s2, c2, g.before + g.lag)..][..n + 2 * g.lag as usize];
         let mut values = work.spare.pop().unwrap_or_default();
         let r = correlate::normalized(
             template,
@@ -411,7 +342,7 @@ impl<T: AsRef<[f64]> + Sync> Measure<'_, '_, T> {
             offset: first.offset,
             values: mean,
         };
-        let out = match pick(&stacked, self.call.params.allow_negative) {
+        let out = match pick(&stacked, self.params.allow_negative) {
             Ok((lag, cc)) => RowResult {
                 lag,
                 cc,
@@ -555,47 +486,20 @@ pub fn measure<T: AsRef<[f64]> + Sync>(
         )));
     }
     let n = check_rows(rows, rates)?;
-    let mut keys = Vec::new();
-    for ((t, i), (u, k)) in rows
-        .trace_1
-        .iter()
-        .zip(&rows.index_1)
-        .zip(rows.trace_2.iter().zip(&rows.index_2))
-    {
-        if *t >= 0
-            && *u >= 0
-            && let (Some(a), Some(b)) = (center(*i), center(*k))
-        {
-            keys.push((*t as usize, a));
-            keys.push((*u as usize, b));
-        }
-    }
-    keys.par_sort_unstable();
-    keys.dedup();
-    let call = Call {
+    // The FFTs of the windows that fit into their traces.
+    let lengths = rates.iter().zip(traces).filter_map(|(&rate, x)| {
+        let g = Geometry::new(params, rate);
+        let (n, lags) = (g.n(), 2 * g.lag + 1);
+        let fits = n + lags - 1 <= x.as_ref().len() as i128;
+        (fits && Method::Auto.fft(n as usize, lags as usize)).then_some((n + lags - 1) as usize)
+    });
+    let plans = Plans::new(lengths);
+    let m = Measure {
         traces,
         rates,
-        params,
-    };
-    let slots: Vec<Slot<'_>> = keys.par_iter().map(|&(t, c)| call.slot(t, c)).collect();
-    let mut lengths: Vec<usize> = keys
-        .iter()
-        .zip(&slots)
-        .filter(|(_, s)| s.search.is_ok())
-        .filter_map(|(&(t, _), _)| {
-            let g = call.geometry(t);
-            let (n, lags) = (g.n() as usize, 2 * g.lag as usize + 1);
-            Method::Auto.fft(n, lags).then_some(n + lags - 1)
-        })
-        .collect();
-    lengths.sort_unstable();
-    lengths.dedup();
-    let m = Measure {
-        call,
         rows,
-        keys,
-        slots,
-        plans: Plans::new(lengths),
+        params,
+        plans,
     };
     let results: Vec<RowResult> = (0..n)
         .into_par_iter()

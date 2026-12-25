@@ -648,11 +648,6 @@ impl<'a> TableLookup<'a> {
         }
     }
 
-    /// The table.
-    pub(crate) fn table(&self) -> &'a TravelTimeTable {
-        self.table
-    }
-
     /// [`TravelTimeTable::travel_time`].
     #[inline(always)]
     pub(crate) fn travel_time(&self, del: f64, depth: f64) -> Option<f64> {

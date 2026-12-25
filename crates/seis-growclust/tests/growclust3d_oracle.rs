@@ -42,7 +42,7 @@ use common::three_d::*;
 use ndarray::Array3;
 use seis_growclust::{
     Config, GridKind, GridValues, GrowClust3DOptions, Output, ShallowMode, StationGrids,
-    TravelTimeGrid, TravelTimeModel,
+    TravelTimeGrid,
 };
 use seis_testsupport::oracle::skip;
 
@@ -409,11 +409,7 @@ fn three_d_grids_match_growclust3d_jl() {
     };
     let out = data
         .sc
-        .run(
-            TravelTimeModel::Grids(&grids),
-            &cfg,
-            &GrowClust3DOptions::default(),
-        )
+        .run(&grids, &cfg, &GrowClust3DOptions::default())
         .unwrap();
     assert!(out.summary.n_relocated >= 20, "{:?}", out.summary);
     compare(&rows, &out, "3-D grids", true);
@@ -477,11 +473,7 @@ fn distance_grids_match_growclust3d_jl() {
     };
     let out = data
         .sc
-        .run(
-            TravelTimeModel::Grids(&grids),
-            &Config::default(),
-            &GrowClust3DOptions::default(),
-        )
+        .run(&grids, &Config::default(), &GrowClust3DOptions::default())
         .unwrap();
     // GrowClust3D's 1-D misfit statistics count every observation (see
     // PORTING.md), so only locations and clusters are compared.
@@ -653,21 +645,14 @@ fn options_shallow_sources_and_extrapolation_match_growclust3d_jl() {
         shallow: ShallowMode::Reflect,
         ..GrowClust3DOptions::default()
     };
-    let out = data
-        .sc
-        .run(TravelTimeModel::Grids(&grids), &Config::default(), &opts)
-        .unwrap();
+    let out = data.sc.run(&grids, &Config::default(), &opts).unwrap();
     assert!(out.summary.n_relocated >= 15, "{:?}", out.summary);
     assert!(out.warnings.iter().any(|w| w.contains("extrapolated")));
     compare(&rows, &out, "options, shallow sources, extrapolation", true);
     // The options matter here: the defaults give another solution.
     let default = data
         .sc
-        .run(
-            TravelTimeModel::Grids(&grids),
-            &Config::default(),
-            &GrowClust3DOptions::default(),
-        )
+        .run(&grids, &Config::default(), &GrowClust3DOptions::default())
         .unwrap();
     assert_ne!(format!("{:?}", default.events), format!("{:?}", out.events));
 }

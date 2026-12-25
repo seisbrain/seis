@@ -8,8 +8,7 @@ use common::three_d::*;
 use ndarray::Array3;
 use seis_growclust::{
     Config, DiffTimes, Events, GridKind, GridValues, GrowClust3DOptions, GrowClustError,
-    ShallowMode, StationGrids, Stations, TravelTimeGrid, TravelTimeModel, TravelTimeTables,
-    VelocityModel, relocate_3d,
+    ShallowMode, StationGrids, Stations, TravelTimeGrid, relocate_3d,
 };
 use seis_testsupport::on_threads;
 
@@ -26,9 +25,7 @@ fn three_d_grids_beat_a_one_d_approximation() {
         p: (0..n_sta).map(Some).collect(),
         s: vec![None; n_sta],
     };
-    let out3 = sc
-        .run(TravelTimeModel::Grids(&grids3d), &cfg, &opts)
-        .unwrap();
+    let out3 = sc.run(&grids3d, &cfg, &opts).unwrap();
 
     let g1 = mean_grid();
     let grids1d = StationGrids {
@@ -36,34 +33,19 @@ fn three_d_grids_beat_a_one_d_approximation() {
         p: vec![Some(0); n_sta],
         s: vec![None; n_sta],
     };
-    let out1 = sc
-        .run(TravelTimeModel::Grids(&grids1d), &cfg, &opts)
-        .unwrap();
-
-    let depth = [0.0, 40.0];
-    let (vp, vs) = ([VP, VP], [VP / VPVS, VP / VPVS]);
-    let tables =
-        TravelTimeTables::build(&VelocityModel::from_slices(&depth, &vp, &vs), &cfg).unwrap();
-    let out_t = sc
-        .run(TravelTimeModel::Tables(&tables), &cfg, &opts)
-        .unwrap();
+    let out1 = sc.run(&grids1d, &cfg, &opts).unwrap();
 
     let before = sc.relative_error(&sc.catalog_xyz());
     let err3 = sc.relative_error(&output_xyz(&out3));
     let err1 = sc.relative_error(&output_xyz(&out1));
-    let err_t = sc.relative_error(&output_xyz(&out_t));
-    eprintln!(
-        "relative error (km): catalog {before:.3}, 3-D {err3:.3}, 1-D grid {err1:.3}, 1-D table {err_t:.3}"
-    );
-    for out in [&out3, &out1, &out_t] {
+    eprintln!("relative error (km): catalog {before:.3}, 3-D {err3:.3}, 1-D grid {err1:.3}");
+    for out in [&out3, &out1] {
         assert_eq!(out.events.cluster_size, vec![20; 20], "one cluster");
         assert_eq!(out.summary.n_relocated, 20);
     }
     assert!(before > 0.4, "{before}");
     assert!(err3 < 0.05, "3-D error {err3}");
     assert!(err1 > 3.0 * err3, "1-D error {err1} vs 3-D {err3}");
-    // The 1-D grid and the 1-D tables (with Earth flattening) agree.
-    assert!((err1 - err_t).abs() < 0.05, "{err1} {err_t}");
     // Residuals: 3-D fits to the noise level, 1-D does not.
     assert!(out3.summary.rms_p < 0.006, "{}", out3.summary.rms_p);
     assert!(out1.summary.rms_p > 2.0 * out3.summary.rms_p);
@@ -97,11 +79,7 @@ fn bootstrap_is_thread_independent_and_bounded() {
         p: (0..n_sta).map(Some).collect(),
         s: vec![None; n_sta],
     };
-    let run = |threads: usize| {
-        on_threads(threads, || {
-            sc.run(TravelTimeModel::Grids(&grids), &cfg, &opts).unwrap()
-        })
-    };
+    let run = |threads: usize| on_threads(threads, || sc.run(&grids, &cfg, &opts).unwrap());
     let (a, b) = (run(1), run(4));
     assert_eq!(format!("{a:?}"), format!("{b:?}"));
     let boot = a.bootstrap.as_ref().unwrap();
@@ -116,8 +94,7 @@ fn bootstrap_is_thread_independent_and_bounded() {
         samp_type: seis_growclust::SampleType::PerPair,
         ..cfg
     };
-    sc.run(TravelTimeModel::Grids(&grids), &per_pair, &opts)
-        .unwrap();
+    sc.run(&grids, &per_pair, &opts).unwrap();
 }
 
 #[test]
@@ -130,7 +107,7 @@ fn merge_cuts_and_options() {
         p: (0..n_sta).map(Some).collect(),
         s: vec![None; n_sta],
     };
-    let m = TravelTimeModel::Grids(&grids);
+    let m = &grids;
     let opts = GrowClust3DOptions::default();
     let sizes =
         |cfg: &Config, o: &GrowClust3DOptions| sc.run(m, cfg, o).unwrap().events.cluster_size;
@@ -249,7 +226,7 @@ fn shallow_events_and_grid_edges() {
         s: (0..n_sta).map(Some).collect(),
     };
     let cfg = config();
-    let m = TravelTimeModel::Grids(&grids);
+    let m = &grids;
     for shallow in [ShallowMode::Flat, ShallowMode::Reflect, ShallowMode::Linear] {
         let o = GrowClust3DOptions {
             shallow,
@@ -284,11 +261,9 @@ fn input_checks() {
         p: vec![Some(0); n_sta],
         s: vec![None; n_sta],
     };
-    sc.run(TravelTimeModel::Grids(&ok), &cfg, &opts).unwrap();
+    sc.run(&ok, &cfg, &opts).unwrap();
     let fails = |g: &StationGrids, cfg: &Config, o: &GrowClust3DOptions| {
-        sc.run(TravelTimeModel::Grids(g), cfg, o)
-            .unwrap_err()
-            .to_string()
+        sc.run(g, cfg, o).unwrap_err().to_string()
     };
     let datum = Config {
         datum_km: 1.0,
@@ -330,29 +305,6 @@ fn input_checks() {
     };
     assert!(fails(&ok, &boot, &opts).contains("n_bootstrap"));
 
-    // Tables: distance and depth limits.
-    let depth = [0.0, 40.0];
-    let (vp, vs) = ([VP, VP], [3.5, 3.5]);
-    let small = Config {
-        tt_del1: 10.0,
-        ..cfg.clone()
-    };
-    let t = TravelTimeTables::build(&VelocityModel::from_slices(&depth, &vp, &vs), &small).unwrap();
-    let e = sc
-        .run(TravelTimeModel::Tables(&t), &cfg, &opts)
-        .unwrap_err();
-    assert!(e.to_string().contains("extend tt_del1"), "{e}");
-    let shallow = Config {
-        tt_dep1: 5.0,
-        ..cfg.clone()
-    };
-    let t =
-        TravelTimeTables::build(&VelocityModel::from_slices(&depth, &vp, &vs), &shallow).unwrap();
-    let e = sc
-        .run(TravelTimeModel::Tables(&t), &cfg, &opts)
-        .unwrap_err();
-    assert!(e.to_string().contains("extend tt_dep1"), "{e}");
-
     // No events at all.
     let empty: [f64; 0] = [];
     let ei: [i64; 0] = [];
@@ -375,7 +327,7 @@ fn input_checks() {
             dt: v(&empty),
             rxcor: v(&empty),
         },
-        TravelTimeModel::Grids(&StationGrids::default()),
+        &StationGrids::default(),
         &projection(),
         &Config { nboot: 3, ..cfg },
         &opts,
@@ -416,10 +368,7 @@ fn vpvs_factor_below_001_means_sqrt3() {
                 vpvs_factor,
                 ..config()
             };
-            format!(
-                "{:?}",
-                sc.run(TravelTimeModel::Grids(g), &cfg, &opts).unwrap()
-            )
+            format!("{:?}", sc.run(g, &cfg, &opts).unwrap())
         };
         let sqrt3 = run(3f64.sqrt());
         assert_eq!(run(0.0), sqrt3);
@@ -454,8 +403,8 @@ fn clusters_across_the_antimeridian() {
         ..config()
     };
     let opts = GrowClust3DOptions::default();
-    let a = here.run(TravelTimeModel::Grids(&g), &cfg, &opts).unwrap();
-    let b = fiji.run(TravelTimeModel::Grids(&g), &cfg, &opts).unwrap();
+    let a = here.run(&g, &cfg, &opts).unwrap();
+    let b = fiji.run(&g, &cfg, &opts).unwrap();
     assert_eq!(a.events.cluster_size, b.events.cluster_size);
     assert!(b.summary.n_relocated >= 10, "{:?}", b.summary);
     let (xa, xb) = (output_xyz_in(&here.proj, &a), output_xyz_in(&fiji.proj, &b));
@@ -488,7 +437,7 @@ fn clusters_across_the_antimeridian() {
     for l in east.lon.iter_mut().chain(east.slon.iter_mut()) {
         *l = l.rem_euclid(360.0);
     }
-    let c = east.run(TravelTimeModel::Grids(&g), &cfg, &opts).unwrap();
+    let c = east.run(&g, &cfg, &opts).unwrap();
     assert!(c.events.lon.iter().all(|l| (179.0..181.0).contains(l)));
     assert!(c.clusters.lon.iter().all(|l| (179.0..181.0).contains(l)));
     let boot = c.bootstrap.as_ref().unwrap();
@@ -522,7 +471,7 @@ fn transverse_mercator_domain() {
             dt: v(&[]),
             rxcor: v(&[]),
         },
-        TravelTimeModel::Grids(&StationGrids::default()),
+        &StationGrids::default(),
         &p,
         &config(),
         &GrowClust3DOptions::default(),
@@ -550,7 +499,7 @@ fn transverse_mercator_domain() {
             dt: v(&[]),
             rxcor: v(&[]),
         },
-        TravelTimeModel::Grids(&StationGrids::default()),
+        &StationGrids::default(),
         &none,
         &config(),
         &GrowClust3DOptions::default(),
@@ -569,7 +518,7 @@ fn maxlink_and_nbeststa_change_results() {
     let g = p_grids(&arrays);
     let base = GrowClust3DOptions::default();
     let run = |o: GrowClust3DOptions| {
-        let out = sc.run(TravelTimeModel::Grids(&g), &config(), &o).unwrap();
+        let out = sc.run(&g, &config(), &o).unwrap();
         (format!("{:?}", out.events.lat), format!("{:?}", out.merges))
     };
     let reference = run(base);
@@ -587,37 +536,53 @@ fn maxlink_and_nbeststa_change_results() {
 }
 
 #[test]
+fn maxlink_beyond_the_pair_count_keeps_every_pair() {
+    // `maxlink` beyond the number of pairs, up to `usize::MAX`, keeps every
+    // linking pair: the same result as any `maxlink` above the pair count.
+    let sc = Scenario::clusters(&[([0.0, 0.0, 8.0], 14)], 0.01, 5);
+    let n_sta = sc.st_xy.len();
+    let g1 = mean_grid();
+    let grids = StationGrids {
+        grids: vec![distance(&g1)],
+        p: vec![Some(0); n_sta],
+        s: vec![None; n_sta],
+    };
+    let run = |maxlink| {
+        let opts = GrowClust3DOptions {
+            maxlink,
+            ..GrowClust3DOptions::default()
+        };
+        format!("{:?}", sc.run(&grids, &config(), &opts).unwrap())
+    };
+    let all = run(sc.dt.len() + 1);
+    assert!(run(1) != all);
+    for maxlink in [usize::MAX / 2 + 2, usize::MAX] {
+        assert!(run(maxlink) == all, "maxlink {maxlink}");
+    }
+}
+
+#[test]
 fn shallow_modes_change_results() {
     // A cluster at 0.6 km: the grid search reaches above the top of the
-    // grids (z = 0) and of the tables (depth 0), where the shallow mode
-    // decides the travel times.
+    // grids (z = 0), where the shallow mode decides the travel times.
     let sc = Scenario::clusters(&[([0.0, 0.0, 0.9], 8)], 0.002, 3);
     let arrays = true_grids(&sc.st_xy);
     let g = p_grids(&arrays);
     let cfg = config();
-    let depth = [0.0, 40.0];
-    let (vp, vs) = ([VP, VP], [VP / VPVS, VP / VPVS]);
-    let tables =
-        TravelTimeTables::build(&VelocityModel::from_slices(&depth, &vp, &vs), &cfg).unwrap();
-    for model in [TravelTimeModel::Grids(&g), TravelTimeModel::Tables(&tables)] {
-        let run = |shallow| {
-            sc.run(
-                model,
-                &cfg,
-                &GrowClust3DOptions {
-                    shallow,
-                    ..Default::default()
-                },
-            )
+    let run = |shallow| {
+        let opts = GrowClust3DOptions {
+            shallow,
+            ..Default::default()
         };
-        let out: Vec<String> = [ShallowMode::Flat, ShallowMode::Reflect, ShallowMode::Linear]
-            .into_iter()
-            .map(|m| format!("{:?}", run(m).unwrap().events))
-            .collect();
-        assert_ne!(out[0], out[1]);
-        assert_ne!(out[0], out[2]);
-        assert_ne!(out[1], out[2]);
-        let err = run(ShallowMode::Error).unwrap_err();
-        assert!(matches!(err, GrowClustError::OutsideGrid { .. }), "{err}");
-    }
+        sc.run(&g, &cfg, &opts)
+    };
+    let out: Vec<String> = [ShallowMode::Flat, ShallowMode::Reflect, ShallowMode::Linear]
+        .into_iter()
+        .map(|m| format!("{:?}", run(m).unwrap().events))
+        .collect();
+    assert_ne!(out[0], out[1]);
+    assert_ne!(out[0], out[2]);
+    assert_ne!(out[1], out[2]);
+    let err = run(ShallowMode::Error).unwrap_err();
+    assert!(matches!(err, GrowClustError::OutsideGrid { .. }), "{err}");
 }

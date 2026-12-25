@@ -3,7 +3,7 @@
 //! `make_clustertree` and the pair setup of `run_growclust3D.jl`):
 //! hierarchical clustering and relative relocation in projected Cartesian
 //! coordinates, with travel times from per-station 3-D (or distance-depth)
-//! grids or from 1-D tables.
+//! grids.
 //!
 //! The structure is that of the Fortran program (see `cluster.rs`); the
 //! differences are listed in the GrowClust3D section of `PORTING.md`.
@@ -15,15 +15,15 @@ use crate::cluster::Merge;
 use crate::config::Config;
 use crate::data::{DiffTimes, Events, PairData, Stations, select_pairs_by};
 use crate::error::{GrowClustError, Result};
-use crate::grid::{GridKind, ShallowMode, TravelTimeGrid, reflect};
+use crate::grid::{GridKind, ShallowMode, TravelTimeGrid};
 use crate::links::PairLists;
-use crate::relocate::{Lookups, Scratch, box_search, misfit, zboxwid};
+use crate::relocate::{Scratch, box_search, misfit, zboxwid};
 use crate::run::{
     Bootstrap, Clusters, Merges, Output, RelocatedEvents, Summary, check_pairs, check_run_inputs,
-    check_table_extent, event_stats, n_clusters_min, rms_or_nan, run_resamples,
+    event_stats, n_clusters_min, rms_or_nan, run_resamples,
 };
 use crate::stats::{mad, mean};
-use crate::velocity::{Phase, TableLookup, TravelTimeTables};
+use crate::velocity::Phase;
 use seis_core::geo::wrap_dlon;
 use seis_core::proj::{Projection, ProjectionKind};
 use seis_core::units::in_m;
@@ -99,24 +99,9 @@ pub struct StationGrids<'a> {
     pub s: Vec<Option<usize>>,
 }
 
-/// Where the travel times of [`relocate_3d`] come from.
-#[derive(Clone, Copy, Debug)]
-pub enum TravelTimeModel<'a, 'g> {
-    /// 1-D tables of distance and depth, the same for every station.
-    Tables(&'a TravelTimeTables),
-    /// Grids per station and phase.
-    Grids(&'a StationGrids<'g>),
-}
-
-/// Where [`Times`] reads travel times: table lookups, or station grids.
-enum Source<'a, 'g> {
-    Tables(Lookups<'a>),
-    Grids(&'a StationGrids<'g>),
-}
-
 /// Travel times by station and phase at projected positions.
 struct Times<'a, 'g> {
-    source: Source<'a, 'g>,
+    grids: &'a StationGrids<'g>,
     sx: Vec<f64>,
     sy: Vec<f64>,
     vpvs: f64,
@@ -125,7 +110,8 @@ struct Times<'a, 'g> {
 
 impl Times<'_, '_> {
     /// The grid and factor for a station and phase.
-    fn grid(&self, g: &StationGrids, s: usize, phase: Phase) -> Option<(usize, f64)> {
+    fn grid(&self, s: usize, phase: Phase) -> Option<(usize, f64)> {
+        let g = self.grids;
         let (own, other, f) = match phase {
             Phase::P => (g.p[s], g.s[s], 1.0 / self.vpvs),
             Phase::S => (g.s[s], g.p[s], self.vpvs),
@@ -135,19 +121,11 @@ impl Times<'_, '_> {
 
     #[inline]
     fn time(&self, s: usize, phase: Phase, x: f64, y: f64, z: f64) -> Result<f64> {
-        let t = match &self.source {
-            Source::Tables(t) => table_time(
-                t.table(phase),
-                (x - self.sx[s]).hypot(y - self.sy[s]),
-                z,
-                self.shallow,
-            ),
-            Source::Grids(g) => self.grid(g, s, phase).and_then(|(i, f)| {
-                g.grids[i]
-                    .time(x, y, z, self.sx[s], self.sy[s], self.shallow)
-                    .map(|t| t * f)
-            }),
-        };
+        let t = self.grid(s, phase).and_then(|(i, f)| {
+            self.grids.grids[i]
+                .time(x, y, z, self.sx[s], self.sy[s], self.shallow)
+                .map(|t| t * f)
+        });
         // A `match`, not `ok_or`: building (and dropping) the error on
         // every lookup is measurable in the grid search.
         match t {
@@ -159,31 +137,6 @@ impl Times<'_, '_> {
                 depth_km: z,
             }),
         }
-    }
-}
-
-/// A 1-D table's travel time at distance `del` and depth `z` (km), with
-/// GrowClust3D's treatment of sources above the table's first depth
-/// (`make_smtrace_table`: the shallow mode applies in depth, where the
-/// Fortran program adds the time through the surface layer instead).
-fn table_time(tab: &TableLookup, del: f64, z: f64, shallow: ShallowMode) -> Option<f64> {
-    let top = tab.table().depth[0];
-    // NaN goes on to `travel_time`, which rejects it.
-    if z >= top || z.is_nan() {
-        return tab.travel_time(del, z);
-    }
-    match shallow {
-        ShallowMode::Flat => tab.travel_time(del, top),
-        ShallowMode::Reflect => {
-            let t = tab.table();
-            tab.travel_time(del, reflect(z, top, t.depth[t.n_dep() - 1]))
-        }
-        ShallowMode::Linear => {
-            let below = tab.table().depth[1];
-            let (t0, t1) = (tab.travel_time(del, top)?, tab.travel_time(del, below)?);
-            Some(t0 + (z - top) * (t1 - t0) / (below - top))
-        }
-        ShallowMode::Error => None,
     }
 }
 
@@ -629,14 +582,14 @@ fn misfits(tree: &Tree, pairs: &PairData, times: &Times, cfg: &Config) -> Result
 
 /// Relocate with the GrowClust3D algorithm: events and stations are
 /// projected with `projection`, pairs are ranked by the mean of their
-/// `nbeststa` best correlations, and travel times come from `model`. Depths
+/// `nbeststa` best correlations, and travel times come from `grids`. Depths
 /// are used as given (the travel-time grids define their own vertical
 /// reference), so `config.datum_km` must be 0.
 pub fn relocate_3d(
     events: &Events,
     stations: &Stations,
     dts: &DiffTimes,
-    model: TravelTimeModel,
+    grids: &StationGrids,
     projection: &Projection,
     config: &Config,
     options: &GrowClust3DOptions,
@@ -657,25 +610,20 @@ pub fn relocate_3d(
     }
     check_run_inputs(events, stations, dts, cfg)?;
     let nq = events.len();
-    match model {
-        TravelTimeModel::Tables(t) => t.validate()?,
-        TravelTimeModel::Grids(g) => {
-            let ns = stations.len();
-            for (name, idx) in [("p_grid", &g.p), ("s_grid", &g.s)] {
-                require_len(name, idx.len(), ns)?;
-                if let Some((s, i)) = idx
-                    .iter()
-                    .enumerate()
-                    .find_map(|(s, i)| i.filter(|&i| i >= g.grids.len()).map(|i| (s, i)))
-                {
-                    let rule = format!("must be below the number of grids {}", g.grids.len());
-                    return Err(CheckError::new(Kind::Index, name, rule).at(s).got(i).into());
-                }
-            }
-            for grid in &g.grids {
-                grid.validate()?;
-            }
+    let ns = stations.len();
+    for (name, idx) in [("p_grid", &grids.p), ("s_grid", &grids.s)] {
+        require_len(name, idx.len(), ns)?;
+        if let Some((s, i)) = idx
+            .iter()
+            .enumerate()
+            .find_map(|(s, i)| i.filter(|&i| i >= grids.grids.len()).map(|i| (s, i)))
+        {
+            let rule = format!("must be below the number of grids {}", grids.grids.len());
+            return Err(CheckError::new(Kind::Index, name, rule).at(s).got(i).into());
         }
+    }
+    for grid in &grids.grids {
+        grid.validate()?;
     }
 
     // Projected positions.
@@ -714,60 +662,47 @@ pub fn relocate_3d(
     check_pairs(&pairs, dts, cfg)?;
     let mut warnings = Vec::new();
     let times = Times {
-        source: match model {
-            TravelTimeModel::Tables(t) => Source::Tables(Lookups::new(t)),
-            TravelTimeModel::Grids(g) => Source::Grids(g),
-        },
+        grids,
         sx,
         sy,
         vpvs: cfg.effective_vpvs(),
         shallow: options.shallow,
     };
-    match model {
-        TravelTimeModel::Tables(t) => {
-            let max_dist = pairs.obs.dist.iter().copied().fold(0.0, f64::max);
-            let max_dep = qz.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-            check_table_extent(t, max_dist, max_dep)?;
-        }
-        TravelTimeModel::Grids(g) => {
-            for k in 0..pairs.obs.len() {
-                let s = pairs.station(k);
-                let Some((i, _)) = times.grid(g, s, pairs.obs.phase[k]) else {
-                    return Err(GrowClustError::input(
-                        "stations",
-                        s,
-                        "has differential times but no travel-time grid",
-                    ));
-                };
-                let grid = &g.grids[i];
-                if grid.kind == GridKind::Distance {
-                    let shape = grid.values.shape();
-                    let top = grid.origin[1] + grid.spacing[1] * (shape[1] - 1) as f64;
-                    if pairs.obs.dist[k] > top {
-                        return Err(GrowClustError::Inconsistent(format!(
-                            "station distance {} m exceeds the maximum distance {} m of the \
-                             grid of station {s}",
-                            in_m(pairs.obs.dist[k]),
-                            in_m(top)
-                        )));
-                    }
-                }
-            }
-            let outside = g
-                .grids
-                .iter()
-                .filter(|grid| {
-                    grid.kind == GridKind::Volume
-                        && (0..nq).any(|q| !inside(grid, qx[q], qy[q], qz[q]))
-                })
-                .count();
-            if outside > 0 {
-                warnings.push(format!(
-                    "catalog positions lie outside {outside} of the travel-time grids; travel \
-                     times there are extrapolated linearly"
-                ));
+    for k in 0..pairs.obs.len() {
+        let s = pairs.station(k);
+        let Some((i, _)) = times.grid(s, pairs.obs.phase[k]) else {
+            return Err(GrowClustError::input(
+                "stations",
+                s,
+                "has differential times but no travel-time grid",
+            ));
+        };
+        let grid = &grids.grids[i];
+        if grid.kind == GridKind::Distance {
+            let shape = grid.values.shape();
+            let top = grid.origin[1] + grid.spacing[1] * (shape[1] - 1) as f64;
+            if pairs.obs.dist[k] > top {
+                return Err(GrowClustError::Inconsistent(format!(
+                    "station distance {} m exceeds the maximum distance {} m of the \
+                     grid of station {s}",
+                    in_m(pairs.obs.dist[k]),
+                    in_m(top)
+                )));
             }
         }
+    }
+    let outside = grids
+        .grids
+        .iter()
+        .filter(|grid| {
+            grid.kind == GridKind::Volume && (0..nq).any(|q| !inside(grid, qx[q], qy[q], qz[q]))
+        })
+        .count();
+    if outside > 0 {
+        warnings.push(format!(
+            "catalog positions lie outside {outside} of the travel-time grids; travel \
+             times there are extrapolated linearly"
+        ));
     }
 
     let order = ranked_pairs(&pairs, None, cfg, options);

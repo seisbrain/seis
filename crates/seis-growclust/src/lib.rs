@@ -28,9 +28,9 @@
 //! * [`TravelTimeTables`] interpolates the velocity model and ray-traces the
 //!   P and S travel-time tables.
 //! * [`relocate_3d`] runs the GrowClust3D algorithm in projected
-//!   coordinates ([`Projection`], the shared `seis_core::proj`) with 1-D
-//!   tables or travel-time grids ([`TravelTimeModel`], [`StationGrids`],
-//!   [`TravelTimeGrid`] on the shared [`GridValues`]).
+//!   coordinates ([`Projection`], the shared `seis_core::proj`) with
+//!   travel-time grids ([`StationGrids`], [`TravelTimeGrid`] on the shared
+//!   [`GridValues`]).
 //! * [`io`] reads and writes the original's file formats, and
 //!   [`io::run_control_file`] reproduces the command-line program.
 //!
@@ -51,7 +51,7 @@ mod stats;
 pub mod time;
 mod velocity;
 
-pub use cartesian::{GrowClust3DOptions, StationGrids, TravelTimeModel, relocate_3d};
+pub use cartesian::{GrowClust3DOptions, StationGrids, relocate_3d};
 pub use config::{Config, MAX_BOOT, MAX_BOOT_VALUES, MIN_BOOT, Norm, SampleType, TdifFormat};
 pub use data::{DiffTimes, Events, MAX_DIFF_TIMES, MAX_EVENTS, MAX_STATIONS, Stations};
 pub use error::{GrowClustError, Result};

@@ -7,7 +7,7 @@ use ndarray::{Array3, ArrayView1};
 use seis_core::rng::Rng;
 use seis_growclust::{
     Config, DiffTimes, Ellipsoid, Events, GridKind, GridValues, GrowClust3DOptions, GrowClustError,
-    Output, Projection, ProjectionKind, Stations, TravelTimeGrid, TravelTimeModel, relocate_3d,
+    Output, Projection, ProjectionKind, StationGrids, Stations, TravelTimeGrid, relocate_3d,
 };
 
 pub fn v<T>(x: &[T]) -> ArrayView1<'_, T> {
@@ -152,16 +152,16 @@ impl Scenario {
 
     pub fn run(
         &self,
-        model: TravelTimeModel,
+        grids: &StationGrids,
         cfg: &Config,
         opts: &GrowClust3DOptions,
     ) -> Result<Output, GrowClustError> {
-        self.run_with(model, &self.proj, cfg, opts)
+        self.run_with(grids, &self.proj, cfg, opts)
     }
 
     pub fn run_with(
         &self,
-        model: TravelTimeModel,
+        grids: &StationGrids,
         projection: &Projection,
         cfg: &Config,
         opts: &GrowClust3DOptions,
@@ -185,7 +185,7 @@ impl Scenario {
                 dt: v(&self.dt),
                 rxcor: v(&self.w),
             },
-            model,
+            grids,
             projection,
             cfg,
             opts,

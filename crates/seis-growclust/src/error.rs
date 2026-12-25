@@ -33,7 +33,7 @@ pub enum GrowClustError {
     /// [`crate::ShallowMode::Error`], or at a non-finite position.
     #[error(
         "no travel time for station {station} at x {} m, y {} m, depth {} m (above the grid \
-         with shallow mode 'throw', or outside the table)",
+         with shallow mode 'throw')",
         in_m(*.x_km),
         in_m(*.y_km),
         in_m(*.depth_km)

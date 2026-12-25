@@ -418,11 +418,7 @@ pub(crate) fn check_pairs(pairs: &PairData, dts: &DiffTimes, cfg: &Config) -> Re
 
 /// Check that the travel-time tables reach the largest station distance
 /// and event depth (km).
-pub(crate) fn check_table_extent(
-    tables: &TravelTimeTables,
-    max_dist: f64,
-    max_dep: f64,
-) -> Result<()> {
+fn check_table_extent(tables: &TravelTimeTables, max_dist: f64, max_dep: f64) -> Result<()> {
     let tab = &tables.p;
     let del_max = tab.distance[tab.n_del() - 1];
     if max_dist > del_max {

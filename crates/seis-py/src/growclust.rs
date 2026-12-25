@@ -25,7 +25,7 @@ use pyo3::types::{PyDict, PyList, PyTuple};
 use seis_check::CheckError;
 use seis_growclust::{
     Config, DiffTimes, Events, GridKind, GrowClust3DOptions, Norm, Output, SampleType, ShallowMode,
-    StationGrids, Stations, TravelTimeGrid, TravelTimeModel, VelocityModel,
+    StationGrids, Stations, TravelTimeGrid, VelocityModel,
 };
 
 use crate::common::grid::Grid3;
@@ -630,10 +630,9 @@ fn relocate_3d<'py>(
     let n = specs.len();
     station_grids.p = grid_index("p_grid", &p_grid, n, ns)?;
     station_grids.s = grid_index("s_grid", &s_grid, n, ns)?;
-    let model = TravelTimeModel::Grids(&station_grids);
     let proj = &projection.inner;
     let out = detach(py, || {
-        seis_growclust::relocate_3d(&events, &stations, &dts, model, proj, &cfg, &opts)
+        seis_growclust::relocate_3d(&events, &stations, &dts, &station_grids, proj, &cfg, &opts)
     })?;
     let result = into_dict(py, out.map_err(value_error)?)?;
     let settings = dump(py, &cfg)?;

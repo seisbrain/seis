@@ -6,12 +6,12 @@
 
 mod common;
 
-use common::{Bytes, small_config, tables};
+use common::{Bytes, small_config};
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array3;
 use seis_growclust::{
     DiffTimes, Events, GridKind, GridValues, GrowClust3DOptions, Projection, ShallowMode,
-    StationGrids, Stations, TravelTimeGrid, TravelTimeModel, relocate_3d,
+    StationGrids, Stations, TravelTimeGrid, relocate_3d,
 };
 
 fuzz_target!(|data: &[u8]| {
@@ -116,11 +116,6 @@ fuzz_target!(|data: &[u8]| {
             .map(|_| [None, Some(0), Some(1)][b.below(3)])
             .collect(),
     };
-    let model = if b.bool() {
-        TravelTimeModel::Tables(tables())
-    } else {
-        TravelTimeModel::Grids(&grids)
-    };
     let events = Events {
         time: time.view(),
         lat: lat.view(),
@@ -139,7 +134,7 @@ fuzz_target!(|data: &[u8]| {
         dt: dt.view(),
         rxcor: rxcor.view(),
     };
-    if let Ok(out) = relocate_3d(&events, &stations, &dts, model, &proj, &cfg, &opts) {
+    if let Ok(out) = relocate_3d(&events, &stations, &dts, &grids, &proj, &cfg, &opts) {
         assert_eq!(out.events.lat.len(), nq);
         assert_eq!(out.summary.n_events, nq);
         // Longitudes come back in the input's convention.

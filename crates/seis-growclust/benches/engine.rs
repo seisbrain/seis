@@ -21,7 +21,7 @@ use ndarray::Array3;
 use seis_growclust::io::read_control_inputs;
 use seis_growclust::{
     Config, GridKind, GridValues, GrowClust3DOptions, Projection, StationGrids, TravelTimeGrid,
-    TravelTimeModel, TravelTimeTables, relocate_3d, relocate_with_tables,
+    TravelTimeTables, relocate_3d, relocate_with_tables,
 };
 
 /// CPU time (s) used so far by all threads of the process (Linux).
@@ -103,7 +103,7 @@ fn main() {
         );
     }
 
-    // 3-D: the same tables, then homogeneous volume grids around the events.
+    // 3-D: homogeneous volume grids around the events.
     let lat0 = events.lat.mean().expect("events");
     let lon0 = events.lon.mean().expect("events");
     let proj =
@@ -114,22 +114,6 @@ fn main() {
         ..cfg.clone()
     };
     let opts = GrowClust3DOptions::default();
-    let (t, out) = best_of(reps, || {
-        relocate_3d(
-            &events,
-            &stations,
-            &dts,
-            TravelTimeModel::Tables(&tables),
-            &proj,
-            &cfg3,
-            &opts,
-        )
-        .expect("relocate_3d with tables")
-    });
-    println!(
-        "3-D tables       {t}  ({} relocated)",
-        out.summary.n_relocated
-    );
     let xy: Vec<(f64, f64)> = (0..events.len())
         .map(|i| proj.to_xy(events.lat[i], events.lon[i]))
         .collect();
@@ -168,16 +152,8 @@ fn main() {
         s: vec![None; stations.len()],
     };
     let (t, out) = best_of(reps, || {
-        relocate_3d(
-            &events,
-            &stations,
-            &dts,
-            TravelTimeModel::Grids(&grids),
-            &proj,
-            &cfg3,
-            &opts,
-        )
-        .expect("relocate_3d with grids")
+        relocate_3d(&events, &stations, &dts, &grids, &proj, &cfg3, &opts)
+            .expect("relocate_3d with grids")
     });
     println!(
         "3-D grids        {t}  ({} relocated)",

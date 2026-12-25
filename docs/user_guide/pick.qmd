@@ -122,7 +122,8 @@ import seis
 import seis.associate.octo as octo
 from seis import pick
 
-# a folder of files: join them first, as FilterPicker skips the first 5 s of each record
+# a folder of files: join them first,
+# as FilterPicker skips the first 5 s of each record
 records = seis.spool("records").chunk(time=None)
 band = (
     records.detrend("time")

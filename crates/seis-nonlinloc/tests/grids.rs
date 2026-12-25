@@ -259,7 +259,7 @@ fn compare_solvers(
             let GridData::F32(packed) = packed else {
                 panic!("FLOAT angles")
             };
-            let aref = AngleValues::Packed(packed.view());
+            let aref = AngleValues(packed.view());
             // The original's angles from its own times: identical words.
             let two_d = mode == TimeGridMode::Grid2D;
             let from_ref = angles_from_times(tref32.view(), th.geometry.spacing, two_d);

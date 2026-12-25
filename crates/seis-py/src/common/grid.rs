@@ -225,7 +225,7 @@ fn grid_travel_times<'py>(
             if v.dim() != (s[0], s[1], s[2]) {
                 return err("the angle grid must have the shape of the time grid");
             }
-            Some(AngleValues::Packed(v))
+            Some(AngleValues(v))
         }
         None => None,
     };

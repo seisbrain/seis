@@ -41,7 +41,7 @@ fuzz_target!(|data: &[u8]| {
     };
     let wide = GridValues::F64(times.view());
     let single = GridValues::F32(narrow.view());
-    let angles = AngleValues::Packed(words.view());
+    let angles = AngleValues(words.view());
     for _ in 0..8 {
         let p = [b.f64(-10.0, 10.0), b.f64(-10.0, 10.0), b.f64(-5.0, 5.0)];
         let v = interp_value(&g, |i| wide.get(i), p);

@@ -683,7 +683,7 @@ fn locate<'py>(
         )
         .map_err(|e| value_error(format!("{name}: {e}")))?;
         let ang = match angles_in.get(i) {
-            Some(Some(a)) => Some(AngleValues::Packed(view(a, &format!("grid_angles[{i}]"))?)),
+            Some(Some(a)) => Some(AngleValues(view(a, &format!("grid_angles[{i}]"))?)),
             _ => None,
         };
         let g = TravelTimeGrid::new(
@@ -708,7 +708,7 @@ fn locate<'py>(
             GridValues::F32(v) => addresses.record(&format!("grid_times[{i}]"), v.as_ptr()),
             GridValues::F64(v) => addresses.record(&format!("grid_times[{i}]"), v.as_ptr()),
         }
-        if let Some(AngleValues::Packed(a)) = &g.angles {
+        if let Some(AngleValues(a)) = &g.angles {
             addresses.record(&format!("grid_angles[{i}]"), a.as_ptr());
         }
     }

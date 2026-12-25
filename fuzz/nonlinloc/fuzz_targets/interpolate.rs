@@ -49,7 +49,7 @@ fuzz_target!(|data: &[u8]| {
     } else {
         TimeGridMode::Grid3D
     };
-    let angles = b.bool().then(|| AngleValues::Packed(words.view()));
+    let angles = b.bool().then(|| AngleValues(words.view()));
     let Ok(grid) = TravelTimeGrid::new(
         sta,
         "P",

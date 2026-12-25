@@ -76,7 +76,7 @@ impl AngleGrid {
 
     /// Borrowed view of the grid.
     pub fn view(&self) -> AngleValues<'_> {
-        AngleValues::Packed(self.packed.view())
+        AngleValues(self.packed.view())
     }
 }
 
@@ -122,25 +122,20 @@ pub fn pack_split(
     Some(out)
 }
 
-/// Take-off angles borrowed from the caller: packed NonLinLoc words (the
-/// `.angle.buf` layout, e.g. a memory-mapped file).
+/// Take-off angles borrowed from the caller: packed NonLinLoc words (see
+/// [`unpack`]; the `.angle.buf` layout, e.g. a memory-mapped file).
 #[derive(Clone, Copy, Debug)]
-pub enum AngleValues<'a> {
-    /// Packed words (see [`unpack`]).
-    Packed(ArrayView3<'a, f32>),
-}
+pub struct AngleValues<'a>(pub ArrayView3<'a, f32>);
 
 impl AngleValues<'_> {
     /// Shape of the grid.
     pub fn shape(&self) -> [usize; 3] {
-        let AngleValues::Packed(p) = self;
-        p.dim().into()
+        self.0.dim().into()
     }
 
     /// Angles at a node.
     pub fn get(&self, i: [usize; 3]) -> TakeOff {
-        let AngleValues::Packed(p) = self;
-        unpack(p[i])
+        unpack(self.0[i])
     }
 }
 

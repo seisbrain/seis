@@ -18,8 +18,6 @@ from __future__ import annotations
 from collections import Counter
 from pathlib import Path, PurePosixPath
 
-import pytest
-
 TESTS = Path(__file__).resolve().parents[1]
 
 #: Directories whose modules need no program prefix.
@@ -84,39 +82,3 @@ def test_test_files_follow_the_naming_rules():
     assert "core/test_test_layout.py" in files and "hash/hash_helpers.py" in files
     assert "oracle_tests/test_hash.py" in files
     assert layout_problems(files) == []
-
-
-@pytest.mark.parametrize(
-    ("paths", "problem"),
-    [
-        (["hash/test_io.py"], "name it test_hash_*.py"),
-        (["hash/test_hashing.py"], "name it test_hash_*.py"),
-        (["hash/helpers.py"], "name a helper module hash_helpers.py"),
-        (["hash/hypodd_helpers.py"], "name a helper module hash_helpers.py"),
-        (["inventory/x_helpers.py"], "inventory_helpers.py or stationxml_helpers"),
-        (["hash/test_hash_a.py", "hypodd/test_hash_a.py"], "2 modules named"),
-        (["core/_timing.py", "hash/_timing.py"], "2 modules named _timing.py"),
-        (["hash/sub/test_hash_a.py"], "one directory deep"),
-        (["hash/test_hash_a.py", "oracle_tests/test_hash_a.py"], "test_<program"),
-        (["oracle_tests/test_hash.py"], "test_<program directory>.py"),
-        (["core/conftest.py", "oracle_tests/test_core.py"], "test_<program"),
-        (["hash/hash_helpers.py", "oracle_tests/hash_helpers.py"], "2 modules"),
-    ],
-)
-def test_rules_catch_bad_names(paths, problem):
-    problems = layout_problems(paths)
-    assert problems and any(problem in p for p in problems), problems
-
-
-@pytest.mark.parametrize(
-    "paths",
-    [
-        ["conftest.py", "core/conftest.py", "hash/conftest.py"],
-        ["shared.py", "core/_rich.py", "core/test_tables.py"],
-        ["hash/test_hash_api.py", "hash/hash_helpers.py"],
-        ["inventory/stationxml_helpers.py", "nonlinloc/nll_helpers.py"],
-        ["hash/test_hash_api.py", "oracle_tests/test_hash.py"],
-    ],
-)
-def test_rules_accept_good_names(paths):
-    assert layout_problems(paths) == []

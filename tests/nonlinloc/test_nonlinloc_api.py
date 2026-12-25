@@ -1591,3 +1591,29 @@ def _time_at(grid, distance: float, depth: float) -> float:
     times = np.asarray(grid.transpose("distance", "depth").data)
     column = [np.interp(distance, r, times[:, k]) for k in range(len(z))]
     return float(np.interp(depth, z, column))
+
+
+def test_the_bottom_of_the_search_does_not_cut_the_rays():
+    """An event above a refractor that is below the search: the first arrivals at the
+    far stations run along it."""
+    v = {"P": (6000.0, 8000.0), "S": (3464.0, 4619.0)}
+    model = LayeredModel(depth_min=[0.0, 25000.0], vp=v["P"], vs=v["S"])
+    x = np.r_[np.tile([150e3, 200e3], 5), 12e3, 15e3]
+    az = np.radians(np.r_[np.arange(0, 360, 36), 45, 180])
+    lat, lon = PROJECTION.to_latlon(x * np.sin(az), x * np.cos(az))
+    codes = {"network": "XX", "station": [f"S{i:02d}" for i in range(len(x))]}
+    stations = pd.DataFrame(codes | {"latitude": lat, "longitude": lon, "elevation": 0})
+    source, start, picks = 8000.0, pd.Timestamp("2024-01-01"), []
+    for phase, (upper, lower) in v.items():
+        slowness = np.sqrt(upper**-2 - lower**-2)
+        head = x / lower + (2 * 25000.0 - source) * slowness
+        time = np.minimum(np.hypot(x, source) / upper, head)
+        assert (head < np.hypot(x, source) / upper).sum() == 10
+        time = start + pd.to_timedelta(time, unit="s")
+        picks.append(
+            pd.DataFrame(codes | {"event_id": "e", "phase_hint": phase, "time": time})
+        )
+    found = nll.locate(pd.concat(picks), stations, model, depth_max=15000.0)
+    origin = found.catalog.origins.query("preferred").iloc[0]
+    assert abs(origin["depth"] - source) < 200.0
+    assert origin["standard_error"] < 0.1

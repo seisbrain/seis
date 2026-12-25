@@ -214,7 +214,8 @@ def travel_time_grids(
         ``depth_max`` would be too large; 500 with the ``grid_mode`` 3D and for
         stations at one place.
     depth_max : float, default 40000.0
-        Largest depth (m below sea level).
+        Largest depth (m below sea level), also of the rays: first arrivals along a
+        deeper layer are not in the times.
     depth_min : float, optional
         Smallest depth (m below sea level, negative above). The grids always
         begin above the highest station.
@@ -521,7 +522,7 @@ def _check_sources(pairs, receivers: pd.DataFrame, projection, labels) -> None:
         if off > 1.0:
             raise ValueError(
                 f"grids: those of station {label} are of a place {off:.0f} m from "
-                "that of its picks: compute them again, for this place of the station"
+                "that of its picks: compute them for the channels with picks alone"
             )
 
 
@@ -718,7 +719,8 @@ def locate(
         A 3D model, or 3D ``grids``, are searched whole.
     depth_max : float, optional
         Bottom of the search (m below sea level). Without it 40000, or that of
-        the ``grids`` or the 3D model.
+        the ``grids`` or the 3D model. The travel times in a 1D model take in its
+        deeper layers too, to 40000: for rays below that, compute the ``grids``.
     pick_uncertainty : float, default 0.05
         For picks without one (or of 0), P and S: their standard deviation (s).
     model_uncertainty : sequence of float, default (0.02, 0.05, 2.0)
@@ -1108,6 +1110,10 @@ def _locate(
             for b in cy
         )
         top = math.floor(az.min() / grid_spacing) * grid_spacing - grid_spacing
+        deepest = origin[2] + (shape[2] - 1) * sp[2]
+        if volume is None:
+            # (a first arrival can run below the search, along a deeper layer)
+            deepest = max(deepest, min(model.to_frame().iloc[-1, 0], 40000.0))
         computed = _travel_time_grids(
             receivers,
             model,
@@ -1115,7 +1121,7 @@ def _locate(
             phases=phases,
             grid_spacing=grid_spacing,
             distance_max=1.05 * reach + 2 * grid_spacing,
-            depth_max=origin[2] + (shape[2] - 1) * sp[2] + grid_spacing,
+            depth_max=deepest + grid_spacing,
             depth_min=min(origin[2], top),
             margin=margin,
             angles=True,

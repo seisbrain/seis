@@ -1,11 +1,11 @@
 //! The output files hypoDD.reloc, hypoDD.loc and hypoDD.res
 //! (user guide, appendix B.4): writers of hypoDD.reloc and hypoDD.res from
-//! a [`Relocation`] and readers that return the columns as written.
+//! a [`crate::Relocation`] and readers that return the columns as written.
 //!
 //! Writers write unknown values (NaN, e.g. LSQR errors) as 0, except the
 //! RMS columns of hypoDD.reloc, which are -9 without data as in the
 //! original. Readers return times in s since
-//! 1970, residuals in s and distances in km, the units of [`Relocation`];
+//! 1970, residuals in s and distances in km, the units of [`crate::Relocation`];
 //! the files hold ms and m.
 
 use std::fmt::Write as _;

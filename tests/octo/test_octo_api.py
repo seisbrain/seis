@@ -573,9 +573,24 @@ class TestAboveSeaLevel:
         want = [0.076137, 0.040194, 0.041241, 0.080504, 0.048801, 0.070154]
         np.testing.assert_allclose(out.origins["standard_error"], want, atol=1e-6)
 
-    @pytest.mark.parametrize("top", [0.0, -2000.0])
-    def test_one_table_up_to_a_node_above_a_station(self, dataset, monkeypatch, top):
-        """At the limit one table, just beyond it one for each station."""
+    def test_a_little_above_the_stations(self):
+        """Less than a node of the table: one table put half of these events, among
+        the stations, 1 km or more off."""
+        stations = grid_stations(6, 5.0)
+        stations["z"] = -(1.5 + 0.1 * (np.arange(36) % 7))
+        made = synthetic_picks(stations, 20, depth=(-2.1, -1.6), noise=0.01, seed=4)
+        picks, channels, _ = geographic(made[0], stations)
+        model = layered_model([-2500.0], [VP_M], [VS_M])
+        search = SMALL | {"depth_min": -2200.0, "depth_max": 20e3, "margin": 15e3}
+        settings = {"min_node_size_location": 200.0}
+        out = octo.associate(picks, channels, model, **search, settings=settings)
+        off = np.abs(out.origins["depth"].to_numpy() - made[1]["z"] * 1000.0)
+        assert np.median(off) < 300.0
+
+    @pytest.mark.parametrize(("top", "limit"), [(0.0, 500.0), (-2000.0, 0.0)])
+    def test_the_limit_of_one_table(self, dataset, monkeypatch, top, limit):
+        """At a station above sea level, a node above one in a borehole; just beyond
+        it there is a table for each station."""
         kinds = []
         associate = octo_core._octo.associate
 
@@ -588,7 +603,7 @@ class TestAboveSeaLevel:
         channels = channel_table(dataset.inventory).assign(elevation=100.0 - top)
         first = channels["station"] == channels["station"].iloc[0]
         model = layered_model([-2000.0], [6000.0], [3500.0])
-        for below in (499.0, 500.0, 501.0):
+        for below in (limit - 1.0, limit, limit + 1.0):
             channels.loc[first, "elevation"] = -top - below
             out = octo.associate(
                 picks, channels, model, depth_min=top, settings={"delta": 500.0}

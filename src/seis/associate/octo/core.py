@@ -144,8 +144,8 @@ def associate(
         - ``edt_pick_std``, default 1: Standard deviation (s) of the picks. No
           effect unless ``exponential_edt`` is True.
         - ``delta``, default 1000: Spacing (m) of the nodes of the travel-time table
-          that is made of a layered model. Where the search starts more than this
-          above a station, each station has a table of its own.
+          that is made of a layered model. Each station has a table of its own where
+          the search starts above a station, from sea level down by more than this.
 
     Returns
     -------
@@ -314,17 +314,18 @@ def _above_stations(
 ) -> bool:
     """
     Whether a search that starts at a depth ``top`` (m below sea level) needs a
-    travel-time table for each station: where it starts more than a node of the
-    table (``delta``, m) above one. One table, whose top is at ``datum``, moves every
-    station there, which gives one below it a negative correction, wrong for sources
-    above the station. A ``top`` above the model's is refused.
+    travel-time table for each station: where it starts above one, from sea level
+    down by more than a node of the table (``delta``, m). One table, whose top is at
+    ``datum``, moves every station there, which gives one below it a negative
+    correction, wrong for sources above the station. A ``top`` above the model's is
+    refused.
     """
     if top < datum:
         raise ValueError(
             f"depth_min = {top:g} m is above the top of the velocity model "
             f"({datum:g} m below sea level): start the model at depth_min"
         )
-    return bool((station_depth - top > delta).any())
+    return bool((station_depth - top > (0.0 if top < 0 else delta)).any())
 
 
 def _time_before(model, sx, sy, sz, xlim, ylim, depth_range) -> float:

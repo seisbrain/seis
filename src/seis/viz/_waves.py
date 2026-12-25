@@ -380,8 +380,7 @@ def response(
         That of a channel, as `Inventory.get_response()` gives it.
     output : str, default "VEL"
         The ground motion: ``"DISP"`` (m), ``"VEL"`` (m/s) or ``"ACC"`` (m/s²); or
-        ``"DEF"``, what the instrument takes (the values are per m, m/s or m/s² also
-        where the label has its nm).
+        ``"DEF"``, what the instrument takes (the label has no unit).
     phase : bool, default False
         Draw the phase (degrees) in place of the amplitude.
     frequency_min : float, default 0.001
@@ -426,8 +425,8 @@ def response(
         ax.plot(frequency, np.abs(values), line, color=f"C{n}", label=name)
         given = response.output_units or "output"
         given = "counts" if given.lower() in ("count", "counts") else given
-        motion = {"DISP": "m", "VEL": "m/s", "ACC": "m/s²"}
-        per = motion.get(output.upper(), response.input_units)
-        ax.set(yscale="log", ylabel=f"Amplitude ({given} per {per})")
+        motion = {"DISP": "m", "VEL": "m/s", "ACC": "m/s²"}.get(output.upper())
+        unit = f" ({given} per {motion})" if motion else ""
+        ax.set(yscale="log", ylabel=f"Amplitude{unit}")
     ax.set(xscale="log", xlabel="Frequency (Hz)")
     return _axes.end(ax, show)

@@ -420,13 +420,14 @@ def test_a_response(channel):
 
 
 @pytest.mark.parametrize(
-    ("output", "unit"), [("acc", "m/s²"), ("DISP", "m"), ("DEF", "M/S")]
+    ("output", "unit"), [("acc", "m/s²"), ("DISP", "m"), ("DEF", None)]
 )
 def test_the_unit_of_the_motion(channel, output, unit):
     ax = viz.response(channel, output=output, label="mine")
     want = np.abs(channel.spectrum(ax.lines[0].get_xdata(), output=output))
     np.testing.assert_allclose(ax.lines[0].get_ydata(), want)
-    assert ax.get_ylabel() == f"Amplitude (counts per {unit})"
+    unit = f" (counts per {unit})" if unit else ""
+    assert ax.get_ylabel() == f"Amplitude{unit}"
     assert legend(ax) == ["mine"]
 
 

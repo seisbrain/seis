@@ -715,7 +715,7 @@ pub fn remove_response(
 mod tests {
     use super::*;
     use crate::model::{Filter, PzTransfer, Sensitivity, Stage, Symmetry};
-    use crate::spectrum::spectra;
+    use crate::spectrum::spectrum;
     use crate::units::Unit;
     use rustfft::FftPlanner;
     use seis_waveform::window::cosine_taper;
@@ -799,7 +799,7 @@ mod tests {
                 *z *= sac_taper(f, l);
             }
         }
-        let (mut h, _) = spectra(std::slice::from_ref(r), &grid, &o.eval, false).unwrap();
+        let (mut h, _) = spectrum(r, &grid, &o.eval, false).unwrap();
         invert(&mut h, o.water_level);
         for (z, v) in spec.iter_mut().zip(&h) {
             *z *= v;

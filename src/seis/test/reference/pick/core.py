@@ -23,15 +23,10 @@ def characteristic(x, sampling_rate: float, method: str, **params) -> np.ndarray
     x = np.ascontiguousarray(x, dtype=np.float64)
     if method == "filterpicker":
         return filterpicker110(x, sampling_rate, **params)[1]
-    if method == "z":
-        return _trigger.z_detect(x, _n(p["sta"], sampling_rate))
     sta, lta = _n(p["sta"], sampling_rate), _n(p["lta"], sampling_rate)
-    if method == "carl":
-        return _trigger.carl_sta_trig(x, sta, lta, p["ratio"], p["quiet"])
     func = {
         "classic": _trigger.classic_sta_lta,
         "recursive": _trigger.recursive_sta_lta,
-        "delayed": _trigger.delayed_sta_lta,
     }[method]
     return func(x, sta, lta)
 

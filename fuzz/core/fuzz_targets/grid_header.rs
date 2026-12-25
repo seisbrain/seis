@@ -15,7 +15,6 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let _ = h.projection();
-    let _ = h.buffer_bytes();
     let again = GridHeader::parse(&h.format()).expect("formatted header parses");
     assert_eq!(
         again.format(),

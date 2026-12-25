@@ -60,9 +60,8 @@ class Program(NamedTuple):
     call: Callable[..., Any]
     #: A bad keyword and a fragment of its ValueError's message.
     bad: tuple[dict, str]
-    #: The numbers of a result to compare: ``(values, times)``, floats
-    #: compared exactly and times (ns) to a microsecond, the resolution of
-    #: pydantic catalogs.
+    #: The numbers of a result to compare exactly: ``(values, times)``, floats
+    #: and times (ns).
     summary: Callable[[Any], tuple[np.ndarray, np.ndarray]]
     #: Contract items that do not apply, with the reason.
     skip: Mapping[str, str] = MappingProxyType({})
@@ -70,11 +69,13 @@ class Program(NamedTuple):
     def function(self):
         return getattr(importlib.import_module(self.package), self.verb)
 
+    def result(self, data_input, data, **kw):
+        return self.call(self.function(), data_input, data, **kw).catalog
+
     def run(self, data_input, **kw):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            result = self.call(self.function(), data_input, self.data(), **kw)
-        return getattr(result, "catalog", result)
+            return self.result(data_input, self.data(), **kw)
 
 
 def origins(result) -> tuple[np.ndarray, np.ndarray]:
@@ -279,7 +280,7 @@ PROGRAMS = {
         package="seis.locate",
         verb="invert_velocity_model",
         data=lambda: _catalog_data(n_events=3, seed=5, pick_noise=0.03),
-        call=lambda f, x, d, **kw: f(x, d.inventory, d.model, n_trials=2, **kw)[2],
+        call=lambda f, x, d, **kw: f(x, d.inventory, d.model, n_trials=2, **kw),
         bad=(dict(delay_uncertainty=-1.0), "delay_uncertainty"),
         summary=origins,
         skip={
@@ -308,10 +309,8 @@ def fresh(data_input, kind: str | None = None):
 
 
 def assert_same_summary(a, b) -> None:
-    (values_a, times_a), (values_b, times_b) = a, b
-    np.testing.assert_array_equal(values_a, values_b)
-    assert times_a.shape == times_b.shape
-    assert (np.abs(times_a - times_b) < 1000).all(), times_a - times_b
+    for one, other in zip(a, b, strict=True):  # (values, times)
+        np.testing.assert_array_equal(one, other)
 
 
 @pytest.fixture(params=sorted(PROGRAMS))
@@ -396,8 +395,8 @@ def test_inf_is_no_limit_for_pairs():
 def test_no_keyword_chooses_the_return_type(name):
     """No public program or core function takes a keyword that chooses its
     return type, and none changes the input (``inplace``): other kinds come
-    from ``seis.core.to_catalog``,
-    ``to_pydantic`` and ``to_tables``, raw arrays from ``<verb>_arrays``,
+    from ``seis.core.to_catalog`` and ``to_tables``, raw arrays from
+    ``<verb>_arrays``,
     take-off angles from their own function
     (``seis.core.grid.travel_time_and_angles``). The ``output`` of
     ``seis.viz.response`` is the motion of the amplitudes, as in
@@ -417,20 +416,13 @@ def test_no_keyword_chooses_the_return_type(name):
     assert takers == (["seis.viz.response"] if name == "output" else [])
 
 
-@pytest.mark.parametrize("kind", ["pydantic", "tables"])
-def test_result_is_of_the_input_kind(prog, kind):
+def test_result_is_of_the_input_kind(prog):
     skip_unless_applies(prog, "input kinds")
-    data = prog.data()
-    result = prog.run(fresh(data.input, kind))
-    assert T.object_kind(result) == kind
-    # The same events and results, within the precision of the input kind
-    # (times of pydantic catalogs are whole microseconds).
-    (values, times), (want, want_times) = (
-        prog.summary(result),
-        prog.summary(prog.run(data.input)),
-    )
-    np.testing.assert_allclose(values, want, rtol=1e-6)
-    assert (np.abs(times - want_times) < 10_000).all()
+    given = prog.data().input
+    results = {kind: prog.run(fresh(given, kind)) for kind in ("obspy", "tables")}
+    for kind, result in results.items():
+        assert T.object_kind(result) == kind
+    assert_same_summary(*map(prog.summary, results.values()))
 
 
 def _assert_equal_input(given, before) -> None:
@@ -567,11 +559,11 @@ def _run_and_warnings(prog: Program, stations):
     given = SimpleNamespace(**(vars(data) | {"inventory": stations}))
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter("always")
-        result = prog.call(prog.function(), fresh(data.input), given)
+        result = prog.result(fresh(data.input), given)
     seen = [w for w in record if issubclass(w.category, SeisWarning)]
     messages = {w.category: str(w.message) for w in seen}
     assert len(messages) == len(seen)
-    return getattr(result, "catalog", result), messages
+    return result, messages
 
 
 def _run_with_stations(prog: Program, stations):

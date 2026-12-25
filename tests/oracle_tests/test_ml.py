@@ -439,14 +439,12 @@ def test_keywords_reach_seisbench_alike(stream, key):
         "blinding": (2.0, 3.0),
         "stacking": "max",
         "strict": True,
-        "batch_size": 7,
     }
     direct = {
         "overlap": round(12.5 * rate),
         "blinding": (round(2.0 * rate), round(3.0 * rate)),
         "stacking": "max",
         "strict": True,
-        "batch_size": 7,
     }
     plain = stream.copy().split()
     theirs_cf = seis.spool(quiet(m.annotate, plain.copy(), **direct))

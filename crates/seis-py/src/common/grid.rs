@@ -21,7 +21,7 @@ use seis_core::grid::{
 
 use super::proj::PyProjection;
 use super::units::{km, m};
-use super::{Addresses, Columns, MAX_ROWS, array_arg, count, detach, rows_checked, value_error};
+use super::{Addresses, Columns, array_arg, count, detach, same_len, value_error};
 
 fn err<T>(msg: impl std::fmt::Display) -> PyResult<T> {
     Err(value_error(msg))
@@ -118,7 +118,8 @@ fn views<'a>(
         addresses.view(&p[1], "y")?,
         addresses.view(&p[2], "z")?,
     ];
-    rows_checked(&[("x", &v[0]), ("y", &v[1]), ("z", &v[2])], MAX_ROWS)?;
+    let lens = [("x", v[0].len()), ("y", v[1].len()), ("z", v[2].len())];
+    same_len(&lens, usize::MAX)?;
     Ok(v)
 }
 
@@ -224,7 +225,7 @@ fn grid_travel_times<'py>(
             if v.dim() != (s[0], s[1], s[2]) {
                 return err("the angle grid must have the shape of the time grid");
             }
-            Some(AngleValues::Packed(v))
+            Some(AngleValues(v))
         }
         None => None,
     };
@@ -347,8 +348,8 @@ fn header(
     let transform = match projection {
         Some(p) => Some(p.inner.nll_transform_line().ok_or_else(|| {
             PyValueError::new_err(format!(
-                "projection {} has no NonLinLoc TRANSFORM form (PROJ or custom ellipsoid, \
-                 aeqd or merc, or an origin outside NonLinLoc's ranges)",
+                "projection {} has no NonLinLoc TRANSFORM form (PROJ ellipsoid, aeqd or \
+                 merc, or an origin outside NonLinLoc's ranges)",
                 p.inner
             ))
         })?),

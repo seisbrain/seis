@@ -5,19 +5,19 @@ title: "Key concepts"
 ::: {.callout-tip title="In short"}
 - **Units:** SI base units everywhere (m, s, m/s), angles in degrees; [Names and units](#names-and-units).
 - **Results:** no function changes its input, and an ObsPy catalog that seis returns is yours to change; [Results](#results).
-- **One function for a task,** which takes a catalog, of ObsPy or event tables, and gives the same kind back (as the `.catalog` of a location), or what it measured: a table, a number or a dict; [Events and picks](#events-and-picks).
+- **One function for a task,** which takes a catalog, of ObsPy or event tables, and gives a new one of the same kind, the `.catalog` of its result, or what it measured: a table, a number or a dict; [Events and picks](#events-and-picks).
 - **Imports:** one short alias per module, the same in every example; [Import aliases](#import-aliases).
 - **Files:** `seis.io` reads and writes data files; waveforms with `seis.spool`, inventories with `seis.read_inventory`; [Files and formats](io.qmd). To save a catalog, picks or waveforms: [three lines](io.qmd#save).
 :::
 
-What every program takes and returns, in which units. The location, relocation and focal-mechanism programs take events, then stations; the events with their new origins are the `.catalog` of what `associate`, `locate` and `relocate` return:
+What every program takes and returns, in which units. The location, relocation and focal-mechanism programs take events, then stations. What gives a catalog gives a named tuple: its `.catalog`, and beside it what else was found, such as the `.iterations` of HypoDD:
 
 | Step | Call |
 |---|---|
 | Associate | `octo.associate(picks, stations, model)`: a pick table, not a catalog |
 | Locate | `hypo.locate(catalog, stations, model)`, `nll.locate(catalog, stations, model)` |
 | Relocate | `grow.relocate(catalog, stations, model, differential_times=dt)` and `hdd.relocate(catalog, stations, model, differential_times=dt)`: the differential times by keyword, from `locate.catalog_differential_times` or `hdd.ph2dt_differential_times` (pair selection); GrowClust needs `fill_cc=1.0` with these, which have no correlations |
-| Find a velocity model | `locate.invert_velocity_model(catalog, stations, model)`: a model to start from; returns the new model, the station delays, the catalog relocated and a table of the fit |
+| Find a velocity model | `locate.invert_velocity_model(catalog, stations, model)`: a model to start from; returns the catalog relocated, the new model, the station delays and a table of the fit |
 | Mechanisms | `hash.focal_mechanisms(catalog, stations, velocity_model)`: one model or a list of them |
 | Moment tensors | `isola.moment_tensors(catalog, stations, velocity_model, waveforms, frequency_min=..., frequency_max=..., window_length=...)`: a 1D model (or None and `store=`) and records |
 | Stress | `satsi.stress_tensor(catalog)`: focal mechanisms only; returns a dict and a DataFrame, not a catalog |
@@ -26,10 +26,10 @@ What every program takes and returns, in which units. The location, relocation a
 
 ## Events and picks
 
-- **In:** the path of a file, such as QuakeML or CSV ([all formats](io.qmd#choose-the-format)), an ObsPy `Catalog` or `Event` [@beyreuther2010], a pydantic catalog (`core.to_pydantic`'s, or [obsplus](https://niosh-mining.github.io/obsplus/)'s), [event tables](#event-tables), or a DataFrame.
+- **In:** the path of a file, such as QuakeML or CSV ([all formats](io.qmd#choose-the-format)), an ObsPy `Catalog` or `Event` [@beyreuther2010], [event tables](#event-tables), or a DataFrame.
 - **A table**, a DataFrame or a CSV or Parquet file, is one of picks if it has a column `station`: `event_id`, `network`, `station`, `phase_hint` (P or S) and `time`. Any other has a row for each event: `time` (UTC, the year first: `2007-03-01T12:30:00`), `latitude`, `longitude`, `depth` and `magnitude`. Without an `event_id` the events are numbered. From a file, ids and codes are read as text. Give both tables by their names, `{"events": events, "picks": picks}`, as DataFrames; read the events with `dtype={"event_id": str}` then and the picks with `dtype=str, na_filter=False`, so that ids and [codes stay what they are](io.qmd#save) ([an example](velocity_model.qmd#find-a-model)).
 - **Columns:** one that is missing or has another name (`lat`) is an error, which says the right one; one that no table has is left out with a warning. Depths are in m, positive down: multiply those in km by 1000. A warning names depths that all lie within 100 m of sea level, as those in km do.
-- **Out:** the same kind (event tables for a file or a DataFrame); `core.to_catalog`, `core.to_pydantic` and `core.to_tables` convert between kinds. Convert the input rather than the result to get tables of a pydantic catalog: pydantic times hold microseconds, so `hypo.locate(core.to_tables(cat), ...)` keeps nanosecond times that `core.to_tables(hypo.locate(cat, ...).catalog)` rounds.
+- **Out:** the same kind (event tables for a file or a DataFrame); `core.to_catalog` and `core.to_tables` convert between kinds.
 - **Tables:** the catalog functions take event tables directly.
 - **Read:** picks, each event's preferred origin (else its last) and its arrivals. Of each event, the first P and the first S pick at a station are used, and picks whose evaluation status is rejected are not ([Check your picks](check_picks.qmd)).
 - **Phases:** first arrivals only: `P`, `Pg`, `Pn`, `Pb`, `P*` and the same for S (`seis.core.select.FIRST_ARRIVALS`). Depth and core phases (`pP`, `PKP`) are ignored.
@@ -118,7 +118,7 @@ Every program uses the same names:
 |---|---|---|
 | Functions | one for a task: `<verb>` for catalogs and event tables | `hypo.locate` |
 | Inputs | events, then `stations`; the rest as in the table at the top | `hypo.locate(cat, inv, model)` |
-| Results | a catalog of the kind given, or a table, a number or a dict; the input is never changed; convert with `core.to_catalog`, `core.to_pydantic`, `core.to_tables` | `core.to_catalog(hypo.locate(tables, ...).catalog)` |
+| Results | a named tuple with a `catalog` of the kind given, or a table, a number or a dict; the input is never changed; convert with `core.to_catalog`, `core.to_tables` | `core.to_catalog(hypo.locate(tables, ...).catalog)` |
 | Errors of picks (s) | `pick_uncertainty`: in NonLinLoc for the picks without an uncertainty of their own; in `pick.polarity(method="pugh")` for all, unless it is `"own"`. Hypoinverse's `reading_error` holds for all picks, whose own uncertainties are only their weights | `nll.locate(..., pick_uncertainty=0.1)` |
 | Status | `STATUS` maps the codes of the `status` column | `seis.dvv.STATUS` |
 | Warnings | one class per kind, the same for every program | `seis.warnings.EventSkippedWarning` |
@@ -135,14 +135,14 @@ Every quantity is in SI base units (m, s, m/s, kg/m³, N·m, J, Pa, Hz), and nam
 
 ## Results
 
-The events that a program gives back, such as the `.catalog` of a location, are of the kind it was given, whatever its options; what is measured (picks of waveforms, dv/v, statistics of a catalog) comes as a table, or as a number or a dict. No program changes its input: catalogs, event tables, DataFrames, arrays, velocity models and inventories stay as they were.
+The `.catalog` of a result is of the kind that was given, whatever the options, and goes into the next program; what is measured (picks of waveforms, dv/v, statistics of a catalog) comes as a table, or as a number or a dict. No program changes its input: catalogs, event tables, DataFrames, arrays, velocity models and inventories stay as they were.
 
 What is guaranteed, and what is not:
 
 - **Guaranteed:** no function or method changes its input: results are new objects (a converter given the kind it returns, such as `core.to_tables` of event tables, returns its input). The samples and labels of patches are read-only, and every method returns a new patch or spool.
 - **ObsPy catalogs:** the catalog you get is yours to change, and shares nothing with the input. Tables made from a catalog hold what it was then: after an edit, make them again with `core.to_tables(cat)`. For large catalogs use event tables, which are smaller and faster.
 - **Event tables:** they are immutable. A table is a fresh copy on every access (`tables.picks`), so editing it with pandas (`.loc`, new columns) leaves the tables as they were. To keep an edit, `tables = tables.replace(picks=picks)` gives new tables with the edited table, normalized and checked as the constructor does. The other tables stay as they were, except where the links need a change: an event left out leaves every table, and `preferred` follows the events table. A new events table must hold every event of the others: `tables.select(event_ids)` gives the tables of some events. Assigning a table (`tables.picks = picks`) raises `AttributeError`.
-- **With care:** a patch reads the array it was made from where it lies, so don't change that array. A pydantic result shares its unchanged parts (picks, earlier origins) with the input, so copy before editing those (`copy.deepcopy(catalog)`; a pydantic catalog's `copy()` is shallow).
+- **With care:** a patch reads the array it was made from where it lies, so don't change that array.
 
 ```{python}
 from seis import core, examples
@@ -189,7 +189,7 @@ Wrong arguments raise `ValueError` or `TypeError`. The few exceptions seis defin
 
 ## Threads and reproducibility
 
-Events, grid nodes and bootstrap samples run in parallel on all CPUs; `RAYON_NUM_THREADS` limits them. Results do not depend on the thread count. Programs with random steps (HASH, NonLinLoc) take a seed and draw each event's random numbers from it and the event's picks, so the same data and settings give the same results on every run, whatever the resource ids or the order of the events.
+Events, grid nodes and bootstrap samples run in parallel on all CPUs; `RAYON_NUM_THREADS` limits them. Under a limit of the address space (`ulimit -v`, Grid Engine's `h_vmem`), allow only a few threads and set `MIMALLOC_ARENA_RESERVE=65536`. Results do not depend on the thread count. Programs with random steps (HASH, NonLinLoc) take a seed and draw each event's random numbers from it and the event's picks, so the same data and settings give the same results on every run, whatever the resource ids or the order of the events.
 
 ## Import aliases
 
@@ -222,7 +222,7 @@ Docs and examples import each module with one alias, the same everywhere, and ca
 | `from seis import catalog` | completeness magnitudes and b-values, declustering, the ETAS model, and planes of events |
 | `from seis import greens` | stores of Green's functions and synthetic seismograms; `greens.qseis`, the reflectivity method for layered models; `greens.hspec96`, wavenumber integration for layered models |
 | `import seis.simulate.specfem2d as sf2` | waves in a vertical section through layered ground, by spectral elements |
-| `from seis import viz` | maps, sections, records, magnitude-frequency plots, dispersion, responses, stereonets and spectra, with matplotlib |
+| `from seis import viz` | maps, sections, records, magnitude-frequency plots, dispersion, responses, stereonets, trial depths and spectra, with matplotlib |
 
 : {.table-stack}
 

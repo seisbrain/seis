@@ -97,12 +97,22 @@ class Given:
                 "velocity": 3e3,
             }
         )
+        fit = {"correlation": [0.8, 0.9], "double_couple": 0.7}
+        self.trials = pd.DataFrame({"event_id": "e0", "depth": [5e3, 6e3], **fit})
         if some:
             return
         self.catalog = self.shot_catalog = self.catalog.select([])
         self.swarm = self.swarm.select([])
         self.mechanisms = self.mechanisms.select([])
-        for name in ("picks", "times", "events", "planes", "detections", "curves"):
+        for name in (
+            "picks",
+            "times",
+            "events",
+            "planes",
+            "detections",
+            "curves",
+            "trials",
+        ):
             setattr(self, name, getattr(self, name).iloc[:0])
         self.no_picks = self.no_picks.replace(picks=self.no_picks.picks.iloc[:0])
         self.spectra = source.spectra(self.catalog, self.of_shots)
@@ -167,8 +177,8 @@ PROGRAMS = {
     "locate.catalog_differential_times": lambda g: locate.catalog_differential_times(
         g.catalog
     ),
-    "hash.focal_mechanisms": lambda g: hash.focal_mechanisms(
-        g.catalog, g.stations, g.model
+    "hash.focal_mechanisms": lambda g: (
+        hash.focal_mechanisms(g.catalog, g.stations, g.model).catalog
     ),
     "taup.travel_times": lambda g: taup.travel_times(g.catalog, g.stations),
     "catalog.decluster": lambda g: catalog.decluster(
@@ -186,10 +196,10 @@ PROGRAMS = {
     "detect.scan": lambda g: detect.scan(g.records, g.detectors),
     "detect.associate": lambda g: detect.associate(
         g.detections, g.swarm_catalog
-    ).events.query("is_new"),
+    ).catalog.events.query("is_new"),
     "detect.associate, no events": lambda g: detect.associate(
         g.detections, g.swarm
-    ).events.query("is_new"),
+    ).catalog.events.query("is_new"),
     "pick.trigger": lambda g: pick.trigger(g.of_shots),
     "pick.baer": lambda g: pick.baer(g.of_shots),
     "pick.filterpicker": lambda g: pick.filterpicker(g.of_shots),
@@ -229,8 +239,10 @@ PROGRAMS = {
     "source.peak_ground_motion": lambda g: source.peak_ground_motion(g.of_shots),
     "source.horizontal_peaks": lambda g: source.horizontal_peaks(g.of_shots),
     "source.wood_anderson": lambda g: source.wood_anderson(g.of_shots),
-    "source.local_magnitudes": lambda g: source.local_magnitudes(
-        g.shot_catalog, g.shots.inventory, g.displacement
+    "source.local_magnitudes": lambda g: (
+        source.local_magnitudes(
+            g.shot_catalog, g.shots.inventory, g.displacement
+        ).catalog
     ),
     "waveform.trim_to": lambda g: wf.trim_to(
         g.of_shots, g.shots.catalog.picks, pre=1.0, post=2.0
@@ -255,6 +267,7 @@ PROGRAMS = {
     "viz.dispersion, image": lambda g: drawn(viz.dispersion, g.image),
     "viz.stereonet": lambda g: drawn(viz.stereonet, g.mechanisms),
     "viz.stereonet, planes": lambda g: drawn(viz.stereonet, g.planes),
+    "viz.source_depth": lambda g: drawn(viz.source_depth, g.trials),
     "viz.spectra": lambda g: drawn(viz.spectra, g.spectra),
     "viz.dispersion, no records": lambda g: drawn(viz.dispersion, g.no_image),
 }

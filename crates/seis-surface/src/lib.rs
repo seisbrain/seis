@@ -178,7 +178,7 @@ impl Model<'_> {
         let rule = "must be 0 or between 0.001 and 1000000";
         each("velocity_model.vs", vs, rule, |v| usable(v) || *v == 0.0)?;
         let error = |name: &str, i: usize, rule: &str, got: f64| {
-            CheckError::value(format!("velocity_model.{name}"), rule)
+            CheckError::new(format!("velocity_model.{name}"), rule)
                 .at(i)
                 .got(got)
         };
@@ -274,7 +274,7 @@ impl Problem {
         let depth: f64 = layers.iter().map(|l| l.d).sum();
         if params.spherical && depth > flatten::RADIUS - 100.0 {
             let rule = "must end at least 100 km above the centre of a spherical earth";
-            return Err(CheckError::value("velocity_model", rule));
+            return Err(CheckError::new("velocity_model", rule));
         }
         let flattening = params
             .spherical
@@ -293,7 +293,7 @@ impl Problem {
             let c = halfspace.b;
             let at = Point { c, omega };
             let n: f64 = solid.iter().map(|l| half_waves(&at, l.b, l.d)).sum();
-            let error = |rule| Err(CheckError::value("periods", rule).at(i).got(period));
+            let error = |rule| Err(CheckError::new("periods", rule).at(i).got(period));
             let radians = omega * thickness / slowest;
             if n > MAX_HALF_WAVES || radians.is_nan() || radians > MAX_RADIANS {
                 return error("is too short for the thickness of the model");

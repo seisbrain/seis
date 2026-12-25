@@ -25,7 +25,7 @@ from seis import examples
 
 ex = examples.load()
 located = hypo.locate(ex.catalog, ex.inventory, ex.model).catalog
-cat = hash.focal_mechanisms(located, ex.inventory, ex.model)
+cat = hash.focal_mechanisms(located, ex.inventory, ex.model).catalog
 fm = cat.focal_mechanisms.query("preferred").iloc[0]
 print(f"strike {fm.strike_1:.0f}, dip {fm.dip_1:.0f}, rake {fm.rake_1:.0f}")
 print(fm.comments[0])
@@ -131,7 +131,7 @@ def misfit(catalog):
     """The mean share of the polarities that don't fit."""
     found = hash.focal_mechanisms(
         catalog, ex.inventory, ex.model, max_azimuthal_gap=180, max_takeoff_gap=90
-    )
+    ).catalog
     return found.focal_mechanisms.query("preferred")["misfit"].mean()
 
 
@@ -157,7 +157,7 @@ source.kagan_angle(fms["strike_1"], fms["dip_1"], fms["rake_1"], 30.0, 60.0, 90.
 It pairs the values by their order, not by the event. To compare two runs, merge them on `event_id` first, which leaves out the events that only one of them solved. Here with other random trials:
 
 ```{python}
-again = hash.focal_mechanisms(located, ex.inventory, ex.model, seed=1)
+again = hash.focal_mechanisms(located, ex.inventory, ex.model, seed=1).catalog
 both = fms.merge(
     again.focal_mechanisms.query("preferred"), on="event_id", suffixes=("_a", "_b")
 )
@@ -211,14 +211,14 @@ os.chdir("data/hash")
 ```{python}
 import seis.io as sio
 
-northridge = sio.read_events("north1.phase")
+northridge = sio.read_events("north1.phase", "hash.fpfit_phase")
 reversals = hash.io.read_reversals("scsn.reverse")  # by station and date
 fixed = hash.io.apply_reversals(northridge.picks, northridge.origins, reversals)
 print((fixed["polarity"] != northridge.picks["polarity"]).sum(), "polarities reversed")
 
 mechanisms = hash.focal_mechanisms(
     northridge.replace(picks=fixed), settings={"prob_max": 0.25}  # as example1.inp
-)
+).catalog
 fm = mechanisms.focal_mechanisms.query("preferred").iloc[0]
 print(fm.event_id, f"{fm.strike_1:.0f}/{fm.dip_1:.0f}/{fm.rake_1:.0f}", "quality", fm.quality)
 ```

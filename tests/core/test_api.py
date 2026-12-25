@@ -130,6 +130,7 @@ PROGRAMS = {
     "seis.viz.records": (None, {}),
     "seis.viz.response": (None, {}),
     "seis.viz.section": (None, {}),
+    "seis.viz.source_depth": (None, {}),
     "seis.viz.spectra": (None, {}),
     "seis.viz.stereonet": (None, {}),
     "seis.waveform.cluster": ("xcorr.CLUSTER_DEFAULTS", {}),
@@ -189,6 +190,7 @@ INPUTS = {
     "time": "of the source, the origin time",
     "time_max": "the last time",
     "time_min": "the first time",
+    "trials": "the table of seis.source.isola.moment_tensors()",
     "velocities": "a list of those of the waves (m/s)",
     "velocity_model": "a table or a file",
     "waveforms": "anything seis.spool() reads",
@@ -329,10 +331,8 @@ OPTIONS = {
     "qp": "quality factor of P waves",
     "qs": "quality factor of S waves",
     "quantity": "displacement, velocity or acceleration",
-    "quiet": "level of the noise, which is subtracted",
     "radiation": "average radiation pattern of a phase",
     "radius_constant": "k of the source radius k β / fc",
-    "ratio": "factor of the long-term average",
     "reading_error": "error of the pick times, for the uncertainties (s)",
     "receiver_depth": "depth of the receiver (m)",
     "receiver_depths": "those of the receivers (m)",
@@ -484,6 +484,7 @@ def test_several_results_have_names():
         kind = vars(inspect.getmodule(function)).get(result)
         if hasattr(kind, "_fields"):
             named.add(path)
+            assert "catalog" not in kind._fields[1:], f"{path}: the catalog comes first"
             text = inspect.getdoc(function)
             entries = re.search(r"\nReturns\n-+\n(.*?)(\n\n\S|\Z)", text, re.S)
             assert kind._fields == tuple(re.findall(r"^(\w+) : ", entries[1], re.M))

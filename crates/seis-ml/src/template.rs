@@ -50,7 +50,7 @@ pub fn template(name: &str) -> Result<&'static [u8]> {
 }
 
 /// Whether an initializer has no values (a weight slot of a template).
-pub(crate) fn is_empty(t: &pb::TensorProto) -> bool {
+fn is_empty(t: &pb::TensorProto) -> bool {
     t.raw_data.is_empty()
         && t.float_data.is_empty()
         && t.int32_data.is_empty()
@@ -179,27 +179,11 @@ fn nodes(g: &pb::GraphProto, out: &mut Vec<(String, Vec<String>)>) {
     }
 }
 
-/// The operator types of a model, its subgraphs included, each once.
-pub fn operators(model: &[u8]) -> Result<Vec<String>> {
-    let m = decode(model)?;
-    let mut all = Vec::new();
-    nodes(graph(&m)?, &mut all);
-    let mut ops: Vec<String> = all.into_iter().map(|(op, _)| op).collect();
-    ops.sort();
-    ops.dedup();
-    Ok(ops)
-}
-
 /// Refuses a graph that tract would run differently from the original: an
 /// ONNX ``LSTM`` with an ``activations`` attribute, which tract ignores
 /// (it always applies sigmoid and tanh). Gates other than those must be
 /// written out, as the ``Scan`` templates do.
-pub fn check_supported(model: &[u8]) -> Result<()> {
-    check_supported_proto(&decode(model)?)
-}
-
-/// [`check_supported`] of a decoded model.
-pub(crate) fn check_supported_proto(m: &pb::ModelProto) -> Result<()> {
+pub(crate) fn check_supported(m: &pb::ModelProto) -> Result<()> {
     let mut all = Vec::new();
     nodes(graph(m)?, &mut all);
     if all
@@ -289,9 +273,9 @@ pub(crate) mod tests {
         for (name, bytes) in TEMPLATES {
             let s = slots(bytes).unwrap();
             assert!(s.len() > 50, "{name}: {} slots", s.len());
-            check_supported(bytes).unwrap();
-            // Every float weight is a slot: the template carries no values.
             let m = decode(bytes).unwrap();
+            check_supported(&m).unwrap();
+            // Every float weight is a slot: the template carries no values.
             for t in &m.graph.as_ref().unwrap().initializer {
                 let big = t.dims.iter().product::<i64>() > 4;
                 assert!(
@@ -309,22 +293,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// Risk 1 of the spike: the conservative EQTransformer must stay on the
-    /// ``Scan`` graph with hard-sigmoid gates; an ``LSTM`` node would run
-    /// with sigmoid gates in tract.
-    #[test]
-    fn conservative_eqtransformer_uses_scan_with_hard_sigmoid() {
-        let ops = operators(template("eqtransformer_conservative").unwrap()).unwrap();
-        assert!(ops.iter().any(|o| o == "Scan"));
-        assert!(ops.iter().any(|o| o == "HardSigmoid"));
-        assert!(!ops.iter().any(|o| o == "LSTM"));
-        let ops = operators(template("eqtransformer_nonconservative").unwrap()).unwrap();
-        assert!(ops.iter().any(|o| o == "Scan"));
-        assert!(!ops.iter().any(|o| o == "HardSigmoid"));
-        let ops = operators(template("eqtransformer").unwrap()).unwrap();
-        assert!(!ops.iter().any(|o| o == "Scan"));
-    }
-
     #[test]
     fn refuses_lstm_activations() {
         let mut m = decode(template("eqtransformer").unwrap()).unwrap();
@@ -334,9 +302,6 @@ pub(crate) mod tests {
             name: "activations".into(),
             ..Default::default()
         });
-        let e = check_supported(&m.encode_to_vec()).unwrap_err();
-        assert!(e.to_string().contains("tract ignores"));
-        // and so is the network loaded from it
         let e = crate::TractNetwork::from_proto(&m).unwrap_err();
         assert!(e.to_string().contains("tract ignores"), "{e}");
     }
@@ -383,6 +348,5 @@ pub(crate) mod tests {
         assert!(text(as_weights(&short)).contains("does not hold"));
         assert!(fill(b"\x01\x02", &[]).is_err());
         assert!(slots(&pb::ModelProto::default().encode_to_vec()).is_err());
-        assert!(operators(b"junk").is_err());
     }
 }

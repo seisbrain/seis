@@ -10,17 +10,22 @@ import numpy as np
 import pandas as pd
 import pytest
 from io_helpers import (
-    HAS_HDF5,
     differential_times,
     model_1d,
     model_3d,
+    needs_hdf5,
     needs_zarr,
     same_bits,
     stations,
     time_grid,
 )
 from obspy import read_inventory
-from shared import assert_same_grids, assert_same_layers, layers_dataset
+from shared import (
+    assert_same_grids,
+    assert_same_layers,
+    grids_dataset,
+    layers_dataset,
+)
 
 import seis
 import seis.io as sio
@@ -33,7 +38,7 @@ from seis.core.tables import to_tables
 from seis.core.velocity import check_velocity_grid
 from seis.io import _netcdf, _source, _table
 
-COMPRESSED = ["", ".gz", ".bz2", ".xz", *([".zst"] if _source._zstd() else [])]
+COMPRESSED = ["", ".gz", ".bz2", ".xz", ".zst"]
 
 
 # ----------------------------------------------------------------- tables
@@ -118,14 +123,16 @@ def test_csv_reads_every_column_as_text():
 
 
 def test_csv_with_spaces_after_the_commas():
-    """They count neither in the header, by which the file is known, nor in codes, and
-    a field of spaces is empty."""
+    """They count neither in the header nor in codes, and a field of spaces is
+    empty."""
     header = "network, station, latitude, longitude, elevation, depth"
-    table = sio.read_stations(text=f"{header}\nXX, 001, 35 ,-117, , \n")
+    table = sio.read_stations(
+        text=f"{header}\nXX, 001, 35 ,-117, , \n", file_format="csv"
+    )
     assert table["station"].tolist() == ["001"]
     numbers = table[["latitude", "longitude", "elevation", "depth"]]
     np.testing.assert_array_equal(numbers, [[35.0, -117.0, np.nan, 0.0]])
-    model = sio.read_velocity_model(text="depth, vp, vs\n0, 5000, 3000 \n")
+    model = sio.read_velocity_model(b"depth, vp, vs\n0, 5000, 3000 \n", "csv")
     assert model.values.tolist() == [[0.0, 5000.0, 3000.0]]
 
 
@@ -142,7 +149,7 @@ def test_table_kind_errors(tmp_path):
         sio.write_velocity_model(model_3d(), tmp_path / "m.csv")
     with pytest.raises(ValueError, match=r"no vs: give vp_vs_ratio"):
         sio.read_velocity_model(text="depth,vp\n0,5000\n", file_format="csv")
-    p_only = sio.read_velocity_model(text="depth,vp\n0,5000\n", vp_vs_ratio=2.0)
+    p_only = sio.read_velocity_model(b"depth,vp\n0,5000\n", "csv", vp_vs_ratio=2.0)
     assert p_only.values.tolist() == [[0.0, 5000.0, 2500.0]]
     with pytest.raises(
         ValueError, match="<text>: velocity_model: there is no column vp"
@@ -169,27 +176,32 @@ def test_table_kind_errors(tmp_path):
 # ------------------------------------------------------- NetCDF and zarr
 
 
-def _engines():
-    engines = ["scipy"]
-    if _netcdf._installed("h5netcdf", "h5py"):
-        engines.append("h5netcdf")
-    return engines
+def test_3d_velocity_models_of_netcdf3_are_read(tmp_path):
+    """Without the optional packages: a file, its bytes, and a compressed one."""
+    path, packed = tmp_path / "model.nc", tmp_path / "model.nc.gz"
+    grids_dataset(model_3d()).to_netcdf(path, engine="scipy")
+    data = path.read_bytes()
+    assert data.startswith(b"CDF")
+    packed.write_bytes(gzip.compress(data))
+    for source in (path, data, packed):
+        assert_same_grids(sio.read_velocity_model(source), model_3d())
 
 
-@pytest.mark.parametrize("engine", _engines())
-def test_3d_velocity_model_netcdf_round_trip(tmp_path, engine):
+@needs_hdf5
+def test_3d_velocity_model_netcdf_round_trip(tmp_path):
     path = tmp_path / "model.nc"
-    grids, attrs = _netcdf._named(model_3d(), "velocity_model")
-    _netcdf.write_netcdf(grids, path, attrs=attrs, engine=engine)
+    sio.write_velocity_model(model_3d(), path)
     got = sio.read_velocity_model(path)
     assert_same_grids(got, model_3d())
     assert check_velocity_grid(got) is got
     # from bytes and from compressed files
     data = path.read_bytes()
-    assert data.startswith(b"CDF" if engine == "scipy" else b"\x89HDF")
+    assert data.startswith(b"\x89HDF")
     assert_same_grids(sio.read_velocity_model(data), model_3d())
     (tmp_path / "m.nc.gz").write_bytes(gzip.compress(data))
     assert_same_grids(sio.read_velocity_model(tmp_path / "m.nc.gz"), model_3d())
+    with pytest.raises(IsADirectoryError):
+        sio.write_velocity_model(model_3d(), tmp_path, "netcdf")
 
 
 @needs_zarr
@@ -203,10 +215,11 @@ def test_3d_velocity_model_zarr_round_trip(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == ["model.zarr"]
 
 
-@pytest.mark.parametrize("fmt", ["nc", "zarr"])
+@pytest.mark.parametrize(
+    "fmt",
+    [pytest.param("nc", marks=needs_hdf5), pytest.param("zarr", marks=needs_zarr)],
+)
 def test_grid_round_trip_keeps_every_bit(tmp_path, fmt):
-    if fmt == "zarr" and not _netcdf._installed("zarr"):
-        pytest.skip("needs seis[io] (zarr)")
     path = tmp_path / f"t.{fmt}"
     sio.write_grid(time_grid(), path)
     assert_same_grids(sio.read_grid(path), [time_grid()])
@@ -234,6 +247,7 @@ def test_grid_round_trip_keeps_every_bit(tmp_path, fmt):
         sio.write_grid([times, times], tmp_path / f"c.{fmt}")
 
 
+@needs_hdf5
 def test_grids_that_xarray_reads(tmp_path):
     """The files are xarray's, in the layout they always had: the attrs of
     all grids are the file's too, and each states its spacing."""
@@ -277,6 +291,8 @@ def test_a_zarr_store_is_a_directory():
 
 def test_missing_extras_name_the_extra(tmp_path, monkeypatch):
     monkeypatch.setattr(_netcdf, "_installed", lambda *m: False)
+    with pytest.raises(ImportError, match=r"^writing NetCDF needs .*seis\[io\]"):
+        sio.write_grid(time_grid(), tmp_path / "g.nc")
     with pytest.raises(ImportError, match=r"seis\[io\]"):
         sio.read_grid(b"\x89HDF\r\n\x1a\n" + bytes(100))
     with pytest.raises(ImportError, match=r"seis\[io\]"):
@@ -297,7 +313,7 @@ def test_nonlinloc_grid_round_trip(tmp_path):
     for path in (root, root.with_name("layer.P.mod.hdr"), str(root) + ".buf"):
         [got] = sio.read_grid(path)
         assert same_bits(got.data, model.data)
-    [got] = sio.read_grid(root, file_format="NLLOC_GRID")
+    [got] = sio.read_grid(root, file_format="NONLINLOC.GRID")
     assert same_bits(got.data, model.data)
     assert sio.detect_format(root, "grid") == "nonlinloc.grid"
     # the phase that the name says, or that of the call
@@ -486,6 +502,7 @@ def test_parquet_with_bad_pandas_metadata_is_a_value_error():
         sio.read_stations(buf.getvalue(), "parquet")
 
 
+@needs_hdf5
 def test_velocity_models_are_checked(tmp_path):
     vp, vs = model_3d()
 
@@ -498,9 +515,8 @@ def test_velocity_models_are_checked(tmp_path):
     files = [
         (write("t.nc", *[vp] * 3), "named by their attr quantity"),
         (write("p.nc", vp.update_attrs(projection=None)), "need one projection"),
+        (write("f.nc", vp.select(depth=(0, 0), samples=True)), "no nodes"),
     ]
-    if HAS_HDF5:  # (NetCDF 3 has no axis without samples)
-        files.append((write("f.nc", vp.select(depth=(0, 0), samples=True)), "no nodes"))
     for path, match in files:
         match = f"{path.name}: not a 3D velocity model: .*{match}"
         with pytest.raises(ValueError, match=match):

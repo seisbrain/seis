@@ -136,30 +136,12 @@ def test_model_inputs(tmp_path):
     assert p_time(str(csv)) == p_time(CRUST)
     with pytest.raises(TypeError, match="velocity_model"):
         p_time(42)
-    with pytest.raises(ValueError, match="TauP takes spherically"):
-        p_time(_grid_path(tmp_path))
 
 
 def _bundled(name):
     from pathlib import Path
 
     return Path(__file__).resolve().parents[2] / "crates" / "seis-taup" / "data" / name
-
-
-def _grid_path(tmp_path):
-    from seis.core.proj import Projection
-
-    model = velocity.velocity_grid(
-        np.full((2, 2, 2), 5000.0),
-        np.full((2, 2, 2), 3000.0),
-        x=[0.0, 1000.0],
-        y=[0.0, 1000.0],
-        depth=[0.0, 1000.0],
-        projection=Projection.from_trans("AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"),
-    )
-    path = tmp_path / "grid.nc"
-    sio.write_velocity_model(model, path)
-    return path
 
 
 def test_layered_model(monkeypatch):

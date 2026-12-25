@@ -22,10 +22,6 @@ use crate::group::Span;
 use crate::resample;
 use crate::spec::{Bandpass, ModelSpec};
 
-/// numpy's type number of float64 (``np.dtype("float64").num``), the data
-/// type of a trace after ObsPy filters or resamples it.
-pub const FLOAT64: i32 = 12;
-
 /// A trace id: network, station, location and channel codes.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TraceId {
@@ -83,11 +79,6 @@ pub struct Trace<'a> {
     pub sampling_rate: f64,
     /// The samples as float64.
     pub data: Cow<'a, [f64]>,
-    /// numpy's type number of the original data type (only equality and
-    /// [`FLOAT64`] matter: ObsPy merges traces of one type only).
-    pub dtype: i32,
-    /// ``stats.calib``.
-    pub calib: f64,
 }
 
 impl<'a> Trace<'a> {
@@ -118,8 +109,6 @@ impl<'a> Trace<'a> {
 pub struct Notes {
     /// A band-pass at or above Nyquist became a high-pass (ObsPy warns).
     pub became_highpass: bool,
-    /// Resampling left one sample of a trace that would have had none.
-    pub one_sample: bool,
     /// Overlapping traces that disagree were dropped: each id, and for how long
     /// (ns) it is missing.
     pub mismatching_records: Vec<(String, i64)>,
@@ -136,7 +125,6 @@ impl Notes {
     /// Adds what was noticed of other instruments.
     pub(crate) fn add(&mut self, other: Notes) {
         self.became_highpass |= other.became_highpass;
-        self.one_sample |= other.one_sample;
         self.mismatching_records.extend(other.mismatching_records);
         self.short_fragments |= other.short_fragments;
         self.both_horizontals.extend(other.both_horizontals);
@@ -196,26 +184,11 @@ pub fn by_id(traces: &[Span], ids: &[TraceId]) -> Result<Vec<Vec<usize>>> {
 /// The misalignment threshold of ``merge(-1)`` (ObsPy's default).
 pub(crate) const MISALIGNMENT: f64 = 0.01;
 
-/// Whether two traces of one id may be joined (``Trace.__add__`` raises
-/// ``TypeError`` otherwise): what differs, if anything.
-#[allow(clippy::float_cmp)]
-fn differs(a: &Trace<'_>, b: &Trace<'_>) -> Option<&'static str> {
-    // ObsPy compares with != (a NaN calibration never matches).
-    if a.sampling_rate != b.sampling_rate {
-        Some("sampling rate")
-    } else if a.dtype != b.dtype {
-        Some("data type")
-    } else if a.calib != b.calib {
-        Some("calibration factor")
-    } else {
-        None
-    }
-}
-
-/// The error of two traces of `id` that touch but differ.
-pub(crate) fn unlike(id: &TraceId, what: &str) -> MlError {
+/// The error of two traces of `id` that touch at two sampling rates
+/// (``Trace.__add__`` raises a ``TypeError``).
+pub(crate) fn unlike(id: &TraceId) -> MlError {
     MlError::input(format!(
-        "traces of {} touch but differ in {what}: ObsPy's merge(-1), which SeisBench runs, fails on them",
+        "traces of {} touch but differ in sampling rate: ObsPy's merge(-1), which SeisBench runs, fails on them",
         id.dotted()
     ))
 }
@@ -223,9 +196,9 @@ pub(crate) fn unlike(id: &TraceId, what: &str) -> MlError {
 /// ObsPy's ``Stream._cleanup()`` (``merge(-1)``): empty traces are dropped,
 /// the traces sorted by id, start and end, and the traces of one id that
 /// are adjacent or overlap with equal samples joined. ObsPy 1.5.2 means to
-/// do nothing when traces of one id differ in sampling rate, data type or
-/// calibration, but its check never fires: it goes on, and fails where two
-/// such traces would be joined; so does this.
+/// do nothing when traces of one id differ in sampling rate, but its check
+/// never fires: it goes on, and fails where two such traces would be joined;
+/// so does this. (ObsPy does so for another data type or calibration too.)
 pub fn cleanup<'a>(traces: Vec<Trace<'a>>, ids: &[TraceId]) -> Result<Vec<Trace<'a>>> {
     let traces: Vec<Trace<'a>> = traces.into_iter().filter(|t| !t.data.is_empty()).collect();
     let spans: Vec<Span> = traces.iter().map(Trace::span).collect();
@@ -272,8 +245,8 @@ fn join<'a>(traces: Vec<Trace<'a>>, ids: &[TraceId]) -> Result<Vec<Trace<'a>>> {
             out.push(std::mem::replace(&mut cur, trace));
             continue;
         }
-        if let Some(what) = differs(&cur, &trace) {
-            return Err(unlike(&ids[cur.id], what));
+        if cur.sampling_rate != trace.sampling_rate {
+            return Err(unlike(&ids[cur.id]));
         }
         if let Some(at) = takes_over(&cur.span(), &trace.span())? {
             let data = cur.data.to_mut();
@@ -311,7 +284,6 @@ pub(crate) fn bandpass(t: &mut Trace<'_>, spec: &ModelSpec) -> Result<bool> {
         return Ok(false);
     };
     filter.run(t.data.to_mut());
-    t.dtype = FLOAT64;
     Ok(filter.is_highpass())
 }
 
@@ -336,14 +308,9 @@ pub(crate) fn check_bandpass(traces: &[Span], spec: &ModelSpec) -> Result<bool> 
 /// ``annotate_stream_validate``: the model's band-pass on every trace (ObsPy's
 /// ``Stream.filter``), cut to [`resample::whole`] before, then each trace
 /// resampled to the model's rate.
-pub fn preprocess(
-    traces: &mut [Trace<'_>],
-    spec: &ModelSpec,
-    zerophase_resample: bool,
-    notes: &mut Notes,
-) -> Result<()> {
+pub fn preprocess(traces: &mut [Trace<'_>], spec: &ModelSpec, notes: &mut Notes) -> Result<()> {
     let target = spec.sampling_rate;
-    let results: Vec<Result<(bool, bool)>> = traces
+    let results: Vec<Result<bool>> = traces
         .par_iter_mut()
         .enumerate()
         .map(|(i, t)| {
@@ -354,23 +321,17 @@ pub fn preprocess(
                 Cow::Owned(x) => x.truncate(n),
             }
             let highpass = bandpass(t, spec).map_err(of_trace)?;
-            let mut one = false;
             if let Some(r) =
-                resample::resample(&t.data, t.sampling_rate, target, zerophase_resample)
-                    .map_err(of_trace)?
+                resample::resample(&t.data, t.sampling_rate, target).map_err(of_trace)?
             {
-                one = r.one_sample;
                 t.data = Cow::Owned(r.data);
                 t.sampling_rate = r.sampling_rate;
-                t.dtype = FLOAT64;
             }
-            Ok((highpass, one))
+            Ok(highpass)
         })
         .collect();
-    for r in results {
-        let (highpass, one) = r?;
-        notes.became_highpass |= highpass;
-        notes.one_sample |= one;
+    for highpass in results {
+        notes.became_highpass |= highpass?;
     }
     if let Some(t) = traces.iter().find(|t| t.sampling_rate != target) {
         // Resampling always gives the target rate; kept as SeisBench's check.
@@ -483,8 +444,6 @@ mod tests {
             start,
             sampling_rate: 1.0,
             data: Cow::Owned(data),
-            dtype: FLOAT64,
-            calib: 1.0,
         }
     }
 
@@ -650,7 +609,7 @@ mod tests {
         let traces: Vec<Trace<'_>> = (0..64)
             .flat_map(|i| {
                 let mut b = tr(i, 3 * S, vec![1.0; 3]);
-                b.dtype = 11;
+                b.sampling_rate = 2.0;
                 [tr(i, 0, vec![1.0; 3]), b]
             })
             .collect();
@@ -721,30 +680,16 @@ mod tests {
         let out = cleanup(t, &ids).unwrap();
         assert_eq!(out.len(), 2);
         assert_eq!(out[1].data.len(), 15);
-        // Touching traces of different data types fail, as in ObsPy.
-        let mut int = tr(0, 10 * S, vec![1.0; 10]);
-        int.dtype = 7;
-        let e = cleanup(vec![tr(0, 0, vec![1.0; 10]), int], &ids).unwrap_err();
-        assert!(e.to_string().contains("data type"), "{e}");
-        // Equal overlap of unlike calibration also fails.
-        let mut cal = tr(0, 5 * S, vec![1.0; 10]);
-        cal.calib = 2.0;
-        let e = cleanup(vec![tr(0, 0, vec![1.0; 10]), cal.clone()], &ids).unwrap_err();
-        assert!(e.to_string().contains("calibration"), "{e}");
         // Overlap with other samples: kept apart.
-        cal.data = Cow::Owned(vec![3.0; 10]);
-        assert_eq!(
-            cleanup(vec![tr(0, 0, vec![1.0; 10]), cal], &ids)
-                .unwrap()
-                .len(),
-            2
-        );
+        fast.start = 5 * S;
+        let t = vec![tr(0, 0, vec![3.0; 10]), fast.clone()];
+        assert_eq!(cleanup(t, &ids).unwrap().len(), 2);
+        fast.start = 0;
         // A slightly misaligned trace of another rate is moved onto the grid
         // of the first trace's interval.
         let t = vec![fast, tr(0, 5 * S + 5_000_000, vec![1.0; 3])];
         let e = cleanup(t, &ids).unwrap_err();
         assert!(e.to_string().contains("sampling rate"), "{e}");
-        assert_eq!(differs(&tr(0, 0, vec![]), &tr(0, 0, vec![])), None);
     }
 
     #[test]
@@ -790,16 +735,15 @@ mod tests {
         let mut notes = Notes::default();
         let mut t = vec![tr(0, 0, vec![0.0; 300]), tr(0, 0, vec![1.0; 300])];
         t[0].sampling_rate = 200.0;
-        t[0].dtype = 7;
         t[1].sampling_rate = 50.0;
-        preprocess(&mut t, &spec, true, &mut notes).unwrap();
-        assert_eq!((t[0].data.len(), t[0].dtype), (150, FLOAT64));
+        preprocess(&mut t, &spec, &mut notes).unwrap();
+        assert_eq!(t[0].data.len(), 150);
         assert_eq!(t[1].data.len(), 600);
         // 45 Hz is above the 25 Hz Nyquist of the 50 Hz trace.
         assert!(notes.became_highpass);
         let mut bad = vec![tr(0, 0, vec![1.0; 10])];
         bad[0].sampling_rate = 1.5;
-        let e = preprocess(&mut bad, &spec, true, &mut notes).unwrap_err();
+        let e = preprocess(&mut bad, &spec, &mut notes).unwrap_err();
         assert!(e.to_string().contains("trace 0"), "{e}");
     }
 }

@@ -77,22 +77,6 @@ impl GridValues<'_> {
             GridValues::F64(a) => a.to_owned(),
         }
     }
-
-    /// The values in C order as one slice, if `f32` and contiguous.
-    pub fn as_slice_f32(&self) -> Option<&[f32]> {
-        match self {
-            GridValues::F32(a) => a.as_slice(),
-            GridValues::F64(_) => None,
-        }
-    }
-
-    /// The values in C order as one slice, if `f64` and contiguous.
-    pub fn as_slice_f64(&self) -> Option<&[f64]> {
-        match self {
-            GridValues::F64(a) => a.as_slice(),
-            GridValues::F32(_) => None,
-        }
-    }
 }
 
 /// Grid values read into memory.
@@ -127,12 +111,6 @@ mod tests {
         assert_eq!(v32.get([1, 2, 3]), 3.0);
         assert_eq!(v32.to_f64(), a64);
         assert_eq!(v64.to_f64(), a64);
-        assert_eq!(v64.as_slice_f64().unwrap().len(), 24);
-        assert_eq!(v32.as_slice_f32().unwrap()[23], 3.0);
-        assert!(v64.as_slice_f32().is_none() && v32.as_slice_f64().is_none());
-        // strided views have no slice
-        let t = a64.view().reversed_axes();
-        assert!(GridValues::from(t).as_slice_f64().is_none());
         assert_eq!(GridData::F32(a32.clone()).view().shape(), [2, 3, 4]);
         assert_eq!(GridData::F64(a64.clone()).view().get([0, 0, 1]), 0.5);
         assert!(check_alloc([1 << 20, 1 << 20, 1], MAX_GRID_NODES, "x").is_err());

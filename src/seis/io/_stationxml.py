@@ -1,11 +1,12 @@
 """
 FDSN StationXML, read into an inventory and written by Rust (an ObsPy inventory by
-ObsPy). ObsPy reads and writes its other inventory formats (``SC3ML``,
-``STATIONTXT``, ...) where ``file_format`` names one.
+ObsPy). ObsPy reads its other inventory formats (``SC3ML``, ``STATIONTXT``, ...)
+where ``file_format`` names one.
 """
 
 from __future__ import annotations
 
+import io
 import time
 from collections.abc import Iterable
 from typing import Any
@@ -17,7 +18,8 @@ from seis.core import _warn
 from seis.core._checks import floats, require_columns
 from seis.core._keys import is_inventory
 from seis.core.stations import CHANNEL_COLUMNS, _channel_rows, channel_table
-from seis.core.times import ExactTime, text_ns
+from seis.core.times import ExactTime
+from seis.io import _obspy
 from seis.io._format import Format
 from seis.io._source import Source, text_arrays, write_bytes
 from seis.warnings import MissingStationWarning
@@ -96,39 +98,18 @@ def _epoch(row) -> tuple[int | None, int | None]:
     )
 
 
-def _write_inventory(stations, path, format: str) -> None:
-    """Write ``stations`` (an Inventory or a station table) with ObsPy's
-    ``format`` writer to ``path`` (atomically) or a binary file object."""
-    from seis.inventory import Inventory
-    from seis.io._obspy import obspy_bytes
-
-    if not is_inventory(stations):
-        if not isinstance(stations, Inventory):
-            stations = Inventory.from_table(stations)
-        stations = stations.to_obspy()
-    write_bytes(path, obspy_bytes(stations, format, "stations"))
-
-
-def parse_document(data: bytes):
-    """The document `seis._seis.stationxml.parse` reads, with its times."""
-    doc = _sx.parse(data)
-    doc.resolve_times([text_ns(t) for t in doc.time_texts()])
-    return doc
-
-
 def read_document(src: Source):
-    """`parse_document()` of a file, or None if ObsPy must read it, for what
-    the reader does not support (an error if ObsPy is not installed). One
-    warning names the channels that are not read."""
-    from seis.io._obspy import require
-
+    """The document of a file (`seis._seis.stationxml.parse`), or None if ObsPy
+    must read it, for what the reader does not support (an error if ObsPy is not
+    installed). One warning names the channels that are not read, and one the
+    dates that are none."""
     data = src.data()
     try:
-        doc = parse_document(data)
+        doc = _sx.parse(data)
     except ValueError as e:
         if not str(e).startswith("unsupported StationXML"):
             raise ValueError(f"{src.name}: {e}") from None
-        require(f"{src.name}: {e}")
+        _obspy.require(f"{src.name}: {e}")
         return None
     _warn.warn_events(
         MissingStationWarning,
@@ -136,15 +117,15 @@ def read_document(src: Source):
         [f"{sta}.{loc or ''}.{code}" for loc, code, sta in doc.dropped()],
         noun="channel(s)",
     )
+    _warn.not_allowed(doc.noted())
     return doc
 
 
 def document_frames(doc) -> dict[str, pd.DataFrame]:
     """The ``networks``, ``stations`` and ``channels`` of a document
-    (`seis._seis.stationxml.parse`, its times resolved), a row for each by its
-    index in the document: the codes, ``network_row`` and ``station_row`` (the
-    rows of the network and station it is in), the coordinates and dates
-    (objects; None: open)."""
+    (`seis._seis.stationxml.parse`), a row for each by its index in the document:
+    the codes, ``network_row`` and ``station_row`` (the rows of the network and
+    station it is in), the coordinates and dates (objects; None: open)."""
     columns = doc.columns()
 
     def frame(kind: str, **names: str) -> pd.DataFrame:
@@ -197,7 +178,6 @@ def document_table(frames: dict[str, pd.DataFrame], kept: tuple | None = None):
 def _read(src: Source, kind: str):
     """The inventory of a file: ObsPy's of one that seis's reader leaves to it."""
     from seis.inventory._inventory import Inventory, _Contents
-    from seis.io import _obspy
 
     doc = read_document(src)
     if doc is None:
@@ -211,15 +191,15 @@ def _write(stations, dest, kind: str) -> None:
     if isinstance(stations, Inventory):
         stations.write(dest)
     elif is_inventory(stations):
-        _write_inventory(stations, dest, "STATIONXML")
+        buffer = io.BytesIO()
+        stations.write(buffer, "STATIONXML")
+        write_bytes(dest, buffer.getvalue())
     else:
         write_bytes(dest, _document(stations))
 
 
-def _sniff(src: Source, kind: str | None) -> bool:
-    from seis.io._obspy import xml_root
-
-    return xml_root(src) == "fdsnstationxml"
+def _sniff(src: Source) -> bool:
+    return _obspy.xml_root(src) == "fdsnstationxml"
 
 
 _FORMATS = (

@@ -332,7 +332,7 @@ fn direction(a: TakeOff) -> [f64; 3] {
 /// differences) at interior nodes at least 3 cells from the source:
 /// (median, 99th percentile, max).
 fn angle_errors(c: &Case, packed: &Array3<f32>) -> (f64, f64, f64) {
-    let a = AngleValues::Packed(packed.view());
+    let a = AngleValues(packed.view());
     let s = c.shape;
     let mut errs = Vec::new();
     for i in 1..s[0] - 1 {

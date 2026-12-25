@@ -32,35 +32,6 @@ use pyo3::prelude::*;
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-/// mimalloc reserves address space for its arenas 1 GiB at a time. Under an
-/// address-space limit (``RLIMIT_AS``: ``ulimit -v``, a batch system's
-/// ``h_vmem``) the reservation counts against the limit and leaves seis's
-/// pool (`common::pool`) little room, so there arenas are reserved 64 MiB at
-/// a time (mimalloc doubles the size every 8 arenas). Called before the
-/// module allocates anything.
-#[cfg(target_os = "linux")]
-fn limit_arena_reserve() {
-    use std::ffi::{c_int, c_long};
-    unsafe extern "C" {
-        fn mi_option_set(option: c_int, value: c_long);
-    }
-    /// `mi_option_arena_reserve` of `mi_option_e` in mimalloc.h (3.3).
-    const ARENA_RESERVE: c_int = 23;
-    /// KiB.
-    const RESERVE: c_long = 64 << 10;
-    let mut limit = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
-    };
-    // SAFETY: getrlimit writes only the struct it is given.
-    let found = unsafe { libc::getrlimit(libc::RLIMIT_AS, &raw mut limit) } == 0;
-    if found && limit.rlim_cur != libc::RLIM_INFINITY {
-        // SAFETY: sets one option of the mimalloc linked into this library;
-        // it allocates nothing.
-        unsafe { mi_option_set(ARENA_RESERVE, RESERVE) };
-    }
-}
-
 /// Gives the memory of freed blocks back to the system at once, for work
 /// that goes by the memory that is free: what each thread freed would
 /// otherwise count as used for a while.
@@ -124,8 +95,6 @@ fn add_submodule(
 
 #[pymodule]
 fn _seis(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    #[cfg(target_os = "linux")]
-    limit_arena_reserve();
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     add_submodule(m, "catalog", catalog::register)?;
     add_submodule(m, "common", common::register)?;

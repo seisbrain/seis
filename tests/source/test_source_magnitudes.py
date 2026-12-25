@@ -100,7 +100,7 @@ def test_one_station_has_no_ml_uncertainty():
     d = dataset()
     wa = source.wood_anderson(d.stream.select(station="S001"))
     with pytest.warns(MissingWaveformWarning):
-        cat = source.local_magnitudes(d.catalog, d.inventory, wa)
+        cat = source.local_magnitudes(d.catalog, d.inventory, wa).catalog
     m = T.to_tables(cat).magnitudes
     assert (m.station_count == 1).all() and m.magnitude.notna().all()
     errors = m[[c for c in m if "uncertainty" in c or "confidence" in c]]
@@ -129,7 +129,7 @@ def test_noise_has_no_local_magnitude():
         return source.wood_anderson(out)
 
     def ml(wa, **kw):
-        cat = source.local_magnitudes(d.catalog, d.inventory, wa, **kw)
+        cat = source.local_magnitudes(d.catalog, d.inventory, wa, **kw).catalog
         return T.to_tables(cat).magnitudes
 
     codes = [f"S00{k}" for k in range(8)]
@@ -173,7 +173,7 @@ def test_the_first_record_that_holds_the_window_is_measured():
         with pytest.warns(FitFailedWarning):
             out = source.local_magnitudes(
                 tables.replace(picks=p), d.inventory, Stream(records), min_snr=0.0
-            )
+            ).catalog
         assert out.amplitudes.generic_amplitude.iloc[-1] == pytest.approx(peak)
 
 
@@ -185,7 +185,7 @@ def test_the_snr_of_each_channel_is_in_its_amplitude(tmp_path):
     def amplitudes(min_snr, waveforms=wa):
         cat = source.local_magnitudes(
             d.catalog, d.inventory, waveforms, min_snr=min_snr
-        )
+        ).catalog
         return cat, T.to_tables(cat).amplitudes
 
     cat, table = amplitudes(2.0)
@@ -227,7 +227,9 @@ def test_the_noise_ends_at_the_origin_time_without_a_p_pick():
         for tr in out:  # which start 20 s before the origin
             tr.data = rng.normal(0.0, 1e-9, len(tr.data))
             tr.trim(tr.stats.starttime + 20.0 - before_origin)
-        cat = source.local_magnitudes(s_only, d.inventory, source.wood_anderson(out))
+        cat = source.local_magnitudes(
+            s_only, d.inventory, source.wood_anderson(out)
+        ).catalog
         return T.to_tables(cat).magnitudes
 
     with warnings.catch_warnings():
@@ -240,7 +242,7 @@ def test_the_noise_ends_at_the_origin_time_without_a_p_pick():
 def test_local_magnitudes_of_the_synthetic_catalog():
     d = dataset()
     wa = source.wood_anderson(d.stream)
-    cat = source.local_magnitudes(d.catalog, d.inventory, wa)
+    cat = source.local_magnitudes(d.catalog, d.inventory, wa).catalog
     tables = T.to_tables(cat)
     amps = tables.amplitudes
     assert len(amps) == 2 * 8 * 2  # N and E at each station
@@ -297,7 +299,7 @@ def test_local_magnitudes_options_and_failures():
             n_iqr=np.inf,
             pre=0.0,
             window_length=5.0,
-        )
+        ).catalog
     assert all(m.station_count == 7 for ev in cat for m in ev.magnitudes)
     # A record that ends with the S pick has no window.
     tables = T.to_tables(d.catalog)
@@ -307,18 +309,18 @@ def test_local_magnitudes_options_and_failures():
         inside = s.time.between(tr.stats.starttime.datetime, tr.stats.endtime.datetime)
         tr.trim(endtime=UTCDateTime(s.time[inside].iloc[0]) + 0.1)
     with pytest.warns(MissingWaveformWarning, match="without a magnitude.*S000"):
-        cat = source.local_magnitudes(d.catalog, d.inventory, cut, n_iqr=np.inf)
+        cat = source.local_magnitudes(d.catalog, d.inventory, cut, n_iqr=np.inf).catalog
     assert all(m.station_count == 7 for ev in cat for m in ev.magnitudes)
     # Without horizontal channels no event gets an ML.
     with pytest.warns(FitFailedWarning):
         vertical = wa.select(channel="HHZ")
-        out = source.local_magnitudes(d.catalog, d.inventory, vertical)
+        out = source.local_magnitudes(d.catalog, d.inventory, vertical).catalog
     assert not sum(len(ev.magnitudes) for ev in out)
     # The input (a catalog or tables) is not changed.
     tables = T.to_tables(d.catalog)
     frames = copy.deepcopy(tables.as_dict())
     before = to_catalog(d.catalog)
-    out = source.local_magnitudes(tables, d.inventory, wa)
+    out = source.local_magnitudes(tables, d.inventory, wa).catalog
     assert out is not tables and len(out.magnitudes) > len(tables.magnitudes)
     for name, df in tables.as_dict().items():
         pd.testing.assert_frame_equal(df, frames[name])
@@ -341,7 +343,7 @@ def test_local_magnitudes_use_the_p_pick_without_s():
     picks = tables.picks[tables.picks.phase_hint == "P"]
     tables = tables.replace(picks=picks)
     wa = source.wood_anderson(d.stream)
-    out = source.local_magnitudes(tables, d.inventory, wa)
+    out = source.local_magnitudes(tables, d.inventory, wa).catalog
     amps = out.amplitudes
     assert len(amps) == 32
     assert set(amps.pick_id) <= set(picks.resource_id)
@@ -510,7 +512,7 @@ def test_records_without_samples_hide_no_others():
         return source.spectra(d.catalog, stream).data
 
     def amplitudes(stream):
-        out = source.local_magnitudes(d.catalog, d.inventory, stream)
+        out = source.local_magnitudes(d.catalog, d.inventory, stream).catalog
         return T.to_tables(out).amplitudes["generic_amplitude"].to_numpy()
 
     for measure, stream in (

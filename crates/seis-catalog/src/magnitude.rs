@@ -267,7 +267,7 @@ fn continuous(offsets: &[f64]) -> Option<(f64, f64)> {
 fn undetermined(n: usize, what: &str) -> CheckError {
     let equal = if n < 2 { "" } else { " equal ones" };
     let rule = format!("must have at least 2 different {what}, got {n}{equal}");
-    CheckError::value("magnitudes", rule)
+    CheckError::new("magnitudes", rule)
 }
 
 /// The b-value and the a-value of the magnitudes at or above

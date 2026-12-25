@@ -62,7 +62,9 @@ def samples(waveforms) -> pd.DataFrame:
 def magnitudes(waveforms) -> pd.DataFrame:
     """The amplitudes, with the magnitude of their event."""
     d = dataset()
-    out = T.to_tables(source.local_magnitudes(d.catalog, d.inventory, waveforms))
+    out = T.to_tables(
+        source.local_magnitudes(d.catalog, d.inventory, waveforms).catalog
+    )
     assert len(out.amplitudes) and len(out.magnitudes)
     mag = out.magnitudes.set_index("event_id")["magnitude"]
     amplitudes = out.amplitudes.drop(columns=NEW, errors="ignore")

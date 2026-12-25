@@ -185,7 +185,7 @@ Each instrument (`HH`, `HN`) is picked by itself, and `channel` holds its code, 
 picks = pick.model_pick(waveforms.select(channel="HH*"), "phasenet")
 ```
 
-With the picks of all, no program counts a station twice. Octo takes the earliest of a station's picks of a phase that fits an event, and REAL that of the larger `probability`. Programs that take a catalog use the first one listed and count the others in a `DuplicatePickWarning` ([Check your picks](check_picks.qmd)).
+With the picks of all, no program counts a station twice. Octo takes the earliest of a station's picks of a phase that fits an event, and REAL that of the larger `probability`. Programs that take a catalog use the first one listed ([Check your picks](check_picks.qmd)).
 
 A hydrophone beside a seismometer (`HDH`) is another instrument: a model that reads both needs it under the seismometer's code, as `HHH`.
 
@@ -199,6 +199,8 @@ import seisbench.models as sbm
 model = sbm.PhaseNet.from_pretrained("original")
 same = pick.model_pick(data.waveforms, model, p_threshold=0.1, s_threshold=0.1)
 ```
+
+What seis has no setting for is set on the object: `model.default_args["batch_size"] = 1024`.
 
 SeisBench reads all waveforms at once, resamples them to the model's `sampling_rate` and filters them only where its weights define a filter (`model.filter_args`). Without a threshold of its own a model has SeisBench's: 0.3 for `PhaseNet`, 0.1 for `EQTransformer`. A model that gives polarities, such as EQTransformer-Polarity, fills the column `polarity`.
 

@@ -8,7 +8,7 @@
 include!("../../support/bytes.rs");
 include!("../../support/special.rs");
 
-use ndarray::{Array3, ArrayView3};
+use ndarray::{Array2, ArrayView2};
 use seis_ml::spec::{AnnotateParams, Bandpass, ModelSpec, Norm, NormAxes, Stacking};
 use seis_ml::stream::TraceId;
 use seis_ml::{Network, Result};
@@ -121,19 +121,16 @@ impl Bytes<'_> {
             },
             strict: self.bool(),
             flexible_horizontal_components: self.bool(),
-            zerophase_resample: self.bool(),
-            batch_size: self.below(5),
         }
     }
 }
 
 /// ``y = x^2 / (1 + x^2)`` of input channel ``k % channels`` for class
-/// ``k``: a network of any shape, run one window at a time or in batches.
+/// ``k``: a network of any shape.
 pub struct Fake {
     pub channels: usize,
     pub samples: usize,
     pub classes: usize,
-    pub parallel: bool,
 }
 
 impl Network for Fake {
@@ -146,17 +143,13 @@ impl Network for Fake {
     fn classes(&self) -> usize {
         self.classes
     }
-    fn run(&self, x: ArrayView3<'_, f32>) -> Result<Array3<f32>> {
-        let (b, _, n) = x.dim();
-        Ok(Array3::from_shape_fn((b, self.classes, n), |(i, k, j)| {
-            let v = x[[i, k % self.channels, j]];
-            v * v / (1.0 + v * v)
-        }))
-    }
-    fn parallel(&self) -> bool {
-        self.parallel
-    }
-    fn batch_size(&self) -> usize {
-        2
+    fn run(&self, x: ArrayView2<'_, f32>) -> Result<Array2<f32>> {
+        Ok(Array2::from_shape_fn(
+            (self.classes, x.ncols()),
+            |(k, j)| {
+                let v = x[[k % self.channels, j]];
+                v * v / (1.0 + v * v)
+            },
+        ))
     }
 }

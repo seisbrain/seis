@@ -106,7 +106,7 @@ def calls(draw):
     kw = {
         "max_lag": draw(st.one_of(st.floats(0.0, 0.3), st.just(-1.0))),
         "linkage": draw(st.sampled_from(["single", "complete", "average", "weighted"])),
-        "min_cc": draw(st.floats(-0.99, 1.0)),
+        "min_cc": draw(st.floats(0.0, 1.0)),
     }
     return traces, rates, starts, kw
 

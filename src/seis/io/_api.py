@@ -106,7 +106,7 @@ def read_stations(path=None, file_format=None, *, text=None) -> pd.DataFrame:
     file_format : str, optional
         ``csv``, ``parquet``, ``stationxml``, another of `formats()` or one of
         ObsPy's inventory formats (``"STATIONTXT"``). By default the extension
-        says it, else the content.
+        says it, else the first bytes of XML and Parquet.
     text : str, optional
         Literal text to read instead of ``path``.
 
@@ -139,10 +139,9 @@ def read_events(path=None, file_format=None, *, text=None) -> EventTables:
     """
     Read events as event tables, which every program takes as its catalog.
 
-    Events without an origin are kept. For an ObsPy or pydantic catalog,
-    convert the tables with `seis.core.to_catalog()` or
-    `seis.core.to_pydantic()`. A CSV or Parquet file is one table, of picks if it
-    has a column ``station``, else of events (`seis.core.to_tables()`).
+    Events without an origin are kept. For an ObsPy catalog, convert the tables
+    with `seis.core.to_catalog()`. A CSV or Parquet file is one table, of picks if
+    it has a column ``station``, else of events (`seis.core.to_tables()`).
 
     Parameters
     ----------
@@ -150,7 +149,8 @@ def read_events(path=None, file_format=None, *, text=None) -> EventTables:
         A path, ``bytes`` or a file object (compressed or not).
     file_format : str, optional
         ``quakeml``, ``csv``, another of `formats()` or one of ObsPy's event formats
-        (``"NORDIC"``). By default the extension says it, else the content.
+        (``"NORDIC"``). By default the extension says it, else the first bytes of XML
+        and Parquet.
     text : str, optional
         Literal text to read instead of ``path``.
 
@@ -187,8 +187,8 @@ def read_differential_times(path=None, file_format=None, *, text=None) -> pd.Dat
     path : str, os.PathLike, bytes or file object, optional
         A path, ``bytes`` or a file object (compressed or not).
     file_format : str, optional
-        ``csv`` or ``parquet``. By default the extension says it, else the
-        content.
+        ``csv`` or ``parquet``. By default the extension says it, else the first
+        bytes of Parquet.
     text : str, optional
         Literal text to read instead of ``path``.
 
@@ -235,7 +235,7 @@ def read_velocity_model(
         model grids need a path: ``<root>``, or either grid's file or root.
     file_format : str, optional
         The format's name (`formats()`). By default the extension says it,
-        else the content.
+        else the first bytes of Parquet and NetCDF.
     text : str, optional
         Literal text to read instead of ``path``.
     vp_vs_ratio : float, optional
@@ -319,7 +319,8 @@ def read_grid(path, file_format=None, *, phase: str | None = None) -> Spool:
         The file; for ``nonlinloc.grid``, either file or the root.
     file_format : str, optional
         ``nonlinloc.grid`` (``<root>.hdr`` and ``<root>.buf``), ``netcdf`` or
-        ``zarr``. By default the extension says it, else the content.
+        ``zarr``. By default the extension says it, else the header, the first
+        bytes or the files of the store.
     phase : str, optional
         The phase of the travel times of ``nonlinloc.grid``, for a file whose
         name doesn't say it (``<model>.<phase>.<station>.time``).
@@ -346,8 +347,9 @@ def detect_format(path=None, kind: str | None = None, *, text=None) -> str:
     """
     Name the format of a source, detected as the readers detect it.
 
-    Detection is by the file extension, then by the content. Content left to
-    ObsPy is not named here (the readers try ObsPy after this fails).
+    Detection is by the file extension, then by the first bytes, which XML, Parquet
+    and NetCDF have of their own (a zarr store and a NonLinLoc grid have files).
+    What is left to ObsPy is not named here (the readers try ObsPy after this fails).
 
     Parameters
     ----------
@@ -367,7 +369,7 @@ def detect_format(path=None, kind: str | None = None, *, text=None) -> str:
     Raises
     ------
     FormatError
-        If no format, or several, are recognized.
+        If no format is recognized.
     ValueError
         If ``kind`` is none of these.
 
@@ -376,7 +378,7 @@ def detect_format(path=None, kind: str | None = None, *, text=None) -> str:
     ```python
     import seis.io as sio
 
-    sio.detect_format(b"network,station,latitude,longitude,elevation\\n")
+    sio.detect_format("events.csv.gz")
     # 'csv'
     ```
     """
@@ -389,7 +391,7 @@ def detect_format(path=None, kind: str | None = None, *, text=None) -> str:
 
 def write_stations(stations, path, file_format=None) -> None:
     """
-    Write stations as a table, StationXML or an ObsPy inventory format.
+    Write stations as a table or StationXML.
 
     StationXML of a table has its networks, stations and channels with their
     coordinates and epochs, and what its columns ``azimuth`` and ``dip``
@@ -404,9 +406,10 @@ def write_stations(stations, path, file_format=None) -> None:
         A path, written atomically (compressed by a ``.gz``, ``.bz2``,
         ``.xz`` or ``.zst`` suffix for text formats), or a binary file object.
     file_format : str, optional
-        ``csv``, ``parquet`` (both the channel table), ``stationxml`` or one of
-        ObsPy's inventory formats (``"STATIONTXT"``). By default the extension
-        of ``path`` says it.
+        ``csv``, ``parquet`` (both the channel table) or ``stationxml``. By
+        default the extension of ``path`` says it. ObsPy writes other formats:
+        ``write(path, "STATIONTXT")`` of an ObsPy inventory
+        (`seis.Inventory.to_obspy()` gives one).
 
     Raises
     ------
@@ -423,7 +426,7 @@ def write_stations(stations, path, file_format=None) -> None:
 
 def write_events(catalog, path, file_format=None) -> None:
     """
-    Write events as QuakeML or an ObsPy event format.
+    Write events as QuakeML.
 
     Parameters
     ----------
@@ -433,8 +436,8 @@ def write_events(catalog, path, file_format=None) -> None:
         A path, written atomically (compressed by a ``.gz``, ``.bz2``,
         ``.xz`` or ``.zst`` suffix), or a binary file object.
     file_format : str, optional
-        ``quakeml`` or one of ObsPy's event formats (``"NORDIC"``). By default
-        the extension of ``path`` says it.
+        ``quakeml``. By default the extension of ``path`` says it. ObsPy writes
+        other formats: ``seis.core.to_catalog(catalog).write(path, "NORDIC")``.
 
     Raises
     ------

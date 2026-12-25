@@ -135,7 +135,6 @@ user_guide:
   # programs.py: end
   - section: Reference
     contents:
-      - cli.qmd
       - citations.qmd
 
 # The navbar reads User Guide, About, Case Studies, Development, Benchmarks,
@@ -325,24 +324,6 @@ reference:
         - surface.pick_dispersion
         - surface.invert_dispersion
         - surface.SETTINGS
-    - title: Simulations
-      desc: Waves in a vertical section through layered ground, by spectral elements (SPECFEM2D).
-      contents:
-        - simulate.specfem2d.section
-        - simulate.specfem2d.body
-        - simulate.specfem2d.mesh
-        - simulate.specfem2d.source
-        - simulate.specfem2d.cable
-        - simulate.specfem2d.grid
-        - simulate.specfem2d.requirements
-        - simulate.specfem2d.simulate
-        - simulate.specfem2d.Section
-        - simulate.specfem2d.Body
-        - simulate.specfem2d.Mesh
-        - simulate.specfem2d.Source
-        - simulate.specfem2d.Cable
-        - simulate.specfem2d.Grid
-        - simulate.specfem2d.SETTINGS
     - title: Picking
       desc: Triggers, pickers and polarities on patches, spools, files and ObsPy streams.
       contents:
@@ -566,7 +547,7 @@ reference:
         - catalog.fit_etas
         - catalog.simulate_etas
         - catalog.SETTINGS
-    - title: Green's functions
+    - title: Synthetics
       desc: Stores of Green's functions, synthetic seismograms from them, and the whole-space engine.
       contents:
         - greens.Store
@@ -590,6 +571,24 @@ reference:
       contents:
         - greens.hspec96.compute
         - greens.hspec96.SETTINGS
+    - subtitle: SPECFEM2D
+      desc: Waves in a vertical section through layered ground, by spectral elements.
+      contents:
+        - simulate.specfem2d.section
+        - simulate.specfem2d.body
+        - simulate.specfem2d.mesh
+        - simulate.specfem2d.source
+        - simulate.specfem2d.cable
+        - simulate.specfem2d.grid
+        - simulate.specfem2d.requirements
+        - simulate.specfem2d.simulate
+        - simulate.specfem2d.Section
+        - simulate.specfem2d.Body
+        - simulate.specfem2d.Mesh
+        - simulate.specfem2d.Source
+        - simulate.specfem2d.Cable
+        - simulate.specfem2d.Grid
+        - simulate.specfem2d.SETTINGS
     - title: Shared tables and models
       desc: Event and station tables, velocity models and differential times shared by every program.
       contents:
@@ -602,7 +601,6 @@ reference:
         - core.to_tables
         - core.concat_tables
         - core.to_catalog
-        - core.to_pydantic
         - core.channel_table
         - core.select.phase_picks
         - core.select.first_picks
@@ -642,7 +640,7 @@ reference:
       contents:
         - test.test
     - title: Pictures
-      desc: Maps and depth sections, records with picks, magnitude-frequency plots, dispersion, instrument responses, stereonets of mechanisms and stresses, and spectra with their fits, with matplotlib (the extra seis[viz]).
+      desc: Maps and depth sections, records with picks, magnitude-frequency plots, dispersion, instrument responses, stereonets of mechanisms and stresses, the trial depths of moment tensors, and spectra with their fits, with matplotlib (the extra seis[viz]).
       contents:
         - viz.map_events
         - viz.section
@@ -651,6 +649,7 @@ reference:
         - viz.dispersion
         - viz.response
         - viz.stereonet
+        - viz.source_depth
         - viz.spectra
     - title: Citations
       desc: What to cite for the seis functions, classes and modules a project uses.
@@ -686,7 +685,6 @@ reference:
       contents:
         - exceptions.SeisError
         - exceptions.FormatError
-        - exceptions.MissingOriginTimeError
         - exceptions.GreensStoreError
         - exceptions.ProgramNotFoundError
         - exceptions.ProgramError

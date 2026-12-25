@@ -62,7 +62,7 @@ pub fn check(config: &Config, model: &CrustModel) -> Result<(), HypoError> {
     let top = model.p.min_depth();
     if config.trial_depth < top {
         let rule = format!("must not be above the model top ({} m)", in_m(top));
-        let e = CheckError::value("trial_depth", rule);
+        let e = CheckError::new("trial_depth", rule);
         return Err(e.got(in_m(config.trial_depth)).into());
     }
     Ok(())

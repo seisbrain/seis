@@ -50,7 +50,7 @@ MODELS = MappingProxyType({"phasenet": "original", "eqtransformer": "original"})
 _USER_AGENT = "seis"
 _TIMEOUT = 60.0
 _CHUNK = 1 << 16
-#: Larger than any picker's weights (bytes), as `seis.pick._pt` reads them.
+#: Larger than any picker's weights (bytes).
 _MAX_DOWNLOAD = 16 << 20
 
 
@@ -109,20 +109,6 @@ def _read(path: Path) -> bytes:
     return data
 
 
-class _Redirects(urllib.request.HTTPRedirectHandler):
-    """Redirects followed without reading their bodies, which urllib would
-    read whole, whatever their size."""
-
-    def http_error_302(self, req, fp, code, msg, headers):
-        fp.close()
-        return super().http_error_302(req, fp, code, msg, headers)
-
-    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
-
-
-_OPENER = urllib.request.build_opener(_Redirects)
-
-
 def _cached(directory: Path, entry: dict[str, Any]) -> bool:
     return all((directory / name).is_file() for name, _ in entry["files"].values())
 
@@ -132,7 +118,7 @@ def _download(url: str, dest: Path, sha256: str) -> None:
     atomically, only if its SHA-256 is `sha256`."""
     request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
     data = bytearray()
-    with _OPENER.open(request, timeout=_TIMEOUT) as response:
+    with urllib.request.urlopen(request, timeout=_TIMEOUT) as response:
         while block := response.read(_CHUNK):
             data += block
             if len(data) > _MAX_DOWNLOAD:

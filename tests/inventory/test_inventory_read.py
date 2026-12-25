@@ -44,7 +44,7 @@ from stationxml_helpers import (
 
 import seis
 from seis.io import _obspy
-from seis.warnings import MissingStationWarning
+from seis.warnings import AdjustedWarning, MissingStationWarning
 
 
 def test_obspys_files_are_there():
@@ -113,7 +113,7 @@ CASES = {
                     "S",
                     channel(start="2010-01-01T00:00:00.1234567")
                     + channel(start="garbage")
-                    + channel(start="2010-001T00:00:00", end="20120101"),
+                    + channel(start="2010-01-01T00:00:00+01:00", end=" 2012-01-01 "),
                 ),
             )
         ),
@@ -321,6 +321,20 @@ def test_dropped_channels_are_warned_of():
     assert inv.channels.empty and len(inv.stations) == 1
 
 
+def test_dates_that_are_none_are_warned_of():
+    sta = station("S", channel(start="2010-02-30", end="2010-001"))
+    data = document(network("A", sta.replace("2000-01-01T00:00:00", "soon")))
+    with pytest.warns(AdjustedWarning) as w:
+        inv = seis.read_inventory(data)
+    assert [str(x.message) for x in w] == [
+        "3 value(s) are not what the file format allows and are read as missing: "
+        "startDate 'soon' of S, startDate '2010-02-30' of S.00.HHZ, endDate "
+        "'2010-001' of S.00.HHZ"
+    ]
+    assert w[0].filename == __file__
+    assert inv.channels[["time_min", "time_max"]].isna().all(axis=None)
+
+
 # --------------------------------------------------------------------------
 # generated documents
 # --------------------------------------------------------------------------
@@ -337,7 +351,9 @@ DATES = st.one_of(
         min_value=datetime.datetime(1900, 1, 1),
         max_value=datetime.datetime(2100, 1, 1),
     ).map(lambda d: d.isoformat()),
-    st.sampled_from(["2010-01-01", "2010-001", "bad", "2010-01-01T00:00:00Z"]),
+    st.sampled_from(
+        ["2010-01-01", "bad", "2010-01-01T00:00:00Z", "2010-01-01T00:00:00+01:00"]
+    ),
 )
 # (Mostly valid, so that most documents are read in Rust.)
 BOUNDED = st.one_of(*[st.floats(-80, 80).map(repr)] * 3, NUMBERS)

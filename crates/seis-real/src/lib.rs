@@ -44,6 +44,7 @@ pub use model::{Model, Phase, Row, Table};
 
 use geo::{KM_PER_DEG, Point};
 use picks::{MAXTIME, Pick, StationPicks};
+pub(crate) use seis_core::stats::median;
 
 /// A station: position (degrees), elevation (km, up) and the network and
 /// station codes REAL compares picks by (legacy mode) and writes.
@@ -239,22 +240,6 @@ impl Ctx<'_> {
         } else {
             t
         }
-    }
-}
-
-/// The median of `values` (the mean of the middle two for an even count);
-/// NaN for none.
-pub(crate) fn median(values: &[f64]) -> f64 {
-    let n = values.len();
-    if n == 0 {
-        return f64::NAN;
-    }
-    let mut v = values.to_vec();
-    v.sort_by(f64::total_cmp);
-    if n % 2 == 1 {
-        v[n.div_ceil(2) - 1]
-    } else {
-        (v[n / 2] + v[n / 2 - 1]) / 2.0
     }
 }
 
@@ -615,9 +600,6 @@ mod tests {
 
     #[test]
     fn statistics() {
-        assert!(median(&[]).is_nan());
-        assert_eq!(median(&[3.0, 1.0, 2.0]), 2.0);
-        assert_eq!(median(&[4.0, 1.0, 2.0, 3.0]), 2.5);
         assert_eq!(spread(&[1.0, 3.0], 2.0), 2.0f64.sqrt());
         assert_eq!(gap(&[10.0, 100.0, 200.0]), 170.0);
         assert_eq!(gap(&[]), -100.0);

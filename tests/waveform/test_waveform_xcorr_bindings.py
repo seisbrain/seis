@@ -78,11 +78,7 @@ def test_binding_errors():
         _xcorr.check_params(window=1)
     with pytest.raises(ValueError, match="pre: expected a number"):
         _xcorr.check_params(pre="x")
-    with pytest.raises(ValueError, match="combine: expected a str"):
-        _xcorr.check_params(combine=1)
-    with pytest.raises(ValueError, match="combine: must be one of"):
-        _xcorr.check_params(combine="max")
-    _xcorr.check_params(pre=None, combine="best")
+    _xcorr.check_params(pre=None, allow_negative=True)
     with pytest.raises(ValueError, match="trace_1: must be 1-D or 2-D"):
         _xcorr.measure([A, B], r, np.zeros((1, 1, 1), np.int64), I1, T2, I2)
     with pytest.raises(ValueError, match="trace_1"):
@@ -168,7 +164,6 @@ def calls(draw):
         "pre": draw(st.floats(0.0, 1.0)),
         "post": draw(st.floats(0.1, 1.0)),
         "max_lag": draw(st.floats(0.0, 0.3)),
-        "combine": draw(st.sampled_from(["mean", "best"])),
         "allow_negative": draw(st.booleans()),
     }
     if draw(st.booleans()):
@@ -232,8 +227,7 @@ i2 = 600.0 + rng.uniform(-1, 1, size=(n, 2))
 rates = np.full(32, 100.0)
 # (the second call's windows, 591 samples at 81 lags, take the FFT)
 out = [x.measure(traces, rates, t1, i1, t2, i2),
-       x.measure(traces, rates, t1, i1, t2, i2, pre=3.0, post=2.9, max_lag=0.4,
-                 combine="best")]
+       x.measure(traces, rates, t1, i1, t2, i2, pre=3.0, post=2.9, max_lag=0.4)]
 sys.stdout.buffer.write(pickle.dumps(out))
 """
 

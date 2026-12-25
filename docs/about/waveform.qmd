@@ -20,39 +20,9 @@ The equations below are those the Rust code computes. $\Delta t$ is the sample i
 
 ### Butterworth filters
 
-A filter of `pass_filter` of order $N$ (`corners`) starts from the analogue Butterworth low-pass prototype of unit cut-off, as SciPy's `iirfilter` designs it [@virtanen2020]:
+`pass_filter` designs its filters as SciPy's `iirfilter` does [@virtanen2020]: the analogue Butterworth low-pass prototype of order $N$ (`corners`) is moved to the corner frequencies, which are prewarped so that the digital filter has them where they are asked for, and the bilinear transform makes it digital. Band filters have order $2N$. A corner at or above the Nyquist frequency is refused.
 
-$$
-H_N(s) = \prod_{m=1}^{N} \frac{1}{s - p_m}, \qquad p_m = -\exp\left(\frac{i\pi\,(2m - N - 1)}{2N}\right), \qquad |H_N(i\Omega)|^2 = \frac{1}{1 + \Omega^{2N}},
-$$
-
-where $s$ is the Laplace variable, $p_m$ the poles (on the left half of the unit circle) and $\Omega$ the angular frequency relative to the cut-off.
-
-Each corner frequency is prewarped, so that the digital filter has its corner where it is asked for:
-
-$$
-\Omega_c = \frac{2}{\Delta t}\tan(\pi f_c \Delta t),
-$$
-
-where $f_c$ is the corner (Hz, below the Nyquist frequency $f_s/2$) and $\Omega_c$ the analogue corner (rad/s). The prototype becomes a low-pass by $s \to s/\Omega_c$, a high-pass by $s \to \Omega_c/s$, and a band-pass or band-stop between $f_1$ and $f_2$ by $s \to (s^2 + \Omega_0^2)/(B s)$ or $s \to B s/(s^2 + \Omega_0^2)$, with $\Omega_0 = \sqrt{\Omega_1 \Omega_2}$ and $B = \Omega_2 - \Omega_1$ (rad/s); band filters have order $2N$. The bilinear transform makes it digital:
-
-$$
-s = \frac{2}{\Delta t}\,\frac{z - 1}{z + 1},
-$$
-
-where $z$ is the variable of the z-transform (SciPy designs on frequencies relative to the Nyquist frequency, which gives the same filter). The poles and zeros are paired into second-order sections (SciPy's `zpk2sos`, nearest pairing), applied one after the other with zero initial state:
-
-$$
-y_k = b_0 x_k + b_1 x_{k-1} + b_2 x_{k-2} - a_1 y_{k-1} - a_2 y_{k-2},
-$$
-
-where $x_k$ and $y_k$ are a section's input and output samples and $b_0, b_1, b_2, a_1, a_2$ its coefficients. By default (`zerophase=True`) the sections run forwards over the record and then backwards, with both ends padded as SciPy's `sosfiltfilt` pads them, which cancels the phase and squares the magnitude:
-
-$$
-H_{\mathrm{zp}}(f) = |H(f)|^2,
-$$
-
-where $H(f)$ is the frequency response of the one-way filter: the order is doubled ($2N$, or $4N$ for band filters), and the response at each corner is $-6$ dB instead of $-3$ dB. A corner at or above the Nyquist frequency is refused.
+The poles and zeros are paired into second-order sections (SciPy's `zpk2sos`, nearest pairing), applied one after the other. By default (`zerophase=True`) the sections run forwards over the record and then backwards, which cancels the phase and squares the magnitude: the order is doubled ($2N$, or $4N$ for band filters), and the response at each corner is $-6$ dB instead of $-3$ dB. As in SciPy's `sosfiltfilt`, both ends are padded and each pass starts from a steady state. With `zerophase=False` the sections run forwards once, from zero initial state.
 
 ### Rotation
 
@@ -86,7 +56,7 @@ $$
 \tau = (\hat\ell + \delta)\,\Delta t + (t_1 - \hat t_1) - (t_2 - \hat t_2), \qquad \mathrm{dt}_{12} = (t_1 - t_{0,1}) - (t_2 - t_{0,2}) - \tau,
 $$
 
-where $\tau$ (s, `lag`) is the time to add to pick 2 to line it up with pick 1, $t_{0,k}$ the origin time of event $k$, and $\mathrm{dt}_{12}$ (s, `dt`) the travel time at event 1 minus the travel time at event 2 of the lined-up arrivals (HypoDD's `dt.cc`, GrowClust's `xcordata`), whatever the picks' errors and rounding. With `max_lag` below half a sample ($L = 0$) there is no search: $\tau$ is the picks' offset difference alone and `cc` is $C(0)$. Several components (`combine="mean"`) average their $C(\ell)$ before the peak is taken; with `allow_negative` the peak of $-C$ is taken when it is larger, and `cc` is negative. There is no threshold on the coefficient: every pair with a positive peak inside the search is returned, with the weight $c^2$; select on `cc` afterwards.
+where $\tau$ (s, `lag`) is the time to add to pick 2 to line it up with pick 1, $t_{0,k}$ the origin time of event $k$, and $\mathrm{dt}_{12}$ (s, `dt`) the travel time at event 1 minus the travel time at event 2 of the lined-up arrivals (HypoDD's `dt.cc`, GrowClust's `xcordata`), whatever the picks' errors and rounding. With `max_lag` below half a sample ($L = 0$) there is no search: $\tau$ is the picks' offset difference alone and `cc` is $C(0)$. Several components average their $C(\ell)$ before the peak is taken; with `allow_negative` the peak of $-C$ is taken when it is larger, and `cc` is negative. There is no threshold on the coefficient: every pair with a positive peak inside the search is returned, with the weight $c^2$; select on `cc` afterwards.
 
 ### Linkage
 
@@ -213,52 +183,7 @@ The classes are in `src/seis/_patch`: they add the dates of ObsPy's catalogs, co
 | Overlapping traces | the first listed that holds the whole window without a missing sample, else the first that holds the pick |
 | Self-match | two events' picks on one continuous trace, so close that the search would reach the first window's own samples, are not measured |
 
-On the synthetic example of the guide (picks off by 30 ms), the cross-correlation times recover the differential times of the exact picks far better than the noisy catalog times:
-
-```{python}
-#| code-fold: true
-#| code-summary: "Setup: synthetic waveforms and noisy picks (as in the guide)"
-import numpy as np
-import pandas as pd
-import seis
-import seis.waveform as wf
-from seis import examples, locate
-
-ex = examples.load()
-rng = np.random.default_rng(0)
-
-
-def wavelet(t, freq):
-    return np.exp(-((t * freq / 0.6) ** 2)) * np.cos(2 * np.pi * freq * t)
-
-
-records = []
-picks = ex.catalog.picks
-origins = ex.catalog.origins.set_index("event_id")["time"]
-for (event_id, sta), rows in picks.groupby(["event_id", "station"], sort=False):
-    start = origins[event_id] - pd.Timedelta(5, "s")
-    t = np.arange(4000) / 100.0
-    arrival = (rows.set_index("phase_hint")["time"] - start).dt.total_seconds()
-    data = 0.05 * rng.standard_normal((3, t.size))
-    for x, phase, freq in zip(data, "PSS", (5.0, 3.0, 3.0)):
-        x += wavelet(t - arrival[phase], freq)
-    records.append(seis.Patch.from_timeseries(
-        data, start=start, step=0.01, channel=[f"XX.{sta}..HH{c}" for c in "ZNE"]
-    ))
-filtered = seis.spool(records).pass_filter(time=(1.0, 15.0))
-error = pd.to_timedelta(rng.normal(0.0, 0.03, len(picks)), unit="s")  # 30 ms
-cat = ex.catalog.replace(picks=picks.assign(time=picks["time"] + error))
-```
-
-```{python}
-cc = wf.correlation_differential_times(cat, filtered)
-ct = locate.catalog_differential_times(cat)
-key = ["event_id_1", "event_id_2", "network", "station", "phase"]
-exact = locate.catalog_differential_times(ex.catalog)[[*key, "dt"]]  # noise-free picks
-both = exact.merge(ct, on=key, suffixes=("", "_ct")).merge(cc, on=key, suffixes=("", "_cc"))
-print(f"median error: catalog {(both.dt_ct - both.dt).abs().median() * 1e3:.1f} ms, "
-      f"cross-correlation {(both.dt_cc - both.dt).abs().median() * 1e3:.2f} ms")
-```
+On the synthetic example of the guide (picks off by 30 ms), the median error of the differential times falls from 30 ms for the catalog times to 0.5 ms.
 
 ### Clustering by similarity
 
@@ -277,62 +202,7 @@ print(f"median error: catalog {(both.dt_ct - both.dt).abs().median() * 1e3:.1f} 
 
 Detex rounds its lags to whole samples, breaks ties between equal coefficients at random, pads whole traces with zeros, aligns a station's channels together and trims the aligned waveforms to a common length; the full list of differences, with tests, is in [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-xcorr/PORTING.md). Detex itself was read, not run (it is Python 2-era code); the dendrogram is checked against SciPy and the pair lags against ObsPy (see Validation).
 
-On the synthetic example of the guide (P picks off by 40 ms), the picks miss the true arrivals by tens of milliseconds, and the clustering's reference times line them up to under one:
-
-```{python}
-#| code-fold: true
-#| code-summary: "Setup: twelve event traces at one station, with noisy P picks (as in the guide)"
-# Synthetic traces stand in for your own: two families of events (eight
-# and four), each P arrival 4 to 8 s into its trace, and P picks off by
-# 40 ms (standard deviation).
-import numpy as np
-import obspy
-import pandas as pd
-import seis
-import seis.waveform as wf
-
-rng = np.random.default_rng(1)
-t = np.arange(2000) / 100.0
-
-
-def event(x, freq, sign):
-    pulse = sign * np.exp(-((x * freq / 0.8) ** 2)) * np.sin(2 * np.pi * freq * x)
-    coda = np.exp(-np.clip(x, 0, None) / 1.5) * (x > 0) * np.sin(1.4 * np.pi * freq * x)
-    return pulse + 0.4 * coda
-
-
-st = obspy.Stream()
-rows, arrival_times = [], []
-for k in range(12):
-    start = obspy.UTCDateTime(2024, 1, 1) + 3600 * k
-    arrival = rng.uniform(4.0, 8.0)  # true P arrival, s after the trace start
-    freq, sign = (4.0, 1.0) if k < 8 else (7.0, -1.0)
-    data = event(t - arrival, freq, sign) + 0.05 * rng.standard_normal(t.size)
-    header = dict(network="XX", station="A", channel="HHZ", sampling_rate=100.0,
-                  starttime=start)
-    st += obspy.Trace(data, header=header)
-    arrival_times.append(start + arrival)
-    rows.append(dict(event_id=f"ev{k}", network="XX", station="A", channel="HHZ",
-                     phase_hint="P",
-                     time=pd.Timestamp((start + arrival + rng.normal(0, 0.04)).datetime)))
-picks = pd.DataFrame(rows)  # a pick table; a Catalog works too
-```
-
-```{python}
-filtered = seis.spool(st).pass_filter(time=(1.0, 15.0))
-windows = wf.trim_to(filtered, picks, pre=2.0, post=6.0)
-clusters = wf.cluster(windows, max_lag=0.2)
-arrived = np.array([at.ns for at in arrival_times], dtype="datetime64[ns]")
-at_picks = np.concatenate([w.get_array("reference_time") for w in windows])
-pick_err = (at_picks - arrived) / np.timedelta64(1, "s")
-traces = clusters.traces
-reference = (traces.reference_time.to_numpy() - arrived) / np.timedelta64(1, "s")
-for c in traces.cluster.unique():
-    k = traces.cluster == c
-    print(f"cluster {c}: arrivals spread {(pick_err[k] - pick_err[k].mean()).std() * 1e3:.0f} ms "
-          f"from the picks, {(reference[k] - reference[k].mean()).std() * 1e3:.2f} ms "
-          "from the reference times")
-```
+On the synthetic example of the guide (P picks off by 40 ms), the arrivals of a cluster spread by 29 to 35 ms around the picks and by under 0.5 ms around the reference times.
 
 ### Velocity changes (dv/v)
 

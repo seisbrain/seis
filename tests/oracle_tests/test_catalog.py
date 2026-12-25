@@ -75,14 +75,7 @@ from catalog_helpers import (
 )
 from scipy.stats import ks_2samp
 from seis._seis import catalog as binding
-from shared import (
-    BRUCES,
-    ETAS,
-    FAULT_IMAGING,
-    FAULTNVC,
-    SEISMOSTATS,
-    requires_reference,
-)
+from shared import requires_reference
 
 from seis import catalog
 from seis.core.times import epoch_seconds
@@ -119,7 +112,7 @@ def results():
     return list(zip(both, seismostats(both), strict=True))
 
 
-@requires_reference(SEISMOSTATS)
+@requires_reference("seismostats")
 def test_b_value(results):
     for case, other in results:
         m, bin_, b = case["magnitudes"], case["magnitude_bin"], other["b"]
@@ -134,7 +127,7 @@ def test_b_value(results):
         assert fit["a_value"] == pytest.approx(other["a"] - b * bin_ / 2, abs=1e-9)
 
 
-@requires_reference(SEISMOSTATS)
+@requires_reference("seismostats")
 def test_b_positive(results):
     for case, other in results:
         m, bin_, b = case["magnitudes"], case["magnitude_bin"], other["plus"]
@@ -153,7 +146,7 @@ def test_b_positive(results):
         )
 
 
-@requires_reference(SEISMOSTATS)
+@requires_reference("seismostats")
 def test_completeness_magnitude(results):
     compared = dict.fromkeys((0.01, 0.1, 0.2), 0)
     for case, other in results:
@@ -268,7 +261,7 @@ def in_a_window_of(table, larger, j: int) -> bool:
     )
 
 
-@requires_reference(BRUCES)
+@requires_reference("bruces")
 def test_windows_and_nearest_neighbors():
     n_compared = n_others = 0
     for seed in range(12):
@@ -369,7 +362,7 @@ def both(scale: float, n_samples: int, **keywords):
     return planes, *reference
 
 
-@requires_reference(FAULT_IMAGING)
+@requires_reference("hypo_fault_imaging")
 def test_planes_of_exact_events():
     exact = {"horizontal_uncertainty": 1e-3, "depth_uncertainty": 1e-3}
     planes, normals, fractions = both(0.0, 1, **exact)
@@ -379,7 +372,7 @@ def test_planes_of_exact_events():
     assert np.nanmax(away) < 0.02
 
 
-@requires_reference(FAULT_IMAGING)
+@requires_reference("hypo_fault_imaging")
 def test_planes_within_location_errors():
     planes, normals, fractions = both(1.0, 300)
     difference = np.abs(planes["plane_fraction"] - fractions)
@@ -436,7 +429,7 @@ def compare_with_faultnvc(events: pd.DataFrame, **parameters) -> tuple[int, int]
     return len(planes), same
 
 
-@requires_reference(FAULTNVC, FAULT_IMAGING)
+@requires_reference("faultnvc", "hypo_fault_imaging")
 def test_faults_of_st_leonard():
     """Its two faults, which fewer than 80 % of the trials find."""
     events = st_leonard(1.0)[1]["events"]
@@ -448,7 +441,7 @@ def test_faults_of_st_leonard():
         assert counts == (2, 1)
 
 
-@requires_reference(FAULTNVC)
+@requires_reference("faultnvc")
 def test_planes_that_events_lie_on():
     points = np.loadtxt(faultnvc_release() / "examples" / "sample1" / "points.txt")
     east, north, down = 1000.0 * points.T
@@ -513,7 +506,7 @@ def in_units_of_seis(fit: dict, days: float) -> dict:
     }
 
 
-@requires_reference(ETAS)
+@requires_reference("etas")
 def test_etas_fit():
     events, region = etas_example()
     start, end = pd.to_datetime(ETAS_WINDOW)
@@ -546,7 +539,7 @@ def test_etas_fit():
         np.testing.assert_allclose(ours, theirs[ours.index], rtol=1e-3, atol=1e-3)
 
 
-@requires_reference(ETAS)
+@requires_reference("etas")
 def test_etas_simulations():
     """The numbers of events of catalogs, and the times and distances of the
     aftershocks from their parents, by the size of the parent's zone (those of

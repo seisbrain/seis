@@ -11,7 +11,6 @@ import pytest
 from growclust_helpers import VPVS, heterogeneous_dataset, relative_error, with_arrays
 from shared import load
 
-import seis.io as sio
 from seis import Spool, examples
 from seis.core.grid import projection_of, station_label, travel_time
 from seis.core.proj import Projection
@@ -248,14 +247,11 @@ def test_no_station_inside_a_three_d_model():
         relocate(ex.catalog, ex.inventory, differential_times=dts, grids=elsewhere)
 
 
-def test_a_three_d_velocity_model_is_refused(tmp_path):
-    """A 3D velocity model, given or as a file, is refused before any work,
-    naming the grids that replace it."""
+def test_a_three_d_velocity_model_is_refused():
+    """A 3D velocity model is refused before any work, naming the grids that
+    replace it."""
     ex = load("synthetic3d")
     args, dts = (ex.catalog, ex.inventory), ex.differential_times.assign(cc=1.0)
-    path = tmp_path / "model.nc"
-    sio.write_velocity_model(ex.model, path)
     match = "GrowClust supports 1D velocity models only; .*travel_time_grids.*grids="
-    for model in (ex.model, path, str(path)):
-        with pytest.raises(ValueError, match=match):
-            relocate(*args, model, differential_times=dts.iloc[:0])
+    with pytest.raises(ValueError, match=match):
+        relocate(*args, ex.model, differential_times=dts.iloc[:0])

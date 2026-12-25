@@ -15,7 +15,6 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from seis._seis import ml as _ml
 from seis._seis.common import _data_address
-from seis._seis.common import _testing as testing
 from shared import run_with_threads
 
 from seis.test import assert_runs_on_seis_pool
@@ -52,8 +51,6 @@ SPEC = dict(
     stacking="avg",
     strict=False,
     flexible_horizontal_components=True,
-    zerophase_resample=True,
-    batch_size=8,
 )
 
 
@@ -69,8 +66,6 @@ def stream(n=6000, rate=100.0, seed=1, start=T0):
         trace_station=pa.array(["A"] * 3, pa.large_string()),
         trace_location=pa.array([""] * 3, pa.large_string()),
         trace_channel=pa.array(["HHZ", "HHN", "HHE"], pa.large_string()),
-        dtype=np.full(3, 12, dtype=np.int64),
-        calib=np.ones(3),
     )
 
 
@@ -140,23 +135,12 @@ def test_annotate_returns_columns_and_moved_arrays():
     assert out["short_fragments"] is False and out["both_horizontals"] == []
     # PhaseNet's softmax: the classes sum to one.
     np.testing.assert_allclose(sum(out["data"]), 1.0, atol=1e-5)
-    # The text columns are built in the release that runs the network.
-    before = testing._releases()
-    annotate()
-    assert testing._releases() - before == 1
 
 
 def address(a: np.ndarray) -> int:
     """The address of an array's first element, of any type
     (``_data_address`` takes float64, int64 and bool only)."""
     return a.__array_interface__["data"][0]
-
-
-def test_huge_batch_sizes_hold_only_the_windows_there_are():
-    out = annotate(batch_size=2**63 - 1)
-    np.testing.assert_array_equal(
-        np.concatenate(out["data"]), np.concatenate(annotate()["data"])
-    )
 
 
 @pytest.mark.parametrize("order", [[0, 1], [1, 0]])
@@ -176,11 +160,10 @@ def test_a_record_within_another_of_short_samples(order, longest):
             trace_station=["A"] * n,
             trace_location=[""] * n,
             trace_channel=["HHZ"] * n,
-            dtype=np.full(n, 12, dtype=np.int64),
         )
         spec = {**SPEC, "model_sampling_rate": 4e6}
         data = [traces[k] for k in which]
-        out = _ml.annotate(NET, data, calib=np.ones(n), **columns, **spec)
+        out = _ml.annotate(NET, data, **columns, **spec)
         found = _ml.pick(
             NET,
             lambda k, a, m, _: [
@@ -215,7 +198,7 @@ def test_inputs_are_not_copied():
     seen = out["_input_addresses"]
     for i, x in enumerate(args["traces"]):
         assert seen[f"traces[{i}]"] == _data_address(x)
-    for key in ("sampling_rate", "start", "dtype", "calib"):
+    for key in ("sampling_rate", "start"):
         assert seen[key] == _data_address(args[key]), key
     assert "trace_channel[0].data" in seen
     assert "_input_addresses" not in annotate()
@@ -243,16 +226,12 @@ def test_strided_traces_are_copied_and_give_the_same_annotations():
         (dict(stacking="mean"), "stacking"),
         (dict(component_order="ZZE"), "component_order"),
         (dict(in_samples=-1), "in_samples"),
-        (dict(batch_size=0), "batch_size"),
         (dict(blinding=(-1, 0)), "blinding"),
         (dict(overlap=3001.0), "overlap"),
         (dict(filter=(1.0, 45.0, -2, True)), "corners"),
         (dict(filter=(45.0, 1.0, 2, True)), "filter"),
         (dict(model_sampling_rate=0.0), "sampling_rate"),
         (dict(start=np.zeros(2, dtype=np.int64)), "start has 2"),
-        (dict(dtype=np.zeros(2, dtype=np.int64)), "dtype has 2"),
-        (dict(dtype=np.full(3, 2**40)), "type number"),
-        (dict(calib=np.ones(4)), "calib has 4"),
         (dict(sampling_rate=np.ones(2)), "sampling_rate has 2"),
         (dict(trace_station=["A", "A"]), "trace_station has 2"),
         (dict(trace_station=["A", None, "A"]), "missing"),
@@ -301,7 +280,6 @@ def pick(read=None, **changes):
     """`_ml.pick()` of `stream()`, with the arguments of the reads."""
     args = {**stream(n=20_000), **SPEC, "longest": 30_000, **changes}
     data = args.pop("traces")
-    del args["calib"]
     asked = []
 
     def plain(trace, first, count, again):
@@ -348,7 +326,6 @@ def test_pick_checks_what_is_read():
         (dict(rules=[(0, 0.2, "peak")]), "kind"),
         (dict(rules=[(-1, 0.2, "pick")]), "label"),
         (dict(npts=np.array([1, 2])), "npts"),
-        (dict(dtype=np.full(3, 2**40)), "type number"),
         (dict(npts=np.array([1, -2, 3])), r"npts\[1\]"),
         (dict(trace_station=["A", "A"]), "trace_station has 2"),
         (dict(sampling_rate=np.array([100.0, 0.0, 100.0])), "sampling rate"),
@@ -414,8 +391,6 @@ def test_fuzz_annotate(traces, norm, strict, seed):
         trace_station=["A"] * n,
         trace_location=[""] * n,
         trace_channel=[t[0] for t in traces],
-        dtype=np.full(n, 12, dtype=np.int64),
-        calib=np.ones(n),
     )
     spec = {**SPEC, "norm": norm, "strict": strict}
     try:
@@ -476,9 +451,7 @@ SCRIPT = """
 import pickle, sys
 import numpy as np
 from test_ml_bindings import NET, annotate, stream
-out = [
-    annotate(**stream(n=20000, seed=s), batch_size=b) for s in range(3) for b in (1, 64)
-]
+out = [annotate(**stream(n=20000, seed=s)) for s in range(3)]
 sys.stdout.buffer.write(pickle.dumps([[d.tolist() for d in o["data"]] for o in out]))
 """
 
@@ -487,9 +460,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PATH = [HERE, os.path.dirname(HERE)]
 
 
-def test_thread_count_and_batch_size_do_not_change_results():
-    one, _ = run_with_threads(SCRIPT, path=PATH)
-    assert one[0] == one[1]
+def test_thread_count_does_not_change_results():
+    run_with_threads(SCRIPT, path=PATH)
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")

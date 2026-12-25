@@ -30,8 +30,6 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 
 [[Surface waves · Dispersion]{.gd-cta-title} [Rayleigh and Love modes, curves from records]{.gd-cta-desc}](user-guide/surface.qmd){.gd-cta-card}
 
-[[Simulate · SPECFEM2D]{.gd-cta-title} [Waves in a vertical section]{.gd-cta-desc}](user-guide/specfem2d.qmd){.gd-cta-card}
-
 [[Pick · PhaseNet, EQTransformer]{.gd-cta-title} [Deep learning, without PyTorch]{.gd-cta-desc}](user-guide/model_pick.qmd){.gd-cta-card}
 
 [[Pick · Classic pickers]{.gd-cta-title} [STA/LTA, FilterPicker, Baer, AR-AIC]{.gd-cta-desc}](user-guide/pick.qmd){.gd-cta-card}
@@ -75,6 +73,8 @@ Before the first release, install from GitHub: `pip install git+https://github.c
 [[Synthetics · QSEIS]{.gd-cta-title} [Layers, oceans on top]{.gd-cta-desc}](user-guide/qseis.qmd){.gd-cta-card}
 
 [[Synthetics · hspec96]{.gd-cta-title} [Layered, attenuating models]{.gd-cta-desc}](user-guide/hspec96.qmd){.gd-cta-card}
+
+[[Synthetics · SPECFEM2D]{.gd-cta-title} [Waves in a vertical section]{.gd-cta-desc}](user-guide/specfem2d.qmd){.gd-cta-card}
 :::
 
 ## Where to start

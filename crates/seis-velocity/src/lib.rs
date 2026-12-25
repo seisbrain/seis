@@ -263,7 +263,7 @@ pub fn invert(
     let off_the_map = |l: &event::Located| !frame.maps([l.at[1], l.at[2], l.at[3]]);
     if end.state.located.iter().any(off_the_map) {
         let rule = "must stay near the stations: are the coordinates of every station right?";
-        return Err(CheckError::value("events", rule));
+        return Err(CheckError::new("events", rule));
     }
     let mut out = output(&problem, &setting, &end, &trials, &frame);
     for (phase, (v, error)) in [
@@ -294,11 +294,11 @@ fn check(
 ) -> Result<()> {
     let rows = Rows::checked("layers", layers.depth.len(), MAX_LAYERS)?;
     if rows.count() == 0 {
-        return Err(CheckError::value("velocity_model", "must have a layer"));
+        return Err(CheckError::new("velocity_model", "must have a layer"));
     }
     all_finite("depth", layers.depth)?;
     if !layers.depth.is_sorted_by(|a, b| a < b) {
-        return Err(CheckError::value("depth", "must increase"));
+        return Err(CheckError::new("depth", "must increase"));
     }
     for (name, v, error) in [
         ("vp", layers.vp, layers.vp_uncertainty),
@@ -312,17 +312,17 @@ fn check(
         let rule = "must be from 0 to the velocity";
         each(&name, error, rule, |e| *e >= 0.0)?;
         if let Some(i) = (0..v.len()).find(|&i| error[i] > v[i]) {
-            return Err(CheckError::value(name, rule).at(i).got(error[i]));
+            return Err(CheckError::new(name, rule).at(i).got(error[i]));
         }
         // (The layers of a result may be equal but for rounding.)
         let slower = (1..v.len()).find(|&i| v[i] < v[i - 1] * (1.0 - 1e-6));
         if let (Some(i), false) = (slower, params.low_velocity_layers) {
             let rule = "must not be below that of the layer above without low_velocity_layers=True";
-            return Err(CheckError::value(&name[..2], rule).at(i).got(v[i]));
+            return Err(CheckError::new(&name[..2], rule).at(i).got(v[i]));
         }
     }
     if let Some(i) = (0..rows.count()).find(|&i| layers.vs[i] >= layers.vp[i]) {
-        return Err(CheckError::value("vs", "must be below vp")
+        return Err(CheckError::new("vs", "must be below vp")
             .at(i)
             .got(layers.vs[i]));
     }
@@ -358,12 +358,12 @@ fn check(
     table.column("depth", events.depth.len())?;
     each("depth", events.depth, "must be a depth in m", far)?;
     if n == 0 {
-        return Err(CheckError::value("catalog", "has no event to use"));
+        return Err(CheckError::new("catalog", "has no event to use"));
     }
     let few = events.offsets.windows(2).map(|w| (w[1] - w[0]) as usize);
     if let Some((i, n)) = few.enumerate().find(|&(_, n)| n < MIN_PICKS) {
         let rule = format!("must have at least {MIN_PICKS} picks");
-        return Err(CheckError::value("events", rule).at(i).got(n));
+        return Err(CheckError::new("events", rule).at(i).got(n));
     }
     let table = Rows::checked("picks", n_picks, MAX_PICKS)?;
     for (name, len) in [

@@ -12,7 +12,6 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from scipy.interpolate import interpn
-from seis._seis import common
 from seis._seis import hash as _hash
 from shared import SAMPLE_SEED, Draws, run_with_threads
 
@@ -210,13 +209,7 @@ def test_validation(table):
         TakeoffTable(*LAYERS, max_depth=1000.0, depth_spacing=0.0)
     with pytest.raises(ValueError, match="grid 0 to 1000 m by 2000 m must have 2 to"):
         TakeoffTable(*LAYERS, max_depth=1000.0, depth_spacing=2000.0)
-    many = np.broadcast_to(np.zeros(1), common.MAX_ROWS + 1)
-    # The km copies of metre inputs are checked first: broadcast inputs
-    # (no memory of their own) cannot ask for an allocation beyond the limits
-    with pytest.raises(ValueError, match="must be at most"):
-        TakeoffTable(many, many)
-    with pytest.raises(ValueError, match="must be at most"):
-        run(**dict(ev, azimuth=many, distance=many))
+    # The limit on the events is checked before their depths are copied.
     per_event = np.broadcast_to(np.zeros(1), MAX_EVENTS + 1)
     for name in ("depth", "depth_sigma"):
         with pytest.raises(ValueError, match=f"length of {name}: must be at most"):

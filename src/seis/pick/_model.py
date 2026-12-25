@@ -49,8 +49,6 @@ _SETTINGS = dict.fromkeys(
         "stacking",
         "strict",
         "flexible_horizontal_components",
-        "zerophase_resample",
-        "batch_size",
     )
 )
 
@@ -99,8 +97,6 @@ def _checked(options: dict, defaults: dict) -> dict:
             rule = "two times (s) of at least 0, before and after"
         elif name == "stacking":
             good, rule = value in ("avg", "max"), "'avg' or 'max'"
-        elif name == "batch_size":
-            good, rule = value >= 1 and value % 1 == 0, "a whole number of at least 1"
         else:
             good, rule = isinstance(value, bool | np.bool_), "True or False"
         if not good:
@@ -133,18 +129,17 @@ def _prepared(entry: dict, options: dict, waveforms) -> tuple[dict, _lanes.Lanes
         waveforms, order, flexible, values["strict"], rate, SLOWEST
     )
     needs = ("component_order", "in_samples", "norm", "norm_axes", "taper", "filter")
-    how = ("stacking", "strict", "zerophase_resample", "batch_size")
     given = {
         "sampling_rate": rates,
         "start": lanes.start,
-        "dtype": lanes.dtype,
         **{f"trace_{name}": code.tolist() for name, code in lanes.codes().items()},
         **{name: entry[name] for name in needs},
         "model_sampling_rate": rate,
         "overlap": float(overlap),
         "blinding": blinding,
+        "stacking": values["stacking"],
+        "strict": values["strict"],
         "flexible_horizontal_components": flexible,
-        **{name: values[name] for name in how},
     }
     return values, lanes, given
 
@@ -178,20 +173,12 @@ def _warn_input(out: dict) -> None:
             skipped.append(_warn.warning_message(what, items, noun=noun))
     if skipped:
         _warn.warn(MissingWaveformWarning, "; ".join(skipped))
-    adjusted = [
-        text
-        for flag, text in (
-            (
-                "became_highpass",
-                "the model's band-pass reaches the Nyquist frequency of some "
-                "traces: a high-pass was applied instead",
-            ),
-            ("one_sample", "resampling left a trace with a single sample"),
+    if out["became_highpass"]:
+        _warn.warn(
+            AdjustedWarning,
+            "the model's band-pass reaches the Nyquist frequency of some traces: a "
+            "high-pass was applied instead",
         )
-        if out[flag]
-    ]
-    if adjusted:
-        _warn.warn(AdjustedWarning, "; ".join(adjusted))
     _warn.warn_events(
         RiskySettingWarning,
         "have both 1 and N (or 2 and E) components, taken as one instrument "
@@ -341,11 +328,6 @@ def model_pick(
           missing component is zeros.
         - ``flexible_horizontal_components``, default None: Take components 1 and 2
           for N and E.
-        - ``zerophase_resample``, default None: Filter with zero phase where the
-          sampling rate falls by a whole factor, such as from 200 to 100 Hz; no
-          effect at other rates.
-        - ``batch_size``, default None: Windows in memory at once; no effect on the
-          result.
 
     Returns
     -------
@@ -407,11 +389,6 @@ def model_detection(
           missing component is zeros.
         - ``flexible_horizontal_components``, default None: Take components 1 and 2
           for N and E.
-        - ``zerophase_resample``, default None: Filter with zero phase where the
-          sampling rate falls by a whole factor, such as from 200 to 100 Hz; no
-          effect at other rates.
-        - ``batch_size``, default None: Windows in memory at once; no effect on the
-          result.
 
     Returns
     -------
@@ -466,11 +443,6 @@ def model_characteristic(
           missing component is zeros.
         - ``flexible_horizontal_components``, default None: Take components 1 and 2
           for N and E.
-        - ``zerophase_resample``, default None: Filter with zero phase where the
-          sampling rate falls by a whole factor, such as from 200 to 100 Hz; no
-          effect at other rates.
-        - ``batch_size``, default None: Windows in memory at once; no effect on the
-          result.
 
     Returns
     -------
@@ -501,7 +473,7 @@ def _probabilities(waveforms, model, weights, settings) -> Spool:
     if not len(lanes):
         return Spool([])
     net = W._network(model, weights)
-    out = _ml.annotate(net, lanes.data, calib=np.ones(len(lanes)), **given)
+    out = _ml.annotate(net, lanes.data, **given)
     _warn_input(out)
     outputs = [f"{_NAMES[model]}_{entry['labels'][i]}" for i in out["label"]]
     starts, rates = out["start"].tolist(), out["sampling_rate"].tolist()

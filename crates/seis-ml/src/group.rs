@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 
+use dasrust_core::kernels::sum::pairwise;
 use seis_waveform::time::{self, key};
 use seis_waveform::trim::Segment;
 
@@ -568,7 +569,7 @@ pub fn stretch(group: &[Sliced], ids: &[TraceId], comp: &CompDict) -> Result<Opt
     }
     Ok(Some(Stretch {
         id: first.span.id,
-        start: time::add(t_start, seis_waveform::sum::mean(&offsets))?,
+        start: time::add(t_start, (0.0 + pairwise(&offsets)) / offsets.len() as f64)?,
         samples,
         parts,
     }))

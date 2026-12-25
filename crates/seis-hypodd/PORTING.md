@@ -10,7 +10,7 @@ Sources used:
 
 - Waldhauser, F., and W. L. Ellsworth (2000). A double-difference earthquake location algorithm: method and application to the northern Hayward fault, California. BSSA 90(6), 1353-1368. This gives the method: equations 1-15, column scaling, the mean-shift constraint, damping, the SVD error estimate and biweight reweighting.
 - Waldhauser, F. (06/2012). User Guide to HypoDD Version 2.1b, extending USGS Open-File Report 01-113 (2001) (the user guide). This gives the file formats, the control parameters, the ph2dt selection rules, clustering, air quakes and the output columns.
-- Paige, C. C., and M. A. Saunders (1982). LSQR: an algorithm for sparse linear equations and sparse least squares. ACM TOMS 8(1), 43-71, and Algorithm 583, ACM TOMS 8(2), 195-209. The LSQR implementation and its standard errors follow these papers.
+- Paige, C. C., and M. A. Saunders (1982). LSQR: an algorithm for sparse linear equations and sparse least squares. ACM TOMS 8(1), 43-71, and Algorithm 583, ACM TOMS 8(2), 195-209. The LSQR implementation follows these papers.
 - Snyder, J. P. (1987). Map Projections: A Working Manual. USGS Professional Paper 1395. This gives the ellipsoidal polyconic projection.
 - The HypoDD example data: the inputs, plus the outputs and logs that ship with it (examples 1-4 and their READMEs).
 - The compiled `hypoDD` and `ph2dt` binaries in `$SEIS_BIN_DIR`, used only as black boxes: inputs in, outputs and logs compared.
@@ -30,7 +30,7 @@ Implemented:
   - Event handling: permanent removal of rejected data; removal of events that lose all their data; air quakes for IAQ 0 and 1.
 - **Solvers.**
   - SVD with four mean-shift constraint rows and least-squares errors. It is a parallel, thread-count-independent TSQR followed by the nalgebra SVD.
-  - Damped LSQR with the condition number estimate and Paige–Saunders standard errors.
+  - Damped LSQR with the condition number estimate.
 - **File formats.**
   - Readers and writers: phase.dat, station.dat (decimal degrees or degrees:minutes), event.dat, dt.ct, dt.cc, ph2dt.inp and hypoDD.inp (version 2).
   - Writers for hypoDD.reloc and .res (the tests compare with the original through them), and readers for hypoDD.loc, .reloc and .res. Of the residuals by station (hypoDD.sta) seis has no table: they are sums over the residual table.
@@ -355,7 +355,7 @@ Two functions, `ph2dt_differential_times` (ph2dt) and `relocate` (hypoDD); the u
 - **One table for both kinds of data**, with the `kind` "ct" (dt.ct) or "cc" (dt.cc). The kinds present are the data used (IDAT); an empty table is an error. Catalog rows keep their own `travel_time_1` and `travel_time_2` where both are given, which must agree with `dt`, else take `dt` and 0 (`test_dt_is_the_data`, `test_the_kind_column_tells_the_data_apart`).
 - **dt.cc.** The table keeps `dt` as measured and the OTC in `origin_time_correction` (NaN: none); the relocation uses DT − OTC, once, as hypoDD does. `format_dt_cc` starts a new pair line where the OTC changes within a pair. Unknown OTCs (−999) are dropped with a `DataSkippedWarning` (`test_read_inputs_by_data_selection`, `test_origin_time_corrections_are_applied_once`).
 - **Pick weights.** A pick weighs the `time_weight` of its arrival at the event's reference origin when finite, else 1 (`seis.core.select.pick_weights`). A negative one is ph2dt's flag; a pair weighs (|w1| + |w2|) / 2, so no table of seis has a negative weight, and one given is an error (`test_flagged_picks_weigh_with_their_size`, `test_wrong_numbers_are_errors`).
-- **Events.** Times beyond 2262 count as missing, repeated ids are `<id>#2`, events and picks without ids get content ids, and a preferred origin of another event is not followed (`test_times_out_of_range`, `test_repeated_events_are_numbered`, `test_events_and_picks_without_ids`, `test_preferred_origin_of_another_event`).
+- **Events.** Times beyond 2262 count as missing, repeated ids are `<id>#2`, and a preferred origin of another event is not followed (`test_times_out_of_range`, `test_repeated_events_are_numbered`, `test_preferred_origin_of_another_event`).
 - **ph2dt takes no velocity model.** ph2dt selects on differences of depths and on epicentral distances, so moving every depth and elevation together changes no pair and no time (probed for shifts of +1000, −3000 and +50000 m; as in the original, depths are rounded to float32 before the separations are computed, so a separation within float32 resolution of MAXSEP can fall on either side after a shift). Test: `test_ph2dt_takes_no_velocity_model`.
 - **Depths** are m below sea level; `relocate` converts them to hypoDD's frame, with the surface at the top of the model, and back (`test_model_datum`).
 - **New origins** carry the cluster, its size, the numbers of differential times, and the arrivals of the origin they started from, with distance and azimuth recomputed and no takeoff angle or residual. Their comment has the counts by kind, the RMS residuals and LSQR's or SVD's condition number (CND) of the last iteration (`test_tables_in_and_out`, `test_relocated_origins_carry_the_arrivals`, `test_solver`).

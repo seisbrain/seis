@@ -9,7 +9,7 @@ use rayon::prelude::*;
 use seis_core::proj::{Ellipsoid, Projection, ProjectionKind};
 
 use super::units::{km, m};
-use super::{Addresses, MAX_ROWS, detach, limit, rows_checked, value_error};
+use super::{Addresses, MAX_ROWS, detach, limit, same_len, value_error};
 
 /// A map projection between latitude and longitude (degrees) and a
 /// rectangular frame in metres: x east, y north, after a clockwise rotation
@@ -114,7 +114,7 @@ impl PyProjection {
         let (a, b, shape) = flat_pair(a, b, names)?;
         let mut addresses = Addresses::new(debug);
         let (u, v) = (addresses.view(&a, names[0])?, addresses.view(&b, names[1])?);
-        rows_checked(&[(names[0], &u), (names[1], &v)], MAX_ROWS)?;
+        same_len(&[(names[0], u.len()), (names[1], v.len())], usize::MAX)?;
         let p = &self.inner;
         let (x, y): (Vec<f64>, Vec<f64>) = detach(py, || {
             (0..u.len())
@@ -221,9 +221,9 @@ impl PyProjection {
         }
     }
 
-    /// The lossless text form: kind, ellipsoid (table and name, or radius
-    /// and flattening), origin, rotation, parallels, scale and false easting,
-    /// with every number in a form that reads back exactly.
+    /// The lossless text form: kind, ellipsoid (table and name), origin,
+    /// rotation, parallels, scale and false easting, with every number in a
+    /// form that reads back exactly.
     #[pyo3(name = "to_string")]
     fn text(&self) -> String {
         self.inner.to_string()
@@ -290,14 +290,14 @@ impl PyProjection {
     /// The ellipsoid's name in its table, or None.
     #[getter]
     fn ellipsoid(&self) -> Option<&'static str> {
-        self.inner.ellipsoid().and_then(|e| e.name())
+        self.inner.ellipsoid().map(|e| e.name())
     }
 
     /// The table of the ellipsoid's name: ``"nonlinloc"``, ``"proj"``, or
-    /// None (no ellipsoid, or one given by radius and flattening).
+    /// None (no ellipsoid).
     #[getter]
     fn ellipsoid_table(&self) -> Option<&'static str> {
-        self.inner.ellipsoid().and_then(|e| e.table())
+        self.inner.ellipsoid().map(|e| e.table())
     }
 
     /// Equatorial radius of the ellipsoid (m), or None.

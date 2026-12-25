@@ -399,17 +399,12 @@ def test_reference_keeps_the_first_of_repeated_pick_ids(tmp_path):
 def test_moved_stations_match(noisy, tmp_path):
     """A station with an epoch elsewhere: both programs place it at its first
     listed channel, select the same pairs and relocate alike, with picks and
-    with a differential time table. The picks of an event whose picks have no
-    ids all count."""
+    with a differential time table."""
     table = channel_table(noisy.inventory)
     first = table["station"] == table["station"][0]
     start = min(e.preferred_origin().time for e in noisy.catalog) - 60
     noisy = replace(noisy, catalog=to_catalog(noisy.catalog))
     picks = noisy.catalog[0].picks
-    for origin in noisy.catalog[0].origins:
-        origin.arrivals = []
-    for pick in picks:
-        pick.resource_id = None
     picks.insert(
         0, Pick(time=start - 60, phase_hint="PKP", waveform_id=picks[0].waveform_id)
     )
@@ -952,7 +947,7 @@ def test_500_events_match_the_reference(tmp_path):
 
 class TestNumbering:
     """The wrapper numbers events by position, keyed as the tables name
-    events (``x#2`` for a repeated id, a content id without one), in
+    events (``x#2`` for a repeated id), in
     event.dat, phase.dat, dt.cc and back from hypoDD.reloc. (The wrapper of
     this program; it replaces the ``write_inputs`` of the core branch's.)"""
 
@@ -998,12 +993,6 @@ class TestNumbering:
         cat = noisy.catalog[:6] + to_catalog(noisy.catalog[:1])
         numbers = self._check(cat, noisy.inventory, noisy.model, tmp_path)
         assert list(numbers)[6] == f"{cat[0].resource_id.id}#2"
-
-    def test_event_without_id(self, noisy, tmp_path):
-        cat = to_catalog(noisy.catalog)
-        cat.events[1].resource_id = None
-        numbers = self._check(cat, noisy.inventory, noisy.model, tmp_path)
-        assert list(numbers)[1].startswith("smi:local/seis/tables/event/")
 
 
 def _iterations_match(iterations, log):

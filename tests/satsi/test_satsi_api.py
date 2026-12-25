@@ -71,12 +71,10 @@ def test_the_stress_and_the_planes(group):
     assert all(np.array_equal(stress[k], out[k]) for k in STRESS)
 
 
-@pytest.mark.parametrize("kind", ["obspy", "pydantic"])
-def test_catalogs_give_the_same(group, kind):
+def test_catalogs_give_the_same(group):
     given = tables(*group[1])
-    convert = {"obspy": core.to_catalog, "pydantic": core.to_pydantic}[kind]
     want = satsi.stress_tensor(given, n_bootstrap=20)
-    got = satsi.stress_tensor(convert(given), n_bootstrap=20)
+    got = satsi.stress_tensor(core.to_catalog(given), n_bootstrap=20)
     for name in STRESS:
         np.testing.assert_allclose(got[0][name], want[0][name], rtol=1e-6)
     numbers = ["fault_plane", "strike", "dip", "rake", "misfit_angle"]
@@ -178,7 +176,7 @@ def test_hash_mechanisms():
 
     ex = examples.load()
     located = hypo.locate(ex.catalog, ex.inventory, ex.model).catalog
-    found = hash.focal_mechanisms(located, ex.inventory, ex.model)
+    found = hash.focal_mechanisms(located, ex.inventory, ex.model).catalog
     stress, planes = satsi.stress_tensor(found, n_bootstrap=10)
     assert stress["plane_spread"] < 18
     assert stress["n_mechanisms"] == len(planes) == len(found.events)

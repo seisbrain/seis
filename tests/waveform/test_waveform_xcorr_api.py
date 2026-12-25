@@ -44,7 +44,6 @@ from seis.warnings import (
 )
 
 KEYS = ["event_id_1", "event_id_2", "network", "station", "phase"]
-BEST = {"settings": {"combine": "best"}}
 #: The columns of a correlation table, in the order of the shared schema.
 XCORR_COLUMNS = [
     *DT_COLUMNS,
@@ -161,11 +160,11 @@ def test_synthetic_catalog_with_noise_and_filters():
     noisy, st, exact, _ = dataset_with_waveforms(noise=0.05)
     truth = catalog_differential_times(exact)
     filtered = st.copy().filter("bandpass", freqmin=1.0, freqmax=10.0, zerophase=True)
-    for stream, kw in ((st, {}), (filtered, {}), (st, BEST)):
-        out = wf.correlation_differential_times(noisy, stream, **kw)
+    for stream in (st, filtered):
+        out = wf.correlation_differential_times(noisy, stream)
         m = out.merge(truth, on=KEYS, suffixes=("", "_true"))
         assert len(m) == len(truth)
-        assert np.abs(m["dt"] - m["dt_true"]).max() < 0.005, kw
+        assert np.abs(m["dt"] - m["dt_true"]).max() < 0.005
 
 
 def test_p_windows_that_reach_s():
@@ -251,8 +250,6 @@ def test_pair_selection_and_components():
             noisy, st, components={"P": "X", "S": "NE"}
         )
     assert set(no_p["phase"]) == {"S"}
-    best = wf.correlation_differential_times(noisy, st, **BEST)
-    assert set(best["n_components"]) == {1, 2}
     for bad in ({"Pg": "Z"}, {"S": ["N"]}, {"S": ""}, {}):
         with pytest.raises(ValueError, match="components: must be the phases"):
             wf.correlation_differential_times(noisy, st, components=bad)
@@ -437,8 +434,6 @@ class TestInstruments:
     def test_the_channel_of_the_table(self, data):
         """Is that of a component that counted."""
         noisy, st, *_, alone = data
-        best = wf.correlation_differential_times(noisy, st, **BEST)
-        assert set(best["channel"]) == {"HHZ", "HHN", "HHE"}
         parts = [st.select(channel="HH[ZE]"), st.select(channel="HHN")]
         records = parts[0] + self.around(noisy, parts[1], 0.1, 0.1)
         out = wf.correlation_differential_times(noisy, records)
@@ -679,8 +674,6 @@ def test_negative_peaks_and_failures_left_out_quietly():
 def test_parameters_are_checked_before_the_catalog():
     with pytest.raises(ValueError, match="max_lag: must be"):
         wf.correlation_differential_times(None, [], max_lag=-1.0)
-    with pytest.raises(ValueError, match="combine: must be one of"):
-        wf.correlation_differential_times(None, [], settings={"combine": "max"})
     with pytest.raises(ValueError, match="not both be 0"):
         wf.correlation_differential_times(None, [], pre=0.0, post=0.0)
 

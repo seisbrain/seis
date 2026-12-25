@@ -14,7 +14,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use ndarray::{Array3, ArrayView3};
+use ndarray::{Array2, ArrayView2};
 use seis_ml::annotate::annotate;
 use seis_ml::classify::{self, Kind, Rule};
 use seis_ml::pieces::Picker;
@@ -27,7 +27,6 @@ struct Fake {
     channels: usize,
     samples: usize,
     classes: usize,
-    parallel: bool,
 }
 
 impl Network for Fake {
@@ -40,19 +39,15 @@ impl Network for Fake {
     fn classes(&self) -> usize {
         self.classes
     }
-    fn run(&self, x: ArrayView3<'_, f32>) -> Result<Array3<f32>> {
-        let (b, _, n) = x.dim();
-        Ok(Array3::from_shape_fn((b, self.classes, n), |(i, k, j)| {
-            let v = x[[i, k % self.channels, j]];
-            let y = v * v;
-            y / (1.0 + y)
-        }))
-    }
-    fn parallel(&self) -> bool {
-        self.parallel
-    }
-    fn batch_size(&self) -> usize {
-        3
+    fn run(&self, x: ArrayView2<'_, f32>) -> Result<Array2<f32>> {
+        Ok(Array2::from_shape_fn(
+            (self.classes, x.ncols()),
+            |(k, j)| {
+                let v = x[[k % self.channels, j]];
+                let y = v * v;
+                y / (1.0 + y)
+            },
+        ))
     }
 }
 
@@ -65,7 +60,7 @@ struct Case {
     params: Option<AnnotateParams>,
     notes: HashMap<String, bool>,
     ids: Vec<TraceId>,
-    traces: Vec<(usize, i64, f64, i32, f64, Vec<f64>)>,
+    traces: Vec<(usize, i64, f64, Vec<f64>)>,
     annotations: Vec<(String, usize, i64, f64, Vec<f32>)>,
     rules: Vec<Rule>,
     picks: Vec<String>,
@@ -128,8 +123,6 @@ fn parse() -> Vec<Case> {
                     stacking: Stacking::from_name(f[3]).unwrap(),
                     strict: f[4] == "1",
                     flexible_horizontal_components: f[5] == "1",
-                    zerophase_resample: true,
-                    batch_size: 4,
                 });
             }
             "notes" => {
@@ -149,12 +142,11 @@ fn parse() -> Vec<Case> {
                     c.ids.push(id);
                     c.ids.len() - 1
                 });
+                // (columns 6 and 7: the data type and the calibration factor)
                 c.traces.push((
                     k,
                     f[4].parse().unwrap(),
                     f[5].parse().unwrap(),
-                    f[6].parse().unwrap(),
-                    f[7].parse().unwrap(),
                     f[8..].iter().map(|v| v.parse().unwrap()).collect(),
                 ));
             }
@@ -189,13 +181,11 @@ fn parse() -> Vec<Case> {
 fn traces(c: &Case) -> Vec<Trace<'_>> {
     c.traces
         .iter()
-        .map(|(id, start, sr, dtype, calib, data)| Trace {
+        .map(|(id, start, sr, data)| Trace {
             id: *id,
             start: *start,
             sampling_rate: *sr,
             data: Cow::Borrowed(data),
-            dtype: *dtype,
-            calib: *calib,
         })
         .collect()
 }
@@ -304,14 +294,13 @@ fn rows(c: &Case, found: &[classify::Found]) -> Vec<Row> {
     sorted(rows)
 }
 
-fn check(c: &Case, parallel: bool) {
+fn check(c: &Case) {
     let spec = c.spec.as_ref().unwrap();
     let params = c.params.as_ref().unwrap();
     let net = Fake {
         channels: spec.channels(),
         samples: spec.in_samples,
         classes: c.classes,
-        parallel,
     };
     let out = annotate(traces(c), &c.ids, spec, params, &net)
         .unwrap_or_else(|e| panic!("{}: {e}", c.name));
@@ -385,7 +374,7 @@ fn matches_seisbench() {
     let cases = parse();
     assert_eq!(cases.len(), 22);
     for c in &cases {
-        check(c, true);
+        check(c);
     }
 }
 
@@ -398,41 +387,20 @@ fn pieces_match_too() {
             channels: spec.channels(),
             samples: spec.in_samples,
             classes: c.classes,
-            parallel: true,
         };
         let spans: Vec<_> = traces(&c).iter().map(Trace::span).collect();
-        let dtypes: Vec<i32> = c.traces.iter().map(|t| t.3).collect();
         for longest in [1, 3 * spec.in_samples, usize::MAX] {
-            let mut picker = Picker::new(
-                spans.clone(),
-                &dtypes,
-                &c.ids,
-                spec,
-                params,
-                &c.rules,
-                &net,
-                longest,
-            )
-            .unwrap();
+            let mut picker =
+                Picker::new(spans.clone(), &c.ids, spec, params, &c.rules, &net, longest).unwrap();
             while let Some(reads) = picker.next().unwrap() {
                 let samples = (reads.iter())
-                    .map(|r| Cow::Borrowed(&c.traces[r.trace].5[r.first..r.first + r.count]))
+                    .map(|r| Cow::Borrowed(&c.traces[r.trace].3[r.first..r.first + r.count]))
                     .collect();
                 picker.give(samples).unwrap();
             }
             let (found, _) = picker.finish();
             assert_same(&rows(&c, &found), &expected(&c), &c.name);
         }
-    }
-}
-
-#[test]
-fn batched_engines_match_too() {
-    for c in parse()
-        .iter()
-        .filter(|c| c.name.starts_with("eqt") || c.name == "gaps")
-    {
-        check(c, false);
     }
 }
 
@@ -454,7 +422,6 @@ fn any_number_of_threads_gives_the_same() {
                         channels: spec.channels(),
                         samples: spec.in_samples,
                         classes: c.classes,
-                        parallel: true,
                     };
                     let out = annotate(traces(c), &c.ids, spec, c.params.as_ref().unwrap(), &net);
                     format!("{out:?}")

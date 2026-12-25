@@ -13,7 +13,6 @@ from seis._patch import Patch, Spool
 from seis.core._mechanism import tensor_from_planes
 from seis.core.geo import gps2dist_azimuth, wrap_longitude
 from seis.core.tables import EventTables
-from seis.core.times import to_datetime64
 from seis.core.traveltime import _first_arrival
 from seis.core.velocity import _checked_layers, layered_model, velocity_at
 from seis.inventory import Inventory
@@ -120,7 +119,6 @@ def make_synthetic(
     mechanism: tuple[float, float, float] = (30.0, 60.0, 90.0),
     pick_noise: float = 0.0,
     seed: int = 42,
-    time_min="2024-05-01T12:00:00",
 ) -> SyntheticExample:
     """
     Make events, stations and exact first-arrival picks in a layered model.
@@ -134,7 +132,7 @@ def make_synthetic(
     Parameters
     ----------
     n_events : int, default 6
-        Number of events, one per hour from ``time_min``.
+        Number of events, one per hour from 2024-05-01T12:00:00 (UTC).
     n_stations : int, default 16
         Number of stations (network ``XX``).
     velocity_model : pandas.DataFrame, optional
@@ -158,8 +156,6 @@ def make_synthetic(
         0 gives exact picks.
     seed : int, default 42
         Seed of the random generator.
-    time_min : datetime-like, default "2024-05-01T12:00:00"
-        Time of the first hour of events (UTC).
 
     Returns
     -------
@@ -171,10 +167,7 @@ def make_synthetic(
     given = DEFAULT_MODEL if velocity_model is None else velocity_model
     model = _checked_layers(given)
     rng = np.random.default_rng(seed)
-    (first,) = to_datetime64([time_min])
-    if np.isnat(first):
-        raise ValueError("time_min: must be a time")
-    start_ns = int(first.astype(np.int64))
+    start_ns = int(np.datetime64("2024-05-01T12:00:00", "ns").astype(np.int64))
     if n_events < 1:
         raise ValueError(f"n_events: must be at least 1, got {n_events}")
     lat0, lon0 = center
@@ -317,7 +310,6 @@ def make_source(
     mw=3.0,
     fc=5.0,
     t_star: float = 0.02,
-    density: float = 2500.0,
     noise_level: float = 1e-3,
     sampling_rate: float = 100.0,
     seed: int = 7,
@@ -331,8 +323,8 @@ def make_source(
     60 s after each origin: a P pulse on HHZ at the P pick and an S pulse
     split equally between HHN and HHE at the S pick, scaled for 1/r
     spreading, the average radiation pattern (0.52, 0.62), a free surface
-    factor 2 and ``density`` with the model's velocities at the catalog
-    origin and below the station, plus white noise.
+    factor 2 and a density of 2500 kg/m³ with the model's velocities at the
+    catalog origin and below the station, plus white noise.
 
     Parameters
     ----------
@@ -346,8 +338,6 @@ def make_source(
         Corner frequency (Hz) of every event, or of each.
     t_star : float, default 0.02
         Attenuation t* (s) of every path.
-    density : float, default 2500.0
-        Density at the source and the stations (kg/m³).
     noise_level : float, default 1e-3
         Standard deviation of the white noise, relative to the largest
         velocity of each station's records.
@@ -402,7 +392,7 @@ def make_source(
             when = pk["p_time"] if phase == "P" else pk["s_time"]
             v_src = velocity_at(ds.model, depth, phase)[0]
             v_sta = velocity_at(ds.model, elev, phase)[0]
-            coeff = 4 * np.pi * density * v_src**2.5 * v_sta**0.5 / (2.0 * radiation)
+            coeff = 4 * np.pi * 2500.0 * v_src**2.5 * v_sta**0.5 / (2.0 * radiation)
             omega0 = truth.m0[e] / (coeff * geo.distance[k])
             t0 = (pd.Timestamp(when).value - start) / C.NS
             pulse = _pulse(n, sampling_rate, t0, omega0, fcs[e], t_star)
@@ -420,7 +410,9 @@ def make_source(
                 channel=[f"{pk['network']}.{pk['station']}..HH{c}" for c in comps],
             ).update_attrs(data_type="velocity")
         )
-    return SourceExample(ds.catalog, ds.inventory, ds.model, Spool(patches), truth)
+    channels = ds.inventory.channels.assign(sampling_rate=sampling_rate)
+    inventory = Inventory.from_table(channels)
+    return SourceExample(ds.catalog, inventory, ds.model, Spool(patches), truth)
 
 
 def _coda(t, freqs, amplitudes, phases, decay):

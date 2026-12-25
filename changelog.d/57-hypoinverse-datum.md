@@ -1,6 +1,0 @@
-### Changed
-
-- Hypoinverse: the depths of a layered model are below sea level in `hypo.locate`, as everywhere in seis. For each event the model is cut at the mean elevation of the stations closest to its start, or its top layer is extended up to there. Before, the top of any model was put at that height, so that a model from sea level lay too high by the elevation of the stations: with stations at 1500 m and exact times the depths were wrong by 176 m in the median and by up to 1 km, the origin times by 0.2 s. Locations change wherever the stations closest to an event are not at the height of the model's top; with stations at sea level and a model from 0 they are the same. A model whose depths are below the ground is to be shifted: `velocity.layered_model(model["depth"] - ground, model["vp"], model["vs"])` ([guide](../docs/user_guide/hypoinverse.qmd#depth-datum)).
-- Hypoinverse: the depth of an origin without an epicentre counts, which `fix_depth` said was missing.
-- `hypo.legacy.locate`, CRH files given by their path, and `CrustModel` objects are as before: the depths of their layers are below the ground.
-- Hypoinverse: `min_picks=None`, `pick_uncertainty=None` and `full_weight_distance=None` are errors, not the default.

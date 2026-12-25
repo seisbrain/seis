@@ -1593,6 +1593,7 @@ dependencies = [
 name = "seis-ml"
 version = "0.0.1"
 dependencies = [
+ "dasrust-core",
  "ndarray",
  "proptest",
  "prost",
@@ -1653,12 +1654,10 @@ name = "seis-py"
 version = "0.0.1"
 dependencies = [
  "arrow-array",
- "arrow-buffer",
  "arrow-data",
  "arrow-schema",
  "dasrust",
  "dasrust-core",
- "libc",
  "mimalloc",
  "ndarray",
  "numpy",
@@ -1806,7 +1805,6 @@ name = "seis-stationxml"
 version = "0.0.1"
 dependencies = [
  "proptest",
- "rayon",
  "seis-check",
  "seis-core",
  "seis-response",

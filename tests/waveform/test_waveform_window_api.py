@@ -234,13 +234,9 @@ def test_matching_by_seed_id_band_location_and_time():
             pick_row(t0 + 2.0, channel="HHZ", location="00"),  # no trace at 00
         ]
     )
-    with warnings.catch_warnings(record=True) as rec:
-        warnings.simplefilter("always", MissingWaveformWarning)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # (none about the two records without a pick)
         out = cut(obspy.Stream(traces), picks, pre=0.1, post=0.1)
-    [w] = rec
-    assert str(w.message) == (
-        "2 record(s) without a P pick in their time span left out: XX.A..EHZ, XX.A..HHZ"
-    )
     refs = {
         tuple(w.labels[c] for c in ("station", "channel", "location")): (
             w.reference_time - t0
@@ -256,9 +252,7 @@ def test_matching_by_seed_id_band_location_and_time():
     }
     # Traces of a pick table with a location: matched to it only.
     loc = pd.DataFrame([pick_row(t0 + 2.0, location="10")])
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", MissingWaveformWarning)
-        only = cut(obspy.Stream(traces), loc, pre=0.1, post=0.1)
+    only = cut(obspy.Stream(traces), loc, pre=0.1, post=0.1)
     assert [w.labels["location"] for w in only] == ["10"]
 
 
@@ -684,8 +678,8 @@ def test_cluster_errors_name_the_traces():
     assert len(wf.cluster(st[:1], max_lag=5.0).traces) == 1  # (no pair)
     with pytest.raises(ValueError, match="linkage: must be one of"):
         wf.cluster(st, linkage="ward")
-    with pytest.raises(ValueError, match="min_cc"):
-        wf.cluster(st, min_cc=-1.0)
+    with pytest.raises(ValueError, match=r"min_cc: must be from 0 to 1, got -0\.1"):
+        wf.cluster(st, min_cc=-0.1)
     with pytest.raises(TypeError):
         wf.cluster(st, cc_req=0.5)
 

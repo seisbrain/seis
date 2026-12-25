@@ -23,12 +23,11 @@ import numpy as np
 from seis._optional import import_obspy
 from seis._seis import quakeml as _q
 from seis.core import _objects, _warn
-from seis.core._keys import is_event, is_obspy
+from seis.core._keys import is_obspy
 from seis.core._objects import kit, paused_gc
-from seis.core.times import ExactTime, text_ns
+from seis.core.times import _NAT
 from seis.io._format import Format
 from seis.io._source import Source, open_source, write_bytes
-from seis.warnings import AdjustedWarning
 
 __all__ = ["read_quakeml"]
 
@@ -41,29 +40,6 @@ _CATALOG = _INDEX["Catalog"]
 _EVENT = _INDEX["Event"]
 _ERRORS = {_INDEX["Error"], _INDEX["IntError"]}
 _I64 = (-(2**63), 2**63 - 1)
-
-
-def _resolve(store: dict) -> None:
-    """Read the times that the reader left as text, and those beyond 64-bit
-    nanoseconds (the ``deferred`` dicts of the columns, in place), and name the
-    values that are none, as the format does not allow them."""
-    tables = store["tables"]
-    for (_, _, _, cols), t in zip(_SCHEMA, tables, strict=True):
-        for deferred in (t[a][2] for a, conv, _, _ in cols if conv == "time"):
-            for r, v in (deferred or {}).items():
-                ns = v if type(v) is int else text_ns(v)
-                deferred[r] = None if ns is None else ExactTime(ns)
-    bad = [
-        f"{name} {value!r}" + (f" of {of}" if of else "")
-        for name, value, of, time in store["noted"]
-        if time is None or tables[time[0]][time[1]][2][time[2]] is None
-    ]
-    _warn.warn_events(
-        AdjustedWarning,
-        "are not what the file format allows and are read as missing",
-        bad,
-        noun="value(s)",
-    )
 
 
 def _rows_of(t: dict, cols, rows: list[int]) -> dict:
@@ -123,8 +99,8 @@ class _Builder:
         return new(**out)
 
     def column(self, attr: str, conv: str, child, values) -> list:
-        """A reader column (`seis._seis.quakeml`, deferred values
-        `_resolve()`) as the values of the objects' attribute ``attr``."""
+        """A reader column (`seis._seis.quakeml`) as the values of the objects'
+        attribute ``attr``."""
         if conv == "rid":
             return self.k.rids(values)
         if conv == "child":
@@ -150,9 +126,8 @@ class _Builder:
             if missing.any():
                 for i in np.flatnonzero(missing).tolist():
                     out[i] = None
-        if deferred:
-            for i, v in deferred.items():
-                out[i] = self.k.exact(v.ns) if type(v) is ExactTime else v
+        for i, ns in (deferred or {}).items():
+            out[i] = self.k.exact(ns)
         return out
 
     def build(self, i: int, rows: list[int] | None = None) -> None:
@@ -181,19 +156,12 @@ class _Builder:
             for event in objs:
                 event.__dict__["_format"] = "QUAKEML"  # (as obspy.read_events)
                 self.k.finish_event(event)
-        if rows is not None:
-            out: list = [None] * self.store["tables"][i]["__rows__"]
+        if rows is not None:  # (beside those built before)
+            held: list = self.objects[i] or [None] * self.store["tables"][i]["__rows__"]
             for r, o in zip(rows, objs, strict=True):
-                out[r] = o
-            objs = out
+                held[r] = o
+            objs = held
         self.objects[i] = objs
-
-    def events(self) -> list:
-        """The events of the catalog."""
-        for i in range(len(_SCHEMA)):
-            if i != _CATALOG:
-                self.build(i)
-        return self.objects[_EVENT]
 
     def catalog(self):
         """The ObsPy catalog, built as ObsPy's reader builds it."""
@@ -201,7 +169,9 @@ class _Builder:
 
         from seis.core._obspy import obspy_bind, obspy_rid
 
-        self.events()
+        for i in range(len(_SCHEMA)):
+            if i != _CATALOG:
+                self.build(i)
         _, _, _, cols = _SCHEMA[_CATALOG]
         t = self.store["tables"][_CATALOG]
         values = {a: self.column(a, c, ch, t[a])[0] for a, c, ch, _ in cols}
@@ -220,6 +190,74 @@ class _Builder:
             d["extra"] = self.extra(*r)
         obspy_bind(rid, cat)
         return cat
+
+
+class _View:
+    """
+    Objects of one class of a builder's store, not built: the rows of its table
+    (-1: none), whose attributes `seis.core._objects.read_events()` reads as
+    columns.
+    """
+
+    def __init__(self, builder: _Builder, cls: int, rows: np.ndarray):
+        self.b, self.cls, self.rows = builder, cls, rows
+        self.t = builder.store["tables"][cls]
+        self.kinds = {a: (conv, ch) for a, conv, ch, _ in _SCHEMA[cls][3]}
+
+    def __len__(self) -> int:
+        return len(self.rows)
+
+    def items(self, attr: str) -> tuple[_View, np.ndarray]:
+        """The objects of a list attribute (of rows that are there), and how many
+        each object holds."""
+        starts, counts = self.t[attr]
+        s, n = starts[self.rows], counts[self.rows]
+        rows = np.repeat(s - np.cumsum(n) + n, n) + np.arange(n.sum())
+        return _View(self.b, self.kinds[attr][1], rows), n
+
+    def get(self, attr: str):
+        """The attribute of each object: a list, an array, or the view of a
+        child."""
+        conv, child = self.kinds[attr]
+        if conv == "list":
+            objs, n = self.items(attr)
+            return _objects.cut(objs.objects(), n)
+        if not self.t["__rows__"]:
+            none = [None] * len(self)
+            return _View(self.b, child, self.rows) if conv == "child" else none
+        col, none = self.t[attr], self.rows < 0
+        if conv == "child":
+            return _View(self.b, child, np.where(none, -1, col[self.rows]))
+        if conv not in ("rid", "text", "bool"):
+            values, missing, deferred = col
+            values, gone = values[self.rows], missing[self.rows] | none
+            if conv != "time":
+                return np.where(gone, np.nan, values.astype(np.float64))
+            if not deferred and not (values[~gone] == _NAT).any():
+                return np.where(gone, _NAT, values).view("datetime64[ns]")
+            col = self.b.column(attr, conv, child, col)
+        if np.array_equal(self.rows, np.arange(len(col))):  # (mostly)
+            return col
+        return [None if r < 0 else col[r] for r in self.rows.tolist()]
+
+    def extras(self) -> list:
+        """The ``extra`` of each object (None for none)."""
+        found = [self.t["__extra__"][r] for r in self.rows.tolist()]
+        return [None if x is None else self.b.extra(*x) for x in found]
+
+    def objects(self) -> list:
+        """The objects themselves, built with their children."""
+        rows = self.rows[self.rows >= 0]
+        if len(rows):
+            held = _View(self.b, self.cls, rows)
+            for attr, (conv, _) in self.kinds.items():
+                if conv == "child":
+                    held.get(attr).objects()
+                elif conv == "list":
+                    held.items(attr)[0].objects()
+            self.b.build(self.cls, rows.tolist())
+        made = self.b.objects[self.cls]
+        return [None if r < 0 else made[r] for r in self.rows.tolist()]
 
 
 def _obspy_read(src: Source):
@@ -241,12 +279,9 @@ def read_quakeml(path=None, *, text=None):
     Read a QuakeML 1.2 file as an ObsPy catalog.
 
     The objects, ``extra``, resource ids and references are those of
-    ``obspy.read_events(path)``, but for two differences. Values that the
-    format does not allow (a latitude of ``35,1``, an event type of ``quarry``)
-    are read as missing, and one `seis.warnings.AdjustedWarning` names them. A
-    time with a space and a time zone (``2020-01-01 12:00:00-05:00``), which
-    ObsPy drops or reads wrongly, is the time it says. Events are read in
-    parallel for large files.
+    ``obspy.read_events(path)``, but for values that the format does not allow (a
+    latitude of ``35,1``, a time of ``2020-001``, an event type of ``quarry``): they
+    are read as missing, and one `seis.warnings.AdjustedWarning` names them.
 
     Parameters
     ----------
@@ -429,42 +464,28 @@ class _Store:
             "tables": self.tables,
             "extras": self.items,
             "nsmap": [("" if p is None else p, uri) for p, uri in nsmap.items()],
-            "warnings": [],
         }
 
 
-def _plain_catalog(obj):
-    """The plain catalog (`seis.core._objects.PlainKit`) of event tables or a
-    pydantic catalog or event: the objects `seis.core.to_catalog()` makes of
-    it, without ObsPy."""
-    from seis.core.tables import events_of, object_kind, to_tables
-
-    k = kit("plain")
-    if object_kind(obj) == "tables":
-        return _objects.build_catalog(to_tables(obj), "plain")
-    events = events_of(obj)
-    events, _, _ = _objects.convert_events(events, _objects.event_keys(events), k)
-    attributes = {} if is_event(obj) else _objects.catalog_attributes(obj, k)
-    return k.catalog(events, **attributes)
-
-
 def quakeml_bytes(catalog) -> bytes:
-    """The QuakeML file of an ObsPy catalog, event tables or a
-    pydantic catalog or event, as ObsPy's writer writes it."""
+    """The QuakeML file of an ObsPy catalog or event, or of event tables (of the
+    objects `seis.core.to_catalog()` makes of them, without ObsPy), as ObsPy's
+    writer writes it."""
+    from seis.core.tables import to_tables
+
     with paused_gc():
         if is_obspy(catalog, "Event"):  # (as ObsPy's Event.write)
             from obspy.core.event import Catalog
 
             catalog = Catalog(events=[catalog])
         elif not is_obspy(catalog, "Catalog"):
-            catalog = _plain_catalog(catalog)
+            catalog = _objects.build_catalog(to_tables(catalog), "plain")
         return _q.write(_Store().store(catalog))
 
 
 def _store(src: Source):
-    """The store of a QuakeML source, its deferred values resolved, or None
-    for a document the Rust reader leaves to ObsPy (an error if it is not
-    installed)."""
+    """The store of a QuakeML source, or None for a document the Rust reader
+    leaves to ObsPy (an error if it is not installed)."""
     from seis.io._obspy import require
 
     try:
@@ -474,7 +495,7 @@ def _store(src: Source):
             require(f"{src.name}: {e}")
             return None
         raise ValueError(f"{src.name}: not readable as QuakeML: {e}") from None
-    _resolve(store)
+    _warn.not_allowed(store["noted"])
     return store
 
 
@@ -483,19 +504,19 @@ def read_tables(src: Source):
     The event tables of a QuakeML source: those of
     ``to_tables(read_quakeml(src))``, read from the store's arrays without
     ObsPy and without building objects (except those of the ``objects``
-    columns, and every event when one has no resource id).
+    columns).
     """
     from seis.core.tables import tables_of_columns, to_tables
-    from seis.io._quakeml_tables import tables_columns
 
     store = _store(src)
     if store is None:
         return to_tables(_obspy_read(src))
     with paused_gc():
-        builder = _Builder(store, "plain")
-        columns = tables_columns(store, _SCHEMA, builder)
-        if columns is None:
-            columns = _objects.read_events(builder.events())
+        catalog = _View(_Builder(store, "plain"), _CATALOG, np.zeros(1, np.int64))
+        try:
+            columns = _objects.read_events(catalog.items("events")[0])
+        except ValueError as e:  # (an object without a resource id)
+            raise ValueError(f"{src.name}: {e}") from None
         return tables_of_columns(columns)
 
 
@@ -507,7 +528,7 @@ def _write(data, dest, kind: str) -> None:
     write_bytes(dest, quakeml_bytes(data))
 
 
-def _sniff(src: Source, kind: str | None) -> bool:
+def _sniff(src: Source) -> bool:
     from seis.io._obspy import xml_root
 
     return xml_root(src) == "quakeml"

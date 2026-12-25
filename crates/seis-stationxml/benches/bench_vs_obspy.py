@@ -10,9 +10,8 @@ Without files, a synthetic network is written to a temporary directory:
 responses are two of ObsPy's bundled 100 Hz responses (GeoNet
 ``RESP.NZ.CRLZ.10.HHZ`` and ``RESP.XX.NR008..HHZ.130.1.100``), each channel with its own calibration
 (334 stations: 85 MB, 2004 channel epochs). Every measurement runs in a fresh process,
-for ObsPy, seis on one thread (``RAYON_NUM_THREADS=1``) and seis on all
-threads, and prints the best of ``--repeat`` wall-clock times (seconds)
-as a Markdown table:
+for ObsPy and seis, and prints the best of ``--repeat`` wall-clock times
+(seconds) as a Markdown table:
 
 - ``read``: ``read_inventory(file)``;
 - ``first removal``: reading and then ``remove_response`` of one minute
@@ -114,21 +113,14 @@ def worker(kind: str, path: str, repeat: int) -> dict:
     return out
 
 
-def run(kind: str, path: str, repeat: int, threads: str | None) -> dict:
-    env = dict(os.environ)
-    if threads:
-        env["RAYON_NUM_THREADS"] = threads
+def run(kind: str, path: str, repeat: int) -> dict:
     code = (
         f"import sys, json; sys.path.insert(0, {str(Path(__file__).parent)!r})\n"
         "from bench_vs_obspy import worker\n"
         f"print(json.dumps(worker({kind!r}, {path!r}, {repeat})))\n"
     )
     proc = subprocess.run(
-        [sys.executable, "-c", code],
-        env=env,
-        capture_output=True,
-        text=True,
-        check=True,
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
     )
     return json.loads(proc.stdout.strip().splitlines()[-1])
 
@@ -149,9 +141,8 @@ def main() -> None:
             size = os.path.getsize(path) / 1e6
             print(f"\n{os.path.basename(path)} ({size:.3g} MB)\n")
             results = {
-                "ObsPy": run("obspy", path, args.repeat, None),
-                "seis, 1 thread": run("seis", path, args.repeat, "1"),
-                "seis": run("seis", path, args.repeat, None),
+                "ObsPy": run("obspy", path, args.repeat),
+                "seis": run("seis", path, args.repeat),
             }
             names = list(results)
             print("| | " + " | ".join(names) + " | speedup |")

@@ -11,17 +11,14 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from io_helpers import stations, time_grid
+from io_helpers import stations
 from seis._seis import common as _common
 
 import seis.io as sio
 from seis.io import _source
 
-HAS_ZSTD = _source._zstd() is not None
-needs_zstd = pytest.mark.skipif(not HAS_ZSTD, reason="this Python has no zstd")
-
 CSV = "network,station,latitude,longitude,elevation\nXX,ÄB,1.0,2.0,3.0\n"
-COMPRESSIONS = ["gzip", "bz2", "xz", *(["zstd"] if HAS_ZSTD else [])]
+COMPRESSIONS = ["gzip", "bz2", "xz", "zstd"]
 
 
 def _sources(tmp_path: Path, data: bytes):
@@ -39,20 +36,20 @@ def _sources(tmp_path: Path, data: bytes):
 
 
 def test_every_kind_of_source_reads_the_same(tmp_path):
-    want = sio.read_stations(text=CSV)
+    want = sio.read_stations(text=CSV, file_format="csv")
     assert want["station"][0] == "ÄB"
     for source in _sources(tmp_path, CSV.encode()):
-        pd.testing.assert_frame_equal(sio.read_stations(source), want)
-    pd.testing.assert_frame_equal(sio.read_stations(io.StringIO(CSV)), want)
+        pd.testing.assert_frame_equal(sio.read_stations(source, "csv"), want)
+    pd.testing.assert_frame_equal(sio.read_stations(io.StringIO(CSV), "csv"), want)
 
 
 @pytest.mark.parametrize("compression", COMPRESSIONS)
 def test_compressed_content_is_recognized_whatever_its_name(tmp_path, compression):
     data = _source.compress(CSV.encode(), compression)
     assert _source.compression_of(data) == compression
-    want = sio.read_stations(text=CSV)
+    want = sio.read_stations(text=CSV, file_format="csv")
     for source in _sources(tmp_path, data):
-        pd.testing.assert_frame_equal(sio.read_stations(source), want)
+        pd.testing.assert_frame_equal(sio.read_stations(source, "csv"), want)
 
 
 @pytest.mark.parametrize("compression", COMPRESSIONS)
@@ -82,13 +79,13 @@ def test_decoding_is_one_rule(raw, text, tmp_path):
 
 
 def test_line_endings_and_bom_read_the_same():
-    want = sio.read_stations(text=CSV)
+    want = sio.read_stations(text=CSV, file_format="csv")
     for raw in (
         CSV.replace("\n", "\r\n").encode(),
         CSV.replace("\n", "\r").encode(),
         b"\xef\xbb\xbf" + CSV.encode(),
     ):
-        pd.testing.assert_frame_equal(sio.read_stations(raw), want)
+        pd.testing.assert_frame_equal(sio.read_stations(raw, "csv"), want)
 
 
 def test_decoding_ignores_the_locale(tmp_path):
@@ -168,8 +165,6 @@ def test_library_writers_replace_atomically(tmp_path):
     (store / "keep").write_bytes(b"1")
     with pytest.raises(IsADirectoryError), _source.replacing(store):
         pass
-    with pytest.raises(IsADirectoryError):
-        sio.write_grid(time_grid(), store, file_format="netcdf")
     assert [p.name for p in store.iterdir()] == ["keep"]
 
 
@@ -259,6 +254,8 @@ def test_source_errors(tmp_path):
         src.data()
     with pytest.raises(ValueError, match="needs a path"):
         _source.open_source(b"x").require_path("this")
+    with pytest.raises(ValueError, match="not a valid gzip"):
+        sio.read_stations(b"\x1f\x8bbroken")
     with pytest.raises(TypeError, match="destination"):
         _source.write_bytes(3, b"x")
     with pytest.raises(TypeError, match="written to a path"):
@@ -286,9 +283,7 @@ def test_sources_of_files(tmp_path):
     assert _source.Source("q", path=tmp_path / "root").prefix() == b""
 
 
-@pytest.mark.parametrize(
-    "suffix", [".gz", ".bz2", ".xz", *([".zst"] if HAS_ZSTD else [])]
-)
+@pytest.mark.parametrize("suffix", [".gz", ".bz2", ".xz", ".zst"])
 def test_writers_compress_by_suffix(tmp_path, suffix):
     path = tmp_path / f"s.csv{suffix}"
     sio.write_stations(stations(), path)
@@ -296,32 +291,3 @@ def test_writers_compress_by_suffix(tmp_path, suffix):
     pd.testing.assert_frame_equal(
         sio.read_stations(path), sio.read_stations(tmp_path / path.name)
     )
-
-
-@needs_zstd
-def test_without_zstd(tmp_path, monkeypatch):
-    data = _source.compress(CSV.encode(), "zstd")
-    monkeypatch.setattr(_source, "_zstd", lambda: None)
-    with pytest.raises(ValueError, match="no zstd support"):
-        sio.read_stations(data)
-    with pytest.raises(ValueError, match="no zstd support"):
-        sio.write_stations(stations(), tmp_path / "s.csv.zst")
-    with pytest.raises(ValueError, match="not a valid gzip"):
-        sio.read_stations(b"\x1f\x8bbroken")
-
-
-@needs_zstd
-def test_zstd_module(monkeypatch):
-    import builtins
-
-    real = builtins.__import__
-
-    def blocked(name, *args, **kwargs):
-        if name == "compression":
-            raise ImportError(name)
-        return real(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", blocked)
-    assert _source._zstd() is None
-    monkeypatch.undo()
-    assert _source._zstd() is not None

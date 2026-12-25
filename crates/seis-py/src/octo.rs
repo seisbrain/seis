@@ -28,10 +28,7 @@ use seis_octo::{
 
 use crate::common::settings::{apply, dump};
 use crate::common::units::{km, m, to_m};
-use crate::common::{
-    Addresses, MAX_ROWS, columns, detach, functions, rows_checked, same_len, settings, value_error,
-    view,
-};
+use crate::common::{Addresses, columns, detach, functions, same_len, settings, value_error, view};
 
 /// A 1D travel-time table: P and S first-arrival times (s) on ``nx`` x
 /// ``nz`` nodes spaced ``grid_spacing`` m, by epicentral distance (first axis)
@@ -146,7 +143,7 @@ impl PyTable {
         let phase = parse_phase(phase)?;
         let x = view(&distance, "distance")?;
         let z = view(&depth, "depth")?;
-        rows_checked(&[("distance", &x), ("depth", &z)], MAX_ROWS)?;
+        same_len(&[("distance", x.len()), ("depth", z.len())], usize::MAX)?;
         let table = &self.0;
         let out = py.detach(|| {
             let mut out = Array1::zeros(x.len());
@@ -332,7 +329,8 @@ impl PyModel {
     ) -> PyResult<Bound<'py, PyAny>> {
         let phase = parse_phase(phase)?;
         let (x, y, z) = (view(&x, "x")?, view(&y, "y")?, view(&depth, "depth")?);
-        rows_checked(&[("x", &x), ("y", &y), ("depth", &z)], MAX_ROWS)?;
+        let lens = [("x", x.len()), ("y", y.len()), ("depth", z.len())];
+        same_len(&lens, usize::MAX)?;
         let n_stations = match &self.0 {
             VelocityModel::StationTables(s) => s.tables.len(),
             _ => 1,

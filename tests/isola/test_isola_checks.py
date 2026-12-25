@@ -45,7 +45,7 @@ def run(stream, stations=STATIONS, **kw):
         warnings.simplefilter("always")
         out = isola.moment_tensors(
             event_tables(), stations, None, stream, **quick(**kw)
-        )
+        ).catalog
     said: dict[type, list[str]] = {}
     for w in caught:
         said.setdefault(w.category, []).append(str(w.message))
@@ -224,12 +224,10 @@ def test_an_offset_of_the_records_is_no_signal():
         tr.data = tr.data + (-1) ** k * offset
     for kw in ({}, {"covariance": "noise", "settings": {"noise_length": 110.0}}):
         (a, _), (b, _) = (run(st, **kw) for st in (stream, moved))
-        a, b = (
-            x.focal_mechanisms["moment_tensor"].iloc[0][0].tensor.model_dump()
-            for x in (a, b)
-        )
+        a, b = (x.focal_mechanisms["moment_tensor"].iloc[0][0].tensor for x in (a, b))
         for name in ("m_rr", "m_tt", "m_pp", "m_rt", "m_rp", "m_tp"):
-            assert b[name] == pytest.approx(a[name], abs=1e-9 * np.linalg.norm(TRUTH))
+            want = pytest.approx(getattr(a, name), abs=1e-9 * np.linalg.norm(TRUTH))
+            assert getattr(b, name) == want
     # nothing before the origin time, nothing to remove
     run(dataset().stream.slice(T0))
 

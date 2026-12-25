@@ -274,15 +274,6 @@ impl GridHeader {
             },
         )
     }
-
-    /// Expected size of the `.buf` file in bytes.
-    pub fn buffer_bytes(&self) -> Result<usize> {
-        self.geometry
-            .shape
-            .iter()
-            .try_fold(self.float_type.size(), |a, &n| a.checked_mul(n))
-            .ok_or_else(|| GridError::InvalidGrid("grid too large".into()))
-    }
 }
 
 #[cfg(test)]
@@ -316,7 +307,6 @@ mod tests {
         let hm = GridHeader::parse(m).unwrap();
         assert!(hm.source.is_none());
         assert_eq!(hm.float_type, FloatType::Double);
-        assert_eq!(hm.buffer_bytes().unwrap(), 192);
         assert_eq!(hm.transform.as_deref(), Some("TRANSFORM  NONE"));
         assert!(hm.projection().unwrap().is_none());
         let mut no_tr = hm.clone();
@@ -367,11 +357,6 @@ mod tests {
         );
         let huge = format!("{} {} 2 0 0 0 1 1 1 SLOW_LEN DOUBLE", usize::MAX / 2, 4);
         assert!(GridHeader::parse(&huge).is_err());
-        let big = GridHeader::parse("100000 100000 100000 0 0 0 1 1 1 SLOW_LEN DOUBLE").unwrap();
-        assert!(big.buffer_bytes().is_ok());
-        let mut over = big.clone();
-        over.geometry.shape = [usize::MAX, 1, 1];
-        assert!(over.buffer_bytes().is_err());
     }
 
     #[test]

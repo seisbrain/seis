@@ -217,12 +217,10 @@ def config(model: str, name: str, m) -> dict:
             "overlap": overlap / rate,
             "blinding": (args["blinding"][0] / rate, args["blinding"][1] / rate),
             "stacking": args["stacking"],
-            "batch_size": int(args["batch_size"]),
             "strict": bool(args["strict"]),
             "flexible_horizontal_components": bool(
                 args["flexible_horizontal_components"]
             ),
-            "zerophase_resample": bool(args["zerophase_resample"]),
         },
         "training_data": data,
         "licence": licence,

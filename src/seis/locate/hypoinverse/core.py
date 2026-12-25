@@ -473,8 +473,8 @@ def origin_table(catalog) -> pd.DataFrame:
     Every origin `locate()` (or the reference wrapper) made, as rows of
     the origins table (`seis.core.tables.to_tables()`), with four more
     columns that QuakeML has no field for. `locate()` keeps them in the
-    origin's comments, which ObsPy, pydantic, event tables and
-    QuakeML files all carry, and this function reads them back.
+    origin's comments, which ObsPy, event tables and QuakeML files all carry,
+    and this function reads them back.
 
     Parameters
     ----------

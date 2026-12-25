@@ -246,7 +246,7 @@ Each entry gives the original location, the reason and the test that demonstrate
 ### No fixed array limits
 
 - Original: fixed limits on stations, readings per event, layers (`NLYR=20`: `hycrh.for` reads the first 20 layers of a CRH file and ignores the rest without a word), table nodes (`ND<=42`, `NZ<=28`, INTEGER*2 table times) and others (`common.inc`).
-- Reason: AGENTS.md. All storage is `Vec`; inputs are validated and errors returned as `HypoError`. Allocations sized by input are checked against documented limits before allocating, also for broadcast (zero-stride) inputs that take no memory: at most `MAX_STATIONS` (1 000 000) stations, `MAX_PICKS` (10 000 000) picks and `MAX_EVENTS` (1 000 000) events per call, `MAX_TABLE_POINTS` (100 000) CRH layers, CRT velocity points, distances and depths, `MAX_TABLE_ELEMENTS` (10 000 000) CRT times (distances times depths, checked before the table is allocated); table times must fit `i32`; `LET` letter counts must lie within the archive field widths. The Python bindings apply `common.MAX_ROWS` (2^25) to the element-wise functions (rays, distances) only when an input is broadcast (see "Migration onto the shared core"), and the limits to the writers' columns.
+- Reason: AGENTS.md. All storage is `Vec`; inputs are validated and errors returned as `HypoError`. Allocations sized by input are checked against documented limits before allocating, also for broadcast (zero-stride) inputs that take no memory: at most `MAX_STATIONS` (1 000 000) stations, `MAX_PICKS` (10 000 000) picks and `MAX_EVENTS` (1 000 000) events per call, `MAX_TABLE_POINTS` (100 000) CRH layers, CRT velocity points, distances and depths, `MAX_TABLE_ELEMENTS` (10 000 000) CRT times (distances times depths, checked before the table is allocated); table times must fit `i32`; `LET` letter counts must lie within the archive field widths. The Python bindings apply the limits to the writers' columns too; the element-wise functions (rays, distances) take any number of rows.
 - Tests: `tests/oracle_tests/test_hypoinverse.py::test_reference_refuses_what_the_original_cannot_run` (the reference wrapper refuses more than 20 layers rather than let the original drop them), `input::tests::*_validation`, `model::tests::*`, `formats::files::tests::crt_table`, `tests/locate.rs::invalid_inputs_are_errors` (broadcast views beyond each limit), `tests/hypoinverse/test_hypoinverse_bindings.py::test_misaligned_and_odd_strides_are_rejected`.
 
 ### Times relative to the earliest pick
@@ -445,7 +445,7 @@ A CI job may set `SEIS_GOLDEN_EXACT=1` on a linux x86-64 runner once its digests
 Hypoinverse now uses the shared layer:
 
 - **Rust crate.** `seis_core::time` (`days_from_civil`, `civil_from_days`, `epoch_seconds`) for archive minutes in `formats/fortran.rs`; `seis_core::geo` (`wrap_dlon` in `utm.rs`, `normalize_longitude` in `locate.rs`); `seis_check` for the station, pick and event counts, the event offsets and the values in `config.rs` and `input.rs` (`HypoError::Check`). The golden digests did not change: the crate's results are bit for bit those of before.
-- **Bindings.** `common.rs`: `view`, `view_opt`, `value_error`, `same_len`, `limit`, `Addresses`, `Columns`, `MAX_ROWS` and `detach` (every rayon call).
+- **Bindings.** `common.rs`: `view`, `view_opt`, `value_error`, `same_len`, `limit`, `Addresses`, `Columns` and `detach` (every rayon call).
 - **Python.** `seis.core.tables` (`to_tables`, `new_rows`, `output_results`), `select` (`preferred_origins`, `phase_picks`, `join_stations`), `params.Defaults`, `checks.as_1d`, `times` and `warnings`. The catalog is read once into event tables, and the picks, stations and trials are columns; the origins and arrivals go back through `output_results`. The reference wrapper reads the catalog and writes its results through the same code.
 
 The pick-weight rule of `seis.core._relative` (`time_weight` when finite, else 1) does not apply: Hypoinverse weights picks by weight codes from their uncertainties, as before.
@@ -465,20 +465,13 @@ Since core round 5, core's `epoch_seconds` is exact, and moves about a quarter o
 
 Behaviour that changed:
 
-- **Inputs and outputs.** `locate` and the reference wrapper take ObsPy or obsplus pydantic catalogs or events, or event tables. They return a catalog of the input's kind, `locate` as the `catalog` of its result (no keyword changes the return type) and never change the input (the former `inplace=` was removed).
-  - Before, both took only ObsPy catalogs and returned a deep copy. Now results share unchanged objects with the input; deepcopy to edit them. Every output event is an event of its own with its own lists (an unlocated event equals its input event), and shares its picks, older origins and other objects with the input.
+- **Inputs and outputs.** `locate` and the reference wrapper take ObsPy catalogs or events, or event tables. They return a catalog of the input's kind, `locate` as the `catalog` of its result (no keyword changes the return type) and never change the input (the former `inplace=` was removed).
+  - An ObsPy result shares nothing with the input; an unlocated event equals its input event.
   - The settings, the weight thresholds and the models are checked before the catalog is read.
-  - obsplus pydantic catalogs hold times to the microsecond, so their locations differ from those of the same ObsPy catalog by up to 0.5 microseconds of pick time.
   - Tests: `tests/hypoinverse/test_hypoinverse_catalog.py::test_input_kinds_agree`, `test_tables_with_events_interleaved`, `test_input_is_unchanged`, `test_checks_come_before_the_catalog_is_read` (a catalog whose `.events` and `__iter__` fail).
 - **Preferred origins** are looked up within the event (`select.preferred_origins`), else the event's last origin.
   - Before, ObsPy resolved a preferred origin id of another event's origin to that origin. Its time then skipped the event's picks, and the event was not located.
   - Test: `test_preferred_origin_of_another_event_is_not_used`.
-- **Picks without resource ids** get a content id from `to_tables`, and their arrivals link to them.
-  - Before, all such picks shared the key `"None"` when stations were counted, so the used and associated station counts missed one station (15 instead of 16 in the comparison). The locations were the same.
-  - Test: `test_picks_without_ids_are_linked`.
-- **Events without resource ids** get a content id (`smi:local/seis/tables/event/<digest>`).
-  - Located events carry it in the output, and warnings name it. Events that are not located are returned as they were, without an id.
-  - Test: `test_events_without_ids_get_one`.
 - **Repeated events** (an event and its copy) are located alike. Warnings name the copy `x#2`; before, it was `x`.
   - The same event object listed twice gives two output events with one new origin each. Before, the output's deep copy kept them one object, which got both new origins.
   - Test: `test_repeated_events_are_located_alike`.
@@ -502,8 +495,8 @@ Behaviour that changed:
   - The reference wrapper has the defaults of `locate`.
   - Tests: `tests/core/test_api.py`, `test_reference_takes_the_ports_defaults`, `tests/hypoinverse/test_hypoinverse_api.py::test_settings`.
 - **Bindings.**
-  - The rayon work (`locate`, `CrustModel.ray`, `trial_datums`) runs on seis's pool via `common::detach`. That pool shrinks instead of panicking when threads cannot start.
-  - `CrustModel.ray` counts its rows with `common::rows_checked`: more than `common.MAX_ROWS` (2^25) rows are refused only when no input holds its rows in memory (every input broadcast, with a zero stride). An array in memory allows any number, since the output is no larger than it. Before, `MAX_PICKS` (10^7) applied to every input.
+  - The rayon work (`locate`, `CrustModel.ray`, `trial_datums`) runs on seis's pool via `common::detach`. That pool gives an error instead of panicking when threads cannot start.
+  - `CrustModel.ray` takes any number of rows. Before, `MAX_PICKS` (10^7) was the limit.
   - Some error messages changed: length mismatches (`depth has 3 elements but distance has 2`), size limits, and inputs that are not one-dimensional. Offset errors still name the argument and the rows: `picks.event_offsets[2]: must be the number of rows 2, got 1`.
   - Tests: `tests/hypoinverse/test_hypoinverse_bindings.py::test_misaligned_and_odd_strides_are_rejected`, `test_offset_errors_name_the_argument`, `input::tests::pick_validation`, `test_rays`, `test_writer_validation`, `test_thread_count_does_not_change_results`, `test_parallel_work_runs_on_the_seis_pool` (`seis.test.assert_runs_on_seis_pool` over every rayon entry point and the catalog API, 1 and 3 threads).
 - **Reference station file.** The reference wrapper writes the station file from the `stations` it is given (`seis.core.stations.StationLookup`, for each picked channel), not from the port's station table, so the differential tests check the port's station handling. Halving the elevations of `_catalog._channels` fails 4 of the 12 cases of `tests/oracle_tests/test_hypoinverse.py::test_matches_reference`.

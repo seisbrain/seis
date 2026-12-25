@@ -132,7 +132,7 @@ pub(crate) fn required(
     if v.is_finite() {
         Ok(v)
     } else {
-        let e = CheckError::value(format!("{table}.{column}"), "must be finite");
+        let e = CheckError::new(format!("{table}.{column}"), "must be finite");
         Err(e.at(row).got(v).into())
     }
 }
@@ -193,7 +193,7 @@ pub fn format_stations(codes: &[String], stations: StationsRef<'_>) -> Result<St
     let mut out = String::new();
     for (i, code) in codes.iter().enumerate() {
         if code.is_empty() || code.chars().any(char::is_whitespace) {
-            let e = CheckError::value("stations.code", "must not be empty or hold spaces");
+            let e = CheckError::new("stations.code", "must not be empty or hold spaces");
             return Err(e.at(i).got(format!("{code:?}")).into());
         }
         let _ = writeln!(

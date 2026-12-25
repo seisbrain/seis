@@ -7,7 +7,7 @@
 #   coverage (about 55 minutes) and the comparison of the two over a grid of
 #   models (24 minutes).
 # - python: the Python suite against the built wheel, with the slow tests
-#   (SEIS_SLOW_TESTS=1) and those of obsplus's own classes, which no other job
+#   (SEIS_SLOW_TESTS=1) and the one of obsplus's tables, which no other job
 #   installs. The oracle tests, slow or not, run only locally.
 
 name: slow tests
@@ -55,7 +55,7 @@ jobs:
           uv pip install --python .venv ".[test,io]" --group obsplus
           # Tests must import the installed wheel, never the source tree.
           rm -rf src
-          # (without it, the tests that need obsplus would skip)
+          # (without it, the test that needs obsplus would skip)
           .venv/bin/python -c "import obsplus, seis; assert 'site-packages' in seis.__file__"
       - name: Test
         env:

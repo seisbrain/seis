@@ -211,7 +211,6 @@ def test_codes(ours, theirs):
     [
         ("recursive", "recstalta", {"sta": 0.5, "lta": 5.0}),
         ("classic", "classicstalta", {"sta": 0.5, "lta": 5.0}),
-        ("z", "zdetect", {"sta": 1.0}),
     ],
 )
 def test_triggers(method, theirs, params):
@@ -223,7 +222,7 @@ def test_triggers(method, theirs, params):
         tr.data = tr.data - np.median(tr.data)
     old.trigger(theirs, **params)
     new = pick.characteristic(seis.Spool.from_obspy(records), method=method, **params)
-    warm = round(100 * params.get("lta", 1.0)) - (method == "classic")
+    warm = round(100 * params["lta"]) - (method == "classic")
     assert np.isnan(as_rows(new)[:, :warm]).all()
     close(as_rows(new)[:, warm:], as_rows(old)[:, warm:], 1e-9)
 

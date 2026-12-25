@@ -100,27 +100,16 @@ pub fn read_text(path: &Path) -> std::io::Result<String> {
 }
 
 /// Write `bytes` to `path` as they are, atomically: a temporary file next
-/// to `path` is written and renamed over it ([`replace_file_with`]).
+/// to `path` is written and renamed over it. On an error nothing is left
+/// behind and the old file, if any, is unchanged. `std::fs::rename` falls
+/// back to POSIX semantics on Windows, so a file that is open or
+/// memory-mapped elsewhere is replaced too (NTFS, Windows 10 1607 or
+/// later).
 pub fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    replace_file_with(path, |w| w.write_all(bytes))
+    rename_over(&write_temporary(path, |w| w.write_all(bytes))?, path)
 }
 
-/// [`replace_file`] with the contents written by `write` through a
-/// [`WRITE_BUFFER`]-byte buffer. On an error nothing is left behind and
-/// the old file, if any, is unchanged. `std::fs::rename` falls back to
-/// POSIX semantics on Windows, so a file that is open or memory-mapped
-/// elsewhere is replaced too (NTFS, Windows 10 1607 or later).
-pub fn replace_file_with(
-    path: &Path,
-    write: impl FnOnce(&mut dyn Write) -> std::io::Result<()>,
-) -> std::io::Result<()> {
-    let tmp = write_temporary(path, write)?;
-    std::fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
-}
-
-/// Rename the file `from` over `to` ([`replace_file_with`]'s last step),
+/// Rename the file `from` over `to` ([`replace_file`]'s last step),
 /// removing `from` if the rename fails.
 pub fn rename_over(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::rename(from, to).inspect_err(|_| {
@@ -128,12 +117,12 @@ pub fn rename_over(from: &Path, to: &Path) -> std::io::Result<()> {
     })
 }
 
-/// A name next to `path`, unique in this process: `<name>.<tag><pid>-<k>`.
-pub fn temporary_name(path: &Path, tag: &str) -> PathBuf {
+/// A name next to `path`, unique in this process: `<name>.tmp<pid>-<k>`.
+fn temporary_name(path: &Path) -> PathBuf {
     static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let k = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".{tag}{}-{k}", std::process::id()));
+    name.push(format!(".tmp{}-{k}", std::process::id()));
     path.with_file_name(name)
 }
 
@@ -142,7 +131,7 @@ pub fn temporary_name(path: &Path, tag: &str) -> PathBuf {
 /// never truncated.
 fn create_temporary(path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
     loop {
-        let tmp = temporary_name(path, "tmp");
+        let tmp = temporary_name(path);
         match std::fs::File::create_new(&tmp) {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             file => return file.map(|f| (tmp, f)),
@@ -242,7 +231,7 @@ mod tests {
         // failures leave the old file and no temporary
         assert!(replace_file(&dir.join("no/such/dir/x"), b"1").is_err());
         assert!(replace_file(&dir, b"1").is_err());
-        assert!(replace_file_with(&path, |_| Err(std::io::Error::other("disk full"))).is_err());
+        assert!(write_temporary(&path, |_| Err(std::io::Error::other("disk full"))).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"new\n");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         // rename_over replaces, or removes the source on failure
@@ -254,13 +243,13 @@ mod tests {
         assert!(!t.exists());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         // temporary names are unique and next to the target
-        let (n1, n2) = (temporary_name(&path, "tmp"), temporary_name(&path, "tmp"));
+        let (n1, n2) = (temporary_name(&path), temporary_name(&path));
         assert_ne!(n1, n2);
         assert_eq!(n1.parent(), path.parent());
         assert!(
-            temporary_name(Path::new(".."), "t")
+            temporary_name(Path::new(".."))
                 .to_string_lossy()
-                .contains(".t")
+                .contains(".tmp")
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -270,7 +259,7 @@ mod tests {
         let dir = tmp("taken");
         let path = dir.join("b.txt");
         // take the next names (other tests may use some of them meanwhile)
-        let next = temporary_name(&path, "tmp");
+        let next = temporary_name(&path);
         let stem = next
             .to_string_lossy()
             .rsplit_once('-')

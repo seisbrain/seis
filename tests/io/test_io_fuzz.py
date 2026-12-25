@@ -9,7 +9,6 @@ never crash; valid content perturbed in what the source layer normalizes
 from __future__ import annotations
 
 import io
-import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -22,7 +21,6 @@ from io_helpers import (
     HAS_ZARR,
     differential_times,
     model_1d,
-    model_3d,
     stations,
 )
 from shared import layers_dataset
@@ -39,7 +37,7 @@ READERS = {
     "velocity_model": sio.read_velocity_model,
     "grid": sio.read_grid,
 }
-COMPRESSIONS = [None, "gzip", "bz2", "xz", *(["zstd"] if _source._zstd() else [])]
+COMPRESSIONS = [None, "gzip", "bz2", "xz", "zstd"]
 
 
 def _valid_files() -> list[bytes]:
@@ -57,11 +55,8 @@ def _valid_files() -> list[bytes]:
     out.append(buf.getvalue())
     out.append(model_1d().to_csv(index=False).encode())
     out.append(bytes(layers_dataset(model_1d()).to_netcdf(engine="scipy")))
-    with tempfile.TemporaryDirectory() as folder:
-        path = Path(folder) / "model.nc"
-        sio.write_velocity_model(model_3d(), path)
-        out.append(path.read_bytes())
-    return out
+    data = Path(__file__).parent / "data"
+    return [*out, *((data / f"model_{v}.nc").read_bytes() for v in (3, 4))]
 
 
 VALID = _valid_files()
@@ -208,8 +203,8 @@ def test_valid_tables_read_the_same_however_encoded(data):
     ):
         buf = io.BytesIO()
         sample.to_csv(buf, index=False)
-        want = reader(buf.getvalue())
-        got = reader(data.draw(perturbed(buf.getvalue())))
+        want = reader(buf.getvalue(), "csv")
+        got = reader(data.draw(perturbed(buf.getvalue())), "csv")
         pd.testing.assert_frame_equal(got, want, obj=kind)
 
 

@@ -22,8 +22,7 @@
 //!   at the largest lag searched is not a measurement.
 //! * **Components.** A row may hold several components (the horizontals
 //!   of an S pick): their correlation functions are averaged before the
-//!   peak is taken, or the component with the best peak is used
-//!   ([`Combine`]).
+//!   peak is taken.
 //! * **Lag and dt.** `lag` is the time to add to pick 2 to align it with
 //!   pick 1, the picks' offsets from their nearest samples included, and
 //!   `dt = travel_time_1 - travel_time_2 - lag`, the differential travel
@@ -35,10 +34,10 @@
 //!
 //! # Alignment by similarity
 //!
-//! [`align::cluster`] correlates every pair of traces and clusters them
-//! (the dendrogram of [`linkage`], in SciPy's format); [`align::align`]
-//! then shifts traces to line up their waveforms, walking that dendrogram
-//! with the stored pair lags, as Detex does (Derrick Chambers,
+//! [`align::cluster`] correlates every pair of traces, clusters them
+//! (the dendrogram of [`linkage`], in SciPy's format) and shifts them to
+//! line up their waveforms, walking that dendrogram
+//! with the lags of the pairs, as Detex does (Derrick Chambers,
 //! <https://github.com/d-chambers/Detex>, BSD-3-Clause), with the
 //! correlation and peak refinement above. See the module
 //! [`align`] for the method and `PORTING.md` for the differences from
@@ -58,4 +57,22 @@ pub mod measure;
 pub mod subspace;
 
 pub use error::{Result, XcorrError};
-pub use measure::{Combine, MAX_ROWS, Measurements, Params, Rows, Status, measure};
+pub use measure::{MAX_ROWS, Measurements, Params, Rows, Status, measure};
+
+/// A Gabor wavelet of `freq` Hz at `t0` s, `n` samples at `rate` Hz,
+/// plus `noise` times a deterministic noise of `seed`.
+#[cfg(test)]
+fn wavelet(n: usize, rate: f64, t0: f64, freq: f64, noise: f64, seed: u64) -> Vec<f64> {
+    let mut state = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    (0..n)
+        .map(|k| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            let r = ((state >> 11) as f64 / (1u64 << 53) as f64) - 0.5;
+            let t = k as f64 / rate - t0;
+            (-(t * freq / 0.6).powi(2)).exp() * (2.0 * std::f64::consts::PI * freq * t).cos()
+                + noise * r
+        })
+        .collect()
+}

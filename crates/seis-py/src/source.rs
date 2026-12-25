@@ -25,8 +25,8 @@ use seis_source::{model, stats};
 use crate::common::settings::{Settings, apply, dump, named};
 use crate::common::traces::{Traces, arrays, slices};
 use crate::common::{
-    Addresses, Columns, MAX_ROWS, array_arg, detach, functions, rows_checked, settings,
-    value_error, view,
+    Addresses, Columns, MAX_ROWS, array_arg, detach, functions, same_len, settings, value_error,
+    view,
 };
 
 const MOTIONS: &[(&str, Motion)] = &[
@@ -498,12 +498,8 @@ fn elementwise<'py, const N: usize>(
         .zip(&inputs)
         .map(|(a, (_, n))| view(a, n))
         .collect::<PyResult<Vec<ArrayView1<'_, f64>>>>()?;
-    let named: Vec<(&str, &dyn crate::common::Rows)> = views
-        .iter()
-        .zip(&inputs)
-        .map(|(v, (_, n))| (*n, v as &dyn crate::common::Rows))
-        .collect();
-    let n = rows_checked(&named, MAX_ROWS)?;
+    let lens: [(&str, usize); N] = std::array::from_fn(|k| (inputs[k].1, views[k].len()));
+    let n = same_len(&lens, usize::MAX)?;
     let out: Vec<f64> = py.detach(|| {
         (0..n)
             .map(|i| f(std::array::from_fn(|k| views[k][i])))

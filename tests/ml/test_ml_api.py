@@ -660,11 +660,22 @@ class TestTwoInstruments:
         same_rows(got, self.picks(waiting.load()))
 
 
-def test_errors_name_the_channel(synthetic):
-    """Two records that follow each other, in other data types."""
+def test_records_of_two_data_types_are_joined(synthetic):
     st = recording(80)
     one, two = st[2].slice(endtime=T0 + 39.99), st[2].slice(T0 + 40)
-    two.data = two.data.astype("f8")
+    two.data = two.data.astype("f4")
+    call = dict(weights="synthetic", **low())
+    want = model_pick(st, "phasenet", **call)
+    assert len(want)
+    parts = obspy.Stream([*st[:2], one, two])
+    same_rows(model_pick(parts, "phasenet", **call), want)
+
+
+def test_errors_name_the_channel(synthetic):
+    """Two records that follow each other, at two rates."""
+    st = recording(80)
+    one, two = st[2].slice(endtime=T0 + 39.99), st[2].slice(T0 + 40)
+    two.stats.sampling_rate = 50.0
     for find in (model_pick, model_characteristic):
         with pytest.raises(ValueError, match=r"XX\.A\.\.HHE"):
             find(
@@ -706,11 +717,11 @@ def test_channels_without_a_component(synthetic, data):
 def test_what_is_left_out_touches_nothing(synthetic, data):
     """Two channels without a code that could not be joined."""
     tr = data[0]
-    header = {"network": "XX", "station": "S000", "sampling_rate": 100.0}
+    header = {"network": "XX", "station": "S000"}
     st = obspy.Stream([tr])
-    for start, dtype in ((0.0, "f4"), (tr.stats.npts / 100, "f8")):
-        header["starttime"] = tr.stats.starttime + start
-        st += obspy.Trace(tr.data.astype(dtype), header)
+    for start, rate in ((0.0, 100.0), (tr.stats.npts / 100, 50.0)):
+        header |= {"starttime": tr.stats.starttime + start, "sampling_rate": rate}
+        st += obspy.Trace(tr.data, header)
     want = model_characteristic(data[0], "phasenet", weights="synthetic")
     for given in (st, seis.spool(st)):
         with pytest.warns(MissingWaveformWarning, match="2 channel"):
@@ -776,9 +787,6 @@ def test_keywords_are_checked(synthetic, data):
         ("strict", "False"),
         ("strict", 1),
         ("flexible_horizontal_components", 0),
-        ("zerophase_resample", np.float64(1.0)),
-        ("batch_size", 1.5),
-        ("batch_size", 0),
         ("stacking", 42),
         ("overlap", -1),
         ("blinding", (1, float("inf"))),
@@ -827,8 +835,8 @@ def test_durations_are_seconds_within_the_window(synthetic, data, kwargs, match)
 )
 def test_a_wrong_setting_lists_the_right_ones(function):
     """Of both engines, before the waveforms are read."""
-    names = "overlap, blinding, stacking, strict, flexible_horizontal_components, "
-    match = f"^settings: no 'overlaps'; there are {names}zerophase_resample, batch_size"
+    names = "overlap, blinding, stacking, strict, flexible_horizontal_components"
+    match = f"^settings: no 'overlaps'; there are {names}$"
     for model in ("eqtransformer", Model()):
         with pytest.raises(ValueError, match=match):
             function(Unreadable(), model, settings={"overlaps": 1})
@@ -895,9 +903,6 @@ def test_warnings_name_what_seisbench_warns_about(synthetic):
     clash = stream(("A", "HHZ", 0, 4000, 100.0), ("A", "HHZ", 10, 4000, 100.0))
     notes = warned(model_characteristic, clash, "phasenet", weights="synthetic")
     assert "disagreed" in notes[MissingWaveformWarning]
-    one = stream(("A", "HHZ", 0, 4000, 100.0), ("B", "HHZ", 0, 2, 250.0))
-    notes = warned(model_characteristic, one, "phasenet", weights="synthetic")
-    assert "single sample" in notes[AdjustedWarning]
 
 
 def test_nan_samples_are_named(synthetic):

@@ -4,14 +4,13 @@
 //! dict with one table per class of ObsPy's event objects (``tables``, in
 //! the order of ``SCHEMA``), each a dict of columns and ``__extra__``
 //! (each object's range of ``extras``, or None), the ``extras`` items, the
-//! root's ``nsmap`` and the values that the format does not allow or that
-//! Python must read (``noted``).
+//! root's ``nsmap`` and the values that the format does not allow (``noted``).
 //!
 //! The reader's columns: text, enumerations and resource ids as lists of
 //! ``str`` or None, booleans as lists; numbers and times (integer
 //! nanoseconds) as ``(values, missing, deferred)``: a numpy array, a
-//! boolean array of the missing rows, and None or a dict of rows (of times)
-//! whose text Python reads, or outside ``int64`` as integers; a child as an
+//! boolean array of the missing rows, and None or a dict of the times outside
+//! ``int64``, by row, as integers; a child as an
 //! ``int64`` array of rows in the child class's table (-1: none); a list
 //! as arrays of first rows and counts. The writer takes lists: values or
 //! None, times as ``(ns, precision)``, lists as ``(first row, count)``.
@@ -29,9 +28,6 @@ use seis_quakeml::store::{
 };
 
 use crate::common;
-
-/// Documents at least this large are read in parallel.
-const PARALLEL_BYTES: usize = 1 << 22;
 
 fn error(e: &seis_quakeml::Error) -> PyErr {
     PyValueError::new_err(e.to_string())
@@ -81,8 +77,8 @@ fn schema(py: Python<'_>) -> PyResult<Bound<'_, PyList>> {
 
 /// A numeric column as ``(values, missing, deferred)``: a numpy array
 /// (`fill` where a value is missing or deferred), a boolean array of the
-/// missing rows, and None or a dict of the deferred rows (text for Python
-/// to convert; for times also integer nanoseconds outside ``int64``).
+/// missing rows, and None or a dict of the deferred rows (integer nanoseconds
+/// outside ``int64``).
 fn numeric<'py, T, U>(
     py: Python<'py>,
     cells: &[Cell<T>],
@@ -98,7 +94,8 @@ where
     let deferred = PyDict::new(py);
     for (i, c) in cells.iter().enumerate() {
         match c {
-            Cell::None => {
+            // (Text is only written.)
+            Cell::None | Cell::Text(_) => {
                 values.push(fill);
                 missing.push(true);
             }
@@ -111,11 +108,6 @@ where
                         deferred.set_item(i, deferred_value(v))?;
                     }
                 }
-            }
-            Cell::Text(t) => {
-                values.push(fill);
-                missing.push(false);
-                deferred.set_item(i, t)?;
             }
         }
     }
@@ -235,16 +227,9 @@ fn extras<'py>(py: Python<'py>, items: &[ExtraItem]) -> PyResult<Bound<'py, PyDi
     Ok(d)
 }
 
-/// ``(name, value, of, time)`` of each of the values noted, ``time`` the class,
-/// column and row of a time that Python reads, or None.
+/// ``(name, value, of)`` of each of the values noted.
 fn noted<'py>(py: Python<'py>, values: &[Noted]) -> PyResult<Bound<'py, PyList>> {
-    let items = values.iter().map(|v| {
-        let time = v
-            .time
-            .map(|(cls, column, row)| (cls.index(), columns(cls)[column].name.clone(), row));
-        (&v.name, &v.value, &v.of, time)
-    });
-    PyList::new(py, items.collect::<Vec<_>>())
+    PyList::new(py, values.iter().map(|v| (&v.name, &v.value, &v.of)))
 }
 
 fn to_py<'py>(py: Python<'py>, store: &Store) -> PyResult<Bound<'py, PyDict>> {
@@ -261,22 +246,11 @@ fn to_py<'py>(py: Python<'py>, store: &Store) -> PyResult<Bound<'py, PyDict>> {
 }
 
 /// Read the QuakeML document `data` into a store (see the module
-/// documentation). Events are read in parallel on seis's pool for large
-/// documents (`parallel` None) or as told; the result is the same.
+/// documentation), its events in parallel on seis's pool.
 #[pyfunction]
-#[pyo3(signature = (data, parallel=None))]
-fn read<'py>(
-    py: Python<'py>,
-    data: Bound<'py, PyBytes>,
-    parallel: Option<bool>,
-) -> PyResult<Bound<'py, PyDict>> {
+fn read<'py>(py: Python<'py>, data: Bound<'py, PyBytes>) -> PyResult<Bound<'py, PyDict>> {
     let bytes = data.as_bytes();
-    let parallel = match parallel {
-        Some(p) => p,
-        None => bytes.len() >= PARALLEL_BYTES && common::pool_threads(py)? > 1,
-    };
-    let store = common::detach_if(py, parallel, || seis_quakeml::read(bytes, parallel))?
-        .map_err(|e| error(&e))?;
+    let store = common::detach(py, || seis_quakeml::read(bytes, true))?.map_err(|e| error(&e))?;
     to_py(py, &store)
 }
 

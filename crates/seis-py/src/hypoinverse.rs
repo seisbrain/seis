@@ -38,9 +38,8 @@ use seis_hypoinverse::{
 use crate::common::settings::{apply, dump};
 use crate::common::units::{Metres, km, km_bounded, m, to_m};
 use crate::common::{
-    Addresses, Built, Columns, MAX_ROWS, Strings, Table, Text, Unlocked, columns, detach,
-    detach_serial, detach_with, functions, limit, rows_checked, same_len, settings, value_error,
-    view, view_opt,
+    Addresses, Built, Columns, Strings, Table, Text, Unlocked, columns, detach, detach_serial,
+    detach_with, functions, limit, same_len, settings, value_error, view, view_opt,
 };
 
 /// s/m of a slowness in s/km (``dtdr``, ``dtdz``, the CRT ``redv``).
@@ -299,10 +298,12 @@ impl PyCrustModel {
         let x = view(&distance, "distance")?;
         let z = view(&depth, "depth")?;
         let e = view(&elevation, "elevation")?;
-        let n = rows_checked(
-            &[("distance", &x), ("depth", &z), ("elevation", &e)],
-            MAX_ROWS,
-        )?;
+        let lens = [
+            ("distance", x.len()),
+            ("depth", z.len()),
+            ("elevation", e.len()),
+        ];
+        let n = same_len(&lens, usize::MAX)?;
         let model = &self.0;
         let (columns, valid) = detach(py, || {
             let rays: Vec<_> = (0..n)

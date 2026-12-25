@@ -194,9 +194,8 @@ def catalog_picks(inputs: Inputs) -> tuple[dict[str, np.ndarray], pd.DataFrame]:
     (`seis.core.select.first_picks()`), as pick columns (time: travel time in
     s from the event's reference origin; weight:
     `seis.core.select.pick_weights()`), and their rows of
-    `seis.core.select.phase_picks()`. Picks without a time, at stations
-    without coordinates and, of these, second picks of a station and phase
-    are left out with one warning each.
+    `seis.core.select.phase_picks()`. Picks without a time and at stations
+    without coordinates are left out with one warning each.
     """
     picks = phase_picks(inputs.tables.select(inputs.event_ids), ("P", "S"))
     event = pd.Index(inputs.event_ids).get_indexer(picks["event_id"])

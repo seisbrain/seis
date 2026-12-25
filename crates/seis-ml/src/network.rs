@@ -1,24 +1,20 @@
-//! The network: a trait for anything that maps normalised windows to class
+//! The network: a trait for anything that maps a normalised window to class
 //! probabilities, and its implementation on tract (pure Rust, CPU).
 //!
-//! A network takes float32 windows ``(batch, channels, samples)`` and
-//! returns ``(batch, classes, samples)``. The annotate pipeline calls
-//! [`Network::run`] with one window at a time from rayon's threads when
-//! [`Network::parallel`] is true (tract: each window single-threaded, so the
-//! result does not depend on the number of threads), or with batches of
-//! [`Network::batch_size`] windows from one thread otherwise (an engine that
-//! parallelises itself, such as a GPU).
+//! A network takes a float32 window ``(channels, samples)`` and returns
+//! ``(classes, samples)``. [`run_windows`] runs it on many from rayon's
+//! threads, with one result for any number of threads.
 
 use std::sync::Arc;
 
-use ndarray::{Array3, ArrayView3};
+use ndarray::{Array2, Array3, ArrayView2, ArrayView3, Axis};
 use prost::Message;
 use tract_onnx::pb;
 use tract_onnx::prelude::*;
 
 use crate::error::{MlError, Result};
 
-/// A network: windows in, class probabilities out.
+/// A network: a window in, class probabilities out.
 pub trait Network: Sync {
     /// Input components.
     fn channels(&self) -> usize;
@@ -26,17 +22,9 @@ pub trait Network: Sync {
     fn samples(&self) -> usize;
     /// Output classes.
     fn classes(&self) -> usize;
-    /// Runs a batch ``(b, channels, samples)``, returning ``(b, classes,
-    /// samples)``.
-    fn run(&self, x: ArrayView3<'_, f32>) -> Result<Array3<f32>>;
-    /// Whether windows may be run one at a time from several threads.
-    fn parallel(&self) -> bool {
-        true
-    }
-    /// Windows per call when not [`Network::parallel`].
-    fn batch_size(&self) -> usize {
-        1
-    }
+    /// Runs a window ``(channels, samples)``, returning ``(classes, samples)``
+    /// ([`run_windows`] checks both shapes).
+    fn run(&self, window: ArrayView2<'_, f32>) -> Result<Array2<f32>>;
 }
 
 /// An ONNX network run by tract.
@@ -69,9 +57,10 @@ fn dim(info: &pb::ValueInfoProto, axis: usize) -> Option<usize> {
 }
 
 impl TractNetwork {
-    /// Loads an ONNX network with one float32 input ``(batch, channels,
-    /// samples)`` (fixed channels and samples) and one output ``(batch,
-    /// classes, samples)``; optimised for one window per run.
+    /// Loads one of the templates, filled ([`crate::template::fill`]): one
+    /// float32 input ``(batch, channels, samples)`` (fixed channels and
+    /// samples) and one output ``(batch, classes, samples)``; optimised for one
+    /// window per run.
     pub fn from_onnx(bytes: &[u8]) -> Result<Self> {
         let proto = pb::ModelProto::decode(bytes)
             .map_err(|e| MlError::graph(format!("not an ONNX model: {e}")))?;
@@ -80,42 +69,12 @@ impl TractNetwork {
 
     /// [`TractNetwork::from_onnx`] of a decoded model. A graph tract would
     /// run differently from the original is refused
-    /// ([`crate::template::check_supported`]).
+    /// (``template::check_supported``).
     pub fn from_proto(proto: &pb::ModelProto) -> Result<Self> {
-        let graph = proto
-            .graph
-            .as_ref()
-            .ok_or_else(|| MlError::graph("the model has no graph"))?;
-        crate::template::check_supported_proto(proto)?;
-        let weights: std::collections::HashSet<&str> =
-            graph.initializer.iter().map(|i| i.name.as_str()).collect();
-        let inputs: Vec<&pb::ValueInfoProto> = graph
-            .input
-            .iter()
-            .filter(|i| !weights.contains(i.name.as_str()))
-            .collect();
-        if inputs.len() != 1 || graph.output.len() != 1 {
-            return Err(MlError::graph(format!(
-                "needs one input and one output, has {} and {}",
-                inputs.len(),
-                graph.output.len()
-            )));
-        }
-        if let Some(empty) = graph
-            .initializer
-            .iter()
-            .find(|i| crate::template::is_empty(i))
-        {
-            return Err(MlError::graph(format!(
-                "weight {:?} has no values: fill the template first",
-                empty.name
-            )));
-        }
-        let (Some(channels), Some(samples)) = (dim(inputs[0], 1), dim(inputs[0], 2)) else {
-            return Err(MlError::graph(
-                "the input must be (batch, channels, samples) with fixed channels and samples",
-            ));
-        };
+        crate::template::check_supported(proto)?;
+        let input = &proto.graph.as_ref().expect("a template has a graph").input[0];
+        let size = |axis| dim(input, axis).expect("a template has windows of one size");
+        let (channels, samples) = (size(1), size(2));
         let model = tract_onnx::onnx()
             .model_for_proto_model(proto)
             .map_err(MlError::network)?
@@ -124,22 +83,10 @@ impl TractNetwork {
             .into_optimized()
             .map_err(MlError::network)?;
         let out = model.output_fact(0).map_err(MlError::network)?;
-        let shape: Option<Vec<usize>> = out.shape.as_concrete().map(<[usize]>::to_vec);
-        let classes = match shape.as_deref() {
-            Some([1, k, n]) if *n == samples && *k > 0 => *k,
-            _ => {
-                return Err(MlError::graph(format!(
-                    "the output must be (batch, classes, {samples}), not {:?}",
-                    out.shape
-                )));
-            }
+        let classes = match out.shape.as_concrete() {
+            Some(&[1, k, n]) if n == samples && out.datum_type == f32::datum_type() => k,
+            _ => panic!("a template gives (batch, classes, samples) in float32, not {out:?}"),
         };
-        if out.datum_type != f32::datum_type() {
-            return Err(MlError::graph(format!(
-                "the output must be float32, not {:?}",
-                out.datum_type
-            )));
-        }
         let plan = model.into_runnable().map_err(MlError::network)?;
         Ok(Self {
             plan,
@@ -163,46 +110,29 @@ impl Network for TractNetwork {
         self.classes
     }
 
-    fn run(&self, x: ArrayView3<'_, f32>) -> Result<Array3<f32>> {
-        let (b, c, n) = x.dim();
-        if c != self.channels || n != self.samples {
-            return Err(MlError::input(format!(
-                "windows must be (batch, {}, {}), not ({b}, {c}, {n})",
-                self.channels, self.samples
-            )));
+    fn run(&self, window: ArrayView2<'_, f32>) -> Result<Array2<f32>> {
+        // PyTorch carries a NaN through every layer of these networks;
+        // tract's ReLU and max-pooling drop it. Normalisation spreads a
+        // NaN over its component, which every first-layer filter reads,
+        // so PyTorch predicts NaN everywhere in such a window.
+        if window.iter().any(|v| v.is_nan()) {
+            return Ok(Array2::from_elem((self.classes, self.samples), f32::NAN));
         }
-        let mut out = Array3::<f32>::zeros((b, self.classes, n));
-        for (i, mut o) in out.outer_iter_mut().enumerate() {
-            let window = x.slice(ndarray::s![i..i + 1, .., ..]);
-            // PyTorch carries a NaN through every layer of these networks;
-            // tract's ReLU and max-pooling drop it. Normalisation spreads a
-            // NaN over its component, which every first-layer filter reads,
-            // so PyTorch predicts NaN everywhere in such a window.
-            if window.iter().any(|v| v.is_nan()) {
-                o.fill(f32::NAN);
-                continue;
-            }
-            let window = window.to_owned();
-            let input: Tensor = window.into_dyn().into();
-            let y = self
-                .plan
-                .run(tvec!(input.into()))
-                .map_err(MlError::network)?;
-            let view = y[0]
-                .to_plain_array_view::<f32>()
-                .map_err(MlError::network)?;
-            let view = view
-                .into_dimensionality::<ndarray::Ix3>()
-                .map_err(MlError::network)?;
-            o.assign(&view.index_axis(ndarray::Axis(0), 0));
-        }
-        Ok(out)
+        let input: Tensor = window.insert_axis(Axis(0)).to_owned().into_dyn().into();
+        let y = self
+            .plan
+            .run(tvec!(input.into()))
+            .map_err(MlError::network)?;
+        let y = y[0]
+            .to_plain_array_view::<f32>()
+            .and_then(|y| Ok(y.into_dimensionality::<ndarray::Ix3>()?))
+            .map_err(MlError::network)?;
+        Ok(y.index_axis(Axis(0), 0).to_owned())
     }
 }
 
-/// Runs `net` on every window of `x` (``(windows, channels, samples)``):
-/// in parallel one window at a time, or in sequential batches (see
-/// [`Network::parallel`]).
+/// Runs `net` on every window of `x` (``(windows, channels, samples)``), in
+/// parallel.
 pub fn run_windows(net: &dyn Network, x: ArrayView3<'_, f32>) -> Result<Array3<f32>> {
     use rayon::prelude::*;
     let (b, c, n) = x.dim();
@@ -214,38 +144,22 @@ pub fn run_windows(net: &dyn Network, x: ArrayView3<'_, f32>) -> Result<Array3<f
         )));
     }
     let k = net.classes();
-    let check = |y: &Array3<f32>, rows: usize| -> Result<()> {
-        if y.dim() == (rows, k, n) {
-            Ok(())
-        } else {
-            Err(MlError::network(format!(
-                "the network returned {:?} for {rows} windows, not ({rows}, {k}, {n})",
-                y.dim()
-            )))
-        }
-    };
+    let results: Vec<Result<Array2<f32>>> = (0..b)
+        .into_par_iter()
+        .map(|i| {
+            let y = net.run(x.index_axis(Axis(0), i))?;
+            if y.dim() != (k, n) {
+                return Err(MlError::network(format!(
+                    "the network returned {:?} for a window, not ({k}, {n})",
+                    y.dim()
+                )));
+            }
+            Ok(y)
+        })
+        .collect();
     let mut out = Array3::<f32>::zeros((b, k, n));
-    if net.parallel() {
-        let results: Vec<Result<Array3<f32>>> = (0..b)
-            .into_par_iter()
-            .map(|i| {
-                let y = net.run(x.slice(ndarray::s![i..i + 1, .., ..]))?;
-                check(&y, 1)?;
-                Ok(y)
-            })
-            .collect();
-        for (i, y) in results.into_iter().enumerate() {
-            out.index_axis_mut(ndarray::Axis(0), i)
-                .assign(&y?.index_axis(ndarray::Axis(0), 0));
-        }
-    } else {
-        let step = net.batch_size().max(1);
-        for lo in (0..b).step_by(step) {
-            let hi = (lo + step).min(b);
-            let y = net.run(x.slice(ndarray::s![lo..hi, .., ..]))?;
-            check(&y, hi - lo)?;
-            out.slice_mut(ndarray::s![lo..hi, .., ..]).assign(&y);
-        }
+    for (mut o, y) in out.outer_iter_mut().zip(results) {
+        o.assign(&y?);
     }
     Ok(out)
 }
@@ -254,7 +168,7 @@ pub fn run_windows(net: &dyn Network, x: ArrayView3<'_, f32>) -> Result<Array3<f
 mod tests {
     use super::*;
     use crate::template::tests::{filled, lcg};
-    use ndarray::{Axis, s};
+    use ndarray::s;
 
     /// Each template filled with synthetic weights runs in tract as the
     /// SeisBench network runs in PyTorch (`tests/data/network_cases.txt`).
@@ -319,41 +233,8 @@ mod tests {
         assert_eq!(seen, crate::template::TEMPLATES.len());
     }
 
-    #[test]
-    fn refuses_unfit_graphs() {
-        let e = TractNetwork::from_onnx(b"not onnx").unwrap_err();
-        assert!(e.to_string().contains("not an ONNX model"), "{e}");
-        let t = crate::template::template("phasenet").unwrap();
-        let e = TractNetwork::from_onnx(t).unwrap_err();
-        assert!(e.to_string().contains("fill the template first"), "{e}");
-        let e = TractNetwork::from_proto(&pb::ModelProto::default()).unwrap_err();
-        assert!(e.to_string().contains("no graph"), "{e}");
-        // A second output.
-        let mut m = pb::ModelProto::decode(filled("phasenet").as_slice()).unwrap();
-        let g = m.graph.as_mut().unwrap();
-        let out = g.output[0].clone();
-        g.output.push(out);
-        let e = TractNetwork::from_proto(&m).unwrap_err();
-        assert!(e.to_string().contains("one input and one output"), "{e}");
-        // A free number of samples.
-        let mut m = pb::ModelProto::decode(filled("phasenet").as_slice()).unwrap();
-        let g = m.graph.as_mut().unwrap();
-        let Some(pb::type_proto::Value::TensorType(t)) =
-            g.input[0].r#type.as_mut().unwrap().value.as_mut()
-        else {
-            unreachable!()
-        };
-        t.shape.as_mut().unwrap().dim[2].value = Some(
-            pb::tensor_shape_proto::dimension::Value::DimParam("n".into()),
-        );
-        let e = TractNetwork::from_proto(&m).unwrap_err();
-        assert!(e.to_string().contains("fixed channels and samples"), "{e}");
-    }
-
-    /// `y = x + k` for class `k`; counts its calls.
+    /// `y = x + k` for class `k`, and one class more if it is `bad`.
     struct Shift {
-        parallel: bool,
-        calls: std::sync::atomic::AtomicUsize,
         bad: bool,
     }
 
@@ -367,76 +248,35 @@ mod tests {
         fn classes(&self) -> usize {
             2
         }
-        fn run(&self, x: ArrayView3<'_, f32>) -> Result<Array3<f32>> {
-            self.calls
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let (b, _, n) = x.dim();
+        fn run(&self, x: ArrayView2<'_, f32>) -> Result<Array2<f32>> {
             let k = if self.bad { 3 } else { 2 };
-            Ok(Array3::from_shape_fn((b, k, n), |(i, k, j)| {
-                x[[i, 0, j]] + k as f32
-            }))
-        }
-        fn parallel(&self) -> bool {
-            self.parallel
-        }
-        fn batch_size(&self) -> usize {
-            2
+            Ok(Array2::from_shape_fn((k, 4), |(k, j)| x[[0, j]] + k as f32))
         }
     }
 
     #[test]
-    fn runs_windows_alike_in_parallel_and_in_batches() {
+    fn runs_every_window() {
         let mut x = Array3::from_shape_fn((5, 1, 4), |(i, _, j)| (i * 4 + j) as f32);
         x[[2, 0, 1]] = f32::NAN;
-        let mut out = Vec::new();
-        for parallel in [true, false] {
-            let net = Shift {
-                parallel,
-                calls: 0.into(),
-                bad: false,
-            };
-            let y = run_windows(&net, x.view()).unwrap();
-            assert_eq!(y[[3, 1, 2]], 15.0);
-            assert!(y[[2, 0, 1]].is_nan() && y[[2, 0, 2]] == 10.0);
-            let calls = net.calls.into_inner();
-            assert_eq!(calls, if parallel { 5 } else { 3 });
-            out.push(y);
-        }
-        assert_eq!(
-            format!("{:?}", out[0]),
-            format!("{:?}", out[1]),
-            "the two ways differ"
-        );
-        for parallel in [true, false] {
-            let net = Shift {
-                parallel,
-                calls: 0.into(),
-                bad: true,
-            };
-            let e = run_windows(&net, x.view()).unwrap_err();
-            assert!(e.to_string().contains("the network returned"), "{e}");
-        }
-        let net = Shift {
-            parallel: true,
-            calls: 0.into(),
-            bad: false,
-        };
-        let e = run_windows(&net, Array3::zeros((1, 2, 4)).view()).unwrap_err();
+        let y = run_windows(&Shift { bad: false }, x.view()).unwrap();
+        assert_eq!(y[[3, 1, 2]], 15.0);
+        assert!(y[[2, 0, 1]].is_nan() && y[[2, 0, 2]] == 10.0);
+        let e = run_windows(&Shift { bad: true }, x.view()).unwrap_err();
+        assert!(e.to_string().contains("the network returned"), "{e}");
+        let x = Array3::zeros((1, 2, 4));
+        let e = run_windows(&Shift { bad: false }, x.view()).unwrap_err();
         assert!(e.to_string().contains("windows must be"), "{e}");
     }
 
     #[test]
-    fn tract_checks_window_shapes() {
+    fn windows_of_a_tract_network() {
         let net = TractNetwork::from_onnx(&filled("phasenet")).unwrap();
         assert_eq!((net.channels(), net.samples(), net.classes()), (3, 3001, 3));
         assert!(format!("{net:?}").contains("samples: 3001"));
-        let e = net.run(Array3::zeros((1, 3, 10)).view()).unwrap_err();
+        let e = run_windows(&net, Array3::zeros((1, 3, 10)).view()).unwrap_err();
         assert!(e.to_string().contains("windows must be"), "{e}");
-        let y = net.run(Array3::zeros((2, 3, 3001)).view()).unwrap();
+        let y = run_windows(&net, Array3::zeros((2, 3, 3001)).view()).unwrap();
         assert_eq!(y.dim(), (2, 3, 3001));
-        assert_eq!(
-            y.index_axis(ndarray::Axis(0), 0),
-            y.index_axis(ndarray::Axis(0), 1)
-        );
+        assert_eq!(y.index_axis(Axis(0), 0), y.index_axis(Axis(0), 1));
     }
 }

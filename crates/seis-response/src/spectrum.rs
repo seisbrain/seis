@@ -1,20 +1,16 @@
-//! Response spectra of many responses on one grid, each distinct stage
-//! shape evaluated once.
+//! The spectrum of a response, and the plans of many responses with the stage
+//! shapes that they share.
 
 use std::collections::HashMap;
 use std::f64::consts::PI;
-use std::sync::Arc;
 
 use rayon::prelude::*;
 
-use crate::error::{ResponseError, Result};
+use crate::error::Result;
 use crate::grid::Grid;
 use crate::model::{C, Response};
 use crate::plan::{Options, Plan, plan};
 use crate::shape::{Shape, cdiv};
-
-/// Most values (responses times frequencies) [`spectra`] returns (16 GiB).
-pub const MAX_VALUES: usize = 1 << 30;
 
 /// Plans of many responses with their distinct shapes.
 #[derive(Debug)]
@@ -28,16 +24,6 @@ pub struct Plans {
 }
 
 impl Plans {
-    /// The plans of `responses`; the error of the first failing response
-    /// (tagged with its index).
-    pub fn new(responses: &[Response], opts: &Options) -> Result<Self> {
-        let mut plans = Vec::with_capacity(responses.len());
-        for (i, r) in responses.iter().enumerate() {
-            plans.push(plan(r, opts).map_err(|e| e.at_response(i))?);
-        }
-        Ok(Self::from_plans(plans))
-    }
-
     /// `plans` with their shapes moved into the distinct [`Plans::shapes`].
     #[must_use]
     pub fn from_plans(mut plans: Vec<Plan>) -> Self {
@@ -92,18 +78,6 @@ pub fn convert(h: &mut [C], frequencies: &[f64], power: i32) {
     }
 }
 
-/// `prod(shapes) * (2 pi i f)^power` on `grid`, times `scalar`.
-fn product(shapes: &[&[C]], scalar: f64, power: i32, grid: &Grid<'_>) -> Vec<C> {
-    let mut h = vec![C::new(scalar, 0.0); grid.len()];
-    for s in shapes {
-        for (z, v) in h.iter_mut().zip(s.iter()) {
-            *z *= v;
-        }
-    }
-    convert(&mut h, grid.frequencies(), power);
-    h
-}
-
 /// Diagnostics of one evaluated response.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Diagnostics {
@@ -150,50 +124,32 @@ impl Diagnostics {
     }
 }
 
-/// Checks that `n` responses at `m` frequencies stay within
-/// [`MAX_VALUES`].
-pub fn check_size(n: usize, m: usize) -> Result<()> {
-    if n.checked_mul(m).is_none_or(|v| v > MAX_VALUES) {
-        return Err(ResponseError::invalid(format!(
-            "{n} responses at {m} frequencies exceed {MAX_VALUES} values"
-        )));
-    }
-    Ok(())
-}
-
-/// The spectra of `responses` on `grid` (one row of `grid.len()` values per
-/// response, row-major) and their diagnostics. Distinct shapes are
-/// evaluated once; with `parallel`, shapes and rows are computed in the
-/// current rayon pool (the results do not depend on it).
-pub fn spectra(
-    responses: &[Response],
+/// The spectrum of `response` on `grid` and its diagnostics: the shapes of its
+/// stages multiplied in their order, times the scalar and `(2 pi i f)^power` of
+/// its plan. With `parallel`, the stages are evaluated in the current rayon
+/// pool (the results do not depend on it).
+pub fn spectrum(
+    response: &Response,
     grid: &Grid<'_>,
     opts: &Options,
     parallel: bool,
-) -> Result<(Vec<C>, Vec<Diagnostics>)> {
-    check_size(responses.len(), grid.len())?;
-    let plans = Plans::new(responses, opts)?;
-    let eval = |s: &Shape| Arc::new(s.on(grid));
-    let values: Vec<Arc<Vec<C>>> = if parallel {
-        plans.shapes.par_iter().map(eval).collect()
+) -> Result<(Vec<C>, Diagnostics)> {
+    let plan = plan(response, opts)?;
+    let values: Vec<Vec<C>> = if parallel {
+        plan.shapes.par_iter().map(|s| s.on(grid)).collect()
     } else {
-        plans.shapes.iter().map(eval).collect()
+        plan.shapes.iter().map(|s| s.on(grid)).collect()
     };
-    let row = |i: usize| {
-        let ids = &plans.shape_ids[i];
-        let parts: Vec<&[C]> = ids.iter().map(|&k| values[k].as_slice()).collect();
-        product(&parts, plans.plans[i].scalar, plans.plans[i].power, grid)
-    };
-    let rows: Vec<Vec<C>> = if parallel {
-        (0..responses.len()).into_par_iter().map(row).collect()
-    } else {
-        (0..responses.len()).map(row).collect()
-    };
-    let bounds = span(grid.frequencies());
-    let diagnostics = (0..responses.len())
-        .map(|i| Diagnostics::of(&plans.plans[i], &plans.shapes_of(i), bounds))
-        .collect();
-    Ok((rows.concat(), diagnostics))
+    let mut h = vec![C::new(plan.scalar, 0.0); grid.len()];
+    for stage in &values {
+        for (z, v) in h.iter_mut().zip(stage) {
+            *z *= v;
+        }
+    }
+    convert(&mut h, grid.frequencies(), plan.power);
+    let shapes: Vec<&Shape> = plan.shapes.iter().collect();
+    let diagnostics = Diagnostics::of(&plan, &shapes, span(grid.frequencies()));
+    Ok((h, diagnostics))
 }
 
 #[cfg(test)]
@@ -255,47 +211,41 @@ mod tests {
     }
 
     #[test]
-    fn spectra_share_shapes_and_cascade() {
-        let responses = vec![
-            seismometer(1500.0),
-            seismometer(1520.0),
-            seismometer(1500.0),
-        ];
-        let opts = Options::default();
-        let plans = Plans::new(&responses, &opts).unwrap();
+    fn plans_share_equal_shapes() {
+        let plan = |gain| plan(&seismometer(gain), &Options::default()).unwrap();
+        let plans = Plans::from_plans([1500.0, 1520.0, 1500.0].map(plan).to_vec());
         // Two shapes (sensor, FIR) for three responses.
         assert_eq!(plans.shapes.len(), 2);
         assert_eq!(plans.shape_ids, vec![vec![0, 1]; 3]);
+    }
+
+    #[test]
+    fn a_cascade_is_the_product_of_its_stages() {
+        let response = seismometer(1500.0);
         let grid = Grid::fft(0.005, 4096).unwrap();
-        let (rows, diag) = spectra(&responses, &grid, &opts, false).unwrap();
-        let m = grid.len();
-        assert_eq!(rows.len(), 3 * m);
-        assert_eq!(&rows[..m], &rows[2 * m..]);
+        let on = |output, stage, parallel| {
+            let opts = Options {
+                output,
+                start_stage: stage,
+                end_stage: stage,
+            };
+            spectrum(&response, &grid, &opts, parallel).unwrap()
+        };
+        let (h, diagnostics) = on(Output::Velocity, None, false);
         // (nothing to warn of, and an input of ground motion)
         let sound = Diagnostics {
             ground_motion: true,
             ..Diagnostics::default()
         };
-        assert_eq!(diag, vec![sound; 3]);
+        assert_eq!(diagnostics, sound);
         // The product of the single-stage spectra (velocity input, so no
         // conversion for VEL; DISP multiplies by 2 pi i f).
-        let stage = |s, output| {
-            let o = Options {
-                output,
-                start_stage: Some(s),
-                end_stage: Some(s),
-            };
-            spectra(&responses[..1], &grid, &o, false).unwrap().0
-        };
-        let (a, b) = (stage(1, Output::Default), stage(2, Output::Default));
-        let disp = Options {
-            output: Output::Displacement,
-            ..Options::default()
-        };
-        let (d, _) = spectra(&responses[..1], &grid, &disp, false).unwrap();
-        for k in 0..m {
+        let (a, _) = on(Output::Default, Some(1), false);
+        let (b, _) = on(Output::Default, Some(2), false);
+        let (d, _) = on(Output::Displacement, None, false);
+        for k in 0..grid.len() {
             let want = a[k] * b[k];
-            assert!((rows[k] - want).norm() <= 1e-12 * want.norm(), "{k}");
+            assert!((h[k] - want).norm() <= 1e-12 * want.norm(), "{k}");
             let w = C::new(0.0, 2.0 * PI * grid.frequencies()[k]);
             assert!((d[k] - want * w).norm() <= 1e-12 * (want * w).norm(), "{k}");
         }
@@ -304,19 +254,7 @@ mod tests {
             .num_threads(3)
             .build()
             .unwrap();
-        let par = pool.install(|| spectra(&responses, &grid, &opts, true).unwrap());
-        assert_eq!(par.0, rows);
-    }
-
-    #[test]
-    fn errors_and_limits() {
-        let r = vec![Response::default()];
-        let grid = Grid::linspace(1.0, 3);
-        let e = spectra(&r, &grid, &Options::default(), false).unwrap_err();
-        assert!(matches!(e, ResponseError::Response { index: 0, .. }));
-        assert!(check_size(2, MAX_VALUES / 2).is_ok());
-        assert!(check_size(2, MAX_VALUES / 2 + 1).is_err());
-        assert!(check_size(usize::MAX, 2).is_err());
+        assert_eq!(pool.install(|| on(Output::Velocity, None, true)).0, h);
     }
 
     #[test]
@@ -342,9 +280,7 @@ mod tests {
         };
         let check = |f: Vec<f64>| {
             let grid = Grid::from_frequencies(std::borrow::Cow::Owned(f));
-            spectra(std::slice::from_ref(&list), &grid, &opts, false)
-                .unwrap()
-                .1[0]
+            spectrum(&list, &grid, &opts, false).unwrap().1
         };
         assert!(!check(vec![0.0, 1.0, 4.0]).list_extrapolated);
         assert!(check(vec![0.0, 0.5, 4.0]).list_extrapolated);

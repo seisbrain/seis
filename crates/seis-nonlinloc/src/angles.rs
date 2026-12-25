@@ -144,9 +144,9 @@ mod tests {
             10.0 + i as f32 * 0.1 + 0.0 * j as f32 + k as f32 * 0.1
         });
         let g = angles_from_times(t.view(), d, false);
-        let a = g.get([1, 1, 1]);
+        let a = g.view().get([1, 1, 1]);
         assert_eq!((a.azimuth, a.dip, a.quality), (270.0, 135.0, 10));
-        assert_eq!(g.get([0, 1, 1]), NULL_ANGLES);
+        assert_eq!(g.view().get([0, 1, 1]), NULL_ANGLES);
         // 2D: times increasing with distance and depth -> toward station, up
         let g2 = angles_from_times(t.view(), d, true);
         assert_eq!(g2.packed.dim(), (1, 3, 3));
@@ -154,25 +154,21 @@ mod tests {
             10.0 + j as f32 * 0.1 + k as f32 * 0.1
         });
         let g2 = angles_from_times(t2.view(), d, true);
-        let a = g2.get([0, 1, 1]);
+        let a = g2.view().get([0, 1, 1]);
         assert_eq!((a.azimuth, a.dip), (1.0, 135.0));
         let t3 = Array3::from_shape_fn((1, 3, 3), |(_, j, k)| {
             10.0 - j as f32 * 0.1 + k as f32 * 0.1
         });
-        assert_eq!(
-            angles_from_times(t3.view(), d, true).get([0, 1, 1]).azimuth,
-            -1.0
-        );
+        let g3 = angles_from_times(t3.view(), d, true);
+        assert_eq!(g3.view().get([0, 1, 1]).azimuth, -1.0);
         // flat field: undefined quality
         let flat = Array3::from_elem((3, 3, 3), 1.0f32);
-        let f = angles_from_times(flat.view(), d, false).get([1, 1, 1]);
-        assert_eq!(f.quality, 0);
+        let g = angles_from_times(flat.view(), d, false);
+        assert_eq!(g.view().get([1, 1, 1]).quality, 0);
         let mut bad = flat.clone();
         bad[[1, 1, 1]] = f32::NAN;
-        assert_eq!(
-            angles_from_times(bad.view(), d, false).get([1, 1, 1]),
-            NULL_ANGLES
-        );
+        let g = angles_from_times(bad.view(), d, false);
+        assert_eq!(g.view().get([1, 1, 1]), NULL_ANGLES);
     }
 
     #[test]
@@ -180,9 +176,10 @@ mod tests {
         let t = Array3::from_shape_fn((3, 4, 4), |(i, j, k)| (i + 2 * j + 3 * k) as f32);
         let g = angles_from_times(t.view(), [1.0; 3], false);
         let (az, dip, q) = unpack_split(g.packed.view());
-        assert_eq!(dip[[1, 1, 1]], g.get([1, 1, 1]).dip);
+        assert_eq!(dip[[1, 1, 1]], g.view().get([1, 1, 1]).dip);
         // edge nodes are null: NaN
-        assert!(g.get([0, 1, 1]).is_null() && dip[[0, 1, 1]].is_nan() && az[[0, 1, 1]].is_nan());
+        assert!(g.view().get([0, 1, 1]).is_null());
+        assert!(dip[[0, 1, 1]].is_nan() && az[[0, 1, 1]].is_nan());
         assert_eq!(q[[0, 1, 1]], 0);
         let back = pack_split(az.view(), dip.view(), q.view()).unwrap();
         assert_eq!(back.mapv(f32::to_bits), g.packed.mapv(f32::to_bits));

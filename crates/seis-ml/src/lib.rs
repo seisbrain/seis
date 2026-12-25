@@ -48,10 +48,8 @@
 //! and a [`network::Network`]; [`classify::classify`] turns annotations
 //! into picks and detections. [`pieces::Picker`] does both for recordings
 //! of any length, whose samples it asks for piece by piece.
-//! [`network::TractNetwork`] runs an ONNX
-//! network; the trait leaves room for other engines (a GPU), which run
-//! batches instead of single windows. Results do not depend on the number
-//! of threads: windows run in parallel and are stacked in order.
+//! [`network::TractNetwork`] runs an ONNX network. Results do not depend on
+//! the number of threads: windows run in parallel and are stacked in order.
 
 pub mod annotate;
 pub mod classify;

@@ -46,8 +46,7 @@
 //! licensed under the GNU Lesser General Public License, version 3; as
 //! permitted by its section 2, they are distributed here under the GNU
 //! General Public License, version 3, the licence of seis. Methods:
-//! Allen (1978); Withers et al. (1998), *BSSA* 88(1), 95-106; Johnson et
-//! al. (1995) (carlSTAtrig); Swindell & Snell (1977) (Z-detector); Maeda
+//! Allen (1978); Withers et al. (1998), *BSSA* 88(1), 95-106; Maeda
 //! (1985), *Zisin* 38, 365-379 (AIC); Baer & Kradolfer (1987), *BSSA*
 //! 77(4), 1437-1445; Akazawa (2004), 13th WCEE, and Leonard & Kennett
 //! (1999), *PEPI* 113, 247-263 (AR-AIC).
@@ -91,27 +90,8 @@ use error::samples;
 /// rounded to whole samples).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Characteristic {
-    Classic {
-        sta: f64,
-        lta: f64,
-    },
-    Recursive {
-        sta: f64,
-        lta: f64,
-    },
-    Delayed {
-        sta: f64,
-        lta: f64,
-    },
-    Carl {
-        sta: f64,
-        lta: f64,
-        ratio: f64,
-        quiet: f64,
-    },
-    Z {
-        sta: f64,
-    },
+    Classic { sta: f64, lta: f64 },
+    Recursive { sta: f64, lta: f64 },
     FilterPicker(FilterPickerParams),
 }
 
@@ -127,7 +107,6 @@ impl Characteristic {
             Self::FilterPicker(_) => 0.0,
             _ => seis_core::stats::median(x),
         };
-        let less = || x.iter().map(|v| v - level).collect::<Vec<_>>();
         let windows = |sta: f64, lta: f64| -> Result<(usize, usize), PickError> {
             let (s, l) = (samples("sta", sta, r, 1)?, samples("lta", lta, r, 1)?);
             if s >= l {
@@ -144,33 +123,14 @@ impl Characteristic {
         let warm = match self {
             Self::Classic { sta, lta } => {
                 let (s, l) = windows(*sta, *lta)?;
-                sta_lta::classic(&less(), s, l, out)?;
+                let less: Vec<f64> = x.iter().map(|v| v - level).collect();
+                sta_lta::classic(&less, s, l, out)?;
                 l - 1
             }
             Self::Recursive { sta, lta } => {
                 let (s, l) = windows(*sta, *lta)?;
                 sta_lta::recursive(x, level, s, l, out)?;
                 l
-            }
-            Self::Delayed { sta, lta } => {
-                let (s, l) = windows(*sta, *lta)?;
-                sta_lta::delayed(&less(), s, l, out)?;
-                s + l + 50
-            }
-            Self::Carl {
-                sta,
-                lta,
-                ratio,
-                quiet,
-            } => {
-                let (s, l) = windows(*sta, *lta)?;
-                sta_lta::carl(&less(), s, l, *ratio, *quiet, out)?;
-                l
-            }
-            Self::Z { sta } => {
-                let s = samples("sta", *sta, r, 1)?;
-                sta_lta::z_detect(&less(), s, out)?;
-                s
             }
             Self::FilterPicker(p) => {
                 if out.len() != x.len() {
@@ -211,16 +171,12 @@ where
     results.into_iter().collect()
 }
 
-/// Defaults of the trigger thresholds and windows of each method, in
-/// seconds: `(sta, lta, on, off)`. Chosen for local earthquakes at about
-/// 100 Hz; Carl's and the Z-detector's from ObsPy's trigger tutorial.
+/// Defaults of the thresholds and windows of the pickers. Chosen for local
+/// earthquakes at about 100 Hz.
 pub mod defaults {
-    /// Classic, recursive and delayed STA/LTA: `(sta, lta, on, off)`.
+    /// Classic and recursive STA/LTA: `(sta, lta, on, off)`, windows in
+    /// seconds.
     pub const STA_LTA: (f64, f64, f64, f64) = (0.5, 10.0, 3.5, 1.5);
-    /// carlSTAtrig: `(sta, lta, ratio, quiet, on, off)`.
-    pub const CARL: (f64, f64, f64, f64, f64, f64) = (5.0, 10.0, 0.8, 0.8, 20.0, -20.0);
-    /// Z-detector: `(sta, on, off)`.
-    pub const Z: (f64, f64, f64) = (1.0, 3.0, 1.0);
     /// Baer-Kradolfer, ObsPy's tutorial at 100 Hz: `(max_down, min_up,
     /// trigger_threshold, update_threshold, noise_length,
     /// amplitude_window)`, windows in seconds.
@@ -240,17 +196,9 @@ mod tests {
         let methods = [
             Characteristic::Classic { sta: 0.1, lta: 1.0 },
             Characteristic::Recursive { sta: 0.1, lta: 1.0 },
-            Characteristic::Delayed { sta: 0.1, lta: 1.0 },
-            Characteristic::Carl {
-                sta: 0.1,
-                lta: 1.0,
-                ratio: 0.8,
-                quiet: 0.8,
-            },
-            Characteristic::Z { sta: 0.1 },
             Characteristic::FilterPicker(FilterPickerParams::default()),
         ];
-        for (m, warm) in methods.iter().zip([99, 100, 160, 100, 10, 500]) {
+        for (m, warm) in methods.iter().zip([99, 100, 500]) {
             let mut out = m.of(&x, 100.0).unwrap();
             assert!(out[..warm].iter().all(|v| v.is_nan()), "{m:?}");
             assert!(out[warm..].iter().all(|v| v.is_finite()), "{m:?}");
@@ -275,7 +223,6 @@ mod tests {
             .of(&x, 100.0)
             .is_err()
         );
-        assert!(Characteristic::Z { sta: -1.0 }.of(&x, 100.0).is_err());
         for (sta, lta) in [(10.0, 0.5), (1.0, 1.0)] {
             let e = Characteristic::Recursive { sta, lta }.of(&x, 100.0);
             assert!(e.unwrap_err().to_string().contains("shorter than lta"));

@@ -33,7 +33,6 @@ import lzma
 import os
 import shutil
 import tempfile
-import zlib
 from collections.abc import Generator
 from pathlib import Path, PurePath
 
@@ -58,22 +57,6 @@ _MAGIC = (
 COMPRESSIONS = {".gz": "gzip", ".bz2": "bz2", ".xz": "xz", ".zst": "zstd"}
 
 
-def _zstd():
-    """Python's zstd module (3.14's ``compression.zstd``), or None when this
-    Python was built without it."""
-    try:
-        from compression import zstd
-    except ImportError:
-        return None
-    return zstd
-
-
-def _errors() -> tuple[type[Exception], ...]:
-    zstd = _zstd()
-    extra = (zstd.ZstdError,) if zstd is not None else ()
-    return (OSError, EOFError, ValueError, zlib.error, lzma.LZMAError, *extra)
-
-
 def compression_of(head: bytes) -> str | None:
     """The compression of content starting with ``head``, or None."""
     return next((name for name, magic in _MAGIC if head.startswith(magic)), None)
@@ -83,12 +66,8 @@ def decompress(data: bytes, compression: str, name: str) -> bytes:
     """``data`` decompressed; ``ValueError`` naming ``name`` if it is not a
     valid stream."""
     if compression == "zstd":
-        zstd = _zstd()
-        if zstd is None:
-            raise ValueError(
-                f"{name} is zstd-compressed, and this Python has no zstd support "
-                "(compression.zstd); decompress it first"
-            )
+        from compression import zstd  # (not every Python is built with it)
+
         unpack = zstd.decompress
     else:
         unpack = {"gzip": gzip.decompress, "bz2": bz2.decompress}.get(
@@ -96,7 +75,7 @@ def decompress(data: bytes, compression: str, name: str) -> bytes:
         )
     try:
         return unpack(data)
-    except _errors() as e:
+    except Exception as e:  # (each library has errors of its own)
         raise ValueError(f"{name} is not a valid {compression} stream: {e}") from e
 
 
@@ -109,12 +88,8 @@ def compress(data: bytes, compression: str) -> bytes:
         return bz2.compress(data)
     if compression == "xz":
         return lzma.compress(data)
-    zstd = _zstd()
-    if zstd is None:
-        raise ValueError(
-            "this Python has no zstd support (compression.zstd); write without "
-            "the .zst suffix"
-        )
+    from compression import zstd
+
     return zstd.compress(data)
 
 

@@ -635,9 +635,6 @@ def test_written_by_seis_io(tmp_path):
     inv = read_inventory(TWO)
     sio.write_stations(inv, tmp_path / "a.xml")
     assert (tmp_path / "a.xml").read_bytes() == inv._text()
-    sio.write_stations(inv, tmp_path / "a.txt", file_format="STATIONTXT")
-    sio.write_stations(inv.to_obspy(), tmp_path / "b.txt", file_format="STATIONTXT")
-    assert (tmp_path / "a.txt").read_text() == (tmp_path / "b.txt").read_text()
 
 
 def test_gains_of_polynomial_stages():

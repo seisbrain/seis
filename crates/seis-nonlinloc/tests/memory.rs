@@ -7,8 +7,9 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
+use seis_core::text::WRITE_BUFFER;
 use seis_nonlinloc::grid2time::{grid2time_each, station_bytes};
-use seis_nonlinloc::io::{WRITE_BUFFER, write_time_grid};
+use seis_nonlinloc::io::write_time_grid;
 use seis_nonlinloc::{
     GridGeometry, Layer, Solver, Station, TimeGridMode, TimeGridOptions, WaveType, grid2time,
     vel2grid,

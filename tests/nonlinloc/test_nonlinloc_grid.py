@@ -237,8 +237,7 @@ def test_replacing_a_mapped_file_keeps_the_old_map(tmp_path):
 def test_a_failed_write_keeps_the_old_pair(tmp_path, failing):
     """A write that fails part way (a directory stands at its .buf or .hdr
     path) keeps the old pair and leaves no other file; a later write
-    succeeds. (Rust tests the rollback of a rename that fails after others
-    succeeded: ``seis_core::grid::buf::tests``.)"""
+    succeeds."""
     old = _velocity()
     root = G._write_grid(old, tmp_path / "v")
     new = _velocity(2.0, shape=(1, 2, 3))

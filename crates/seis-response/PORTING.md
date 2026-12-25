@@ -6,7 +6,7 @@ The originals are ObsPy 1.5.2's `Response.get_evalresp_response` and `get_evalre
 
 | Original | Rust | Python |
 |---|---|---|
-| evalresp's evaluation of every stage type ObsPy passes to it: poles and zeros (Laplace rad/s, Laplace Hz, digital), coefficients (digital FIR, digital IIR, analog), FIR (symmetry NONE, ODD, EVEN), response lists, polynomials and gain-only stages; decimation corrections; stage selection (`start_stage`, `end_stage`); conversion to DISP, VEL, ACC and DEF | `plan::plan`, `shape::Shape`, `spectrum::spectra` | `seis.inventory.Response.spectrum` |
+| evalresp's evaluation of every stage type ObsPy passes to it: poles and zeros (Laplace rad/s, Laplace Hz, digital), coefficients (digital FIR, digital IIR, analog), FIR (symmetry NONE, ODD, EVEN), response lists, polynomials and gain-only stages; decimation corrections; stage selection (`start_stage`, `end_stage`); conversion to DISP, VEL, ACC and DEF | `plan::plan`, `shape::Shape`, `spectrum::spectrum` | `seis.inventory.Response.spectrum` |
 | `ResponseListResponseStage` interpolation (SciPy's `InterpolatedUnivariateSpline`, FITPACK `curfit` with `s = 0`) | `spline::Spline` | |
 | `Trace.remove_response` (demean, SAC taper, `_npts2nfft`, `rfft`, frequency-domain taper `pre_filt`, `invert_spectrum` water level, `irfft`; the polynomials of a first stage and of the instrument, see deviation 15), `Trace.remove_sensitivity` | `deconvolve::remove_response`, `deconvolve::Removal` | `remove_response` and `remove_sensitivity` of `seis.Patch` and `seis.Spool` |
 | Lookup of a channel's response in inventories or networks (`Inventory.get_response`: first match wins; its epochs are deviation 16) | | `seis.Inventory`, `seis._patch._response._Responses` |

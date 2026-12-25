@@ -9,7 +9,7 @@
 //! differences are listed in the GrowClust3D section of `PORTING.md`.
 
 use rayon::prelude::*;
-use seis_check::{CheckError, Kind, require, require_len};
+use seis_check::{CheckError, require, require_len};
 
 use crate::cluster::Merge;
 use crate::config::Config;
@@ -615,7 +615,7 @@ pub fn relocate_3d(
             .find_map(|(s, i)| i.filter(|&i| i >= grids.grids.len()).map(|i| (s, i)))
         {
             let rule = format!("must be below the number of grids {}", grids.grids.len());
-            return Err(CheckError::new(Kind::Index, name, rule).at(s).got(i).into());
+            return Err(CheckError::new(name, rule).at(s).got(i).into());
         }
     }
     for grid in &grids.grids {

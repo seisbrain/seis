@@ -14,7 +14,7 @@ from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core._relative import dt_table, pick_pairs
 from seis.warnings import MissingWaveformWarning, RiskySettingWarning
 
-SETTINGS = Defaults({k: _xcorr.DEFAULTS[k] for k in ("combine", "allow_negative")})
+SETTINGS = Defaults({"allow_negative": _xcorr.DEFAULTS["allow_negative"]})
 """
 The ``settings`` of `correlation_differential_times()` and their defaults. Give
 only those that you change. The function's docstring says what each one does.
@@ -78,7 +78,8 @@ def correlation_differential_times(
     components : dict of str to str
         The phases to measure, ``"P"``, ``"S"`` or both, and the components of each,
         by the last letter of their channel codes. By default P on ``"Z"`` and S on
-        ``"NE12"``, the horizontals.
+        ``"NE12"``, the horizontals. The correlations of several components are
+        averaged before the highest is taken.
     pre : float, default 0.25
         Start of the window (s before the pick).
     post : float, default 1.0
@@ -89,11 +90,8 @@ def correlation_differential_times(
         window. A highest correlation there is no measurement.
     settings : dict, optional
         The rarely used parameters, only those you change, such as
-        ``{"combine": "best"}``:
+        ``{"allow_negative": True}``:
 
-        - ``combine``, default "mean": Of several components, such as those of S:
-          ``"mean"`` averages their correlations before the peak is taken;
-          ``"best"`` takes the component with the highest peak.
         - ``allow_negative``, default False: Whether the largest negative
           correlation counts too, for events of opposite polarity. Without it their
           delay is wrong by up to half a period, and ``cc`` can still be high.

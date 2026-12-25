@@ -751,10 +751,6 @@ def test_resource_ids_follow_the_pattern():
     assert kinds(t.origins["resource_id"]) == {("tables", "origin")}
     assert kinds(t.magnitudes["resource_id"]) == {("tables", "magnitude")}
     assert kinds([str(to_catalog(t).resource_id)]) == {("tables", "catalog")}
-    anonymous = ev.Event(origins=[ev.Origin(latitude=1.0, longitude=2.0)])
-    anonymous.resource_id = None
-    t = T.to_tables(ev.Catalog(events=[anonymous]))
-    assert kinds(t.events["event_id"]) == {("tables", "event")}
     named = ev.Event(resource_id=ev.ResourceIdentifier("smi:local/event/1"))
     assert T.to_tables(ev.Catalog(events=[named])).events["event_id"].tolist() == [
         "smi:local/event/1"

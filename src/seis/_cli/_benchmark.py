@@ -64,11 +64,6 @@ def add(commands) -> None:
         help="where to write the CSVs and machine.json (default: a new folder "
         "seis-benchmark-<date> in the current directory)",
     )
-    sub.add_argument(
-        "--under-load",
-        action="store_true",
-        help="record that the machine was busy (the docs say so)",
-    )
     sub.set_defaults(run=run, parser=sub)
 
 
@@ -83,7 +78,6 @@ def run(args) -> int:
             seis_only=args.seis_only,
             reps=args.reps,
             out=args.out,
-            under_load=args.under_load,
         )
     except ValueError as exc:
         args.parser.error(str(exc))

@@ -48,8 +48,6 @@ COLUMNS = [
     "repeat",
     "seconds",
     "status",
-    "load_start",
-    "load_end",
 ]
 
 #: The thread counts of the strong-scaling curve (at the realistic size).
@@ -155,16 +153,11 @@ def plan(mod, options, ncpu: int):
     one thread (a threaded one as seis), unless ``options.seis_only``."""
     every = sorted({1, ncpu})
     curve = sorted({t for t in CURVE if t <= ncpu} | {ncpu})
-    parallel = getattr(mod, "PARALLEL", True)
     for case, spec in mod.CASES.items():
         sizes = spec.quick if options.quick else spec.sizes
         at = max(sizes) if options.quick else spec.realistic
         for size in sizes:
-            ours = curve if parallel and size == at else every
-            if options.threads:
-                ours = options.threads
-            if not parallel:
-                ours = [1]
+            ours = options.threads or (curve if size == at else every)
             for threads in ours:
                 yield case, spec, size, "seis", threads
             if mod.ORIGINAL is None or options.seis_only:
@@ -215,7 +208,7 @@ def run_program(name: str, options, ncpu: int, cache) -> tuple[list, dict]:
         out = csv.DictWriter(f, COLUMNS, lineterminator="\n")
         out.writeheader()
         for r in rows:
-            r = dict(r, load_start=_load_text(start), load_end=_load_text(end))
+            r = dict(r)  # (the summary takes the numbers)
             if isinstance(r.get("seconds"), float):
                 r["seconds"] = f"{r['seconds']:.6g}"
             out.writerow({c: r.get(c, "") for c in COLUMNS})
@@ -225,15 +218,10 @@ def run_program(name: str, options, ncpu: int, cache) -> tuple[list, dict]:
         "quick": bool(options.quick),
         "load_start": None if start is None else round(start, 2),
         "load_end": None if end is None else round(end, 2),
-        "under_load": options.under_load,
         **code_version(options.out),
         "machine": _versions.hardware(ncpu),
         "software": options.software,
     }
-
-
-def _load_text(value: float | None) -> str:
-    return "" if value is None else f"{value:.2f}"
 
 
 def _stdout(command: list[str]) -> str | None:
@@ -252,7 +240,7 @@ def code_version(out: Path) -> dict:
     (the run's own output in ``out`` does not count)."""
     from seis import __version__
 
-    found = {"commit": None, "dirty": None, "package": "seis", "version": __version__}
+    found = {"commit": None, "dirty": None, "version": __version__}
     root = _versions.checkout()
     if root is None:
         return found
@@ -378,7 +366,6 @@ def run(
     seis_only: bool = False,
     reps: int | None = None,
     out=None,
-    under_load: bool = False,
 ) -> Path:
     """
     Time seis against the programs it rewrites, write the CSVs and
@@ -403,8 +390,6 @@ def run(
         ``seis-benchmark-<date>`` in the current directory. The CSVs of
         the programs run replace those there; ``machine.json`` keeps the
         entries of the other programs.
-    under_load : bool, default False
-        Record that the machine was busy.
 
     Returns
     -------
@@ -431,11 +416,10 @@ def run(
         seis_only=seis_only,
         reps=reps,
         out=out,
-        under_load=under_load,
         # Recorded once, when the run starts.
         software=_versions.software(originals=not seis_only),
     )
-    ncpu = _harness.cpu_count()
+    ncpu = os.process_cpu_count() or 1
     meta_path = out / "machine.json"
     meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
     # Each program's entry records the machine it ran on, so a partial

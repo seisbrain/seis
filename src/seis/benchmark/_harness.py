@@ -19,7 +19,6 @@ unless the dict sets ``call`` to ``None``.
 from __future__ import annotations
 
 import contextlib
-import os
 import time
 import warnings
 from collections.abc import Callable, Generator
@@ -146,11 +145,3 @@ def measure(
             if seconds is not None:
                 rows.append({"repeat": r, "scope": scope, "seconds": seconds})
     return rows
-
-
-def cpu_count() -> int:
-    """Logical CPUs this process may run on."""
-    try:
-        return len(os.sched_getaffinity(0))
-    except AttributeError:
-        return os.cpu_count() or 1

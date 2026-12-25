@@ -447,7 +447,7 @@ def case_figure(program: str, case: str, theme: str = "light") -> mpl.figure.Fig
     threads = s[
         (s["implementation"] == "seis") & (s["scope"] == "call") & (s["size"] == size)
     ].sort_values("threads")
-    two = getattr(mod, "PARALLEL", True) and threads["threads"].nunique() > 2
+    two = threads["threads"].nunique() > 2
     fig, axes = plt.subplots(
         1,
         2 if two else 1,
@@ -601,8 +601,8 @@ def problems(program: str) -> str:
 
 
 def load_note(program: str) -> str:
-    """When the program was timed, with which libraries, the 1-minute load
-    average around the run, and whether it ran under load."""
+    """When the program was timed, with which libraries, and the 1-minute
+    load average around the run."""
     run = machine()["programs"].get(program, {})
     if not run:
         return ""
@@ -620,8 +620,6 @@ def load_note(program: str) -> str:
             f"{_load(run['load_end'])} (end)",
         ]
     )
-    if run.get("under_load"):
-        text += " · **measured under load**"
     if run.get("quick"):
         text += " · **quick run**"
     return text + "."
@@ -718,8 +716,6 @@ def _commit(r: dict) -> str:
         label = "unknown commit"
     if r.get("dirty"):
         label += " plus local changes"
-    if r.get("package", "seis") != "seis":
-        label += f" (before the package was renamed from {r['package']})"
     return f"{label}, {r['date'][:10]}"
 
 
@@ -853,8 +849,6 @@ def load_table() -> str:
         if loads
         else "Load average unknown"
     )
-    if any(r.get("under_load") for r in runs.values()):
-        text += ". Some runs were **measured under load**"
     if any(r.get("quick") for r in runs.values()):
         text += ". Some are **quick runs** (see their pages)"
     return text + "."

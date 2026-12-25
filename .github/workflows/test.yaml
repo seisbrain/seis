@@ -136,7 +136,7 @@ jobs:
         run: |
           uv venv --python 3.14 .venv
           uv pip compile --python .venv --resolution lowest-direct --no-deps --only-binary :all: \
-            --extra io --extra obspy pyproject.toml -o lowest.txt
+            --extra io --extra obspy --extra viz pyproject.toml -o lowest.txt
           uv pip install --python .venv -e ".[test,io]" --group dascore -c lowest.txt
       - name: test
         run: .venv/bin/python -m pytest tests -n 4 -q -ra -p no:cacheprovider --cov=src/seis --cov-report=
@@ -332,7 +332,7 @@ jobs:
           rm -rf src
           python -c "import seis, sys; print(seis.__file__); assert 'site-packages' in seis.__file__"
       - name: Test
-        run: python -m pytest tests -ra -p no:cacheprovider
+        run: python -m pytest tests -n 4 -ra -p no:cacheprovider
 
   test-musllinux:
     name: self-test musllinux-x86_64 py${{ matrix.python }}, no ObsPy

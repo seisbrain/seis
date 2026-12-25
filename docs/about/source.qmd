@@ -22,13 +22,13 @@ $$
 
 where $u_j$ are the $N$ samples of the window, $\Delta t$ is the sample interval (s), $m$ is 0, 1 or 2 for records of displacement, velocity or acceleration, and $U$ is in m·s. The spectrum is cut to `[frequency_min, frequency_max]`, and to 0.8 of the record's Nyquist frequency where that is lower, smoothed over `spectral_smooth_width_decades` in log frequency (default 0.2) and sampled on a log grid with steps of a fifth of that; the components of one instrument then combine as $\sqrt{\sum_c U_c^2}$. The weight $w(f)$ is the smoothed $\log_{10}$ signal-to-noise ratio, normalized and cosine-tapered over its low-frequency half. As in SourceSpec, it is then set to $10^{-9}$ at and below 0.2 on the spectrum's own linear frequencies, before it is interpolated to the log grid and normalized again (a value not positive after the interpolation becomes 0.001). Returned weights next to a cutoff can therefore lie between $10^{-9}$ and 0.2.
 
-**Source spectrum.** The moment spectrum of the source with whole-path attenuation is [source term: @prieto2004, eq. 5]
+**Source spectrum.** The moment spectrum of the source with whole-path attenuation is [@brune1970]
 
 $$
-M_0(f) = \frac{M_0}{\left[ 1 + (f/f_c)^{\gamma n} \right]^{1/\gamma}} \, e^{-\pi f t^*},
+M_0(f) = \frac{M_0}{1 + (f/f_c)^2} \, e^{-\pi f t^*},
 $$
 
-where $M_0$ is the seismic moment (N·m, the low-frequency plateau), $f_c$ the corner frequency (Hz), $n$ the high-frequency fall-off, $\gamma$ the sharpness of the corner (both dimensionless and fixed by the user, `n=` and `gamma=`) and $t^*$ the attenuation time of the path (s). The default $n = 2$, $\gamma = 1$ is the model of @brune1970, $M_0 / [1 + (f/f_c)^2]$, computed as before the shapes were added, so its results are bit for bit those of the Brune-only version; $n = 2$, $\gamma = 2$ is that of @boatwright1980.
+where $M_0$ is the seismic moment (N·m, the low-frequency plateau), $f_c$ the corner frequency (Hz) and $t^*$ the attenuation time of the path (s).
 
 **From displacement to moment.** A displacement spectrum becomes a moment spectrum $M(f) = C \, G(R, f) \, U(f)$ (N·m) with the moment coefficient [@aki2002; @satriano2024sourcespec]
 
@@ -47,7 +47,7 @@ with the hinge distance $r_0$ = `geom_spread_cutoff_distance` (default 50 000 m,
 **The fit.** The spectrum is fitted in moment-magnitude units, $Y(f) = \tfrac{2}{3}\left[\log_{10} M(f) - 9.1\right]$, by the model
 
 $$
-\hat{Y}(f) = M_w - \frac{2}{3\gamma} \log_{10}\!\left[1 + (f/f_c)^{\gamma n}\right] - \frac{2}{3} \, \pi f t^* \log_{10} e,
+\hat{Y}(f) = M_w - \frac{2}{3} \log_{10}\!\left[1 + (f/f_c)^2\right] - \frac{2}{3} \, \pi f t^* \log_{10} e,
 $$
 
 minimizing $S = \sum_j w_j \left[Y(f_j) - \hat{Y}(f_j)\right]^2$ over $M_w$, which has no bounds, and $f_c$ and $t^*$ within theirs, with $w_j$ the weights of the spectrum (or 1, with a `weighting` of `"no_weight"`); the reported `misfit` is $\sqrt{S / \sum_j w_j}$, and the uncertainties are the square roots of the diagonal of $(\mathbf{J}^\mathsf{T} \mathbf{W} \mathbf{J})^{-1} S / (K - p)$ over the $p$ free parameters (3, fewer where equal bounds fix $f_c$ or $t^*$, which then has no uncertainty), with $\mathbf{J}$ the Jacobian of $\hat{Y}(f_j)$ with respect to $(M_w, f_c, t^*)$, $\mathbf{W} = \mathrm{diag}(w_j)$ and $K$ frequencies, as SciPy's `curve_fit` gives them. These are the errors for independent values, which those of a smoothed spectrum are not: the width of the smoothing holds 5 of them. In 240 made-up fits at each of three noise levels (a median `snr` of 15.5, 4.1 and 2.0), the values scattered 2.0 to 3.4 times as much for $M_w$, 3.6 to 4.0 times for $f_c$, 3.6 to 4.9 times for $t^*$ and 2.9 to 3.2 times for the stress drop, and the true one lay within one uncertainty in 24 to 33 % of the fits for $M_w$ and in 0 to 10 % for the others, not in 68 %. They serve as weights of the averages. seis finds the minimum by a grid search and Levenberg–Marquardt from every local minimum of the grid, and keeps the lowest; SourceSpec's TNC ends in the minimum its starting values lead to ([PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-source/PORTING.md), difference 7).
@@ -76,19 +76,13 @@ $$
 E_R = \frac{8\pi \, \rho_r v_r \, (1 + q_\phi)}{F^2 \, \Phi} \int_{f_1}^{f_2} (2\pi f)^2 \, G(R, f)^2 \left[ U(f)^2 - U_N(f)^2 \right] e^{2\pi f t^*} \, \mathrm{d}f,
 $$
 
-where $E_R$ is in J, $U_N$ is the noise spectrum, $f_1$ is the lowest fitted frequency and $f_2$ the last one with a weight above 0.2 (integrated by the trapezoid rule on the log grid; with a `weighting` of `"no_weight"`, up to the last fitted one), and $1 + q_\phi$ is $1 + q$ for P and $1 + 1/q$ for S, with $q = 15.6$ the ratio of S to P energy [@boatwright1984; @boatwright1986], as in the total from P waves alone, $E_R = (1 + q) E_R^P$ [@choy2012, eq. 7]. $\Phi$ is the share of the spectrum's energy below $f_2$ [@dibona1988; @ide2001]; for the Brune shape [@lancieri2012, eq. 4]
+where $E_R$ is in J, $U_N$ is the noise spectrum, $f_1$ is the lowest fitted frequency and $f_2$ the last one with a weight above 0.2 (integrated by the trapezoid rule on the log grid; with a `weighting` of `"no_weight"`, up to the last fitted one), and $1 + q_\phi$ is $1 + q$ for P and $1 + 1/q$ for S, with $q = 15.6$ the ratio of S to P energy [@boatwright1984; @boatwright1986], as in the total from P waves alone, $E_R = (1 + q) E_R^P$ [@choy2012, eq. 7]. $\Phi$ is the share of the spectrum's energy below $f_2$ [@dibona1988; @ide2001; @lancieri2012, eq. 4]:
 
 $$
-\Phi = \frac{2}{\pi} \left( \arctan x - \frac{x}{1 + x^2} \right), \qquad x = \frac{f_2}{f_c},
+\Phi = \frac{2}{\pi} \left( \arctan x - \frac{x}{1 + x^2} \right), \qquad x = \frac{f_2}{f_c}.
 $$
 
-and for another shape, the share below $f_2$ of $\int_0^\infty \left[ f \, M_0(f) \, e^{\pi f t^*} \right]^2 \mathrm{d}f$ (the source term's squared velocity spectrum),
-
-$$
-\Phi = I_z\!\left( \frac{3}{\gamma n}, \frac{2n - 3}{\gamma n} \right), \qquad z = \frac{s}{1 + s}, \quad s = \left( \frac{f_2}{f_c} \right)^{\gamma n},
-$$
-
-with $I_z$ the regularized incomplete beta function [@dlmf, eq. 8.17.2]. With $n \le 1.5$ the integral diverges and the energy is NaN with `energy_status` 5; an energy not positive after the noise is subtracted is NaN with `energy_status` 3 (see [Check the fits](../user-guide/source.qmd#quality-control)).
+An energy not positive after the noise is subtracted is NaN with `energy_status` 3 (see [Check the fits](../user-guide/source.qmd#quality-control)).
 
 **Apparent stress and energy magnitude** [@wyss1968; @lancieri2012, eq. 5; @choy2012, eqs. 9–11; @digiacomo2010, eq. 3]:
 
@@ -120,13 +114,7 @@ $$
 M_L = \log_{10} A + a \log_{10}\!\left( \frac{r}{100} \right) + b \, (r - 100) + c,
 $$
 
-where $A$ is the zero-to-peak Wood-Anderson amplitude (mm) and $r$ the hypocentral distance (km), as the formula is published; @hutton1987: $a = 1.110$, $b = 0.00189\ \mathrm{km^{-1}}$, $c = 3.0$ (default); @bakun1984: $a = 1.0$, $b = 0.00301\ \mathrm{km^{-1}}$, $c = 3.0$. The standard of @iaspei2013 [eq. 1] is
-
-$$
-M_L = \log_{10} A_{\mathrm{nm}} + 1.11 \log_{10} r + 0.00189 \, r - 2.09,
-$$
-
-with $A_{\mathrm{nm}}$ the amplitude in nm at a static magnification of 1 (the simulated amplitude divided by 2080). A station's $M_L$ is the mean of its horizontal channels, and the event's the mean of its stations after the outlier test above, with their standard deviation as its uncertainty (none for one station). A channel counts only if its peak is at least `min_snr` = 2 times that of a noise window as long, which ends `pre` before P. In 20 made-up events of pure noise, white or falling as $1/f$, none of 640 channels reached 2 and 10 reached 1.5; with noise of a tenth of the peak, a limit of 3 left out 100 of 320 channels, although the magnitudes with all of them were right within 0.03.
+where $A$ is the zero-to-peak Wood-Anderson amplitude (mm) and $r$ the hypocentral distance (km), as the formula is published; @hutton1987: $a = 1.110$, $b = 0.00189\ \mathrm{km^{-1}}$, $c = 3.0$ (default); @bakun1984: $a = 1.0$, $b = 0.00301\ \mathrm{km^{-1}}$, $c = 3.0$. A station's $M_L$ is the mean of its horizontal channels, and the event's the mean of its stations after the outlier test above, with their standard deviation as its uncertainty (none for one station). A channel counts only if its peak is at least `min_snr` = 2 times that of a noise window as long, which ends `pre` before P. In 20 made-up events of pure noise, white or falling as $1/f$, none of 640 channels reached 2 and 10 reached 1.5; with noise of a tenth of the peak, a limit of 3 left out 100 of 320 channels, although the magnitudes with all of them were right within 0.03.
 
 **Horizontal peaks** [@boore2006; @boore2010]: RotD50 and RotD100 are the median and largest peaks of the pair rotated through 0–179°.
 
@@ -164,13 +152,12 @@ Against the network's Ml, for the 52 events that have one in both cases, the med
 
 `source.wood_anderson` applies ObsPy's Wood-Anderson response with a static magnification of 2080, the value @uhrhammer1990 measured, not the manufacturer's nominal 2800. Every distance correction reads its amplitudes at 2080:
 
-- The standard of @iaspei2013 is `ML = log10(A) + 1.11 log10(R) + 0.00189 R − 2.09`, with A in nm "measured on output from a horizontal-component instrument that is filtered so that the response of the seismograph/filter system replicates that of a Wood-Anderson standard seismograph but with a static magnification of 1" and R the hypocentral distance in km. `"iaspei_2013"` divides the simulated amplitude by 2080.
-- IASPEI calls its equation an expansion of Hutton & Boore's, and its constant "is based on an experimentally determined static magnification of the Wood-Anderson of 2080, rather than the theoretical magnification of 2800". Hutton & Boore's c = 3.0 at 2080 is −2.091 in IASPEI's form, so `"iaspei_2013"` and the default differ by 0.0009.
-- The same ground motion simulated at 2800 and read with a correction calibrated at 2080 (Hutton & Boore's, Bakun & Joyner's, or IASPEI's with 2080 divided out) reads log10(2800/2080) = 0.129 higher. A difference of about 0.13 between two agencies points to the magnification convention only if one of them simulates at 2800 and keeps a 2080 constant.
+- Hutton & Boore's correction at 2080 is the standard of @iaspei2013 [eq. 1] to 0.001. IASPEI's constant "is based on an experimentally determined static magnification of the Wood-Anderson of 2080, rather than the theoretical magnification of 2800".
+- The same ground motion simulated at 2800 and read with a correction calibrated at 2080 (Hutton & Boore's or Bakun & Joyner's) reads log10(2800/2080) = 0.129 higher. A difference of about 0.13 between two agencies points to the magnification convention only if one of them simulates at 2800 and keeps a 2080 constant.
 
 Otherwise, ML differs between agencies because of:
 
-- the distance correction (all three curves here are Californian);
+- the distance correction (both curves here are Californian);
 - station corrections, which seis does not apply;
 - the amplitude: seis takes zero-to-peak, IASPEI half of peak-to-adjacent-trough;
 - the response's damping: 0.8 in ObsPy's poles, 0.7 in IASPEI's Table 1;
@@ -185,7 +172,6 @@ Otherwise, ML differs between agencies because of:
 ### Comparing with SourceSpec
 
 - **Different grids.** When each program builds its own spectra from the same records, the frequency grids differ. seis starts one grid at `frequency_min` for every spectrum; SourceSpec starts each spectrum's grid at that spectrum's first frequency, which depends on the window length. The weights then differ near the band edges, and so do the fits. On the Crandall Canyon main shock (four stations, same records and settings), the median differences were 0.007 in Mw, 0.004 s in t* and 5% in fc. Stress drop (fc cubed) and energy (attenuation undone exponentially) amplify the differences in fc and t*.
-- **Running the oracle tests.** `pytest tests/oracle_tests/test_source.py --oracle`, after `pip install sourcespec==1.8 six` (SourceSpec 1.8 imports `six` without requiring it). (`pytest tests --oracle` also needs the other programs' oracles.)
 - **Current SciPy.** SourceSpec 1.8's `ssp_build_spectra` imports `scipy.integrate.cumtrapz`, which SciPy 1.14 removed. The tests supply `cumulative_trapezoid` under that name for the import only; a full SourceSpec run needs the same around its first import of `ssp_build_spectra` (for example `unittest.mock.patch.object(scipy.integrate, "cumtrapz", scipy.integrate.cumulative_trapezoid, create=True)`).
 - **Current Matplotlib.** Its `ssp_setup.configure` exits on Matplotlib 3.9 or newer. The tests build SourceSpec's configurations directly and never call it. For a full SourceSpec run with plotting off, wrap `configure` in `unittest.mock.patch.object(ssp_setup, "_check_library_versions")`.
 
@@ -204,12 +190,6 @@ Noise adds to a spectrum above its corner, and the fit answers with a t\* too sm
 
 Integrated over the whole band, the energies of the last row were 0.50, 5.69 and 27.78 times the true one, and half of the fits had none.
 
-### Spectral shapes {#spectral-shapes}
-
-The shape changes what fc means: at fc the Brune spectrum is at half its plateau, Boatwright's at 1/√2 and the general shape at `2^(−1/γ)`, and a steeper fall-off moves the fitted corner. The radius constants `k` [@brune1970; @kaneko2014; @madariaga1976] were derived for ω² circular sources and are applied to every shape unchanged, so corner frequencies, radii and stress drops are comparable only between fits of one shape. @abercrombie1995 found the ω⁻² model a good average for her borehole data, with real scatter in n.
-
-`n` is not fitted. @abercrombie1995 let n vary only with Q fixed or attenuation ignored; here t* is free by default, and n and t* both set the decay above the corner (on the guide's example, n = 3 drives t* to its lower bound). Fitting both would need another grid dimension; fitting a few fixed shapes and comparing misfits, as the guide does, shows the same trade-off.
-
 ## Differences from SourceSpec
 
 - One frequency grid for every spectrum (from `frequency_min`), so the spectra form one patch.
@@ -227,7 +207,6 @@ The shape changes what fc means: at fc the Brune spectrum is at half its plateau
 - A magnitude's station count is of distinct stations; the averages, as SourceSpec's, are over the fits of every instrument.
 - The ML window starts `pre` before the S pick (else P) and lasts `window_length`, with Hutton & Boore by default; SourceSpec takes it from an envelope trigger after P, with Bakun & Joyner by default.
 - Channels that hardly stand above the noise before P have no ML (`min_snr`: its peak against theirs); SourceSpec skips a trace whose mean envelope after P is not above that before it, which noise passes about every second time.
-- Spectral shapes other than Brune's (`n=`, `gamma=`); SourceSpec fits Brune's only.
 - Average radiation patterns only; no station-specific patterns from focal mechanisms yet.
 - Clipped records are found by their flat tops (`seis.source.clipped_traces`), not by SourceSpec's kernel density of the amplitudes, and only where you look for them: `spectra` and `wood_anderson` don't. Removing the response bends flat tops: all of 9 made-up clipped records were found in the raw counts, and none with the response removed, in displacement, velocity or acceleration, with or without `pre_filt`.
 - The hypocentral distance and the velocity below the receiver are taken at the sensor, the channel's elevation less its burial depth (the receiver position of the [Conventions](conventions.qmd)); SourceSpec takes both at the channel's elevation and ignores the depth.
@@ -243,6 +222,6 @@ The shape changes what fc means: at fc the Brune spectrum is at half its plateau
 
 ## Limits
 
-Not included: a fitted fall-off `n` (see [Spectral shapes](#spectral-shapes)), teleseismic magnitudes (mb, Ms, mB, Mwp), duration magnitude, moment-tensor inversion, station-specific radiation patterns from focal mechanisms, attenuation models other than a constant t* per spectrum, a frequency band to choose for the radiated energy, a correction of it for what is below the band (SourceSpec, too, corrects above the band only), station corrections and the Richter (1935) `−log A0` table.
+Not included: source spectra of other shapes than Brune's, teleseismic magnitudes (mb, Ms, mB, Mwp), duration magnitude, moment-tensor inversion, station-specific radiation patterns from focal mechanisms, attenuation models other than a constant t* per spectrum, a frequency band to choose for the radiated energy, a correction of it for what is below the band (SourceSpec, too, corrects above the band only), station corrections and the Richter (1935) `−log A0` table.
 
 ## References

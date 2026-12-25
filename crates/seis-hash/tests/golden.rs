@@ -32,35 +32,31 @@
 //! which rewrites the fixtures and prints [`GOLDEN`]; replace it with the
 //! printed table, stating in the change why the results moved. The digests
 //! were generated from the crate before the fit kernels (commit fdbfd96,
-//! with this file copied into its `tests/`) and have not changed since. Run
-//! with `SEIS_HASH_KERNEL=baseline` as well to cover the baseline build of
-//! the kernels on an AVX2 machine.
+//! with this file copied into its `tests/`), and written again without the
+//! columns that were taken out since, with the others unchanged.
 
 mod common;
 
 use common::{Event, Flat, Obs, model_paths, synthetic_amp, synthetic_given, tables};
-use seis_hash::{FocalMechanisms, HashParams, TakeoffTable};
+use seis_hash::{FocalMechanisms, HashParams, TakeoffTable, focal_mechanisms};
 use seis_testsupport::{Fnv, exact_golden, note, on_threads};
 
 /// The integer and text columns of `out` (the discrete results).
-fn discrete_columns(out: &FocalMechanisms) -> [&[i64]; 11] {
+fn discrete_columns(out: &FocalMechanisms) -> [&[i64]; 8] {
     [
         &out.failure,
         &out.n_polarities,
         &out.n_sp_ratios,
         &out.n_acceptable,
-        &out.n_depth_above_table,
         &out.n_depth_below_table,
-        &out.invalid_observation,
         &out.solution_event,
-        &out.acceptable_event,
         &out.used_event,
         &out.used_observation,
     ]
 }
 
 /// Names of [`float_columns`], in order.
-const FLOAT_NAMES: [&str; 16] = [
+const FLOAT_NAMES: [&str; 13] = [
     "azimuthal_gap",
     "takeoff_gap",
     "strike",
@@ -72,15 +68,12 @@ const FLOAT_NAMES: [&str; 16] = [
     "misfit_fraction",
     "sp_misfit",
     "station_distribution_ratio",
-    "acceptable_strike",
-    "acceptable_dip",
-    "acceptable_rake",
     "used_azimuth",
     "used_takeoff",
 ];
 
 /// The floating-point columns of `out`, named by [`FLOAT_NAMES`].
-fn float_columns(out: &FocalMechanisms) -> [&[f64]; 16] {
+fn float_columns(out: &FocalMechanisms) -> [&[f64]; 13] {
     [
         &out.azimuthal_gap,
         &out.takeoff_gap,
@@ -93,9 +86,6 @@ fn float_columns(out: &FocalMechanisms) -> [&[f64]; 16] {
         &out.misfit_fraction,
         &out.sp_misfit,
         &out.station_distribution_ratio,
-        &out.acceptable_strike,
-        &out.acceptable_dip,
-        &out.acceptable_rake,
         &out.used_azimuth,
         &out.used_takeoff,
     ]
@@ -116,16 +106,13 @@ fn digest(out: &FocalMechanisms) -> u64 {
 }
 
 /// Names of [`discrete_columns`], in order.
-const DISCRETE_NAMES: [&str; 11] = [
+const DISCRETE_NAMES: [&str; 8] = [
     "failure",
     "n_polarities",
     "n_sp_ratios",
     "n_acceptable",
-    "n_depth_above_table",
     "n_depth_below_table",
-    "invalid_observation",
     "solution_event",
-    "acceptable_event",
     "used_event",
     "used_observation",
 ];
@@ -290,7 +277,6 @@ fn small_events(template: &Event) -> Vec<Event> {
 fn cases() -> Vec<Golden> {
     let base = HashParams {
         n_trials: 8,
-        max_output: 40,
         seed: 17,
         ..HashParams::default()
     };
@@ -387,23 +373,23 @@ fn cases() -> Vec<Golden> {
 
 /// Digests of the default and the legacy mode of each case, bit for bit.
 const GOLDEN: &[(&str, [u64; 2])] = &[
-    ("polarity_5", [0xf3ca1237d3c369aa, 0x033f57508c88a4e8]),
+    ("polarity_5", [0x464fe75fe0d75ee3, 0x229d93ba5ea25fdf]),
     (
         "polarity_7_tables",
-        [0x3254b2ae32bb5ba8, 0xbce80cd8ff849f4d],
+        [0xb50d89f23dc7bf9f, 0x7bd6bd9f82c1a22c],
     ),
     (
         "polarity_13_small",
-        [0x279bf6bb03fb7545, 0x597f024a2f6ffdc6],
+        [0x17d061357bd4f68b, 0xf7febe50342b2134],
     ),
-    ("amplitude_5", [0xc46b5f68d78a1cf8, 0x05b0575591101428]),
+    ("amplitude_5", [0xc1f10c256592740b, 0x07b53083f0dd9247]),
     (
         "amplitude_7_tables",
-        [0xff16967630b1eb49, 0x5a967a0b92f4dc30],
+        [0x9729665e0b540078, 0x2559d1bfba68bb03],
     ),
     (
         "amplitude_20_small",
-        [0x31de94fa928bfdf1, 0x658a07a681377872],
+        [0x454490077cc3a513, 0xd57771e872240360],
     ),
 ];
 
@@ -426,8 +412,9 @@ fn run_cases() -> Vec<(&'static str, [FocalMechanisms; 2])> {
                         Rays::Given => flat.given(),
                         Rays::Tables => flat.tables(&models),
                     };
-                    seis_hash::focal_mechanisms(&flat.observations(), &flat.events(), &rays, &p)
-                        .unwrap()
+                    FocalMechanisms::from_events(
+                        focal_mechanisms(&flat.observations(), &flat.events(), &rays, &p).unwrap(),
+                    )
                 };
                 let out = run();
                 assert!(!out.strike.is_empty(), "{}: no mechanisms", case.name);
@@ -468,7 +455,7 @@ fn outputs_match_golden_results() {
     for ((name, outs), (golden_name, golden)) in results.iter().zip(GOLDEN) {
         assert_eq!(name, golden_name);
         let fixture = read_fixture(name);
-        assert_eq!(fixture.len(), 2 * 29, "{name}: columns of the fixture");
+        assert_eq!(fixture.len(), 2 * 23, "{name}: columns of the fixture");
         for (mode, out) in MODES.iter().zip(outs) {
             let bad = check_pins(out, mode, &fixture);
             assert!(bad.is_empty(), "{name} {mode}: {}", first_few(&bad));
@@ -545,14 +532,10 @@ fn pins_catch_reordered_rows() {
     for (name, outs) in run_cases() {
         let fixture = read_fixture(name);
         for (mode, out) in MODES.iter().zip(&outs) {
-            // Each event's acceptable mechanisms in reverse order.
+            // Each event's rays in reverse order.
             let mut changed = out.clone();
-            for col in [
-                &mut changed.acceptable_strike,
-                &mut changed.acceptable_dip,
-                &mut changed.acceptable_rake,
-            ] {
-                let ev = &out.acceptable_event;
+            for col in [&mut changed.used_azimuth, &mut changed.used_takeoff] {
+                let ev = &out.used_event;
                 let mut start = 0;
                 while start < ev.len() {
                     let end = start + ev[start..].iter().take_while(|&&e| e == ev[start]).count();
@@ -561,9 +544,8 @@ fn pins_catch_reordered_rows() {
                 }
             }
             let moved = [
-                (&changed.acceptable_strike, &out.acceptable_strike),
-                (&changed.acceptable_dip, &out.acceptable_dip),
-                (&changed.acceptable_rake, &out.acceptable_rake),
+                (&changed.used_azimuth, &out.used_azimuth),
+                (&changed.used_takeoff, &out.used_takeoff),
             ]
             .iter()
             .map(|(a, b)| {
@@ -590,45 +572,8 @@ fn pins_catch_reordered_rows() {
     }
 }
 
-#[test]
-fn pins_catch_swaps_that_cancel_in_weighted_sums() {
-    // Two swaps whose changes cancel in a position-weighted sum (found by
-    // review): acceptable_strike rows 0 and 126, and 1 and 92, of
-    // polarity_5 in the default mode.
-    let results = run_cases();
-    let (name, [out, _]) = &results[0];
-    assert_eq!(*name, "polarity_5");
-    let s = &out.acceptable_strike;
-    assert_eq!(
-        [s[0], s[126], s[1], s[92]],
-        [355.0, 294.99999999999994, 6.9230769230768665, 90.0]
-    );
-    let weighted = |c: &[f64]| -> f64 {
-        let n = c.len() as f64;
-        c.iter()
-            .enumerate()
-            .map(|(k, x)| (1.0 + k as f64 / n) * x)
-            .sum()
-    };
-    let mut changed = out.clone();
-    changed.acceptable_strike.swap(0, 126);
-    changed.acceptable_strike.swap(1, 92);
-    assert_eq!(weighted(&changed.acceptable_strike), weighted(s));
-    let bad = check_pins(&changed, "default", &read_fixture(name));
-    let rows: Vec<&str> = bad.iter().map(|m| m.split(':').next().unwrap()).collect();
-    assert_eq!(
-        rows,
-        [
-            "acceptable_strike[0]",
-            "acceptable_strike[1]",
-            "acceptable_strike[92]",
-            "acceptable_strike[126]"
-        ]
-    );
-}
-
 /// [`float_columns`], mutable.
-fn float_columns_mut(out: &mut FocalMechanisms) -> [&mut Vec<f64>; 16] {
+fn float_columns_mut(out: &mut FocalMechanisms) -> [&mut Vec<f64>; 13] {
     [
         &mut out.azimuthal_gap,
         &mut out.takeoff_gap,
@@ -641,9 +586,6 @@ fn float_columns_mut(out: &mut FocalMechanisms) -> [&mut Vec<f64>; 16] {
         &mut out.misfit_fraction,
         &mut out.sp_misfit,
         &mut out.station_distribution_ratio,
-        &mut out.acceptable_strike,
-        &mut out.acceptable_dip,
-        &mut out.acceptable_rake,
         &mut out.used_azimuth,
         &mut out.used_takeoff,
     ]

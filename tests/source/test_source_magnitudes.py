@@ -45,52 +45,6 @@ def test_source_spectrum():
     assert att == pytest.approx(3.0 - (2 / 3) * np.pi * 0.1 * np.log10(np.e))
 
 
-@pytest.mark.parametrize(("n", "gamma"), [(2.0, 2.0), (3.0, 1.0), (1.7, 0.5)])
-def test_source_spectrum_shapes(n, gamma):
-    """The closed forms: Ω0 / 2^(1/γ) at fc, f^-n far above it, and the
-    magnitude of M0 / (1 + (f/fc)^(γn))^(1/γ) · exp(-π f t*)."""
-    at_fc = source.source_spectrum(4.0, 3.0, 4.0, 0.0, n=n, gamma=gamma)
-    assert at_fc == pytest.approx(3.0 - (2 / 3) * np.log10(2) / gamma, abs=1e-12)
-    far = source.source_spectrum([1e40, 1e41], 3.0, 1.0, 0.0, n=n, gamma=gamma)
-    assert far[1] - far[0] == pytest.approx(-(2 / 3) * n, abs=1e-9)
-    f = np.geomspace(0.1, 100, 25)
-    m0 = (
-        source.seismic_moment(3.0)
-        / (1 + (f / 4.0) ** (gamma * n)) ** (1 / gamma)
-        * np.exp(-np.pi * f * 0.02)
-    )
-    np.testing.assert_allclose(
-        source.source_spectrum(f, 3.0, 4.0, 0.02, n=n, gamma=gamma),
-        source.moment_magnitude(m0),
-        rtol=0,
-        atol=1e-12,
-    )
-
-
-def test_source_spectrum_default_is_brune_bit_for_bit():
-    f = np.geomspace(0.01, 1e3, 200)
-    brune = source.source_spectrum(f, 3.0, 2.0, 0.03)
-    shape = {k: _src.FIT_SPECTRA_DEFAULTS[k] for k in ("n", "gamma")}
-    assert shape == {"n": 2.0, "gamma": 1.0}
-    explicit = source.source_spectrum(f, 3.0, 2.0, 0.03, **shape)
-    np.testing.assert_array_equal(brune, explicit)
-
-
-@pytest.mark.parametrize(
-    ("kw", "match"),
-    [
-        ({"n": 0.0}, "n: must"),
-        ({"n": -2.0}, "n: must"),
-        ({"gamma": 0.0}, "gamma"),
-        ({"gamma": np.nan}, "gamma"),
-        ({"n": np.inf}, "n: must"),
-    ],
-)
-def test_source_spectrum_shape_is_validated(kw, match):
-    with pytest.raises(ValueError, match=match):
-        source.source_spectrum(1.0, 3.0, 2.0, 0.0, **kw)
-
-
 def test_radiation_pattern():
     # Vertical strike-slip, horizontal ray 45° off strike: P is 1.
     out = source.radiation_pattern(0.0, 90.0, 0.0, 90.0, [45.0, 0.0])
@@ -111,41 +65,10 @@ def test_local_magnitude_matches_obspy():
         assert got == pytest.approx(want, abs=1e-12)
     # Hutton & Boore at 100 km is log10(A mm) + 3.
     assert source.local_magnitude(1e-3, 1e5) == pytest.approx(3.0)
-    default = _src.LOCAL_MAGNITUDES_DEFAULTS["distance_correction"]
-    assert default == "hutton_boore_1987"
-
-
-def test_iaspei_local_magnitude_is_its_closed_form():
-    """IASPEI (2013), eq. 1: ML = log10(A) + 1.11 log10(R) + 0.00189 R - 2.09,
-    A in nm on a Wood-Anderson of magnification 1 (the simulation's 2080
-    divided out), R in km; Hutton & Boore's c = 3.0 at 2080 is -2.09 to
-    within 0.001."""
-    amp = np.array([1e-6, 2.5e-4, 3e-2])  # m on the simulated (x2080) record
-    dist = np.array([8e3, 95e3, 640e3])  # m
-    r = dist / 1e3
-    want = np.log10(amp * 1e9 / 2080) + 1.11 * np.log10(r) + 0.00189 * r - 2.09
-    got = source.local_magnitude(amp, dist, distance_correction="iaspei_2013")
-    np.testing.assert_allclose(got, want, rtol=0, atol=1e-12)
-    hb = source.local_magnitude(amp, dist)
-    offset = 3.0 - 2 * 1.11 - 100 * 0.00189 + np.log10(2080) - 6 + 2.09
-    np.testing.assert_allclose(hb - got, offset, atol=1e-12)
-    assert abs(offset) < 1e-3
-    # A nominal magnification of 2800 would read log10(2800 / 2080) higher.
-    assert np.log10(2800 / 2080) == pytest.approx(0.129, abs=5e-4)
-    # The catalog layer applies it too.
-    d = dataset()
-    wa = source.wood_anderson(d.stream)
-    default = T.to_tables(source.local_magnitudes(d.catalog, d.inventory, wa))
-    iaspei = T.to_tables(
-        source.local_magnitudes(
-            d.catalog, d.inventory, wa, distance_correction="iaspei_2013"
-        )
-    )
-    np.testing.assert_allclose(
-        default.magnitudes.magnitude - iaspei.magnitudes.magnitude, offset, atol=1e-9
-    )
     with pytest.raises(ValueError, match="distance_correction"):
         source.local_magnitude(1e-3, 1e5, distance_correction="richter")
+    default = _src.LOCAL_MAGNITUDES_DEFAULTS["distance_correction"]
+    assert default == "hutton_boore_1987"
 
 
 def test_wood_anderson_matches_obspy():
@@ -214,20 +137,19 @@ def test_noise_has_no_local_magnitude():
         warnings.simplefilter("error")
         good = ml(records([]))
         blind = ml(records(codes), min_snr=0)
+        some = ml(records(codes[:3]))
         # Records that start less than 3 s before P have too little noise.
-        assert len(ml(records(codes, before_p=2.9))) == 2
+        unchecked = ml(records(codes, before_p=2.9))
+        assert len(unchecked) == 2
     every = ml(records([]), min_snr=0)
     pd.testing.assert_series_equal(good["magnitude"], every["magnitude"])
     assert len(blind) == 2  # the magnitude of the noise
-    with pytest.warns(MissingWaveformWarning, match=r"^12 .* less than 2 times") as got:
-        some = ml(records(codes[:3]))
-    assert len(got) == 1
     assert (some.station_count <= 5).all()
     np.testing.assert_allclose(some.magnitude, good.magnitude, atol=0.1)
-    with pytest.warns(FitFailedWarning), pytest.warns(MissingWaveformWarning):
+    with pytest.warns(FitFailedWarning):
         assert ml(records(codes)).empty
-    with pytest.warns(MissingWaveformWarning):
-        ml(records(codes, before_p=3.1))
+    checked = ml(records(codes, before_p=3.1))
+    assert checked.station_count.sum() < unchecked.station_count.sum() / 2
 
 
 def test_the_first_record_that_holds_the_window_is_measured():
@@ -311,7 +233,7 @@ def test_the_noise_ends_at_the_origin_time_without_a_p_pick():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         assert len(magnitudes(1.0)) == 2  # too little noise, so no check
-    with pytest.warns(FitFailedWarning), pytest.warns(MissingWaveformWarning):
+    with pytest.warns(FitFailedWarning):
         assert magnitudes(10.0).empty
 
 

@@ -14,7 +14,7 @@
 mod common;
 
 use common::{Control, Event, Obs, OracleMech, OracleOutput, mean, median};
-use seis_hash::{EventResult, FocalMechanisms, RaySource, TakeoffTable, focal_mechanisms};
+use seis_hash::{EventResult, RaySource, TakeoffTable, focal_mechanisms};
 
 /// One solution's comparable values.
 #[derive(Clone, Copy)]
@@ -86,16 +86,14 @@ fn abs_mean(v: &[f64]) -> f64 {
 fn check(
     name: &str,
     (o1, o2): (&OracleOutput, &OracleOutput),
-    (r1, r2): (&FocalMechanisms, &FocalMechanisms),
-    fixed: &FocalMechanisms,
+    (r1, r2): (&[EventResult], &[EventResult]),
+    fixed: &[EventResult],
 ) {
     let n = r1.len();
     let oracle = |o: &OracleOutput| -> Vec<Option<Sol>> {
         (0..n).map(|i| of_oracle(&o.mechs[&i][0])).collect()
     };
-    let rust = |r: &FocalMechanisms| -> Vec<Option<Sol>> {
-        (0..n).map(|i| of_rust(&r.event(i))).collect()
-    };
+    let rust = |r: &[EventResult]| -> Vec<Option<Sol>> { r.iter().map(of_rust).collect() };
     let (s1, s2, t1, t2) = (oracle(o1), oracle(o2), rust(r1), rust(r2));
     let noise = diff(&s2, &s1);
     let (c1, c2) = (diff(&t1, &s1), diff(&t2, &s2));
@@ -184,7 +182,7 @@ fn run_all(
     flat: &common::Flat,
     control: &Control,
     rays: &RaySource,
-) -> (FocalMechanisms, FocalMechanisms, FocalMechanisms) {
+) -> (Vec<EventResult>, Vec<EventResult>, Vec<EventResult>) {
     let run = |seed, legacy| {
         focal_mechanisms(
             &flat.observations(),
@@ -287,12 +285,11 @@ fn monte_carlo_tables_synthetic() {
     let flat = common::Flat::new(&events);
     let (r1, r2, fixed) = run_all(&flat, &control, &flat.tables(&refs));
     // Trial 1 uses the event depth and the first model in both programs.
-    for ie in 0..r1.len() {
-        let r = r1.event(ie);
+    for (ie, r) in r1.iter().enumerate() {
         let o = o1.obs.get(&ie).cloned().unwrap_or_default();
         assert_eq!(o.len(), r.used.len(), "event {ie}");
         let start = flat.offsets[ie] as usize;
-        let (_, rth) = common::rays_of(&r);
+        let (_, rth) = common::rays_of(r);
         for (k, &(i, _, th)) in o.iter().enumerate() {
             assert_eq!(start + i, r.used[k]);
             assert!((th - rth[k]).abs() < 0.01, "{th} {}", rth[k]);

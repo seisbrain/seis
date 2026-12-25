@@ -243,7 +243,7 @@ def spectra(
     amplitude, noise = spectra.data[combined], spectra.get_array("noise")[combined]
     if_none(rows, "spectra: there are no combined ones", MissingWaveformWarning)
     if fits is not None:
-        model = ["spectral_level", "fc", "t_star", "n", "gamma"]
+        model = ["spectral_level", "fc", "t_star"]
         require_columns(fits, (*keys, "phase", *model), "fits")
         fits = fits[fits["phase"] == spectra.attrs["phase"]]
         fitted = rows.merge(fits[keys + model], on=keys)
@@ -258,8 +258,8 @@ def spectra(
         ax.plot(frequency, noise[k], ":", color=color, lw=0.8)
     if fits is not None:
         ink, label = ax.xaxis.label.get_color(), "fit"
-        for level, *shape, n, gamma in fitted[model].dropna().to_numpy():
-            size = source_spectrum(frequency, 0.0, *shape, n=n, gamma=gamma)
+        for level, *shape in fitted[model].dropna().to_numpy():
+            size = source_spectrum(frequency, 0.0, *shape)
             curve = level * 10 ** (1.5 * size)
             ax.plot(frequency, curve, "--", color=ink, lw=1.2, label=label)
             label = None

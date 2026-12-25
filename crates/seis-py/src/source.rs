@@ -22,39 +22,12 @@ use seis_source::peaks as pk;
 use seis_source::spectrum::{self, Motion, Rows, SpectraParams};
 use seis_source::{model, stats};
 
-use crate::common::settings::{Setting, Settings, apply, choice, choice_name, dump};
+use crate::common::settings::{Settings, apply, dump, named};
 use crate::common::traces::{Traces, arrays, slices};
 use crate::common::{
     Addresses, Columns, MAX_ROWS, array_arg, detach, functions, rows_checked, settings,
     value_error, view,
 };
-
-/// An enum setting by name: `$wrap` wraps `$ty` with the `(name, value)`
-/// options `$options`.
-macro_rules! named {
-    ($wrap:ident, $ty:ty, $options:expr) => {
-        #[derive(Clone)]
-        struct $wrap($ty);
-        impl From<$ty> for $wrap {
-            fn from(v: $ty) -> Self {
-                Self(v)
-            }
-        }
-        impl From<$wrap> for $ty {
-            fn from(v: $wrap) -> Self {
-                v.0
-            }
-        }
-        impl Setting for $wrap {
-            fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
-                choice(value, name, $options).map(Self)
-            }
-            fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-                choice_name(&self.0, $options).to_string().put(py)
-            }
-        }
-    };
-}
 
 const MOTIONS: &[(&str, Motion)] = &[
     ("displacement", Motion::Displacement),
@@ -73,7 +46,6 @@ const SPREADINGS: &[(&str, SpreadingModel)] = &[
 const CORRECTIONS: &[(&str, DistanceCorrection)] = &[
     ("hutton_boore_1987", DistanceCorrection::HuttonBoore1987),
     ("bakun_joyner_1984", DistanceCorrection::BakunJoyner1984),
-    ("iaspei_2013", DistanceCorrection::Iaspei2013),
 ];
 
 named!(MotionName, Motion, MOTIONS);
@@ -92,7 +64,7 @@ settings! { FitParams {
     "geom_spread_model" => geometric_spreading as SpreadingName,
     "geom_spread_n_exponent" => spreading_exponent,
     "geom_spread_cutoff_distance" => spreading_cutoff, free_surface,
-    radiation, radius_constant, t_star, fc, n, gamma,
+    radiation, radius_constant, t_star, fc,
 } }
 
 /// The parameters of the local magnitude.
@@ -353,8 +325,7 @@ fn fit_spectra<'py>(
 /// with their ``lower`` and ``upper`` uncertainties (NaN for none), with
 /// outlier rejection (``n_iqr``, None for none); ``logarithmic`` averages
 /// log10 values. Returns per group ``value``, ``lower``, ``upper`` and
-/// ``n``, and per value ``outlier`` and ``weight`` (its share of the
-/// average).
+/// ``n``, and per value ``weight`` (its share of the average).
 #[pyfunction]
 #[pyo3(signature = (values, lower, upper, offsets, *, logarithmic=false, n_iqr=None))]
 fn summarize<'py>(
@@ -378,7 +349,7 @@ fn summarize<'py>(
         view(&u, "upper")?,
         view(&o, "offsets")?,
     );
-    let (sums, flags, shares) = py
+    let (sums, _, shares) = py
         .detach(|| stats::summarize_groups(v, l, u, o, logarithmic, n_iqr))
         .map_err(value_error)?;
     let out = Columns::new(py);
@@ -386,7 +357,6 @@ fn summarize<'py>(
         .put("lower", sums.iter().map(|s| s.lower).collect::<Vec<f64>>())?
         .put("upper", sums.iter().map(|s| s.upper).collect::<Vec<f64>>())?
         .put("n", sums.iter().map(|s| s.n).collect::<Vec<i64>>())?
-        .put("outlier", flags)?
         .put("weight", shares)?;
     Ok(out.into_dict())
 }
@@ -651,24 +621,15 @@ fn energy_magnitude<'py>(
     elementwise(py, [(energy, "energy")], |[e]| model::energy_magnitude(e))
 }
 
-/// The source spectrum of shape ``(n, gamma)`` (default Brune's) in
-/// magnitude units at ``frequency`` (Hz).
+/// Brune's source spectrum in magnitude units at ``frequency`` (Hz).
 #[pyfunction]
-#[pyo3(signature = (frequency, mw, fc, t_star, *, n=None, gamma=None))]
 fn source_magnitude<'py>(
     py: Python<'py>,
     frequency: &Bound<'py, PyAny>,
     mw: &Bound<'py, PyAny>,
     fc: &Bound<'py, PyAny>,
     t_star: &Bound<'py, PyAny>,
-    n: Option<f64>,
-    gamma: Option<f64>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-    let shape = model::Shape {
-        n: n.unwrap_or(model::Shape::BRUNE.n),
-        gamma: gamma.unwrap_or(model::Shape::BRUNE.gamma),
-    };
-    shape.validate().map_err(value_error)?;
     elementwise(
         py,
         [
@@ -677,7 +638,7 @@ fn source_magnitude<'py>(
             (fc, "fc"),
             (t_star, "t_star"),
         ],
-        move |[f, m, c, t]| shape.magnitude(f, m, c, t),
+        |[f, m, c, t]| model::brune_magnitude(f, m, c, t),
     )
 }
 
@@ -783,10 +744,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("LOCAL_STATUS", status_dict(py, &local::STATUS)?)?;
     let limits = PyDict::new(py);
     limits.set_item("max_rows", spectrum::MAX_ROWS)?;
-    limits.set_item("max_window", spectrum::MAX_WINDOW)?;
-    limits.set_item("max_frequencies", spectrum::MAX_FREQUENCIES)?;
-    limits.set_item("max_cells", spectrum::MAX_CELLS)?;
-    limits.set_item("max_samples", local::MAX_SAMPLES)?;
     m.add("LIMITS", limits)?;
     Ok(())
 }

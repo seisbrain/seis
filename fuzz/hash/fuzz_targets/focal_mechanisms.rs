@@ -42,7 +42,6 @@ fuzz_target!(|data: &[u8]| {
         grid_spacing: [10.0, 20.0, 30.0, 0.5, f64::NAN][b.below(5)],
         n_trials: b.below(5),
         max_mechanisms: b.below(30),
-        max_output: b.below(30),
         bad_fraction: b.f64(0.0, 1.0),
         max_distance: b.f64(0.0, 300.0),
         cutoff_angle: b.f64(0.0, 90.0),
@@ -86,8 +85,7 @@ fuzz_target!(|data: &[u8]| {
     };
     if let Ok(r) = focal_mechanisms(&obs, &events, &rays, &params) {
         assert_eq!(r.len() + 1, offsets.len());
-        for i in 0..r.len() {
-            let e = r.event(i);
+        for e in r {
             assert!(e.failure.is_some() || !e.mechanisms.is_empty());
         }
     }

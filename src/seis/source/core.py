@@ -43,12 +43,11 @@ from seis.warnings import (
 
 # Citations shared by the functions that use the same equations
 # (docs/about/source.qmd).
-_CITE_SPECTRUM = ("prieto2004", "brune1970", "boatwright1980")
 _CITE_MOMENT = ("hanks1979", "iaspei2013")
 _CITE_ENERGY_MAGNITUDE = ("choy1995", "choy2012", "digiacomo2010")
 _CITE_FIT = (
     "satriano2024sourcespec",
-    *_CITE_SPECTRUM,
+    "brune1970",
     "aki2002",
     "boore1984",
     *_CITE_MOMENT,
@@ -64,7 +63,7 @@ _CITE_FIT = (
     "wyss1968",
     *_CITE_ENERGY_MAGNITUDE,
 )
-_CITE_LOCAL = ("hutton1987", "bakun1984", "iaspei2013")
+_CITE_LOCAL = ("hutton1987", "bakun1984")
 
 _DEFAULTS = {**_src.SPECTRA_DEFAULTS, **_src.FIT_SPECTRA_DEFAULTS}
 SETTINGS = Defaults(
@@ -304,10 +303,10 @@ def energy_magnitude(energy):
     return _elementwise(_src.energy_magnitude, energy)
 
 
-@cite(*_CITE_SPECTRUM)
-def source_spectrum(frequency, mw, fc, t_star, *, n: float = 2.0, gamma: float = 1.0):
+@cite("brune1970")
+def source_spectrum(frequency, mw, fc, t_star):
     """
-    The source spectrum with whole-path attenuation, in units of moment
+    Brune's source spectrum with whole-path attenuation, in units of moment
     magnitude, as `fit_spectra()` fits it.
 
     Parameters
@@ -320,10 +319,6 @@ def source_spectrum(frequency, mw, fc, t_star, *, n: float = 2.0, gamma: float =
         Corner frequency (Hz).
     t_star : float or array_like
         Attenuation time t* (s), 0 for none.
-    n : float, default 2.0
-        The moment falls as f^-n above the corner.
-    gamma : float, default 1.0
-        Sharpness of the corner: 1 is Brune's (1970), 2 Boatwright's (1980).
 
     Returns
     -------
@@ -333,17 +328,10 @@ def source_spectrum(frequency, mw, fc, t_star, *, n: float = 2.0, gamma: float =
     Examples
     --------
     >>> from seis import source
-    >>> brune = source.source_spectrum(5.0, 3.0, 5.0, 0.0)
-    >>> boatwright = source.source_spectrum(5.0, 3.0, 5.0, 0.0, gamma=2.0)
-    >>> round(3.0 - brune, 4), round(3.0 - boatwright, 4)  # at the corner
-    (0.2007, 0.1003)
-
-    More in the [guide](../user-guide/source.qmd#spectral-shape).
+    >>> round(3.0 - source.source_spectrum(5.0, 3.0, 5.0, 0.0), 4)  # at the corner
+    0.2007
     """
-    return _elementwise(
-        lambda *a: _src.source_magnitude(*a, n=n, gamma=gamma),
-        *(frequency, mw, fc, t_star),
-    )
+    return _elementwise(_src.source_magnitude, frequency, mw, fc, t_star)
 
 
 @cite("aki2002")
@@ -481,9 +469,8 @@ def local_magnitude(
     distance : float or array_like
         Hypocentral distance (m).
     distance_correction : str, default "hutton_boore_1987"
-        That curve is of southern California; ``"bakun_joyner_1984"`` is of
-        central California, and ``"iaspei_2013"`` the IASPEI standard, within
-        0.001 of the default.
+        That curve is of southern California, and the IASPEI standard to 0.001;
+        ``"bakun_joyner_1984"`` is of central California.
 
     Returns
     -------
@@ -548,7 +535,7 @@ def _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre):
     a, other = ("an", "P") if phase == "S" else ("a", "S")
     _warn.skip_events(
         f"without {a} {phase} pick (phase={other!r} takes {other} picks)",
-        refs.index[~refs.index.isin(picked)],
+        refs.index if picked.empty else [],
     )
     origin_ns = refs["time"].to_numpy().astype("datetime64[ns]").view(np.int64)
     origin_of = dict(zip(refs.index, origin_ns, strict=True))
@@ -611,8 +598,8 @@ def spectra(
     Parameters
     ----------
     catalog : path, Catalog, Event, EventTables or pandas.DataFrame
-        Events with picks. One without a pick of ``phase`` is left out with a
-        warning.
+        Events with picks. One without a pick of ``phase`` is left out, with a
+        warning if all are.
     waveforms : Patch, Spool or obspy.Stream
         Ground motion, the response removed with corners outside ``frequency_min`` to
         ``frequency_max``: anything that `seis.spool()` reads. Select the components to
@@ -830,8 +817,6 @@ def fit_spectra(
     t_star_max: float = 0.25,
     fc_min: float | None = None,
     fc_max: float | None = None,
-    n: float = 2.0,
-    gamma: float = 1.0,
     density: float | None = None,
     free_surface: float = 2.0,
     radiation: float | None = None,
@@ -839,7 +824,7 @@ def fit_spectra(
     settings: Mapping | None = None,
 ) -> pd.DataFrame:
     """
-    Fit a source spectrum with whole-path attenuation, Brune's by default, to
+    Fit Brune's source spectrum with whole-path attenuation to
     each combined spectrum, and derive its source parameters, as SourceSpec does.
 
     Parameters
@@ -860,9 +845,6 @@ def fit_spectra(
         Lowest and highest corner frequency (Hz), both or neither. Two equal
         values fix it. Without them, a decade below and above SourceSpec's
         starting value.
-    n, gamma : float, default 2.0 and 1.0
-        Fall-off and sharpness of the corner of the spectrum
-        (`source_spectrum()`): Brune's.
     density : float, optional
         Density (kg/m³) for a velocity model without one: 2500 by default.
     free_surface : float, default 2.0
@@ -890,7 +872,7 @@ def fit_spectra(
     pandas.DataFrame
         One row per combined spectrum: ``event_id``, ``network``, ``station``,
         ``location``, ``channel``, ``snr``, ``phase``, ``distance`` (m), ``azimuth``
-        (degrees), ``travel_time`` (s), the ``n`` and ``gamma`` given, ``status``
+        (degrees), ``travel_time`` (s), ``status``
         (`STATUS`: 0 counts in the averages), ``n_frequencies``, ``misfit`` (magnitude
         units), ``spectral_level`` (m·s, that of the fitted displacement spectrum at low
         frequencies), ``energy`` (J), ``energy_status`` (`ENERGY_STATUS`) and ``me``;
@@ -901,7 +883,8 @@ def fit_spectra(
         In made-up fits the values scatter 2 to 5 times as much. With ``"boatwright"``
         spreading, which changes with the frequency below 0.25 Hz, the
         ``spectral_level`` is for the spectrum from there on. A
-        `FitFailedWarning` names the fits that failed.
+        `FitFailedWarning` names the fits with a status of 1 or 5, and all if none
+        succeeded.
 
     Examples
     --------
@@ -928,8 +911,6 @@ def fit_spectra(
     params = dict(
         t_star=in_order("t_star", low, t_star_max, equal=True),
         fc=fc,
-        n=n,
-        gamma=gamma,
         free_surface=free_surface,
         radiation=radiation,
         radius_constant=radius_constant,
@@ -991,12 +972,12 @@ def fit_spectra(
         distance=geo.distance,
         azimuth=geo.azimuth,
         travel_time=(pick_ns - geo.origin_ns) / C.NS,
-        n=float(n),
-        gamma=float(gamma),
     )
     table = pd.concat([table, pd.DataFrame(out)], axis=1)
 
     failed = table[table["status"] != 0]
+    if len(failed) < len(table):  # (a noisy or an unresolved spectrum is no fault)
+        failed = failed[failed["status"].isin([1, 5])]
     _warn.warn_events(
         FitFailedWarning,
         "have no usable fit",
@@ -1433,8 +1414,8 @@ def local_magnitudes(
         Length of the window (s). From a P pick it must hold the S wave too.
     min_snr : float, default 2.0
         The least ratio of a channel's peak to that of the noise before P, 0 for
-        no check. One that starts less than 2 s + ``pre`` before the P pick isn't
-        checked.
+        no check. A channel below it is left out. One that starts less than
+        2 s + ``pre`` before the P pick isn't checked.
     n_iqr : float, default 1.5
         Stations farther than this many interquartile ranges from the quartiles
         are left out; ``numpy.inf`` keeps all.
@@ -1447,7 +1428,7 @@ def local_magnitudes(
         deviation as its uncertainty (none from one station). Each channel has an
         ``AML`` amplitude (m, zero to peak) with its ``snr``, and a station
         magnitude with its weight (0 for an outlier) and residual. Warnings name
-        the channels that were left out and the events without a magnitude.
+        the channels without a usable record and the events without a magnitude.
 
     Examples
     --------
@@ -1553,16 +1534,6 @@ def local_magnitudes(
         noun="channel(s)",
     )
     weak = (table["status"] == 0) & (table["snr"] < min_snr)
-    _warn.warn_events(
-        MissingWaveformWarning,
-        f"with a peak less than {min_snr:g} times that of the noise before P left out",
-        [
-            f"{r.network}.{r.station}.{r.location}.{r.channel} "
-            f"({r.event_id}: {r.snr:.1f})"
-            for r in cast(Iterable[Any], table[weak].itertuples())
-        ],
-        noun="channel(s)",
-    )
     good = table[(table["status"] == 0) & ~weak]
     amplitudes = T.new_rows(
         "amplitudes",
@@ -1618,7 +1589,12 @@ def _event_local_magnitudes(refs, good: pd.DataFrame, k: float | None):
     keep = np.isfinite(s["value"])
     ids = np.asarray(events, dtype=object)
     lost = sorted(set(refs.index) - set(ids[keep]))
-    _warn.warn_events(FitFailedWarning, "have no local magnitude", lost)
+    _warn.warn_events(
+        FitFailedWarning,
+        "have no local magnitude (no usable record with a peak of min_snr times the "
+        "noise)",
+        lost,
+    )
     # Each channel's weight: its station's share over the station's channels.
     stations["weight"] = s["weight"] / stations["size"].to_numpy()
     stations["event_ml"] = s["value"][codes]

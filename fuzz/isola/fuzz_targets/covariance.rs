@@ -21,7 +21,6 @@ fuzz_target!(|data: &[u8]| {
     let used = [b.bool(), b.bool(), b.bool()];
     let settings = Settings {
         kind: b.kind(),
-        correlation_samples: b.f64(0.1, 50.0),
         window_samples: b.below(40),
         regularization: b.f64(0.0, 1.0),
         taper: b.bool(),

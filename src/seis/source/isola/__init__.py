@@ -3,7 +3,7 @@ ISOLA (Sokos & Zahradník, 2008; ISOLA-BaBoo 2024): centroid moment tensors from
 three-component waveforms and a 1D model.
 
 `moment_tensors()` takes a catalog and gives one back; `SETTINGS` has the names and
-defaults of its rarely used ``settings``. `seis.source.isola.io` reads and writes
+defaults of its rarely used ``settings``. `seis.source.isola.io` reads
 ISOLA's own files, and `seis.source.isola.legacy` has the function with the
 original's errors.
 """

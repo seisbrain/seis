@@ -230,21 +230,18 @@ def test_spectra(made):
     assert ax.get_ylabel() == "Displacement amplitude (m·s)"
 
 
-@pytest.mark.parametrize("gamma", [1.0, 2.0])
-def test_fits(made, gamma):
-    """Each on its own spectrum, in its own shape, and only on those drawn."""
+def test_fits(made):
+    """Each on its own spectrum, and only on those drawn."""
     data, spec = made
-    fits = source.fit_spectra(
-        data.catalog, data.inventory, data.model, spec, gamma=gamma
-    )
+    fits = source.fit_spectra(data.catalog, data.inventory, data.model, spec)
     of_p = fits.assign(phase="P", spectral_level=1.0)
     ax = viz.spectra(spec.select(station="S001"), pd.concat([of_p, fits.iloc[::-1]]))
     assert legend(ax)[-1] == "fit" and len(legend(ax)) == 3
     drawn, models = ax.lines[:4:2], ax.lines[4:]
     for line, model in zip(drawn, models, strict=True):
         ratio = np.asarray(model.get_ydata() / line.get_ydata())
-        assert np.nanmax(np.abs(np.log10(ratio))) < 0.05 * gamma
+        assert np.nanmax(np.abs(np.log10(ratio))) < 0.05
     fit = fits.query("station == 'S001'").iloc[0]
     corner = np.interp(fit.fc, *models[0].get_data()) / fit.spectral_level
     lost = np.exp(-np.pi * fit.fc * fit.t_star)
-    assert corner == pytest.approx(0.5 ** (1 / gamma) * lost, rel=0.01)
+    assert corner == pytest.approx(0.5 * lost, rel=0.01)

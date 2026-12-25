@@ -109,7 +109,7 @@ With a `velocity_model`, the arrivals of the event's preferred (else last) origi
 A grade measures how well the acceptable mechanisms agree, not whether a double couple explains the data.
 
 - **One sign:** polarities of one sign only bound one axis, whatever the grade: all up the T axis, all down the P axis. A mine collapse (all down) or an explosion (all up) is no double couple, so its planes mean nothing.
-- **A narrow ring:** takeoff angles within 15° of each other (shallow sources recorded at similar distances) constrain the planes only where they cross that cone of the focal sphere. The comment of the mechanism says it.
+- **A narrow ring:** takeoff angles within 15° of each other (shallow sources recorded at similar distances) constrain the planes only where they cross that cone of the focal sphere.
 
 ### Find a reversed station {#stations}
 

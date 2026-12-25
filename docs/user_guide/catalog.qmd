@@ -70,13 +70,12 @@ Always look at the distribution. The law should follow the cumulative numbers fr
 #| fig-alt: "Cumulative and single-bin numbers of events against magnitude on a log scale; the fitted straight line follows the cumulative numbers from the completeness magnitude on, and lies above them below it."
 import matplotlib.pyplot as plt
 
-width = fit["magnitude_bin"]
-m = np.arange(0.0, events["magnitude"].max() + width / 2, width)
-edge = m - width / 2  # the lower edge of each bin
-n = np.array([(events["magnitude"] > lowest).sum() for lowest in edge])
+m = np.arange(0.0, events["magnitude"].max() + 0.05, 0.1)
+n = np.array([(events["magnitude"] > cutoff - 0.05).sum() for cutoff in m])
 fig, ax = plt.subplots(figsize=(6, 3.5), layout="constrained")
 ax.semilogy(m, n, "o", ms=4, label="this magnitude or larger")
 ax.semilogy(m, n - np.append(n[1:], 0), "s", ms=3, color="0.6", label="this magnitude")
+edge = m - 0.05  # the lower edge of each bin
 ax.semilogy(m, 10 ** (fit["a_value"] - fit["b_value"] * edge), "C1", label=f"b = {fit['b_value']:.2f}")
 ax.axvline(mc, color="k", lw=0.8, ls=":")
 ax.set(xlabel="Magnitude", ylabel="Number of events", ylim=(0.7, None))

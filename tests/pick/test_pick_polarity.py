@@ -347,6 +347,7 @@ def test_filterpicker_picks():
 def test_catalogs(kind):
     st_ = stream_of(1.0, -1.0)
     cat = catalog_of(st_)
+    cat[0].picks[0].comments = [obspy.core.event.Comment(text="checked")]
     given = {
         "obspy": cat,
         "pydantic": T.to_pydantic(cat),
@@ -365,6 +366,7 @@ def test_catalogs(kind):
     assert kept["polarity"].tolist() == ["positive", "negative"]
     again = T.to_tables(pick.polarity(st_, out, overwrite=True)).picks
     assert again["polarity"].tolist() == ["negative", "positive"]
+    assert again["comments"].tolist() == [("checked",), ()]
 
 
 def test_catalog_unchanged_and_references():

@@ -241,7 +241,7 @@ def spectra(
     codes = {key: spectra.get_array(key)[combined].astype(str) for key in keys}
     rows = pd.DataFrame(codes)
     amplitude, noise = spectra.data[combined], spectra.get_array("noise")[combined]
-    if_none(rows, "spectra: there are none", MissingWaveformWarning)
+    if_none(rows, "spectra: there are no combined ones", MissingWaveformWarning)
     if fits is not None:
         model = ["spectral_level", "fc", "t_star", "n", "gamma"]
         require_columns(fits, (*keys, "phase", *model), "fits")

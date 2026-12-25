@@ -109,7 +109,7 @@ out = isola.moment_tensors(
 sio.write_events(out, "tensors.xml")
 ```
 
-The [earth model](earth_models.qmd) is a `seis.LayeredModel` with `vs`, `density`, `qp` and `qs`, a table of the same columns, or a file. Its top, whatever its depth, is at the ground of each station. If its depths are below sea level and the stations are high, it must therefore begin at their mean height: at `-2000.0` for stations at 2000 m. There, a top at 0 moved a mechanism by 4°, Mw by 0.04 and the depth by 1 km.
+The [earth model](earth_models.qmd) is a `seis.LayeredModel` with `vs`, `density`, `qp` and `qs`, a table of the same columns, or a file. Without a [`datum`](#datum), its top, whatever its depth, is at the ground of each station. If its depths are below sea level and the stations are high, it must therefore begin at their mean height: at `-2000.0` for stations at 2000 m. There, a top at 0 moved a mechanism by 4°, Mw by 0.04 and the depth by 1 km.
 
 ## Prepare the records
 

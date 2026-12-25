@@ -27,9 +27,8 @@
 //!   arrays: a [`Text`] built once in Rust without the GIL, in the
 //!   reader's one release of it ([`detach_serial`] or [`detach_with`] hand
 //!   the work the [`Unlocked`] token that builds it), then put with
-//!   [`Columns::put_text`] ([`Columns::put_str`] for a slice of strings),
-//!   exported without a copy (``pd.array(a, dtype="str")`` wraps it
-//!   without a copy too).
+//!   [`Columns::put_text`], exported without a copy
+//!   (``pd.array(a, dtype="str")`` wraps it without a copy too).
 //! * Tables passed as dicts of columns: [`Table`], typed getters by
 //!   column name (``t.f64("latitude")``), errors and zero-copy addresses
 //!   naming ``table['column']``, one length check ([`Table::same_len`]).
@@ -73,7 +72,6 @@ pub(crate) use table::Table;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt::Display;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use arrow_array::cast::AsArray;
 use arrow_array::ffi::from_ffi_and_data_type;
@@ -118,13 +116,6 @@ where
     detach_with(py, |_| f())
 }
 
-/// The number of releases of the GIL by [`detach_with`] and
-/// [`detach_serial`] (so by every helper here that releases it), which
-/// the tests count per call (``_releases``): only these release it to
-/// build a [`Text`], so a call cannot build its text in extra releases
-/// unseen.
-static RELEASES: AtomicU64 = AtomicU64::new(0);
-
 /// [`detach`], whose work also gets the [`Unlocked`] token that builds
 /// [`Text`] columns.
 pub(crate) fn detach_with<T, F>(py: Python<'_>, f: F) -> PyResult<T>
@@ -133,7 +124,6 @@ where
     F: FnOnce(&Unlocked) -> T + Send,
 {
     let pool = pool()?;
-    RELEASES.fetch_add(1, Ordering::Relaxed);
     Ok(py.detach(|| pool.install(|| f(&Unlocked(())))))
 }
 
@@ -144,7 +134,6 @@ where
     T: Send,
     F: FnOnce(&Unlocked) -> T + Send,
 {
-    RELEASES.fetch_add(1, Ordering::Relaxed);
     py.detach(|| f(&Unlocked(())))
 }
 
@@ -1173,20 +1162,6 @@ impl<'py> Columns<'py> {
         Ok(self)
     }
 
-    /// The strings `v` as a pyarrow ``large_string`` array named `name`,
-    /// built in a release of the GIL of its own ([`detach_serial`]), then
-    /// [`Columns::put_text`]. For values that already sit in a slice where
-    /// the call has no other work to release the GIL for; otherwise build
-    /// the [`Text`] in that release.
-    pub(crate) fn put_str<S: AsRef<str> + Sync>(&self, name: &str, v: &[S]) -> PyResult<&Self> {
-        self.put_text(name, detach_serial(self.py(), |u| u.text(v)))
-    }
-
-    /// The Python token the dict belongs to.
-    pub(crate) fn py(&self) -> Python<'py> {
-        self.0.py()
-    }
-
     /// Put any other value (a number, a nested dict) named `name`.
     pub(crate) fn put_value<V: IntoPyObject<'py>>(&self, name: &str, v: V) -> PyResult<&Self> {
         self.0.set_item(name, v)?;
@@ -1481,51 +1456,6 @@ mod testing {
         Ok(out)
     }
 
-    /// The number of releases of the GIL so far by the helpers that lend
-    /// [`Unlocked`] (see [`RELEASES`]): a test window onto the releases of
-    /// a call.
-    #[pyfunction]
-    fn _releases() -> u64 {
-        RELEASES.load(Ordering::Relaxed)
-    }
-
-    /// The strings ``values`` (a list of str, copied with the GIL held) as
-    /// ``{"text": large_string array}``, built by `how`: ``"text"``,
-    /// ``"fields"`` or ``"take"`` ([`Unlocked`]'s builders, in
-    /// [`detach_serial`]), ``"pool"`` ([`Unlocked::text`] in
-    /// [`detach_with`]), ``"put_str"`` ([`Columns::put_str`]), or
-    /// ``"held"``, with the GIL held (as nothing else can: the control of
-    /// the tests). Put by [`columns!`] (``"put_str"`` puts itself): a test
-    /// window onto building text columns without the GIL.
-    #[pyfunction]
-    #[pyo3(signature = (values, *, how="text"))]
-    fn _text_column<'py>(
-        py: Python<'py>,
-        mut values: Vec<String>,
-        how: &str,
-    ) -> PyResult<Bound<'py, PyDict>> {
-        let text = match how {
-            "text" => detach_serial(py, |u| u.text(values)),
-            "fields" => detach_serial(py, |u| {
-                let [t] = u.fields(&values, [String::as_str]);
-                t
-            }),
-            "take" => detach_serial(py, |u| {
-                let [t] = u.take([&mut values]);
-                t
-            }),
-            "pool" => detach_with(py, |u| u.text(values))?,
-            "put_str" => {
-                let out = Columns::new(py);
-                out.put_str("text", &values)?;
-                return Ok(out.into_dict());
-            }
-            "held" => Text::new(values),
-            _ => return Err(value_error(format!("unknown how {how:?}"))),
-        };
-        Ok(columns!(py, (); text "text" = text).into_dict())
-    }
-
     /// Test hook for the shared helpers: reads a float64 array of any
     /// dimension through [`view`] and returns its data address, and builds
     /// result columns with [`Columns`] (a float
@@ -1619,8 +1549,6 @@ mod testing {
         m.add_function(wrap_pyfunction!(_pool_threads, m)?)?;
         m.add_function(wrap_pyfunction!(_rows_checked, m)?)?;
         m.add_function(wrap_pyfunction!(_sum_on_global_pool, m)?)?;
-        m.add_function(wrap_pyfunction!(_text_column, m)?)?;
-        m.add_function(wrap_pyfunction!(_releases, m)?)?;
         Ok(())
     }
 }

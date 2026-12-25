@@ -22,8 +22,7 @@
 //!   at the largest lag searched is not a measurement.
 //! * **Components.** A row may hold several components (the horizontals
 //!   of an S pick): their correlation functions are averaged before the
-//!   peak is taken, or the component with the best peak is used
-//!   ([`Combine`]).
+//!   peak is taken.
 //! * **Lag and dt.** `lag` is the time to add to pick 2 to align it with
 //!   pick 1, the picks' offsets from their nearest samples included, and
 //!   `dt = travel_time_1 - travel_time_2 - lag`, the differential travel
@@ -58,4 +57,4 @@ pub mod measure;
 pub mod subspace;
 
 pub use error::{Result, XcorrError};
-pub use measure::{Combine, MAX_ROWS, Measurements, Params, Rows, Status, measure};
+pub use measure::{MAX_ROWS, Measurements, Params, Rows, Status, measure};

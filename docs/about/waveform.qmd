@@ -86,7 +86,7 @@ $$
 \tau = (\hat\ell + \delta)\,\Delta t + (t_1 - \hat t_1) - (t_2 - \hat t_2), \qquad \mathrm{dt}_{12} = (t_1 - t_{0,1}) - (t_2 - t_{0,2}) - \tau,
 $$
 
-where $\tau$ (s, `lag`) is the time to add to pick 2 to line it up with pick 1, $t_{0,k}$ the origin time of event $k$, and $\mathrm{dt}_{12}$ (s, `dt`) the travel time at event 1 minus the travel time at event 2 of the lined-up arrivals (HypoDD's `dt.cc`, GrowClust's `xcordata`), whatever the picks' errors and rounding. With `max_lag` below half a sample ($L = 0$) there is no search: $\tau$ is the picks' offset difference alone and `cc` is $C(0)$. Several components (`combine="mean"`) average their $C(\ell)$ before the peak is taken; with `allow_negative` the peak of $-C$ is taken when it is larger, and `cc` is negative. There is no threshold on the coefficient: every pair with a positive peak inside the search is returned, with the weight $c^2$; select on `cc` afterwards.
+where $\tau$ (s, `lag`) is the time to add to pick 2 to line it up with pick 1, $t_{0,k}$ the origin time of event $k$, and $\mathrm{dt}_{12}$ (s, `dt`) the travel time at event 1 minus the travel time at event 2 of the lined-up arrivals (HypoDD's `dt.cc`, GrowClust's `xcordata`), whatever the picks' errors and rounding. With `max_lag` below half a sample ($L = 0$) there is no search: $\tau$ is the picks' offset difference alone and `cc` is $C(0)$. Several components average their $C(\ell)$ before the peak is taken; with `allow_negative` the peak of $-C$ is taken when it is larger, and `cc` is negative. There is no threshold on the coefficient: every pair with a positive peak inside the search is returned, with the weight $c^2$; select on `cc` afterwards.
 
 ### Linkage
 

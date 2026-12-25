@@ -9,7 +9,7 @@ mod common;
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::{Array1, Array2};
-use seis_xcorr::{Combine, Params, Rows, measure};
+use seis_xcorr::{Params, Rows, measure};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);
@@ -43,11 +43,6 @@ fuzz_target!(|data: &[u8]| {
         pre: b.f64(0.0, 2.0),
         post: b.f64(0.0, 2.0),
         max_lag: b.f64(0.0, 1.0),
-        combine: if b.bool() {
-            Combine::Mean
-        } else {
-            Combine::Best
-        },
         allow_negative: b.bool(),
     };
     if let Ok(m) = measure(&traces, rates.view(), &rows, &params) {

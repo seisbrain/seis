@@ -39,7 +39,7 @@ from_tables = nll.locate(picks, stations, model).catalog
 picks.head(3)
 ```
 
-Files too: `nll.locate("picks.xml", "stations.xml", "model.csv")`. Only P and S first arrivals count ([which phases](basics.qmd#events-and-picks)).
+Files too: `nll.locate("picks.xml", "stations.xml", "model.csv")`. The model may also have gradients, or be a grid ([Earth models](earth_models.qmd)). Only P and S first arrivals count ([which phases](basics.qmd#events-and-picks)).
 
 ## Read the results
 
@@ -143,7 +143,7 @@ The grids belong to the places of the stations: those of another place than wher
 
 ## Locate in a 3D model
 
-Pass a 3D model (`seis.core.velocity.velocity_grid`, cubic cells in a map projection, or a file of one) as the velocity model: the grids are computed on its nodes and the search covers all of it. It ends at the sides of the model, so make that larger for events outside the network; there is no `margin` or `grid_spacing`. The `synthetic3d` picks come from a model 5% slower in the west and 5% faster in the east:
+Pass a `seis.GridModel` with cubic cells ([Earth models](earth_models.qmd)), or a file of one, as the velocity model: the grids are computed on its nodes and the search covers all of it. It ends at the sides of the model, so make that larger for events outside the network; there is no `margin` or `grid_spacing`. The `synthetic3d` picks come from a model 5% slower in the west and 5% faster in the east:
 
 ```{python}
 ex3 = examples.load("synthetic3d")
@@ -224,6 +224,7 @@ from_files = nll.locate(**inputs, velocity_model=model).catalog
 ```
 
 - **Paths:** NLLoc opens the paths in the file from its working directory. If that is not yours, give it: `nll.io.read_inputs("project/run/nlloc.in", root="project")`.
+- **Gradients** of `LAYER` lines are kept. Above the first line Vel2Grid continues its gradient, and seis keeps its velocity.
 - **Grids:** to use those of Grid2Time, read them in place of the model: `grids = [g for path in sorted(glob("time/*.time.hdr")) for g in sio.read_grid(path)]`, and `nll.locate(**inputs, grids=grids)`.
 - **Vp/Vs:** a positive ratio in `LOCMETH` is `inputs["vp_vs_ratio"]`: S times come from the P grids, also where there are S grids.
 - **Picks that NLLoc leaves out**, by their weight, phase or `LOCEXCLUDE`, are rejected picks of the catalog.

@@ -64,8 +64,8 @@ def _read_crh(src: Source, kind: str, s_source=None) -> LayeredModel:
 def _read_crt(src: Source, kind: str) -> LayeredModel:
     raise ValueError(
         f"{src.name}: a Hypoinverse CRT file is a travel-time table, not a "
-        "velocity model; seis.locate.hypoinverse.locate takes it as a CrustModel "
-        "(seis.locate.hypoinverse.io.read_crt)"
+        "velocity model; seis.locate.hypoinverse.legacy.locate takes it as a "
+        "CrustModel (seis.locate.hypoinverse.io.read_crt)"
     )
 
 

@@ -74,7 +74,10 @@ def _s_of_crust(p_model, s_velocity_model, vp_vs_ratio) -> dict:
             kind = type(model).__name__
             raise TypeError(f"{name}: must be a CrustModel as P is, got {kind}")
         if model._fastest < 50.0:
-            raise ValueError(f"{name}: must be in m/s, got at most {model._fastest:g}")
+            raise ValueError(
+                f"{name}: must be in m/s (and depths in m), got at most "
+                f"{model._fastest:g} (km/s?)"
+            )
     if s_velocity_model is None:
         return {"vp_vs_ratio": vp_vs_ratio}
     return {"s_model": s_velocity_model}
@@ -117,6 +120,7 @@ def locate(
         event it begins at the mean elevation of the stations closest to the start:
         layers above that are left out, and a model that starts deeper has its first
         layer extended up to it. The depths of a CRH file count from sea level too.
+        A `CrustModel` goes to `seis.locate.hypoinverse.legacy.locate()`.
     vp_vs_ratio : float, optional
         Ratio of the P to the S velocity, for a model without ``vs``.
     delays : sequence of (str, str, float) or pandas.DataFrame, optional
@@ -131,10 +135,9 @@ def locate(
         preferred origin (else its last one). ``"station"``: below the station
         with the earliest P, as an event without an epicentre always does.
     trial_depth : float, optional
-        Depth at which every event starts (m below those stations, in a
-        gradient model below sea level). Without it, an event starts at the
-        depth of its origin, or at 5000 m if it has none or one above the
-        model. The depth found can depend on the start, and nothing in the
+        Depth at which every event starts (m below those stations). Without it, an
+        event starts at the depth of its origin, or at 5000 m if it has none or one
+        above the model. The depth found can depend on the start, and nothing in the
         result says so
         ([how to check](../user-guide/hypoinverse.qmd#unresolved-depths)).
     fix_depth : bool, default False

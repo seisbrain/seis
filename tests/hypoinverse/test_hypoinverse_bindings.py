@@ -25,6 +25,7 @@ from seis._seis import hypoinverse as _hyp
 from shared import run_with_threads, written
 
 import seis.locate.hypoinverse as hp
+from seis import LayeredModel
 from seis.io._source import text_arrays
 from seis.locate.hypoinverse import SETTINGS, CrustModel, _catalog
 from seis.test import assert_runs_on_seis_pool
@@ -33,14 +34,12 @@ TESTONE = Path(__file__).parents[2] / "vendor" / "hypoinverse" / "testone"
 
 
 def test_crust_model_reaches_rust_without_a_copy(monkeypatch):
-    """``crust_model`` gives Rust the vp and vs buffers of the checked model
+    """``crust_model`` gives Rust the vp and vs buffers of the model
     (its layer tops below the model top are a new array)."""
     from types import SimpleNamespace
 
-    from seis.core.velocity import layered_model
-
     vp, vs = [5000.0, 6000.0, 6600.0], [2900.0, 3500.0, 3800.0]
-    model = layered_model([-1000.0, 4000.0, 15000.0], vp, vs)
+    model = LayeredModel(depth_min=[-1000, 4000, 15000], vp=vp, vs=vs)
     seen = []
 
     def layered(velocity, top):
@@ -49,14 +48,13 @@ def test_crust_model_reaches_rust_without_a_copy(monkeypatch):
 
     proxy = SimpleNamespace(CrustModel=SimpleNamespace(layered=layered))
     monkeypatch.setattr(_catalog, "_hyp", proxy)
-    monkeypatch.setattr(_catalog, "check_layered_model", lambda model: model)
     p, s = (_catalog.crust_model(model, wave) for wave in "PS")
     assert p.parameters()["velocity"].tolist() == vp
     assert s.parameters()["velocity"].tolist() == vs
     (vp, top_p), (vs, top_s) = seen
-    assert vp == common._data_address(model["vp"].to_numpy())
-    assert vs == common._data_address(model["vs"].to_numpy())
-    assert common._data_address(model["depth"].to_numpy()) not in (top_p, top_s)
+    assert vp == common._data_address(model._values("vp"))
+    assert vs == common._data_address(model._values("vs"))
+    assert common._data_address(model._values("depth_min")) not in (top_p, top_s)
 
 
 def table_model(v0=4000.0, k=0.05, redv=0.000125):
@@ -643,7 +641,9 @@ def test_inputs_of_testone_locate_it():
     kw = dict(delays=delays, vp_vs_ratio=1.78)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        located = hp.locate(catalog, stations, crh, start_from="station", **kw).catalog
+        located = hp.legacy.locate(
+            catalog, stations, crh, start_from="station", **kw
+        ).catalog
     arc = hp.io.read_archive(TESTONE / "testone.arc2")
     (row,) = hp.origin_table(located).itertuples()
     assert row.latitude == pytest.approx(arc["header_latitude"][0], abs=0.01)
@@ -668,7 +668,7 @@ def test_a_delay_counts_for_s_with_the_ratio():
     inputs = hp.io.read_inputs(*files, delays=TESTONE / "gey4.del")
     catalog, stations, delays = inputs.values()
     kw = dict(vp_vs_ratio=1.78, start_from="station", delays=delays)
-    out = hp.locate(
+    out = hp.legacy.locate(
         catalog, stations, hp.io.read_crh(TESTONE / "gey.crh"), **kw
     ).catalog
     own = delays.set_index(["network", "station"])["delay"]
@@ -738,7 +738,7 @@ def test_trials_of_an_archive():
     crh = hp.io.read_crh(TESTONE / "gey.crh")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        held = hp.locate(
+        held = hp.legacy.locate(
             catalog, stations, crh, vp_vs_ratio=1.78, fix_depth=True
         ).catalog
     (row,) = hp.origin_table(held).itertuples()

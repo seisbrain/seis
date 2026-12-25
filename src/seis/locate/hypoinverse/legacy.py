@@ -53,7 +53,7 @@ def locate(
     velocity_model : LayeredModel, pandas.DataFrame, str, PathLike or CrustModel
         A `seis.LayeredModel()`, a table of layers, or the path of a file; or a
         `~~seis.locate.hypoinverse.CrustModel` of the P velocities. In one with a
-        gradient, ``trial_depths`` are below sea level and ``ielmin`` has no effect.
+        gradient, ``trial_depth`` is below sea level and ``ielmin`` has no effect.
     s_velocity_model : CrustModel, str or PathLike, optional
         The S velocities of a ``CrustModel``, a second one, or of a CRH file, a
         second file; or give ``vp_vs_ratio``.

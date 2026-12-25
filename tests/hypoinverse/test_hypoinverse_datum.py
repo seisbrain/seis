@@ -11,8 +11,8 @@ import pandas as pd
 import pytest
 
 import seis.io as sio
-from seis import core
-from seis.core import geo, velocity
+from seis import LayeredModel, core
+from seis.core import geo
 from seis.core.traveltime import first_arrival
 from seis.locate import hypoinverse as hypo
 
@@ -31,7 +31,7 @@ def made_up(model, stations: np.ndarray, sources: np.ndarray):
     """A catalog without origins, the stations and the velocity table of exact P
     and S times from ``sources`` to ``stations`` (x, y, depth or elevation)."""
     tops, vp = (np.array(x) for x in model)
-    table = velocity.layered_model(tops, vp, vp / RATIO)
+    table = LayeredModel(depth_min=tops, vp=vp, vs=vp / RATIO).to_frame()
     degree = 111195.0
     lat = 38.0 + np.r_[stations[:, 1], sources[:, 1]] / degree
     lon = np.r_[stations[:, 0], sources[:, 0]] / degree
@@ -182,11 +182,11 @@ def test_a_table_begins_at_the_datum(two_groups):
     catalog, stations, table, _ = two_groups
     catalog = catalog.select(catalog.events["event_id"][:30].tolist())
     want = columns(locate(catalog, stations, table))
-    depth, vp = table["depth"].to_numpy(), table["vp"].to_numpy()
+    depth, vp = table["depth_min"].to_numpy(), table["vp"].to_numpy()
 
     def model(tops, velocities):
         velocities = np.array(velocities)
-        return velocity.layered_model(tops, velocities, velocities / RATIO)
+        return LayeredModel(depth_min=tops, vp=velocities, vs=velocities / RATIO)
 
     from_datum = model([-1500.0, *depth[1:]], vp)
     above = model([-4000.0, -2500.0, -1500.0, *depth[1:]], [1000.0, 2000.0, *vp])
@@ -200,8 +200,8 @@ def test_a_model_far_from_the_stations_is_its_last_or_first_layer(two_groups, sh
     """Cut below all tops but the last, a model is its half-space; one that starts
     deep under the events is its first layer down to there."""
     catalog, stations, table, _ = two_groups
-    far = table.assign(depth=table["depth"] + shift)
-    layer = table.iloc[[-1 if shift < 0 else 0]].assign(depth=0.0)
+    far = table.assign(depth_min=table["depth_min"] + shift)
+    layer = table.iloc[[-1 if shift < 0 else 0]].assign(depth_min=0.0)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         got = locate(catalog, stations, far, fix_depth=True, trial_depth=8000.0)
@@ -214,37 +214,31 @@ def test_a_model_far_from_the_stations_is_its_last_or_first_layer(two_groups, sh
         assert np.abs(near).max() < 0.05
 
 
-def test_crh_files_and_crust_models_are_below_the_ground(two_groups, tmp_path):
-    """Hypoinverse's own models hang from the stations, a CRH file by its path too;
-    the same layers as a table are below sea level."""
+def test_crh_files_and_crust_models(two_groups, tmp_path):
+    """In `legacy` Hypoinverse's own models hang from the stations, a CRH file by its
+    path too; `locate` takes the file as the layers in it, below sea level."""
     catalog, stations, table, _ = two_groups
     paths = [tmp_path / f"{wave}.crh" for wave in "PS"]
     for path, wave in zip(paths, "PS", strict=True):
         hypo.io.write_crh(table, path, phase=wave)
     p, s = (hypo.io.read_crh(path) for path in paths)
-    by_path = locate(catalog, stations, paths[0], s_velocity_model=paths[1])
     read = sio.read_velocity_model(paths[0], s_source=paths[1])
-    assert columns(by_path) == columns(locate(catalog, stations, p, s_velocity_model=s))
-    assert columns(by_path) != columns(locate(catalog, stations, read))
-    # at one elevation, the table moved up to it is the file
-    group = catalog.select(catalog.events["event_id"][:30].tolist())
-    layers = read.to_frame()
-    moved = layers.assign(depth_min=layers["depth_min"] - 1500.0)
-    own = locate(group, stations, moved)
-    np.testing.assert_allclose(
-        own["depth"], by_path["depth"].iloc[:30], rtol=0, atol=0.01
-    )
-    one = locate(group, stations, str(paths[0]), vp_vs_ratio=RATIO)
-    moved = moved.assign(vs=moved["vp"] / RATIO)
-    np.testing.assert_allclose(
-        one["depth"], locate(group, stations, moved)["depth"], rtol=0, atol=0.01
-    )
+
+    def old(model, **options):
+        return columns(locate(catalog, stations, model, hypo.legacy, **options))
+
+    by_path = old(paths[0], s_velocity_model=paths[1])
+    assert by_path == old(p, s_velocity_model=s) == old(read)
+    assert by_path != columns(locate(catalog, stations, read))
+    one = locate(catalog, stations, str(paths[0]), vp_vs_ratio=RATIO)
+    layers = read.to_frame().assign(vs=lambda x: x["vp"] / RATIO)
+    assert columns(one) == columns(locate(catalog, stations, layers))
 
 
 def test_legacy_hangs_every_model_from_the_stations(two_groups):
     catalog, stations, table, _ = two_groups
     base = locate(catalog, stations, table, hypo.legacy)
-    moved = table.assign(depth=table["depth"] - 3000.0)
+    moved = table.assign(depth_min=table["depth_min"] - 3000.0)
     same = locate(catalog, stations, moved, hypo.legacy)
     assert columns(base) == columns(same)
 
@@ -287,6 +281,7 @@ def test_the_guides_test_event_keeps_its_model():
             catalog,
             stations,
             folder / "gey.crh",
+            hypo.legacy,
             delays=delays,
             vp_vs_ratio=1.78,
             full_weight_distance=15000.0,
@@ -327,7 +322,7 @@ def test_unround_heights_and_depths(elevation):
     catalog, stations, level, truth = made_up(
         layers, ring(rng, elevation), sources(rng, n=12)
     )
-    above = velocity.layered_model(tops, np.array(vp), np.array(vp) / RATIO)
+    above = LayeredModel(depth_min=tops, vp=vp, vs=np.array(vp) / RATIO)
     found = locate(catalog, stations, level)
     error = np.abs(found["depth"].to_numpy() - truth["depth"].to_numpy())
     assert error.max() < 40.0  # (a shorter step ends the iterations)
@@ -353,7 +348,7 @@ def test_the_height_is_that_of_the_picks_epoch(two_groups):
         assert columns(locate(catalog, twice, table)) == columns(want)
 
 
-def test_a_source_held_on_a_layer_top_is_below_it():
+def test_a_source_held_on_a_layer_top_is_below_it(monkeypatch):
     """Though 2.2 km and 0.1 km make 2.3000000000000003 km."""
     vp, tops = [4000.0, 6000.0], [0.0, 2200.0]
     rng = np.random.default_rng(4)
@@ -365,23 +360,26 @@ def test_a_source_held_on_a_layer_top_is_below_it():
         resource_id=truth["event_id"] + "/o", preferred=True, time=first
     )
     catalog = catalog.replace(origins=rows)
-    ground = hypo.CrustModel.layered(np.array(vp), np.array([0.0, 2300.0]))
     held = {"start_from": "catalog", "fix_depth": True}
 
-    def takeoffs(model, **options):
-        found = hypo.locate(catalog, stations, model, **held, **options).catalog
+    def takeoffs(model):
+        found = hypo.locate(catalog, stations, model, **held).catalog
         return found.arrivals["takeoff_angle"].to_numpy()
 
-    got = takeoffs(table)
-    assert len(got) > 0
-    want = takeoffs(ground, vp_vs_ratio=RATIO)
-    np.testing.assert_allclose(got, want, atol=1e-3)
-    # an interface of S alone
-    vp, vs = np.array([5000.0, 5000.0]), np.array([2000.0, 3000.0])
-    of_s = velocity.layered_model(np.array(tops), vp, vs)
-    p, s = (hypo.CrustModel.layered(v, np.array([0.0, 2300.0])) for v in (vp, vs))
-    want = takeoffs(p, s_velocity_model=s)
-    np.testing.assert_allclose(takeoffs(of_s), want, atol=1e-3)
+    def from_the_ground(model, wave, **_):
+        """The layers with their tops below the stations, as in a CRH file."""
+        v = model.to_frame()["v" + wave.lower()].to_numpy()
+        return hypo.CrustModel.layered(v, np.array([0.0, 2300.0]))
+
+    # an interface of both, and one of S alone
+    of_s = LayeredModel(depth_min=tops, vp=[5000.0, 5000.0], vs=[2000.0, 3000.0])
+    for model in (table, of_s):
+        got = takeoffs(model)
+        assert len(got) > 0
+        with monkeypatch.context() as patch:
+            patch.setattr(hypo._catalog, "crust_model", from_the_ground)
+            want = takeoffs(model)
+        np.testing.assert_allclose(got, want, atol=1e-3)
 
 
 def test_a_depth_at_the_stations_counts_as_not_given():

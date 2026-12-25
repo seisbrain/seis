@@ -702,7 +702,8 @@ class PlainKit(Kit):
 
     def __init__(self):
         self._specs = {}
-        self._rid_cls = type("ResourceIdentifier", (_Plain,), {})
+        text = {"__str__": lambda rid: rid.id}  # (as ObsPy's)
+        self._rid_cls = type("ResourceIdentifier", (_Plain,), text)
         self.classes: dict[str, type] = {"ResourceIdentifier": self._rid_cls}
         for _, name, _, columns in _quakeml.SCHEMA:
             cls = self.classes[name] = type(name, (_Plain,), {})

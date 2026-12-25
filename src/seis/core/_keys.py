@@ -20,8 +20,9 @@ import pandas as pd
 
 def id_string(resource_id) -> str:
     """
-    The id string of a str or an ObsPy resource identifier; ``""`` for None;
-    ``str()`` of anything else (e.g. an integer event number).
+    The id string of a str or a resource identifier (ObsPy's, or one from a cell
+    of the tables); ``""`` for None; ``str()`` of anything else (e.g. an integer
+    event number).
     """
     return "" if resource_id is None else str(resource_id)
 

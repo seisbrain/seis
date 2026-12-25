@@ -1399,6 +1399,20 @@ class TestKits:
         assert a == b and a.comments is not b.comments
         assert a.time_errors == k.error() and a.time_errors is not b.time_errors
 
+    def test_an_id_from_a_cell_in_a_column(self):
+        """The id that an object in a cell holds, written into a column, still
+        names its object."""
+        cat = rich_catalog(1)
+        origin_id = cat[0].origins[0].resource_id.id
+        cat[0].station_magnitudes[0].origin_id = origin_id
+        t = T.to_tables(cat)
+        held = t.events["station_magnitudes"][0][0].origin_id
+        rows = pd.DataFrame({"event_id": t.events["event_id"], "origin_id": [held]})
+        event = T.to_catalog(t.replace(magnitudes=rows))[0]
+        named = event.magnitudes[0].origin_id
+        assert named.id == origin_id
+        assert named.get_referred_object() is event.origins[0]
+
     def test_obspy_kit(self):
         k = _objects.kit("obspy")
         pick = k.new("Pick", resource_id=k.rid("smi:local/p"))

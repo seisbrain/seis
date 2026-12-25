@@ -79,7 +79,7 @@ where $\omega_i$ (s²) is 1 when the sum of $\dot{u}_j^2$ is 0. As in `pk_mbaer.
 
 ### AR-AIC
 
-As ObsPy's `ar_pick` [@leonard1999; @akazawa2004], the P search runs on the cube $w_i = u_i^3$ of the band-passed vertical, from the start to just after the maximum of an STA/LTA of its envelope, and is then repeated on the cubed unfiltered vertical in a shorter window around the result; S runs the same way on the band-passed horizontal with the larger amplitude, in a window after P set by the difference of its STA and LTA. With autoregressive coefficients of order $M$ (`p_order`, `s_order`) fitted by Burg's method to the first $L$ samples of the search window (`p_window`, `s_window`), $a_j$, and to its last $L$ samples in reverse, $b_j$, the forward (noise) and backward (signal) prediction errors and their mean squares over $L$ samples on either side of sample $k$ are
+As ObsPy's `ar_pick` [@leonard1999; @akazawa2004], the P search runs on the cube $w_i = u_i^3$ of the band-passed vertical, from the start to just after the maximum of an STA/LTA of its envelope, and is then repeated on the cubed vertical as given in a shorter window around the result; S runs the same way on the band-passed horizontal with the larger amplitude, in a window after P set by the difference of its STA and LTA. With autoregressive coefficients of order $M$ (`p_order`, `s_order`) fitted by Burg's method to the first $L$ samples of the search window (`p_window`, `s_window`), $a_j$, and to its last $L$ samples in reverse, $b_j$, the forward (noise) and backward (signal) prediction errors and their mean squares over $L$ samples on either side of sample $k$ are
 
 $$
 e^{f}_i = w_i - \sum_{j=1}^{M} a_j\,w_{i-j}, \qquad e^{b}_i = w_i - \sum_{j=1}^{M} b_j\,w_{i+j}, \qquad \sigma_f^2(k) = \frac{1}{L}\sum_{i=k-L}^{k-1} \big(e^{f}_i\big)^2, \qquad \sigma_b^2(k) = \frac{1}{L}\sum_{i=k+1}^{k+L} \big(e^{b}_i\big)^2,
@@ -131,7 +131,7 @@ The originals are the differential oracles. The comparison with ObsPy runs in ev
 
 ### Filtered and raw records {#real-records}
 
-[Study 35](../case-studies/hengill-records-to-catalog.qmd) has two days of records at Hengill, Iceland, where ocean microseisms are strong, with 2,792 P and 2,107 S picks by analysts. They were picked again with the recipe of the [guide](../user-guide/pick.qmd#continuous-p-and-s), FilterPicker, `ar_aic` on windows and `refine`, on records filtered causally or raw. So many picks were within 0.5 s and within 0.1 s of an analyst's; the spread is half the range that holds 68 % of the differences:
+[Study 35](../case-studies/hengill-records-to-catalog.qmd) has two days of records at Hengill, Iceland, at 100 and 200 samples a second and with strong low-frequency noise, and 2,792 P and 2,107 S picks by analysts. The records from 40 s before to 50 s after these were picked with the recipe of the [guide](../user-guide/pick.qmd#continuous-p-and-s), FilterPicker, `ar_aic` on windows and `refine`, on records filtered causally or raw. The table counts the analysts' picks that have one of ours at the station within 0.5 s and within 0.1 s, and gives half the range that holds 68 % of the differences. It doesn't say how many picks are of no earthquake.
 
 | Records | P: 0.5 s | 0.1 s | Spread (s) | S: 0.5 s | 0.1 s | Spread (s) |
 |---|---|---|---|---|---|---|
@@ -142,7 +142,7 @@ The originals are the differential oracles. The comparison with ObsPy runs in ev
 | 2–20 Hz for FilterPicker, raw for the others | 558 | 291 | 0.181 | 587 | 334 | 0.182 |
 | 5–40 Hz for all three, and as `ar_aic`'s band | 1,654 | 1,603 | 0.012 | 1,402 | 1,092 | 0.083 |
 
-With a filter up to 20 Hz the refined picks are 0.02 s late in the median, with one up to 40 Hz 0.015 s. The low-pass matters as well: the linear-phase filter of a digitizer rings before a sharp onset, close to half the sampling rate, and `refine` on made-up records with such a filter took the ringing for the wave.
+The refined picks, P and S, are 0.02 s late in the median with a filter up to 20 Hz, and 0.015 s with one up to 40 Hz.
 
 ## First-motion polarity
 
@@ -194,13 +194,15 @@ On 10,000 picks (ten per 60 s trace at 100 Hz, 16 threads) the Bayesian method t
 
 ### Compared with analysts {#real-first-motions}
 
-Which lower corner is best depends on the waves and on the microseisms. The table has picks of FilterPicker within 0.5 s of an analyst's P pick, refined and measured on the same records, filtered causally up to 20 Hz: how many of the polarities that both decided are the same.
+Which lower corner is best depends on the waves and on the low-frequency noise. The table has picks that FilterPicker made on 2 to 20 Hz, those within 0.5 s of an analyst's P pick, then refined and measured on the same records, raw or filtered causally up to 20 Hz: how many of the polarities that both decided are the same.
 
 | Earthquakes | Raw | From 0.5 Hz | From 1 Hz | From 2 Hz |
 |---|---|---|---|---|
 | Nine in Italy (INGV, 2022 to 2024), magnitude 3.4 to 5.5 | 535 of 550, 97 % | 594 of 624, 95 % | 546 of 622, 88 % | 437 of 623, 70 % |
 | 61 at [La Habra](../case-studies/la-habra-pipeline.qmd), California (SCSN), magnitude 0.8 to 5.1 | 293 of 325, 90 % | 325 of 352, 92 % | 338 of 353, 96 % | 320 of 354, 90 % |
 | Two days at [Hengill](../case-studies/hengill-records-to-catalog.qmd), Iceland, nearly all below magnitude 1.5 | 400 of 597, 67 % | 543 of 888, 61 % | 709 of 937, 76 % | 883 of 960, 92 % |
+
+Without the upper corner, 2 Hz decides fewer at Hengill and errs less: 775 of 796, 97 %.
 
 An analyst's own picks do best where they are, without a low-pass, which delays the onset:
 
@@ -210,7 +212,7 @@ An analyst's own picks do best where they are, without a low-pass, which delays 
 | La Habra | 320 of 320, 100 % | 318 of 319, 100 % | 205 of 255, 80 % | 294 of 327, 90 % |
 | Hengill | 729 of 810, 90 % | 988 of 988, 100 % | 715 of 795, 90 % | 564 of 783, 72 % |
 
-With `pick_offset=1`, 499 of 506 of the Italian ones are the same on raw records. Of PhaseNet's picks at La Habra, 300 of 333 are the same on raw records as they are, and 353 of 371 refined and measured from 1 to 20 Hz.
+With `pick_offset=1`, 499 of 506 of the Italian ones are the same on raw records. Of PhaseNet's picks at La Habra, 312 of 339 are the same on 1 to 20 Hz as they are, and 353 of 371 refined; on raw records 300 of 333 and 306 of 341.
 
 ## Differences from the originals
 
@@ -220,7 +222,7 @@ With `pick_offset=1`, 499 of 506 of the Italian ones are the same on raw records
 - **Offsets and warm-up:** `trigger` and `characteristic` take out the median of each record first, and ObsPy's functions do not. While the averages warm up, `characteristic` is NaN and ObsPy's functions are 0.
 - **Robustness:** several functions give NaN on zero data or fail on short data in the originals; fixed in `seis.pick.legacy` too.
 - **AR-AIC:** ObsPy's `ar_pick` includes the predicted sample in its prediction and accepts only negative criteria. `seis.pick.legacy.ar_aic()` does both. The fixed picker is closer to synthetic truth: of 240 weak P arrivals the two differ by more than 0.2 s, often by seconds, at 35, and the fixed one is nearer at 29 of these. Their S picks differ by up to 0.2 s (both with a band to 20 Hz and `s_order=8`, here and below). Of 2,400 sharp synthetic S arrivals, the original picks 2,077 within 0.1 s and the fixed one 1,330; after `refine`, all picks of both are. Of 4,800 gradual ones, neither picks any within 0.1 s before `refine`.
-- **AR-AIC's defaults** are a band to 15 Hz and 6 coefficients for S. ObsPy has no defaults; its examples take 20 Hz and 8. With them 35 samples a second are enough, and not 45. The 6 coefficients pick S as 8 do. The band matters for P: of 256 arrivals in windows of made-up records (`examples.make_source()`, 100 samples a second), this many were picked within 0.1 s:
+- **AR-AIC's defaults** are a band to 15 Hz and 6 coefficients for S, for which 35 samples a second are enough. ObsPy has no defaults; its examples take 20 Hz and 8, which need 45. The 6 coefficients pick S as 8 do. The band matters for P: of 256 arrivals in windows of made-up records (`examples.make_source()`, 100 samples a second), this many were picked within 0.1 s:
 
   | `noise_level` | to 15 Hz | to 20 Hz |
   |---|---|---|

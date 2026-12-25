@@ -459,8 +459,9 @@ def ar_aic(
         channels ``Z``, ``N`` and ``E`` (or ``Z``, ``1`` and ``2``) at one
         sampling rate; one without is left out with a warning.
     frequency_min, frequency_max : float, default 1.0 and 15.0
-        Corners of the band-pass (Hz) for the first search. The onset of P is
-        then found on the records as given: filter microseisms out first.
+        Corners of the band-pass (Hz) for the first search of P and for S. The
+        onset of P is then found on the records as given: filter low-frequency
+        noise out first.
     p_lta, p_sta, s_lta, s_sta : float, default 1.0, 0.1, 4.0 and 1.0
         Long and short window (s) of the search for P and for S.
     p_order, s_order : int, default 2 and 6
@@ -533,8 +534,9 @@ def refine(
 
     Useful after a trigger, which comes late: the window around each pick is
     split where the two parts differ most in their variance. Give filtered
-    records, such as those that you picked on: on raw ones it finds the swings of
-    microseisms. It suits sharp onsets: a good pick of an emergent one moves late.
+    records, such as those that you picked on: on raw ones it can take a swing of
+    low-frequency noise for the onset. It suits sharp onsets: a good pick of an
+    emergent one moves late.
 
     Parameters
     ----------
@@ -622,10 +624,10 @@ def polarity(
 
     Each is measured on the vertical channel of its station. A pick that comes
     after the first motion gets the polarity of a later swing, often the wrong
-    one: refine the picks first (`refine()`), on the same records. A high-pass
-    near the frequency of the waves turns polarities too: filter no more than
-    microseisms demand. The picks of `trigger()`, which come late, are left as
-    they are until they are refined.
+    one: refine the picks of a picker first (`refine()`), on the same records. A
+    high-pass near the frequency of the waves turns polarities too: filter no
+    more than low-frequency noise demands. The picks of `trigger()`, which come
+    late, are left as they are until they are refined.
 
     Parameters
     ----------

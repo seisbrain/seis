@@ -9,7 +9,9 @@ import pandas as pd
 import pytest
 
 import seis
-from seis import GradientModel, GridModel, LayeredModel, SectionModel
+import seis.locate.hypoinverse as hypo
+import seis.locate.nonlinloc as nll
+from seis import GradientModel, GridModel, LayeredModel, SectionModel, examples
 from seis.core import earth
 
 FRAME = "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
@@ -21,9 +23,17 @@ MATERIAL = {
     "qp": [300.0, 600.0, 900.0],
     "qs": [150.0, 300.0, 450.0],
 }
+DATA = examples.load()
+#: In the first cell of a grid.
+STATION = pd.DataFrame(
+    {"network": "XX", "station": "S1", "latitude": [40.001], "longitude": -119.999}
+).assign(elevation=0.0)
 #: Every program that takes the models by itself: how it is run with one. The others
 #: still take their models as they were, and only `earth.model_for()` is asked.
-RUNS = {}
+RUNS = {
+    "Hypoinverse": lambda model: hypo.locate(DATA.catalog, DATA.inventory, model),
+    "NonLinLoc": lambda model: nll.travel_time_grids(STATION, model, phases=["P"]),
+}
 
 
 def made(kind: type, names, fluid: int | None = None):

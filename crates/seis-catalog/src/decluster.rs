@@ -652,7 +652,7 @@ mod tests {
     }
 
     /// Events in groups around some of them, in random order, no two of one
-    /// time or one magnitude.
+    /// time.
     fn random(seed: u64, n: usize) -> Catalog {
         let mut rng = Rng::new(seed);
         let mut rows: Vec<(f64, f64, f64, f64)> = Vec::new();
@@ -1114,7 +1114,8 @@ mod tests {
         }
 
         /// The order of the events, the date and the meridian do not matter,
-        /// and each cluster has one main shock, its largest event.
+        /// and each cluster has one main shock, its largest event (of equal
+        /// ones the first in time).
         #[test]
         fn only_the_events_matter(seed in 0u64..1 << 40, turn in -400.0f64..400.0, later in -1e9f64..1e9) {
             let c = random(seed, 150);
@@ -1125,6 +1126,10 @@ mod tests {
             let mut moved = c.permuted(&order);
             moved.longitude.iter_mut().for_each(|x| *x += turn);
             moved.time.iter_mut().for_each(|t| *t += later);
+            let larger = |&a: &usize, &b: &usize| {
+                let size = c.magnitude[a].total_cmp(&c.magnitude[b]);
+                size.then(c.time[b].total_cmp(&c.time[a]))
+            };
             let p = with_threshold(1e-4);
             for method in [
                 &|c: &Catalog| c.windows() as Clusters,
@@ -1136,7 +1141,7 @@ mod tests {
                 prop_assert_eq!(together(&put(&one.cluster_id)), together(&other.cluster_id));
                 for cluster in 0..=*one.cluster_id.iter().max().unwrap() {
                     let members = (0..150).filter(|&k| one.cluster_id[k] == cluster);
-                    let largest = members.clone().max_by(|&a, &b| c.magnitude[a].total_cmp(&c.magnitude[b]));
+                    let largest = members.clone().max_by(larger);
                     let mainshocks: Vec<usize> = members.filter(|&k| one.is_mainshock[k]).collect();
                     prop_assert_eq!(mainshocks, vec![largest.unwrap()]);
                 }

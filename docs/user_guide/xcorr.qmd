@@ -2,6 +2,13 @@
 title: "Cross-correlate and cluster"
 ---
 
+```{python}
+#| echo: false
+import matplotlib.style
+
+matplotlib.style.use("data/seis.mplstyle")
+```
+
 Measure differential times by cross-correlation, cut windows at picks and line up similar waveforms. The functions here take a `seis.Patch`, a `seis.Spool` ([Work with patches](patch.qmd)), the path of a file or anything else `seis.spool()` reads, such as an ObsPy stream. Background, validation and licence: [About waveform processing](../about/waveform.qmd).
 
 This page is about earthquakes. To correlate the noise between stations, see [Correlate ambient noise](waveform.qmd#correlate-ambient-noise).
@@ -263,26 +270,16 @@ plt.show()
 With a clustering, each waveform's reference time is its pick less its shift (`reference_time = origin - time_shift` in `clusters.traces`, the origin being the pick the window was cut at, or the start time of a record not cut by `trim_to`), so a cluster's windows hold the same part of the waveform. The clustering here is of filtered windows and the new windows are cut from unfiltered ones, which works as long as they are the same records, with the same start times:
 
 ```{python}
+#| fig-alt: "The windows of the first cluster, one below another: cut at the picks their waves are up to a tenth of a second apart, and lined up they agree."
+from seis import viz
+
 lined_up = wf.trim_to(windows, clusters, pre=0.5, post=1.5)
 first = lined_up.select(cluster=(0, 0))  # those of cluster 0: a range of numbers
+at_picks = windows.select(event_id=clusters.traces.query("cluster == 0")["event_id"])
 
-
-def from_reference(window):
-    """The times of a window, from its reference time (s)."""
-    times = window.get_array("time") - window.get_array("reference_time")
-    return times / np.timedelta64(1, "s")
-
-
-fig, axes = plt.subplots(1, 2, figsize=(7, 4), sharey=True, layout="constrained")
-for ax, spool, title in ((axes[0], windows, "At the picks"),
-                         (axes[1], lined_up, "Lined up")):
-    for k, window in enumerate(spool):
-        x = window.data[0]
-        color = f"C{clusters.traces.cluster[k]}"
-        ax.plot(from_reference(window), x / abs(x).max() - k, lw=0.8, color=color)
-    ax.set(xlim=(-0.5, 1.5), title=title, xlabel="Time from the reference (s)")
-axes[0].set_yticks([])
-plt.show()
+fig, axes = plt.subplots(2, 1, figsize=(7, 6), sharex=True, layout="constrained")
+viz.records(at_picks, reference_time="reference_time", ax=axes[0]).set_title("At the picks")
+viz.records(first, reference_time="reference_time", ax=axes[1]).set(title="Lined up", xlim=(-0.5, 1.5));
 ```
 
 Windows hold whole samples: each starts at the sample nearest the reference time less `pre` (within half a sample; `offset` is the difference), with `floor((pre + post) * sampling_rate + 0.5) + 1` samples. For the lags between samples, use the `time_shift` of each trace (and each pair's `lag`), or `wf.correlation_differential_times` for the differential times of pick pairs.

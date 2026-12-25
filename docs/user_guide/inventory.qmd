@@ -2,6 +2,13 @@
 title: "Inventories and instrument responses"
 ---
 
+```{python}
+#| echo: false
+import matplotlib.style
+
+matplotlib.style.use("data/seis.mplstyle")
+```
+
 `seis.read_inventory` reads FDSN StationXML into a `seis.Inventory`: tables of stations and channels, and the instrument response of each channel [@krischer2015]. `remove_response` of `seis.Patch` and `seis.Spool` takes one, and every program takes it as its `stations`. Background, validation and licence: [About instrument responses](../about/inventory.qmd).
 
 ```{python}
@@ -145,6 +152,15 @@ import numpy as np
 f = np.fft.rfftfreq(1024, d=0.01)
 h = response.spectrum(f, output="VEL")
 print(h.shape, f"{abs(h[100]):.4g} counts per m/s at {f[100]:.3g} Hz")
+```
+
+A picture of it, up to half the sampling rate:
+
+```{python}
+#| fig-alt: "The amplitude of the response against frequency, flat from 0.02 to 70 Hz."
+from seis import viz
+
+ax = viz.response(response)
 ```
 
 ## Write StationXML

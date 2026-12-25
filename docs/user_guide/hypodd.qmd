@@ -215,6 +215,6 @@ All differences: [About HypoDD](../about/hypodd.qmd#differences-from-the-origina
 
 ## Settings {#settings}
 
-The API reference of [`hdd.relocate`](../reference/locate.hypodd.relocate.qmd) and [`hdd.ph2dt_differential_times`](../reference/locate.hypodd.ph2dt_differential_times.qmd) says what each of their settings does, with its default and unit. Give only those you change, or a copy of `hdd.SETTINGS` with your changes: a wrong name is an error.
+Every setting with its default: `hdd.SETTINGS`, explained in the reference of [`hdd.relocate`](../reference/locate.hypodd.relocate.qmd) and [`hdd.ph2dt_differential_times`](../reference/locate.hypodd.ph2dt_differential_times.qmd).
 
 ## References

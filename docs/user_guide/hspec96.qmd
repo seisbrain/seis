@@ -33,7 +33,7 @@ store = synthetic.hspec96.compute(
 store.index[["distance_min", "distance_max", "time_step", "frequency_max"]]
 ```
 
-What the traces are, which depths and distances to give, and coarser rates far away: [Layered media](greens.qmd#layered-media).
+What the traces are, which depths to give and coarser rates far away: [Layered media](greens.qmd#layered-media). How close distances and depths must be: [Compute seismograms](greens.qmd#compute-seismograms). For forces near the surface, recorded near them, take a higher `frequency_max` and filter the seismograms afterwards ([why](../about/hspec96.qmd#short-distances-in-a-low-band)).
 
 Attenuation makes high frequencies faster; the model's velocities hold at 1 Hz (`reference_frequency`). [QSEIS](qseis.qmd) leaves that out, so the two differ by 3 to 7 % (37 to 92 km, 0.05 to 0.5 Hz), and with `settings={"causal_q": False}` by about 0.1 %.
 
@@ -76,25 +76,8 @@ filtered
 
 Large distances, long traces, a slow surface layer and a high `frequency_max` cost most. A short trace costs as much as 128 periods of `frequency_max` ([why](../about/hspec96.qmd#what-seis-changes)).
 
-## Short distances in a low band
-
-Take a higher `frequency_max` for forces on or a few hundred metres under the free surface, recorded near them, and filter the seismograms afterwards. The horizontal displacement of a vertical force (`RVF`) and the vertical one of a horizontal force (`ZHF`) are off by a part of the largest displacement that oscillates with distance times `frequency_max`. For a force on a half-space whose P velocity is 1.73 times its S velocity:
-
-| Largest error, about | `frequency_max` at least | for 3.5 km/s, 500 m |
-|---|---|---|
-| 5 % | 0.035 times the S velocity over the distance | 0.25 Hz |
-| 1 % | 0.14 times | 1 Hz |
-| 0.2 % | 0.2 times | 1.4 Hz |
-
-Other rock differs a little: with 1.5 times, 5.7 % instead of 5 %. Below these bands the error grows fast, to 40 % at 250 m with 0.1 Hz. The other components and the moment tensors are not affected.
-
-**Soft ground over rock** is harder, with source and receiver in it: far away the displacement is a tiny part of that near the source. For a source 5 m deep in 30 m of ground, a receiver on it and a band to 0.24 Hz, the final displacement of moment tensors is off by up to 4 % with an S velocity of 250 m/s; with 100 m/s by 1 % up to 300 m away, 17 % at 600 m and 7 % at 1.2 km. Two things to do:
-
-- **Give the layer attenuation.** Without it, it rings for long at its resonance (S velocity over four times the thickness) if `frequency_max` is above half of that, and the final displacement may not have settled at the end of the trace.
-- **Raise `frequency_max` if `compute` refuses the call or takes minutes**, or put the receiver at the surface. With both depths within some tens of metres of the surface or a layer boundary, a low band needs very many wavenumbers: 10 and 5 m deep in this ground take a minute on 12 cores at 0.1 Hz, and half as long at 0.24 Hz, for one distance. `compute` refuses a call of more than about three hours of one core.
-
 ## Settings {#settings}
 
-The API reference of [`synthetic.hspec96.compute`](../reference/synthetic.hspec96.compute.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `synthetic.hspec96.SETTINGS` with your changes: a wrong name is an error.
+Every setting with its default: `synthetic.hspec96.SETTINGS`, explained in the reference of [`synthetic.hspec96.compute`](../reference/synthetic.hspec96.compute.qmd).
 
 `synthetic.hspec96.legacy.compute` takes the same arguments and does it as the original programs, where seis [departs from them](../about/hspec96.qmd#what-seis-changes).

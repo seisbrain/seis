@@ -115,7 +115,7 @@ print(left[["event_id", "comments"]].to_string(index=False))
 - **How many:** 100 to look, 1000 to publish. For 40 events the MADs scattered by 12% from seed to seed with 100, and by 4% with 1000.
 - **Too small with catalog times:** the bootstrap draws differential times, but catalog times share picks. For made-up clusters with the right velocity model, the MADs held the true relative depth in 40% of the events, not 50%, and in 21% with velocities 8% too low. Relocate again with velocities 5% higher and lower and another Vp/Vs, and do not read what changes.
 
-- **Depths without a near station:** the default misfit (`irelonorm` 1) holds them poorly. In eight made-up swarms of 300 m at 8 km depth, with stations from 20 km on, the relative depths were 12 to 475 m off (RMS), and 9 to 16 m with `settings={"irelonorm": 2}`. With 5% of the times off by 0.1 s, though, 2 was no better than 1. The depth uncertainty tells: it was 79 m, ten times the horizontal one. Where no station is within about two focal depths, relocate with both and use the depths that agree.
+- **Depths without a near station:** the default misfit (`irelonorm` 1) holds them poorly. The depth uncertainty tells: it is then far larger than the horizontal one. Where no station is within about two focal depths, relocate with `settings={"irelonorm": 2}` too and use the depths that agree ([numbers](../about/growclust.qmd#limits)).
 
 ## Relocate in a 3D velocity model {#3d-velocity-models}
 
@@ -217,6 +217,6 @@ All differences: [About GrowClust](../about/growclust.qmd#differences-from-the-o
 
 ## Settings {#settings}
 
-The API reference of [`grow.relocate`](../reference/locate.growclust.relocate.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `grow.SETTINGS` with your changes: a wrong name is an error.
+Every setting with its default: `grow.SETTINGS`, explained in the reference of [`grow.relocate`](../reference/locate.growclust.relocate.qmd).
 
 ## References

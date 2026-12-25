@@ -243,7 +243,7 @@ curves.pivot(index="period", columns="velocity_type", values=["velocity", "uncer
   curves = curves[curves.cycles_settled]
   ```
 
-- **Few periods with a velocity?** Noise from few places arrives as several waves on top of each other. Correlations over more months help if the noise then comes from more places: in simulated noise, 21 % of the periods had a velocity with 100 sources, 49 % with 300 and 76 % with 3000. Other filters (`alpha`) didn't help. For a rough look at the other periods, pick the group velocities on the energy, which doesn't ask whether it is one wave. In the same noise that gave 84 to 93 % of the periods, with an uncertainty of about 25 %:
+- **Few periods with a velocity?** Noise from few places arrives as several waves on top of each other. Correlations over more months help if the noise then comes from more places ([how much](../about/surface.qmd#measured-uncertainties)); other filters (`alpha`) don't. For a rough look at the other periods, pick the group velocities on the energy, which doesn't ask whether it is one wave. Their uncertainty is about 25 %:
 
   ```python
   energy = surface.dispersion_energy(correlations, periods, group_speeds, stations=stations)
@@ -401,7 +401,7 @@ curve.iloc[::12].round(3)
 
 - **Heights are lower** than for shots, as the waves of many vehicles overlap. Channels that have nothing in common reach about one over the root of their number. A `min_height` of 1.25 times that keeps them out with ten windows or more, and 2 times that with a single one.
 - **Pick stretches of the cable**, `cable.select(distance=(2000.0, 2500.0))`, and compare neighbours, as the ground changes along it.
-- **See which mode it is.** The strongest can be another on a longer or shorter stretch. In a test cable with two modes it was the fundamental one on 500 and 1000 m, and the next on 250, 1500 and 2500 m. A `PoorFitWarning` came with 13 of the 14 wrong curves, but with the right ones too. Draw the image, and give `guide` a point of the curve you want: with one, the picks followed the fundamental mode on every stretch.
+- **See which mode it is.** The strongest can be another on a longer or shorter stretch. A `PoorFitWarning` comes with most wrong curves, but with right ones too. Draw the image, and give `guide` a point of the curve you want.
 - **The traffic must be in line with the cable.** A wave from the side passes the channels too fast, and nothing in the image tells:
 
 | The traffic | The velocities, in tests on 500 m of cable | What to do |
@@ -530,14 +530,14 @@ The default of 0.4 is wide, as the curves may be all that you have.
 Before you trust a model of `invert_dispersion()`:
 
 - **Look for a `PoorFitWarning`.** A misfit above 1.2 usually means layers too thick at the top, a curve given the wrong mode, or uncertainties that are too small. An `rms_misfit` far below 1 means uncertainties larger than the scatter of the velocities.
-- **Start from a second model.** If the results differ by more than their uncertainties, the curves alone don't decide. If they agree, that proves nothing next to a sharp boundary: beside one, eight smooth start models ended alike. Where Vs rises from 1500 to 2400 m/s at 1 km, a layer beside the step was more than 5 uncertainties off in 3 of 24 runs, without a warning. Put the jump in the start model: then none was more than 3 off.
+- **Start from a second model.** If the results differ by more than their uncertainties, the curves alone don't decide. If they agree, that proves nothing next to a sharp boundary: beside one, smooth start models end alike and can be wrong without a warning. Put the jump in the start model.
 - **Compare `vs_uncertainty` with `start_vs_uncertainty`.** Where they are the same share of Vs, the curves say nothing about the layer.
 
 [How far to trust it](../about/surface.qmd#how-far-to-trust-the-uncertainties) has the numbers.
 
 ## Settings {#settings}
 
-The API reference of [`surface.measure_dispersion`](../reference/surface.measure_dispersion.qmd), [`surface.dispersion_energy`](../reference/surface.dispersion_energy.qmd), [`surface.dispersion`](../reference/surface.dispersion.qmd), [`surface.sensitivity`](../reference/surface.sensitivity.qmd) and [`surface.invert_dispersion`](../reference/surface.invert_dispersion.qmd) says what each of their settings does, with its default and unit. Give only those you change, or a copy of `surface.SETTINGS` with your changes: a wrong name is an error.
+Every setting with its default: `surface.SETTINGS`, explained in the reference of [`surface.measure_dispersion`](../reference/surface.measure_dispersion.qmd), [`surface.dispersion_energy`](../reference/surface.dispersion_energy.qmd), [`surface.dispersion`](../reference/surface.dispersion.qmd), [`surface.sensitivity`](../reference/surface.sensitivity.qmd) and [`surface.invert_dispersion`](../reference/surface.invert_dispersion.qmd).
 
 ## Coming from Computer Programs in Seismology
 

@@ -273,6 +273,6 @@ ax = viz.stereonet(stress)
 
 ## Settings {#settings}
 
-The API reference of [`satsi.stress_tensor`](../reference/source.satsi.stress_tensor.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `satsi.SETTINGS` with your changes: a wrong name is an error.
+Every setting with its default: `satsi.SETTINGS`, explained in the reference of [`satsi.stress_tensor`](../reference/source.satsi.stress_tensor.qmd).
 
 ## References

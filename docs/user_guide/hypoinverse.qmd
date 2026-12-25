@@ -174,7 +174,7 @@ pd.concat(
 
 Where the two differ, the smaller RMS (`standard_error`) is only a hint: with noisy picks or a wrong model it can be that of the wrong depth ([more](../about/hypoinverse.qmd#differences-from-the-original)). Compare with what you know of the area.
 
-**After an association** the events start at rough depths, and one `trial_depth` for all does a little better. Of 1,492 made-up events 3 to 9 km deep that [Octo](octo.qmd) found, 148 ended more than 2 km off in depth from its depths, and 94 to 117 from one of 3 to 10.5 km.
+**After an association** the events start at rough depths, and one `trial_depth` for all does a little better ([numbers](../about/hypoinverse.qmd#differences-from-the-original)).
 
 **With P picks alone, outside the network,** the epicentre too depends on the start and can stop short of the event, by 10 km and more with 6 picks, and ERH does not show it: give a start near it or S picks.
 
@@ -389,6 +389,6 @@ for step in range(4):
 
 ## Settings {#settings}
 
-The API reference of [`hypo.locate`](../reference/locate.hypoinverse.locate.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `hypo.SETTINGS` with your changes: a wrong name is an error.
+Every setting with its default: `hypo.SETTINGS`, explained in the reference of [`hypo.locate`](../reference/locate.hypoinverse.locate.qmd).
 
 ## References

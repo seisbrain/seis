@@ -100,13 +100,13 @@ for n in (8, 14, 20):
     print(f"min_picks={n}: {len(found.events)} events, {len(chance.events)} from shifted picks")
 ```
 
-Here a higher `min_picks` costs almost nothing, as each event has 32 picks. In a swarm of 150 events, one every 10 s with 40 picks, 10 made 62 false events of the picks of two neighbours, lost 23 true ones and put others up to 73 km off; 30, where shifted picks give none, gave the 150 alone. With your picks it costs the smallest events: compare the two numbers, with several seeds where they are small. In 70 minutes of the Ridgecrest sequence in 2019, 14 instead of 10 left 1 event from shifted picks in place of 126, and kept 29 of the 30 catalogued earthquakes found.
+Here a higher `min_picks` costs almost nothing, as each event has 32 picks. With your picks it costs the smallest events: compare the two numbers, with several seeds where they are small ([examples](../about/octo.qmd#differences-from-the-original)).
 
-Many events from shifted picks mean that `min_picks` is too low. Few of them do not prove that the catalog is clean: false events of other kinds, as of a trigger's P picks of S waves, do not show here, and their number is not that of the false events in your catalog: on made-up records with FilterPicker's picks it showed 0.2 an hour where 3.3 were false ([study 25](../case-studies/continuous-records.qmd)). Where picks are sparse, some per hour and station, the check finds nothing whatever `min_picks` is, and tells you nothing.
+Many events from shifted picks mean that `min_picks` is too low. Few of them do not prove that the catalog is clean: false events of other kinds, as of a trigger's P picks of S waves, do not show here, and their number is not that of the false events in your catalog ([study 25](../case-studies/continuous-records.qmd)). Where picks are sparse, some per hour and station, the check finds nothing whatever `min_picks` is, and tells you nothing.
 
 ## Settings {#settings}
 
-The API reference of [`octo.associate`](../reference/associate.octo.associate.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `octo.SETTINGS` with your changes: a wrong name is an error.
+Every setting with its default: `octo.SETTINGS`, explained in the reference of [`octo.associate`](../reference/associate.octo.associate.qmd).
 
 ## Search above sea level {#above-sea-level}
 

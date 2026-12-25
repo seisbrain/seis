@@ -60,13 +60,13 @@ solved = cat.focal_mechanisms["event_id"].nunique()
 print(solved, "of", len(cat.events), "events have a mechanism")
 ```
 
-The gap limits are strict: of 960 made-up events in 24 networks of 20 stations within 60 km, 58 % pass the default `max_takeoff_gap` of 60°, and all pass one of 90° (with 40 stations, 78 % and all). The mechanisms are nearly as good (median error 28° with the default limits and 32° without, 18° and 20° with 40 stations), and a grade means the same. Network catalogs (SCSN, NCSN) usually run with looser ones and grade every mechanism instead, so to compare with them, loosen both limits and select by `quality`. Mechanisms move with the hypocentres: takeoff angles in a layered model change with depth, so the same polarities on another location (a relocation) can give a mechanism tens of degrees away and another grade.
+The gap limits are strict: a `max_takeoff_gap` of 90° lets nearly all events pass, with mechanisms nearly as good, and a grade means the same ([numbers](../about/hash.qmd#made-up-networks)). Network catalogs (SCSN, NCSN) usually run with looser ones and grade every mechanism instead, so to compare with them, loosen both limits and select by `quality`. Mechanisms move with the hypocentres: takeoff angles in a layered model change with depth, so the same polarities on another location (a relocation) can give a mechanism tens of degrees away and another grade.
 
 ## Check the depths and signs first {#depths}
 
-The grade says how well the acceptable mechanisms agree (A: more than 80 % within 45° of their average and plane uncertainties of 25° or less, and without S/P ratios few polarities misfitted; [all limits](../about/hash.qmd#method)). Of 1920 made-up events in the networks above, with one polarity in ten wrong and no S/P ratios, about 6 % of grade A are more than 30° from the truth, 30 % of B, half of C and 70 % of D; in single networks it is up to 27 % of A and 73 % of B.
+The grade says how well the acceptable mechanisms agree (A: more than 80 % within 45° of their average and plane uncertainties of 25° or less, and without S/P ratios few polarities misfitted; [all limits](../about/hash.qmd#method)). With one polarity in ten wrong and no S/P ratios, about 6 % of the mechanisms of grade A are more than 30° from the truth, 30 % of B, half of C and 70 % of D, and far more in some networks.
 
-A grade doesn't know of wrong depths, a wrong velocity model, reversed polarities or wrong S/P ratios. In a model whose interfaces are 1.5 to 2 km and whose velocities are 2 to 6 % off, 29 % of grade A were more than 30° wrong, and 10 % in the right one (12 networks of 40 stations). An example with 40 made-up events 5 to 14 km deep, each with its own mechanism and 30 stations:
+A grade doesn't know of wrong depths, a wrong velocity model, reversed polarities or wrong S/P ratios. An example with 40 made-up events 5 to 14 km deep, each with its own mechanism and 30 stations:
 
 | Data given | Grades A and B | of these, more than 30° wrong |
 |---|---|---|
@@ -141,7 +141,7 @@ change = {s: misfit(turned(observed, s)) - now for s in observed.picks["station"
 pd.Series(change).sort_values().head(3).round(3)
 ```
 
-In 32 made-up networks with one station reversed (20 or 40 stations, 40 events, 5 to 20 % of the other polarities wrong) that station came first in 31, with a drop of 0.007 to 0.049. It takes some 20 events with a mechanism, hence the wide gap limits here: with the default ones it came first in 24 of 25 networks with more than 15 such events, but in 10 of 16 with fewer. A small drop proves nothing: where all stations are right, the turn of one can lower the misfit by 0.011. So check the station on a large distant earthquake or a blast, whose first motions you know.
+The reversed station comes first. It takes some 20 events with a mechanism, hence the wide gap limits here ([numbers](../about/hash.qmd#made-up-networks)). A small drop proves nothing: where all stations are right, the turn of one can lower the misfit by 0.011. So check the station on a large distant earthquake or a blast, whose first motions you know.
 
 ## Compare mechanisms
 
@@ -243,6 +243,6 @@ Weights 2 to 4 are skipped, as HASH does. The other readers: `read_fpfit_phase` 
 
 ## All settings {#settings}
 
-The API reference of [`hash.focal_mechanisms`](../reference/source.hash.focal_mechanisms.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `hash.SETTINGS` with your changes: a wrong name is an error.
+Every setting with its default: `hash.SETTINGS`, explained in the reference of [`hash.focal_mechanisms`](../reference/source.hash.focal_mechanisms.qmd).
 
 ## References

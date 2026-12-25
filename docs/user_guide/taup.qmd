@@ -31,7 +31,7 @@ arrivals[["station", "distance", "phase", "time", "travel_time"]].head(4)
 
 : The columns of `travel_times` {tbl-colwidths="[34,12,54]"}
 
-The Earth's flattening is left out: distances are between geographic latitudes on a sphere, as in ObsPy and TauP. In 300 random pairs of a far event and a station that put the first P off by 0.6 s in the median and 2.3 s at most, the first S by 0.8 s and 4.3 s; at 300 km from an event P is at most 0.2 s off and S 0.4 s.
+The Earth's flattening is left out: distances are between geographic latitudes on a sphere, as in ObsPy and TauP ([how far off that is](../about/taup.qmd#limits)).
 
 ### Get the first P and S {#first}
 
@@ -157,8 +157,6 @@ points = taup.pierce_points(
 at_5_km = points[points["point_depth"] == 5000.0]
 at_5_km[["station", "point_latitude", "point_longitude"]].head(3)
 ```
-
-Pierce points are interpolated, as in ObsPy. Where a path crosses the same depth they mostly agree to a few metres, but near the turning point of a ray they can be many km apart.
 
 The rays of the figure are from `TauPyModel`, with distances in radians and depths in km:
 

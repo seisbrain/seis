@@ -292,6 +292,20 @@ def test_what_hspec96_refuses(hspec):
     assert len(hspec.asked) == 1
 
 
+def test_a_refusal_says_the_name_of_the_option():
+    """``frequency_max``, for which hspec96 has another one."""
+    with pytest.raises(GreensStoreError, match="lower frequency_max") as e:
+        synthetic.compute_for_pairs(
+            MODEL,
+            distances=np.linspace(1e3, 400e3, 300),
+            source_depths=8e3,
+            frequency_max=5.0,
+            sampling_rate=40.0,
+            duration=250.0,
+        )
+    assert "max_frequency" not in str(e.value)
+
+
 @slow  # half a minute
 def test_regional_store_at_1_hz():
     """20 stations 10 to 300 km away, a 5 x 5 grid at 2 km, 11 depths

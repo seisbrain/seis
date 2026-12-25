@@ -27,6 +27,7 @@ from seis.exceptions import FormatError
 from seis.io import _netcdf, _obspy, _registry
 from seis.io._format import KINDS
 from seis.io._grid import _header_path
+from seis.warnings import DataSkippedWarning
 
 VENDOR = Path(__file__).parents[2] / "vendor"
 #: Program files of vendor/: (format, file, kind).
@@ -155,15 +156,17 @@ PICKS = pd.DataFrame(
 @pytest.mark.parametrize("table", [EVENTS, PICKS], ids=["events", "picks"])
 def test_a_file_of_events_or_picks(tmp_path, table):
     """It gives what its table gives."""
-    csv, parquet = tmp_path / "t.csv.gz", tmp_path / "t.parquet"
+    names = ("t.csv.gz", "t.parquet", "text.parquet")
+    csv, parquet, texts = (tmp_path / name for name in names)
     table.to_csv(csv, index=False)
     table.to_parquet(parquet)
     # (the second as the io guide reads a table with codes)
     text = pd.read_csv(csv, dtype=str, na_filter=False)
+    text.to_parquet(texts)
     for got, rows in (
         *((read(csv), table) for read in (sio.read_events, to_tables)),
         (to_tables(text[:2]), table[:2]),
-        (to_tables(parquet), table),
+        *((to_tables(path), table) for path in (parquet, texts)),
     ):
         want = to_tables(rows)
         assert len(want.origins) == (2 if table is EVENTS else 0)
@@ -174,8 +177,21 @@ def test_a_file_of_events_or_picks(tmp_path, table):
 def test_a_parquet_file_of_origins(tmp_path):
     """With its lists, which come back as arrays."""
     origins = to_tables(EVENTS).origins
-    origins.to_parquet(tmp_path / "t.parquet")
-    pd.testing.assert_frame_equal(to_tables(tmp_path / "t.parquet").origins, origins)
+    origins.assign(remarks=[["a", "b"]] * 2).to_parquet(tmp_path / "t.parquet")
+    with pytest.warns(DataSkippedWarning, match=r"\['remarks'\]"):
+        got = to_tables(tmp_path / "t.parquet").origins
+    pd.testing.assert_frame_equal(got, origins)
+
+
+def test_events_whose_ids_are_the_index(tmp_path):
+    """They would be lost, as the rows of a table without ids are numbered."""
+    table = EVENTS.set_index("event_id")
+    table.to_parquet(tmp_path / "t.parquet")
+    for given in (table, {"events": table}, tmp_path / "t.parquet"):
+        with pytest.raises(ValueError, match=r"events: event_id is the index: call re"):
+            to_tables(given)
+    table.to_csv(tmp_path / "t.csv")  # (which has its index as a column)
+    assert list(to_tables(tmp_path / "t.csv").events["event_id"]) == ["01", "02", "03"]
 
 
 def test_a_file_of_events_with_a_wrong_column(tmp_path):
@@ -184,8 +200,11 @@ def test_a_file_of_events_with_a_wrong_column(tmp_path):
     with pytest.raises(ValueError, match=message):
         to_tables(tmp_path / "t.csv")
     # seis writes no CSV files of events, nor does ObsPy by that name
-    with pytest.raises(FormatError, match="format 'csv' does not write events"):
+    names = r".* \['quakeml'\] or a format name of ObsPy$"
+    with pytest.raises(FormatError, match=f"^format 'csv' does not write ev{names}"):
         sio.write_events(EVENTS, tmp_path / "again.csv", "csv")
+    with pytest.raises(FormatError, match=f"^cannot tell the format to write{names}"):
+        sio.write_events(EVENTS, tmp_path / "again.csv")
 
 
 def test_ambiguous_content(tmp_path):

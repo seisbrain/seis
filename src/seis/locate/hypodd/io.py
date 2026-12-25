@@ -32,6 +32,7 @@ from seis._seis import hypodd as _hypodd
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import floats, require_columns
+from seis.core._keys import is_path
 from seis.core._params import check_settings, takes_settings
 from seis.core._relative import check_differential_times
 from seis.core.select import (
@@ -49,6 +50,7 @@ from seis.core.stations import (
 )
 from seis.core.times import epoch_seconds
 from seis.core.velocity import _checked_1d, layered_model
+from seis.io import _api
 from seis.io._ids import integer_ids
 from seis.io._source import open_source, write_text
 from seis.locate.hypodd._catalog import (
@@ -141,6 +143,8 @@ def _event_table(catalog) -> pd.DataFrame:
 def _station_table(stations: StationsLike) -> pd.DataFrame:
     """The table of `read_stations()`, or other stations as one, each at its first
     listed channel, as `seis.locate.hypodd.relocate()` takes them."""
+    if is_path(stations):
+        stations = _api._read("stations", stations, whole=True)
     if _is_own(stations, "stations", "code", "station"):
         return stations
     first = at_sea_level(first_channels(channel_table(stations)))
@@ -344,7 +348,13 @@ def write_phase(events: pd.DataFrame, picks: pd.DataFrame, path) -> None:
     write_text(path, _hypodd.format_phase(ev, cols, codes))
 
 
-def _dt_frame(d: dict, ids: np.ndarray, codes: list[str], kind: str) -> pd.DataFrame:
+def _dt_frame(parse, path, text, events, stations, kind: str) -> pd.DataFrame:
+    """The table of a file of differential times, which ``parse`` reads."""
+    require_columns(events, ("id",), "events")
+    _is_own(events, "events", "id", "event_id")  # (an error for one with both)
+    ids = np.ascontiguousarray(events["id"].to_numpy(np.int64))
+    codes = _codes(stations)
+    d = _parsed(parse, path, text, ids, codes)
     frame = {
         "id_1": ids[d["event_1"]],
         "id_2": ids[d["event_2"]],
@@ -393,11 +403,7 @@ def read_dt_ct(
         Columns id_1, id_2, station (code), travel_time_1, travel_time_2 (s), weight and
         phase.
     """
-    ids = np.ascontiguousarray(events["id"].to_numpy(np.int64))
-    codes = _codes(stations)
-    return _dt_frame(
-        _parsed(_hypodd.parse_dt_ct, path, text, ids, codes), ids, codes, "ct"
-    )
+    return _dt_frame(_hypodd.parse_dt_ct, path, text, events, stations, "ct")
 
 
 def read_dt_cc(
@@ -429,11 +435,7 @@ def read_dt_cc(
         Columns id_1, id_2, station (code), dt (s), weight, phase and
         origin_time_correction (s; NaN for unknown, written as -999).
     """
-    ids = np.ascontiguousarray(events["id"].to_numpy(np.int64))
-    codes = _codes(stations)
-    return _dt_frame(
-        _parsed(_hypodd.parse_dt_cc, path, text, ids, codes), ids, codes, "cc"
-    )
+    return _dt_frame(_hypodd.parse_dt_cc, path, text, events, stations, "cc")
 
 
 def _dt_rows(dt: pd.DataFrame, kind: str) -> pd.DataFrame:

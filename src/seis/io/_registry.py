@@ -52,8 +52,13 @@ def check_kind(kind: str | None, allow_none: bool = True) -> None:
     raise ValueError(f"kind: must be one of {list(KINDS)}, got {kind!r}")
 
 
-def _names(kind: str | None, mode: str) -> list[str]:
-    return [f.name for f in all_formats() if kind in _kinds(f, mode)]
+def choices(kind: str, mode: str) -> str:
+    """What ``file_format`` may be to read or write ``kind``, for an error."""
+    names = f"{[f.name for f in all_formats() if kind in _kinds(f, mode)]}"
+    if kind not in ("events", "stations"):
+        return names
+    more = " or a format name of ObsPy" if _obspy.installed() else _obspy.MISSING
+    return names + more
 
 
 def _kinds(fmt: Format, mode: str) -> tuple[str, ...]:
@@ -76,14 +81,10 @@ def resolve(name, kind: str, mode: str) -> Format:
         obspy = _obspy.fallback(name, kind, mode)
         if obspy is not None:
             return obspy
-    choices = f"the formats that {mode} {kind}: {_names(kind, mode)}"
+    wrong = f"unknown format {name!r}"
     if fmt is not None:
-        raise FormatError(f"format {fmt.name!r} does not {mode} {kind}; {choices}")
-    hint = ""
-    if kind in ("events", "stations"):
-        more = " or a format name of ObsPy"
-        hint = more if _obspy.installed() else _obspy.MISSING
-    raise FormatError(f"unknown format {name!r}; {choices}{hint}")
+        wrong = f"format {fmt.name!r} does not {mode} {kind}"
+    raise FormatError(f"{wrong}; the formats that {mode} {kind}: {choices(kind, mode)}")
 
 
 def by_extension(extension: str, kind: str, mode: str) -> list[Format]:

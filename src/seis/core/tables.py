@@ -769,6 +769,8 @@ def _normalize(
         if len(df) and name != "arrivals" and not alone:
             require_columns(df, ("event_id",), name)
     if alone and "event_id" not in (events := given["events"]):
+        if "event_id" in events.index.names:
+            raise ValueError("events: event_id is the index: call reset_index() first")
         numbers = [str(row) for row in range(len(events))]
         frames = {"events": events.assign(event_id=numbers)}
     # The table that has the coordinates.
@@ -1634,9 +1636,9 @@ def output_results(
     pydantic result has shallow copies of the input's events, with lists of
     their own, sharing the unchanged objects (deepcopy it to edit them). The
     input is never changed. Objects without a resource id carry the id the
-    tables gave them in the result, so new objects can refer to them. A tables
-    input gives tables. A single input
-    Event gives an Event, of either object kind.
+    tables gave them in the result, so new objects can refer to them. Rows for a
+    table that was not read (`EventTables.unread`) are added beside the catalog's own.
+    A tables input gives tables, a single input Event an Event, of either object kind.
     """
     kind = object_kind(source)
     return _output(source, tables, results, kind)

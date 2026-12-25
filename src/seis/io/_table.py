@@ -2,10 +2,10 @@
 CSV and Parquet tables: station tables, events or picks, differential times and 1D
 velocity models.
 
-- CSV is UTF-8 with a header line, comma separated, ``\\n`` line endings,
-  no index column; a missing number is an empty field. A field cannot
-  hold a carriage return (it would read back as a line end). Every column is
-  read as text first, so that codes such as location ``"00"`` and network
+- CSV is UTF-8 with a header line, comma separated, ``\\n`` line endings, no index
+  column; a missing number is an empty field. Spaces after a comma don't count. A
+  field cannot hold a carriage return (it would read back as a line end). Every column
+  is read as text first, so that codes such as location ``"00"`` and network
   ``"NA"`` stay text (pandas' own ``read_csv`` makes them ``0`` and NaN), and
   numbers are written with every digit.
 - Parquet keeps the column types.
@@ -87,8 +87,9 @@ def _csv(src: Source) -> pd.DataFrame:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", pd.errors.ParserWarning)
+            text = io.StringIO(src.text())
             return pd.read_csv(
-                io.StringIO(src.text()), dtype="str", na_filter=False, index_col=False
+                text, dtype=str, na_filter=False, index_col=False, skipinitialspace=True
             )
     except (ValueError, pd.errors.ParserWarning) as e:
         # (pandas' ParserError and EmptyDataError are ValueErrors)
@@ -137,9 +138,10 @@ def read_layers(src: Source, file_format: str) -> pd.DataFrame:
 
 def _to_kind(df: pd.DataFrame, kind: str, name: str, vp_vs_ratio=None):
     """A table read from ``name`` as the shared type of ``kind``, one of stations or
-    events as it is; a velocity model without ``vs`` needs ``vp_vs_ratio``."""
+    events as it is, but empty text is missing: an event may have no origin. A velocity
+    model without ``vs`` needs ``vp_vs_ratio``."""
     if kind not in _NUMERIC:
-        return df
+        return df.assign(**df.select_dtypes("str").replace("", None))
     df = _numbers(df, kind, name)
     try:
         if kind == "differential_times":
@@ -171,16 +173,13 @@ def _sniff_csv(src: Source, kind: str | None) -> bool:
     line, newline, _ = text.partition("\n")
     if "," not in line or not (newline or len(head) < PREFIX):
         return False
-    columns = set(next(csv.reader([line])))
+    columns = set(next(csv.reader([line], skipinitialspace=True)))
     kinds = _KINDS if kind is None else (kind,)
     return any(set(_REQUIRED[k]) <= columns for k in kinds if k in _REQUIRED)
 
 
 def _read_csv(src: Source, kind: str, vp_vs_ratio=None):
-    table = _csv(src)
-    if kind == "events":  # (one whose fields are all empty has no origin)
-        table = table.replace("", None)
-    return _to_kind(table, kind, src.name, vp_vs_ratio)
+    return _to_kind(_csv(src), kind, src.name, vp_vs_ratio)
 
 
 def _write_csv(data, dest, kind: str) -> None:

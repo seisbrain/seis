@@ -13,6 +13,7 @@ from functools import partial
 import numpy as np
 import pandas as pd
 import pytest
+from shared import written
 
 import seis
 from seis import Inventory, catalog, core, examples
@@ -347,21 +348,32 @@ def test_the_time_of_a_pick_is_not_that_of_the_origin():
         core.to_tables(rows.assign(event_id="a"))
 
 
-def test_a_table_of_seis_or_of_hypodd():
+def test_a_table_of_seis_or_of_hypodd(tmp_path):
     """One with the ids or the codes of both would lose one of them."""
-    both = {
-        "events: must have the column id or event_id": lambda: hypodd.io.write_events(
-            EVENTS.assign(id=range(4)), io.BytesIO()
-        ),
-        "stations: must have the column code or station": lambda: hypodd.io.read_dt_cc(
-            text="# 1 2 0.0\n001 0.1 1.0 P\n",
-            events=pd.DataFrame({"id": [1, 2]}),
-            stations=STATIONS.assign(code="001"),
-        ),
-    }
-    for message, call in both.items():
-        with pytest.raises(ValueError, match=f"^{message}, not both$"):
+    path = tmp_path / "stations.csv"
+    ids, codes = pd.DataFrame({"id": [1, 2]}), STATIONS.assign(code="001")
+    both = ids.assign(event_id=[3, 4])
+    codes.to_csv(path, index=False)
+    ct = partial(hypodd.io.read_dt_ct, text="# 1 2\n001 1.1 1.0 1.0 P\n")
+    cc = partial(hypodd.io.read_dt_cc, text="# 1 2 0.0\n001 0.1 1.0 P\n")
+    events = "events: must have the column id or event_id, not both"
+    stations = "stations: must have the column code or station, not both"
+    for message, call in (
+        (events, lambda: written(hypodd.io.write_events, EVENTS.assign(id=range(4)))),
+        (events, lambda: ct(events=both, stations=STATIONS)),
+        (events, lambda: cc(events=both, stations=STATIONS)),
+        (stations, lambda: cc(events=ids, stations=codes)),
+        (stations, lambda: cc(events=ids, stations=path)),
+        ("events: there is no column id; .*", lambda: ct(events=EVENTS, stations=path)),
+    ):
+        with pytest.raises(ValueError, match=f"^{message}$"):
             call()
+    # (a file of HypoDD's own table is this table)
+    own = codes[["code", "latitude", "longitude", "elevation"]][:1]
+    own.to_csv(path, index=False)
+    text = written(hypodd.io.write_stations, path)
+    assert text == written(hypodd.io.write_stations, own)
+    assert text.split()[:2] == ["001", "37.000000"]
     # (HypoDD's times are seconds)
     events = EVENTS.drop(columns="event_id").assign(id=range(4))
     with pytest.raises(ValueError, match=r"^time: must be numbers, got datetime64"):

@@ -117,6 +117,18 @@ def test_csv_reads_every_column_as_text():
     assert df.to_dict("list") == {"a": ["00", "NA"], "b": ["1.5", ""], "c": ["", "x"]}
 
 
+def test_csv_with_spaces_after_the_commas():
+    """They count neither in the header, by which the file is known, nor in codes, and
+    a field of spaces is empty."""
+    header = "network, station, latitude, longitude, elevation, depth"
+    table = sio.read_stations(text=f"{header}\nXX, 001, 35 ,-117, , \n")
+    assert table["station"].tolist() == ["001"]
+    numbers = table[["latitude", "longitude", "elevation", "depth"]]
+    np.testing.assert_array_equal(numbers, [[35.0, -117.0, np.nan, 0.0]])
+    model = sio.read_velocity_model(text="depth, vp, vs\n0, 5000, 3000 \n")
+    assert model.values.tolist() == [[0.0, 5000.0, 3000.0]]
+
+
 def test_csv_numbers_read_back_exactly():
     depth = [-1.0 / 3.0, 1e-300, 0.1 + 0.2, 123456789.123456789]
     model = velocity.layered_model(depth, np.full(4, 5000.0), np.full(4, 2900.0))

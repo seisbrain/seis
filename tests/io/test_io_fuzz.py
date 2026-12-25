@@ -227,7 +227,9 @@ def test_valid_tables_read_the_same_however_encoded(data):
 )
 def test_any_station_codes_round_trip_through_csv(codes, coords):
     """Codes of any text (commas, quotes, newlines, "NA", "00", "") and
-    any finite coordinates write and read back exactly, latitudes up to the poles."""
+    any finite coordinates write and read back exactly, latitudes up to the poles.
+    Only spaces at the start of a code are lost."""
+    codes = [[code.lstrip(" ") for code in row] for row in codes]
     df = pd.DataFrame(
         codes, columns=["network", "station", "location", "channel"]
     ).drop_duplicates(ignore_index=True)

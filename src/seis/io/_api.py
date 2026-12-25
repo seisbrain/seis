@@ -81,10 +81,9 @@ def _write(kind: str, data, path, file_format) -> None:
         extension = suffix(str(Path(path))) if is_path(path) else ""
         named = _registry.by_extension(extension, kind, "write") if extension else []
         if len(named) != 1:
-            names = [f.name for f in _registry.all_formats() if kind in f.writes]
             raise FormatError(
                 f"cannot tell the format to write {kind} in from {path!r}; give "
-                f"file_format, one of {names}"
+                f"file_format, one of {_registry.choices(kind, 'write')}"
             )
         fmt = named[0]
     else:

@@ -893,8 +893,8 @@ def fit_spectra(
         (degrees), ``travel_time`` (s), the ``n`` and ``gamma`` given,
         ``status`` (`STATUS`: 0 counts in the averages), ``n_frequencies``,
         ``misfit`` (magnitude units), ``spectral_level`` (m·s, that of the
-        fitted displacement spectrum at low frequencies), ``energy`` (J), ``energy_status`` (`ENERGY_STATUS`) and
-        ``me``; and ``mw``, ``fc`` (Hz),
+        fitted displacement spectrum at low frequencies), ``energy`` (J),
+        ``energy_status`` (`ENERGY_STATUS`) and ``me``; and ``mw``, ``fc`` (Hz),
         ``t_star`` (s), ``m0`` (N·m), ``radius`` (m), ``stress_drop`` (Pa),
         ``quality_factor`` and ``apparent_stress`` (Pa), each with its
         ``<name>_lower_uncertainty`` and ``<name>_upper_uncertainty`` (NaN for a

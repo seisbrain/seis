@@ -1457,7 +1457,9 @@ def test_arrivals_without_a_ray_get_that_of_hash(dataset, with_arrivals, kind):
     arrivals.loc[2, "takeoff_angle"] = 4.0
     # Arrivals that HASH does not use: without a polarity, of another origin.
     picks.loc[picks["resource_id"] == arrivals.loc[5, "pick_id"], "polarity"] = ""
-    other = known.origins.iloc[:1].assign(resource_id="smi:local/other")
+    other = known.origins.iloc[:1].assign(
+        resource_id="smi:local/other", preferred=False
+    )
     theirs = arrivals.iloc[[7]].assign(
         origin_id="smi:local/other", resource_id="smi:local/arrival"
     )

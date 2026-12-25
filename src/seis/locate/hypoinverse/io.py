@@ -26,6 +26,7 @@ import pandas as pd
 from seis._seis import hypoinverse as _hyp
 from seis.core import tables as T
 from seis.core._objects import unique_keys
+from seis.core.earth import ModelLike, model_for, to_model
 from seis.core.select import NSLC, seed_ids
 from seis.core.stations import (
     StationsLike,
@@ -34,7 +35,6 @@ from seis.core.stations import (
     receiver_elevation,
 )
 from seis.core.times import to_datetime64
-from seis.core.velocity import _with_vs, old_form
 from seis.io._source import source_text, text_arrays, write_text
 from seis.locate import _delays
 from seis.locate.hypoinverse import _catalog
@@ -171,12 +171,14 @@ def read_crh(path=None, *, text: str | None = None) -> CrustModel:
     Returns
     -------
     CrustModel
-        The velocities of one wave, for `seis.locate.hypoinverse.locate()`.
+        The velocities of one wave, for `seis.locate.hypoinverse.legacy.locate()`.
     """
     return _hyp.read_crh(source_text(path, text=text))[1]
 
 
-def write_crh(velocity_model, path, *, phase: str = "P") -> None:
+def write_crh(
+    velocity_model: ModelLike | CrustModel, path, *, phase: str = "P"
+) -> None:
     """
     Write a Hypoinverse CRH file, the velocities of one wave in layers.
 
@@ -187,23 +189,23 @@ def write_crh(velocity_model, path, *, phase: str = "P") -> None:
 
     Parameters
     ----------
-    velocity_model : pandas.DataFrame or CrustModel
-        A 1D model (`seis.core.velocity.layered_model()`), or a `CrustModel`
-        of layers, which has the velocities of one wave.
+    velocity_model : LayeredModel, pandas.DataFrame, str, PathLike or CrustModel
+        A `seis.LayeredModel()`, a table of layers, or the path of a file; or a
+        `CrustModel` of layers, which has the velocities of one wave.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
     phase : str, default "P"
-        ``"P"`` or ``"S"``: which velocities of a table to write. A table
-        needs only those of ``"P"`` for P.
+        ``"P"`` or ``"S"``: which velocities to write. For P the model
+        needs no ``vs``.
     """
     if phase not in ("P", "S"):
         raise ValueError(f"phase: must be 'P' or 'S', got {phase!r}")
     if not isinstance(velocity_model, _hyp.CrustModel):
-        velocity_model = old_form(velocity_model)
-        if phase == "P" and "vs" not in velocity_model:
-            # (any ratio: the check of the table asks for vs, the file does not)
-            velocity_model = _with_vs(velocity_model, 2.0)
-        velocity_model = _catalog.crust_model(velocity_model, phase)
+        model = to_model(velocity_model)
+        # (any ratio: the program asks for vs, the file of P does not)
+        ratio = 2.0 if phase == "P" and "vs" not in model._numbers else None
+        model = model_for("Hypoinverse", model, vp_vs_ratio=ratio)
+        velocity_model = _catalog.crust_model(model, phase)
     write_text(path, _hyp.write_crh(f"seis {phase}", velocity_model))
 
 

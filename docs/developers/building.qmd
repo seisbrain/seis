@@ -47,7 +47,7 @@ The Benchmarks pages draw from the timings in `docs/benchmarks/data`; building n
 | `crates/seis-testsupport` | helpers of the crates' tests: the on/off switches, golden pins, finding the original programs, scratch directories, thread counts |
 | `crates/seis-py` | the pyo3 bindings, one file per crate, registered as `seis._seis.<program>`; `common/` holds the shared binding helpers |
 | `src/seis/<task>/<program>` | the Python API of one program, calling `seis._seis.<program>` |
-| `src/seis/core` | tables, stations, velocity models, grids and projections shared by every task |
+| `src/seis/core` | tables, stations, earth models, grids and projections shared by every task |
 | `src/seis/examples` | the example datasets |
 | `src/seis/test` | the self-test, test helpers, and `seis.test.reference`, which runs the original programs |
 | `src/seis/_cli`, `src/seis/benchmark` | the `seis` command line, one module per subcommand; the benchmark harness behind `seis benchmark` |

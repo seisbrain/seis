@@ -358,8 +358,8 @@ def _moment_tensors(
         raise ValueError(
             "store: must have its velocity_model, for the times of the first waves"
         )
-    top = model._values("depth_min")  # (the depths of the sources count from it)
-    model = model.replace(depth_min=top - top[0])
+    tops = model._values("depth_min")
+    model = model.replace(depth_min=tops - tops[0])  # (below its top, as the sources)
     lookup = StationLookup(stations)
     tables = T.given_tables(catalog)
     refs = _located_origins(tables)

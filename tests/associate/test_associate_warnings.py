@@ -1,6 +1,6 @@
 """What `octo.associate` and `real.associate` say of doubtful events: at the ends
-of the depths or the edge of the area searched, candidates left out, and lengths in
-another unit; and that they are quiet otherwise."""
+of the depths or the edge of the area searched, and lengths in another unit; and
+that they are quiet otherwise."""
 
 from __future__ import annotations
 
@@ -161,15 +161,7 @@ class TestReal:
         assert (out.origins["depth"] == 0.0).all()
         assert said[SearchEdgeWarning].startswith("the depths searched span only 0 m")
 
-    def test_events_lost_to_the_spread_after_the_pick_selection(self):
-        """And one that another rule leaves out too isn't said to be lost to it."""
-        ds, picks = synthetic(n_events=1, seed=8, pick_noise=0.35)
-        coarse = {"horizontal_spacing": 8e3}
-        out, said = run(associate, picks, ds.inventory, **coarse)
-        assert len(out.events) == 0
-        message = "no events: all 1 candidates left out: origin times of the picks"
-        assert said[EventSkippedWarning].startswith(message)
-        assert len(associate(picks, ds.inventory, max_rms=0.55, **coarse).events) == 1
+    def test_quiet_where_a_threshold_leaves_no_event(self):
         ds, picks = synthetic(n_events=1)
         for spread in (0.4, 2.0):
             options = {"max_rms": spread, "settings": {"gap": 10}}
@@ -202,11 +194,7 @@ class TestReal:
             (real.legacy.associate, {}),
         ):
             out, said = run(program, *given, search_radius=1e3, **options)
-            assert len(out.events) == 0
-            assert said == {
-                EventSkippedWarning: "no events: all 5 candidates left out: nearest "
-                "station beyond nxd times max_station_distance: 5"
-            }
+            assert len(out.events) == 0 and said == {}
 
     def test_events_of_a_wide_network(self):
         """A grid too coarse for the default `max_rms`."""

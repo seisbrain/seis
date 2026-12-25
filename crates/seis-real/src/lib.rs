@@ -114,14 +114,6 @@ pub struct Resolved {
     pub n_candidates: usize,
     /// Events after the time selection (before the pick selection).
     pub n_selected: usize,
-    /// Events left out only because the origin times of their picks spread by
-    /// more than `std0`, in the search (those within the P travel time across
-    /// the grid count as one, and as none beside a selected event) or after
-    /// the pick selection.
-    pub n_spread: usize,
-    /// Selected events dropped because their nearest station is beyond
-    /// `max_nearest_distance`.
-    pub n_too_far: usize,
 }
 
 /// One pick of an event.
@@ -599,8 +591,6 @@ pub fn associate(
         grid_shape: (shape[0], shape[1], shape[2]),
         n_candidates: 0,
         n_selected: 0,
-        n_spread: 0,
-        n_too_far: 0,
     };
     let mut ctx = Ctx {
         legacy,
@@ -620,17 +610,11 @@ pub fn associate(
     if gcarc0.is_nan() || gcarc0 <= 0.0 || shape.contains(&0) {
         return empty(ctx.r);
     }
-    let (candidates, spread) = search::search(&ctx);
+    let candidates = search::search(&ctx);
     ctx.r.n_candidates = candidates.len();
     let selected = select::reselect_final(&ctx, candidates);
     ctx.r.n_selected = selected.len();
-    // A stray pick beside an event may start the search at a node far from it,
-    // whose origin time is off by up to the travel time across the grid.
-    let across = 2.0 * rx * KM_PER_DEG / vp0;
-    ctx.r.n_spread = select::count_apart(spread, &selected, tint.max(across));
-    let (events, far, spread) = select::collect(&ctx, &selected, stations);
-    ctx.r.n_too_far = far;
-    ctx.r.n_spread += spread;
+    let events = select::collect(&ctx, &selected, stations);
     let events = anneal::relocate(&ctx, events);
     Ok(Association {
         events,

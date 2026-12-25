@@ -30,7 +30,7 @@ from seis.core._params import (
 from seis.core.stations import StationsLike, receiver_elevation
 from seis.core.velocity import _read_1d, check_layered_model, velocity_at
 from seis.taup import travel_time_table
-from seis.warnings import EventSkippedWarning, PickSkippedWarning
+from seis.warnings import PickSkippedWarning
 
 #: The parameters of the binding that are options of `associate()`.
 _OPTIONS = (
@@ -199,27 +199,6 @@ def _weights(picks: pd.DataFrame, use: np.ndarray) -> np.ndarray:
     w = floats(picks["probability"].where(use), "picks.probability")
     each("picks.probability", w, ~np.isinf(w), "must be finite, or missing")
     return np.where(np.isnan(w), 1.0, w)
-
-
-def _warn_events(out: dict) -> None:
-    """One `EventSkippedWarning` where ``nxd`` or ``max_rms`` leave no event of a
-    binding's result, and one `SearchEdgeWarning` for events at the deepest depth
-    searched."""
-    resolved = out["resolved"]
-    far, spread = resolved["n_too_far"], resolved["n_spread"]
-    if far + spread and not len(out["time"]):
-        rules = {
-            "nearest station beyond nxd times max_station_distance": far,
-            "origin times of the picks apart by more than max_rms (raise it, or give "
-            "a finer horizontal_spacing)": spread,
-        }
-        reasons = "; ".join(f"{rule}: {k}" for rule, k in rules.items() if k)
-        _warn.warn(
-            EventSkippedWarning,
-            f"no events: all {far + spread} candidates left out: {reasons}",
-        )
-    # (the relocation stops at the deepest depth itself)
-    warn_depth_edges(out["depth"], 0.0, resolved["max_depth"], within=1.0)
 
 
 @cite("zhang2019real", "zhang2022locflow", "ingber1989", "crotwell1999")
@@ -449,7 +428,8 @@ def run(
     )
     if not len(out["time"]):
         warn_no_event(prepared, options)
-    _warn_events(out)
+    # (the relocation stops at the deepest depth itself)
+    warn_depth_edges(out["depth"], 0.0, out["resolved"]["max_depth"], within=1.0)
     event = out["pick_event"]
     origins, arrivals = new_associations(
         "real",

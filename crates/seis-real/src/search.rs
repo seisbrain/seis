@@ -266,9 +266,8 @@ pub(crate) fn best(nodes: &[Node], legacy: bool, std0: f64) -> usize {
 }
 
 /// Runs the search over every initiating P pick, earliest first, and
-/// returns the candidate events in the order found, and the origin times of
-/// those left out only because their origin times spread by more than `std0`.
-pub(crate) fn search(ctx: &Ctx) -> (Vec<Candidate>, Vec<f64>) {
+/// returns the candidate events in the order found.
+pub(crate) fn search(ctx: &Ctx) -> Vec<Candidate> {
     let nst = ctx.points.len();
     let mut ptrig: Vec<Vec<f64>> = ctx.picks.iter().map(|s| s.p_time.clone()).collect();
     let maxt0 = ptrig
@@ -282,7 +281,7 @@ pub(crate) fn search(ctx: &Ctx) -> (Vec<Candidate>, Vec<f64>) {
     let (ptw, stw) = (ctx.r.p_window, ctx.r.s_window);
     let nrt = ctx.config.nrt;
     let drt = ctx.config.drt;
-    let (mut out, mut spread) = (Vec::new(), Vec::new());
+    let mut out = Vec::new();
     loop {
         // the earliest remaining P pick (the first station of equal ones)
         let mut first: Option<(f64, usize)> = None;
@@ -360,8 +359,6 @@ pub(crate) fn search(ctx: &Ctx) -> (Vec<Candidate>, Vec<f64>) {
                     }
                 }
             }
-        } else if b.std > ctx.config.std0 && b.std < INVALID && b.gap <= ctx.config.max_gap {
-            spread.push(b.time);
         }
         // the initiating pick: REAL keeps it when the window removal took
         // other picks (legacy)
@@ -372,7 +369,7 @@ pub(crate) fn search(ctx: &Ctx) -> (Vec<Candidate>, Vec<f64>) {
             }
         }
     }
-    (out, spread)
+    out
 }
 
 #[cfg(test)]

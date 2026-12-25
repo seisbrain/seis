@@ -446,8 +446,6 @@ fn associate<'py>(
     resolved.set_item("grid_shape", r.grid_shape)?;
     resolved.set_item("n_candidates", r.n_candidates)?;
     resolved.set_item("n_selected", r.n_selected)?;
-    resolved.set_item("n_spread", r.n_spread)?;
-    resolved.set_item("n_too_far", r.n_too_far)?;
     let dict = cols.into_dict();
     dict.set_item("resolved", resolved)?;
     addr.attach(&dict)?;

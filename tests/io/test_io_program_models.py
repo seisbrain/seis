@@ -112,8 +112,8 @@ def test_hypoinverse(files, tmp_path):
     tables = to_tables(ds.catalog)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        want = hypo.locate(tables, ds.inventory, ds.model)
-        same_tables(hypo.locate(tables, ds.inventory, files["csv"]), want)
+        want = hypo.locate(tables, ds.inventory, ds.model).catalog
+        same_tables(hypo.locate(tables, ds.inventory, files["csv"]).catalog, want)
         # a CRH file: P layers, S from vp_vs_ratio or an S CRH file
         (tmp_path / "p.crh").write_text(CRH)
         (tmp_path / "s.crh").write_text(S_CRH)
@@ -123,8 +123,8 @@ def test_hypoinverse(files, tmp_path):
                 "vp_vs_ratio": kw.get("vp_vs_ratio"),
                 "s_velocity_model": kw.get("s_source"),
             }
-            got = hypo.locate(tables, ds.inventory, tmp_path / "p.crh", **mine)
-            same_tables(got, hypo.locate(tables, ds.inventory, model))
+            got = hypo.locate(tables, ds.inventory, tmp_path / "p.crh", **mine).catalog
+            same_tables(got, hypo.locate(tables, ds.inventory, model).catalog)
     with pytest.raises(ValueError, match="one wave; give vp_vs_ratio "):
         hypo.locate(tables, ds.inventory, tmp_path / "p.crh")
     with pytest.raises(ValueError, match=r"own S velocities \(vs\)"):
@@ -172,9 +172,9 @@ def test_nonlinloc(files, tmp_path):
     (tmp_path / "nlloc.in").write_text(f"CONTROL 1 54321\n{layers}\nLOCSIG x\n")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        want = nll.locate(tables, ds.inventory, ds.model, **kw)
+        want = nll.locate(tables, ds.inventory, ds.model, **kw).catalog
         for path in (files["csv"], tmp_path / "nlloc.in"):
-            same_tables(nll.locate(tables, ds.inventory, path, **kw), want)
+            same_tables(nll.locate(tables, ds.inventory, path, **kw).catalog, want)
         grids = nll.travel_time_grids(ds.inventory, files["csv"], grid_spacing=2000.0)
         again = nll.travel_time_grids(ds.inventory, ds.model, grid_spacing=2000.0)
         assert len(grids)
@@ -205,8 +205,10 @@ def test_hypodd(files):
         warnings.simplefilter("ignore")
         dt = hdd.ph2dt_differential_times(tables, ds.inventory)
         kw = dict(differential_times=dt, max_station_distance=200000.0)
-        want = hdd.relocate(tables, ds.inventory, ds.model, **kw)
-        same_tables(hdd.relocate(tables, ds.inventory, files["csv"], **kw), want)
+        want = hdd.relocate(tables, ds.inventory, ds.model, **kw).catalog
+        same_tables(
+            hdd.relocate(tables, ds.inventory, files["csv"], **kw).catalog, want
+        )
     with pytest.raises(ValueError, match="HypoDD supports 1D velocity models only"):
         hdd.relocate(tables, ds.inventory, files["3d"], **kw)
 
@@ -220,9 +222,13 @@ def test_growclust(files, tmp_path):
     dts = catalog_differential_times(ds.catalog).assign(cc=1.0)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        want = grow.relocate(tables, ds.inventory, ds.model, differential_times=dts)
+        want = grow.relocate(
+            tables, ds.inventory, ds.model, differential_times=dts
+        ).catalog
         same_tables(
-            grow.relocate(tables, ds.inventory, files["csv"], differential_times=dts),
+            grow.relocate(
+                tables, ds.inventory, files["csv"], differential_times=dts
+            ).catalog,
             want,
         )
 

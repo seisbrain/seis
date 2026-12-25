@@ -271,7 +271,7 @@ def test_picks_of_a_picker():
 def test_picks_of_a_catalog():
     """A pick without a phase has that of its arrival."""
     data = examples.make_synthetic(n_events=1, n_stations=5)
-    located = hypoinverse.locate(data.catalog, data.inventory, data.model)
+    located = hypoinverse.locate(data.catalog, data.inventory, data.model).catalog
     tables = core.to_tables(located)
     one = tables.picks[tables.picks["phase_hint"] == "S"].iloc[0]
     record = seis.Patch(

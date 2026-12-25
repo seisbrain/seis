@@ -645,7 +645,7 @@ def test_inputs_of_testone_locate_it():
     kw = dict(delays=delays, vp_vs_ratio=1.78)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        located = hp.locate(catalog, stations, crh, start_from="station", **kw)
+        located = hp.locate(catalog, stations, crh, start_from="station", **kw).catalog
     arc = hp.io.read_archive(TESTONE / "testone.arc2")
     (row,) = hp.origin_table(located).itertuples()
     assert row.latitude == pytest.approx(arc["header_latitude"][0], abs=0.01)
@@ -670,7 +670,9 @@ def test_a_delay_counts_for_s_with_the_ratio():
     inputs = hp.io.read_inputs(*files, delays=TESTONE / "gey4.del")
     catalog, stations, delays = inputs.values()
     kw = dict(vp_vs_ratio=1.78, start_from="station", delays=delays)
-    out = hp.locate(catalog, stations, hp.io.read_crh(TESTONE / "gey.crh"), **kw)
+    out = hp.locate(
+        catalog, stations, hp.io.read_crh(TESTONE / "gey.crh"), **kw
+    ).catalog
     own = delays.set_index(["network", "station"])["delay"]
     picks = out.arrivals.merge(out.picks, left_on="pick_id", right_on="resource_id")
     want = own.reindex(pd.MultiIndex.from_frame(picks[["network", "station"]]))
@@ -738,7 +740,9 @@ def test_trials_of_an_archive():
     crh = hp.io.read_crh(TESTONE / "gey.crh")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        held = hp.locate(catalog, stations, crh, vp_vs_ratio=1.78, fix_depth=True)
+        held = hp.locate(
+            catalog, stations, crh, vp_vs_ratio=1.78, fix_depth=True
+        ).catalog
     (row,) = hp.origin_table(held).itertuples()
     assert row.model_depth == pytest.approx(3000.0, abs=1e-3)
     # below the mean elevation of the five stations closest to the trial: JKR,

@@ -146,7 +146,7 @@ def run_both(dataset, dts, kw, keep=None, **cut):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         ref = reference(*args, differential_times=dts, **theirs)
-        new = relocate(*args, differential_times=mine, **kw)
+        new = relocate(*args, differential_times=mine, **kw).catalog
     return ref, new
 
 
@@ -326,7 +326,9 @@ def test_model_depths_are_below_sea_level(dataset, elevation, top):
     dts = noisy_dts(dataset, 0.0)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        new = relocate(dataset.catalog, inventory, model, differential_times=dts)
+        new = relocate(
+            dataset.catalog, inventory, model, differential_times=dts
+        ).catalog
         ref = reference(dataset.catalog, inventory, model, differential_times=dts)
         old = reference(dataset.catalog, inventory, former, differential_times=dts)
     assert assert_same(ref, new, LOOSE) >= 8
@@ -475,7 +477,7 @@ def test_table_settings_give_the_original_grid(tmp_path):
         np.testing.assert_allclose(rows[name], ref[name], atol=atol, rtol=0.0)
     lag = (rows["time"] - ref["time"]).dt.total_seconds()
     assert lag.abs().max() <= 0.002
-    automatic = locations(relocate(*args, differential_times=dts))
+    automatic = locations(relocate(*args, differential_times=dts).catalog)
     assert np.abs(automatic["depth"] - table["depth"]).max() > 2.0
 
 

@@ -108,7 +108,7 @@ def test_growclust_leaves_out_an_event_without_a_depth(dataset, kind):
                 dataset.model,
                 differential_times=dt,
                 fill_cc=1.0,
-            ).origins
+            ).catalog.origins
             for d in (np.array(depth, dtype=float), column(depth, kind))
         )
     place = ["event_id", "preferred", "time", "latitude", "longitude", "depth"]

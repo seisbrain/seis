@@ -23,7 +23,7 @@ ex = examples.load()
 dt = hdd.ph2dt_differential_times(ex.catalog, ex.inventory)
 relocated = hdd.relocate(
     ex.catalog, ex.inventory, ex.model, differential_times=dt
-)
+).catalog
 o, t = relocated.origins.query("preferred").iloc[0], ex.truth.iloc[0]
 print(f"depth {o.depth:.0f} m (true {t.depth:.0f} m)")
 print(o.comments[0])
@@ -113,7 +113,7 @@ The time of SVD grows with the cube of the number of events (a minute or so for 
 out = hdd.relocate(
     ex.catalog, ex.inventory, ex.model, differential_times=dt,
     solver="lsqr", schedule=hdd.SCHEDULE.assign(damping=10.0),
-)
+).catalog
 print(out.origins.query("preferred").iloc[0].comments[0])
 ```
 
@@ -149,7 +149,7 @@ os.chdir("data/hypodd")
 
 ```{python}
 inputs = hdd.io.read_inputs("hypoDD.inp")
-out = hdd.relocate(**inputs)
+out = hdd.relocate(**inputs).catalog
 o = out.origins.query("preferred").iloc[0]
 print(f"{o.latitude:.4f} {o.longitude:.4f} {o.depth:.0f} m")
 ```

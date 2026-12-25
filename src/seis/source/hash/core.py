@@ -420,7 +420,7 @@ def focal_mechanisms(
     from seis import examples
 
     ex = examples.load()  # one mechanism: strike 30, dip 60, rake 90
-    located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+    located = hypo.locate(ex.catalog, ex.inventory, ex.model).catalog
     mechanisms = hash.focal_mechanisms(located, ex.inventory, ex.model)
     ```
 

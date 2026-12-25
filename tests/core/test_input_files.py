@@ -40,7 +40,7 @@ ETAS = {
 def write_catalog(path) -> None:
     """The events of ``DATA``, located, with a magnitude, a mechanism and location
     errors, and 100 more without picks."""
-    located = hypoinverse.locate(DATA.catalog, DATA.inventory, MODEL)
+    located = hypoinverse.locate(DATA.catalog, DATA.inventory, MODEL).catalog
     rng = np.random.default_rng(0)
     ids = [*IDS, *(f"smi:local/more/{i}" for i in range(100))]
     north, east = rng.uniform(-300, 300, (2, 100))

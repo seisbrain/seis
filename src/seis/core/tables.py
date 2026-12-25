@@ -306,7 +306,7 @@ class EventTables:
     from seis import examples
 
     ex = examples.load()
-    located = hypo.locate(ex.catalog, ex.inventory, ex.model)  # EventTables too
+    located = hypo.locate(ex.catalog, ex.inventory, ex.model).catalog  # EventTables too
     origins = located.origins.query("preferred")
     print(origins[["event_id", "latitude", "longitude", "depth"]].head(2))
     ```
@@ -315,7 +315,7 @@ class EventTables:
 
     ```python
     picks = tables.picks[["event_id", "network", "station", "phase_hint", "time"]]
-    located = hypo.locate(picks, ex.inventory, ex.model)
+    located = hypo.locate(picks, ex.inventory, ex.model).catalog
     ```
 
     More in [Key concepts](../user-guide/basics.qmd#event-tables).

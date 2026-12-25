@@ -165,9 +165,13 @@ def test_events_do_not_depend_on_which_sensor_has_picks(program, options, boreho
 
 
 PROGRAMS = {
-    "octo": lambda picks, ds, **kw: octo.associate(picks, ds.inventory, ds.model, **kw),
-    "real": lambda picks, ds, **kw: real.associate(
-        picks, ds.inventory, (6000.0, 3500.0), **{"search_radius": 4e4, **kw}
+    "octo": lambda picks, ds, **kw: (
+        octo.associate(picks, ds.inventory, ds.model, **kw).catalog
+    ),
+    "real": lambda picks, ds, **kw: (
+        real.associate(
+            picks, ds.inventory, (6000.0, 3500.0), **{"search_radius": 4e4, **kw}
+        ).catalog
     ),
 }
 

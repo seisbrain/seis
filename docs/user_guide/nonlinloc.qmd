@@ -22,7 +22,7 @@ import seis.locate.nonlinloc as nll
 from seis import examples
 
 ex = examples.load()
-located = nll.locate(ex.catalog, ex.inventory, ex.model)
+located = nll.locate(ex.catalog, ex.inventory, ex.model).catalog
 o, t = located.origins.query("preferred").iloc[0], ex.truth.iloc[0]
 print(f"depth {o.depth:.0f} ± {o.depth_uncertainty:.0f} m (true {t.depth:.0f} m)")
 ```
@@ -35,7 +35,7 @@ from seis import core
 picks = ex.catalog.picks[["event_id", "network", "station", "phase_hint", "time", "uncertainty"]]
 stations = core.channel_table(ex.inventory)[["network", "station", "latitude", "longitude", "elevation"]]
 model = ex.model[["depth", "vp", "vs"]]
-from_tables = nll.locate(picks, stations, model)
+from_tables = nll.locate(picks, stations, model).catalog
 picks.head(3)
 ```
 
@@ -136,7 +136,7 @@ Grids take most of the time: compute them once and pass `grids=`. The search sta
 
 ```{python}
 grids = nll.travel_time_grids(ex.inventory, ex.model, angles=True)
-again = nll.locate(ex.catalog, ex.inventory, grids=grids)
+again = nll.locate(ex.catalog, ex.inventory, grids=grids).catalog
 ```
 
 The grids belong to the places of the stations: those of another place than where the picks were made are an error, and so are two for one station and phase. For many stations write them to a `directory`, from where they are read as they are needed.
@@ -147,7 +147,7 @@ Pass a 3D model (`seis.core.velocity.velocity_grid`, cubic cells in a map projec
 
 ```{python}
 ex3 = examples.load("synthetic3d")
-in_3d = nll.locate(ex3.catalog, ex3.inventory, ex3.model)
+in_3d = nll.locate(ex3.catalog, ex3.inventory, ex3.model).catalog
 o, t = in_3d.origins.query("preferred").iloc[0], ex3.truth.iloc[0]
 print(f"depth {o.depth:.0f} m (true {t.depth:.0f} m), RMS {o.standard_error * 1000:.1f} ms")
 ```
@@ -169,7 +169,7 @@ def error(catalog):
     return np.sqrt(east**2 + north**2 + (o.depth - t.depth) ** 2)
 
 
-layered = nll.locate(ex3.catalog, ex3.inventory, ex.model)  # the 1D example model
+layered = nll.locate(ex3.catalog, ex3.inventory, ex.model).catalog  # the 1D example model
 print(f"median error: 3D model {error(in_3d).median():.0f} m, "
       f"layered model {error(layered).median():.0f} m")
 ```
@@ -219,7 +219,7 @@ import seis.io as sio
 
 inputs = nll.io.read_inputs("nlloc.in")
 model = sio.read_velocity_model("nlloc.in", "nonlinloc.layer")
-from_files = nll.locate(**inputs, velocity_model=model)
+from_files = nll.locate(**inputs, velocity_model=model).catalog
 ```
 
 - **Paths:** NLLoc opens the paths in the file from its working directory. If that is not yours, give it: `nll.io.read_inputs("project/run/nlloc.in", root="project")`.

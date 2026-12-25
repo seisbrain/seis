@@ -309,9 +309,9 @@ def relocate(
     from seis import examples
 
     ex = examples.load()
-    located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+    located = hypo.locate(ex.catalog, ex.inventory, ex.model).catalog
     dt = hdd.ph2dt_differential_times(located, ex.inventory)
-    relocated = hdd.relocate(located, ex.inventory, ex.model, differential_times=dt)
+    relocated = hdd.relocate(located, ex.inventory, ex.model, differential_times=dt).catalog
     ```
 
     More in the [HypoDD guide](../user-guide/hypodd.qmd).

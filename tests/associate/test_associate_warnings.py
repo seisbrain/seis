@@ -41,7 +41,7 @@ def run(program, *args, **options):
 def associate_at_40_km(picks, inventory, velocity_model, **options):
     """REAL's events, on a grid for stations some 20 km apart."""
     options = {"search_radius": 40e3} | options
-    return real.associate(picks, inventory, velocity_model, **options)
+    return real.associate(picks, inventory, velocity_model, **options).catalog
 
 
 def associate(picks, inventory, **options):

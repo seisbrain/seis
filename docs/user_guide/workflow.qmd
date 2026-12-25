@@ -88,7 +88,7 @@ Picks without events: [Octo](octo.qmd) groups them into events, each with a firs
 ```{python}
 import seis.associate.octo as octo
 
-tables = octo.associate(picks, stations, model)  # ignores any event_id
+tables = octo.associate(picks, stations, model).catalog  # ignores any event_id
 assert len(tables.events) > 0, "no events: lower Octo's min_picks"
 len(tables.events)
 ```
@@ -104,7 +104,7 @@ Skip association and give the picks to the next step in place of `tables`. Hypoi
 ```{python}
 import seis.locate.hypoinverse as hypo
 
-located = hypo.locate(tables, stations, model)
+located = hypo.locate(tables, stations, model).catalog
 ```
 
 Tables in give tables out: `EventTables`, which every program takes. [NonLinLoc](nonlinloc.qmd) works the same way.
@@ -137,7 +137,7 @@ dt = locate.catalog_differential_times(located)
 # fill_cc=1.0: catalog times have no correlation; count them all alike
 relocated = grow.relocate(
     located, stations, model, differential_times=dt, fill_cc=1.0
-)
+).catalog
 check(relocated)
 ```
 

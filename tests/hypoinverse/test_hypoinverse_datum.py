@@ -368,7 +368,7 @@ def test_a_source_held_on_a_layer_top_is_below_it():
     held = {"start_from": "catalog", "fix_depth": True}
 
     def takeoffs(model, **options):
-        found = hypo.locate(catalog, stations, model, **held, **options)
+        found = hypo.locate(catalog, stations, model, **held, **options).catalog
         return found.arrivals["takeoff_angle"].to_numpy()
 
     got = takeoffs(table)

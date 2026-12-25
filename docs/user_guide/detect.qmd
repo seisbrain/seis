@@ -164,7 +164,7 @@ limit = null.groupby("phase")["cc"].quantile(0.99)
 
 dt = wf.correlation_differential_times(catalog, records)
 good = dt[dt["cc"] >= dt["phase"].map(limit)]
-relocated = hdd.relocate(catalog, ex.inventory, ex.model, differential_times=good)
+relocated = hdd.relocate(catalog, ex.inventory, ex.model, differential_times=good).catalog
 moved = relocated.origins.query("preferred and cluster.notna()")["event_id"]
 
 

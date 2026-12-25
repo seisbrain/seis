@@ -66,7 +66,7 @@ def located(result) -> np.ndarray:
 
 
 def run(catalog, dataset, **kwargs):
-    return locate(catalog, dataset.inventory, dataset.model, **kwargs)
+    return locate(catalog, dataset.inventory, dataset.model, **kwargs).catalog
 
 
 def test_input_kinds_agree(dataset):
@@ -246,7 +246,7 @@ def test_input_is_unchanged(dataset):
 
 def test_checks_come_before_the_catalog_is_read(dataset):
     def call(**kwargs):
-        return locate(Unreadable(), dataset.inventory, dataset.model, **kwargs)
+        return locate(Unreadable(), dataset.inventory, dataset.model, **kwargs).catalog
 
     with pytest.raises(AssertionError, match="was read"):
         call()  # the sentinel works
@@ -454,7 +454,7 @@ def test_reference_takes_the_ports_defaults():
 def test_crust_model_catalog(dataset):
     # A CrustModel without S velocities locates P picks with vp_vs_ratio.
     p = _catalog.crust_model(dataset.model, "P")
-    out = locate(dataset.catalog[:1], dataset.inventory, p, vp_vs_ratio=1.75)
+    out = locate(dataset.catalog[:1], dataset.inventory, p, vp_vs_ratio=1.75).catalog
     assert out[0].preferred_origin().method_id is not None
 
 
@@ -481,7 +481,7 @@ def test_a_channel_without_coordinates_is_missing(dataset):
         missing = stations.copy()
         missing.loc[stations["station"] == first.station_code, column] = value
         with pytest.warns(MissingStationWarning, match=first.get_seed_string()):
-            out = locate(cat, missing, dataset.model)
+            out = locate(cat, missing, dataset.model).catalog
         arrivals = out[0].preferred_origin().arrivals
         used = {str(a.pick_id) for a in arrivals}
         assert used and str(cat[0].picks[0].resource_id) not in used
@@ -492,8 +492,8 @@ def test_a_channel_without_coordinates_is_missing(dataset):
         locate(cat, bad, dataset.model)
     bad.loc[stations["station"] == first.station_code, "elevation"] = np.nan
     with pytest.warns(AdjustedWarning, match=r"^1 station.*XX\.S000$"):
-        out = locate(cat, bad, dataset.model)
-    same = locate(cat, stations, dataset.model)[0].preferred_origin()
+        out = locate(cat, bad, dataset.model).catalog
+    same = locate(cat, stations, dataset.model).catalog[0].preferred_origin()
     assert out[0].preferred_origin().latitude == same.latitude
     assert out[0].preferred_origin().depth == same.depth
 

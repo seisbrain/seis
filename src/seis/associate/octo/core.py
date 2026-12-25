@@ -163,7 +163,7 @@ def associate(
 
     ex = examples.load()
     picks = ex.catalog.picks.drop(columns="event_id")
-    events = octo.associate(picks, ex.inventory, ex.model)
+    events = octo.associate(picks, ex.inventory, ex.model).catalog
     print(len(events.events), "events,", len(events.picks), "picks")  # 12, 384
     ```
 

@@ -411,7 +411,7 @@ def test_api_legacy_matches_real(tmp_path):
         min_s_picks=2,
         max_station_distance=180 * 111_190.0,
         settings={"tint": 5.0, "SAnum": 0},
-    ).origins
+    ).catalog.origins
     assert len(origins) == len(grid) > 10
     np.testing.assert_allclose(origins["latitude"], grid["latitude"], atol=5e-5)
     np.testing.assert_allclose(origins["used_phase_count"], grid["n_picks"])

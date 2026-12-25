@@ -52,7 +52,7 @@ def two(synthetic):
 def quiet_locate(cat, ds, **kw):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SeisWarning)
-        return nll.locate(cat, ds.inventory, ds.model, **KW, **kw)
+        return nll.locate(cat, ds.inventory, ds.model, **KW, **kw).catalog
 
 
 def hypocentre(origin) -> tuple:
@@ -169,7 +169,11 @@ def test_uncertainties_at_the_edge_levels(synthetic, two):
             warnings.simplefilter("ignore", SeisWarning)
             # (after the ignore filter, so that it comes first)
             warnings.simplefilter("error", PickSkippedWarning)
-            origin = nll.locate(cat, ds.inventory, ds.model, **KW)[0].preferred_origin()
+            origin = (
+                nll.locate(cat, ds.inventory, ds.model, **KW)
+                .catalog[0]
+                .preferred_origin()
+            )
         # every pick is used
         assert len(origin.arrivals) == len(cat[0].picks)
         return hypocentre(origin)
@@ -219,7 +223,7 @@ def test_infinite_or_negative_uncertainty_skips_the_pick(synthetic, two, errors)
     with pytest.warns(
         PickSkippedWarning, match="infinite or negative time uncertainty"
     ) as record:
-        out = nll.locate(cat, ds.inventory, ds.model, **KW)
+        out = nll.locate(cat, ds.inventory, ds.model, **KW).catalog
     assert str(bad.resource_id) in str(record[0].message)
     if errors.uncertainty is not None:
         level = errors.confidence_level
@@ -501,7 +505,7 @@ def test_each_uncertainty_bound_is_checked(synthetic, two, errors):
     bad = cat[0].picks[0]
     bad.time_errors = errors
     with pytest.warns(PickSkippedWarning, match="infinite or negative"):
-        out = nll.locate(cat, ds.inventory, ds.model, **KW)
+        out = nll.locate(cat, ds.inventory, ds.model, **KW).catalog
     used = {str(a.pick_id) for a in out[0].preferred_origin().arrivals}
     assert str(bad.resource_id) not in used
 
@@ -574,7 +578,7 @@ def test_a_station_without_coordinates_is_left_out(synthetic, two, column, value
     def locate(cat, stations, missing):
         with warnings.catch_warnings(record=True) as record:
             warnings.simplefilter("always")
-            out = nll.locate(cat, stations, ds.model, **KW)
+            out = nll.locate(cat, stations, ds.model, **KW).catalog
         assert [w.category for w in record] == [MissingStationWarning] * missing
         origins = [e.preferred_origin() for e in out]
         return [(hypocentre(o), errors(o)) for o in origins]
@@ -600,7 +604,7 @@ def test_a_delay_of_p_is_for_every_name_of_p(synthetic, two, name, own_grid):
 
     def corrections(tables, grids):
         kw = dict(grids=grids, delays=[(code, "P", 0.3)])
-        return _corrections(nll.locate(tables, ds.inventory, **kw))
+        return _corrections(nll.locate(tables, ds.inventory, **kw).catalog)
 
     want = corrections(tables, grids)
     got = corrections(named, own if own_grid else grids)
@@ -691,7 +695,7 @@ def test_a_resolved_depth_near_the_top_has_no_comment(synthetic):
                 ds.model,
                 model_uncertainty=(0.0, 0.03, 0.03),
                 settings={"search_grid": grid},
-            )
+            ).catalog
             o = out.origins.query("preferred").iloc[0]
             said.append((above, TOP in o["comments"][0]))
             assert above < 0.0 or o["depth_uncertainty"] < 500.0

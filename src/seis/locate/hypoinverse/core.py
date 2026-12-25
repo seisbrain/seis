@@ -289,7 +289,7 @@ def locate(
     from seis import examples
 
     ex = examples.load()
-    located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+    located = hypo.locate(ex.catalog, ex.inventory, ex.model).catalog
     depth = located.origins.query("preferred")["depth"].iloc[0]
     print(f"depth {depth:.0f} m (true {ex.truth.depth[0]:.0f} m)")  # 8385 (8387)
     ```

@@ -321,7 +321,7 @@ def associate(
 
     ex = examples.load()
     picks = ex.catalog.picks.drop(columns="event_id")
-    events = real.associate(picks, ex.inventory, ex.model, search_radius=40_000.0)
+    events = real.associate(picks, ex.inventory, ex.model, search_radius=40_000.0).catalog
     print(len(events.events), "events,", len(events.picks), "picks")
     ```
 

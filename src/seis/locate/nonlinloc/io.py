@@ -140,7 +140,7 @@ def read_inputs(path, root=None) -> dict:
 
     inputs = nll.io.read_inputs("nlloc.in")
     model = sio.read_velocity_model("nlloc.in", "nonlinloc.layer")
-    located = nll.locate(**inputs, velocity_model=model)
+    located = nll.locate(**inputs, velocity_model=model).catalog
     ```
 
     Parameters

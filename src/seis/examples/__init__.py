@@ -16,7 +16,7 @@ import seis.locate.hypoinverse as hypo
 from seis import examples
 
 ex = examples.load()
-located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+located = hypo.locate(ex.catalog, ex.inventory, ex.model).catalog
 ```
 """
 

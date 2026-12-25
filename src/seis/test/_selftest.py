@@ -58,7 +58,7 @@ class _Data:
         import seis.locate.hypoinverse as hypo
 
         ex = self.example
-        return hypo.locate(ex.catalog, ex.inventory, ex.model)
+        return hypo.locate(ex.catalog, ex.inventory, ex.model).catalog
 
     @cached_property
     def source(self):
@@ -667,7 +667,7 @@ def _check_octo(data: _Data) -> str:
 
     ex = data.example
     picks = ex.catalog.picks
-    out = octo.associate(picks.drop(columns="event_id"), ex.inventory, ex.model)
+    out = octo.associate(picks.drop(columns="event_id"), ex.inventory, ex.model).catalog
 
     def groups(table):
         """The pick ids of each event, as a set of sets."""
@@ -691,7 +691,7 @@ def _check_real(data: _Data) -> str:
     picks = ex.catalog.picks
     out = real.associate(
         picks.drop(columns="event_id"), ex.inventory, ex.model, search_radius=40e3
-    )
+    ).catalog
 
     def groups(table):
         """The pick ids of each event, as a set of sets."""
@@ -729,7 +729,7 @@ def _check_nonlinloc(data: _Data) -> str:
     ex = data.example
     truth = ex.truth[:3]  # (three events: the grid search takes time)
     catalog = ex.catalog.select(truth["event_id"])
-    origins = _preferred(nll.locate(catalog, ex.inventory, ex.model))
+    origins = _preferred(nll.locate(catalog, ex.inventory, ex.model).catalog)
     errors = _location_errors(origins, truth)
     _expect((origins["program"] == "nonlinloc").all(), "an event was not located")
     _expect(errors.max() < 250.0, f"an event {errors.max():.0f} m from the truth")
@@ -744,7 +744,9 @@ def _check_growclust(data: _Data) -> str:
     start = _perturbed(data.located)
     dt = locate.catalog_differential_times(start)
     origins = _preferred(
-        grow.relocate(start, ex.inventory, ex.model, differential_times=dt, fill_cc=1.0)
+        grow.relocate(
+            start, ex.inventory, ex.model, differential_times=dt, fill_cc=1.0
+        ).catalog
     )
     moved = ex.truth[
         ex.truth["event_id"].isin(origins.index[origins["program"] == "growclust"])
@@ -765,7 +767,7 @@ def _check_hypodd(data: _Data) -> str:
     start = _perturbed(data.located)
     dt = hdd.ph2dt_differential_times(start, ex.inventory)
     origins = _preferred(
-        hdd.relocate(start, ex.inventory, ex.model, differential_times=dt)
+        hdd.relocate(start, ex.inventory, ex.model, differential_times=dt).catalog
     )
     n = int((origins["program"] == "hypodd").sum())
     errors = _location_errors(origins, ex.truth)

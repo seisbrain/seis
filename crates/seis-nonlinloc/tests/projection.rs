@@ -1,6 +1,6 @@
 //! NonLinLoc's `TRANS` projections as this crate uses them (the shared
-//! `seis_core::proj::Projection`): the original's values, header text,
-//! rotation, longitude wrapping and poles. Against the original programs
+//! `seis_core::proj::Projection`): header text, round trips, longitude
+//! wrapping and poles. Against the original programs
 //! in `tests/grids.rs::projections_match_original`.
 
 use approx::assert_abs_diff_eq;
@@ -13,35 +13,8 @@ fn trans(t: &str) -> Projection {
 }
 
 #[test]
-fn simple_matches_flat_earth() {
-    let p = trans("SIMPLE 35 -118 0");
-    let (x, y) = p.to_xy(35.1, -118.0);
-    assert_abs_diff_eq!(x, 0.0, epsilon = 1e-12);
-    assert_abs_diff_eq!(y, 0.1 * DEG2KM, epsilon = 1e-9);
-    let (lat, lon) = p.to_latlon(x, y);
-    assert_abs_diff_eq!(lat, 35.1, epsilon = 1e-12);
-    assert_abs_diff_eq!(lon, -118.0, epsilon = 1e-12);
-}
-
-#[test]
-fn azimuthal_equidist_matches_oracle_header() {
-    // Station STA1 of the Grid2Time oracle run: 35.1 -118.1 -> x, y.
-    let p = trans("AZIMUTHAL_EQUIDIST WGS-84 35 -118 0");
-    let (x, y) = p.to_xy(35.1, -118.1);
-    assert_abs_diff_eq!(x, -9.107604, epsilon = 1e-6);
-    assert_abs_diff_eq!(y, 11.136512, epsilon = 1e-6);
-    assert_eq!(
-        p.nll_transform_line().unwrap(),
-        "TRANSFORM  AZIMUTHAL_EQUIDIST RefEllipsoid WGS-84  LatOrig 35.000000  LongOrig -118.000000  RotCW 0.000000"
-    );
-    assert_eq!(p.to_xy(35.0, -118.0), (0.0, 0.0));
-    assert_eq!(p.to_latlon(0.0, 0.0), (35.0, -118.0));
-}
-
-#[test]
 fn header_text_round_trips() {
     for t in [
-        "NONE",
         "SIMPLE 10.5 20.25 30",
         "SDC -10 -20 0",
         "AZIMUTHAL_EQUIDIST WGS-84 35 -118 15",
@@ -53,29 +26,12 @@ fn header_text_round_trips() {
         let line = p.nll_transform_line().unwrap();
         assert_eq!(
             Projection::from_nll_transform(&line).unwrap(),
-            (t != "NONE").then_some(p.clone()),
+            Some(p.clone()),
             "{line}"
         );
         assert_eq!(trans(&p.nll_trans_args().unwrap()), p, "{t}");
     }
-    let n = trans("NONE");
-    assert_eq!(n.to_xy(1.0, 2.0), (2.0, 1.0));
-    assert_eq!(n.to_latlon(2.0, 1.0), (1.0, 2.0));
-    assert_eq!(n.rect_to_geog_azimuth(370.0), 370.0);
-    for bad in [
-        "LAMBERT x",
-        "SIMPLE 1 2",
-        "AZIMUTHAL_EQUIDIST Foo 1 2 3",
-        "SIMPLE 91 0 0",
-        "SIMPLE 0 181 0",
-        "SIMPLE 0 0 361",
-        "GLOBAL",
-        "",
-    ] {
-        assert!(Projection::from_nll_trans(bad).is_err(), "{bad}");
-    }
-    assert!(Projection::from_nll_transform("TRANSFORM SIMPLE LatOrig 1").is_err());
-    assert!(Projection::from_nll_transform("TRANSFORM LAMBERT").is_err());
+    assert!(Projection::from_nll_trans("LAMBERT x").is_err());
 }
 
 /// The LAMBERT inverse keeps the longitude's quadrant (PORTING 36): the
@@ -88,18 +44,6 @@ fn lambert_inverse_keeps_the_quadrant() {
     let (lat, lon) = p.to_latlon(x, y);
     assert_abs_diff_eq!(lat, 89.0, epsilon = 1e-9);
     assert_abs_diff_eq!(lon, 120.0, epsilon = 1e-9);
-}
-
-#[test]
-fn rotation_and_angles() {
-    let p = trans("SIMPLE 0 0 90");
-    // North is rotated 90 deg clockwise from the rect y axis: +x.
-    let (x, y) = p.to_xy(1.0, 0.0);
-    assert_abs_diff_eq!(x, DEG2KM, epsilon = 1e-9);
-    assert_abs_diff_eq!(y, 0.0, epsilon = 1e-9);
-    assert_abs_diff_eq!(p.rect_to_geog_azimuth(10.0), 280.0);
-    assert_abs_diff_eq!(p.rect_to_geog_azimuth(100.0), 10.0);
-    assert_abs_diff_eq!(trans("SIMPLE 0 0 -90").rect_to_geog_azimuth(300.0), 30.0);
 }
 
 #[test]

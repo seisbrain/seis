@@ -2,9 +2,9 @@
 The API contract every catalog-taking program keeps (AGENTS.md, "Program
 API conventions"), checked once over a registry with a row per program:
 the result is of the input's kind, the input never changed (no ``inplace``),
-parameters checked before the catalog is read, unknown keywords, read-only
-``SETTINGS``, and docstrings that document exactly the
-parameters of their signatures.
+the results of a second run beside those of the first, parameters checked
+before the catalog is read, unknown keywords, read-only ``SETTINGS``, and
+docstrings that document exactly the parameters of their signatures.
 
 A new program that takes a catalog adds a row to :data:`PROGRAMS`; the
 docstrings of every program in ``docs/programs.toml`` are checked.
@@ -131,8 +131,12 @@ def _source_data():
     from seis import source
 
     ds = source_example(n_events=2, n_stations=6)
+    spectra = source.spectra(ds.catalog, ds.waveforms)
     return SimpleNamespace(
-        input=ds.catalog, inventory=ds.inventory, wa=source.wood_anderson(ds.waveforms)
+        input=ds.catalog,
+        inventory=ds.inventory,
+        wa=source.wood_anderson(ds.waveforms),
+        fits=source.fit_spectra(ds.catalog, ds.inventory, ds.model, spectra),
     )
 
 
@@ -454,6 +458,58 @@ def test_input_is_unchanged(prog, kind):
     assert result is not given
     _assert_equal_input(given, before)
     assert pickle.dumps(given) == pickled
+
+
+#: It takes no stations, which the other checks are about.
+SPECTRAL_MAGNITUDES = Program(
+    package="seis.source",
+    verb="spectral_magnitudes",
+    data=_source_data,
+    call=lambda f, x, d, **kw: f(x, d.fits, **kw),
+    bad=(dict(n_iqr=-1.0), "n_iqr"),
+    summary=magnitudes,
+)
+
+#: The table that a program adds to, by the numbers that are compared.
+ADDS_TO = {
+    origins: "origins",
+    mechanisms: "focal_mechanisms",
+    magnitudes: "magnitudes",
+}
+
+
+def _ids(tables: T.EventTables) -> dict[str, pd.Series]:
+    """The ids of the rows of each table that has any."""
+    return {
+        name: table["event_id" if name == "events" else "resource_id"]
+        for name, table in tables.as_dict().items()
+        if len(table)
+    }
+
+
+@pytest.mark.parametrize("kind", ["obspy", "tables"])
+@pytest.mark.parametrize("name", [*PROGRAMS, "spectra"])
+def test_a_second_run_adds_to_the_first(name, kind):
+    """A program run on its own result: no id is there twice, nothing of the
+    first run is lost, and an event has one preferred result. That is the newest
+    origin or focal mechanism, but a magnitude only of an event without one."""
+    prog = PROGRAMS.get(name, SPECTRAL_MAGNITUDES)
+    skip_unless_applies(prog, "input kinds")
+    result = prog.run(fresh(prog.data().input, kind))
+    first, second = T.to_tables(result), T.to_tables(prog.run(result))
+    before, after = _ids(first), _ids(second)
+    for table, ids in after.items():
+        assert ids.notna().all() and ids.is_unique, table
+    for table, ids in before.items():
+        assert ids.isin(after[table]).all(), table
+    adds_to = ADDS_TO[prog.summary]
+    rows = getattr(second, adds_to)
+    new = rows[~rows["resource_id"].isin(before[adds_to])]
+    best = rows[rows["preferred"] & rows["event_id"].isin(new["event_id"])]
+    assert len(new)
+    assert sorted(best["event_id"]) == sorted(new["event_id"].unique())
+    newest = best["resource_id"].isin(new["resource_id"])
+    assert not newest.any() if adds_to == "magnitudes" else newest.all()
 
 
 def test_a_model_may_have_density_and_quality_factors(prog):

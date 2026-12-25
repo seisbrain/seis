@@ -195,7 +195,7 @@ def test_unrelocated_and_unusable_events(dataset, dts):
     assert kinds[MissingStationWarning].endswith(": ZZ.NONE")
     assert kinds[DataSkippedWarning].startswith("1 event(s) not in the catalog")
     assert kinds[DataSkippedWarning].endswith(": smi:local/nowhere")
-    assert kinds[EventSkippedWarning].startswith("1 event(s) without a usable")
+    assert kinds[EventSkippedWarning].startswith("1 event(s) have no reference")
     assert kinds[EventSkippedWarning].endswith(": smi:local/empty")
     assert "1 with no usable differential times" in kinds[LocationFailedWarning]
     assert len(out[12].origins) == 1

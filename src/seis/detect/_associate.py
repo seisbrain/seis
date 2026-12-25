@@ -87,18 +87,12 @@ def associate(
     if not len(detections):
         what = "detections: there are none, so no event is added"
         _warn.warn(DataSkippedWarning, what)
-    origins, usable, _ = select.usable_origins(tables)
-    if len(detections) and not usable.any():
+    known = select._located_origins(tables).set_index("event_id")
+    if len(detections) and not len(known):
         raise ValueError(
             "catalog: no event has an origin with a time, position and depth: locate "
             "them first"
         )
-    _warn.warn_events(
-        EventSkippedWarning,
-        "have no reference origin with a time, position and depth",
-        origins["event_id"][~usable],
-    )
-    known = origins[usable].set_index("event_id")
     found = _with_origins(detections, known["time"], tables)
     stations = found["site"].nunique()
     if 0 < stations < min_stations:
@@ -118,7 +112,7 @@ def associate(
     time = first + pd.to_timedelta(events.median().to_numpy(), unit="s")
     time = time[events.size() >= min_stations].sort_values(kind="stable")
     # (an event is known by its time, also without a place)
-    times = origins["time"].dropna().sort_values()
+    times = select.reference_origins(tables)["time"].dropna().sort_values()
     earlier = times.searchsorted(time - width)
     time = time[earlier == times.searchsorted(time + width, "right")]
     # (numbered in order of time)

@@ -612,38 +612,6 @@ def catalog_differential_times(
     return dt_table(*links)
 
 
-def events_table(catalog) -> pd.DataFrame:
-    """
-    The starting locations of the relocation programs.
-
-    Parameters
-    ----------
-    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
-        Anything `seis.core.to_tables()` reads.
-
-    Returns
-    -------
-    pandas.DataFrame
-        One row per event, in catalog order: ``event_id`` (the tables'
-        event ids: an event's resource id, ``x#2`` for the second event
-        with id ``x``), ``time`` (``datetime64[ns]``), ``latitude``,
-        ``longitude`` and ``depth`` (m below sea level) of each event's
-        reference origin (the preferred one, else the last; NaN or NaT
-        without one).
-    """
-    ref = select.reference_origins(tables.to_tables(catalog, read_picks=False))
-    return pd.DataFrame(
-        {
-            "event_id": ref["event_id"].to_numpy(dtype=object),
-            "time": ref["time"].to_numpy("datetime64[ns]"),
-            **{
-                c: ref[c].to_numpy(np.float64)
-                for c in ("latitude", "longitude", "depth")
-            },
-        }
-    )
-
-
 def event_numbers(catalog) -> dict[str, int]:
     """
     1-based event numbers (catalog order) by event id of the tables: the
@@ -670,7 +638,6 @@ __all__ = [
     "dt_events",
     "dt_table",
     "event_numbers",
-    "events_table",
     "pick_pairs",
     "station_codes",
     "travel_time_differences",

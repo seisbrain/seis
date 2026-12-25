@@ -19,12 +19,11 @@ from seis.core._relative import (
     DT_REQUIRED,
     check_differential_times,
     dt_events,
-    events_table,
     travel_time_differences,
 )
 from seis.core._uncertainty import MAD_LEVEL
 from seis.core.geo import wrap_longitude
-from seis.core.select import PHASE_CODES
+from seis.core.select import PHASE_CODES, _located_origins
 from seis.core.stations import at_sea_level, first_channels
 from seis.core.times import epoch_seconds
 from seis.warnings import (
@@ -61,21 +60,12 @@ def _correlations(dts: pd.DataFrame, fill_cc: float | None) -> np.ndarray:
 
 def inputs(tables: T.EventTables, channels: pd.DataFrame, differential_times, fill_cc):
     """
-    The events with an origin (``event_id``, ``time``, ``latitude``,
-    ``longitude``, ``depth``), the channel-table row of each station used,
-    and the binding's arrays, whose event and station numbers are rows of
-    those two. Work on whole columns: memory in proportion to the number
-    of differential times.
+    The reference origins that have a time and a place, the channel-table row
+    of each station used, and the binding's arrays, whose event and station
+    numbers are rows of those two. Work on whole columns: memory in
+    proportion to the number of differential times.
     """
-    events = events_table(tables)
-    located = events["time"].notna() & np.isfinite(
-        events[["latitude", "longitude", "depth"]]
-    ).all(axis=1)
-    _warn.skip_events(
-        "without a usable origin (time, latitude, longitude and depth)",
-        events["event_id"][~located],
-    )
-    events = events[located].reset_index(drop=True)
+    events = _located_origins(tables)
     read = [*DT_REQUIRED, *DT_OPTIONAL]
     require_columns(differential_times, DT_REQUIRED, "differential times", read)
     dts = check_differential_times(differential_times.filter(read))

@@ -259,11 +259,13 @@ def test_which_window_is_not_known():
     assert [line.get_ydata()[0] for line in ax.lines] == [0, 1, 0, 1]
 
 
-def test_a_window_goes_over_that_of_its_event():
-    """Whatever the order, and one alone."""
+@pytest.mark.parametrize("ids", [["one", "two"], None])
+def test_a_window_goes_over_that_of_its_pick(ids):
+    """Whatever the order, one alone, and also of a picker's picks."""
     record = patch(pulse(100, 1.0, 400) + pulse(305, 1.0, 400), ["XX.A..HHZ"])
     at = picks(("XX", "A", "P", 10.0), ("XX", "A", "P", 30.0))
-    windows = wf.trim_to(record, at.assign(event_id=["one", "two"]), pre=1, post=2)
+    at = at.assign(event_id=ids) if ids else at.drop(columns="event_id")
+    windows = wf.trim_to(record, at, pre=1, post=2)
     ax = viz.records(windows, reference_time="reference_time")
     want = [line.get_xydata() for line in ax.lines]
     viz.records([windows[1], windows[0]], reference_time="reference_time", ax=ax)
@@ -271,6 +273,10 @@ def test_a_window_goes_over_that_of_its_event():
     for line, k in zip(ax.lines[2:], (1, 0, 1), strict=True):
         np.testing.assert_allclose(line.get_xydata(), want[k])
     assert names(ax) == ["XX.A..HHZ"] * 2
+    # at their times all are on one row
+    ax = viz.records(windows)
+    viz.records(windows[1], ax=ax)
+    assert names(ax) == ["XX.A..HHZ"]
 
 
 def test_two_calls_with_synthetics():
@@ -300,8 +306,8 @@ def test_a_cleared_neighbour():
     viz.records(patch(np.ones(101), ["XX.B..HHZ"]), ax=right)
     left.clear()
     viz.records(patch(np.ones(101), ["XX.C..HHZ"]), ax=left)
-    assert left.lines[0].get_ydata()[0] == 1.55 or left.lines[0].get_ydata()[0] == 2.55
-    assert set(names(left)) == {"XX.B..HHZ", "XX.C..HHZ"}
+    assert left.lines[0].get_ydata()[0] == -0.45
+    assert names(left) == ["XX.C..HHZ", "XX.B..HHZ"]
 
 
 def test_axes_that_share_their_rows():
@@ -397,7 +403,7 @@ def test_a_gap_in_a_curve():
 
 def test_a_mode_that_is_not_known():
     """Its curve is drawn too."""
-    ax = viz.dispersion(curves(mode=[0, 0, np.nan, np.nan]))
+    ax = viz.dispersion(curves(mode=["0", "0", None, None]))
     assert legend(ax) == ["Rayleigh group", "Rayleigh phase mode 0"]
 
 

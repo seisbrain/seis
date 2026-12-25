@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 import re
 from collections import Counter
@@ -90,13 +91,14 @@ def _heights(ax: Axes, names: list[str]) -> tuple[list[int], int]:
     for name, count in Counter(names).items():
         if name in left and len(left[name]) != count:
             raise ValueError(
-                f"ax: has {len(left[name])} row(s) of {name}, and the waveforms "
-                f"{count}: which belong together is not known; draw all of them, or "
-                "use other axes"
+                f"ax: has {len(left[name])} row(s) of {name.split()[0]}, and the "
+                f"waveforms {count}: which belong together is not known; draw all "
+                "of them, or use other axes"
             )
     heights = []
+    free = (height for height in itertools.count() if height not in there)
     for name in names:
-        height = left[name].pop(0) if name in left else max(there, default=-1) + 1
+        height = left[name].pop(0) if name in left else next(free)
         there[height] = name
         heights.append(height)
     from matplotlib import rcParams
@@ -108,7 +110,7 @@ def _heights(ax: Axes, names: list[str]) -> tuple[list[int], int]:
     size = 1.2 * font.get_size_in_points()
     bottom = max(there) + 1
     shown = sorted(there)[:: math.ceil(bottom * size / room)]
-    # (after the codes of a row's channel is its event)
+    # (after the codes of a row's channel is its zero)
     ax.set_yticks(shown, [there[height].split(" ")[0] for height in shown])
     ax.set_ylim(bottom - 0.4, -0.6)
     return heights, calls
@@ -230,8 +232,8 @@ def records(
         The name of these records in the legend.
     ax : matplotlib.axes.Axes, optional
         Where to draw; without it, a new figure. A second call on the same axes draws
-        over the rows of the same channels, or of the same ``event_id`` where windows
-        have one, in another colour and line style, and on a scale of its own.
+        over the rows of the same channels, and of the same ``reference_time`` where
+        each has its own, in another colour and line style and on a scale of its own.
     show : bool, default False
         Show the figure on the screen.
 
@@ -273,12 +275,8 @@ def records(
         after = np.asarray(ns, dtype=np.int64) - zeros[k]
         return after / 1e9 if name else after.view("M8[ns]")
 
-    # (a window of an event goes over that of the same event)
-    event = lanes.coordinate("event_id")
-    names = [
-        lanes.ids[k] if event[k] is None else f"{lanes.ids[k]} {event[k]}"
-        for k, *_ in rows
-    ]
+    # (what goes on one row has one zero too: the windows of different picks have not)
+    names = [f"{lanes.ids[k]} {zeros[k]}" for k, *_ in rows]
     holds = f"records in seconds after {name}" if name else _BY_DAY
     for one in ax.get_shared_x_axes().get_siblings(ax) if ax else []:
         there = vars(one).get("_seis_holds", holds)
@@ -470,7 +468,7 @@ def _draw_curves(ax: Axes, curves: pd.DataFrame, against, label, unit) -> None:
             [
                 str(wave).capitalize(),
                 str(velocity_type),
-                *(f"mode {m:g}" for m in mode if pd.notna(m)),
+                *(f"mode {float(m):g}" for m in mode if pd.notna(m)),
             ]
         )
         name = (

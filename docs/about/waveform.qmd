@@ -20,39 +20,9 @@ The equations below are those the Rust code computes. $\Delta t$ is the sample i
 
 ### Butterworth filters
 
-A filter of `pass_filter` of order $N$ (`corners`) starts from the analogue Butterworth low-pass prototype of unit cut-off, as SciPy's `iirfilter` designs it [@virtanen2020]:
+`pass_filter` designs its filters as SciPy's `iirfilter` does [@virtanen2020]: the analogue Butterworth low-pass prototype of order $N$ (`corners`) is moved to the corner frequencies, which are prewarped so that the digital filter has them where they are asked for, and the bilinear transform makes it digital. Band filters have order $2N$. A corner at or above the Nyquist frequency is refused.
 
-$$
-H_N(s) = \prod_{m=1}^{N} \frac{1}{s - p_m}, \qquad p_m = -\exp\left(\frac{i\pi\,(2m - N - 1)}{2N}\right), \qquad |H_N(i\Omega)|^2 = \frac{1}{1 + \Omega^{2N}},
-$$
-
-where $s$ is the Laplace variable, $p_m$ the poles (on the left half of the unit circle) and $\Omega$ the angular frequency relative to the cut-off.
-
-Each corner frequency is prewarped, so that the digital filter has its corner where it is asked for:
-
-$$
-\Omega_c = \frac{2}{\Delta t}\tan(\pi f_c \Delta t),
-$$
-
-where $f_c$ is the corner (Hz, below the Nyquist frequency $f_s/2$) and $\Omega_c$ the analogue corner (rad/s). The prototype becomes a low-pass by $s \to s/\Omega_c$, a high-pass by $s \to \Omega_c/s$, and a band-pass or band-stop between $f_1$ and $f_2$ by $s \to (s^2 + \Omega_0^2)/(B s)$ or $s \to B s/(s^2 + \Omega_0^2)$, with $\Omega_0 = \sqrt{\Omega_1 \Omega_2}$ and $B = \Omega_2 - \Omega_1$ (rad/s); band filters have order $2N$. The bilinear transform makes it digital:
-
-$$
-s = \frac{2}{\Delta t}\,\frac{z - 1}{z + 1},
-$$
-
-where $z$ is the variable of the z-transform (SciPy designs on frequencies relative to the Nyquist frequency, which gives the same filter). The poles and zeros are paired into second-order sections (SciPy's `zpk2sos`, nearest pairing), applied one after the other with zero initial state:
-
-$$
-y_k = b_0 x_k + b_1 x_{k-1} + b_2 x_{k-2} - a_1 y_{k-1} - a_2 y_{k-2},
-$$
-
-where $x_k$ and $y_k$ are a section's input and output samples and $b_0, b_1, b_2, a_1, a_2$ its coefficients. By default (`zerophase=True`) the sections run forwards over the record and then backwards, with both ends padded as SciPy's `sosfiltfilt` pads them, which cancels the phase and squares the magnitude:
-
-$$
-H_{\mathrm{zp}}(f) = |H(f)|^2,
-$$
-
-where $H(f)$ is the frequency response of the one-way filter: the order is doubled ($2N$, or $4N$ for band filters), and the response at each corner is $-6$ dB instead of $-3$ dB. A corner at or above the Nyquist frequency is refused.
+The poles and zeros are paired into second-order sections (SciPy's `zpk2sos`, nearest pairing), applied one after the other with zero initial state. By default (`zerophase=True`) the sections run forwards over the record and then backwards, with both ends padded as SciPy's `sosfiltfilt` pads them, which cancels the phase and squares the magnitude: the order is doubled ($2N$, or $4N$ for band filters), and the response at each corner is $-6$ dB instead of $-3$ dB.
 
 ### Rotation
 

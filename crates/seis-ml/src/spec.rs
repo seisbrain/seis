@@ -43,15 +43,6 @@ impl Stacking {
             )),
         }
     }
-
-    /// The name SeisBench uses.
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Avg => "avg",
-            Self::Max => "max",
-        }
-    }
 }
 
 /// ObsPy's ``bandpass`` (Butterworth, ``corners`` poles), applied to every
@@ -285,8 +276,7 @@ mod tests {
     #[test]
     fn stacking_names() {
         assert_eq!(Stacking::from_name("AVG").unwrap(), Stacking::Avg);
-        assert_eq!(Stacking::from_name("max").unwrap().name(), "max");
-        assert_eq!(Stacking::Avg.name(), "avg");
+        assert_eq!(Stacking::from_name("max").unwrap(), Stacking::Max);
         assert!(Stacking::from_name("mean").is_err());
     }
 

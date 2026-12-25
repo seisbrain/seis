@@ -69,13 +69,13 @@ impl TractNetwork {
 
     /// [`TractNetwork::from_onnx`] of a decoded model. A graph tract would
     /// run differently from the original is refused
-    /// ([`crate::template::check_supported`]).
+    /// (``template::check_supported``).
     pub fn from_proto(proto: &pb::ModelProto) -> Result<Self> {
         let graph = proto
             .graph
             .as_ref()
             .ok_or_else(|| MlError::graph("the model has no graph"))?;
-        crate::template::check_supported_proto(proto)?;
+        crate::template::check_supported(proto)?;
         let weights: std::collections::HashSet<&str> =
             graph.initializer.iter().map(|i| i.name.as_str()).collect();
         let inputs: Vec<&pb::ValueInfoProto> = graph

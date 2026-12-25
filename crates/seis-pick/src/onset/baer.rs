@@ -51,13 +51,6 @@ pub struct BaerPick {
     pub amplitude_ratio: f64,
 }
 
-impl BaerPick {
-    /// Impulsive onset (quality 0 or 1), ObsPy's leading ``I``.
-    pub fn impulsive(&self) -> bool {
-        self.quality <= 1
-    }
-}
-
 /// Quality class of an amplitude ratio (pk_mbaer.c's last character).
 fn quality(ratio: f64) -> u8 {
     match ratio {
@@ -251,7 +244,6 @@ mod tests {
         assert_eq!(pk.polarity, 1);
         // The noise amplitude includes the trigger sample, as pk_mbaer.c.
         assert!(pk.quality <= 4 && pk.amplitude_ratio > 1.0);
-        assert_eq!(pk.impulsive(), pk.quality <= 1);
         assert!(cf[2000] > 7.0 && cf[0] == 0.0);
         let pk = baer(&event(-1.0), 100.0, &params(), None).unwrap().unwrap();
         assert_eq!(pk.polarity, -1);

@@ -43,7 +43,7 @@ The weights of a template are filled by name from a state dict (`template::fill`
 
 - **PhaseNet** (`phasenet`) is SeisBench's `PhaseNet(in_channels=3, classes=3)`.
 - **EQTransformer** (`eqtransformer`) is `EQTransformer(lstm_blocks=3)`. Its LSTMs are ONNX `LSTM` nodes with sigmoid gates, as in `torch.nn.LSTM`.
-- **`eqtransformer_conservative`** is for the `original` weights (`original_compatible="conservative"`). SeisBench's `CustomLSTM` has hard-sigmoid gates. Each direction is an ONNX `Scan` whose body is that cell, in the cell's order of operations. An ONNX `LSTM` node cannot carry the hard sigmoid in tract, because tract ignores the `activations` attribute. `template::check_supported` refuses such a node. Tests: `template::tests::conservative_eqtransformer_uses_scan_with_hard_sigmoid` and `refuses_lstm_activations`.
+- **`eqtransformer_conservative`** is for the `original` weights (`original_compatible="conservative"`). SeisBench's `CustomLSTM` has hard-sigmoid gates. Each direction is an ONNX `Scan` whose body is that cell, in the cell's order of operations. An ONNX `LSTM` node cannot carry the hard sigmoid in tract, because tract ignores the `activations` attribute. `template::check_supported` refuses such a node. Test: `template::tests::refuses_lstm_activations`.
 - **`eqtransformer_nonconservative`** is the same `Scan` with sigmoid gates, for `original_nonconservative` (`lstm_blocks=2`).
 
 Tract differs from PyTorch by at most 5e-5 on these networks (`network::tests::templates_run_as_in_pytorch`), because float32 sums run in another order. onnxruntime differs from PyTorch by about as much (`templates/make_templates.py`).

@@ -58,7 +58,8 @@ def read_picks(picks) -> Rows:
         _warn.if_none(picks, "picks: there are none", PickSkippedWarning)
         return Rows("frame", picks)
     tables = T.to_tables(picks)
-    _warn.if_none(tables.picks, "picks: there are none", PickSkippedWarning)
+    if not len(tables.picks):
+        _warn.warn(PickSkippedWarning, "picks: the catalog has none")
     return Rows(T.object_kind(picks), tables.picks, tables)
 
 

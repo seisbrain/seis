@@ -112,11 +112,7 @@ def compute(
 
     vp, vs, density = float(velocity_p), float(velocity_s), float(density)
     q = math.inf
-    try:
-        model = LayeredModel(depth_min=0, vp=vp, vs=vs, density=density, qp=q, qs=q)
-    except ValueError as e:
-        text = str(e).replace("vp", "velocity_p").replace("vs", "velocity_s")
-        raise ValueError(text) from None
+    model = LayeredModel(depth_min=0, vp=vp, vs=vs, density=density, qp=q, qs=q)
     d = axis(distances, "distances")
     sd = axis(source_depths, "source_depths")
     rd = axis([0.0] if receiver_depths is None else receiver_depths, "receiver_depths")

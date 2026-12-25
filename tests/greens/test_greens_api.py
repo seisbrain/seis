@@ -680,7 +680,7 @@ def test_wholespace_options():
         )
     for change, message in (
         ({"velocity_s": 5500.0}, "bulk modulus"),
-        ({"velocity_p": 6.0}, r"^velocity_p: must be in m/s, got at most 6 \(km/s"),
+        ({"velocity_p": 6.0}, r"^vp: must be in m/s, got at most 6 \(km/s"),
         ({"density": 2.7}, "^density: must be in kg/m³, got at most 2.7"),
     ):
         with pytest.raises(ValueError, match=message):

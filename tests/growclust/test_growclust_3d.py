@@ -357,32 +357,6 @@ def test_nonlinloc_frames_are_accepted(tmp_path, data, transform, kind):
         assert 3 < shift.max() < 30, shift.max()
 
 
-def test_projection_pins():
-    """The shared projection reproduces GrowClust3D's PROJ frames: PROJ 9
-    through GrowClust3D's Proj.jl (see seis-core's projection tests), in
-    m (the km pins times 1000, to 1 um)."""
-    p = Projection.from_proj("tmerc", "WGS84", 39.665, -119.69, 0.0)
-    x, y = p.to_xy(np.array([38.1]), np.array([-118.2]))
-    assert x[0] == pytest.approx(130696.00657286443, abs=1e-6)
-    assert y[0] == pytest.approx(-172687.01954157729, abs=1e-6)
-    lat, lon = p.to_latlon(x, y)
-    assert (lat[0], lon[0]) == pytest.approx((38.1, -118.2), abs=1e-9)
-    utm = Projection.from_proj(
-        "tmerc", "WGS84", 36.0, -117.0, scale=0.9996, false_easting=500000.0
-    )
-    x, y = utm.to_xy(np.array([36.5, 35.4]), np.array([-117.5, -116.2]))
-    np.testing.assert_allclose(
-        x, [455222.2001952508, 572645.0758234498], atol=1e-6, rtol=0
-    )
-    np.testing.assert_allclose(
-        y, [55575.84742478494, -66251.6442119232], atol=1e-6, rtol=0
-    )
-    # Outside the transverse Mercator's domain, PROJ and the port give
-    # infinity (and relocation refuses such events).
-    x, _ = Projection.from_proj("tmerc", "WGS84", 0.0, 0.0).to_xy(0.0, [80.0, 85.0])
-    assert np.isfinite(x[0]) and np.isinf(x[1])
-
-
 def raw_args(n_events=3, n_stations=2):
     e = np.zeros(n_events)
     s = np.zeros(n_stations)

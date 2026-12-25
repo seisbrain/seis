@@ -479,6 +479,87 @@ fn distance_grids_match_growclust3d_jl() {
     compare(&rows, &out, "distance grids", false);
 }
 
+/// GrowClust3D's interpolator (`make_smtrace_table`: linear, `Line()` in
+/// distance, `flat` at the top in depth, `Line()` at the bottom) against
+/// `TravelTimeGrid::time` on a curved (distance, depth) field, at points
+/// inside, beyond every edge and far above the top. The points below
+/// the bottom are compared with `line`.
+#[test]
+fn flat_grids_match_interpolations_jl() {
+    let Some(julia) = julia() else { return };
+    let field = |d: f64, z: f64| (d * d + z * z + 1.0).sqrt() / 6.0 + 0.05 * d * z;
+    let (dists, depths) = ([0.0, 1.0, 2.0, 3.0, 4.0], [0.0, 0.5, 1.0, 1.5, 2.0]);
+    let a = Array3::from_shape_fn((1, 5, 5), |(_, i, j)| field(dists[i], depths[j]));
+    let grid = TravelTimeGrid {
+        values: GridValues::F64(a.view()),
+        kind: GridKind::Distance,
+        origin: [0.0, 0.0, 0.0],
+        spacing: [1.0, 1.0, 0.5],
+    };
+    let points = [
+        (2.3, 0.7),
+        (2.3, -0.4),
+        (2.3, -3.0),
+        (0.7, -1.7),
+        (3.6, -7.3),
+        (5.5, -0.8),
+        (0.2, 1.1),
+        (4.6, 2.9),
+        (3.1, 2.6),
+    ];
+    let mut tt = String::new();
+    for i in 0..5 {
+        let row: Vec<String> = (0..5).map(|j| format!("{:?}", a[[0, i, j]])).collect();
+        tt += &row.join(" ");
+        tt += "; ";
+    }
+    let pts: Vec<String> = points
+        .iter()
+        .map(|(d, z)| format!("({d:?}, {z:?})"))
+        .collect();
+    let script = format!(
+        "using GrowClust3D\n\
+         tt = [{tt}]\n\
+         for m in (\"flat\", \"line\")\n\
+           itp = make_smtrace_table(0.0:1.0:4.0, 0.0:0.5:2.0, tt, m)\n\
+           for (d, z) in [{}]\n\
+             println(m, \" \", repr(itp(d, z)))\n\
+           end\n\
+         end\n",
+        pts.join(", ")
+    );
+    let out = Command::new(&julia.0)
+        .arg(format!("--project={}", julia.1.display()))
+        .args(["--startup-file=no", "-e", &script])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let values: Vec<(String, f64)> = text
+        .lines()
+        .map(|l| {
+            let (m, v) = l.split_once(' ').unwrap();
+            (m.to_string(), v.parse().unwrap())
+        })
+        .collect();
+    assert_eq!(values.len(), 2 * points.len());
+    let julia_value =
+        |mode: &str, k: usize| values.iter().filter(|v| v.0 == mode).nth(k).unwrap().1;
+    for (k, &(d, z)) in points.iter().enumerate() {
+        let below_bottom = z > 2.0;
+        let expected = julia_value(if below_bottom { "line" } else { "flat" }, k);
+        let got = grid.time(d, 0.0, z, 0.0, 0.0).unwrap();
+        assert!(
+            (got - expected).abs() < 1e-12,
+            "at ({d}, {z}): {got} vs Julia {expected}"
+        );
+    }
+}
+
 /// Non-default GrowClust3D options on a harder case: `maxlink` 4 and
 /// `nbeststa` 6 (the driver's constants replaced), grids that start 1 km below the surface and end at x = 3 km,
 /// one cluster around 1.5 km depth (catalog depths down to -0.6 km, so the

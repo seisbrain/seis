@@ -318,12 +318,14 @@ mod tests {
     /// head waves overtake the direct ray only slightly, the traced time is
     /// never later than any head wave computed independently (time X/v_m
     /// plus h cos/v over both legs, where X reaches the critical distance),
-    /// and a refracted ray has the time of one of them.
+    /// and a refracted ray has the time of one of them. A ray
+    /// traced with the buffers of the ray before is the same.
     #[test]
     fn head_waves_are_never_missed() {
         let top = [0.0, 3.0, 8.0, 20.0, 31.0];
         let vp = [5.9, 6.1, 6.4, 6.6, 6.75];
         let m = LayeredModel::with_ratio(&top, &vp, 1.73).unwrap();
+        let mut scratch = RayScratch::default();
         let mut refracted = 0;
         for zs in [0.5, 2.0, 4.0, 7.9, 12.0, 25.0] {
             for k in 0..200 {
@@ -363,6 +365,8 @@ mod tests {
                     refracted += 1;
                     assert!(heads.iter().any(|&t| (t - ray.time).abs() <= tol));
                 }
+                let reused = m.ray_with(Phase::P, src, rcv, &mut scratch);
+                assert_eq!(reused, ray);
             }
         }
         assert!(refracted > 300, "{refracted}");

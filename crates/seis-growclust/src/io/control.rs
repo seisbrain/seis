@@ -440,6 +440,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!((d.boxwid, d.nit), (2.0, 10));
+        // Codes 1 and 3 both mean a model by depth, the only kind.
+        for code in [1, 3] {
+            let mut same = Config::default();
+            let text = format!("&growclust_params vzmodel_type = {code} /");
+            apply_namelist(&text, &mut same, "x").unwrap();
+            assert_eq!(same, Config::default());
+        }
         for bad in [
             "&other x=1 /",
             "&growclust_params nit = 3",
@@ -451,6 +458,7 @@ mod tests {
             "&growclust_params foo = 1 /",
             "&growclust_params irelonorm = 4 /",
             "&growclust_params vzmodel_type = 2 /",
+            "&growclust_params vzmodel_type = 4 /",
         ] {
             assert!(
                 apply_namelist(bad, &mut Config::default(), "x").is_err(),

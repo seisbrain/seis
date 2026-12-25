@@ -173,4 +173,43 @@ mod tests {
             }
         }
     }
+
+    /// Two 120-event clusters linked by all 14400 pairs, with the keys in
+    /// blocks by member of the smaller cluster: in reverse member order
+    /// (each member's pairs rank above all pairs of the members before it,
+    /// the case in which inserting into a sorted list shifts every
+    /// candidate found so far), in member order (the early exit reads one
+    /// entry of each member after the first), and with the worst block
+    /// first (the exit must use the best found so far, not the first
+    /// `max`).
+    #[test]
+    fn best_links_with_keys_in_blocks() {
+        let m = 120;
+        let tree: Vec<usize> = (0..2 * m).map(|e| e / m).collect();
+        let (mut ev1, mut ev2) = (Vec::new(), Vec::new());
+        for i in 0..m {
+            for j in 0..m {
+                ev1.push(i);
+                ev2.push(m + j);
+            }
+        }
+        let n = m * m;
+        let pairs = pair_data(ev1, ev2);
+        let members: Vec<usize> = (0..m).collect();
+        let mut out = Vec::new();
+        for order in ["reverse", "forward", "worst first"] {
+            let block = |i: usize| match order {
+                "reverse" => m - 1 - i,
+                "forward" => i,
+                _ => (i + m - 1) % m,
+            };
+            let keys: Vec<usize> = (0..n).map(|ip| block(ip / m) * m + ip % m).collect();
+            let lists = PairLists::new(2 * m, &pairs, (0..n).map(|ip| (keys[ip], ip)));
+            for max in [1, 10, 12, 1000, n, usize::MAX / 2 + 2, usize::MAX] {
+                lists.best_links(&members, &tree, &pairs, (0, 1), 0, max, &mut out);
+                let want = brute(&pairs, &keys, &tree, (0, 1), 0, max);
+                assert_eq!(out, want, "{order}, max {max}");
+            }
+        }
+    }
 }

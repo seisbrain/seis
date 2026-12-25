@@ -977,7 +977,11 @@ pub(crate) mod tests {
         let datum = d.run(&tables, &raised).unwrap();
         // the events sit 0.85 km deeper in the model
         assert_eq!((plain.datum_km, datum.datum_km), (0.0, 0.85));
-        assert_ne!(datum.events.rms, plain.events.rms);
+        // (the fifth event has no times, so no RMS)
+        for q in 0..4 {
+            let (a, b) = (datum.events.rms[q], plain.events.rms[q]);
+            assert!(a.is_finite() && b.is_finite() && a != b, "{q}: {a} {b}");
+        }
         assert_eq!(datum.events.depth[4], 6.0);
         assert!((datum.clusters.depth[2] - 6.0).abs() < 1e-12);
         assert_eq!(datum.events.cluster_size, plain.events.cluster_size);

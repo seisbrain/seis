@@ -2,6 +2,13 @@
 title: "Synthetic seismograms from Green's functions"
 ---
 
+```{python}
+#| echo: false
+import matplotlib.style
+
+matplotlib.style.use("data/seis.mplstyle")
+```
+
 `seis.greens` turns a store of Green's functions into synthetic seismograms for moment tensors and forces at stations. A store holds basis traces on a grid of source depth, receiver depth and distance; an engine computes it once, and `greens.seismograms` reads from it for any source and station. `greens.wholespace` is the exact solution in a homogeneous whole space, useful for tests and for short distances at depth; for a layered model, compute the store with [QSEIS](qseis.qmd) or [hspec96](hspec96.qmd). How a store is laid out is in [About Green's-function stores](../about/greens.qmd).
 
 ## Compute a store
@@ -63,23 +70,10 @@ The result is a `seis.Spool` with a patch per station, in their order, its chann
 **Seismograms are good up to the store's `frequency_max` and hold more above it**, so unfiltered peaks can be several times too large. Filter before you use amplitudes: `spool[0].pass_filter(time=(None, 5.0))`.
 
 ```{python}
-#| code-fold: true
-#| code-summary: "Plot the seismograms"
 #| fig-cap: "Velocity at two stations, each component at its own scale. P and S are the two pulses."
-import matplotlib.pyplot as plt
-import numpy as np
+from seis import viz
 
-origin = np.datetime64("2024-01-01T00:00:00")
-fig, axes = plt.subplots(3, 2, sharex=True, figsize=(8, 5), layout="constrained")
-for patch, column in zip(spool, axes.T, strict=True):
-    after = (patch.get_array("time") - origin) / np.timedelta64(1, "s")
-    for ax, samples, component in zip(column, patch.data, "ZNE", strict=True):
-        ax.plot(after, samples)
-        ax.set_ylabel(f"{component} (m/s)")
-for ax, station in zip(axes[0], stations["station"], strict=True):
-    ax.set_title(station)
-for ax in axes[-1]:
-    ax.set_xlabel("Time after the origin (s)")
+ax = viz.records(spool, reference_time="2024-01-01T00:00:00")
 ```
 
 `sources` is a `greens.source(...)` with a moment tensor or force, a catalog, event tables, or a list of them. An event has a moment tensor or else a nodal plane with Mw, placed and timed as the [Conventions](../about/conventions.qmd#greens-functions) say: an ISOLA or GCMT result at its centroid. The seismograms of all are summed into one record for each station: for one of each event, call it once for each. In a sum, the amplitudes of every source but the earliest are up to 5 % too small at a tenth of the store's sampling rate and 29 % at a quarter of it; with a `sampling_rate` four times the store's they are 2 % too small there. A force is `force=[east, north, up]` in N, constant or as a history sampled at `sampling_rate`. The source time function is `"step"` (the default), `"triangle"`, `"boxcar"` or `"brune"` with a `duration`, or a moment-rate array of unit area with its `sampling_rate`.
@@ -104,6 +98,8 @@ A source less than 8 km deep needs closer distances than that at low frequencies
 `greens.basis_seismograms` gives the seismograms of each moment-tensor element (and force component) for unit sources: the columns of the design matrix of a linear inversion. The result is a patch, and a source's seismograms are the sum over its elements. Give the source time function here: that of a `greens.source` that says where the source is isn't used.
 
 ```{python}
+import numpy as np
+
 basis = greens.basis_seismograms(
     store, (0.0, 0.0, 10000.0), stations, quantity="velocity",
     source_time_function="triangle", duration=1.0,

@@ -163,7 +163,7 @@ def test_records_without_picks():
         ax = viz.records(ONE, others)
     assert len(said) == 1
     assert not ax.collections
-    with pytest.warns(sw.PickSkippedWarning, match="^picks: the table has none$"):
+    with pytest.warns(sw.PickSkippedWarning, match="^picks: there are none$"):
         ax = viz.records(ONE, picks())
     assert len(ax.lines) == 2 and not ax.collections
 

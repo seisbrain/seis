@@ -86,7 +86,12 @@ class Given:
         self.spectra = source.spectra(ex.catalog, ex.waveforms)
         self.fits = source.fit_spectra(ex.catalog, ex.inventory, ex.model, self.spectra)
         self.curves = pd.DataFrame(
-            {"wave": ["love"], "velocity_type": "group", "period": 5.0, "velocity": 3e3}
+            {
+                "wave": "love",
+                "velocity_type": "group",
+                "period": [5.0, 9.0],
+                "velocity": 3e3,
+            }
         )
         if some:
             return

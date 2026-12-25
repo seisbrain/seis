@@ -282,7 +282,7 @@ PROGRAMS = {
         package="seis.locate",
         verb="invert_velocity_model",
         data=lambda: _catalog_data(n_events=3, seed=5, pick_noise=0.03),
-        call=lambda f, x, d, **kw: f(x, d.inventory, d.model, n_trials=2, **kw)[2],
+        call=lambda f, x, d, **kw: f(x, d.inventory, d.model, n_trials=2, **kw),
         bad=(dict(delay_uncertainty=-1.0), "delay_uncertainty"),
         summary=origins,
         skip={

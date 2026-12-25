@@ -727,7 +727,9 @@ def test_which_events_are_known(data, detections):
         both = pair.replace(origins=origins.assign(time=[origins["time"][0], known]))
         for ms, new in ((-1001, True), (-1000, False), (1000, False), (1001, True)):
             shift = pd.Timedelta(ms, "ms")
-            events = detect.associate(own.assign(time=own["time"] + shift), both).catalog
+            events = detect.associate(
+                own.assign(time=own["time"] + shift), both
+            ).catalog
             assert events.origins["time"][2:].tolist() == [known + shift] * new
     # The detections of two days, one after the other, are those of one scan, and
     # those of two sets of detectors go together.

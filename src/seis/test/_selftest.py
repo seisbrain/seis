@@ -779,9 +779,9 @@ def _check_velocity(data: _Data) -> str:
 
     ex = data.example
     start = ex.model.assign(vp=1.04 * ex.model["vp"], vs=0.96 * ex.model["vs"])
-    model, *_ = locate.invert_velocity_model(
+    model = locate.invert_velocity_model(
         ex.catalog, ex.inventory, start, n_trials=0
-    )
+    ).model
     _expect(
         (model["vp_resolution"] > 0.1).tolist() == [True, True, False, False],
         "the picks say something of other layers than the upper two",

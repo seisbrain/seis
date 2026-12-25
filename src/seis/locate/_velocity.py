@@ -33,12 +33,12 @@ PROGRAM = "velocity-model"
 class VelocityInversion(NamedTuple):
     """What `invert_velocity_model()` finds."""
 
+    #: The catalog with the new hypocentres.
+    catalog: Any
     #: The layers with the new velocities.
     model: pd.DataFrame
     #: A row for each station: its delays.
     delays: pd.DataFrame
-    #: The catalog with the new hypocentres.
-    located: Any
     #: A row for each pick used: its residual.
     fit: pd.DataFrame
 
@@ -93,6 +93,9 @@ def invert_velocity_model(
 
     Returns
     -------
+    catalog : Catalog or EventTables
+        The catalog, of the kind given, with the new hypocentres as preferred
+        origins, with their uncertainties and arrivals. Events left out keep theirs.
     model : pandas.DataFrame
         The layers of ``velocity_model`` with the new ``vp`` and ``vs`` (m/s),
         ready for every program that takes a velocity model, and more columns
@@ -113,9 +116,6 @@ def invert_velocity_model(
         NaN without picks of the phase. The delays of P average 0. The table is
         the ``delays=`` of `seis.locate.hypoinverse.locate()` and
         `seis.locate.nonlinloc.locate()`.
-    located : same type as ``catalog``
-        The catalog with the new hypocentres as preferred origins, with their
-        uncertainties and arrivals. Events left out keep theirs.
     fit : pandas.DataFrame
         A row per pick used: ``event_id``, ``pick_id``, ``network``,
         ``station``, ``phase``, epicentral ``distance`` (m), ``travel_time``,
@@ -205,7 +205,7 @@ def invert_velocity_model(
     delays = places[["network", "station"]].assign(**{n: out[n] for n in of})
     results, fit = _results(picks, places, events, out)
     located = T.output_results(catalog, tables, results)
-    return VelocityInversion(model, delays, located, fit)
+    return VelocityInversion(located, model, delays, fit)
 
 
 _LAYERS = ("depth", "vp", "vs", "vp_uncertainty", "vs_uncertainty")

@@ -90,9 +90,9 @@ truth
 
 | Result | What it holds |
 |---|---|
+| `catalog` | your catalog with new preferred origins and their uncertainties |
 | `model` | the layers, with how sure each velocity is; ready for every program that takes a velocity model |
 | `delays` | a row per station: `p_delay` and `s_delay` (s, positive where the waves are late), with their uncertainties |
-| `located` | the catalog with new preferred origins and their uncertainties |
 | `fit` | a row per pick: its residual, and the uncertainty that it was given |
 
 : {tbl-colwidths="[15,85]"}
@@ -101,7 +101,7 @@ truth
 The uncertainties, one standard deviation each, hold only if the tops of the layers are right and the earth is layered. In made-up earths whose tops were 500 m off, fewer than half of the velocities were within two uncertainties of the truth, and most runs gave no warning. [Run it again with other tops, and compare two halves of the earthquakes](#check), before you use a model.
 :::
 
-Locate the rest of your catalog with the first two. A delay belongs to its model, so use them together. Hypoinverse puts all stations of an event at [one height](hypoinverse.qmd#depth-datum): where theirs differ much, use [NonLinLoc](nonlinloc.qmd).
+Locate the rest of your catalog with the model and the delays. A delay belongs to its model, so use them together. Hypoinverse puts all stations of an event at [one height](hypoinverse.qmd#depth-datum): where theirs differ much, use [NonLinLoc](nonlinloc.qmd).
 
 ```{python}
 import seis.locate.hypoinverse as hypo
@@ -155,7 +155,7 @@ for move in (0.0, -1000.0, 1000.0):
     other = locate.invert_velocity_model(catalog, data.inventory, start.assign(depth=tops))
     runs[move] = {
         "vp": other.model["vp"].round().tolist(),
-        "median depth": other.located.origins.query("preferred")["depth"].median().round(),
+        "median depth": other.catalog.origins.query("preferred")["depth"].median().round(),
         "largest P delay": other.delays["p_delay"].abs().max().round(2),
         "p_time_uncertainty": round(other.model.attrs["p_time_uncertainty"], 3),
     }

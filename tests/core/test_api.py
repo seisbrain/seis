@@ -383,6 +383,14 @@ OPTIONS = {
     "zero_lag": "time from the first sample to zero lag (s)",
 }
 
+#: The ranges that a binding takes as one pair, and their options.
+PAIRS = {
+    "fc": ("fc_min", "fc_max"),
+    "lag_window": ("lag_min", "lag_max"),
+    "t_star": ("t_star_min", "t_star_max"),
+    "time_shift": ("time_shift_min", "time_shift_max"),
+}
+
 PACKAGES = sorted({name.rpartition(".")[0] for name in PROGRAMS})
 
 
@@ -399,7 +407,7 @@ def rusts(path: str) -> Defaults:
         return Defaults({})
     place, _, entry = defaults.partition(":")
     values = found(f"seis._seis.{place}")
-    ours = getattr(found(path), "compiled_names", {})
+    ours = PAIRS | getattr(found(path), "compiled_names", {})
     out = {}
     for name, value in (values[entry] if entry else values).items():
         if isinstance(option := ours.get(name, name), str):

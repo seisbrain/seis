@@ -11,7 +11,7 @@
 //! `X`, unwrapped across the band from its lowest bin (its principal
 //! value), grows as `2 pi f dt` for a delay `dt` of the
 //! current window: `dt` is the slope of a weighted least-squares line
-//! through the origin over the frequencies of `[freqmin, freqmax]`, with
+//! through the origin over the frequencies of `[frequency_min, frequency_max]`, with
 //! Clarke et al.'s weights `sqrt(c^2 / (1 - c^2) sqrt(|X|))` (coherence
 //! `c`, at most 0.99) and their error. dv/v is minus the slope of the
 //! delays against the windows' central lags, fitted by weighted least
@@ -54,9 +54,9 @@ pub struct Params {
     /// Step between windows (s); `None`: half the window length.
     pub window_step: Option<f64>,
     /// Low end of the band of the phase fit (Hz), required.
-    pub freqmin: Option<f64>,
+    pub frequency_min: Option<f64>,
     /// High end of the band (Hz), required.
-    pub freqmax: Option<f64>,
+    pub frequency_max: Option<f64>,
     /// Half width (frequencies) of the moving mean smoothing the spectra.
     pub smoothing_half_window: usize,
     /// Windows of a lower mean coherence in the band are not fitted.
@@ -76,8 +76,8 @@ impl Default for Params {
             side: Side::Both,
             window_length: None,
             window_step: None,
-            freqmin: None,
-            freqmax: None,
+            frequency_min: None,
+            frequency_max: None,
             smoothing_half_window: 5,
             min_coherence: 0.65,
             max_delay_error: 0.1,
@@ -91,7 +91,7 @@ impl Params {
     /// Checks the parameters on their own.
     pub fn validate(&self) -> Result<()> {
         lag_window(self.lag_window)?;
-        band(self.freqmin, self.freqmax)?;
+        band(self.frequency_min, self.frequency_max)?;
         window_seconds(self.window_length, self.window_step)?;
         if !(self.min_coherence.is_finite() && (0.0..=1.0).contains(&self.min_coherence)) {
             return Err(DvvError::invalid(format!(
@@ -310,15 +310,15 @@ impl Setup {
 /// [`DvvError::Invalid`] for invalid parameters or inputs (see
 /// [`Params::validate`] and [`Input`]): also a window longer than the lag
 /// window (or than a side of it), fewer than 2 frequencies of the padded
-/// windows in the band, or `freqmax` above the Nyquist frequency.
+/// windows in the band, or `frequency_max` above the Nyquist frequency.
 pub fn mwcs(input: &Input<'_>, params: &Params) -> Result<Output> {
     params.validate()?;
     let g = input.geometry(lag_window(params.lag_window)?, params.side)?;
-    let (fmin, fmax) = band(params.freqmin, params.freqmax)?;
+    let (fmin, fmax) = band(params.frequency_min, params.frequency_max)?;
     let fs = g.sampling_rate;
     if fmax > fs / 2.0 {
         return Err(DvvError::invalid(format!(
-            "freqmax ({fmax} Hz) is above the Nyquist frequency ({} Hz)",
+            "frequency_max ({fmax} Hz) is above the Nyquist frequency ({} Hz)",
             fs / 2.0
         )));
     }
@@ -436,12 +436,12 @@ fn setup(
         .collect();
     let (Some(&lo), Some(&hi)) = (in_band.first(), in_band.last()) else {
         return Err(DvvError::invalid(
-            "no frequency of the padded windows in [freqmin, freqmax]",
+            "no frequency of the padded windows in [frequency_min, frequency_max]",
         ));
     };
     if in_band.len() < 2 {
         return Err(DvvError::invalid(format!(
-            "[freqmin, freqmax] holds {} frequency of the padded windows; widen it or \
+            "[frequency_min, frequency_max] holds {} frequency of the padded windows; widen it or \
              lengthen window_length",
             in_band.len()
         )));
@@ -492,8 +492,8 @@ mod tests {
             side,
             window_length: Some(8.0),
             window_step: Some(2.0),
-            freqmin: Some(0.6),
-            freqmax: Some(2.6),
+            frequency_min: Some(0.6),
+            frequency_max: Some(2.6),
             ..Params::default()
         }
     }
@@ -550,8 +550,8 @@ mod tests {
         let mut p = params((10.0, 30.0), Side::Causal);
         p.window_length = Some(10.0);
         p.window_step = None;
-        p.freqmin = Some(4.0);
-        p.freqmax = Some(6.0);
+        p.frequency_min = Some(4.0);
+        p.frequency_max = Some(6.0);
         let out = mwcs(&inp, &p).unwrap();
         assert_eq!(out.status[0], 0);
         assert!(
@@ -660,7 +660,7 @@ mod tests {
         let run = |p: Params| mwcs(&inp, &p);
         assert!(
             run(Params {
-                freqmax: Some(11.0),
+                frequency_max: Some(11.0),
                 ..p.clone()
             })
             .is_err()
@@ -681,16 +681,16 @@ mod tests {
         );
         assert!(
             run(Params {
-                freqmin: Some(0.6),
-                freqmax: Some(0.61),
+                frequency_min: Some(0.6),
+                frequency_max: Some(0.61),
                 ..p.clone()
             })
             .is_err()
         );
         assert!(
             run(Params {
-                freqmin: Some(0.601),
-                freqmax: Some(0.62),
+                frequency_min: Some(0.601),
+                frequency_max: Some(0.62),
                 ..p.clone()
             })
             .is_err()

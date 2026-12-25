@@ -26,8 +26,8 @@ Tolerances, by method (the deviations are in ``crates/seis-dvv/PORTING.md``):
   left; seis's is symmetric), delay errors to 1e-3 relative, dv/v to
   1e-6. Except in windows where the two phase unwrappings differ by a
   cycle (SeisDvv unwraps from 0 Hz, seis across the band; neither is
-  always right): there the delays differ by between ``0.9 / freqmax`` and
-  ``1 / freqmin``; dv/v and its error are compared for the traces without
+  always right): there the delays differ by between ``0.9 / frequency_max`` and
+  ``1 / frequency_min``; dv/v and its error are compared for the traces without
   such windows. In windows of 40 samples (the "short" cases, six draws
   taken together) the extra tapered sample weighs more: some delays
   differ by more than 1e-5 s, and in at least 99 % of the windows that do
@@ -127,8 +127,8 @@ CASES = [
             dict(
                 lag_window=(2.0, 10.0),
                 side="both",
-                freqmin=1.0,
-                freqmax=7.0,
+                frequency_min=1.0,
+                frequency_max=7.0,
                 window_length=2.0,
                 window_step=0.5,
             ),
@@ -155,10 +155,10 @@ CASES = [
 #: three tests, a bug seis fixes; see PORTING.md) and WCC's search over
 #: every lag, as SeisDvv's.
 COMMON = {
-    "stretching": dict(freqmin=0.5, freqmax=2.0),
+    "stretching": dict(frequency_min=0.5, frequency_max=2.0),
     "mwcs": dict(
-        freqmin=0.5,
-        freqmax=2.0,
+        frequency_min=0.5,
+        frequency_max=2.0,
         min_coherence=0.0,
         max_delay_error=np.inf,
         max_dvv=np.inf,
@@ -252,13 +252,13 @@ def test_mwcs_matches_seisdvv(oracle, k):
     # SeisDvv unwraps the phase from 0 Hz, through the bins below the band,
     # where the traces are nearly silent; seis unwraps across the band only
     # (PORTING.md, difference 13). Where the two differ by a cycle, the
-    # delays differ by between 1 / freqmax and 1 / freqmin.
+    # delays differ by between 1 / frequency_max and 1 / frequency_min.
     difference = np.abs(ours["delay"] - theirs["delay"])
     same = difference <= 1e-5
     off = ~same
     assert same.mean() > 0.8
-    assert (difference[off] >= 0.9 / params["freqmax"]).all()
-    assert (difference[off] <= 1 / params["freqmin"]).all()
+    assert (difference[off] >= 0.9 / params["frequency_max"]).all()
+    assert (difference[off] <= 1 / params["frequency_min"]).all()
     np.testing.assert_allclose(
         ours["delay_error"][same], theirs["delay_error"][same], rtol=1e-3, atol=1e-7
     )
@@ -288,8 +288,8 @@ def test_mwcs_matches_seisdvv_in_short_windows(oracle):
     # also tip a near tie, an unwrapping step where the cross spectrum
     # nearly vanishes, so a few windows may fall outside those bounds (4
     # of 5,792 in 60 draws). Where the two phase unwrappings differ by a
-    # cycle (difference 13), the delays differ by between 1 / freqmax and
-    # 1 / freqmin, and either can be the closer to the truth. The windows
+    # cycle (difference 13), the delays differ by between 1 / frequency_max and
+    # 1 / frequency_min, and either can be the closer to the truth. The windows
     # of the six draws are taken together.
     difference, ours_error, theirs_error = [], [], []
     for k in filter(_short, _cases("mwcs")):
@@ -306,10 +306,10 @@ def test_mwcs_matches_seisdvv_in_short_windows(oracle):
     difference, ours_error, theirs_error = map(
         np.concatenate, (difference, ours_error, theirs_error)
     )
-    cycle = difference >= 0.9 / params["freqmax"]
+    cycle = difference >= 0.9 / params["frequency_max"]
     taper = ~cycle
     assert cycle.any() and taper.mean() > 0.8
-    assert (difference[cycle] <= 1 / params["freqmin"]).all()
+    assert (difference[cycle] <= 1 / params["frequency_min"]).all()
     assert difference[taper].max() > 1e-5
     ratio = difference[taper] / ours_error[taper]
     error = np.abs(ours_error[taper] / theirs_error[taper] - 1)
@@ -403,7 +403,7 @@ def test_stretching_matches_seisdvv(oracle, k):
     t_max = np.abs(lag[samples]).max()
     n_stretch = (
         params.get("n_stretch")
-        or 2 * math.ceil(4 * params["max_dvv"] * params["freqmax"] * t_max) + 1
+        or 2 * math.ceil(4 * params["max_dvv"] * params["frequency_max"] * t_max) + 1
     )
     step = 2 * params["max_dvv"] / (n_stretch - 1)
     # SeisDvv's error has the integral of t^2 from the smallest to the largest

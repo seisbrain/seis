@@ -19,9 +19,9 @@ from seis.core._relative import (
     check_differential_times,
     travel_time_differences,
 )
+from seis.core.earth import points
 from seis.core.select import PHASE_CODES
 from seis.core.tables import to_tables
-from seis.core.velocity import layer_nodes, old_form
 from seis.locate.growclust import io
 from seis.warnings import DataSkippedWarning
 
@@ -147,11 +147,9 @@ def test_layered_velocity_model_reads_back_exactly(tmp_path):
     divided by 1000 and multiplied back may differ by one unit in the last
     place (rtol 1e-15)."""
     model = make_synthetic(n_events=2, n_stations=3).model
-    depth, vp = layer_nodes(old_form(model), 60000.0, "P")
-    _, vs = layer_nodes(old_form(model), 60000.0, "S")
     lines = [
         f"{d / 1000} {p / 1000} {s / 1000}"
-        for d, p, s in zip(depth, vp, vs, strict=True)
+        for d, p, s in points(model, 0.0, 60000.0).to_numpy()
     ]
     path = write(tmp_path, "vzmodel.txt", "\n".join(lines) + "\n")
     back = read_vzmodel(path).to_layers().to_frame()

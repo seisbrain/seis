@@ -26,10 +26,9 @@ from seis._seis import growclust as _gc
 from shared import spy_arrays
 
 import seis.io as sio
-from seis import Spool
+from seis import LayeredModel, Spool
 from seis.core.grid import make_grid, station_label
 from seis.core.proj import Projection
-from seis.core.velocity import layered_model
 from seis.locate.growclust import relocate
 from seis.warnings import MissingStationWarning
 
@@ -74,7 +73,7 @@ def test_three_d_grids_beat_a_one_d_model(data):
             differential_times=data["dts"],
             grids=data["grids"],
         )
-    model = layered_model(depth=[0.0], vp=[VP], vs=[VP / VPVS])
+    model = LayeredModel(depth_min=0.0, vp=VP, vs=VP / VPVS)
     cat1, res1 = with_arrays(
         relocate,
         data["catalog"],

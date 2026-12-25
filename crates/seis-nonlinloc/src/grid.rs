@@ -78,7 +78,7 @@ impl<'a> TravelTimeGrid<'a> {
             )));
         }
         if let Some(a) = &self.angles
-            && a.shape() != Some(self.geometry.shape)
+            && a.shape() != self.geometry.shape
         {
             return Err(NllError::InvalidGrid("angle grid shape mismatch".into()));
         }

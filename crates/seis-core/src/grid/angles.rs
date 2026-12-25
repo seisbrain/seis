@@ -123,55 +123,25 @@ pub fn pack_split(
 }
 
 /// Take-off angles borrowed from the caller: packed NonLinLoc words (the
-/// `.angle.buf` layout, e.g. a memory-mapped file) or separate arrays.
+/// `.angle.buf` layout, e.g. a memory-mapped file).
 #[derive(Clone, Copy, Debug)]
 pub enum AngleValues<'a> {
     /// Packed words (see [`unpack`]).
     Packed(ArrayView3<'a, f32>),
-    /// Azimuth, dip (degrees) and quality arrays of equal shape.
-    Split {
-        /// Azimuth (see [`TakeOff::azimuth`]).
-        azimuth: ArrayView3<'a, f64>,
-        /// Dip (degrees).
-        dip: ArrayView3<'a, f64>,
-        /// Quality 0-10.
-        quality: ArrayView3<'a, i64>,
-    },
 }
 
 impl AngleValues<'_> {
-    /// Shape of the grid; `None` if the split arrays differ in shape.
-    pub fn shape(&self) -> Option<[usize; 3]> {
-        match self {
-            AngleValues::Packed(p) => Some(dim(p.dim())),
-            AngleValues::Split {
-                azimuth,
-                dip,
-                quality,
-            } => (azimuth.dim() == dip.dim() && dip.dim() == quality.dim())
-                .then(|| dim(azimuth.dim())),
-        }
+    /// Shape of the grid.
+    pub fn shape(&self) -> [usize; 3] {
+        let AngleValues::Packed(p) = self;
+        p.dim().into()
     }
 
     /// Angles at a node.
     pub fn get(&self, i: [usize; 3]) -> TakeOff {
-        match self {
-            AngleValues::Packed(p) => unpack(p[i]),
-            AngleValues::Split {
-                azimuth,
-                dip,
-                quality,
-            } => TakeOff {
-                azimuth: azimuth[i],
-                dip: dip[i],
-                quality: quality[i],
-            },
-        }
+        let AngleValues::Packed(p) = self;
+        unpack(p[i])
     }
-}
-
-fn dim(d: (usize, usize, usize)) -> [usize; 3] {
-    [d.0, d.1, d.2]
 }
 
 /// Pack angles into the NonLinLoc float word (`SetTakeOffAngles`): low
@@ -351,15 +321,10 @@ mod tests {
             quality: Array3<i64>,
         }
         impl G {
-            fn view(&self) -> AngleValues<'_> {
-                AngleValues::Split {
-                    azimuth: self.azimuth.view(),
-                    dip: self.dip.view(),
-                    quality: self.quality.view(),
-                }
-            }
-            fn get(&self, i: [usize; 3]) -> TakeOff {
-                self.view().get(i)
+            fn grid(&self) -> AngleGrid {
+                let (dip, quality) = (self.dip.view(), self.quality.view());
+                let packed = pack_split(self.azimuth.view(), dip, quality).unwrap();
+                AngleGrid { packed }
             }
         }
         let mut g = G {
@@ -369,41 +334,41 @@ mod tests {
         };
         g.azimuth[[1, 1, 1]] = 10.0;
         g.dip[[1, 1, 1]] = 100.0;
-        let a = interp_angles(&geo, &g.view(), [1.0, 1.0, 0.999_999], false).unwrap();
+        let a = interp_angles(&geo, &g.grid().view(), [1.0, 1.0, 0.999_999], false).unwrap();
         assert!(a.azimuth < 10.0 && a.azimuth > 9.9);
-        let a = interp_angles(&geo, &g.view(), [0.5, 0.5, 0.5], false).unwrap();
+        let a = interp_angles(&geo, &g.grid().view(), [0.5, 0.5, 0.5], false).unwrap();
         assert!((a.azimuth - 352.5).abs() < 1e-9);
         assert!((a.dip - 91.25).abs() < 1e-9);
         g.azimuth.fill(10.0);
         g.azimuth[[0, 0, 0]] = 350.0;
-        let a = interp_angles(&geo, &g.view(), [1.0, 1.0, 0.999_999_9], false).unwrap();
+        let a = interp_angles(&geo, &g.grid().view(), [1.0, 1.0, 0.999_999_9], false).unwrap();
         assert!((a.azimuth - 10.0).abs() < 1e-3);
-        let a = interp_angles(&geo, &g.view(), [0.001, 0.0, 0.0], false).unwrap();
+        let a = interp_angles(&geo, &g.grid().view(), [0.001, 0.0, 0.0], false).unwrap();
         assert!(a.azimuth > 350.0);
         // at node
         assert_eq!(
-            interp_angles(&geo, &g.view(), [0.0; 3], false)
+            interp_angles(&geo, &g.grid().view(), [0.0; 3], false)
                 .unwrap()
                 .azimuth,
             350.0
         );
         // low quality corner -> lowest corner returned
         g.quality[[1, 0, 0]] = 2;
-        let a = interp_angles(&geo, &g.view(), [0.5, 0.5, 0.5], false).unwrap();
-        assert_eq!(a, g.get([0, 0, 0]));
-        assert!(interp_angles(&geo, &g.view(), [3.0, 0.5, 0.5], false).is_none());
+        let a = interp_angles(&geo, &g.grid().view(), [0.5, 0.5, 0.5], false).unwrap();
+        assert_eq!(a, g.grid().get([0, 0, 0]));
+        assert!(interp_angles(&geo, &g.grid().view(), [3.0, 0.5, 0.5], false).is_none());
         // 2D flags
         g.quality.fill(10);
         g.azimuth.fill(1.0);
         g.azimuth[[0, 0, 0]] = -1.0;
         assert_eq!(
-            interp_angles(&geo, &g.view(), [0.5, 0.5, 0.5], true)
+            interp_angles(&geo, &g.grid().view(), [0.5, 0.5, 0.5], true)
                 .unwrap()
                 .azimuth,
             1.0
         );
         assert_eq!(
-            interp_angles(&geo, &g.view(), [0.01, 0.01, 0.01], true)
+            interp_angles(&geo, &g.grid().view(), [0.01, 0.01, 0.01], true)
                 .unwrap()
                 .azimuth,
             -1.0
@@ -411,24 +376,11 @@ mod tests {
         // the reference corner just east of north, the others west of it
         g.azimuth.fill(350.0);
         g.azimuth[[0, 0, 0]] = 10.0;
-        let a = interp_angles(&geo, &g.view(), [0.9, 0.9, 0.9], false).unwrap();
+        let a = interp_angles(&geo, &g.grid().view(), [0.9, 0.9, 0.9], false).unwrap();
         assert!(a.azimuth > 350.0 && a.azimuth < 351.0);
-        // packed words and split arrays agree; shapes
-        let packed = AngleGrid {
-            packed: Array3::from_shape_fn((2, 2, 2), |(i, j, k)| pack(g.get([i, j, k]))),
-        };
-        assert_eq!(packed.view().shape(), Some([2, 2, 2]));
-        assert_eq!(g.view().shape(), Some([2, 2, 2]));
+        let packed = g.grid();
+        assert_eq!(packed.view().shape(), [2, 2, 2]);
         assert_eq!(packed.view().get([0, 0, 0]), packed.get([0, 0, 0]));
-        let p = interp_angles(&geo, &packed.view(), [0.9, 0.9, 0.9], false).unwrap();
-        assert!((p.azimuth - a.azimuth).abs() < 0.1);
-        let short = Array3::zeros((1, 2, 2));
-        let mismatched = AngleValues::Split {
-            azimuth: g.azimuth.view(),
-            dip: g.dip.view(),
-            quality: short.view(),
-        };
-        assert_eq!(mismatched.shape(), None);
         assert_eq!(resolve_2d_azimuth(1.0, 30.0), 30.0);
         assert_eq!(resolve_2d_azimuth(-1.0, 30.0), 210.0);
         assert_eq!(resolve_2d_azimuth(400.0, 200.0), 20.0);

@@ -299,7 +299,7 @@ pub fn apply_namelist(text: &str, config: &mut Config, path: &str) -> Result<()>
             "nit" => {
                 let n = int("nit")?;
                 config.nit = usize::try_from(n)
-                    .map_err(|_| CheckError::value("nit", "must not be negative").got(n))?;
+                    .map_err(|_| CheckError::new("nit", "must not be negative").got(n))?;
             }
             "irelonorm" => config.norm = Norm::from_code(int("irelonorm")?)?,
             "tdifmax" => config.tdifmax = real("tdifmax")?,

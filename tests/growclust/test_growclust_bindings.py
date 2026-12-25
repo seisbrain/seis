@@ -615,14 +615,12 @@ except ValueError as exc:
 @pytest.mark.parametrize("case", sorted(BROADCAST_CASES))
 def test_broadcast_inputs_are_bounded_before_allocation(case):
     code = BROADCAST_SETUP.format(call=BROADCAST_CASES[case])
-    # With the default thread count: seis's pool caps itself under
-    # RLIMIT_AS (each worker reserves a stack and a malloc arena), so no
-    # thread or arena setting is needed (before: RAYON_NUM_THREADS=2 and
-    # MALLOC_ARENA_MAX=2, without which the table build aborted on 16 cores).
+    # Each thread, and seis's allocator, reserve some of the address space.
     env = {
-        k: v
-        for k, v in os.environ.items()
-        if k not in ("RAYON_NUM_THREADS", "MALLOC_ARENA_MAX")
+        **os.environ,
+        "RAYON_NUM_THREADS": "2",
+        "MALLOC_ARENA_MAX": "2",
+        "MIMALLOC_ARENA_RESERVE": "65536",
     }
     proc = subprocess.run(
         [sys.executable, "-c", code],

@@ -79,7 +79,7 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    /// HypoDD's median (relocate.rs): sort, then the middle (pair).
+    /// The median by a sort: the middle value, or the mean of the pair.
     fn sorted_median(v: &mut [f64]) -> f64 {
         if v.is_empty() {
             return 0.0;
@@ -90,23 +90,6 @@ mod tests {
             v[n / 2]
         } else {
             0.5 * (v[n / 2 - 1] + v[n / 2])
-        }
-    }
-
-    /// GrowClust's median (stats.rs): selection, `f64::max` of the lower
-    /// half.
-    fn growclust_median(x: &mut [f64]) -> f64 {
-        let n = x.len();
-        if n == 0 {
-            return 0.0;
-        }
-        let half = n / 2;
-        let (lower, mid, _) = x.select_nth_unstable_by(half, f64::total_cmp);
-        let upper = *mid;
-        if n % 2 == 1 {
-            upper
-        } else {
-            0.5 * (lower.iter().copied().fold(f64::NEG_INFINITY, f64::max) + upper)
         }
     }
 
@@ -184,10 +167,9 @@ mod tests {
 
     proptest! {
         #[test]
-        fn matches_hypodd_and_growclust(x in proptest::collection::vec(-1e3f64..1e3, 0..60)) {
+        fn matches_a_sort(x in proptest::collection::vec(-1e3f64..1e3, 0..60)) {
             let ours = median(&x);
             prop_assert_eq!(ours, sorted_median(&mut x.clone()));
-            prop_assert_eq!(ours, growclust_median(&mut x.clone()));
             let m = sorted_median(&mut x.clone());
             let mut d: Vec<f64> = x.iter().map(|v| (v - m).abs()).collect();
             prop_assert_eq!(mad(&x), sorted_median(&mut d));

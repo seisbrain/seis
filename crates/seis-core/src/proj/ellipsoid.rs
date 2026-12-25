@@ -43,8 +43,6 @@ pub enum EllipsoidId {
     Nll(&'static str),
     /// A PROJ name ([`PROJ_ELLIPSOIDS`]).
     Proj(&'static str),
-    /// Given by radius and flattening.
-    Custom,
 }
 
 /// A reference ellipsoid: equatorial radius (m) and flattening, with where
@@ -102,33 +100,18 @@ impl Ellipsoid {
         })
     }
 
-    /// An ellipsoid of radius `a` (m, within [1, 1e9]) and flattening `f`
-    /// (within [0, 0.5)).
-    pub fn custom(a: f64, f: f64) -> Result<Self> {
-        let e = Ellipsoid {
-            a,
-            f,
-            id: EllipsoidId::Custom,
-        };
-        e.validate()?;
-        Ok(e)
-    }
-
-    /// The name in its table, if any.
-    pub fn name(&self) -> Option<&'static str> {
+    /// The name in its table.
+    pub fn name(&self) -> &'static str {
         match self.id {
-            EllipsoidId::Nll(n) | EllipsoidId::Proj(n) => Some(n),
-            EllipsoidId::Custom => None,
+            EllipsoidId::Nll(n) | EllipsoidId::Proj(n) => n,
         }
     }
 
-    /// The table of the name: `"nonlinloc"`, `"proj"` or None for a custom
-    /// ellipsoid.
-    pub fn table(&self) -> Option<&'static str> {
+    /// The table of the name: `"nonlinloc"` or `"proj"`.
+    pub fn table(&self) -> &'static str {
         match self.id {
-            EllipsoidId::Nll(_) => Some("nonlinloc"),
-            EllipsoidId::Proj(_) => Some("proj"),
-            EllipsoidId::Custom => None,
+            EllipsoidId::Nll(_) => "nonlinloc",
+            EllipsoidId::Proj(_) => "proj",
         }
     }
 

@@ -397,7 +397,7 @@ fn a_scan_that_would_not_end_is_refused() {
     let one = ndarray::arr0(1.0);
     let huge = one.broadcast((1_000_000, 100_000)).unwrap();
     let error = local_slopes(huge, &PARAMS).unwrap_err();
-    assert_eq!(error.kind, Kind::TooLarge);
+    assert!(error.rule.starts_with("must be at most"), "{error}");
 }
 
 #[test]

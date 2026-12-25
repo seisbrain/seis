@@ -505,7 +505,7 @@ impl Region {
         let touches = |i: usize| (i + 2..(n + i - 1).min(n)).any(|j| touch(side(i), side(j)));
         if (0..n).any(touches) {
             let rule = "must not have sides that cross or touch";
-            return Err(CheckError::value("region", rule));
+            return Err(CheckError::new("region", rule));
         }
         let (mut twice, mut area, mut outline) = (0.0, 0.0, Vec::new());
         for (i, &(lat, lon)) in corners.iter().enumerate() {
@@ -564,7 +564,7 @@ impl Region {
                 return Ok((latitude, geo::wrap_dlon(longitude)));
             }
         }
-        Err(CheckError::value("region", "must have an area"))
+        Err(CheckError::new("region", "must have an area"))
     }
 
     /// The part of the aftershocks around a place that are inside and at most
@@ -696,7 +696,7 @@ impl<'a> Problem<'a> {
         let large: Vec<usize> = (0..e.len()).filter(|&i| e.magnitude[i] >= least).collect();
         if large.is_empty() {
             let rule = "must not be above all magnitudes";
-            let error = CheckError::value("completeness_magnitude", rule);
+            let error = CheckError::new("completeness_magnitude", rule);
             return Err(error.got(completeness_magnitude));
         }
         let start = finite("start", params.start.unwrap_or(e.time[0]))?;
@@ -714,7 +714,7 @@ impl<'a> Problem<'a> {
         if !place.iter().any(|p| region.contains(p.0, p.1)) {
             let rule = "must have events of the completeness magnitude or larger in it \
                 (a corner is a latitude, then a longitude)";
-            return Err(CheckError::value("region", rule).got("none"));
+            return Err(CheckError::new("region", rule).got("none"));
         }
         let explained: Vec<f64> = targets.iter().map(|&k| magnitude[k]).collect();
         let b_value = b_value(&explained, completeness_magnitude, &bins)?;
@@ -1191,7 +1191,7 @@ pub fn simulate(
         n += 1;
         if n > MAX_EVENTS {
             let rule = format!("must give at most {MAX_EVENTS} events in this time");
-            return Err(CheckError::value("parameters", rule));
+            return Err(CheckError::new("parameters", rule));
         }
         Ok(())
     };

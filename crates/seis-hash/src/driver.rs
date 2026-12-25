@@ -13,9 +13,7 @@ use crate::search::{
 use crate::table::TakeoffTable;
 use ndarray::{Array1, Array2, ArrayView1};
 use rayon::prelude::*;
-use seis_check::{
-    CheckError, Kind, check_offsets, finite, nonnegative, require, require_len, within,
-};
+use seis_check::{CheckError, check_offsets, finite, nonnegative, require, require_len, within};
 use seis_core::rng::Rng;
 
 /// Largest accepted number of trial rays of one event (``n_trials`` times
@@ -546,7 +544,7 @@ fn check_input(
         let rule = format!(
             "must give at most {MAX_TRIAL_RAYS} rays for an event of {largest} observations"
         );
-        let e = CheckError::new(Kind::TooLarge, "n_trials", rule);
+        let e = CheckError::new("n_trials", rule);
         return Err(e.got(p.n_trials).into());
     }
     Ok(ranges)
@@ -589,7 +587,7 @@ pub fn focal_mechanisms(
             "must give at most {MAX_OUTPUT_ROWS} rows of acceptable mechanisms for the \
              {candidates} events"
         );
-        let e = CheckError::new(Kind::TooLarge, "max_output", rule);
+        let e = CheckError::new("max_output", rule);
         return Err(e.got(params.max_output).into());
     }
     let results: Vec<EventResult> = ranges
@@ -1595,7 +1593,7 @@ mod tests {
         let err = focal_mechanisms(&obs, &ev, &rays, &params()).unwrap_err();
         assert!(matches!(
             err,
-            HashError::Check(e) if e.kind == Kind::TooLarge
+            HashError::Check(e) if e.name == "the number of events"
         ));
         // Acceptable-mechanism rows: events times max_output (at most the
         // grid size) is checked before the search.

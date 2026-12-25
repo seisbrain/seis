@@ -7,7 +7,7 @@ use crate::grid::RotationGrid;
 pub(crate) use crate::kernel::{amplitude_fits, polarity_fits};
 use ndarray::{ArrayView1, ArrayView2};
 use rayon::prelude::*;
-use seis_check::{CheckError, Kind, all_finite, check_size, finite, require_len};
+use seis_check::{CheckError, all_finite, check_size, finite, require_len};
 use seis_core::geom::{Vec3, ray_vector};
 use seis_core::rng::Rng;
 
@@ -49,7 +49,7 @@ fn trial_rays(
     require_len("azimuth columns", azimuth.ncols(), n_obs)?;
     if takeoff.dim() != azimuth.dim() {
         let rule = format!("must have the shape of azimuth {:?}", azimuth.dim());
-        let e = CheckError::new(Kind::Length, "takeoff", rule);
+        let e = CheckError::new("takeoff", rule);
         return Err(e.got(format!("{:?}", takeoff.dim())).into());
     }
     if azimuth.nrows() == 0 {

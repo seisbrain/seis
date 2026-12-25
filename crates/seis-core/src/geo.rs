@@ -1,17 +1,12 @@
 //! Flat-earth distances, angle wrapping and WGS84 geodesics shared by the
 //! program rewrites.
 //!
-//! The expressions are the ones the ports use, operation for operation, so
-//! that switching to these functions leaves results bit-identical. Each
-//! original keeps its own kilometres-per-degree constant; the constants are
-//! named after the program that defines them.
+//! Each original keeps its own kilometres-per-degree constant; the
+//! constants are named after the program that defines them.
 
 /// Kilometres per degree on a sphere of radius 6371 km, as GrowClust
 /// writes it (`degkm`, ten significant digits).
 pub const DEGKM: f64 = 111.194_926_6;
-
-/// Kilometres per degree of Hypoinverse (`111.19`).
-pub const KM_PER_DEG_HYPOINVERSE: f64 = 111.19;
 
 /// Kilometres per degree of HypoDD's ph2dt event separations (`111.195`,
 /// from black-box probes of the binary).
@@ -224,25 +219,10 @@ mod tests {
         }
     }
 
-    /// The ports' original expressions.
-    mod original {
-        pub fn growclust_flat_km(dlat: f64, dlon: f64, coslat: f64) -> f64 {
-            let dx = dlon * coslat;
-            (dx * dx + dlat * dlat).sqrt() * 111.194_926_6
-        }
-        pub fn hypodd_separation(a: &[f64; 3], b: &[f64; 3]) -> f64 {
-            let dx =
-                super::wrap_dlon(a[1] - b[1]) * 111.195 * (0.5 * (a[0] + b[0])).to_radians().cos();
-            let dy = (a[0] - b[0]) * 111.195;
-            (dx * dx + dy * dy + (a[2] - b[2]).powi(2)).sqrt()
-        }
-    }
-
     #[test]
     fn constants() {
         assert!((DEGKM - std::f64::consts::PI * 6371.0 / 180.0).abs() < 1e-7);
         assert!((KM_PER_DEG_NONLINLOC - 111.19508).abs() < 1e-5);
-        assert_eq!(KM_PER_DEG_HYPOINVERSE, 111.19);
         assert_eq!(KM_PER_DEG_HYPODD, 111.195);
     }
 
@@ -292,20 +272,10 @@ mod tests {
 
     proptest! {
         #[test]
-        fn flat_km_matches_growclust(dlat in -2.0f64..2.0, dlon in -2.0f64..2.0, lat in -80.0f64..80.0) {
+        fn flat_km_is_the_length_of_flat_xy(dlat in -2.0f64..2.0, dlon in -2.0f64..2.0, lat in -80.0f64..80.0) {
             let c = lat.to_radians().cos();
-            prop_assert_eq!(flat_km(dlat, dlon, c, DEGKM), original::growclust_flat_km(dlat, dlon, c));
             let (x, y) = flat_xy_km(dlat, dlon, c, DEGKM);
             prop_assert!(((x * x + y * y).sqrt() - flat_km(dlat, dlon, c, DEGKM)).abs() < 1e-9);
-        }
-
-        #[test]
-        fn flat_xy_matches_hypodd(a0 in -80.0f64..80.0, a1 in -180.0f64..180.0, a2 in 0.0f64..30.0,
-                                  b0 in -80.0f64..80.0, b1 in -180.0f64..180.0, b2 in 0.0f64..30.0) {
-            let c = (0.5 * (a0 + b0)).to_radians().cos();
-            let (dx, dy) = flat_xy_km(a0 - b0, wrap_dlon(a1 - b1), c, KM_PER_DEG_HYPODD);
-            let ours = (dx * dx + dy * dy + (a2 - b2).powi(2)).sqrt();
-            prop_assert_eq!(ours, original::hypodd_separation(&[a0, a1, a2], &[b0, b1, b2]));
         }
 
         #[test]

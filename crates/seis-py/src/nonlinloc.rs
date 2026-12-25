@@ -339,8 +339,8 @@ fn transform_line(projection: Option<&PyProjection>) -> PyResult<String> {
     };
     p.inner.nll_transform_line().ok_or_else(|| {
         value_error(format!(
-            "projection {} cannot be written in a NonLinLoc header (PROJ or custom \
-             ellipsoid, aeqd or merc, or an origin outside NonLinLoc's ranges)",
+            "projection {} cannot be written in a NonLinLoc header (PROJ ellipsoid, \
+             aeqd or merc, or an origin outside NonLinLoc's ranges)",
             p.inner
         ))
     })

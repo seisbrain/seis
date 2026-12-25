@@ -10,6 +10,7 @@ use ndarray::Array3;
 use super::{
     FloatType, GridData, GridError, GridHeader, GridValues, MAX_GRID_NODES, Result, check_alloc,
 };
+use crate::text::write_temporary;
 
 /// `root` with `ext` appended (`root.hdr`, `root.buf`, ...).
 pub fn with_ext(root: &Path, ext: &str) -> PathBuf {
@@ -81,8 +82,9 @@ pub fn write_values(
 }
 
 /// Write `root.hdr` and `root.buf` in the header's float type, streaming
-/// the values (no copy of the grid), and replace the two files as a pair
-/// ([`replace_files`]): a failed write leaves the old pair.
+/// the values (no copy of the grid). Each file is written beside its place
+/// and then renamed over it, `root.buf` first: a write that fails leaves
+/// the old pair.
 pub fn write_grid(root: &Path, header: &GridHeader, data: &GridValues) -> Result<()> {
     if data.shape() != header.geometry.shape {
         return Err(GridError::InvalidGrid(format!(
@@ -98,95 +100,34 @@ pub fn write_grid(root: &Path, header: &GridHeader, data: &GridValues) -> Result
         Ok(t) => t,
         Err(e) => {
             let _ = std::fs::remove_file(&tmp_buf);
-            return Err(e);
+            return Err(e.into());
         }
     };
     Ok(replace_files(&[(buf, tmp_buf), (hdr, tmp_hdr)])?)
 }
 
-/// Size (bytes) of the buffer that [`write_grid`] writes values through,
-/// the only memory it needs beyond the grid.
-pub const WRITE_BUFFER: usize = crate::text::WRITE_BUFFER;
-
-/// Write `bytes` to a new file next to `path` and rename it over `path`,
-/// so maps of the old file (e.g. the grid being written) stay valid
-/// ([`crate::text::replace_file`]).
-pub fn replace_file(path: &Path, bytes: &[u8]) -> Result<()> {
-    Ok(crate::text::replace_file(path, bytes)?)
-}
-
-/// [`replace_file`] with the contents written by `write` through a
-/// [`WRITE_BUFFER`]-byte buffer.
-pub fn replace_file_with(
-    path: &Path,
-    write: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()>,
-) -> Result<()> {
-    Ok(crate::text::replace_file_with(path, write)?)
-}
-
-/// Write a new file next to `path` through a [`WRITE_BUFFER`]-byte buffer
-/// and return its name; nothing is left behind on an error.
-pub fn write_temporary(
-    path: &Path,
-    write: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()>,
-) -> Result<PathBuf> {
-    Ok(crate::text::write_temporary(path, write)?)
-}
-
-/// Put the written temporaries of `(path, temporary)` pairs in place as a
-/// group: move the old files aside, rename the temporaries over the paths,
-/// then delete the old files. On a failure (a path that is a directory
-/// fails before anything moves) the old files are put back, as far as
-/// they can be, and the temporaries removed; the first error is returned.
-/// `std::fs::rename` and `remove_file` fall back to POSIX semantics on
-/// Windows, so a memory-mapped old file is replaced and its maps stay
-/// valid, as on Linux and macOS. Not guarded: a crash between the renames
-/// (the old files stay under temporary names) and concurrent writers to
-/// the same paths, whose files can mix.
-pub fn replace_files(files: &[(PathBuf, PathBuf)]) -> std::io::Result<()> {
-    let mut aside = Vec::new();
-    let mut placed = Vec::new();
-    let mut step = || -> std::io::Result<()> {
-        for (path, _) in files {
-            if path.is_dir() {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::IsADirectory,
-                    format!("{} is a directory", path.display()),
-                ));
-            }
-        }
-        for (path, _) in files {
-            if path.exists() {
-                let old = crate::text::temporary_name(path, "old");
-                std::fs::rename(path, &old)?;
-                aside.push((path, old));
-            }
-        }
-        for (path, tmp) in files {
-            std::fs::rename(tmp, path)?;
-            placed.push(path);
-        }
-        Ok(())
+/// Rename the written temporaries of `(path, temporary)` pairs over their
+/// paths, one after the other. A path that is a directory fails before any
+/// is renamed. If a rename fails, the temporaries that are left are removed
+/// and the files already in place stay. `std::fs::rename` falls back to
+/// POSIX semantics on Windows, so a memory-mapped old file is replaced and
+/// its maps stay valid, as on Linux and macOS.
+fn replace_files(files: &[(PathBuf, PathBuf)]) -> std::io::Result<()> {
+    let renamed = match files.iter().find(|(path, _)| path.is_dir()) {
+        Some((path, _)) => Err(std::io::Error::new(
+            std::io::ErrorKind::IsADirectory,
+            format!("{} is a directory", path.display()),
+        )),
+        None => files
+            .iter()
+            .try_for_each(|(path, tmp)| std::fs::rename(tmp, path)),
     };
-    if let Err(e) = step() {
-        // best effort: the first error is the one returned
-        for path in &placed {
-            let _ = std::fs::remove_file(path);
-        }
-        for (path, old) in &aside {
-            let _ = std::fs::rename(old, path);
-        }
+    if renamed.is_err() {
         for (_, tmp) in files {
             let _ = std::fs::remove_file(tmp);
         }
-        return Err(e);
     }
-    // The new files are in place; an old file whose delete is refused
-    // stays under its temporary name rather than failing the write.
-    for (_, old) in &aside {
-        let _ = std::fs::remove_file(old);
-    }
-    Ok(())
+    renamed
 }
 
 /// A read-only memory map of a whole file. The file is closed once mapped,
@@ -297,22 +238,13 @@ mod tests {
         let e = MappedFile::open(&dir.join("e.buf")).unwrap();
         assert!(e.values::<f32>(0).unwrap().is_empty());
         assert!(MappedFile::open(&dir.join("missing")).is_err());
-        // replacing a mapped file keeps the map; failures leave no temp file
-        replace_file(&path, &[0u8; 8]).unwrap();
-        assert_eq!(m.values::<f32>(3).unwrap(), &vals);
-        assert_eq!(std::fs::read(&path).unwrap(), [0u8; 8]);
-        assert!(replace_file(&dir.join("no/such/dir"), &[1]).is_err());
-        assert!(replace_file(&dir, &[1]).is_err());
-        let failing = replace_file_with(&dir.join("f.buf"), |_| Err(std::io::Error::other("x")));
-        assert!(matches!(failing, Err(GridError::Io(_))));
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A group replacement that fails part way puts the old files back and
-    /// leaves nothing else; one that succeeds deletes the old files.
+    /// Files are replaced one after the other, and a replacement that
+    /// fails leaves no temporary file.
     #[test]
-    fn failed_group_replacement_restores_the_old_files() {
+    fn a_failed_replacement_leaves_no_temporary_file() {
         let dir = tmp("group");
         let (a, b) = (dir.join("g.buf"), dir.join("g.hdr"));
         std::fs::write(&a, b"old a").unwrap();
@@ -322,7 +254,7 @@ mod tests {
         // first new file is in place
         let missing = dir.join("never-written");
         assert!(replace_files(&[(a.clone(), ta), (b.clone(), missing)]).is_err());
-        assert_eq!(std::fs::read(&a).unwrap(), b"old a");
+        assert_eq!(std::fs::read(&a).unwrap(), b"new a");
         assert_eq!(std::fs::read(&b).unwrap(), b"old b");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         let ta = write_temporary(&a, |w| w.write_all(b"new a")).unwrap();
@@ -416,13 +348,8 @@ mod tests {
         let a = Array3::from_shape_vec((1, 1, 3), words.to_vec()).unwrap();
         let bytes = encode(&GridValues::F32(a.view()), FloatType::Float);
         let back = decode(&bytes, [1, 1, 3], FloatType::Float).unwrap();
-        let back = back.view();
-        let bits: Vec<u32> = back
-            .as_slice_f32()
-            .unwrap()
-            .iter()
-            .map(|v| v.to_bits())
-            .collect();
+        let GridData::F32(back) = back else { panic!() };
+        let bits: Vec<u32> = back.iter().map(|v| v.to_bits()).collect();
         assert_eq!(bits, words.map(f32::to_bits));
         assert!(decode(&[], [100000, 100000, 100000], FloatType::Double).is_err());
         assert!(decode(&[0, 0, 0], [1, 1, 1], FloatType::Float).is_err());

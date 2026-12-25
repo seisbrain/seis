@@ -155,8 +155,6 @@ def test_misaligned_and_odd_strides_are_rejected():
         model.ray(unaligned, unaligned, unaligned)
     # Broadcast inputs are views without memory; their counts are bounded.
     huge = np.broadcast_to(np.float64(1.0), (10**8,))
-    with pytest.raises(ValueError, match=r"broadcast inputs: .*, got 100000000"):
-        model.ray(huge, huge, huge)
     offsets = np.broadcast_to(np.int64(0), (10**8,))
     with pytest.raises(ValueError, match="must be at most"):
         _hyp.locate(

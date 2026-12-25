@@ -30,7 +30,7 @@ pub enum HashError {
 impl HashError {
     /// The parameter `name` breaks `rule`.
     pub(crate) fn param(name: &str, rule: impl Into<String>) -> Self {
-        CheckError::value(name, rule).into()
+        CheckError::new(name, rule).into()
     }
 }
 
@@ -54,7 +54,7 @@ pub(crate) fn check_sp_observations(
     match polarity.iter().zip(log_sp_ratio).position(missing) {
         Some(i) => {
             let rule = "must be finite where the polarity is 0";
-            let e = CheckError::value("log_sp_ratio", rule);
+            let e = CheckError::new("log_sp_ratio", rule);
             Err(e.at(i).got(log_sp_ratio[i]))
         }
         None => Ok(()),

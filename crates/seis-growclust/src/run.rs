@@ -833,7 +833,6 @@ fn bootstrap_stats(mut b: Bootstrap, ev: &mut RelocatedEvents) -> Bootstrap {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use seis_check::Kind;
 
     /// Four events in two pairs plus one isolated event, eight stations,
     /// exact differential times from `tables`.
@@ -1347,7 +1346,7 @@ pub(crate) mod tests {
         x.time.pop();
         assert!(matches!(
             x.run(&tables, &cfg),
-            Err(GrowClustError::Check(e)) if e.kind == Kind::Length
+            Err(GrowClustError::Check(e)) if e.rule.starts_with("must have length")
         ));
         let mut x = Data::new(&tables, 6.0);
         x.ev2[0] = 9;
@@ -1377,7 +1376,7 @@ pub(crate) mod tests {
         }
         let err = x.run(&tables, &many).unwrap_err();
         assert!(
-            matches!(&err, GrowClustError::Check(e) if e.kind == Kind::TooLarge),
+            matches!(&err, GrowClustError::Check(e) if e.rule.starts_with("must be at most")),
             "{err}"
         );
     }

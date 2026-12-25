@@ -414,7 +414,7 @@ pub fn nearest_neighbors(events: &Events, params: &Params) -> Result<Neighbors> 
             let logs = found().filter(|&eta| eta > 0.0).map(f64::log10).collect();
             let rule = "cannot be found, as the distances do not fall into two groups: give one";
             let fit =
-                boundary(logs, MAX_STEPS).ok_or_else(|| CheckError::value("threshold", rule))?;
+                boundary(logs, MAX_STEPS).ok_or_else(|| CheckError::new("threshold", rule))?;
             (exp10(fit.at), fit.doubt)
         }
     };

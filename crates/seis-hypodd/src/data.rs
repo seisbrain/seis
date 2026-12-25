@@ -196,7 +196,7 @@ impl EventsRef<'_> {
         let mut ids: Vec<(i64, usize)> = self.id.iter().copied().zip(0..).collect();
         ids.sort_unstable();
         if let Some(w) = ids.windows(2).find(|w| w[0].0 == w[1].0) {
-            let e = CheckError::value("events.id", "must be unique");
+            let e = CheckError::new("events.id", "must be unique");
             return Err(e.at(w[1].1).got(w[0].0).into());
         }
         Ok(())
@@ -338,7 +338,7 @@ impl StationsRef<'_> {
             return Ok(e);
         }
         let rule = "must be finite for a station that the data use (0 for sea level)";
-        Err(CheckError::value("stations.elevation", rule)
+        Err(CheckError::new("stations.elevation", rule)
             .at(k)
             .got(e)
             .into())
@@ -754,7 +754,6 @@ impl CrossDt {
 mod tests {
     use super::*;
     use crate::error::Error;
-    use seis_check::Kind;
 
     fn events() -> Events {
         let mut e = Events::default();
@@ -787,7 +786,7 @@ mod tests {
         let (f, i) = (ArrayView1::from(&f[..]), ArrayView1::from(&i[..]));
         let fb = |n: usize| f.broadcast(n).unwrap();
         let ib = |n: usize| i.broadcast(n).unwrap();
-        let limit = |r: Result<()>| matches!(r, Err(Error::Check(e)) if e.kind == Kind::TooLarge);
+        let limit = |r: Result<()>| matches!(r, Err(Error::Check(e)) if e.rule.starts_with("must be at most"));
         let n = MAX_EVENTS + 1;
         let ev = EventsRef {
             id: ib(n),
@@ -845,7 +844,7 @@ mod tests {
         };
         assert!(matches!(
             ok.validate(1, 1),
-            Err(Error::Check(e)) if e.kind == Kind::Length
+            Err(Error::Check(e)) if e.rule.starts_with("must have length")
         ));
     }
 
@@ -914,7 +913,7 @@ mod tests {
         assert!(!p.is_empty() && !p.view().is_empty());
         assert!(matches!(
             p.view().validate(2, 1),
-            Err(Error::Check(e)) if e.kind == Kind::Index
+            Err(Error::Check(e)) if e.name == "picks.station"
         ));
         p.event[0] = -1;
         assert!(p.view().validate(2, 2).is_err());

@@ -100,12 +100,12 @@ pub type Result<T> = std::result::Result<T, GrowClustError>;
 impl GrowClustError {
     /// The parameter `name` breaks `rule`.
     pub(crate) fn param(name: &str, rule: impl Into<String>) -> Self {
-        CheckError::value(name, rule).into()
+        CheckError::new(name, rule).into()
     }
 
     /// The entry `index` of the array `name` breaks `rule`.
     pub(crate) fn input(name: &str, index: usize, rule: impl Into<String>) -> Self {
-        CheckError::value(name, rule).at(index).into()
+        CheckError::new(name, rule).at(index).into()
     }
 
     pub(crate) fn parse(path: &str, line: usize, reason: impl Into<String>) -> Self {

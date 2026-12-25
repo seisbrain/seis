@@ -26,9 +26,7 @@ use seis_response::plan::{Options, Output};
 use seis_response::spectrum::{Diagnostics, spectrum};
 use seis_response::units::{Motion, Unit};
 
-use crate::common::{
-    MAX_ROWS, Strings, array_arg, detach_if, limit, parallel, slice, value_error, view,
-};
+use crate::common::{MAX_ROWS, Strings, array_arg, detach_if, parallel, slice, value_error, view};
 
 fn column<'py, T: numpy::Element>(
     d: &Bound<'py, PyDict>,
@@ -103,8 +101,7 @@ fn parse_responses(d: &Bound<'_, PyDict>) -> PyResult<Vec<Response>> {
     floats!(sensitivity, sensitivity_frequency; n);
     borrow!(polynomial: f64);
     borrow!(polynomial_offsets: i64);
-    let len = limit("the length of polynomial", polynomial.len(), MAX_ROWS)?;
-    offsets("polynomial_offsets", polynomial_offsets, len)?;
+    offsets("polynomial_offsets", polynomial_offsets, polynomial.len())?;
     check_len("polynomial_offsets", polynomial_offsets.len(), n + 1)?;
     borrow!(sequence: i64);
     check_len("sequence", sequence.len(), n_stages)?;
@@ -127,13 +124,7 @@ fn parse_responses(d: &Bound<'_, PyDict>) -> PyResult<Vec<Response>> {
                 view(&$values, stringify!($values))?,
                 view(&$offs, stringify!($offs))?,
             );
-            // (each stage's values are copied)
-            let len = limit(
-                concat!("the length of ", stringify!($values)),
-                $values.len(),
-                MAX_ROWS,
-            )?;
-            offsets(stringify!($offs), $offs, len)?;
+            offsets(stringify!($offs), $offs, $values.len())?;
             check_len(stringify!($offs), $offs.len(), n_stages + 1)?;
         };
     }
@@ -274,7 +265,7 @@ fn response_spectrum<'py>(
     let freq = array_arg::<f64, Ix1>(frequencies, "frequencies")?;
     let fv = view(&freq, "frequencies")?;
     let grid = Grid::from_frequencies(slice(fv, "frequencies")?);
-    let par = parallel(py, fv.len())?;
+    let par = parallel(fv.len())?;
     let (values, diagnostics) = detach_if(py, par, || spectrum(&parsed[0], &grid, &opts, par))?
         .map_err(|e| PyValueError::new_err(format!("{name}: {e}")))?;
     let out = PyDict::new(py);
@@ -453,7 +444,7 @@ impl PyRemoval {
             }
         }
         let count = data.iter().fold(0, |n: usize, x| n.saturating_add(x.len()));
-        let par = parallel(py, count)?;
+        let par = parallel(count)?;
         let shared = self.removal.shared();
         let one = |(i, x): (usize, &SamplesView<'_>)| {
             let mut x = x.to_f64();

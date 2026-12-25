@@ -174,9 +174,9 @@ impl Projection {
     }
 
     /// The form NonLinLoc can express, if any: the kind's TRANS keyword and
-    /// NonLinLoc ellipsoid name (None for PROJ or custom ellipsoids,
-    /// `aeqd`, `merc`, origins outside NonLinLoc's ranges, or a false
-    /// easting that is not a whole number of metres).
+    /// NonLinLoc ellipsoid name (None for PROJ ellipsoids, `aeqd`, `merc`,
+    /// origins outside NonLinLoc's ranges, or a false easting that is not a
+    /// whole number of metres).
     fn nll_form(&self) -> Option<(&'static str, Option<&'static str>)> {
         let in_range = (-90.0..=90.0).contains(&self.lat0)
             && (-180.0..=180.0).contains(&self.lon0)
@@ -332,12 +332,6 @@ impl Projection {
                 parse_err("projection", text)
             };
         }
-        if ell.is_none() && kind.uses_ellipsoid() {
-            ell = Some(Ellipsoid::custom(
-                take(&mut vals, "a")?,
-                take(&mut vals, "f")?,
-            )?);
-        }
         let (lat0, lon0, rot) = (
             take(&mut vals, "lat0")?,
             take(&mut vals, "lon0")?,
@@ -362,7 +356,7 @@ impl Projection {
 
 impl fmt::Display for Projection {
     /// The lossless text form: the kind name ([`ProjectionKind::name`]),
-    /// the ellipsoid (`nonlinloc:<name>`, `proj:<name>` or `a=<m> f=<f>`),
+    /// the ellipsoid (`nonlinloc:<name>` or `proj:<name>`),
     /// `lat0=`, `lon0=`, `rotation=`, and `lat1=`, `lat2=` for `lcc` and
     /// `scale=`, `false_easting=` (km) for `tmerc`, with every number in
     /// Rust's shortest form that reads back exactly. `NONE` is `identity`.
@@ -374,11 +368,8 @@ impl fmt::Display for Projection {
         if let ProjectionKind::LambertConformalConic { lat1, lat2 } = self.kind {
             write!(f, " lat1={lat1} lat2={lat2}")?;
         }
-        match self.ellipsoid.map(|e| (e, e.id)) {
-            Some((_, EllipsoidId::Nll(n))) => write!(f, " nonlinloc:{n}")?,
-            Some((_, EllipsoidId::Proj(n))) => write!(f, " proj:{n}")?,
-            Some((e, EllipsoidId::Custom)) => write!(f, " a={} f={}", e.a, e.f)?,
-            None => {}
+        if let Some(e) = self.ellipsoid {
+            write!(f, " {}:{}", e.table(), e.name())?;
         }
         let (lat0, lon0, rotation) = (self.lat0, self.lon0, self.rotation);
         write!(f, " lat0={lat0} lon0={lon0} rotation={rotation}")?;

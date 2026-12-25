@@ -261,18 +261,8 @@ pub struct LsqrResult {
     pub stop: LsqrStop,
     /// Iterations used.
     pub iterations: usize,
-    /// Estimate of the Frobenius norm of [A; damp I].
-    pub anorm: f64,
     /// Estimate of the condition number of [A; damp I].
     pub acond: f64,
-    /// Norm of [b - A x; damp x].
-    pub rnorm: f64,
-    /// Norm of A^T (b - A x) - damp^2 x.
-    pub arnorm: f64,
-    /// Norm of x.
-    pub xnorm: f64,
-    /// Standard error estimates of the components of x.
-    pub se: Vec<f64>,
 }
 
 /// The products LSQR needs, fused with its vector updates.
@@ -338,9 +328,8 @@ impl LinearOperator for Csr<'_> {
 }
 
 /// Solve min ||A x - b||^2 + damp^2 ||x||^2 by LSQR (Paige & Saunders,
-/// 1982, ACM TOMS 8(1), 43-71 and 8(2), 195-209), with their estimates of
-/// the norms, the condition number and the standard errors, for a stored
-/// sparse matrix.
+/// 1982, ACM TOMS 8(1), 43-71 and 8(2), 195-209), with their estimate of
+/// the condition number, for a stored sparse matrix.
 pub fn lsqr(a: &SparseMatrix, b: &[f64], opts: &LsqrOptions) -> Result<LsqrResult> {
     lsqr_op(&Csr::new(a), b, opts)
 }
@@ -369,7 +358,6 @@ pub fn lsqr_op<A: LinearOperator>(a: &A, b: &[f64], opts: &LsqrOptions) -> Resul
         0.0
     };
     let mut x = vec![0.0; n];
-    let mut var = vec![0.0; n];
 
     let mut u = b.to_vec();
     let mut beta = par_norm(&u);
@@ -388,24 +376,17 @@ pub fn lsqr_op<A: LinearOperator>(a: &A, b: &[f64], opts: &LsqrOptions) -> Resul
     let mut rhobar = alpha;
     let mut phibar = beta;
     let bnorm = beta;
-    let (mut anorm, mut acond, mut ddnorm, mut res2, mut xnorm, mut xxnorm, mut z) =
-        (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    let (mut anorm, mut acond, mut ddnorm, mut res2, mut xxnorm, mut z) =
+        (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     let (mut cs2, mut sn2) = (-1.0, 0.0);
-    let mut rnorm = beta;
-    let mut arnorm = alpha * beta;
     let mut stop = LsqrStop::ZeroSolution;
     let mut itn = 0;
-    if arnorm == 0.0 {
+    if alpha * beta == 0.0 {
         return Ok(LsqrResult {
             x,
             stop,
             iterations: 0,
-            anorm,
             acond,
-            rnorm,
-            arnorm,
-            xnorm,
-            se: vec![0.0; n],
         });
     }
     while itn < iter_lim {
@@ -447,7 +428,6 @@ pub fn lsqr_op<A: LinearOperator>(a: &A, b: &[f64], opts: &LsqrOptions) -> Resul
             x[k] += t1 * w[k];
             w[k] = v[k] + t2 * w[k];
             dk2 += dk * dk;
-            var[k] += dk * dk;
         }
         ddnorm += dk2;
         // Estimate of ||x||.
@@ -455,7 +435,7 @@ pub fn lsqr_op<A: LinearOperator>(a: &A, b: &[f64], opts: &LsqrOptions) -> Resul
         let gambar = -cs2 * rho;
         let rhs = phi - delta * z;
         let zbar = rhs / gambar;
-        xnorm = (xxnorm + zbar * zbar).sqrt();
+        let xnorm = (xxnorm + zbar * zbar).sqrt();
         let gamma = (gambar * gambar + theta * theta).sqrt();
         cs2 = gambar / gamma;
         sn2 = theta / gamma;
@@ -465,8 +445,8 @@ pub fn lsqr_op<A: LinearOperator>(a: &A, b: &[f64], opts: &LsqrOptions) -> Resul
         acond = anorm * ddnorm.sqrt();
         let res1 = phibar * phibar;
         res2 += psi * psi;
-        rnorm = (res1 + res2).sqrt();
-        arnorm = alpha * tau.abs();
+        let rnorm = (res1 + res2).sqrt();
+        let arnorm = alpha * tau.abs();
         // Convergence tests.
         let test1 = rnorm / bnorm;
         let test2 = if anorm * rnorm > 0.0 {
@@ -498,27 +478,11 @@ pub fn lsqr_op<A: LinearOperator>(a: &A, b: &[f64], opts: &LsqrOptions) -> Resul
             break;
         }
     }
-    // Standard errors (Paige & Saunders): se_j = s sqrt(var_j) with
-    // s = rnorm / sqrt(dof).
-    let dof = if damp > 0.0 {
-        m as f64
-    } else if m > n {
-        (m - n) as f64
-    } else {
-        1.0
-    };
-    let s = rnorm / dof.sqrt();
-    let se = var.iter().map(|v| s * v.sqrt()).collect();
     Ok(LsqrResult {
         x,
         stop,
         iterations: itn,
-        anorm,
         acond,
-        rnorm,
-        arnorm,
-        xnorm,
-        se,
     })
 }
 

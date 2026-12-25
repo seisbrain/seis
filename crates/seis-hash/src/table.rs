@@ -128,13 +128,13 @@ impl TakeoffTable {
         all_finite("depth", depth)?;
         all_finite("velocity", velocity)?;
         if let Some(i) = velocity.iter().position(|&v| v <= 0.0) {
-            let e = CheckError::value("velocity", "must be positive").at(i);
+            let e = CheckError::new("velocity", "must be positive").at(i);
             return Err(e.got(in_m(velocity[i])).into());
         }
         let (depth, velocity) = (depth.to_vec(), velocity.to_vec());
         if let Some(i) = depth.windows(2).position(|w| w[1] < w[0]) {
             let rule = format!("must not decrease from {}", in_m(depth[i]));
-            let e = CheckError::value("depth", rule).at(i + 1);
+            let e = CheckError::new("depth", rule).at(i + 1);
             return Err(e.got(in_m(depth[i + 1])).into());
         }
         // HASH measures depth from the surface, the model's first depth.

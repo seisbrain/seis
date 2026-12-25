@@ -10,7 +10,7 @@ Sources used:
 
 - Waldhauser, F., and W. L. Ellsworth (2000). A double-difference earthquake location algorithm: method and application to the northern Hayward fault, California. BSSA 90(6), 1353-1368. This gives the method: equations 1-15, column scaling, the mean-shift constraint, damping, the SVD error estimate and biweight reweighting.
 - Waldhauser, F. (06/2012). User Guide to HypoDD Version 2.1b, extending USGS Open-File Report 01-113 (2001) (the user guide). This gives the file formats, the control parameters, the ph2dt selection rules, clustering, air quakes and the output columns.
-- Paige, C. C., and M. A. Saunders (1982). LSQR: an algorithm for sparse linear equations and sparse least squares. ACM TOMS 8(1), 43-71, and Algorithm 583, ACM TOMS 8(2), 195-209. The LSQR implementation and its standard errors follow these papers.
+- Paige, C. C., and M. A. Saunders (1982). LSQR: an algorithm for sparse linear equations and sparse least squares. ACM TOMS 8(1), 43-71, and Algorithm 583, ACM TOMS 8(2), 195-209. The LSQR implementation follows these papers.
 - Snyder, J. P. (1987). Map Projections: A Working Manual. USGS Professional Paper 1395. This gives the ellipsoidal polyconic projection.
 - The HypoDD example data: the inputs, plus the outputs and logs that ship with it (examples 1-4 and their READMEs).
 - The compiled `hypoDD` and `ph2dt` binaries in `$SEIS_BIN_DIR`, used only as black boxes: inputs in, outputs and logs compared.
@@ -30,7 +30,7 @@ Implemented:
   - Event handling: permanent removal of rejected data; removal of events that lose all their data; air quakes for IAQ 0 and 1.
 - **Solvers.**
   - SVD with four mean-shift constraint rows and least-squares errors. It is a parallel, thread-count-independent TSQR followed by the nalgebra SVD.
-  - Damped LSQR with the condition number estimate and Paige–Saunders standard errors.
+  - Damped LSQR with the condition number estimate.
 - **File formats.**
   - Readers and writers: phase.dat, station.dat (decimal degrees or degrees:minutes), event.dat, dt.ct, dt.cc, ph2dt.inp and hypoDD.inp (version 2).
   - Writers for hypoDD.loc, .reloc, .res and .sta, plus readers for them.

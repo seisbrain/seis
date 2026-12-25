@@ -160,7 +160,7 @@ Each item gives the original location, the reason, and the test that shows it. `
 2. **Null angles are NaN.**
     - Original: `AnglesNULL` (azimuth 400°, dip 200°, quality 0) at grid-edge nodes, which reach hyp files and NLLoc's take-off angles.
     - Reason: "no value" is NaN in the API: unpacked angle grids, interpolated take-off angles and located arrivals report NaN (quality 0) where the original reports the null angles. Packed grids and files keep the original words; packing NaN gives the null word.
-    - Tests: `angles::tests::split_round_trip`; `tests/nonlinloc/test_nonlinloc_grid.py::test_null_angles_are_nan`, `tests/oracle_tests/test_nonlinloc.py::test_grid_files_round_trip`.
+    - Tests: `angles::tests::gradient_of_linear_field`, `seis_core::grid::angles::tests::split_round_trip`; `tests/nonlinloc/test_nonlinloc_grid.py::test_null_angles_are_nan`, `tests/oracle_tests/test_nonlinloc.py::test_grid_files_round_trip`.
 3. **Per-station errors.**
    - Original: Grid2Time main loop (a failing source is reported and skipped).
    - Reason: a station outside the model grid, or with non-finite coordinates, fails alone with a typed error; the other stations' grids are returned. A station on the grid's edge is inside, as in the original (`IsPointInsideGrid`); one within 1e-9 cells beyond it is there by roundoff, as when metres become km, and is put on the edge (the original refuses it).

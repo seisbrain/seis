@@ -992,12 +992,29 @@ def test_iterations(dataset):
     assert table_["ct_fraction"].is_monotonic_decreasing
     last = table_.iloc[-1]
     assert condition_numbers(out) == {np.round(last["condition_number"])}
-    # The first iteration makes up most of the shifts, and SVD about holds the mean.
-    before, after = (table(c)["depth"] for c in (dataset.catalog, out))
-    moved = after - before
-    assert table_["depth_shift"][0] == pytest.approx(moved.abs().mean(), rel=0.3)
-    assert abs(moved.mean()) < last["centroid_shift"] + 1e-3 < 2.0
     assert last["rms_ct"] < table_["rms_ct"][0]
+
+
+def test_the_shifts_are_the_moves_of_the_events(dataset):
+    """Of one iteration: the mean sizes of the moves, each unlike the others, and
+    the largest of the mean moves, which LSQR does not hold at 0."""
+    one = PLAIN.assign(n_iterations=1, damping=1)
+    out, table_ = relocation(
+        dataset.catalog, dataset.inventory, dataset.model, solver="lsqr", schedule=one
+    )
+    before, after = map(table, (dataset.catalog, out))
+    where = ["latitude", "longitude", "depth"]
+    degree = 111195.0  # (m)
+    metres = [degree, degree * np.cos(np.radians(40.0)), 1.0]
+    change = (after[where] - before[where]).to_numpy() * metres
+    sizes = np.abs(change).mean(axis=0)
+    shifts = table_.loc[0, ["y_shift", "x_shift", "depth_shift"]].to_numpy(float)
+    # (a degree is not quite as long; the three differ by 2 % and more)
+    np.testing.assert_allclose(shifts, sizes, rtol=[4e-3, 4e-3, 1e-6])
+    seconds = (after["time"] - before["time"]).dt.total_seconds()
+    assert table_["time_shift"][0] == pytest.approx(seconds.abs().mean(), rel=1e-5)
+    furthest = np.abs(change.mean(axis=0)).max()
+    assert table_["centroid_shift"][0] == pytest.approx(furthest, rel=1e-6)
 
 
 def test_the_warning_says_how_far_the_others_moved():

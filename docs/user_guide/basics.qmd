@@ -5,7 +5,7 @@ title: "Key concepts"
 ::: {.callout-tip title="In short"}
 - **Units:** SI base units everywhere (m, s, m/s), angles in degrees; [Names and units](#names-and-units).
 - **Results:** no function changes its input, and an ObsPy catalog that seis returns is yours to change; [Results](#results).
-- **One function for a task,** which takes a catalog, of ObsPy or event tables, and gives the same kind back, or what it measured: a table, a number or a dict; [Events and picks](#events-and-picks).
+- **One function for a task,** which takes a catalog, of ObsPy or event tables, and gives the same kind back (as the `.catalog` of a location), or what it measured: a table, a number or a dict; [Events and picks](#events-and-picks).
 - **Imports:** one short alias per module, the same in every example; [Import aliases](#import-aliases).
 - **Files:** `seis.io` reads and writes data files; waveforms with `seis.spool`, inventories with `seis.read_inventory`; [Files and formats](io.qmd). To save a catalog, picks or waveforms: [three lines](io.qmd#save).
 :::
@@ -135,7 +135,7 @@ Every quantity is in SI base units (m, s, m/s, kg/m³, N·m, J, Pa, Hz), and nam
 
 ## Results
 
-A program that locates, relocates or finds mechanisms returns the kind it was given, whatever its options; what is measured (picks of waveforms, dv/v, statistics of a catalog) comes as a table, or as a number or a dict. No program changes its input: catalogs, event tables, DataFrames, arrays, velocity models and inventories stay as they were.
+The events that a program gives back, such as the `.catalog` of a location, are of the kind it was given, whatever its options; what is measured (picks of waveforms, dv/v, statistics of a catalog) comes as a table, or as a number or a dict. No program changes its input: catalogs, event tables, DataFrames, arrays, velocity models and inventories stay as they were.
 
 What is guaranteed, and what is not:
 

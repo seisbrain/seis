@@ -465,7 +465,7 @@ Since core round 5, core's `epoch_seconds` is exact, and moves about a quarter o
 
 Behaviour that changed:
 
-- **Inputs and outputs.** `locate` and the reference wrapper take ObsPy or obsplus pydantic catalogs or events, or event tables. They return the input's kind (no keyword changes the return type) and never change the input (the former `inplace=` was removed).
+- **Inputs and outputs.** `locate` and the reference wrapper take ObsPy or obsplus pydantic catalogs or events, or event tables. They return a catalog of the input's kind, `locate` as the `catalog` of its result (no keyword changes the return type) and never change the input (the former `inplace=` was removed).
   - Before, both took only ObsPy catalogs and returned a deep copy. Now results share unchanged objects with the input; deepcopy to edit them. Every output event is an event of its own with its own lists (an unlocated event equals its input event), and shares its picks, older origins and other objects with the input.
   - The settings, the weight thresholds and the models are checked before the catalog is read.
   - obsplus pydantic catalogs hold times to the microsecond, so their locations differ from those of the same ObsPy catalog by up to 0.5 microseconds of pick time.

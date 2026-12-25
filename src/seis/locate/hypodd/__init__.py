@@ -3,7 +3,7 @@ HypoDD (Waldhauser & Ellsworth, 2000): relocation of events relative to each oth
 from the double differences of their travel times, and ph2dt, its choice of
 differential times.
 
-`relocate()` takes a catalog and gives one back, with a table of its iterations;
+`relocate()` takes a catalog; its result has the new ``catalog`` and ``iterations``.
 `ph2dt_differential_times()` makes the times from its picks. `SCHEDULE` is the
 default ``schedule`` and `SETTINGS` has the names and defaults of the rarely used
 ``settings``.

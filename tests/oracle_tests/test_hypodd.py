@@ -1007,9 +1007,9 @@ class TestNumbering:
 
 
 def _iterations_match(iterations, log):
-    """Every value of hypoDD's own table of iterations, within a print unit
-    (1 %, ms or m) and, for the first shifts, of 1500 m, 0.05 % (single
-    precision; measured 1.12 m)."""
+    """HypoDD's own table of iterations: the counts, and the other values within a
+    print unit (1 %, ms or m), the shifts of the events 0.05 % more (single
+    precision; measured 1.12 m of the first, of 1500 m)."""
     lines = log.read_text(encoding="latin-1").splitlines()
     heads = [i for i, line in enumerate(lines) if line.split()[:2] == ["IT", "EV"]]
     kinds = [k for k in ("CT", "CC") if k in lines[heads[0]].split()]
@@ -1026,12 +1026,15 @@ def _iterations_match(iterations, log):
     assert (theirs["iteration"] == theirs["successful"]).all()
     theirs = theirs.drop(columns=["successful", "station"])
     theirs = theirs.loc[:, ~theirs.columns.str.startswith("change")]
-    assert len(theirs) == len(iterations) > 3
+    assert len(theirs) > 3 and set(iterations["cluster"]) == {1}
+    for name in ("iteration", "n_air_quakes"):
+        assert iterations[name].tolist() == theirs.pop(name).tolist()
     for name, values in theirs.items():
         unit = 1e2 if name.endswith("_fraction") else 1.0
         unit = 1e3 if name.startswith(("rms", "time")) else unit
         off = np.abs(iterations[name] * unit - values)
-        assert (off < 1.0 + 5e-4 * values).all(), name
+        part = 5e-4 if name in ("x_shift", "y_shift", "depth_shift") else 0.0
+        assert (off < 1.0 + part * values).all(), name
 
 
 @pytest.mark.parametrize(

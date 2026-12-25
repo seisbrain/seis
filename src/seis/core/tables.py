@@ -171,8 +171,9 @@ class EventTables:
     constructor normalizes and validates the frames it is given (missing
     tables are empty, missing columns take their missing value, dtypes are
     set, enumerations checked, links verified, bad events left out). The
-    location, relocation and focal-mechanism programs take it and return
-    it, and `seis.associate.octo.associate()` returns it; `to_catalog()` and
+    location, relocation and focal-mechanism programs take it and give it
+    back, those of `seis.locate` as the ``catalog`` of their result, as
+    `seis.associate.octo.associate()` does; `to_catalog()` and
     `to_pydantic()` convert it to a catalog.
 
     The tables and their main columns (units):

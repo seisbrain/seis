@@ -212,7 +212,7 @@ For example 1 the other columns also agree: origin times within 6.5 ms (SVD, mea
 
 - iteration 1 is identical in every printed column (RMSCT 52 −36.1, RMSCC 31 −64.8, DX/DY/DZ 172/290/231);
 - residual cutoffs agree to 1 ms in every iteration;
-- the kept-data percentages agree within 0.5 points in all 25 iterations.
+- the kept-data percentages agree within 0.5 points in all 13 iterations.
 
 The first iteration's locations agree to 0.4 m, near the print precision (0.1 m horizontally at 6 decimals of a degree, 1 m in depth); iterations 1-4 agree to at most 0.40 m horizontally and 0.50 m in depth (RMS), and `example1_hypodd_svd_matches_oracle` checks them with bounds 35% above. The x/y/z columns differ by a further ≤ 1 m because the oracle averages the centroid in single precision; tests therefore compare latitude, longitude and depth. The final locations agree to 0.53 m horizontally and 1 m in depth. Before the distance taper the final differences grew through path dependence across 13 iterations, and one event (48565, reported depth error 15 m) differed by 140 m at iteration 8 and by 11 m at the end.
 

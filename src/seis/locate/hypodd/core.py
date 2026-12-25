@@ -261,13 +261,15 @@ def relocate(
         the event says why. Without any differential times nothing is changed.
     iterations : pandas.DataFrame
         A row for each iteration of each ``cluster``, as in the table that HypoDD
-        prints, with the columns
+        prints; none of a cluster whose solution failed. The columns:
 
         - ``iteration``: its number. One that finds air quakes is taken back and
-          repeated without them, which counts as an iteration too.
+          repeated without them, which counts as an iteration too. With
+          ``iaq`` False it stands, and nothing is repeated.
         - ``event_fraction``, ``ct_fraction``, ``cc_fraction``: the parts of the
           cluster's events, of its times from picks and of those from
-          cross-correlation still in use.
+          cross-correlation that the limits of ``schedule`` have not removed, also
+          where the times have no weight.
         - ``rms_ct``, ``rms_cc``: the RMS (s) of the weighted residuals of these
           times after the iteration.
         - ``x_shift`` (east), ``y_shift`` (north), ``depth_shift`` (m) and
@@ -280,7 +282,8 @@ def relocate(
           estimate.
 
         The residuals and shifts are missing in an iteration that was taken back,
-        and the ``ct`` or ``cc`` columns without such times.
+        and the ``ct`` or ``cc`` columns without such times; the residuals also of
+        times without weight.
 
     Notes
     -----

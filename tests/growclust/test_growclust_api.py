@@ -612,7 +612,6 @@ CHANGED = {
     "maxlink": 5,
     "nbeststa": 7,
     "torgdifmax": 4.0,
-    "shallowmode": "reflect",
 }
 
 
@@ -620,7 +619,7 @@ def test_every_parameter_reaches_rust(dataset, dts):
     """Each option and setting arrives in the binding, with a model or with
     grids; without it, the binding has the default."""
     grids = nll.travel_time_grids(dataset.inventory, dataset.model)
-    three_d = {"maxlink", "nbeststa", "torgdifmax", "shallowmode"}
+    three_d = {"maxlink", "nbeststa", "torgdifmax"}
     settings = {k: v for k, v in CHANGED.items() if k in SETTINGS}
     assert set(settings) == set(SETTINGS)
     for given in (dict(velocity_model=dataset.model), dict(grids=grids)):

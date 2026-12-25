@@ -15,7 +15,7 @@ use crate::cluster::Merge;
 use crate::config::Config;
 use crate::data::{DiffTimes, Events, PairData, Stations, select_pairs_by};
 use crate::error::{GrowClustError, Result};
-use crate::grid::{GridKind, ShallowMode, TravelTimeGrid};
+use crate::grid::{GridKind, TravelTimeGrid};
 use crate::links::PairLists;
 use crate::relocate::{Scratch, box_search, misfit, zboxwid};
 use crate::run::{
@@ -43,8 +43,6 @@ pub struct GrowClust3DOptions {
     /// Largest origin-time difference (s) of an accepted merger
     /// (`torgdifmax`; larger ones are skipped).
     pub torgdifmax: f64,
-    /// Travel times above the top of a grid (`shallowmode`).
-    pub shallow: ShallowMode,
 }
 
 impl Default for GrowClust3DOptions {
@@ -54,7 +52,6 @@ impl Default for GrowClust3DOptions {
             maxlink: 12,
             nbeststa: 24,
             torgdifmax: 10.0,
-            shallow: ShallowMode::Flat,
         }
     }
 }
@@ -105,7 +102,6 @@ struct Times<'a, 'g> {
     sx: Vec<f64>,
     sy: Vec<f64>,
     vpvs: f64,
-    shallow: ShallowMode,
 }
 
 impl Times<'_, '_> {
@@ -123,7 +119,7 @@ impl Times<'_, '_> {
     fn time(&self, s: usize, phase: Phase, x: f64, y: f64, z: f64) -> Result<f64> {
         let t = self.grid(s, phase).and_then(|(i, f)| {
             self.grids.grids[i]
-                .time(x, y, z, self.sx[s], self.sy[s], self.shallow)
+                .time(x, y, z, self.sx[s], self.sy[s])
                 .map(|t| t * f)
         });
         // A `match`, not `ok_or`: building (and dropping) the error on
@@ -666,7 +662,6 @@ pub fn relocate_3d(
         sx,
         sy,
         vpvs: cfg.effective_vpvs(),
-        shallow: options.shallow,
     };
     for k in 0..pairs.obs.len() {
         let s = pairs.station(k);

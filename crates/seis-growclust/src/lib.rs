@@ -58,7 +58,7 @@ pub use error::{GrowClustError, Result};
 pub use geo::DEGKM;
 pub use grid::{
     GridKind, GridValues, MAX_GRID_EXTENT_KM, MAX_GRID_TIME, MAX_TIME_GRID_NODES,
-    MIN_GRID_SPACING_KM, ShallowMode, TravelTimeGrid,
+    MIN_GRID_SPACING_KM, TravelTimeGrid,
 };
 pub use run::{
     Bootstrap, Clusters, Merges, Output, RelocatedEvents, Summary, relocate, relocate_with_tables,

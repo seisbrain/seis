@@ -161,7 +161,8 @@ What stands for each name of the control file, `grow_params.f90` and GrowClust3D
 | `tdifmax` | fixed at 30 s |
 | `tt_dep0`, `tt_del0`, `vpvs_factor` | fixed at 0, 0 and 1.732 |
 | `delmax`, `rpsavgmin`, `distmax`, `distmax2`, `hshiftmax`, `vshiftmax`, `nclustshiftmin`, `rmedmax`, `boxwid`, `nit`, `irelonorm`, `samp_type`, `rayparam_min`, `tt_dep1`, `tt_ddep`, `tt_del1`, `tt_ddel` | `settings` |
-| `maxlink`, `nbeststa`, `torgdifmax`, `shallowmode` (GrowClust3D) | `settings` of a run with `grids` |
+| `maxlink`, `nbeststa`, `torgdifmax` (GrowClust3D) | `settings` of a run with `grids` |
+| `shallowmode` (GrowClust3D) | fixed at `"flat"`: above the top of a grid, the travel time at the top |
 
 ## Licence and attribution
 

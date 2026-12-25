@@ -29,11 +29,11 @@ pub enum GrowClustError {
         /// Source depth (km below the top of the velocity model).
         depth_km: f64,
     },
-    /// A travel time was requested above a travel-time grid with
-    /// [`crate::ShallowMode::Error`], or at a non-finite position.
+    /// A travel time was requested from a travel-time grid at a non-finite
+    /// position.
     #[error(
-        "no travel time for station {station} at x {} m, y {} m, depth {} m (above the grid \
-         with shallow mode 'throw')",
+        "no travel time for station {station} at x {} m, y {} m, depth {} m, which \
+         is not finite",
         in_m(*.x_km),
         in_m(*.y_km),
         in_m(*.depth_km)

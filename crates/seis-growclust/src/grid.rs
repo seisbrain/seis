@@ -6,12 +6,13 @@
 //! Outside the grid the interpolation extrapolates linearly from the edge,
 //! as GrowClust3D's `Interpolations.jl` objects with `Line()` boundary
 //! conditions do (value plus gradient at the nearest grid point times the
-//! offset); above the top of the grid the [`ShallowMode`] applies.
+//! offset); above the top of the grid the time at the top applies
+//! (GrowClust3D's default `shallowmode`, `flat`).
 //!
 //! The values are the shared [`GridValues`] of `seis_core::grid`, and
 //! NonLinLoc grid headers are read with `seis_core::grid::GridHeader`;
-//! interpolation stays here, since GrowClust3D's extrapolation and
-//! shallow modes differ from NonLinLoc's rules.
+//! interpolation stays here, since GrowClust3D's extrapolation
+//! differs from NonLinLoc's rules.
 
 pub use seis_core::grid::GridValues;
 
@@ -30,41 +31,6 @@ pub const MIN_GRID_SPACING_KM: f64 = 1e-6;
 pub const MAX_GRID_TIME: f64 = 1e6;
 /// Largest absolute grid origin and spacing (km).
 pub const MAX_GRID_EXTENT_KM: f64 = 1e6;
-
-/// How travel times are found for sources above the top of a grid
-/// (GrowClust3D's `shallowmode`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ShallowMode {
-    /// Use the value at the top depth (`flat`, GrowClust3D's default).
-    #[default]
-    Flat,
-    /// Fold a depth above the top back into the grid by repeated
-    /// reflection at its top and bottom (`reflect`).
-    Reflect,
-    /// Extrapolate linearly (`linear`).
-    Linear,
-    /// Fail (`throw`).
-    Error,
-}
-
-impl ShallowMode {
-    /// The mode of a GrowClust3D name (`flat`, `reflect`, `linear`,
-    /// `throw`).
-    pub fn from_name(name: &str) -> Result<Self> {
-        Ok(match name {
-            "flat" => Self::Flat,
-            "reflect" => Self::Reflect,
-            "linear" => Self::Linear,
-            "throw" => Self::Error,
-            _ => {
-                return Err(GrowClustError::param(
-                    "shallowmode",
-                    format!("must be flat, reflect, linear or throw, got {name:?}"),
-                ));
-            }
-        })
-    }
-}
 
 /// Whether a grid is indexed by distance from the station or by position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,16 +68,6 @@ struct Axis {
     t: f64,
     beyond: f64,
     single: bool,
-}
-
-/// `y` folded into [`l`, `u`] by repeated reflection at both ends (the
-/// `Reflect()` extrapolation of `Interpolations.jl`, `reflect`).
-pub(crate) fn reflect(y: f64, l: f64, u: f64) -> f64 {
-    if u <= l {
-        return l;
-    }
-    let yr = (y - l).rem_euclid(2.0 * (u - l)) + l;
-    if yr > u { 2.0 * u - yr } else { yr }
 }
 
 fn axis(u: f64, origin: f64, step: f64, n: usize) -> Axis {
@@ -186,18 +142,9 @@ impl TravelTimeGrid<'_> {
     }
 
     /// Travel time (s) to a source at projected position (`x`, `y`) and
-    /// `depth` (km) from a station at (`sx`, `sy`); `None` above the grid
-    /// with [`ShallowMode::Error`] or for non-finite positions.
-    pub fn time(
-        &self,
-        x: f64,
-        y: f64,
-        depth: f64,
-        sx: f64,
-        sy: f64,
-        shallow: ShallowMode,
-    ) -> Option<f64> {
-        let n2 = self.values.shape()[2];
+    /// `depth` (km) from a station at (`sx`, `sy`): above the grid, the
+    /// time at its top. `None` for non-finite positions.
+    pub fn time(&self, x: f64, y: f64, depth: f64, sx: f64, sy: f64) -> Option<f64> {
         let (u0, u1) = match self.kind {
             GridKind::Distance => (self.origin[0], (x - sx).hypot(y - sy)),
             GridKind::Volume => (x, y),
@@ -206,19 +153,8 @@ impl TravelTimeGrid<'_> {
             return None;
         }
         let z0 = self.origin[2];
-        let (zq, flat) = if depth < z0 {
-            match shallow {
-                ShallowMode::Flat => (z0, true),
-                ShallowMode::Reflect => {
-                    let bottom = z0 + self.spacing[2] * (n2 - 1) as f64;
-                    (reflect(depth, z0, bottom), false)
-                }
-                ShallowMode::Linear => (depth, false),
-                ShallowMode::Error => return None,
-            }
-        } else {
-            (depth, false)
-        };
+        let flat = depth < z0;
+        let zq = if flat { z0 } else { depth };
         let u = [u0, u1, zq];
         // Inside the grid every `beyond` of `interpolate` is +0.0 and the
         // gradient is finite, so its extrapolation adds signed zeros to the
@@ -343,7 +279,7 @@ mod tests {
     proptest! {
         /// The interior fast path returns the bits of the general path, for
         /// spacings and origins that are not powers of two, any station,
-        /// every shallow mode and one to four nodes per axis.
+        /// and one to four nodes per axis.
         #[test]
         fn inside_fast_path_is_bit_identical(
             n in (1usize..4, 1usize..4, 1usize..5),
@@ -357,7 +293,6 @@ mod tests {
             node in any::<bool>(),
             single in any::<bool>(),
             station in (-1.5..1.5f64, -1.5..1.5f64),
-            mode in 0usize..4,
         ) {
             let shape = (n.0, n.1, n.2);
             let a = Array3::from_shape_fn(shape, |(i, j, k)| values[(i * 12 + j * 3 + k) % 36]);
@@ -376,12 +311,6 @@ mod tests {
             };
             let (x, y, z) = (at(0, p.0), at(1, p.1), at(2, p.2));
             let (sx, sy) = station;
-            let shallow = [
-                ShallowMode::Flat,
-                ShallowMode::Reflect,
-                ShallowMode::Linear,
-                ShallowMode::Error,
-            ][mode];
             for values in [GridValues::F64(a.view()), GridValues::F32(a32.view())] {
                 if single && n.0 != 1 {
                     continue;
@@ -396,21 +325,9 @@ mod tests {
                 let u1 = if single { (x - sx).hypot(y - sy) } else { y };
                 // The general path, as `time` chooses its depth.
                 let z0 = origin[2];
-                let general = if z < z0 {
-                    match shallow {
-                        ShallowMode::Flat => Some(g.interpolate([u0, u1, z0], true)),
-                        ShallowMode::Reflect => {
-                            let bottom = z0 + spacing[2] * (n.2 - 1) as f64;
-                            Some(g.interpolate([u0, u1, reflect(z, z0, bottom)], false))
-                        }
-                        ShallowMode::Linear => Some(g.interpolate([u0, u1, z], false)),
-                        ShallowMode::Error => None,
-                    }
-                } else {
-                    Some(g.interpolate([u0, u1, z], false))
-                };
-                let fast = g.time(x, y, z, sx, sy, shallow);
-                prop_assert_eq!(fast.map(f64::to_bits), general.map(f64::to_bits));
+                let general = g.interpolate([u0, u1, z.max(z0)], z < z0);
+                let fast = g.time(x, y, z, sx, sy);
+                prop_assert_eq!(fast.map(f64::to_bits), Some(general.to_bits()));
             }
         }
     }
@@ -425,7 +342,8 @@ mod tests {
         let g = grid(GridValues::F64(a.view()), GridKind::Volume);
         g.validate().unwrap();
         // f = 1 + 2 (x + 1) + 1.5 y + depth: exact inside and, by linear
-        // extrapolation, outside (except above the top with Flat).
+        // extrapolation, outside, except above the top, where the time
+        // at the top applies.
         let f = |x: f64, y: f64, z: f64| 1.0 + 2.0 * (x + 1.0) + 1.5 * y + z;
         for (x, y, z) in [
             (0.3, 1.7, 0.9),
@@ -433,19 +351,12 @@ mod tests {
             (5.0, -2.0, 7.0),
             (1.0, 6.0, 2.0),
         ] {
-            let t = g.time(x, y, z, 0.0, 0.0, ShallowMode::Flat).unwrap();
+            let t = g.time(x, y, z, 0.0, 0.0).unwrap();
             assert!((t - f(x, y, z)).abs() < 1e-12, "{x} {y} {z}: {t}");
         }
-        // Above the top: flat, reflected, linear, error.
-        let t = |m| g.time(0.0, 2.0, -0.6, 0.0, 0.0, m);
-        assert!((t(ShallowMode::Flat).unwrap() - f(0.0, 2.0, 0.0)).abs() < 1e-12);
-        assert!((t(ShallowMode::Reflect).unwrap() - f(0.0, 2.0, 0.6)).abs() < 1e-12);
-        assert!((t(ShallowMode::Linear).unwrap() - f(0.0, 2.0, -0.6)).abs() < 1e-12);
-        assert_eq!(t(ShallowMode::Error), None);
-        assert_eq!(
-            g.time(f64::NAN, 0.0, 1.0, 0.0, 0.0, ShallowMode::Flat),
-            None
-        );
+        let top = g.time(0.0, 2.0, -0.6, 0.0, 0.0).unwrap();
+        assert!((top - f(0.0, 2.0, 0.0)).abs() < 1e-12);
+        assert_eq!(g.time(f64::NAN, 0.0, 1.0, 0.0, 0.0), None);
     }
 
     #[test]
@@ -459,54 +370,8 @@ mod tests {
             origin: [0.0; 3],
             spacing: [1.0; 3],
         };
-        assert_eq!(
-            g.time(2.0, 2.0, 0.0, 0.0, 0.0, ShallowMode::Flat),
-            Some(3.0)
-        );
-        assert_eq!(
-            g.time(0.5, 0.5, 3.0, 0.0, 0.0, ShallowMode::Flat),
-            Some(0.25)
-        );
-    }
-
-    #[test]
-    fn reflect_folds_repeatedly() {
-        // Interpolations.jl `reflect(y, l, u)` on [0, 1].
-        for (y, r) in [
-            (-0.25, 0.25),
-            (-1.0, 1.0),
-            (-1.25, 0.75),
-            (-3.0, 1.0),
-            (-3.5, 0.5),
-            (2.5, 0.5),
-            (0.4, 0.4),
-        ] {
-            assert!((reflect(y, 0.0, 1.0) - r).abs() < 1e-12, "{y}");
-        }
-        assert_eq!(reflect(-2.0, 3.0, 3.0), 3.0);
-        // T = depth on a 0-1 km grid: a source at -3 km gets 1 s, not 3 s.
-        let a = Array3::from_shape_fn((1, 1, 2), |(_, _, k)| k as f64);
-        let g = TravelTimeGrid {
-            values: GridValues::F64(a.view()),
-            kind: GridKind::Volume,
-            origin: [0.0; 3],
-            spacing: [1.0; 3],
-        };
-        let t = |z| g.time(0.0, 0.0, z, 0.0, 0.0, ShallowMode::Reflect).unwrap();
-        assert!((t(-3.0) - 1.0).abs() < 1e-12);
-        assert!((t(-0.3) - 0.3).abs() < 1e-12);
-        // Below the bottom: linear extrapolation, not reflection.
-        assert!((t(2.5) - 2.5).abs() < 1e-12);
-        // A single depth node.
-        let one = Array3::from_elem((1, 1, 1), 4.0);
-        let g1 = TravelTimeGrid {
-            values: GridValues::F64(one.view()),
-            ..g
-        };
-        assert_eq!(
-            g1.time(0.0, 0.0, -5.0, 0.0, 0.0, ShallowMode::Reflect),
-            Some(4.0)
-        );
+        assert_eq!(g.time(2.0, 2.0, 0.0, 0.0, 0.0), Some(3.0));
+        assert_eq!(g.time(0.5, 0.5, 3.0, 0.0, 0.0), Some(0.25));
     }
 
     #[test]
@@ -520,7 +385,7 @@ mod tests {
         };
         g.validate().unwrap();
         // 3-4-5: station at (1, 1), source at (4, 5) and depth 0.
-        let t = g.time(4.0, 5.0, 0.0, 1.0, 1.0, ShallowMode::Flat).unwrap();
+        let t = g.time(4.0, 5.0, 0.0, 1.0, 1.0).unwrap();
         assert!((t - 5.0).abs() < 1e-6);
         let mut bad = g;
         bad.kind = GridKind::Distance;
@@ -583,11 +448,6 @@ mod tests {
                 .validate()
                 .is_err()
         );
-        assert_eq!(
-            ShallowMode::from_name("reflect").unwrap(),
-            ShallowMode::Reflect
-        );
-        assert!(ShallowMode::from_name("up").is_err());
     }
 
     /// NonLinLoc headers are read by the shared parser

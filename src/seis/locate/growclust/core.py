@@ -53,7 +53,7 @@ docstring says what each one does.
 #: The settings of the travel-time tables, which a run with grids has not.
 _TABLE_SETTINGS = (*_TABLE, "rayparam_min")
 #: The settings of GrowClust3D, for a run with grids alone.
-_GRID_SETTINGS = ("maxlink", "nbeststa", "torgdifmax", "shallowmode")
+_GRID_SETTINGS = ("maxlink", "nbeststa", "torgdifmax")
 
 #: What to do with a 3D velocity model, which the relocation does not take.
 THREE_D_ALTERNATIVE = (
@@ -169,9 +169,6 @@ def relocate(
           fewer, zeros fill up.
         - ``torgdifmax``, default 10: With ``grids``: largest origin-time shift (s)
           of a merge.
-        - ``shallowmode``, default "flat": With ``grids``: travel times above the
-          top of a grid, ``"flat"`` (those at the top), ``"reflect"``, ``"linear"``
-          or ``"throw"`` (an error).
 
     Returns
     -------

@@ -24,13 +24,13 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyTuple};
 use seis_check::CheckError;
 use seis_growclust::{
-    Config, DiffTimes, Events, GridKind, GrowClust3DOptions, Norm, Output, SampleType, ShallowMode,
+    Config, DiffTimes, Events, GridKind, GrowClust3DOptions, Norm, Output, SampleType,
     StationGrids, Stations, TravelTimeGrid, VelocityModel,
 };
 
 use crate::common::grid::Grid3;
 use crate::common::proj::PyProjection;
-use crate::common::settings::{Setting, Settings, apply_with, choice_name, dump, skip_none};
+use crate::common::settings::{Setting, Settings, apply_with, dump, skip_none};
 use crate::common::units::{Metres, km, km_bounded, m, to_m};
 use crate::common::{
     Addresses, Columns, columns, detach, detach_serial, functions, settings, value_error, view,
@@ -76,7 +76,7 @@ settings! { Config {
 } }
 
 // The settings of `relocate_3d` alone.
-settings! { GrowClust3DOptions { maxlink, nbeststa, torgdifmax, "shallowmode" => shallow } }
+settings! { GrowClust3DOptions { maxlink, nbeststa, torgdifmax } }
 
 /// The default configuration: the crate's, but for finer travel-time tables.
 fn default_config() -> Config {
@@ -104,23 +104,6 @@ macro_rules! code {
 }
 code!(Norm);
 code!(SampleType);
-
-/// The names of GrowClust3D's ``shallowmode``s.
-const SHALLOW: &[(&str, ShallowMode)] = &[
-    ("flat", ShallowMode::Flat),
-    ("reflect", ShallowMode::Reflect),
-    ("linear", ShallowMode::Linear),
-    ("throw", ShallowMode::Error),
-];
-
-impl Setting for ShallowMode {
-    fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
-        ShallowMode::from_name(&String::get(value, name)?).map_err(value_error)
-    }
-    fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        choice_name(self, SHALLOW).to_string().put(py)
-    }
-}
 
 /// The configuration and, with `three_d`, the GrowClust3D options from the
 /// keyword parameters (None values skipped; another name is
@@ -554,9 +537,7 @@ fn grid_index(
 /// station); ``origin`` and ``spacing`` (m) of the three axes. ``p_grid``
 /// and ``s_grid`` give the grid index of each station, -1 for none, which
 /// no differential time may need. The parameters are those of
-/// `relocate()` and ``maxlink``, ``nbeststa``, ``torgdifmax`` (s) and
-/// ``shallowmode`` (``"flat"``, ``"reflect"``, ``"linear"`` or
-/// ``"throw"``).
+/// `relocate()` and ``maxlink``, ``nbeststa`` and ``torgdifmax`` (s).
 ///
 /// Returns the dict of `relocate()`. With ``_debug_input_addresses``,
 /// also ``_input_addresses`` (the grids as ``"grids[k]"``).

@@ -118,7 +118,7 @@ def test_bootstrap_and_options(data):
         grids=data["grids"],
         n_bootstrap=4,
         seed=2,
-        settings=dict(maxlink=6, nbeststa=10, shallowmode="reflect"),
+        settings=dict(maxlink=6, nbeststa=10),
     )
     assert np.isfinite(res["events"]["mad_h"]).all()
     h = cat[0].preferred_origin().origin_uncertainty.horizontal_uncertainty
@@ -414,8 +414,6 @@ def test_relocate_3d_binding_checks():
     bad("nbeststa", nbeststa="many")
     bad("torgdifmax", torgdifmax="x")
     bad("torgdifmax", torgdifmax=-1.0)
-    bad("shallowmode", shallowmode="deep")
-    bad("shallowmode", shallowmode=1)
     bad("unknown parameter", bogus=1)
     # Strides that are not a multiple of the item size.
     odd = np.lib.stride_tricks.as_strided(np.ones(16), (2, 2, 2), (36, 12, 4))
@@ -530,7 +528,6 @@ def build_grid_case(d: Draws):
     params = d.options(
         {
             "n_bootstrap": lambda d: d.choice([0, 3]),
-            "shallowmode": lambda d: d.choice(["flat", "reflect", "linear", "throw"]),
             "maxlink": lambda d: d.integer(1, 3),
             "irelonorm": lambda d: d.integer(1, 3),
         }

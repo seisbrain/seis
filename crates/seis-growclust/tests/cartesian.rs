@@ -7,8 +7,8 @@ mod common;
 use common::three_d::*;
 use ndarray::Array3;
 use seis_growclust::{
-    Config, DiffTimes, Events, GridKind, GridValues, GrowClust3DOptions, GrowClustError,
-    ShallowMode, StationGrids, Stations, TravelTimeGrid, relocate_3d,
+    Config, DiffTimes, Events, GridKind, GridValues, GrowClust3DOptions, StationGrids, Stations,
+    TravelTimeGrid, relocate_3d,
 };
 use seis_testsupport::on_threads;
 
@@ -226,27 +226,11 @@ fn shallow_events_and_grid_edges() {
         s: (0..n_sta).map(Some).collect(),
     };
     let cfg = config();
-    let m = &grids;
-    for shallow in [ShallowMode::Flat, ShallowMode::Reflect, ShallowMode::Linear] {
-        let o = GrowClust3DOptions {
-            shallow,
-            ..Default::default()
-        };
-        let out = sc.run(m, &cfg, &o).unwrap();
-        assert!(!out.warnings.is_empty(), "outside-grid warning");
-        assert!(out.warnings[0].contains("extrapolated"));
-    }
-    let err = sc
-        .run(
-            m,
-            &cfg,
-            &GrowClust3DOptions {
-                shallow: ShallowMode::Error,
-                ..Default::default()
-            },
-        )
-        .unwrap_err();
-    assert!(matches!(err, GrowClustError::OutsideGrid { .. }), "{err}");
+    let out = sc
+        .run(&grids, &cfg, &GrowClust3DOptions::default())
+        .unwrap();
+    assert!(!out.warnings.is_empty(), "outside-grid warning");
+    assert!(out.warnings[0].contains("extrapolated"));
 }
 
 #[test]
@@ -559,30 +543,4 @@ fn maxlink_beyond_the_pair_count_keeps_every_pair() {
     for maxlink in [usize::MAX / 2 + 2, usize::MAX] {
         assert!(run(maxlink) == all, "maxlink {maxlink}");
     }
-}
-
-#[test]
-fn shallow_modes_change_results() {
-    // A cluster at 0.6 km: the grid search reaches above the top of the
-    // grids (z = 0), where the shallow mode decides the travel times.
-    let sc = Scenario::clusters(&[([0.0, 0.0, 0.9], 8)], 0.002, 3);
-    let arrays = true_grids(&sc.st_xy);
-    let g = p_grids(&arrays);
-    let cfg = config();
-    let run = |shallow| {
-        let opts = GrowClust3DOptions {
-            shallow,
-            ..Default::default()
-        };
-        sc.run(&g, &cfg, &opts)
-    };
-    let out: Vec<String> = [ShallowMode::Flat, ShallowMode::Reflect, ShallowMode::Linear]
-        .into_iter()
-        .map(|m| format!("{:?}", run(m).unwrap().events))
-        .collect();
-    assert_ne!(out[0], out[1]);
-    assert_ne!(out[0], out[2]);
-    assert_ne!(out[1], out[2]);
-    let err = run(ShallowMode::Error).unwrap_err();
-    assert!(matches!(err, GrowClustError::OutsideGrid { .. }), "{err}");
 }

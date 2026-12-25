@@ -10,7 +10,7 @@ use common::{Bytes, small_config};
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array3;
 use seis_growclust::{
-    DiffTimes, Events, GridKind, GridValues, GrowClust3DOptions, Projection, ShallowMode,
+    DiffTimes, Events, GridKind, GridValues, GrowClust3DOptions, Projection,
     StationGrids, Stations, TravelTimeGrid, relocate_3d,
 };
 
@@ -54,12 +54,6 @@ fuzz_target!(|data: &[u8]| {
         maxlink: b.below(5),
         nbeststa: b.below(30),
         torgdifmax: b.f64(0.0, 20.0),
-        shallow: match b.below(4) {
-            0 => ShallowMode::Flat,
-            1 => ShallowMode::Reflect,
-            2 => ShallowMode::Linear,
-            _ => ShallowMode::Error,
-        },
     };
     // GrowClust3D's PROJ frames, or NonLinLoc's (the shared projection
     // reads both).

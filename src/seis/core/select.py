@@ -511,7 +511,8 @@ def first_picks(picks: pd.DataFrame) -> pd.DataFrame:
     True
     """
     again = picks.duplicated(["event_id", "network", "station", "phase"])
-    extra = picks[picks.duplicated(["event_id", *NSLC, "phase_hint"])]
+    hints = picks.assign(phase_hint=picks["phase_hint"].str.strip())
+    extra = picks[hints.duplicated(["event_id", *NSLC, "phase_hint"])]
     _warn.warn_events(
         DuplicatePickWarning,
         "left out (the first P and the first S pick of an event at a station are used)",

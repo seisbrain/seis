@@ -267,8 +267,10 @@ def test_first_picks_keeps_order_and_index(data):
     kept = first_picks(twice)  # (no warning: another sensor)
     assert kept["location"].eq("00").all()
     assert kept.index.tolist() == picks.index[::-1].tolist()
-    with pytest.warns(DuplicatePickWarning, match=f"^{len(picks)} duplicate"):
-        first_picks(pd.concat([twice, picks]))
+    padded = picks.assign(phase_hint=picks["phase_hint"] + " ")  # (the same hint)
+    for more in (picks, padded):
+        with pytest.warns(DuplicatePickWarning, match=f"^{len(picks)} duplicate"):
+            first_picks(pd.concat([twice, more]))
 
 
 @pytest.mark.parametrize(

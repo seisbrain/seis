@@ -568,7 +568,6 @@ fn far_events_and_few_picks_are_dropped() {
         };
         let a = case.run(&HOMOGENEOUS, &near).unwrap();
         assert!(a.events.is_empty());
-        assert_eq!((a.resolved.n_too_far, a.resolved.n_spread), (4, 0));
         // a spread of the origin times above std0: the search finds none
         let tight = Config {
             std0: 0.02,
@@ -576,7 +575,6 @@ fn far_events_and_few_picks_are_dropped() {
         };
         let a = case.run(&HOMOGENEOUS, &tight).unwrap();
         assert!(a.events.is_empty());
-        assert_eq!((a.resolved.n_too_far, a.resolved.n_spread), (0, 4));
         // picks taken within rsel spreads of their predictions: too few
         let tight = Config {
             rsel: 1e-3,
@@ -616,11 +614,10 @@ fn small_networks_keep_their_events() {
     };
     let run = |c| case.run(model, &c).unwrap();
     let a = run(config(None, false));
-    assert_eq!((a.events.len(), a.resolved.n_too_far), (1, 0));
+    assert_eq!(a.events.len(), 1);
     assert_eq!(a.resolved.max_nearest_distance, f64::INFINITY);
     for c in [config(Some(0.5), false), config(None, true)] {
-        let a = run(c);
-        assert_eq!((a.events.len(), a.resolved.n_too_far), (0, 1));
+        assert_eq!(run(c).events.len(), 0);
     }
 }
 

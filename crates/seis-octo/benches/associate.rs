@@ -5,8 +5,8 @@
 //! in the network at 0-30 km depth, P and S picks at the stations within
 //! 100 km with 0.2 s noise, half as many false picks), associated with a
 //! homogeneous model and with a travel-time table, on one thread and on
-//! all of them. Wall time, best of 3. `benches/compare.py` times the
-//! original on the same kind of data.
+//! all of them. Wall time, best of 3. `seis benchmark --program
+//! octo` times the original on the same kind of data.
 
 use std::sync::Arc;
 use std::time::Instant;

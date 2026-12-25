@@ -23,7 +23,7 @@ use numpy::PyReadonlyArray1;
 use numpy::ndarray::Array1;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
-use seis_real::io::{self, CatalogLine, HypoLine, HypoPhaseLine, TableLine};
+use seis_real::io::{self, CatalogLine, HypoLine, HypoPhaseLine};
 use seis_real::{Config, Model, Phase, Picks, Row, Station, Table, associate as run_associate};
 
 use crate::common::settings::{apply, dump};
@@ -44,7 +44,7 @@ settings! { Config {
     "min_p_and_s_picks" => n_p_and_s_picks, "max_rms" => std0,
     vp0, vs0, "s_vp0" => surface_p_velocity, "s_vs0" => surface_s_velocity,
     "ielev" => use_elevation, "tint" => min_interevent_time, "gap" => max_gap, latref0, lonref0,
-    dtps, nrt, drt, nxd, rsel, rweig, rnps, "SAcoef" => sacoef, "SAnum" => sanum, seed,
+    dtps, nrt, drt, nxd, rsel, rweig, "SAcoef" => sacoef, "SAnum" => sanum, seed,
     latitude_center, legacy_real,
 } }
 
@@ -293,7 +293,6 @@ fn event_columns(out: &seis_real::Association, native: bool) -> Vec<(&'static st
         ("n_p", count(|e| e.n_p)),
         ("n_s", count(|e| e.n_s)),
         ("n_p_and_s", count(|e| e.n_p_and_s)),
-        ("weight", f(&|e| e.weight)),
         ("time", f(&|e| e.time)),
         ("latitude", f(&|e| e.latitude)),
         ("longitude", f(&|e| e.longitude)),
@@ -310,7 +309,6 @@ fn event_columns(out: &seis_real::Association, native: bool) -> Vec<(&'static st
         ("pick_grid_backazimuth", pf(&|p| p.grid_backazimuth)),
         ("pick_residual", pf(&|p| p.residual)),
         ("pick_distance", pf(&|p| arc(p.distance))),
-        ("pick_backazimuth", pf(&|p| p.backazimuth)),
     ]
 }
 
@@ -328,13 +326,13 @@ fn event_columns(out: &seis_real::Association, native: bool) -> Vec<(&'static st
 ///
 /// Returns a dict: per event (by grid origin time) ``grid_time``,
 /// ``grid_latitude``, ``grid_longitude``, ``grid_depth`` (m), ``std``,
-/// ``gap``, ``n_p``, ``n_s``, ``n_p_and_s``, ``weight``, ``time``,
+/// ``gap``, ``n_p``, ``n_s``, ``n_p_and_s``, ``time``,
 /// ``latitude``, ``longitude``, ``depth`` (m), ``rms`` and ``n_picks``;
 /// per pick (grouped by event) ``pick_event``, ``pick_row``,
 /// ``pick_station``, ``pick_phase``, ``pick_time``, ``pick_weight``,
 /// ``pick_grid_residual``, ``pick_grid_backazimuth``, ``pick_residual``,
-/// ``pick_distance`` (m of arc; degrees with ``_native``) and ``pick_backazimuth``; and ``resolved``,
-/// a dict of the settings used.
+/// ``pick_distance`` (m of arc; degrees with ``_native``); and ``resolved``, a dict of
+/// some of the settings used.
 #[pyfunction]
 #[pyo3(signature = (
     station_latitude, station_longitude, station_elevation, pick_time, pick_station,
@@ -426,28 +424,13 @@ fn associate<'py>(
     let arc = |v: f64| if _native { v } else { arc_m(v) };
     let resolved = PyDict::new(py);
     for (name, v) in [
-        ("search_radius", arc(r.search_radius)),
-        ("horizontal_spacing", arc(r.grid_spacing)),
-        ("longitude_spacing", r.longitude_spacing),
-        ("latitude_center", r.latitude_center),
         ("max_station_distance", arc(r.association_cutoff_distance)),
         ("vp0", to_m(r.vp0)),
-        ("vs0", to_m(r.vs0)),
-        ("surface_p_velocity", to_m(r.surface_p_velocity)),
-        ("surface_s_velocity", to_m(r.surface_s_velocity)),
-        ("p_window", r.p_window),
-        ("s_window", r.s_window),
-        ("min_interevent_time", r.min_interevent_time),
-        ("max_nearest_distance", to_m(r.max_nearest_distance)),
         ("max_depth", to_m(r.max_depth)),
     ] {
         resolved.set_item(name, v)?;
     }
     resolved.set_item("grid_shape", r.grid_shape)?;
-    resolved.set_item("n_candidates", r.n_candidates)?;
-    resolved.set_item("n_selected", r.n_selected)?;
-    resolved.set_item("n_spread", r.n_spread)?;
-    resolved.set_item("n_too_far", r.n_too_far)?;
     let dict = cols.into_dict();
     dict.set_item("resolved", resolved)?;
     addr.attach(&dict)?;
@@ -493,14 +476,13 @@ fn parse_picks<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>>
 }
 
 /// REAL's travel-time table as columns (REAL's units: degrees, km, s,
-/// s/degree, s/km) and the phase names ``p_phase`` and ``s_phase``.
+/// s/degree, s/km).
 #[pyfunction]
 fn parse_table<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
     // Every column is built, and the lines freed, without the GIL.
-    let built = detach_with(py, |u| {
+    let built = detach(py, || {
         io::parse_table(text).map(|t| {
-            let col = |f: fn(&Row) -> f64| t.iter().map(|l| f(&l.row)).collect::<Vec<f64>>();
-            let [p_phase, s_phase] = u.fields(&t, [|l: &TableLine| &l.p_phase, |l| &l.s_phase]);
+            let col = |f: fn(&Row) -> f64| t.iter().map(f).collect::<Vec<f64>>();
             let mut b = Built::default();
             b.add("distance", col(|r| r.distance))
                 .add("depth", col(|r| r.depth))
@@ -509,9 +491,7 @@ fn parse_table<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>>
                 .add("p_ray_parameter", col(|r| r.p_ray_parameter))
                 .add("s_ray_parameter", col(|r| r.s_ray_parameter))
                 .add("p_vertical_slowness", col(|r| r.p_vertical_slowness))
-                .add("s_vertical_slowness", col(|r| r.s_vertical_slowness))
-                .add("p_phase", p_phase)
-                .add("s_phase", s_phase);
+                .add("s_vertical_slowness", col(|r| r.s_vertical_slowness));
             b
         })
     })?

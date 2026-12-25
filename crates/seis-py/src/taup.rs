@@ -337,7 +337,7 @@ impl PyModel {
         crate::common::limit("nodes", size, MAX_QUERIES)?;
         let model = Arc::clone(&self.0);
         let radius = m(model.radius());
-        seis_check::all_finite("distance", &d).map_err(value_error)?;
+        seis_check::all_finite("distance", d).map_err(value_error)?;
         check_depths("source_depth", &sd, radius)?;
         let ok = (0.0..radius).contains(&receiver_depth);
         seis_check::require("receiver_depth", receiver_depth, ok, &depth_rule(radius))

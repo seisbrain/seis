@@ -387,13 +387,11 @@ def test_a_channel_that_is_missing_throughout(data, missing):
     pd.testing.assert_frame_equal(found, detect.scan(filled, detectors))
     # There is no noise of all channels; with zeros for the one that is missing,
     # that of the others gives thresholds.
-    theory = detect.set_thresholds(detectors, None)
-    with pytest.raises(ValueError, match=r"noise: no .* 17 minutes .*S000..HH\[ENZ\]"):
-        detect.set_thresholds(detectors, two)
-    with pytest.warns(MissingWaveformWarning, match="thresholds of theory"):
-        ready = detect.set_thresholds(detectors, filled)
+    with pytest.raises(ValueError, match=r" 17 minutes .* for: XX.S000..HH\[ENZ\]$"):
+        detect.set_thresholds(detectors, [two, *records[1:]])
+    ready = detect.set_thresholds(detectors, [filled, *records[1:]])
     here = detectors.table["station"] == "S000"
-    other = ready.table["threshold"] != theory.table["threshold"]
+    other = ready.table["threshold"] != detectors.table["threshold"]
     assert (other == here).all()
 
 
@@ -404,12 +402,11 @@ def test_noise_goes_on_after_a_gap():
     start = [dh.NOISE_START + np.timedelta64(121 * i, "s") for i in range(40)]
     noise = [dh.patch(rng.standard_normal((3, 4800)), "S000", t) for t in start]
     whole = dh.patch(np.concatenate([p.data for p in noise], axis=1), "S000")
-    parts, whole, theory = (
+    parts, whole = (
         detect.set_thresholds(detectors, of).table["threshold"][0]
-        for of in (seis.spool(noise), whole, None)
+        for of in (seis.spool(noise), whole)
     )
     assert parts == pytest.approx(whole, rel=0.1)
-    assert parts < 0.5 * theory
 
 
 def test_events_without_a_signal_make_no_detectors():
@@ -570,7 +567,7 @@ def test_thresholds(data):
         time=(None, records[0].get_array("time")[0] + np.timedelta64(600, "s"))
     )
     for none in (short, []):
-        with pytest.raises(ValueError, match="noise: no detector has the 17 minutes"):
+        with pytest.raises(ValueError, match="noise: less than the 17 minutes"):
             detect.set_thresholds(detectors, none)
     # The highest rate gives a threshold below the commonest statistic, if at
     # all, and that is the threshold.
@@ -588,16 +585,16 @@ def test_thresholds(data):
     assert np.isfinite(law).all()
 
 
-def test_an_archive_longer_than_a_day_gives_its_noise_in_parts(data):
-    _, _, detectors = data
+def test_an_archive_longer_than_a_day_gives_its_noise_in_parts():
+    *_, detectors, _ = one_event()
     rng = np.random.default_rng(3)
     records = dh.noise_records(rng, "white", ["S000"], days=2)
-    with pytest.warns(MissingWaveformWarning, match="thresholds of theory"):
-        ready = detect.set_thresholds(detectors, records)
-    here = ready.table["station"] == "S000"
-    theory = detect.set_thresholds(detectors, None).table["threshold"]
-    assert (ready.table["threshold"][here] < theory[here]).all()
-    assert (ready.table["threshold"][~here] == theory[~here]).all()
+    both, one = (
+        detect.set_thresholds(detectors, of).table["threshold"][0]
+        for of in (records, records[0])
+    )
+    assert both != one
+    assert both == pytest.approx(one, rel=0.1)
 
 
 def test_detections_read_from_a_file(data, detections, tmp_path):

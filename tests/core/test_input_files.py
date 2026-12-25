@@ -233,6 +233,7 @@ CALLS = {
     "viz.map_events": lambda f, c, s: points(f(c, stations=s)),
     "viz.records": lambda f, c, s: points(f(WAVES, c)),
     "viz.section": lambda f, c, s: points(f(c, (40, -121), (40, -119))),
+    "viz.stereonet": lambda f, c, s: f(c).lines[0].get_xydata(),
     "waveform.trim_to": lambda f, c, s: f(WAVES, c, pre=0.5, post=1.5),
 }
 

@@ -650,7 +650,7 @@ reference:
       contents:
         - test.test
     - title: Pictures
-      desc: Maps and depth sections, records with picks, magnitude-frequency plots, dispersion and instrument responses, with matplotlib (the extra seis[viz]).
+      desc: Maps and depth sections, records with picks, magnitude-frequency plots, dispersion, instrument responses, stereonets of mechanisms and stresses, and spectra with their fits, with matplotlib (the extra seis[viz]).
       contents:
         - viz.map_events
         - viz.section
@@ -658,6 +658,8 @@ reference:
         - viz.magnitude_frequency
         - viz.dispersion
         - viz.response
+        - viz.stereonet
+        - viz.spectra
     - title: Citations
       desc: What to cite for the seis functions, classes and modules a project uses.
       contents:

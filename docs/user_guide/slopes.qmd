@@ -2,7 +2,7 @@
 title: "Find local slopes (DAS)"
 ---
 
-`wf.local_slopes` measures, at each sample of a DAS recording or another line of closely spaced sensors, the slope of the arrival there: its delay per metre along the array, one over its apparent velocity. Filter the record to the band of the arrivals first: unfiltered noise pulls the slopes towards half a sample per channel, by 0.2 to 0.3 samples per channel at worst in a test with noise of a fifth to half of the amplitude, and not after the filter.
+`wf.local_slopes` measures, at each sample of a DAS recording or another line of closely spaced sensors, the slope of the arrival there: its delay per metre along the array, one over its apparent velocity. Filter the record to the band of the arrivals first: unfiltered noise pulls the slopes towards half a sample per channel.
 
 ```{python}
 #| code-fold: true

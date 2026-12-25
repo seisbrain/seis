@@ -282,7 +282,7 @@ viz.records(at_picks, reference_time="reference_time", ax=axes[0]).set_title("At
 viz.records(first, reference_time="reference_time", ax=axes[1]).set(title="Lined up", xlim=(-0.5, 1.5));
 ```
 
-Windows hold whole samples: each starts at the sample nearest the reference time less `pre` (within half a sample; `offset` is the difference), with `floor((pre + post) * sampling_rate + 0.5) + 1` samples. For the lags between samples, use the `time_shift` of each trace (and each pair's `lag`), or `wf.correlation_differential_times` for the differential times of pick pairs.
+A window has `floor((pre + post) * sampling_rate + 0.5) + 1` samples. For the lags between samples, use the `time_shift` of each trace (and each pair's `lag`), or `wf.correlation_differential_times` for the differential times of pick pairs.
 
 | Option | Default | Use |
 |---|---|---|

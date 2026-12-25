@@ -29,7 +29,7 @@ Each rule says what it applies to, gives an example and names the code that impl
 
 : {tbl-colwidths="[18,10,30,24,18]"}
 
-- **No unit suffixes.** A name never carries its unit: the unit is fixed by this table. `max_station_distance=120000.0`, not `max_station_distance_km=120`; `depth`, not `depth_m`. As a name part, `p` and `s` are the P and S phases (`s_weight`, `n_dt_s`), never seconds. A converter whose job is a unit or a time representation names it (`seis.core.geo.metres_to_degrees`, `seis.core.times.epoch_ns`). `tests/test_conventions.py` checks the names of every documented parameter and setting, of every public function, class, constant and class attribute, the columns of the shared tables and the arrays the locators and HASH return.
+- **No unit suffixes.** A name never carries its unit: the unit is fixed by this table. `max_station_distance=120000.0`, not `max_station_distance_km=120`; `depth`, not `depth_m`. As a name part, `p` and `s` are the P and S phases (`s_weight`, `n_dt_s`), never seconds. A converter whose job is a unit or a time representation names it (`seis.core.geo.metres_to_degrees`, `seis.core.times.epoch_ns`).
 - **Docstrings state the unit** of every physical quantity they take or return: `distance_max : float` "(m)".
 - **QuakeML's own units** stay in catalogs and event tables where QuakeML defines them: an arrival's epicentral `distance` and an origin quality's `minimum_distance`, `maximum_distance` and `median_distance` are in degrees, a pick's `horizontal_slowness` in s/degree. Everything else in a catalog is SI (QuakeML's depths and elevations are metres).
 - **Files keep their units in their text only.** A file in kilometres (Hypoinverse's, NonLinLoc's, HypoDD's, GrowClust's, HASH's) is read into metres and written from metres: `hypo.io.read_crh("model.crh")` returns depths in m and velocities in m/s. A reader that returns the file's syntax rather than its data, `nll.io.read_control` (the tree `nll.io.write_control` writes back), keeps the file's text as written.
@@ -260,17 +260,14 @@ These conventions hold for `seis.synthetic` and every engine that writes its sto
 | The false alarms of `seis.detect` (`false_alarm_rate`) | detections per day at one station that noise gives, for the same reason | `1.0`: one a day |
 | A `legacy` sub-module | changes behaviour (reproduces the original's bugs), never conventions | `hypo.legacy.locate` |
 
-Every other public interface follows this page without exception. A change to a convention changes this page first.
+Every other public interface follows this page, but for the known departures below. A change to a convention changes this page first.
 
 ## Known departures
 
-Where seis does not follow this page. Each is open for a decision unless it says it is kept; none is a rule.
+Where seis does not follow this page. Those of single settings and of columns in a program's own files are in the `PORTING.md` of its crate.
 
 | Interface | Departure |
 |---|---|
-| the `x, y, z` centroid offsets of `hdd.io.read_reloc` | `z` is positive down |
-| `grow.relocate` | the horizontal uncertainty states no confidence level, so it is read as one standard deviation. Kept: it is $\sqrt{\mathrm{MAD}_\mathrm{east}^2 + \mathrm{MAD}_\mathrm{north}^2}$, 0.954 standard deviations for errors equal in all directions (0.674 for errors in one direction), and no level says so |
-| the fits of `source.fit_spectra`, and their station magnitudes in a catalog | the uncertainties are the formal errors of the least squares, in made-up fits 2 to 5 times smaller than one standard deviation ([numbers](source.qmd#method)). Kept: they weight the averages |
-| Hypoinverse's setting `eigtol` | a singular value of the derivative matrix as Hypoinverse scales it (an origin-time column with no unit, spatial columns in s/km), so no SI unit applies and it keeps Hypoinverse's meaning. Kept: converting it would state a unit it does not have |
+| `grow.relocate` | the horizontal uncertainty states no confidence level, so it is read as one standard deviation. It is $\sqrt{\mathrm{MAD}_\mathrm{east}^2 + \mathrm{MAD}_\mathrm{north}^2}$, 0.954 standard deviations for errors equal in all directions (0.674 for errors in one direction) |
+| the fits of `source.fit_spectra`, and their station magnitudes in a catalog | the uncertainties are the formal errors of the least squares, in made-up fits 2 to 5 times smaller than one standard deviation ([numbers](source.qmd#method)). They weight the averages |
 | `sio.read_grid`, `sio.write_grid` with `PROB_DENSITY` grids | the values are the file's: NLLoc's grid search writes a density per km³ |
-| `hypo` `trial_depth`, `hypo.CrustModel.table` | depths below the depth datum named `trial_depth`; a table taken as the file's integer codes |

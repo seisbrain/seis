@@ -62,9 +62,9 @@ sio.formats()[["name", "reads", "writes", "extensions"]]
 |---|---|---|
 | `csv`, `parquet` | stations, events, differential times, layers | [events or picks](#read-events) are only read |
 | `netcdf`, `zarr` | velocity models on a grid, grids | read whole; they need [`seis[io]`](#install-the-optional-formats) |
-| `nonlinloc.grid` | grids | `<root>.hdr` and `<root>.buf`, memory-mapped |
+| `nonlinloc.grid` | grids | `<root>.hdr` and `<root>.buf` |
 | `stationxml` | stations | FDSN StationXML. Dates in a form the format does not allow (`2010-001`) are read as missing, and one `AdjustedWarning` names them |
-| `quakeml` | events | QuakeML 1.2, read and written in Rust as ObsPy reads and writes it. Values the format does not allow (a latitude of `35,1`, a time of `2020-001`) are read as missing, and one `AdjustedWarning` names them |
+| `quakeml` | events | QuakeML 1.2, read and written as by ObsPy. Values the format does not allow (a latitude of `35,1`, a time of `2020-001`) are read as missing, and one `AdjustedWarning` names them |
 | `hypoinverse.crh` | layers | of one wave: `vp_vs_ratio` or a second CRH file (`s_source`) gives the S velocities |
 | `hypoinverse.crt` | none | a table of travel times, no model: `hypo.io.read_crt` reads it for `hypo.legacy.locate` |
 | `growclust.vzmodel` | gradients | `vp_vs_ratio` where its S velocities are 0 |
@@ -159,7 +159,7 @@ Every program's `velocity_model` also takes a path. Where the file needs an opti
 
 ## Read NonLinLoc grids
 
-`read_grid` memory-maps NonLinLoc's grid files. Coordinates are in m and values are SI (`attrs["data_units"]`): the grid types whose files are in km (`VELOCITY` km/s, `SLOWNESS` s/km, `VEL2`, `SLOW2`, `DEPTH`, `LENGTH`) are converted as they are read, a copy, and back as they are written:
+`read_grid` reads NonLinLoc's grid files. Coordinates are in m and values are SI (`attrs["data_units"]`): the grid types whose files are in km (`VELOCITY` km/s, `SLOWNESS` s/km, `VEL2`, `SLOW2`, `DEPTH`, `LENGTH`) are converted as they are read, and back as they are written:
 
 ```{python}
 vp = block.patches["vp"]

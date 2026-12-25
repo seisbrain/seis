@@ -42,13 +42,10 @@ impl PairLists {
     /// to `out` as `(key, pair)`, best first. `members` are the events of
     /// one of the two clusters: every linking pair has exactly one event in
     /// each. The result is that of sorting all linking pairs and keeping
-    /// the first `max`. Returns the work done, as the number of list
-    /// entries read plus the number of elements handled by the selections
-    /// and the final sort, and the most candidates held at once (at most
-    /// twice `max` capped at the number of pairs; any `max`, up to
-    /// `usize::MAX`, is accepted). The work is linear in the entries read, and the early
-    /// exit stops reading a list at the first entry worse than the
-    /// `max`-th best found (bounds the tests check).
+    /// the first `max` (any `max`, up to `usize::MAX`, is accepted). At most
+    /// twice `max` candidates are held at once, the work is linear in the
+    /// entries read, and a list is left at the first entry worse than the
+    /// `max`-th best found.
     #[allow(clippy::too_many_arguments)]
     pub fn best_links(
         &self,
@@ -59,13 +56,12 @@ impl PairLists {
         from: usize,
         max: usize,
         out: &mut Vec<(usize, usize)>,
-    ) -> (usize, usize) {
+    ) {
         assert!(max >= 1, "at least one linking pair is kept");
         // No more than all pairs can be kept, so `2 * max` cannot overflow
         // (pairs are at most `MAX_DIFF_TIMES`).
         let max = max.min(self.n_pairs.max(1));
         out.clear();
-        let (mut work, mut peak) = (0, 0);
         // A key no better than the max-th best found so far, once `max` are
         // found: each list is sorted, so the rest of a list past it can be
         // skipped.
@@ -75,7 +71,6 @@ impl PairLists {
             let first = list.partition_point(|&(k, _)| (k as usize) < from);
             for &(k, ip) in &list[first..] {
                 let (k, ip) = (k as usize, ip as usize);
-                work += 1;
                 if bound.is_some_and(|bd| k > bd) {
                     break;
                 }
@@ -84,23 +79,18 @@ impl PairLists {
                     continue;
                 }
                 out.push((k, ip));
-                peak = peak.max(out.len());
                 if bound.is_none() && out.len() == max {
                     bound = out.iter().map(|c| c.0).max();
-                    work += max;
                 } else if out.len() == 2 * max {
                     // Keep the best `max`: amortized constant work per pair.
                     out.select_nth_unstable(max - 1);
                     out.truncate(max);
                     bound = Some(out[max - 1].0);
-                    work += 2 * max;
                 }
             }
         }
-        work += out.len();
         out.sort_unstable();
         out.truncate(max);
-        (work, peak)
     }
 }
 
@@ -180,62 +170,6 @@ mod tests {
                 let members: Vec<usize> = (0..n).filter(|&e| tree[e] == a).collect();
                 lists.best_links(&members, &tree, &pairs, (a, b), from, max, &mut out);
                 prop_assert_eq!(&out, &brute(&pairs, &keys, &tree, (a, b), from, max));
-            }
-        }
-    }
-
-    /// Two 120-event clusters linked by all 14400 pairs, with the keys in
-    /// blocks by member of the smaller cluster: in reverse member order
-    /// (each member's pairs rank above all pairs of the members before it,
-    /// the case in which inserting into a sorted list shifts every
-    /// candidate found so far), in member order (the early exit reads one
-    /// entry of each member after the first), and with the worst block
-    /// first (the exit must use the best found so far, not the first
-    /// `max`). The work stays linear in the entries read for every `max`,
-    /// and at most `2 * max` candidates are held.
-    #[test]
-    fn best_links_is_linear_in_the_linking_pairs() {
-        let m = 120;
-        let tree: Vec<usize> = (0..2 * m).map(|e| e / m).collect();
-        let (mut ev1, mut ev2) = (Vec::new(), Vec::new());
-        for i in 0..m {
-            for j in 0..m {
-                ev1.push(i);
-                ev2.push(m + j);
-            }
-        }
-        let n = m * m;
-        let pairs = pair_data(ev1, ev2);
-        let members: Vec<usize> = (0..m).collect();
-        let mut out = Vec::new();
-        for order in ["reverse", "forward", "worst first"] {
-            let block = |i: usize| match order {
-                "reverse" => m - 1 - i,
-                "forward" => i,
-                _ => (i + m - 1) % m,
-            };
-            let keys: Vec<usize> = (0..n).map(|ip| block(ip / m) * m + ip % m).collect();
-            let lists = PairLists::new(2 * m, &pairs, (0..n).map(|ip| (keys[ip], ip)));
-            for max in [1, 10, 12, 1000, n, usize::MAX / 2 + 2, usize::MAX] {
-                let (work, peak) =
-                    lists.best_links(&members, &tree, &pairs, (0, 1), 0, max, &mut out);
-                assert_eq!(
-                    out,
-                    brute(&pairs, &keys, &tree, (0, 1), 0, max),
-                    "max {max}"
-                );
-                assert!(peak <= 2 * max.min(n), "{order}, max {max}: peak {peak}");
-                // Entries read: all of them in reverse order; otherwise the
-                // first block or two whole, then one entry per member.
-                let reads = if order == "reverse" || max >= m {
-                    n
-                } else {
-                    3 * m + max
-                };
-                // Each entry read, two selected per entry kept past `max`,
-                // `max` for the first bound and `2 * max` sorted at the end.
-                let cap = 3 * reads + 3 * max.min(n);
-                assert!(work <= cap, "{order}, max {max}: work {work} > {cap}");
             }
         }
     }

@@ -213,9 +213,12 @@ def locate_below_ground(catalog, stations, model, **options):
     return locate(catalog, stations, layers, **options)
 
 
-def test_a_model_below_sea_level_matches_the_reference_from_the_datum(dataset):
+def test_a_model_below_sea_level_matches_the_reference_from_the_datum(
+    dataset, tmp_path
+):
     """`locate` finds what the original does in the layers from the stations
-    down, whether the model starts at their height, above them or below."""
+    down, whether the model starts at their height, above them or below; and so
+    in those of a CRH file, given by its path, which begin at sea level."""
     m = dataset.model.to_frame()
     stations = elevated(dataset, 400.0)
     depth = m["depth_min"].to_numpy() - 400.0
@@ -226,12 +229,15 @@ def test_a_model_below_sea_level_matches_the_reference_from_the_datum(dataset):
         vs=np.r_[1700.0, m["vs"]],
     )
     under = level.replace(depth_min=np.r_[1000.0, depth[1:]])
+    file = tmp_path / "from_sea_level.crh"
+    io.write_crh(level.replace(depth_min=np.r_[0.0, depth[1:]]), file)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         theirs = reference(dataset.catalog, stations, level)
         found = [
             locate(dataset.catalog, stations, x).catalog for x in (level, above, under)
         ]
+        found += [locate(dataset.catalog, stations, file, vp_vs_ratio=1.75).catalog]
     for ours in found:
         table = origin_table(ours).query("preferred")
         assert (table["depth_datum"] == 400.0).all()

@@ -182,6 +182,7 @@ def write_crh(
     """
     Write a Hypoinverse CRH file, the velocities of one wave in layers.
 
+    Its depths are below the top of the model, where Hypoinverse has the stations.
     Velocities (km/s) and depths (km) have three decimals, from 10 on two.
     Neighbours whose velocities are the same in the file are written as one
     layer. Any number of layers is written; the original Hypoinverse 1.41

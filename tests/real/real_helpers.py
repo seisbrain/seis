@@ -165,6 +165,25 @@ def constant_table(
     )
 
 
+def write_table(table: pd.DataFrame, path) -> str:
+    """Write a table of `constant_table()` as REAL's travel-time table; the
+    ``-G`` option that goes with it (REAL's rows start one step out)."""
+    table = table[table["distance"] > 0]
+    p, s = (table[table["phase"] == phase] for phase in ("P", "S"))
+    columns = [p["distance"] / M_PER_DEGREE, p["depth"] / 1000.0]
+    for name, factor in (
+        ("travel_time", 1.0),
+        ("ray_parameter", M_PER_DEGREE),
+        ("vertical_slowness", 1000.0),
+    ):
+        columns += [p[name] * factor, s[name] * factor]
+    rows = np.column_stack(columns).tolist()
+    text = "".join(" ".join(map(repr, row)) + " P S\n" for row in rows)
+    path.write_text(text)
+    distance, depth = np.unique(columns[0]), np.unique(columns[1])
+    return f"{distance[-1]}/{depth[-1]}/{distance[0]}/{depth[1]}"
+
+
 def associate(st: pd.DataFrame, pk: pd.DataFrame, table: pd.DataFrame, **settings):
     """What the binding gives with a travel-time table."""
     p, s = (table[table["phase"] == phase] for phase in ("P", "S"))

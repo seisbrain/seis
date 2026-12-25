@@ -58,20 +58,7 @@ print(len(chance.events), "events from shifted picks")
 
 ## Read the result {#result}
 
-| `events.origins` | |
-|---|---|
-| `time`, `latitude`, `longitude`, `depth` | The origin (`depth` in m below sea level); no uncertainties. |
-| `associated_phase_count`, `associated_station_count` | Its picks and their stations. |
-| `standard_error` | RMS residual (s) of the picks. |
-| `azimuthal_gap` | Largest angle (degrees) between neighbouring stations. |
-
-| `events.picks`, `events.arrivals` | |
-|---|---|
-| `event_id` | The event of a pick. |
-| `resource_id` of `picks`, `pick_id` of `arrivals` | The pick, by the id that it has in your table. |
-| `time_residual`, `distance`, `azimuth` | Of an arrival: observed less predicted time (s), degrees of arc and degrees from north. |
-
-The id joins the result to your pick table, for the columns that events do not have, such as a picker's `strength`, as [with Octo](octo.qmd#result). A table without ids needs them before it goes to `associate`: `picks["resource_id"] = [f"pick/{i}" for i in range(len(picks))]`.
+The tables have the columns of [Octo's](octo.qmd#result). The id of a pick joins them to your pick table, for the columns that events do not have, such as a picker's `strength`. A table without ids needs them before it goes to `associate`: `picks["resource_id"] = [f"pick/{i}" for i in range(len(picks))]`.
 
 Picks of no event leave without a warning. Look at them: many good picks among them are the first sign of a wrong velocity model.
 
@@ -101,7 +88,7 @@ Details: [About REAL](../about/real.qmd).
 
 ## Read and write REAL's files
 
-`seis.associate.real.io` reads REAL's inputs as seis tables (`read_stations`, `read_picks` with the day of the picks, `read_travel_time_table`) and its outputs (`read_catalog_sel`, `read_phase_sel`, `read_hypoloc_sa`, `read_hypophase`), and writes the inputs (`write_stations`, `write_picks`, `write_travel_time_table`), all in SI units with times as `datetime64`.
+`seis.associate.real.io` reads REAL's inputs as seis tables (`read_stations`, `read_picks` with the day of the picks) and its outputs (`read_catalog_sel`, `read_phase_sel`, `read_hypoloc_sa`, `read_hypophase`), and writes the inputs (`write_stations`, `write_picks`), all in SI units with times as `datetime64`.
 
 ## Run REAL command lines {#run-real-command-lines}
 

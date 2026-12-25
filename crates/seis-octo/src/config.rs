@@ -59,9 +59,6 @@ pub struct Config {
     /// Nodes beyond this many in the priority queue are searched depth
     /// first.
     pub queue_memory_protection_dfs_size: u32,
-    /// Nodes no larger than this (km) are searched depth first (not public
-    /// in PyOcto; 0).
-    pub dfs_node_size: f64,
     /// Levels each location step looks ahead (at most
     /// [`MAX_LOCATION_SPLIT_DEPTH`]).
     pub location_split_depth: u32,
@@ -71,9 +68,6 @@ pub struct Config {
     /// Picks of a station are dropped when fewer than this fraction of the
     /// stations closer to the node have picks.
     pub min_pick_fraction: f64,
-    /// Buckets of the cache of tried pick groups in legacy mode (not
-    /// public in PyOcto; 10000).
-    pub pick_cache_hash_size: u32,
     /// Reproduce PyOcto 0.2.2's results exactly: its cache of tried pick
     /// groups and its pairwise EDT sums (`PORTING.md`, deviations 1, 2
     /// and 4).
@@ -103,11 +97,9 @@ impl Config {
             n_p_and_s_picks: 0,
             refinement_iterations: 3,
             queue_memory_protection_dfs_size: 500_000,
-            dfs_node_size: 0.0,
             location_split_depth: 6,
             location_split_return: 4,
             min_pick_fraction: 0.25,
-            pick_cache_hash_size: 10_000,
             legacy_pyocto: false,
         }
     }
@@ -158,20 +150,12 @@ impl Config {
                 return err(format!("{name}: must be finite and {need}{value}"));
             }
         }
-        for (name, v) in [
-            ("min_interevent_time", self.min_interevent_time),
-            ("dfs_node_size", self.dfs_node_size),
-        ] {
-            seis_check::finite(name, v)?;
-        }
+        seis_check::finite("min_interevent_time", self.min_interevent_time)?;
         if self.n_picks == 0 {
             return err("min_picks: must be at least 1".into());
         }
         if self.refinement_iterations == 0 {
             return err("refinement_iterations: must be at least 1".into());
-        }
-        if self.pick_cache_hash_size == 0 {
-            return err("pick_cache_hash_size: must be at least 1".into());
         }
         let (depth, ret) = (self.location_split_depth, self.location_split_return);
         if !(ret >= 1 && ret < depth && depth <= MAX_LOCATION_SPLIT_DEPTH) {
@@ -234,10 +218,8 @@ mod tests {
             Box::new(|c| c.edt_pick_std = 0.0),
             Box::new(|c| c.min_pick_fraction = -1.0),
             Box::new(|c| c.min_interevent_time = f64::NAN),
-            Box::new(|c| c.dfs_node_size = f64::INFINITY),
             Box::new(|c| c.n_picks = 0),
             Box::new(|c| c.refinement_iterations = 0),
-            Box::new(|c| c.pick_cache_hash_size = 0),
             Box::new(|c| c.location_split_return = 0),
             Box::new(|c| c.location_split_return = 6),
             Box::new(|c| {

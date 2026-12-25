@@ -48,7 +48,6 @@ fuzz_target!(|data: &[u8]| {
     c.location_split_depth = b.below(8) as u32;
     c.location_split_return = b.below(6) as u32;
     c.min_pick_fraction = b.f64(0.0, 1.0);
-    c.pick_cache_hash_size = b.below(32) as u32;
     c.legacy_pyocto = b.bool();
     let n_pk = b.below(120);
     let mut time = Vec::with_capacity(n_pk);

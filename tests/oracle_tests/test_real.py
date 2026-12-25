@@ -28,9 +28,18 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from real_helpers import VP, VS, named_stations, picks, stations
+from real_helpers import (
+    VP,
+    VS,
+    constant_table,
+    named_stations,
+    picks,
+    stations,
+    write_table,
+)
 from scipy.interpolate import RegularGridInterpolator
-from shared import env_flag, node_grid, requires_reference
+from seis._seis import real as _real
+from shared import env_flag, requires_reference
 
 import seis.associate.real as real
 from seis.associate.real import compat
@@ -107,36 +116,51 @@ def _box(options: dict) -> tuple[float, float, float, float]:
     return 2 * dx, 2 * dx / np.cos(np.radians(lat_center)), rh * 1000, window
 
 
-def _compare(original: dict[str, str], port_dir: Path, options: dict):
-    """REAL's outputs against the port's: identical association, the
-    relocations compared statistically."""
-    port = {name: (port_dir / name).read_text() for name in ref.FILES}
+def _compare(original: dict[str, str], port: tuple[Path, dict], options: dict):
+    """REAL's outputs against the port's files and unrounded result: identical
+    association, the relocations compared statistically."""
+    directory, out = port
+    files = {name: (directory / name).read_text() for name in ref.FILES}
     for name in ("catalog_sel.txt", "phase_sel.txt"):
-        assert _sel_lines(port[name]) == _sel_lines(original[name]), name
+        assert _sel_lines(files[name]) == _sel_lines(original[name]), name
     a = rio.read_hypoloc_sa(text=original["hypolocSA.dat"])
-    b = rio.read_hypoloc_sa(text=port["hypolocSA.dat"])
     grid = rio.read_catalog_sel(text=original["catalog_sel.txt"])
-    assert len(a) == len(b) == len(grid)
-    np.testing.assert_array_equal(a["n_picks"], b["n_picks"])
+    assert len(a) == len(out["time"]) == len(grid)
+    np.testing.assert_array_equal(a["n_picks"], out["n_picks"])
     dlat, dlon, deepest, window = _box(options)
-    for refined in (a, b):  # (printed to 1e-4 degrees, 1 m and 1 ms)
-        assert (np.abs(refined["latitude"] - grid["latitude"]) <= dlat + 1e-4).all()
-        assert (np.abs(refined["longitude"] - grid["longitude"]) <= dlon + 1e-4).all()
-        assert refined["depth"].between(0, deepest + 1).all()
-        offset = (refined["time"] - grid["time"]).dt.total_seconds()
-        assert (offset.abs() <= window + 1e-3).all()
-    assert np.isfinite(b["rms"]).all()
-    worse = (~(b["rms"] <= a["rms"] + 0.01)).mean() if len(a) else 0.0
+    # REAL's (printed to 1e-4 degrees, 1 m and 1 ms)
+    assert (np.abs(a["latitude"] - grid["latitude"]) <= dlat + 1e-4).all()
+    assert (np.abs(a["longitude"] - grid["longitude"]) <= dlon + 1e-4).all()
+    assert a["depth"].between(0, deepest + 1).all()
+    offset = (a["time"] - grid["time"]).dt.total_seconds()
+    assert (offset.abs() <= window + 1e-3).all()
+    # the port's (depths in km)
+    for name, half in (("latitude", dlat), ("longitude", dlon), ("time", window)):
+        assert (np.abs(out[name] - out[f"grid_{name}"]) <= half + 1e-9).all(), name
+    assert ((out["depth"] >= 0) & (out["depth"] <= deepest / 1000 + 1e-9)).all()
+    assert np.isfinite(out["rms"]).all()
+    worse = (out["rms"] > a["rms"] + 0.01).mean() if len(a) else 0.0
     assert worse <= 0.05, f"{worse:.1%} of the relocations are worse than REAL's"
     _, pa = rio.read_hypophase(text=original["hypophase.dat"])
-    _, pb = rio.read_hypophase(text=port["hypophase.dat"])
+    _, pb = rio.read_hypophase(text=files["hypophase.dat"])
     pd.testing.assert_frame_equal(pa[["station", "phase"]], pb[["station", "phase"]])
 
 
 def _run_both(stations_file, pickdir, ttime, tmp_path, **options):
+    """REAL's files, and the port's directory of files and unrounded result."""
     original = ref.run(stations_file, pickdir, ttime, **options, threads=2)
-    compat.run(stations_file, pickdir, ttime, **options, directory=tmp_path / "port")
-    return original, tmp_path / "port"
+    results, write = [], compat._write
+
+    def keep(out, *args):
+        results.append(out)
+        write(out, *args)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(compat, "_write", keep)
+        compat.run(
+            stations_file, pickdir, ttime, **options, directory=tmp_path / "port"
+        )
+    return original, (tmp_path / "port", results[0])
 
 
 @pytest.fixture(scope="module")
@@ -201,7 +225,8 @@ def _demo_syn_picks(out: Path) -> tuple[Path, pd.DataFrame]:
     """Picks of ``demo_syn``'s catalog at its stations, from the table
     ``demo_syn/tt_db/ttdb.txt`` (bilinear; REAL's ``create_pk.py`` uses
     TauP on the same model)."""
-    table = rio.read_travel_time_table(VENDOR / "demo_syn" / "tt_db" / "ttdb.txt")
+    table = _real.parse_table((VENDOR / "demo_syn" / "tt_db" / "ttdb.txt").read_text())
+    distance, depth = np.unique(table["distance"]), np.unique(table["depth"])
     st = rio.read_stations(VENDOR / "demo_syn" / "station.dat")
     cat = pd.read_csv(
         VENDOR / "demo_syn" / "layermodel" / "catalog_use.txt",
@@ -211,14 +236,12 @@ def _demo_syn_picks(out: Path) -> tuple[Path, pd.DataFrame]:
     cat["time"] = pd.to_datetime(cat["time"]).dt.tz_localize(None)
     rows = []
     for _, e in cat.iterrows():
-        d = _arc(e.latitude, e.longitude, st["latitude"], st["longitude"]) * 111_190.0
+        d = _arc(e.latitude, e.longitude, st["latitude"], st["longitude"])
         for phase in ("P", "S"):
-            times = node_grid(table, phase)
+            times = table[f"{phase.lower()}_time"].reshape(len(depth), len(distance))
             # (no pick at a distance beyond the table)
-            at = RegularGridInterpolator(
-                (times.index, times.columns), times.to_numpy(), bounds_error=False
-            )
-            t = at(np.column_stack([d, np.full(len(d), e.depth * 1000.0)]))
+            at = RegularGridInterpolator((depth, distance), times, bounds_error=False)
+            t = at(np.column_stack([np.full(len(d), e.depth), d]))
             rows.append(
                 pd.DataFrame(
                     {
@@ -257,6 +280,97 @@ def test_demo_syn(tmp_path, layered):
     if layered:
         found = rio.read_hypoloc_sa(tmp_path / "port" / "hypolocSA.dat")
         assert len(found) >= 0.95 * len(truth)
+
+
+def _synthetic(root: Path, n: int, n_events: int, *, gap: float, seed: int):
+    """REAL's station list and pick files of a made-up network of ``n`` by ``n``
+    stations around (42.75 N, 13.25 E), up to 500 m high: codes of different
+    lengths, a tenth of the picks missing, noise and false picks, one station
+    with S picks only and one with none."""
+    st = stations(n, 0.5 / (n - 1), center=(42.75, 13.25))
+    n_false = len(st) * n_events // 4
+    pk, _ = picks(st, n_events, gap=gap, seed=seed, false_picks=n_false, noise=0.05)
+    rng = np.random.default_rng(seed)
+    st["network"] = np.where(np.arange(len(st)) % 3 == 0, "XO", "IV")
+    st["station"] = [f"S{'X' * (i % 4)}{i}" for i in range(len(st))]
+    st["elevation"] = rng.uniform(0.0, 500.0, len(st))
+    pk = pk[rng.uniform(size=len(pk)) >= 0.1]
+    pk = pk[(pk["station"] != st["id"].iloc[-1])]
+    pk = pk[(pk["station"] != st["id"].iloc[-2]) | (pk["phase"] == "S")]
+    rows = st.set_index("id").loc[pk["station"]]
+    seconds = np.round(pk["time"].to_numpy() * 1e9).astype("timedelta64[ns]")
+    table = pd.DataFrame(
+        {
+            "network": rows["network"].to_numpy(),
+            "station": rows["station"].to_numpy(),
+            "phase_hint": pk["phase"].to_numpy(),
+            "time": np.datetime64("2016-10-14", "ns") + seconds,
+            "probability": rng.uniform(0.3, 1.0, len(pk)),
+        }
+    )
+    rio.write_stations(st, root / "station.dat")
+    rio.write_picks(table, root / "picks", date="2016-10-14")
+    return root / "station.dat", root / "picks"
+
+
+#: Options of the made-up networks, and what each case changes.
+SYNTHETIC_OPTIONS = dict(
+    D="2016/10/14/42.75",
+    R="0.1/20/0.04/2/5",
+    S="3/2/8/2/0.5/0.1/1.2/0.25/0.5/4",
+    V="6.0/3.5",
+)
+ELEVATIONS = {"V": "6.0/3.5/5.5/3.0/1"}
+
+
+@pytest.mark.parametrize(
+    ("table", "network", "options"),
+    [
+        (True, (6, 12, 40.0), ELEVATIONS),
+        (False, (6, 12, 40.0), ELEVATIONS | {"S": "3/2/8/2/0.5/0.1/1.2/0/0.5/4"}),
+        (False, (6, 12, 40.0), {"R": "0.12/16/0.03/4/2/300/0.4/42.75/13.25"}),
+        (False, (7, 40, 6.0), {"S": "3/2/6/2/0.6/0.1/1.6/0.5/0.6/4"}),
+        (
+            False,
+            (7, 40, 6.0),
+            {"R": "0.1/12/0.05/3/0", "S": "2/1/4/1/0.8/0.1/2.0/0/0.6/3"},
+        ),
+    ],
+    ids=[
+        "table-and-elevations",
+        "elevations",
+        "gap-cutoff-and-centre",
+        "events-close-in-time",
+        "no-least-time-between-events",
+    ],
+)
+def test_synthetic_networks(tmp_path, table, network, options):
+    n, n_events, gap = network
+    station, pickdir = _synthetic(tmp_path, n, n_events, gap=gap, seed=n)
+    options, ttime = SYNTHETIC_OPTIONS | options, None
+    if table:
+        ttime = tmp_path / "ttdb.txt"
+        options["G"] = write_table(constant_table(), ttime)
+    original, port = _run_both(station, pickdir, ttime, tmp_path, **options)
+    events = rio.read_catalog_sel(text=original["catalog_sel.txt"])
+    assert len(events) >= n_events / 2
+    _compare(original, port, options)
+
+
+def test_late_picks(tmp_path):
+    """Picks after REAL's last time (2.7e6 s), third in every pick file and first
+    too in one: REAL reads each file only up to them (``DetermineNg``)."""
+    station, pickdir = _synthetic(tmp_path, 6, 12, gap=40.0, seed=9)
+    compat.run(station, pickdir, **SYNTHETIC_OPTIONS, directory=tmp_path / "all")
+    late = "3000000.0 0.5 0.0\n"
+    for i, path in enumerate(sorted(pickdir.iterdir())):
+        lines = path.read_text().splitlines(keepends=True)
+        lines.insert(2, late)
+        path.write_text(late * (i == 0) + "".join(lines))
+    original, port = _run_both(station, pickdir, None, tmp_path, **SYNTHETIC_OPTIONS)
+    every = rio.read_catalog_sel(tmp_path / "all" / "catalog_sel.txt")
+    assert len(rio.read_catalog_sel(text=original["catalog_sel.txt"])) < len(every)
+    _compare(original, port, SYNTHETIC_OPTIONS)
 
 
 def test_api_legacy_matches_real(tmp_path):

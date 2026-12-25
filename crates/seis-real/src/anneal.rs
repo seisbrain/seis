@@ -141,7 +141,6 @@ impl Ctx<'_> {
                     // as the objective computes it, so that `rms` is theirs
                     residual: s.abs - (time + self.predicted(s, d, dep)),
                     distance: d,
-                    backazimuth: self.points[s.station].azimuth(&node),
                 }
             })
             .collect();
@@ -159,7 +158,6 @@ impl Ctx<'_> {
             n_p: e.n_p,
             n_s: e.n_s,
             n_p_and_s: e.n_both,
-            weight: e.weight,
             time,
             latitude: lat,
             longitude: lon,

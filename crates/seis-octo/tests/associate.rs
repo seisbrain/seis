@@ -226,10 +226,6 @@ fn variants_of_the_search_find_the_same_events() {
             c.legacy_pyocto = true;
         }),
         Box::new(|c| c.queue_memory_protection_dfs_size = 2),
-        Box::new(|c| {
-            c.queue_memory_protection_dfs_size = 2;
-            c.dfs_node_size = 30.0;
-        }),
         Box::new(|c| c.time_slicing = 150.0),
         Box::new(|c| c.min_pick_fraction = 0.0),
         Box::new(|c| c.refinement_iterations = 1),
@@ -237,7 +233,6 @@ fn variants_of_the_search_find_the_same_events() {
             c.location_split_depth = 3;
             c.location_split_return = 1;
         }),
-        Box::new(|c| c.pick_cache_hash_size = 1),
     ];
     for (i, change) in variants.iter().enumerate() {
         let mut c = base.clone();

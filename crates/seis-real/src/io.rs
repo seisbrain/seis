@@ -24,17 +24,6 @@ pub struct StationLine {
     pub elevation: f64,
 }
 
-/// A row of REAL's travel-time table and its phase names.
-#[derive(Clone, Debug, PartialEq)]
-pub struct TableLine {
-    /// The row.
-    pub row: Row,
-    /// Name of the first P phase.
-    pub p_phase: String,
-    /// Name of the first S phase.
-    pub s_phase: String,
-}
-
 /// An event line of `catalog_sel.txt` or `phase_sel.txt`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CatalogLine {
@@ -193,27 +182,23 @@ pub fn parse_picks(text: &str) -> Result<Vec<[f64; 3]>> {
 }
 
 /// Parses REAL's travel-time table (records of distance, depth, P and S
-/// times, ray parameters and vertical slownesses, and phase names).
-pub fn parse_table(text: &str) -> Result<Vec<TableLine>> {
+/// times, ray parameters and vertical slownesses, and phase names, which are not kept).
+pub fn parse_table(text: &str) -> Result<Vec<Row>> {
     records(text, 10, "travel-time table")?
         .iter()
         .enumerate()
         .map(|(i, r)| {
             let place = format!("travel-time table, row {}", i + 1);
             let v = |k: usize, what: &str| number(&r[k], what, &place);
-            Ok(TableLine {
-                row: Row {
-                    distance: v(0, "distance")?,
-                    depth: v(1, "depth")?,
-                    p_time: v(2, "P time")?,
-                    s_time: v(3, "S time")?,
-                    p_ray_parameter: v(4, "P ray parameter")?,
-                    s_ray_parameter: v(5, "S ray parameter")?,
-                    p_vertical_slowness: v(6, "P vertical slowness")?,
-                    s_vertical_slowness: v(7, "S vertical slowness")?,
-                },
-                p_phase: r[8].clone(),
-                s_phase: r[9].clone(),
+            Ok(Row {
+                distance: v(0, "distance")?,
+                depth: v(1, "depth")?,
+                p_time: v(2, "P time")?,
+                s_time: v(3, "S time")?,
+                p_ray_parameter: v(4, "P ray parameter")?,
+                s_ray_parameter: v(5, "S ray parameter")?,
+                p_vertical_slowness: v(6, "P vertical slowness")?,
+                s_vertical_slowness: v(7, "S vertical slowness")?,
             })
         })
         .collect()
@@ -413,8 +398,7 @@ mod tests {
         assert!(parse_picks("1 2").is_err());
         assert!(parse_picks("1 2 a").is_err());
         let t = parse_table("0.01 0 0.2 0.4 20.9 40.4 -0.007 -0.004 P S\n").unwrap();
-        assert_eq!(t[0].row.s_vertical_slowness, -0.004);
-        assert_eq!(t[0].s_phase, "S");
+        assert_eq!(t[0].s_vertical_slowness, -0.004);
         assert!(parse_table("0.01 0 0.2").is_err());
     }
 

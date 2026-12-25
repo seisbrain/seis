@@ -364,6 +364,8 @@ OPTIONS = {
     "update_threshold": "level below which samples count as noise",
     "velocity_max": "highest velocity that is searched (m/s)",
     "velocity_min": "lowest velocity that is searched (m/s)",
+    "velocity_p": "of the whole earth, in place of a model (m/s)",
+    "velocity_s": "of the whole earth, in place of a model (m/s)",
     "vp_rule": "how vp follows vs",
     "vp_uncertainty": "of the start model (m/s)",
     "vp_vs_ratio": "S times from P times, where the model has no S velocities",

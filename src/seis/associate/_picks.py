@@ -13,7 +13,7 @@ import pandas as pd
 
 from seis.core import _warn
 from seis.core import tables as T
-from seis.core._checks import code_text
+from seis.core._checks import code_text, positive
 from seis.core._keys import keys
 from seis.core.earth import LayeredModel, model_for
 from seis.core.geo import azimuthal_gaps, gps2dist_azimuth, metres_to_degrees
@@ -99,9 +99,9 @@ def layers_or_velocities(
         raise ValueError("give either a velocity_model or velocity_p and velocity_s")
     if velocity_model is not None:
         return model_for(program, velocity_model)
-    one = model_for(program, LayeredModel(depth_min=0, vp=velocity_p, vs=velocity_s))
-    material = one.at(depth=0.0)
-    return material["vp"], material["vs"]
+    vp, vs = positive("velocity_p", velocity_p), positive("velocity_s", velocity_s)
+    LayeredModel(depth_min=0, vp=vp, vs=vs)  # (refuses km/s and vs above vp)
+    return vp, vs
 
 
 def relative_inputs(

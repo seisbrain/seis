@@ -1196,18 +1196,11 @@ impl SeismicPhase {
         })
     }
 
-    /// The arrival with its angles: an error if the velocity at the source
-    /// or the receiver cannot be looked up (ObsPy fails there too).
-    fn with_angles(&self, mut a: Arrival) -> Result<Arrival> {
+    /// The arrival with its angles.
+    fn with_angles(&self, mut a: Arrival) -> Arrival {
         a.takeoff_angle = self.takeoff_angle(a.ray_param);
         a.incident_angle = self.incident_angle(a.ray_param);
-        if a.takeoff_angle.is_nan() || a.incident_angle.is_nan() {
-            return tau_err(format!(
-                "the velocity at the source or the receiver of {} cannot be looked up",
-                self.name
-            ));
-        }
-        Ok(a)
+        a
     }
 
     fn refine_arrival(&self, k: usize, dist: f64, tol: f64, limit: usize) -> Result<Arrival> {
@@ -1215,7 +1208,7 @@ impl SeismicPhase {
         let right = self.arrival(self.time[k + 1], self.dist[k + 1], self.ray_param[k + 1])?;
         let estimate = self.linear_interp(dist, &left, &right)?;
         if limit == 0 || self.is_kmps() || !self.head_or_diffract_seq.is_empty() {
-            return self.with_angles(estimate);
+            return Ok(self.with_angles(estimate));
         }
         let (lp, rp) = (left.ray_param, right.ray_param);
         let (ld, rd) = (left.purist_dist, right.purist_dist);
@@ -1243,11 +1236,11 @@ impl SeismicPhase {
             Ok(Some(r)) => r,
             Ok(None) => return tau_err("ray parameters do not bracket the distance"),
             // a shot outside the phase's rays: keep the linear estimate
-            Err(_) => return self.with_angles(estimate),
+            Err(_) => return Ok(self.with_angles(estimate)),
         };
         let theta = last.time + last.ray_param * (dist - last.purist_dist);
         let a = self.arrival(theta, dist, root)?;
-        self.with_angles(a)
+        Ok(self.with_angles(a))
     }
 
     /// Time and distance of the ray of ray parameter `p` (`shoot_ray`).
@@ -1327,15 +1320,6 @@ impl SeismicPhase {
         let x = (v * ray_param / (self.tm.radius - self.source_depth)).clamp(-1.0, 1.0);
         let a = x.asin() * (180.0 / PI);
         if down { a } else { 180.0 - a }
-    }
-
-    /// The phase with its last leg replaced by `leg`, as no name read by
-    /// [`phase_legs`] ends (for tests of the failure path).
-    #[cfg(test)]
-    pub(crate) fn ending_in(mut self, leg: &str) -> Self {
-        let k = self.legs.len() - 2;
-        self.legs[k] = leg.to_string();
-        self
     }
 
     /// Incidence angle (degrees from up) of a ray at the receiver

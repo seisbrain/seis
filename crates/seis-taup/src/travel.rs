@@ -887,22 +887,18 @@ where
 mod tests {
     use super::*;
 
-    /// A phase whose angles cannot be computed is left out with its
+    /// A phase whose arrivals cannot be computed is left out with its
     /// reason, once, and the other phases keep their arrivals.
     #[test]
     fn failed_arrivals_are_skipped_with_the_reason() {
         let m = builtin("iasp91").unwrap();
-        let (mut phases, _) = m.phases(&["P".into(), "S".into()], 0.0, 0.0).unwrap();
-        let broken = phases.pop().unwrap().ending_in("v410");
-        phases.push(broken);
-        let (arrivals, skipped) = arrivals_at(&phases, 30.0, crate::RAY_PARAM_TOL, &|_, _| Ok(()));
+        let (phases, _) = m.phases(&["P".into(), "S".into()], 0.0, 0.0).unwrap();
+        let more = |ph: &SeismicPhase, _: &_| match ph.name.as_str() {
+            "S" => Err(TaupError::Input("no such ray".into())),
+            _ => Ok(()),
+        };
+        let (arrivals, skipped) = arrivals_at(&phases, 30.0, crate::RAY_PARAM_TOL, &more);
         assert!(!arrivals.is_empty() && arrivals.iter().all(|(i, _, ())| *i == 0));
-        assert_eq!(skipped.len(), 1);
-        assert_eq!(skipped[0].0, "S");
-        assert!(
-            skipped[0].1.contains("cannot be looked up"),
-            "{}",
-            skipped[0].1
-        );
+        assert_eq!(skipped, [("S".to_string(), "no such ray".to_string())]);
     }
 }

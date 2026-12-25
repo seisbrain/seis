@@ -277,12 +277,12 @@ pub(crate) fn integrate(
             }
         }
         let name = "the wavenumbers per frequency (leave out the smallest distances, end the \
-                    windows earlier, or raise max_frequency if they are shorter than 128 of its \
+                    windows earlier, or raise frequency_max if they are shorter than 128 of its \
                     periods)";
         check_size(name, most[0], MAX_WAVENUMBERS)?;
         let name = "the work of a run, frequencies x wavenumbers x (sublayers + distances) \
                     (leave out the smallest distances, end the windows earlier, or lower \
-                    max_frequency if they are longer than 128 of its periods)";
+                    frequency_max if they are longer than 128 of its periods)";
         check_size(name, work, MAX_WORK)?;
         let name = "the Bessel-function table (wavenumbers x distances x 5)";
         checked_product(name, &[most.iter().sum(), 5], MAX_BESSEL_VALUES)?;

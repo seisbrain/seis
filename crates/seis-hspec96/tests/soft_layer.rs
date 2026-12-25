@@ -39,7 +39,7 @@ fn check(
         components: &components,
     };
     let params = Params {
-        max_frequency: Some(band),
+        frequency_max: Some(band),
         xleng: Some(48000.0 / band),
         ..Params::default()
     };
@@ -253,7 +253,7 @@ fn depths_on_an_interface_are_on_it() {
             components: &components,
         };
         let params = Params {
-            max_frequency: Some(band),
+            frequency_max: Some(band),
             xleng: Some(1.0e6),
             ..Params::default()
         };

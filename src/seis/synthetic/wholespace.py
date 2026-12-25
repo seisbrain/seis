@@ -17,7 +17,6 @@ import math
 from collections.abc import Sequence
 
 from seis.citations import cite
-from seis.core._params import compiled_names
 from seis.core.earth import LayeredModel
 from seis.synthetic._engine import axis, rate_groups
 from seis.synthetic._store import (
@@ -43,7 +42,6 @@ LEAD_SAMPLES = 2
 
 
 @cite("aki2002")
-@compiled_names(vp="velocity_p", vs="velocity_s")
 def compute(
     *,
     velocity_p: float,
@@ -114,7 +112,11 @@ def compute(
 
     vp, vs, density = float(velocity_p), float(velocity_s), float(density)
     q = math.inf
-    model = LayeredModel(depth_min=0, vp=vp, vs=vs, density=density, qp=q, qs=q)
+    try:
+        model = LayeredModel(depth_min=0, vp=vp, vs=vs, density=density, qp=q, qs=q)
+    except ValueError as e:
+        text = str(e).replace("vp", "velocity_p").replace("vs", "velocity_s")
+        raise ValueError(text) from None
     d = axis(distances, "distances")
     sd = axis(source_depths, "source_depths")
     rd = axis([0.0] if receiver_depths is None else receiver_depths, "receiver_depths")

@@ -23,12 +23,7 @@ import numpy as np
 
 from seis._seis import hspec96 as _hspec96
 from seis._seis import qseis as _qseis
-from seis.core._params import (
-    Defaults,
-    check_settings,
-    compiled_names,
-    takes_settings,
-)
+from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.earth import ModelLike, model_for
 from seis.synthetic._engine import (
     LEAD_PERIODS,
@@ -41,7 +36,7 @@ from seis.synthetic._engine import (
 from seis.synthetic._store import Store, layered_block
 
 #: The parameters of the binding that are options of `compute()`.
-_OPTIONS = ("max_frequency", "lead")
+_OPTIONS = ("frequency_max", "lead")
 
 SETTINGS = Defaults({k: v for k, v in _hspec96.DEFAULTS.items() if k not in _OPTIONS})
 """
@@ -51,7 +46,6 @@ one does.
 """
 
 
-@compiled_names(max_frequency="frequency_max")
 @takes_settings(SETTINGS)
 def compute(
     velocity_model: ModelLike,
@@ -175,7 +169,7 @@ def _compute(
     if settings.get("causal_q") is False:
         unused = ["reference_frequency"]
         settings = check_settings(settings, SETTINGS, unused, "causal_q=False")
-    options = {"max_frequency": frequency_max, "lead": lead}
+    options = {"frequency_max": frequency_max, "lead": lead}
     params = settings | {k: v for k, v in options.items() if v is not None}
     _hspec96.check_params(legacy, **params)
     model = model_for("hspec96", velocity_model)
@@ -215,7 +209,7 @@ def _compute(
                 dt=out["dt"],
                 t0=out["t0"],
                 static=out["static"],
-                frequency_max=good_to or out["max_frequency"],
+                frequency_max=good_to or out["frequency_max"],
                 lead=lead,
             )
         )
@@ -233,7 +227,6 @@ def _compute(
         k: str(v) if isinstance(v, float) and not math.isfinite(v) else v
         for k, v in {**_hspec96.DEFAULTS, **params, "legacy": legacy}.items()
     }
-    parameters["frequency_max"] = parameters.pop("max_frequency")
     return Store(
         blocks,
         velocity_model=model,

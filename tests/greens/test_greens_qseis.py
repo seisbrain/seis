@@ -88,7 +88,7 @@ def test_compute_matches_the_binding():
     np.testing.assert_array_equal(block.get_array("t0"), raw["t0"])
     assert block.get_array("component").tolist() == ["ZSS", "THF"]
     assert raw["dt"] == 0.1
-    assert raw["max_frequency"] == 2.5
+    assert raw["frequency_max"] == 2.5
 
 
 def p_times(model=LAYERS, *, source_depths, distances, receiver_depths=(0.0,), **kw):
@@ -209,7 +209,7 @@ def test_the_lead():
     assert synthetic.qseis.compute(MODEL, lead=0.4, **kw)[0].attrs["lead"] == 0.4
 
 
-def test_max_frequency_is_the_same_for_every_block():
+def test_frequency_max_is_the_same_for_every_block():
     kw = dict(source_depths=[5000.0], components=["ZEX"])
     blocks = synthetic.qseis.compute(
         MODEL,
@@ -226,15 +226,15 @@ def test_max_frequency_is_the_same_for_every_block():
         distances=[10000.0],
         duration=30.0,
         t0=blocks[0].get_array("t0"),
-        max_frequency=0.4,
+        frequency_max=0.4,
         **kw,
     )
     np.testing.assert_array_equal(blocks[0].data, raw["data"].astype(np.float32))
-    assert raw["max_frequency"] == 0.4
+    assert raw["frequency_max"] == 0.4
     with pytest.raises(ValueError, match=r"at most half the Nyquist frequency \(2\.5"):
-        arrays(max_frequency=2.6)
+        arrays(frequency_max=2.6)
     with pytest.raises(ValueError, match="at least one frequency step"):
-        arrays(max_frequency=1e-4)
+        arrays(frequency_max=1e-4)
     # A numpy scalar is recorded as a float, so the manifest is JSON.
     store = synthetic.qseis.compute(
         MODEL, **GRID, sampling_rate=10.0, duration=12.0, frequency_max=np.float32(1.0)
@@ -358,10 +358,10 @@ def test_the_binding_checks_its_starts():
         _binding(t0=np.zeros((1, 1, 2)))
     with pytest.raises(ValueError, match="before its first P arrival"):
         arrays(t0=np.full((1, 1, 2), 5.0))
-    # A period of max_frequency before P (2.13 s at 10 km), not less.
+    # A period of frequency_max before P (2.13 s at 10 km), not less.
     tp = p_times(**GRID)
     arrays(t0=tp - 0.4)
-    with pytest.raises(ValueError, match=r"less than 1 / max_frequency \(0\.400 s\)"):
+    with pytest.raises(ValueError, match=r"less than 1 / frequency_max \(0\.400 s\)"):
         arrays(t0=tp - 0.35)
 
 
@@ -596,11 +596,11 @@ def test_long_windows_match_hspec96_in_a_crust(duration):
         distances=[3000.0, 8000.0, 20000.0],
         sampling_rate=10.0,
         duration=duration,
-        max_frequency=1.0,
+        frequency_max=1.0,
     )
     h = hspec96_arrays(crust, lead=4.0, **kw)
     q = qseis_arrays(columns(crust), t0=h["t0"], **kw)
-    assert q["max_frequency"] == h["max_frequency"] == 1.0
+    assert q["frequency_max"] == h["frequency_max"] == 1.0
     names = list(h["components"])
     order = [list(q["components"]).index(c) for c in names]
     a, b = q["data"][0, 0][:, order], h["data"][0, 0]
@@ -754,7 +754,7 @@ def calls(draw):
         start=draw(st.floats(-5.0, 5.0)),
         legacy=draw(st.booleans()),
         wavelet_duration=draw(st.one_of(st.none(), st.floats(0.0, 8.0))),
-        max_frequency=draw(st.one_of(st.none(), anything)),
+        frequency_max=draw(st.one_of(st.none(), anything)),
         isurf=draw(st.integers(0, 3)),
     )
 

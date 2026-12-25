@@ -57,12 +57,12 @@ impl Medium {
     /// Checks that the medium is elastic and stable: positive, finite
     /// values and a positive bulk modulus (vp² > 4/3 vs²).
     pub fn validate(&self) -> Result<()> {
-        positive("vp", self.vp)?;
-        positive("vs", self.vs)?;
+        positive("velocity_p", self.vp)?;
+        positive("velocity_s", self.vs)?;
         positive("density", self.density)?;
         if 3.0 * self.vp * self.vp <= 4.0 * self.vs * self.vs {
             return Err(invalid(
-                "vp: must exceed vs * sqrt(4/3) (a positive bulk modulus)",
+                "velocity_p: must exceed velocity_s * sqrt(4/3) (a positive bulk modulus)",
             ));
         }
         Ok(())

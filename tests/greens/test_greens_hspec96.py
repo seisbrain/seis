@@ -530,7 +530,7 @@ def test_shallow_sources_under_a_free_surface(
     # flat band, before the end (where the original's offset wraps)
     ours = hspec96_arrays(crust(), source_depths=original, **kw)
     legacy = hspec96_arrays(crust(), source_depths=original, legacy=True, **kw)
-    lo, hi = ours["max_frequency"] / 8.0, ours["max_frequency"] / 2.0
+    lo, hi = ours["frequency_max"] / 8.0, ours["frequency_max"] / 2.0
     a = _band(np.diff(ours["data"][:, 0, 0], axis=-1), rate, lo, hi)
     b = _band(np.diff(legacy["data"][:, 0, 0], axis=-1), rate, lo, hi)
     end = int(0.8 * a.shape[-1])

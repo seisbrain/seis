@@ -59,7 +59,7 @@ impl Bytes<'_> {
             alp: self.f64(0.1, 12.0),
             xleng: self.option(1000.0, 1.0e6),
             xfac: self.f64(0.5, 10.0),
-            max_frequency: self.option(0.1, 10.0),
+            frequency_max: self.option(0.1, 10.0),
             causal_q: self.bool(),
             reference_frequency: self.f64(0.01, 10.0),
             top_boundary: self.boundary(),

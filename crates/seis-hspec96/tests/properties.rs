@@ -73,7 +73,7 @@ proptest! {
         let model = crust();
         let (top, bottom) = (model.top[i], if i < 2 { model.top[i + 1] } else { 30000.0 });
         let other = split(&model, i, top + f * (bottom - top));
-        let params = Params { max_frequency: Some(1.5), xleng: XLENG, ..Params::default() };
+        let params = Params { frequency_max: Some(1.5), xleng: XLENG, ..Params::default() };
         let (a, b) = (run(&model, &params), run(&other, &params));
         // (rounding over the FFT padded to 102.4 s: up to 1.4e-6 of the
         // peak in the saved cases, under 1e-8 unpadded)
@@ -99,7 +99,7 @@ fn splitting_a_layer_keeps_the_automatic_xleng() {
         components: &[Component::Zss, Component::Thf],
     };
     let params = Params {
-        max_frequency: Some(1.5),
+        frequency_max: Some(1.5),
         ..Params::default()
     };
     let a = compute(&model, &req, &params).unwrap();
@@ -186,7 +186,7 @@ fn attenuation_and_band_change_the_traces() {
     let band = run(
         &crust(),
         &Params {
-            max_frequency: Some(1.0),
+            frequency_max: Some(1.0),
             reference_frequency: 2.0,
             ..base
         },
@@ -194,10 +194,10 @@ fn attenuation_and_band_change_the_traces() {
     assert!(causal.data.iter().all(|v| v.is_finite()));
     assert_ne!(causal.data, acausal.data);
     // the flat band as requested, whatever the FFT grid
-    assert_eq!(band.max_frequency, 1.0);
+    assert_eq!(band.frequency_max, 1.0);
     assert_ne!(causal.data, band.data);
     // with no reduction velocity each trace starts four periods of
-    // max_frequency (2.5 Hz) before its first P arrival
+    // frequency_max (2.5 Hz) before its first P arrival
     // (the direct P wave in the top layer)
     let first = causal.t0[0] + 4.0 / 2.5;
     assert!((first - 3000.0f64.hypot(1000.0) / 4500.0).abs() < 1e-9);
@@ -314,11 +314,11 @@ fn bad_requests_are_refused() {
     };
     // a huge band is the Nyquist frequency if legacy
     let band = |f| Params {
-        max_frequency: Some(f),
+        frequency_max: Some(f),
         ..Params::default()
     };
 
-    // legacy runs compute up to max_frequency, two steps of 1 / 6.4 s
+    // legacy runs compute up to frequency_max, two steps of 1 / 6.4 s
     refuse(&good, &legacy(band(0.15625)), &model, "two frequency steps");
     assert!(compute(&model, &good, &legacy(band(0.3125))).is_ok());
     refuse(&good, &band(2.6), &model, "at most half the Nyquist");
@@ -339,7 +339,7 @@ fn bad_requests_are_refused() {
     };
     refuse(&endless, &params, &model, "end at a finite time");
     let nyquist = compute(&model, &good, &legacy(band(1e30))).unwrap();
-    assert_eq!(nyquist.max_frequency, 5.0);
+    assert_eq!(nyquist.frequency_max, 5.0);
     // a trace starts a period before its first arrival, unless legacy
     let late = Params {
         vred: Some(100.0),
@@ -422,7 +422,7 @@ fn a_larger_xfac_changes_little() {
             components: &Component::ALL,
         };
         let params = Params {
-            max_frequency: Some(0.1),
+            frequency_max: Some(0.1),
             xleng: XLENG,
             xfac,
             ..Params::default()
@@ -501,7 +501,7 @@ fn short_windows_match_long_ones() {
             components: &Component::ALL,
         };
         let params = Params {
-            max_frequency: Some(1.0),
+            frequency_max: Some(1.0),
             lead: Some(4.0),
             ..Params::default()
         };
@@ -621,7 +621,7 @@ fn another_distance_changes_nothing() {
             components: &Component::ALL,
         };
         let params = Params {
-            max_frequency: Some(0.5),
+            frequency_max: Some(0.5),
             xleng: Some(200000.0),
             vred: Some(f64::INFINITY),
             ..Params::default()

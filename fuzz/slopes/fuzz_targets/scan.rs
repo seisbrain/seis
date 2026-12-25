@@ -31,8 +31,8 @@ fuzz_target!(|data: &[u8]| {
     let turned = b.u8() % 3;
     let near = b.bool();
     let mut params = Params {
-        min_slope: b.f64(-5.0, 5.0),
-        max_slope: b.f64(-5.0, 5.0),
+        slope_min: b.f64(-5.0, 5.0),
+        slope_max: b.f64(-5.0, 5.0),
         channel_step: b.f64(-3.0, 3.0),
         sample_step: b.f64(0.0, 2.0),
         window_channels: usize::from(b.u8() % 16),
@@ -43,7 +43,7 @@ fuzz_target!(|data: &[u8]| {
     if near {
         // a whole number of samples per channel, but for a little
         (params.channel_step, params.sample_step) = (1.0, 1.0);
-        params.max_slope = f64::from(b.u8() % 5) - 2.0 + 0.4e-6 * (f64::from(b.u8() % 7) - 3.0);
+        params.slope_max = f64::from(b.u8() % 5) - 2.0 + 0.4e-6 * (f64::from(b.u8() % 7) - 3.0);
     }
     // each sample after that of the next channel, or before the one before it
     let record = match turned {
@@ -57,7 +57,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     assert_eq!(bits(&out), bits(&SOME.install(run).unwrap()));
-    let range = params.min_slope..=params.max_slope;
+    let range = params.slope_min..=params.slope_max;
     for (slope, semblance) in out.slope.iter().zip(&out.semblance) {
         assert_eq!(slope.is_nan(), semblance.is_nan());
         assert!(slope.is_nan() || range.contains(slope));

@@ -6,8 +6,8 @@ use seis_testsupport::on_threads;
 use super::*;
 
 const PARAMS: Params = Params {
-    min_slope: -3e-4,
-    max_slope: 3e-4,
+    slope_min: -3e-4,
+    slope_max: 3e-4,
     channel_step: 10.0,
     sample_step: 1e-3,
     window_channels: 9,
@@ -298,8 +298,8 @@ fn a_steeper_arrival_than_the_range_has_no_slope() {
 fn a_narrow_range_has_a_slope_within_it() {
     // the farthest channel moves by a tenth of a sample from end to end
     let p = Params {
-        min_slope: 0.99e-4,
-        max_slope: 1.015e-4,
+        slope_min: 0.99e-4,
+        slope_max: 1.015e-4,
         ..PARAMS
     };
     let out = local_slopes(plane(9, 200, 1e-4).view(), &p).unwrap();
@@ -313,24 +313,24 @@ fn parameters_are_checked() {
     for (p, text) in [
         (
             Params {
-                min_slope: f64::NAN,
+                slope_min: f64::NAN,
                 ..PARAMS
             },
-            "min_slope: must be finite, got NaN",
+            "slope_min: must be finite, got NaN",
         ),
         (
             Params {
-                max_slope: f64::INFINITY,
+                slope_max: f64::INFINITY,
                 ..PARAMS
             },
-            "max_slope: must be finite, got inf",
+            "slope_max: must be finite, got inf",
         ),
         (
             Params {
-                max_slope: -3e-4,
+                slope_max: -3e-4,
                 ..PARAMS
             },
-            "max_slope: must be above min_slope, -0.0003, got -0.0003",
+            "slope_max: must be above slope_min, -0.0003, got -0.0003",
         ),
         (
             Params {
@@ -376,7 +376,7 @@ fn parameters_are_checked() {
         ),
         (
             Params {
-                max_slope: 1e300,
+                slope_max: 1e300,
                 ..PARAMS
             },
             "the number of slopes: must be at most 10000, got 18446744073709551615",
@@ -421,8 +421,8 @@ fn shifts_a_little_over_whole_samples_stay_in_the_record() {
         ((7, 13), 0.0, 0.002000000333333333, 1e-3, 7),
     ] {
         let p = Params {
-            min_slope: low,
-            max_slope: high,
+            slope_min: low,
+            slope_max: high,
             channel_step: 1.0,
             sample_step,
             window_channels,
@@ -443,8 +443,8 @@ fn shifts_a_little_over_whole_samples_stay_in_the_record() {
 fn a_gap_of_half_a_window_has_no_slope() {
     // (a slope of a part of a sample misses one row more than the gap has)
     let p = Params {
-        min_slope: -1e-6,
-        max_slope: 1e-6,
+        slope_min: -1e-6,
+        slope_max: 1e-6,
         ..PARAMS
     };
     let one = noise(1, 80);
@@ -472,8 +472,8 @@ fn one_channel_alone_does_not_agree_with_itself() {
         data[at] = value;
     }
     let p = Params {
-        min_slope: -2.0,
-        max_slope: 2.0,
+        slope_min: -2.0,
+        slope_max: 2.0,
         channel_step: 1.0,
         sample_step: 1.0,
         window_channels: 3,
@@ -512,7 +512,7 @@ proptest! {
         };
         let channel_step = if near.is_some() { 1.0 } else { channel_step };
         let p = Params {
-            min_slope: low, max_slope: low + wide, channel_step, sample_step: 1.0,
+            slope_min: low, slope_max: low + wide, channel_step, sample_step: 1.0,
             window_channels: window.0, window_samples: window.1,
         };
         if let Ok(out) = local_slopes(data.view(), &p) {

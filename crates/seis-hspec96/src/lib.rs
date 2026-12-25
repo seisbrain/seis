@@ -187,7 +187,7 @@ pub struct Params {
     /// frequency, cut off there); at most half the Nyquist frequency
     /// (unless legacy), which is the default (the Nyquist frequency if
     /// legacy).
-    pub max_frequency: Option<f64>,
+    pub frequency_max: Option<f64>,
     /// Futterman's causal attenuation; false for the non-causal operator
     /// (hspec96 `-N`).
     pub causal_q: bool,
@@ -201,7 +201,7 @@ pub struct Params {
     /// The time (s, at least 0) from the start of each trace to its first
     /// P arrival, or to distance / `vred` when that is set
     /// (hprep96's `TSHIFT` is `-lead`); `None` for
-    /// `seis_greens::band::LEAD_PERIODS` periods of `max_frequency`.
+    /// `seis_greens::band::LEAD_PERIODS` periods of `frequency_max`.
     pub lead: Option<f64>,
     /// The reduction velocity in m/s (hprep96's `VRED`; infinity for traces
     /// that all start at `-lead`), `None` to start at the first P arrival.
@@ -220,7 +220,7 @@ impl Default for Params {
             alp: 2.5,
             xleng: None,
             xfac: 4.0,
-            max_frequency: None,
+            frequency_max: None,
             causal_q: true,
             reference_frequency: 1.0,
             top_boundary: Boundary::Free,
@@ -254,8 +254,8 @@ impl Params {
         if let Some(v) = self.xleng {
             positive(v, "xleng")?;
         }
-        if let Some(v) = self.max_frequency {
-            positive(v, "max_frequency")?;
+        if let Some(v) = self.frequency_max {
+            positive(v, "frequency_max")?;
         }
         if let Some(v) = self.vred
             && v.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater)
@@ -293,13 +293,13 @@ pub struct Request<'a> {
 
 /// The fraction of the computed band, at its top, over which the
 /// half-cosine taper of `seis_greens::band::band` takes the response to
-/// zero: the traces are flat to half the band, `max_frequency`. A narrower
+/// zero: the traces are flat to half the band, `frequency_max`. A narrower
 /// taper rings longer before each arrival, and that ringing wraps to the
 /// end of the window, amplified by the damping, where it spoils the static
 /// displacement (see `PORTING.md`).
 pub const TAPER: f64 = 0.5;
 
-/// The periods of `max_frequency` the FFT keeps between the window's end
+/// The periods of `frequency_max` the FFT keeps between the window's end
 /// and the static displacement's sample, and between that sample and the
 /// first arrival wrapped around from the next period, whose band-limited
 /// onset reaches back that far (the windows may start one period before
@@ -337,7 +337,7 @@ pub struct Output {
     pub static_: Vec<f64>,
     /// The top of the flat band of the traces (Hz), as requested (with
     /// `legacy_hspec96`, the highest frequency computed, on the FFT grid).
-    pub max_frequency: f64,
+    pub frequency_max: f64,
     /// The wavenumber spacing parameter used (m).
     pub xleng: f64,
     /// The FFT length (a power of two, at least `n`; padded as
@@ -452,11 +452,11 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
     let legacy = params.legacy_hspec96;
     // the top of the flat band (not legacy)
     let fmax = params
-        .max_frequency
+        .frequency_max
         .unwrap_or(seis_greens::band::MAX_FREQUENCY_FRACTION / dt);
     if !legacy && fmax > seis_greens::band::MAX_FREQUENCY_FRACTION / dt * (1.0 + 1e-9) {
         return Err(Error::Input(format!(
-            "max_frequency: must be at most half the Nyquist frequency ({} Hz): the taper \
+            "frequency_max: must be at most half the Nyquist frequency ({} Hz): the taper \
              above it reaches twice it",
             0.25 / dt
         )));
@@ -478,7 +478,7 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
                 // (beyond rounding)
                 if !legacy && start + least > tp + 1e-9 * tp.max(1.0) {
                     return Err(Error::Input(format!(
-                        "a trace would start at {start:.3} s, less than 1 / max_frequency \
+                        "a trace would start at {start:.3} s, less than 1 / frequency_max \
                          ({least:.3} s) before its first P arrival at {tp:.3} s (source depth {} \
                          m, receiver depth {} m, distance {} m): raise lead or \
                          vred, as the band-limited response rings before the arrival",
@@ -554,7 +554,7 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
     let nyq = nfft / 2 + 1;
     // the frequencies computed: up to twice the flat band (not legacy) or
     // the legacy cut-off (bounded before the conversion, which saturates)
-    let top_frequency = match params.max_frequency {
+    let top_frequency = match params.frequency_max {
         Some(f) if legacy => Some(f),
         _ if legacy => None,
         _ => Some(2.0 * fmax),
@@ -564,9 +564,9 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
         None => nyq,
     };
     if n2 < 3 {
-        // (only legacy: the period holds the lead, 1 / max_frequency or more)
+        // (only legacy: the period holds the lead, 1 / frequency_max or more)
         return Err(Error::Input(format!(
-            "max_frequency: must be at least two frequency steps ({:.3e} Hz; a step is 1 / \
+            "frequency_max: must be at least two frequency steps ({:.3e} Hz; a step is 1 / \
              ({nfft} dt)): raise it or lengthen the traces",
             2.0 * df
         )));
@@ -577,7 +577,7 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
     if traces * n2 as f64 * 2.0 > MAX_VALUES {
         return Err(Error::Input(format!(
             "the request is too large: its spectra need {:.1e} values (at most \
-             {MAX_VALUES:.0e}), split it into several calls or lower max_frequency",
+             {MAX_VALUES:.0e}), split it into several calls or lower frequency_max",
             traces * n2 as f64 * 2.0
         )));
     }
@@ -707,9 +707,9 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
     if work > MAX_WORK {
         return Err(Error::Input(format!(
             "the request needs about {work:.1e} wavenumber evaluations (at most \
-             {MAX_WORK:.0e}): lower max_frequency or the distances, raise the slowest \
+             {MAX_WORK:.0e}): lower frequency_max or the distances, raise the slowest \
              velocity, or split the request. If source and receiver are both within tens \
-             of metres of the surface or a layer boundary, raise max_frequency or put the \
+             of metres of the surface or a layer boundary, raise frequency_max or put the \
              receiver at the surface"
         )));
     }
@@ -726,8 +726,8 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
         })
         .collect();
     let q = (-alpha * window).exp();
-    // flat to max_frequency and a half-cosine taper to zero at twice it,
-    // at the requested max_frequency whatever the FFT grid (hpulse96 cuts
+    // flat to frequency_max and a half-cosine taper to zero at twice it,
+    // at the requested frequency_max whatever the FFT grid (hpulse96 cuts
     // the band off, which rings around every arrival)
     let taper: Vec<f64> = (0..n2)
         .map(|i| {
@@ -811,7 +811,7 @@ pub fn compute(model: &Model, req: &Request, params: &Params) -> Result<Output, 
         data,
         t0,
         static_: statics,
-        max_frequency: if legacy { fu } else { fmax },
+        frequency_max: if legacy { fu } else { fmax },
         xleng: xleng * 1000.0,
         nfft,
         alpha,
@@ -847,7 +847,7 @@ mod tests {
                 ..Params::default()
             },
             Params {
-                max_frequency: Some(f64::NAN),
+                frequency_max: Some(f64::NAN),
                 ..Params::default()
             },
             Params {

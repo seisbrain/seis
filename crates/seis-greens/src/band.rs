@@ -1,6 +1,6 @@
 //! The band limit and FFT length shared by the wavenumber-integration
 //! engines (`seis-hspec96`, `seis-qseis`), so that they mean the same by
-//! `max_frequency`.
+//! `frequency_max`.
 //!
 //! Both compute spectra at complex frequencies `f - i α / 2π`, which damps
 //! the time series by `exp(-α t)` so that what the FFT wraps around from
@@ -10,9 +10,9 @@
 //!
 //! - Undone after the band limit, the damping weights the band-limited
 //!   impulse by `exp(α s)` at its time `s`, which tilts it and spoils its
-//!   zero phase when `α` is large over a period of `max_frequency`. The
+//!   zero phase when `α` is large over a period of `frequency_max`. The
 //!   period is at least [`MIN_WINDOW_PERIODS`] periods of
-//!   `max_frequency`.
+//!   `frequency_max`.
 //! - Undoing the damping multiplies the errors of the spectra (about 1e-4
 //!   of their size, from the truncated wavenumber integral) by
 //!   `exp(α t)`, at the end of a window long after the origin time
@@ -30,25 +30,25 @@
 use std::f64::consts::PI;
 
 /// The band limit of the traces at frequency `f` (Hz) for a flat band up
-/// to `max_frequency` (Hz): 1 up to it, then a half-cosine taper to zero at
+/// to `frequency_max` (Hz): 1 up to it, then a half-cosine taper to zero at
 /// twice it.
-pub fn band(f: f64, max_frequency: f64) -> f64 {
-    if f <= max_frequency {
+pub fn band(f: f64, frequency_max: f64) -> f64 {
+    if f <= frequency_max {
         1.0
-    } else if f >= 2.0 * max_frequency {
+    } else if f >= 2.0 * frequency_max {
         0.0
     } else {
-        0.5 * (1.0 + (PI * (f - max_frequency) / max_frequency).cos())
+        0.5 * (1.0 + (PI * (f - frequency_max) / frequency_max).cos())
     }
 }
 
-/// The highest `max_frequency`, and the engines' default, as a fraction of
+/// The highest `frequency_max`, and the engines' default, as a fraction of
 /// the sampling rate: half the Nyquist frequency, where the taper above it
 /// reaches the Nyquist frequency.
 pub const MAX_FREQUENCY_FRACTION: f64 = 0.25;
 
 /// The shortest time from a trace's first sample to its first P arrival,
-/// in periods of `max_frequency` (not when the engines reproduce their
+/// in periods of `frequency_max` (not when the engines reproduce their
 /// originals). The band-limited response rings before each arrival, and a
 /// trace loses what rings before its first sample: QSEIS's, the running sum
 /// of a velocity, 28 % of a step at no lead, 6 % at half a period and
@@ -58,7 +58,7 @@ pub const MIN_LEAD_PERIODS: f64 = 1.0;
 /// The default of that time.
 pub const LEAD_PERIODS: f64 = 4.0;
 
-/// The shortest FFT period, in periods of `max_frequency`. Over 128 periods
+/// The shortest FFT period, in periods of `frequency_max`. Over 128 periods
 /// QSEIS's whole-space traces of a band at a tenth of the sampling rate in
 /// a 6 s window keep within 1.7 % of their peaks with damping factors of
 /// 0.1 and 0.01 per period, against 1.6 % with 1024 periods and 6 %
@@ -123,8 +123,8 @@ pub const MAX_FFT_SAMPLES: usize = 1 << 20;
 
 /// The FFT length (a power of two) for windows of `n` samples at interval
 /// `dt` (s) that end by `end` (s after the origin time), band-limited at
-/// `max_frequency` (Hz) and damped by `exp(-damping)` per FFT period: at
-/// least `n`, at least [`MIN_WINDOW_PERIODS`] periods of `max_frequency`
+/// `frequency_max` (Hz) and damped by `exp(-damping)` per FFT period: at
+/// least `n`, at least [`MIN_WINDOW_PERIODS`] periods of `frequency_max`
 /// (up to [`MAX_PADDED_SAMPLES`]), long enough that the damping undone at
 /// `end` stays below `exp(damping)` clamped to [`MAX_UNDAMPING`] and twice
 /// it, and at least `settle` (s), the longest time from a window's
@@ -136,19 +136,19 @@ pub const MAX_FFT_SAMPLES: usize = 1 << 20;
 pub fn fft_length(
     n: usize,
     dt: f64,
-    max_frequency: f64,
+    frequency_max: f64,
     damping: f64,
     end: f64,
     settle: f64,
 ) -> Option<usize> {
     assert!(
-        dt > 0.0 && max_frequency > 0.0 && damping > 0.0 && end.is_finite() && settle.is_finite(),
-        "fft_length: positive dt, max_frequency and damping, finite end and settle"
+        dt > 0.0 && frequency_max > 0.0 && damping > 0.0 && end.is_finite() && settle.is_finite(),
+        "fft_length: positive dt, frequency_max and damping, finite end and settle"
     );
     // (forgiving the rounding of whole numbers of samples, such as
     // 128 / 2.5 / 0.1)
     let samples = |seconds: f64| (seconds / dt * (1.0 - 1e-12)).ceil();
-    let band = samples(MIN_WINDOW_PERIODS / max_frequency).min(MAX_PADDED_SAMPLES as f64);
+    let band = samples(MIN_WINDOW_PERIODS / frequency_max).min(MAX_PADDED_SAMPLES as f64);
     let bound = damping.clamp(MAX_UNDAMPING.ln(), (2.0 * MAX_UNDAMPING).ln());
     let gain = samples(damping * end.max(0.0) / bound);
     let settled = samples(settle.max(0.0));

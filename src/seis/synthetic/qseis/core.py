@@ -17,12 +17,7 @@ from collections.abc import Mapping, Sequence
 import numpy as np
 
 from seis._seis import qseis as _qseis
-from seis.core._params import (
-    Defaults,
-    check_settings,
-    compiled_names,
-    takes_settings,
-)
+from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.earth import ModelLike, model_for
 from seis.synthetic._engine import (
     LEAD_PERIODS,
@@ -35,7 +30,7 @@ from seis.synthetic._engine import (
 )
 from seis.synthetic._store import Store, layered_block
 
-SETTINGS = Defaults({k: v for k, v in _qseis.DEFAULTS.items() if k != "max_frequency"})
+SETTINGS = Defaults({k: v for k, v in _qseis.DEFAULTS.items() if k != "frequency_max"})
 """
 The ``settings`` of `compute()` and their defaults, by the names of QSEIS's
 input file. None is chosen for each run. The function's docstring says what each
@@ -56,7 +51,6 @@ def _axis(values, name: str) -> np.ndarray:
     return arr
 
 
-@compiled_names(max_frequency="frequency_max")
 @takes_settings(SETTINGS)
 def compute(
     velocity_model: ModelLike,
@@ -177,7 +171,7 @@ def _compute(
         settings = check_settings(settings, known, _GRADIENTS, given)
     if frequency_max is not None:
         frequency_max = float(frequency_max)
-    _qseis.check_params(legacy, max_frequency=frequency_max, **settings)
+    _qseis.check_params(legacy, frequency_max=frequency_max, **settings)
     velocity_model = model_for("QSEIS", velocity_model)
     model = columns(velocity_model)
     sd = _axis(source_depths, "source_depths")
@@ -205,7 +199,7 @@ def _compute(
             f"lead: must be at least {what}, {shortest:g} s (the band-limited "
             f"response rings before the first arrival), got {lead}"
         )
-    params = settings | {"max_frequency": frequency_max}
+    params = settings | {"frequency_max": frequency_max}
     # (those the first P wave depends on)
     rays = ("sw_flat_earth_transform", *_GRADIENTS)
     rays = {k: v for k, v in settings.items() if k in rays}
@@ -247,7 +241,7 @@ def _compute(
                 dt=out["dt"],
                 t0=out["t0"],
                 static=out["static"],
-                frequency_max=out["max_frequency"],
+                frequency_max=out["frequency_max"],
                 lead=lead,
             )
         )
@@ -259,7 +253,6 @@ def _compute(
         k: list(v) if isinstance(v, tuple | list) else v
         for k, v in (known | params).items()
     }
-    parameters["frequency_max"] = parameters.pop("max_frequency")
     return Store(
         blocks,
         velocity_model=velocity_model,

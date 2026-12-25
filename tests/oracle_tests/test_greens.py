@@ -184,7 +184,7 @@ def test_hspec96_matches_the_original(
         kw["source_depths"], xleng = [source_depths[i]], float(want["xleng"][i, 0])
         if "xleng" not in controls:
             # the automatic one is the original's
-            auto = hspec96_arrays(model, **kw, **params, max_frequency=0.5)["xleng"]
+            auto = hspec96_arrays(model, **kw, **params, frequency_max=0.5)["xleng"]
             assert auto == pytest.approx(xleng, rel=1e-3)
         got = hspec96_arrays(model, **kw, **params, xleng=xleng)
         assert got["components"] == want["components"]

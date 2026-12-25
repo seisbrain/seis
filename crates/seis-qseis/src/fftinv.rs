@@ -47,12 +47,12 @@ fn sinc(y: C) -> C {
 /// once the damping is undone, the running sum of the samples times `dt` is
 /// the integral of the band-limited impulse response up to each sample:
 /// point samples of the step response.
-fn band(nf: usize, df: f64, fi: f64, dt: f64, max_frequency: f64) -> Vec<C> {
+fn band(nf: usize, df: f64, fi: f64, dt: f64, frequency_max: f64) -> Vec<C> {
     (0..nf)
         .map(|l| {
             let x = C::new(df * l as f64, fi) * dt;
             let mean = (C::new(0.0, -std::f64::consts::PI) * x).exp() * sinc(x);
-            mean * crate::band(df * l as f64, max_frequency)
+            mean * crate::band(df * l as f64, frequency_max)
         })
         .collect()
 }

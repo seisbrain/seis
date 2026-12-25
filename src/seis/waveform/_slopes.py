@@ -14,7 +14,6 @@ from seis._seis import patch as _patch
 from seis._seis import slopes as _slopes
 from seis.citations import cite
 from seis.core import _warn
-from seis.core._params import compiled_names
 from seis.warnings import MissingWaveformWarning
 
 
@@ -28,7 +27,6 @@ class LocalSlopes(NamedTuple):
 
 
 @cite("neidell1971")
-@compiled_names(min_slope="slope_min", max_slope="slope_max")
 def local_slopes(
     waveforms, slope_min: float, slope_max: float, *, samples: bool = False, **dim
 ) -> LocalSlopes:

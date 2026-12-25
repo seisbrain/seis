@@ -9,7 +9,7 @@ import matplotlib.style
 matplotlib.style.use("data/seis.mplstyle")
 ```
 
-`seis.viz` draws catalogs, records, dispersion, instrument responses, focal mechanisms and spectra with [matplotlib](https://matplotlib.org). It needs `pip install 'seis[viz]'`.
+`seis.viz` draws catalogs, records, dispersion, instrument responses, focal mechanisms, trial depths and spectra with [matplotlib](https://matplotlib.org). It needs `pip install 'seis[viz]'`.
 
 Each function draws on one axes and returns it, for what you want to add or change (`ax.set_title(...)`). Without `ax=` it makes a figure; `show=True` puts it on the screen. Two calls on the same axes look different, also in grey, and must have the same units, `center` or `reference_time`. `label=` names them in the legend, which mostly stands beside the axes: make your own figures with `layout="constrained"`, which leaves room for it.
 
@@ -110,6 +110,10 @@ ax = viz.stereonet(mechanisms, event_id=event_id)
 ```
 
 The first motions need the rays of the arrivals, which HASH writes for the located events that it has a `velocity_model` for. Without `event_id=` it draws the mechanisms of all events. It takes a table with `strike` and `dip` as well, such as that of [`catalog.fault_planes`](catalog.qmd), and the [stress of SATSI](satsi.qmd#plot).
+
+## Draw the fit at each trial depth {#source-depth}
+
+`viz.source_depth(result.trials)` shows how well the moment tensor of ISOLA's `result` fits at each trial depth ([example](isola.qmd#depth)). For one of several events: `result.trials.query("event_id == @event_id")`.
 
 ## Draw spectra and their fits {#spectra}
 

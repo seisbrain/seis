@@ -97,12 +97,22 @@ class Given:
                 "velocity": 3e3,
             }
         )
+        fit = {"correlation": [0.8, 0.9], "double_couple": 0.7}
+        self.trials = pd.DataFrame({"event_id": "e0", "depth": [5e3, 6e3], **fit})
         if some:
             return
         self.catalog = self.shot_catalog = self.catalog.select([])
         self.swarm = self.swarm.select([])
         self.mechanisms = self.mechanisms.select([])
-        for name in ("picks", "times", "events", "planes", "detections", "curves"):
+        for name in (
+            "picks",
+            "times",
+            "events",
+            "planes",
+            "detections",
+            "curves",
+            "trials",
+        ):
             setattr(self, name, getattr(self, name).iloc[:0])
         self.no_picks = self.no_picks.replace(picks=self.no_picks.picks.iloc[:0])
         self.spectra = source.spectra(self.catalog, self.of_shots)
@@ -255,6 +265,7 @@ PROGRAMS = {
     "viz.dispersion, image": lambda g: drawn(viz.dispersion, g.image),
     "viz.stereonet": lambda g: drawn(viz.stereonet, g.mechanisms),
     "viz.stereonet, planes": lambda g: drawn(viz.stereonet, g.planes),
+    "viz.source_depth": lambda g: drawn(viz.source_depth, g.trials),
     "viz.spectra": lambda g: drawn(viz.spectra, g.spectra),
     "viz.dispersion, no records": lambda g: drawn(viz.dispersion, g.no_image),
 }

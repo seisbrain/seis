@@ -80,6 +80,19 @@ print(f"variance reduction {mt.variance_reduction:.1f} %, "
 print(event["comments"][0])
 ```
 
+### Is the depth certain? {#depth}
+
+`result.trials` has a row for each trial source of each event, with its fit at the best time. The picture shows how much worse the other depths fit, and the share of the double couple there:
+
+```{python}
+#| fig-alt: "The correlation at the depths from 3 to 13 km rises to a star at 8 km and falls again; the colour is the share of the double couple."
+from seis import viz
+
+ax = viz.source_depth(result.trials)
+```
+
+A flat curve means that the records do not decide the depth. If the share of the double couple changes much along it, the mechanism depends on the depth too.
+
 ### From your own files {#own-files}
 
 ```python

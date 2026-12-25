@@ -502,11 +502,11 @@ benchmarks = ["specfem2d"]
 
 [viz]
 name = "Pictures"
-does = "maps, sections, records, magnitude-frequency plots, dispersion, responses, stereonets and spectra, with matplotlib"
+does = "maps, sections, records, magnitude-frequency plots, dispersion, responses, stereonets, trial depths and spectra, with matplotlib"
 task = "Pictures"
 package = "seis.viz"
 import = "from seis import viz"
-functions = ["map_events", "section", "records", "magnitude_frequency", "dispersion", "response", "stereonet", "spectra"]
+functions = ["map_events", "section", "records", "magnitude_frequency", "dispersion", "response", "stereonet", "source_depth", "spectra"]
 crates = []
 about = ""
 original = ""

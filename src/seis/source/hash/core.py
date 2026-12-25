@@ -406,10 +406,11 @@ def focal_mechanisms(
         and N axes, the ``quality`` (A to D), ``probability`` and ``misfit``.
         HASH's first solution of an event, not always the likeliest, is its
         preferred one. An event without a mechanism has a comment that says why.
-        With a ``velocity_model``, the arrivals of the event's origin that have no
-        ``azimuth`` or ``takeoff_angle`` (degrees) get that of the ray that HASH
-        used, of its first trial: the ray in the first model from the depth of the
-        origin. Rays already in the catalog stay, so they can differ from HASH's.
+        With a ``velocity_model``, the arrivals of the event's preferred (else last)
+        origin that have no ``azimuth`` or ``takeoff_angle`` (degrees) get that of
+        the ray that HASH used, of its first trial: the ray in the first model from
+        the depth of the origin. Rays already in the catalog stay, so they can
+        differ from HASH's. No arrivals are added.
 
     Examples
     --------

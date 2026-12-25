@@ -138,7 +138,7 @@ qc["fc_weight"] = [
 qc.drop(columns=["network", "location", "channel"]).round(3).head()
 ```
 
-The fit of a station on its spectrum:
+The fit of a station on its spectrum. With a `geom_spread_model` of `"boatwright"`, the curve holds from 0.25 Hz on:
 
 ```{python}
 #| fig-alt: "The displacement spectrum of one station and the fitted curve, which follows it from the flat level at low frequencies past the corner."

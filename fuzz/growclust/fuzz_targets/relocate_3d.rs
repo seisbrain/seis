@@ -10,7 +10,7 @@ use common::{Bytes, small_config, tables};
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array3;
 use seis_growclust::{
-    Datum, DiffTimes, Events, GridKind, GridValues, GrowClust3DOptions, Projection, ShallowMode,
+    DiffTimes, Events, GridKind, GridValues, GrowClust3DOptions, Projection, ShallowMode,
     StationGrids, Stations, TravelTimeGrid, TravelTimeModel, relocate_3d,
 };
 
@@ -39,7 +39,6 @@ fuzz_target!(|data: &[u8]| {
     let depth = b.floats(nq, -1.0, 15.0);
     let slat = b.floats(ns, 35.9, 36.1);
     let slon = b.floats(ns, lon0 - 0.1, lon0 + 0.1).mapv(wrap);
-    let elev = b.floats(ns, 0.0, 2000.0);
     let ev1 = b.ints(nd, -1, nq as i64);
     let ev2 = b.ints(nd, -1, nq as i64);
     let station = b.ints(nd, -1, ns as i64);
@@ -49,7 +48,7 @@ fuzz_target!(|data: &[u8]| {
     let mut cfg = small_config();
     b.config(&mut cfg);
     if b.u8() < 230 {
-        cfg.datum = Datum::Zero;
+        cfg.datum_km = 0.0;
     }
     let opts = GrowClust3DOptions {
         maxlink: b.below(5),
@@ -131,7 +130,6 @@ fuzz_target!(|data: &[u8]| {
     let stations = Stations {
         lat: slat.view(),
         lon: slon.view(),
-        elev: elev.view(),
     };
     let dts = DiffTimes {
         ev1: ev1.view(),

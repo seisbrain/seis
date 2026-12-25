@@ -19,13 +19,13 @@
 //! The relocations run on seis's rayon pool (``common::detach``).
 
 use numpy::PyReadonlyArray1;
-use numpy::ndarray::{Array1, ArrayView1, ShapeBuilder};
+use numpy::ndarray::{Array1, ArrayView1};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyTuple};
 use seis_check::CheckError;
 use seis_growclust::{
-    Config, Datum, DiffTimes, Events, GridKind, GrowClust3DOptions, Norm, Output, SampleType,
-    ShallowMode, StationGrids, Stations, TravelTimeGrid, TravelTimeModel, VelocityModel,
+    Config, DiffTimes, Events, GridKind, GrowClust3DOptions, Norm, Output, SampleType, ShallowMode,
+    StationGrids, Stations, TravelTimeGrid, TravelTimeModel, VelocityModel,
 };
 
 use crate::common::grid::Grid3;
@@ -368,8 +368,6 @@ impl<'py> Arrays<'py> {
     /// the event depths `depth` (km, [`Arrays::depth_km`]).
     fn inputs<'a>(&'a self, a: &mut Addresses, depth: ArrayView1<'a, f64>) -> PyResult<Inputs<'a>> {
         let lat = a.view(&self.station_latitude, "station_latitude")?;
-        // (Elevations matter only to the crate's datum of the control file.)
-        let elev = ArrayView1::from_shape(lat.len().strides(0), &[0.0]);
         Ok(Inputs {
             events: Events {
                 time: a.view(&self.time, "time")?,
@@ -380,7 +378,6 @@ impl<'py> Arrays<'py> {
             stations: Stations {
                 lat,
                 lon: a.view(&self.station_longitude, "station_longitude")?,
-                elev: elev.expect("one value, repeated"),
             },
             dts: DiffTimes {
                 ev1: a.view(&self.event_1, "event_1")?,
@@ -447,7 +444,7 @@ fn relocate<'py>(
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let (mut cfg, _) = config(params, false)?;
-    cfg.datum = Datum::Km(km(datum));
+    cfg.datum_km = km(datum);
     let arrays = Arrays {
         time,
         latitude,

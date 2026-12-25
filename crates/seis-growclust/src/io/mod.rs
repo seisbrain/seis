@@ -23,7 +23,6 @@ pub use outputs::{
     parse_bootstrap, parse_catalog, parse_clusters, parse_fine_model, parse_table,
 };
 
-use crate::config::Datum;
 use crate::error::{GrowClustError, Result};
 use crate::run::{Output, relocate_with_tables};
 use crate::velocity::TravelTimeTables;
@@ -43,7 +42,7 @@ pub fn write_text(path: &Path, text: &str) -> Result<()> {
 pub struct ControlInputs {
     /// The control file, with the namelist applied to its config. With
     /// station format 2 the datum is set to the mean elevation of all
-    /// listed stations ([`crate::Datum::Km`]), as in the original.
+    /// listed stations, as in the original.
     pub control: ControlFile,
     /// The event list.
     pub events: EventList,
@@ -81,8 +80,8 @@ pub fn read_control_inputs(
     let model = parse_velocity_model(&rd(&ctl.vzmodel)?, &ctl.vzmodel)?;
     // Unknown events and stations are reported after model errors.
     let dts = xcor.resolve(&events, &stations)?;
-    if ctl.config.datum == Datum::MeanStationElevation {
-        ctl.config.datum = Datum::Km(crate::stats::mean(&stations.elev) / 1000.0);
+    if ctl.stlist_fmt == 2 {
+        ctl.config.datum_km = crate::stats::mean(&stations.elev) / 1000.0;
     }
     Ok(ControlInputs {
         control: ctl,
@@ -211,10 +210,7 @@ mod tests {
         write_text(&nml, &format_namelist(&cfg)).unwrap();
         let run = run_control_file(&ctl, Some(&nml), d.path()).unwrap();
         let c = &run.inputs.control.config;
-        assert_eq!(
-            (c.norm, c.nboot, c.datum),
-            (crate::Norm::L2, 3, Datum::Zero)
-        );
+        assert_eq!((c.norm, c.nboot, c.datum_km), (crate::Norm::L2, 3, 0.0));
         assert_eq!(run.inputs.events.len(), 251);
         assert!(run.output.summary.n_relocated > 10);
         assert!(run.output.bootstrap.is_some());
@@ -260,7 +256,7 @@ mod tests {
         .unwrap();
         let inp = read_control_inputs(&ctl, None, d.path()).unwrap();
         let want = 0.05 * (n + 1) as f64;
-        assert!(matches!(inp.control.config.datum, Datum::Km(x) if (x - want).abs() < 1e-12));
+        assert!((inp.control.config.datum_km - want).abs() < 1e-12);
     }
 
     #[test]

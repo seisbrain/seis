@@ -55,7 +55,7 @@ use common::{SynthSpec, example_model, example_tables, synthetic};
 use ndarray::Array3;
 use seis_growclust::io::read_control_inputs;
 use seis_growclust::{
-    Config, Datum, GridKind, GridValues, GrowClust3DOptions, Output, StationGrids, TravelTimeGrid,
+    Config, GridKind, GridValues, GrowClust3DOptions, Output, StationGrids, TravelTimeGrid,
     TravelTimeModel, TravelTimeTables, relocate_3d, relocate_with_tables,
 };
 use seis_testsupport::env::flag;
@@ -403,7 +403,7 @@ fn small_fixture_cases(out: &mut Vec<Case>) {
             relocate_with_tables(&ev, &st, &dts, &tables, &cfg).unwrap()
         }));
         let cfg = Config {
-            datum: Datum::Zero,
+            datum_km: 0.0,
             ..cfg
         };
         out.push(golden(
@@ -601,7 +601,7 @@ fn maxlink_beyond_the_pair_count_keeps_every_pair() {
     let tables = TravelTimeTables::build(&inputs.model.view(), base).unwrap();
     let proj = small_projection(&ev);
     let cfg = Config {
-        datum: Datum::Zero,
+        datum_km: 0.0,
         ..base.clone()
     };
     let run = |maxlink| {

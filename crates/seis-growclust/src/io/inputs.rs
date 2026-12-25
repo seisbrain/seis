@@ -272,7 +272,6 @@ impl StationList {
         Stations {
             lat: (&self.lat[..]).into(),
             lon: (&self.lon[..]).into(),
-            elev: (&self.elev[..]).into(),
         }
     }
 

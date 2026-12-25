@@ -7,7 +7,7 @@ mod common;
 use common::three_d::*;
 use ndarray::Array3;
 use seis_growclust::{
-    Config, Datum, DiffTimes, Events, GridKind, GridValues, GrowClust3DOptions, GrowClustError,
+    Config, DiffTimes, Events, GridKind, GridValues, GrowClust3DOptions, GrowClustError,
     ShallowMode, StationGrids, Stations, TravelTimeGrid, TravelTimeModel, TravelTimeTables,
     VelocityModel, relocate_3d,
 };
@@ -291,7 +291,7 @@ fn input_checks() {
             .to_string()
     };
     let datum = Config {
-        datum: Datum::Km(1.0),
+        datum_km: 1.0,
         ..cfg.clone()
     };
     assert!(fails(&ok, &datum, &opts).contains("datum"));
@@ -366,7 +366,6 @@ fn input_checks() {
         &Stations {
             lat: v(&empty),
             lon: v(&empty),
-            elev: v(&empty),
         },
         &DiffTimes {
             ev1: v(&ei),
@@ -514,7 +513,6 @@ fn transverse_mercator_domain() {
         &Stations {
             lat: v(&[]),
             lon: v(&[]),
-            elev: v(&[]),
         },
         &DiffTimes {
             ev1: v(&[]),
@@ -543,7 +541,6 @@ fn transverse_mercator_domain() {
         &Stations {
             lat: v(&[]),
             lon: v(&[]),
-            elev: v(&[]),
         },
         &DiffTimes {
             ev1: v(&[]),

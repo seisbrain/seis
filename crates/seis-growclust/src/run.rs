@@ -8,7 +8,7 @@ use seis_core::units::in_m;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::cluster::{Catalog, ClusterResult, Merge, grow_clusters, similarity};
-use crate::config::{Config, Datum, MAX_BOOT_VALUES, MIN_BOOT, SampleType};
+use crate::config::{Config, MAX_BOOT_VALUES, MIN_BOOT, SampleType};
 use crate::data::{DiffTimes, Events, PairData, Stations, select_pairs};
 use crate::error::{GrowClustError, Result};
 use crate::geo::{DEGKM, flat_km, flat_xy_km};
@@ -229,7 +229,7 @@ pub struct Output {
     pub summary: Summary,
     /// Bootstrap distribution (when `nboot > 0`).
     pub bootstrap: Option<Bootstrap>,
-    /// Datum (km) added to depths internally (see [`Datum`]).
+    /// Datum (km) added to depths internally ([`Config::datum_km`]).
     pub datum_km: f64,
     /// Non-fatal problems found while checking the inputs.
     pub warnings: Vec<String>,
@@ -486,15 +486,6 @@ pub(crate) fn resample_counts(pairs: &PairData, kind: SampleType, rng: &mut Rng)
     counts
 }
 
-/// The depth datum (km) of `cfg.datum`.
-fn datum_km(cfg: &Config, stations: &Stations, dts: &DiffTimes) -> Result<f64> {
-    match cfg.datum {
-        Datum::Zero => Ok(0.0),
-        Datum::Km(d) => Ok(d),
-        Datum::MeanStationElevation => stations.mean_elevation_km(dts),
-    }
-}
-
 /// Relocate with prebuilt travel-time tables (see [`relocate`]).
 pub fn relocate_with_tables(
     events: &Events,
@@ -520,7 +511,7 @@ fn relocate_cancellable(
     check_run_inputs(events, stations, dts, cfg)?;
     let nq = events.len();
     let nb = cfg.nboot;
-    let datum = datum_km(cfg, stations, dts)?;
+    let datum = cfg.datum_km;
     let dep: Vec<f64> = events.depth.iter().map(|d| d + datum).collect();
     let min_dep = dep.iter().copied().fold(f64::INFINITY, f64::min);
     let max_dep = dep.iter().copied().fold(f64::NEG_INFINITY, f64::max);
@@ -844,7 +835,6 @@ pub(crate) mod tests {
         dep: Vec<f64>,
         slat: Vec<f64>,
         slon: Vec<f64>,
-        elev: Vec<f64>,
         ev1: Vec<i64>,
         ev2: Vec<i64>,
         sta: Vec<i64>,
@@ -865,7 +855,6 @@ pub(crate) mod tests {
                 dep,
                 slat: Vec::new(),
                 slon: Vec::new(),
-                elev: Vec::new(),
                 ev1: Vec::new(),
                 ev2: Vec::new(),
                 sta: Vec::new(),
@@ -879,7 +868,6 @@ pub(crate) mod tests {
                 d.slat.push(36.0 + r * az.cos() / DEGKM);
                 d.slon
                     .push(-117.0 + r * az.sin() / (DEGKM * 36f64.to_radians().cos()));
-                d.elev.push(500.0 + 100.0 * k as f64);
             }
             for (a, b) in [(0usize, 1usize), (2, 3)] {
                 for s in 0..8 {
@@ -920,7 +908,6 @@ pub(crate) mod tests {
             let st = Stations {
                 lat: (&self.slat[..]).into(),
                 lon: (&self.slon[..]).into(),
-                elev: (&self.elev[..]).into(),
             };
             let dts = DiffTimes {
                 ev1: (&self.ev1[..]).into(),
@@ -1056,45 +1043,21 @@ pub(crate) mod tests {
 
     #[test]
     fn station_datum_shifts_depths() {
-        let cfg = Config {
-            datum: Datum::MeanStationElevation,
-            ..cfg()
+        let plain = cfg();
+        let tables = setup(&plain);
+        let d = Data::new(&tables, 6.0);
+        let raised = Config {
+            datum_km: 0.85,
+            ..plain.clone()
         };
-        let tables = setup(&cfg);
-        let mut d = Data::new(&tables, 6.0);
-        // an unused station without elevation is ignored
-        d.slat.push(36.0);
-        d.slon.push(-117.0);
-        d.elev.push(f64::NAN);
-        let plain = d
-            .run(
-                &tables,
-                &Config {
-                    datum: Datum::Zero,
-                    ..cfg.clone()
-                },
-            )
-            .unwrap();
-        let datum = d.run(&tables, &cfg).unwrap();
-        // mean elevation 850 m: the events sit 0.85 km deeper in the model
-        assert!((datum.datum_km - 0.85).abs() < 1e-12);
-        assert_eq!(plain.datum_km, 0.0);
+        let plain = d.run(&tables, &plain).unwrap();
+        let datum = d.run(&tables, &raised).unwrap();
+        // the events sit 0.85 km deeper in the model
+        assert_eq!((plain.datum_km, datum.datum_km), (0.0, 0.85));
+        assert_ne!(datum.events.rms, plain.events.rms);
         assert_eq!(datum.events.depth[4], 6.0);
         assert!((datum.clusters.depth[2] - 6.0).abs() < 1e-12);
         assert_eq!(datum.events.cluster_size, plain.events.cluster_size);
-        let fixed = d
-            .run(
-                &tables,
-                &Config {
-                    datum: Datum::Km(0.85),
-                    ..cfg.clone()
-                },
-            )
-            .unwrap();
-        assert_eq!(format!("{:?}", fixed.events), format!("{:?}", datum.events));
-        // a referenced station without elevation is an error
-        d.elev[0] = f64::NAN;
-        assert!(d.run(&tables, &cfg).is_err());
     }
 
     #[test]
@@ -1111,7 +1074,6 @@ pub(crate) mod tests {
         let st = Stations {
             lat: (&d.slat[..]).into(),
             lon: (&d.slon[..]).into(),
-            elev: (&d.elev[..]).into(),
         };
         let dts = DiffTimes {
             ev1: (&d.ev1[..]).into(),
@@ -1281,7 +1243,7 @@ pub(crate) mod tests {
         // (6.3 km + 0.85 km > 7 km)
         let datum = Config {
             tt_dep1: 7.0,
-            datum: Datum::MeanStationElevation,
+            datum_km: 0.85,
             ..cfg.clone()
         };
         let message = |r: Result<Output>| r.err().map(|e| e.to_string()).unwrap_or_default();

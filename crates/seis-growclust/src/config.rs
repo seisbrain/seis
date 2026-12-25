@@ -106,20 +106,6 @@ impl TdifFormat {
     }
 }
 
-/// Elevation of the top of the velocity model. Event depths, given and
-/// returned, stay below elevation 0; the datum is added to them internally.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Datum {
-    /// Elevation 0 (the original with station formats 0 and 1).
-    Zero,
-    /// The mean elevation of the stations referenced by the differential
-    /// times (the original with station format 2, whose station lists hold
-    /// only the stations used).
-    MeanStationElevation,
-    /// This elevation (km).
-    Km(f64),
-}
-
 /// All GrowClust parameters. [`Config::default`] gives the values of the
 /// example control file (`ssprings.inp`) and of `grow_params.f90`.
 #[derive(Clone, Debug, PartialEq)]
@@ -205,9 +191,11 @@ pub struct Config {
     /// Bootstrap resampling scheme.
     pub samp_type: SampleType,
     // ---- inputs ----
-    /// Reference level of depths (the original uses the mean station
-    /// elevation for station list format 2, else zero).
-    pub datum: Datum,
+    /// Elevation (km) of the top of the velocity model, where the stations
+    /// are: 0, or with station list format 2 the mean elevation of the
+    /// stations. Event depths, given and returned, stay below elevation 0;
+    /// the datum is added to them internally.
+    pub datum_km: f64,
     /// Sign convention of the differential times (`tdif_fmt` of the control
     /// file).
     pub tdif_fmt: TdifFormat,
@@ -248,7 +236,7 @@ impl Default for Config {
             mad_nan: -1.0,
             se_nan: -1.0,
             samp_type: SampleType::Global,
-            datum: Datum::Zero,
+            datum_km: 0.0,
             tdif_fmt: TdifFormat::T1MinusT2,
         }
     }
@@ -328,9 +316,7 @@ impl Config {
         ] {
             not_nan(name, v)?;
         }
-        if let Datum::Km(d) = self.datum {
-            finite("datum", d)?;
-        }
+        finite("datum", self.datum_km)?;
         check_size("n_bootstrap", self.nboot, MAX_BOOT)?;
         require(
             "n_bootstrap",
@@ -528,7 +514,7 @@ mod tests {
                 ..Config::default()
             },
             Config {
-                datum: Datum::Km(f64::NAN),
+                datum_km: f64::NAN,
                 ..Config::default()
             },
         ];

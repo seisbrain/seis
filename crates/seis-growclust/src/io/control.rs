@@ -9,14 +9,14 @@ use seis_core::text::{
 };
 
 use super::fortran::{check_format, parse_int};
-use crate::config::{Config, Datum, Norm, SampleType, TdifFormat};
+use crate::config::{Config, Norm, SampleType, TdifFormat};
 use crate::error::{GrowClustError, Result};
 
 /// Contents of a GrowClust control file. The algorithm parameters are in
 /// `config` (the `grow_params` part keeps its defaults until a namelist is
-/// applied), including `tdif_fmt` and the datum: station format 2 selects
-/// [`Datum::MeanStationElevation`], which the driver replaces by the mean
-/// elevation of all listed stations, as the original computes it.
+/// applied), including `tdif_fmt`. The datum is 0 here: with station format 2
+/// the driver sets it to the mean elevation of all listed stations, as the
+/// original computes it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ControlFile {
     /// Event list format (0-3).
@@ -155,11 +155,6 @@ pub fn parse_control_file(text: &str, path: &str) -> Result<ControlFile> {
         p_only: iponly == 1,
         nboot: l16[0] as usize,
         nbranch_min: l16[1].max(0) as usize,
-        datum: if stlist_fmt == 2 {
-            Datum::MeanStationElevation
-        } else {
-            Datum::Zero
-        },
         tdif_fmt,
         ..Config::default()
     };
@@ -380,7 +375,6 @@ mod tests {
         c.stlist_fmt = 2;
         c.config.p_only = true;
         c.config.nboot = 7;
-        c.config.datum = Datum::MeanStationElevation;
         c.config.tdif_fmt = TdifFormat::T2MinusT1;
         let back = parse_control_file(&format_control_file(&c), "x").unwrap();
         assert_eq!(back, c);

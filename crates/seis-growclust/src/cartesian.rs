@@ -631,7 +631,7 @@ fn misfits(tree: &Tree, pairs: &PairData, times: &Times, cfg: &Config) -> Result
 /// projected with `projection`, pairs are ranked by the mean of their
 /// `nbeststa` best correlations, and travel times come from `model`. Depths
 /// are used as given (the travel-time grids define their own vertical
-/// reference), so `config.datum` must be [`crate::Datum::Zero`].
+/// reference), so `config.datum_km` must be 0.
 pub fn relocate_3d(
     events: &Events,
     stations: &Stations,
@@ -661,7 +661,7 @@ pub(crate) fn relocate_3d_cancellable(
 ) -> Result<Output> {
     let cfg = config;
     options.validate()?;
-    if cfg.datum != crate::Datum::Zero {
+    if cfg.datum_km != 0.0 {
         return Err(GrowClustError::param(
             "datum",
             "must be zero with GrowClust3D travel times (depths are used as given)",

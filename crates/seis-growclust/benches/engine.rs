@@ -20,8 +20,8 @@ use std::time::Instant;
 use ndarray::Array3;
 use seis_growclust::io::read_control_inputs;
 use seis_growclust::{
-    Config, Datum, GridKind, GridValues, GrowClust3DOptions, Projection, StationGrids,
-    TravelTimeGrid, TravelTimeModel, TravelTimeTables, relocate_3d, relocate_with_tables,
+    Config, GridKind, GridValues, GrowClust3DOptions, Projection, StationGrids, TravelTimeGrid,
+    TravelTimeModel, TravelTimeTables, relocate_3d, relocate_with_tables,
 };
 
 /// CPU time (s) used so far by all threads of the process (Linux).
@@ -110,7 +110,7 @@ fn main() {
         Projection::from_proj_names("tmerc", "WGS84", lat0, lon0, 0.0, None).expect("projection");
     let cfg3 = Config {
         nboot: 0,
-        datum: Datum::Zero,
+        datum_km: 0.0,
         ..cfg.clone()
     };
     let opts = GrowClust3DOptions::default();

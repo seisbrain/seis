@@ -201,7 +201,7 @@ def locate(
     *,
     delays: Sequence[tuple[str, str, float]] = (),
     start_from: str = "catalog",
-    trial_depths: float | None = None,
+    trial_depth: float | None = None,
     fix_depth: bool = False,
     min_picks: int = 4,
     reading_error: float = 0.1,
@@ -242,7 +242,7 @@ def locate(
         ``"catalog"``: from each event's reference origin, as
         `seis.locate.hypoinverse.locate()` does. ``"station"``: Hypoinverse
         starts below the earliest station.
-    trial_depths
+    trial_depth
         One trial depth in m below the model top (ZTR command, in km) of every
         event; without one an event starts at its catalog depth, else at 5000 m.
     fix_depth
@@ -287,7 +287,7 @@ def locate(
         start_from=start_from,
     )
     from_catalog = start_from == "catalog"
-    if from_catalog and trial_depths is None:
+    if from_catalog and trial_depth is None:
         p_model = _catalog.crust_model(velocity_model, "P")
         _catalog.trial_model_depths(inputs, p_model)
     # Hypoinverse honours fix codes only with terminator trials, and takes
@@ -306,7 +306,7 @@ def locate(
         with open(os.path.join(wd, "seis.hyp"), "w") as fh:
             fh.write(
                 command_file(
-                    trial_depth=5000.0 if trial_depths is None else trial_depths,
+                    trial_depth=5000.0 if trial_depth is None else trial_depth,
                     fix_depth=fix_depth,
                     trials_on_terminator=trials_on_terminator,
                     min_picks=min_picks,

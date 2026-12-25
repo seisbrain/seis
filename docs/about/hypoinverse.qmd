@@ -172,7 +172,7 @@ Hypoinverse's commands and what replaces them (lengths in m, not km). The settin
 
 | Command | Options | Settings |
 |---|---|---|
-| `ZTR` | `trial_depths`, `fix_depth` | |
+| `ZTR` | `trial_depth`, `fix_depth` | |
 | `MIN` | `min_picks` | |
 | `POS` | `vp_vs_ratio` | |
 | `PSM` (ratio and constant of one model) | `vp_vs_ratio` | `posb` |
@@ -189,7 +189,7 @@ Hypoinverse's commands and what replaces them (lengths in m, not km). The settin
 | `CON` | | `itrlim`, `dquit`, `drqt` |
 | `DAM` | | `dxfix`, `dzmax`, `dzair`, `damp`, `eigtol`, `rback`, `bacfac`, `dxmax`, `d2far` |
 
-In Hypoinverse the trial depth of `ZTR` counts only for events without a depth in the phase file; `trial_depths` counts for all.
+In Hypoinverse the trial depth of `ZTR` counts only for events without a depth in the phase file; `trial_depth` counts for all.
 
 ## Licence and attribution
 

@@ -194,7 +194,7 @@ PROGRAMS = {
         verb="locate",
         data=lambda: _catalog_data(n_events=3, seed=5, pick_noise=0.03),
         call=lambda f, x, d, **kw: f(x, d.inventory, d.model, **kw),
-        bad=(dict(trial_depths=-1000.0), "trial"),
+        bad=(dict(trial_depth=-1000.0), "trial"),
         summary=origins,
     ),
     "hypodd": Program(

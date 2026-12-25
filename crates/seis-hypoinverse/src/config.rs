@@ -131,7 +131,7 @@ impl Config {
         let z = self.trial_depth;
         if !(z.is_finite() && z <= MAX_DEPTH) {
             let rule = format!("must be finite and at most {} m", in_m(MAX_DEPTH));
-            let e = CheckError::value("trial_depths", rule);
+            let e = CheckError::value("trial_depth", rule);
             return Err(e.got(in_m(z)).into());
         }
         require(

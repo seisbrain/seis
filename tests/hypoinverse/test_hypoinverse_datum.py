@@ -236,8 +236,8 @@ def test_a_model_far_from_the_stations_is_its_last_or_first_layer(two_groups, sh
     layer = table.iloc[[-1 if shift < 0 else 0]].assign(depth=0.0)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        got = locate(catalog, stations, far, fix_depth=True, trial_depths=8000.0)
-        want = locate(catalog, stations, layer, fix_depth=True, trial_depths=8000.0)
+        got = locate(catalog, stations, far, fix_depth=True, trial_depth=8000.0)
+        want = locate(catalog, stations, layer, fix_depth=True, trial_depth=8000.0)
     assert len(got) == 60
     if shift < 0:
         assert columns(got) == columns(want)
@@ -362,7 +362,7 @@ def test_unround_heights_and_depths(elevation):
     found = locate(catalog, stations, level)
     error = np.abs(found["depth"].to_numpy() - truth["depth"].to_numpy())
     assert error.max() < 40.0  # (a shorter step ends the iterations)
-    for options in ({}, {"trial_depths": 100.0}):
+    for options in ({}, {"trial_depth": 100.0}):
         want = locate(catalog, stations, level, **options)
         got = locate(catalog, stations, above, **options)
         assert columns(got) == columns(want)

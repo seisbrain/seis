@@ -341,7 +341,7 @@ impl PyCrustModel {
 // names, as flat keyword arguments. Lengths are metres (``as Metres``);
 // ``ielmin`` is metres in the crate too.
 settings! { Config {
-    "trial_depths" => trial_depth as Metres, fix_depth, "min_picks" => min_stations,
+    trial_depth as Metres, fix_depth, "min_picks" => min_stations,
     "pick_uncertainty" => pick_uncertainty,
     "full_weight_distance" => distance_weighting.cutoff as Metres,
     "itrdis" => distance_weighting.start_iteration,
@@ -404,11 +404,11 @@ const WEIGHT_THRESHOLDS: [f64; 4] = [0.05, 0.1, 0.2, 0.4];
 
 /// ``DEFAULTS``: the settings of the default configuration, without
 /// ``legacy``, and the catalog API's ``vp_vs_ratio`` (none), ``posb`` and
-/// ``weight_thresholds``. ``trial_depths`` is none: an event has its own.
+/// ``weight_thresholds``. ``trial_depth`` is none: an event has its own.
 fn all_defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     let out = dump(py, &Config::default())?;
     out.del_item("legacy")?;
-    out.set_item("trial_depths", py.None())?;
+    out.set_item("trial_depth", py.None())?;
     out.set_item("vp_vs_ratio", py.None())?;
     out.set_item("posb", 0.0)?;
     out.set_item("weight_thresholds", WEIGHT_THRESHOLDS.to_vec())?;

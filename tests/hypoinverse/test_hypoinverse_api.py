@@ -111,7 +111,7 @@ def test_options(dataset):
         dataset.inventory,
         dataset.model,
         fix_depth=True,
-        trial_depths=9000.0,
+        trial_depth=9000.0,
         start_from="station",
     )
     for event in fixed:
@@ -208,7 +208,7 @@ def test_the_reason_is_the_true_one(dataset):
         light = locate(s_only, dataset.inventory, dataset.model, settings={"swt": 0.0})
         no_ray = locate(dataset.catalog[:1], high, slow, vp_vs_ratio=1.7)
         depthless = locate(no_depth, dataset.inventory, dataset.model, fix_depth=True)
-    assert said(depthless) == ["it has no depth to hold: give it one or trial_depths"]
+    assert said(depthless) == ["it has no depth to hold: give it one or trial_depth"]
     assert len(depthless[1].origins) == 2
     assert said(no_ray) == ["the model has no travel time to a station"]
     assert said(two) == ["picks on fewer than 3 channels"]
@@ -294,9 +294,9 @@ def test_free_trial_depths_near_a_layer_top_do_not_trap():
     def far(*args, **kw):
         return np.mean(np.abs(depths(*args, **kw) - truth) > 1000.0)
 
-    below = depths(start_from="station", trial_depths=top + 500.0)
+    below = depths(start_from="station", trial_depth=top + 500.0)
     for trial in (top - 200.0, top - 10.0, top, top + 10.0, top + 200.0):
-        got = depths(start_from="station", trial_depths=trial)
+        got = depths(start_from="station", trial_depth=trial)
         np.testing.assert_array_equal(got, below, err_msg=str(trial))
     assert np.mean(np.abs(below - truth) > 1000.0) == 0
     trapped = far(start_from="station", locate=legacy.locate)
@@ -307,7 +307,7 @@ def test_free_trial_depths_near_a_layer_top_do_not_trap():
         event.preferred_origin().depth = top
     assert far(own) == 0
     # a fixed depth stays where it is
-    fixed = depths(start_from="station", trial_depths=top, fix_depth=True)
+    fixed = depths(start_from="station", trial_depth=top, fix_depth=True)
     np.testing.assert_allclose(fixed, top, atol=1e-6)
 
 
@@ -355,7 +355,7 @@ def test_free_trial_depths_near_a_thin_layer_start_below_it():
     got = depths()  # the default trial depth, 5000 m
     miss = np.abs(got - data.truth["depth"].to_numpy(float))
     assert np.mean(miss > 1000.0) == 0  # 17% from the middle, 5250 m
-    np.testing.assert_array_equal(got, depths(trial_depths=6000.0))
+    np.testing.assert_array_equal(got, depths(trial_depth=6000.0))
 
 
 def test_layer_tops_of_s_do_not_start_an_event_without_s():
@@ -371,7 +371,7 @@ def test_layer_tops_of_s_do_not_start_an_event_without_s():
     kept = {p.resource_id for p in event.picks}
     for origin in event.origins:
         origin.arrivals = [a for a in origin.arrivals if a.pick_id in kept]
-    kw = dict(start_from="station", trial_depths=5000.0)
+    kw = dict(start_from="station", trial_depth=5000.0)
     among = hp.origin_table(hp.locate(both, data.inventory, model, **kw))
     alone = hp.origin_table(hp.locate(both[:1], data.inventory, model, **kw))
     assert among["depth"].iloc[0] == alone["depth"].iloc[0]
@@ -498,11 +498,11 @@ def test_a_given_trial_depth_counts_for_every_event(dataset):
         out = locate(cat, dataset.inventory, dataset.model, **kw)
         return hp.origin_table(out)[column].to_numpy()
 
-    held = depths("model_depth", trial_depths=8000.0, fix_depth=True)
+    held = depths("model_depth", trial_depth=8000.0, fix_depth=True)
     np.testing.assert_array_equal(held, 8000.0)
     # without iterations a location stays near its start
     own = depths(settings={"itrlim": 0})
-    given = depths(settings={"itrlim": 0}, trial_depths=30000.0)
+    given = depths(settings={"itrlim": 0}, trial_depth=30000.0)
     assert (np.abs(given - own) > 1000.0).all()
 
 
@@ -583,7 +583,7 @@ def test_no_uncertainty_where_nothing_resolves_the_depth():
         station_radius=8000.0,
     )
     model = velocity.layered_model([0.0, 20000.0], [5000.0, 7000.0], [2900.0, 4000.0])
-    kw = dict(trial_depths=0.0)
+    kw = dict(trial_depth=0.0)
     with pytest.raises(ValueError, match="eigtol: must be finite and positive"):
         locate(ex.catalog, ex.inventory, model, settings={"eigtol": 0.0}, **kw)
     tiny = {"eigtol": 1e-300, "dxfix": 1e5}
@@ -663,13 +663,13 @@ def test_options_that_contradict_each_other(dataset):
     inputs = dataset.catalog[:1], dataset.inventory
     p = crust_model(dataset.model, "P")
     for model, kw, message in [
-        (dataset.model, dict(trial_depths=-1000.0), "trial_depths"),
+        (dataset.model, dict(trial_depth=-1000.0), "trial_depth"),
         (dataset.model, dict(full_weight_distance=-1.0), "full_weight_distance"),
         (dataset.model, dict(start_from="origin"), "start_from: must be 'catalog'"),
         (
             dataset.model,
             dict(start_from="station", fix_depth=True),
-            "fix_depth: give the depth, trial_depths",
+            "fix_depth: give the depth, trial_depth",
         ),
         (dataset.model, dict(settings={"itrlim": -1}), "itrlim"),
         (dataset.model, dict(vp_vs_ratio=1.7), "own S velocities"),
@@ -931,7 +931,7 @@ def test_remarks_are_the_engines_codes():
 
 
 def test_a_held_depth_is_operator_assigned(dataset):
-    kw = dict(fix_depth=True, start_from="station", trial_depths=9000.0)
+    kw = dict(fix_depth=True, start_from="station", trial_depth=9000.0)
     held = hp.origin_table(
         locate(dataset.catalog[:2], dataset.inventory, dataset.model, **kw)
     )
@@ -1139,7 +1139,7 @@ def test_shallow_events_need_a_shallow_start():
         return np.abs(hp.origin_table(out)["depth"] - data.truth["depth"])
 
     assert (errors() > 2000.0).sum() >= 5
-    assert errors(trial_depths=500.0).max() < 300.0
+    assert errors(trial_depth=500.0).max() < 300.0
 
 
 def test_an_archive_with_picks_of_code_4_keeps_the_depths(dataset, tmp_path):

@@ -50,7 +50,7 @@ _CRH = "hypoinverse.crh"
 #: The parameters of the binding that are options of `locate()`.
 _OPTIONS = (
     "vp_vs_ratio",
-    "trial_depths",
+    "trial_depth",
     "fix_depth",
     "min_picks",
     "pick_uncertainty",
@@ -140,7 +140,7 @@ def locate(
     s_velocity_model: CrustModel | str | os.PathLike | None = None,
     delays: Sequence[tuple[str, str, float]] | pd.DataFrame | None = None,
     start_from: str = "catalog",
-    trial_depths: float | None = None,
+    trial_depth: float | None = None,
     fix_depth: bool = False,
     min_picks: int = 4,
     reading_error: float = 0.1,
@@ -186,7 +186,7 @@ def locate(
         ``"catalog"``: each event starts at the epicentre and time of its
         preferred origin (else its last one). ``"station"``: below the station
         with the earliest P, as an event without an epicentre always does.
-    trial_depths : float, optional
+    trial_depth : float, optional
         Depth at which every event starts (m below those stations, in a
         gradient model below sea level). Without it, an event starts at the
         depth of its origin, or at 5000 m if it has none or one above the
@@ -309,7 +309,7 @@ def _locate(
     s_velocity_model,
     delays,
     start_from: str,
-    trial_depths,
+    trial_depth,
     fix_depth: bool,
     reading_error,
     settings: Mapping | None,
@@ -319,9 +319,9 @@ def _locate(
     check_given({"reading_error": reading_error, **options})
     options["pick_uncertainty"] = reading_error
     _catalog.check_start(start_from)
-    if fix_depth and start_from == "station" and trial_depths is None:
+    if fix_depth and start_from == "station" and trial_depth is None:
         raise ValueError(
-            "fix_depth: give the depth, trial_depths, as start_from='station' has none"
+            "fix_depth: give the depth, trial_depth, as start_from='station' has none"
         )
     model, s_model, is_crh = _models(velocity_model, s_velocity_model, vp_vs_ratio)
     without = () if "vp_vs_ratio" in s_model else ("posb",)
@@ -335,8 +335,8 @@ def _locate(
         () if delays is None else delays, vp_vs_ratio
     )
     params = {"fix_depth": fix_depth, "legacy": legacy, **options, **settings}
-    if trial_depths is not None:
-        params["trial_depths"] = trial_depths
+    if trial_depth is not None:
+        params["trial_depth"] = trial_depth
     layers = partial(_catalog.crust_model, model, below_ground=legacy or is_crh)
     p_model = layers("P") if is_layered(model) else model
     # Bad settings and models fail before the catalog is read.
@@ -349,7 +349,7 @@ def _locate(
         # still locates P-only catalogs.
         has_s = (inputs.picks["phase"] == "S").any()
         s_model = {"s_model": layers("S") if has_s else p_model}
-    from_origins = start_from == "catalog" and trial_depths is None
+    from_origins = start_from == "catalog" and trial_depth is None
     if from_origins:
         _catalog.trial_model_depths(inputs, p_model, **params)
     out = _hyp.locate(
@@ -406,7 +406,7 @@ def _results(
     if fix_depth and from_origins:
         no_depth = inputs.events["model_depth"].isna().to_numpy()
         for e in np.flatnonzero(no_depth & (out["status"] == 0)).tolist():
-            failed[e] = "it has no depth to hold: give it one or trial_depths"
+            failed[e] = "it has no depth to hold: give it one or trial_depth"
     located = np.setdiff1d(np.arange(len(inputs.events)), list(failed))
     _warn.warn_events(
         PickSkippedWarning,

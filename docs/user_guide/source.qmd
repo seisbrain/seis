@@ -141,6 +141,20 @@ qc["fc_weight"] = [
 qc.drop(columns=["network", "location", "channel"]).round(3).head()
 ```
 
+To see a fit on its spectrum, scale the shape of `source.source_spectrum` to the `spectral_level` (m·s), the level of the fitted displacement spectrum far below the corner:
+
+```{python}
+#| fig-alt: "The displacement spectrum of one station and the fitted curve, which follows it from the flat level at low frequencies past the corner."
+fit = fits.iloc[0]
+shape = source.source_spectrum(frequency, fit.mw, fit.fc, fit.t_star) - fit.mw
+fig, ax = plt.subplots(figsize=(6, 3.2), layout="constrained")
+ax.loglog(frequency, combined.data[0], label=f"{fit.event_id}, {fit.station}")
+ax.loglog(frequency, fit.spectral_level * 10 ** (1.5 * shape), "k--", label="fit")
+ax.set(xlabel="Frequency (Hz)", ylabel="Displacement amplitude (m·s)")
+ax.legend()
+plt.show()
+```
+
 The band can have gaps, so a corner between its ends is not necessarily well recorded.
 
 **t\* at a bound.** Where the spectrum asks for less (or more) attenuation than `t_star_min` (or `t_star_max`) allows, `fits["t_star"]` equals the limit, and fc and the stress drop make up for it. Such a fit counts in the averages, as in SourceSpec. A station where it always happens points at its site or its response; with an `snr` below about 3 it can be noise. Leaving these fits out can make it worse. In 1,002 earthquakes near [Trona, California](../case-studies/trona-california.qmd), 29 % of the fits had t\* at the lower limit, under 1 % at some stations and 62 to 79 % at others. Without them the averages scattered more about their trend with magnitude: by 0.157 instead of 0.076 in log10 of fc, and by 0.343 instead of 0.205 in log10 of the stress drop.

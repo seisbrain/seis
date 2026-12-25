@@ -868,8 +868,10 @@ def fit_spectra(
         One row per combined spectrum: ``event_id``, ``network``, ``station``,
         ``location``, ``channel``, ``snr``, ``phase``, ``distance`` (m), ``azimuth``
         (degrees), ``travel_time`` (s), ``status`` (`STATUS`: 0 counts in the
-        averages), ``n_frequencies``, ``misfit`` (magnitude units), ``energy`` (J),
-        ``energy_status`` (`ENERGY_STATUS`) and ``me``; and ``mw``, ``fc`` (Hz),
+        averages), ``n_frequencies``, ``misfit`` (magnitude units),
+        ``spectral_level`` (m·s, that of the fitted displacement spectrum at low
+        frequencies), ``energy`` (J), ``energy_status`` (`ENERGY_STATUS`) and
+        ``me``; and ``mw``, ``fc`` (Hz),
         ``t_star`` (s), ``m0`` (N·m), ``radius`` (m), ``stress_drop`` (Pa),
         ``quality_factor`` and ``apparent_stress`` (Pa), each with its
         ``<name>_lower_uncertainty`` and ``<name>_upper_uncertainty`` (NaN for a

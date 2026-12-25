@@ -61,7 +61,7 @@ fit
 
 By default, the completeness magnitude is 0.2 above the magnitude with the most events. In most catalogs small events go missing gradually, as here, and the magnitude with the most events is too low. `settings={"correction": 0}` leaves out the 0.2, for a catalog that has every event from some magnitude on and few or none below it, such as one that was cut there. [Other methods](#completeness) are a check.
 
-`b_value_uncertainty` is one standard deviation. `a_value` is for the time and the region of the whole catalog: for a yearly one, subtract $\log_{10}$ of the number of years. In bins of 0.1, the number of events of magnitude `m` or larger is `10 ** (a_value - b_value * (m - 0.05))`, as the bin of `m` begins at `m - 0.05`.
+`b_value_uncertainty` is one standard deviation. `a_value` is for the time and the region of the whole catalog: for a yearly one, subtract $\log_{10}$ of the number of years. The number of events of magnitude `m` or larger is `10 ** (a_value - b_value * (m - magnitude_bin / 2))`, as the bin of `m` begins half a bin below it; `magnitude_bin` is the one that was used, here 0.1.
 
 Always look at the distribution. The law should follow the cumulative numbers from the completeness magnitude on:
 

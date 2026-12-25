@@ -48,6 +48,10 @@ use crate::spectrum::{MAX_CELLS, MAX_FREQUENCIES, MAX_ROWS, WEIGHT_CUT};
 /// ``rho_source``.
 pub const DENSITY: f64 = 2500.0;
 
+/// The frequency (Hz) of the geometric spreading of [`Fit::spectral_level`]:
+/// Boatwright spreading is the same from here on.
+const LEVEL_FREQUENCY: f64 = 0.25;
+
 /// Status codes of the radiated energy of a fit (0 is success); without
 /// it the energy, Me and apparent stress are NaN.
 pub const ENERGY_STATUS: [(i64, &str); 6] = [
@@ -302,6 +306,10 @@ pub struct Fit {
     pub t_star: Bounded,
     /// Weighted RMS misfit (magnitude units).
     pub misfit: f64,
+    /// Level of the displacement spectrum far below the corner (m·s): `m0`
+    /// without the moment coefficient and the geometric spreading, that at
+    /// 0.25 Hz and above where it depends on the frequency.
+    pub spectral_level: f64,
     /// Seismic moment (N·m).
     pub m0: Bounded,
     /// Source radius (m).
@@ -329,6 +337,7 @@ impl Fit {
             fc: Bounded::NAN,
             t_star: Bounded::NAN,
             misfit: f64::NAN,
+            spectral_level: f64::NAN,
             m0: Bounded::NAN,
             radius: Bounded::NAN,
             stress_drop: Bounded::NAN,
@@ -821,6 +830,7 @@ fn fit_one(x: &FitInputs<'_>, i: usize, p: &FitParams) -> Fit {
             Bounded::without_error(ts)
         },
         misfit: opt.misfit,
+        spectral_level: m0 / (coeff * spreading.factor(r, LEVEL_FREQUENCY)),
         m0: Bounded::new(m0, m0_lo, m0_hi),
         radius: if fc_free {
             Bounded::new(radius, r_lo, r_hi)

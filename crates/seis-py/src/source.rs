@@ -321,6 +321,7 @@ fn fit_spectra<'py>(
         fits.iter().map(|f| f.n_frequencies).collect::<Vec<i64>>(),
     )?
     .put("misfit", col(&|f| f.misfit))?
+    .put("spectral_level", col(&|f| f.spectral_level))?
     .put("energy", col(&|f| f.energy))?
     .put(
         "energy_status",

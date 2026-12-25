@@ -284,12 +284,6 @@ def checked_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
             'times of catalogs, .assign(kind="cc") to those of cross-correlation'
         )
     require_columns(table, ("weight",), "differential times")
-    if not len(table):
-        raise ValueError(
-            "differential times: nothing to relocate, as the table has no rows: it is "
-            "of a single event, of a selection that matches none, or of limits "
-            "(min_obs, max_separation, maxdist) that leave no pair"
-        )
     values = table["dt"].to_numpy(np.float64)
     if {"travel_time_1", "travel_time_2"} <= set(table.columns):
         tt1 = table["travel_time_1"].to_numpy(np.float64)

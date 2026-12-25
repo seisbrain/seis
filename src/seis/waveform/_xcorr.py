@@ -156,12 +156,17 @@ def correlation_differential_times(
         return pairs[pairs.groupby(events)["pick_1"].transform("size") >= min_obs]
 
     pairs = enough(pairs)
-    if not len(pairs):
-        raise ValueError(
+    if len(links.pick_1):
+        what = (
             f"catalog: no two events within {max_separation:g} m (max_separation) have "
             f"{min_obs} pairs of {' or '.join(rule)} picks (min_obs)"
         )
-    lanes = _lanes.some(waveforms)
+        _warn.if_none(pairs, what)
+    if not len(pairs):
+        return _no_times(picks, travel)
+    lanes = _lanes.given_lanes(waveforms)
+    if not len(lanes):
+        return _no_times(picks, travel)
     pick_1, pick_2 = pairs["pick_1"].to_numpy(), pairs["pick_2"].to_numpy()
     used = np.unique(np.concatenate([pick_1, pick_2]))
     letters = [rule[phase] for phase in picks["phase"].iloc[used]]
@@ -202,9 +207,9 @@ def correlation_differential_times(
     measured = pairs.reset_index(drop=True)[out["status"] == 0]
     ok = enough(measured).index.to_numpy()
     if not len(ok):
-        raise ValueError(
-            f"min_obs: no two events have {min_obs} pairs of picks that were measured"
-        )
+        what = f"min_obs: no two events have {min_obs} measured pairs of picks"
+        _warn.if_none(ok, what, MissingWaveformWarning)
+        return _no_times(picks, travel)
     _warn_of_s(picks, travel, np.union1d(pick_1[ok], pick_2[ok]), post)
     cc = out["cc"][ok]
     table = dt_table(picks, travel, pick_1[ok], pick_2[ok], weight=cc**2)
@@ -217,6 +222,19 @@ def correlation_differential_times(
         kind=pd.array(["cc"] * len(cc), dtype="str"),
         lag=out["lag"][ok],
         n_components=out["n_components"][ok],
+    )
+
+
+def _no_times(picks: pd.DataFrame, travel: np.ndarray) -> pd.DataFrame:
+    """The table of `correlation_differential_times()` without a row."""
+    table = dt_table(picks, travel, [], [], weight=[])
+    text = pd.array([], dtype="str")
+    return table.assign(
+        location=text,
+        channel=text,
+        kind=text,
+        lag=np.zeros(0),
+        n_components=np.zeros(0, np.int64),
     )
 
 

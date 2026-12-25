@@ -249,8 +249,12 @@ def test_stations_without_a_pick_of_the_phase_have_no_spectrum():
         spec = source.spectra(tables, d.stream)
     assert len(got) == 1
     assert spec.shape[0] == 0 and spec.shape[1] > 0
+    with pytest.warns(MissingWaveformWarning, match="spectra: there are none"):
+        assert source.fit_spectra(d.catalog, d.inventory, d.model, spec).empty
+    # Spectra of the events of another catalog.
+    spec = source.spectra(d.catalog, d.stream)
     with pytest.raises(ValueError, match=r"^spectra: no combined spectrum is of an"):
-        source.fit_spectra(d.catalog, d.inventory, d.model, spec)
+        source.fit_spectra(tables.select([]), d.inventory, d.model, spec)
 
 
 def test_stations_without_an_s_pick_are_routine():

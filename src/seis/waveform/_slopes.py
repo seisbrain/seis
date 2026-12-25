@@ -13,7 +13,9 @@ from seis._patch import Coord, Patch, Spool, spool
 from seis._seis import patch as _patch
 from seis._seis import slopes as _slopes
 from seis.citations import cite
+from seis.core import _warn
 from seis.core._params import compiled_names
+from seis.warnings import MissingWaveformWarning
 
 
 class LocalSlopes(NamedTuple):
@@ -140,6 +142,7 @@ def local_slopes(
     if isinstance(waveforms, Patch):
         return LocalSlopes(*_of_patch(waveforms, *options))
     found = [_of_patch(patch, *options) for patch in spool(waveforms)]
+    _warn.if_none(found, "waveforms: there are none", MissingWaveformWarning)
     slopes, semblance = (Spool([one[k] for one in found]) for k in (0, 1))
     return LocalSlopes(slopes, semblance)
 

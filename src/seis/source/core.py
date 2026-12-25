@@ -205,7 +205,7 @@ def clipped_traces(
     if isinstance(n, bool) or not isinstance(n, int | np.integer) or n < 0:
         raise ValueError(f"clip_samples: must be an integer of at least 0, got {n!r}")
     full = np.inf if full_scale is None else positive("full_scale", full_scale)
-    lanes = _lanes.lanes(waveforms)
+    lanes = _lanes.given_lanes(waveforms)
     flat = np.zeros(len(lanes), dtype=np.int64)
     for channel in lanes.by_channel:
         finite = [x[np.isfinite(x)] for x in map(lanes.samples, channel)]
@@ -674,7 +674,7 @@ def spectra(
         freqmin=frequency_min, freqmax=frequency_max, quantity=quantity, **given
     )
     _src.check_spectra_params(**params)
-    tables = T.to_tables(catalog)
+    tables = T.given_tables(catalog)
     lanes = _lanes.lanes(waveforms)
     rows = _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre)
     used = [r["lane"] for r in rows]
@@ -951,7 +951,9 @@ def fit_spectra(
     refs = C.origins(tables)
     geo = C.geometry(rows, refs, stations)
     rows = rows[geo.keep].reset_index(drop=True)
-    if rows.empty:
+    if not len(spectra.get_array("combined")):
+        _warn.if_none((), "spectra: there are none", MissingWaveformWarning)
+    elif rows.empty:
         raise ValueError(
             "spectra: no combined spectrum is of an event of the catalog at a "
             "station with coordinates"
@@ -1050,7 +1052,8 @@ def source_parameters(fits: pd.DataFrame, *, n_iqr: float = 1.5) -> pd.DataFrame
     More in the [guide](../user-guide/source.qmd#quality-control).
     """
     good, out, weights = _averages(fits, _n_iqr(n_iqr))
-    if out.empty:
+    _warn.if_none(fits, "fits: there are none", FitFailedWarning)
+    if len(fits) and out.empty:
         raise ValueError("fits: none has status 0 (seis.source.STATUS)")
     snr = pd.Series(floats(good["snr"], "fits.snr")).where(weights["fc"] > 0)
     snr = snr.groupby(pd.factorize(good["event_id"])[0]).median()
@@ -1165,7 +1168,7 @@ def spectral_magnitudes(catalog, fits: pd.DataFrame, *, n_iqr: float = 1.5):
     More in the [guide](../user-guide/source.qmd#example).
     """
     good, par, weights = _averages(fits, _n_iqr(n_iqr))
-    tables = T.to_tables(catalog)
+    tables = T.given_tables(catalog)
     refs = C.origins(tables)
     par = par[par["event_id"].isin(refs.index)]
     has = np.isfinite(par["mw"].to_numpy(dtype=np.float64))
@@ -1260,12 +1263,12 @@ def peak_ground_motion(waveforms) -> pd.DataFrame:
 
     More in the [guide](../user-guide/source.qmd#peak-ground-motion).
     """
-    lanes = _lanes.lanes(waveforms)
+    lanes = _lanes.given_lanes(waveforms)
     lanes.check_units(range(len(lanes)), tuple(_lanes.MOTION.values()), _REMOVE)
     out = lanes.in_parts(lambda data, _: _src.peaks(data))
     return pd.DataFrame(
         {
-            **lanes.codes(),
+            **{c: pd.array(v, dtype="str") for c, v in lanes.codes().items()},
             "time_min": lanes.start.view("datetime64[ns]"),
             "patch": lanes.patch,
             "peak": out["peak"],
@@ -1305,7 +1308,7 @@ def horizontal_peaks(waveforms) -> pd.DataFrame:
 
     More in the [guide](../user-guide/source.qmd#peak-ground-motion).
     """
-    lanes = _lanes.lanes(waveforms)
+    lanes = _lanes.given_lanes(waveforms)
     pairs = {
         key: (found[a], found[b])
         for key, found in lanes.by_instrument.items()
@@ -1338,13 +1341,13 @@ def horizontal_peaks(waveforms) -> pd.DataFrame:
             )
             first.append(x)
             second.append(y)
-    if not keys:
+    if len(lanes) and not keys:
         raise ValueError(
             "no instrument has two horizontal components (channels ending in N and "
             "E, or 1 and 2) at the same time"
         )
     out = _src.horizontals(first, second)
-    table = pd.DataFrame(keys, columns=["network", "station", "location", "channel"])
+    table = pd.DataFrame(keys, columns=list(lanes.codes()), dtype="str")
     for name, values in out.items():
         table[name] = values
     return table
@@ -1384,7 +1387,7 @@ def wood_anderson(waveforms, *, quantity: str = "velocity"):
     More in the [guide](../user-guide/source.qmd#local-magnitude).
     """
     _src.check_spectra_params(quantity=quantity)
-    lanes = _lanes.lanes(waveforms)
+    lanes = _lanes.given_lanes(waveforms)
     _check_quantity(lanes, range(len(lanes)), quantity)
     out = _src.wood_anderson(lanes.data, lanes.rate, quantity=quantity)
     return lanes.like(out, data_units="m", data_type="displacement")
@@ -1463,7 +1466,7 @@ def local_magnitudes(
     length = positive("window_length", window_length)
     min_snr = not_negative("min_snr", min_snr)
     k = _n_iqr(n_iqr)
-    tables = T.to_tables(catalog)
+    tables = T.given_tables(catalog)
     refs = C.origins(tables)
     picks = C.station_picks(tables, refs)
     lanes = _lanes.lanes(waveforms)

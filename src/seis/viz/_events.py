@@ -9,24 +9,17 @@ import pandas as pd
 
 from seis._seis.catalog import B_VALUE_DEFAULTS
 from seis.core import tables as T
-from seis.core._warn import skip_events, warn
+from seis.core._warn import if_none, skip_events
 from seis.core.proj import Projection
 from seis.core.select import preferred_magnitudes, usable_origins
 from seis.core.stations import channel_table, first_channels
 from seis.viz import _axes
-from seis.warnings import EventSkippedWarning
 
 if TYPE_CHECKING:
     from matplotlib.axes import Axes
 
 #: What the colour bar of a column says; that of any other has its name.
 _NAMES = {"depth": "Depth (km)", "magnitude": "Magnitude", "time": "Origin time (UTC)"}
-
-
-def _warn_none(n: int) -> None:
-    """One warning if there are no events: the axes stay empty."""
-    if not n:
-        warn(EventSkippedWarning, "events: there are none to draw")
 
 
 def _places(catalog, require: tuple[str, ...]) -> pd.DataFrame:
@@ -42,7 +35,7 @@ def _places(catalog, require: tuple[str, ...]) -> pd.DataFrame:
 def _scatter(ax: Axes, x, y, origins: pd.DataFrame, color_by, label) -> None:
     """The events at ``x`` and ``y``, coloured by one of their columns or in the
     next colour of the axes."""
-    _warn_none(len(x))
+    if_none(x, "events: there are none to draw")
     n = len(ax.collections)
     look: dict[str, Any] = {"marker": _axes.MARKERS[n % len(_axes.MARKERS)]}
     # (smaller points where there are many)
@@ -301,7 +294,7 @@ def magnitude_frequency(
     values = magnitudes.dropna().to_numpy()
     if width:  # (the bins of `seis.catalog`: one between two centres is of the upper)
         values = np.floor(values / width + 0.5 + 1e-4) * width
-    _warn_none(len(values))
+    if_none(values, "events: there are none to draw")
     centre, count = np.unique(values, return_counts=True)
     larger = count[::-1].cumsum()[::-1]
     ax = _axes.begin(ax)

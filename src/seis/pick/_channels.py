@@ -39,10 +39,14 @@ def lanes_for(
         [lanes.ids[k] for k in np.flatnonzero(slow)],
         noun="channel(s)",
     )
-    lanes = C.not_none(lanes.take(~slow), read)
-    if strict and not any(
-        all(c in found or (flexible and _SAME.get(c) in found) for c in order)
-        for found in lanes.by_instrument.values()
+    lanes = C.not_none(lanes.take(~slow), read, waveforms)
+    if (
+        strict
+        and len(lanes)
+        and not any(
+            all(c in found or (flexible and _SAME.get(c) in found) for c in order)
+            for found in lanes.by_instrument.values()
+        )
     ):
         raise ValueError(
             "strict: no instrument has all components of the model, " + ", ".join(order)

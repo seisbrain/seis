@@ -163,7 +163,9 @@ def test_records_without_picks():
         ax = viz.records(ONE, others)
     assert len(said) == 1
     assert not ax.collections
-    assert not viz.records(ONE, picks()).collections
+    with pytest.warns(sw.PickSkippedWarning, match="^picks: there are none$"):
+        ax = viz.records(ONE, picks())
+    assert len(ax.lines) == 2 and not ax.collections
 
 
 def test_the_station_of_a_pick():
@@ -219,17 +221,29 @@ def test_a_second_call_draws_over_the_first():
 
 
 def test_records_without_a_signal():
-    """Zeros, missing samples and no samples: a flat line, or an
-    error."""
+    """Zeros and missing samples: a flat line, or none."""
     data = np.array([np.zeros(101), np.full(101, np.nan), pulse(5, 1.0)])
     data[2, 7] = np.nan
     ax = viz.records(patch(data, ["XX.A..HHZ", "XX.B..HHZ", "XX.C..HHZ"]))
     assert (ax.lines[0].get_ydata() == 0).all()
     assert np.isnan(ax.lines[1].get_ydata()).all()
     assert np.nanmin(ax.lines[2].get_ydata()) == 1.55
+
+
+@pytest.mark.parametrize("time", [None, START, "reference_time"])
+def test_no_records(time):
+    """Empty axes and one warning, whatever else is given."""
+    at = picks(("XX", "A", "P", 1.0))
     for nothing in (seis.spool([]), patch(np.zeros((1, 0)), ["XX.A..HHZ"])):
-        with pytest.raises(ValueError, match="waveforms: there are none"):
-            viz.records(nothing)
+        with pytest.warns(sw.MissingWaveformWarning, match="there are none") as said:
+            ax = viz.records(nothing, at, synthetics=ONE, reference_time=time)
+        assert len(said) == 1
+        assert not ax.lines and not ax.collections and not names(ax)
+        ax.figure.canvas.draw()
+
+
+def test_no_synthetics():
+    assert len(viz.records(ONE, synthetics=seis.spool([])).lines) == 2
 
 
 def test_the_names_of_many_rows_do_not_touch():

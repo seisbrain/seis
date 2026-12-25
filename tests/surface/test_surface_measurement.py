@@ -749,8 +749,6 @@ def test_why_periods_and_records_are_left_out(truth):
         surface.measure_dispersion(
             waves, PERIODS, **call, settings={"min_wavelengths": 99.0}
         )
-    with pytest.raises(ValueError, match="waveforms: there are none"):
-        surface.measure_dispersion(seis.Spool([]), PERIODS, **call)
 
 
 @pytest.mark.parametrize("n_events", [1, 2])

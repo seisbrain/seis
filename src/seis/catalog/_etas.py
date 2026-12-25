@@ -142,6 +142,8 @@ def fit_etas(
     _catalog.check_params(**params)
     corners = _corners(region)
     tables = T.to_tables(catalog, read_picks=False)
+    if not len(tables.events):
+        raise ValueError("catalog: it has no events")
     times = reference_origins(tables)["time"]
     first = times.min() if time_min is None else time_min
     last = times.max() if time_max is None else time_max

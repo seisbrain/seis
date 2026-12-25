@@ -1098,7 +1098,7 @@ def _locate(
         **({} if search_grid is None else _search_inputs(search_grid)),
         **params,
     )
-    tables = T.to_tables(catalog)
+    tables = T.given_tables(catalog)
     picks, receivers = _catalog.collect(tables, stations, pick_uncertainty)
     label_delays = _catalog.label_delays(station_delays, receivers)
     # A channel without coordinates neither sizes nor centres the grids.

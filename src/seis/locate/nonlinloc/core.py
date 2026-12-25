@@ -701,9 +701,8 @@ def locate(
         `travel_time_grids()`, in place of a model.
     vp_vs_ratio : float, optional
         S travel times are this ratio times those of P, for a model without
-        ``vs``. Without either, only P picks locate. With S
-        ``grids`` too, it counts for the S picks of stations with a P pick; give
-        the P grids alone for one rule.
+        ``vs``: S picks need one of the two. With S ``grids`` too, it counts for
+        the S picks of stations with a P pick; give the P grids alone for one rule.
     delays : pandas.DataFrame or sequence of (str, str, float), optional
         How much later than in the model the picks of a station come (s): a
         table with ``network``, ``station``, ``p_delay`` and ``s_delay``, such
@@ -1118,7 +1117,7 @@ def _locate(
             # (a first arrival can run below the search and the stations, along a
             # layer that is less deep under them than the stations are far)
             last, lowest = model.to_frame().iloc[-1, 0], max(deepest, az.max())
-            deepest = max(deepest, min(last, lowest + reach))
+            deepest = max(lowest, min(last, lowest + reach))
         computed = _travel_time_grids(
             receivers,
             model,

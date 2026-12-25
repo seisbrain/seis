@@ -1446,6 +1446,17 @@ def test_locate_with_vp_vs_ratio_computes_p_grids_only(synthetic):
     assert set(seen["grid_phase"]) == {"P"}
 
 
+def test_a_station_below_the_search(synthetic):
+    """The travel times reach down to it."""
+    ds = synthetic
+    stations = channel_table(ds.inventory)
+    stations.loc[stations["station"] == "S000", "elevation"] = -42000.0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", PickSkippedWarning)
+        _, res = with_arrays(nll.locate, ds.catalog[:1], stations, ds.model)
+    assert res["used_phase_count"].tolist() == [32]
+
+
 def test_a_model_without_s_velocities_takes_a_ratio(synthetic, tmp_path):
     """A table or a file with P velocities alone locates as with S velocities by
     the same ratio."""

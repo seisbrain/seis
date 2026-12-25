@@ -383,7 +383,9 @@ class TestVelocity:
         for call in (
             lambda: velocity_at(m, 100.0, phase),
             lambda: layer_nodes(m, 9000.0, phase),
-            lambda: traveltime.first_arrival(m, 1000.0, 100.0, phase),
+            lambda: traveltime.first_arrival(
+                flat([0.0], 5000.0, 2900.0), 1000.0, 100.0, phase
+            ),
         ):
             with pytest.raises(ValueError, match="phase: must be 'P' or 'S'"):
                 call()
@@ -437,7 +439,7 @@ class TestVelocity:
         data = examples.make_source(n_events=1, n_stations=2)
         spectra = source.spectra(data.catalog, data.waveforms)
         fit = partial(source.fit_spectra, data.catalog, data.inventory)
-        model = velocity.old_form(data.model)
+        model = data.model.to_frame()
         for make in (
             lambda: layered_model(
                 table["depth"], table["vp"], table["vs"], density=rho
@@ -633,8 +635,12 @@ class TestVelocity:
             velocity._checked_1d(grid, "P", "alt")
 
 
+def flat(depth_min, vp, vs):
+    return seis.LayeredModel(depth_min=depth_min, vp=vp, vs=vs)
+
+
 class TestTravelTime:
-    model = layered_model([0.0, 10000.0], [5000.0, 8000.0], [3000.0, 4600.0])
+    model = flat([0.0, 10000.0], [5000.0, 8000.0], [3000.0, 4600.0])
 
     def test_direct_and_vertical(self):
         t, takeoff = traveltime.first_arrival(self.model, 5000.0, 0.0)
@@ -672,7 +678,7 @@ class TestTravelTime:
             self.model, 5000.0, 0.0, receiver_depth=-3000.0
         )
         assert t == pytest.approx(8.0 / 5.0) and takeoff == 180.0
-        moved = layered_model([-3000.0, 10000.0], [5000.0, 8000.0], [3000.0, 4600.0])
+        moved = flat([-3000.0, 10000.0], [5000.0, 8000.0], [3000.0, 4600.0])
         for distance in (0.0, 7000.0, 200000.0):
             assert traveltime.first_arrival(
                 self.model, 5000.0, distance, receiver_depth=-3000.0
@@ -683,7 +689,7 @@ class TestTravelTime:
             )
 
     def test_slow_layer_below_has_no_head_wave(self):
-        slow = layered_model([0.0, 10000.0], [6000.0, 5000.0], [3500.0, 3000.0])
+        slow = flat([0.0, 10000.0], [6000.0, 5000.0], [3500.0, 3000.0])
         t, _ = traveltime.first_arrival(slow, 2000.0, 100000.0)
         assert t == pytest.approx(math.hypot(100.0, 2.0) / 6.0, rel=1e-6)
 
@@ -699,13 +705,13 @@ def _brute_force_time(model, source, distance, receiver=0.0, n=401) -> float:
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import dijkstra
 
-    tops = model["depth"].values
+    tops = model.to_frame()["depth_min"]
     levels = np.unique([receiver, source, *tops])
     xs = np.linspace(0.0, distance, n)
     ii, jj = np.meshgrid(np.arange(n), np.arange(n), indexing="ij")
     rows, cols, cost = [], [], []
     for k in range(len(levels) - 1):
-        v = float(velocity_at(model, 0.5 * (levels[k] + levels[k + 1])))
+        v = model.at(depth=0.5 * (levels[k] + levels[k + 1]))["vp"]
         t = (np.hypot(xs[ii] - xs[jj], levels[k + 1] - levels[k]) / v).ravel()
         a, b = (k * n + ii).ravel(), ((k + 1) * n + jj).ravel()
         rows += [a, b]
@@ -713,7 +719,7 @@ def _brute_force_time(model, source, distance, receiver=0.0, n=401) -> float:
         cost += [t, t]
     i = np.arange(n - 1)
     for k, z in enumerate(levels):
-        v = max(velocity_at(model, z), velocity_at(model, np.nextafter(z, -np.inf)))
+        v = model.at(depth=[z, np.nextafter(z, -np.inf)])["vp"].max()
         t = np.diff(xs) / v
         rows += [k * n + i, k * n + i + 1]
         cols += [k * n + i + 1, k * n + i]
@@ -731,12 +737,12 @@ def _brute_force_time(model, source, distance, receiver=0.0, n=401) -> float:
 class TestSourceOnInterface:
     """Finding 10: a source on an interface has the head wave along it."""
 
-    model = layered_model(
+    model = flat(
         [0.0, 1000.0, 3000.0], [4000.0, 6000.0, 8000.0], [2300.0, 3400.0, 4600.0]
     )
 
     def test_audit_example(self):
-        m = layered_model([0.0, 1000.0], [4000.0, 8000.0], [2300.0, 4600.0])
+        m = flat([0.0, 1000.0], [4000.0, 8000.0], [2300.0, 4600.0])
         t, takeoff = traveltime.first_arrival(m, 1000.0, 10000.0)
         head = 10000.0 / 8000.0 + 1000.0 * math.sqrt(1 - 0.25) / 4000.0
         assert t == pytest.approx(head, rel=1e-12) and takeoff == 90.0
@@ -756,7 +762,7 @@ class TestSourceOnInterface:
                 for z in (interface - dz, interface, interface + dz)
             )
             # a source dz deeper changes the time by at most dz / v
-            slowest = 1.0 / self.model["vs" if wave == "S" else "vp"].values.min()
+            slowest = 1.0 / self.model.to_frame()["vs" if wave == "S" else "vp"].min()
             assert abs(on - above) <= dz * slowest + 1e-12
             assert abs(below - on) <= dz * slowest + 1e-12
 
@@ -771,7 +777,7 @@ class TestSourceOnInterface:
             assert t <= bound + 1e-9 and bound - t < 5e-4
 
     #: A fast lid over slower layers.
-    lid = layered_model(
+    lid = flat(
         [0.0, 1000.0, 3000.0], [8000.0, 4000.0, 6000.0], [4600.0, 2300.0, 3400.0]
     )
 
@@ -794,7 +800,7 @@ class TestSourceOnInterface:
     def test_continuous_in_an_inversion(self):
         # Codex review: source on and just below an interface over a slower
         # layer, with the receiver on the interface
-        m = layered_model([0.0, 1000.0], [6000.0, 4000.0], [3400.0, 2300.0])
+        m = flat([0.0, 1000.0], [6000.0, 4000.0], [3400.0, 2300.0])
         times = [
             traveltime.first_arrival(m, z, 6000.0, receiver_depth=1000.0)[0]
             for z in (1000.0, 1000.001)
@@ -807,7 +813,7 @@ class TestSourceOnInterface:
 
     def test_receiver_and_source_on_one_interface(self):
         # horizontal ray along the faster side of the interface
-        slow_below = layered_model([0.0, 1000.0], [6000.0, 4000.0], [3400.0, 2300.0])
+        slow_below = flat([0.0, 1000.0], [6000.0, 4000.0], [3400.0, 2300.0])
         t, takeoff = traveltime.first_arrival(
             slow_below, 1000.0, 6000.0, receiver_depth=1000.0
         )

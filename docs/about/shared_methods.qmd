@@ -68,7 +68,7 @@ with divisor 2.447747 at 95 % (HypoDD's ellipse) and 1.515195 at 68.27 % (NonLin
 
 ## First-arrival travel time in a 1D model
 
-`seis.core.traveltime.first_arrival` gives the travel time and takeoff angle of the first arrival through the constant-velocity layers of a 1D model (flat earth), from a source at depth $z_s$ to a receiver at depth $z_r \le z_s$, both on the model's depth axis (m below sea level; give $z_r = -e_r$ for a receiver at elevation $e_r$, 0 by default). The source must not be above the model's first depth; for a receiver above it, the first layer reaches up to the receiver, as in NonLinLoc's travel-time grids. The layers between them, cut at the two depths, have thicknesses $h_j$ (m) and velocities $v_j$ (m/s). The direct wave has the ray parameter $p$ (s/m) that reaches the epicentral distance $\Delta$,
+`seis.core.traveltime.first_arrival` gives the travel time and takeoff angle of the first arrival through the layers of a `seis.LayeredModel` (flat earth), from a source at depth $z_s$ to a receiver at depth $z_r \le z_s$, both on the model's depth axis (m below sea level; give $z_r = -e_r$ for a receiver at elevation $e_r$, 0 by default). The source must not be above the model's first depth; for a receiver above it, the first layer reaches up to the receiver, as in NonLinLoc's travel-time grids. The layers between them, cut at the two depths, have thicknesses $h_j$ (m) and velocities $v_j$ (m/s). The direct wave has the ray parameter $p$ (s/m) that reaches the epicentral distance $\Delta$,
 
 $$
 \Delta = \sum_j \frac{h_j\, p\, v_j}{\sqrt{1 - p^2 v_j^2}}, \qquad T_\mathrm{direct} = p\,\Delta + \sum_j h_j \frac{\sqrt{1 - p^2 v_j^2}}{v_j},

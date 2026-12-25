@@ -968,6 +968,8 @@ PROGRAMS = {
     "NonLinLoc": _Takes((*_DEPTH, GridModel), (), "no"),
     "TauP": _Takes(_DEPTH, ("vs",), "not on top"),
     "first_arrival": _Takes(_LAYERS, ("vs",), "no"),
+    "fit_spectra": _Takes(_LAYERS, ("vs",), "no"),
+    "make_synthetic": _Takes(_LAYERS, ("vs",), "no"),
     "seis.surface": _Takes(_LAYERS, ("vs", "density"), "on top", shallow=True),
     "hspec96": _Takes(_LAYERS, _WAVES, "no", shallow=True),
     "ISOLA": _Takes(_LAYERS, _WAVES, "no", shallow=True),

@@ -15,7 +15,6 @@ from seis.core.earth import LayeredModel, ModelLike, model_for
 from seis.core.geo import gps2dist_azimuth, wrap_longitude
 from seis.core.tables import EventTables
 from seis.core.traveltime import _first_arrival
-from seis.core.velocity import old_form
 from seis.inventory import Inventory
 
 _VP = np.array([5000.0, 6000.0, 6600.0, 8000.0])
@@ -162,8 +161,7 @@ def make_synthetic(
         ``depth`` (m below sea level)).
     """
     given = DEFAULT_MODEL if velocity_model is None else velocity_model
-    model = model_for("first_arrival", given)
-    layers = old_form(model)
+    model = model_for("make_synthetic", given)
     rng = np.random.default_rng(seed)
     start_ns = int(np.datetime64("2024-05-01T12:00:00", "ns").astype(np.int64))
     if n_events < 1:
@@ -211,7 +209,7 @@ def make_synthetic(
         away = gps2dist_azimuth(lat, lon, channels["latitude"], channels["longitude"])
         for station, dist_m, az in zip(channels["station"], *away[:2], strict=True):
             for phase, channel in (("P", "HHZ"), ("S", "HHE")):
-                tt, takeoff = _first_arrival(layers, depth, dist_m, phase)
+                tt, takeoff = _first_arrival(model, depth, dist_m, phase)
                 noise = rng.normal(0, pick_noise) if pick_noise else 0.0
                 p_amp, _ = radiation(tensor, az, takeoff)
                 sign = "positive" if p_amp > 0 else "negative"

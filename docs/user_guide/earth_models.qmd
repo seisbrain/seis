@@ -103,13 +103,12 @@ Each program states three things: the geometry it takes, the numbers it needs, a
 
 | Program | Geometry | Needs beside `vp` | Fluid |
 |---|---|---|---|
-| Octo, REAL, HypoDD, `invert_velocity_model` | layers | `vs` | no |
+| Octo, REAL, HypoDD, `invert_velocity_model`, `first_arrival`, `fit_spectra`, `make_synthetic` | layers | `vs` | no |
 | Hypoinverse | layers | `vs`, or `vp_vs_ratio=` | no |
 | GrowClust | layers, gradients | `vs` | no |
 | HASH | layers, gradients | nothing | yes |
 | NonLinLoc | layers, gradients, grid | nothing; for S waves `vs`, or `vp_vs_ratio=` | no |
 | TauP | layers; gradients down to the centre | `vs` | not on top |
-| First arrivals (`first_arrival`), also in `fit_spectra` and `make_synthetic` | layers | `vs` | no |
 | Surface waves (`seis.surface`) | layers | `vs`, `density` | on top |
 | hspec96, ISOLA | layers | `vs`, `density`, `qp`, `qs` | no |
 | QSEIS | layers | `vs`, `density`, `qp`, `qs` | yes |

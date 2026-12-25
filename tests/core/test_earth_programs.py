@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import re
 from pathlib import Path
 
@@ -11,8 +12,17 @@ import pytest
 
 import seis
 import seis.synthetic.specfem2d as sf2
-from seis import GradientModel, GridModel, LayeredModel, SectionModel, surface, taup
-from seis.core import earth
+from seis import (
+    GradientModel,
+    GridModel,
+    LayeredModel,
+    SectionModel,
+    examples,
+    source,
+    surface,
+    taup,
+)
+from seis.core import earth, traveltime
 
 FRAME = "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
 #: The numbers of three layers, or depths of nodes.
@@ -23,9 +33,25 @@ MATERIAL = {
     "qp": [300.0, 600.0, 900.0],
     "qs": [150.0, 300.0, 450.0],
 }
+
+
+@functools.cache
+def spectra():
+    data = examples.make_source(n_events=1, n_stations=2)
+    return data, source.spectra(data.catalog, data.waveforms)
+
+
+def fit(model):
+    data, of_it = spectra()
+    return source.fit_spectra(data.catalog, data.inventory, model, of_it)
+
+
 #: Every program that takes the models by itself: how it is run with one. The others
 #: still take their models as they were, and only `earth.model_for()` is asked.
 RUNS = {
+    "first_arrival": lambda model: traveltime.first_arrival(model, 8e3, 1e4, "S"),
+    "fit_spectra": fit,
+    "make_synthetic": lambda m: examples.make_synthetic(1, 4, velocity_model=m),
     "TauP": lambda m: taup.travel_time_table(m, distance_max=5e3, depth_max=5e3),
     "seis.surface": lambda model: surface.dispersion(model, [10.0]),
     "SPECFEM2D": lambda model: sf2.mesh(

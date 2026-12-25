@@ -18,7 +18,7 @@ Background, method, validation and licence: [About source parameters](../about/s
 | You have | You want | Call |
 |---|---|---|
 | catalog with picks, velocity records | displacement spectra with noise and weights | `source.spectra` |
-| spectra, stations, 1D model | per-station Mw, fc, t*, M0, radius, stress drop, Er, Me | `source.fit_spectra` |
+| spectra, stations, earth model | per-station Mw, fc, t*, M0, radius, stress drop, Er, Me | `source.fit_spectra` |
 | per-station fits | event averages with uncertainties, outliers rejected | `source.source_parameters` |
 | per-station fits | `Mw` and `Me` magnitudes with station magnitudes in the catalog | `source.spectral_magnitudes` |
 | records in m, m/s or m/s² | PGD, PGV or PGA per channel | `source.peak_ground_motion` |

@@ -19,10 +19,10 @@ from seis.core import tables as T
 from seis.core._checks import in_order, not_negative, positive
 from seis.core._params import Defaults, check_settings, compiled_names, takes_settings
 from seis.core._uncertainty import ONE_SIGMA
+from seis.core.earth import LayeredModel
 from seis.core.select import _located_origins
 from seis.core.stations import StationLookup, StationsLike, warn_sea_level
 from seis.core.traveltime import _first_arrival
-from seis.core.velocity import check_layered_model
 from seis.exceptions import GreensStoreError
 from seis.source.isola import _catalog as C
 from seis.warnings import (
@@ -516,7 +516,8 @@ def _first_p(rec, source, model) -> float:
     top, receiver = rec.stations[["top", "receiver_depth"]].to_numpy()[dist.argmin()]
     depth = max(source.depth + top, receiver)
     # (the top of a whole space is -inf)
-    layers = check_layered_model(model.assign(depth=model["depth"].clip(lower=0.0)))
+    layers = model.assign(depth_min=model["depth"].clip(lower=0.0))
+    layers = LayeredModel(**layers.drop(columns="depth"))
     return _first_arrival(layers, depth, dist.min(), "P", receiver)[0]
 
 

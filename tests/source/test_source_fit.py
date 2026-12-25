@@ -552,7 +552,7 @@ def test_density_scales_the_moment():
     assert not np.isclose(m0(layers), half, rtol=1e-3).all()
     with pytest.raises(ValueError, match=r"^density: the velocity model has a density"):
         m0(layers, density=2700.0)
-    with pytest.raises(ValueError, match=r"density: must be in kg/m³ .*2\.7"):
+    with pytest.raises(ValueError, match=r"density: must be in kg/m³.*2\.7"):
         m0(d.model, density=2.7)
     with pytest.raises(ValueError, match=r"density: must be in kg/m³.*2\.7"):
         m0(d.model.to_frame().assign(density=2.7))

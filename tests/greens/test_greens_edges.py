@@ -266,23 +266,6 @@ def test_upsampled_traces_reach_their_static_values():
     assert abs(t[-1] - out["last"][0, 2]) < 1e-3 * np.abs(t).max()
 
 
-def test_coarse_warning_with_a_step_and_a_smooth_source():
-    store = small_store()
-    t = 0.0
-    step = greens.source(0.0, 0.0, 3000.0, t, moment_tensor=M_ISO)
-    smooth = greens.source(
-        0.0,
-        0.0,
-        3000.0,
-        t,
-        moment_tensor=M_ISO,
-        source_time_function="triangle",
-        duration=3.0,
-    )
-    with pytest.warns(RiskySettingWarning):
-        greens.seismograms(store, [step, smooth], stations([0.0], [0.01]))
-
-
 def test_a_moment_tensor_between_depths_in_different_layers():
     """Its seismograms jump at the top of a layer. A store with a depth on each
     side of it warns; with one more depth 1 mm above it they are right."""

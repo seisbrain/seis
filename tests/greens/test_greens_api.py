@@ -33,7 +33,6 @@ from seis.greens._synth import basis_arrays
 from seis.warnings import (
     AdjustedWarning,
     MissingStationWarning,
-    RiskySettingWarning,
     SeisWarning,
 )
 
@@ -389,16 +388,13 @@ def test_event_seismograms_equal_source_seismograms(kind):
     )
     src = greens.source(0.0, 0.0, 3000.0, T, moment_tensor=[1e15, -1e15, 0, 0, 0, 0])
     sta = stations([0.01], [0.0])
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RiskySettingWarning)
-        events = kind(obspy.Catalog([ev]))
-        a = greens.seismograms(small_store(), events, sta)
-        b = greens.seismograms(small_store(), src, sta)
-        twice = greens.seismograms(small_store(), [src, events], sta)
-        basis = [
-            greens.basis_seismograms(small_store(), where, sta)
-            for where in (events, src)
-        ]
+    events = kind(obspy.Catalog([ev]))
+    a = greens.seismograms(small_store(), events, sta)
+    b = greens.seismograms(small_store(), src, sta)
+    twice = greens.seismograms(small_store(), [src, events], sta)
+    basis = [
+        greens.basis_seismograms(small_store(), where, sta) for where in (events, src)
+    ]
     assert len(a) == 1 and a == b
     np.testing.assert_array_equal(a[0].data, b[0].data)
     np.testing.assert_allclose(twice[0].data, 2 * b[0].data, rtol=1e-12)
@@ -462,7 +458,6 @@ def test_seismograms_are_a_patch_per_station():
 # ------------------------------------------------------------- functions
 
 
-@pytest.mark.filterwarnings("ignore::seis.warnings.RiskySettingWarning")
 def test_source_time_functions_and_forces():
     store = small_store()
     out = _rows(store, source_time_function=[25.0, 25.0], source_sampling_rate=50.0)
@@ -547,11 +542,9 @@ def test_options_and_errors():
 def test_grouping():
     store = small_store()
     rows = {"distance": 1000.0, "azimuth": [0.0, 90.0, 45.0], "interpolation": "linear"}
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RiskySettingWarning)
-        out = _rows(store, **rows, group=[5, 2, 5])
-        one = _rows(store, **rows)
-        rt = _rows(store, **rows, group=[5, 2, 5], components="ZRT")
+    out = _rows(store, **rows, group=[5, 2, 5])
+    one = _rows(store, **rows)
+    rt = _rows(store, **rows, group=[5, 2, 5], components="ZRT")
     np.testing.assert_array_equal(out["group"], [2, 5])
     np.testing.assert_array_equal(one["group"], [0, 1, 2])
     assert rt["components"] == "ZRT"
@@ -560,35 +553,14 @@ def test_grouping():
     np.testing.assert_allclose(rt["data"][:, 0], out["data"][:, 0])
 
 
-def test_warnings():
+def test_no_warning_without_reason():
     store = small_store()
-    with pytest.warns(RiskySettingWarning, match="a tenth of the shortest S"):
-        _rows(store, distance=1000.0, interpolation="linear")
-    with pytest.warns(RiskySettingWarning):
-        _rows(
-            store,
-            distance=1000.0,
-            interpolation="linear",
-            source_time_function="triangle",
-            duration=1.0,
-        )
-    # The shortest S wavelength at 5 Hz is 692.8 m.
-    args = {"distance": 10.0, "interpolation": "linear"}
-    with pytest.warns(RiskySettingWarning):
-        _rows(small_store(distances=[0.0, 70.0]), **args)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        _rows(small_store(distances=[0.0, 69.0]), **args)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         # (a source may be shorter than the band of the store, as a step is)
         for name in ("triangle", "boxcar", "brune"):
             _rows(store, source_time_function=name, duration=0.05)
-        _rows(store)  # nearest: no warning
-        # A model without S velocities gives no coarse warning.
-        b = store[0]
-        bare = greens.Store([b], engine="x")
-        _rows(bare, distance=1000.0, interpolation="linear")
+        _rows(store, distance=1000.0, interpolation="linear")
 
 
 def test_one_sample_stores_need_a_rate():
@@ -632,17 +604,15 @@ def test_gaps_between_blocks():
     c = small_store(distances=[0.0, 3000.0], source_depths=[3000.0])
     whole = small_store(distances=[0.0, 1000.0, 2000.0, 3000.0])
     joined = greens.concat([a, b])
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RiskySettingWarning)
-        # Between the blocks: corners from both.
-        out = _rows(joined, distance=1500.0, interpolation="linear")
-        both = _rows(
-            greens.concat([a, b]).select(),
-            distance=[1000.0, 2000.0],
-            interpolation="nearest",
-            group=[0, 0],
-        )
-        want = _rows(whole, distance=1500.0, interpolation="linear")
+    # Between the blocks: corners from both.
+    out = _rows(joined, distance=1500.0, interpolation="linear")
+    both = _rows(
+        greens.concat([a, b]).select(),
+        distance=[1000.0, 2000.0],
+        interpolation="nearest",
+        group=[0, 0],
+    )
+    want = _rows(whole, distance=1500.0, interpolation="linear")
     # The same nodes, the same seismograms.
     np.testing.assert_array_equal(out["data"], want["data"])
     np.testing.assert_array_equal(out["start"], want["start"])
@@ -665,11 +635,9 @@ def test_basis_options():
         )
     with pytest.raises(ValueError, match="location"):
         greens.basis_seismograms(store, (0.0, 0.0), sta)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RiskySettingWarning)
-        g = greens.basis_seismograms(
-            store, (0.0, 0.0, 3500.0), sta, elements=["Fz"], quantity="velocity"
-        )
+    g = greens.basis_seismograms(
+        store, (0.0, 0.0, 3500.0), sta, elements=["Fz"], quantity="velocity"
+    )
     assert g.attrs["quantity"] == "velocity"
 
 

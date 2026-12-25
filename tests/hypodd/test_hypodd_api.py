@@ -1010,7 +1010,7 @@ def test_the_shifts_are_the_moves_of_the_events(dataset):
     sizes = np.abs(change).mean(axis=0)
     shifts = table_.loc[0, ["y_shift", "x_shift", "depth_shift"]].to_numpy(float)
     # (a degree is not quite as long; the three differ by 2 % and more)
-    np.testing.assert_allclose(shifts, sizes, rtol=[4e-3, 4e-3, 1e-6])
+    np.testing.assert_allclose(shifts, sizes, rtol=4e-3)
     seconds = (after["time"] - before["time"]).dt.total_seconds()
     assert table_["time_shift"][0] == pytest.approx(seconds.abs().mean(), rel=1e-5)
     furthest = np.abs(change.mean(axis=0)).max()

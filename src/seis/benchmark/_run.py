@@ -421,11 +421,7 @@ def run(
     )
     ncpu = os.process_cpu_count() or 1
     meta_path = out / "machine.json"
-    meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
-    # Each program's entry records the machine it ran on, so a partial
-    # rerun elsewhere is not attributed to this one.
-    meta.pop("machine", None)
-    meta.setdefault("programs", {})
+    meta = json.loads(meta_path.read_text()) if meta_path.exists() else {"programs": {}}
     rows: list[dict] = []
     with tempfile.TemporaryDirectory(prefix="seis-bench-") as cache:
         # Inputs made once and shared by the workers (`_programs._data`).

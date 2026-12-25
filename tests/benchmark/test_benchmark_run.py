@@ -198,9 +198,6 @@ def test_the_default_output_is_a_new_dated_folder(tmp_path, monkeypatch):
 def test_a_rerun_keeps_the_other_programs_entries(tmp_path):
     out = tmp_path / "out"
     seis.benchmark.run(["polarity"], quick=True, threads=[1], reps=1, out=out)
-    meta = json.loads((out / "machine.json").read_text())
-    meta["machine"] = "an old top-level record"
-    (out / "machine.json").write_text(json.dumps(meta))
     seis.benchmark.run(["xcorr"], quick=True, threads=[1], reps=1, out=out)
     meta = json.loads((out / "machine.json").read_text())
     assert set(meta) == {"programs"}

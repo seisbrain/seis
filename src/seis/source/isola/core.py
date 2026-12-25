@@ -160,7 +160,7 @@ def moment_tensors(
     window_length : float
         Length (s) of the records from the origin time on. The S waves of the
         farthest station must be in it: its distance over 2000 m/s holds them.
-    store : seis.greens.Store, optional
+    store : seis.synthetic.Store, optional
         Green's functions computed before, for the distances of the stations and
         the trial depths, in place of ``velocity_model``.
     trial_depths : float or sequence of float, optional
@@ -243,14 +243,14 @@ def moment_tensors(
 
     Examples
     --------
-    An earthquake made with `seis.greens`, and its tensor from the records:
+    An earthquake made with `seis.synthetic`, and its tensor from the records:
 
     ```python
     import numpy as np
     import pandas as pd
 
     import seis.source.isola as isola
-    from seis import core, greens, source
+    from seis import core, source, synthetic
 
     model = pd.DataFrame({"depth_min": [0.0, 3000.0], "vp": [5000.0, 6200.0],
                           "vs": [2900.0, 3600.0], "density": [2500.0, 2800.0],
@@ -261,12 +261,12 @@ def moment_tensors(
     events = core.EventTables(
         events=pd.DataFrame({"event_id": ["example"], "time": ["2024-01-01"],
                              "latitude": 0.0, "longitude": 0.0, "depth": 8000.0}))
-    store = greens.hspec96.compute(model, source_depths=[7000.0, 8000.0, 9000.0],
+    store = synthetic.hspec96.compute(model, source_depths=[7000.0, 8000.0, 9000.0],
                                    distances=np.arange(30e3, 50e3, 1e3),
                                    sampling_rate=2.0, duration=110.0, lead=10.0)
     truth = source.double_couple_tensor(30.0, 60.0, 90.0, 1e15)
-    src = greens.source(0.0, 0.0, 8000.0, "2024-01-01", moment_tensor=truth)
-    records = greens.seismograms(store, src, stations, quantity="velocity")
+    src = synthetic.source(0.0, 0.0, 8000.0, "2024-01-01", moment_tensor=truth)
+    records = synthetic.seismograms(store, src, stations, quantity="velocity")
     out = isola.moment_tensors(
         events, stations, None, records, store=store,
         frequency_min=0.02, frequency_max=0.1, window_length=100.0,
@@ -304,7 +304,7 @@ def _moment_tensors(
     settings,
 ) -> MomentTensors:
     """`moment_tensors()`, or that of `seis.source.isola.legacy`."""
-    from seis.greens import _pairs
+    from seis.synthetic import _pairs
 
     if (velocity_model is None) == (store is None):
         raise ValueError("give either a velocity_model or a store")
@@ -482,7 +482,7 @@ def _check_ends(store, points: np.ndarray, until: np.ndarray) -> None:
     depth, receiver depth and distance) end before the window does (``until``, s)
     and before the slowest S wave of its model, if it has one: the final values that
     follow would stand for waves."""
-    from seis.greens import _synth
+    from seis.synthetic import _synth
 
     vs = store.velocity_model["vs"]
     slowest = np.hypot(points[:, 0] - points[:, 1], points[:, 2]) / vs[vs > 0].min()
@@ -531,8 +531,8 @@ def _invert(
     rec, points, origin, model, store, opts, params: dict, legacy: bool
 ) -> dict:
     """The binding's results for one event."""
-    from seis import greens
-    from seis.greens import _pairs, _synth
+    from seis import synthetic
+    from seis.synthetic import _pairs, _synth
 
     dist, az, baz = C.geometry(points, rec.stations)
     depth = points["depth"].to_numpy(dtype=np.float64)
@@ -560,7 +560,7 @@ def _invert(
                 frequency_max=frequency_max,
                 sampling_rate=rate,
                 duration=(n - 1) / rate + float(np.max(rec.start)),
-                components=greens.MOMENT_COMPONENTS,
+                components=synthetic.MOMENT_COMPONENTS,
             )
         except GreensStoreError as e:
             names = rec.stations["network"] + "." + rec.stations["station"]
@@ -568,8 +568,8 @@ def _invert(
                 f"event {origin.event_id}, stations {', '.join(names)}: {e}; take a "
                 "lower frequency_max or leave out the farthest stations "
                 "(station_settings), or compute a store covering them, in parts if "
-                "need be (seis.greens.hspec96.compute, seis.greens.concat), and give "
-                "it as store="
+                "need be (seis.synthetic.hspec96.compute, seis.synthetic.concat), and "
+                "give it as store="
             ) from e
     stf = opts["source_time_function"]
     per_point = ns * 3 * 6 * n * 8

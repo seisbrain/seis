@@ -135,7 +135,7 @@ def by_hand(programs):
     parents = sorted({package.rpartition(".")[0] for package in packages})
     modules = {f"{parent}.{name}" for parent in parents for name in lazy(parent)}
     besides = {name for name in modules if name.count(".") == 1}  # namespaces
-    besides |= {"seis.source.core", "seis.greens.wholespace"}
+    besides |= {"seis.source.core", "seis.synthetic.wholespace"}
     yield "modules= of the __init__.py of a task", modules, packages, besides
     documented = (modules | packages) - {"seis.source.core"}
     for parent in parents:

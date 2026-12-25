@@ -31,7 +31,7 @@ class FormatError(SeisError, ValueError):
 
 class GreensStoreError(SeisError, ValueError):
     """The Green's functions of a velocity model cannot be computed for the
-    sources and receivers given (`seis.greens.compute_for_pairs()`), or for an
+    sources and receivers given (`seis.synthetic.compute_for_pairs()`), or for an
     event and its stations (`seis.source.isola.moment_tensors()`)."""
 
 

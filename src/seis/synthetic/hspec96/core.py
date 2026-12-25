@@ -2,7 +2,7 @@
 Layered models: the step-response basis traces of a stack of flat,
 homogeneous, attenuating layers over a half-space, by Herrmann's
 wavenumber integration (hspec96, Computer Programs in Seismology), as a
-`seis.greens.Store`.
+`seis.synthetic.Store`.
 
 The integral over wavenumber is a discrete sum (Bouchon's periodic
 sources, spacing ``xleng``) at complex frequencies (damping ``alp`` over
@@ -10,7 +10,7 @@ the FFT period), with the asymptotic part of each kernel integrated
 analytically; P-SV and SH propagate through compound matrices. Every
 trace is band-limited at ``frequency_max`` (flat to it, then a
 half-cosine taper to zero at twice it, with the same padding of the
-transform as `seis.greens.qseis`), zero phase, and starts and ends by the
+transform as `seis.synthetic.qseis`), zero phase, and starts and ends by the
 same rules as that engine's.
 """
 
@@ -30,14 +30,14 @@ from seis.core._params import (
     takes_settings,
 )
 from seis.core.velocity import _layer_table
-from seis.greens._engine import (
+from seis.synthetic._engine import (
     LEAD_PERIODS,
     MAX_FREQUENCY_FRACTION,
     axis,
     default_duration,
     rate_groups,
 )
-from seis.greens._store import MODEL_COLUMNS, Store, layered_block
+from seis.synthetic._store import MODEL_COLUMNS, Store, layered_block
 
 #: The parameters of the binding that are options of `compute()`.
 _OPTIONS = ("max_frequency", "lead")
@@ -124,7 +124,7 @@ def compute(
 
     Returns
     -------
-    seis.greens.Store
+    seis.synthetic.Store
         A block for each sampling rate and duration.
 
     Raises
@@ -137,7 +137,7 @@ def compute(
     --------
     ```python
     import pandas as pd
-    from seis import greens
+    from seis import synthetic
 
     model = pd.DataFrame({
         "depth": [0.0, 2000.0, 20000.0],
@@ -147,7 +147,7 @@ def compute(
         "qp": [200.0, 600.0, 1000.0],
         "qs": [100.0, 300.0, 500.0],
     })
-    store = greens.hspec96.compute(
+    store = synthetic.hspec96.compute(
         model, source_depths=[8000.0], distances=[10000.0, 20000.0],
         sampling_rate=10.0, duration=20.0,
     )

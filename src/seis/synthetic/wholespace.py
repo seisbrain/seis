@@ -1,7 +1,7 @@
 """
 The whole space: the exact response of a homogeneous, isotropic,
 unbounded elastic medium to point forces and moment tensors (Aki and
-Richards, 2002, eqs. 4.23 and 4.29), as a `seis.greens.Store`.
+Richards, 2002, eqs. 4.23 and 4.29), as a `seis.synthetic.Store`.
 
 The near-, intermediate- and far-field terms are all kept, for a step
 source; each sample is a mean of the response over the sampling interval
@@ -22,8 +22,13 @@ import pandas as pd
 from seis.citations import cite
 from seis.core._params import compiled_names
 from seis.core.velocity import _check_density, _check_metres
-from seis.greens._engine import axis, rate_groups
-from seis.greens._store import FORCE_COMPONENTS, MOMENT_COMPONENTS, Store, layered_block
+from seis.synthetic._engine import axis, rate_groups
+from seis.synthetic._store import (
+    FORCE_COMPONENTS,
+    MOMENT_COMPONENTS,
+    Store,
+    layered_block,
+)
 
 __all__ = ["compute"]
 
@@ -85,7 +90,7 @@ def compute(
 
     Returns
     -------
-    seis.greens.Store
+    seis.synthetic.Store
         One block per sampling rate and duration, its model one row
         (``depth`` -inf, Q infinite).
 
@@ -98,9 +103,9 @@ def compute(
     Examples
     --------
     ```python
-    from seis import greens
+    from seis import synthetic
 
-    store = greens.wholespace.compute(
+    store = synthetic.wholespace.compute(
         velocity_p=6000.0, velocity_s=3464.0, density=2700.0,
         source_depths=[4000.0, 5000.0], distances=[0.0, 1000.0, 2000.0],
         sampling_rate=100.0,

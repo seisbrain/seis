@@ -31,10 +31,10 @@ from seis.locate.growclust import _catalog as growclust
 from seis.locate.hypoinverse.core import _models
 from seis.locate.nonlinloc.core import _model, travel_time_grids
 from seis.pick._catalog import pick_labels
-from seis.simulate.specfem2d.core import _stations
 from seis.source.hash._catalog import _sp_rows
 from seis.source.isola._catalog import check_station_settings
 from seis.surface._inversion import check_curves
+from seis.synthetic.specfem2d.core import _stations
 from seis.warnings import DataSkippedWarning, EventSkippedWarning, RiskySettingWarning
 from seis.waveform._window import _pick_table
 

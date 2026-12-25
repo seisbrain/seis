@@ -2,7 +2,7 @@
 title: "About SPECFEM2D"
 ---
 
-Background on `seis.simulate.specfem2d`; to use it, see [Waves in a section](../user-guide/specfem2d.qmd).
+Background on `seis.synthetic.specfem2d`; to use it, see [Waves in a section](../user-guide/specfem2d.qmd).
 
 ## Based on
 

@@ -27,7 +27,7 @@
 //! from above (ObsPy's `NE->RT`). The traces are point samples of a
 //! zero-phase response, flat to [`Output::max_frequency`] and tapered to
 //! zero at twice it by a half-cosine ([`band`]), as the other engines of
-//! `seis.greens` define it. With [`Params::legacy_qseis`] they are band-limited
+//! `seis.synthetic` define it. With [`Params::legacy_qseis`] they are band-limited
 //! by QSEIS's wavelet instead, a normalised squared half-sine of duration
 //! τ.
 //!

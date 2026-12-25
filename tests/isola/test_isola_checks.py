@@ -23,7 +23,7 @@ from isola_helpers import (
 )
 from shared import restated
 
-from seis import greens
+from seis import synthetic
 from seis.core import tables as T
 from seis.source import isola
 from seis.source.isola import core
@@ -380,7 +380,7 @@ def test_the_first_sensor_by_its_codes():
 
 def test_a_store_that_does_not_reach_the_band():
     """The error says what to compute."""
-    store = greens.wholespace.compute(
+    store = synthetic.wholespace.compute(
         velocity_p=6000.0,
         velocity_s=3500.0,
         density=2700.0,
@@ -397,7 +397,7 @@ def test_a_store_that_does_not_reach_the_band():
 def test_the_band_is_checked_against_the_records():
     """Whatever the store holds: a band above their Nyquist frequency would
     become a high-pass."""
-    store = greens.wholespace.compute(
+    store = synthetic.wholespace.compute(
         velocity_p=6000.0,
         velocity_s=3500.0,
         density=2700.0,
@@ -415,7 +415,7 @@ def test_a_store_that_ends_before_the_window(duration, enough):
     """It must hold the slowest S wave of its model: to the farthest station, at
     59 km, 60 km / 2900 m/s after the origin time, 11 s after P. Both end long
     before the window does."""
-    store = greens.hspec96.compute(
+    store = synthetic.hspec96.compute(
         MODEL,
         source_depths=[8000.0],
         distances=np.arange(30e3, 62e3, 1e3),

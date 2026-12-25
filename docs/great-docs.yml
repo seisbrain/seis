@@ -559,45 +559,41 @@ reference:
     - title: Synthetics
       desc: Stores of Green's functions, synthetic seismograms from them, and the whole-space engine.
       contents:
-        - greens.Store
-        - greens.compute_for_pairs
-        - greens.seismograms
-        - greens.basis_seismograms
-        - greens.source
-        - greens.Source
-        - greens.concat
-        - greens.wholespace.compute
-        - greens.FORCE_COMPONENTS
-        - greens.MOMENT_COMPONENTS
-        - greens.SETTINGS
+        - synthetic.Store
+        - synthetic.compute_for_pairs
+        - synthetic.seismograms
+        - synthetic.basis_seismograms
+        - synthetic.source
+        - synthetic.Source
+        - synthetic.concat
+        - synthetic.wholespace.compute
+        - synthetic.FORCE_COMPONENTS
+        - synthetic.MOMENT_COMPONENTS
+        - synthetic.SETTINGS
     - subtitle: qseis
       desc: Basis traces of layered models by the reflectivity method (Wang's QSEIS).
       contents:
-        - greens.qseis.compute
-        - greens.qseis.SETTINGS
+        - synthetic.qseis.compute
+        - synthetic.qseis.SETTINGS
     - subtitle: hspec96
       desc: Basis traces of layered models by wavenumber integration (Herrmann's hspec96).
       contents:
-        - greens.hspec96.compute
-        - greens.hspec96.SETTINGS
+        - synthetic.hspec96.compute
+        - synthetic.hspec96.SETTINGS
     - subtitle: SPECFEM2D
       desc: Waves in a vertical section through layered ground, by spectral elements.
       contents:
-        - simulate.specfem2d.section
-        - simulate.specfem2d.body
-        - simulate.specfem2d.mesh
-        - simulate.specfem2d.source
-        - simulate.specfem2d.cable
-        - simulate.specfem2d.grid
-        - simulate.specfem2d.requirements
-        - simulate.specfem2d.simulate
-        - simulate.specfem2d.Section
-        - simulate.specfem2d.Body
-        - simulate.specfem2d.Mesh
-        - simulate.specfem2d.Source
-        - simulate.specfem2d.Cable
-        - simulate.specfem2d.Grid
-        - simulate.specfem2d.SETTINGS
+        - synthetic.specfem2d.mesh
+        - synthetic.specfem2d.source
+        - synthetic.specfem2d.cable
+        - synthetic.specfem2d.grid
+        - synthetic.specfem2d.requirements
+        - synthetic.specfem2d.simulate
+        - synthetic.specfem2d.Mesh
+        - synthetic.specfem2d.Source
+        - synthetic.specfem2d.Cable
+        - synthetic.specfem2d.Grid
+        - synthetic.specfem2d.SETTINGS
     - title: Shared tables and models
       desc: Event and station tables, velocity models and differential times shared by every program.
       contents:

@@ -594,8 +594,8 @@ def _checked_1d(velocity_model, program: str, alternative: str) -> pd.DataFrame:
 
 def _checked_layers(velocity_model) -> pd.DataFrame:
     """`check_layered_model()` for a program of earthquakes: a warning for layers
-    that were probably meant in km. In `seis.surface`, `seis.greens` and
-    `seis.simulate` such layers are soil."""
+    that were probably meant in km. In `seis.surface`, `seis.synthetic` and
+    `seis.synthetic` such layers are soil."""
     model = check_layered_model(velocity_model)
     warn_km(
         model["depth"].to_numpy(), "velocity_model.depth", "the deepest layer starts at"

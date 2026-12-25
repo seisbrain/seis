@@ -2,7 +2,7 @@
 title: "Waves in a section (SPECFEM2D)"
 ---
 
-`seis.simulate.specfem2d` computes how waves travel through a vertical section of the ground [@komatitsch1998]: P and SV waves that move in the section, or SH waves that move across it, with a free surface on top. You describe the layers, seis cuts them into elements and steps the motion forward in time.
+`seis.synthetic.specfem2d` computes how waves travel through a vertical section of the ground [@komatitsch1998]: P and SV waves that move in the section, or SH waves that move across it, with a free surface on top. You describe the layers, seis cuts them into elements and steps the motion forward in time.
 
 Nothing changes across the section, so **a source is an endless line**, not a point. Arrival times and kinds of waves are right. Amplitudes and the shape of pulses are not those of an earthquake or a shot; [what you may compare with a record](../about/specfem2d.qmd#line-and-point) is on the about page, with background, validation and licence. For a layered model and a real point source, use [Green's functions](greens.qmd).
 
@@ -11,17 +11,17 @@ Nothing changes across the section, so **a source is an endless line**, not a po
 ```{python}
 import numpy as np
 import pandas as pd
-import seis.simulate.specfem2d as sf2
-from seis.core import velocity
+import seis
+import seis.synthetic.specfem2d as sf2
 
-model = velocity.layered_model(
-    [0.0, 200.0],          # tops, m
-    [1800.0, 3000.0],      # vp, m/s
-    [900.0, 1700.0],       # vs, m/s
+model = seis.LayeredModel(
+    depth_min=[0.0, 200.0],    # tops, m
+    vp=[1800.0, 3000.0],       # m/s
+    vs=[900.0, 1700.0],
     density=[2000.0, 2300.0],  # kg/m³
 )
-section = sf2.section(model, x_min=-1200.0, x_max=2300.0, depth_max=1500.0)  # m
-mesh = sf2.mesh(section, frequency_max=20.0)  # Hz
+ends = {"x_min": -1200.0, "x_max": 2300.0, "depth_max": 1500.0}  # m
+mesh = sf2.mesh(model, **ends, frequency_max=20.0)  # Hz
 shot = sf2.source(0.0, 20.0, moment_tensor=[1e9, 1e9, 1e9, 0.0, 0.0, 0.0])
 receivers = pd.DataFrame({"x": np.arange(100.0, 1001.0, 20.0), "depth": 0.0})
 patch = sf2.simulate(mesh, shot, receivers, duration=1.2)
@@ -93,18 +93,18 @@ The first channel is half a gauge length from the cable's first point, and `dist
 
 ## Water and attenuation
 
-A layer of water has a `vs` of 0, in a table of your own. The columns `qp` and `qs` damp the waves in solids; `inf` is no attenuation, and water has none.
+Water has a `vs` of 0. The quality factors `qp` and `qs` damp the waves in solids; `inf` is no attenuation, and water has none.
 
 ```{python}
-sea = pd.DataFrame({
-    "depth": [0.0, 200.0],         # m
-    "vp": [1500.0, 3000.0],        # m/s
-    "vs": [0.0, 1700.0],           # m/s
-    "density": [1000.0, 2300.0],   # kg/m³
-    "qp": [np.inf, 80.0],
-    "qs": [np.inf, 40.0],
-})
-sea_mesh = sf2.mesh(sf2.section(sea, x_min=-1200.0, x_max=2300.0, depth_max=1500.0), frequency_max=20.0)
+sea = seis.LayeredModel(
+    depth_min=[0.0, 200.0],
+    vp=[1500.0, 3000.0],
+    vs=[0.0, 1700.0],
+    density=[1000.0, 2300.0],
+    qp=[np.inf, 80.0],
+    qs=[np.inf, 40.0],
+)
+sea_mesh = sf2.mesh(sea, **ends, frequency_max=20.0)
 hydrophones = pd.DataFrame({"x": [500.0, 1000.0], "depth": 150.0})
 pressure = sf2.simulate(sea_mesh, shot, hydrophones, duration=1.2, quantity="pressure")
 pressure.shape, pressure.attrs["data_units"]
@@ -114,24 +114,21 @@ Pressure (Pa) is positive where the water is squeezed. In water only an explosio
 
 ## Topography, uneven layers and bodies
 
-`section()` takes the free surface and the tops of layers as tables of `x` and `depth`. Depths are below sea level, so a hill has negative ones. `body()` is a region of its own material, given by its outline: a basin, a dyke, or without velocities a cavity.
+A [`SectionModel`](earth_models.qmd) is layers with a free surface and tops that are tables of `x` and `depth`, with `bodies` of another material, such as a basin or a dyke, and with `cavities`. Depths are below sea level, so a hill has negative ones.
 
 ```{python}
 hill = pd.DataFrame({"x": [-1200.0, 300.0, 700.0, 1100.0, 2300.0], "depth": [0.0, 0.0, -90.0, 0.0, 0.0]})
 dipping = pd.DataFrame({"x": [-1200.0, 2300.0], "depth": [150.0, 320.0]})
 around = np.linspace(0.0, 2 * np.pi, 60, endpoint=False)
-tunnel = sf2.body(700.0 + 40.0 * np.cos(around), 100.0 + 40.0 * np.sin(around))
-uneven = sf2.section(
-    model, x_min=-1200.0, x_max=2300.0, depth_max=1500.0,
-    surface=hill, interfaces={1: dipping}, bodies=[tunnel],
-)
-uneven_mesh = sf2.mesh(uneven, frequency_max=20.0)
+tunnel = pd.DataFrame({"x": 700.0 + 40.0 * np.cos(around), "depth": 100.0 + 40.0 * np.sin(around)})
+uneven = seis.SectionModel(model, surface=hill, interfaces={1: dipping}, cavities=[tunnel])
+uneven_mesh = sf2.mesh(uneven, **ends, frequency_max=20.0)
 x = np.arange(100.0, 1301.0, 20.0)
 on_the_ground = pd.DataFrame({"x": x, "depth": uneven_mesh.surface(x)})
 over_the_hill = sf2.simulate(uneven_mesh, shot, on_the_ground, duration=1.2)
 ```
 
-`mesh.surface(x)` tells how deep the ground is. A layer goes from side to side and has some thickness everywhere; make one that ends with `body()`. A thin end of a layer shortens every time step. A soft body makes its whole layer fine down to the layer's bottom: below it, start a new layer of the same rock.
+`mesh.surface(x)` tells how deep the ground is. A layer goes from side to side and has some thickness everywhere; one that ends is a body. A thin end of a layer shortens every time step. A soft body makes its whole layer fine down to the layer's bottom: below it, start a new layer of the same rock.
 
 Surfaces and layers follow their lines only at the corners of elements, so what is narrower than about two elements is flattened, and a hydrophone just above the sea floor may lie in rock. `mesh.surface(x)` shows it for the ground; smaller elements follow more closely.
 
@@ -202,4 +199,4 @@ In layers, take the velocities of the fastest: in the model above, that changed 
 
 ## Settings {#settings}
 
-The API reference of [`sf2.simulate`](../reference/simulate.specfem2d.simulate.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `sf2.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
+The API reference of [`sf2.simulate`](../reference/synthetic.specfem2d.simulate.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `sf2.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.

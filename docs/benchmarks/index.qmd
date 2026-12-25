@@ -2,18 +2,7 @@
 title: "Benchmarks"
 ---
 
-```{python}
-#| echo: false
-# Build plumbing: the plotting helpers (docs/benchmarks/_plots.py), found
-# from the page's directory.
-import sys
-from pathlib import Path
-
-here = Path.cwd().resolve()
-top = next(p for p in (here, *here.parents) if (p / "docs/benchmarks/_plots.py").exists())
-sys.path.insert(0, str(top / "docs" / "benchmarks"))
-import _plots as bp
-```
+{{< include _setup.qmd >}}
 
 The summary compares seis with the original programs at a realistic size of each case. Speed-up is the original's runtime divided by that of seis, so values below 1× mean seis was slower.
 

@@ -198,9 +198,6 @@ def test_the_default_output_is_a_new_dated_folder(tmp_path, monkeypatch):
 def test_a_rerun_keeps_the_other_programs_entries(tmp_path):
     out = tmp_path / "out"
     seis.benchmark.run(["polarity"], quick=True, threads=[1], reps=1, out=out)
-    meta = json.loads((out / "machine.json").read_text())
-    meta["machine"] = "an old top-level record"
-    (out / "machine.json").write_text(json.dumps(meta))
     seis.benchmark.run(["xcorr"], quick=True, threads=[1], reps=1, out=out)
     meta = json.loads((out / "machine.json").read_text())
     assert set(meta) == {"programs"}
@@ -237,8 +234,8 @@ def test_a_worker_over_time_becomes_a_row(tmp_path, monkeypatch):
     assert got == [{"status": "failed: over 0.001 s"}]
 
 
-def test_the_plan(monkeypatch):
-    from seis.benchmark._programs import octo, polarity, xcorr
+def test_the_plan():
+    from seis.benchmark._programs import octo, xcorr
 
     def plan(mod, ncpu=4, **kw):
         options = dict(quick=False, threads=None, seis_only=False)
@@ -285,8 +282,6 @@ def test_the_plan(monkeypatch):
         (250, "original", 1),
         (250, "original", 3),
     ]
-    monkeypatch.setattr(polarity, "PARALLEL", False, raising=False)
-    assert plan(polarity, quick=True, threads=[2]) == [(1000, "seis", 1)]
 
 
 def test_the_summary_table_and_notes():
@@ -342,7 +337,6 @@ def test_the_summary_table_and_notes():
 def test_load_average_where_there_is_none(monkeypatch):
     monkeypatch.delattr(os, "getloadavg", raising=False)
     assert _run.load() is None
-    assert _run._load_text(None) == ""
 
 
 def git(root: Path, *args: str) -> None:
@@ -354,7 +348,6 @@ def test_the_code_measured(tmp_path, monkeypatch):
     assert _run.code_version(tmp_path) == {
         "commit": None,
         "dirty": None,
-        "package": "seis",
         "version": seis.__version__,
     }
     root = tmp_path / "checkout"

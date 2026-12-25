@@ -70,7 +70,7 @@ def of(obj) -> tuple[Reference, ...]:
     return lookup(keys_of(name) + extra)
 
 
-def scan(paths=".", *, root: str | None = None):
+def scan(paths="."):
     """
     Find the seis functions, classes and modules a project uses, and the
     references each needs.
@@ -91,8 +91,6 @@ def scan(paths=".", *, root: str | None = None):
         notebooks (``.ipynb``), directories (searched recursively, without
         hidden directories and virtual environments) or glob patterns
         (``"src/**/*.py"``).
-    root : str, optional
-        Report paths relative to this directory.
 
     Returns
     -------
@@ -126,7 +124,6 @@ def scan(paths=".", *, root: str | None = None):
     print(citations.format(table))
     ```
     """
-    import os
     import warnings
 
     import pandas as pd
@@ -144,9 +141,8 @@ def scan(paths=".", *, root: str | None = None):
         )
     rows = []
     for use in uses:
-        path = use.path if root is None else os.path.relpath(use.path, root)
         for key in keys_of(use.name):
-            rows.append((path, use.cell, use.line, use.name, key))
+            rows.append((use.path, use.cell, use.line, use.name, key))
     table = pd.DataFrame(rows, columns=["path", "cell", "line", "name", "key"])
     table["cell"] = table["cell"].astype("Int64")
     table["line"] = table["line"].astype("int64")

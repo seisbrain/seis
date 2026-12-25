@@ -62,7 +62,6 @@ def make_swarm(
     n_stations: int = 5,
     *,
     duration: float = 4 * 3600.0,
-    sampling_rate: float = 40.0,
     radius: float = 150.0,
     noise_level: float = 1e-7,
     seed: int = 0,
@@ -75,7 +74,8 @@ def make_swarm(
     At a station each gives a P and an S wave, which start at the times of the
     model, and scattered waves behind them. These left the source in all
     directions, so each has its own change of delay with the place of the event:
-    the farther two events are apart, the less they are alike.
+    the farther two events are apart, the less they are alike. The records have
+    40 samples per second, and the waves reach 15 Hz.
 
     Parameters
     ----------
@@ -88,8 +88,6 @@ def make_swarm(
         The stations, 6 to 20 km from the swarm.
     duration : float, default 14400.0
         How long the records are (s).
-    sampling_rate : float, default 40.0
-        Samples per second (Hz). The waves reach 15 Hz.
     radius : float, default 150.0
         How far the events are from the middle of the swarm, one standard
         deviation along each axis (m).
@@ -123,6 +121,7 @@ def make_swarm(
     event_id = [f"smi:local/seis/examples/swarm/{e}" for e in range(n)]
 
     stations = base.inventory.stations
+    sampling_rate = 40.0
     count = round(duration * sampling_rate)
     # (the samples that a wavelet reaches)
     reach = math.ceil(2.0 / _FREQUENCY * sampling_rate)
@@ -225,4 +224,6 @@ def make_swarm(
     catalog = EventTables(
         events=events, origins=origins, magnitudes=magnitudes, picks=_timed(picks)
     )
-    return SwarmExample(catalog, base.inventory, base.model, Spool(patches), truth)
+    channels = base.inventory.channels.assign(sampling_rate=sampling_rate)
+    inventory = Inventory.from_table(channels)
+    return SwarmExample(catalog, inventory, base.model, Spool(patches), truth)

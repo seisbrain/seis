@@ -35,7 +35,8 @@ def _modes(
 ) -> tuple[int, np.ndarray]:
     """Run srfdis96 in ``wd``: the number of layers, and a `_MODE` for each
     mode and period. With ``group`` it finds each mode at two periods."""
-    text = _model96(velocity_model.assign(qp=np.inf, qs=np.inf))
+    model = velocity_model.rename(columns={"depth_min": "depth"})
+    text = _model96(model.assign(qp=np.inf, qs=np.inf))
     if spherical:
         text = text.replace("FLAT EARTH", "SPHERICAL EARTH")
     wd.mkdir(exist_ok=True)
@@ -113,7 +114,7 @@ def dispersion(
     Parameters
     ----------
     velocity_model : pandas.DataFrame
-        A row per layer: ``depth`` (m), ``vp``, ``vs`` (m/s) and ``density``
+        A row per layer: ``depth_min`` (m), ``vp``, ``vs`` (m/s) and ``density``
         (kg/m³).
     periods : array_like of float
         Periods (s), increasing: the search for a mode starts at the last
@@ -165,7 +166,7 @@ def sensitivity(
     Parameters
     ----------
     velocity_model : pandas.DataFrame
-        A row per layer: ``depth`` (m), ``vp``, ``vs`` (m/s) and ``density``
+        A row per layer: ``depth_min`` (m), ``vp``, ``vs`` (m/s) and ``density``
         (kg/m³).
     periods : array_like of float
         Periods (s), increasing: the search for a mode starts at the last
@@ -206,7 +207,7 @@ def sensitivity(
     out |= {k: v for k, v in both.items() if "group" in k}
     for of in ("phase", "group"):
         out[f"{of}_velocity"] *= 1000.0
-    depth = velocity_model["depth"].to_numpy()
+    depth = velocity_model["depth_min"].to_numpy()
     return _mode_table(out, periods, depth, wave)
 
 

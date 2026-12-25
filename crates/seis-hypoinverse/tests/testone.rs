@@ -34,7 +34,6 @@ fn check_against(arc_text: &str) {
         assert_eq!(loc.remark, Remark::None);
         assert_eq!(loc.quality, b'A');
         assert_eq!(loc.n_valid, h.n_valid);
-        assert_eq!(loc.datum_stations, 5);
         let view = RunView {
             model: &t.model,
             legacy: legacy_hypoinverse141,

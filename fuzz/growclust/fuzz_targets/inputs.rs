@@ -1,14 +1,13 @@
 //! Input file parsers: event lists (formats 0-3), station lists (0-2),
 //! cross-correlation data and velocity models. Whatever parses and
-//! formats must parse again and format to the same text. The streaming
-//! dt.cc reader must agree with parsing then resolving.
+//! formats must parse again and format to the same text.
 
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
 use seis_growclust::io::{
     EventList, StationList, format_event_list, format_station_list, format_velocity_model,
-    format_xcor, parse_event_list, parse_station_list, parse_velocity_model, parse_xcor, read_xcor,
+    format_xcor, parse_event_list, parse_station_list, parse_velocity_model, parse_xcor,
 };
 
 fuzz_target!(|data: &[u8]| {
@@ -59,10 +58,8 @@ fuzz_target!(|data: &[u8]| {
                 lon: vec![0.0; 2],
                 elev: vec![0.0; 2],
             };
-            let streamed = read_xcor(rest, "fuzz", &events, &stations);
-            let resolved = parse_xcor(&text, "fuzz").and_then(|x| x.resolve(&events, &stations));
-            assert_eq!(format!("{streamed:?}"), format!("{resolved:?}"));
             if let Ok(x) = parse_xcor(&text, "fuzz") {
+                let _ = x.resolve(&events, &stations);
                 let out = format_xcor(&x);
                 let again = parse_xcor(&out, "fuzz").expect("reparse xcor");
                 assert_eq!(format_xcor(&again), out);

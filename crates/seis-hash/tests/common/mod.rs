@@ -6,10 +6,11 @@
 use ndarray::{Array1, aview1};
 use seis_core::geom::{dot, sdr_to_vectors};
 use seis_core::rng::Rng;
+use seis_hash::files::{PhaseFile, parse_fpfit_phase, parse_velocity};
 use seis_hash::misfit::{predicted_polarity, predicted_sp_ratio};
 use seis_hash::{
-    EventResult, Events, FocalMechanisms, HashError, HashParams, Observations, RaySource,
-    TableGrid, TakeoffTable, focal_mechanisms,
+    EventResult, Events, HashError, HashParams, Observations, RaySource, TableGrid, TakeoffTable,
+    focal_mechanisms,
 };
 use seis_testsupport::scratch_dir;
 use std::collections::HashMap;
@@ -138,7 +139,6 @@ impl Control {
             max_takeoff_gap: self.max_pgap as f64,
             grid_spacing: self.dang,
             n_trials: self.nmc,
-            max_output: self.maxout,
             bad_fraction: self.badfrac,
             max_distance: self.delmax,
             cutoff_angle: self.cangle,
@@ -437,21 +437,6 @@ pub fn mean(v: &[f64]) -> f64 {
     v.iter().sum::<f64>() / v.len() as f64
 }
 
-/// Read a two-column (depth, velocity) model file as MK_TABLE does.
-pub fn read_model(path: &Path) -> (Vec<f64>, Vec<f64>) {
-    let text = std::fs::read_to_string(path).unwrap();
-    let mut z = Vec::new();
-    let mut v = Vec::new();
-    for line in text.lines() {
-        let mut it = line.split_whitespace();
-        if let (Some(a), Some(b)) = (it.next(), it.next()) {
-            z.push(a.parse().unwrap());
-            v.push(b.parse().unwrap());
-        }
-    }
-    (z, v)
-}
-
 pub const MODELS: [&str; 5] = ["vz.socal", "vz.north", "vz.lab1", "vz.sgm1", "vz.vb1"];
 
 pub fn model_paths() -> Vec<PathBuf> {
@@ -462,8 +447,8 @@ pub fn tables(paths: &[PathBuf]) -> Vec<TakeoffTable> {
     paths
         .iter()
         .map(|p| {
-            let (z, v) = read_model(p);
-            TakeoffTable::new(aview1(&z), aview1(&v), &TableGrid::default()).unwrap()
+            let m = parse_velocity(&std::fs::read_to_string(p).unwrap()).unwrap();
+            TakeoffTable::new(aview1(&m.depth), aview1(&m.vp), &TableGrid::default()).unwrap()
         })
         .collect()
 }
@@ -548,70 +533,38 @@ pub fn synthetic_given(
     (events, truth)
 }
 
-/// Fortran ``Fw.d`` read of a fixed-width field: blanks are ignored and a
-/// field without a decimal point has ``d`` implied decimals.
-fn fortran_real(field: &str, decimals: i32) -> f64 {
-    let s: String = field.chars().filter(|c| !c.is_whitespace()).collect();
-    if s.is_empty() {
-        return 0.0;
-    }
-    if s.contains('.') {
-        s.parse().unwrap()
-    } else {
-        s.parse::<f64>().unwrap() / 10f64.powi(decimals)
-    }
-}
-
-fn field(line: &str, from: usize, to: usize) -> &str {
-    line.get(from - 1..to.min(line.len())).unwrap_or("")
-}
-
-/// Events of ``vendor/hash/north1.phase`` read as hash_driver1 does
-/// (station polarity reversals are not applied; both programs see the same
-/// polarities). Takeoff angles in the file are from down: HASH uses
-/// ``180 - angle``.
+/// Events of ``vendor/hash/north1.phase`` with the rules of hash_driver1
+/// for blanks, weights and letters (station polarity reversals are not
+/// applied; both programs see the same polarities). Takeoff angles in the
+/// file are from down: HASH uses ``180 - angle``.
 pub fn north1_events() -> Vec<Event> {
     let text = std::fs::read_to_string(vendor_dir().join("north1.phase")).unwrap();
-    let mut events = Vec::new();
-    let mut lines = text.lines();
-    while let Some(head) = lines.next() {
-        if head.trim().is_empty() {
+    let PhaseFile { events, cards } = parse_fpfit_phase(&text).unwrap();
+    // (a blank is 0)
+    let number = |v: f64| if v.is_nan() { 0.0 } else { v };
+    let mut out: Vec<Event> = (events.depth.iter().zip(&events.vertical_uncertainty))
+        .map(|(&depth, &sez)| {
+            let sez = number(sez);
+            Event::new(number(depth), if sez == 0.0 { 1.0 } else { sez }, vec![])
+        })
+        .collect();
+    for (k, &event) in cards.event.iter().enumerate() {
+        if cards.polarity[k] == 0 || cards.weight[k] > 1 {
             continue;
         }
-        let depth = fortran_real(field(head, 30, 34), 2);
-        let sez = fortran_real(field(head, 85, 88), 2);
-        let mut obs = Vec::new();
-        for line in lines.by_ref() {
-            if field(line, 1, 4).trim().is_empty() {
-                break;
-            }
-            let pol = match field(line, 7, 7) {
-                "U" | "u" | "+" => 1,
-                "D" | "d" | "-" => -1,
-                _ => continue,
-            };
-            let qual: u8 = field(line, 8, 8).trim().parse().unwrap_or(0);
-            if qual > 1 {
-                continue;
-            }
-            let dist = fortran_real(field(line, 59, 62), 1);
-            let int = |a, b| fortran_real(field(line, a, b), 0);
-            let (ith, iaz, isthe, isazi) = (int(63, 65), int(76, 78), int(80, 82), int(84, 86));
-            let azi = if iaz < 0.0 { iaz + 360.0 } else { iaz };
-            obs.push(Obs::new(
-                azi,
-                180.0 - ith,
-                isazi,
-                isthe,
-                dist,
-                pol,
-                qual,
-                0.0,
-            ));
-        }
-        events.push(Event::new(depth, if sez == 0.0 { 1.0 } else { sez }, obs));
+        let azi = number(cards.azimuth[k]);
+        out[event as usize].obs.push(Obs::new(
+            if azi < 0.0 { azi + 360.0 } else { azi },
+            180.0 - number(cards.takeoff[k]),
+            number(cards.azimuth_uncertainty[k]),
+            number(cards.takeoff_uncertainty[k]),
+            number(cards.distance[k]),
+            cards.polarity[k],
+            cards.weight[k] as u8,
+            0.0,
+        ));
     }
-    events
+    out
 }
 
 /// Synthetic events for the joint polarity and S/P search: impulsive

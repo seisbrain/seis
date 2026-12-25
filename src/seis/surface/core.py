@@ -23,7 +23,7 @@ from seis.core._checks import (
     velocity_uncertainty,
 )
 from seis.core._params import Defaults, check_settings, takes_settings
-from seis.core.velocity import _layer_table, layered_model
+from seis.core.earth import LayeredModel, ModelLike, model_for
 from seis.surface import _inversion, _measurement, _picking
 
 SETTINGS = Defaults(
@@ -46,7 +46,7 @@ _INVERT = SETTINGS.part(["spherical", "max_iterations"])
 _MEASURE = SETTINGS.part(["alpha", "min_wavelengths", "source_phase"])
 _ENERGY = SETTINGS.part(["alpha"])
 
-_COLUMNS = ("depth", "vp", "vs", "density")
+_COLUMNS = ("depth_min", "vp", "vs", "density")
 
 
 def _settings(settings, known) -> SimpleNamespace:
@@ -84,8 +84,8 @@ def _compute(function, velocity_model, periods, wave, n_modes, settings):
     _check_wave(wave)
     given = dict(wave=wave, n_modes=n_modes, spherical=chosen.spherical)
     _surface.check_params(**given)
-    table = _layer_table(velocity_model, _COLUMNS, program="seis.surface")
-    columns = [table[c].to_numpy() for c in _COLUMNS]
+    layers = model_for("seis.surface", velocity_model).to_frame()
+    columns = [layers[c].to_numpy() for c in _COLUMNS]
     periods = np.atleast_1d(np.asarray(periods, dtype=np.float64))
     return _mode_table(function(*columns, periods, **given), periods, columns[0], wave)
 
@@ -106,7 +106,7 @@ def _mode_table(values, periods, depth, wave: str) -> pd.DataFrame:
         "period": periods[period],
     }
     if to:
-        columns["depth"] = depth[layer[0]]
+        columns["depth_min"] = depth[layer[0]]
     columns["velocity"] = np.repeat(velocity, len(depth) if to else 1)
     for name in to:
         parts = [values[f"d{k}_d{name}"].ravel() for k in of]
@@ -120,7 +120,7 @@ def _mode_table(values, periods, depth, wave: str) -> pd.DataFrame:
 )  # fmt: skip
 @takes_settings(_DISPERSION)
 def dispersion(
-    velocity_model,
+    velocity_model: ModelLike,
     periods,
     *,
     wave: str = "rayleigh",
@@ -132,12 +132,9 @@ def dispersion(
 
     Parameters
     ----------
-    velocity_model : pandas.DataFrame, str or PathLike
-        Layers over a half-space, with densities: a 1D model
-        (`seis.core.velocity.layered_model()` with ``density=``), a table with a
-        row per layer (``depth`` of its top in m, ``vp`` and ``vs`` in m/s,
-        ``density`` in kg/m³), or the path of a file of either. The first layer
-        may be water, with a ``vs`` of 0.
+    velocity_model : LayeredModel, pandas.DataFrame or path
+        The [earth model](../user-guide/earth_models.qmd): layers with ``vs`` and
+        ``density``. The first may be water, with a ``vs`` of 0.
     periods : array_like of float
         Periods (s), in any order.
     wave : str, default "rayleigh"
@@ -162,16 +159,16 @@ def dispersion(
     --------
     ```python
     import numpy as np
+    import seis
     from seis import surface
-    from seis.core import velocity
 
-    model = velocity.layered_model(
-        [0.0, 10000.0, 35000.0],
-        [5800.0, 6600.0, 8000.0],
-        [3400.0, 3800.0, 4500.0],
+    crust = seis.LayeredModel(
+        depth_min=[0.0, 10000.0, 35000.0],
+        vp=[5800.0, 6600.0, 8000.0],
+        vs=[3400.0, 3800.0, 4500.0],
         density=[2700.0, 2900.0, 3300.0],
     )
-    waves = surface.dispersion(model, np.arange(5.0, 60.0), n_modes=2)
+    waves = surface.dispersion(crust, np.arange(5.0, 60.0), n_modes=2)
     waves.query("velocity_type == 'group' and mode == 0")
     ```
 
@@ -187,7 +184,7 @@ def dispersion(
 )  # fmt: skip
 @takes_settings(_DISPERSION)
 def sensitivity(
-    velocity_model,
+    velocity_model: ModelLike,
     periods,
     *,
     wave: str = "rayleigh",
@@ -199,7 +196,7 @@ def sensitivity(
 
     Parameters
     ----------
-    velocity_model : pandas.DataFrame, str or PathLike
+    velocity_model : LayeredModel, pandas.DataFrame or path
         The layers, as for `dispersion()`.
     periods : array_like of float
         Periods (s), in any order.
@@ -217,7 +214,7 @@ def sensitivity(
     -------
     pandas.DataFrame
         The columns of `dispersion()`, with a row for each velocity and layer:
-        ``depth`` is the top of the layer (m), and ``dvelocity_dvp``,
+        ``depth_min`` is the top of the layer (m), and ``dvelocity_dvp``,
         ``dvelocity_dvs``, ``dvelocity_ddensity`` (m/s per kg/m³) and
         ``dvelocity_dthickness`` (m/s per m, the layers below moving with it; 0
         for the half-space) are the partial derivatives of ``velocity`` to the
@@ -228,16 +225,17 @@ def sensitivity(
     The change of the phase velocities for S velocities 1 % higher:
 
     ```python
+    import seis
     from seis import surface
-    from seis.core import velocity
 
-    model = velocity.layered_model(
-        [0.0, 10000.0, 35000.0],
-        [5800.0, 6600.0, 8000.0],
-        [3400.0, 3800.0, 4500.0],
+    crust = seis.LayeredModel(
+        depth_min=[0.0, 10000.0, 35000.0],
+        vp=[5800.0, 6600.0, 8000.0],
+        vs=[3400.0, 3800.0, 4500.0],
         density=[2700.0, 2900.0, 3300.0],
     )
-    s = surface.sensitivity(model, [10.0, 20.0, 40.0]).merge(model, on="depth")
+    s = surface.sensitivity(crust, [10.0, 20.0, 40.0])
+    s = s.merge(crust.to_frame(), on="depth_min")
     s["change"] = s.dvelocity_dvs * 0.01 * s.vs
     s.groupby(["velocity_type", "mode", "period"])["change"].sum()
     ```
@@ -251,8 +249,10 @@ def sensitivity(
 class DispersionInversion(NamedTuple):
     """What `invert_dispersion()` finds."""
 
-    #: The layers with the new velocities.
-    model: pd.DataFrame
+    #: The start model with the new velocities and densities.
+    model: LayeredModel
+    #: The same as a table, with how sure each layer is.
+    layers: pd.DataFrame
     #: The curves with the velocities of that model.
     fit: pd.DataFrame
 
@@ -261,7 +261,7 @@ class DispersionInversion(NamedTuple):
 @takes_settings(_INVERT)
 def invert_dispersion(
     curves: pd.DataFrame,
-    velocity_model,
+    velocity_model: ModelLike,
     *,
     vs_uncertainty: float | np.ndarray | None = None,
     smoothing_length: float | None = None,
@@ -282,10 +282,9 @@ def invert_dispersion(
         ``velocity_type`` (``"phase"`` or ``"group"``), ``period`` (s),
         ``velocity`` (m/s), ``uncertainty`` (m/s, one standard deviation) and
         ``mode`` (0, the fundamental, without the column).
-    velocity_model : pandas.DataFrame, str or PathLike
-        The layers to start from, with densities, as for `dispersion()` but
-        without water on top. Make the first layer about a quarter of the
-        shortest wavelength thick.
+    velocity_model : LayeredModel, pandas.DataFrame or path
+        The layers to start from, as for `dispersion()` but without water on top.
+        Make the first about a quarter of the shortest wavelength thick.
     vs_uncertainty : float or array_like, optional
         How wrong the S velocities of the start model may be: one standard
         deviation (m/s), for all layers or one for each. 0 holds a layer fixed.
@@ -308,10 +307,11 @@ def invert_dispersion(
 
     Returns
     -------
-    model : pandas.DataFrame
-        The layers with the new ``vp``, ``vs`` and ``density``, ready for every
-        program that takes a velocity model, and with ``vs_uncertainty`` (m/s, one
-        standard deviation), ``vs_resolution``, ``resolution``, ``start_vs`` and
+    model : seis.LayeredModel
+        The start model with the new ``vp``, ``vs`` and ``density``.
+    layers : pandas.DataFrame
+        The same as a table, with ``vs_uncertainty`` (m/s, one standard deviation),
+        ``vs_resolution``, ``resolution``, ``start_vs`` and
         ``start_vs_uncertainty``. The attrs are the ``rms_misfit`` in
         uncertainties, whether the search ``converged``, its ``iterations`` and the
         ``smoothing_length``.
@@ -325,16 +325,18 @@ def invert_dispersion(
     ```python
     import numpy as np
     import pandas as pd
+    import seis
     from seis import surface
-    from seis.core import earth, velocity
+    from seis.core import earth
 
     curves = pd.DataFrame({"period": [5, 15, 40], "velocity": [3010, 3360, 3930]})
     curves = curves.assign(wave="rayleigh", velocity_type="phase", uncertainty=30.0)
     vs = np.linspace(3200.0, 4400.0, 16)
     vp = earth.vp_from_vs(vs)
     density = earth.density_from_vp(vp)
-    start = velocity.layered_model(np.arange(16) * 3e3, vp, vs, density=density)
-    model = surface.invert_dispersion(curves, start).model
+    tops = np.arange(16) * 3e3
+    start = seis.LayeredModel(depth_min=tops, vp=vp, vs=vs, density=density)
+    crust = surface.invert_dispersion(curves, start).model
     ```
 
     More in the
@@ -342,11 +344,11 @@ def invert_dispersion(
     """
     chosen = _settings(settings, _INVERT)
     data = _inversion.check_curves(curves)
-    table = _layer_table(velocity_model, _COLUMNS, program="seis.surface")
-    dispersion(  # (checks the model)
-        table, data["period"][:1], settings={"spherical": chosen.spherical}
+    start = model_for("seis.surface", velocity_model)
+    dispersion(  # (checks the thickness of the layers too)
+        start, data["period"][:1], settings={"spherical": chosen.spherical}
     )
-    top, _, vs, _ = layers = [table[c].to_numpy() for c in _COLUMNS]
+    top, _, vs, _ = columns = [start._values(c) for c in _COLUMNS]
     if not (vs > 0).all():
         raise ValueError("velocity_model: vs must be positive, so no water on top")
     if vs_uncertainty is None:
@@ -362,7 +364,7 @@ def invert_dispersion(
         raise ValueError(f"vp_rule: must be 'brocher' or 'fixed', got {vp_rule!r}")
 
     factor = _inversion.prior_factor(top, doubt / vs, smoothing_length)
-    out = _inversion.invert(layers, data, factor, vp_rule, chosen.spherical, most)
+    out = _inversion.invert(columns, data, factor, vp_rule, chosen.spherical, most)
     missing = np.isnan(out.predicted).sum()
     if missing:
         what = f"{missing} of {len(curves)} velocities left out: no such mode there"
@@ -382,14 +384,15 @@ def invert_dispersion(
     before = np.where(doubt > 0, doubt / vs, 1.0)
     left = np.where(doubt > 0, (out.uncertainty / out.vs / before) ** 2, 1.0)
     out.resolution.flags.writeable = False
-    model = layered_model(top, out.vp, out.vs, density=out.density).assign(
+    model = start.replace(vp=out.vp, vs=out.vs, density=out.density)
+    layers = model.to_frame().assign(
         vs_uncertainty=out.uncertainty,
         vs_resolution=1.0 - left,
         start_vs=vs,
         start_vs_uncertainty=doubt,
         resolution=list(out.resolution),
     )
-    model.attrs |= dict(
+    layers.attrs = dict(
         smoothing_length=smoothing_length,
         rms_misfit=misfit,
         iterations=out.iterations,
@@ -397,7 +400,7 @@ def invert_dispersion(
     )
     residual = data["velocity"] - out.predicted
     fit = curves.assign(predicted=out.predicted, residual=residual)
-    return DispersionInversion(model, fit)
+    return DispersionInversion(model, layers, fit)
 
 
 def _find(waveforms, periods, velocities, wave, alpha, sources) -> SimpleNamespace:
@@ -450,7 +453,7 @@ def measure_dispersion(
     stations=None,
     distance: float | np.ndarray | None = None,
     wave: str = "rayleigh",
-    velocity_model=None,
+    velocity_model: ModelLike | None = None,
     guide: tuple[float, float] | None = None,
     min_snr: float = 5.0,
     velocity_min: float = 2000.0,
@@ -485,7 +488,7 @@ def measure_dispersion(
         ``"rayleigh"``, measured on the vertical channels (Z), or ``"love"``,
         on the transverse ones (T), which `seis.waveform.rotate()` makes for
         the azimuth of each event. Other channels are left out.
-    velocity_model : pandas.DataFrame, str or PathLike, optional
+    velocity_model : LayeredModel, pandas.DataFrame or path, optional
         For correlations: layers as for `dispersion()`, to measure phase
         velocities with. A record tells them up to a whole number of cycles,
         which the model decides.
@@ -577,12 +580,12 @@ def measure_dispersion(
                 "velocity_model: phase velocities are measured from correlations "
                 "only, as an earthquake's own phase is not known"
             )
-        layers = _layer_table(velocity_model, _COLUMNS, program="seis.surface")
-        rows = sensitivity(layers, asked, wave=wave)
+        model = model_for("seis.surface", velocity_model)
+        rows = sensitivity(model, asked, wave=wave)
         if rows["velocity"].isna().any():
             raise ValueError(f"velocity_model: has no {wave} wave")
         rows = rows[rows["velocity_type"] == "phase"]
-        reference = _measurement.reference(layers, rows)
+        reference = _measurement.reference(model.to_frame(), rows)
 
     filters = _measurement.centres(asked, options.alpha)
     curves, unsettled = [], []

@@ -44,7 +44,6 @@ from seis.io._source import (
     open_source,
     source_text,
     text_arrays,
-    write_bytes,
     write_text,
 )
 from seis.locate.nonlinloc import _catalog
@@ -141,7 +140,7 @@ def read_inputs(path, root=None) -> dict:
 
     inputs = nll.io.read_inputs("nlloc.in")
     model = sio.read_velocity_model("nlloc.in", "nonlinloc.layer")
-    located = nll.locate(**inputs, velocity_model=model)
+    located = nll.locate(**inputs, velocity_model=model).catalog
     ```
 
     Parameters
@@ -495,28 +494,6 @@ def read_scatter(path) -> Scatter:
     return Scatter(*_nll.parse_scatter(open_source(path).data()))
 
 
-def write_scatter(samples, path, *, prob_max: float | None = None) -> None:
-    """
-    Write pdf samples as a NonLinLoc scatter (``.scat``) file.
-
-    The values are written as float32, as NonLinLoc does.
-
-    Parameters
-    ----------
-    samples : array_like
-        Samples ``(n, 4)``: x, y, z (m) and pdf value.
-    path : str, os.PathLike or file object
-        The file: a path (written atomically) or a binary file object.
-    prob_max : float, optional
-        Largest pdf value of the header; by default the largest sample
-        value (0 without samples).
-    """
-    samples = np.asarray(samples, dtype=np.float64)
-    if prob_max is None:
-        prob_max = float(samples[:, 3].max()) if samples.size else 0.0
-    write_bytes(path, _nll.format_scatter(float(prob_max), samples))
-
-
 def read_grid_header(path=None, *, text: str | None = None) -> dict:
     """
     Read a NonLinLoc grid header (``.hdr``) file as written.
@@ -560,9 +537,7 @@ _FORMATS = (
         reads=("events",),
         writes=(),
         read=_read_events,
-        sniff=None,  # (`read_obs` passes over the lines of other files)
         extensions=(".obs",),
-        aliases=("nlloc_obs",),
     ),
 )
 
@@ -577,5 +552,4 @@ __all__ = [
     "read_scatter",
     "write_control",
     "write_obs",
-    "write_scatter",
 ]

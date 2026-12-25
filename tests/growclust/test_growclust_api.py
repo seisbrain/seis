@@ -79,7 +79,7 @@ def test_recovers_true_relative_locations(dataset, dts):
         dataset.model,
         differential_times=dts,
         **SHIFTS,
-    )
+    ).catalog
     truth = dataset.truth
     true = offsets(truth.latitude, truth.longitude, truth.depth)
     before = np.linalg.norm(offsets(*origins(dataset.catalog)) - true, axis=1)
@@ -123,7 +123,6 @@ def test_result_catalog(dataset, dts):
         assert o.depth == ev["depth"][k]
     assert res["summary"]["n_relocated"] == 12
     assert res["datum"] == 0.0
-    assert res["bootstrap"] is None
 
 
 def test_bootstrap_uncertainties(dataset, dts):
@@ -139,7 +138,6 @@ def test_bootstrap_uncertainties(dataset, dts):
         seed=3,
         **SHIFTS,
     )
-    assert res["bootstrap"]["latitude"].shape == (8, 12)
     for k, event in enumerate(cat):
         o = event.preferred_origin()
         h = o.origin_uncertainty.horizontal_uncertainty
@@ -195,7 +193,7 @@ def test_unrelocated_and_unusable_events(dataset, dts):
     assert kinds[MissingStationWarning].endswith(": ZZ.NONE")
     assert kinds[DataSkippedWarning].startswith("1 event(s) not in the catalog")
     assert kinds[DataSkippedWarning].endswith(": smi:local/nowhere")
-    assert kinds[EventSkippedWarning].startswith("1 event(s) without a usable")
+    assert kinds[EventSkippedWarning].startswith("1 event(s) have no reference")
     assert kinds[EventSkippedWarning].endswith(": smi:local/empty")
     assert "1 with no usable differential times" in kinds[LocationFailedWarning]
     assert len(out[12].origins) == 1
@@ -248,10 +246,10 @@ def test_the_table_needs_only_what_growclust_reads(dataset, dts):
     """One written by hand, and also joined to seis's own, where pandas fills
     the columns that it has not."""
     args = (dataset.catalog, dataset.inventory, dataset.model)
-    base = relocate(*args, differential_times=dts, **SHIFTS)
+    base = relocate(*args, differential_times=dts, **SHIFTS).catalog
     few = dts[["event_id_1", "event_id_2", "network", "station", "phase", "dt", "cc"]]
     for given in (few, pd.concat([dts[:9], few[9:]])):
-        out = relocate(*args, differential_times=given, **SHIFTS)
+        out = relocate(*args, differential_times=given, **SHIFTS).catalog
         np.testing.assert_array_equal(origins(out), origins(base))
 
 
@@ -266,7 +264,7 @@ def test_a_pair_goes_in_either_order_and_in_both(dataset, dts):
         turned = dts.copy()
         turned.loc[rows, ids] = dts.loc[rows, ids[::-1]].to_numpy()
         turned.loc[rows, signed] *= -1.0
-        return origins(relocate(*args, differential_times=turned, **SHIFTS))
+        return origins(relocate(*args, differential_times=turned, **SHIFTS).catalog)
 
     base = found(np.zeros(len(dts), dtype=bool))
     for rows in (dts["event_id_1"] == dts["event_id_1"][0], dts["phase"] == "S"):
@@ -283,7 +281,7 @@ def test_too_strict_cut_leaves_events_and_says_so(dataset, dts):
             dataset.model,
             differential_times=noisy,
             max_rms=0.001,
-        )
+        ).catalog
     assert len(record) == 1
     assert all(len(e.origins) == 1 for e in cat)
 
@@ -341,7 +339,9 @@ def test_a_swarm_on_the_date_line(dataset, dts):
             table.assign(longitude=wrap_longitude(table["longitude"] + turn))
             for table in (tables.origins, stations)
         )
-        out = relocate(tables.replace(origins=there), sites, dataset.model, **kw)
+        out = relocate(
+            tables.replace(origins=there), sites, dataset.model, **kw
+        ).catalog
         return out.origins.query("cluster_size > 1")
 
     base = relocated(0.0)
@@ -370,27 +370,6 @@ def test_the_datum_is_at_the_sensors(dataset, dts):
         **SHIFTS,
     )
     assert res["datum"] == 0.0
-
-
-def test_vpvs_factor_scales_the_s_ray_parameter_cut(dataset, dts):
-    """The smallest ray parameter of the S tables is ``rayparam_min`` times
-    ``vpvs_factor``, GrowClust's 1.732 whatever the model's ratio."""
-    model = layered_model([0.0, 12000.0], vp=[6000.0, 8000.0], vs=[3500.0, 4500.0])
-
-    def run(**settings):
-        settings |= SHIFTS["settings"] | {"rayparam_min": 0.16e-3}
-        cat = relocate(
-            dataset.catalog,
-            dataset.inventory,
-            model,
-            differential_times=dts,
-            settings=settings,
-        )
-        return origins(cat)
-
-    base = run()
-    assert run(vpvs_factor=1.732) == base
-    assert run(vpvs_factor=1.2) != base
 
 
 def test_model_nodes_are_below_the_datum():
@@ -448,7 +427,7 @@ def test_events_relocated_above_the_model_top_warn(dataset, dts):
     with pytest.warns(SearchEdgeWarning) as caught:
         out = relocate(
             cat, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
-        )
+        ).catalog
     above = [w for w in caught if "relocated above the top" in str(w.message)]
     assert len(above) == 1
     message = str(above[0].message)
@@ -484,7 +463,7 @@ def test_events_below_some_grid_tops_are_not_above_the_model(dataset, dts):
             dataset.inventory,
             differential_times=dts[dts["phase"] == "P"],
             grids=deep,
-        )
+        ).catalog
     assert sum(len(e.origins) == 2 for e in cat) > 5
 
 
@@ -497,7 +476,7 @@ def test_empty_catalog(dataset, dts):
                 dataset.inventory,
                 dataset.model,
                 differential_times=dts.iloc[:0],
-            )
+            ).catalog
         )
         == 0
     )
@@ -506,7 +485,7 @@ def test_empty_catalog(dataset, dts):
             len(
                 relocate(
                     Catalog(), dataset.inventory, dataset.model, differential_times=dts
-                )
+                ).catalog
             )
             == 0
         )
@@ -537,39 +516,31 @@ def test_results_are_the_bindings(dataset, dts):
 
 
 def test_input_kinds_and_unchanged_input(dataset, dts):
-    from seis.core import _pydantic as pyd
-    from seis.core.tables import EventTables, to_pydantic, to_tables
+    from seis.core.tables import EventTables, to_tables
 
     args = (dataset.inventory, dataset.model)
     with pytest.raises(TypeError, match="inplace"):
         relocate(dataset.catalog, *args, differential_times=dts, inplace=True)
-    with pytest.raises(TypeError, match="ObsPy or pydantic Catalog"):
+    with pytest.raises(TypeError, match="ObsPy Catalog"):
         relocate(list(dataset.catalog), *args, differential_times=dts)
 
-    # Every input kind gives its own kind, with the same origins.
+    # Tables give tables, with the same origins.
     tables = to_tables(
-        relocate(dataset.catalog, *args, differential_times=dts, **SHIFTS)
+        relocate(dataset.catalog, *args, differential_times=dts, **SHIFTS).catalog
     )
     new = tables.origins[tables.origins["method_id"].str.endswith("growclust")]
     assert len(new) == 12 and new["preferred"].all()
-    pydantic = to_pydantic(dataset.catalog)
-    from_pydantic = relocate(pydantic, *args, differential_times=dts, **SHIFTS)
-    assert isinstance(from_pydantic, pyd.Catalog)
     from_tables = relocate(
         to_tables(dataset.catalog), *args, differential_times=dts, **SHIFTS
-    )
+    ).catalog
     assert isinstance(from_tables, EventTables)
-    for other in (from_pydantic, from_tables):
-        o = to_tables(other).origins
-        o = o[o["method_id"].str.endswith("growclust")]
-        for col in ("latitude", "longitude", "depth", "standard_error"):
-            np.testing.assert_array_equal(o[col], new[col], err_msg=col)
-        # (ObsPy and pydantic times hold microseconds.)
-        dt = (o["time"].to_numpy() - new["time"].to_numpy()).astype(np.int64)
-        assert np.abs(dt).max() < 1000
+    o = from_tables.origins
+    o = o[o["method_id"].str.endswith("growclust")]
+    for col in ("latitude", "longitude", "depth", "standard_error", "time"):
+        np.testing.assert_array_equal(o[col], new[col], err_msg=col)
 
     # The input is untouched; the result's events are new objects with
-    # their own lists (the objects in them are shared).
+    # their own lists.
     cat = to_catalog(dataset.catalog)
     cat.comments.append(Comment(text="input"))
     deep = cat.copy()
@@ -582,7 +553,7 @@ def test_input_kinds_and_unchanged_input(dataset, dts):
         return lists, own, [str(e.preferred_origin_id) for e in c]
 
     before = snapshot(cat)
-    out = relocate(cat, *args, differential_times=dts, **SHIFTS)
+    out = relocate(cat, *args, differential_times=dts, **SHIFTS).catalog
     assert isinstance(out, Catalog)
     assert snapshot(cat) == before and cat == deep
     assert all(a is not b for a, b in zip(out, cat, strict=True))
@@ -627,18 +598,14 @@ CHANGED = {
     "nit": 12,
     "irelonorm": 3,
     "samp_type": 1,
-    "tt_dep0": 100.0,
     "tt_dep1": 30000.0,
     "tt_ddep": 1000.0,
-    "tt_del0": 100.0,
     "tt_del1": 90000.0,
     "tt_ddel": 2000.0,
     "rayparam_min": 1e-5,
-    "vpvs_factor": 1.8,
     "maxlink": 5,
     "nbeststa": 7,
     "torgdifmax": 4.0,
-    "shallowmode": "reflect",
 }
 
 
@@ -646,11 +613,11 @@ def test_every_parameter_reaches_rust(dataset, dts):
     """Each option and setting arrives in the binding, with a model or with
     grids; without it, the binding has the default."""
     grids = nll.travel_time_grids(dataset.inventory, dataset.model)
-    three_d = {"maxlink", "nbeststa", "torgdifmax", "shallowmode"}
+    three_d = {"maxlink", "nbeststa", "torgdifmax"}
     settings = {k: v for k, v in CHANGED.items() if k in SETTINGS}
     assert set(settings) == set(SETTINGS)
     for given in (dict(velocity_model=dataset.model), dict(grids=grids)):
-        tables = {k for k in SETTINGS if k.startswith(("tt_", "ray", "vpvs"))}
+        tables = {k for k in SETTINGS if k.startswith(("tt_", "ray"))}
         unused = tables if "grids" in given else three_d
         call = partial(
             with_arrays,
@@ -722,7 +689,7 @@ def test_stations_without_an_elevation_are_at_sea_level(dataset, dts):
             dataset.model,
             differential_times=dts,
             **SHIFTS,
-        )
+        ).catalog
         return origins(cat)
 
     with pytest.warns(AdjustedWarning, match=r"^1 station.*: XX\.S000$"):
@@ -816,5 +783,5 @@ def test_small_networks_relocate_what_they_did():
     kw["differential_times"] = times[times["station"] == one["station"].iloc[0]]
     moved = one.copy()
     moved.loc[len(moved) - 1, "latitude"] += 1e-6
-    places = [relocate(tables, t, ex.model, **kw).origins for t in (one, moved)]
+    places = [relocate(tables, t, ex.model, **kw).catalog.origins for t in (one, moved)]
     pd.testing.assert_series_equal(places[0]["depth"], places[1]["depth"])

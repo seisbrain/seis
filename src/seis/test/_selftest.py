@@ -58,7 +58,7 @@ class _Data:
         import seis.locate.hypoinverse as hypo
 
         ex = self.example
-        return hypo.locate(ex.catalog, ex.inventory, ex.model)
+        return hypo.locate(ex.catalog, ex.inventory, ex.model).catalog
 
     @cached_property
     def source(self):
@@ -517,19 +517,18 @@ def _check_taup(data: _Data) -> str:
 
 
 def _check_surface(data: _Data) -> str:
-    from seis import Patch, surface
-    from seis.core import velocity
+    from seis import LayeredModel, Patch, surface
 
     # Rayleigh's own case: vp = sqrt(3) vs has c = sqrt(2 - 2 / sqrt(3)) vs
-    rock = velocity.layered_model(
-        [0.0], [np.sqrt(3.0) * 3000.0], [3000.0], density=[2700.0]
-    )
+    vp = np.sqrt(3.0) * 3000.0
+    rock = LayeredModel(depth_min=0.0, vp=vp, vs=3000.0, density=2700.0)
     [c, _] = surface.dispersion(rock, [10.0]).velocity
     off = abs(c / (3000.0 * np.sqrt(2.0 - 2.0 / np.sqrt(3.0))) - 1.0)
     _expect(off < 1e-9, f"Rayleigh wave of a half-space {off:.1e} off")
     # a crust's Love waves: mu1 s1 tan(k h s1) = mu2 s2
-    crust = velocity.layered_model(
-        [0.0, 3e4], [6200.0, 8100.0], [3500.0, 4600.0], density=[2700.0, 3300.0]
+    vs, density = np.array([3500.0, 4600.0]), [2700.0, 3300.0]
+    crust = LayeredModel(
+        depth_min=[0.0, 3e4], vp=[6200.0, 8100.0], vs=vs, density=density
     )
     love = surface.dispersion(crust, [5.0], wave="love", n_modes=3)
     c = love.velocity[love.velocity_type == "phase"].to_numpy()
@@ -543,9 +542,9 @@ def _check_surface(data: _Data) -> str:
     curves = surface.dispersion(crust, np.geomspace(4.0, 40.0, 10))
     curves = curves[curves.velocity_type == "phase"]
     curves = curves.assign(uncertainty=curves.velocity * 1e-4)
-    start = crust.assign(vs=crust.vs * 1.1)
-    found, _ = surface.invert_dispersion(curves, start, vp_rule="fixed")
-    off = float(np.abs(found.vs / crust.vs - 1.0).max())
+    start = crust.replace(vs=1.1 * vs)
+    found = surface.invert_dispersion(curves, start, vp_rule="fixed")
+    off = float(np.abs(found.layers.vs / vs - 1.0).max())
     _expect(off < 1e-4, f"S velocities from dispersion curves {off:.1e} off")
     # an impulse that comes over 900 km in 300 s does so at every period
     lags = {"time": np.arange(1200.0)}
@@ -649,7 +648,7 @@ def _check_detect(data: _Data) -> str:
     band = ex.waveforms.pass_filter(time=(1.0, 10.0))
     detectors = detect.make_detectors(ex.catalog, band, pre=1.0, post=8.0)
     detections = detect.scan(band, detect.set_thresholds(detectors, band))
-    found = detect.associate(detections, ex.catalog, min_stations=3)
+    found = detect.associate(detections, ex.catalog, min_stations=3).catalog
     new = found.origins.iloc[len(ex.catalog.events) :]
     apart = np.abs(new["time"].to_numpy()[:, None] - ex.truth["time"].to_numpy())
     error = apart.min(axis=1).max() / np.timedelta64(1, "s")
@@ -669,7 +668,7 @@ def _check_octo(data: _Data) -> str:
 
     ex = data.example
     picks = ex.catalog.picks
-    out = octo.associate(picks.drop(columns="event_id"), ex.inventory, ex.model)
+    out = octo.associate(picks.drop(columns="event_id"), ex.inventory, ex.model).catalog
 
     def groups(table):
         """The pick ids of each event, as a set of sets."""
@@ -693,7 +692,7 @@ def _check_real(data: _Data) -> str:
     picks = ex.catalog.picks
     out = real.associate(
         picks.drop(columns="event_id"), ex.inventory, ex.model, search_radius=40e3
-    )
+    ).catalog
 
     def groups(table):
         """The pick ids of each event, as a set of sets."""
@@ -731,7 +730,7 @@ def _check_nonlinloc(data: _Data) -> str:
     ex = data.example
     truth = ex.truth[:3]  # (three events: the grid search takes time)
     catalog = ex.catalog.select(truth["event_id"])
-    origins = _preferred(nll.locate(catalog, ex.inventory, ex.model))
+    origins = _preferred(nll.locate(catalog, ex.inventory, ex.model).catalog)
     errors = _location_errors(origins, truth)
     _expect((origins["program"] == "nonlinloc").all(), "an event was not located")
     _expect(errors.max() < 250.0, f"an event {errors.max():.0f} m from the truth")
@@ -746,7 +745,9 @@ def _check_growclust(data: _Data) -> str:
     start = _perturbed(data.located)
     dt = locate.catalog_differential_times(start)
     origins = _preferred(
-        grow.relocate(start, ex.inventory, ex.model, differential_times=dt, fill_cc=1.0)
+        grow.relocate(
+            start, ex.inventory, ex.model, differential_times=dt, fill_cc=1.0
+        ).catalog
     )
     moved = ex.truth[
         ex.truth["event_id"].isin(origins.index[origins["program"] == "growclust"])
@@ -767,7 +768,7 @@ def _check_hypodd(data: _Data) -> str:
     start = _perturbed(data.located)
     dt = hdd.ph2dt_differential_times(start, ex.inventory)
     origins = _preferred(
-        hdd.relocate(start, ex.inventory, ex.model, differential_times=dt)
+        hdd.relocate(start, ex.inventory, ex.model, differential_times=dt).catalog
     )
     n = int((origins["program"] == "hypodd").sum())
     errors = _location_errors(origins, ex.truth)
@@ -782,9 +783,9 @@ def _check_velocity(data: _Data) -> str:
     ex = data.example
     true = ex.model.to_frame()
     start = true.assign(vp=1.04 * true["vp"], vs=0.96 * true["vs"])
-    model, *_ = locate.invert_velocity_model(
+    model = locate.invert_velocity_model(
         ex.catalog, ex.inventory, start, n_trials=0
-    )
+    ).model
     _expect(
         (model["vp_resolution"] > 0.1).tolist() == [True, True, False, False],
         "the picks say something of other layers than the upper two",
@@ -800,7 +801,7 @@ def _check_hash(data: _Data) -> str:
     from seis import core, source
 
     ex = data.example
-    result = hash.focal_mechanisms(data.located, ex.inventory, ex.model)
+    result = hash.focal_mechanisms(data.located, ex.inventory, ex.model).catalog
     fm = core.to_tables(result).focal_mechanisms
     fm = fm[fm["preferred"]]
     _expect(len(fm) == len(ex.truth), f"{len(fm)} of {len(ex.truth)} mechanisms")
@@ -864,7 +865,7 @@ def _check_isola(data: _Data) -> str:
         time_shift_min=-2.0,
         time_shift_max=2.0,
         settings={"data_variance": 1e-12, "n_samples": 100, "n_bootstrap": 5},
-    )
+    ).catalog
     mechanisms = out.focal_mechanisms
     _expect(len(mechanisms) == 1, f"{len(mechanisms)} moment tensors")
     (mt,) = mechanisms["moment_tensor"].iloc[0]
@@ -931,7 +932,7 @@ def _check_magnitudes(data: _Data) -> str:
 
     src = data.source
     wa = source.wood_anderson(src.waveforms)
-    cat = source.local_magnitudes(src.catalog, src.inventory, wa)
+    cat = source.local_magnitudes(src.catalog, src.inventory, wa).catalog
     found = cat.magnitudes.query("magnitude_type == 'ML'").set_index("event_id")[
         "magnitude"
     ]
@@ -1079,24 +1080,6 @@ def _short(error: BaseException) -> str:
     return line if len(line) <= 100 else line[:97] + "..."
 
 
-def _os_name() -> str:
-    """The operating system's name and release, with the machine: e.g.
-    ``Ubuntu 24.04 x86_64``, ``macOS 15.1 arm64`` or ``Windows 11 AMD64``;
-    not the kernel build that `platform.platform()` gives on Linux."""
-    system, machine = platform.system(), platform.machine()
-    if system == "Darwin":
-        name = f"macOS {platform.mac_ver()[0]}"
-    elif system == "Linux":
-        try:
-            release = platform.freedesktop_os_release()
-        except OSError:  # (no os-release file: the kernel's release)
-            release = {"NAME": "Linux", "VERSION_ID": platform.release()}
-        name = f"{release.get('NAME', 'Linux')} {release.get('VERSION_ID', '')}"
-    else:
-        name = f"{system} {platform.release()}"
-    return " ".join(f"{name} {machine}".split())
-
-
 def _versions() -> dict[str, str]:
     from importlib.metadata import PackageNotFoundError, version
 
@@ -1112,7 +1095,7 @@ def _versions() -> dict[str, str]:
         "Python": platform.python_version(),
         "numpy": np.__version__,
         "ObsPy": obspy,
-        "platform": _os_name(),
+        "platform": platform.platform(),
     }
 
 

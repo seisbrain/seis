@@ -447,7 +447,7 @@ def case_figure(program: str, case: str, theme: str = "light") -> mpl.figure.Fig
     threads = s[
         (s["implementation"] == "seis") & (s["scope"] == "call") & (s["size"] == size)
     ].sort_values("threads")
-    two = getattr(mod, "PARALLEL", True) and threads["threads"].nunique() > 2
+    two = threads["threads"].nunique() > 2
     fig, axes = plt.subplots(
         1,
         2 if two else 1,
@@ -601,12 +601,12 @@ def problems(program: str) -> str:
 
 
 def load_note(program: str) -> str:
-    """When the program was timed, with which libraries, the 1-minute load
-    average around the run, and whether it ran under load."""
+    """When the program was timed, with which libraries, and the 1-minute
+    load average around the run."""
     run = machine()["programs"].get(program, {})
     if not run:
         return ""
-    software = run.get("software", {})
+    software = run["software"]
     libraries = [
         f"{name} {software[name]}"
         for name in ("Python", "NumPy", "SciPy", "ObsPy")
@@ -620,8 +620,6 @@ def load_note(program: str) -> str:
             f"{_load(run['load_end'])} (end)",
         ]
     )
-    if run.get("under_load"):
-        text += " · **measured under load**"
     if run.get("quick"):
         text += " · **quick run**"
     return text + "."
@@ -718,8 +716,6 @@ def _commit(r: dict) -> str:
         label = "unknown commit"
     if r.get("dirty"):
         label += " plus local changes"
-    if r.get("package", "seis") != "seis":
-        label += f" (before the package was renamed from {r['package']})"
     return f"{label}, {r['date'][:10]}"
 
 
@@ -751,7 +747,7 @@ def _cpu(model: str) -> str:
 
 
 def _hardware(r: dict) -> str:
-    m, sw = r["machine"], r.get("software", {})
+    m, sw = r["machine"], r["software"]
     cores = f"{m['physical_cores']} cores, " if m.get("physical_cores") else ""
     parts = [f"{_cpu(m['cpu'])} ({cores}{m['logical_cpus']} threads)"]
     if m.get("memory_gb"):
@@ -801,12 +797,12 @@ SOFTWARE = (
 def software_table() -> str:
     """The versions recorded when each run started, as a Markdown table."""
     runs = machine()["programs"]
-    if not runs or not any("software" in r for r in runs.values()):
+    if not runs:
         return ""
 
     def row(names):
         def describe(r):
-            sw = r.get("software", {})
+            sw = r["software"]
             values = [
                 f"{n.removesuffix(' compiler')} {sw[n]}"
                 if len(names) > 1
@@ -818,22 +814,8 @@ def software_table() -> str:
 
         return describe
 
-    def recorded(names):
-        """The runs that looked for one of ``names``: older ones did not
-        look for every program."""
-        return {
-            k: r
-            for k, r in runs.items()
-            if any(n in r.get("software", {}) for n in names)
-        }
-
-    lines = [
-        (label, _per_run(here, row(names)))
-        for label, names in SOFTWARE
-        if (here := recorded(names))
-    ]
     return "| Software | Version |\n|---|---|\n" + "".join(
-        f"| {k} | {v} |\n" for k, v in lines
+        f"| {label} | {_per_run(runs, row(names))} |\n" for label, names in SOFTWARE
     )
 
 
@@ -853,8 +835,6 @@ def load_table() -> str:
         if loads
         else "Load average unknown"
     )
-    if any(r.get("under_load") for r in runs.values()):
-        text += ". Some runs were **measured under load**"
     if any(r.get("quick") for r in runs.values()):
         text += ". Some are **quick runs** (see their pages)"
     return text + "."

@@ -14,12 +14,8 @@ from seis._seis import common
 from seis._seis import satsi as _satsi
 from shared import Draws
 
+from seis.benchmark._programs import satsi as benchmark
 from seis.core import EventTables
-
-#: The environment variable naming the Python that has pySATSI, which needs
-#: numpy below 2.
-PYSATSI_VARIABLE = "SEIS_PYSATSI_PYTHON"
-PYSATSI_VERSION = "0.2.6"
 
 
 class SatsiDraws(Draws):
@@ -172,16 +168,6 @@ def chain(n) -> list:
     return [(g, g + 1) for g in range(n - 1)]
 
 
-def have_pysatsi() -> bool:
-    """Whether ``SEIS_PYSATSI_PYTHON`` runs pySATSI of the version compared."""
-    python = os.environ.get(PYSATSI_VARIABLE)
-    if not python:
-        return False
-    code = "import importlib.metadata as m; print(m.version('pysatsi'))"
-    run = subprocess.run([python, "-c", code], capture_output=True, text=True)
-    return run.stdout.strip() == PYSATSI_VERSION
-
-
 #: Runs pySATSI on the jobs of `pysatsi()`, with the Python of its own
 #: environment. It takes the steps of pySATSI's main program after the
 #: mechanisms are read: the bootstrap (and the iterations over the nodal
@@ -290,6 +276,8 @@ def pysatsi(jobs) -> list[dict]:
     damped field ``cell`` and ``pairs``. Returns, per job, the arrays that
     `_PYSATSI` lists.
     """
+    if why := benchmark.missing():
+        raise RuntimeError(why)
     with tempfile.TemporaryDirectory(prefix="seis-pysatsi-") as tmp:
         root = Path(tmp)
         for k, job in enumerate(jobs):
@@ -297,7 +285,7 @@ def pysatsi(jobs) -> list[dict]:
             planes = {key: job[key] for key in names if key in job}
             parameters = {k: v for k, v in job.items() if k not in planes}
             np.savez(root / f"in{k}.npz", **planes, parameters=json.dumps(parameters))
-        python = os.environ[PYSATSI_VARIABLE]
+        python = os.environ[benchmark.VARIABLE]
         command = [python, "-c", _PYSATSI, str(root), str(len(jobs))]
         run = subprocess.run(command, capture_output=True, text=True)
         if run.returncode:

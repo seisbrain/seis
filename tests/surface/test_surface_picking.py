@@ -18,8 +18,7 @@ from surface_helpers import CHANNELS, SPACING
 
 import seis
 import seis.warnings as sw
-from seis import surface
-from seis.core import velocity
+from seis import LayeredModel, surface
 
 SPEEDS = np.arange(100.0, 700.0, 2.0)
 LENGTH = (CHANNELS - 1) * SPACING
@@ -28,10 +27,8 @@ LENGTH = (CHANNELS - 1) * SPACING
 @pytest.fixture(scope="module")
 def soil():
     """Two layers of soft ground on stiffer ground."""
-    vs = np.array([180.0, 280.0, 450.0])
-    return velocity.layered_model(
-        [0.0, 4.0, 12.0], 2.2 * vs, vs, density=[1800.0, 1900.0, 2100.0]
-    )
+    vs, density = np.array([180.0, 280.0, 450.0]), [1800.0, 1900.0, 2100.0]
+    return LayeredModel(depth_min=[0.0, 4.0, 12.0], vp=2.2 * vs, vs=vs, density=density)
 
 
 @pytest.fixture(scope="module")
@@ -89,9 +86,10 @@ def test_the_curve_of_a_line(shots, truth, soil):
     wave = got.velocity * got.period
     np.testing.assert_allclose(got.n_wavelengths, LENGTH / wave)
     assert wave.min() >= 2 * SPACING and wave.max() <= LENGTH / 3
-    start = soil.assign(vs=1.1 * soil.vs)
-    model, _ = surface.invert_dispersion(got, start, vp_rule="fixed")
-    assert np.abs(model.vs[:2] / soil.vs[:2] - 1).max() < 0.03
+    vs = soil.to_frame().vs
+    start = soil.replace(vs=1.1 * vs)
+    model = surface.invert_dispersion(got, start, vp_rule="fixed").layers
+    assert np.abs(model.vs[:2] / vs[:2] - 1).max() < 0.03
 
 
 def test_uncertainty(shots, truth):

@@ -77,9 +77,10 @@ def test_marimo_cells_share_their_names(project):
     assert uses_of(project, "marimo_app.py") == found
 
 
-def test_scan_table(project):
+def test_scan_table(project, monkeypatch):
+    monkeypatch.chdir(project)
     with pytest.warns(FileSkippedWarning, match="2 files or cells") as record:
-        table = citations.scan(project, root=project)
+        table = citations.scan()
     message = str(record[0].message)
     assert "broken.py:3" in message and "notebook.ipynb[cell 3]:1" in message
     assert list(table.columns) == ["path", "cell", "line", "name", "key"]
@@ -94,7 +95,7 @@ def test_scan_table(project):
         (2, 3, "seis.associate.octo"),
         (4, 1, "seis.associate.octo.associate"),
         (6, 3, "seis.associate.octo.legacy"),  # under %%time
-        (7, 1, "seis.associate.octo.station_tables"),  # after %time
+        (7, 1, "seis.associate.octo.SETTINGS"),  # after %time
         (7, 2, "seis.associate.octo.compat"),  # after %timeit -n 10 ...
         (7, 4, "seis.locate.growclust.relocate"),  # imported in a later cell
         (8, 1, "seis.locate.growclust"),

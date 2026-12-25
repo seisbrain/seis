@@ -2,18 +2,7 @@
 title: "Waves in a section"
 ---
 
-```{python}
-#| echo: false
-# Build plumbing: the plotting helpers (docs/benchmarks/_plots.py), found
-# from the page's directory.
-import sys
-from pathlib import Path
-
-here = Path.cwd().resolve()
-top = next(p for p in (here, *here.parents) if (p / "docs/benchmarks/_plots.py").exists())
-sys.path.insert(0, str(top / "docs" / "benchmarks"))
-import _plots as bp
-```
+{{< include _setup.qmd >}}
 
 seis and SPECFEM2D 8.1.0 simulate the P-SV waves of an explosion in a uniform section, until 1 s after it, on the same mesh and with the same time steps, and record them at 100 receivers at the surface. The elements are 100 m wide, in 10 to 60 rows and twice as many columns.
 

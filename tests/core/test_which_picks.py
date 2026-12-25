@@ -70,11 +70,13 @@ def arrivals(out):
 
 
 def _hypoinverse(d, t):
-    return arrivals(hypoinverse.locate(t, d.inventory, d.model))
+    return arrivals(hypoinverse.locate(t, d.inventory, d.model).catalog)
 
 
 def _nonlinloc(d, t):
-    return arrivals(nonlinloc.locate(t, d.inventory, d.model, depth_max=30000.0))
+    return arrivals(
+        nonlinloc.locate(t, d.inventory, d.model, depth_max=30000.0).catalog
+    )
 
 
 def _ph2dt(d, t):
@@ -106,7 +108,7 @@ def _local_magnitudes(d, t, stations=None):
     records = source.wood_anderson(d.waveforms)
     out = source.local_magnitudes(
         t, d.inventory if stations is None else stations, records
-    )
+    ).catalog
     return out.amplitudes[["pick_id", "generic_amplitude"]]
 
 
@@ -123,17 +125,18 @@ def _trim_to(d, t):
 
 
 #: Each program that reads the picks of a catalog, with the picks that it
-#: counts as duplicates among those that `crowded()` adds.
+#: counts as duplicates among those that `crowded()` adds: the second S, but
+#: neither the P on another channel nor the Pn.
 PROGRAMS = {
-    _hypoinverse: 3,
-    _nonlinloc: 3,
-    _ph2dt: 3,
-    _catalog_times: 3,
-    _correlation_times: 3,
-    _velocity_model: 3,
-    _spectra: 3,
-    _local_magnitudes: 3,
-    _hash: 2,  # it reads no S
+    _hypoinverse: 1,
+    _nonlinloc: 1,
+    _ph2dt: 1,
+    _catalog_times: 1,
+    _correlation_times: 1,
+    _velocity_model: 1,
+    _spectra: 1,
+    _local_magnitudes: 1,
+    _hash: 0,  # it reads no S
     _trim_to: 0,  # each record is cut at the pick on its own channel
 }
 
@@ -169,7 +172,9 @@ def test_every_program_uses_the_first_reading(data, program):
 def test_picks_of_weight_0_are_not_used(data, program):
     """As those a locator rejected: the differential times are those without
     them, though the first of a station and phase counts."""
-    located = hypoinverse.locate(to_tables(data.catalog), data.inventory, data.model)
+    located = hypoinverse.locate(
+        to_tables(data.catalog), data.inventory, data.model
+    ).catalog
     pick = located.picks["resource_id"].iloc[0]
     of_it = located.arrivals["pick_id"] == pick
     weight = located.arrivals["time_weight"].mask(of_it, 0.0)
@@ -211,12 +216,12 @@ def test_association_takes_every_reading_but_the_rejected(data, program, options
     model = (6000.0, 3500.0)
     out = program.associate(
         picks.assign(evaluation_status=status), data.inventory, model, **options
-    )
-    everything = program.associate(picks, data.inventory, model, **options)
+    ).catalog
+    everything = program.associate(picks, data.inventory, model, **options).catalog
     with pytest.warns(PickSkippedWarning, match="every P and S pick is rejected"):
         nothing = program.associate(
             picks.assign(evaluation_status="rejected"), data.inventory, model, **options
-        )
+        ).catalog
     assert nothing.arrivals.empty
     first = picks["resource_id"].iloc[0]
     assert first in set(everything.arrivals["pick_id"])
@@ -263,20 +268,25 @@ def test_phases_that_are_known_need_no_warning(data):
 def test_first_picks_keeps_order_and_index(data):
     picks = phase_picks(to_tables(data.catalog))
     twice = pd.concat([picks, picks.assign(location="00")]).iloc[::-1]
-    with pytest.warns(DuplicatePickWarning, match=f"^{len(picks)} duplicate"):
-        kept = first_picks(twice)
+    kept = first_picks(twice)  # (no warning: another sensor)
     assert kept["location"].eq("00").all()
     assert kept.index.tolist() == picks.index[::-1].tolist()
+    padded = picks.assign(phase_hint=picks["phase_hint"] + " ")  # (the same hint)
+    for more in (picks, padded):
+        with pytest.warns(DuplicatePickWarning, match=f"^{len(picks)} duplicate"):
+            first_picks(pd.concat([twice, more]))
 
 
 @pytest.mark.parametrize(
     "run",
     [
-        lambda d, t, s: hypoinverse.locate(t, s, d.model).origins,
-        lambda d, t, s: nonlinloc.locate(t, s, d.model, depth_max=3e4).origins,
-        lambda d, t, s: octo.associate(t.picks, s, d.model).origins,
+        lambda d, t, s: hypoinverse.locate(t, s, d.model).catalog.origins,
+        lambda d, t, s: nonlinloc.locate(t, s, d.model, depth_max=3e4).catalog.origins,
+        lambda d, t, s: octo.associate(t.picks, s, d.model).catalog.origins,
         lambda d, t, s: (
-            real.associate(t.picks, s, (6000.0, 3500.0), search_radius=4e4).origins
+            real.associate(
+                t.picks, s, (6000.0, 3500.0), search_radius=4e4
+            ).catalog.origins
         ),
         lambda d, t, s: taup.travel_times(t, s, phases=("p", "P")),
         lambda d, t, s: _local_magnitudes(d, t, s),

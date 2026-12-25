@@ -12,12 +12,12 @@ import numpy as np
 import pandas as pd
 import pytest
 from obspy.core import AttribDict
+from obspy.core.event import Comment, CreationInfo
 from seis._seis import xcorr as _xcorr
 from shared import as_kind, run_with_threads
 
 import seis
 from seis import detect, examples
-from seis.core import _objects
 from seis.core.tables import object_kind, to_catalog, to_tables
 from seis.detect._detectors import magnitude_variance
 from seis.exceptions import SeisError
@@ -32,7 +32,7 @@ from seis import detect
 
 ex, records, detectors = dh.swarm(n_stations=2)
 found = detect.scan(records, detectors)
-events = detect.associate(found, ex.catalog)
+events = detect.associate(found, ex.catalog).catalog
 tables = detectors.table, found, events.origins.drop(columns="creation_time")
 drop = "resource_id", "creation_time"
 values = [
@@ -272,9 +272,9 @@ def test_order_and_kind_of_input_change_nothing(data, detections):
     stream = records.to_obspy()
     made = dh.make(to_catalog(ex.catalog), stream, min_cc=0.5)
     pd.testing.assert_frame_equal(made.table.iloc[:, :8], detectors.table.iloc[:, :8])
-    events = detect.associate(detections, ex.catalog)
+    events = detect.associate(detections, ex.catalog).catalog
     mixed = detections.iloc[rng.permutation(len(detections))]
-    again = detect.associate(mixed, ex.catalog)
+    again = detect.associate(mixed, ex.catalog).catalog
     for name in ("event_id", "preferred_origin_id"):
         assert again.events[name].notna().all()
     ids = ["event_id", "time", "latitude", "longitude", "depth"]
@@ -520,7 +520,7 @@ def test_picks_keep_their_channels():
         found = detect.scan(later, made)
     assert found["location"].tolist() == ["10"]
     known = ex.catalog.picks
-    events = detect.associate(found, ex.catalog, min_stations=1)
+    events = detect.associate(found, ex.catalog, min_stations=1).catalog
     new = events.picks.iloc[len(known) :]
     codes = ["phase_hint", "network", "station", "location", "channel"]
     assert new[codes].to_numpy().tolist() == known[codes].to_numpy().tolist()
@@ -550,7 +550,7 @@ def test_picks_that_the_location_rejected_are_left_out():
     later = seis.Patch.from_timeseries(
         record.data, start=start, step=1 / 40, units="m/s", channel=channel
     )
-    events = detect.associate(detect.scan(later, made), located, min_stations=1)
+    events = detect.associate(detect.scan(later, made), located, min_stations=1).catalog
     assert events.picks["phase_hint"].tolist() == ["P", "S", "P"]
     with pytest.raises(ValueError, match="none of the 0 S picks"):
         dh.make(located, record, phase="S")
@@ -614,10 +614,10 @@ def test_detections_read_from_a_file(data, detections, tmp_path):
     read = pd.read_csv(tmp_path / "found.csv")
     assert read["event_id"].dtype == np.int64 and read["time"].dtype == "str"
     text = pd.read_csv(tmp_path / "found.csv", dtype=str, na_filter=False)
-    whole = detect.associate(found, catalog)
+    whole = detect.associate(found, catalog).catalog
     made = ["creation_time", "resource_id", "origin_id", "pick_id"]
     for table in (read, text, pd.read_parquet(tmp_path / "found.parquet")):
-        again = detect.associate(table, catalog)
+        again = detect.associate(table, catalog).catalog
         for name in ("origins", "picks", "arrivals", "magnitudes"):
             pd.testing.assert_frame_equal(
                 *(
@@ -654,7 +654,7 @@ def test_events_without_magnitudes_or_origins(data, detections):
     assert (found.pop("magnitude_type") == "").all()
     assert found.filter(like="magnitude").isna().all(axis=None)
     found["magnitude_type"] = ""
-    events = detect.associate(found, bare)
+    events = detect.associate(found, bare).catalog
     assert len(events.events) > 8 and not len(events.magnitudes)
 
     # An event without a depth is no place for new ones.
@@ -663,7 +663,7 @@ def test_events_without_magnitudes_or_origins(data, detections):
     with pytest.warns(
         EventSkippedWarning, match=r"^1 event\(s\) have no reference origin with"
     ):
-        events = detect.associate(found, bare.replace(origins=origins))
+        events = detect.associate(found, bare.replace(origins=origins)).catalog
     assert len(events.events) > 8 and events.origins["depth"][8:].notna().all()
     # A table of picks makes detectors, but is no place for new events.
     picks = ex.catalog.picks
@@ -674,11 +674,11 @@ def test_events_without_magnitudes_or_origins(data, detections):
 
 def test_events_of_stations(data, detections):
     catalog = data[0].catalog
-    pairs = detect.associate(detections, catalog, min_stations=2)
-    threes = detect.associate(detections, catalog, min_stations=3)
+    pairs = detect.associate(detections, catalog, min_stations=2).catalog
+    threes = detect.associate(detections, catalog, min_stations=3).catalog
     assert 8 < len(threes.events) <= len(pairs.events)
-    assert len(detect.associate(detections.iloc[:0], catalog).events) == 8
-    ones = detect.associate(detections, catalog, min_stations=1)
+    assert len(detect.associate(detections.iloc[:0], catalog).catalog.events) == 8
+    ones = detect.associate(detections, catalog, min_stations=1).catalog
     new = ones.origins.iloc[8:]
     alone = new["associated_station_count"] == 1
     assert alone.any() and new["time_uncertainty"][alone].isna().all()
@@ -688,13 +688,13 @@ def test_events_of_stations(data, detections):
     two = detections.drop_duplicates("station")[:2]
     two = two.assign(event_id=two["event_id"].iloc[0])
     two["time"] = two["event_time"] + pd.Timedelta(days=1)
-    (made,) = detect.associate(two, catalog).origins.iloc[8:].itertuples()
+    (made,) = detect.associate(two, catalog).catalog.origins.iloc[8:].itertuples()
     assert made.time_uncertainty == pytest.approx(1 / (np.sqrt(12) * dh.RATE))
     # Two detections of a station within the time are not two stations.
     twice = pd.concat([detections[detections["station"] == "S000"]] * 2)
     twice["time"] += pd.to_timedelta(np.arange(len(twice)) % 2 * 0.1, unit="s")
     with pytest.warns(EventSkippedWarning, match=r"are of 1 station\(s\).*: min_s.*=1"):
-        assert len(detect.associate(twice, catalog).events) == 8
+        assert len(detect.associate(twice, catalog).catalog.events) == 8
 
 
 def test_which_events_are_known(data, detections):
@@ -704,7 +704,7 @@ def test_which_events_are_known(data, detections):
     found = detect.scan(records, dh.make(half, records, records))
     true = ex.truth["time"][ex.truth["known"]]
     for catalog, others in ((half, 4), (ex.catalog, 0)):
-        events = detect.associate(found, catalog)
+        events = detect.associate(found, catalog).catalog
         new = events.select(events.events.query("is_new")["event_id"]).origins["time"]
         assert len(events.events) == len(catalog.events) + len(new)
         assert (dh.matched(true, new) >= 0).sum() == others
@@ -712,13 +712,13 @@ def test_which_events_are_known(data, detections):
     origins = ex.catalog.origins
     origins.loc[~origins["event_id"].isin(half.events["event_id"]), "depth"] = np.nan
     with pytest.warns(EventSkippedWarning, match=r"^4 event\(s\) have no"):
-        unplaced = detect.associate(found, ex.catalog.replace(origins=origins))
+        unplaced = detect.associate(found, ex.catalog.replace(origins=origins)).catalog
     assert len(unplaced.events) == len(events.events)
     # The largest time difference counts as within it, on both sides.
     own = detections[detections["time"] == detections["event_time"]]
     for seconds, count in ((-1.0, 0), (1.0, 0), (-1.001, 8), (1.001, 8)):
         moved = own.assign(time=own["time"] + pd.Timedelta(seconds=seconds))
-        assert len(detect.associate(moved, ex.catalog).events) == 8 + count
+        assert len(detect.associate(moved, ex.catalog).catalog.events) == 8 + count
     # (Exactly: in seconds 7.002 + 1 < 8.002, and over years they lose digits.)
     pair = ex.catalog.select(ex.catalog.events["event_id"][:2])
     own, origins = own[own["event_id"] == pair.events["event_id"][1]], pair.origins
@@ -727,19 +727,21 @@ def test_which_events_are_known(data, detections):
         both = pair.replace(origins=origins.assign(time=[origins["time"][0], known]))
         for ms, new in ((-1001, True), (-1000, False), (1000, False), (1001, True)):
             shift = pd.Timedelta(ms, "ms")
-            events = detect.associate(own.assign(time=own["time"] + shift), both)
+            events = detect.associate(
+                own.assign(time=own["time"] + shift), both
+            ).catalog
             assert events.origins["time"][2:].tolist() == [known + shift] * new
     # The detections of two days, one after the other, are those of one scan, and
     # those of two sets of detectors go together.
-    whole = detect.associate(detections, ex.catalog)
+    whole = detect.associate(detections, ex.catalog).catalog
     days = [detections[:40], detections[40:].reset_index(drop=True)]
     parts = [records.select(station=of) for of in ("S000", ["S001", "S002"])]
     sets = [detect.scan(x, dh.make(ex.catalog, x, x, min_cc=0.5)) for x in parts]
     for tables in (days, sets):
-        again = detect.associate(pd.concat(tables), ex.catalog)
+        again = detect.associate(pd.concat(tables), ex.catalog).catalog
         assert again.events["event_id"].tolist() == whole.events["event_id"].tolist()
     # The same detections once more add nothing.
-    again = detect.associate(detections, whole)
+    again = detect.associate(detections, whole).catalog
     assert again.events["event_id"].tolist() == whole.events["event_id"].tolist()
 
 
@@ -752,7 +754,7 @@ def test_new_events_go_with_the_origins_of_the_known_ones(data, detections):
         origins=origins.assign(time=origins["time"] + later),
         magnitudes=given.magnitudes.assign(magnitude_type="Mw"),
     )
-    before, after = (detect.associate(detections, x) for x in (given, moved))
+    before, after = (detect.associate(detections, x).catalog for x in (given, moved))
     a, b = before.origins, after.origins
     assert len(a) > 8 and (b["time"] - a["time"] == later).all()
     assert (b["depth"] - a["depth"]).to_numpy() == pytest.approx(100.0)
@@ -760,7 +762,7 @@ def test_new_events_go_with_the_origins_of_the_known_ones(data, detections):
     # The magnitudes come from those that the detectors were made of, and so does
     # their type: none where the stations have several.
     several = detections.assign(magnitude_type=detections["station"])
-    several = detect.associate(several, given)
+    several = detect.associate(several, given).catalog
     for events, kind in ((after, "ML"), (several, "")):
         assert (events.magnitudes["magnitude_type"][8:] == kind).all()
 
@@ -778,19 +780,19 @@ def test_groups_of_which_some_events_have_magnitudes(data):
         assert found["magnitude_uncertainty_shared"].to_numpy() == pytest.approx(shared)
 
 
-@pytest.mark.parametrize("kind", ["tables", "obspy", "pydantic"])
+@pytest.mark.parametrize("kind", ["tables", "obspy"])
 def test_new_events_are_marked(data, detections, kind, tmp_path):
     """In a catalog of the kind that was given, and in a file of it. To the next call
     they are known."""
     given = as_kind(data[0].catalog, kind)
-    events = detect.associate(detections, given)
+    events = detect.associate(detections, given).catalog
     assert object_kind(events) == kind
     is_new = to_tables(events).events["is_new"]
     assert not is_new[:8].any() and is_new[8:].all() and len(is_new) > 8
     write_events(events, tmp_path / "found.xml")
     read = read_events(tmp_path / "found.xml")
     assert read.events["is_new"].tolist() == is_new.tolist()
-    again = to_tables(detect.associate(detections, events)).events["is_new"]
+    again = to_tables(detect.associate(detections, events).catalog).events["is_new"]
     assert len(again) == len(is_new) and not again.any()
     assert to_tables(events).events["is_new"].tolist() == is_new.tolist()
     # One that was moved by more than the largest time difference doesn't come twice.
@@ -802,25 +804,22 @@ def test_new_events_are_marked(data, detections, kind, tmp_path):
         detect.associate(detections, late)
 
 
-@pytest.mark.parametrize("kind", ["obspy", "pydantic"])
-def test_known_events_keep_what_no_table_has(data, detections, kind):
-    given, kit = as_kind(data[0].catalog, kind), _objects.kit(kind)
+def test_known_events_keep_what_no_table_has(data, detections):
+    given = to_catalog(data[0].catalog)
     given.description, first = "a swarm", given.events[0]
-    note = {"text": "mine", "creation_info": kit.new("CreationInfo", author="me")}
-    first.comments.append(kit.new("Comment", **note))
-    marked = (first, first.picks[0]) if kind == "obspy" else ()
-    for obj in marked:
+    first.comments.append(Comment(text="mine", creation_info=CreationInfo(author="me")))
+    for obj in (first, first.picks[0]):
         obj.extra = AttribDict(mine={"value": "1", "namespace": "http://my.own"})
     before = copy.deepcopy(given)
-    events = detect.associate(detections, given)
+    events = detect.associate(detections, given).catalog
     assert events.description == "a swarm" and len(events.events) > 8
     assert events.events[:8] == given.events and given == before
     copied = events.events[0]
-    for obj in (copied, copied.picks[0])[: len(marked)]:
+    for obj in (copied, copied.picks[0]):
         assert obj.extra.mine.value == "1"
     # One event is a catalog too.
     like = detections[detections["event_id"] == first.resource_id.id]
-    events = detect.associate(like, first)
+    events = detect.associate(like, first).catalog
     assert type(events) is type(given) and events.events[0] == first
 
 

@@ -2,18 +2,7 @@
 title: "Pickers"
 ---
 
-```{python}
-#| echo: false
-# Build plumbing: the plotting helpers (docs/benchmarks/_plots.py), found
-# from the page's directory.
-import sys
-from pathlib import Path
-
-here = Path.cwd().resolve()
-top = next(p for p in (here, *here.parents) if (p / "docs/benchmarks/_plots.py").exists())
-sys.path.insert(0, str(top / "docs" / "benchmarks"))
-import _plots as bp
-```
+{{< include _setup.qmd >}}
 
 `seis.pick` against ObsPy 1.5.2 and FilterPicker 1.1.0 on hour-long traces at 100 Hz with an onset every ten minutes (three traces per station for AR-AIC). seis takes all traces in one call; the originals loop over them. The time is that of the picking, without the tables that seis makes of the picks.
 

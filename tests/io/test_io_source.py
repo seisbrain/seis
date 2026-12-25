@@ -36,20 +36,20 @@ def _sources(tmp_path: Path, data: bytes):
 
 
 def test_every_kind_of_source_reads_the_same(tmp_path):
-    want = sio.read_stations(text=CSV)
+    want = sio.read_stations(text=CSV, file_format="csv")
     assert want["station"][0] == "ÄB"
     for source in _sources(tmp_path, CSV.encode()):
-        pd.testing.assert_frame_equal(sio.read_stations(source), want)
-    pd.testing.assert_frame_equal(sio.read_stations(io.StringIO(CSV)), want)
+        pd.testing.assert_frame_equal(sio.read_stations(source, "csv"), want)
+    pd.testing.assert_frame_equal(sio.read_stations(io.StringIO(CSV), "csv"), want)
 
 
 @pytest.mark.parametrize("compression", COMPRESSIONS)
 def test_compressed_content_is_recognized_whatever_its_name(tmp_path, compression):
     data = _source.compress(CSV.encode(), compression)
     assert _source.compression_of(data) == compression
-    want = sio.read_stations(text=CSV)
+    want = sio.read_stations(text=CSV, file_format="csv")
     for source in _sources(tmp_path, data):
-        pd.testing.assert_frame_equal(sio.read_stations(source), want)
+        pd.testing.assert_frame_equal(sio.read_stations(source, "csv"), want)
 
 
 @pytest.mark.parametrize("compression", COMPRESSIONS)
@@ -79,13 +79,13 @@ def test_decoding_is_one_rule(raw, text, tmp_path):
 
 
 def test_line_endings_and_bom_read_the_same():
-    want = sio.read_stations(text=CSV)
+    want = sio.read_stations(text=CSV, file_format="csv")
     for raw in (
         CSV.replace("\n", "\r\n").encode(),
         CSV.replace("\n", "\r").encode(),
         b"\xef\xbb\xbf" + CSV.encode(),
     ):
-        pd.testing.assert_frame_equal(sio.read_stations(raw), want)
+        pd.testing.assert_frame_equal(sio.read_stations(raw, "csv"), want)
 
 
 def test_decoding_ignores_the_locale(tmp_path):

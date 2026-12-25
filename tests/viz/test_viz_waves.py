@@ -12,10 +12,9 @@ from matplotlib.colors import to_rgba
 from matplotlib.dates import date2num
 
 import seis
-from seis import core, examples, pick, surface, viz
+from seis import LayeredModel, core, examples, pick, surface, viz
 from seis import warnings as sw
 from seis import waveform as wf
-from seis.core import velocity
 from seis.locate import hypoinverse
 
 START = np.datetime64("2024-01-01T00:00:00", "ns")
@@ -271,7 +270,7 @@ def test_picks_of_a_picker():
 def test_picks_of_a_catalog():
     """A pick without a phase has that of its arrival."""
     data = examples.make_synthetic(n_events=1, n_stations=5)
-    located = hypoinverse.locate(data.catalog, data.inventory, data.model)
+    located = hypoinverse.locate(data.catalog, data.inventory, data.model).catalog
     tables = core.to_tables(located)
     one = tables.picks[tables.picks["phase_hint"] == "S"].iloc[0]
     record = seis.Patch(
@@ -342,8 +341,8 @@ def test_measured_curves():
 
 def test_what_seis_computes():
     """The table of a function of `seis.surface`, and labels that do not touch."""
-    model = velocity.layered_model(
-        [0.0, 2000.0], [4500.0, 5800.0], [2500.0, 3400.0], density=[2400.0, 2700.0]
+    model = LayeredModel(
+        depth_min=[0, 2000], vp=[4500, 5800], vs=[2500, 3400], density=[2400, 2700]
     )
     table = surface.dispersion(model, np.geomspace(1.0, 60.0, 30), n_modes=2)
     ax = viz.dispersion(table)

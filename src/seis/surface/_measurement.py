@@ -501,7 +501,7 @@ def reference(layers, derivatives) -> SimpleNamespace:
     velocities are wrong as `MODEL_ERROR` has it. ``derivatives`` are the rows of
     `seis.surface.sensitivity()` for them.
     """
-    top, vs = layers["depth"].to_numpy(), layers["vs"].to_numpy()
+    top, vs = layers["depth_min"].to_numpy(), layers["vs"].to_numpy()
     top = top - top[0]
     by_layer = derivatives["dvelocity_dvs"].to_numpy().reshape(-1, len(top))
     velocity = derivatives["velocity"].to_numpy()[:: len(top)]

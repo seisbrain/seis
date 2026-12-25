@@ -3,15 +3,13 @@ Event collection, weight codes and result rows shared by
 `seis.locate.hypoinverse` and the reference wrapper
 `seis.test.reference.hypoinverse`, so that both read a catalog and write
 their results the same way. Both work on the shared event tables
-(`seis.core.tables`), so ObsPy and pydantic catalogs and
-event tables are all accepted.
+(`seis.core.tables`), so ObsPy catalogs and event tables are both accepted.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import TypedDict
 
 import numpy as np
 import pandas as pd
@@ -124,28 +122,6 @@ def crust_model(
     return _hyp.CrustModel._below_sea_level(velocity, depth)
 
 
-class Arrays(TypedDict):
-    """The station and pick keywords of the binding's ``locate``."""
-
-    station_latitude: np.ndarray
-    station_longitude: np.ndarray
-    station_elevation: np.ndarray
-    event_offsets: np.ndarray
-    pick_station: np.ndarray
-    pick_phase: np.ndarray
-    pick_time: np.ndarray
-    pick_weight_code: np.ndarray
-
-
-class Trials(TypedDict):
-    """The trial keywords of the binding's ``locate``."""
-
-    trial_latitude: np.ndarray
-    trial_longitude: np.ndarray
-    trial_model_depth: np.ndarray
-    trial_origin_time: np.ndarray
-
-
 @dataclass
 class Inputs:
     """
@@ -179,7 +155,7 @@ class Inputs:
     stations: pd.DataFrame
     known: pd.DataFrame
 
-    def arrays(self) -> Arrays:
+    def arrays(self) -> dict[str, np.ndarray]:
         """Station and pick arrays for the binding's ``locate``."""
         st, pk = self.stations, self.picks
         return {
@@ -193,7 +169,7 @@ class Inputs:
             "pick_weight_code": pk["code"].to_numpy(dtype=np.int64),
         }
 
-    def trials(self) -> Trials:
+    def trials(self) -> dict[str, np.ndarray]:
         """Trial arrays for the binding's ``locate``."""
         ev = self.events
         return {
@@ -332,13 +308,12 @@ def collect(
     (`seis.core.select.located_picks()`) with a time, on channels with
     coordinates and without an infinite or negative time uncertainty, the
     first of each event, station and phase is used
-    (`seis.core.select.first_picks()`); warnings name the others. Its weight
-    code is that of its uncertainty as one standard deviation. Each event's
-    picks are ordered as the phase cards of a
-    Hypoinverse phase file: one card per channel, in the order the channels
-    first appear among the event's picks, with its P before its S. With
-    ``start_from="catalog"`` the trial is the reference origin's epicenter,
-    depth and time (see `_trials()`); otherwise nothing is given and
+    (`seis.core.select.first_picks()`). Its weight code is that of its
+    uncertainty as one standard deviation. Each event's picks are ordered as
+    the phase cards of a Hypoinverse phase file: one card per channel, in the
+    order the channels first appear among the event's picks, with its P before
+    its S. With ``start_from="catalog"`` the trial is the reference origin's
+    epicenter, depth and time (see `_trials()`); otherwise nothing is given and
     Hypoinverse's own rule applies.
     """
     tables = T.given_tables(catalog)
@@ -430,22 +405,6 @@ def trial_model_depths(inputs: Inputs, p_model, *, fix_depth=None, **settings) -
     with np.errstate(invalid="ignore"):
         # (1 mm, as the datum and the sum with it round)
         inputs.events["model_depth"] = np.where(z <= top + 1e-3, above, z)
-
-
-#: Columns of the readings given to `results()`.
-READING_COLUMNS = (
-    "event",  # row of Inputs.events (a located one)
-    "pick_id",
-    "network",
-    "station",
-    "phase",
-    "residual",  # s; NaN when not known
-    "weight",
-    "distance",  # m
-    "azimuth",  # degrees clockwise from north
-    "takeoff",  # degrees from the downward vertical
-    "delay",  # s, the station delay; the arrival's time_correction where not 0
-)
 
 
 def _comments(s: dict, k: int) -> tuple[str, ...]:
@@ -548,13 +507,18 @@ def results(
     pick_rows=None,
 ) -> dict[str, pd.DataFrame]:
     """
-    New ``origins`` and ``arrivals`` rows (`seis.core.tables.new_rows()`)
-    of the ``solutions`` (a column for each value of an event) and their
-    ``readings`` (`READING_COLUMNS`): each origin (depth in m below
-    sea level, depth and horizontal uncertainties in m; depth type
-    ``"operator assigned"`` where ``held_depth`` (one bool per solution),
-    else ``"from location"``; no uncertainty for a parameter Hypoinverse
-    did not solve for, `UNSOLVED_ERROR`)
+    New ``origins`` and ``arrivals`` rows (`seis.core.tables.new_rows()`) of
+    the ``solutions`` (a column for each value of an event) and their
+    ``readings`` (columns ``event`` (the row of ``inputs.events``),
+    ``pick_id``, ``network``, ``station``, ``phase``, ``residual`` (s; NaN
+    when not known), ``weight``, ``distance`` (m), ``azimuth`` (degrees
+    clockwise from north), ``takeoff`` (degrees from the downward vertical)
+    and ``delay`` (s, of the station; the arrival's ``time_correction`` where
+    not 0)): each origin (depth in m below sea level, depth and horizontal
+    uncertainties in m; depth type ``"operator assigned"`` where
+    ``held_depth`` (one bool per solution), else ``"from location"``; no
+    uncertainty for a parameter Hypoinverse did not solve for,
+    `UNSOLVED_ERROR`)
     becomes its event's preferred origin, with arrivals linked to the
     picks (residual, weight, distance in degrees, azimuth, takeoff angle
     and the station delay as ``time_correction``, none where 0), quality
@@ -646,21 +610,3 @@ def results(
         time_correction=np.where(delay != 0.0, delay, np.nan),
     )
     return {"origins": origins, "arrivals": arrivals}
-
-
-__all__ = [
-    "NSLC",
-    "READING_COLUMNS",
-    "REMARKS",
-    "Inputs",
-    "check_delays",
-    "check_start",
-    "check_thresholds",
-    "collect",
-    "crust_model",
-    "quality_columns",
-    "results",
-    "trial_datums",
-    "trial_model_depths",
-    "weight_codes",
-]

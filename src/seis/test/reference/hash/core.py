@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import os
 from collections.abc import Iterable, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from typing import Any, cast
 
 import numpy as np
@@ -19,7 +19,6 @@ from seis.core.stations import StationsLike
 from seis.exceptions import ProgramError
 from seis.source.hash import SETTINGS
 from seis.source.hash._catalog import (
-    SOLUTION_COLUMNS,
     Inputs,
     check_sp_ratios,
     collect,
@@ -252,7 +251,7 @@ def focal_mechanisms(
         ok = [m.quality not in ("E", "F") and m.strike < 999 for m in mechs]
         good = pd.DataFrame(
             [asdict(m) for m, keep in zip(mechs, ok, strict=True) if keep],
-            columns=["index", *SOLUTION_COLUMNS[1:]],
+            columns=[f.name for f in fields(Mechanism)],
         ).rename(columns={"index": "event"})
         results["focal_mechanisms"] = mechanism_rows(inputs, good)
         ids = inputs.events["event_id"].to_numpy(dtype=object)

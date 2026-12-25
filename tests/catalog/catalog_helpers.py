@@ -149,11 +149,6 @@ def located(offsets, latitude=46.0, longitude=7.4, depth=5000.0, **columns):
     )
 
 
-def have_python(variable: str) -> bool:
-    """Whether the environment variable names a file."""
-    return Path(os.environ.get(variable, "")).is_file()
-
-
 #: SeismoStats is AGPL-3, so it runs in a process of its own.
 _SEISMOSTATS = """
 import json, sys, warnings

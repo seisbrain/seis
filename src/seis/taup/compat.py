@@ -402,7 +402,8 @@ class TauPyModel:
     model : str, default "iasp91"
         A bundled model (``iasp91``, ``ak135``, ``prem``) or the path of a
         TauP ``.nd`` or ``.tvel`` file (ObsPy's built ``.npz`` models are
-        not read: give the file they were built from).
+        not read: give the file they were built from), or any other model that
+        `seis.taup.travel_times()` takes.
     verbose : bool, default False
         Not used (as in ObsPy's travel times).
     planet_flattening : float, default 0.0

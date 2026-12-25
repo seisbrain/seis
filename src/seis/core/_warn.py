@@ -6,7 +6,7 @@ import warnings
 from collections.abc import Iterable
 from pathlib import Path
 
-from seis.warnings import EventSkippedWarning, PoorFitWarning
+from seis.warnings import AdjustedWarning, EventSkippedWarning, PoorFitWarning
 
 #: The seis package directory, whose frames warnings skip.
 _PACKAGE = str(Path(__file__).resolve().parents[1])
@@ -72,6 +72,18 @@ def skip_events(what: str, events: Iterable) -> None:
     """One `EventSkippedWarning` about the ``events`` (ids) that are left out,
     ``what`` they are (e.g. ``"without a magnitude"``), unless there are none."""
     warn_events(EventSkippedWarning, f"{what} left out", events)
+
+
+def not_allowed(noted: Iterable[tuple[str, str, str | None]]) -> None:
+    """One `AdjustedWarning` about the values that a file's format does not allow,
+    ``(name, value, of)`` each: what it is, its text, and what has it if that is
+    known, unless there are none."""
+    warn_events(
+        AdjustedWarning,
+        "are not what the file format allows and are read as missing",
+        [f"{name} {v!r}" + (f" of {of}" if of else "") for name, v, of in noted],
+        noun="value(s)",
+    )
 
 
 def if_none(data, what: str, category: type[Warning] = EventSkippedWarning) -> None:

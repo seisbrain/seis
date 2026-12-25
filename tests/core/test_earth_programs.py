@@ -15,11 +15,19 @@ import seis.associate.octo as octo
 import seis.associate.real as real
 import seis.source.hash as hash
 import seis.source.isola as isola
-from seis import GradientModel, GridModel, LayeredModel, SectionModel, examples
+from seis import (
+    GradientModel,
+    GridModel,
+    LayeredModel,
+    SectionModel,
+    examples,
+    surface,
+    taup,
+)
 from seis.core import earth
 
 FRAME = "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
-#: The numbers of three layers, points or depths of nodes.
+#: The numbers of three layers, or depths of nodes.
 MATERIAL = {
     "vp": [5000.0, 6000.0, 8000.0],
     "vs": [2900.0, 3500.0, 4600.0],
@@ -62,16 +70,28 @@ def run_isola(model):
 
 #: Every program that takes the models by itself: how it is run with one. The others
 #: still take their models as they were, and only `earth.model_for()` is asked.
-RUNS = {"HASH": run_hash, "ISOLA": run_isola, "Octo": run_octo, "REAL": run_real}
+RUNS = {
+    "HASH": run_hash,
+    "ISOLA": run_isola,
+    "Octo": run_octo,
+    "REAL": run_real,
+    "TauP": lambda m: taup.travel_time_table(m, distance_max=5e3, depth_max=5e3),
+    "seis.surface": lambda model: surface.dispersion(model, [10.0]),
+}
 
 
 def made(kind: type, names, fluid: int | None = None):
-    """A model with the numbers ``names``, whose layer or point ``fluid`` is one."""
+    """A model with the numbers ``names``, whose layer ``fluid`` is one."""
     material = {n: np.array(MATERIAL[n]) for n in names}
     if fluid is not None:
         material["vs"][fluid] = 0.0
-    if kind is GradientModel:  # (down to the centre, for TauP)
-        return GradientModel(depth=[0.0, 3000e3, 6371e3], **material)
+    if kind is GradientModel:
+        # (with a boundary around each layer, and down to the centre, for TauP)
+        depth = np.repeat([0.0, 3000e3, 5000e3, 6371e3], 2)[1:-1]
+        ramps = np.tile([1.0, 1.1], 3)
+        return GradientModel(
+            depth=depth, **{n: ramps * np.repeat(v, 2) for n, v in material.items()}
+        )
     if kind is GridModel:
         cells = {n: np.broadcast_to(v, (2, 2, 3)) for n, v in material.items()}
         nodes = 1000.0 * np.arange(3)
@@ -93,9 +113,10 @@ def refusal(program: str, kind: type, names, fluid: int | None) -> str | None:
     if missing := set(takes.needs) - set(names):
         words = [n for n in MATERIAL if n in missing]
         listed = ", ".join(words[:-1]) + " and " * (len(words) > 1) + words[-1]
-        return rf"{program} needs {listed}, which this model doesn't have: give \w+"
-    if fluid is not None and fluid >= {"no": 0, "on top": 1, "yes": 9}[takes.fluid]:
-        return rf"{program} takes (no fluid|a fluid only on top), and this .+: \w+"
+        return rf"{program} needs {listed}, which this model doesn't have: add \w+"
+    allowed = {"no": [], "on top": [0], "not on top": [1], "yes": [0, 1]}
+    if fluid is not None and fluid not in allowed[takes.fluid]:
+        return rf"{program} takes (no|a) fluid.*, and this model has one.*: \w+"
     return None
 
 
@@ -131,14 +152,13 @@ def test_it_runs_or_says_why_not(program):
         (
             "hspec96",
             made(LayeredModel, ["vp", "vs", "density"]),
-            "hspec96 needs qp and qs, which this model doesn't have: give "
-            "model.replace(qp=..., qs=...)",
+            "hspec96 needs qp and qs, which this model doesn't have: add them",
         ),
         (
             "Hypoinverse",
             made(LayeredModel, ["vp"]),
-            "Hypoinverse needs vs, which this model doesn't have: give "
-            "model.replace(vs=...) or vp_vs_ratio",
+            "Hypoinverse needs vs, which this model doesn't have: add it, or give "
+            "vp_vs_ratio",
         ),
         (
             "HASH",
@@ -155,8 +175,8 @@ def test_it_runs_or_says_why_not(program):
         (
             "SPECFEM2D",
             made(SectionModel, ["vp"]),
-            "SPECFEM2D needs vs and density, which this model doesn't have: give its "
-            "layers and bodies vs and density",
+            "SPECFEM2D needs vs and density, which this model doesn't have: add them "
+            "to its layers and bodies",
         ),
         (
             "NonLinLoc",
@@ -181,6 +201,12 @@ def test_it_runs_or_says_why_not(program):
             made(LayeredModel, MATERIAL, 1),
             "seis.surface takes a fluid only on top, and this model has one deeper "
             "(vs is 0): end it above the fluid",
+        ),
+        (
+            "TauP",
+            made(LayeredModel, ["vp", "vs"], 0),
+            "TauP takes no fluid on top, and this model has one (vs is 0): begin it "
+            "below the fluid",
         ),
     ],
 )

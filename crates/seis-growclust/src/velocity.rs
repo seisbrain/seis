@@ -6,7 +6,7 @@ use rayon::prelude::*;
 use seis_check::{check_size, finite, require, require_len};
 use seis_core::units::in_m;
 
-use crate::config::{Config, VzModelType, grid_count};
+use crate::config::{Config, grid_count};
 use crate::error::{GrowClustError, Result};
 use seis_core::ray::fan::{BranchPoint, branch, crossings, lerp, lerp2, nearest_pair, shoot};
 
@@ -78,11 +78,11 @@ impl Phase {
     }
 }
 
-/// A 1-D velocity model as three columns (first column depth or radius in
-/// km, Vp and Vs in km/s; Vs = 0 means Vp / vpvs_factor).
+/// A 1-D velocity model as three columns (first column depth in km,
+/// Vp and Vs in km/s; Vs = 0 means Vp / vpvs_factor).
 #[derive(Clone, Copy, Debug)]
 pub struct VelocityModel<'a> {
-    /// Depth (or radius) of each point (km).
+    /// Depth of each point (km).
     pub depth: ArrayView1<'a, f64>,
     /// P velocity (km/s).
     pub vp: ArrayView1<'a, f64>,
@@ -166,7 +166,6 @@ pub fn interpolate_model(
     vpvs: f64,
     dz: f64,
     zmax_min: f64,
-    kind: VzModelType,
 ) -> Result<FineModel> {
     let n = model.depth.len();
     if n == 0 {
@@ -190,10 +189,6 @@ pub fn interpolate_model(
         if !z.is_finite() || !vp.is_finite() || !vs.is_finite() {
             return Err(GrowClustError::input("velocity model", i, "must be finite"));
         }
-        let z = match kind {
-            VzModelType::Depth => z,
-            VzModelType::Radius => EARTH_RADIUS_KM - z,
-        };
         if z >= EARTH_RADIUS_KM {
             return Err(GrowClustError::input(
                 "velocity model",
@@ -353,8 +348,8 @@ impl TravelTimeTable {
                 GrowClustError::param(name, "table needs 2 or more nodes and not too many")
             })
         };
-        let ndep = axis("tt_dep0, tt_dep1, tt_ddep", dep)?;
-        let ndel = axis("tt_del0, tt_del1, tt_ddel", del)?;
+        let ndep = axis("tt_dep1, tt_ddep", dep)?;
+        let ndel = axis("tt_del1, tt_ddel", del)?;
         if ndep.saturating_mul(N_RAYS + 1) > MAX_RAY_DEPTH_NODES
             || ndel.saturating_mul(ndep) > MAX_TABLE_NODES
         {
@@ -653,11 +648,6 @@ impl<'a> TableLookup<'a> {
         }
     }
 
-    /// The table.
-    pub(crate) fn table(&self) -> &'a TravelTimeTable {
-        self.table
-    }
-
     /// [`TravelTimeTable::travel_time`].
     #[inline(always)]
     pub(crate) fn travel_time(&self, del: f64, depth: f64) -> Option<f64> {
@@ -707,7 +697,6 @@ impl TravelTimeTables {
             config.effective_vpvs(),
             config.tt_ddep,
             config.tt_dep1,
-            config.vzmodel_type,
         )?;
         Self::from_fine(fine, config)
     }
@@ -769,7 +758,6 @@ mod tests {
             1.732,
             1.0,
             10.0,
-            VzModelType::Depth,
         )
         .unwrap()
     }
@@ -802,28 +790,11 @@ mod tests {
             VelocityModel::from_slices(&[-5.0, -3.0], &[3.0, 3.0], &vs),
         ];
         for m in bad {
-            assert!(interpolate_model(&m, 1.73, 1.0, -4.0, VzModelType::Depth).is_err());
+            assert!(interpolate_model(&m, 1.73, 1.0, -4.0).is_err());
         }
         let ok = VelocityModel::from_slices(&[0.0, 1.0], &[3.0, 3.0], &vs);
-        assert!(interpolate_model(&ok, 1.73, 0.0, 10.0, VzModelType::Depth).is_err());
-        assert!(interpolate_model(&ok, 1.73, 1e-9, 10.0, VzModelType::Depth).is_err());
-    }
-
-    #[test]
-    fn radius_models_are_converted_to_depth() {
-        let r = [6371.0, 6361.0];
-        let vp = [5.0, 6.0];
-        let vs = [0.0, 0.0];
-        let f = interpolate_model(
-            &VelocityModel::from_slices(&r, &vp, &vs),
-            1.73,
-            5.0,
-            10.0,
-            VzModelType::Radius,
-        )
-        .unwrap();
-        assert_eq!(f.depth, vec![0.0, 5.0, 10.0]);
-        assert_eq!(f.vp, vec![5.0, 5.5, 6.0]);
+        assert!(interpolate_model(&ok, 1.73, 0.0, 10.0).is_err());
+        assert!(interpolate_model(&ok, 1.73, 1e-9, 10.0).is_err());
     }
 
     fn halfspace_tables(v: f64) -> TravelTimeTable {
@@ -1071,7 +1042,7 @@ mod tests {
             vp: huge,
             vs: huge,
         };
-        let e = interpolate_model(&big, 1.73, 1.0, 10.0, VzModelType::Depth).unwrap_err();
+        let e = interpolate_model(&big, 1.73, 1.0, 10.0).unwrap_err();
         assert!(e.to_string().contains("must be at most"), "{e}");
         let fine = model(&[0.0, 30.0], &[6.0, 6.0]);
         let grid = |f: &FineModel, p: f64, dep: (f64, f64, f64), del: (f64, f64, f64)| {
@@ -1114,7 +1085,7 @@ mod tests {
             vp: ndarray::aview1(&[5.0, 6.0]),
             vs: ndarray::aview1(&[3.0, 3.5]),
         };
-        let deep = interpolate_model(&model, 1.73, tiny.2, 40.0, VzModelType::Depth).unwrap();
+        let deep = interpolate_model(&model, 1.73, tiny.2, 40.0).unwrap();
         let err = grid(&deep, 0.0, tiny, (0.0, 1.0, 1.0))
             .unwrap_err()
             .to_string();

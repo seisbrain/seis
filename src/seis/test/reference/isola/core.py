@@ -1,8 +1,7 @@
 """Run ISOLA's ``isola_nocova``, ``isola_gr_xyz`` and ``isola_elemse``.
 
-The run files are written here, not with the port's writers
-(`seis.source.isola.io`), so that a mistake in those cannot reach both sides
-of a comparison; ISOLA's results are read with the port's readers.
+The run files are written here; ISOLA's results are read with the port's
+readers (`seis.source.isola.io`).
 """
 
 from __future__ import annotations

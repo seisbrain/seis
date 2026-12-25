@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import os
 from collections.abc import Mapping
+from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -51,13 +52,9 @@ docstring says what each one does.
 """
 
 #: The settings of the travel-time tables, which a run with grids has not.
-_TABLE_SETTINGS = (
-    *(k for k in SETTINGS if k.startswith("tt_")),
-    "rayparam_min",
-    "vpvs_factor",
-)
+_TABLE_SETTINGS = (*_TABLE, "rayparam_min")
 #: The settings of GrowClust3D, for a run with grids alone.
-_GRID_SETTINGS = ("maxlink", "nbeststa", "torgdifmax", "shallowmode")
+_GRID_SETTINGS = ("maxlink", "nbeststa", "torgdifmax")
 
 #: What to do with a 3D velocity model, which the relocation does not take.
 THREE_D_ALTERNATIVE = (
@@ -66,6 +63,13 @@ THREE_D_ALTERNATIVE = (
     "limits them to the stations the differential times use), then relocate with "
     "grids=grids and no velocity_model"
 )
+
+
+class Relocation(NamedTuple):
+    """What `relocate()` finds."""
+
+    #: The catalog, of the kind given, with the new origins.
+    catalog: Any
 
 
 @takes_settings(SETTINGS)
@@ -83,7 +87,7 @@ def relocate(
     n_bootstrap: int = 0,
     seed: int = 0,
     settings: Mapping | None = None,
-):
+) -> Relocation:
     """
     Relocate the events of a catalog relative to each other.
 
@@ -153,25 +157,19 @@ def relocate(
           which gives outliers little weight.
         - ``samp_type``, default 2: What the bootstrap draws from: 1 for the times
           of each pair, 2 for all times.
-        - ``tt_dep0``, default 0: First depth (m below the datum) of the travel-time
-          table. Like the other ``tt_`` settings, ``rayparam_min`` and
-          ``vpvs_factor``, for a ``velocity_model``.
-        - ``tt_dep1``, default None: Last depth (m below the datum) of the table;
-          None: as deep as the events need.
+        - ``tt_dep1``, default None: Last depth (m below the datum) of the
+          travel-time table; None: as deep as the events need. Like the other
+          ``tt_`` settings and ``rayparam_min``, for a ``velocity_model``.
         - ``tt_ddep``, default None: Spacing (m) of the depths of the table, and of
           the points at which the model is sampled; None: 500, or a fiftieth of the
           width of a network under 25 km, at least 20.
-        - ``tt_del0``, default 0: First distance (m) of the table.
         - ``tt_del1``, default None: Last distance (m) of the table; None: as far as
           the stations need.
         - ``tt_ddel``, default None: Spacing (m) of the distances of the table;
           None: 1000, or a 25th of the width of a network under 25 km, at least 40.
         - ``rayparam_min``, default 0: Smallest ray parameter (s/m) of a downgoing P
-          ray, to leave out head waves of deep layers; below 0 GrowClust's own two
-          for P and S.
-        - ``vpvs_factor``, default 1.732: ``rayparam_min`` for S is this times that
-          for P. Not the Vp/Vs of your model, and without effect while
-          ``rayparam_min`` is 0.
+          ray, to leave out head waves of deep layers; that of an S ray is 1.732
+          times as large. Below 0: GrowClust's own two for P and S.
         - ``maxlink``, default 12: With ``grids``: most pairs of events that
           relocate two clusters (10 with a ``velocity_model``).
         - ``nbeststa``, default 24: With ``grids``: a pair is ranked by the mean of
@@ -179,13 +177,10 @@ def relocate(
           fewer, zeros fill up.
         - ``torgdifmax``, default 10: With ``grids``: largest origin-time shift (s)
           of a merge.
-        - ``shallowmode``, default "flat": With ``grids``: travel times above the
-          top of a grid, ``"flat"`` (those at the top), ``"reflect"``, ``"linear"``
-          or ``"throw"`` (an error).
 
     Returns
     -------
-    Catalog or EventTables
+    catalog : Catalog or EventTables
         The catalog, of the kind given. Each relocated event has a new
         preferred origin with the ``cluster``, its ``cluster_size``, the
         differential times used (``n_dt_p``, ``n_dt_s``), the RMS residual
@@ -200,11 +195,11 @@ def relocate(
     from seis import examples, locate
 
     ex = examples.load()
-    located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+    located = hypo.locate(ex.catalog, ex.inventory, ex.model).catalog
     dt = locate.catalog_differential_times(located)
     relocated = grow.relocate(
         located, ex.inventory, ex.model, differential_times=dt, fill_cc=1.0
-    )
+    ).catalog
     ```
 
     More in the [GrowClust guide](../user-guide/growclust.qmd).
@@ -259,7 +254,7 @@ def relocate(
         ],
     )
     results["arrivals"] = carried_arrivals(tables, origins, channels, PROGRAM)
-    return T.output_results(catalog, tables, results)
+    return Relocation(T.output_results(catalog, tables, results))
 
 
 def _relocate_1d(
@@ -293,12 +288,11 @@ def _relocate_1d(
         k: v for k, v in params.items() if k not in _TABLE or v is not None
     }
     share = spacing / WIDEST
-    for step, first, last, usual in (
-        ("tt_ddep", "tt_dep0", "tt_dep1", 500.0),
-        ("tt_ddel", "tt_del0", "tt_del1", 1000.0),
+    for step, last, usual in (
+        ("tt_ddep", "tt_dep1", 500.0),
+        ("tt_ddel", "tt_del1", 1000.0),
     ):
-        span = params[last] - params.get(first, SETTINGS[first])
-        params.setdefault(step, _table_step(usual * share, usual, span))
+        params.setdefault(step, _table_step(usual * share, usual, params[last]))
     depth, vp, vs = model_nodes(model, deepest, datum)
     out = _growclust.relocate(
         **arrays,

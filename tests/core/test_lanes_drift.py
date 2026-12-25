@@ -299,7 +299,9 @@ class TestSource:
     def test_local_magnitudes(self, events):
         inventory, pairs = events
         want, found = (
-            source.local_magnitudes(catalog, inventory, source.wood_anderson(spool))[0]
+            source.local_magnitudes(
+                catalog, inventory, source.wood_anderson(spool)
+            ).catalog[0]
             for spool, catalog in pairs
         )
         amplitudes = [

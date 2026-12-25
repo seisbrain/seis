@@ -13,9 +13,8 @@ use seis_nonlinloc::control::Control as Ctl;
 use seis_nonlinloc::hyp::{HypMeta, format_hyp, parse_hyp, value};
 use seis_nonlinloc::io::{read_scatter, read_time_grid};
 use seis_nonlinloc::{
-    EventLocation, Events, ModelGridType, ObsOptions, Observations, Projection, Solver, Station,
-    TimeGrid, TimeGridOptions, TravelTimeGrid, WaveType, grid2time, locate_events, parse_nlloc_obs,
-    vel2grid,
+    EventLocation, Events, ObsOptions, Observations, Projection, Solver, Station, TimeGrid,
+    TimeGridOptions, TravelTimeGrid, WaveType, grid2time, locate_events, parse_nlloc_obs, vel2grid,
 };
 
 const TRANS: &str = "AZIMUTHAL_EQUIDIST WGS-84 35.0 -118.0 0.0";
@@ -730,7 +729,7 @@ fn own_grids(r: &Reference, solver: Solver) -> Vec<TimeGrid> {
     };
     let mut out = Vec::new();
     for (ph, w) in [("P", WaveType::P), ("S", WaveType::S)] {
-        let m = vel2grid(&layers, &geo, w, ModelGridType::SlowLen).unwrap();
+        let m = vel2grid(&layers, &geo, w).unwrap();
         for g in grid2time(m.view(), &geo, ph, &stations, &opts).unwrap() {
             out.push(g.unwrap());
         }

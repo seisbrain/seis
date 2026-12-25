@@ -106,7 +106,6 @@ fn reads_every_kind_of_field() {
         name: name.into(),
         value: value.into(),
         of: Some(of.into()),
-        time: None,
     };
     assert_eq!(
         s.noted,
@@ -521,7 +520,8 @@ fn reads_and_writes_unusual_values() {
     let Column::Time(t) = col(&s, Cls::Origin, "time") else {
         panic!()
     };
-    assert_eq!(t, &[Cell::Text("2020-01-02T03:04:05.123456789Z".into())]);
+    let ns = 1_577_934_245_123_457_000;
+    assert_eq!(t, &[Cell::Val(Time { ns, precision: 6 })]);
     let Column::Bool(b) = col(&s, Cls::Origin, "epicenter_fixed") else {
         panic!()
     };
@@ -538,7 +538,7 @@ fn reads_and_writes_unusual_values() {
     assert_eq!(p[0], Cell::None);
     let out = write(&s).unwrap();
     assert!(
-        out.contains("<value>2020-01-02T03:04:05.123456789Z</value>"),
+        out.contains("<value>2020-01-02T03:04:05.123457Z</value>"),
         "{out}"
     );
     assert!(

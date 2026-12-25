@@ -10,8 +10,7 @@
 //! the event table and its station by the row of the station table. An
 //! index outside its table, a bad phase code or columns of different
 //! lengths are errors. Non-finite values are not: they fail only the event
-//! they belong to (see [`crate::relocate::EventStatus`] and
-//! [`crate::ph2dt::Ph2dtStatus`]). "No value" is NaN in value columns and
+//! they belong to (see [`crate::relocate::EventStatus`]). "No value" is NaN in value columns and
 //! [`NO_ROW`] in index columns.
 
 use ndarray::ArrayView1;

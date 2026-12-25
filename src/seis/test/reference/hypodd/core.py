@@ -464,8 +464,7 @@ def relocate(
     """
     Relocate a catalog with HypoDD.
 
-    The catalog (an ObsPy or pydantic Catalog, the latter
-    converted to ObsPy) is read from its objects as
+    The catalog (an ObsPy Catalog) is read from its objects as
     `seis.locate.hypodd.relocate()` reads it, but by code of its own: the
     events with a complete reference origin (preferred, else last), each
     station at its first channel, and the first P and S pick per event,
@@ -481,9 +480,8 @@ def relocate(
     cross-correlation differential times can be added with ``cross_dt``.
     Events are numbered by `seis.core._relative.event_numbers()`.
 
-    HypoDD is not bundled in seis wheels because its license does not allow
-    redistribution of modified code; build it locally with
-    ``SEIS_HYPODD=ON pip install seis --no-binary seis`` (see README).
+    HypoDD's license does not allow redistribution of modified code;
+    ``scripts/build_reference.sh`` downloads and builds it.
 
     Parameters
     ----------

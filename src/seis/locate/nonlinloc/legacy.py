@@ -2,8 +2,8 @@
 NonLinLoc with its errors, to compare results with the original's.
 
 `locate()` is `seis.locate.nonlinloc.locate()` with the original's counts of
-stations and their distances, its orientation of the confidence ellipsoid, its
-estimate of Vp/Vs and its largest probability
+stations and their distances, its orientation of the confidence ellipsoid and its
+estimate of Vp/Vs
 ([About NonLinLoc](../about/nonlinloc.qmd#differences-from-the-original)).
 """
 
@@ -17,6 +17,7 @@ import pandas as pd
 from seis._patch import Patch, Spool
 from seis.core._params import takes_settings
 from seis.core.stations import StationsLike
+from seis.locate._failed import Location
 from seis.locate.nonlinloc.core import _LOCATE_SETTINGS, _locate_catalog
 
 
@@ -36,7 +37,7 @@ def locate(
     model_uncertainty: Sequence[float] = (0.02, 0.05, 2.0),
     min_picks: int = 4,
     settings: Mapping | None = None,
-):
+) -> Location:
     """
     Locate the events of a catalog as NonLinLoc does, errors included.
 

@@ -3,7 +3,7 @@ ISOLA's own files: the station table (``allstat.dat``), the inversion
 settings (``inpinv.dat``), records (``<station>raw.dat``), the crustal model
 (``crustal.dat``) and ISOLA's results (``inv1.dat``, ``inv3.dat``, ``corr<nn>.dat``).
 Readers return the files as written, in seis's units (m, m/s, kg/m³,
-s, Hz) and QuakeML's moment-tensor order; writers take them.
+s, Hz) and QuakeML's moment-tensor order.
 
 Records hold the components north, east and vertical (up), in this order
 (ISOLA's NS, EW, Z).
@@ -11,14 +11,10 @@ Records hold the components north, east and vertical (up), in this order
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from typing import Any
-
 import numpy as np
 import pandas as pd
 
-from seis.core._checks import positive
-from seis.io._source import source_text, write_text
+from seis.io._source import source_text
 
 MODES = {1: "full", 2: "deviatoric", 3: "double_couple", 4: "fixed"}
 """ISOLA's inversion modes (``inpinv.dat``) and seis's names."""
@@ -69,17 +65,8 @@ CORR_COLUMNS = (
 """The columns of `read_corr()`."""
 
 
-def _rows(table: pd.DataFrame) -> Iterable[Any]:
-    """The rows of ``table`` as named tuples."""
-    return table.itertuples(index=False)
-
-
 def _lines(path, text: str | None) -> list[str]:
     return source_text(path, text=text).splitlines()
-
-
-def _write_lines(path, lines: list[str]) -> None:
-    write_text(path, "\n".join(lines) + "\n")
 
 
 def _numbers(line: str, n: int, what: str) -> list[float]:
@@ -149,25 +136,6 @@ def read_allstat(path=None, *, text: str | None = None) -> pd.DataFrame:
     return out
 
 
-def write_allstat(table: pd.DataFrame, path) -> None:
-    """
-    Write ISOLA's station table (``allstat.dat``).
-
-    Parameters
-    ----------
-    table : pandas.DataFrame
-        The columns of `read_allstat()`.
-    path : str, os.PathLike or file object
-        The file: a path (written atomically) or a binary file object.
-    """
-    lines = [
-        f"{r.station} {int(bool(r.use))} {r.weight_n:g} {r.weight_e:g} {r.weight_z:g} "
-        f"{r.f1:9.4f} {r.f2:9.4f} {r.f3:9.4f} {r.f4:9.4f}"
-        for r in _rows(table)
-    ]
-    _write_lines(path, lines)
-
-
 def read_inpinv(path=None, *, text: str | None = None) -> dict:
     """
     Read ISOLA's inversion settings (``inpinv.dat``) as written.
@@ -217,68 +185,6 @@ def read_inpinv(path=None, *, text: str | None = None) -> dict:
     }
 
 
-def write_inpinv(settings: dict, path) -> None:
-    """
-    Write ISOLA's inversion settings (``inpinv.dat``).
-
-    Parameters
-    ----------
-    settings : dict
-        The keys of `read_inpinv()`: ``mode`` (ISOLA's code, `MODES`),
-        ``dt`` (the records' time step, s), ``n_sources`` (trial sources,
-        ``elemse01.dat`` ...), ``shift_first``, ``shift_step`` and
-        ``shift_last`` (samples), ``n_subevents``, ``band`` (``f1`` to
-        ``f4``, Hz; ISOLA reads the bands of ``allstat.dat``) and
-        ``data_variance`` (m²). ISOLA searches the time shifts
-        ``shift_first``, ``shift_first + shift_step`` and on up to
-        ``shift_last``, as `seis.source.isola.moment_tensors()` with these
-        times ``dt`` as ``time_shift_min``, ``time_shift_max`` and the setting
-        ``time_shift_step``.
-    path : str, os.PathLike or file object
-        The file: a path (written atomically) or a binary file object.
-    """
-    keys = (
-        "mode",
-        "dt",
-        "n_sources",
-        "shift_first",
-        "shift_step",
-        "shift_last",
-        "n_subevents",
-        "band",
-        "data_variance",
-    )
-    if missing := [k for k in keys if k not in settings]:
-        raise ValueError(f"settings needs {', '.join(missing)}")
-    mode, dt, n_sources, shift_first, shift_step, shift_last, n_subevents, band = (
-        settings[k] for k in keys[:-1]
-    )
-    if mode not in MODES:
-        raise ValueError(f"mode must be one of {tuple(MODES)}, not {mode!r}")
-    # ISOLA's comment lines (its example's "12 shifts" corrected to 13)
-    lines = [
-        "    mode of inversion: 1=full MT, 2=deviatoric MT (recommended), 3= DC MT, "
-        "4=known fixed DC MT",
-        str(mode),
-        "    time step of XXXRAW.DAT files (in sec)",
-        f"{dt:.10g}",
-        "    number of trial source positions (isourmax), max. 51",
-        str(n_sources),
-        "    trial time shifts (max. 100 shifts): from (>-3500), step, to (<3500)",
-        "    example: -10,5,50 means -10dt to 50dt, step = 5dt, i.e. 13 shifts",
-        f"{shift_first} {shift_step} {shift_last}",
-        "    number of subevents to be searched (isubmax), ",
-        str(n_subevents),
-        "    filter (f1,f2,f3,f4); flat band-pass between f2, f3",
-        "    cosine tapered between f1, f2 and between f3, f4",
-        " ".join(f"{f:g}" for f in band),
-        "    guess of data variance (important only for absolute value of the "
-        "parameter variance)",
-        f"{settings['data_variance']:.6e}",
-    ]
-    _write_lines(path, lines)
-
-
 def read_raw(path=None, *, text: str | None = None) -> pd.DataFrame:
     """
     Read an ISOLA record (``<station>raw.dat``) as written.
@@ -307,28 +213,6 @@ def read_raw(path=None, *, text: str | None = None) -> pd.DataFrame:
     ]
     return pd.DataFrame(
         np.array(rows, dtype=np.float64).reshape(-1, 4), columns=["time", "n", "e", "z"]
-    )
-
-
-def write_raw(data, path, *, sampling_rate: float) -> None:
-    """
-    Write an ISOLA record (``<station>raw.dat``).
-
-    Parameters
-    ----------
-    data : array_like of float
-        Shape (3, time): NS, EW and Z, sample 0 at the origin time.
-    path : str, os.PathLike or file object
-        The file: a path (written atomically) or a binary file object.
-    sampling_rate : float
-        Samples per second (Hz).
-    """
-    d = np.asarray(data, dtype=np.float64)
-    if d.ndim != 2 or d.shape[0] != 3:
-        raise ValueError(f"data must have shape (3, time), not {d.shape}")
-    t = np.arange(d.shape[1]) / positive("sampling_rate", sampling_rate)
-    _write_lines(
-        path, [" ".join(f"{v:14.6e}" for v in row) for row in np.column_stack([t, d.T])]
     )
 
 
@@ -376,37 +260,6 @@ def read_crustal(path=None, *, text: str | None = None) -> pd.DataFrame:
             "qs": v[:, 5],
         }
     )
-
-
-def write_crustal(
-    velocity_model: pd.DataFrame, path, *, title: str = "Crustal model"
-) -> None:
-    """
-    Write ISOLA's crustal model (``crustal.dat``).
-
-    Parameters
-    ----------
-    velocity_model : pandas.DataFrame
-        The columns of `read_crustal()`, in seis's units.
-    path : str, os.PathLike or file object
-        The file: a path (written atomically) or a binary file object.
-    title : str, default "Crustal model"
-        The title line.
-    """
-    lines = [
-        title,
-        "number of layers ",
-        f"{len(velocity_model):5d}",
-        "Parameters of the layers",
-        "depth of layer top(km)   Vp(km/s)    Vs(km/s)    Rho(g/cm**3)    Qp     Qs",
-    ]
-    lines += [
-        f"{r.depth_min / 1000:9.3f} {r.vp / 1000:20.3f} {r.vs / 1000:12.3f} "
-        f"{r.density / 1000:13.3f} {r.qp:14.1f} {r.qs:6.1f}"
-        for r in _rows(velocity_model)
-    ]
-    lines.append("*" * 73)
-    _write_lines(path, lines)
 
 
 def read_inv1(path=None, *, text: str | None = None) -> pd.DataFrame:
@@ -536,8 +389,4 @@ __all__ = [
     "read_inv1",
     "read_inv3",
     "read_raw",
-    "write_allstat",
-    "write_crustal",
-    "write_inpinv",
-    "write_raw",
 ]

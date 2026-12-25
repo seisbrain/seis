@@ -8,7 +8,6 @@ import inspect
 import itertools
 import pickle
 import re
-import typing
 import warnings
 
 import numpy as np
@@ -21,15 +20,16 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from obspy import UTCDateTime
 from obspy.core import event as ev
+from obspy.core.event import header
 from obspy.core.util import AttribDict
 from shared import as_kind
 
 import seis
 from seis.core import _objects, _obspy, select
-from seis.core import _pydantic as sc
 from seis.core import _schema as schema
 from seis.core import tables as T
-from seis.core._keys import PYDANTIC_SCHEMAS, id_string
+from seis.core._keys import id_string
+from seis.locate._failed import Location
 from seis.warnings import AdjustedWarning, DataSkippedWarning, EventSkippedWarning
 
 T0 = UTCDateTime("2024-05-01T12:00:00.123456789")
@@ -383,26 +383,23 @@ class TestSchema:
         df = schema.empty_table("picks")
         assert len(df) == 0 and list(df.columns) == list(schema.PICK_SCHEMA)
 
-    @pytest.mark.parametrize("module", PYDANTIC_SCHEMAS)
-    def test_enums_match_the_schemas(self, module):
-        # ENUMS is copied so that reading tables imports neither.
-        sc = pytest.importorskip(module)
-        literals = {
-            "polarity": sc.PickPolarity,
-            "onset": sc.PickOnset,
-            "evaluation_mode": sc.EvaluationMode,
-            "evaluation_status": sc.EvaluationStatus,
-            "event_type": sc.EventType,
-            "event_type_certainty": sc.EventTypeCertainty,
-            "event_description_type": sc.EventDescriptionType,
-            "origin_type": sc.OriginType,
-            "preferred_description": sc.OriginUncertaintyDescription,
-            "depth_type": sc.OriginDepthType,
-            "category": sc.AmplitudeCategory,
-            "unit": sc.AmplitudeUnit,
+    def test_enums_are_obspys(self):
+        names = {
+            "polarity": "PickPolarity",
+            "onset": "PickOnset",
+            "evaluation_mode": "EvaluationMode",
+            "evaluation_status": "EvaluationStatus",
+            "event_type": "EventType",
+            "event_type_certainty": "EventTypeCertainty",
+            "event_description_type": "EventDescriptionType",
+            "origin_type": "OriginType",
+            "preferred_description": "OriginUncertaintyDescription",
+            "depth_type": "OriginDepthType",
+            "category": "AmplitudeCategory",
+            "unit": "AmplitudeUnit",
         }
-        assert dict(schema.ENUMS) == {
-            column: typing.get_args(lit) for column, lit in literals.items()
+        assert {column: set(values) for column, values in schema.ENUMS.items()} == {
+            column: set(getattr(header, name)) for column, name in names.items()
         }
 
 
@@ -704,46 +701,8 @@ class TestColumns:
 
 
 class TestRoundTrip:
-    @pytest.mark.parametrize("output", ["pydantic", "obspy"])
-    def test_round_trip_every_column(self, full_tables, output):
-        obj = as_kind(full_tables, output)
-        back = T.to_tables(obj)
-        # Python datetimes hold microseconds; ObsPy outputs are ns-exact.
-        tolerance = 500 if output == "pydantic" else 0
-        times = [c for c, k in schema.PICK_SCHEMA.items() if k == "time"]
-        assert_tables_equal(full_tables, back, ignore=times)
-        for name in schema.TABLES:
-            for col, kind in schema.SCHEMAS[name].items():
-                if kind == "time":
-                    a = getattr(full_tables, name)[col].to_numpy()
-                    b = getattr(back, name)[col].to_numpy()
-                    assert np.all(np.abs((a - b).astype(np.int64)) <= tolerance)
-
-    def test_obspy_build_equals_pydantic_to_obspy(self, full_tables):
-        # (obsplus's to_obspy keeps seis's own fields as the pydantic
-        # comments that hold them, not in ``extra``: compared without them.)
-        tables = full_tables.as_dict()
-        for table, names in schema.OWN_FIELDS.items():
-            tables[table] = tables[table].assign(
-                **{
-                    n: "" if schema.SCHEMAS[table][n] == "str" else np.nan
-                    for n in names
-                    if n not in schema.AXIS_FIELDS
-                }
-            )
-        direct = T.to_catalog(tables)
-        via = T.to_pydantic(tables).to_obspy()
-        for a, b in zip(direct.events, via.events, strict=True):
-            assert a.picks == b.picks
-            assert a.origins == b.origins
-            assert a.focal_mechanisms == b.focal_mechanisms
-            assert a.magnitudes == b.magnitudes
-            assert a.amplitudes == b.amplitudes
-
-    def test_pydantic_output_validates(self, full_tables):
-        cat = T.to_pydantic(full_tables)
-        dumped = cat.model_dump()
-        assert sc.Catalog.model_validate(dumped).model_dump() == dumped
+    def test_round_trip_every_column(self, full_tables):
+        assert_tables_equal(full_tables, T.to_tables(T.to_catalog(full_tables)))
 
     def test_obspy_arrival_finds_pick(self, full_tables):
         cat = T.to_catalog(full_tables)
@@ -775,13 +734,11 @@ class TestRoundTrip:
     def test_example_catalog(self, example_catalog):
         t = T.to_tables(example_catalog)
         assert len(t.events) == 3 and len(t.magnitudes) == 3
-        back = T.to_tables(T.to_pydantic(t))
-        assert_tables_equal(t, back)
+        assert_tables_equal(t, T.to_tables(T.to_catalog(t)))
 
     def test_empty_catalog(self):
         t = T.to_tables(ev.Catalog())
         assert all(len(df) == 0 for df in t.as_dict().values())
-        assert len(T.to_pydantic(t).events) == 0
         assert len(T.to_catalog(t).events) == 0
 
     def test_missing_values(self):
@@ -1013,9 +970,11 @@ class TestMappingInput:
         # see it), not a frame
         assert T.EventTables.picks.name == "picks"
 
-    def test_bad_input(self):
+    def test_bad_input(self, full_tables):
         with pytest.raises(TypeError, match=r"^catalog: must be a path, .* got int$"):
             T.to_tables(42)
+        with pytest.raises(TypeError, match=r"got Location: give its \.catalog$"):
+            T.to_tables(Location(full_tables))
 
     def test_a_table_is_a_catalog(self, full_tables):
         """One of picks if it has a column ``station``, else one of events."""
@@ -1040,7 +999,6 @@ class TestMappingInput:
 class TestOutput:
     def test_object_kind(self, full, full_tables):
         assert T.object_kind(full) == "obspy"
-        assert T.object_kind(T.to_pydantic(full_tables)) == "pydantic"
         for tables in (full_tables, {}, full_tables.events, "events.xml"):
             assert T.object_kind(tables) == "tables"
 
@@ -1281,11 +1239,10 @@ class TestResults:
         )
         assert_tables_equal(out, full_tables)
 
-    @pytest.mark.parametrize("kind", ["pydantic", "obspy", "tables"])
-    def test_output_results_from_obspy(self, full, full_tables, kind):
+    def test_output_results_from_obspy(self, full, full_tables):
         results = _results(full_tables)
         out = T.output_results(full, full_tables, results)
-        t = T.to_tables(as_kind(out, kind))
+        t = T.to_tables(out)
         expected = T.attach(full_tables, results)
         ignore = {"creation_time", "time", "scaling_time", "reference"}
         assert_tables_equal(t, expected, ignore=ignore, by_event=True)
@@ -1302,22 +1259,7 @@ class TestResults:
         out = T.output_results(full_tables, full_tables, results)
         assert_tables_equal(out, T.attach(full_tables, results))
 
-    def test_output_results_pydantic_attach(self, full_tables):
-        source = T.to_pydantic(full_tables)
-        results = _results(full_tables)
-        out = T.output_results(source, full_tables, results)
-        assert out.events[0].picks[0] is source.events[0].picks[0]
-        assert len(source.events[0].origins) == 3 and len(out.events[0].origins) == 4
-        assert (
-            out.events[0].preferred_origin_id.id == results["origins"]["resource_id"][0]
-        )
-        # Events without results are shallow copies: their objects shared.
-        partial = {k: v.iloc[:1] for k, v in results.items() if k != "magnitudes"}
-        out = T.output_results(source, full_tables, partial)
-        assert out.events[1] is not source.events[1]
-        assert out.events[1].origins[0] is source.events[1].origins[0]
-
-    @pytest.mark.parametrize("kind", ["pydantic", "obspy", "tables"])
+    @pytest.mark.parametrize("kind", ["obspy", "tables"])
     def test_output_results_leaves_the_input(self, full_tables, kind):
         source = as_kind(T.to_catalog(full_tables), kind)
         before = copy.deepcopy(source)
@@ -1340,13 +1282,6 @@ class TestResults:
         out = T.output_results(event, t, results)
         assert isinstance(out, ev.Event) and len(out.origins) == 4
 
-    def test_output_results_of_pydantic_tables(self, full_tables):
-        """Event tables give tables, which convert to the other kinds."""
-        out = T.output_results(full_tables, full_tables, _results(full_tables))
-        assert isinstance(out, T.EventTables)
-        cat = T.to_pydantic(out)
-        assert isinstance(cat, sc.Catalog) and len(cat.events[0].origins) == 4
-
     def test_arrivals_need_origins(self, full, full_tables):
         arrivals = T.new_rows(
             "arrivals",
@@ -1362,7 +1297,7 @@ class TestResults:
         with pytest.raises(ValueError, match="must belong to new origins"):
             T.output_results(full, full_tables, results)
         # Built from tables, they join their origins.
-        out = T.to_pydantic(T.output_results(full_tables, full_tables, results))
+        out = T.to_catalog(T.output_results(full_tables, full_tables, results))
         assert len(out.events[0].origins[0].arrivals) == 4
 
 
@@ -1370,16 +1305,18 @@ class TestStreamIds:
     """Random streams come from an event's picks, never from resource ids."""
 
     @pytest.mark.parametrize(
-        "ns", [499, 500, 501, -499, -500, -501, -1500, 2500, 1_700_000_000_000_000_500]
+        ("ns", "us"),
+        [
+            *((499, 0), (500, 1), (501, 1), (-499, 0), (-500, 0), (-501, -1)),
+            *((-1500, -1), (2500, 3), (17 * 10**17 + 500, 17 * 10**14 + 1)),
+        ],
     )
-    def test_obspy_and_its_pydantic_copy_agree(self, ns):
-        """Pick times in ns (ObsPy) and in us (pydantic, rounded by
-        `to_pydantic`) give one stream, at and around half microseconds."""
-        wid = ev.WaveformStreamID("XX", "S1", "", "HHZ")
-        pick = ev.Pick(time=UTCDateTime(ns=ns), waveform_id=wid, phase_hint="P")
-        cat = obspy.Catalog([ev.Event(picks=[pick])])
-        copy = T.to_pydantic(cat)
-        assert T.stream_ids(T.to_tables(copy)) == T.stream_ids(T.to_tables(cat))
+    def test_times_count_to_the_microsecond(self, ns, us):
+        def stream(ns):
+            pick = ev.Pick(time=UTCDateTime(ns=ns), waveform_id=_wid("A"))
+            return T.stream_ids(T.to_tables(ev.Event(picks=[pick])))
+
+        assert stream(ns) == stream(1000 * us) != stream(1000 * us + 1000)
 
     @staticmethod
     def _event(rid=None, order=(0, 1), shift=0.0):
@@ -1407,14 +1344,12 @@ class TestStreamIds:
         assert T.stream_ids(T.to_tables(e)).tolist() == [want]
         assert want == -5827953866857596963
 
-    def test_independent_of_ids_order_kind_and_position(self):
+    def test_independent_of_ids_order_and_position(self):
         base = T.stream_ids(T.to_tables(self._event("smi:a")))[0]
-        # Random event and pick ids (ObsPy's own), another pick order, the
-        # pydantic kind, and the event among others all keep the stream.
+        # Random event and pick ids (ObsPy's own), another pick order, and the
+        # event among others all keep the stream.
         for e in (self._event(), self._event("smi:b", order=(1, 0))):
             assert T.stream_ids(T.to_tables(e)).tolist() == [base]
-        pyd = T.to_pydantic(self._event("smi:a"))
-        assert T.stream_ids(T.to_tables(pyd)).tolist() == [base]
         other = self._event("smi:c", shift=0.5)
         cat = ev.Catalog(events=[other, self._event("smi:a")])
         streams = T.stream_ids(T.to_tables(cat))
@@ -1446,11 +1381,40 @@ class TestKits:
         finally:
             gc.enable()
 
-    def test_pydantic_kit_defaults_fresh(self):
-        k = _objects.kit("pydantic")
+    def test_plain_objects_are_values(self):
+        """The objects in the cells of the tables: equal, printed, copied and
+        pickled by what they hold, and none shares a part with another."""
+        k = _objects.kit("plain")
+
+        def comment(ns: int):
+            made = k.new("CreationInfo", creation_time=k.exact(ns))
+            return k.new("Comment", text="", creation_info=made)
+
+        assert comment(1) == comment(1) != comment(2) != "a comment"
+        assert repr(comment(1)) == (
+            "Comment(text='', creation_info=CreationInfo("
+            "creation_time=ExactTime(1970-01-01T00:00:00.000000001)))"
+        )
+        for copied in (copy.deepcopy, lambda x: pickle.loads(pickle.dumps(x))):
+            assert copied(comment(1)) == comment(1)
+            assert copied(k.rid("a")) == k.rid("a")
         a, b = k.new("Pick"), k.new("Pick")
-        assert a.comments == [] and a.comments is not b.comments
-        assert a == sc.Pick.model_construct(resource_id=a.resource_id)
+        assert a == b and a.comments is not b.comments
+        assert a.time_errors == k.error() and a.time_errors is not b.time_errors
+
+    def test_an_id_from_a_cell_in_a_column(self):
+        """The id that an object in a cell holds, written into a column, still
+        names its object."""
+        cat = rich_catalog(1)
+        origin_id = cat[0].origins[0].resource_id.id
+        cat[0].station_magnitudes[0].origin_id = origin_id
+        t = T.to_tables(cat)
+        held = t.events["station_magnitudes"][0][0].origin_id
+        rows = pd.DataFrame({"event_id": t.events["event_id"], "origin_id": [held]})
+        event = T.to_catalog(t.replace(magnitudes=rows))[0]
+        named = event.magnitudes[0].origin_id
+        assert named.id == origin_id
+        assert named.get_referred_object() is event.origins[0]
 
     def test_obspy_kit(self):
         k = _objects.kit("obspy")
@@ -1466,9 +1430,9 @@ class TestKits:
 class TestAttachEdgeCases:
     """Results without ids, repeated ids, and links across events."""
 
-    @pytest.mark.parametrize("output", ["pydantic", "obspy", "tables"])
-    def test_results_without_ids(self, full_tables, output):
-        source = full_tables if output == "tables" else as_kind(full_tables, output)
+    @pytest.mark.parametrize("kind", ["obspy", "tables"])
+    def test_results_without_ids(self, full_tables, kind):
+        source = as_kind(full_tables, kind)
         results = {
             "origins": pd.DataFrame(
                 {
@@ -1593,70 +1557,19 @@ class TestAttachEdgeCases:
         assert out.events[0].resource_id == source.events[0].resource_id
 
 
-def _events_lost(a, b) -> set:
-    """Fields lost between the events of two pydantic catalogs."""
-    assert len(a.events) == len(b.events)
-    lost = set()
-    for x, y in zip(a.events, b.events, strict=True):
-        lost |= lost_fields(x, y)
-    return lost
-
-
-#: The event-level part of UNREPRESENTED (the catalog's own attributes
-#: aside).
-EVENT_LOSSES = {f for f in schema.UNREPRESENTED if not f.startswith("Catalog.")}
-
-
-def _without_own_fields(cat):
-    """A pydantic catalog without the comments that hold seis's own fields
-    (the conversion of ObsPy's ``extra`` drops them), and the number
-    of arrival comments removed."""
-    removed = 0
-
-    def strip(obj) -> int:
-        kept = [c for c in obj.comments if not c.text.startswith(schema.OWN_FIELD_TAG)]
-        n = len(obj.comments) - len(kept)
-        obj.comments = kept
-        return n
-
-    for event in cat.events:
-        strip(event)
-        for origin in event.origins:
-            strip(origin)
-            for arrival in origin.arrivals:
-                removed += strip(arrival)
-        for fm in event.focal_mechanisms:
-            strip(fm)
-    return cat, removed
-
-
 class TestFidelity:
-    """Nothing the pydantic schema holds is lost, except UNREPRESENTED."""
+    """The tables lose nothing that ObsPy's objects hold, except UNREPRESENTED."""
 
-    @pytest.mark.parametrize("output", ["pydantic", "obspy"])
-    def test_tables_keep_every_pydantic_field(self, output):
+    def test_tables_keep_every_field(self):
         cat = rich_catalog(3)
-        back = as_kind(T.to_tables(cat), output)
-        if output == "obspy":
-            back = sc.Catalog.model_validate(T.to_catalog(back))
-        assert _events_lost(cat, back) == EVENT_LOSSES
-        if output == "pydantic":
-            assert lost_fields(cat, back) == set(schema.UNREPRESENTED)
+        back = T.to_catalog(T.to_tables(cat))
+        assert lost_fields(cat, back) == set(schema.UNREPRESENTED)
 
-    @pytest.mark.parametrize("output", ["pydantic", "obspy"])
-    def test_obspy_objects_survive_tables(self, full, output):
-        # Independent of the reader: compare the objects themselves, through
-        # the pydantic model, field by field (the values of a row are all distinct).
-        before = sc.Catalog.model_validate(full)
-        built = as_kind(T.to_tables(full), output)
-        if output == "obspy":
-            after = sc.Catalog.model_validate(T.to_catalog(built))
-        else:
-            after = built
-        if output == "pydantic":  # (ObsPy's extra, which validation drops)
-            after, removed = _without_own_fields(after)
-            assert removed == len(T.to_tables(full).arrivals)
-        assert _events_lost(before, after) <= EVENT_LOSSES
+    def test_obspy_objects_survive_tables(self, full):
+        # Independent of the reader: compare the objects themselves, field by
+        # field (the values of a row are all distinct).
+        back = T.to_catalog(T.to_tables(full))
+        assert lost_fields(full, back) <= set(schema.UNREPRESENTED)
 
 
 def _one_origin(t: T.EventTables, event_ids=None, **columns) -> dict:
@@ -1712,8 +1625,8 @@ def _own(value, namespace=schema.NAMESPACE):
 
 
 class TestOwnFields:
-    """seis's own arrival field (``takeoff_azimuth``): ObsPy ``extra`` in
-    seis's namespace, a tagged comment in pydantic, a column in the tables."""
+    """seis's own fields: ObsPy ``extra`` in seis's namespace, columns in the
+    tables."""
 
     def test_obspy_extra_is_read(self):
         cases = [
@@ -1735,96 +1648,39 @@ class TestOwnFields:
         back = T.to_tables(obspy.read_events(str(path)))
         assert back.arrivals["takeoff_azimuth"].tolist() == [12.5]
 
-    def test_kinds_hold_it_their_way(self):
+    def test_catalogs_hold_it_in_extra(self):
         t = T.to_tables(_arrival_event(_own(12.5), comments=["kept"]))
         assert t.arrivals["comments"].tolist() == [("kept",)]
-        pyd = T.to_pydantic(t)
-        texts = [c.text for c in pyd.events[0].origins[0].arrivals[0].comments]
-        assert texts == ["kept", "seis:takeoff_azimuth=12.5"]
-        obs = T.to_catalog(pyd)
-        arrival = obs[0].origins[0].arrivals[0]
+        arrival = T.to_catalog(t)[0].origins[0].arrivals[0]
         assert [c.text for c in arrival.comments] == ["kept"]
         assert arrival.extra.takeoff_azimuth.value == 12.5
         assert arrival.extra.takeoff_azimuth.namespace == schema.NAMESPACE
-        for kind in (pyd, obs, T.to_pydantic(_arrival_event(_own(12.5)))):
-            back = T.to_tables(kind)
-            assert back.arrivals["takeoff_azimuth"].tolist() == [12.5]
-            assert back.arrivals["comments"].map(len).sum() <= 1
 
-    def test_tagged_comments(self):
-        # A tag in a comment of either kind is read; one of an unknown field
-        # or without a value stays a comment; ObsPy's extra wins over a tag.
-        texts = ["seis:takeoff_azimuth=7.0", "seis:other=1", "seis:nothing"]
-        t = T.to_tables(_arrival_event(comments=texts))
-        assert t.arrivals["takeoff_azimuth"].tolist() == [7.0]
-        assert t.arrivals["comments"].tolist() == [tuple(texts[1:])]
-        both = _arrival_event(_own(3.0), comments=texts[:1])
-        assert T.to_tables(both).arrivals["takeoff_azimuth"].tolist() == [3.0]
-        # Converted to pydantic as one comment (the extra's value), to ObsPy
-        # as extra.
-        pyd = T.to_pydantic(both).origins[0].arrivals[0]
-        assert [c.text for c in pyd.comments] == ["seis:takeoff_azimuth=3.0"]
-        obs = T.to_catalog(T.to_pydantic(_arrival_event(comments=texts)))
-        arrival = obs.origins[0].arrivals[0]
-        assert arrival.extra.takeoff_azimuth.value == 7.0
-        assert [c.text for c in arrival.comments] == texts[1:]
-
-    def test_every_path_reads_tags_alike(self):
-        # A tag without a number is a comment like any other, on every path;
-        # of several tags the first number counts (a NaN one carries none),
-        # read directly or through ObsPy and back.
-        bad = ["seis:takeoff_azimuth=north", "seis:takeoff_azimuth="]
-        texts = ["seis:takeoff_azimuth=nan", *bad, "seis:takeoff_azimuth=10"]
-        event = _arrival_event(comments=texts)
-        pyd = T.to_pydantic(event)
-        obs = T.to_catalog(pyd)
-        arrival = obs.origins[0].arrivals[0]
-        assert [c.text for c in arrival.comments] == bad
-        for kind in (event, pyd, obs, T.to_pydantic(obs)):
-            t = T.to_tables(kind)
-            assert t.arrivals["takeoff_azimuth"].tolist() == [10.0]
-            assert t.arrivals["comments"].tolist() == [tuple(bad)]
-        # A NaN extra leaves the comment's number.
-        mixed = _arrival_event(_own("north"), comments=texts[-1:])
-        assert T.to_tables(mixed).arrivals["takeoff_azimuth"].tolist() == [10.0]
-        arrival = T.to_catalog(T.to_pydantic(mixed)).origins[0].arrivals[0]
-        assert arrival.extra.takeoff_azimuth.value == 10.0
-
-    def test_origin_and_mechanism_fields_of_every_kind(self, tmp_path):
+    def test_origin_and_mechanism_fields(self, tmp_path):
         # A relocation's cluster on its origin, HASH's grade (text) on its
-        # mechanism: columns in the tables, tagged comments in pydantic,
-        # ObsPy extra, and QuakeML elements.
+        # mechanism: columns in the tables, ObsPy extra, and QuakeML elements.
+        def own(**values) -> AttribDict:
+            of = {"namespace": schema.NAMESPACE}
+            return AttribDict({k: {"value": v, **of} for k, v in values.items()})
+
         origin = ev.Origin(time=T0, latitude=1.0, longitude=2.0)
-        origin.extra = AttribDict(cluster={"value": "3", "namespace": schema.NAMESPACE})
-        fm = ev.FocalMechanism(comments=[ev.Comment(text="seis:quality=B")])
-        fm.extra = AttribDict(
-            n_acceptable={"value": 12.0, "namespace": schema.NAMESPACE},
-            quality={"value": None, "namespace": schema.NAMESPACE},
+        origin.extra = own(cluster="3")
+        graded, other = ev.FocalMechanism(), ev.FocalMechanism()
+        graded.extra, other.extra = (
+            own(n_acceptable=12.0, quality="B"),
+            own(quality=None),
         )
-        event = ev.Event(origins=[origin], focal_mechanisms=[fm])
-        t = T.to_tables(event)
-        assert t.origins["cluster"].tolist() == [3.0]
-        assert np.isnan(t.origins["cluster_size"]).all()
-        assert t.focal_mechanisms[["quality", "n_acceptable"]].values.tolist() == [
-            ["B", 12.0]
-        ]
-        assert t.focal_mechanisms["comments"].tolist() == [()]
-        pyd = T.to_pydantic(t)
-        texts = [c.text for c in pyd.events[0].focal_mechanisms[0].comments]
-        assert texts == ["seis:quality=B", "seis:n_acceptable=12.0"]
-        assert [c.text for c in pyd.events[0].origins[0].comments] == [
-            "seis:cluster=3.0"
-        ]
-        obs = T.to_catalog(pyd)
-        assert obs[0].focal_mechanisms[0].extra.quality.value == "B"
-        assert obs[0].focal_mechanisms[0].comments == []
+        t = T.to_tables(ev.Event(origins=[origin], focal_mechanisms=[graded, other]))
+        cat = T.to_catalog(t)
+        assert cat[0].focal_mechanisms[0].extra.quality.value == "B"
+        assert "extra" not in cat[0].focal_mechanisms[1]
         path = tmp_path / "own.xml"
-        obs.write(str(path), format="QUAKEML")
-        for kind in (pyd, obs, obspy.read_events(str(path))):
-            back = T.to_tables(kind)
-            assert back.focal_mechanisms["quality"].tolist() == ["B"]
-            assert back.focal_mechanisms["n_acceptable"].tolist() == [12.0]
+        cat.write(str(path), format="QUAKEML")
+        for back in (t, T.to_tables(cat), T.to_tables(obspy.read_events(str(path)))):
+            assert back.focal_mechanisms["quality"].tolist() == ["B", ""]
+            assert back.focal_mechanisms["n_acceptable"].tolist()[0] == 12.0
             assert back.origins["cluster"].tolist() == [3.0]
+            assert back.origins["cluster_size"].isna().all()
 
     @pytest.mark.parametrize("n_length", [np.nan, 4.0])
     def test_axes_without_a_length_are_own_fields(self, tmp_path, n_length):
@@ -1854,7 +1710,7 @@ class TestOwnFields:
         assert (held.principal_axes.n_axis is None) == np.isnan(n_length)
         assert ("n_azimuth" in held.__dict__.get("extra", {})) == np.isnan(n_length)
         both.write(str(tmp_path / "both.xml"), format="QUAKEML", validate=True)
-        for kind in (cat, T.to_pydantic(t), obspy.read_events(str(path))):
+        for kind in (cat, obspy.read_events(str(path))):
             back = T.to_tables(kind).focal_mechanisms
             assert back[list(axes)].values.tolist() == [list(axes.values())]
             assert back[["t_length", "p_length", "n_length"]].isna().all().all()
@@ -1866,84 +1722,35 @@ class TestOwnFields:
         )
 
 
-class TestCrossKind:
-    """Results converted to the other kind keep everything."""
-
-    def test_pydantic_to_obspy(self):
-        cat = rich_catalog(3)
-        t = T.to_tables(cat)
-        results = _one_origin(t, t.events["event_id"][:1])
-        out = T.to_catalog(T.output_results(cat, t, results))
-        assert isinstance(out, ev.Catalog) and len(cat.events[0].origins) == 3
-        back = sc.Catalog.model_validate(out)
-        # Untouched events (with moment tensors, station magnitudes, ...)
-        # are exactly the model's own conversion.
-        own = sc.Catalog.model_validate(cat.to_obspy())
-        assert back.events[1:] == own.events[1:]
-        assert back.events[1].focal_mechanisms[0].moment_tensor is not None
-        assert back.events[1].station_magnitudes
-        # The changed event keeps everything and gains the origin.
-        assert lost_fields(own.events[0], back.events[0]) >= {"Event.origins"}
-        assert back.events[0].origins[:3] == own.events[0].origins
-        assert (
-            back.events[0].preferred_origin_id.id
-            == results["origins"]["resource_id"].iloc[0]
-        )
-        assert out.events[0].preferred_origin() is out.events[0].origins[-1]
-
-    def test_obspy_to_pydantic(self, full, full_tables):
-        results = _one_origin(full_tables, full_tables.events["event_id"][:1])
-        out = T.to_pydantic(T.output_results(full, full_tables, results))
-        out, removed = _without_own_fields(out)  # (validation drops extra)
-        assert removed == len(full_tables.arrivals)
-        own = sc.Catalog.model_validate(full)
-        assert out.events[1:] == own.events[1:]
-        assert out.events[0].origins[:3] == own.events[0].origins
-        assert len(out.events[0].origins) == 4
-        assert len(full.events[0].origins) == 3
-
-    @pytest.mark.parametrize("output", ["pydantic", "obspy", "tables"])
-    @pytest.mark.parametrize("kind", ["pydantic", "obspy"])
-    def test_single_event_gives_event(self, full, kind, output):
-        event = copy.deepcopy(full.events[0])
-        if kind == "pydantic":
-            event = sc.Event.model_validate(event)
-        t = T.to_tables(event)
-        out = as_kind(T.output_results(event, t, _one_origin(t)), output)
-        if output == "tables":
-            assert isinstance(out, T.EventTables) and len(out.origins) == 4
-        else:
-            cls = sc.Event if output == "pydantic" else ev.Event
-            assert isinstance(out, cls) and len(out.origins) == 4
+def test_results_keep_everything():
+    """A result holds all that the input holds, and what is new."""
+    cat = rich_catalog(3)
+    t = T.to_tables(cat)
+    out = T.output_results(cat, t, _one_origin(t, t.events["event_id"][:1]))
+    assert lost_fields(cat[0], out[0]) == {"Event.origins", "Event.preferred_origin_id"}
+    assert out[0].origins[:3] == cat[0].origins and len(cat[0].origins) == 3
+    assert out[0].preferred_origin() is out[0].origins[-1]
+    cat.events[0] = out[0]
+    assert lost_fields(cat, out) == set()
 
 
 class TestRepeatedIds:
     """Ids repeat across events; within an event they are ambiguous."""
 
-    @pytest.mark.parametrize("output", ["pydantic", "obspy"])
-    def test_catalog_plus_copy(self, full, output):
-        cat = full if output == "obspy" else sc.Catalog.model_validate(full)
-        doubled = (
-            cat + cat.copy()
-            if output == "obspy"
-            else cat.model_copy(
-                update={"events": cat.events + copy.deepcopy(cat.events)}
-            )
-        )
+    def test_catalog_plus_copy(self, full):
+        doubled = full + full.copy()
         t = T.to_tables(doubled)
         keys = t.events["event_id"].tolist()
-        first = str(cat.events[0].resource_id.id)
+        first = str(full.events[0].resource_id.id)
         assert keys[0] == first and keys[3] == f"{first}#2"
         out = T.output_results(doubled, t, _one_origin(t))
         assert [len(e.origins) for e in out.events] == [4] * 6
         # Each copy's new origin references its own copy's pick.
-        if output == "obspy":
-            for e in out.events:
-                arrival = e.origins[-1].arrivals[0]
-                assert arrival.pick_id.get_referred_object() is e.picks[0]
+        for e in out.events:
+            arrival = e.origins[-1].arrivals[0]
+            assert arrival.pick_id.get_referred_object() is e.picks[0]
 
-    @pytest.mark.parametrize("output", ["pydantic", "obspy"])
-    def test_pick_shared_by_two_events(self, output):
+    def test_pick_shared_by_two_events(self):
         # SeisComP exports may list one pick in two events.
         pick = ev.Pick(
             resource_id=ev.ResourceIdentifier("smi:sc/pick/1"),
@@ -1960,21 +1767,10 @@ class TestRepeatedIds:
         )
         t = T.to_tables(cat)
         assert t.picks["resource_id"].tolist() == ["smi:sc/pick/1"] * 2
-        out = as_kind(T.output_results(cat, t, _one_origin(t)), output)
+        out = T.output_results(cat, t, _one_origin(t))
         assert [e.origins[0].arrivals[0].pick_id.id for e in out.events] == [
             "smi:sc/pick/1"
         ] * 2
-
-    def test_arrivals_without_public_id(self, full):
-        event = copy.deepcopy(full.events[0])
-        for arrival in event.origins[0].arrivals:
-            arrival.resource_id = None
-        t = T.to_tables(event)
-        origin_id = event.origins[0].resource_id.id
-        ids = t.arrivals.loc[t.arrivals["origin_id"] == origin_id, "resource_id"]
-        assert ids.tolist() == [f"{origin_id}/arrival/{i}" for i in range(len(ids))]
-        out = T.output_results(event, t, _one_origin(t))
-        assert len(out.origins) == 4
 
     def test_repeated_ids_keep_the_first(self, full):
         cat = copy.deepcopy(full)
@@ -2010,19 +1806,7 @@ class TestRepeatedIds:
 
 
 class TestResultFields:
-    def test_pydantic_keeps_fields_set(self, full):
-        cat = sc.Catalog.model_validate(full)
-        t = T.to_tables(cat)
-        results = _one_origin(t)
-        out = T.output_results(cat, t, results)
-        dumped = out.events[0].model_dump(exclude_unset=True)
-        assert len(dumped["origins"]) == 4
-        assert (
-            dumped["preferred_origin_id"]["id"]
-            == results["origins"]["resource_id"].iloc[0]
-        )
-
-    @pytest.mark.parametrize("kind", ["pydantic", "obspy", "tables"])
+    @pytest.mark.parametrize("kind", ["obspy", "tables"])
     def test_event_comments(self, full, kind):
         source = as_kind(full, kind)
         t = T.to_tables(source)
@@ -2035,8 +1819,7 @@ class TestResultFields:
         if kind != "tables":
             ids = [c.resource_id.id for c in out.events[1].comments]
             assert len(set(ids)) == len(ids)
-            shared = out.events[0].comments[0] is source.events[0].comments[0]
-            assert shared == (kind == "pydantic")
+            assert out.events[0].comments[0] is not source.events[0].comments[0]
 
     def test_confidence_levels(self, full_tables):
         results = _one_origin(
@@ -2046,7 +1829,7 @@ class TestResultFields:
             time_uncertainty=0.1,
             time_confidence_level=95.0,
         )
-        out = T.to_pydantic(T.output_results(full_tables, full_tables, results))
+        out = T.to_catalog(T.output_results(full_tables, full_tables, results))
         origin = out.events[0].origins[-1]
         assert origin.depth_errors.confidence_level == 68.0
         assert origin.time_errors.confidence_level == 95.0
@@ -2084,16 +1867,10 @@ class TestResultFields:
         assert fm.triggering_origin_id.get_referred_object() is out.origins[0]
         assert out.preferred_focal_mechanism() is fm
 
-    def test_pydantic_origin_needs_time(self, full_tables):
+    def test_an_origin_without_a_time(self, full_tables):
         rows = T.new_rows("origins", "p", event_id=full_tables.events["event_id"][:1])
-        source = T.to_pydantic(full_tables)
-        with pytest.raises(ValueError, match="new origins without a time"):
-            T.output_results(source, full_tables, {"origins": rows})
-        # ObsPy and the tables take it.
-        out = T.to_catalog(
-            T.output_results(full_tables, full_tables, {"origins": rows})
-        )
-        assert out.events[0].origins[-1].time is None
+        out = T.output_results(full_tables, full_tables, {"origins": rows})
+        assert T.to_catalog(out)[0].origins[-1].time is None
 
 
 class TestTimeRange:
@@ -2124,8 +1901,6 @@ class TestTimeRange:
         assert t.origins["time"].isna().all() and t.picks["time"].isna().all()
         assert len(t.arrivals) == 1
         assert T.to_catalog(t)[0].origins[0].time is None
-        with pytest.warns(EventSkippedWarning, match="origins without a time"):
-            assert not T.to_pydantic(t).events
 
     def test_frames(self):
         picks = pd.DataFrame(
@@ -2167,17 +1942,14 @@ def test_waveform_resource_uri_only():
     )
     t = T.to_tables(ev.Event(picks=[pick]))
     assert t.picks["waveform_resource_uri"].iloc[0] == "smi:local/stream/1"
-    for output in ("pydantic", "obspy"):
-        back = as_kind(t, output).events[0].picks[0]
-        uri = back.waveform_id.resource_uri
-        assert getattr(uri, "id", uri) == "smi:local/stream/1"
+    back = T.to_catalog(t)[0].picks[0].waveform_id
+    assert back.resource_uri == "smi:local/stream/1"
 
 
 class TestRepeatedIdsAndReferences:
-    """Ids shared across events, nested references, events without an id."""
+    """Ids shared across events, and nested references."""
 
-    @pytest.mark.parametrize("output", ["pydantic", "obspy"])
-    def test_arrivals_stay_with_their_event(self, output):
+    def test_arrivals_stay_with_their_event(self):
         # Two events share an origin id with different arrivals.
         origins = pd.DataFrame(
             {"event_id": ["a", "b"], "resource_id": "o", "time": [0.0, 1.0]}
@@ -2189,8 +1961,7 @@ class TestRepeatedIdsAndReferences:
             {"event_id": ["a", "b"], "origin_id": "o", "pick_id": ["pa", "pb"]}
         )
         t = T.to_tables({"origins": origins, "picks": picks, "arrivals": arrivals})
-        out = as_kind(t, output)
-        got = [[str(a.pick_id.id) for a in e.origins[0].arrivals] for e in out.events]
+        got = [[a.pick_id.id for a in e.origins[0].arrivals] for e in T.to_catalog(t)]
         assert got == [["pa"], ["pb"]]
 
     def test_nested_references_bind_to_own_objects(self, full):
@@ -2200,11 +1971,11 @@ class TestRepeatedIdsAndReferences:
         eid = t.events["event_id"].iloc[0]
         origin = t.origins.loc[t.origins["event_id"] == eid, "resource_id"].iloc[0]
         magnitude = t.magnitudes.loc[t.magnitudes["event_id"] == eid, "resource_id"]
-        # (data_used=[]: its default is None, which to_obspy rejects.)
-        mt = sc.MomentTensor(
-            derived_origin_id=sc.ResourceIdentifier(id=origin),
-            moment_magnitude_id=sc.ResourceIdentifier(id=magnitude.iloc[0]),
-            data_used=[],
+        k = _objects.kit("plain")
+        mt = k.new(
+            "MomentTensor",
+            derived_origin_id=k.rid(origin),
+            moment_magnitude_id=k.rid(magnitude.iloc[0]),
         )
         rows = T.new_rows(
             "focal_mechanisms", "p", event_id=[eid], moment_tensor=[(mt,)]
@@ -2219,34 +1990,13 @@ class TestRepeatedIdsAndReferences:
         )
         assert got.moment_magnitude_id.get_referred_object() is event.magnitudes[0]
 
-    @pytest.mark.parametrize("output", ["pydantic", "obspy"])
-    def test_event_without_id(self, output):
-        # ObsPy allows an event without an id (pydantic does not); the result
-        # converts to pydantic.
-        source = ev.Event(picks=[ev.Pick(time=T0)])
-        source.resource_id = None
-        t = T.to_tables(source)
-        eid = t.events["event_id"].iloc[0]
-        results = _one_origin(t)
-        results["events"] = T.new_rows("events", "p", event_id=[eid], comments="hi")
-        out = T.output_results(source, t, results)
-        if output == "pydantic":
-            out = T.to_pydantic(out)
-        assert T.object_kind(out) == output and not hasattr(out, "events")
-        # The changed copy carries its id of the tables; the source has none.
-        assert out.resource_id.id == eid and source.resource_id is None
-        assert len(out.origins) == 1 and out.comments[-1].text == "hi"
-        assert str(out.comments[-1].resource_id.id) == f"{eid}/comment/0"
-
-    @pytest.mark.parametrize("output", ["obspy", "pydantic"])
-    def test_ids_of_new_comments(self, output):
+    def test_ids_of_new_comments(self):
         """On from the highest number there is, not from how many there are."""
         event = ev.Event(resource_id=ev.ResourceIdentifier("e"))
         event.comments = [
             ev.Comment(text=i, resource_id=ev.ResourceIdentifier(i))
             for i in ("other/comment/9", "e/comment/3", "e/comment/polarity")
         ]
-        event = event if output == "obspy" else T.to_pydantic(event)
         results = {"events": T.new_rows("events", "p", event_id=["e"], comments="hi")}
         out = T.output_results(event, T.to_tables(event), results)
         ids = [id_string(c.resource_id) for c in out.comments]
@@ -2257,7 +2007,7 @@ class TestRepeatedIdsAndReferences:
         assert rows["comments"].tolist() == [("a", "b")]
         rows = T.new_rows("events", "p", event_id=["e", "f"], comments=("a", "b"))
         assert rows["comments"].tolist() == [("a", "b")] * 2
-        mt = sc.MomentTensor(data_used=[])
+        mt = _objects.kit("plain").new("MomentTensor")
         rows = T.new_rows(
             "focal_mechanisms", "p", event_id=["e"], moment_tensor=[(mt,)]
         )
@@ -2275,12 +2025,7 @@ class TestRepeatedIdsAndReferences:
         t = T.to_tables(source)
         eid = t.events["event_id"].iloc[0]
         ids = [sm.resource_id.id for sm in source.events[0].station_magnitudes]
-        contributions = tuple(
-            sc.StationMagnitudeContribution(
-                station_magnitude_id=sc.ResourceIdentifier(id=i), weight=1.0
-            )
-            for i in ids
-        )
+        contributions = T.magnitude_contributions(ids, weight=np.ones(len(ids)))
         rows = T.new_rows(
             "magnitudes",
             "p",
@@ -2317,103 +2062,43 @@ def _wid(station):
     return ev.WaveformStreamID("XX", station, "", "HHZ")
 
 
-class TestGeneratedIds:
-    """Generated ids never take an id that a sibling has (item: a pick
-    without an id next to a pick whose explicit id is the generated one)."""
+class TestMissingIds:
+    """An object of a row without a resource id is an error that names it."""
 
-    @staticmethod
-    def _event():
-        eid = "smi:local/e"
-        picks = [
-            ev.Pick(time=T0, waveform_id=_wid("A"), force_resource_id=False),
-            ev.Pick(
-                resource_id=ev.ResourceIdentifier(f"{eid}/pick/0"),
-                time=T0 + 1,
-                waveform_id=_wid("B"),
-            ),
-        ]
-        origin = ev.Origin(
-            resource_id=ev.ResourceIdentifier("smi:local/o"), time=T0, latitude=1.0
-        )
-        origin.arrivals = [
-            ev.Arrival(
-                pick_id=picks[0].resource_id, phase="P", force_resource_id=False
-            ),
-            ev.Arrival(
-                resource_id=ev.ResourceIdentifier("smi:local/o/arrival/0"),
-                pick_id=picks[1].resource_id,
-                phase="P",
-            ),
-        ]
-        picks[0].resource_id = None
-        origin.arrivals[0].pick_id = None
-        return ev.Event(
-            resource_id=ev.ResourceIdentifier(eid), picks=picks, origins=[origin]
-        )
+    @pytest.mark.parametrize("attr", _objects.CHILDREN)
+    def test_an_object_of_an_event(self, attr):
+        cat = rich_catalog()
+        objects, eid = getattr(cat[1], attr), cat[1].resource_id.id
+        objects.append(type(objects[0])(force_resource_id=False))
+        with pytest.raises(
+            ValueError, match=rf"^{attr}\[3\] of event {eid} has no res"
+        ):
+            T.to_tables(cat)
 
-    def test_nested_objects_read_like_conversion(self):
-        # Objects held in a column (station magnitudes) get their ids as a
-        # direct conversion gives them, not one at a time.
-        eid = "smi:local/e"
-        event = ev.Event(
-            resource_id=ev.ResourceIdentifier(eid),
-            station_magnitudes=[
-                ev.StationMagnitude(mag=1.0, force_resource_id=False),
-                ev.StationMagnitude(
-                    resource_id=ev.ResourceIdentifier(f"{eid}/station_magnitude/0"),
-                    mag=2.0,
-                ),
-            ],
-        )
-        event.station_magnitudes[0].resource_id = None
-        ids = [f"{eid}/station_magnitude/0#2", f"{eid}/station_magnitude/0"]
-        held = T.to_tables(event).events["station_magnitudes"].iloc[0]
-        assert [m.resource_id.id for m in held] == ids
-        direct = T.to_pydantic(T.to_tables(event)).events[0]
-        assert [m.resource_id.id for m in direct.station_magnitudes] == ids
+    def test_an_event_or_arrival(self):
+        cat = rich_catalog()
+        origin = cat[1].origins[2]
+        origin.arrivals.append(ev.Arrival(force_resource_id=False))
+        found = rf"^arrivals\[3\] of origin {origin.resource_id.id} has no resource id"
+        with pytest.raises(ValueError, match=found):
+            T.to_tables(cat)
+        cat.append(ev.Event(force_resource_id=False))
+        with pytest.raises(ValueError, match=r"^events\[2\] has no resource id: give"):
+            T.to_tables(cat)
 
-    @pytest.mark.parametrize("output", ["pydantic", "obspy"])
-    def test_generated_ids_avoid_explicit_ones(self, output):
-        event = self._event()
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", EventSkippedWarning)
-            t = T.to_tables(event)
-        picks = ["smi:local/e/pick/0#2", "smi:local/e/pick/0"]
-        arrivals = ["smi:local/o/arrival/0#2", "smi:local/o/arrival/0"]
-        assert t.picks["resource_id"].tolist() == picks
-        assert t.arrivals["resource_id"].tolist() == arrivals
-        # The output (with_ids for ObsPy, the converter for pydantic) gives
-        # the objects the ids the tables gave them.
-        out = T.output_results(event, t, _one_origin(t))
-        if output == "pydantic":
-            out = T.to_pydantic(out)
-        assert T.object_kind(out) == output
-        assert [p.resource_id.id for p in out.picks] == picks
-        assert [a.resource_id.id for a in out.origins[0].arrivals] == arrivals
-        assert out.origins[-1].arrivals[0].pick_id.id == picks[0]
-        back = T.to_tables(out)
-        assert back.picks["resource_id"].tolist() == picks
-        assert back.arrivals["resource_id"].tolist()[:2] == arrivals
-        assert event.picks[0].resource_id is None  # the input is unchanged
-
-    def test_child_ids(self):
-        objs = [
-            ev.Comment(text="a", force_resource_id=False),
-            ev.Comment(text="b", resource_id=ev.ResourceIdentifier("p/comment/0")),
-            ev.Comment(text="c", resource_id=ev.ResourceIdentifier("p/comment/0#2")),
-            ev.Comment(text="d", force_resource_id=False),
-        ]
-        assert _objects.child_ids(objs, "p", "comment") == [
-            "p/comment/0#3",
-            "p/comment/0",
-            "p/comment/0#2",
-            "p/comment/3",
-        ]
+    def test_objects_of_cells_may_lack_one(self):
+        magnitude = ev.StationMagnitude(mag=1.0, comments=[ev.Comment(text="x")])
+        magnitude.resource_id = magnitude.comments[0].resource_id = None
+        t = T.to_tables(ev.Event(station_magnitudes=[magnitude]))
+        (held,) = t.events["station_magnitudes"][0]
+        (back,) = T.to_catalog(t)[0].station_magnitudes
+        for m in (held, back):
+            assert m.resource_id is m.comments[0].resource_id is None and m.mag == 1.0
 
 
 class TestCopiedOriginReferences:
-    """An origin copied to give its arrivals ids: the output's references
-    resolve to the copy, the caller's to the caller's objects."""
+    """The output's references resolve to its own objects, the caller's to the
+    caller's."""
 
     @staticmethod
     def _catalog(mode: str = "set"):
@@ -2424,7 +2109,6 @@ class TestCopiedOriginReferences:
         pick = ev.Pick(resource_id=rid("smi:x/p"), time=T0, waveform_id=_wid("A"))
         origin = ev.Origin(resource_id=rid("smi:x/o"), time=T0, latitude=1.0)
         origin.arrivals = [ev.Arrival(pick_id=rid("smi:x/p"), phase="P")]
-        origin.arrivals[0].resource_id = None
         amplitude = ev.Amplitude(resource_id=rid("smi:x/a"), pick_id=rid("smi:x/p"))
         station_mag = ev.StationMagnitude(
             resource_id=rid("smi:x/sm"), origin_id=rid("smi:x/o"), mag=1.0
@@ -2515,8 +2199,6 @@ class TestCopiedOriginReferences:
             out = T.output_results(cat, t, results)
             mine, theirs = out.events[0], cat.events[0]
             assert mine.origins[0] is not theirs.origins[0]  # the copy
-            assert mine.origins[0].arrivals[0].resource_id.id == "smi:x/o/arrival/0"
-            assert theirs.origins[0].arrivals[0].resource_id is None
             self._assert_resolve_within(mine)
             self._assert_resolve_within(theirs)
             assert mine.picks[0] == theirs.picks[0]
@@ -2599,64 +2281,20 @@ class TestPlanCache:
 
 
 class TestOutputLists:
-    """
-    A pydantic output shares objects with the input but no list: appending
-    to any of its lists never reaches the input.
-    """
+    """An ObsPy output shares nothing with the input."""
 
-    @staticmethod
-    def _lists(obj) -> dict:
-        return {k: v for k, v in obj.__dict__.items() if type(v) is list}
-
-    @pytest.mark.parametrize("kind", ["pydantic"])
-    @pytest.mark.parametrize("changed", [False, True])
-    def test_no_list_shared(self, full, kind, changed):
-        source = full if kind == "obspy" else T.to_pydantic(T.to_tables(full))
-        source.comments = [_objects.kit(kind).new("Comment", text="a catalog note")]
-        t = T.to_tables(source)
-        results = _results(t) if changed else {}
-        before = T.to_tables(source)
-        out = T.output_results(source, t, results)
-        assert type(out) is type(source) and out is not source
-        assert len(out.events) == len(source.events) > 1
-        catalog_lists = self._lists(out)
-        assert {"events", "comments"} <= set(catalog_lists)
-        for name, values in catalog_lists.items():
-            assert values is not getattr(source, name), name
-        for mine, theirs in zip(out.events, source.events, strict=True):
-            assert mine is not theirs
-            lists = self._lists(mine)
-            assert {"picks", "origins", "magnitudes", "amplitudes", "comments"} <= set(
-                lists
-            )
-            for name, values in lists.items():
-                assert values is not getattr(theirs, name), name
-            # The elements stay shared (no copy).
-            assert all(a is b for a, b in zip(mine.picks, theirs.picks, strict=True))
-        # Appending to every output list leaves the input as it was.
-        for event in out.events:
-            for values in self._lists(event).values():
-                values.append(values[0] if values else None)
-        out.events.append(out.events[0])
-        out.comments.append(None)
-        assert_tables_equal(T.to_tables(source), before)
-
-    @pytest.mark.parametrize("kind", ["obspy", "pydantic"])
-    def test_single_event(self, full, kind):
-        source = full if kind == "obspy" else T.to_pydantic(T.to_tables(full))
-        event = source.events[0]
+    def test_single_event(self, full):
+        event = full.events[0]
         out = T.output_results(event, T.to_tables(event), {})
         assert out is not event and out.picks is not event.picks
         assert out.picks == event.picks
 
-    @pytest.mark.parametrize("kind", ["obspy", "pydantic"])
-    def test_without_results_the_input_is_left(self, full, kind):
-        source = full if kind == "obspy" else T.to_pydantic(T.to_tables(full))
-        before = copy.deepcopy(source)
-        picks = source.events[0].picks
-        out = T.output_results(source, T.to_tables(source), {})
-        assert out is not source and out.events[0].picks is not picks
-        assert source == before and source.events[0].picks is picks
+    def test_without_results_the_input_is_left(self, full):
+        before = copy.deepcopy(full)
+        picks = full.events[0].picks
+        out = T.output_results(full, T.to_tables(full), {})
+        assert out is not full and out.events[0].picks is not picks
+        assert full == before and full.events[0].picks is picks
 
     def test_obspy_copy_ids_bind_to_the_copy(self, full):
         out = T.output_results(full, T.to_tables(full), {})
@@ -2667,10 +2305,9 @@ class TestOutputLists:
 class TestUpdateChildren:
     """`update_children()`: objects of the events changed by a function."""
 
-    @pytest.mark.parametrize("kind", ["obspy", "pydantic"])
     @pytest.mark.parametrize("single", [False, True])
-    def test_only_the_named_objects_change(self, full, kind, single):
-        source = as_kind(T.to_tables(full), kind)
+    def test_only_the_named_objects_change(self, full, single):
+        source = T.to_catalog(full)
         source = source.events[0] if single else source
         before = T.to_tables(source)
         row = before.origins.iloc[0]
@@ -2684,7 +2321,7 @@ class TestUpdateChildren:
             source, "origins", {row["event_id"]: {row["resource_id"]: deeper}}
         )
         assert seen == [row["depth"]]
-        assert T.object_kind(out) == kind and type(out) is type(source)
+        assert type(out) is type(source)
         after = T.to_tables(out)
         want = before.origins
         want.loc[0, "depth"] += 1000.0
@@ -2696,14 +2333,8 @@ class TestUpdateChildren:
         assert new is not old and new.arrivals and new.comments
         assert new.arrivals is not old.arrivals
         assert new.comments is not old.comments
-        # The source is unchanged; a pydantic result shares its other objects.
+        # The source is unchanged.
         pd.testing.assert_frame_equal(T.to_tables(source).origins, before.origins)
-        if kind == "pydantic":
-            events, given = T.events_of(out), T.events_of(source)
-            assert events[0] is not given[0]
-            assert all(
-                a is b for a, b in zip(events[0].picks, given[0].picks, strict=True)
-            )
 
     def test_references_name_the_new_object(self, full):
         source = T.to_catalog(full)
@@ -2745,56 +2376,11 @@ class TestRepeatedObjects:
             assert len(arrivals) == n
 
 
-class TestEventStreams:
-    """Content ids of events without a resource id (not their position)."""
-
-    @staticmethod
-    def _anonymous(k):
-        """An event without an id (its origin and pick have theirs)."""
-        rid = ev.ResourceIdentifier
-        e = ev.Event(
-            origins=[
-                ev.Origin(
-                    resource_id=rid(f"smi:c/o/{k}"),
-                    time=T0 + k,
-                    latitude=1.0 + k,
-                    longitude=2.0,
-                )
-            ],
-            picks=[
-                ev.Pick(
-                    resource_id=rid(f"smi:c/p/{k}"),
-                    time=T0 + k + 1,
-                    waveform_id=_wid("A"),
-                    phase_hint="P",
-                )
-            ],
-            magnitudes=[ev.Magnitude(resource_id=rid(f"smi:c/m/{k}"), mag=1.5)],
-        )
-        e.resource_id = None
-        return e
-
-    def test_mapping_input_takes_event_id(self):
-        events = pd.DataFrame({"event_id": ["a", "b"]})
-        t = T.to_tables({"events": events})
-        assert (t.events["source_id"] == "").all()
-        assert t.events["event_id"].tolist() == ["a", "b"]
-
-    def test_position_free_without_an_id(self):
-        named = ev.Event(resource_id=ev.ResourceIdentifier("smi:local/event/1"))
-        a, b = self._anonymous(0), self._anonymous(1)
-        first = T.to_tables(ev.Catalog(events=[a, named, b])).events["event_id"]
-        swapped = T.to_tables(ev.Catalog(events=[b, a, named])).events["event_id"]
-        assert first.tolist() == [swapped[1], "smi:local/event/1", swapped[0]]
-        doubled = T.to_tables(ev.Catalog(events=[a, copy.deepcopy(a)]))
-        assert doubled.events["event_id"].tolist() == [first[0], first[0] + "#2"]
-
-    def test_content_digest_golden(self):
-        key = T.to_tables(self._anonymous(0)).events["event_id"].iloc[0]
-        assert key == "smi:local/seis/tables/event/" + _objects.content_digest(
-            self._anonymous(0)
-        )
-        assert _objects.content_digest(self._anonymous(0)) == "1920a3af841f9cb7"
+def test_mapping_input_takes_event_id():
+    events = pd.DataFrame({"event_id": ["a", "b"]})
+    t = T.to_tables({"events": events})
+    assert (t.events["source_id"] == "").all()
+    assert t.events["event_id"].tolist() == ["a", "b"]
 
 
 def _digests(tables) -> list[str]:
@@ -2802,12 +2388,6 @@ def _digests(tables) -> list[str]:
     return [
         int(x).to_bytes(8, "little", signed=True).hex() for x in T.stream_ids(tables)
     ]
-
-
-def _idless(obj):
-    """``obj`` without a resource id (as an object made without one)."""
-    obj.resource_id = None
-    return obj
 
 
 class TestRepeatedIdBinding:
@@ -2826,157 +2406,38 @@ class TestRepeatedIdBinding:
         arrival = out.origins[-1].arrivals[0]
         assert arrival.pick_id.get_referred_object() is out.picks[0]
 
-    def test_relinked_reference_binds_to_the_first_origin(self):
-        # Both origins get copies (their arrivals get ids); the magnitude's
-        # reference to their id is bound to the first copy.
-        rid = ev.ResourceIdentifier
-        origin = ev.Origin(resource_id=rid("smi:x/o"), time=T0)
-        origin.arrivals = [_idless(ev.Arrival(phase="P"))]
-        twin = copy.copy(origin)
-        twin.arrivals = [_idless(ev.Arrival(phase="S"))]
-        twin.time = T0 + 5
-        event = ev.Event(
-            resource_id=rid("smi:x/e"),
-            picks=[ev.Pick(time=T0, waveform_id=_wid("A"))],
-            origins=[origin, twin],
-            magnitudes=[ev.Magnitude(mag=1.0, origin_id=rid("smi:x/o"))],
-        )
-        with pytest.warns(DataSkippedWarning):
-            t = T.to_tables(event)
-        out = T.output_results(event, t, _one_origin(t))
-        target = out.magnitudes[0].origin_id.get_referred_object()
-        assert target is out.origins[0]
-        assert target.time == T0
 
-
-class TestSharedObjects:
-    """An id-less object shared by two events: each output event's object
-    carries the id its tables gave it."""
-
-    @staticmethod
-    def _catalog():
-        pick = _idless(ev.Pick(time=T0, waveform_id=_wid("A")))
-        origin = ev.Origin(time=T0, latitude=1.0)
-        origin.arrivals = [_idless(ev.Arrival(phase="P"))]
-        _idless(origin)
-        events = [
-            ev.Event(resource_id=ev.ResourceIdentifier(f"smi:x/{e}"))
-            for e in ("e", "f")
-        ]
-        for event in events:
-            event.picks = [pick]
-            event.origins = [origin]
-        return ev.Catalog(events=events)
-
-    def test_each_event_carries_its_ids(self):
-        # (Only ObsPy objects can lack an id.)
-        cat = self._catalog()
-        t = T.to_tables(cat)
-        assert t.picks["resource_id"].tolist() == ["smi:x/e/pick/0", "smi:x/f/pick/0"]
-        out = T.output_results(cat, t, _one_origin(t))
-        assert out is not cat
-        assert [p.resource_id for e in cat.events for p in e.picks] == [None, None]
-        for event in out.events:
-            eid = event.resource_id.id
-            rows = {
-                name: df.loc[df["event_id"] == eid, "resource_id"].tolist()
-                for name, df in (("picks", t.picks), ("arrivals", t.arrivals))
-            }
-            assert [p.resource_id.id for p in event.picks] == rows["picks"]
-            assert event.origins[0].resource_id.id == f"{eid}/origin/0"
-            arrivals = [a.resource_id.id for o in event.origins for a in o.arrivals]
-            assert arrivals[:1] == rows["arrivals"][:1]
-            # The new arrival names the event's own pick.
-            assert event.origins[-1].arrivals[0].pick_id.id == rows["picks"][0]
-        assert len({id(e.picks[0]) for e in out.events}) == 2
-
-
-def _notes(*event_ids) -> dict:
-    """Results that add a comment to each of the events."""
-    return {
-        "events": pd.DataFrame(
-            {"event_id": list(event_ids), "comments": [("note",)] * len(event_ids)}
-        )
-    }
-
-
-class TestReferencesToCopies:
-    """References in the output resolve to the output's objects, the first
-    of a repeated id, wherever with_ids made copies."""
-
-    def test_unchanged_first_origin_wins(self):
-        # Only the second origin is copied (its arrival gets an id); the
-        # magnitude, which resolved to it, binds to the first, unchanged.
-        rid = ev.ResourceIdentifier
-        first = ev.Origin(resource_id=rid("smi:r1/o"), time=T0)
-        second = ev.Origin(resource_id=rid("smi:r1/o"), time=T0 + 5)
-        second.arrivals = [_idless(ev.Arrival(phase="P"))]
-        magnitude = ev.Magnitude(mag=1.0, origin_id=rid("smi:r1/o"))
-        event = ev.Event(
-            resource_id=rid("smi:r1/e"),
-            origins=[first, second],
-            magnitudes=[magnitude],
-        )
-        assert magnitude.origin_id.get_referred_object() is second
-        with pytest.warns(DataSkippedWarning):
-            t = T.to_tables(event)
-        out = T.output_results(event, t, _notes("smi:r1/e"))
-        assert out.magnitudes[0].origin_id.get_referred_object() is out.origins[0]
-        assert out.origins[0].time == T0
-        assert magnitude.origin_id.get_referred_object() is second  # the caller's
-
-    def test_existing_references_follow_copies(self):
-        # e and f share an id-less pick and origin; f's amplitude and focal
-        # mechanism name (and are bound to) them by f's ids of the tables.
-        rid = ev.ResourceIdentifier
-        pick = _idless(ev.Pick(time=T0, waveform_id=_wid("A")))
-        origin = _idless(ev.Origin(time=T0, latitude=1.0))
-        e, f = (ev.Event(resource_id=rid(f"smi:r2/{x}")) for x in "ef")
-        for event in (e, f):
-            event.picks, event.origins = [pick], [origin]
-        pick_id, origin_id = rid("smi:r2/f/pick/0"), rid("smi:r2/f/origin/0")
-        pick_id.set_referred_object(pick, warn=False)
-        origin_id.set_referred_object(origin, warn=False)
-        f.amplitudes = [ev.Amplitude(pick_id=pick_id)]
-        f.focal_mechanisms = [ev.FocalMechanism(triggering_origin_id=origin_id)]
-        cat = ev.Catalog(events=[e, f])
-        t = T.to_tables(cat)
-        out = T.output_results(cat, t, _notes("smi:r2/e", "smi:r2/f"))
-        g = out.events[1]
-        assert g.picks[0].resource_id.id == pick_id.id
-        assert g.amplitudes[0].pick_id.get_referred_object() is g.picks[0]
-        mechanism = g.focal_mechanisms[0]
-        assert mechanism.triggering_origin_id.get_referred_object() is g.origins[0]
-
-    def test_events_without_results_carry_their_ids(self):
-        pick = _idless(ev.Pick(time=T0, waveform_id=_wid("A")))
-        events = [
-            ev.Event(resource_id=ev.ResourceIdentifier(f"smi:r3/{x}"), picks=[pick])
-            for x in "ef"
-        ]
-        cat = ev.Catalog(events=events)
-        t = T.to_tables(cat)
-        out = T.output_results(cat, t, _notes("smi:r3/e"))
-        assert [e.picks[0].resource_id.id for e in out] == [
-            "smi:r3/e/pick/0",
-            "smi:r3/f/pick/0",
-        ]
-        back = T.to_tables(out).picks["resource_id"].tolist()
-        assert back == t.picks["resource_id"].tolist()
+def test_unchanged_first_origin_wins():
+    # The magnitude, which resolved to the second origin of its id, binds to
+    # the first in the output.
+    rid = ev.ResourceIdentifier
+    first = ev.Origin(resource_id=rid("smi:r1/o"), time=T0)
+    second = ev.Origin(resource_id=rid("smi:r1/o"), time=T0 + 5)
+    magnitude = ev.Magnitude(mag=1.0, origin_id=rid("smi:r1/o"))
+    event = ev.Event(
+        resource_id=rid("smi:r1/e"), origins=[first, second], magnitudes=[magnitude]
+    )
+    assert magnitude.origin_id.get_referred_object() is second
+    with pytest.warns(DataSkippedWarning):
+        t = T.to_tables(event)
+    note = T.new_rows("events", "p", event_id=["smi:r1/e"], comments="note")
+    out = T.output_results(event, t, {"events": note})
+    assert out.magnitudes[0].origin_id.get_referred_object() is out.origins[0]
+    assert out.origins[0].time == T0
+    assert magnitude.origin_id.get_referred_object() is second  # the caller's
 
 
 def test_rebinding_leaves_the_callers_objects():
-    # e and f share an id-less pick. f's own amplitude and origin (with an
-    # arrival) name f's id of it, bound to it; an amplitude held by both
-    # events names it too. The output's f holds copies rebound to its copy
-    # of the pick; the caller's objects keep their references.
+    # e and f share a pick, which f's own amplitude and arrival name, and an
+    # amplitude held by both events too. The output's f holds copies rebound to
+    # its copy of the pick; the caller's objects keep their references.
     rid = ev.ResourceIdentifier
-    pick = _idless(ev.Pick(time=T0, waveform_id=_wid("A")))
+    pick = ev.Pick(resource_id=rid("smi:r5/p"), time=T0, waveform_id=_wid("A"))
     e, f = (ev.Event(resource_id=rid(f"smi:r5/{x}")) for x in "ef")
     e.picks = f.picks = [pick]
 
     def named():
-        pick_id = rid("smi:r5/f/pick/0")
+        pick_id = rid("smi:r5/p")
         pick_id.set_referred_object(pick, warn=False)
         return pick_id
 
@@ -2990,12 +2451,12 @@ def test_rebinding_leaves_the_callers_objects():
     out = T.output_results(cat, T.to_tables(cat), {})
     g = out.events[1]
     mine = g.picks[0]
-    assert mine is not pick and mine.resource_id.id == "smi:r5/f/pick/0"
+    assert mine is not pick and mine == pick
     held = (g.amplitudes[0], g.origins[0].arrivals[0], g.amplitudes[1])
     for obj in held:
         assert obj.pick_id.get_referred_object() is mine
     # The caller's objects are as they were.
-    assert e.picks[0] is pick and f.picks[0] is pick and pick.resource_id is None
+    assert e.picks[0] is pick and f.picks[0] is pick
     assert f.amplitudes == [amplitude, both] and f.origins == [origin]
     assert origin.arrivals == [arrival] and e.amplitudes == [both]
     for obj in (amplitude, both, arrival):
@@ -3003,11 +2464,11 @@ def test_rebinding_leaves_the_callers_objects():
 
 
 def test_a_nested_object_shared_between_events_is_copied():
-    # e and f share an id-less pick (so f gets a copy and is relinked) and,
-    # through their distinct focal mechanisms, one moment tensor whose
-    # reference names their origins' common id, bound to e's origin.
+    # e and f share a pick and, through their distinct focal mechanisms, one
+    # moment tensor whose reference names their origins' common id, bound to
+    # e's origin.
     rid = ev.ResourceIdentifier
-    pick = _idless(ev.Pick(time=T0, waveform_id=_wid("A")))
+    pick = ev.Pick(time=T0, waveform_id=_wid("A"))
     origins = [ev.Origin(resource_id=rid("smi:r6/o"), time=T0 + i) for i in range(2)]
     derived = rid("smi:r6/o")
     derived.set_referred_object(origins[0], warn=False)
@@ -3036,13 +2497,13 @@ def test_a_nested_object_shared_between_events_is_copied():
 
 def _random_shared_catalog(rnd):
     """
-    Events sharing an id-less pick, each with its own origin (all with one
+    Events sharing a pick, each with its own origin (all with one
     id), and focal mechanisms, moment tensors, arrivals and amplitudes made
     for an event (referring to its pick and origin) or shared with an
     earlier event at random; and the ``id()`` of the objects so shared.
     """
     rid = ev.ResourceIdentifier
-    pick = _idless(ev.Pick(time=T0, waveform_id=_wid("A")))
+    pick = ev.Pick(resource_id=rid("smi:h/p"), time=T0, waveform_id=_wid("A"))
     pools = {name: [] for name in ("tensor", "mechanism", "arrival", "amplitude")}
     events, reused, bindings = [], set(), []
     for i in range(rnd.randint(2, 4)):
@@ -3062,7 +2523,6 @@ def _random_shared_catalog(rnd):
             pools[slot].append(obj)
             return obj
 
-        pick_id = f"smi:h/{i}/pick/0"  # (the event's id of the shared pick)
         tensor = get(
             "tensor",
             lambda o=origin: ev.MomentTensor(derived_origin_id=bound("smi:h/o", o)),
@@ -3073,10 +2533,10 @@ def _random_shared_catalog(rnd):
                 triggering_origin_id=bound("smi:h/o", o), moment_tensor=t
             ),
         )
-        arrival = get("arrival", lambda p=pick_id: ev.Arrival(pick_id=bound(p, pick)))
+        arrival = get("arrival", lambda: ev.Arrival(pick_id=bound("smi:h/p", pick)))
         origin.arrivals = [arrival]
         amplitude = get(
-            "amplitude", lambda p=pick_id: ev.Amplitude(pick_id=bound(p, pick))
+            "amplitude", lambda: ev.Amplitude(pick_id=bound("smi:h/p", pick))
         )
         events.append(
             ev.Event(
@@ -3121,9 +2581,7 @@ def test_relink_with_random_sharing(rnd):
                 (event.amplitudes[0].pick_id, "picks"),
             ]
             for ref, name in refs:
-                target = lists[name].get(ref.id)
-                if target is not None:  # (an id of the event's own)
-                    assert ref.get_referred_object() is target
+                assert ref.get_referred_object() is lists[name][ref.id]
             # The caller's event keeps its objects.
             now = (
                 old_event.focal_mechanisms[0],

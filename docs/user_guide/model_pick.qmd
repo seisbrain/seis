@@ -32,8 +32,8 @@ picks[["time", "station", "phase_hint", "probability"]].head()
 ```
 
 ```python
-events = octo.associate(picks, data.inventory, data.model)
-located = hypo.locate(events, data.inventory, data.model)
+events = octo.associate(picks, data.inventory, data.model).catalog
+located = hypo.locate(events, data.inventory, data.model).catalog
 print(len(located.events), "events,", len(located.picks), "picks")
 ```
 
@@ -185,7 +185,7 @@ Each instrument (`HH`, `HN`) is picked by itself, and `channel` holds its code, 
 picks = pick.model_pick(waveforms.select(channel="HH*"), "phasenet")
 ```
 
-With the picks of all, no program counts a station twice. Octo takes the earliest of a station's picks of a phase that fits an event, and REAL that of the larger `probability`. Programs that take a catalog use the first one listed and count the others in a `DuplicatePickWarning` ([Check your picks](check_picks.qmd)).
+With the picks of all, no program counts a station twice. Octo takes the earliest of a station's picks of a phase that fits an event, and REAL that of the larger `probability`. Programs that take a catalog use the first one listed ([Check your picks](check_picks.qmd)).
 
 A hydrophone beside a seismometer (`HDH`) is another instrument: a model that reads both needs it under the seismometer's code, as `HHH`.
 

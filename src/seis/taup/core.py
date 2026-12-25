@@ -8,10 +8,9 @@ crate keeps TauP's km and degrees and the binding converts at its boundary.
 
 from __future__ import annotations
 
-import hashlib
+import functools
 import math
 import os
-from collections import OrderedDict
 from collections.abc import Sequence
 
 import numpy as np
@@ -20,9 +19,10 @@ import pandas as pd
 from seis._patch import Spool
 from seis._seis import taup as _taup
 from seis.citations import cite
-from seis.core import _warn, geo
+from seis.core import _warn, earth, geo
 from seis.core import grid as G
 from seis.core._checks import positive
+from seis.core.earth import ModelLike
 from seis.core.proj import _centre_projection, as_projection
 from seis.core.select import _located_origins
 from seis.core.stations import (
@@ -37,15 +37,6 @@ from seis.core.stations import (
 from seis.core.tables import given_tables
 from seis.core.times import from_seconds
 from seis.core.traveltime import _nodes
-from seis.core.velocity import (
-    _PROFILE_COLUMN,
-    _check_metres,
-    _checked_layers,
-    is_layered,
-    layer_nodes,
-    old_form,
-    require_1d,
-)
 from seis.warnings import AdjustedWarning, DataSkippedWarning
 
 #: The bundled models, by name.
@@ -55,160 +46,28 @@ _MAX_QUERIES = _taup.LIMITS["max_queries"]
 #: TauP's phases whose first arrival is the P or S of a table or grid.
 _FIRST = {"P": ["ttp"], "S": ["tts"]}
 
-# Smallest planet (radius, m) a TauP profile may describe unless its attrs
-# state the radius: a profile runs from the surface to the planet's centre,
-# so a crustal model read as one would be a planet tens of km across.
+#: The smallest radius (m) of a planet: a model with gradients that ends above that
+#: depth is the crust of a larger one.
 _MIN_RADIUS = 1.0e6
-_PROFILE_COLUMNS = ("depth", "vp", "vs")
-_DISCONTINUITIES = ("moho", "cmb", "iocb")
-_CACHE: OrderedDict[bytes, object] = OrderedDict()
-_CACHE_SIZE = 16
 
 
 # ---------------------------------------------------------------- models
 
 
-def _is_profile(model) -> bool:
-    """Whether ``model`` is a TauP profile (`seis.taup.io`): a table with a
-    column ``discontinuity``, which a layered model has not."""
-    return isinstance(model, pd.DataFrame) and _PROFILE_COLUMN in model.columns
-
-
-def _floats(model: pd.DataFrame, name: str) -> np.ndarray:
-    values = model[name].to_numpy()
-    if values.dtype.kind not in "iuf":
-        raise ValueError(f"profile {name} must be real numbers, not {values.dtype}")
-    return np.ascontiguousarray(values, dtype=np.float64)
-
-
-def _bounds(model: pd.DataFrame, depth: np.ndarray) -> list[float | None]:
-    """The depths (m) of the discontinuities a profile names, None for the
-    others."""
-    found: dict[str, float] = {}
-    column = model[_PROFILE_COLUMN].astype(object).fillna("")
-    for z, names in zip(depth, column, strict=True):
-        for name in str(names).split():
-            if name not in _DISCONTINUITIES:
-                raise ValueError(
-                    f"profile discontinuity must be {', '.join(_DISCONTINUITIES)} "
-                    f"or empty, not {name!r}"
-                )
-            if found.setdefault(name, float(z)) != z:
-                raise ValueError(f"profile discontinuity {name} is at two depths")
-    return [found.get(name) for name in _DISCONTINUITIES]
-
-
-def _check_radius(model: pd.DataFrame, depth: np.ndarray) -> None:
-    """Refuse a profile of a planet under ``_MIN_RADIUS``, unless its attrs
-    state that radius (the binding refuses depths that are not finite or
-    too few)."""
-    if depth.size < 2 or not np.isfinite(depth).all():
-        return
-    radius = float(depth.max())
-    stated = model.attrs.get("radius")
-    if stated is not None:
-        if float(stated) != radius:
-            raise ValueError(
-                f"the profile's radius attr ({stated} m) is not its deepest "
-                f"point ({radius} m), the planet's centre"
-            )
-        return
-    if not radius >= _MIN_RADIUS:
-        raise ValueError(
-            "a TauP profile runs from the surface to the planet's centre, so this "
-            f"one is a planet of radius {radius:g} m. For a crustal or regional "
-            "model, give a layered model (seis.io.read_velocity_model(path, "
-            "gradient_step=...)), which seis.taup extends to the centre of a "
-            f"planet of {geo.EARTH_RADIUS:g} m; a profile of a planet under "
-            f"{_MIN_RADIUS:g} m states its radius in attrs['radius']"
-        )
-
-
-def _profile_model(model: pd.DataFrame):
-    """The binding's model of a TauP profile."""
-    missing = [n for n in _PROFILE_COLUMNS if n not in model.columns]
-    if missing:
-        raise ValueError(f"a TauP profile needs the columns {missing}")
-    depth, vp, vs = (_floats(model, n) for n in _PROFILE_COLUMNS)
-    _check_metres(vp)
-    _check_radius(model, depth)
-    return _build(model.attrs.get("name", "seis"), depth, vp, vs, _bounds(model, depth))
-
-
-def _build(name, depth, vp, vs, bounds):
-    """The binding's model of a profile's arrays and the depths of its Moho
-    and core boundaries, built once per content."""
-    name = str(name)
-    digest = hashlib.blake2b(digest_size=20)
-    for a in (depth, vp, vs):
-        digest.update(a.tobytes())
-        digest.update(b"|")
-    digest.update(repr((name, bounds)).encode())
-    key = digest.digest()
-    found = _CACHE.get(key)
-    if found is None:
-        found = _taup.Model.from_profile(name, depth, vp, vs, *bounds)
-        _CACHE[key] = found
-        while len(_CACHE) > _CACHE_SIZE:
-            _CACHE.popitem(last=False)
-    else:
-        _CACHE.move_to_end(key)
-    return found
-
-
-def _layered_model(model: pd.DataFrame):
-    """
-    The binding's model of a layered model: each layer's velocities from its
-    top to the next layer's (a discontinuity there), the first up to the
-    surface (as `seis.core.velocity.velocity_at()` extends it) and the last
-    down to the centre of a planet of `seis.core.geo.EARTH_RADIUS`, without a
-    core (its core boundaries at the centre).
-    """
-    model = _checked_layers(model)
-    radius = geo.EARTH_RADIUS
-    first, deepest = model["depth"].iloc[[0, -1]].tolist()
-    if first < 0.0:
-        raise ValueError(
-            f"velocity_model: its first top is {-first:g} m above sea level, but TauP "
-            "counts depths from the model's surface: shift the tops to start at 0, "
-            "and count the depths of sources and stations from there "
-            f"(datum={-first} does that in the functions that take it)"
-        )
-    if deepest >= radius:
-        raise ValueError(
-            f"a layer top at {deepest} m is below the centre of the planet ({radius} m)"
-        )
-    depth, vp = layer_nodes(model, radius, "P")
-    _, vs = layer_nodes(model, radius, "S")
-    depth[0] = 0.0
-    return _build(model.attrs["name"], depth, vp, vs, [None, radius, radius])
-
-
-_ONLY_1D = (
-    "TauP takes spherically symmetric models: a 1D model, a TauP profile or a "
-    "bundled model"
-)
-
-
-def _read_model(path):
-    """A model file: a TauP profile (``.nd``, ``.tvel``, compressed or not)
-    or a layered model."""
-    from seis.io._source import suffix
-    from seis.taup import io
-
-    ext = suffix(os.fspath(path))
-    if ext == ".nd":
-        return io.read_nd(path)
-    if ext == ".tvel":
-        return io.read_tvel(path)
-    import seis.io as sio
-
-    return sio.as_velocity_model(path, program="TauP", only_1d=_ONLY_1D)
+@functools.lru_cache(maxsize=16)
+def _build(depth: bytes, vp: bytes, vs: bytes, bounds: tuple):
+    """The binding's model of the columns of a planet's points, as bytes, and the depths
+    of its `BOUNDARIES`: built once per content."""
+    columns = (np.frombuffer(x) for x in (depth, vp, vs))
+    return _taup.Model.from_profile("seis", *columns, *bounds)
 
 
 def _model(value):
-    """The binding's model of a ``velocity_model`` argument, built on first
-    use: a bundled one once per process, any other once per content."""
+    """
+    The binding's model of a ``velocity_model`` argument: a bundled one by its name, a
+    planet from its points, or layers, of which the first reaches up to the surface and
+    the last down to the centre of a planet of `seis.core.geo.EARTH_RADIUS`.
+    """
     if isinstance(value, str) and value.lower() in _MODELS:
         return _taup.Model.builtin(value)
     if (
@@ -223,20 +82,34 @@ def _model(value):
             "other models, such as ak135f_no_mud, jb or sp6, are the .nd files "
             "in obspy/taup/data)"
         )
-    if isinstance(value, str | os.PathLike):
-        value = _read_model(value)
-    value = old_form(value, "TauP")
-    if _is_profile(value):
-        return _profile_model(value)
-    if is_layered(value):
-        return _layered_model(value)
-    require_1d(value, "TauP", _ONLY_1D)
-    raise TypeError(
-        "velocity_model is a bundled model's name "
-        f"({', '.join(_MODELS)}), a model file's path, a TauP profile "
-        "(seis.taup.io.read_nd) or a 1D model (seis.core.velocity.layered_model), "
-        f"not {type(value).__name__}"
-    )
+    model = earth.model_for("TauP", value)
+    table, radius = model.to_frame(), geo.EARTH_RADIUS
+    first, deepest = table.iloc[[0, -1], 0]
+    if first < 0:
+        raise ValueError(
+            f"velocity_model: it begins {-first:g} m above sea level, but TauP counts "
+            "depths from the model's surface: shift its depths to start at 0, and "
+            "count those of sources and stations from there "
+            f"(datum={-first} does that in the functions that take it)"
+        )
+    if isinstance(model, earth.GradientModel):
+        if deepest < _MIN_RADIUS:
+            raise ValueError(
+                "TauP takes gradients only down to the centre of a planet, and this "
+                f"model ends at {deepest:g} m: give model.to_layers(step=250)"
+            )
+        found = model._boundaries()
+        bounds = tuple(found.get(name) for name in earth.BOUNDARIES)
+    else:
+        if deepest >= radius:
+            raise ValueError(
+                f"velocity_model: a layer begins at {deepest:g} m, below the centre of "
+                f"the planet ({radius:g} m)"
+            )
+        table = earth.points(model, 0.0, radius)
+        bounds = (None, radius, radius)  # (no core: it would begin at the centre)
+    columns = (table[name].to_numpy().tobytes() for name in ("depth", "vp", "vs"))
+    return _build(*columns, bounds)
 
 
 # ---------------------------------------------------------------- phases
@@ -371,7 +244,7 @@ def _tops(table: pd.DataFrame, datum) -> tuple[np.ndarray, np.ndarray]:
 def travel_times(
     catalog,
     stations: StationsLike,
-    velocity_model: str | os.PathLike | pd.DataFrame = "iasp91",
+    velocity_model: ModelLike = "iasp91",
     *,
     phases: str | Sequence[str] = ("ttp", "tts"),
     datum: float | None = None,
@@ -393,10 +266,11 @@ def travel_times(
         A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m). The receiver is
         the first channel of each station.
-    velocity_model : str, PathLike or pandas.DataFrame, default "iasp91"
-        ``"iasp91"``, ``"ak135"`` or ``"prem"``, the path of a model file, or
-        a 1D model (`seis.core.velocity.layered_model()`): see
-        [Choose a model](../user-guide/taup.qmd#choose-a-model).
+    velocity_model : LayeredModel, GradientModel, DataFrame or path, default "iasp91"
+        ``"iasp91"``, ``"ak135"`` or ``"prem"``, or an
+        [earth model](../user-guide/earth_models.qmd) with ``vs``: layers, or
+        gradients down to the centre of a planet
+        ([Choose a model](../user-guide/taup.qmd#choose-a-model)).
     phases : str or sequence of str, default ("ttp", "tts")
         TauP's names of [phases](../user-guide/taup.qmd#phases) (``"PcP"``)
         or of groups of them: ``"ttp"`` and ``"tts"`` are the waves that can
@@ -604,7 +478,7 @@ def _per_point(out: dict) -> dict:
 def ray_paths(
     catalog,
     stations: StationsLike,
-    velocity_model: str | os.PathLike | pd.DataFrame = "iasp91",
+    velocity_model: ModelLike = "iasp91",
     *,
     phases: str | Sequence[str] = ("ttp", "tts"),
     datum: float | None = None,
@@ -618,7 +492,7 @@ def ray_paths(
         The events, as for `travel_times()`.
     stations : path, Inventory or pandas.DataFrame
         The stations, as for `travel_times()`.
-    velocity_model : str, PathLike or pandas.DataFrame, default "iasp91"
+    velocity_model : LayeredModel, GradientModel, DataFrame or path, default "iasp91"
         The model, as for `travel_times()`.
     phases : str or sequence of str, default ("ttp", "tts")
         The phases, as for `travel_times()`.
@@ -659,7 +533,7 @@ def ray_paths(
 def pierce_points(
     catalog,
     stations: StationsLike,
-    velocity_model: str | os.PathLike | pd.DataFrame = "iasp91",
+    velocity_model: ModelLike = "iasp91",
     *,
     phases: str | Sequence[str] = ("ttp", "tts"),
     extra_depths=None,
@@ -675,7 +549,7 @@ def pierce_points(
         The events, as for `travel_times()`.
     stations : path, Inventory or pandas.DataFrame
         The stations, as for `travel_times()`.
-    velocity_model : str, PathLike or pandas.DataFrame, default "iasp91"
+    velocity_model : LayeredModel, GradientModel, DataFrame or path, default "iasp91"
         The model, as for `travel_times()`.
     phases : str or sequence of str, default ("ttp", "tts")
         The phases, as for `travel_times()`.
@@ -828,7 +702,7 @@ def _table(tm, labels, distance, depth, receiver_depth, skipped: list):
 
 @cite("buland1983", "crotwell1999")
 def travel_time_table(
-    velocity_model: str | os.PathLike | pd.DataFrame = "iasp91",
+    velocity_model: ModelLike = "iasp91",
     *,
     phases: Sequence[str] = ("P", "S"),
     grid_spacing: float = 1000.0,
@@ -843,7 +717,7 @@ def travel_time_table(
 
     Parameters
     ----------
-    velocity_model : str, PathLike or pandas.DataFrame, default "iasp91"
+    velocity_model : LayeredModel, GradientModel, DataFrame or path, default "iasp91"
         The model, as for `travel_times()`.
     phases : sequence of str, default ("P", "S")
         ``"P"``, ``"S"`` or both: the first arrival of any P wave (``p``,
@@ -914,7 +788,7 @@ def _receivers(stations: StationsLike, datum):
 @cite("buland1983", "crotwell1999")
 def travel_time_grids(
     stations: StationsLike,
-    velocity_model: str | os.PathLike | pd.DataFrame = "iasp91",
+    velocity_model: ModelLike = "iasp91",
     *,
     projection=None,
     phases: Sequence[str] = ("P", "S"),
@@ -933,7 +807,7 @@ def travel_time_grids(
     ----------
     stations : path, Inventory or pandas.DataFrame
         The stations, as for `travel_times()`.
-    velocity_model : str, PathLike or pandas.DataFrame, default "iasp91"
+    velocity_model : LayeredModel, GradientModel, DataFrame or path, default "iasp91"
         The model, as for `travel_times()`.
     projection : Projection or str, optional
         Map projection (`seis.core.proj.Projection`) that the stations are

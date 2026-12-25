@@ -77,7 +77,7 @@ def run_both(ds, **kw):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         ref = summary(reference(ds.catalog, **kw))
-        new = summary(legacy.focal_mechanisms(ds.catalog, **kw))
+        new = summary(legacy.focal_mechanisms(ds.catalog, **kw).catalog)
     return ref, new
 
 
@@ -205,7 +205,7 @@ def test_monte_carlo_accuracy_matches(dataset, port):
         warnings.simplefilter("ignore")
         kw = dict(stations=dataset.inventory, velocity_model=dataset.model)
         ref = summary(reference(dataset.catalog, **kw))
-        runs = [summary(port(dataset.catalog, seed=s, **kw)) for s in range(2)]
+        runs = [summary(port(dataset.catalog, seed=s, **kw).catalog) for s in range(2)]
     err_ref = [rotation(r[0], MECHANISM) for r in ref if r]
     err_new = [rotation(r[0], MECHANISM) for new in runs for r in new if r]
     assert len(err_ref) >= 20 and len(err_new) >= 40
@@ -289,13 +289,13 @@ def test_example1_from_the_files():
     )
     # and through the function: the rays then vary by its defaults, 5 degrees in
     # azimuth, where the file has 1 or none
-    tables = sio.read_events(vendor / "north1.phase")
+    tables = sio.read_events(vendor / "north1.phase", "hash.fpfit_phase")
     fixed = hio.apply_reversals(
         tables.picks, tables.origins, hio.read_reversals(vendor / "scsn.reverse")
     )
     catalog = legacy.focal_mechanisms(
         tables.replace(picks=fixed), settings={"prob_max": 0.25}
-    )
+    ).catalog
     best = catalog.focal_mechanisms.query("preferred").set_index("event_id")
     rows = [line.split() for line in (vendor / "example1.out").read_text().splitlines()]
     ref = pd.DataFrame(

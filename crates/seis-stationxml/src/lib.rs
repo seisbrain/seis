@@ -32,7 +32,6 @@ pub mod index;
 pub mod model;
 pub mod parse;
 pub mod text;
-pub mod time;
 pub mod write;
 
 #[cfg(test)]

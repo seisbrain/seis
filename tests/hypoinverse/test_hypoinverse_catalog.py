@@ -66,7 +66,7 @@ def located(result) -> np.ndarray:
 
 
 def run(catalog, dataset, **kwargs):
-    return locate(catalog, dataset.inventory, dataset.model, **kwargs)
+    return locate(catalog, dataset.inventory, dataset.model, **kwargs).catalog
 
 
 def test_input_kinds_agree(dataset):
@@ -82,12 +82,6 @@ def test_input_kinds_agree(dataset):
     assert len(result.arrivals) - len(tables.arrivals) == sum(
         len(ev.preferred_origin().arrivals) for ev in out
     )
-    # pydantic catalogs hold times to the microsecond, so their
-    # picks move by up to 0.5 us and the locations by far less than that.
-    result = run(T.to_pydantic(tables), dataset)
-    assert T.object_kind(result) == "pydantic"
-    diff = np.abs(located(result) - want).max(axis=0)
-    assert (diff < [1e-7, 1e-7, 0.01, 2e3]).all(), diff  # deg, deg, m, ns
     one = run(cat[0], dataset)
     assert isinstance(one, Event)
     np.testing.assert_array_equal(located(one), want[:1])
@@ -117,13 +111,7 @@ def test_known_pick_rows_give_the_rows_found_by_id(dataset, monkeypatch):
     # reference wrapper's are found by event and pick id. Both give the
     # same rows, including with a pick skipped by the time window.
     cat = to_catalog(dataset.catalog)
-    event = cat[1]
-    late = Pick(
-        time=event.picks[0].time + 700.0,
-        phase_hint="P",
-        waveform_id=WaveformStreamID("XX", "S000", "", "HHN"),
-    )
-    event.picks.insert(3, late)
+    cat[1].picks[3].time += 700.0
     seen, results = [], _catalog.results
 
     def both(inputs, solutions, readings, **kwargs):
@@ -138,7 +126,7 @@ def test_known_pick_rows_give_the_rows_found_by_id(dataset, monkeypatch):
         return out
 
     monkeypatch.setattr(_catalog, "results", both)
-    with pytest.warns(PickSkippedWarning):
+    with pytest.warns(PickSkippedWarning, match=r"^1 pick\(s\) more than 6 minutes"):
         run(cat, dataset)
     assert seen == [sum(len(ev.picks) for ev in cat) - 1]
 
@@ -246,14 +234,14 @@ def test_input_is_unchanged(dataset):
 
 def test_checks_come_before_the_catalog_is_read(dataset):
     def call(**kwargs):
-        return locate(Unreadable(), dataset.inventory, dataset.model, **kwargs)
+        return locate(Unreadable(), dataset.inventory, dataset.model, **kwargs).catalog
 
     with pytest.raises(AssertionError, match="was read"):
         call()  # the sentinel works
     with pytest.raises(TypeError, match="inplace"):
         locate({}, dataset.inventory, dataset.model, inplace=True)
     with pytest.raises(ValueError, match="trial"):
-        call(trial_depths=-1000.0)
+        call(trial_depth=-1000.0)
     with pytest.raises(ValueError, match="weight_thresholds"):
         call(settings={"weight_thresholds": [[0.1]]})
     with pytest.raises(ValueError, match="own S velocities"):
@@ -282,44 +270,6 @@ def test_preferred_origin_of_another_event_is_not_used(dataset):
         warnings.simplefilter("error", SeisWarning)
         out = run(cat, dataset)
     np.testing.assert_array_equal(located(out), located(run(dataset.catalog, dataset)))
-
-
-def test_picks_without_ids_are_linked(dataset):
-    cat = to_catalog(dataset.catalog[:1])
-    for pick in cat[0].picks[:2]:
-        pick.resource_id = None
-    out = run(cat, dataset)[0]
-    origin = out.preferred_origin()
-    picks = {str(p.resource_id): p for p in out.picks}
-    assert None not in [p.resource_id for p in out.picks]
-    assert all(str(a.pick_id) in picks for a in origin.arrivals)
-    used = {
-        picks[str(a.pick_id)].waveform_id.station_code
-        for a in origin.arrivals
-        if a.time_weight is None or a.time_weight > 0
-    }
-    assert origin.quality.used_station_count == len(used) == 16
-
-
-def test_events_without_ids_get_one(dataset):
-    cat = to_catalog(dataset.catalog[:2])
-    cat[0].resource_id = None
-    cat[1].picks = []
-    cat[1].resource_id = None
-    ids = T.to_tables(cat).events["event_id"].tolist()
-    assert all(i.startswith("smi:local/seis/tables/event/") for i in ids)
-    with pytest.warns(LocationFailedWarning, match=f"{ids[1]} ") as rec:
-        out = run(cat, dataset)
-    assert len(rec) == 1
-    # The located event carries its table id; the other is an event of its own
-    # with a comment, sharing its objects with the input.
-    assert str(out[0].resource_id) == ids[0]
-    assert [c.text for c in out[1].comments] == [
-        "Hypoinverse: not located (fewer than 4 usable picks)"
-    ]
-    assert out[1] is not cat[1] and out[1].origins is not cat[1].origins
-    assert out[1].origins[0] == cat[1].origins[0]
-    assert out[0].preferred_origin().method_id is not None
 
 
 def test_repeated_pick_id_uses_the_first(dataset):
@@ -442,7 +392,7 @@ def test_reference_takes_the_ports_defaults():
     ours, theirs = (inspect.signature(f).parameters for f in (locate, reference.locate))
     for name in (
         "start_from",
-        "trial_depths",
+        "trial_depth",
         "fix_depth",
         "min_picks",
         "reading_error",
@@ -454,7 +404,7 @@ def test_reference_takes_the_ports_defaults():
 def test_crust_model_catalog(dataset):
     # A CrustModel without S velocities locates P picks with vp_vs_ratio.
     p = _catalog.crust_model(dataset.model, "P")
-    out = locate(dataset.catalog[:1], dataset.inventory, p, vp_vs_ratio=1.75)
+    out = locate(dataset.catalog[:1], dataset.inventory, p, vp_vs_ratio=1.75).catalog
     assert out[0].preferred_origin().method_id is not None
 
 
@@ -481,7 +431,7 @@ def test_a_channel_without_coordinates_is_missing(dataset):
         missing = stations.copy()
         missing.loc[stations["station"] == first.station_code, column] = value
         with pytest.warns(MissingStationWarning, match=first.get_seed_string()):
-            out = locate(cat, missing, dataset.model)
+            out = locate(cat, missing, dataset.model).catalog
         arrivals = out[0].preferred_origin().arrivals
         used = {str(a.pick_id) for a in arrivals}
         assert used and str(cat[0].picks[0].resource_id) not in used
@@ -492,8 +442,8 @@ def test_a_channel_without_coordinates_is_missing(dataset):
         locate(cat, bad, dataset.model)
     bad.loc[stations["station"] == first.station_code, "elevation"] = np.nan
     with pytest.warns(AdjustedWarning, match=r"^1 station.*XX\.S000$"):
-        out = locate(cat, bad, dataset.model)
-    same = locate(cat, stations, dataset.model)[0].preferred_origin()
+        out = locate(cat, bad, dataset.model).catalog
+    same = locate(cat, stations, dataset.model).catalog[0].preferred_origin()
     assert out[0].preferred_origin().latitude == same.latitude
     assert out[0].preferred_origin().depth == same.depth
 

@@ -13,7 +13,7 @@ import pandas as pd
 from seis.core._params import takes_settings
 from seis.core.earth import ModelLike
 from seis.core.stations import StationsLike
-from seis.source.hash.core import SETTINGS, run
+from seis.source.hash.core import SETTINGS, FocalMechanisms, run
 
 
 @takes_settings(SETTINGS)
@@ -32,7 +32,7 @@ def focal_mechanisms(
     n_trials: int = 30,
     seed: int = 0,
     settings: Mapping | None = None,
-):
+) -> FocalMechanisms:
     """
     `seis.source.hash.focal_mechanisms()` with the errors of HASH v1.2.
 
@@ -66,7 +66,7 @@ def focal_mechanisms(
 
     Returns
     -------
-    Catalog or EventTables
+    catalog : Catalog or EventTables
         The catalog with the mechanisms, of the kind given.
     """
     return run(

@@ -2,4 +2,4 @@
 
 ## Unreleased
 
-Changes since the last release are collected in [`changelog.d/`](changelog.d/): one fragment per pull request, `changelog.d/<id>-<slug>.md` (`<id>` the pull request's number, or its id in a plan of several), with `Added`, `Changed`, `Fixed`, `Renamed` or `Removed` sections. They are folded into this file at the release.
+This is the time before the first release, which establishes the public API. Changes are recorded here from then on. What changed before can be read in the fragments of [`changelog.d/` at commit `0e65c3dbb40a4d1b9c3effbe1b412b0accd435c3`](https://github.com/seisbrain/seis/tree/0e65c3dbb40a4d1b9c3effbe1b412b0accd435c3/changelog.d).

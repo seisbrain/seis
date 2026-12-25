@@ -69,7 +69,7 @@ class Defaults(dict):
     def part(self, names: Iterable[str]) -> Defaults:
         """Those of ``names``: the settings of one function of several."""
         out = Defaults({name: self[name] for name in names})
-        out.whole = self
+        out.whole = self.whole
         return out
 
     __setitem__ = __delitem__ = __ior__ = _read_only

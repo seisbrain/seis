@@ -118,8 +118,9 @@ def compute(
         - ``reference_frequency``, default 1: Frequency (Hz) at which the model's
           velocities hold. No effect with ``causal_q=False``.
         - ``vred``, default None: Reduction velocity (m/s): traces start ``lead``
-          before distance / ``vred`` and not before the first P wave; ``inf`` for
-          the origin time. None: ``lead`` before the first P wave.
+          before distance / ``vred``, with ``inf`` before the origin time. That must
+          be at least 1 / ``frequency_max`` before the first P wave. None: ``lead``
+          before the first P wave.
 
     Returns
     -------

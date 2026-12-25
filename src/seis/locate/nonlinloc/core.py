@@ -791,8 +791,8 @@ def locate(
         - ``phase_ids``, default (('P', ('P', 'p', 'Pn', 'Pg')), ('S', ('S', 's',
           'Sn', 'Sg'))): The phase codes that count as P and as S.
         - ``search_grid``, default None: ``(shape, origin, spacing)`` of the search
-          volume, x, y and depth in the projection, in place of ``margin``,
-          ``depth_max`` and ``search_spacing``.
+          volume, x, y and depth in the projection (origin and spacing in m), in
+          place of ``margin``, ``depth_max`` and ``search_spacing``.
         - ``search_spacing``, default 1000: The top of the search is one to two of
           these (m) above the highest station.
         - ``projection``, default None: Map projection of the search, such as
@@ -909,8 +909,8 @@ def location_samples(
         - ``phase_ids``, default (('P', ('P', 'p', 'Pn', 'Pg')), ('S', ('S', 's',
           'Sn', 'Sg'))): The phase codes that count as P and as S.
         - ``search_grid``, default None: ``(shape, origin, spacing)`` of the search
-          volume, x, y and depth in the projection, in place of ``margin``,
-          ``depth_max`` and ``search_spacing``.
+          volume, x, y and depth in the projection (origin and spacing in m), in
+          place of ``margin``, ``depth_max`` and ``search_spacing``.
         - ``search_spacing``, default 1000: The top of the search is one to two of
           these (m) above the highest station.
         - ``projection``, default None: Map projection of the search, such as

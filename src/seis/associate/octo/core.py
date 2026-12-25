@@ -127,7 +127,7 @@ def associate(
         - ``time_slicing``, default 1200: Length (s) of the slices of time searched
           one by one.
         - ``time_before``, default None: How far (s) each slice reaches back; None:
-          the longest S travel time.
+          the longest S travel time (P where there is no S) and ``tolerance``.
         - ``min_node_size``, default 10000: Size (m) of the boxes at which an event
           is tried.
         - ``min_node_size_location``, default 1500: Size (m) of the boxes at which

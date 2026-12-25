@@ -290,8 +290,9 @@ def associate(
         ``{"tint": 10.0}``:
 
         - ``tint``, default 0: Of two events closer in time (s), one is left out:
-          the one with fewer picks near it. Never less than ``nrt`` times the time
-          of S across a cell of the grid, so that 0 leaves out close events too.
+          the one whose picks have less weight, or with about the same weight more
+          scatter. Never less than ``nrt`` times the time of S across a cell of the
+          grid, so that 0 leaves out close events too.
         - ``gap``, default 360: Largest azimuthal gap (degrees) of an event; 360 is
           no limit.
         - ``nxd``, default None: Largest distance of the nearest station from an
@@ -321,8 +322,8 @@ def associate(
         - ``latref0``, default None: Search around this latitude (degrees) and
           ``lonref0``, not the station of the first P pick.
         - ``lonref0``, default None: The longitude (degrees), with ``latref0``.
-        - ``SAnum``, default 1000: Trials of the refined location; 0 leaves the
-          event at the source tried.
+        - ``SAnum``, default 1000: Trials of each of the two stages of the refined
+          location; 0 leaves the event at the source tried.
         - ``SAcoef``, default 0.99: How slowly the trials close in.
         - ``seed``, default 0: Seed of the trials.
 

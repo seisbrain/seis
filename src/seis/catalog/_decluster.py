@@ -89,8 +89,9 @@ def decluster(
         - ``b_value``, default 1: With ``"nearest_neighbors"``: the slope of the
           magnitudes.
         - ``threshold``, default None: With ``"nearest_neighbors"``: the distance
-          below which an event is an aftershock; None: the gap between the two
-          peaks.
+          (years times km to the power of ``fractal_dimension``) below which an
+          event belongs to the cluster of its nearest neighbour; None: the gap
+          between the two peaks.
         - ``taumin``, default 86400: With ``"links"``: the time (s) to look ahead
           from an event that is alone or the largest of its cluster, and the least
           from any.

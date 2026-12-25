@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from functools import partial
 
 import numpy as np
@@ -268,11 +269,12 @@ def _locate(
             "fix_depth: give the depth, trial_depth, as start_from='station' has none"
         )
     if is_path(velocity_model) and is_path(s_velocity_model):
-        # (two CRH files are one model)
-        velocity_model = sio.read_velocity_model(
-            velocity_model, s_source=s_velocity_model
-        )
-        s_velocity_model = None
+        # (two CRH files are one model; other formats take no second file)
+        with suppress(TypeError):
+            velocity_model = sio.read_velocity_model(
+                velocity_model, s_source=s_velocity_model
+            )
+            s_velocity_model = None
     is_crust = isinstance(velocity_model, CrustModel)
     if legacy and is_crust:
         p_model = velocity_model

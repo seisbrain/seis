@@ -203,8 +203,10 @@ def write_crh(
     if not isinstance(velocity_model, _hyp.CrustModel):
         model = to_model(velocity_model)
         # (any ratio: the program asks for vs, the file of P does not)
-        ratio = 2.0 if phase == "P" and "vs" not in model._numbers else None
+        ratio = None if "vs" in model._numbers else 2.0
         model = model_for("Hypoinverse", model, vp_vs_ratio=ratio)
+        if ratio and phase == "S":
+            raise ValueError("phase S needs vs, which this model doesn't have: add it")
         velocity_model = _catalog.crust_model(model, phase)
     write_text(path, _hyp.write_crh(f"seis {phase}", velocity_model))
 

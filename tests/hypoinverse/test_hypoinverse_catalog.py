@@ -512,14 +512,23 @@ def test_unsolved_depth_has_no_uncertainty(dataset):
 
 
 def test_a_crh_file_of_p_needs_no_vs(tmp_path):
-    """The file of P is the same without them; that of S asks for them."""
+    """The file of P is the same without them, the reference wrapper's too; that of
+    S asks for them."""
+    from seis.test.reference.hypoinverse import formats
+
     model = LayeredModel(depth_min=[0, 4000], vp=[5000, 6000], vs=[2900, 3500])
     p = model.replace(vs=None)
     io.write_crh(model, tmp_path / "whole.crh")
     io.write_crh(p, tmp_path / "p.crh")
     assert (tmp_path / "p.crh").read_text() == (tmp_path / "whole.crh").read_text()
-    with pytest.raises(ValueError, match="vs"):
+    formats.write_crh(tmp_path / "r.crh", p, "P")
+    assert (tmp_path / "r.crh").read_text() == (tmp_path / "p.crh").read_text()
+    message = "^phase S needs vs, which this model doesn't have: add it$"
+    with pytest.raises(ValueError, match=message):
         io.write_crh(p, tmp_path / "s.crh", phase="S")
+    with pytest.raises(ValueError, match=message):
+        formats.write_crh(tmp_path / "s.crh", p, "S")
+    assert not (tmp_path / "s.crh").exists()
 
 
 def test_crh_files_keep_three_decimals(tmp_path):

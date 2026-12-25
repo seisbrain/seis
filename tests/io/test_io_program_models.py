@@ -72,6 +72,8 @@ def test_the_file_of_a_3d_model_is_refused(tmp_path):
         match = f"^{program} supports 1D velocity models only; "
         with pytest.raises(ValueError, match=match):
             call(first, ds.inventory, path, **needs)
+    with pytest.raises(ValueError, match=r"^Hypoinverse takes layers, .*GridModel"):
+        hypo.locate(tables, ds.inventory, path)
 
 
 def same_tables(a, b) -> None:

@@ -746,7 +746,7 @@ def test_a_table_without_vs(dataset, tmp_path, kind):
         model = path
         with pytest.raises(ValueError, match=r"S velocities .* of its own"):
             locate(*inputs, whole, vp_vs_ratio=1.75)
-        with pytest.raises(TypeError, match="takes no s_source"):
+        with pytest.raises(ValueError, match=r"s_velocity_model: is for .* a CRH file"):
             legacy.locate(*inputs, str(model), s_velocity_model=str(model))
     with pytest.raises(ValueError, match=r"needs vs, .* or give vp_vs_ratio"):
         locate(*inputs, model)

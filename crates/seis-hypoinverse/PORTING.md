@@ -258,8 +258,8 @@ Each entry gives the original location, the reason and the test that demonstrate
 ### Catalog archives (`hyphs.for`, `hydatum.for`; Python API)
 
 - Original: a coordinate of 0 in a phase file means that there is none, and `hydatum.for` counts the stations of readings without weight for the depth datum too ("DO NOT REJECT STATIONS WITH NO WEIGHT BECAUSE THESE ARE USUALLY VALID").
-- Port: `write_archive` refuses an epicentre whose latitude or longitude is 0 in the file. `read_inputs` rejects picks of weight code 4 and more, as a catalog has them, but counts their stations for the datum that converts a trial depth.
-- Tests: `tests/hypoinverse/test_hypoinverse_api.py::test_an_archive_has_no_coordinate_of_0`, `test_an_archive_with_picks_of_code_4_keeps_the_depths`; `tests/oracle_tests/test_hypoinverse.py::test_the_original_counts_stations_of_code_4_for_the_datum`.
+- Port: `write_archive` refuses an epicentre whose latitude or longitude is 0 in the file. `read_inputs` rejects picks of weight code 4 and more, as a catalog has them, but counts their stations for the datum that converts a trial depth. Reader and writer convert by the original's own datum, in whole metres, so that `legacy.locate` starts at the depth that the file has.
+- Tests: `tests/hypoinverse/test_hypoinverse_api.py::test_an_archive_has_no_coordinate_of_0`, `test_an_archive_with_picks_of_code_4_keeps_the_depths`, `test_the_legacy_mode_starts_at_the_depths_of_an_archive`; `tests/oracle_tests/test_hypoinverse.py::test_the_original_counts_stations_of_code_4_for_the_datum`.
 
 ### Archive reading (`hyphs.for`)
 

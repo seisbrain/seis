@@ -815,8 +815,7 @@ def test_the_original_counts_stations_of_code_4_for_the_datum(dataset, tmp_path)
     read, _, _ = io.read_inputs(tmp_path / "my.sta", tmp_path / "again.phs").values()
     got = theirs["header_depth"] - read.origins["depth"].to_numpy()
     assert len(got) == 12
-    # (as in the original, the elevation of the top is rounded to 1 m)
-    np.testing.assert_allclose(got, theirs["header_datum"], atol=0.5)
+    np.testing.assert_allclose(got, theirs["header_datum"], atol=1e-6)
 
 
 def test_trials_of_terminators_hold_at_their_model_depth(dataset, tmp_path):
@@ -847,12 +846,12 @@ def test_trials_of_terminators_hold_at_their_model_depth(dataset, tmp_path):
     held = legacy.locate(read, table, dataset.model, fix_depth=True).catalog
     held = origin_table(held).query("preferred")
     assert len(held) == 12
-    # (as in the original, the elevation of the top is rounded to 1 m)
-    np.testing.assert_allclose(held["model_depth"], 6000.0, atol=0.5)
+    np.testing.assert_allclose(held["model_depth"], 6000.0, atol=1e-6)
     exact = origin_table(locate(read, table, dataset.model, fix_depth=True).catalog)
     exact = exact.query("preferred")
     assert len(exact) == 12
-    np.testing.assert_allclose(exact["model_depth"], 6000.0, atol=1e-6)
+    # (the original, and so its files, has the elevation of the top to 1 m)
+    np.testing.assert_allclose(exact["model_depth"], 6000.0, atol=0.5)
     # the top of the model is elsewhere at the epicentres
     assert (np.abs(held["depth"] - read.origins["depth"].to_numpy()) > 100.0).any()
     for name, atol in (("latitude", 5e-4), ("longitude", 6e-4)):

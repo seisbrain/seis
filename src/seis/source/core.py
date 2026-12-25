@@ -1589,7 +1589,12 @@ def _event_local_magnitudes(refs, good: pd.DataFrame, k: float | None):
     keep = np.isfinite(s["value"])
     ids = np.asarray(events, dtype=object)
     lost = sorted(set(refs.index) - set(ids[keep]))
-    _warn.warn_events(FitFailedWarning, "have no local magnitude", lost)
+    _warn.warn_events(
+        FitFailedWarning,
+        "have no local magnitude (no usable record with a peak of min_snr times the "
+        "noise)",
+        lost,
+    )
     # Each channel's weight: its station's share over the station's channels.
     stations["weight"] = s["weight"] / stations["size"].to_numpy()
     stations["event_ml"] = s["value"][codes]

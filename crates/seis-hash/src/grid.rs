@@ -99,7 +99,8 @@ impl RotationGrid {
     }
 
     /// The same grid with the fit kernels for ``isa``, which must be
-    /// [`Isa::Baseline`] or come from [`Isa::best`]: the AVX2 kernels run only where that instruction set is detected.
+    /// [`Isa::Baseline`] or come from [`Isa::best`]: the AVX2 kernels run
+    /// only where that instruction set is detected.
     pub(crate) fn with_isa(mut self, isa: Isa) -> Self {
         self.isa = isa;
         self

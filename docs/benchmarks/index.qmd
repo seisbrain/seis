@@ -30,17 +30,17 @@ bp.show(bp.speedup_figure)
 print(bp.speedup_table())
 ```
 
-In the table, *original timed* says which time of the original is compared: *own run* is the compiled program run on its own (its start and file I/O included; for SeisDvv.jl, pySATSI and etas their calculation on data in memory), *Python call* a Python package's call (ObsPy, PyOcto, FilterPicker, SourceSpec).
+In the table, *original timed* says which time of the original is compared: *own run* is the compiled program run on its own (its start and file I/O included; for SeisDvv.jl, pySATSI and etas their calculation on data in memory), *Python call* a Python package's call (ObsPy, PyOcto, FilterPicker, SourceSpec). The speed-up of Octo and of the stress inversion is smaller on 16 threads than on one: PyOcto and pySATSI run in parallel there too, and gain more from it than seis does.
 
 ## Where seis is slower
 
-seis is slower on 15 of the 132 inputs that are timed. Most of them are small jobs: only classic STA/LTA of 100 traces and more takes longer than 0.1 s.
+seis is slower on 19 of the 132 inputs that are timed with both, on one thread, on 16 or on both. Most of them are small jobs: only STA/LTA of 100 traces and more takes longer than 0.1 s.
 
 - **Hypoinverse with 10 and 100 events:** 48 and 64 ms against 7 and 47 ms, nearly all of it for reading the catalog and the stations and making the located catalog, while from 1,000 events on seis is twice as fast.
 - **Getting TauP's models ready:** 22 ms for one model against 6 ms, as ObsPy loads a model that it ships ready-made and seis builds it from the model file, once per process.
-- **A single trace of 100,000 samples:** taper and merge, and on all threads also filter and integrate, by 0.1 to 0.9 ms, as each call has a fixed cost, mostly for looking up how much memory is free, and one trace gains nothing from more threads.
-- **Phase velocities of surface waves on one thread:** by 0.3 ms with 5 layers and 0.1 ms with 20, as seis computes the group velocities too and about 0.9 ms of its call is Python around the calculation.
-- **Classic STA/LTA:** on one thread at every size, 0.40 against 0.32 s for 300 traces, and for a single trace on all threads too. Recursive STA/LTA is slower for a single trace, by 0.1 ms.
+- **A single trace of 100,000 samples:** taper and merge, and on all threads also filter and integrate, by 0.1 to 0.9 ms. Each call has a fixed cost, about 0.5 ms of it for looking up how much memory is free. One trace has nothing to share among threads.
+- **Phase velocities of surface waves on one thread:** by 0.15 to 0.35 ms, as seis computes the group velocities too and about 0.85 ms of its call is Python around the calculation.
+- **STA/LTA:** on one thread at every size, with 100 traces 0.24 against 0.13 s (classic) and 0.19 against 0.16 s (recursive), where seis does more: it takes the median out of each record first (see [Pickers](06-pick.qmd)). On all threads both are slower for a single trace, and classic for 300 traces.
 
 ## Method
 
@@ -49,6 +49,8 @@ seis is slower on 15 of the 132 inputs that are timed. Most of them are small jo
 - In the case plots, *seis engine* is the time in seis's array-level functions. The original's *Python call* includes its wrapper.
 - Each thread count runs in a fresh process. PyOcto and REAL run on as many threads as seis, pySATSI in as many processes; the other originals on one, so the all-threads bars include parallelism they lack.
 - Timings show the median of repeated runs after a warm-up. Error bars show the range.
+- `dvv`, `pick`, `polarity` and `surface` were timed on 25 December 2026. Each of their processes is kept busy for half a second before its first timing, because calls after a wait are slower, most likely as the processor lowers its clock meanwhile. A first set with a pause in its place was set aside for this reason.
+- The other 17 programs were timed on 24 December 2026, without this half second. Their times of a few milliseconds are less certain, above all on 16 threads.
 
 ## Commit, hardware and software
 

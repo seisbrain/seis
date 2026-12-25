@@ -63,12 +63,10 @@
 //! `synthetic_40_svd` fixture and the example1 svd pins. All five
 //! relocations' changed once more, with their fixtures and pins, when the
 //! event column `invalid_row` went, and nothing else in them, and again,
-//! with the ph2dt digests and fixtures, when columns that nothing read
-//! went (five of the iteration log, the residuals by station, the centroids
-//! of the clusters, ph2dt's outliers and event status), nothing else in
-//! them. The digests of example1 svd and lsqr and the pins of all example
-//! cases are still those from before that: rewrite them where the example
-//! data are. The other
+//! with the ph2dt digests, fixtures and pins, when columns that nothing
+//! read went (five of the iteration log, the residuals by station, the
+//! centroids of the clusters, ph2dt's outliers and event status), nothing
+//! else in them. The other
 //! fixtures were written by this file at commit cf4edaf (copied into its
 //! `tests/`) and are the same bytes after the migration onto the shared
 //! core. The committed digests are 64-bit hashes, not data.
@@ -98,8 +96,8 @@ use seis_testsupport::{exact_golden, fnv, note, on_threads, read_gz, write_gz};
 const GOLDEN: &[(&str, u64)] = &[
     ("example1 dt.ct", 0x6451e76aa4b14b8c),
     ("example2 dt.ct", 0x6c459aede3da6bbd),
-    ("example1 svd", 0xea2f73c816a151b4),
-    ("example1 lsqr", 0x02599969998c23f1),
+    ("example1 svd", 0x2da29200fc390928),
+    ("example1 lsqr", 0x34b49fbc4d8049dd),
     ("synthetic 40 ph2dt", 0x1518b90af12285d4),
     ("synthetic 40 dt.ct", 0xfb06ae4bc94185ee),
     ("synthetic 40 svd", 0xbef921a5212ad0f6),

@@ -1,5 +1,5 @@
 //! Settings of the associator (`OctoTreeConfig`, with the defaults of
-//! PyOcto's Python `OctoAssociator` but for the S picks).
+//! PyOcto's Python `OctoAssociator` but for the fewest picks).
 
 use crate::error::{PyOctoError, Result};
 use crate::volume::Volume;
@@ -13,8 +13,8 @@ pub const MAX_SLICES: usize = 1 << 24;
 
 /// The associator's settings. [`Config::new`] takes the search volume and
 /// the time overlap, which have no defaults; every other field has the
-/// default of PyOcto's `OctoAssociator`, but for the S picks, which seis does
-/// not ask for.
+/// default of PyOcto's `OctoAssociator`, but for the fewest picks: 8 and not 10,
+/// and no S picks.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     /// Search volume in x (km).
@@ -97,7 +97,7 @@ impl Config {
             exponential_edt: false,
             edt_pick_std: 1.0,
             max_pick_overlap: 4,
-            n_picks: 10,
+            n_picks: 8,
             n_p_picks: 3,
             n_s_picks: 0,
             n_p_and_s_picks: 0,

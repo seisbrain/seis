@@ -277,7 +277,7 @@ class TestVelocityModels:
         with the same nodes and velocities."""
         ds, pk = layered
         ev = real.associate(pk, ds.inventory, LAYERS, **WIDE)
-        t = taup.travel_time_table(LAYERS, distance_max=400e3, depth_max=30e3)
+        t = taup.travel_time_table(LAYERS, distance_max=400e3, depth_max=50e3)
         t = t.assign(
             vertical_slowness=np.concatenate(
                 [real_core._vertical_slowness(t[t["phase"] == p]) for p in "PS"]
@@ -293,9 +293,16 @@ class TestVelocityModels:
                 "time": (pk["time"] - day).dt.total_seconds(),
             }
         )
-        speeds = real_core._windows(LAYERS, 20e3)
+        speeds = real_core._windows(LAYERS, 40e3)
         out = associate(
-            st, by_hand, t, **speeds, **WIDE, SAnum=None, horizontal_spacing=4000.0
+            st,
+            by_hand,
+            t,
+            **speeds,
+            **WIDE,
+            SAnum=None,
+            horizontal_spacing=4000.0,
+            max_depth=40e3,
         )
         assert len(out["time"]) == 6
         for name, atol in (("latitude", 1e-9), ("longitude", 1e-9), ("depth", 1e-3)):
@@ -435,8 +442,11 @@ class TestVelocityModels:
             }
         )
         pk = st.assign(phase_hint="P", time=pd.Timestamp("2024-01-01T01:00:00"))
-        out = real.associate(pk, st, LAYERS, search_radius=500.0)
+        out = real.associate(pk, st, LAYERS, search_radius=500.0, depth_max=20e3)
         assert len(out.events) == 1 and len(out.picks) == 9
+        # So fine a grid of 100 km does not go to 40 km.
+        with pytest.raises(ValueError, match="too small for travel times out to"):
+            real.associate(pk, st, LAYERS, search_radius=500.0)
 
     def test_other_models(self):
         for bad in (6000.0, layers_dataset(MODEL)):
@@ -644,7 +654,7 @@ def test_the_grid_of_a_search_is_what_the_table_covers(monkeypatch, layered):
             real.associate(pk, ds.inventory, LAYERS, **WIDE, **options)
         kwargs, table = made.pop()
         assert kwargs["grid_spacing"] == spacing
-        assert table["depth"].max() >= options.get("depth_max", 20e3)
+        assert table["depth"].max() >= options.get("depth_max", 40e3)
         st = station_table(ds.inventory)
         apart = [
             gps2dist_azimuth(a.latitude, a.longitude, st["latitude"], st["longitude"])[

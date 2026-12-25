@@ -30,8 +30,8 @@ def associate(
     *,
     margin: float = 20_000.0,
     depth_min: float = 0.0,
-    depth_max: float = 50_000.0,
-    min_picks: int = 10,
+    depth_max: float = 40_000.0,
+    min_picks: int = 8,
     min_p_picks: int = 3,
     min_s_picks: int = 0,
     max_residual: float = 1.5,
@@ -48,9 +48,9 @@ def associate(
         The stations.
     velocity_model : pandas.DataFrame, str, PathLike or tuple of float
         The velocity model.
-    margin, depth_min, depth_max : float, default 20000.0, 0.0 and 50000.0
+    margin, depth_min, depth_max : float, default 20000.0, 0.0 and 40000.0
         Where events are searched (m).
-    min_picks, min_p_picks, min_s_picks : int, default 10, 3 and 0
+    min_picks, min_p_picks, min_s_picks : int, default 8, 3 and 0
         The fewest picks of an event.
     max_residual : float, default 1.5
         How far (s) a pick may be from its predicted time.

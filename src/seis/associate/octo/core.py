@@ -70,8 +70,8 @@ def associate(
     *,
     margin: float = 20_000.0,
     depth_min: float = 0.0,
-    depth_max: float = 50_000.0,
-    min_picks: int = 10,
+    depth_max: float = 40_000.0,
+    min_picks: int = 8,
     min_p_picks: int = 3,
     min_s_picks: int = 0,
     max_residual: float = 1.5,
@@ -99,9 +99,9 @@ def associate(
     margin : float, default 20000.0
         How far (m) outside the network events are searched: beyond the
         westernmost, easternmost, southernmost and northernmost station.
-    depth_min, depth_max : float, default 0.0 and 50000.0
+    depth_min, depth_max : float, default 0.0 and 40000.0
         The depths searched (m below sea level, negative above it).
-    min_picks : int, default 10
+    min_picks : int, default 8
         Fewest picks of an event, P and S together.
     min_p_picks, min_s_picks : int, default 3 and 0
         Fewest stations of an event with a P pick, and with an S pick.

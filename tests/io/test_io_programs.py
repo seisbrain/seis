@@ -88,12 +88,6 @@ CATALOG = (
     "       6       2     1     4     6  0.01  0.00  -1.000  -1.000  -1.000"
     "    39.65383 -119.68083   6.720\n"
 )
-CLUSTERS = (
-    "       7       1  39.67480 -119.69170   9.730   0.000\n"
-    "       7      891   1107342  0.25 2013 10 28 10  4 12.836  39.67480 -119.69170"
-    "   9.730    0.0000    0.0000    0.0000  -1.000  -1.000  -1.000    39.67480"
-    " -119.69170   9.730\n"
-)
 STATION_DAT = "ABC 35.50000 -122.33333 320\nDEF 35.60000 -122.20000 0\n"
 EVENT_DAT = (
     "19970613  13443733   49.2424  -123.6192    3.42   1.5   0.03   0.05   0.10"
@@ -192,7 +186,6 @@ READERS = [
     (gio.read_stlist_inputs, lambda: STLIST, lambda: {"fmt": 2}),
     (gio.read_xcordat_inputs, lambda: XCORDATA, lambda: {"tdif_fmt": 12}),
     (gio.read_catalog, lambda: CATALOG, dict),
-    (gio.read_clusters, lambda: CLUSTERS, dict),
     (dio.read_stations, lambda: STATION_DAT, dict),
     (dio.read_events, lambda: EVENT_DAT, dict),
     (dio.read_phase, lambda: PHASE_DAT, lambda: {"stations": _stations()}),

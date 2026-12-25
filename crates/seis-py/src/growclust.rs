@@ -302,54 +302,6 @@ fn parse_catalog<'py>(py: Python<'py>, text: &str, path: &str) -> PyResult<Bound
     Ok(out.into_dict())
 }
 
-/// Parse a GrowClust cluster file (the text of ``fout_clust``, e.g.
-/// ``out.growclust_clust``). Returns a dict of two column dicts:
-/// ``clusters``, one row per header (``cluster``, ``size``, centroid
-/// ``latitude``, ``longitude``, ``depth`` (m) and ``time_offset`` (s)),
-/// and ``members``, one row per event line (``cluster``, ``qid``, ``id``,
-/// ``latitude``, ``longitude``, ``depth`` (m), ``x``, ``y``, ``z`` (m
-/// from the centroid) and ``depth_cat`` (m)), as written but with the
-/// file's km in m.
-#[pyfunction]
-#[pyo3(signature = (text, path = "<clusters>"))]
-fn parse_clusters<'py>(py: Python<'py>, text: &str, path: &str) -> PyResult<Bound<'py, PyDict>> {
-    let c = py
-        .detach(|| seis_growclust::io::parse_clusters(text, path))
-        .map_err(value_error)?;
-    let heads = Columns::new(py);
-    let h = &c.clusters;
-    heads
-        .put("cluster", h.iter().map(|x| x.cluster).collect::<Vec<_>>())?
-        .put("size", h.iter().map(|x| x.size).collect::<Vec<_>>())?
-        .put("latitude", h.iter().map(|x| x.lat).collect::<Vec<_>>())?
-        .put("longitude", h.iter().map(|x| x.lon).collect::<Vec<_>>())?
-        .put("depth", h.iter().map(|x| m(x.depth)).collect::<Vec<_>>())?
-        .put(
-            "time_offset",
-            h.iter().map(|x| x.time_offset).collect::<Vec<_>>(),
-        )?;
-    let members = Columns::new(py);
-    let e = &c.members;
-    members
-        .put("cluster", e.iter().map(|x| x.cluster).collect::<Vec<_>>())?
-        .put("qid", e.iter().map(|x| x.qid).collect::<Vec<_>>())?
-        .put("id", e.iter().map(|x| x.id).collect::<Vec<_>>())?
-        .put("latitude", e.iter().map(|x| x.lat).collect::<Vec<_>>())?
-        .put("longitude", e.iter().map(|x| x.lon).collect::<Vec<_>>())?
-        .put("depth", e.iter().map(|x| m(x.depth)).collect::<Vec<_>>())?
-        .put("x", e.iter().map(|x| m(x.xyz[0])).collect::<Vec<_>>())?
-        .put("y", e.iter().map(|x| m(x.xyz[1])).collect::<Vec<_>>())?
-        .put("z", e.iter().map(|x| m(x.xyz[2])).collect::<Vec<_>>())?
-        .put(
-            "depth_cat",
-            e.iter().map(|x| m(x.depth_cat)).collect::<Vec<_>>(),
-        )?;
-    let out = Columns::new(py);
-    out.put_value("clusters", heads.into_dict())?
-        .put_value("members", members.into_dict())?;
-    Ok(out.into_dict())
-}
-
 /// `out` with every length but `datum_km` in m (the crate's are km).
 fn to_metres(mut out: Output) -> Output {
     let e = &mut out.events;
@@ -778,7 +730,7 @@ fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(m;
         relocate, relocate_3d, check_params, parse_event_list,
-        parse_station_list, parse_xcor, parse_velocity_model, parse_catalog, parse_clusters,
+        parse_station_list, parse_xcor, parse_velocity_model, parse_catalog,
     );
     m.add("DEFAULTS", defaults(m.py())?)
 }

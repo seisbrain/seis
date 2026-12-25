@@ -526,13 +526,8 @@ def test_example_from_files(tmp_path):
         **SSPRINGS,
     )
     original = io.read_catalog(EXAMPLE / "OUT/out.growclust_cat")
-    clusters = io.read_clusters(EXAMPLE / "OUT/out.growclust_clust")
-    assert len(clusters) == len(original) == len(out.events) == 1616
+    assert len(original) == len(out.events) == 1616
     assert (original["relocated"].sum(), original["cluster_size"].max()) == (734, 717)
-    by_id = original.set_index("event_id").loc[clusters["event_id"]]
-    np.testing.assert_array_equal(by_id["cluster"], clusters["cluster"])
-    np.testing.assert_array_equal(by_id["cluster_size"], clusters["cluster_size"])
-    np.testing.assert_array_equal(by_id["depth"], clusters["depth"])
     for name in ("cluster", "cluster_size", "n_pairs", "n_dt_p", "n_dt_s"):
         np.testing.assert_array_equal(results["events"][name], original[name])
     table = locations(out)

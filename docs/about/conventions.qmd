@@ -269,7 +269,7 @@ Where seis does not follow this page. Each is open for a decision unless it says
 
 | Interface | Departure |
 |---|---|
-| the `x, y, z` centroid offsets of `grow.io.read_clusters` and `hdd.io.read_reloc` | `z` is positive down |
+| the `x, y, z` centroid offsets of `hdd.io.read_reloc` | `z` is positive down |
 | `grow.relocate` | the horizontal uncertainty states no confidence level, so it is read as one standard deviation. Kept: it is $\sqrt{\mathrm{MAD}_\mathrm{east}^2 + \mathrm{MAD}_\mathrm{north}^2}$, 0.954 standard deviations for errors equal in all directions (0.674 for errors in one direction), and no level says so |
 | the fits of `source.fit_spectra`, and their station magnitudes in a catalog | the uncertainties are the formal errors of the least squares, in made-up fits 2 to 5 times smaller than one standard deviation ([numbers](source.qmd#method)). Kept: they weight the averages |
 | Hypoinverse's setting `eigtol` | a singular value of the derivative matrix as Hypoinverse scales it (an origin-time column with no unit, spatial columns in s/km), so no SI unit applies and it keeps Hypoinverse's meaning. Kept: converting it would state a unit it does not have |

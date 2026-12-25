@@ -453,13 +453,12 @@ reference:
         - locate.growclust.relocate
         - locate.growclust.SETTINGS
     - subtitle: GrowClust files
-      desc: The *_inputs readers give the inputs of relocate; read_catalog and read_clusters give the output files as written.
+      desc: The *_inputs readers give the inputs of relocate; read_catalog gives the relocated catalog as written.
       contents:
         - locate.growclust.io.read_evlist_inputs
         - locate.growclust.io.read_stlist_inputs
         - locate.growclust.io.read_xcordat_inputs
         - locate.growclust.io.read_catalog
-        - locate.growclust.io.read_clusters
     - subtitle: HypoDD
       desc: Double-difference relative relocation.
       contents:

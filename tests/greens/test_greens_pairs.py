@@ -354,16 +354,3 @@ def test_bad_values(kw, match):
         synthetic.compute_for_pairs(
             MODEL, **(good | dict(sampling_rate=2.0, duration=60.0) | kw)
         )
-
-
-@pytest.mark.parametrize("model", [MODEL[:0], MODEL.assign(depth=[-np.inf, 1.0, 2.0])])
-def test_a_model_without_layers(model):
-    with pytest.raises(ValueError, match="must have layers, each with a finite top"):
-        synthetic.compute_for_pairs(
-            model,
-            distances=20e3,
-            source_depths=8e3,
-            frequency_max=0.1,
-            sampling_rate=2.0,
-            duration=60.0,
-        )

@@ -241,9 +241,9 @@ def test_the_exponent_of_the_spreading():
     )
 
 
-def curve(frequency, fit, **shape) -> np.ndarray:
+def curve(frequency, fit) -> np.ndarray:
     """The displacement spectrum (m·s) that a row of the fits stands for."""
-    size = source.source_spectrum(frequency, fit.mw, fit.fc, fit.t_star, **shape)
+    size = source.source_spectrum(frequency, fit.mw, fit.fc, fit.t_star)
     return fit.spectral_level * 10 ** (1.5 * (size - fit.mw))
 
 
@@ -262,8 +262,7 @@ def test_the_spectral_level_of_a_made_up_source():
 
 @pytest.mark.parametrize("phase", ["P", "S"])
 @pytest.mark.parametrize("spreading", ["r_power_n", "boatwright"])
-@pytest.mark.parametrize("shape", [{}, {"n": 3.0, "gamma": 2.0}])
-def test_the_curve_of_a_fit_lies_on_its_spectrum(phase, spreading, shape):
+def test_the_curve_of_a_fit_lies_on_its_spectrum(phase, spreading):
     """The distance of the user's spectrum from the curve that is drawn from the
     level is the misfit of the fit, and has no offset."""
     d = dataset()
@@ -271,18 +270,14 @@ def test_the_curve_of_a_fit_lies_on_its_spectrum(phase, spreading, shape):
     settings = {"geom_spread_model": spreading}
     if spreading == "boatwright":  # (all stations but the nearest are beyond it)
         settings["geom_spread_cutoff_distance"] = 10_000.0
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", FitFailedWarning)  # (fc at its bound)
-        fits = source.fit_spectra(
-            d.catalog, d.inventory, d.model, spec, settings=settings, **shape
-        )
+    fits = source.fit_spectra(d.catalog, d.inventory, d.model, spec, settings=settings)
     assert (fits.distance > 10_000.0).any()
     combined = spec.select(combined=labels(spec, "combined"))
     frequency = combined.get_array("frequency")
     for fit, signal, weight in zip(
         fits.itertuples(), combined.data, combined.get_array("weight"), strict=True
     ):
-        off = np.log10(signal / curve(frequency, fit, **shape)) / 1.5
+        off = np.log10(signal / curve(frequency, fit)) / 1.5
         used = np.isfinite(off) & (weight > 0)
         assert used.sum() == fit.n_frequencies
         off, w = off[used], weight[used]
@@ -477,51 +472,6 @@ def test_missing_values_of_nullable_types_are_nan(backend):
     assert source.source_parameters(fits).fc_snr.isna().tolist() == [True, False]
 
 
-def test_spectral_shapes():
-    """The synthetic pulses are Brune's: the default shape fits them best,
-    and the sharper corner of Boatwright (1980) misfits them more, with a
-    lower fc and t* (or, once, fc at its upper bound); its energy has its
-    own finite-bandwidth correction. A shape with an infinite energy
-    (n <= 1.5) keeps its fit."""
-    d = dataset()
-    brune = s_fits()
-    with pytest.warns(FitFailedWarning, match=re.escape(source.STATUS[4])):
-        boat = source.fit_spectra(
-            d.catalog, d.inventory, d.model, s_spectra(), gamma=2.0
-        )
-    explicit = source.fit_spectra(
-        d.catalog, d.inventory, d.model, s_spectra(), n=2.0, gamma=1.0
-    )
-    pd.testing.assert_frame_equal(explicit, brune, check_exact=True)
-    ok = boat.status == 0
-    assert ok.sum() == 15
-    assert (boat.misfit > 5 * brune.misfit).all()
-    assert (boat.fc[ok] < brune.fc[ok]).all()
-    assert (boat.t_star[ok] < brune.t_star[ok]).all()
-    assert np.isfinite(boat.energy[ok]).all()
-    flat = source.fit_spectra(
-        *(d.catalog, d.inventory, d.model, s_spectra()),
-        n=1.4,
-        settings={"weighting": "no_weight"},
-    )
-    assert (flat.energy_status == 5).all() and flat.energy.isna().all()
-    assert source.ENERGY_STATUS[5].startswith("no finite-bandwidth correction")
-    # A spectrum of shape (3, 2) and fc 4 Hz is recovered with it, not with the
-    # default.
-    f = np.geomspace(0.5, 60, 60)
-    per = [np.array([v]) for v in (2e4, 6.0, 2.5e3, 3.5e3, 3.5e3, 2.5e3, 3.5e3)]
-    coeff = 4 * np.pi * 2500.0 * 3500.0**3 / (2.0 * 0.62)
-    mw = source.source_spectrum(f, 3.0, 4.0, 0.01, n=3.0, gamma=2.0)
-    signal = (source.seismic_moment(mw) / (coeff * 2e4))[None, :]
-    args = (f, signal, signal * 1e-6, np.ones_like(signal), *per)
-    shaped = _src.fit_spectra(*args, n=3.0, gamma=2.0, weighting="no_weight")
-    brune_fit = _src.fit_spectra(*args, weighting="no_weight")
-    assert shaped["status"][0] == 0
-    np.testing.assert_allclose(shaped["fc"], 4.0, rtol=1e-5)
-    np.testing.assert_allclose(shaped["mw"], 3.0, atol=1e-6)
-    assert abs(brune_fit["fc"][0] - 4.0) > 0.1
-
-
 def test_an_attenuation_that_may_be_none_leaves_q_unbounded():
     """Where the interval of t* reaches zero, that of Q has no upper end, and the
     fit is not in the average of Q."""
@@ -641,8 +591,6 @@ def test_missing_station_coordinates_warn():
             "'geom_spread_n_exponent' has no effect with geom_spread_model='boatw",
         ),
         ("ok", dict(settings={"geom_spread_n_exponent": -1.0}), "geom_spread_n_exp"),
-        ("ok", dict(n=0.0), "n: must"),
-        ("ok", dict(gamma=-2.0), "gamma"),
     ],
 )
 def test_bad_fit_inputs(spec, kw, match):

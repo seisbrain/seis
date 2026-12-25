@@ -82,7 +82,7 @@ def test_every_entry_is_cited_by_a_mark_or_the_docs():
         pytest.skip("the docs are not here (the tests run outside the repository)")
     cited = set()
     for page in DOCS.rglob("*.qmd"):
-        cited |= set(re.findall(r"@([A-Za-z][\w-]*\d{4}\w*|dlmf)", page.read_text()))
+        cited |= set(re.findall(r"@([A-Za-z][\w-]*\d{4}\w*)", page.read_text()))
     unused = set(_bib.bibliography()) - set(MARKED) - cited
     assert not unused
     unknown = {k for k in cited if k not in _bib.bibliography()}

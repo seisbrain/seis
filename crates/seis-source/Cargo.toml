@@ -1,6 +1,6 @@
 [package]
 name = "seis-source"
-description = "Earthquake source parameters and magnitudes: displacement spectra, spectral fits (Brune and generalized shapes), radiated energy, peak ground motion and local magnitude"
+description = "Earthquake source parameters and magnitudes: displacement spectra, Brune fits, radiated energy, peak ground motion and local magnitude"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,7 +10,6 @@ publish = false
 [dependencies]
 seis-check = { path = "../seis-check" }
 seis-waveform = { path = "../seis-waveform" }
-libm = "0.2"
 ndarray.workspace = true
 rayon.workspace = true
 realfft.workspace = true

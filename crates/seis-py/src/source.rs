@@ -65,7 +65,7 @@ settings! { FitParams {
     "geom_spread_model" => geometric_spreading as SpreadingName,
     "geom_spread_n_exponent" => spreading_exponent,
     "geom_spread_cutoff_distance" => spreading_cutoff, free_surface,
-    radiation, radius_constant, t_star, fc, n, gamma,
+    radiation, radius_constant, t_star, fc,
 } }
 
 /// The parameters of the local magnitude.
@@ -624,24 +624,15 @@ fn energy_magnitude<'py>(
     elementwise(py, [(energy, "energy")], |[e]| model::energy_magnitude(e))
 }
 
-/// The source spectrum of shape ``(n, gamma)`` (default Brune's) in
-/// magnitude units at ``frequency`` (Hz).
+/// Brune's source spectrum in magnitude units at ``frequency`` (Hz).
 #[pyfunction]
-#[pyo3(signature = (frequency, mw, fc, t_star, *, n=None, gamma=None))]
 fn source_magnitude<'py>(
     py: Python<'py>,
     frequency: &Bound<'py, PyAny>,
     mw: &Bound<'py, PyAny>,
     fc: &Bound<'py, PyAny>,
     t_star: &Bound<'py, PyAny>,
-    n: Option<f64>,
-    gamma: Option<f64>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-    let shape = model::Shape {
-        n: n.unwrap_or(model::Shape::BRUNE.n),
-        gamma: gamma.unwrap_or(model::Shape::BRUNE.gamma),
-    };
-    shape.validate().map_err(value_error)?;
     elementwise(
         py,
         [
@@ -650,7 +641,7 @@ fn source_magnitude<'py>(
             (fc, "fc"),
             (t_star, "t_star"),
         ],
-        move |[f, m, c, t]| shape.magnitude(f, m, c, t),
+        |[f, m, c, t]| model::brune_magnitude(f, m, c, t),
     )
 }
 

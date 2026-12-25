@@ -45,52 +45,6 @@ def test_source_spectrum():
     assert att == pytest.approx(3.0 - (2 / 3) * np.pi * 0.1 * np.log10(np.e))
 
 
-@pytest.mark.parametrize(("n", "gamma"), [(2.0, 2.0), (3.0, 1.0), (1.7, 0.5)])
-def test_source_spectrum_shapes(n, gamma):
-    """The closed forms: Ω0 / 2^(1/γ) at fc, f^-n far above it, and the
-    magnitude of M0 / (1 + (f/fc)^(γn))^(1/γ) · exp(-π f t*)."""
-    at_fc = source.source_spectrum(4.0, 3.0, 4.0, 0.0, n=n, gamma=gamma)
-    assert at_fc == pytest.approx(3.0 - (2 / 3) * np.log10(2) / gamma, abs=1e-12)
-    far = source.source_spectrum([1e40, 1e41], 3.0, 1.0, 0.0, n=n, gamma=gamma)
-    assert far[1] - far[0] == pytest.approx(-(2 / 3) * n, abs=1e-9)
-    f = np.geomspace(0.1, 100, 25)
-    m0 = (
-        source.seismic_moment(3.0)
-        / (1 + (f / 4.0) ** (gamma * n)) ** (1 / gamma)
-        * np.exp(-np.pi * f * 0.02)
-    )
-    np.testing.assert_allclose(
-        source.source_spectrum(f, 3.0, 4.0, 0.02, n=n, gamma=gamma),
-        source.moment_magnitude(m0),
-        rtol=0,
-        atol=1e-12,
-    )
-
-
-def test_source_spectrum_default_is_brune_bit_for_bit():
-    f = np.geomspace(0.01, 1e3, 200)
-    brune = source.source_spectrum(f, 3.0, 2.0, 0.03)
-    shape = {k: _src.FIT_SPECTRA_DEFAULTS[k] for k in ("n", "gamma")}
-    assert shape == {"n": 2.0, "gamma": 1.0}
-    explicit = source.source_spectrum(f, 3.0, 2.0, 0.03, **shape)
-    np.testing.assert_array_equal(brune, explicit)
-
-
-@pytest.mark.parametrize(
-    ("kw", "match"),
-    [
-        ({"n": 0.0}, "n: must"),
-        ({"n": -2.0}, "n: must"),
-        ({"gamma": 0.0}, "gamma"),
-        ({"gamma": np.nan}, "gamma"),
-        ({"n": np.inf}, "n: must"),
-    ],
-)
-def test_source_spectrum_shape_is_validated(kw, match):
-    with pytest.raises(ValueError, match=match):
-        source.source_spectrum(1.0, 3.0, 2.0, 0.0, **kw)
-
-
 def test_radiation_pattern():
     # Vertical strike-slip, horizontal ray 45° off strike: P is 1.
     out = source.radiation_pattern(0.0, 90.0, 0.0, 90.0, [45.0, 0.0])

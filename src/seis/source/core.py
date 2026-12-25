@@ -43,12 +43,11 @@ from seis.warnings import (
 
 # Citations shared by the functions that use the same equations
 # (docs/about/source.qmd).
-_CITE_SPECTRUM = ("prieto2004", "brune1970", "boatwright1980")
 _CITE_MOMENT = ("hanks1979", "iaspei2013")
 _CITE_ENERGY_MAGNITUDE = ("choy1995", "choy2012", "digiacomo2010")
 _CITE_FIT = (
     "satriano2024sourcespec",
-    *_CITE_SPECTRUM,
+    "brune1970",
     "aki2002",
     "boore1984",
     *_CITE_MOMENT,
@@ -304,10 +303,10 @@ def energy_magnitude(energy):
     return _elementwise(_src.energy_magnitude, energy)
 
 
-@cite(*_CITE_SPECTRUM)
-def source_spectrum(frequency, mw, fc, t_star, *, n: float = 2.0, gamma: float = 1.0):
+@cite("brune1970")
+def source_spectrum(frequency, mw, fc, t_star):
     """
-    The source spectrum with whole-path attenuation, in units of moment
+    Brune's source spectrum with whole-path attenuation, in units of moment
     magnitude, as `fit_spectra()` fits it.
 
     Parameters
@@ -320,10 +319,6 @@ def source_spectrum(frequency, mw, fc, t_star, *, n: float = 2.0, gamma: float =
         Corner frequency (Hz).
     t_star : float or array_like
         Attenuation time t* (s), 0 for none.
-    n : float, default 2.0
-        The moment falls as f^-n above the corner.
-    gamma : float, default 1.0
-        Sharpness of the corner: 1 is Brune's (1970), 2 Boatwright's (1980).
 
     Returns
     -------
@@ -333,17 +328,10 @@ def source_spectrum(frequency, mw, fc, t_star, *, n: float = 2.0, gamma: float =
     Examples
     --------
     >>> from seis import source
-    >>> brune = source.source_spectrum(5.0, 3.0, 5.0, 0.0)
-    >>> boatwright = source.source_spectrum(5.0, 3.0, 5.0, 0.0, gamma=2.0)
-    >>> round(3.0 - brune, 4), round(3.0 - boatwright, 4)  # at the corner
-    (0.2007, 0.1003)
-
-    More in the [guide](../user-guide/source.qmd#spectral-shape).
+    >>> round(3.0 - source.source_spectrum(5.0, 3.0, 5.0, 0.0), 4)  # at the corner
+    0.2007
     """
-    return _elementwise(
-        lambda *a: _src.source_magnitude(*a, n=n, gamma=gamma),
-        *(frequency, mw, fc, t_star),
-    )
+    return _elementwise(_src.source_magnitude, frequency, mw, fc, t_star)
 
 
 @cite("aki2002")
@@ -830,8 +818,6 @@ def fit_spectra(
     t_star_max: float = 0.25,
     fc_min: float | None = None,
     fc_max: float | None = None,
-    n: float = 2.0,
-    gamma: float = 1.0,
     density: float | None = None,
     free_surface: float = 2.0,
     radiation: float | None = None,
@@ -839,7 +825,7 @@ def fit_spectra(
     settings: Mapping | None = None,
 ) -> pd.DataFrame:
     """
-    Fit a source spectrum with whole-path attenuation, Brune's by default, to
+    Fit Brune's source spectrum with whole-path attenuation to
     each combined spectrum, and derive its source parameters, as SourceSpec does.
 
     Parameters
@@ -860,9 +846,6 @@ def fit_spectra(
         Lowest and highest corner frequency (Hz), both or neither. Two equal
         values fix it. Without them, a decade below and above SourceSpec's
         starting value.
-    n, gamma : float, default 2.0 and 1.0
-        Fall-off and sharpness of the corner of the spectrum
-        (`source_spectrum()`): Brune's.
     density : float, optional
         Density (kg/m³) for a velocity model without one: 2500 by default.
     free_surface : float, default 2.0
@@ -890,7 +873,7 @@ def fit_spectra(
     pandas.DataFrame
         One row per combined spectrum: ``event_id``, ``network``, ``station``,
         ``location``, ``channel``, ``snr``, ``phase``, ``distance`` (m), ``azimuth``
-        (degrees), ``travel_time`` (s), the ``n`` and ``gamma`` given, ``status``
+        (degrees), ``travel_time`` (s), ``status``
         (`STATUS`: 0 counts in the averages), ``n_frequencies``, ``misfit`` (magnitude
         units), ``spectral_level`` (m·s, that of the fitted displacement spectrum at low
         frequencies), ``energy`` (J), ``energy_status`` (`ENERGY_STATUS`) and ``me``;
@@ -928,8 +911,6 @@ def fit_spectra(
     params = dict(
         t_star=in_order("t_star", low, t_star_max, equal=True),
         fc=fc,
-        n=n,
-        gamma=gamma,
         free_surface=free_surface,
         radiation=radiation,
         radius_constant=radius_constant,
@@ -991,8 +972,6 @@ def fit_spectra(
         distance=geo.distance,
         azimuth=geo.azimuth,
         travel_time=(pick_ns - geo.origin_ns) / C.NS,
-        n=float(n),
-        gamma=float(gamma),
     )
     table = pd.concat([table, pd.DataFrame(out)], axis=1)
 

@@ -14,7 +14,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use ndarray::{Array3, ArrayView3};
+use ndarray::{Array2, ArrayView2};
 use seis_ml::annotate::annotate;
 use seis_ml::classify::{self, Kind, Rule};
 use seis_ml::pieces::Picker;
@@ -39,13 +39,15 @@ impl Network for Fake {
     fn classes(&self) -> usize {
         self.classes
     }
-    fn run(&self, x: ArrayView3<'_, f32>) -> Result<Array3<f32>> {
-        let (b, _, n) = x.dim();
-        Ok(Array3::from_shape_fn((b, self.classes, n), |(i, k, j)| {
-            let v = x[[i, k % self.channels, j]];
-            let y = v * v;
-            y / (1.0 + y)
-        }))
+    fn run(&self, x: ArrayView2<'_, f32>) -> Result<Array2<f32>> {
+        Ok(Array2::from_shape_fn(
+            (self.classes, x.ncols()),
+            |(k, j)| {
+                let v = x[[k % self.channels, j]];
+                let y = v * v;
+                y / (1.0 + y)
+            },
+        ))
     }
 }
 

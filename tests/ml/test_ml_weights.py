@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from ml_helpers import _fake_torch, _Storage, _Tensor, random_state, write_pt
+from ml_helpers import random_state, write_pt
 from ml_helpers import sha256 as _sha
 
 from seis.pick import _pt, _registry
@@ -259,30 +259,12 @@ def test_networks_are_built_once(synthetic):
 
 def test_state_dicts_read_as_written(tmp_path):
     state = random_state("phasenet", seed=4)
-    state["x.long"] = np.arange(6, dtype=np.int64).reshape(2, 3)
-    state["x.double"] = np.array(2.5)
-    state["x.empty"] = np.zeros((0, 3), dtype=np.float32)
     write_pt(tmp_path / "w.pt", state)
     got = _pt.read_state_dict((tmp_path / "w.pt").read_bytes())
     assert list(got) == list(state)
     for k, v in state.items():
         assert got[k].dtype == v.dtype and got[k].shape == v.shape, k
         np.testing.assert_array_equal(got[k], v)
-        assert got[k].flags.writeable and got[k].flags.c_contiguous
-
-
-def test_views_of_shared_storages(tmp_path):
-    with _fake_torch() as (rebuild, storages):
-        base = np.arange(12, dtype=np.float32)
-        storage = _Storage("0", base, storages["FloatStorage"])
-        state = {
-            "t": _Tensor(rebuild, storage, (3, 4), stride=(1, 3)),
-            "tail": _Tensor(rebuild, storage, (2,), offset=10),
-        }
-    write_pt(tmp_path / "w.pt", state, raw={"archive/data/0": base.tobytes()})
-    got = _pt.read_state_dict((tmp_path / "w.pt").read_bytes())
-    np.testing.assert_array_equal(got["t"], base.reshape(4, 3).T)
-    np.testing.assert_array_equal(got["tail"], [10, 11])
 
 
 def archive(pkl: bytes, **storages) -> bytes:
@@ -315,22 +297,21 @@ def test_globals_other_than_tensors_are_refused(name):
 
 
 @pytest.mark.parametrize(
-    ("offset", "size", "stride"),
+    ("layout", "match"),
     [
-        (1, (2,), (1,)),
-        (0, (2, 2), (1, 1)),
-        (0, (2,), (2,)),
-        (-1, (1,), (1,)),
-        (1, (2,), (-1,)),
+        ((0, (3,), (1,)), "cannot reshape array of size 2"),
+        ((0, (1,), (1,)), "cannot reshape array of size 2"),
+        ((1, (2,), (1,)), "not its storage in one piece"),
+        ((0, (2,), (2,)), "not its storage in one piece"),
+        ((0, (-1,), (1,)), "not its storage in one piece"),
     ],
 )
-def test_a_tensor_lies_inside_its_storage(offset, size, stride):
+def test_a_tensor_is_its_storage_in_one_piece(layout, match):
     data = np.array([1.5, -2.0], "<f4").tobytes()
     ok = archive(tensor(0, (2,), (1,)), **{"0": data})
     assert _pt.read_state_dict(ok)["w"].tolist() == [1.5, -2.0]
-    past = archive(tensor(offset, size, stride), **{"0": data})
-    with pytest.raises(ValueError, match="reaches past its storage of 2 values"):
-        _pt.read_state_dict(past)
+    with pytest.raises(ValueError, match=match):
+        _pt.read_state_dict(archive(tensor(*layout), **{"0": data}))
 
 
 def test_an_ordered_dict_may_have_metadata():

@@ -35,7 +35,7 @@ $$
 
 with $c_i$ NaN for $i < n_l$, while the long average builds up.
 
-**Triggers.** A trigger switches on at the first sample where $c_i \ge c_\mathrm{on}$ and off at the last sample before $c_i < c_\mathrm{off}$, with $c_\mathrm{off} \le c_\mathrm{on}$ (`trigger_threshold`, `detrigger_threshold`; NaN is below both), as ObsPy's `trigger_onset`. The pick is the on sample.
+**Triggers.** A trigger switches on at the first sample where $c_i \ge c_\mathrm{on}$ and off at the last sample before $c_i < c_\mathrm{off}$, with $0 < c_\mathrm{off} \le c_\mathrm{on}$ (`trigger_threshold`, `detrigger_threshold`; NaN is below both), as ObsPy's `trigger_onset`. The pick is the on sample.
 
 ### FilterPicker
 

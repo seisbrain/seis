@@ -58,9 +58,11 @@ def test_binding_errors():
     data = wavelets(2)
     with pytest.raises(TypeError, match="unexpected keyword"):
         _xcorr.check_cluster_params(ccreq=0.5)
+    with pytest.raises(ValueError, match="linkage: expected a str"):
+        _xcorr.check_cluster_params(linkage=1)
     with pytest.raises(ValueError, match="max_lag: must be finite"):
         _xcorr.check_cluster_params(max_lag=np.inf)
-    _xcorr.check_cluster_params(max_lag=None, min_cc=1.0)
+    _xcorr.check_cluster_params(linkage=None, min_cc=1.0)
     rates, starts = np.full(2, RATE), np.zeros(2)
     with pytest.raises(ValueError, match=r"data\[1\] 50"):
         _xcorr.cluster(data, np.array([RATE, 50.0]), starts)
@@ -103,7 +105,8 @@ def calls(draw):
     starts = np.array([draw(st.floats(-0.5, 0.5)) for _ in range(n_tr)])
     kw = {
         "max_lag": draw(st.one_of(st.floats(0.0, 0.3), st.just(-1.0))),
-        "min_cc": draw(st.floats(-0.99, 1.0)),
+        "linkage": draw(st.sampled_from(["single", "complete", "average", "weighted"])),
+        "min_cc": draw(st.floats(0.0, 1.0)),
     }
     return traces, rates, starts, kw
 
@@ -174,14 +177,15 @@ t = np.arange(3000) / 100.0
 data = [np.exp(-((t - 15 - rng.uniform(-0.5, 0.5)) * 4) ** 2) * np.cos(20 * t)
         + 0.2 * rng.standard_normal(t.size) for _ in range(40)]
 starts = rng.uniform(-0.1, 0.1, 40)
-out = xcorr.cluster(data, np.full(40, 100.0), starts, max_lag=0.8, min_cc=0.2)
+out = [xcorr.cluster(data, np.full(40, 100.0), starts, max_lag=0.8, min_cc=0.2,
+                     linkage=m) for m in ("single", "average")]
 sys.stdout.buffer.write(pickle.dumps(out))
 """
 
 
 def test_thread_count_does_not_change_results():
     one, _ = run_with_threads(SCRIPT)
-    assert np.isfinite(one["cc"]).sum() > 500
+    assert np.isfinite(one[0]["cc"]).sum() > 500
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")

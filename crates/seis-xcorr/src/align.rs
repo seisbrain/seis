@@ -16,12 +16,12 @@
 //!    arrives later. A peak at `max_lag`, no positive peak, constant data
 //!    or too little overlap leaves the pair unmeasured (NaN).
 //! 2. **Dendrogram.** The traces are clustered on the distance `1 - cc`
-//!    ([`crate::linkage`], single linkage as in Detex; an unmeasured pair
-//!    is at distance 2).
+//!    ([`crate::linkage`], single linkage by default as in Detex; an
+//!    unmeasured pair is at distance 2).
 //! 3. **Walk.** The merges are taken from the leaves up. At each merge of
 //!    clusters `a` and `b` at a distance up to `1 - min_cc`, the most
-//!    correlated pair of traces across them (the pair that made the
-//!    merge, as Detex takes), `p` of `a` and `q` of `b`,
+//!    correlated pair of traces across them (for single linkage the pair
+//!    that made the merge, as Detex takes), `p` of `a` and `q` of `b`,
 //!    gives the lag: every trace of `b` is shifted by the same amount so
 //!    that `shift[q] - shift[p]` is minus the delay of `q` behind `p` (a
 //!    later `q` moves earlier). Merges above `1 - min_cc` are not
@@ -38,7 +38,7 @@ use rayon::prelude::*;
 
 use crate::correlate::{self, Method, Plans, Workspace};
 use crate::error::{Result, XcorrError};
-use crate::linkage::{Merge, condensed_index, linkage};
+use crate::linkage::{self, Merge, condensed_index};
 use crate::measure::{Function, pick, samples};
 
 /// Most traces of one call: the pair results take `n (n - 1) / 2`
@@ -54,7 +54,10 @@ pub struct Params {
     /// Largest lag searched either way for each pair (s), in whole samples
     /// from the traces' relative position.
     pub max_lag: f64,
-    /// Clusters merge, and align, only at a distance up to `1 - min_cc`.
+    /// How the dendrogram merges clusters.
+    pub linkage: linkage::Method,
+    /// Clusters merge, and align, only at a distance up to `1 - min_cc`
+    /// (from 0 to 1).
     pub min_cc: f64,
 }
 
@@ -62,6 +65,7 @@ impl Default for Params {
     fn default() -> Self {
         Self {
             max_lag: 0.3,
+            linkage: linkage::Method::Single,
             min_cc: 0.5,
         }
     }
@@ -76,9 +80,9 @@ impl Params {
                 self.max_lag
             )));
         }
-        if !(self.min_cc > -1.0 && self.min_cc <= 1.0) {
+        if !(0.0..=1.0).contains(&self.min_cc) {
             return Err(XcorrError::invalid(format!(
-                "min_cc: must be above -1 and at most 1, got {}",
+                "min_cc: must be from 0 to 1, got {}",
                 self.min_cc
             )));
         }
@@ -306,7 +310,7 @@ pub fn cluster<T: AsRef<[f64]> + Sync>(
         .iter()
         .map(|cc| if cc.is_nan() { 2.0 } else { 1.0 - cc })
         .collect();
-    let merges = linkage(&distance, n)?;
+    let merges = linkage::linkage(&distance, n, params.linkage)?;
     let (mut shift, cluster) = walk(&pairs, &merges, n, 1.0 - params.min_cc);
     let groups = groups(&cluster);
     for members in &groups {
@@ -550,18 +554,24 @@ mod tests {
             .map(|(k, t)| wavelet(800, 100.0, *t, 4.0, 0.05, k as u64))
             .collect();
         let starts = vec![0.0; truth.len()];
-        let a = run(&traces, &starts, &params()).unwrap();
-        let at = arrivals(&a, &truth, &starts);
-        for t in &at {
-            assert!((t - at[0]).abs() < 2e-3, "{at:?}");
+        for linkage in linkage::Method::NAMES {
+            let p = Params {
+                linkage: linkage::Method::from_name(linkage).unwrap(),
+                ..params()
+            };
+            let a = run(&traces, &starts, &p).unwrap();
+            let at = arrivals(&a, &truth, &starts);
+            for t in &at {
+                assert!((t - at[0]).abs() < 2e-3, "{linkage}: {at:?}");
+            }
+            // The shifts average zero: the mean arrival is kept.
+            let mean = at.iter().sum::<f64>() / at.len() as f64;
+            let true_mean = truth.iter().sum::<f64>() / truth.len() as f64;
+            assert!((mean - true_mean).abs() < 2e-3);
+            assert_eq!(a.cluster, vec![0; 6]);
+            assert!(a.stack_cc.iter().all(|c| *c > 0.95), "{:?}", a.stack_cc);
+            assert_eq!(a.linkage.len(), 5);
         }
-        // The shifts average zero: the mean arrival is kept.
-        let mean = at.iter().sum::<f64>() / at.len() as f64;
-        let true_mean = truth.iter().sum::<f64>() / truth.len() as f64;
-        assert!((mean - true_mean).abs() < 2e-3);
-        assert_eq!(a.cluster, vec![0; 6]);
-        assert!(a.stack_cc.iter().all(|c| *c > 0.95), "{:?}", a.stack_cc);
-        assert_eq!(a.linkage.len(), 5);
     }
 
     #[test]
@@ -685,7 +695,7 @@ mod tests {
         };
         let p = pairs(0.5);
         let d: Vec<f64> = p.cc.iter().map(|c| 1.0 - c).collect();
-        let z = linkage(&d, 3).unwrap();
+        let z = linkage::linkage(&d, 3, linkage::Method::Single).unwrap();
         // 0 and 1 merge, then 2 joins through its best pair, (1, 2): the
         // cluster {0, 1} moves so that 1 is -0.05 s from 2.
         let (shift, cluster) = walk(&p, &z, 3, 1.0);
@@ -726,7 +736,7 @@ mod tests {
     }
 
     #[test]
-    fn the_cut_decides_the_number_of_clusters() {
+    fn linkage_and_cut_decide_the_number_of_clusters() {
         // 24 traces of two families, lengths 500 to 800, start times off by
         // milliseconds at an epoch of 1.7e9 s.
         let traces: Vec<Vec<f64>> = (0..24u64)
@@ -748,14 +758,22 @@ mod tests {
         let starts: Vec<f64> = (0..24)
             .map(|k| 1.7e9 + 0.0031 * k as f64 - 0.02 * (k % 5) as f64)
             .collect();
-        for (min_cc, clusters) in [(0.3, 2), (0.5, 2), (0.8, 9)] {
-            let p = Params {
-                max_lag: 0.4,
-                min_cc,
-            };
-            let a = cluster(&traces, &[100.0; 24], &starts, &p).unwrap();
-            let found = a.cluster.iter().max().unwrap() + 1;
-            assert_eq!(found, clusters, "{min_cc}");
+        for (name, clusters) in [
+            ("single", [2, 2, 9]),
+            ("complete", [4, 4, 10]),
+            ("average", [3, 3, 10]),
+            ("weighted", [2, 2, 10]),
+        ] {
+            for (min_cc, clusters) in [0.3, 0.5, 0.8].into_iter().zip(clusters) {
+                let p = Params {
+                    max_lag: 0.4,
+                    linkage: linkage::Method::from_name(name).unwrap(),
+                    min_cc,
+                };
+                let a = cluster(&traces, &[100.0; 24], &starts, &p).unwrap();
+                let found = a.cluster.iter().max().unwrap() + 1;
+                assert_eq!(found, clusters, "{name} {min_cc}");
+            }
         }
     }
 
@@ -825,7 +843,7 @@ mod tests {
                 ..params()
             },
             Params {
-                min_cc: -1.0,
+                min_cc: -0.1,
                 ..params()
             },
             Params {
@@ -912,10 +930,10 @@ mod tests {
             data in prop::collection::vec(prop::collection::vec(-1e3..1e3f64, 0..60), 0..6),
             starts in prop::collection::vec(-1.0..1.0f64, 6),
             max_lag in 0.0..0.3f64,
-            min_cc in -0.99..1.0f64,
+            min_cc in 0.0..1.0f64,
         ) {
             let n = data.len();
-            let p = Params { max_lag, min_cc };
+            let p = Params { max_lag, min_cc, ..params() };
             let a = cluster(&data, &vec![50.0; n], &starts[..n], &p).unwrap();
             prop_assert_eq!(a.shift.len(), n);
             prop_assert_eq!(a.linkage.len(), n.saturating_sub(1));

@@ -241,6 +241,92 @@ def test_the_exponent_of_the_spreading():
     )
 
 
+def curve(frequency, fit, **shape) -> np.ndarray:
+    """The displacement spectrum (m·s) that a row of the fits stands for."""
+    size = source.source_spectrum(frequency, fit.mw, fit.fc, fit.t_star, **shape)
+    return fit.spectral_level * 10 ** (1.5 * (size - fit.mw))
+
+
+def test_the_spectral_level_of_a_made_up_source():
+    """The level of the pulses is that of their moment, and those of the fits
+    are as near to it as their moments are."""
+    d, fits = dataset(), s_fits()
+    m0 = fits.event_id.map(d.truth.set_index("event_id").m0)
+    depth = fits.event_id.map(C.origins(T.to_tables(d.catalog)).depth)
+    beta, top = velocity_at(d.model, depth, "S"), velocity_at(d.model, 0.0, "S")
+    coefficient = 4 * np.pi * 2500.0 * beta**2.5 * top**0.5 / (2.0 * 0.62)
+    level = m0 / (coefficient * fits.distance)
+    np.testing.assert_allclose(fits.spectral_level / level, fits.m0 / m0, rtol=1e-9)
+    np.testing.assert_allclose(fits.spectral_level, level, rtol=0.04)
+
+
+@pytest.mark.parametrize("phase", ["P", "S"])
+@pytest.mark.parametrize("spreading", ["r_power_n", "boatwright"])
+@pytest.mark.parametrize("shape", [{}, {"n": 3.0, "gamma": 2.0}])
+def test_the_curve_of_a_fit_lies_on_its_spectrum(phase, spreading, shape):
+    """The distance of the user's spectrum from the curve that is drawn from the
+    level is the misfit of the fit, and has no offset."""
+    d = dataset()
+    spec = source.spectra(d.catalog, d.stream, phase=phase)
+    settings = {"geom_spread_model": spreading}
+    if spreading == "boatwright":  # (all stations but the nearest are beyond it)
+        settings["geom_spread_cutoff_distance"] = 10_000.0
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", FitFailedWarning)  # (fc at its bound)
+        fits = source.fit_spectra(
+            d.catalog, d.inventory, d.model, spec, settings=settings, **shape
+        )
+    assert (fits.distance > 10_000.0).any()
+    combined = spec.select(combined=labels(spec, "combined"))
+    frequency = combined.get_array("frequency")
+    for fit, signal, weight in zip(
+        fits.itertuples(), combined.data, combined.get_array("weight"), strict=True
+    ):
+        off = np.log10(signal / curve(frequency, fit, **shape)) / 1.5
+        used = np.isfinite(off) & (weight > 0)
+        assert used.sum() == fit.n_frequencies
+        off, w = off[used], weight[used]
+        np.testing.assert_allclose(np.average(off, weights=w), 0.0, atol=1e-6)
+        rms = np.sqrt(np.average(off**2, weights=w))
+        np.testing.assert_allclose(rms, fit.misfit, rtol=1e-6)
+
+
+def test_the_spectral_level_below_a_quarter_hertz():
+    """Boatwright's spreading changes below 0.25 Hz: the level is that of the
+    spectrum from there on."""
+    f = np.geomspace(0.05, 60, 80)
+    distance, cutoff = 2e5, 5e4
+    medium = (2.5e3, 3.5e3, 3.5e3, 2.5e3, 3.5e3)
+    per = [np.array([v]) for v in (distance, 60.0, *medium)]
+    power = np.clip(0.5 + 2 * np.log10(5 * f), 0.5, None)
+    power[f >= 0.25] = 0.7
+    spread = cutoff * (distance / cutoff) ** power
+    coefficient = 4 * np.pi * 2500.0 * 3500.0**3 / (2.0 * 0.62)
+    mw = source.source_spectrum(f, 4.0, 2.0, 0.01)
+    signal = (source.seismic_moment(mw) / (coefficient * spread))[None, :]
+    out = _src.fit_spectra(
+        *(f, signal, signal * 1e-6, np.ones_like(signal), *per),
+        geom_spread_model="boatwright",
+        geom_spread_cutoff_distance=cutoff,
+        weighting="no_weight",
+    )
+    fit = pd.DataFrame(out).iloc[0]
+    ratio = signal[0] / curve(f, fit)
+    np.testing.assert_allclose(ratio[f >= 0.25], 1.0, rtol=1e-5)
+    np.testing.assert_allclose(ratio[f <= 0.2], 4.0**0.2, rtol=1e-5)
+
+
+def test_a_failed_fit_has_no_spectral_level():
+    d = dataset()
+    spec = with_coords(
+        s_spectra(),
+        weight=(("spectrum", "frequency"), np.zeros(s_spectra().data.shape)),
+    )
+    with pytest.warns(FitFailedWarning, match=re.escape(source.STATUS[1])):
+        fits = source.fit_spectra(d.catalog, d.inventory, d.model, spec)
+    assert fits.spectral_level.isna().all()
+
+
 ENDS = ("lower_uncertainty", "upper_uncertainty")
 
 

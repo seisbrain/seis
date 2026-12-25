@@ -24,6 +24,7 @@ from seis.core.stations import StationsLike, channel_table
 from seis.core.velocity import layer_nodes, model_from
 from seis.source.hash._catalog import (
     PROGRAM,
+    add_rays,
     check_sp_ratios,
     collect,
     mechanism_rows,
@@ -287,7 +288,8 @@ def run(
     rows = mechanism_rows(inputs, _solutions(out), notes)
     results = {"focal_mechanisms": rows}
     failed = inputs.skipped | failed
-    return output_results(catalog, inputs.tables, results, PROGRAM, _NOTE, failed)
+    result = output_results(catalog, inputs.tables, results, PROGRAM, _NOTE, failed)
+    return add_rays(result, inputs, out) if traced else result
 
 
 #: How the comment of an event without a mechanism begins.
@@ -404,6 +406,11 @@ def focal_mechanisms(
         and N axes, the ``quality`` (A to D), ``probability`` and ``misfit``.
         HASH's first solution of an event, not always the likeliest, is its
         preferred one. An event without a mechanism has a comment that says why.
+        With a ``velocity_model``, the arrivals of the event's preferred (else last)
+        origin that have no ``azimuth`` or ``takeoff_angle`` (degrees) get that of
+        the ray that HASH used, of its first trial: the ray in the first model from
+        the depth of the origin. Rays already in the catalog stay, so they can
+        differ from HASH's. No arrivals are added.
 
     Examples
     --------

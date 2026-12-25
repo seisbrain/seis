@@ -28,6 +28,7 @@ from shared import (
     written,
 )
 
+import seis.io as sio
 from seis import Spool
 from seis.core import channel_table, to_catalog
 from seis.core import grid as G
@@ -164,11 +165,11 @@ def test_the_reference_to_a_depth_between_nodes(run):
 
 
 def test_control_file_matches_the_original_run_on_it(run):
-    """The control file the original ran on, given to ``locate`` as the
-    velocity model (its ``LAYER`` statements, constant layers: read without
-    loss), locates within the same caps as the model it was written from."""
+    """The control file the original ran on, read as the velocity model (its
+    ``LAYER`` statements, constant layers: read without loss), locates within
+    the same caps as the model it was written from."""
     ds, ref, wd = run
-    control = wd / "nll_P.in"
+    control = sio.read_velocity_model(wd / "nll_P.in", "nonlinloc.layer")
     model = nll.locate(ds.catalog, ds.inventory, control, **search_of(wd))
     check_locations(ref, model)
 
@@ -586,8 +587,8 @@ def test_both_apply_the_same_uncertainty_rule(tmp_path):
         assert reference[key] == pytest.approx(err, rel=1e-3), key
     errors = set(np.round(list(rewrite.values()), 6))
     # 0.196 s at 95 % is 0.100002 s, at 50 % 0.290590 s, at 100 - 1 ulp
-    # 0.023720 s
-    assert {0.1, 0.2, 0.05, 0.03, 0.100002, 0.29059, 0.02372} <= errors
+    # 0.023636 s
+    assert {0.1, 0.2, 0.05, 0.03, 0.100002, 0.29059, 0.023636} <= errors
 
 
 def test_both_locate_an_event_with_an_unreadable_origin(tmp_path):

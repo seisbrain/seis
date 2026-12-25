@@ -595,10 +595,6 @@ pub struct IterationLog {
     pub rms_cc: Vec<f64>,
     /// Its change (percent).
     pub rms_cc_change: Vec<f64>,
-    /// Largest station RMS residual (s).
-    pub rms_station: Vec<f64>,
-    /// Station row of that residual, or [`NO_ROW`].
-    pub rms_station_row: Vec<i64>,
     /// Mean absolute adjustment east (m).
     pub dx: Vec<f64>,
     /// Mean absolute adjustment north (m).
@@ -614,13 +610,8 @@ pub struct IterationLog {
     /// Condition number (largest over smallest retained singular value for
     /// SVD, the LSQR estimate otherwise).
     pub cnd: Vec<f64>,
-    /// Mean east error (m) of the events (NaN without error estimates).
-    pub mean_ex: Vec<f64>,
-    /// Mean north error (m).
-    pub mean_ey: Vec<f64>,
-    /// Mean depth error (m).
-    pub mean_ez: Vec<f64>,
-    /// Mean origin time error (s).
+    /// Mean origin time error (s) of the events (NaN without error
+    /// estimates).
     pub mean_et: Vec<f64>,
 }
 
@@ -1190,8 +1181,6 @@ impl ClusterOutput {
             rms_ct_change,
             rms_cc,
             rms_cc_change,
-            rms_station,
-            rms_station_row,
             dx,
             dy,
             dz,
@@ -1199,9 +1188,6 @@ impl ClusterOutput {
             os,
             airquakes,
             cnd,
-            mean_ex,
-            mean_ey,
-            mean_ez,
             mean_et
         );
     }
@@ -1456,20 +1442,15 @@ fn relocate_cluster(
                         &mut log.rms_ct_change,
                         &mut log.rms_cc,
                         &mut log.rms_cc_change,
-                        &mut log.rms_station,
                         &mut log.dx,
                         &mut log.dy,
                         &mut log.dz,
                         &mut log.dt,
                         &mut log.os,
-                        &mut log.mean_ex,
-                        &mut log.mean_ey,
-                        &mut log.mean_ez,
                         &mut log.mean_et,
                     ] {
                         col.push(f64::NAN);
                     }
-                    log.rms_station_row.push(NO_ROW);
                     repeated = true;
                     continue;
                 }
@@ -1506,10 +1487,6 @@ fn relocate_cluster(
                     .push(change(prev_rms_cc.unwrap_or(rcc0), rcc));
                 prev_rms_ct = Some(rct);
                 prev_rms_cc = Some(rcc);
-                let (rs, row) = station_rms_max(&obs, &post, &live, st_rows.len());
-                log.rms_station.push(rs);
-                log.rms_station_row
-                    .push(row.map_or(NO_ROW, |s| st_rows[s] as i64));
                 let act: Vec<usize> = (0..n).filter(|&k| state.active[k]).collect();
                 for (c, col) in [&mut log.dx, &mut log.dy, &mut log.dz]
                     .into_iter()
@@ -1528,18 +1505,7 @@ fn relocate_cluster(
                         })
                         .fold(0.0, f64::max),
                 );
-                for (c, col) in [
-                    &mut log.mean_ex,
-                    &mut log.mean_ey,
-                    &mut log.mean_ez,
-                    &mut log.mean_et,
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let unit = if c < 3 { 1000.0 } else { 1.0 };
-                    col.push(mean_of(&act, |k| state.err[k][c]) * unit);
-                }
+                log.mean_et.push(mean_of(&act, |k| state.err[k][3]));
                 for (weighed, &weight) in weighed.iter_mut().zip(&w.weight) {
                     *weighed |= weight != 0.0;
                 }
@@ -1755,29 +1721,6 @@ fn class_rms(obs: &[Obs], r: &[f64], w: &[f64], live: &[usize]) -> (f64, f64) {
         out[c] = weighted_rms(&rr, &ww);
     }
     (out[0], out[1])
-}
-
-/// Largest per-station, per-class unweighted RMS residual (s) of the rows
-/// `live` and its station (NaN and none without data).
-fn station_rms_max(obs: &[Obs], r: &[f64], live: &[usize], n_st: usize) -> (f64, Option<usize>) {
-    let mut acc = vec![[(0.0f64, 0usize); 2]; n_st];
-    for &l in live {
-        let a = &mut acc[obs[l].station][usize::from(obs[l].cc)];
-        a.0 += r[l] * r[l];
-        a.1 += 1;
-    }
-    let mut best = (f64::NAN, None);
-    for (s, a) in acc.iter().enumerate() {
-        for &(sum, c) in a {
-            if c > 0 {
-                let v = (sum / c as f64).sqrt();
-                if best.1.is_none() || v > best.0 {
-                    best = (v, Some(s));
-                }
-            }
-        }
-    }
-    best
 }
 
 /// Distance weight of a pair at `ratio` = separation / WDCC or WDCT once
@@ -2413,7 +2356,7 @@ mod tests {
         assert!(b.iterations.cnd.iter().all(|&c| c > 0.0));
         // LSQR gives no errors.
         assert!(b.events.ex.iter().all(|v| v.is_nan()));
-        assert!(b.iterations.mean_ex.iter().all(|v| v.is_nan()));
+        assert!(b.iterations.mean_et.iter().all(|v| v.is_nan()));
     }
 
     #[test]

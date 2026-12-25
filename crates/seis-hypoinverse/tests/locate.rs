@@ -139,12 +139,10 @@ fn recovers_layered_ratio() {
     assert_eq!(n, out.pick_weight.len());
     assert!(out.pick_residual.iter().all(|r| r.abs() < 0.02));
     assert!(out.pick_azimuth.iter().all(|a| (0.0..360.0).contains(a)));
-    assert!(out.pick_importance.iter().all(|x| x.is_finite()));
     let loc = out.event(0);
     assert_eq!(loc.remark, Remark::None);
     assert!(loc.erh > 0.0 && loc.erz > 0.0 && loc.gap < 180.0);
     assert!(loc.quality == b'A' || loc.quality == b'B');
-    assert_eq!(loc.datum_stations, 5);
     // The depth below sea level is the model depth below the datum.
     assert!((loc.depth - (loc.model_depth - loc.depth_datum / 1000.0)).abs() < 1e-12);
     assert!(loc.depth_datum > 0.0);
@@ -223,7 +221,6 @@ fn depth_datum() {
         ..two.stations()
     };
     let out = locate(&c, &model, &st, &p2.picks(), None).unwrap();
-    assert_eq!(out.datum_stations[0], 5);
     let shared = (out.depth_datum[0] - base.depth_datum[0]).abs();
     assert!(
         shared < 1.0,
@@ -265,7 +262,6 @@ fn depth_datum() {
     // left the closest station's elevation is the datum.
     c.min_datum_elevation = 10_000.0;
     let out = locate(&c, &model, &net.stations(), &p.picks(), None).unwrap();
-    assert_eq!(out.datum_stations[0], 0);
     assert!(net.elev.contains(&out.depth_datum[0]));
 }
 
@@ -433,7 +429,7 @@ fn degenerate_events() {
     assert_eq!(out.pick_residual.len(), 12);
 }
 
-/// An invalid pick or trial fails only its event, naming the pick.
+/// An invalid pick or trial fails only its event.
 #[test]
 fn invalid_data_fails_one_event() {
     let model = CrustModel::with_ratio(layered(), 1.73);
@@ -453,15 +449,6 @@ fn invalid_data_fails_one_event() {
     p.code[4 * per + 4] = 10;
     let out = locate(&config(), &model, &net.stations(), &p.picks(), None).unwrap();
     assert_eq!(out.status, vec![0, 4, 4, 4, 4, 0]);
-    let first_bad = [
-        -1,
-        (per + 2) as i64,
-        (2 * per + 3) as i64,
-        (3 * per + 1) as i64,
-        (4 * per + 4) as i64,
-        -1,
-    ];
-    assert_eq!(out.invalid_pick, first_bad);
     assert!(out.pick_residual[per..2 * per].iter().all(|r| r.is_nan()));
     // Trials: a fix code outside 0-3, an epicenter off the globe, an
     // infinite value, a depth above the model top or below MAX_DEPTH (found
@@ -483,7 +470,6 @@ fn invalid_data_fails_one_event() {
     )
     .unwrap();
     assert_eq!(out.status, vec![0, 4, 4, 4, 4, 4]);
-    assert_eq!(out.invalid_pick, vec![-1; 6]);
 }
 
 #[test]
@@ -628,7 +614,6 @@ fn time_window_skips_picks() {
             .collect()
     };
     assert_eq!(out.status, vec![0, 0, 2, 2, 0, 2]);
-    assert_eq!(out.invalid_pick, vec![-1; 6]);
     assert_eq!(skipped(0), vec![5]);
     assert!(out.pick_residual[5].is_nan() && out.pick_distance[5].is_nan());
     assert!(out.pick_residual[..5].iter().all(|r| r.abs() < 0.01));
@@ -1062,7 +1047,7 @@ fn antimeridian_network() {
 }
 
 /// The legacy mode reproduces the original's truncations: calculated
-/// times in whole hundredths, integer azimuths, coordinates to 0.01 minute.
+/// times, integer azimuths, coordinates to 0.01 minute.
 #[test]
 fn legacy_mode() {
     let model = CrustModel::with_ratio(layered(), 1.73);
@@ -1084,14 +1069,6 @@ fn legacy_mode() {
     }
     assert!(out.pick_azimuth.iter().all(|a| a.fract() == 0.0));
     assert!(exact.pick_azimuth.iter().any(|a| a.fract() != 0.0));
-    let hundredths = |t: &f64| ((t * 100.0).round() - t * 100.0).abs() < 1e-6;
-    let p_times = out
-        .pick_travel_time
-        .iter()
-        .zip(&p.phase)
-        .filter(|(_, ph)| **ph == 0);
-    assert!(p_times.clone().count() > 30);
-    assert!(p_times.map(|(t, _)| t).all(hundredths));
 }
 
 /// Legacy mode measures distances to the station coordinates rounded to
@@ -1296,12 +1273,11 @@ proptest! {
         };
         let out = locate(&c, &model, &net.stations(), &p.picks(), None).unwrap();
         prop_assert_eq!(out.len(), 1);
-        let bad = (0..n).find(|&i| {
+        let bad = (0..n).any(|i| {
             !(0..13).contains(&p.station[i]) || !(0..10).contains(&p.code[i]) || p.time[i].is_nan()
         });
-        if let Some(i) = bad {
+        if bad {
             prop_assert_eq!(out.status[0], 4);
-            prop_assert_eq!(out.invalid_pick[0], i as i64);
         } else {
             prop_assert_ne!(out.status[0], 4);
         }

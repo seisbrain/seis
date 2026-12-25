@@ -29,7 +29,7 @@ def _events(catalog, *also: str) -> tuple[pd.Index, list[np.ndarray]]:
     magnitudes = preferred_magnitudes(tables)
     origins, used, _ = usable_origins(tables, ("time", "latitude", "longitude"))
     known = magnitudes.notna().to_numpy()
-    if not (known & used).any():
+    if len(known) and not (known & used).any():
         raise ValueError("no event has a magnitude, an origin time and an epicentre")
     ids = magnitudes.index
     skip_events("without a magnitude", ids[~known])
@@ -144,8 +144,11 @@ def decluster(
     if (method == "links") == (completeness_magnitude is None):
         rule = "must be given" if method == "links" else "has no effect"
         raise ValueError(f"completeness_magnitude: {rule} with method={method!r}")
-    events, columns = _events(catalog, *(["depth"] if method == "links" else []))
+    tables = T.given_tables(catalog, read_picks=False)
+    events, columns = _events(tables, *(["depth"] if method == "links" else []))
     if method == "nearest_neighbors":
+        if not len(events) and params.get("threshold") is None:
+            params["threshold"] = 1.0  # (there are none to find it from)
         found = _catalog.decluster_nearest_neighbors(*columns, **params)
     elif method == "links":
         found = _catalog.decluster_links(*columns, completeness_magnitude, **params)

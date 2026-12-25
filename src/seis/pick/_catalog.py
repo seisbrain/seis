@@ -7,7 +7,7 @@ results written back into the kind of input; the trace of each pick, for
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sized
 from dataclasses import dataclass
 
 import numpy as np
@@ -55,8 +55,11 @@ def read_picks(picks) -> Rows:
     """The picks of a pick table or of anything `to_tables()` reads."""
     if isinstance(picks, pd.DataFrame):
         check_picks(picks)
+        _warn.if_none(picks, "picks: there are none", PickSkippedWarning)
         return Rows("frame", picks)
     tables = T.to_tables(picks)
+    if not len(tables.picks):
+        _warn.warn(PickSkippedWarning, "picks: the catalog has none")
     return Rows(T.object_kind(picks), tables.picks, tables)
 
 
@@ -105,9 +108,12 @@ def warn_unnamed(lanes: _lanes.Lanes, otherwise: str = "") -> None:
         )
 
 
-def not_none(lanes: _lanes.Lanes, components: Iterable[str]) -> _lanes.Lanes:
-    """The lanes of `components`; ``ValueError`` if there are none."""
-    if not len(lanes):
+def not_none(lanes: _lanes.Lanes, components: Iterable[str], waveforms) -> _lanes.Lanes:
+    """The ``lanes`` of ``waveforms`` that are of `components`. If there are none,
+    a ``ValueError``, but without any waveforms one `MissingWaveformWarning`."""
+    if isinstance(waveforms, Sized) and not len(waveforms):
+        _warn.if_none(waveforms, "waveforms: there are none", MissingWaveformWarning)
+    elif not len(lanes):
         raise ValueError(
             "no channel to pick: the waveforms have none of component "
             + ", ".join(sorted(components))
@@ -321,7 +327,7 @@ def write_frame(picks: pd.DataFrame, res: Results) -> pd.DataFrame:
             col = col.astype(object)
         col.iloc[rows] = [res.polarity[i] for i in rows]
         out["polarity"] = col
-    if "comments" in out:
+    if "comments" in out and len(out):  # (a column of no lists has another type)
         out["comments"] = [
             tuple(_with_comment(old, text or None))
             if text is not None and isinstance(old, tuple | list)

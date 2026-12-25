@@ -461,13 +461,20 @@ PICKERS = [ap.trigger, ap.filterpicker, ap.baer, ap.ar_aic, ap.legacy.filterpick
 @pytest.mark.parametrize("function", PICKERS)
 def test_nothing_to_pick(function):
     """No channel of the components to pick is an error, no onset an empty table."""
-    with pytest.raises(ValueError, match="have none of component"):
-        function(Stream())
+    log = Stream([trace("LOG", np.ones(6000))])
+    if function is ap.ar_aic:  # (which leaves out stations)
+        with pytest.warns(MissingWaveformWarning, match="no vertical and two horiz"):
+            assert function(log).empty
+    else:
+        with pytest.raises(ValueError, match="have none of component"):
+            function(log)
     quiet = Stream([trace(f"HH{c}", np.ones(6000)) for c in "ZNE"])
     df = function(quiet)
     assert list(df.columns) == PICK_COLUMNS and df.empty
-    assert ap.refine(quiet, df).empty
-    assert ap.polarity(quiet, df).empty
+    with pytest.warns(PickSkippedWarning, match="picks: there are none"):
+        assert ap.refine(quiet, df).empty
+    with pytest.warns(PickSkippedWarning, match="picks: there are none"):
+        assert ap.polarity(quiet, df).empty
 
 
 def test_no_channel_of_the_component(stream):

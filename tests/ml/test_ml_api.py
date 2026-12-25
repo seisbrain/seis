@@ -730,11 +730,16 @@ def test_times_of_annotations(rate):
 
 
 def test_nothing_to_pick(synthetic):
-    """An error, not an empty table, and before the weights are downloaded."""
+    """Channels of other components are an error, and no waveforms an empty result
+    with one warning, both before the weights are downloaded."""
+    log = stream(("A", "LOG", 0, 9, 1.0))
     for function in (model_pick, model_characteristic):
-        for given in (obspy.Stream(), seis.Spool([]), stream(("A", "LOG", 0, 9, 1.0))):
-            with pytest.raises(ValueError, match="none of component 1, 2, E, N, Z"):
-                function(given, "phasenet", weights="synthetic")
+        with pytest.raises(ValueError, match="none of component 1, 2, E, N, Z"):
+            function(log, "phasenet", weights="synthetic")
+        for given in (obspy.Stream(), seis.Spool([])):
+            with pytest.warns(MissingWaveformWarning, match="there are none") as said:
+                assert len(function(given, "phasenet", weights="synthetic")) == 0
+            assert len(said) == 1
     assert not any(W.cache_dir().rglob("*.pt.*"))
 
 

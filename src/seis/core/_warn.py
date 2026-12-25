@@ -74,6 +74,13 @@ def skip_events(what: str, events: Iterable) -> None:
     warn_events(EventSkippedWarning, f"{what} left out", events)
 
 
+def if_none(data, what: str, category: type[Warning] = EventSkippedWarning) -> None:
+    """One warning of ``category`` where there are no ``data`` (``what`` names
+    them), as the result is empty then."""
+    if not len(data):
+        warn(category, f"{what}, so the result is empty")
+
+
 def search_stopped(best: str, instead: str) -> None:
     """The `PoorFitWarning` of a search that ended before its best ``best``
     (e.g. ``"model"``), with what to try ``instead``."""

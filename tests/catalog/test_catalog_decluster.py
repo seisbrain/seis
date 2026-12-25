@@ -215,9 +215,9 @@ def test_obspy_catalogs_and_the_declustered_catalog():
 @pytest.mark.parametrize("method", METHODS)
 def test_a_catalog_without_usable_events(method):
     table = events([(0.0, 0.0, 0.0, 5.0)])["events"]
-    for source in (table.iloc[:0], table.assign(magnitude=np.nan)):
-        with pytest.raises(ValueError, match=r"^no event has a magnitude, an origin"):
-            decluster(method, {"events": source})
+    source = table.assign(magnitude=np.nan)
+    with pytest.raises(ValueError, match=r"^no event has a magnitude, an origin"):
+        decluster(method, {"events": source})
 
 
 @pytest.mark.parametrize("method", METHODS)

@@ -192,6 +192,7 @@ def prepare(picks: pd.DataFrame, stations: StationsLike) -> Prepared:
     which the arrivals find their picks.
     """
     check_picks(picks)
+    _warn.if_none(picks, "picks: there are none", PickSkippedWarning)
     picks = picks.drop(columns="event_id", errors="ignore").reset_index(drop=True)
     for col in (*NSLC, "resource_id"):
         picks[col] = code_text(picks[col], f"picks.{col}") if col in picks else ""

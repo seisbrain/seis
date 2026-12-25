@@ -231,12 +231,11 @@ class TestRows:
         assert set(table.status) <= set(dvv.STATUS)
 
     def test_nothing_to_measure(self, pair):
-        """None at the lags of the reference, or none at all, is an error."""
+        """None at the lags of the reference is an error."""
         reference, current = pair
         half = reference.select(lag_time=(0, None))
-        for given, n in ((current, 3), ([], 0)):
-            with pytest.raises(ValueError, match=f"none of its {n} waveforms has the"):
-                run("dtw", half, given)
+        with pytest.raises(ValueError, match="none of its 3 waveforms has the"):
+            run("dtw", half, current)
 
     def test_channels_of_the_correlations_of_records(self):
         """Straight from `Patch.correlate()`: impulses at a station, and at the

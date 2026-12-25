@@ -317,8 +317,6 @@ def test_trim_to_errors():
     # No picks at all: every trace warned about and dropped.
     with pytest.warns(MissingWaveformWarning, match="3 record"):
         assert len(wf.trim_to(st, picks.iloc[:0], pre=1, post=1)) == 0
-    with pytest.raises(ValueError, match="waveforms: there are none"):
-        wf.trim_to(obspy.Stream(), picks, pre=1, post=1)
     # A clustering: of this stream only.
     z = st.select(channel="HHZ")
     clusters = wf.cluster(z)

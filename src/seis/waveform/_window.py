@@ -414,7 +414,7 @@ def trim_to(
     pre_ns, post_ns = round(float(pre) * _NS), round(float(post) * _NS)
     if phase not in ("P", "S"):
         raise ValueError(f"phase: must be 'P' or 'S', got {phase!r}")
-    lanes = _lanes.some(waveforms)
+    lanes = _lanes.given_lanes(waveforms)
     if isinstance(references, Clusters):
         if phase != "P":
             raise ValueError("phase: clusters have none")

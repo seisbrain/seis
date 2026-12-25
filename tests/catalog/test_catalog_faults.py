@@ -339,8 +339,9 @@ def test_events_that_cannot_be_used_are_left_out():
 
 
 def test_a_catalog_without_usable_events():
+    events = located(places()[0]).assign(latitude=np.nan)
     with pytest.raises(ValueError, match=r"^no event has an origin with latitude"):
-        catalog.fault_planes({"events": located(places()[0]).iloc[:0]}, **GIVEN)
+        catalog.fault_planes({"events": events}, **GIVEN)
 
 
 def test_events_without_a_time():
@@ -562,7 +563,7 @@ def test_a_stress_of_satsi():
     unknown = catalog.compare_planes(planes, source, stress=rows["one"])
     assert unknown["instability"].isna().all()
     for wrong in (field, {"phi": 0.5}, stress["tensor"]):
-        with pytest.raises(ValueError, match=r"^stress: must be the first result"):
+        with pytest.raises(ValueError, match=r"^stress: must be the stress of satsi"):
             catalog.compare_planes(planes, source, stress=wrong)
 
 

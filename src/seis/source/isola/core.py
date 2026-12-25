@@ -339,12 +339,13 @@ def _moment_tensors(
     station_settings = C.check_station_settings(station_settings)
     model = None if velocity_model is None else _pairs.model_table(velocity_model)
     lookup = StationLookup(stations)
-    tables = T.to_tables(catalog)
+    tables = T.given_tables(catalog)
     refs = _located_origins(tables)
     missing_waveforms: dict[str, list[str]] = {}
     missing_stations: list[str] = []
     no_elevation: list[str] = []
     skipped: list[str] = []
+    refused: list[str] = []
     short: list[str] = []
     logs: list[str] = []
     events = []
@@ -396,6 +397,7 @@ def _moment_tensors(
         except GreensStoreError:
             raise
         except ValueError as e:
+            refused.append(str(e))
             skipped.append(f"{origin.event_id} ({e})")
             continue
         if not out["tensor"][out["best_point"], out["best_shift"]].any():
@@ -409,6 +411,8 @@ def _moment_tensors(
         short.extend(_before_s(rec, origin, layers))
         # rows now: the records and grids of each event are not kept
         events.append(_event_rows(origin, rec, points, out, opts, mode, layers))
+    if refused and len(refused) == len(refs):
+        raise ValueError(refused[0])  # (no fault of an event, but of the call)
     warn_skipped(list(dict.fromkeys(logs)))
     _warn.warn_events(
         MissingStationWarning,

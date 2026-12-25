@@ -147,7 +147,7 @@ They are the lowest of five bands that found 11 of 12 mechanisms to 12° or bett
 - **Fit:** the comment has the variance reduction of all stations together (100 % is a perfect fit), the condition number and the three stations that fit worst. A `PoorFitWarning` names events with a condition number above 10 or a variance reduction, of all stations together, below 50 %. A single bad station seldom gives one, unless its records are [too large](#judge).
 - **Uncertainties** need a measure of the noise: the defaults have none ([Describe the noise](#noise)). They are standard deviations over the trial sources, times and tensors that fit the records, given that noise. Those of depth and time are at least the step of the search over √12, 289 m for steps of 1 km, so they are not 0 with perfect records.
 - **None**, in tables NaN, where there is no measure of it: without one of the noise, in the modes `"double_couple"` and `"fixed"`, and of a depth or time of which one value has a solution.
-- Events without a tensor are in an `EventSkippedWarning` with the reason, and stay as they were ([Warnings](basics.qmd#warnings)).
+- Events without a tensor are in an `EventSkippedWarning` with the reason, and stay as they were ([Warnings](basics.qmd#warnings)). Where the band or the seismograms of the store suit none of the events, there is an error.
 
 `source.kagan_angle()` compares two mechanisms: 0° for the same one, 120° at most. Strike, dip, rake and the shares have no stated uncertainty, but the comment has the median Kagan angle between the best mechanism and those of the bootstrap, each of other weights of the stations. It says how stable the mechanism is, not how right. In the events below, with models up to 10 % off, the true mechanism was nearer than this angle in 3 of 4 and nearer than twice the angle in 99 of 100.
 
@@ -209,7 +209,7 @@ out = isola.moment_tensors(
 )
 ```
 
-Its seismograms must go on to the end of the window or the slowest S wave of its model, whichever comes first, at every station used: else the event is skipped, and the warning says which `duration` would do. Its source depths count from the ground of each station: from the first of the `trial_depths` plus the lowest elevation, to the last plus the highest. ([Another datum](#datum).) Each of its blocks that is used must hold every station's band.
+Its seismograms must go on to the end of the window or the slowest S wave of its model, whichever comes first, at every station used: else the event is skipped, and the warning (the error, if no event is left) says which `duration` would do. Its source depths count from the ground of each station: from the first of the `trial_depths` plus the lowest elevation, to the last plus the highest. ([Another datum](#datum).) Each of its blocks that is used must hold every station's band.
 
 If a store of distant stations and high frequencies is too large to compute, an error says so: take a lower `frequency_max` or leave the farthest stations out.
 

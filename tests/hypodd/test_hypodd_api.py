@@ -958,10 +958,11 @@ def test_weights_below_1e_5_are_not_used(dataset):
     assert_same(frame, kept)
 
 
-def test_catalogs_without_a_pair_are_errors(dataset):
-    for n in (0, 1):
-        with pytest.raises(ValueError, match="the table has no rows"):
-            dd(dataset.catalog[:n], dataset.inventory, dataset.model)
+def test_a_catalog_without_a_pair_comes_back(dataset):
+    one = dataset.catalog[:1]
+    with pytest.warns(LocationFailedWarning, match="the table has no rows"):
+        out = dd(one, dataset.inventory, dataset.model)
+    assert out == one
 
 
 def test_the_warning_says_how_far_the_others_moved():
@@ -1116,7 +1117,6 @@ def test_table_and_type_errors(dataset):
         (dict(settings={"maxds": -1.0}), ValueError, "maxds: must be above 0"),
         (dict(settings={"maxgap": 0.0}), ValueError, "maxgap: must be above 0"),
         (dict(differential_times=pd.DataFrame()), ValueError, "no column event_id_1"),
-        (dict(differential_times=ONE_DT[:0]), ValueError, "nothing to relocate"),
         (dict(differential_times=None), TypeError, "must be a DataFrame"),
         # (The pair selection is ph2dt_differential_times'.)
         (dict(max_separation=1000.0), TypeError, "unexpected keyword"),

@@ -120,7 +120,10 @@ def scan(
     never: set[str] = set()
     spans: list[tuple] = []
     seen: set[int] = set()
-    for records in instruments(_lanes.some(waveforms)):
+    lanes = _lanes.given_lanes(waveforms)
+    if not len(lanes):
+        return pd.DataFrame(columns=list(_COLUMNS)).astype(_COLUMNS)
+    for records in instruments(lanes):
         bank = Bank(detectors, records, fill_value)
         if len(bank.rows):
             seen.update(bank.rows.tolist())

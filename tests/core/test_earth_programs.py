@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 
 import seis
+import seis.simulate.specfem2d as sf2
 from seis import GradientModel, GridModel, LayeredModel, SectionModel, surface, taup
 from seis.core import earth
 
@@ -26,6 +27,9 @@ MATERIAL = {
 RUNS = {
     "TauP": lambda m: taup.travel_time_table(m, distance_max=5e3, depth_max=5e3),
     "seis.surface": lambda model: surface.dispersion(model, [10.0]),
+    "SPECFEM2D": lambda model: sf2.mesh(
+        model, x_min=0, x_max=4e4, depth_max=2e4, frequency_max=0.2
+    ),
 }
 
 
@@ -33,7 +37,8 @@ def made(kind: type, names, fluid: int | None = None):
     """A model with the numbers ``names``, whose layer ``fluid`` is one."""
     material = {n: np.array(MATERIAL[n]) for n in names}
     if fluid is not None:
-        material["vs"][fluid] = 0.0
+        for name in {"vs", "qp", "qs"} & set(names):
+            material[name][fluid] = 0.0 if name == "vs" else np.inf
     if kind is GradientModel:
         # (with a boundary around each layer, and down to the centre, for TauP)
         depth = np.repeat([0.0, 3000e3, 5000e3, 6371e3], 2)[1:-1]

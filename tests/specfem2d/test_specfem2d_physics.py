@@ -14,7 +14,7 @@ import pandas as pd
 import pytest
 
 import seis.simulate.specfem2d as sf2
-from seis.core import velocity
+from seis import Body, LayeredModel, SectionModel
 from seis.test import line_source
 
 VP, VS, RHO = 3464.0, 2000.0, 2300.0
@@ -25,14 +25,17 @@ OFFSETS = np.array([500.0, 1000.0, 1500.0])
 CLEAN = 1.6
 
 MOMENT = [1.0, 1.0, 1.0, 0.0, 0.0, 0.0]
+ROCK = LayeredModel(depth_min=0, vp=VP, vs=VS, density=RHO)
+
+
+def cut(model, x_min, x_max, depth_max, per=1.5) -> sf2.Mesh:
+    ends = {"x_min": x_min, "x_max": x_max, "depth_max": depth_max}
+    size = {"frequency_max": FMAX, "elements_per_wavelength": per}
+    return sf2.mesh(model, **ends, **size)
 
 
 def simulated(source, receivers, *, per=1.5, q=(np.inf, np.inf), **more):
-    model = velocity.layered_model(
-        [0.0], [VP], [VS], density=[RHO], qp=[q[0]], qs=[q[1]]
-    )
-    section = sf2.section(model, x_min=0.0, x_max=8000.0, depth_max=4000.0)
-    mesh = sf2.mesh(section, frequency_max=FMAX, elements_per_wavelength=per)
+    mesh = cut(ROCK.replace(qp=q[0], qs=q[1]), 0.0, 8000.0, 4000.0, per)
     return sf2.simulate(mesh, source, receivers, duration=CLEAN, **more)
 
 
@@ -262,11 +265,8 @@ def test_each_edge_absorbs_and_the_others_reflect(edge):
     changes the record by less than 5 % of what a free one does."""
 
     def record(far, absorbing, force):
-        model = velocity.layered_model([-far], [VP], [VS], density=[RHO])
-        section = sf2.section(
-            model, x_min=-far, x_max=3000.0 + far, depth_max=3000.0 + far
-        )
-        mesh = sf2.mesh(section, frequency_max=FMAX)
+        end = 3000.0 + far
+        mesh = cut(ROCK.replace(depth_min=-far), -far, end, end)
         source = sf2.source(1500.0, 1500.0, frequency=F0, force=force)
         way = {"left": (-1, 0), "right": (1, 0), "bottom": (0, 1), "top": (0, -1)}
         x, depth = (1500.0 + 900.0 * w for w in way[edge])
@@ -370,10 +370,9 @@ def test_attenuation_of_sh_waves():
 
 
 def test_pressure_in_water():
-    water = pd.DataFrame({"depth": [0.0], "vp": 1500.0, "vs": 0.0, "density": 1000.0})
-    section = sf2.section(water, x_min=0.0, x_max=6000.0, depth_max=3000.0)
+    water = LayeredModel(depth_min=0, vp=1500, vs=0, density=1000)
     # (at the default size the time steps alone make 3 %)
-    mesh = sf2.mesh(section, frequency_max=FMAX, elements_per_wavelength=3.0)
+    mesh = cut(water, 0.0, 6000.0, 3000.0, per=3.0)
     source = sf2.source(3000.0, 310.0, frequency=F0, moment_tensor=MOMENT)
     receivers = pd.DataFrame({"x": 3000.0 + OFFSETS, "depth": 640.0})
     patch = sf2.simulate(mesh, source, receivers, duration=1.6, quantity="pressure")
@@ -389,13 +388,9 @@ def test_pressure_in_water():
 @pytest.mark.parametrize("explosion", [True, False], ids=["garvin", "lamb"])
 def test_a_slope_is_a_tilted_half_space(explosion):
     tilt = np.radians(12.0)
-    rock = velocity.layered_model([0.0], [VP], [VS], density=[RHO])
     ends = np.array([0.0, 8000.0])
     slope = pd.DataFrame({"x": ends, "depth": (ends - 4000.0) * np.tan(tilt)})
-    section = sf2.section(
-        rock, x_min=ends[0], x_max=ends[1], depth_max=5000.0, surface=slope
-    )
-    mesh = sf2.mesh(section, frequency_max=FMAX)
+    mesh = cut(SectionModel(ROCK, surface=slope), *ends, 5000.0)
 
     def place(along, down):
         x = 4000.0 + along * np.cos(tilt) - down * np.sin(tilt)
@@ -417,19 +412,19 @@ def test_a_slope_is_a_tilted_half_space(explosion):
 
 
 ROUND = np.linspace(0.0, 2 * np.pi, 240, endpoint=False)
-SOFT = {"velocity_p": 2100.0, "velocity_s": 1200.0, "density": 2000.0}
+SOFT = {"vp": 2100.0, "vs": 1200.0, "density": 2000.0}
 
 
 def beside_a_cylinder(middle, material, per):
     """The error beside a cylinder of 300 m radius, 3 S wavelengths around at
     the source's frequency."""
     cx, cd = middle
-    rock = velocity.layered_model([0.0], [VP], [VS], density=[RHO])
-    body = sf2.body(cx + 300.0 * np.cos(ROUND), cd + 300.0 * np.sin(ROUND), **material)
-    section = sf2.section(
-        rock, x_min=1500.0, x_max=6500.0, depth_max=5000.0, bodies=[body]
-    )
-    mesh = sf2.mesh(section, frequency_max=FMAX, elements_per_wavelength=per)
+    circle = {"x": cx + 300.0 * np.cos(ROUND), "depth": cd + 300.0 * np.sin(ROUND)}
+    if material:
+        model = SectionModel(ROCK, bodies=[Body(**circle, **material)])
+    else:
+        model = SectionModel(ROCK, cavities=[pd.DataFrame(circle)])
+    mesh = cut(model, 1500.0, 6500.0, 5000.0, per)
     source = np.array([-900.0, 150.0])
     at = np.array([[900.0, 0.0], [0.0, 700.0], [-300.0, -600.0], [600.0, -500.0]])
     patch = sf2.simulate(
@@ -439,7 +434,7 @@ def beside_a_cylinder(middle, material, per):
         duration=1.1, waves="SH", quantity="displacement",
     )  # fmt: skip
     t = relative_times(patch)
-    inside = (material["velocity_s"], material["density"]) if material else None
+    inside = (material["vs"], material["density"]) if material else None
     want = line_source.sh_cylinder(
         source, at, 300.0, velocity_s=VS, density=RHO, series=line_source.ricker(t, F0),
         step=t[1] - t[0], inside=inside, frequency_max=2.5 * FMAX,

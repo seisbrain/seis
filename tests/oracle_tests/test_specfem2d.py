@@ -20,7 +20,7 @@ from scipy.interpolate import CubicSpline
 from shared import requires_reference
 
 import seis.simulate.specfem2d as sf2
-from seis.core import velocity
+from seis import Body, LayeredModel, SectionModel
 from seis.exceptions import ProgramError
 from seis.test.reference import specfem2d as reference
 
@@ -29,17 +29,17 @@ pytestmark = requires_reference("xmeshfem2D", "xspecfem2D")
 TOLERANCE = 1e-12
 FREQUENCY = 4.0
 
-LAYERED = velocity.layered_model(
-    [0.0, 400.0, 1100.0],
-    [1800.0, 3000.0, 4000.0],
-    [900.0, 1700.0, 2300.0],
+LAYERED = LayeredModel(
+    depth_min=[0.0, 400.0, 1100.0],
+    vp=[1800.0, 3000.0, 4000.0],
+    vs=[900.0, 1700.0, 2300.0],
     density=[1900.0, 2300.0, 2600.0],
 )
+ENDS = {"x_min": -500.0, "x_max": 3500.0, "depth_max": 2000.0}
 
 
 def layered(frequency_max=10.0) -> sf2.Mesh:
-    section = sf2.section(LAYERED, x_min=-500.0, x_max=3500.0, depth_max=2000.0)
-    return sf2.mesh(section, frequency_max=frequency_max)
+    return sf2.mesh(LAYERED, **ENDS, frequency_max=frequency_max)
 
 
 def bent(mesh: sf2.Mesh, by: float) -> sf2.Mesh:
@@ -159,17 +159,13 @@ def test_sh_waves():
 
 def sea(**quality) -> sf2.Mesh:
     """400 m of water over two layers of rock."""
-    model = pd.DataFrame(
-        {
-            "depth": [0.0, 400.0, 1100.0],
-            "vp": [1500.0, 3000.0, 4000.0],
-            "vs": [0.0, 1700.0, 2300.0],
-            "density": [1000.0, 2300.0, 2600.0],
-            **quality,
-        }
+    model = LAYERED.replace(
+        vp=[1500.0, 3000.0, 4000.0],
+        vs=[0.0, 1700.0, 2300.0],
+        density=[1000.0, 2300.0, 2600.0],
+        **quality,
     )
-    section = sf2.section(model, x_min=-500.0, x_max=3500.0, depth_max=2000.0)
-    return sf2.mesh(section, frequency_max=10.0)
+    return sf2.mesh(model, **ENDS, frequency_max=10.0)
 
 
 SHOT = {"x": 1111.0, "depth": 133.0, "explosion": 1.0}
@@ -217,9 +213,8 @@ def test_attenuation_in_rock(source):
 
 
 def test_the_original_has_no_attenuation_of_sh_waves():
-    model = LAYERED.assign(qp=[80.0, 90.0, 100.0], qs=[30.0, 40.0, 50.0])
-    section = sf2.section(model, x_min=-500.0, x_max=3500.0, depth_max=2000.0)
-    mesh = sf2.mesh(section, frequency_max=10.0)
+    model = LAYERED.replace(qp=[80.0, 90.0, 100.0], qs=[30.0, 40.0, 50.0])
+    mesh = sf2.mesh(model, **ENDS, frequency_max=10.0)
     source = {"x": 1111.0, "depth": 333.0, "force": 2.0}
     with pytest.raises(ProgramError, match="P_SV flag"):
         compare(mesh, [source], waves="SH")
@@ -233,16 +228,16 @@ def test_topography_basin_and_tunnel():
     )
     dip = pd.DataFrame({"x": [-500.0, 3500.0], "depth": [300.0, 600.0]})
     turn = np.linspace(0.0, 2 * np.pi, 60, endpoint=False)
-    section = sf2.section(
-        LAYERED, x_min=-500.0, x_max=3500.0, depth_max=2000.0, surface=hill,
+    basin = {"x": [1500, 2000, 2400, 2900], "depth": [-10, 180, 150, -10]}
+    tunnel = {"x": 1300 + 150 * np.cos(turn), "depth": 800 + 150 * np.sin(turn)}
+    model = SectionModel(
+        LAYERED,
+        surface=hill,
         interfaces={1: dip},
-        bodies=[
-            sf2.body([1500, 2000, 2400, 2900], [-10, 180, 150, -10],
-                     velocity_p=1500, velocity_s=800, density=1800),
-            sf2.body(1300 + 150 * np.cos(turn), 800 + 150 * np.sin(turn)),
-        ],
-    )  # fmt: skip
-    mesh = sf2.mesh(section, frequency_max=10.0)
+        bodies=[Body(**basin, vp=1500, vs=800, density=1800)],
+        cavities=[pd.DataFrame(tunnel)],
+    )
+    mesh = sf2.mesh(model, **ENDS, frequency_max=10.0)
     assert set(np.unique(mesh.material)) == {-1, 0, 1, 2, 3}
     receivers = pd.DataFrame({"x": [-450.0, 900.0, 2200.0, 3333.0]})
     receivers["depth"] = mesh.surface(receivers["x"])
@@ -273,14 +268,12 @@ def test_an_example_of_the_original():
         slope = np.diff(z) / np.diff(x)
         ends = ((1, slope[0]), (1, slope[-1]))
         curves.append(CubicSpline(x, -z, bc_type=ends))
-    rocks = pd.DataFrame(
-        {
-            "vp": [2500.0, 2700.0, 3000.0],
-            "vs": [1443.375, 0.0, 1732.051],
-            "density": [2200.0, 2500.0, 2700.0],
-        }
-    )
-    soft = {"velocity_p": 2200.0, "velocity_s": 1343.375, "density": 2200.0}
+    rocks = {
+        "vp": [2500.0, 2700.0, 3000.0],
+        "vs": [1443.375, 0.0, 1732.051],
+        "density": [2200.0, 2500.0, 2700.0],
+    }
+    soft = {"vp": 2200.0, "vs": 1343.375, "density": 2200.0}
 
     # the example's mesh: 160 columns, 40 rows in each layer
     x = np.linspace(0.0, 4000.0, 161)
@@ -289,9 +282,7 @@ def test_an_example_of_the_original():
     rows = [a + part * (b - a) for a, b in itertools.pairwise(edges)]
     material = np.repeat([0, 1, 2], 40)[:, None] * np.ones(160, dtype=int)
     material[40:80, 118:140] = 3  # x = 2950 to 3500 m
-    row = {"vp": soft["velocity_p"], "vs": soft["velocity_s"], "density": 2200.0}
-    table = pd.concat([rocks, pd.DataFrame([row])], ignore_index=True)
-    table = table.assign(qp=np.inf, qs=np.inf)
+    table = pd.DataFrame({n: [*v, soft[n]] for n, v in rocks.items()})
     depth = np.vstack([*rows, edges[-1:]])
     theirs = sf2.Mesh(np.tile(x, (121, 1)), depth, material, table, 20.0)
 
@@ -299,16 +290,13 @@ def test_an_example_of_the_original():
     top, *inner = (pd.DataFrame({"x": fine, "depth": c(fine)}) for c in curves)
     wall = np.linspace(2950.0, 3500.0, 111)
     outline = [*curves[1](wall), *curves[2](wall[::-1])]
-    section = sf2.section(
-        rocks.assign(depth=[-3000.0, -2000.0, -1100.0]),
-        x_min=0.0,
-        x_max=4000.0,
-        depth_max=0.0,
+    model = SectionModel(
+        LayeredModel(depth_min=[-3000.0, -2000.0, -1100.0], **rocks),
         surface=top,
         interfaces=dict(enumerate(inner, 1)),
-        bodies=[sf2.body([*wall, *wall[::-1]], outline, **soft)],
+        bodies=[Body(x=[*wall, *wall[::-1]], depth=outline, **soft)],
     )
-    ours = sf2.mesh(section, frequency_max=25.0)
+    ours = sf2.mesh(model, x_min=0, x_max=4000, depth_max=0, frequency_max=25)
     # on the ground, and down a hole but for the source and the water's edge
     receivers = pd.DataFrame({"x": [*np.linspace(300.0, 3700.0, 11), *[2500.0] * 7]})
     hole = [-2250.0, -1750.0, -1500.0, -1000.0, -750.0, -500.0, -250.0]

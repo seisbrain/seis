@@ -1096,12 +1096,11 @@ def simulate(
     --------
     ```python
     import pandas as pd
+    import seis
     import seis.simulate.specfem2d as sf2
-    from seis.core import velocity
 
-    model = velocity.layered_model([0.0], [3000.0], [1700.0], density=[2300.0])
-    section = sf2.section(model, x_min=0.0, x_max=2000.0, depth_max=1000.0)
-    mesh = sf2.mesh(section, frequency_max=20.0)
+    rock = seis.LayeredModel(depth_min=0.0, vp=3000.0, vs=1700.0, density=2300.0)
+    mesh = sf2.mesh(rock, x_min=0, x_max=2000, depth_max=1000, frequency_max=20)
     shot = sf2.source(800.0, 20.0, moment_tensor=[1e9, 1e9, 1e9, 0, 0, 0])
     receivers = pd.DataFrame({"x": [1000.0, 1200.0], "depth": 0.0})
     patch = sf2.simulate(mesh, shot, receivers, duration=0.5)

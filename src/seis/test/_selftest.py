@@ -557,13 +557,13 @@ def _check_surface(data: _Data) -> str:
 
 def _check_specfem2d(data: _Data) -> str:
     import seis.simulate.specfem2d as sf2
-    from seis.core import velocity
+    from seis import LayeredModel
     from seis.test import line_source
 
     rock = {"velocity_p": 3464.0, "velocity_s": 2000.0, "density": 2300.0}
-    model = velocity.layered_model([0.0], [3464.0], [2000.0], density=[2300.0])
-    section = sf2.section(model, x_min=0.0, x_max=4000.0, depth_max=2000.0)
-    mesh = sf2.mesh(section, frequency_max=10.0)
+    model = LayeredModel(depth_min=0.0, vp=3464.0, vs=2000.0, density=2300.0)
+    ends = {"x_min": 0.0, "x_max": 4000.0, "depth_max": 2000.0}
+    mesh = sf2.mesh(model, **ends, frequency_max=10.0)
     source = sf2.source(2000.0, 300.0, moment_tensor=[1.0, 1.0, 1.0, 0.0, 0.0, 0.0])
     receiver = pd.DataFrame({"x": [2500.0], "depth": [0.0]})
     patch = sf2.simulate(mesh, source, receiver, duration=0.7, quantity="displacement")

@@ -205,13 +205,16 @@ Which lower corner is best depends on the waves and on the low-frequency noise. 
 
 In the best band of each row, the picks that were not refined have 452 of 473 (96 %), 248 of 287 (86 %) and 557 of 572 (97 %). Without the upper corner, 2 Hz decides fewer at Hengill and errs less: 775 of 796, 97 %.
 
-An analyst's own picks do best where they are, without a low-pass, which delays the onset:
+The picks of an analyst or a network do best where they are, without a low-pass, which delays the onset:
 
 | Earthquakes | Raw | From 1 Hz | 1–20 Hz | Raw, refined |
 |---|---|---|---|---|
 | Italy | 463 of 475, 97 % | 382 of 405, 94 % | 414 of 480, 86 % | 527 of 548, 96 % |
 | La Habra | 320 of 320, 100 % | 318 of 319, 100 % | 205 of 255, 80 % | 294 of 327, 90 % |
 | Hengill | 729 of 810, 90 % | 988 of 988, 100 % | 715 of 795, 90 % | 564 of 783, 72 % |
+| [Trona](../case-studies/trona-california.qmd), California (SCSN), people and automatic | 7,012 of 7,028, 100 % | 6,714 of 6,722, 100 % | 6,403 of 6,508, 98 % | 6,135 of 6,525, 94 % |
+
+Near Trona three in four picks are the network's automatic ones, and its polarities were probably read at them, which favours leaving them. Of the picks by people alone 943 of 951 are the same where they are, on records from 1 Hz, and 1,123 of 1,156 refined on 1 to 20 Hz ([study 01](../case-studies/trona-california.qmd)).
 
 With `pick_offset=1`, 499 of 506 of the Italian ones are the same on raw records. Of PhaseNet's picks at La Habra, 351 of 374 are the same refined and measured on 1 to 20 Hz, and 646 of 671 get a polarity at all; as they are, on raw records, 262 of 281 and 398 ([study 19](../case-studies/la-habra-pipeline.qmd)).
 

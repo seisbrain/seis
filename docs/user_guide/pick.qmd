@@ -10,27 +10,6 @@ Background, validation and licences: [About the deep-learning pickers](../about/
 
 Give `pick.model_pick` the raw waveforms, at any sampling rate: the model filters and resamples them itself. The weights (1 to 2 MB) are downloaded on first use.
 
-```python
-from seis import examples, pick
-
-# Synthetic 3-component records of 4 events at 10 stations.
-data = examples.make_source(n_events=4, n_stations=10, noise_level=0.03, fc=3.0, t_star=0.08)
-
-picks = pick.model_pick(data.waveforms, "phasenet", p_threshold=0.1, s_threshold=0.1)
-picks[["time", "station", "phase_hint", "probability"]].head()
-```
-
-```
-                           time station phase_hint  probability
-0 2024-05-01 12:00:35.009474049    S009          P     0.374269
-1 2024-05-01 12:00:35.229474049    S008          P     0.797822
-2 2024-05-01 12:00:36.399474049    S009          S     0.233284
-3 2024-05-01 12:00:36.769474049    S008          S     0.212324
-4 2024-05-01 12:00:37.779474049    S003          P     0.446858
-```
-
-`probability` is the model's at the pick, and `p_threshold` and `s_threshold` are the least a pick needs (0.3 by default for these weights; lower here, because the records are synthetic). `"eqtransformer"` instead of `"phasenet"` runs EQTransformer, and `pick.model_detection` gives its event detections.
-
 The picks go straight to an associator and a locator. [Deep-learning pickers](model_pick.qmd) shows that, the other weights and every option, and how to give `model_pick` one of [SeisBench's other models](model_pick.qmd#seisbench-models).
 
 ## Use a classic picker {#classic-pickers}

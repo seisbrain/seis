@@ -454,6 +454,25 @@
       "title": "Synthetic: continuous records to a catalog"
     },
     {
+      "description": "How far off focal mechanisms by HASH with 12 and 30 stations and by ISOLA with 12 are, and how much of that error reaches the direction of the stress.",
+      "path": "studies/26-mechanisms-stress/",
+      "programs": [
+        "Mechanisms · HASH",
+        "Moment tensors · ISOLA",
+        "Stress · SATSI",
+        "Synthetics · hspec96"
+      ],
+      "recorded": "at the end of the run",
+      "region": "A made-up network",
+      "run_date": "2026-12-24",
+      "seis_commit": "73e0accf98300280db145df4ac0f8c1b4f865a05",
+      "seis_version": "0.0.1",
+      "slug": "26-mechanisms-stress",
+      "subtitle": "Made-up earthquakes in a known stress",
+      "synthetic": true,
+      "title": "Synthetic: focal mechanisms, then the stress"
+    },
+    {
       "description": "Changes of the velocity from 0.01 to 5 %, everywhere or in the top layer, and none at all under noise that changes with the season: which dv/v method finds what, and whether the stated errors hold the truth.",
       "path": "studies/27-synthetic-dvv/",
       "programs": [

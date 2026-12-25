@@ -418,7 +418,7 @@ def read_inputs(stations, archive, *, delays=None) -> dict:
                 {
                     "line": np.flatnonzero(has),
                     "event_id": ids.iloc[d["phase_event"][has]].array,
-                    "time": to_datetime64(d[f"{phase.lower()}_time"][has]),
+                    "time": _card_times(d[f"{phase.lower()}_time"][has]),
                     **{c: d[f"phase_{c}"][has] for c in NSLC},
                     "phase_hint": phase,
                     "uncertainty": np.where(code < 4, limits[code % 4], np.nan),
@@ -533,13 +533,19 @@ def _origins(d: dict, ids: pd.Series) -> tuple[pd.DataFrame, pd.Series]:
     origins = pd.DataFrame(
         {
             "event_id": ids,
-            "time": to_datetime64(time),
+            "time": _card_times(time),
             **place,
             "depth": depth,
             "preferred": True,
         }
     )
     return origins[known], ids[known & of_model]
+
+
+def _card_times(seconds: np.ndarray) -> pd.DatetimeIndex:
+    """Epoch seconds of cards as times: to the microsecond, as a float64 of today's
+    seconds is some 100 ns off the decimals written."""
+    return pd.DatetimeIndex(to_datetime64(seconds)).round("us")
 
 
 def _below_sea_level(

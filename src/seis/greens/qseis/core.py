@@ -113,10 +113,6 @@ def compute(
         - ``slw``, default (0.0, 0.0, 0.0, 0.0): Four slownesses (s/m) between which
           waves are kept, with a taper from the first to the second and from the
           third to the fourth. All 0: every wave.
-        - ``sample_rate``, default None: Fineness of the wavenumbers, relative to
-          the largest distance. None: as fine as the length of the traces needs; a
-          number doesn't follow that length, and is fine enough for short traces
-          only.
         - ``supp_factor``, default 0.1: What is left of the waves that wrap around
           from after the period of the transform, between 0 and 1.
         - ``isurf``, default 0: 0 with the free surface, 1 without it, 2 without it

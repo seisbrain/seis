@@ -404,6 +404,7 @@ def test_settings_are_read_only_and_checked_by_the_binding():
     with pytest.raises(TypeError):
         greens.qseis.SETTINGS["isurf"] = 2  # type: ignore[index]
     assert set(greens.qseis.legacy.SETTINGS) - set(greens.qseis.SETTINGS) == {
+        "sample_rate",
         "sw_algorithm",
         "wavelet_duration",
     }

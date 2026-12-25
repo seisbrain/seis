@@ -99,4 +99,4 @@ greens.seismograms(full, event, stations, quantity="velocity")[0]
 
 The API reference of [`greens.qseis.compute`](../reference/greens.qseis.compute.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `greens.qseis.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
 
-`greens.qseis.legacy.compute` takes the same arguments and does it as the original program, where seis [departs from it](../about/qseis.qmd#method). Its `settings` have two more: `sw_algorithm` (0; how many transforms speed up the sum over wavenumbers) and `wavelet_duration` (4 samples; the wavelet that limits the band in place of `frequency_max`).
+`greens.qseis.legacy.compute` takes the same arguments and does it as the original program, where seis [departs from it](../about/qseis.qmd#method). Its `settings` have three more: `sw_algorithm` (0; how many transforms speed up the sum over wavenumbers), `wavelet_duration` (4 samples; the wavelet that limits the band in place of `frequency_max`) and `sample_rate` (10; how finely it samples the wavenumbers).

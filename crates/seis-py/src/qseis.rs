@@ -34,7 +34,7 @@ settings! { Params {
 
 /// The parameters that only runs with ``legacy`` take: ``DEFAULTS`` has
 /// the others, ``LEGACY_DEFAULTS`` these.
-const LEGACY: [&str; 2] = ["sw_algorithm", "wavelet_duration"];
+const LEGACY: [&str; 3] = ["sw_algorithm", "wavelet_duration", "sample_rate"];
 
 fn params(
     params: Option<&Bound<'_, PyDict>>,

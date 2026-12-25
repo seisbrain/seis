@@ -163,6 +163,9 @@ def test_trials_without_a_solution():
     zero = {k: out[k] if k == "shifts" else np.zeros_like(out[k]) for k in out}
     fit = _trials(origin, points, zero, opts).drop(columns=[*points, "event_id"])
     assert fit.isna().all(axis=None)
+    # but a solution that correlates with nothing is one
+    flat = _trials(origin, points, out | {"correlation": zero["correlation"]}, opts)
+    np.testing.assert_array_equal(flat["correlation"], [0.0, np.nan, 0.0])
     for given in (catalog(0), T.to_tables(catalog(0))):
         with pytest.warns(EventSkippedWarning, match="it has no events"):
             none = isola.moment_tensors(

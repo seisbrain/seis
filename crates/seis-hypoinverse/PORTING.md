@@ -468,7 +468,7 @@ Behaviour that changed:
 - **Inputs and outputs.** `locate` and the reference wrapper take ObsPy catalogs or events, or event tables. They return a catalog of the input's kind, `locate` as the `catalog` of its result (no keyword changes the return type) and never change the input (the former `inplace=` was removed).
   - An ObsPy result shares nothing with the input; an unlocated event equals its input event.
   - The settings, the weight thresholds and the models are checked before the catalog is read.
-  - Tests: `tests/hypoinverse/test_hypoinverse_catalog.py::test_input_kinds_agree`, `test_tables_with_events_interleaved`, `test_input_is_unchanged`, `test_checks_come_before_the_catalog_is_read` (a catalog whose `.events` and `__iter__` fail).
+  - Tests: `tests/core/test_program_contract.py::test_result_is_of_the_input_kind`, `test_an_event_gives_an_event`, `test_input_is_unchanged`; `tests/hypoinverse/test_hypoinverse_catalog.py::test_tables_with_events_interleaved`, `test_checks_come_before_the_catalog_is_read` (a catalog whose `.events` and `__iter__` fail).
 - **Preferred origins** are looked up within the event (`select.preferred_origins`), else the event's last origin.
   - Before, ObsPy resolved a preferred origin id of another event's origin to that origin. Its time then skipped the event's picks, and the event was not located.
   - Test: `test_preferred_origin_of_another_event_is_not_used`.

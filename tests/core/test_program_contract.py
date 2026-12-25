@@ -26,6 +26,7 @@ from typing import Any, NamedTuple
 import numpy as np
 import pandas as pd
 import pytest
+from obspy.core.event import Event
 from shared import (
     Unreadable,
     as_kind,
@@ -423,6 +424,16 @@ def test_result_is_of_the_input_kind(prog):
     for kind, result in results.items():
         assert T.object_kind(result) == kind
     assert_same_summary(*map(prog.summary, results.values()))
+
+
+@pytest.mark.parametrize("name", ["hash", "hypoinverse", "nonlinloc"])
+def test_an_event_gives_an_event(name):
+    """With the result that it has in a catalog."""
+    prog = PROGRAMS[name]
+    catalog = prog.data().input
+    one = prog.run(catalog[0])
+    assert isinstance(one, Event)
+    assert_same_summary(prog.summary(one), prog.summary(prog.run(catalog[:1])))
 
 
 def _assert_equal_input(given, before) -> None:

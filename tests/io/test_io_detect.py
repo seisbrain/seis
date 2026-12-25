@@ -165,7 +165,7 @@ def test_a_file_of_events_or_picks(tmp_path, table):
     text.to_parquet(texts)
     for got, rows in (
         *((read(csv), table) for read in (sio.read_events, to_tables)),
-        (to_tables(text[:2]), table[:2]),
+        (to_tables(text), table),
         *((to_tables(path), table) for path in (parquet, texts)),
     ):
         want = to_tables(rows)

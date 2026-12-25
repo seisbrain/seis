@@ -707,7 +707,7 @@ def _derive_from_summary(frames: dict) -> dict:
     Origins and magnitudes from an obsplus ``events_to_df`` style events
     table (``time``, ``latitude``, ``longitude``, ``depth``, ``magnitude``
     columns) when no origins (magnitudes) table is given: an origin for each
-    event with one of the first four.
+    event with one of the first four, where empty text is none.
     """
     ev = frames.get("events")
     if ev is None or "event_id" not in ev.columns:
@@ -717,7 +717,7 @@ def _derive_from_summary(frames: dict) -> dict:
     names = ("time", "latitude", "longitude", "depth")
     where = [c for c in names if c in ev.columns]
     if frames.get("origins") is None and where:
-        known = ev[where].notna().any(axis=1).to_numpy()
+        known = ev[where].replace("", None).notna().any(axis=1).to_numpy()
         origin_ids = "smi:local/seis/tables/origin/" + ids
         rename = {"vertical_uncertainty": "depth_uncertainty"}
         cols = [c for c in ev.columns if c in SCHEMAS["origins"] or c in rename]

@@ -138,10 +138,9 @@ def read_layers(src: Source, file_format: str) -> pd.DataFrame:
 
 def _to_kind(df: pd.DataFrame, kind: str, name: str, vp_vs_ratio=None):
     """A table read from ``name`` as the shared type of ``kind``, one of stations or
-    events as it is, but empty text is missing: an event may have no origin. A velocity
-    model without ``vs`` needs ``vp_vs_ratio``."""
+    events as it is; a velocity model without ``vs`` needs ``vp_vs_ratio``."""
     if kind not in _NUMERIC:
-        return df.assign(**df.select_dtypes("str").replace("", None))
+        return df
     df = _numbers(df, kind, name)
     try:
         if kind == "differential_times":

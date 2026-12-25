@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from matplotlib.axes import Axes
 
 #: Colour and line style of the picks of a phase.
-_PICKS = {"P": ("C0", "-"), "S": ("C1", "--"), "": ("C2", ":")}
+_PICKS = {"P": ("C0", "-"), "S": ("C1", (0, (1.5, 1.0))), "": ("C2", (0, (0.6, 0.6)))}
 
 
 # ------------------------------------------------------------------ records
@@ -93,7 +93,7 @@ def _draw_picks(ax: Axes, picks, lanes, rows, axis) -> None:
     """A mark for each pick on every row of its station that has its time."""
     given = read_picks(picks)
     hint = given.picks["phase_hint"].to_numpy(dtype=object)
-    if given.tables is not None:  # (or that of the arrival)
+    if given.tables is not None:  # (with those of the arrivals)
         hint = select._hints(given.tables)[0]
     kind = select.phase_kind(hint)
     time = epoch_ns(given.picks["time"])
@@ -196,18 +196,17 @@ def records(
     n = len({line.get_color() for line in ax.lines})
     color = f"C{n + 3}" if n else ax.xaxis.label.get_color()
     look: dict[str, Any] = {"color": color, "lw": 0.8, "ls": _axes.LINES[n % 4]}
+    look["label"] = label
     if over:  # (wide and pale below the synthetics, so that both can be seen)
         look |= {"lw": 2.5, "alpha": 0.4, "ls": "-"}
-    thin = {"color": "C3", "lw": 0.9}
+    thin = {"color": "C3", "lw": 0.9, "label": "synthetics"}
     for height, row in enumerate(rows):
         curves = [(*curve(lanes, k, k), look) for k in row]
         curves += [(*curve(made, j, k), thin) for k in row for j in over.get(k, ())]
         largest = max(np.abs(x[np.isfinite(x)]).max(initial=0) for _, x, _ in curves)
         for time, x, style in curves:
-            drawn = ax.plot(time, height - 0.45 * x / (largest or 1.0), **style)[0]
-            style["label"] = None if style is thin else label
-    if over:
-        drawn.set_label("synthetics")
+            ax.plot(time, height - 0.45 * x / (largest or 1.0), **style)
+            style["label"] = None  # (one entry in the legend)
     if picks is not None:
         _draw_picks(ax, picks, lanes, rows, axis)
     # (every row has its name while the names have room, 12 points each)

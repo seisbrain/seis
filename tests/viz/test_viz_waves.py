@@ -176,8 +176,17 @@ def test_synthetics():
     np.testing.assert_allclose(synthetic.get_xydata()[20], [2, -0.45])
     assert record.get_linewidth() > 2 * synthetic.get_linewidth()
     assert legend(ax) == ["synthetics"]
+    assert [line.get_label() == "synthetics" for line in ax.lines] == [0, 1, 0]
     with pytest.raises(ValueError, match="synthetics: none has the station"):
         viz.records(ONE, synthetics=made[1:])
+
+
+def test_a_label_is_one_entry():
+    three = patch(np.ones((3, 101)), ["XX.A..HHZ", "XX.A..HHN", "XX.B..HHZ"])
+    assert legend(viz.records(three, label="raw")) == ["raw"]
+    assert legend(viz.records(patch(pulse(3, 1.0), ["XX.A..HHZ"]), label="raw")) == [
+        "raw"
+    ]
 
 
 def test_a_second_call_draws_over_the_first():

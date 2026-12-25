@@ -40,9 +40,9 @@
 //!   ``ValueError``; use it rather than ``PyValueError::new_err``.
 //! * Registration: [`functions!`] adds a list of ``#[pyfunction]``s.
 //! * Parallel work: release the GIL with [`detach`], not ``py.detach``,
-//!   so rayon runs on seis's own pool, which shrinks instead of panicking
-//!   when threads cannot be started. Prove it in the program's Python
-//!   tests with ``seis.test.assert_runs_on_seis_pool`` (Linux).
+//!   so rayon runs on seis's own pool, which gives an error instead of
+//!   panicking when threads cannot be started. Prove it in the program's
+//!   Python tests with ``seis.test.assert_runs_on_seis_pool`` (Linux).
 //!   Serial work that scales with the input (parsing and formatting text,
 //!   file I/O, element-wise loops) also runs without the GIL, with
 //!   ``py.detach`` (or [`detach_serial`], to build text columns), which is
@@ -84,7 +84,7 @@ use numpy::{
     Element, IntoPyArray, PyArray1, PyArray2, PyArrayDescrMethods, PyArrayMethods, PyReadonlyArray,
     PyReadonlyArray1, PyReadonlyArrayDyn, PyUntypedArray, PyUntypedArrayMethods,
 };
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyCapsule, PyCapsuleMethods, PyDict};
 use rayon::prelude::*;
@@ -101,11 +101,8 @@ pub const MAX_ROWS: usize = 1 << 25;
 /// spawned (``EAGAIN`` under an address-space or thread-count limit),
 /// panics on that and every later parallel call, which reaches Python as
 /// ``PanicException``. seis therefore runs its parallel work on its own
-/// pool, built on first use with the requested number of threads
-/// ([`wanted_threads`]), then half, and so on down to one. Results are
-/// identical for any thread count, so a smaller pool changes only the
-/// speed. If not even one thread can be started, the call raises
-/// ``RuntimeError`` and a later call tries again.
+/// pool, built on first use with [`wanted_threads`]. If they cannot be
+/// started, the call raises ``RuntimeError`` and a later call tries again.
 pub fn detach<T, F>(py: Python<'_>, f: F) -> PyResult<T>
 where
     T: Send,
@@ -204,7 +201,16 @@ fn pool() -> PyResult<&'static rayon::ThreadPool> {
     {
         return Ok(pool);
     }
-    let pool = build_pool(wanted_threads()).map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
+    let threads = wanted_threads();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .thread_name(|i| format!("seis-{i}"))
+        .build()
+        .map_err(|e| {
+            PyRuntimeError::new_err(format!(
+                "cannot start {threads} threads: {e}; set RAYON_NUM_THREADS to fewer"
+            ))
+        })?;
     let pool: &'static rayon::ThreadPool = Box::leak(Box::new(pool));
     *slot = Some((pid, pool));
     Ok(pool)
@@ -226,81 +232,6 @@ pub(crate) fn wanted_threads() -> usize {
         }
     }
     cpus()
-}
-
-/// A pool of `wanted` threads, or of half as many each time spawning fails.
-///
-/// Two races make this fail on a loaded machine unless handled (both seen
-/// under an address-space limit):
-///
-/// * A worker allocates as it starts (rayon's job queues), and Rust aborts
-///   the process when an allocation fails. If workers start late, the
-///   spawns after them may already have used the last address space. So
-///   each worker is spawned only once the one before it has started.
-/// * When a thread cannot be spawned, rayon stops the workers it already
-///   started, but they exit in their own time, and their stacks keep the
-///   address space (or thread count) that ran out until then. So every
-///   thread of a failed attempt is joined before the next, smaller attempt.
-fn build_pool(wanted: usize) -> Result<rayon::ThreadPool, String> {
-    use std::sync::{Arc, Condvar, Mutex, PoisonError};
-    use std::time::Duration;
-    let mut n = wanted.max(1);
-    loop {
-        let threads = Arc::new(Mutex::new(Vec::new()));
-        let started = Arc::new((Mutex::new(0usize), Condvar::new()));
-        let (handles, ready, report) = (
-            Arc::clone(&threads),
-            Arc::clone(&started),
-            Arc::clone(&started),
-        );
-        let built = rayon::ThreadPoolBuilder::new()
-            .num_threads(n)
-            .thread_name(|i| format!("seis-{i}"))
-            .start_handler(move |_| {
-                let (count, signal) = &*report;
-                *lock(count) += 1;
-                signal.notify_all();
-            })
-            .spawn_handler(move |thread| {
-                let mut b = std::thread::Builder::new();
-                if let Some(name) = thread.name() {
-                    b = b.name(name.to_owned());
-                }
-                if let Some(size) = thread.stack_size() {
-                    b = b.stack_size(size);
-                }
-                let before = lock(&handles).len();
-                let handle = b.spawn(|| thread.run())?;
-                let (count, signal) = &*ready;
-                let mut count = lock(count);
-                // (A worker that died starting never reports.)
-                while *count <= before && !handle.is_finished() {
-                    count = signal
-                        .wait_timeout(count, Duration::from_millis(10))
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .0;
-                }
-                drop(count);
-                lock(&handles).push(handle);
-                Ok(())
-            })
-            .build();
-        // The pool's own threads are detached (their handles dropped).
-        let threads = std::mem::take(&mut *lock(&threads));
-        match built {
-            Ok(pool) => return Ok(pool),
-            Err(e) => {
-                for handle in threads {
-                    // (A stopped worker returns; a panic in it is rayon's.)
-                    let _ = handle.join();
-                }
-                if n == 1 {
-                    return Err(format!("cannot start a worker thread: {e}"));
-                }
-                n /= 2;
-            }
-        }
-    }
 }
 
 /// The value of `m`, also if another thread panicked while holding it.
@@ -1339,15 +1270,6 @@ mod testing {
         Ok(super::pool()?.current_num_threads())
     }
 
-    /// The threads of a new pool of ``wanted`` (kept for the process's life),
-    /// built as seis's pool is: for the tests of its halving when threads
-    /// cannot start.
-    #[pyfunction]
-    fn _build_pool(wanted: usize) -> PyResult<usize> {
-        let pool = super::build_pool(wanted).map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
-        Ok(Box::leak(Box::new(pool)).current_num_threads())
-    }
-
     /// The sum of ``0..n`` computed on rayon's global pool (``py.detach``,
     /// not [`detach`]): what a binding must not do, for the tests of
     /// ``seis.test.assert_runs_on_seis_pool``.
@@ -1357,7 +1279,6 @@ mod testing {
     }
 
     pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-        m.add_function(wrap_pyfunction!(_build_pool, m)?)?;
         m.add_function(wrap_pyfunction!(_factorize_strings, m)?)?;
         m.add_function(wrap_pyfunction!(_pool_threads, m)?)?;
         m.add_function(wrap_pyfunction!(_sum_on_global_pool, m)?)?;

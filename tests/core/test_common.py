@@ -78,48 +78,21 @@ def test_fuzz_never_crashes(x):
 
 
 POOL_PROBE = """
-import os, sys
-headroom, one_cpu = int(sys.argv[1]), sys.argv[2] == "1"
-if one_cpu:
-    os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
 import numpy as np
 from seis._seis import common
 from seis._seis.common import _testing
-if headroom:  # the limit is what the process holds now plus the headroom
-    import resource
-    status = open("/proc/self/status").read()
-    size = int(status.split("VmSize:")[1].split()[0]) * 1024
-    resource.setrlimit(resource.RLIMIT_AS, (size + headroom, size + headroom))
-if one_cpu:
-    n = _testing._build_pool(int(os.environ["RAYON_NUM_THREADS"]))
-    from seis.test import thread_census
-    print(n, thread_census()["seis"])
-    sys.exit()
-n = _testing._pool_threads()
 z = np.zeros(1000)
 strike, *_ = common.auxiliary_plane(z, np.full(1000, 45.0), z)
-print(n, strike.shape[0])
+print(_testing._pool_threads(), strike.shape[0])
 """
 
 
-def _pool_probe(threads, headroom, one_cpu=False, **extra):
-    env = {
-        **os.environ,
-        "RUST_MIN_STACK": str(2**21),  # rayon's stacks follow it
-        "RAYON_NUM_THREADS": str(threads),
-        "MALLOC_ARENA_MAX": "2",
-        "OPENBLAS_NUM_THREADS": "1",
-        # numexpr (imported by pandas when installed) starts its own pool,
-        # whose stacks would not fit in the capped address space
-        "NUMEXPR_MAX_THREADS": "1",
-        "NUMEXPR_NUM_THREADS": "1",
-        **extra,
-    }
+def _pool_probe(threads, **extra):
     proc = subprocess.run(
-        [sys.executable, "-c", POOL_PROBE, str(headroom), "1" if one_cpu else "0"],
+        [sys.executable, "-c", POOL_PROBE],
         capture_output=True,
         text=True,
-        env=env,
+        env={**os.environ, "RAYON_NUM_THREADS": str(threads), **extra},
         timeout=120,
     )
     assert proc.returncode == 0, proc.stderr[-2000:]
@@ -130,13 +103,13 @@ class TestPool:
     """Parallel work runs on seis's own pool, which never panics."""
 
     def test_requested_threads(self):
-        assert _pool_probe(3, 0) == [3, 1000]
+        assert _pool_probe(3) == [3, 1000]
 
     def test_rayon_thread_settings(self):
         """The pool reads the same settings as rayon's own."""
-        assert _pool_probe("", 0, RAYON_RS_NUM_CPUS="2") == [2, 1000]
+        assert _pool_probe("", RAYON_RS_NUM_CPUS="2") == [2, 1000]
         cpus = os.cpu_count()
-        assert _pool_probe(0, 0, RAYON_RS_NUM_CPUS="2") == [cpus, 1000]
+        assert _pool_probe(0, RAYON_RS_NUM_CPUS="2") == [cpus, 1000]
 
     @pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
     def test_after_fork(self):
@@ -162,29 +135,6 @@ class TestPool:
         )
         assert proc.returncode == 0, proc.stderr[-2000:]
         assert proc.stdout.split() == ["0"]
-
-    @pytest.mark.skipif(sys.platform != "linux", reason="RLIMIT_AS is Linux-specific")
-    def test_shrinks_when_threads_cannot_start(self):
-        """
-        512 threads need more address space than 768 MiB above the
-        process's size allows (rayon reserves a 2 MiB stack per thread), so
-        the pool halves until it fits. The limit is set from the measured
-        size after imports, so it does not depend on which numpy or BLAS the
-        environment loads.
-
-        On one CPU (as on a loaded machine) a worker starts only after the
-        spawns that follow it, so its first allocations met an address
-        space the later stacks had used up (Rust aborts), and the stopped
-        workers of a failed attempt still held their stacks when the next
-        attempt started. The pool waits for each worker to start, and joins
-        a failed attempt's workers first: 256 fit, every time, and the
-        process holds the pool's threads only. (256 stacks of 2 MiB fit in
-        the headroom and 512 do not; leftover stacks made it shrink to 128
-        or less.)
-        """
-        for _ in range(3):
-            threads, named = _pool_probe(512, 768 * 2**20, one_cpu=True)
-            assert threads == named == 256
 
 
 ALLOCATORS = """

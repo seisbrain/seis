@@ -502,7 +502,7 @@ Behaviour that changed:
   - The reference wrapper has the defaults of `locate`.
   - Tests: `tests/core/test_api.py`, `test_reference_takes_the_ports_defaults`, `tests/hypoinverse/test_hypoinverse_api.py::test_settings`.
 - **Bindings.**
-  - The rayon work (`locate`, `CrustModel.ray`, `trial_datums`) runs on seis's pool via `common::detach`. That pool shrinks instead of panicking when threads cannot start.
+  - The rayon work (`locate`, `CrustModel.ray`, `trial_datums`) runs on seis's pool via `common::detach`. That pool gives an error instead of panicking when threads cannot start.
   - `CrustModel.ray` takes any number of rows. Before, `MAX_PICKS` (10^7) was the limit.
   - Some error messages changed: length mismatches (`depth has 3 elements but distance has 2`), size limits, and inputs that are not one-dimensional. Offset errors still name the argument and the rows: `picks.event_offsets[2]: must be the number of rows 2, got 1`.
   - Tests: `tests/hypoinverse/test_hypoinverse_bindings.py::test_misaligned_and_odd_strides_are_rejected`, `test_offset_errors_name_the_argument`, `input::tests::pick_validation`, `test_rays`, `test_writer_validation`, `test_thread_count_does_not_change_results`, `test_parallel_work_runs_on_the_seis_pool` (`seis.test.assert_runs_on_seis_pool` over every rayon entry point and the catalog API, 1 and 3 threads).

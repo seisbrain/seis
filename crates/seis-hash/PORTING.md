@@ -240,7 +240,7 @@ HASH now uses the shared layer: `seis_check` for the checks on its input, `commo
     - The Rust golden fixtures did not move: the engine takes distances and azimuths as input and computes no geodesic.
   - **Speed:** `collect` of 1000 events with 32 stations takes 0.070 s instead of 0.326 s (4.6 times faster). The 32,000 geodesics alone take 3.1 ms instead of 0.254 s (82 times faster).
 - **Bindings.**
-  - The rayon work (`focal_mechanisms`, `TakeoffTable`, `TakeoffTable.takeoff`) runs on seis's pool via `common::detach`. That pool shrinks instead of panicking when threads cannot start. Test: `tests/hash/test_hash_bindings.py::test_runs_on_the_seis_pool`, which uses `seis.test.assert_runs_on_seis_pool` on Linux, for the catalog API with tables and for `TakeoffTable`. It fails when `takeoff` uses `py.detach` (rayon's global pool).
+  - The rayon work (`focal_mechanisms`, `TakeoffTable`, `TakeoffTable.takeoff`) runs on seis's pool via `common::detach`. That pool gives an error instead of panicking when threads cannot start. Test: `tests/hash/test_hash_bindings.py::test_runs_on_the_seis_pool`, which uses `seis.test.assert_runs_on_seis_pool` on Linux, for the catalog API with tables and for `TakeoffTable`. It fails when `takeoff` uses `py.detach` (rayon's global pool).
   - Some error messages changed: offsets, a length mismatch in `takeoff`, and an input that is not one-dimensional.
   - `seis._seis.hash._data_address` was removed. Use `seis._seis.common._data_address`.
 

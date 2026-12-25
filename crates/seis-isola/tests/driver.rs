@@ -182,11 +182,7 @@ fn double_couple_and_fixed() {
 fn covariances() {
     let g = elements(3);
     let setup = Setup::new(records(&g, 2, TRUTH, 5, 0.02));
-    for kind in [
-        Kind::Toeplitz,
-        Kind::Nonstationary,
-        Kind::Noise,
-    ] {
+    for kind in [Kind::Toeplitz, Kind::Nonstationary, Kind::Noise] {
         let p = Params {
             covariance: kind,
             moving_window: Some(20.0),

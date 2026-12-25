@@ -25,36 +25,11 @@ use seis_isola::{
 };
 
 use crate::common::settings::{
-    Setting, Settings, apply, apply_with, choice, choice_name, dump, skip_none, unexpected_keyword,
+    Settings, apply, apply_with, dump, named, skip_none, unexpected_keyword,
 };
 use crate::common::{
     Addresses, Columns, array_arg, detach, functions, settings, value_error, view,
 };
-
-macro_rules! named {
-    ($wrap:ident, $ty:ty, $options:expr) => {
-        #[derive(Clone)]
-        struct $wrap($ty);
-        impl From<$ty> for $wrap {
-            fn from(v: $ty) -> Self {
-                Self(v)
-            }
-        }
-        impl From<$wrap> for $ty {
-            fn from(v: $wrap) -> Self {
-                v.0
-            }
-        }
-        impl Setting for $wrap {
-            fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
-                choice(value, name, $options).map(Self)
-            }
-            fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-                choice_name(&self.0, $options).to_string().put(py)
-            }
-        }
-    };
-}
 
 const MODES: &[(&str, Mode)] = &[
     ("full", Mode::Full),

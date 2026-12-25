@@ -22,39 +22,12 @@ use seis_source::peaks as pk;
 use seis_source::spectrum::{self, Motion, Rows, SpectraParams};
 use seis_source::{model, stats};
 
-use crate::common::settings::{Setting, Settings, apply, choice, choice_name, dump};
+use crate::common::settings::{Settings, apply, dump, named};
 use crate::common::traces::{Traces, arrays, slices};
 use crate::common::{
     Addresses, Columns, MAX_ROWS, array_arg, detach, functions, rows_checked, settings,
     value_error, view,
 };
-
-/// An enum setting by name: `$wrap` wraps `$ty` with the `(name, value)`
-/// options `$options`.
-macro_rules! named {
-    ($wrap:ident, $ty:ty, $options:expr) => {
-        #[derive(Clone)]
-        struct $wrap($ty);
-        impl From<$ty> for $wrap {
-            fn from(v: $ty) -> Self {
-                Self(v)
-            }
-        }
-        impl From<$wrap> for $ty {
-            fn from(v: $wrap) -> Self {
-                v.0
-            }
-        }
-        impl Setting for $wrap {
-            fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
-                choice(value, name, $options).map(Self)
-            }
-            fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-                choice_name(&self.0, $options).to_string().put(py)
-            }
-        }
-    };
-}
 
 const MOTIONS: &[(&str, Motion)] = &[
     ("displacement", Motion::Displacement),

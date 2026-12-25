@@ -38,7 +38,7 @@ from seis.core.grid import geometry
 from seis.core.stations import channel_table, first_channels
 from seis.core.tables import to_catalog
 from seis.core.times import to_utcdatetimes
-from seis.test.reference._programs import PROGRAMS, available_programs
+from seis.test.reference._programs import PROGRAMS, available_programs, bin_dirs
 from seis.test.reference.pyocto import VERSION as PYOCTO_VERSION
 
 
@@ -165,10 +165,9 @@ def hypodd_examples() -> Path | None:
     candidates = []
     if os.environ.get("SEIS_HYPODD_EXAMPLES"):
         candidates.append(Path(os.environ["SEIS_HYPODD_EXAMPLES"]))
-    for directory in os.environ.get("SEIS_BIN_DIR", "").split(os.pathsep):
-        if directory:
-            root = Path(directory).resolve().parent.parent
-            candidates.append(root / "cmake/_deps/hypodd_upstream-src/examples")
+    for directory in bin_dirs():
+        root = directory.resolve().parent.parent
+        candidates.append(root / "cmake/_deps/hypodd_upstream-src/examples")
     return next((c for c in candidates if (c / "example1").is_dir()), None)
 
 
@@ -178,10 +177,9 @@ def isola_example() -> Path | None:
     candidates = []
     if os.environ.get("SEIS_ISOLA_EXAMPLE"):
         candidates.append(Path(os.environ["SEIS_ISOLA_EXAMPLE"]))
-    for directory in os.environ.get("SEIS_BIN_DIR", "").split(os.pathsep):
-        if directory:
-            root = Path(directory).resolve().parent.parent
-            candidates.append(root / "cmake/_deps/isola_event20-src")
+    for directory in bin_dirs():
+        root = directory.resolve().parent.parent
+        candidates.append(root / "cmake/_deps/isola_event20-src")
     return next((c for c in candidates if (c / "invert/inpinv.dat").is_file()), None)
 
 

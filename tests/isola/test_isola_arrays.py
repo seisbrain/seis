@@ -277,46 +277,68 @@ def test_bad_arrays():
     _isola.check_params(mode="full", seed=3, datum=0.0)
 
 
-class IsolaDraws(Draws):
-    def array(self, shape, scale=1.0):
-        from hypothesis import strategies as st
-
-        values = st.floats(-1e3, 1e3) | st.sampled_from([np.nan, np.inf, 0.0])
-        flat = self.draw(st.lists(values, min_size=1, max_size=8))
-        return np.resize(np.asarray(flat, dtype=np.float64), shape) * scale
-
-
-def build(d: IsolaDraws):
-    ns = d.integer(0, 3)
-    n = d.integer(0, 40)
-    npts = d.integer(0, 3)
-    g = d.array((npts, ns, 3, 6, n))
-    data = d.array((ns, 3, n))
+def build(d: Draws):
+    """A valid case (noisy records of a double couple), then at most one
+    perturbation."""
+    npts, ns, n = d.integer(1, 3), d.integer(1, 3), d.integer(10, 40)
+    mechanism = (10.0, 50.0, 80.0)
+    rng = np.random.default_rng(d.integer(0, 99))
+    g = rng.normal(size=(npts, ns, 3, 6, n))
+    data = synthetic_data(g, 0, source.double_couple_tensor(*mechanism, 1.0))
+    data += 0.01 * rng.normal(size=data.shape)
+    rate = d.choice([1.0, 4.0])
+    mode = d.choice(["full", "deviatoric", "double_couple", "fixed"])
     kw = dict(
-        sampling_rate=d.choice([1.0, 0.0, np.nan, 4.0]),
-        freqmin=d.choice([0.0, 0.01, -1.0, np.nan]),
-        freqmax=d.choice([np.inf, 0.2, 0.0]),
-        mode=d.choice(["full", "deviatoric", "double_couple", "fixed"]),
-        mechanism=d.choice([None, (10.0, 50.0, 80.0), (np.nan, 0.0, 0.0)]),
+        sampling_rate=rate,
+        freqmin=d.choice([0.0, 0.01]),
+        freqmax=d.choice([np.inf, 0.3 * rate]),
+        mode=mode,
+        mechanism=mechanism if mode == "fixed" else None,
         covariance=d.choice(["none", "toeplitz", "nonstationary"]),
         data_variance=d.choice([None, 1.0]),
-        time_shift=(d.choice([-2.0, 0.0, np.inf]), d.choice([2.0, 0.0, -5.0])),
+        time_shift=(d.choice([-2.0, 0.0]), d.choice([2.0, 0.0])),
         n_samples=d.integer(0, 30),
         n_bootstrap=d.integer(0, 3),
     )
-    return data, g, kw
+    perturb = d.choice([None, None, None, None, "value", "shape", "param"])
+    if perturb == "value":
+        array = data if d.boolean() else g
+        array.flat[d.integer(0, array.size - 1)] = d.choice([np.nan, np.inf])
+    elif perturb == "shape":
+        p, s, t = d.choice([(0, ns, n), (npts, 0, n), (npts, ns, 0), (npts, ns, 1)])
+        data, g = data[:s, :, :t], g[:p, :s, ..., :t]
+    elif perturb == "param":
+        name, value = d.choice(
+            [
+                ("sampling_rate", 0.0),
+                ("sampling_rate", np.nan),
+                ("freqmin", -1.0),
+                ("freqmin", np.nan),
+                ("freqmax", 0.0),
+                ("mechanism", (np.nan, 0.0, 0.0)),
+                ("time_shift", (-np.inf, 0.0)),
+                ("time_shift", (0.0, -5.0)),
+            ]
+        )
+        kw[name] = value
+    return perturb, data, g, kw
 
 
 def check(case):
-    data, g, kw = case
-    out = solve(data, g, **kw)
+    perturb, data, g, kw = case
+    try:
+        out = solve(data, g, **kw)
+    except (ValueError, TypeError):
+        assert perturb
+        return
+    assert not perturb
     assert out["tensor"].shape[0] == g.shape[0]
 
 
 def test_fuzz_never_crashes():
-    """Random shapes, NaN, infinities and empty inputs give a result or a
-    ValueError, never a crash."""
-    run_fuzz(build, check, max_examples=120, draws=IsolaDraws)
+    """A valid case gives a result; NaN, infinities, empty inputs and bad
+    settings a ValueError, never a crash."""
+    run_fuzz(build, check, max_examples=120)
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")

@@ -21,9 +21,8 @@ from seis.core._relative import (
     event_numbers,
     station_codes,
 )
-from seis.core.velocity import _nodes
+from seis.core.earth import ModelLike, model_for, points
 from seis.exceptions import ProgramError
-from seis.test.reference import km_model
 from seis.test.reference._events import attach_origin, make_origin, reference_origin
 from seis.test.reference._programs import run_program
 from seis.test.reference._workdir import working_directory
@@ -186,29 +185,12 @@ def _max_distance_km(events, coords) -> float:
     return best
 
 
-def datum_model(velocity_model: pd.DataFrame, datum_km: float) -> pd.DataFrame:
-    """
-    The part of a layered model (depths km below sea level) below the datum
-    (km above sea level), starting at it: the layer the datum lies in
-    starts at the datum, so a model starting below the datum has its top
-    layer extended up to it, and layers above it are dropped.
-    """
-    model = km_model(velocity_model)
-    top = -datum_km
-    tops = [float(d) for d in model["depth"].values]
-    # The last layer starting at or above the datum (the first if none).
-    first = max([k for k, d in enumerate(tops) if d <= top], default=0)
-    below = model[first:].reset_index(drop=True)
-    below.loc[0, "depth"] = top
-    return below
-
-
 def write_inputs(
     workdir,
     catalog: Catalog,
     stations: seis.Inventory | Inventory | pd.DataFrame,
     differential_times: pd.DataFrame,
-    velocity_model: pd.DataFrame,
+    velocity_model: ModelLike,
     fill_cc: float | None = None,
 ) -> tuple[dict[str, int], float, float]:
     """
@@ -218,11 +200,11 @@ def write_inputs(
     event depth and station distance (km) used to size the travel-time
     tables.
 
-    The model's depths are km below sea level. GrowClust reads its model in
+    The model's depths are m below sea level. GrowClust reads its model in km, in
     depths below its datum, the mean elevation of the listed stations
     (station list format 2), so the model is written shifted to that datum:
     its top layer extended up to the datum, or the part above the datum
-    cut off (see `datum_model()`).
+    cut off.
 
     The numbers the original relocates with are written in full (`.17g`
     gives back every double), so that it reads the values seis uses, to
@@ -322,20 +304,18 @@ def write_inputs(
                     f"{row.rxcor:.17g} {row.phase}\n"
                 )
 
-    # GrowClust's datum: the mean elevation (km) of the listed stations
+    # GrowClust's datum: the mean elevation (m) of the listed stations
     # (its MEAN of slelevs; 0 for none). A NaN elevation makes the
     # original's datum NaN, so only finite ones count here.
     finite = [e for e in elevations if math.isfinite(e)]
-    datum_km = sum(finite) / len(finite) / 1000.0 if finite else 0.0
-    bottom = max(
-        max(depths, default=10.0) * 2 + 20.0,
-        float(km_model(velocity_model)["depth"].iloc[-1]) + 10.0,
-    )
-    model = datum_model(velocity_model, datum_km)
-    depth, vp = _nodes(model, bottom, "P")
-    _, vs = _nodes(model, bottom, "S")
+    datum = sum(finite) / len(finite) if finite else 0.0
+    model = model_for("GrowClust", velocity_model)
+    last = model.to_frame().iloc[-1, 0]
+    bottom = max(max(depths, default=10.0) * 2000.0 + 20000.0, last + 10000.0)
+    nodes = points(model, -datum, bottom)
+    nodes["depth"] += datum
     with open(os.path.join(workdir, "vzmodel.txt"), "w") as fh:
-        for d, p, s in zip(depth + datum_km, vp, vs, strict=True):
+        for d, p, s in (nodes[["depth", "vp", "vs"]] / 1000.0).to_numpy():
             fh.write(f"{d:.17g} {p:.17g} {s:.17g}\n")
     return (
         numbers,
@@ -393,7 +373,7 @@ def control_file(max_depth: float, max_distance: float, values: dict) -> str:
 def relocate(
     catalog: Catalog,
     stations: seis.Inventory | Inventory | pd.DataFrame,
-    velocity_model: pd.DataFrame,
+    velocity_model: ModelLike,
     *,
     differential_times: pd.DataFrame,
     fill_cc: float | None = None,
@@ -420,11 +400,11 @@ def relocate(
         depths are taken relative to the mean station elevation (the
         datum, station list format 2) during relocation.
     velocity_model
-        Layered model used to compute travel-time tables, depths in m
+        Layers or gradients used to compute travel-time tables, depths in m
         below sea level and velocities in m/s as everywhere in seis. It
         is written to GrowClust in km below the datum, its top layer
         extended up to the datum or the part above it cut off, as
-        `seis.locate.growclust.relocate()` does (`datum_model()`).
+        `seis.locate.growclust.relocate()` does.
     differential_times
         Table with columns event_id_1, event_id_2 (event ids as
         `seis.core._relative.event_numbers()` names them), network,

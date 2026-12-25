@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from functools import partial
 
 import numpy as np
@@ -13,6 +13,7 @@ import seis.io as sio
 from seis._seis import hypoinverse as _hyp
 from seis.core import _warn
 from seis.core import tables as T
+from seis.core._keys import is_path
 from seis.core._params import (
     Defaults,
     check_given,
@@ -20,23 +21,16 @@ from seis.core._params import (
     compiled_names,
     takes_settings,
 )
+from seis.core.earth import ModelLike, model_for
 from seis.core.stations import StationsLike
-from seis.core.velocity import (
-    _check_metres,
-    _checked_layers,
-    _with_vs,
-    is_layered,
-    old_form,
-    require_1d,
-)
 from seis.locate._failed import Location, output_results, warn_not_located
 from seis.locate.hypoinverse import _catalog
 from seis.warnings import PickSkippedWarning
 
 CrustModel = _hyp.CrustModel
 """
-A Hypoinverse velocity model of P or of S, for a `velocity_model` or
-`s_velocity_model` of `seis.locate.hypoinverse.locate()` that isn't a table.
+A Hypoinverse velocity model of P or of S, for the ``velocity_model`` or
+``s_velocity_model`` of `seis.locate.hypoinverse.legacy.locate()`.
 
 Built with ``CrustModel.layered`` (CRH), ``CrustModel.table`` (CRT),
 ``CrustModel.linear_gradient`` (CRL) or ``CrustModel.gradient_over_halfspace``
@@ -44,9 +38,6 @@ Built with ``CrustModel.layered`` (CRH), ``CrustModel.table`` (CRT),
 `seis.locate.hypoinverse.io.read_crt()` also return them.
 ``CrustModel.ray`` computes travel times and takeoff angles.
 """
-
-#: The format of a CRH file (`seis.io.formats()`).
-_CRH = "hypoinverse.crh"
 
 #: The parameters of the binding that are options of `locate()`.
 _OPTIONS = (
@@ -62,84 +53,45 @@ SETTINGS = Defaults({k: v for k, v in _hyp.DEFAULTS.items() if k not in _OPTIONS
 """
 The ``settings`` of `locate()` and their defaults, under Hypoinverse's own
 names, lengths in m and times in s (``weight_thresholds`` is seis's). Give only
-those that you change. The function's docstring says what each one does.
+those that you change. The function's docstring says what each one does; ``posb``
+is for `seis.locate.hypoinverse.legacy.locate()` alone.
 """
 
-
-def _wrong_pair(name: str, model) -> TypeError:
-    """The error for a ``model`` that is none of those that go together."""
-    return TypeError(
-        f"{name}: got {type(model).__name__}. There are a table "
-        "(seis.core.velocity.layered_model) or a file of one; a CRH file with "
-        "vp_vs_ratio or a CRH file as s_velocity_model; and a CrustModel with "
-        "vp_vs_ratio or a CrustModel as s_velocity_model"
-    )
+_LOCATE_SETTINGS = SETTINGS.part(name for name in SETTINGS if name != "posb")
 
 
-def _models(velocity_model, s_velocity_model, vp_vs_ratio):
-    """
-    The velocity model, a table or a `CrustModel`, the binding's keywords for
-    the S velocities of a `CrustModel` (none for a table, which gets them by
-    ``vp_vs_ratio`` where it has none), and whether it is a CRH file, whose
-    depths are below the ground. A CRH file takes ``vp_vs_ratio`` or
-    ``s_velocity_model``, a second file, and is a table then.
-    """
-    is_crh = False
-    velocity_model = old_form(velocity_model, "Hypoinverse")
-    given = {"velocity_model": velocity_model, "s_velocity_model": s_velocity_model}
-    for model in given.values():
-        if not isinstance(model, str | os.PathLike):
-            require_1d(model, "Hypoinverse", _catalog.THREE_D_ALTERNATIVE)
-    if isinstance(velocity_model, str | os.PathLike):
-        if not isinstance(s_velocity_model, str | os.PathLike | None):
-            raise _wrong_pair("s_velocity_model", s_velocity_model)
-        options = {"vp_vs_ratio": vp_vs_ratio, "s_source": s_velocity_model}
-        try:
-            table = sio.as_velocity_model(
-                velocity_model,
-                program="Hypoinverse",
-                only_1d=_catalog.THREE_D_ALTERNATIVE,
-                **{k: v for k, v in options.items() if v is not None},
-            )
-        except TypeError as error:  # (a file of a table takes no second one)
-            raise _wrong_pair("s_velocity_model", s_velocity_model) from error
-        is_crh = sio.detect_format(velocity_model, "velocity_model") == _CRH
-        velocity_model = table
-        vp_vs_ratio = s_velocity_model = None
-    if is_layered(velocity_model):
-        if s_velocity_model is not None:
-            raise ValueError(
-                "s_velocity_model: a table has its own S velocities (vs), or gets "
-                "them by vp_vs_ratio"
-            )
-        return _checked_layers(_with_vs(velocity_model, vp_vs_ratio)), {}, is_crh
-    models = {"velocity_model": velocity_model}
-    if s_velocity_model is not None:
-        models["s_velocity_model"] = s_velocity_model
-    for name, model in models.items():
-        if not isinstance(model, CrustModel):
-            raise _wrong_pair(name, model)
-        # (of any kind, in m/s and not km/s)
-        _check_metres(np.array([model._fastest]), name)
+def _s_of_crust(p_model, s_velocity_model, vp_vs_ratio) -> dict:
+    """The binding's keywords for S beside a `CrustModel` of the P velocities."""
     if (vp_vs_ratio is None) == (s_velocity_model is None):
         raise ValueError(
             "velocity_model: a CrustModel has the P velocities alone: give either "
             "vp_vs_ratio or s_velocity_model"
         )
+    models = {"velocity_model": p_model}
     if s_velocity_model is not None:
-        return velocity_model, {"s_model": s_velocity_model}, False
-    return velocity_model, {"vp_vs_ratio": vp_vs_ratio}, False
+        models["s_velocity_model"] = s_velocity_model
+    for name, model in models.items():
+        if not isinstance(model, CrustModel):
+            kind = type(model).__name__
+            raise TypeError(f"{name}: must be a CrustModel as P is, got {kind}")
+        if model._fastest < 50.0:
+            raise ValueError(
+                f"{name}: must be in m/s (and depths in m), got at most "
+                f"{model._fastest:g} (km/s?)"
+            )
+    if s_velocity_model is None:
+        return {"vp_vs_ratio": vp_vs_ratio}
+    return {"s_model": s_velocity_model}
 
 
 @compiled_names(pick_uncertainty="reading_error")
-@takes_settings(SETTINGS)
+@takes_settings(_LOCATE_SETTINGS)
 def locate(
     catalog,
     stations: StationsLike,
-    velocity_model: pd.DataFrame | CrustModel | str | os.PathLike,
+    velocity_model: ModelLike,
     *,
     vp_vs_ratio: float | None = None,
-    s_velocity_model: CrustModel | str | os.PathLike | None = None,
     delays: Sequence[tuple[str, str, float]] | pd.DataFrame | None = None,
     start_from: str = "catalog",
     trial_depth: float | None = None,
@@ -164,19 +116,14 @@ def locate(
     stations : path, Inventory or pandas.DataFrame
         A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
-    velocity_model : pandas.DataFrame, CrustModel, str or PathLike
-        A 1D model (`seis.core.velocity.layered_model()`), the path of a file
-        of one, or a `CrustModel` of the P velocities. Its depths are below
-        sea level, and for each event it begins at the mean elevation of the
-        stations closest to the start: layers above that are left out, and a
-        model that starts deeper has its first layer extended up to it. The
-        depths of a CRH file and of a CRH or CRT `CrustModel` are below the
-        ground instead.
+    velocity_model : LayeredModel, pandas.DataFrame, str or PathLike
+        A `seis.LayeredModel()`, a table of layers, or the path of a file. For each
+        event it begins at the mean elevation of the stations closest to the start:
+        layers above that are left out, and a model that starts deeper has its first
+        layer extended up to it. The depths of a CRH file count from sea level too.
+        A `CrustModel` goes to `seis.locate.hypoinverse.legacy.locate()`.
     vp_vs_ratio : float, optional
-        Ratio of the P to the S velocity, for a table without ``vs``, a CRH
-        file or a `CrustModel`, which have the P velocities alone.
-    s_velocity_model : CrustModel, str or PathLike, optional
-        The S velocities instead: a second `CrustModel`, or a second CRH file.
+        Ratio of the P to the S velocity, for a model without ``vs``.
     delays : sequence of (str, str, float) or pandas.DataFrame, optional
         [Station delays](../user-guide/hypoinverse.qmd#station-residuals)
         ``(station, phase, delay)`` in s, positive where the picks come late
@@ -189,10 +136,9 @@ def locate(
         preferred origin (else its last one). ``"station"``: below the station
         with the earliest P, as an event without an epicentre always does.
     trial_depth : float, optional
-        Depth at which every event starts (m below those stations, in a
-        gradient model below sea level). Without it, an event starts at the
-        depth of its origin, or at 5000 m if it has none or one above the
-        model. The depth found can depend on the start, and nothing in the
+        Depth at which every event starts (m below those stations). Without it, an
+        event starts at the depth of its origin, or at 5000 m if it has none or one
+        above the model. The depth found can depend on the start, and nothing in the
         result says so
         ([how to check](../user-guide/hypoinverse.qmd#unresolved-depths)).
     fix_depth : bool, default False
@@ -243,12 +189,9 @@ def locate(
         - ``wtvals``, default (1.0, 0.75, 0.5, 0.25): Weights of the codes 0 to 3.
           Without pick uncertainties every pick has code 0.
         - ``swt``, default 1: Weight of S beside P.
-        - ``posb``, default 0: Constant (s) added to the S times that
-          ``vp_vs_ratio`` gives, for a ``CrustModel`` only.
         - ``ielmin``, default -120: Lowest station (m above sea level) that counts
           for the [depth datum](../user-guide/hypoinverse.qmd#depth-datum); without
-          one the closest station does. No effect in a gradient model, which has
-          none.
+          one the closest station does.
         - ``itrlim``, default 20: Iterations, 1 or more with ``fix_depth``, after
           which the location ends as soon as the RMS is near its smallest value,
           with the remark ``#``. It is no hard limit.
@@ -298,7 +241,7 @@ def locate(
 
     More in the [Hypoinverse guide](../user-guide/hypoinverse.qmd).
     """
-    return _locate(False, **locals())
+    return _locate(False, s_velocity_model=None, **locals())
 
 
 def _locate(
@@ -325,9 +268,29 @@ def _locate(
         raise ValueError(
             "fix_depth: give the depth, trial_depth, as start_from='station' has none"
         )
-    model, s_model, is_crh = _models(velocity_model, s_velocity_model, vp_vs_ratio)
+    if is_path(velocity_model) and is_path(s_velocity_model):
+        # (two CRH files are one model; other formats take no second file)
+        with suppress(TypeError):
+            velocity_model = sio.read_velocity_model(
+                velocity_model, s_source=s_velocity_model
+            )
+            s_velocity_model = None
+    is_crust = isinstance(velocity_model, CrustModel)
+    if legacy and is_crust:
+        p_model = velocity_model
+        s_model = _s_of_crust(p_model, s_velocity_model, vp_vs_ratio)
+    elif s_velocity_model is not None:
+        raise ValueError(
+            "s_velocity_model: is for a CrustModel or a CRH file; another model has "
+            "S velocities (vs) of its own, or gets them by vp_vs_ratio"
+        )
+    else:
+        model = model_for("Hypoinverse", velocity_model, vp_vs_ratio=vp_vs_ratio)
+        layers = partial(_catalog.crust_model, model, below_ground=legacy)
+        p_model, s_model = layers("P"), {}
+    known = SETTINGS if legacy else _LOCATE_SETTINGS
     without = () if "vp_vs_ratio" in s_model else ("posb",)
-    settings = check_settings(settings, SETTINGS, without, "S velocities")
+    settings = check_settings(settings, known, without, "S velocities")
     thresholds = _catalog.check_thresholds(
         settings.pop("weight_thresholds", SETTINGS["weight_thresholds"])
     )
@@ -339,14 +302,12 @@ def _locate(
     params = {"fix_depth": fix_depth, "legacy": legacy, **options, **settings}
     if trial_depth is not None:
         params["trial_depth"] = trial_depth
-    layers = partial(_catalog.crust_model, model, below_ground=legacy or is_crh)
-    p_model = layers("P") if is_layered(model) else model
     # Bad settings and models fail before the catalog is read.
     _hyp.check_params(p_model=p_model, **(s_model or {"s_model": p_model}), **params)
     inputs = _catalog.collect(
         catalog, stations, weight_thresholds=thresholds, start_from=start_from
     )
-    if is_layered(model):
+    if not s_model:
         # Built only when needed, so a model without usable S velocities
         # still locates P-only catalogs.
         has_s = (inputs.picks["phase"] == "S").any()

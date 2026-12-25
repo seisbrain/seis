@@ -79,7 +79,7 @@ Where seis departs from NLLoc in these steps (statistics without scatter, cells 
 
 `seis.locate.nonlinloc` is a Rust port of NonLinLoc's C source, computed in double precision, with a Python API on catalogs and tables. The travel times come from the Podvin-Lecomte method of Time_3d, Grid2Time's solver, written from the paper and from reading Time_3d without translating it. The Rust crate has a second solver, fast marching [@sethian1996] with the source singularity factored out [@fomel2009; @treister2016], as an independent check.
 
-3D velocity models are an addition: the original's Vel2Grid3D is not ported, but a 3D model grid of cell velocities on Grid2Time's nodes is converted value by value as Vel2Grid converts its velocities.
+A model with gradients goes in as such: its velocities on the nodes are Vel2Grid's, except above its first depth, where Vel2Grid continues the first gradient and seis keeps the first velocity. 3D velocity models are an addition: the original's Vel2Grid3D is not ported, but a 3D model grid of cell velocities on Grid2Time's nodes is converted value by value as Vel2Grid converts its velocities.
 
 ## Validation
 

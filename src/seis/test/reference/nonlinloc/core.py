@@ -16,10 +16,10 @@ from obspy.core.event import ResourceIdentifier
 from obspy.io.nlloc.core import read_nlloc_hyp
 
 from seis.core import to_catalog
+from seis.core.earth import GridModel, LayeredModel, ModelLike, model_for
 from seis.core.select import first_picks
 from seis.core.stations import StationLookup, StationsLike
 from seis.exceptions import ProgramError
-from seis.test.reference import km_model
 from seis.test.reference._events import (
     attach_origin,
     creation_info,
@@ -70,14 +70,35 @@ def station_label(network: str, station: str, location: str) -> str:
     return f"{network}_{station}_{location or '--'}"
 
 
-def _layer_lines(model: pd.DataFrame, z_top: float) -> list[str]:
-    model = km_model(model)
-    lines = []
-    columns = (model[n].values for n in ("depth", "vp", "vs"))
-    for i, (d, vp, vs) in enumerate(zip(*columns, strict=True)):
-        depth = min(d, z_top) if i == 0 else d
-        lines.append(f"LAYER {depth:.4f} {vp:.4f} 0.0 {vs:.4f} 0.0 2.7 0.0")
-    return lines
+def _layer_lines(model: ModelLike, z_top: float) -> list[str]:
+    """
+    The LAYER lines (km, km/s) of a model of layers or of points with gradients
+    between them, whose first velocities go on up to ``z_top``. Velocities of S that
+    the model doesn't have are written as 0.
+    """
+    model = model_for("NonLinLoc", model)
+    if isinstance(model, GridModel):
+        raise ValueError(
+            "NonLinLoc's reference takes layers or gradients, and this is a "
+            "GridModel: Vel2Grid makes the grids of a 1D model"
+        )
+    table = model.to_frame() / 1000.0
+    depth, vp = table.iloc[:, 0].to_numpy(), table["vp"].to_numpy()
+    vs = table["vs"].to_numpy() if "vs" in table else np.zeros_like(vp)
+    if isinstance(model, LayeredModel):
+        rows = [(z, p, 0.0, s, 0.0) for z, p, s in zip(depth, vp, vs, strict=True)]
+        rows[0] = (min(depth[0], z_top), *rows[0][1:])
+    else:
+        rows = [(z_top, vp[0], 0.0, vs[0], 0.0)] if z_top < depth[0] else []
+        for i, thick in enumerate(np.diff(depth)):
+            if thick > 0:  # (two points at one depth: a boundary)
+                p_grad, s_grad = (np.diff(v[i : i + 2])[0] / thick for v in (vp, vs))
+                rows.append((depth[i], vp[i], p_grad, vs[i], s_grad))
+        rows.append((depth[-1], vp[-1], 0.0, vs[-1], 0.0))
+    return [
+        f"LAYER {z:.4f} {p:.4f} {p_grad:.8f} {s:.4f} {s_grad:.8f} 2.7 0.0"
+        for z, p, p_grad, s, s_grad in rows
+    ]
 
 
 def _usable(picks: pd.DataFrame) -> pd.DataFrame:
@@ -131,7 +152,7 @@ def _size_grid(lookup, picks, catalog, max_depth_km) -> Grid:
 
 def control_file(
     grid: Grid,
-    model: pd.DataFrame,
+    model: ModelLike,
     stations: dict[str, tuple[float, float, float, float]],
     phase: str,
 ) -> str:
@@ -152,12 +173,13 @@ def control_file(
     nz_loc = math.ceil((grid.z_max - grid.z_min) / search_spacing) + 1
     # (as deep as the search grid: NLLoc locates nothing on a deeper one)
     nz = math.ceil((nz_loc - 1) * search_spacing / grid_spacing) + 1
+    model = model_for("NonLinLoc", model)
     lines = [
         "CONTROL 1 54321",
         f"TRANS AZIMUTHAL_EQUIDIST WGS-84 {grid.lat0:.6f} {grid.lon0:.6f} 0.0",
         "VGOUT ./model/layer",
         "VGTYPE P",
-        "VGTYPE S",
+        *(["VGTYPE S"] if "vs" in model._numbers else []),
         f"VGGRID 2 {ny} {nz} 0.0 0.0 {grid.z_min:.4f} {grid_spacing} {grid_spacing} "
         f"{grid_spacing} SLOW_LEN",
         *_layer_lines(model, grid.z_min),
@@ -276,7 +298,7 @@ def read_hypocenters(loc_dir) -> list[tuple[int, str, str]]:
 def locate(
     catalog: Catalog,
     stations: StationsLike,
-    velocity_model: pd.DataFrame,
+    velocity_model: ModelLike,
     *,
     max_depth: float | None = None,
     workdir: str | os.PathLike | None = None,
@@ -299,9 +321,9 @@ def locate(
         Inventory or DataFrame with the coordinates of the picked channels.
         Station elevations and burial depths are honoured.
     velocity_model
-        1D model (`seis.core.velocity.layered_model()`, m and m/s) with depths
-        below sea level; its top layer is extended up to the highest
-        station.
+        A `seis.LayeredModel()` or `seis.GradientModel()`, a table of layers, or
+        the path of a file; its first velocities go on up to the highest station.
+        Without ``vs`` only P picks locate.
     max_depth
         Bottom of the grids (m), at the next node of the search grid; by
         default 40000 m or 1.5 times the deepest catalog depth plus 10000 m.
@@ -316,8 +338,11 @@ def locate(
     original picks). Events NonLinLoc rejected are unchanged.
     """
     catalog = to_catalog(catalog)  # (a copy, to add origins to)
+    velocity_model = model_for("NonLinLoc", velocity_model)
     lookup = StationLookup(stations)
     picks = first_picks(_usable(pick_table(catalog)))
+    phases = ("P", "S") if "vs" in velocity_model._numbers else ("P",)
+    picks = picks[picks["phase"].isin(phases)]
     if picks.empty:
         return catalog
     grid = _size_grid(
@@ -332,7 +357,7 @@ def locate(
         station_coords, pick_ids = write_observations(
             os.path.join(wd, "seis.obs"), catalog, picks, lookup, _DEFAULT_UNCERTAINTY
         )
-        for phase in ("P", "S"):
+        for phase in phases:
             with open(os.path.join(wd, f"nll_{phase}.in"), "w") as fh:
                 fh.write(
                     control_file(
@@ -343,8 +368,8 @@ def locate(
                     )
                 )
         run_program("Vel2Grid", ["nll_P.in"], cwd=wd)
-        run_program("Grid2Time", ["nll_P.in"], cwd=wd)
-        run_program("Grid2Time", ["nll_S.in"], cwd=wd)
+        for phase in phases:
+            run_program("Grid2Time", [f"nll_{phase}.in"], cwd=wd)
         proc = run_program("NLLoc", ["nll_P.in"], cwd=wd)
         results = read_hypocenters(os.path.join(wd, "loc"))
         if not results:

@@ -286,7 +286,6 @@ def test_reference_inputs_keep_exact_values(noisy, tmp_path):
     binaries: 220 characters in hypoDD's dt.cc, dt.ct and event file, 180
     in ph2dt's phase file, 90 in its station file)."""
     from seis.core.stations import channel_table, first_channels, receiver_elevation
-    from seis.test.reference import km_model
 
     catalog, model = to_catalog(noisy.catalog), noisy.model
     rng = np.random.default_rng(5)
@@ -316,7 +315,7 @@ def test_reference_inputs_keep_exact_values(noisy, tmp_path):
         travel_time_2=tt2,
     )
     kw = dict(BOTH, workdir=tmp_path, solver="lsqr")
-    datum = float(km_model(model)["depth"].values[0])
+    datum = float(model.to_frame()["depth_min"][0]) / 1000.0
     stas = first_channels(channel_table(stations))
     elevation = receiver_elevation(stas) + datum * 1000.0
     origins = [e.preferred_origin() for e in catalog]

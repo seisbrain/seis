@@ -26,9 +26,9 @@ from obspy.geodetics import gps2dist_azimuth
 from seis._seis import hypoinverse as _hyp
 from shared import make_synthetic, requires_reference
 
-from seis.core import channel_table, to_catalog, to_tables, velocity
+from seis import LayeredModel
+from seis.core import channel_table, to_catalog, to_tables
 from seis.locate.hypoinverse import io, legacy, locate, origin_table
-from seis.locate.hypoinverse._catalog import crust_model
 from seis.test.reference._programs import run_program
 from seis.test.reference.hypoinverse import locate as reference
 
@@ -174,13 +174,12 @@ def oracle(dataset):
 def test_matches_reference(dataset, oracle, case, ours):
     options, elevation = CASES[case]
     theirs = oracle(case)
-    model = {"velocity_model": dataset.model}
-    if elevation and ours is locate:  # (which puts a table below sea level)
-        model = below_ground(dataset.model)
+    if elevation and ours is locate:  # (which puts a model below sea level)
+        ours = locate_below_ground
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         located = ours(
-            dataset.catalog, elevated(dataset, elevation), **model, **options
+            dataset.catalog, elevated(dataset, elevation), dataset.model, **options
         ).catalog
     # Legacy mode has the original's integer azimuths (gap as in PORTING.md).
     tol = dict(TOLERANCE, gap=1.0) if ours is legacy.locate else dict(TOLERANCE)
@@ -204,23 +203,29 @@ def test_matches_reference(dataset, oracle, case, ours):
             assert set(origin_table(out)["remark"]) == {"-"}
 
 
-def below_ground(model) -> dict:
-    """The models of `locate` for a table as Hypoinverse reads a CRH file."""
-    p, s = (crust_model(model, wave) for wave in "PS")
-    return {"velocity_model": p, "s_velocity_model": s}
+def locate_below_ground(catalog, stations, model, **options):
+    """`locate` with the depths of the ``model`` below the stations, as Hypoinverse
+    has them: below the depth datum, which is the same for all events."""
+    found = locate(catalog, stations, model, **options).catalog
+    [datum] = origin_table(found).query("preferred")["depth_datum"].unique()
+    layers = model.to_frame()
+    layers["depth_min"] -= datum
+    return locate(catalog, stations, layers, **options)
 
 
 def test_a_model_below_sea_level_matches_the_reference_from_the_datum(dataset):
     """`locate` finds what the original does in the layers from the stations
     down, whether the model starts at their height, above them or below."""
-    m = velocity.old_form(dataset.model)
+    m = dataset.model.to_frame()
     stations = elevated(dataset, 400.0)
-    depth = m["depth"].to_numpy() - 400.0
-    level = velocity.layered_model(depth, m["vp"], m["vs"])
-    above = velocity.layered_model(
-        np.r_[-2000.0, depth], np.r_[3000.0, m["vp"]], np.r_[1700.0, m["vs"]]
+    depth = m["depth_min"].to_numpy() - 400.0
+    level = LayeredModel(depth_min=depth, vp=m["vp"], vs=m["vs"])
+    above = LayeredModel(
+        depth_min=np.r_[-2000.0, depth],
+        vp=np.r_[3000.0, m["vp"]],
+        vs=np.r_[1700.0, m["vs"]],
     )
-    under = velocity.layered_model(np.r_[1000.0, depth[1:]], m["vp"], m["vs"])
+    under = level.replace(depth_min=np.r_[1000.0, depth[1:]])
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         theirs = reference(dataset.catalog, stations, level)
@@ -299,10 +304,7 @@ def test_remark_and_quality_match_the_printed_ones(dataset, case, ours, tmp_path
     # above the 0.04 km of CON, and goes on to a sixth (remark "#", past the
     # limit), while the port's step is below 0.04 km (remark " "): a near
     # tie of the convergence test, not a difference of the letters' rules.
-    m = velocity.old_form(dataset.model)
-    model = velocity.layered_model(
-        *(np.round(m[k].values, -1) for k in ("depth", "vp", "vs"))
-    )
+    model = LayeredModel(**dataset.model.to_frame().round(-1))
     # The wrapper's H71 terminator format: 1 with trials on the terminators.
     on_terminator = both.get("fix_depth", False) or "start_from" in both
     terminator = 1 if on_terminator else 3
@@ -368,11 +370,6 @@ def assert_close(ours, theirs):
         return
     dist = gps2dist_azimuth(ours[0], ours[1], theirs[0], theirs[1])[0]
     assert dist <= TOLERANCE["horizontal"], (ours, theirs)
-
-
-def locate_below_ground(catalog, stations, model, **options):
-    """`locate` with the depths of the table ``model`` below the stations."""
-    return locate(catalog, stations, **below_ground(model), **options)
 
 
 #: As Hypoinverse, whose layers hang from the stations at the place found.
@@ -599,7 +596,7 @@ def test_reference_arrivals_keep_the_catalog_order(one_event):
 
 def test_crh_files_match_the_original_run_on_them(dataset, tmp_path):
     """The CRH files the original read (its P and S models), given to
-    ``locate`` as paths, give the original's locations: the path reads the
+    ``legacy.locate`` as paths, give the original's locations: the path reads the
     same layers Hypoinverse does (three decimals below 10, else two; the S
     file's own tops), within the tolerances of the archive's precision."""
     with warnings.catch_warnings():
@@ -607,7 +604,7 @@ def test_crh_files_match_the_original_run_on_them(dataset, tmp_path):
         theirs = reference(
             dataset.catalog, dataset.inventory, dataset.model, workdir=tmp_path
         )
-        ours = locate(
+        ours = legacy.locate(
             dataset.catalog,
             dataset.inventory,
             tmp_path / "seis_p.crh",
@@ -678,7 +675,8 @@ def test_reference_refuses_what_the_original_cannot_run(dataset):
             delays=[("S000", "P", 0.1)],
         )
     depth = np.arange(21) * 1000.0
-    model = velocity.layered_model(depth, 5000.0 + depth / 10, 2900.0 + depth / 20)
+    vp, vs = 5000.0 + depth / 10, 2900.0 + depth / 20
+    model = LayeredModel(depth_min=depth, vp=vp, vs=vs)
     with pytest.raises(ValueError, match="at most 20 CRH layers"):
         reference(dataset.catalog, dataset.inventory, model)
 

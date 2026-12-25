@@ -34,13 +34,15 @@ def runs():
     for seed in range(4):
         data = make(seed, n_events=80)
         assert np.abs(data.start["vp"] / EARTH["vp"] - 1.0).max() > 0.03
-        located, model, delays, _ = locate.invert_velocity_model(
+        located, _, layers, delays, _ = locate.invert_velocity_model(
             data.tables, data.inventory, data.start
         )
         places = first_channels(channel_table(data.inventory))
         other = velest(data.tables, places, data.start)
-        doubt = np.array([model["vp_uncertainty"], model["vs_uncertainty"]])
-        velocities = [np.array([m["vp"], m["vs"]]) for m in (model, vars(other), EARTH)]
+        doubt = np.array([layers["vp_uncertainty"], layers["vs_uncertainty"]])
+        velocities = [
+            np.array([m["vp"], m["vs"]]) for m in (layers, vars(other), EARTH)
+        ]
         delays = delays.set_index("station")[DELAYS]
         late = [d - d.mean() for d in (delays, other.delays.loc[delays.index])]
         late.append(data.delays.loc[delays.index])

@@ -25,11 +25,11 @@ from obspy.core.event import (
 )
 from shared import Unreadable, make_synthetic
 
+from seis import LayeredModel
 from seis.core import tables as T
 from seis.core import to_catalog
 from seis.core.select import preferred_origins, standard_deviation
-from seis.core.velocity import layered_model
-from seis.locate.hypoinverse import SETTINGS, _catalog, io, locate
+from seis.locate.hypoinverse import SETTINGS, _catalog, io, legacy, locate
 from seis.locate.hypoinverse._catalog import check_thresholds, weight_codes
 from seis.test.reference import hypoinverse as reference
 from seis.test.reference.hypoinverse.formats import PhaseLine
@@ -244,9 +244,9 @@ def test_checks_come_before_the_catalog_is_read(dataset):
         call(trial_depth=-1000.0)
     with pytest.raises(ValueError, match="weight_thresholds"):
         call(settings={"weight_thresholds": [[0.1]]})
-    with pytest.raises(ValueError, match="own S velocities"):
+    with pytest.raises(ValueError, match=r"S velocities .* of its own"):
         call(vp_vs_ratio=1.7)
-    with pytest.raises(TypeError, match="velocity_model: got int"):
+    with pytest.raises(TypeError, match=r"velocity_model: .* got int"):
         locate(Unreadable(), dataset.inventory, 1)
     with pytest.raises(TypeError, match="inplace"):
         reference.locate({}, dataset.inventory, dataset.model, inplace=True)
@@ -404,7 +404,8 @@ def test_reference_takes_the_ports_defaults():
 def test_crust_model_catalog(dataset):
     # A CrustModel without S velocities locates P picks with vp_vs_ratio.
     p = _catalog.crust_model(dataset.model, "P")
-    out = locate(dataset.catalog[:1], dataset.inventory, p, vp_vs_ratio=1.75).catalog
+    inputs = dataset.catalog[:1], dataset.inventory
+    out = legacy.locate(*inputs, p, vp_vs_ratio=1.75).catalog
     assert out[0].preferred_origin().method_id is not None
 
 
@@ -511,25 +512,33 @@ def test_unsolved_depth_has_no_uncertainty(dataset):
 
 
 def test_a_crh_file_of_p_needs_no_vs(tmp_path):
-    """The file of P is the same without them; that of S asks for them."""
-    model = layered_model([0.0, 4000.0], [5000.0, 6000.0], [2900.0, 3500.0])
-    p = model.drop(columns="vs")
+    """The file of P is the same without them, the reference wrapper's too; that of
+    S asks for them."""
+    from seis.test.reference.hypoinverse import formats
+
+    model = LayeredModel(depth_min=[0, 4000], vp=[5000, 6000], vs=[2900, 3500])
+    p = model.replace(vs=None)
     io.write_crh(model, tmp_path / "whole.crh")
     io.write_crh(p, tmp_path / "p.crh")
     assert (tmp_path / "p.crh").read_text() == (tmp_path / "whole.crh").read_text()
-    with pytest.raises(ValueError, match="vs"):
+    formats.write_crh(tmp_path / "r.crh", p, "P")
+    assert (tmp_path / "r.crh").read_text() == (tmp_path / "p.crh").read_text()
+    message = "^phase S needs vs, which this model doesn't have: add it$"
+    with pytest.raises(ValueError, match=message):
         io.write_crh(p, tmp_path / "s.crh", phase="S")
+    with pytest.raises(ValueError, match=message):
+        formats.write_crh(tmp_path / "s.crh", p, "S")
+    assert not (tmp_path / "s.crh").exists()
 
 
 def test_crh_files_keep_three_decimals(tmp_path):
     """Three decimals below 10 km and km/s, else two; layers of one velocity in
     the file are one layer. The reference wrapper writes the same file."""
-    from seis.core.velocity import layered_model as velocity_model
     from seis.test.reference.hypoinverse.formats import write_crh
 
     vp = np.array([5000.0, 6310.0, 6320.0, 6321.6, 6322.0])
     tops = [0.0, 2500.0, 7654.3, 12346.0, 15000.0]
-    model = velocity_model(tops, vp, vp / 1.73)
+    model = LayeredModel(depth_min=tops, vp=vp, vs=vp / 1.73)
     io.write_crh(model, tmp_path / "p.crh")
     lines = (tmp_path / "p.crh").read_text().splitlines()
     assert lines[1:] == ["5.0000.000", "6.3102.500", "6.3207.654", "6.32212.35"]

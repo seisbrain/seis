@@ -15,15 +15,14 @@ from obspy.core.event import Comment, Event, FocalMechanism, Origin
 from shared import Unreadable, make_synthetic, station_table
 
 import seis.locate.nonlinloc as nll
-from seis import examples
+from seis import GradientModel, LayeredModel, examples
 from seis.core import tables as T
 from seis.core import to_catalog
 from seis.core.geo import wrap_longitude
 from seis.core.stations import channel_table
-from seis.core.velocity import layered_model
 from seis.locate import catalog_differential_times
 from seis.locate.growclust import SETTINGS, relocate
-from seis.locate.growclust.core import model_nodes
+from seis.locate.growclust.core import _growclust
 from seis.warnings import (
     AdjustedWarning,
     DataSkippedWarning,
@@ -372,35 +371,56 @@ def test_the_datum_is_at_the_sensors(dataset, dts):
     assert res["datum"] == 0.0
 
 
-def test_model_nodes_are_below_the_datum():
-    """Model depths are m below sea level; the tables' nodes are m below
-    the datum (m above sea level), the top layer extended up to it or
+def test_the_model_begins_at_the_datum(dataset, dts, monkeypatch):
+    """Model depths are m below sea level; those that GrowClust reads are m below
+    the datum (the stations' height), the top layer extended up to it or
     the model cut off at it (before: the first depth was discarded, so
     the model's top always sat at the datum)."""
-    model = layered_model(depth=[0.0, 4000.0], vp=[5000.0, 6000.0], vs=[3000.0, 3500.0])
-    depth, vp, vs = model_nodes(model, 5000.0, datum=1000.0)
+    stations = channel_table(dataset.inventory)
+    given, run = {}, _growclust.relocate
+
+    def record(**kw):
+        given.update(kw)
+        return run(**kw)
+
+    monkeypatch.setattr(_growclust, "relocate", record)
+
+    def nodes(model, datum):
+        relocate(
+            dataset.catalog,
+            stations.assign(elevation=datum),
+            model,
+            differential_times=dts,
+            **SHIFTS,
+        )
+        assert given["datum"] == datum
+        return [given[f"model_{name}"].tolist() for name in ("depth", "vp", "vs")]
+
+    model = LayeredModel(depth_min=[0.0, 4000.0], vp=[5e3, 6e3], vs=[3e3, 3.5e3])
+    depth, vp, vs = nodes(model, 1000.0)
     # Top layer from the datum (1000 m up) to 4000 m below sea level.
-    assert depth.tolist()[:3] == [0.0, 5000.0, 5000.0]
-    assert vp.tolist()[:3] == [5000.0, 5000.0, 6000.0]
-    assert vs.tolist()[:3] == [3000.0, 3000.0, 3500.0]
+    assert depth[:3] == [0.0, 5000.0, 5000.0]
+    assert vp[:3] == [5000.0, 5000.0, 6000.0]
+    assert vs[:3] == [3000.0, 3000.0, 3500.0]
     # A model starting above the datum is cut off there.
-    high = layered_model(
-        depth=[-2000.0, -500.0, 4000.0],
+    high = LayeredModel(
+        depth_min=[-2000.0, -500.0, 4000.0],
         vp=[3000.0, 5000.0, 6000.0],
         vs=[2000.0, 3000.0, 3500.0],
     )
-    depth, vp, _ = model_nodes(high, 5000.0, datum=1000.0)
-    assert depth.tolist()[:3] == [0.0, 500.0, 500.0]
-    assert vp.tolist()[:3] == [3000.0, 3000.0, 5000.0]
-    depth, vp, _ = model_nodes(high, 5000.0, datum=0.0)
-    assert depth.tolist()[:2] == [0.0, 4000.0] and vp.tolist()[:2] == [5000.0, 5000.0]
+    below, vp, _ = nodes(high, 1000.0)
+    assert below[:3] == [0.0, 500.0, 500.0]
+    assert vp[:3] == [3000.0, 3000.0, 5000.0]
+    below, vp, _ = nodes(high, 0.0)
+    assert below[:2] == [0.0, 4000.0] and vp[:2] == [5000.0, 5000.0]
     # A model whose top is at the datum is unchanged (only shifted).
-    low = layered_model(
-        depth=[-1000.0, 4000.0], vp=[5000.0, 6000.0], vs=[3000.0, 3500.0]
-    )
-    np.testing.assert_array_equal(
-        model_nodes(low, 5000.0, datum=1000.0)[0], model_nodes(model, 5000.0, 1000.0)[0]
-    )
+    low = model.replace(depth_min=[-1000.0, 4000.0])
+    assert nodes(low, 1000.0)[0] == depth
+    # Gradients stay as they are: a point of the model is one for GrowClust.
+    ramp = GradientModel(depth=[-2000.0, 4000.0], vp=[3000.0, 6000.0], vs=[2e3, 3.5e3])
+    below, vp, vs = nodes(ramp, 1000.0)
+    assert below[:2] == [0.0, 5000.0] and len(below) == 3
+    assert (vp, vs) == ([3500.0, 6000.0, 6000.0], [2250.0, 3500.0, 3500.0])
 
 
 def test_events_above_the_model_warn(dataset, dts):

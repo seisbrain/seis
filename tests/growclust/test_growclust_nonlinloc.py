@@ -11,10 +11,9 @@ import pytest
 from growclust_helpers import VPVS, heterogeneous_dataset, relative_error, with_arrays
 from shared import load
 
-from seis import Spool, examples
+from seis import GridModel, LayeredModel, Spool, examples
 from seis.core.grid import projection_of, station_label, travel_time
 from seis.core.proj import Projection
-from seis.core.velocity import layered_model, velocity_grid
 from seis.locate.growclust import relocate
 from seis.locate.nonlinloc import travel_time_grids
 from seis.warnings import (
@@ -46,7 +45,7 @@ def medium(projection: Projection) -> tuple[np.ndarray, np.ndarray]:
 
 def grids_in(projection: Projection, stations) -> Spool:
     vp, vs = medium(projection)
-    model = velocity_grid(vp, vs, x=AXIS, y=AXIS, depth=DEPTH, projection=projection)
+    model = GridModel(x=AXIS, y=AXIS, depth=DEPTH, projection=projection, vp=vp, vs=vs)
     return travel_time_grids(stations, model, phases=("P", "S"))
 
 
@@ -113,8 +112,8 @@ def test_nonlinloc_grids_in_its_frames(case, frame):
     err = relative_error(np.column_stack([x, y, depth]), truth)
     assert err < 60.0, err
     # The 1D model of the medium at the origin (x = 0).
-    one_d = layered_model(
-        depth=DEPTH[2:],
+    one_d = LayeredModel(
+        depth_min=DEPTH[2:],
         vp=5500.0 + 0.05 * DEPTH[2:],
         vs=(5500.0 + 0.05 * DEPTH[2:]) / VPVS,
     )
@@ -243,13 +242,3 @@ def test_no_station_inside_a_three_d_model():
     elsewhere = [g.update_attrs(station="XX_ELSE_--") for g in grids[:1]]
     with pytest.raises(ValueError, match="the first is for XX_ELSE_--"):
         relocate(ex.catalog, ex.inventory, differential_times=dts, grids=elsewhere)
-
-
-def test_a_three_d_velocity_model_is_refused():
-    """A 3D velocity model is refused before any work, naming the grids that
-    replace it."""
-    ex = load("synthetic3d")
-    args, dts = (ex.catalog, ex.inventory), ex.differential_times.assign(cc=1.0)
-    match = "GrowClust supports 1D velocity models only; .*travel_time_grids.*grids="
-    with pytest.raises(ValueError, match=match):
-        relocate(*args, ex.model, differential_times=dts.iloc[:0])

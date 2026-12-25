@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 from obspy import UTCDateTime
 
+from seis.core.earth import ModelLike, model_for
 from seis.core.stations import StationLookup, StationsLike
 from seis.core.times import to_datetime64, to_utcdatetimes
 from seis.exceptions import ProgramError
@@ -45,7 +46,7 @@ def write_inputs(
     workdir,
     inputs: _catalog.Inputs,
     stations: StationsLike,
-    velocity_model: pd.DataFrame,
+    velocity_model: ModelLike,
     *,
     trials_on_terminator: bool,
     fix_depth: bool,
@@ -203,7 +204,7 @@ def command_file(
 def locate(
     catalog,
     stations: StationsLike,
-    velocity_model: pd.DataFrame,
+    velocity_model: ModelLike,
     *,
     delays: Sequence[tuple[str, str, float]] = (),
     start_from: str = "catalog",
@@ -233,7 +234,7 @@ def locate(
     stations
         Inventory or DataFrame with the coordinates of the picked channels.
     velocity_model
-        1D model (`seis.core.velocity.layered_model()`). Its top is
+        A `seis.LayeredModel()`, a table of layers, or the path of a file. Its top is
         taken as the station datum: Hypoinverse homogeneous-layer (CRH)
         models place stations on the model surface, and S travel times use
         the model's S velocities.
@@ -277,6 +278,7 @@ def locate(
     with arrivals linked to the picks. Events Hypoinverse could not locate
     keep their origins, listed in one ``LocationFailedWarning``.
     """
+    velocity_model = model_for("Hypoinverse", velocity_model)
     _catalog.check_start(start_from)
     station_delays = _catalog.check_delays(delays)
     for station, _ in station_delays:

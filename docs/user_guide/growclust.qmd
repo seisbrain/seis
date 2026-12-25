@@ -39,13 +39,13 @@ import seis.io as sio
 relocated = grow.relocate(
     "events.xml",  # QuakeML, NORDIC, ...
     "stations.xml",  # StationXML, or CSV
-    sio.read_velocity_model("model.csv"),  # depth, vp, vs of each layer
+    sio.read_velocity_model("model.csv"),  # depth_min, vp, vs of each layer
     differential_times=sio.read_differential_times("dt.csv"),  # the columns below
 ).catalog  # fill_cc=1.0 if they have no cc
 sio.write_events(relocated, "relocated.xml")
 ```
 
-[All formats](io.qmd). GrowClust's own files: [below](#from-growclust-files).
+The model is one of layers or of [gradients](earth_models.qmd), in m below sea level. [All formats](io.qmd). GrowClust's own files: [below](#from-growclust-files).
 
 ## Prepare differential times
 
@@ -119,7 +119,7 @@ print(left[["event_id", "comments"]].to_string(index=False))
 
 ## Relocate in a 3D velocity model {#3d-velocity-models}
 
-A [3D model of your own](io.qmd#read-and-write-velocity-models) goes in as travel-time grids, which `seis.locate.nonlinloc.travel_time_grids` computes; GrowClust3D then relocates in their map projection. [Locate in the 3D model](nonlinloc.qmd#locate-in-a-3d-model) first and make the differential times from that catalog. Those of the `synthetic3d` example come from a laterally varying model:
+A [3D model of your own](earth_models.qmd), a `GridModel`, goes in as travel-time grids, which `seis.locate.nonlinloc.travel_time_grids` computes; GrowClust3D then relocates in their map projection. [Locate in the 3D model](nonlinloc.qmd#locate-in-a-3d-model) first and make the differential times from that catalog. Those of the `synthetic3d` example come from a laterally varying model:
 
 ```{python}
 import seis.locate.nonlinloc as nll
@@ -145,7 +145,7 @@ Relative relocation keeps the starting catalog's offset from the truth (here a f
 
 ## Relocate from GrowClust files {#from-growclust-files}
 
-`seis.locate.growclust.io` reads the event list, station list and text `xcordata` as `relocate` takes them, and `seis.io.read_velocity_model` reads the model (format `"growclust.vzmodel"`). Pass each reader the format its control file names. Example files: [evlist.txt](data/growclust/evlist.txt), [stlist.txt](data/growclust/stlist.txt), [xcordata.txt](data/growclust/xcordata.txt), [vzmodel.txt](data/growclust/vzmodel.txt).
+`seis.locate.growclust.io` reads the event list, station list and text `xcordata` as `relocate` takes them, and `seis.io.read_velocity_model` reads the model (format `"growclust.vzmodel"`) as a `GradientModel`, whose velocities change linearly between the points as in GrowClust. Pass each reader the format its control file names. Example files: [evlist.txt](data/growclust/evlist.txt), [stlist.txt](data/growclust/stlist.txt), [xcordata.txt](data/growclust/xcordata.txt), [vzmodel.txt](data/growclust/vzmodel.txt).
 
 ```{python}
 #| echo: false
@@ -189,7 +189,7 @@ os.chdir("../..")
 | `evlist_fmt`, `fin_evlist` | `grow.io.read_evlist_inputs(path, fmt=evlist_fmt)` |
 | `stlist_fmt`, `fin_stlist` | `grow.io.read_stlist_inputs(path, fmt=stlist_fmt)` (format 1 has no elevations: 0, sea-level datum) |
 | `xcordat_fmt`, `tdif_fmt`, `fin_xcordat` | `grow.io.read_xcordat_inputs(path, tdif_fmt=tdif_fmt)` (text only) |
-| `fin_vzmdl` | `sio.read_velocity_model(path, "growclust.vzmodel")`, with `vp_vs_ratio` where its S velocities are 0 and `.to_layers(step=250.0)` where it has gradients |
+| `fin_vzmdl` | `sio.read_velocity_model(path, "growclust.vzmodel")`, with `vp_vs_ratio` where its S velocities are 0 |
 | `rmin`, `rmsmax`, `ngoodmin`, `nboot`, `iseed` | `min_good_cc=`, `max_rms=`, `min_obs=`, `n_bootstrap=`, `seed=` |
 | `rmincut`, `iponly` | the rows: `dt[dt["cc"] >= rmincut]`, `dt[dt["phase"] == "P"]` |
 | `nbranch_min` | the result: `origins[origins["cluster_size"] >= nbranch_min]` |

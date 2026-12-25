@@ -78,7 +78,7 @@ len(dt)
 | `start_from` | `"catalog"` | Start from the locations of the `"catalog"`, or from the `"centroid"` of each cluster. |
 | `max_station_distance` | 150000 | Farthest station (m) that is used, from the mean epicenter of all events of the catalog, whatever their cluster. |
 
-**The first top of the model** is HypoDD's surface: an event above it is not relocated, and a station below it is raised to it, with an `AdjustedWarning`. To stations above it the first layer goes on up. So write the first top above the events and at or below the lowest station, a borehole sensor included. A first top 1000 m above the stations put the depths of a made-up cluster 37 % too far apart.
+**The model** is one of [layers](earth_models.qmd); cut gradients into some with `model.to_layers(step=250)`. **Its first `depth_min`** is HypoDD's surface: an event above it is not relocated, and a station below it is raised to it, with an `AdjustedWarning`. To stations above it the first layer goes on up. So write it above the events and at or below the lowest station, a borehole sensor included. A surface 1000 m above the stations put the depths of a made-up cluster 37 % too far apart.
 
 ### The schedule {#the-schedule}
 

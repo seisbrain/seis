@@ -57,7 +57,7 @@ def run(seed, wrong, moved):
     picks["time"] += pd.to_timedelta(shift, unit="s")
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        located, model, delays, _ = locate.invert_velocity_model(
+        located, _, layers, delays, _ = locate.invert_velocity_model(
             data.catalog.replace(picks=picks), data.inventory, START
         )
     warned = any(w.category is sw.PoorFitWarning for w in caught)
@@ -72,8 +72,8 @@ def run(seed, wrong, moved):
         true = 1.0 / slowness.mean(axis=1)
     else:
         true = truth[names].to_numpy()
-    v = model[names].to_numpy()
-    doubt = model[[f"{n}_uncertainty" for n in names]].to_numpy()
+    v = layers[names].to_numpy()
+    doubt = layers[[f"{n}_uncertainty" for n in names]].to_numpy()
     d = delays[["p_delay", "s_delay"]].to_numpy()
     d_doubt = delays[["p_delay_uncertainty", "s_delay_uncertainty"]].to_numpy()
     o = located.origins[located.origins["preferred"]].merge(

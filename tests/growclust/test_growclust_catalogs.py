@@ -18,7 +18,7 @@ from obspy import UTCDateTime
 from obspy.core.event import Origin, ResourceIdentifier
 from shared import make_synthetic, station_table
 
-from seis import Inventory
+from seis import Inventory, LayeredModel
 from seis.core import select, to_catalog
 from seis.core.tables import to_tables
 from seis.locate import catalog_differential_times
@@ -515,7 +515,6 @@ def test_reference_inputs_keep_exact_values(dataset, tmp_path):
     coordinates, depths and elevations come back exactly too, as do a time
     that prints with an exponent and a cc without a value (``fill_cc``), and
     every xcordata line fits the 100 characters READ_XCORDATA reads."""
-    from seis.core.velocity import layered_model
     from seis.test.reference.growclust import core as ref
 
     d = catalog_differential_times(dataset.catalog)
@@ -526,8 +525,10 @@ def test_reference_inputs_keep_exact_values(dataset, tmp_path):
     cc[1] = np.nan
     stations = station_table(dataset.inventory)
     stations["elevation"] = 1234.5678 + 0.0101 * np.arange(len(stations))
-    model = layered_model(
-        [0.0, 661.54, 4000.0], [5000.0, 5500.0, 6000.0], [2900.0, 3200.0, 3500.0]
+    model = LayeredModel(
+        depth_min=[0.0, 661.54, 4000.0],
+        vp=[5000.0, 5500.0, 6000.0],
+        vs=[2900.0, 3200.0, 3500.0],
     )
     with warnings.catch_warnings():
         warnings.simplefilter("error")

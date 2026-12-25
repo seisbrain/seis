@@ -671,22 +671,21 @@ def write_hypodd_inp(
     write_text(path, text)
 
 
-def _velocity_model_of(model: LayeredModel, name: str) -> pd.DataFrame:
+def _velocity_model_of(model: LayeredModel, name: str) -> LayeredModel:
     """
-    The layers of the ``velocity_model`` of `read_hypodd_inp()` (``name`` names the
-    file in error messages), with the first layer top at 0, where ``relocate`` puts
+    The ``velocity_model`` of `read_hypodd_inp()` (``name`` names the file in
+    error messages), with the first layer top at 0, where ``relocate`` puts
     hypoDD's surface (see `read_inputs()`). ``ValueError`` for another layer
     top at or above depth 0.
     """
-    layers = model.to_frame()
-    top = layers["depth_min"].to_numpy(copy=True)
+    top = model.to_frame()["depth_min"].to_numpy(copy=True)
     if len(top) > 1 and top[1] <= 0.0:
         raise ValueError(
             f"{name} has a layer top other than the first at or above depth 0 "
             f"({top[1]} m), where relocate puts hypoDD's surface"
         )
     top[0] = 0.0  # (hypoDD.inp has at least one layer)
-    return layers.assign(depth_min=top)
+    return model.replace(depth_min=top)
 
 
 def read_inputs(path) -> dict:
@@ -757,7 +756,7 @@ def read_inputs(path) -> dict:
             raise ValueError(f"{path} names no {key} file")
         return path.parent / name
 
-    model = LayeredModel(**_velocity_model_of(inp["velocity_model"], str(path)))
+    model = _velocity_model_of(inp["velocity_model"], str(path))
     # (In the order of their ids: relocate numbers events by row, and clusters
     # of one size are numbered by the numbers of their events.)
     events = read_events(file("events")).sort_values(

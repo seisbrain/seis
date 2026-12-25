@@ -18,17 +18,18 @@ from seis._seis import hypodd as _hypodd
 from seis._seis.common import _data_address
 from shared import SAMPLE_SEED, run_with_threads
 
-from seis import examples
+from seis import LayeredModel, examples
 from seis.core import channel_table, to_tables
-from seis.core.velocity import layered_model
 from seis.locate import hypodd
 from seis.locate.hypodd import core
 from seis.locate.hypodd._catalog import catalog_picks, collect
 from seis.test import assert_runs_on_seis_pool
 
 PH2DT = dict(min_obs=4, maxdist=200000.0)
-MODEL = layered_model(
-    [0.0, 4000.0, 15000.0], [5000.0, 6000.0, 6600.0], [2900.0, 3500.0, 3800.0]
+MODEL = LayeredModel(
+    depth_min=[0.0, 4000.0, 15000.0],
+    vp=[5000.0, 6000.0, 6600.0],
+    vs=[2900.0, 3500.0, 3800.0],
 )
 LAYERS = layers(MODEL)
 #: No cutoff in a schedule.
@@ -124,14 +125,14 @@ def test_relocate_borrows_inputs_and_moves_outputs(arrays):
 
 
 def test_model_arrays_reach_rust_without_a_copy(monkeypatch):
-    """vp and vs are read where the checked model's table has them; the layer
+    """vp and vs are read where the table of the model has them; the layer
     tops below the datum are a new array."""
     dataset = shared.make_synthetic(n_events=4, n_stations=8, seed=1)
     dt = hypodd.ph2dt_differential_times(dataset.catalog, dataset.inventory, min_obs=4)
     checked, seen = [], {}
 
-    def check(*args):
-        checked.append(core_check(*args))
+    def frame(model):
+        checked.append(to_frame(model))
         return checked[-1]
 
     def record(events, stations, top, vp, vs, **kw):
@@ -140,16 +141,16 @@ def test_model_arrays_reach_rust_without_a_copy(monkeypatch):
         )
         return relocate(events, stations, top, vp, vs, **kw)
 
-    core_check, relocate = core._checked_1d, _hypodd.relocate
-    monkeypatch.setattr(core, "_checked_1d", check)
+    to_frame, relocate = LayeredModel.to_frame, _hypodd.relocate
+    monkeypatch.setattr(LayeredModel, "to_frame", frame)
     monkeypatch.setattr(core._hypodd, "relocate", record)
     hypodd.relocate(
         dataset.catalog, dataset.inventory, dataset.model, differential_times=dt
     )
     (model,) = checked
-    own = {k: _data_address(model[k].to_numpy()) for k in ("depth", "vp", "vs")}
+    own = {k: _data_address(model[k].to_numpy()) for k in ("depth_min", "vp", "vs")}
     assert seen["vp"] == own["vp"] and seen["vs"] == own["vs"]
-    assert seen["depth"] != own["depth"]
+    assert seen["depth"] != own["depth_min"]
 
 
 def test_input_validation(arrays):

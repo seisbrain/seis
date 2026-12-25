@@ -478,6 +478,8 @@ def test_no_channel_of_the_component(stream):
         ap.filterpicker(stream, phases=["Z", "N"])
     with pytest.raises(ValueError, match=r"sta: must be shorter than lta \(0.5 s\)"):
         ap.trigger(stream, sta=10, lta=0.5)
+    with pytest.raises(ValueError, match=r"got 0\.1 s: 10 and 10 samples at 100 Hz"):
+        ap.trigger(stream, sta=0.1, lta=0.104)
     with pytest.raises(ValueError, match="none of component Z"):
         ap.filterpicker(stream.select(channel="HHN"))
 

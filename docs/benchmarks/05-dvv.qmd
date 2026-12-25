@@ -21,6 +21,8 @@ SeisDvv.jl runs on one thread, timed inside Julia after compilation.
 
 Both look for changes up to 2 % (`max_dvv=0.02`) in stretching and DTW. In WCC only seis has such a limit, on the delay it searches in each window: SeisDvv.jl looks at every lag. MWCS has none in either.
 
+DTW runs with `b=1` in both, the default of SeisDvv.jl: the delay may change by one sample from each sample to the next. seis's default, `b=10`, allows this once in ten samples, as noise makes dv/v too high otherwise. seis then takes 4.2 to 4.5 times as long as with `b=1` on one thread and 2.4 to 2.8 times on 16, measured apart on the same data.
+
 No bugs are counted against SeisDvv.jl; the differences are listed in [Differences from SeisDvv.jl](../about/waveform.qmd#differences-from-seisdvv.jl).
 
 ```{python}

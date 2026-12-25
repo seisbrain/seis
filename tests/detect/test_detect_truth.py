@@ -139,7 +139,7 @@ def test_events_of_a_swarm(min_cc):
     detectors = detect.set_thresholds(detectors, before)
     truth = ex.truth
     detections = detect.scan(records, detectors)
-    catalog = detect.associate(detections, ex.catalog, min_stations=3)
+    catalog = detect.associate(detections, ex.catalog, min_stations=3).catalog
     assert (
         catalog.events["event_id"][:8].tolist()
         == ex.catalog.events["event_id"].tolist()

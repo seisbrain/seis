@@ -647,7 +647,7 @@ def _check_detect(data: _Data) -> str:
     band = ex.waveforms.pass_filter(time=(1.0, 10.0))
     detectors = detect.make_detectors(ex.catalog, band, pre=1.0, post=8.0)
     detections = detect.scan(band, detect.set_thresholds(detectors, band))
-    found = detect.associate(detections, ex.catalog, min_stations=3)
+    found = detect.associate(detections, ex.catalog, min_stations=3).catalog
     new = found.origins.iloc[len(ex.catalog.events) :]
     apart = np.abs(new["time"].to_numpy()[:, None] - ex.truth["time"].to_numpy())
     error = apart.min(axis=1).max() / np.timedelta64(1, "s")

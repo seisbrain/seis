@@ -84,7 +84,7 @@ A detector needs all its channels: where one is missing it does not run, and a w
 ## Join the stations into events {#events}
 
 ```{python}
-catalog = detect.associate(detections, ex.catalog, min_stations=3)
+catalog = detect.associate(detections, ex.catalog, min_stations=3).catalog
 new = catalog.select(catalog.events.query("is_new")["event_id"])
 print(len(ex.catalog.events), "known events and", len(new.events), "new ones")
 new.origins[["event_id", "time", "time_uncertainty", "associated_station_count"]].tail(3)
@@ -123,7 +123,7 @@ To see how many of the events are false, scan records without the swarm, join th
 
 ```{python}
 others = detect.scan(noise, detectors)
-false = detect.associate(others, ex.catalog, min_stations=3)
+false = detect.associate(others, ex.catalog, min_stations=3).catalog
 print(len(others), "detections and", false.events["is_new"].sum(), "event")
 others[["station", "time", "statistic", "threshold", "false_alarm_rate", "cc", "magnitude"]]
 ```
@@ -142,7 +142,7 @@ print(unlike.sum(), "to look at")
 ```{python}
 own = pd.to_timedelta(60 * detections["station"].rank(method="dense"), "s")
 moved = detections.assign(time=detections["time"] + own)
-chance = detect.associate(moved, ex.catalog, min_stations=3)
+chance = detect.associate(moved, ex.catalog, min_stations=3).catalog
 print(chance.events["is_new"].sum(), "events by chance")
 ```
 

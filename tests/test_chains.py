@@ -204,7 +204,7 @@ def test_records_to_more_events():
     before = filtered(examples.make_swarm(n_events=1, n_hidden=0, seed=1).waveforms)
     detectors = detect.make_detectors(ex.catalog, records, pre=1.0, post=8.0)
     detectors = detect.set_thresholds(detectors, before)
-    found = detect.associate(detect.scan(records, detectors), ex.catalog)
+    found = detect.associate(detect.scan(records, detectors), ex.catalog).catalog
     times = wf.correlation_differential_times(found, records)
     # (What the noise before the events gives is the limit, as in the guide.)
     origin = found.origins.query("preferred").set_index("event_id")["time"]

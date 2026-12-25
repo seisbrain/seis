@@ -184,10 +184,10 @@ PROGRAMS = {
     "detect.scan": lambda g: detect.scan(g.records, g.detectors),
     "detect.associate": lambda g: detect.associate(
         g.detections, g.swarm_catalog
-    ).events.query("is_new"),
+    ).catalog.events.query("is_new"),
     "detect.associate, no events": lambda g: detect.associate(
         g.detections, g.swarm
-    ).events.query("is_new"),
+    ).catalog.events.query("is_new"),
     "pick.trigger": lambda g: pick.trigger(g.of_shots),
     "pick.baer": lambda g: pick.baer(g.of_shots),
     "pick.filterpicker": lambda g: pick.filterpicker(g.of_shots),

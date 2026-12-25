@@ -35,6 +35,7 @@ from seis.core._checks import floats, require_columns
 from seis.core._keys import is_path
 from seis.core._params import check_settings, takes_settings
 from seis.core._relative import check_differential_times
+from seis.core._schema import EventsAndPicks
 from seis.core.select import (
     PHASE_CODES,
     _located_origins,
@@ -260,7 +261,7 @@ def write_events(catalog, path) -> None:
 
 def read_phase(
     path=None, *, text: str | None = None, stations: StationsLike
-) -> tuple[pd.DataFrame, pd.DataFrame]:
+) -> EventsAndPicks:
     """
     Read phase.dat as written.
 
@@ -277,9 +278,11 @@ def read_phase(
 
     Returns
     -------
-    tuple of pandas.DataFrame
-        The events (as `read_events()`) and the picks: columns event_id, station
-        (code), time (travel time, s), weight and phase.
+    events : pandas.DataFrame
+        The events, as `read_events()` gives them.
+    picks : pandas.DataFrame
+        Columns event_id, station (code), time (travel time, s), weight and
+        phase.
 
     Warns
     -----
@@ -309,7 +312,7 @@ def read_phase(
             "phase": _phase_labels(p["phase"]),
         }
     )
-    return events, picks
+    return EventsAndPicks(events, picks)
 
 
 def write_phase(events: pd.DataFrame, picks: pd.DataFrame, path) -> None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -66,13 +67,22 @@ def _direct(h: np.ndarray, v: np.ndarray, distance: float) -> tuple[float, float
     return p, p * distance + float(np.sum(h * eta / v))
 
 
+class FirstArrival(NamedTuple):
+    """What `first_arrival()` gives."""
+
+    #: Travel time (s).
+    travel_time: float
+    #: Degrees from the downward vertical.
+    takeoff_angle: float
+
+
 def first_arrival(
     velocity_model: pd.DataFrame,
     source_depth: float,
     distance: float,
     phase: str = "P",
     receiver_depth: float = 0.0,
-) -> tuple[float, float]:
+) -> FirstArrival:
     r"""
     Return the first-arrival travel time (s) and takeoff angle (degrees).
 
@@ -104,9 +114,10 @@ def first_arrival(
 
     Returns
     -------
-    tuple of float
-        Travel time (s) and takeoff angle (degrees from the downward
-        vertical).
+    travel_time : float
+        Travel time (s).
+    takeoff_angle : float
+        Takeoff angle (degrees from the downward vertical).
 
     Raises
     ------
@@ -145,7 +156,9 @@ def first_arrival(
     [About the shared methods](../about/shared_methods.qmd).
     """
     model = _checked_layers(velocity_model)
-    return _first_arrival(model, source_depth, distance, phase, receiver_depth)
+    return FirstArrival(
+        *_first_arrival(model, source_depth, distance, phase, receiver_depth)
+    )
 
 
 def _first_arrival(

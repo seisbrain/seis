@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from types import SimpleNamespace
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -247,6 +248,15 @@ def sensitivity(
     return _compute(function, velocity_model, periods, wave, n_modes, settings)
 
 
+class DispersionInversion(NamedTuple):
+    """What `invert_dispersion()` finds."""
+
+    #: The layers with the new velocities.
+    model: pd.DataFrame
+    #: The curves with the velocities of that model.
+    fit: pd.DataFrame
+
+
 @cite("herrmann2013cps", "herrmann2002inversion", "valentine2020", "brocher2005")
 @takes_settings(_INVERT)
 def invert_dispersion(
@@ -257,7 +267,7 @@ def invert_dispersion(
     smoothing_length: float | None = None,
     vp_rule: str = "brocher",
     settings: Mapping | None = None,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
+) -> DispersionInversion:
     """
     The S velocities of the layers that explain measured dispersion curves.
 
@@ -324,7 +334,7 @@ def invert_dispersion(
     vp = velocity.vp_from_vs(vs)
     density = velocity.density_from_vp(vp)
     start = velocity.layered_model(np.arange(16) * 3e3, vp, vs, density=density)
-    model, fit = surface.invert_dispersion(curves, start)
+    model = surface.invert_dispersion(curves, start).model
     ```
 
     More in the
@@ -386,7 +396,8 @@ def invert_dispersion(
         converged=bool(out.converged),
     )
     residual = data["velocity"] - out.predicted
-    return model, curves.assign(predicted=out.predicted, residual=residual)
+    fit = curves.assign(predicted=out.predicted, residual=residual)
+    return DispersionInversion(model, fit)
 
 
 def _find(waveforms, periods, velocities, wave, alpha, sources) -> SimpleNamespace:

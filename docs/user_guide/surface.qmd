@@ -394,10 +394,10 @@ both = pd.concat([fundamental, higher])
 both["uncertainty"] = np.hypot(both.uncertainty, 0.01 * both.velocity)
 
 start = soil.assign(vs=[220.0, 220.0, 400.0])     # what is known without the curves
-below, _ = surface.invert_dispersion(
+below = surface.invert_dispersion(
     both, start, vs_uncertainty=100.0, vp_rule="fixed"  # P velocities known, as from first arrivals
 )
-below[["depth", "vs", "vs_uncertainty"]].round(1)  # 180, 280 and 500 m/s are true
+below.model[["depth", "vs", "vs_uncertainty"]].round(1)  # 180, 280 and 500 m/s are true
 ```
 
 | To | Give |
@@ -522,26 +522,26 @@ vs = np.interp(tops, [0.0, 40000.0], [3000.0, 4400.0])
 vp = velocity.vp_from_vs(vs)
 start = velocity.layered_model(tops, vp, vs, density=velocity.density_from_vp(vp))
 
-found, fit = surface.invert_dispersion(
+found = surface.invert_dispersion(
     curves,
     start,
     vs_uncertainty=400.0,       # how wrong vs may be, m/s
     smoothing_length=10000.0,   # and over what depth alike, m
 )
-found.attrs["rms_misfit"], found.attrs["converged"]
+found.model.attrs["rms_misfit"], found.model.attrs["converged"]
 ```
 
-`found` is a model for the other programs of seis, with how sure each layer is, and `fit` the curves with what the model predicts and the residuals:
+`found.model` is a model for the other programs of seis, with how sure each layer is, and `found.fit` has the curves with what the model predicts and the residuals:
 
 ```{python}
-found.drop(columns="resolution").iloc[::6].round(2)
+found.model.drop(columns="resolution").iloc[::6].round(2)
 ```
 
 `vs_uncertainty` is one standard deviation, and `start_vs` and `start_vs_uncertainty` are those of the start model. `vs_resolution` is the part of the start model's variance that the curves remove: 0 where they say nothing, near 1 where they settle the value. The smoothing ties layers together, so a layer that the curves do not see can be near 1 too, through its neighbours. `resolution` shows what the curves themselves see. It holds an array for each layer: the weight of each layer of the earth in its value. The value at 20 km is a mean over some 15 km:
 
 ```{python}
-resolution = np.stack(found.resolution)        # a row and a column for each layer
-pd.Series(resolution[10], index=found.depth).round(2)[:20]
+resolution = np.stack(found.model.resolution)  # a row and a column for each layer
+pd.Series(resolution[10], index=found.model.depth).round(2)[:20]
 ```
 
 ```{python}
@@ -551,7 +551,7 @@ pd.Series(resolution[10], index=found.depth).round(2)[:20]
 for ink, muted, paper, colors in themes.values():
     fig, axes = plt.subplots(1, 2, figsize=(8, 3.8), facecolor=paper)
     edges = np.append(tops, 70000.0) / 1000
-    v, sd = found.vs.to_numpy() / 1000, found.vs_uncertainty.to_numpy() / 1000
+    v, sd = found.model.vs.to_numpy() / 1000, found.model.vs_uncertainty.to_numpy() / 1000
     ax = axes[0]
     ax.fill_betweenx(edges, np.append(v - sd, v[-1] - sd[-1]), np.append(v + sd, v[-1] + sd[-1]), step="post", color=colors[0], alpha=0.25, lw=0)
     ax.step(np.append(v, v[-1]), edges, where="pre", color=colors[0], lw=2, label="found")
@@ -561,7 +561,7 @@ for ink, muted, paper, colors in themes.values():
     ax.set_xlabel("S velocity (km/s)", color=ink)
     ax.set_ylabel("depth (km)", color=ink)
     for wave, color in zip(("rayleigh", "love"), colors[1:]):
-        rows = fit[(fit.wave == wave) & (fit.velocity_type == "group")]
+        rows = found.fit[(found.fit.wave == wave) & (found.fit.velocity_type == "group")]
         axes[1].errorbar(rows.period, rows.velocity / 1000, rows.uncertainty / 1000, fmt="o", ms=4, color=color, label=wave.capitalize())
         axes[1].plot(rows.period, rows.predicted / 1000, color=color, lw=2)
     axes[1].set_xscale("log")

@@ -40,6 +40,7 @@ in the unit of their value.
 from __future__ import annotations
 
 from types import MappingProxyType
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -676,3 +677,12 @@ __all__ = [
     "UNREPRESENTED",
     "empty_table",
 ]
+
+
+class EventsAndPicks(NamedTuple):
+    """What a file of events and their picks holds, as written."""
+
+    #: A row for each event.
+    events: pd.DataFrame
+    #: A row for each pick, which names its event.
+    picks: pd.DataFrame

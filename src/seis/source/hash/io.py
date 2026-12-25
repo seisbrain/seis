@@ -57,6 +57,7 @@ import pandas as pd
 from seis._seis import common as _common
 from seis._seis import hash as _hash
 from seis.core import tables as T
+from seis.core._schema import EventsAndPicks
 from seis.core.geo import metres_to_degrees
 from seis.core.velocity import layered_model_from_profile
 from seis.io._format import Format
@@ -93,7 +94,7 @@ def _times(ns) -> np.ndarray:
     return np.asarray(ns, dtype=np.int64).view("datetime64[ns]")
 
 
-def _phase(src: Source, parser) -> tuple[pd.DataFrame, pd.DataFrame]:
+def _phase(src: Source, parser) -> EventsAndPicks:
     d = _parse(parser, src)
     e, c = d["events"], d["cards"]
     ids = _text(e["event_id"])
@@ -138,10 +139,10 @@ def _phase(src: Source, parser) -> tuple[pd.DataFrame, pd.DataFrame]:
             ("azimuth_uncertainty", "azimuth_uncertainty"),
         ):
             picks[col] = c[key]
-    return events, picks
+    return EventsAndPicks(events, picks)
 
 
-def read_fpfit_phase(path=None, *, text=None) -> tuple[pd.DataFrame, pd.DataFrame]:
+def read_fpfit_phase(path=None, *, text=None) -> EventsAndPicks:
     """
     Read hash_driver1's FPFIT-like phase file (HASH's ``north1.phase``) as
     written: event lines, each followed by its polarity cards with the ray of each
@@ -200,7 +201,7 @@ def read_fpfit_phase(path=None, *, text=None) -> tuple[pd.DataFrame, pd.DataFram
     return _phase(open_source(path, text=text), _hash.parse_fpfit_phase)
 
 
-def read_scedc_phase(path=None, *, text=None) -> tuple[pd.DataFrame, pd.DataFrame]:
+def read_scedc_phase(path=None, *, text=None) -> EventsAndPicks:
     """
     Read the SCEDC phase file of hash_driver2 and hash_driver3 (HASH's
     ``north2.phase``) as written: event lines, each followed by its polarity cards and

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -29,6 +30,19 @@ from seis.core.velocity import _checked_1d
 PROGRAM = "velocity-model"
 
 
+class VelocityInversion(NamedTuple):
+    """What `invert_velocity_model()` finds."""
+
+    #: The layers with the new velocities.
+    model: pd.DataFrame
+    #: A row for each station: its delays.
+    delays: pd.DataFrame
+    #: The catalog with the new hypocentres.
+    located: Any
+    #: A row for each pick used: its residual.
+    fit: pd.DataFrame
+
+
 @cite("kissling1994", "crosson1976", "pavlis1980", "tarantola1982")
 def invert_velocity_model(
     catalog,
@@ -42,7 +56,7 @@ def invert_velocity_model(
     low_velocity_layers: bool = False,
     n_trials: int = 20,
     seed: int = 0,
-):
+) -> VelocityInversion:
     """
     The layered velocity model that explains the arrival times of a catalog.
 
@@ -159,10 +173,10 @@ def invert_velocity_model(
     from seis import examples, locate
 
     ex = examples.load()
-    model, delays, located, fit = locate.invert_velocity_model(
+    found = locate.invert_velocity_model(
         ex.catalog, ex.inventory, ex.model, vp_uncertainty=300.0
     )
-    again = nll.locate(ex.catalog, ex.inventory, model, delays=delays)
+    again = nll.locate(ex.catalog, ex.inventory, found.model, delays=found.delays)
     ```
     """
     options = {
@@ -212,7 +226,8 @@ def invert_velocity_model(
     of = [f"{n}{o}" for n in ("p_delay", "s_delay") for o in ("", "_uncertainty")]
     delays = places[["network", "station"]].assign(**{n: out[n] for n in of})
     results, fit = _results(picks, places, events, out)
-    return model, delays, T.output_results(catalog, tables, results), fit
+    located = T.output_results(catalog, tables, results)
+    return VelocityInversion(model, delays, located, fit)
 
 
 _LAYERS = ("depth", "vp", "vs", "vp_uncertainty", "vs_uncertainty")

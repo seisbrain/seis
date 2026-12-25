@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -53,9 +54,16 @@ class SyntheticExample:
     truth: pd.DataFrame
 
 
-def radiation(
-    moment_tensor, azimuth: float, takeoff_angle: float
-) -> tuple[float, float]:
+class Radiation(NamedTuple):
+    """What `radiation()` gives, in the unit of the tensor."""
+
+    #: Amplitude of the P wave, positive for compression.
+    p: float
+    #: Amplitude of the S wave.
+    s: float
+
+
+def radiation(moment_tensor, azimuth: float, takeoff_angle: float) -> Radiation:
     """
     P and S radiation amplitudes of a moment tensor along a ray.
 
@@ -71,9 +79,11 @@ def radiation(
 
     Returns
     -------
-    tuple of float
-        The P amplitude (signed, positive is compression) and the S
-        amplitude, in the tensor's unit (N·m; 1 for a unit tensor).
+    p : float
+        The P amplitude (signed, positive is compression), in the tensor's unit
+        (N·m; 1 for a unit tensor).
+    s : float
+        The S amplitude, in the same unit.
 
     Raises
     ------
@@ -95,7 +105,7 @@ def radiation(
     traction = matrix @ ray
     p_amp = float(ray @ traction)
     s_amp = float(np.linalg.norm(traction - p_amp * ray))
-    return p_amp, s_amp
+    return Radiation(p_amp, s_amp)
 
 
 def make_synthetic(
@@ -424,6 +434,15 @@ def _coda(t, freqs, amplitudes, phases, decay):
     return np.exp(-np.abs(t) / decay) * waves
 
 
+class DvvPair(NamedTuple):
+    """What `make_dvv_pair()` makes."""
+
+    #: The reference.
+    reference: Patch
+    #: A patch for each change of velocity.
+    current: Spool
+
+
 def make_dvv_pair(
     dvv=0.004,
     *,
@@ -433,7 +452,7 @@ def make_dvv_pair(
     frequency_max: float = 2.0,
     noise_level: float = 0.0,
     seed: int = 0,
-) -> tuple[Patch, Spool]:
+) -> DvvPair:
     """
     A reference and current waveforms of known velocity changes, for the
     functions of `seis.dvv`.
@@ -466,10 +485,11 @@ def make_dvv_pair(
 
     Returns
     -------
-    tuple of seis.Patch and seis.Spool
-        The reference (one channel, ``XX.DVV..HHZ``, on ``lag_time``, its
-        ``time_min`` 2020-01-01) and one such patch per value of ``dvv``, each a
-        day later.
+    reference : seis.Patch
+        The reference: one channel, ``XX.DVV..HHZ``, on ``lag_time``, its
+        ``time_min`` 2020-01-01.
+    current : seis.Spool
+        One such patch per value of ``dvv``, each a day later.
     """
     rng = np.random.default_rng(seed)
     values = np.atleast_1d(np.asarray(dvv, dtype=np.float64))
@@ -503,7 +523,7 @@ def make_dvv_pair(
             extra = _coda(lag, f, a, p, np.inf)
             data = data + noise_level * rms * extra / np.sqrt(np.mean(extra**2))
         current.append(patch(data, k + 1))
-    return patch(reference, 0), Spool(current)
+    return DvvPair(patch(reference, 0), Spool(current))
 
 
 __all__ = [

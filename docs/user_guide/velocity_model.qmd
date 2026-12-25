@@ -47,10 +47,10 @@ start = velocity.layered_model(
     [5400.0, 6000.0, 6500.0, 7100.0],
     [2700.0, 3150.0, 3350.0, 3700.0],
 )
-model, delays, located, fit = locate.invert_velocity_model(
+found = locate.invert_velocity_model(
     catalog, data.inventory, start
 )
-model[["depth", "vp", "vp_uncertainty", "vs", "vs_uncertainty"]].round(0)
+found.model[["depth", "vp", "vp_uncertainty", "vs", "vs_uncertainty"]].round(0)
 ```
 
 ::: {.callout-note title="Instead: your own files"}
@@ -62,12 +62,12 @@ import seis.io as sio
 
 catalog = sio.read_events("catalog.xml")          # QuakeML
 stations = seis.read_inventory("stations.xml")    # StationXML
-model, delays, located, fit = locate.invert_velocity_model(
+found = locate.invert_velocity_model(
     catalog, stations, "start.csv"                # columns depth (m), vp, vs (m/s)
 )
 ```
 
-Without S velocities to start from, take `vp / 1.73`. A model file whose velocities change linearly with depth is read with `sio.read_velocity_model(path, gradient_step=1000.0)` ([Models with gradients](io.qmd#gradients)). To save the result with its uncertainties: `model.to_parquet("model.parquet")`, which every program takes as a velocity model, and `delays.to_parquet("delays.parquet")`.
+Without S velocities to start from, take `vp / 1.73`. A model file whose velocities change linearly with depth is read with `sio.read_velocity_model(path, gradient_step=1000.0)` ([Models with gradients](io.qmd#gradients)). To save the result with its uncertainties: `found.model.to_parquet("model.parquet")`, which every program takes as a velocity model, and `found.delays.to_parquet("delays.parquet")`.
 
 From CSV files, times in UTC and depths in m:
 
@@ -114,7 +114,7 @@ def depth_error(catalog):
 
 
 before = hypo.locate(catalog, data.inventory, start)
-after = hypo.locate(catalog, data.inventory, model, delays=delays)
+after = hypo.locate(catalog, data.inventory, found.model, delays=found.delays)
 print(f"median depth error {depth_error(before):.0f} m, then {depth_error(after):.0f} m")
 ```
 
@@ -142,7 +142,7 @@ If you trust your model, give `vp_uncertainty=0, vs_uncertainty=0`: the velociti
 You don't need uncertainties for the picks. What the model can't explain is found from the residuals and added to each pick's own uncertainty. Here the picks claim 0.02 s but were made with 0.05 s, so for P and S this much is added (s):
 
 ```{python}
-[round(model.attrs[f"{phase}_time_uncertainty"], 3) for phase in "ps"]
+[round(found.model.attrs[f"{phase}_time_uncertainty"], 3) for phase in "ps"]
 ```
 
 ## Check the result {#check}
@@ -150,10 +150,10 @@ You don't need uncertainties for the picks. What the model can't explain is foun
 **Say how sure you are of the tops.** With `top_uncertainty` the uncertainties hold what wrong tops do to the velocities. Here the tops may be off by 1 km (one standard deviation):
 
 ```{python}
-doubted, *_ = locate.invert_velocity_model(
+doubted = locate.invert_velocity_model(
     catalog, data.inventory, start, top_uncertainty=1000.0
 )
-doubted[["depth", "vp", "vp_uncertainty"]].round(0)
+doubted.model[["depth", "vp", "vp_uncertainty"]].round(0)
 ```
 
 The velocities are the same as before. In made-up earths with tops off by as much as stated, 88 to 94 % of the velocities were within two of it. The uncertainties of depths and delays do not have this part: in a made-up case a top 1 km too deep put the earthquakes 0.85 km too deep, with uncertainties of 0.18 km. Those of the velocities come from start models drawn at random, and one that ends in a poorer model counts in full. So they can be many times too large: in a made-up case 605 m/s instead of 49, for a top that no ray reaches.
@@ -163,13 +163,13 @@ The velocities are the same as before. In made-up earths with tops off by as muc
 - **Look at the resolution**, the part of the start model's variance that the picks remove. Near 1 they decide the velocity. Where it is near 1 and the `PoorFitWarning` comes all the same, believe the warning: the resolution knows only the one model that was found.
 
 ```{python}
-model[["depth", "vp_spread", "vp_resolution", "vs_spread", "vs_resolution"]].round(2)
+found.model[["depth", "vp_spread", "vp_resolution", "vs_spread", "vs_resolution"]].round(2)
 ```
 
 - **Look for wrong picks.** A pick far from its prediction counts little, so one in a hundred that is 2 s off, as when a later wave was picked, moves the velocities by less than their uncertainty. Still, remove them and run again. Go by the `residual`, not by its ratio to the `uncertainty`, whose absolute value stays near 3: a pick further off gets a third of its residual as its uncertainty.
 
 ```{python}
-wrong = fit[fit["residual"].abs() > 0.5]
+wrong = found.fit[found.fit["residual"].abs() > 0.5]
 clean = catalog.replace(picks=picks[~picks["resource_id"].isin(wrong["pick_id"])])
 len(wrong)
 ```

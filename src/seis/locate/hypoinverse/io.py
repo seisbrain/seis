@@ -354,16 +354,14 @@ def write_archive(catalog, stations: StationsLike, path) -> None:
     write_text(path, _hyp.write_archive(columns))
 
 
-def read_inputs(
-    stations, archive, *, delays=None
-) -> tuple[T.EventTables, pd.DataFrame, pd.DataFrame]:
+def read_inputs(stations, archive, *, delays=None) -> dict:
     """
-    Read Hypoinverse station, archive and delay files as the inputs of
+    Read Hypoinverse station, archive and delay files as the keywords of
     `seis.locate.hypoinverse.locate()`.
 
     ```python
-    catalog, stations, delays = hypo.io.read_inputs("a.sta", "a.phs", delays="a.del")
-    located = hypo.locate(catalog, stations, model, delays=delays)
+    inputs = hypo.io.read_inputs("a.sta", "a.phs", delays="a.del")
+    located = hypo.locate(**inputs, velocity_model=model)
     ```
 
     Parameters
@@ -378,22 +376,22 @@ def read_inputs(
 
     Returns
     -------
-    catalog : seis.core.tables.EventTables
-        The events, by their Hypoinverse numbers (the second of a number is
-        ``<number>#2``), with their P and S picks. A weight code of 1 to 3 is
-        the pick uncertainty (s) to which `locate()` gives that code. A pick of
-        code 4 or more, or of a channel that the station file gives the weight
-        0, is rejected. An event with an epicentre has an origin, from the
-        trial on its terminator line, else from its header. Its depth is below
-        sea level: a depth below the top of the model, as every trial is, is
-        converted for a model of layers and the default ``ielmin``, by the
-        stations of all its picks. `locate()` takes that of the picks it uses, so
-        the depth below its model top can be another than in the file.
-    stations : pandas.DataFrame
-        The station table, without the channels of weight 0.
-    delays : pandas.DataFrame
-        ``network``, ``station`` and ``delay`` (s): of P and, times the
-        ``vp_vs_ratio`` of `locate()`, of S.
+    dict
+        - ``catalog`` (`seis.core.tables.EventTables`): the events, by their
+          Hypoinverse numbers (the second of a number is ``<number>#2``), with
+          their P and S picks. A weight code of 1 to 3 is the pick uncertainty
+          (s) to which `locate()` gives that code. A pick of code 4 or more, or
+          of a channel that the station file gives the weight 0, is rejected. An
+          event with an epicentre has an origin, from the trial on its
+          terminator line, else from its header. Its depth is below sea level: a
+          depth below the top of the model, as every trial is, is converted for a
+          model of layers and the default ``ielmin``, by the stations of all its
+          picks. `locate()` takes that of the picks it uses, so the depth below
+          its model top can be another than in the file.
+        - ``stations`` (pandas.DataFrame): the station table, without the
+          channels of weight 0.
+        - ``delays`` (pandas.DataFrame): ``network``, ``station`` and ``delay``
+          (s): of P and, times the ``vp_vs_ratio`` of `locate()`, of S.
 
     Raises
     ------
@@ -449,7 +447,8 @@ def read_inputs(
     # The last line of a station counts, as in Hypoinverse.
     de = de.drop_duplicates(["network", "station"], keep="last")
     de = de.merge(st[["network", "station"]].drop_duplicates())
-    return catalog, st, de[["network", "station", "delay"]]
+    delays = de[["network", "station", "delay"]]
+    return {"catalog": catalog, "stations": st, "delays": delays}
 
 
 def _channel_weights(picks: pd.DataFrame, stations: pd.DataFrame) -> np.ndarray:

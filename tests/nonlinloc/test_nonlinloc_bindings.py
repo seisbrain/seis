@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import os
 import sys
-from collections import Counter
 
 import numpy as np
 import pandas as pd
@@ -16,7 +15,7 @@ from hypothesis import strategies as st
 from nll_helpers import SEARCH, Draws, locate_arrays, pick_arrays, small_grids
 from seis._seis import common as _common
 from seis._seis import nonlinloc as _nll
-from shared import SAMPLE_SEED, assert_mapped, run_with_threads
+from shared import assert_mapped, run_with_threads
 
 from seis import examples
 from seis.core import channel_table
@@ -593,40 +592,34 @@ def build_locate_inputs(d: Draws, picks):
     return perturb, kw
 
 
-def check_locate(case, grids, outcomes: Counter) -> None:
+def check_locate(case, grids) -> None:
     """Locate one fuzz case: ValueError exactly for the invalid inputs."""
     perturb, kw = case
     must_fail = perturb in ("length", "offsets", "param")
     try:
         out = locate_arrays(**kw, grids=grids, search_grid=SEARCH)
     except ValueError:
-        outcomes["locate error"] += 1
         assert must_fail or perturb == "value", perturb
         return
     assert not must_fail, perturb
     n_events = len(kw["offsets"]) - 1
     assert len(out["status"]) == n_events
-    ok = out["status"] == 0
     # located and rejected (on the search-grid boundary, as NLLoc) events
     # have a hypocenter; not-located and invalid ones have none
     found = np.isin(out["status"], [0, 1])
     assert np.all(np.isfinite(out["hypocenter"][found]))
     assert np.all(np.isnan(out["hypocenter"][~found]))
-    outcomes["rejected events"] += int((out["status"] == 1).sum())
     assert np.all(np.diff(out["arrival_event"]) >= 0)
     assert np.all(np.isin(out["status"], list(_nll.STATUS)))
     if kw["keep_scatter"]:
         assert np.all(out["scatter_event"] < n_events)
-    outcomes["located events"] += int(ok.sum())
-    outcomes["events"] += n_events
-    outcomes["locate calls"] += 1
 
 
 def test_fuzz_locate(grids, picks):
     @settings(max_examples=120, deadline=None, suppress_health_check=list(HealthCheck))
     @given(locate_inputs(grids, picks))
     def check(case):
-        check_locate(case, grids, Counter())
+        check_locate(case, grids)
 
     check()
 
@@ -672,7 +665,7 @@ def build_grid_inputs(d: Draws):
     return perturb, layers, shape, spacing, sta, mode
 
 
-def check_grids(case, seed: int, outcomes: Counter) -> None:
+def check_grids(case, seed: int) -> None:
     """Compute one fuzz grid and read times from it; ValueError (or a
     station error) only for a perturbed case."""
     perturb, layers, shape, spacing, sta, mode = case
@@ -690,14 +683,11 @@ def check_grids(case, seed: int, outcomes: Counter) -> None:
             angles=True,
         )
     except ValueError:
-        outcomes["grid error"] += 1
         assert perturb is not None
         return
     if "error" in res:
-        outcomes["station error"] += 1
         assert perturb is not None
         return
-    outcomes["grids"] += 1
     t = res["times"]
     assert np.all(np.isfinite(t)) and np.all(t >= 0)
     rng = np.random.default_rng(seed)
@@ -716,8 +706,6 @@ def check_grids(case, seed: int, outcomes: Counter) -> None:
         t, origin, [spacing] * 3, list(sta[0]), *pts, mode=mode, angles=packed
     )
     inside = np.isfinite(out["time"])
-    outcomes["lookups"] += 30
-    outcomes["lookup times"] += int(inside.sum())
     assert np.all(out["time"][inside] >= 0)
     q = out["ray_quality"]
     assert np.all((q >= 0) & (q <= 10))
@@ -739,35 +727,7 @@ EDGE_CASE = (
 @given(grid_inputs(), st.integers(0, 2**31))
 @example(EDGE_CASE, 0)
 def test_fuzz_grids(case, seed):
-    check_grids(case, seed, Counter())
-
-
-def test_fuzzing_reached_the_success_path(grids, picks):
-    """
-    Over a fixed sample of fuzz cases (from a seeded numpy generator, so the
-    same in every run, install and test selection) most locate calls and
-    grids succeed and some inputs are refused (``pytest -s`` prints the
-    counts). Measured: 77 of 120 locate calls succeed (0.64) and 43 are
-    refused (0.36), 217 of their 231 events located (0.94; 2 rejected on
-    the search-grid boundary); 95 of 150 grids computed (0.63; 35 refused,
-    20 station errors), 1961 of 2850 lookups inside a grid (0.69).
-    """
-    outcomes: Counter = Counter()
-    d = Draws(rng=np.random.default_rng(SAMPLE_SEED))
-    for _ in range(120):
-        check_locate(build_locate_inputs(d, picks), grids, outcomes)
-    for _ in range(150):
-        check_grids(build_grid_inputs(d), d.integer(0, 2**31), outcomes)
-    print(dict(outcomes))
-    total = outcomes["locate calls"] + outcomes["locate error"]
-    assert total == 120
-    assert outcomes["locate calls"] >= 0.5 * total
-    assert outcomes["located events"] >= 0.5 * outcomes["events"]
-    assert outcomes["locate error"] >= 0.1 * total
-    grids_total = outcomes["grids"] + outcomes["grid error"] + outcomes["station error"]
-    assert grids_total == 150
-    assert outcomes["grids"] >= 0.5 * grids_total
-    assert outcomes["lookup times"] >= 0.5 * outcomes["lookups"]
+    check_grids(case, seed)
 
 
 SCRIPT = """

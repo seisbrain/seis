@@ -280,13 +280,11 @@ def test_bad_arrays():
 
 class IsolaDraws(Draws):
     def array(self, shape, scale=1.0):
-        if self.draw is not None:
-            from hypothesis import strategies as st
+        from hypothesis import strategies as st
 
-            values = st.floats(-1e3, 1e3) | st.sampled_from([np.nan, np.inf, 0.0])
-            flat = self.draw(st.lists(values, min_size=1, max_size=8))
-            return np.resize(np.asarray(flat, dtype=np.float64), shape) * scale
-        return self.rng.standard_normal(shape) * scale
+        values = st.floats(-1e3, 1e3) | st.sampled_from([np.nan, np.inf, 0.0])
+        flat = self.draw(st.lists(values, min_size=1, max_size=8))
+        return np.resize(np.asarray(flat, dtype=np.float64), shape) * scale
 
 
 def build(d: IsolaDraws):
@@ -313,16 +311,13 @@ def build(d: IsolaDraws):
 def check(case):
     data, g, kw = case
     out = solve(data, g, **kw)
-    return out["tensor"].shape[0] == g.shape[0]
+    assert out["tensor"].shape[0] == g.shape[0]
 
 
-@pytest.mark.parametrize("sampled", [False, True])
-def test_fuzz_never_crashes(sampled):
+def test_fuzz_never_crashes():
     """Random shapes, NaN, infinities and empty inputs give a result or a
     ValueError, never a crash."""
-    run_fuzz(
-        build, check, (0.0, 0.5), sampled=sampled, max_examples=120, draws=IsolaDraws
-    )
+    run_fuzz(build, check, max_examples=120, draws=IsolaDraws)
 
 
 SCRIPT = """

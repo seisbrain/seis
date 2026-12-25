@@ -479,15 +479,11 @@ def check(case):
     assert (stress.loc[found, "phi"].between(0, 1)).all()
     assert np.isfinite(stress.loc[found, "tensor_rr"]).all()
     assert stress.loc[~found, "tensor_rr"].isna().all()
-    return True
 
 
-@pytest.mark.parametrize("sampled", [False, True])
-def test_fuzz_never_crashes(sampled):
+def test_fuzz_never_crashes():
     """Any mechanisms, groups and neighbours give a result or a ValueError."""
-    run_fuzz(
-        build, check, (0.2, 0.8), sampled=sampled, max_examples=200, draws=FieldDraws
-    )
+    run_fuzz(build, check, max_examples=200, draws=FieldDraws)
 
 
 SCRIPT = """

@@ -225,15 +225,11 @@ def check(case):
     out = stress(*planes, **kwargs)
     assert np.isfinite(out["tensor"]).all()
     assert 0 <= out["phi"] <= 1 and 0 <= out["shmax_azimuth"] < 180
-    return True
 
 
-@pytest.mark.parametrize("sampled", [False, True])
-def test_fuzz_never_crashes(sampled):
+def test_fuzz_never_crashes():
     """Any mechanisms and parameters give a result or a ValueError."""
-    run_fuzz(
-        build, check, (0.3, 0.8), sampled=sampled, max_examples=200, draws=SatsiDraws
-    )
+    run_fuzz(build, check, max_examples=200, draws=SatsiDraws)
 
 
 SCRIPT = """

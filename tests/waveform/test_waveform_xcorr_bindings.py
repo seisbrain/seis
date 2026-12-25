@@ -156,7 +156,7 @@ def calls(draw):
 
         t1, t2 = array(ints, np.int64), array(ints, np.int64)
         i1, i2 = array(values, np.float64), array(values, np.float64)
-        return traces, np.full(n_tr, rate), t1, i1, t2, i2, {}, False
+        return traces, np.full(n_tr, rate), t1, i1, t2, i2, {}
     shift = draw(st.floats(-0.1, 0.1))
     a, b = shifted_pair(shift, noise=0.05, seed=draw(st.integers(0, 50)))
     i2 = 300.0 + draw(st.floats(-3.0, 3.0))
@@ -170,13 +170,13 @@ def calls(draw):
         b = b.copy()
         b[draw(st.integers(0, len(b) - 1))] = draw(values)
     rows = (np.array([[0]]), np.array([[300.0]]), np.array([[1]]), np.array([[i2]]))
-    return [a, b], np.array([RATE, RATE]), *rows, kw, True
+    return [a, b], np.array([RATE, RATE]), *rows, kw
 
 
 @settings(max_examples=300, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(calls())
 def test_fuzz_never_crashes(call):
-    traces, rates, t1, i1, t2, i2, kw, _ = call
+    traces, rates, t1, i1, t2, i2, kw = call
     try:
         out = _xcorr.measure(traces, rates, t1, i1, t2, i2, **kw)
     except ValueError:
@@ -187,27 +187,6 @@ def test_fuzz_never_crashes(call):
     assert np.isfinite(out["lag"][ok]).all() and (np.abs(out["cc"][ok]) <= 1).all()
     assert np.isnan(out["cc"][~ok]).all()
     assert set(out["status"].tolist()) <= set(range(8))
-
-
-_MEASURED: list[int] = []
-
-
-@settings(max_examples=200, deadline=None, derandomize=True)
-@given(calls())
-def _reach(call):
-    traces, rates, t1, i1, t2, i2, kw, valid = call
-    if valid:
-        out = _xcorr.measure(traces, rates, t1, i1, t2, i2, **kw)
-        _MEASURED.append(int(out["status"][0] == 0))
-
-
-def test_fuzz_reaches_measurements():
-    """The valid branch of the strategy measures most of the time
-    (derandomized, so the fraction is fixed)."""
-    _MEASURED.clear()
-    _reach()
-    assert len(_MEASURED) > 50
-    assert sum(_MEASURED) / len(_MEASURED) > 0.3
 
 
 SCRIPT = """

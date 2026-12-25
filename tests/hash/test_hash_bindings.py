@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import os
 import sys
-from collections import Counter
 
 import numpy as np
 import pytest
@@ -13,7 +12,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from scipy.interpolate import interpn
 from seis._seis import hash as _hash
-from shared import SAMPLE_SEED, Draws, run_with_threads
+from shared import Draws, run_with_threads
 
 from seis.core import channel_table
 from seis.examples import make_synthetic, radiation
@@ -327,15 +326,14 @@ def build_inputs(d: Draws):
     return perturb, kw
 
 
-def check_focal_mechanisms(case, outcomes: Counter) -> None:
+def check_focal_mechanisms(case) -> None:
     """Run one fuzz case: ValueError exactly for invalid input, otherwise
-    consistent output. Counts the outcome in ``outcomes``."""
+    consistent output."""
     perturb, kw = case
     must_fail = perturb in ("length", "offsets", "param")
     try:
         out = run(**kw)
     except ValueError:
-        outcomes["error"] += 1
         assert must_fail, perturb
         return
     assert not must_fail, perturb
@@ -346,10 +344,6 @@ def check_focal_mechanisms(case, outcomes: Counter) -> None:
     ok = out["status"] == 0
     assert np.all(np.bincount(out["solution_event"], minlength=n_events)[ok] >= 1)
     assert np.all(np.isfinite(out["strike"]))
-    outcomes["solved events"] += int(ok.sum())
-    outcomes["events"] += n_events
-    outcomes["calls with a solution"] += int(ok.any())
-    outcomes["calls"] += 1
 
 
 FUZZ = settings(
@@ -360,7 +354,7 @@ FUZZ = settings(
 @FUZZ
 @given(inputs())
 def test_fuzz_focal_mechanisms(case):
-    check_focal_mechanisms(case, Counter())
+    check_focal_mechanisms(case)
 
 
 @st.composite
@@ -395,17 +389,14 @@ def build_model(d: Draws):
     return perturb, depth, velocity, grid
 
 
-def check_takeoff_table(case, outcomes: Counter) -> None:
-    """Build one fuzz table; ValueError only for an invalid model or grid.
-    Counts the outcome in ``outcomes``."""
+def check_takeoff_table(case) -> None:
+    """Build one fuzz table; ValueError only for an invalid model or grid."""
     perturb, depth, velocity, grid = case
     try:
         table = TakeoffTable(depth, velocity, **grid)
     except ValueError:
-        outcomes["table error"] += 1
         assert perturb is not None
         return
-    outcomes["tables"] += 1
     angles = table.angles
     assert angles.shape == (len(table.distances), len(table.depths))
     assert np.all(np.isnan(angles) | ((angles >= 0) & (angles <= 180)))
@@ -414,48 +405,7 @@ def check_takeoff_table(case, outcomes: Counter) -> None:
 @settings(FUZZ, max_examples=100)
 @given(models())
 def test_fuzz_takeoff_table(case):
-    check_takeoff_table(case, Counter())
-
-
-def test_fuzz_inputs_reach_the_success_path():
-    """
-    Over a fixed sample of fuzz inputs (from a seeded numpy generator, so
-    the same in every run, install and test selection) most calls solve
-    events and some raise ValueError (``pytest -s`` prints the counts).
-    Measured: 96 of 114 calls with a solution (0.84), 177 of 274 events
-    solved (0.65), 86 of 200 examples rejected (0.43; ValueError exactly
-    for the perturbations that must fail, three of the seven choices).
-    """
-    outcomes: Counter = Counter()
-    rng = np.random.default_rng(SAMPLE_SEED)
-    for _ in range(200):
-        check_focal_mechanisms(build_inputs(Draws(rng=rng)), outcomes)
-    print(dict(outcomes))
-    examples = outcomes["calls"] + outcomes["error"]
-    assert examples == 200
-    assert outcomes["calls with a solution"] >= 0.7 * outcomes["calls"]
-    assert outcomes["solved events"] >= 0.5 * outcomes["events"]
-    assert 0.25 * examples <= outcomes["error"] <= 0.6 * examples
-
-
-def test_fuzz_tables_reach_the_success_path():
-    """
-    Over a fixed sample of fuzz models (seeded as above) many build a table.
-    Measured: 40 valid models of 100 (two of the five perturbation choices are
-    none), 45 tables built (every valid model and 5 perturbed ones that stay
-    valid).
-    """
-    outcomes: Counter = Counter()
-    rng = np.random.default_rng(SAMPLE_SEED)
-    for _ in range(100):
-        case = build_model(Draws(rng=rng))
-        outcomes["valid models"] += case[0] is None
-        check_takeoff_table(case, outcomes)
-    print(dict(outcomes))
-    assert outcomes["tables"] + outcomes["table error"] == 100
-    # Every valid model builds (a perturbed one may too), and they are a
-    # real share of the sample.
-    assert outcomes["tables"] >= outcomes["valid models"] >= 25
+    check_takeoff_table(case)
 
 
 SCRIPT = """

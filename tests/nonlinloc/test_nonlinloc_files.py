@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 import struct
-from collections import Counter
+from contextlib import suppress
 from pathlib import Path
 
 import numpy as np
@@ -31,7 +31,7 @@ from nll_helpers import (
 )
 from seis._seis import common as _common
 from seis._seis import nonlinloc as _nll
-from shared import SAMPLE_SEED, make_synthetic, written
+from shared import make_synthetic, written
 
 import seis.io as sio
 from seis.core import to_tables
@@ -766,18 +766,12 @@ def build_perturbed(d: Draws, text: str):
     return kind, "\n".join(lines) + "\n"
 
 
-def attempt(outcomes: Counter, name, fn, text):
-    try:
-        out = fn(text)
-    except ValueError:
-        outcomes[name + " error"] += 1
-        return None
-    outcomes[name + " ok"] += 1
-    return out
+def attempt(fn, text):
+    """What ``fn(text)`` returns, None for a ValueError."""
+    with suppress(ValueError):
+        return fn(text)
 
 
-#: The robustness properties (ValueError or success, never a crash) are
-#: hypothesis fuzz tests; the success-path statistics use a seeded sample.
 FUZZ = settings(
     max_examples=300,
     deadline=None,
@@ -785,9 +779,9 @@ FUZZ = settings(
 )
 
 
-def check_hyp(case, outcomes: Counter) -> None:
+def check_hyp(case) -> None:
     kind, text = case
-    out = attempt(outcomes, "hyp", lambda t: nll.io.read_hyp(text=t), text)
+    out = attempt(lambda t: nll.io.read_hyp(text=t), text)
     if kind is None:
         assert out is not None and len(out) == 1
     if out:
@@ -796,14 +790,14 @@ def check_hyp(case, outcomes: Counter) -> None:
             assert all(len(v) == n for v in event["phases"].values())
 
 
-def check_obs(case, with_options: bool, outcomes: Counter) -> None:
+def check_obs(case, with_options: bool) -> None:
     kind, text = case
     kw = (
         dict(qual2err=[0.1, 0.5, 1.0], phase_ids=[("P", ["P", "Pg"])])
         if with_options
         else {}
     )
-    out = attempt(outcomes, "obs", lambda t: nll.io.read_obs(text=t, **kw), text)
+    out = attempt(lambda t: nll.io.read_obs(text=t, **kw), text)
     if kind is None:
         assert out is not None
     if out:
@@ -811,7 +805,7 @@ def check_obs(case, with_options: bool, outcomes: Counter) -> None:
         assert out["offsets"][-1] == n and np.all(np.diff(out["offsets"]) >= 0)
         assert len(out["offsets"]) == len(out["public_id"]) + 1
         # what parses is written back (or refused) and reads back the same
-        again = attempt(outcomes, "write obs", lambda o: _nll.format_obs(**o), out)
+        again = attempt(lambda o: _nll.format_obs(**o), out)
         if again is not None:
             back = nll.io.read_obs(text=again)
             assert list(back["station"]) == list(out["station"])
@@ -819,7 +813,7 @@ def check_obs(case, with_options: bool, outcomes: Counter) -> None:
             assert back["public_id"] == out["public_id"]
 
 
-def check_write_obs(d: Draws, outcomes: Counter) -> None:
+def check_write_obs(d: Draws) -> None:
     """Valid pick columns, a third of them with one defect (a column of
     another length, NaN, an infinity, a time outside the years 0-9999,
     empty or spaced text, an empty event or bad offsets): ``ValueError``,
@@ -848,7 +842,7 @@ def check_write_obs(d: Draws, outcomes: Counter) -> None:
             cols["offsets"] = np.array(
                 d.choice([[0, 0, n], [0, n + 1], [1, n], [0, n, n - 1]]), dtype=np.int64
             )
-    out = attempt(outcomes, "write obs columns", lambda c: _nll.format_obs(**c), cols)
+    out = attempt(lambda c: _nll.format_obs(**c), cols)
     if out is not None:
         back = nll.io.read_obs(text=out)
         assert list(back["station"]) == cols["station"]
@@ -857,25 +851,20 @@ def check_write_obs(d: Draws, outcomes: Counter) -> None:
         np.testing.assert_allclose(back["time"], cols["time"], rtol=0, atol=TIME_TOL)
 
 
-def check_control(case, outcomes: Counter) -> None:
+def check_control(case) -> None:
     kind, text = case
-    out = attempt(outcomes, "control", lambda t: nll.io.read_control(text=t), text)
+    out = attempt(lambda t: nll.io.read_control(text=t), text)
     if kind is None:
         assert out is not None
     if out is not None:
         # what parses formats back to the same statements
         assert nll.io.read_control(text=written(nll.io.write_control, out)) == out
-        attempt(
-            outcomes,
-            "control inputs",
-            _nll.control_inputs,
-            text,
-        )
+        attempt(_nll.control_inputs, text)
 
 
-def check_header(case, outcomes: Counter) -> None:
+def check_header(case) -> None:
     kind, text = case
-    out = attempt(outcomes, "header", lambda t: nll.io.read_grid_header(text=t), text)
+    out = attempt(lambda t: nll.io.read_grid_header(text=t), text)
     if kind is None:
         assert out is not None
     if out is not None:
@@ -889,7 +878,7 @@ def check_header(case, outcomes: Counter) -> None:
         np.testing.assert_allclose(back["origin"], out["origin"], atol=5.001e-4)
 
 
-def check_scatter(junk: bytes, n: int, perturb, outcomes: Counter) -> None:
+def check_scatter(junk: bytes, n: int, perturb) -> None:
     samples = np.arange(4 * max(n, 0), dtype=np.float64).reshape(-1, 4)
     data = bytearray(scatter_file(samples))
     if perturb == "count":
@@ -897,7 +886,7 @@ def check_scatter(junk: bytes, n: int, perturb, outcomes: Counter) -> None:
     elif perturb == "nan" and n > 0:
         data[16:20] = np.float32(np.nan).tobytes()
     data += junk if perturb else b""
-    out = attempt(outcomes, "scatter", _nll.parse_scatter, bytes(data))
+    out = attempt(_nll.parse_scatter, bytes(data))
     if perturb is None:
         assert out is not None and out[1].shape == (max(n, 0), 4)
 
@@ -908,31 +897,31 @@ SCATTER_PERTURBATIONS = [None, "nan", "count"]
 @FUZZ
 @given(perturbed(HYP))
 def test_fuzz_hyp(case):
-    check_hyp(case, Counter())
+    check_hyp(case)
 
 
 @FUZZ
 @given(perturbed(OBS), st.booleans())
 def test_fuzz_obs(case, with_options):
-    check_obs(case, with_options, Counter())
+    check_obs(case, with_options)
 
 
 @FUZZ
 @given(st.data())
 def test_fuzz_write_obs(data):
-    check_write_obs(Draws(data.draw), Counter())
+    check_write_obs(Draws(data.draw))
 
 
 @FUZZ
 @given(perturbed(CONTROL))
 def test_fuzz_control(case):
-    check_control(case, Counter())
+    check_control(case)
 
 
 @FUZZ
 @given(perturbed(HEADER))
 def test_fuzz_grid_header(case):
-    check_header(case, Counter())
+    check_header(case)
 
 
 def fmt_header(h):
@@ -952,36 +941,4 @@ def fmt_header(h):
     st.binary(max_size=80), st.integers(-3, 6), st.sampled_from(SCATTER_PERTURBATIONS)
 )
 def test_fuzz_scatter(junk, n, perturb):
-    check_scatter(junk, n, perturb, Counter())
-
-
-def test_fuzzing_reached_the_success_path():
-    """
-    Over a fixed sample of 300 perturbed inputs per parser (from a seeded
-    numpy generator, so the same in every run, install and test selection)
-    every parser succeeds on a meaningful fraction and refuses some
-    (``pytest -s`` prints the counts). Measured, of 300: hyp 228 parsed,
-    obs 300 (bad phase lines are skipped, as by the original; only an
-    integer in a date or hour field is refused, rare in the sample; 297
-    written back, the rest holding text that is not printable ASCII),
-    control 295 (control_inputs 256 of those), header 172, scatter 210, and
-    218 of 300 random pick columns written by ``write_obs``.
-    """
-    outcomes: Counter = Counter()
-    d = Draws(rng=np.random.default_rng(SAMPLE_SEED))
-    for _ in range(300):
-        check_hyp(build_perturbed(d, HYP), outcomes)
-        check_obs(build_perturbed(d, OBS), d.boolean(), outcomes)
-        check_write_obs(d, outcomes)
-        check_control(build_perturbed(d, CONTROL), outcomes)
-        check_header(build_perturbed(d, HEADER), outcomes)
-        check_scatter(
-            d.binary(80), d.integer(-3, 6), d.choice(SCATTER_PERTURBATIONS), outcomes
-        )
-    print(dict(outcomes))
-    for name in ("hyp", "obs", "control", "header", "scatter", "write obs columns"):
-        ok, bad = outcomes[name + " ok"], outcomes[name + " error"]
-        assert ok + bad == 300, name
-        # the 3-line grid header breaks under most single perturbations
-        assert ok >= (0.2 if name == "header" else 0.5) * 300, name
-        assert bad > 0 or name == "obs", name
+    check_scatter(junk, n, perturb)

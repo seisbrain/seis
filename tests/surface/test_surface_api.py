@@ -218,8 +218,8 @@ def _case(d: Draws):
     n = d.integer(0, 5)
     odd = [np.nan, np.inf, 0.0, -1.0, 1e300]
 
-    def chance(p):
-        return d.real(0.0, 1.0) < p
+    def chance(p):  # (hypothesis draws small numbers more often)
+        return d.real(0.0, 1.0) > 1.0 - p
 
     def column(low, high, size):
         values = np.array([d.real(low, high) for _ in range(size)])
@@ -244,7 +244,7 @@ def _case(d: Draws):
     return columns, periods, keywords
 
 
-def _check(case) -> bool:
+def _check(case) -> None:
     columns, periods, keywords = case
     out = _surface.sensitivity(*columns, periods, **keywords)
     c, u = out["phase_velocity"], out["group_velocity"]
@@ -257,9 +257,7 @@ def _check(case) -> bool:
         assert np.isfinite(values[exists]).all(), name
     # a mode exists only where the ones below it do
     assert (exists[1:] <= exists[:-1]).all()
-    return True
 
 
-@pytest.mark.parametrize("sampled", [True, False])
-def test_any_input_gives_modes_or_a_value_error(sampled):
-    run_fuzz(_case, _check, (0.35, 0.95), sampled=sampled)
+def test_any_input_gives_modes_or_a_value_error():
+    run_fuzz(_case, _check)

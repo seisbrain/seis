@@ -101,23 +101,11 @@ def epicentral_m(lat1, lon1, lat2, lon2) -> float:
     return gps2dist_azimuth(lat1, lon1, lat2, lon2)[0]
 
 
-#: Characters of the random text of :meth:`Draws.text` with a generator.
-TEXT_CHARS = "abcXYZ019 .-+e*$#_/\t\né\x00"
-
-
 class Draws(shared.Draws):
-    """:class:`shared.Draws` with text and bytes."""
+    """:class:`shared.Draws` with text."""
 
     def text(self, max_size: int) -> str:
-        if self.draw is not None:
-            return self.draw(st.text(max_size=max_size))
-        n = self.integer(0, max_size)
-        return "".join(self.choice(TEXT_CHARS) for _ in range(n))
-
-    def binary(self, max_size: int) -> bytes:
-        if self.draw is not None:
-            return self.draw(st.binary(max_size=max_size))
-        return self.rng.bytes(self.integer(0, max_size))
+        return self.draw(st.text(max_size=max_size))
 
 
 def with_arrays(call, *args, **kwargs):

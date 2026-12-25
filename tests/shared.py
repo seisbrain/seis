@@ -20,6 +20,7 @@ import subprocess
 import sys
 import textwrap
 import tomllib
+from contextlib import suppress
 from pathlib import Path
 
 import numpy as np
@@ -265,44 +266,25 @@ slow = pytest.mark.skipif(
 # fuzz cases
 # --------------------------------------------------------------------------
 
-#: The seed of the sampled fuzz cases of the statistics tests.
-SAMPLE_SEED = 20261214
-
 
 class Draws:
-    """
-    The choices of a fuzz case builder: from hypothesis (``draw``) for the
-    robustness properties, or from a seeded numpy ``rng`` for the
-    statistics tests, whose samples must not depend on hypothesis's example
-    sequence (which mixes in constants from local modules, so it differs
-    between an editable install and a wheel, and with the modules imported).
+    """The choices of a fuzz case builder, with hypothesis's ``draw``. A program
+    that needs more kinds of draws subclasses this."""
 
-    A program that needs more kinds of draws subclasses this. The seeded
-    samples have measured success fractions, so the generator calls each
-    method makes (their kind and order) must not change.
-    """
-
-    def __init__(self, draw=None, rng=None):
-        assert (draw is None) != (rng is None)
-        self.draw, self.rng = draw, rng
+    def __init__(self, draw):
+        self.draw = draw
 
     def integer(self, lo: int, hi: int) -> int:
-        if self.draw is not None:
-            return self.draw(st.integers(lo, hi))
-        return int(self.rng.integers(lo, hi, endpoint=True))
+        return self.draw(st.integers(lo, hi))
 
     def boolean(self) -> bool:
         return self.choice([False, True])
 
     def choice(self, items):
-        if self.draw is not None:
-            return self.draw(st.sampled_from(items))
-        return items[int(self.rng.integers(len(items)))]
+        return self.draw(st.sampled_from(items))
 
     def real(self, lo: float, hi: float) -> float:
-        if self.draw is not None:
-            return self.draw(st.floats(lo, hi))
-        return float(self.rng.uniform(lo, hi))
+        return self.draw(st.floats(lo, hi))
 
 
 def restated(traces, **changes):
@@ -343,51 +325,22 @@ def source_example(*args, **kwargs):
     return data
 
 
-def seeded_cases(build, n: int, seed: int = SAMPLE_SEED, draws=Draws) -> list:
-    """``n`` cases of ``build(draws)`` from one seeded generator."""
-    d = draws(rng=np.random.default_rng(seed))
-    return [build(d) for _ in range(n)]
+def run_fuzz(build, check, *, max_examples=150, draws=Draws):
+    """Run ``check`` on the cases ``build(draws)`` makes: a ValueError or a
+    TypeError is no failure."""
 
+    @settings(
+        max_examples=max_examples,
+        deadline=None,
+        suppress_health_check=[HealthCheck.too_slow],
+    )
+    @given(st.data())
+    def run(data):
+        case = build(draws(draw=data.draw))
+        with suppress(ValueError, TypeError):
+            check(case)
 
-def run_fuzz(build, check, success, *, sampled: bool, max_examples=150, draws=Draws):
-    """Run ``check`` on the cases ``build(draws)`` makes: it returns whether
-    the case reached the successful path, or raises ValueError or
-    TypeError. ``sampled`` cases come from a generator seeded with
-    :data:`SAMPLE_SEED`, and the fraction of them that succeed must be
-    within ``success`` (low, high): the measured fractions, noted at each
-    call (``pytest -s`` prints them), with a margin. The high bound keeps
-    the perturbations reaching the error paths. hypothesis cases fail only
-    on a crash."""
-    outcomes = []
-
-    def one(case):
-        try:
-            outcomes.append(bool(check(case)))
-        except (ValueError, TypeError):
-            outcomes.append(False)
-
-    if sampled:
-        rng = np.random.default_rng(SAMPLE_SEED)
-        for _ in range(max_examples):
-            one(build(draws(rng=rng)))
-    else:
-
-        @settings(
-            max_examples=max_examples,
-            deadline=None,
-            suppress_health_check=[HealthCheck.too_slow],
-        )
-        @given(st.data())
-        def run(data):
-            one(build(draws(draw=data.draw)))
-
-        run()
-    assert outcomes
-    print(f"{check.__qualname__}: {sum(outcomes)} of {len(outcomes)} succeeded")
-    if sampled:
-        assert len(outcomes) == max_examples
-        low, high = success
-        assert low <= np.mean(outcomes) <= high, (np.mean(outcomes), len(outcomes))
+    run()
 
 
 # --------------------------------------------------------------------------

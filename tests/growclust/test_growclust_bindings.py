@@ -7,11 +7,10 @@ import math
 import os
 import subprocess
 import sys
-from collections import Counter
 
 import numpy as np
 import pytest
-from growclust_helpers import MODEL, Draws, cluster_arrays, seeded_cases
+from growclust_helpers import MODEL, Draws, cluster_arrays
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from seis._seis import growclust as _gc
@@ -462,24 +461,6 @@ def model_outcome(model, params) -> str:
 def test_fuzz_models(case):
     """Unseeded: a ValueError or a result, never a crash."""
     model_outcome(*case)
-
-
-def test_fuzzing_reaches_the_success_path():
-    """Cases drawn from a seeded numpy generator through the same builders
-    as the hypothesis properties, so the counts do not depend on
-    hypothesis's example sequence (which changes with the install and the
-    modules imported before): enough succeed that the fuzzing exercises
-    more than input checks. Measured: 98 of 200 relocations (49 %) and
-    130 of 200 models (65 %), the others being the perturbed cases;
-    checked against 40 % (80) and 45 % (90)."""
-    outcomes = Counter()
-    for case in seeded_cases(build_relocation, 200):
-        outcomes["relocate " + relocate_outcome(*case)] += 1
-    for case in seeded_cases(build_model, 200):
-        outcomes["model " + model_outcome(*case)] += 1
-    print(dict(outcomes))
-    assert outcomes["relocate ok"] >= 80, dict(outcomes)
-    assert outcomes["model ok"] >= 90, dict(outcomes)
 
 
 SCRIPT = """

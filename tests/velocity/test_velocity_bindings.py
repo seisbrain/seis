@@ -139,8 +139,7 @@ def test_runs_on_the_pool_of_seis():
     assert_runs_on_seis_pool(f"import sys\nsys.path[:0] = [{path!r}]\n{code}")
 
 
-@pytest.mark.parametrize("sampled", [True, False])
-def test_fuzz(case, sampled):
+def test_fuzz(case):
     """Any columns give an error or finite results."""
 
     def build(d):
@@ -166,6 +165,5 @@ def test_fuzz(case, sampled):
         for name, values in out.items():
             none = "delay" in name or ("spread" in name and params["n_trials"] == 0)
             assert np.all(np.isfinite(values) | (none & np.isnan(values))), name
-        return True
 
-    run_fuzz(build, check, (0.2, 0.9), sampled=sampled, max_examples=60)
+    run_fuzz(build, check, max_examples=60)

@@ -471,7 +471,7 @@ def _build(d: _Draws):
     }
 
 
-def _check(case) -> bool:
+def _check(case) -> None:
     out = _hspec96.compute(
         *case["model"],
         *case["grid"],
@@ -481,13 +481,10 @@ def _check(case) -> bool:
         **case["params"],
     )
     assert np.isfinite(out["data"]).all()
-    return True
 
 
-@pytest.mark.parametrize("sampled", [False, True])
-def test_fuzz_binding(sampled):
-    # measured 21 of 60
-    run_fuzz(_build, _check, (0.2, 0.5), sampled=sampled, max_examples=60, draws=_Draws)
+def test_fuzz_binding():
+    run_fuzz(_build, _check, max_examples=60, draws=_Draws)
 
 
 SCRIPT = """

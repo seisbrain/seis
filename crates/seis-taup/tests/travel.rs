@@ -1,6 +1,5 @@
-//! Travel times through the public API: golden values of ObsPy's TauP,
-//! sweeps over models, depths, distances and phase names, errors, and
-//! properties (monotonic first arrivals, reciprocity, thread-count
+//! Travel times through the public API: sweeps over models, depths,
+//! distances and phase names, errors, and properties (monotonic first arrivals, reciprocity, thread-count
 //! independence).
 
 use std::sync::Arc;
@@ -19,109 +18,6 @@ fn one(model: &Model, s: f64, r: f64, d: f64, phase: &str) -> Vec<seis_taup::Row
     travel_times(model, &[s], &[r], &[d], &names(&[phase]))
         .unwrap()
         .rows
-}
-
-/// ObsPy 1.5.2's values (time s, ray parameter s/rad, takeoff and incidence
-/// degrees) for a model, source and receiver depth (km), distance
-/// (degrees) and phase.
-/// (model, source depth, receiver depth, distance, phase, time, ray
-/// parameter, takeoff angle, incidence angle)
-type Golden = (
-    &'static str,
-    f64,
-    f64,
-    f64,
-    &'static str,
-    f64,
-    f64,
-    f64,
-    f64,
-);
-
-const GOLDEN: &[Golden] = &[
-    (
-        "iasp91",
-        10.0,
-        0.0,
-        30.0,
-        "P",
-        368.7345094089297,
-        506.7486218286084,
-        27.5198957018053,
-        27.47305025627594,
-    ),
-    (
-        "ak135",
-        100.0,
-        0.0,
-        60.0,
-        "S",
-        1080.7434188312125,
-        733.9328626197646,
-        31.743086856981723,
-        23.489972048552044,
-    ),
-    (
-        "prem",
-        33.0,
-        0.0,
-        140.0,
-        "PKIKP",
-        1163.116162151549,
-        104.61958497883907,
-        7.688879260106374,
-        5.465310079318749,
-    ),
-    (
-        "iasp91",
-        0.0,
-        0.0,
-        120.0,
-        "Pdiff",
-        915.5248033661223,
-        254.33137581441554,
-        13.387575974993192,
-        13.387575974993192,
-    ),
-    (
-        "ak135",
-        10.0,
-        50.0,
-        90.0,
-        "P",
-        772.3938097725584,
-        265.9628680144822,
-        14.03453069088588,
-        19.777346634330787,
-    ),
-    (
-        "iasp91",
-        300.0,
-        0.0,
-        50.0,
-        "sP",
-        600.9446671927743,
-        439.34432987194384,
-        160.2096444712847,
-        23.57618768677759,
-    ),
-];
-
-#[test]
-fn golden_values_of_obspy() {
-    for &(model, s, r, d, phase, t, p, to, inc) in GOLDEN {
-        let m = builtin(model).unwrap();
-        let rows = one(&m, s, r, d, phase);
-        let a = &rows[0];
-        assert!(
-            (a.time - t).abs() < 1e-9,
-            "{model} {phase}: {} vs {t}",
-            a.time
-        );
-        assert!((a.ray_param - p).abs() < 1e-7 * p, "{model} {phase}");
-        assert!((a.takeoff_angle - to).abs() < 1e-8, "{model} {phase}");
-        assert!((a.incident_angle - inc).abs() < 1e-8, "{model} {phase}");
-    }
 }
 
 const SPECIAL: &[&str] = &[

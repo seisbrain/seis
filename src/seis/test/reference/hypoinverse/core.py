@@ -297,7 +297,7 @@ def locate(
     from_catalog = start_from == "catalog"
     if from_catalog and trial_depth is None:
         p_model = _catalog.crust_model(velocity_model, "P")
-        _catalog.trial_model_depths(inputs, p_model)
+        _catalog.trial_model_depths(inputs, p_model, legacy=True)
     # Hypoinverse honours fix codes only with terminator trials, and takes
     # the header time as a trial origin time.
     trials_on_terminator = fix_depth or not from_catalog

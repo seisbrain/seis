@@ -13,6 +13,7 @@ import seis.source.hash
 from seis import core, examples, source
 from seis.core import grid as G
 from seis.core import to_tables
+from seis.pick import polarity
 
 
 def test_names():
@@ -168,6 +169,15 @@ def test_source_waveforms_are_a_patch_per_record():
             assert abs(time[horizontal.argmax()] - s) < np.timedelta64(300, "ms")
             before = horizontal[time < s - np.timedelta64(100, "ms")]
             assert before.max() < 0.1 * horizontal.max()
+
+
+def test_the_polarities_of_a_source_are_those_of_its_records():
+    data = examples.make_source()
+    given = data.catalog.picks["polarity"]
+    found = polarity(data.waveforms, data.catalog, overwrite=True).picks["polarity"]
+    known = found.isin(["positive", "negative"])
+    assert known.sum() > 8
+    assert found[known].equals(given[known])
 
 
 def test_dvv_correlations_are_a_day_apart():

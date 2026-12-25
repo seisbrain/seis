@@ -315,7 +315,8 @@ def make_source(
     Make events with velocity records of Brune P and S pulses of known
     moment, corner frequency and t*.
 
-    The catalog, stations and model are `make_synthetic()`'s.
+    The catalog, stations and model are `make_synthetic()`'s, but every P wave
+    is up.
     Every station has a patch of HHZ, HHN and HHE (m/s) from 20 s before to
     60 s after each origin: a P pulse on HHZ at the P pick and an S pulse
     split equally between HHN and HHE at the S pick, scaled for 1/r
@@ -408,7 +409,10 @@ def make_source(
         )
     channels = ds.inventory.channels.assign(sampling_rate=sampling_rate)
     inventory = Inventory.from_table(channels)
-    return SourceExample(ds.catalog, inventory, ds.model, Spool(patches), truth)
+    table = ds.catalog.picks
+    up = table["polarity"].mask(table["phase_hint"] == "P", "positive")
+    catalog = ds.catalog.replace(picks=table.assign(polarity=up))
+    return SourceExample(catalog, inventory, ds.model, Spool(patches), truth)
 
 
 def _coda(t, freqs, amplitudes, phases, decay):

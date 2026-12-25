@@ -379,7 +379,6 @@ reference:
       desc: Octree space-time association, based on PyOcto.
       contents:
         - associate.octo.associate
-        - associate.octo.station_tables
         - associate.octo.SETTINGS
         - associate.octo.legacy.associate
         - associate.octo.compat.OctoAssociator

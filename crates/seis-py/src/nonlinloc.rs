@@ -23,7 +23,7 @@ use seis_nonlinloc::angles::AngleValues;
 use seis_nonlinloc::control::{Control, Statement, Value};
 use seis_nonlinloc::grid::GridValues;
 use seis_nonlinloc::hyp::{HypEvent, PHASE_VALUES, parse_hyp as rs_parse_hyp};
-use seis_nonlinloc::locate::{MAX_ARRIVALS, MAX_EVENTS, SearchInfo};
+use seis_nonlinloc::locate::{MAX_ARRIVALS, MAX_EVENTS};
 use seis_nonlinloc::{
     Arrival, Events, Gaussian2, GridGeometry, Layer, LocateConfig, Locations, Method,
     ModelGridType, NllError, ObsOptions, OctTreeParams, PhaseIds, Picks, Projection, Search,
@@ -41,7 +41,7 @@ use crate::common::proj::PyProjection;
 use crate::common::settings::{Setting, Settings, apply, dump, expected};
 use crate::common::units::{Metres, km, m, to_m};
 use crate::common::{
-    Addresses, Built, Columns, MAX_ROWS, Strings, Text, Unlocked, columns, detach, detach_serial,
+    Addresses, Built, Columns, MAX_ROWS, Strings, Unlocked, columns, detach, detach_serial,
     functions, limit, same_len, settings, value_error, view,
 };
 
@@ -715,12 +715,8 @@ fn locate<'py>(
     })?
     .map_err(value_error)?;
     // serial: the GIL is released without seis's pool
-    let (out, search_info) = detach_serial(py, |u| {
-        let o = to_metres(Locations::from_events(&result, legacy), legacy);
-        let search: Vec<String> = o.search.iter().map(SearchInfo::text).collect();
-        (o, u.text(&search))
-    });
-    let d = columns(py, out, search_info)?;
+    let out = detach(py, || to_metres(Locations::from_events(&result, legacy)))?;
+    let d = columns(py, out)?;
     addresses.attach(&d)?;
     Ok(d)
 }
@@ -735,40 +731,14 @@ fn columns_to_m(a: &mut Array2<f64>, c: std::ops::Range<usize>) {
 }
 
 /// The crate's results (km) in metres: coordinates, distances and axis
-/// lengths in m, covariances in m², the search's smallest cell in m and its
-/// volumes (the integral and the scatter volume) in m³, and ``prob_max``, the
-/// pdf normalized to unit integral, per m³; with `legacy` it is NLLoc's
-/// unnormalized ``Pmax`` (a likelihood without a volume) and stays as it is.
-fn to_metres(mut o: Locations, legacy: bool) -> Locations {
+/// lengths in m, covariances in m².
+fn to_metres(mut o: Locations) -> Locations {
     o.hypocenter.mapv_inplace(m);
     o.expectation.mapv_inplace(m);
     o.covariance.mapv_inplace(|v| m(m(v)));
-    for c in [2, 5, 8] {
-        columns_to_m(&mut o.ellipsoid, c..c + 1);
-    }
     columns_to_m(&mut o.ellipse, 1..3);
     columns_to_m(&mut o.confidence_ellipsoid, 0..3);
-    o.arrival_station.mapv_inplace(m);
     columns_to_m(&mut o.scatter, 0..3);
-    if !legacy {
-        for p in &mut o.prob_max {
-            *p /= m(m(m(1.0)));
-        }
-    }
-    for s in &mut o.search {
-        if let SearchInfo::OctTree {
-            smallest,
-            integral,
-            scatter_volume,
-            ..
-        } = s
-        {
-            to_m(smallest);
-            for v in scatter_volume.iter_mut().chain([integral]) {
-                *v = m(m(m(*v)));
-            }
-        }
-    }
     for v in [
         &mut o.min_distance,
         &mut o.max_distance,
@@ -780,24 +750,22 @@ fn to_metres(mut o: Locations, legacy: bool) -> Locations {
     o
 }
 
-/// The result columns, moved into numpy without a copy, with the
-/// ``search_info`` text of `o`'s searches, built without the GIL.
-fn columns(py: Python<'_>, o: Locations, search_info: Text) -> PyResult<Bound<'_, PyDict>> {
+/// The result columns, moved into numpy without a copy.
+fn columns(py: Python<'_>, o: Locations) -> PyResult<Bound<'_, PyDict>> {
     let out = columns!(py, o;
-        status, reason, failure_index, array hypocenter, origin_time, origin_time_uncertainty,
+        status, reason, array hypocenter, origin_time, origin_time_uncertainty,
         latitude, longitude,
-        prob_max, misfit, misfit_max, rms, "used_phase_count" => n_phases,
+        rms, "used_phase_count" => n_phases,
         "azimuthal_gap" => gap, "secondary_azimuthal_gap" => gap_secondary,
         associated_phase_count, used_station_count, "minimum_distance" => min_distance,
         "maximum_distance" => max_distance, median_distance, vp_vs, vp_vs_pairs,
-        array expectation, array expectation_latlon, array covariance, array ellipsoid,
+        array expectation, array covariance,
         array ellipse, array confidence_ellipsoid, arrival_event, arrival_pick,
         arrival_ignored, arrival_travel_time, arrival_residual, arrival_weight,
-        array "arrival_station_xyz" => arrival_station, arrival_distance, arrival_azimuth,
-        arrival_ray_azimuth, "arrival_takeoff_angle" => arrival_ray_dip, arrival_ray_quality,
-        "arrival_travel_time_error" => arrival_tt_error, arrival_delay, dropped_event,
+        arrival_distance, arrival_azimuth,
+        arrival_ray_azimuth, "arrival_takeoff_angle" => arrival_ray_dip,
+        "arrival_travel_time_error" => arrival_tt_error, arrival_delay,
         dropped_pick, dropped_reason, scatter_event, array scatter,
-        text "search_info" = search_info,
     );
     Ok(out.into_dict())
 }

@@ -308,7 +308,6 @@ def test_invalid_pick_fails_only_its_event(grids, picks):
     out = locate_arrays(**{**picks, "time": time}, grids=grids, search_grid=SEARCH)
     assert [_nll.STATUS[s] for s in out["status"]] == ["located", "invalid", "located"]
     assert _nll.REASONS[out["reason"][1]] == "invalid_pick"
-    assert out["failure_index"].tolist() == [-1, n0 + 2, -1]
     assert np.isnan(out["hypocenter"][1]).all()
 
 
@@ -332,7 +331,6 @@ def test_dropped_picks_are_counted(grids, picks):
         )
     )
     assert dropped == [(0, "no_grid"), (1, "dollar_phase")]
-    assert out["dropped_event"].tolist() == [0, 0]
 
 
 def test_grid2time_to_files(tmp_path):
@@ -794,7 +792,6 @@ out = locate_arrays(
     **p, grids=grids, keep_scatter=True, num_scatter=20,
     init_num_cells=(4, 4, 2), min_node_size=100.0, max_num_nodes=400,
 )
-out["search_info"] = out["search_info"].to_pylist()
 times = [g.data for g in grids.select(grid_type="TIME")]
 angles = [g.data for g in grids.select(grid_type="ANGLE")]
 sys.stdout.buffer.write(pickle.dumps((out, times, angles)))

@@ -1128,26 +1128,22 @@ fn columns() {
     bad[1].second = f64::NAN;
     let mut cfg = config(oct(), Method::EdtOtWt);
     cfg.keep_scatter = true;
-    cfg.keep_pdf = true;
     let ev = run_events(&[ok.clone(), vec![], bad], g, &cfg, None).unwrap();
     let c = Locations::from_events(&ev, false);
     assert_eq!(c.status, vec![0, 2, 3]);
     assert_eq!(c.reason, vec![0, 1, 10]);
-    assert_eq!(c.failure_index, vec![-1, -1, 11]);
+    assert_eq!(ev[2].failure_index, Some(11));
     assert_eq!(c.hypocenter.dim(), (3, 3));
     assert_eq!(c.covariance.dim(), (3, 3, 3));
     assert!(c.hypocenter[[1, 0]].is_nan());
     assert_eq!(c.arrival_event.len(), 10);
     assert!(c.arrival_pick.iter().all(|&p| p < 10));
-    assert_eq!(c.arrival_station.dim(), (10, 3));
     assert_eq!(c.scatter.nrows(), ev[0].scatter.len());
-    assert_eq!(c.pdf.nrows(), ev[0].pdf.len());
     assert!(c.scatter_event.iter().all(|&e| e == 0));
     assert!(c.confidence_ellipsoid[[0, 0]] > 0.0);
     assert!(c.confidence_ellipsoid[[1, 0]].is_nan());
-    assert!(c.search[0].text().starts_with("OCTREE nInitial 108"));
-    assert_eq!(c.search[1], SearchInfo::None);
-    assert_eq!(c.ellipsoid.dim(), (3, 9));
+    assert!(ev[0].search.text().starts_with("OCTREE nInitial 108"));
+    assert_eq!(ev[1].search, SearchInfo::None);
     assert_eq!(c.ellipse.dim(), (3, 3));
 }
 

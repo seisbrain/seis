@@ -673,10 +673,9 @@ def test_grids_of_some_stations_are_those_of_all(synthetic, mode):
     assert np.sum(res["used_phase_count"]) == sum(len(e.picks) for e in cat) > 0
 
 
-def test_scatter_count_and_prob_max():
+def test_scatter_count():
     """As in NLLoc, each cell's share of ``num_scatter`` is rounded at random:
-    at most ``num_scatter`` samples, and about as many. The largest probability
-    is that of the normalized pdf, and with ``legacy`` NLLoc's, which is not."""
+    at most ``num_scatter`` samples, and about as many."""
     grids = small_grids()
     hypos = [
         (2000.0, -1500.0, 6000.0),
@@ -689,9 +688,6 @@ def test_scatter_count_and_prob_max():
         out = locate_arrays(**arrays, method=method, **kw)
         counts = np.bincount(out["scatter_event"], minlength=3)
         assert np.all(counts > 940) and np.all(counts <= 1000), counts
-        legacy = locate_arrays(**arrays, method=method, legacy=True, **kw)
-        np.testing.assert_array_equal(legacy["hypocenter"], out["hypocenter"])
-        assert np.all(legacy["prob_max"] > 1e6 * out["prob_max"])
 
 
 def test_search_grid_above_the_travel_time_grids():

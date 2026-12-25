@@ -25,11 +25,8 @@ grid's for depth and time). Measured ratios (the best cell's last):
 | 0.02-0.08 Hz, 2 Hz | ``"noise"``, one window | 1.64-1.89 | 1.61 |
 | 0.02-0.08 Hz, 2 Hz | ``"noise"``, four windows | 0.98-1.44 | 1.32 |
 | 0.02-0.08 Hz, 2 Hz | ``"toeplitz"``, ``"nonstationary"`` | 1.73-2.01 | 2.07 |
-| white | ``"exponential"`` (ISOLA 2024's, 100 samples) | 2.03-3.40 | 3.60 |
-| 0.02-0.08 Hz | ``"exponential"`` | 6.60-11.82 | 11.85 |
 | 0.02-0.08 Hz, velocity | ``"noise"``, four windows | 1.10-1.33 | 1.12 |
 | 0.02-0.08 Hz, velocity | ``"toeplitz"`` | 1.46-1.95 | 1.46 |
-| 0.02-0.08 Hz, velocity | ``"exponential"`` | 5.52-19.01 | 19.05 |
 | rising | ``"nonstationary"``, 41-sample window | 1.00-1.22 | 1.23 |
 | rising | ``"toeplitz"`` (stationary) | 0.78-0.96 | 0.98 |
 
@@ -45,10 +42,8 @@ The window is 160 samples of displacement records, at 1 Hz, in full
 mode, unless said otherwise; velocity records are integrated inside, so
 their white noise is red in displacement. What sets the band-passed bias
 is a tenth of the noise record against the correlation length, about
-rate / bandwidth samples: 17 at 1 Hz, 33 at 2 Hz. ``"exponential"``
-(ISOLA 2024's type 2, kept as defined) weighs the fit but understates the
-errors several-fold. "Rising" noise's standard deviation goes from a
-tenth to twice ``SIGMA`` over the window.
+rate / bandwidth samples: 17 at 1 Hz, 33 at 2 Hz. "Rising" noise's
+standard deviation goes from a tenth to twice ``SIGMA`` over the window.
 
 The tolerances hold the sampling error of 150 realizations (about 6 %)
 and those biases. They would not see errors 10 % too large; the exact
@@ -219,22 +214,6 @@ def test_band_passed_errors(rate, covariance, noise_windows, motion, low, high):
     velocity is red in displacement)."""
     band = dict(freqmin=0.02, freqmax=0.08, motion=motion)
     within(error_ratios(rate, covariance, noise_windows, **band), low, high, high)
-
-
-@pytest.mark.parametrize(
-    ("kw", "low", "high", "best_cell"),
-    [
-        ({}, 1.9, 3.7, 3.7),
-        ({"freqmin": 0.02, "freqmax": 0.08}, 6.0, 12.5, 12.5),
-        ({"freqmin": 0.02, "freqmax": 0.08, "motion": "velocity"}, 5.0, 20.0, 20.0),
-    ],
-)
-def test_exponential_understates_the_errors(kw, low, high, best_cell):
-    """ISOLA 2024's ``"exponential"`` at its default correlation (100
-    samples), kept as defined: 2 to 3.6 times too small for white noise,
-    7 to 12 times at 0.02-0.08 Hz, and up to 19 times (the centroid's
-    depth and time) on velocity records in that band."""
-    within(error_ratios(1.0, "exponential", **kw), low, high, best_cell)
 
 
 @pytest.mark.parametrize("rate", [1.0, 10.0])

@@ -849,10 +849,7 @@ mod tests {
             [
                 Operator::Dense(dense.clone()),
                 Operator::Identity,
-                Operator::Exponential {
-                    variance: 1.0,
-                    rho: 0.7,
-                },
+                Operator::Dense(dense.clone()),
             ],
             [
                 Operator::Identity,

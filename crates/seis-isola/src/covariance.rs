@@ -1,15 +1,11 @@
 //! Data covariance matrices `Cd`, one per station and component (ISOLA
 //! 2024's block-diagonal matrices; Zahradník & Sokos, 2025, Text S1), and
 //! the products with `Cd^-1` the inversion needs. `Cd^-1` is never
-//! formed: the exponential matrix has a tridiagonal inverse, the others
-//! are factored by Cholesky. The Gram matrices of shifted seismograms in
+//! formed: the matrices are factored by Cholesky. The Gram matrices of shifted seismograms in
 //! a Toeplitz metric follow from shift to shift in `O(n)` by the
 //! Gohberg–Semencul structure of its inverse, not `O(n^2)` each.
 //!
-//! * `Exponential` (ISOLA type 2): `Cd_ij = s^2 exp(-|i - j| / L)` with
-//!   `s^2` the variance of the residual (mean removed, divided by n) and
-//!   `L` the correlation length in samples.
-//! * `Toeplitz` (type 3): `Cd_ij = c(|i - j|) + e delta_ij` with `c` the
+//! * `Toeplitz` (ISOLA type 3): `Cd_ij = c(|i - j|) + e delta_ij` with `c` the
 //!   biased autocovariance of the residual (mean removed, divided by n).
 //! * `Nonstationary` (type 4): the residual divided by its moving
 //!   standard deviation `s_i` (a centred window, shortened at the ends,
@@ -34,9 +30,7 @@
 //! (`tests/isola/test_isola_calibration.py`).
 //!
 //! `e` is the regularization times the largest variance of the station's
-//! three components (ISOLA's `max / 100`). The exponential matrix is
-//! positive definite for any `L > 0` and, as in ISOLA 2024
-//! (`prep_COMPVAR.m`), is not regularized.
+//! three components (ISOLA's `max / 100`).
 
 use rayon::prelude::*;
 
@@ -54,8 +48,6 @@ pub const MAX_COVARIANCE_BYTES: usize = 4 << 30;
 pub enum Kind {
     /// A constant variance (ISOLA type 1).
     None,
-    /// Exponentially correlated residuals (type 2).
-    Exponential,
     /// Stationary residual autocovariance (type 3).
     Toeplitz,
     /// Non-stationary residual autocovariance (type 4).
@@ -68,10 +60,7 @@ impl Kind {
     /// Whether `Cd` comes from the residual of an earlier inversion.
     #[must_use]
     pub fn from_residual(self) -> bool {
-        matches!(
-            self,
-            Self::Exponential | Self::Toeplitz | Self::Nonstationary
-        )
+        matches!(self, Self::Toeplitz | Self::Nonstationary)
     }
 }
 
@@ -162,13 +151,6 @@ impl Cholesky {
 pub enum Operator {
     /// The identity (ISOLA type 1 and unused components).
     Identity,
-    /// `var * rho^|i - j|`.
-    Exponential {
-        /// The variance.
-        variance: f64,
-        /// The correlation of neighbouring samples.
-        rho: f64,
-    },
     /// A factored matrix.
     Dense(Cholesky),
     /// A factored symmetric Toeplitz matrix and the first column of its
@@ -182,25 +164,6 @@ impl Operator {
     pub fn solve(&self, v: &[f64]) -> Vec<f64> {
         match self {
             Self::Identity => v.to_vec(),
-            Self::Exponential { variance, rho } => {
-                // the inverse of an AR(1) covariance is tridiagonal
-                let n = v.len();
-                let scale = 1.0 / (variance * (1.0 - rho * rho));
-                let mid = 1.0 + rho * rho;
-                (0..n)
-                    .map(|i| {
-                        let d = if i == 0 || i == n - 1 { 1.0 } else { mid };
-                        let mut s = d * v[i];
-                        if i > 0 {
-                            s -= rho * v[i - 1];
-                        }
-                        if i + 1 < n {
-                            s -= rho * v[i + 1];
-                        }
-                        s * scale
-                    })
-                    .collect()
-            }
             Self::Dense(c) | Self::Toeplitz(c, _) => {
                 let mut x = v.to_vec();
                 c.forward(&mut x);
@@ -240,11 +203,10 @@ impl Operator {
     pub fn add_gram(&self, g: &[&[f64]; 6], out: &mut [f64; 36]) {
         match self {
             Self::Dense(c) | Self::Toeplitz(c, _) => add_factored_gram(c, g, out),
-            _ => {
-                let w: Vec<Vec<f64>> = g.iter().map(|gk| self.solve(gk)).collect();
+            Self::Identity => {
                 for k in 0..6 {
                     for l in k..6 {
-                        let s = dot(g[k], &w[l]);
+                        let s = dot(g[k], g[l]);
                         out[k * 6 + l] += s;
                         if l != k {
                             out[l * 6 + k] += s;
@@ -404,8 +366,6 @@ pub fn dot(x: &[f64], y: &[f64]) -> f64 {
 pub struct Settings {
     /// The kind.
     pub kind: Kind,
-    /// Correlation length of `Exponential` (samples).
-    pub correlation_samples: f64,
     /// Moving window of `Nonstationary` (samples).
     pub window_samples: usize,
     /// `e` as a fraction of the station's largest variance.
@@ -462,7 +422,6 @@ pub fn moving_std(x: &[f64], k: usize) -> Vec<f64> {
 /// A covariance function of one component before regularization:
 /// `cd(i, j)` for `j <= i` and its largest variance.
 enum Shape {
-    Exponential(f64),
     Toeplitz(Vec<f64>),
     Scaled(Vec<f64>, Vec<f64>),
 }
@@ -470,7 +429,6 @@ enum Shape {
 impl Shape {
     fn max_variance(&self) -> f64 {
         match self {
-            Self::Exponential(v) => *v,
             Self::Toeplitz(c) => c[0],
             Self::Scaled(c, s) => s.iter().fold(0.0f64, |m, v| m.max(c[0] * v * v)),
         }
@@ -490,7 +448,6 @@ fn bartlett(mut c: Vec<f64>, m: usize) -> Vec<f64> {
 fn shape(kind: Kind, x: &[f64], n: usize, window: usize, taper: bool) -> Shape {
     let lags = |c: Vec<f64>, m: usize| if taper { bartlett(c, m) } else { c };
     match kind {
-        Kind::Exponential => Shape::Exponential(autocovariance(x, 1)[0]),
         Kind::Nonstationary => {
             let mut s = moving_std(x, window);
             let top = s.iter().fold(0.0f64, |m, v| m.max(*v));
@@ -527,11 +484,10 @@ pub fn station(
             "a covariance needs one or more samples and a moving window of one or more".into(),
         ));
     }
-    let (corr, reg) = (settings.correlation_samples, settings.regularization);
-    if !(corr.is_finite() && corr > 0.0 && reg.is_finite() && reg >= 0.0) {
+    let reg = settings.regularization;
+    if !(reg.is_finite() && reg >= 0.0) {
         return Err(IsolaError::Covariance(format!(
-            "a covariance needs a positive finite correlation length and a non-negative \
-             finite regularization, not {corr} and {reg}"
+            "a covariance needs a non-negative finite regularization, not {reg}"
         )));
     }
     for c in (0..3).filter(|&c| used[c]) {
@@ -564,26 +520,11 @@ pub fn station(
             "a station's residual (or noise) is zero: its covariance cannot be estimated".into(),
         ));
     }
-    let eps = settings.regularization * top;
+    let eps = reg * top;
     let mut out = [Operator::Identity, Operator::Identity, Operator::Identity];
     for (c, s) in shapes.into_iter().enumerate() {
         let Some(s) = s else { continue };
         out[c] = match s {
-            Shape::Exponential(variance) => {
-                if variance.is_nan() || variance <= 0.0 {
-                    return Err(IsolaError::Covariance(
-                        "a component's residual is constant: its variance is zero".into(),
-                    ));
-                }
-                let rho = (-1.0 / corr).exp();
-                if rho >= 1.0 {
-                    return Err(IsolaError::Covariance(format!(
-                        "a correlation length of {corr} samples makes neighbouring samples \
-                         correlate to 1 in double precision: the covariance is singular"
-                    )));
-                }
-                Operator::Exponential { variance, rho }
-            }
             Shape::Toeplitz(cf) => {
                 let c = factor(n, |i, j| cf[i - j], eps)?;
                 let mut first = vec![0.0; n];
@@ -616,12 +557,11 @@ pub fn stations(
     used: &[[bool; 3]],
     n: usize,
 ) -> Result<Vec<[Operator; 3]>> {
-    let dense = !matches!(settings.kind, Kind::None | Kind::Exponential);
     let count: usize = used.iter().flatten().filter(|u| **u).count();
     let bytes = count
         .saturating_mul(row(n))
         .saturating_mul(std::mem::size_of::<f64>());
-    if dense && bytes > MAX_COVARIANCE_BYTES {
+    if settings.kind != Kind::None && bytes > MAX_COVARIANCE_BYTES {
         return Err(IsolaError::TooLarge(format!(
             "the covariance matrices of {count} components of {n} samples need {bytes} bytes, \
              more than {MAX_COVARIANCE_BYTES}; use fewer samples or components"
@@ -808,19 +748,6 @@ mod tests {
     }
 
     #[test]
-    fn exponential_inverse_is_tridiagonal() {
-        let (n, var, rho) = (9, 2.5, 0.6f64);
-        let a = dense(n, |i, j| var * rho.powi((i - j) as i32));
-        let op = Operator::Exponential { variance: var, rho };
-        let v: Vec<f64> = (0..n).map(|i| (i as f64 * 0.7).cos()).collect();
-        let x = op.solve(&v);
-        for (p, q) in matvec(&a, &x).iter().zip(&v) {
-            assert_abs_diff_eq!(p, q, epsilon = 1e-12);
-        }
-        assert_abs_diff_eq!(op.quadratic(&v), dot(&v, &x), epsilon = 1e-12);
-    }
-
-    #[test]
     fn grams_agree() {
         let n = 12;
         let g: Vec<Vec<f64>> = (0..6)
@@ -834,13 +761,8 @@ mod tests {
         let f = |i: usize, j: usize| 0.5f64.powi((i - j) as i32) * 3.0;
         let ops = [
             Operator::Identity,
-            Operator::Exponential {
-                variance: 3.0,
-                rho: 0.5,
-            },
             Operator::Dense(Cholesky::new(n, f).unwrap()),
         ];
-        let mut grams = Vec::new();
         for op in &ops {
             let mut r = [0.0; 36];
             op.add_gram(&gs, &mut r);
@@ -853,11 +775,6 @@ mod tests {
                     );
                 }
             }
-            grams.push(r);
-        }
-        // the exponential and its dense factor give one Gram
-        for (x, y) in grams[1].iter().zip(&grams[2]) {
-            assert_abs_diff_eq!(x, y, epsilon = 1e-9);
         }
     }
 
@@ -882,7 +799,6 @@ mod tests {
     fn settings(kind: Kind) -> Settings {
         Settings {
             kind,
-            correlation_samples: 3.0,
             window_samples: 5,
             regularization: 0.01,
             taper: true,
@@ -896,12 +812,7 @@ mod tests {
             .map(|i| (i as f64 * 0.9).sin() * (1.0 + i as f64))
             .collect();
         let zero = vec![0.0; n];
-        for kind in [
-            Kind::Exponential,
-            Kind::Toeplitz,
-            Kind::Nonstationary,
-            Kind::Noise,
-        ] {
+        for kind in [Kind::Toeplitz, Kind::Nonstationary, Kind::Noise] {
             let ops = station(&settings(kind), [&r, &r, &zero], [true, true, false], n).unwrap();
             assert_eq!(ops[2], Operator::Identity);
             assert_ne!(ops[0], Operator::Identity);
@@ -963,9 +874,6 @@ mod tests {
             station(&s, [&zero, &zero, &zero], [true; 3], n),
             Err(IsolaError::Covariance(_))
         ));
-        // one constant component of an exponential station
-        let ones = vec![1.0; n];
-        assert!(station(&settings(Kind::Exponential), [&r, &ones, &r], [true; 3], n).is_err());
         // a singular matrix without regularization
         assert!(matches!(
             factor(2, |_, _| 1.0, 0.0),
@@ -973,6 +881,7 @@ mod tests {
         ));
         assert!(factor(2, |_, _| 1.0, 0.1).is_ok());
         // a flat nonstationary residual
+        let ones = vec![1.0; n];
         let ns = settings(Kind::Nonstationary);
         assert!(station(&ns, [&ones, &ones, &ones], [true; 3], n).is_err());
         // dimensions: no samples, no window, a residual of another length,
@@ -991,24 +900,11 @@ mod tests {
         assert!(e.to_string().contains("one or more"), "{e}");
         // an unused component may be anything
         assert!(station(&s, [&r, &empty, &r], [true, false, true], n).is_ok());
-        // a correlation length or regularization out of range
-        for (corr, reg) in [
-            (f64::NAN, 0.01),
-            (0.0, 0.01),
-            (f64::INFINITY, 0.01),
-            (3.0, -1.0),
-        ] {
-            let mut bad = settings(Kind::Exponential);
-            bad.correlation_samples = corr;
-            bad.regularization = reg;
-            let e = station(&bad, [&r, &r, &r], [true; 3], n).unwrap_err();
-            assert!(e.to_string().contains("correlation length"), "{e}");
-        }
-        // so long a correlation that rho rounds to 1
-        let mut long = settings(Kind::Exponential);
-        long.correlation_samples = 1e17;
-        let e = station(&long, [&r, &r, &r], [true; 3], n).unwrap_err();
-        assert!(e.to_string().contains("singular"), "{e}");
+        // a regularization out of range
+        let mut bad = s;
+        bad.regularization = -1.0;
+        let e = station(&bad, [&r, &r, &r], [true; 3], n).unwrap_err();
+        assert!(e.to_string().contains("non-negative"), "{e}");
     }
 
     #[test]

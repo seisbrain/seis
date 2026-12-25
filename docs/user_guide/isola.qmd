@@ -151,7 +151,7 @@ They are the lowest of five bands that found 11 of 12 mechanisms to 12° or bett
 | `magnitudes` | A preferred row: `magnitude`, of type `Mw`, and `magnitude_uncertainty` |
 
 - **Moment tensor:** `mt.tensor.m_rr`, `m_tt`, `m_pp`, `m_rt`, `m_rp`, `m_tp` (N·m; [Conventions](../about/conventions.qmd)) with `mt.tensor.m_rr_errors.uncertainty` and so on, `mt.scalar_moment`, the shares `mt.double_couple`, `mt.clvd` and `mt.iso`, and `mt.variance_reduction` (%).
-- **Fit:** the comment has the variance reduction of all stations together (100 % is a perfect fit), the condition number and the three stations that fit worst. A `PoorFitWarning` names events with a condition number above 10 or a variance reduction, of all stations together, below 50 %. A single bad station seldom gives one, unless its records are [too large](#judge).
+- **Fit:** the comment has the variance reduction of all stations together (100 % is a perfect fit), the condition number and the three stations that fit worst. A condition number above 10 or a variance reduction below 50 % is a reason to look closer, but right solutions have them too.
 - **Uncertainties** need a measure of the noise: the defaults have none ([Describe the noise](#noise)). They are standard deviations over the trial sources, times and tensors that fit the records, given that noise. Those of depth and time are at least the step of the search over √12, 289 m for steps of 1 km, so they are not 0 with perfect records.
 - **None**, in tables NaN, where there is no measure of it: without one of the noise, in the modes `"double_couple"` and `"fixed"`, and of a depth or time of which one value has a solution.
 - Events without a tensor are in an `EventSkippedWarning` with the reason, and stay as they were ([Warnings](basics.qmd#warnings)). Where the band or the seismograms of the store suit none of the events, there is an error.
@@ -177,7 +177,7 @@ A model that is too slow puts the event too deep. With one 10 % too slow the bes
 - **Repeat the inversion with other models**, 5 to 10 % slower and faster, and take the spread as the uncertainty, and the model that fits best as the result. The event of the first example is explained to 99 % by a model 5 % too fast as well. The stated uncertainties are of the noise alone: with `"noise"` and a model 5 % off, the errors of Mw were 24 times the stated ones and those of depth and time 7 times, and with a model 10 % off 38 and 12 to 13 times.
 - **A part that is no double couple** means nothing until other models give it too.
 - **A station whose fit is below 0, where that of all together is good, contradicts the solution** (in an event lost in noise many are): look at its components, leave it out by `station_settings` and see whether the mechanism moves. With the vertical of one station reversed, or its north and east exchanged, that station was the worst in 3 of 4 events and below 0 in 4 of 10; another one was below 0 in 3 of 100. A station well below the others, such as 60 % where they have more than 90 %, may have a dead channel: look at its records.
-- **A station whose records are too large** pulls the solution to itself, so that the others fit badly. With a gain 10 times too high it was the worst in only 1 of 10 events, and a good station was below 0 in 3 of 4; Mw was 0.2 and the mechanism 15° off, with a `PoorFitWarning` in 8 of 10. A gain twice too high put Mw 0.05 off without a warning. Leave out one station at a time: the fit was best without the bad one in all of 24 events with a gain of 10, and in 21 with a gain of 2. A station with 30 times the noise gives a `PoorFitWarning` too, but with `covariance="noise"` the mechanism stays right (1° off, 6° with the default).
+- **A station whose records are too large** pulls the solution to itself, so that the others fit badly. With a gain 10 times too high it was the worst in only 1 of 10 events, and a good station was below 0 in 3 of 4; Mw was 0.2 and the mechanism 15° off. A gain twice too high put Mw 0.05 off. Leave out one station at a time: the fit was best without the bad one in all of 24 events with a gain of 10, and in 21 with a gain of 2. A station with 30 times the noise makes the variance reduction small too, but with `covariance="noise"` the mechanism stays right (1° off, 6° with the default).
 
 ### Plot the fit {#plot}
 
@@ -265,6 +265,5 @@ These covariances invert twice, the second time with the noise of the first inve
 |---|---|---|
 | `"toeplitz"` | The residuals' autocovariance | Up to 2 times too small in a narrow band |
 | `"nonstationary"` | The same, following their size through the window | Up to 2 times too small in a narrow band |
-| `"exponential"` | The residuals' size, with a correlation that you set | 2 to 19 times too small |
 
-The first two are as slow as `"noise"`. The [measurements](../about/isola.qmd#validation).
+They are as slow as `"noise"`. The [measurements](../about/isola.qmd#validation).

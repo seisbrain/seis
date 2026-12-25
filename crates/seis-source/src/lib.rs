@@ -1,7 +1,6 @@
 //! Earthquake source parameters and magnitudes: displacement spectra of
-//! P or S waves, fits of the Brune (1970) source model (or a general
-//! spectral shape) with whole-path attenuation, seismic moment, corner
-//! frequency, source radius, stress drop, radiated energy, apparent
+//! P or S waves, fits of the Brune (1970) source model with whole-path
+//! attenuation, seismic moment, corner frequency, source radius, stress drop, radiated energy, apparent
 //! stress, moment and energy magnitudes, peak ground motion and local
 //! magnitude. All quantities are in SI base units (m, s, Hz, m/s, kg/m³,
 //! N·m, J, Pa); angles in degrees.
@@ -20,8 +19,7 @@
 //!
 //! # Modules
 //!
-//! * [`model`]: the Brune model and general spectral shapes in magnitude
-//!   units, Mw (IASPEI 2013) and Me (Choy & Boatwright 1995), source
+//! * [`model`]: the Brune model in magnitude units, Mw (IASPEI 2013) and Me (Choy & Boatwright 1995), source
 //!   radius, stress drop, radiation pattern, geometric spreading and the
 //!   moment coefficient.
 //! * [`spectrum`]: signal and noise displacement spectra with SourceSpec's

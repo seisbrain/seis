@@ -283,9 +283,7 @@ def run(
     _warn.warn_events(
         AdjustedWarning, "with depths moved to the end of the takeoff tables", moved
     )
-    ring, fixed = _ring_notes(out), _depth_notes(ev)
-    notes = [a + b for a, b in zip(ring, fixed, strict=True)]
-    rows = mechanism_rows(inputs, _solutions(out), notes)
+    rows = mechanism_rows(inputs, _solutions(out), _depth_notes(ev))
     results = {"focal_mechanisms": rows}
     failed = inputs.skipped | failed
     result = output_results(catalog, inputs.tables, results, PROGRAM, _NOTE, failed)
@@ -441,26 +439,6 @@ def focal_mechanisms(
         n_trials=n_trials,
         seed=seed,
     )
-
-
-#: Rays that span less than this (degrees) are a narrow ring.
-NARROW_RING = 15.0
-
-
-def _ring_notes(out: dict) -> list[str]:
-    """For the comment of each event: that its rays (unperturbed) are a narrow
-    ring. A ray and its opposite see the same of a mechanism, so the angles are
-    those from the vertical, up or down."""
-    angles = pd.Series(90.0 - np.abs(out["used_takeoff"] - 90.0))
-    ends = angles.groupby(out["used_event"]).agg(["min", "max"])
-    notes = [""] * len(out["status"])
-    for event, low, high in ends.itertuples():
-        if high - low < NARROW_RING:
-            notes[event] = (
-                f"; the rays leave in a ring from {low:.0f} to {high:.0f} deg from "
-                "the vertical, which constrains the planes only where they cross it"
-            )
-    return notes
 
 
 def _depth_notes(events: pd.DataFrame) -> list[str]:

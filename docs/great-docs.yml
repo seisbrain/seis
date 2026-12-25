@@ -535,16 +535,12 @@ reference:
         - source.isola.SETTINGS
         - source.isola.legacy.moment_tensors
     - subtitle: ISOLA files
-      desc: ISOLA's input and output files, read and written in seis's units.
+      desc: ISOLA's input and output files, read in seis's units.
       contents:
         - source.isola.io.read_allstat
-        - source.isola.io.write_allstat
         - source.isola.io.read_inpinv
-        - source.isola.io.write_inpinv
         - source.isola.io.read_raw
-        - source.isola.io.write_raw
         - source.isola.io.read_crustal
-        - source.isola.io.write_crustal
         - source.isola.io.read_inv1
         - source.isola.io.read_inv3
         - source.isola.io.read_corr

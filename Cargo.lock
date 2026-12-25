@@ -1781,7 +1781,6 @@ name = "seis-source"
 version = "0.0.1"
 dependencies = [
  "approx",
- "libm",
  "ndarray",
  "proptest",
  "rayon",

@@ -31,8 +31,7 @@ fuzz_target!(|data: &[u8]| {
     let corr = [
         DistanceCorrection::HuttonBoore1987,
         DistanceCorrection::BakunJoyner1984,
-        DistanceCorrection::Iaspei2013,
-    ][b.below(3)];
+    ][b.below(2)];
     if let Ok(m) = local_magnitudes(
         &refs,
         rates.view(),

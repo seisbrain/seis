@@ -38,7 +38,6 @@ from seis.warnings import (
     EventSkippedWarning,
     MissingStationWarning,
     MissingWaveformWarning,
-    PoorFitWarning,
     RiskySettingWarning,
     SearchEdgeWarning,
 )
@@ -58,8 +57,7 @@ def tensor_of(fm) -> np.ndarray:
 def run(*args, **kw):
     d = dataset()
     with warnings.catch_warnings():
-        for kind in (PoorFitWarning, MissingWaveformWarning):
-            warnings.simplefilter("ignore", kind)
+        warnings.simplefilter("ignore", MissingWaveformWarning)
         catalog_, stations, stream = args or (d.input, d.inventory, d.stream)
         return isola.moment_tensors(
             catalog_,
@@ -352,7 +350,7 @@ def test_missing_numbers_of_the_tables():
         check_station_settings(one.assign(weight=pd.to_timedelta(1.0, unit="s")))
 
 
-def test_skipped_events_and_poor_fits(monkeypatch):
+def test_skipped_events_and_poor_fits():
     d = dataset()
     cat = catalog(2)
     cat[1].origins[0].depth = None
@@ -392,13 +390,9 @@ def test_skipped_events_and_poor_fits(monkeypatch):
             for tr in d.stream
         ]
     )
-    with pytest.warns(PoorFitWarning, match="variance reduction"):
-        isola.moment_tensors(catalog(), STATIONS, None, noisy, store=d.store, **quick())
-    monkeypatch.setattr(isola.core, "MAX_CONDITION_NUMBER", 1.0)
-    with pytest.warns(PoorFitWarning, match="condition number above 1:"):
-        isola.moment_tensors(
-            catalog(), STATIONS, None, d.stream, store=d.store, **quick()
-        )
+    out = run(catalog(), STATIONS, noisy)
+    mt = out[0].preferred_focal_mechanism().moment_tensor
+    assert mt.variance_reduction < 50.0
 
 
 def test_trial_grids_and_mapping_streams():
@@ -577,9 +571,6 @@ def test_store_of_a_station_near_the_epicentre():
     )
     with warnings.catch_warnings():
         warnings.simplefilter("error", RiskySettingWarning)
-        warnings.simplefilter("error", PoorFitWarning)
-        # CN 16: the near station's large amplitudes dominate
-        warnings.simplefilter("ignore", PoorFitWarning)
         out = isola.moment_tensors(catalog(), stations, MODEL, stream, **kw)
     fm = out[0].preferred_focal_mechanism()
     error = np.linalg.norm(tensor_of(fm) - TRUTH) / np.linalg.norm(TRUTH)

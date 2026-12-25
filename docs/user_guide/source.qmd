@@ -9,7 +9,7 @@ import matplotlib.style
 matplotlib.style.use("data/seis.mplstyle")
 ```
 
-`seis.source` measures earthquake sources from response-removed records: displacement spectra, source-spectrum fits (Brune's by default; Mw, corner frequency, t* (whole-path attenuation, s), moment, radius, stress drop, radiated energy (Er), energy magnitude (Me), apparent stress) and their event averages, peak ground motion, and local magnitudes. Everything is in SI units: m, s, Hz, m/s, kg/m³, N·m, J, Pa.
+`seis.source` measures earthquake sources from response-removed records: displacement spectra, fits of Brune's source spectrum (Mw, corner frequency, t* (whole-path attenuation, s), moment, radius, stress drop, radiated energy (Er), energy magnitude (Me), apparent stress) and their event averages, peak ground motion, and local magnitudes. Everything is in SI units: m, s, Hz, m/s, kg/m³, N·m, J, Pa.
 
 Background, method, validation and licence: [About source parameters](../about/source.qmd).
 
@@ -117,7 +117,7 @@ The options (windows, frequency band, limits of fc and t*, radiation pattern, ra
 
 ## Check the fits {#quality-control}
 
-Only fits with a `status` of 0 count in the averages. `source.STATUS` says what the others mean: 3 is an fc within 10 % of its lower bound, and 4 one at its upper bound; a `FitFailedWarning` names them. Worth a look as well are the band where the signal-to-noise weight is above 0.2, the weight at fc, `snr`, `n_frequencies` and `energy_status` (`source.ENERGY_STATUS`):
+Only fits with a `status` of 0 count in the averages. `source.STATUS` says what the others mean: 3 is an fc within 10 % of its lower bound, and 4 one at its upper bound. A `FitFailedWarning` names the fits with too few frequencies (1) or an invalid distance, velocity or density (5), and all of them if none succeeded. Worth a look as well are the band where the signal-to-noise weight is above 0.2, the weight at fc, `snr`, `n_frequencies` and `energy_status` (`source.ENERGY_STATUS`):
 
 ```{python}
 keys = ["event_id", "network", "station", "location", "channel"]
@@ -183,64 +183,8 @@ pd.DataFrame({"fc_free": fits.fc, "fc_fixed": fixed.fc, "misfit_free": fits.misf
 | 2 | fewer than two fitted frequencies with a finite noise spectrum, up to the last with a weight above 0.2 |
 | 3 | the noise window's energy is at least the signal's (noisy records, or other arrivals in the noise window) |
 | 4 | the integrals overflow |
-| 5 | the [spectral shape](#spectral-shape) has no finite energy (`n` at or near 1.5 or below) or a corner too gradual to evaluate |
 
 Its Mw, fc and stress drop still count, so `energy_count` can be lower than `mw_count`.
-
-## Spectral shape {#spectral-shape}
-
-`fit_spectra` fits Brune's spectrum unless told otherwise. Two options set the shape of the source spectrum, held fixed during the fit:
-
-$$
-M_0(f) = \frac{M_0}{\left[ 1 + (f/f_c)^{\gamma n} \right]^{1/\gamma}},
-$$
-
-with $M_0(f)$ the source's moment spectrum and $M_0$ its plateau, the seismic moment (both N·m), $f_c$ the corner frequency (Hz), $n$ (`n=`) the fall-off above the corner and $\gamma$ (`gamma=`) the sharpness of the corner:
-
-| Options | Shape |
-|---|---|
-| none (`n=2.0, gamma=1.0`) | Brune, as SourceSpec |
-| `gamma=2.0` | Boatwright: same f⁻² fall-off, sharper corner |
-| `n=...` | a fall-off of f⁻ⁿ above the corner |
-
-`source.source_spectrum(f, mw=..., fc=..., t_star=...)` evaluates a shape, in moment-magnitude units (`10 ** (1.5 * mw)` is proportional to the moment):
-
-```{python}
-#| code-fold: true
-#| code-summary: "Plot code"
-#| fig-alt: "Log-log source spectra normalized by their plateau against frequency over corner frequency: Brune, Boatwright with a sharper corner and the same slope, and an n = 3 shape falling faster above the corner."
-import matplotlib.pyplot as plt
-
-fig, ax = plt.subplots(figsize=(6, 3.5), layout="constrained")
-f = np.geomspace(0.01, 100, 400)
-for label, n, gamma in [("Brune", 2.0, 1.0), ("Boatwright, gamma=2", 2.0, 2.0), ("n=3", 3.0, 1.0)]:
-    mw = source.source_spectrum(f, mw=0.0, fc=1.0, t_star=0.0, n=n, gamma=gamma)
-    ax.loglog(f, 10 ** (1.5 * mw), label=label)
-ax.set_xlabel("f / fc")
-ax.set_ylabel("Ω / Ω0")
-ax.legend()
-plt.show()
-```
-
-To choose, fit the candidates and compare their misfits. The example's records are Brune pulses, so the default fits best; the other shapes also move fc and t* and put fits at a bound of either, with `n=3` all of them:
-
-```{python}
-import warnings
-
-import seis.warnings as sw
-
-rows = []
-for label, kw in [("Brune", {}), ("Boatwright", {"gamma": 2.0}), ("n=3", {"n": 3.0})]:
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", sw.FitFailedWarning)  # counted below
-        shaped = source.fit_spectra(data.catalog, data.inventory, data.model, spec, **kw)
-    rows.append({"shape": label, "misfit": shaped.misfit.median(), "fits": len(shaped),
-                 "fc_at_bound": int(shaped.status.isin([3, 4]).sum()),
-                 "t_star_at_bound": int(shaped.t_star.isin([0.001, 0.25]).sum())})
-pd.DataFrame(rows).round(4)
-```
-
-**When to use which:** keep the default unless another shape's misfit is clearly lower; try `gamma=2` for spectra with a sharp corner and another `n` for a fall-off steeper or shallower than f⁻². Compare corner frequencies and stress drops only between fits of one shape ([why](../about/source.qmd#spectral-shapes)).
 
 ## Local magnitude
 
@@ -255,7 +199,7 @@ ml[["event_id", "magnitude", "magnitude_uncertainty", "station_count"]].round(2)
 
 ML comes out 0.3 to 0.4 above Mw (2.5 and 3.5) here: ML and Mw are different scales ([why](../about/source.qmd#ml-between-agencies)). Each average gives the outlying station (S007, lowest) weight 0, so 7 of the 8 stations count.
 
-**Noise has a magnitude too**, so a channel whose peak is less than `min_snr` (2) times that of the noise before P is left out with a `MissingWaveformWarning`. An event with three of eight stations of noise only got an ML of 1.55 ± 2.36 without this check, and 3.40 ± 0.03 with it (3.41 without noise). A record needs at least 3 s before the P pick for it; one that starts later is not checked, and has no `snr`.
+**Noise has a magnitude too**, so a channel whose peak is less than `min_snr` (2) times that of the noise before P is left out. An event with three of eight stations of noise only got an ML of 1.55 ± 2.36 without this check, and 3.40 ± 0.03 with it (3.41 without noise). A record needs at least 3 s before the P pick for it; one that starts later is not checked, and has no `snr`.
 
 **An ML of one or two stations carries their sites.** Weak events are left with the stations that read high, so the ML of the smallest events comes out some tenths too high ([an example](../about/source.qmd#ml-of-few-stations)). Where magnitudes are compared or counted, leave out all with so few: `ml[ml.station_count >= 3]`.
 
@@ -263,11 +207,10 @@ ML comes out 0.3 to 0.4 above Mw (2.5 and 3.5) here: ML and Mw are different sca
 
 | `distance_correction=` | Curve |
 |---|---|
-| `"hutton_boore_1987"` (default) | Hutton & Boore (1987), southern California |
+| `"hutton_boore_1987"` (default) | Hutton & Boore (1987), southern California; the IASPEI (2013) standard to 0.001 |
 | `"bakun_joyner_1984"` | Bakun & Joyner (1984), as ObsPy's `estimate_magnitude` |
-| `"iaspei_2013"` | the IASPEI (2013) standard |
 
-**Calibrate for your region.** Each curve was fitted to one region's records: Hutton & Boore to southern California, Bakun & Joyner to central California, IASPEI's to southern California's as the global standard. Elsewhere attenuation differs and ML can be off by several tenths (in southwest Wyoming, Hutton & Boore gave 0.46 below the regional network's ML). Compare with the regional network's ML on common events, keep the curve that agrees best, and correct by the mean difference if one remains.
+**Calibrate for your region.** Each curve was fitted to one region's records: Hutton & Boore to southern California, Bakun & Joyner to central California. Elsewhere attenuation differs and ML can be off by several tenths (in southwest Wyoming, Hutton & Boore gave 0.46 below the regional network's ML). Compare with the regional network's ML on common events, keep the curve that agrees best, and correct by the mean difference if one remains.
 
 Each channel's amplitude is in the catalog as an `AML` amplitude (zero-to-peak, m) with its pick, its window and its `snr` (the channel's peak over that of the noise before P), and its `ML` as a station magnitude that refers to it; the magnitude's contributions give each station an equal share of the average (0 for an outlier), split between its channels. No station corrections are applied.
 

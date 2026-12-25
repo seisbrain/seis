@@ -1469,7 +1469,7 @@ def test_a_model_without_s_velocities_takes_a_ratio(synthetic, tmp_path):
                 nll.locate, ds.catalog[:1], ds.inventory, model, grid_spacing=1000.0
             )
         assert arrays["used_phase_count"].tolist() == [16]
-        assert set(out[0].preferred_origin().arrivals[0].phase) == {"P"}
+        assert {a.phase for a in out[0].preferred_origin().arrivals} == {"P"}
 
 
 @pytest.mark.parametrize("suffix", ["csv", "parquet"])

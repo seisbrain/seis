@@ -29,13 +29,13 @@ from shared import (
 )
 
 import seis.io as sio
-from seis import Spool
+from seis import GradientModel, Spool
 from seis.core import channel_table, to_catalog
 from seis.core import grid as G
 from seis.locate import nonlinloc as nll
 from seis.locate.nonlinloc.core import _layer_rows, _travel_time_grids
-from seis.test.reference.nonlinloc import core as reference
 from seis.test.reference.nonlinloc import locate as reference_locate
+from seis.warnings import PickSkippedWarning
 
 pytestmark = requires_reference("Vel2Grid", "Grid2Time", "NLLoc")
 
@@ -409,13 +409,17 @@ LAYER 32.0 8.0 0 4.6 0 3.3 0
 """
 
 
-def test_gradients_match_vel2grid_and_grid2time(run, tmp_path, monkeypatch):
-    """The model of a file with gradients, which goes to the original as it is."""
+def test_gradients_match_vel2grid_and_grid2time(run, tmp_path):
+    """The model of a file with gradients: its velocities and travel times."""
     ds, _, _ = run
-    lines = GRADIENTS.split("\n")[1:-1]
-    monkeypatch.setattr(reference, "_layer_lines", lambda model, z_top: lines)
-    reference.locate(ds.catalog, ds.inventory, None, workdir=tmp_path)
     model = sio.read_velocity_model(text=GRADIENTS, file_format="nonlinloc.layer")
+    reference_locate(ds.catalog, ds.inventory, model, workdir=tmp_path)
+    # the original read the lines of the file
+    given, wrote = (
+        np.array([x.split()[1:6] for x in text.splitlines() if x[:5] == "LAYER"], float)
+        for text in (GRADIENTS, (tmp_path / "nll_P.in").read_text())
+    )
+    np.testing.assert_allclose(wrote, given, atol=1e-8)
     ref = by_station(read_grids(tmp_path / "time"))
     spacing = [500.0] * 3
     for wave in "PS":
@@ -449,6 +453,59 @@ def test_gradients_match_vel2grid_and_grid2time(run, tmp_path, monkeypatch):
     assert got.max() <= 1.15 * 5.90e-3 and got.mean() <= 1.15 * 1.96e-4
     # (the file cut into layers of 250 m was further off)
     assert got.mean() < apart(model.to_layers(step=250)).mean() / 3
+
+
+def apart(ref, new) -> np.ndarray:
+    """How far apart two catalogs are: epicentre (m), depth (m), time (s), RMS (s)."""
+    out = []
+    for a, b in zip(ref, new, strict=True):
+        a, b = a.preferred_origin(), b.preferred_origin()
+        out.append(
+            [
+                epicentral_m(a.latitude, a.longitude, b.latitude, b.longitude),
+                abs(a.depth - b.depth),
+                abs(a.time - b.time),
+                abs(a.quality.standard_error - b.quality.standard_error),
+            ]
+        )
+    return np.array(out)
+
+
+def test_gradients_locate_as_the_original(run, tmp_path):
+    """A model that begins under the stations: its first velocities go on up."""
+    ds, _, _ = run
+    model = GradientModel(
+        depth=[1000, 15000, 15000, 32000],
+        vp=[5000, 6200, 6500, 8000],
+        vs=[2860, 3540, 3710, 4570],
+    )
+    ref = reference_locate(ds.catalog, ds.inventory, model, workdir=tmp_path)
+    same = search_of(tmp_path)
+    new = nll.locate(ds.catalog, ds.inventory, model, **same).catalog
+    # (measured, and 50 %; one event is a cell of the search apart, 18 and 24 m)
+    assert (apart(ref, new) <= 1.5 * np.array([18.0, 32.1, 0.0043, 0.0013])).all()
+
+
+def test_p_alone_locates_as_the_original(run, tmp_path):
+    """Both leave out the S picks of a model without S velocities."""
+    ds, _, _ = run
+    model = ds.model.replace(vs=None)
+    ref = reference_locate(ds.catalog, ds.inventory, model, workdir=tmp_path)
+    with pytest.warns(PickSkippedWarning, match="no_grid"):
+        new = nll.locate(ds.catalog, ds.inventory, model, **search_of(tmp_path))
+    for event in [*ref, *new.catalog]:
+        assert [x.phase for x in event.preferred_origin().arrivals] == ["P"] * 16
+    # (measured, and 50 %)
+    caps = 1.5 * np.array([0.052, 32.1, 0.0037, 0.00055])
+    assert (apart(ref, new.catalog) <= caps).all()
+
+
+def test_the_reference_takes_no_grid_model(run):
+    ds, _, _ = run
+    axes = dict(x=[0, 1000], y=[0, 1000], depth=[0, 1000])
+    model = ds.model.to_grid(**axes, projection="SIMPLE 40 -120 0")
+    with pytest.raises(ValueError, match=r"takes layers or gradients.*GridModel"):
+        reference_locate(ds.catalog, ds.inventory, model)
 
 
 def test_grid_files_round_trip(run, tmp_path):

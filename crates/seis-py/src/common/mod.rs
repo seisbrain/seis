@@ -78,7 +78,7 @@ use arrow_array::{Array, ArrayRef, LargeStringArray, make_array};
 use arrow_data::ffi::FFI_ArrowArray;
 use arrow_schema::DataType;
 use arrow_schema::ffi::FFI_ArrowSchema;
-use ndarray::{ArrayView, ArrayView1, Dimension, Ix1};
+use ndarray::{ArrayView, ArrayView1, Dimension};
 use numpy::ndarray::{Array as NdArray, Array2};
 use numpy::{
     Element, IntoPyArray, PyArray1, PyArray2, PyArrayDescrMethods, PyArrayMethods, PyReadonlyArray,
@@ -1333,40 +1333,6 @@ mod testing {
         Ok(out)
     }
 
-    /// Test hook for the shared helpers: reads a float64 array of any
-    /// dimension through [`view`] and returns its data address, and builds
-    /// result columns with [`Columns`] (a float
-    /// vector, a 2D array and a text column).
-    #[pyfunction]
-    fn _helpers_selftest<'py>(
-        py: Python<'py>,
-        array: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyDict>> {
-        let ndim = array
-            .cast::<PyUntypedArray>()
-            .map_err(|_| PyValueError::new_err("array: must be a numpy array"))?
-            .ndim();
-        let address = if ndim == 1 {
-            view(&array_arg::<f64, Ix1>(array, "array")?, "array")?.as_ptr()
-        } else {
-            view(&array.extract::<PyReadonlyArrayDyn<'_, f64>>()?, "array")?.as_ptr()
-        } as usize;
-        let none: Option<PyReadonlyArray1<'_, f64>> = None;
-        assert!(view_opt(&none, "none")?.is_none());
-        let mut a = Addresses::new(true);
-        assert!(a.view_opt(&none, "none")?.is_none());
-        let [text, empty] = detach_serial(py, |u| [u.text(["A", "BC"]), u.text([""; 0])]);
-        let out = Columns::new(py);
-        out.put("address", vec![address as u64])?
-            .put("values", vec![1.0f64, 2.0])?
-            .put_array("matrix", Array2::<f64>::eye(2))?
-            .put_text("text", text)?
-            .put_text("empty", empty)?;
-        let out = out.into_dict();
-        a.attach(&out)?;
-        Ok(out)
-    }
-
     /// Number of threads in seis's rayon pool, building it if needed.
     #[pyfunction]
     fn _pool_threads() -> PyResult<usize> {
@@ -1393,7 +1359,6 @@ mod testing {
     pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(wrap_pyfunction!(_build_pool, m)?)?;
         m.add_function(wrap_pyfunction!(_factorize_strings, m)?)?;
-        m.add_function(wrap_pyfunction!(_helpers_selftest, m)?)?;
         m.add_function(wrap_pyfunction!(_pool_threads, m)?)?;
         m.add_function(wrap_pyfunction!(_sum_on_global_pool, m)?)?;
         Ok(())

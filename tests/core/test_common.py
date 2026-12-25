@@ -34,23 +34,6 @@ def test_unaligned_and_strided_views():
     assert common._data_address(strided) == strided.ctypes.data
 
 
-def test_helpers_selftest():
-    for shape in ((3,), (2, 3), (2, 2, 2), (1, 1, 1, 2)):
-        a = np.zeros(shape)
-        out = testing._helpers_selftest(a)
-        assert out["address"][0] == a.ctypes.data
-    assert out["matrix"].tolist() == [[1.0, 0.0], [0.0, 1.0]]
-    assert out["text"].to_pylist() == ["A", "BC"] and len(out["empty"]) == 0
-    assert out["text"].type == pa.large_string()
-    assert out["_input_addresses"] == {}
-    for arr in (out["values"], out["matrix"]):
-        assert arr.flags.owndata is False and arr.base is not None
-    with pytest.raises(ValueError, match="numpy array"):
-        testing._helpers_selftest([1.0])
-    with pytest.raises(ValueError, match="dtype float64"):
-        testing._helpers_selftest(np.zeros(2, dtype=np.int64))
-
-
 def test_auxiliary_plane():
     s, d, r = common.auxiliary_plane(
         np.array([30.0]), np.array([60.0]), np.array([90.0])

@@ -32,8 +32,8 @@ are built from tables. Text that is empty or None becomes ``""`` in the tables
 and None in objects. Times are exact to the nanosecond.
 
 An object of a row (an event, an origin, a pick, ...) without a resource id is an
-error (`seis.core._objects.own_ids()`); only the rows of your own DataFrames get
-ids. Other bad objects never abort a catalog, and cost as little as they can:
+error; only the rows of your own DataFrames get ids. Other bad objects never abort
+a catalog, and cost as little as they can:
 
 - objects that repeat a resource id within an event's origins, picks,
   focal mechanisms or magnitudes (so references to it are ambiguous):
@@ -1162,15 +1162,18 @@ def tables_of_columns(columns: dict, read_picks: bool = True) -> EventTables:
 
 
 def _frame(columns: dict, name: str) -> pd.DataFrame:
-    """A table from reader columns (already of the right kinds)."""
+    """A table from reader columns (already of the right kinds; missing text is
+    None)."""
     import pyarrow as pa
+    import pyarrow.compute as pc
 
     schema = SCHEMAS[name]
     out = {}
     for col, kind in schema.items():
         v = columns[col]
         if kind == "str":  # (through pyarrow: twice as fast as from the list)
-            out[col] = pd.array(pa.array(v, pa.large_string()), dtype="str")
+            text = pc.fill_null(pa.array(v, pa.large_string()), "")
+            out[col] = pd.array(text, dtype="str")
         elif kind == "optional_bool":
             out[col] = pd.array(v, dtype="boolean")
         else:

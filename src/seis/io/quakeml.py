@@ -25,7 +25,7 @@ from seis._seis import quakeml as _q
 from seis.core import _objects, _warn
 from seis.core._keys import is_obspy
 from seis.core._objects import kit, paused_gc
-from seis.core.times import ExactTime, text_ns
+from seis.core.times import _NAT, ExactTime, text_ns
 from seis.io._format import Format
 from seis.io._source import Source, open_source, write_bytes
 from seis.warnings import AdjustedWarning
@@ -181,11 +181,11 @@ class _Builder:
             for event in objs:
                 event.__dict__["_format"] = "QUAKEML"  # (as obspy.read_events)
                 self.k.finish_event(event)
-        if rows is not None:
-            out: list = [None] * self.store["tables"][i]["__rows__"]
+        if rows is not None:  # (beside those built before)
+            held: list = self.objects[i] or [None] * self.store["tables"][i]["__rows__"]
             for r, o in zip(rows, objs, strict=True):
-                out[r] = o
-            objs = out
+                held[r] = o
+            objs = held
         self.objects[i] = objs
 
     def events(self) -> list:
@@ -220,6 +220,74 @@ class _Builder:
             d["extra"] = self.extra(*r)
         obspy_bind(rid, cat)
         return cat
+
+
+class _View:
+    """
+    Objects of one class of a builder's store, not built: the rows of its table
+    (-1: none), whose attributes `seis.core._objects.read_events()` reads as
+    columns.
+    """
+
+    def __init__(self, builder: _Builder, cls: int, rows: np.ndarray):
+        self.b, self.cls, self.rows = builder, cls, rows
+        self.t = builder.store["tables"][cls]
+        self.kinds = {a: (conv, ch) for a, conv, ch, _ in _SCHEMA[cls][3]}
+
+    def __len__(self) -> int:
+        return len(self.rows)
+
+    def items(self, attr: str) -> tuple[_View, np.ndarray]:
+        """The objects of a list attribute (of rows that are there), and how many
+        each object holds."""
+        starts, counts = self.t[attr]
+        s, n = starts[self.rows], counts[self.rows]
+        rows = np.repeat(s - np.cumsum(n) + n, n) + np.arange(n.sum())
+        return _View(self.b, self.kinds[attr][1], rows), n
+
+    def get(self, attr: str):
+        """The attribute of each object: a list, an array, or the view of a
+        child."""
+        conv, child = self.kinds[attr]
+        if conv == "list":
+            objs, n = self.items(attr)
+            return _objects.cut(objs.objects(), n)
+        if not self.t["__rows__"]:
+            none = [None] * len(self)
+            return _View(self.b, child, self.rows) if conv == "child" else none
+        col, none = self.t[attr], self.rows < 0
+        if conv == "child":
+            return _View(self.b, child, np.where(none, -1, col[self.rows]))
+        if conv not in ("rid", "text", "bool"):
+            values, missing, deferred = col
+            values, gone = values[self.rows], missing[self.rows] | none
+            if conv != "time":
+                return np.where(gone, np.nan, values.astype(np.float64))
+            if not deferred and not (values[~gone] == _NAT).any():
+                return np.where(gone, _NAT, values).view("datetime64[ns]")
+            col = self.b.column(attr, conv, child, col)
+        if np.array_equal(self.rows, np.arange(len(col))):  # (mostly)
+            return col
+        return [None if r < 0 else col[r] for r in self.rows.tolist()]
+
+    def extras(self) -> list:
+        """The ``extra`` of each object (None for none)."""
+        found = [self.t["__extra__"][r] for r in self.rows.tolist()]
+        return [None if x is None else self.b.extra(*x) for x in found]
+
+    def objects(self) -> list:
+        """The objects themselves, built with their children."""
+        rows = self.rows[self.rows >= 0]
+        if len(rows):
+            held = _View(self.b, self.cls, rows)
+            for attr, (conv, _) in self.kinds.items():
+                if conv == "child":
+                    held.get(attr).objects()
+                elif conv == "list":
+                    held.items(attr)[0].objects()
+            self.b.build(self.cls, rows.tolist())
+        made = self.b.objects[self.cls]
+        return [None if r < 0 else made[r] for r in self.rows.tolist()]
 
 
 def _obspy_read(src: Source):
@@ -474,15 +542,14 @@ def read_tables(src: Source):
     columns).
     """
     from seis.core.tables import tables_of_columns, to_tables
-    from seis.io._quakeml_tables import tables_columns
 
     store = _store(src)
     if store is None:
         return to_tables(_obspy_read(src))
     with paused_gc():
-        builder = _Builder(store, "plain")
+        catalog = _View(_Builder(store, "plain"), _CATALOG, np.zeros(1, np.int64))
         try:
-            columns = tables_columns(store, _SCHEMA, builder)
+            columns = _objects.read_events(catalog.items("events")[0])
         except ValueError as e:  # (an object without a resource id)
             raise ValueError(f"{src.name}: {e}") from None
         return tables_of_columns(columns)

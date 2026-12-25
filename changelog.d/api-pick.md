@@ -6,7 +6,7 @@
   |---|---|
   | `pick.trigger(st, "classic")`, `pick.characteristic(st, "classic")` | `pick.trigger(st, method="classic")`, `pick.characteristic(st, method="classic")` |
   | `trigger(st, "filterpicker")` | `filterpicker(st)`, whose picks are confirmed and at the onset |
-  | `ar_aic(st, low=1, high=20)` | `ar_aic(st, freqmin=1, freqmax=20)` |
+  | `ar_aic(st, low=1, high=20)` | `ar_aic(st, frequency_min=1, frequency_max=20)` |
   | `ar_aic(st, s_pick=False)` | select the P picks, `picks[picks["phase_hint"] == "P"]` |
   | `baer(st, noise_window=1)`, `polarity(st, picks, noise_window=1)` | `noise_length=1` |
   | `polarity(st, picks, method="sign", window=0.03)` | `window_length=0.03` |

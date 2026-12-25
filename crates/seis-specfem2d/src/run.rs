@@ -7,7 +7,7 @@ use crate::mesh::{Mesh, Place};
 use crate::solver::{Band, Solver};
 use crate::{Error, Result, Waves};
 use rayon::prelude::*;
-use seis_check::{CheckError, Kind, all_finite, check_size, positive, require, require_len};
+use seis_check::{CheckError, all_finite, check_size, positive, require, require_len};
 use std::collections::BTreeMap;
 
 /// Most time steps of a simulation.
@@ -276,9 +276,8 @@ pub fn simulate(
         // (one by one, so that the error is that of the first bad probe)
         .collect::<Result<_>>()?;
     let mut data = Vec::new();
-    data.try_reserve_exact(total).map_err(|_| {
-        CheckError::new(Kind::TooLarge, "output", "must fit in the memory").got(total)
-    })?;
+    data.try_reserve_exact(total)
+        .map_err(|_| CheckError::value("output", "must fit in the memory").got(total))?;
     data.resize(total, 0.0);
 
     let mut solver = Solver::new(mesh, waves, &settings.band, settings.absorbing, dt)?;

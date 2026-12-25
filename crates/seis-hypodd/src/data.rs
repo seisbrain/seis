@@ -754,7 +754,6 @@ impl CrossDt {
 mod tests {
     use super::*;
     use crate::error::Error;
-    use seis_check::Kind;
 
     fn events() -> Events {
         let mut e = Events::default();
@@ -787,7 +786,7 @@ mod tests {
         let (f, i) = (ArrayView1::from(&f[..]), ArrayView1::from(&i[..]));
         let fb = |n: usize| f.broadcast(n).unwrap();
         let ib = |n: usize| i.broadcast(n).unwrap();
-        let limit = |r: Result<()>| matches!(r, Err(Error::Check(e)) if e.kind == Kind::TooLarge);
+        let limit = |r: Result<()>| matches!(r, Err(Error::Check(e)) if e.rule.starts_with("must be at most"));
         let n = MAX_EVENTS + 1;
         let ev = EventsRef {
             id: ib(n),
@@ -845,7 +844,7 @@ mod tests {
         };
         assert!(matches!(
             ok.validate(1, 1),
-            Err(Error::Check(e)) if e.kind == Kind::Length
+            Err(Error::Check(e)) if e.rule.starts_with("must have length")
         ));
     }
 
@@ -914,7 +913,7 @@ mod tests {
         assert!(!p.is_empty() && !p.view().is_empty());
         assert!(matches!(
             p.view().validate(2, 1),
-            Err(Error::Check(e)) if e.kind == Kind::Index
+            Err(Error::Check(e)) if e.name == "picks.station"
         ));
         p.event[0] = -1;
         assert!(p.view().validate(2, 2).is_err());

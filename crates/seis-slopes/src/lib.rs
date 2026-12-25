@@ -30,7 +30,7 @@
 
 use ndarray::{Array2, ArrayView2};
 use rayon::prelude::*;
-use seis_check::{CheckError, Kind, Result, check_size, finite, positive};
+use seis_check::{CheckError, Result, check_size, finite, positive};
 
 /// The most slopes that one scan tries.
 pub const MAX_SLOPES: usize = 10_000;
@@ -153,7 +153,7 @@ impl Scan {
         if need >= shape.1 {
             let rule =
                 format!("must have more than {need} samples for these slopes and this window");
-            return Err(CheckError::new(Kind::Length, "the record", rule).got(shape.1));
+            return Err(CheckError::value("the record", rule).got(shape.1));
         }
         Ok(Scan { reach, ..scan })
     }

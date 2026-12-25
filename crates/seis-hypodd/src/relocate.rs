@@ -14,7 +14,7 @@
 //! fails only its cluster: every event gets an [`EventStatus`].
 
 use rayon::prelude::*;
-use seis_check::{CheckError, Kind, finite, not_nan};
+use seis_check::{CheckError, finite, not_nan};
 use seis_core::frame::LocalFrame;
 use seis_core::geom;
 use seis_core::lsqr::{LsqrOptions, SparseMatrix, lsqr_op};
@@ -1032,7 +1032,7 @@ pub fn relocate(
             "must have at most {MAX_SVD_EVENTS} events with solver=\"svd\" (give \
              solver=\"lsqr\", which states no location errors, and choose its damping)"
         );
-        let e = CheckError::new(Kind::TooLarge, format!("cluster {}", c + 1), rule);
+        let e = CheckError::value(format!("cluster {}", c + 1), rule);
         return Err(e.got(clustering.clusters[*c].len()).into());
     }
     let ctx = Context {

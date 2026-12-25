@@ -28,7 +28,7 @@ use crate::data::{
     phase_at,
 };
 use crate::error::Result;
-use seis_check::{CheckError, Kind, finite, not_nan};
+use seis_check::{CheckError, finite, not_nan};
 use seis_core::frame::LocalFrame;
 use seis_core::geo::{KM_PER_DEG_HYPODD, flat_xy_km, wrap_dlon};
 use seis_core::neighbors::PointGrid;
@@ -637,7 +637,7 @@ fn ph2dt_limited(
             "ph2dt must keep at most {max_rows}, outliers included; lower max_neighbors, \
              max_obs or max_separation"
         );
-        return Err(CheckError::new(Kind::TooLarge, "differential times", rule).into());
+        return Err(CheckError::value("differential times", rule).into());
     }
 
     let kept: usize = owned
@@ -1062,7 +1062,7 @@ mod tests {
         assert_eq!(exact, full);
         assert!(matches!(
             ph2dt_limited(ev.view(), st.view(), pk.view(), &c, rows - 1),
-            Err(Error::Check(e)) if e.kind == Kind::TooLarge
+            Err(Error::Check(e)) if e.name == "differential times"
         ));
     }
 

@@ -325,24 +325,6 @@ reference:
         - surface.pick_dispersion
         - surface.invert_dispersion
         - surface.SETTINGS
-    - title: Simulations
-      desc: Waves in a vertical section through layered ground, by spectral elements (SPECFEM2D).
-      contents:
-        - simulate.specfem2d.section
-        - simulate.specfem2d.body
-        - simulate.specfem2d.mesh
-        - simulate.specfem2d.source
-        - simulate.specfem2d.cable
-        - simulate.specfem2d.grid
-        - simulate.specfem2d.requirements
-        - simulate.specfem2d.simulate
-        - simulate.specfem2d.Section
-        - simulate.specfem2d.Body
-        - simulate.specfem2d.Mesh
-        - simulate.specfem2d.Source
-        - simulate.specfem2d.Cable
-        - simulate.specfem2d.Grid
-        - simulate.specfem2d.SETTINGS
     - title: Picking
       desc: Triggers, pickers and polarities on patches, spools, files and ObsPy streams.
       contents:
@@ -576,7 +558,7 @@ reference:
         - catalog.fit_etas
         - catalog.simulate_etas
         - catalog.SETTINGS
-    - title: Green's functions
+    - title: Synthetics
       desc: Stores of Green's functions, synthetic seismograms from them, and the whole-space engine.
       contents:
         - greens.Store
@@ -600,6 +582,24 @@ reference:
       contents:
         - greens.hspec96.compute
         - greens.hspec96.SETTINGS
+    - subtitle: SPECFEM2D
+      desc: Waves in a vertical section through layered ground, by spectral elements.
+      contents:
+        - simulate.specfem2d.section
+        - simulate.specfem2d.body
+        - simulate.specfem2d.mesh
+        - simulate.specfem2d.source
+        - simulate.specfem2d.cable
+        - simulate.specfem2d.grid
+        - simulate.specfem2d.requirements
+        - simulate.specfem2d.simulate
+        - simulate.specfem2d.Section
+        - simulate.specfem2d.Body
+        - simulate.specfem2d.Mesh
+        - simulate.specfem2d.Source
+        - simulate.specfem2d.Cable
+        - simulate.specfem2d.Grid
+        - simulate.specfem2d.SETTINGS
     - title: Shared tables and models
       desc: Event and station tables, velocity models and differential times shared by every program.
       contents:

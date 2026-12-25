@@ -295,7 +295,14 @@ class TestVelocityModels:
         )
         speeds = real_core._windows(LAYERS, 40e3)
         out = associate(
-            st, by_hand, t, **speeds, **WIDE, SAnum=None, horizontal_spacing=4000.0
+            st,
+            by_hand,
+            t,
+            **speeds,
+            **WIDE,
+            SAnum=None,
+            horizontal_spacing=4000.0,
+            max_depth=40e3,
         )
         assert len(out["time"]) == 6
         for name, atol in (("latitude", 1e-9), ("longitude", 1e-9), ("depth", 1e-3)):

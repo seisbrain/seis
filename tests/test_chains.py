@@ -5,11 +5,14 @@ others: what one gives, the next takes, and the end is near the truth.
 
 from __future__ import annotations
 
+from functools import partial
+
 import numpy as np
 import pandas as pd
 import pytest
 from surface_helpers import correlations, curve, pulse
 
+import seis
 import seis.associate.octo as octo
 import seis.associate.real as real
 import seis.locate.growclust as grow
@@ -19,7 +22,7 @@ import seis.locate.nonlinloc as nll
 import seis.source.hash as hash
 import seis.source.isola as isola
 import seis.waveform as wf
-from seis import catalog, detect, examples, greens, locate, source, surface
+from seis import catalog, detect, examples, greens, locate, pick, source, surface
 from seis.core import geo, velocity
 from seis.warnings import LocationFailedWarning
 
@@ -62,6 +65,42 @@ def assert_near(origins, truth, metres: float, seconds: float) -> None:
     off = misses(origins, truth)
     assert off[["north", "east", "down"]].abs().to_numpy().max() < metres
     assert off["time"].max() < seconds
+
+
+ASSOCIATORS = {
+    "octo": octo.associate,
+    "real": partial(real.associate, search_radius=40_000.0),
+}
+
+
+@pytest.mark.parametrize("associate", ASSOCIATORS)
+@pytest.mark.parametrize("trigger", [pick.trigger, pick.filterpicker])
+def test_records_to_events(trigger, associate):
+    """A trigger, windows around what it finds, their P and S, their onsets,
+    events, Hypoinverse: every event of the catalog, and none that is not one."""
+    ex = examples.make_swarm()
+    records = ex.waveforms
+    band = records.detrend("time").taper(time=(1.0, "s"))
+    band = band.pass_filter(time=(2.0, 15.0), zerophase=False)
+    before, after = pd.Timedelta("10s"), pd.Timedelta("30s")
+    windows = [
+        window
+        for p in trigger(band).itertuples()
+        for window in records.select(
+            network=p.network, station=p.station, time=(p.time - before, p.time + after)
+        )
+    ]
+    picks = pick.refine(records, pick.ar_aic(seis.Spool(windows)))
+    picks = picks.drop_duplicates(["network", "station", "phase_hint", "time"])
+    found = ASSOCIATORS[associate](picks, ex.inventory, ex.model)
+    located = hypo.locate(found, ex.inventory, ex.model)
+    origins = origins_of(located, "hypoinverse")
+    apart = np.abs(origins["time"].to_numpy()[:, None] - ex.truth["time"].to_numpy())
+    near = apart < np.timedelta64(2, "s")
+    assert near.any(axis=1).all()
+    assert near.any(axis=0)[ex.truth["known"]].all()
+    off = misses(origins, ex.truth)
+    assert off["down"].abs().median() < 500 and off["time"].median() < 0.2
 
 
 def test_picks_to_mechanisms(network):

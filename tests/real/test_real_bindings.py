@@ -163,6 +163,7 @@ class TestAssociate:
             search_radius=FAST["search_radius"] / 111_190.0,
             horizontal_spacing=FAST["horizontal_spacing"] / 111_190.0,
             SAnum=FAST["SAnum"],
+            max_depth=FAST["max_depth"] / 1000,
             _native=True,
         )
         ref = _run(case)

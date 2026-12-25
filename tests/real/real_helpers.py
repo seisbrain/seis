@@ -13,7 +13,12 @@ VP, VS = 6000.0, 3500.0
 M_PER_DEGREE = 111_190.0
 
 #: Settings for small, fast runs.
-FAST = {"SAnum": 200, "search_radius": 15_000.0, "horizontal_spacing": 2_500.0}
+FAST = {
+    "SAnum": 200,
+    "search_radius": 15_000.0,
+    "horizontal_spacing": 2_500.0,
+    "max_depth": 20_000.0,
+}
 
 #: A radius for the stations of `make_synthetic()`, some 20 km apart.
 WIDE = {"search_radius": 35_000.0}

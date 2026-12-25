@@ -401,7 +401,7 @@ class TestAssociate:
             R.associate(**_arrays(stations, picks), model=model, **limits_m(stations))
 
     def test_defaults(self):
-        assert R.DEFAULTS["min_picks"] == 10
+        assert R.DEFAULTS["min_picks"] == 8
         assert R.DEFAULTS["time_slicing"] == 1200.0
         # what no option or setting is
         assert not {"legacy_pyocto", "min_p_and_s_picks"} & R.DEFAULTS.keys()

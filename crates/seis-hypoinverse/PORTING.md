@@ -130,7 +130,7 @@ Each entry gives the original location, the reason and the test that demonstrate
 ### Ray failures are statuses, not program stops (`hytra.for`)
 
 - Original: `hytra.for` prints a message and executes `STOP` when a travel time cannot be computed (e.g. a depth outside a table).
-- Reason: never stop or panic on user input. `VelocityModel::ray` returns `None`, and the event gets `Status::TravelTimeFailure`; other events and other trial depths are unaffected.
+- Reason: never stop or panic on user input. `VelocityModel::ray` returns `None`, and the event gets `Status::TravelTimeFailure`; other events are unaffected.
 - Tests: `travel::tests::rejects_bad_arguments`, `tests/locate.rs::shallow_events_stay_below_the_surface`.
 
 ### No gradient ray where the velocity is not positive (`linv.for`, `linvol.for`)
@@ -143,7 +143,7 @@ Each entry gives the original location, the reason and the test that demonstrate
 
 - Original: readings of unknown stations are skipped with a message and malformed lines stop or skip parts of the run.
 - Reason: conventions of this repository. Parameter errors (configuration, model, array shapes, offsets) are `HypoError`s. A pick with an unknown station, an unknown phase or weight code, or a non-finite time, and an unusable per-event trial (fix code outside 0-3, latitude beyond 90 degrees, longitude beyond 360 degrees, infinite values, depth above the model top), make only that event `Status::InvalidData`. NaN trial values mean "not given". A trial depth deeper than `MAX_DEPTH` (1000 km) is a parameter error in `Config::trial_depth` and fails the event as a per-event trial. Model velocities (layer velocities, the top velocity of gradient models) must be at least `MIN_VELOCITY` (0.001 km/s, the smallest floor that keeps travel times finite; the original reads any velocity, at least 0.01 km/s from a CRH file) and `vp_vs` at most `MAX_VP_VS` (100): velocities of 1e-308 km/s located events at infinite rms. A CRT table's reducing slowness must be at most 1 / `MIN_VELOCITY` (1000 s/km) in size: the `locate` fuzz target found one of -5e173 s/km that located an event at infinite rms (`model::tests::table_validation`). Station elevations are limited to `MAX_ELEVATION` (20 000 m) and station delays and the S offset of a P model to `MAX_DELAY` (3600 s) in size (parameter errors): an elevation or delay of 1e308 located events at infinite rms. The Python API builds the S model only when an event has S picks, so a model whose S velocities are unusable still locates P-only catalogs.
-- Tests: `tests/locate.rs::invalid_data_fails_one_event`, `invalid_inputs_are_errors` `config::tests::*` (bounds found by the `locate` fuzz target), `model::tests::model_validation`, `trial_depths_above_the_model_are_errors`, the property `arbitrary_picks_do_not_panic`, and the Python fuzz test `tests/hypoinverse/test_hypoinverse_bindings.py::test_fuzz_locate` (which found the overflow from a trial origin time of 1e153 s).
+- Tests: `tests/locate.rs::invalid_data_fails_one_event`, `invalid_inputs_are_errors` `config::tests::*` (bounds found by the `locate` fuzz target), `model::tests::model_validation`, `a_trial_depth_above_the_model_is_an_error`, the property `arbitrary_picks_do_not_panic`, and the Python fuzz test `tests/hypoinverse/test_hypoinverse_bindings.py::test_fuzz_locate` (which found the overflow from a trial origin time of 1e153 s).
 
 ### Picks outside the event's time window are skipped and reported (`hyphs.for`)
 
@@ -155,7 +155,7 @@ Each entry gives the original location, the reason and the test that demonstrate
 
 - Original: the summary and archive files leave out the events with fewer weighted readings than `MIN` (`hyp.for`, `hylst.for`), but have those whose iterations stopped because the second closest station was beyond `D2FAR`.
 - Reason: a catalog origin should be a usable location. `seis.locate.hypoinverse.locate` keeps the origins of such events, lists them in one `LocationFailedWarning` and says why in a comment of the event.
-- Test: `tests/hypoinverse/test_hypoinverse_api.py::test_no_epicentre_and_stopped_far`, `test_events_that_cannot_be_located_warn`, `locate.rs::tests::a_solution_stopped_far_away_ranks_behind_a_usable_one`.
+- Test: `tests/hypoinverse/test_hypoinverse_api.py::test_no_epicentre_and_stopped_far`, `test_events_that_cannot_be_located_warn`.
 
 ### Settings that the port refuses
 

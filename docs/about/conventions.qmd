@@ -182,7 +182,7 @@ One name means one thing, and one thing has one name, in options and in the colu
 | Farthest station that is used (m), from the mean epicentre of all events | `max_station_distance` | HypoDD |
 | Largest separation of two events (m) | `max_separation` | HypoDD, `locate.catalog_differential_times`, `waveform.correlation_differential_times`, `catalog.event_planes`, `catalog.fault_planes` |
 | Nodes of a travel-time table (m) | `grid_spacing` | NonLinLoc, `octo.station_tables`, `seis.taup` |
-| Reach of a travel-time table (m) | `distance_max`, `depth_max` | `seis.taup` |
+| Reach of a travel-time table (m) | `depth_max`, for `seis.taup` `distance_max` too | NonLinLoc, `seis.taup` |
 | Grid of trial sources (m) | `search_radius` (half its width), `horizontal_spacing`, for REAL `depth_spacing` too; `margin` around the stations | ISOLA, REAL; NonLinLoc, Octo |
 | Fewest picks of an event | `min_picks`, `min_p_picks`, `min_s_picks` | HASH, Hypoinverse, NonLinLoc, Octo, REAL |
 | Fewest differential times that must link two events | `min_obs` | GrowClust, HypoDD, `locate.catalog_differential_times`, `waveform.correlation_differential_times` |

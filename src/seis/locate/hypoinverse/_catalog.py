@@ -409,22 +409,6 @@ def trial_model_depths(inputs: Inputs, p_model, *, fix_depth=None, **settings) -
         inputs.events["model_depth"] = np.where(z <= top + 1e-3, above, z)
 
 
-#: Columns of the readings given to `results()`.
-READING_COLUMNS = (
-    "event",  # row of Inputs.events (a located one)
-    "pick_id",
-    "network",
-    "station",
-    "phase",
-    "residual",  # s; NaN when not known
-    "weight",
-    "distance",  # m
-    "azimuth",  # degrees clockwise from north
-    "takeoff",  # degrees from the downward vertical
-    "delay",  # s, the station delay; the arrival's time_correction where not 0
-)
-
-
 def _comments(s: dict, k: int) -> tuple[str, ...]:
     """
     The comments of solution ``k``: model depth and depth datum (m, to
@@ -525,13 +509,18 @@ def results(
     pick_rows=None,
 ) -> dict[str, pd.DataFrame]:
     """
-    New ``origins`` and ``arrivals`` rows (`seis.core.tables.new_rows()`)
-    of the ``solutions`` (a column for each value of an event) and their
-    ``readings`` (`READING_COLUMNS`): each origin (depth in m below
-    sea level, depth and horizontal uncertainties in m; depth type
-    ``"operator assigned"`` where ``held_depth`` (one bool per solution),
-    else ``"from location"``; no uncertainty for a parameter Hypoinverse
-    did not solve for, `UNSOLVED_ERROR`)
+    New ``origins`` and ``arrivals`` rows (`seis.core.tables.new_rows()`) of
+    the ``solutions`` (a column for each value of an event) and their
+    ``readings`` (columns ``event`` (the row of ``inputs.events``),
+    ``pick_id``, ``network``, ``station``, ``phase``, ``residual`` (s; NaN
+    when not known), ``weight``, ``distance`` (m), ``azimuth`` (degrees
+    clockwise from north), ``takeoff`` (degrees from the downward vertical)
+    and ``delay`` (s, of the station; the arrival's ``time_correction`` where
+    not 0)): each origin (depth in m below sea level, depth and horizontal
+    uncertainties in m; depth type ``"operator assigned"`` where
+    ``held_depth`` (one bool per solution), else ``"from location"``; no
+    uncertainty for a parameter Hypoinverse did not solve for,
+    `UNSOLVED_ERROR`)
     becomes its event's preferred origin, with arrivals linked to the
     picks (residual, weight, distance in degrees, azimuth, takeoff angle
     and the station delay as ``time_correction``, none where 0), quality

@@ -38,7 +38,7 @@ where $\mathbf{C}_t$ is diagonal with $\sigma_{t,k}^2$, and $\bar t = \sum_{k,l}
 The `EDT` methods use the equal differential-time likelihood, which needs no origin time and tolerates outliers [@lomax2009]:
 
 $$
-\ln L(\mathbf{x}) = N \ln \sum_{a<b} P_{ab}, \qquad P_{ab} = \frac{\sqrt{p_a p_b} \, (1 - K_{ab})}{\sqrt{\sigma_a^2 + \sigma_b^2}} \exp\!\left( -\frac{\left\{ [t_a - t_b] - [T_a(\mathbf{x}) - T_b(\mathbf{x})] \right\}^2}{2 (\sigma_a^2 + \sigma_b^2)} \right),
+\ln L(\mathbf{x}) = N \ln \sum_{a<b} P_{ab}, \qquad P_{ab} = \frac{1 - K_{ab}}{\sqrt{\sigma_a^2 + \sigma_b^2}} \exp\!\left( -\frac{\left\{ [t_a - t_b] - [T_a(\mathbf{x}) - T_b(\mathbf{x})] \right\}^2}{2 (\sigma_a^2 + \sigma_b^2)} \right),
 $$
 
 where the sum runs once over each pair of picks (floored at $10^{-20}$), $N$ is the number of picks and with `model_uncertainty` = $(f, \sigma_{\min}, \sigma_{\max})$ (`LOCGAU2`), $\sigma_a^2 = \sigma_{t,a}^2 + \min(\max(f\,T_a(\mathbf{x}), \sigma_{\min}), \sigma_{\max})^2$. The factor 1/2 in the exponent, the pair sum taken once and the correlation factor $1 - K_{ab}$ are the program's (`CalcSolutionQuality_EDT`); the published form has $\sigma_a^2 + \sigma_b^2$ without the 1/2 [@lomax2009].
@@ -52,7 +52,7 @@ $$
 where $\overline{\sigma^2}$ is the mean of $\sigma_a^2$ and $\operatorname{var}(t_0)$ the variance of the single-pick origin times $t_a - T_a(\mathbf{x})$: for `EDT_OT_WT` weighted by $\sum_{b>a} P_{ab}$ about their weighted mean, for `EDT_OT_WT_ML` as below. The origin time of an EDT location, and with `EDT_OT_WT_ML` at every point, is the maximum of
 
 $$
-L(t_0) = \sum_a \frac{Q_a}{\sigma_a} \exp\!\left( -\frac{(t_a - T_a(\mathbf{x}) - t_0)^2}{2\sigma_a^2} \right), \qquad Q_a = p_a \sum_{b \ne a} P_{ab} ,
+L(t_0) = \sum_a \frac{Q_a}{\sigma_a} \exp\!\left( -\frac{(t_a - T_a(\mathbf{x}) - t_0)^2}{2\sigma_a^2} \right), \qquad Q_a = \sum_{b \ne a} P_{ab} ,
 $$
 
 searched from the best single-pick origin time in steps of 1/100 of the RMS $\sigma_a$ each way, stopping where $L(t_0)$ first decreases or at 3 times that RMS (a local maximum). The spread of the single-pick origin times about it is $\operatorname{var}(t_0) = \sum_a (Q_a/\sigma_a)(t_a - T_a - \hat t_0)^2 / \sum_a (Q_a/\sigma_a)$. For the EDT methods `rms` is its square root, as NLLoc reports: the RMS of the residuals $r_a = t_a - \hat t_0 - T_a(\mathbf{x})$ weighted by $Q_a/\sigma_a$, not by the arrival weights $w_a \propto \sum_{b \ne a} P_{ab}$ (scaled to sum to $N$).

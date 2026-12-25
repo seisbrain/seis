@@ -993,54 +993,6 @@ fn boundary_rejection_and_minimal_search() {
     }
 }
 
-/// The grid search's `prob_max` is the maximum of its normalized pdf for
-/// every method; legacy, the original's value re-evaluated with the origin
-/// time, which for EDT_OT_WT is not the pdf at the hypocentre node.
-#[test]
-fn grid_search_prob_max_is_the_pdf_maximum() {
-    let g = grids(TimeGridMode::Grid3D);
-    let arr = synthetic(g, [1.0, -2.0, 7.0], 0.0, 3);
-    for method in [
-        Method::EdtOtWt,
-        Method::Edt,
-        Method::EdtOtWtMl,
-        Method::GauAnalytic,
-    ] {
-        let mut cfg = config(Search::Grid { num_scatter: 0 }, method);
-        cfg.keep_pdf = true;
-        let loc = locate_one(&arr, g, &cfg);
-        let best = loc
-            .pdf
-            .iter()
-            .map(|c| c[6])
-            .fold(f64::NEG_INFINITY, f64::max);
-        assert!(
-            (best.exp() - loc.prob_max).abs() < 1e-12 * loc.prob_max,
-            "{method:?}: {} {}",
-            best.exp(),
-            loc.prob_max
-        );
-        cfg.legacy_nonlinloc = true;
-        let legacy = locate_one(&arr, g, &cfg);
-        let at = legacy
-            .pdf
-            .iter()
-            .find(|c| c[..3] == legacy.hypocenter)
-            .unwrap()[6]
-            .exp();
-        // the re-evaluation adds the maximum-likelihood origin-time term
-        // to the methods that search without it
-        let reevaluated = matches!(method, Method::Edt | Method::EdtOtWt);
-        let rel = (legacy.prob_max - at).abs() / at;
-        assert_eq!(
-            rel > 0.01,
-            reevaluated,
-            "{method:?}: {} {at}",
-            legacy.prob_max
-        );
-    }
-}
-
 /// Grid-search nodes without travel times have zero probability: with
 /// picks so inconsistent that every valid ln pdf is below the original's
 /// sentinel (-1e20), `prob_max` and the pdf are still those of the valid
@@ -1095,29 +1047,6 @@ fn octree_statistics_without_scatter() {
         .sum();
     assert!((integral - 1.0).abs() < 1e-9);
     assert!(without.scatter.is_empty() && with.scatter.is_empty());
-    // prob_max is the maximum of the normalized pdf, as for the grid
-    // search; legacy, the original's unnormalized exp(ln pdf)
-    for loc in [&with, &without] {
-        let best = loc
-            .pdf
-            .iter()
-            .map(|c| c[6])
-            .fold(f64::NEG_INFINITY, f64::max);
-        assert!(
-            (best.exp() - loc.prob_max).abs() < 1e-9 * loc.prob_max,
-            "{} {}",
-            best.exp(),
-            loc.prob_max
-        );
-    }
-    cfg.legacy_nonlinloc = true;
-    let legacy = locate_one(&arr, g, &cfg);
-    assert_eq!(legacy.hypocenter, without.hypocenter);
-    assert!(
-        legacy.prob_max > 1e6 * without.prob_max,
-        "{}",
-        legacy.prob_max
-    );
 }
 
 #[test]

@@ -245,7 +245,7 @@ os.chdir(home)
 | Grid2Time travel times | Computed here, within about 1 %. For NLLoc's exact numbers, read Grid2Time's grids. |
 | Grid search (`LOCSEARCH GRID`) and Metropolis (`MET`) | The oct-tree only. |
 | km in control files | m everywhere in the API; file text keeps km. |
-| Station counts, ellipsoid rotation, Vp/Vs estimate and largest probability with errors | Corrected; `nll.legacy.locate` has the original's. |
+| Station counts, ellipsoid rotation and Vp/Vs estimate with errors | Corrected; `nll.legacy.locate` has the original's. |
 
 Details: [Differences from the original](../about/nonlinloc.qmd#differences-from-the-original).
 

@@ -239,8 +239,7 @@ pub struct LocateConfig {
     pub keep_pdf: bool,
     /// Reproduce the original's defects listed in `PORTING.md`
     /// (minimum-misfit grid search, adjacent-label station count and
-    /// distances, non-orthogonal QuakeML rotation, Vp/Vs weights,
-    /// original `prob_max`).
+    /// distances, non-orthogonal QuakeML rotation, Vp/Vs weights).
     pub legacy_nonlinloc: bool,
 }
 
@@ -614,13 +613,10 @@ pub struct EventLocation {
     pub latitude: f64,
     /// Longitude (deg).
     pub longitude: f64,
-    /// The maximum of the pdf (km^-3) normalized to unit integral over the
-    /// search grid, that of `keep_pdf` (the grid search's largest node
-    /// value, the oct-tree's largest leaf value); NaN if the pdf cannot be
-    /// normalized. With `legacy_nonlinloc`, the original's value: the
-    /// re-evaluated exp(ln pdf) at the hypocenter, normalized by the grid
-    /// search, unnormalized by the oct-tree (where it overflows to
-    /// infinity for many precise picks).
+    /// The original's `QUALITY Pmax`: exp(ln pdf) at the hypocenter,
+    /// re-evaluated with the origin time; normalized by the grid search,
+    /// unnormalized by the oct-tree (where it overflows to infinity for many
+    /// precise picks).
     pub prob_max: f64,
     /// Misfit at the maximum-likelihood point.
     pub misfit: f64,
@@ -1251,21 +1247,6 @@ impl Ctx<'_, '_> {
             misfit,
             misfit_max,
         });
-        if !self.cfg.legacy_nonlinloc {
-            // The largest leaf value of the pdf normalized to unit integral
-            // (that of `keep_pdf` and the scatter), as for the grid search;
-            // the original reports exp(ln pdf) at the hypocenter,
-            // unnormalized (see PORTING.md).
-            let leaf_max = tree
-                .leaves()
-                .map(|i| tree.nodes[i].value)
-                .fold(f64::NEG_INFINITY, f64::max);
-            loc.prob_max = if integral.is_finite() && integral > 0.0 {
-                (leaf_max - vmax).exp() / integral
-            } else {
-                f64::NAN
-            };
-        }
         if rejected {
             loc.status = Status::Rejected;
         }
@@ -1371,17 +1352,10 @@ impl Ctx<'_, '_> {
         let dv = g.spacing[0] * g.spacing[1] * g.spacing[2];
         let sum: f64 = values.iter().map(|v| (v - vmax).exp()).sum();
         let norm = sum * dv;
-        // The maximum of the normalized pdf (that of `keep_pdf`), as for the
-        // oct-tree. The original (legacy) normalizes exp(ln pdf) at the
-        // hypocenter as `save_best` re-evaluates it with the origin time:
-        // for EDT_OT_WT that uses the maximum-likelihood origin-time
-        // variance, so it differs from the searched node value (see
-        // PORTING.md).
-        loc.prob_max = if legacy {
-            (value_best - vmax).exp() / norm
-        } else {
-            1.0 / norm
-        };
+        // exp(ln pdf) at the hypocenter as `save_best` re-evaluates it with
+        // the origin time: for EDT_OT_WT that uses the maximum-likelihood
+        // origin-time variance, so it differs from the searched node value.
+        loc.prob_max = (value_best - vmax).exp() / norm;
         let mut mean = [0.0; 3];
         let mut second = [[0.0; 3]; 3];
         let mut samples = Vec::new();

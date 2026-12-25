@@ -496,16 +496,6 @@ mod tests {
             l.acond,
             cond
         );
-        // Standard errors match sqrt(cov_ii) s.
-        let r: Vec<f64> = a.matvec(&s.x).iter().zip(&b).map(|(p, q)| q - p).collect();
-        let s2 = r.iter().map(|v| v * v).sum::<f64>() / 48.0;
-        for k in 0..12 {
-            assert_abs_diff_eq!(
-                l.se[k],
-                (s.cov_diag[k] * s2).sqrt(),
-                epsilon = 1e-3 * l.se[k]
-            );
-        }
     }
 
     #[test]

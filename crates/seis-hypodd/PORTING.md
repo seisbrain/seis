@@ -30,7 +30,7 @@ Implemented:
   - Event handling: permanent removal of rejected data; removal of events that lose all their data; air quakes for IAQ 0 and 1.
 - **Solvers.**
   - SVD with four mean-shift constraint rows and least-squares errors. It is a parallel, thread-count-independent TSQR followed by the nalgebra SVD.
-  - Damped LSQR with the condition number estimate and Paige–Saunders standard errors.
+  - Damped LSQR with the condition number estimate.
 - **File formats.**
   - Readers and writers: phase.dat, station.dat (decimal degrees or degrees:minutes), event.dat, dt.ct, dt.cc, ph2dt.inp and hypoDD.inp (version 2).
   - Writers for hypoDD.loc, .reloc, .res and .sta, plus readers for them.

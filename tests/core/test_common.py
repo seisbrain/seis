@@ -277,6 +277,12 @@ class TestArrowStrings:
         with pytest.raises(ValueError, match="values: must not hold missing values"):
             testing._factorize_strings(values, valid=True)
 
+    def test_categorical_is_read_as_a_sequence(self):
+        # (its Arrow form is dictionary-encoded)
+        s = pd.Series(["a", "b", "a"], dtype="category")
+        out = testing._factorize_strings(s)
+        assert out["codes"].tolist() == [0, 1, 0] and out["n_chunks"] == 0
+
     def test_copied_sequences_record_no_addresses(self):
         out = testing._factorize_strings(["a"], _debug_input_addresses=True)
         assert out["_input_addresses"] == {} and out["n_chunks"] == 0
@@ -285,10 +291,16 @@ class TestArrowStrings:
         for bad in ("abc", 5, [1, 2], np.array([1.0])):
             with pytest.raises(ValueError, match="or a sequence of str"):
                 testing._factorize_strings(bad)
-        with pytest.raises(ValueError, match="not a string type"):
-            testing._factorize_strings(pa.array([1, 2]))
-        with pytest.raises(ValueError, match=r"Arrow type Dictionary.*not supported"):
-            testing._factorize_strings(pa.array(["a", "a"]).dictionary_encode())
+        # An Arrow column that is no text is named with its type.
+        for bad, kind in (
+            (pa.array([1, 2]), "Int64"),
+            (pd.Series([1.0]), "Float64"),
+            (pa.array(["a", "a"]).dictionary_encode(), "Dictionary"),
+            (pa.array([["a"]]), "List"),
+        ):
+            error = f"^values is not .*: its type {kind}.* is not a string type$"
+            with pytest.raises(ValueError, match=error):
+                testing._factorize_strings(bad)
 
     def test_bad_capsule(self):
         class Fake:
@@ -448,7 +460,6 @@ class TestArrowMalformed:
         "schema_of, array, match",
         [
             (pa.array(["a"]), pa.array([1]), "2 buffers, but type Utf8 has 3"),
-            (pa.array([1]), pa.array(["a"]), "3 buffers, but type Int64 has 2"),
             (pa.array(["a"]), pa.array([1.0]), "2 buffers, but type Utf8 has 3"),
             (
                 pa.array(["a"], pa.string_view()),
@@ -510,14 +521,15 @@ class TestArrowRelease:
     """Every imported struct is released once the import is dropped."""
 
     def test_release_callback_runs(self):
-        numbers = CountingProvider(pa.array([1.0, 2.0, 3.0]))
         text = CountingProvider(pa.array(["a", None, "b"]))
+        latin1 = pa.array([b"\xe9"], pa.binary()).cast(pa.string(), safe=False)
+        bad = CountingProvider(latin1)
         for k in range(1, 6):
             testing._factorize_strings(text)
             # An error after the import releases too.
-            with pytest.raises(ValueError, match="not a string type"):
-                testing._factorize_strings(numbers)
-            assert numbers.released == text.released == k
+            with pytest.raises(ValueError, match=r"(?i)utf-?8"):
+                testing._factorize_strings(bad)
+            assert bad.released == text.released == k
 
     def test_pool_returns_to_start(self):
         def round_trip():
@@ -525,6 +537,11 @@ class TestArrowRelease:
             testing._factorize_strings(s)
             testing._factorize_strings(pa.chunked_array([s, s]))
             testing._factorize_strings(pd.Series(s.to_pylist(), dtype="str"))
+            # (a column that is refused by its type is not taken over)
+            numbers = pa.array(range(10_000))
+            for bad in (numbers, pa.chunked_array([numbers])):
+                with pytest.raises(ValueError, match="not a string type"):
+                    testing._factorize_strings(bad)
 
         round_trip()
         gc.collect()

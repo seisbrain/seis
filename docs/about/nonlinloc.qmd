@@ -141,7 +141,6 @@ The options and settings of `locate` and `travel_time_grids` and the NonLinLoc s
 | `delays` | `LOCDELAY` |
 | `seed` | `CONTROL` seed |
 | `phases` | `VGTYPE` |
-| `distance_max` | `VGGRID` `y_num` (400000 m at 1000 m spacing: 401 nodes, as `VGGRID 2 401`) |
 | `depth_min` | `VGGRID` `z_orig` |
 | `grid_mode` | `GTMODE` `GRID2D`/`GRID3D` |
 | `labels` | `GTSRCE` |

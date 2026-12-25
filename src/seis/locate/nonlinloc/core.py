@@ -211,7 +211,6 @@ def travel_time_grids(
     *,
     phases: Sequence[str] = ("P", "S"),
     grid_spacing: float | None = None,
-    distance_max: float | None = None,
     depth_max: float = 40000.0,
     depth_min: float | None = None,
     margin: float = 30000.0,
@@ -242,9 +241,6 @@ def travel_time_grids(
         most 500 and at least 20, as finer grids of this ``margin`` and
         ``depth_max`` would be too large; 500 with the ``grid_mode`` 3D and for
         stations at one place.
-    distance_max : float, optional
-        Largest distance (m) from a station. Without it, the grids reach
-        ``margin`` beyond the stations on every side.
     depth_max : float, default 40000.0
         Largest depth (m below sea level).
     depth_min : float, optional
@@ -306,19 +302,13 @@ def travel_time_grids(
     if _is_3d(velocity_model):
         beside = "a 3D model, which has its own nodes"
         settings = check_settings(settings, _GRID_SETTINGS, ("grid_mode",), beside)
-        names = ("grid_spacing", "margin", "distance_max", "depth_max", "depth_min")
+        names = ("grid_spacing", "margin", "depth_max", "depth_min")
         refuse_unused(travel_time_grids, given, names, beside)
-    elif settings.get("grid_mode") == "3D":
-        beside = "grid_mode 3D: give margin"
-        refuse_unused(travel_time_grids, given, ("distance_max",), beside)
-    elif distance_max is not None:
-        refuse_unused(travel_time_grids, given, ("margin",), "distance_max")
     return _travel_time_grids(
         stations,
         velocity_model,
         phases=phases,
         grid_spacing=_optional_spacing(grid_spacing),
-        distance_max=distance_max,
         depth_max=float(depth_max),
         depth_min=depth_min,
         margin=not_negative("margin", margin),
@@ -335,20 +325,21 @@ def _travel_time_grids(
     *,
     phases,
     grid_spacing,
-    distance_max,
     depth_max,
     depth_min,
     margin,
     angles,
     labels,
     directory,
+    distance_max=None,
     projection=None,
     max_memory=None,
     grid_mode=None,
     warn=True,
 ):
-    """`travel_time_grids()` of a model that is read (``warn``: warn about labels
-    with channels at several positions)."""
+    """`travel_time_grids()` of a model that is read (``distance_max``: the
+    largest distance (m) of the grids of a layered model, instead of ``margin``;
+    ``warn``: warn about labels with channels at several positions)."""
     three_d = _is_3d(velocity_model)
     if not three_d:
         velocity_model = check_velocity_model(velocity_model)
@@ -483,10 +474,9 @@ def _layer_inputs(
             ).max()
             ny = math.ceil(float(reach) / spacing) + 2
         else:
-            reach = positive("distance_max", distance_max)
             # nodes up to the first at or beyond distance_max (rounded so
-            # that a multiple of the spacing is the last node), at least two
-            ny = max(math.ceil(round(reach / spacing, 9)), 1) + 1
+            # that a multiple of the spacing is the last node)
+            ny = math.ceil(round(distance_max / spacing, 9)) + 1
         shape = [2, ny, nz]
         origin = [0.0, 0.0, z_top]
     else:

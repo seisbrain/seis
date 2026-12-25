@@ -32,6 +32,7 @@ from seis import Spool
 from seis.core import channel_table, to_catalog
 from seis.core import grid as G
 from seis.locate import nonlinloc as nll
+from seis.locate.nonlinloc.core import _travel_time_grids
 from seis.test.reference.nonlinloc import locate as reference_locate
 
 pytestmark = requires_reference("Vel2Grid", "Grid2Time", "NLLoc")
@@ -355,14 +356,19 @@ def test_travel_times_match_grid2time(run):
     grids = read_grids(wd / "time")
     ref = by_station(grids)
     proj = G.projection_of(grids[0])
-    new = nll.travel_time_grids(
+    new = _travel_time_grids(
         ds.inventory,
         ds.model,
-        settings={"projection": proj},
-        distance_max=130000.0,
-        depth_min=-1000.0,
+        phases=("P", "S"),
+        grid_spacing=None,
         depth_max=40000.0,
+        depth_min=-1000.0,
+        margin=None,
         angles=True,
+        labels=None,
+        directory=None,
+        distance_max=130000.0,
+        projection=proj,
     )
     new = by_station(new)
     assert set(new) == set(ref)

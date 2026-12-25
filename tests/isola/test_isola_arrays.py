@@ -22,8 +22,8 @@ DEVIATORIC = M - np.r_[np.full(3, M[:3].mean()), np.zeros(3)]
 PLAIN = dict(
     sampling_rate=1.0,
     data_variance=1e24,
-    freqmin=0.0,
-    freqmax=np.inf,
+    frequency_min=0.0,
+    frequency_max=np.inf,
     motion="displacement",
     time_shift=(-3.0, 3.0),
     n_samples=0,
@@ -172,8 +172,8 @@ def test_weights_and_bands():
     w[2] = 0.0
     kw = dict(
         weights=w,
-        freqmin=[0.01, 0.02, 0.0, 0.01],
-        freqmax=[0.3, 0.2, 0.4, np.inf],
+        frequency_min=[0.01, 0.02, 0.0, 0.01],
+        frequency_max=[0.3, 0.2, 0.4, np.inf],
         mode="full",
     )
     out = run(data, g, **kw)
@@ -203,8 +203,8 @@ def test_inputs_reach_rust_without_copies():
     data = synthetic_data(g, 0, M)
     arrays = dict(
         weights=np.ones((4, 3)),
-        freqmin=np.full(4, 0.01),
-        freqmax=np.full(4, 0.3),
+        frequency_min=np.full(4, 0.01),
+        frequency_max=np.full(4, 0.3),
         noise=np.ones((4, 3, 50)),
     )
     ones = dict(n_points=3, chunk_points=3)
@@ -240,13 +240,13 @@ def test_outputs_are_moved_not_copied():
         (dict(mode="fixed"), 'mechanism: mode="fixed" needs this setting'),
         (dict(mechanism=(1.0, 2.0, 3.0)), "mechanism: has no effect"),
         (dict(covariance="white"), "covariance"),
-        (dict(time_shift=(5.0, 1.0)), "in order"),
+        (dict(time_shift=(5.0, 1.0)), "time_shift_max: must be finite and in order"),
         (dict(time_shift_step=0.0), "time_shift_step"),
-        (dict(time_shift=(0.0, 500.0)), "shorter than the records"),
+        (dict(time_shift=(0.0, 500.0)), "time_shift_max: must be shorter than the"),
         (dict(regularization=-1.0), "regularization"),
         (dict(data_variance=0.0), "data_variance"),
         (dict(covariance="noise"), "noise"),
-        (dict(freqmin=[0.1, 0.2]), "freqmin"),
+        (dict(frequency_min=[0.1, 0.2]), "frequency_min"),
         (dict(weights=np.ones((4, 2))), "weights"),
         (dict(sampling_rate=0.0), "sampling"),
     ],
@@ -290,8 +290,8 @@ def build(d: Draws):
     mode = d.choice(["full", "deviatoric", "double_couple", "fixed"])
     kw = dict(
         sampling_rate=rate,
-        freqmin=d.choice([0.0, 0.01]),
-        freqmax=d.choice([np.inf, 0.3 * rate]),
+        frequency_min=d.choice([0.0, 0.01]),
+        frequency_max=d.choice([np.inf, 0.3 * rate]),
         mode=mode,
         mechanism=mechanism if mode == "fixed" else None,
         covariance=d.choice(["none", "toeplitz", "nonstationary"]),
@@ -312,9 +312,9 @@ def build(d: Draws):
             [
                 ("sampling_rate", 0.0),
                 ("sampling_rate", np.nan),
-                ("freqmin", -1.0),
-                ("freqmin", np.nan),
-                ("freqmax", 0.0),
+                ("frequency_min", -1.0),
+                ("frequency_min", np.nan),
+                ("frequency_max", 0.0),
                 ("mechanism", (np.nan, 0.0, 0.0)),
                 ("time_shift", (-np.inf, 0.0)),
                 ("time_shift", (0.0, -5.0)),

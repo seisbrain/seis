@@ -11,7 +11,7 @@
 //!    even length).
 //! 3. Velocity (or acceleration) is integrated to displacement in the
 //!    frequency domain: divided by `2π f` (or its square).
-//! 4. The spectrum is cut to `[freq_min, freq_max]`, and to
+//! 4. The spectrum is cut to `[frequency_min, frequency_max]`, and to
 //!    [`NYQUIST_SHARE`] of the trace's Nyquist frequency if that is lower,
 //!    keeping the frequencies nearest to both ends.
 //! 5. It is smoothed in log10 frequency: interpolated onto log-spaced
@@ -19,7 +19,7 @@
 //!    with a Hann window `smooth_width` decades wide (SourceSpec's
 //!    `smooth`, reflected ends), interpolated back to its frequencies, and
 //!    sampled on the common log-spaced grid (step `smooth_width / 5`
-//!    decades from `freq_min`).
+//!    decades from `frequency_min`).
 //! 6. The components of a group (one instrument) form a combined spectrum,
 //!    the root of the summed squares (SourceSpec's "H"), of the signal and
 //!    of the noise.
@@ -116,9 +116,9 @@ pub struct SpectraParams {
     /// Width of the smoothing window, in decades of frequency.
     pub smooth_width: f64,
     /// Lowest frequency of the spectra (Hz).
-    pub freq_min: f64,
+    pub frequency_min: f64,
     /// Highest frequency of the spectra (Hz).
-    pub freq_max: f64,
+    pub frequency_max: f64,
     /// What the traces hold.
     pub motion: Motion,
 }
@@ -128,8 +128,8 @@ impl Default for SpectraParams {
         Self {
             taper_halfwidth: 0.05,
             smooth_width: 0.2,
-            freq_min: 0.5,
-            freq_max: 30.0,
+            frequency_min: 0.5,
+            frequency_max: 30.0,
             motion: Motion::Velocity,
         }
     }
@@ -149,12 +149,12 @@ impl SpectraParams {
             )));
         }
         positive("spectral_smooth_width_decades", self.smooth_width)?;
-        positive("freqmin", self.freq_min)?;
-        positive("freqmax", self.freq_max)?;
-        if self.freq_max <= self.freq_min {
+        positive("frequency_min", self.frequency_min)?;
+        positive("frequency_max", self.frequency_max)?;
+        if self.frequency_max <= self.frequency_min {
             return Err(SourceError::invalid(format!(
-                "freqmax ({}) must be above freqmin ({})",
-                self.freq_max, self.freq_min
+                "frequency_max ({}) must be above frequency_min ({})",
+                self.frequency_max, self.frequency_min
             )));
         }
         let n = grid_len(self);
@@ -170,7 +170,7 @@ impl SpectraParams {
     /// The common log-spaced grid (Hz).
     #[must_use]
     pub fn grid(&self) -> Vec<f64> {
-        let (l0, step) = (self.freq_min.log10(), self.smooth_width / 5.0);
+        let (l0, step) = (self.frequency_min.log10(), self.smooth_width / 5.0);
         (0..grid_len(self))
             .map(|k| 10f64.powf(l0 + k as f64 * step))
             .collect()
@@ -180,7 +180,7 @@ impl SpectraParams {
 /// The number of grid frequencies; more than [`MAX_FREQUENCIES`] for a
 /// grid too fine to count (or not finite).
 fn grid_len(p: &SpectraParams) -> usize {
-    let span = (p.freq_max.log10() - p.freq_min.log10()) / (p.smooth_width / 5.0);
+    let span = (p.frequency_max.log10() - p.frequency_min.log10()) / (p.smooth_width / 5.0);
     if span.is_nan() || span >= MAX_FREQUENCIES as f64 {
         MAX_FREQUENCIES + 1
     } else if span < 0.0 {
@@ -451,8 +451,8 @@ fn row_spectrum(
     let nint = p.motion.integrations();
     let (freq, s_amp) = amplitude(sig, rate, p.taper_halfwidth, nint);
     let (_, n_amp) = amplitude(noi, rate, p.taper_halfwidth, nint);
-    let top = p.freq_max.min(NYQUIST_SHARE * rate / 2.0);
-    let idx = band(&freq, p.freq_min, top);
+    let top = p.frequency_max.min(NYQUIST_SHARE * rate / 2.0);
+    let idx = band(&freq, p.frequency_min, top);
     if idx.len() < 4 {
         return Err(2);
     }
@@ -808,8 +808,8 @@ mod tests {
 
     fn params() -> SpectraParams {
         SpectraParams {
-            freq_min: 0.5,
-            freq_max: 20.0,
+            frequency_min: 0.5,
+            frequency_max: 20.0,
             ..SpectraParams::default()
         }
     }
@@ -985,11 +985,11 @@ mod tests {
                 ..params()
             },
             SpectraParams {
-                freq_max: 0.4,
+                frequency_max: 0.4,
                 ..params()
             },
             SpectraParams {
-                freq_min: f64::NAN,
+                frequency_min: f64::NAN,
                 ..params()
             },
             SpectraParams {
@@ -1011,7 +1011,7 @@ mod tests {
     proptest! {
         #[test]
         fn grid_is_log_spaced(fmin in 0.01f64..5.0, ratio in 1.5f64..100.0, w in 0.05f64..1.0) {
-            let p = SpectraParams { freq_min: fmin, freq_max: fmin * ratio, smooth_width: w, ..params() };
+            let p = SpectraParams { frequency_min: fmin, frequency_max: fmin * ratio, smooth_width: w, ..params() };
             let g = p.grid();
             prop_assert!((g[0] - fmin).abs() < 1e-12 * fmin);
             prop_assert!(*g.last().unwrap() <= fmin * ratio * (1.0 + 1e-8));

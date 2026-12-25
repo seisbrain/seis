@@ -27,8 +27,8 @@ fuzz_target!(|data: &[u8]| {
     let inputs = Inputs {
         data: records.view(),
         weights: weights.view(),
-        freq_min: fmin.view(),
-        freq_max: fmax.view(),
+        frequency_min: fmin.view(),
+        frequency_max: fmax.view(),
         noise: with_noise.then(|| noise.view()),
         sampling_rate: b.f64(0.5, 20.0),
     };

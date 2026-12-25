@@ -23,8 +23,8 @@ fuzz_target!(|data: &[u8]| {
     let p = SpectraParams {
         taper_halfwidth: b.f64(0.0, 0.5),
         smooth_width: b.f64(0.01, 1.0),
-        freq_min: b.f64(0.01, 5.0),
-        freq_max: b.f64(1.0, 60.0),
+        frequency_min: b.f64(0.01, 5.0),
+        frequency_max: b.f64(1.0, 60.0),
         motion: [Motion::Displacement, Motion::Velocity, Motion::Acceleration][b.below(3)],
     };
     let rows = Rows {

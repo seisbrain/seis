@@ -118,7 +118,7 @@ def test_outputs_are_moved():
 @pytest.mark.parametrize(
     ("call", "match"),
     [
-        (lambda: spectra_call(freqmin=-1.0), "freqmin"),
+        (lambda: spectra_call(frequency_min=-1.0), "frequency_min"),
         (lambda: spectra_call(spectral_smooth_width_decades=0.0), "spectral_smooth"),
         (lambda: spectra_call(quantity=3), "quantity"),
         (lambda: spectra_call(nope=1), "nope"),
@@ -134,7 +134,7 @@ def test_outputs_are_moved():
             "int64",
         ),
         (lambda: fit_call(phase="SH"), "phase"),
-        (lambda: fit_call(t_star=(0.3, 0.2)), "t_star"),
+        (lambda: fit_call(t_star=(0.3, 0.2)), "t_star_min: must not be above"),
         (lambda: fit_call(geom_spread_model="cubic"), "geom_spread_model"),
         (
             lambda: _src.fit_spectra(F, SIG[:, :5], SIG, SIG, *[ONE] * 7),

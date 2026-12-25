@@ -164,15 +164,15 @@ impl FitParams {
         positive("radiation", self.average_radiation())?;
         positive("radius_constant", self.radius_k())?;
         let (low, high) = self.t_star;
-        nonnegative("t_star", low)?;
-        nonnegative("t_star", high)?;
+        nonnegative("t_star_min", low)?;
+        nonnegative("t_star_max", high)?;
         let (fc_low, fc_high) = self.fc.unwrap_or((1.0, 1.0));
-        positive("fc", fc_low)?;
-        positive("fc", fc_high)?;
+        positive("fc_min", fc_low)?;
+        positive("fc_max", fc_high)?;
         for (name, low, high) in [("t_star", low, high), ("fc", fc_low, fc_high)] {
             if high < low {
                 return Err(SourceError::invalid(format!(
-                    "{name}: must be its lowest and highest value, got ({low}, {high})"
+                    "{name}_min: must not be above {name}_max, got {low} and {high}"
                 )));
             }
         }

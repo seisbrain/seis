@@ -33,6 +33,7 @@ from seis.core import tables as T
 from seis.core._lanes import lanes
 from seis.core.stations import channel_table
 from seis.exceptions import GreensStoreError
+from seis.source.isola.core import _trials
 from seis.warnings import (
     AdjustedWarning,
     EventSkippedWarning,
@@ -65,7 +66,7 @@ def run(*args, **kw):
             None,
             stream,
             **quick(**{"store": d.store, "mode": "full"} | kw),
-        )
+        ).catalog
 
 
 @pytest.fixture(scope="module")
@@ -103,6 +104,76 @@ def test_recovers_the_source(result):
     assert mt.tensor.m_rr_errors.uncertainty > 0
     text = fm.comments[0].text
     assert "variance reduction" in text and "bootstrap median Kagan angle" in text
+
+
+def test_the_catalog_has_the_best_trial():
+    """Of each event, with a covariance, of a triangle, and at places beside the
+    epicentre: the trial of the highest correlation is the catalog's solution."""
+    d = dataset()
+    shape = {"source_time_function": "triangle", "source_duration": 4 / 3}
+    kw = quick(
+        store=d.store,
+        covariance="toeplitz",
+        search_radius=1000.0,
+        settings=PLAIN | shape,
+    )
+    events = catalog(2)
+    events[1].origins[0].latitude = 1e-3  # (so that the two fit differently)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SearchEdgeWarning)
+        found = isola.moment_tensors(
+            T.to_tables(events), STATIONS, None, d.stream, **kw
+        )
+    trials = found.trials
+    ids = found.catalog.events["event_id"].tolist()
+    assert trials["event_id"].tolist() == np.repeat(ids, 9 * len(DEPTHS)).tolist()
+    assert not trials.duplicated(["event_id", "latitude", "longitude", "depth"]).any()
+    best = trials.loc[trials.groupby("event_id")["correlation"].idxmax()]
+    centroids = found.catalog.origins.query("origin_type == 'centroid'")
+    names = ["event_id", "latitude", "longitude", "depth", "time"]
+    pd.testing.assert_frame_equal(
+        best[names].reset_index(drop=True), centroids[names].reset_index(drop=True)
+    )
+    tensors = [mt for (mt,) in found.catalog.focal_mechanisms["moment_tensor"]]
+    for name in ("variance_reduction", "double_couple"):
+        assert best[name].tolist() == [getattr(mt, name) for mt in tensors]
+        assert best[name].nunique() == 2
+
+
+def test_trials_without_a_solution():
+    """A depth at which no time has one is missing; without an event there are no
+    rows, but the same columns."""
+    d = dataset()
+    points = pd.DataFrame({"latitude": 0.0, "longitude": 0.0, "depth": DEPTHS[:3]})
+    origin = SimpleNamespace(event_id="one", time=pd.Timestamp("2024-01-01"))
+    out = {
+        "shifts": np.array([-1.0, 0.0, 1.0]),
+        "correlation": np.array([[0.2, np.nan, 0.9], [np.nan] * 3, [0.5, 0.5, 0.1]]),
+        "variance_reduction": np.array([[0.3, np.nan, 0.8], [np.nan] * 3, [0.2] * 3]),
+        "tensor": np.where([[[True]], [[False]], [[True]]], np.ones((3, 3, 6)), np.nan),
+    }
+    opts = {"source_time_function": "boxcar", "source_duration": 1.0}
+    rows = _trials(origin, points, out, opts)
+    seconds = (rows["time"] - origin.time).dt.total_seconds()
+    np.testing.assert_array_equal(seconds, [1.5, np.nan, -0.5])
+    np.testing.assert_array_equal(rows["correlation"], [0.9, np.nan, 0.5])
+    np.testing.assert_array_equal(rows["variance_reduction"], [80.0, np.nan, 20.0])
+    assert rows["double_couple"].isna().tolist() == [False, True, False]
+    # a fixed mechanism whose moment would be negative: a tensor of 0, no solution
+    zero = {k: out[k] if k == "shifts" else np.zeros_like(out[k]) for k in out}
+    fit = _trials(origin, points, zero, opts).drop(columns=[*points, "event_id"])
+    assert fit.isna().all(axis=None)
+    # but a solution that correlates with nothing is one
+    flat = _trials(origin, points, out | {"correlation": zero["correlation"]}, opts)
+    np.testing.assert_array_equal(flat["correlation"], [0.0, np.nan, 0.0])
+    for given in (catalog(0), T.to_tables(catalog(0))):
+        with pytest.warns(EventSkippedWarning, match="it has no events"):
+            none = isola.moment_tensors(
+                given, STATIONS, None, d.stream, store=d.store, **quick()
+            )
+        assert T.object_kind(none.catalog) == T.object_kind(given)
+        assert none.trials.empty
+        assert none.trials.dtypes.to_dict() == rows.dtypes.to_dict()
 
 
 @pytest.mark.parametrize("kind", ["tables", "obspy"])
@@ -199,7 +270,7 @@ def test_the_label_of_isolas_deviatoric_fallback(monkeypatch):
     kw = quick(mode="double_couple", settings={"n_samples": None})
     out = isola.legacy.moment_tensors(
         catalog(), STATIONS, None, d.stream, store=d.store, **kw
-    )
+    ).catalog
     mt = out[0].preferred_focal_mechanism().moment_tensor
     assert mt.inversion_type == "zero trace"
 
@@ -235,7 +306,7 @@ def test_fixed_mechanism_and_its_reverse():
                 time_shift_min=TRUE_SHIFT,
                 time_shift_max=TRUE_SHIFT,
             ),
-        )
+        ).catalog
     assert len(out[0].focal_mechanisms) == 0
 
 
@@ -291,7 +362,7 @@ def test_station_settings_and_warnings(monkeypatch):
             store=d.store,
             station_settings=settings,
             **quick(),
-        )
+        ).catalog
     fm = out[0].preferred_focal_mechanism()
     assert fm.moment_tensor.data_used[0].station_count == 3
     assert len(fm.waveform_id) == 8  # B without E
@@ -357,7 +428,7 @@ def test_skipped_events_and_poor_fits():
     with pytest.warns(EventSkippedWarning, match="position"):
         out = isola.moment_tensors(
             cat, STATIONS, None, d.stream, store=d.store, **quick()
-        )
+        ).catalog
     assert len(out[1].focal_mechanisms) == 0
     with (
         pytest.warns(EventSkippedWarning, match="no usable station"),
@@ -486,7 +557,7 @@ def test_store_from_the_velocity_model():
         MODEL,
         d.stream.select(station="[AB]"),
         **quick(trial_depths=[7000.0, 8000.0], settings=PLAIN),
-    )
+    ).catalog
     fm = out[0].preferred_focal_mechanism()
     assert fm.moment_tensor.variance_reduction > 95.0
     with pytest.raises(ValueError, match="quarter"):
@@ -522,7 +593,7 @@ def test_store_of_a_trial_grid_from_the_velocity_model(monkeypatch):
     monkeypatch.setattr(hspec96.core, "_compute", spy)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        out = isola.moment_tensors(catalog(), STATIONS, MODEL, d.stream, **kw)
+        out = isola.moment_tensors(catalog(), STATIONS, MODEL, d.stream, **kw).catalog
     # 125 source-station distances over 32 km: a grid of 13, 2.9 km
     # apart (a tenth of 2.9 km/s at 0.1 Hz; the source at 8 km)
     (grid,) = asked
@@ -571,7 +642,7 @@ def test_store_of_a_station_near_the_epicentre():
     )
     with warnings.catch_warnings():
         warnings.simplefilter("error", RiskySettingWarning)
-        out = isola.moment_tensors(catalog(), stations, MODEL, stream, **kw)
+        out = isola.moment_tensors(catalog(), stations, MODEL, stream, **kw).catalog
     fm = out[0].preferred_focal_mechanism()
     error = np.linalg.norm(tensor_of(fm) - TRUTH) / np.linalg.norm(TRUTH)
     assert error < 0.02, error
@@ -659,7 +730,7 @@ def test_tensor_of_stations_at_many_depths():
         frequency_max=0.1,
         window_length=100.0,
         mode="full",
-    )
+    ).catalog
     fm = out[0].preferred_focal_mechanism()
     error = np.linalg.norm(tensor_of(fm) - TRUTH) / np.linalg.norm(TRUTH)
     assert error < 0.02, error
@@ -711,7 +782,7 @@ def test_a_short_window():
             window_length=30.0,
             settings=PLAIN | dict(source_time_function="triangle", source_duration=1.0),
             mode="full",
-        )
+        ).catalog
     fm = out[0].preferred_focal_mechanism()
     error = np.linalg.norm(tensor_of(fm) - TRUTH) / np.linalg.norm(TRUTH)
     assert error < 0.001, error
@@ -871,7 +942,7 @@ def test_stations_without_an_elevation_are_at_sea_level(result):
     with pytest.warns(AdjustedWarning, match=r"^1 station.*: XX\.B$") as w:
         out = isola.moment_tensors(
             catalog(), stations, None, d.stream, store=d.store, **quick(mode="full")
-        )
+        ).catalog
     assert [r.category for r in w].count(AdjustedWarning) == 1
     fm, want = (x[0].preferred_focal_mechanism() for x in (out, result))
     np.testing.assert_array_equal(tensor_of(fm), tensor_of(want))
@@ -890,7 +961,7 @@ def test_records_need_one_rate_and_aligned_components():
     with pytest.warns(MissingWaveformWarning, match="XX.A"):
         out = isola.moment_tensors(
             catalog(), STATIONS, None, late + other, store=d.store, **quick()
-        )
+        ).catalog
     mt = out[0].preferred_focal_mechanism().moment_tensor
     assert mt.data_used[0].station_count == 4
 
@@ -1067,7 +1138,7 @@ def test_a_log_channel_of_every_event():
             given,
             store=dataset().store,
             **quick(mode="deviatoric", settings={"n_samples": 0}),
-        )
+        ).catalog
     said = [str(w.message) for w in caught if w.category is MissingWaveformWarning]
     (message,) = (m for m in said if "LOG" in m)
     assert message.count(".A..LOG") == 1
@@ -1168,7 +1239,7 @@ def test_the_function_with_isolas_errors(result):
     sample interval."""
     d = dataset()
     kw = quick(store=d.store, mode="full", settings=NOISE)
-    out = isola.legacy.moment_tensors(catalog(), STATIONS, None, d.stream, **kw)
+    out = isola.legacy.moment_tensors(catalog(), STATIONS, None, d.stream, **kw).catalog
     old, new = (x[0].preferred_focal_mechanism() for x in (out, result))
     np.testing.assert_allclose(tensor_of(old), tensor_of(new), rtol=1e-3)
     old, new = (x.moment_tensor.tensor.m_rr_errors.uncertainty for x in (old, new))

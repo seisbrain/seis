@@ -242,7 +242,9 @@ class TestTables:
 
         tables = to_tables(synthetic.catalog)
         located = hypo.locate(tables, synthetic.inventory, synthetic.model).catalog
-        out = hash.focal_mechanisms(located, synthetic.inventory, synthetic.model)
+        out = hash.focal_mechanisms(
+            located, synthetic.inventory, synthetic.model
+        ).catalog
         assert_writes_as_obspy(out)
 
     def test_empty(self):

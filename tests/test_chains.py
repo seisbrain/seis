@@ -114,7 +114,7 @@ def test_picks_to_mechanisms(network):
         moved = grow.relocate(
             located, ex.inventory, ex.model, differential_times=times, fill_cc=1.0
         ).catalog
-    solved = hash.focal_mechanisms(moved, ex.inventory, ex.model)
+    solved = hash.focal_mechanisms(moved, ex.inventory, ex.model).catalog
     assert len(found.events) == len(ex.truth)
     assert len(origins_of(located, "hypoinverse")) == len(ex.truth)
     assert len(origins_of(moved, "growclust")) == len(ex.truth) - 2
@@ -188,7 +188,7 @@ def test_records_and_picks_to_a_moment_tensor():
     )
     located = nll.locate(ex.catalog, ex.inventory, model).catalog
     band = dict(frequency_min=0.02, frequency_max=0.1, window_length=60.0)
-    solved = isola.moment_tensors(located, ex.inventory, model, records, **band)
+    solved = isola.moment_tensors(located, ex.inventory, model, records, **band).catalog
     assert_near(origins_of(located, "nonlinloc"), ex.truth, 300, 0.05)
     best = solved.focal_mechanisms.query("preferred")
     off = source.kagan_angle(
@@ -210,7 +210,7 @@ def test_records_to_more_events():
     before = filtered(examples.make_swarm(n_events=1, n_hidden=0, seed=1).waveforms)
     detectors = detect.make_detectors(ex.catalog, records, pre=1.0, post=8.0)
     detectors = detect.set_thresholds(detectors, before)
-    found = detect.associate(detect.scan(records, detectors), ex.catalog)
+    found = detect.associate(detect.scan(records, detectors), ex.catalog).catalog
     times = wf.correlation_differential_times(found, records)
     # (What the noise before the events gives is the limit, as in the guide.)
     origin = found.origins.query("preferred").set_index("event_id")["time"]
@@ -246,7 +246,7 @@ def test_records_to_magnitudes():
     parameters = source.source_parameters(fits)
     np.testing.assert_allclose(parameters["mw"], ex.truth["mw"], atol=0.02)
     np.testing.assert_allclose(parameters["fc"], ex.truth["fc"], rtol=0.02)
-    out = source.spectral_magnitudes(ex.catalog, fits)
+    out = source.spectral_magnitudes(ex.catalog, fits).catalog
     given = out.magnitudes.pivot(
         index="event_id", columns="magnitude_type", values="magnitude"
     ).loc[parameters["event_id"]]

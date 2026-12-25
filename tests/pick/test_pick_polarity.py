@@ -598,7 +598,9 @@ def test_hash_takes_the_polarities():
     decided = picks[picks["polarity"].isin(["positive", "negative"])]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SeisWarning)
-        mechanisms = hash.focal_mechanisms(with_polarities, ex.inventory, ex.model)
+        mechanisms = hash.focal_mechanisms(
+            with_polarities, ex.inventory, ex.model
+        ).catalog
     fm = T.to_tables(mechanisms).focal_mechanisms
     assert len(fm) >= 6
     used = fm.groupby("event_id")["station_polarity_count"].max()

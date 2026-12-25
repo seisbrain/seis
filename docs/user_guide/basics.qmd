@@ -17,7 +17,7 @@ What every program takes and returns, in which units. The location, relocation a
 | Associate | `octo.associate(picks, stations, model)`: a pick table, not a catalog |
 | Locate | `hypo.locate(catalog, stations, model)`, `nll.locate(catalog, stations, model)` |
 | Relocate | `grow.relocate(catalog, stations, model, differential_times=dt)` and `hdd.relocate(catalog, stations, model, differential_times=dt)`: the differential times by keyword, from `locate.catalog_differential_times` or `hdd.ph2dt_differential_times` (pair selection); GrowClust needs `fill_cc=1.0` with these, which have no correlations |
-| Find a velocity model | `locate.invert_velocity_model(catalog, stations, model)`: a model to start from; returns the new model, the station delays, the catalog relocated and a table of the fit |
+| Find a velocity model | `locate.invert_velocity_model(catalog, stations, model)`: a model to start from; returns the catalog relocated, the new model, the station delays and a table of the fit |
 | Mechanisms | `hash.focal_mechanisms(catalog, stations, velocity_model)`: one model or a list of them |
 | Moment tensors | `isola.moment_tensors(catalog, stations, velocity_model, waveforms, frequency_min=..., frequency_max=..., window_length=...)`: a 1D model (or None and `store=`) and records |
 | Stress | `satsi.stress_tensor(catalog)`: focal mechanisms only; returns a dict and a DataFrame, not a catalog |
@@ -222,7 +222,7 @@ Docs and examples import each module with one alias, the same everywhere, and ca
 | `from seis import catalog` | completeness magnitudes and b-values, declustering, the ETAS model, and planes of events |
 | `from seis import greens` | stores of Green's functions and synthetic seismograms; `greens.qseis`, the reflectivity method for layered models; `greens.hspec96`, wavenumber integration for layered models |
 | `import seis.simulate.specfem2d as sf2` | waves in a vertical section through layered ground, by spectral elements |
-| `from seis import viz` | maps, sections, records, magnitude-frequency plots, dispersion, responses, stereonets and spectra, with matplotlib |
+| `from seis import viz` | maps, sections, records, magnitude-frequency plots, dispersion, responses, stereonets, trial depths and spectra, with matplotlib |
 
 : {.table-stack}
 

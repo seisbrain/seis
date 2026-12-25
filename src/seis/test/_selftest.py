@@ -647,7 +647,7 @@ def _check_detect(data: _Data) -> str:
     band = ex.waveforms.pass_filter(time=(1.0, 10.0))
     detectors = detect.make_detectors(ex.catalog, band, pre=1.0, post=8.0)
     detections = detect.scan(band, detect.set_thresholds(detectors, band))
-    found = detect.associate(detections, ex.catalog, min_stations=3)
+    found = detect.associate(detections, ex.catalog, min_stations=3).catalog
     new = found.origins.iloc[len(ex.catalog.events) :]
     apart = np.abs(new["time"].to_numpy()[:, None] - ex.truth["time"].to_numpy())
     error = apart.min(axis=1).max() / np.timedelta64(1, "s")
@@ -781,9 +781,9 @@ def _check_velocity(data: _Data) -> str:
 
     ex = data.example
     start = ex.model.assign(vp=1.04 * ex.model["vp"], vs=0.96 * ex.model["vs"])
-    model, *_ = locate.invert_velocity_model(
+    model = locate.invert_velocity_model(
         ex.catalog, ex.inventory, start, n_trials=0
-    )
+    ).model
     _expect(
         (model["vp_resolution"] > 0.1).tolist() == [True, True, False, False],
         "the picks say something of other layers than the upper two",
@@ -799,7 +799,7 @@ def _check_hash(data: _Data) -> str:
     from seis import core, source
 
     ex = data.example
-    result = hash.focal_mechanisms(data.located, ex.inventory, ex.model)
+    result = hash.focal_mechanisms(data.located, ex.inventory, ex.model).catalog
     fm = core.to_tables(result).focal_mechanisms
     fm = fm[fm["preferred"]]
     _expect(len(fm) == len(ex.truth), f"{len(fm)} of {len(ex.truth)} mechanisms")
@@ -863,7 +863,7 @@ def _check_isola(data: _Data) -> str:
         time_shift_min=-2.0,
         time_shift_max=2.0,
         settings={"data_variance": 1e-12, "n_samples": 100, "n_bootstrap": 5},
-    )
+    ).catalog
     mechanisms = out.focal_mechanisms
     _expect(len(mechanisms) == 1, f"{len(mechanisms)} moment tensors")
     (mt,) = mechanisms["moment_tensor"].iloc[0]
@@ -930,7 +930,7 @@ def _check_magnitudes(data: _Data) -> str:
 
     src = data.source
     wa = source.wood_anderson(src.waveforms)
-    cat = source.local_magnitudes(src.catalog, src.inventory, wa)
+    cat = source.local_magnitudes(src.catalog, src.inventory, wa).catalog
     found = cat.magnitudes.query("magnitude_type == 'ML'").set_index("event_id")[
         "magnitude"
     ]

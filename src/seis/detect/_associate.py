@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any, NamedTuple
+
 import numpy as np
 import pandas as pd
 
@@ -25,6 +27,13 @@ _NUMBERS = (
 )
 
 
+class Association(NamedTuple):
+    """What `associate()` finds."""
+
+    #: The catalog with the new events.
+    catalog: Any
+
+
 @cite("harris2006", "chambers2015")
 def associate(
     detections: pd.DataFrame,
@@ -32,7 +41,7 @@ def associate(
     *,
     min_stations: int = 2,
     max_time_difference: float = 1.0,
-):
+) -> Association:
     """
     Join the detections of several stations into events.
 
@@ -57,7 +66,7 @@ def associate(
 
     Returns
     -------
-    Catalog or EventTables
+    catalog : Catalog or EventTables
         A copy of the catalog, of its kind. The known events come first, with ``is_new``
         reset to False in the ``events`` table, then the new ones, for which it is True.
         A new event has the place of the known one that it is most like, without an
@@ -74,7 +83,7 @@ def associate(
     detectors = detect.make_detectors(ex.catalog, ex.waveforms, pre=1.0, post=8.0)
     detectors = detect.set_thresholds(detectors, before.waveforms)
     detections = detect.scan(ex.waveforms, detectors)
-    catalog = detect.associate(detections, ex.catalog, min_stations=3)
+    catalog = detect.associate(detections, ex.catalog, min_stations=3).catalog
     print(catalog.events["is_new"].sum())
     ```
 
@@ -119,7 +128,7 @@ def associate(
     found = found[found["event"].isin(time.index)].copy()
     found["event"] = time.index.get_indexer(found["event"])
     made = _new_events(found, time, known, tables) if len(found) else T.EventTables()
-    return _joined(catalog, tables, made)
+    return Association(_joined(catalog, tables, made))
 
 
 def _with_origins(

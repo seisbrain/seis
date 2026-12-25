@@ -109,7 +109,7 @@ def test_uncertainties_of_a_phase_file():
         assert card[79:82] == " 10"
         text = "\n".join([lines[0], f"{card[:79]}{value:>3}{card[82:]}", *lines[2:]])
         events = sio.read_events(text=text, file_format="hash.fpfit_phase")
-        found = hash.focal_mechanisms(events, min_picks=1, n_trials=2)
+        found = hash.focal_mechanisms(events, min_picks=1, n_trials=2).catalog
         return found.focal_mechanisms["strike_1"].tolist()
 
     assert run("0") == run("") == run("10") != run("40")
@@ -309,7 +309,7 @@ def test_registered_kinds():
     with pytest.raises(ValueError, match=r"add vp_vs_ratio=1.75 .*gradient_step="):
         sio.read_velocity_model(path, "hash.velocity")
     # a catalog of the phase file runs through HASH
-    result = hash.focal_mechanisms(tables, n_trials=2)
+    result = hash.focal_mechanisms(tables, n_trials=2).catalog
     assert result.focal_mechanisms["azimuthal_gap"].notna().all()
 
 

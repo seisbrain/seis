@@ -69,11 +69,14 @@ class Program(NamedTuple):
     def function(self):
         return getattr(importlib.import_module(self.package), self.verb)
 
+    def result(self, data_input, data, **kw):
+        found = self.call(self.function(), data_input, data, **kw)
+        return getattr(found, "catalog", found)
+
     def run(self, data_input, **kw):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            result = self.call(self.function(), data_input, self.data(), **kw)
-        return getattr(result, "catalog", result)
+            return self.result(data_input, self.data(), **kw)
 
 
 def origins(result) -> tuple[np.ndarray, np.ndarray]:
@@ -278,7 +281,7 @@ PROGRAMS = {
         package="seis.locate",
         verb="invert_velocity_model",
         data=lambda: _catalog_data(n_events=3, seed=5, pick_noise=0.03),
-        call=lambda f, x, d, **kw: f(x, d.inventory, d.model, n_trials=2, **kw)[2],
+        call=lambda f, x, d, **kw: f(x, d.inventory, d.model, n_trials=2, **kw),
         bad=(dict(delay_uncertainty=-1.0), "delay_uncertainty"),
         summary=origins,
         skip={
@@ -557,11 +560,11 @@ def _run_and_warnings(prog: Program, stations):
     given = SimpleNamespace(**(vars(data) | {"inventory": stations}))
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter("always")
-        result = prog.call(prog.function(), fresh(data.input), given)
+        result = prog.result(fresh(data.input), given)
     seen = [w for w in record if issubclass(w.category, SeisWarning)]
     messages = {w.category: str(w.message) for w in seen}
     assert len(messages) == len(seen)
-    return getattr(result, "catalog", result), messages
+    return result, messages
 
 
 def _run_with_stations(prog: Program, stations):

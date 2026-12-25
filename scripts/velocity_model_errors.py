@@ -58,7 +58,7 @@ def run(seed, wrong, moved):
     picks["time"] += pd.to_timedelta(shift, unit="s")
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        model, delays, located, _ = locate.invert_velocity_model(
+        located, model, delays, _ = locate.invert_velocity_model(
             data.catalog.replace(picks=picks), data.inventory, START
         )
     warned = any(w.category is sw.PoorFitWarning for w in caught)

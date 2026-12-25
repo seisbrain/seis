@@ -45,7 +45,7 @@ def run(stream, stations=STATIONS, **kw):
         warnings.simplefilter("always")
         out = isola.moment_tensors(
             event_tables(), stations, None, stream, **quick(**kw)
-        )
+        ).catalog
     said: dict[type, list[str]] = {}
     for w in caught:
         said.setdefault(w.category, []).append(str(w.message))

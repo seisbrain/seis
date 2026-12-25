@@ -120,7 +120,7 @@ assert citations.of(hypo.locate)
 assert len(taup.travel_times(tables, stations, phases=["p", "P"]))
 
 located = hypo.locate(tables, stations, model).catalog
-mechanisms = hash.focal_mechanisms(located, stations, model)
+mechanisms = hash.focal_mechanisms(located, stations, model).catalog
 sio.write_events(mechanisms, tmp / "mechanisms.xml")
 assert len(nll.locate(tables, stations, model).catalog.origins) > len(tables.origins)
 dt = locate.catalog_differential_times(located)

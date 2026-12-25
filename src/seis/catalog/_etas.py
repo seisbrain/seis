@@ -132,7 +132,7 @@ def fit_etas(
         "reference_magnitude": 2.95,
     }  # fmt: skip
     made = catalog.simulate_etas(model, region, "2010-01-01", "2020-01-01")
-    fit = catalog.fit_etas(made.events, 3.0, region)
+    fit = catalog.fit_etas(made.catalog, 3.0, region)
     print(fit.parameters.round(3))
     ```
 
@@ -201,7 +201,7 @@ class EtasCatalog(NamedTuple):
     """What `simulate_etas()` makes."""
 
     #: The events.
-    events: T.EventTables
+    catalog: T.EventTables
     #: A row for each event: the one that triggered it.
     parents: pd.DataFrame
 
@@ -247,7 +247,7 @@ def simulate_etas(
 
     Returns
     -------
-    events : EventTables
+    catalog : EventTables
         The events in the region, in the order of time, without depths.
     parents : pandas.DataFrame
         One row per event: its ``event_id``, whether it is a background

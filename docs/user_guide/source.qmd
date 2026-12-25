@@ -101,7 +101,7 @@ To choose the fits yourself, leave out rows of the table before you average: `so
 Write the averages into the catalog as `Mw` and `Me` magnitudes, with a station magnitude per fit and its weight in the average. To leave out events, leave out their fits:
 
 ```{python}
-cat = source.spectral_magnitudes(data.catalog, fits)
+cat = source.spectral_magnitudes(data.catalog, fits).catalog
 mw = cat.magnitudes.iloc[0]
 print(mw.comments[0])
 contribution = mw.station_magnitude_contributions[0]
@@ -192,7 +192,7 @@ Simulate the Wood-Anderson seismometer, then read the peak amplitude of each hor
 
 ```{python}
 wa = source.wood_anderson(data.waveforms)
-cat = source.local_magnitudes(cat, data.inventory, wa)
+cat = source.local_magnitudes(cat, data.inventory, wa).catalog
 ml = cat.magnitudes.query("magnitude_type == 'ML'")
 ml[["event_id", "magnitude", "magnitude_uncertainty", "station_count"]].round(2)
 ```

@@ -92,7 +92,9 @@ def test_radiation_takes_the_six_elements():
 def test_every_program_runs_on_the_synthetic_example():
     ex = examples.load()
     located = seis.locate.hypoinverse.locate(ex.catalog, ex.inventory, ex.model).catalog
-    mechanisms = seis.source.hash.focal_mechanisms(located, ex.inventory, ex.model)
+    mechanisms = seis.source.hash.focal_mechanisms(
+        located, ex.inventory, ex.model
+    ).catalog
     assert mechanisms.focal_mechanisms["preferred"].sum() == 12
     dt = ex.differential_times
     for program, out in {

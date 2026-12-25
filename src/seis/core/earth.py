@@ -73,7 +73,7 @@ _PAPERS = {"vp": ("km/s", 50), "vs": ("km/s", 10), "density": ("g/cm³", 50)}
 def _material(given: dict, shape: tuple[int, ...], of: str) -> dict[str, np.ndarray]:
     """The numbers of a material among the ``given`` arguments, checked, without those
     that are None: arrays of ``shape``, of a number for each of the ``of`` or one for
-    all."""
+    all. An array that somebody can write to, or its owner, is copied."""
     numbers: dict[str, np.ndarray] = {}
     for name, (unit, rule, good) in MATERIAL.items():
         if given[name] is None and name != "vp":
@@ -87,6 +87,9 @@ def _material(given: dict, shape: tuple[int, ...], of: str) -> dict[str, np.ndar
                 f"{name}: must be one number{size if shape else ''}, got an array of "
                 f"shape {x.shape}"
             )
+        if x.flags.writeable or getattr(x.base, "flags", x.flags).writeable:
+            x = x.copy()
+            x.flags.writeable = False
         x = numbers[name] = np.broadcast_to(x, shape)
         each(name, x, good(x, numbers["vp"]), f"must be {rule}")
         theirs, limit = _PAPERS.get(name, ("", 0))
@@ -766,8 +769,8 @@ class GridModel(_Model):
     projection : seis.core.proj.Projection or str
         Where x and y are: a `~~seis.core.proj.Projection` or its text.
     vp : array_like or float
-        P velocity (m/s), an array of ``(len(x), len(y), len(depth))``, which is not
-        copied; or, as in all below, one number for all cells.
+        P velocity (m/s), an array of ``(len(x), len(y), len(depth))`` or, as in all
+        below, one number for all cells.
     vs, density, qp, qs : array_like or float, optional
         S velocity (m/s), density (kg/m³) and quality factors, as in `LayeredModel()`.
 

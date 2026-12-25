@@ -390,12 +390,21 @@ class TestGrid:
         with pytest.raises(ValueError, match=r"vp\[1, 2, 3\]: must be finite and pos"):
             model.replace(vp=np.where(vp == vp.max(), np.nan, vp))
 
+    def test_what_it_is_made_of_may_change(self):
+        """A model keeps its own numbers, once: a changed copy holds the same arrays."""
+        full, column = np.full((2, 3, 4), 5000.0), np.full(4, 5000.0)
+        models = [grid(vp=full), grid(vp=np.broadcast_to(column, full.shape))]
+        full[:] = column[:] = 6000.0
+        for model in models:
+            assert model.at(x=0, y=0, depth=0)["vp"] == 5000.0
+            held = [m.patches["vp"].data for m in (model, model.replace(vs=2900))]
+            assert np.shares_memory(*held)
+
     def test_its_patches(self):
         vp = np.full((2, 3, 4), 5000, dtype=np.float32)
         model = grid(vp=vp, qp=600)
         patches = model.patches
         assert list(patches) == ["vp", "qp"]
-        assert np.shares_memory(patches["vp"].data, vp)
         assert not patches["vp"].data.flags.writeable and vp.flags.writeable
         for name, patch in patches.items():
             assert patch.dims == ("x", "y", "depth") and patch.shape == (2, 3, 4)

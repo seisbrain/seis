@@ -376,8 +376,9 @@ def trim_to(
         sampling rate have the same number of samples: the first is the one nearest
         to ``reference - pre``. New coordinates say where each was cut:
         ``reference_time``, ``offset`` (s, from ``reference - pre`` to the first
-        sample), and ``event_id`` and ``pick_id``, or ``cluster``. Records without a
-        pick and windows beyond the data are left out, with a warning.
+        sample), and ``event_id`` and ``pick_id``, or ``cluster``. A record without a
+        pick gives none, with a warning if that is so for all of them. Windows beyond
+        the data are left out, with a warning.
 
     Examples
     --------
@@ -426,14 +427,14 @@ def trim_to(
         labels = rows[["resource_id", "event_id"]]
         labels = labels.set_axis(["pick_id", "event_id"], axis=1)
         times = rows["time"].to_numpy()
-        without = sorted(set(range(len(lanes))).difference(of))
-        _warn.warn_events(
-            MissingWaveformWarning,
-            f"without a {phase} pick in their time span left out",
-            [lanes.ids[k] for k in without],
-            noun="record(s)",
-            count=len(without),
-        )
+        if not of:
+            _warn.warn_events(
+                MissingWaveformWarning,
+                f"without a {phase} pick in their time span left out",
+                lanes.ids,
+                noun="record(s)",
+                count=len(lanes),
+            )
     windows = [
         _window(lanes, k, int(time), pre_ns, post_ns, info)
         for k, time, info in zip(of, times, labels.to_dict("records"), strict=True)

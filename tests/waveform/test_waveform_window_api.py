@@ -234,13 +234,9 @@ def test_matching_by_seed_id_band_location_and_time():
             pick_row(t0 + 2.0, channel="HHZ", location="00"),  # no trace at 00
         ]
     )
-    with warnings.catch_warnings(record=True) as rec:
-        warnings.simplefilter("always", MissingWaveformWarning)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # (none about the two records without a pick)
         out = cut(obspy.Stream(traces), picks, pre=0.1, post=0.1)
-    [w] = rec
-    assert str(w.message) == (
-        "2 record(s) without a P pick in their time span left out: XX.A..EHZ, XX.A..HHZ"
-    )
     refs = {
         tuple(w.labels[c] for c in ("station", "channel", "location")): (
             w.reference_time - t0
@@ -256,9 +252,7 @@ def test_matching_by_seed_id_band_location_and_time():
     }
     # Traces of a pick table with a location: matched to it only.
     loc = pd.DataFrame([pick_row(t0 + 2.0, location="10")])
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", MissingWaveformWarning)
-        only = cut(obspy.Stream(traces), loc, pre=0.1, post=0.1)
+    only = cut(obspy.Stream(traces), loc, pre=0.1, post=0.1)
     assert [w.labels["location"] for w in only] == ["10"]
 
 

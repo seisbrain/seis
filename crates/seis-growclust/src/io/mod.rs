@@ -12,11 +12,10 @@ pub use control::{
     ControlFile, apply_namelist, format_control_file, format_namelist, is_none_path,
     parse_control_file,
 };
-use inputs::scan_xcor;
 pub use inputs::{
     DiffTimeArrays, EventList, StationList, VelocityModelData, XcorData, format_event_list,
     format_station_list, format_velocity_model, format_xcor, parse_event_list, parse_station_list,
-    parse_velocity_model, parse_xcor, read_xcor,
+    parse_velocity_model, parse_xcor,
 };
 pub use outputs::{
     BootstrapFile, CatalogFile, ClusterFile, ClusterHeader, ClusterMember, LogNames,
@@ -78,19 +77,10 @@ pub fn read_control_inputs(
     let rd = |p: &str| read_text(&base_dir.join(p));
     let events = parse_event_list(&rd(&ctl.evlist)?, ctl.evlist_fmt, &ctl.evlist)?;
     let stations = parse_station_list(&rd(&ctl.stlist)?, ctl.stlist_fmt, &ctl.stlist)?;
-    let xcor_path = base_dir.join(&ctl.xcordat);
-    let xcor_file =
-        std::fs::File::open(&xcor_path).map_err(|e| GrowClustError::io(&xcor_path, e))?;
-    // Unknown events and stations are reported after model errors.
-    let dts = scan_xcor(
-        std::io::BufReader::with_capacity(1 << 20, xcor_file),
-        &xcor_path,
-        &ctl.xcordat,
-        &events,
-        &stations,
-    )?;
+    let xcor = parse_xcor(&rd(&ctl.xcordat)?, &ctl.xcordat)?;
     let model = parse_velocity_model(&rd(&ctl.vzmodel)?, &ctl.vzmodel)?;
-    let dts = dts?;
+    // Unknown events and stations are reported after model errors.
+    let dts = xcor.resolve(&events, &stations)?;
     if ctl.config.datum == Datum::MeanStationElevation {
         ctl.config.datum = Datum::Km(crate::stats::mean(&stations.elev) / 1000.0);
     }

@@ -43,7 +43,7 @@ pub mod velocity;
 pub use error::{Result, TaupError};
 pub use model::TauModel;
 pub use phase::{Arrival, PATH_RAY_PARAM_TOL, PathPoint, RAY_PARAM_TOL, SeismicPhase};
-pub use slowness::{Sampling, SlownessModel};
+pub use slowness::SlownessModel;
 pub use travel::{
     BUILTIN, FirstArrivals, MAX_EXTRA_DEPTHS, Model, Paths, Query, Row, SplitDepths, TravelTimes,
     builtin, first_arrivals, first_arrivals_by, phase_names, pierce_points_by, ray_paths_by,

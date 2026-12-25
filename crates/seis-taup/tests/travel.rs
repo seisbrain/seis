@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use proptest::prelude::*;
 use seis_taup::{
-    Model, Profile, Sampling, TaupError, builtin, first_arrivals, parse_nd, parse_tvel,
-    phase_names, travel_times,
+    Model, Profile, TaupError, builtin, first_arrivals, parse_nd, parse_tvel, phase_names,
+    travel_times,
 };
 
 fn names(list: &[&str]) -> Vec<String> {
@@ -337,14 +337,6 @@ fn user_models() {
         .unwrap();
         assert!(!tt.rows.is_empty());
     }
-    // a coarser sampling
-    let coarse = Sampling {
-        max_delta_p: 20.0,
-        max_depth_interval: 200.0,
-        ..Sampling::default()
-    };
-    let m = Model::with_sampling("coarse", &crust_profile(), coarse).unwrap();
-    assert!(!one(&m, 10.0, 0.0, 10.0, "P").is_empty());
 }
 
 #[test]

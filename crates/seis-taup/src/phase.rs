@@ -412,12 +412,6 @@ impl SeismicPhase {
         if self.is_kmps() {
             return Ok(());
         }
-        if self.canonical.contains('J') && !tm.s_mod.sampling.allow_inner_core_s {
-            return tau_err(format!(
-                "J phases are not created for this model: {}",
-                self.name
-            ));
-        }
         let mut is_p;
         if ["p", "k", "I"].contains(&current_leg) || starts(current_leg, &['P', 'K']) {
             is_p = true;

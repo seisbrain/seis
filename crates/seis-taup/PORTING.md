@@ -12,7 +12,7 @@ The original is `obspy.taup` of ObsPy 1.5.2 (LGPL-3.0), itself a port of the Jav
 | `slowness_model.py`: `SlownessModel` (critical points, coarse sampling, `ray_param_inc_check`, `depth_inc_check`, `distance_check`, `add_slowness`, `split_layer`, `_fix_other_layers`, `layer_time_dist`, `approx_distance`, `validate`) | `slowness::SlownessModel` |
 | `tau_branch.py`: `TauBranch` (`create_branch`, `calc_time_dist`, `insert`, `difference`, `shift_branch`); `inner_tau_loops.c`: `tau_branch_calc_time_dist_inner_loop` | `branch::TauBranch` |
 | `tau_model.py`: `TauModel` (`calc_tau_inc_from`, `depth_correct`, `split_branch`, `find_branch`) | `model::TauModel` |
-| `taup_create.py`: `TauPCreate` (the sampling parameters of `_DEFAULT_VALUES`) | `slowness::Sampling`, `travel::Model::from_profile` |
+| `taup_create.py`: `TauPCreate` (the sampling parameters of `_DEFAULT_VALUES`) | constants of `slowness`, `travel::Model::from_profile` |
 | `seismic_phase.py`: `SeismicPhase` (`parse_name`, `add_to_branch`, `phase_conversion`, `sum_branches`, `calc_time`, `refine_arrival`, `shoot_ray`, `linear_interp_arrival`, `calc_takeoff_angle`, `calc_incident_angle`, `create_purist_name`), `leg_puller`; `inner_tau_loops.c`: `seismic_phase_calc_time_inner_loop` | `phase::SeismicPhase`, `phase::tokenize` |
 | `scipy.optimize.brentq` (the C `brentq` that `refine_arrival` calls) | `seis_core::brent::brentq` |
 | `utils.py`: `parse_phase_list`, `split_ttp_phase_names` (`ttp`, `tts`, `ttbasic`, `ttall` ...) | `travel::phase_names` |

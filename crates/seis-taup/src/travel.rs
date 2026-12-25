@@ -12,7 +12,7 @@ use rayon::prelude::*;
 use crate::error::{Result, TaupError};
 use crate::model::TauModel;
 use crate::phase::{Arrival, PATH_RAY_PARAM_TOL, PathPoint, SeismicPhase};
-use crate::slowness::{Sampling, SlownessModel};
+use crate::slowness::SlownessModel;
 use crate::velocity::{Profile, VelocityModel, parse_nd, parse_tvel};
 
 /// The bits of a source and a receiver depth (a key of the cache).
@@ -56,13 +56,8 @@ impl Model {
     /// The model of a velocity profile, sampled with the default
     /// parameters of ObsPy's `taup_create`.
     pub fn from_profile(name: &str, profile: &Profile) -> Result<Self> {
-        Self::with_sampling(name, profile, Sampling::default())
-    }
-
-    /// The model of a velocity profile, sampled with `sampling`.
-    pub fn with_sampling(name: &str, profile: &Profile, sampling: Sampling) -> Result<Self> {
         let v = Arc::new(VelocityModel::from_profile(name, profile)?);
-        let s = Arc::new(SlownessModel::new(v, sampling)?);
+        let s = Arc::new(SlownessModel::new(v)?);
         let tau = Arc::new(TauModel::new(s)?);
         Ok(Model {
             name: name.to_string(),

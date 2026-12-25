@@ -443,7 +443,8 @@ def pick_pairs(
         f"{min_obs} pick(s) of the same station and phase (min_obs)"
     )
     if not len(origins):
-        _warn.if_none(origins, none)
+        if not lost.any():  # (else that warning tells why)
+            _warn.if_none(origins, none)
         return empty
     travel = select.relative_seconds(picks, origins)
     obs = pd.DataFrame(

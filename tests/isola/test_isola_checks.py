@@ -403,7 +403,7 @@ def test_coarse_nodes_are_judged_in_the_band(frequency_max, coarse):
 
 
 def test_a_store_that_does_not_reach_the_band():
-    """The event is skipped, and the warning says what to compute."""
+    """The error says what to compute."""
     store = greens.wholespace.compute(
         velocity_p=6000.0,
         velocity_s=3500.0,
@@ -413,10 +413,9 @@ def test_a_store_that_does_not_reach_the_band():
         sampling_rate=RATE,
         duration=60.0,
     )
-    _, said = run(records(), store=store, frequency_max=0.45, window_length=40.0)
-    (skipped,) = said[EventSkippedWarning]
-    assert "hold all frequencies up to 0.45 Hz, and one holds up to 0.2 Hz" in skipped
-    assert "a higher frequency_max or sampling_rate" in skipped
+    with pytest.raises(ValueError, match="a higher frequency_max or samp") as refused:
+        run(records(), store=store, frequency_max=0.45, window_length=40.0)
+    assert "up to 0.45 Hz, and one holds up to 0.2 Hz" in str(refused.value)
 
 
 def test_the_band_is_checked_against_the_records():
@@ -431,9 +430,8 @@ def test_the_band_is_checked_against_the_records():
         sampling_rate=20.0,
         duration=60.0,
     )
-    _, said = run(records(), store=store, frequency_max=1.2, window_length=40.0)
-    (skipped,) = said[EventSkippedWarning]
-    assert "at most a quarter of the sampling rate, got 1.2 Hz for" in skipped
+    with pytest.raises(ValueError, match=r"a quarter of the sampling rate, got 1\.2"):
+        run(records(), store=store, frequency_max=1.2, window_length=40.0)
 
 
 @pytest.mark.parametrize(("duration", "enough"), [(6.0, False), (25.0, True)])
@@ -449,15 +447,16 @@ def test_a_store_that_ends_before_the_window(duration, enough):
         frequency_max=0.2,
         duration=duration,
     )
-    out, said = run(dataset().stream, store=store, trial_depths=8000.0)
-    assert len(out.focal_mechanisms) == enough
-    if enough:
-        want, _ = run(dataset().stream, trial_depths=8000.0)
-        a, b = (x.magnitudes["magnitude"].iloc[-1] for x in (out, want))
-        assert a == pytest.approx(b, abs=0.002)
-    else:
-        (skipped,) = said[EventSkippedWarning]
-        assert "end before the S waves: compute it with a duration of 11 s" in skipped
+    if not enough:
+        why = "end before the S waves: compute it with a duration of 11 s"
+        with pytest.raises(ValueError, match=why):
+            run(dataset().stream, store=store, trial_depths=8000.0)
+        return
+    out, _ = run(dataset().stream, store=store, trial_depths=8000.0)
+    assert len(out.focal_mechanisms) == 1
+    want, _ = run(dataset().stream, trial_depths=8000.0)
+    a, b = (x.magnitudes["magnitude"].iloc[-1] for x in (out, want))
+    assert a == pytest.approx(b, abs=0.002)
 
 
 def test_a_density_in_g_cm3_is_refused():

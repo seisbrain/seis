@@ -46,7 +46,7 @@ REASONS = {
 # --------------------------------------------------------------------- images
 
 
-def read(given) -> SimpleNamespace:
+def read(given) -> SimpleNamespace | None:
     """
     The ``mean`` (frequency, slowness) of the images of a patch or of a spool's
     patches, with the ``length`` and ``spacing`` of the line (NaN where not

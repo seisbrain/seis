@@ -37,7 +37,11 @@ from seis.core.stations import channel_table
 from seis.core.tables import to_tables
 from seis.examples import DEFAULT_MODEL
 from seis.examples import make_synthetic as make_example
-from seis.warnings import MissingWaveformWarning, RiskySettingWarning
+from seis.warnings import (
+    EventSkippedWarning,
+    MissingWaveformWarning,
+    RiskySettingWarning,
+)
 
 KEYS = ["event_id_1", "event_id_2", "network", "station", "phase"]
 BEST = {"settings": {"combine": "best"}}
@@ -213,8 +217,9 @@ def test_pair_selection_and_components():
     only = {"components": {"P": "Z"}}
     assert len(wf.correlation_differential_times(noisy, st, min_obs=8, **only)) == 32
     none = r"no two events within 10000 m \(max_separation\) have 9 pairs of P picks"
-    with pytest.raises(ValueError, match=none):
-        wf.correlation_differential_times(noisy, st, min_obs=9, **only)
+    with pytest.warns(EventSkippedWarning, match=none):
+        nine = wf.correlation_differential_times(noisy, st, min_obs=9, **only)
+    pd.testing.assert_frame_equal(nine, out.iloc[:0])
     with pytest.raises(ValueError, match="min_obs: must be at least 1, got 0"):
         wf.correlation_differential_times(noisy, st, min_obs=0)
     with pytest.raises(TypeError, match="min_obs: must be an integer, got float"):
@@ -225,8 +230,9 @@ def test_pair_selection_and_components():
     with pytest.warns(MissingWaveformWarning):
         every = wf.correlation_differential_times(noisy, some)
         enough = wf.correlation_differential_times(noisy, some, min_obs=8)
-        with pytest.raises(ValueError, match="no two events have 9 pairs of picks tha"):
-            wf.correlation_differential_times(noisy, some, min_obs=9)
+        with pytest.warns(MissingWaveformWarning, match="have 9 measured pairs"):
+            nine = wf.correlation_differential_times(noisy, some, min_obs=9)
+    assert not len(nine)
     lone = every.groupby(["event_id_1", "event_id_2"])["dt"].transform("size") == 7
     assert 0 < lone.sum() < len(every)
     pd.testing.assert_frame_equal(enough, every[~lone].reset_index(drop=True))
@@ -292,8 +298,6 @@ def test_nothing_measured_is_an_error(data):
         tr.stats.network = "ZZ"
     with pytest.raises(ValueError, match=none + r".* without any record of the comp"):
         wf.correlation_differential_times(noisy, elsewhere)
-    with pytest.raises(ValueError, match="waveforms: there are none"):
-        wf.correlation_differential_times(noisy, obspy.Stream())
     flat = st.copy()
     for tr in flat:
         tr.data[:] = 1.0
@@ -553,9 +557,8 @@ def test_missing_and_partial_waveforms():
         part = wf.correlation_differential_times(noisy, odd)
     assert 0 < len(part) < len(full)
     # No pairs at all.
-    none = r"catalog: no two events .* have 1 pairs of P or S picks"
-    with pytest.raises(ValueError, match=none):
-        wf.correlation_differential_times(noisy[:1], st)
+    with pytest.warns(EventSkippedWarning, match="catalog: no two events within"):
+        assert not len(wf.correlation_differential_times(noisy[:1], st))
 
 
 def test_records_of_two_rates():

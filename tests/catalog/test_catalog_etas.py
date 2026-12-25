@@ -120,6 +120,18 @@ def test_a_simulation(simulated):
     assert after.all()
 
 
+def test_a_catalog_of_no_events_goes_before(simulated):
+    """It has no aftershocks, and nothing is said, as the result isn't empty."""
+    none = simulated.events.select([])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        after, _ = catalog.simulate_etas(MODEL, REGION, *TIMES, seed=3, catalog=none)
+    pd.testing.assert_frame_equal(
+        after.origins.drop(columns="resource_id"),
+        simulated.events.origins.drop(columns="resource_id"),
+    )
+
+
 def test_the_seed_decides(simulated):
     again, parents = catalog.simulate_etas(MODEL, REGION, *TIMES, seed=3)
     pd.testing.assert_frame_equal(again.origins, simulated[0].origins)

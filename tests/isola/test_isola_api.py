@@ -495,7 +495,7 @@ def test_store_from_the_velocity_model():
     )
     fm = out[0].preferred_focal_mechanism()
     assert fm.moment_tensor.variance_reduction > 95.0
-    with pytest.warns(EventSkippedWarning, match="quarter"):
+    with pytest.raises(ValueError, match="quarter"):
         isola.moment_tensors(
             catalog(), STATIONS, MODEL, d.stream, **quick(frequency_max=0.9)
         )

@@ -440,7 +440,6 @@ def flat(data=1.0, velocity=None, name="frequency", labels=None, **attrs):
 @pytest.mark.parametrize(
     "given, words",
     [
-        ([], "holds no patches"),
         (flat(name="time"), "needs the dimensions"),
         (flat(velocity=np.linspace(-1.0, 1.0, 6)), "velocities must be positive"),
         (flat(labels=["a", "b", "c", "d"]), "frequency must hold numbers"),

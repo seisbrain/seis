@@ -496,7 +496,7 @@ def ar_aic(
 
 def _ar_aic(waveforms, frequency_min, frequency_max, **params) -> pd.DataFrame:
     params |= {"freqmin": frequency_min, "freqmax": frequency_max}
-    lanes = C.not_none(_lanes.lanes(waveforms), "ZNE", waveforms)
+    lanes = _lanes.given_lanes(waveforms)
     found, skipped = _stations(lanes)
     _warn.warn_events(
         MissingWaveformWarning,

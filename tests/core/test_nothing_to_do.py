@@ -1,6 +1,7 @@
 """
 A program that is given no events, picks or records gives its empty result, with
-the columns of any other, and one warning.
+the columns of any other, and one warning. One whose result is numbers or a model
+stops with an error.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ import seis.locate.hypodd as hdd
 import seis.locate.hypoinverse as hypo
 import seis.locate.nonlinloc as nll
 import seis.source.hash as hash
+import seis.source.satsi as satsi
 import seis.waveform as wf
 from seis import catalog, detect, examples, locate, pick, source, surface, taup
 from seis.warnings import SeisWarning
@@ -198,3 +200,27 @@ def test_no_data_gives_the_empty_result_and_one_warning(name, some, none):
     for table, other in zip(tables_of(result), tables_of(full), strict=True):
         assert list(table.columns) == list(other.columns)
         assert table.dtypes.astype(str).to_dict() == other.dtypes.astype(str).to_dict()
+
+
+SQUARE = [(34.0, -119.0), (34.0, -117.0), (36.0, -117.0), (36.0, -119.0)]
+
+#: Programs that give numbers or a model.
+NUMBERS = {
+    "catalog.fit_etas": lambda g: catalog.fit_etas(g.events, 2.0, SQUARE),
+    "catalog.b_value": lambda g: catalog.b_value(g.events, 2.0),
+    "locate.invert_velocity_model": lambda g: locate.invert_velocity_model(
+        g.catalog, g.stations, g.model
+    ),
+    "satsi.stress_tensor": lambda g: satsi.stress_tensor(g.catalog),
+    "satsi.stress_field": lambda g: satsi.stress_field(
+        g.catalog, groups={"e0": "a", "e1": "b"}
+    ),
+}
+
+
+@pytest.mark.parametrize("name", NUMBERS)
+def test_no_data_for_numbers_is_an_error(name, none):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match=r"\b(no|none|empty)\b"):
+            NUMBERS[name](none)

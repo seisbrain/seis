@@ -25,7 +25,7 @@ def _events(catalog, *also: str) -> tuple[pd.Index, list[np.ndarray]]:
     """The ids of the events with a magnitude, a time and an epicentre, in
     the order of the catalog, and their times (s since 1970), latitudes,
     longitudes, magnitudes and the columns ``also`` of their origins."""
-    tables = T.given_tables(catalog, read_picks=False)
+    tables = T.to_tables(catalog, read_picks=False)
     magnitudes = preferred_magnitudes(tables)
     origins, used, _ = usable_origins(tables, ("time", "latitude", "longitude"))
     known = magnitudes.notna().to_numpy()
@@ -144,7 +144,8 @@ def decluster(
     if (method == "links") == (completeness_magnitude is None):
         rule = "must be given" if method == "links" else "has no effect"
         raise ValueError(f"completeness_magnitude: {rule} with method={method!r}")
-    events, columns = _events(catalog, *(["depth"] if method == "links" else []))
+    tables = T.given_tables(catalog, read_picks=False)
+    events, columns = _events(tables, *(["depth"] if method == "links" else []))
     if method == "nearest_neighbors":
         if not len(events):  # (none to find it from)
             params["threshold"] = 1.0

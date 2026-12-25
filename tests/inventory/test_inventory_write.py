@@ -15,6 +15,7 @@ import numpy as np
 import obspy
 import pandas as pd
 import pytest
+from inventory_helpers import polynomial, response
 from lxml import etree
 from obspy.io.stationxml.core import validate_stationxml
 from seis._seis import stationxml as _sx
@@ -158,10 +159,14 @@ def test_files(tmp_path):
 
 
 def test_inventories_of_obspys(tmp_path):
-    """As ObsPy writes them."""
+    """Written by ObsPy, which leaves out the gain of a polynomial stage, as the
+    schema asks."""
     inv = read(TWO)
+    inv[0][0][0].response = response([polynomial()])
     sio.write_stations(inv, tmp_path / "a.xml")
-    assert (tmp_path / "a.xml").read_bytes() == _by_obspy(inv)
+    data = (tmp_path / "a.xml").read_bytes()
+    assert data == _by_obspy(inv) and b"<Polynomial" in data
+    assert _valid(data)
 
 
 def _table() -> pd.DataFrame:

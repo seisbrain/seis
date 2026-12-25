@@ -1,10 +1,12 @@
 """
-FDSN StationXML, read into an inventory and written by Rust. ObsPy reads its other
-inventory formats (``SC3ML``, ``STATIONTXT``, ...) where ``file_format`` names one.
+FDSN StationXML, read into an inventory and written by Rust (an ObsPy inventory by
+ObsPy). ObsPy reads its other inventory formats (``SC3ML``, ``STATIONTXT``, ...)
+where ``file_format`` names one.
 """
 
 from __future__ import annotations
 
+import io
 import time
 from collections.abc import Iterable
 from typing import Any
@@ -192,10 +194,12 @@ def _read(src: Source, kind: str):
 def _write(stations, dest, kind: str) -> None:
     from seis.inventory import Inventory
 
-    if is_inventory(stations):
-        stations = Inventory.from_obspy(stations)
     if isinstance(stations, Inventory):
         stations.write(dest)
+    elif is_inventory(stations):
+        buffer = io.BytesIO()
+        stations.write(buffer, "STATIONXML")
+        write_bytes(dest, buffer.getvalue())
     else:
         write_bytes(dest, _document(stations))
 

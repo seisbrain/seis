@@ -145,11 +145,13 @@ picks = picks.drop_duplicates(["network", "station", "phase_hint", "time"])
 events = octo.associate(picks, stations, model).catalog
 ```
 
-All three steps use the filtered records. On raw ones, low-frequency noise makes `ar_aic` miss P waves and `refine` move good picks away: of 2,792 P picks by analysts in Iceland the recipe found 1,002 to within 0.1 s, and 291 with raw records for these two steps. The filter needs more than 40 samples a second; for 40, let it end at 15 Hz. `seis.spool("records")` keeps an [index](patch.qmd#open-a-directory) of the files in the folder.
+All three steps use the filtered records. On raw ones, low-frequency noise makes `ar_aic` miss P waves and `refine` move good picks away: of 2,792 P picks by analysts in Iceland the recipe found 1,000 to within 0.1 s, and 291 with raw records for these two steps. The filter needs more than 40 samples a second; for 40, let it end at 15 Hz. `seis.spool("records")` keeps an [index](patch.qmd#open-a-directory) of the files in the folder.
 
 The windows must be longer than the S−P time of the farthest station, but not much: of two earthquakes in one window at most one gets its P pick. Keep the call of `refine`: it brought 1,113 S picks to within 0.1 s of an analyst's, in place of 802.
 
-Weak earthquakes nearby are another matter: filter from 5 to 40 Hz, and give `ar_aic` that band too, `frequency_min=5.0, frequency_max=40.0`, where the records have 100 samples a second or more. In Iceland this found 1,603 of the P picks, and about as many of the S picks as before.
+After a strong earthquake FilterPicker misses weak ones for a while, as its running averages still hold it. On made-up records this took about a minute after waves 100 times as large as the noise, and over two after waves 10,000 times as large.
+
+Weak earthquakes nearby are another matter: filter from 5 to 40 Hz, and give `ar_aic` that band too, `frequency_min=5.0, frequency_max=40.0`, where the records have 100 samples a second or more. In Iceland this found 1,599 of the P picks, about as many of the S picks as before, and 98 of the analysts' 127 earthquakes of one day in place of 74 ([study 35](../case-studies/hengill-records-to-catalog.qmd)).
 
 ## Filter before picking {#filtering-before-picking}
 

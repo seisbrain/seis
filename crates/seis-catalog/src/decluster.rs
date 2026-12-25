@@ -652,7 +652,7 @@ mod tests {
     }
 
     /// Events in groups around some of them, in random order, no two of one
-    /// time or one magnitude.
+    /// time.
     fn random(seed: u64, n: usize) -> Catalog {
         let mut rng = Rng::new(seed);
         let mut rows: Vec<(f64, f64, f64, f64)> = Vec::new();

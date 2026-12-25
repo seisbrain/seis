@@ -21,8 +21,8 @@ classifiers = [
   "Programming Language :: Rust",
   "Topic :: Scientific/Engineering :: Physics",
 ]
-# The lowest versions with which every test passes; lower ones give wrong
-# results without an error (pandas 3.0 takes two row keys for one).
+# The lowest versions with which every test passes. pandas 3.0 takes two row
+# keys for one, and numpy 2.4 a time out of range for another time.
 dependencies = [
   "numpy>=2.5",
   "pandas>=3.1",

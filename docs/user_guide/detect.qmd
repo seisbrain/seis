@@ -81,7 +81,7 @@ detections[
 
 `time` is that of the P wave, `statistic` the share of the energy of the window that the waveforms of the detector explain, and `false_alarm_rate` how often noise gives as much. `event_id` names the known event that a detection is most like, and `cc` is the correlation with it. An event within the window of a larger one is found only if it has a peak of its own: here one of magnitude 0.7, two seconds before one of 1.1, is missed.
 
-A detector needs all its channels: where one is missing it does not run, and a warning says for how long. To go on with the others, make detectors from records of these alone. Or take the missing samples as a number, with `fill_value=0.0`: the statistic is then that of the other channels. Set the thresholds with noise whose samples of the same channel you multiplied by 0. With thresholds from all channels, noise passes them more or less often than you asked for, up to 150 times as often ([how much](../about/detect.qmd#missing-channels)). Magnitudes come out about 0.1 too small.
+A detector needs all its channels: where one is missing it does not run, and a warning names the stations that lose more than a minute. To go on with the others, make detectors from records of these alone. Or run the same detectors with `fill_value=0.0`, which takes the missing samples as zeros, and set their thresholds with noise in which this channel is zero too: otherwise noise can pass them many times as often as you asked for. The magnitudes are too small, as the energy of the channel is missing ([how much](../about/detect.qmd#missing-channels)).
 
 ## Join the stations into events {#events}
 

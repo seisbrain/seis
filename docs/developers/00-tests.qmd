@@ -130,7 +130,7 @@ CI (`.github/workflows/test.yaml`) runs in two parts:
 
 | When | What |
 |---|---|
-| on every pull request, and on main | the linters, a compile check of the fuzz targets, Python coverage with the lowest versions of the dependencies that seis allows, and the Rust tests with exact golden digests |
+| on every pull request, and on main | the linters, a compile check of the fuzz targets, Python coverage with the lowest versions of seis's dependencies that it allows, and the Rust tests with exact golden digests |
 | on main and before a release only | Rust coverage, and the Python tests against the built wheel (with `src/` removed), with the newest versions, on Linux, macOS and Windows |
 
 : What CI runs, and when {tbl-colwidths="[30,70]"}

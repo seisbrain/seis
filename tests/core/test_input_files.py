@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 import pandas as pd
 import pytest
+from matplotlib import pyplot
 from shared import documented_objects, resolve, written
 
 import seis
@@ -106,6 +107,13 @@ def real_picks(f, stations) -> pd.DataFrame:
     with TemporaryDirectory() as directory:
         real.io.write_picks(PICKS, f"{directory}/picks", date=DAY)
         return f(f"{directory}/picks", stations, date=DAY)
+
+
+def points(ax) -> list:
+    """The points and lines of a picture."""
+    pyplot.close(ax.figure)
+    offsets = [np.asarray(drawn.get_offsets()) for drawn in ax.collections]
+    return offsets + [line.get_xydata() for line in ax.lines]
 
 
 #: How each function is called (``f``) with a catalog ``c`` and stations ``s``.
@@ -221,6 +229,11 @@ CALLS = {
     "taup.travel_times": lambda f, c, s: f(c, s),
     "waveform.correlation_differential_times": lambda f, c, s: f(c, WAVES),
     "waveform.rotate": lambda f, c, s: f(WAVES, "->ZNE", stations=s),
+    "viz.magnitude_frequency": lambda f, c, s: points(f(c)),
+    "viz.map_events": lambda f, c, s: points(f(c, stations=s)),
+    "viz.records": lambda f, c, s: points(f(WAVES, c)),
+    "viz.section": lambda f, c, s: points(f(c, (40, -121), (40, -119))),
+    "viz.stereonet": lambda f, c, s: f(c).lines[0].get_xydata(),
     "waveform.trim_to": lambda f, c, s: f(WAVES, c, pre=0.5, post=1.5),
 }
 

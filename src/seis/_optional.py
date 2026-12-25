@@ -12,3 +12,12 @@ def import_obspy():
             "this conversion needs ObsPy: pip install 'seis[obspy]'"
         ) from e
     return obspy
+
+
+def import_pyplot():
+    """The module `matplotlib.pyplot`, or an ImportError that names the extra."""
+    try:
+        import matplotlib.pyplot as plt
+    except ImportError as e:
+        raise ImportError("seis.viz needs matplotlib: pip install 'seis[viz]'") from e
+    return plt

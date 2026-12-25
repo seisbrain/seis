@@ -172,6 +172,8 @@ NOON = np.datetime64("2007-03-01T12:30:00", "ns")
     "text",
     [
         "01.03.2007",  # pandas reads 3 January
+        "now",  # pandas reads the time of the call
+        "today",
         "03/04/2020 12:30:00",
         "24.08.2009",
         "07-03-01",

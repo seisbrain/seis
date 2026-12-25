@@ -74,7 +74,7 @@ Stations that have to agree take most false alarms away. If each of $n$ has $\nu
 
 ### Missing channels {#missing-channels}
 
-By default a station with a dead channel finds nothing while the channel is dead. With `fill_value=0.0` the statistic is that of the other channels. Noise then passes the threshold more often if the missing channel had more of the noise than of the events, and less often if it had more of the events, so the thresholds have to come from noise with the same number in the place of the channel. For 10 false alarms a day asked for, on five days of noise with each channel missing in turn:
+By default a station with a dead channel finds nothing while the channel is dead. With `fill_value=0.0` the channel adds nothing, while the detector stays the same: the statistic is lower than that of a detector made from the other channels. Noise then passes the threshold more often if the missing channel had more of the noise than of the events, and less often if it had more of the events, so the thresholds have to come from noise with the same number in the place of the channel. For 10 false alarms a day asked for, on five days of noise with each channel missing in turn:
 
 | Noise | Thresholds from all channels | From noise with zeros for the channel |
 |---|---|---|

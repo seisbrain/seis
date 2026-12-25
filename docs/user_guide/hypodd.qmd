@@ -2,6 +2,13 @@
 title: "HypoDD"
 ---
 
+```{python}
+#| echo: false
+import matplotlib.style
+
+matplotlib.style.use("data/seis.mplstyle")
+```
+
 `seis.locate.hypodd.relocate` sharpens a cluster by fitting the arrival-time differences of event pairs, which cancel most of the model's error [@waldhauser2000]. Two steps: `seis.locate.hypodd.ph2dt_differential_times` selects the pairs (as HypoDD's pair-selection program ph2dt does), then `seis.locate.hypodd.relocate` relocates them (hypoDD), solving the linear system by singular value decomposition (SVD) or damped least squares (LSQR [@paige1982]).
 
 Background, validation and licence: [About HypoDD](../about/hypodd.qmd).
@@ -25,38 +32,17 @@ print(o.comments[0])
 Here HypoDD starts from the example's perturbed starting catalog on purpose, so the cluster keeps its offset from the truth (its centre about 440 m away, 400 m of it in depth): relative positions are recovered, absolute ones are not. Start from located events (e.g. [Hypoinverse](hypoinverse.qmd)), as the [tutorial](workflow.qmd) does.
 
 ```{python}
-#| code-fold: true
-#| code-summary: "Plot code"
-#| fig-alt: "Map and east-depth section of the 12 example events: the scattered input locations, the HypoDD relocations and the true locations."
+#| fig-alt: "Map and west-east section of the 12 example events: the scattered input locations, the HypoDD relocations and the true locations."
 import matplotlib.pyplot as plt
-import numpy as np
+from seis import viz
 
-
-def xyz(lat, lon, depth):
-    """East and north (m) from 40°N 120°W, and depth (m)."""
-    m = 111190.0
-    return (np.asarray(lon) + 120) * m * np.cos(np.radians(40)), (np.asarray(lat) - 40) * m, depth
-
-
-def origins(catalog):
-    o = catalog.origins.query("preferred")
-    return xyz(o.latitude, o.longitude, o.depth)
-
-
-fig, (top, side) = plt.subplots(1, 2, figsize=(8, 3.6), layout="constrained")
-for (e, n, z), style in [
-    (origins(ex.catalog), dict(c="0.65", s=24, label="input")),
-    (origins(relocated), dict(c="#b4441f", s=24, label="HypoDD")),
-    (xyz(ex.truth.latitude, ex.truth.longitude, ex.truth.depth), dict(c="k", s=70, marker="+", label="true")),
-]:
-    top.scatter(e, n, **style)
-    side.scatter(e, z, **style)
-top.set(xlabel="East (m)", ylabel="North (m)", aspect="equal", title="Map")
-side.set(xlabel="East (m)", ylabel="Depth (m)", aspect="equal", title="Cross-section")
-side.invert_yaxis()
-top.legend(fontsize=8, frameon=False)
-plt.show()
+fig, (left, right) = plt.subplots(1, 2, layout="constrained")
+for name, events in {"input": ex.catalog, "HypoDD": relocated, "true": ex.truth}.items():
+    viz.map_events(events, center=(40, -120), label=name, ax=left)
+    viz.section(events, (40, -120.12), (40, -119.9), ax=right)
 ```
+
+An event that is not relocated keeps its old place in the result, and is drawn there. To draw the relocated ones alone, select them: `relocated.select(origins.event_id[origins.cluster.notna()])`, with `origins = relocated.origins`.
 
 ## Select the pairs
 

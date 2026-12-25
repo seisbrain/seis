@@ -220,6 +220,7 @@ Docs and examples import each module with one alias, the same everywhere, and ca
 | `from seis import catalog` | completeness magnitudes and b-values, declustering, the ETAS model, and planes of events |
 | `from seis import greens` | stores of Green's functions and synthetic seismograms; `greens.qseis`, the reflectivity method for layered models; `greens.hspec96`, wavenumber integration for layered models |
 | `import seis.simulate.specfem2d as sf2` | waves in a vertical section through layered ground, by spectral elements |
+| `from seis import viz` | maps, sections, records, magnitude-frequency plots, dispersion, responses, stereonets and spectra, with matplotlib |
 
 : {.table-stack}
 

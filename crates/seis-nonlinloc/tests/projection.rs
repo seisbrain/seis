@@ -12,6 +12,24 @@ fn trans(t: &str) -> Projection {
     Projection::from_nll_trans(t).unwrap()
 }
 
+/// `SIMPLE` and `SDC` at the stations' x and y of the original's Grid2Time
+/// (the source line of its time grids), which a round trip cannot check.
+#[test]
+fn simple_and_sdc_match_the_original() {
+    for (t, lat, lon, x, y) in [
+        ("SIMPLE 35 -118 20", 35.1, -118.1, -4.745685, 13.560421),
+        ("SIMPLE 35 -118 20", 36.5, -119.25, -47.946511, 194.948101),
+        ("SIMPLE -33 -70 0", -32.5, -70.75, -70.335734, 55.597540),
+        ("SDC 35 -118 -15", 35.1, -118.1, -11.684075, 8.355928),
+        ("SDC 35 -118 -15", 36.5, -119.25, -152.286259, 131.495018),
+        ("SDC -33 -70 25", -34.0, -69.0, 37.353396, -139.774568),
+    ] {
+        let got = trans(t).to_xy(lat, lon);
+        assert_abs_diff_eq!(got.0, x, epsilon = 6e-7);
+        assert_abs_diff_eq!(got.1, y, epsilon = 6e-7);
+    }
+}
+
 #[test]
 fn header_text_round_trips() {
     for t in [

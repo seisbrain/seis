@@ -18,7 +18,7 @@ events = real.associate(
 ).catalog
 print(len(events.events), "events,", len(events.picks), "of", len(picks), "picks")
 located = hypo.locate(events, ex.inventory, ex.model).catalog
-cat = core.to_catalog(located)  # an ObsPy catalog, e.g. to write QuakeML
+cat = core.to_catalog(located)  # an ObsPy catalog
 ```
 
 - **Picks:** a table with `network`, `station`, `phase_hint` (P or S; rename a column `phase`) and `time`, as the pickers of [`seis.pick`](pick.qmd) give it. P and S first arrivals count (`Pg`, `Sn` ...); a warning counts the others. P picks alone will do where at least `min_picks` stations have one, S picks alone will not.

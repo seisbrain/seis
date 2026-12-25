@@ -256,6 +256,6 @@ print("arrivals (s):", peak, "true:", along[[10, 20, 30]] / 400.0)
 
 : {tbl-colwidths="[46,54]"}
 
-ObsPy's methods change the traces in place; seis's return new patches. `spool.tr` has `filter`, `detrend`, `normalize` and `integrate` under ObsPy's names and with its results. Every function of seis that takes waveforms also takes an ObsPy stream, and `seis.spool(stream)` makes a spool of one. Each trace is a patch; one with gaps (masked samples) is a patch for each stretch between them.
+ObsPy's methods change the traces in place; seis's return new patches. `spool.tr` has `filter`, `detrend`, `normalize` and `integrate` under ObsPy's names. Every function of seis that takes waveforms also takes an ObsPy stream, and `seis.spool(stream)` makes a spool of one. Each trace is a patch; one with gaps (masked samples) is a patch for each stretch between them.
 
 ## References

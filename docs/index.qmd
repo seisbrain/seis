@@ -85,4 +85,4 @@ pip install "seis>=0.0.1"
 - **I want the dispersion of surface waves, in a model or on my records, or a model from measured curves:** [Surface waves](user-guide/surface.qmd).
 - **I have files from an original program:** each program page reads them (for example [From Hypoinverse files](user-guide/hypoinverse.qmd#from-hypoinverse-files)); shared formats are in [Files and formats](user-guide/io.qmd).
 
-Next: the [Tutorial](user-guide/workflow.qmd) runs these steps on your own picks. seis is experimental: see [Validation and limits](about/seis.qmd#validation-and-limits).
+Next: the [Tutorial](user-guide/workflow.qmd) goes from picks to mechanisms, on example data or your own files. seis is experimental: see [Validation and limits](about/seis.qmd#validation-and-limits).

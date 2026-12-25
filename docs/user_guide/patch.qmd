@@ -147,7 +147,7 @@ windows = both.chunk(time=600, align=True).concatenate(seed_id=None)
 lags = windows.correlate(seed_id="XX.A..HHZ", normalize=True, max_lag=10.0)
 stack = wf.stack(lags)[0]
 delay = stack.select(seed_id="XX.B..HHZ").data.ravel().argmax()
-print(len(lags), "parts;", stack.get_array("lag_time")[delay], "s")
+print(len(lags), "parts;", stack.get_array("lag_time")[delay] / np.timedelta64(1, "s"), "s")
 ```
 
 Such stacks go straight into [the functions for velocity changes](dvv.qmd). [Correlate ambient noise](waveform.qmd#correlate-ambient-noise) has the other steps for noise.
@@ -222,7 +222,7 @@ The stations of one network in a miniSEED file share a patch for each location a
 
 The patch has the start of the first record and the step between samples that the file states, as in ObsPy. Where the last record ends more than a fifth of a sample off that step, because the digitizer's clock drifts or was set, the patch has the even step from the start of the first record to the end of the last one. In ObsPy the last labels are off by the drift: 86 ms after a day for a clock 1 ppm off. The drift is spread evenly from the first to the last record, so after a jump, labels in between can be off by part of a sample. `patch.attrs["sample_rate"]` stays the rate that the file states: it is what tells one channel from another, and what filters, windows and pickers go by. Only the times follow the clock.
 
-Files are not joined with one another; `chunk(time=None)` does that. It joins patches where the next one starts within a fifth of a sample of where the last one ends, as DASCore's does, puts evenly spaced samples on one even grid, and keeps samples that overlap once. The grid moves no time by more than one interval: where it would, a new patch starts. DASCore has no such limit, and joins steps up to 5 % apart. `chunk(distance=None)` joins the sections of a cable, whose spacing does not drift, and moves no channel by more than a fifth of a step: 1,000 channels 1 m apart and 1,000 that follow 1.04 m apart stay two patches. Pieces of other sample types, such as integers beside floats, stay apart, as do patches of different `tag`, `acquisition_key` or `data_category`. Where the parts differ in another attr, it stops and names the attr; `conflict="drop"` leaves such attrs out.
+Files are not joined with one another; `chunk(time=None)` does that. It joins patches where the next one starts within a fifth of a sample of where the last one ends, as DASCore's does, puts evenly spaced samples on one even grid, and keeps samples that overlap once. The grid moves no time by more than one interval: where it would, a new patch starts. DASCore has no such limit, and joins steps up to 5 % apart. `chunk(distance=None)` joins the sections of a cable, whose spacing does not drift, and moves no channel by more than a fifth of a step: 1,000 channels 1 m apart and 1,000 that follow 1.04 m apart stay two patches. Pieces of other sample types, such as integers beside floats, stay apart, as do patches of different `tag`, `acquisition_key` or `data_category`. Where the parts differ in another attr, it stops and names the attr; `conflict="drop"` leaves such attrs out, but for `data_units`.
 
 With a length, `chunk` gives patches of that length instead, across the files: `spool.chunk(time=3600, overlap=60)` gives hours, each with the last minute of the one before. They count from the first sample of each stretch without a gap, and the rest at its end is left out, unless `keep_partial=True`.
 
@@ -248,12 +248,7 @@ days = seis.spool(sorted(folder.glob("[ab].mseed")))
 days.get_channels()
 ```
 
-```{python}
-gaps = days.get_gaps()
-gaps[gaps["duration"] > 1.0]  # s; an overlap has a negative duration
-```
-
-A channel is told by its codes and its sampling rate. What `chunk(time=None)` joins is no gap.
+`days.get_gaps()` has a row for each gap and each overlap, with its `duration` (s), negative for an overlap. One of less than a fifth of a sample is not listed, as `chunk(time=None)` joins the records then. A channel is told by its codes and its sampling rate.
 
 ### Process every patch
 

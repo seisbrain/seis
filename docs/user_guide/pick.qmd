@@ -1,5 +1,5 @@
 ---
-title: "Phase picking"
+title: "Classic pickers"
 ---
 
 `seis.pick` picks P and S arrivals on waveforms: a `seis.Patch`, a `seis.Spool` ([Work with patches](patch.qmd)), the path of a file such as `"day.mseed"`, or an ObsPy stream. Start with the deep-learning pickers: PhaseNet [@zhu2019phasenet] and EQTransformer [@mousavi2020eqtransformer] tell P from S, and they run in seis, without PyTorch. There are also classic pickers, which need no weights: STA/LTA triggers, FilterPicker [@lomax2012], the Baer–Kradolfer [@baer1987] and AR-AIC [@leonard1999; @akazawa2004] pickers, and an AIC onset refinement [@maeda1985]. For picks you already have, from any picker, `pick.polarity` finds the [first-motion polarities](#polarities) [@pugh2016].

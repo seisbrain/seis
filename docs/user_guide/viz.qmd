@@ -37,7 +37,7 @@ From one place to another, here of the events up to 5 km from the line:
 ax = viz.section(ex.catalog, (40.0, -120.15), (40.0, -119.85), distance_max=5000.0)
 ```
 
-For a map and its section, call both on axes of one figure ([example](hypodd.qmd#example)). A table with `latitude`, `longitude` and `depth` is drawn like a catalog, such as the [samples of a location](nonlinloc.qmd#samples).
+For a map and its section, call both on axes of one figure ([example](hypodd.qmd#example)). A table with `latitude`, `longitude` and `depth` is drawn like a catalog, such as the [samples of a location](nonlinloc.qmd#samples) without their `event_id`.
 
 ## Draw records with picks {#records}
 

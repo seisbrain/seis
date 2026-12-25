@@ -1122,9 +1122,9 @@ def to_tables(obj, *, read_picks: bool = True) -> EventTables:
         If ``obj`` is none of the accepted kinds, or a mapping names unknown
         tables.
     ValueError
-        If a table lacks a column, or has one under another name (``lat``), or if
-        an event, origin, pick, arrival, amplitude, focal mechanism or magnitude
-        of a catalog has no resource id.
+        If a table lacks a column that it needs, or has one under another name
+        (``lat``), or if an event, origin, pick, arrival, amplitude, focal mechanism
+        or magnitude of a catalog has no resource id.
     """
     if object_kind(obj) != "tables":
         with _objects.paused_gc():  # many lists over a large heap of objects

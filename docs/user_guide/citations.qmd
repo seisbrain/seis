@@ -36,4 +36,4 @@ print(citations.format(citations.of(nll.locate)))
 - **Programs:** anything used from a program's package cites the program's papers (`seis.locate.nonlinloc` for NonLinLoc); a function adds the papers of its own method.
 - **Methods on objects** (`spool.pass_filter(...)`) are not followed: the function or class that made the object is the use, so `seis.spool`, `seis.Patch` and `seis.Spool` cite ObsPy and SciPy, whose methods processing and the removal of responses follow. A method with papers of its own, such as `stalta`, names them in the API reference. Importing ObsPy cites ObsPy too.
 - **Choices by keyword:** a function cites the papers of every method it can run (the travel-time solvers of `nll.locate`, the characteristic functions of `pick.trigger`); cite the ones your settings use.
-- **SeisBench:** cite also the paper of each model you run (its `citation` attribute).
+- **SeisBench:** cite also the paper of each of its models that you give to `model_pick` (`model.citation`).

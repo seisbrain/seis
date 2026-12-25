@@ -298,6 +298,6 @@ All options: [`seis.waveform.trim_to`](../reference/waveform.trim_to.qmd), [`sei
 
 ## Settings {#settings}
 
-The API reference of [`wf.correlation_differential_times`](../reference/waveform.correlation_differential_times.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `wf.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
+The API reference of [`wf.correlation_differential_times`](../reference/waveform.correlation_differential_times.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `wf.SETTINGS` with your changes: a wrong name is an error.
 
 ## References

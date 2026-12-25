@@ -16,7 +16,7 @@ an import mismatch. The names are therefore unique by construction:
 from __future__ import annotations
 
 from collections import Counter
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 TESTS = Path(__file__).resolve().parents[1]
 
@@ -31,8 +31,7 @@ HELPER_PREFIXES = {"inventory": {"stationxml"}, "nonlinloc": {"nll"}}
 
 
 def layout_problems(paths) -> list[str]:
-    """The rule each of ``paths`` (relative to ``tests/``, POSIX) breaks."""
-    paths = [PurePosixPath(p) for p in paths]
+    """The rule each of ``paths`` (relative to ``tests/``) breaks."""
     problems = []
     names = Counter(p.name for p in paths if p.name != "conftest.py")
     directories = {p.parts[0] for p in paths if len(p.parts) > 1} - {ORACLE}
@@ -65,20 +64,10 @@ def layout_problems(paths) -> list[str]:
     return problems
 
 
-def python_files() -> list[str]:
-    """Every Python module under ``tests/``, relative to it."""
-    return sorted(
-        p.relative_to(TESTS).as_posix()
-        for p in TESTS.rglob("*.py")
-        if not any(
-            part == "__pycache__" or part.startswith(".")
-            for part in p.relative_to(TESTS).parts
-        )
-    )
-
-
 def test_test_files_follow_the_naming_rules():
-    files = python_files()
-    assert "core/test_test_layout.py" in files and "hash/hash_helpers.py" in files
-    assert "oracle_tests/test_hash.py" in files
+    files = sorted(p.relative_to(TESTS) for p in TESTS.rglob("*.py"))
+    files = [p for p in files if not any(part.startswith(".") for part in p.parts)]
+    assert Path("core/test_test_layout.py") in files
+    assert Path("hash/hash_helpers.py") in files
+    assert Path("oracle_tests/test_hash.py") in files
     assert layout_problems(files) == []

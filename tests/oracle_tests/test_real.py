@@ -116,36 +116,51 @@ def _box(options: dict) -> tuple[float, float, float, float]:
     return 2 * dx, 2 * dx / np.cos(np.radians(lat_center)), rh * 1000, window
 
 
-def _compare(original: dict[str, str], port_dir: Path, options: dict):
-    """REAL's outputs against the port's: identical association, the
-    relocations compared statistically."""
-    port = {name: (port_dir / name).read_text() for name in ref.FILES}
+def _compare(original: dict[str, str], port: tuple[Path, dict], options: dict):
+    """REAL's outputs against the port's files and unrounded result: identical
+    association, the relocations compared statistically."""
+    directory, out = port
+    files = {name: (directory / name).read_text() for name in ref.FILES}
     for name in ("catalog_sel.txt", "phase_sel.txt"):
-        assert _sel_lines(port[name]) == _sel_lines(original[name]), name
+        assert _sel_lines(files[name]) == _sel_lines(original[name]), name
     a = rio.read_hypoloc_sa(text=original["hypolocSA.dat"])
-    b = rio.read_hypoloc_sa(text=port["hypolocSA.dat"])
     grid = rio.read_catalog_sel(text=original["catalog_sel.txt"])
-    assert len(a) == len(b) == len(grid)
-    np.testing.assert_array_equal(a["n_picks"], b["n_picks"])
+    assert len(a) == len(out["time"]) == len(grid)
+    np.testing.assert_array_equal(a["n_picks"], out["n_picks"])
     dlat, dlon, deepest, window = _box(options)
-    for refined in (a, b):  # (printed to 1e-4 degrees, 1 m and 1 ms)
-        assert (np.abs(refined["latitude"] - grid["latitude"]) <= dlat + 1e-4).all()
-        assert (np.abs(refined["longitude"] - grid["longitude"]) <= dlon + 1e-4).all()
-        assert refined["depth"].between(0, deepest + 1).all()
-        offset = (refined["time"] - grid["time"]).dt.total_seconds()
-        assert (offset.abs() <= window + 1e-3).all()
-    assert np.isfinite(b["rms"]).all()
-    worse = (~(b["rms"] <= a["rms"] + 0.01)).mean() if len(a) else 0.0
+    # REAL's (printed to 1e-4 degrees, 1 m and 1 ms)
+    assert (np.abs(a["latitude"] - grid["latitude"]) <= dlat + 1e-4).all()
+    assert (np.abs(a["longitude"] - grid["longitude"]) <= dlon + 1e-4).all()
+    assert a["depth"].between(0, deepest + 1).all()
+    offset = (a["time"] - grid["time"]).dt.total_seconds()
+    assert (offset.abs() <= window + 1e-3).all()
+    # the port's (depths in km)
+    for name, half in (("latitude", dlat), ("longitude", dlon), ("time", window)):
+        assert (np.abs(out[name] - out[f"grid_{name}"]) <= half + 1e-9).all(), name
+    assert ((out["depth"] >= 0) & (out["depth"] <= deepest / 1000 + 1e-9)).all()
+    assert np.isfinite(out["rms"]).all()
+    worse = (out["rms"] > a["rms"] + 0.01).mean() if len(a) else 0.0
     assert worse <= 0.05, f"{worse:.1%} of the relocations are worse than REAL's"
     _, pa = rio.read_hypophase(text=original["hypophase.dat"])
-    _, pb = rio.read_hypophase(text=port["hypophase.dat"])
+    _, pb = rio.read_hypophase(text=files["hypophase.dat"])
     pd.testing.assert_frame_equal(pa[["station", "phase"]], pb[["station", "phase"]])
 
 
 def _run_both(stations_file, pickdir, ttime, tmp_path, **options):
+    """REAL's files, and the port's directory of files and unrounded result."""
     original = ref.run(stations_file, pickdir, ttime, **options, threads=2)
-    compat.run(stations_file, pickdir, ttime, **options, directory=tmp_path / "port")
-    return original, tmp_path / "port"
+    results, write = [], compat._write
+
+    def keep(out, *args):
+        results.append(out)
+        write(out, *args)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(compat, "_write", keep)
+        compat.run(
+            stations_file, pickdir, ttime, **options, directory=tmp_path / "port"
+        )
+    return original, (tmp_path / "port", results[0])
 
 
 @pytest.fixture(scope="module")

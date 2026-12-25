@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import functools
 import re
 
+import isola_helpers
 import numpy as np
 import pandas as pd
 import pytest
 
 import seis
-from seis import GradientModel, GridModel, LayeredModel, SectionModel
+import seis.associate.octo as octo
+import seis.associate.real as real
+import seis.source.hash as hash
+import seis.source.isola as isola
+from seis import GradientModel, GridModel, LayeredModel, SectionModel, examples
 from seis.core import earth
 
 FRAME = "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
@@ -21,9 +27,42 @@ MATERIAL = {
     "qp": [300.0, 600.0, 900.0],
     "qs": [150.0, 300.0, 450.0],
 }
+
+
+@functools.cache
+def example():
+    """One located event with its picks and stations."""
+    return examples.make_synthetic(n_events=1)
+
+
+def run_hash(model):
+    ex = example()
+    hash.focal_mechanisms(ex.catalog, ex.inventory, model)
+
+
+def run_octo(model):
+    ex = example()
+    octo.associate(ex.catalog.picks.drop(columns="event_id"), ex.inventory, model)
+
+
+def run_real(model):
+    ex = example()
+    picks = ex.catalog.picks.drop(columns="event_id")
+    real.associate(picks, ex.inventory, model, search_radius=40e3)
+
+
+def run_isola(model):
+    ex = isola_helpers.dataset()
+    stream = ex.stream.select(station="[AB]")
+    settings = {"n_bootstrap": 0, "n_samples": 0}
+    kw = isola_helpers.quick(trial_depths=[8000.0], settings=settings)
+    stations = isola_helpers.STATIONS.iloc[:2]
+    isola.moment_tensors(isola_helpers.catalog(), stations, model, stream, **kw)
+
+
 #: Every program that takes the models by itself: how it is run with one. The others
 #: still take their models as they were, and only `earth.model_for()` is asked.
-RUNS = {}
+RUNS = {"HASH": run_hash, "ISOLA": run_isola, "Octo": run_octo, "REAL": run_real}
 
 
 def made(kind: type, names, fluid: int | None = None):

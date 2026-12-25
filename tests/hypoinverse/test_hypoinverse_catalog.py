@@ -111,13 +111,7 @@ def test_known_pick_rows_give_the_rows_found_by_id(dataset, monkeypatch):
     # reference wrapper's are found by event and pick id. Both give the
     # same rows, including with a pick skipped by the time window.
     cat = to_catalog(dataset.catalog)
-    event = cat[1]
-    late = Pick(
-        time=event.picks[0].time + 700.0,
-        phase_hint="P",
-        waveform_id=WaveformStreamID("XX", "S000", "", "HHN"),
-    )
-    event.picks.insert(3, late)
+    cat[1].picks[3].time += 700.0
     seen, results = [], _catalog.results
 
     def both(inputs, solutions, readings, **kwargs):
@@ -132,7 +126,7 @@ def test_known_pick_rows_give_the_rows_found_by_id(dataset, monkeypatch):
         return out
 
     monkeypatch.setattr(_catalog, "results", both)
-    with pytest.warns(PickSkippedWarning):
+    with pytest.warns(PickSkippedWarning, match=r"^1 pick\(s\) more than 6 minutes"):
         run(cat, dataset)
     assert seen == [sum(len(ev.picks) for ev in cat) - 1]
 

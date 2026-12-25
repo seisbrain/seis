@@ -554,7 +554,7 @@ def catalog_differential_times(
         Picks left out: rejected, without a time or a station code, or of a
         phase that seis does not know (`seis.core.select.phase_picks()`).
     DuplicatePickWarning
-        Second picks of a station and phase in an event, left out.
+        Second picks of a channel and phase hint in an event, left out.
 
     Notes
     -----

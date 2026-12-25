@@ -497,7 +497,9 @@ def first_picks(picks: pd.DataFrame) -> pd.DataFrame:
     Warns
     -----
     DuplicatePickWarning
-        The other picks, counted.
+        Second picks of a channel and phase hint in an event, counted. Another
+        channel, or a ``Pn`` after a ``Pg``, is a reading of its own: it is left
+        out without a warning.
 
     Examples
     --------
@@ -509,7 +511,7 @@ def first_picks(picks: pd.DataFrame) -> pd.DataFrame:
     True
     """
     again = picks.duplicated(["event_id", "network", "station", "phase"])
-    extra = picks[again]
+    extra = picks[picks.duplicated(["event_id", *NSLC, "phase_hint"])]
     _warn.warn_events(
         DuplicatePickWarning,
         "left out (the first P and the first S pick of an event at a station are used)",

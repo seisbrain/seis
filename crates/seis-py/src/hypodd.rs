@@ -727,8 +727,8 @@ fn format_dt_ct(
     let c = codes(codes_, "codes")?;
     let d = Table::new("catalog_dt", dt);
     let (t, i) = (catalog_dt_ref(&d)?, view(&ids, "ids")?);
-    // The pairs are formatted in parallel.
-    detach(py, || io::format_dt_ct(t, i, &c))?.map_err(value_error)
+    py.detach(|| io::format_dt_ct(t, i, &c))
+        .map_err(value_error)
 }
 
 /// Write dt.cc from its columns, the event ``ids`` and station ``codes``

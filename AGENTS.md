@@ -4,7 +4,7 @@ seis is a complete earthquake seismology environment in Python: waveform process
 
 The docstring of `seis` (`src/seis/__init__.py`) lists the public namespaces, by task.
 
-`docs/programs.toml` is the one list of the programs: the package, crate, original and licence of each, what its results are compared with, its papers, its pages and its checks. `python scripts/programs.py` writes the lists of the docs from it (the sidebars, the licence table, the import aliases), and with `--check` it names what is out of date or missing anywhere else. The lint job and `tests/core/test_docs_programs.py` run the check. Keep no other list of the programs: read this one, or link to it.
+`docs/programs.toml` is the one list of the programs: the package, crate, original and licence of each, its papers, its pages and its checks. `python scripts/programs.py` writes the lists of the docs from it (the sidebars, the licence table, the import aliases), and with `--check` it names what is out of date or missing anywhere else. The lint job and `tests/core/test_docs_programs.py` run the check. Keep no other list of the programs: read this one, or link to it.
 
 A task namespace holds its program subpackages and the code they share (such as `seis.locate.catalog_differential_times`), never a dispatch function (`locate(method=...)`).
 

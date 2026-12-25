@@ -22,8 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LIST = "docs/programs.toml"
-TEXTS = ("name", "does", "task", "package", "import", "about")
-TEXTS += ("original", "licence", "oracle")
+TEXTS = ("name", "does", "task", "package", "import", "about", "original", "licence")
 LISTS = ("functions", "crates", "papers", "selftest", "oracle_tests", "benchmarks")
 
 # What the places written by hand hold besides the programs.

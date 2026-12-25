@@ -47,6 +47,12 @@ def test_a_half_space_in_metres():
     assert (ax.get_xlabel(), ax.get_ylabel()) == ("Velocity (m/s)", "Depth (m)")
 
 
+def test_a_gradient_of_one_point():
+    """The same velocity everywhere."""
+    ax = viz.velocity_model(seis.GradientModel(depth=0, vp=5000))
+    assert lines(ax) == {"P": [[5, 0], [5, 1]]}
+
+
 def test_two_models_on_the_same_axes():
     """A wave has its colour, and a model its line."""
     ramp = seis.GradientModel(depth=[0, 10000], vp=[5000, 7000])

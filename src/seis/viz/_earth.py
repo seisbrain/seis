@@ -93,8 +93,8 @@ def _draw_lines(ax: Axes, model, label, unit) -> None:
     """The velocities against depth: a colour for each wave and a line style for each
     model."""
     table = model.to_frame()
-    if isinstance(model, LayeredModel):
-        top, last = table["depth_min"].iloc[[0, -1]]
+    if isinstance(model, LayeredModel) or len(table) == 1:
+        top, last = table.iloc[[0, -1], 0]
         table = points(model, top, last + _more(top, last))
     n = sum(line.get_color() == "C0" for line in ax.lines)
     line, depth = _axes.LINES[n % len(_axes.LINES)], table["depth"] / unit

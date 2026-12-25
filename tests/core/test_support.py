@@ -368,8 +368,6 @@ class TestTravelTime:
         assert takeoff == pytest.approx(math.degrees(math.asin(5.0 / 8.0)))
 
     def test_errors(self):
-        with pytest.raises(ValueError, match=r"source_depth -1\.0 m is above"):
-            traveltime.first_arrival(self.model, -1.0, 1.0)
         with pytest.raises(ValueError, match="above the receiver"):
             traveltime.first_arrival(self.model, 1.0, 1.0, receiver_depth=2.0)
         for bad in (-math.inf, math.nan):
@@ -393,6 +391,9 @@ class TestTravelTime:
             self.model, 5000.0, 0.0, receiver_depth=-3000.0
         )
         assert t == pytest.approx(8.0 / 5.0) and takeoff == 180.0
+        # (and the source, under a mountain)
+        t, _ = traveltime.first_arrival(self.model, -500.0, 0, receiver_depth=-3000.0)
+        assert t == pytest.approx(2.5 / 5.0)
         moved = flat([-3000.0, 10000.0], [5000.0, 8000.0], [3000.0, 4600.0])
         for distance in (0.0, 7000.0, 200000.0):
             assert traveltime.first_arrival(

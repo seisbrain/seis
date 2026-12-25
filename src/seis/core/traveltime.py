@@ -121,8 +121,8 @@ def first_arrival(
     Raises
     ------
     ValueError
-        If a depth or the distance is not finite, or the source is above
-        the model's first depth or above the receiver.
+        If a depth or the distance is not finite, or the source is above the
+        receiver.
 
     Notes
     -----
@@ -180,11 +180,6 @@ def _first_arrival(
         if not math.isfinite(value):
             raise ValueError(f"{name}: must be finite, got {value!r}")
     tops = model._values("depth_min").copy()
-    if source_depth < tops[0]:
-        raise ValueError(
-            f"source_depth {source_depth} m is above the model's first depth "
-            f"{tops[0]} m"
-        )
     # a receiver above the model: its first layer reaches up to it, as in
     # NonLinLoc's grids
     tops[0] = min(tops[0], receiver_depth)

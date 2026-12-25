@@ -3,6 +3,7 @@ environment and a process of its own."""
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import os
 import subprocess
@@ -17,6 +18,7 @@ from seis._seis import xcorr as _xcorr
 import seis
 from seis import detect, examples
 from seis.core.select import phase_picks
+from seis.detect._law import Law
 
 RATE = 40.0
 DAY = round(86400 * RATE)
@@ -83,10 +85,14 @@ def noise_records(rng, kind: str, stations, days: int = 1, first: int = 0):
 
 
 def make(catalog, waveforms, noise=None, **options) -> detect.Detectors:
-    """Detectors of the window above, with the thresholds of theory if no noise is
-    given."""
+    """Detectors of the window above. If no noise is given their thresholds and laws
+    are set by hand, as of noise with 300 independent samples in a window."""
     made = detect.make_detectors(catalog, waveforms, **(WINDOW | options))
-    return detect.set_thresholds(made, noise)
+    if noise is not None:
+        return detect.set_thresholds(made, noise)
+    laws = tuple(Law(14.0, len(b) / 2, 150.0 - len(b) / 2, 300.0) for b in made.bases)
+    table = made.table.assign(false_alarm_rate=1.0, threshold=0.1)
+    return dataclasses.replace(made, table=table, _laws=laws)
 
 
 def statistic(record, basis) -> np.ndarray:

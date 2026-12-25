@@ -1,9 +1,9 @@
 //! Statistics of earthquake catalogs.
 //!
-//! * [`magnitude`]: the completeness magnitude (maximum curvature, goodness
-//!   of fit, stability of b), and the b-value of the Gutenberg-Richter law
-//!   by maximum likelihood, from magnitudes above the completeness
-//!   magnitude or from positive magnitude differences.
+//! * [`magnitude`]: the completeness magnitude (maximum curvature, stability
+//!   of b), and the b-value of the Gutenberg-Richter law by maximum
+//!   likelihood, from magnitudes above the completeness magnitude or from
+//!   positive magnitude differences.
 //! * [`decluster`]: which events are main shocks and which belong to one, by
 //!   windows, by links or by nearest neighbours.
 //! * [`etas`]: the ETAS model of background events and aftershocks, fitted to

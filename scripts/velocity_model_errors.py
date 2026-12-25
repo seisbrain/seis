@@ -15,18 +15,14 @@ from seis.core import velocity
 TOPS = np.array([0.0, 3000.0, 8000.0, 15000.0])
 VP = np.array([5000.0, 5700.0, 6200.0, 6800.0])
 START = velocity.layered_model(TOPS, VP, VP / 1.73)
-#: What is wrong with the data, for each setting: how many picks are 2 s off,
-#: how far the tops of the earth are from those of the model (m), and the
-#: ``top_uncertainty`` given (m).
+#: What is wrong with the data, for each setting: how many picks are 2 s off, and
+#: how far the tops of the earth are from those of the model (m).
 SETTINGS = {
-    "as assumed": (0.0, 0.0, 0.0),
-    "1 % of the picks 2 s off": (0.01, 0.0, 0.0),
-    "5 % of the picks 2 s off": (0.05, 0.0, 0.0),
-    "tops 500 m off": (0.0, 500.0, 0.0),
-    "tops 500 m off, as stated": (0.0, 500.0, 500.0),
-    "tops 1000 m off": (0.0, 1000.0, 0.0),
-    "tops 1000 m off, as stated": (0.0, 1000.0, 1000.0),
-    "tops right, 1000 m stated": (0.0, 0.0, 1000.0),
+    "as assumed": (0.0, 0.0),
+    "1 % of the picks 2 s off": (0.01, 0.0),
+    "5 % of the picks 2 s off": (0.05, 0.0),
+    "tops 500 m off": (0.0, 500.0),
+    "tops 1000 m off": (0.0, 1000.0),
 }
 
 
@@ -41,7 +37,7 @@ def earth(rng, moved):
             return velocity.layered_model(tops, vp, vs)
 
 
-def run(seed, wrong, moved, given):
+def run(seed, wrong, moved):
     """Whether it warned, the true over the stated errors of the velocities,
     delays, depths and origin times, and the errors of the first (%, s, m, s)."""
     rng = np.random.default_rng(seed)
@@ -63,10 +59,7 @@ def run(seed, wrong, moved, given):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         model, delays, located, _ = locate.invert_velocity_model(
-            data.catalog.replace(picks=picks),
-            data.inventory,
-            START,
-            top_uncertainty=given,
+            data.catalog.replace(picks=picks), data.inventory, START
         )
     warned = any(w.category is sw.PoorFitWarning for w in caught)
     names = ["vp", "vs"]
@@ -99,9 +92,9 @@ def run(seed, wrong, moved, given):
 
 if __name__ == "__main__":
     n = 100
-    for setting, (wrong, *tops) in SETTINGS.items():
+    for setting, (wrong, moved) in SETTINGS.items():
         warned, results = zip(
-            *(run(seed, wrong, *tops) for seed in range(n)), strict=True
+            *(run(seed, wrong, moved) for seed in range(n)), strict=True
         )
         print(f"{setting}: {sum(warned)} of {n} runs warned")
         for what in results[0]:

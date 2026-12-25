@@ -5,7 +5,6 @@ use std::ops::Range;
 
 use nalgebra::{Cholesky, DMatrix, DVector, Dyn};
 use rayon::prelude::*;
-use seis_core::rng::Rng;
 
 use crate::bounded::{Difference, step};
 use crate::event::{Columns, Equations, Event, Hypocentre, Located, Model, Setting, Work};
@@ -31,8 +30,6 @@ const OUTLIER: f64 = 3.0;
 /// slower and faster in all layers, and every second one from up to twice as
 /// many more: slower at the top and faster at the bottom.
 const WIDEST: f64 = 2.0;
-/// The least thickness (km) of a layer whose top a trial has moved.
-const THINNEST: f64 = 0.01;
 
 /// The unknowns of the model are ln Vp and ln Vs of the layers, then the
 /// delays of P and of S. Each is its start plus a sum of independent
@@ -41,10 +38,8 @@ pub(crate) struct Problem {
     pub events: Vec<Event>,
     /// The square of each pick's own uncertainty (s²).
     pub own: Vec<f64>,
-    /// The tops of the layers (km), and how far off each may be, in the trials
-    /// alone: one standard deviation.
+    /// The tops of the layers (km).
     pub top: Vec<f64>,
-    pub top_error: Vec<f64>,
     /// ln of the start model's velocities (km/s), of P then of S, and their
     /// standard deviations.
     pub start: Vec<f64>,
@@ -125,10 +120,9 @@ impl Problem {
         n
     }
 
-    /// The model of y with these tops, with every event located in it, starting
-    /// `from`.
-    fn state(&self, setting: &Setting, top: &[f64], y: DVector<f64>, from: &[Hypocentre]) -> State {
-        let n_layers = top.len();
+    /// The model of y, with every event located in it, starting `from`.
+    fn state(&self, setting: &Setting, y: DVector<f64>, from: &[Hypocentre]) -> State {
+        let n_layers = self.top.len();
         let x = self.scaled(y.as_slice());
         let velocity = |first: usize| {
             let layer = |k: usize| (self.start[k] + x[k]).exp();
@@ -139,7 +133,7 @@ impl Problem {
             self.columns.delay[phase].iter().map(column).collect()
         };
         let model = Model {
-            top: top.to_vec(),
+            top: self.top.clone(),
             velocity: [velocity(0), velocity(n_layers)],
             delay: [delay(0), delay(1)],
         };
@@ -186,7 +180,7 @@ impl Problem {
     /// Locate every event again from within each layer, as its misfit may
     /// have more than one least depth. Returns how much that lowers it.
     fn relocate(&self, setting: &Setting, state: &mut State) -> f64 {
-        let top = state.model.top.clone();
+        let top = &self.top;
         let last = top.len() - 1;
         let middle = |k: usize| match k {
             _ if last == 0 => top[0] + 10.0,
@@ -254,7 +248,7 @@ impl Problem {
                     (0..g.len()).for_each(|i| damped[(i, i)] += damping);
                     step(&factor(damped), &g, &x, &self.scale, &self.bounds)
                 };
-                let new = self.state(setting, &state.model.top, &state.y + &d, &from);
+                let new = self.state(setting, &state.y + &d, &from);
                 let fall = state.objective - new.objective;
                 if fall > 0.0 {
                     let gain = fall / promise(&d);
@@ -282,10 +276,7 @@ impl Problem {
     fn settle(&self, setting: &mut Setting, mut state: State) -> End {
         for round in 1.. {
             let from: Vec<Hypocentre> = state.located.iter().map(|l| l.at).collect();
-            let (new, converged) = self.search(
-                setting,
-                self.state(setting, &state.model.top, state.y, &from),
-            );
+            let (new, converged) = self.search(setting, self.state(setting, state.y, &from));
             state = new;
             let (equations, h, _) = self.equations(setting, &state);
             let covariance = self.scaled_matrix(factor(h).inverse());
@@ -332,24 +323,23 @@ impl Problem {
         unreachable!("the last round returns")
     }
 
-    /// Where the search ends from these tops and the velocities `y`, which
-    /// move as little as the bounds between the layers need.
-    fn trial(&self, setting: &Setting, top: &[f64], y: Vec<f64>) -> State {
+    /// Where the search ends from the velocities `y`, which move as little as
+    /// the bounds between the layers need.
+    fn trial(&self, setting: &Setting, y: Vec<f64>) -> State {
         let n = self.n_unknowns();
         let y = DVector::from_vec(y).resize_vertically(n, 0.0);
         let unit = factor(DMatrix::identity(n, n));
         let y = step(&unit, &y, &self.start, &self.scale, &self.bounds);
         let from: Vec<Hypocentre> = self.events.iter().map(|e| e.start).collect();
-        self.search(setting, self.state(setting, top, y, &from)).0
+        self.search(setting, self.state(setting, y, &from)).0
     }
 
     /// The best end of the search from the start model and from `n_trials`
-    /// others, and where each of them ended. If tops may be wrong, the trials
-    /// given back are instead those from start models drawn at random.
-    pub fn run(&self, setting: &mut Setting, n_trials: usize, seed: u64) -> (End, Vec<Trial>) {
+    /// others, and where each of them ended.
+    pub fn run(&self, setting: &mut Setting, n_trials: usize) -> (End, Vec<Trial>) {
         let from: Vec<Hypocentre> = self.events.iter().map(|e| e.start).collect();
         let first = DVector::zeros(self.n_unknowns());
-        let first = self.state(setting, &self.top, first, &from);
+        let first = self.state(setting, first, &from);
         let mut best = self.settle(setting, first);
         let trial = |trial: usize| {
             // All layers are slower or faster together: that decides how deep
@@ -362,7 +352,7 @@ impl Problem {
             let n = self.top.len();
             let faster = |i| together + slope * even(i % n, n);
             let y = (0..self.scale.len()).map(faster).collect();
-            self.trial(setting, &self.top, y)
+            self.trial(setting, y)
         };
         let trials: Vec<State> = (0..n_trials).into_par_iter().map(trial).collect();
         let first = (n_trials > 0).then_some(&best.state);
@@ -371,41 +361,14 @@ impl Problem {
         let least = sums.fold(f64::INFINITY, f64::min);
         // A model that fits worse counts less: as its probability does.
         let weight = |t: &State| ((least - t.objective) / 2.0).exp();
-        let mut ends = (all.iter().map(|t| (weight(t), t.model.velocity.clone()))).collect();
+        let ends = (all.iter().map(|t| (weight(t), t.model.velocity.clone()))).collect();
         if least < best.state.objective - STALLED
             && let Some(lowest) = trials.into_iter().find(|t| t.objective == least)
         {
             best = self.settle(setting, lowest);
         }
-        if self.top_error.iter().skip(1).any(|e| *e > 0.0) {
-            let trial = |trial: usize| {
-                let mut random = Rng::for_stream(seed, trial as u64);
-                let y = self.scale.iter().map(|_| random.normal()).collect();
-                let top = moved_tops(&self.top, &self.top_error, &mut random);
-                (1.0, self.trial(setting, &top, y).model.velocity)
-            };
-            ends = (0..n_trials).into_par_iter().map(trial).collect();
-        }
         (best, ends)
     }
-}
-
-/// Tops (km) drawn from what may be wrong with the given ones, but the first.
-/// They keep their order: each stays below the one before, and above the next
-/// one without an error, which does not move.
-pub(crate) fn moved_tops(given: &[f64], error: &[f64], random: &mut Rng) -> Vec<f64> {
-    let mut top = given.to_vec();
-    for k in 1..top.len() {
-        let moved = given[k] + random.normal() * error[k];
-        let held = (k..top.len()).find(|&j| error[j] == 0.0);
-        let most = held.map_or(f64::INFINITY, |j| given[j] - (j - k) as f64 * THINNEST);
-        let least = top[k - 1] + THINNEST;
-        // (Tops closer to each other than the least thickness stay.)
-        if error[k] > 0.0 && least <= most {
-            top[k] = moved.clamp(least, most);
-        }
-    }
-    top
 }
 
 /// The middle of part `i` of `n` equal parts of the range from -1 to 1.

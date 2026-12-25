@@ -16,7 +16,7 @@ use std::cmp::Ordering;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use rayon::prelude::*;
-use seis_check::{Result, between, positive, require, within};
+use seis_check::{Result, positive, require, within};
 use seis_core::geo::{WGS84_A as A, WGS84_E2 as E2, local_axes};
 use seis_core::geom::{Vec3, cross, dot, norm};
 use seis_core::neighbors::PointGrid;
@@ -25,8 +25,8 @@ use seis_core::stats::median_in_place;
 
 use crate::hdbscan;
 use crate::planes::{
-    Events, Hypocentre, MAX_TRIALS, MIN_FRACTION, MIN_TRIALS, Scatter, cone, hypocentres,
-    strike_and_dip,
+    CONFIDENCE_LEVEL, Events, Hypocentre, MAX_TRIALS, MIN_FRACTION, MIN_TRIALS, Scatter, cone,
+    hypocentres, strike_and_dip,
 };
 
 /// The least ratio of the middle to the smallest eigenvalue of the events
@@ -63,8 +63,6 @@ pub struct Params {
     /// The part of the trials that must find a plane again.
     pub min_plane_fraction: f64,
     pub seed: u64,
-    /// The percentage of the normals of the trials that the cone holds.
-    pub confidence_level: f64,
     /// Whether the groups are those of FaultNVC, for comparisons: each has all
     /// events nearer to it than to another, and all events are never one.
     pub as_original: bool,
@@ -80,7 +78,6 @@ impl Default for Params {
             n_trials: 200,
             min_plane_fraction: MIN_FRACTION,
             seed: 0,
-            confidence_level: 95.0,
             as_original: false,
         }
     }
@@ -100,8 +97,7 @@ impl Params {
         let least = self.min_plane_fraction;
         let ok = least > 0.0 && least <= 1.0;
         let rule = "must be above 0 and at most 1";
-        require("min_plane_fraction", least, ok, rule)?;
-        between("confidence_level", self.confidence_level, 1.0, 100.0).map(drop)
+        require("min_plane_fraction", least, ok, rule).map(drop)
     }
 }
 
@@ -126,7 +122,7 @@ pub struct FaultPlanes {
     pub planarity: Vec<f64>,
     /// The root mean square of the distances (m) of the events from the plane.
     pub thickness: Vec<f64>,
-    /// The angle (degrees) about the normal that holds `confidence_level`
+    /// The angle (degrees) about the normal that holds 95
     /// percent of the normals of the trials that found the plane.
     pub normal_uncertainty: Vec<f64>,
     /// The part of the trials that found the plane.
@@ -404,7 +400,6 @@ pub fn fault_planes(events: &Events, params: &Params) -> Result<FaultPlanes> {
             let square: f64 = group.iter().map(|i| of(i).powi(2)).sum();
             (12.0 * square / (group.len() - 1) as f64).sqrt()
         };
-        let level = params.confidence_level;
         out.latitude.push(latitude);
         out.longitude.push(longitude);
         out.depth.push(1000.0 * depth);
@@ -417,7 +412,7 @@ pub fn fault_planes(events: &Events, params: &Params) -> Result<FaultPlanes> {
         let mean_square = small * (1.0 - 1.0 / group.len() as f64);
         out.thickness.push(1000.0 * mean_square.sqrt());
         out.normal_uncertainty
-            .push(cone(normals.iter().copied(), &normal, level));
+            .push(cone(normals.iter().copied(), &normal, CONFIDENCE_LEVEL));
         out.plane_fraction.push(fraction);
     }
     Ok(out)
@@ -709,13 +704,6 @@ mod tests {
                 "min_plane_fraction",
                 Params {
                     min_plane_fraction: 1.01,
-                    ..ok()
-                },
-            ),
-            (
-                "confidence_level",
-                Params {
-                    confidence_level: 0.0,
                     ..ok()
                 },
             ),

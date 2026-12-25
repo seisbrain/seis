@@ -13,7 +13,7 @@ from seis._seis import velocity as _velocity
 from seis.citations import cite
 from seis.core import _warn, select
 from seis.core import tables as T
-from seis.core._checks import one_or_each, velocity_uncertainty
+from seis.core._checks import velocity_uncertainty
 from seis.core._keys import isin, keys
 from seis.core._params import check_given
 from seis.core.geo import azimuthal_gaps, gps2dist_azimuth, metres_to_degrees
@@ -51,11 +51,9 @@ def invert_velocity_model(
     *,
     vp_uncertainty=None,
     vs_uncertainty=None,
-    top_uncertainty=0.0,
     delay_uncertainty: float = 0.3,
     low_velocity_layers: bool = False,
     n_trials: int = 20,
-    seed: int = 0,
 ) -> VelocityInversion:
     """
     The layered velocity model that explains the arrival times of a catalog.
@@ -81,12 +79,6 @@ def invert_velocity_model(
         How wrong the velocities of the start model may be: one standard
         deviation in m/s, for all layers or one for each. 0 holds a layer
         fixed. The default is a tenth of the velocity.
-    top_uncertainty : float or array_like, default 0.0
-        How wrong the tops of the layers may be: one standard deviation in m,
-        for all layers or one for each. 0 holds a top; the first is always held.
-        With it the uncertainties of the velocities hold what wrong tops do to
-        them, found from ``n_trials`` more start models whose velocities and tops
-        are drawn at random. The velocities themselves stay the same.
     delay_uncertainty : float, default 0.3
         How large the station delays may be (s, one standard deviation). 0
         gives a model without delays.
@@ -98,8 +90,6 @@ def invert_velocity_model(
         together, slower and faster, and every second one also has a slower top
         and a faster bottom. With very few, such as 2, a better model can be
         missed although the spread is small.
-    seed : int, default 0
-        The seed of the start models drawn with ``top_uncertainty``.
 
     Returns
     -------
@@ -109,8 +99,7 @@ def invert_velocity_model(
         for each of the two (here of ``vp``): ``vp_uncertainty``, one standard
         deviation; ``vp_spread``, the root mean square distance from ``vp`` at
         which the search ended from all start models, those that fit worse
-        counting less, or with ``top_uncertainty`` from those drawn (both m/s;
-        NaN if ``n_trials`` is 0);
+        counting less (both m/s; NaN if ``n_trials`` is 0);
         ``vp_resolution``, the part of the start model's variance that the picks
         remove (0: none, near 1: almost all); and ``start_vp`` and
         ``start_vp_uncertainty`` (m/s), those of the start model, as used. The
@@ -144,10 +133,9 @@ def invert_velocity_model(
     EventSkippedWarning
         If events are left out: without an origin, or with too few picks.
     PoorFitWarning
-        If the search stopped before its best model, or, without a
-        ``top_uncertainty``, if other start models ended further from the
-        result than its uncertainty. Believe it also where the resolution is near
-        1, which knows only the one model that was found.
+        If the search stopped before its best model, or if other start models ended
+        further from the result than its uncertainty. Believe it also where the
+        resolution is near 1, which knows only the one model that was found.
 
     Notes
     -----
@@ -161,10 +149,9 @@ def invert_velocity_model(
     The uncertainties of the results take the doubt about the start model as
     true. They leave out that the crust is not layered: with thousands of picks
     they are too small, by a few times. Compare the models of two halves of the
-    events for that. What wrong tops do is in those of the velocities, with
-    ``top_uncertainty``, but not in those of delays and hypocentres: in a made-up
-    case a top 1 km too deep put the events 0.85 km too deep, with uncertainties
-    of 0.18 km.
+    events for that. They leave out too that the tops may be wrong: in a made-up case
+    a top 1 km too deep put the events 0.85 km too deep, with uncertainties of
+    0.18 km. Run it again with other tops for that.
 
     Examples
     --------
@@ -183,15 +170,10 @@ def invert_velocity_model(
         "delay_uncertainty": delay_uncertainty,
         "low_velocity_layers": low_velocity_layers,
         "n_trials": n_trials,
-        "seed": seed,
     }
-    check_given(options | {"top_uncertainty": top_uncertainty})
+    check_given(options)
     _velocity.check_params(**options)
     layers = _layers(velocity_model, vp_uncertainty, vs_uncertainty)
-    top_error = one_or_each("top_uncertainty", top_uncertainty, len(layers), "layers")
-    moved_tops = top_error[1:].any()
-    if moved_tops and n_trials == 0:
-        raise ValueError("top_uncertainty: needs n_trials of 1 or more, got 0")
     tables = T.to_tables(catalog)
     picks, places, events = _collect(tables, stations)
 
@@ -199,7 +181,7 @@ def invert_velocity_model(
         return {n: frame[n].to_numpy(dtype=np.float64) for n in names}
 
     out = _velocity.invert(
-        columns(layers, *_LAYERS) | {"top_uncertainty": top_error},
+        columns(layers, *_LAYERS),
         columns(places, "latitude", "longitude")
         | {"elevation": receiver_elevation(places)},
         columns(events, "latitude", "longitude", "depth")
@@ -218,10 +200,6 @@ def invert_velocity_model(
     model.attrs |= dict(
         p_time_uncertainty=p, s_time_uncertainty=s, converged=out["converged"]
     )
-    if moved_tops:
-        for v in ("vp", "vs"):
-            doubt = np.hypot(model[f"{v}_uncertainty"], model[f"{v}_spread"])
-            model[f"{v}_uncertainty"] = doubt
     _judge(model)
     of = [f"{n}{o}" for n in ("p_delay", "s_delay") for o in ("", "_uncertainty")]
     delays = places[["network", "station"]].assign(**{n: out[n] for n in of})

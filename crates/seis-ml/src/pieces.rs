@@ -856,7 +856,7 @@ impl Long {
 mod tests {
     use super::*;
     use crate::spec::{Bandpass, Norm, NormAxes, Stacking};
-    use ndarray::{Array3, ArrayView3};
+    use ndarray::{Array2, ArrayView2};
 
     const RATE: f64 = 100.0;
     const WINDOW: usize = 40;
@@ -876,7 +876,7 @@ mod tests {
         fn classes(&self) -> usize {
             2
         }
-        fn run(&self, x: ArrayView3<'_, f32>) -> Result<Array3<f32>> {
+        fn run(&self, x: ArrayView2<'_, f32>) -> Result<Array2<f32>> {
             let y = |x: f32| x * x / (1.0 + x * x);
             Ok(x.mapv(y))
         }

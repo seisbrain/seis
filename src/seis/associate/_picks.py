@@ -12,7 +12,7 @@ import pandas as pd
 
 from seis.core import _warn
 from seis.core import tables as T
-from seis.core._checks import code_text, positive
+from seis.core._checks import code_text
 from seis.core._keys import keys
 from seis.core.geo import azimuthal_gaps, gps2dist_azimuth, metres_to_degrees
 from seis.core.select import (
@@ -29,7 +29,6 @@ from seis.core.stations import (
     first_channels,
 )
 from seis.core.times import from_seconds, seconds_since, to_datetime64
-from seis.core.velocity import layered_model
 from seis.warnings import (
     EventSkippedWarning,
     MissingStationWarning,
@@ -86,20 +85,6 @@ def warn_depth_edges(
         )
     if ends:
         _warn.warn(SearchEdgeWarning, ". ".join(ends))
-
-
-def constant_velocities(pair) -> tuple[float, float]:
-    """The P and S velocities (m/s) of a ``velocity_model`` that is a pair, checked
-    as those of a table (`seis.core.velocity.layered_model()`)."""
-    if len(pair) != 2:
-        raise ValueError(
-            f"velocity_model: constant velocities are a pair (vp, vs), got {pair}"
-        )
-    vp, vs = pair
-    positive("velocity_model: vp", vp)
-    positive("velocity_model: vs", vs)
-    layer = layered_model(0.0, vp, vs).iloc[0]
-    return float(layer["vp"]), float(layer["vs"])
 
 
 def relative_inputs(

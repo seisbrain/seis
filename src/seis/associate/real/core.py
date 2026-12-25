@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 
 import numpy as np
@@ -10,7 +9,6 @@ import pandas as pd
 
 from seis._seis import real as _real
 from seis.associate._picks import (
-    constant_velocities,
     new_associations,
     prepare,
     relative_inputs,
@@ -27,8 +25,8 @@ from seis.core._params import (
     compiled_names,
     takes_settings,
 )
+from seis.core.earth import LayeredModel, ModelLike, model_for
 from seis.core.stations import StationsLike, receiver_elevation
-from seis.core.velocity import _read_1d, check_layered_model, velocity_at
 from seis.taup import travel_time_table
 from seis.warnings import PickSkippedWarning
 
@@ -103,17 +101,16 @@ def _vertical_slowness(rows: pd.DataFrame) -> np.ndarray:
     return np.where(vertical, -cos * near, values).ravel()
 
 
-def _windows(model: pd.DataFrame, depth_max: float) -> dict[str, float]:
+def _windows(model: LayeredModel, depth_max: float) -> dict[str, float]:
     """REAL's average velocities ``vp0`` and ``vs0`` (m/s) of a layered
     ``model``: those of a vertical ray from ``depth_max`` to sea level."""
-    ends = np.r_[0.0, model["depth"], depth_max or 1.0]
+    ends = np.r_[0.0, model.to_frame()["depth_min"], depth_max or 1.0]
     ends = np.unique(ends.clip(0.0, ends[-1]))
     thickness, middle = np.diff(ends), (ends[1:] + ends[:-1]) / 2
+    material = model.at(depth=middle)
     return {
-        f"v{phase.lower()}0": float(
-            thickness.sum() / (thickness / velocity_at(model, middle, phase)).sum()
-        )
-        for phase in ("P", "S")
+        f"{name}0": float(thickness.sum() / (thickness / material[name]).sum())
+        for name in ("vp", "vs")
     }
 
 
@@ -151,7 +148,7 @@ def _reach(places: pd.DataFrame, params: dict) -> float:
     return min(1.01 * reach, 180 * _M_PER_DEGREE)
 
 
-def _times(model: pd.DataFrame, places: pd.DataFrame, params: dict, legacy: bool):
+def _times(model: LayeredModel, places: pd.DataFrame, params: dict, legacy: bool):
     """
     The binding's table of the travel times of a layered ``model``
     (`seis.taup.travel_time_table()`), as fine and as far as the search needs:
@@ -207,7 +204,7 @@ def _weights(picks: pd.DataFrame, use: np.ndarray) -> np.ndarray:
 def associate(
     picks: pd.DataFrame,
     stations: StationsLike,
-    velocity_model: pd.DataFrame | str | os.PathLike | tuple[float, float],
+    velocity_model: ModelLike,
     *,
     search_radius: float,
     horizontal_spacing: float | None = None,
@@ -238,9 +235,8 @@ def associate(
     stations : path, Inventory or pandas.DataFrame
         A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
-    velocity_model : pandas.DataFrame, str, PathLike or tuple of float
-        A 1D model (`seis.core.velocity.layered_model()`), the path of a file
-        of one, or constant velocities, ``(vp, vs)`` (m/s).
+    velocity_model : LayeredModel, pandas.DataFrame, str or PathLike
+        The layers, with ``vs``: a model, a table or the path of a file.
     search_radius : float
         How far (m) around the station of the first P pick the event is
         searched: about the distance between stations, such as 40000 for a
@@ -373,33 +369,21 @@ def run(
     wide = params["search_radius"] / 5 > _WIDEST_SPACING
     if params["horizontal_spacing"] is None and wide and not legacy_real:
         params["horizontal_spacing"] = _WIDEST_SPACING
-    if not isinstance(velocity_model, tuple | list):
-        # (`travel_time_table()` warns of one in km.)
-        velocity_model = check_layered_model(
-            _read_1d(velocity_model, "REAL", "give a 1D model")
-        )
-        # Depths are from sea level, so what the model has above it is left out:
-        # REAL moves the stations there itself.
-        velocity_model = velocity_model[
-            velocity_model["depth"].shift(-1, fill_value=np.inf) > 0
-        ]
-        velocity_model = velocity_model.assign(
-            depth=velocity_model["depth"].clip(lower=0.0)
-        )
-        speeds = velocity_model[["vp", "vs"]].drop_duplicates()
-        if len(speeds) == 1:
-            velocity_model = tuple(speeds.iloc[0])
-    if not isinstance(velocity_model, pd.DataFrame):
-        velocity_model = constant_velocities(velocity_model)
+    layers = model_for("REAL", velocity_model).to_frame()
+    # Depths are from sea level, so what the model has above it is left out: REAL
+    # moves the stations there itself.
+    layers = layers[layers["depth_min"].shift(-1, fill_value=np.inf) > 0]
+    layers = layers.assign(depth_min=layers["depth_min"].clip(lower=0.0))
+    speeds = layers[["vp", "vs"]].drop_duplicates()
+    one = len(speeds) == 1
+    model = tuple(speeds.iloc[0]) if one else LayeredModel(**layers)
     prepared = prepare(picks, stations)
     picks, use, places = prepared.picks, prepared.use, prepared.stations
     if not len(places):
         return T.EventTables()
-    if isinstance(velocity_model, pd.DataFrame):
-        params = _windows(velocity_model, params["max_depth"]) | params
-        model = _times(velocity_model, places, params, legacy_real)
-    else:
-        model = velocity_model
+    if isinstance(model, LayeredModel):
+        params = _windows(model, params["max_depth"]) | params
+        model = _times(model, places, params, legacy_real)
     seconds, phase, reference = relative_inputs(
         prepared.kind, picks["time"].to_numpy(), use, midnight=True
     )

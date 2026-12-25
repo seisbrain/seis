@@ -14,7 +14,7 @@ from scipy.optimize import least_squares
 
 import seis.warnings as sw
 from seis import io, surface
-from seis.core import velocity
+from seis.core import earth, velocity
 from seis.surface import _inversion
 
 # (some of these crusts have a half-space a little above Brocher's range)
@@ -30,8 +30,8 @@ BAD_COUNTS = [0, -1, 1.5, 100.0, np.nan, np.inf, True, "9"]
 
 
 def layers(vs, tops=TOPS):
-    vp = velocity.vp_from_vs(vs)
-    return velocity.layered_model(tops, vp, vs, density=velocity.density_from_vp(vp))
+    vp = earth.vp_from_vs(vs)
+    return velocity.layered_model(tops, vp, vs, density=earth.density_from_vp(vp))
 
 
 def curves(model, periods=PERIODS, kinds=KINDS, modes=(0,), rng=None, error=0.005):
@@ -71,8 +71,8 @@ def objective(start, table, doubt, length):
         new = np.exp(ln_vs)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            f = [velocity.vp_from_vs(v) for v in (vs, new)]
-            g = [velocity.density_from_vp(p) for p in f]
+            f = [earth.vp_from_vs(v) for v in (vs, new)]
+            g = [earth.density_from_vp(p) for p in f]
         vp, density = start.vp * f[1] / f[0], start.density * g[1] / g[0]
         model = velocity.layered_model(start.depth, vp, new, density=density)
         found = curves(model).velocity
@@ -303,7 +303,7 @@ def test_rules_for_vp_and_density(truth, data):
             np.testing.assert_array_equal(model.density, start.density)
         else:
             np.testing.assert_allclose(
-                model.vp / velocity.vp_from_vs(model.vs), 1.05, rtol=1e-12
+                model.vp / earth.vp_from_vs(model.vs), 1.05, rtol=1e-12
             )
 
 
@@ -424,12 +424,12 @@ def test_bad_input_is_an_error_that_names_it(data):
 
 def test_relations_of_brocher():
     """Values of eq. 9 and eq. 1 worked out by hand at 1 and 2 km/s."""
-    vp = velocity.vp_from_vs([1000.0, 2000.0])
+    vp = earth.vp_from_vs([1000.0, 2000.0])
     np.testing.assert_allclose(vp, [2458.2, 3592.7], rtol=1e-12)
-    assert velocity.density_from_vp(2000.0) == pytest.approx(1905.392, rel=1e-12)
+    assert earth.density_from_vp(2000.0) == pytest.approx(1905.392, rel=1e-12)
     for function, inside, outside in [
-        (velocity.vp_from_vs, [1.0, 4500.0], [4500.1]),
-        (velocity.density_from_vp, [1500.0, 8500.0], [1499.0, 8501.0]),
+        (earth.vp_from_vs, [1.0, 4500.0], [4500.1]),
+        (earth.density_from_vp, [1500.0, 8500.0], [1499.0, 8501.0]),
     ]:
         with warnings.catch_warnings():
             warnings.simplefilter("error")

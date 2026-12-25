@@ -326,13 +326,13 @@ def invert_dispersion(
     import numpy as np
     import pandas as pd
     from seis import surface
-    from seis.core import velocity
+    from seis.core import earth, velocity
 
     curves = pd.DataFrame({"period": [5, 15, 40], "velocity": [3010, 3360, 3930]})
     curves = curves.assign(wave="rayleigh", velocity_type="phase", uncertainty=30.0)
     vs = np.linspace(3200.0, 4400.0, 16)
-    vp = velocity.vp_from_vs(vs)
-    density = velocity.density_from_vp(vp)
+    vp = earth.vp_from_vs(vs)
+    density = earth.density_from_vp(vp)
     start = velocity.layered_model(np.arange(16) * 3e3, vp, vs, density=density)
     model = surface.invert_dispersion(curves, start).model
     ```

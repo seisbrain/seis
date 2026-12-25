@@ -11,6 +11,7 @@ import pandas as pd
 from seis._seis import specfem2d as _specfem2d
 from seis.core._checks import in_order, positive, require_columns
 from seis.core._params import compiled_names
+from seis.core.earth import holds
 from seis.core.velocity import (
     _check_metres,
     _layer_table,
@@ -63,15 +64,8 @@ class Body:
     material: dict[str, float] | None
 
     def _holds(self, x: np.ndarray, depth: np.ndarray) -> np.ndarray:
-        """Whether points are inside: a line from each crosses the outline an
-        odd number of times."""
-        inside = np.zeros(np.shape(x), dtype=bool)
-        ends = zip(np.roll(self.x, 1), np.roll(self.depth, 1), strict=True)
-        for (xa, da), xb, db in zip(ends, self.x, self.depth, strict=True):
-            if da != db:
-                at = xa + (depth - da) * (xb - xa) / (db - da)
-                inside ^= ((da > depth) != (db > depth)) & (x < at)
-        return inside
+        """Whether points are inside."""
+        return holds(vars(self), x, depth)
 
     def _nearest(self, x: np.ndarray, depth: np.ndarray):
         """The points of the outline nearest to some points."""

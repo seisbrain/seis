@@ -18,7 +18,7 @@ The model is a stack of layers over a half-space, with densities:
 ```{python}
 import numpy as np
 from seis import surface
-from seis.core import velocity
+from seis.core import earth, velocity
 
 model = velocity.layered_model(
     [0.0, 2000.0, 12000.0, 35000.0],        # tops, m
@@ -470,8 +470,8 @@ start = coarse.iloc[layer].assign(depth=tops)
 ```{python}
 tops = np.arange(0.0, 60000.0, 2000.0)
 vs = np.interp(tops, [0.0, 40000.0], [3000.0, 4400.0])
-vp = velocity.vp_from_vs(vs)
-start = velocity.layered_model(tops, vp, vs, density=velocity.density_from_vp(vp))
+vp = earth.vp_from_vs(vs)
+start = velocity.layered_model(tops, vp, vs, density=earth.density_from_vp(vp))
 
 found = surface.invert_dispersion(
     curves,

@@ -211,11 +211,11 @@ def code_text(values, name: str) -> pd.Series:
 
 def each(name: str, values, good, rule: str) -> None:
     """``ValueError`` naming the first of ``values`` that isn't ``good``."""
-    bad = np.flatnonzero(~np.asarray(good))
+    bad = np.argwhere(~np.asarray(good))
     if len(bad):
-        row = f"[{bad[0]}]" if np.ndim(values) else ""
-        value = np.asarray(values).flat[bad[0]]
-        raise ValueError(f"{name}{row}: {rule}, got {value}")
+        at = f"[{', '.join(map(str, bad[0]))}]" if np.ndim(values) else ""
+        value = np.asarray(values)[tuple(bad[0])]
+        raise ValueError(f"{name}{at}: {rule}, got {value}")
 
 
 def numbers(name: str, values, *, zero: bool = False) -> np.ndarray:

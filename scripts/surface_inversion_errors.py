@@ -11,7 +11,7 @@ import pandas as pd
 
 import seis.warnings as sw
 from seis import surface
-from seis.core import velocity
+from seis.core import earth, velocity
 
 R, L, P, G = "rayleigh", "love", "phase", "group"
 # interfaces between, Vs at the top, Vs of the half-space, periods, data, top of
@@ -33,8 +33,8 @@ SETTINGS = {
 
 
 def layers(tops, vs):
-    vp = velocity.vp_from_vs(vs)
-    return velocity.layered_model(tops, vp, vs, density=velocity.density_from_vp(vp))
+    vp = earth.vp_from_vs(vs)
+    return velocity.layered_model(tops, vp, vs, density=earth.density_from_vp(vp))
 
 
 def runs(rng, between, top, bottom, periods, data, deepest, line):

@@ -23,7 +23,7 @@ import seis.source.hash as hash
 import seis.source.isola as isola
 import seis.waveform as wf
 from seis import catalog, detect, examples, greens, locate, pick, source, surface
-from seis.core import geo, velocity
+from seis.core import earth, geo, velocity
 from seis.warnings import LocationFailedWarning
 
 #: No defaults of one program make another warn.
@@ -252,10 +252,8 @@ def test_noise_to_a_velocity_profile():
     vs = np.interp(tops, [0.0, 40e3], [3100.0, 4400.0])
 
     def crust(vs):
-        vp = velocity.vp_from_vs(vs)
-        return velocity.layered_model(
-            tops, vp, vs, density=velocity.density_from_vp(vp)
-        )
+        vp = earth.vp_from_vs(vs)
+        return velocity.layered_model(tops, vp, vs, density=earth.density_from_vp(vp))
 
     def truth(periods, wave, kind):
         return curve(crust(vs), periods, kind, wave=wave)

@@ -9,7 +9,7 @@ import numpy as np
 
 from seis._seis import surface as _surface
 from seis.core._checks import each, require_columns
-from seis.core.velocity import _DENSITY_FROM_VP, _VP_FROM_VS
+from seis.core.earth import _DENSITY_FROM_VP, _VP_FROM_VS
 
 #: The end: a full step would lower the objective by less than the first, or ten
 #: did by less than the second and a full one would by less than the third.

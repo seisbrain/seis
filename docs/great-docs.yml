@@ -270,6 +270,20 @@ reference:
         - spool
         - get_coord
         - Coord
+    - title: Earth models
+      desc: Which material is at each place, in flat layers, with gradients, in a section or on a grid. Every program takes one as its velocity_model.
+      contents:
+        - name: LayeredModel
+          include_inherited: true
+        - name: GradientModel
+          include_inherited: true
+        - name: SectionModel
+          include_inherited: true
+        - Body
+        - name: GridModel
+          include_inherited: true
+        - core.earth.vp_from_vs
+        - core.earth.density_from_vp
     - title: Inventory
       desc: StationXML as tables of stations and channels and their instrument responses; remove_response is on Patch and Spool.
       contents:
@@ -603,8 +617,6 @@ reference:
       contents:
         - core.velocity.layered_model
         - core.velocity.layered_model_from_profile
-        - core.velocity.vp_from_vs
-        - core.velocity.density_from_vp
         - core.velocity.layered_to_grid
         - core.EventTables
         - core.to_tables

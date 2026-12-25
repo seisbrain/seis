@@ -22,8 +22,8 @@ import seis
 import seis.warnings as sw
 import seis.waveform as wf
 from seis import core, greens, surface
+from seis.core import earth, velocity
 from seis.core import tables as T
-from seis.core import velocity
 from seis.core.geo import gps2dist_azimuth
 from seis.source import double_couple_tensor
 
@@ -37,10 +37,10 @@ DEGREE = 111319.49079327358
 def model():
     """A crust with hardly any attenuation, whose dispersion is elastic."""
     vs = np.array([2600.0, 3300.0, 3600.0, 3850.0, 4400.0, 4500.0])
-    vp = velocity.vp_from_vs(vs)
+    vp = earth.vp_from_vs(vs)
     return velocity.layered_model(
         [0.0, 3000.0, 10000.0, 20000.0, 35000.0, 80000.0],
-        vp, vs, density=velocity.density_from_vp(vp),
+        vp, vs, density=earth.density_from_vp(vp),
         qp=np.full(6, 1e5), qs=np.full(6, 1e5),
     )  # fmt: skip
 

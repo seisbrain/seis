@@ -102,10 +102,10 @@ pub const MAX_ROWS: usize = 1 << 25;
 /// panics on that and every later parallel call, which reaches Python as
 /// ``PanicException``. seis therefore runs its parallel work on its own
 /// pool, built on first use with the requested number of threads
-/// (as rayon would choose it; fewer under an address-space limit, see
-/// [`affordable_threads`]), then half, and so on down to one. Results are identical for any thread count, so a smaller
-/// pool changes only the speed. If not even one thread can be started, the
-/// call raises ``RuntimeError`` and a later call tries again.
+/// ([`wanted_threads`]), then half, and so on down to one. Results are
+/// identical for any thread count, so a smaller pool changes only the
+/// speed. If not even one thread can be started, the call raises
+/// ``RuntimeError`` and a later call tries again.
 pub fn detach<T, F>(py: Python<'_>, f: F) -> PyResult<T>
 where
     T: Send,
@@ -204,9 +204,7 @@ fn pool() -> PyResult<&'static rayon::ThreadPool> {
     {
         return Ok(pool);
     }
-    let pool = affordable_threads(wanted_threads())
-        .and_then(build_pool)
-        .map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
+    let pool = build_pool(wanted_threads()).map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
     let pool: &'static rayon::ThreadPool = Box::leak(Box::new(pool));
     *slot = Some((pid, pool));
     Ok(pool)
@@ -228,86 +226,6 @@ pub(crate) fn wanted_threads() -> usize {
         }
     }
     cpus()
-}
-
-/// Address space of the glibc malloc arena a pool worker makes on its first
-/// allocation (64 MiB reserved, ``HEAP_MAX_SIZE``). With its stack (Rust's
-/// default 2 MiB, or ``RUST_MIN_STACK``) a worker takes 66 MiB (measured:
-/// 66.0 MiB a thread for pools of 1, 4 and 16 threads).
-const ARENA_ADDRESS_SPACE: u64 = 64 << 20;
-
-/// Address space a pool worker takes on Linux (see [`ARENA_ADDRESS_SPACE`]).
-fn thread_address_space() -> u64 {
-    let stack = std::env::var("RUST_MIN_STACK")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(2 << 20);
-    stack.saturating_add(ARENA_ADDRESS_SPACE)
-}
-
-/// `wanted`, or fewer threads under a finite address-space limit
-/// (``RLIMIT_AS``, as ``ulimit -v`` or a batch system's ``h_vmem`` set it;
-/// Linux only): at most half the address space left (the limit minus the
-/// process's size now) goes to workers, at [`thread_address_space`]
-/// each (an arena is counted for every worker, as glibc makes one per
-/// thread up to 8 per CPU), so the other half stays for the work.
-/// Without the cap, the workers' arenas use up the space their work then
-/// needs, and a failed allocation aborts the process (Rust does not
-/// return it as an error). Fewer threads change only the speed. If not
-/// even one worker fits in that half (a large ``RUST_MIN_STACK`` included),
-/// an error (``RuntimeError``) says so rather than starting one anyway.
-///
-/// This leaves malloc alone (no ``M_ARENA_MAX``): the cap is local to
-/// seis's pool, while an arena limit would change every thread of the
-/// process.
-fn affordable_threads(wanted: usize) -> Result<usize, String> {
-    let Some(left) = address_space_left() else {
-        return Ok(wanted);
-    };
-    let each = thread_address_space();
-    let fits = usize::try_from(left / 2 / each).unwrap_or(usize::MAX);
-    if fits == 0 {
-        return Err(format!(
-            "the address-space limit (RLIMIT_AS, e.g. ulimit -v) leaves {} MiB, \
-             less than twice the {} MiB one worker thread needs (its stack, \
-             RUST_MIN_STACK or 2 MiB, and a 64 MiB malloc arena; the other \
-             half is kept for the work); raise the limit",
-            left >> 20,
-            each >> 20
-        ));
-    }
-    Ok(wanted.min(fits))
-}
-
-/// The address space left under a finite ``RLIMIT_AS`` (bytes), read from
-/// ``/proc/self``; None without a limit or off Linux.
-fn address_space_left() -> Option<u64> {
-    let limits = std::fs::read_to_string("/proc/self/limits").ok()?;
-    let status = std::fs::read_to_string("/proc/self/status").ok()?;
-    address_space_left_of(&limits, &status)
-}
-
-/// [`address_space_left`] from the texts of ``/proc/self/limits`` and
-/// ``/proc/self/status``.
-fn address_space_left_of(limits: &str, status: &str) -> Option<u64> {
-    // "Max address space   <soft>   <hard>   bytes"
-    let soft = limits
-        .lines()
-        .find_map(|l| l.strip_prefix("Max address space"))?
-        .split_whitespace()
-        .next()?
-        .parse::<u64>()
-        .ok()?; // ("unlimited" does not parse)
-    // "VmSize:   <n> kB"
-    let size = status
-        .lines()
-        .find_map(|l| l.strip_prefix("VmSize:"))?
-        .split_whitespace()
-        .next()?
-        .parse::<u64>()
-        .ok()?
-        .saturating_mul(1024);
-    Some(soft.saturating_sub(size))
 }
 
 /// A pool of `wanted` threads, or of half as many each time spawning fails.
@@ -1456,23 +1374,12 @@ mod testing {
     }
 
     /// The threads of a new pool of ``wanted`` (kept for the process's life),
-    /// built as seis's pool is but without the address-space cap: for the
-    /// tests of its halving when threads cannot start.
+    /// built as seis's pool is: for the tests of its halving when threads
+    /// cannot start.
     #[pyfunction]
     fn _build_pool(wanted: usize) -> PyResult<usize> {
         let pool = super::build_pool(wanted).map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
         Ok(Box::leak(Box::new(pool)).current_num_threads())
-    }
-
-    /// The address space left under ``RLIMIT_AS`` read from the given
-    /// texts of ``/proc/self/limits`` and ``/proc/self/status`` (None without
-    /// a limit), and the threads a pool of ``wanted`` would get now.
-    #[pyfunction]
-    fn _address_space(limits: &str, status: &str, wanted: usize) -> (Option<u64>, Option<usize>) {
-        (
-            super::address_space_left_of(limits, status),
-            super::affordable_threads(wanted).ok(),
-        )
     }
 
     /// The sum of ``0..n`` computed on rayon's global pool (``py.detach``,
@@ -1484,7 +1391,6 @@ mod testing {
     }
 
     pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-        m.add_function(wrap_pyfunction!(_address_space, m)?)?;
         m.add_function(wrap_pyfunction!(_build_pool, m)?)?;
         m.add_function(wrap_pyfunction!(_factorize_strings, m)?)?;
         m.add_function(wrap_pyfunction!(_helpers_selftest, m)?)?;

@@ -61,9 +61,6 @@ rayon.workspace = true
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 mimalloc = { version = "0.1.52", default-features = false, features = ["local_dynamic_tls"] }
 
-[target.'cfg(target_os = "linux")'.dependencies]
-libc = "0.2"
-
 [features]
 default = ["extension-module"]
 extension-module = ["pyo3/extension-module"]

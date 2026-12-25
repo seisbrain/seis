@@ -1657,7 +1657,6 @@ dependencies = [
  "arrow-schema",
  "dasrust",
  "dasrust-core",
- "libc",
  "mimalloc",
  "ndarray",
  "numpy",

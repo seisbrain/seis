@@ -380,7 +380,7 @@ fn port_iteration(dir: &Path, inp: &str, k: usize) -> RelocTable {
         &ctl.config,
     )
     .unwrap();
-    parse_reloc(&format_reloc(&r.events.columns(), events.view()).unwrap()).unwrap()
+    parse_reloc(&format_reloc(&r.events, events.view()).unwrap()).unwrap()
 }
 
 /// RMS differences (m) after each of the first iterations, which are
@@ -443,9 +443,9 @@ fn run_both_with(dir: &Path, inp: &str, single: bool) -> (RelocTable, Port) {
         &ctl.config,
     )
     .unwrap();
-    let ours = format_reloc(&r.events.columns(), events.view()).unwrap();
+    let ours = format_reloc(&r.events, events.view()).unwrap();
     write_file(dir.join("port.reloc"), &ours).unwrap();
-    let res = seis_hypodd::output::format_res(&r.residuals.columns(), ids, &stations.code).unwrap();
+    let res = seis_hypodd::output::format_res(&r.residuals, ids, &stations.code).unwrap();
     let oracle = parse_reloc(&read_file(dir.join(f.reloc.as_ref().unwrap())).unwrap()).unwrap();
     let port = Port {
         row: events

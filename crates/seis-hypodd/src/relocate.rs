@@ -2172,7 +2172,7 @@ mod tests {
     }
 
     fn relocated(r: &Relocation) -> Vec<usize> {
-        r.events.columns().relocated_rows()
+        r.events.relocated_rows()
     }
 
     /// Largest 3-D distance (km) between relocated and true hypocentres.

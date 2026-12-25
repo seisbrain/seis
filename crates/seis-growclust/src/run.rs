@@ -22,8 +22,6 @@ const MIN_BOOT_PAIR_OBS: usize = 3;
 /// is NaN.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RelocatedEvents {
-    /// Index of the input event (0-based; rows are in input order).
-    pub event_index: Vec<i64>,
     /// Relocated latitude (degrees).
     pub lat: Vec<f64>,
     /// Relocated longitude (degrees).
@@ -547,7 +545,6 @@ pub fn relocate_with_tables(
     let resid = residual_stats(&main, &pairs, tables, cfg);
 
     let mut ev = RelocatedEvents {
-        event_index: (0..nq as i64).collect(),
         lat: main.lat.clone(),
         lon: main.lon.clone(),
         depth: main.dep.iter().map(|d| d - datum).collect(),
@@ -940,7 +937,7 @@ pub(crate) mod tests {
             assert_eq!(out.merges.n_pairs[m], 1);
             assert_eq!(out.merges.n_dt[m], 16);
         }
-        assert_eq!(e.event_index, vec![0, 1, 2, 3, 4]);
+        assert_eq!(e.lat.len(), 5);
         // the isolated event keeps its catalog location; no values are NaN
         assert_eq!(
             (e.lat[4], e.lon[4], e.depth[4], e.time[4]),

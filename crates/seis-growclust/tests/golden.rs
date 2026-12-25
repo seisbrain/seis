@@ -43,7 +43,9 @@
 //! `PORTING.md` and have not changed since, nor with the migration onto the
 //! shared core (PORTING.md, "Migration onto the shared core"), but for the
 //! "small" case with resamples, whose uncertainties leave out the resamples
-//! in which an event was alone (PORTING.md, deviation 10a).
+//! in which an event was alone (PORTING.md, deviation 10a), and for the
+//! column `event_index` of the events, 0, 1, 2, ..., which went from every
+//! relocation with nothing else in them.
 
 mod common;
 
@@ -65,22 +67,22 @@ use seis_testsupport::{exact_golden, fnv, note, on_threads, read_gz, write_gz};
 /// The digests, by case name (checked with ``SEIS_GOLDEN_EXACT`` on).
 const GOLDEN: &[(&str, u64)] = &[
     ("tables 0.7/1.3", 0x1ff97acb507c95af),
-    ("small 1-D nboot 0", 0x669c40f9b2aaa82b),
-    ("small 1-D nboot 4", 0x5360fc5ef0c42d39),
-    ("synthetic 1-D nboot 0", 0x2a0b5dd88edd2476),
-    ("synthetic 1-D nboot 3", 0x2bc58e20ed5242cf),
-    ("synthetic 3-D volume nboot 0", 0x0db7361f9f2ad9b9),
-    ("synthetic 3-D volume nboot 3", 0x5d119c3519d5808c),
+    ("small 1-D nboot 0", 0x9a5a147d59c79fb2),
+    ("small 1-D nboot 4", 0x49a44412013e4328),
+    ("synthetic 1-D nboot 0", 0x0937b44f003414ac),
+    ("synthetic 1-D nboot 3", 0x57cd6ded899aa075),
+    ("synthetic 3-D volume nboot 0", 0xd7da17ad6574b0a2),
+    ("synthetic 3-D volume nboot 3", 0x80756d7fa7cab169),
     (
         "synthetic 3-D volume 0.3/0.35/0.55 nboot 0",
-        0xdafe477e24e2bc1a,
+        0x967767dd3eb169c7,
     ),
     (
         "synthetic 3-D volume 0.3/0.35/0.55 nboot 3",
-        0x7699224ea3dbb7ea,
+        0x7df86bd21152d359,
     ),
-    ("synthetic 3-D distance nboot 0", 0x1decf9f8d50b28e0),
-    ("synthetic 3-D distance nboot 3", 0x85a48e99175cafc0),
+    ("synthetic 3-D distance nboot 0", 0x54192ee108c38a33),
+    ("synthetic 3-D distance nboot 3", 0x205aa8963158708b),
 ];
 
 /// The largest change of each float column measured with other math
@@ -181,7 +183,6 @@ fn column_tolerance(name: &str, want: f64) -> f64 {
 fn output_pins(o: &Output, t0: &[f64]) -> Pins {
     let mut p = Pins::default();
     let e = &o.events;
-    p.exact("events.event_index", &e.event_index);
     p.exact("events.cluster", &e.cluster);
     p.exact("events.cluster_size", &e.cluster_size);
     p.exact("events.n_pairs", &e.n_pairs);

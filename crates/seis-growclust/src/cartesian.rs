@@ -744,7 +744,6 @@ pub fn relocate_3d(
         })
         .collect();
     let mut ev = RelocatedEvents {
-        event_index: (0..nq as i64).collect(),
         lat: geo.iter().map(|g| g.0).collect(),
         lon: geo.iter().map(|g| g.1).collect(),
         depth: main.z.clone(),

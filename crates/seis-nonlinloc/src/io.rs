@@ -15,8 +15,8 @@ use crate::grid::{GridValues, MAX_GRID_NODES};
 use crate::grid2time::{TimeGrid, TimeGridMode};
 use crate::locate::MAX_SCATTER;
 
-pub use seis_core::grid::buf::{decode, encode, read_header, with_ext};
-pub use seis_core::grid::{FloatType, GRID_TYPES, GridData, GridHeader, MappedFile, MappedValue};
+pub use seis_core::grid::buf::{encode, read_header, with_ext};
+pub use seis_core::grid::{FloatType, GridData, GridHeader};
 
 /// Write `root.hdr` and `root.buf` (see [`seis_core::grid::write_grid`]).
 pub fn write_grid(root: &Path, header: &GridHeader, data: &GridValues) -> Result<()> {

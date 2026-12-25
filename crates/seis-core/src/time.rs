@@ -347,6 +347,9 @@ mod tests {
         );
         let c = CivilTime::from_epoch_round_seconds(epoch_seconds(2001, 2, 28, 12, 0, 1.234), 2);
         assert!((c.second - 1.23).abs() < 1e-9);
+        // The field is rounded, not the epoch time, which would give 20.001.
+        let c = CivilTime::from_epoch_round_seconds(1700000000.0005, 3);
+        assert_eq!(c.second, 20.0);
     }
 
     #[test]

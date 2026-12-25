@@ -66,7 +66,10 @@ MISSING = " (ObsPy, which is not installed, reads more: pip install 'seis[obspy]
 #: How ObsPy writes the formats that seis does not.
 WRITERS = {
     "events": 'seis.core.to_catalog(catalog).write(path, "NORDIC")',
-    "stations": 'inventory.to_obspy().write(path, "STATIONTXT")',
+    "stations": (
+        'write(path, "STATIONTXT") of an ObsPy inventory '
+        "(seis.Inventory.to_obspy() gives one)"
+    ),
 }
 
 

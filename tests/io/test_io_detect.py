@@ -334,7 +334,8 @@ def test_obspy_inventory_formats(tmp_path, synthetic):
     pd.testing.assert_frame_equal(
         sio.read_stations((tmp_path / "s.txt").read_bytes()), want
     )
-    with pytest.raises(FormatError, match=r"unknown format 'stationtxt'.*ObsPy writes"):
+    more = r'ObsPy writes more: write\(path, "STATIONTXT"\) of an ObsPy inventory \('
+    with pytest.raises(FormatError, match=f"unknown format 'stationtxt'.*{more}"):
         sio.write_stations(inv, tmp_path / "s.txt", file_format="stationtxt")
     with pytest.raises(ValueError, match="not readable as SCML"):
         sio.read_stations(b"<seiscomp><broken", file_format="scml")

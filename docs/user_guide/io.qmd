@@ -76,7 +76,7 @@ sio.formats()[["name", "reads", "writes", "extensions"]]
 | `hash.stations`, `hash.stations_5char` | stations | read only |
 | `hash.velocity` | 1D velocity models | read only, with `vp_vs_ratio`; [gradients](#gradients) |
 
-ObsPy's other event and inventory formats are read by name (`sio.read_events(path, "NORDIC")`, `sio.read_stations(path, "STATIONTXT")`). ObsPy writes them: `seis.core.to_catalog(catalog).write(path, "NORDIC")`, `inventory.to_obspy().write(path, "STATIONTXT")`. Names are case-insensitive, with aliases such as `nc` for `netcdf`.
+ObsPy's other event and inventory formats are read by name (`sio.read_events(path, "NORDIC")`, `sio.read_stations(path, "STATIONTXT")`). ObsPy writes them: `seis.core.to_catalog(catalog).write(path, "NORDIC")`, and `write(path, "STATIONTXT")` of an ObsPy inventory (`seis.Inventory.to_obspy()` gives one). Names are case-insensitive, with aliases such as `nc` for `netcdf`.
 
 ## Write a file
 

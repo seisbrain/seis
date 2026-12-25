@@ -406,7 +406,8 @@ def write_stations(stations, path, file_format=None) -> None:
     file_format : str, optional
         ``csv``, ``parquet`` (both the channel table) or ``stationxml``. By
         default the extension of ``path`` says it. ObsPy writes other formats:
-        ``inventory.to_obspy().write(path, "STATIONTXT")``.
+        ``write(path, "STATIONTXT")`` of an ObsPy inventory
+        (`seis.Inventory.to_obspy()` gives one).
 
     Raises
     ------

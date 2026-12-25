@@ -4,8 +4,7 @@
 //! a counting global allocator (one test in this binary, so no other test
 //! allocates at the same time).
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::Ordering::Relaxed;
 
 use seis_core::text::WRITE_BUFFER;
 use seis_nonlinloc::grid2time::{grid2time_each, station_bytes};
@@ -14,26 +13,7 @@ use seis_nonlinloc::{
     GridGeometry, Layer, Solver, Station, TimeGridMode, TimeGridOptions, WaveType, grid2time,
     vel2grid,
 };
-
-struct Counting;
-
-static NOW: AtomicUsize = AtomicUsize::new(0);
-static PEAK: AtomicUsize = AtomicUsize::new(0);
-
-// SAFETY: forwards to the system allocator, only counting bytes.
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        let now = NOW.fetch_add(l.size(), Relaxed) + l.size();
-        PEAK.fetch_max(now, Relaxed);
-        // SAFETY: same layout as requested.
-        unsafe { System.alloc(l) }
-    }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
-        NOW.fetch_sub(l.size(), Relaxed);
-        // SAFETY: `p` was allocated by `alloc` with `l`.
-        unsafe { System.dealloc(p, l) }
-    }
-}
+use seis_testsupport::alloc::{Counting, NOW, PEAK};
 
 #[global_allocator]
 static A: Counting = Counting;

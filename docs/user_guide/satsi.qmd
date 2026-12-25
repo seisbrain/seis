@@ -65,7 +65,7 @@ Your own catalog is any that seis reads, such as the path of a file ([Files and 
 ```{python}
 import seis.source.satsi as satsi
 
-stress, planes = satsi.stress_tensor(catalog)
+stress = satsi.stress_tensor(catalog).stress
 pd.Series(stress).drop("tensor").astype(float).round(2)
 ```
 
@@ -117,7 +117,8 @@ def axis(stress, name):
     return [np.cos(plunge) * np.cos(azimuth), np.cos(plunge) * np.sin(azimuth), np.sin(plunge)]
 
 
-other, _ = satsi.stress_tensor({"focal_mechanisms": mechanisms_of(np.full(60, 50.0))})
+turned = {"focal_mechanisms": mechanisms_of(np.full(60, 50.0))}
+other = satsi.stress_tensor(turned).stress
 angle = np.degrees(np.arccos(abs(np.dot(axis(stress, "s1"), axis(other, "s1")))))
 print(f"{angle:.0f} degrees, uncertainties {stress['s1_uncertainty']:.0f} and {other['s1_uncertainty']:.0f}")
 ```
@@ -154,12 +155,12 @@ Look at the faults of the whole region first. If all have about one direction, t
 :::
 
 ```{python}
-whole, _ = satsi.stress_tensor(region, n_bootstrap=0)
+whole = satsi.stress_tensor(region, n_bootstrap=0).stress
 round(whole["plane_spread"])
 ```
 
 ```{python}
-stress, planes, trade_off = satsi.stress_field(region, horizontal_spacing=8_000)
+stress = satsi.stress_field(region, horizontal_spacing=8_000).stress
 columns = ["latitude", "longitude", "n_mechanisms", "shmax_azimuth", "shmax_uncertainty"]
 stress[columns].head().round(2)
 ```
@@ -202,7 +203,7 @@ For a map of S1 itself, take `s1_azimuth`, `s1_plunge` and `s1_uncertainty`.
 To find out whether the stress changed, divide the events with `time_breaks`. The periods are not drawn together:
 
 ```{python}
-stress, planes, trade_off = satsi.stress_field(region, time_breaks=["2024-02-15"])
+stress = satsi.stress_field(region, time_breaks=["2024-02-15"]).stress
 stress[["time_min", "time_max", "n_mechanisms", "shmax_azimuth", "shmax_uncertainty"]]
 ```
 
@@ -223,9 +224,10 @@ For a stress known to be steady, leave out `time_breaks`.
 Faults that are close to failure in the stress slip more easily. With `choose_planes=True`, the nodal plane that is closer to failure becomes more probable, and the stress is found again, until the probabilities change by less than 0.01 on average or for the tenth time [@vavrycuk2014]:
 
 ```{python}
-stress, planes = satsi.stress_tensor(catalog, choose_planes=True)
+found = satsi.stress_tensor(catalog, choose_planes=True)
+stress = found.stress
 print("converged:", stress["converged"])
-planes.head().round(2)
+found.planes.head().round(2)
 ```
 
 `converged` (in `stress.attrs` of `stress_field`) is false where the tenth time came first. This helps where the faults are well oriented for the stress, and can choose wrongly where many are not, such as old faults that slip in a new stress. Compare the two results: if they differ by more than their uncertainties, the choice of the planes matters.

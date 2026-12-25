@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Hashable, Iterable, Mapping, Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -63,6 +63,15 @@ def _planes(rows: pd.DataFrame, chosen: dict[str, np.ndarray]) -> pd.DataFrame:
     return pd.concat([ids, pd.DataFrame(chosen)], axis=1)
 
 
+class StressTensor(NamedTuple):
+    """What `stress_tensor()` finds."""
+
+    #: The stress of all mechanisms together.
+    stress: dict[str, Any]
+    #: A row for each mechanism: the plane that is more likely the fault.
+    planes: pd.DataFrame
+
+
 @takes_settings(SETTINGS)
 def stress_tensor(
     catalog,
@@ -73,7 +82,7 @@ def stress_tensor(
     confidence_level: float = 95.0,
     seed: int = 0,
     settings: Mapping | None = None,
-) -> tuple[dict[str, Any], pd.DataFrame]:
+) -> StressTensor:
     """
     The stress tensor that best explains the focal mechanisms of a catalog.
 
@@ -150,7 +159,7 @@ def stress_tensor(
     import seis.source.satsi as satsi
 
     mechanisms = hash.focal_mechanisms(catalog, inventory, model)
-    stress, planes = satsi.stress_tensor(mechanisms)
+    stress = satsi.stress_tensor(mechanisms).stress
     ```
 
     More in the [SATSI guide](../user-guide/satsi.qmd).
@@ -170,7 +179,18 @@ def stress_tensor(
     angles = _angles(rows, fault_plane_probability)
     stress = _satsi.stress_tensor(*angles, **params, **settings)
     planes = _planes(rows, stress.pop("planes"))
-    return stress, planes
+    return StressTensor(stress, planes)
+
+
+class StressField(NamedTuple):
+    """What `stress_field()` finds."""
+
+    #: A row for each group: its stress.
+    stress: pd.DataFrame
+    #: A row for each mechanism: its group and the plane that is more likely the fault.
+    planes: pd.DataFrame
+    #: A row for each damping tried: misfit against roughness.
+    trade_off: pd.DataFrame
 
 
 def stress_field(
@@ -187,7 +207,7 @@ def stress_field(
     n_bootstrap: int = 1000,
     confidence_level: float = 95.0,
     seed: int = 0,
-) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+) -> StressField:
     """
     The stress tensors of many groups of focal mechanisms at once, such as the
     cells of a grid in space and time, those of neighbours drawn together.
@@ -282,12 +302,13 @@ def stress_field(
     import seis.source.satsi as satsi
 
     # Cells of 5 km, above and below 8 km depth, before and after a mainshock.
-    stress, planes, trade_off = satsi.stress_field(
+    found = satsi.stress_field(
         mechanisms,
         horizontal_spacing=5_000,
         depth_breaks=[8_000],
         time_breaks=["2024-01-01T07:10:09"],
     )
+    found.stress[["group", "shmax_azimuth", "shmax_uncertainty"]]
     ```
 
     More in the [SATSI guide](../user-guide/satsi.qmd#map), also on how far the
@@ -354,4 +375,4 @@ def stress_field(
     planes.insert(2, "group", found.table["group"].to_numpy()[row])
     trade_off = pd.DataFrame(out["trade_off"])
     trade_off["is_chosen"] = trade_off["damping"] == out["damping"]
-    return stress, planes, trade_off
+    return StressField(stress, planes, trade_off)

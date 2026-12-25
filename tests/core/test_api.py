@@ -177,7 +177,7 @@ INPUTS = {
     "stations": "a station file, an inventory or a station table",
     "store": "Green's functions",
     "stores": "several of them",
-    "stress": "the first result of seis.source.satsi.stress_field()",
+    "stress": "the stress of seis.source.satsi.stress_tensor()",
     "time": "of the source, the origin time",
     "time_max": "the last time",
     "time_min": "the first time",
@@ -436,6 +436,22 @@ def test_one_function_for_a_task(path):
     public = importlib.import_module(package).__all__
     assert name in public
     assert not {f"{name}_tables", f"{name}_arrays"} & set(public)
+
+
+@pytest.mark.parametrize("path", PROGRAMS)
+def test_several_results_have_names(path):
+    """In a named tuple, whose fields are those that the docstring describes."""
+    function = inspect.unwrap(found(path))
+    result = inspect.signature(function).return_annotation
+    given = vars(inspect.getmodule(function)).get(result)
+    entries = re.search(
+        r"\nReturns\n-+\n(.*?)(\n\n\S|\Z)", inspect.getdoc(function), re.S
+    )
+    names = re.findall(r"^(\w+) : ", entries[1], re.M) if entries else []
+    assert not str(result).startswith("tuple")
+    if len(names) > 1 or hasattr(given, "_fields"):
+        assert given._fields == tuple(names)
+        assert given.__doc__
 
 
 @pytest.mark.parametrize("package", PACKAGES)

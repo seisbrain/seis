@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import math
 import numbers
+from typing import NamedTuple
 
 import numpy as np
 
@@ -15,11 +16,20 @@ from seis.citations import cite
 from seis.core._params import compiled_names
 
 
+class LocalSlopes(NamedTuple):
+    """What `local_slopes()` finds, patches for a patch and else spools."""
+
+    #: The slope at each sample (s/m).
+    slopes: Patch | Spool
+    #: How well the records agree along it.
+    semblance: Patch | Spool
+
+
 @cite("neidell1971")
 @compiled_names(min_slope="slope_min", max_slope="slope_max")
 def local_slopes(
     waveforms, slope_min: float, slope_max: float, *, samples: bool = False, **dim
-) -> tuple[Patch, Patch] | tuple[Spool, Spool]:
+) -> LocalSlopes:
     r"""
     Find the slope of the arrivals at each sample of a dense array, such as a
     DAS recording.
@@ -122,20 +132,22 @@ def local_slopes(
     import seis.waveform as wf
 
     patch = seis.spool("das.h5")[0].pass_filter(time=(1.0, 4.0))
-    slopes, semblance = wf.local_slopes(patch, -1e-3, 1e-3, distance=160.0, time=0.3)
-    sure = slopes.data[semblance.data > 0.5]  # (s/m)
+    found = wf.local_slopes(patch, -1e-3, 1e-3, distance=160.0, time=0.3)
+    sure = found.slopes.data[found.semblance.data > 0.5]  # (s/m)
     ```
     """
     options = (slope_min, slope_max, samples, dim)
     if isinstance(waveforms, Patch):
         return _of_patch(waveforms, *options)
     found = [_of_patch(patch, *options) for patch in spool(waveforms)]
-    return Spool([slopes for slopes, _ in found]), Spool([s for _, s in found])
+    return LocalSlopes(
+        Spool([one.slopes for one in found]), Spool([one.semblance for one in found])
+    )
 
 
 def _of_patch(
     patch: Patch, slope_min: float, slope_max: float, samples: bool, dim: dict
-) -> tuple[Patch, Patch]:
+) -> LocalSlopes:
     """`local_slopes()` of one patch."""
     others = [name for name in patch.dims if name != "time"]
     if len(others) != 1 or patch.ndim != 2:
@@ -173,7 +185,7 @@ def _of_patch(
         _of(patch, found[name] if by_channel else found[name].T, units)
         for name, units in (("slope", "s/m"), ("semblance", None))
     )
-    return slope, semblance
+    return LocalSlopes(slope, semblance)
 
 
 def _of(patch: Patch, data: np.ndarray, units: str | None) -> Patch:

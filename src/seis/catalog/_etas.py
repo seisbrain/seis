@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from hashlib import blake2b
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -38,6 +39,15 @@ def _corners(region) -> list[list[float]]:
     return corners.tolist()
 
 
+class EtasFit(NamedTuple):
+    """What `fit_etas()` finds."""
+
+    #: A row for each parameter of the model.
+    parameters: pd.DataFrame
+    #: A row for each event used: background or triggered.
+    events: pd.DataFrame
+
+
 @cite("ogata1998", "zhuang2002", "mizrahi2021")
 @compiled_names(start="time_min", end="time_max")
 def fit_etas(
@@ -48,7 +58,7 @@ def fit_etas(
     time_min=None,
     time_max=None,
     magnitude_bin: float = 0.1,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
+) -> EtasFit:
     r"""
     Fit the ETAS model to a catalog: background events, and the aftershocks
     that every event can have, aftershocks too (Ogata, 1998).
@@ -121,9 +131,9 @@ def fit_etas(
         "tau": 1e8, "d": 1e6, "gamma": 1.2, "q": 1.7, "b_value": 1.0,
         "reference_magnitude": 2.95,
     }  # fmt: skip
-    events, _ = catalog.simulate_etas(model, region, "2010-01-01", "2020-01-01")
-    parameters, events = catalog.fit_etas(events, 3.0, region)
-    print(parameters.round(3))
+    made = catalog.simulate_etas(model, region, "2010-01-01", "2020-01-01")
+    fit = catalog.fit_etas(made.events, 3.0, region)
+    print(fit.parameters.round(3))
     ```
 
     More in the [guide](../user-guide/catalog.qmd#etas).
@@ -164,7 +174,7 @@ def fit_etas(
             "expected_aftershocks": found["expected_aftershocks"],
         }
     )
-    return parameters, events
+    return EtasFit(parameters, events)
 
 
 def _judge(value: dict[str, float], duration: float) -> None:
@@ -185,6 +195,15 @@ def _judge(value: dict[str, float], duration: float) -> None:
         )
 
 
+class EtasCatalog(NamedTuple):
+    """What `simulate_etas()` makes."""
+
+    #: The events.
+    events: T.EventTables
+    #: A row for each event: the one that triggered it.
+    parents: pd.DataFrame
+
+
 @cite("ogata1998", "zhuang2002", "mizrahi2021")
 @compiled_names(start="time_min", end="time_max", max_magnitude="magnitude_max")
 def simulate_etas(
@@ -196,7 +215,7 @@ def simulate_etas(
     catalog=None,
     magnitude_max: float = np.inf,
     seed: int = 0,
-) -> tuple[T.EventTables, pd.DataFrame]:
+) -> EtasCatalog:
     """
     A random catalog of the ETAS model, on its own or as the continuation of
     another: a forecast.
@@ -245,8 +264,8 @@ def simulate_etas(
         "tau": 1e8, "d": 1e6, "gamma": 1.2, "q": 1.7, "b_value": 1.0,
         "reference_magnitude": 2.95,
     }  # fmt: skip
-    events, parents = catalog.simulate_etas(model, region, "2020-01-01", "2021-01-01")
-    print(len(parents), parents["is_background"].sum())
+    made = catalog.simulate_etas(model, region, "2020-01-01", "2021-01-01")
+    print(len(made.parents), made.parents["is_background"].sum())
     ```
 
     More in the [guide](../user-guide/catalog.qmd#etas-forecasts).
@@ -291,4 +310,5 @@ def simulate_etas(
         }
     )
     kept = parents[inside].reset_index(drop=True)
-    return T.to_tables({"events": events[inside].reset_index(drop=True)}), kept
+    tables = T.to_tables({"events": events[inside].reset_index(drop=True)})
+    return EtasCatalog(tables, kept)

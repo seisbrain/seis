@@ -6,6 +6,7 @@ A plane through the events around each event of a catalog (the Rust crate
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -207,6 +208,15 @@ def event_planes(
     return _with_level(table, params)
 
 
+class FaultPlanes(NamedTuple):
+    """What `fault_planes()` finds."""
+
+    #: A row for each plane.
+    planes: pd.DataFrame
+    #: A row for each event: which plane it is on.
+    members: pd.DataFrame
+
+
 @cite("sawaki2025", "campello2013", "hennig2007", "ouillon2008")
 @takes_settings(FAULT_PLANES)
 def fault_planes(
@@ -220,7 +230,7 @@ def fault_planes(
     horizontal_uncertainty: float | None = None,
     depth_uncertainty: float | None = None,
     settings: Mapping | None = None,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
+) -> FaultPlanes:
     """
     The planes that the events lie on, and the events of each: the active
     faults, with their size (Sawaki and others, 2025).
@@ -296,8 +306,8 @@ def fault_planes(
             "depth_uncertainty": 10.0,
         }
     )
-    planes, members = catalog.fault_planes(events)
-    print(planes["n_events"].tolist())  # [200, 200]
+    found = catalog.fault_planes(events)
+    print(found.planes["n_events"].tolist())  # [200, 200]
     ```
 
     More in the [guide](../user-guide/catalog.qmd#faults).
@@ -317,7 +327,7 @@ def fault_planes(
         {"event_id": events, **{k: result.pop(k) for k in ("plane_id", "membership")}}
     )
     planes = pd.DataFrame({"plane_id": np.arange(len(result["strike"])), **result})
-    return _with_level(planes, params), members
+    return FaultPlanes(_with_level(planes, params), members)
 
 
 @cite("vavrycuk2014")
@@ -337,7 +347,7 @@ def compare_planes(planes: pd.DataFrame, catalog, *, stress=None) -> pd.DataFram
         event without one is named in a warning. Without ``stress`` one event at
         least must have both.
     stress : dict or pandas.Series, optional
-        The first result of `seis.source.satsi.stress_tensor()`, or a row of that
+        The ``stress`` of `seis.source.satsi.stress_tensor()`, or a row of that
         of `seis.source.satsi.stress_field()`. Only the tensor is read.
 
     Returns

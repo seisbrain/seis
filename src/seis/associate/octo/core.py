@@ -9,6 +9,7 @@ import pandas as pd
 
 from seis._seis import octo as _octo
 from seis.associate._picks import (
+    layers_or_velocities,
     new_associations,
     prepare,
     relative_inputs,
@@ -31,7 +32,7 @@ from seis.core._params import (
     compiled_names,
     takes_settings,
 )
-from seis.core.earth import LayeredModel, ModelLike, model_for
+from seis.core.earth import LayeredModel, ModelLike
 from seis.core.geo import wrap_longitude
 from seis.core.stations import (
     POSITION_TOLERANCE,
@@ -63,8 +64,10 @@ _MODEL_SETTINGS = (
 def associate(
     picks: pd.DataFrame,
     stations: StationsLike,
-    velocity_model: ModelLike | StationTables,
+    velocity_model: ModelLike | StationTables | None = None,
     *,
+    velocity_p: float | None = None,
+    velocity_s: float | None = None,
     margin: float = 20_000.0,
     depth_min: float = 0.0,
     depth_max: float = 40_000.0,
@@ -89,9 +92,11 @@ def associate(
     stations : path, Inventory or pandas.DataFrame
         A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
-    velocity_model : LayeredModel, pandas.DataFrame, str or PathLike
+    velocity_model : LayeredModel, pandas.DataFrame, str or PathLike, optional
         The layers, with ``vs``: a model, a table or the path of a file. To search
         above stations, the tables of `station_tables()`.
+    velocity_p, velocity_s : float, optional
+        The P and S velocity (m/s) of the whole earth, in place of a ``velocity_model``.
     margin : float, default 20000.0
         How far (m) outside the network events are searched: beyond the
         westernmost, easternmost, southernmost and northernmost station.
@@ -168,6 +173,8 @@ def associate(
         picks,
         stations,
         velocity_model,
+        velocity_p,
+        velocity_s,
         margin=margin,
         depth_range=(depth_min, depth_max),
         settings=settings,
@@ -182,6 +189,8 @@ def run(
     picks,
     stations,
     velocity_model,
+    velocity_p,
+    velocity_s,
     *,
     margin,
     depth_range,
@@ -190,11 +199,15 @@ def run(
 ) -> T.EventTables:
     """`associate()`; ``options`` go to the binding as they are."""
     unused, given = (), ""
-    if isinstance(velocity_model, StationTables):
+    if isinstance(velocity_model, StationTables) and velocity_p is velocity_s is None:
         unused = ("delta", "location_cutoff_distance")
         given = "station tables"
     else:
-        velocity_model = model_for("Octo", velocity_model)
+        velocity_model = layers_or_velocities(
+            "Octo", velocity_model, velocity_p, velocity_s
+        )
+        if isinstance(velocity_model, tuple):
+            unused, given = ("delta",), "constant velocities"
     settings = check_settings(settings, SETTINGS, unused, given)
     if not settings.get("exponential_edt"):
         unused, given = ("edt_pick_std",), "exponential_edt False"
@@ -220,10 +233,12 @@ def run(
         _check_covered(velocity_model, *depth_range, reach)
         _check_receivers(velocity_model, places["key"], depth)
         model = velocity_model.model(places["key"], **travel)
-    else:
+    elif isinstance(velocity_model, LayeredModel):
         deepest = depth_range[1] + 2 * margin
         model = _table_model(velocity_model, reach, deepest, delta, travel)
         _check_search_top(model.datum, depth_range[0], depth)
+    else:
+        model = TravelTimeModel.homogeneous(*velocity_model, **travel)
     if time_before is None:
         time_before = _time_before(model, x, y, depth, xlim, ylim, depth_range)
         time_before += travel["tolerance"]

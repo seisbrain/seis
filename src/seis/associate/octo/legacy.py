@@ -26,8 +26,10 @@ from seis.core.stations import StationsLike
 def associate(
     picks: pd.DataFrame,
     stations: StationsLike,
-    velocity_model: ModelLike | StationTables,
+    velocity_model: ModelLike | StationTables | None = None,
     *,
+    velocity_p: float | None = None,
+    velocity_s: float | None = None,
     margin: float = 20_000.0,
     depth_min: float = 0.0,
     depth_max: float = 40_000.0,
@@ -46,8 +48,10 @@ def associate(
         A pick table; all parameters are those of `seis.associate.octo.associate()`.
     stations : path, Inventory or pandas.DataFrame
         The stations.
-    velocity_model : LayeredModel, pandas.DataFrame, str or PathLike
+    velocity_model : LayeredModel, pandas.DataFrame, str or PathLike, optional
         The velocity model.
+    velocity_p, velocity_s : float, optional
+        Its velocities (m/s), in place of it.
     margin, depth_min, depth_max : float, default 20000.0, 0.0 and 40000.0
         Where events are searched (m).
     min_picks, min_p_picks, min_s_picks : int, default 8, 3 and 0
@@ -66,6 +70,8 @@ def associate(
         picks,
         stations,
         velocity_model,
+        velocity_p,
+        velocity_s,
         margin=margin,
         depth_range=(depth_min, depth_max),
         settings=settings,

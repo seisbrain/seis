@@ -24,8 +24,10 @@ from seis.core.stations import StationsLike
 def associate(
     picks: pd.DataFrame,
     stations: StationsLike,
-    velocity_model: ModelLike,
+    velocity_model: ModelLike | None = None,
     *,
+    velocity_p: float | None = None,
+    velocity_s: float | None = None,
     search_radius: float,
     horizontal_spacing: float | None = None,
     depth_max: float = 40_000.0,
@@ -46,8 +48,10 @@ def associate(
         A pick table; all parameters are those of `seis.associate.real.associate()`.
     stations : path, Inventory or pandas.DataFrame
         The stations.
-    velocity_model : LayeredModel, pandas.DataFrame, str or PathLike
+    velocity_model : LayeredModel, pandas.DataFrame, str or PathLike, optional
         The velocity model.
+    velocity_p, velocity_s : float, optional
+        Its velocities (m/s), in place of it.
     search_radius : float
         How far (m) around the first station the event is searched.
     horizontal_spacing : float, optional
@@ -73,6 +77,8 @@ def associate(
         picks,
         stations,
         velocity_model,
+        velocity_p,
+        velocity_s,
         settings=settings,
         search_radius=search_radius,
         horizontal_spacing=horizontal_spacing,

@@ -94,7 +94,8 @@ def run_seis(case, inputs, threads):
     real.associate(
         picks,
         inventory,
-        LayeredModel(depth_min=0, vp=VP, vs=VS),
+        velocity_p=VP,
+        velocity_s=VS,
         search_radius=RADIUS * M_PER_DEGREE,
         horizontal_spacing=SPACING * M_PER_DEGREE,
         depth_max=DEPTH * 1000.0,

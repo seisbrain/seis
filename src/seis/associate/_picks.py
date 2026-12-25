@@ -14,6 +14,7 @@ from seis.core import _warn
 from seis.core import tables as T
 from seis.core._checks import code_text
 from seis.core._keys import keys
+from seis.core.earth import LayeredModel, model_for
 from seis.core.geo import azimuthal_gaps, gps2dist_azimuth, metres_to_degrees
 from seis.core.select import (
     NSLC,
@@ -85,6 +86,23 @@ def warn_depth_edges(
         )
     if ends:
         _warn.warn(SearchEdgeWarning, ". ".join(ends))
+
+
+def layers_or_velocities(
+    program: str, velocity_model, velocity_p, velocity_s
+) -> LayeredModel | tuple[float, float]:
+    """The layers that a user gave to a ``program``, or the P and S velocity (m/s)
+    given in place of them, checked as those of a layer."""
+    if (
+        len({velocity_model is None, velocity_p is not None, velocity_s is not None})
+        > 1
+    ):
+        raise ValueError("give either a velocity_model or velocity_p and velocity_s")
+    if velocity_model is not None:
+        return model_for(program, velocity_model)
+    one = model_for(program, LayeredModel(depth_min=0, vp=velocity_p, vs=velocity_s))
+    material = one.at(depth=0.0)
+    return material["vp"], material["vs"]
 
 
 def relative_inputs(

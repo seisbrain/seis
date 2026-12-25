@@ -9,6 +9,7 @@ import pandas as pd
 
 from seis._seis import real as _real
 from seis.associate._picks import (
+    layers_or_velocities,
     new_associations,
     prepare,
     relative_inputs,
@@ -25,7 +26,7 @@ from seis.core._params import (
     compiled_names,
     takes_settings,
 )
-from seis.core.earth import LayeredModel, ModelLike, model_for
+from seis.core.earth import LayeredModel, ModelLike
 from seis.core.stations import StationsLike, receiver_elevation
 from seis.taup import travel_time_table
 from seis.warnings import PickSkippedWarning
@@ -204,8 +205,10 @@ def _weights(picks: pd.DataFrame, use: np.ndarray) -> np.ndarray:
 def associate(
     picks: pd.DataFrame,
     stations: StationsLike,
-    velocity_model: ModelLike,
+    velocity_model: ModelLike | None = None,
     *,
+    velocity_p: float | None = None,
+    velocity_s: float | None = None,
     search_radius: float,
     horizontal_spacing: float | None = None,
     depth_max: float = 40_000.0,
@@ -235,8 +238,10 @@ def associate(
     stations : path, Inventory or pandas.DataFrame
         A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
-    velocity_model : LayeredModel, pandas.DataFrame, str or PathLike
+    velocity_model : LayeredModel, pandas.DataFrame, str or PathLike, optional
         The layers, with ``vs``: a model, a table or the path of a file.
+    velocity_p, velocity_s : float, optional
+        The P and S velocity (m/s) of the whole earth, in place of a ``velocity_model``.
     search_radius : float
         How far (m) around the station of the first P pick the event is
         searched: about the distance between stations, such as 40000 for a
@@ -326,6 +331,8 @@ def associate(
         picks,
         stations,
         velocity_model,
+        velocity_p,
+        velocity_s,
         settings=settings,
         search_radius=search_radius,
         horizontal_spacing=horizontal_spacing,
@@ -343,6 +350,8 @@ def run(
     picks,
     stations,
     velocity_model,
+    velocity_p,
+    velocity_s,
     *,
     settings,
     depth_max,
@@ -369,14 +378,16 @@ def run(
     wide = params["search_radius"] / 5 > _WIDEST_SPACING
     if params["horizontal_spacing"] is None and wide and not legacy_real:
         params["horizontal_spacing"] = _WIDEST_SPACING
-    layers = model_for("REAL", velocity_model).to_frame()
-    # Depths are from sea level, so what the model has above it is left out: REAL
-    # moves the stations there itself.
-    layers = layers[layers["depth_min"].shift(-1, fill_value=np.inf) > 0]
-    layers = layers.assign(depth_min=layers["depth_min"].clip(lower=0.0))
-    speeds = layers[["vp", "vs"]].drop_duplicates()
-    one = len(speeds) == 1
-    model = tuple(speeds.iloc[0]) if one else LayeredModel(**layers)
+    model = layers_or_velocities("REAL", velocity_model, velocity_p, velocity_s)
+    if isinstance(model, LayeredModel):
+        # Depths are from sea level, so what the model has above it is left out:
+        # REAL moves the stations there itself.
+        layers = model.to_frame()
+        layers = layers[layers["depth_min"].shift(-1, fill_value=np.inf) > 0]
+        layers = layers.assign(depth_min=layers["depth_min"].clip(lower=0.0))
+        speeds = layers[["vp", "vs"]].drop_duplicates()
+        one = len(speeds) == 1
+        model = tuple(speeds.iloc[0]) if one else LayeredModel(**layers)
     prepared = prepare(picks, stations)
     picks, use, places = prepared.picks, prepared.use, prepared.stations
     if not len(places):

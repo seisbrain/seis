@@ -10,12 +10,6 @@ A bundled set of compiled, interoperable seismology software with a convenient p
 pip install "seis>=0.0.1"
 ```
 
-<!-- Pre-release note: remove at the v0.0.1 release. -->
-::: {.callout-note}
-Before the first release, install from GitHub: `pip install git+https://github.com/seisbrain/seis` (needs a Rust toolchain, [rustup](https://rustup.rs)).
-:::
-<!-- End of pre-release note. -->
-
 ## Programs
 
 ::: {.gd-cta-grid .seis-programs}

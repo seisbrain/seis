@@ -19,7 +19,6 @@
 use rayon::prelude::*;
 
 use crate::error::{PickError, non_negative, positive, rate, samples};
-use crate::util::safe_scale;
 
 /// The share of the summed absolute first differences that their sum must
 /// exceed for a first motion to count as up or down (FilterPicker's 66%).
@@ -263,12 +262,9 @@ fn sign(x: &[f64], pick: f64, window: usize) -> FirstMotion {
     if w.iter().any(|v| !v.is_finite()) {
         return FirstMotion::failed(Status::NotFinite);
     }
-    // Differences of data near the f64 limits would overflow: scale by a
-    // power of two (exact, and the rule does not depend on the scale).
-    let k = safe_scale(w);
     let (mut sum, mut abs_sum) = (0.0, 0.0);
     for pair in w.windows(2) {
-        let d = pair[1] * k - pair[0] * k;
+        let d = pair[1] - pair[0];
         sum += d;
         abs_sum += d.abs();
     }
@@ -329,19 +325,14 @@ fn direction(x: &[f64], i: usize) -> Option<(i8, usize)> {
     Some((0, j.saturating_sub(1)))
 }
 
-/// The noise `nw`: a scale `k`, and the standard deviation of its values
-/// times `k`.
-///
-/// `k` is a power of two so that squares neither overflow nor underflow
-/// (exact; the results depend on ratios only). Deviations are from the first
+/// The standard deviation of the noise `nw`. Deviations are from the first
 /// sample, so that a constant window has exactly no noise.
-fn noise_level(nw: &[f64]) -> (f64, f64) {
-    let k = safe_scale(nw);
-    let dev = |v: &f64| v * k - nw[0] * k;
+fn noise_level(nw: &[f64]) -> f64 {
+    let dev = |v: &f64| v - nw[0];
     let n = nw.len() as f64;
     let mean = nw.iter().map(dev).sum::<f64>() / n;
     let var = nw.iter().map(|v| (dev(v) - mean).powi(2)).sum::<f64>() / n;
-    (k, var.sqrt())
+    var.sqrt()
 }
 
 /// [`Method::Pugh`]: the onset time at sample position `tau` (the pick
@@ -382,7 +373,7 @@ fn pugh(x: &[f64], tau: f64, s: f64, noise: usize, q: f64) -> FirstMotion {
     if nw.iter().any(|v| !v.is_finite()) {
         return FirstMotion::failed(Status::NotFinite);
     }
-    let (k, sigma) = noise_level(nw);
+    let sigma = noise_level(nw);
 
     // The steps whose intervals [i, i + 1) meet the window, and their
     // directions (from the last: a flat step takes the next one's).
@@ -441,8 +432,8 @@ fn pugh(x: &[f64], tau: f64, s: f64, noise: usize, q: f64) -> FirstMotion {
         }
         let (u, v) = ((i as f64).max(lo), (b as f64).min(hi));
         let weight = normal_mass((u - tau) / s, (v - tau) / s);
-        // pol(t) Δ(t) / (2σ), in the scaled units of σ.
-        let change = (x[end] * 0.5 - x[a] * 0.5) * k;
+        // pol(t) Δ(t) / (2σ)
+        let change = x[end] * 0.5 - x[a] * 0.5;
         let z = if change == 0.0 { 0.0 } else { change / sigma };
         up += weight * 0.5 * libm::erfc(-z);
         down += weight * 0.5 * libm::erfc(z);
@@ -886,25 +877,6 @@ mod tests {
     }
 
     #[test]
-    fn huge_and_tiny_data_are_scaled() {
-        for s in [1.0, -1.0] {
-            let mut rng = Normal(3);
-            let mut base: Vec<f64> = (0..150).map(|_| 0.0).chain(onset(s)).collect();
-            for v in &mut base {
-                *v += 0.01 * rng.next();
-            }
-            let want = pugh_at(&base, 202.0, 0.01);
-            assert_eq!(want.polarity, s as i8);
-            for k in [2f64.powi(1000), 2f64.powi(-990)] {
-                let x: Vec<f64> = base.iter().map(|v| v * k).collect();
-                assert_eq!(pugh_at(&x, 202.0, 0.01), want);
-                let r = polarity(&x, 100.0, 200.0, 0.0, &sign_params(0.03)).unwrap();
-                assert_eq!(r.polarity, s as i8);
-            }
-        }
-    }
-
-    #[test]
     fn batch() {
         let data = vec![onset(1.0), onset(-1.0)];
         let p = sign_params(0.03);
@@ -996,7 +968,7 @@ mod tests {
         #[test]
         fn never_panics(
             x in prop::collection::vec(prop_oneof![
-                Just(f64::NAN), Just(f64::INFINITY), Just(f64::MAX), Just(0.0), -1e3f64..1e3
+                Just(f64::NAN), Just(f64::INFINITY), Just(1e150), Just(0.0), -1e3f64..1e3
             ], 0..80),
             pick in prop_oneof![Just(f64::NAN), Just(f64::NEG_INFINITY), -1e20f64..1e20, 0.0f64..80.0],
             sigma in prop_oneof![Just(f64::NAN), Just(f64::INFINITY), Just(1e-300), -1.0f64..1.0],

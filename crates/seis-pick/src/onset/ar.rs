@@ -291,7 +291,7 @@ fn scale(traces: &mut [&mut Vec<f64>], legacy: bool) {
             }
         }
     } else {
-        let k = unit_scale(&[max]);
+        let k = unit_scale(max);
         for t in traces.iter_mut() {
             t.iter_mut().for_each(|v| *v *= k);
         }

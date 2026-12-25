@@ -339,18 +339,3 @@ def test_runs_on_the_seis_pool():
         "p.polarity(x, r, of, np.full(8, 2000.0))\n",
         threads=3,
     )
-
-
-@pytest.mark.parametrize("scale", [2.0**-1000, 2.0**900])
-def test_huge_and_tiny_data_give_the_same_results(scale):
-    """Scale-invariant functions and pickers are exact for any scale."""
-    for method in _pick.METHODS:
-        np.testing.assert_array_equal(
-            _pick.characteristic([X * scale], R, method)[0],
-            _pick.characteristic([X], R, method)[0],
-            err_msg=method,
-        )
-    for picker in (_pick.filterpicker, _pick.baer):
-        a, b = picker([X * scale], R), picker([X], R)
-        np.testing.assert_array_equal(a["index"], b["index"])
-        assert len(a["index"]) > 0

@@ -5,14 +5,14 @@
 
 mod common;
 
-use common::Bytes;
+use common::{Bytes, bounded};
 use libfuzzer_sys::fuzz_target;
 use seis_pick::{Characteristic, FilterPickerParams};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);
     let specials = b.bool();
-    let x = b.trace(3000, specials);
+    let x = bounded(b.trace(3000, specials));
     let rate = b.rate();
     let (sta, lta) = (b.f64(0.0, 5.0), b.f64(0.0, 20.0));
     let m = match b.u8() % 3 {

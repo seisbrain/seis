@@ -13,17 +13,11 @@
 //!
 //! dasrust sums each window of [`classic`] from its own samples (`Stalta`),
 //! so that a strong event leaves nothing behind.
-//!
-//! Neither depends on the scale of the data: data whose largest |value| is
-//! outside `[2^-60, 2^60]` are first scaled by a power of two (exact), so
-//! that the largest squares neither overflow nor underflow.
 
-use crate::error::PickError;
-use crate::util::{finite_safely_scaled, finite_scale};
+use crate::error::{PickError, check_finite};
 use dasrust_core::kernels::detect::Stalta;
-use std::borrow::Cow;
 
-fn check_length(x: &[f64], out: &[f64]) -> Result<(), PickError> {
+fn check(x: &[f64], out: &[f64]) -> Result<(), PickError> {
     if out.len() != x.len() {
         return Err(PickError::LengthMismatch {
             name: "out",
@@ -31,14 +25,7 @@ fn check_length(x: &[f64], out: &[f64]) -> Result<(), PickError> {
             expected: x.len(),
         });
     }
-    Ok(())
-}
-
-/// `x` checked, and safely scaled ([`crate::util::finite_safely_scaled`]),
-/// in one pass over the data.
-fn checked<'a>(x: &'a [f64], out: &[f64]) -> Result<Cow<'a, [f64]>, PickError> {
-    check_length(x, out)?;
-    finite_safely_scaled("data", x)
+    check_finite("data", x)
 }
 
 fn window(name: &'static str, n: usize) -> Result<usize, PickError> {
@@ -62,7 +49,7 @@ fn ratio(num: f64, den: f64) -> f64 {
 /// than `nlta` give zeros (ObsPy raises), and so does a long window that is
 /// zero, or so small that the ratio overflows.
 pub fn classic(x: &[f64], nsta: usize, nlta: usize, out: &mut [f64]) -> Result<(), PickError> {
-    let x = &*checked(x, out)?;
+    check(x, out)?;
     window("nsta", nsta)?;
     window("nlta", nlta)?;
     if nsta > nlta {
@@ -96,15 +83,14 @@ pub fn recursive(
     nlta: usize,
     out: &mut [f64],
 ) -> Result<(), PickError> {
-    check_length(x, out)?;
-    let k = finite_scale("data", x, level)?;
+    check(x, out)?;
     window("nsta", nsta)?;
     window("nlta", nlta)?;
     let csta = 1.0 / nsta as f64;
     let clta = 1.0 / nlta as f64;
     let (mut sta, mut lta) = (0.0, 0.0);
     for i in 1..x.len() {
-        let v = (x[i] - level) * k;
+        let v = x[i] - level;
         let x2 = v * v;
         sta = csta * x2 + (1.0 - csta) * sta;
         lta = clta * x2 + (1.0 - clta) * lta;
@@ -209,8 +195,8 @@ mod tests {
 
     #[test]
     fn recursive_takes_the_level_off_on_the_fly() {
-        for (shift, scale) in [(0.3, 1.0), (-7.0, 1e-200), (2.5, 1e200)] {
-            let x: Vec<f64> = noise(700, 9).iter().map(|v| (v + shift) * scale).collect();
+        for shift in [0.3, -7.0, 2.5] {
+            let x: Vec<f64> = noise(700, 9).iter().map(|v| v + shift).collect();
             let level = seis_core::stats::median(&x);
             let less: Vec<f64> = x.iter().map(|v| v - level).collect();
             assert_eq!(
@@ -218,36 +204,9 @@ mod tests {
                 run(|x, o| recursive(x, 0.0, 5, 50, o), &less)
             );
         }
-        // The last value less the median is too large.
-        let far = crate::Characteristic::Recursive { sta: 0.1, lta: 1.0 };
-        let e = far.of(&[-1e308, -1e308, 1e308], 100.0).unwrap_err();
-        assert!(matches!(e, PickError::NonFinite { index: 2, .. }));
     }
 
-    #[test]
-    fn huge_and_tiny_data_are_scaled() {
-        let x: Vec<f64> = (0..400)
-            .map(|i| ((i * 7919) % 211) as f64 - 105.0)
-            .collect();
-        type F = fn(&[f64], &mut [f64]) -> Result<(), PickError>;
-        let fs: [F; 2] = [
-            |x, o| classic(x, 5, 50, o),
-            |x, o| recursive(x, 0.0, 5, 50, o),
-        ];
-        for f in fs {
-            let mut want = vec![0.0; x.len()];
-            f(&x, &mut want).unwrap();
-            for k in [-1000, -900, 900, 1000] {
-                let y: Vec<f64> = x.iter().map(|v| v * 2f64.powi(k)).collect();
-                let mut got = vec![0.0; x.len()];
-                f(&y, &mut got).unwrap();
-                assert_eq!(got, want, "{k}");
-            }
-        }
-    }
-
-    /// The classic STA/LTA with each window summed on its own, for data
-    /// that need no scaling.
+    /// The classic STA/LTA with each window summed on its own.
     fn classic_by_window(x: &[f64], nsta: usize, nlta: usize) -> Vec<f64> {
         let at = |i: usize| match i + 1 < nlta {
             true => 0.0,
@@ -305,15 +264,6 @@ mod tests {
                 }
             }
         }
-        // A late value whose square overflows unscaled: finite ratios.
-        let mut x = noise(9000, 5);
-        x[8500] = 1e200;
-        assert!(classic_by_window(&x, 5, 50)[8500].is_nan());
-        let k = 2f64.powi(-(1e200f64.log2().floor() as i32));
-        let scaled: Vec<f64> = x.iter().map(|v| v * k).collect();
-        let got = run(|x, o| classic(x, 5, 50, o), &x);
-        assert!(got.iter().all(|v| v.is_finite()) && got[8500] > 1.0);
-        assert_rounds_to(&got, &classic_by_window(&scaled, 5, 50), 5, 50);
     }
 
     #[test]

@@ -661,10 +661,10 @@ class TestTwoInstruments:
 
 
 def test_errors_name_the_channel(synthetic):
-    """Two records that follow each other, in other data types."""
+    """Two records that follow each other, at two rates."""
     st = recording(80)
     one, two = st[2].slice(endtime=T0 + 39.99), st[2].slice(T0 + 40)
-    two.data = two.data.astype("f8")
+    two.stats.sampling_rate = 50.0
     for find in (model_pick, model_characteristic):
         with pytest.raises(ValueError, match=r"XX\.A\.\.HHE"):
             find(
@@ -706,11 +706,11 @@ def test_channels_without_a_component(synthetic, data):
 def test_what_is_left_out_touches_nothing(synthetic, data):
     """Two channels without a code that could not be joined."""
     tr = data[0]
-    header = {"network": "XX", "station": "S000", "sampling_rate": 100.0}
+    header = {"network": "XX", "station": "S000"}
     st = obspy.Stream([tr])
-    for start, dtype in ((0.0, "f4"), (tr.stats.npts / 100, "f8")):
-        header["starttime"] = tr.stats.starttime + start
-        st += obspy.Trace(tr.data.astype(dtype), header)
+    for start, rate in ((0.0, 100.0), (tr.stats.npts / 100, 50.0)):
+        header |= {"starttime": tr.stats.starttime + start, "sampling_rate": rate}
+        st += obspy.Trace(tr.data, header)
     want = model_characteristic(data[0], "phasenet", weights="synthetic")
     for given in (st, seis.spool(st)):
         with pytest.warns(MissingWaveformWarning, match="2 channel"):

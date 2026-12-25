@@ -137,7 +137,6 @@ def _prepared(entry: dict, options: dict, waveforms) -> tuple[dict, _lanes.Lanes
     given = {
         "sampling_rate": rates,
         "start": lanes.start,
-        "dtype": lanes.dtype,
         **{f"trace_{name}": code.tolist() for name, code in lanes.codes().items()},
         **{name: entry[name] for name in needs},
         "model_sampling_rate": rate,
@@ -501,7 +500,7 @@ def _probabilities(waveforms, model, weights, settings) -> Spool:
     if not len(lanes):
         return Spool([])
     net = W._network(model, weights)
-    out = _ml.annotate(net, lanes.data, calib=np.ones(len(lanes)), **given)
+    out = _ml.annotate(net, lanes.data, **given)
     _warn_input(out)
     outputs = [f"{_NAMES[model]}_{entry['labels'][i]}" for i in out["label"]]
     starts, rates = out["start"].tolist(), out["sampling_rate"].tolist()

@@ -224,13 +224,6 @@ class Lanes:
         return out
 
     @property
-    def dtype(self) -> np.ndarray:
-        """The number of numpy's type that the samples of each lane have."""
-        patches, of = np.unique(self.patch, return_inverse=True)
-        numbers = [self._spool[p].dtype.num for p in patches.tolist()]
-        return np.array(numbers, dtype=np.int64)[of]
-
-    @property
     def data(self) -> np.ndarray | list[np.ndarray]:
         """
         The samples as the bindings take them, C-contiguous float64: one

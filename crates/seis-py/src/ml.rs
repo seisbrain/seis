@@ -5,9 +5,9 @@
 //! CPU); only seis's templates run, never a graph from elsewhere.
 //! ``annotate`` runs SeisBench's annotate pipeline on
 //! traces (a sequence of 1-D float64 arrays, borrowed without a copy when
-//! contiguous, with per-trace ``sampling_rate``, ``start`` in ns, ids,
-//! numpy dtype numbers and calibration) and returns the annotation traces
-//! as columns, their data a list of float32 arrays moved into numpy.
+//! contiguous, with per-trace ``sampling_rate``, ``start`` in ns and ids)
+//! and returns the annotation traces as columns, their data a list of
+//! float32 arrays moved into numpy.
 //! ``classify`` triggers on annotation traces; ``predict`` runs the
 //! normalisation and the network on windows. Work runs without the GIL on
 //! seis's pool; results do not depend on the number of threads. Invalid
@@ -335,7 +335,7 @@ fn model(
 #[pyfunction]
 #[pyo3(signature = (
     network, traces, sampling_rate, start, trace_network, trace_station, trace_location,
-    trace_channel, dtype, calib, *, component_order, in_samples, model_sampling_rate, norm,
+    trace_channel, *, component_order, in_samples, model_sampling_rate, norm,
     norm_axes, taper, filter, overlap, blinding, stacking, strict, flexible_horizontal_components,
     zerophase_resample, batch_size, _debug_input_addresses=false
 ))]
@@ -350,8 +350,6 @@ fn annotate<'py>(
     trace_station: &Bound<'py, PyAny>,
     trace_location: &Bound<'py, PyAny>,
     trace_channel: &Bound<'py, PyAny>,
-    dtype: &Bound<'py, PyAny>,
-    calib: &Bound<'py, PyAny>,
     component_order: String,
     in_samples: i64,
     model_sampling_rate: f64,
@@ -394,23 +392,12 @@ fn annotate<'py>(
     let data = t.data(&mut a, "traces")?;
     let rates = t.rates(&mut a)?;
     let starts = array_arg::<i64, Ix1>(start, "start")?;
-    let dtypes = array_arg::<i64, Ix1>(dtype, "dtype")?;
-    let calibs = array_arg::<f64, Ix1>(calib, "calib")?;
-    let (starts, dtypes, calibs) = (
-        a.view(&starts, "start")?,
-        a.view(&dtypes, "dtype")?,
-        a.view(&calibs, "calib")?,
-    );
-    for (name, len) in [
-        ("start", starts.len()),
-        ("dtype", dtypes.len()),
-        ("calib", calibs.len()),
-    ] {
-        if len != n {
-            return Err(value_error(format!(
-                "{name} has {len} values but there are {n} traces"
-            )));
-        }
+    let starts = a.view(&starts, "start")?;
+    if starts.len() != n {
+        return Err(value_error(format!(
+            "start has {} values but there are {n} traces",
+            starts.len()
+        )));
     }
     let cols = id_columns(
         &mut a,
@@ -432,8 +419,6 @@ fn annotate<'py>(
                 start: starts[i],
                 sampling_rate: rates[i],
                 data: Cow::Borrowed(d.as_ref()),
-                dtype: i32::try_from(dtypes[i]).map_err(|_| not_a_type(i))?,
-                calib: calibs[i],
             });
         }
         let out = seis_ml::annotate(input, &ids, &spec, &params, net).map_err(|e| e.to_string())?;
@@ -458,35 +443,27 @@ fn annotate<'py>(
     Ok(d)
 }
 
-fn not_a_type(i: usize) -> String {
-    format!("dtype[{i}] is not a numpy type number")
-}
-
-/// Where traces lie, their types and their ids, from the columns of [`pick`].
+/// Where traces lie, and their ids, from the columns of [`pick`].
 fn lying(
     py: Python<'_>,
     sampling_rate: &Bound<'_, PyAny>,
     start: &Bound<'_, PyAny>,
     npts: &Bound<'_, PyAny>,
     [network, station, location, channel]: [&Bound<'_, PyAny>; 4],
-    dtype: &Bound<'_, PyAny>,
-) -> PyResult<(Vec<Span>, Vec<i32>, Vec<TraceId>)> {
+) -> PyResult<(Vec<Span>, Vec<TraceId>)> {
     let rates = array_arg::<f64, Ix1>(sampling_rate, "sampling_rate")?;
     let starts = array_arg::<i64, Ix1>(start, "start")?;
     let npts = array_arg::<i64, Ix1>(npts, "npts")?;
-    let dtypes = array_arg::<i64, Ix1>(dtype, "dtype")?;
-    let (rates, starts, npts, dtypes) = (
+    let (rates, starts, npts) = (
         view(&rates, "sampling_rate")?,
         view(&starts, "start")?,
         view(&npts, "npts")?,
-        view(&dtypes, "dtype")?,
     );
     let n = same_len(
         &[
             ("sampling_rate", rates.len()),
             ("start", starts.len()),
             ("npts", npts.len()),
-            ("dtype", dtypes.len()),
         ],
         MAX_ROWS,
     )?;
@@ -512,10 +489,7 @@ fn lying(
             })
         })
         .collect::<PyResult<Vec<Span>>>()?;
-    let dtypes = (dtypes.iter().enumerate())
-        .map(|(i, &d)| i32::try_from(d).map_err(|_| value_error(not_a_type(i))))
-        .collect::<PyResult<Vec<i32>>>()?;
-    Ok((spans, dtypes, ids))
+    Ok((spans, ids))
 }
 
 /// The picks and detections of `rules`, a list of ``(label, threshold, kind)``
@@ -523,15 +497,14 @@ fn lying(
 /// traces whose samples are read as they are needed, about `longest` at a
 /// time: ``read(trace, first, count, again)`` gets three int64 arrays and one
 /// of booleans, whether more of the trace is read soon, and returns the float64
-/// array of ``count[i]`` samples from ``first[i]`` on of each ``trace[i]``
-/// (``dtype`` is that of the stored ones). A dict of
+/// array of ``count[i]`` samples from ``first[i]`` on of each ``trace[i]``. A dict of
 /// ``network``, ``station``, ``location`` and ``instrument`` (pyarrow strings,
 /// as of [`annotate`]), ``rule`` (index), ``start``, ``end``, ``peak`` (ns) and ``peak_value``, in no
 /// order, and what [`annotate`] notes.
 #[pyfunction]
 #[pyo3(signature = (
     network, read, sampling_rate, start, npts, trace_network, trace_station, trace_location,
-    trace_channel, dtype, *, rules, longest, component_order, in_samples, model_sampling_rate, norm,
+    trace_channel, *, rules, longest, component_order, in_samples, model_sampling_rate, norm,
     norm_axes, taper, filter, overlap, blinding, stacking, strict, flexible_horizontal_components,
     zerophase_resample, batch_size
 ))]
@@ -547,7 +520,6 @@ fn pick<'py>(
     trace_station: &Bound<'py, PyAny>,
     trace_location: &Bound<'py, PyAny>,
     trace_channel: &Bound<'py, PyAny>,
-    dtype: &Bound<'py, PyAny>,
     rules: Vec<(i64, f64, String)>,
     longest: i64,
     component_order: String,
@@ -588,10 +560,10 @@ fn pick<'py>(
     let rules = class_rules(rules)?;
     let longest = count("longest", longest)?;
     let codes = [trace_network, trace_station, trace_location, trace_channel];
-    let (spans, dtypes, ids) = lying(py, sampling_rate, start, npts, codes, dtype)?;
+    let (spans, ids) = lying(py, sampling_rate, start, npts, codes)?;
     let net = &network.0;
     let mut picker = detach(py, || {
-        Picker::new(spans, &dtypes, &ids, &spec, &params, &rules, net, longest)
+        Picker::new(spans, &ids, &spec, &params, &rules, net, longest)
     })?
     .map_err(value_error)?;
     while let Some(wanted) = detach(py, || picker.next())?.map_err(value_error)? {

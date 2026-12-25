@@ -69,8 +69,6 @@ def stream(n=6000, rate=100.0, seed=1, start=T0):
         trace_station=pa.array(["A"] * 3, pa.large_string()),
         trace_location=pa.array([""] * 3, pa.large_string()),
         trace_channel=pa.array(["HHZ", "HHN", "HHE"], pa.large_string()),
-        dtype=np.full(3, 12, dtype=np.int64),
-        calib=np.ones(3),
     )
 
 
@@ -176,11 +174,10 @@ def test_a_record_within_another_of_short_samples(order, longest):
             trace_station=["A"] * n,
             trace_location=[""] * n,
             trace_channel=["HHZ"] * n,
-            dtype=np.full(n, 12, dtype=np.int64),
         )
         spec = {**SPEC, "model_sampling_rate": 4e6}
         data = [traces[k] for k in which]
-        out = _ml.annotate(NET, data, calib=np.ones(n), **columns, **spec)
+        out = _ml.annotate(NET, data, **columns, **spec)
         found = _ml.pick(
             NET,
             lambda k, a, m, _: [
@@ -215,7 +212,7 @@ def test_inputs_are_not_copied():
     seen = out["_input_addresses"]
     for i, x in enumerate(args["traces"]):
         assert seen[f"traces[{i}]"] == _data_address(x)
-    for key in ("sampling_rate", "start", "dtype", "calib"):
+    for key in ("sampling_rate", "start"):
         assert seen[key] == _data_address(args[key]), key
     assert "trace_channel[0].data" in seen
     assert "_input_addresses" not in annotate()
@@ -250,9 +247,6 @@ def test_strided_traces_are_copied_and_give_the_same_annotations():
         (dict(filter=(45.0, 1.0, 2, True)), "filter"),
         (dict(model_sampling_rate=0.0), "sampling_rate"),
         (dict(start=np.zeros(2, dtype=np.int64)), "start has 2"),
-        (dict(dtype=np.zeros(2, dtype=np.int64)), "dtype has 2"),
-        (dict(dtype=np.full(3, 2**40)), "type number"),
-        (dict(calib=np.ones(4)), "calib has 4"),
         (dict(sampling_rate=np.ones(2)), "sampling_rate has 2"),
         (dict(trace_station=["A", "A"]), "trace_station has 2"),
         (dict(trace_station=["A", None, "A"]), "missing"),
@@ -301,7 +295,6 @@ def pick(read=None, **changes):
     """`_ml.pick()` of `stream()`, with the arguments of the reads."""
     args = {**stream(n=20_000), **SPEC, "longest": 30_000, **changes}
     data = args.pop("traces")
-    del args["calib"]
     asked = []
 
     def plain(trace, first, count, again):
@@ -348,7 +341,6 @@ def test_pick_checks_what_is_read():
         (dict(rules=[(0, 0.2, "peak")]), "kind"),
         (dict(rules=[(-1, 0.2, "pick")]), "label"),
         (dict(npts=np.array([1, 2])), "npts"),
-        (dict(dtype=np.full(3, 2**40)), "type number"),
         (dict(npts=np.array([1, -2, 3])), r"npts\[1\]"),
         (dict(trace_station=["A", "A"]), "trace_station has 2"),
         (dict(sampling_rate=np.array([100.0, 0.0, 100.0])), "sampling rate"),
@@ -414,8 +406,6 @@ def test_fuzz_annotate(traces, norm, strict, seed):
         trace_station=["A"] * n,
         trace_location=[""] * n,
         trace_channel=[t[0] for t in traces],
-        dtype=np.full(n, 12, dtype=np.int64),
-        calib=np.ones(n),
     )
     spec = {**SPEC, "norm": norm, "strict": strict}
     try:

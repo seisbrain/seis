@@ -58,7 +58,7 @@ struct Case {
     params: Option<AnnotateParams>,
     notes: HashMap<String, bool>,
     ids: Vec<TraceId>,
-    traces: Vec<(usize, i64, f64, i32, f64, Vec<f64>)>,
+    traces: Vec<(usize, i64, f64, Vec<f64>)>,
     annotations: Vec<(String, usize, i64, f64, Vec<f32>)>,
     rules: Vec<Rule>,
     picks: Vec<String>,
@@ -142,12 +142,11 @@ fn parse() -> Vec<Case> {
                     c.ids.push(id);
                     c.ids.len() - 1
                 });
+                // (columns 6 and 7: the data type and the calibration factor)
                 c.traces.push((
                     k,
                     f[4].parse().unwrap(),
                     f[5].parse().unwrap(),
-                    f[6].parse().unwrap(),
-                    f[7].parse().unwrap(),
                     f[8..].iter().map(|v| v.parse().unwrap()).collect(),
                 ));
             }
@@ -182,13 +181,11 @@ fn parse() -> Vec<Case> {
 fn traces(c: &Case) -> Vec<Trace<'_>> {
     c.traces
         .iter()
-        .map(|(id, start, sr, dtype, calib, data)| Trace {
+        .map(|(id, start, sr, data)| Trace {
             id: *id,
             start: *start,
             sampling_rate: *sr,
             data: Cow::Borrowed(data),
-            dtype: *dtype,
-            calib: *calib,
         })
         .collect()
 }
@@ -392,22 +389,12 @@ fn pieces_match_too() {
             classes: c.classes,
         };
         let spans: Vec<_> = traces(&c).iter().map(Trace::span).collect();
-        let dtypes: Vec<i32> = c.traces.iter().map(|t| t.3).collect();
         for longest in [1, 3 * spec.in_samples, usize::MAX] {
-            let mut picker = Picker::new(
-                spans.clone(),
-                &dtypes,
-                &c.ids,
-                spec,
-                params,
-                &c.rules,
-                &net,
-                longest,
-            )
-            .unwrap();
+            let mut picker =
+                Picker::new(spans.clone(), &c.ids, spec, params, &c.rules, &net, longest).unwrap();
             while let Some(reads) = picker.next().unwrap() {
                 let samples = (reads.iter())
-                    .map(|r| Cow::Borrowed(&c.traces[r.trace].5[r.first..r.first + r.count]))
+                    .map(|r| Cow::Borrowed(&c.traces[r.trace].3[r.first..r.first + r.count]))
                     .collect();
                 picker.give(samples).unwrap();
             }

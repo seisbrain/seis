@@ -570,7 +570,6 @@ pub(crate) fn run(
 mod tests {
     use super::*;
     use crate::group::{Sliced, stretch};
-    use crate::stream::FLOAT64;
     use std::borrow::Cow;
 
     #[test]
@@ -704,8 +703,6 @@ mod tests {
             start: 0,
             sampling_rate: 1.0,
             data: Cow::Borrowed(data),
-            dtype: FLOAT64,
-            calib: 1.0,
         }
     }
 

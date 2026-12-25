@@ -38,7 +38,7 @@ use crate::group::{self, Part, Span, Stretch};
 use crate::network::Network;
 use crate::resample;
 use crate::spec::{AnnotateParams, ModelSpec};
-use crate::stream::{self, FLOAT64, MISALIGNMENT, Notes, Trace, TraceId};
+use crate::stream::{self, MISALIGNMENT, Notes, Trace, TraceId};
 
 /// Samples of a trace: `count` from `first` on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,15 +77,13 @@ fn margin(spec: &ModelSpec, rate: f64) -> f64 {
 #[derive(Debug, Clone)]
 struct Record {
     span: Span,
-    /// [`Trace::dtype`].
-    dtype: i32,
     /// The sample at which each trace takes over, and its samples from there
     /// on.
     members: Vec<(usize, Read)>,
 }
 
 impl Record {
-    fn new(trace: usize, span: Span, dtype: i32) -> Self {
+    fn new(trace: usize, span: Span) -> Self {
         let all = Read {
             trace,
             first: 0,
@@ -93,7 +91,6 @@ impl Record {
         };
         Self {
             span,
-            dtype,
             members: vec![(0, all)],
         }
     }
@@ -118,10 +115,7 @@ impl Record {
     /// equal samples (``Trace.__add__``).
     fn add(&mut self, next: &Self, ids: &[TraceId]) -> Result<()> {
         if self.span.sampling_rate != next.span.sampling_rate {
-            return Err(stream::unlike(&ids[self.span.id], "sampling rate"));
-        }
-        if self.dtype != next.dtype {
-            return Err(stream::unlike(&ids[self.span.id], "data type"));
+            return Err(stream::unlike(&ids[self.span.id]));
         }
         let Some(at) = stream::takes_over(&self.span, &next.span)? else {
             return Ok(());
@@ -240,18 +234,6 @@ fn records(channels: Vec<Channel>) -> Vec<Record> {
     channels.into_iter().flat_map(of).collect()
 }
 
-/// Checks that each trace has a type.
-fn check_types(traces: &[Span], dtypes: &[i32]) -> Result<()> {
-    if dtypes.len() == traces.len() {
-        return Ok(());
-    }
-    Err(MlError::input(format!(
-        "{} data types for {} traces",
-        dtypes.len(),
-        traces.len()
-    )))
-}
-
 /// What a piece needs of a record.
 #[derive(Debug)]
 struct Block {
@@ -329,20 +311,15 @@ impl Long {
             })
             .collect();
         let mut resampled = Vec::with_capacity(records.len());
-        for (k, (Record { span, dtype, .. }, _)) in records.iter().enumerate() {
+        for (k, (Record { span, .. }, _)) in records.iter().enumerate() {
             let rate = span.sampling_rate;
             notes.one_sample |= resample::check(span.npts, rate, target)?;
-            let as_stored = rate == target && spec.filter.is_none();
             let span = Span {
                 npts: resample::samples(span.npts, rate, target),
                 sampling_rate: target,
                 ..*span
             };
-            resampled.push(Record::new(
-                k,
-                span,
-                if as_stored { *dtype } else { FLOAT64 },
-            ));
+            resampled.push(Record::new(k, span));
         }
         // [`stream::sanitize`]. Records that share samples here were at odds
         // before, so they are taken to be so still.
@@ -528,7 +505,6 @@ enum Stage {
 /// needed (see the module).
 pub struct Picker<'a> {
     traces: Vec<Span>,
-    dtypes: &'a [i32],
     ids: &'a [TraceId],
     spec: &'a ModelSpec,
     params: &'a AnnotateParams,
@@ -544,12 +520,10 @@ pub struct Picker<'a> {
 }
 
 impl<'a> Picker<'a> {
-    /// Of `traces` (their ids indexing `ids`) with samples stored as `dtypes`
-    /// ([`Trace::dtype`]), reading about `longest` samples at a time.
-    #[allow(clippy::too_many_arguments)]
+    /// Of `traces` (their ids indexing `ids`), reading about `longest` samples
+    /// at a time.
     pub fn new(
         traces: Vec<Span>,
-        dtypes: &'a [i32],
         ids: &'a [TraceId],
         spec: &'a ModelSpec,
         params: &'a AnnotateParams,
@@ -560,7 +534,6 @@ impl<'a> Picker<'a> {
         annotate::check_model(spec, params, net)?;
         annotate::check_traces(&traces, ids)?;
         classify::check_rules(rules)?;
-        check_types(&traces, dtypes)?;
         let mut waiting = VecDeque::new();
         let mut together = Vec::new();
         let mut samples = 0_usize;
@@ -591,7 +564,6 @@ impl<'a> Picker<'a> {
                 ..Notes::default()
             },
             traces,
-            dtypes,
             ids,
             spec,
             params,
@@ -615,7 +587,7 @@ impl<'a> Picker<'a> {
                         return Ok(None);
                     };
                     self.stage = Some(if long {
-                        let of = |i: usize| Record::new(i, self.traces[i], self.dtypes[i]);
+                        let of = |i: usize| Record::new(i, self.traces[i]);
                         let traces = traces.into_iter().map(of).collect();
                         Stage::Records(channels(traces, self.ids)?)
                     } else {
@@ -747,8 +719,6 @@ impl<'a> Picker<'a> {
                 start: self.traces[i].start,
                 sampling_rate: self.traces[i].sampling_rate,
                 data,
-                dtype: self.dtypes[i],
-                calib: 1.0,
             })
             .collect();
         let out = annotate(input, self.ids, self.spec, self.params, self.net)?;
@@ -805,8 +775,6 @@ impl Long {
                 start: r.span.start,
                 sampling_rate: r.span.sampling_rate,
                 data: join(samples.by_ref().take(reads)),
-                dtype: r.dtype,
-                calib: 1.0,
             }
         };
         let load = std::mem::take(&mut self.load);
@@ -968,10 +936,10 @@ mod tests {
         },
     ];
 
-    /// A trace: its id, first sample on a grid of 10 ms, rate, samples, type.
-    type Given = (usize, i64, f64, Vec<f64>, i32);
+    /// A trace: its id, first sample on a grid of 10 ms, rate, samples.
+    type Given = (usize, i64, f64, Vec<f64>);
 
-    fn span((id, start, rate, data, _): &Given) -> Span {
+    fn span((id, start, rate, data): &Given) -> Span {
         Span {
             id: *id,
             start: START + start * 10_000_000,
@@ -989,29 +957,26 @@ mod tests {
         params: &AnnotateParams,
         longest: usize,
     ) -> Result<(Vec<Found>, Notes, Vec<usize>)> {
-        let traces: Vec<_> = (given.iter())
-            .map(|g| (span(g), g.4, g.3.as_slice()))
-            .collect();
+        let traces: Vec<_> = (given.iter()).map(|g| (span(g), g.3.as_slice())).collect();
         run(&ids(), &traces, spec, params, &RULES, longest)
     }
 
     /// [`find`] of traces anywhere, with any rules.
     fn run(
         ids: &[TraceId],
-        traces: &[(Span, i32, &[f64])],
+        traces: &[(Span, &[f64])],
         spec: &ModelSpec,
         params: &AnnotateParams,
         rules: &[Rule],
         longest: usize,
     ) -> Result<(Vec<Found>, Notes, Vec<usize>)> {
         let spans = traces.iter().map(|t| t.0).collect();
-        let dtypes: Vec<i32> = traces.iter().map(|t| t.1).collect();
-        let mut picker = Picker::new(spans, &dtypes, ids, spec, params, rules, &Fake, longest)?;
+        let mut picker = Picker::new(spans, ids, spec, params, rules, &Fake, longest)?;
         let mut sizes = Vec::new();
         while let Some(reads) = picker.next()? {
             sizes.push(reads.iter().map(|r| r.count).sum());
             let samples = (reads.iter())
-                .map(|r| Cow::Borrowed(&traces[r.trace].2[r.first..r.first + r.count]))
+                .map(|r| Cow::Borrowed(&traces[r.trace].1[r.first..r.first + r.count]))
                 .collect();
             picker.give(samples)?;
         }
@@ -1048,12 +1013,12 @@ mod tests {
     #[test]
     fn pieces_give_what_the_whole_gives() {
         let given = vec![
-            (0, 0, RATE, noise(1, 9000), 12),
-            (1, 250, RATE, noise(2, 3000), 12),
+            (0, 0, RATE, noise(1, 9000)),
+            (1, 250, RATE, noise(2, 3000)),
             // a gap inside a piece, and one that ends near a seam
-            (1, 3260, RATE, noise(3, 990), 12),
-            (1, 4300, RATE, noise(4, 4700), 12),
-            (2, 17, RATE, noise(5, 800), 12),
+            (1, 3260, RATE, noise(3, 990)),
+            (1, 4300, RATE, noise(4, 4700)),
+            (2, 17, RATE, noise(5, 800)),
         ];
         for strict in [false, true] {
             for overlap in [0, 10, 33] {
@@ -1077,7 +1042,7 @@ mod tests {
     #[test]
     fn records_that_follow_or_repeat_each_other_are_one() {
         let x = noise(7, 6000);
-        let cut = |a: usize, b: usize| (0, a as i64, RATE, x[a..b].to_vec(), 12);
+        let cut = |a: usize, b: usize| (0, a as i64, RATE, x[a..b].to_vec());
         let (spec, params) = (spec(None), params(false, 10));
         let (want, _, sizes) = find(&[cut(0, 6000)], &spec, &params, 900).unwrap();
         // Day files that follow each other, share their last sample, or
@@ -1108,24 +1073,18 @@ mod tests {
 
     #[test]
     fn unlike_records_fail_as_in_the_whole() {
+        // Another rate: not one record, and no grid to share.
         let x = noise(8, 4000);
-        let given = |dtype| {
+        let given = |rate| {
             [
-                (0, 0, RATE, x[..2000].to_vec(), 12),
-                (0, 2000, RATE, x[2000..].to_vec(), dtype),
+                (0, 0, RATE, x[..2000].to_vec()),
+                (0, 2000, rate, x[2000..].to_vec()),
             ]
         };
         let (spec, params) = (spec(None), params(false, 10));
-        assert!(find(&given(12), &spec, &params, 500).is_ok());
+        assert!(find(&given(RATE), &spec, &params, 500).is_ok());
         for longest in [500, LONG] {
-            let e = find(&given(5), &spec, &params, longest).unwrap_err();
-            assert!(e.to_string().contains("differ in data type"), "{e}");
-        }
-        // Another rate: not one record, and no grid to share.
-        let mut mixed = given(12);
-        mixed[1].2 = 50.0;
-        for longest in [500, LONG] {
-            let e = find(&mixed, &spec, &params, longest).unwrap_err();
+            let e = find(&given(50.0), &spec, &params, longest).unwrap_err();
             assert!(e.to_string().contains("differ in sampling rate"), "{e}");
         }
     }
@@ -1133,7 +1092,7 @@ mod tests {
     /// What [`run`] gives in pieces, which is what the whole gives.
     #[track_caller]
     fn same(
-        traces: &[(Span, i32, &[f64])],
+        traces: &[(Span, &[f64])],
         (spec, params, rules): (&ModelSpec, &AnnotateParams, &[Rule]),
         longest: usize,
     ) -> Result<(Vec<Found>, Notes, Vec<usize>)> {
@@ -1160,7 +1119,7 @@ mod tests {
             let of = (&spec, &params, RULES.as_slice());
             let mut x = noise(36, 9010);
             let lost = |x: &[f64]| {
-                let traces = [(at(0, 0, RATE, 9010), 12, x)];
+                let traces = [(at(0, 0, RATE, 9010), x)];
                 same(&traces, of, 500).unwrap().1.nan_samples
             };
             assert!(lost(&x).is_empty());
@@ -1190,8 +1149,8 @@ mod tests {
         for early in [0, 99_000, 100_000, 100_100, 2_000_000] {
             let start = 79_920_000_000 - early;
             let traces = [
-                (at(0, 0, RATE, 8000), 12, &x[..8000]),
-                (at(0, start, RATE, 8008), 12, &x[7992..]),
+                (at(0, 0, RATE, 8000), &x[..8000]),
+                (at(0, start, RATE, 8008), &x[7992..]),
             ];
             let (found, notes, _) = same(&traces, (&spec, &params, &RULES), 900).unwrap();
             let odds = !notes.mismatching_records.is_empty();
@@ -1208,8 +1167,8 @@ mod tests {
         // One sample at 200 Hz is missing between them.
         let x = noise(22, 16_002);
         let traces = [
-            (at(0, 0, 200.0, 8001), 12, &x[..8001]),
-            (at(0, 40_010_000_000, 200.0, 8000), 12, &x[8002..]),
+            (at(0, 0, 200.0, 8001), &x[..8001]),
+            (at(0, 40_010_000_000, 200.0, 8000), &x[8002..]),
         ];
         let (spec, params) = (spec(None), params(false, 10));
         let of = (&spec, &params, RULES.as_slice());
@@ -1231,7 +1190,7 @@ mod tests {
             kind: classify::Kind::Pick,
         });
         let (spec, params) = (spec(None), params(false, 10));
-        let traces = [(at(0, 0, RATE, 9000), 12, x.as_slice())];
+        let traces = [(at(0, 0, RATE, 9000), x.as_slice())];
         let (found, ..) = same(&traces, (&spec, &params, &rules), 500).unwrap();
         assert_eq!(found.len(), 1);
         // (but for the blinding)
@@ -1243,8 +1202,7 @@ mod tests {
         // Two thousand million windows, none of them written down.
         let spans = vec![at(0, 0, RATE, 2_000_000_000)];
         let (ids, spec, params) = (ids(), spec(None), params(false, WINDOW - 1));
-        let mut picker =
-            Picker::new(spans, &[12], &ids, &spec, &params, &RULES, &Fake, 1000).unwrap();
+        let mut picker = Picker::new(spans, &ids, &spec, &params, &RULES, &Fake, 1000).unwrap();
         for k in 0..3 {
             let reads = picker.next().unwrap().unwrap().to_vec();
             assert_eq!(reads, picker.next().unwrap().unwrap());
@@ -1263,29 +1221,22 @@ mod tests {
     #[test]
     fn what_is_not_annotated_is_checked_too() {
         let x = noise(24, 250_000);
-        let z = (at(0, 0, RATE, 8000), 5, &x[..8000]);
+        let z = (at(0, 0, RATE, 8000), &x[..8000]);
         let (plain, band) = (spec(None), spec(Some(BAND)));
-        let check = |other: (Span, i32, &[f64]), spec: &ModelSpec, strict: bool| {
-            same(&[z, other], (spec, &params(strict, 10), &RULES), 3000)
+        let check = |other: (Span, &[f64]), spec: &ModelSpec| {
+            same(&[z, other], (spec, &params(false, 10), &RULES), 3000)
         };
-        // Equal samples of another type within the first, or after it.
         let error = |r: Result<_>| r.map(|_: (Vec<Found>, Notes, Vec<usize>)| ()).unwrap_err();
-        let inside = (at(0, NS, RATE, 400), 11, &x[100..500]);
-        let after = (at(0, 80 * NS, RATE, 400), 11, &x[..400]);
-        for (other, strict) in [(inside, false), (after, true)] {
-            let e = error(check(other, &plain, strict)).to_string();
-            assert!(e.contains("data type"), "{e}");
-        }
         // Too slow for the filter, or nearly, in a record shorter than a window.
-        let e = error(check((at(1, 200 * NS, 1.0, 30), 5, &x[..30]), &band, false));
+        let e = error(check((at(1, 200 * NS, 1.0, 30), &x[..30]), &band));
         assert!(e.to_string().starts_with("trace 1: "), "{e}");
-        let slow = (at(1, 200 * NS, 40.0, 12), 5, &x[..12]);
+        let slow = (at(1, 200 * NS, 40.0, 12), &x[..12]);
         let got = run(&ids(), &[z, slow], &band, &params(false, 10), &RULES, 3000).unwrap();
         assert!(got.1.became_highpass);
-        let one = check((at(1, 0, 125.0, 1), 5, &x[..1]), &plain, false).unwrap();
+        let one = check((at(1, 0, 125.0, 1), &x[..1]), &plain).unwrap();
         assert!(one.1.one_sample);
         // Too long once it is resampled.
-        let long = [(at(0, 0, 0.01, 250_000), 5, x.as_slice())];
+        let long = [(at(0, 0, 0.01, 250_000), x.as_slice())];
         let e = error(same(&long, (&plain, &params(true, 10), &RULES), 3000));
         assert!(e.to_string().contains("as many"), "{e}");
     }
@@ -1301,7 +1252,7 @@ mod tests {
                 ..ids()[0].clone()
             })
             .collect();
-        let traces: Vec<_> = (0..12).map(|k| (at(k, 0, RATE, 4000), 12, &*x)).collect();
+        let traces: Vec<_> = (0..12).map(|k| (at(k, 0, RATE, 4000), &*x)).collect();
         let (spec, params) = (spec(None), params(false, 10));
         let (want, ..) = run(&ids, &traces, &spec, &params, &RULES, LONG).unwrap();
         let (got, _, sizes) = run(&ids, &traces, &spec, &params, &RULES, 3000).unwrap();
@@ -1311,9 +1262,9 @@ mod tests {
     }
 
     /// The samples of `x` from `first` to `end`, where they are.
-    fn on(x: &[f64], id: usize, first: usize, end: usize) -> (Span, i32, &[f64]) {
+    fn on(x: &[f64], id: usize, first: usize, end: usize) -> (Span, &[f64]) {
         let start = first as i64 * NS / 100;
-        (at(id, start, RATE, end - first), 12, &x[first..end])
+        (at(id, start, RATE, end - first), &x[first..end])
     }
 
     #[test]
@@ -1361,14 +1312,13 @@ mod tests {
             .collect();
         let spans = traces.iter().map(|t| t.0).collect();
         let (ids, spec, params) = (ids(), spec(None), params(false, 10));
-        let mut picker =
-            Picker::new(spans, &[12; 5], &ids, &spec, &params, &RULES, &Fake, 1500).unwrap();
+        let mut picker = Picker::new(spans, &ids, &spec, &params, &RULES, &Fake, 1500).unwrap();
         let mut seen: Vec<(Vec<usize>, Vec<bool>)> = Vec::new();
         while let Some(reads) = picker.next().unwrap() {
             let reads = reads.to_vec();
             seen.push((reads.iter().map(|r| r.trace).collect(), picker.again()));
             let samples = (reads.iter())
-                .map(|r| Cow::Borrowed(&traces[r.trace].2[r.first..r.first + r.count]))
+                .map(|r| Cow::Borrowed(&traces[r.trace].1[r.first..r.first + r.count]))
                 .collect();
             picker.give(samples).unwrap();
         }
@@ -1386,9 +1336,9 @@ mod tests {
         ids[0].channel = "HH1".into();
         let x = noise(26, 5000);
         let traces = [
-            (at(0, 0, RATE, 4000), 12, &x[..4000]),
-            (at(0, NS, RATE, 4000), 12, &x[..4000]),
-            (at(1, 0, RATE, 4000), 12, &x[1000..]),
+            (at(0, 0, RATE, 4000), &x[..4000]),
+            (at(0, NS, RATE, 4000), &x[..4000]),
+            (at(1, 0, RATE, 4000), &x[1000..]),
         ];
         let (spec, params) = (spec(None), params(false, 10));
         for longest in [900, LONG] {
@@ -1403,7 +1353,7 @@ mod tests {
     fn up_to_the_last_time() {
         let x = noise(27, 8000);
         let last = i64::MAX - 79_993_000_000 - START;
-        let traces = [0, 1].map(|id| (at(id, last, RATE, 8000), 12, x.as_slice()));
+        let traces = [0, 1].map(|id| (at(id, last, RATE, 8000), x.as_slice()));
         let (spec, params) = (spec(None), params(false, 10));
         let found = same(&traces, (&spec, &params, &RULES), 900).unwrap().0;
         assert!(found.len() > 10);
@@ -1449,7 +1399,7 @@ mod tests {
             (40.96, 256 * 234, None, 1e-4, 0),
             (99.98, 4999 * 12, None, 1e-4, 0),
         ] {
-            let given = [(0, 0, rate, noise(9, n), 12)];
+            let given = [(0, 0, rate, noise(9, n))];
             let (spec, params) = (spec(filter), params(false, 10));
             let (want, notes, _) = find(&given, &spec, &params, LONG).unwrap();
             let (got, n, sizes) = find(&given, &spec, &params, 6_000).unwrap();
@@ -1477,7 +1427,7 @@ mod tests {
 
     #[test]
     fn a_nan_stays_in_its_pieces() {
-        let clean = vec![(0, 0, RATE, noise(11, 20_000), 12)];
+        let clean = vec![(0, 0, RATE, noise(11, 20_000))];
         let mut broken = clean.clone();
         broken[0].3[5_000] = f64::NAN;
         let params = params(false, 10);
@@ -1505,7 +1455,7 @@ mod tests {
         // 99.98 Hz, of which a whole number of samples is 50 s.
         let (spec, params) = (spec(None), params(false, 10));
         let found = |n| {
-            let given = [(0, 0, 99.98, noise(9, n), 12)];
+            let given = [(0, 0, 99.98, noise(9, n))];
             let mut found = find(&given, &spec, &params, 6_000).unwrap().0;
             found.retain(|f| f.end < START + 400 * NS);
             found
@@ -1519,8 +1469,8 @@ mod tests {
     fn rates_without_a_ratio() {
         // A record of a rate without one is read whole, once, and resampled whole.
         let given = [
-            (0, 0, 100.000_001_3, noise(1, 3000), 12),
-            (1, 0, RATE, noise(2, 3000), 12),
+            (0, 0, 100.000_001_3, noise(1, 3000)),
+            (1, 0, RATE, noise(2, 3000)),
         ];
         let (spec, params) = (spec(None), params(false, 10));
         let (got, _, sizes) = find(&given, &spec, &params, 500).unwrap();
@@ -1543,7 +1493,7 @@ mod tests {
                     t_offset: 0.0,
                 })
                 .enumerate()
-                .map(|(i, span)| Record::new(i, span, 12))
+                .map(|(i, span)| Record::new(i, span))
                 .collect();
             let of = |s: Stretch| ((s.start - START) / 1_000_000, s.samples);
             let (spec, params, ids) = (spec(None), params(strict, 10), ids());
@@ -1588,8 +1538,8 @@ mod tests {
     fn small_instruments_go_together() {
         let sizes = |rate, longest| {
             let given: Vec<Given> = (0..2)
-                .map(|k| (2 * k, 0, rate, noise(k as u64, 300), 12))
-                .chain([(3, 0, RATE, Vec::new(), 12)])
+                .map(|k| (2 * k, 0, rate, noise(k as u64, 300)))
+                .chain([(3, 0, RATE, Vec::new())])
                 .collect();
             let (spec, params) = (spec(None), params(false, 10));
             find(&given, &spec, &params, longest).unwrap().2
@@ -1605,7 +1555,7 @@ mod tests {
                 .2
                 .is_empty()
         );
-        let bad = [(9, 0, RATE, vec![0.0], 12)];
+        let bad = [(9, 0, RATE, vec![0.0])];
         assert!(find(&bad, &spec(None), &params(false, 10), 9).is_err());
     }
 
@@ -1628,11 +1578,11 @@ mod tests {
                     let a = start as usize;
                     let data = if same { base[id][a..a + n].to_vec() } else { noise(a as u64, n) };
                     let rate = [RATE, RATE, RATE, RATE, 200.0, 300.0][usize::from(rate)];
-                    (id, start, rate, data, 12)
+                    (id, start, rate, data)
                 })
                 .collect();
             let mut traces: Vec<_> = (given.iter())
-                .map(|g| (span(g), g.4, g.3.as_slice()))
+                .map(|g| (span(g), g.3.as_slice()))
                 .collect();
             // Most on the grid, others beside it, or next to it: that only at one
             // rate, the first of which says what is aligned (PORTING.md, 10).

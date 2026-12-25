@@ -382,15 +382,10 @@ def test_low_level_grid_functions():
     )
     assert model.shape == (2, 41, 21)
     np.testing.assert_allclose(model[0, 0, :3], 0.5 / 5.0)  # SLOW_LEN: spacing / v
-    vel = _nll.vel2grid(
-        LAYERS,
-        [2, 4, 21],
-        [0.0, 0.0, -1000.0],
-        [500.0] * 3,
-        wave="S",
-        grid_type="VELOCITY",
+    s_model = _nll.vel2grid(
+        LAYERS, [2, 4, 21], [0.0, 0.0, -1000.0], [500.0] * 3, wave="S"
     )
-    assert vel[0, 0, 0] == 2.9 and vel[0, 0, -1] == 3.4
+    assert s_model[0, 0, 0] == 0.5 / 2.9 and s_model[0, 0, -1] == 0.5 / 3.4
     res = _nll.grid2time(
         [model],
         [0, 0, -1000],
@@ -471,8 +466,6 @@ def test_low_level_grid_functions():
     ):
         with pytest.raises((ValueError, TypeError), match=match):
             _nll.model_grid(*bad)
-    with pytest.raises(ValueError, match="grid type"):
-        _nll.model_grid(np.full((2, 2, 2), 5.0), 1.0, grid_type="BANANA")
 
 
 def test_control_kwargs():
@@ -836,11 +829,10 @@ def velocity_arrays(draw):
 @given(
     velocity_arrays(),
     st.one_of(st.floats(0.01, 5.0), st.sampled_from(SPECIAL)),
-    st.sampled_from([None, "SLOW_LEN", "VELOCITY", "SLOWNESS", "SLOW2_METERS"]),
 )
-def test_fuzz_model_grid(velocity, spacing, grid_type):
+def test_fuzz_model_grid(velocity, spacing):
     """Any velocities, spacings, strides and float types: a model grid of
-    the same shape (``spacing / v`` for SLOW_LEN), or ValueError for a
+    the same shape (``spacing / v``), or ValueError for a
     velocity or spacing that is not finite and positive."""
     wide = velocity.astype(np.float64)
     ok = (
@@ -849,14 +841,13 @@ def test_fuzz_model_grid(velocity, spacing, grid_type):
         and bool(np.all(np.isfinite(wide) & (wide > 0)))
     )
     try:
-        out = _nll.model_grid(velocity, spacing, grid_type=grid_type)
+        out = _nll.model_grid(velocity, spacing)
     except ValueError:
         assert not ok
         return
     assert ok and out.shape == velocity.shape and out.dtype == np.float64
-    if grid_type in (None, "SLOW_LEN"):
-        # (in km and km/s, as Vel2Grid divides: to rounding of the m values)
-        np.testing.assert_allclose(out, spacing / wide, rtol=1e-15)
+    # (in km and km/s, as Vel2Grid divides: to rounding of the m values)
+    np.testing.assert_allclose(out, spacing / wide, rtol=1e-15)
 
 
 def test_model_grid_inputs_are_borrowed():

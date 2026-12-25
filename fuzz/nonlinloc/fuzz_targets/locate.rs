@@ -12,7 +12,7 @@ use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array1;
 use seis_nonlinloc::{
-    Events, GridGeometry, Layer, LocateConfig, Method, ModelGridType,
+    Events, GridGeometry, Layer, LocateConfig, Method,
     OctTreeParams, Picks, Search, Station, TimeGrid, TimeGridMode, TimeGridOptions, WaveType,
     grid2time, locate_events, vel2grid,
 };
@@ -44,7 +44,7 @@ fn grids() -> &'static Vec<TimeGrid> {
             .collect();
         let mut out = Vec::new();
         for (phase, wave) in [("P", WaveType::P), ("S", WaveType::S)] {
-            let m = vel2grid(&layers, &g, wave, ModelGridType::SlowLen).unwrap();
+            let m = vel2grid(&layers, &g, wave).unwrap();
             out.extend(
                 grid2time(m.view(), &g, phase, &stations, &opts)
                     .unwrap()

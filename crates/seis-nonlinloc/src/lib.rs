@@ -79,4 +79,4 @@ pub use seis_core::grid::interp;
 pub use seis_core::proj::Projection;
 /// The travel-time solvers (shared with `seis-octo`).
 pub use seis_eikonal::{Solver, fmm, plfd};
-pub use velocity::{Layer, ModelGridType, WaveType, vel2grid};
+pub use velocity::{Layer, WaveType, vel2grid};

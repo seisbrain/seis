@@ -7,7 +7,7 @@ use super::*;
 use crate::grid::GridValues;
 use crate::grid2time::{Station, TimeGrid, TimeGridOptions, grid2time};
 use crate::obs::{Arrival, Observations};
-use crate::velocity::{Layer, ModelGridType, WaveType, vel2grid};
+use crate::velocity::{Layer, WaveType, vel2grid};
 
 /// Homogeneous half-space grids (vp 6, vs 3.5) for 5 stations.
 fn make_grids(mode: TimeGridMode) -> Vec<TimeGrid> {
@@ -38,7 +38,7 @@ fn make_grids(mode: TimeGridMode) -> Vec<TimeGrid> {
     };
     let mut out = Vec::new();
     for (ph, w) in [("P", WaveType::P), ("S", WaveType::S)] {
-        let m = vel2grid(&layers, &geo, w, ModelGridType::SlowLen).unwrap();
+        let m = vel2grid(&layers, &geo, w).unwrap();
         for g in grid2time(m.view(), &geo, ph, &stas, &opts).unwrap() {
             out.push(g.unwrap());
         }

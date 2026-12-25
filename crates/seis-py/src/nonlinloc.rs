@@ -25,9 +25,9 @@ use seis_nonlinloc::grid::GridValues;
 use seis_nonlinloc::hyp::{HypEvent, PHASE_VALUES, parse_hyp as rs_parse_hyp};
 use seis_nonlinloc::locate::{MAX_ARRIVALS, MAX_EVENTS};
 use seis_nonlinloc::{
-    Arrival, Events, Gaussian2, GridGeometry, Layer, LocateConfig, Locations, Method,
-    ModelGridType, NllError, ObsOptions, OctTreeParams, PhaseIds, Picks, Projection, Search,
-    Station, StationDelay, TimeGridMode, TimeGridOptions, TravelTimeGrid, WaveType,
+    Arrival, Events, Gaussian2, GridGeometry, Layer, LocateConfig, Locations, Method, NllError,
+    ObsOptions, OctTreeParams, PhaseIds, Picks, Projection, Search, Station, StationDelay,
+    TimeGridMode, TimeGridOptions, TravelTimeGrid, WaveType,
 };
 use std::path::PathBuf;
 
@@ -54,10 +54,9 @@ const KG_M3_PER_G_CM3: f64 = 1000.0;
 /// Model grid of a 1D layered model (Vel2Grid). ``layers`` is ``(n, 7)``:
 /// top depth (m), vp, vp gradient, vs, vs gradient (m/s, 1/s), density
 /// (kg/m³), density gradient (kg/m³ per m); ``origin`` and ``spacing`` are m; ``wave`` is ``"P"``
-/// or ``"S"``; ``grid_type`` a NonLinLoc model grid type (``SLOW_LEN``, s,
-/// for Grid2Time), whose values are in NonLinLoc's units for the type.
+/// or ``"S"``. The values are NonLinLoc's ``SLOW_LEN`` (s), for Grid2Time.
 #[pyfunction]
-#[pyo3(signature = (layers, shape, origin, spacing, *, wave, grid_type=None))]
+#[pyo3(signature = (layers, shape, origin, spacing, *, wave))]
 fn vel2grid<'py>(
     py: Python<'py>,
     layers: PyReadonlyArray2<'py, f64>,
@@ -65,7 +64,6 @@ fn vel2grid<'py>(
     origin: Vec<f64>,
     spacing: Vec<f64>,
     wave: &str,
-    grid_type: Option<&str>,
 ) -> PyResult<Bound<'py, numpy::PyArray3<f64>>> {
     let l = view(&layers, "layers")?;
     if l.ncols() != 7 {
@@ -86,9 +84,8 @@ fn vel2grid<'py>(
         .collect();
     let g = geometry(shape3(shape)?, origin, spacing)?;
     let wave = WaveType::parse(wave).map_err(value_error)?;
-    let t = ModelGridType::parse(grid_type.unwrap_or("SLOW_LEN")).map_err(value_error)?;
     let m = py
-        .detach(|| seis_nonlinloc::vel2grid(&layers, &g, wave, t))
+        .detach(|| seis_nonlinloc::vel2grid(&layers, &g, wave))
         .map_err(value_error)?;
     Ok(m.into_pyarray(py))
 }
@@ -97,32 +94,28 @@ fn vel2grid<'py>(
 /// float64, shape ``(nx, ny, nz)``, any strides, borrowed) holds NonLinLoc's
 /// cell values (the velocity of the cell extending from each node in +x, +y
 /// and +z, as Vel2Grid writes them) on a grid of node ``spacing`` (m);
-/// each value is converted to ``grid_type`` as ``vel2grid`` converts its
-/// velocities (``SLOW_LEN``, the default, is ``spacing / velocity`` in s,
-/// the model Grid2Time reads; other types are in NonLinLoc's units).
+/// each value becomes ``SLOW_LEN``, ``spacing / velocity`` in s, the model
+/// Grid2Time reads.
 /// Returns a new float64 array.
 #[pyfunction]
-#[pyo3(signature = (velocity, spacing, *, grid_type=None, _debug_input_addresses=false))]
+#[pyo3(signature = (velocity, spacing, *, _debug_input_addresses=false))]
 fn model_grid<'py>(
     py: Python<'py>,
     velocity: &Bound<'py, PyAny>,
     spacing: f64,
-    grid_type: Option<&str>,
     _debug_input_addresses: bool,
 ) -> PyResult<Bound<'py, PyAny>> {
     let mut addresses = Addresses::new(_debug_input_addresses);
     let v = Grid3::extract("velocity", velocity)?;
     let values = v.values("velocity", &mut addresses)?;
-    let t = ModelGridType::parse(grid_type.unwrap_or("SLOW_LEN")).map_err(value_error)?;
     // checked and copied as they are (m/s), then each value converted in
-    // place from km/s and km
+    // place, in km/s and km as `vel2grid` does
     let m = py
         .detach(|| {
-            seis_nonlinloc::velocity::model_from_velocity(values, spacing, ModelGridType::Velocity)
-                .map(|mut a| {
-                    a.mapv_inplace(|v| t.from_velocity(km(v), km(spacing)));
-                    a
-                })
+            seis_nonlinloc::velocity::node_velocities(values, spacing).map(|mut a| {
+                a.mapv_inplace(|v| km(spacing) / km(v));
+                a
+            })
         })
         .map_err(value_error)?
         .into_pyarray(py)

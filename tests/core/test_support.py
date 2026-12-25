@@ -349,19 +349,10 @@ class TestRelative:
         np.testing.assert_allclose(got["dt"], [r[5] for r in expected], atol=1e-6)
         np.testing.assert_allclose(got["weight"], [r[6] for r in expected])
 
-    def test_numbers_and_distance(self, small_synthetic):
+    def test_numbers(self, small_synthetic):
         cat = small_synthetic.catalog
         numbers = relative.event_numbers(cat)
         assert list(numbers.values()) == list(range(1, len(cat.events) + 1))
-        coords = {
-            s.code: (s.latitude, s.longitude) for s in small_synthetic.inventory[0]
-        }
-        far = relative.max_station_distance(cat, coords)
-        assert 0 < far < 200000
-        empty = cat.copy()
-        for event in empty:
-            event.origins, event.preferred_origin_id = [], None
-        assert relative.max_station_distance(empty, coords) == 0.0
 
 
 class TestVelocity:

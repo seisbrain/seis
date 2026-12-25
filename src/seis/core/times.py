@@ -16,8 +16,7 @@ Seconds since 1970 still resolve only about 0.24 microseconds for
 present-day dates (the spacing of float64 near 1.7e9); differences
 formed in integer nanoseconds (`seconds_since()`) are exact to 1 ns
 up to about 104 days. Where a program needs more, `epoch_ns()`
-gives int64 nanoseconds and `epoch_split()` the whole seconds
-(int64) and the fraction (float64, exact to well below 1 ns).
+gives int64 nanoseconds.
 
 Units are never assumed: pandas 3 gives ``datetime64[us]`` for ``datetime``
 objects and for strings without sub-microsecond digits, and numpy arrays
@@ -349,22 +348,6 @@ def epoch_seconds(times):
     return out[()] if out.ndim == 0 else out
 
 
-def epoch_split(times) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Times since 1970 as whole seconds (int64, floor) and the fraction of a
-    second (float64 in [0, 1), exact to well below a nanosecond:
-    ``round(fraction * 1e9)`` is the nanoseconds); ``-2**63`` and NaN for
-    NaT. For programs that need times since 1970 finer than float64 epoch
-    seconds resolve (about 0.24 microseconds).
-    """
-    ns = epoch_ns(times)
-    missing = ns == _NAT
-    ns = np.where(missing, 0, ns)
-    whole = np.where(missing, _NAT, ns // 1_000_000_000)
-    fraction = np.where(missing, np.nan, (ns % 1_000_000_000) / 1e9)
-    return whole, fraction
-
-
 def _add_ns(a: np.ndarray, b: np.ndarray, sign: int) -> tuple:
     """
     ``a + sign * b`` of int64 ns arrays without wrapping: the int64 sums,
@@ -428,7 +411,6 @@ def to_utcdatetimes(times) -> list:
 __all__ = [
     "epoch_ns",
     "epoch_seconds",
-    "epoch_split",
     "from_seconds",
     "seconds_since",
     "to_datetime64",

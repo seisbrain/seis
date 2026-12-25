@@ -389,18 +389,6 @@ class TestExactSeconds:
         got = times.seconds_since(ns.view("datetime64[ns]"), np.datetime64(0, "ns"))
         assert got.tolist() == _exact(ns)
 
-    def test_epoch_split(self):
-        ns = np.array(
-            [1_714_521_600_123_456_789, -1, 0, -1_500_000_000, np.iinfo(np.int64).min]
-        )
-        whole, fraction = times.epoch_split(ns.view("datetime64[ns]"))
-        assert whole.dtype == np.int64 and fraction.dtype == np.float64
-        assert whole[:4].tolist() == [1_714_521_600, -1, 0, -2]
-        back = whole[:4] * 10**9 + np.round(fraction[:4] * 1e9).astype(np.int64)
-        assert back.tolist() == ns[:4].tolist()
-        assert ((fraction[:4] >= 0) & (fraction[:4] < 1)).all()
-        assert whole[4] == np.iinfo(np.int64).min and np.isnan(fraction[4])
-
 
 class TestObsPyMakers:
     """seis makes ObsPy resource ids, errors and attribute dicts by giving

@@ -656,28 +656,6 @@ def event_numbers(catalog) -> dict[str, int]:
     return {key: i + 1 for i, key in enumerate(keys)}
 
 
-def max_station_distance(catalog, coords: dict) -> float:
-    """
-    Largest epicentral distance (m, on the 6371 km sphere) between a
-    reference origin of ``catalog`` and a station; ``coords`` maps station
-    keys to (latitude, longitude).
-    """
-    origins, usable, _ = select.usable_origins(
-        tables.to_tables(catalog), ("time", "latitude", "longitude")
-    )
-    origins = origins[usable]
-    if not len(origins) or not coords:
-        return 0.0
-    lat, lon = np.array(list(coords.values()), dtype=np.float64).reshape(-1, 2).T
-    elat = origins["latitude"].to_numpy(dtype=np.float64)
-    elon = origins["longitude"].to_numpy(dtype=np.float64)
-    best = 0.0
-    for i in range(0, len(elat), 4096):  # bounded memory: 4096 x stations
-        d = geo.distance(elat[i : i + 4096, None], elon[i : i + 4096, None], lat, lon)
-        best = max(best, float(np.nanmax(d, initial=0.0)))
-    return best
-
-
 __all__ = [
     "DT_ALL_COLUMNS",
     "DT_COLUMNS",
@@ -694,7 +672,6 @@ __all__ = [
     "dt_table",
     "event_numbers",
     "events_table",
-    "max_station_distance",
     "pick_pairs",
     "station_codes",
     "travel_time_differences",

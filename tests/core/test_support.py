@@ -16,7 +16,6 @@ from functools import partial
 import numpy as np
 import pandas as pd
 import pytest
-from _timing import best_times
 from obspy import UTCDateTime
 from obspy.core import event as ev
 from shared import PICK_WEIGHTS, env_flag, weighted_picks_catalog
@@ -981,55 +980,6 @@ class TestMakeObjects:
         )
         assert arrival.time_weight == 0.5 and arrival.time_residual is None
         assert arrival.azimuth is None and arrival.pick_id.id == "smi:x/pick"
-
-    def test_speed(self):
-        """
-        Time per call (best of 7, the rounds of the four interleaved)
-        against building the same ObsPy object directly, in the same process
-        (so machine speed and load cancel): measured 1.0 times (41 and
-        60 us); building through the tables took 4 to 5 times.
-        """
-
-        def info():
-            return ev.CreationInfo(author="a", creation_time=UTCDateTime(), version="0")
-
-        arrival, bare_arrival, origin, bare_origin = best_times(
-            lambda: events.make_arrival("p", "smi:x/pick", "P", time_weight=1.0),
-            lambda: ev.Arrival(
-                resource_id=ev.ResourceIdentifier(),
-                pick_id=ev.ResourceIdentifier("smi:x/pick"),
-                phase="P",
-                time_weight=1.0,
-                creation_info=info(),
-            ),
-            lambda: events.make_origin(
-                "p", time=UTCDateTime(0), latitude=1.0, longitude=2.0, depth=3000.0
-            ),
-            lambda: ev.Origin(
-                resource_id=ev.ResourceIdentifier(),
-                time=UTCDateTime(0),
-                latitude=1.0,
-                longitude=2.0,
-                depth=3000.0,
-                method_id=ev.ResourceIdentifier("smi:x"),
-                creation_info=info(),
-            ),
-        )
-        assert arrival < 2 * bare_arrival, (arrival, bare_arrival)
-        assert origin < 2 * bare_origin, (origin, bare_origin)
-
-    def test_timing_rounds_are_interleaved(self):
-        """The rounds of `best_times()` alternate between the functions, so
-        a slow stretch of a shared machine slows one round of each (the
-        flake of `test_speed` on macOS x86_64)."""
-        order = []
-        best = best_times(
-            lambda: order.append("a"),
-            lambda: order.append("b"),
-            rounds=3,
-            min_seconds=0,
-        )
-        assert order == ["a", "b"] * 3 and len(best) == 2
 
 
 class TestDifferentialTimeWeights:

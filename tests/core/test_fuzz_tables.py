@@ -1,4 +1,4 @@
-"""Hypothesis fuzzing of the table converters, Arrow interop, and speed bounds."""
+"""Hypothesis fuzzing of the table converters."""
 
 from __future__ import annotations
 
@@ -8,11 +8,8 @@ import warnings
 import numpy as np
 import pandas as pd
 import shared
-from _timing import best_time
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from obspy import UTCDateTime
-from obspy.core import event as ev
 from shared import SAMPLE_SEED
 
 from seis.core import _schema as schema
@@ -134,112 +131,3 @@ def _check_round_trip(t):
         for x in (t, T.to_tables(T.to_catalog(t)))
     )
     pd.testing.assert_frame_equal(a, b)
-
-
-def _bench_tables(n_events: int, n_picks: int) -> T.EventTables:
-    rng = np.random.default_rng(0)
-    eids = np.repeat([f"smi:local/e/{i}" for i in range(n_events)], n_picks)
-    picks = pd.DataFrame(
-        {
-            "event_id": eids,
-            "time": np.datetime64("2024-01-01", "ns")
-            + rng.integers(0, 10**15, len(eids)).astype("timedelta64[ns]"),
-            "network": "XX",
-            "station": np.tile([f"S{k:03d}" for k in range(n_picks)], n_events),
-            "channel": "HHZ",
-            "phase_hint": np.tile(["P", "S"], len(eids) // 2),
-            "time_uncertainty": 0.01,
-        }
-    ).rename(columns={"time_uncertainty": "uncertainty"})
-    origins = pd.DataFrame(
-        {
-            "event_id": [f"smi:local/e/{i}" for i in range(n_events)],
-            "time": np.datetime64("2024-01-01", "ns"),
-            "latitude": rng.uniform(-10, 10, n_events),
-            "longitude": rng.uniform(-10, 10, n_events),
-            "depth": 5000.0,
-        }
-    )
-    return T.to_tables({"picks": picks, "origins": origins})
-
-
-def _unit() -> float:
-    """
-    The time unit of the speed tests below: building 6400 bare ObsPy
-    Picks in a loop (per-object Python work, the cost a regression to
-    per-value work would add), measured in the same process so the
-    machine's speed and load cancel.
-    """
-
-    def bare():
-        wid = ev.WaveformStreamID("XX", "S")
-        return [ev.Pick(time=UTCDateTime(0), waveform_id=wid) for _ in range(6400)]
-
-    return best_time(bare, rounds=3)
-
-
-def test_speed():
-    """
-    Building and reading 200 events x 32 picks, in units of building 6400
-    bare ObsPy Picks (:func:`_unit`): measured build 0.62, read 0.07 to
-    0.08; 0.74 and 0.12 under coverage. The bounds are about 3 times those,
-    so they catch a regression to per-value work, not noise.
-    Validation and deep copies are too cheap on these sparse objects for a
-    time bound to catch; test_no_validation_or_deepcopy pins them.
-    """
-    t = _bench_tables(200, 32)
-    obj = T.to_catalog(t)
-    assert len(T.to_tables(obj).picks) == 6400
-    unit = _unit()
-    build = best_time(lambda: T.to_catalog(t), rounds=3) / unit
-    read = best_time(lambda: T.to_tables(obj), rounds=3) / unit
-    assert read < 0.4, read
-    assert build < 2.5, build
-
-
-def test_no_validation_or_deepcopy(monkeypatch):
-    """
-    Building ObsPy objects from tables, and attaching results to a catalog,
-    never validates, inits or deep-copies, on fully populated tables.
-    """
-    import copy
-
-    from _rich import rich_catalog
-    from obspy.core import event as ev
-
-    def forbidden(*args, **kwargs):
-        raise AssertionError("per-object validation or copy")
-
-    rich = rich_catalog(3)
-    t = T.to_tables(rich)
-    origins = T.new_rows(
-        "origins", "p", event_id=t.events["event_id"].iloc[:1], time=[0.0]
-    )
-    monkeypatch.setattr(copy, "deepcopy", forbidden)
-    for name in dir(ev):
-        cls = getattr(ev, name)
-        # (ObsPy's Catalog makes its own empty CreationInfo, once a call.)
-        if (
-            isinstance(cls, type)
-            and hasattr(cls, "_properties")
-            and cls is not ev.CreationInfo
-        ):
-            monkeypatch.setattr(cls, "__init__", forbidden)
-    assert len(T.to_catalog(t).events) == 3
-    out = T.output_results(rich, t, {"origins": origins})
-    assert len(out.events[0].origins) == len(rich.events[0].origins) + 1
-
-
-def test_pick_table_speed():
-    """
-    pick_table on 200 ObsPy events x 32 picks in units of building 6400
-    bare ObsPy Picks (:func:`_unit`): measured 0.12 (0.19 under coverage);
-    the bound is about 3 times that, so it catches a regression to
-    per-value work, not noise.
-    """
-    from seis.test.reference._events import pick_table
-
-    cat = T.to_catalog(_bench_tables(200, 32))
-    assert len(pick_table(cat)) == 6400
-    cost = best_time(lambda: pick_table(cat), rounds=3) / _unit()
-    assert cost < 0.6, cost

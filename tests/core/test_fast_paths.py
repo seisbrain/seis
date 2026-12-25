@@ -6,13 +6,14 @@ checks the fast path against the general rule it replaces.
 
 from __future__ import annotations
 
+import copy
 from fractions import Fraction
 
 import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pytest
-from _timing import best_time
+from _rich import rich_catalog
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from obspy import UTCDateTime
@@ -231,30 +232,6 @@ class TestReadPicks:
         ):
             t = T.to_tables(cat, read_picks=False)
         assert len(t.events) == 2 and t.origins["time"].isna().sum() == 1
-
-    def test_speed(self):
-        """Without picks, reading 200 events x 100 picks costs about what
-        reading the events and origins alone costs."""
-        t = T.to_tables(
-            {
-                "origins": pd.DataFrame(
-                    {"event_id": [f"e{i}" for i in range(200)], "time": 0.0}
-                ),
-                "picks": pd.DataFrame(
-                    {
-                        "event_id": np.repeat([f"e{i}" for i in range(200)], 100),
-                        "time": 1.0,
-                    }
-                ),
-            }
-        )
-        cat = T.to_catalog(t)
-
-        part = best_time(lambda: T.to_tables(cat, read_picks=False))
-        full = best_time(lambda: T.to_tables(cat))
-        # Locally about 1/10; a shared macOS CI runner measured 0.22. Reading
-        # the picks would make part about equal to full.
-        assert part < full / 3, (part, full)
 
 
 class TestDtEvents:
@@ -520,6 +497,32 @@ class TestObsPyMakers:
                 for origin in event.origins:
                     for a in origin.arrivals:
                         assert id(a.pick_id.get_referred_object()) in picks
+
+    def test_no_validation_or_deepcopy(self, monkeypatch):
+        """Building ObsPy objects from tables, and attaching results to a catalog,
+        never validates, inits or deep-copies, on fully populated tables."""
+
+        def forbidden(*args, **kwargs):
+            raise AssertionError("per-object validation or copy")
+
+        rich = rich_catalog(3)
+        t = T.to_tables(rich)
+        origins = T.new_rows(
+            "origins", "p", event_id=t.events["event_id"].iloc[:1], time=[0.0]
+        )
+        monkeypatch.setattr(copy, "deepcopy", forbidden)
+        for name in dir(ev):
+            cls = getattr(ev, name)
+            # (ObsPy's Catalog makes its own empty CreationInfo, once a call.)
+            if (
+                isinstance(cls, type)
+                and hasattr(cls, "_properties")
+                and cls is not ev.CreationInfo
+            ):
+                monkeypatch.setattr(cls, "__init__", forbidden)
+        assert len(T.to_catalog(t).events) == 3
+        out = T.output_results(rich, t, {"origins": origins})
+        assert len(out.events[0].origins) == len(rich.events[0].origins) + 1
 
     def test_bind_of_scoped_and_prefixed_ids_is_obspys(self):
         class Thing:

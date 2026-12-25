@@ -95,7 +95,7 @@ def test_test_files_follow_the_naming_rules():
         (["hash/hypodd_helpers.py"], "name a helper module hash_helpers.py"),
         (["inventory/x_helpers.py"], "inventory_helpers.py or stationxml_helpers"),
         (["hash/test_hash_a.py", "hypodd/test_hash_a.py"], "2 modules named"),
-        (["core/_timing.py", "hash/_timing.py"], "2 modules named _timing.py"),
+        (["core/_rich.py", "hash/_rich.py"], "2 modules named _rich.py"),
         (["hash/sub/test_hash_a.py"], "one directory deep"),
         (["hash/test_hash_a.py", "oracle_tests/test_hash_a.py"], "test_<program"),
         (["oracle_tests/test_hash.py"], "test_<program directory>.py"),

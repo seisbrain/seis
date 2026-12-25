@@ -24,7 +24,6 @@ from seis.core.stations import StationLookup, StationsLike, warn_sea_level
 from seis.core.traveltime import _first_arrival
 from seis.core.velocity import check_layered_model
 from seis.exceptions import GreensStoreError
-from seis.source._catalog import without_preferred_magnitude
 from seis.source.isola import _catalog as C
 from seis.warnings import (
     EventSkippedWarning,
@@ -224,8 +223,8 @@ def moment_tensors(
     Catalog or EventTables
         The catalog, of the kind given. Each event that was inverted has a new
         preferred focal mechanism with its ``moment_tensor`` (N·m), nodal planes
-        and a comment on the fit, a centroid origin and a magnitude Mw, its
-        preferred one if it had none.
+        and a comment on the fit, a centroid origin and a new
+        preferred magnitude Mw.
 
     Examples
     --------
@@ -431,7 +430,7 @@ def _moment_tensors(
         short,
     )
     _warn.warn_events(EventSkippedWarning, "without a moment tensor", skipped)
-    results = _rows(events, tables) if events else {}
+    results = _rows(events) if events else {}
     return T.output_results(catalog, tables, results)
 
 
@@ -724,9 +723,9 @@ def _search_ends(points: pd.DataFrame, p: int, shifts, s: int, solved) -> list[s
     return ends
 
 
-def _rows(events: list[tuple], tables: T.EventTables) -> dict[str, pd.DataFrame]:
+def _rows(events: list[tuple]) -> dict[str, pd.DataFrame]:
     """The new origins, magnitudes and focal mechanisms of the events'
-    `_event_rows()`, events of ``tables``."""
+    `_event_rows()`."""
     origin_rows, magnitude_rows, mechanism_rows, ill, poor, early, bound = zip(
         *events, strict=True
     )
@@ -761,9 +760,7 @@ def _rows(events: list[tuple], tables: T.EventTables) -> dict[str, pd.DataFrame]
             magnitude_type="Mw",
             method_id=f"smi:local/seis/method/{C.PROGRAM}/Mw",
             evaluation_mode="automatic",
-            preferred=without_preferred_magnitude(
-                tables, [row["event_id"] for row in magnitude_rows]
-            ),
+            preferred=True,
         ),
         "focal_mechanisms": _new(
             "focal_mechanisms", list(mechanism_rows), evaluation_mode="automatic"

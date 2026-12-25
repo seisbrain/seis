@@ -491,8 +491,7 @@ def _ids(tables: T.EventTables) -> dict[str, pd.Series]:
 @pytest.mark.parametrize("name", [*PROGRAMS, "spectra"])
 def test_a_second_run_adds_to_the_first(name, kind):
     """A program run on its own result: no id is there twice, nothing of the
-    first run is lost, and an event has one preferred result. That is the newest
-    origin or focal mechanism, but a magnitude only of an event without one."""
+    first run is lost, and the newest result of an event is its one preferred."""
     prog = PROGRAMS.get(name, SPECTRAL_MAGNITUDES)
     skip_unless_applies(prog, "input kinds")
     result = prog.run(fresh(prog.data().input, kind))
@@ -509,7 +508,7 @@ def test_a_second_run_adds_to_the_first(name, kind):
     assert len(new)
     assert sorted(best["event_id"]) == sorted(new["event_id"].unique())
     newest = best["resource_id"].isin(new["resource_id"])
-    assert not newest.any() if adds_to == "magnitudes" else newest.all()
+    assert newest.all()
 
 
 def test_a_model_may_have_density_and_quality_factors(prog):

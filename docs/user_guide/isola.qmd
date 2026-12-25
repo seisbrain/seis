@@ -141,7 +141,7 @@ They are the lowest of five bands that found 11 of 12 mechanisms to 12° or bett
 |---|---|
 | `focal_mechanisms` | A preferred row: `strike_1`, `dip_1`, `rake_1` and those of plane 2, the axes, `waveform_ids` (the channels used), `comments`, and `moment_tensor`, a tuple of one tensor |
 | `origins` | The centroid (`origin_type` `"centroid"`), its place and time, `depth_uncertainty` and `time_uncertainty`; not preferred, unless you set the `preferred_origin_id` of `events` to it |
-| `magnitudes` | `magnitude`, of type `Mw`, and `magnitude_uncertainty`; preferred if the event had no preferred magnitude |
+| `magnitudes` | A preferred row: `magnitude`, of type `Mw`, and `magnitude_uncertainty` |
 
 - **Moment tensor:** `mt.tensor.m_rr`, `m_tt`, `m_pp`, `m_rt`, `m_rp`, `m_tp` (N·m; [Conventions](../about/conventions.qmd)) with `mt.tensor.m_rr_errors.uncertainty` and so on, `mt.scalar_moment`, the shares `mt.double_couple`, `mt.clvd` and `mt.iso`, and `mt.variance_reduction` (%).
 - **Fit:** the comment has the variance reduction of all stations together (100 % is a perfect fit), the condition number and the three stations that fit worst. A `PoorFitWarning` names events with a condition number above 10 or a variance reduction, of all stations together, below 50 %. A single bad station seldom gives one, unless its records are [too large](#judge).

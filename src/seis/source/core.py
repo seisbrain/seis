@@ -1147,8 +1147,8 @@ def spectral_magnitudes(catalog, fits: pd.DataFrame, *, n_iqr: float = 1.5):
     Returns
     -------
     Catalog or EventTables
-        The catalog, of the kind given. Each event has an ``Mw``, its preferred
-        magnitude if it had none, with a comment that has fc, the stress drop, the
+        The catalog, of the kind given. Each event has an ``Mw``, its new
+        preferred magnitude, with a comment that has fc, the stress drop, the
         energy, t* and the radius; and an ``Me`` where its energy is known. Each
         fit is a station magnitude, with its weight (0 for an outlier) and
         residual. A `FitFailedWarning` names the events without a magnitude.
@@ -1203,7 +1203,7 @@ def spectral_magnitudes(catalog, fits: pd.DataFrame, *, n_iqr: float = 1.5):
         par["mw_upper_uncertainty"],
         par["mw_stations"],
         comments,
-        C.without_preferred_magnitude(tables, ids),
+        np.ones(len(ids), bool),
         contributions["Mw"],
     )
     me = C.magnitude_rows(
@@ -1440,8 +1440,8 @@ def local_magnitudes(
     Returns
     -------
     Catalog or EventTables
-        The catalog, of the kind given. Each event has an ``ML``, its preferred
-        magnitude if it had none: the mean of its stations, with their standard
+        The catalog, of the kind given. Each event has an ``ML``, its new
+        preferred magnitude: the mean of its stations, with their standard
         deviation as its uncertainty (none from one station). Each channel has an
         ``AML`` amplitude (m, zero to peak) with its ``snr``, and a station
         magnitude with its weight (0 for an outlier) and residual. Warnings name
@@ -1585,7 +1585,7 @@ def local_magnitudes(
         evaluation_mode=["automatic"] * len(good),
     )
     good = good.assign(amplitude_id=amplitudes["resource_id"].to_numpy(dtype=object))
-    magnitudes, station_rows = _event_local_magnitudes(tables, refs, good, k)
+    magnitudes, station_rows = _event_local_magnitudes(refs, good, k)
     return T.output_results(
         catalog,
         tables,
@@ -1597,7 +1597,7 @@ def local_magnitudes(
     )
 
 
-def _event_local_magnitudes(tables, refs, good: pd.DataFrame, k: float | None):
+def _event_local_magnitudes(refs, good: pd.DataFrame, k: float | None):
     """The ML magnitude rows of `local_magnitudes()` and the station
     magnitude rows (one per amplitude of ``good``) they average."""
     stations = (
@@ -1656,7 +1656,7 @@ def _event_local_magnitudes(tables, refs, good: pd.DataFrame, k: float | None):
         s["upper"][keep],
         s["n"][keep],
         [""] * len(ids),
-        C.without_preferred_magnitude(tables, ids),
+        np.ones(len(ids), bool),
         [cells.get(e, ()) for e in ids],
     )
     return magnitudes, rows

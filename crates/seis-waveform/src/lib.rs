@@ -10,13 +10,12 @@
 //! General Public License v3 (LGPL-3.0); see Krischer, L., et al. (2015),
 //! ObsPy: a bridge for seismology into the scientific Python ecosystem,
 //! Computational Science & Discovery, 8, 014003,
-//! doi:10.1088/1749-4699/8/1/014003. The Hann window, the complex division
-//! and the summation order of ``np.sum`` follow SciPy 1.18 and NumPy 2,
-//! Copyright their developers, licensed under the BSD 3-Clause
-//! License; see Virtanen, P., et al. (2020), SciPy 1.0: fundamental
-//! algorithms for scientific computing in Python, Nature Methods, 17,
-//! 261-272, doi:10.1038/s41592-019-0686-2. This crate is distributed under
-//! the repository's GPL-3.0-only license.
+//! doi:10.1088/1749-4699/8/1/014003. The Hann window and the complex
+//! division follow SciPy 1.18 and NumPy 2, Copyright their developers,
+//! licensed under the BSD 3-Clause License; see Virtanen, P., et al. (2020),
+//! SciPy 1.0: fundamental algorithms for scientific computing in Python,
+//! Nature Methods, 17, 261-272, doi:10.1038/s41592-019-0686-2. This crate is
+//! distributed under the repository's GPL-3.0-only license.
 //!
 //! See `PORTING.md` for the differences from ObsPy.
 
@@ -28,7 +27,6 @@ pub mod merge;
 pub mod nfft;
 pub mod pyslice;
 pub mod resample;
-pub mod sum;
 pub mod time;
 pub mod trim;
 pub mod window;

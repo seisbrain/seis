@@ -1593,6 +1593,7 @@ dependencies = [
 name = "seis-ml"
 version = "0.0.1"
 dependencies = [
+ "dasrust-core",
  "ndarray",
  "proptest",
  "prost",

@@ -30,6 +30,7 @@ from seis.test.reference.hash import focal_mechanisms as reference
 pytestmark = requires_reference("hash_seis")
 
 MECHANISM = (120.0, 50.0, -60.0)
+VENDOR = Path(__file__).parents[2] / "vendor" / "hash"
 
 
 @pytest.fixture(scope="module")
@@ -140,19 +141,23 @@ def test_the_oracle_takes_the_options_of_the_port(dataset, monkeypatch):
         reference(cat, settings={"nmax0": 100})
 
 
-@pytest.mark.parametrize("mode", ["rays", "tables", "sp_ratios"])
+@pytest.mark.parametrize("mode", ["rays", "tables", "gradients", "sp_ratios"])
 def test_single_trial_matches(dataset, mode):
     """
     With one trial nothing is random but the sample of 500 (HASH's
     ``nmax0``) of an event with more acceptable mechanisms: the same
     observations, gaps, grades and (to single precision) mechanisms, from
-    the arrivals' rays, from takeoff tables, and from tables with S/P
-    ratios. The oracle must use the S/P ratios of every event, not only the
-    first (PORTING.md, deviation 20).
+    the arrivals' rays, from takeoff tables of layers and of one of HASH's
+    own files, whose points have gradients between them, and from tables
+    with S/P ratios. The oracle must use the S/P ratios of every event, not
+    only the first (PORTING.md, deviation 20).
     """
     kw = dict(n_trials=1)
     if mode != "rays":
         kw.update(stations=dataset.inventory, velocity_model=dataset.model)
+    if mode == "gradients":
+        file = VENDOR / "vz.socal"
+        kw["velocity_model"] = sio.read_velocity_model(file, "hash.velocity")
     if mode == "sp_ratios":
         kw.update(sp_ratios=sp_ratios(dataset, double_couple_tensor(*MECHANISM, 1.0)))
     ref, new = run_both(dataset, **kw)
@@ -186,10 +191,11 @@ def test_single_trial_matches(dataset, mode):
     # acceptable set and moving the average by a few degrees. With S/P
     # ratios, the single-precision lookups of FOCALAMP_MC's ratio table and
     # its nodal entries (deviation 7) also move a few summed ratio misfits
-    # across the limit. Measured: 2 (given rays), 4 (tables) and 8 (S/P
-    # ratios) of 24 events above 0.1 degree, at most 0.7, 2.5 and 0.6
-    # degrees; the median is below 0.01 degree. An oracle that ignores the
-    # S/P ratios after the first event gives a median of 3 degrees.
+    # across the limit. Measured: 2 (given rays), 4 (tables), 4 (gradients)
+    # and 8 (S/P ratios) of 24 events above 0.1 degree, at most 0.7, 2.5, 0.7
+    # and 0.6 degrees; the median is below 0.01 degree. An oracle that ignores
+    # the S/P ratios after the first event gives a median of 3 degrees, and
+    # gradients cut into layers of 250 m, as seis took them before, one of 0.6.
     assert np.median(rot) < 0.02
     assert sum(r > 0.1 for r in rot) <= (10 if mode == "sp_ratios" else 5)
     assert max(rot) < 5.0
@@ -256,10 +262,9 @@ def test_example1_from_the_files():
     Monte-Carlo noise of the two random generators (as test_mc's tolerance:
     median rotation at most 10 degrees, at most 2 of 24 events beyond 25).
     Both with the file's own uncertainties and through the function."""
-    vendor = Path(__file__).parents[2] / "vendor" / "hash"
-    events, picks = hio.read_fpfit_phase(vendor / "north1.phase")
+    events, picks = hio.read_fpfit_phase(VENDOR / "north1.phase")
     picks = hio.apply_reversals(
-        picks, events, hio.read_reversals(vendor / "scsn.reverse")
+        picks, events, hio.read_reversals(VENDOR / "scsn.reverse")
     )
     polarity = picks["polarity"].map({"positive": 1, "negative": -1})
     picks = picks.assign(polarity=polarity)[polarity.notna() & (picks["weight"] <= 1)]
@@ -289,15 +294,15 @@ def test_example1_from_the_files():
     )
     # and through the function: the rays then vary by its defaults, 5 degrees in
     # azimuth, where the file has 1 or none
-    tables = sio.read_events(vendor / "north1.phase", "hash.fpfit_phase")
+    tables = sio.read_events(VENDOR / "north1.phase", "hash.fpfit_phase")
     fixed = hio.apply_reversals(
-        tables.picks, tables.origins, hio.read_reversals(vendor / "scsn.reverse")
+        tables.picks, tables.origins, hio.read_reversals(VENDOR / "scsn.reverse")
     )
     catalog = legacy.focal_mechanisms(
         tables.replace(picks=fixed), settings={"prob_max": 0.25}
     ).catalog
     best = catalog.focal_mechanisms.query("preferred").set_index("event_id")
-    rows = [line.split() for line in (vendor / "example1.out").read_text().splitlines()]
+    rows = [line.split() for line in (VENDOR / "example1.out").read_text().splitlines()]
     ref = pd.DataFrame(
         [(r[0], *map(float, r[21:24]), int(r[26])) for r in rows],
         columns=["event_id", "strike", "dip", "rake", "n_polarities"],

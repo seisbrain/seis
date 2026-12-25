@@ -115,7 +115,7 @@ def earthquakes(model):
     )
     stations["latitude"] /= 0.99330562  # a degree along a meridian is shorter there
     store = synthetic.hspec96.compute(
-        model.to_frame().rename(columns={"depth_min": "depth"}),
+        model,
         source_depths=[6e3, 18e3],
         distances=[200e3, 400e3, 600e3],
         sampling_rate=1.0,

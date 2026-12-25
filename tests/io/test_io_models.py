@@ -1,8 +1,5 @@
-"""
-The programs' velocity model files read as earth models (seis.io._models), the one
-option of the reader, and the resolver of the programs that take the old form
-(:func:`seis.io.as_velocity_model`).
-"""
+"""The programs' velocity model files read as earth models (seis.io._models), and the
+one option of the reader."""
 
 from __future__ import annotations
 
@@ -15,7 +12,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from io_helpers import model_1d, model_3d, needs_hdf5
-from shared import assert_same_grids, assert_same_model, written
+from shared import assert_same_model, written
 
 import seis.io as sio
 from seis import GradientModel, GridModel, LayeredModel
@@ -192,7 +189,7 @@ _VZ = "growclust.vzmodel"
         ("taup.tvel", "a\nb\n0 5 2.9 2.7\n4 6 3.5 2.7\n"),
     ],
 )
-def test_files_with_gradients(tmp_path, file_format, text):
+def test_files_with_gradients(file_format, text):
     """They are one kind of model, which a program of layers takes when it is cut."""
     model = sio.read_velocity_model(text=text, file_format=file_format)
     assert isinstance(model, GradientModel)
@@ -201,11 +198,6 @@ def test_files_with_gradients(tmp_path, file_format, text):
     assert middle.get("vs") == (None if file_format == "hash.velocity" else 3200.0)
     layers = model.to_layers(step=1000.0).to_frame()
     assert layers["depth_min"].tolist() == [0.0, 1000.0, 2000.0, 3000.0, 4000.0]
-    if file_format == "taup.nd":  # (told by its extension)
-        (tmp_path / "model.nd").write_text(text)
-        match = r"X takes layers, and this is a GradientModel: give model\.to_layers"
-        with pytest.raises(ValueError, match=match):
-            sio.as_velocity_model(tmp_path / "model.nd", program="X")
 
 
 # --------------------------------------------------------------- NonLinLoc
@@ -501,31 +493,6 @@ def test_formats_table_lists_the_model_formats():
         "nonlinloc.model",
         "hypodd.inp",
     } <= names
-
-
-# ----------------------------------------------------------------- resolver
-
-
-def test_a_model_in_the_old_form(tmp_path):
-    """A table with the column depth or a spool of grids, of every form."""
-    layers, grids = model_1d(), model_3d()
-    old = layers.to_frame().rename(columns={"depth_min": "depth"})
-    spool = sio.as_velocity_model(grids, program="X")
-    assert_same_grids(spool, grids.patches.values())
-    assert sio.as_velocity_model(old, program="X") is old
-    assert sio.as_velocity_model(spool, program="X") is spool
-    sio.write_velocity_model(layers, tmp_path / "m.csv")
-    for form in (layers, layers.to_frame(), str(tmp_path / "m.csv")):
-        got = sio.as_velocity_model(form, program="X", only_1d="y")
-        pd.testing.assert_frame_equal(got, old, check_exact=True)
-    for form in (grids, spool):
-        with pytest.raises(ValueError, match="X supports 1D velocity models only; y"):
-            sio.as_velocity_model(form, program="X", only_1d="y")
-    other = object()
-    assert sio.as_velocity_model(other, program="X") is other
-    assert sio.as_velocity_model(None, program="X") is None
-    with pytest.raises(FileNotFoundError):
-        sio.as_velocity_model(tmp_path / "missing.csv", program="X")
 
 
 @needs_hdf5

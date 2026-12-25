@@ -60,7 +60,6 @@ NetCDF and zarr need the optional extra ``pip install 'seis[io]'``
 from typing import TYPE_CHECKING
 
 from seis import _lazy
-from seis.io._api import as_velocity_model as as_velocity_model  # (the programs')
 from seis.io._api import (
     detect_format,
     read_differential_times,

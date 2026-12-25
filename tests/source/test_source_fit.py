@@ -27,7 +27,6 @@ import seis
 from seis import source
 from seis.core import tables as T
 from seis.core import to_catalog
-from seis.core.velocity import velocity_at
 from seis.source import _catalog as C
 from seis.warnings import (
     FitFailedWarning,
@@ -69,7 +68,7 @@ def brune_energy(d, k: int) -> float:
     rho, free, rad = 2500.0, 2.0, 0.62
     row = d.truth.iloc[k]
     depth = C.origins(T.to_tables(d.catalog)).loc[row.event_id, "depth"]
-    beta_s, beta_r = velocity_at(d.model, depth, "S"), velocity_at(d.model, 0.0, "S")
+    beta_s, beta_r = (d.model.at(depth=z)["vs"] for z in (depth, 0.0))
     coeff = 4 * np.pi * rho * beta_s**2.5 * beta_r**0.5 / (free * rad)
     integral = np.pi**3 * (row.m0 / coeff) ** 2 * row.fc**3
     return 8 * np.pi * rho * beta_r / free**2 * integral * (1 + 1 / 15.6)
@@ -253,7 +252,7 @@ def test_the_spectral_level_of_a_made_up_source():
     d, fits = dataset(), s_fits()
     m0 = fits.event_id.map(d.truth.set_index("event_id").m0)
     depth = fits.event_id.map(C.origins(T.to_tables(d.catalog)).depth)
-    beta, top = velocity_at(d.model, depth, "S"), velocity_at(d.model, 0.0, "S")
+    beta, top = (d.model.at(depth=z)["vs"] for z in (depth, 0.0))
     coefficient = 4 * np.pi * 2500.0 * beta**2.5 * top**0.5 / (2.0 * 0.62)
     level = m0 / (coefficient * fits.distance)
     np.testing.assert_allclose(fits.spectral_level / level, fits.m0 / m0, rtol=1e-9)
@@ -552,7 +551,7 @@ def test_density_scales_the_moment():
     assert not np.isclose(m0(layers), half, rtol=1e-3).all()
     with pytest.raises(ValueError, match=r"^density: the velocity model has a density"):
         m0(layers, density=2700.0)
-    with pytest.raises(ValueError, match=r"density: must be in kg/m³ .*2\.7"):
+    with pytest.raises(ValueError, match=r"density: must be in kg/m³.*2\.7"):
         m0(d.model, density=2.7)
     with pytest.raises(ValueError, match=r"density: must be in kg/m³.*2\.7"):
         m0(d.model.to_frame().assign(density=2.7))

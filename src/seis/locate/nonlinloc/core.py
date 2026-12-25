@@ -202,9 +202,9 @@ def travel_time_grids(
         A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` (degrees), ``elevation`` (m) and maybe
         ``location``. Each of these codes has a grid, at its first channel.
-    velocity_model : LayeredModel, GradientModel, GridModel, DataFrame, str or PathLike
-        A `seis.LayeredModel()`, `seis.GradientModel()` or `seis.GridModel()` (3D,
-        with cubic cells), a table of layers, or the path of a file.
+    velocity_model : LayeredModel, GradientModel, GridModel, DataFrame or path
+        The [earth model](../user-guide/earth_models.qmd): layers, gradients, or a grid
+        with cubic cells.
     phases : sequence of str, default ("P", "S")
         ``"P"``, ``"S"`` or both, the first arrivals. S needs a model with ``vs``.
     grid_spacing : float, optional
@@ -694,10 +694,9 @@ def locate(
         A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` (degrees), ``elevation`` (m) and maybe
         ``location`` and ``channel``.
-    velocity_model : LayeredModel, GradientModel, GridModel, DataFrame, str or PathLike
-        A `seis.LayeredModel()`, `seis.GradientModel()` or `seis.GridModel()` (3D,
-        with cubic cells), a table of layers, or the path of a file. Not with
-        ``grids``.
+    velocity_model : LayeredModel, GradientModel, GridModel, DataFrame or path
+        The [earth model](../user-guide/earth_models.qmd): layers, gradients, or a grid
+        with cubic cells. Not with ``grids``.
     grids : seis.Spool, optional
         Travel-time grids of the stations, such as those of
         `travel_time_grids()`, in place of a model.
@@ -831,7 +830,7 @@ def location_samples(
         The events, as `locate()` takes them; so are the others.
     stations : path, Inventory or pandas.DataFrame
         The stations.
-    velocity_model : LayeredModel, GradientModel, GridModel, DataFrame, str or PathLike
+    velocity_model : LayeredModel, GradientModel, GridModel, DataFrame or path
         The velocity model; not with ``grids``.
     grids : seis.Spool, optional
         Travel-time grids in place of a model.

@@ -307,10 +307,10 @@ def _warn_layers(plan: _Plan, rows: dict, sources: list[Source]) -> None:
     another layer than its own: they jump at an interface, by about the ratio of
     the elastic moduli."""
     model = plan.store._model
-    if len(model) < 2:
+    if model is None or len(layers := model.to_frame()) < 2:
         return
-    top = model["depth"].to_numpy() - model["depth"].iloc[0]
-    moduli = np.array([model["density"] * model[v] ** 2 for v in ("vp", "vs")])
+    top = layers["depth_min"].to_numpy() - layers["depth_min"].iloc[0]
+    moduli = np.array([layers["density"] * layers[v] ** 2 for v in ("vp", "vs")])
 
     def at(depth):  # (rounded: on an interface but for a rounding error is on it)
         layer = np.searchsorted(top, np.round(depth, 6), side="right") - 1

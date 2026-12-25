@@ -8,13 +8,12 @@ import re
 import warnings
 
 import numpy as np
-import pandas as pd
 import pytest
 from greens_helpers import seismograms_arrays, small_store, stations
 from obspy.core.event import Event, Origin
 
 import seis
-from seis import synthetic
+from seis import LayeredModel, synthetic
 from seis.synthetic import _store, _synth
 from seis.synthetic._synth import basis_arrays
 from seis.warnings import RiskySettingWarning, SeisWarning
@@ -269,15 +268,13 @@ def test_upsampled_traces_reach_their_static_values():
 def test_a_moment_tensor_between_depths_in_different_layers():
     """Its seismograms jump at the top of a layer. A store with a depth on each
     side of it warns; with one more depth 1 mm above it they are right."""
-    model = pd.DataFrame(
-        {
-            "depth": [0.0, 2000.0],
-            "vp": [4500.0, 6000.0],
-            "vs": [2600.0, 3460.0],
-            "density": [2400.0, 2700.0],
-            "qp": [200.0, 600.0],
-            "qs": [100.0, 300.0],
-        }
+    model = LayeredModel(
+        depth_min=[0.0, 2000.0],
+        vp=[4500.0, 6000.0],
+        vs=[2600.0, 3460.0],
+        density=[2400.0, 2700.0],
+        qp=[200.0, 600.0],
+        qs=[100.0, 300.0],
     )
 
     def velocity(depths, warned=False, **radiator):
@@ -310,14 +307,12 @@ def test_a_moment_tensor_between_depths_in_different_layers():
 def test_which_depths_in_different_layers_warn():
     def store(ratio, vp=6000.0, **kwargs):
         """One of a whole space that says it has a layer from 3500 m."""
-        layers = {"depth": [0.0, 3500.0], "vs": [3464.0] * 2, "vp": [6000.0, vp]}
-        layers |= {
-            "density": [2700.0, 2700.0 * ratio],
-            "qp": [9e9] * 2,
-            "qs": [9e9] * 2,
-        }
+        density = [2700.0, 2700.0 * ratio]
+        model = LayeredModel(
+            depth_min=[0, 3500], vp=[6000, vp], vs=3464, density=density, qp=9e9, qs=9e9
+        )
         blocks = list(small_store(distances=[0.0, 50.0], **kwargs))
-        return synthetic.Store(blocks, velocity_model=pd.DataFrame(layers), engine="x")
+        return synthetic.Store(blocks, velocity_model=model, engine="x")
 
     def warned(store, depth, **settings):
         src = synthetic.source(0.0, 0.0, depth, 0.0, moment_tensor=M_ISO)

@@ -120,7 +120,7 @@ def test_a_model_of_ones_own():
     assert examples.make_synthetic(velocity_model=model).model is model
     table = model.to_frame()
     assert_same_model(examples.make_synthetic(velocity_model=table).model, model)
-    with pytest.raises(ValueError, match="first_arrival needs vs"):
+    with pytest.raises(ValueError, match="make_synthetic needs vs"):
         examples.make_synthetic(velocity_model=model.replace(vs=None))
 
 

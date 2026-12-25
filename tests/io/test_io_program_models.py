@@ -65,15 +65,13 @@ def test_the_file_of_a_3d_model_is_refused(tmp_path):
     path = tmp_path / "m.nc"
     grids_dataset(_model_3d()).to_netcdf(path, engine="scipy")
     for program, call, first, needs in (
+        ("Hypoinverse", hypo.locate, tables, {}),
         ("HASH", hash.focal_mechanisms, tables, {}),
         ("Octo", octo.associate, picks, {}),
         ("REAL", real.associate, picks, {"search_radius": 4e4}),
     ):
-        match = rf"^{program} (supports 1D velocity models only; |takes .* a GridModel)"
-        with pytest.raises(ValueError, match=match):
+        with pytest.raises(ValueError, match=f"^{program} takes .* is a GridModel: "):
             call(first, ds.inventory, path, **needs)
-    with pytest.raises(ValueError, match=r"^Hypoinverse takes layers, .*GridModel"):
-        hypo.locate(tables, ds.inventory, path)
 
 
 def same_tables(a, b) -> None:

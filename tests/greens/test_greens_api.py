@@ -678,15 +678,18 @@ def test_wholespace_options():
         synthetic.wholespace.compute(
             **MEDIUM, source_depths=[], distances=[1.0], sampling_rate=1.0
         )
-    with pytest.raises(ValueError, match="bulk modulus"):
-        synthetic.wholespace.compute(
-            velocity_p=1000.0,
-            velocity_s=1000.0,
-            density=1000.0,
-            source_depths=[1.0],
-            distances=[1.0],
-            sampling_rate=1.0,
-        )
+    for change, message in (
+        ({"velocity_s": 5500.0}, "bulk modulus"),
+        ({"velocity_p": 6.0}, r"^velocity_p: must be in m/s, got at most 6 \(km/s"),
+        ({"density": 2.7}, "^density: must be in kg/m³, got at most 2.7"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            synthetic.wholespace.compute(
+                **MEDIUM | change,
+                source_depths=[1.0],
+                distances=[1.0],
+                sampling_rate=1.0,
+            )
     s = synthetic.wholespace.compute(
         **MEDIUM,
         source_depths=[1.0],
@@ -694,7 +697,7 @@ def test_wholespace_options():
         sampling_rate=10.0,
     )
     assert s.index["frequency_max"].iloc[0] == 1.0
-    assert np.isneginf(s.velocity_model["depth"].iloc[0])
+    assert np.isinf(s.velocity_model.at(depth=0.0)["qp"])
 
 
 def test_source_replace():

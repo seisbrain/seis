@@ -239,8 +239,8 @@ def associate(
     stations : path, Inventory or pandas.DataFrame
         A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
-    velocity_model : LayeredModel, pandas.DataFrame, str or PathLike, optional
-        The layers, with ``vs``: a model, a table or the path of a file.
+    velocity_model : LayeredModel, pandas.DataFrame or path, optional
+        The [earth model](../user-guide/earth_models.qmd): layers with ``vs``.
     velocity_p, velocity_s : float, optional
         The P and S velocity (m/s) of the whole earth, in place of a ``velocity_model``.
     search_radius : float

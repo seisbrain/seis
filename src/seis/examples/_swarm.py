@@ -13,7 +13,6 @@ from seis.core.earth import LayeredModel
 from seis.core.geo import gps2dist_azimuth
 from seis.core.tables import EventTables
 from seis.core.traveltime import _first_arrival
-from seis.core.velocity import old_form
 from seis.examples._synthetic import _ns, _timed, make_synthetic
 from seis.inventory import Inventory
 
@@ -104,7 +103,7 @@ def make_swarm(
     """
     rng = np.random.default_rng(seed)
     base = make_synthetic(1, n_stations, station_radius=20000.0, seed=seed)
-    layers, lat0, lon0 = old_form(base.model), 40.0, -120.0
+    lat0, lon0 = 40.0, -120.0
     start = np.datetime64("2024-05-01T00:00:00", "ns").astype(np.int64)
     n = n_events + n_hidden
     # Events apart from the ends of the records, in any order of size.
@@ -143,7 +142,7 @@ def make_swarm(
         size *= np.where(after_p, 0.1, 0.25)
         for e in range(n):
             tt = [
-                _first_arrival(layers, depth[e], distance[e], phase)[0]
+                _first_arrival(base.model, depth[e], distance[e], phase)[0]
                 for phase in ("P", "S")
             ]
             earlier = way @ place[e]

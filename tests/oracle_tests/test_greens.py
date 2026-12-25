@@ -29,11 +29,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 import pytest
 from greens_helpers import hspec96_arrays, qseis_arrays
 from shared import requires_reference
 
+from seis import LayeredModel
 from seis.test.reference import hspec96 as reference
 from seis.test.reference.qseis import BASIS, green_functions
 
@@ -43,49 +43,41 @@ from seis.test.reference.qseis import BASIS, green_functions
 
 HSPEC96_TOLERANCE = 5e-4
 
-CRUST = pd.DataFrame(
-    {
-        "depth": [0.0, 2000.0, 20000.0],
-        "vp": [4500.0, 6000.0, 7800.0],
-        "vs": [2600.0, 3460.0, 4400.0],
-        "density": [2400.0, 2700.0, 3300.0],
-        "qp": [200.0, 600.0, 1000.0],
-        "qs": [100.0, 300.0, 500.0],
-    }
+CRUST = LayeredModel(
+    depth_min=[0.0, 2000.0, 20000.0],
+    vp=[4500.0, 6000.0, 7800.0],
+    vs=[2600.0, 3460.0, 4400.0],
+    density=[2400.0, 2700.0, 3300.0],
+    qp=[200.0, 600.0, 1000.0],
+    qs=[100.0, 300.0, 500.0],
 )
 
 # Hadley and Kanamori's southern California model, no attenuation.
-SOCAL = pd.DataFrame(
-    {
-        "depth": [0.0, 5500.0, 16000.0, 32000.0],
-        "vp": [5500.0, 6300.0, 6700.0, 7800.0],
-        "vs": [3180.0, 3640.0, 3870.0, 4500.0],
-        "density": [2400.0, 2670.0, 2800.0, 3300.0],
-        "qp": [np.inf] * 4,
-        "qs": [np.inf] * 4,
-    }
+SOCAL = LayeredModel(
+    depth_min=[0.0, 5500.0, 16000.0, 32000.0],
+    vp=[5500.0, 6300.0, 6700.0, 7800.0],
+    vs=[3180.0, 3640.0, 3870.0, 4500.0],
+    density=[2400.0, 2670.0, 2800.0, 3300.0],
+    qp=[np.inf] * 4,
+    qs=[np.inf] * 4,
 )
 
-CRUST_3 = pd.DataFrame(
-    {
-        "depth": [0.0, 5000.0, 15000.0],
-        "vp": [5000.0, 6100.0, 6700.0],
-        "vs": [2890.0, 3520.0, 3870.0],
-        "density": [2500.0, 2730.0, 3000.0],
-        "qp": [200.0, 400.0, 800.0],
-        "qs": [100.0, 200.0, 400.0],
-    }
+CRUST_3 = LayeredModel(
+    depth_min=[0.0, 5000.0, 15000.0],
+    vp=[5000.0, 6100.0, 6700.0],
+    vs=[2890.0, 3520.0, 3870.0],
+    density=[2500.0, 2730.0, 3000.0],
+    qp=[200.0, 400.0, 800.0],
+    qs=[100.0, 200.0, 400.0],
 )
 
-WHOLE_SPACE = pd.DataFrame(
-    {
-        "depth": [0.0],
-        "vp": [6000.0],
-        "vs": [3464.0],
-        "density": [2700.0],
-        "qp": [np.inf],
-        "qs": [np.inf],
-    }
+WHOLE_SPACE = LayeredModel(
+    depth_min=[0.0],
+    vp=[6000.0],
+    vs=[3464.0],
+    density=[2700.0],
+    qp=[np.inf],
+    qs=[np.inf],
 )
 
 # Shallow sources under the free surface (the default receiver): the

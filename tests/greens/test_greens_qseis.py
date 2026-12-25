@@ -10,7 +10,6 @@ import sys
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 import pytest
 from greens_helpers import hspec96_arrays, qseis_arrays
 from hypothesis import HealthCheck, given, settings
@@ -18,28 +17,25 @@ from hypothesis import strategies as st
 from scipy.signal import butter, sosfiltfilt
 from seis._seis import qseis as _qseis
 from seis._seis.common import _data_address
-from shared import layers_dataset, run_with_threads
+from shared import run_with_threads
 
-from seis import synthetic
-from seis.core.velocity import layered_model
-from seis.synthetic._engine import LEAD_PERIODS, MAX_FREQUENCY_FRACTION
-from seis.synthetic._store import LAYERED_DIMS, MODEL_COLUMNS
+from seis import LayeredModel, synthetic
+from seis.synthetic._engine import LEAD_PERIODS, MAX_FREQUENCY_FRACTION, columns
+from seis.synthetic._store import LAYERED_DIMS
 from seis.test import assert_runs_on_seis_pool
 
 #: A crust over a mantle, with attenuation.
-MODEL = pd.DataFrame(
-    {
-        "depth": [0.0, 2000.0, 10000.0],
-        "vp": [4000.0, 6000.0, 7000.0],
-        "vs": [2300.0, 3500.0, 4000.0],
-        "density": [2500.0, 2800.0, 3000.0],
-        "qp": [200.0, 500.0, 800.0],
-        "qs": [100.0, 250.0, 400.0],
-    }
+MODEL = LayeredModel(
+    depth_min=[0.0, 2000.0, 10000.0],
+    vp=[4000.0, 6000.0, 7000.0],
+    vs=[2300.0, 3500.0, 4000.0],
+    density=[2500.0, 2800.0, 3000.0],
+    qp=[200.0, 500.0, 800.0],
+    qs=[100.0, 250.0, 400.0],
 )
 COMPONENTS = list(_qseis.COMPONENTS)
 HERE = Path(__file__).parent
-LAYERS = [MODEL[c].to_numpy() for c in ("depth", "vp", "vs", "density", "qp", "qs")]
+LAYERS = columns(MODEL)
 GRID = dict(source_depths=[5000.0], distances=[10000.0, 20000.0])
 #: The largest signal of a trace before its P wave, relative to its peak
 #: (observed: 2.2 %, ZDD; the wrapped-around late field and the repeated
@@ -83,7 +79,7 @@ def test_compute_gives_a_store():
     manifest = store.manifest
     assert manifest["engine"] == "qseis"
     assert "QSEIS 2006a" in manifest["engine_version"]
-    pd.testing.assert_frame_equal(store.velocity_model, MODEL, check_dtype=False)
+    assert store.velocity_model is MODEL
 
 
 def test_compute_matches_the_binding():
@@ -99,10 +95,15 @@ def test_compute_matches_the_binding():
     assert raw["max_frequency"] == 2.5
 
 
-def p_times(model=MODEL, *, source_depths, distances, receiver_depths=(0.0,), **kw):
-    layers = [model[c].to_numpy() for c in MODEL_COLUMNS]
+def p_times(model=LAYERS, *, source_depths, distances, receiver_depths=(0.0,), **kw):
     grid = (np.asarray(v) for v in (source_depths, receiver_depths, distances))
-    return _qseis.first_p_times(layers, *grid, **kw)
+    return _qseis.first_p_times(model, *grid, **kw)
+
+
+def nodes():
+    """`LAYERS` as QSEIS's nodes: each value at the top and the bottom of its layer."""
+    top, *values = LAYERS
+    return [np.repeat(top, 2)[1:], *(np.repeat(v, 2)[:-1] for v in values)]
 
 
 def test_p_times():
@@ -134,26 +135,23 @@ def test_p_times():
         many = np.arange(1000.0)
         p_times(source_depths=many, distances=many + 1, receiver_depths=many)
     # QSEIS's nodes: the same layers, the same times.
-    nodes = pd.DataFrame(
-        {c: np.repeat(MODEL[c].to_numpy(), 2)[:-1] for c in MODEL.columns}
-    )
-    nodes["depth"] = [0.0, 2000.0, 2000.0, 10000.0, 10000.0]
-    np.testing.assert_allclose(p_times(nodes, **grid, layers=False), tp)
+    np.testing.assert_allclose(p_times(nodes(), **grid, layers=False), tp)
 
 
 def test_p_times_take_the_head_wave_under_a_fast_lid():
-    lid = pd.DataFrame(
-        {
-            "depth": [0.0, 2000.0],
-            "vp": [7500.0, 5000.0],
-            "vs": [4300.0, 2900.0],
-            "density": [3000.0, 2700.0],
-            "qp": [500.0, 500.0],
-            "qs": [250.0, 250.0],
-        }
+    lid = LayeredModel(
+        depth_min=[0.0, 2000.0],
+        vp=[7500.0, 5000.0],
+        vs=[4300.0, 2900.0],
+        density=[3000.0, 2700.0],
+        qp=[500.0, 500.0],
+        qs=[250.0, 250.0],
     )
     [[[tp]]] = p_times(
-        lid, source_depths=[6000.0], receiver_depths=[6000.0], distances=[40000.0]
+        columns(lid),
+        source_depths=[6000.0],
+        receiver_depths=[6000.0],
+        distances=[40000.0],
     )
     # Up 4 km to the lid at 5 km/s, along it at 7.5 km/s and down again:
     # more than a second before the direct wave at 8 s.
@@ -287,42 +285,23 @@ def test_legacy_qseis_takes_qseis_wavelet():
         synthetic.qseis.legacy.compute(MODEL, **kw, settings={"wavelet_duration": 0.5})
 
 
-def test_models_from_layered_model_and_a_csv_file(tmp_path):
-    kw = dict(**GRID, sampling_rate=5.0, duration=8.0)
-    want = synthetic.qseis.compute(MODEL, **kw)
-    layered = layered_model(**MODEL)
-    path = tmp_path / "model.csv"
-    MODEL.rename(columns={"depth": "depth_min"}).to_csv(path, index=False)
-    for model in (layered, path, str(path)):
-        got = synthetic.qseis.compute(model, **kw)
-        assert got[0] == want[0]
-
-
 def test_the_default_duration_covers_the_slowest_wave():
     [block] = synthetic.qseis.compute(MODEL, **GRID, sampling_rate=5.0)
     after = block.get_array("time")[-1] - block.attrs["lead"]  # (the first P)
     assert after == pytest.approx(1.25 * np.hypot(20000.0, 5000.0) / 2300.0, abs=0.2)
 
 
-def test_no_default_duration_without_velocities():
-    for engine in (synthetic.hspec96, synthetic.qseis):
-        with pytest.raises(ValueError, match="vp and vs must be positive"):
-            engine.compute(MODEL.assign(vp=0.0, vs=0.0), **GRID, sampling_rate=5.0)
-
-
 def test_the_default_duration_reaches_the_first_arrival():
     # 100 m from a source 100 m deep, 1.25 times the S time is 0.051 s,
     # 0.027 s after P: with the lead of 3.2 s that makes 16.1 samples,
     # which rounded would end the window at P.
-    model = pd.DataFrame(
-        {
-            "depth": [0.0],
-            "vp": [6000.0],
-            "vs": [3464.0],
-            "density": [2700.0],
-            "qp": [np.inf],
-            "qs": [np.inf],
-        }
+    model = LayeredModel(
+        depth_min=[0.0],
+        vp=[6000.0],
+        vs=[3464.0],
+        density=[2700.0],
+        qp=[np.inf],
+        qs=[np.inf],
     )
     [block] = synthetic.qseis.compute(
         model,
@@ -335,8 +314,7 @@ def test_the_default_duration_reaches_the_first_arrival():
 
 
 def test_a_fluid_layer_on_top():
-    ocean = MODEL.copy()
-    ocean.loc[0, ["vs", "qs"]] = [0.0, 0.0]
+    ocean = MODEL.replace(vs=[0.0, 3500.0, 4000.0])
     [block] = synthetic.qseis.compute(
         ocean,
         source_depths=[5000.0],
@@ -351,8 +329,6 @@ def test_a_fluid_layer_on_top():
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        (dict(velocity_model=MODEL.drop(columns="density")), "has no density"),
-        (dict(velocity_model=MODEL.drop(columns=["qp", "qs"])), "has no qp, qs"),
         (dict(sampling_rate=-1.0), "sampling_rate: must be finite and positive"),
         (dict(sampling_rate=[1.0]), "from_distance, value"),
         (dict(receiver_depths=[500.0], settings={"isurf": 2}), "every receiver"),
@@ -393,13 +369,6 @@ def test_the_binding_checks_its_starts():
         arrays(t0=tp - 0.35)
 
 
-def test_bad_model_kinds():
-    old = layers_dataset(layered_model([0.0], [5000.0], [2900.0], density=[2600.0]))
-    for other in ([1.0], old):
-        with pytest.raises(TypeError, match=r"seis\.core\.velocity\.layered_model"):
-            synthetic.qseis.compute(other, **GRID, sampling_rate=5.0)
-
-
 def test_settings_are_read_only_and_checked_by_the_binding():
     with pytest.raises(TypeError):
         synthetic.qseis.SETTINGS["isurf"] = 2  # type: ignore[index]
@@ -417,20 +386,18 @@ def test_settings_are_read_only_and_checked_by_the_binding():
 def test_too_many_sublayers():
     """Issue #129: the time of a first arrival grows with the square of the
     sublayers, so there is a limit, and the error says how many there are."""
-    model = pd.DataFrame(
-        {
-            "depth": [0.0, 20000.0],
-            "vp": [4000.0, 8000.0],
-            "vs": [2300.0, 4600.0],
-            "density": [2700.0, 2700.0],
-            "qp": [500.0, 500.0],
-            "qs": [250.0, 250.0],
-        }
+    model = LayeredModel(
+        depth_min=[0.0, 20000.0],
+        vp=[4000.0, 8000.0],
+        vs=[2300.0, 4600.0],
+        density=[2700.0, 2700.0],
+        qp=[500.0, 500.0],
+        qs=[250.0, 250.0],
     )
     kw = dict(source_depths=[10.0], distances=[1000.0], layers=False, dt=1 / 8000.0)
     with pytest.raises(ValueError, match=r"sublayers .*at most 8192, got 4\d{4}"):
-        p_times(model, **kw, vp_res=1e-7, vs_res=1e-7, ro_res=1e-7)
-    assert np.isfinite(p_times(model, **kw)).all()
+        p_times(columns(model), **kw, vp_res=1e-7, vs_res=1e-7, ro_res=1e-7)
+    assert np.isfinite(p_times(columns(model), **kw)).all()
 
 
 # --------------------------------------------------------------------------
@@ -479,9 +446,8 @@ def test_zero_phase_shift_follows_t_start():
 
 WHOLE_SPACE = dict(velocity_p=6000.0, velocity_s=3464.0, density=2700.0)
 #: The same as the one layer of a model.
-ONE_LAYER = pd.DataFrame(
-    {"depth": [0.0], "vp": [6000.0], "vs": [3464.0], "density": [2700.0]}
-    | {"qp": [np.inf], "qs": [np.inf]}
+ONE_LAYER = LayeredModel(
+    depth_min=0, vp=6000, vs=3464, density=2700, qp=np.inf, qs=np.inf
 )
 WHOLE_SPACE_GRID = dict(
     source_depths=[10000.0],
@@ -621,15 +587,13 @@ def test_long_windows_match_hspec96_in_a_crust(duration):
     # source kind (observed 0.37 % at 30 s and 0.72 % at 140 s). With a
     # fixed sample_rate of 10, the former default, QSEIS's periodic
     # images of the source arrived in the 140 s window: 31 % off.
-    crust = pd.DataFrame(
-        {
-            "depth": [0.0, 2000.0, 20000.0],
-            "vp": [4500.0, 6000.0, 7800.0],
-            "vs": [2600.0, 3460.0, 4400.0],
-            "density": [2400.0, 2700.0, 3300.0],
-            "qp": [np.inf] * 3,
-            "qs": [np.inf] * 3,
-        }
+    crust = LayeredModel(
+        depth_min=[0.0, 2000.0, 20000.0],
+        vp=[4500.0, 6000.0, 7800.0],
+        vs=[2600.0, 3460.0, 4400.0],
+        density=[2400.0, 2700.0, 3300.0],
+        qp=[np.inf] * 3,
+        qs=[np.inf] * 3,
     )
     kw = dict(
         source_depths=[8000.0],
@@ -639,7 +603,7 @@ def test_long_windows_match_hspec96_in_a_crust(duration):
         max_frequency=1.0,
     )
     h = hspec96_arrays(crust, lead=4.0, **kw)
-    q = qseis_arrays([crust[c] for c in MODEL_COLUMNS], t0=h["t0"], **kw)
+    q = qseis_arrays(columns(crust), t0=h["t0"], **kw)
     assert q["max_frequency"] == h["max_frequency"] == 1.0
     names = list(h["components"])
     order = [list(q["components"]).index(c) for c in names]
@@ -656,15 +620,13 @@ def test_a_narrow_band_matches_hspec96_in_a_crust():
     # L2 difference of every trace, weak ones too, is within 4 % (observed
     # 2.4 % at 10 km, 1.0 % at 30 km; 148 % and 20 % with the wavenumbers of
     # the fastest layer and a taper a wavelength wide).
-    model = pd.DataFrame(
-        {
-            "depth": [0.0, 2000.0, 4000.0, 6000.0, 20000.0, 33000.0],
-            "vp": [4500.0, 5400.0, 5800.0, 6200.0, 6800.0, 8000.0],
-            "vs": [2600.0, 3100.0, 3350.0, 3600.0, 3900.0, 4500.0],
-            "density": [2400.0, 2600.0, 2700.0, 2800.0, 2900.0, 3300.0],
-            "qp": [200.0, 300.0, 400.0, 600.0, 800.0, 1000.0],
-            "qs": [100.0, 150.0, 200.0, 300.0, 400.0, 500.0],
-        }
+    model = LayeredModel(
+        depth_min=[0.0, 2000.0, 4000.0, 6000.0, 20000.0, 33000.0],
+        vp=[4500.0, 5400.0, 5800.0, 6200.0, 6800.0, 8000.0],
+        vs=[2600.0, 3100.0, 3350.0, 3600.0, 3900.0, 4500.0],
+        density=[2400.0, 2600.0, 2700.0, 2800.0, 2900.0, 3300.0],
+        qp=[200.0, 300.0, 400.0, 600.0, 800.0, 1000.0],
+        qs=[100.0, 150.0, 200.0, 300.0, 400.0, 500.0],
     )
     kw = dict(
         source_depths=[10000.0],
@@ -683,14 +645,8 @@ def test_a_narrow_band_matches_hspec96_in_a_crust():
 
 
 def test_gradient_nodes_equal_layers_without_gradients():
-    nodes = arrays(
-        [
-            [0.0, 2000.0, 2000.0, 10000.0, 10000.0],
-            *(np.repeat(values, 2)[:-1] for values in LAYERS[1:]),
-        ],
-        layers=False,
-    )
-    np.testing.assert_array_equal(nodes["data"], arrays()["data"])
+    got = arrays(nodes(), layers=False)
+    np.testing.assert_array_equal(got["data"], arrays()["data"])
 
 
 # --------------------------------------------------------------------------
@@ -840,10 +796,9 @@ def test_thread_count_does_not_change_results():
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
 def test_runs_on_the_seis_pool():
     assert_runs_on_seis_pool(
-        "import pandas as pd\n"
-        "from seis import synthetic\n"
-        "m = pd.DataFrame({'depth': [0.0], 'vp': [6000.0], 'vs': [3500.0],\n"
-        "    'density': [2700.0], 'qp': [500.0], 'qs': [250.0]})\n"
+        "from seis import LayeredModel, synthetic\n"
+        "m = LayeredModel(\n"
+        "    depth_min=0, vp=6000, vs=3500, density=2700, qp=500, qs=250)\n"
         "synthetic.qseis.compute(m, source_depths=[5000.0], distances=[1e4],\n"
         "    sampling_rate=10.0, duration=4.4)\n",
         threads=3,

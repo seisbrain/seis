@@ -18,12 +18,12 @@ import pandas as pd
 from seis._patch import Patch, get_coord
 from seis._patch._coords import as_given
 from seis.core._checks import positive
-from seis.core.velocity import old_form
+from seis.core.earth import MATERIAL, LayeredModel
 
 if TYPE_CHECKING:
     from seis.synthetic._io import StoredBlock
 
-CONVENTIONS = "seis-greens-2"
+CONVENTIONS = "seis-greens-3"
 """The conventions a store follows (`Store.manifest`)."""
 
 LAYERED_DIMS = ("source_depth", "receiver_depth", "distance", "component", "time")
@@ -45,9 +45,6 @@ MOMENT_COMPONENTS = (
 
 FORCE_COMPONENTS = ("ZVF", "RVF", "ZHF", "RHF", "THF")
 """The basis components of forces in a layered block."""
-
-MODEL_COLUMNS = ("depth", "vp", "vs", "density", "qp", "qs")
-"""The columns of a store's model (`Store.velocity_model`): m, m/s, kg/m³."""
 
 BLOCK_ATTRS = ("geometry", "lead", "frequency_max", "quantity", "source")
 """The block attributes every block has."""
@@ -289,32 +286,6 @@ def _check_leads(index: pd.DataFrame) -> None:
         )
 
 
-# ------------------------------------------------------------------- model
-
-
-def _model_table(model) -> pd.DataFrame:
-    if model is None:
-        return pd.DataFrame({c: np.empty(0) for c in MODEL_COLUMNS})
-    model = old_form(model)
-    if not isinstance(model, pd.DataFrame):
-        raise TypeError(
-            "velocity_model: must be a DataFrame of layers "
-            f"(seis.core.velocity.layered_model()), got {type(model).__name__}"
-        )
-    missing = [c for c in MODEL_COLUMNS if c not in model.columns]
-    if missing:
-        raise ValueError(f"velocity_model: it has no column {', '.join(missing)}")
-    out = pd.DataFrame(
-        {c: model[c].to_numpy(dtype=np.float64, copy=True) for c in MODEL_COLUMNS}
-    )
-    if np.any(np.isnan(out.to_numpy())):
-        raise ValueError("velocity_model: values must not be NaN")
-    depth = out["depth"].to_numpy()
-    if np.any(np.diff(depth) <= 0):
-        raise ValueError("velocity_model: depth must increase strictly")
-    return out
-
-
 def _parameters_json(parameters) -> str:
     if parameters is None:
         parameters = {}
@@ -353,10 +324,9 @@ class Store:
     blocks : sequence of seis.Patch
         The blocks, kept as float32. As for
         any patch, the arrays they were made of must not change.
-    velocity_model : pandas.DataFrame, optional
-        The model as a table, one row per layer, with the columns ``depth``
-        (of its top, m), ``vp`` and ``vs`` (m/s), ``density`` (kg/m³), ``qp`` and
-        ``qs``.
+    velocity_model : LayeredModel, optional
+        The [earth model](../user-guide/earth_models.qmd) that they were computed for:
+        layers with all numbers.
     engine : str
         The program that computed the blocks.
     engine_version : str, optional
@@ -389,7 +359,7 @@ class Store:
         self,
         blocks: Iterable[Patch],
         *,
-        velocity_model=None,
+        velocity_model: LayeredModel | None = None,
         engine: str,
         engine_version: str = "",
         parameters=None,
@@ -403,7 +373,14 @@ class Store:
         _raise(problems)
         if not isinstance(engine, str) or not engine:
             raise ValueError("engine: must be a non-empty str")
-        table = _model_table(velocity_model)
+        if velocity_model is not None and (
+            not isinstance(velocity_model, LayeredModel)
+            or velocity_model._numbers != [*MATERIAL]
+        ):
+            raise ValueError(
+                "velocity_model: must be a seis.LayeredModel with all numbers: "
+                f"{', '.join(MATERIAL)}"
+            )
         index = _index([_index_row(b, "") for b in blocks])
         params = _parameters_json(parameters)
         manifest = {
@@ -413,7 +390,7 @@ class Store:
             "seis_version": seis.__version__,
             "conventions": CONVENTIONS,
         }
-        self._set(blocks, index, manifest, table)
+        self._set(blocks, index, manifest, velocity_model)
 
     def _set(self, handles, index, manifest, model) -> None:
         _check_leads(index)
@@ -460,9 +437,9 @@ class Store:
         return self._manifest
 
     @property
-    def velocity_model(self) -> pd.DataFrame:
-        """The model as a table: a new DataFrame."""
-        return self._model.copy()
+    def velocity_model(self) -> LayeredModel | None:
+        """The model that the blocks were computed for, or None."""
+        return self._model
 
     def __getitem__(self, i: int) -> Patch:
         i = operator.index(i)
@@ -607,7 +584,7 @@ def concat(stores: Iterable[Store]) -> Store:
     ```python
     from seis import synthetic
 
-    medium = {"vp": 6000.0, "vs": 3500.0, "density": 2700.0}
+    medium = {"velocity_p": 6000.0, "velocity_s": 3500.0, "density": 2700.0}
     near = synthetic.wholespace.compute(
         **medium, source_depths=[5000.0], distances=[0.0, 1000.0, 2000.0],
         sampling_rate=100.0, lead=0.2,
@@ -625,9 +602,11 @@ def concat(stores: Iterable[Store]) -> Store:
     if not all(isinstance(s, Store) for s in stores):
         raise TypeError("concat takes Stores")
     first = stores[0]
-    for s in stores[1:]:
-        if not s._model.equals(first._model):
-            raise ValueError("the stores have different models")
+    models = [
+        pd.DataFrame() if s._model is None else s._model.to_frame() for s in stores
+    ]
+    if not all(model.equals(models[0]) for model in models):
+        raise ValueError("the stores have different models")
     versions: dict[str, str] = {}
     for s in stores:
         engine, version = s._manifest["engine"], s._manifest["engine_version"]

@@ -14,6 +14,7 @@ from collections.abc import Mapping, Sequence
 
 from seis._seis import qseis as _qseis
 from seis.core._params import Defaults, compiled_names, takes_settings
+from seis.core.earth import ModelLike
 from seis.synthetic._store import Store
 from seis.synthetic.qseis.core import SETTINGS as _SETTINGS
 from seis.synthetic.qseis.core import _compute
@@ -32,7 +33,7 @@ the wavenumber integral), ``wavelet_duration`` (samples; None: 4) and
 @compiled_names(max_frequency="frequency_max")
 @takes_settings(SETTINGS)
 def compute(
-    velocity_model,
+    velocity_model: ModelLike,
     *,
     source_depths,
     distances,

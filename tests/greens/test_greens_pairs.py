@@ -7,27 +7,24 @@ from __future__ import annotations
 import warnings
 
 import numpy as np
-import pandas as pd
 import pytest
 from greens_helpers import stations
 from scipy.signal import butter, sosfilt
 from shared import slow
 
-from seis import synthetic
+from seis import LayeredModel, synthetic
 from seis.exceptions import GreensStoreError
 from seis.synthetic import hspec96
 from seis.synthetic._synth import basis_arrays
 
 #: A three-layer crust over a half-space, with density and Q.
-MODEL = pd.DataFrame(
-    {
-        "depth": [0.0, 3000.0, 25000.0],
-        "vp": [5000.0, 6200.0, 7800.0],
-        "vs": [2900.0, 3600.0, 4400.0],
-        "density": [2500.0, 2800.0, 3300.0],
-        "qp": [300.0, 600.0, 1000.0],
-        "qs": [150.0, 300.0, 500.0],
-    }
+MODEL = LayeredModel(
+    depth_min=[0.0, 3000.0, 25000.0],
+    vp=[5000.0, 6200.0, 7800.0],
+    vs=[2900.0, 3600.0, 4400.0],
+    density=[2500.0, 2800.0, 3300.0],
+    qp=[300.0, 600.0, 1000.0],
+    qs=[150.0, 300.0, 500.0],
 )
 
 MOMENT = synthetic.MOMENT_COMPONENTS
@@ -323,12 +320,9 @@ def test_regional_store_at_1_hz():
 
 
 def test_water_on_top():
-    """hspec96 has no fluid layers: an error that says so, before it is asked."""
-    water = pd.DataFrame(
-        {"depth": [-2000.0], "vp": 1500.0, "vs": 0.0, "density": 1030.0}
-    )
-    model = pd.concat([water.assign(qp=np.inf, qs=np.inf), MODEL], ignore_index=True)
-    with pytest.raises(ValueError, match="no fluid layers") as e:
+    """hspec96 takes no fluid: said of the model, before hspec96 is asked."""
+    model = MODEL.replace(vs=[0.0, 3600.0, 4400.0])
+    with pytest.raises(ValueError, match="hspec96 takes no fluid") as e:
         synthetic.compute_for_pairs(
             model,
             distances=20e3,
@@ -359,17 +353,4 @@ def test_bad_values(kw, match):
     with pytest.raises(ValueError, match=match):
         synthetic.compute_for_pairs(
             MODEL, **(good | dict(sampling_rate=2.0, duration=60.0) | kw)
-        )
-
-
-@pytest.mark.parametrize("model", [MODEL[:0], MODEL.assign(depth=[-np.inf, 1.0, 2.0])])
-def test_a_model_without_layers(model):
-    with pytest.raises(ValueError, match="must have layers, each with a finite top"):
-        synthetic.compute_for_pairs(
-            model,
-            distances=20e3,
-            source_depths=8e3,
-            frequency_max=0.1,
-            sampling_rate=2.0,
-            duration=60.0,
         )

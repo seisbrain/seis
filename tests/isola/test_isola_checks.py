@@ -445,3 +445,10 @@ def test_a_density_in_g_cm3_is_refused():
         isola.moment_tensors(
             event_tables(), STATIONS, model, dataset().stream, **quick()
         )
+
+
+def test_a_store_without_its_model():
+    """The times of the first waves are computed with it."""
+    bare = synthetic.Store(dataset().store, engine="x")
+    with pytest.raises(ValueError, match=r"^store: must have its velocity_model"):
+        run(dataset().stream, store=bare)

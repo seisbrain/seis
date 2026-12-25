@@ -487,21 +487,6 @@ def test_the_depths_of_a_model_count_from_its_top(top):
     assert got.moment_tensor.tensor == want.moment_tensor.tensor
 
 
-def test_a_store_without_a_model():
-    from seis import synthetic
-
-    d = dataset()
-    store = synthetic.Store(list(d.store), engine="test")
-    kw = quick(trial_depths=[8000.0])
-    want, got = (
-        isola.moment_tensors(catalog(), STATIONS, None, d.stream, store=s, **kw)
-        .catalog[0]
-        .focal_mechanisms[0]
-        for s in (d.store, store)
-    )
-    assert got.moment_tensor.tensor == want.moment_tensor.tensor
-
-
 def test_trial_grids_and_mapping_streams():
     """A 3 x 3 grid of nodes 1 km apart (between the store's distances)
     finds the epicentre, without a warning; streams by event id."""

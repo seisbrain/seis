@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import math
 import os
-import shutil
 import time
-from pathlib import Path
 
 import numpy as np
 import pytest
 from greens_helpers import check, seismograms_arrays, small_store
-from shared import slow
+from shared import assert_same_model, slow
 
 import seis.io as sio
 from seis import synthetic
@@ -28,6 +26,7 @@ def test_round_trip(tmp_path):
     sio.write_greens(a, path)
     b = sio.read_greens(path)
     assert dict(b.manifest) == dict(a.manifest)
+    assert_same_model(b.velocity_model, a.velocity_model)
     assert list(b.index["location"]) == ["blocks/0", "blocks/1"]
     assert b.index.drop(columns="location").equals(a.index.drop(columns="location"))
     for x, y in zip(a, b, strict=True):
@@ -213,9 +212,11 @@ def test_blocks_are_new_arrays_each_read(tmp_path):
             held[...] = 1.0
     with pytest.raises(IndexError, match="a store of 1 blocks"):
         lazy[1]
-    # The blocks make a new store as they are.
+    # The blocks make a new store as they are, here without a model.
     again = synthetic.Store(lazy, engine="x")
     assert again[0] == lazy[0]
+    sio.write_greens(again, tmp_path / "again.zarr")
+    assert sio.read_greens(tmp_path / "again.zarr").velocity_model is None
 
 
 def test_lazy_stores_do_not_depend_on_the_working_directory(tmp_path, monkeypatch):
@@ -227,34 +228,14 @@ def test_lazy_stores_do_not_depend_on_the_working_directory(tmp_path, monkeypatc
     check(lazy)
 
 
-def test_a_store_that_xarray_wrote(tmp_path):
-    """tests/greens/data/store_zarr.zip, by scripts/xarray_test_files.py with
-    seis as it was when xarray wrote the blocks."""
-    data = Path(__file__).parent / "data/store_zarr.zip"
-    shutil.unpack_archive(data, tmp_path / "old.zarr")
-    old = sio.read_greens(tmp_path / "old.zarr")
-    check(old)
-    new = small_store(
-        distances=[0.0, 1000.0, 2000.0],
-        sampling_rate=[(0.0, 50.0), (1500.0, 25.0)],
-        components=["ZEX", "REX"],
-        duration=0.92,
-    )
-    assert old.index.drop(columns="location").equals(new.index.drop(columns="location"))
-    for a, b in zip(old, new, strict=True):
-        assert a.dims == b.dims and dict(a.attrs) == dict(b.attrs)
-        assert all(coord == b.coords[name] for name, coord in a.coords.items())
-        # (computed on another machine, perhaps)
-        np.testing.assert_allclose(a.data, b.data, rtol=1e-6, atol=1e-26)
-    # and xarray reads what is written now as what it wrote
+def test_xarray_opens_the_blocks(tmp_path):
     xr = pytest.importorskip("xarray")
-    sio.write_greens(old, tmp_path / "new.zarr")
-    for group in ("blocks/0", "blocks/1"):
-        there, here = (
-            xr.open_dataset(
-                tmp_path / name, engine="zarr", group=group, consolidated=False
-            ).load()
-            for name in ("old.zarr", "new.zarr")
+    store = small_store(sampling_rate=[(0.0, 50.0), (1500.0, 25.0)])
+    path = tmp_path / "s.zarr"
+    sio.write_greens(store, path)
+    assert len(store) == 2
+    for i, block in enumerate(store):
+        there = xr.open_dataset(
+            path, engine="zarr", group=f"blocks/{i}", consolidated=False
         )
-        xr.testing.assert_identical(there, here)
-        assert there["data"].encoding["chunks"] == here["data"].encoding["chunks"]
+        xr.testing.assert_identical(there["data"], block.to_xarray().rename("data"))

@@ -19,7 +19,6 @@ import seis
 from seis import Inventory, catalog, core
 from seis.associate import _picks as associate
 from seis.associate.real import io as real
-from seis.core import velocity
 from seis.core._relative import catalog_differential_times, check_differential_times
 from seis.core.earth import model_for
 from seis.core.select import join_stations, missing_stations, phase_picks
@@ -620,10 +619,9 @@ def test_event_depths_in_km():
     silent(core.to_tables, {"origins": tables.origins})
 
 
-#: The readers of a layered model, of all the programs that have one.
+#: What reads a table of layers.
 MODEL_READERS = {
-    "most programs": lambda model: velocity._checked_1d(model, "HypoDD", ""),
-    "programs of the earth models": lambda model: model_for("Hypoinverse", model),
+    "most programs": lambda model: model_for("HypoDD", model),
     "NonLinLoc's grids": lambda model: travel_time_grids(
         channel_table(stations_file(["00"], dtype=str)),
         model,
@@ -640,11 +638,10 @@ def test_layers_in_km(reader):
     read = MODEL_READERS[reader]
     vp = np.array([5000.0, 6000.0, 8000.0])
     table = seis.LayeredModel(depth_min=[0, 4, 15], vp=vp, vs=vp / 1.75).to_frame()
-    say = "velocity_model.depth: must be in m, the deepest layer starts at 15 (km?)"
-    if reader in ("programs of the earth models", "NonLinLoc's grids"):
-        say = "velocity_model.depth_min: must be in m, the deepest is 15 (km?)"
+    say = "velocity_model.depth_min: must be in m, the deepest is 15 (km?)"
     one_warning(RiskySettingWarning, say, read, table)
     silent(read, table.assign(depth_min=table["depth_min"] * 1000))
     silent(read, table[:1])
     # Soil is ordinary there.
-    silent(velocity._layer_table, table, ["depth", "vp"], program="QSEIS")
+    layers = table.assign(density=2700.0, qp=300.0, qs=150.0)
+    silent(partial(model_for, "QSEIS"), layers)

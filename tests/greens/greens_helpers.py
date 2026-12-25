@@ -13,6 +13,7 @@ from seis._seis import qseis as _qseis
 
 from seis import synthetic
 from seis.synthetic import _store, _synth
+from seis.synthetic._engine import columns
 
 MEDIUM = {"velocity_p": 6000.0, "velocity_s": 3464.0, "density": 2700.0}
 
@@ -271,11 +272,11 @@ def hspec96_arrays(
 ) -> dict:
     """hspec96 at one sampling rate; ``duration`` (s) is the length of the
     traces from their first sample."""
-    layers = [model[c].to_numpy() for c in _store.MODEL_COLUMNS]
     grid = _grid(source_depths, receiver_depths, distances)
     n = round(duration * sampling_rate) + 1
+    names = list(components)
     out = _hspec96.compute(
-        *layers, *grid, 1 / sampling_rate, n, list(components), legacy, **params
+        *columns(model), *grid, 1 / sampling_rate, n, names, legacy, **params
     )
     return out | {"components": list(components)}
 

@@ -128,6 +128,14 @@ print(out.origins.query("preferred").iloc[0].comments[0])
 - **Arrivals:** the new origin carries the arrivals of the origin it started from (picks, phases, weights; distances and azimuths from the new epicentre), without takeoff angles: for mechanisms give HASH `stations` and a `velocity_model`.
 - **[Warnings](basics.qmd#warnings):** `EventSkippedWarning`, `PickSkippedWarning`, `DuplicatePickWarning`, `MissingStationWarning`, `DataSkippedWarning`, `PoorFitWarning`, `LocationFailedWarning` (not relocated), and `AdjustedWarning`.
 
+To judge a run, look at its `iterations`, which has a row for each iteration of each cluster ([columns](../reference/locate.hypodd.relocate.qmd)): the shifts should become small and the residuals level off, with most events and times still in use.
+
+```{python}
+result = hdd.relocate(ex.catalog, ex.inventory, ex.model, differential_times=dt)
+columns = ["iteration", "ct_fraction", "rms_ct", "depth_shift", "condition_number"]
+result.iterations[columns].iloc[::4].round(3)
+```
+
 The events that were not relocated, with the reasons:
 
 ```{python}

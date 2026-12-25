@@ -169,7 +169,8 @@ def error(catalog):
     return np.sqrt(east**2 + north**2 + (o.depth - t.depth) ** 2)
 
 
-layered = nll.locate(ex3.catalog, ex3.inventory, ex.model).catalog  # the 1D example model
+# (the 1D example model)
+layered = nll.locate(ex3.catalog, ex3.inventory, ex.model).catalog
 print(f"median error: 3D model {error(in_3d).median():.0f} m, "
       f"layered model {error(layered).median():.0f} m")
 ```

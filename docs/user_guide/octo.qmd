@@ -94,7 +94,9 @@ moved = (seconds + dense["station"].map(pd.Series(shifts, codes))) % seconds.max
 shifted = dense.assign(time=start + pd.to_timedelta(moved, unit="s"))
 for n in (8, 14, 20):
     found = octo.associate(dense, ds.inventory, ds.model, min_picks=n).catalog
-    chance = octo.associate(shifted, ds.inventory, ds.model, min_picks=n).catalog
+    chance = octo.associate(
+        shifted, ds.inventory, ds.model, min_picks=n
+    ).catalog
     print(f"min_picks={n}: {len(found.events)} events, {len(chance.events)} from shifted picks")
 ```
 

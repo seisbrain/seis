@@ -6,9 +6,9 @@ This tutorial takes a set of picks through association, location, relocation and
 
 | Step | Program | Call |
 |---|---|---|
-| 1. Associate | [Octo](octo.qmd) | `associate(picks, stations, model)` |
-| 2. Locate | [Hypoinverse](hypoinverse.qmd) or [NonLinLoc](nonlinloc.qmd) | `locate(tables, stations, model)` |
-| 3. Relocate | [GrowClust](growclust.qmd) or [HypoDD](hypodd.qmd) | `relocate(located, stations, ...)` |
+| 1. Associate | [Octo](octo.qmd) | `associate(picks, stations, model).catalog` |
+| 2. Locate | [Hypoinverse](hypoinverse.qmd) or [NonLinLoc](nonlinloc.qmd) | `locate(tables, stations, model).catalog` |
+| 3. Relocate | [GrowClust](growclust.qmd) or [HypoDD](hypodd.qmd) | `relocate(located, stations, ...).catalog` |
 | 4. Mechanisms | [HASH](hash.qmd) | `focal_mechanisms(relocated, stations, model)` |
 
 : {.table-stack}

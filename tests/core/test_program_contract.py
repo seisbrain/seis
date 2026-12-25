@@ -470,11 +470,12 @@ SPECTRAL_MAGNITUDES = Program(
     summary=magnitudes,
 )
 
-#: The table that a program adds to, by the numbers that are compared.
+#: The tables that a program adds a preferred result to, if not to the origins.
 ADDS_TO = {
-    origins: "origins",
-    mechanisms: "focal_mechanisms",
-    magnitudes: "magnitudes",
+    "hash": ("focal_mechanisms",),
+    "isola": ("focal_mechanisms", "magnitudes"),
+    "source": ("magnitudes",),
+    "spectra": ("magnitudes",),
 }
 
 
@@ -501,14 +502,23 @@ def test_a_second_run_adds_to_the_first(name, kind):
         assert ids.notna().all() and ids.is_unique, table
     for table, ids in before.items():
         assert ids.isin(after[table]).all(), table
-    adds_to = ADDS_TO[prog.summary]
-    rows = getattr(second, adds_to)
-    new = rows[~rows["resource_id"].isin(before[adds_to])]
-    best = rows[rows["preferred"] & rows["event_id"].isin(new["event_id"])]
-    assert len(new)
-    assert sorted(best["event_id"]) == sorted(new["event_id"].unique())
-    newest = best["resource_id"].isin(new["resource_id"])
-    assert newest.all()
+    given = _ids(T.to_tables(prog.data().input))
+    for table in ADDS_TO.get(name, ("origins",)):
+        old = given.get(table, pd.Series(dtype=str))
+        made, again = (
+            rows[~rows["resource_id"].isin(known)]
+            for rows, known in (
+                (getattr(first, table), old),
+                (getattr(second, table), before[table]),
+            )
+        )
+        # As much as the first run, for the same events.
+        assert len(made)
+        assert sorted(again["event_id"]) == sorted(made["event_id"])
+        rows = getattr(second, table)
+        best = rows[rows["preferred"] & rows["event_id"].isin(made["event_id"])]
+        assert sorted(best["event_id"]) == sorted(made["event_id"].unique())
+        assert best["resource_id"].isin(again["resource_id"]).all()
 
 
 def test_a_model_may_have_density_and_quality_factors(prog):

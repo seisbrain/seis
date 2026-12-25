@@ -244,6 +244,7 @@ OPTIONS = {
     "horizontal_spacing": "horizontal spacing of the nodes or the cells (m)",
     "horizontal_uncertainty": "standard deviation of the epicentres (m)",
     "interfaces": "tops of layers that are not flat",
+    "labels": "the grid labels of some of the stations",
     "lag_max": "largest lag that is compared (s)",
     "lag_min": "least lag that is compared (s)",
     "lead": "how long before the first P wave the traces start (s)",

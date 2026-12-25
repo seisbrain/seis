@@ -215,6 +215,7 @@ def travel_time_grids(
     depth_min: float | None = None,
     margin: float = 30000.0,
     angles: bool = False,
+    labels: Sequence[str] | None = None,
     directory: str | os.PathLike | None = None,
     settings: Mapping | None = None,
 ) -> Spool:
@@ -250,6 +251,9 @@ def travel_time_grids(
     angles : bool, default False
         Add a grid of take-off angles after each grid of times; `locate()`
         reports them.
+    labels : sequence of str, optional
+        Only the grids of these stations, ``"NET_STA_LOC"`` as in the result:
+        the same as in a call for all.
     directory : str or PathLike, optional
         Write the grids there as NonLinLoc's files,
         ``seis.<phase>.<station>.time``, and map them from the disk.
@@ -309,6 +313,7 @@ def travel_time_grids(
         depth_min=depth_min,
         margin=not_negative("margin", margin),
         angles=angles,
+        labels=labels,
         directory=directory,
         **settings,
     )
@@ -324,18 +329,17 @@ def _travel_time_grids(
     depth_min,
     margin,
     angles,
+    labels,
     directory,
-    labels=None,
     distance_max=None,
     projection=None,
     max_memory=None,
     grid_mode=None,
     warn=True,
 ):
-    """`travel_time_grids()` of a model that is read (``labels``:
-    of these stations only; ``distance_max``: the largest distance (m) of the grids
-    of a layered model, instead of ``margin``; ``warn``: warn about labels with
-    channels at several positions)."""
+    """`travel_time_grids()` of a model that is read (``distance_max``: the
+    largest distance (m) of the grids of a layered model, instead of ``margin``;
+    ``warn``: warn about labels with channels at several positions)."""
     three_d = _is_3d(velocity_model)
     if not three_d:
         velocity_model = check_velocity_model(velocity_model)
@@ -357,7 +361,10 @@ def _travel_time_grids(
     if labels is None:
         lab = list(rows)
     else:
-        wanted = set(labels)
+        wanted = {str(v) for v in labels}
+        unknown = sorted(wanted.difference(rows))
+        if unknown:
+            raise ValueError(f"labels not among the stations: {unknown}")
         lab = [k for k in rows if k in wanted]
     if not lab:
         raise ValueError("no stations")

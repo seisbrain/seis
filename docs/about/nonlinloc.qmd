@@ -140,6 +140,7 @@ The options and settings of `locate` and `travel_time_grids` and the NonLinLoc s
 | `phases` | `VGTYPE` |
 | `depth_min` | `VGGRID` `z_orig` |
 | `grid_mode` | `GTMODE` `GRID2D`/`GRID3D` |
+| `labels` | `GTSRCE` |
 
 A catalog has a pick of a station and phase once, so there is nothing to choose for `iRejectDuplicateArrivals`, and a pick that `LOCEXCLUDE` leaves out is a rejected one there.
 

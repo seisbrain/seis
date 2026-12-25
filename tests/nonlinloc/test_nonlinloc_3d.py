@@ -496,7 +496,7 @@ def test_grids_without_a_projection():
 def test_the_phase_of_a_grid_selects_picks():
     """A grid's own phase is known to the pick-phase selection, as to the
     location."""
-    [g] = nll.travel_time_grids(stations()[:1], MODEL, phases=["P"])
+    [g] = nll.travel_time_grids(stations(), MODEL, phases=["P"], labels=["XX_S00_--"])
     pairs = core._grid_pairs([g.update_attrs(phase="Pb")])
     assert "Pb" in core._known_phases(pairs, None)
     # a grid without one is refused

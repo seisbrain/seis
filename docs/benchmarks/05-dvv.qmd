@@ -33,6 +33,8 @@ print(bp.problems("dvv"))
 
 ## Stretching
 
+seis reads each trace from samples 32 times finer than its own, to reduce the bias of small changes; making them takes the same time whatever the number of stretches tried.
+
 ```{python}
 #| echo: false
 #| renderings: [light, dark]

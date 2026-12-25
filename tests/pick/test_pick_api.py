@@ -395,6 +395,22 @@ def test_thresholds_are_above_zero():
         ap.trigger(Unreadable(), trigger_threshold=0.0, detrigger_threshold=0.0)
 
 
+@pytest.mark.parametrize("method", TRIGGERS)
+def test_a_threshold_above_the_largest_ratio(method):
+    """The ratio is largest where a wave follows zeros, ``lta / sta`` in samples:
+    a trigger at that value is found, and a threshold above it is an error."""
+    record = trace("HHZ", np.r_[np.zeros(900), np.ones(300)])
+    windows = dict(method=method, sta=0.64, lta=2.56)
+    df = ap.trigger(record, trigger_threshold=4.0, **windows)
+    assert list(df["strength"]) == [4.0]
+    match = "threshold: must be at most lta / sta = 4 (256 / 64 samples), got 4.1"
+    with pytest.raises(ValueError, match=re.escape(match)):
+        ap.trigger(record, trigger_threshold=4.1, **windows)
+    # (0.014 s is one sample, so the ratio goes to 10 and not only to 7.1)
+    windows = dict(method=method, sta=0.014, lta=0.1)
+    assert len(ap.trigger(record, trigger_threshold=9.0, **windows)) == 1
+
+
 def test_filterpicker_has_its_own_function():
     """Its triggers need its confirmation, so it is no method of trigger()."""
     with pytest.raises(ValueError, match="unknown method"):

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `seis.pick.trigger()` refuses a `trigger_threshold` above `lta / sta`, the largest value that the ratio can have. It gave an empty table, as for a quiet record.
 - `seis.test.reference.growclust.relocate()` reads the day 32 or 0 that the original GrowClust writes where an origin moves past midnight into another month. It stopped with a `ValueError`.
 
 ## 0.0.1 (December 2026)

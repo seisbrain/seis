@@ -14,8 +14,8 @@ import pandas as pd
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._params import check_settings
+from seis.core.earth import GradientModel, LayeredModel, points
 from seis.core.stations import StationsLike
-from seis.core.velocity import _nodes
 from seis.exceptions import ProgramError
 from seis.source.hash import SETTINGS
 from seis.source.hash._catalog import (
@@ -26,7 +26,6 @@ from seis.source.hash._catalog import (
     mechanism_rows,
     models,
 )
-from seis.test.reference import km_model
 from seis.test.reference._programs import run_program
 from seis.test.reference._workdir import working_directory
 from seis.warnings import EventSkippedWarning, FitFailedWarning
@@ -65,16 +64,13 @@ class Mechanism:
     quality: str
 
 
-def _velocity_file(path, model: pd.DataFrame) -> None:
-    """MK_TABLE's velocity file (km, km/s) of a seis 1D model (m, m/s)."""
-    model = km_model(model)
-    tops = model["depth"].values
-    bottom = max(200.0, float(tops[-1]) + 100.0)
-    depth, vel = _nodes(model, bottom, "P")
-    depth = depth - tops[0]
+def _velocity_file(path, model: LayeredModel | GradientModel) -> None:
+    """MK_TABLE's velocity file (km, km/s) of a model, whose top is its depth 0."""
+    top, last = (float(model.to_frame().iloc[k, 0]) for k in (0, -1))
+    profile = points(model, top, max(200e3, last + 100e3))
     with open(path, "w") as fh:
-        for d, v in zip(depth, vel, strict=True):
-            fh.write(f"{d:.4f} {v:.4f}\n")
+        for d, v in zip(profile["depth"] - top, profile["vp"], strict=True):
+            fh.write(f"{d / 1000.0:.4f} {v / 1000.0:.4f}\n")
 
 
 def write_input(
@@ -214,7 +210,7 @@ def focal_mechanisms(
             raise ValueError(f"give 1 to {MAX_VELOCITY_MODELS} velocity models")
         if stations is None:
             raise ValueError("stations: needed with a velocity_model")
-        tops = {float(m["depth"].values[0]) for m in model_list}
+        tops = {float(m.to_frame().iloc[0, 0]) for m in model_list}
         if len(tops) > 1:
             raise ValueError("HASH needs velocity models with the same surface depth")
         (top,) = tops
@@ -281,7 +277,7 @@ def _whole(name: str, value) -> int:
 
 def _run(
     inputs: Inputs,
-    model_list: list[pd.DataFrame],
+    model_list: list[LayeredModel | GradientModel],
     top: float,
     use_amp: bool,
     *,

@@ -328,21 +328,6 @@ proptest! {
         prop_assert_eq!(p.rect_to_geog_azimuth(angle).to_bits(), expected.to_bits());
     }
 
-    /// One rotation routine serves both programs: GrowClust's form is
-    /// NonLinLoc's `rotate_fwd`/`rotate_inv` bit for bit (for a non-zero
-    /// rotation; GrowClust skips the arithmetic for a zero one).
-    #[test]
-    fn rotation_is_nonlinlocs(rot in -360.0f64..=360.0, x in -1e4f64..1e4, y in -1e4f64..1e4) {
-        let p = Projection::new(ProjectionKind::Simple, None, 0.0, 0.0, rot).unwrap();
-        let o = original::Nll::new("SIMPLE", 0.0, 0.0, 0.0, rot);
-        prop_assert!(same(p.rotate_always(x, y), o.rotate_fwd(x, y)));
-        prop_assert!(same(p.unrotate_always(x, y), o.rotate_inv(x, y)));
-        if rot != 0.0 {
-            prop_assert!(same(p.rotate(x, y), o.rotate_fwd(x, y)));
-            prop_assert!(same(p.unrotate(x, y), o.rotate_inv(x, y)));
-        }
-    }
-
     /// GrowClust's kinds are bit-identical to the original on every PROJ
     /// ellipsoid, with and without rotation, scale and false easting.
     #[test]

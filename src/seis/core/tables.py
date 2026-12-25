@@ -52,7 +52,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import hashlib
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Collection, Mapping
 from typing import NoReturn, overload
 
 import numpy as np
@@ -1585,42 +1585,6 @@ def output_results(
         return _attach_objects(source, combined, results)
 
 
-def update_children(source, name: str, changes: Mapping[str, Mapping[str, Callable]]):
-    """
-    A catalog with some objects of its events changed, for results that
-    annotate objects (a pick's polarity) instead of adding new ones
-    (`output_results()`).
-
-    Parameters
-    ----------
-    source : obspy.Catalog or obspy.core.event.Event
-        A catalog or event, which is not changed.
-    name : str
-        The list of the events the objects are in (``"picks"``, ...).
-    changes : mapping
-        For each event id and resource id, as `to_tables()` gives them, a
-        function of the object that returns its new attributes (a dict).
-        Of objects that repeat an id, the first is changed: the one the
-        tables hold.
-
-    Returns
-    -------
-    obspy.Catalog or obspy.core.event.Event
-        A copy of ``source``.
-    """
-    from seis.core import _obspy
-
-    out = _obspy.copied(source)
-    events = events_of(out)
-    for event, key in zip(events, _objects.event_keys(events), strict=True):
-        wanted = dict(changes.get(key, {}))
-        for obj in getattr(event, name):
-            rid = id_string(obj.resource_id)
-            if rid in wanted:
-                obj.__dict__.update(wanted.pop(rid)(obj))
-    return out
-
-
 def _attach_objects(source, combined: EventTables, results):
     """The ObsPy output of `output_results()`: a copy of ``source`` with the
     objects of ``results``, whose rows ``combined`` holds too."""
@@ -1806,5 +1770,4 @@ __all__ = [
     "stream_ids",
     "to_catalog",
     "to_tables",
-    "update_children",
 ]

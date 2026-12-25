@@ -4,7 +4,7 @@ title: "Inventories and instrument responses"
 
 ```{python}
 #| echo: false
-import matplotlib
+import matplotlib.style
 
 matplotlib.style.use("data/seis.mplstyle")
 ```

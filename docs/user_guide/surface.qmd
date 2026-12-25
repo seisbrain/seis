@@ -4,7 +4,7 @@ title: "Surface waves"
 
 ```{python}
 #| echo: false
-import matplotlib
+import matplotlib.style
 
 matplotlib.style.use("data/seis.mplstyle")
 ```
@@ -506,8 +506,9 @@ for layers, column, style, label in [
 ]:
     v, tops_km = layers[column] / 1000, layers.depth / 1000
     left.stairs(v, [*tops_km, bottom / 1000], orientation="horizontal", baseline=None, ls=style, label=label)
-sd = found.vs_uncertainty / 1000
-left.fill_betweenx(found.depth / 1000, found.vs / 1000 - sd, found.vs / 1000 + sd, step="post", alpha=0.25, lw=0)
+last = found.iloc[[*range(len(found)), -1]]  # (the last layer down to the bottom)
+v, sd = last.vs / 1000, last.vs_uncertainty / 1000
+left.fill_betweenx([*found.depth / 1000, bottom / 1000], v - sd, v + sd, step="post", alpha=0.25, lw=0)
 left.set(xlabel="S velocity (km/s)", ylabel="Depth (km)", ylim=(bottom / 1000, 0))
 left.legend()
 viz.dispersion(fit.query("velocity_type == 'group'"), ax=right);

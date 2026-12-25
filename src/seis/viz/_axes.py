@@ -18,23 +18,37 @@ LINES = ("-", "--", "-.", ":")
 type Units = Literal["km", "m"]
 
 
-def begin(ax: Axes | None, height: float | None = None) -> Axes:
+def begin(ax: Axes | None, holds: str, height: float = 0.0) -> Axes:
     """The axes to draw on: ``ax``, or that of a new figure, at least ``height``
-    (inches) high."""
+    (inches) high. A picture is of what the axes ``holds``, with its units: another
+    one on the same axes would change what they say of what is drawn."""
     plt = import_pyplot()
-    if ax is not None:
-        return ax
-    width, usual = plt.rcParams["figure.figsize"]
-    size = (width, max(usual, height or 0.0))
-    return plt.subplots(figsize=size, layout="constrained")[1]
+    if ax is None:
+        width, usual = plt.rcParams["figure.figsize"]
+        size = (width, max(usual, height))
+        ax = plt.subplots(figsize=size, layout="constrained")[1]
+    there = getattr(ax, "_seis_holds", holds)
+    if there != holds and number(ax, ""):
+        raise ValueError(f"ax: holds {there}, and this is {holds}: use other axes")
+    vars(ax)["_seis_holds"] = holds
+    return ax
 
 
 def bar(ax: Axes, drawn, label: str, **ticks) -> None:
     """A colour bar of what is ``drawn``, as high as the axes and right of them."""
-    n = number(ax, "bar")
-    beside = ax.inset_axes((1.03 + 0.3 * n, 0.0, 0.04, 1.0))
+    beside = ax.inset_axes((1.03, 0.0, 0.04, 1.0))
     mark(ax, beside, "bar")
     ax.figure.colorbar(drawn, cax=beside, label=label, **ticks)
+
+
+def dates() -> tuple:
+    """Where the ticks of an axis of times are, and what they say (UTC)."""
+    from datetime import UTC
+
+    from matplotlib.dates import AutoDateLocator, ConciseDateFormatter
+
+    ticks = AutoDateLocator(tz=UTC)
+    return ticks, ConciseDateFormatter(ticks, tz=UTC)
 
 
 def end(ax: Axes, show: bool, *, inside: bool = False) -> Axes:
@@ -57,9 +71,10 @@ def end(ax: Axes, show: bool, *, inside: bool = False) -> Axes:
 
 
 def number(ax: Axes, kind: str) -> int:
-    """How many things of this ``kind`` (`mark()`) are on the axes."""
+    """How many things of this ``kind`` (`mark()`; "": of any) are on the axes."""
+    start = f"seis-{kind}-" if kind else "seis-"
     ids = (str(artist.get_gid()) for artist in ax.get_children())
-    return sum(name.startswith(f"seis-{kind}-") for name in ids)
+    return sum(name.startswith(start) for name in ids)
 
 
 def mark(ax: Axes, artist, kind: str) -> None:

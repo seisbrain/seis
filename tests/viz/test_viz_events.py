@@ -77,6 +77,53 @@ def test_a_map_around_a_centre():
 def test_a_map_across_180_degrees():
     ax = viz.map_events(events(longitude=[179.5, -179.5, 180.0]))
     np.testing.assert_allclose(points(ax)[:, 0], [179.5, 180.5, 180.0])
+    viz.map_events(events(longitude=-179.5), ax=ax)
+    np.testing.assert_allclose(points(ax, 1)[:, 0], 180.5)
+
+
+def test_a_map_of_the_world():
+    ax = viz.map_events(events(longitude=[-170.0, 0.0, 170.0]))
+    np.testing.assert_allclose(points(ax)[:, 0], [190, 0, 170])
+    viz.map_events(events(longitude=[-170.0, -10.0, 10.0]), ax=ax)
+    np.testing.assert_allclose(points(ax, 1)[:, 0], [190, 350, 10])
+    wide = viz.map_events(events(longitude=[-90.0, 0.0, 90.0]))
+    np.testing.assert_allclose(points(wide)[:, 0], [-90, 0, 90])
+
+
+def test_events_on_one_line():
+    """A map or a section of them is not a strip."""
+    table = events(latitude=40.0, longitude=[-120.0, -119.99, -119.98], depth=0.0)
+    for ax in (
+        viz.map_events(table),
+        viz.section(table, (40.0, -120.0), (40.0, -119.9)),
+    ):
+        ax.figure.canvas.draw()
+        box = ax.get_window_extent()
+        assert box.height > 0.09 * box.width > 20
+        assert len(points(ax)) == 3
+
+
+@pytest.mark.parametrize(
+    ("draw", "one", "other"),
+    [
+        (viz.map_events, {}, {"center": (40.0, -120.0)}),
+        (viz.map_events, {"center": (40.0, -121.0)}, {"center": (40.0, -120.0)}),
+        (viz.section, {"end": (40.0, -119.0)}, {"end": (40.0, -118.0)}),
+        (
+            viz.section,
+            {"end": (40.0, -119.0)},
+            {"end": (40.0, -119.0), "units": "m"},
+        ),
+    ],
+)
+def test_other_axes(draw, one, other):
+    """What is there would be at a wrong place: an error."""
+    if draw is viz.section:
+        one, other = ({"start": (40.0, -121.0)} | x for x in (one, other))
+    ax = draw(events(), **one)
+    with pytest.raises(ValueError, match=r"ax: holds a .*, and this is a .*: use"):
+        draw(events(), ax=ax, **other)
+    assert len(ax.collections) == 1
 
 
 @pytest.mark.parametrize(
@@ -134,6 +181,28 @@ def test_calls_on_one_axes_look_different():
     assert paths[0].shape != paths[1].shape
 
 
+def test_one_scale_of_colours():
+    """A depth has one colour, whichever call drew it, and there is one bar."""
+    ax = viz.map_events(events(depth=[5000.0, 5500.0, 6000.0]), color_by="depth")
+    viz.map_events(events(depth=[6000.0, 7000.0, 8000.0]), color_by="depth", ax=ax)
+    ax.figure.canvas.draw()
+    a, b = (drawn.get_facecolors() for drawn in ax.collections)
+    np.testing.assert_allclose(a[2], b[0])
+    (bar,) = ax.child_axes
+    np.testing.assert_allclose(bar.get_ylim(), [5, 8])
+    with pytest.raises(ValueError, match=r"color_by: the colours .* 'Depth \(km\)'"):
+        viz.map_events(events(), color_by="magnitude", ax=ax)
+    assert len(ax.collections) == 2
+
+
+def test_colours_of_times_are_utc():
+    with plt.rc_context({"timezone": "America/New_York"}):
+        ax = viz.map_events(events(), color_by="time")
+        ax.figure.canvas.draw()
+        first = ax.child_axes[0].get_yticklabels()[0]
+        assert first.get_position()[1] == date2num(np.datetime64("2024-01-01"))
+
+
 @pytest.mark.parametrize("color_by", [None, "depth"])
 def test_the_picture_holds_the_legend(color_by, tmp_path):
     """Beside the axes, or above them where a colour bar is: it covers no event, and
@@ -173,6 +242,18 @@ def test_a_section_draws_what_is_near_it():
     assert ax.get_ylabel() == "Depth (m)"
 
 
+def test_events_at_the_ends_of_a_section():
+    ends = (40.0, -120.0), (40.1, -119.9)
+    table = pd.DataFrame(ends, columns=["latitude", "longitude"]).assign(depth=1000.0)
+    assert len(points(viz.section(table, *ends))) == 2
+
+
+def test_no_event_near_a_section():
+    with pytest.warns(sw.EventSkippedWarning, match="there are none"):
+        ax = viz.section(events(), (50.0, 0.0), (50.0, 1.0))
+    assert not len(points(ax))
+
+
 def test_a_slanted_section():
     """To the north-east: an event on the line, and one beside it."""
     table = events(latitude=[40.05, 40.05, 41], longitude=[-119.95, -120.0, -120])
@@ -187,7 +268,7 @@ def test_a_slanted_section():
     [
         ({"end": (40.0, -120.0)}, "end: must be another place than start"),
         ({"start": (100.0, 0.0)}, "start: must be"),
-        ({"distance_max": 0.0}, "distance_max: must be finite and positive"),
+        ({"distance_max": 0.0}, "distance_max: must be positive"),
         ({"units": "miles"}, "units: must be 'km' or 'm', got 'miles'"),
     ],
 )
@@ -258,10 +339,14 @@ def test_many_events_are_smaller():
 
 def test_the_catalog_stays_as_it_was():
     ex = examples.load()
-    before = ex.catalog.origins.copy()
-    viz.map_events(ex.catalog, stations=ex.inventory, color_by="depth")
-    viz.section(core.to_catalog(ex.catalog), (40, -121), (40, -119), color_by="time")
-    pd.testing.assert_frame_equal(ex.catalog.origins, before)
+    line = (40, -121), (40, -119)
+    table, own = events(), core.to_catalog(ex.catalog).copy()
+    before = table.copy(), own.copy()
+    viz.map_events(table, stations=ex.inventory, color_by="depth")
+    viz.section(table, *line, color_by="time")
+    viz.section(own, *line, color_by="time")
+    pd.testing.assert_frame_equal(table, before[0])
+    assert own == before[1]
 
 
 def test_magnitudes():
@@ -311,8 +396,10 @@ def test_the_law_lies_on_the_events():
 
 
 def test_another_fit():
-    with pytest.raises(ValueError, match=r"fit: .*catalog.b_value\(\), got no a_value"):
-        viz.magnitude_frequency(events(), {"b_value": 1.0})
+    for name in FIT:
+        less = {key: value for key, value in FIT.items() if key != name}
+        with pytest.raises(ValueError, match=rf"fit: .*b_value\(\), got no {name}"):
+            viz.magnitude_frequency(events(), less)
 
 
 def test_an_event_without_a_magnitude():

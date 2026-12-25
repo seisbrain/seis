@@ -4,7 +4,7 @@ title: "Synthetic seismograms from Green's functions"
 
 ```{python}
 #| echo: false
-import matplotlib
+import matplotlib.style
 
 matplotlib.style.use("data/seis.mplstyle")
 ```

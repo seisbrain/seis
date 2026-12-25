@@ -4,14 +4,14 @@ title: "Pictures"
 
 ```{python}
 #| echo: false
-import matplotlib
+import matplotlib.style
 
 matplotlib.style.use("data/seis.mplstyle")
 ```
 
 `seis.viz` draws catalogs, records, dispersion and instrument responses with [matplotlib](https://matplotlib.org). It needs `pip install 'seis[viz]'`.
 
-Each function draws on one axes and returns it, for what you want to add or change (`ax.set_title(...)`). Without `ax=` it makes a figure; `show=True` puts it on the screen. Two calls on the same axes take different colours, markers and line styles, and `label=` names them in the legend, which stands beside the axes: make your own figures with `layout="constrained"`, which leaves room for it.
+Each function draws on one axes and returns it, for what you want to add or change (`ax.set_title(...)`). Without `ax=` it makes a figure; `show=True` puts it on the screen. Two calls on the same axes take different colours, markers and line styles; the axes must be the same, such as their units, `center` or `reference_time`. `label=` names the calls in the legend, which stands beside the axes: make your own figures with `layout="constrained"`, which leaves room for it.
 
 ```{python}
 from seis import examples, viz
@@ -57,7 +57,7 @@ ax = viz.records(station, one.catalog, reference_time=origin_time)
 ax.set_xlim(4, 11);
 ```
 
-`synthetics=` draws seismograms over the records, on the scale of each record ([example](isola.qmd#plot)). For windows of many events, name the coordinate that lines them up: `reference_time="reference_time"` ([example](xcorr.qmd)). For a fibre with thousands of channels, use DASCore: `patch.to_dascore().viz.waterfall()`.
+`synthetics=` draws seismograms over the records, each on one scale with its record ([example](isola.qmd#plot)). For windows of many events, name the coordinate that lines them up: `reference_time="reference_time"` ([example](xcorr.qmd)). For a fibre with thousands of channels, use DASCore: `patch.to_dascore().viz.waterfall()`.
 
 ## Draw magnitudes and their law {#magnitudes}
 

@@ -9,7 +9,6 @@ import pandas as pd
 
 from seis._seis.catalog import B_VALUE_DEFAULTS
 from seis.core import tables as T
-from seis.core._checks import positive
 from seis.core._warn import skip_events, warn
 from seis.core.proj import Projection
 from seis.core.select import preferred_magnitudes, usable_origins
@@ -56,6 +55,29 @@ def _places(events, require: tuple[str, ...]) -> pd.DataFrame:
     return origins[usable]
 
 
+def _check_color(ax: Axes | None, origins: pd.DataFrame, color_by) -> None:
+    """Refuse a ``color_by`` that is not a column with numbers or times, or another
+    than that of the events on the axes: a colour would then say two things."""
+    if color_by is None:
+        return
+    columns = [c for c in origins if origins[c].dtype.kind in "iufM"]
+    if color_by not in columns:
+        raise ValueError(
+            f"color_by: must be one of the columns {columns}, got {color_by!r}"
+        )
+    says = _NAMES.get(color_by, color_by)
+    there = [a.get_ylabel() for a in ax.child_axes if a.get_gid()] if ax else []
+    if any(name != says for name in there):
+        raise ValueError(
+            f"color_by: the colours of the axes are of {there[0]!r}, got {color_by!r}"
+        )
+
+
+def _drawn(ax: Axes) -> list:
+    """The events that are on the axes, a collection for each call."""
+    return [c for c in ax.collections if str(c.get_gid()).startswith("seis-events-")]
+
+
 def _scatter(ax: Axes, x, y, origins: pd.DataFrame, color_by, label) -> None:
     """The events at ``x`` and ``y``, coloured by one of their columns or in the
     next colour of the axes."""
@@ -69,21 +91,15 @@ def _scatter(ax: Axes, x, y, origins: pd.DataFrame, color_by, label) -> None:
         return
     import matplotlib as mpl
 
-    columns = [c for c in origins if origins[c].dtype.kind in "iufM"]
-    if color_by not in columns:
-        raise ValueError(
-            f"color_by: must be one of the columns {columns}, got {color_by!r}"
-        )
     values = origins[color_by]
     if not values.notna().any():  # (nor has a colour bar anything to say)
         _axes.mark(ax, ax.scatter(x, y, color="0.6", **look), "events")
         return
     dates = {}
     if values.dtype.kind == "M":
-        from matplotlib.dates import AutoDateLocator, ConciseDateFormatter, date2num
+        from matplotlib.dates import date2num
 
-        ticks = AutoDateLocator()
-        dates = {"ticks": ticks, "format": ConciseDateFormatter(ticks)}
+        dates = dict(zip(("ticks", "format"), _axes.dates(), strict=True))
         values = pd.Series(date2num(values)).where(values.notna().to_numpy())
     elif color_by == "depth":
         values = values / 1000.0
@@ -91,9 +107,34 @@ def _scatter(ax: Axes, x, y, origins: pd.DataFrame, color_by, label) -> None:
     colors = mpl.colormaps["cividis"].with_extremes(bad="0.6")
     # (an edge, as the darkest colour is not seen on dark paper)
     look |= {"lw": 0.8, "edgecolors": _axes.ink(ax)}
-    drawn = ax.scatter(x, y, c=values, cmap=colors, plotnonfinite=True, **look)
+    # (the events of all calls have one scale, and one bar)
+    scale = next((c.norm for c in _drawn(ax) if c.get_array() is not None), None)
+    if scale is not None:
+        scale.vmin = min(scale.vmin, values.min())
+        scale.vmax = max(scale.vmax, values.max())
+    drawn = ax.scatter(
+        x, y, c=values, cmap=colors, norm=scale, plotnonfinite=True, **look
+    )
     _axes.mark(ax, drawn, "events")
-    _axes.bar(ax, drawn, _NAMES.get(color_by, color_by), **dates)
+    if scale is None:
+        _axes.bar(ax, drawn, _NAMES.get(color_by, color_by), **dates)
+
+
+def _middle(ax: Axes | None, tables: list[pd.DataFrame]) -> float:
+    """The longitude that those of a map lie around, within 180 degrees of it, so
+    that they go on past 180 where the map lies across it: that of the events on the
+    axes, else of the ``tables``."""
+    there = [c.get_offsets()[:, 0] for c in _drawn(ax)] if ax else []
+    east = np.concatenate([[], *there])
+    if not len(east):
+        east = np.concatenate([table["longitude"] for table in tables])
+        if len(east) and np.ptp(east) > 180:
+            east = east % 360
+    if not len(east):
+        return 0.0
+    if np.ptp(east) <= 180:
+        return float(np.mean(east))
+    return 180.0 if east.max() > 180 else 0.0
 
 
 def map_events(
@@ -152,21 +193,21 @@ def map_events(
     """
     origins = _places(events, ("latitude", "longitude"))
     placed = None if stations is None else first_channels(channel_table(stations))
+    _check_color(ax, origins, color_by)
+    holds = "a map in degrees"
     if center is None:
-        east = [t["longitude"] for t in (origins, placed) if t is not None]
-        # (degrees go on past 180 where the map lies across it)
-        east = np.concatenate(east)
-        across = len(east) > 0 and np.ptp(east) > 180
+        middle_east = _middle(ax, [t for t in (origins, placed) if t is not None])
 
         def where(rows):
-            x = rows["longitude"].to_numpy()
-            return x % 360 if across else x, rows["latitude"].to_numpy()
+            x = (rows["longitude"].to_numpy() - middle_east + 180) % 360 - 180
+            return x + middle_east, rows["latitude"].to_numpy()
 
         names = {"xlabel": "Longitude (°)", "ylabel": "Latitude (°)"}
         middle = origins["latitude"].mean() if len(origins) else 0.0
         aspect = 1.0 / np.cos(np.radians(middle))
     else:
-        around = _around(_point("center", center))
+        around = _around(point := _point("center", center))
+        holds = f"a map around {point}"
 
         def where(rows):
             xy = around.to_xy(rows["latitude"].to_numpy(), rows["longitude"].to_numpy())
@@ -174,12 +215,19 @@ def map_events(
 
         names = {"xlabel": "East (km)", "ylabel": "North (km)"}
         aspect = 1.0
-    ax = _axes.begin(ax)
+    ax = _axes.begin(ax, holds)
     _scatter(ax, *where(origins), origins, color_by, label)
     if placed is not None:
         ax.plot(*where(placed), "^", mfc="none", mec=_axes.ink(ax), zorder=0.9)
     if ax.get_aspect() == "auto":
         ax.set_aspect(aspect)
+    if len(origins):  # (events on one line are on a map too, not on a strip)
+        (west, south), (east, north) = ax.dataLim.get_points()
+        half = max(east - west, aspect * (north - south)) / 4
+        x, y = (west + east) / 2, (south + north) / 2
+        corners = [(x + s * half, y + s * half / aspect) for s in (-1, 1)]
+        ax.update_datalim(corners)
+        ax.autoscale_view()
     ax.ticklabel_format(useOffset=False)
     ax.locator_params(nbins=6)
     ax.set(**names)
@@ -191,7 +239,7 @@ def section(
     start: tuple[float, float],
     end: tuple[float, float],
     *,
-    distance_max: float | None = None,
+    distance_max: float = np.inf,
     color_by: str | None = None,
     label: str | None = None,
     units: _axes.Units = "km",
@@ -203,7 +251,8 @@ def section(
 
     The events between the two ends of the line are drawn, at the distance from its
     start to the point of the line that is closest to them. Depth and distance have one
-    scale: `ax.set_aspect("auto")` stretches a flat section.
+    scale: `ax.set_aspect("auto")` stretches a flat section. Distances are measured on a
+    flat map around ``start``: up to 2000 km from it they are right within 2 %.
 
     Parameters
     ----------
@@ -213,8 +262,8 @@ def section(
         place or a depth is left out with a warning.
     start, end : tuple of float
         The latitude and longitude (degrees) of the ends of the line.
-    distance_max : float, optional
-        Draw only the events up to this distance from the line (m); without it, all.
+    distance_max : float, default inf
+        Draw only the events up to this distance from the line (m).
     color_by : str, optional
         The column that colours the events, as for `map_events()`.
     label : str, optional
@@ -245,23 +294,27 @@ def section(
     More in the [guide](../user-guide/viz.qmd#section).
     """
     unit = _axes.metres(units)
-    around = _around(_point("start", start))
-    line = np.array(around.to_xy(*_point("end", end)))
+    ends = _point("start", start), _point("end", end)
+    around = _around(ends[0])
+    line = np.array(around.to_xy(*ends[1]))
     if not (length := float(np.hypot(*line))):
         raise ValueError(f"end: must be another place than start, got {end}")
-    if distance_max is not None:
-        distance_max = positive("distance_max", distance_max)
+    if not distance_max > 0:
+        raise ValueError(f"distance_max: must be positive, got {distance_max}")
     origins = _places(events, ("latitude", "longitude", "depth"))
     x, y = around.to_xy(origins["latitude"].to_numpy(), origins["longitude"].to_numpy())
     along = (x * line[0] + y * line[1]) / length
-    near = (along >= 0) & (along <= length)
-    if distance_max is not None:
-        near &= np.abs(x * line[1] - y * line[0]) / length <= distance_max
-    ax = _axes.begin(ax)
+    # (an event at an end is on the section, whatever the rounding)
+    near = (along >= -1e-6 * length) & (along <= (1 + 1e-6) * length)
+    near &= np.abs(x * line[1] - y * line[0]) / length <= distance_max
+    if len(origins) and not near.any():
+        _warn_none(0)
+    _check_color(ax, origins, color_by)
+    ax = _axes.begin(ax, f"a section from {ends[0]} to {ends[1]} in {units}")
     depth = origins["depth"].to_numpy()[near] / unit
     _scatter(ax, along[near] / unit, depth, origins[near], color_by, label)
-    # (from sea level down, so that the depth can be seen)
-    ax.update_datalim([(0.0, 0.0)], updatex=False)
+    # (from sea level down, so that the depth can be seen, and not a strip)
+    ax.update_datalim([(0.0, 0.0), (0.0, length / unit / 10)], updatex=False)
     ax.autoscale_view(scalex=False)
     ax.yaxis.set_inverted(True)
     ax.set(xlim=(0.0, length / unit), aspect="equal")
@@ -322,7 +375,8 @@ def magnitude_frequency(
     """
     width = B_VALUE_DEFAULTS["magnitude_bin"]
     if fit is not None:
-        needs = ("a_value", "b_value", "b_value_uncertainty", "magnitude_bin")
+        needs = ("a_value", "b_value", "b_value_uncertainty")
+        needs += ("completeness_magnitude", "magnitude_bin")
         if missing := [name for name in needs if name not in fit]:
             raise ValueError(
                 f"fit: must be the result of catalog.b_value(), got no {missing[0]}"
@@ -337,7 +391,7 @@ def magnitude_frequency(
         values = np.floor(values / width + 0.5 + 1e-4) * width
     centre, count = np.unique(values, return_counts=True)
     larger = count[::-1].cumsum()[::-1]
-    ax = _axes.begin(ax)
+    ax = _axes.begin(ax, "numbers of events against magnitude")
     n = _axes.number(ax, "magnitudes")
     marker = _axes.MARKERS[n % len(_axes.MARKERS)]
     (drawn,) = ax.plot(centre, larger, marker, ms=4, color=f"C{n}", label=label)

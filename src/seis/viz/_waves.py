@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 import numpy as np
 import pandas as pd
 
+from seis._seis.response import ground_motion
 from seis.core import _lanes, select
 from seis.core import tables as T
 from seis.core._checks import positive, require_columns
@@ -46,8 +47,8 @@ def _zeros(lanes: _lanes.Lanes, reference_time) -> tuple[np.ndarray, str]:
             "reference_time: must be a time or the name of a coordinate of the "
             f"waveforms that holds one, got {reference_time!r}"
         )
-    name = str(pd.Timestamp(int(zero)).round("ms"))
-    return np.full(len(lanes), zero), name.removesuffix("000")
+    name = str(pd.Timestamp(int(zero)))
+    return np.full(len(lanes), zero), name.rstrip("0") if "." in name else name
 
 
 def _rows(lanes: _lanes.Lanes, zeros: np.ndarray) -> list[list[int]]:
@@ -70,35 +71,58 @@ def _rows(lanes: _lanes.Lanes, zeros: np.ndarray) -> list[list[int]]:
 
 def _heights(ax: Axes, names: list[str]) -> tuple[list[int], int]:
     """The height of each row on the axes: that of the row of the same name that is
-    there, else below the others. And how many calls drew records there."""
-    ids = (str(line.get_gid()) for line in ax.lines)
-    drawn = [found.groups() for i in ids if (found := _ROW.fullmatch(i))]
-    calls = 1 + max((int(call) for call, _, _ in drawn), default=-1)
-    there = dict(sorted((int(height), name) for _, height, name in drawn))
+    there, or on axes that share theirs, else below the others. And how many calls
+    drew records there."""
+    drawn = [
+        (one, *found.groups())
+        for one in ax.get_shared_y_axes().get_siblings(ax)
+        for line in one.lines
+        if (found := _ROW.fullmatch(str(line.get_gid())))
+    ]
+    calls = 1 + max((int(call) for one, call, *_ in drawn if one is ax), default=-1)
+    there = dict(sorted({(int(height), name) for _, _, height, name in drawn}))
+    for name in dict.fromkeys(n for n in names if n in there.values()):
+        old, new = list(there.values()).count(name), names.count(name)
+        if old != new:
+            raise ValueError(
+                f"ax: has {old} row(s) of {name}, and the waveforms {new}: which "
+                "belong together is not known; draw all of them, or use other axes"
+            )
     left, heights = dict(there), []
     for name in names:
         height = next((h for h in left if left[h] == name), len(there))
         left.pop(height, None)
         there[height] = name
         heights.append(height)
+    from matplotlib import rcParams
+    from matplotlib.font_manager import FontProperties
+
     # (every row has its name while the names have room)
     room = ax.get_window_extent().height / ax.figure.dpi * 72.0
-    size = (
-        1.2 * float(ax.yaxis.get_ticklabels()[0].get_fontsize())
-        if ax.get_yticks().size
-        else 12.0
-    )
+    font = FontProperties(size=rcParams["ytick.labelsize"])
+    size = 1.2 * font.get_size_in_points()
     shown = range(0, len(there), math.ceil(len(there) * size / room))
     ax.set_yticks(shown, [there[height] for height in shown])
     ax.set_ylim(len(there) - 0.4, -0.6)
     return heights, calls
 
 
-def _of_station(rows, network: str, station: str) -> np.ndarray:
-    """Which ``rows`` are of a station; one without a network is of any."""
+def _of_station(what: str, rows, lanes: _lanes.Lanes, k: int) -> np.ndarray:
+    """Which ``rows`` (picks or synthetics, ``what`` they are) are of the station of
+    lane ``k``. A network that is not given on one side is that of the other, if there
+    is one alone."""
+    station = lanes.station[k]
+    here = np.asarray(rows.station) == station
     networks = np.asarray(rows.network)
-    same = (networks == network) | (networks == "") | (network == "")
-    return same & (np.asarray(rows.station) == station)
+    theirs = set(networks[here])
+    ours = set(np.asarray(lanes.network)[np.asarray(lanes.station) == station])
+    known = sorted((theirs | ours) - {""})
+    if theirs and len(known) > 1 and "" in theirs | ours:
+        raise ValueError(
+            f"{what}: the station {station} is in the networks {', '.join(known)}; "
+            "give the network of each of its records and of its " + what
+        )
+    return here & ((networks == lanes.network[k]) | (len(known) < 2))
 
 
 def _pairs(lanes: _lanes.Lanes, made: _lanes.Lanes) -> dict[int, list[int]]:
@@ -107,7 +131,7 @@ def _pairs(lanes: _lanes.Lanes, made: _lanes.Lanes) -> dict[int, list[int]]:
     component = np.array([code[-1:].upper() for code in made.channel])
     pairs = {}
     for k in range(len(lanes)):
-        same = _of_station(made, lanes.network[k], lanes.station[k])
+        same = _of_station("synthetics", made, lanes, k)
         same &= component == lanes.channel[k][-1:].upper()
         same &= (made.start <= lanes.end[k]) & (made.end >= lanes.start[k])
         if same.any():
@@ -119,22 +143,30 @@ def _pairs(lanes: _lanes.Lanes, made: _lanes.Lanes) -> dict[int, list[int]]:
     return pairs
 
 
-def _draw_picks(ax: Axes, picks, lanes, rows, heights, axis) -> None:
-    """A mark for each pick on every row of its station that has its time."""
-    tables = T.to_tables(picks)
-    kind = select.phase_kind(select._hints(tables)[0])
-    kind = np.where(kind == "", "other", kind)
-    time = tables.picks["time"].to_numpy().astype("M8[ns]").astype(np.int64)
-    usable = ~select.rejected(tables.picks)
+def _read_picks(picks) -> tuple[pd.DataFrame, np.ndarray]:
+    """The picks that were not rejected, and the phase of each: P, S or other."""
+    if isinstance(picks, pd.DataFrame) and "event_id" not in picks:
+        select.check_picks(picks, ("station", "phase_hint", "time"))
+        table = select._pick_table(picks)
+        hint = table["phase_hint"].to_numpy(dtype=object)
+    else:
+        tables = T.to_tables(picks)
+        table, hint = tables.picks, select._hints(tables)[0]
+    usable = ~select.rejected(table)
+    kind = select.phase_kind(hint)
+    return table[usable], np.where(kind == "", "other", kind)[usable]
+
+
+def _draw_picks(ax: Axes, picks, kind, on: list[tuple], axis) -> None:
+    """A mark for each of the ``picks`` at each place that it is ``on``: the row's
+    height, the lane, and which picks are of its station and time."""
+    time = epoch_ns(picks["time"])
     for phase, (color, style) in _PICKS.items():
         x, y = [], []
-        for row, height in zip(rows, heights, strict=True):
-            for k in row:
-                here = usable & (kind == phase)
-                here &= (time >= lanes.start[k]) & (time <= lanes.end[k])
-                here &= _of_station(tables.picks, lanes.network[k], lanes.station[k])
-                x.append(axis(time[here], k))
-                y.append(np.full(here.sum(), height))
+        for height, k, of_lane in on:
+            here = of_lane & (kind == phase)
+            x.append(axis(time[here], k))
+            y.append(np.full(here.sum(), height))
         x, y = np.concatenate(x), np.concatenate(y)
         if len(x):
             # (the onset itself stays free, and large waves lie on the marks)
@@ -161,10 +193,10 @@ def records(
     """
     Draw waveforms, a row for each channel, with picks and synthetic seismograms.
 
-    The rows are in the order of the waveforms, from the top down, each scaled by its
-    largest amplitude, with zero at its name. Records of a channel that overlap on the
-    time axis, such as the windows of several events lined up at their picks, have rows
-    of their own.
+    The rows are in the order of the waveforms, from the top down, each scaled by the
+    largest amplitude in it, with zero at its name. Records of a channel that overlap on
+    the time axis, such as the windows of several events lined up at their picks, have
+    rows of their own.
 
     Parameters
     ----------
@@ -174,11 +206,12 @@ def records(
     picks : path, Catalog, Event, EventTables or pandas.DataFrame, optional
         A catalog or a table of picks. A pick is marked above and below the trace on
         every row of its station that has a record at its time: solid for P, dashed for
-        S and dotted for other phases. Rejected picks are left out.
+        S and dotted for other phases. Rejected picks are left out. Without a network it
+        is of the station of that code, an error where several networks have one.
     synthetics : Patch, Spool or anything `seis.spool()` reads, optional
         Seismograms to draw over the records of the same station, component (the last
-        letter of the channel code) and time, on the scale of the record: in the same
-        unit and with the same filter. The records are then wide and pale.
+        letter of the channel code) and time, on one scale with them: in the same unit
+        and with the same filter. The records are then wide and pale.
     reference_time : datetime-like or str, optional
         A time, or the name of a coordinate of the waveforms that has one for each of
         them (``"reference_time"`` of the windows of `seis.waveform.trim_to()`). The
@@ -188,7 +221,8 @@ def records(
         The name of these records in the legend.
     ax : matplotlib.axes.Axes, optional
         Where to draw; without it, a new figure. A second call on the same axes draws
-        over the rows of the same channels, in another colour and line style.
+        over the rows of the same channels, in another colour and line style; where a
+        channel has several rows, it must have as many, in the same order.
     show : bool, default False
         Show the figure on the screen.
 
@@ -215,6 +249,16 @@ def records(
         zeros, name = _zeros(lanes, reference_time)
     rows = _rows(lanes, zeros)
     over = {} if made is None else _pairs(lanes, made)
+    marks = None
+    if picks is not None:
+        marks = _read_picks(picks)
+        time = epoch_ns(marks[0]["time"])
+        of_lane = [
+            _of_station("picks", marks[0], lanes, k)
+            & (time >= lanes.start[k])
+            & (time <= lanes.end[k])
+            for k in range(len(lanes))
+        ]
 
     def axis(ns, k):
         """Times (ns) of lane ``k`` as the axis has them."""
@@ -222,7 +266,8 @@ def records(
         return after / 1e9 if name else after.view("M8[ns]")
 
     names = [lanes.ids[row[0]] for row in rows]
-    ax = _axes.begin(ax, height=min(1.0 + 0.3 * len(rows), 12.0))
+    holds = f"records in seconds after {name}" if name else "records at their times"
+    ax = _axes.begin(ax, holds, height=min(1.0 + 0.3 * len(rows), 12.0))
     heights, n = _heights(ax, names)
     color = f"C{n + 3}" if n else _axes.ink(ax)
     look: dict[str, Any] = {
@@ -233,13 +278,16 @@ def records(
     if over:  # (wide and pale below the synthetics, so that both can be seen)
         look |= {"lw": 2.5, "alpha": 0.4, "ls": "-"}
     for row, height, code in zip(rows, heights, names, strict=True):
-        finite = (x[np.isfinite(x)] for x in map(lanes.samples, row))
-        largest = max(np.abs(x).max(initial=0) for x in finite)
-        size = 0.45 / (float(largest) or 1.0)
+        shown = [lanes.samples(k) for k in row]
+        over_row = [(made, k) for k in row if made is not None and k in over]
+        shown += [of.samples(j) for of, k in over_row for j in over[k]]
+        # (as floats: the lowest integer has no absolute value)
+        sizes = [np.abs(x[np.isfinite(x)].astype(np.float64)) for x in shown]
+        size = 0.45 / (max(x.max(initial=0.0) for x in sizes) or 1.0)
 
         def draw(of, j, k, look, size=size, height=height):
             """Lane ``j`` of ``of`` in this row, at the times of lane ``k``."""
-            x = of.samples(j)
+            x = of.samples(j).astype(np.float64)
             time = of.times(np.arange(len(x)), np.full(len(x), j)).view(np.int64)
             return ax.plot(axis(time, k), height - x * size, **look)[0]
 
@@ -251,16 +299,16 @@ def records(
     drawn.set_label(label)
     if over:
         made_line.set_label("synthetics")
-    if picks is not None:
-        _draw_picks(ax, picks, lanes, rows, heights, axis)
+    if marks is not None:
+        lanes_of = zip(rows, heights, strict=True)
+        on = [(height, k, of_lane[k]) for row, height in lanes_of for k in row]
+        _draw_picks(ax, *marks, on, axis)
     if name:
         ax.set_xlabel(f"Time after {name} (s)")
     else:
-        from matplotlib.dates import AutoDateLocator, ConciseDateFormatter
-
-        ticks = AutoDateLocator()
+        ticks, says = _axes.dates()
         ax.xaxis.set_major_locator(ticks)
-        ax.xaxis.set_major_formatter(ConciseDateFormatter(ticks))
+        ax.xaxis.set_major_formatter(says)
         ax.set_xlabel("Time (UTC)")
     return _axes.end(ax, show)
 
@@ -334,15 +382,14 @@ def dispersion(
     if against not in ("period", "frequency"):
         raise ValueError(f"against: must be 'period' or 'frequency', got {against!r}")
     unit = _axes.metres(units)
+    holds = f"velocities in {units}/s against {against}"
     if isinstance(result, pd.DataFrame):
-        curves = result.dropna(subset=["velocity"]) if "velocity" in result else result
-        require_columns(
-            curves, ("wave", "velocity_type", "period", "velocity"), "curves"
-        )
-        if curves.empty:
+        needs = ("wave", "velocity_type", "period", "velocity")
+        require_columns(result, needs, "curves")
+        if result["velocity"].isna().all():
             raise ValueError("curves: the table has no velocities")
-        ax = _axes.begin(ax)
-        _draw_curves(ax, curves, against, label, unit)
+        ax = _axes.begin(ax, holds)
+        _draw_curves(ax, result, against, label, unit)
     elif label is not None:
         raise ValueError("label: is for curves; an image has no entry in the legend")
     else:
@@ -357,7 +404,7 @@ def dispersion(
                 f"image: must be of one record, got {sum(records)}: select one with "
                 "energy.select(record=0, samples=True)"
             )
-        ax = _axes.begin(ax)
+        ax = _axes.begin(ax, holds)
         from matplotlib.colors import LinearSegmentedColormap
 
         x = image.frequency if against == "frequency" else 1.0 / image.frequency
@@ -371,7 +418,7 @@ def dispersion(
             "rasterized": True,
             "zorder": 0,
         }
-        ax.pcolormesh(x, y, image.mean.T, **look)
+        _axes.mark(ax, ax.pcolormesh(x, y, image.mean.T, **look), "image")
     ax.set_xscale("log")
     _axes.few_labels(ax.xaxis)
     ax.set_xlabel("Period (s)" if against == "period" else "Frequency (Hz)")
@@ -381,9 +428,9 @@ def dispersion(
 
 def _draw_curves(ax: Axes, curves: pd.DataFrame, against, label, unit) -> None:
     """A curve for each wave, velocity type and mode of the table ``curves``."""
-    groups = curves.groupby(
-        [c for c in ("wave", "velocity_type", "mode") if c in curves]
-    )
+    by = [c for c in ("wave", "velocity_type", "mode") if c in curves]
+    every = curves.groupby(by, dropna=False)
+    groups = [(names, rows) for names, rows in every if rows["velocity"].notna().any()]
     for names, rows in groups:
         wave, velocity_type, *mode = cast(tuple, names)
         n = _axes.number(ax, "curve")
@@ -392,7 +439,7 @@ def _draw_curves(ax: Axes, curves: pd.DataFrame, against, label, unit) -> None:
         x = x if against == "period" else 1.0 / x
         y = rows["velocity"].to_numpy() / unit
         name = " ".join(
-            [wave.capitalize(), velocity_type, *(f"mode {m}" for m in mode)]
+            [str(wave).capitalize(), str(velocity_type), *(f"mode {m}" for m in mode)]
         )
         name = (
             name if label is None else label if len(groups) == 1 else f"{label}, {name}"
@@ -410,6 +457,10 @@ def _draw_curves(ax: Axes, curves: pd.DataFrame, against, label, unit) -> None:
             drawn = ax.errorbar(x, y, bars, color=color, label=name, **look)[0]
         else:
             (drawn,) = ax.plot(x, y, line, color=color, label=name)
+            # (a velocity between two that are missing is a point)
+            gap = np.concatenate([[True], np.isnan(y), [True]])
+            if (alone := np.flatnonzero(gap[:-2] & ~gap[1:-1] & gap[2:])).size:
+                drawn.set(marker="o", markersize=4, markevery=alone.tolist())
         _axes.mark(ax, drawn, "curve")
         if "predicted" in rows:
             ax.plot(x, rows["predicted"].to_numpy() / unit, line, color=color)
@@ -437,7 +488,7 @@ def response(
         That of a channel, as `Inventory.get_response()` gives it.
     output : str, default "VEL"
         The ground motion: ``"DISP"`` (m), ``"VEL"`` (m/s) or ``"ACC"`` (m/s²); or
-        ``"DEF"``, what the instrument takes.
+        ``"DEF"``, what the instrument takes (nm/s as m/s).
     phase : bool, default False
         Draw the phase (degrees) in place of the amplitude.
     frequency_min : float, default 0.001
@@ -482,7 +533,16 @@ def response(
         )
     frequency = np.geomspace(lowest, half, 1000)
     values = response.spectrum(frequency, output=output)
-    ax = _axes.begin(ax)
+    motion = {"DISP": "m", "VEL": "m/s", "ACC": "m/s²"}
+    per = motion.get(output.upper())
+    if per is None:  # (also of nm/s the response is per m/s)
+        kind = ground_motion(response.input_units)
+        short = {"displacement": "DISP", "velocity": "VEL", "acceleration": "ACC"}
+        per = motion[short[kind[0]]] if kind else response.input_units
+    given = response.output_units or "output"
+    given = "counts" if given.lower() in ("count", "counts") else given
+    what = "Phase (°)" if phase else f"Amplitude ({given} per {per})"
+    ax = _axes.begin(ax, what if not phase else f"{what} of the response to {per}")
     n = _axes.number(ax, "response")
     y = np.abs(values)
     if phase:
@@ -494,11 +554,8 @@ def response(
     _axes.mark(ax, drawn, "response")
     ax.set(xscale="log", xlabel="Frequency (Hz)")
     if phase:
-        ax.set(ylabel="Phase (°)", yticks=range(-180, 181, 90), ylim=(-190, 190))
+        ax.set(yticks=range(-180, 181, 90), ylim=(-190, 190))
     else:
-        given = response.output_units or "output"
-        given = "counts" if given.lower() in ("count", "counts") else given
-        motion = {"DISP": "m", "VEL": "m/s", "ACC": "m/s²"}
-        per = motion.get(output.upper(), response.input_units)
-        ax.set(yscale="log", ylabel=f"Amplitude ({given} per {per})")
+        ax.set_yscale("log")
+    ax.set_ylabel(what)
     return _axes.end(ax, show)

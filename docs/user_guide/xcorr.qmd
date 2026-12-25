@@ -4,7 +4,7 @@ title: "Cross-correlate and cluster"
 
 ```{python}
 #| echo: false
-import matplotlib
+import matplotlib.style
 
 matplotlib.style.use("data/seis.mplstyle")
 ```

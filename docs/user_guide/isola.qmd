@@ -5,7 +5,7 @@ tbl-colwidths: [30, 20, 50]
 
 ```{python}
 #| echo: false
-import matplotlib
+import matplotlib.style
 
 matplotlib.style.use("data/seis.mplstyle")
 ```
@@ -181,7 +181,7 @@ A model that is too slow puts the event too deep. With one 10 % too slow the bes
 
 ### Plot the fit {#plot}
 
-`greens.seismograms` makes the seismograms of a result. In the band of the inversion, the seismograms thin on the wide records, each row on the scale of its record:
+`greens.seismograms` makes the seismograms of a result. In the band of the inversion, the seismograms thin on the wide records, both on one scale in each row:
 
 ```{python}
 #| fig-alt: "A row for each station and component: the thin seismograms lie on the wide records."

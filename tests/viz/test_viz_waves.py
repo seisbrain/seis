@@ -8,11 +8,12 @@ import numpy as np
 import obspy
 import pandas as pd
 import pytest
+from matplotlib import pyplot as plt
 from matplotlib.colors import to_rgba
 from matplotlib.dates import date2num
 
 import seis
-from seis import surface, viz
+from seis import examples, pick, surface, viz
 from seis import waveform as wf
 from seis.core import velocity
 
@@ -76,9 +77,8 @@ def test_a_row_for_each_channel():
 def test_the_time_of_day():
     ax = viz.records(ONE)
     x = date2num(ax.lines[0].get_xdata())
-    np.testing.assert_allclose(
-        x[[0, -1]], date2num([START, START + np.timedelta64(10, "s")])
-    )
+    want = date2num([START, START + np.timedelta64(10, "s")])
+    np.testing.assert_allclose(x[[0, -1]], want, rtol=0, atol=1e-3 / 86400)
     assert ax.get_xlabel() == "Time (UTC)"
     ax.figure.canvas.draw()
 
@@ -89,7 +89,7 @@ def test_the_time_of_day():
 def test_a_reference_time(time):
     ax = viz.records(ONE, reference_time=time)
     np.testing.assert_allclose(ax.lines[0].get_xdata()[[0, -1]], [-2.5, 7.5])
-    assert ax.get_xlabel() == "Time after 2024-01-01 00:00:02.500 (s)"
+    assert ax.get_xlabel() == "Time after 2024-01-01 00:00:02.5 (s)"
 
 
 @pytest.mark.parametrize("time", ["origin_time", [START, START], None])
@@ -162,7 +162,8 @@ def test_records_without_picks():
 
 
 def test_synthetics():
-    """Over the record of their station and component, on its scale."""
+    """Over the record of their station and component, on one scale with it: the
+    larger of the two fills the row."""
     made = [
         patch(pulse(20, 8.0), ["XX.A.S1.BXZ"]),
         patch(pulse(20, 8.0), ["XX.A.S1.BXN"]),
@@ -171,8 +172,8 @@ def test_synthetics():
     ax = viz.records(ONE, synthetics=made, reference_time=START)
     assert len(ax.lines) == 3
     record, synthetic = ax.lines[:2]
-    np.testing.assert_allclose(record.get_xydata()[20], [2, -0.45])
-    np.testing.assert_allclose(synthetic.get_xydata()[20], [2, -0.9])
+    np.testing.assert_allclose(record.get_xydata()[20], [2, -0.225])
+    np.testing.assert_allclose(synthetic.get_xydata()[20], [2, -0.45])
     assert record.get_linewidth() > 2 * synthetic.get_linewidth()
     assert legend(ax) == ["synthetics"]
     with pytest.raises(ValueError, match="synthetics: none has the station"):
@@ -221,6 +222,95 @@ def test_the_names_of_many_rows_do_not_touch():
     assert names(ax) == [ids[int(y)] for y in ax.get_yticks()]
 
 
+def test_picks_of_a_picker():
+    """Its table has no events."""
+    waves = examples.make_source(n_events=1, n_stations=2).waveforms
+    found = pick.filterpicker(waves)
+    assert len(found) and "event_id" not in found
+    ax = viz.records(waves, found)
+    marks_there = sum(len(c.get_segments()) for c in ax.collections)
+    # (above and below the trace, on the three rows of the station)
+    assert marks_there == 6 * len(found)
+
+
+def test_a_network_that_is_not_known():
+    """A station code of two networks: which one a pick is of can't be known."""
+    two = patch(np.ones((2, 101)), ["XX.A..HHZ", "YY.A..HHZ"])
+    with pytest.raises(ValueError, match=r"picks: the station A is in .* XX, YY"):
+        viz.records(two, picks(("", "A", "P", 1.0)))
+    with pytest.raises(ValueError, match="synthetics: the station A is in"):
+        viz.records(two, synthetics=patch(np.ones(101), [".A..BXZ"]))
+    # (of other stations it does not matter)
+    assert not viz.records(two, picks(("", "B", "P", 1.0))).collections
+    ax = viz.records(two, picks(("YY", "A", "P", 1.0)), reference_time=START)
+    assert marks(ax, "P") == {(1, 1)}
+
+
+def test_which_window_is_not_known():
+    """One of two windows of a channel over both: it could be either."""
+    ids = ["XX.A..HHZ"]
+    at = {"reference_time": START}
+    both = [patch(pulse(10, h), ids) for h in (1, 2)]
+    ax = viz.records(both, **at)
+    with pytest.raises(ValueError, match=r"ax: has 2 row\(s\) of XX.A..HHZ, .* 1:"):
+        viz.records(both[1], ax=ax, **at)
+    assert len(ax.lines) == 2
+    viz.records(both, ax=ax, **at)
+    assert [line.get_ydata()[0] for line in ax.lines] == [0, 1, 0, 1]
+
+
+def test_axes_that_share_their_rows():
+    """Side by side: the rows of both have the names of both."""
+    left, right = plt.subplots(1, 2, sharey=True)[1]
+    viz.records(ONE, ax=left)
+    viz.records(patch(np.ones(101), ["XX.B..HHZ"]), ax=right)
+    assert right.lines[0].get_ydata()[0] == 0.55
+    assert [text for text in names(left) if text] == ["XX.A..HHZ", "XX.B..HHZ"]
+    viz.records(ONE, ax=plt.subplots(1, 2, sharey=True)[1][1])
+
+
+def test_the_lowest_integer():
+    """It has no positive counterpart."""
+    data = np.zeros((1, 11), dtype=np.int16)
+    data[0, 5] = -(2**15)
+    time = START + np.arange(11) * np.timedelta64(1, "s")
+    coords = {"seed_id": ["XX.A..HHZ"], "time": time}
+    ax = viz.records(seis.Patch(data, coords, ("seed_id", "time")))
+    assert ax.lines[0].get_ydata()[5] == pytest.approx(0.45)
+
+
+def test_the_time_of_day_is_utc():
+    with plt.rc_context({"timezone": "America/New_York"}):
+        ax = viz.records(ONE)
+        ax.figure.canvas.draw()
+        assert ax.xaxis.get_offset_text().get_text().startswith("2024-Jan-01")
+
+
+@pytest.mark.parametrize(
+    ("draw", "one", "other"),
+    [
+        (viz.records, {}, {"reference_time": START}),
+        (viz.records, {"reference_time": START}, {"reference_time": "2024-01-02"}),
+        (viz.dispersion, {}, {"against": "frequency"}),
+        (viz.dispersion, {}, {"units": "m"}),
+        (viz.response, {}, {"phase": True}),
+        (viz.response, {}, {"output": "ACC"}),
+        (viz.response, {"phase": True}, {"phase": True, "output": "ACC"}),
+    ],
+)
+def test_other_units_on_one_axes(draw, one, other, channel):
+    """What is there would get another meaning: an error, and nothing drawn."""
+    of = {viz.records: ONE, viz.dispersion: curves(), viz.response: channel}[draw]
+    ax = draw(of, **one)
+    before = len(ax.lines), ax.get_xlabel(), ax.get_ylabel(), ax.get_xscale()
+    with pytest.raises(ValueError, match=r"ax: holds .*, and this is .*: use other"):
+        draw(of, ax=ax, **other)
+    assert (len(ax.lines), ax.get_xlabel(), ax.get_ylabel(), ax.get_xscale()) == before
+    # cleared axes hold nothing
+    ax.clear()
+    draw(of, ax=ax, **other)
+
+
 # --------------------------------------------------------------- dispersion
 
 
@@ -238,12 +328,32 @@ def curves(**columns) -> pd.DataFrame:
 def test_curves():
     ax = viz.dispersion(curves())
     group, phase = ax.lines
-    np.testing.assert_allclose(group.get_xydata(), [[5, 2.8]])
+    np.testing.assert_allclose(group.get_xydata(), [[5, 2.8], [10, np.nan]])
+    # (a line of one velocity would not be seen)
+    assert group.get_marker() == "o" and group.get_markevery() == [0]
+    assert phase.get_marker() == "None"
     np.testing.assert_allclose(phase.get_xydata(), [[5, 3], [10, 3.5]])
     assert legend(ax) == ["Rayleigh group mode 0", "Rayleigh phase mode 0"]
     assert group.get_linestyle() != phase.get_linestyle()
     assert ax.get_xscale() == "log"
     assert (ax.get_xlabel(), ax.get_ylabel()) == ("Period (s)", "Velocity (km/s)")
+
+
+def test_a_gap_in_a_curve():
+    """No line across a period without a velocity, and a point between two gaps."""
+    velocity = [3000.0, np.nan, 3200.0, np.nan, 3400.0, 3500.0]
+    table = {"wave": "love", "velocity_type": "phase", "period": np.arange(1.0, 7.0)}
+    ax = viz.dispersion(pd.DataFrame(table | {"velocity": velocity}))
+    (line,) = ax.lines
+    np.testing.assert_allclose(line.get_ydata(), np.array(velocity) / 1000)
+    assert line.get_markevery() == [0, 2]
+    assert legend(ax) == ["Love phase"]
+
+
+def test_a_mode_that_is_not_known():
+    """Its curve is drawn too."""
+    ax = viz.dispersion(curves(mode=[0, 0, np.nan, np.nan]))
+    assert len(ax.lines) == 2
 
 
 def test_curves_against_frequency():
@@ -378,7 +488,7 @@ def test_a_response(channel):
 
 
 @pytest.mark.parametrize(
-    ("output", "unit"), [("acc", "m/s²"), ("DISP", "m"), ("DEF", "M/S")]
+    ("output", "unit"), [("acc", "m/s²"), ("DISP", "m"), ("DEF", "m/s")]
 )
 def test_the_unit_of_the_motion(channel, output, unit):
     ax = viz.response(channel, output=output, label="mine")
@@ -386,6 +496,16 @@ def test_the_unit_of_the_motion(channel, output, unit):
     np.testing.assert_allclose(ax.lines[0].get_ydata(), want)
     assert ax.get_ylabel() == f"Amplitude (counts per {unit})"
     assert legend(ax) == ["mine"]
+
+
+@pytest.mark.parametrize(
+    ("given", "per"), [("NM/S", "m/s"), ("cm/s**2", "m/s²"), ("PA", "PA")]
+)
+def test_the_unit_that_the_instrument_takes(channel, given, per, monkeypatch):
+    """A response is of m, m/s or m/s², also where the metadata have nm/s."""
+    monkeypatch.setattr(type(channel), "input_units", given)
+    ax = viz.response(channel, output="DEF")
+    assert ax.get_ylabel() == f"Amplitude (counts per {per})"
 
 
 def test_the_phase(channel):

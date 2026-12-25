@@ -134,7 +134,8 @@ def make_synthetic(
     n_stations : int, default 16
         Number of stations (network ``XX``).
     velocity_model : LayeredModel, pandas.DataFrame or path, optional
-        Layers with S velocities (default `DEFAULT_MODEL`).
+        The [earth model](../user-guide/earth_models.qmd): layers with ``vs``
+        (default `DEFAULT_MODEL`).
     center : tuple of float, default (40.0, -120.0)
         Latitude and longitude (degrees) of the center of the station ring and
         of the event cluster.

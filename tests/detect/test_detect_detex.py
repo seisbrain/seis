@@ -80,14 +80,12 @@ def test_threshold(data):
     That is safe, and higher than any false alarm in a day asks for."""
     detectors = data[2]
     rng = np.random.default_rng(5)
-    noise = dh.noise_records(rng, "white", ["S000"])
-    here = detectors.table["station"] == "S000"
-    with pytest.warns(UserWarning, match="thresholds of theory"):
-        ready = detect.set_thresholds(detectors, noise)
+    noise = dh.noise_records(rng, "white", ["S000", "S001"])
+    ready = detect.set_thresholds(detectors, noise)
     c = dh.statistic(noise[0].data[::-1], detectors.bases[0])
     a, b, _, _ = stats.beta.fit(c[::7], floc=0, fscale=1)
     detex = stats.beta.isf(1e-12, a, b)
-    assert here[0]
+    assert ready.table["station"][0] == "S000"
     ours = ready.table["threshold"][0]
     assert ours < detex < 2.5 * ours
     # The distributions are the same one: of so many dimensions.

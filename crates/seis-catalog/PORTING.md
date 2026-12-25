@@ -12,7 +12,6 @@ The papers of Aki and of Utsu were read in full. The formulas of the others were
 2. **The a-value.** `a = log10 n + b (Mc - bin / 2)`: the events of the lowest bin start at its lower edge, as in Utsu's estimate of b, so a does not depend on the bins. CORSSA and SeismoStats take `log10 n + b Mc`, which is `b bin / 2` larger: with bins of 0.5, 10^a is 1.8 times the true number of events above magnitude 0. Tests: `grouping_and_rounding_do_not_matter`, `test_known_b_value_and_a_value`, `test_b_value`.
 3. **Magnitudes are grouped by seis.** SeismoStats expects magnitudes already rounded to the bins it is told. seis groups any magnitudes into bins centred on the multiples of the bin width, with those on an edge in the upper bin (to 1e-4 of a bin, as 2.35 / 0.1 is not quite 23.5). Test: `edges_and_cutoffs`.
 4. **The range of b-value stability.** The mean is over the cutoffs from the tested one up to, not including, the end of `stability_range`: 5 for 0.5 and bins of 0.1, 3 for bins of 0.2. SeismoStats divides by the same number, but at some cutoffs (1.7 in bins of 0.1, for one) it sums one b-value more, as the end of its range is then rounded up; the instability it reports there is wrong. seis asks for all the cutoffs of the range, so the highest cutoffs are not tested. Tests: `cutoffs_in_the_stability_range`, `test_completeness_magnitude` (2294 cutoffs in bins of 0.01, 0.1 and 0.2, with SeismoStats's surplus value added where it has one).
-5. **Goodness of fit.** The default is 95 %, not the 90 % of Wiemer and Wyss (2000), with which b is 14 % too small in simulations of a gradual fade-out, and 6 % with 95.
 
 ## The correction of maximum curvature
 
@@ -74,7 +73,7 @@ The nearest neighbours are found by comparing all pairs, on all threads: 0.05 s 
 
 ### Deliberate differences
 
-1. **Kent's distribution** of the normals (from the package `sphere`) is replaced by the main axis of their orientation tensor and by the angle about it that holds `confidence_level` % of them. Its `kappa` and `beta` are cut to whole numbers there, and set to -999 and then to the largest in the catalog where the fit fails. Mean normals agree within the scatter of the samples.
+1. **Kent's distribution** of the normals (from the package `sphere`) is replaced by the main axis of their orientation tensor and by the angle about it that holds 95 % of them. Its `kappa` and `beta` are cut to whole numbers there, and set to -999 and then to the largest in the catalog where the fit fails. Mean normals agree within the scatter of the samples.
 2. **`min_events`** is 8 by default instead of 5; [the about page](../../docs/about/catalog.qmd) has the numbers.
 3. **Rounding.** The program rounds the mean location error to whole metres before it is squared for the smallest middle eigenvalue, and strike and dip to whole degrees. seis rounds nothing.
 4. **Times.** The program writes origin times with `%H:%H:%S`, so the minutes are lost, and compares differences cut to whole hours. seis takes seconds.

@@ -20,7 +20,7 @@ from seis.catalog import _magnitudes
 from seis.warnings import EventSkippedWarning, RiskySettingWarning
 
 BINS = (0.0, 0.1, 0.5)
-METHODS = ("maximum_curvature", "goodness_of_fit", "b_value_stability")
+METHODS = ("maximum_curvature", "b_value_stability")
 
 
 @pytest.mark.parametrize("magnitude_bin", BINS)
@@ -126,7 +126,6 @@ def test_completeness_of_a_thinned_catalog():
     assert catalog.completeness_magnitude(table) == 1.7
     for method, keywords in (
         ("maximum_curvature", {"correction": 0.0}),
-        ("goodness_of_fit", {"min_goodness": 97.0}),
         ("b_value_stability", {}),
     ):
         mc = catalog.completeness_magnitude(table, method=method, settings=keywords)
@@ -295,15 +294,8 @@ def test_catalogs_without_an_answer():
 
 
 def test_no_cutoff_meets_the_criterion():
-    # 60 events in every bin from 1.0 to 1.5, which no law of this kind fits.
+    # 60 events in each of six bins, too few to span the stability_range of 1.2.
     even = np.repeat(np.arange(10, 16) / 10, 60)
-    result = _catalog.completeness_magnitude(even, "goodness_of_fit")
-    assert np.isnan(result["completeness_magnitude"])
-    best = np.nanargmax(result["goodness_of_fit"])
-    fit, cutoff = result["goodness_of_fit"][best], result["cutoff"][best]
-    message = f"min_goodness=95: the best fit is {fit:.2f} % at {cutoff}"
-    with pytest.raises(ValueError, match=f"^no cutoff reaches {re.escape(message)}$"):
-        catalog.completeness_magnitude(event_table(even), method="goodness_of_fit")
     with pytest.raises(ValueError, match=r"over stability_range=1\.2$"):
         catalog.completeness_magnitude(
             event_table(even),
@@ -318,8 +310,8 @@ def test_bad_arguments():
     with pytest.raises(ValueError, match=r"^method: must be one of 'maximum_curvature"):
         find(table, method="mbs")
     for method, setting in (
-        ("maximum_curvature", "min_goodness"),
-        ("goodness_of_fit", "correction"),
+        ("maximum_curvature", "stability_range"),
+        ("b_value_stability", "correction"),
     ):
         match = f"^settings: '{setting}' has no effect with method='{method}'$"
         with pytest.raises(ValueError, match=match):

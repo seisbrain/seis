@@ -25,7 +25,6 @@ fuzz_target!(|data: &[u8]| {
         n_trials: b.below(12),
         min_plane_fraction: b.f64(0.0, 1.0),
         seed: b.i64() as u64,
-        confidence_level: b.f64(0.0, 100.0),
         as_original: b.bool(),
     };
     let odd = b.bool();

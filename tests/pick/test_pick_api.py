@@ -387,6 +387,13 @@ def test_thresholds_in_the_wrong_order(stream):
         ap.trigger(stream, trigger_threshold=2.0, detrigger_threshold=3.0)
 
 
+def test_thresholds_are_above_zero():
+    """The functions are never below it, and in a record of zeros they are 0."""
+    match = "detrigger_threshold: must be finite and positive, got 0"
+    with pytest.raises(ValueError, match=match):
+        ap.trigger(Unreadable(), trigger_threshold=0.0, detrigger_threshold=0.0)
+
+
 def test_filterpicker_has_its_own_function():
     """Its triggers need its confirmation, so it is no method of trigger()."""
     with pytest.raises(ValueError, match="unknown method"):

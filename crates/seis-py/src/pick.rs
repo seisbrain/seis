@@ -16,7 +16,7 @@ use numpy::ndarray::{Array2, Ix1};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 use rayon::prelude::*;
-use seis_pick::error::samples;
+use seis_pick::error::{positive, samples};
 use seis_pick::{
     ArParams, BaerParams, Characteristic, FilterPickerParams, Method, PickError, PolarityParams,
     defaults, par_traces,
@@ -450,6 +450,8 @@ fn trigger<'py>(
         Ok(t.set(n, v)? || l.set(n, v)?)
     })?;
     let Thresholds { on, off } = t;
+    // (The functions are never negative, and 0 in zeros.)
+    positive("off", off).map_err(value_error)?;
     let max_length = l.max_length;
     let t = Traces::new(traces, sampling_rate, "traces")?;
     let mut a = Addresses::new(_debug_input_addresses);

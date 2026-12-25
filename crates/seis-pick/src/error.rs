@@ -61,7 +61,7 @@ pub(crate) fn check_finite(name: &'static str, x: &[f64]) -> Result<(), PickErro
 }
 
 /// Error unless `value` is finite and positive.
-pub(crate) fn positive(name: &'static str, value: f64) -> Result<f64, PickError> {
+pub fn positive(name: &'static str, value: f64) -> Result<f64, PickError> {
     if value.is_finite() && value > 0.0 {
         Ok(value)
     } else {

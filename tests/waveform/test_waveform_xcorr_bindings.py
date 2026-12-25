@@ -154,7 +154,7 @@ def calls(draw):
 
         t1, t2 = array(ints, np.int64), array(ints, np.int64)
         i1, i2 = array(values, np.float64), array(values, np.float64)
-        return traces, np.full(n_tr, rate), t1, i1, t2, i2, {}
+        return traces, np.full(n_tr, rate), t1, i1, t2, i2, {}, False
     shift = draw(st.floats(-0.1, 0.1))
     a, b = shifted_pair(shift, noise=0.05, seed=draw(st.integers(0, 50)))
     i2 = 300.0 + draw(st.floats(-3.0, 3.0))
@@ -168,16 +168,17 @@ def calls(draw):
         b = b.copy()
         b[draw(st.integers(0, len(b) - 1))] = draw(values)
     rows = (np.array([[0]]), np.array([[300.0]]), np.array([[1]]), np.array([[i2]]))
-    return [a, b], np.array([RATE, RATE]), *rows, kw
+    return [a, b], np.array([RATE, RATE]), *rows, kw, True
 
 
 @settings(max_examples=300, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(calls())
 def test_fuzz_never_crashes(call):
-    traces, rates, t1, i1, t2, i2, kw = call
+    traces, rates, t1, i1, t2, i2, kw, valid = call
     try:
         out = _xcorr.measure(traces, rates, t1, i1, t2, i2, **kw)
     except ValueError:
+        assert not valid
         return
     n = t1.shape[0]
     assert all(len(out[k]) == n for k in COLUMNS)

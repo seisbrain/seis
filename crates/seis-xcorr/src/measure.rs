@@ -837,23 +837,32 @@ mod tests {
             i2,
             tt: None,
         };
-        let p = params();
-        let run = |threads| on_threads(threads, || case.run(&p).unwrap());
-        let one = run(1);
-        assert!(one.status.iter().filter(|&&s| s == 0).count() > n / 2);
-        for threads in [2, 4, 8] {
-            let many = run(threads);
-            assert_eq!(
-                (one.lag.len(), one.status.clone(), one.component.clone()),
-                (many.lag.len(), many.status.clone(), many.component.clone())
-            );
-            for (a, b) in one
-                .lag
-                .iter()
-                .zip(&many.lag)
-                .chain(one.cc.iter().zip(&many.cc))
-            {
-                assert_eq!(a.to_bits(), b.to_bits());
+        // (the long windows, 401 samples at 89 lags, take the FFT)
+        assert!(Method::Auto.fft(401, 89));
+        let long = Params {
+            pre: 5.0,
+            post: 5.0,
+            max_lag: 1.1,
+            ..params()
+        };
+        for p in [params(), long] {
+            let run = |threads| on_threads(threads, || case.run(&p).unwrap());
+            let one = run(1);
+            assert!(one.status.iter().filter(|&&s| s == 0).count() > n / 2);
+            for threads in [2, 4, 8] {
+                let many = run(threads);
+                assert_eq!(
+                    (one.lag.len(), one.status.clone(), one.component.clone()),
+                    (many.lag.len(), many.status.clone(), many.component.clone())
+                );
+                for (a, b) in one
+                    .lag
+                    .iter()
+                    .zip(&many.lag)
+                    .chain(one.cc.iter().zip(&many.cc))
+                {
+                    assert_eq!(a.to_bits(), b.to_bits());
+                }
             }
         }
     }

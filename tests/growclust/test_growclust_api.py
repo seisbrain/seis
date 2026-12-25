@@ -140,12 +140,12 @@ def test_bootstrap_uncertainties(dataset, dts):
         o = event.preferred_origin()
         h = o.origin_uncertainty.horizontal_uncertainty
         assert h == res["events"]["mad_h"][k]
-        assert 0 < h < 1000.0
+        assert 1.0 < h < 1000.0
         # Depth errors in m, the vertical MAD of the arrays (also m;
         # independent of any oracle: a unit slip would be a factor of 1000).
         z = o.depth_errors.uncertainty
         assert z == res["events"]["mad_z"][k]
-        assert 0 < z < 1000.0
+        assert 1.0 < z < 1000.0
         assert 0 < o.time_errors.uncertainty < 0.1
 
 

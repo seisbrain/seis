@@ -264,15 +264,18 @@ fn the_same_for_any_thread_count() {
     let s = synthetic(&st, 40, 15.0, 0.1, 600, 6);
     let mut c = config(&st);
     c.time_slicing = 100.0;
-    for legacy in [false, true] {
-        c.legacy_pyocto = legacy;
-        let runs: Vec<Association> = [1, 2, 5]
-            .iter()
-            .map(|&n| on_threads(n, || run(&st, &s, &c, &homogeneous())))
-            .collect();
-        assert!(runs[0].time.len() > 30);
-        assert_eq!(runs[0], runs[1]);
-        assert_eq!(runs[0], runs[2]);
+    let with_table = VelocityModel::Table(TableModel::new(table(75.0), 1.0));
+    for m in [homogeneous(), with_table] {
+        for legacy in [false, true] {
+            c.legacy_pyocto = legacy;
+            let runs: Vec<Association> = [1, 2, 5]
+                .iter()
+                .map(|&n| on_threads(n, || run(&st, &s, &c, &m)))
+                .collect();
+            assert!(runs[0].time.len() > 30);
+            assert_eq!(runs[0], runs[1]);
+            assert_eq!(runs[0], runs[2]);
+        }
     }
 }
 

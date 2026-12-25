@@ -424,6 +424,16 @@ def test_result_is_of_the_input_kind(prog):
     for kind, result in results.items():
         assert T.object_kind(result) == kind
     assert_same_summary(*map(prog.summary, results.values()))
+    made_up = ["resource_id", "origin_id", "creation_time"]
+    for name in ("origins", "arrivals"):
+        rows = (
+            getattr(T.to_tables(result), name)
+            .drop(columns=made_up, errors="ignore")
+            .sort_values("event_id", kind="stable")  # (events' rows together)
+            .reset_index(drop=True)
+            for result in results.values()
+        )
+        pd.testing.assert_frame_equal(*rows)
 
 
 @pytest.mark.parametrize("name", ["hash", "hypoinverse", "nonlinloc"])

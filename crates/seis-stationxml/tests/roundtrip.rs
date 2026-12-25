@@ -1,7 +1,7 @@
 //! Properties: generated StationXML documents read back exactly (codes,
-//! dates, coordinates, responses), the same with and without parallel
-//! reading; written, whole or in part, they read as before, whatever the
-//! order of their elements; broken documents are refused without panicking.
+//! dates, coordinates, responses); written, whole or in part, they read as
+//! before, whatever the order of their elements; broken documents are
+//! refused without panicking.
 
 use proptest::prelude::*;
 use seis_core::time::civil_from_days;
@@ -298,7 +298,7 @@ fn bare(mut doc: Document) -> Document {
 }
 
 fn read_bare(text: &str) -> String {
-    let (_, doc) = read(text.as_bytes(), false).expect("valid");
+    let (_, doc) = read(text.as_bytes()).expect("valid");
     // (As text: NaN equals NaN.)
     format!("{:?}", bare(doc))
 }
@@ -350,7 +350,7 @@ proptest! {
     #[test]
     fn written_documents_read_the_same(d in document(), keep in prop::collection::vec(any::<bool>(), 32)) {
         let text = xml(&d);
-        let (decoded, doc) = read(text.as_bytes(), false).expect("valid");
+        let (decoded, doc) = read(text.as_bytes()).expect("valid");
         prop_assert_eq!(read_bare(&write(&decoded, &doc, None)), read_bare(&text));
         // Some of its parts: those of a document that has only them.
         let mut keep = keep.iter().cycle().copied();
@@ -390,7 +390,7 @@ proptest! {
         let text = xml(&d);
         let other = shuffled(&text, seed);
         let written = |t: &str| {
-            let (decoded, doc) = read(t.as_bytes(), false).expect("valid");
+            let (decoded, doc) = read(t.as_bytes()).expect("valid");
             write(&decoded, &doc, None)
         };
         prop_assert_eq!(written(&other), written(&text));
@@ -418,7 +418,7 @@ proptest! {
         }).collect();
         let header = Header { source: "a < b", module: "m", module_uri: "u", created: 0 };
         let text = write_new(&networks, header).expect("XML's characters");
-        let (decoded, doc) = read(text.as_bytes(), false).expect("valid");
+        let (decoded, doc) = read(text.as_bytes()).expect("valid");
         prop_assert_eq!(&write(&decoded, &doc, None), &text);
         prop_assert_eq!(doc.networks.len(), networks.len());
         let (mut s, mut c) = (doc.stations.iter(), doc.channels.iter());
@@ -445,9 +445,7 @@ proptest! {
     #[test]
     fn generated_documents_read_back(d in document()) {
         let text = xml(&d);
-        let (_, doc) = read(text.as_bytes(), false).expect("valid");
-        let (_, par) = read(text.as_bytes(), true).expect("valid");
-        prop_assert_eq!(format!("{doc:?}"), format!("{par:?}"));
+        let (_, doc) = read(text.as_bytes()).expect("valid");
         let stations: Vec<_> = d.networks.iter().flat_map(|n| &n.1).collect();
         let channels: Vec<_> = stations.iter().flat_map(|s| &s.channels).collect();
         prop_assert_eq!(doc.networks.len(), d.networks.len());
@@ -484,20 +482,16 @@ proptest! {
     fn broken_documents_are_refused(d in document(), cut in any::<prop::sample::Index>(), byte in any::<u8>()) {
         let text = xml(&d);
         let n = cut.index(text.len());
-        let truncated = &text.as_bytes()[..n];
-        let e = read(truncated, false).expect_err("truncated");
-        prop_assert_eq!(read(truncated, true).expect_err("truncated"), e);
-        let mut changed = text.clone().into_bytes();
+        read(&text.as_bytes()[..n]).expect_err("truncated");
+        let mut changed = text.into_bytes();
         changed[n] = byte;
-        // (Either outcome, never a panic; the same with parallel reading.)
-        let seq = read(&changed, false).map(|(_, d)| format!("{d:?}"));
-        let par = read(&changed, true).map(|(_, d)| format!("{d:?}"));
-        prop_assert_eq!(seq, par);
+        // (Either outcome, never a panic.)
+        let _ = read(&changed);
     }
 
     #[test]
     fn arbitrary_bytes_never_panic(bytes in prop::collection::vec(any::<u8>(), 0..200)) {
-        if let Err(e) = read(&bytes, false) {
+        if let Err(e) = read(&bytes) {
             prop_assert!(matches!(e.kind, ErrorKind::Malformed | ErrorKind::NotStationXml | ErrorKind::Unsupported | ErrorKind::Invalid));
         }
     }

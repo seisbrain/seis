@@ -16,8 +16,6 @@ The original is ObsPy 1.5.2's FDSN StationXML reader (`obspy/io/stationxml/core.
 
 Everything else in a document (descriptions, comments, equipment, operators, extra namespaces, ...) is neither read nor checked. It is in the text, so `write` keeps it, and ObsPy reads it there (`Inventory.to_obspy`).
 
-Stations are read in parallel on the current rayon pool when asked (`seis._seis.stationxml.parse` asks for documents of 4 MiB or more): a first pass reads the networks and records the byte range and namespace bindings of each station, then each station is read on its own. The result is identical for any thread count; on an error the document is read again sequentially, so that the error reported is the first in document order (`src/tests.rs::parallel_errors_are_the_first_in_order`, `tests/roundtrip.rs`, `tests/inventory/test_inventory_stationxml_bindings.py::test_thread_count_does_not_change_the_document`).
-
 ## Writing
 
 `write::write` is not a port. ObsPy's writer (`_write_stationxml`) writes a new document from its objects; this one writes the text of the document that was read, or of some of its networks, stations and channels, so everything the file says is kept: the schema version, comments, elements of other namespaces, uncertainties, the digits of the numbers. Cut out are the networks, stations and channels that are not asked for, and channels ObsPy's reader drops. Elements out of the order of the FDSN schema, which ObsPy's reader accepts, are put into it (`write::children_of`, the sequences of `fdsn-station-1.2.xsd`; those of 1.0 and 1.1 are in the same order); elements the schema does not have stay behind the element before them. The output is UTF-8.

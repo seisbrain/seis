@@ -52,7 +52,7 @@ The channels of a patch are processed in parallel, and so are the patches of a s
 
 ### The inventory
 
-A `seis.Inventory` is the text of a StationXML file, parsed in Rust (in parallel for large files), and the networks, stations and channels of it that are selected. Its tables, coordinates and responses are read from the text when asked for; nothing can change it, so selections, copies and threads share it.
+A `seis.Inventory` is the text of a StationXML file, parsed in Rust, and the networks, stations and channels of it that are selected. Its tables, coordinates and responses are read from the text when asked for; nothing can change it, so selections, copies and threads share it.
 
 `write` gives that text without the networks, stations and channels that are not in the inventory. Everything the file says is kept, also what ObsPy has no place for (comments, the schema version, the digits of numbers, elements of other namespaces), and elements out of the order of the FDSN schema are put into it. ObsPy reads from this file the inventory it reads from the original. A station or channel table is written with the elements ObsPy writes.
 
@@ -94,10 +94,10 @@ Hour-long FFTs are bound by memory bandwidth, so only a few run at once however 
 
 Beside the benchmark; "first removal" is reading and then `remove_response` of one minute of one channel. Measured with `crates/seis-stationxml/benches/bench_vs_obspy.py` (ObsPy 1.5.2, 8 cores and 16 threads; best of 3; memory is the growth of the peak resident set while reading, MB). The synthetic file has 334 stations with two epochs of three channels each, whose responses are two of ObsPy's bundled 100 Hz responses, 85 MB in all.
 
-| 85 MB synthetic file | ObsPy | seis, 1 thread | seis, all threads | speedup |
-|---|---:|---:|---:|---:|
-| pickle and unpickle (s) | 14.4 | 0.67 | 0.53 | 27x |
-| memory (MB) | 699 | 118 | 133 | 5.3x |
+| 85 MB synthetic file | ObsPy | seis | speedup |
+|---|---:|---:|---:|
+| pickle and unpickle (s) | 14.4 | 0.67 | 21x |
+| memory (MB) | 699 | 118 | 5.9x |
 
 | ObsPy's bundled files | size (MB) | read (s) | first removal (s) | memory (MB) |
 |---|---:|---:|---:|---:|

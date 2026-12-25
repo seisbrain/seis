@@ -12,7 +12,6 @@ seis-check = { path = "../seis-check" }
 seis-core = { path = "../seis-core" }
 seis-response = { path = "../seis-response" }
 seis-xml = { path = "../seis-xml" }
-rayon.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

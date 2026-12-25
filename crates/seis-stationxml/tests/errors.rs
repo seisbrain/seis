@@ -164,9 +164,7 @@ fn error_messages() {
     ];
     for (what, body, want) in cases {
         let text = body.replace("{H}", HEAD).replace("{T}", TAIL);
-        for parallel in [false, true] {
-            let error = read(text.as_bytes(), parallel).unwrap_err();
-            assert_eq!(error.to_string(), want, "{what}");
-        }
+        let error = read(text.as_bytes()).unwrap_err();
+        assert_eq!(error.to_string(), want, "{what}");
     }
 }

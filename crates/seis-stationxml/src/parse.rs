@@ -10,10 +10,7 @@
 //! the document with ObsPy instead.
 
 use std::borrow::Cow;
-use std::ops::Range;
-use std::sync::Arc;
 
-use rayon::prelude::*;
 use seis_response::model::C;
 
 use crate::error::{Error, ErrorKind, Result};
@@ -22,7 +19,7 @@ use crate::model::{
 };
 use crate::text::{Num, py_float, py_int, py_strip};
 use crate::time::Time;
-use seis_xml::{Binding, check_document};
+use seis_xml::check_document;
 
 type Elem<'a> = seis_xml::Elem<'a, ErrorKind>;
 type Tok<'a> = seis_xml::Tok<'a, ErrorKind>;
@@ -624,15 +621,6 @@ fn response(x: &mut Xml<'_>, e: &Elem<'_>) -> Result<Response> {
 // channels, stations, networks
 // --------------------------------------------------------------------------
 
-/// A station with its channels and their responses.
-#[derive(Debug, Default)]
-struct StationOut {
-    station: Option<Station>,
-    channels: Vec<Channel>,
-    responses: Vec<Response>,
-    dropped: Vec<Dropped>,
-}
-
 /// The coordinates of a station (the first three) and a channel: element,
 /// unit and bound (``Latitude``, ``Longitude``, ``Distance``).
 pub const COORDINATES: [(&str, &str, f64); 4] = [
@@ -649,11 +637,11 @@ pub const CHANNEL_VALUES: [(&str, &str, f64, f64); 3] = [
     ("SampleRate", "SAMPLES/S", f64::NEG_INFINITY, f64::INFINITY),
 ];
 
+/// Read a channel of the station that `doc` gets next; its index in `doc`.
 fn channel(
     x: &mut Xml<'_>,
     e: &Elem<'_>,
-    out: &mut StationOut,
-    station: usize,
+    doc: &mut Document,
     station_code: Option<&str>,
 ) -> Result<Option<usize>> {
     if e.attr_count()? == 0 {
@@ -696,7 +684,7 @@ fn channel(
         Some(depth),
     ] = coords
     else {
-        out.dropped.push(Dropped {
+        doc.dropped.push(Dropped {
             location: location_raw,
             code: code_raw,
             station_code: station_code.map(str::to_owned),
@@ -710,10 +698,10 @@ fn channel(
     let code = strip(code_raw, "code")?;
     let location = strip(location_raw, "locationCode")?;
     let response = resp.map(|r| {
-        out.responses.push(r);
-        out.responses.len() - 1
+        doc.responses.push(r);
+        doc.responses.len() - 1
     });
-    out.channels.push(Channel {
+    doc.channels.push(Channel {
         code,
         location,
         start,
@@ -725,16 +713,15 @@ fn channel(
         azimuth: values[0],
         dip: values[1],
         sample_rate: values[2],
-        station,
+        station: doc.stations.len(),
         response,
     });
-    Ok(Some(out.channels.len() - 1))
+    Ok(Some(doc.channels.len() - 1))
 }
 
-/// A station element (`e` just read by `x`); `network` is its network's
-/// index. Channel and response indices are local to the station.
-fn station(x: &mut Xml<'_>, e: &Elem<'_>, network: usize) -> Result<StationOut> {
-    let mut out = StationOut::default();
+/// Read a station of the network that `doc` gets next.
+fn station(x: &mut Xml<'_>, e: &Elem<'_>, doc: &mut Document) -> Result<()> {
+    let first_channel = doc.channels.len();
     let code_raw = e.attr("code")?;
     let code = code(e, "code")?;
     let start = Time::of(e.attr("startDate")?.as_deref());
@@ -752,7 +739,7 @@ fn station(x: &mut Xml<'_>, e: &Elem<'_>, network: usize) -> Result<StationOut> 
             }
         }
         if c.is("Channel") {
-            let k = channel(x, &c, &mut out, 0, code_raw.as_deref())?;
+            let k = channel(x, &c, doc, code_raw.as_deref())?;
             children.push(c.start..x.position());
             child_channels.push(k);
         } else if first.take(&c, "Site") {
@@ -771,7 +758,7 @@ fn station(x: &mut Xml<'_>, e: &Elem<'_>, network: usize) -> Result<StationOut> 
     let Some(site_name) = site else {
         return Err(invalid(e.start, "Station without Site"));
     };
-    out.station = Some(Station {
+    doc.stations.push(Station {
         code,
         start,
         end: end_time,
@@ -780,63 +767,35 @@ fn station(x: &mut Xml<'_>, e: &Elem<'_>, network: usize) -> Result<StationOut> 
         elevation,
         site_name,
         element: e.start..end,
-        network,
-        channels: 0..out.channels.len(),
+        network: doc.networks.len(),
+        channels: first_channel..doc.channels.len(),
         children,
         child_channels,
     });
-    Ok(out)
+    Ok(())
 }
 
-/// A station read now, or one to read later (in parallel).
-enum Slot {
-    Done(Box<StationOut>),
-    Later {
-        span: Range<usize>,
-        /// The bindings around the station (shared by the stations of a
-        /// network; its own are read again with it).
-        bindings: Arc<[Binding]>,
-    },
-}
-
-fn network(
-    x: &mut Xml<'_>,
-    e: &Elem<'_>,
-    index: usize,
-    later: bool,
-    slots: &mut Vec<Slot>,
-) -> Result<Network> {
+/// Read a network and its stations into `doc`.
+fn network(x: &mut Xml<'_>, e: &Elem<'_>, doc: &mut Document) -> Result<()> {
+    let first_station = doc.stations.len();
     let code = code(e, "code")?;
     let start = Time::of(e.attr("startDate")?.as_deref());
     let end_time = Time::of(e.attr("endDate")?.as_deref());
-    let first_slot = slots.len();
-    let mut outer: Option<Arc<[Binding]>> = None;
     let (end, _) = x.children(e, |x, c| {
         if c.is("Station") {
-            if later {
-                let bindings = outer
-                    .get_or_insert_with(|| x.outer_bindings().into())
-                    .clone();
-                x.skip_raw(&c)?;
-                slots.push(Slot::Later {
-                    span: c.start..x.position(),
-                    bindings,
-                });
-            } else {
-                slots.push(Slot::Done(Box::new(station(x, &c, index)?)));
-            }
+            station(x, &c, doc)
         } else {
-            x.skip(&c)?;
+            x.skip(&c)
         }
-        Ok(())
     })?;
-    Ok(Network {
+    doc.networks.push(Network {
         code,
         start,
         end: end_time,
         element: e.start..end,
-        stations: first_slot..slots.len(),
-    })
+        stations: first_station..doc.stations.len(),
+    });
+    Ok(())
 }
 
 /// Whether `uri` matches ObsPy's ``{http://www.fdsn.org/xml/station/[0-9]+}``
@@ -849,18 +808,9 @@ fn stationxml_namespace(uri: &str) -> bool {
         && b[pattern.len()..].iter().all(u8::is_ascii_digit)
 }
 
-/// Read `text` (see [`seis_xml::decode`]); stations are read in parallel when
-/// `parallel` is set (on the current rayon pool), with the same result.
-pub fn parse(text: &str, parallel: bool) -> Result<Document> {
+/// Read `text` (see [`seis_xml::decode`]).
+pub fn parse(text: &str) -> Result<Document> {
     check_document::<ErrorKind>(text)?;
-    match parse_with(text, parallel) {
-        // (The first error in document order, whatever the thread count.)
-        Err(_) if parallel => parse_with(text, false),
-        other => other,
-    }
-}
-
-fn parse_with(text: &str, parallel: bool) -> Result<Document> {
     let mut x = Xml::new(text);
     // Raw white space between `at` and the reader's position.
     let blank = |x: &Xml<'_>, at: usize| {
@@ -895,12 +845,9 @@ fn parse_with(text: &str, parallel: bool) -> Result<Document> {
         return Err(unsupported(root.start, format!("namespace {uri:?}")));
     }
     let mut doc = Document::default();
-    let mut slots = Vec::new();
-    let mut networks = Vec::new();
     x.children(&root, |x, c| {
         if c.is("Network") {
-            networks.push(network(x, &c, networks.len(), parallel, &mut slots)?);
-            Ok(())
+            network(x, &c, &mut doc)
         } else {
             x.skip(&c)
         }
@@ -920,55 +867,5 @@ fn parse_with(text: &str, parallel: bool) -> Result<Document> {
             }
         }
     }
-    // Stations not read yet, in parallel (each from its own byte range).
-    let network_of: Vec<usize> = networks
-        .iter()
-        .enumerate()
-        .flat_map(|(i, n)| std::iter::repeat_n(i, n.stations.len()))
-        .collect();
-    let read = |(k, slot): (usize, Slot)| -> Result<StationOut> {
-        match slot {
-            Slot::Done(s) => Ok(*s),
-            Slot::Later { span, bindings } => {
-                let mut y = Xml::part(&text[span.clone()], span.start, bindings.to_vec(), 2);
-                let Tok::Start(e) = y.token()? else {
-                    unreachable!("a station starts its range");
-                };
-                station(&mut y, &e, network_of[k])
-            }
-        }
-    };
-    let outs: Vec<StationOut> = if parallel {
-        slots
-            .into_par_iter()
-            .enumerate()
-            .map(read)
-            .collect::<Result<_>>()?
-    } else {
-        slots
-            .into_iter()
-            .enumerate()
-            .map(read)
-            .collect::<Result<_>>()?
-    };
-    // Assemble with global indices.
-    for out in outs {
-        let mut s = out.station.expect("a station");
-        let station_index = doc.stations.len();
-        let (c0, r0) = (doc.channels.len(), doc.responses.len());
-        s.channels = c0..c0 + out.channels.len();
-        for k in s.child_channels.iter_mut().flatten() {
-            *k += c0;
-        }
-        doc.channels.extend(out.channels.into_iter().map(|mut c| {
-            c.station = station_index;
-            c.response = c.response.map(|r| r + r0);
-            c
-        }));
-        doc.responses.extend(out.responses);
-        doc.dropped.extend(out.dropped);
-        doc.stations.push(s);
-    }
-    doc.networks = networks;
     Ok(doc)
 }

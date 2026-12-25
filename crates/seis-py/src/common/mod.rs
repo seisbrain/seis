@@ -165,13 +165,13 @@ const PARALLEL_MIN_SAMPLES: usize = 1 << 16;
 /// would only move the work, and the data, to another core). Not from a
 /// thread of a pool, which has a patch of a spool in work: waiting for
 /// another pool it would take up the next patch, and the next within that.
-pub(crate) fn parallel(py: Python<'_>, samples: usize) -> PyResult<bool> {
+pub(crate) fn parallel(samples: usize) -> PyResult<bool> {
     let alone = rayon::current_thread_index().is_none();
-    Ok(samples >= PARALLEL_MIN_SAMPLES && alone && pool_threads(py)? > 1)
+    Ok(samples >= PARALLEL_MIN_SAMPLES && alone && pool_threads()? > 1)
 }
 
 /// The number of threads of seis's pool.
-pub(crate) fn pool_threads(_py: Python<'_>) -> PyResult<usize> {
+pub(crate) fn pool_threads() -> PyResult<usize> {
     Ok(pool()?.current_num_threads())
 }
 
@@ -1253,8 +1253,8 @@ mod testing {
 
     /// Number of threads in seis's rayon pool, building it if needed.
     #[pyfunction]
-    fn _pool_threads(py: Python<'_>) -> PyResult<usize> {
-        super::pool_threads(py)
+    fn _pool_threads() -> PyResult<usize> {
+        super::pool_threads()
     }
 
     /// The sum of ``0..n`` computed on rayon's global pool (``py.detach``,

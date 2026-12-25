@@ -271,7 +271,7 @@ fn response_spectra<'py>(
     let (n, m) = (parsed.len(), fv.len());
     check_size(n, m).map_err(value_error)?;
     let grid = Grid::from_frequencies(slice(fv, "frequencies")?);
-    let par = parallel(py, n * m)?;
+    let par = parallel(n * m)?;
     let (values, diagnostics) = detach_if(py, par, || spectra(&parsed, &grid, &opts, par))?
         .map_err(|e| named(e, names.as_ref()))?;
     let values = Array2::from_shape_vec((n, m), values).expect("n rows of m values");
@@ -450,7 +450,7 @@ impl PyRemoval {
             }
         }
         let count = data.iter().fold(0, |n: usize, x| n.saturating_add(x.len()));
-        let par = parallel(py, count)?;
+        let par = parallel(count)?;
         let shared = self.removal.shared();
         let one = |(i, x): (usize, &SamplesView<'_>)| {
             let mut x = x.to_f64();

@@ -532,7 +532,7 @@ fn parse(py: Python<'_>, data: Bound<'_, PyBytes>, parallel: Option<bool>) -> Py
     let bytes = data.as_bytes();
     let parallel = match parallel {
         Some(p) => p,
-        None => bytes.len() >= PARALLEL_BYTES && common::pool_threads(py)? > 1,
+        None => bytes.len() >= PARALLEL_BYTES && common::pool_threads()? > 1,
     };
     let (text, model, codes) = common::detach_if_with(py, parallel, |u| {
         read(bytes, parallel).map(|(text, model)| {

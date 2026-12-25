@@ -273,7 +273,7 @@ fn read<'py>(
     let bytes = data.as_bytes();
     let parallel = match parallel {
         Some(p) => p,
-        None => bytes.len() >= PARALLEL_BYTES && common::pool_threads(py)? > 1,
+        None => bytes.len() >= PARALLEL_BYTES && common::pool_threads()? > 1,
     };
     let store = common::detach_if(py, parallel, || seis_quakeml::read(bytes, parallel))?
         .map_err(|e| error(&e))?;

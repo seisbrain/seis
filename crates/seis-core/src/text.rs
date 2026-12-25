@@ -117,12 +117,12 @@ pub fn rename_over(from: &Path, to: &Path) -> std::io::Result<()> {
     })
 }
 
-/// A name next to `path`, unique in this process: `<name>.<tag><pid>-<k>`.
-pub fn temporary_name(path: &Path, tag: &str) -> PathBuf {
+/// A name next to `path`, unique in this process: `<name>.tmp<pid>-<k>`.
+fn temporary_name(path: &Path) -> PathBuf {
     static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let k = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".{tag}{}-{k}", std::process::id()));
+    name.push(format!(".tmp{}-{k}", std::process::id()));
     path.with_file_name(name)
 }
 
@@ -131,7 +131,7 @@ pub fn temporary_name(path: &Path, tag: &str) -> PathBuf {
 /// never truncated.
 fn create_temporary(path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
     loop {
-        let tmp = temporary_name(path, "tmp");
+        let tmp = temporary_name(path);
         match std::fs::File::create_new(&tmp) {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             file => return file.map(|f| (tmp, f)),
@@ -243,13 +243,13 @@ mod tests {
         assert!(!t.exists());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         // temporary names are unique and next to the target
-        let (n1, n2) = (temporary_name(&path, "tmp"), temporary_name(&path, "tmp"));
+        let (n1, n2) = (temporary_name(&path), temporary_name(&path));
         assert_ne!(n1, n2);
         assert_eq!(n1.parent(), path.parent());
         assert!(
-            temporary_name(Path::new(".."), "t")
+            temporary_name(Path::new(".."))
                 .to_string_lossy()
-                .contains(".t")
+                .contains(".tmp")
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -259,7 +259,7 @@ mod tests {
         let dir = tmp("taken");
         let path = dir.join("b.txt");
         // take the next names (other tests may use some of them meanwhile)
-        let next = temporary_name(&path, "tmp");
+        let next = temporary_name(&path);
         let stem = next
             .to_string_lossy()
             .rsplit_once('-')

@@ -17,7 +17,7 @@ $$
 \sigma(\mathbf{x}) \propto \rho(\mathbf{x}) \, L(\mathbf{x}) ,
 $$
 
-where $\mathbf{x} = (x, y, z)$ is the hypocentre (m, rectangular frame of the projection, depth below sea level), $\rho(\mathbf{x})$ the prior density (uniform over the search grid: seis has no priors) and $L(\mathbf{x})$ the likelihood of `method`. A point where a used pick has no travel time has zero probability. Below, $t_k$ is the arrival time (s) of pick $k$, after its `delays` correction, $T_k(\mathbf{x})$ its travel time (s) from the grid of its station and phase, $\sigma_{t,k}$ its pick error (s) and $p_k$ its prior weight (1: seis gives every pick the same). Only picks with a travel time count. A pick without absolute timing (instrument starting with `*`) is left out of the `GAU_ANALYTIC` sums; in the EDT sum it is paired with the picks listed after it only if they share its station and instrument, but, as in NLLoc, a pick with absolute timing listed before it is paired with it whatever its station.
+where $\mathbf{x} = (x, y, z)$ is the hypocentre (m, rectangular frame of the projection, depth below sea level), $\rho(\mathbf{x})$ the prior density (uniform over the search grid: seis has no priors) and $L(\mathbf{x})$ the likelihood of `method`. A point where a used pick has no travel time has zero probability. Below, $t_k$ is the arrival time (s) of pick $k$, after its `delays` correction, $T_k(\mathbf{x})$ its travel time (s) from the grid of its station and phase, and $\sigma_{t,k}$ its pick error (s). Only picks with a travel time count.
 
 The travel-time (model) errors are correlated between stations as Gaussian in their distance [@tarantola1982; @lomax2000]:
 
@@ -33,7 +33,7 @@ $$
 \ln L(\mathbf{x}) = -\frac{1}{2} \sum_{k,l} \hat r_k W_{kl} \hat r_l , \qquad \hat r_k = (t_k - \bar t) - \left( T_k(\mathbf{x}) - \bar T(\mathbf{x}) \right), \qquad \mathbf{W} = (\mathbf{C}_t + \mathbf{C}_T)^{-1} ,
 $$
 
-where $\mathbf{C}_t$ is diagonal with $\sigma_{t,k}^2$, $W_{kl}$ is then multiplied by $\sqrt{p_k p_l}$, and $\bar t = \sum_{k,l} W_{kl} t_l / \sum_{k,l} W_{kl}$ and $\bar T$ alike are weighted means over the picks with absolute timing. The maximum-likelihood origin time is $\hat t_0 = \bar t - \bar T(\mathbf{x})$, and `rms` is $\sqrt{\sum_k w_k r_k^2 / \sum_k w_k}$ with the residuals $r_k = t_k - \hat t_0 - T_k(\mathbf{x})$ and the weights $w_k \propto \sum_l W_{kl}$.
+where $\mathbf{C}_t$ is diagonal with $\sigma_{t,k}^2$, and $\bar t = \sum_{k,l} W_{kl} t_l / \sum_{k,l} W_{kl}$ and $\bar T$ alike are weighted means over the picks. The maximum-likelihood origin time is $\hat t_0 = \bar t - \bar T(\mathbf{x})$, and `rms` is $\sqrt{\sum_k w_k r_k^2 / \sum_k w_k}$ with the residuals $r_k = t_k - \hat t_0 - T_k(\mathbf{x})$ and the weights $w_k \propto \sum_l W_{kl}$.
 
 The `EDT` methods use the equal differential-time likelihood, which needs no origin time and tolerates outliers [@lomax2009]:
 

@@ -388,16 +388,6 @@ fn not_located_and_invalid_events() {
         (Status::Invalid, Reason::InvalidPick, Some(4))
     );
     assert!(l.hypocenter[0].is_nan() && l.origin_time.is_nan());
-    let mut bad = arr.clone();
-    bad[2].prior_weight = f64::INFINITY;
-    assert_eq!(locate_one(&bad, g, &cfg).failure_index, Some(2));
-    // EDT with picks that cannot be paired (no absolute timing, distinct
-    // stations): no origin time
-    let mut rel = arr[..5].to_vec();
-    for a in rel.iter_mut() {
-        a.instrument = "*".into();
-    }
-    assert_eq!(reason(&rel, g, &cfg), nl(Reason::OriginTime));
     // zero errors and sigma: singular covariance
     let mut zero = arr.clone();
     for a in zero.iter_mut() {
@@ -537,60 +527,29 @@ fn parameter_errors() {
         assert_eq!(m.as_str(), s);
     }
     assert!(Method::parse("OT_STACK").is_err());
-    for (f, p) in [
-        (1, DuplicatePolicy::RejectAll),
-        (0, DuplicatePolicy::RejectSameTime),
-        (-2, DuplicatePolicy::Keep),
-    ] {
-        assert_eq!(DuplicatePolicy::from_flag(f), p);
-        assert_eq!(p.flag(), f);
-    }
-    assert_eq!(DuplicatePolicy::from_flag(-1), DuplicatePolicy::RejectAll);
 }
 
 #[test]
-fn duplicates_and_relative_picks() {
+fn repeated_picks_and_angles() {
     let g = grids(TimeGridMode::Grid2D);
     let base = synthetic(g, [2.0, 1.0, 4.0], 5.0, 0);
+    // of the picks of a station and phase the first one counts
     let mut arr = base.clone();
-    let mut dup = base[0].clone();
-    dup.second += 0.01;
-    arr.push(dup.clone());
-    let mut far = base[0].clone();
-    far.second += 5.0;
-    arr.push(far);
-    // no absolute timing: kept for EDT, ignored for GAU_ANALYTIC
-    let mut rel = base[1].clone();
-    rel.instrument = "*rel".into();
-    rel.phase = "Pg".into();
-    arr.push(rel);
+    for later in [0.01, 5.0] {
+        let mut repeated = base[0].clone();
+        repeated.second += later;
+        arr.push(repeated);
+    }
     let mut cfg = config(oct(), Method::Edt);
-    let n_used = |cfg: &LocateConfig, arr: &[Arrival]| {
-        let loc = locate_one(arr, g, cfg);
-        (loc.nphs, loc.arrivals.len(), loc.dropped.len())
-    };
-    assert_eq!(n_used(&cfg, &arr), (11, 11, 2));
-    cfg.duplicates = DuplicatePolicy::RejectSameTime;
-    assert_eq!(n_used(&cfg, &arr), (12, 12, 1));
-    cfg.duplicates = DuplicatePolicy::Keep;
-    assert_eq!(n_used(&cfg, &arr), (13, 13, 0));
-    cfg.method = Method::GauAnalytic;
-    assert_eq!(n_used(&cfg, &arr), (12, 13, 0));
-    let l = locate_one(&arr, g, &cfg);
-    let r = l.arrivals.iter().find(|a| a.pick == 12).unwrap();
-    assert_eq!(r.ignored, IgnoreReason::Relative);
-    // IsDuplicateArrival: within the mean error but in another minute
-    cfg.duplicates = DuplicatePolicy::RejectSameTime;
-    let mut a = base.clone();
-    a[0].second = 59.98;
-    let mut b = a[0].clone();
-    b.second = 60.03;
-    a.push(b.clone());
-    assert_eq!(n_used(&cfg, &a).2, 0);
-    b.second = 59.99;
-    a.pop();
-    a.push(b);
-    assert_eq!(n_used(&cfg, &a).2, 1);
+    let loc = locate_one(&arr, g, &cfg);
+    assert_eq!(
+        (loc.nphs, loc.arrivals.len(), &loc.dropped[..]),
+        (
+            10,
+            10,
+            &[(10, DropReason::Duplicate), (11, DropReason::Duplicate)][..]
+        )
+    );
     // no angles requested / grids without angles
     cfg.angles = false;
     let loc = locate_one(&base, g, &cfg);
@@ -609,7 +568,7 @@ fn duplicates_and_relative_picks() {
 }
 
 #[test]
-fn station_delays_and_exclusions() {
+fn station_delays() {
     let g = grids(TimeGridMode::Grid3D);
     let truth = [1.0, 2.0, 6.0];
     let mut arr = synthetic(g, truth, 30.0, 0);
@@ -632,31 +591,6 @@ fn station_delays_and_exclusions() {
     assert_eq!(res(&with).delay, 0.4);
     assert_eq!(station_delay(&cfg, "A", "Pg", "P"), 0.4);
     assert_eq!(station_delay(&cfg, "A", "S", "S"), 0.0);
-    // exclusions: label prefix and phase wild card
-    let mut cx = config(Search::Grid { num_scatter: 0 }, Method::GauAnalytic);
-    cx.exclude.push(Exclude {
-        station: "B".into(),
-        phase: "*".into(),
-    });
-    cx.exclude.push(Exclude {
-        station: "C".into(),
-        phase: "S".into(),
-    });
-    let l = locate_one(&arr, g, &cx);
-    let ex: Vec<_> = l
-        .arrivals
-        .iter()
-        .filter(|a| a.ignored == IgnoreReason::Excluded)
-        .map(|a| (arr[a.pick].station.clone(), arr[a.pick].phase.clone()))
-        .collect();
-    assert_eq!(ex.len(), 3, "{ex:?}");
-    assert!(excluded(&cx, "B", "P") && excluded(&cx, "C", "S") && !excluded(&cx, "C", "P"));
-    let mut cn = cx.clone();
-    cn.exclude = vec![Exclude {
-        station: "NET".into(),
-        phase: "P".into(),
-    }];
-    assert!(excluded(&cn, "NE", "P") && excluded(&cn, "NETX", "P") && !excluded(&cn, "NX", "P"));
 }
 
 #[test]
@@ -742,14 +676,15 @@ fn s_times_from_p_grids() {
     assert_eq!(with_s.hypocenter, on.hypocenter);
     let times = |l: &EventLocation| l.arrivals.iter().map(|a| a.travel_time).collect::<Vec<_>>();
     assert_eq!(times(&with_s), times(&on));
-    // without one (station A's P excluded): its own S grid, else the
+    // without one (station A's P not used): its own S grid, else the
     // station's P grid times the ratio
-    cfg.exclude = vec![Exclude {
-        station: "A".into(),
-        phase: "P".into(),
-    }];
+    let mut unused = arr.clone();
+    let p = unused
+        .iter_mut()
+        .find(|a| a.station == "A" && a.phase == "P");
+    p.unwrap().prior_weight = 0.0;
     for (grids, slow_s) in [(&slow, true), (&p_only, false)] {
-        let loc = locate_one(&arr, grids, &cfg);
+        let loc = locate_one(&unused, grids, &cfg);
         let s = loc
             .arrivals
             .iter()
@@ -776,7 +711,6 @@ fn s_times_from_p_grids() {
     px.second -= 0.5;
     px.prior_weight = 0.0;
     first.push(px);
-    cfg.exclude.clear();
     cfg.phase_ids.add("P", &["Px"]);
     let loc = locate_one(&first, &slow, &cfg);
     assert!(loc.dropped.is_empty());
@@ -863,8 +797,7 @@ fn s_times_from_p_grids() {
 /// also where the delays change the order of the arrivals: NLLoc sorts them
 /// by the corrected times (`SortArrivalsTime`). The order matters for
 /// `EdtOtWt`, whose origin times are weighted by the pairs with the later
-/// arrivals, and for picks without absolute timing, which pair with the
-/// later picks of their own instrument only.
+/// arrivals.
 #[test]
 fn delays_equal_picks_corrected_beforehand() {
     let g = grids(TimeGridMode::Grid2D);
@@ -882,47 +815,38 @@ fn delays_equal_picks_corrected_beforehand() {
             delay,
         })
         .collect();
-    for relative in [false, true] {
-        if relative {
-            for a in plain.iter_mut().filter(|a| a.station == "B") {
-                a.instrument = "*rel".into();
-            }
-        }
-        let mut late = plain.clone();
-        for a in &mut late {
-            let same = |d: &&StationDelay| d.station == a.station && d.phase == a.phase;
-            a.second += delays.iter().find(same).map_or(0.0, |d| d.delay);
-        }
-        let order = |picks: &[Arrival]| {
-            let mut k: Vec<usize> = (0..picks.len()).collect();
-            k.sort_by(|&a, &b| picks[a].second.total_cmp(&picks[b].second));
-            k
+    let mut late = plain.clone();
+    for a in &mut late {
+        let same = |d: &&StationDelay| d.station == a.station && d.phase == a.phase;
+        a.second += delays.iter().find(same).map_or(0.0, |d| d.delay);
+    }
+    let order = |picks: &[Arrival]| {
+        let mut k: Vec<usize> = (0..picks.len()).collect();
+        k.sort_by(|&a, &b| picks[a].second.total_cmp(&picks[b].second));
+        k
+    };
+    assert_ne!(order(&plain), order(&late));
+    for method in [
+        Method::EdtOtWt,
+        Method::EdtOtWtMl,
+        Method::Edt,
+        Method::GauAnalytic,
+    ] {
+        let mut cfg = config(Search::Grid { num_scatter: 0 }, method);
+        let want = locate_one(&plain, g, &cfg);
+        cfg.delays = delays.clone();
+        let got = locate_one(&late, g, &cfg);
+        assert_eq!(got.status, Status::Located);
+        let of = |l: &EventLocation| {
+            let a = l.arrivals.iter();
+            (
+                (l.hypocenter, l.origin_time, l.rms, l.prob_max),
+                (l.expectation, l.covariance),
+                a.map(|a| (a.pick, a.residual, a.weight))
+                    .collect::<Vec<_>>(),
+            )
         };
-        assert_ne!(order(&plain), order(&late));
-        for method in [
-            Method::EdtOtWt,
-            Method::EdtOtWtMl,
-            Method::Edt,
-            Method::GauAnalytic,
-        ] {
-            let mut cfg = config(Search::Grid { num_scatter: 0 }, method);
-            let want = locate_one(&plain, g, &cfg);
-            cfg.delays = delays.clone();
-            let got = locate_one(&late, g, &cfg);
-            assert_eq!(got.status, Status::Located);
-            let of = |l: &EventLocation| {
-                // a pick without absolute timing has no residual (NaN)
-                let residual = |r: f64| (!r.is_nan()).then_some(r);
-                let a = l.arrivals.iter();
-                (
-                    (l.hypocenter, l.origin_time, l.rms, l.prob_max),
-                    (l.expectation, l.covariance),
-                    a.map(|a| (a.pick, residual(a.residual), a.weight))
-                        .collect::<Vec<_>>(),
-                )
-            };
-            assert_eq!(of(&got), of(&want), "{method:?}, relative {relative}");
-        }
+        assert_eq!(of(&got), of(&want), "{method:?}");
     }
 }
 

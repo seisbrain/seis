@@ -6,7 +6,7 @@ use ndarray::Array1;
 
 use crate::cfmt::e;
 use crate::error::{NllError, Result};
-use crate::locate::Picks;
+use crate::locate::{ARRIVAL_ERROR_NULL_TEST, Picks};
 use seis_core::text::lines;
 use seis_core::time::{CivilTime, days_from_civil};
 
@@ -106,24 +106,22 @@ impl Observations {
         &self.arrivals[self.event_offsets[i]..self.event_offsets[i + 1]]
     }
 
-    /// Check offsets and public ids.
-    /// Pick columns of all arrivals. `BOX` errors (ignored by NLLoc) get
-    /// weight 0.
+    /// Pick columns of all arrivals. A pick with a `BOX` error (ignored by
+    /// NLLoc) or the weight 0 gets an error that means unused.
     pub fn picks(&self) -> PickColumns {
         let a = &self.arrivals;
         PickColumns {
             station: a.iter().map(|a| a.station.clone()).collect(),
             phase: a.iter().map(|a| a.phase.clone()).collect(),
-            instrument: a.iter().map(|a| a.instrument.clone()).collect(),
             time: a.iter().map(Arrival::epoch).collect(),
-            error: a.iter().map(|a| a.error).collect(),
-            weight: a
+            error: a
                 .iter()
                 .map(|a| {
-                    if a.error_type == "BOX" {
-                        0.0
+                    let unused = a.error_type == "BOX" || a.prior_weight == 0.0;
+                    if unused {
+                        ARRIVAL_ERROR_NULL_TEST
                     } else {
-                        a.prior_weight
+                        a.error
                     }
                 })
                 .collect(),
@@ -135,6 +133,7 @@ impl Observations {
         self.event_offsets.iter().map(|&o| o as i64).collect()
     }
 
+    /// Check offsets and public ids.
     pub fn validate(&self) -> Result<()> {
         let ok = self.event_offsets.first() == Some(&0)
             && self.event_offsets.last() == Some(&self.arrivals.len())
@@ -159,14 +158,10 @@ pub struct PickColumns {
     pub station: Vec<String>,
     /// Phases.
     pub phase: Vec<String>,
-    /// Instruments.
-    pub instrument: Vec<String>,
     /// Times (s since 1970-01-01).
     pub time: Array1<f64>,
     /// Errors (s).
     pub error: Array1<f64>,
-    /// A priori weights.
-    pub weight: Array1<f64>,
 }
 
 impl PickColumns {
@@ -177,8 +172,6 @@ impl PickColumns {
             phase: &self.phase,
             time: self.time.view(),
             error: self.error.view(),
-            weight: Some(self.weight.view()),
-            instrument: Some(&self.instrument),
         }
     }
 }

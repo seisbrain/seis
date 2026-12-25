@@ -25,8 +25,7 @@ use crate::Projection;
 use crate::error::{NllError, Result, parse_err};
 use crate::grid2time::{Station, TimeGridMode};
 use crate::locate::{
-    DuplicatePolicy, Exclude, Gaussian, Gaussian2, LocateConfig, Method, OctTreeParams, Search,
-    StationDelay,
+    Gaussian, Gaussian2, LocateConfig, Method, OctTreeParams, Search, StationDelay,
 };
 use crate::obs::PhaseIds;
 use crate::velocity::Layer;
@@ -277,7 +276,7 @@ impl Statement {
         }
     }
 
-    fn word(&self, name: &str) -> Result<&str> {
+    pub fn word(&self, name: &str) -> Result<&str> {
         match self.get(name) {
             Some(Value::Str(s)) => Ok(s),
             _ => Err(missing(&self.keyword, name)),
@@ -571,8 +570,9 @@ impl Control {
 
     /// The location configuration (`LOCGRID`, `LOCSEARCH`, `LOCMETH`,
     /// `LOCGAU`, `LOCGAU2`, `LOCPHASEID`, `LOCANGLES`, `LOCDELAY`,
-    /// `LOCEXCLUDE`, `TRANS`, `CONTROL` seed). A statement that would change
-    /// the locations and is none of these is an error.
+    /// `TRANS`, `CONTROL` seed). `LOCEXCLUDE`, which leaves out picks, is for
+    /// the caller. Another statement that would change the locations is an
+    /// error.
     pub fn locate_config(&self) -> Result<LocateConfig> {
         let unknown = |s: &&Statement| {
             let off = ["LOCSTAWT", "LOCELEVCORR"].contains(&s.keyword.as_str())
@@ -669,9 +669,6 @@ impl Control {
         if let Ok(v) = m.num("min_dist_sta_grid") {
             c.min_dist_sta_grid = v;
         }
-        if let Ok(v) = m.int("reject_duplicate_arrivals") {
-            c.duplicates = DuplicatePolicy::from_flag(v);
-        }
         if let Some(g2) = self.last("LOCGAU2") {
             c.gaussian2 = Some(Gaussian2 {
                 fraction: g2.num("sigma_t_fraction")?,
@@ -689,12 +686,6 @@ impl Control {
                 station: d.word("label")?.to_string(),
                 phase: d.word("phase")?.to_string(),
                 delay: d.num("delay")?,
-            });
-        }
-        for x in self.all("LOCEXCLUDE") {
-            c.exclude.push(Exclude {
-                station: x.word("label")?.to_string(),
-                phase: x.word("phase")?.to_string(),
             });
         }
         if let Some(seed) = self.last("CONTROL").and_then(|s| s.int("random_seed").ok()) {
@@ -795,11 +786,9 @@ LOCTOPO_SURFACE topo.grd 1
         assert_eq!(cfg.method, Method::EdtOtWt);
         assert_eq!(cfg.min_num_arrivals, 4);
         assert_eq!(cfg.max_num_arrivals, crate::locate::MAX_ARRIVALS);
-        assert_eq!(cfg.duplicates, DuplicatePolicy::RejectAll);
         assert_eq!(cfg.seed, 54321);
         assert_eq!(cfg.gaussian2.unwrap().max, 2.0);
         assert_eq!(cfg.delays[0].delay, 0.25);
-        assert_eq!(cfg.exclude[0].phase, "S");
         assert!(cfg.phase_ids.is("Pg", "P"));
         assert_eq!(c.qual2err().unwrap().len(), 5);
         match cfg.search {

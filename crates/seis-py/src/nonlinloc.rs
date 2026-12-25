@@ -634,8 +634,6 @@ fn locate<'py>(
         phase: &phase,
         time: addresses.view(&time, "time")?,
         error: addresses.view(&error, "error")?,
-        weight: None,
-        instrument: None,
     };
     let events = Events {
         offsets: addresses.view(&offsets, "offsets")?,
@@ -1420,11 +1418,11 @@ fn control_inputs<'py>(
         .map(|x| (x.station.clone(), x.phase.clone(), x.delay))
         .collect();
     d.set_item("delays", delays)?;
-    let exclude: Vec<_> = config
-        .exclude
-        .iter()
-        .map(|x| (x.station.clone(), x.phase.clone()))
-        .collect();
+    let mut exclude = Vec::new();
+    for x in c.all("LOCEXCLUDE") {
+        let word = |name| x.word(name).map(str::to_string).map_err(value_error);
+        exclude.push((word("label")?, word("phase")?));
+    }
     d.set_item("exclude", exclude)?;
     let g = &config.grid;
     d.set_item("search_shape", g.shape.to_vec())?;

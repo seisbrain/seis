@@ -36,7 +36,7 @@ pub use stats::{Ellipse, Ellipsoid};
 
 const VERY_SMALL_DOUBLE: f64 = 1.0e-30;
 const SMALL_DOUBLE: f64 = 1.0e-20;
-const ARRIVAL_ERROR_NULL_TEST: f64 = 9998.0;
+pub(crate) const ARRIVAL_ERROR_NULL_TEST: f64 = 9998.0;
 const LARGE_FLOAT: f64 = 1.0e20;
 
 /// Largest number of nodes of a grid search (`LOCSEARCH GRID`): 2^24.
@@ -86,10 +86,6 @@ impl Method {
             Self::EdtOtWtMl => "EDT_OT_WT_ML",
             Self::GauAnalytic => "GAU_ANALYTIC",
         }
-    }
-
-    fn is_edt(self) -> bool {
-        self != Self::GauAnalytic
     }
 }
 
@@ -183,38 +179,6 @@ impl Default for Gaussian2 {
     }
 }
 
-/// Handling of repeated station-phase picks (`LOCMETH` last value).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DuplicatePolicy {
-    /// Reject any later pick of the same station and phase.
-    RejectAll,
-    /// Reject a later pick only if it falls in the same minute and the
-    /// times agree within the mean error (`IsDuplicateArrival`).
-    RejectSameTime,
-    /// Keep duplicates.
-    Keep,
-}
-
-impl DuplicatePolicy {
-    /// From the `iRejectDuplicateArrivals` integer.
-    pub fn from_flag(flag: i64) -> Self {
-        match flag {
-            0 => Self::RejectSameTime,
-            f if f <= -2 => Self::Keep,
-            _ => Self::RejectAll,
-        }
-    }
-
-    /// The `iRejectDuplicateArrivals` integer.
-    pub fn flag(self) -> i64 {
-        match self {
-            Self::RejectSameTime => 0,
-            Self::Keep => -2,
-            Self::RejectAll => 1,
-        }
-    }
-}
-
 /// A station time correction (`LOCDELAY label phase n delay`): subtracted
 /// from the observed times of matching picks.
 #[derive(Clone, Debug, PartialEq)]
@@ -225,17 +189,6 @@ pub struct StationDelay {
     pub phase: String,
     /// Delay (s).
     pub delay: f64,
-}
-
-/// An excluded station-phase (`LOCEXCLUDE label phase`): matching picks are
-/// ignored. The label matches as a prefix (e.g. a network code) and the
-/// phase `*` matches any phase.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Exclude {
-    /// Station label or label prefix.
-    pub station: String,
-    /// Phase or `*`.
-    pub phase: String,
 }
 
 /// Location parameters (NLLoc control statements).
@@ -270,18 +223,12 @@ pub struct LocateConfig {
     /// grid, else the station's P grid; take-off angles come from the P
     /// grid it uses.
     pub vp_vs_ratio: Option<f64>,
-    /// Duplicate pick handling.
-    pub duplicates: DuplicatePolicy,
-    /// Use the a priori weights of the picks.
-    pub use_prior_weights: bool,
     /// Compute take-off angles (`LOCANGLES ANGLES_YES`).
     pub angles: bool,
     /// Projection of the rectangular coordinates (`TRANS`).
     pub projection: Projection,
     /// Station corrections (`LOCDELAY`).
     pub delays: Vec<StationDelay>,
-    /// Excluded station-phases (`LOCEXCLUDE`).
-    pub exclude: Vec<Exclude>,
     /// Random seed; each event uses the stream given in [`Events`].
     pub seed: u64,
     /// Return the scatter samples (the expectation, covariance and
@@ -329,12 +276,9 @@ impl LocateConfig {
             max_num_arrivals: MAX_ARRIVALS,
             min_num_s_arrivals: 0,
             vp_vs_ratio: None,
-            duplicates: DuplicatePolicy::RejectAll,
-            use_prior_weights: true,
             angles: true,
             projection: Projection::identity(),
             delays: Vec::new(),
-            exclude: Vec::new(),
             seed: 0,
             keep_scatter: false,
             keep_pdf: false,
@@ -406,11 +350,6 @@ pub struct Picks<'a> {
     pub time: ArrayView1<'a, f64>,
     /// Pick error (s, Gaussian standard deviation; >= 9998 means unused).
     pub error: ArrayView1<'a, f64>,
-    /// A priori weight (default 1; 0 ignores the pick).
-    pub weight: Option<ArrayView1<'a, f64>>,
-    /// Instrument; a leading `*` marks a pick without absolute timing,
-    /// paired only with picks of the same station and instrument.
-    pub instrument: Option<&'a [String]>,
 }
 
 impl Picks<'_> {
@@ -430,20 +369,10 @@ impl Picks<'_> {
             ("picks.phase", self.phase.len()),
             ("picks.time", self.time.len()),
             ("picks.error", self.error.len()),
-            ("picks.weight", self.weight.map_or(n, |w| w.len())),
-            ("picks.instrument", self.instrument.map_or(n, |i| i.len())),
         ] {
             require_len(name, len, n)?;
         }
         Ok(())
-    }
-
-    fn weight(&self, i: usize) -> f64 {
-        self.weight.map_or(1.0, |w| w[i])
-    }
-
-    fn instrument(&self, i: usize) -> &str {
-        self.instrument.map_or("?", |s| s[i].as_str())
     }
 }
 
@@ -523,7 +452,7 @@ pub enum Reason {
     /// No pick has a usable travel-time grid, and the grids of some picks
     /// do not cover the search grid ([`DropReason::GridTooSmall`]).
     GridTooSmall = 8,
-    /// A pick time, error or weight is not finite, or an error is negative.
+    /// A pick time or error is not finite, or an error is negative.
     InvalidPick = 10,
 }
 
@@ -548,7 +477,7 @@ impl Reason {
 pub enum DropReason {
     /// `$` phase.
     Dollar = 1,
-    /// Duplicate of an earlier pick ([`DuplicatePolicy`]).
+    /// Later pick of the station and phase of another one.
     Duplicate = 2,
     /// No travel-time grid for the station and phase.
     NoGrid = 3,
@@ -571,16 +500,12 @@ impl DropReason {
 pub enum IgnoreReason {
     /// Used.
     Used = 0,
-    /// Zero weight: `*` phase, weight below 1e-30 or error >= 9998.
+    /// Zero weight: `*` phase or error >= 9998.
     ZeroWeight = 1,
     /// Station outside the distance limits from the grid centre.
     Distance = 2,
-    /// No absolute timing and a non-EDT method.
-    Relative = 3,
     /// Beyond `max_num_arrivals`.
     MaxArrivals = 4,
-    /// Excluded (`LOCEXCLUDE`).
-    Excluded = 5,
 }
 
 /// An arrival with its location results (hyp file phase line).
@@ -592,8 +517,7 @@ pub struct LocatedArrival {
     pub ignored: IgnoreReason,
     /// Predicted travel time (s; NaN if none).
     pub travel_time: f64,
-    /// Observed minus predicted time (s; NaN without absolute timing or
-    /// travel time).
+    /// Observed minus predicted time (s; NaN without travel time).
     pub residual: f64,
     /// Location weight.
     pub weight: f64,
@@ -866,7 +790,6 @@ struct Work {
     is_s: bool,
     error: f64,
     obs_time: f64,
-    abs_time: bool,
     grid: usize,
     /// Factor of the grid's travel times: the Vp/Vs ratio for an S pick
     /// on a P grid, else 1 (NLLoc's `tfact`).
@@ -962,14 +885,6 @@ fn station_delay(cfg: &LocateConfig, station: &str, phase: &str, mapped: &str) -
         .map_or(0.0, |d| d.delay)
 }
 
-/// `isExcluded` (without `LOCINCLUDE`).
-fn excluded(cfg: &LocateConfig, station: &str, phase: &str) -> bool {
-    cfg.exclude.iter().any(|x| {
-        let n = station.len().min(x.station.len());
-        station.as_bytes()[..n] == x.station.as_bytes()[..n] && (x.phase == phase || x.phase == "*")
-    })
-}
-
 fn locate_event(
     sh: &Shared<'_, '_, '_>,
     range: std::ops::Range<usize>,
@@ -978,9 +893,7 @@ fn locate_event(
     let (p, cfg, ids) = (sh.picks, sh.cfg, &sh.cfg.phase_ids);
     // Bad pick values fail the event (lowest index first).
     for i in range.clone() {
-        let w = p.weight(i);
-        if !(p.time[i].is_finite() && p.error[i] >= 0.0 && p.error[i].is_finite() && w.is_finite())
-        {
+        if !(p.time[i].is_finite() && p.error[i] >= 0.0 && p.error[i].is_finite()) {
             let mut out = EventLocation::failed(Status::Invalid, Reason::InvalidPick);
             out.failure_index = Some(i);
             return out;
@@ -994,18 +907,9 @@ fn locate_event(
             dropped.push((i, DropReason::Dollar));
             continue;
         }
-        let dup = read.iter().any(|&j| {
-            p.station[j] == p.station[i]
-                && p.phase[j] == p.phase[i]
-                && match cfg.duplicates {
-                    DuplicatePolicy::RejectAll => true,
-                    DuplicatePolicy::RejectSameTime => {
-                        (p.time[j] / 60.0).floor() == (p.time[i] / 60.0).floor()
-                            && (p.time[j] - p.time[i]).abs() <= (p.error[i] + p.error[j]) / 2.0
-                    }
-                    DuplicatePolicy::Keep => false,
-                }
-        });
+        let dup = read
+            .iter()
+            .any(|&j| p.station[j] == p.station[i] && p.phase[j] == p.phase[i]);
         if dup {
             dropped.push((i, DropReason::Duplicate));
         } else {
@@ -1045,9 +949,7 @@ fn locate_event(
     let mut n_s = 0usize;
     for i in read {
         let raw = p.phase[i].as_str();
-        let zero_weight = raw.starts_with('*')
-            || p.weight(i) < VERY_SMALL_DOUBLE
-            || p.error[i] >= ARRIVAL_ERROR_NULL_TEST;
+        let zero_weight = raw.starts_with('*') || p.error[i] >= ARRIVAL_ERROR_NULL_TEST;
         let phase = raw.strip_prefix('*').unwrap_or(raw);
         let mapped = ids.eval(phase);
         let station = p.station[i].as_str();
@@ -1088,15 +990,10 @@ fn locate_event(
             checked.push((station, is_p, None));
             continue;
         }
-        let abs_time = !p.instrument(i).starts_with('*');
         let ignored = if zero_weight {
             IgnoreReason::ZeroWeight
-        } else if excluded(cfg, station, raw) {
-            IgnoreReason::Excluded
         } else if check == GridCheck::Ignore {
             IgnoreReason::Distance
-        } else if !abs_time && !cfg.method.is_edt() {
-            IgnoreReason::Relative
         } else if n_loc >= cfg.max_num_arrivals {
             IgnoreReason::MaxArrivals
         } else {
@@ -1118,7 +1015,6 @@ fn locate_event(
             is_s: ids.is(raw, "S"),
             error: p.error[i],
             obs_time: p.time[i] - t_ref - delay,
-            abs_time,
             grid,
             tfact,
             companion: has_companion,
@@ -1175,25 +1071,13 @@ fn locate_event(
     let data = ArrivalData {
         obs: used.iter().map(|w| w.obs_time).collect(),
         error: used.iter().map(|w| p.error[w.pick]).collect(),
-        prior: used.iter().map(|w| p.weight(w.pick)).collect(),
-        abs_time: used.iter().map(|w| w.abs_time).collect(),
-        sta_inst: used
-            .iter()
-            .map(|w| (p.station[w.pick].clone(), p.instrument(w.pick).to_string()))
-            .collect(),
         phase: used.iter().map(|w| p.phase[w.pick].clone()).collect(),
         station: used
             .iter()
             .map(|w| sh.grids[w.grid].station.position())
             .collect(),
     };
-    let ev = match Evaluator::new(
-        data,
-        cfg.method,
-        cfg.gaussian,
-        cfg.gaussian2,
-        cfg.use_prior_weights,
-    ) {
+    let ev = match Evaluator::new(data, cfg.method, cfg.gaussian, cfg.gaussian2) {
         Ok(ev) => ev,
         Err(_) => return fail(Reason::SingularCovariance, dropped),
     };
@@ -1636,7 +1520,7 @@ impl Ctx<'_, '_> {
         }
         let (mut rs, mut ws) = (0.0, 0.0);
         for w in self.work.iter_mut() {
-            if w.abs_time && w.pred > 0.0 {
+            if w.pred > 0.0 {
                 w.residual = w.obs_time - otime - w.pred;
                 rs += w.weight * w.residual * w.residual;
                 ws += w.weight;

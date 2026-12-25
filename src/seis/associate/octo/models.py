@@ -17,19 +17,10 @@ import numpy as np
 import pandas as pd
 
 from seis._seis import octo as _po
-from seis.associate._picks import station_places
-from seis.citations import cite
-from seis.citations._bib import EIKONAL
-from seis.core._checks import not_negative, positive
+from seis.core._checks import positive
 from seis.core.geo import wrap_longitude
 from seis.core.proj import Projection
-from seis.core.stations import (
-    StationsLike,
-    channel_table,
-    first_channels,
-    receiver_elevation,
-)
-from seis.core.velocity import _checked_1d, velocity_at
+from seis.core.velocity import velocity_at
 
 #: A 1D travel-time table (`seis._seis.octo.TravelTimeTable`):
 #: P and S times on ``nx`` x ``nz`` nodes spaced ``grid_spacing`` m by epicentral
@@ -165,8 +156,7 @@ class StationTables:
     One travel-time table per station, each starting ``n_padding`` nodes
     above its station, so that sources above the station have travel times.
 
-    Build them with `station_tables()`; `associate()` takes them as a velocity
-    model. ``read`` reads PyOcto's directory of station tables
+    `station_tables()` makes them. ``read`` reads PyOcto's directory of station tables
     (``<id>.pyocto`` per station and ``n_padding``, a 4-byte integer), as
     ``StationSpecificVelocityModel1D.create_model`` of
     `seis.associate.octo.compat` writes it.
@@ -174,14 +164,9 @@ class StationTables:
     Parameters
     ----------
     tables : mapping of str to TravelTimeTable
-        The table of each station id (``NET.STA`` for `associate()`).
+        The table of each station id.
     n_padding : int
         The station's depth node in every table: the nodes above it.
-    covers : tuple of float, optional
-        The search they serve: its top and bottom (m below sea level) and the
-        largest epicentral distance (m).
-    depths : mapping of str to float, optional
-        The depth of each station (m below sea level).
 
     Raises
     ------
@@ -189,19 +174,11 @@ class StationTables:
         If ``n_padding`` is negative.
     """
 
-    def __init__(
-        self,
-        tables: Mapping[str, TravelTimeTable],
-        n_padding: int,
-        covers: tuple[float, float, float] | None = None,
-        depths: Mapping[str, float] | None = None,
-    ):
+    def __init__(self, tables: Mapping[str, TravelTimeTable], n_padding: int):
         if int(n_padding) < 0:
             raise ValueError(f"n_padding: must not be negative, got {n_padding}")
         self.tables = dict(tables)
         self.n_padding = int(n_padding)
-        self.covers = covers
-        self.depths = dict(depths or {})
 
     def __repr__(self) -> str:
         return f"StationTables({len(self.tables)} stations, n_padding={self.n_padding})"
@@ -257,10 +234,11 @@ class StationTables:
         station_ids: Sequence[str],
         tolerance: float,
         association_cutoff_distance: float | None = None,
+        location_cutoff_distance: float | None = None,
     ) -> TravelTimeModel:
         """
         The travel times of the stations ``station_ids``, in their order, with
-        PyOcto's ``tolerance`` (s) and ``association_cutoff_distance`` (m).
+        PyOcto's ``tolerance`` (s) and the cutoffs (m) of its other models.
         """
         missing = [s for s in station_ids if s not in self.tables]
         if missing:
@@ -270,80 +248,26 @@ class StationTables:
             self.n_padding,
             tolerance,
             association_cutoff_distance=association_cutoff_distance,
+            location_cutoff_distance=location_cutoff_distance,
         )
 
 
-@cite(*EIKONAL)
 def station_tables(
-    velocity_model: pd.DataFrame | str | os.PathLike,
-    stations: StationsLike,
-    *,
-    depth_min: float,
-    depth_max: float = 40_000.0,
-    margin: float = 20_000.0,
-    grid_spacing: float = 1000.0,
+    model: pd.DataFrame,
+    keys: Sequence[str],
+    depth: np.ndarray,
+    depth_range: tuple[float, float],
+    reach: float,
+    grid_spacing: float,
 ) -> StationTables:
     """
-    Travel times of a 1D model for a search above stations.
-
-    `associate()` moves all stations to the top of the model, which gives wrong
-    travel times from sources above a station. With a table for each station
-    they are right: give these to `associate()` as its velocity model.
-
-    Parameters
-    ----------
-    velocity_model : pandas.DataFrame, str or PathLike
-        A 1D model (`seis.core.velocity.layered_model()`), or the path of a
-        file of one. Above its top its first layer counts.
-    stations : path, Inventory or pandas.DataFrame
-        The stations of `associate()`.
-    depth_min : float
-        Top of the search (m below sea level, negative above it).
-    depth_max : float, default 40000.0
-        Bottom of the search (m below sea level).
-    margin : float, default 20000.0
-        How far (m) outside the network events are searched. Give `associate()`
-        the same three.
-    grid_spacing : float, default 1000.0
-        Spacing of the nodes of the tables (m).
-
-    Returns
-    -------
-    StationTables
-        The tables, by network and station code.
-
-    Examples
-    --------
-    ```python
-    import seis.associate.octo as octo
-    from seis import examples
-
-    ex = examples.load()
-    picks = ex.catalog.picks.drop(columns="event_id")
-    tables = octo.station_tables(ex.model, ex.inventory, depth_min=-2000.0)
-    events = octo.associate(picks, ex.inventory, tables, depth_min=-2000.0)
-    ```
-
-    More in the [Octo guide](../user-guide/octo.qmd#above-sea-level).
+    The travel times of a 1D ``model`` (`check_layered_model()`) for a search
+    above stations: a table for each of the stations ``keys`` at ``depth`` (m below
+    sea level), on nodes ``grid_spacing`` m apart, for sources in ``depth_range`` (m
+    below sea level) up to ``reach`` m away. Above the model's top its first layer
+    counts.
     """
-    model = _checked_1d(velocity_model, "Octo", THREE_D_ALTERNATIVE)
-    positive("grid_spacing", grid_spacing)
-    not_negative("margin", margin)
-    places = station_places(first_channels(channel_table(stations)))
-    if not len(places):
-        raise ValueError("stations: none has coordinates")
-    depth = -receiver_elevation(places)
-    if not (math.isfinite(depth_min) and depth_min < depth_max < math.inf):
-        raise ValueError(
-            "depth_min, depth_max: must be finite and in this order, got "
-            f"{depth_min} and {depth_max}"
-        )
-    if (depth >= depth_max).any():
-        raise ValueError(
-            f"depth_max = {depth_max:g} m is above the deepest station "
-            f"({float(depth.max()):g} m below sea level)"
-        )
-    *_, reach = search_area(places, margin)
+    depth_min, depth_max = depth_range
     # Padding nodes above the deepest station: one more than its height
     # over depth_min needs, so the top source stays inside the table whatever
     # the rounding of the binding's conversion to km.
@@ -351,14 +275,10 @@ def station_tables(
     n_padding = math.floor(above + _ROUNDING) + 1 if above > -_ROUNDING else 0
     nx = _nodes(grid_spacing, reach)
     tables = {}
-    for key, z in zip(places["key"], depth, strict=True):
+    for key, z in zip(keys, depth, strict=True):
         above = n_padding * grid_spacing
-        nz = _nodes(grid_spacing, above + depth_max - z)
+        # (a station may be below the search)
+        nz = _nodes(grid_spacing, above + max(depth_max - z, 0.0))
         velocities = _cell_velocities(model, grid_spacing, nz, above - z)
         tables[key] = _table(velocities, grid_spacing, nx, nz, source=n_padding)
-    return StationTables(
-        tables,
-        n_padding,
-        covers=(depth_min, depth_max, reach),
-        depths=dict(zip(places["key"], depth, strict=True)),
-    )
+    return StationTables(tables, n_padding)

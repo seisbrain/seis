@@ -20,6 +20,7 @@ from octo_helpers import (
 from shared import Unreadable, layers_dataset, load, make_synthetic
 
 import seis.associate.octo as octo
+from seis import examples
 from seis.associate.octo import core as octo_core
 from seis.associate.octo import models
 from seis.core import tables as T
@@ -138,70 +139,43 @@ class TestTableModel:
 class TestStationTables:
     """One table per station."""
 
+    @staticmethod
+    def _tables(model, depth, depth_range, spacing=1000.0):
+        keys, depth = [f"S{i}" for i in range(len(depth))], np.array(depth)
+        tables = models.station_tables(model, keys, depth, depth_range, 8e3, spacing)
+        return tables, tables.model(keys, 1.0, location_cutoff_distance=9e3)
+
     def test_they_serve_the_search_at_every_station(self):
-        channels = pd.DataFrame(
-            {
-                "network": "XX",
-                "station": ["A", "B", "B"],
-                "location": "",
-                "channel": ["HHZ", "HHZ", "HHN"],
-                "latitude": 40.0,
-                "longitude": -112.0,
-                "elevation": [2000.0, 500.0, 500.0],
-                "depth": [0.0, 100.0, 100.0],
-            }
-        )
+        """Also at one below the search."""
         model = layered_model([-2500.0, 5000.0], [4000.0, 6000.0], [2300.0, 3500.0])
-        tables = octo.station_tables(
-            model,
-            channels,
-            depth_min=-2500.0,
-            depth_max=8000.0,
-            margin=5000.0,
-            grid_spacing=500.0,
-        )
-        assert sorted(tables.tables) == ["XX.A", "XX.B"]
-        # the deepest receiver (400 m above sea level) needs 2100 m above it
-        assert tables.n_padding == 5
-        made = tables.model(["XX.B", "XX.A"], 1.0)
-        assert made.kind == "station_tables"
+        depths = (-400.0, -2000.0, 8700.0)
+        tables, made = self._tables(model, depths, (-2500.0, 8000.0), 500.0)
+        # 11200 m from the deepest to the top of the search
+        assert tables.n_padding == 23
+        assert "3 stations" in repr(tables)
         z = np.array([-2500.0, 0.0, 8000.0])
-        for i, sz in enumerate((-400.0, -2000.0)):
-            for x in (0.0, 5000.0 * math.sqrt(2)):
+        for i, sz in enumerate(depths):
+            for x in (0.0, 8000.0):
                 tt = made.travel_time(z * 0 + x, z * 0, z, "S", 0.0, 0.0, sz, station=i)
                 assert np.isfinite(tt).all()
-        # a direct path in the top layer: B's receiver 400 m up
-        one = np.ones(1)
-        tt = made.travel_time(0 * one, 0 * one, 2000.0 * one, "P", 0.0, 0.0, -400.0)
-        assert tt[0] == pytest.approx(2400.0 / 4000.0, rel=1e-3)
-        assert "2 stations" in repr(tables)
+        # a direct path in the top layer, down and up
+        z = np.array([2000.0, -2400.0])
+        tt = made.travel_time(z * 0, z * 0, z, "P", 0.0, 0.0, -400.0)
+        np.testing.assert_allclose(tt, [2400.0 / 4000.0, 2000.0 / 4000.0], rtol=1e-3)
+        # none beyond the cutoff of the location
+        far = made.travel_time(z * 0 + 9001.0, z * 0, z, "P", 0.0, 0.0, -400.0)
+        assert np.isnan(far).all()
 
     def test_min_depth_at_a_whole_number_of_nodes(self):
         """A station 800 m down and the top of the search 1000 m (one node)
         above it: it is served whatever the rounding of the km conversion."""
-        tables = octo.station_tables(
-            HALF_SPACE, _places(-800.0), depth_min=-200.0, depth_max=5000.0
-        )
-        x = np.array([0.0, 20000.0])
+        _, made = self._tables(HALF_SPACE, [800.0], (-200.0, 5000.0))
+        x = np.array([0.0, 8000.0])
         for depth in (-200.0, 5000.0):
-            z = np.full(2, depth)
-            tt = tables.model(["XX.S0"], 1.0).travel_time(x, x * 0, z, "P", 0, 0, 800.0)
+            tt = made.travel_time(x, x * 0, np.full(2, depth), "P", 0, 0, 800.0)
             assert np.isfinite(tt).all()
 
     def test_errors(self):
-        make, one = octo.station_tables, _places(0.0)
-        with pytest.raises(ValueError, match=r"in this order, got 3000\.0 and 0\.0"):
-            make(HALF_SPACE, one, depth_min=3000.0, depth_max=0.0)
-        with pytest.raises(ValueError, match="deepest station"):
-            make(HALF_SPACE, _places(-4000.0), depth_min=0.0, depth_max=3000.0)
-        with pytest.raises(ValueError, match="margin"):
-            make(HALF_SPACE, one, depth_min=0.0, margin=-1.0)
-        with pytest.raises(ValueError, match="grid_spacing"):
-            make(HALF_SPACE, one, depth_min=0.0, grid_spacing=0.0)
-        with pytest.raises(ValueError, match="stations: none has coordinates"):
-            make(HALF_SPACE, one.iloc[:0], depth_min=0.0)
-        with pytest.raises(TypeError, match=r"layered_model\(\) makes it, not float"):
-            make(3.0, one, depth_min=0.0)
         with pytest.raises(ValueError, match="negative"):
             models.StationTables({}, -1)
         with pytest.raises(ValueError, match=r"\['B'\]"):
@@ -535,89 +509,103 @@ class TestAboveSeaLevel:
         with pytest.raises(ValueError, match="depth_min = -3000 m is above the top"):
             octo.associate(picks, channels, model, depth_min=-3000.0, **ABOVE)
 
-    def test_stations_below_the_table(self, mountain):
-        """A station below the model's top with sources above it is refused
-        above sea level; PyOcto's approximation is kept below (boreholes)."""
-        picks, channels, _ = mountain
-        model = layered_model([-2000.0], [VP_M], [VS_M])
-        first = channels["station"] == channels["station"].iloc[0]
-        valley = channels.assign(elevation=channels["elevation"].mask(first, 1000.0))
-        with pytest.raises(ValueError, match=r"above 1 station.*station_tables\(\)"):
-            octo.associate(picks, valley, model, depth_min=-2000.0, **ABOVE)
-        out = octo.associate(picks, valley, model, depth_min=-1000.0, **ABOVE)
-        assert len(out.events)
-        # ... unless that station has no picks
-        unpicked = picks[picks["station"] != channels["station"].iloc[0]]
-        out = octo.associate(unpicked, valley, model, depth_min=-2000.0, **ABOVE)
-        assert len(out.events)
-        borehole = channels.assign(elevation=np.where(first, -200.0, 0.0))
-        assert len(octo.associate(picks, borehole, HALF_SPACE, **ABOVE).events)
+    def test_a_mountain(self):
+        """A search from up to 1500 m above stations 1000 to 2000 m up. The numbers
+        are those of the tables that a user made for it before."""
+        stations = grid_stations(6, 5.0)
+        stations["z"] = -(1.0 + 0.1 * (np.arange(36) % 11))
+        made = synthetic_picks(stations, 6, depth=(-1.8, -0.8), noise=0.01, seed=4)
+        picks, channels, _ = geographic(made[0], stations)
+        model = layered_model([-2500.0, 1000.0], [VP_M, 6500.0], [VS_M, 3800.0])
+        settings = {"min_node_size_location": 500.0, "delta": 500.0}
+        search = SMALL | {"depth_min": -2500.0, "depth_max": 10e3}
+        out = octo.associate(picks, channels, model, **search, settings=settings)
+        got = seconds(out.origins)
+        want = [102.664199, 169.133089, 230.574904, 294.141305, 349.988088, 401.992239]
+        np.testing.assert_allclose(got["time"], want, atol=2e-6)
+        want = [40.625054, 40.597601, 40.629629, 40.613614, 40.629632, 40.611328]
+        np.testing.assert_allclose(got["latitude"], want, atol=1e-6)
+        want = [-1914.0625, -1132.8125, -1132.8125, -1523.4375, -1132.8125, -742.1875]
+        np.testing.assert_allclose(got["depth"], want, atol=1e-6)
+        assert (got["associated_phase_count"] == 72).all()
 
-    def test_station_tables(self, mountain):
-        """A search from 3500 m above sea level, over stations 2 km up, finds
-        every event. The half-space is the same above the stations, so its
-        times cannot tell a source from its mirror image about the station
-        plane: only the distance from that plane is checked."""
-        picks, channels, truth = mountain
-        search = {"depth_min": -3500.0, "depth_max": 10e3}
-        tables = octo.station_tables(HALF_SPACE, channels, grid_spacing=500.0, **search)
-        out = octo.associate(picks, channels, tables, **ABOVE | search)
-        rows = match(seconds(out.origins), truth)
-        assert np.all(rows >= 0) and len(out.origins) == len(truth)
-        above = np.abs(out.origins["depth"].to_numpy()[rows] + 2000.0)
-        np.testing.assert_allclose(above, np.abs(truth["z"] * 1000 + 2000), atol=750.0)
-        # a station without picks needs no table
-        extra = channels.iloc[:1].assign(station="QUIET")
-        more = pd.concat([channels, extra], ignore_index=True)
-        same = octo.associate(picks, more, tables, **ABOVE | search)
-        pd.testing.assert_frame_equal(same.origins[ORIGIN], out.origins[ORIGIN])
-        # and picks whose location code the stations don't have find theirs
-        coded = octo.associate(
-            picks, channels.assign(location="00"), tables, **ABOVE | search
+    def test_sensors_in_boreholes(self):
+        """Ten events above sensors about 1500 m down, with the times of straight
+        rays. One table put half of them 1.9 km or more too deep. (With all sensors
+        at one depth, a half-space can't tell a source from its mirror image about
+        that depth.)"""
+        ds = examples.make_synthetic(
+            n_events=10,
+            n_stations=12,
+            velocity_model=HALF_SPACE,
+            station_radius=1500.0,
+            event_radius=700.0,
+            depth_min=200.0,
+            depth_max=1200.0,
         )
-        pd.testing.assert_frame_equal(coded.origins[ORIGIN], out.origins[ORIGIN])
+        picks = ds.catalog.picks
+        channels = channel_table(ds.inventory).drop_duplicates("station")
+        depth = 1500.0 + 200.0 * (np.arange(len(channels)) % 3 - 1)
+        channels = channels.assign(elevation=0.0, depth=depth)
+        event = ds.truth.set_index("event_id").loc[picks["event_id"]]
+        place = channels.set_index("station").loc[picks["station"]]
+        columns = (
+            f[c].to_numpy() for f in (event, place) for c in ("latitude", "longitude")
+        )
+        up = event["depth"].to_numpy() - place["depth"].to_numpy()
+        away = np.hypot(gps2dist_azimuth(*columns)[0], up)
+        speed = np.where(picks["phase_hint"] == "P", VP_M, VS_M)
+        time = event["time"].to_numpy() + pd.to_timedelta(away / speed, unit="s")
+        picks = picks.assign(time=time).drop(columns="event_id")
+        settings = {"delta": 100.0, "min_node_size": 1000.0}
+        settings["min_node_size_location"] = 100.0
+        search = {"depth_max": 5000.0, "margin": 2000.0}
+        out = octo.associate(picks, channels, HALF_SPACE, **search, settings=settings)
+        assert (out.origins["associated_phase_count"] == 24).all()
+        want = ds.truth.sort_values("time")["depth"]
+        np.testing.assert_allclose(out.origins["depth"], want, atol=100.0)
 
-    @pytest.mark.parametrize(
-        "other", [{"depth_min": -3600.0}, {"depth_max": 11e3}, {"margin": 3e4}]
-    )
-    def test_station_tables_of_another_search(self, mountain, other):
-        """They have no travel times there: events would be lost in silence."""
-        picks, channels, _ = mountain
-        search = {"depth_min": -3500.0, "depth_max": 10e3}
-        tables = octo.station_tables(HALF_SPACE, channels, **search)
-        with pytest.raises(ValueError, match="station tables are for another search"):
-            octo.associate(picks, channels, tables, **SMALL, **search | other)
-        smaller = search | {"depth_min": -3000.0, "margin": 10e3}
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", SearchEdgeWarning)
-            assert len(
-                octo.associate(picks, channels, tables, **SMALL, **smaller).events
-            )
+    def test_sensors_a_little_below_sea_level(self, dataset):
+        """60 m down they keep one table and the depths that it gave before."""
+        picks = _unassociated(dataset, 0)
+        low = channel_table(dataset.inventory).assign(elevation=-60.0)
+        out = octo.associate(picks, low, dataset.model)
+        want = [14375.0, 10625.0, 11875.0, 10625.0, 11875.0, 11875.0]
+        np.testing.assert_allclose(out.origins["depth"], want, atol=1e-6)
+        want = [0.076137, 0.040194, 0.041241, 0.080504, 0.048801, 0.070154]
+        np.testing.assert_allclose(out.origins["standard_error"], want, atol=1e-6)
 
-    def test_station_tables_of_other_depths(self, mountain):
-        """Their layers are at depths from their stations."""
-        picks, channels, _ = mountain
-        search = {"depth_min": -3500.0, "depth_max": 10e3}
-        tables = octo.station_tables(HALF_SPACE, channels, **search)
+    @pytest.mark.parametrize("top", [0.0, -2000.0])
+    def test_one_table_up_to_a_node_above_a_station(self, dataset, monkeypatch, top):
+        """At the limit one table, just beyond it one for each station."""
+        kinds = []
+        associate = octo_core._octo.associate
+
+        def spy(*args, model, **kwargs):
+            kinds.append(model.kind)
+            return associate(*args, model=model, **kwargs)
+
+        monkeypatch.setattr(octo_core._octo, "associate", spy)
+        picks = _unassociated(dataset, 0)
+        channels = channel_table(dataset.inventory).assign(elevation=100.0 - top)
         first = channels["station"] == channels["station"].iloc[0]
-        moved = channels.assign(elevation=channels["elevation"] - 1000.0 * first)
-        with pytest.raises(ValueError, match=r"\(-2000 m, now -1000 m\)"):
-            octo.associate(picks, moved, tables, **SMALL, **search)
+        model = layered_model([-2000.0], [6000.0], [3500.0])
+        for below in (499.0, 500.0, 501.0):
+            channels.loc[first, "elevation"] = -top - below
+            out = octo.associate(
+                picks, channels, model, depth_min=top, settings={"delta": 500.0}
+            )
+            assert len(out.events) == len(dataset.truth)
+        assert kinds == ["table", "table", "station_tables"]
 
-    def test_station_tables_of_nearly_the_same_depths(self, mountain):
-        """As far as positions of one station may differ."""
+    def test_the_cutoff_of_the_location(self, mountain):
+        """Picks of farther stations fit no event, also with a table for each."""
         picks, channels, _ = mountain
-        search = {"depth_min": -3000.0, "depth_max": 20_000.0}
-        tables = octo.station_tables(HALF_SPACE, channels, **search)
-        moved = channels.assign(elevation=channels["elevation"] + 0.5)
-        assert len(octo.associate(picks, moved, tables, **search).events)
-
-    def test_settings_that_station_tables_do_not_use(self, mountain):
-        picks, channels, _ = mountain
-        tables = octo.station_tables(HALF_SPACE, channels, depth_min=-3000.0)
-        for name in ("delta", "location_cutoff_distance"):
-            with pytest.raises(ValueError, match=f"{name}.*station tables"):
-                octo.associate(picks, channels, tables, settings={name: 500.0})
+        model = layered_model([-3500.0], [VP_M], [VS_M])
+        search = SMALL | {"depth_min": -3500.0, "depth_max": 10e3}
+        near = {"location_cutoff_distance": 8e3}
+        out = octo.associate(picks, channels, model, **search, settings=near)
+        assert 0 < out.origins["associated_phase_count"].max() < 72
 
     def test_missing_elevations_are_sea_level(self, dataset):
         picks = _unassociated(dataset, 0)

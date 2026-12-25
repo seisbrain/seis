@@ -698,14 +698,12 @@ def test_depths_are_named_depth(name):
 
 
 def test_octo_depths_are_named_depth():
-    """Octo's options; compat keeps PyOcto's ``z`` and
-    ``zlim``."""
+    """Octo's options; compat keeps PyOcto's ``zlim``."""
     from seis.associate import octo
     from seis.associate.octo import compat
 
-    for function in (octo.associate, octo.station_tables):
-        names = inspect.signature(function).parameters.keys()
-        assert {"depth_min", "depth_max"} <= names
+    names = inspect.signature(octo.associate).parameters.keys()
+    assert {"depth_min", "depth_max"} <= names
     assert "zlim" in inspect.signature(compat.OctoAssociator).parameters
 
 

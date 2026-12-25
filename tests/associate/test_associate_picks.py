@@ -164,17 +164,6 @@ def test_events_do_not_depend_on_which_sensor_has_picks(program, options, boreho
         np.testing.assert_allclose(got[["latitude", "depth"]], want, rtol=1e-12)
 
 
-def test_station_tables_are_at_the_places_of_the_association(borehole):
-    """Also for picks of one sensor only."""
-    _, deep, table, model = borehole
-    with pytest.warns(AdjustedWarning, match="12 station"):
-        tables = octo.station_tables(model, table, depth_min=0.0, depth_max=30e3)
-    with pytest.warns(AdjustedWarning):
-        got = octo.associate(deep, table, tables, depth_max=30e3)
-    assert tables.n_padding == 1
-    assert len(got.origins) == 1
-
-
 PROGRAMS = {
     "octo": lambda picks, ds, **kw: octo.associate(picks, ds.inventory, ds.model, **kw),
     "real": lambda picks, ds, **kw: real.associate(

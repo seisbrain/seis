@@ -19,10 +19,10 @@ from seis.associate._picks import (
 )
 from seis.associate.octo.models import (
     THREE_D_ALTERNATIVE,
-    StationTables,
     TravelTimeModel,
     eikonal_table,
     search_area,
+    station_tables,
 )
 from seis.citations import cite
 from seis.citations._bib import EIKONAL
@@ -36,7 +36,6 @@ from seis.core._params import (
 )
 from seis.core.geo import wrap_longitude
 from seis.core.stations import (
-    POSITION_TOLERANCE,
     StationsLike,
     receiver_elevation,
 )
@@ -66,7 +65,7 @@ _MODEL_SETTINGS = (
 def associate(
     picks: pd.DataFrame,
     stations: StationsLike,
-    velocity_model: pd.DataFrame | str | os.PathLike | tuple | StationTables,
+    velocity_model: pd.DataFrame | str | os.PathLike | tuple,
     *,
     margin: float = 20_000.0,
     depth_min: float = 0.0,
@@ -94,13 +93,13 @@ def associate(
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
     velocity_model : pandas.DataFrame, str, PathLike or tuple of float
         A 1D model (`seis.core.velocity.layered_model()`), the path of a file
-        of one, or constant velocities, ``(vp, vs)`` (m/s). To search above
-        stations, the tables of `station_tables()`.
+        of one, or constant velocities, ``(vp, vs)`` (m/s).
     margin : float, default 20000.0
         How far (m) outside the network events are searched: beyond the
         westernmost, easternmost, southernmost and northernmost station.
     depth_min, depth_max : float, default 0.0 and 40000.0
-        The depths searched (m below sea level, negative above it).
+        The depths searched (m below sea level, negative above it). Above sea level
+        a layered model has to reach up to ``depth_min``.
     min_picks : int, default 8
         Fewest picks of an event, P and S together.
     min_p_picks, min_s_picks : int, default 3 and 0
@@ -145,7 +144,8 @@ def associate(
         - ``edt_pick_std``, default 1: Standard deviation (s) of the picks. No
           effect unless ``exponential_edt`` is True.
         - ``delta``, default 1000: Spacing (m) of the nodes of the travel-time table
-          that is made of a layered model.
+          that is made of a layered model. Where the search starts more than this
+          above a station, each station has a table of its own.
 
     Returns
     -------
@@ -194,13 +194,10 @@ def run(
 ) -> T.EventTables:
     """`associate()`; ``options`` go to the binding as they are."""
     # A pair of velocities is no model of seis's readers.
-    if not isinstance(velocity_model, tuple | list | StationTables):
+    if not isinstance(velocity_model, tuple | list):
         velocity_model = _checked_1d(velocity_model, "Octo", THREE_D_ALTERNATIVE)
     unused, given = (), ""
-    if isinstance(velocity_model, StationTables):
-        unused = ("delta", "location_cutoff_distance")
-        given = "station tables"
-    elif not isinstance(velocity_model, pd.DataFrame):
+    if not isinstance(velocity_model, pd.DataFrame):
         velocity_model = constant_velocities(velocity_model)
         unused, given = ("delta",), "constant velocities"
     settings = check_settings(settings, SETTINGS, unused, given)
@@ -217,6 +214,7 @@ def run(
     # Bad values fail before the picks are read.
     not_negative("margin", margin)
     positive("max_residual", options["max_residual"])
+    positive("delta", delta)
     _octo.check_params(depth_range=depth_range, time_before=time_before, **params)
     prepared = prepare(picks, stations)
     places = prepared.stations
@@ -224,16 +222,15 @@ def run(
         return T.EventTables()
     depth = -receiver_elevation(places)
     projection, x, y, xlim, ylim, reach = search_area(places, margin)
-    if isinstance(velocity_model, StationTables):
-        _check_covered(velocity_model, *depth_range, reach)
-        _check_receivers(velocity_model, places["key"], depth)
-        model = velocity_model.model(places["key"], **travel)
-    elif isinstance(velocity_model, pd.DataFrame):
+    if not isinstance(velocity_model, pd.DataFrame):
+        model = TravelTimeModel.homogeneous(*velocity_model, **travel)
+    elif _above_stations(_top(velocity_model), depth_range[0], depth, delta):
+        keys = places["key"]
+        tables = station_tables(velocity_model, keys, depth, depth_range, reach, delta)
+        model = tables.model(keys, **travel)
+    else:
         deepest = depth_range[1] + 2 * margin
         model = _table_model(velocity_model, reach, deepest, delta, travel)
-        _check_search_top(model.datum, depth_range[0], depth)
-    else:
-        model = TravelTimeModel.homogeneous(*velocity_model, **travel)
     if time_before is None:
         time_before = _time_before(model, x, y, depth, xlim, ylim, depth_range)
         time_before += travel["tolerance"]
@@ -288,16 +285,21 @@ def run(
     return T.new_events("octo", origins, prepared.picks, **arrivals)
 
 
+def _top(model: pd.DataFrame) -> float:
+    """The depth (m below sea level) of the top of a model's travel-time table: the
+    model's own, or sea level if the model starts below it."""
+    return min(float(model["depth"].iloc[0]), 0.0)
+
+
 def _table_model(
     model: pd.DataFrame, reach: float, deepest: float, delta: float, travel: dict
 ) -> TravelTimeModel:
     """
     The travel times of a 1D model in a table, for distances up to ``reach``
-    and depths down to ``deepest`` (m below sea level). It starts at the model's
-    top, or at sea level if the model starts below it, and moves the stations to
-    that depth at the model's velocities there.
+    and depths down to ``deepest`` (m below sea level). It starts at `_top()` and
+    moves the stations to that depth at the model's velocities there.
     """
-    top = min(float(model["depth"].iloc[0]), 0.0)
+    top = _top(model)
     return TravelTimeModel.table(
         eikonal_table(model, delta, reach, deepest - top, top=top),
         datum=top,
@@ -307,54 +309,22 @@ def _table_model(
     )
 
 
-def _check_search_top(datum: float, top: float, station_depth: np.ndarray) -> None:
+def _above_stations(
+    datum: float, top: float, station_depth: np.ndarray, delta: float
+) -> bool:
     """
-    Refuse a search that starts at a depth ``top`` (m below sea level) from
-    where one travel-time table, whose top is at ``datum``, has no times, or
-    wrong ones: it moves every station to its top, which gives one below it a
-    negative correction, wrong for sources above the station. PyOcto accepts that
-    below sea level (stations in boreholes), which is kept.
+    Whether a search that starts at a depth ``top`` (m below sea level) needs a
+    travel-time table for each station: where it starts more than a node of the
+    table (``delta``, m) above one. One table, whose top is at ``datum``, moves every
+    station there, which gives one below it a negative correction, wrong for sources
+    above the station. A ``top`` above the model's is refused.
     """
     if top < datum:
         raise ValueError(
             f"depth_min = {top:g} m is above the top of the velocity model "
             f"({datum:g} m below sea level): start the model at depth_min"
         )
-    below = (station_depth > datum) & (top < np.minimum(station_depth, 0.0))
-    if below.any():
-        raise ValueError(
-            f"depth_min = {top:g} m is above {int(below.sum())} station(s): give the "
-            "velocity model's station_tables()"
-        )
-
-
-def _check_covered(
-    tables: StationTables, top: float, bottom: float, reach: float
-) -> None:
-    """Refuse a search that ``tables`` don't serve: they have no travel times
-    there, and events would be missed in silence."""
-    assert tables.covers is not None, "read by the compat module alone"
-    least, most, far = tables.covers
-    if top < least or bottom > most or reach > far:
-        raise ValueError(
-            "the station tables are for another search: give station_tables() and "
-            "associate() the same depth_min, depth_max and margin"
-        )
-
-
-def _check_receivers(tables: StationTables, keys, depth: np.ndarray) -> None:
-    """Refuse stations at other depths (m below sea level) than those of their
-    ``tables``, whose layers are then at wrong depths."""
-    moved = [
-        f"{key} ({tables.depths[key]:g} m, now {z:g} m)"
-        for key, z in zip(keys, depth, strict=True)
-        if abs(tables.depths.get(key, z) - z) > POSITION_TOLERANCE
-    ]
-    if moved:
-        raise ValueError(
-            "the station tables are for other depths of the stations (below sea "
-            f"level): {', '.join(moved[:5])}. Make them again with these stations"
-        )
+    return bool((station_depth - top > delta).any())
 
 
 def _time_before(model, sx, sy, sz, xlim, ylim, depth_range) -> float:

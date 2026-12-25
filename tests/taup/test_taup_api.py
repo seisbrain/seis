@@ -375,24 +375,27 @@ def test_travel_times_of_a_catalog(synthetic):
 
 
 def test_pairs_without_an_arrival(synthetic):
-    """The direct waves of a local event go up from it, as p and s: asking for
-    P and S finds an arrival of few pairs, which one warning counts."""
+    """The direct waves of a local event go up from it, as p and s: P and S
+    arrive at no pair, which one warning says. With a far station they arrive
+    at some, and nothing warns."""
     ds = synthetic
-    n = len(ds.catalog) * len(station_table(ds.inventory))
-    with pytest.warns(DataSkippedWarning) as caught:
-        df = taup.travel_times(ds.catalog, ds.inventory, CRUST, phases=["P", "S"])
-    without = n - len(df.groupby(["event_id", "station"]))
-    assert 0 < without <= n
-    (message,) = (str(w.message) for w in caught)
-    assert message.startswith(
-        f"{without} of {n} event-station pair(s) without an arrival of any phase "
-        "asked for (P, S)"
-    )
-    # the paths and pierce points say the same
-    for function in (taup.ray_paths, taup.pierce_points):
+    near = station_table(ds.inventory)
+    functions = (taup.travel_times, taup.ray_paths, taup.pierce_points)
+    n = len(ds.catalog) * len(near)
+    messages = []
+    for function in functions:
         with pytest.warns(DataSkippedWarning) as caught:
-            function(ds.catalog, ds.inventory, CRUST, phases=["P", "S"])
-        assert [str(w.message) for w in caught] == [message]
+            df = function(ds.catalog, ds.inventory, CRUST, phases=["P", "S"])
+        assert len(df) == 0
+        messages += [str(w.message) for w in caught]
+    assert messages == [messages[0]] * 3
+    assert messages[0].startswith(
+        f"{n} event-station pair(s) without an arrival of any phase asked for (P, S)"
+    )
+    far = near.assign(latitude=[-30.0, *near["latitude"][1:]])
+    for function in functions:
+        df = no_warnings(function, ds.catalog, far, CRUST, phases=["P", "S"])
+        assert set(df["station"]) == {far["station"].iloc[0]}
     both = ["p", "P", "s", "S"]
     df = no_warnings(taup.travel_times, ds.catalog, ds.inventory, CRUST, phases=both)
     assert len(df.groupby(["event_id", "station"])) == n

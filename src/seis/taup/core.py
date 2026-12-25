@@ -323,13 +323,13 @@ class _Pairs:
         self.ref, self.chans, self.event, self.station = ref, chans, e, s
 
     def warn_without(self, k: np.ndarray, names: list[str]) -> None:
-        """Warn of the queries that are not in ``k``, those with an arrival of
-        the phases ``names``."""
+        """Warn if there are queries and none is in ``k``, those with an
+        arrival of the phases ``names``."""
         n = len(self.event)
-        if none := np.count_nonzero(np.bincount(k, minlength=n) == 0):
+        if n and not len(k):
             _warn.warn(
                 DataSkippedWarning,
-                f"{none} of {n} event-station pair(s) without an arrival of any phase "
+                f"{n} event-station pair(s) without an arrival of any phase "
                 f"asked for ({', '.join(names)}); a wave that leaves the source "
                 "upward, as the first of a local event does, is p or s, not P or S; a "
                 "station deeper than the source gets no direct wave "

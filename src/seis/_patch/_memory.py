@@ -18,10 +18,10 @@ _ROOM = 0.5
 
 def batches(sizes: list[int]) -> Iterator[range]:
     """Runs of patches that are computed at once: as many as the free
-    memory has room for, and few enough to stop between them."""
+    memory has room for, one at least, and few enough to stop between them."""
     first = 0
     while first < len(sizes):
-        free = free_memory()
+        free = free_memory() if first + 1 < len(sizes) else None
         room = float("inf") if free is None else free * _ROOM
         stop, held = first, 0
         while stop < len(sizes) and stop - first < 4 * (os.cpu_count() or 1):

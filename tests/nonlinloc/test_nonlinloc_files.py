@@ -354,7 +354,8 @@ def change(path, old: str, new: str) -> None:
 
 def test_read_inputs_are_those_of_locate(project):
     folder, grids, truth = project
-    catalog, sta, options = nll.io.read_inputs(folder / "nll.in", root=folder)
+    options = nll.io.read_inputs(folder / "nll.in", root=folder)
+    catalog, sta = (options.pop(k) for k in ("catalog", "stations"))
     assert list(catalog.events["event_id"]) == ["one", "2"]
     assert len(catalog.picks) == 32 and set(catalog.picks["network"]) == {"XX"}
     assert set(options) == {
@@ -401,7 +402,8 @@ def test_read_inputs_of_other_statements(project):
     change(control, "4 -1 -1 -1 -1 -1.0 1", "4 -1 -1 1.7 -1 -1.0 1")
     change(control, "LOCGAU2 0.02 0.05 2.0\n", "LOCDELAY XX_S01_-- P 9 0.2\n")
     change(control, "GTSRCE XX_S02_--", "GTSRCE S02")
-    _, sta, options = nll.io.read_inputs(control, root=folder)
+    options = nll.io.read_inputs(control, root=folder)
+    _, sta = (options.pop(k) for k in ("catalog", "stations"))
     assert options["vp_vs_ratio"] == 1.7
     assert options["model_uncertainty"] == (0.0, 0.1, 0.1)
     assert "sigma_time" not in options["settings"]
@@ -413,7 +415,8 @@ def test_read_inputs_of_other_statements(project):
     with control.open("a") as file:
         file.write("LOCGAU2 0.02 0.05 2.0\nLOCDELAY S02 P 9 0.1\n")
         file.write("LOCDELAY XX_S01_00 P 9 0.5\n")
-    _, _, options = nll.io.read_inputs(control, root=folder)
+    options = nll.io.read_inputs(control, root=folder)
+    del options["catalog"], options["stations"]
     assert options["settings"]["sigma_time"] == 0.1
     assert "model_uncertainty" not in options
     assert options["delays"] == [("XX.S01", "P", 0.2), ("S02", "P", 0.1)]
@@ -424,7 +427,8 @@ def test_read_inputs_of_other_statements(project):
         with pytest.raises(ValueError, match=r"LOCDELAY: the locations of XX\.S01"):
             nll.io.read_inputs(control, root=folder)
     control.write_text(given + source + "LOCDELAY XX_S01_10 P 9 0.2\n")
-    _, _, options = nll.io.read_inputs(control, root=folder)
+    options = nll.io.read_inputs(control, root=folder)
+    del options["catalog"], options["stations"]
     assert options["delays"] == [("XX.S01", "P", 0.2), ("S02", "P", 0.1)]
     # one for the picks named Pg alone, which locate does not have
     control.write_text(given + "LOCDELAY S02 Pg 9 0\n")
@@ -469,7 +473,7 @@ def test_read_inputs_reject_the_picks_that_nlloc_leaves_out(project):
     (folder / "obs" / "a.obs").write_text(_nll.format_obs(**obs))
     with (folder / "nll.in").open("a") as file:
         file.write("LOCEXCLUDE XX_S07_-- S\nLOCEXCLUDE XX_S06 *\n")
-    picks = nll.io.read_inputs(folder / "nll.in", root=folder)[0].picks
+    picks = nll.io.read_inputs(folder / "nll.in", root=folder)["catalog"].picks
     out = (picks["evaluation_status"] == "rejected").to_numpy()
     code, s = picks["station"].to_numpy(), (picks["phase_hint"] == "S").to_numpy()
     assert set(picks["phase_hint"]) == {"P", "S"}
@@ -537,7 +541,7 @@ def test_a_catalog_comes_back_from_the_files(project):
     picks.loc[5, "evaluation_status"] = "rejected"  # (is not written)
     path = folder / "obs" / "a.obs"
     nll.io.write_obs(tables.replace(picks=picks), ds.inventory, path)
-    back = nll.io.read_inputs(folder / "nll.in", root=folder)[0]
+    back = nll.io.read_inputs(folder / "nll.in", root=folder)["catalog"]
     assert list(back.events["event_id"]) == list(tables.events["event_id"])
     want = picks.drop(index=5).fillna({"uncertainty": 0.05})
     shared = ["event_id", "network", "station", "location", "channel"]

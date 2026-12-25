@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -51,7 +52,16 @@ def event_numbers(ids: Iterable[str], *, max_number: int = _MAX) -> dict[str, in
     return out
 
 
-def number_events(tables) -> tuple[EventTables, dict[str, int]]:
+class NumberedEvents(NamedTuple):
+    """What `number_events()` gives."""
+
+    #: The event tables with the numbers as ids.
+    tables: EventTables
+    #: The number of each original id.
+    numbers: dict[str, int]
+
+
+def number_events(tables) -> NumberedEvents:
     """
     Number events for a file format whose event ids are integers.
 
@@ -69,10 +79,10 @@ def number_events(tables) -> tuple[EventTables, dict[str, int]]:
 
     Returns
     -------
-    numbered : EventTables
+    tables : EventTables
         New event tables whose ``event_id`` columns (in every table) hold
         the numbers as text.
-    mapping : dict of str to int
+    numbers : dict of str to int
         The number of each original id, to join results read back from
         such files to the original ids.
 
@@ -84,10 +94,10 @@ def number_events(tables) -> tuple[EventTables, dict[str, int]]:
     >>> tables = core.EventTables(
     ...     events=pd.DataFrame({"event_id": ["smi:a", "7", "smi:b"]})
     ... )
-    >>> numbered, mapping = sio.number_events(tables)
-    >>> mapping
+    >>> numbered = sio.number_events(tables)
+    >>> numbered.numbers
     {'smi:a': 8, '7': 7, 'smi:b': 9}
-    >>> numbered.events["event_id"].tolist()
+    >>> numbered.tables.events["event_id"].tolist()
     ['8', '7', '9']
     """
     tables = to_tables(tables)
@@ -102,7 +112,7 @@ def number_events(tables) -> tuple[EventTables, dict[str, int]]:
         )
         for name, df in frames.items()
     }
-    return EventTables._trusted(new, tables.unread), mapping
+    return NumberedEvents(EventTables._trusted(new, tables.unread), mapping)
 
 
 def integer_ids(values, what: str) -> np.ndarray:

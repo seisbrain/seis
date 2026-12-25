@@ -6,6 +6,8 @@ spherical distances, and WGS84 geodesic distances and azimuths
 
 from __future__ import annotations
 
+from typing import NamedTuple
+
 import numpy as np
 
 from seis.citations import cite
@@ -42,7 +44,18 @@ def distance(lat1, lon1, lat2, lon2) -> np.ndarray:
 
 
 @cite("karney2013")
-def gps2dist_azimuth(lat1, lon1, lat2, lon2) -> tuple[np.ndarray, ...]:
+class DistanceAzimuth(NamedTuple):
+    """What `gps2dist_azimuth()` gives."""
+
+    #: Between the points (m).
+    distance: np.ndarray
+    #: From point 1 to point 2 (degrees clockwise from north).
+    azimuth: np.ndarray
+    #: The azimuth at point 2 plus 180 (degrees).
+    back_azimuth: np.ndarray
+
+
+def gps2dist_azimuth(lat1, lon1, lat2, lon2) -> DistanceAzimuth:
     """
     Return the distance, azimuth and back azimuth between points on the WGS84 ellipsoid.
 
@@ -59,12 +72,14 @@ def gps2dist_azimuth(lat1, lon1, lat2, lon2) -> tuple[np.ndarray, ...]:
 
     Returns
     -------
-    tuple of numpy.ndarray
-        Distance (m), azimuth from point 1 to point 2 (degrees clockwise
-        from north, in [0, 360)) and back azimuth (the azimuth at point 2
-        plus 180, in [0, 360]): float64 arrays of the broadcast shape (0-d
-        for scalars), NaN where a coordinate is NaN or infinite or a
+    distance : numpy.ndarray
+        Distance (m). This and the others are float64 arrays of the broadcast
+        shape (0-d for scalars), NaN where a coordinate is NaN or infinite or a
         latitude lies outside [-90, 90].
+    azimuth : numpy.ndarray
+        From point 1 to point 2 (degrees clockwise from north, in [0, 360)).
+    back_azimuth : numpy.ndarray
+        The azimuth at point 2 plus 180 (degrees, in [0, 360]).
     """
     from seis._seis import common
 
@@ -74,7 +89,9 @@ def gps2dist_azimuth(lat1, lon1, lat2, lon2) -> tuple[np.ndarray, ...]:
     shape = arrays[0].shape
     if len(shape) != 1:  # (1-D inputs, broadcast ones too, are read in place)
         arrays = [a.reshape(-1) for a in arrays]
-    return tuple(out.reshape(shape) for out in common.wgs84_inverse(*arrays))
+    return DistanceAzimuth(
+        *(out.reshape(shape) for out in common.wgs84_inverse(*arrays))
+    )
 
 
 def ecef(latitude, longitude, depth) -> np.ndarray:

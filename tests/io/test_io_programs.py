@@ -227,8 +227,7 @@ def _hypoinverse(*names):
     def data():
         files = ("allseed.sta", "testone.phs", "gey4.del")
         sta, phs, de = (vendor("hypoinverse", "testone", f).encode() for f in files)
-        given = hio.read_inputs(sta, phs, delays=de)
-        found = dict(zip(("catalog", "stations", "delays"), given, strict=True))
+        found = hio.read_inputs(sta, phs, delays=de)
         return [found[n] for n in names], {}
 
     return data

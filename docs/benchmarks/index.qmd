@@ -70,6 +70,6 @@ seis benchmark --program hash growclust     # two programs, full size
 seis benchmark --out docs/benchmarks/data   # all (about 5½ h): these pages
 ```
 
-It prints a summary and writes one CSV per program and `machine.json` to a new folder `seis-benchmark-<date>` (or `--out`); [Command line](../user-guide/cli.qmd) lists the options. The timings here have 25 repetitions of `surface` and 10 of `isola` (`--reps`).
+It prints a summary and writes one CSV per program and `machine.json` to a new folder `seis-benchmark-<date>` (or `--out`). `seis benchmark --help` lists the options. Without `--quick`, slow measurements get fewer repetitions, down to 3. The timings here have 25 repetitions of `surface` and 10 of `isola` (`--reps`).
 
 For all comparisons, point `SEIS_BIN_DIR` at the reference binaries, install `pyocto==0.2.2 filterpicker==1.1.0 sourcespec==1.8 six` from PyPI, and set `SEIS_SEISDVV_PROJECT` for SeisDvv.jl, `SEIS_PYSATSI_PYTHON` and `SEIS_ETAS_PYTHON` for pySATSI and etas (see [Running the tests](../developers/tests.qmd)). If an original is missing, the command reports “original not available” and times seis alone; comparisons that need ObsPy are left out where it is not installed.

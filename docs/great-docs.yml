@@ -135,7 +135,6 @@ user_guide:
   # programs.py: end
   - section: Reference
     contents:
-      - cli.qmd
       - citations.qmd
 
 # The navbar reads User Guide, About, Case Studies, Development, Benchmarks,

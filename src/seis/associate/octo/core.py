@@ -122,7 +122,8 @@ def associate(
           this close (m). It leaves no station out: the event found may have picks
           of farther ones.
         - ``location_cutoff_distance``, default None: The location uses only
-          stations this close (m).
+          stations this close (m). A small value leaves the picks beyond it without a
+          residual, and the last location doesn't use them.
         - ``time_slicing``, default 1200: Length (s) of the slices of time searched
           one by one.
         - ``time_before``, default None: How far (s) each slice reaches back; None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 from collections.abc import Iterable, Sequence
 from typing import Any, cast
 
@@ -15,12 +16,11 @@ from seis.core.stations import StationLookup, StationsLike
 from seis.core.times import to_datetime64, to_utcdatetimes
 from seis.exceptions import ProgramError
 from seis.locate._failed import output_results, warn_not_located
-from seis.locate.hypoinverse import SETTINGS, _catalog
+from seis.locate.hypoinverse import SETTINGS, _catalog, io
 from seis.test.reference._programs import run_program
 from seis.test.reference._workdir import working_directory
 from seis.test.reference.hypoinverse.formats import (
     PhaseLine,
-    read_archive,
     station_line,
     summary_header,
     terminator_line,
@@ -29,6 +29,12 @@ from seis.test.reference.hypoinverse.formats import (
 
 _ONSET = {"impulsive": "I", "emergent": "E"}
 _POLARITY = {"positive": "U", "negative": "D"}
+#: The columns of an archive's header (`io.read_archive()`) that are used.
+_HEADER = (
+    *("minute", "seconds", "latitude", "longitude", "depth", "geoid_depth"),
+    *("depth_type", "datum", "rms", "erh", "erz", "gap", "min_distance"),
+    *("error_azimuth", "error_dip", "error_length", "remark"),
+)
 
 
 def _given(x: float) -> float | None:
@@ -201,7 +207,7 @@ def locate(
     *,
     delays: Sequence[tuple[str, str, float]] = (),
     start_from: str = "catalog",
-    trial_depths: float | None = None,
+    trial_depth: float | None = None,
     fix_depth: bool = False,
     min_picks: int = 4,
     reading_error: float = 0.1,
@@ -242,7 +248,7 @@ def locate(
         ``"catalog"``: from each event's reference origin, as
         `seis.locate.hypoinverse.locate()` does. ``"station"``: Hypoinverse
         starts below the earliest station.
-    trial_depths
+    trial_depth
         One trial depth in m below the model top (ZTR command, in km) of every
         event; without one an event starts at its catalog depth, else at 5000 m.
     fix_depth
@@ -287,7 +293,7 @@ def locate(
         start_from=start_from,
     )
     from_catalog = start_from == "catalog"
-    if from_catalog and trial_depths is None:
+    if from_catalog and trial_depth is None:
         p_model = _catalog.crust_model(velocity_model, "P")
         _catalog.trial_model_depths(inputs, p_model)
     # Hypoinverse honours fix codes only with terminator trials, and takes
@@ -306,7 +312,7 @@ def locate(
         with open(os.path.join(wd, "seis.hyp"), "w") as fh:
             fh.write(
                 command_file(
-                    trial_depth=5000.0 if trial_depths is None else trial_depths,
+                    trial_depth=5000.0 if trial_depth is None else trial_depth,
                     fix_depth=fix_depth,
                     trials_on_terminator=trials_on_terminator,
                     min_picks=min_picks,
@@ -320,12 +326,15 @@ def locate(
         arc = os.path.join(wd, "seis.arc")
         if not os.path.exists(arc):
             raise ProgramError("hyp2000", proc.returncode, proc.stdout, proc.stderr)
-        archive = read_archive(arc)
+        with open(arc, encoding="utf-8", errors="replace") as fh:
+            # A datum below -999 m overflows its columns; no station is at 9999 m.
+            text = re.sub(r"(?m)^(.{170})\*{4}", r"\g<1>9999", fh.read())
+        archive = io.read_archive(text=text)
     n_events = len(inputs.events)
+    number = archive["header_event_id"]
+    number = np.where(number != 0, number, archive["terminator_event_id"])
     located = {
-        res.event_id - 1: res
-        for res in archive
-        if res.event_id is not None and 1 <= res.event_id <= n_events
+        n - 1: row for row, n in enumerate(number.tolist()) if 1 <= n <= n_events
     }
     ids = inputs.events["event_id"]
     failed = {
@@ -334,81 +343,71 @@ def locate(
         if e not in located
     }
     warn_not_located(failed)
-    results = _results(inputs, located, pick_rows)
+    results = _results(inputs, archive, located, pick_rows)
     return output_results(
         catalog, inputs.tables, results, _catalog.PROGRAM, "Hypoinverse", failed
     )
 
 
-def _results(inputs: _catalog.Inputs, located: dict, pick_rows: dict) -> dict:
+def _results(
+    inputs: _catalog.Inputs, archive: dict, located: dict, pick_rows: dict
+) -> dict:
     """
     The origin and arrival rows (`seis.locate.hypoinverse._catalog.results()`)
-    of the archive events ``located`` (event row: archive event), their
+    of the events ``located`` (event row: row of the ``archive``), their
     readings matched to the picks, with the station delays the archive
-    lists (to the hundredth of a second). The archive's km become metres
-    here.
+    lists (to the hundredth of a second).
     """
-    events = sorted(located)
-    sols = [located[e] for e in events]
-    axes = np.array([s.principal_errors for s in sols], dtype=np.float64).reshape(
-        len(sols), 3, 3
-    )
-    km = ("depth", "model_depth", "erh", "erz", "min_distance")
+    events = np.array(sorted(located), dtype=np.int64)
+    rows = np.array([located[e] for e in events.tolist()], dtype=np.int64)
+    header = {k: np.asarray(archive[f"header_{k}"])[rows] for k in _HEADER}
+    header["datum"] = np.where(header["datum"] == 9999, np.nan, header["datum"])
+    # A blank depth below sea level is read as 0; its type is blank too.
+    below_sea = np.isin(header["depth_type"], ["G", "M"])
     solutions = {
-        "event": np.array(events, dtype=np.int64),
-        "time": to_datetime64([s.time for s in sols]),
-        **{
-            key: np.array([getattr(s, attr) for s in sols], dtype=np.float64)
-            * (1000.0 if key in km else 1.0)
-            for key, attr in (
-                ("latitude", "latitude"),
-                ("longitude", "longitude"),
-                ("depth", "depth"),
-                ("model_depth", "depth_km"),
-                ("datum", "datum_m"),
-                ("rms", "rms"),
-                ("erh", "erh"),
-                ("erz", "erz"),
-                ("gap", "gap"),
-                ("min_distance", "min_distance_km"),
-            )
-        },
-        "error_azimuth": axes[:, :, 0],
-        "error_dip": axes[:, :, 1],
-        "error_length": axes[:, :, 2] * 1000.0,
-        "remark": [s.fix_flag for s in sols],
-        "quality": [""] * len(sols),
+        **header,
+        "event": events,
+        "time": to_datetime64(header["minute"]) + _nanoseconds(header["seconds"]),
+        "depth": np.where(below_sea, header["geoid_depth"], header["depth"]),
+        "model_depth": header["depth"],
+        "remark": [r.strip() for r in header["remark"]],
+        "quality": [""] * len(events),
     }
-    picks = inputs.picks
-    readings = {c: [] for c in _catalog.READING_COLUMNS}
-    for e, res in zip(events, sols, strict=True):
-        for ph in res.phases:
-            key = (
-                ph.network,
-                ph.station,
-                "" if ph.location == "--" else ph.location,
-                ph.channel,
-            )
-            for phase, time, resid, weight, delay in (
-                ("P", ph.p_time, ph.p_residual, ph.p_weight, ph.p_delay),
-                ("S", ph.s_time, ph.s_residual, ph.s_weight, ph.s_delay),
-            ):
-                row = pick_rows.get((e + 1, *key, phase))
-                if time is None or row is None:
-                    continue
-                for column, value in (
-                    ("event", e),
-                    ("pick_id", picks["pick_id"].iat[row]),
-                    ("network", ph.network),
-                    ("station", ph.station),
-                    ("phase", phase),
-                    # 9.99 s is the largest residual the archive can hold.
-                    ("residual", math.nan if abs(resid) >= 9.99 else resid),
-                    ("weight", weight),
-                    ("distance", ph.distance_km * 1000.0),
-                    ("azimuth", ph.azimuth),
-                    ("takeoff", ph.takeoff),
-                    ("delay", delay),
-                ):
-                    readings[column].append(value)
-    return _catalog.results(inputs, solutions, readings)
+    event_of = np.full(len(archive["header_minute"]), -1)
+    event_of[rows] = events
+    event = event_of[archive["phase_event"]]
+    channel = [
+        (net, sta, "" if loc == "--" else loc, cha)
+        for net, sta, loc, cha in zip(
+            *(archive[f"phase_{k}"] for k in ("network", "station", "location")),
+            archive["phase_channel"],
+            strict=True,
+        )
+    ]
+    readings = []
+    for phase in ("P", "S"):
+        p = phase.lower()
+        keys = zip((event + 1).tolist(), channel, strict=True)
+        pick = np.array([pick_rows.get((e, *c, phase), -1) for e, c in keys], dtype=int)
+        keep = archive[f"has_{p}"] & (pick >= 0)
+        residual = archive[f"{p}_residual"]
+        columns = {
+            "event": event,
+            "network": archive["phase_network"],
+            "station": archive["phase_station"],
+            # 9.99 s is the largest residual the archive can hold.
+            "residual": np.where(np.abs(residual) >= 9.99, np.nan, residual),
+            "weight": archive[f"{p}_weight"],
+            "distance": archive["phase_distance"],
+            "azimuth": archive["phase_azimuth"],
+            "takeoff": archive["phase_takeoff"],
+            "delay": archive[f"{p}_delay"],
+        }
+        table = pd.DataFrame(columns)[keep]
+        pick_id = inputs.picks["pick_id"].to_numpy()[pick[keep]]
+        readings.append(table.assign(pick_id=pick_id, phase=phase))
+    return _catalog.results(inputs, solutions, pd.concat(readings))
+
+
+def _nanoseconds(seconds: np.ndarray) -> np.ndarray:
+    return np.round(seconds * 1e9).astype("timedelta64[ns]")

@@ -31,7 +31,6 @@ from seis.examples import DEFAULT_MODEL as MODEL
 #: besides the parameters without a default.
 PROGRAMS = {
     "seis.associate.octo.associate": ("octo.DEFAULTS", {"velocity_model": MODEL}),
-    "seis.associate.octo.station_tables": (None, {"velocity_model": MODEL}),
     "seis.associate.real.associate": (
         "real.DEFAULTS",
         {"velocity_model": MODEL, "search_radius": 4e4},
@@ -254,7 +253,6 @@ OPTIONS = {
     "frequency_min": "lower end of the band (Hz)",
     "full_scale": "level from which a record is at full scale (counts)",
     "full_weight_distance": "stations count fully up to this distance (m)",
-    "gamma": "sharpness of the corner of a spectrum",
     "gauge_length": "length over which strain is measured (m)",
     "grid_spacing": "spacing of the nodes of a travel-time table or grid (m)",
     "guide": "points (period, velocity) that the curve passes",
@@ -305,7 +303,6 @@ OPTIONS = {
     "mode": "what the moment tensor can be",
     "model_uncertainty": "error of the travel times (s): a share of them, in limits",
     "moment_tensor": "that of a source (N m)",
-    "n": "fall-off of a spectrum above its corner",
     "n_bootstrap": "number of bootstrap resamples",
     "n_iqr": "interquartile ranges from the quartiles to the outliers",
     "n_modes": "number of modes, from the fundamental one up",
@@ -364,7 +361,8 @@ OPTIONS = {
     "time_breaks": "times that divide the events",
     "time_shift_max": "last trial time after the origin time (s)",
     "time_shift_min": "first trial time after the origin time (s)",
-    "trial_depths": "depths that are tried, or that events start at (m)",
+    "trial_depth": "depth that every event starts at (m)",
+    "trial_depths": "depths that are tried (m)",
     "trigger_threshold": "level that starts a trigger",
     "units": "those of an axis, km or m",
     "up_window": "length of the average of a trigger (s)",

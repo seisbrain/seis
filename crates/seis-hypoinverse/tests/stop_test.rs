@@ -27,8 +27,7 @@ mod common;
 use common::synth::{self, Case, SynthTrial, Tolerance};
 use common::{Diffs, RunView};
 use seis_hypoinverse::formats::{
-    ArchiveEvent, Dataset, Letters, TrialSource, build_dataset, read_archive, read_crh,
-    read_stations,
+    ArchiveEvent, Dataset, TrialSource, build_dataset, read_archive, read_crh, read_stations,
 };
 use seis_hypoinverse::{Config, CrustModel, Locations, Remark, Status, VelocityModel};
 use std::path::{Path, PathBuf};
@@ -50,14 +49,7 @@ fn event(name: &str) -> Event {
     let (_, p) = read_crh(&read("_p.crh")).unwrap();
     let (_, s) = read_crh(&read("_s.crh")).unwrap();
     let input = read_archive(&read(".phs")).unwrap();
-    let data = build_dataset(
-        &stations,
-        &[],
-        &input,
-        Letters::default(),
-        TrialSource::Header,
-    )
-    .unwrap();
+    let data = build_dataset(&stations, &[], &input, TrialSource::Header);
     let model = CrustModel::with_s_model(VelocityModel::Layered(p), VelocityModel::Layered(s));
     Event { model, data, input }
 }

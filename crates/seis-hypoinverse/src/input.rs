@@ -295,7 +295,7 @@ impl Picks<'_> {
 
 /// Optional per-event trial hypocenters and fix flags. NaN means "not
 /// given": the location then starts below the station with the earliest
-/// weighted P, 2 s before that arrival, at the configured trial depths
+/// weighted P, 2 s before that arrival, at the configured trial depth
 /// (`hytrl.for`). The trial origin time also sets the event's time window
 /// (see [`PHASE_WINDOW_MINUTES`]).
 #[derive(Debug, Clone, Copy)]
@@ -305,7 +305,7 @@ pub struct Trials<'a> {
     /// Trial longitude (degrees east).
     pub longitude: ArrayView1<'a, f64>,
     /// Trial depth (km, model depth: see [`crate::Location::model_depth`]);
-    /// overrides the configured trial depths.
+    /// overrides the configured trial depth.
     pub depth: ArrayView1<'a, f64>,
     /// Trial origin time on the scale of [`Picks::time`].
     pub origin_time: ArrayView1<'a, f64>,

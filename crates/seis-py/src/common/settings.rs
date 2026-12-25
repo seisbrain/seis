@@ -332,7 +332,7 @@ pub(crate) fn dump<'py, S: Settings>(py: Python<'py>, cfg: &S) -> PyResult<Bound
 ///     min_observations,                    // Python name == field, kind from the field type
 ///     "max_distance" => max_dist,          // renamed
 ///     "dxfix" => damping.dxfix,            // nested field
-///     trial_depths as TrialDepths,         // converted through a wrapper type
+///     "trial_depth" => depth as Metres,    // converted through a wrapper type
 /// } }
 /// ```
 ///
@@ -391,3 +391,33 @@ macro_rules! settings {
     };
 }
 pub(crate) use settings;
+
+/// An enum setting by name: `$wrap` wraps `$ty` with the `(name, value)`
+/// options `$options`.
+macro_rules! named {
+    ($wrap:ident, $ty:ty, $options:expr) => {
+        #[derive(Clone)]
+        struct $wrap($ty);
+        impl From<$ty> for $wrap {
+            fn from(v: $ty) -> Self {
+                Self(v)
+            }
+        }
+        impl From<$wrap> for $ty {
+            fn from(v: $wrap) -> Self {
+                v.0
+            }
+        }
+        impl $crate::common::settings::Setting for $wrap {
+            fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
+                $crate::common::settings::choice(value, name, $options).map(Self)
+            }
+            fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+                $crate::common::settings::choice_name(&self.0, $options)
+                    .to_string()
+                    .put(py)
+            }
+        }
+    };
+}
+pub(crate) use named;

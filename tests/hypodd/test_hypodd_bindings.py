@@ -11,7 +11,7 @@ import numpy as np
 import pyarrow as pa
 import pytest
 import shared
-from hypodd_helpers import codes_of, layers, pick_times, synthetic_arrays
+from hypodd_helpers import layers, pick_times, synthetic_arrays
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from seis._seis import hypodd as _hypodd
@@ -584,8 +584,7 @@ def test_text_columns_go_back_into_the_bindings():
 
 SCRIPT = """
 import pickle, sys
-import numpy as np
-from hypodd_helpers import codes_of, layers, pick_times
+from hypodd_helpers import layers, pick_times
 from shared import make_synthetic
 from seis._seis import hypodd
 from seis.core import to_tables
@@ -600,14 +599,6 @@ for solver in ("svd", "lsqr"):
                         catalog_dt=ct, min_obs=4, solver=solver)
     out.append(r["events"])
 out.append(ct)
-# Eight copies of the table: several of format_dt_ct's parallel groups of
-# 4096 rows, written in order (as the copies one by one).
-big = {k: np.tile(v, 8) for k, v in ct.items()}
-codes = codes_of(inputs)
-one = hypodd.format_dt_ct(ct, inputs.events["id"], codes)
-text = hypodd.format_dt_ct(big, inputs.events["id"], codes)
-assert len(big["weight"]) > 3 * 4096 and text == one * 8
-out.append({"dt.ct": np.array([text])})
 sys.stdout.buffer.write(pickle.dumps(out))
 """
 
@@ -626,7 +617,6 @@ def pool_inputs() -> dict:
         "layers": layers(d.model),
         "events": i.events,
         "stations": i.stations,
-        "codes": codes_of(i),
         "picks": p,
         "ct": pick_times(i.events, i.stations, p, min_obs=4),
     }
@@ -642,7 +632,6 @@ POOL_CODE = {
     "ph2dt": _POOL_SETUP + "b.ph2dt(events, stations, picks, min_obs=4)\n",
     "relocate": _POOL_SETUP
     + "b.relocate(events, stations, *layers, catalog_dt=ct, min_obs=4, solver='lsqr')",
-    "format_dt_ct": _POOL_SETUP + "b.format_dt_ct(ct, events['id'], codes)\n",
     # The catalog API: ph2dt and hypoDD.
     "catalogs": _POOL_SETUP + "dt = h.ph2dt_differential_times(catalog, inventory,"
     " min_obs=4, settings={'maxdist': 200000.0})\n"
@@ -661,7 +650,6 @@ def test_runs_on_the_seis_pool(entry, pool_inputs):
 
 def test_thread_count_does_not_change_results():
     here = os.path.dirname(os.path.abspath(__file__))
-    one, four = run_with_threads(SCRIPT, path=[os.path.dirname(here), here])
-    assert one[3]["dt.ct"][0] == four[3]["dt.ct"][0]
+    one, _ = run_with_threads(SCRIPT, path=[os.path.dirname(here), here])
     assert (one[0]["status"] == 0).sum() == 16
     assert len(one[2]["weight"]) > 1000

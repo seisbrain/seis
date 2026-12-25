@@ -1,6 +1,6 @@
 //! Location results as columns.
 
-use ndarray::{Array2, Array3};
+use ndarray::Array2;
 
 /// Outcome of locating one event ([`Locations::status`] holds the codes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,8 +16,7 @@ pub enum Status {
     Insufficient = 2,
     /// A travel time could not be computed (code 3).
     TravelTimeFailure = 3,
-    /// A pick of the event (see [`Locations::invalid_pick`]) or its trial
-    /// is invalid (code 4).
+    /// A pick of the event or its trial is invalid (code 4).
     InvalidData = 4,
 }
 
@@ -90,19 +89,16 @@ impl ErrorAxis {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Location {
     pub status: Status,
-    pub invalid_pick: i64,
     pub origin_time: f64,
     pub latitude: f64,
     pub longitude: f64,
     pub depth: f64,
     pub model_depth: f64,
     pub depth_datum: f64,
-    pub datum_stations: i64,
     pub rms: f64,
     pub erh: f64,
     pub erz: f64,
     pub error_axes: [ErrorAxis; 3],
-    pub covariance: [[f64; 4]; 4],
     pub singular_values: [f64; 4],
     pub n_weighted: i64,
     pub n_s_weighted: i64,
@@ -121,19 +117,16 @@ impl Location {
     pub(crate) fn failed(status: Status, trial_depth: f64, iterations: i64) -> Self {
         Self {
             status,
-            invalid_pick: -1,
             origin_time: f64::NAN,
             latitude: f64::NAN,
             longitude: f64::NAN,
             depth: f64::NAN,
             model_depth: f64::NAN,
             depth_datum: f64::NAN,
-            datum_stations: 0,
             rms: f64::NAN,
             erh: f64::NAN,
             erz: f64::NAN,
             error_axes: [ErrorAxis::NAN; 3],
-            covariance: [[f64::NAN; 4]; 4],
             singular_values: [f64::NAN; 4],
             n_weighted: 0,
             n_s_weighted: 0,
@@ -158,9 +151,7 @@ pub(crate) struct PickRow {
     pub distance: f64,
     pub azimuth: f64,
     pub takeoff: f64,
-    pub travel_time: f64,
     pub delay: f64,
-    pub importance: f64,
     pub skipped: bool,
 }
 
@@ -171,9 +162,7 @@ impl PickRow {
         distance: f64::NAN,
         azimuth: f64::NAN,
         takeoff: f64::NAN,
-        travel_time: f64::NAN,
         delay: f64::NAN,
-        importance: f64::NAN,
         skipped: false,
     };
 
@@ -192,9 +181,6 @@ impl PickRow {
 pub struct Locations {
     /// [`Status`] code of each event (0 located).
     pub status: Vec<i64>,
-    /// For [`Status::InvalidData`]: the first invalid pick (input index),
-    /// or -1 if the event's trial is invalid. -1 otherwise.
-    pub invalid_pick: Vec<i64>,
     /// Origin time on the time scale of the picks.
     pub origin_time: Vec<f64>,
     /// Latitude, degrees north.
@@ -212,8 +198,6 @@ pub struct Locations {
     /// Depth datum (m above sea level): for CRH and CRT models the mean
     /// elevation of up to 5 close stations (`hydatum.for`), else 0.
     pub depth_datum: Vec<f64>,
-    /// Number of stations averaged for the depth datum.
-    pub datum_stations: Vec<i64>,
     /// Weighted RMS travel time residual (s).
     pub rms: Vec<f64>,
     /// Horizontal error (km), largest horizontal projection of the principal
@@ -228,9 +212,6 @@ pub struct Locations {
     pub error_axis_azimuth: Array2<f64>,
     /// Dips (degrees down from horizontal) of the principal axes.
     pub error_axis_dip: Array2<f64>,
-    /// Covariance of (origin time, north, east, depth) in s and km, shape
-    /// `(n_events, 4, 4)`.
-    pub covariance: Array3<f64>,
     /// Singular values of the final weighted derivative matrix (an
     /// origin-time column with no unit, spatial columns in s/km, so no
     /// single unit applies), shape `(n_events, 4)`.
@@ -258,7 +239,7 @@ pub struct Locations {
     /// `damping.d2far`.
     pub stopped_far: Vec<bool>,
     /// Trial depth (km, model depth) of the solution, as given: near a layer
-    /// top the iterations start elsewhere (see `Config::trial_depths`).
+    /// top the iterations start elsewhere (see `Config::trial_depth`).
     pub trial_depth: Vec<f64>,
 
     /// Observed minus calculated arrival time (s), including delays.
@@ -271,12 +252,8 @@ pub struct Locations {
     pub pick_azimuth: Vec<f64>,
     /// Takeoff angle at the source (degrees from down).
     pub pick_takeoff: Vec<f64>,
-    /// Calculated travel time without the station delay (s).
-    pub pick_travel_time: Vec<f64>,
     /// Station delay applied (s).
     pub pick_delay: Vec<f64>,
-    /// Importance (diagonal of the data resolution matrix).
-    pub pick_importance: Vec<f64>,
     /// Pick left out because its minute is more than
     /// [`crate::PHASE_WINDOW_MINUTES`] from the event's reference minute
     /// (its other `pick_*` values are NaN).
@@ -290,21 +267,18 @@ impl Locations {
         let m: usize = results.iter().map(|r| r.1.len()).sum();
         let mut out = Self {
             status: Vec::with_capacity(n),
-            invalid_pick: Vec::with_capacity(n),
             origin_time: Vec::with_capacity(n),
             latitude: Vec::with_capacity(n),
             longitude: Vec::with_capacity(n),
             depth: Vec::with_capacity(n),
             model_depth: Vec::with_capacity(n),
             depth_datum: Vec::with_capacity(n),
-            datum_stations: Vec::with_capacity(n),
             rms: Vec::with_capacity(n),
             erh: Vec::with_capacity(n),
             erz: Vec::with_capacity(n),
             error_axis_length: Array2::zeros((n, 3)),
             error_axis_azimuth: Array2::zeros((n, 3)),
             error_axis_dip: Array2::zeros((n, 3)),
-            covariance: Array3::zeros((n, 4, 4)),
             singular_values: Array2::zeros((n, 4)),
             n_weighted: Vec::with_capacity(n),
             n_s_weighted: Vec::with_capacity(n),
@@ -322,21 +296,17 @@ impl Locations {
             pick_distance: Vec::with_capacity(m),
             pick_azimuth: Vec::with_capacity(m),
             pick_takeoff: Vec::with_capacity(m),
-            pick_travel_time: Vec::with_capacity(m),
             pick_delay: Vec::with_capacity(m),
-            pick_importance: Vec::with_capacity(m),
             pick_skipped: Vec::with_capacity(m),
         };
         for (e, (loc, picks)) in results.into_iter().enumerate() {
             out.status.push(loc.status as i64);
-            out.invalid_pick.push(loc.invalid_pick);
             out.origin_time.push(loc.origin_time);
             out.latitude.push(loc.latitude);
             out.longitude.push(loc.longitude);
             out.depth.push(loc.depth);
             out.model_depth.push(loc.model_depth);
             out.depth_datum.push(loc.depth_datum);
-            out.datum_stations.push(loc.datum_stations);
             out.rms.push(loc.rms);
             out.erh.push(loc.erh);
             out.erz.push(loc.erz);
@@ -344,11 +314,6 @@ impl Locations {
                 out.error_axis_length[[e, k]] = a.length;
                 out.error_axis_azimuth[[e, k]] = a.azimuth;
                 out.error_axis_dip[[e, k]] = a.dip;
-            }
-            for (i, row) in loc.covariance.iter().enumerate() {
-                for (j, c) in row.iter().enumerate() {
-                    out.covariance[[e, i, j]] = *c;
-                }
             }
             for (k, s) in loc.singular_values.iter().enumerate() {
                 out.singular_values[[e, k]] = *s;
@@ -370,9 +335,7 @@ impl Locations {
                 out.pick_distance.push(p.distance);
                 out.pick_azimuth.push(p.azimuth);
                 out.pick_takeoff.push(p.takeoff);
-                out.pick_travel_time.push(p.travel_time);
                 out.pick_delay.push(p.delay);
-                out.pick_importance.push(p.importance);
                 out.pick_skipped.push(p.skipped);
             }
         }
@@ -400,14 +363,12 @@ impl Locations {
         };
         Location {
             status: Status::from_code(self.status[e]).unwrap_or(Status::InvalidData),
-            invalid_pick: self.invalid_pick[e],
             origin_time: self.origin_time[e],
             latitude: self.latitude[e],
             longitude: self.longitude[e],
             depth: self.depth[e],
             model_depth: self.model_depth[e],
             depth_datum: self.depth_datum[e],
-            datum_stations: self.datum_stations[e],
             rms: self.rms[e],
             erh: self.erh[e],
             erz: self.erz[e],
@@ -416,7 +377,6 @@ impl Locations {
                 azimuth: self.error_axis_azimuth[[e, k]],
                 dip: self.error_axis_dip[[e, k]],
             }),
-            covariance: [0, 1, 2, 3].map(|i| [0, 1, 2, 3].map(|j| self.covariance[[e, i, j]])),
             singular_values: [0, 1, 2, 3].map(|k| self.singular_values[[e, k]]),
             n_weighted: self.n_weighted[e],
             n_s_weighted: self.n_s_weighted[e],
@@ -457,10 +417,9 @@ mod tests {
     #[test]
     fn rows_and_columns() {
         let mut a = Location::failed(Status::Insufficient, 5.0, 2);
-        a.covariance[1][2] = 3.0;
         a.error_axes[2].dip = 4.0;
         let mut b = Location::failed(Status::Located, 3.0, 7);
-        b.invalid_pick = 1;
+        b.n_free = 1;
         let out = Locations::collect(vec![
             (a.clone(), vec![PickRow::NAN; 2]),
             (b.clone(), vec![]),

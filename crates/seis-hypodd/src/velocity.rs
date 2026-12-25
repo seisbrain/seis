@@ -1,4 +1,4 @@
-//! Travel times, partial derivatives and takeoff geometry in a 1D layered
+//! Travel times and partial derivatives in a 1D layered
 //! velocity model (HypoDD IMOD 0 and 1).
 //!
 //! Layers have constant velocity between the depths of their tops; the
@@ -36,11 +36,6 @@ pub struct Ray {
     pub dtdy: f64,
     /// Partial derivative with respect to the source depth (s/km).
     pub dtdz: f64,
-    /// Takeoff angle at the source, degrees from the downward vertical
-    /// (0 = down, 90 = horizontal, 180 = up).
-    pub takeoff: f64,
-    /// Azimuth from source to receiver, degrees east of north in [0, 360).
-    pub azimuth: f64,
     /// Whether the first arrival is a head wave.
     pub refracted: bool,
 }
@@ -170,18 +165,16 @@ impl LayeredModel {
     /// First-arrival ray of `phase` from `source` to `receiver`, both given
     /// as (east km, north km, depth km).
     pub fn ray(&self, phase: Phase, source: [f64; 3], receiver: [f64; 3]) -> Ray {
-        self.ray_with(phase, source, receiver, &mut RayScratch::default(), true)
+        self.ray_with(phase, source, receiver, &mut RayScratch::default())
     }
 
-    /// [`Self::ray`] with reusable buffers; without `angles` the takeoff
-    /// angle and azimuth are NaN (the time and derivatives are the same).
+    /// [`Self::ray`] with reusable buffers.
     pub fn ray_with(
         &self,
         phase: Phase,
         source: [f64; 3],
         receiver: [f64; 3],
         scratch: &mut RayScratch,
-        angles: bool,
     ) -> Ray {
         let v = self.velocities(phase);
         let ex = receiver[0] - source[0];
@@ -201,27 +194,12 @@ impl LayeredModel {
         );
 
         let [dtdx, dtdy, dtdz] = arrival.gradient(ex, ny, delta);
-        let ray = Ray {
+        Ray {
             time: arrival.time,
             dtdx,
             dtdy,
             dtdz,
-            takeoff: f64::NAN,
-            azimuth: f64::NAN,
             refracted: arrival.refracted,
-        };
-        if !angles {
-            return ray;
-        }
-        let azimuth = if delta > 0.0 {
-            ex.atan2(ny).to_degrees().rem_euclid(360.0)
-        } else {
-            0.0
-        };
-        Ray {
-            takeoff: arrival.takeoff(),
-            azimuth,
-            ..ray
         }
     }
 }
@@ -273,7 +251,6 @@ mod tests {
         let one = LayeredModel::new(&[40.0], &[9.0], &[1.8]).unwrap();
         let r = one.ray(Phase::P, [-100.0, 0.0, 0.0], [0.0, 0.0, f64::MIN_POSITIVE]);
         assert_abs_diff_eq!(r.time, 100.0 / 9.0, epsilon = 1e-12);
-        assert_abs_diff_eq!(r.takeoff, 90.0, epsilon = 1e-9);
         // The same with a thin fast layer under a thick slow one.
         let two = LayeredModel::new(&[0.0, 5.0], &[4.0, 8.0], &[1.8, 1.8]).unwrap();
         let r = two.ray(Phase::P, [0.0, 0.0, 5.0 + 1e-300], [100.0, 0.0, 0.0]);
@@ -301,24 +278,19 @@ mod tests {
         assert_abs_diff_eq!(r.time, 1.0, epsilon = 1e-12);
         assert_abs_diff_eq!(r.dtdx, -0.6 / 5.0, epsilon = 1e-12);
         assert_abs_diff_eq!(r.dtdz, 0.8 / 5.0, epsilon = 1e-12);
-        assert_abs_diff_eq!(r.azimuth, 90.0, epsilon = 1e-12);
-        assert_abs_diff_eq!(r.takeoff, 180.0 - 36.869_897_645_844_02, epsilon = 1e-9);
         assert!(!r.refracted);
         let s = m.ray(Phase::S, [0.0, 0.0, 4.0], [3.0, 0.0, 0.0]);
         assert_abs_diff_eq!(s.time, 1.75, epsilon = 1e-12);
         // Vertical and horizontal limits.
         let r = m.ray(Phase::P, [0.0, 0.0, 4.0], [0.0, 0.0, 0.0]);
         assert_abs_diff_eq!(r.time, 0.8, epsilon = 1e-12);
-        assert_abs_diff_eq!(r.takeoff, 180.0);
         let r = m.ray(Phase::P, [0.0, 0.0, 2.0], [0.0, 5.0, 2.0]);
         assert_abs_diff_eq!(r.time, 1.0, epsilon = 1e-12);
         assert_abs_diff_eq!(r.dtdz, 0.0);
-        assert_abs_diff_eq!(r.takeoff, 90.0);
         // Receiver below the source: the ray goes down.
         let r = m.ray(Phase::P, [0.0, 0.0, 0.0], [3.0, 0.0, 4.0]);
         assert_abs_diff_eq!(r.time, 1.0, epsilon = 1e-12);
         assert_abs_diff_eq!(r.dtdz, -0.8 / 5.0, epsilon = 1e-12);
-        assert!(r.takeoff < 90.0);
     }
 
     #[test]
@@ -333,7 +305,6 @@ mod tests {
         assert_abs_diff_eq!(far.time, expected, epsilon = 1e-12);
         assert_abs_diff_eq!(far.dtdx, -1.0 / 8.0, epsilon = 1e-12);
         assert_abs_diff_eq!(far.dtdz, -c / 4.0, epsilon = 1e-12);
-        assert_abs_diff_eq!(far.takeoff, 30.0, epsilon = 1e-9);
         let near = m.ray(Phase::P, src, [10.0, 0.0, 0.0]);
         assert!(!near.refracted);
         assert_abs_diff_eq!(near.time, (125.0f64).sqrt() / 4.0, epsilon = 1e-12);
@@ -347,8 +318,8 @@ mod tests {
     /// head waves overtake the direct ray only slightly, the traced time is
     /// never later than any head wave computed independently (time X/v_m
     /// plus h cos/v over both legs, where X reaches the critical distance),
-    /// and a refracted ray has the time of one of them. Without angles
-    /// the time and derivatives are the same.
+    /// and a refracted ray has the time of one of them. A ray
+    /// traced with the buffers of the ray before is the same.
     #[test]
     fn head_waves_are_never_missed() {
         let top = [0.0, 3.0, 8.0, 20.0, 31.0];
@@ -394,12 +365,8 @@ mod tests {
                     refracted += 1;
                     assert!(heads.iter().any(|&t| (t - ray.time).abs() <= tol));
                 }
-                let bare = m.ray_with(Phase::P, src, rcv, &mut scratch, false);
-                assert_eq!(
-                    (bare.time, bare.dtdx, bare.dtdy, bare.dtdz, bare.refracted),
-                    (ray.time, ray.dtdx, ray.dtdy, ray.dtdz, ray.refracted)
-                );
-                assert!(bare.takeoff.is_nan() && bare.azimuth.is_nan());
+                let reused = m.ray_with(Phase::P, src, rcv, &mut scratch);
+                assert_eq!(reused, ray);
             }
         }
         assert!(refracted > 300, "{refracted}");
@@ -427,7 +394,6 @@ mod tests {
         assert!(on.refracted && above.refracted);
         assert_abs_diff_eq!(on.dtdz, (on.time - above.time) / 1e-7, epsilon = 1e-6);
         assert_abs_diff_eq!(on.dtdz, above.dtdz, epsilon = 1e-9);
-        assert_abs_diff_eq!(on.takeoff, above.takeoff, epsilon = 1e-6);
         assert!(on.dtdz < 0.0);
         // Sources within 0.1 m of a layer top are traced from 1 m above.
         assert_abs_diff_eq!(m.source_depth(3.0), 2.999);

@@ -22,12 +22,6 @@ pub struct ArrivalData {
     pub obs: Vec<f64>,
     /// Pick error (s).
     pub error: Vec<f64>,
-    /// A priori weight.
-    pub prior: Vec<f64>,
-    /// Pick has absolute timing.
-    pub abs_time: Vec<bool>,
-    /// Station + instrument id, to pair picks without absolute timing.
-    pub sta_inst: Vec<(String, String)>,
     /// Phase label (for the covariance model).
     pub phase: Vec<String>,
     /// Station coordinates.
@@ -53,7 +47,6 @@ pub struct Evaluator {
     n: usize,
     method: Method,
     gauss2: Option<Gaussian2>,
-    use_prior: bool,
     edt: Vec<f64>,
     wt: Vec<f64>,
     /// Sum of the weight matrix (`WtMtrxSum`).
@@ -82,7 +75,6 @@ impl Evaluator {
         method: Method,
         gauss: Gaussian,
         gauss2: Option<Gaussian2>,
-        use_prior: bool,
     ) -> Result<Self> {
         let n = data.obs.len();
         let sig2 = gauss.sigma_t * gauss.sigma_t;
@@ -118,18 +110,6 @@ impl Evaluator {
             }
         }
         invert(&mut wt, n)?;
-        let prior = |i: usize| prior_weight(use_prior, data.prior[i]);
-        for r in 0..n {
-            for c in 0..=r {
-                if let (Some(pr), Some(pc)) = (prior(r), prior(c)) {
-                    let p = (pr * pc).sqrt();
-                    wt[r * n + c] *= p;
-                    if c != r {
-                        wt[c * n + r] *= p;
-                    }
-                }
-            }
-        }
         let mut weight = vec![0.0; n];
         let mut wt_sum = 0.0;
         for r in 0..n {
@@ -141,17 +121,12 @@ impl Evaluator {
         for w in weight.iter_mut() {
             *w = n as f64 * *w / wt_sum;
         }
-        // Weighted mean of observed times with absolute timing.
+        // Weighted mean of the observed times.
         let (mut sum, mut wsum) = (0.0, 0.0);
         for r in 0..n {
-            if !data.abs_time[r] {
-                continue;
-            }
             for c in 0..n {
-                if data.abs_time[c] {
-                    sum += wt[r * n + c] * data.obs[c];
-                    wsum += wt[r * n + c];
-                }
+                sum += wt[r * n + c] * data.obs[c];
+                wsum += wt[r * n + c];
             }
         }
         let mean_obs = if wsum > 0.0 { sum / wsum } else { data.obs[0] };
@@ -162,7 +137,6 @@ impl Evaluator {
             n,
             method,
             gauss2,
-            use_prior,
             edt,
             wt,
             wt_sum,
@@ -180,7 +154,7 @@ impl Evaluator {
 
     fn centre_pred(&mut self) -> f64 {
         let n = self.n;
-        let usable = |i: usize| self.pred[i] > 0.0 && self.data.abs_time[i];
+        let usable = |i: usize| self.pred[i] > 0.0;
         let (mut sum, mut wsum) = (0.0, 0.0);
         if self.diag {
             for r in (0..n).filter(|&r| usable(r)) {
@@ -224,7 +198,7 @@ impl Evaluator {
                 }
             })
             .collect();
-        let usable = |i: usize| self.pred[i] > 0.0 && self.data.abs_time[i];
+        let usable = |i: usize| self.pred[i] > 0.0;
         let mut misfit = 0.0;
         let mut nm = 0usize;
         for r in (0..n).filter(|&r| usable(r)) {
@@ -262,21 +236,13 @@ impl Evaluator {
         tt
     }
 
-    fn prior(&self, i: usize) -> Option<f64> {
-        prior_weight(self.use_prior, self.data.prior[i])
-    }
-
     /// Weight of arrival `i` in the origin-time pdf (`calc_likelihood_ot`,
     /// `calc_variance_ot`); `None` without a predicted time.
     fn ot_weight(&self, i: usize) -> Option<f64> {
         if self.ot_edt_sum[i] < 0.0 {
             return None;
         }
-        let mut w = if self.n > 1 { self.ot_edt_sum[i] } else { 1.0 };
-        if let Some(p) = self.prior(i) {
-            w *= p;
-        }
-        Some(w)
+        Some(if self.n > 1 { self.ot_edt_sum[i] } else { 1.0 })
     }
 
     fn edt(&mut self, with_otime: bool) -> Quality {
@@ -324,7 +290,6 @@ impl Evaluator {
             }
             let sigma2_row = self.edt[r * n + r];
             let omp = self.obs_c[r] - self.pred_c[r];
-            let no_abs = !self.data.abs_time[r];
             let ot_row = self.data.obs[r] - self.pred[r];
             if ml || otw == 1 {
                 if ml {
@@ -334,23 +299,14 @@ impl Evaluator {
                 n_ot += 1;
             }
             let mut ot_prob = 0.0;
-            let prior_r = self.prior(r);
             for c in r + 1..n {
                 if self.pred[c] <= 0.0 {
-                    continue;
-                }
-                if no_abs
-                    && (self.data.abs_time[c] || self.data.sta_inst[r] != self.data.sta_inst[c])
-                {
                     continue;
                 }
                 let m = omp + self.pred_c[c] - self.obs_c[c];
                 let w2 = 1.0 / (sigma2_row + self.edt[c * n + c]);
                 let mut prob = (-0.5 * m * m * w2).exp();
-                let mut weight = w2.sqrt() * (1.0 - self.edt[r * n + c]);
-                if let (Some(pr), Some(pc)) = (prior_r, self.prior(c)) {
-                    weight *= (pr * pc).sqrt();
-                }
+                let weight = w2.sqrt() * (1.0 - self.edt[r * n + c]);
                 prob *= weight;
                 edt_sum += prob;
                 edt_weight += weight;
@@ -495,12 +451,6 @@ impl Evaluator {
     }
 }
 
-/// A priori weight of an arrival if it is used (`iUseArrivalPriorWeights`
-/// and a non-negative weight).
-fn prior_weight(use_prior: bool, w: f64) -> Option<f64> {
-    (use_prior && w >= -VERY_SMALL_DOUBLE).then_some(w)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -509,9 +459,6 @@ mod tests {
         ArrivalData {
             obs: (0..n).map(|i| 10.0 + i as f64).collect(),
             error: vec![0.1; n],
-            prior: vec![1.0; n],
-            abs_time: vec![true; n],
-            sta_inst: (0..n).map(|i| (format!("S{i}"), "?".to_string())).collect(),
             phase: vec!["P".to_string(); n],
             station: (0..n).map(|i| [i as f64, 0.0, 0.0]).collect(),
         }
@@ -537,7 +484,6 @@ mod tests {
                     min: 0.05,
                     max: 2.0,
                 }),
-                true,
             )
             .unwrap();
             assert!(e.wt_sum > 0.0);
@@ -562,26 +508,18 @@ mod tests {
             corr_len: 0.0,
         };
         // no predicted times
-        let mut e = Evaluator::new(data(3), Method::Edt, g, None, true).unwrap();
+        let mut e = Evaluator::new(data(3), Method::Edt, g, None).unwrap();
         e.pred.fill(-1.0);
         let q = e.evaluate(true);
         assert_eq!(q.otime, VERY_LARGE_DOUBLE);
-        let mut e = Evaluator::new(data(3), Method::GauAnalytic, g, None, false).unwrap();
+        let mut e = Evaluator::new(data(3), Method::GauAnalytic, g, None).unwrap();
         e.pred.fill(-1.0);
         assert_eq!(e.evaluate(false).value, -VERY_LARGE_DOUBLE);
         // one arrival
-        let mut e = Evaluator::new(data(1), Method::EdtOtWtMl, g, None, true).unwrap();
+        let mut e = Evaluator::new(data(1), Method::EdtOtWtMl, g, None).unwrap();
         e.pred[0] = 2.0;
         let q = e.evaluate(true);
         assert!((q.otime - 8.0).abs() < 1e-9);
-        // picks without absolute timing pair only with the same sta/inst
-        let mut d = data(3);
-        d.abs_time = vec![false, false, true];
-        d.sta_inst[1] = d.sta_inst[0].clone();
-        let mut e = Evaluator::new(d, Method::Edt, g, None, true).unwrap();
-        e.pred = vec![1.0, 2.0, 3.0];
-        let q = e.evaluate(false);
-        assert!(q.value.is_finite());
         // zero error and sigma: singular matrix
         let mut d = data(2);
         d.error = vec![0.0; 2];
@@ -589,7 +527,7 @@ mod tests {
             sigma_t: 0.0,
             corr_len: 0.0,
         };
-        assert!(Evaluator::new(d, Method::Edt, zero, None, true).is_err());
+        assert!(Evaluator::new(d, Method::Edt, zero, None).is_err());
     }
 
     #[test]
@@ -604,7 +542,7 @@ mod tests {
             sigma_t: 0.2,
             corr_len: 0.0,
         };
-        let mut e = Evaluator::new(d, Method::EdtOtWtMl, g, None, true).unwrap();
+        let mut e = Evaluator::new(d, Method::EdtOtWtMl, g, None).unwrap();
         e.pred = vec![1.0, 2.0, 3.0];
         let q = e.evaluate(true);
         assert!(q.value.is_finite() && (q.otime - (9.0 + 1e15)).abs() < 1.0);
@@ -648,14 +586,8 @@ mod tests {
             corr_len: 0.0,
         };
         for method in methods() {
-            let d = || {
-                let mut d = data(6);
-                d.abs_time[2] = false;
-                d.prior[4] = 0.5;
-                d
-            };
-            let mut fast = Evaluator::new(d(), method, g, gauss2(), true).unwrap();
-            let mut general = Evaluator::new(d(), method, g, gauss2(), true).unwrap();
+            let mut fast = Evaluator::new(data(6), method, g, gauss2()).unwrap();
+            let mut general = Evaluator::new(data(6), method, g, gauss2()).unwrap();
             assert!(fast.diag);
             general.diag = false;
             for k in 0..6 {
@@ -682,7 +614,7 @@ mod tests {
             sigma_t: 0.2,
             corr_len: 1.5,
         };
-        let mut e = Evaluator::new(data(4), Method::GauAnalytic, g, None, false).unwrap();
+        let mut e = Evaluator::new(data(4), Method::GauAnalytic, g, None).unwrap();
         assert!(!e.diag);
         let n = 4;
         trial(&mut e, 1);

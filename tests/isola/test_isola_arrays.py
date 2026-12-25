@@ -149,9 +149,7 @@ def test_posterior_and_bootstrap():
     assert not np.array_equal(other["samples"]["tensor"], s["tensor"])
 
 
-@pytest.mark.parametrize(
-    "covariance", ["exponential", "toeplitz", "nonstationary", "noise"]
-)
+@pytest.mark.parametrize("covariance", ["toeplitz", "nonstationary", "noise"])
 def test_covariances(covariance):
     """Every data covariance finds the true source in noisy records."""
     g = elementary_arrays(n_points=3)
@@ -248,7 +246,6 @@ def test_outputs_are_moved_not_copied():
         (dict(time_shift=(0.0, 500.0)), "shorter than the records"),
         (dict(regularization=-1.0), "regularization"),
         (dict(data_variance=0.0), "data_variance"),
-        (dict(covariance="toeplitz", covariance_iterations=0), "covariance_iterations"),
         (dict(covariance="noise"), "noise"),
         (dict(freqmin=[0.1, 0.2]), "freqmin"),
         (dict(weights=np.ones((4, 2))), "weights"),
@@ -304,7 +301,7 @@ def build(d: IsolaDraws):
         freqmax=d.choice([np.inf, 0.2, 0.0]),
         mode=d.choice(["full", "deviatoric", "double_couple", "fixed"]),
         mechanism=d.choice([None, (10.0, 50.0, 80.0), (np.nan, 0.0, 0.0)]),
-        covariance=d.choice(["none", "exponential", "toeplitz", "nonstationary"]),
+        covariance=d.choice(["none", "toeplitz", "nonstationary"]),
         data_variance=d.choice([None, 1.0]),
         time_shift=(d.choice([-2.0, 0.0, np.inf]), d.choice([2.0, 0.0, -5.0])),
         n_samples=d.integer(0, 30),

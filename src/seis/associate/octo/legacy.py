@@ -12,7 +12,6 @@ from collections.abc import Mapping
 import pandas as pd
 
 from seis.associate.octo.core import SETTINGS, run
-from seis.associate.octo.models import StationTables
 from seis.citations import cite
 from seis.citations._bib import EIKONAL
 from seis.core import tables as T
@@ -26,7 +25,7 @@ from seis.core.stations import StationsLike
 def associate(
     picks: pd.DataFrame,
     stations: StationsLike,
-    velocity_model: pd.DataFrame | str | os.PathLike | tuple | StationTables,
+    velocity_model: pd.DataFrame | str | os.PathLike | tuple,
     *,
     margin: float = 20_000.0,
     depth_min: float = 0.0,

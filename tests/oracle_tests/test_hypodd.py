@@ -1100,8 +1100,6 @@ def test_read_the_example_files(tmp_path):
     assert len(reloc) and len(loc) and reloc["cluster"].min() >= 1
     res = io.read_res(ex / "hypoDD.res")
     assert set(res["kind"]) <= {1, 2, 3, 4} and len(res) > 100
-    sta = io.read_sta(ex / "hypoDD.sta")
-    assert sta["station"].isin(stations["code"]).all()
     # Round trips through the writers.
     for name, read, write, args in (
         ("s.dat", io.read_stations, io.write_stations, (stations,)),

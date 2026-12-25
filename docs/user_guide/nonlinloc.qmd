@@ -226,7 +226,7 @@ from_files = nll.locate(**inputs, velocity_model=model)
 - **Grids:** to use those of Grid2Time, read them in place of the model: `grids = [g for path in sorted(glob("time/*.time.hdr")) for g in sio.read_grid(path)]`, and `nll.locate(**inputs, grids=grids)`.
 - **Vp/Vs:** a positive ratio in `LOCMETH` is `inputs["vp_vs_ratio"]`: S times come from the P grids, also where there are S grids.
 - **Picks that NLLoc leaves out**, by their weight, phase or `LOCEXCLUDE`, are rejected picks of the catalog.
-- **Refused:** a statement that would change the locations and that `locate` does not have, such as `LOCINCLUDE`, more than one `LOCGRID`, different `LOCDELAY`s for the locations of one station, or one for another phase than P and S.
+- **Refused:** a statement that would change the locations and that `locate` does not have, such as `LOCINCLUDE`, a largest number of picks or a smallest station distance in `LOCMETH`, more than one `LOCGRID`, different `LOCDELAY`s for the locations of one station, or one for another phase than P and S.
 - **Changes:** `inputs` is a dict, `inputs["settings"]` too: change them as you like.
 
 ```{python}
@@ -244,7 +244,7 @@ os.chdir(home)
 | Grid2Time travel times | Computed here, within about 1 %. For NLLoc's exact numbers, read Grid2Time's grids. |
 | Grid search (`LOCSEARCH GRID`) and Metropolis (`MET`) | The oct-tree only. |
 | km in control files | m everywhere in the API; file text keeps km. |
-| Station counts, ellipsoid rotation, Vp/Vs estimate and largest probability with errors | Corrected; `nll.legacy.locate` has the original's. |
+| Station counts, ellipsoid rotation and Vp/Vs estimate with errors | Corrected; `nll.legacy.locate` has the original's. |
 
 Details: [Differences from the original](../about/nonlinloc.qmd#differences-from-the-original).
 

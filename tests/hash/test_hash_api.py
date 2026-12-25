@@ -37,7 +37,6 @@ from seis.source.hash._catalog import MISSING_RAY_HINT, collect
 from seis.source.hash.core import (
     STATUS,
     _failure,
-    _ring_notes,
     engine,
     takeoff_table,
 )
@@ -1208,28 +1207,20 @@ def test_takeoff_table(dataset):
     assert table.angles.shape == (151, 51)
     np.testing.assert_allclose(table.depths, np.arange(0.0, 101e3, 2e3))
     np.testing.assert_allclose(table.distances, np.arange(0.0, 301e3, 2e3))
-    angle, kind = table.takeoff(np.array([0.0, 299e3, 2000e3]), np.array([10e3] * 3))
-    # QuakeML angles: straight up from below the station is 180; far away
-    # the first arrival is a refraction, which leaves downwards.
-    assert angle[0] == pytest.approx(180.0, abs=1.0)
-    assert 0.0 < angle[1] < 90.0
-    assert np.isnan(angle[2])
-    assert list(kind) == [2, 1, 0]
-    # The same convention as seis.core.traveltime, which traces the same
-    # rays independently.
+    # QuakeML angles (straight up from below the station is 180), the
+    # convention of seis.core.traveltime, which traces the same rays
+    # independently.
+    np.testing.assert_allclose(table.angles[0, 1:], 180.0)
     for dist, depth in [
-        (5e3, 2e3),
+        (6e3, 2e3),
         (30e3, 12e3),
-        (60e3, 25e3),
+        (60e3, 26e3),
         (80e3, 10e3),
-        (100e3, 7e3),
+        (100e3, 8e3),
     ]:
-        (a,), _ = table.takeoff(np.array([dist]), np.array([depth]))
+        a = table.angles[round(dist / 2e3), round(depth / 2e3)]
         _, b = first_arrival(dataset.model, depth, dist, "P")
         assert a == pytest.approx(b, abs=1.5), (dist, depth)
-    # Nodes are returned unchanged by takeoff().
-    a, _ = table.takeoff(table.distances[[5, 20]], table.depths[[3, 3]])
-    np.testing.assert_allclose(a, table.angles[[5, 20], 3])
     # In whole steps from the top of the model, down to the depth asked for.
     high = takeoff_table(shifted(dataset.model, -300.0), 100e3, 300e3)
     assert (high.depths[0], high.depths[-1]) == (-300.0, 101_700.0)
@@ -1422,19 +1413,6 @@ def test_fixed_depths_are_in_the_comment(with_arrivals):
     assert not any(
         fixed(tables.replace(origins=o.assign(depth=10_000.0)), *args, n_trials=4)
     )
-
-
-def test_narrow_rings_are_in_the_comment():
-    """The angles are from the vertical, up or down: 40 and 140 degrees are one
-    cone of the focal sphere."""
-    out = {
-        "status": np.zeros(4),
-        "used_event": np.array([0, 0, 0, 1, 1, 1, 3, 3]),
-        "used_takeoff": np.array([27.0, 35.0, 30.0, 20.0, 90.0, 140.0, 40.0, 140.0]),
-    }
-    first, second, third, last = _ring_notes(out)
-    assert "a ring from 27 to 35 deg from the vertical" in first
-    assert second == third == "" and "from 40 to 40 deg" in last
 
 
 KINDS = {"obspy": to_catalog, "pydantic": T.to_pydantic, "tables": to_tables}

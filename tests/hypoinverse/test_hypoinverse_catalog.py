@@ -253,7 +253,7 @@ def test_checks_come_before_the_catalog_is_read(dataset):
     with pytest.raises(TypeError, match="inplace"):
         locate({}, dataset.inventory, dataset.model, inplace=True)
     with pytest.raises(ValueError, match="trial"):
-        call(trial_depths=-1000.0)
+        call(trial_depth=-1000.0)
     with pytest.raises(ValueError, match="weight_thresholds"):
         call(settings={"weight_thresholds": [[0.1]]})
     with pytest.raises(ValueError, match="own S velocities"):
@@ -442,7 +442,7 @@ def test_reference_takes_the_ports_defaults():
     ours, theirs = (inspect.signature(f).parameters for f in (locate, reference.locate))
     for name in (
         "start_from",
-        "trial_depths",
+        "trial_depth",
         "fix_depth",
         "min_picks",
         "reading_error",

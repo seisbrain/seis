@@ -1,13 +1,11 @@
 #![no_main]
-//! Scatter (.scat) file bytes: parse, format back.
+//! Scatter (.scat) file bytes: samples of 4 values or an error, never a panic.
 
 use libfuzzer_sys::fuzz_target;
-use seis_nonlinloc::io::{format_scatter, parse_scatter};
+use seis_nonlinloc::io::parse_scatter;
 
 fuzz_target!(|data: &[u8]| {
-    if let Ok((p, s)) = parse_scatter(data) {
-        let bytes = format_scatter(p, s.view()).expect("4 columns");
-        let (_, back) = parse_scatter(&bytes).expect("formatted scatter parses");
-        assert_eq!(back.shape(), s.shape());
+    if let Ok((_, s)) = parse_scatter(data) {
+        assert_eq!(s.ncols(), 4);
     }
 });

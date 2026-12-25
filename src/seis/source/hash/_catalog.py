@@ -514,29 +514,6 @@ def collect(
     return Inputs(tables, events, observations, event_offsets, height, skipped)
 
 
-#: Columns of the solutions given to `mechanism_rows()`.
-SOLUTION_COLUMNS = (
-    "event",  # row of Inputs.events
-    "solution",  # 1 for the preferred one
-    "n_solutions",
-    "strike",
-    "dip",
-    "rake",
-    "fault_plane_uncertainty",
-    "aux_plane_uncertainty",
-    "n_polarities",
-    "n_sp_ratios",
-    "misfit",
-    "sp_misfit",
-    "station_distribution_ratio",
-    "probability",
-    "azimuthal_gap",
-    "takeoff_gap",
-    "n_acceptable",
-    "quality",
-)
-
-
 def _comment(s) -> str:
     text = (
         f"HASH quality {s.quality}; probability {s.probability:.2f}; "
@@ -556,7 +533,7 @@ def mechanism_rows(
 ) -> pd.DataFrame:
     """
     New ``focal_mechanisms`` rows (`seis.core.tables.new_rows()`) of
-    ``solutions`` (`SOLUTION_COLUMNS`): nodal plane 1 is the
+    ``solutions``: nodal plane 1 is the
     solution, plane 2 its auxiliary plane, and solution 1 becomes the
     event's preferred mechanism. No plane is the preferred one, as polarities
     cannot tell which is the fault. The principal axes are those of the
@@ -679,7 +656,6 @@ def add_rays(result, inputs: Inputs, out: dict):
 
 __all__ = [
     "OBSERVATION_COLUMNS",
-    "SOLUTION_COLUMNS",
     "Inputs",
     "add_rays",
     "check_sp_ratios",

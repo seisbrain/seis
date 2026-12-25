@@ -119,9 +119,6 @@ def points(ax) -> list:
 #: How each function is called (``f``) with a catalog ``c`` and stations ``s``.
 CALLS = {
     "associate.octo.associate": lambda f, c, s: f(PICKS, s, MODEL),
-    "associate.octo.station_tables": lambda f, c, s: (
-        f(MODEL, s, depth_min=0, depth_max=2e4).depths
-    ),
     "associate.real.associate": lambda f, c, s: f(PICKS, s, MODEL, search_radius=3e4),
     "associate.real.io.read_picks": lambda f, c, s: real_picks(f, s),
     "associate.real.io.write_stations": lambda f, c, s: written(f, s),

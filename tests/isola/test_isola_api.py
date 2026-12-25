@@ -479,8 +479,25 @@ def test_the_depths_of_a_model_count_from_its_top(top):
             MODEL.replace(depth_min=MODEL.to_frame()["depth_min"] + first),
             stream,
             **quick(trial_depths=[8000.0], settings=settings),
-        )[0].focal_mechanisms[0]
+        )
+        .catalog[0]
+        .focal_mechanisms[0]
         for first in (0.0, top)
+    )
+    assert got.moment_tensor.tensor == want.moment_tensor.tensor
+
+
+def test_a_store_without_a_model():
+    from seis import greens
+
+    d = dataset()
+    store = greens.Store(list(d.store), engine="test")
+    kw = quick(trial_depths=[8000.0])
+    want, got = (
+        isola.moment_tensors(catalog(), STATIONS, None, d.stream, store=s, **kw)
+        .catalog[0]
+        .focal_mechanisms[0]
+        for s in (d.store, store)
     )
     assert got.moment_tensor.tensor == want.moment_tensor.tensor
 

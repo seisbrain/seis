@@ -355,6 +355,7 @@ def _moment_tensors(
     model = None
     if velocity_model is not None:  # (as a store has it)
         model = _pairs.model_table(model_for("ISOLA", velocity_model))
+    layers = _from_top(model if store is None else store.velocity_model)
     lookup = StationLookup(stations)
     tables = T.given_tables(catalog)
     refs = _located_origins(tables)
@@ -424,7 +425,6 @@ def _moment_tensors(
                 "negative moment: try its rake + 180)"
             )
             continue
-        layers = _from_top(model if store is None else store.velocity_model)
         short.extend(_before_s(rec, origin, layers))
         # rows now: the records and grids of each event are not kept
         events.append(_event_rows(origin, rec, points, out, opts, mode, layers))
@@ -498,8 +498,7 @@ def _check_ends(store, points: np.ndarray, until: np.ndarray) -> None:
 def _from_top(model) -> pd.DataFrame:
     """The layers with their depths below the model's top, as those of the sources
     are (the top of a whole space is -inf)."""
-    below = model["depth"].iloc[1:] - model["depth"].iloc[0]
-    return model.assign(depth=np.r_[0.0, below])
+    return model.assign(depth=(model["depth"] - model["depth"].min()).fillna(0.0))
 
 
 def _before_s(rec, origin, model) -> list[str]:
@@ -520,6 +519,8 @@ def _before_s(rec, origin, model) -> list[str]:
 def _first_p(rec, source, model) -> float:
     """When the first P wave of ``source`` is at the nearest station (s after its
     time)."""
+    if model.empty:  # (a store may have none)
+        return math.inf
     dist = C.geometry(pd.DataFrame([source]), rec.stations)[0][0]
     top, receiver = rec.stations[["top", "receiver_depth"]].to_numpy()[dist.argmin()]
     depth = max(source.depth + top, receiver)

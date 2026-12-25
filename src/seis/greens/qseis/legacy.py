@@ -46,5 +46,12 @@ def compute(
 ) -> Store:
     """`seis.greens.qseis.compute()` as the original program does it. It takes
     no ``frequency_max``, and ``lead`` is by default as long as the wavelet and
-    at least half as long."""
+    at least half as long. Its ``settings`` have two more, and one is different:
+
+    - ``sw_algorithm``, default 0: Differential transforms, 0 to 4, that speed up
+      the sum over wavenumbers.
+    - ``wavelet_duration``, default None: Length (samples) of the wavelet that limits
+      the band; None: 4.
+    - ``sample_rate``, default None: As there, but None is 10.
+    """
     return _compute(True, **locals())

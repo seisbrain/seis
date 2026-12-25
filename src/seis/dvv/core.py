@@ -19,18 +19,24 @@ from seis.warnings import FitFailedWarning, RiskySettingWarning
 #: The parameters of the bindings that are options of the functions.
 _OPTIONS = ("lag_window", "side", "max_dvv", "window_length", "freqmin", "freqmax")
 
-#: The settings of each method.
-_OF_METHOD = {
-    method: {k: v for k, v in defaults.items() if k not in _OPTIONS}
-    for method, defaults in _dvv.DEFAULTS.items()
-}
-
-SETTINGS = Defaults({k: v for of in _OF_METHOD.values() for k, v in of.items()})
+SETTINGS = Defaults(
+    {
+        k: v
+        for defaults in _dvv.DEFAULTS.values()
+        for k, v in defaults.items()
+        if k not in _OPTIONS
+    }
+)
 """
 The ``settings`` of the four functions and their defaults. Give only those that
-you change; the [guide](../user-guide/dvv.qmd#settings) says what each one does
-and which functions have it.
+you change. Their docstrings say what each one does.
 """
+
+#: The settings of each method.
+_OF_METHOD = {
+    method: SETTINGS.part(k for k in defaults if k not in _OPTIONS)
+    for method, defaults in _dvv.DEFAULTS.items()
+}
 
 STATUS = MappingProxyType(dict(_dvv.STATUS))
 """What the ``status`` of a row means (0: measured)."""
@@ -227,7 +233,11 @@ def stretching(
     max_dvv : float, default 0.1
         The largest change to look for, as a fraction.
     settings : dict, optional
-        The rarely used parameters, only those you change: see `SETTINGS`.
+        The rarely used parameter:
+
+        - ``n_stretch``, default None: Stretches tried from ``-max_dvv`` to
+          ``max_dvv`` before the best one is refined; None: as many as the band and
+          the lags need.
 
     Returns
     -------
@@ -307,7 +317,18 @@ def mwcs(
     max_dvv : float, default 0.1
         Windows whose delay is a larger fraction of their lag are not used.
     settings : dict, optional
-        The rarely used parameters, only those you change: see `SETTINGS`.
+        The rarely used parameters, only those you change:
+
+        - ``window_step``, default None: From one window to the next (s); None: half
+          of ``window_length``.
+        - ``smoothing_half_window``, default 5: The spectra are smoothed over this
+          many frequencies to each side.
+        - ``min_coherence``, default 0.65: Windows of a lower mean coherence are not
+          used.
+        - ``max_delay_error``, default 0.1: Windows whose delay has a larger error
+          (s) are not used.
+        - ``fit_intercept``, default True: Whether all lags may have a delay in
+          common (``intercept``); False: the line goes through zero lag.
 
     Returns
     -------
@@ -375,7 +396,12 @@ def wcc(
     side : str, default "both"
         ``"both"``, ``"causal"`` or ``"acausal"``, as for `stretching()`.
     settings : dict, optional
-        The rarely used parameters, only those you change: see `SETTINGS`.
+        The rarely used parameters, only those you change:
+
+        - ``window_step``, default None: From one window to the next (s); None: half
+          of ``window_length``.
+        - ``fit_intercept``, default True: Whether all lags may have a delay in
+          common (``intercept``); False: the line goes through zero lag.
 
     Returns
     -------
@@ -435,8 +461,14 @@ def dtw(
         The largest change to look for: shifts go up to this fraction of the
         largest lag. At most ``1 / b``, as they can't follow a larger change.
     settings : dict, optional
-        The rarely used parameters, only those you change: see `SETTINGS`. For
-        very noisy waveforms ``{"b": 50}``, with a ``max_dvv`` of 0.02.
+        The rarely used parameters, only those you change. For very noisy waveforms
+        ``{"b": 50}``, with a ``max_dvv`` of 0.02:
+
+        - ``fit_intercept``, default True: Whether all lags may have a delay in
+          common (``intercept``); False: the line goes through zero lag.
+        - ``b``, default 10: The shift changes by one sample at most in this many
+          samples: more is smoother. ``max_dvv`` can't be larger than ``1 / b``, as
+          the shifts can't follow such a change.
 
     Returns
     -------

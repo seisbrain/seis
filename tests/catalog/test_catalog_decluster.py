@@ -283,7 +283,7 @@ def test_options_are_checked_before_the_catalog_is_read():
         catalog.decluster(Unreadable(), method="reasenberg")
     match = "^settings: 'xk' has no effect with method='windows'$"
     with pytest.raises(ValueError, match=match):
-        decluster("windows", Unreadable(), settings={"xk": 0.5})
+        decluster("windows", Unreadable(), settings={"xk": 0.6})
 
 
 def test_the_completeness_magnitude_is_for_links():

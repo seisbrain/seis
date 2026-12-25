@@ -605,17 +605,7 @@ Before you trust a model of `invert_dispersion()`:
 
 ## Settings {#settings}
 
-The parameters of `settings=`, only those you change, such as `settings={"alpha": 100.0}`. A wrong name is an error, and so is one that the function doesn't have. `surface.SETTINGS` has the defaults.
-
-| Setting | Default | Of | Meaning |
-|---|---|---|---|
-| `alpha` | 50 | `measure_dispersion`, `dispersion_energy` | How narrow the filters are: a larger one separates periods better, and waves in time worse. |
-| `min_wavelengths` | 3 | `measure_dispersion` | Periods with a smaller `n_wavelengths` have no velocity. That is the arrival time in periods, in the crust some 10 % more than the distance in wavelengths. |
-| `source_phase` | 0.785398 | `measure_dispersion` | The phase (rad) that the source gives the waves of a correlation: π/4 for noise from everywhere, 0 for one in line with the stations. |
-| `spherical` | False | `dispersion`, `sensitivity`, `invert_dispersion` | Whether the layers are those of a sphere of 6371 km, not of a flat earth. |
-| `max_iterations` | 100 | `invert_dispersion` | Steps of the search for the model before it gives up, with a `PoorFitWarning`. |
-
-: {tbl-colwidths="[18,12,27,43]"}
+The API reference of [`surface.measure_dispersion`](../reference/surface.measure_dispersion.qmd), [`surface.dispersion_energy`](../reference/surface.dispersion_energy.qmd), [`surface.dispersion`](../reference/surface.dispersion.qmd), [`surface.sensitivity`](../reference/surface.sensitivity.qmd) and [`surface.invert_dispersion`](../reference/surface.invert_dispersion.qmd) says what each of their settings does, with its default and unit. Give only those you change, or a copy of `surface.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
 
 ## Coming from Computer Programs in Seismology
 

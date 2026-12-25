@@ -19,10 +19,11 @@ import re
 import textwrap
 from pathlib import Path
 
+import numpy as np
 import pytest
 from shared import Unreadable, documented_objects
 
-from seis.core._params import Defaults, compiled_names
+from seis.core._params import Defaults, check_settings, compiled_names
 from seis.examples import DEFAULT_MODEL as MODEL
 
 #: Every public function: where in ``seis._seis`` its defaults are (None for one
@@ -129,12 +130,6 @@ PROGRAMS = {
     "seis.waveform.reject_windows": (None, {}),
     "seis.waveform.stack": (None, {}),
     "seis.waveform.trim_to": (None, {}),
-}
-
-#: The guides that do not have the name of their package.
-GUIDES = {
-    "seis.locate": "velocity_model",
-    "seis.waveform": "xcorr",
 }
 
 #: What a function reads.
@@ -612,12 +607,83 @@ def test_a_setting_as_a_keyword(path):
             function(**{name: value})
 
 
+def own_settings(path) -> dict:
+    """The settings that a function takes, with their defaults: its error names them."""
+    function, needs = found(path), PROGRAMS[path][1]
+    required = [k for k, p in parameters(function).items() if p.default is p.empty]
+    with pytest.raises(ValueError, match="there are") as error:
+        function(**dict.fromkeys(required, Unreadable()) | needs, settings={"bogus": 1})
+    names = str(error.value).split("there are ")[1].split(", ")
+    defaults = settings_of(path.rpartition(".")[0])
+    return {name: defaults.get(name) for name in names}
+
+
+#: A line of a docstring on a setting: its name, default and what it does.
+SETTING = re.compile(
+    r"^ +- ``(\w+)``, default (.+?): (.+?)(?=\n\n|\n +- ``|\Z)", re.M | re.S
+)
+#: How a docstring writes the defaults that would be hard to read.
+WRITTEN = {"π/4": np.pi / 4, "2 GiB": 2 * 2**30, "4 GiB": 4 * 2**30, "inf": np.inf}
+
+
+def described(function) -> dict:
+    """The default and the text of each setting in the docstring of a function."""
+    text = inspect.getdoc(function).partition("\nsettings : ")[2]
+    text = re.split(r"\n(?=\S)", text)[0]
+    return {
+        name: tuple(" ".join(part.split()) for part in line)
+        for name, *line in SETTING.findall(text)
+    }
+
+
+@pytest.mark.parametrize("path", WITH_SETTINGS)
+def test_the_docstring_has_every_setting(path):
+    """A line for each that the function takes, with its default."""
+    lines = {
+        name: WRITTEN[value] if value in WRITTEN else ast.literal_eval(value)
+        for name, (value, _) in described(found(path)).items()
+    }
+    assert lines == own_settings(path)
+
+
 @pytest.mark.parametrize("package", PACKAGES)
-def test_the_guide_has_every_setting(package):
-    """In its table of settings, with the default."""
-    guides = Path(__file__).parents[2] / "docs" / "user_guide"
-    guide = GUIDES.get(package, package.split(".")[-1])
-    text = (guides / f"{guide}.qmd").read_text(encoding="utf-8")
-    for name, value in settings_of(package).items():
-        shown = f"{value:g}" if isinstance(value, float) else value
-        assert f"\n| `{name}` | {shown} |" in text, name
+def test_a_setting_of_two_functions_has_one_description(package):
+    seen = {}
+    for function, _ in functions(package).values():
+        for name, line in described(function).items():
+            assert seen.setdefault(name, line) == line, name
+
+
+@pytest.mark.parametrize("path", WITH_SETTINGS)
+def test_settings_at_their_defaults_are_no_error(path):
+    """All of the package's, those of its other functions too: the call goes on to
+    read the catalog, as without them."""
+    function, needs = found(path), PROGRAMS[path][1]
+    required = [k for k, p in parameters(function).items() if p.default is p.empty]
+    call = dict.fromkeys(required, Unreadable()) | needs
+    defaults = dict(settings_of(path.rpartition(".")[0]))
+    errors = []
+    for settings in (None, defaults, defaults | dict.fromkeys(defaults)):
+        with pytest.raises(Exception) as error:
+            function(**call, settings=settings)
+        errors.append((type(error.value), str(error.value)))
+    assert errors[1:] == errors[:1] * 2
+
+
+def test_only_a_changed_setting_can_have_no_effect():
+    whole = Defaults({"a": 1.0, "b": (1, 2), "c": None, "other": 5})
+    known = whole.part(["a", "b", "c"])
+
+    def check(**settings):
+        return check_settings(settings, known, ("b", "c"), "grids")
+
+    assert check(**whole) == {"a": 1.0}
+    assert check(a=2, b=[1, 2], c=None) == {"a": 2}
+    assert check(b=np.array([1, 2]), other=None) == {}
+    assert check_settings({"b": [1, 2]}, known) == {"b": [1, 2]}
+    for changed in ({"b": (1, 3)}, {"c": 0}):
+        with pytest.raises(ValueError, match="has no effect with grids"):
+            check(**changed)
+    for wrong in ({"other": 6}, {"bogus": None}):
+        with pytest.raises(ValueError, match=r"there are a, b, c$"):
+            check(**wrong)

@@ -66,22 +66,30 @@ _CITE_FIT = (
 )
 _CITE_LOCAL = ("hutton1987", "bakun1984", "iaspei2013")
 
-#: The settings of `spectra()`, and of `fit_spectra()`.
-_SPECTRA = ("noise_pre_time", "taper_halfwidth", "spectral_smooth_width_decades")
-_FIT = (
-    "geom_spread_model",
-    "geom_spread_n_exponent",
-    "geom_spread_cutoff_distance",
-    "weighting",
-)
-
 _DEFAULTS = {**_src.SPECTRA_DEFAULTS, **_src.FIT_SPECTRA_DEFAULTS}
-SETTINGS = Defaults({name: _DEFAULTS[name] for name in (*_SPECTRA, *_FIT)})
+SETTINGS = Defaults(
+    {
+        name: _DEFAULTS[name]
+        for name in (
+            "noise_pre_time",
+            "taper_halfwidth",
+            "spectral_smooth_width_decades",
+            "geom_spread_model",
+            "geom_spread_n_exponent",
+            "geom_spread_cutoff_distance",
+            "weighting",
+        )
+    }
+)
 """
 The ``settings`` of `spectra()` and `fit_spectra()` and their defaults, under
-SourceSpec's own names, lengths in m and times in s. The
-[guide](../user-guide/source.qmd#settings) says what each one does.
+SourceSpec's own names, lengths in m and times in s. Their docstrings say what
+each one does.
 """
+
+#: The settings of `spectra()`, and of `fit_spectra()`.
+_SPECTRA = SETTINGS.part(k for k in SETTINGS if k in _src.SPECTRA_DEFAULTS)
+_FIT = SETTINGS.part(k for k in SETTINGS if k not in _SPECTRA)
 
 STATUS = MappingProxyType(dict(_src.FIT_STATUS))
 """
@@ -623,8 +631,16 @@ def spectra(
         What the samples are: ``"displacement"`` (m), ``"velocity"`` (m/s) or
         ``"acceleration"`` (m/s²).
     settings : dict, optional
-        ``noise_pre_time``, ``taper_halfwidth`` and
-        ``spectral_smooth_width_decades``: see `SETTINGS`.
+        SourceSpec's other parameters by its own names, only those you change:
+
+        - ``noise_pre_time``, default 6: Start of the noise window (s before the P
+          pick). It is as long as that of the signal and ends no later than the P
+          window starts, so a value below the length of the window plus ``pre``
+          changes nothing. Without a P pick it ends at the origin time.
+        - ``taper_halfwidth``, default 0.05: Part of each window that is tapered at
+          each end.
+        - ``spectral_smooth_width_decades``, default 0.2: Width of the smoothing
+          (decades of frequency); the frequencies are a fifth of it apart.
 
     Returns
     -------
@@ -858,8 +874,16 @@ def fit_spectra(
         k of the source radius k β / fc: 0.3724 for S (Brune, 1970) and 0.38 for
         P (Kaneko & Shearer, 2014) by default.
     settings : dict, optional
-        ``geom_spread_model``, ``geom_spread_n_exponent``,
-        ``geom_spread_cutoff_distance`` and ``weighting``: see `SETTINGS`.
+        SourceSpec's other parameters by its own names, only those you change:
+
+        - ``geom_spread_model``, default "r_power_n": Geometric spreading:
+          ``"r_power_n"`` is the hypocentral distance to the power of n;
+          ``"boatwright"`` is that of Boatwright and others (2002).
+        - ``geom_spread_n_exponent``, default 1: n of ``"r_power_n"``.
+        - ``geom_spread_cutoff_distance``, default 50000: Distance (m) up to which
+          ``"boatwright"`` is that of body waves.
+        - ``weighting``, default "noise": ``"noise"`` takes the weights of the
+          spectra, ``"no_weight"`` the same for all frequencies.
 
     Returns
     -------
@@ -887,7 +911,8 @@ def fit_spectra(
 
     More in the [guide](../user-guide/source.qmd#quality-control).
     """
-    spreading = (settings or {}).get("geom_spread_model", SETTINGS["geom_spread_model"])
+    settings = check_settings(settings, _FIT)
+    spreading = settings.get("geom_spread_model", SETTINGS["geom_spread_model"])
     other = "n_exponent" if spreading == "boatwright" else "cutoff_distance"
     given = f"geom_spread_model={spreading!r}"
     fc = None

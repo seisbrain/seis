@@ -110,10 +110,6 @@ pub struct Resolved {
     pub max_depth: f64,
     /// Grid nodes in latitude, longitude and depth.
     pub grid_shape: (usize, usize, usize),
-    /// Candidate events of the search (before any selection).
-    pub n_candidates: usize,
-    /// Events after the time selection (before the pick selection).
-    pub n_selected: usize,
 }
 
 /// One pick of an event.
@@ -137,8 +133,6 @@ pub struct EventPick {
     pub residual: f64,
     /// Epicentral distance from the refined epicentre (degrees).
     pub distance: f64,
-    /// Azimuth from the station to the refined epicentre (degrees).
-    pub backazimuth: f64,
 }
 
 /// An event: REAL's grid origin (`catalog_sel.txt`) and its refined
@@ -589,10 +583,8 @@ pub fn associate(
             (ndep - 1) as f64 * dh
         },
         grid_shape: (shape[0], shape[1], shape[2]),
-        n_candidates: 0,
-        n_selected: 0,
     };
-    let mut ctx = Ctx {
+    let ctx = Ctx {
         legacy,
         model,
         config: &config,
@@ -610,10 +602,7 @@ pub fn associate(
     if gcarc0.is_nan() || gcarc0 <= 0.0 || shape.contains(&0) {
         return empty(ctx.r);
     }
-    let candidates = search::search(&ctx);
-    ctx.r.n_candidates = candidates.len();
-    let selected = select::reselect_final(&ctx, candidates);
-    ctx.r.n_selected = selected.len();
+    let selected = select::reselect_final(&ctx, search::search(&ctx));
     let events = select::collect(&ctx, &selected, stations);
     let events = anneal::relocate(&ctx, events);
     Ok(Association {

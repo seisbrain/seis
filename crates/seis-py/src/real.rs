@@ -310,7 +310,6 @@ fn event_columns(out: &seis_real::Association, native: bool) -> Vec<(&'static st
         ("pick_grid_backazimuth", pf(&|p| p.grid_backazimuth)),
         ("pick_residual", pf(&|p| p.residual)),
         ("pick_distance", pf(&|p| arc(p.distance))),
-        ("pick_backazimuth", pf(&|p| p.backazimuth)),
     ]
 }
 
@@ -333,8 +332,8 @@ fn event_columns(out: &seis_real::Association, native: bool) -> Vec<(&'static st
 /// per pick (grouped by event) ``pick_event``, ``pick_row``,
 /// ``pick_station``, ``pick_phase``, ``pick_time``, ``pick_weight``,
 /// ``pick_grid_residual``, ``pick_grid_backazimuth``, ``pick_residual``,
-/// ``pick_distance`` (m of arc; degrees with ``_native``) and ``pick_backazimuth``; and ``resolved``,
-/// a dict of the settings used.
+/// ``pick_distance`` (m of arc; degrees with ``_native``); and ``resolved``, a dict of
+/// some of the settings used.
 #[pyfunction]
 #[pyo3(signature = (
     station_latitude, station_longitude, station_elevation, pick_time, pick_station,
@@ -426,26 +425,14 @@ fn associate<'py>(
     let arc = |v: f64| if _native { v } else { arc_m(v) };
     let resolved = PyDict::new(py);
     for (name, v) in [
-        ("search_radius", arc(r.search_radius)),
-        ("horizontal_spacing", arc(r.grid_spacing)),
-        ("longitude_spacing", r.longitude_spacing),
-        ("latitude_center", r.latitude_center),
         ("max_station_distance", arc(r.association_cutoff_distance)),
         ("vp0", to_m(r.vp0)),
         ("vs0", to_m(r.vs0)),
-        ("surface_p_velocity", to_m(r.surface_p_velocity)),
-        ("surface_s_velocity", to_m(r.surface_s_velocity)),
-        ("p_window", r.p_window),
-        ("s_window", r.s_window),
-        ("min_interevent_time", r.min_interevent_time),
-        ("max_nearest_distance", to_m(r.max_nearest_distance)),
         ("max_depth", to_m(r.max_depth)),
     ] {
         resolved.set_item(name, v)?;
     }
     resolved.set_item("grid_shape", r.grid_shape)?;
-    resolved.set_item("n_candidates", r.n_candidates)?;
-    resolved.set_item("n_selected", r.n_selected)?;
     let dict = cols.into_dict();
     dict.set_item("resolved", resolved)?;
     addr.attach(&dict)?;

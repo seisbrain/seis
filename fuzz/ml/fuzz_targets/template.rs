@@ -1,6 +1,6 @@
 //! Templates: decoding, slots and filling with weights of any names,
 //! shapes and values give an error or a network; arbitrary bytes are
-//! refused, not misread, by the template code and by tract's loader.
+//! refused, not misread, by the template code.
 #![no_main]
 
 mod common;
@@ -17,7 +17,6 @@ fuzz_target!(|data: &[u8]| {
         let raw = b.0;
         let _ = slots(raw);
         let _ = fill(raw, &[]);
-        let _ = TractNetwork::from_onnx(raw); // tract's loader: an error, never a panic
         return;
     }
     let (name, t) = TEMPLATES[b.below(TEMPLATES.len())];

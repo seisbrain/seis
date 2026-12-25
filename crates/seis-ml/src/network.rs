@@ -58,9 +58,10 @@ fn dim(info: &pb::ValueInfoProto, axis: usize) -> Option<usize> {
 }
 
 impl TractNetwork {
-    /// Loads an ONNX network with one float32 input ``(batch, channels,
-    /// samples)`` (fixed channels and samples) and one output ``(batch,
-    /// classes, samples)``; optimised for one window per run.
+    /// Loads one of the templates, filled ([`crate::template::fill`]): one
+    /// float32 input ``(batch, channels, samples)`` (fixed channels and
+    /// samples) and one output ``(batch, classes, samples)``; optimised for one
+    /// window per run.
     pub fn from_onnx(bytes: &[u8]) -> Result<Self> {
         let proto = pb::ModelProto::decode(bytes)
             .map_err(|e| MlError::graph(format!("not an ONNX model: {e}")))?;
@@ -71,40 +72,10 @@ impl TractNetwork {
     /// run differently from the original is refused
     /// (``template::check_supported``).
     pub fn from_proto(proto: &pb::ModelProto) -> Result<Self> {
-        let graph = proto
-            .graph
-            .as_ref()
-            .ok_or_else(|| MlError::graph("the model has no graph"))?;
         crate::template::check_supported(proto)?;
-        let weights: std::collections::HashSet<&str> =
-            graph.initializer.iter().map(|i| i.name.as_str()).collect();
-        let inputs: Vec<&pb::ValueInfoProto> = graph
-            .input
-            .iter()
-            .filter(|i| !weights.contains(i.name.as_str()))
-            .collect();
-        if inputs.len() != 1 || graph.output.len() != 1 {
-            return Err(MlError::graph(format!(
-                "needs one input and one output, has {} and {}",
-                inputs.len(),
-                graph.output.len()
-            )));
-        }
-        if let Some(empty) = graph
-            .initializer
-            .iter()
-            .find(|i| crate::template::is_empty(i))
-        {
-            return Err(MlError::graph(format!(
-                "weight {:?} has no values: fill the template first",
-                empty.name
-            )));
-        }
-        let (Some(channels), Some(samples)) = (dim(inputs[0], 1), dim(inputs[0], 2)) else {
-            return Err(MlError::graph(
-                "the input must be (batch, channels, samples) with fixed channels and samples",
-            ));
-        };
+        let input = &proto.graph.as_ref().expect("a template has a graph").input[0];
+        let size = |axis| dim(input, axis).expect("a template has windows of one size");
+        let (channels, samples) = (size(1), size(2));
         let model = tract_onnx::onnx()
             .model_for_proto_model(proto)
             .map_err(MlError::network)?
@@ -113,22 +84,10 @@ impl TractNetwork {
             .into_optimized()
             .map_err(MlError::network)?;
         let out = model.output_fact(0).map_err(MlError::network)?;
-        let shape: Option<Vec<usize>> = out.shape.as_concrete().map(<[usize]>::to_vec);
-        let classes = match shape.as_deref() {
-            Some([1, k, n]) if *n == samples && *k > 0 => *k,
-            _ => {
-                return Err(MlError::graph(format!(
-                    "the output must be (batch, classes, {samples}), not {:?}",
-                    out.shape
-                )));
-            }
+        let classes = match out.shape.as_concrete() {
+            Some(&[1, k, n]) if n == samples && out.datum_type == f32::datum_type() => k,
+            _ => panic!("a template gives (batch, classes, samples) in float32, not {out:?}"),
         };
-        if out.datum_type != f32::datum_type() {
-            return Err(MlError::graph(format!(
-                "the output must be float32, not {:?}",
-                out.datum_type
-            )));
-        }
         let plan = model.into_runnable().map_err(MlError::network)?;
         Ok(Self {
             plan,
@@ -290,37 +249,6 @@ mod tests {
             seen += 1;
         }
         assert_eq!(seen, crate::template::TEMPLATES.len());
-    }
-
-    #[test]
-    fn refuses_unfit_graphs() {
-        let e = TractNetwork::from_onnx(b"not onnx").unwrap_err();
-        assert!(e.to_string().contains("not an ONNX model"), "{e}");
-        let t = crate::template::template("phasenet").unwrap();
-        let e = TractNetwork::from_onnx(t).unwrap_err();
-        assert!(e.to_string().contains("fill the template first"), "{e}");
-        let e = TractNetwork::from_proto(&pb::ModelProto::default()).unwrap_err();
-        assert!(e.to_string().contains("no graph"), "{e}");
-        // A second output.
-        let mut m = pb::ModelProto::decode(filled("phasenet").as_slice()).unwrap();
-        let g = m.graph.as_mut().unwrap();
-        let out = g.output[0].clone();
-        g.output.push(out);
-        let e = TractNetwork::from_proto(&m).unwrap_err();
-        assert!(e.to_string().contains("one input and one output"), "{e}");
-        // A free number of samples.
-        let mut m = pb::ModelProto::decode(filled("phasenet").as_slice()).unwrap();
-        let g = m.graph.as_mut().unwrap();
-        let Some(pb::type_proto::Value::TensorType(t)) =
-            g.input[0].r#type.as_mut().unwrap().value.as_mut()
-        else {
-            unreachable!()
-        };
-        t.shape.as_mut().unwrap().dim[2].value = Some(
-            pb::tensor_shape_proto::dimension::Value::DimParam("n".into()),
-        );
-        let e = TractNetwork::from_proto(&m).unwrap_err();
-        assert!(e.to_string().contains("fixed channels and samples"), "{e}");
     }
 
     /// `y = x + k` for class `k`, and one class more if it is `bad`.

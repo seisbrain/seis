@@ -50,7 +50,7 @@ pub fn template(name: &str) -> Result<&'static [u8]> {
 }
 
 /// Whether an initializer has no values (a weight slot of a template).
-pub(crate) fn is_empty(t: &pb::TensorProto) -> bool {
+fn is_empty(t: &pb::TensorProto) -> bool {
     t.raw_data.is_empty()
         && t.float_data.is_empty()
         && t.int32_data.is_empty()

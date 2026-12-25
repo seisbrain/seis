@@ -27,7 +27,8 @@ LISTS = ("functions", "crates", "papers", "selftest", "oracle_tests", "benchmark
 
 # What the places written by hand hold besides the programs.
 CRATES = {f"seis-{n}" for n in ("check", "core", "eikonal", "py", "testsupport", "xml")}
-GUIDES = {"basics", "check_picks", "citations", "installation", "workflow"}
+GUIDES = {"basics", "check_picks", "citations", "earth_models", "installation"}
+GUIDES |= {"workflow"}
 ABOUT = {"00-seis", "conventions", "shared_methods"}
 #: The tasks whose programs the tutorial's "Which program?" helps to choose.
 CHOICES = {"Picking", "Association", "Location", "Source"}

@@ -39,7 +39,7 @@ import seis.io as sio
 relocated = grow.relocate(
     "events.xml",  # QuakeML, NORDIC, ...
     "stations.xml",  # StationXML, or CSV
-    sio.read_velocity_model("model.csv"),  # depth, vp, vs of each layer
+    sio.read_velocity_model("model.csv"),  # depth_min, vp, vs of each layer
     differential_times=sio.read_differential_times("dt.csv"),  # the columns below
 ).catalog  # fill_cc=1.0 if they have no cc
 sio.write_events(relocated, "relocated.xml")

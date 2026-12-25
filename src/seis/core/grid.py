@@ -20,8 +20,8 @@ location PDFs) is a patch that follows one convention, checked by
   origin, spacing and shape.
 - **Values** are float32 or float64, used without a copy; any strides are
   accepted. They are SI, named by the attr ``data_units``
-  (``TIME`` s; ``VELOCITY`` and ``VELOCITY_METERS`` m/s, the 3D velocity
-  models of `seis.core.velocity`; ``SLOWNESS`` s/m; ``DEPTH`` and
+  (``TIME`` s; ``VELOCITY`` and ``VELOCITY_METERS`` m/s, the patches of a
+  `seis.GridModel`; ``SLOWNESS`` s/m; ``DEPTH`` and
   ``LENGTH`` m), whatever the file holds: the grid types whose NonLinLoc
   files are in km (``VELOCITY``, ``SLOWNESS``, ``VEL2``, ``SLOW2``,
   ``DEPTH``, ``LENGTH``) are converted as they are read, a copy in the

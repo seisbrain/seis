@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -167,6 +168,29 @@ def test_it_runs_or_says_why_not(program):
 def test_the_sentences(program, model, message):
     with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
         earth.model_for(program, model)
+
+
+def test_the_table_of_the_guide():
+    """It has a row for each program, with what `PROGRAMS` says in words."""
+    guide = Path(__file__).parents[2] / "docs" / "user_guide" / "earth_models.qmd"
+    table = guide.read_text(encoding="utf-8").split("| Program | Geometry |")[1]
+    words = {
+        "layers": LayeredModel,
+        "gradients": GradientModel,
+        "section": SectionModel,
+        "grid": GridModel,
+    }
+    found = {}
+    for row in table.split("\n\n")[0].splitlines()[2:]:
+        names, geometry, needs, fluid = row.split("|")[1:-1]
+        kinds = tuple(words[w] for w in re.findall("|".join(words), geometry))
+        needs = needs.split(";")[0]
+        numbers = tuple(re.findall(r"`(\w+)`", needs))
+        # (a program without a name of its own has that of its module or function)
+        names = re.sub(r".*\(`(.*?)`\).*", r"\1", names)
+        for name in re.findall(r"[\w.]+", names):
+            found[name] = kinds, numbers, fluid.strip(), "ratio" in needs
+    assert found == {name: takes[:4] for name, takes in earth.PROGRAMS.items()}
 
 
 def test_a_ratio_gives_the_s_velocities():

@@ -298,10 +298,7 @@ class LayeredModel(_Table):
         """
         axes = _axes(x=x, y=y, depth=depth)
         z, shape = axes["depth"], tuple(axis.size for axis in axes.values())
-        steps = np.full(z.size, z.step)
-        steps[0] = z.min() + z.step / 2
-        # (added up as Vel2Grid steps its depth, for its values bit for bit)
-        column = self.at(depth=np.add.accumulate(steps))
+        column = self.at(depth=z.values + z.step / 2)
         numbers = {
             n: np.ascontiguousarray(np.broadcast_to(v, shape))
             for n, v in column.items()
@@ -930,10 +927,10 @@ _FLUID = {
 class _Takes(NamedTuple):
     """
     What a program can take: the kinds of models, the numbers it needs beside ``vp``,
-    and whether there may be a fluid (`_FLUID`). ``ratio``: it has the option
-    ``vp_vs_ratio``. ``shallow``: all layers may lie within 100 m of sea level, which in
-    a program of earthquakes were meant in km, probably (REAL's go on to TauP, which
-    says so). ``grid``: what to do with a grid instead.
+    and whether there may be a fluid (`_FLUID`). ``ratio``: its option ``vp_vs_ratio``
+    can stand for ``vs``. ``shallow``: all layers may lie within 100 m of sea level,
+    which in a program of earthquakes were meant in km, probably (REAL's go on to TauP,
+    which says so). ``grid``: what to do with a grid instead.
     """
 
     kinds: tuple[type, ...]
@@ -964,7 +961,7 @@ PROGRAMS = {
     "HASH": _Takes(
         _DEPTH, (), "yes", grid=f"{_LOCATE} and give HASH its catalog, without a model"
     ),
-    # (it locates with P alone where there is no vs)
+    # (S picks need vs or a ratio: `locate()` says so)
     "NonLinLoc": _Takes((*_DEPTH, GridModel), (), "no"),
     "TauP": _Takes(_DEPTH, ("vs",), "not on top"),
     "first_arrival": _Takes(_LAYERS, ("vs",), "no"),

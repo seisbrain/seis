@@ -18,6 +18,7 @@ from seis._seis import nonlinloc as _nll
 from shared import assert_mapped, assert_same_grids, by_station, load
 
 from seis import GridModel, examples
+from seis.core import to_catalog, to_tables
 from seis.core.grid import geometry, projection_of
 from seis.locate import nonlinloc as nll
 from seis.locate.nonlinloc import core
@@ -350,14 +351,13 @@ def test_stations_outside_the_model(ex):
 
 
 def test_a_p_only_model(ex):
-    """With ``vp`` alone, S picks have no grid and are dropped."""
-    with pytest.warns(PickSkippedWarning, match="no_grid"):
-        out, arrays = with_arrays(
-            nll.locate,
-            fresh().catalog,
-            ex.inventory,
-            velocity_model=ex.model.replace(vs=None),
-        )
+    """``vp`` alone is enough for P picks, but S picks are an error."""
+    catalog, p_only = to_tables(fresh().catalog), ex.model.replace(vs=None)
+    with pytest.raises(ValueError, match=r"^S picks need vs, .* or give vp_vs_ratio$"):
+        nll.locate(catalog, ex.inventory, p_only)
+    p_picks = catalog.picks.query("phase_hint == 'P'")
+    catalog = to_catalog(catalog.replace(picks=p_picks))
+    out, arrays = with_arrays(nll.locate, catalog, ex.inventory, p_only)
     # 16 stations, P picks alone
     assert (arrays["status"] == 0).all() and arrays["used_phase_count"].max() == 16
     epi, depth, _, _ = errors(out, ex.truth, projection_of(ex.model.patches["vp"]))
@@ -452,8 +452,8 @@ def test_model_checks(ex):
         )
 
 
-def test_grids_without_a_projection():
-    """The identity takes the degrees as NonLinLoc's km (``TRANS NONE``)."""
+def test_grids_need_a_map_projection():
+    """NonLinLoc's ``TRANS NONE`` would take the degrees as its km."""
     sta = pd.DataFrame(
         dict(
             network="XX",
@@ -463,10 +463,8 @@ def test_grids_without_a_projection():
             elevation=[0.0],
         )
     )
-    grids = nll.travel_time_grids(
-        sta, MODEL, settings={"projection": "NONE"}, margin=2000.0, depth_max=3000.0
-    )
-    assert grids[0].attrs["source"][:2] == (1000.0, 2000.0)
+    with pytest.raises(ValueError, match="need a map projection, not NONE"):
+        nll.travel_time_grids(sta, MODEL, settings={"projection": "NONE"})
 
 
 def test_the_phase_of_a_grid_selects_picks():

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 import pytest
 from real_helpers import constant_table, picks, stations, write_table
 
@@ -86,6 +87,26 @@ class TestPicks:
         assert (np.abs(a["time"] - b["time"]) < pd.Timedelta("1us")).all()
         np.testing.assert_allclose(np.sort(a["probability"]), np.sort(b["probability"]))
         assert (back["amplitude"] == 0).all() and (back["location"] == "").all()
+
+    @pytest.mark.parametrize("dtype", ["float64", "Float64", "double[pyarrow]"])
+    def test_missing_weights_and_amplitudes(self, files, tmp_path, dtype):
+        """A missing value is written as its default, as `associate` takes it."""
+        _, st, pick_table, _ = files
+        missing = np.array([np.nan])
+        if dtype == "double[pyarrow]":  # NaN, not null: as Parquet files hold it
+            missing = pd.arrays.ArrowExtensionArray(pa.array(missing))
+        mixed = pick_table[:3].assign(
+            probability=pd.Series([0.9, None, 0.5], dtype=dtype),
+            amplitude=pd.Series([None, 2.0, 3.0], dtype=dtype),
+        )
+        last = pick_table[3:4].assign(probability=missing, amplitude=missing)
+        for n, table in enumerate((mixed, last)):
+            rio.write_picks(table, tmp_path / str(n), date=DATE)
+        back = rio.read_picks(tmp_path / "0", st, date=DATE)
+        assert sorted(back["probability"]) == [0.5, 0.9, 1.0]
+        assert sorted(back["amplitude"]) == [0.0, 2.0, 3.0]
+        back = rio.read_picks(tmp_path / "1", st, date=DATE)
+        assert (back["probability"][0], back["amplitude"][0]) == (1.0, 0.0)
 
     def test_no_files(self, files, tmp_path):
         _, st, _, _ = files

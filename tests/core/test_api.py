@@ -190,7 +190,7 @@ INPUTS = {
     "time_min": "the first time",
     "trials": "the table of seis.source.isola.moment_tensors()",
     "velocities": "a list of those of the waves (m/s)",
-    "velocity_model": "a table or a file",
+    "velocity_model": "a model, a table or a file",
     "waveforms": "anything seis.spool() reads",
     "windows": "patches of equal length",
     "x": "distance along a section (m)",

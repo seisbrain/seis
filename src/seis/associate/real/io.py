@@ -25,7 +25,7 @@ import pandas as pd
 
 from seis._seis import real as _real
 from seis.associate._picks import station_places
-from seis.core._checks import code_text
+from seis.core._checks import code_text, floats
 from seis.core._schema import EventsAndPicks
 from seis.core.select import check_picks, phase_kind, rejected
 from seis.core.stations import (
@@ -211,6 +211,14 @@ def read_picks(directory, stations: StationsLike, *, date) -> pd.DataFrame:
     return out
 
 
+def _or_default(picks: pd.DataFrame, name: str, default: float) -> np.ndarray:
+    """The column ``name``, ``default`` where a pick has none."""
+    if name not in picks.columns:
+        return np.full(len(picks), default)
+    values = floats(picks[name], f"picks.{name}")
+    return np.where(np.isnan(values), default, values)
+
+
 def write_picks(picks: pd.DataFrame, directory, *, date) -> None:
     """
     Write a pick table as REAL's pick files.
@@ -219,8 +227,8 @@ def write_picks(picks: pd.DataFrame, directory, *, date) -> None:
     ----------
     picks : pandas.DataFrame
         Columns network, station, phase_hint and time, and optionally
-        probability (written as REAL's pick weight; default 1) and
-        amplitude (default 0). P and S first arrivals are written
+        probability (written as REAL's pick weight; 1 where missing) and
+        amplitude (0 where missing). P and S first arrivals are written
         (`seis.core.select.phase_kind()`); other picks are left out, and
         rejected ones (``evaluation_status``).
     directory : str or os.PathLike
@@ -243,16 +251,14 @@ def write_picks(picks: pd.DataFrame, directory, *, date) -> None:
     day = _day(date)
     kind = phase_kind(picks["phase_hint"])
     seconds = (to_datetime64(picks["time"]) - day) / np.timedelta64(1, "s")
-    weight = picks["probability"] if "probability" in picks.columns else 1.0
-    amp = picks["amplitude"] if "amplitude" in picks.columns else 0.0
     rows = pd.DataFrame(
         {
             "net": code_text(picks["network"], "picks.network").to_numpy(),
             "sta": code_text(picks["station"], "picks.station").to_numpy(),
             "kind": kind,
             "t": np.asarray(seconds, dtype=float),
-            "w": np.broadcast_to(np.asarray(weight, dtype=float), len(picks)),
-            "a": np.broadcast_to(np.asarray(amp, dtype=float), len(picks)),
+            "w": _or_default(picks, "probability", 1.0),
+            "a": _or_default(picks, "amplitude", 0.0),
         }
     )
     rows = rows[(rows["kind"] != "") & np.isfinite(rows["t"]) & ~rejected(picks)]

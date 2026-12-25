@@ -43,11 +43,11 @@ CASES = {
 NOISE = 0.5
 
 # The layered model (m, m/s). Everything else here is in PyOcto's km.
-MODEL = {
-    "depth": [0.0, 10e3, 20e3, 35e3, 70e3],
-    "vp": [5.8e3, 6.2e3, 6.6e3, 8.0e3, 8.2e3],
-    "vs": [3.4e3, 3.6e3, 3.8e3, 4.5e3, 4.6e3],
-}
+MODEL = LayeredModel(
+    depth_min=[0.0, 10e3, 20e3, 35e3, 70e3],
+    vp=[5.8e3, 6.2e3, 6.6e3, 8.0e3, 8.2e3],
+    vs=[3.4e3, 3.6e3, 3.8e3, 4.5e3, 4.6e3],
+)
 KM = 1000.0
 # Ranges of latitude and longitude, stations along each, range of depths (km).
 NETWORK = ((-22.0, -20.0), (-70.0, -68.0), (10, 10), (0.0, 30.0))
@@ -65,8 +65,7 @@ MODEL_1D = dict(tolerance=1.5, cutoff=100.0)
 
 def make_table(delta=1.0, xdist=1200.0, zdist=300.0):
     """The travel-time table of `MODEL`; the arguments in km."""
-    model = LayeredModel(depth_min=MODEL["depth"], vp=MODEL["vp"], vs=MODEL["vs"])
-    return eikonal_table(model, delta * KM, xdist * KM, zdist * KM)
+    return eikonal_table(MODEL, delta * KM, xdist * KM, zdist * KM)
 
 
 def generate(n_events: int, noise_factor: float, seed: int, table):

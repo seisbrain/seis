@@ -244,7 +244,6 @@ def moment_tensors(
     import numpy as np
     import pandas as pd
 
-    import seis
     import seis.source.isola as isola
     from seis import core, source, synthetic
 

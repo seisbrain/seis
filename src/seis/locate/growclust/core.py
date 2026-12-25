@@ -310,7 +310,8 @@ def _relocate_3d(arrays: dict, sites: pd.DataFrame, grids, params: dict):
     projections = {G.projection_of(g) for g in grids}
     if len(projections) != 1 or None in projections:
         raise ValueError("grids: give at least one, all with the same projection")
-    used, index = _station_grids(grids, sites)
+    projection = projections.pop()
+    used, index = _station_grids(grids, sites, projection)
     without = (index < 0).all(axis=0)[arrays["station"]]
     if len(without) and without.all():
         label = G.station_label(*sites.loc[0, ["network", "station", "location"]])
@@ -342,7 +343,7 @@ def _relocate_3d(arrays: dict, sites: pd.DataFrame, grids, params: dict):
         specs.append((values, kind, tuple(origin), tuple(spacing)))
     out = _growclust.relocate_3d(
         **arrays,
-        projection=projections.pop(),
+        projection=projection,
         grids=specs,
         p_grid=index[PHASE_CODES["P"]],
         s_grid=index[PHASE_CODES["S"]],
@@ -351,12 +352,12 @@ def _relocate_3d(arrays: dict, sites: pd.DataFrame, grids, params: dict):
     return out, min(g.get_coord("depth").min() for g in grids)
 
 
-def _station_grids(grids: list, sites: pd.DataFrame):
+def _station_grids(grids: list, sites: pd.DataFrame, projection):
     """
     The travel-time grids of the stations ``sites``, and the position among
     them of each station's (columns) P and S grid (rows), -1 for none. A
     station takes the grids of its network and station: of the one location
-    there is, or else of its first channel's.
+    there is, or else of its first channel's. They must be of its place.
     """
     by_station: dict[tuple[str, str], dict[str, dict]] = {}
     for grid in grids:
@@ -374,12 +375,20 @@ def _station_grids(grids: list, sites: pd.DataFrame):
         phases[phase] = grid
     used = []
     index = np.full((len(PHASE_CODES), len(sites)), -1, dtype=np.int64)
+    x, y = projection.to_xy(*sites[["latitude", "longitude"]].to_numpy(np.float64).T)
+    places = np.column_stack([x, y, -receiver_elevation(sites)])
     codes = zip(sites["network"], sites["station"], sites["location"], strict=True)
     for k, (network, station, location) in enumerate(codes):
         locations = by_station.get((network, station), {})
         if len(locations) == 1:
             (location,) = locations
         for phase, grid in locations.get(location, {}).items():
+            off = np.linalg.norm(places[k] - grid.attrs["source"])
+            if off > 1.0:
+                raise ValueError(
+                    f"grids: those of station {station} are of a place {off:.0f} m "
+                    "from it: compute them again, for its first channel alone"
+                )
             index[PHASE_CODES[phase], k] = len(used)
             used.append(grid)
     return used, index

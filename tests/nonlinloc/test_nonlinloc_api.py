@@ -1446,6 +1446,17 @@ def test_locate_with_vp_vs_ratio_computes_p_grids_only(synthetic):
     assert set(seen["grid_phase"]) == {"P"}
 
 
+def test_a_station_below_the_search(synthetic):
+    """The travel times reach down to it."""
+    ds = synthetic
+    stations = channel_table(ds.inventory)
+    stations.loc[stations["station"] == "S000", "elevation"] = -42000.0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", PickSkippedWarning)
+        _, res = with_arrays(nll.locate, ds.catalog[:1], stations, ds.model)
+    assert res["used_phase_count"].tolist() == [32]
+
+
 def test_a_model_without_s_velocities_takes_a_ratio(synthetic, tmp_path):
     """A table or a file with P velocities alone locates as with S velocities by
     the same ratio."""
@@ -1463,13 +1474,8 @@ def test_a_model_without_s_velocities_takes_a_ratio(synthetic, tmp_path):
         a, b = got[0].preferred_origin(), want[0].preferred_origin()
         assert str(a.method_id).endswith("nonlinloc") and a is not b
         assert (a.time, a.latitude, a.depth) == (b.time, b.latitude, b.depth)
-        # and without it by its P picks alone
-        with pytest.warns(PickSkippedWarning, match=r"16 pick\(s\) not used.*no_grid"):
-            out, arrays = with_arrays(
-                nll.locate, ds.catalog[:1], ds.inventory, model, grid_spacing=1000.0
-            )
-        assert arrays["used_phase_count"].tolist() == [16]
-        assert {a.phase for a in out[0].preferred_origin().arrivals} == {"P"}
+        with pytest.raises(ValueError, match=r"^S picks need vs, .*vp_vs_ratio$"):
+            nll.locate(ds.catalog[:1], ds.inventory, model)
 
 
 @pytest.mark.parametrize("suffix", ["csv", "parquet"])
@@ -1593,18 +1599,29 @@ def _time_at(grid, distance: float, depth: float) -> float:
     return float(np.interp(depth, z, column))
 
 
-@pytest.mark.parametrize("moho, options", [(25e3, {"depth_max": 15e3}), (45e3, {})])
-def test_the_bottom_of_the_search_does_not_cut_the_rays(moho, options):
+@pytest.mark.parametrize(
+    "moho, scale, down, options, within",
+    [
+        (25e3, 1.0, 0.0, {"depth_max": 15e3}, 200.0),
+        (45e3, 1.0, 0.0, {}, 200.0),
+        # stations in a mine that is deeper than they are far apart
+        (100.0, 0.004, 3e3, {"depth_max": 3060.0, "margin": 100.0}, 15.0),
+    ],
+)
+def test_the_bottom_of_the_search_does_not_cut_the_rays(
+    moho, scale, down, options, within
+):
     """An event above a refractor that is below the search: the first arrivals at the
     far stations run along it."""
     v = {"P": (6000.0, 8000.0), "S": (3464.0, 4619.0)}
-    model = LayeredModel(depth_min=[0.0, moho], vp=v["P"], vs=v["S"])
-    x = np.r_[np.tile([6 * moho, 8 * moho], 5), 12e3, 15e3]
+    model = LayeredModel(depth_min=[0.0, down + moho], vp=v["P"], vs=v["S"])
+    x = np.r_[np.tile([6 * moho, 8 * moho], 5), 12e3 * scale, 15e3 * scale]
     az = np.radians(np.r_[np.arange(0, 360, 36), 45, 180])
     lat, lon = PROJECTION.to_latlon(x * np.sin(az), x * np.cos(az))
     codes = {"network": "XX", "station": [f"S{i:02d}" for i in range(len(x))]}
-    stations = pd.DataFrame(codes | {"latitude": lat, "longitude": lon, "elevation": 0})
-    source, start, picks = 8000.0, pd.Timestamp("2024-01-01"), []
+    places = {"latitude": lat, "longitude": lon, "elevation": -down}
+    stations = pd.DataFrame(codes | places)
+    source, start, picks = 8000.0 * scale, pd.Timestamp("2024-01-01"), []
     for phase, (upper, lower) in v.items():
         slowness = np.sqrt(upper**-2 - lower**-2)
         head = x / lower + (2 * moho - source) * slowness
@@ -1616,5 +1633,5 @@ def test_the_bottom_of_the_search_does_not_cut_the_rays(moho, options):
         )
     found = nll.locate(pd.concat(picks), stations, model, **options)
     origin = found.catalog.origins.query("preferred").iloc[0]
-    assert abs(origin["depth"] - source) < 200.0
-    assert origin["standard_error"] < 0.1
+    assert abs(origin["depth"] - down - source) < within
+    assert origin["standard_error"] < max(0.1 * scale, 0.002)

@@ -231,11 +231,13 @@ def test_concat():
     with pytest.raises(ValueError, match="models"):
         synthetic.concat([a, other])
     x = _store(_block(lead=a.index["lead"].iloc[0]), velocity_model=a.velocity_model)
-    mixed = synthetic.concat([a, x])
-    assert mixed.manifest["engine"] == "wholespace+test"
+    y = synthetic.Store(x, velocity_model=x.velocity_model, engine="other")
+    assert synthetic.concat([x, y]).manifest["engine"] == "test+other"
+    with pytest.raises(ValueError, match="a whole space has no free surface"):
+        synthetic.concat([a, x])
     # Stores of different leads would misalign arrivals between them.
     with pytest.raises(ValueError, match=r"different leads .* lead=0\.04\)"):
-        synthetic.concat([a, _store(_block(), velocity_model=a.velocity_model)])
+        synthetic.concat([x, _store(_block(), velocity_model=a.velocity_model)])
     with pytest.raises(ValueError, match="at least one"):
         synthetic.concat([])
     with pytest.raises(TypeError, match="Stores"):
@@ -244,22 +246,14 @@ def test_concat():
 
 def test_concat_of_engine_versions():
     """Versions of one engine may sample differently, so they do not mix."""
-    a = small_store(distances=[0.0, 1000.0])
 
-    def of_version(version, engine="wholespace"):
-        block = _block(lead=a.index["lead"].iloc[0])
-        return synthetic.Store(
-            [block],
-            velocity_model=a.velocity_model,
-            engine=engine,
-            engine_version=version,
-        )
+    def of_version(version, engine="test"):
+        return synthetic.Store([_block()], engine=engine, engine_version=version)
 
+    new = of_version("2")
     for old in ("", "1"):
-        with pytest.raises(
-            ValueError, match=f"versions of wholespace .*'2' and '{old}'"
-        ):
-            synthetic.concat([a, of_version(old)])
-    assert len(synthetic.concat([a, of_version("2")])) == 2
+        with pytest.raises(ValueError, match=f"versions of test .*'2' and '{old}'"):
+            synthetic.concat([new, of_version(old)])
+    assert len(synthetic.concat([new, of_version("2")])) == 2
     # Versions of different engines have nothing to do with each other.
-    assert len(synthetic.concat([a, of_version("1", engine="test")])) == 2
+    assert len(synthetic.concat([new, of_version("1", engine="other")])) == 2

@@ -350,10 +350,9 @@ def _travel_time_grids(
     if not lab:
         raise ValueError("no stations")
     lat, lon, z = every.T
+    projection = _projection(None, as_projection(projection))
     if projection is None:
         projection = _centre_projection(lat, lon)
-    projection = as_projection(projection)
-    assert projection is not None  # (not None in, not None out)
     x, y = projection.to_xy(lat, lon)
     sources = np.array([rows[k] for k in lab])
     sx, sy = projection.to_xy(sources[:, 0], sources[:, 1])
@@ -626,7 +625,7 @@ def _projection(grids, projection: Projection | None) -> Projection | None:
     ``projection``, and ``NONE`` itself is refused.
     """
     if projection is not None and projection.kind == "identity":
-        raise ValueError("locating a catalog needs a map projection, not NONE")
+        raise ValueError("latitudes and longitudes need a map projection, not NONE")
     if grids is None:
         return projection
     found = set()
@@ -702,9 +701,8 @@ def locate(
         `travel_time_grids()`, in place of a model.
     vp_vs_ratio : float, optional
         S travel times are this ratio times those of P, for a model without
-        ``vs``. Without either, only P picks locate. With S
-        ``grids`` too, it counts for the S picks of stations with a P pick; give
-        the P grids alone for one rule.
+        ``vs``: S picks need one of the two. With S ``grids`` too, it counts for
+        the S picks of stations with a P pick; give the P grids alone for one rule.
     delays : pandas.DataFrame or sequence of (str, str, float), optional
         How much later than in the model the picks of a station come (s): a
         table with ``network``, ``station``, ``p_delay`` and ``s_delay``, such
@@ -831,7 +829,7 @@ def location_samples(
     stations : path, Inventory or pandas.DataFrame
         The stations.
     velocity_model : LayeredModel, GradientModel, GridModel, DataFrame or path
-        The velocity model; not with ``grids``.
+        The [earth model](../user-guide/earth_models.qmd); not with ``grids``.
     grids : seis.Spool, optional
         Travel-time grids in place of a model.
     vp_vs_ratio, depth_max : float, optional
@@ -1095,8 +1093,12 @@ def _locate(
             # (the original's grids have the spacing that they are given)
             grid_spacing = WIDEST if legacy else default_spacing(ax, ay)
         # S times from the P grids with vp_vs_ratio, as NLLoc's GTFILES P
-        # (and P alone if the model has no vs: the S picks have no grid then)
-        own_s = vp_vs_ratio is None and "vs" in model._numbers
+        own_s = vp_vs_ratio is None and (picks["phase"] == "S").any()
+        if own_s and "vs" not in model._numbers:
+            raise ValueError(
+                "S picks need vs, which this model doesn't have: add it, or give "
+                "vp_vs_ratio"
+            )
         phases = ["P", "S"] if own_s else ["P"]
         # reach from each station to the far corners of the search grid,
         # and the top above every station: the grids of the picked stations
@@ -1112,9 +1114,10 @@ def _locate(
         top = math.floor(az.min() / grid_spacing) * grid_spacing - grid_spacing
         deepest = origin[2] + (shape[2] - 1) * sp[2]
         if volume is None:
-            # (a first arrival can run below the search, along a layer that is less
-            # deep than the stations are far)
-            deepest = max(deepest, min(model.to_frame().iloc[-1, 0], reach))
+            # (a first arrival can run below the search and the stations, along a
+            # layer that is less deep under them than the stations are far)
+            last, lowest = model.to_frame().iloc[-1, 0], max(deepest, az.max())
+            deepest = max(lowest, min(last, lowest + reach))
         computed = _travel_time_grids(
             receivers,
             model,

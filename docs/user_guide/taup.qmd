@@ -243,7 +243,7 @@ print(at.data.item(), "s at 50 km from a source at 10 km")
 
 : Options of the table and the grids {tbl-colwidths="[20,14,66]"}
 
-The grids of `seis.locate.nonlinloc.travel_time_grids` differ from these. They are for a flat Earth: for depths to 40 km TauP's P is up to 0.08 s earlier at 100 km and 0.21 s at 300 km, its S 0.15 s and 0.37 s. They also leave the layers at their depths below sea level and let the first one reach up to the stations, where TauP moves the whole model up.
+The grids of `seis.locate.nonlinloc.travel_time_grids` differ from these: they are for a flat Earth, and leave the layers at their depths below sea level ([by how much](../about/taup.qmd#limits)).
 
 ## Coming from ObsPy
 

@@ -378,9 +378,8 @@ def travel_times(
     Compute the arrivals of seismic phases from events at stations.
 
     Distances are great circles between the geographic latitudes on the model's
-    sphere, without corrections for the Earth's flattening: in 300 random pairs
-    of a far event and a station the first P was 0.6 s off in the median and 2.3 s
-    at most, the first S 0.8 s and 4.3 s.
+    sphere, without corrections for the Earth's flattening: for a far event P is
+    up to about 2 s off and S 4 s.
 
     Parameters
     ----------

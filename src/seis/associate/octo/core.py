@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 
 import numpy as np
@@ -10,7 +9,6 @@ import pandas as pd
 
 from seis._seis import octo as _octo
 from seis.associate._picks import (
-    constant_velocities,
     new_associations,
     prepare,
     relative_inputs,
@@ -18,7 +16,6 @@ from seis.associate._picks import (
     warn_no_event,
 )
 from seis.associate.octo.models import (
-    THREE_D_ALTERNATIVE,
     StationTables,
     TravelTimeModel,
     eikonal_table,
@@ -34,13 +31,13 @@ from seis.core._params import (
     compiled_names,
     takes_settings,
 )
+from seis.core.earth import LayeredModel, ModelLike, model_for
 from seis.core.geo import wrap_longitude
 from seis.core.stations import (
     POSITION_TOLERANCE,
     StationsLike,
     receiver_elevation,
 )
-from seis.core.velocity import _checked_1d, velocity_at
 
 #: The parameters of the binding that are options of `associate()`.
 _OPTIONS = ("min_picks", "min_p_picks", "min_s_picks", "max_residual")
@@ -66,7 +63,7 @@ _MODEL_SETTINGS = (
 def associate(
     picks: pd.DataFrame,
     stations: StationsLike,
-    velocity_model: pd.DataFrame | str | os.PathLike | tuple | StationTables,
+    velocity_model: ModelLike | StationTables,
     *,
     margin: float = 20_000.0,
     depth_min: float = 0.0,
@@ -92,10 +89,9 @@ def associate(
     stations : path, Inventory or pandas.DataFrame
         A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
-    velocity_model : pandas.DataFrame, str, PathLike or tuple of float
-        A 1D model (`seis.core.velocity.layered_model()`), the path of a file
-        of one, or constant velocities, ``(vp, vs)`` (m/s). To search above
-        stations, the tables of `station_tables()`.
+    velocity_model : LayeredModel, pandas.DataFrame, str or PathLike
+        The layers, with ``vs``: a model, a table or the path of a file. To search
+        above stations, the tables of `station_tables()`.
     margin : float, default 20000.0
         How far (m) outside the network events are searched: beyond the
         westernmost, easternmost, southernmost and northernmost station.
@@ -193,16 +189,12 @@ def run(
     **options,
 ) -> T.EventTables:
     """`associate()`; ``options`` go to the binding as they are."""
-    # A pair of velocities is no model of seis's readers.
-    if not isinstance(velocity_model, tuple | list | StationTables):
-        velocity_model = _checked_1d(velocity_model, "Octo", THREE_D_ALTERNATIVE)
     unused, given = (), ""
     if isinstance(velocity_model, StationTables):
         unused = ("delta", "location_cutoff_distance")
         given = "station tables"
-    elif not isinstance(velocity_model, pd.DataFrame):
-        velocity_model = constant_velocities(velocity_model)
-        unused, given = ("delta",), "constant velocities"
+    else:
+        velocity_model = model_for("Octo", velocity_model)
     settings = check_settings(settings, SETTINGS, unused, given)
     if not settings.get("exponential_edt"):
         unused, given = ("edt_pick_std",), "exponential_edt False"
@@ -228,12 +220,10 @@ def run(
         _check_covered(velocity_model, *depth_range, reach)
         _check_receivers(velocity_model, places["key"], depth)
         model = velocity_model.model(places["key"], **travel)
-    elif isinstance(velocity_model, pd.DataFrame):
+    else:
         deepest = depth_range[1] + 2 * margin
         model = _table_model(velocity_model, reach, deepest, delta, travel)
         _check_search_top(model.datum, depth_range[0], depth)
-    else:
-        model = TravelTimeModel.homogeneous(*velocity_model, **travel)
     if time_before is None:
         time_before = _time_before(model, x, y, depth, xlim, ylim, depth_range)
         time_before += travel["tolerance"]
@@ -289,20 +279,21 @@ def run(
 
 
 def _table_model(
-    model: pd.DataFrame, reach: float, deepest: float, delta: float, travel: dict
+    model: LayeredModel, reach: float, deepest: float, delta: float, travel: dict
 ) -> TravelTimeModel:
     """
-    The travel times of a 1D model in a table, for distances up to ``reach``
+    The travel times of a layered model in a table, for distances up to ``reach``
     and depths down to ``deepest`` (m below sea level). It starts at the model's
     top, or at sea level if the model starts below it, and moves the stations to
     that depth at the model's velocities there.
     """
-    top = min(float(model["depth"].iloc[0]), 0.0)
+    top = min(float(model.to_frame()["depth_min"].iloc[0]), 0.0)
+    surface = model.at(depth=top)
     return TravelTimeModel.table(
         eikonal_table(model, delta, reach, deepest - top, top=top),
         datum=top,
-        surface_p_velocity=float(velocity_at(model, top, "P")),
-        surface_s_velocity=float(velocity_at(model, top, "S")),
+        surface_p_velocity=surface["vp"],
+        surface_s_velocity=surface["vs"],
         **travel,
     )
 

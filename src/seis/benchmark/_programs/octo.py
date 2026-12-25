@@ -25,7 +25,7 @@ from seis.associate.octo import compat
 from seis.associate.octo.models import eikonal_table
 from seis.benchmark._harness import Case
 from seis.benchmark._programs import _data
-from seis.core import velocity
+from seis.core.earth import LayeredModel
 from seis.core.proj import Projection
 
 TITLE = "Octo"
@@ -65,7 +65,7 @@ MODEL_1D = dict(tolerance=1.5, cutoff=100.0)
 
 def make_table(delta=1.0, xdist=1200.0, zdist=300.0):
     """The travel-time table of `MODEL`; the arguments in km."""
-    model = velocity.layered_model(MODEL["depth"], MODEL["vp"], MODEL["vs"])
+    model = LayeredModel(depth_min=MODEL["depth"], vp=MODEL["vp"], vs=MODEL["vs"])
     return eikonal_table(model, delta * KM, xdist * KM, zdist * KM)
 
 

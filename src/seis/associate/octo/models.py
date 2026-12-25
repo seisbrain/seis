@@ -21,6 +21,7 @@ from seis.associate._picks import station_places
 from seis.citations import cite
 from seis.citations._bib import EIKONAL
 from seis.core._checks import not_negative, positive
+from seis.core.earth import LayeredModel, ModelLike, model_for
 from seis.core.geo import wrap_longitude
 from seis.core.proj import Projection
 from seis.core.stations import (
@@ -29,7 +30,6 @@ from seis.core.stations import (
     first_channels,
     receiver_elevation,
 )
-from seis.core.velocity import _checked_1d, velocity_at
 
 #: A 1D travel-time table (`seis._seis.octo.TravelTimeTable`):
 #: P and S times on ``nx`` x ``nz`` nodes spaced ``grid_spacing`` m by epicentral
@@ -40,10 +40,6 @@ TravelTimeTable = _po.TravelTimeTable
 #: A model of the associator (`seis._seis.octo.TravelTimeModel`):
 #: ``TravelTimeModel.homogeneous``, ``.table`` or ``.station_tables``.
 TravelTimeModel = _po.TravelTimeModel
-
-
-#: What to do instead of giving Octo a 3D velocity model.
-THREE_D_ALTERNATIVE = "give a 1D model or a (vp, vs) pair"
 
 
 #: The projected area of a search: how much farther than its corners the tables
@@ -97,7 +93,7 @@ def _nodes(grid_spacing: float, extent: float) -> int:
 
 
 def eikonal_table(
-    model: pd.DataFrame,
+    model: LayeredModel,
     grid_spacing: float,
     distance_max: float,
     depth_max: float,
@@ -105,8 +101,8 @@ def eikonal_table(
     top: float = 0.0,
 ) -> TravelTimeTable:
     """
-    The travel-time table of a 1D ``model`` (`check_layered_model()`), by seis's
-    2D eikonal solver, on nodes ``grid_spacing`` m apart, for a station at depth
+    The travel-time table of a layered ``model``, by seis's 2D eikonal solver,
+    on nodes ``grid_spacing`` m apart, for a station at depth
     ``top`` (m below sea level). It serves every epicentral distance up to
     ``distance_max`` and every depth down to ``depth_max`` below ``top``, both
     included: it ends at the first node past each. The layers are constant: each
@@ -121,12 +117,13 @@ def eikonal_table(
 
 
 def _cell_velocities(
-    model: pd.DataFrame, grid_spacing: float, nz: int, shift: float
+    model: LayeredModel, grid_spacing: float, nz: int, shift: float
 ) -> tuple[np.ndarray, np.ndarray]:
     """P and S velocities at the centres of the ``nz - 1`` cells between the
     depth nodes of a table whose depth ``z`` is model depth ``z - shift``."""
     centres = (np.arange(nz - 1) + 0.5) * grid_spacing - shift
-    return velocity_at(model, centres, "P"), velocity_at(model, centres, "S")
+    material = model.at(depth=centres)
+    return material["vp"], material["vs"]
 
 
 def _table(
@@ -275,7 +272,7 @@ class StationTables:
 
 @cite(*EIKONAL)
 def station_tables(
-    velocity_model: pd.DataFrame | str | os.PathLike,
+    velocity_model: ModelLike,
     stations: StationsLike,
     *,
     depth_min: float,
@@ -284,7 +281,7 @@ def station_tables(
     grid_spacing: float = 1000.0,
 ) -> StationTables:
     """
-    Travel times of a 1D model for a search above stations.
+    Travel times of a layered model for a search above stations.
 
     `associate()` moves all stations to the top of the model, which gives wrong
     travel times from sources above a station. With a table for each station
@@ -292,9 +289,9 @@ def station_tables(
 
     Parameters
     ----------
-    velocity_model : pandas.DataFrame, str or PathLike
-        A 1D model (`seis.core.velocity.layered_model()`), or the path of a
-        file of one. Above its top its first layer counts.
+    velocity_model : LayeredModel, pandas.DataFrame, str or PathLike
+        The layers, with ``vs``: a model, a table or the path of a file. Above its top
+        its first layer counts.
     stations : path, Inventory or pandas.DataFrame
         The stations of `associate()`.
     depth_min : float
@@ -326,7 +323,7 @@ def station_tables(
 
     More in the [Octo guide](../user-guide/octo.qmd#above-sea-level).
     """
-    model = _checked_1d(velocity_model, "Octo", THREE_D_ALTERNATIVE)
+    model = model_for("Octo", velocity_model)
     positive("grid_spacing", grid_spacing)
     not_negative("margin", margin)
     places = station_places(first_channels(channel_table(stations)))

@@ -310,7 +310,7 @@ def write_archive(catalog, stations: StationsLike, path) -> None:
         it means that there is none; the message names the event.
     """
     inputs = _inputs(catalog, stations)
-    _catalog.trial_model_depths(inputs, _LAYERS)
+    _catalog.trial_model_depths(inputs, _LAYERS, legacy=True)
     picks = inputs.picks
     starts = inputs.card_starts()
     card, cards = np.cumsum(starts) - 1, picks[starts]
@@ -555,7 +555,8 @@ def _below_sea_level(
     """The ``catalog`` with the depths of the events ``of_model``, which are below
     the top of the model, below sea level, by the datum at their epicentres
     (none without a pick, and the depth is then NaN). As in Hypoinverse, picks
-    without weight count for it, which `locate()` does not use."""
+    without weight count for it, which `locate()` does not use, and it is in
+    whole metres."""
     some = {
         name: rows[rows["event_id"].isin(of_model)]
         for name in ("events", "origins", "picks")
@@ -567,7 +568,7 @@ def _below_sea_level(
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         inputs = _inputs(T.to_tables(some), stations)
-    datum = _catalog.trial_datums(inputs, _LAYERS)
+    datum = _catalog.trial_datums(inputs, _LAYERS, legacy=True)
     shift = pd.Series(0.0, index=catalog.events["event_id"])
     shift[inputs.events["event_id"]] = datum
     depth = catalog.origins["depth"] - catalog.origins["event_id"].map(shift)

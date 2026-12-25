@@ -1134,6 +1134,21 @@ def test_an_archive_with_picks_of_code_4_keeps_the_depths(dataset, tmp_path):
     np.testing.assert_allclose(again.origins["depth"], want, atol=5.001)
 
 
+def test_the_legacy_mode_starts_at_the_depths_of_an_archive(dataset, tmp_path):
+    """The top of the model is at a height in whole metres, as in Hypoinverse, when
+    a depth is read and when the search begins there."""
+    stations = channel_table(dataset.inventory)
+    stations["elevation"] = np.arange(len(stations)) * 37.0
+    io.write_archive(dataset.catalog, stations, tmp_path / "a.phs")
+    io.write_stations(stations, tmp_path / "a.sta")
+    inputs = io.read_inputs(tmp_path / "a.sta", tmp_path / "a.phs")
+    held = legacy.locate(**inputs, velocity_model=dataset.model, fix_depth=True)
+    rows = hp.origin_table(held.catalog)
+    depths = io.read_archive(tmp_path / "a.phs")["header_depth"]
+    assert len(rows) == len(depths) > 0
+    np.testing.assert_allclose(rows["model_depth"], depths, atol=1e-3)
+
+
 def test_a_rejected_pick_does_not_displace_one_that_counts(dataset, tmp_path):
     """Of a station's two sensors the first has a pick of code 4."""
     catalog = T.to_tables(dataset.catalog)
@@ -1207,7 +1222,8 @@ def test_exported_files_are_the_inputs(dataset, tmp_path):
         weight_thresholds=np.array(SETTINGS["weight_thresholds"]),
         start_from="catalog",
     )
-    _catalog.trial_model_depths(inputs, crust_model(dataset.model, "P"))
+    p_model = crust_model(dataset.model, "P")
+    _catalog.trial_model_depths(inputs, p_model, legacy=True)
     kw = dict(trials_on_terminator=False, fix_depth=False)
     write_inputs(tmp_path, inputs, dataset.inventory, dataset.model, **kw)
     mine, theirs = (io.read_archive(tmp_path / f) for f in ("a.phs", "seis.phs"))

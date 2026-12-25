@@ -33,7 +33,8 @@ from seis import Spool
 from seis.core import channel_table, to_catalog
 from seis.core import grid as G
 from seis.locate import nonlinloc as nll
-from seis.locate.nonlinloc.core import _travel_time_grids
+from seis.locate.nonlinloc.core import _layer_rows, _travel_time_grids
+from seis.test.reference.nonlinloc import core as reference
 from seis.test.reference.nonlinloc import locate as reference_locate
 
 pytestmark = requires_reference("Vel2Grid", "Grid2Time", "NLLoc")
@@ -397,6 +398,57 @@ def test_travel_times_match_grid2time(run):
     # 5 deg apart, largest angle difference (deg)
     caps = (1.15 * 3.05e-3, 1.15 * 1.14e-4, 0.002, 1.15 * 2.09)
     assert all(g <= c for g, c in zip(got, caps, strict=True)), (got, caps)
+
+
+#: Layers with gradients (km, km/s), from above the highest station down.
+GRADIENTS = """
+LAYER -3.0 4.8 0.12 2.75 0.07 2.7 0
+LAYER 5.0 5.9 0.05 3.4 0.03 2.7 0
+LAYER 15.0 6.5 0.02 3.75 0.01 2.7 0
+LAYER 32.0 8.0 0 4.6 0 3.3 0
+"""
+
+
+def test_gradients_match_vel2grid_and_grid2time(run, tmp_path, monkeypatch):
+    """The model of a file with gradients, which goes to the original as it is."""
+    ds, _, _ = run
+    lines = GRADIENTS.split("\n")[1:-1]
+    monkeypatch.setattr(reference, "_layer_lines", lambda model, z_top: lines)
+    reference.locate(ds.catalog, ds.inventory, None, workdir=tmp_path)
+    model = sio.read_velocity_model(text=GRADIENTS, file_format="nonlinloc.layer")
+    ref = by_station(read_grids(tmp_path / "time"))
+    spacing = [500.0] * 3
+    for wave in "PS":
+        path = tmp_path / "model" / f"layer.{wave}.mod"
+        slow_len = G._read_grid(path)[0]
+        origin, _, _ = G.geometry(slow_len)
+        shape = [2, 2, slow_len.shape[-1]]
+        rows = _layer_rows(model, origin[-1])
+        new = _nll.vel2grid(rows, shape, [0.0, 0.0, origin[-1]], spacing, wave=wave)
+        column = np.asarray(slow_len.data).reshape(-1, shape[-1])[0]
+        np.testing.assert_allclose(new[0, 0], column, rtol=1e-6)
+
+    def apart(model):
+        """|dt| / (1 + t) on the nodes that both grids have."""
+        new = nll.travel_time_grids(
+            ds.inventory, model, grid_spacing=500.0, depth_min=-1000.0
+        )
+        out = []
+        for key, [grid] in by_station(new).items():
+            theirs = ref[key][0]
+            assert G.geometry(grid)[0][-1] == G.geometry(theirs)[0][-1]
+            a, b = np.asarray(grid.data), np.asarray(theirs.data)
+            n, k = np.minimum(a.shape, b.shape)
+            a, b = a[:n, :k], b[:n, :k]
+            out.append((np.abs(a - b) / (1 + b)).ravel())
+        assert len(out) == len(ref) == 32
+        return np.concatenate(out)
+
+    got = apart(model)
+    # measured, and 15 %
+    assert got.max() <= 1.15 * 5.90e-3 and got.mean() <= 1.15 * 1.96e-4
+    # (the file cut into layers of 250 m was further off)
+    assert got.mean() < apart(model.to_layers(step=250)).mean() / 3
 
 
 def test_grid_files_round_trip(run, tmp_path):

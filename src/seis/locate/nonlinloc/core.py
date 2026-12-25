@@ -321,8 +321,8 @@ def _travel_time_grids(
             raise ValueError(f"phase: must be 'P' or 'S', got {phase!r}")
         if name not in velocity_model._numbers:
             raise ValueError(
-                f"phase {phase} needs {name}, which this model doesn't have: give "
-                f"model.replace({name}=...) or phases=['P']"
+                f"phase {phase} needs {name}, which this model doesn't have: add it, "
+                "or give phases=['P']"
             )
     if three_d:
         origin, spacings, _, projection = _nodes(velocity_model, projection)

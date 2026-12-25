@@ -243,6 +243,10 @@ def _found(waveforms, model, weights, outputs: tuple[str, ...], settings, **opti
         )
     values, lanes, given = _prepared(entry, options, waveforms)
 
+    if not len(lanes):  # (no weights to fetch for that)
+        never = np.array([], "datetime64[ns]")
+        return _table([], [], never, never, never, [])
+
     def read(lane, first, count, again):
         parts = lanes.read(lane, first, count, again)
         return [np.ascontiguousarray(x, dtype=np.float64) for x in parts]
@@ -494,6 +498,8 @@ def _probabilities(waveforms, model, weights, settings) -> Spool:
         return _spool(_seisbench.annotate(model, waveforms, _checked(options, {})))
     model, weights, entry = W._entry(model, weights)
     _, lanes, given = _prepared(entry, options, waveforms)
+    if not len(lanes):
+        return Spool([])
     net = W._network(model, weights)
     out = _ml.annotate(net, lanes.data, calib=np.ones(len(lanes)), **given)
     _warn_input(out)

@@ -948,7 +948,9 @@ def fit_spectra(
     refs = C.origins(tables)
     geo = C.geometry(rows, refs, stations)
     rows = rows[geo.keep].reset_index(drop=True)
-    if rows.empty:
+    if not len(spectra.get_array("combined")):
+        _warn.if_none((), "spectra: there are none", MissingWaveformWarning)
+    elif rows.empty:
         raise ValueError(
             "spectra: no combined spectrum is of an event of the catalog at a "
             "station with coordinates"
@@ -1045,7 +1047,8 @@ def source_parameters(fits: pd.DataFrame, *, n_iqr: float = 1.5) -> pd.DataFrame
     More in the [guide](../user-guide/source.qmd#quality-control).
     """
     good, out, weights = _averages(fits, _n_iqr(n_iqr))
-    if out.empty:
+    _warn.if_none(fits, "fits: there are none", FitFailedWarning)
+    if len(fits) and out.empty:
         raise ValueError("fits: none has status 0 (seis.source.STATUS)")
     snr = pd.Series(floats(good["snr"], "fits.snr")).where(weights["fc"] > 0)
     snr = snr.groupby(pd.factorize(good["event_id"])[0]).median()

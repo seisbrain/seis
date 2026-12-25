@@ -91,7 +91,7 @@ cc = pd.concat([p, s])
 
 ### Find the pairs left out
 
-The table holds only the pairs that were measured. One `MissingWaveformWarning` counts those without usable waveforms: with a pick at a station that has no record of the components (named, such as stations you did not fetch), without records of one instrument at both events, or with a window that leaves its record, as at a gap. Pairs whose correlation failed, most often with the peak at `max_lag`, are left out without a warning. The table is never empty: where no two events are within `max_separation`, no pair was measured or none has `min_obs` of them, there is an error that says so. Here one station's S has no horizontals, and a search of ±0.05 s is too narrow for picks off by 30 ms:
+The table holds only the pairs that were measured. One `MissingWaveformWarning` counts those without usable waveforms: with a pick at a station that has no record of the components (named, such as stations you did not fetch), without records of one instrument at both events, or with a window that leaves its record, as at a gap. Pairs whose correlation failed, most often with the peak at `max_lag`, are left out without a warning. Where no two events are within `max_separation` or have `min_obs` pairs, the table is empty, and a warning says so. Where there are pairs and none could be measured, there is an error with the reasons. Here one station's S has no horizontals, and a search of ±0.05 s is too narrow for picks off by 30 ms:
 
 ```{python}
 import warnings

@@ -241,7 +241,7 @@ def find_records(
             ],
         },
         index=chosen + len(lanes) * event,
-    )
+    ).astype(dict.fromkeys(("event_id", "source_seed_id", "seed_id"), "str"))
     begin, end = lanes.start[chosen], lanes.end[chosen]
     if lags:  # (either side of a correlation will do)
         begin, end = np.maximum(begin, -end), np.maximum(end, -begin)

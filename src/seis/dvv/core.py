@@ -95,7 +95,8 @@ def _measure(
     low, high = in_order("lag", *window)
     params["lag_window"] = not_negative("lag_min", low), high
     _dvv.check_params(method, **params)
-    one, lanes = (_lanes.lanes(given, lags=True) for given in (reference, current))
+    one = _lanes.lanes(reference, lags=True)
+    lanes = _lanes.given_lanes(current, lags=True)
     if len(one) != 1:
         raise ValueError(
             f"reference: must be one channel without gaps, got {len(one)} records"
@@ -134,12 +135,12 @@ def _measure(
     first, start = (x.start * x.rate * x.speed for x in (one, lanes))
     match = _lanes.same_rate(lanes.rate, rate) & (lanes.npts == npts)
     match &= ~lanes.lag | (np.abs(start - first) <= 1e7)
-    if not match.any():
+    if len(lanes) and not match.any():
         raise ValueError(
             f"current: none of its {len(lanes)} waveforms has the {npts} samples of "
             f"reference, at {rate:g} Hz and the same lags"
         )
-    data = np.reshape(lanes.take(match).data, (-1, npts))
+    data = np.reshape(lanes.take(match).data, (match.sum(), npts))
     out = getattr(_dvv, method)(trace, data, rate, -float(zero), **params)
     if method == "wcc" and options["max_dvv"] > out["safe_max_dvv"]:
         safe = 0.995 * out["safe_max_dvv"]  # (no larger when rounded to 3 digits)

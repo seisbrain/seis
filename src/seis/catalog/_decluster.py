@@ -147,8 +147,8 @@ def decluster(
     tables = T.given_tables(catalog, read_picks=False)
     events, columns = _events(tables, *(["depth"] if method == "links" else []))
     if method == "nearest_neighbors":
-        if not len(events):  # (none to find it from)
-            params["threshold"] = 1.0
+        if not len(events) and params.get("threshold") is None:
+            params["threshold"] = 1.0  # (there are none to find it from)
         found = _catalog.decluster_nearest_neighbors(*columns, **params)
     elif method == "links":
         found = _catalog.decluster_links(*columns, completeness_magnitude, **params)

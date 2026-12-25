@@ -14,14 +14,13 @@ from collections.abc import Mapping, Sequence
 
 import pandas as pd
 
-from seis.core._params import compiled_names, takes_settings
+from seis.core._params import takes_settings
 from seis.core.earth import ModelLike
 from seis.core.stations import StationsLike
 from seis.locate._failed import Location
 from seis.locate.hypoinverse.core import SETTINGS, CrustModel, _locate
 
 
-@compiled_names(pick_uncertainty="reading_error")
 @takes_settings(SETTINGS)
 def locate(
     catalog,

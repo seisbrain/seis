@@ -23,7 +23,7 @@ import numpy as np
 import pytest
 from shared import Unreadable, documented_objects
 
-from seis.core._params import Defaults, check_settings, compiled_names
+from seis.core._params import Defaults, check_settings
 from seis.examples import DEFAULT_MODEL as MODEL
 
 #: Every public function: where in ``seis._seis`` its defaults are (None for one
@@ -407,13 +407,9 @@ def rusts(path: str) -> Defaults:
         return Defaults({})
     place, _, entry = defaults.partition(":")
     values = found(f"seis._seis.{place}")
-    ours = PAIRS | getattr(found(path), "compiled_names", {})
-    out = {}
-    for name, value in (values[entry] if entry else values).items():
-        if isinstance(option := ours.get(name, name), str):
-            out[option] = value
-        else:  # (the two ends of a range)
-            out |= zip(option, value or (None, None), strict=True)
+    out = dict(values[entry] if entry else values)
+    for pair in out.keys() & PAIRS.keys():
+        out |= zip(PAIRS[pair], out.pop(pair) or (None, None), strict=True)
     return Defaults(out)
 
 
@@ -527,46 +523,6 @@ def test_option_names():
     used = {name for path in PROGRAMS for name in options(found(path))}
     assert used == set(OPTIONS)
     assert not [name for name in used if name.startswith("legacy")]
-
-
-@pytest.mark.parametrize(
-    ("said", "want"),
-    [
-        (
-            "freqmin: must be positive, got -1",
-            "frequency_min: must be positive, got -1",
-        ),
-        ("fc: must be in order", "fc_min and fc_max: must be in order"),
-        (
-            "on: must rise on every channel",
-            "trigger_threshold: must rise on every channel",
-        ),
-        (
-            "the level 'on' is below on (0.5)",
-            "the level 'trigger_threshold' is below trigger_threshold (0.5)",
-        ),
-        (
-            "trace 3: invalid parameter on: must be finite, on every channel",
-            "trace 3: invalid parameter trigger_threshold: must be finite, on every "
-            "channel",
-        ),
-        ("my_freqmin: is another name", "my_freqmin: is another name"),
-    ],
-)
-def test_errors_of_the_binding_say_the_options(said, want):
-    """Also where the binding has another name for one."""
-
-    @compiled_names(
-        freqmin="frequency_min", on="trigger_threshold", fc=("fc_min", "fc_max")
-    )
-    def function(text, *, frequency_min=None):
-        raise ValueError(text)
-
-    with pytest.raises(ValueError) as error:
-        function(said)
-    assert str(error.value) == want
-    with pytest.raises(TypeError, match="unexpected keyword argument 'freqmin'"):
-        function(said, freqmin=1.0)
 
 
 @pytest.mark.parametrize("package", PACKAGES)

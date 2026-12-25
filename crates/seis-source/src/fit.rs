@@ -337,8 +337,6 @@ pub struct Optimum {
     pub errors: [f64; 3],
     /// Weighted RMS misfit.
     pub misfit: f64,
-    /// The bounds used, `[(min, max); 3]`.
-    pub bounds: [(f64, f64); 3],
 }
 
 /// The weighted sum of squared residuals at `(mw, fc, t*)`.
@@ -598,7 +596,6 @@ pub fn fit_brune(f: &[f64], y: &[f64], w: &[f64], bounds: [(f64, f64); 3]) -> Op
         params,
         errors,
         misfit: (s / total).sqrt(),
-        bounds,
     }
 }
 

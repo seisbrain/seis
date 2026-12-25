@@ -365,7 +365,7 @@ def test_input_that_makes_no_sense(simulated):
     ):
         with pytest.raises(ValueError, match="90, each before its longitude"):
             function()
-    with pytest.raises(ValueError, match="time_max: must be after the start"):
+    with pytest.raises(ValueError, match="time_max: must be after time_min"):
         catalog.fit_etas(tables, 3.0, REGION, time_max="2009-01-01")
     with pytest.raises(ValueError, match="completeness_magnitude"):
         catalog.fit_etas(tables, 11.0, REGION)

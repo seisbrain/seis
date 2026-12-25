@@ -26,8 +26,8 @@ fn check(fit: &Fit) {
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);
     let params = Params {
-        start: b.bool().then(|| b.f64(-1e8, 1e8)),
-        end: b.bool().then(|| b.f64(-1e8, 1e8)),
+        time_min: b.bool().then(|| b.f64(-1e8, 1e8)),
+        time_max: b.bool().then(|| b.f64(-1e8, 1e8)),
         magnitude_bin: [0.0, 0.1, 0.3][b.below(3)],
         ..Params::default()
     };
@@ -78,7 +78,7 @@ fuzz_target!(|data: &[u8]| {
         reference_magnitude: 2.0,
     };
     let settings = SimulationParams {
-        max_magnitude: b.f64(2.0, 8.0),
+        magnitude_max: b.f64(2.0, 8.0),
         seed: b.i64() as u64,
     };
     let (start, end) = (b.f64(-1e8, 1e8), b.f64(-1e8, 1e8));
@@ -92,7 +92,7 @@ fuzz_target!(|data: &[u8]| {
     assert!(s.time.is_sorted() && s.time.iter().all(|t| (start..=end).contains(t)));
     for i in 0..s.time.len() {
         assert!((-90.0..=90.0).contains(&s.latitude[i]) && s.longitude[i].is_finite());
-        assert!((2.0..=settings.max_magnitude).contains(&s.magnitude[i]));
+        assert!((2.0..=settings.magnitude_max).contains(&s.magnitude[i]));
         assert!(s.parent[i] < (n + i) as i64);
         assert!(s.parent[i] >= 0 || s.in_region[i]);
     }

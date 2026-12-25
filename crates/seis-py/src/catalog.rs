@@ -42,14 +42,14 @@ settings! { DeclusterParams {
 } }
 
 settings! { EtasParams {
-    start, end, magnitude_bin, as_original,
+    time_min, time_max, magnitude_bin, as_original,
 } }
 
 settings! { Model {
     background_rate, k, alpha, c, p, tau, d, gamma, q, b_value, reference_magnitude,
 } }
 
-settings! { SimulationParams { max_magnitude, seed } }
+settings! { SimulationParams { magnitude_max, seed } }
 
 settings! { PlanesParams {
     max_time_separation, min_events, min_planarity, n_trials, seed,
@@ -339,7 +339,7 @@ fn decluster_nearest_neighbors<'py>(
 /// epicentres (degrees) and magnitudes.
 ///
 /// ``region`` is a list of corners, each a latitude and a longitude
-/// (degrees). The parameters ``start`` and ``end`` (s) are those of the first
+/// (degrees). The parameters ``time_min`` and ``time_max`` (s) are those of the first
 /// and the last event given by default; ``as_original`` fits as the original does,
 /// for the tests. Returns a dict of ``parameters``, a list of tuples of the
 /// name, the value, its uncertainty, the ends of its 95 % interval and its
@@ -393,7 +393,7 @@ fn fit_etas<'py>(
 }
 
 /// A random catalog of the ETAS model of a dict of parameters, from
-/// ``start`` to ``end`` (s) in ``region``, with the aftershocks of the events
+/// ``time_min`` to ``time_max`` (s) in ``region``, with the aftershocks of the events
 /// given up to the start.
 ///
 /// Returns a dict of ``time`` (s), ``latitude``, ``longitude``, ``magnitude``,
@@ -402,7 +402,7 @@ fn fit_etas<'py>(
 /// ``in_region`` (bool), one value per event in the order of time.
 #[pyfunction]
 #[pyo3(signature = (
-    time, latitude, longitude, magnitude, model, region, start, end,
+    time, latitude, longitude, magnitude, model, region, time_min, time_max,
     _debug_input_addresses=false, **params
 ))]
 #[allow(clippy::too_many_arguments)]
@@ -413,8 +413,8 @@ fn simulate_etas<'py>(
     magnitude: &Bound<'py, PyAny>,
     model: &Bound<'py, PyDict>,
     region: Vec<[f64; 2]>,
-    start: f64,
-    end: f64,
+    time_min: f64,
+    time_max: f64,
     _debug_input_addresses: bool,
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
@@ -426,7 +426,7 @@ fn simulate_etas<'py>(
     on_catalog(
         &[time, latitude, longitude, magnitude],
         _debug_input_addresses,
-        |events, _| etas::simulate(&m, &region, start, end, events, &p),
+        |events, _| etas::simulate(&m, &region, time_min, time_max, events, &p),
         |out, r| {
             columns!(into *out, r; time, latitude, longitude, magnitude, parent, in_region);
             Ok(())

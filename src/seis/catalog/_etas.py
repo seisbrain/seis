@@ -17,7 +17,6 @@ from seis.catalog._decluster import _events
 from seis.catalog._magnitudes import warn_cut
 from seis.citations import cite
 from seis.core import tables as T
-from seis.core._params import compiled_names
 from seis.core._warn import search_stopped, warn
 from seis.core.select import reference_origins
 from seis.core.times import epoch_seconds, from_seconds
@@ -49,7 +48,6 @@ class EtasFit(NamedTuple):
 
 
 @cite("ogata1998", "zhuang2002", "mizrahi2021")
-@compiled_names(start="time_min", end="time_max")
 def fit_etas(
     catalog,
     completeness_magnitude: float,
@@ -147,8 +145,8 @@ def fit_etas(
     times = reference_origins(tables)["time"]
     first = times.min() if time_min is None else time_min
     last = times.max() if time_max is None else time_max
-    params["start"] = float(epoch_seconds(first))
-    params["end"] = float(epoch_seconds(last))
+    params["time_min"] = float(epoch_seconds(first))
+    params["time_max"] = float(epoch_seconds(last))
     ids, columns = _events(tables)
     found = _catalog.fit_etas(*columns, completeness_magnitude, corners, **params)
     if not found["converged"]:
@@ -157,7 +155,7 @@ def fit_etas(
     names = ("parameter", "value", "uncertainty", "lower", "upper", "resolution")
     parameters = pd.DataFrame(found["parameters"], columns=names)
     value = dict(zip(parameters["parameter"], parameters["value"], strict=True))
-    _judge(value, params["end"] - params["start"])
+    _judge(value, params["time_max"] - params["time_min"])
     lowest = value["reference_magnitude"] + magnitude_bin / 2
     target = ~np.isnan(found["background_probability"])
     warn_cut(columns[-1][found["event"][target]], lowest, magnitude_bin)
@@ -207,7 +205,6 @@ class EtasCatalog(NamedTuple):
 
 
 @cite("ogata1998", "zhuang2002", "mizrahi2021")
-@compiled_names(start="time_min", end="time_max", max_magnitude="magnitude_max")
 def simulate_etas(
     parameters,
     region,
@@ -285,7 +282,7 @@ def simulate_etas(
     if catalog is not None:
         ids, columns = _events(catalog)
     first, last = (float(epoch_seconds(time)) for time in (time_min, time_max))
-    params = {"max_magnitude": magnitude_max, "seed": seed}
+    params = {"magnitude_max": magnitude_max, "seed": seed}
     found = _catalog.simulate_etas(*columns, model, corners, first, last, **params)
 
     names = ("time", "latitude", "longitude", "magnitude")

@@ -72,7 +72,7 @@ The files keep their own units (a CRH file's km/s and km below), and the readers
 
 The format says which kind of [earth model](../user-guide/earth_models.qmd) the reader returns. GrowClust's and HASH's points, TauP's models and NonLinLoc's `LAYER`s are a `GradientModel`, also where a file has steps alone.
 
-A program's `velocity_model` path is read once at the start of the call, with `seis.io.read_velocity_model`, and a model is taken as it is. The 1D-only programs (HASH, Hypoinverse, HypoDD, Octo) refuse a 3D model.
+A program's `velocity_model` path is read once at the start of the call, with `seis.io.read_velocity_model`, and a model is taken as it is. [Which program takes which kind](../user-guide/earth_models.qmd#programs).
 
 ## Event ids
 

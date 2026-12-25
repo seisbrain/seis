@@ -838,6 +838,19 @@ def test_lines_that_end_too_early():
 SOIL = {"vp": 1500.0, "vs": 800.0, "density": 1800.0}
 
 
+def test_a_part_of_a_section():
+    """What the model has beside and below the mesh is left out."""
+    beside = Body(x=[2000, 3100, 3100], depth=[150, 150, 250], **SOIL)
+    below = outline([900, 1100, 1100, 900], [1000, 1000, 1200, 1200])
+    deeper = line(300, 300, 1100, x=[0, 2000, 3000])
+    part, flat = cut(beside, below, interfaces={1: deeper}), cut()
+    for name in ("x", "depth", "material"):
+        np.testing.assert_array_equal(getattr(part, name), getattr(flat, name))
+    # a body may cover all of it
+    whole = Body(x=[-500, 3000, 3000, -500], depth=[-9, -9, 1100, 1100], **SOIL)
+    assert (cut(whole).material == 2).all()
+
+
 def area(mesh, material) -> float:
     c = np.array([mesh.x, mesh.depth])
     one, two = c[:, 1:, 1:] - c[:, :-1, :-1], c[:, 1:, :-1] - c[:, :-1, 1:]
@@ -927,11 +940,11 @@ def test_a_slanted_dyke():
     """Along the diagonal of the elements, which no block fits."""
     dyke = Body(x=[500, 700, 1400, 1200], depth=[900, 900, 350, 350], **SOIL)
     assert area(cut(dyke), 2) == pytest.approx(200 * 550, rel=0.1)
-    # smaller than an element, and beside the mesh
+    # smaller than an element, and above the ground
     speck = Body(x=[700, 701, 701], depth=[150, 150, 151], **SOIL)
     square = Body(x=[700, 701, 701, 700], depth=[150, 150, 151, 151], **SOIL)
-    outside = Body(x=[3000, 3100, 3100], depth=[150, 150, 250], **SOIL)
-    for lost in (speck, square, outside):
+    above = Body(x=[700, 900, 900], depth=[-150, -150, -350], **SOIL)
+    for lost in (speck, square, above):
         with pytest.raises(ValueError, match=r"bodies\[1\]: holds the middle of no"):
             cut(dyke, lost)
 

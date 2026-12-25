@@ -20,7 +20,6 @@ from shared import assert_same_grids, assert_same_model, written
 import seis.io as sio
 from seis import GradientModel, GridModel, LayeredModel
 from seis.core import grid as G
-from seis.core.velocity import layered_model
 from seis.exceptions import FormatError
 from seis.io import _netcdf
 from seis.locate.hypodd import io as hio
@@ -81,14 +80,15 @@ def test_crh_holds_layers_of_p(tmp_path):
 def test_crh_round_trips_the_hypoinverse_model():
     """The model's P layers are the CRH file's (as Hypoinverse reads it)."""
     crust = hpf.read_crh(VENDOR_CRH)
-    layers = sio.read_velocity_model(VENDOR_CRH, vp_vs_ratio=1.78).to_frame()
+    model = sio.read_velocity_model(VENDOR_CRH, vp_vs_ratio=1.78)
+    layers = model.to_frame()
     params = crust.parameters()
     np.testing.assert_array_equal(layers["depth_min"], params["top"])
     np.testing.assert_array_equal(layers["vp"], params["velocity"])
     np.testing.assert_array_equal(layers["vs"], params["velocity"] / 1.78)
     from seis.locate.hypoinverse._catalog import crust_model
 
-    again = crust_model(layers.rename(columns={"depth_min": "depth"}), "P").parameters()
+    again = crust_model(model, "P").parameters()
     for key in ("top", "velocity"):
         np.testing.assert_array_equal(again[key], params[key])
 
@@ -407,24 +407,26 @@ def test_hypodd_inp(tmp_path):
     path = tmp_path / "hypoDD.inp"
     hio.write_hypodd_inp(
         {"events": "event.dat"},
-        layered_model([-1000.0, 3000.0], [5000.0, 6000.0], [3000.0, 3500.0]),
+        LayeredModel(
+            depth_min=[-1000.0, 3000.0], vp=[5000.0, 6000.0], vs=[3000.0, 3500.0]
+        ),
         path,
         data="ct",
     )
     with pytest.raises(FormatError, match=r"hypodd\.inp"):
         sio.read_velocity_model(path)
     got = sio.read_velocity_model(path, file_format="hypodd.inp").to_frame()
-    want = hio.read_hypodd_inp(path)["velocity_model"]
+    want = hio.read_hypodd_inp(path)["velocity_model"].to_frame()
     assert got["depth_min"].tolist() == [0.0, 3000.0]
     np.testing.assert_array_equal(got[["vp", "vs"]], want[["vp", "vs"]])
     with pytest.raises(ValueError, match=r"not a hypoDD\.inp file"):
         sio.read_velocity_model(text="x\n", file_format="hypodd.inp")
     hio.write_hypodd_inp(
         {"events": "event.dat"},
-        layered_model(
-            [-5000.0, -1000.0, 3000.0],
-            [5000.0, 5500.0, 6000.0],
-            [3000.0, 3200.0, 3500.0],
+        LayeredModel(
+            depth_min=[-5000.0, -1000.0, 3000.0],
+            vp=[5000.0, 5500.0, 6000.0],
+            vs=[3000.0, 3200.0, 3500.0],
         ),
         path,
         data="ct",

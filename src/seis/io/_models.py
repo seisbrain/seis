@@ -64,8 +64,8 @@ def _read_crh(src: Source, kind: str, s_source=None) -> LayeredModel:
 def _read_crt(src: Source, kind: str) -> LayeredModel:
     raise ValueError(
         f"{src.name}: a Hypoinverse CRT file is a travel-time table, not a "
-        "velocity model; seis.locate.hypoinverse.locate takes it as a CrustModel "
-        "(seis.locate.hypoinverse.io.read_crt)"
+        "velocity model; seis.locate.hypoinverse.legacy.locate takes it as a "
+        "CrustModel (seis.locate.hypoinverse.io.read_crt)"
     )
 
 
@@ -251,9 +251,7 @@ def _read_hypodd_inp(src: Source, kind: str) -> LayeredModel:
 
     with src.named("not a hypoDD.inp file: "):
         inp = read_hypodd_inp(text=src.text())
-    layers = _velocity_model_of(inp["velocity_model"], src.name)
-    with src.named():
-        return LayeredModel(**layers.rename(columns={"depth": "depth_min"}))
+    return _velocity_model_of(inp["velocity_model"], src.name)
 
 
 # -------------------------------------------------------------------- TauP

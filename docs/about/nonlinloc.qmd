@@ -79,7 +79,7 @@ Where seis departs from NLLoc in these steps (statistics without scatter, cells 
 
 `seis.locate.nonlinloc` is a Rust port of NonLinLoc's C source, computed in double precision, with a Python API on catalogs and tables. The travel times come from the Podvin-Lecomte method of Time_3d, Grid2Time's solver, written from the paper and from reading Time_3d without translating it. The Rust crate has a second solver, fast marching [@sethian1996] with the source singularity factored out [@fomel2009; @treister2016], as an independent check.
 
-3D velocity models are an addition: the original's Vel2Grid3D is not ported, but a 3D model grid of cell velocities on Grid2Time's nodes is converted value by value as Vel2Grid converts its velocities.
+A model with gradients goes in as such: its velocities on the nodes are Vel2Grid's, except above its first depth, where Vel2Grid continues the first gradient and seis keeps the first velocity. 3D velocity models are an addition: the original's Vel2Grid3D is not ported, but a 3D model grid of cell velocities on Grid2Time's nodes is converted value by value as Vel2Grid converts its velocities.
 
 ## Validation
 
@@ -103,6 +103,7 @@ Against exact solutions, in layers, gradients and contrasts of 1:5, the times ar
 - **Control files:** text after a statement's values must be a `#` comment (NLLoc ignores any); an `INCLUDE` inside an included file raises (NLLoc loses the rest of the outer control file).
 - **No fixed array limits:** sizes beyond what a computer holds are errors, and several undefined or looping cases are fixed.
 - **Projections:** `TRANS_MERC` uses Krüger's series, exact where the original's series drifts (3 mm at 500 000 m, 0.4 m at 1 000 000 m) and has a domain; degenerate `LAMBERT` cones are refused. NLLoc needs a `TRANS`; without `projection` seis takes `TRANS_MERC WGS-84` about the middle of the stations. `AZIMUTHAL_EQUIDIST` is on a sphere, so its distances are up to 0.7 % too long at the equator, 0.3 % at 40° and 0.3 % too short near the poles.
+- **Gradients:** above its first point a `GradientModel` stays as it is there; Vel2Grid goes on upwards with the gradient of the first `LAYER`.
 - **Station delays:** `locate` takes `delays` by station code or `NET.STA`, as Hypoinverse's, and gives each the station's every grid label; a delay naming no station raises `ValueError`, where NLLoc ignores the `LOCDELAY` without a word. The phase is P or S, for all picks of it, however they are named; NLLoc also has delays for the picks named `Pg` alone.
 - **Catalogs:** arrivals keep the ray's take-off azimuth as seis's `takeoff_azimuth` (ObsPy `arrival.extra`), next to QuakeML's station `azimuth`; one-sigma uncertainties are recorded at confidence level 68.27, and so are the horizontal ellipse and the ellipsoid, whose levels are their coverage in two and three dimensions (NLLoc's Δχ² of 2.30 and 3.53 hold 68.34 % and 68.31 %).
 - **`nll.legacy.locate`** restores three original behaviors: station counts and distances, the QuakeML ellipsoid rotation, and the Vp/Vs estimate.

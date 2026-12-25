@@ -783,14 +783,14 @@ def _check_velocity(data: _Data) -> str:
     ex = data.example
     true = ex.model.to_frame()
     start = true.assign(vp=1.04 * true["vp"], vs=0.96 * true["vs"])
-    model = locate.invert_velocity_model(
+    layers = locate.invert_velocity_model(
         ex.catalog, ex.inventory, start, n_trials=0
-    ).model
+    ).layers
     _expect(
-        (model["vp_resolution"] > 0.1).tolist() == [True, True, False, False],
+        (layers["vp_resolution"] > 0.1).tolist() == [True, True, False, False],
         "the picks say something of other layers than the upper two",
     )
-    off = np.abs(model[["vp", "vs"]] / true[["vp", "vs"]] - 1.0)
+    off = np.abs(layers[["vp", "vs"]] / true[["vp", "vs"]] - 1.0)
     wrong = float(off[:2].max(None))
     _expect(wrong < 0.02, f"a velocity {100 * wrong:.1f} % from the truth")
     return f"two layers within {100 * wrong:.1f} % from a model 4 % off"

@@ -74,6 +74,7 @@ user_guide:
     contents:
       - installation.qmd
       - basics.qmd
+      - earth_models.qmd
       - workflow.qmd
       - check_picks.qmd
   # programs.py writes the guides from docs/programs.toml
@@ -594,11 +595,9 @@ reference:
         - synthetic.specfem2d.Cable
         - synthetic.specfem2d.Grid
         - synthetic.specfem2d.SETTINGS
-    - title: Shared tables and models
-      desc: Event and station tables, velocity models and differential times shared by every program.
+    - title: Shared tables
+      desc: Event and station tables and first arrivals in layers, shared by every program.
       contents:
-        - core.velocity.layered_model
-        - core.velocity.layered_to_grid
         - core.EventTables
         - core.to_tables
         - core.concat_tables
@@ -612,10 +611,9 @@ reference:
         - core.times.epoch_seconds
         - core.geo.gps2dist_azimuth
         - core.traveltime.first_arrival
-    - title: Grids, projections and 3D models
-      desc: Evenly sampled grids as patches, map projections, and 3D velocity models shared by every program.
+    - title: Grids and projections
+      desc: Evenly sampled grids as patches, and map projections, shared by every program.
       contents:
-        - core.velocity.velocity_grid
         - core.proj.as_projection
         - core.grid.make_grid
         - core.grid.interpolate
@@ -648,6 +646,7 @@ reference:
         - viz.section
         - viz.records
         - viz.magnitude_frequency
+        - viz.velocity_model
         - viz.dispersion
         - viz.response
         - viz.stereonet

@@ -36,20 +36,18 @@ picks["time"] += pd.to_timedelta(
 catalog = data.catalog.replace(picks=picks)
 ```
 
-The start model is what you know without the picks, such as the model that located the catalog: the top of each layer in m below sea level, and its velocities in m/s. This one is 4 to 8 % off:
+The start model is what you know without the picks, such as the model that located the catalog: [layers](earth_models.qmd) with P and S velocities. This one is 4 to 8 % off:
 
 ```{python}
-from seis import LayeredModel, locate
+from seis import locate
 
 start = LayeredModel(
     depth_min=[0.0, 3000.0, 8000.0, 15000.0],
     vp=[5400.0, 6000.0, 6500.0, 7100.0],
     vs=[2700.0, 3150.0, 3350.0, 3700.0],
 )
-found = locate.invert_velocity_model(
-    catalog, data.inventory, start
-)
-found.model[["depth", "vp", "vp_uncertainty", "vs", "vs_uncertainty"]].round(0)
+found = locate.invert_velocity_model(catalog, data.inventory, start)
+found.layers[["depth_min", "vp", "vp_uncertainty", "vs", "vs_uncertainty"]].round(0)
 ```
 
 ::: {.callout-note title="Instead: your own files"}
@@ -66,7 +64,7 @@ found = locate.invert_velocity_model(
 )
 ```
 
-Without S velocities to start from, take `vp / 1.73`. Velocities that change linearly with depth are cut into layers: `sio.read_velocity_model(path).to_layers(step=1000.0)`. To save the result with its uncertainties: `found.model.to_parquet("model.parquet")` and `found.delays.to_parquet("delays.parquet")`.
+Without S velocities to start from, take `vp / 1.73`. Gradients are cut into layers: `sio.read_velocity_model(path).to_layers(step=1000.0)`. To save the result: `sio.write_velocity_model(found.model, "model.csv")`, and with its uncertainties `found.layers.to_parquet("layers.parquet")` and `found.delays.to_parquet("delays.parquet")`.
 
 From CSV files, times in UTC and depths in m:
 
@@ -90,7 +88,8 @@ truth
 | Result | What it holds |
 |---|---|
 | `catalog` | your catalog with new preferred origins and their uncertainties |
-| `model` | the layers, with how sure each velocity is; ready for every program that takes a velocity model |
+| `model` | the start model with the new velocities, a `LayeredModel` for every program that takes one |
+| `layers` | the same as a table, with how sure each velocity is |
 | `delays` | a row per station: `p_delay` and `s_delay` (s, positive where the waves are late), with their uncertainties |
 | `fit` | a row per pick: its residual, and the uncertainty that it was given |
 
@@ -142,7 +141,7 @@ If you trust your model, give `vp_uncertainty=0, vs_uncertainty=0`: the velociti
 You don't need uncertainties for the picks. What the model can't explain is found from the residuals and added to each pick's own uncertainty. Here the picks claim 0.02 s but were made with 0.05 s, so for P and S this much is added (s):
 
 ```{python}
-[round(found.model.attrs[f"{phase}_time_uncertainty"], 3) for phase in "ps"]
+[round(found.layers.attrs[f"{phase}_time_uncertainty"], 3) for phase in "ps"]
 ```
 
 ## Check the result {#check}
@@ -156,10 +155,10 @@ for move in (0.0, -1000.0, 1000.0):
     moved = start.replace(depth_min=tops + move * (tops > 0.0))
     other = locate.invert_velocity_model(catalog, data.inventory, moved)
     runs[move] = {
-        "vp": other.model["vp"].round().tolist(),
+        "vp": other.layers["vp"].round().tolist(),
         "median depth": round(other.catalog.origins.query("preferred")["depth"].median()),
         "largest P delay": round(other.delays["p_delay"].abs().max(), 2),
-        "p_time_uncertainty": round(other.model.attrs["p_time_uncertainty"], 3),
+        "p_time_uncertainty": round(other.layers.attrs["p_time_uncertainty"], 3),
     }
 pd.DataFrame(runs).T.rename_axis("tops moved by")
 ```
@@ -171,7 +170,7 @@ pd.DataFrame(runs).T.rename_axis("tops moved by")
 - **Look at the resolution**, the part of the start model's variance that the picks remove. Near 1 they decide the velocity. Where it is near 1 and the `PoorFitWarning` comes all the same, believe the warning: the resolution knows only the one model that was found.
 
 ```{python}
-found.model[["depth", "vp_spread", "vp_resolution", "vs_spread", "vs_resolution"]].round(2)
+found.layers[["depth_min", "vp_spread", "vp_resolution", "vs_spread", "vs_resolution"]].round(2)
 ```
 
 - **Look for wrong picks.** A pick far from its prediction counts little, so one in a hundred that is 2 s off, as when a later wave was picked, moves the velocities by less than their uncertainty. Still, remove them and run again. Go by the `residual`, not by its ratio to the `uncertainty`, whose absolute value stays near 3: a pick further off gets a third of its residual as its uncertainty.
@@ -190,7 +189,7 @@ len(wrong)
 
 | VELEST | `invert_velocity_model` |
 |---|---|
-| a control file of 30 lines, `.mod`, `.sta` and `.cnv` files | a catalog, an inventory and a table of layers |
+| a control file of 30 lines, `.mod`, `.sta` and `.cnv` files | a catalog, an inventory and a `LayeredModel` |
 | km, km/s, depths positive down | m, m/s, depths positive down |
 | dampings `vthet` and `stathet` per layer and station, found by trial | how far off the start model and delays may be, in m/s and s |
 | one start model per run; you run many | 20 more in each call, with their spread |

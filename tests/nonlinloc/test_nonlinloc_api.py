@@ -32,14 +32,13 @@ from obspy.geodetics import gps2dist_azimuth
 from seis._seis import nonlinloc as _nll
 from shared import Unreadable, assert_mapped, by_station, make_synthetic
 
-from seis import examples
+from seis import LayeredModel, examples
 from seis.core import grid as G
 from seis.core import tables as T
 from seis.core import to_catalog
 from seis.core._params import Defaults
 from seis.core.proj import Projection, as_projection
 from seis.core.stations import StationLookup, channel_table
-from seis.core.velocity import layered_model
 from seis.locate import nonlinloc as nll
 from seis.locate.nonlinloc._catalog import M_PER_DEG, grid_stations
 from seis.locate.nonlinloc.core import _WHY, _box
@@ -254,8 +253,8 @@ def test_default_grids_ignore_which_stations_are_picked():
     for cha in high.channels:
         cha.elevation = 300.0
     # a fast layer above sea level that only grids reaching -2 km contain
-    model = layered_model(
-        depth=np.array([-2000.0, -1000.0, 4000.0]),
+    model = LayeredModel(
+        depth_min=np.array([-2000.0, -1000.0, 4000.0]),
         vp=np.array([10000.0, 2000.0, 6000.0]),
         vs=np.array([6000.0, 1000.0, 3400.0]),
     )
@@ -859,7 +858,7 @@ def test_travel_time_grids_options():
     p = G.projection_of(g)
     assert p.kind == "tmerc" and p.rotation == 0.0
     assert (p.latitude, p.longitude) == pytest.approx((40.0, -120.0), abs=0.05)
-    with pytest.raises(TypeError, match=r"layered_model\(\)\) or a spool of 3D"):
+    with pytest.raises(TypeError, match=r"LayeredModel\(\), a table .* or the path"):
         nll.travel_time_grids(sta, 1, angles=True)
     # transverse Mercator: stations beyond its domain (85 degrees from the
     # central meridian on the equator) are refused
@@ -1422,11 +1421,12 @@ def test_locate_with_vp_vs_ratio_computes_p_grids_only(synthetic):
     own ratio locates as its S grids do."""
     first = synthetic.model.at(depth=0.0)
     ratio = first["vp"] / first["vs"]
+    p_only = synthetic.model.replace(vs=None)
     _, res = with_arrays(
         nll.locate,
         synthetic.catalog,
         synthetic.inventory,
-        synthetic.model,
+        p_only,
         vp_vs_ratio=ratio,
     )
     assert res is not None and len(res["dropped_pick"]) == 0
@@ -1442,9 +1442,7 @@ def test_locate_with_vp_vs_ratio_computes_p_grids_only(synthetic):
             "locate",
             lambda *a, _real=_nll.locate, **kw: seen.update(kw) or _real(*a, **kw),
         )
-        nll.locate(
-            synthetic.catalog, synthetic.inventory, synthetic.model, vp_vs_ratio=1.7
-        )
+        nll.locate(synthetic.catalog, synthetic.inventory, p_only, vp_vs_ratio=1.7)
     assert set(seen["grid_phase"]) == {"P"}
 
 
@@ -1456,26 +1454,31 @@ def test_a_model_without_s_velocities_takes_a_ratio(synthetic, tmp_path):
     path = tmp_path / "model.csv"
     p_only.to_csv(path, index=False)
     kw = dict(vp_vs_ratio=1.75, grid_spacing=1000.0)
-    want = nll.locate(ds.catalog[:1], ds.inventory, ds.model, **kw).catalog
+    with_vs = p_only.assign(vs=p_only["vp"] / 1.75)
+    want = nll.locate(
+        ds.catalog[:1], ds.inventory, with_vs, grid_spacing=1000.0
+    ).catalog
     for model in (p_only, path):
         got = nll.locate(ds.catalog[:1], ds.inventory, model, **kw).catalog
         a, b = got[0].preferred_origin(), want[0].preferred_origin()
         assert str(a.method_id).endswith("nonlinloc") and a is not b
         assert (a.time, a.latitude, a.depth) == (b.time, b.latitude, b.depth)
-        with pytest.raises(ValueError, match="vp_vs_ratio"):
-            nll.locate(ds.catalog[:1], ds.inventory, model)
+        # and without it by its P picks alone
+        with pytest.warns(PickSkippedWarning, match=r"16 pick\(s\) not used.*no_grid"):
+            out, arrays = with_arrays(
+                nll.locate, ds.catalog[:1], ds.inventory, model, grid_spacing=1000.0
+            )
+        assert arrays["used_phase_count"].tolist() == [16]
+        assert {a.phase for a in out[0].preferred_origin().arrivals} == {"P"}
 
 
 @pytest.mark.parametrize("suffix", ["csv", "parquet"])
 def test_a_file_is_as_the_same_table_in_memory(synthetic, tmp_path, suffix):
-    """A ratio beside the model's own S velocities too: S comes from P by it."""
     ds = synthetic
     path = tmp_path / f"model.{suffix}"
     getattr(ds.model.to_frame(), f"to_{suffix}")(path, index=False)
     a, b = (
-        nll.locate(
-            ds.catalog[:1], ds.inventory, m, vp_vs_ratio=1.7, grid_spacing=1000.0
-        )
+        nll.locate(ds.catalog[:1], ds.inventory, m, grid_spacing=1000.0)
         .catalog[0]
         .preferred_origin()
         for m in (ds.model, path)
@@ -1545,8 +1548,8 @@ def test_shallow_events_of_a_small_network():
     """Events 450 m under a network 2.2 km wide are found there, not in the air;
     legacy mode keeps the spacing of 500 m."""
     stations = _network(2200.0, 8)
-    model = layered_model(
-        [0.0, 150.0, 520.0], [2200.0, 3400.0, 4200.0], [1100.0, 1900.0, 2400.0]
+    model = LayeredModel(
+        depth_min=[0, 150, 520], vp=[2200, 3400, 4200], vs=[1100, 1900, 2400]
     )
     kw = dict(grid_spacing=5.0, margin=1000.0, depth_max=1500.0)
     grids = nll.travel_time_grids(stations, model, **kw)

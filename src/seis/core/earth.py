@@ -65,14 +65,15 @@ MATERIAL: dict[str, tuple[str | None, str, Callable]] = {
     "qp": (None, *_QUALITY),
     "qs": (None, *_QUALITY),
 }
-#: The units of papers: values that are all below 50 are in them.
-_PAPERS = {"vp": "km/s", "density": "g/cm³"}
+#: The units of papers: values that are all below these limits are in them (or ``vs``
+#: is a ratio).
+_PAPERS = {"vp": ("km/s", 50), "vs": ("km/s", 10), "density": ("g/cm³", 50)}
 
 
 def _material(given: dict, shape: tuple[int, ...], of: str) -> dict[str, np.ndarray]:
     """The numbers of a material among the ``given`` arguments, checked, without those
     that are None: arrays of ``shape``, of a number for each of the ``of`` or one for
-    all."""
+    all. An array that somebody can write to, or its owner, is copied."""
     numbers: dict[str, np.ndarray] = {}
     for name, (unit, rule, good) in MATERIAL.items():
         if given[name] is None and name != "vp":
@@ -86,11 +87,15 @@ def _material(given: dict, shape: tuple[int, ...], of: str) -> dict[str, np.ndar
                 f"{name}: must be one number{size if shape else ''}, got an array of "
                 f"shape {x.shape}"
             )
+        if x.flags.writeable or getattr(x.base, "flags", x.flags).writeable:
+            x = x.copy()
+            x.flags.writeable = False
         x = numbers[name] = np.broadcast_to(x, shape)
         each(name, x, good(x, numbers["vp"]), f"must be {rule}")
-        if name in _PAPERS and (most := x.max()) < 50:
+        theirs, limit = _PAPERS.get(name, ("", 0))
+        if 0 < (most := x.max()) < limit:
             raise ValueError(
-                f"{name}: must be in {unit}, got at most {most:g} ({_PAPERS[name]}?)"
+                f"{name}: must be in {unit}, got at most {most:g} ({theirs}?)"
             )
     return numbers
 
@@ -764,8 +769,8 @@ class GridModel(_Model):
     projection : seis.core.proj.Projection or str
         Where x and y are: a `~~seis.core.proj.Projection` or its text.
     vp : array_like or float
-        P velocity (m/s), an array of ``(len(x), len(y), len(depth))``, which is not
-        copied; or, as in all below, one number for all cells.
+        P velocity (m/s), an array of ``(len(x), len(y), len(depth))`` or, as in all
+        below, one number for all cells.
     vs, density, qp, qs : array_like or float, optional
         S velocity (m/s), density (kg/m³) and quality factors, as in `LayeredModel()`.
 
@@ -979,6 +984,13 @@ def _listed(names, last: str = "and") -> str:
     return f"{', '.join(some)} {last} {end}" if some else end
 
 
+def way_to_layers(velocity_model) -> str:
+    """The way out where a user gave gradients, or the path of a file with them, which
+    must be read first."""
+    model = "seis.io.read_velocity_model(path)" if is_path(velocity_model) else "model"
+    return f"give {model}.to_layers(step=250)"
+
+
 def model_for(program: str, velocity_model, *, vp_vs_ratio=None) -> Any:
     """
     The ``velocity_model`` that a user gave to a ``program``, in any form that
@@ -990,7 +1002,7 @@ def model_for(program: str, velocity_model, *, vp_vs_ratio=None) -> Any:
     kind = type(model)
     if kind not in takes.kinds:
         way = {
-            GradientModel: "give model.to_layers(step=250)",
+            GradientModel: way_to_layers(velocity_model),
             SectionModel: "give model.layers",
         }.get(kind, takes.grid)
         raise ValueError(

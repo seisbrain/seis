@@ -167,7 +167,7 @@ def _lines(section: SectionModel, x_min, x_max, depth_max):
     lines = [(np.array(ends), np.full(2, depth)) for depth in depths]
     for k, line in section._lines.items():
         lines[k] = line["x"].to_numpy(), line["depth"].to_numpy()
-    top = float(lines[-2][1].max())
+    top = float(np.interp(lines[-2][0].clip(*ends), *lines[-2]).max())
     if not (math.isfinite(bottom) and bottom > top):
         raise ValueError(
             f"depth_max: must be below the top of the last layer ({top} m), got "
@@ -263,12 +263,27 @@ def mesh(
     thick = np.diff(tops, axis=0).max(axis=1)
     slope = np.abs(np.diff(tops, axis=1) / np.diff(at)).max(axis=1)
     steep = np.hypot(1.0, np.maximum(slope[:-1], slope[1:]))
+    regions = [
+        _Region(f"bodies[{i}]", b.x, b.depth, n_layers + i)
+        for i, b in enumerate(section.bodies)
+    ]
+    regions += [
+        _Region(f"cavities[{i}]", hole["x"].to_numpy(), hole["depth"].to_numpy(), -1)
+        for i, hole in enumerate(section.cavities)
+    ]
+    # (those wholly beside or below the mesh are left out, as the ground is there)
+    regions = [
+        b
+        for b in regions
+        if b.x.min() < right and b.x.max() > left and b.depth.min() < tops[-1, 0]
+    ]
     fine = size[:n_layers].copy()
-    for b, h in zip(section.bodies, size[n_layers:], strict=True):
-        met = (tops[:-1].min(axis=1) < b.depth.max()) & (
-            tops[1:].max(axis=1) > b.depth.min()
-        )
-        fine[met] = np.minimum(fine[met], h)
+    for b in regions:
+        if b.row >= 0:
+            met = (tops[:-1].min(axis=1) < b.depth.max()) & (
+                tops[1:].max(axis=1) > b.depth.min()
+            )
+            fine[met] = np.minimum(fine[met], size[b.row])
     # (a hair less, so that a layer of whole elements gets no more)
     cut = lambda length, h: np.maximum(np.ceil(length / h * (1 - 1e-9)), 1)  # noqa: E731
     columns, rows = cut(right - left, (fine / steep).min()), cut(thick, fine)
@@ -289,14 +304,6 @@ def mesh(
     x = np.broadcast_to(x, depth.shape).copy()
     material = np.repeat(np.arange(n_layers), rows)
     material = np.broadcast_to(material[:, None], (len(material), columns)).copy()
-    regions = [
-        _Region(f"bodies[{i}]", b.x, b.depth, n_layers + i)
-        for i, b in enumerate(section.bodies)
-    ]
-    regions += [
-        _Region(f"cavities[{i}]", hole["x"].to_numpy(), hole["depth"].to_numpy(), -1)
-        for i, hole in enumerate(section.cavities)
-    ]
     if regions:
         rails = dict(zip(np.append(0, np.cumsum(rows)).tolist(), lines, strict=True))
         regions = [_clipped(b, left, right, lines) for b in regions]
@@ -524,6 +531,8 @@ def _moved(p, ways, rails, most, kept):
     for _, mine, places in ways:
         held |= mine
         goal[:, mine] = places[:, mine]
+    if not held.any():  # (a body that covers the whole mesh)
+        return p
     # the others follow them, in a window as wide as the bodies again
     rows, columns = (np.flatnonzero(held.any(axis=a)) for a in (1, 0))
     window = []

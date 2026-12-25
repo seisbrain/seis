@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import functools
 import re
+from pathlib import Path
 
 import isola_helpers
 import numpy as np
@@ -13,6 +13,8 @@ import pytest
 import seis
 import seis.associate.octo as octo
 import seis.associate.real as real
+import seis.locate.hypoinverse as hypo
+import seis.locate.nonlinloc as nll
 import seis.source.hash as hash
 import seis.source.isola as isola
 import seis.synthetic.specfem2d as sf2
@@ -22,10 +24,12 @@ from seis import (
     LayeredModel,
     SectionModel,
     examples,
+    locate,
     surface,
     taup,
 )
 from seis.core import earth
+from seis.locate import catalog_differential_times, growclust, hypodd
 
 FRAME = "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
 #: The numbers of three layers, or depths of nodes.
@@ -36,52 +40,55 @@ MATERIAL = {
     "qp": [300.0, 600.0, 900.0],
     "qs": [150.0, 300.0, 450.0],
 }
+DATA = examples.load()
+PICKS = DATA.catalog.picks.drop(columns="event_id")
+#: In the first cell of a grid.
+STATION = pd.DataFrame(
+    {"network": "XX", "station": "S1", "latitude": [40.001], "longitude": -119.999}
+).assign(elevation=0.0)
 
 
-@functools.cache
-def example():
-    """One located event with its picks and stations."""
-    return examples.make_synthetic(n_events=1)
-
-
-def run_hash(model):
-    ex = example()
-    hash.focal_mechanisms(ex.catalog, ex.inventory, model)
-
-
-def run_octo(model):
-    ex = example()
-    octo.associate(ex.catalog.picks.drop(columns="event_id"), ex.inventory, model)
-
-
-def run_real(model):
-    ex = example()
-    picks = ex.catalog.picks.drop(columns="event_id")
-    real.associate(picks, ex.inventory, model, search_radius=40e3)
-
-
-def run_isola(model):
-    ex = isola_helpers.dataset()
-    stream = ex.stream.select(station="[AB]")
-    settings = {"n_bootstrap": 0, "n_samples": 0}
-    kw = isola_helpers.quick(trial_depths=[8000.0], settings=settings)
+def moment_tensors(model):
+    """ISOLA's from two stations and one trial depth."""
+    kw = isola_helpers.quick(
+        trial_depths=[8000.0], settings={"n_bootstrap": 0, "n_samples": 0}
+    )
+    records = isola_helpers.dataset().stream.select(station="[AB]")
     stations = isola_helpers.STATIONS.iloc[:2]
-    isola.moment_tensors(isola_helpers.catalog(), stations, model, stream, **kw)
+    isola.moment_tensors(isola_helpers.catalog(), stations, model, records, **kw)
 
 
 #: Every program that takes the models by itself: how it is run with one. The others
 #: still take their models as they were, and only `earth.model_for()` is asked.
 RUNS = {
-    "HASH": run_hash,
-    "ISOLA": run_isola,
-    "Octo": run_octo,
-    "REAL": run_real,
+    "Octo": lambda model: octo.associate(PICKS, DATA.inventory, model),
+    "REAL": lambda model: real.associate(
+        PICKS, DATA.inventory, model, search_radius=4e4
+    ),
+    "HASH": lambda model: hash.focal_mechanisms(DATA.catalog, DATA.inventory, model),
+    "ISOLA": moment_tensors,
+    "Hypoinverse": lambda model: hypo.locate(DATA.catalog, DATA.inventory, model),
+    "NonLinLoc": lambda model: nll.travel_time_grids(STATION, model, phases=["P"]),
+    "HypoDD": lambda model: relocated(hypodd, model),
+    "GrowClust": lambda model: relocated(growclust, model, fill_cc=1.0),
+    "invert_velocity_model": lambda model: locate.invert_velocity_model(
+        DATA.catalog, DATA.inventory, model, n_trials=0
+    ),
     "TauP": lambda m: taup.travel_time_table(m, distance_max=5e3, depth_max=5e3),
     "seis.surface": lambda model: surface.dispersion(model, [10.0]),
     "SPECFEM2D": lambda model: sf2.mesh(
         model, x_min=0, x_max=4e4, depth_max=2e4, frequency_max=0.2
     ),
 }
+
+
+def relocated(program, model, **options):
+    """The example's events, relocated with a model."""
+    if isinstance(model, GradientModel):  # (GrowClust's stays above the centre)
+        model = model.replace(depth=model.to_frame()["depth"] / 100.0)
+    ex = examples.load()
+    dt = catalog_differential_times(ex.catalog)
+    program.relocate(ex.catalog, ex.inventory, model, differential_times=dt, **options)
 
 
 def made(kind: type, names, fluid: int | None = None):
@@ -218,6 +225,38 @@ def test_it_runs_or_says_why_not(program):
 def test_the_sentences(program, model, message):
     with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
         earth.model_for(program, model)
+
+
+def test_the_way_out_for_a_path(tmp_path):
+    """There is no model yet whose method could be called."""
+    path = tmp_path / "ramp.nd"
+    path.write_text("0 5 2.9 2.7\n10 6 3.5 2.7\n")
+    way = "give seis.io.read_velocity_model(path).to_layers(step=250)"
+    with pytest.raises(ValueError, match=re.escape(f"is a GradientModel: {way}")):
+        earth.model_for("HypoDD", path)
+
+
+def test_the_table_of_the_guide():
+    """It has a row for each program, with what `PROGRAMS` says in words."""
+    guide = Path(__file__).parents[2] / "docs" / "user_guide" / "earth_models.qmd"
+    table = guide.read_text(encoding="utf-8").split("| Program | Geometry |")[1]
+    words = {
+        "layers": LayeredModel,
+        "gradients": GradientModel,
+        "section": SectionModel,
+        "grid": GridModel,
+    }
+    found = {}
+    for row in table.split("\n\n")[0].splitlines()[2:]:
+        names, geometry, needs, fluid = row.split("|")[1:-1]
+        kinds = tuple(words[w] for w in re.findall("|".join(words), geometry))
+        needs = needs.split(";")[0]
+        numbers = tuple(re.findall(r"`(\w+)`", needs))
+        # (a program without a name of its own has that of its module or function)
+        names = re.sub(r".*\(`(.*?)`\).*", r"\1", names)
+        for name in re.findall(r"[\w.]+", names):
+            found[name] = kinds, numbers, fluid.strip(), "ratio" in needs
+    assert found == {name: takes[:4] for name, takes in earth.PROGRAMS.items()}
 
 
 def test_a_ratio_gives_the_s_velocities():

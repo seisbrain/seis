@@ -534,7 +534,9 @@ def test_a_model_of_another_kind(prog):
         pytest.skip("its registry row has no velocity model")
     dataset = layers_dataset(data.model.to_frame())
     data = SimpleNamespace(**vars(data) | {"model": dataset})
-    with pytest.raises(TypeError, match=r"\.(layered_model|LayeredModel)\b"):
+    with pytest.raises(
+        TypeError, match=r"seis\.(core\.velocity\.layered_model|LayeredModel\(\))"
+    ):
         prog._replace(data=lambda: data).run(data.input)
 
 

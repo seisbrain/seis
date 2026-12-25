@@ -131,6 +131,7 @@ PROGRAMS = {
     "seis.viz.source_depth": (None, {}),
     "seis.viz.spectra": (None, {}),
     "seis.viz.stereonet": (None, {}),
+    "seis.viz.velocity_model": (None, {}),
     "seis.waveform.cluster": ("xcorr.CLUSTER_DEFAULTS", {}),
     "seis.waveform.correlation_differential_times": ("xcorr.DEFAULTS", {}),
     "seis.waveform.reject_windows": (None, {}),
@@ -489,6 +490,9 @@ def test_legacy_functions_have_the_same_signatures(package):
     legacy = getattr(module, "legacy", None)
     for name in getattr(legacy, "__all__", ()):
         new, old = (parameters(getattr(m, name)) for m in (module, legacy))
+        # Hypoinverse's own kinds of models go into the legacy function alone
+        assert ("s_velocity_model" in old) == package.endswith("hypoinverse")
+        old.pop("s_velocity_model", None)
         assert [(p.name, p.kind, p.default) for p in old.values()] == [
             (p.name, p.kind, p.default) for p in new.values()
         ]
@@ -583,7 +587,8 @@ def test_a_wrong_setting_is_an_error(path):
     """It lists the right ones, before the catalog is read."""
     function = found(path)
     _, needs = PROGRAMS[path]
-    settings = rusts(path).keys() - options(function).keys()
+    # (posb is a setting of hypoinverse.legacy.locate alone)
+    settings = rusts(path).keys() - options(function).keys() - {"posb"}
     required = [k for k, p in parameters(function).items() if p.default is p.empty]
     call = dict.fromkeys(required, Unreadable()) | needs
     with pytest.raises(ValueError, match="no 'bogus'; there are") as error:

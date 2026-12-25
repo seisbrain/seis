@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from typing import Any, NamedTuple
 
@@ -16,8 +15,8 @@ from seis.citations import cite
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._params import Defaults, check_settings, takes_settings
+from seis.core.earth import ModelLike, model_for
 from seis.core.stations import POSITION_TOLERANCE, StationsLike, channel_table
-from seis.core.velocity import _checked_1d
 from seis.locate._relocated import read_arrivals
 from seis.locate.hypodd._catalog import (
     Inputs,
@@ -69,12 +68,6 @@ The default ``schedule`` of `relocate()`, a DataFrame with a row for each set of
 iterations; the [guide](../user-guide/hypodd.qmd#the-schedule) has its columns.
 ``hdd.SCHEDULE.assign(weight_ct_s=0.5)`` is one with another weight.
 """
-
-#: What to do instead of giving HypoDD a 3D velocity model.
-THREE_D_ALTERNATIVE = (
-    "relocate with seis.locate.growclust.relocate and travel-time grids of the 3D "
-    "model (grids=)"
-)
 
 
 @takes_settings(_PH2DT)
@@ -188,7 +181,7 @@ _ITERATIONS = dict.fromkeys(
 def relocate(
     catalog,
     stations: StationsLike,
-    velocity_model: pd.DataFrame | str | os.PathLike,
+    velocity_model: ModelLike,
     *,
     differential_times: pd.DataFrame,
     max_station_distance: float = 150000.0,
@@ -212,10 +205,10 @@ def relocate(
     stations : path, Inventory or pandas.DataFrame
         A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
-    velocity_model : pandas.DataFrame, str or PathLike
-        A 1D model (`seis.core.velocity.layered_model()`), or the path of a
-        file of one. Its first top is HypoDD's surface: write it above the events
-        and at or below the lowest station.
+    velocity_model : LayeredModel, pandas.DataFrame or path-like
+        A `seis.LayeredModel`, a table of layers, or a file of a model. Its first
+        ``depth_min`` is HypoDD's surface: write it above the events and at or below
+        the lowest station.
     differential_times : pandas.DataFrame
         [Differential times](../user-guide/io.qmd#differential-times) of
         `ph2dt_differential_times()`,
@@ -320,7 +313,7 @@ def relocate(
 
     More in the [HypoDD guide](../user-guide/hypodd.qmd).
     """
-    model = _checked_1d(velocity_model, "HypoDD", THREE_D_ALTERNATIVE)
+    model = model_for("HypoDD", velocity_model).to_frame()
     params = dict(
         max_station_distance=max_station_distance,
         min_obs=min_obs,
@@ -333,7 +326,7 @@ def relocate(
     params["schedule"] = schedule_array(schedule)
     times = checked_differential_times(differential_times)
     # HypoDD's surface is depth 0: its depths are from the top of the model.
-    tops, vp, vs = (model[k].to_numpy(np.float64) for k in ("depth", "vp", "vs"))
+    tops, vp, vs = (model[k].to_numpy() for k in ("depth_min", "vp", "vs"))
     layers = (tops - tops[0], vp, vs)
     kinds = data_kinds(times)
     data = kinds[0] if len(kinds) == 1 else "both"

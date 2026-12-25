@@ -20,12 +20,13 @@ from hypodd_helpers import (
 from obspy import UTCDateTime
 from obspy.core.event import Magnitude
 from seis._seis import hypodd as _hypodd
+from shared import assert_same_model
 
 import seis.io as sio
 import seis.locate.hypodd as hypodd
+from seis import LayeredModel
 from seis.core import to_catalog, to_tables
 from seis.core._relative import travel_time_differences
-from seis.core.velocity import layered_model
 from seis.locate.hypodd import io
 from seis.warnings import (
     DataSkippedWarning,
@@ -34,7 +35,7 @@ from seis.warnings import (
 )
 
 #: A model for a hypoDD.inp whose model does not matter.
-HALF_SPACE = layered_model([0.0], [5000.0], [3000.0])
+HALF_SPACE = LayeredModel(depth_min=0.0, vp=5000.0, vs=3000.0)
 
 #: Small input files written from the format descriptions of the user
 #: guide (Waldhauser, 2001, OFR 01-113, and its 2012 update), so that the
@@ -654,8 +655,10 @@ def test_read_inputs_keeps_the_frame_of_the_files(tmp_path, top_shift):
     write_hypodd_files(tmp_path, data="ct", top_shift=top_shift, **INP)
     inputs = io.read_inputs(tmp_path / "hypoDD.inp")
     inp = io.read_hypodd_inp(tmp_path / "hypoDD.inp")
-    np.testing.assert_array_equal(
-        inputs["velocity_model"].depth, [0.0, *inp["velocity_model"].depth[1:]]
+    model = inp.pop("velocity_model")
+    tops = model.to_frame()["depth_min"]
+    assert_same_model(
+        inputs["velocity_model"], model.replace(depth_min=[0.0, *tops[1:]])
     )
     out = table(hypodd.relocate(**inputs).catalog)
     raw = relocate_in_file_frame(tmp_path, kinds=("ct",))
@@ -665,13 +668,10 @@ def test_read_inputs_keeps_the_frame_of_the_files(tmp_path, top_shift):
     np.testing.assert_allclose(out["depth"], raw["depth"], atol=1e-6)
     # Another first top: the same inputs.
     files = inp.pop("files")
-    model = inp.pop("velocity_model")
-    model.loc[0, "depth"] = -7000.0
+    model = model.replace(depth_min=[-7000.0, *tops[1:]])
     io.write_hypodd_inp(files, model, tmp_path / "hypoDD.inp", **inp)
     again = io.read_inputs(tmp_path / "hypoDD.inp")
-    np.testing.assert_array_equal(
-        again["velocity_model"].depth, inputs["velocity_model"].depth
-    )
+    assert_same_model(again["velocity_model"], inputs["velocity_model"])
 
 
 def test_read_inputs_rejects_layers_above_the_surface(tmp_path):

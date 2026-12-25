@@ -11,13 +11,12 @@ from seis.core import grid as G
 from seis.core.proj import Projection
 from seis.core.velocity import (
     check_velocity_grid,
-    grids_of,
     layered_model,
     layered_to_grid,
     velocity_at,
     velocity_grid,
 )
-from seis.locate.nonlinloc.core import _layers
+from seis.locate.nonlinloc.core import _layer_rows
 
 FRAME = "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
 # interfaces off the nodes and on them
@@ -33,10 +32,11 @@ def test_to_grid_is_vel2grid(spacing):
     x = -3000.0 + spacing * np.arange(5)
     y = 1000.0 + spacing * np.arange(3)
     z = -1000.0 + spacing * np.arange(int(30000 / spacing))
-    grids = grids_of(layered_to_grid(MODEL, x, y, z, FRAME, grid_spacing=spacing))
+    model = seis.LayeredModel(**MODEL.rename(columns={"depth": "depth_min"}))
+    grids = model.to_grid(x=x, y=y, depth=z, projection=FRAME).patches
     origin, sp, shape = G.geometry(grids["vp"])
     assert sp == (spacing,) * 3 and shape == (5, 3, len(z))
-    layers = _layers(MODEL, z[0])
+    layers = _layer_rows(model, z[0])
     for var, wave in (("vp", "P"), ("vs", "S")):
         ref = _nll.vel2grid(layers, list(shape), list(origin), list(sp), wave=wave)
         values = (spacing / 1000) / (grids[var].data / 1000)

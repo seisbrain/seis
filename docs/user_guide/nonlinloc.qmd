@@ -39,7 +39,7 @@ from_tables = nll.locate(picks, stations, model).catalog
 picks.head(3)
 ```
 
-Files too: `nll.locate("picks.xml", "stations.xml", "model.csv")`. Only P and S first arrivals count ([which phases](basics.qmd#events-and-picks)).
+Files too: `nll.locate("picks.xml", "stations.xml", "model.csv")`. The model may also have gradients, or be a grid ([Earth models](earth_models.qmd)). Only P and S first arrivals count ([which phases](basics.qmd#events-and-picks)).
 
 ## Read the results
 
@@ -118,7 +118,7 @@ for name, events in {"samples": places, "most probable": best}.items():
 
 | Option | Default | Meaning |
 |---|---|---|
-| `vp_vs_ratio` | none | S times are the P times times this ratio, also where the model has S velocities. Without it, S has times of its own, from the S velocities of the model or the S grids. |
+| `vp_vs_ratio` | none | S times are the P times times this ratio: for a model without `vs`, or for `grids`. A model with `vs` gives S its own times and takes no ratio. |
 | `delays` | none | Station delays, as [Hypoinverse's](hypoinverse.qmd#station-residuals). |
 | `margin` | 30000 | How far the search reaches beyond the stations on every side (m). Raise it for events [outside the network](#outside-the-grid). |
 | `depth_max` | 40000 | Bottom of the search (m below sea level). |
@@ -143,7 +143,7 @@ The grids belong to the places of the stations: those of another place than wher
 
 ## Locate in a 3D model
 
-Pass a 3D model (`seis.core.velocity.velocity_grid`, cubic cells in a map projection, or a file of one) as the velocity model: the grids are computed on its nodes and the search covers all of it. It ends at the sides of the model, so make that larger for events outside the network; there is no `margin` or `grid_spacing`. The `synthetic3d` picks come from a model 5% slower in the west and 5% faster in the east:
+Pass a `seis.GridModel` with cubic cells ([Earth models](earth_models.qmd)), or a file of one, as the velocity model: the grids are computed on its nodes and the search covers all of it. It ends at the sides of the model, so make that larger for events outside the network; there is no `margin` or `grid_spacing`. The `synthetic3d` picks come from a model 5% slower in the west and 5% faster in the east:
 
 ```{python}
 ex3 = examples.load("synthetic3d")
@@ -224,8 +224,9 @@ from_files = nll.locate(**inputs, velocity_model=model).catalog
 ```
 
 - **Paths:** NLLoc opens the paths in the file from its working directory. If that is not yours, give it: `nll.io.read_inputs("project/run/nlloc.in", root="project")`.
+- **Gradients** of `LAYER` lines are kept; the last layer must have none. Above the first line Vel2Grid continues its gradient, and seis keeps its velocity.
 - **Grids:** to use those of Grid2Time, read them in place of the model: `grids = [g for path in sorted(glob("time/*.time.hdr")) for g in sio.read_grid(path)]`, and `nll.locate(**inputs, grids=grids)`.
-- **Vp/Vs:** a positive ratio in `LOCMETH` is `inputs["vp_vs_ratio"]`: S times come from the P grids, also where there are S grids.
+- **Vp/Vs:** a positive ratio in `LOCMETH` is `inputs["vp_vs_ratio"]`: S times come from the P grids, also where there are S grids. If the `LAYER` lines have S velocities too, do as NLLoc and leave those out: `nll.locate(**inputs, velocity_model=model.replace(vs=None))`; or keep them and drop the ratio: `del inputs["vp_vs_ratio"]`.
 - **Picks that NLLoc leaves out**, by their weight, phase or `LOCEXCLUDE`, are rejected picks of the catalog.
 - **Refused:** a statement that would change the locations and that `locate` does not have, such as `LOCINCLUDE`, a largest number of picks or a smallest station distance in `LOCMETH`, more than one `LOCGRID`, different `LOCDELAY`s for the locations of one station, or one for another phase than P and S.
 - **Changes:** `inputs` is a dict, `inputs["settings"]` too: change them as you like.

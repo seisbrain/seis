@@ -389,6 +389,6 @@ for step in range(4):
 
 ## Settings {#settings}
 
-Every setting with its default: `hypo.SETTINGS`, explained in the reference of [`hypo.locate`](../reference/locate.hypoinverse.locate.qmd).
+Every setting with its default: `hypo.SETTINGS`, explained in the reference of [`hypo.locate`](../reference/locate.hypoinverse.locate.qmd). `posb` is for `hypo.legacy.locate` alone.
 
 ## References

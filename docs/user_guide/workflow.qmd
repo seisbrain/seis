@@ -155,7 +155,7 @@ mechanisms[["strike_1", "dip_1", "rake_1", "strike_2", "dip_2", "rake_2"]].round
 
 The example events share one mechanism, 30/60/90, whose auxiliary plane is 210/30/90. HASH reports either plane first, so a solution near 210/30/90 in `strike_1`, `dip_1`, `rake_1` is the same mechanism. With 16 P polarities per event many planes fit, and HASH reports the average of the acceptable ones: expect it up to about 20° (rotation angle) from the truth, about as far as the spread of the acceptable planes, the fault plane uncertainty in the mechanism's comment (about 20° here; [HASH](hash.qmd#find-mechanisms-for-a-catalog)). With several acceptable solutions, an event has more than one row; `preferred` marks the one to use.
 
-`sio.write_events(result, "catalog.xml")` writes the result as QuakeML ([Files and formats](io.qmd#save)). `core.to_catalog(result)` gives an ObsPy catalog, which is yours to change ([Results](basics.qmd#results)).
+After `import seis.io as sio`, `sio.write_events(result, "catalog.xml")` writes the result as QuakeML ([Files and formats](io.qmd#save)). `core.to_catalog(result)` gives an ObsPy catalog, which is yours to change ([Results](basics.qmd#results)).
 
 ## An earthquake of your own {#download}
 

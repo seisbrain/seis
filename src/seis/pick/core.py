@@ -227,8 +227,9 @@ def trigger(
     from seis import examples, pick
 
     waveforms = examples.make_source().waveforms
-    picks = pick.trigger(waveforms, method="classic", trigger_threshold=5.0)
-    picks = pick.refine(waveforms, picks)  # the picks of a trigger come late
+    band = waveforms.detrend("time").pass_filter(time=(2.0, 20.0), zerophase=False)
+    picks = pick.trigger(band, method="classic", trigger_threshold=5.0)
+    picks = pick.refine(band, picks)  # the picks of a trigger come late
     ```
     """
     return _trigger(**locals())
@@ -444,10 +445,10 @@ def ar_aic(
     s_window: float = 0.2,
 ) -> pd.DataFrame:
     """
-    Pick one P and one S on the three components of each station (AR-AIC).
+    Pick at most one P and one S on the components of each station (AR-AIC).
 
     The picker is that of Akazawa (2004) and Leonard & Kennett (1999). However
-    long a record is, it gives one P and one S: cut windows around the events
+    long a record is, it gives at most one of each: cut windows around the events
     first. ObsPy's ``ar_pick``, which `seis.pick.legacy.ar_aic()` gives, uses
     each sample in its own prediction and drops picks whose criterion is not
     negative, so some of its picks differ.
@@ -480,7 +481,9 @@ def ar_aic(
     ```python
     from seis import examples, pick
 
-    picks = pick.ar_aic(examples.make_source().waveforms)
+    waveforms = examples.make_source().waveforms
+    band = waveforms.detrend("time").pass_filter(time=(2.0, 20.0), zerophase=False)
+    picks = pick.ar_aic(band)
     ```
     """
     return _ar_aic(**locals())
@@ -562,7 +565,8 @@ def refine(
     from seis import examples, pick
 
     waveforms = examples.make_source().waveforms
-    picks = pick.refine(waveforms, pick.trigger(waveforms))
+    band = waveforms.detrend("time").pass_filter(time=(2.0, 20.0), zerophase=False)
+    picks = pick.refine(band, pick.trigger(band))
     ```
 
     Which channel a pick is refined on is in the
@@ -673,8 +677,9 @@ def polarity(
     from seis import examples, pick
 
     waveforms = examples.make_source().waveforms
-    picks = pick.refine(waveforms, pick.filterpicker(waveforms))
-    picks = pick.polarity(waveforms, picks, overwrite=True)
+    band = waveforms.detrend("time").pass_filter(time=(2.0, 20.0), zerophase=False)
+    picks = pick.refine(band, pick.filterpicker(band))
+    picks = pick.polarity(band, picks, overwrite=True)
     ```
 
     More in the [guide](../user-guide/pick.qmd#polarities) and in

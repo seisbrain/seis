@@ -38,7 +38,7 @@ for src in (csv.encode(), io.BytesIO(csv.encode())):
 stations
 ```
 
-CSV columns are read as text first, so codes such as location `00` and network `NA` stay text. Every reader returns SI units (m, m/s), whatever units the file holds, except the values of [NonLinLoc grids](#read-nonlinloc-grids).
+CSV columns are read as text first, so codes such as location `00` and network `NA` stay text. Every reader returns SI units (m, m/s), whatever units the file holds.
 
 ## Choose the format
 

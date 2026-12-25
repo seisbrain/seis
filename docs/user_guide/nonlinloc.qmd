@@ -131,7 +131,7 @@ NonLinLoc's other parameters go in `settings` by its own names, only those you c
 
 ## Reuse travel-time grids {#grids}
 
-Grids take most of the time: compute them once and pass `grids=`. The search ends at the depth of the grids. Sideways it goes as far as the `margin` of `locate`: give both calls the same `margin`, or the picks of stations whose grids are too small are left out, with a `PickSkippedWarning`. With `angles=True` the grids hold the take-off angles too, which `locate` then reports:
+Grids take most of the time: compute them once and pass `grids=`. By default the search ends at the depth of the grids. Sideways it goes as far as the `margin` of `locate`, so give both calls the same: the picks of stations whose grids are too small are left out, with a `PickSkippedWarning`, and if all are too small it is an error. With `angles=True` the grids hold the take-off angles too, which `locate` then reports:
 
 ```{python}
 grids = nll.travel_time_grids(ex.inventory, ex.model, angles=True)

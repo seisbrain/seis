@@ -168,7 +168,7 @@ Wrong arguments raise `ValueError` or `TypeError`. The few exceptions seis defin
 
 ## Threads and reproducibility
 
-Events, grid nodes and bootstrap samples run in parallel on all CPUs; `RAYON_NUM_THREADS` limits them. Results do not depend on the thread count. Programs with random steps (HASH with its option `seed`, NonLinLoc with `seed` in its `settings`) draw each event's random numbers from that seed and the event's picks, so the same data and settings give the same results on every run, whatever the resource ids or the order of the events.
+Events, grid nodes and bootstrap samples run in parallel on all CPUs; `RAYON_NUM_THREADS` limits them. Results do not depend on the thread count, and programs with random steps have a `seed`, so the same data and settings give the same results on every run. HASH and NonLinLoc (`seed` in its `settings`) draw each event's random numbers from the seed and the event's picks: there the resource ids and the order of the events do not matter either.
 
 ## Import aliases
 

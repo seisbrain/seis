@@ -251,7 +251,8 @@ days.get_channels()
 A spool has the processing methods of a patch, `tr` and `remove_response` among them. Each applies to every patch by itself:
 
 ```{python}
-band = spool.chunk(time=None).detrend("time").pass_filter(time=(1.0, 10.0))
+records = spool.chunk(time=None).detrend("time")
+band = records.pass_filter(time=(1.0, 10.0), zerophase=False)  # causal, for picks
 print(band)
 ```
 

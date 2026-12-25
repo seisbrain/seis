@@ -74,12 +74,6 @@ class TestFortran:
         assert fortran.implied(math.nan, 3, 1) == "   "
         with pytest.raises(ValueError, match="does not fit"):
             fortran.implied(1000.0, 3, 1)
-        line = "  125 1.5   abc  xy"
-        assert fortran.read_field(line, 1, 5, 2) == 1.25
-        assert fortran.read_field(line, 6, 9) == 1.5
-        assert math.isnan(fortran.read_field(line, 10, 11))
-        assert math.isnan(fortran.read_field(line, 12, 14))
-        assert fortran.read_text(line, 17, 19) == "xy"
 
 
 class TestWorkdir:

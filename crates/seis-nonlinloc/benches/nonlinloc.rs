@@ -13,8 +13,8 @@ use ndarray::{Array3, s};
 use seis_nonlinloc::fmm::{fast_marching, fast_marching_2d};
 use seis_nonlinloc::plfd::{podvin_lecomte, podvin_lecomte_2d};
 use seis_nonlinloc::{
-    Events, Gaussian, Gaussian2, GridGeometry, Layer, LocateConfig, Method, ModelGridType,
-    ObsOptions, OctTreeParams, Search, Solver, Station, TimeGrid, TimeGridMode, TimeGridOptions,
+    Events, Gaussian, Gaussian2, GridGeometry, Layer, LocateConfig, Method, ObsOptions,
+    OctTreeParams, Search, Solver, Station, TimeGrid, TimeGridMode, TimeGridOptions,
     TravelTimeGrid, WaveType, grid2time, locate_events, parse_nlloc_obs, vel2grid,
 };
 
@@ -81,7 +81,7 @@ fn grids(
     } else {
         WaveType::S
     };
-    let model = vel2grid(&layers(), &g, wave, ModelGridType::SlowLen).unwrap();
+    let model = vel2grid(&layers(), &g, wave).unwrap();
     let opts = TimeGridOptions {
         mode,
         angles: true,
@@ -115,7 +115,7 @@ fn main() {
         ] {
             let two_d = shape[0] == 2;
             let g = GridGeometry::new(shape, [0.0, 0.0, -1.0], [0.5; 3]).unwrap();
-            let m = vel2grid(&layers(), &g, WaveType::P, ModelGridType::SlowLen).unwrap();
+            let m = vel2grid(&layers(), &g, WaveType::P).unwrap();
             // station at 1 km depth near the centre (2D: on the sheet's edge)
             let src = if two_d {
                 [0.0, 0.0, 4.0]

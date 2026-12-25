@@ -28,9 +28,8 @@ MODEL = layered_model([0.0, 3300.0, 12700.0, 25000.0], VP, VP / 1.73)
 @pytest.mark.parametrize("spacing", [700.0, 1000.0, 250.0])
 def test_to_grid_is_vel2grid(spacing):
     """R1: cell-centre sampling gives NonLinLoc's Vel2Grid model, bit for
-    bit, for both waves (Vel2Grid's km/s, of the m/s divided by 1000 as the
-    binding converts them) and as SLOW_LEN (to rounding: the binding divides
-    the km spacing by km/s)."""
+    bit, for both waves (its SLOW_LEN is the km spacing over the km/s, of the
+    m/s divided by 1000 as the binding converts them)."""
     x = -3000.0 + spacing * np.arange(5)
     y = 1000.0 + spacing * np.arange(3)
     z = -1000.0 + spacing * np.arange(int(30000 / spacing))
@@ -39,17 +38,9 @@ def test_to_grid_is_vel2grid(spacing):
     assert sp == (spacing,) * 3 and shape == (5, 3, len(z))
     layers = _layers(MODEL, z[0])
     for var, wave in (("vp", "P"), ("vs", "S")):
-        for kind, values in (
-            ("VELOCITY", grids[var].data / 1000),
-            ("SLOW_LEN", spacing / grids[var].data),
-        ):
-            ref = _nll.vel2grid(
-                layers, list(shape), list(origin), list(sp), wave=wave, grid_type=kind
-            )
-            if kind == "VELOCITY":
-                np.testing.assert_array_equal(values, ref)
-            else:
-                np.testing.assert_allclose(values, ref, rtol=1e-15, atol=0)
+        ref = _nll.vel2grid(layers, list(shape), list(origin), list(sp), wave=wave)
+        values = (spacing / 1000) / (grids[var].data / 1000)
+        np.testing.assert_array_equal(values, ref)
     # an independent conversion: the layer of each cell centre
     for k in range(len(z)):
         centre = z[k] + spacing / 2

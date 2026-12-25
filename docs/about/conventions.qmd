@@ -65,7 +65,7 @@ A `depth` is measured from sea level in every catalog, table, model and grid. Wh
 
 | Program | Its datum | What seis takes and returns |
 |---|---|---|
-| Hypoinverse, layered models | the stations at each event's depth datum, the mean elevation of those closest to its start; a model, which is below sea level, begins there: it is cut, or its top layer extended up to it | `depth` below sea level, with `model_depth` (below the datum) and `depth_datum` (m above sea level) beside it; trial depths (`trial_depths`) and the archive's `header_depth` are below the datum; [Stations far from sea level](../user-guide/hypoinverse.qmd#depth-datum) |
+| Hypoinverse, layered models | the stations at each event's depth datum, the mean elevation of those closest to its start; a model, which is below sea level, begins there: it is cut, or its top layer extended up to it | `depth` below sea level, with `model_depth` (below the datum) and `depth_datum` (m above sea level) beside it; trial depths (`trial_depth`) and the archive's `header_depth` are below the datum; [Stations far from sea level](../user-guide/hypoinverse.qmd#depth-datum) |
 | Hypoinverse's own models (`hypo.CrustModel`, a CRH file by its path) and `hypo.legacy.locate` | as in Hypoinverse: the top of a CRH or CRT model, or of any layered model with `legacy`, hangs at the depth datum of the epicentre found; CRL and CRV models are below sea level | the model's own depths are below its top, the ground; else as above |
 | GrowClust and HASH, with a velocity model | all stations at one datum, the mean elevation of those used; the model begins there: it is cut, or its top layer extended up to it (HASH without elevations, and `hash.legacy`: at the first top of the model) | `depth` below sea level, and HASH's `dep2`; the depths of GrowClust's travel-time tables (`tt_dep1`) are below the datum |
 | HypoDD | its surface is the first top of the model: receivers below it are raised to it, with a warning, and events above it are not relocated; the first layer reaches up to receivers above it | `depth` below sea level |
@@ -182,7 +182,7 @@ One name means one thing, and one thing has one name, in options and in the colu
 | Farthest station that is used (m), from the mean epicentre of all events | `max_station_distance` | HypoDD |
 | Largest separation of two events (m) | `max_separation` | HypoDD, `locate.catalog_differential_times`, `waveform.correlation_differential_times`, `catalog.event_planes`, `catalog.fault_planes` |
 | Nodes of a travel-time table (m) | `grid_spacing` | NonLinLoc, `octo.station_tables`, `seis.taup` |
-| Reach of a travel-time table (m) | `distance_max`, `depth_max` | NonLinLoc, `seis.taup` |
+| Reach of a travel-time table (m) | `depth_max`, for `seis.taup` `distance_max` too | NonLinLoc, `seis.taup` |
 | Grid of trial sources (m) | `search_radius` (half its width), `horizontal_spacing`, for REAL `depth_spacing` too; `margin` around the stations | ISOLA, REAL; NonLinLoc, Octo |
 | Fewest picks of an event | `min_picks`, `min_p_picks`, `min_s_picks` | HASH, Hypoinverse, NonLinLoc, Octo, REAL |
 | Fewest differential times that must link two events | `min_obs` | GrowClust, HypoDD, `locate.catalog_differential_times`, `waveform.correlation_differential_times` |
@@ -272,4 +272,4 @@ Where seis does not follow this page. Each is open for a decision unless it says
 | the fits of `source.fit_spectra`, and their station magnitudes in a catalog | the uncertainties are the formal errors of the least squares, in made-up fits 2 to 5 times smaller than one standard deviation ([numbers](source.qmd#method)). Kept: they weight the averages |
 | Hypoinverse's setting `eigtol` | a singular value of the derivative matrix as Hypoinverse scales it (an origin-time column with no unit, spatial columns in s/km), so no SI unit applies and it keeps Hypoinverse's meaning. Kept: converting it would state a unit it does not have |
 | `sio.read_grid`, `sio.write_grid` with `PROB_DENSITY` grids | the values are the file's: NLLoc's grid search writes a density per km³ |
-| `hypo` `trial_depths`, `hypo.CrustModel.table` | depths below the depth datum named `trial_depths`; a table taken as the file's integer codes |
+| `hypo` `trial_depth`, `hypo.CrustModel.table` | depths below the depth datum named `trial_depth`; a table taken as the file's integer codes |

@@ -101,7 +101,7 @@ Details: [About REAL](../about/real.qmd).
 
 ## Read and write REAL's files
 
-`seis.associate.real.io` reads REAL's inputs as seis tables (`read_stations`, `read_picks` with the day of the picks, `read_travel_time_table`) and its outputs (`read_catalog_sel`, `read_phase_sel`, `read_hypoloc_sa`, `read_hypophase`), and writes the inputs (`write_stations`, `write_picks`, `write_travel_time_table`), all in SI units with times as `datetime64`.
+`seis.associate.real.io` reads REAL's inputs as seis tables (`read_stations`, `read_picks` with the day of the picks) and its outputs (`read_catalog_sel`, `read_phase_sel`, `read_hypoloc_sa`, `read_hypophase`), and writes the inputs (`write_stations`, `write_picks`), all in SI units with times as `datetime64`.
 
 ## Run REAL command lines {#run-real-command-lines}
 

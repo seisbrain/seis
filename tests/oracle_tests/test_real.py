@@ -38,7 +38,8 @@ from real_helpers import (
     write_table,
 )
 from scipy.interpolate import RegularGridInterpolator
-from shared import env_flag, node_grid, requires_reference
+from seis._seis import real as _real
+from shared import env_flag, requires_reference
 
 import seis.associate.real as real
 from seis.associate.real import compat
@@ -209,7 +210,8 @@ def _demo_syn_picks(out: Path) -> tuple[Path, pd.DataFrame]:
     """Picks of ``demo_syn``'s catalog at its stations, from the table
     ``demo_syn/tt_db/ttdb.txt`` (bilinear; REAL's ``create_pk.py`` uses
     TauP on the same model)."""
-    table = rio.read_travel_time_table(VENDOR / "demo_syn" / "tt_db" / "ttdb.txt")
+    table = _real.parse_table((VENDOR / "demo_syn" / "tt_db" / "ttdb.txt").read_text())
+    distance, depth = np.unique(table["distance"]), np.unique(table["depth"])
     st = rio.read_stations(VENDOR / "demo_syn" / "station.dat")
     cat = pd.read_csv(
         VENDOR / "demo_syn" / "layermodel" / "catalog_use.txt",
@@ -219,14 +221,12 @@ def _demo_syn_picks(out: Path) -> tuple[Path, pd.DataFrame]:
     cat["time"] = pd.to_datetime(cat["time"]).dt.tz_localize(None)
     rows = []
     for _, e in cat.iterrows():
-        d = _arc(e.latitude, e.longitude, st["latitude"], st["longitude"]) * 111_190.0
+        d = _arc(e.latitude, e.longitude, st["latitude"], st["longitude"])
         for phase in ("P", "S"):
-            times = node_grid(table, phase)
+            times = table[f"{phase.lower()}_time"].reshape(len(depth), len(distance))
             # (no pick at a distance beyond the table)
-            at = RegularGridInterpolator(
-                (times.index, times.columns), times.to_numpy(), bounds_error=False
-            )
-            t = at(np.column_stack([d, np.full(len(d), e.depth * 1000.0)]))
+            at = RegularGridInterpolator((depth, distance), times, bounds_error=False)
+            t = at(np.column_stack([np.full(len(d), e.depth), d]))
             rows.append(
                 pd.DataFrame(
                     {

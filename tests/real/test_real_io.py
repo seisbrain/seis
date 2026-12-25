@@ -3,13 +3,12 @@
 
 from __future__ import annotations
 
-import io as pyio
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
-from real_helpers import constant_table, picks, stations
+from real_helpers import constant_table, picks, stations, write_table
 
 from seis.associate.real import compat
 from seis.associate.real import io as rio
@@ -127,76 +126,6 @@ class TestPicks:
             rio.read_picks(tmp_path, st, date=DATE)
 
 
-class TestTravelTimeTable:
-    def test_vendored(self):
-        t = rio.read_travel_time_table(
-            VENDOR / "demo_real" / "REAL" / "tt_db" / "ttdb.txt"
-        )
-        assert t.groupby("phase").size().to_dict() == {"P": 140 * 21, "S": 140 * 21}
-        assert t["distance"].nunique() == 140 and t["depth"].nunique() == 21
-        assert t["depth"][140] == 1_000.0
-        assert t["distance"][0] == pytest.approx(1_111.9)
-        assert t["phase_name"][0] in ("p", "P")
-
-    def test_round_trip(self, tmp_path):
-        t = constant_table(5_000.0, 2_000.0)
-        rio.write_travel_time_table(t, tmp_path / "tt.txt")
-        back = rio.read_travel_time_table(tmp_path / "tt.txt")
-        for v in ("travel_time", "ray_parameter", "vertical_slowness"):
-            np.testing.assert_allclose(back[v], t[v], rtol=1e-12, atol=1e-15)
-        for v in ("distance", "depth"):
-            np.testing.assert_allclose(back[v], t[v], rtol=1e-12)
-        assert (back["phase"] == t["phase"]).all()
-        buf = pyio.BytesIO()
-        rio.write_travel_time_table(t, buf)
-        assert buf.getvalue().decode().splitlines()[0].endswith(" P S")
-        # the file's own phase names, and the same file from rows in any order
-        named = back.assign(phase_name=back["phase"].str.lower())
-        rio.write_travel_time_table(named, tmp_path / "again.txt")
-        again = (tmp_path / "again.txt").read_text()
-        assert again.splitlines()[-1].endswith(" p s")
-        rio.write_travel_time_table(named[::-1], tmp_path / "again.txt")
-        assert (tmp_path / "again.txt").read_text() == again
-
-    @pytest.mark.parametrize(
-        "text",
-        [
-            "0.01 0 1 2 3 4 5 6 P S\n0.02 0 1 2 3 4 5 6 P S\n0.01 1 1 2 3 4 5 6 P S\n",
-            "0.01 0 1 2 3 4 5 6 P S\n0.02 0 1 2 3 4 5 6 P S\n"
-            "0.03 1 1 2 3 4 5 6 P S\n0.04 1 1 2 3 4 5 6 P S\n",
-            "0.02 0 1 2 3 4 5 6 P S\n0.01 0 1 2 3 4 5 6 P S\n"
-            "0.02 1 1 2 3 4 5 6 P S\n0.01 1 1 2 3 4 5 6 P S\n",
-            "",
-        ],
-    )
-    def test_rejects_irregular(self, text):
-        with pytest.raises(ValueError, match="grid"):
-            rio.read_travel_time_table(text=text)
-
-    def test_rejects_other_tables(self, tmp_path):
-        t = constant_table(5_000.0, 2_000.0)
-        with pytest.raises(ValueError, match="table: there is no column travel_t"):
-            rio.write_travel_time_table(t.drop(columns="travel_time"), tmp_path / "x")
-        with pytest.raises(TypeError, match="travel-time table: must be a D"):
-            rio.write_travel_time_table(t.to_dict(), tmp_path / "x")
-        at = (t["phase"] == "S") & (t["distance"] == 2_000.0) & (t["depth"] == 1_000.0)
-        node = r"S at distance 2000 m and depth 1000 m"
-        slopes = t.drop(columns=["vertical_slowness", "takeoff_angle"], errors="ignore")
-        for table, match in (
-            (slopes, "there is no column vertical_slowness; "),
-            (t[t["phase"] == "P"], r"no phase \['S'\]"),
-            (t.assign(depth=t["depth"].mask(at)), "depth must be finite"),
-            (t[~at], f"not a full grid: it has no row of {node}"),
-            (pd.concat([t, t[at]]), f"it has more than one row of {node}"),
-            (
-                t.assign(travel_time=t["travel_time"].mask(at)),
-                "S travel_time is nan .*without an arrival",
-            ),
-        ):
-            with pytest.raises(ValueError, match=match):
-                rio.write_travel_time_table(table, tmp_path / "x")
-
-
 @pytest.fixture(scope="module")
 def run(files, tmp_path_factory):
     root, _, _, _ = files
@@ -240,10 +169,7 @@ class TestCompat:
     def test_table_and_options(self, files, tmp_path):
         root, _, _, ev = files
         tt = tmp_path / "tt.txt"
-        rio.write_travel_time_table(
-            constant_table(),
-            tt,
-        )
+        G = write_table(constant_table(), tt)
         compat.run(
             root / "station.dat",
             root / "picks",
@@ -252,7 +178,7 @@ class TestCompat:
             R="0.15/20/0.02/2/5/300/1.0/42.0/13.0",
             V="6.0/3.5/5.0/3.0/1",
             S="3/2/8/2/0.5/0.1/1.2/0/0.5/4/0",
-            G=f"{150 / 111.19}/30/{1 / 111.19}/1",
+            G=G,
             directory=tmp_path,
             seed=3,
         )

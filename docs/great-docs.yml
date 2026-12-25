@@ -394,8 +394,6 @@ reference:
         - associate.real.io.write_stations
         - associate.real.io.read_picks
         - associate.real.io.write_picks
-        - associate.real.io.read_travel_time_table
-        - associate.real.io.write_travel_time_table
         - associate.real.io.read_catalog_sel
         - associate.real.io.read_phase_sel
         - associate.real.io.read_hypoloc_sa

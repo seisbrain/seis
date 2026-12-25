@@ -68,7 +68,7 @@ class StressTensor(NamedTuple):
 
     #: The stress of all mechanisms together.
     stress: dict[str, Any]
-    #: A row for each mechanism: the plane that is more likely the fault.
+    #: A row for each mechanism: the plane taken as the fault.
     planes: pd.DataFrame
 
 
@@ -147,10 +147,11 @@ def stress_tensor(
           trace and scaled to ``S1 - S3 = 1``.
     planes : pandas.DataFrame
         One row per mechanism: ``event_id``, ``focal_mechanism_id``, the
-        ``strike``, ``dip`` and ``rake`` of the plane that is more likely the
-        fault, ``fault_plane`` (1 or 2, the nodal plane of the catalog), its
-        ``probability``, and ``misfit_angle``, the angle between its slip and
-        the shear traction of the stress.
+        ``strike``, ``dip`` and ``rake`` of the plane taken as the fault, the
+        likelier one, ``fault_plane`` (1 or 2, the nodal plane of the catalog),
+        its ``probability`` (at 0.5 the choice means nothing), and
+        ``misfit_angle``, the angle between its slip and the shear traction of
+        the stress.
 
     Examples
     --------
@@ -187,7 +188,7 @@ class StressField(NamedTuple):
 
     #: A row for each group: its stress.
     stress: pd.DataFrame
-    #: A row for each mechanism: its group and the plane that is more likely the fault.
+    #: A row for each mechanism: its group, and the plane taken as the fault.
     planes: pd.DataFrame
     #: A row for each damping tried: misfit against roughness.
     trade_off: pd.DataFrame

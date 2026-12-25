@@ -251,7 +251,8 @@ def simulate_etas(
         One row per event: its ``event_id``, whether it is a background
         event (``is_background``), and the event that triggered it
         (``parent_event_id``), one of ``catalog`` or of these; missing for
-        a background event and for one triggered from outside the region.
+        a background event, and for one triggered by a new event outside the
+        region.
 
     Examples
     --------

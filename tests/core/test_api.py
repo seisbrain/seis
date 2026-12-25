@@ -12,13 +12,15 @@ that branches that add programs merge.
 
 from __future__ import annotations
 
+import ast
 import importlib
 import inspect
 import re
+import textwrap
 from pathlib import Path
 
 import pytest
-from shared import Unreadable
+from shared import Unreadable, documented_objects
 
 from seis.core._params import Defaults, compiled_names
 from seis.examples import DEFAULT_MODEL as MODEL
@@ -438,20 +440,51 @@ def test_one_function_for_a_task(path):
     assert not {f"{name}_tables", f"{name}_arrays"} & set(public)
 
 
-@pytest.mark.parametrize("path", PROGRAMS)
-def test_several_results_have_names(path):
+#: What still gives several things without names: the readers of a program's
+#: files, two helpers, the made-up data, and what follows another package.
+UNNAMED = {
+    "associate.octo.compat.OctoAssociator.associate",
+    "associate.real.io.read_hypophase",
+    "associate.real.io.read_phase_sel",
+    "core.traveltime.first_arrival",
+    "examples.make_dvv_pair",
+    "examples.radiation",
+    "io.number_events",
+    "locate.hypodd.io.read_phase",
+    "locate.hypoinverse.io.read_inputs",
+    "locate.nonlinloc.io.read_inputs",
+    "locate.nonlinloc.io.read_scatter",
+    "simulate.specfem2d.Cable.positions",
+    "source.hash.io.read_fpfit_phase",
+    "source.hash.io.read_scedc_phase",
+}
+
+
+def test_several_results_have_names():
     """In a named tuple, whose fields are those that the docstring describes."""
-    function = inspect.unwrap(found(path))
-    result = inspect.signature(function).return_annotation
-    given = vars(inspect.getmodule(function)).get(result)
-    entries = re.search(
-        r"\nReturns\n-+\n(.*?)(\n\n\S|\Z)", inspect.getdoc(function), re.S
-    )
-    names = re.findall(r"^(\w+) : ", entries[1], re.M) if entries else []
-    assert not str(result).startswith("tuple")
-    if len(names) > 1 or hasattr(given, "_fields"):
-        assert given._fields == tuple(names)
-        assert given.__doc__
+    named, bare = {}, set()
+    for path, function in documented_objects():
+        function = inspect.unwrap(function)
+        if not inspect.isfunction(function):
+            continue
+        result = str(inspect.signature(function).return_annotation)
+        kind = vars(inspect.getmodule(function)).get(result)
+        tree = ast.parse(textwrap.dedent(inspect.getsource(function)))
+        returned = [x.value for x in ast.walk(tree) if isinstance(x, ast.Return)]
+        if hasattr(kind, "_fields"):
+            named[path] = kind
+            text = inspect.getdoc(function)
+            entries = re.search(r"\nReturns\n-+\n(.*?)(\n\n\S|\Z)", text, re.S)
+            assert kind._fields == tuple(re.findall(r"^(\w+) : ", entries[1], re.M))
+            assert not any(isinstance(x, ast.Tuple) for x in returned), path
+            continue
+        homogeneous = result.endswith("...]")
+        if (result.startswith("tuple[") and not homogeneous) or (
+            any(isinstance(x, ast.Tuple) for x in returned)
+        ):
+            bare.add(path)
+    assert {"waveform.local_slopes", "catalog.fault_planes"} <= named.keys()
+    assert sorted(bare) == sorted(UNNAMED)
 
 
 @pytest.mark.parametrize("package", PACKAGES)

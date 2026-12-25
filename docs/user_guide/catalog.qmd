@@ -283,7 +283,7 @@ etas.parameters.set_index("parameter").map("{:.4g}".format)
 - Their density falls with the distance $r$ as $(r^2 + d \, e^{\gamma (M - M_0)})^{-q}$, with `d` in m².
 - `branching_ratio` is the mean number of direct aftershocks of an event. With an `alpha` as large as here it is that of rare, very large events, and tells little.
 
-`events` has the probability of each event to be a background event, the most probable parent of the others, and the numbers of aftershocks found and expected:
+`etas.events` has the probability of each event to be a background event, the most probable parent of the others, and the numbers of aftershocks found and expected:
 
 ```{python}
 print(f"{etas.events['background_probability'].sum():.0f} background events")
@@ -515,7 +515,7 @@ found = catalog.fault_planes(relocated)
 found.planes.round(2)
 ```
 
-Each fault is a rectangle: its centre (`latitude`, `longitude`, `depth` in m), its `length` along the strike and `width` along the dip (m). It is the one that events with this scatter fill evenly, so a few stray events hardly change it, and some events lie outside. In made-up catalogs of three faults with 10 % scattered events and location errors of 50 or 200 m, length and width were typically 2 to 7 % off. Where the events crowd in the middle of a fault, it is smaller than the fault. If every fault has a dip near 0, look at the depths: they may be in km instead of m, or fixed. If it is one plane across the whole region with a `thickness` of kilometres, it is more likely the seismogenic layer than a fault, even with a `plane_fraction` near 1. `members` has the fault of each event, −1 for none:
+Each fault is a rectangle: its centre (`latitude`, `longitude`, `depth` in m), its `length` along the strike and `width` along the dip (m). It is the one that events with this scatter fill evenly, so a few stray events hardly change it, and some events lie outside. In made-up catalogs of three faults with 10 % scattered events and location errors of 50 or 200 m, length and width were typically 2 to 7 % off. Where the events crowd in the middle of a fault, it is smaller than the fault. If every fault has a dip near 0, look at the depths: they may be in km instead of m, or fixed. If it is one plane across the whole region with a `thickness` of kilometres, it is more likely the seismogenic layer than a fault, even with a `plane_fraction` near 1. `found.members` has the fault of each event, −1 for none:
 
 ```{python}
 found.members.head().round(2)

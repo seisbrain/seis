@@ -67,7 +67,7 @@ found = locate.invert_velocity_model(
 )
 ```
 
-Without S velocities to start from, take `vp / 1.73`. A model file whose velocities change linearly with depth is read with `sio.read_velocity_model(path, gradient_step=1000.0)` ([Models with gradients](io.qmd#gradients)). To save the result with its uncertainties: `model.to_parquet("model.parquet")`, which every program takes as a velocity model, and `delays.to_parquet("delays.parquet")`.
+Without S velocities to start from, take `vp / 1.73`. A model file whose velocities change linearly with depth is read with `sio.read_velocity_model(path, gradient_step=1000.0)` ([Models with gradients](io.qmd#gradients)). To save the result with its uncertainties: `found.model.to_parquet("model.parquet")`, which every program takes as a velocity model, and `found.delays.to_parquet("delays.parquet")`.
 
 From CSV files, times in UTC and depths in m:
 

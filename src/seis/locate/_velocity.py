@@ -37,7 +37,7 @@ class VelocityInversion(NamedTuple):
     model: pd.DataFrame
     #: A row for each station: its delays.
     delays: pd.DataFrame
-    #: The catalog, of the kind given, with the new hypocentres.
+    #: The catalog with the new hypocentres.
     located: Any
     #: A row for each pick used: its residual.
     fit: pd.DataFrame

@@ -9,8 +9,9 @@ import pandas as pd
 import pytest
 
 import seis
-from seis import GradientModel, GridModel, LayeredModel, SectionModel
+from seis import GradientModel, GridModel, LayeredModel, SectionModel, examples
 from seis.core import earth
+from seis.locate import catalog_differential_times, growclust
 
 FRAME = "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
 #: The numbers of three layers, points or depths of nodes.
@@ -23,7 +24,18 @@ MATERIAL = {
 }
 #: Every program that takes the models by itself: how it is run with one. The others
 #: still take their models as they were, and only `earth.model_for()` is asked.
-RUNS = {}
+RUNS = {
+    "GrowClust": lambda model: relocated(growclust, model, fill_cc=1.0),
+}
+
+
+def relocated(program, model, **options):
+    """The example's events, relocated with a model."""
+    if isinstance(model, GradientModel):  # (GrowClust's stays above the centre)
+        model = model.replace(depth=[0.0, 4000.0, 15000.0])
+    ex = examples.load()
+    dt = catalog_differential_times(ex.catalog)
+    program.relocate(ex.catalog, ex.inventory, model, differential_times=dt, **options)
 
 
 def made(kind: type, names, fluid: int | None = None):

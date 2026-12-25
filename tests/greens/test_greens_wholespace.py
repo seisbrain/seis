@@ -398,23 +398,6 @@ def test_basis_seismograms_combine_to_seismograms():
     assert one.attrs["origin_time"].startswith("1970")
 
 
-def test_point_traces_are_the_stored_traces():
-    store = small_store()
-    at = store.traces(source_depth=3900.0, distance=2100.0)
-    block = store[0].select(source_depth=(4000.0, 4000.0), distance=(2000.0, 2000.0))
-    assert at.dims == ("channel", "time")
-    assert (at.get_array("channel") == block.get_array("component")).all()
-    np.testing.assert_array_equal(at.data, block.data[0, 0, 0])
-    zss = at.select(channel="ZSS")
-    np.testing.assert_array_equal(zss.data, block.select(component="ZSS").data[0, 0, 0])
-    start = obspy.UTCDateTime(0) + block.get_array("t0").item()
-    assert at.get_array("time")[0] == np.datetime64(start.ns, "ns")
-    lin = store.traces(
-        source_depth=3500.0, distance=2000.0, interpolation="linear", sampling_rate=25.0
-    )
-    assert 1 / lin.get_coord("time").step_exact == 25
-
-
 def test_thread_count_does_not_change_results():
     script = """
 import pickle, sys, warnings

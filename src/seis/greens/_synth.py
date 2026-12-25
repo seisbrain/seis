@@ -1051,33 +1051,3 @@ def basis_seismograms(
             "sampling_rate": float(out["sampling_rate"]),
         },
     )
-
-
-def point_traces(
-    store: Store,
-    *,
-    source_depth,
-    distance,
-    receiver_depth,
-    interpolation,
-    sampling_rate,
-) -> Patch:
-    """`Store.traces()`."""
-    _option("interpolation", interpolation, ("linear", "nearest"))
-    if receiver_depth is None:
-        depths = np.unique(store._index[["receiver_depth_min", "receiver_depth_max"]])
-        if len(depths) != 1:
-            raise ValueError(
-                "the store has several receiver depths: give receiver_depth"
-            )
-        receiver_depth = float(depths[0])
-    point = np.array([[float(source_depth), float(receiver_depth), float(distance)]])
-    plan = _Plan(store, point, interpolation)
-    dt_out = None if sampling_rate is None else 1.0 / _rate(sampling_rate)
-    sets, corner_set, corner_node, dt, _ = plan.node_sets(dt_out)
-    out = _greens().interpolate(sets, corner_set, corner_node, plan.weight, dt)
-    known = MOMENT_COMPONENTS + FORCE_COMPONENTS
-    start = from_seconds(float(out["t0"]), _EPOCH)[()]
-    channels = [known[s] for s in out["slots"]]
-    patch = Patch.from_timeseries(out["data"], start=start, step=dt, channel=channels)
-    return patch.update_attrs(data_type="displacement")

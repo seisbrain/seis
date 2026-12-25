@@ -109,15 +109,6 @@ def test_outputs_are_moved():
     c = _g.corners(SD, RD, D, np.array([[3000.0, 0.0, 500.0]]), "linear")
     assert all(moved(v) for v in c.values())
     assert moved(_g.stf_weights("triangle", 0.01, duration=0.1))
-    i = _g.interpolate(
-        [SET],
-        np.array([[0] + [-1] * 7]),
-        np.array([[1] + [0] * 7]),
-        np.array([[1.0] + [0.0] * 7]),
-        0.02,
-    )
-    assert moved(i["data"])
-    np.testing.assert_array_equal(i["data"], SET[0][1])
 
 
 sizes = st.integers(0, 4)

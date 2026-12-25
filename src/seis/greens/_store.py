@@ -517,56 +517,6 @@ class Store:
         index = _index(rows) if rows else self._index.iloc[:0].reset_index(drop=True)
         return Store._from_parts(handles, index, self._manifest, self._model)
 
-    def traces(
-        self,
-        *,
-        source_depth: float,
-        distance: float,
-        receiver_depth: float | None = None,
-        interpolation: str = "nearest",
-        sampling_rate: float | None = None,
-    ) -> Patch:
-        """
-        Return the basis traces at one point of a layered store.
-
-        Parameters
-        ----------
-        source_depth, distance : float
-            The point (m).
-        receiver_depth : float, optional
-            The receiver depth (m); the store's only one if None.
-        interpolation : str
-            ``"nearest"`` (the default) or ``"linear"``.
-        sampling_rate : float, optional
-            The output rate (Hz); that of the traces used if None. Needed
-            where they have several.
-
-        Returns
-        -------
-        seis.Patch
-            A ``(channel, time)`` patch with a channel per basis component
-            the nodes all have, labelled by its name (``ZSS``):
-            ``patch.select(channel="ZSS")``. The displacement for a step
-            source at the origin time 1970-01-01 (m per N·m for a moment
-            tensor's components, m per N for a force's), from the
-            interpolated ``t0``.
-
-        Raises
-        ------
-        ValueError
-            If the point is outside the store, or the store is not layered.
-        """
-        from seis.greens._synth import point_traces
-
-        return point_traces(
-            self,
-            source_depth=source_depth,
-            distance=distance,
-            receiver_depth=receiver_depth,
-            interpolation=interpolation,
-            sampling_rate=sampling_rate,
-        )
-
 
 def _range(value, name: str) -> tuple[float, float]:
     """A selector as its ends (NaN open)."""

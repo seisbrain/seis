@@ -85,9 +85,6 @@ def test_rate_runs_do_not_interleave():
     store = small_store(distances=[1000.0, 2000.0, 3000.0], sampling_rate=rates)
     assert len(store) == 3
     assert list(store.index["distance_min"]) == [1000.0, 2000.0, 3000.0]
-    at = store.traces(source_depth=3000.0, distance=2000.0, sampling_rate=25.0)
-    node = store[1].select(source_depth=(3000.0, 3000.0), distance=(2000.0, 2000.0))
-    np.testing.assert_array_equal(at.data, node.data[0, 0, 0])
 
 
 def test_stores_cannot_be_changed_through_their_parts():
@@ -129,12 +126,6 @@ def test_blocks_need_explicit_coordinates():
     uneven = seis.Patch(block.data[..., :3], coords, block.dims, block.attrs)
     with pytest.raises(ValueError, match="evenly"):
         greens.Store([uneven], engine="x")
-
-
-def test_empty_selections():
-    store = small_store()
-    with pytest.raises(ValueError, match="sampling_rate"):
-        store.traces(source_depth=3000.0, distance=0.0, sampling_rate=0.0)
 
 
 def test_row_inputs_are_checked():

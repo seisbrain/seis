@@ -671,10 +671,6 @@ def test_basis_options():
             store, (0.0, 0.0, 3500.0), sta, elements=["Fz"], quantity="velocity"
         )
     assert g.attrs["quantity"] == "velocity"
-    with pytest.raises(ValueError, match="several receiver depths"):
-        greens.concat([store, small_store(receiver_depths=[100.0])]).traces(
-            source_depth=3000.0, distance=0.0
-        )
 
 
 def test_rate_groups():

@@ -1,5 +1,5 @@
-//! Golden results: the full output of `ph2dt` (every table and the
-//! statistics) and the full `Relocation` of `relocate` (every event,
+//! Golden results: the full output of `ph2dt` (the differential times and
+//! the statistics) and the full `Relocation` of `relocate` (every event,
 //! cluster, residual and iteration column and the selection
 //! counts) on fixed synthetic catalogs and on the HypoDD examples. The
 //! differential tests only bound the results; these pin them.
@@ -93,13 +93,13 @@ const GOLDEN: &[(&str, u64)] = &[
     ("example2 dt.ct", 0x6c459aede3da6bbd),
     ("example1 svd", 0xea2f73c816a151b4),
     ("example1 lsqr", 0x02599969998c23f1),
-    ("synthetic 40 ph2dt", 0x21d5c9a5f307f220),
+    ("synthetic 40 ph2dt", 0x1518b90af12285d4),
     ("synthetic 40 dt.ct", 0xfb06ae4bc94185ee),
     ("synthetic 40 svd", 0x7a6ba1c3bfb274fb),
-    ("synthetic 150 ph2dt", 0x0dfc93af78b6abbc),
+    ("synthetic 150 ph2dt", 0x8b8e392c372bdc0e),
     ("synthetic 150 dt.ct", 0x1bff853568b31198),
     ("synthetic 150 lsqr", 0xe5d56284d866155c),
-    ("synthetic 50 ph2dt", 0x343b7eab6f6c4d8b),
+    ("synthetic 50 ph2dt", 0x331f270b02b41fc4),
     ("synthetic 50 dt.ct", 0x99acab2cca2be4c0),
     ("synthetic 50 dt.cc", 0x36c769a8c13ef0a6),
     ("synthetic 50 both", 0xa48c66017f202181),
@@ -518,11 +518,7 @@ fn cross_correlation_cases() -> Vec<Run> {
         (p, text)
     })];
     let p = ph2dt(ev, st, pk, &cfg).unwrap();
-    assert!(
-        p.outliers.ev1.len() > 100,
-        "{} outliers",
-        p.outliers.ev1.len()
-    );
+    assert!(p.stats.outliers > 100, "{} outliers", p.stats.outliers);
     assert!(
         p.dt.weight.contains(&0.7) && p.dt.weight.contains(&0.6),
         "flagged pairs weigh (|w1| + |w2|) / 2"
@@ -668,9 +664,6 @@ fn pins_read_every_field() {
         .find(|r| r.name == "synthetic 40 ph2dt")
         .unwrap();
     assert_eq!(count(ph, "dt."), 9);
-    assert_eq!(count(ph, "outliers."), 9);
-    assert_eq!(count(ph, "status"), 1);
-    assert_eq!(count(ph, "invalid_row"), 1);
     assert_eq!(count(ph, "stats."), 16);
     let rel = runs.iter().find(|r| r.name == "synthetic 40 svd").unwrap();
     for (prefix, n) in [

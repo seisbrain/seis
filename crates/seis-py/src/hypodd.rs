@@ -21,8 +21,7 @@
 //! ``check_ph2dt_params`` check them without data. Unknown parameters
 //! raise ``TypeError``; invalid parameters and inconsistent tables raise
 //! ``ValueError`` (naming a column as ``table['column']``); bad values of
-//! single events (NaN, out-of-range coordinates) fail only those events,
-//! as the status columns report.
+//! single events (NaN, out-of-range coordinates) fail only those events.
 
 use numpy::ndarray::{Array1, Array2, ArrayView2};
 use numpy::{IntoPyArray, PyReadonlyArray1, PyReadonlyArray2};

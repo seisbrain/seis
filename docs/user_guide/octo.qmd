@@ -108,7 +108,7 @@ The API reference of [`octo.associate`](../reference/associate.octo.associate.qm
 
 ## Search above sea level {#above-sea-level}
 
-For stations on mountains, and events above sea level under them, give a negative `depth_min` and a model that starts there: `layered_model([-2000.0, ...], ...)` and `depth_min=-2000.0`. Where the search starts more than `delta` above a station, on a mountain or in a borehole, `associate` computes the travel times of each station by itself, which takes a little longer.
+For stations on mountains, and events above sea level under them, give a negative `depth_min` and a model that starts there: `layered_model([-2000.0, ...], ...)` and `depth_min=-2000.0`. Where the search starts above a station (from sea level down: by more than `delta`, as over deep boreholes), `associate` computes the travel times of each station by itself, which takes a little longer.
 
 ## Coming from PyOcto
 

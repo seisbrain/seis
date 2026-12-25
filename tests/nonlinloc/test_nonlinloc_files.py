@@ -1,7 +1,7 @@
 """
 NonLinLoc file formats: parsing, writing back, and hypothesis fuzzing of
 every parser (valid text with at most one aspect perturbed: never a crash,
-only ``ValueError``; on a seeded sample the success path is reached often).
+only ``ValueError``).
 
 The files in ``data/`` were written by the original programs (Vel2Grid,
 Grid2Time and NLLoc v7.1.07) for ``seis.examples.make_synthetic``
@@ -779,7 +779,9 @@ FUZZ = settings(
 )
 
 
-def check_hyp(case) -> None:
+@FUZZ
+@given(perturbed(HYP))
+def test_fuzz_hyp(case):
     kind, text = case
     out = attempt(lambda t: nll.io.read_hyp(text=t), text)
     if kind is None:
@@ -790,7 +792,9 @@ def check_hyp(case) -> None:
             assert all(len(v) == n for v in event["phases"].values())
 
 
-def check_obs(case, with_options: bool) -> None:
+@FUZZ
+@given(perturbed(OBS), st.booleans())
+def test_fuzz_obs(case, with_options):
     kind, text = case
     kw = (
         dict(qual2err=[0.1, 0.5, 1.0], phase_ids=[("P", ["P", "Pg"])])
@@ -813,11 +817,14 @@ def check_obs(case, with_options: bool) -> None:
             assert back["public_id"] == out["public_id"]
 
 
-def check_write_obs(d: Draws) -> None:
+@FUZZ
+@given(st.data())
+def test_fuzz_write_obs(data):
     """Valid pick columns, a third of them with one defect (a column of
     another length, NaN, an infinity, a time outside the years 0-9999,
     empty or spaced text, an empty event or bad offsets): ``ValueError``,
     or text that reads back to the same picks."""
+    d = Draws(data.draw)
     n = d.integer(1, 6)
     cols = dict(
         station=[d.choice(["STA_1", "X_Y_--", "?"]) for _ in range(n)],
@@ -851,7 +858,9 @@ def check_write_obs(d: Draws) -> None:
         np.testing.assert_allclose(back["time"], cols["time"], rtol=0, atol=TIME_TOL)
 
 
-def check_control(case) -> None:
+@FUZZ
+@given(perturbed(CONTROL))
+def test_fuzz_control(case):
     kind, text = case
     out = attempt(lambda t: nll.io.read_control(text=t), text)
     if kind is None:
@@ -862,7 +871,9 @@ def check_control(case) -> None:
         attempt(_nll.control_inputs, text)
 
 
-def check_header(case) -> None:
+@FUZZ
+@given(perturbed(HEADER))
+def test_fuzz_grid_header(case):
     kind, text = case
     out = attempt(lambda t: nll.io.read_grid_header(text=t), text)
     if kind is None:
@@ -878,7 +889,11 @@ def check_header(case) -> None:
         np.testing.assert_allclose(back["origin"], out["origin"], atol=5.001e-4)
 
 
-def check_scatter(junk: bytes, n: int, perturb) -> None:
+@FUZZ
+@given(
+    st.binary(max_size=80), st.integers(-3, 6), st.sampled_from([None, "nan", "count"])
+)
+def test_fuzz_scatter(junk, n, perturb):
     samples = np.arange(4 * max(n, 0), dtype=np.float64).reshape(-1, 4)
     data = bytearray(scatter_file(samples))
     if perturb == "count":
@@ -891,39 +906,6 @@ def check_scatter(junk: bytes, n: int, perturb) -> None:
         assert out is not None and out[1].shape == (max(n, 0), 4)
 
 
-SCATTER_PERTURBATIONS = [None, "nan", "count"]
-
-
-@FUZZ
-@given(perturbed(HYP))
-def test_fuzz_hyp(case):
-    check_hyp(case)
-
-
-@FUZZ
-@given(perturbed(OBS), st.booleans())
-def test_fuzz_obs(case, with_options):
-    check_obs(case, with_options)
-
-
-@FUZZ
-@given(st.data())
-def test_fuzz_write_obs(data):
-    check_write_obs(Draws(data.draw))
-
-
-@FUZZ
-@given(perturbed(CONTROL))
-def test_fuzz_control(case):
-    check_control(case)
-
-
-@FUZZ
-@given(perturbed(HEADER))
-def test_fuzz_grid_header(case):
-    check_header(case)
-
-
 def fmt_header(h):
     return _common.format_grid_header(
         list(h["shape"]),
@@ -934,11 +916,3 @@ def fmt_header(h):
         source=h["source"],
         projection=h["projection"],
     )
-
-
-@FUZZ
-@given(
-    st.binary(max_size=80), st.integers(-3, 6), st.sampled_from(SCATTER_PERTURBATIONS)
-)
-def test_fuzz_scatter(junk, n, perturb):
-    check_scatter(junk, n, perturb)

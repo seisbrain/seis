@@ -234,12 +234,7 @@ ANY_FLOAT = st.floats(allow_nan=True, allow_infinity=True, width=64)
 
 
 class Draws(shared.Draws):
-    """:class:`shared.Draws` that also takes any iterable to choose from,
-    with any floats, arrays and optional keywords."""
-
-    def choice(self, items):
-        items = list(items)
-        return self.draw(st.sampled_from(items))
+    """:class:`shared.Draws` with any floats, arrays and optional keywords."""
 
     def any_real(self) -> float:
         """Any float (finite or not)."""

@@ -27,10 +27,6 @@ def three_rows() -> list[seis.Patch]:
     return [seis.Patch.from_obspy(obspy.Stream(three)) for three in threes]
 
 
-def with_data(patch: seis.Patch, data: np.ndarray) -> seis.Patch:
-    return seis.Patch(data, patch.coords, patch.dims, patch.attrs)
-
-
 def counts() -> obspy.Stream:
     return obspy.Stream(
         obspy.Trace(np.round(tr.data * 1e9).astype(np.int32), dict(tr.stats))

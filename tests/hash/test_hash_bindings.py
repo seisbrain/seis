@@ -324,9 +324,15 @@ def build_inputs(d: Draws):
     return perturb, kw
 
 
-def check_focal_mechanisms(case) -> None:
-    """Run one fuzz case: ValueError exactly for invalid input, otherwise
-    consistent output."""
+FUZZ = settings(
+    max_examples=200, deadline=None, suppress_health_check=[HealthCheck.too_slow]
+)
+
+
+@FUZZ
+@given(inputs())
+def test_fuzz_focal_mechanisms(case):
+    """ValueError exactly for invalid input, otherwise consistent output."""
     perturb, kw = case
     must_fail = perturb in ("length", "offsets", "param")
     try:
@@ -342,17 +348,6 @@ def check_focal_mechanisms(case) -> None:
     ok = out["status"] == 0
     assert np.all(np.bincount(out["solution_event"], minlength=n_events)[ok] >= 1)
     assert np.all(np.isfinite(out["strike"]))
-
-
-FUZZ = settings(
-    max_examples=200, deadline=None, suppress_health_check=[HealthCheck.too_slow]
-)
-
-
-@FUZZ
-@given(inputs())
-def test_fuzz_focal_mechanisms(case):
-    check_focal_mechanisms(case)
 
 
 @st.composite
@@ -387,8 +382,10 @@ def build_model(d: Draws):
     return perturb, depth, velocity, grid
 
 
-def check_takeoff_table(case) -> None:
-    """Build one fuzz table; ValueError only for an invalid model or grid."""
+@settings(FUZZ, max_examples=100)
+@given(models())
+def test_fuzz_takeoff_table(case):
+    """ValueError only for an invalid model or grid."""
     perturb, depth, velocity, grid = case
     try:
         table = TakeoffTable(depth, velocity, **grid)
@@ -398,12 +395,6 @@ def check_takeoff_table(case) -> None:
     angles = table.angles
     assert angles.shape == (len(table.distances), len(table.depths))
     assert np.all(np.isnan(angles) | ((angles >= 0) & (angles <= 180)))
-
-
-@settings(FUZZ, max_examples=100)
-@given(models())
-def test_fuzz_takeoff_table(case):
-    check_takeoff_table(case)
 
 
 POOL_CODE = {

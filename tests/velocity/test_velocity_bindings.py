@@ -119,19 +119,15 @@ def test_wrong_kinds_of_columns(case):
         V.invert(**case | {"layers": missing})
 
 
-SCRIPT = """
-import pickle
-from seis._seis import velocity as V
-from velocity_helpers import columns
-sys.stdout.buffer.write(pickle.dumps(V.invert(**columns(n_events=12), n_trials=3)))
-"""
-
-
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
 def test_runs_on_the_pool_of_seis():
     path = str(Path(__file__).parent)
-    code = SCRIPT.replace("sys.stdout.buffer.write(pickle.dumps(", "((")
-    assert_runs_on_seis_pool(f"import sys\nsys.path[:0] = [{path!r}]\n{code}")
+    assert_runs_on_seis_pool(
+        f"import sys\nsys.path[:0] = [{path!r}]\n"
+        "from seis._seis import velocity as V\n"
+        "from velocity_helpers import columns\n"
+        "V.invert(**columns(n_events=12), n_trials=3)\n"
+    )
 
 
 def test_fuzz(case):

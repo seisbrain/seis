@@ -528,7 +528,7 @@ def test_check_params():
 
 
 @st.composite
-def locate_inputs(draw, grids, picks):
+def locate_inputs(draw, picks):
     return build_locate_inputs(Draws(draw=draw), picks)
 
 
@@ -617,7 +617,7 @@ def check_locate(case, grids) -> None:
 
 def test_fuzz_locate(grids, picks):
     @settings(max_examples=120, deadline=None, suppress_health_check=list(HealthCheck))
-    @given(locate_inputs(grids, picks))
+    @given(locate_inputs(picks))
     def check(case):
         check_locate(case, grids)
 
@@ -665,9 +665,24 @@ def build_grid_inputs(d: Draws):
     return perturb, layers, shape, spacing, sta, mode
 
 
-def check_grids(case, seed: int) -> None:
-    """Compute one fuzz grid and read times from it; ValueError (or a
-    station error) only for a perturbed case."""
+#: A station on the grid's bottom edge (10 m), which in km rounds to just
+#: below it.
+EDGE_CASE = (
+    None,
+    np.array([[-1.0, 2.0, 0.0, 2.0 / 1.75, 0.0, 2700.0, 0.0]]),
+    [2, 3, 12],
+    1.0,
+    np.array([[0.0, 0.0, 10.0]]),
+    "2D",
+)
+
+
+@settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(grid_inputs(), st.integers(0, 2**31))
+@example(EDGE_CASE, 0)
+def test_fuzz_grids(case, seed):
+    """Times read from a grid; ValueError (or a station error) only for a
+    perturbed case."""
     perturb, layers, shape, spacing, sta, mode = case
     origin = [0.0, 0.0, -1.0]
     try:
@@ -709,25 +724,6 @@ def check_grids(case, seed: int) -> None:
     assert np.all(out["time"][inside] >= 0)
     q = out["ray_quality"]
     assert np.all((q >= 0) & (q <= 10))
-
-
-#: A station on the grid's bottom edge (10 m), which in km rounds to just
-#: below it.
-EDGE_CASE = (
-    None,
-    np.array([[-1.0, 2.0, 0.0, 2.0 / 1.75, 0.0, 2700.0, 0.0]]),
-    [2, 3, 12],
-    1.0,
-    np.array([[0.0, 0.0, 10.0]]),
-    "2D",
-)
-
-
-@settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-@given(grid_inputs(), st.integers(0, 2**31))
-@example(EDGE_CASE, 0)
-def test_fuzz_grids(case, seed):
-    check_grids(case, seed)
 
 
 def test_model_grids_are_bounded():

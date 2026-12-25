@@ -81,8 +81,9 @@ def pick_frames(draw):
     return build_pick_frame(Draws(draw=draw))
 
 
-def _round_trip(frame) -> None:
-    """Check one frame."""
+@settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(pick_frames())
+def test_fuzz_converters(frame):
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", SeisWarning)
@@ -90,12 +91,6 @@ def _round_trip(frame) -> None:
     except (TypeError, ValueError):
         return
     _check_round_trip(t)
-
-
-@settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-@given(pick_frames())
-def test_fuzz_converters(frame):
-    _round_trip(frame)
 
 
 def _check_round_trip(t):

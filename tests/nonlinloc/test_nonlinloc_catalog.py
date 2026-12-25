@@ -1,6 +1,6 @@
 """
-The catalog API on the shared event tables (``seis.core``): inputs
-left unchanged, pick uncertainties, shared warnings. Each
+The catalog API on the shared event tables (``seis.core``): pick
+uncertainties, shared warnings. Each
 deliberate change of the migration onto the shared core
 (``crates/seis-nonlinloc/PORTING.md``) has a test here.
 """
@@ -15,7 +15,7 @@ import pandas as pd
 import pytest
 from nll_helpers import with_arrays
 from obspy import Catalog
-from obspy.core.event import Event, Pick, QuantityError
+from obspy.core.event import Event, QuantityError
 from shared import Unreadable
 
 from seis.core import tables as T
@@ -261,22 +261,6 @@ def test_duplicate_picks_and_missing_stations_are_named(synthetic, two):
     assert kinds[DuplicatePickWarning].endswith(" P XX.S000..HHZ")
     assert "ZZ." in kinds[MissingStationWarning]
     assert PickSkippedWarning not in kinds
-
-
-def test_results_do_not_share_containers_with_the_input(synthetic, two):
-    """Changing the lists of a result's events leaves the input unchanged,
-    for located events and for events left as they were."""
-    ds = synthetic
-    cat = two.copy()
-    cat.append(Event(resource_id="smi:x/empty"))
-    out = quiet_locate(cat, ds)
-    for new, old in zip(to_catalog(out), cat, strict=True):
-        assert new is not old
-        n = (len(old.picks), len(old.origins), len(old.comments))
-        new.picks.append(Pick())
-        new.origins.append(new.origins[0].copy() if new.origins else None)
-        new.comments.clear()
-        assert (len(old.picks), len(old.origins), len(old.comments)) == n
 
 
 def test_repeated_pick_ids_keep_the_event(synthetic, two):

@@ -14,9 +14,8 @@ pub enum Cell<T> {
     None,
     /// The value.
     Val(T),
-    /// Text that the reader leaves to Python to convert (a form it does not
-    /// decide exactly as Python, or one Python refuses, with the warning or
-    /// error ObsPy gives).
+    /// Text to write as it is, of a value that the column does not hold. (The
+    /// reader makes none.)
     Text(String),
 }
 
@@ -206,8 +205,7 @@ pub struct ExtraItem {
     pub attrib: Option<Vec<(String, String)>>,
 }
 
-/// A value that is not what the format allows, which is none in its column; or
-/// a time as text ([`Cell::Text`]), which the caller reads or finds to be none.
+/// A value that is not what the format allows, which is none in its column.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Noted {
     /// Its element or attribute, after those between it and `of`.
@@ -215,8 +213,6 @@ pub struct Noted {
     pub value: String,
     /// The element that holds it and has an id, and the id.
     pub of: Option<String>,
-    /// The class, column and row of a time.
-    pub time: Option<(Cls, usize, u32)>,
 }
 
 /// A catalog in columns.
@@ -437,12 +433,7 @@ impl Store {
             }
             item
         }));
-        self.noted.extend(other.noted.into_iter().map(|mut v| {
-            if let Some((cls, _, row)) = &mut v.time {
-                *row += offsets[cls.index()];
-            }
-            v
-        }));
+        self.noted.extend(other.noted);
         offsets
     }
 }

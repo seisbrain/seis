@@ -2,9 +2,7 @@
 //!
 //! [`parse`] reads a document into a [`Document`], which keeps the input
 //! bytes (for pickling) and the decoded text (which [`Document::write`]
-//! writes). Python resolves the dates the reader left
-//! as text (``Document.time_texts``/``resolve_times``) with ObsPy's
-//! ``UTCDateTime``. Columns come back as numpy arrays moved out of Rust,
+//! writes). Columns come back as numpy arrays moved out of Rust,
 //! codes as pyarrow strings, dates as lists of nanosecond integers (which
 //! may exceed 64 bits, as ``UTCDateTime._ns`` may) or ``None``.
 
@@ -16,7 +14,6 @@ use seis_response::model::C;
 use seis_stationxml::compile::{CompiledResponse, compile};
 use seis_stationxml::index::Index;
 use seis_stationxml::model::{Channel, Document as Model, Filter, Stage};
-use seis_stationxml::time::Time;
 use seis_stationxml::write::{Epoch, Header, Kept, NewChannel, NewNetwork, NewStation};
 use seis_stationxml::{read, write, write_new as new_document};
 
@@ -39,7 +36,7 @@ pub struct Document {
     data: Py<PyBytes>,
     text: Text,
     model: Model,
-    index: Option<Index>,
+    index: Index,
     codes: Codes,
 }
 
@@ -65,21 +62,6 @@ impl Codes {
             location,
         }
     }
-}
-
-fn time<'py>(py: Python<'py>, t: &Time) -> PyResult<Bound<'py, PyAny>> {
-    Ok(match t.ns() {
-        Some(ns) => ns.into_pyobject(py)?.into_any(),
-        None => py.None().into_bound(py),
-    })
-}
-
-fn times<'py, 'a>(
-    py: Python<'py>,
-    ts: impl Iterator<Item = &'a Time>,
-) -> PyResult<Bound<'py, PyList>> {
-    let items = ts.map(|t| time(py, t)).collect::<PyResult<Vec<_>>>()?;
-    PyList::new(py, items)
 }
 
 /// Indices of a document's parts, each below `len` and ascending.
@@ -113,12 +95,6 @@ impl Document {
         }
     }
 
-    fn index(&self) -> PyResult<&Index> {
-        self.index
-            .as_ref()
-            .ok_or_else(|| PyValueError::new_err("the dates of the document are not resolved"))
-    }
-
     /// The responses of `channels` (indices); an error names the channel
     /// whose is not one.
     fn compiled(
@@ -148,25 +124,11 @@ impl Document {
         self.text(py).as_ptr() as usize
     }
 
-    /// The date attributes the reader left as text, in the order
-    /// ``resolve_times`` takes their values.
-    fn time_texts(&mut self) -> Vec<String> {
-        self.model.time_texts()
-    }
-
-    /// Set the dates left as text to ``values`` (nanoseconds or ``None``,
-    /// one per text of ``time_texts``) and index the channels.
-    fn resolve_times(&mut self, values: Vec<Option<i128>>) -> PyResult<()> {
-        let n = self.model.time_texts().len();
-        if values.len() != n {
-            return Err(PyValueError::new_err(format!(
-                "{} values for {n} dates",
-                values.len()
-            )));
-        }
-        self.model.resolve_times(&values);
-        self.index = Some(Index::new(&self.model));
-        Ok(())
+    /// The dates that the format does not allow, which are read as ``None``:
+    /// ``(attribute, text, code)`` each, the code of the network, station or
+    /// channel that has it.
+    fn noted(&self) -> Vec<(String, String, String)> {
+        self.model.noted.clone()
     }
 
     /// The channels ObsPy drops for incomplete coordinates, with the
@@ -188,8 +150,11 @@ impl Document {
         let net = Columns::new(py);
         net.put_text("code", codes.network.clone())?;
         let net = net.into_dict();
-        net.set_item("start", times(py, m.networks.iter().map(|n| &n.start))?)?;
-        net.set_item("end", times(py, m.networks.iter().map(|n| &n.end))?)?;
+        net.set_item(
+            "start",
+            PyList::new(py, m.networks.iter().map(|n| n.start))?,
+        )?;
+        net.set_item("end", PyList::new(py, m.networks.iter().map(|n| n.end))?)?;
         let sta = Columns::new(py);
         sta.put_text("code", codes.station.clone())?;
         sta.put("latitude", m.stations.iter().map(|s| s.latitude).collect())?
@@ -210,8 +175,11 @@ impl Document {
             "site_name",
             PyList::new(py, m.stations.iter().map(|s| s.site_name.as_deref()))?,
         )?;
-        sta.set_item("start", times(py, m.stations.iter().map(|s| &s.start))?)?;
-        sta.set_item("end", times(py, m.stations.iter().map(|s| &s.end))?)?;
+        sta.set_item(
+            "start",
+            PyList::new(py, m.stations.iter().map(|s| s.start))?,
+        )?;
+        sta.set_item("end", PyList::new(py, m.stations.iter().map(|s| s.end))?)?;
         let cha = Columns::new(py);
         let has_response = |c: &Channel| c.response.is_some_and(|r| !m.responses[r].is_empty());
         cha.put_text("code", codes.channel.clone())?
@@ -241,8 +209,11 @@ impl Document {
                 m.channels.iter().map(has_response).collect(),
             )?;
         let cha = cha.into_dict();
-        cha.set_item("start", times(py, m.channels.iter().map(|c| &c.start))?)?;
-        cha.set_item("end", times(py, m.channels.iter().map(|c| &c.end))?)?;
+        cha.set_item(
+            "start",
+            PyList::new(py, m.channels.iter().map(|c| c.start))?,
+        )?;
+        cha.set_item("end", PyList::new(py, m.channels.iter().map(|c| c.end))?)?;
         let out = PyDict::new(py);
         out.set_item("networks", net)?;
         out.set_item("stations", sta)?;
@@ -283,11 +254,10 @@ impl Document {
     /// The channels with each SEED id, in document order: a flat array of
     /// channel indices (``"channels"``) and ``"offsets"``.
     fn lookup<'py>(&self, py: Python<'py>, ids: Vec<String>) -> PyResult<Bound<'py, PyDict>> {
-        let index = self.index()?;
         let mut flat: Vec<i64> = Vec::new();
         let mut offsets = vec![0i64];
         for id in &ids {
-            flat.extend(index.channels(id).iter().map(|&i| i as i64));
+            flat.extend(self.index.channels(id).iter().map(|&i| i as i64));
             offsets.push(flat.len() as i64);
         }
         let out = Columns::new(py);
@@ -534,7 +504,7 @@ fn parse(py: Python<'_>, data: Bound<'_, PyBytes>, parallel: Option<bool>) -> Py
         Some(p) => p,
         None => bytes.len() >= PARALLEL_BYTES && common::pool_threads(py)? > 1,
     };
-    let (text, model, codes) = common::detach_if_with(py, parallel, |u| {
+    let (text, model, index, codes) = common::detach_if_with(py, parallel, |u| {
         read(bytes, parallel).map(|(text, model)| {
             let text = match text {
                 std::borrow::Cow::Borrowed(s) => {
@@ -542,8 +512,8 @@ fn parse(py: Python<'_>, data: Bound<'_, PyBytes>, parallel: Option<bool>) -> Py
                 }
                 std::borrow::Cow::Owned(s) => Text::Owned(s),
             };
-            let codes = Codes::new(u, &model);
-            (text, model, codes)
+            let (index, codes) = (Index::new(&model), Codes::new(u, &model));
+            (text, model, index, codes)
         })
     })?
     .map_err(value_error)?;
@@ -551,7 +521,7 @@ fn parse(py: Python<'_>, data: Bound<'_, PyBytes>, parallel: Option<bool>) -> Py
         data: data.unbind(),
         text,
         model,
-        index: None,
+        index,
         codes,
     })
 }

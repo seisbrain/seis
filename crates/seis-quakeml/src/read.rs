@@ -12,16 +12,14 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use rayon::prelude::*;
-use seis_xml::date::parse_iso;
+use seis_xml::date::parse_utc;
 use seis_xml::text::{Num as PyNum, py_float, py_int};
 use seis_xml::{Binding, check_document};
 
 use crate::dom::{Dom, Elem, Tok, Xml};
 use crate::error::{Error, ErrorKind, Result};
 use crate::schema::{Card, Cls, EVENT_TYPE_OTHER, EventType, Kind, Num};
-use crate::store::{
-    Cell, Column, DEFAULT_PRECISION, ExtraItem, ExtraValue, Noted, Store, Time, columns,
-};
+use crate::store::{Cell, Column, DEFAULT_PRECISION, ExtraItem, ExtraValue, Noted, Store, Time};
 
 /// The start of the namespace of QuakeML's root element (ObsPy's
 /// ``QUAKEML_ROOTTAG_REGEX``); the version follows.
@@ -313,13 +311,12 @@ impl<'a> Reader<'a> {
         Ok(row)
     }
 
-    /// Note a value that the format does not allow, or that Python must read.
-    fn note(&mut self, name: &str, value: &str, time: Option<(Cls, usize, u32)>) {
+    /// Note a value that the format does not allow.
+    fn note(&mut self, name: &str, value: &str) {
         self.store.noted.push(Noted {
             name: name.to_owned(),
             value: value.to_owned(),
             of: None,
-            time,
         });
     }
 
@@ -338,28 +335,23 @@ impl<'a> Reader<'a> {
                 PyNum::Ok(v) => Value::Int(Cell::Val(v)),
                 _ => Value::none(num),
             },
-            // (Python knows more forms of a time: `set` notes the text.)
-            Num::Time => Value::Time(parse_iso(t).map_or_else(
-                || Cell::Text(t.to_owned()),
-                |ns| {
-                    Cell::Val(Time {
-                        ns,
-                        precision: DEFAULT_PRECISION,
-                    })
-                },
-            )),
+            Num::Time => Value::Time(parse_utc(t).map_or(Cell::None, |ns| {
+                Cell::Val(Time {
+                    ns,
+                    precision: DEFAULT_PRECISION,
+                })
+            })),
         };
-        if matches!(value, Value::Float(Cell::None) | Value::Int(Cell::None)) {
-            self.note(tag, t, None);
+        if matches!(
+            value,
+            Value::Float(Cell::None) | Value::Int(Cell::None) | Value::Time(Cell::None)
+        ) {
+            self.note(tag, t);
         }
         value
     }
 
     fn set(&mut self, cls: Cls, col: usize, row: u32, value: Value) {
-        if let Value::Time(Cell::Text(t)) = &value {
-            let tag = cls.def().fields[columns(cls)[col].field].tag;
-            self.note(tag, t, Some((cls, col, row)));
-        }
         let column = &mut self.store.table_mut(cls).columns[col];
         let r = row as usize;
         match (column, value) {
@@ -398,7 +390,7 @@ impl<'a> Reader<'a> {
                         _ => event_type(t),
                     });
                     if let (Some(t), None) = (t, value) {
-                        self.note(field.tag, t, None);
+                        self.note(field.tag, t);
                     }
                     Value::Text(value.map(str::to_owned))
                 }

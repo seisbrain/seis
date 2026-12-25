@@ -34,7 +34,7 @@ Stations are read in parallel on the current rayon pool when asked (`seis._seis.
 ## Values
 
 - Numbers follow Python's `float()` and `int()` on `str` (underscores, `inf`, `nan`, surrounding whitespace), exactly for ASCII text (`crates/seis-xml/src/text.rs`). Element text follows lxml's `element.text` (the text before the first child node; CDATA and references included).
-- Dates `YYYY-MM-DD` and `YYYY-MM-DDThh:mm:ss[.ffffff][Z]` are converted in Rust to nanoseconds as `UTCDateTime` converts them (`crates/seis-xml/src/date.rs`, checked against `UTCDateTime` in `test_inventory_stationxml_bindings.py::test_dates_like_utcdatetime`); every other form is left as text and converted by Python with `UTCDateTime`, with `_attr2obj`'s rule (`None` when it raises).
+- Dates `YYYY-MM-DD` and `YYYY-MM-DDThh:mm:ss`, with decimals and with `Z` or a time zone (`+01:00`), are the nanoseconds of `UTCDateTime` (`crates/seis-xml/src/date.rs`; `test_inventory_stationxml_bindings.py::test_dates_like_utcdatetime`, `test_generated_dates_like_utcdatetime`).
 - `-0.0` in a pole or zero is read as `+0.0` (ObsPy's `real or 0`).
 
 ## Strictness: what is left to ObsPy
@@ -56,6 +56,6 @@ The reader checks well-formedness as lxml does for everything it reads or skips:
 
 ## Deviations
 
-None in the values that are read.
+None in the values that are read, but for dates of epochs in another form (`2010-001`, `2010-01-01T00:00`), which the schema does not allow. They are missing, and one warning names them; ObsPy reads some of them and says nothing of the others (`test_dates_that_only_obspy_reads`).
 
-A file without `Source` or `Created`, or with dates that are not those of an epoch and that are no times, is read, where ObsPy refuses it. Times are read by `seis.core._utc.parse_utc`, so a date with a space instead of the `T` and a time zone (`2020-01-01 12:00:00-05:00`, which the schema does not allow) is read in its zone, where ObsPy gives no date (`crates/seis-quakeml/PORTING.md`).
+A file without `Source` or `Created`, or with dates that are not those of an epoch and that are no times, is read, where ObsPy refuses it.

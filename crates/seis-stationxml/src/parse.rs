@@ -20,8 +20,7 @@ use crate::error::{Error, ErrorKind, Result};
 use crate::model::{
     Channel, Decimation, Document, Dropped, Filter, Network, Response, Sensitivity, Stage, Station,
 };
-use crate::text::{Num, py_float, py_int, py_strip};
-use crate::time::Time;
+use crate::text::{Num, parse_utc, py_float, py_int, py_strip};
 use seis_xml::{Binding, check_document};
 
 type Elem<'a> = seis_xml::Elem<'a, ErrorKind>;
@@ -631,6 +630,26 @@ struct StationOut {
     channels: Vec<Channel>,
     responses: Vec<Response>,
     dropped: Vec<Dropped>,
+    noted: Vec<(String, String, String)>,
+}
+
+/// The ``startDate`` and ``endDate`` of `e`, whose code is `of`. A text that is
+/// no time of the format is none, and noted.
+fn epoch(
+    e: &Elem<'_>,
+    of: impl Fn() -> String,
+    noted: &mut Vec<(String, String, String)>,
+) -> Result<[Option<i128>; 2]> {
+    let mut out = [None; 2];
+    for (time, name) in out.iter_mut().zip(["startDate", "endDate"]) {
+        if let Some(text) = e.attr(name)? {
+            *time = parse_utc(&text);
+            if time.is_none() {
+                noted.push((name.to_owned(), text, of()));
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// The coordinates of a station (the first three) and a channel: element,
@@ -663,8 +682,12 @@ fn channel(
     }
     let location_raw = e.attr("locationCode")?;
     let code_raw = e.attr("code")?;
-    let start = Time::of(e.attr("startDate")?.as_deref());
-    let end = Time::of(e.attr("endDate")?.as_deref());
+    let id = || {
+        [station_code, location_raw.as_deref(), code_raw.as_deref()]
+            .map(Option::unwrap_or_default)
+            .join(".")
+    };
+    let [start, end] = epoch(e, id, &mut out.noted)?;
     let mut first = First::new();
     let mut coords = [None; 4];
     let mut values = [f64::NAN; 3];
@@ -737,8 +760,7 @@ fn station(x: &mut Xml<'_>, e: &Elem<'_>, network: usize) -> Result<StationOut> 
     let mut out = StationOut::default();
     let code_raw = e.attr("code")?;
     let code = code(e, "code")?;
-    let start = Time::of(e.attr("startDate")?.as_deref());
-    let end_time = Time::of(e.attr("endDate")?.as_deref());
+    let [start, end_time] = epoch(e, || code.clone(), &mut out.noted)?;
     let mut first = First::new();
     let mut coords = [None; 3];
     let mut site = None;
@@ -805,10 +827,10 @@ fn network(
     index: usize,
     later: bool,
     slots: &mut Vec<Slot>,
+    noted: &mut Vec<(String, String, String)>,
 ) -> Result<Network> {
     let code = code(e, "code")?;
-    let start = Time::of(e.attr("startDate")?.as_deref());
-    let end_time = Time::of(e.attr("endDate")?.as_deref());
+    let [start, end_time] = epoch(e, || code.clone(), noted)?;
     let first_slot = slots.len();
     let mut outer: Option<Arc<[Binding]>> = None;
     let (end, _) = x.children(e, |x, c| {
@@ -899,7 +921,9 @@ fn parse_with(text: &str, parallel: bool) -> Result<Document> {
     let mut networks = Vec::new();
     x.children(&root, |x, c| {
         if c.is("Network") {
-            networks.push(network(x, &c, networks.len(), parallel, &mut slots)?);
+            let index = networks.len();
+            let read = network(x, &c, index, parallel, &mut slots, &mut doc.noted)?;
+            networks.push(read);
             Ok(())
         } else {
             x.skip(&c)
@@ -967,6 +991,7 @@ fn parse_with(text: &str, parallel: bool) -> Result<Document> {
         }));
         doc.responses.extend(out.responses);
         doc.dropped.extend(out.dropped);
+        doc.noted.extend(out.noted);
         doc.stations.push(s);
     }
     doc.networks = networks;

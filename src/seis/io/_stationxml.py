@@ -17,7 +17,7 @@ from seis.core import _warn
 from seis.core._checks import floats, require_columns
 from seis.core._keys import is_inventory
 from seis.core.stations import CHANNEL_COLUMNS, _channel_rows, channel_table
-from seis.core.times import ExactTime, text_ns
+from seis.core.times import ExactTime
 from seis.io._format import Format
 from seis.io._source import Source, text_arrays, write_bytes
 from seis.warnings import MissingStationWarning
@@ -109,22 +109,16 @@ def _write_inventory(stations, path, format: str) -> None:
     write_bytes(path, obspy_bytes(stations, format, "stations"))
 
 
-def parse_document(data: bytes):
-    """The document `seis._seis.stationxml.parse` reads, with its times."""
-    doc = _sx.parse(data)
-    doc.resolve_times([text_ns(t) for t in doc.time_texts()])
-    return doc
-
-
 def read_document(src: Source):
-    """`parse_document()` of a file, or None if ObsPy must read it, for what
-    the reader does not support (an error if ObsPy is not installed). One
-    warning names the channels that are not read."""
+    """The document of a file (`seis._seis.stationxml.parse`), or None if ObsPy
+    must read it, for what the reader does not support (an error if ObsPy is not
+    installed). One warning names the channels that are not read, and one the
+    dates that are none."""
     from seis.io._obspy import require
 
     data = src.data()
     try:
-        doc = parse_document(data)
+        doc = _sx.parse(data)
     except ValueError as e:
         if not str(e).startswith("unsupported StationXML"):
             raise ValueError(f"{src.name}: {e}") from None
@@ -136,15 +130,15 @@ def read_document(src: Source):
         [f"{sta}.{loc or ''}.{code}" for loc, code, sta in doc.dropped()],
         noun="channel(s)",
     )
+    _warn.not_allowed(doc.noted())
     return doc
 
 
 def document_frames(doc) -> dict[str, pd.DataFrame]:
     """The ``networks``, ``stations`` and ``channels`` of a document
-    (`seis._seis.stationxml.parse`, its times resolved), a row for each by its
-    index in the document: the codes, ``network_row`` and ``station_row`` (the
-    rows of the network and station it is in), the coordinates and dates
-    (objects; None: open)."""
+    (`seis._seis.stationxml.parse`), a row for each by its index in the document:
+    the codes, ``network_row`` and ``station_row`` (the rows of the network and
+    station it is in), the coordinates and dates (objects; None: open)."""
     columns = doc.columns()
 
     def frame(kind: str, **names: str) -> pd.DataFrame:

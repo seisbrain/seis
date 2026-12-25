@@ -436,6 +436,14 @@ class TestTimes:
         assert times.to_datetime64(np.datetime64(ns, "ns")).astype(np.int64) == ns
         assert times.to_datetime64(UTCDateTime(ns=ns)).astype(np.int64) == ns
 
+    def test_exact_times(self, monkeypatch):
+        assert times.ExactTime(0).precision == 6
+        monkeypatch.setattr(UTCDateTime, "DEFAULT_PRECISION", 9)
+        assert times.ExactTime(0).precision == 9
+        exact = times.ExactTime(1234567890123456789)
+        assert times.to_datetime64([exact])[0] == np.datetime64(exact.ns, "ns")
+        assert times._scalar_ns(UTCDateTime(ns=exact.ns)) == exact.ns
+
     def test_strings_vectorized(self):
         s = pd.Series(["2024-01-01T00:00:00Z", None], dtype="str")
         out = times.to_datetime64(s)

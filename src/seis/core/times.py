@@ -38,7 +38,6 @@ import numpy as np
 import pandas as pd
 
 from seis._optional import import_obspy
-from seis.core._utc import parse_utc
 
 _NAT = np.iinfo(np.int64).min
 _MAX_NS = np.iinfo(np.int64).max
@@ -92,15 +91,6 @@ def _utcdatetime() -> type | None:
     """ObsPy's ``UTCDateTime`` once ObsPy is imported (before, no value is one
     and no user has changed it)."""
     return getattr(sys.modules.get("obspy.core.utcdatetime"), "UTCDateTime", None)
-
-
-def text_ns(text: str) -> int | None:
-    """Nanoseconds since 1970 of a file's text of a time, read as
-    ``UTCDateTime`` reads it; None where it is not a time."""
-    try:
-        return _scalar_ns(parse_utc(text))
-    except ValueError:
-        return None
 
 
 def exact_types() -> tuple[type, ...]:

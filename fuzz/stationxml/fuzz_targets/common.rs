@@ -25,14 +25,13 @@ fn bare(doc: &Document) -> String {
 
 /// Read `bytes` sequentially and in parallel (the same result), then
 /// write it and read that (the same networks, stations and channels),
-/// resolve its dates, index it, look up every channel and compile the
-/// responses.
+/// index it, look up every channel and compile the responses.
 pub fn exercise(bytes: &[u8]) {
     let sequential = read(bytes, false);
     let parallel = read(bytes, true);
     // (Debug: NaN values compare unequal.)
     assert_eq!(format!("{sequential:?}"), format!("{parallel:?}"));
-    let Ok((text, mut doc)) = sequential else {
+    let Ok((text, doc)) = sequential else {
         return;
     };
     let written = write(&text, &doc, None);
@@ -53,11 +52,6 @@ pub fn exercise(bytes: &[u8]) {
     };
     let part = write(&text, &doc, Some(kept));
     read(part.as_bytes(), false).expect("a written part");
-    let texts = doc.time_texts();
-    let values: Vec<Option<i128>> = (0..texts.len())
-        .map(|i| (i % 2 == 0).then_some(i as i128 * 1_000_000_007))
-        .collect();
-    doc.resolve_times(&values);
     let index = Index::new(&doc);
     for (k, c) in doc.channels.iter().enumerate().take(64) {
         let id = doc.seed_id(c);

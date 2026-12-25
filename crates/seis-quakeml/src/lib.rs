@@ -18,10 +18,8 @@
 //! 014003, doi:10.1088/1749-4699/8/1/014003. This crate is distributed under
 //! the repository's GPL-3.0-only license.
 //!
-//! Text the reader does not convert exactly as Python would (numbers and
-//! times in unusual forms, or ones Python refuses) is kept as text
-//! ([`store::Cell::Text`]) for the caller to convert with Python, with
-//! ObsPy's warnings. Where ObsPy raises, [`read`] returns
+//! A value that the format does not allow is none, and noted
+//! ([`store::Noted`]). Where ObsPy raises, [`read`] returns
 //! [`ErrorKind::Invalid`]; documents it does not read as ObsPy would (other
 //! encodings, document type declarations) give [`ErrorKind::Unsupported`].
 //! The differences from ObsPy are listed in `PORTING.md`.

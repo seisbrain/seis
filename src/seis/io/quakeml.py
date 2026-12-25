@@ -25,10 +25,9 @@ from seis._seis import quakeml as _q
 from seis.core import _objects, _warn
 from seis.core._keys import is_obspy
 from seis.core._objects import kit, paused_gc
-from seis.core.times import _NAT, ExactTime, text_ns
+from seis.core.times import _NAT
 from seis.io._format import Format
 from seis.io._source import Source, open_source, write_bytes
-from seis.warnings import AdjustedWarning
 
 __all__ = ["read_quakeml"]
 
@@ -41,29 +40,6 @@ _CATALOG = _INDEX["Catalog"]
 _EVENT = _INDEX["Event"]
 _ERRORS = {_INDEX["Error"], _INDEX["IntError"]}
 _I64 = (-(2**63), 2**63 - 1)
-
-
-def _resolve(store: dict) -> None:
-    """Read the times that the reader left as text, and those beyond 64-bit
-    nanoseconds (the ``deferred`` dicts of the columns, in place), and name the
-    values that are none, as the format does not allow them."""
-    tables = store["tables"]
-    for (_, _, _, cols), t in zip(_SCHEMA, tables, strict=True):
-        for deferred in (t[a][2] for a, conv, _, _ in cols if conv == "time"):
-            for r, v in (deferred or {}).items():
-                ns = v if type(v) is int else text_ns(v)
-                deferred[r] = None if ns is None else ExactTime(ns)
-    bad = [
-        f"{name} {value!r}" + (f" of {of}" if of else "")
-        for name, value, of, time in store["noted"]
-        if time is None or tables[time[0]][time[1]][2][time[2]] is None
-    ]
-    _warn.warn_events(
-        AdjustedWarning,
-        "are not what the file format allows and are read as missing",
-        bad,
-        noun="value(s)",
-    )
 
 
 def _rows_of(t: dict, cols, rows: list[int]) -> dict:
@@ -123,8 +99,8 @@ class _Builder:
         return new(**out)
 
     def column(self, attr: str, conv: str, child, values) -> list:
-        """A reader column (`seis._seis.quakeml`, deferred values
-        `_resolve()`) as the values of the objects' attribute ``attr``."""
+        """A reader column (`seis._seis.quakeml`) as the values of the objects'
+        attribute ``attr``."""
         if conv == "rid":
             return self.k.rids(values)
         if conv == "child":
@@ -150,9 +126,8 @@ class _Builder:
             if missing.any():
                 for i in np.flatnonzero(missing).tolist():
                     out[i] = None
-        if deferred:
-            for i, v in deferred.items():
-                out[i] = self.k.exact(v.ns) if type(v) is ExactTime else v
+        for i, ns in (deferred or {}).items():
+            out[i] = self.k.exact(ns)
         return out
 
     def build(self, i: int, rows: list[int] | None = None) -> None:
@@ -309,12 +284,10 @@ def read_quakeml(path=None, *, text=None):
     Read a QuakeML 1.2 file as an ObsPy catalog.
 
     The objects, ``extra``, resource ids and references are those of
-    ``obspy.read_events(path)``, but for two differences. Values that the
-    format does not allow (a latitude of ``35,1``, an event type of ``quarry``)
-    are read as missing, and one `seis.warnings.AdjustedWarning` names them. A
-    time with a space and a time zone (``2020-01-01 12:00:00-05:00``), which
-    ObsPy drops or reads wrongly, is the time it says. Events are read in
-    parallel for large files.
+    ``obspy.read_events(path)``, but for values that the format does not allow (a
+    latitude of ``35,1``, a time of ``2020-001``, an event type of ``quarry``): they
+    are read as missing, and one `seis.warnings.AdjustedWarning` names them. Events
+    are read in parallel for large files.
 
     Parameters
     ----------
@@ -497,7 +470,6 @@ class _Store:
             "tables": self.tables,
             "extras": self.items,
             "nsmap": [("" if p is None else p, uri) for p, uri in nsmap.items()],
-            "warnings": [],
         }
 
 
@@ -518,9 +490,8 @@ def quakeml_bytes(catalog) -> bytes:
 
 
 def _store(src: Source):
-    """The store of a QuakeML source, its deferred values resolved, or None
-    for a document the Rust reader leaves to ObsPy (an error if it is not
-    installed)."""
+    """The store of a QuakeML source, or None for a document the Rust reader
+    leaves to ObsPy (an error if it is not installed)."""
     from seis.io._obspy import require
 
     try:
@@ -530,7 +501,7 @@ def _store(src: Source):
             require(f"{src.name}: {e}")
             return None
         raise ValueError(f"{src.name}: not readable as QuakeML: {e}") from None
-    _resolve(store)
+    _warn.not_allowed(store["noted"])
     return store
 
 

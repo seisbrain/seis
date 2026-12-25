@@ -138,16 +138,15 @@ def local_slopes(
     """
     options = (slope_min, slope_max, samples, dim)
     if isinstance(waveforms, Patch):
-        return _of_patch(waveforms, *options)
+        return LocalSlopes(*_of_patch(waveforms, *options))
     found = [_of_patch(patch, *options) for patch in spool(waveforms)]
-    return LocalSlopes(
-        Spool([one.slopes for one in found]), Spool([one.semblance for one in found])
-    )
+    slopes, semblance = (Spool([one[k] for one in found]) for k in (0, 1))
+    return LocalSlopes(slopes, semblance)
 
 
 def _of_patch(
     patch: Patch, slope_min: float, slope_max: float, samples: bool, dim: dict
-) -> LocalSlopes:
+) -> tuple[Patch, Patch]:
     """`local_slopes()` of one patch."""
     others = [name for name in patch.dims if name != "time"]
     if len(others) != 1 or patch.ndim != 2:
@@ -185,7 +184,7 @@ def _of_patch(
         _of(patch, found[name] if by_channel else found[name].T, units)
         for name, units in (("slope", "s/m"), ("semblance", None))
     )
-    return LocalSlopes(slope, semblance)
+    return slope, semblance
 
 
 def _of(patch: Patch, data: np.ndarray, units: str | None) -> Patch:

@@ -229,7 +229,7 @@ Each program's `io` module (`hypo.io`, `nll.io`, `grow.io`, `hdd.io`, `hash.io`)
 | Reader | Returns |
 |---|---|
 | `read_<file>(path=None, *, text=None)` | one file as written (raw): its own columns and codes (`hdd.io.read_events`: HypoDD's integer `id` and float `time`), in SI units, except `nll.io.read_control`, which keeps the control file's km so that `write_control` can write it back |
-| `read_inputs`, `read_<file>_inputs` | the inputs of the program's functions (analysis-ready): seis's tables and arrays, passed straight on (`hdd.relocate(**hdd.io.read_inputs("hypoDD.inp"))`) |
+| `read_inputs`, `read_<file>_inputs` | the inputs of the program's functions (analysis-ready): seis's tables and arrays, passed straight on. `read_inputs` of HypoDD, Hypoinverse and NonLinLoc gives a dict of keywords (`hdd.relocate(**hdd.io.read_inputs("hypoDD.inp"))`) |
 | `write_<file>(<data>..., path)` | writes the data to a path (atomically) or a binary file object; returns None |
 
 ```{python}
@@ -243,12 +243,12 @@ print(hypo.io.read_delays(text="STA1  NA  0.12\n")["station"].tolist())
 
 ## Number events for integer-id formats
 
-HypoDD's files hold integer event ids, and their writers raise `ValueError` for any other id (`"smi:local/..."`, `"007"`). `number_events` numbers the events and returns the mapping back:
+HypoDD's files hold integer event ids, and their writers raise `ValueError` for any other id (`"smi:local/..."`, `"007"`). `number_events` numbers the events, and gives the number of each id too:
 
 ```{python}
-numbered, mapping = sio.number_events(catalog)
-print(mapping)
-print(numbered.events["event_id"].tolist())
+numbered = sio.number_events(catalog)
+print(numbered.numbers)
+print(numbered.tables.events["event_id"].tolist())
 ```
 
 Ids that already are decimal integers keep their numbers; the others get the next free numbers in order.

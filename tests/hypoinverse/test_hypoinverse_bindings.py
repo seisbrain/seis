@@ -625,7 +625,7 @@ def test_inputs_of_testone_locate_it():
     finds the location of the original's archive."""
     catalog, stations, delays = hp.io.read_inputs(
         TESTONE / "allseed.sta", TESTONE / "testone.phs", delays=TESTONE / "gey4.del"
-    )
+    ).values()
     written = hp.io.read_archive(TESTONE / "testone.phs")
     assert catalog.events["event_id"].tolist() == ["71329580"]
     (origin,) = catalog.origins.itertuples()
@@ -669,7 +669,8 @@ def test_a_delay_counts_for_s_with_the_ratio():
         got = _catalog.check_delays(delay, ratio)
         assert got == {("NC.GAC", "P"): 0.2, ("NC.GAC", "S"): pytest.approx(s)}
     files = [TESTONE / "allseed.sta", TESTONE / "testone.phs"]
-    catalog, stations, delays = hp.io.read_inputs(*files, delays=TESTONE / "gey4.del")
+    inputs = hp.io.read_inputs(*files, delays=TESTONE / "gey4.del")
+    catalog, stations, delays = inputs.values()
     kw = dict(vp_vs_ratio=1.78, start_from="station", delays=delays)
     out = hp.locate(catalog, stations, hp.io.read_crh(TESTONE / "gey.crh"), **kw)
     own = delays.set_index(["network", "station"])["delay"]
@@ -688,7 +689,7 @@ def test_weights_of_channels():
     others; a weight between 0 and 1 is an error where a pick has it."""
     sta, phs = small_files()
     codes = pd.DataFrame(hp.io.read_stations(sta))
-    first = hp.io.read_inputs(sta, phs)[0].picks.iloc[0]
+    first = hp.io.read_inputs(sta, phs)["catalog"].picks.iloc[0]
     mine = (codes["station"] == first["station"]) & (
         codes["channel"] == first["channel"]
     )
@@ -706,7 +707,7 @@ def test_weights_of_channels():
             weight=table["weight"].to_numpy(),
         ).encode()
 
-    picks = hp.io.read_inputs(file(0.0), phs)[0].picks
+    picks = hp.io.read_inputs(file(0.0), phs)["catalog"].picks
     off = (picks["station"] == first["station"]) & (
         picks["channel"] == first["channel"]
     )
@@ -731,7 +732,7 @@ def test_trials_of_an_archive():
         terminator_minute=np.array([33]),
         terminator_seconds=one * 2.5,
     )
-    catalog, stations, _ = hp.io.read_inputs(*small_files(**trial))
+    catalog, stations, _ = hp.io.read_inputs(*small_files(**trial)).values()
     (origin,) = catalog.origins.itertuples()
     assert (origin.latitude, origin.longitude) == (38.8, -122.75)
     assert (origin.time.minute, origin.time.second) == (33, 2)
@@ -767,7 +768,8 @@ def test_files_without_network_codes():
     bare = _hyp.write_stations(*(codes[n] for n in names), *places).encode()
     with pytest.raises(ValueError, match="the station file has no network code for"):
         hp.io.read_inputs(bare, phs)
-    catalog, _, _ = hp.io.read_inputs(bare, small_files(phase_network=blank)[1])
+    phases = small_files(phase_network=blank)[1]
+    catalog = hp.io.read_inputs(bare, phases)["catalog"]
     assert len(catalog.picks) > 100
 
 
@@ -796,7 +798,7 @@ def test_inputs_of_odd_files():
     ).encode()
     catalog, table, delays = hp.io.read_inputs(
         stations([1.0, 0.0, 1.0]), two, delays=twice
-    )
+    ).values()
     assert catalog.events["event_id"].tolist() == ["71329580", "71329580#2"]
     assert catalog.origins["event_id"].tolist() == ["71329580#2"]
     assert len(table) == 2 and table.columns.tolist() == [
@@ -804,9 +806,9 @@ def test_inputs_of_odd_files():
         *places,
     ]
     assert delays.values.tolist() == [[first[1], first[0], 0.2]]
-    assert len(hp.io.read_inputs(stations([1.0] * 3), b"")[0].events) == 0
+    assert len(hp.io.read_inputs(stations([1.0] * 3), b"")["catalog"].events) == 0
     # (a weight that no pick has)
-    assert len(hp.io.read_inputs(stations([1.0, 0.5, 1.0]), two)[1]) == 2
+    assert len(hp.io.read_inputs(stations([1.0, 0.5, 1.0]), two)["stations"]) == 2
 
 
 def test_read_archive_known_values():
@@ -1307,7 +1309,7 @@ def test_fuzz_station_files(sampled):
         with suppress(ValueError):
             stations = _hyp.read_stations(text)
             ok.append(len(stations["station"]) > 0)
-            catalog, table, _ = hp.io.read_inputs(text.encode(), ARCHIVE)
+            catalog, table, _ = hp.io.read_inputs(text.encode(), ARCHIVE).values()
             ok.append(catalog.picks["station"].isin(table["station"]).any())
         return all(ok) and len(ok) == 2
 

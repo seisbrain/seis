@@ -46,7 +46,8 @@ def _search(size):
     ):
         with contextlib.suppress(_ControlFilesWritten):
             reference.locate(ds.catalog, ds.inventory, ds.model, workdir=wd)
-        _, _, options = nll.io.read_inputs(Path(wd) / "nll_P.in", root=wd)
+        options = nll.io.read_inputs(Path(wd) / "nll_P.in", root=wd)
+        del options["catalog"], options["stations"]
     settings = options["settings"]
     return settings["projection"], settings["search_grid"]
 

@@ -435,51 +435,38 @@ def test_one_function_for_a_task(path):
     assert not {f"{name}_tables", f"{name}_arrays"} & set(public)
 
 
-#: What still gives several things without names: the readers of a program's
-#: files, two helpers, the made-up data, and what follows another package.
-UNNAMED = {
-    "associate.octo.compat.OctoAssociator.associate",
-    "associate.real.io.read_hypophase",
-    "associate.real.io.read_phase_sel",
-    "core.traveltime.first_arrival",
-    "examples.make_dvv_pair",
-    "examples.radiation",
-    "io.number_events",
-    "locate.hypodd.io.read_phase",
-    "locate.hypoinverse.io.read_inputs",
-    "locate.nonlinloc.io.read_inputs",
-    "locate.nonlinloc.io.read_scatter",
-    "simulate.specfem2d.Cable.positions",
-    "source.hash.io.read_fpfit_phase",
-    "source.hash.io.read_scedc_phase",
-}
+def returned(function) -> list:
+    """The values of the ``return`` statements of a function, without those of the
+    functions defined in it."""
+    (tree,) = ast.parse(textwrap.dedent(inspect.getsource(function))).body
+    out, left = [], list(tree.body)
+    while left:
+        node = left.pop()
+        if isinstance(node, ast.Return):
+            out.append(node.value)
+        if not isinstance(node, ast.FunctionDef | ast.Lambda | ast.ClassDef):
+            left += ast.iter_child_nodes(node)
+    return out
 
 
 def test_several_results_have_names():
-    """In a named tuple, whose fields are those that the docstring describes."""
-    named, bare = {}, set()
+    """In a named tuple, whose fields are those that the docstring describes. Only
+    what follows another package gives them as that does."""
+    named = set()
     for path, function in documented_objects():
         function = inspect.unwrap(function)
-        if not inspect.isfunction(function):
+        if not inspect.isfunction(function) or ".compat." in path:
             continue
         result = str(inspect.signature(function).return_annotation)
+        assert not result.startswith("tuple[") or result.endswith("...]"), path
+        assert not any(isinstance(x, ast.Tuple) for x in returned(function)), path
         kind = vars(inspect.getmodule(function)).get(result)
-        tree = ast.parse(textwrap.dedent(inspect.getsource(function)))
-        returned = [x.value for x in ast.walk(tree) if isinstance(x, ast.Return)]
         if hasattr(kind, "_fields"):
-            named[path] = kind
+            named.add(path)
             text = inspect.getdoc(function)
             entries = re.search(r"\nReturns\n-+\n(.*?)(\n\n\S|\Z)", text, re.S)
             assert kind._fields == tuple(re.findall(r"^(\w+) : ", entries[1], re.M))
-            assert not any(isinstance(x, ast.Tuple) for x in returned), path
-            continue
-        homogeneous = result.endswith("...]")
-        if (result.startswith("tuple[") and not homogeneous) or (
-            any(isinstance(x, ast.Tuple) for x in returned)
-        ):
-            bare.add(path)
-    assert {"waveform.local_slopes", "catalog.fault_planes"} <= named.keys()
-    assert sorted(bare) == sorted(UNNAMED)
+    assert {"waveform.local_slopes", "catalog.fault_planes"} <= named
 
 
 @pytest.mark.parametrize("package", PACKAGES)

@@ -123,21 +123,24 @@ def _synthesize(node_set=None, **changes):
     )
 
 
-def _spectra(**changes):
-    """The spectra of no responses, with ``changes`` to the columns."""
-    floats = (
+def _spectrum(**changes):
+    """The spectrum of a flat response of 1, with ``changes`` to the columns."""
+    ones = (
         "sensitivity sensitivity_frequency gain gain_frequency a0 "
-        "normalization_frequency input_rate correction coefficients denominators "
-        "list_frequency list_amplitude list_phase polynomial"
+        "normalization_frequency input_rate correction"
     )
-    columns = dict.fromkeys(floats.split(), np.zeros(0))
-    columns |= dict.fromkeys(("kind", "sequence"), np.zeros(0, INT))
+    none = (
+        "coefficients denominators list_frequency list_amplitude list_phase polynomial"
+    )
+    columns = dict.fromkeys(ones.split(), ONE) | dict.fromkeys(none.split(), ONE[:0])
+    columns |= dict.fromkeys(("kind", "sequence"), np.ones(1, INT))
     columns |= dict.fromkeys(("zeros", "poles"), np.zeros(0, complex))
-    names = ("response", "coefficient", "denominator", "list", "zero", "pole")
-    columns |= {f"{n}_offsets": np.zeros(1, INT) for n in (*names, "polynomial")}
+    names = ("coefficient", "denominator", "list", "zero", "pole", "polynomial")
+    columns |= {f"{n}_offsets": np.zeros(2, INT) for n in names}
+    columns |= {"input_units": [None], "output_units": [None]}
     frequencies = changes.pop("frequencies", ONE)
-    return _response.response_spectra(
-        {**columns, "input_units": [], "output_units": [], **changes}, frequencies
+    return _response.response_spectrum(
+        {**columns, "response_offsets": np.arange(2), **changes}, frequencies, "X"
     )
 
 
@@ -186,8 +189,8 @@ CONSISTENT = {
     "values": lambda: _greens.stf_weights(
         "rate", 0.01, values=broadcast(ONE, N), sampling_rate=100.0
     ),
-    "frequencies": lambda: _spectra(frequencies=broadcast(ONE, N)),
-    "coefficients": lambda: _spectra(coefficients=broadcast(ONE, N)),
+    "frequencies": lambda: _spectrum(frequencies=broadcast(ONE, N)),
+    "coefficients": lambda: _spectrum(coefficients=broadcast(ONE, N)),
 }
 
 
@@ -205,7 +208,7 @@ def test_reversed_views():
     got = call(**{**points, "distances": d[::-1].copy()[::-1]})
     np.testing.assert_array_equal(got["data"], want["data"])
     assert _synthesize()["data"].shape[:2] == (1, 3)
-    assert _spectra()["spectra"].shape == (0, 1)
+    assert _spectrum()["spectrum"].tolist() == [1.0]
 
 
 @pytest.mark.parametrize("call", CALLS)

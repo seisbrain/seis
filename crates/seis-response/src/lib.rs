@@ -26,7 +26,7 @@
 //!   independent of ObsPy.
 //! * [`plan`]: each stage as a scalar times a frequency-dependent shape,
 //!   with evalresp's normalization rules.
-//! * [`spectrum::spectra`]: responses on any frequency grid.
+//! * [`spectrum::spectrum`]: a response on any frequency grid.
 //! * [`deconvolve::remove_response`] and [`deconvolve::Removal`]: the
 //!   ``remove_response`` pipeline over many traces.
 //!

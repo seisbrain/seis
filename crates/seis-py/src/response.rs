@@ -6,7 +6,7 @@
 //! arrive as a list of arrays. Every call checks all its inputs before it
 //! computes anything. Results do not depend on the number of threads.
 
-use numpy::ndarray::{Array2, ArrayView1, Ix1, s};
+use numpy::ndarray::{ArrayView1, Ix1, s};
 use numpy::{
     IntoPyArray, PyArray1, PyArrayDescrMethods, PyReadonlyArray1, PyUntypedArray,
     PyUntypedArrayMethods,
@@ -23,7 +23,7 @@ use seis_response::model::{
     C, CfTransfer, Filter, PzTransfer, Response, Sensitivity, Stage, Symmetry,
 };
 use seis_response::plan::{Options, Output};
-use seis_response::spectrum::{Diagnostics, check_size, spectra};
+use seis_response::spectrum::{Diagnostics, spectrum};
 use seis_response::units::{Motion, Unit};
 
 use crate::common::{
@@ -227,17 +227,14 @@ fn options(output: &str, start_stage: Option<i64>, end_stage: Option<i64>) -> Py
     })
 }
 
-/// The error with the batch position replaced by its name, when given.
+/// The error with the place of the trace replaced by its name, when given.
 fn named(e: ResponseError, names: Option<&Vec<String>>) -> PyErr {
-    let name = |i: usize| names.and_then(|n| n.get(i));
-    match &e {
-        ResponseError::Response { index, message } | ResponseError::Trace { index, message }
-            if name(*index).is_some() =>
-        {
-            PyValueError::new_err(format!("{}: {message}", name(*index).expect("checked")))
-        }
-        _ => value_error(e),
+    if let ResponseError::Trace { index, message } = &e
+        && let Some(name) = names.and_then(|n| n.get(*index))
+    {
+        return PyValueError::new_err(format!("{name}: {message}"));
     }
+    value_error(e)
 }
 
 fn put_diagnostics(out: &Bound<'_, PyDict>, d: &[Diagnostics]) -> PyResult<()> {
@@ -250,45 +247,41 @@ fn put_diagnostics(out: &Bound<'_, PyDict>, d: &[Diagnostics]) -> PyResult<()> {
     Ok(())
 }
 
-/// The spectra of the responses (columns, see [`parse_responses`]) at
+/// The spectrum of a response (columns, see [`parse_responses`]) at
 /// ``frequencies`` (Hz), as ObsPy's ``Response.get_evalresp_response``
-/// evaluates them (``output`` ``"DISP"``, ``"VEL"``, ``"ACC"`` or
-/// ``"DEF"``; stages ``start_stage`` to ``end_stage``). Returns
-/// ``{"spectra": complex128 (responses, frequencies), "sensitivity_mismatch",
-/// "list_extrapolated", "polynomial_offset", "ground_motion": bool per
-/// response}``.
-/// ``names`` (one per response) name the response in error messages.
+/// evaluates it (``output`` ``"DISP"``, ``"VEL"``, ``"ACC"`` or ``"DEF"``;
+/// stages ``start_stage`` to ``end_stage``). Returns ``{"spectrum": complex128,
+/// "sensitivity_mismatch", "list_extrapolated", "polynomial_offset",
+/// "ground_motion": bool, one each}``. ``name`` is that of the response in
+/// error messages.
 #[pyfunction]
-#[pyo3(signature = (responses, frequencies, *, output="VEL", start_stage=None, end_stage=None,
-    names=None, _debug_input_addresses=false))]
+#[pyo3(signature = (response, frequencies, name, *, output="VEL", start_stage=None,
+    end_stage=None, _debug_input_addresses=false))]
 #[allow(clippy::too_many_arguments)]
-fn response_spectra<'py>(
+fn response_spectrum<'py>(
     py: Python<'py>,
-    responses: &Bound<'py, PyDict>,
+    response: &Bound<'py, PyDict>,
     frequencies: &Bound<'py, PyAny>,
+    name: &str,
     output: &str,
     start_stage: Option<i64>,
     end_stage: Option<i64>,
-    names: Option<Vec<String>>,
     _debug_input_addresses: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let opts = options(output, start_stage, end_stage)?;
-    let parsed = parse_responses(responses)?;
+    let parsed = parse_responses(response)?;
+    check_len("response", parsed.len(), 1)?;
     let freq = array_arg::<f64, Ix1>(frequencies, "frequencies")?;
     let fv = view(&freq, "frequencies")?;
-    let address = fv.as_ptr() as usize;
-    let (n, m) = (parsed.len(), fv.len());
-    check_size(n, m).map_err(value_error)?;
     let grid = Grid::from_frequencies(slice(fv, "frequencies")?);
-    let par = parallel(py, n * m)?;
-    let (values, diagnostics) = detach_if(py, par, || spectra(&parsed, &grid, &opts, par))?
-        .map_err(|e| named(e, names.as_ref()))?;
-    let values = Array2::from_shape_vec((n, m), values).expect("n rows of m values");
+    let par = parallel(py, fv.len())?;
+    let (values, diagnostics) = detach_if(py, par, || spectrum(&parsed[0], &grid, &opts, par))?
+        .map_err(|e| PyValueError::new_err(format!("{name}: {e}")))?;
     let out = PyDict::new(py);
-    out.set_item("spectra", values.into_pyarray(py))?;
-    put_diagnostics(&out, &diagnostics)?;
+    out.set_item("spectrum", values.into_pyarray(py))?;
+    put_diagnostics(&out, &[diagnostics])?;
     if _debug_input_addresses {
-        out.set_item("_input_addresses", vec![address])?;
+        out.set_item("_input_addresses", vec![fv.as_ptr() as usize])?;
     }
     Ok(out)
 }
@@ -514,7 +507,7 @@ fn ground_motion(units: Option<&str>) -> Option<(&'static str, f64)> {
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ground_motion, m)?)?;
-    m.add_function(wrap_pyfunction!(response_spectra, m)?)?;
+    m.add_function(wrap_pyfunction!(response_spectrum, m)?)?;
     m.add_class::<PyRemoval>()?;
     Ok(())
 }

@@ -9,7 +9,7 @@ use seis_response::fir;
 use seis_response::grid::Grid;
 use seis_response::model::{C, Filter, PzTransfer, Response, Sensitivity, Stage, Symmetry};
 use seis_response::plan::{Options, Output};
-use seis_response::spectrum::spectra;
+use seis_response::spectrum::spectrum;
 use seis_response::spline::Spline;
 
 fn taps() -> impl Strategy<Value = Vec<f64>> {
@@ -87,9 +87,9 @@ proptest! {
             polynomial: vec![],
         };
         let grid = Grid::fft(1.0 / rate, 3000).unwrap();
-        let only = |s| spectra(std::slice::from_ref(&r), &grid, &Options { start_stage: Some(s), end_stage: Some(s), ..def() }, false).unwrap().0;
+        let only = |s| spectrum(&r, &grid, &Options { start_stage: Some(s), end_stage: Some(s), ..def() }, false).unwrap().0;
         let (a, b) = (only(1), only(2));
-        let (all, _) = spectra(std::slice::from_ref(&r), &grid, &def(), false).unwrap();
+        let (all, _) = spectrum(&r, &grid, &def(), false).unwrap();
         let peak = all.iter().fold(0.0f64, |m, z| m.max(z.norm()));
         for k in 0..grid.len() {
             prop_assert!((all[k] - a[k] * b[k]).norm() <= 1e-12 * peak);

@@ -274,11 +274,11 @@ class Response(_Immutable):
             raise ValueError("frequencies: must be one-dimensional")
         doc, rows = self._inventory._contents.doc, self._inventory._kept[2]
         stages = {"start_stage": start_stage, "end_stage": end_stage}
-        res = _rs.response_spectra(
+        res = _rs.response_spectrum(
             doc.response_columns(rows, **stages),
             freqs,
+            self.seed_id,
             output=output,
-            names=[self.seed_id],
             **stages,
         )
         if output.upper() != "DEF" and not res["ground_motion"][0]:
@@ -287,7 +287,7 @@ class Response(_Immutable):
                 "not take ground motion; use output='DEF' for its own input units"
             )
         _diagnostics.warn_diagnostics(res, [self.seed_id], False, stacklevel=2)
-        return res["spectra"][0]
+        return res["spectrum"]
 
 
 class Inventory(_Immutable):

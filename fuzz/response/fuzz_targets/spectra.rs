@@ -1,19 +1,19 @@
-//! Response spectra of arbitrary responses on arbitrary or FFT grids:
-//! errors are fine, panics are not, and parallel equals serial.
+//! The spectrum of an arbitrary response on an arbitrary or FFT grid: errors
+//! are fine, panics are not, and parallel equals serial.
 #![no_main]
 
 use std::borrow::Cow;
 
 use libfuzzer_sys::fuzz_target;
 use seis_response::grid::Grid;
-use seis_response::spectrum::spectra;
+use seis_response::spectrum::spectrum;
 
 mod common;
 use common::Bytes;
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);
-    let responses: Vec<_> = (0..b.below(4)).map(|_| b.response()).collect();
+    let response = b.response();
     let opts = b.options();
     let grid = if b.bool() {
         match Grid::fft(b.f64(0.001, 1.0), b.below(5000)) {
@@ -24,12 +24,12 @@ fuzz_target!(|data: &[u8]| {
         let n = b.below(64);
         Grid::from_frequencies(Cow::Owned(b.floats(n, -5.0, 200.0)))
     };
-    let serial = spectra(&responses, &grid, &opts, false);
+    let serial = spectrum(&response, &grid, &opts, false);
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(3)
         .build()
         .unwrap();
-    let parallel = pool.install(|| spectra(&responses, &grid, &opts, true));
+    let parallel = pool.install(|| spectrum(&response, &grid, &opts, true));
     match (serial, parallel) {
         (Ok((a, da)), Ok((b, db))) => {
             assert_eq!(da, db);

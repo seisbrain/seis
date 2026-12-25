@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
+from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -162,6 +163,13 @@ def ph2dt_differential_times(
     return dt_frame(dt, picks, cols["time"])
 
 
+class Relocation(NamedTuple):
+    """What `relocate()` finds."""
+
+    #: The catalog, of the kind given, with the new origins.
+    catalog: Any
+
+
 @cite("paige1982")
 @takes_settings(_HYPODD)
 def relocate(
@@ -176,7 +184,7 @@ def relocate(
     solver: str = "svd",
     start_from: str = "catalog",
     settings: Mapping | None = None,
-):
+) -> Relocation:
     r"""
     Relocate the events of a catalog relative to each other.
 
@@ -231,7 +239,7 @@ def relocate(
 
     Returns
     -------
-    Catalog or EventTables
+    catalog : Catalog or EventTables
         The catalog, of the kind given. Each relocated event has a new
         preferred origin with the ``cluster``, its ``cluster_size``, the
         differential times used (``n_dt_p``, ``n_dt_s``) and, with
@@ -302,7 +310,7 @@ def relocate(
                 "event is relocated"
             )
             _warn.warn(LocationFailedWarning, what)
-        return T.output_results(catalog, tables, {})
+        return Relocation(T.output_results(catalog, tables, {}))
     inputs = collect(tables, channels, times)
     columns = differential_time_columns(times, inputs)
     check_weights(schedule, columns)
@@ -318,7 +326,7 @@ def relocate(
     _warn_unlinked(out)
     out["events"]["depth"] += tops[0]
     results = result_rows(inputs, out, channels, max_station_distance)
-    return T.output_results(catalog, tables, results)
+    return Relocation(T.output_results(catalog, tables, results))
 
 
 def _warn_raised(inputs: Inputs, result: dict, top: float) -> None:

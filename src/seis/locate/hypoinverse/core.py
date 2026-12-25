@@ -28,7 +28,7 @@ from seis.core.velocity import (
     is_layered,
     require_1d,
 )
-from seis.locate._failed import output_results, warn_not_located
+from seis.locate._failed import Location, output_results, warn_not_located
 from seis.locate.hypoinverse import _catalog
 from seis.warnings import PickSkippedWarning
 
@@ -146,7 +146,7 @@ def locate(
     reading_error: float = 0.1,
     full_weight_distance: float = 50000.0,
     settings: Mapping | None = None,
-):
+) -> Location:
     """
     Locate the events of a catalog in a layered velocity model.
 
@@ -274,7 +274,7 @@ def locate(
 
     Returns
     -------
-    Catalog, Event or EventTables
+    catalog : Catalog, Event or EventTables
         The catalog, of the kind given. Each located event has a new preferred
         origin (depth in m below sea level) with its uncertainties, RMS
         residual and gap, and arrivals with the residual and weight of each
@@ -314,7 +314,7 @@ def _locate(
     reading_error,
     settings: Mapping | None,
     **options,
-):
+) -> Location:
     """`locate()`, or with ``legacy`` that of `seis.locate.hypoinverse.legacy`."""
     check_given({"reading_error": reading_error, **options})
     options["pick_uncertainty"] = reading_error
@@ -362,8 +362,10 @@ def _locate(
         **params,
     )
     results, failed = _results(inputs, out, fix_depth, from_origins)
-    return output_results(
-        catalog, inputs.tables, results, _catalog.PROGRAM, "Hypoinverse", failed
+    return Location(
+        output_results(
+            catalog, inputs.tables, results, _catalog.PROGRAM, "Hypoinverse", failed
+        )
     )
 
 

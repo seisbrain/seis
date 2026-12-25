@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import os
 from collections.abc import Mapping
+from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -64,6 +65,13 @@ THREE_D_ALTERNATIVE = (
 )
 
 
+class Relocation(NamedTuple):
+    """What `relocate()` finds."""
+
+    #: The catalog, of the kind given, with the new origins.
+    catalog: Any
+
+
 @takes_settings(SETTINGS)
 def relocate(
     catalog,
@@ -79,7 +87,7 @@ def relocate(
     n_bootstrap: int = 0,
     seed: int = 0,
     settings: Mapping | None = None,
-):
+) -> Relocation:
     """
     Relocate the events of a catalog relative to each other.
 
@@ -172,7 +180,7 @@ def relocate(
 
     Returns
     -------
-    Catalog or EventTables
+    catalog : Catalog or EventTables
         The catalog, of the kind given. Each relocated event has a new
         preferred origin with the ``cluster``, its ``cluster_size``, the
         differential times used (``n_dt_p``, ``n_dt_s``), the RMS residual
@@ -246,7 +254,7 @@ def relocate(
         ],
     )
     results["arrivals"] = carried_arrivals(tables, origins, channels, PROGRAM)
-    return T.output_results(catalog, tables, results)
+    return Relocation(T.output_results(catalog, tables, results))
 
 
 def _relocate_1d(

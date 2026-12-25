@@ -111,7 +111,7 @@ impl Stations<'_> {
                 let e = self.elev[s];
                 if !e.is_finite() {
                     let rule = "must be finite for stations used by the datum";
-                    let e = CheckError::value("stations.elevation", rule).got(e);
+                    let e = CheckError::new("stations.elevation", rule).got(e);
                     return Err(e.at(s).into());
                 }
                 sum += e;

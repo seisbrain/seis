@@ -687,7 +687,7 @@ pub(crate) fn relocate_3d_cancellable(
                     .find_map(|(s, i)| i.filter(|&i| i >= g.grids.len()).map(|i| (s, i)))
                 {
                     let rule = format!("must be below the number of grids {}", g.grids.len());
-                    return Err(CheckError::value(name, rule).at(s).got(i).into());
+                    return Err(CheckError::new(name, rule).at(s).got(i).into());
                 }
             }
             for grid in &g.grids {

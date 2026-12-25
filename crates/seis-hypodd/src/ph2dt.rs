@@ -97,7 +97,7 @@ impl Ph2dtConfig {
                 in_m(self.max_dist),
                 self.max_dist
             );
-            return Err(CheckError::value("MAXDIST", rule).got(got).into());
+            return Err(CheckError::new("MAXDIST", rule).got(got).into());
         }
         Ok(())
     }
@@ -637,7 +637,7 @@ fn ph2dt_limited(
             "ph2dt must keep at most {max_rows}, outliers included; lower max_neighbors, \
              max_obs or max_separation"
         );
-        return Err(CheckError::value("differential times", rule).into());
+        return Err(CheckError::new("differential times", rule).into());
     }
 
     let kept: usize = owned

@@ -49,7 +49,7 @@ impl Display for CheckError {
 impl CheckError {
     /// An error of `name`, which breaks `rule`; see [`CheckError::at`] and
     /// [`CheckError::got`].
-    pub fn value(name: impl Into<String>, rule: impl Into<String>) -> Self {
+    pub fn new(name: impl Into<String>, rule: impl Into<String>) -> Self {
         Self {
             name: name.into(),
             row: None,
@@ -87,7 +87,7 @@ pub fn require<T: Display>(name: &str, value: T, ok: bool, rule: &str) -> Result
     if ok {
         Ok(value)
     } else {
-        Err(CheckError::value(name, rule).got(value))
+        Err(CheckError::new(name, rule).got(value))
     }
 }
 
@@ -118,7 +118,7 @@ pub fn within<T: PartialOrd + Display>(name: &str, value: T, low: T, high: T) ->
     if low <= value && value <= high {
         Ok(value)
     } else {
-        Err(CheckError::value(name, format!("must be from {low} to {high}")).got(value))
+        Err(CheckError::new(name, format!("must be from {low} to {high}")).got(value))
     }
 }
 
@@ -135,7 +135,7 @@ pub fn require_len(name: &str, len: usize, expected: usize) -> Result<()> {
         return Ok(());
     }
     let rule = format!("must have length {expected}");
-    Err(CheckError::value(name, rule).got(len))
+    Err(CheckError::new(name, rule).got(len))
 }
 
 /// Error naming the first of `values` that is not `ok`.
@@ -146,7 +146,7 @@ pub fn each<'a, T: Display + 'a>(
     ok: impl Fn(&T) -> bool,
 ) -> Result<()> {
     match values.into_iter().enumerate().find(|(_, v)| !ok(v)) {
-        Some((row, v)) => Err(CheckError::value(name, rule).at(row).got(v)),
+        Some((row, v)) => Err(CheckError::new(name, rule).at(row).got(v)),
         None => Ok(()),
     }
 }
@@ -204,7 +204,7 @@ pub fn check_size(name: &str, size: usize, limit: usize) -> Result<usize> {
         return Ok(size);
     }
     let rule = format!("must be at most {limit}");
-    Err(CheckError::value(name, rule).got(size))
+    Err(CheckError::new(name, rule).got(size))
 }
 
 /// Product of `dims` (e.g. grid nodes), if it is at most `limit`. The
@@ -228,7 +228,7 @@ pub fn check_offsets(
 ) -> Result<usize> {
     let Some(last) = offsets.len().checked_sub(1) else {
         let rule = "must have at least one value";
-        return Err(CheckError::value(name, rule));
+        return Err(CheckError::new(name, rule));
     };
     let n_events = check_size("the number of events", last, max_events)?;
     let mut previous = 0;
@@ -243,7 +243,7 @@ pub fn check_offsets(
             previous = offset;
             continue;
         };
-        return Err(CheckError::value(name, rule).at(i).got(offset));
+        return Err(CheckError::new(name, rule).at(i).got(offset));
     }
     Ok(n_events)
 }
@@ -316,7 +316,7 @@ mod tests {
         let phases = each("phase", &[0, 1, 2], "must be 0 (P) or 1 (S)", |p| *p < 2);
         assert_eq!(message(phases), "phase[2]: must be 0 (P) or 1 (S), got 2");
         assert_eq!(
-            CheckError::value("grids", "need one per station").to_string(),
+            CheckError::new("grids", "need one per station").to_string(),
             "grids: need one per station"
         );
     }

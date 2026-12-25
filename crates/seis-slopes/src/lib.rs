@@ -74,7 +74,7 @@ pub struct Slopes {
 
 /// `value`, if it is a window of a record of `n`, at least `least`.
 fn window(name: &str, value: usize, least: usize, n: usize) -> Result<usize> {
-    let error = |rule: String| Err(CheckError::value(name, rule).got(value));
+    let error = |rule: String| Err(CheckError::new(name, rule).got(value));
     if value < least || value.is_multiple_of(2) {
         return error(format!("must be an odd number of at least {least}"));
     }
@@ -116,7 +116,7 @@ impl Scan {
         );
         if low >= high {
             let rule = format!("must be above min_slope, {low}");
-            return Err(CheckError::value("max_slope", rule).got(high));
+            return Err(CheckError::new("max_slope", rule).got(high));
         }
         let sample_step = positive("sample_step", p.sample_step)?;
         positive("channel_step", p.channel_step.abs())?;
@@ -153,7 +153,7 @@ impl Scan {
         if need >= shape.1 {
             let rule =
                 format!("must have more than {need} samples for these slopes and this window");
-            return Err(CheckError::value("the record", rule).got(shape.1));
+            return Err(CheckError::new("the record", rule).got(shape.1));
         }
         Ok(Scan { reach, ..scan })
     }

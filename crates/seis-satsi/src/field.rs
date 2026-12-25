@@ -223,7 +223,7 @@ impl Field {
             .map(|p| [p[0] as usize, p[1] as usize])
             .collect();
         if let Some(row) = pairs.iter().position(|[a, b]| a == b) {
-            let error = CheckError::value("neighbors", "must be two different groups");
+            let error = CheckError::new("neighbors", "must be two different groups");
             return Err(error.at(row).got(pairs[row][0]));
         }
         let group: Vec<usize> = groups.group.iter().map(|g| *g as usize).collect();

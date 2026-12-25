@@ -59,21 +59,21 @@ impl Material {
         // above it the bulk modulus is negative
         if !(self.vs >= 0.0 && self.vs < self.vp * 0.75f64.sqrt()) {
             let rule = "must be 0 (a fluid) or positive, and below 0.866 of vp";
-            return Err(CheckError::value(format!("{name}.vs"), rule)
+            return Err(CheckError::new(format!("{name}.vs"), rule)
                 .got(self.vs)
                 .into());
         }
         for (q, what) in [(self.qp, "qp"), (self.qs, "qs")] {
             if q.is_nan() || q <= 0.0 {
                 let rule = "must be positive (inf for no attenuation)";
-                return Err(CheckError::value(format!("{name}.{what}"), rule)
+                return Err(CheckError::new(format!("{name}.{what}"), rule)
                     .got(q)
                     .into());
             }
         }
         if self.fluid() && (self.qp.is_finite() || self.qs.is_finite()) {
             let rule = "must have no qp and qs (inf), as fluids are not attenuated";
-            return Err(CheckError::value(name, rule).into());
+            return Err(CheckError::new(name, rule).into());
         }
         Ok(())
     }
@@ -176,7 +176,7 @@ impl Mesh {
     ) -> Result<Self> {
         let n = checked_product("mesh", &[nx, nz], MAX_ELEMENTS)?;
         if n == 0 {
-            return Err(CheckError::value("mesh", "must have at least one element").into());
+            return Err(CheckError::new("mesh", "must have at least one element").into());
         }
         require_len("corners", corners.len(), (nx + 1) * (nz + 1))?;
         require_len("material", cell.len(), n)?;
@@ -190,7 +190,7 @@ impl Mesh {
             materials.len(),
         )?;
         if cell.iter().all(|&m| m == VOID) {
-            return Err(CheckError::value("mesh", "must have at least one element").into());
+            return Err(CheckError::new("mesh", "must have at least one element").into());
         }
         let row = |k: usize| &corners[k * (nx + 1)..(k + 1) * (nx + 1)];
         // (turned by half a circle, no cell is folded, but every side is another)

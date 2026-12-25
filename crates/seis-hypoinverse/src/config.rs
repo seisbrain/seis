@@ -149,11 +149,11 @@ impl Config {
             .find(|(_, z)| !(z.is_finite() && **z <= MAX_DEPTH))
         {
             let rule = format!("must be finite and at most {} m", in_m(MAX_DEPTH));
-            let e = CheckError::value("trial_depths", rule);
+            let e = CheckError::new("trial_depths", rule);
             return Err(e.at(i).got(in_m(z)).into());
         }
         if self.fix_depth && depths.len() > 1 {
-            let e = CheckError::value("trial_depths", "must be a single depth to fix it");
+            let e = CheckError::new("trial_depths", "must be a single depth to fix it");
             return Err(e.got(format!("{} depths", depths.len())).into());
         }
         require(
@@ -222,7 +222,7 @@ impl Config {
             w.is_finite() && *w >= 0.0
         })?;
         if self.code_weights.iter().all(|&w| w == 0.0) {
-            return Err(CheckError::value("wtvals", "must not all be 0").into());
+            return Err(CheckError::new("wtvals", "must not all be 0").into());
         }
         finite("ielmin", self.min_datum_elevation)?;
         let (d, d1) = (&self.distance_weighting, &self.initial_distance_weighting);
@@ -233,7 +233,7 @@ impl Config {
             ("rmsw1 and rmsw2", r.factor1, r.factor2),
         ] {
             if !(factor1.is_finite() && factor2.is_finite() && factor2 > factor1) {
-                let e = CheckError::value(name, "must be finite, the second the larger");
+                let e = CheckError::new(name, "must be finite, the second the larger");
                 return Err(e.got(format!("{factor1} and {factor2}")).into());
             }
         }

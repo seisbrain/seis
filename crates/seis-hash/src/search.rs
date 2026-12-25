@@ -49,7 +49,7 @@ fn trial_rays(
     require_len("azimuth columns", azimuth.ncols(), n_obs)?;
     if takeoff.dim() != azimuth.dim() {
         let rule = format!("must have the shape of azimuth {:?}", azimuth.dim());
-        let e = CheckError::value("takeoff", rule);
+        let e = CheckError::new("takeoff", rule);
         return Err(e.got(format!("{:?}", takeoff.dim())).into());
     }
     if azimuth.nrows() == 0 {

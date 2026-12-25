@@ -66,7 +66,7 @@ fn read_pairs(
                 if v.iter().all(|x| x.is_finite()) {
                     Ok(v)
                 } else {
-                    Err(CheckError::value(name, "must be finite").at(i).into())
+                    Err(CheckError::new(name, "must be finite").at(i).into())
                 }
             })
             .collect()

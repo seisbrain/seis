@@ -544,7 +544,7 @@ fn check_input(
         let rule = format!(
             "must give at most {MAX_TRIAL_RAYS} rays for an event of {largest} observations"
         );
-        let e = CheckError::value("n_trials", rule);
+        let e = CheckError::new("n_trials", rule);
         return Err(e.got(p.n_trials).into());
     }
     Ok(ranges)
@@ -587,7 +587,7 @@ pub fn focal_mechanisms(
             "must give at most {MAX_OUTPUT_ROWS} rows of acceptable mechanisms for the \
              {candidates} events"
         );
-        let e = CheckError::value("max_output", rule);
+        let e = CheckError::new("max_output", rule);
         return Err(e.got(params.max_output).into());
     }
     let results: Vec<EventResult> = ranges

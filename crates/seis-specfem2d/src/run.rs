@@ -252,7 +252,7 @@ pub fn simulate(
     } = *settings;
     settings.check(mesh)?;
     if waves == Waves::Sh && quantity == Quantity::Pressure {
-        return Err(CheckError::value("quantity", "SH waves have no pressure").into());
+        return Err(CheckError::new("quantity", "SH waves have no pressure").into());
     }
     let values = sources.len().saturating_mul(steps);
     check_size("source time functions", values, MAX_VALUES)?;
@@ -277,7 +277,7 @@ pub fn simulate(
         .collect::<Result<_>>()?;
     let mut data = Vec::new();
     data.try_reserve_exact(total)
-        .map_err(|_| CheckError::value("output", "must fit in the memory").got(total))?;
+        .map_err(|_| CheckError::new("output", "must fit in the memory").got(total))?;
     data.resize(total, 0.0);
 
     let mut solver = Solver::new(mesh, waves, &settings.band, settings.absorbing, dt)?;

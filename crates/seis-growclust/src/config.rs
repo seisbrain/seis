@@ -33,7 +33,7 @@ impl Norm {
             1 => Ok(Norm::L1),
             2 => Ok(Norm::L2),
             3 => Ok(Norm::RobustL2),
-            _ => Err(CheckError::value("irelonorm", "must be 1, 2 or 3").got(code)),
+            _ => Err(CheckError::new("irelonorm", "must be 1, 2 or 3").got(code)),
         }
     }
 }
@@ -63,7 +63,7 @@ impl SampleType {
         match code {
             1 => Ok(SampleType::PerPair),
             2 => Ok(SampleType::Global),
-            _ => Err(CheckError::value("samp_type", "must be 1 or 2").got(code)),
+            _ => Err(CheckError::new("samp_type", "must be 1 or 2").got(code)),
         }
     }
 }
@@ -91,7 +91,7 @@ impl VzModelType {
         match code {
             1 | 3 => Ok(VzModelType::Depth),
             2 => Ok(VzModelType::Radius),
-            _ => Err(CheckError::value("vzmodel_type", "must be 1, 2 or 3").got(code)),
+            _ => Err(CheckError::new("vzmodel_type", "must be 1, 2 or 3").got(code)),
         }
     }
 }
@@ -120,7 +120,7 @@ impl TdifFormat {
         match code {
             12 => Ok(TdifFormat::T1MinusT2),
             21 => Ok(TdifFormat::T2MinusT1),
-            _ => Err(CheckError::value("tdif_fmt", "must be 12 or 21").got(code)),
+            _ => Err(CheckError::new("tdif_fmt", "must be 12 or 21").got(code)),
         }
     }
 

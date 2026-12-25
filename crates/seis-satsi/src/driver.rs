@@ -109,7 +109,7 @@ impl Params {
         if self.choose_planes && (prior == 0.0 || prior == 1.0) {
             let rule = "must be above 0 and below 1 with choose_planes, which would \
                         change the planes that are known";
-            return Err(CheckError::value("fault_plane_probability", rule).got(prior));
+            return Err(CheckError::new("fault_plane_probability", rule).got(prior));
         }
         check_size("n_bootstrap", self.n_bootstrap, MAX_BOOTSTRAP)?;
         between("confidence_level", self.confidence_level, 1.0, 100.0)?;
@@ -117,7 +117,7 @@ impl Params {
         within("instability_weight", self.instability_weight, 0.0, 1.0)?;
         nonnegative("convergence_threshold", self.convergence_threshold)?;
         if self.friction.is_empty() {
-            return Err(CheckError::value("friction", "must not be empty"));
+            return Err(CheckError::new("friction", "must not be empty"));
         }
         each("friction", &self.friction, "must be from 0 to 10", |f| {
             (0.0..=10.0).contains(f)
@@ -254,7 +254,7 @@ pub fn run_field(
     }
     let (mut field, group) = Field::checked(groups, mechanisms.strike.len())?;
     if damping.is_some() && field.pairs.is_empty() {
-        let error = CheckError::value("damping", "has no effect on groups without neighbors");
+        let error = CheckError::new("damping", "has no effect on groups without neighbors");
         return Err(error.into());
     }
     if damping == Some(0.0) {

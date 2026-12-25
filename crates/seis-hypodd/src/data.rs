@@ -196,7 +196,7 @@ impl EventsRef<'_> {
         let mut ids: Vec<(i64, usize)> = self.id.iter().copied().zip(0..).collect();
         ids.sort_unstable();
         if let Some(w) = ids.windows(2).find(|w| w[0].0 == w[1].0) {
-            let e = CheckError::value("events.id", "must be unique");
+            let e = CheckError::new("events.id", "must be unique");
             return Err(e.at(w[1].1).got(w[0].0).into());
         }
         Ok(())
@@ -338,7 +338,7 @@ impl StationsRef<'_> {
             return Ok(e);
         }
         let rule = "must be finite for a station that the data use (0 for sea level)";
-        Err(CheckError::value("stations.elevation", rule)
+        Err(CheckError::new("stations.elevation", rule)
             .at(k)
             .got(e)
             .into())

@@ -249,7 +249,7 @@ impl Document {
 
     /// The StationXML file of the networks, stations and channels with
     /// these (ascending) indices, or of all of them: the document's own
-    /// text, with elements out of the schema's order put into it.
+    /// text.
     #[pyo3(signature = (networks=None, stations=None, channels=None))]
     fn write<'py>(
         &self,

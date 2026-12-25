@@ -1069,50 +1069,6 @@ fn writes_parts_as_the_file_has_them() {
 }
 
 #[test]
-fn puts_elements_in_the_order_of_the_schema() {
-    let text = r#"<?xml-stylesheet href="a.xsl"?>
-<FDSNStationXML xmlns="http://www.fdsn.org/xml/station/1" schemaVersion="1.2">
- <Created>2020-01-01T00:00:00</Created>
- <!-- whose -->
- <Source>s</Source>
- <Network code="N">
-  <Station code="S">
-   <Longitude>2</Longitude><Latitude>1</Latitude>
-   <New>of a later schema</New>
-   <Elevation>3</Elevation>
-   <Site><Country>c</Country><Name>n</Name></Site>
-   <e xmlns="urn:x"><b/><a/></e>
-   <Comment><Value>one</Value></Comment>
-   <Comment><Author><Email>a@b.c</Email><Name>w</Name></Author><Value>two</Value></Comment>
-  </Station>
-  <Description/>
- </Network>
-</FDSNStationXML>"#;
-    let want = r#"<?xml version='1.0' encoding='UTF-8'?>
-<?xml-stylesheet href="a.xsl"?>
-<FDSNStationXML xmlns="http://www.fdsn.org/xml/station/1" schemaVersion="1.2">
- <!-- whose -->
- <Source>s</Source>
- <Created>2020-01-01T00:00:00</Created>
- <Network code="N">
-  <Description/>
-  <Station code="S">
-   <Comment><Value>one</Value></Comment>
-   <Comment><Value>two</Value><Author><Name>w</Name><Email>a@b.c</Email></Author></Comment>
-   <e xmlns="urn:x"><b/><a/></e><Latitude>1</Latitude>
-   <New>of a later schema</New>
-   <Longitude>2</Longitude>
-   <Elevation>3</Elevation>
-   <Site><Name>n</Name><Country>c</Country></Site>
-  </Station>
- </Network>
-</FDSNStationXML>
-"#;
-    let (text, d) = read(text.as_bytes()).expect("valid");
-    assert_eq!(write(&text, &d, None), want);
-}
-
-#[test]
 fn writes_new_documents_as_obspy() {
     let channel = |code: &str, location: &str, depth, start: Option<i64>| NewChannel {
         code: code.into(),
@@ -1257,8 +1213,6 @@ fn coordinates_out_of_range_are_not_written() {
 
 #[test]
 fn nesting_is_limited_as_lxml_limits_it() {
-    // Elements inside each other that the writer follows to put them in
-    // order: without a limit, deep ones would use up the stack.
     let doc = |n: usize| {
         let comments = "<Comment>".repeat(n) + &"</Comment>".repeat(n);
         format!(

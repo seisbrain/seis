@@ -1,7 +1,6 @@
 //! Properties: generated StationXML documents read back exactly (codes,
 //! dates, coordinates, responses); written, whole or in part, they read as
-//! before, whatever the order of their elements; broken documents are
-//! refused without panicking.
+//! before; broken documents are refused without panicking.
 
 use proptest::prelude::*;
 use seis_core::time::civil_from_days;
@@ -10,7 +9,6 @@ use seis_stationxml::model::Filter;
 use seis_stationxml::time::Time;
 use seis_stationxml::write::{Header, Kept, NewChannel, NewNetwork, NewStation};
 use seis_stationxml::{ErrorKind, read, write, write_new};
-use seis_xml::{Elem, Tok, Xml};
 
 #[derive(Debug, Clone)]
 enum GenFilter {
@@ -303,47 +301,6 @@ fn read_bare(text: &str) -> String {
     format!("{:?}", bare(doc))
 }
 
-/// The element `e` of `text` with the elements inside each element grouped
-/// by name, the names in an order `seed` sets.
-fn regroup<'a>(
-    x: &mut Xml<'a, ErrorKind>,
-    e: &Elem<'a, ErrorKind>,
-    text: &str,
-    seed: u64,
-) -> String {
-    let mut parts = Vec::new();
-    let mut first = e.tag_end;
-    let (end, _) = x
-        .children(e, |x, c| {
-            if parts.is_empty() {
-                first = c.start;
-            }
-            let key = c.local.bytes().fold(seed, |h, b| {
-                (h ^ u64::from(b))
-                    .wrapping_mul(0x0100_0000_01b3)
-                    .rotate_left(23)
-            });
-            parts.push((key, regroup(x, &c, text, seed)));
-            Ok(())
-        })
-        .expect("valid");
-    if parts.is_empty() {
-        return text[e.start..end].to_owned();
-    }
-    parts.sort_by_key(|p| p.0);
-    let inner: String = parts.into_iter().map(|p| p.1).collect();
-    format!("{}{inner}</{}>", &text[e.start..first], e.qname)
-}
-
-fn shuffled(text: &str, seed: u64) -> String {
-    let mut x = Xml::new(text);
-    loop {
-        if let Tok::Start(e) = x.token().expect("valid") {
-            return regroup(&mut x, &e, text, seed);
-        }
-    }
-}
-
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(200))]
 
@@ -383,19 +340,6 @@ proptest! {
         }
         let kept = Kept { networks: &networks, stations: &stations, channels: &channels };
         prop_assert_eq!(read_bare(&write(&decoded, &doc, Some(kept))), read_bare(&xml(&part)));
-    }
-
-    #[test]
-    fn elements_are_written_in_one_order(d in document(), seed in any::<u64>()) {
-        let text = xml(&d);
-        let other = shuffled(&text, seed);
-        let written = |t: &str| {
-            let (decoded, doc) = read(t.as_bytes()).expect("valid");
-            write(&decoded, &doc, None)
-        };
-        prop_assert_eq!(written(&other), written(&text));
-        // (Written again, it is the same file.)
-        prop_assert_eq!(written(&written(&text)), written(&text));
     }
 
     #[test]

@@ -5,8 +5,7 @@
 //! The reader keeps the document's text and where each network, station
 //! and channel is in it, so [`write`] gives back everything the file says
 //! about them, as the file says it: descriptions, comments, equipment,
-//! elements of other namespaces, the digits of every number. It only puts
-//! elements that are out of the order of the FDSN schema into that order.
+//! elements of other namespaces, the digits of every number.
 
 use std::ops::Range;
 
@@ -18,7 +17,6 @@ use crate::ErrorKind;
 use crate::model::Document;
 use crate::parse::{CHANNEL_VALUES, COORDINATES};
 
-type Elem<'a> = seis_xml::Elem<'a, ErrorKind>;
 type Tok<'a> = seis_xml::Tok<'a, ErrorKind>;
 type Xml<'a> = seis_xml::Xml<'a, ErrorKind>;
 
@@ -48,7 +46,7 @@ pub fn write(text: &str, doc: &Document, kept: Option<Kept<'_>>) -> String {
     let mut out = String::with_capacity(DECLARATION.len() + text.len());
     out.push_str(DECLARATION);
     let mut x = Xml::new(text);
-    let mut at = match x.token().expect(READ) {
+    let mut at = match x.token().expect("a document that was read") {
         Tok::Decl(..) => x.position(),
         _ => 0,
     };
@@ -64,18 +62,7 @@ pub fn write(text: &str, doc: &Document, kept: Option<Kept<'_>>) -> String {
     }
     out.push_str(text[at..].trim_end_matches(SPACE));
     out.push('\n');
-    let mut x = Xml::new(&out);
-    let e = root_of(&mut x);
-    if in_order(&mut x, &e) {
-        return out;
-    }
-    let mut sorted = String::with_capacity(out.len());
-    let mut x = Xml::new(&out);
-    let e = root_of(&mut x);
-    sorted.push_str(&out[..e.start]);
-    sort(&mut x, &e, &out, &mut sorted);
-    sorted.push_str(&out[x.position()..]);
-    sorted
+    out
 }
 
 /// The byte ranges of the networks, stations and channels that are not
@@ -105,265 +92,6 @@ fn holes(doc: &Document, kept: Option<Kept<'_>>) -> Vec<Range<usize>> {
         }
     }
     out
-}
-
-// --------------------------------------------------------------------------
-// the schema's order of elements
-// --------------------------------------------------------------------------
-
-/// Where a type of the schema takes elements of other namespaces.
-const OTHER: &str = "";
-
-/// The child elements of the element `name` in the order of the FDSN
-/// StationXML schema (1.2; those of 1.0 and 1.1 are in the same order),
-/// [`OTHER`] for those of other namespaces. Empty for an element without
-/// child elements.
-fn children_of(name: &str) -> &'static [&'static str] {
-    match name {
-        "FDSNStationXML" => &[
-            "Source",
-            "Sender",
-            "Module",
-            "ModuleURI",
-            "Created",
-            "Network",
-            OTHER,
-        ],
-        "Network" => &[
-            "Description",
-            "Identifier",
-            "Comment",
-            "DataAvailability",
-            OTHER,
-            "Operator",
-            "TotalNumberStations",
-            "SelectedNumberStations",
-            "Station",
-        ],
-        "Station" => &[
-            "Description",
-            "Identifier",
-            "Comment",
-            "DataAvailability",
-            OTHER,
-            "Latitude",
-            "Longitude",
-            "Elevation",
-            "Site",
-            "WaterLevel",
-            "Vault",
-            "Geology",
-            "Equipment",
-            "Operator",
-            "CreationDate",
-            "TerminationDate",
-            "TotalNumberChannels",
-            "SelectedNumberChannels",
-            "ExternalReference",
-            "Channel",
-        ],
-        "Channel" => &[
-            "Description",
-            "Identifier",
-            "Comment",
-            "DataAvailability",
-            OTHER,
-            "ExternalReference",
-            "Latitude",
-            "Longitude",
-            "Elevation",
-            "Depth",
-            "Azimuth",
-            "Dip",
-            "WaterLevel",
-            "Type",
-            "SampleRate",
-            "SampleRateRatio",
-            "StorageFormat",
-            "ClockDrift",
-            "CalibrationUnits",
-            "Sensor",
-            "PreAmplifier",
-            "DataLogger",
-            "Equipment",
-            "Response",
-        ],
-        "Comment" => &["Value", "BeginEffectiveTime", "EndEffectiveTime", "Author"],
-        "Author" | "Contact" => &["Name", "Agency", "Email", "Phone"],
-        "Phone" => &["CountryCode", "AreaCode", "PhoneNumber"],
-        "DataAvailability" => &["Extent", "Span", OTHER],
-        "Operator" => &["Agency", "Contact", "WebSite"],
-        "Site" => &[
-            "Name",
-            "Description",
-            "Town",
-            "County",
-            "Region",
-            "Country",
-            OTHER,
-        ],
-        "Equipment" | "Sensor" | "PreAmplifier" | "DataLogger" => &[
-            "Type",
-            "Description",
-            "Manufacturer",
-            "Vendor",
-            "Model",
-            "SerialNumber",
-            "InstallationDate",
-            "RemovalDate",
-            "CalibrationDate",
-            OTHER,
-        ],
-        "ExternalReference" => &["URI", "Description"],
-        "SampleRateRatio" => &["NumberSamples", "NumberSeconds"],
-        "CalibrationUnits" | "InputUnits" | "OutputUnits" => &["Name", "Description"],
-        "Response" => &[
-            "InstrumentSensitivity",
-            "InstrumentPolynomial",
-            "Stage",
-            OTHER,
-        ],
-        "InstrumentSensitivity" => &[
-            "Value",
-            "Frequency",
-            "InputUnits",
-            "OutputUnits",
-            "FrequencyStart",
-            "FrequencyEnd",
-            "FrequencyDBVariation",
-        ],
-        "InstrumentPolynomial" | "Polynomial" => &[
-            "Description",
-            "InputUnits",
-            "OutputUnits",
-            OTHER,
-            "ApproximationType",
-            "FrequencyLowerBound",
-            "FrequencyUpperBound",
-            "ApproximationLowerBound",
-            "ApproximationUpperBound",
-            "MaximumError",
-            "Coefficient",
-        ],
-        "Stage" => &[
-            "PolesZeros",
-            "Coefficients",
-            "ResponseList",
-            "FIR",
-            "Polynomial",
-            "Decimation",
-            "StageGain",
-            OTHER,
-        ],
-        "PolesZeros" => &[
-            "Description",
-            "InputUnits",
-            "OutputUnits",
-            OTHER,
-            "PzTransferFunctionType",
-            "NormalizationFactor",
-            "NormalizationFrequency",
-            "Zero",
-            "Pole",
-        ],
-        "Zero" | "Pole" => &["Real", "Imaginary"],
-        "Coefficients" => &[
-            "Description",
-            "InputUnits",
-            "OutputUnits",
-            OTHER,
-            "CfTransferFunctionType",
-            "Numerator",
-            "Denominator",
-        ],
-        "ResponseList" => &[
-            "Description",
-            "InputUnits",
-            "OutputUnits",
-            OTHER,
-            "ResponseListElement",
-        ],
-        "ResponseListElement" => &["Frequency", "Amplitude", "Phase"],
-        "FIR" => &[
-            "Description",
-            "InputUnits",
-            "OutputUnits",
-            OTHER,
-            "Symmetry",
-            "NumeratorCoefficient",
-        ],
-        "Decimation" => &["InputSampleRate", "Factor", "Offset", "Delay", "Correction"],
-        "StageGain" => &["Value", "Frequency"],
-        _ => &[],
-    }
-}
-
-/// Why reading a document again cannot fail.
-const READ: &str = "a document that was read";
-
-fn root_of<'a>(x: &mut Xml<'a>) -> Elem<'a> {
-    loop {
-        if let Tok::Start(e) = x.token().expect(READ) {
-            return e;
-        }
-    }
-}
-
-/// The place of the child `c` in `order`; after `last`, its sibling
-/// before it, if the schema does not have it there.
-fn rank(order: &[&str], c: &Elem<'_>, last: usize) -> usize {
-    let name = if c.own { c.local } else { OTHER };
-    order.iter().position(|o| *o == name).unwrap_or(last)
-}
-
-/// Whether the elements inside `e` (which this consumes) are in the
-/// schema's order.
-fn in_order(x: &mut Xml<'_>, e: &Elem<'_>) -> bool {
-    let order = if e.own { children_of(e.local) } else { &[] };
-    if order.is_empty() {
-        x.skip_raw(e).expect(READ);
-        return true;
-    }
-    let (mut last, mut ok) = (0, true);
-    x.children(e, |x, c| {
-        let r = rank(order, &c, last);
-        ok &= r >= last;
-        last = r;
-        ok &= in_order(x, &c);
-        Ok(())
-    })
-    .expect(READ);
-    ok
-}
-
-/// Write the element `e` (which this consumes) of `text` with the elements
-/// inside it in the schema's order, those of one name in the order they
-/// have. What stands before an element moves with it.
-fn sort(x: &mut Xml<'_>, e: &Elem<'_>, text: &str, out: &mut String) {
-    let order = if e.own { children_of(e.local) } else { &[] };
-    if order.is_empty() {
-        x.skip_raw(e).expect(READ);
-        out.push_str(&text[e.start..x.position()]);
-        return;
-    }
-    let mut parts: Vec<(usize, String)> = Vec::new();
-    let (mut at, mut last) = (e.tag_end, 0);
-    let (end, _) = x
-        .children(e, |x, c| {
-            let mut part = text[at..c.start].to_owned();
-            last = rank(order, &c, last);
-            sort(x, &c, text, &mut part);
-            at = x.position();
-            parts.push((last, part));
-            Ok(())
-        })
-        .expect(READ);
-    parts.sort_by_key(|p| p.0);
-    out.push_str(&text[e.start..e.tag_end]);
-    for (_, part) in &parts {
-        out.push_str(part);
-    }
-    out.push_str(&text[at..end]);
 }
 
 // --------------------------------------------------------------------------

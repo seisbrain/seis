@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import io
 import pickle
-import random
 import warnings
 
 import numpy as np
@@ -120,32 +119,6 @@ def test_keeps_what_obspy_has_no_place_for():
     for text in (b"stylesheet", b"exported", b"1.50", b'x:flag="1"', b"kept <x:b/>"):
         assert text in ours
     assert infoset(etree.fromstring(ours)) == infoset(etree.fromstring(data))
-
-
-def _shuffle(element, rng) -> None:
-    """Put the children of ``element``, at every depth, in a random order
-    (those of one name stay in order)."""
-    key = {name: rng.random() for name in {e.tag for e in element}}
-    for child in element:
-        _shuffle(child, rng)
-    element[:] = sorted(element, key=lambda e: key[e.tag])
-
-
-@pytest.mark.parametrize("version", ["1.0", "1.1", "1.2"])
-def test_orders_elements_as_the_schema(version):
-    """Files with their elements in any order are written in the schema's."""
-    checked = 0
-    for param in FILES:
-        data = param.values[0].read_bytes()
-        root = etree.fromstring(data)
-        if root.get("schemaVersion") != version or not _valid(data):
-            continue
-        _shuffle(root, random.Random(checked))
-        ours = written(read(etree.tostring(root), seis.read_inventory))
-        assert _valid(ours)
-        _assert_same(read(ours), read(data))
-        checked += 1
-    assert checked >= 2
 
 
 def _channel(code: str) -> str:

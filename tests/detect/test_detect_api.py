@@ -171,7 +171,7 @@ def test_other_parameters_out_of_range(data, detections):
     for column in ("cc", "event_time"):
         with pytest.raises(ValueError, match=column):
             detect.associate(detections.drop(columns=column), ex.catalog)
-    with pytest.raises(TypeError, match=r"expected .* EventTables, .* not Detectors"):
+    with pytest.raises(TypeError, match=r"catalog: must be .*, got Detectors$"):
         detect.associate(detections, detectors)
     others = detections.assign(event_id=np.resize(["b", "a"], len(detections)))
     with pytest.raises(ValueError, match=r"2 event\(s\) that the .* have: b, a$"):

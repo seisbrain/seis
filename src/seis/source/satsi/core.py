@@ -84,7 +84,7 @@ def stress_tensor(
 
     Parameters
     ----------
-    catalog : EventTables, Mapping, or an ObsPy or pydantic Catalog
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
         Events with focal mechanisms, as `seis.source.hash.focal_mechanisms()`
         gives them. Each event counts with its preferred, else first,
         mechanism.
@@ -201,7 +201,7 @@ def stress_field(
 
     Parameters
     ----------
-    catalog : EventTables, Mapping, or an ObsPy or pydantic Catalog
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
         Events with focal mechanisms, as for `stress_tensor()`. In a grid, an
         event counts with its preferred origin, else its last.
     horizontal_spacing : float, optional

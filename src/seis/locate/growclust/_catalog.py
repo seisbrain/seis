@@ -76,10 +76,9 @@ def inputs(tables: T.EventTables, channels: pd.DataFrame, differential_times, fi
         events["event_id"][~located],
     )
     events = events[located].reset_index(drop=True)
-    require_columns(differential_times, DT_REQUIRED, "differential times")
-    dts = check_differential_times(
-        differential_times.filter([*DT_REQUIRED, *DT_OPTIONAL])
-    )
+    read = [*DT_REQUIRED, *DT_OPTIONAL]
+    require_columns(differential_times, DT_REQUIRED, "differential times", read)
+    dts = check_differential_times(differential_times.filter(read))
     dt = travel_time_differences(dts)
     each(
         "differential times.dt",

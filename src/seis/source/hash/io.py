@@ -58,7 +58,6 @@ from seis._seis import common as _common
 from seis._seis import hash as _hash
 from seis.core import tables as T
 from seis.core.geo import metres_to_degrees
-from seis.core.stations import channel_table
 from seis.core.velocity import layered_model_from_profile
 from seis.io._format import Format
 from seis.io._source import PREFIX, Source, open_source
@@ -569,8 +568,7 @@ def _events_reader(tables):
 
 def _read_stations(parser):
     def read(src: Source, kind: str) -> pd.DataFrame:
-        table = _station_table(_parse(parser, src))
-        return channel_table(table.assign(location=""))
+        return _station_table(_parse(parser, src)).assign(location="")
 
     return read
 

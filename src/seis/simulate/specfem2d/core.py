@@ -798,7 +798,8 @@ def _plan(
         ways = {"": ways["H" if component is None else component]}
         traces = terms = len(receivers.x) * len(receivers.depth)
     elif isinstance(receivers, pd.DataFrame):
-        require_columns(receivers, ["x", "depth"], "receivers")
+        codes = ("network", "station", "location")
+        require_columns(receivers, ("x", "depth"), "receivers", codes)
         traces = terms = len(receivers) * len(ways)
         if not traces:
             raise ValueError("receivers: must have at least one row")

@@ -602,7 +602,7 @@ def spectra(
 
     Parameters
     ----------
-    catalog : Catalog, Event or EventTables
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
         Events with picks. One without a pick of ``phase`` is left out with a
         warning.
     waveforms : Patch, Spool or obspy.Stream
@@ -658,7 +658,6 @@ def spectra(
         freqmin=frequency_min, freqmax=frequency_max, quantity=quantity, **given
     )
     _src.check_spectra_params(**params)
-    T.check_input(catalog)
     tables = T.to_tables(catalog)
     lanes = _lanes.lanes(waveforms)
     rows = _spectra_rows(tables, lanes, phase, window_length, pre, noise_pre)
@@ -829,9 +828,9 @@ def fit_spectra(
 
     Parameters
     ----------
-    catalog : Catalog, Event or EventTables
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
         The events of ``spectra``, with origins.
-    stations : Inventory or pandas.DataFrame
+    stations : path, Inventory or pandas.DataFrame
         Station coordinates. A station without them is left out with a warning.
     velocity_model : pandas.DataFrame, str or PathLike
         A 1D model (`seis.core.velocity.layered_model()`), or the path of a file
@@ -920,7 +919,6 @@ def fit_spectra(
         model["density"] = rho
     elif density is not None:
         raise ValueError("density: the velocity model has a density, which is used")
-    T.check_input(catalog)
     tables = T.to_tables(catalog)
     refs = C.origins(tables)
     geo = C.geometry(rows, refs, stations)
@@ -1043,8 +1041,7 @@ def _averages(fits: pd.DataFrame, k: float | None):
     """
     required = [*_SPECTRUM_CODES, "snr", "status", "energy", "me", *_BOUNDED]
     required += [f"{name}_{end}_uncertainty" for name in _BOUNDED for end in _ENDS]
-    if missing := [c for c in required if c not in fits.columns]:
-        raise ValueError(f"fits: must be a table of fit_spectra(); missing {missing}")
+    require_columns(fits, required, "fits")
     # (A CSV has NaN for an empty code, and numbers for ids that look like them.)
     good = fits.assign(**{c: code_text(fits[c], f"fits.{c}") for c in _SPECTRUM_CODES})
     failed = fits["status"].to_numpy() != 0
@@ -1109,7 +1106,7 @@ def spectral_magnitudes(catalog, fits: pd.DataFrame, *, n_iqr: float = 1.5):
 
     Parameters
     ----------
-    catalog : Catalog, Event or EventTables
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
         The events.
     fits : pandas.DataFrame
         The table of `fit_spectra()`. To leave out events, leave out their fits.
@@ -1138,7 +1135,6 @@ def spectral_magnitudes(catalog, fits: pd.DataFrame, *, n_iqr: float = 1.5):
     More in the [guide](../user-guide/source.qmd#example).
     """
     good, par, weights = _averages(fits, _n_iqr(n_iqr))
-    T.check_input(catalog)
     tables = T.to_tables(catalog)
     refs = C.origins(tables)
     par = par[par["event_id"].isin(refs.index)]
@@ -1388,9 +1384,9 @@ def local_magnitudes(
 
     Parameters
     ----------
-    catalog : Catalog, Event or EventTables
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
         Events with picks.
-    stations : Inventory or pandas.DataFrame
+    stations : path, Inventory or pandas.DataFrame
         Station coordinates. A station without them is left out with a warning.
     waveforms : Patch, Spool or obspy.Stream
         Wood-Anderson displacement (m), from `wood_anderson()`. Records without
@@ -1437,7 +1433,6 @@ def local_magnitudes(
     length = positive("window_length", window_length)
     min_snr = not_negative("min_snr", min_snr)
     k = _n_iqr(n_iqr)
-    T.check_input(catalog)
     tables = T.to_tables(catalog)
     refs = C.origins(tables)
     picks = C.station_picks(tables, refs)

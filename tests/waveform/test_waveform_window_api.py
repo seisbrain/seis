@@ -306,7 +306,7 @@ def test_trim_to_errors():
     st, picks, _ = events_stream(n=1)
     with pytest.raises(ValueError, match="phase: must be 'P' or 'S'"):
         wf.trim_to(st, picks, phase="Pn", pre=1, post=1)
-    with pytest.raises(ValueError, match=r"missing columns \['phase_hint'\]"):
+    with pytest.raises(ValueError, match="picks: there is no column phase_hint"):
         wf.trim_to(st, picks.drop(columns="phase_hint"), pre=1, post=1)
     for pre, post in [(np.nan, 1.0), (1.0, np.inf), ("1", 1.0), (True, 1), (1.0, -2.0)]:
         with pytest.raises(ValueError, match=r"pre|post"):
@@ -333,7 +333,10 @@ def test_trim_to_errors():
         wf.trim_to(moved, clusters, pre=1, post=1)
     traces = clusters.traces
     for changed, match in (
-        (traces.drop(columns="reference_time"), r"columns \['reference_time'\]"),
+        (
+            traces.drop(columns="reference_time"),
+            "no column reference_time;",
+        ),
         (traces.assign(reference_time=pd.NaT), "reference times that are not times"),
         (traces.assign(time_shift=np.inf), "time shifts that are not finite"),
     ):

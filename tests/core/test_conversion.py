@@ -308,7 +308,7 @@ class TestConvert:
         t = T.to_tables(event)
         assert isinstance(t, T.EventTables) and len(t.picks) == len(event.picks)
         assert isinstance(T.to_catalog(t), ev.Catalog)
-        with pytest.raises(TypeError, match="expected an ObsPy"):
+        with pytest.raises(TypeError, match=r"catalog: must be a path, .* got int$"):
             T.to_catalog(42)
 
 

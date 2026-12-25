@@ -1,11 +1,11 @@
 """
-CSV and Parquet tables: station tables, differential times and 1D velocity
-models.
+CSV and Parquet tables: station tables, events or picks, differential times and 1D
+velocity models.
 
-- CSV is UTF-8 with a header line, comma separated, ``\\n`` line endings,
-  no index column; a missing number is an empty field. A field cannot
-  hold a carriage return (it would read back as a line end). Every column is
-  read as text first, so that codes such as location ``"00"`` and network
+- CSV is UTF-8 with a header line, comma separated, ``\\n`` line endings, no index
+  column; a missing number is an empty field. Spaces after a comma don't count. A
+  field cannot hold a carriage return (it would read back as a line end). Every column
+  is read as text first, so that codes such as location ``"00"`` and network
   ``"NA"`` stay text (pandas' own ``read_csv`` makes them ``0`` and NaN), and
   numbers are written with every digit.
 - Parquet keeps the column types.
@@ -16,6 +16,9 @@ The columns of each kind:
   ``elevation`` (m), optionally ``location``, ``channel`` and ``depth``
   (m, burial depth): a channel table
   (`seis.core.stations.channel_table()`).
+- events: a table of picks if there is a column ``station``, else of events, with
+  the columns that `seis.core.to_tables()` takes. They are only read, and a CSV
+  file is known by its extension or by ``file_format``.
 - differential times: ``event_id_1``, ``event_id_2``, ``network``,
   ``station``, ``phase``, ``dt`` (s), for HypoDD ``weight`` and ``kind``,
   optionally ``location``, ``channel``, ``cc`` and
@@ -55,14 +58,14 @@ from seis.core.velocity import (
 from seis.io._format import Format
 from seis.io._source import PREFIX, Source, write_bytes, write_text
 
-#: Columns a table of each kind must have, and its numeric columns.
+#: Columns that tell a table of each kind, and the numeric columns of those that
+#: `_to_kind()` reads (`seis.io._api._read()` those of stations and events).
 _REQUIRED = {
     "stations": ("network", "station", "latitude", "longitude", "elevation"),
     "differential_times": tuple(DT_REQUIRED),
     "velocity_model": ("depth", "vp"),  # (and vs, or vp_vs_ratio)
 }
 _NUMERIC = {
-    "stations": ("latitude", "longitude", "elevation", "depth"),
     "differential_times": (
         "dt",
         "weight",
@@ -84,8 +87,9 @@ def _csv(src: Source) -> pd.DataFrame:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", pd.errors.ParserWarning)
+            text = io.StringIO(src.text())
             return pd.read_csv(
-                io.StringIO(src.text()), dtype="str", na_filter=False, index_col=False
+                text, dtype=str, na_filter=False, index_col=False, skipinitialspace=True
             )
     except (ValueError, pd.errors.ParserWarning) as e:
         # (pandas' ParserError and EmptyDataError are ValueErrors)
@@ -133,15 +137,12 @@ def read_layers(src: Source, file_format: str) -> pd.DataFrame:
 
 
 def _to_kind(df: pd.DataFrame, kind: str, name: str, vp_vs_ratio=None):
-    """A table read from ``name`` as the shared type of ``kind``; a velocity
-    model without ``vs`` needs ``vp_vs_ratio``."""
-    missing = [c for c in _REQUIRED[kind] if c not in df.columns]
-    if missing:
-        raise ValueError(f"{name}: a {kind} table needs columns {missing}")
+    """A table read from ``name`` as the shared type of ``kind``, one of stations or
+    events as it is; a velocity model without ``vs`` needs ``vp_vs_ratio``."""
+    if kind not in _NUMERIC:
+        return df
     df = _numbers(df, kind, name)
     try:
-        if kind == "stations":
-            return channel_table(df)
         if kind == "differential_times":
             return check_differential_times(df)
         return check_layered_model(_with_vs(df, vp_vs_ratio))
@@ -171,7 +172,7 @@ def _sniff_csv(src: Source, kind: str | None) -> bool:
     line, newline, _ = text.partition("\n")
     if "," not in line or not (newline or len(head) < PREFIX):
         return False
-    columns = set(next(csv.reader([line])))
+    columns = set(next(csv.reader([line], skipinitialspace=True)))
     kinds = _KINDS if kind is None else (kind,)
     return any(set(_REQUIRED[k]) <= columns for k in kinds if k in _REQUIRED)
 
@@ -206,7 +207,7 @@ _FORMATS = (
     Format(
         name="csv",
         description="CSV table (UTF-8, header line, comma separated)",
-        reads=_KINDS,
+        reads=(*_KINDS, "events"),
         writes=_KINDS,
         read=_read_csv,
         write=_write_csv,
@@ -217,7 +218,7 @@ _FORMATS = (
     Format(
         name="parquet",
         description="Apache Parquet table",
-        reads=_KINDS,
+        reads=(*_KINDS, "events"),
         writes=_KINDS,
         read=_read_parquet,
         write=_write_parquet,

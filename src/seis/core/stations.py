@@ -1,5 +1,5 @@
 """
-Station tables from inventories or DataFrames, and the one rule that
+Station tables from files, inventories or DataFrames, and the one rule that
 finds the receiver of a pick.
 
 Receivers. `StationLookup` places every pick, in every program and in
@@ -25,6 +25,7 @@ at sea level (`at_sea_level()`).
 from __future__ import annotations
 
 import math
+import os
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, TypeGuard, cast
 
@@ -33,7 +34,7 @@ import pandas as pd
 
 from seis.core import _warn
 from seis.core._checks import check_latitudes, code_text, floats, require_columns
-from seis.core._keys import is_inventory, isin, keys
+from seis.core._keys import is_inventory, is_path, isin, keys
 from seis.core.times import _checked_ns, _scalar_ns
 from seis.warnings import (
     AdjustedWarning,
@@ -66,7 +67,7 @@ CHANNEL_COLUMNS = [
 #: elevation) are at one position.
 POSITION_TOLERANCE = 1.0
 
-type StationsLike = Inventory | obspy.Inventory | pd.DataFrame
+type StationsLike = str | os.PathLike | Inventory | obspy.Inventory | pd.DataFrame
 
 _CODES = ["network", "station", "location", "channel"]
 _EPOCH = ["time_min", "time_max"]
@@ -82,14 +83,15 @@ def channel_table(stations: StationsLike) -> pd.DataFrame:
 
     Parameters
     ----------
-    stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
-        An Inventory (seis's or ObsPy's) or a DataFrame with network, station, latitude,
-        longitude and elevation (m) columns, and optionally location,
-        channel, depth, time_min and time_max. Inventory stations without
-        channels contribute one row with empty location and channel codes.
-        A channel table (one this function returned) is returned as is,
-        without a copy, so functions that take ``stations`` accept one
-        built once for several calls.
+    stations : path, Inventory or pandas.DataFrame
+        A file, read by `seis.io.read_stations()`, an inventory (seis's or ObsPy's),
+        or a table with the columns ``network``, ``station``, ``latitude``,
+        ``longitude`` and ``elevation`` (m), and maybe ``location``, ``channel``,
+        ``depth`` (m), ``time_min`` and ``time_max``. Inventory stations without
+        channels contribute one row with empty location and channel codes. A
+        channel table (one this function returned) is returned as is, without a
+        copy, so functions that take ``stations`` accept one built once for
+        several calls.
 
     Returns
     -------
@@ -105,8 +107,14 @@ def channel_table(stations: StationsLike) -> pd.DataFrame:
     Raises
     ------
     TypeError
-        If ``stations`` is neither an Inventory nor a DataFrame.
+        If ``stations`` is none of these.
+    ValueError
+        If a column is missing, or has another name (``lat``).
     """
+    if is_path(stations):
+        from seis.io import read_stations  # (which imports this module)
+
+        return read_stations(stations)
     if is_channel_table(stations):
         check_latitudes(stations, "stations", ["network", "station"])
         return stations
@@ -118,9 +126,7 @@ def _channel_rows(stations: StationsLike) -> pd.DataFrame:
     of its rows."""
     from_document = getattr(stations, "_channel_table", None)
     if from_document is not None:  # (a `seis.Inventory`)
-        table = from_document()
-        if table is not None:
-            return table
+        return from_document()
     df = _all_rows(stations)
     repeated = df.duplicated([*_CODES, "time_min"]).to_numpy()
     if repeated.any():
@@ -146,6 +152,7 @@ def _all_rows(stations: StationsLike) -> pd.DataFrame:
             stations,
             ("network", "station", "latitude", "longitude", "elevation"),
             "stations",
+            CHANNEL_COLUMNS,
         )
         df = stations.reset_index(drop=True)
         for col, default in (("location", ""), ("channel", ""), ("depth", 0.0)):
@@ -157,8 +164,8 @@ def _all_rows(stations: StationsLike) -> pd.DataFrame:
         df = df[CHANNEL_COLUMNS]
     else:
         raise TypeError(
-            "stations: must be an Inventory or a pandas DataFrame, not "
-            f"{type(stations).__name__} (read a file with seis.io.read_stations())"
+            "stations: must be a path, an Inventory or a DataFrame, got "
+            f"{type(stations).__name__}"
         )
     for col in _CODES:
         df[col] = code_text(df[col], f"stations.{col}")
@@ -207,18 +214,18 @@ def orientation_table(stations) -> pd.DataFrame:
     """`channel_table()` with the ``azimuth`` (degrees clockwise from north)
     and ``dip`` (degrees down from horizontal) of each channel, NaN where
     ``stations`` have none, or several for one epoch."""
+    if is_path(stations):
+        from seis.io._api import _read  # (which imports this module)
+
+        stations = _read("stations", stations, whole=True)
     angles = ["azimuth", "dip"]
     if is_inventory(stations):
         stations = _obspy_rows(stations, tuple(angles))
     table = getattr(stations, "channels", stations)  # (a `seis.Inventory`)
-    if not isinstance(table, pd.DataFrame):
-        raise TypeError(
-            "stations: must be an Inventory or a DataFrame of channels, got "
-            f"{stations!r:.60}; read a file first, with seis.read_inventory(path)"
-        )
+    rows = _all_rows(table)
     require_columns(table, angles, "stations")
-    table = table.reset_index(drop=True)
-    rows = _all_rows(table).join(table[angles].astype("float64"))
+    for name in angles:  # (aligned: ``rows`` has the positions of the rows it keeps)
+        rows[name] = pd.Series(floats(table[name], f"stations.{name}"))
     epoch = [*_CODES, "time_min"]
     of = rows.groupby(epoch, dropna=False)[angles]
     several = (of.transform("min") != of.transform("max")).any(axis=1)
@@ -461,7 +468,7 @@ class StationLookup:
 
     Parameters
     ----------
-    stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
+    stations : path, Inventory or pandas.DataFrame
         Anything `channel_table()` accepts.
     """
 

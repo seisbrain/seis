@@ -2,7 +2,7 @@
 title: "Files and formats"
 ---
 
-`seis.io` reads and writes stations, events, differential times, velocity models and grids, whatever the file format, so any program takes what any reader returns. How formats are detected, decoded and written: [About file handling](../about/io.qmd).
+`seis.io` reads and writes stations, events, differential times, velocity models and grids, whatever the file format. Any program takes what any reader returns, and the paths of events, stations and velocity models themselves: `hypo.locate("picks.xml", "stations.xml", "model.csv")`. How formats are detected, decoded and written: [About file handling](../about/io.qmd).
 
 | Kind | Reader | Returns | Writer |
 |---|---|---|---|
@@ -60,7 +60,7 @@ sio.formats()[["name", "reads", "writes", "extensions"]]
 
 | Format | Kinds | Note |
 |---|---|---|
-| `csv`, `parquet` | stations, differential times, 1D velocity models | a velocity model without `vs`: give `vp_vs_ratio` |
+| `csv`, `parquet` | stations, events, differential times, 1D velocity models | [events or picks](#read-events) are only read, CSV by its extension or by name; a velocity model without `vs`: give `vp_vs_ratio` |
 | `netcdf`, `zarr` | 1D and 3D velocity models, grids | read whole; NetCDF 4 and zarr need [`seis[io]`](#install-the-optional-formats) |
 | `nonlinloc.grid` | grids | `<root>.hdr` and `<root>.buf`, memory-mapped |
 | `stationxml` | stations | FDSN StationXML |
@@ -181,7 +181,7 @@ print(back.attrs["grid_type"], back.shape, sio.detect_format(folder / "layer.P.m
 
 ## Read events
 
-`read_events` returns event tables, which every program takes; events without an origin are kept. `seis.core.to_catalog` and `seis.core.to_pydantic` convert them to catalogs.
+`read_events` returns event tables, which every program takes; events without an origin are kept. A CSV or Parquet file has a row for each event, or for each pick if it has a column `station` ([the columns](basics.qmd#events-and-picks)). `seis.core.to_catalog` and `seis.core.to_pydantic` convert them to catalogs.
 
 ```{python}
 tables = sio.read_events(folder / "catalog.xml")

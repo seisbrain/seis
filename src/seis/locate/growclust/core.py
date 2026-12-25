@@ -93,10 +93,10 @@ def relocate(
 
     Parameters
     ----------
-    catalog : Catalog, Event or EventTables
-        An ObsPy or pydantic catalog or event, or event tables.
-    stations : Inventory or pandas.DataFrame
-        An Inventory (seis's or ObsPy's), or a table with ``network``,
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
+        Located events: anything `seis.core.to_tables()` reads.
+    stations : path, Inventory or pandas.DataFrame
+        A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
     velocity_model : pandas.DataFrame, str or PathLike, optional
         A 1D model (`seis.core.velocity.layered_model()`), or the path of a
@@ -156,7 +156,6 @@ def relocate(
 
     More in the [GrowClust guide](../user-guide/growclust.qmd).
     """
-    T.check_input(catalog)
     if (velocity_model is None) == (grids is None):
         raise ValueError("give either a velocity_model or grids")
     if grids is None:

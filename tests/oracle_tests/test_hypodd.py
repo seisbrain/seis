@@ -693,7 +693,8 @@ def test_borehole_stations_under_a_velocity_inversion(tmp_path):
     events = io.read_events(tmp_path / "event.dat")
     sta = io.read_stations(tmp_path / "station.dat")
     arrays = io._event_columns(events)
-    codes, columns = io._station_columns(sta)
+    codes = io._codes(sta)
+    columns = io._floats(sta, ("latitude", "longitude", "elevation"))
     dt = _hypodd.parse_dt_ct((tmp_path / "dt.ct").read_text(), arrays["id"], codes)
     out = _hypodd.relocate(
         arrays,

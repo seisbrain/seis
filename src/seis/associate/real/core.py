@@ -256,8 +256,8 @@ def associate(
         (``Pg``, ``Sn`` ...) are used. Of two close picks of a station and
         phase the one with the larger ``probability`` counts, if there is such
         a column.
-    stations : Inventory or pandas.DataFrame
-        An Inventory (seis's or ObsPy's), or a table with ``network``,
+    stations : path, Inventory or pandas.DataFrame
+        A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
     velocity_model : pandas.DataFrame, str, PathLike or tuple of float
         A 1D model (`seis.core.velocity.layered_model()`), the path of a file

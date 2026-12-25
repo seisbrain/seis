@@ -37,10 +37,10 @@ def focal_mechanisms(
 
     Parameters
     ----------
-    catalog : Catalog, Event or EventTables
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
         Located events; all parameters are those of
         `seis.source.hash.focal_mechanisms()`.
-    stations : Inventory or pandas.DataFrame, optional
+    stations : path, Inventory or pandas.DataFrame, optional
         The stations.
     velocity_model : pandas.DataFrame, str, PathLike or a list of them, optional
         The 1D model to trace the rays in, up to its top, or several.

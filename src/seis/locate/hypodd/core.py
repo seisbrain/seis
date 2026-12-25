@@ -15,7 +15,7 @@ from seis.citations import cite
 from seis.core import _warn
 from seis.core import tables as T
 from seis.core._params import Defaults, check_settings, takes_settings
-from seis.core.stations import POSITION_TOLERANCE, StationsLike
+from seis.core.stations import POSITION_TOLERANCE, StationsLike, channel_table
 from seis.core.velocity import _checked_1d
 from seis.locate._relocated import read_arrivals
 from seis.locate.hypodd._catalog import (
@@ -92,10 +92,10 @@ def ph2dt_differential_times(
 
     Parameters
     ----------
-    catalog : Catalog, Event or EventTables
-        An ObsPy or pydantic catalog or event, or event tables.
-    stations : Inventory or pandas.DataFrame
-        An Inventory (seis's or ObsPy's), or a table with ``network``,
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
+        Located events: anything `seis.core.to_tables()` reads.
+    stations : path, Inventory or pandas.DataFrame
+        A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
     max_separation : float, default 10000
         Largest distance (m) between the hypocenters of a pair.
@@ -134,7 +134,6 @@ def ph2dt_differential_times(
 
     More in the [HypoDD guide](../user-guide/hypodd.qmd).
     """
-    T.check_input(catalog)
     params = dict(
         max_separation=max_separation,
         max_neighbors=max_neighbors,
@@ -173,10 +172,10 @@ def relocate(
 
     Parameters
     ----------
-    catalog : Catalog, Event or EventTables
-        An ObsPy or pydantic catalog or event, or event tables.
-    stations : Inventory or pandas.DataFrame
-        An Inventory (seis's or ObsPy's), or a table with ``network``,
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
+        Located events: anything `seis.core.to_tables()` reads.
+    stations : path, Inventory or pandas.DataFrame
+        A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
     velocity_model : pandas.DataFrame, str or PathLike
         A 1D model (`seis.core.velocity.layered_model()`), or the path of a
@@ -251,7 +250,6 @@ def relocate(
 
     More in the [HypoDD guide](../user-guide/hypodd.qmd).
     """
-    T.check_input(catalog)
     model = _checked_1d(velocity_model, "HypoDD", THREE_D_ALTERNATIVE)
     params = dict(
         max_station_distance=max_station_distance,
@@ -272,7 +270,8 @@ def relocate(
     _hypodd.check_params(data=data, model=layers, **params)
     # HypoDD reads no picks, but the new origins carry the arrivals.
     tables = T.to_tables(catalog, read_picks=read_arrivals(catalog))
-    inputs = collect(tables, stations, times)
+    channels = channel_table(stations)
+    inputs = collect(tables, channels, times)
     columns, dropped = differential_time_columns(times, inputs)
     dropped.warn()
     check_weights(schedule, columns)
@@ -287,7 +286,7 @@ def relocate(
     _warn_raised(inputs, out, tops[0])
     _warn_unlinked(out)
     out["events"]["depth"] += tops[0]
-    results = result_rows(inputs, out, stations, max_station_distance)
+    results = result_rows(inputs, out, channels, max_station_distance)
     return T.output_results(catalog, tables, results)
 
 

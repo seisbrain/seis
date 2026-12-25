@@ -20,7 +20,7 @@ Background, method and validation: [About catalog statistics](../about/catalog.q
 | the faults, their size and the events of each | `catalog.fault_planes` | a table with a row per fault, and one with a row per event |
 | these planes against focal mechanisms and a stress | `catalog.compare_planes` | their table with more columns |
 
-Each takes any catalog seis reads: an ObsPy catalog, seis's event tables, or `{"events": df}`, a table with a row per event (`event_id`, `time`, `latitude`, `longitude`, `depth`, `magnitude`), with depths **in m**. For the completeness magnitude and the b-value of magnitudes alone, `event_id` and `magnitude` are enough; `b_positive` also needs `time`. An event counts with its preferred magnitude, else its last. Events without a magnitude are left out, with an `EventSkippedWarning`.
+Each takes any catalog seis reads: the path of a file, an ObsPy catalog, seis's event tables, or a table with a row per event (`time`, `latitude`, `longitude`, `depth`, `magnitude`), with depths **in m**. Without a column `event_id` its events are numbered from 0. For the completeness magnitude and the b-value, `magnitude` is enough; `b_positive` also needs `time`. An event counts with its preferred magnitude, else its last. Events without a magnitude are left out, with an `EventSkippedWarning`.
 
 ::: {.callout-important}
 All magnitudes should be of one type. A catalog that mixes ML and Mw, or whose magnitude scale changed, can have a b-value that means nothing.
@@ -42,7 +42,6 @@ found = rng.random(len(magnitude)) < 1 / (1 + np.exp(-(magnitude - 0.9) / 0.1))
 days = np.sort(rng.uniform(0, 365, len(magnitude)))
 every_event = pd.DataFrame(
     {
-        "event_id": [f"event {i}" for i in range(len(magnitude))],
         "time": pd.Timestamp("2024-01-01") + pd.to_timedelta(days, "D"),
         "magnitude": magnitude.round(1),
     }
@@ -53,8 +52,8 @@ events = every_event[found]
 ```{python}
 from seis import catalog
 
-mc = catalog.completeness_magnitude({"events": events})
-fit = catalog.b_value({"events": events}, mc)
+mc = catalog.completeness_magnitude(events)
+fit = catalog.b_value(events, mc)
 print(mc)
 fit
 ```
@@ -99,8 +98,8 @@ for method, settings in [
     ("goodness_of_fit", None),
     ("b_value_stability", None),
 ]:
-    mc = catalog.completeness_magnitude({"events": events}, method=method, settings=settings)
-    fit = catalog.b_value({"events": events}, mc)
+    mc = catalog.completeness_magnitude(events, method=method, settings=settings)
+    fit = catalog.b_value(events, mc)
     print(f"{method:18} {mc}  b = {fit['b_value']:.3f} +- {fit['b_value_uncertainty']:.3f}")
 ```
 
@@ -108,7 +107,7 @@ Too low a completeness magnitude makes b too small, by more than its uncertainty
 
 ```{python}
 cutoffs = np.arange(0.0, 2.6, 0.1)
-fits = [catalog.b_value({"events": events}, cutoff) for cutoff in cutoffs]
+fits = [catalog.b_value(events, cutoff) for cutoff in cutoffs]
 fits = pd.DataFrame(fits, index=cutoffs)
 ```
 
@@ -132,16 +131,16 @@ After a large earthquake small events are missed for hours to days, so one compl
 ```{python}
 # complete from magnitude 3 at first, and from 0.5 at the end
 changing = every_event[magnitude > np.linspace(3.0, 0.5, len(every_event))]
-mc = catalog.completeness_magnitude({"events": changing})
-print("above", mc, catalog.b_value({"events": changing}, mc))
-print("b-positive", catalog.b_positive({"events": changing}))
+mc = catalog.completeness_magnitude(changing)
+print("above", mc, catalog.b_value(changing, mc))
+print("b-positive", catalog.b_positive(changing))
 ```
 
 The events are put in the order of their origin times; those at the same time keep the order of the catalog. Where small events fade out gradually rather than at one magnitude, small differences still make b too small. Raise `min_difference` until b no longer changes:
 
 ```{python}
 for difference in (0.1, 0.2, 0.3, 0.5):
-    fit = catalog.b_positive({"events": events}, min_difference=difference)
+    fit = catalog.b_positive(events, min_difference=difference)
     print(f"{difference}  b = {fit['b_value']:.3f} +- {fit['b_value_uncertainty']:.3f}")
 ```
 
@@ -211,7 +210,7 @@ sequences = pd.DataFrame(
 ```{python}
 from seis import core
 
-tables = core.to_tables({"events": sequences})
+tables = core.to_tables(sequences)
 clusters = catalog.decluster(tables)
 mainshocks = tables.select(clusters.query("is_mainshock")["event_id"])
 print(len(tables.events), "events,", len(mainshocks.events), "main shocks")
@@ -352,7 +351,7 @@ for name, table, mc in [
     ("some missing", complete[found], 2.0),
     ("some missing, from 2.5", complete[found], 2.5),
 ]:
-    fit, _ = catalog.fit_etas({"events": table}, mc, wide)
+    fit, _ = catalog.fit_etas(table, mc, wide)
     fit = fit.set_index("parameter")
     compared[name] = fit["value"].map("{:.3g}".format) + " ± " + fit["uncertainty"].map("{:.2g}".format)
 print(len(complete), "events,", (~found).sum(), "of them missing")
@@ -378,7 +377,7 @@ With `catalog=`, a simulation starts from the events up to its `time_min` and th
 ```{python}
 now = pd.Timestamp("2020-01-01")
 large = {"event_id": "large", "time": now, "latitude": 35.0, "longitude": -117.0, "magnitude": 5.0}
-known = core.to_tables({"events": pd.concat([sequences, pd.DataFrame([large])])})
+known = core.to_tables(pd.concat([sequences, pd.DataFrame([large])]))
 numbers, largest = [], []
 for seed in range(300):
     future, _ = catalog.simulate_etas(
@@ -443,7 +442,7 @@ relocated = pd.DataFrame(
 ```
 
 ```{python}
-planes = catalog.event_planes({"events": relocated}, max_separation=150)
+planes = catalog.event_planes(relocated, max_separation=150)
 planes.head().round(2)
 ```
 
@@ -462,7 +461,7 @@ def normals(table):
 
 fig, axes = plt.subplots(1, 3, figsize=(9, 3), sharex=True, sharey=True, layout="constrained")
 for ax, distance in zip(axes, (60, 150, 500)):
-    found = catalog.event_planes({"events": relocated}, max_separation=distance)
+    found = catalog.event_planes(relocated, max_separation=distance)
     off = np.degrees(np.arccos(np.abs((normals(found) * normals(known)).sum(axis=0)).clip(max=1)))
     has = found["strike"].notna()
     ax.plot(places["east"][~has], places["north"][~has], ".", ms=2, color="0.7")
@@ -496,7 +495,7 @@ Relocations often have no errors: `hdd.relocate` gives none with `solver="lsqr"`
 ```{python}
 exact = relocated.drop(columns=["horizontal_uncertainty", "depth_uncertainty"])
 planes = catalog.event_planes(
-    {"events": exact}, max_separation=150, horizontal_uncertainty=5, depth_uncertainty=10
+    exact, max_separation=150, horizontal_uncertainty=5, depth_uncertainty=10
 )
 ```
 
@@ -513,7 +512,7 @@ Leave out events whose depth was fixed. They lie on a level plane that is no fau
 For the two faults above:
 
 ```{python}
-faults, members = catalog.fault_planes({"events": relocated})
+faults, members = catalog.fault_planes(relocated)
 faults.round(2)
 ```
 
@@ -527,10 +526,10 @@ members.head().round(2)
 ```python
 events = pd.read_csv("relocated.csv")
 events = events[events["depth"] != 10_000]   # a depth at which many were fixed
-faults, members = catalog.fault_planes({"events": events})
+faults, members = catalog.fault_planes(events)
 ```
 
-The columns are `event_id`, `time`, `latitude`, `longitude`, `depth`, `horizontal_uncertainty` and `depth_uncertainty`, the last three in m and the errors one standard deviation. For events without errors, state them with `horizontal_uncertainty=` and `depth_uncertainty=`, as for [`event_planes`](#planes).
+The columns are `time`, `latitude`, `longitude`, `depth`, `horizontal_uncertainty` and `depth_uncertainty`, the last three in m and the errors one standard deviation. For events without errors, state them with `horizontal_uncertainty=` and `depth_uncertainty=`, as for [`event_planes`](#planes).
 :::
 
 Use `event_planes` for the orientation at each event, such as where a fault bends or many small ones meet, and choose the distance over which it is averaged. Use `fault_planes` for how many faults there are, how large each is and which events are on it; it takes the nearest 50 events around each one (`max_neighbors`), however far they are, so there is no distance to choose.

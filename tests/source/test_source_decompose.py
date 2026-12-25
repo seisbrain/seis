@@ -78,7 +78,7 @@ def test_a_table_is_read_by_the_names_of_its_columns():
     missing.loc[1, "m_rt"] = pd.NA
     got = source.decompose_moment_tensor(missing)
     assert got["scalar_moment"].isna().tolist() == [False, True, False]
-    with pytest.raises(ValueError, match=r"tensor table is missing columns \['m_tp'\]"):
+    with pytest.raises(ValueError, match="moment_tensor: there is no column m_tp"):
         source.decompose_moment_tensor(table.drop(columns="m_tp"))
 
 

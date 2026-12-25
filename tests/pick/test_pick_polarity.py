@@ -168,7 +168,7 @@ def test_pick_table_in_and_out():
     bare = picks.drop(columns=["polarity", "uncertainty"])
     assert pick.polarity(st_, bare)["polarity"].tolist() == ["positive", "negative"]
     for column in ("time", "phase_hint"):
-        with pytest.raises(ValueError, match="needs the columns"):
+        with pytest.raises(ValueError, match=f"picks: there is no column {column}"):
             pick.polarity(st_, picks.drop(columns=[column]))
 
 
@@ -527,9 +527,9 @@ def test_parameters_are_checked_first():
         {"pick_uncertainty": np.inf},
     ):
         with pytest.raises(ValueError):
-            pick.polarity(obspy.Stream(), "not picks", **bad)
+            pick.polarity(obspy.Stream(), ["not picks"], **bad)
     with pytest.raises(TypeError):
-        pick.polarity(obspy.Stream(), "not picks")
+        pick.polarity(obspy.Stream(), ["not picks"])
     with pytest.raises(ValueError, match="noise_length"):
         polarity_at(np.zeros(10), [5.0], noise_length=0.001)
 

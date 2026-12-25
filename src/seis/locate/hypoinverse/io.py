@@ -73,7 +73,7 @@ def write_stations(stations: StationsLike, path) -> None:
 
     Parameters
     ----------
-    stations : Inventory or pandas.DataFrame
+    stations : path, Inventory or pandas.DataFrame
         The stations, as `seis.locate.hypoinverse.locate()` takes them. The
         file has no dates: a channel that moved is an error.
     path : str, os.PathLike or file object
@@ -132,7 +132,7 @@ def write_delays(delays, stations: StationsLike, path) -> None:
         Hypoinverse multiplies it for S by its Vp/Vs (``POS``), as `locate()`
         does with the table of `read_inputs()`, but not where S has a model of
         its own (``SAL``).
-    stations : Inventory or pandas.DataFrame
+    stations : path, Inventory or pandas.DataFrame
         The stations.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
@@ -289,10 +289,10 @@ def write_archive(catalog, stations: StationsLike, path) -> None:
 
     Parameters
     ----------
-    catalog : Catalog, Event or EventTables
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
         The events. Their numbers in the file are their positions in the
         catalog, from 1. Those without a usable pick are left out.
-    stations : Inventory or pandas.DataFrame
+    stations : path, Inventory or pandas.DataFrame
         The stations.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.

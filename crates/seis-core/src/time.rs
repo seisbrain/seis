@@ -21,17 +21,14 @@
 
 use thiserror::Error;
 
-/// Seconds in a day.
-pub const SECONDS_PER_DAY: i64 = 86_400;
-
-/// Largest absolute year accepted by the range-checked constructors.
+/// Largest absolute year accepted by [`checked_days_from_civil`].
 pub const MAX_YEAR: i64 = 1_000_000;
 
 /// Largest absolute time (s, about 31.7 million years) that
 /// [`CivilTime::from_epoch`] converts; larger magnitudes are clamped.
 pub const MAX_EPOCH_SECONDS: f64 = 1e15;
 
-/// A field of a civil time that is out of range.
+/// A field of a date that is out of range.
 #[derive(Clone, Debug, Error, PartialEq)]
 pub enum TimeError {
     /// The year is beyond [`MAX_YEAR`].
@@ -52,15 +49,6 @@ pub enum TimeError {
         /// Last day of the month.
         last: i64,
     },
-    /// The hour is not 0 to 23.
-    #[error("hour {0} is outside 0..=23")]
-    Hour(i64),
-    /// The minute is not 0 to 59.
-    #[error("minute {0} is outside 0..=59")]
-    Minute(i64),
-    /// The second is not finite or not in [0, 60).
-    #[error("second {0} is not in [0, 60)")]
-    Second(f64),
 }
 
 /// Whether `year` is a leap year of the proleptic Gregorian calendar.
@@ -112,11 +100,6 @@ pub fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 /// [`days_from_civil`] of a valid date: a month in 1..=12, a day of that
 /// month and |year| <= [`MAX_YEAR`].
 pub fn checked_days_from_civil(year: i64, month: i64, day: i64) -> Result<i64, TimeError> {
-    check_date(year, month, day)?;
-    Ok(days_from_civil(year, month, day))
-}
-
-fn check_date(year: i64, month: i64, day: i64) -> Result<(), TimeError> {
     if !(-MAX_YEAR..=MAX_YEAR).contains(&year) {
         return Err(TimeError::Year(year));
     }
@@ -132,7 +115,7 @@ fn check_date(year: i64, month: i64, day: i64) -> Result<(), TimeError> {
             last,
         });
     }
-    Ok(())
+    Ok(days_from_civil(year, month, day))
 }
 
 /// Civil date (year, month 1-12, day 1-31) of a day count since
@@ -180,36 +163,6 @@ pub struct CivilTime {
 }
 
 impl CivilTime {
-    /// A civil time from fields that must all be in range (see
-    /// [`TimeError`]).
-    pub fn new(
-        year: i64,
-        month: i64,
-        day: i64,
-        hour: i64,
-        minute: i64,
-        second: f64,
-    ) -> Result<Self, TimeError> {
-        check_date(year, month, day)?;
-        if !(0..24).contains(&hour) {
-            return Err(TimeError::Hour(hour));
-        }
-        if !(0..60).contains(&minute) {
-            return Err(TimeError::Minute(minute));
-        }
-        if !(0.0..60.0).contains(&second) {
-            return Err(TimeError::Second(second));
-        }
-        Ok(Self {
-            year,
-            month,
-            day,
-            hour,
-            minute,
-            second,
-        })
-    }
-
     /// Civil time of `t` seconds since 1970-01-01. `t` is clamped to
     /// +-[`MAX_EPOCH_SECONDS`]; NaN gives 1970-01-01 00:00 with a NaN
     /// second. The split is exact from 1970 on; before, the second is
@@ -292,23 +245,6 @@ impl CivilTime {
         }
         c
     }
-
-    /// Seconds since 1970-01-01 ([`epoch_seconds`] of the fields).
-    pub fn to_epoch(&self) -> f64 {
-        epoch_seconds(
-            self.year,
-            self.month,
-            self.day,
-            self.hour,
-            self.minute,
-            self.second,
-        )
-    }
-
-    /// Days since 1970-01-01 of the date.
-    pub fn days(&self) -> i64 {
-        days_from_civil(self.year, self.month, self.day)
-    }
 }
 
 #[cfg(test)]
@@ -374,7 +310,7 @@ mod tests {
     }
 
     #[test]
-    fn checked_constructors() {
+    fn checked_dates() {
         assert_eq!(checked_days_from_civil(2000, 2, 29), Ok(11_016));
         assert_eq!(
             checked_days_from_civil(2001, 2, 29),
@@ -393,21 +329,6 @@ mod tests {
             checked_days_from_civil(MAX_YEAR + 1, 1, 1),
             Err(TimeError::Year(MAX_YEAR + 1))
         );
-        assert!(CivilTime::new(2000, 1, 1, 23, 59, 59.5).is_ok());
-        assert_eq!(
-            CivilTime::new(2000, 1, 1, 24, 0, 0.0),
-            Err(TimeError::Hour(24))
-        );
-        assert_eq!(
-            CivilTime::new(2000, 1, 1, 0, -1, 0.0),
-            Err(TimeError::Minute(-1))
-        );
-        assert_eq!(
-            CivilTime::new(2000, 1, 1, 0, 0, 60.0),
-            Err(TimeError::Second(60.0))
-        );
-        assert!(CivilTime::new(2000, 1, 1, 0, 0, f64::NAN).is_err());
-        assert!(CivilTime::new(2000, 1, 32, 0, 0, 0.0).is_err());
         assert_eq!(days_in_month(1900, 2), 28);
         assert_eq!(days_in_month(2000, 2), 29);
         assert_eq!(days_in_month(2000, 13), 0);
@@ -419,9 +340,6 @@ mod tests {
             last: 28,
         };
         assert_eq!(e.to_string(), "day 29 is outside 1..=28 for 2001-02");
-        let c = CivilTime::new(2001, 2, 28, 12, 30, 1.5).unwrap();
-        assert_eq!(CivilTime::from_epoch(c.to_epoch()), c);
-        assert_eq!(c.days(), days_from_civil(2001, 2, 28));
     }
 
     #[test]
@@ -495,7 +413,6 @@ mod tests {
             prop_assert_eq!((c.year, c.month, c.day, c.hour, c.minute), (y, mo, d, h, mi));
             // Rounding of `t` itself: half an ulp of up to 3e11 s.
             prop_assert!((c.second - s).abs() <= t.abs() * f64::EPSILON);
-            prop_assert!(CivilTime::new(y, mo, d, h, mi, s).is_ok());
         }
 
         #[test]

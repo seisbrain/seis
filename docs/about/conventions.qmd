@@ -18,7 +18,7 @@ Each rule says what it applies to, gives an example and names the code that impl
 | Seismic moment | N·m | moments and moment tensors | `source.moment_magnitude(1e18)` | `seis.source.seismic_moment` |
 | Energy | J | radiated energy | | `seis.source.energy_magnitude` |
 | Stress | Pa | stress drop | | `seis.source.source_parameters` |
-| Frequency | Hz | keywords and arrays | `freqmin=0.5` | |
+| Frequency | Hz | keywords and arrays | `frequency_min=0.5` | |
 | Force | N | point forces | | |
 | Pressure | Pa, positive where a fluid is squeezed | in fluids | `quantity="pressure"` | `seis.simulate.specfem2d.simulate` |
 | Line force, line moment | N/m, N·m/m: per metre of the line | sources across a section | `source(0.0, 20.0, force=[0.0, 0.0, -1e4])` | `seis.simulate.specfem2d.source` |
@@ -30,7 +30,7 @@ Each rule says what it applies to, gives an example and names the code that impl
 : {tbl-colwidths="[18,10,30,24,18]"}
 
 - **No unit suffixes.** A name never carries its unit: the unit is fixed by this table. `max_station_distance=120000.0`, not `max_station_distance_km=120`; `depth`, not `depth_m`. As a name part, `p` and `s` are the P and S phases (`s_weight`, `n_dt_s`), never seconds. A converter whose job is a unit or a time representation names it (`seis.core.geo.metres_to_degrees`, `seis.core.times.epoch_ns`). `tests/test_conventions.py` checks the names of every documented parameter and setting, of every public function, class, constant and class attribute, the columns of the shared tables and the arrays the locators and HASH return.
-- **Docstrings state the unit** of every physical quantity they take or return: `max_distance : float` "(m)".
+- **Docstrings state the unit** of every physical quantity they take or return: `distance_max : float` "(m)".
 - **QuakeML's own units** stay in catalogs and event tables where QuakeML defines them: an arrival's epicentral `distance` and an origin quality's `minimum_distance`, `maximum_distance` and `median_distance` are in degrees, a pick's `horizontal_slowness` in s/degree. Everything else in a catalog is SI (QuakeML's depths and elevations are metres).
 - **Files keep their units in their text only.** A file in kilometres (Hypoinverse's, NonLinLoc's, HypoDD's, GrowClust's, HASH's) is read into metres and written from metres: `hypo.io.read_crh("model.crh")` returns depths in m and velocities in m/s. A reader that returns the file's syntax rather than its data, `nll.io.read_control` (the tree `nll.io.write_control` writes back), keeps the file's text as written.
 
@@ -92,7 +92,7 @@ A `depth` is measured from sea level in every catalog, table, model and grid. Wh
 | Rule | Applies to | Example | Code |
 |---|---|---|---|
 | ZNE: Z up, N north, E east; channel codes end in their component letter (`HHZ`) | waveforms; the `channel` codes of tables and patches | `spool.select(channel="*Z")` | |
-| The orientation of a channel, as StationXML's: `azimuth`, degrees clockwise from north, and `dip`, degrees down from the horizontal, of the direction that gives positive counts | inventories, channel tables, `rotate("->ZNE", inventory=...)` | up is dip −90 (any azimuth), north azimuth 0 and dip 0 | `seis.core.stations.orientation_table` |
+| The orientation of a channel, as StationXML's: `azimuth`, degrees clockwise from north, and `dip`, degrees down from the horizontal, of the direction that gives positive counts | inventories, channel tables, `rotate("->ZNE", stations=...)` | up is dip −90 (any azimuth), north azimuth 0 and dip 0 | `seis.core.stations.orientation_table` |
 | ZRT as ObsPy's `rotate("NE->RT")`: R horizontal, pointing away from the source; T 90° clockwise from R seen from above | rotated and synthetic waveforms | a source due north: R points south, T west | `seis.waveform.rotate`, `seis.greens.seismograms` |
 | First-motion polarity: up on a Z channel is compression and `"positive"`, down `"negative"`, neither `"undecidable"` | picks' `polarity` (QuakeML), polarity pickers | `pick.polarity(waveforms, picks)` writes `"positive"` for a first motion up | `seis.core.select.POLARITY_CODES` (`"positive"` 1, `"negative"` -1, `"undecidable"` and `""` 0) |
 
@@ -161,35 +161,40 @@ The strike-slip is $M_{ne} = M_{en} = 10^{15}$ in north, east, down; t points so
 | Phase | as picked (`Pg`, `Sn`); the first arrivals that programs use are `seis.core.select.FIRST_ARRIVALS`, each P or S | `"Pg"` is a P | `seis.core.select.phase_kind` |
 | Resource id | every id seis makes starts with `smi:local/seis/`: `smi:local/seis/<program>/<kind>/<uuid>` for an object a program makes, `smi:local/seis/<program>/event/<digest>` for an event made from its content (the same picks give the same id; a repeat gets `#2`, `#3`), `smi:local/seis/method/<program>` for a program's method (a method of a program, such as a picker's, adds its name). `seis.core.EventTables` and `to_catalog` fill a missing id as the program `tables`: `smi:local/seis/tables/<kind>/<uuid>`, `smi:local/seis/tables/event/<digest>` for an event, and `smi:local/seis/tables/origin/<event_id>` (`.../magnitude/<event_id>`) for an origin (magnitude) from an events summary. Example data are the program `examples`, and `hash.io`'s phase readers `hash`. An object without an id inside one that has an id is named after it, `<id>/<kind>/<n>`, as are the probability comments of `seis.pick.polarity`, `<pick id>/comment/polarity`. Ids the user gave are kept; the picks and origins of the examples are named after their event, `<event id>/pick/S000/P` | `smi:local/seis/hypoinverse/origin/...`, `smi:local/seis/octo/event/<digest>` | `seis.core.EventTables` |
 | Columns of the shared tables | obsplus's names (`picks_to_df`, `arrivals_to_df`, `events_to_df`) in event tables; `network`, `station`, `location`, `channel`, `latitude`, `longitude`, `elevation`, `depth` in station tables; `event_id_1`, `event_id_2`, ..., `dt`, `weight` in differential time tables | | `seis.core.EventTables`, `seis.core.channel_table`, `seis.locate.check_differential_times` |
-| Frequency band | `freqmin` and `freqmax` (Hz), as ObsPy names them | `freqmin=0.5`, `freqmax=30.0` | `seis.source.spectra`, `seis.source.isola.moment_tensors` |
+| Ranges and limits | the two ends of a range or of an axis are `quantity_min` and `quantity_max`; a limit on how many, how far or how large is `min_...` or `max_...`. DASCore has both (`time_min`, `max_shift`). The range may be one that something covers (`time_min` and `time_max` of a station, a pick or a record), and one end may stand alone (`depth_max` of a travel-time table) | `frequency_min=0.5, frequency_max=30.0`, `depth_max=20000.0`; `min_picks=6`, `max_separation=10000.0` | `seis.source.spectra`; `seis.locate.catalog_differential_times` |
+| A selection by a range | `<name>=(a, b)`, None for an open end | `inv.select(latitude=(35.0, 36.0))`, `patch.select(time=(a, b))` | `seis.Inventory.select`, `seis.Patch.select` |
+| The velocity of P or S waves | the columns `vp` and `vs` of a velocity model, and names made of these (`vp_uncertainty`, `vp_vs_ratio`); `velocity_p` and `velocity_s` as options | `velocity_p=6000.0, velocity_s=3464.0` | `seis.greens.wholespace.compute` |
+| Time | `time` is a moment, or the times of samples; the time that a wave takes is `travel_time` (s) | `table["travel_time"]` | `seis.taup.travel_time_table` |
 | Original names | a keyword with no cross-program concept keeps the original program's name, lower-case; one with such a concept has the name [below](#shared-names). In `settings` every name is the original's | `settings={"distmax": 5000.0}` of GrowClust, `settings={"dxfix": 10000.0}` of Hypoinverse | |
 
 ### Names that programs share {#shared-names}
 
-What two programs both take has one name, whatever the originals call it:
+One name means one thing, and one thing has one name, in options and in the columns of tables alike. What two programs both take has one name, whatever the originals call it:
 
 | Concept | Name | Programs |
 |---|---|---|
 | Waveforms | `waveforms` | every function that takes them |
-| Velocity model | `velocity_model` | every program |
+| Stations: an inventory or a table | `stations` | every program |
+| Velocity model | `velocity_model`; `model` is a neural network | every program |
 | Vp/Vs | `vp_vs_ratio` | Hypoinverse, NonLinLoc, the readers of models |
 | Largest azimuthal gap (degrees) | `max_azimuthal_gap` | HASH |
 | Farthest station that is used (m), from an event at its trial or catalog location | `max_station_distance` | HASH, REAL |
 | Farthest station that is used (m), from the mean epicentre of all events | `max_station_distance` | HypoDD |
 | Largest separation of two events (m) | `max_separation` | HypoDD, `locate.catalog_differential_times`, `waveform.correlation_differential_times`, `catalog.event_planes`, `catalog.fault_planes` |
-| Nodes of a travel-time table (m) | `distance_spacing` and `depth_spacing`, or `grid_spacing` where they are one | HASH; NonLinLoc, `octo.station_tables`, `seis.taup` |
-| Reach of a travel-time table (m) | `max_distance`, `max_depth` | HASH, NonLinLoc, `seis.taup` |
-| Grid of trial sources (m) | `search_radius` (half its width), `horizontal_spacing`, `depth_spacing`; `margin` around the stations | ISOLA, REAL; NonLinLoc, Octo |
-| Fewest picks of an event | `min_picks`, `min_p_picks`, `min_s_picks`; `max_picks` for the most | HASH, Hypoinverse, NonLinLoc, Octo, REAL |
+| Nodes of a travel-time table (m) | `grid_spacing` | NonLinLoc, `octo.station_tables`, `seis.taup` |
+| Reach of a travel-time table (m) | `distance_max`, `depth_max` | NonLinLoc, `seis.taup` |
+| Grid of trial sources (m) | `search_radius` (half its width), `horizontal_spacing`, for REAL `depth_spacing` too; `margin` around the stations | ISOLA, REAL; NonLinLoc, Octo |
+| Fewest picks of an event | `min_picks`, `min_p_picks`, `min_s_picks` | HASH, Hypoinverse, NonLinLoc, Octo, REAL |
 | Fewest differential times that must link two events | `min_obs` | GrowClust, HypoDD, `locate.catalog_differential_times`, `waveform.correlation_differential_times` |
-| Standard deviation of the pick times (s) | `pick_uncertainty` | Hypoinverse, NonLinLoc, `pick.polarity` |
+| Standard deviation of the pick times (s) | `pick_uncertainty` | NonLinLoc, `pick.polarity` |
+| Error of every pick, whatever its own uncertainty, from which those of a location follow (s) | `reading_error` | Hypoinverse |
 | Delay of a station (s) | `delays`; `p_delay` and `s_delay` of tables | Hypoinverse, NonLinLoc |
-| How often something is done | `n_iterations`, `n_trials`, `n_bootstrap`, `n_samples`; `max_iterations` where it may stop earlier | GrowClust, HASH, ISOLA, SATSI, `seis.catalog`, `seis.surface` |
-| Random numbers | `seed` for the run, `random_stream` for the stream of each event in arrays | HASH; `seed` in every program that draws |
+| How often something is done | `n_iterations`, `n_trials`, `n_bootstrap`, `n_samples`; `max_iterations` where it may stop earlier | GrowClust, HASH, HypoDD, ISOLA, SATSI, `seis.catalog`, `seis.surface` |
+| Random numbers | `seed` | every program that draws |
 
 - **No limit is `inf`.** Every setting that leaves out data, stations or events beyond a largest distance, gap, residual or time accepts it, but where the search needs a number: Octo's `max_residual` and REAL's `max_rms` set how far around a time it looks. `None` is not "no limit" but the default, which some programs work out from the data, as REAL its `max_station_distance`. Values that switch a limit off in an original's files, such as hypoDD's -9, are read as `inf`, or 0 for a smallest value.
 - **Two kinds of repeats.** `n_bootstrap` draws the data again, with replacement; `n_trials` is any other repeat, such as from other start models or with events moved within their errors. 0 repeats switch off what the repeats give (the `vp_spread` of `invert_velocity_model`, whose `vp_uncertainty` stays; the uncertainties of SATSI), in programs whose result stands without it; the others need at least 1.
-- **A refusal has one form:** the parameter, the row where one row of a column is wrong, the rule and the value, as `max_distance: must be finite and positive, got 0` and `stations.latitude[3]: must be finite, got NaN`.
+- **A refusal has one form:** the parameter, the row where one row of a column is wrong, the rule and the value, as `distance_max: must be finite and positive, got 0` and `stations.latitude[3]: must be finite, got NaN`.
 
 ## Data model
 
@@ -211,8 +216,8 @@ The developers' side is in [AGENTS.md](https://github.com/seisbrain/seis/blob/ma
 | A result for each event of a catalog is a table led by `event_id`, with a row for each event that could be used, in the order of the catalog. A warning names the others, and a selection by the table's ids leaves them out too. Of the events used none is removed: a column says which to keep | `catalog.decluster(cat).query("is_mainshock")` | `seis.catalog.decluster` |
 | One function for a task, with about ten options, whose defaults are in its signature. The original's other parameters go in `settings`, a dict, by the original's names; the package's read-only `SETTINGS` has their defaults. A wrong name is an error, and so is a setting of another choice of the options (`posb` without a `CrustModel`); the program's guide says which others can have no effect. | `grow.relocate(..., min_good_cc=0.7, settings={"distmax": 5000.0})` | `seis.core._params.check_settings` |
 | A layered velocity model is a table, a `pandas.DataFrame` with a row for each layer from the top down, the last the half-space: `depth` (of the layer's top), `vp`, `vs` and, where given, `density`, `qp` and `qs`. The velocities are constant in each layer, in every program; other columns are left alone. A TauP profile, whose velocities are linear between its points, has one more column, `discontinuity`: the name of the discontinuity at a point (`moho`, `cmb` or `iocb`), else empty. Only `seis.taup` takes a profile. A 3D model is a spool of grids, `vp` and maybe `vs`, named by their attr `quantity` | `shallow = model[model.depth <= 15000]` | `seis.core.velocity.layered_model`, `seis.taup.io.read_nd` |
-| A result whose values have one label or more each is a table: a `pandas.DataFrame` with a row for each value, or each few of the same labels, and the labels as columns, never as the index. What holds for the whole table is in its `attrs`, which pandas drops when it joins tables that differ in them. A result of many numbers along few labels is a patch. One whose parts have different dimensions is a small frozen class of tables, patches and arrays | `clusters.traces`, `clusters.pairs`, `clusters.linkage` | `seis.waveform.Clusters` |
-| A travel-time table has a row for each node: `phase`, `depth` (of the source) and `distance`, with `time`, `ray_parameter`, `takeoff_angle` and `incidence_angle`, NaN where the phase does not arrive. A program that needs the grid takes the rows in any order and refuses a table in which one of its phases lacks a distance at a depth | `table.query("phase == 'P' and depth == 10000")` | `seis.taup.travel_time_table`, `seis.associate.real.io.read_travel_time_table` |
+| A result whose values have one label or more each is a table: a `pandas.DataFrame` with a row for each value, or each few of the same labels, and the labels as columns, never as the index. What holds for the whole table is in its `attrs`, which pandas drops when it joins tables that differ in them. A result of many numbers along few labels is a patch. One whose parts have different dimensions is a small frozen class of tables, patches and arrays | `clusters.traces`, `clusters.pairs`, `clusters.tree` | `seis.waveform.Clusters` |
+| A travel-time table has a row for each node: `phase`, `depth` (of the source) and `distance`, with `travel_time`, `ray_parameter`, `takeoff_angle` and `incidence_angle`, NaN where the phase does not arrive. A program that needs the grid takes the rows in any order and refuses a table in which one of its phases lacks a distance at a depth | `table.query("phase == 'P' and depth == 10000")` | `seis.taup.travel_time_table`, `seis.associate.real.io.read_travel_time_table` |
 | A dispersion curve is rows of `wave` (`rayleigh` or `love`), `velocity_type` (`phase` or `group`), `mode` (0 is the fundamental), `period` and `velocity`; a measured one has `uncertainty` too | `curves.query("velocity_type == 'group' and mode == 0")` | `seis.surface.dispersion`, `seis.surface.invert_dispersion` |
 | An inversion for a layered model returns the model with more columns: `vs_uncertainty` (m/s, one standard deviation), `vs_resolution` (the part of the start model's variance that the data remove, 0 to 1), `start_vs` and `start_vs_uncertainty` (those of the start model), and the same with `vp` where the data are of P waves too (`invert_velocity_model`). What holds for the whole model, as whether the search `converged`, is in its `attrs` | `model.vs_uncertainty / model.vs` | `seis.surface.invert_dispersion`, `seis.locate.invert_velocity_model` |
 | The spectra of picked phases are a patch with the dimensions `spectrum` and `frequency`. Its samples are the signal, and `noise` and `weight` are coordinates along both dimensions, so a selection cuts all three | `spectra.select(station="S01").get_array("noise")` | `seis.source.spectra` |

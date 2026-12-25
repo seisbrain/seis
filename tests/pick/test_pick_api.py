@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import warnings
 from pathlib import Path
 
@@ -23,7 +24,7 @@ from seis.warnings import (
 )
 
 PICK_COLUMNS = [c for c in PICK_SCHEMA if c != "event_id"]
-PICK_COLUMNS += ["strength", "end_time", "period"]
+PICK_COLUMNS += ["strength", "time_max", "period"]
 TRIGGERS = [m for m in _pick.METHODS if m != "filterpicker"]
 
 
@@ -47,7 +48,7 @@ def check_table(df: pd.DataFrame, method: str):
 
 #: carl's function is in data units and its defaults (ObsPy's tutorial, for
 #: counts) too high and slow for unit noise.
-THRESHOLDS = {"carl": dict(on=1.0, off=0.0, sta=0.5)}
+THRESHOLDS = {"carl": dict(trigger_threshold=1.0, detrigger_threshold=0.0, sta=0.5)}
 
 
 @pytest.mark.parametrize("method", TRIGGERS)
@@ -58,7 +59,7 @@ def test_trigger_picks_the_p_onsets(stream, method):
     for sta, truth in (("A", 25.0), ("B", 20.0)):
         first = seconds(df[df["station"] == sta]).min()
         assert truth - 0.05 <= first <= truth + 0.5, (method, sta)
-    assert (df["end_time"] >= df["time"]).all()
+    assert (df["time_max"] >= df["time"]).all()
     assert (df["strength"] > 0).all() or method == "carl"
 
 
@@ -89,7 +90,7 @@ def test_trigger_times_are_on_the_sample_grid(stream):
     """A trigger is from the first sample at ``on`` or above to the last before
     the function is below ``off``, and its strength the largest value there."""
     z = stream.select(channel="HHZ")
-    df = ap.trigger(z, on=2.0, off=0.5)
+    df = ap.trigger(z, trigger_threshold=2.0, detrigger_threshold=0.5)
     for tr, c in zip(z, ap.characteristic(z), strict=True):
         cf, on, want = c.data[0], None, []
         for k, value in enumerate([*cf, 0.0]):
@@ -99,15 +100,17 @@ def test_trigger_times_are_on_the_sample_grid(stream):
                 want.append((on, k - 1, cf[on:k].max()))
                 on = None
         rows = df[df["station"] == tr.stats.station]
-        index, end = (np.round(seconds(rows, c) * RATE) for c in ("time", "end_time"))
+        index, end = (np.round(seconds(rows, c) * RATE) for c in ("time", "time_max"))
         assert len(want) > 1
         assert list(zip(index, end, rows["strength"], strict=True)) == want
 
 
 def test_trigger_max_length(stream):
-    long = ap.trigger(stream, on=2.0, off=0.5)
-    cut = ap.trigger(stream, on=2.0, off=0.5, max_length=0.3)
-    span = (cut["end_time"] - cut["time"]).dt.total_seconds()
+    long = ap.trigger(stream, trigger_threshold=2.0, detrigger_threshold=0.5)
+    cut = ap.trigger(
+        stream, trigger_threshold=2.0, detrigger_threshold=0.5, max_length=0.3
+    )
+    span = (cut["time_max"] - cut["time"]).dt.total_seconds()
     assert span.max() <= 0.3 + 1e-9 and len(long) <= len(cut)
 
 
@@ -186,7 +189,7 @@ def test_ar_aic_keeps_every_recording():
 
 
 def test_refine_moves_late_picks_to_the_onset(stream):
-    picks = ap.trigger(stream, on=8.0, off=1.0)
+    picks = ap.trigger(stream, trigger_threshold=8.0, detrigger_threshold=1.0)
     refined = ap.refine(stream, picks, pre=1.0, post=0.5)
     assert (seconds(refined) <= seconds(picks)).all()
     for sta, truth in (("A", 25.0), ("B", 20.0)):
@@ -392,6 +395,12 @@ def test_an_option_of_another_method(function):
         function(trace("HHZ", np.zeros(100)), sta=-2.0)
 
 
+def test_thresholds_in_the_wrong_order(stream):
+    match = "detrigger_threshold: must not exceed trigger_threshold (2), got 3"
+    with pytest.raises(ValueError, match=re.escape(match)):
+        ap.trigger(stream, trigger_threshold=2.0, detrigger_threshold=3.0)
+
+
 def test_filterpicker_has_its_own_function():
     """Its triggers need its confirmation, so it is no method of trigger()."""
     with pytest.raises(ValueError, match="unknown method"):
@@ -477,9 +486,10 @@ def test_the_guide_has_every_option_of_a_method():
     """In its tables, with the defaults of the methods, which are not in the
     signatures."""
     guide = Path(__file__).parents[2] / "docs" / "user_guide" / "pick.qmd"
-    text = guide.read_text(encoding="utf-8")
+    text, ours = guide.read_text(encoding="utf-8"), ap.trigger.compiled_names
     for methods in (_pick.METHODS, _pick.POLARITY_METHODS):
         for method, options in methods.items():
             row = next(x for x in text.splitlines() if f"| `{method}` |" in x)
             for name, value in options.items():
-                assert f"`{name}` {value:g}".replace("-", "−") in row, (method, name)
+                shown = f"`{ours.get(name, name)}` {value:g}".replace("-", "−")
+                assert shown in row, (method, name)

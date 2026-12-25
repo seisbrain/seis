@@ -109,8 +109,8 @@ def main(root: Path) -> None:
             pack(store, data / f"{name}_zarr.zip")
         # The store of `greens_helpers.small_store()` with these arguments.
         store = greens.wholespace.compute(
-            vp=6000.0,
-            vs=3464.0,
+            velocity_p=6000.0,
+            velocity_s=3464.0,
             density=2700.0,
             source_depths=[3000.0, 4000.0],
             distances=[0.0, 1000.0, 2000.0],

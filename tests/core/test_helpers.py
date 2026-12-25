@@ -369,7 +369,7 @@ class TestStations:
                 "longitude": [2],
                 "elevation": [3],
                 "location": [np.nan],
-                "start_date": [0],
+                "time_min": [0],
             }
         )
         table = channel_table(df)
@@ -782,7 +782,7 @@ class TestGeo:
         third = examples.make_synthetic(n_events=1, n_stations=2)
         assert third.model.vp[0] == default_vp[0]
         # A given model is copied too.
-        given = examples.make_synthetic(1, 2, model=second.model)
+        given = examples.make_synthetic(1, 2, velocity_model=second.model)
         given.model.loc[0, "vp"] = 7000.0
         assert second.model.vp[0] == default_vp[0]
 
@@ -1125,10 +1125,10 @@ class TestEpochs:
         # an end beyond datetime64[ns] (StationXML's 2599 for open) is open
         table = channel_table(self.inventory("2599-12-31"))
         assert table["latitude"].tolist() == [40.0, 41.0]
-        assert table["start_date"].dtype == "datetime64[ns]"
-        assert table["end_date"].isna().tolist() == [False, True]
+        assert table["time_min"].dtype == "datetime64[ns]"
+        assert table["time_max"].isna().tolist() == [False, True]
         assert is_channel_table(table)
-        assert not is_channel_table(table.assign(start_date=0))
+        assert not is_channel_table(table.assign(time_min=0))
 
     def test_pick_time_selects_the_epoch(self):
         from seis.core.stations import StationLookup
@@ -1177,8 +1177,8 @@ class TestEpochs:
             location=["", "01", "01"],
             channel="HHZ",
             latitude=[40.0, 40.0, 40.1],
-            start_date=["2000-01-01", "2010-01-01", "2012-01-01"],
-            end_date=["2010-01-01", "2012-01-01", None],
+            time_min=["2000-01-01", "2010-01-01", "2012-01-01"],
+            time_max=["2010-01-01", "2012-01-01", None],
         )
         lookup = StationLookup(channel_table(df))
         rows = _rows(*[("01", "HHZ")] * 3)
@@ -1202,15 +1202,15 @@ class TestEpochs:
         df = _channels(
             channel="HHZ",
             latitude=[40.0, 41.0, 42.0],
-            start_date=["2000-01-01", "2010-01-01", "2010-01-01"],
-            end_date=["2010-01-01", None, None],
+            time_min=["2000-01-01", "2010-01-01", "2010-01-01"],
+            time_max=["2010-01-01", None, None],
         )
         # the third row repeats the second's epoch at another position
         with pytest.warns(AdjustedWarning, match="listed twice") as caught:
             table = channel_table(df)
         assert "XX.A..HHZ" in str(caught[0].message)
         assert table["latitude"].tolist() == [40.0, 41.0]
-        assert table["start_date"].tolist() == list(
+        assert table["time_min"].tolist() == list(
             pd.to_datetime(["2000-01-01", "2010-01-01"])
         )
         # a repeat at the same position is dropped silently
@@ -1223,15 +1223,15 @@ class TestEpochs:
 
         df = _channels(
             channel=["A", "B", "C", "D", "E"],
-            start_date=["1500-01-01", "2500-01-01", None, None, np.inf],
-            end_date=["2599-12-31", None, "1600-01-01", "3000-01-01", None],
+            time_min=["1500-01-01", "2500-01-01", None, None, np.inf],
+            time_max=["2599-12-31", None, "1600-01-01", "3000-01-01", None],
         )
         table = channel_table(df)
         # a start in 2500 never begins and an end in 1600 is over: left out
         assert table["channel"].tolist() == ["A", "D"]
-        assert table[["start_date", "end_date"]].isna().all().all()
+        assert table[["time_min", "time_max"]].isna().all().all()
         # the same of datetime64 objects
-        for name in ("start_date", "end_date"):
+        for name in ("time_min", "time_max"):
             df[name] = [np.datetime64(t) if type(t) is str else t for t in df[name]]
             df[name] = df[name].astype(object)
         pd.testing.assert_frame_equal(channel_table(df), table)

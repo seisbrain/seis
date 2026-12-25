@@ -127,8 +127,8 @@ def table(inv) -> pd.DataFrame:
     for name in ("latitude", "longitude", "elevation", "depth", "azimuth", "dip"):
         columns[name] = numbers(name)
     columns["sampling_rate"] = numbers("sample_rate")
-    for name in ("start_date", "end_date"):
-        times = [date(getattr(cha, name)) for *_, cha in rows]
+    for name, of in (("time_min", "start_date"), ("time_max", "end_date")):
+        times = [date(getattr(cha, of)) for *_, cha in rows]
         columns[name] = pd.Series(times, dtype="datetime64[ns]")
     has = [has_response(cha.response) for *_, cha in rows]
     columns["has_response"] = pd.Series(has, dtype=bool)

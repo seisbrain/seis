@@ -445,7 +445,7 @@ def test_reference_takes_the_ports_defaults():
         "trial_depths",
         "fix_depth",
         "min_picks",
-        "pick_uncertainty",
+        "reading_error",
     ):
         assert ours[name].default == theirs[name].default
     assert theirs["weight_thresholds"].default == SETTINGS["weight_thresholds"]
@@ -568,7 +568,7 @@ def test_a_crh_file_of_p_needs_no_vs(tmp_path):
     io.write_crh(p, tmp_path / "p.crh")
     assert (tmp_path / "p.crh").read_text() == (tmp_path / "whole.crh").read_text()
     with pytest.raises(ValueError, match="vs"):
-        io.write_crh(p, tmp_path / "s.crh", wave="S")
+        io.write_crh(p, tmp_path / "s.crh", phase="S")
 
 
 def test_crh_files_keep_three_decimals(tmp_path):
@@ -583,7 +583,7 @@ def test_crh_files_keep_three_decimals(tmp_path):
     io.write_crh(model, tmp_path / "p.crh")
     lines = (tmp_path / "p.crh").read_text().splitlines()
     assert lines[1:] == ["5.0000.000", "6.3102.500", "6.3207.654", "6.32212.35"]
-    io.write_crh(model, tmp_path / "s.crh", wave="S")
+    io.write_crh(model, tmp_path / "s.crh", phase="S")
     s = io.read_crh(tmp_path / "s.crh").parameters()
     np.testing.assert_allclose(
         s["velocity"], [2890, 3647, 3653, 3654], rtol=0, atol=1e-9

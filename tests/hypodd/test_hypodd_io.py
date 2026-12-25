@@ -518,7 +518,7 @@ def test_the_writers_take_what_relocate_takes(tmp_path):
     for name, atol in (("latitude", 5.1e-5), ("longitude", 5.1e-5), ("depth", 0.51)):
         np.testing.assert_allclose(origins[name], catalog.origins[name], atol=atol)
     magnitudes = io.read_events(tmp_path / "event.dat")["magnitude"]
-    np.testing.assert_allclose(magnitudes, catalog.magnitudes["mag"], atol=0.051)
+    np.testing.assert_allclose(magnitudes, catalog.magnitudes["magnitude"], atol=0.051)
     assert set(inputs["stations"]["station"]) == set(ct["station"])
     back = inputs["differential_times"]
     assert len(back) == len(dt)

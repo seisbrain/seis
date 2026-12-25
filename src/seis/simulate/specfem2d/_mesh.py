@@ -9,8 +9,14 @@ import numpy as np
 import pandas as pd
 
 from seis._seis import specfem2d as _specfem2d
-from seis.core._checks import positive, require_columns
-from seis.core.velocity import _layer_table, _read_1d, check_layered_model
+from seis.core._checks import in_order, positive, require_columns
+from seis.core._params import compiled_names
+from seis.core.velocity import (
+    _check_metres,
+    _layer_table,
+    _read_1d,
+    check_layered_model,
+)
 
 #: The columns of a velocity model a section needs.
 COLUMNS = ("depth", "vp", "vs", "density")
@@ -84,12 +90,13 @@ class Body:
         return near
 
 
+@compiled_names(vp="velocity_p", vs="velocity_s")
 def body(
     x,
     depth,
     *,
-    vp: float | None = None,
-    vs: float | None = None,
+    velocity_p: float | None = None,
+    velocity_s: float | None = None,
     density: float | None = None,
     qp: float | None = None,
     qs: float | None = None,
@@ -97,7 +104,7 @@ def body(
     """
     A region of its own material in a section: a basin, a dyke, a tunnel.
 
-    Without ``vp`` it is a cavity, whose wall is free.
+    Without ``velocity_p`` it is a cavity, whose wall is free.
 
     Parameters
     ----------
@@ -107,8 +114,8 @@ def body(
     depth : sequence of float
         Their depths (m below sea level). They may be outside the section, as
         of a basin whose outline is closed above the ground.
-    vp, vs : float, optional
-        Velocities (m/s); a ``vs`` of 0 is a fluid.
+    velocity_p, velocity_s : float, optional
+        Velocities of P and S waves (m/s); an S velocity of 0 is a fluid.
     density : float, optional
         Density (kg/m³).
     qp, qs : float, optional
@@ -122,8 +129,8 @@ def body(
     Raises
     ------
     ValueError
-        For an outline of fewer than three corners, or only some of ``vp``,
-        ``vs`` and ``density``.
+        For an outline of fewer than three corners, or only some of
+        ``velocity_p``, ``velocity_s`` and ``density``.
 
     Examples
     --------
@@ -133,7 +140,7 @@ def body(
 
     basin = sf2.body(
         [500.0, 900.0, 1500.0, 1700.0], [0.0, 120.0, 90.0, 0.0],
-        vp=1500.0, vs=600.0, density=1900.0,
+        velocity_p=1500.0, velocity_s=600.0, density=1900.0,
     )
     around = np.linspace(0.0, 2 * np.pi, 60, endpoint=False)
     tunnel = sf2.body(1000.0 + 40.0 * np.cos(around), 300.0 + 40.0 * np.sin(around))
@@ -147,13 +154,16 @@ def body(
     same = (x == np.roll(x, 1)) & (depth == np.roll(depth, 1))
     if same.any():
         raise ValueError("x and depth: two neighbouring points must not be the same")
-    given = {"vp": vp, "vs": vs, "density": density}
+    given = {"vp": velocity_p, "vs": velocity_s, "density": density}
     if all(v is None for v in given.values()):
         if not (qp is None and qs is None):
             raise ValueError("qp and qs: a cavity has none")
         return Body(x, depth, None)
     if any(v is None for v in given.values()):
-        raise ValueError("vp, vs and density: give all of them, or none for a cavity")
+        raise ValueError(
+            "velocity_p, velocity_s and density: give all of them, or none for a cavity"
+        )
+    _check_metres(np.asarray(velocity_p, dtype=float), "velocity_p")
     given |= {
         "qp": math.inf if qp is None else qp,
         "qs": math.inf if qs is None else qs,
@@ -208,9 +218,9 @@ class Section:
     layers : pandas.DataFrame
         The layers from the top down: ``depth`` of the top (m), ``vp`` and
         ``vs`` (m/s, 0 for a fluid), ``density`` (kg/m³), ``qp`` and ``qs``.
-    x : tuple of float
+    x_min, x_max : float
         The two ends of the section (m).
-    max_depth : float
+    depth_max : float
         Depth of its bottom (m below sea level).
     lines : tuple of (numpy.ndarray, numpy.ndarray)
         The top of each layer: the ``x`` and ``depth`` of its corners (m).
@@ -219,8 +229,9 @@ class Section:
     """
 
     layers: pd.DataFrame
-    x: tuple[float, float]
-    max_depth: float
+    x_min: float
+    x_max: float
+    depth_max: float
     lines: tuple[tuple[np.ndarray, np.ndarray], ...]
     bodies: tuple[Body, ...]
 
@@ -243,7 +254,7 @@ class Mesh:
     materials : pandas.DataFrame
         ``vp`` and ``vs`` (m/s, 0 for a fluid) and ``density`` (kg/m³), and
         maybe the quality factors ``qp`` and ``qs``.
-    max_frequency : float
+    frequency_max : float
         The highest frequency (Hz) it is meant for. At it the longest side of
         an element must be no longer than one wavelength of the S waves there
         (of the P waves in a fluid).
@@ -253,7 +264,7 @@ class Mesh:
     depth: np.ndarray
     material: np.ndarray
     materials: pd.DataFrame
-    max_frequency: float
+    frequency_max: float
 
     def __post_init__(self):
         put = object.__setattr__
@@ -269,17 +280,17 @@ class Mesh:
             given = self.materials.get(c, none)
             columns[c] = np.ascontiguousarray(given, dtype=np.float64)
         put(self, "materials", pd.DataFrame(columns))
-        put(self, "max_frequency", positive("max_frequency", self.max_frequency))
+        put(self, "frequency_max", positive("frequency_max", self.frequency_max))
         resolved = self._check()["resolved_frequency"]
-        if self.max_frequency > resolved * (1 + 1e-9):
+        if self.frequency_max > resolved * (1 + 1e-9):
             raise ValueError(
-                "max_frequency: the elements are too large, must be at most "
-                f"{resolved:.6g} Hz, got {self.max_frequency:.6g}"
+                "frequency_max: the elements are too large, must be at most "
+                f"{resolved:.6g} Hz, got {self.frequency_max:.6g}"
             )
 
     def __repr__(self) -> str:
         nz, nx = self.material.shape
-        return f"<Mesh of {nx} x {nz} elements, up to {self.max_frequency:g} Hz>"
+        return f"<Mesh of {nx} x {nz} elements, up to {self.frequency_max:g} Hz>"
 
     def surface(self, x) -> np.ndarray:
         """
@@ -311,7 +322,14 @@ class Mesh:
 
 
 def section(
-    velocity_model, *, x, max_depth: float, surface=None, interfaces=None, bodies=()
+    velocity_model,
+    *,
+    x_min: float,
+    x_max: float,
+    depth_max: float,
+    surface=None,
+    interfaces=None,
+    bodies=(),
 ) -> Section:
     """
     The model of a vertical section: layers between two ends, maybe under a
@@ -323,13 +341,13 @@ def section(
         The layers, as `seis.core.velocity.layered_model()` makes them, with
         ``density``; or a file of them. With the quality factors ``qp`` and
         ``qs`` waves are damped (``inf`` for no attenuation), and the velocities
-        hold at the mesh's ``max_frequency`` over 2.5. A layer of water
+        hold at the mesh's ``frequency_max`` over 2.5. A layer of water
         has a ``vs`` of 0 and no attenuation, in a table of your own
         (`layered_model()` takes none). The first layer's ``depth`` is the
-        free surface, and the last layer goes down to ``max_depth``.
-    x : (float, float)
+        free surface, and the last layer goes down to ``depth_max``.
+    x_min, x_max : float
         The two ends of the section (m).
-    max_depth : float
+    depth_max : float
         Depth of the bottom (m below sea level).
     surface : pandas.DataFrame, optional
         The free surface: a table with ``x`` (m, increasing) and ``depth`` (m
@@ -363,21 +381,15 @@ def section(
     model = velocity.layered_model(
         [0.0, 200.0], [1800.0, 3000.0], [900.0, 1700.0], density=[2000.0, 2300.0]
     )
-    section = sf2.section(model, x=(0.0, 2000.0), max_depth=1000.0)
+    section = sf2.section(model, x_min=0.0, x_max=2000.0, depth_max=1000.0)
     ```
     """
     model = _read_1d(velocity_model, "SPECFEM2D", "give a layered model")
     given = [c for c in QUALITY if c in getattr(model, "columns", ())]
     layers = _layer_table(model, (*COLUMNS, *given), program="SPECFEM2D")
     layers = _checked(layers)
-    try:
-        ends = [float(v) for v in x]
-    except (TypeError, ValueError):
-        ends = []
-    if len(ends) != 2 or not np.all(np.isfinite(ends)) or not ends[0] < ends[1]:
-        raise ValueError(f"x: must be two increasing numbers, got {x!r}")
-    max_depth = float(max_depth)
-    ends = ends[0], ends[1]
+    ends = in_order("x", x_min, x_max)
+    depth_max = float(depth_max)
     if not isinstance(interfaces, dict | None):
         raise TypeError(
             "interfaces: must be a dict of tables by the number of their layer, such "
@@ -398,10 +410,10 @@ def section(
         else:
             lines.append((frozen(ends, float), frozen([top, top], float)))
     last = float(max(lines[-1][1]))
-    if not (math.isfinite(max_depth) and max_depth > last):
+    if not (math.isfinite(depth_max) and depth_max > last):
         raise ValueError(
-            f"max_depth: must be below the top of the last layer ({last} m), "
-            f"got {max_depth}"
+            f"depth_max: must be below the top of the last layer ({last} m), "
+            f"got {depth_max}"
         )
     at = np.unique(np.concatenate([x for x, _ in lines]).clip(*ends))
     tops = np.array([np.interp(at, *line) for line in lines])
@@ -414,13 +426,13 @@ def section(
     bodies = tuple(bodies)
     if not all(isinstance(b, Body) for b in bodies):
         raise TypeError("bodies: must be a sequence of body()")
-    return Section(layers, ends, max_depth, tuple(lines), bodies)
+    return Section(layers, *ends, depth_max, tuple(lines), bodies)
 
 
 def mesh(
     section: Section,
     *,
-    max_frequency: float,
+    frequency_max: float,
     elements_per_wavelength: float = 1.5,
 ) -> Mesh:
     """
@@ -428,7 +440,7 @@ def mesh(
 
     The rows of elements follow the layers and their lines, and the columns
     are upright. In each layer they are at most the shortest S wavelength (in
-    a fluid, P) at ``max_frequency`` over ``elements_per_wavelength`` high; all
+    a fluid, P) at ``frequency_max`` over ``elements_per_wavelength`` high; all
     columns are as narrow as the slowest layer and the steepest line need.
     A body is either a block of elements bent to its outline or all elements with
     their middle in it, whichever leaves less area wrong; corners move only as far
@@ -442,7 +454,7 @@ def mesh(
     ----------
     section : Section
         The model.
-    max_frequency : float
+    frequency_max : float
         The highest frequency (Hz) that must be right, about 1.5 times the
         highest useful one of a Ricker wavelet. A source may have no
         more than a few percent of its spectrum above it.
@@ -469,7 +481,7 @@ def mesh(
         raise TypeError(
             f"section: must be a Section, from section(), got {type(section).__name__}"
         )
-    fmax = positive("max_frequency", max_frequency)
+    fmax = positive("frequency_max", frequency_max)
     per = positive("elements_per_wavelength", elements_per_wavelength)
     if per < 1:
         raise ValueError(f"elements_per_wavelength: must be at least 1, got {per}")
@@ -481,8 +493,9 @@ def mesh(
     ).fillna(np.inf)
     slowest = materials["vs"].where(materials["vs"] > 0, materials["vp"]).to_numpy()
     size = slowest / (fmax * per)
-    lines = [*section.lines, (np.array(section.x), np.full(2, section.max_depth))]
-    left, right = section.x
+    left, right = section.x_min, section.x_max
+    bottom = np.array([left, right]), np.full(2, section.depth_max)
+    lines = [*section.lines, bottom]
     # the thickest place of each layer, its steepest line, and the slowest
     # material in it
     at = np.unique(np.concatenate([x for x, _ in lines]).clip(left, right))
@@ -502,7 +515,7 @@ def mesh(
     limit = _specfem2d.MAX_ELEMENTS
     if columns * rows.sum() > limit:
         raise ValueError(
-            f"max_frequency: the mesh must have at most {limit} elements, "
+            f"frequency_max: the mesh must have at most {limit} elements, "
             f"got {columns * rows.sum():.0f}; lower the frequency or the size"
         )
     rows, columns = rows.astype(int), int(columns)
@@ -521,7 +534,7 @@ def mesh(
         waves = slowest / fmax
         (x, depth), material = _fit(section, x, depth, material, rails, waves)
     return Mesh(
-        x=x, depth=depth, material=material, materials=materials, max_frequency=fmax
+        x=x, depth=depth, material=material, materials=materials, frequency_max=fmax
     )
 
 
@@ -599,8 +612,8 @@ def _clipped(b: Body, section, rails) -> Body:
         for k, m in enumerate(n)
     ]
     x, depth = np.concatenate(parts, axis=1)
-    x = x.clip(*section.x)
-    depth = np.maximum(depth, np.interp(x, *rails[0])).clip(None, section.max_depth)
+    x = x.clip(section.x_min, section.x_max)
+    depth = np.maximum(depth, np.interp(x, *rails[0])).clip(None, section.depth_max)
     apart = np.hypot(x - np.roll(x, 1), depth - np.roll(depth, 1)) > 1e-9 * size
     return Body(x[apart], depth[apart], b.material)
 

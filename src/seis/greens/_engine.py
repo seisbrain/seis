@@ -14,20 +14,20 @@ from numpy.typing import ArrayLike
 
 from seis._seis import qseis as _qseis
 
-#: The highest ``max_frequency`` of an engine of layered media, and its
+#: The highest ``frequency_max`` of an engine of layered media, and its
 #: default, as a fraction of a block's sampling rate: half the Nyquist
 #: frequency, where the taper above it reaches the Nyquist frequency.
 MAX_FREQUENCY_FRACTION = float(_qseis.MAX_FREQUENCY_FRACTION)
 
 #: The shortest time from a trace's first sample to its first P arrival, in
-#: periods of ``max_frequency``: the band-limited response rings before
+#: periods of ``frequency_max``: the band-limited response rings before
 #: the arrival, and the traces lose what rings more than a sample before
 #: their first sample. A step loses at most 1 % of itself from one period
 #: on (0.1 % from one and a half); whole-space traces lost up to 1.8 % of
 #: their peak at one period.
 MIN_LEAD_PERIODS = float(_qseis.MIN_LEAD_PERIODS)
 
-#: The default lead, in periods of the lowest ``max_frequency`` of a store:
+#: The default lead, in periods of the lowest ``frequency_max`` of a store:
 #: a step then loses 0.01 % of itself, whole-space traces lost under 0.1 %
 #: of their peak, and an explosion's static displacement kilometres away,
 #: far below the peak, under 1 % of itself (7 % at two periods).

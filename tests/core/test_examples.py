@@ -48,7 +48,7 @@ def test_the_start_of_the_events():
     """Any kind of time; the events follow by the hour, the rest is the same."""
     given = examples.make_synthetic(n_events=2, n_stations=4)
     later = examples.make_synthetic(
-        n_events=2, n_stations=4, start=np.datetime64("2024-05-02T12:00:00")
+        n_events=2, n_stations=4, time_min=np.datetime64("2024-05-02T12:00:00")
     )
     for a, b in (
         (given.truth, later.truth),
@@ -56,10 +56,10 @@ def test_the_start_of_the_events():
         (given.catalog.origins, later.catalog.origins),
     ):
         assert (b["time"] - a["time"] == np.timedelta64(1, "D")).all()
-    with pytest.raises(ValueError, match="start: must be a time"):
-        examples.make_synthetic(start=None)
+    with pytest.raises(ValueError, match="time_min: must be a time"):
+        examples.make_synthetic(time_min=None)
     with pytest.raises(ValueError, match="times: must lie between 1677"):
-        examples.make_synthetic(start="2500-01-01")
+        examples.make_synthetic(time_min="2500-01-01")
     with pytest.raises(ValueError, match="n_events: must be at least 1, got 0"):
         examples.make_synthetic(n_events=0)
 
@@ -132,7 +132,7 @@ def test_the_model_keeps_what_it_holds():
     model = layered_model(
         [0.0, 4000.0], [5000.0, 6000.0], [2900.0, 3500.0], density=[2600.0, 2700.0]
     )
-    got = examples.make_synthetic(model=model.assign(rock="granite"))
+    got = examples.make_synthetic(velocity_model=model.assign(rock="granite"))
     pd.testing.assert_frame_equal(got.model, model)
 
 
@@ -192,12 +192,12 @@ def test_dvv_correlations_are_a_day_apart():
         lag = patch.get_array("lag_time") / np.timedelta64(1, "s")
         np.testing.assert_allclose(lag, np.arange(-200, 201) * 0.05, atol=1e-9)
         start = np.datetime64("2020-01-01") + np.timedelta64(day, "D")
-        assert patch.get_array("starttime").item() == start.astype("M8[ns]").item()
+        assert patch.get_array("time_min").item() == start.astype("M8[ns]").item()
         assert patch.get_array("seed_id").tolist() == ["XX.DVV..HHZ"]
 
 
 def test_a_swarm_is_in_its_records():
-    ex = examples.make_swarm(3, 5, 2, duration=1200.0, noise=1e-9, seed=4)
+    ex = examples.make_swarm(3, 5, 2, duration=1200.0, noise_level=1e-9, seed=4)
     truth = ex.truth
     assert len(truth) == 8 and truth["known"].sum() == 3
     assert truth["time"].is_monotonic_increasing
@@ -221,5 +221,5 @@ def test_a_swarm_is_in_its_records():
         else:
             assert n[near].max() > 100e-9
     # Of a seed the same.
-    again = examples.make_swarm(3, 5, 2, duration=1200.0, noise=1e-9, seed=4)
+    again = examples.make_swarm(3, 5, 2, duration=1200.0, noise_level=1e-9, seed=4)
     np.testing.assert_array_equal(again.waveforms[1].data, ex.waveforms[1].data)

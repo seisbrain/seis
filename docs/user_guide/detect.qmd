@@ -8,7 +8,7 @@ Background, validation and licence: [About subspace detection](../about/detect.q
 
 ## Records and a catalog {#records}
 
-The example is a swarm of 48 earthquakes in four hours of records of 5 stations. Its catalog has the 8 largest, with P and S picks and magnitudes.
+The example is a swarm of 48 earthquakes in four hours of records of 5 stations. Its catalog has the 8 largest, with P and S picks and magnitudes. Detectors need no more than the picks, for which [a table](basics.qmd#events-and-picks) will do; new events need the origins of the known ones too.
 
 ```{python}
 from seis import examples
@@ -26,20 +26,18 @@ Filter the records to the band in which the events are above the noise, and use 
 ```{python}
 from seis import detect
 
-before = examples.make_swarm(n_events=1, n_hidden=0, seed=1).waveforms
-noise = before.chunk(time=None).pass_filter(time=(1.0, 10.0)).load()
-detectors = detect.make_detectors(ex.catalog, records, noise, pre=1.0, post=8.0)
-detectors.table[["station", "n_events", "n_dimensions", "energy_captured", "threshold"]]
+detectors = detect.make_detectors(ex.catalog, records, pre=1.0, post=8.0)
+print(detectors)
+detectors.table[["station", "n_events", "n_dimensions", "energy_captured"]].head()
 ```
 
-At each station each event is a detector, a matched filter. Its threshold is the likeness from which on it detects. [Groups of events](#groups) can share a detector.
+At each station each event is a detector, a matched filter. [Groups of events](#groups) can share a detector.
 
 | Choice | Default | Option |
 |---|---|---|
 | Window | none: from a second before the pick to the end of what is above the noise, so that it has both P and S | `pre`, `post` |
 | Picks to cut at | P | `phase` |
 | Events that share a detector | none | `min_cc`, and for these `max_lag` and `energy` |
-| False alarms by noise | one a day at each station, of all its detectors together. 100 is good where three stations must agree | `false_alarm_rate` |
 
 : Options of `make_detectors` {tbl-colwidths="[26,54,20]"}
 
@@ -47,19 +45,26 @@ A longer window gives lower thresholds as long as it holds signal; after that it
 
 ### Noise and false alarms {#thresholds}
 
-The threshold of a detector follows from the noise that you give and from how many false alarms you accept. The events that the detectors of an instrument are made of are left out of its noise; other known earthquakes are not, and the records should be mostly noise. A few unknown earthquakes in a day do no harm, and then the records to scan are good enough. For a swarm give records from before it, as here four hours with one earthquake: with the swarm itself the thresholds come out higher, and 2 of the 34 new events below are missed. Give a day or more if you have it, as four hours say less of what happens once a day. A detector needs 17 minutes. If only some have them, the others get the threshold of theory, and a warning says so.
+```{python}
+before = examples.make_swarm(n_events=1, n_hidden=0, seed=1).waveforms
+noise = before.chunk(time=None).pass_filter(time=(1.0, 10.0)).load()
+detectors = detect.set_thresholds(detectors, noise)
+detectors.table[["station", "threshold"]].head()
+```
+
+The threshold of a detector is the likeness from which on it detects. It follows from the noise that you give and from how many false alarms you accept: `false_alarm_rate`, one a day at each station by default, of all its detectors together. The events that the detectors of an instrument are made of are left out of its noise; other known earthquakes are not, and the records should be mostly noise. A few unknown earthquakes in a day do no harm, and then the records to scan are good enough. For a swarm give records from before it, as here four hours with one earthquake: with the swarm itself the thresholds come out higher, and 2 of the 34 new events below are missed. Give a day or more if you have it, as four hours say less of what happens once a day. A detector needs 17 minutes. If only some have them, the others get the threshold of theory, and a warning says so.
 
 With `None` for the noise the thresholds are those of theory, which are safe for quiet stations and wrong for noisy ones ([how far off](../about/detect.qmd#false-alarms)). They are also the ones to take where the noise is less than one count, so that the records are mostly zeros.
 
-False alarms of several stations seldom agree on an origin time. Where an event needs three stations, ask for more of them and find smaller events: with 100 a day at each of 5 stations, chance makes an event of three detections about once in 250 days, if their noise is independent.
+False alarms of several stations seldom agree on an origin time. Where an event needs three stations, ask for more of them and find smaller events: with `false_alarm_rate=100` and 5 stations, chance makes an event of three detections about once in 250 days, if their noise is independent.
 
 ### Groups of events {#groups}
 
 With `min_cc=0.5` events that correlate that well with another one of a group are lined up, with a search of `max_lag` between two of them, and share a subspace detector: the few waveforms that make up a share `energy` (0.9) of the energy of its events.
 
 ```{python}
-groups = detect.make_detectors(ex.catalog, records, noise, pre=1.0, post=8.0, min_cc=0.5)
-groups.table[["station", "n_events", "n_dimensions", "energy_captured", "threshold"]]
+groups = detect.make_detectors(ex.catalog, records, pre=1.0, post=8.0, min_cc=0.5)
+groups.table[["station", "n_events", "n_dimensions", "energy_captured"]]
 ```
 
 There are fewer detectors to run, and they find about as much in a small swarm. In a sequence of many hundred events nearly all can end up in one group, whose detector needs many waveforms and so misses small events: in two days of aftershocks it found a third of the small events that single events found.
@@ -76,22 +81,22 @@ detections[
 
 `time` is that of the P wave, `statistic` the share of the energy of the window that the waveforms of the detector explain, and `false_alarm_rate` how often noise gives as much. `event_id` names the known event that a detection is most like, and `cc` is the correlation with it. An event within the window of a larger one is found only if it has a peak of its own: here one of magnitude 0.7, two seconds before one of 1.1, is missed.
 
-A detector needs all its channels: where one is missing it does not run, and a warning says for how long. To go on with the others, make detectors from records of these alone. Or take the missing samples as a number, with `fill_value=0.0`: the statistic is then that of the other channels, and noise passes the threshold more or less often than you asked for ([how much](../about/detect.qmd#missing-channels)). Make the detectors with noise in which the same channel is zero, and the thresholds are right again. The picks of new events are named after the channels of the detector, also after one that is missing.
+A detector needs all its channels: where one is missing it does not run, and a warning says for how long. To go on with the others, make detectors from records of these alone. Or take the missing samples as a number, with `fill_value=0.0`: the statistic is then that of the other channels, and noise passes the threshold more or less often than you asked for ([how much](../about/detect.qmd#missing-channels)). Set the thresholds with noise in which the same channel is zero, and they are right again.
 
 ## Join the stations into events {#events}
 
 ```{python}
-catalog = detect.associate(detections, detectors, min_stations=3)
-new = catalog.select(catalog.events.query("author == 'seis/detect'")["event_id"])
+catalog = detect.associate(detections, ex.catalog, min_stations=3)
+new = catalog.select(catalog.events.query("is_new")["event_id"])
 print(len(ex.catalog.events), "known events and", len(new.events), "new ones")
 new.origins[["event_id", "time", "time_uncertainty", "associated_station_count"]].tail(3)
 ```
 
-Two stations are the default. With `min_stations=1` a detection at one station is enough for an event. Detections within `max_time_difference` (1 s) of a known event are that event. The time of an event of one station has no uncertainty.
+Two stations are the default. With `min_stations=1` a detection at one station is enough for an event: the records of a single station need that. Detections within `max_time_difference` (1 s) of a known event are that event. The time of an event of one station has no uncertainty.
 
-The catalog has the known events, unchanged, and behind them the new ones, whose author is `seis/detect`. Only the events that `make_detectors` was given count as known: others of your catalog come back as new ones. If you scan several days one after the other, join their detections with `pd.concat` and call `associate` once.
+The known events come first, with `is_new` reset to False, then the new ones, for which it is True. All events of the catalog that you give are known. It can be the one that the detectors were made of, the same events located since, or a larger catalog that has them. If you scan several days one after the other, join their detections with `pd.concat` and call `associate` once. Read those that you saved in a CSV file with `pd.read_csv(path, dtype=str, na_filter=False)`, or a station `000` comes back as 0.
 
-A new event starts at the place of the known one that it is most like, with P and S picks and a magnitude, each with its uncertainty (a pick's comes from the picks of the known events, so it is missing where they state none; a magnitude's is too large if the known events are at several places). The magnitude comes from the size of the waves, one unit for a factor of ten: that suits local magnitudes, not Mw. The known events need theirs for that, so measure them first ([`local_magnitudes`](source.qmd)). The result is event tables; `seis.core.to_catalog(catalog)` makes an ObsPy catalog of them.
+A new event starts at the place of the known one that it is most like. It has P and S picks, on the channels of those of the known event, and a magnitude, each with its uncertainty (a pick's comes from that of the known event, so it is missing where that states none; a magnitude's is too large if the known events are at several places). The magnitude comes from the size of the waves, one unit for a factor of ten: that suits local magnitudes, not Mw. The known events need theirs for that, so measure them first ([`local_magnitudes`](source.qmd)). The result is a catalog of the kind that you give; in one of ObsPy, `is_new` is 1 in the `extra` of the new events.
 
 ```{python}
 #| code-fold: true
@@ -106,7 +111,7 @@ fig, ax = plt.subplots(figsize=(7, 3.2), layout="constrained")
 ax.scatter(truth["time"], truth["magnitude"], s=60, facecolor="none", edgecolor="0.6", label="true")
 ax.scatter(truth["time"][known], truth["magnitude"][known], s=18, color="k", label="in the catalog")
 ax.errorbar(
-    new.origins["time"], size["mag"], size["mag_uncertainty"], fmt="o", ms=4,
+    new.origins["time"], size["magnitude"], size["magnitude_uncertainty"], fmt="o", ms=4,
     color="#b4441f", label="found",
 )
 ax.set(xlabel="Time", ylabel="Magnitude")
@@ -120,8 +125,8 @@ To see how many of the events are false, scan records without the swarm, join th
 
 ```{python}
 others = detect.scan(noise, detectors)
-false = detect.associate(others, detectors, min_stations=3)
-print(len(others), "detections and", len(false.events) - len(ex.catalog.events), "event")
+false = detect.associate(others, ex.catalog, min_stations=3)
+print(len(others), "detections and", false.events["is_new"].sum(), "event")
 others[["station", "time", "statistic", "threshold", "false_alarm_rate", "cc", "magnitude"]]
 ```
 
@@ -139,8 +144,8 @@ print(unlike.sum(), "to look at")
 ```{python}
 own = pd.to_timedelta(60 * detections["station"].rank(method="dense"), "s")
 moved = detections.assign(time=detections["time"] + own)
-chance = detect.associate(moved, detectors, min_stations=3)
-print(len(chance.events) - len(ex.catalog.events), "events by chance")
+chance = detect.associate(moved, ex.catalog, min_stations=3)
+print(chance.events["is_new"].sum(), "events by chance")
 ```
 
 None here. In the hours after an earthquake of magnitude 5 there can be one in three with three stations: then ask for more stations, or for origin times that agree better: with `max_time_difference=0.5` in place of 1 s, 20 events by chance were left of 151 in two days of aftershocks, and 2,118 events of 2,430.
@@ -195,12 +200,13 @@ import seis
 
 year = seis.spool("archive/").chunk(time=86400, overlap=600, keep_partial=True)
 year = year.remove_response(inventory, taper_fraction=0.005).pass_filter(time=(1.0, 10.0))
-detectors = detect.make_detectors(catalog, year, year, pre=1.0, post=8.0)
+detectors = detect.make_detectors(catalog, year, pre=1.0, post=8.0)
+detectors = detect.set_thresholds(detectors, year)
 detections = detect.scan(year, detectors)
 ```
 
 - **The ends of the days.** Of two days that overlap the first counts up to the middle of what they share, so an earthquake there is one detection. Half the overlap must cover what is spoilt at the ends. `remove_response` tapers 2.5 % of a record at each end, 36 minutes of a day, in which magnitudes come out too small: by 0.6 six minutes before the end. With `taper_fraction=0.005` it is 3.6 minutes. Without that step an overlap of 60 s does.
 - **Another sampling rate** at an instrument is an error. Take all to one rate before the other steps, with `decimate(time=2)` for a whole factor, else with `resample(time=(40.0, "Hz"))`, which needs three times the memory for a day with one sample too many, as archives give it.
 - **A new sensor or recorder** with the same channel codes: magnitudes need the same units, so take out the responses, and [cut the records at the change](waveform.qmd#join-records-that-follow-one-another).
-- **Other channel codes** are another instrument, with detectors of its own. Give `make_detectors` the records of both and a catalog with events of both periods: `scan` and `associate` then take the two together. The results of two calls of `make_detectors` cannot be joined. Without a pick on the new instrument it has no detectors, and `scan` passes over its records: pick some events there first.
+- **Other channel codes** are another instrument, with detectors of its own. Give `make_detectors` the records of both and a catalog with events of both periods: `scan` and `associate` then take the two together. Or make detectors for each, join their detections with `pd.concat`, and give `associate` that catalog. Without a pick on the new instrument it has no detectors, and `scan` passes over its records: pick some events there first.
 - **The noise** can be the archive itself. Of more than a day, 144 pieces of ten minutes count, drawn from all of it.

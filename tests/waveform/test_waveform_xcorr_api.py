@@ -167,7 +167,9 @@ def test_synthetic_catalog_with_noise_and_filters():
 def test_p_windows_that_reach_s():
     """Stations over a shallow swarm, whose S waves are on the vertical component
     too: a window with both in it measures neither of them."""
-    swarm = dict(station_radius=4000.0, event_radius=500.0, depth_range=(3e3, 4e3))
+    swarm = dict(
+        station_radius=4000.0, event_radius=500.0, depth_min=3e3, depth_max=4e3
+    )
     catalog = make_example(n_events=4, n_stations=4, **swarm).catalog
     truth = catalog_differential_times(catalog)
     t = np.arange(400) / RATE - 1.0  # (s after P)

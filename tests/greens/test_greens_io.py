@@ -141,8 +141,11 @@ def test_not_a_store(tmp_path):
     (tmp_path / "empty").mkdir()
     with pytest.raises(ValueError, match="not a zarr store"):
         sio.read_greens(tmp_path / "empty")
-    zarr.open_group(str(tmp_path / "other.zarr"), mode="w")
-    with pytest.raises(ValueError, match="conventions"):
+    other = zarr.open_group(str(tmp_path / "other.zarr"), mode="w")
+    with pytest.raises(ValueError, match="not a Green's-function store"):
+        sio.read_greens(tmp_path / "other.zarr")
+    other.attrs["conventions"] = "seis-greens-1"
+    with pytest.raises(ValueError, match=r"of another version .*: compute it again"):
         sio.read_greens(tmp_path / "other.zarr")
     with pytest.raises(TypeError, match="Store"):
         sio.write_greens(1, tmp_path / "x.zarr")
@@ -170,8 +173,8 @@ def test_lazy_select_and_seismograms_timing(tmp_path):
     distances = np.linspace(1000.0, 100900.0, 1000)
     parts = [
         greens.wholespace.compute(
-            vp=6000.0,
-            vs=3464.0,
+            velocity_p=6000.0,
+            velocity_s=3464.0,
             density=2700.0,
             source_depths=depths[i : i + 10],
             distances=distances,

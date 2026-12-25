@@ -31,7 +31,7 @@ def locate(
     delays: Sequence[tuple[str, str, float]] | pd.DataFrame | None = None,
     grid_spacing: float | None = None,
     margin: float = 30000.0,
-    max_depth: float | None = None,
+    depth_max: float | None = None,
     pick_uncertainty: float = 0.05,
     model_uncertainty: Sequence[float] = (0.02, 0.05, 2.0),
     min_picks: int = 4,

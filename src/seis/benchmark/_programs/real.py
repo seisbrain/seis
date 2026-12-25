@@ -48,7 +48,7 @@ def missing() -> str | None:
 
 def _dataset(size):
     model = velocity.layered_model([0.0], [VP], [VS])
-    return make_synthetic(n_events=size, model=model, pick_noise=0.01, seed=3)
+    return make_synthetic(n_events=size, velocity_model=model, pick_noise=0.01, seed=3)
 
 
 def setup(case, size):
@@ -97,7 +97,7 @@ def run_seis(case, inputs, threads):
         (VP, VS),
         search_radius=RADIUS * M_PER_DEGREE,
         horizontal_spacing=SPACING * M_PER_DEGREE,
-        max_depth=DEPTH * 1000.0,
+        depth_max=DEPTH * 1000.0,
         depth_spacing=DEPTH_SPACING * 1000.0,
         max_station_distance=CUTOFF * M_PER_DEGREE,
         settings={"nxd": NXD},

@@ -74,7 +74,7 @@ def same(a, b):
         traces = (x.traces.drop(columns="patch") for x in (a, b))
         pd.testing.assert_frame_equal(*traces, check_exact=True)
         assert a.pairs == b.pairs and a.pairs.attrs == b.pairs.attrs
-        np.testing.assert_array_equal(a.linkage, b.linkage)
+        np.testing.assert_array_equal(a.tree, b.tree)
     else:
         assert len(a) == len(b) > 0
         for x, y in zip(a, b, strict=True):
@@ -145,7 +145,7 @@ def test_cluster_parts_of_a_trace_with_a_gap():
     clusters = wf.cluster(st, max_lag=0.2)
     traces, pairs = clusters.traces, clusters.pairs
     assert traces.seed_id.tolist() == ["XX.S0..HHZ", "XX.S1..HHZ", "XX.S1..HHZ"]
-    assert traces.starttime[2] - traces.starttime[0] == np.timedelta64(6010, "ms")
+    assert traces.time_min[2] - traces.time_min[0] == np.timedelta64(6010, "ms")
     assert np.isfinite(pairs.data[0, 1])
     assert traces.patch.tolist() == [0, 1, 2]
 

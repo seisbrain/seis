@@ -384,7 +384,7 @@ def _check_density(density: np.ndarray, name: str = "density") -> None:
 
 def check_layered_model(model) -> pd.DataFrame:
     """
-    A 1D model, checked: a table with the columns ``depth`` (or ``top``),
+    A 1D model, checked: a table with the columns ``depth``,
     ``vp`` and ``vs``, optionally ``density``, ``qp`` and ``qs``, at least one
     layer, finite values (``qp`` and ``qs`` may be ``inf``), strictly increasing
     depths, positive properties, ``vs`` below ``vp``, and somewhere a ``vp`` of
@@ -397,11 +397,11 @@ def check_layered_model(model) -> pd.DataFrame:
     name). ``TypeError`` for anything but a table, ``ValueError`` for another
     fault.
     """
-    model = _with_depth(_layers(model))
+    model = _layers(model)
     names = [c for c in (*_LAYER_COLUMNS, *_OPTIONAL_LAYER_COLUMNS) if c in model]
     if not set(_LAYER_COLUMNS) <= set(names):
         raise ValueError(
-            "a 1D velocity model has the columns depth (or top), vp and vs, and may "
+            "a 1D velocity model has the columns depth, vp and vs, and may "
             f"have density, qp and qs; this table has {list(model.columns)}"
         )
     if not len(model):
@@ -457,18 +457,18 @@ def check_velocity_model(model, *, cubic: bool = False) -> pd.DataFrame | Spool:
     )
 
 
-def _velocities(model: pd.DataFrame, wave: str) -> np.ndarray:
-    """The ``vp`` or ``vs`` values of ``wave`` (``"P"`` or ``"S"``,
+def _velocities(model: pd.DataFrame, phase: str) -> np.ndarray:
+    """The ``vp`` or ``vs`` values of ``phase`` (``"P"`` or ``"S"``,
     case-insensitive; anything else raises ``ValueError``)."""
-    name = {"P": "vp", "S": "vs"}.get(wave.upper() if isinstance(wave, str) else "")
+    name = {"P": "vp", "S": "vs"}.get(phase.upper() if isinstance(phase, str) else "")
     if name is None:
-        raise ValueError(f"wave: must be 'P' or 'S' (case-insensitive), got {wave!r}")
+        raise ValueError(f"phase: must be 'P' or 'S' (case-insensitive), got {phase!r}")
     return model[name].to_numpy()
 
 
-def _velocity_at(model: pd.DataFrame, depth, wave: str) -> np.ndarray:
+def _velocity_at(model: pd.DataFrame, depth, phase: str) -> np.ndarray:
     """`velocity_at()` of a checked model."""
-    vel = _velocities(model, wave)
+    vel = _velocities(model, phase)
     idx = np.searchsorted(
         model["depth"].to_numpy(), np.asarray(depth, dtype=float), side="right"
     )
@@ -476,18 +476,18 @@ def _velocity_at(model: pd.DataFrame, depth, wave: str) -> np.ndarray:
 
 
 def layer_nodes(
-    model: pd.DataFrame, bottom: float, wave: str = "P"
+    model: pd.DataFrame, bottom: float, phase: str = "P"
 ) -> tuple[np.ndarray, np.ndarray]:
     """The layers of a 1D model as the depths (m) and velocities (m/s) of a
     profile that is linear between points, for programs that interpolate: an
     interface is two points at one depth, and the half-space extends to
     ``bottom`` (m, below its top)."""
-    return _nodes(check_layered_model(model), bottom, wave)
+    return _nodes(check_layered_model(model), bottom, phase)
 
 
-def _nodes(model: pd.DataFrame, bottom: float, wave: str):
+def _nodes(model: pd.DataFrame, bottom: float, phase: str):
     """`layer_nodes()` of a checked model, or of one in other units."""
-    vel = _velocities(model, wave)
+    vel = _velocities(model, phase)
     top = model["depth"].to_numpy()
     if bottom <= top[-1]:
         raise ValueError("bottom: must be below the top of the half-space")
@@ -510,26 +510,26 @@ def model_from(model: pd.DataFrame, top: float) -> pd.DataFrame:
     return layers.assign(depth=np.r_[top, tops[first + 1 :]])
 
 
-def velocity_at(model: pd.DataFrame, depth, wave: str = "P") -> np.ndarray:
-    """The velocity (m/s) of ``wave`` (``"P"`` or ``"S"``) of a 1D model at a
+def velocity_at(model: pd.DataFrame, depth, phase: str = "P") -> np.ndarray:
+    """The velocity (m/s) of ``phase`` (``"P"`` or ``"S"``) of a 1D model at a
     depth (m) or an array of them: that of the layer whose top is the deepest
     above or at it, and above the model that of the first layer."""
-    return _velocity_at(check_layered_model(model), depth, wave)
+    return _velocity_at(check_layered_model(model), depth, phase)
 
 
 def layered_to_grid(
-    model: pd.DataFrame, x, y, depth, projection, *, spacing=None
+    velocity_model: pd.DataFrame, x, y, depth, projection, *, grid_spacing=None
 ) -> Spool:
     """
     A 1D model sampled onto a 3D model grid (`velocity_grid()`).
 
     Each node holds the velocity at the centre of its cell
-    (``depth + spacing / 2``), so the grid is the one NonLinLoc's Vel2Grid
+    (``depth + grid_spacing / 2``), so the grid is the one NonLinLoc's Vel2Grid
     makes of this model.
 
     Parameters
     ----------
-    model : pandas.DataFrame
+    velocity_model : pandas.DataFrame
         A 1D velocity model.
     x : array_like
         Evenly spaced x node coordinates in m.
@@ -539,7 +539,7 @@ def layered_to_grid(
         Evenly spaced depth node coordinates in m.
     projection : seis.core.proj.Projection or str
         The frame of x and y: a `~~seis.core.proj.Projection` or its text.
-    spacing : float or sequence of float, optional
+    grid_spacing : float or sequence of float, optional
         Node spacing in m, one value or three (x, y, depth); needed only for
         an axis of one node.
 
@@ -556,16 +556,18 @@ def layered_to_grid(
         node has no spacing, the projection is missing, or the model is not
         valid.
     """
-    model = check_layered_model(model)
-    origin, spacing, shape = _axes(x, y, depth, spacing)
+    model = check_layered_model(velocity_model)
+    origin, spacing, shape = _axes(x, y, depth, grid_spacing)
     dz = spacing[2]
     steps = np.full(shape[2], dz)
     steps[0] = origin[2] + dz / 2
     # accumulated as Vel2Grid steps its depth, so the values match it bit for bit
     centres = np.add.accumulate(steps)
     vp, vs = (
-        np.ascontiguousarray(np.broadcast_to(_velocity_at(model, centres, wave), shape))
-        for wave in ("P", "S")
+        np.ascontiguousarray(
+            np.broadcast_to(_velocity_at(model, centres, phase), shape)
+        )
+        for phase in ("P", "S")
     )
     return _model(vp, vs, origin, spacing, projection)
 
@@ -576,7 +578,7 @@ def _axis(name: str, values, spacing: float | None) -> tuple[float, float, int]:
         raise ValueError(f"{name}: must be 1-D finite node coordinates (m)")
     if spacing is None:
         if len(c) < 2:
-            raise ValueError(f"{name} has one node; give its spacing")
+            raise ValueError(f"{name}: has one node; give grid_spacing")
         spacing = (c[-1] - c[0]) / (len(c) - 1)
     if not spacing > 0:
         raise ValueError(f"{name}: must increase")
@@ -589,7 +591,7 @@ def _axes(x, y, depth, spacing):
     if spacing is None or np.ndim(spacing) == 0:
         spacing = (spacing,) * 3
     if len(spacing) != 3:
-        raise ValueError("spacing: must be one value or three (x, y, depth)")
+        raise ValueError("grid_spacing: must be one value or three (x, y, depth)")
     axes = [
         _axis(n, v, None if s is None else float(s))
         for n, v, s in zip(("x", "y", "depth"), (x, y, depth), spacing, strict=True)
@@ -608,7 +610,7 @@ def _model(vp, vs, origin, spacing, projection) -> Spool:
         make_grid(
             values,
             origin=origin,
-            spacing=spacing,
+            grid_spacing=spacing,
             grid_type="VELOCITY_METERS",
             projection=projection,
             quantity=quantity,
@@ -619,7 +621,7 @@ def _model(vp, vs, origin, spacing, projection) -> Spool:
     return check_velocity_grid(Spool(grids))
 
 
-def velocity_grid(vp, vs=None, *, x, y, depth, projection, spacing=None) -> Spool:
+def velocity_grid(vp, vs=None, *, x, y, depth, projection, grid_spacing=None) -> Spool:
     """
     A 3D velocity model on evenly spaced nodes.
 
@@ -647,7 +649,7 @@ def velocity_grid(vp, vs=None, *, x, y, depth, projection, spacing=None) -> Spoo
         Evenly spaced depth node coordinates in m below sea level.
     projection : seis.core.proj.Projection or str
         The frame of x and y: a `~~seis.core.proj.Projection` or its text.
-    spacing : float or sequence of float, optional
+    grid_spacing : float or sequence of float, optional
         Node spacing in m, one value or three (x, y, depth); needed only for
         an axis of one node.
 
@@ -665,7 +667,7 @@ def velocity_grid(vp, vs=None, *, x, y, depth, projection, spacing=None) -> Spoo
         Vp/Vs ratio is not finite and above 1, the projection is missing, or
         the model is not valid.
     """
-    origin, spacing, shape = _axes(x, y, depth, spacing)
+    origin, spacing, shape = _axes(x, y, depth, grid_spacing)
     vp = np.asarray(vp)
     if vs is not None and np.ndim(vs) == 0:
         ratio = float(vs)
@@ -762,18 +764,9 @@ def _checked_layers(velocity_model) -> pd.DataFrame:
     return model
 
 
-def _with_depth(layers: pd.DataFrame) -> pd.DataFrame:
-    """A table with a row per layer, their tops as ``depth``: it may call them
-    ``top``, as the tables of `seis.greens` do."""
-    if "top" in layers.columns and "depth" in layers.columns:
-        raise ValueError("the tops of the layers are depth or top, not both")
-    return layers.rename(columns={"top": "depth"})
-
-
 def _with_vs(layers: pd.DataFrame, vp_vs_ratio: float | None) -> pd.DataFrame:
     """A table of layers with its S velocities: ``vp`` over ``vp_vs_ratio`` where
     it has no ``vs``; ``ValueError`` for neither and for both."""
-    layers = _with_depth(layers)
     require_columns(layers, ("depth", "vp"), "velocity_model")
     if "vs" in layers:
         if vp_vs_ratio is not None:
@@ -789,14 +782,9 @@ def _with_vs(layers: pd.DataFrame, vp_vs_ratio: float | None) -> pd.DataFrame:
 
 def _layer_table(velocity_model, columns, *, program: str) -> pd.DataFrame:
     """The ``columns`` (float64) of a layered model, a table or a file of
-    one, for a program that needs more than ``vp`` and ``vs``. The tops of
-    the layers are ``depth`` or ``top``, and named as in ``columns`` in the
-    result. The program checks the values, but for their units."""
-    model = _with_depth(
-        _layers(_read_1d(velocity_model, program, "give a layered model"))
-    )
-    if "top" in columns:
-        model = model.rename(columns={"depth": "top"})
+    one, for a program that needs more than ``vp`` and ``vs``. The program
+    checks the values, but for their units."""
+    model = _layers(_read_1d(velocity_model, program, "give a layered model"))
     missing = [c for c in columns if c not in model.columns]
     if missing:
         raise ValueError(

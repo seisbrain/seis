@@ -94,8 +94,8 @@ def classify(model, waveforms, options: dict, kind: str) -> dict:
         "codes": codes,
         "phase_hint": [phase or "" for phase in each("phase")],
         "time": np.where(np.isnat(peak), start, peak),
-        "start_time": start,
-        "end_time": to_datetime64(each("end_time")),
+        "time_min": start,
+        "time_max": to_datetime64(each("end_time")),
         "probability": each("peak_value"),
         "polarity": [_POLARITY.get(p) for p in each("polarity")],
     }

@@ -32,7 +32,7 @@ def _quiet():
 def test_an_s_impulse_on_a_sample_edge_keeps_its_area():
     # ts = 2.1 s falls on an interval edge at 50 Hz: the TSS impulse is
     # split between two samples, not lost (nor doubled).
-    medium = {"vp": 6000.0, "vs": 3000.0, "density": 2700.0}
+    medium = {"velocity_p": 6000.0, "velocity_s": 3000.0, "density": 2700.0}
     tie = greens.wholespace.compute(
         **medium,
         source_depths=[0.0],
@@ -56,8 +56,8 @@ def test_an_s_impulse_on_a_sample_edge_keeps_its_area():
 
 def test_traces_at_different_rates_align_on_the_p_time():
     store = greens.wholespace.compute(
-        vp=6000.0,
-        vs=3000.0,
+        velocity_p=6000.0,
+        velocity_s=3000.0,
         density=2700.0,
         source_depths=[0.0],
         distances=[5999.0, 6001.0],
@@ -102,7 +102,7 @@ def test_stores_cannot_be_changed_through_their_parts():
         dt=0.1,
         t0=t0,
         static=np.zeros((1, 1, 2, 2)),
-        max_frequency=1.0,
+        frequency_max=1.0,
         lead=0.0,
     )
     store = greens.Store([block], engine="x")
@@ -118,7 +118,7 @@ def test_stores_cannot_be_changed_through_their_parts():
 
 
 def test_store_ids_see_the_whole_grid():
-    medium = {"vp": 6000.0, "vs": 3000.0, "density": 2700.0}
+    medium = {"velocity_p": 6000.0, "velocity_s": 3000.0, "density": 2700.0}
     a = greens.wholespace.compute(
         **medium,
         source_depths=[100.0, 200.0, 500.0],
@@ -282,8 +282,8 @@ def test_origin_clock_does_not_change_the_output():
 
 def test_upsampled_traces_reach_their_static_values():
     store = greens.wholespace.compute(
-        vp=6000.0,
-        vs=3000.0,
+        velocity_p=6000.0,
+        velocity_s=3000.0,
         density=2700.0,
         source_depths=[0.0],
         distances=[6000.0],
@@ -326,7 +326,7 @@ def test_a_moment_tensor_between_depths_in_different_layers():
     side of it warns; with one more depth 1 mm above it they are right."""
     model = pd.DataFrame(
         {
-            "top": [0.0, 2000.0],
+            "depth": [0.0, 2000.0],
             "vp": [4500.0, 6000.0],
             "vs": [2600.0, 3460.0],
             "density": [2400.0, 2700.0],
@@ -365,14 +365,14 @@ def test_a_moment_tensor_between_depths_in_different_layers():
 def test_which_depths_in_different_layers_warn():
     def store(ratio, vp=6000.0, **kwargs):
         """One of a whole space that says it has a layer from 3500 m."""
-        layers = {"top": [0.0, 3500.0], "vs": [3464.0] * 2, "vp": [6000.0, vp]}
+        layers = {"depth": [0.0, 3500.0], "vs": [3464.0] * 2, "vp": [6000.0, vp]}
         layers |= {
             "density": [2700.0, 2700.0 * ratio],
             "qp": [9e9] * 2,
             "qs": [9e9] * 2,
         }
         blocks = list(small_store(distances=[0.0, 50.0], **kwargs))
-        return greens.Store(blocks, model=pd.DataFrame(layers), engine="x")
+        return greens.Store(blocks, velocity_model=pd.DataFrame(layers), engine="x")
 
     def warned(store, depth, **settings):
         src = greens.source(0.0, 0.0, depth, 0.0, moment_tensor=M_ISO)
@@ -411,7 +411,7 @@ def test_sources_too_far_apart_for_one_record():
 
 def test_a_store_without_the_band_used_is_refused():
     store = small_store()
-    highest = float(store.index["max_frequency"].min())
+    highest = float(store.index["frequency_max"].min())
     at = dict(source_depth=3000.0, receiver_depth=0.0, distance=1000.0, azimuth=0.0)
     with pytest.raises(ValueError, match=f"one holds up to {highest:g} Hz"):
         basis_arrays(store, **at, highest=1.1 * highest)

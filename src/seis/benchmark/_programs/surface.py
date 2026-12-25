@@ -42,7 +42,7 @@ def setup(case, size):
     top = 1000.0 * np.linspace(0.0, 60.0, size)
     vs = 2500.0 + 2000.0 * (top / top[-1]) ** 0.5
     return pd.DataFrame(
-        {"top": top, "vp": 1.75 * vs, "vs": vs, "density": 1700.0 + 0.35 * vs}
+        {"depth": top, "vp": 1.75 * vs, "vs": vs, "density": 1700.0 + 0.35 * vs}
     )
 
 

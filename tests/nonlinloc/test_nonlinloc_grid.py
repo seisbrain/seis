@@ -176,7 +176,8 @@ def test_null_angles_are_nan():
         [sy, sy, sy],
         [5000.0, 5000.0, 5000.0],
     )
-    assert np.isfinite(out["time"][0]) and np.isnan(out["time"][1])
+    time = out["travel_time"]
+    assert np.isfinite(time[0]) and np.isnan(time[1])
     assert (
         np.isnan(out["takeoff_angle"][:2]).all()
         and np.isnan(out["ray_azimuth"][:2]).all()
@@ -190,7 +191,7 @@ def _velocity(scale: float = 1.0, shape=(4, 5, 6)) -> Patch:
     return G.make_grid(
         ((i + 2 * j + 3 * k) * scale + 1).astype(np.float32),
         origin=(-1.0, 2.0, 0.5),
-        spacing=(0.5, 1.0, 0.25),
+        grid_spacing=(0.5, 1.0, 0.25),
         grid_type="VELOCITY_METERS",
         projection=PROJECTION,
     )

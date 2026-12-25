@@ -80,10 +80,15 @@ def segments(n, sampling_rate, start_lag, lag_window, side) -> np.ndarray:
     return np.array(rows, dtype=np.int64)
 
 
+#: What the driver, as the binding, calls two of seis's options.
+_BAND = {"frequency_min": "freqmin", "frequency_max": "freqmax"}
+
+
 def _params(
     method: str, n, sampling_rate, start_lag, params
 ) -> tuple[dict, np.ndarray]:
-    p: dict = {**DEFAULTS[method], **params}
+    given = {_BAND.get(name, name): value for name, value in params.items()}
+    p: dict = {**DEFAULTS[method], **given}
     lo, hi = (float(v) for v in p.pop("lag_window"))
     seg = segments(n, sampling_rate, start_lag, (lo, hi), p["side"])
     lag = start_lag + np.arange(n) / sampling_rate

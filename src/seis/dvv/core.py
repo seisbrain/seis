@@ -12,7 +12,8 @@ import pandas as pd
 from seis._seis import dvv as _dvv
 from seis.citations import cite
 from seis.core import _lanes, _warn
-from seis.core._params import Defaults, check_settings, takes_settings
+from seis.core._checks import in_order, not_negative
+from seis.core._params import Defaults, check_settings, compiled_names, takes_settings
 from seis.warnings import FitFailedWarning, RiskySettingWarning
 
 #: The parameters of the bindings that are options of the functions.
@@ -37,13 +38,20 @@ STATUS = MappingProxyType(dict(_dvv.STATUS))
 #: The status of a waveform whose samples aren't at the lags of the reference's.
 _MISMATCH = 6
 
-#: The columns of each method after ``seed_id``, ``starttime`` and ``patch``.
+#: The columns of each method after ``seed_id``, ``time_min`` and ``patch``.
 _COLUMNS = {
-    "stretching": ("dvv", "dvv_error", "cc", "status"),
-    "mwcs": ("dvv", "dvv_error", "intercept", "coherence", "n_windows", "status"),
-    "wcc": ("dvv", "dvv_error", "intercept", "cc", "n_windows", "status"),
-    "dtw": ("dvv", "dvv_error", "intercept", "distance", "status"),
+    "stretching": ("dvv", "dvv_uncertainty", "cc", "status"),
+    "mwcs": ("dvv", "dvv_uncertainty", "intercept", "coherence", "n_windows", "status"),
+    "wcc": ("dvv", "dvv_uncertainty", "intercept", "cc", "n_windows", "status"),
+    "dtw": ("dvv", "dvv_uncertainty", "intercept", "misfit", "status"),
 }
+
+#: The options of the binding that have other names here.
+_names = compiled_names(
+    freqmin="frequency_min",
+    freqmax="frequency_max",
+    lag_window=("lag_min", "lag_max"),
+)
 
 
 def _stations(lanes, lags: bool) -> list[tuple[str, ...]]:
@@ -74,11 +82,12 @@ def _check_pair(one, lanes, lags: bool) -> None:
 
 
 def _measure(
-    method, reference, current, zero_lag, settings, lag_window, **options
+    method, reference, current, window, zero_lag, settings, **options
 ) -> pd.DataFrame:
     """The table of ``method``, a function of the binding."""
     params = options | check_settings(settings, _OF_METHOD[method])
-    params["lag_window"] = tuple(float(lag) for lag in lag_window)
+    low, high = in_order("lag", *window)
+    params["lag_window"] = not_negative("lag_min", low), high
     _dvv.check_params(method, **params)
     one, lanes = (_lanes.lanes(given, lags=True) for given in (reference, current))
     if len(one) != 1:
@@ -135,15 +144,18 @@ def _measure(
             "of each within half a period",
         )
     # (a waveform is no measurement of itself, however well it fits)
-    out["dvv_error"] = np.where((data == trace).all(1), np.nan, out["dvv_error"])
+    error = out.pop("dvv_error")
+    out["dvv_uncertainty"] = np.where((data == trace).all(1), np.nan, error)
+    if method == "dtw":
+        out["misfit"] = out.pop("distance")
     start = lanes.start.view("datetime64[ns]")
     if lags:  # (the dates that were correlated)
-        dates = pd.to_datetime(pd.Series(lanes.coordinate("starttime")))
+        dates = pd.to_datetime(pd.Series(lanes.coordinate("time_min")))
         start = dates.to_numpy("M8[ns]")
     table = pd.DataFrame(
         {
             "seed_id": pd.array(lanes.ids, dtype="str"),
-            "starttime": start,
+            "time_min": start,
             "patch": lanes.patch,
         }
     )
@@ -165,14 +177,16 @@ def _measure(
 
 
 @cite("snieder2002", "lobkis2003", "sensschonfelder2006", "weaver2011")
+@_names
 @takes_settings(_OF_METHOD["stretching"])
 def stretching(
     reference,
     current,
     *,
-    lag_window: tuple[float, float],
-    freqmin: float,
-    freqmax: float,
+    lag_min: float,
+    lag_max: float,
+    frequency_min: float,
+    frequency_max: float,
     zero_lag: float | None = None,
     side: str = "both",
     max_dvv: float = 0.1,
@@ -183,22 +197,23 @@ def stretching(
     reference best.
 
     It does not filter: give waveforms that are in the band already, as
-    `seis.Patch.pass_filter()` makes them. ``freqmin`` and ``freqmax`` only say
-    which band that is, for ``dvv_error`` and for the steps of the search.
+    `seis.Patch.pass_filter()` makes them. ``frequency_min`` and ``frequency_max``
+    only say which band that is, for ``dvv_uncertainty`` and for the steps of the
+    search.
 
     Parameters
     ----------
     reference : Patch, Spool or anything `seis.spool()` reads
         The reference, one channel without gaps, such as the stack of all
         correlations or the coda of the first of several repeating earthquakes,
-        filtered to ``freqmin`` to ``freqmax``.
+        filtered to ``frequency_min`` to ``frequency_max``.
     current : Patch, Spool or anything `seis.spool()` reads
         The waveforms to compare with it, filtered likewise, as many samples at
         the same rate and lags, and of the same stations: others are an error.
-    lag_window : tuple of float
-        The smallest and the largest lag to use (s), such as ``(10.0, 60.0)``:
-        the coda after the direct waves and before the noise.
-    freqmin, freqmax : float
+    lag_min, lag_max : float
+        The smallest and the largest lag to use (s), such as 10 and 60: the coda
+        after the direct waves and before the noise.
+    frequency_min, frequency_max : float
         The band that the waveforms were filtered to (Hz). Nothing is filtered to it.
     zero_lag : float, optional
         For waveforms with dates, such as records of earthquakes: the time of
@@ -217,11 +232,12 @@ def stretching(
     Returns
     -------
     pandas.DataFrame
-        A row for each current waveform, in order: ``seed_id``, ``starttime``
+        A row for each current waveform, in order: ``seed_id``, ``time_min``
         (that of the records for correlations), ``patch`` (its place in
         ``current``), ``dvv`` (a fraction, positive for faster waves),
-        ``dvv_error`` (about one standard deviation, missing for the reference itself),
-        ``cc`` (the correlation with the reference at that change) and ``status``.
+        ``dvv_uncertainty`` (about one standard deviation, missing for the reference
+        itself), ``cc`` (the correlation with the reference at that change) and
+        ``status``.
         Where the status isn't 0 nothing was measured, for the reason in
         `STATUS`, and a warning counts such rows. A waveform of noise alone mostly
         has status 0 too, at a low ``cc``.
@@ -233,28 +249,38 @@ def stretching(
 
     reference, current = examples.make_dvv_pair(dvv=0.004)
     change = dvv.stretching(
-        reference, current, lag_window=(10.0, 60.0), freqmin=0.5, freqmax=2.0
+        reference,
+        current,
+        lag_min=10.0,
+        lag_max=60.0,
+        frequency_min=0.5,
+        frequency_max=2.0,
     )
     ```
 
     More in the [guide](../user-guide/dvv.qmd).
     """
-    options = dict(side=side, max_dvv=max_dvv, freqmin=freqmin, freqmax=freqmax)
+    window = lag_min, lag_max
+    options = dict(
+        side=side, max_dvv=max_dvv, freqmin=frequency_min, freqmax=frequency_max
+    )
     return _measure(
-        "stretching", reference, current, zero_lag, settings, lag_window, **options
+        "stretching", reference, current, window, zero_lag, settings, **options
     )
 
 
 @cite("snieder2002", "poupinet1984", "clarke2011", "lecocq2014")
+@_names
 @takes_settings(_OF_METHOD["mwcs"])
 def mwcs(
     reference,
     current,
     *,
-    lag_window: tuple[float, float],
+    lag_min: float,
+    lag_max: float,
     window_length: float,
-    freqmin: float,
-    freqmax: float,
+    frequency_min: float,
+    frequency_max: float,
     zero_lag: float | None = None,
     side: str = "both",
     max_dvv: float = 0.1,
@@ -268,11 +294,11 @@ def mwcs(
     ----------
     reference, current : Patch, Spool or anything `seis.spool()` reads
         The waveforms, as for `stretching()`.
-    lag_window : tuple of float
+    lag_min, lag_max : float
         The smallest and the largest lag to use (s).
     window_length : float
-        Length of a window (s): several periods of ``freqmin``.
-    freqmin, freqmax : float
+        Length of a window (s): several periods of ``frequency_min``.
+    frequency_min, frequency_max : float
         The band whose phases are used (Hz).
     zero_lag : float, optional
         For waveforms with dates (s), as for `stretching()`.
@@ -297,27 +323,30 @@ def mwcs(
 
     reference, current = examples.make_dvv_pair(dvv=0.004)
     change = dvv.mwcs(
-        reference, current, lag_window=(10.0, 60.0), window_length=10.0,
-        freqmin=0.5, freqmax=2.0,
+        reference, current, lag_min=10.0, lag_max=60.0, window_length=10.0,
+        frequency_min=0.5, frequency_max=2.0,
     )
     ```
 
     More in the [guide](../user-guide/dvv.qmd).
     """
-    options = dict(side=side, max_dvv=max_dvv, freqmin=freqmin, freqmax=freqmax)
-    options["window_length"] = window_length
-    return _measure(
-        "mwcs", reference, current, zero_lag, settings, lag_window, **options
+    window = lag_min, lag_max
+    options = dict(
+        side=side, max_dvv=max_dvv, freqmin=frequency_min, freqmax=frequency_max
     )
+    options["window_length"] = window_length
+    return _measure("mwcs", reference, current, window, zero_lag, settings, **options)
 
 
 @cite("snieder2002", "mikesell2015", "cespedes1995")
+@_names
 @takes_settings(_OF_METHOD["wcc"])
 def wcc(
     reference,
     current,
     *,
-    lag_window: tuple[float, float],
+    lag_min: float,
+    lag_max: float,
     window_length: float,
     max_dvv: float,
     zero_lag: float | None = None,
@@ -332,7 +361,7 @@ def wcc(
     ----------
     reference, current : Patch, Spool or anything `seis.spool()` reads
         The waveforms, as for `stretching()`.
-    lag_window : tuple of float
+    lag_min, lag_max : float
         The smallest and the largest lag to use (s).
     window_length : float
         Length of a window (s).
@@ -353,7 +382,7 @@ def wcc(
     pandas.DataFrame
         The table of `stretching()`, with ``intercept`` (s), a delay that all lags
         have in common, ``cc``, the mean of the windows used, and ``n_windows``,
-        their number. The scatter is up to twice ``dvv_error``.
+        their number. The scatter is up to twice ``dvv_uncertainty``.
 
     Examples
     --------
@@ -362,25 +391,27 @@ def wcc(
 
     reference, current = examples.make_dvv_pair(dvv=0.004)
     change = dvv.wcc(
-        reference, current, lag_window=(10.0, 60.0), window_length=10.0, max_dvv=0.006
+        reference, current, lag_min=10.0, lag_max=60.0, window_length=10.0,
+        max_dvv=0.006,
     )
     ```
 
     More in the [guide](../user-guide/dvv.qmd).
     """
+    window = lag_min, lag_max
     options = dict(side=side, max_dvv=max_dvv, window_length=window_length)
-    return _measure(
-        "wcc", reference, current, zero_lag, settings, lag_window, **options
-    )
+    return _measure("wcc", reference, current, window, zero_lag, settings, **options)
 
 
 @cite("snieder2002", "hale2013", "mikesell2015")
+@_names
 @takes_settings(_OF_METHOD["dtw"])
 def dtw(
     reference,
     current,
     *,
-    lag_window: tuple[float, float],
+    lag_min: float,
+    lag_max: float,
     zero_lag: float | None = None,
     side: str = "both",
     max_dvv: float = 0.1,
@@ -394,7 +425,7 @@ def dtw(
     ----------
     reference, current : Patch, Spool or anything `seis.spool()` reads
         The waveforms, as for `stretching()`.
-    lag_window : tuple of float
+    lag_min, lag_max : float
         The smallest and the largest lag to use (s).
     zero_lag : float, optional
         For waveforms with dates (s), as for `stretching()`.
@@ -411,10 +442,11 @@ def dtw(
     -------
     pandas.DataFrame
         The table of `stretching()`, with ``intercept`` (s), a shift that all lags
-        have in common, and ``distance``, the sum of the squared differences that
-        are left, in place of ``cc``. Shifts are whole samples, so ``dvv_error`` is
-        at least one sample over the lags compared, and often that in every row:
-        too much for clean waveforms, and too little for very noisy ones.
+        have in common, and ``misfit``, the sum of the squared differences that
+        are left, in place of ``cc``. Shifts are whole samples, so
+        ``dvv_uncertainty`` is at least one sample over the lags compared, and often
+        that in every row: too much for clean waveforms, and too little for very
+        noisy ones.
 
     Examples
     --------
@@ -422,12 +454,11 @@ def dtw(
     from seis import dvv, examples
 
     reference, current = examples.make_dvv_pair(dvv=0.004)
-    change = dvv.dtw(reference, current, lag_window=(10.0, 60.0), max_dvv=0.02)
+    change = dvv.dtw(reference, current, lag_min=10.0, lag_max=60.0, max_dvv=0.02)
     ```
 
     More in the [guide](../user-guide/dvv.qmd).
     """
+    window = lag_min, lag_max
     options = dict(side=side, max_dvv=max_dvv)
-    return _measure(
-        "dtw", reference, current, zero_lag, settings, lag_window, **options
-    )
+    return _measure("dtw", reference, current, window, zero_lag, settings, **options)

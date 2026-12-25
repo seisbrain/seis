@@ -546,9 +546,9 @@ def test_buried_and_moved_receivers_match_the_reference(one_event, ours):
         for net in one_event.inventory
         for i, sta in enumerate(net)
     ]
-    now = pd.DataFrame(rows).assign(start_date=pd.Timestamp("2000-01-01"))
+    now = pd.DataFrame(rows).assign(time_min=pd.Timestamp("2000-01-01"))
     before = now.assign(
-        latitude=now["latitude"] + 0.5, start_date=pd.NaT, end_date=now["start_date"]
+        latitude=now["latitude"] + 0.5, time_min=pd.NaT, time_max=now["time_min"]
     )
     stations = pd.concat([before, now], ignore_index=True)
     ours, theirs = located_both(
@@ -695,7 +695,7 @@ def write_files(folder, catalog, stations, model) -> None:
     io.write_stations(stations, folder / "my.sta")
     io.write_archive(catalog, stations, folder / "my.phs")
     for wave in "PS":
-        io.write_crh(model, folder / f"my_{wave}.crh", wave=wave)
+        io.write_crh(model, folder / f"my_{wave}.crh", phase=wave)
 
 
 @pytest.mark.parametrize("without", ["none", "stations", "picks", "delays"])

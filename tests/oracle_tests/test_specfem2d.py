@@ -37,9 +37,9 @@ LAYERED = velocity.layered_model(
 )
 
 
-def layered(max_frequency=10.0) -> sf2.Mesh:
-    section = sf2.section(LAYERED, x=(-500.0, 3500.0), max_depth=2000.0)
-    return sf2.mesh(section, max_frequency=max_frequency)
+def layered(frequency_max=10.0) -> sf2.Mesh:
+    section = sf2.section(LAYERED, x_min=-500.0, x_max=3500.0, depth_max=2000.0)
+    return sf2.mesh(section, frequency_max=frequency_max)
 
 
 def bent(mesh: sf2.Mesh, by: float) -> sf2.Mesh:
@@ -48,7 +48,7 @@ def bent(mesh: sf2.Mesh, by: float) -> sf2.Mesh:
     rng = np.random.default_rng(3)
     x[:-1, 1:-1] += by * rng.uniform(-1, 1, x[:-1, 1:-1].shape)
     depth[:-1] += by * rng.uniform(-1, 1, depth[:-1].shape)
-    return sf2.Mesh(x, depth, mesh.material, mesh.materials, mesh.max_frequency)
+    return sf2.Mesh(x, depth, mesh.material, mesh.materials, mesh.frequency_max)
 
 
 def compare(
@@ -168,8 +168,8 @@ def sea(**quality) -> sf2.Mesh:
             **quality,
         }
     )
-    section = sf2.section(model, x=(-500.0, 3500.0), max_depth=2000.0)
-    return sf2.mesh(section, max_frequency=10.0)
+    section = sf2.section(model, x_min=-500.0, x_max=3500.0, depth_max=2000.0)
+    return sf2.mesh(section, frequency_max=10.0)
 
 
 SHOT = {"x": 1111.0, "depth": 133.0, "explosion": 1.0}
@@ -193,7 +193,7 @@ def test_an_uneven_sea_floor():
     mesh = bent(sea(), 12.0)
     # (the surface of the water stays level)
     depth = np.vstack([0 * mesh.depth[:1], mesh.depth[1:]])
-    mesh = sf2.Mesh(mesh.x, depth, mesh.material, mesh.materials, mesh.max_frequency)
+    mesh = sf2.Mesh(mesh.x, depth, mesh.material, mesh.materials, mesh.frequency_max)
     sources = [SHOT, FORCE | {"depth": 633.0}]
     in_rock = pd.DataFrame(
         {"x": [700.0, 1510.0, 3333.0], "depth": [520.0, 990.0, 1900.0]}
@@ -218,8 +218,8 @@ def test_attenuation_in_rock(source):
 
 def test_the_original_has_no_attenuation_of_sh_waves():
     model = LAYERED.assign(qp=[80.0, 90.0, 100.0], qs=[30.0, 40.0, 50.0])
-    section = sf2.section(model, x=(-500.0, 3500.0), max_depth=2000.0)
-    mesh = sf2.mesh(section, max_frequency=10.0)
+    section = sf2.section(model, x_min=-500.0, x_max=3500.0, depth_max=2000.0)
+    mesh = sf2.mesh(section, frequency_max=10.0)
     source = {"x": 1111.0, "depth": 333.0, "force": 2.0}
     with pytest.raises(ProgramError, match="P_SV flag"):
         compare(mesh, [source], waves="SH")
@@ -234,15 +234,15 @@ def test_topography_basin_and_tunnel():
     dip = pd.DataFrame({"x": [-500.0, 3500.0], "depth": [300.0, 600.0]})
     turn = np.linspace(0.0, 2 * np.pi, 60, endpoint=False)
     section = sf2.section(
-        LAYERED, x=(-500.0, 3500.0), max_depth=2000.0, surface=hill,
+        LAYERED, x_min=-500.0, x_max=3500.0, depth_max=2000.0, surface=hill,
         interfaces={1: dip},
         bodies=[
-            sf2.body([1500, 2000, 2400, 2900], [-10, 180, 150, -10], vp=1500, vs=800,
-                     density=1800),
+            sf2.body([1500, 2000, 2400, 2900], [-10, 180, 150, -10],
+                     velocity_p=1500, velocity_s=800, density=1800),
             sf2.body(1300 + 150 * np.cos(turn), 800 + 150 * np.sin(turn)),
         ],
     )  # fmt: skip
-    mesh = sf2.mesh(section, max_frequency=10.0)
+    mesh = sf2.mesh(section, frequency_max=10.0)
     assert set(np.unique(mesh.material)) == {-1, 0, 1, 2, 3}
     receivers = pd.DataFrame({"x": [-450.0, 900.0, 2200.0, 3333.0]})
     receivers["depth"] = mesh.surface(receivers["x"])
@@ -280,7 +280,7 @@ def test_an_example_of_the_original():
             "density": [2200.0, 2500.0, 2700.0],
         }
     )
-    soft = {"vp": 2200.0, "vs": 1343.375, "density": 2200.0}
+    soft = {"velocity_p": 2200.0, "velocity_s": 1343.375, "density": 2200.0}
 
     # the example's mesh: 160 columns, 40 rows in each layer
     x = np.linspace(0.0, 4000.0, 161)
@@ -289,7 +289,8 @@ def test_an_example_of_the_original():
     rows = [a + part * (b - a) for a, b in itertools.pairwise(edges)]
     material = np.repeat([0, 1, 2], 40)[:, None] * np.ones(160, dtype=int)
     material[40:80, 118:140] = 3  # x = 2950 to 3500 m
-    table = pd.concat([rocks, pd.DataFrame([soft])], ignore_index=True)
+    row = {"vp": soft["velocity_p"], "vs": soft["velocity_s"], "density": 2200.0}
+    table = pd.concat([rocks, pd.DataFrame([row])], ignore_index=True)
     table = table.assign(qp=np.inf, qs=np.inf)
     depth = np.vstack([*rows, edges[-1:]])
     theirs = sf2.Mesh(np.tile(x, (121, 1)), depth, material, table, 20.0)
@@ -300,13 +301,14 @@ def test_an_example_of_the_original():
     outline = [*curves[1](wall), *curves[2](wall[::-1])]
     section = sf2.section(
         rocks.assign(depth=[-3000.0, -2000.0, -1100.0]),
-        x=(0.0, 4000.0),
-        max_depth=0.0,
+        x_min=0.0,
+        x_max=4000.0,
+        depth_max=0.0,
         surface=top,
         interfaces=dict(enumerate(inner, 1)),
         bodies=[sf2.body([*wall, *wall[::-1]], outline, **soft)],
     )
-    ours = sf2.mesh(section, max_frequency=25.0)
+    ours = sf2.mesh(section, frequency_max=25.0)
     # on the ground, and down a hole but for the source and the water's edge
     receivers = pd.DataFrame({"x": [*np.linspace(300.0, 3700.0, 11), *[2500.0] * 7]})
     hole = [-2250.0, -1750.0, -1500.0, -1000.0, -750.0, -500.0, -250.0]

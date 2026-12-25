@@ -65,7 +65,7 @@ def test_read_events(tmp_path):
     assert origins["time"].iloc[1] == pd.Timestamp("2013-01-02T23:00:59.125")
     np.testing.assert_array_equal(origins["depth"], [7500.0, 0.0])  # m
     np.testing.assert_array_equal(origins["latitude"], [39.66333, -12.5])
-    np.testing.assert_array_equal(events.magnitudes["mag"], [0.01, -0.5])
+    np.testing.assert_array_equal(events.magnitudes["magnitude"], [0.01, -0.5])
 
 
 def test_read_stations(tmp_path):

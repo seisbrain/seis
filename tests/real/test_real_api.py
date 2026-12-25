@@ -44,13 +44,13 @@ def unassociated(ds) -> pd.DataFrame:
 
 @pytest.fixture(scope="module")
 def synthetic():
-    ds = make_synthetic(n_events=6, n_stations=16, model=MODEL)
+    ds = make_synthetic(n_events=6, n_stations=16, velocity_model=MODEL)
     return ds, unassociated(ds)
 
 
 @pytest.fixture(scope="module")
 def layered():
-    ds = make_synthetic(n_events=6, n_stations=16, model=LAYERS)
+    ds = make_synthetic(n_events=6, n_stations=16, velocity_model=LAYERS)
     return ds, unassociated(ds)
 
 
@@ -277,7 +277,7 @@ class TestVelocityModels:
         with the same nodes and velocities."""
         ds, pk = layered
         ev = real.associate(pk, ds.inventory, LAYERS, **WIDE)
-        t = taup.travel_time_table(LAYERS, max_distance=400e3, max_depth=30e3)
+        t = taup.travel_time_table(LAYERS, distance_max=400e3, depth_max=30e3)
         t = t.assign(
             vertical_slowness=np.concatenate(
                 [real_core._vertical_slowness(t[t["phase"] == p]) for p in "PS"]
@@ -310,7 +310,7 @@ class TestVelocityModels:
             station_radius=120e3,
             event_radius=80e3,
             seed=1,
-            model=MODEL,
+            velocity_model=MODEL,
         )
         given = unassociated(ds), ds.inventory, V
         ev = real.associate(*given, search_radius=50e3)
@@ -321,7 +321,7 @@ class TestVelocityModels:
         assert len(coarse.events) == 5
 
     def test_window_velocities(self):
-        """Those of a vertical ray from ``max_depth``: here 6 km at 5000 m/s,
+        """Those of a vertical ray from ``depth_max``: here 6 km at 5000 m/s,
         10 km at 6000 and 4 km at 6800."""
         got = real_core._windows(LAYERS, 20e3)
         assert got["vp0"] == pytest.approx(20e3 / (6 / 5 + 10 / 6 + 4 / 6.8))
@@ -385,7 +385,7 @@ class TestVelocityModels:
     def test_a_fixed_centre_far_from_the_stations(self):
         """90 km from a network of 5 km: the table reaches both."""
         size = {"station_radius": 5e3, "event_radius": 2e3}
-        ds = make_synthetic(n_events=4, n_stations=12, model=LAYERS, **size)
+        ds = make_synthetic(n_events=4, n_stations=12, velocity_model=LAYERS, **size)
         st = station_table(ds.inventory).assign(elevation=0.0)
         centre = {"latref0": st["latitude"].mean(), "lonref0": st["longitude"].mean()}
         away = st.assign(longitude=st["longitude"] + 1.0)
@@ -467,7 +467,8 @@ class TestTables:
         t = constant_table(10_000.0, 10_000.0)
         node = (t["distance"] == 1_000.0) & (t["depth"] == 5_000.0)
         t = t.assign(
-            time=t["time"].mask(node), ray_parameter=t["ray_parameter"].mask(node, 0.0)
+            travel_time=t["travel_time"].mask(node),
+            ray_parameter=t["ray_parameter"].mask(node, 0.0),
         )
         for phase, v in (("P", VP), ("S", VS)):
             rows = t[t["phase"] == phase]
@@ -480,7 +481,7 @@ class TestTables:
         (well within a grid step of 2.5 km), with an RMS within 0.01 s. The
         source slowness of a vertical ray on TauP's sphere is (r / R) / v: the
         factor that REAL's -p / tan i carries at every other node."""
-        t = taup.travel_time_table(MODEL, max_distance=150_000.0, max_depth=30_000.0)
+        t = taup.travel_time_table(MODEL, distance_max=150_000.0, depth_max=30_000.0)
         slowness = []
         for phase, v in (("P", VP), ("S", VS)):
             rows = t[t["phase"] == phase]
@@ -516,7 +517,7 @@ class TestTables:
         st, pk = table_case
         t = constant_table()
         near = (t["phase"] == "P") | (t["distance"] <= 20_000.0)
-        gap = t.assign(time=t["time"].where(near))
+        gap = t.assign(travel_time=t["travel_time"].where(near))
         full, out = associate(st, pk, t), associate(st, pk, gap)
         assert len(out["time"]) == 6
         s = out["pick_phase"] == 1
@@ -530,7 +531,7 @@ class TestTables:
         no_p = associate(
             st,
             pk,
-            t.assign(time=t["time"].where(p_near)),
+            t.assign(travel_time=t["travel_time"].where(p_near)),
             min_s_picks=2,
             min_p_and_s_picks=2,
         )
@@ -544,7 +545,7 @@ class TestTables:
         # nearest node)
         one, _ = picks(stations(), 1)
         deep = t.assign(
-            time=t["time"].where(
+            travel_time=t["travel_time"].where(
                 (t["depth"] >= 6_000.0)
                 | ((t["distance"] <= 3_500.0) & (t["phase"] == "P"))
             )
@@ -567,7 +568,7 @@ class TestTables:
         dx = 969.7779151499745
         t = constant_table(103 * dx, 20 * dx, dx)
         gap = t.assign(
-            time=t["time"].where(
+            travel_time=t["travel_time"].where(
                 (t["distance"].round() != round(24 * dx)) | (t["phase"] == "P")
             )
         )
@@ -623,7 +624,7 @@ class TestLegacy:
 
 
 def test_the_grid_of_a_search_is_what_the_table_covers(monkeypatch, layered):
-    """Its nodes are at half the finer spacing, its bottom at ``max_depth``, and
+    """Its nodes are at half the finer spacing, its bottom at ``depth_max``, and
     no station is farther from a source than it reaches."""
     ds, pk = layered
     made = []
@@ -636,14 +637,14 @@ def test_the_grid_of_a_search_is_what_the_table_covers(monkeypatch, layered):
     for options, spacing in (
         ({}, 1000.0),
         ({"horizontal_spacing": 1500.0, "min_picks": 30}, 750.0),
-        ({"max_depth": 0.0, "depth_spacing": 500.0}, 250.0),
+        ({"depth_max": 0.0, "depth_spacing": 500.0}, 250.0),
     ):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             real.associate(pk, ds.inventory, LAYERS, **WIDE, **options)
         kwargs, table = made.pop()
         assert kwargs["grid_spacing"] == spacing
-        assert table["depth"].max() >= options.get("max_depth", 20e3)
+        assert table["depth"].max() >= options.get("depth_max", 20e3)
         st = station_table(ds.inventory)
         apart = [
             gps2dist_azimuth(a.latitude, a.longitude, st["latitude"], st["longitude"])[

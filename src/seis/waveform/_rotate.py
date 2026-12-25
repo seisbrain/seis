@@ -40,7 +40,7 @@ def rotate(
     method: str,
     *,
     back_azimuth: float | Mapping[str, float] | None = None,
-    inventory=None,
+    stations=None,
 ) -> Patch | Spool:
     """
     Rotate the components of each instrument into other directions.
@@ -64,7 +64,7 @@ def rotate(
         (degrees clockwise from north), one for all stations, or one for each by its
         codes, such as ``{"IU.ANMO": 57.1, "IU.COLA": 231.4}``.
         `seis.core.geo.gps2dist_azimuth()` gives it.
-    inventory : Inventory or pandas.DataFrame
+    stations : Inventory or pandas.DataFrame
         For ``"->ZNE"``: the orientations of the channels.
 
     Returns
@@ -93,8 +93,8 @@ def rotate(
             f"method: must be one of {', '.join(_METHODS)}, got {method!r}"
         )
     by_angle = method != "->ZNE"
-    needed, other = ("back_azimuth", "inventory")[:: 1 if by_angle else -1]
-    given = {"back_azimuth": back_azimuth, "inventory": inventory}
+    needed, other = ("back_azimuth", "stations")[:: 1 if by_angle else -1]
+    given = {"back_azimuth": back_azimuth, "stations": stations}
     if given[needed] is None or given[other] is not None:
         raise ValueError(f"{method!r} takes {needed}, and not {other}")
     sets, into = _METHODS[method]
@@ -110,7 +110,7 @@ def rotate(
         matrices = _horizontal(lanes, found, method, back_azimuth)
         _warn_of_others(lanes, set(sets[0]))
     else:
-        matrices, aligned = _oriented(lanes, found, alone, inventory)
+        matrices, aligned = _oriented(lanes, found, alone, stations)
     # (an instrument whose components all point as their codes say stays as it is)
     askew = {lanes.ids[k][:-1] for g, _ in found for k in g if k not in aligned}
     turned = []
@@ -249,15 +249,15 @@ def _warn_of_others(lanes: _lanes.Lanes, components: set[str]) -> None:
     )
 
 
-def _oriented(lanes: _lanes.Lanes, found, alone: list[int], inventory):
+def _oriented(lanes: _lanes.Lanes, found, alone: list[int], stations):
     """The matrix of each instrument in ``found`` to Z, N and E, or why it has
     none; and the lanes that point as their codes say."""
-    channels = orientation_table(inventory)
+    channels = orientation_table(stations)
     groups: dict[str, list[int]] = {}
     for k, codes in enumerate(zip(*(channels[c] for c in NSLC), strict=True)):
         groups.setdefault(".".join(codes), []).append(k)
     start, end = (
-        channels[c].to_numpy().astype(np.int64) for c in ("start_date", "end_date")
+        channels[c].to_numpy().astype(np.int64) for c in ("time_min", "time_max")
     )
     end = np.where(end == np.iinfo(np.int64).min, np.iinfo(np.int64).max, end)
     azimuth, dip = np.radians(channels[["azimuth", "dip"]].to_numpy()).T

@@ -315,8 +315,8 @@ def test_label_with_receivers_at_two_positions_warns(synthetic):
     split = pd.Timestamp((t0 + 3600).datetime)
     stations = pd.concat(
         [
-            table.assign(end_date=split),
-            table.assign(start_date=split, latitude=table["latitude"] + 0.01),
+            table.assign(time_max=split),
+            table.assign(time_min=split, latitude=table["latitude"] + 0.01),
         ],
         ignore_index=True,
     )
@@ -342,8 +342,8 @@ def test_default_grids_ignore_which_epochs_are_picked():
     split = pd.Timestamp("2000-01-01")
     stations = pd.concat(
         [
-            table[moved].assign(latitude=table["latitude"] + 0.5, end_date=split),
-            table.assign(start_date=np.where(moved, split, pd.NaT)),
+            table[moved].assign(latitude=table["latitude"] + 0.5, time_max=split),
+            table.assign(time_min=np.where(moved, split, pd.NaT)),
         ],
         ignore_index=True,
     )
@@ -467,8 +467,8 @@ def test_given_grids_and_their_projection(synthetic):
         ds.inventory,
         ds.model,
         settings={"projection": proj},
-        max_distance=150000.0,
-        max_depth=40000.0,
+        distance_max=150000.0,
+        depth_max=40000.0,
         angles=True,
     )
     assert len(grids) == 64 and {g.attrs["phase"] for g in grids} == {"P", "S"}
@@ -527,7 +527,7 @@ def test_given_grids_and_their_projection(synthetic):
             nll.locate(ds.catalog, ds.inventory, model, grids=grids)
     # not grids
     velocity = G.make_grid(
-        np.ones((2, 2, 2)), origin=(0,) * 3, spacing=(1,) * 3, grid_type="VELOCITY"
+        np.ones((2, 2, 2)), origin=(0,) * 3, grid_spacing=(1,) * 3, grid_type="VELOCITY"
     )
     for bad, match in (
         ([np.zeros(3)], "a grid is a seis.Patch, not ndarray"),
@@ -572,7 +572,7 @@ def test_default_grids_cover_the_default_search(synthetic, margin):
         assert q.azimuthal_gap == pytest.approx(gap, abs=1.0)
     # one station's grids too small for the search grid: its picks are dropped
     small = nll.travel_time_grids(
-        ds.inventory, ds.model, max_distance=60000.0, angles=True
+        ds.inventory, ds.model, distance_max=60000.0, angles=True
     )
     label = small[0].attrs["station"]
     mixed = [*(g for g in grids if g.attrs["station"] != label)]
@@ -623,7 +623,7 @@ def test_2d_grids_that_all_end_inside_the_search(synthetic):
     """An error that gives the extent of the search, the stations' box and
     ``margin`` around it."""
     ds = synthetic
-    small = nll.travel_time_grids(ds.inventory, ds.model, max_distance=60000.0)
+    small = nll.travel_time_grids(ds.inventory, ds.model, distance_max=60000.0)
     with pytest.raises(ValueError, match=r"^grids: none reaches all") as error:
         nll.locate(ds.catalog, ds.inventory, grids=small)
     frame = G.projection_of(small[0])
@@ -717,7 +717,7 @@ def test_phase_codes_select_grids(synthetic):
         ds.inventory,
         ds.model,
         settings={"projection": PROJECTION},
-        max_distance=150000.0,
+        distance_max=150000.0,
         angles=True,
     )
     pn = [
@@ -774,8 +774,8 @@ def test_rotation_does_not_change_geographic_results(synthetic):
             ds.inventory,
             ds.model,
             settings={"projection": proj},
-            max_distance=150000.0,
-            max_depth=30000.0,
+            distance_max=150000.0,
+            depth_max=30000.0,
             angles=True,
         )
         located = nll.locate(
@@ -826,7 +826,7 @@ def test_travel_time_grids_options():
         settings={"projection": PROJECTION, "grid_mode": "3D"},
         grid_spacing=1000.0,
         margin=5000.0,
-        max_depth=10000.0,
+        depth_max=10000.0,
         phases=["P"],
         labels=["XX_S00_--", "XX_S01_--"],
     )
@@ -855,12 +855,12 @@ def test_travel_time_grids_options():
     deep = sta.assign(depth=[0.0] * 7 + [50000.0])
     with pytest.warns(FitFailedWarning, match="XX_S07_--"):
         grids = nll.travel_time_grids(
-            deep, MODEL, max_depth=10000.0, phases=["P"], angles=True
+            deep, MODEL, depth_max=10000.0, phases=["P"], angles=True
         )
     assert len(grids) == 2 * 7
     # default projection: centred on the stations
     g = nll.travel_time_grids(
-        sta, MODEL, max_depth=5000.0, grid_spacing=1000.0, phases=["S"], angles=True
+        sta, MODEL, depth_max=5000.0, grid_spacing=1000.0, phases=["S"], angles=True
     )[0]
     p = G.projection_of(g)
     assert p.kind == "tmerc" and p.rotation == 0.0
@@ -876,7 +876,7 @@ def test_travel_time_grids_options():
                 sta,
                 MODEL,
                 settings={"projection": tm},
-                max_depth=5000.0,
+                depth_max=5000.0,
                 angles=True,
             )
         )
@@ -897,7 +897,7 @@ def test_travel_time_grids_of_both_phases(tmp_path):
     fails before any work."""
     sta = stations()
     labels = [f"XX_S{i:02d}_--" for i in range(8)]
-    kw = dict(grid_spacing=1000.0, max_depth=10000.0, margin=5000.0)
+    kw = dict(grid_spacing=1000.0, depth_max=10000.0, margin=5000.0)
     grids = nll.travel_time_grids(sta, MODEL, **kw, angles=True)
     assert list(by_station(grids)) == [(k, p) for p in "PS" for k in labels]
     out = tmp_path / "grids"
@@ -932,7 +932,7 @@ def test_travel_time_grids_to_a_directory(tmp_path):
     """Grids written as they finish and returned memory-mapped; the same
     values as in memory, for any memory budget."""
     sta = stations()
-    kw = dict(grid_spacing=1000.0, max_depth=10000.0)
+    kw = dict(grid_spacing=1000.0, depth_max=10000.0)
     frame = {"projection": PROJECTION}
     mem = nll.travel_time_grids(sta, MODEL, **kw, settings=frame, angles=True)
     with pytest.warns(FitFailedWarning, match="XX_S07_--"):
@@ -976,7 +976,7 @@ def test_travel_time_grids_to_a_directory(tmp_path):
 def test_dataframe_stations_with_locations():
     sta = stations().assign(location="00", channel="HHZ", depth=0.0)
     [g, _] = nll.travel_time_grids(
-        sta, MODEL, labels=["XX_S03_00"], phases=["P"], max_depth=5000.0, angles=True
+        sta, MODEL, labels=["XX_S03_00"], phases=["P"], depth_max=5000.0, angles=True
     )
     assert g.attrs["station"] == G.station_label("XX", "S03", "00") == "XX_S03_00"
     assert G.station_label("XX", "S03") == "XX_S03_--"
@@ -1133,8 +1133,8 @@ def test_what_has_no_effect_is_an_error(synthetic):
     for kw, name in (
         (dict(grids=grids, grid_spacing=100.0), "grid_spacing: "),
         (dict(**layered, settings=box, margin=1.0), "margin: "),
-        (dict(**layered, settings=box, max_depth=9000.0), "max_depth: "),
-        (dict(grids=grids, settings=box, max_depth=9000.0), "max_depth: "),
+        (dict(**layered, settings=box, depth_max=9000.0), "depth_max: "),
+        (dict(grids=grids, settings=box, depth_max=9000.0), "depth_max: "),
         (dict(**layered, settings=box | {"search_spacing": 9.0}), ".*search_spacing"),
         (dict(**three, margin=1.0), "margin: "),
         (dict(**three, grid_spacing=100.0), "grid_spacing: "),
@@ -1143,12 +1143,12 @@ def test_what_has_no_effect_is_an_error(synthetic):
         with pytest.raises(ValueError, match=f"^{name}.*has no effect with"):
             nll.locate(Unreadable(), ds.inventory, **kw)
     for model, kw, name in (
-        (ds.model, dict(max_distance=1e4, margin=1.0), "margin: "),
-        (ds.model, dict(max_distance=1e4, settings={"grid_mode": "3D"}), "max_dis"),
+        (ds.model, dict(distance_max=1e4, margin=1.0), "margin: "),
+        (ds.model, dict(distance_max=1e4, settings={"grid_mode": "3D"}), "dist"),
         (model3, dict(settings={"grid_mode": "2D"}), ".*grid_mode"),
-        (model3, dict(max_distance=1e4), "max_distance: "),
-        (model3, dict(max_depth=1e4), "max_depth: "),
-        (model3, dict(min_depth=0.0), "min_depth: "),
+        (model3, dict(distance_max=1e4), "distance_max: "),
+        (model3, dict(depth_max=1e4), "depth_max: "),
+        (model3, dict(depth_min=0.0), "depth_min: "),
     ):
         with pytest.raises(ValueError, match=f"^{name}.*has no effect with"):
             nll.travel_time_grids(ds.inventory, model, **kw)
@@ -1162,7 +1162,7 @@ def test_the_search_reaches_margin_and_max_depth(synthetic, monkeypatch):
     real = _nll.locate
     monkeypatch.setattr(_nll, "locate", lambda *a, **k: seen.append(k) or real(*a, **k))
     grids = nll.travel_time_grids(ds.inventory, ds.model, grid_spacing=1000.0)
-    kw = dict(margin=20250.0, max_depth=20500.0)
+    kw = dict(margin=20250.0, depth_max=20500.0)
     nll.locate(ds.catalog[:1], ds.inventory, ds.model, grid_spacing=1000.0, **kw)
     nll.locate(ds.catalog[:1], ds.inventory, grids=grids, **kw)
     lat, lon = channel_table(ds.inventory)[["latitude", "longitude"]].to_numpy().T
@@ -1195,12 +1195,12 @@ def test_grids_are_those_of_the_stations():
             nll.locate(cat, given, grids=grids)
     # the former place is of no use to the picks of the new one
     split = pd.Timestamp(picks[0].time.datetime) - pd.Timedelta("1h")
-    both = [sta.assign(end_date=split), moved.assign(start_date=split)]
+    both = [sta.assign(time_max=split), moved.assign(time_min=split)]
     with pytest.raises(ValueError, match=r"XX_S01_-- are of a place 111\d m from"):
         nll.locate(cat, pd.concat(both), grids=grids)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SeisWarning)
-        kw = dict(margin=5000.0, max_depth=14000.0)
+        kw = dict(margin=5000.0, depth_max=14000.0)
         nll.locate(cat, unused, grids=grids, **kw)  # (S07 has no picks)
     times = small_grids(angles=False)
     with pytest.raises(ValueError, match="grids: there are two of station XX_S00_--"):
@@ -1213,7 +1213,7 @@ def test_grids_are_those_of_the_stations():
 def test_the_search_ends_at_the_last_node_of_the_grids(spacing, bottom):
     """Rounding of the last depth does not take the search out of the grids."""
     ds = make_synthetic(n_events=1)
-    kw = dict(grid_spacing=spacing, max_depth=bottom)
+    kw = dict(grid_spacing=spacing, depth_max=bottom)
     grids = nll.travel_time_grids(ds.inventory, ds.model, **kw)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SeisWarning)
@@ -1221,7 +1221,7 @@ def test_the_search_ends_at_the_last_node_of_the_grids(spacing, bottom):
             nll.locate(ds.catalog, ds.inventory, grids=grids, **kw)[
                 0
             ].preferred_origin()
-            for kw in ({}, {"max_depth": bottom})
+            for kw in ({}, {"depth_max": bottom})
         )
     assert one.depth == two.depth
 
@@ -1290,7 +1290,7 @@ def test_picks_at_the_same_time_in_any_order():
     tied = event.transform(lambda t: t.duplicated().any())
     assert tied.any() and not tied.all()
     grids = nll.travel_time_grids(
-        data.inventory, data.model, grid_spacing=1000.0, max_depth=60000.0
+        data.inventory, data.model, grid_spacing=1000.0, depth_max=60000.0
     )
 
     def hypocentres(rows):
@@ -1312,7 +1312,7 @@ def test_station_frame_dataframe():
         MODEL,
         labels=["XX_S00_--"],
         phases=["P"],
-        max_depth=5000.0,
+        depth_max=5000.0,
         angles=True,
     )
     assert g[0].attrs["source"][2] == pytest.approx(-200.0)
@@ -1350,7 +1350,7 @@ def test_parameters_are_checked_before_the_catalog(synthetic):
         {"settings": {"search_spacing": math.nan}},
         {"grid_spacing": -1.0},
         {"margin": -1.0},
-        {"max_depth": math.inf},
+        {"depth_max": math.inf},
         {"settings": {"search_grid": ([0, 1, 1], [0.0] * 3, [1.0] * 3)}},
         {"settings": {"projection": "TRANS NONSENSE"}},
     ]
@@ -1503,8 +1503,8 @@ def test_a_crh_file_takes_the_ratio(synthetic, tmp_path):
 
 
 def test_max_distance_is_the_last_distance_node():
-    """An explicit ``max_distance`` gives distance nodes up to the first at or
-    beyond it (NLLoc's ``VGGRID 2 ny`` with ``ny = max_distance / spacing +
+    """An explicit ``distance_max`` gives distance nodes up to the first at or
+    beyond it (NLLoc's ``VGGRID 2 ny`` with ``ny = distance_max / spacing +
     1``); the automatic reach keeps one node beyond the stations' box."""
     for spacing, reach, last in (
         (1.0, 40.0, 40.0),
@@ -1519,15 +1519,15 @@ def test_max_distance_is_the_last_distance_node():
             settings={"projection": PROJECTION},
             phases=["P"],
             grid_spacing=spacing,
-            max_distance=reach,
-            max_depth=5000.0,
+            distance_max=reach,
+            depth_max=5000.0,
         )
         distance = grids[0].get_array("distance")
         assert float(distance[-1]) == pytest.approx(last, abs=1e-9)
         assert len(distance) == round(last / spacing) + 1
     for bad in (0.0, -1.0, math.nan, math.inf):
-        with pytest.raises(ValueError, match="max_distance"):
-            nll.travel_time_grids(stations(), MODEL, max_distance=bad)
+        with pytest.raises(ValueError, match="distance_max"):
+            nll.travel_time_grids(stations(), MODEL, distance_max=bad)
 
 
 def _network(width: float, n: int = 6) -> pd.DataFrame:
@@ -1549,7 +1549,7 @@ def _network(width: float, n: int = 6) -> pd.DataFrame:
 )
 def test_default_spacing_follows_the_network(width, expected):
     """A fiftieth of the width, from 20 to 500 m, for grids and locations."""
-    kw = dict(phases=["P"], margin=1000.0, max_depth=2000.0, labels=["XX_S0_--"])
+    kw = dict(phases=["P"], margin=1000.0, depth_max=2000.0, labels=["XX_S0_--"])
     grid = nll.travel_time_grids(_network(width), MODEL, **kw)[0]
     spacing = np.diff(grid.get_array("depth"))
     assert np.allclose(spacing, expected, rtol=1e-3)
@@ -1559,7 +1559,7 @@ def test_default_spacing_follows_the_network(width, expected):
 
 def test_default_spacing_of_one_station_and_of_3d_grids():
     """500 m where there is no width, and for 3D grids of a layered model."""
-    kw = dict(phases=["P"], margin=2000.0, max_depth=2000.0)
+    kw = dict(phases=["P"], margin=2000.0, depth_max=2000.0)
     one = nll.travel_time_grids(_network(5000.0)[:1], MODEL, **kw)[0]
     three = [
         nll.travel_time_grids(
@@ -1578,7 +1578,7 @@ def test_shallow_events_of_a_small_network():
     model = layered_model(
         [0.0, 150.0, 520.0], [2200.0, 3400.0, 4200.0], [1100.0, 1900.0, 2400.0]
     )
-    kw = dict(grid_spacing=5.0, margin=1000.0, max_depth=1500.0)
+    kw = dict(grid_spacing=5.0, margin=1000.0, depth_max=1500.0)
     grids = nll.travel_time_grids(stations, model, **kw)
     projection = as_projection(Projection.from_proj("aeqd", "WGS84", 40.0, -110.0))
     x, y = projection.to_xy(stations["latitude"], stations["longitude"])

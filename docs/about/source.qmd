@@ -20,7 +20,7 @@ $$
 U(f) = \frac{\Delta t}{(2\pi f)^{m}} \left| \sum_{j=0}^{N-1} u_j \, e^{-2\pi i f j \Delta t} \right|, \qquad f = \frac{l}{N \Delta t}, \quad 1 \le l < \frac{N}{2},
 $$
 
-where $u_j$ are the $N$ samples of the window, $\Delta t$ is the sample interval (s), $m$ is 0, 1 or 2 for records of displacement, velocity or acceleration, and $U$ is in m·s. The spectrum is cut to `[freqmin, freqmax]`, and to 0.8 of the record's Nyquist frequency where that is lower, smoothed over `spectral_smooth_width_decades` in log frequency (default 0.2) and sampled on a log grid with steps of a fifth of that; the components of one instrument then combine as $\sqrt{\sum_c U_c^2}$. The weight $w(f)$ is the smoothed $\log_{10}$ signal-to-noise ratio, normalized and cosine-tapered over its low-frequency half. As in SourceSpec, it is then set to $10^{-9}$ at and below 0.2 on the spectrum's own linear frequencies, before it is interpolated to the log grid and normalized again (a value not positive after the interpolation becomes 0.001). Returned weights next to a cutoff can therefore lie between $10^{-9}$ and 0.2.
+where $u_j$ are the $N$ samples of the window, $\Delta t$ is the sample interval (s), $m$ is 0, 1 or 2 for records of displacement, velocity or acceleration, and $U$ is in m·s. The spectrum is cut to `[frequency_min, frequency_max]`, and to 0.8 of the record's Nyquist frequency where that is lower, smoothed over `spectral_smooth_width_decades` in log frequency (default 0.2) and sampled on a log grid with steps of a fifth of that; the components of one instrument then combine as $\sqrt{\sum_c U_c^2}$. The weight $w(f)$ is the smoothed $\log_{10}$ signal-to-noise ratio, normalized and cosine-tapered over its low-frequency half. As in SourceSpec, it is then set to $10^{-9}$ at and below 0.2 on the spectrum's own linear frequencies, before it is interpolated to the log grid and normalized again (a value not positive after the interpolation becomes 0.001). Returned weights next to a cutoff can therefore lie between $10^{-9}$ and 0.2.
 
 **Source spectrum.** The moment spectrum of the source with whole-path attenuation is [source term: @prieto2004, eq. 5]
 
@@ -182,7 +182,7 @@ Otherwise, ML differs between agencies because of:
 
 ### Comparing with SourceSpec
 
-- **Different grids.** When each program builds its own spectra from the same records, the frequency grids differ. seis starts one grid at `freqmin` for every spectrum; SourceSpec starts each spectrum's grid at that spectrum's first frequency, which depends on the window length. The weights then differ near the band edges, and so do the fits. On the Crandall Canyon main shock (four stations, same records and settings), the median differences were 0.007 in Mw, 0.004 s in t* and 5% in fc. Stress drop (fc cubed) and energy (attenuation undone exponentially) amplify the differences in fc and t*.
+- **Different grids.** When each program builds its own spectra from the same records, the frequency grids differ. seis starts one grid at `frequency_min` for every spectrum; SourceSpec starts each spectrum's grid at that spectrum's first frequency, which depends on the window length. The weights then differ near the band edges, and so do the fits. On the Crandall Canyon main shock (four stations, same records and settings), the median differences were 0.007 in Mw, 0.004 s in t* and 5% in fc. Stress drop (fc cubed) and energy (attenuation undone exponentially) amplify the differences in fc and t*.
 - **Running the oracle tests.** `pytest tests/oracle_tests/test_source.py --oracle`, after `pip install sourcespec==1.8 six` (SourceSpec 1.8 imports `six` without requiring it). (`pytest tests --oracle` also needs the other programs' oracles.)
 - **Current SciPy.** SourceSpec 1.8's `ssp_build_spectra` imports `scipy.integrate.cumtrapz`, which SciPy 1.14 removed. The tests supply `cumulative_trapezoid` under that name for the import only; a full SourceSpec run needs the same around its first import of `ssp_build_spectra` (for example `unittest.mock.patch.object(scipy.integrate, "cumtrapz", scipy.integrate.cumulative_trapezoid, create=True)`).
 - **Current Matplotlib.** Its `ssp_setup.configure` exits on Matplotlib 3.9 or newer. The tests build SourceSpec's configurations directly and never call it. For a full SourceSpec run with plotting off, wrap `configure` in `unittest.mock.patch.object(ssp_setup, "_check_library_versions")`.
@@ -210,7 +210,7 @@ The shape changes what fc means: at fc the Brune spectrum is at half its plateau
 
 ## Differences from SourceSpec
 
-- One frequency grid for every spectrum (from `freqmin`), so the spectra form one patch.
+- One frequency grid for every spectrum (from `frequency_min`), so the spectra form one patch.
 - Every sample of an even window enters the FFT (SourceSpec drops one and mislabels the frequencies).
 - A spectrum ends at 0.8 of its record's Nyquist frequency at the latest. SourceSpec's goes on to the Nyquist frequency, where the filter of the digitizer has cut the record, and a fit takes that for attenuation.
 - Windows are not clipped to the trace: zero-padded, and refused when more than a quarter of the signal or noise window is outside.

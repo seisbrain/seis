@@ -320,7 +320,7 @@ WRITERS = [
         isola_io.write_raw,
         lambda: (
             [isola_io.read_raw(text=RAW)[["n", "e", "z"]].to_numpy().T],
-            {"dt": 0.25},
+            {"sampling_rate": 4.0},
         ),
         isola_io.read_raw,
         dict,

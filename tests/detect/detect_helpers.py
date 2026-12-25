@@ -17,7 +17,6 @@ from seis._seis import xcorr as _xcorr
 import seis
 from seis import detect, examples
 from seis.core.select import phase_picks
-from seis.detect import _threshold
 
 RATE = 40.0
 DAY = round(86400 * RATE)
@@ -86,12 +85,8 @@ def noise_records(rng, kind: str, stations, days: int = 1, first: int = 0):
 def make(catalog, waveforms, noise=None, **options) -> detect.Detectors:
     """Detectors of the window above, with the thresholds of theory if no noise is
     given."""
-    return detect.make_detectors(catalog, waveforms, noise, **(WINDOW | options))
-
-
-def thresholds(detectors, noise=None, rate: float = 1.0) -> detect.Detectors:
-    """The same detectors with the thresholds of other noise, or another rate."""
-    return _threshold.with_thresholds(detectors, noise, rate)
+    made = detect.make_detectors(catalog, waveforms, **(WINDOW | options))
+    return detect.set_thresholds(made, noise)
 
 
 def statistic(record, basis) -> np.ndarray:

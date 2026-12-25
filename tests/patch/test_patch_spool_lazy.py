@@ -217,7 +217,8 @@ class TestWaiting:
     def test_functions_of_seis_compute(self, folder):
         """The same picks as of patches in memory."""
         band = files(folder).pass_filter(time=(1.0, 10.0))
-        options = {"sta": 0.1, "lta": 2.0, "on": 1.5, "off": 0.5}
+        options = {"sta": 0.1, "lta": 2.0}
+        options |= {"trigger_threshold": 1.5, "detrigger_threshold": 0.5}
         made = ["resource_id", "creation_time"]
         lazy, held = (
             pick.trigger(spool, method="recursive", **options).drop(columns=made)

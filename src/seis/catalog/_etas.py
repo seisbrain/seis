@@ -16,6 +16,7 @@ from seis.catalog._decluster import _events
 from seis.catalog._magnitudes import warn_cut
 from seis.citations import cite
 from seis.core import tables as T
+from seis.core._params import compiled_names
 from seis.core._warn import search_stopped, warn
 from seis.core.select import reference_origins
 from seis.core.times import epoch_seconds, from_seconds
@@ -38,13 +39,14 @@ def _corners(region) -> list[list[float]]:
 
 
 @cite("ogata1998", "zhuang2002", "mizrahi2021")
+@compiled_names(start="time_min", end="time_max")
 def fit_etas(
     catalog,
     completeness_magnitude: float,
     region,
     *,
-    start=None,
-    end=None,
+    time_min=None,
+    time_max=None,
     magnitude_bin: float = 0.1,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     r"""
@@ -66,7 +68,7 @@ def fit_etas(
         the model explains the events, with longitudes beyond 180 across the
         antimeridian. Events outside it count as triggers only, so give the
         catalog a margin around it.
-    start, end : datetime-like, optional
+    time_min, time_max : datetime-like, optional
         The first and the last time of the events to explain, by default
         those of all events of the catalog, also of the small ones and those
         without a magnitude. Earlier events count as triggers only.
@@ -131,8 +133,10 @@ def fit_etas(
     corners = _corners(region)
     tables = T.to_tables(catalog, read_picks=False)
     times = reference_origins(tables)["time"]
-    params["start"] = float(epoch_seconds(times.min() if start is None else start))
-    params["end"] = float(epoch_seconds(times.max() if end is None else end))
+    first = times.min() if time_min is None else time_min
+    last = times.max() if time_max is None else time_max
+    params["start"] = float(epoch_seconds(first))
+    params["end"] = float(epoch_seconds(last))
     ids, columns = _events(tables)
     found = _catalog.fit_etas(*columns, completeness_magnitude, corners, **params)
     if not found["converged"]:
@@ -182,14 +186,15 @@ def _judge(value: dict[str, float], duration: float) -> None:
 
 
 @cite("ogata1998", "zhuang2002", "mizrahi2021")
+@compiled_names(start="time_min", end="time_max", max_magnitude="magnitude_max")
 def simulate_etas(
     parameters,
     region,
-    start,
-    end,
+    time_min,
+    time_max,
     *,
     catalog=None,
-    max_magnitude: float = np.inf,
+    magnitude_max: float = np.inf,
     seed: int = 0,
 ) -> tuple[T.EventTables, pd.DataFrame]:
     """
@@ -206,14 +211,14 @@ def simulate_etas(
         The corners (latitude, longitude; degrees) of the polygon of the
         catalog, as in `fit_etas()`. The background rate is that of the
         whole region, wherever its corners are.
-    start, end : datetime-like
+    time_min, time_max : datetime-like
         The first and the last time of the catalog. A forecast can start at
         the very time of an earthquake of ``catalog``.
     catalog : Catalog, Event or EventTables, optional
-        The events up to ``start``, itself included, whose aftershocks go on
-        in the new catalog. Those after ``start`` and those below the reference
+        The events up to ``time_min``, itself included, whose aftershocks go on
+        in the new catalog. Those after ``time_min`` and those below the reference
         magnitude are not read. Without it nothing happened before.
-    max_magnitude : float, default inf
+    magnitude_max : float, default inf
         The largest magnitude that the region can have.
     seed : int, default 0
         The seed of the random numbers. Another one gives another catalog: for a
@@ -257,8 +262,8 @@ def simulate_etas(
     ids, columns = pd.Index([]), [np.empty(0)] * 4
     if catalog is not None:
         ids, columns = _events(catalog)
-    first, last = (float(epoch_seconds(time)) for time in (start, end))
-    params = {"max_magnitude": max_magnitude, "seed": seed}
+    first, last = (float(epoch_seconds(time)) for time in (time_min, time_max))
+    params = {"max_magnitude": magnitude_max, "seed": seed}
     found = _catalog.simulate_etas(*columns, model, corners, first, last, **params)
 
     names = ("time", "latitude", "longitude", "magnitude")

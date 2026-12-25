@@ -62,7 +62,7 @@ def make_swarm(
     duration: float = 4 * 3600.0,
     sampling_rate: float = 40.0,
     radius: float = 150.0,
-    noise: float = 1e-7,
+    noise_level: float = 1e-7,
     seed: int = 0,
 ) -> SwarmExample:
     """
@@ -91,7 +91,7 @@ def make_swarm(
     radius : float, default 150.0
         How far the events are from the middle of the swarm, one standard
         deviation along each axis (m).
-    noise : float, default 1e-7
+    noise_level : float, default 1e-7
         The root mean square of the noise on each channel (m/s). It is white;
         at magnitude 0 and 10 km the S wave is about as large.
     seed : int, default 0
@@ -129,7 +129,7 @@ def make_swarm(
     for code, lat, lon in zip(
         stations["station"], stations["latitude"], stations["longitude"], strict=True
     ):
-        data = rng.normal(0.0, noise, (3, count))
+        data = rng.normal(0.0, noise_level, (3, count))
         distance = gps2dist_azimuth(lat, lon, latitude, longitude)[0]
         # The scattered waves: when they come after the P wave (a third of
         # them, before the S wave) or the S wave, how much earlier they are for
@@ -208,7 +208,7 @@ def make_swarm(
         {
             "event_id": rows["event_id"],
             "resource_id": rows["event_id"] + "/magnitude",
-            "mag": rows["magnitude"].round(1),
+            "magnitude": rows["magnitude"].round(1),
             "magnitude_type": "ML",
             "preferred": True,
         }

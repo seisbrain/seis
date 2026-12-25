@@ -365,6 +365,7 @@ reference:
       desc: Subspace detection, finding small earthquakes that look like known ones in continuous records, after Detex.
       contents:
         - detect.make_detectors
+        - detect.set_thresholds
         - detect.Detectors
         - detect.scan
         - detect.associate

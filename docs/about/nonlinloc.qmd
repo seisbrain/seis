@@ -127,7 +127,7 @@ The options and settings of `locate` and `travel_time_grids` and the NonLinLoc s
 | `grid_spacing` | `VGGRID` `dx` |
 | `search_spacing` | `LOCGRID` `dx` |
 | `margin` | `LOCGRID` extent (`locate`), `VGGRID` extent (`travel_time_grids`) |
-| `max_depth` | `LOCGRID` `z_num` (`locate`), `VGGRID` `z_num` (`travel_time_grids`) |
+| `depth_max` | `LOCGRID` `z_num` (`locate`), `VGGRID` `z_num` (`travel_time_grids`) |
 | `pick_uncertainty` | `NLLOC_OBS` `ErrMag` |
 | `init_num_cells`, `min_node_size`, `max_num_nodes`, `num_scatter`, `stop_on_min_node_size` | `LOCSEARCH OCT` |
 | `method` | `LOCMETH` method |
@@ -141,8 +141,8 @@ The options and settings of `locate` and `travel_time_grids` and the NonLinLoc s
 | `delays` | `LOCDELAY` |
 | `seed` | `CONTROL` seed |
 | `phases` | `VGTYPE` |
-| `max_distance` | `VGGRID` `y_num` (400000 m at 1000 m spacing: 401 nodes, as `VGGRID 2 401`) |
-| `min_depth` | `VGGRID` `z_orig` |
+| `distance_max` | `VGGRID` `y_num` (400000 m at 1000 m spacing: 401 nodes, as `VGGRID 2 401`) |
+| `depth_min` | `VGGRID` `z_orig` |
 | `grid_mode` | `GTMODE` `GRID2D`/`GRID3D` |
 | `labels` | `GTSRCE` |
 | `directory` | `GTFILES` |

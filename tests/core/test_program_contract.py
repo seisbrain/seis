@@ -109,7 +109,7 @@ def _growclust_data():
     from seis.locate import catalog_differential_times
 
     data = _catalog_data(
-        n_events=12, event_radius=2000.0, depth_range=(8000.0, 10000.0), seed=5
+        n_events=12, event_radius=2000.0, depth_min=8000.0, depth_max=10000.0, seed=5
     )
     data.dts = catalog_differential_times(data.input).assign(cc=1.0)
     return data
@@ -139,7 +139,7 @@ def _source_data():
 def magnitudes(result) -> tuple[np.ndarray, np.ndarray]:
     """Every magnitude value."""
     mags = T.to_tables(result).magnitudes
-    return mags["mag"].to_numpy(np.float64), np.zeros(0, np.int64)
+    return mags["magnitude"].to_numpy(np.float64), np.zeros(0, np.int64)
 
 
 @cache
@@ -245,7 +245,7 @@ PROGRAMS = {
             store=d.store,
             **(d.kw | kw),
         ),
-        bad=(dict(freqmin=-1.0), "freqmin"),
+        bad=(dict(frequency_min=-1.0), "frequency_min"),
         summary=mechanisms,
     ),
     "real": Program(
@@ -602,9 +602,9 @@ def test_receivers_are_in_the_epoch_of_the_pick(prog):
             table.assign(
                 latitude=before["latitude"].to_numpy(),
                 longitude=before["longitude"].to_numpy(),
-                end_date=_MOVED,
+                time_max=_MOVED,
             ),
-            table.assign(start_date=_MOVED),
+            table.assign(time_min=_MOVED),
         ],
         ignore_index=True,
     )

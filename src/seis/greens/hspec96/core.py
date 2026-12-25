@@ -8,7 +8,7 @@ The integral over wavenumber is a discrete sum (Bouchon's periodic
 sources, spacing ``xleng``) at complex frequencies (damping ``alp`` over
 the FFT period), with the asymptotic part of each kernel integrated
 analytically; P-SV and SH propagate through compound matrices. Every
-trace is band-limited at ``max_frequency`` (flat to it, then a
+trace is band-limited at ``frequency_max`` (flat to it, then a
 half-cosine taper to zero at twice it, with the same padding of the
 transform as `seis.greens.qseis`), zero phase, and starts and ends by the
 same rules as that engine's.
@@ -23,7 +23,12 @@ import numpy as np
 
 from seis._seis import hspec96 as _hspec96
 from seis._seis import qseis as _qseis
-from seis.core._params import Defaults, check_settings, takes_settings
+from seis.core._params import (
+    Defaults,
+    check_settings,
+    compiled_names,
+    takes_settings,
+)
 from seis.core.velocity import _layer_table
 from seis.greens._engine import (
     LEAD_PERIODS,
@@ -45,6 +50,7 @@ where it has one. None is chosen for each run. The
 """
 
 
+@compiled_names(max_frequency="frequency_max")
 @takes_settings(SETTINGS)
 def compute(
     velocity_model,
@@ -55,7 +61,7 @@ def compute(
     sampling_rate: float | Callable | Sequence,
     duration: float | Callable | Sequence | None = None,
     components: Sequence[str] | None = None,
-    max_frequency: float | None = None,
+    frequency_max: float | None = None,
     lead: float | None = None,
     settings: Mapping | None = None,
 ) -> Store:
@@ -65,8 +71,8 @@ def compute(
     Parameters
     ----------
     velocity_model : pandas.DataFrame or path
-        Layers over a half-space, a row each: ``top`` (m, positive down;
-        ``depth`` is accepted too), ``vp``, ``vs`` (m/s), ``density``
+        Layers over a half-space, a row each: ``depth`` (that of the top, m,
+        positive down), ``vp``, ``vs`` (m/s), ``density``
         (kg/m³), ``qp`` and ``qs`` (``inf`` for no attenuation), the last the
         half-space; or a file of one. No layer may be a fluid.
     source_depths : array_like of float
@@ -86,12 +92,12 @@ def compute(
     components : sequence of str, optional
         Basis components (``ZSS`` ... ``REX`` for moment tensors, ``ZVF`` ...
         ``THF`` for forces); all fifteen if None.
-    max_frequency : float, optional
+    frequency_max : float, optional
         The traces are flat up to it (Hz) and tapered to zero at twice it; at
         most a quarter of the sampling rate, the default.
     lead : float, optional
         How long before the first P wave the traces start (s), the same in
-        every block; at least 1 / ``max_frequency``, by default four times
+        every block; at least 1 / ``frequency_max``, by default four times
         that, as the traces ring before a wave arrives.
     settings : dict, optional
         hspec96's other parameters, such as ``{"xleng": 200000.0}``: see
@@ -115,7 +121,7 @@ def compute(
     from seis import greens
 
     model = pd.DataFrame({
-        "top": [0.0, 2000.0, 20000.0],
+        "depth": [0.0, 2000.0, 20000.0],
         "vp": [4500.0, 6000.0, 7800.0],
         "vs": [2600.0, 3460.0, 4400.0],
         "density": [2400.0, 2700.0, 3300.0],
@@ -126,7 +132,7 @@ def compute(
         model, source_depths=[8000.0], distances=[10000.0, 20000.0],
         sampling_rate=10.0, duration=20.0,
     )
-    store.index[["distance_min", "distance_max", "max_frequency"]]
+    store.index[["distance_min", "distance_max", "frequency_max"]]
     ```
 
     More in the [guide](../user-guide/hspec96.qmd).
@@ -144,18 +150,18 @@ def _compute(
     sampling_rate,
     duration,
     components,
-    max_frequency,
+    frequency_max,
     lead,
     settings,
     good_to: float | None = None,
 ) -> Store:
     """`compute()`, or as the original programs do it with ``legacy``. The
-    blocks record ``good_to`` as their ``max_frequency`` if given."""
+    blocks record ``good_to`` as their ``frequency_max`` if given."""
     settings = check_settings(settings, SETTINGS)
     if settings.get("causal_q") is False:
         unused = ["reference_frequency"]
         check_settings(settings, SETTINGS, unused, "causal_q=False")
-    options = {"max_frequency": max_frequency, "lead": lead}
+    options = {"max_frequency": frequency_max, "lead": lead}
     params = settings | {k: v for k, v in options.items() if v is not None}
     _hspec96.check_params(legacy, **params)
     model = _layer_table(velocity_model, MODEL_COLUMNS, program="hspec96")
@@ -166,7 +172,7 @@ def _compute(
     names = list(_hspec96.COMPONENTS if components is None else components)
     rates = rate_groups(d, sampling_rate, duration)
     # one for every block, as seismograms align traces on their first samples
-    highest = max_frequency
+    highest = frequency_max
     if highest is None:
         highest = MAX_FREQUENCY_FRACTION * min(rate for _, rate, _ in rates)
     lead = params.setdefault("lead", LEAD_PERIODS / highest)
@@ -195,7 +201,7 @@ def _compute(
                 dt=out["dt"],
                 t0=out["t0"],
                 static=out["static"],
-                max_frequency=good_to or out["max_frequency"],
+                frequency_max=good_to or out["max_frequency"],
                 lead=lead,
             )
         )
@@ -213,9 +219,10 @@ def _compute(
         k: str(v) if isinstance(v, float) and not math.isfinite(v) else v
         for k, v in {**_hspec96.DEFAULTS, **params, "legacy": legacy}.items()
     }
+    parameters["frequency_max"] = parameters.pop("max_frequency")
     return Store(
         blocks,
-        model=model,
+        velocity_model=model,
         engine="hspec96",
         parameters=parameters | {"blocks": groups},
     )

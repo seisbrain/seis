@@ -143,7 +143,7 @@ def test_a_recording_in_a_file(rate, tmp_path):
         got, want = function(path, picks), function(read, picks)
         assert len(got) == len(want) > 0
         assert ((got["time"] - want["time"]).abs() <= pd.Timedelta("2us")).all()
-        same_table(got.assign(time=0, end_time=0), want.assign(time=0, end_time=0))
+        same_table(got.assign(time=0, time_max=0), want.assign(time=0, time_max=0))
 
 
 class TestCharacteristic:

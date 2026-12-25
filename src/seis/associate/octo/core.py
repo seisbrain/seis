@@ -28,7 +28,12 @@ from seis.citations import cite
 from seis.citations._bib import EIKONAL
 from seis.core import tables as T
 from seis.core._checks import each, not_negative, positive
-from seis.core._params import Defaults, check_settings, takes_settings
+from seis.core._params import (
+    Defaults,
+    check_settings,
+    compiled_names,
+    takes_settings,
+)
 from seis.core.geo import wrap_longitude
 from seis.core.stations import (
     POSITION_TOLERANCE,
@@ -56,6 +61,7 @@ _MODEL_SETTINGS = (
 
 
 @cite("lomax2000", *EIKONAL)
+@compiled_names(min_depth="depth_min", max_depth="depth_max")
 @takes_settings(SETTINGS)
 def associate(
     picks: pd.DataFrame,
@@ -63,8 +69,8 @@ def associate(
     velocity_model: pd.DataFrame | str | os.PathLike | tuple | StationTables,
     *,
     margin: float = 20_000.0,
-    min_depth: float = 0.0,
-    max_depth: float = 50_000.0,
+    depth_min: float = 0.0,
+    depth_max: float = 50_000.0,
     min_picks: int = 10,
     min_p_picks: int = 3,
     min_s_picks: int = 0,
@@ -93,7 +99,7 @@ def associate(
     margin : float, default 20000.0
         How far (m) outside the network events are searched: beyond the
         westernmost, easternmost, southernmost and northernmost station.
-    min_depth, max_depth : float, default 0.0 and 50000.0
+    depth_min, depth_max : float, default 0.0 and 50000.0
         The depths searched (m below sea level, negative above it).
     min_picks : int, default 10
         Fewest picks of an event, P and S together.
@@ -132,7 +138,7 @@ def associate(
         stations,
         velocity_model,
         margin=margin,
-        depth_range=(min_depth, max_depth),
+        depth_range=(depth_min, depth_max),
         settings=settings,
         min_picks=min_picks,
         min_p_picks=min_p_picks,
@@ -275,13 +281,13 @@ def _check_search_top(datum: float, top: float, station_depth: np.ndarray) -> No
     """
     if top < datum:
         raise ValueError(
-            f"min_depth = {top:g} m is above the top of the velocity model "
-            f"({datum:g} m below sea level): start the model at min_depth"
+            f"depth_min = {top:g} m is above the top of the velocity model "
+            f"({datum:g} m below sea level): start the model at depth_min"
         )
     below = (station_depth > datum) & (top < np.minimum(station_depth, 0.0))
     if below.any():
         raise ValueError(
-            f"min_depth = {top:g} m is above {int(below.sum())} station(s): give the "
+            f"depth_min = {top:g} m is above {int(below.sum())} station(s): give the "
             "velocity model's station_tables()"
         )
 
@@ -296,7 +302,7 @@ def _check_covered(
     if top < least or bottom > most or reach > far:
         raise ValueError(
             "the station tables are for another search: give station_tables() and "
-            "associate() the same min_depth, max_depth and margin"
+            "associate() the same depth_min, depth_max and margin"
         )
 
 

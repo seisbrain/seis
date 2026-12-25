@@ -69,7 +69,7 @@ def setup(case, size):
     def make():
         tables, _ = catalog.simulate_etas(MODEL, REGION, START, end, seed=1)
         events = tables.origins[["event_id", "time", "latitude", "longitude"]]
-        magnitudes = tables.magnitudes.set_index("event_id")["mag"]
+        magnitudes = tables.magnitudes.set_index("event_id")["magnitude"]
         magnitude = magnitudes[events["event_id"]].to_numpy()
         bins = np.round(magnitude / MAGNITUDE_BIN) * MAGNITUDE_BIN
         return {"events": events.assign(magnitude=np.round(bins, 1))}
@@ -83,8 +83,8 @@ def run_seis(case, inputs, threads):
         tables,
         COMPLETENESS,
         REGION,
-        start=START,
-        end=end,
+        time_min=START,
+        time_max=end,
         magnitude_bin=MAGNITUDE_BIN,
     )
 

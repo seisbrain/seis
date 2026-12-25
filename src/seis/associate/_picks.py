@@ -69,13 +69,13 @@ def warn_depth_edges(
         ends.append(
             f"{deep} of {n} events are at the bottom of the depths searched "
             f"({bottom:.0f} m below sea level): they may be deeper, with "
-            "wrong epicentres too, or false. Try a larger max_depth"
+            "wrong epicentres too, or false. Try a larger depth_max"
         )
     if high:
         ends.append(
             f"{high} of {n} events are at the top of the depths searched "
             f"({top:.0f} m below sea level), under stations higher up: they may be "
-            "shallower. Try a smaller min_depth"
+            "shallower. Try a smaller depth_min"
         )
     if outer:
         ends.append(

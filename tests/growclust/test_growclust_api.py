@@ -44,7 +44,7 @@ SHIFTS = {"settings": {"hshiftmax": 10000.0, "vshiftmax": 10000.0}}
 @pytest.fixture(scope="module")
 def dataset():
     return make_synthetic(
-        n_events=12, event_radius=2000.0, depth_range=(8000.0, 10000.0), seed=5
+        n_events=12, event_radius=2000.0, depth_min=8000.0, depth_max=10000.0, seed=5
     )
 
 
@@ -471,7 +471,7 @@ def test_events_below_some_grid_tops_are_not_above_the_model(dataset, dts):
             make_grid(
                 g.data,
                 origin=(0.0, geometry(g)[0][1] + 12500.0),
-                spacing=geometry(g)[1],
+                grid_spacing=geometry(g)[1],
                 **g.attrs,
             )
             for g in grids.select(phase="S")

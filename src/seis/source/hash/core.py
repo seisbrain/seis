@@ -74,25 +74,25 @@ _STEP = 2000.0
 
 
 def takeoff_table(
-    model: pd.DataFrame, max_depth: float, max_distance: float
+    model: pd.DataFrame, depth_max: float, distance_max: float
 ) -> _hash.TakeoffTable:
     """
     The takeoff angles of P in a checked 1D ``model``, for sources from its top,
-    where the rays arrive, in whole steps down to ``max_depth`` (m below sea
-    level) or just below it, out to ``max_distance`` (m).
+    where the rays arrive, in whole steps down to ``depth_max`` (m below sea
+    level) or just below it, out to ``distance_max`` (m).
     """
     tops = model["depth"].to_numpy()
     top = float(tops[0])
-    bottom = max(200e3, float(tops[-1]) + 100e3, float(max_depth) + 100e3)
+    bottom = max(200e3, float(tops[-1]) + 100e3, float(depth_max) + 100e3)
     # (new arrays: the layers as a piecewise-linear profile)
     depth, vel = layer_nodes(model, bottom, "P")
     return _hash.TakeoffTable(
         np.ascontiguousarray(depth, dtype=np.float64),
         np.ascontiguousarray(vel, dtype=np.float64),
         min_depth=top,
-        max_depth=top + math.ceil((max_depth - top) / _STEP) * _STEP,
+        max_depth=top + math.ceil((depth_max - top) / _STEP) * _STEP,
         depth_spacing=_STEP,
-        max_distance=max_distance,
+        max_distance=distance_max,
     )
 
 

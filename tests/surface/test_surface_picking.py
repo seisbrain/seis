@@ -169,7 +169,7 @@ def test_another_curve_beside_the_strongest(two, truth):
     held = two.data * (np.abs(speed[:, None] / of - 1) < 0.2)
     images = seis.Patch(held, two.coords, two.dims, dict(two.attrs))
     with pytest.warns(sw.PoorFitWarning, match="another curve") as caught:
-        got = surface.pick_dispersion(images, wavelengths=(4.0, 60.0))
+        got = surface.pick_dispersion(images, wavelength_min=4.0, wavelength_max=60.0)
     assert (1 / got.period).min() > 13
     found = re.search(r"at (.*) m/s and (.*) s, is", str(caught[0].message))
     velocity, period = map(float, found.groups())
@@ -216,17 +216,23 @@ def test_limits(shots):
     leave nothing."""
     images = image(shots(3))
     whole = surface.pick_dispersion(images)
-    longer = surface.pick_dispersion(images, wavelengths=(4.0, 60.0))
+    longer = surface.pick_dispersion(images, wavelength_min=4.0, wavelength_max=60.0)
     assert (longer.velocity * longer.period).max() > LENGTH / 3
     assert len(longer) > len(whole)
-    shorter = surface.pick_dispersion(images, wavelengths=(10.0, 30.0))
+    shorter = surface.pick_dispersion(images, wavelength_min=10.0, wavelength_max=30.0)
     assert (shorter.velocity * shorter.period).min() >= 10.0
     noisy = image(shots(1, noise=2.0))
     assert (surface.pick_dispersion(noisy).height >= 0.5).all()
     none = r"^none of 46 periods has a velocity: .*\d+ "
     for given, why in (
-        ({"wavelengths": (1.0, 2.0)}, r"of waves longer than 2 m \(wavelengths"),
-        ({"wavelengths": (900.0, 1e3)}, r"of waves shorter than 900 m \(wavelengths"),
+        (
+            {"wavelength_min": 1.0, "wavelength_max": 2.0},
+            r"of waves longer than 2 m \(wavelength_max",
+        ),
+        (
+            {"wavelength_min": 900.0, "wavelength_max": 1e3},
+            r"of waves shorter than 900 m \(wavelength_min",
+        ),
         ({"min_height": 1.1}, r"with no peak above 1.1 \(min_height"),
     ):
         with pytest.warns(sw.DataSkippedWarning, match=none + why):
@@ -409,8 +415,11 @@ def test_an_image_of_group_velocities():
         ({"guide": [1.0, 200.0, 2.0]}, r"guide: must be a point \(period"),
         ({"guide": [(0.0, 200.0)]}, "guide.*: must be positive"),
         ({"min_height": -1.0}, "min_height"),
-        ({"wavelengths": (20.0, 10.0)}, "wavelengths: must be the least and"),
-        ({"wavelengths": (0.0, 10.0)}, r"wavelengths\[0\]: must be finite and positi"),
+        (
+            {"wavelength_min": 20.0, "wavelength_max": 10.0},
+            "wavelength_min: must be below",
+        ),
+        ({"wavelength_min": 0.0}, "wavelength_min: must be finite and positi"),
     ],
 )
 def test_refused_arguments(change, words):

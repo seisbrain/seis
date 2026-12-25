@@ -229,7 +229,7 @@ def test_parts_that_overlap_have_all_the_slopes():
 @pytest.mark.parametrize(
     ("data", "limits", "match"),
     [
-        (plane(0.0), (3e-4, -3e-4), "max_slope"),
+        (plane(0.0), (3e-4, -3e-4), "slope_max"),
         (plane(0.0), (-1.0, 1.0), "the number of slopes"),
         (plane(0.0, samples=40), RANGE, "the record"),
         (plane(0.0).astype(complex), RANGE, "samples of complex128"),
@@ -315,14 +315,14 @@ def test_windows_in_samples_and_rounded_up():
         ({**WINDOW, "time": np.nan}, "time: nan is not the length"),
         ({**WINDOW, "time": "long"}, "time: 'long' is not the length"),
         ({**WINDOW, "time": (1.0, "m")}, "time: a window in m, not in s"),
-        ({**WINDOW, "min_slope": 3e-4}, "max_slope: must be above min_slope"),
-        ({**WINDOW, "min_slope": np.nan}, "min_slope: must be finite"),
-        ({**WINDOW, "max_slope": 1.0}, "the number of slopes: must be at most 10000"),
-        ({**WINDOW, "max_slope": 5e-3}, "the record: must have more than 420 samples"),
+        ({**WINDOW, "slope_min": 3e-4}, "slope_max: must be above slope_min"),
+        ({**WINDOW, "slope_min": np.nan}, "slope_min: must be finite"),
+        ({**WINDOW, "slope_max": 1.0}, "the number of slopes: must be at most 10000"),
+        ({**WINDOW, "slope_max": 5e-3}, "the record: must have more than 420 samples"),
     ],
 )
 def test_bad_arguments(given, message):
-    given = {"min_slope": RANGE[0], "max_slope": RANGE[1], **given}
+    given = {"slope_min": RANGE[0], "slope_max": RANGE[1], **given}
     with pytest.raises(ValueError, match=message):
         wf.local_slopes(as_patch(plane(0.0)), **given)
 

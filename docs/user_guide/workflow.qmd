@@ -96,13 +96,7 @@ len(tables.events)
 For your own picks, [check that `min_picks` is high enough](octo.qmd#shifted-picks).
 
 ::: {.callout-note title="Instead: picks already grouped by event_id"}
-Skip association and give an events table. Hypoinverse then starts each event below the station with the earliest P.
-
-```python
-import pandas as pd
-
-tables = {"events": pd.DataFrame({"event_id": picks["event_id"].unique()}), "picks": picks}
-```
+Skip association and give the picks to the next step in place of `tables`. Hypoinverse then starts each event below the station with the earliest P.
 :::
 
 ## 2. Locate

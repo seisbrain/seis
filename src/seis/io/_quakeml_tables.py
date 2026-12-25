@@ -356,6 +356,7 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
     ):
         o[name] = events.texts(name)
     events.creation(o)
+    o["is_new"] = events.own(o["comments"], "events")["is_new"] == 1.0
     out["events"] = o
 
     # Origins.
@@ -522,8 +523,8 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
         "preferred": _preferred(
             mids, mag_owner, out["events"]["preferred_magnitude_id"]
         ),
-        "mag": mags.floats("mag"),
-        **mags.errors("mag_errors", "mag_"),
+        "magnitude": mags.floats("mag"),
+        **mags.errors("mag_errors", "magnitude_"),
         "magnitude_type": mags.texts("magnitude_type"),
         "origin_id": mags.texts("origin_id"),
         "method_id": mags.texts("method_id"),

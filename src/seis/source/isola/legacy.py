@@ -13,11 +13,12 @@ from collections.abc import Mapping, Sequence
 
 import pandas as pd
 
-from seis.core._params import takes_settings
+from seis.core._params import compiled_names, takes_settings
 from seis.core.stations import StationsLike
 from seis.source.isola.core import SETTINGS, _moment_tensors
 
 
+@compiled_names(freqmin="frequency_min", freqmax="frequency_max")
 @takes_settings(SETTINGS)
 def moment_tensors(
     catalog,
@@ -25,13 +26,14 @@ def moment_tensors(
     velocity_model: pd.DataFrame | str | os.PathLike | None,
     waveforms,
     *,
-    freqmin: float,
-    freqmax: float,
+    frequency_min: float,
+    frequency_max: float,
     window_length: float,
     store=None,
     trial_depths: float | Sequence[float] | None = None,
     search_radius: float = 0.0,
-    time_shift: tuple[float, float] = (-10.0, 10.0),
+    time_shift_min: float = -10.0,
+    time_shift_max: float = 10.0,
     mode: str = "deviatoric",
     covariance: str = "none",
     seed: int = 0,
@@ -45,9 +47,9 @@ def moment_tensors(
     ----------
     catalog, stations, velocity_model, waveforms, store, station_settings : as there
         The inputs of `seis.source.isola.moment_tensors()`.
-    freqmin, freqmax, window_length : float
+    frequency_min, frequency_max, window_length : float
         The band (Hz) and the length (s) of the records, as there.
-    trial_depths, search_radius, time_shift : optional
+    trial_depths, search_radius, time_shift_min, time_shift_max : optional
         The search, as there.
     mode, covariance, seed, settings : optional
         The inversion, as there.

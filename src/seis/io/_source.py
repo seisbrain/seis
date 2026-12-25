@@ -194,11 +194,11 @@ class Source:
 
 def open_source(source=None, *, text: str | None = None) -> Source:
     """
-    The `Source` of a reader's ``source`` (or ``path``) or ``text=``: every
-    reader of `seis.io` and of the programs' ``io`` modules reads through
-    it. ``ValueError`` for both or neither, or for compressed content that
-    is not a valid stream; ``TypeError`` for any other kind of source,
-    ``OSError`` for a path that cannot be read.
+    The `Source` of a reader's ``path`` or ``text=``: every reader of `seis.io`
+    and of the programs' ``io`` modules reads through it. ``ValueError`` for
+    both or neither, or for compressed content that is not a valid stream;
+    ``TypeError`` for any other kind of source, ``OSError`` for a path that
+    cannot be read.
     """
     if text is not None:
         if source is not None:
@@ -248,8 +248,8 @@ def open_source(source=None, *, text: str | None = None) -> Source:
 
 
 def source_text(source=None, *, text: str | None = None) -> str:
-    """The text of a reader's ``source`` (or ``path``) or ``text=``, exactly
-    one of them, decoded as `open_source()` says."""
+    """The text of a reader's ``path`` or ``text=``, exactly one of them, decoded
+    as `open_source()` says."""
     return open_source(source, text=text).text()
 
 

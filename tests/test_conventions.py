@@ -7,8 +7,10 @@ methods of the extension's documented classes):
 - no parameter, ``DEFAULTS`` entry, public name (converters aside), shared
   table column or column of the locators' and HASH's array results names
   its unit (``_km``, ``_deg``, ``_ms``);
-- no parameter or ``DEFAULTS`` entry spells a band other than ``freqmin``
-  and ``freqmax``, or puts a phase last (``radiation_s``);
+- no parameter or ``DEFAULTS`` entry spells a band other than ``frequency_min``
+  and ``frequency_max``, or puts a phase last (``radiation_s``), and none, nor a
+  column of a table, a docstring or a guide, has a name that seis no longer uses
+  (``starttime``);
 - a documented parameter named for a physical quantity (distance, depth,
   elevation, thickness, velocity, density, time, period, frequency, moment,
   angle, gap)
@@ -53,7 +55,14 @@ import griffe
 import numpy as np
 import pandas as pd
 import pytest
-from shared import documented_objects, is_compiled, reference_names, resolve, spy_arrays
+from shared import (
+    doc_sections,
+    documented_objects,
+    is_compiled,
+    reference_names,
+    resolve,
+    spy_arrays,
+)
 
 import seis
 import seis.exceptions as se
@@ -120,8 +129,6 @@ QUANTITIES = frozenset(
         "delay",
         "frequency",
         "freq",
-        "freqmin",
-        "freqmax",
         "moment",
         "m0",
         "strike",
@@ -232,16 +239,38 @@ def test_names_carry_no_units(name, obj):
 
 
 #: Names of one concept spelt another way (conventions.qmd, Names and
-#: identifiers): a band is ``freqmin`` and ``freqmax``; a phase comes first
+#: identifiers): a band is ``frequency_min`` and ``frequency_max``; a phase comes first
 #: (``s_radiation``), as a trailing ``_s`` reads as seconds.
 OTHER_SPELLINGS = (
     "freq_min",
     "freq_max",
     *(f"{w}_{p}" for w in ("radiation", "lta", "sta", "window", "order") for p in "ps"),
 )
+#: Names that went when each thing got one name, of options and of columns.
+FORMER_NAMES = {
+    # the two ends of a range or of an axis are quantity_min and quantity_max
+    *("freqmin", "freqmax", "max_frequency", "max_magnitude"),
+    *("min_depth", "max_depth", "depth_range", "max_distance"),
+    *("min_slope", "max_slope", "min_velocity", "max_velocity"),
+    *("start_time", "end_time", "starttime", "endtime", "start_date", "end_date"),
+    *("minlatitude", "maxlatitude", "minlongitude", "maxlongitude", "lag_window"),
+    # one name for one thing
+    *("mag", "mag_uncertainty", "takeoff", "takeoff_uncertainty", "dvv_error"),
+}
+#: Options that went, by package: names that another package, or a table, still has.
+FORMER_OPTIONS = {
+    "catalog": {"start", "end"},
+    "greens": {"model", "top"},
+    "hypoinverse": {"pick_uncertainty", "wave"},
+    "io": {"source"},
+    "isola": {"time_shift", "top"},
+    "pick": {"on", "off"},
+    "surface": {"wavelengths"},
+    "traveltime": {"model", "wave"},
+}
 #: Names that programs gave what conventions.qmd's table of shared names has
 #: under another.
-OTHER_NAMES = {
+OTHER_NAMES = FORMER_NAMES | {
     "stream",
     "max_gap",
     "association_cutoff_distance",
@@ -253,6 +282,7 @@ OTHER_NAMES = {
     "num_scatter",
     "vp_vs",
     "vpvs_factor",
+    "sample_rate",
 }
 
 
@@ -273,8 +303,11 @@ def spelt_another_way(name: str) -> bool:
         ("window_p", True),
         ("max_gap", True),
         ("vp_vs", True),
-        ("freqmin", False),
-        ("energy_freqmax", False),
+        ("freqmin", True),
+        ("max_depth", True),
+        ("mag_uncertainty", True),
+        ("frequency_min", False),
+        ("max_separation", False),
         ("s_radiation", False),
         ("s_window", False),
         ("radiation_pattern", False),
@@ -286,10 +319,18 @@ def test_spelt_another_way(name, other):
 
 
 def test_one_spelling_per_concept():
-    """Parameters and ``DEFAULTS`` entries spell a band and a phase one way.
-    (What ``from_obspy`` takes is an ObsPy ``Stream``.)"""
+    """Parameters and ``DEFAULTS`` entries spell a band and a phase one way, and
+    none has a name that went: a branch from before that brings it back, and git
+    merges it without a conflict. (What ``from_obspy`` takes is an ObsPy
+    ``Stream``.)"""
+    legacy = [
+        f"{owner}.{name}".removeprefix("seis.")
+        for owner, name in public_names()
+        if owner.endswith(".legacy")
+    ]
+    assert "pick.legacy.ar_aic" in legacy
     bad = []
-    for name, obj in OBJECTS + COMPILED:
+    for name, obj in OBJECTS + COMPILED + [(n, resolve(n)) for n in legacy]:
         if name.endswith(".from_obspy"):
             continue
         names = parameter_names(obj)
@@ -297,6 +338,50 @@ def test_one_spelling_per_concept():
             names += defaults_keys(obj)
         bad += [f"seis.{name}: {n}" for n in names if spelt_another_way(n)]
     assert not bad, f"names spelt another way: {bad}"
+
+
+def test_former_names_are_gone_from_tables():
+    """From the shared tables, and from what a docstring says of the others.
+    (``tr`` takes ObsPy's names.)"""
+    held = table_columns()
+    for name, obj in OBJECTS:
+        if not name.endswith(".tr"):
+            held[name] = re.findall(r"`(?:\w+\.)*(\w+)[`=]", inspect.getdoc(obj) or "")
+    held = {name: FORMER_NAMES.intersection(words) for name, words in held.items()}
+    bad = {name: words for name, words in held.items() if words}
+    assert not bad, f"former names: {bad}"
+
+
+def former_options(name: str) -> set[str]:
+    """Those of the packages that ``name`` goes through (``source.isola.io``)."""
+    return set().union(*(FORMER_OPTIONS.get(part, ()) for part in name.split(".")))
+
+
+def test_former_options_are_gone():
+    """From the parameters and from what is said of them; a table may still have a
+    column of the name."""
+    bad = {}
+    for name, obj in OBJECTS:
+        said = doc_sections(inspect.getdoc(obj) or "").get("Parameters", [])
+        words = {*parameter_names(obj), *re.findall(r"`(\w+)`", "".join(said))}
+        if words := words & former_options(name):
+            bad[name] = words
+    assert not bad, f"former options: {bad}"
+
+
+def test_former_names_are_gone_from_the_guides():
+    """From the names in backticks, alone or with a value (``on=3``): those of a
+    package's options on the pages of its name. ObsPy's names stand in a call or
+    after a dot (``stats.starttime``)."""
+    bad = {}
+    for page in sorted(CONVENTIONS.parents[1].glob("*/*.qmd")):
+        text = page.read_text(encoding="utf-8")
+        text = re.sub(r"^```.*?^```", "", text, flags=re.S | re.M)
+        names = re.findall(r"`(\w+)(?:=[^`]*)?`", text)
+        words = (FORMER_NAMES | former_options(page.stem)).intersection(names)
+        if words:
+            bad[f"{page.parent.name}/{page.name}"] = words
+    assert not bad, f"former names: {bad}"
 
 
 def public_names() -> list[tuple[str, str]]:
@@ -464,7 +549,7 @@ def griffe_package():
 
 def test_quantities_state_their_units(griffe_package):
     """Every documented parameter named for a physical quantity, other than
-    a flag (``fix_depth : bool``), states its unit."""
+    a flag (``fix_depth : bool``) and a date, states its unit."""
     bad = []
     for name, _ in OBJECTS:
         target = griffe_package[name]
@@ -476,7 +561,8 @@ def test_quantities_state_their_units(griffe_package):
                 continue
             for entry in section.value:
                 text = entry.description
-                if str(entry.annotation).startswith("bool"):
+                # (a flag and a date have no unit)
+                if str(entry.annotation).startswith(("bool", "datetime")):
                     continue
                 if quantity(entry.name) and not (
                     UNIT.search(text) or DEFERS.search(text)
@@ -619,7 +705,7 @@ def test_octo_depths_are_named_depth():
 
     for function in (octo.associate, octo.station_tables):
         names = inspect.signature(function).parameters.keys()
-        assert {"min_depth", "max_depth"} <= names
+        assert {"depth_min", "depth_max"} <= names
     assert "zlim" in inspect.signature(compat.OctoAssociator).parameters
 
 
@@ -709,8 +795,8 @@ def wholespace_store():
     from seis import greens
 
     return greens.wholespace.compute(
-        vp=6000.0,
-        vs=3464.0,
+        velocity_p=6000.0,
+        velocity_s=3464.0,
         density=2700.0,
         source_depths=[3000.0, 4000.0],
         distances=[0.0, 2000.0, 4000.0],

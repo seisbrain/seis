@@ -152,7 +152,7 @@ def station_codes(keys, max_length: int) -> dict[tuple[str, str], str]:
     return codes
 
 
-def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
+def check_differential_times(differential_times: pd.DataFrame) -> pd.DataFrame:
     r"""
     Validate a differential time table and normalize its columns.
 
@@ -166,7 +166,7 @@ def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
 
     Parameters
     ----------
-    dt : pandas.DataFrame
+    differential_times : pandas.DataFrame
         Differential times with the columns ``event_id_1``,
         ``event_id_2``, ``network``, ``station``, ``phase`` and ``dt`` (s,
         travel time at event 1 minus travel time at event 2); for HypoDD
@@ -181,8 +181,8 @@ def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
     Returns
     -------
     pandas.DataFrame
-        The table with those of these columns that ``dt`` has, in a fixed
-        order.
+        The table with those of these columns that ``differential_times`` has, in
+        a fixed order.
 
     Raises
     ------
@@ -204,6 +204,7 @@ def check_differential_times(dt: pd.DataFrame) -> pd.DataFrame:
     when it relocates; this function leaves ``dt`` as given. See
     [About the shared methods](../about/shared_methods.qmd).
     """
+    dt = differential_times
     require_columns(dt, DT_REQUIRED, "differential times")
     # (No copy: pandas copies a column on write, and only a few change.)
     out = dt[[c for c in DT_ALL_COLUMNS if c in dt.columns]]

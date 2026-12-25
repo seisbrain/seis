@@ -179,13 +179,13 @@ def cells(
     if depth_breaks is not None:
         breaks = np.asarray(depth_breaks, dtype=np.float64)
         depth = origins["depth"].to_numpy(np.float64)
-        names = ("min_depth", "max_depth")
+        names = ("depth_min", "depth_max")
         ends = (-np.inf, np.inf)
         directions.append(_layers("depth_breaks", names, breaks, depth, ends))
     if time_breaks is not None:
         breaks = to_datetime64(time_breaks)
         time = origins["time"].to_numpy("datetime64[ns]")
-        names = ("start_time", "end_time")
+        names = ("time_min", "time_max")
         ends = ("NaT", "NaT")
         directions.append(_layers("time_breaks", names, breaks, time, ends))
 

@@ -220,7 +220,7 @@ def test_single_trace_input():
         (dict(window_length=0.0), "window_length"),
         (dict(pre=-1.0), "pre"),
         (dict(settings={"noise_pre_time": np.nan}), "noise_pre_time"),
-        (dict(freqmin=10.0, freqmax=5.0), "freq"),
+        (dict(frequency_min=10.0, frequency_max=5.0), "freq"),
         (dict(quantity="jerk"), "quantity"),
     ],
 )
@@ -283,9 +283,9 @@ def test_a_band_beyond_the_pre_filt_warns():
     nyquist = 1 / (2 * d.waveforms[0].get_coord("time").step / np.timedelta64(1, "s"))
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        spectra((0.15, 0.3, 16.0, 19.0), freqmax=16)
+        spectra((0.15, 0.3, 16.0, 19.0), frequency_max=16)
         spectra((0.15, 0.3, 40.0, 45.0))
-        spectra((0.15, 0.3, 0.8 * nyquist, nyquist), freqmax=nyquist)
+        spectra((0.15, 0.3, 0.8 * nyquist, nyquist), frequency_max=nyquist)
 
 
 def _clipped(
@@ -314,7 +314,7 @@ def test_clipped_traces():
         "station",
         "location",
         "channel",
-        "starttime",
+        "time_min",
         "patch",
         "flat_samples",
         "clipped",
@@ -337,7 +337,7 @@ def test_clipped_traces():
     table = source.clipped_traces(Stream([gappy, d.stream[0]]))
     assert table.station.tolist() == ["S001", "S001", d.stream[0].stats.station]
     assert table.clipped.tolist() == [False, True, False]
-    later = (table.starttime[1] - table.starttime[0]).total_seconds()
+    later = (table.time_min[1] - table.time_min[0]).total_seconds()
     assert later == pytest.approx(9 * gappy.stats.delta)
     with pytest.raises(ValueError, match="clip_samples"):
         source.clipped_traces(d.stream, clip_samples=-3)

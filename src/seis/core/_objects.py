@@ -460,6 +460,7 @@ def _event_columns(events, keys) -> dict:
         ],
     }
     _creation(events, out)
+    out["is_new"] = _own_fields(events, out["comments"], "events")["is_new"] == 1.0
     return out
 
 
@@ -613,13 +614,13 @@ def _arrival_columns(events, keys) -> dict:
 
 
 def _own_kind(table: str, name: str) -> str:
-    """The schema kind of one of seis's own fields: "float" or "str"."""
+    """The schema kind of one of seis's own fields: "float", "bool" or "str"."""
     return SCHEMAS[table][name]
 
 
 def _own_value(value, kind: str):
-    """A value of one of seis's own fields as its kind: a float (NaN if it
-    is none) or text ("" if none)."""
+    """A value of one of seis's own fields as objects hold its kind: a float (NaN
+    if it is none) or text ("" if none)."""
     if kind == "str":
         return "" if value is None else str(value)
     try:
@@ -826,8 +827,8 @@ def _magnitude_columns(events, keys) -> dict:
         "event_id": ids,
         "resource_id": rids,
         "preferred": _preferred(rids, ids, events, keys, "preferred_magnitude_id"),
-        "mag": _floats(_get(objs, "mag")),
-        **_errors(objs, "mag_errors", "mag_"),
+        "magnitude": _floats(_get(objs, "mag")),
+        **_errors(objs, "mag_errors", "magnitude_"),
         "magnitude_type": _texts(_get(objs, "magnitude_type")),
         "origin_id": _rids(_get(objs, "origin_id")),
         "method_id": _rids(_get(objs, "method_id")),
@@ -1459,7 +1460,8 @@ class _Columns:
         if kind == "objects":
             models = self.k.models
             return [models(v) if v else [] for v in col.tolist()]
-        # The builders read no "bool" column (``preferred`` is a table flag).
+        if kind == "bool":  # (objects hold only what is True)
+            return [v or None for v in col.tolist()]
         assert kind == "comments", kind
         # Comment ids follow from their parent's, so builds are repeatable.
         new, rid = self.k.new, self.k.rid
@@ -1853,8 +1855,8 @@ def build_magnitudes(df: pd.DataFrame, k) -> list:
     c = _Columns(df, k)
     columns = {
         "resource_id": c.rids("resource_id"),
-        "mag": c["mag"],
-        "mag_errors": c.errors("mag_"),
+        "mag": c["magnitude"],
+        "mag_errors": c.errors("magnitude_"),
         "magnitude_type": c["magnitude_type"],
         "origin_id": c.rids("origin_id"),
         "method_id": c.rids("method_id"),
@@ -1885,8 +1887,8 @@ def build_station_magnitudes(df: pd.DataFrame, k) -> list:
     columns = {
         "resource_id": c.rids("resource_id"),
         "origin_id": c.rids("origin_id"),
-        "mag": c["mag"],
-        "mag_errors": c.errors("mag_"),
+        "mag": c["magnitude"],
+        "mag_errors": c.errors("magnitude_"),
         "station_magnitude_type": c["magnitude_type"],
         "amplitude_id": [rid(a) if a else None for a in df["amplitude_id"].tolist()],
         "method_id": c.rids("method_id"),
@@ -1976,6 +1978,7 @@ def build_events(tables, k) -> list:
         for name in CHILDREN:
             values[name] = children[name].get(eid, [])
         out.append(k.finish_event(new("Event", **values)))
+    _set_own(out, c, "events", k)
     return out
 
 

@@ -150,7 +150,7 @@ def test_fuzz_streams(offsets, rate):
         assert any(x in str(e) for x in ("sampling rate", "max_lag", "are none"))
         return
     assert len(clusters.traces) == len(traces) == len(clusters.pairs.data)
-    assert clusters.linkage.shape == (max(len(traces) - 1, 0), 4)
+    assert clusters.tree.shape == (max(len(traces) - 1, 0), 4)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", MissingWaveformWarning)  # empty traces
         out = wf.trim_to(obspy.Stream(traces), clusters, pre=0.0, post=0.0)

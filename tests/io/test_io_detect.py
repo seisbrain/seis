@@ -140,7 +140,7 @@ def test_a_csv_file_of_events_is_a_table(tmp_path):
         tables = to_tables({"events": pd.read_csv(path, **options)})
         assert tables.events["event_id"].tolist() == ["01", "02"]
         assert tables.origins["depth"].tolist() == [8000.0, 9000.0]
-        assert tables.magnitudes["mag"].tolist() == [2.5]
+        assert tables.magnitudes["magnitude"].tolist() == [2.5]
 
 
 def test_picks_through_csv(tmp_path):

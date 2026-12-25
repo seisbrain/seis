@@ -11,7 +11,7 @@ and `read_greens()` (a `seis.greens.Store`), with a ``write_<kind>`` for each.
 their responses. `seis.io.quakeml.read_quakeml()` reads QuakeML as an ObsPy
 catalog.
 
-Sources. A reader's ``source`` is a path (``str`` or `os.PathLike`;
+Sources. A reader's ``path`` is a path (``str`` or `os.PathLike`;
 a ``str`` is always a path), ``bytes``, or a binary or text file object;
 literal text goes through ``text=``. gzip, bz2, xz and zstd content is
 recognized by its first bytes and decompressed. Text is decoded in Rust,

@@ -142,7 +142,7 @@ class TestTravelTimeTable:
         t = constant_table(5_000.0, 2_000.0)
         rio.write_travel_time_table(t, tmp_path / "tt.txt")
         back = rio.read_travel_time_table(tmp_path / "tt.txt")
-        for v in ("time", "ray_parameter", "vertical_slowness"):
+        for v in ("travel_time", "ray_parameter", "vertical_slowness"):
             np.testing.assert_allclose(back[v], t[v], rtol=1e-12, atol=1e-15)
         for v in ("distance", "depth"):
             np.testing.assert_allclose(back[v], t[v], rtol=1e-12)
@@ -175,8 +175,8 @@ class TestTravelTimeTable:
 
     def test_rejects_other_tables(self, tmp_path):
         t = constant_table(5_000.0, 2_000.0)
-        with pytest.raises(ValueError, match="travel-time table has no column time"):
-            rio.write_travel_time_table(t.drop(columns="time"), tmp_path / "x")
+        with pytest.raises(ValueError, match="table has no column travel_time"):
+            rio.write_travel_time_table(t.drop(columns="travel_time"), tmp_path / "x")
         with pytest.raises(TypeError, match=r"pandas\.DataFrame .* not dict"):
             rio.write_travel_time_table(t.to_dict(), tmp_path / "x")
         at = (t["phase"] == "S") & (t["distance"] == 2_000.0) & (t["depth"] == 1_000.0)
@@ -188,7 +188,10 @@ class TestTravelTimeTable:
             (t.assign(depth=t["depth"].mask(at)), "depth must be finite"),
             (t[~at], f"not a full grid: it has no row of {node}"),
             (pd.concat([t, t[at]]), f"it has more than one row of {node}"),
-            (t.assign(time=t["time"].mask(at)), "S time is nan .*without an arrival"),
+            (
+                t.assign(travel_time=t["travel_time"].mask(at)),
+                "S travel_time is nan .*without an arrival",
+            ),
         ):
             with pytest.raises(ValueError, match=match):
                 rio.write_travel_time_table(table, tmp_path / "x")

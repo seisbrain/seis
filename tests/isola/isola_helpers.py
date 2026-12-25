@@ -16,7 +16,7 @@ from seis._seis import isola as _isola
 #: A three-layer crust over a half-space, with density and Q.
 MODEL = pd.DataFrame(
     {
-        "top": [0.0, 3000.0, 25000.0],
+        "depth": [0.0, 3000.0, 25000.0],
         "vp": [5000.0, 6200.0, 7800.0],
         "vs": [2900.0, 3600.0, 4400.0],
         "density": [2500.0, 2800.0, 3300.0],
@@ -51,11 +51,12 @@ T0 = obspy.UTCDateTime(2024, 1, 1)
 
 #: Keywords of a quick catalog run on `dataset()`.
 QUICK = dict(
-    freqmin=0.02,
-    freqmax=0.1,
+    frequency_min=0.02,
+    frequency_max=0.1,
     trial_depths=DEPTHS,
     window_length=100.0,
-    time_shift=(-3.0, 3.0),
+    time_shift_min=-3.0,
+    time_shift_max=3.0,
     settings={"datum": 0.0, "n_bootstrap": 3, "n_samples": 100},
 )
 

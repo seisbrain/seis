@@ -14,7 +14,7 @@ from seis._seis import qseis as _qseis
 from seis import greens
 from seis.greens import _store, _synth
 
-MEDIUM = {"vp": 6000.0, "vs": 3464.0, "density": 2700.0}
+MEDIUM = {"velocity_p": 6000.0, "velocity_s": 3464.0, "density": 2700.0}
 
 # r up, t south, p east -> x north, y east, z down: x = -t, y = p, z = -r.
 _RTP_TO_NED = np.array([[0.0, -1.0, 0.0], [0.0, 0.0, 1.0], [-1.0, 0.0, 0.0]])
@@ -76,7 +76,7 @@ def closed_form(
     source's history at ``s`` (s after the origin; the moment rate for
     ``n`` = -1).
     """
-    a, b, rho = medium["vp"], medium["vs"], medium["density"]
+    a, b, rho = medium["velocity_p"], medium["velocity_s"], medium["density"]
     x = np.asarray(offset_ned, dtype=float)
     r = np.linalg.norm(x)
     g = x / r

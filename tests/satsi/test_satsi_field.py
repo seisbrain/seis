@@ -217,8 +217,8 @@ def test_the_cells_of_a_grid():
         time_breaks=["2024-01-04"],
         n_bootstrap=0,
     )
-    places = ["latitude", "longitude", "min_depth", "max_depth"]
-    assert list(stress) == ["group", *places, "start_time", "end_time", *VALUES]
+    places = ["latitude", "longitude", "depth_min", "depth_max"]
+    assert list(stress) == ["group", *places, "time_min", "time_max", *VALUES]
     assert 6 < len(stress) <= 3 * 3 * 2 and stress["group"].is_monotonic_increasing
     assert stress["n_mechanisms"].sum() == n
     row = stress.set_index("group").loc[chosen["group"]].reset_index()
@@ -226,12 +226,12 @@ def test_the_cells_of_a_grid():
     np.testing.assert_allclose(np.unique(middle), [-10e3, 0, 10e3], atol=1)
     assert (np.abs(middle - north) <= 5e3 + 1).all()
     np.testing.assert_allclose(row["longitude"], 179.99, atol=1e-6)
-    assert row["min_depth"].isin([-np.inf, 8e3, 15e3]).all()
-    assert ((row["min_depth"] <= depth) & (depth < row["max_depth"])).all()
+    assert row["depth_min"].isin([-np.inf, 8e3, 15e3]).all()
+    assert ((row["depth_min"] <= depth) & (depth < row["depth_max"])).all()
     early = (time < pd.Timestamp("2024-01-04")).tolist()
-    assert row["start_time"].isna().tolist() == early
-    assert row["end_time"].notna().tolist() == early
-    assert (row["end_time"].dropna() == pd.Timestamp("2024-01-04")).all()
+    assert row["time_min"].isna().tolist() == early
+    assert row["time_max"].notna().tolist() == early
+    assert (row["time_max"].dropna() == pd.Timestamp("2024-01-04")).all()
 
 
 def test_a_grid_is_groups_with_its_neighbours():
@@ -274,7 +274,7 @@ def test_a_change_with_time(turn):
         stress, _, _ = satsi.stress_field(
             catalog, time_breaks=["2024-02-01"], n_bootstrap=200, **kwargs
         )
-        stress["late"] = stress["start_time"].notna()
+        stress["late"] = stress["time_min"].notna()
         places = [k for k in ("latitude", "longitude") if k in stress]
         stress["place"] = stress.groupby(places).ngroup() if places else 0
         shmax = ["shmax_azimuth", "shmax_uncertainty"]

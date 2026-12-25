@@ -176,7 +176,7 @@ def read_crh(path=None, *, text: str | None = None) -> CrustModel:
     return _hyp.read_crh(source_text(path, text=text))[1]
 
 
-def write_crh(velocity_model, path, *, wave: str = "P") -> None:
+def write_crh(velocity_model, path, *, phase: str = "P") -> None:
     """
     Write a Hypoinverse CRH file, the velocities of one wave in layers.
 
@@ -192,18 +192,18 @@ def write_crh(velocity_model, path, *, wave: str = "P") -> None:
         of layers, which has the velocities of one wave.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
-    wave : str, default "P"
+    phase : str, default "P"
         ``"P"`` or ``"S"``: which velocities of a table to write. A table
         needs only those of ``"P"`` for P.
     """
-    if wave not in ("P", "S"):
-        raise ValueError(f"wave: must be 'P' or 'S', got {wave!r}")
+    if phase not in ("P", "S"):
+        raise ValueError(f"phase: must be 'P' or 'S', got {phase!r}")
     if not isinstance(velocity_model, _hyp.CrustModel):
-        if wave == "P" and "vs" not in velocity_model:
+        if phase == "P" and "vs" not in velocity_model:
             # (any ratio: the check of the table asks for vs, the file does not)
             velocity_model = _with_vs(velocity_model, 2.0)
-        velocity_model = _catalog.crust_model(velocity_model, wave)
-    write_text(path, _hyp.write_crh(f"seis {wave}", velocity_model))
+        velocity_model = _catalog.crust_model(velocity_model, phase)
+    write_text(path, _hyp.write_crh(f"seis {phase}", velocity_model))
 
 
 def read_crt(path=None, *, text: str | None = None) -> CrustModel:
@@ -226,18 +226,18 @@ def read_crt(path=None, *, text: str | None = None) -> CrustModel:
     return _hyp.read_crt(source_text(path, text=text))
 
 
-def write_crt(model: CrustModel, path) -> None:
+def write_crt(velocity_model: CrustModel, path) -> None:
     """
     Write a travel-time table model as a Hypoinverse CRT file.
 
     Parameters
     ----------
-    model : CrustModel
+    velocity_model : CrustModel
         A table model (``CrustModel.table``).
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
     """
-    write_text(path, _hyp.write_crt(model))
+    write_text(path, _hyp.write_crt(velocity_model))
 
 
 def read_archive(path=None, *, text: str | None = None) -> dict:

@@ -12,11 +12,13 @@ from seis._patch import Coord, Patch, Spool, spool
 from seis._seis import patch as _patch
 from seis._seis import slopes as _slopes
 from seis.citations import cite
+from seis.core._params import compiled_names
 
 
 @cite("neidell1971")
+@compiled_names(min_slope="slope_min", max_slope="slope_max")
 def local_slopes(
-    waveforms, min_slope: float, max_slope: float, *, samples: bool = False, **dim
+    waveforms, slope_min: float, slope_max: float, *, samples: bool = False, **dim
 ) -> tuple[Patch, Patch] | tuple[Spool, Spool]:
     r"""
     Find the slope of the arrivals at each sample of a dense array, such as a
@@ -32,7 +34,7 @@ def local_slopes(
         The records, filtered to the band of the arrivals, each patch of
         ``time`` and one other dimension, such as ``distance``, both evenly
         sampled. NaN marks missing samples and channels.
-    min_slope, max_slope : float
+    slope_min, slope_max : float
         The range of slopes to try (s/m, one over the apparent velocity),
         positive where arrivals come later at larger distances. Take it
         wider than the slopes that you look for: where the best is the first
@@ -124,7 +126,7 @@ def local_slopes(
     sure = slopes.data[semblance.data > 0.5]  # (s/m)
     ```
     """
-    options = (min_slope, max_slope, samples, dim)
+    options = (slope_min, slope_max, samples, dim)
     if isinstance(waveforms, Patch):
         return _of_patch(waveforms, *options)
     found = [_of_patch(patch, *options) for patch in spool(waveforms)]
@@ -132,7 +134,7 @@ def local_slopes(
 
 
 def _of_patch(
-    patch: Patch, min_slope: float, max_slope: float, samples: bool, dim: dict
+    patch: Patch, slope_min: float, slope_max: float, samples: bool, dim: dict
 ) -> tuple[Patch, Patch]:
     """`local_slopes()` of one patch."""
     others = [name for name in patch.dims if name != "time"]
@@ -152,7 +154,7 @@ def _of_patch(
         strict=True,
     )
     by_channel = patch.dims[0] == across
-    slopes = float(min_slope), float(max_slope)
+    slopes = float(slope_min), float(slope_max)
     scan = {
         "channel_step": dx,
         "sample_step": dt,

@@ -241,7 +241,7 @@ clusters = wf.cluster(wf.trim_to(filtered, picks, pre=2.0, post=6.0))
 clusters.traces[["event_id", "cluster", "time_shift", "stack_cc"]].head(3)
 ```
 
-`cluster` numbers the groups of similar waveforms: groups whose correlation stays below `min_cc` (0.5) are not lined up with each other. `stack_cc` is a waveform's correlation with the others of its group, lined up; a low one flags one that does not belong. Beside the table `traces`, the result has `pairs`, a [patch](patch.qmd) of each pair's correlation with its `lag` as a coordinate, and `linkage`, the dendrogram as a SciPy linkage matrix. A NaN is a pair that was not measured, as it has no positive peak within `max_lag`, not one that is unlike.
+`cluster` numbers the groups of similar waveforms: groups whose correlation stays below `min_cc` (0.5) are not lined up with each other. `stack_cc` is a waveform's correlation with the others of its group, lined up; a low one flags one that does not belong. Beside the table `traces`, the result has `pairs`, a [patch](patch.qmd) of each pair's correlation with its `lag` as a coordinate, and `tree`, the dendrogram as a SciPy linkage matrix. A NaN is a pair that was not measured, as it has no positive peak within `max_lag`, not one that is unlike.
 
 The detectors of [`seis.detect`](detect.qmd) group the events of a station too, but by all its components together, so their groups can differ: `detectors.events` says who is in which.
 
@@ -252,7 +252,7 @@ import matplotlib.pyplot as plt
 from scipy.cluster.hierarchy import dendrogram
 
 fig, ax = plt.subplots(figsize=(6, 3), layout="constrained")
-dendrogram(clusters.linkage, labels=list(clusters.traces["event_id"]),
+dendrogram(clusters.tree, labels=list(clusters.traces["event_id"]),
            color_threshold=1 - clusters.pairs.attrs["min_cc"], ax=ax)
 ax.set_ylabel("1 - cc")
 plt.show()

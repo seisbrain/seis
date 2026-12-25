@@ -374,10 +374,10 @@ def test_the_three_parts():
     st += trace(st[0].data, T0, station="S00")  # a duplicate, kept apart
     clusters = wf.cluster(st, max_lag=0.5, linkage="average", min_cc=0.6)
     assert isinstance(clusters, wf.Clusters)
-    traces, pairs, linkage = clusters.traces, clusters.pairs, clusters.linkage
+    traces, pairs, linkage = clusters.traces, clusters.pairs, clusters.tree
     assert list(traces) == [
         "seed_id",
-        "starttime",
+        "time_min",
         "patch",
         "event_id",
         "cluster",
@@ -388,7 +388,7 @@ def test_the_three_parts():
     assert traces["seed_id"].tolist() == [tr.id for tr in st]
     assert traces["seed_id"].dtype == traces["event_id"].dtype == "str"
     assert (traces["event_id"] == "").all()  # (cut at no pick)
-    assert (traces["starttime"] == np.datetime64(T0.ns, "ns")).all()
+    assert (traces["time_min"] == np.datetime64(T0.ns, "ns")).all()
     assert pairs.dims == ("trace", "other") and linkage.shape == (4, 4)
     assert pairs.get_coord("lag").units == "s"
     assert pairs.attrs == {
@@ -616,7 +616,7 @@ def test_cluster_edge_cases():
     with pytest.raises(ValueError, match="waveforms: there are none"):
         wf.cluster(obspy.Stream())
     one = wf.cluster(trace(np.arange(10.0)))
-    assert one.pairs.shape == (1, 1) and one.linkage.shape == (0, 4)
+    assert one.pairs.shape == (1, 1) and one.tree.shape == (0, 4)
     assert one.traces.time_shift[0] == 0.0 and one.traces.cluster[0] == 0
     # Traces count from their start times, wherever those are: these, a
     # minute apart, are compared.

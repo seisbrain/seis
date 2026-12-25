@@ -47,7 +47,7 @@ def small_grids(mode: str = "2D", *, angles: bool = True, **kw) -> Spool:
     """Travel-time grids of the test model for :func:`stations`, with their
     take-off angles unless ``angles`` is False."""
     kw.setdefault("grid_spacing", 500.0)
-    kw.setdefault("max_depth", 14000.0)
+    kw.setdefault("depth_max", 14000.0)
     kw.setdefault("margin", 8000.0)
     return travel_time_grids(
         stations(),

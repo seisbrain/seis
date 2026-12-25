@@ -405,16 +405,16 @@ class TestVelocity:
         with pytest.raises(ValueError, match="bottom"):
             layer_nodes(m, 5000.0)
 
-    @pytest.mark.parametrize("wave", ["Pg", "compressional", "", "x", None, 1])
-    def test_wave_must_be_p_or_s(self, wave):
+    @pytest.mark.parametrize("phase", ["Pg", "compressional", "", "x", None, 1])
+    def test_phase_must_be_p_or_s(self, phase):
         # finding 9: anything but P or S used to select the S velocities
         m = layered_model([0.0, 5000.0], [5000.0, 6000.0], [2900.0, 3500.0])
         for call in (
-            lambda: velocity_at(m, 100.0, wave),
-            lambda: layer_nodes(m, 9000.0, wave),
-            lambda: traveltime.first_arrival(m, 1000.0, 100.0, wave),
+            lambda: velocity_at(m, 100.0, phase),
+            lambda: layer_nodes(m, 9000.0, phase),
+            lambda: traveltime.first_arrival(m, 1000.0, 100.0, phase),
         ):
-            with pytest.raises(ValueError, match="wave: must be 'P' or 'S'"):
+            with pytest.raises(ValueError, match="phase: must be 'P' or 'S'"):
                 call()
         assert velocity_at(m, 100.0, "p") == 5000.0
         assert velocity_at(m, 100.0, "s") == 2900.0
@@ -463,7 +463,7 @@ class TestVelocity:
         ).assign(density=rho, qp=300.0, qs=150.0)
         table.to_csv(path := tmp_path / "model.csv", index=False)
         grid = dict(source_depths=[2e3], distances=[1e4], sampling_rate=2.0)
-        medium = dict(vp=5e3, vs=2.9e3, density=density)
+        medium = dict(velocity_p=5e3, velocity_s=2.9e3, density=density)
         data = examples.make_source(n_events=1, n_stations=2)
         spectra = source.spectra(data.catalog, data.waveforms)
         fit = partial(source.fit_spectra, data.catalog, data.inventory)
@@ -576,10 +576,6 @@ class TestVelocity:
                 check(other)
         with pytest.raises(ValueError, match=r"this table has \['depth', 'vp'\]"):
             check(m.drop(columns="vs"))
-        top = m.rename(columns={"depth": "top"})  # as in the models of seis.greens
-        pd.testing.assert_frame_equal(check(top), check(m))
-        with pytest.raises(ValueError, match="depth or top, not both"):
-            check(top.assign(depth=top["top"]))
         with pytest.raises(ValueError, match="at least one layer"):
             check(m[:0])
         with pytest.raises(ValueError, match="vp must be real numbers, not"):
@@ -631,7 +627,12 @@ class TestVelocity:
     def test_require_1d(self):
         m = layered_model([0.0], [5000.0], [3000.0])
         grid = velocity.layered_to_grid(
-            m, [0.0], [0.0], [0.0], "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0", spacing=1.0
+            m,
+            [0.0],
+            [0.0],
+            [0.0],
+            "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0",
+            grid_spacing=1.0,
         )
         velocity.require_1d(m, "P", "alt")
         velocity.require_1d("anything else", "P", "alt")
@@ -650,7 +651,12 @@ class TestVelocity:
         with pytest.raises(ValueError, match="must be positive"):
             velocity._checked_1d(m.assign(vp=-1.0), "P", "alt")
         grid = velocity.layered_to_grid(
-            m, [0.0], [0.0], [0.0], "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0", spacing=1.0
+            m,
+            [0.0],
+            [0.0],
+            [0.0],
+            "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0",
+            grid_spacing=1.0,
         )
         with pytest.raises(ValueError, match="P supports 1D velocity models only; alt"):
             velocity._checked_1d(grid, "P", "alt")

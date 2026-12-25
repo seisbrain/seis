@@ -214,11 +214,9 @@ def test_a_time_of_every_kind_of_table():
     patch = seis.Patch.from_timeseries(np.zeros(3), start=right, step=1.0)
     readers = {
         "events.time": lambda time: core.to_tables({"events": event.assign(time=time)}),
-        "stations.start_date": lambda time: channel_table(
-            stations.assign(start_date=time)
-        ),
-        "starttime": lambda time: Inventory.from_table(stations).select(starttime=time),
-        "time": lambda time: patch.select(time=(time, None)),
+        "stations.time_min": lambda time: channel_table(stations.assign(time_min=time)),
+        "epochs": lambda time: Inventory.from_table(stations).select(time=(time, None)),
+        "samples": lambda time: patch.select(time=(time, None)),
     }
     for name, read in readers.items():
         message = f"cannot read '{day}' as a time: write it as 2007-03-01T12:30:00"
@@ -276,6 +274,14 @@ def test_columns_that_no_table_has():
     silent(core.to_tables, more)
     silent(tables.replace, **more)
     silent(core.to_tables, {"picks": more["picks"].drop(columns="event_id")[:0]})
+    # Of a table by itself the user is told, as the others may have what is left out.
+    message = f"picks: columns ['mine'] {left_out}"
+    for picks in (more["picks"], PICKS.assign(mine=1)):
+        for read in (True, False):
+            one_warning(
+                DataSkippedWarning, message, core.to_tables, picks, read_picks=read
+            )
+    silent(core.to_tables, more["picks"][:0])
 
 
 #: The functions that read event ids, by the table and the name that the column has
@@ -286,6 +292,9 @@ ID_READERS = {
     ),
     ("picks", "picks.event_id"): lambda ids: core.to_tables(
         {"picks": PICKS.assign(event_id=ids)}
+    ),
+    ("unread picks", "picks.event_id"): lambda ids: core.to_tables(
+        {"picks": PICKS.assign(event_id=ids)}, read_picks=False
     ),
     ("phase picks", "picks.event_id"): lambda ids: phase_picks(
         PICKS.assign(event_id=ids)
@@ -483,13 +492,15 @@ MODEL_READERS = {
     "NonLinLoc's grids": lambda model: travel_time_grids(
         channel_table(stations_file(["00"], dtype=str)),
         model,
-        max_distance=3000.0,
-        max_depth=3000.0,
+        distance_max=3000.0,
+        depth_max=3000.0,
         angles=False,
     ),
     "TauP": _layered_model,
     "a ray": lambda model: first_arrival(model, 10.0, 5.0, "P"),
-    "the examples": lambda model: examples.make_synthetic(model=model, n_events=2),
+    "the examples": lambda model: examples.make_synthetic(
+        velocity_model=model, n_events=2
+    ),
 }
 
 

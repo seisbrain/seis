@@ -114,57 +114,45 @@ SEISDVV = "seisdvv"
 #: the Java executable (else ``java`` on PATH).
 TAUP_JAVA = "taup-java"
 
-#: pySATSI (``tests/satsi/satsi_helpers.py``) is the oracle of
-#: ``seis.source.satsi``, in an environment of its own, as it needs numpy
-#: below 2: ``SEIS_PYSATSI_PYTHON`` names its Python.
-PYSATSI = "pysatsi"
-
-#: SeismoStats (``tests/catalog/catalog_helpers.py``) is the oracle of
-#: ``seis.catalog``, in an environment of its own: ``SEIS_SEISMOSTATS_PYTHON``
-#: names its Python.
-SEISMOSTATS = "seismostats"
-
-#: The oracle name of bruces, the reference of declustering by windows and
-#: nearest neighbours: ``SEIS_BRUCES_PYTHON`` names its Python.
-BRUCES = "bruces"
-#: The oracle name of hypo_fault_imaging, the reference of the planes of
-#: events: ``SEIS_FAULT_IMAGING_PYTHON`` names the Python of its environment.
-FAULT_IMAGING = "hypo_fault_imaging"
-#: The oracle name of FaultNVC, the reference of the planes that events lie on:
-#: ``SEIS_FAULTNVC_PYTHON`` names the Python of its environment.
-FAULTNVC = "faultnvc"
-#: The oracle name of etas, the reference of the ETAS model:
-#: ``SEIS_ETAS_PYTHON`` names the Python of its environment.
-ETAS = "etas"
-#: EQcorrscan (``tests/detect/detect_helpers.py``) is the oracle of
-#: ``seis.detect``: ``SEIS_EQCORRSCAN_PYTHON`` names the Python of its
-#: environment.
-EQCORRSCAN = "eqcorrscan"
-#: The oracle name of swprocess, SeisLib and NoisePy, references of
-#: `seis.surface`'s measurements in one environment (``tests/surface/
-#: surface_helpers.py``): ``SEIS_DISPERSION_PYTHON`` names its Python.
-DISPERSION = "swprocess, seislib and noisepy"
+#: The oracles with a Python environment of their own: the variable that names
+#: its Python, and what is in it.
+OWN_PYTHON = {
+    "pysatsi": ("SEIS_PYSATSI_PYTHON", "pysatsi==0.2.6"),
+    "seismostats": ("SEIS_SEISMOSTATS_PYTHON", "seismostats==1.0.1"),
+    "bruces": ("SEIS_BRUCES_PYTHON", "bruces==0.5.0 and scikit-learn"),
+    "hypo_fault_imaging": (
+        "SEIS_FAULT_IMAGING_PYTHON",
+        "the packages and the release that docs/developers/00-tests.qmd names",
+    ),
+    "faultnvc": (
+        "SEIS_FAULTNVC_PYTHON",
+        "the packages and the release that docs/developers/00-tests.qmd names",
+    ),
+    "etas": (
+        "SEIS_ETAS_PYTHON",
+        "the package and the data that docs/developers/00-tests.qmd names",
+    ),
+    "eqcorrscan": ("SEIS_EQCORRSCAN_PYTHON", "eqcorrscan==0.5.2"),
+    "swprocess, seislib and noisepy": (
+        "SEIS_DISPERSION_PYTHON",
+        "swprocess==0.3.0, seislib==1.2.1 and noisepy-seis==0.9.93",
+    ),
+}
 
 
 def requires_reference(*names: str):
     """Mark a test that compares with the named oracles: reference programs
     (:data:`seis.test.reference._programs.PROGRAMS`, built by
     ``scripts/build_reference.sh`` and found through ``SEIS_BIN_DIR``),
-    :data:`ORACLE_PACKAGES`, :data:`HYPODD_EXAMPLES`, :data:`ISOLA_EXAMPLE`,
-    :data:`SEISDVV`, :data:`TAUP_JAVA`, :data:`PYSATSI`, :data:`SEISMOSTATS`,
-    :data:`BRUCES`, :data:`FAULT_IMAGING`, :data:`FAULTNVC`, :data:`ETAS`,
-    :data:`EQCORRSCAN` or :data:`DISPERSION`.
+    :data:`ORACLE_PACKAGES`, :data:`OWN_PYTHON`, :data:`HYPODD_EXAMPLES`,
+    :data:`ISOLA_EXAMPLE`, :data:`SEISDVV` or :data:`TAUP_JAVA`.
 
     Such tests live in ``tests/oracle_tests``: ``tests/conftest.py`` skips
     them unless pytest runs with ``--oracle``, and then refuses to run when
     an oracle they name is missing (:func:`missing_oracles`).
     """
-    known = (
-        set(PROGRAMS)
-        | set(ORACLE_PACKAGES)
-        | {HYPODD_EXAMPLES, ISOLA_EXAMPLE, SEISDVV, TAUP_JAVA, PYSATSI}
-        | {SEISMOSTATS, BRUCES, FAULT_IMAGING, FAULTNVC, ETAS, EQCORRSCAN, DISPERSION}
-    )
+    known = {*PROGRAMS, *ORACLE_PACKAGES, *OWN_PYTHON}
+    known |= {HYPODD_EXAMPLES, ISOLA_EXAMPLE, SEISDVV, TAUP_JAVA}
     unknown = sorted(set(names) - known)
     assert names and not unknown, f"unknown oracles: {unknown}"
     return pytest.mark.oracle(*names)
@@ -260,55 +248,12 @@ def missing_oracles(names) -> list[str]:
                 f"(such as TauP-2.1.1.jar) and {th.JAVA_VARIABLE} to Java unless "
                 "java is on PATH"
             )
-    if PYSATSI in names:
-        import satsi_helpers as sh
-
-        if not sh.have_pysatsi():
+    for name, (variable, content) in OWN_PYTHON.items():
+        if name in names and not Path(os.environ.get(variable, "")).is_file():
             problems.append(
-                f"pySATSI is missing: set {sh.PYSATSI_VARIABLE} to the Python of an "
-                f"environment with pysatsi=={sh.PYSATSI_VERSION}"
+                f"{name} is missing: set {variable} to the Python of an "
+                f"environment with {content}"
             )
-    if EQCORRSCAN in names:
-        variable = "SEIS_EQCORRSCAN_PYTHON"
-        if not Path(os.environ.get(variable, "")).is_file():
-            problems.append(
-                f"EQcorrscan is missing: set {variable} to the Python of an "
-                "environment with eqcorrscan==0.5.2"
-            )
-    own = {SEISMOSTATS, BRUCES, FAULT_IMAGING, FAULTNVC, ETAS, DISPERSION}
-    if not own.isdisjoint(names):
-        import catalog_helpers
-        import surface_helpers
-
-        for name, variable, content in (
-            (SEISMOSTATS, catalog_helpers.SEISMOSTATS_VARIABLE, "seismostats==1.0.1"),
-            (BRUCES, catalog_helpers.BRUCES_VARIABLE, "bruces==0.5.0 and scikit-learn"),
-            (
-                FAULT_IMAGING,
-                catalog_helpers.FAULT_IMAGING_VARIABLE,
-                "the packages and the release that docs/developers/00-tests.qmd names",
-            ),
-            (
-                FAULTNVC,
-                catalog_helpers.FAULTNVC_VARIABLE,
-                "the packages and the release that docs/developers/00-tests.qmd names",
-            ),
-            (
-                ETAS,
-                catalog_helpers.ETAS_VARIABLE,
-                "the package and the data that docs/developers/00-tests.qmd names",
-            ),
-            (
-                DISPERSION,
-                surface_helpers.DISPERSION_VARIABLE,
-                "swprocess==0.3.0, seislib==1.2.1 and noisepy-seis==0.9.93",
-            ),
-        ):
-            if name in names and not catalog_helpers.have_python(variable):
-                problems.append(
-                    f"{name} is missing: set {variable} to the Python of an "
-                    f"environment with {content}"
-                )
     return problems
 
 

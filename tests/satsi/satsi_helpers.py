@@ -19,7 +19,6 @@ from seis.core import EventTables
 #: The environment variable naming the Python that has pySATSI, which needs
 #: numpy below 2.
 PYSATSI_VARIABLE = "SEIS_PYSATSI_PYTHON"
-PYSATSI_VERSION = "0.2.6"
 
 
 class SatsiDraws(Draws):
@@ -172,16 +171,6 @@ def chain(n) -> list:
     return [(g, g + 1) for g in range(n - 1)]
 
 
-def have_pysatsi() -> bool:
-    """Whether ``SEIS_PYSATSI_PYTHON`` runs pySATSI of the version compared."""
-    python = os.environ.get(PYSATSI_VARIABLE)
-    if not python:
-        return False
-    code = "import importlib.metadata as m; print(m.version('pysatsi'))"
-    run = subprocess.run([python, "-c", code], capture_output=True, text=True)
-    return run.stdout.strip() == PYSATSI_VERSION
-
-
 #: Runs pySATSI on the jobs of `pysatsi()`, with the Python of its own
 #: environment. It takes the steps of pySATSI's main program after the
 #: mechanisms are read: the bootstrap (and the iterations over the nodal
@@ -195,6 +184,7 @@ def have_pysatsi() -> bool:
 _PYSATSI = """
 import contextlib
 import functools
+import importlib.metadata
 import io
 import json
 import sys
@@ -205,6 +195,8 @@ import pySATSI  # puts its folder on the path
 from functions import bootmech, fun, stress
 from functions.default_params import p_dict as defaults
 from scipy import sparse
+
+assert importlib.metadata.version("pysatsi") == "0.2.6"
 
 #: Decimals of pySATSI's results, which it rounds to 1 (angles) and 6.
 PRECISION = 13

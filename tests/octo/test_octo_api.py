@@ -645,16 +645,16 @@ class TestAboveSeaLevel:
 
     @pytest.mark.filterwarnings("ignore:no event")
     def test_waves_from_below_the_search(self, mountain, used):
-        """The head wave of a faster layer 2 km below the search is the first
+        """The head wave of a faster layer 26 km below the search is the first
         arrival, as in one table."""
         picks, channels, _ = mountain
         deep = channels.assign(elevation=-2000.0)
-        model = layered_model([0.0, 6000.0], [4000.0, 8000.0], [2300.0, 4600.0])
+        model = layered_model([0.0, 30e3], [4000.0, 8000.0], [2300.0, 4600.0])
         octo.associate(picks, deep, model, depth_max=4000.0, settings={"delta": 500.0})
         assert used[0].kind == "station_tables"
-        x, z = np.array([60e3]), np.array([1000.0])
+        x, z = np.array([150e3]), np.array([1000.0])
         tt = used[0].travel_time(x, x * 0, z, "P", 0.0, 0.0, 2000.0)
-        head = 60e3 / 8e3 + (5e3 + 4e3) * math.sqrt(1 / 4e3**2 - 1 / 8e3**2)
+        head = 150e3 / 8e3 + (29e3 + 28e3) * math.sqrt(1 / 4e3**2 - 1 / 8e3**2)
         assert tt[0] == pytest.approx(head, rel=1e-3)
 
     @pytest.mark.parametrize("change", [{"depth": np.inf}, {"elevation": -np.inf}])

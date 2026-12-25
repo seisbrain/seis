@@ -220,9 +220,10 @@ def run(
     if not len(places):
         return T.EventTables()
     depth = -receiver_elevation(places)
-    each("stations: depth", depth, np.isfinite(depth), "must be finite")
+    if len(endless := places["key"][~np.isfinite(depth)]):
+        raise ValueError(f"stations: depth of {endless.iloc[0]} must be finite")
     # (waves may come from deeper layers than the search has)
-    extent = (depth_range[0], depth_range[1] + 2 * margin)
+    extent = (depth_range[0], depth_range[1] + 2.0 * margin)
     projection, x, y, xlim, ylim, reach = search_area(places, margin)
     if not isinstance(velocity_model, pd.DataFrame):
         model = TravelTimeModel.homogeneous(*velocity_model, **travel)

@@ -1159,8 +1159,8 @@ class TestThreadCensus:
 
     def test_late_worker_names_are_waited_for(self):
         """A pool worker that names itself only after the call returned (a
-        thread started late on a loaded machine, as it made the HypoDD
-        ``format_dt_ct`` pool check flaky) is not a global pool's thread."""
+        thread started late on a loaded machine, as it once made a
+        pool check flaky) is not a global pool's thread."""
         code = (
             "import ctypes, threading, time\n"
             "def worker():\n"

@@ -15,9 +15,8 @@
 //! removed as outliers.
 //!
 //! Memory is bounded by the output: neighbours are found per event from a
-//! grid and not stored, only the pairs written (and the outliers of all
-//! examined pairs) are kept, and the output is limited to
-//! [`MAX_DIFF_TIMES`] rows.
+//! grid and not stored, only the pairs written are kept, and the output is
+//! limited to [`MAX_DIFF_TIMES`] rows.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -103,54 +102,6 @@ impl Ph2dtConfig {
     }
 }
 
-/// What became of an event in [`ph2dt`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Ph2dtStatus {
-    /// In at least one written pair (in event.sel).
-    Linked,
-    /// Valid, but in no written pair.
-    Unlinked,
-    /// Non-finite time, depth or coordinates, or coordinates out of range.
-    InvalidEvent,
-    /// One of its picks has a non-finite time or weight (the row is given).
-    InvalidPick,
-}
-
-impl Ph2dtStatus {
-    /// Numeric code: 0 linked, 1 unlinked, 2 invalid event, 3 invalid pick.
-    pub fn code(self) -> i64 {
-        match self {
-            Self::Linked => 0,
-            Self::Unlinked => 1,
-            Self::InvalidEvent => 2,
-            Self::InvalidPick => 3,
-        }
-    }
-}
-
-/// Delay times removed as outliers, one row each.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Ph2dtOutliers {
-    /// First event row.
-    pub ev1: Vec<i64>,
-    /// Second event row.
-    pub ev2: Vec<i64>,
-    /// Station row.
-    pub station: Vec<i64>,
-    /// Phase code.
-    pub phase: Vec<i64>,
-    /// Hypocentral separation (km).
-    pub separation: Vec<f64>,
-    /// Travel time of event 1 (s).
-    pub tt1: Vec<f64>,
-    /// Travel time of event 2 (s).
-    pub tt2: Vec<f64>,
-    /// Pick row of event 1.
-    pub pick1: Vec<i64>,
-    /// Pick row of event 2.
-    pub pick2: Vec<i64>,
-}
-
 /// Run statistics (as reported in ph2dt.log).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Ph2dtStats {
@@ -195,13 +146,6 @@ pub struct Ph2dtResult {
     /// Catalog differential times (rows refer to the input event, station
     /// and pick tables).
     pub dt: CatalogDt,
-    /// Removed outliers.
-    pub outliers: Ph2dtOutliers,
-    /// [`Ph2dtStatus`] code of each event.
-    pub status: Vec<i64>,
-    /// For [`Ph2dtStatus::InvalidPick`]: the first offending pick row;
-    /// [`crate::NO_ROW`] otherwise.
-    pub invalid_row: Vec<i64>,
     /// Statistics.
     pub stats: Ph2dtStats,
 }
@@ -225,8 +169,7 @@ struct PairSel {
     /// Observations the pair could take before the MAXOBS cap (within
     /// MAXDIST, outliers removed): MINOBS is tested on these.
     n_cand: usize,
-    /// (station, phase, pick of a, pick of b).
-    outliers: Vec<(usize, Phase, Pick, Pick)>,
+    n_outliers: usize,
     n_p: usize,
     n_s: usize,
     n_far: usize,
@@ -249,23 +192,13 @@ fn prepare(
     stations: &StationsRef<'_>,
     picks: &PicksRef<'_>,
     config: &Ph2dtConfig,
-    result: &mut Ph2dtResult,
+    stats: &mut Ph2dtStats,
 ) -> Prepared {
     let n = events.len();
-    let stats = &mut result.stats;
     let mut ok: Vec<bool> = (0..n).map(|i| events.is_valid(i)).collect();
-    for (i, &v) in ok.iter().enumerate() {
-        if !v {
-            result.status[i] = Ph2dtStatus::InvalidEvent.code();
-        }
-    }
     for k in 0..picks.len() {
         let e = picks.event[k] as usize;
-        if ok[e] && !picks.is_valid(k) {
-            ok[e] = false;
-            result.status[e] = Ph2dtStatus::InvalidPick.code();
-            result.invalid_row[e] = k as i64;
-        }
+        ok[e] = ok[e] && picks.is_valid(k);
     }
     stats.failed_events = ok.iter().filter(|&&v| !v).count();
     let valid = (0..n).filter(|&i| ok[i]);
@@ -428,7 +361,7 @@ fn select_pair(prep: &Prepared, a: usize, b: usize, sep: f64, config: &Ph2dtConf
             Phase::S => OUTLIER_VS,
         };
         if (x.time - y.time).abs() > sep / v + OUTLIER_SLACK {
-            sel.outliers.push((x.station, x.phase, x, y));
+            sel.n_outliers += 1;
             continue;
         }
         let flagged = x.weight < 0.0 || y.weight < 0.0;
@@ -521,16 +454,15 @@ impl Kept {
 }
 
 /// What one event contributes to the output: the pairs it owns that are
-/// written (neighbour row, separation, observations), the outliers of all
-/// pairs it owns (neighbour row, separation, station, phase, picks), and
-/// the counts of all pairs it owns. Rejected pairs keep only their counts,
+/// written (neighbour row, separation, observations) and the counts of all
+/// pairs it owns. Rejected pairs keep only their counts,
 /// and pass 1 keeps no neighbour lists ([`Scan`]), so what outlives one
 /// event's search is bounded by the output
 /// (`ph2dt::tests::memory_is_bounded_by_the_output`).
 #[derive(Default)]
 struct Owned {
     pairs: Vec<(usize, f64, Vec<Kept>)>,
-    outliers: Vec<(usize, f64, usize, Phase, Pick, Pick)>,
+    n_outliers: usize,
     n_p: usize,
     n_s: usize,
     n_far: usize,
@@ -540,7 +472,7 @@ struct Owned {
 ///
 /// Column lengths, indices and phase codes are checked (errors); events
 /// with invalid values, or with a pick with a non-finite time or weight,
-/// fail alone and are reported in [`Ph2dtResult::status`].
+/// fail alone and are counted in [`Ph2dtStats::failed_events`].
 pub fn ph2dt(
     events: EventsRef<'_>,
     stations: StationsRef<'_>,
@@ -550,7 +482,7 @@ pub fn ph2dt(
     ph2dt_limited(events, stations, picks, config, MAX_DIFF_TIMES)
 }
 
-/// [`ph2dt`] keeping at most `max_rows` differential times and outliers.
+/// [`ph2dt`] keeping at most `max_rows` differential times.
 fn ph2dt_limited(
     events: EventsRef<'_>,
     stations: StationsRef<'_>,
@@ -563,12 +495,8 @@ fn ph2dt_limited(
     picks.validate(events.len(), stations.len())?;
     config.validate()?;
     let n = events.len();
-    let mut result = Ph2dtResult {
-        status: vec![Ph2dtStatus::Unlinked.code(); n],
-        invalid_row: vec![crate::data::NO_ROW; n],
-        ..Default::default()
-    };
-    let prep = prepare(&events, &stations, &picks, config, &mut result);
+    let mut result = Ph2dtResult::default();
+    let prep = prepare(&events, &stations, &picks, config, &mut result.stats);
     let grid = event_grid(&prep.sep_geo, &prep.ok, config.max_sep);
 
     // Each event independently scans its neighbours, nearest first, until
@@ -613,20 +541,16 @@ fn ph2dt_limited(
                 own.n_p += sel.n_p;
                 own.n_s += sel.n_s;
                 own.n_far += sel.n_far;
-                let written = sel.n_cand >= config.min_obs && !sel.obs.is_empty();
-                let new = sel.outliers.len() + if written { sel.obs.len() } else { 0 };
+                own.n_outliers += sel.n_outliers;
+                if sel.n_cand < config.min_obs || sel.obs.is_empty() {
+                    continue;
+                }
+                let new = sel.obs.len();
                 if rows.fetch_add(new, Ordering::Relaxed) + new > max_rows {
                     continue;
                 }
-                own.outliers.extend(
-                    sel.outliers
-                        .into_iter()
-                        .map(|(station, phase, a, b)| (j, sep, station, phase, a, b)),
-                );
-                if written {
-                    own.pairs
-                        .push((j, sep, sel.obs.iter().map(Kept::new).collect()));
-                }
+                own.pairs
+                    .push((j, sep, sel.obs.iter().map(Kept::new).collect()));
             }
             own
         })
@@ -634,8 +558,7 @@ fn ph2dt_limited(
     let total = rows.into_inner();
     if total > max_rows {
         let rule = format!(
-            "ph2dt must keep at most {max_rows}, outliers included; lower max_neighbors, \
-             max_obs or max_separation"
+            "ph2dt must keep at most {max_rows}; lower max_neighbors, max_obs or max_separation"
         );
         return Err(CheckError::new(Kind::TooLarge, "differential times", rule).into());
     }
@@ -646,7 +569,6 @@ fn ph2dt_limited(
         .sum();
     result.dt.reserve(kept);
     let stats = &mut result.stats;
-    let mut in_pair = vec![false; n];
     let (mut n_obs, mut sum_off, mut n_strong, mut sum_off_strong) = (0usize, 0.0, 0usize, 0.0);
     let mut max_strong = f64::NAN;
     // (Each event's selections are freed once copied.)
@@ -657,28 +579,11 @@ fn ph2dt_limited(
         stats.p_pairs_total += own.n_p;
         stats.s_pairs_total += own.n_s;
         stats.far_observations += own.n_far;
-        stats.outliers += own.outliers.len();
-        // Selections hold the lower row first; orient them as (i, j).
-        let orient = |j: usize, a: Pick, b: Pick| if i > j { (b, a) } else { (a, b) };
-        for &(j, sep, station, phase, a, b) in &own.outliers {
-            let (p1, p2) = orient(j, a, b);
-            let o = &mut result.outliers;
-            o.ev1.push(i as i64);
-            o.ev2.push(j as i64);
-            o.station.push(station as i64);
-            o.phase.push(phase.code());
-            o.separation.push(sep);
-            o.tt1.push(p1.time);
-            o.tt2.push(p2.time);
-            o.pick1.push(p1.row as i64);
-            o.pick2.push(p2.row as i64);
-        }
+        stats.outliers += own.n_outliers;
         for (j, sep, obs) in &own.pairs {
             let (j, sep) = (*j, *sep);
-            // Pick rows as (i, j).
+            // Selections hold the lower row first; pick rows as (i, j).
             let swap = usize::from(i > j);
-            in_pair[i] = true;
-            in_pair[j] = true;
             stats.linked_pairs += 1;
             n_obs += obs.len();
             sum_off += sep;
@@ -715,11 +620,6 @@ fn ph2dt_limited(
     stats.avg_offset = ratio(sum_off, stats.linked_pairs);
     stats.avg_offset_strong = ratio(sum_off_strong, n_strong);
     stats.max_offset_strong = max_strong;
-    for (i, linked) in in_pair.iter().enumerate() {
-        if *linked {
-            result.status[i] = Ph2dtStatus::Linked.code();
-        }
-    }
     Ok(result)
 }
 
@@ -774,9 +674,7 @@ mod tests {
         assert_eq!(r.dt.len(), 6 * 12);
         assert_eq!(r.stats.p_selected, 36);
         assert_eq!(r.stats.s_selected, 36);
-        assert_eq!(r.status, vec![0, 0, 0, 0]);
-        assert_eq!(r.invalid_row, vec![-1; 4]);
-        assert!(r.outliers.ev1.is_empty());
+        assert_eq!((r.stats.failed_events, r.stats.outliers), (0, 0));
         assert_eq!(r.stats.weakly_linked_events, 4);
         // Weights average the two picks.
         let s = r.dt.phase.iter().position(|&p| p == 1).unwrap();
@@ -857,7 +755,6 @@ mod tests {
         };
         let r = ph2dt(ev.view(), st.view(), pk.view(), &cfg2).unwrap();
         assert!(r.dt.is_empty());
-        assert_eq!(r.status, vec![1; 8]);
         assert_eq!(r.stats.weakly_linked_events, 8);
         assert!(r.stats.avg_offset.is_nan() && r.stats.max_offset_strong.is_nan());
     }
@@ -925,11 +822,7 @@ mod tests {
         let r = ph2dt(ev.view(), st.view(), pk.view(), &cfg).unwrap();
         assert_eq!(r.stats.low_weight_picks, 2);
         assert_eq!(r.stats.duplicate_picks, 1);
-        assert_eq!(r.outliers.ev1.len(), 1);
-        assert_eq!(r.outliers.station[0], 1);
-        assert_eq!(r.outliers.pick2[0], outlier as i64);
-        assert_eq!(pk.event[r.outliers.pick1[0] as usize], 0);
-        assert_abs_diff_eq!(r.outliers.separation[0], 1.0, epsilon = 5e-3);
+        assert_eq!(r.stats.outliers, 1);
         // The flagged pick plus MAXOBS = 1 other observation.
         assert_eq!(r.dt.len(), 2);
         assert_eq!(r.dt.station[0], 0);
@@ -998,8 +891,6 @@ mod tests {
             ..Default::default()
         };
         let r = ph2dt(ev.view(), st.view(), pk.view(), &cfg).unwrap();
-        assert_eq!(r.status, vec![0, 2, 3, 0]);
-        assert_eq!(r.invalid_row, vec![-1, -1, bad as i64, -1]);
         assert_eq!(r.stats.failed_events, 2);
         // Station 5 is dropped for the two valid events (P and S each).
         assert_eq!(r.stats.bad_station_picks, 4);
@@ -1042,7 +933,7 @@ mod tests {
             &Ph2dtConfig::default(),
         )
         .unwrap();
-        assert!(r.dt.is_empty() && r.status.is_empty());
+        assert!(r.dt.is_empty() && r.stats.failed_events == 0);
         let mut bad_pk = pk.clone();
         bad_pk.event[0] = 99;
         assert!(ph2dt(ev.view(), st.view(), bad_pk.view(), &Ph2dtConfig::default()).is_err());
@@ -1056,7 +947,7 @@ mod tests {
             ..Default::default()
         };
         let full = ph2dt(ev.view(), st.view(), pk.view(), &c).unwrap();
-        let rows = full.dt.len() + full.outliers.ev1.len();
+        let rows = full.dt.len();
         assert!(rows > 0);
         let exact = ph2dt_limited(ev.view(), st.view(), pk.view(), &c, rows).unwrap();
         assert_eq!(exact, full);
@@ -1069,8 +960,8 @@ mod tests {
     /// Memory stays bounded by the output: colocated events that never
     /// find a strong neighbour each examine every other event, but nothing
     /// of those searches outlives them. Peak bytes held, counted exactly by
-    /// the test allocator on one thread: 419,180 B at 1,000 events and
-    /// 837,140 B at 2,000. (Keeping the examined lists, 16 B per examined
+    /// the test allocator on one thread: 387,180 B at 1,000 events and
+    /// 773,140 B at 2,000. (Keeping the examined lists, 16 B per examined
     /// pair, took 16.8 MB and 66.4 MB.) Caps 30% above, and linear growth.
     #[test]
     fn memory_is_bounded_by_the_output() {
@@ -1088,13 +979,13 @@ mod tests {
                 ph2dt(ev.view(), st.view(), pk.view(), &Default::default())
             });
             let r = r.unwrap();
-            assert_eq!((r.dt.len(), r.outliers.ev1.len()), (0, 0));
+            assert_eq!((r.dt.len(), r.stats.outliers), (0, 0));
             assert_eq!(r.stats.weakly_linked_events, n);
             peak
         };
         let (small, large) = (run(1000), run(2000));
         eprintln!("peak bytes: {small} at 1,000 events, {large} at 2,000");
-        assert!(small < 545_000 && large < 1_089_000, "{small} {large}");
+        assert!(small < 503_000 && large < 1_005_000, "{small} {large}");
         assert!(large < 3 * small, "{small} {large}");
     }
 
@@ -1127,7 +1018,6 @@ mod tests {
                 .collect();
         pairs.sort_unstable();
         assert_eq!(pairs, vec![(2, 3)]);
-        assert_eq!(r.status, vec![1, 1, 0, 0]);
         // 0.002 degrees, with coordinates rounded to single precision.
         assert_abs_diff_eq!(r.stats.avg_offset, 0.224, epsilon = 2e-3);
     }
@@ -1214,11 +1104,9 @@ mod tests {
             ..Default::default()
         };
         let run = |threads: usize| {
-            rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build()
-                .unwrap()
-                .install(|| ph2dt(ev.view(), st.view(), pk.view(), &cfg).unwrap())
+            seis_testsupport::on_threads(threads, || {
+                ph2dt(ev.view(), st.view(), pk.view(), &cfg).unwrap()
+            })
         };
         // Debug strings compare NaN statistics as equal.
         assert_eq!(format!("{:?}", run(1)), format!("{:?}", run(4)));

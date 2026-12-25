@@ -123,7 +123,6 @@ def test_result_catalog(dataset, dts):
         assert o.depth == ev["depth"][k]
     assert res["summary"]["n_relocated"] == 12
     assert res["datum"] == 0.0
-    assert res["bootstrap"] is None
 
 
 def test_bootstrap_uncertainties(dataset, dts):
@@ -139,7 +138,6 @@ def test_bootstrap_uncertainties(dataset, dts):
         seed=3,
         **SHIFTS,
     )
-    assert res["bootstrap"]["latitude"].shape == (8, 12)
     for k, event in enumerate(cat):
         o = event.preferred_origin()
         h = o.origin_uncertainty.horizontal_uncertainty
@@ -370,27 +368,6 @@ def test_the_datum_is_at_the_sensors(dataset, dts):
         **SHIFTS,
     )
     assert res["datum"] == 0.0
-
-
-def test_vpvs_factor_scales_the_s_ray_parameter_cut(dataset, dts):
-    """The smallest ray parameter of the S tables is ``rayparam_min`` times
-    ``vpvs_factor``, GrowClust's 1.732 whatever the model's ratio."""
-    model = layered_model([0.0, 12000.0], vp=[6000.0, 8000.0], vs=[3500.0, 4500.0])
-
-    def run(**settings):
-        settings |= SHIFTS["settings"] | {"rayparam_min": 0.16e-3}
-        cat = relocate(
-            dataset.catalog,
-            dataset.inventory,
-            model,
-            differential_times=dts,
-            settings=settings,
-        )
-        return origins(cat)
-
-    base = run()
-    assert run(vpvs_factor=1.732) == base
-    assert run(vpvs_factor=1.2) != base
 
 
 def test_model_nodes_are_below_the_datum():
@@ -627,18 +604,14 @@ CHANGED = {
     "nit": 12,
     "irelonorm": 3,
     "samp_type": 1,
-    "tt_dep0": 100.0,
     "tt_dep1": 30000.0,
     "tt_ddep": 1000.0,
-    "tt_del0": 100.0,
     "tt_del1": 90000.0,
     "tt_ddel": 2000.0,
     "rayparam_min": 1e-5,
-    "vpvs_factor": 1.8,
     "maxlink": 5,
     "nbeststa": 7,
     "torgdifmax": 4.0,
-    "shallowmode": "reflect",
 }
 
 
@@ -646,11 +619,11 @@ def test_every_parameter_reaches_rust(dataset, dts):
     """Each option and setting arrives in the binding, with a model or with
     grids; without it, the binding has the default."""
     grids = nll.travel_time_grids(dataset.inventory, dataset.model)
-    three_d = {"maxlink", "nbeststa", "torgdifmax", "shallowmode"}
+    three_d = {"maxlink", "nbeststa", "torgdifmax"}
     settings = {k: v for k, v in CHANGED.items() if k in SETTINGS}
     assert set(settings) == set(SETTINGS)
     for given in (dict(velocity_model=dataset.model), dict(grids=grids)):
-        tables = {k for k in SETTINGS if k.startswith(("tt_", "ray", "vpvs"))}
+        tables = {k for k in SETTINGS if k.startswith(("tt_", "ray"))}
         unused = tables if "grids" in given else three_d
         call = partial(
             with_arrays,

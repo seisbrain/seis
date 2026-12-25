@@ -116,7 +116,7 @@ This also rewrites the synthetic golden fixtures in `crates/seis-hypodd/tests/da
 
 ## Fuzzing
 
-Each program has a [cargo-fuzz](https://rust-fuzz.github.io/book/cargo-fuzz.html) crate in `fuzz/<program>` with a target per parser and numeric entry point. Run each target you touched for 5 minutes:
+Each program has a [cargo-fuzz](https://rust-fuzz.github.io/book/cargo-fuzz.html) crate in `fuzz/<program>` with a target per parser that a user's file reaches and per numeric entry point. Run each target you touched for 5 minutes:
 
 ```bash
 cargo install cargo-fuzz

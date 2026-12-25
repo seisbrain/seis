@@ -21,7 +21,6 @@ fuzz_target!(|data: &[u8]| {
     let depth = b.floats(nq, -2.0, 25.0);
     let slat = b.floats(ns, 34.7, 35.3);
     let slon = b.floats(ns, -117.3, -116.7);
-    let elev = b.floats(ns, -100.0, 3000.0);
     let nd2 = nd + usize::from(b.u8() == 255);
     let ev1 = b.ints(nd, -1, nq as i64);
     let ev2 = b.ints(nd, -1, nq as i64);
@@ -40,7 +39,6 @@ fuzz_target!(|data: &[u8]| {
     let stations = Stations {
         lat: slat.view(),
         lon: slon.view(),
-        elev: elev.view(),
     };
     let dts = DiffTimes {
         ev1: ev1.view(),

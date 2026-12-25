@@ -1,38 +1,10 @@
-//! Helpers shared by the integration tests: finding the reference
-//! binaries and the HypoDD example data, and skipping (or, with
-//! `SEIS_ORACLE`, failing) when they are missing.
-#![allow(dead_code)]
+//! The HypoDD example data of the integration tests.
 
 use std::path::{Path, PathBuf};
 
-/// Whether `SEIS_ORACLE` is on ([`seis_testsupport::env::flag`]).
-pub fn require_reference() -> bool {
-    seis_testsupport::env::flag("SEIS_ORACLE")
-}
+use seis_testsupport::oracle::skip;
 
-/// `v`, or None after printing why the test is skipped; panics instead
-/// when the reference is required.
-pub fn available<T>(v: Option<T>, what: &str) -> Option<T> {
-    if v.is_none() {
-        assert!(
-            !require_reference(),
-            "{what} not available and SEIS_ORACLE is on"
-        );
-        eprintln!("skipping: {what} not available (set SEIS_BIN_DIR / SEIS_HYPODD_EXAMPLES)");
-    }
-    v
-}
-
-#[macro_export]
-macro_rules! require {
-    ($e:expr, $what:literal) => {
-        match $crate::common::available($e, $what) {
-            Some(v) => v,
-            None => return,
-        }
-    };
-}
-
+/// The examples of the original, else [`skip`].
 pub fn examples() -> Option<PathBuf> {
     const DOWNLOAD: &str = "cmake/_deps/hypodd_upstream-src/examples";
     let candidates = [
@@ -48,4 +20,5 @@ pub fn examples() -> Option<PathBuf> {
         .into_iter()
         .flatten()
         .find(|p| p.join("example1").is_dir())
+        .or_else(|| skip("no HypoDD example data (set SEIS_HYPODD_EXAMPLES)"))
 }

@@ -39,7 +39,6 @@ fuzz_target!(|data: &[u8]| {
             r.time.is_finite() && r.time >= 0.0,
             "{r:?} {model:?} {src:?} {rcv:?}"
         );
-        assert!((0.0..=180.0).contains(&r.takeoff), "{r:?}");
         assert!(
             r.dtdx.is_finite() && r.dtdy.is_finite() && r.dtdz.is_finite(),
             "{r:?}"

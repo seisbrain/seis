@@ -426,7 +426,7 @@ def test_several_matches_use_the_first():
 class TestChangesDuringTheRecord:
     """The response at the start of a record is used to its end."""
 
-    CHANGE = ".*another response that begins before the record ends"
+    CHANGE = r".*change\(s\) of response during a record"
 
     def given(self, *later):
         """Two channels, and an inventory with other epochs of the first
@@ -447,6 +447,7 @@ class TestChangesDuringTheRecord:
             getattr(spool, method)([inv, another])
         (one,) = (w for w in caught if re.match(self.CHANGE, str(w.message)))
         named = (f"XX.S{k}..HHZ at {str(T0 + 2 + k)[:19]}" for k in range(2))
+        assert str(one.message).startswith("2 change(s)")
         assert str(one.message).endswith(f"time=...)): {', '.join(named)}")
         assert one.filename == __file__ and one.category is ResponseWarning
         # Before the change there is nothing to say.
@@ -454,6 +455,16 @@ class TestChangesDuringTheRecord:
         with warnings.catch_warnings():
             warnings.filterwarnings("error", self.CHANGE)
             getattr(early, method)(inv)
+
+    @pytest.mark.parametrize("method", METHODS)
+    def test_records_of_one_channel(self, method):
+        """Each change is counted, and named with its time."""
+        st, inv = self.given(seismometer(3000.0), seismometer(4000.0))
+        patch, cut = seis.Patch.from_obspy(st[0]), str(T0 + 3)
+        records = [patch.select(time=t) for t in ((None, cut), (cut, None))]
+        named = ", ".join(f"XX.S0..HHZ at {str(T0 + t)[:19]}" for t in (2, 4))
+        with pytest.warns(ResponseWarning, match=rf"^2 change\(s\) .*: {named}$"):
+            getattr(seis.Spool(records), method)(inv)
 
     @pytest.mark.parametrize("method", METHODS)
     def test_at_the_change_of_two_inventories(self, method):

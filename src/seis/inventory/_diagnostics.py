@@ -21,14 +21,15 @@ def every(ids: Sequence[str]) -> str:
     return f"{len(ids)} channels ({', '.join(ids)})"
 
 
-def warn(kind: str, ids: Sequence[str]) -> None:
-    """One `ResponseWarning` of ``kind`` about the channels ``ids``, if any."""
+def warn(kind: str, items: Sequence[str]) -> None:
+    """One `ResponseWarning` of ``kind`` about ``items``, if any: channels, or
+    changes of response (``"changed"``), each a channel and a time."""
+    noun = "change(s) of response" if kind == "changed" else "channel(s)"
     text = {
         "several": "with more than one matching response; using the first",
         "changed": (
-            "with another response that begins before the record ends, where the one "
-            "at its start was used to its end (cut the record there first, with "
-            "select(time=...))"
+            "during a record: the response at its start was used to its end (cut the "
+            "record there first, with select(time=...))"
         ),
         "list": (
             "with a response list stage extrapolated beyond its frequencies; "
@@ -42,7 +43,7 @@ def warn(kind: str, ids: Sequence[str]) -> None:
             "whose computed and reported sensitivities differ by more than 5 percent"
         ),
     }[kind]
-    _warn.warn_events(ResponseWarning, text, ids, noun="channel(s)")
+    _warn.warn_events(ResponseWarning, text, items, noun=noun)
 
 
 def warn_diagnostics(res: dict, ids: Sequence[str], hide_mismatch: bool) -> None:

@@ -146,7 +146,7 @@ records = seis.spool("records").chunk(time=None).load()
 band = (
     records.detrend("time")
     .taper(time=(1.0, "s"))
-    .pass_filter(time=(2.0, 20.0), zerophase=False)
+    .pass_filter(time=(2.0, 15.0), zerophase=False)
 )
 found = pick.filterpicker(band)
 before, after = pd.Timedelta("10s"), pd.Timedelta("30s")
@@ -164,7 +164,7 @@ events = octo.associate(picks, stations, model)
 
 Only the search for the P arrivals uses the filtered records. `ar_aic` filters for itself, and `refine` and [`polarity`](#polarities) need the raw ones. `seis.spool("records")` keeps an [index](patch.qmd#open-a-directory) of the files in the folder.
 
-The windows must be longer than the S−P time of the farthest station, but not much: of two earthquakes in one window at most one gets its P pick. The defaults need 45 samples a second. With 40, filter from 2 to 15 Hz and call `pick.ar_aic(windows, frequency_max=15.0, s_window=0.25)`. Keep the call of `refine`: in a test with 12 events, the depths from [Hypoinverse](hypoinverse.qmd) were off by 80 m in the median with it and by 330 m without. Weak events within some 10 km are another matter: move the band of `ar_aic` up, such as `frequency_min=5.0, frequency_max=40.0` where the records have 100 samples a second or more, and look on events that you know whether `refine` helps. On the days of a network in Iceland it moved good picks away.
+The windows must be longer than the S−P time of the farthest station, but not much: of two earthquakes in one window at most one gets its P pick. The defaults need 35 samples a second. Keep the call of `refine`: in `examples.make_swarm()` the depths from [Hypoinverse](hypoinverse.qmd) were off by 230 m in the median with it and by 730 m without. Weak events within some 10 km are another matter: move the band of `ar_aic` up, such as `frequency_min=5.0, frequency_max=40.0` where the records have 100 samples a second or more, and look on events that you know whether `refine` helps. On the days of a network in Iceland it moved good picks away.
 
 ## Filter before picking {#filtering-before-picking}
 

@@ -104,6 +104,7 @@ fn config(legacy: bool) -> Config {
         grid_spacing: Some(0.02),
         latitude_center: Some(42.75),
         legacy_real: legacy,
+        max_depth: 20.0,
         sanum: 300,
         ..Config::default()
     }

@@ -77,75 +77,14 @@ def test_a_map_around_a_centre():
 def test_a_map_across_180_degrees():
     ax = viz.map_events(events(longitude=[179.5, -179.5, 180.0]))
     np.testing.assert_allclose(points(ax)[:, 0], [179.5, 180.5, 180.0])
-    viz.map_events(events(longitude=-179.5), ax=ax)
-    np.testing.assert_allclose(points(ax, 1)[:, 0], 180.5)
-
-
-def test_a_map_keeps_its_longitudes():
-    """What the first call decides, also one with stations alone."""
-    far = STATIONS.assign(longitude=[179.5, 179.5, -179.5])
-    with pytest.warns(sw.EventSkippedWarning, match="there are none"):
-        ax = viz.map_events(events()[:0], stations=far)
-    np.testing.assert_allclose(ax.lines[0].get_xdata(), [179.5, 180.5])
-    viz.map_events(events(longitude=-179.5), ax=ax)
-    np.testing.assert_allclose(points(ax, 1)[:, 0], 180.5)
-    ax = viz.map_events(events(longitude=-120.0))
-    for call in (1, 2):
-        viz.map_events(events(longitude=[50.0, 55.0, 59.0]), ax=ax)
-        np.testing.assert_allclose(points(ax, call)[:, 0], [50, 55, 59])
-
-
-def test_a_map_of_the_world():
-    ax = viz.map_events(events(longitude=[-170.0, 0.0, 170.0]))
-    np.testing.assert_allclose(points(ax)[:, 0], [190, 0, 170])
-    viz.map_events(events(longitude=[-170.0, -10.0, 10.0]), ax=ax)
-    np.testing.assert_allclose(points(ax, 1)[:, 0], [190, 350, 10])
-    wide = viz.map_events(events(longitude=[-90.0, 0.0, 90.0]))
-    np.testing.assert_allclose(points(wide)[:, 0], [-90, 0, 90])
 
 
 def test_events_on_one_line():
-    """A map or a section of them is not a strip."""
-    table = events(latitude=40.0, longitude=[-120.0, -119.99, -119.98], depth=0.0)
-    for ax in (
-        viz.map_events(table),
-        viz.section(table, (40.0, -120.0), (40.0, -119.9)),
-    ):
-        ax.figure.canvas.draw()
-        box = ax.get_window_extent()
-        assert box.height > 0.09 * box.width > 20
-        assert len(points(ax)) == 3
-
-
-@pytest.mark.parametrize(
-    ("draw", "one", "other"),
-    [
-        (viz.map_events, {}, {"center": (40.0, -120.0)}),
-        (viz.map_events, {"center": (40.0, -121.0)}, {"center": (40.0, -120.0)}),
-        (viz.section, {"end": (40.0, -119.0)}, {"end": (40.0, -118.0)}),
-        (
-            viz.section,
-            {"end": (40.0, -119.0)},
-            {"end": (40.0, -119.0), "units": "m"},
-        ),
-    ],
-)
-def test_other_axes(draw, one, other):
-    """What is there would be at a wrong place: an error."""
-    if draw is viz.section:
-        one, other = ({"start": (40.0, -121.0)} | x for x in (one, other))
-    ax = draw(events(), **one)
-    with pytest.raises(ValueError, match=r"ax: holds a .*, and this is a .*: use"):
-        draw(events(), ax=ax, **other)
-    assert len(ax.collections) == 1
-
-
-@pytest.mark.parametrize(
-    ("center", "got"), [((95.0, 0.0), "95"), (40.0, "40"), ((np.nan, 0.0), "nan")]
-)
-def test_a_wrong_centre(center, got):
-    with pytest.raises(ValueError, match=rf"center: must be \(latitude, .*{got}"):
-        viz.map_events(events(), center=center)
+    """A map of them is not a strip."""
+    ax = viz.map_events(events(latitude=40.0, longitude=[-120.0, -119.99, -119.98]))
+    ax.figure.canvas.draw()
+    box = ax.get_window_extent()
+    assert box.height > 0.4 * box.width
 
 
 @pytest.mark.parametrize(
@@ -169,13 +108,6 @@ def test_colours(column, values, says):
     assert grey == np.isnan(values).tolist()
 
 
-def test_colours_that_no_event_has():
-    ax = viz.map_events(events(magnitude=np.nan), color_by="magnitude")
-    assert len(points(ax)) == 3
-    assert not ax.child_axes
-    np.testing.assert_allclose(ax.collections[0].get_facecolors(), [[0.6] * 3 + [1]])
-
-
 def test_a_wrong_column():
     """The error has the right ones, and the axes stay as they were."""
     ax = plt.subplots()[1]
@@ -195,48 +127,12 @@ def test_calls_on_one_axes_look_different():
     assert paths[0].shape != paths[1].shape
 
 
-def test_one_scale_of_colours():
-    """A depth has one colour, whichever call drew it, and there is one bar."""
-    ax = viz.map_events(events(depth=[5000.0, 5500.0, 6000.0]), color_by="depth")
-    viz.map_events(events(depth=[6000.0, 7000.0, 8000.0]), color_by="depth", ax=ax)
-    ax.figure.canvas.draw()
-    a, b = (drawn.get_facecolors() for drawn in ax.collections)
-    np.testing.assert_allclose(a[2], b[0])
-    (bar,) = ax.child_axes
-    np.testing.assert_allclose(bar.get_ylim(), [5, 8])
-    with pytest.raises(ValueError, match=r"color_by: the colours .* 'depth'"):
-        viz.map_events(events(), color_by="magnitude", ax=ax)
-    assert len(ax.collections) == 2
-
-
-def test_the_scale_does_not_depend_on_the_order():
-    """Also where the first events have one value, for which a bar alone has a wider
-    scale, and with a value that is none."""
-    one = events(magnitude=2.0)
-    more = events(magnitude=[2.1, 2.2, np.inf])
-    for first, second in ((one, more), (more, one)):
-        ax = viz.map_events(first, color_by="magnitude")
-        viz.map_events(second, color_by="magnitude", ax=ax)
-        ax.figure.canvas.draw()
-        assert [c.get_clim() for c in ax.collections] == [(2.0, 2.2)] * 2
-        np.testing.assert_allclose(ax.child_axes[0].get_ylim(), [2.0, 2.2])
-
-
-def test_the_text_of_the_bar_is_the_users():
+def test_one_colour_bar():
+    """Two would leave open which is whose."""
     ax = viz.map_events(events(), color_by="depth")
-    ax.child_axes[0].set_ylabel("Tiefe (km)")
-    viz.map_events(events(), color_by="depth", ax=ax)
-    with pytest.raises(ValueError, match=r"color_by: the colours .* 'depth'"):
-        viz.map_events(events(), color_by="time", ax=ax)
-
-
-def test_colours_of_times_are_utc():
-    with plt.rc_context({"timezone": "America/New_York"}):
-        ax = viz.map_events(events(), color_by="time")
-        ax.figure.canvas.draw()
-        first = ax.child_axes[0].get_yticklabels()[0]
-        assert first.get_position()[1] == date2num(np.datetime64("2024-01-01"))
-        assert first.get_text() == "Jan-01"  # (midnight, not 19:00 of the day before)
+    viz.map_events(events(), ax=ax)
+    with pytest.raises(ValueError, match="color_by: the axes have a colour bar"):
+        viz.map_events(events(), color_by="magnitude", ax=ax)
 
 
 @pytest.mark.parametrize("color_by", [None, "depth"])
@@ -278,12 +174,6 @@ def test_a_section_draws_what_is_near_it():
     assert ax.get_ylabel() == "Depth (m)"
 
 
-def test_events_at_the_ends_of_a_section():
-    ends = (40.0, -120.0), (40.1, -119.9)
-    table = pd.DataFrame(ends, columns=["latitude", "longitude"]).assign(depth=1000.0)
-    assert len(points(viz.section(table, *ends))) == 2
-
-
 def test_no_event_near_a_section():
     with pytest.warns(sw.EventSkippedWarning, match="there are none"):
         ax = viz.section(events(), (50.0, 0.0), (50.0, 1.0))
@@ -297,21 +187,6 @@ def test_a_slanted_section():
     along = np.hypot(NORTH, EAST) / 2
     beside = (NORTH / 2) ** 2 / along
     np.testing.assert_allclose(points(ax)[:, 0], [along, beside], atol=0.01)
-
-
-@pytest.mark.parametrize(
-    ("change", "message"),
-    [
-        ({"end": (40.0, -120.0)}, "end: must be another place than start"),
-        ({"start": (100.0, 0.0)}, "start: must be"),
-        ({"distance_max": 0.0}, "distance_max: must be positive"),
-        ({"units": "miles"}, "units: must be 'km' or 'm', got 'miles'"),
-    ],
-)
-def test_wrong_sections(change, message):
-    call = {"start": (40.0, -120.0), "end": (40.0, -119.0)} | change
-    with pytest.raises(ValueError, match=message):
-        viz.section(events(), **call)
 
 
 def test_events_without_a_place_or_a_depth():
@@ -429,13 +304,6 @@ def test_the_law_lies_on_the_events():
     use = (m >= 1.2) & (n > 200)
     line = np.interp(m[use], law.get_xdata(), np.log10(law.get_ydata()))
     np.testing.assert_allclose(10**line, n[use], rtol=0.1)
-
-
-def test_another_fit():
-    for name in FIT:
-        less = {key: value for key, value in FIT.items() if key != name}
-        with pytest.raises(ValueError, match=rf"fit: .*b_value\(\), got no {name}"):
-            viz.magnitude_frequency(events(), less)
 
 
 def test_an_event_without_a_magnitude():

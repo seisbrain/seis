@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import warnings
 
 import numpy as np
@@ -138,10 +139,10 @@ class TestStationTables:
     """One table per station."""
 
     @staticmethod
-    def _tables(model, depth, depth_range, spacing=1000.0):
+    def _tables(model, depth, depth_range, spacing=1000.0, cutoff=None):
         keys, depth = [f"S{i}" for i in range(len(depth))], np.array(depth)
         tables = models.station_tables(model, keys, depth, depth_range, 8e3, spacing)
-        return tables, tables.model(keys, 1.0, location_cutoff_distance=9e3)
+        return tables, tables.model(keys, 1.0, location_cutoff_distance=cutoff)
 
     def test_they_serve_the_search_at_every_station(self):
         """Also at one below the search."""
@@ -160,9 +161,18 @@ class TestStationTables:
         z = np.array([2000.0, -2400.0])
         tt = made.travel_time(z * 0, z * 0, z, "P", 0.0, 0.0, -400.0)
         np.testing.assert_allclose(tt, [2400.0 / 4000.0, 2000.0 / 4000.0], rtol=1e-3)
-        # none beyond the cutoff of the location
-        far = made.travel_time(z * 0 + 9001.0, z * 0, z, "P", 0.0, 0.0, -400.0)
-        assert np.isnan(far).all()
+
+    def test_the_cutoff_of_the_location(self):
+        x, z = np.array([5999.0, 6001.0]), np.full(2, 1000.0)
+        for cutoff, beyond in ((None, True), (6000.0, False)):
+            _, made = self._tables(HALF_SPACE, [800.0], (0.0, 5000.0), cutoff=cutoff)
+            tt = made.travel_time(x, x * 0, z, "P", 0, 0, 800.0)
+            assert np.isfinite(tt).tolist() == [True, beyond]
+
+    def test_stations_at_one_depth_share_their_table(self):
+        tables, _ = self._tables(HALF_SPACE, [800.0, 900.0, 800.0], (0.0, 5000.0))
+        a, b, c = tables.tables.values()
+        assert a is c and a is not b
 
     def test_min_depth_at_a_whole_number_of_nodes(self):
         """A station 800 m down and the top of the search 1000 m (one node)
@@ -494,6 +504,20 @@ def mountain():
 ABOVE = SMALL | {"depth_max": 10e3, "settings": {"min_node_size_location": 500.0}}
 
 
+@pytest.fixture
+def used(monkeypatch) -> list:
+    """The travel-time models that the runs of a test associate with."""
+    models = []
+    associate = octo_core._octo.associate
+
+    def spy(*args, model, **kwargs):
+        models.append(model)
+        return associate(*args, model=model, **kwargs)
+
+    monkeypatch.setattr(octo_core._octo, "associate", spy)
+    return models
+
+
 class TestAboveSeaLevel:
     def test_a_model_from_the_stations_height(self, mountain):
         picks, channels, truth = mountain
@@ -588,17 +612,9 @@ class TestAboveSeaLevel:
         assert np.median(off) < 300.0
 
     @pytest.mark.parametrize(("top", "limit"), [(0.0, 500.0), (-2000.0, 0.0)])
-    def test_the_limit_of_one_table(self, dataset, monkeypatch, top, limit):
+    def test_the_limit_of_one_table(self, dataset, used, top, limit):
         """At a station above sea level, a node above one in a borehole; just beyond
         it there is a table for each station."""
-        kinds = []
-        associate = octo_core._octo.associate
-
-        def spy(*args, model, **kwargs):
-            kinds.append(model.kind)
-            return associate(*args, model=model, **kwargs)
-
-        monkeypatch.setattr(octo_core._octo, "associate", spy)
         picks = _unassociated(dataset, 0)
         channels = channel_table(dataset.inventory).assign(elevation=100.0 - top)
         first = channels["station"] == channels["station"].iloc[0]
@@ -609,16 +625,39 @@ class TestAboveSeaLevel:
                 picks, channels, model, depth_min=top, settings={"delta": 500.0}
             )
             assert len(out.events) == len(dataset.truth)
-        assert kinds == ["table", "table", "station_tables"]
+        assert [m.kind for m in used] == ["table", "table", "station_tables"]
 
-    def test_the_cutoff_of_the_location(self, mountain):
-        """Picks of farther stations fit no event, also with a table for each."""
+    @pytest.mark.filterwarnings("ignore:no event")
+    def test_waves_from_below_the_search(self, mountain, used):
+        """The head wave of a faster layer 2 km below the search is the first
+        arrival, as in one table."""
+        picks, channels, _ = mountain
+        deep = channels.assign(elevation=-2000.0)
+        model = layered_model([0.0, 6000.0], [4000.0, 8000.0], [2300.0, 4600.0])
+        octo.associate(picks, deep, model, depth_max=4000.0, settings={"delta": 500.0})
+        assert used[0].kind == "station_tables"
+        x, z = np.array([60e3]), np.array([1000.0])
+        tt = used[0].travel_time(x, x * 0, z, "P", 0.0, 0.0, 2000.0)
+        head = 60e3 / 8e3 + (5e3 + 4e3) * math.sqrt(1 / 4e3**2 - 1 / 8e3**2)
+        assert tt[0] == pytest.approx(head, rel=1e-3)
+
+    @pytest.mark.parametrize("change", [{"depth": np.inf}, {"elevation": -np.inf}])
+    def test_a_station_without_end(self, mountain, change):
+        picks, channels, _ = mountain
+        with pytest.raises(ValueError, match=r"stations: depth.*must be finite"):
+            octo.associate(picks, channels.assign(**change), HALF_SPACE)
+
+    def test_a_run_takes_the_cutoff_of_the_location(self, mountain, used):
         picks, channels, _ = mountain
         model = layered_model([-3500.0], [VP_M], [VS_M])
         search = SMALL | {"depth_min": -3500.0, "depth_max": 10e3}
-        near = {"location_cutoff_distance": 8e3}
-        out = octo.associate(picks, channels, model, **search, settings=near)
-        assert 0 < out.origins["associated_phase_count"].max() < 72
+        x, z = np.array([7999.0, 8001.0]), np.zeros(2)
+        for cutoff, beyond in ((None, True), (8e3, False)):
+            settings = {"location_cutoff_distance": cutoff}
+            octo.associate(picks, channels, model, **search, settings=settings)
+            assert used[-1].kind == "station_tables"
+            tt = used[-1].travel_time(x, x * 0, z, "P", 0.0, 0.0, -2000.0)
+            assert np.isfinite(tt).tolist() == [True, beyond]
 
     def test_missing_elevations_are_sea_level(self, dataset):
         picks = _unassociated(dataset, 0)

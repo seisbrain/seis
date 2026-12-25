@@ -221,15 +221,18 @@ def run(
     if not len(places):
         return T.EventTables()
     depth = -receiver_elevation(places)
+    each("stations: depth", depth, np.isfinite(depth), "must be finite")
+    # (waves may come from deeper layers than the search has)
+    deepest = depth_range[1] + 2 * margin
     projection, x, y, xlim, ylim, reach = search_area(places, margin)
     if not isinstance(velocity_model, pd.DataFrame):
         model = TravelTimeModel.homogeneous(*velocity_model, **travel)
     elif _above_stations(_top(velocity_model), depth_range[0], depth, delta):
         keys = places["key"]
-        tables = station_tables(velocity_model, keys, depth, depth_range, reach, delta)
+        extent = (depth_range[0], deepest)
+        tables = station_tables(velocity_model, keys, depth, extent, reach, delta)
         model = tables.model(keys, **travel)
     else:
-        deepest = depth_range[1] + 2 * margin
         model = _table_model(velocity_model, reach, deepest, delta, travel)
     if time_before is None:
         time_before = _time_before(model, x, y, depth, xlim, ylim, depth_range)

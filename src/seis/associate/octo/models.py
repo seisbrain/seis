@@ -263,8 +263,8 @@ def station_tables(
     """
     The travel times of a 1D ``model`` (`check_layered_model()`) for a search
     above stations: a table for each of the stations ``keys`` at ``depth`` (m below
-    sea level), on nodes ``grid_spacing`` m apart, for sources in ``depth_range`` (m
-    below sea level) up to ``reach`` m away. Above the model's top its first layer
+    sea level), on nodes ``grid_spacing`` m apart, over ``depth_range`` (m
+    below sea level) and up to ``reach`` m away. Above the model's top its first layer
     counts.
     """
     depth_min, depth_max = depth_range
@@ -274,11 +274,12 @@ def station_tables(
     above = (float(depth.max()) - depth_min) / grid_spacing
     n_padding = math.floor(above + _ROUNDING) + 1 if above > -_ROUNDING else 0
     nx = _nodes(grid_spacing, reach)
-    tables = {}
-    for key, z in zip(keys, depth, strict=True):
-        above = n_padding * grid_spacing
-        # (a station may be below the search)
+    above = n_padding * grid_spacing
+    made = {}  # (stations at one depth share their table)
+    for z in np.unique(depth):
+        # (a station may be below the range)
         nz = _nodes(grid_spacing, above + max(depth_max - z, 0.0))
         velocities = _cell_velocities(model, grid_spacing, nz, above - z)
-        tables[key] = _table(velocities, grid_spacing, nx, nz, source=n_padding)
+        made[z] = _table(velocities, grid_spacing, nx, nz, source=n_padding)
+    tables = {key: made[z] for key, z in zip(keys, depth, strict=True)}
     return StationTables(tables, n_padding)

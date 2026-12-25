@@ -10,13 +10,13 @@ import pandas as pd
 
 from seis.core import _lanes, select
 from seis.core._checks import require_columns
-from seis.core._warn import warn
+from seis.core._warn import if_none, warn
 from seis.core.times import epoch_ns
 from seis.inventory import Response
 from seis.pick._catalog import _text, read_picks
 from seis.surface import _picking
 from seis.viz import _axes
-from seis.warnings import PickSkippedWarning
+from seis.warnings import MissingWaveformWarning, PickSkippedWarning
 
 if TYPE_CHECKING:
     from matplotlib.axes import Axes
@@ -180,11 +180,12 @@ def records(
 
     More in the [guide](../user-guide/viz.qmd#records).
     """
-    lanes = _lanes.some(waveforms)
-    made = None if synthetics is None else _lanes.some(synthetics)
-    over = {} if made is None else _pairs(lanes, made)
-    zeros, name = np.zeros(len(lanes), dtype=np.int64), ""
-    if reference_time is not None:
+    lanes = _lanes.given_lanes(waveforms)
+    made = _lanes.lanes([] if synthetics is None else synthetics)
+    over = _pairs(lanes, made) if len(lanes) and len(made) else {}
+    zeros = np.zeros(len(lanes), dtype=np.int64)
+    name = "" if reference_time is None else str(reference_time)
+    if name and len(lanes):
         zeros, name = _zeros(lanes, reference_time)
     rows = _rows(lanes, zeros)
 
@@ -214,11 +215,12 @@ def records(
         for time, x, style in curves:
             ax.plot(time, height - 0.45 * x / (largest or 1.0), **style)
             style["label"] = None  # (one entry in the legend)
-    if picks is not None:
+    if picks is not None and rows:
         _draw_picks(ax, picks, lanes, rows, axis)
     # (every row has its name while the names have room, 12 points each)
     room = ax.get_window_extent().height * 72.0 / ax.figure.dpi
-    shown = range(0, len(rows), math.ceil(12.0 * len(rows) / room))
+    step = max(1, math.ceil(12.0 * len(rows) / room))
+    shown = range(0, len(rows), step)
     ax.set_yticks(shown, [lanes.ids[rows[height][0]] for height in shown])
     ax.set_ylim(len(rows) - 0.4, -0.6)
     ax.set_xlabel(f"Time after {name} (s)" if name else "Time (UTC)")
@@ -302,6 +304,7 @@ def dispersion(
     if isinstance(result, pd.DataFrame):
         needs = ("wave", "velocity_type", "period", "velocity")
         require_columns(result, needs, "curves")
+        if_none(result, "curves: there are none", MissingWaveformWarning)
         ax = _axes.begin(ax)
         _draw_curves(ax, result, against, label, unit)
     elif label is not None:
@@ -316,15 +319,10 @@ def dispersion(
                 "image: must be of one record: energy.select(record=0, samples=True)"
             )
         ax = _axes.begin(ax)
-        from matplotlib.colors import LinearSegmentedColormap
-
-        x = image.frequency if against == "frequency" else 1.0 / image.frequency
-        y = 1.0 / image.slowness / unit
-        # (from no colour to that of the text, for light and for dark paper)
-        ink = ax.xaxis.label.get_color()
-        shades = LinearSegmentedColormap.from_list("ink", [(ink, 0.0), (ink, 1.0)])
-        look: dict[str, Any] = {"shading": "nearest", "rasterized": True}
-        ax.pcolormesh(x, y, image.mean.T, cmap=shades, zorder=0, **look)
+        if image is None:
+            if_none((), "image: there is none", MissingWaveformWarning)
+        else:
+            _draw_image(ax, image, against, unit)
     ax.set_xscale("log")
     # (labels at 1, 2 and 5 times the powers of ten do not run into each other)
     from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
@@ -335,6 +333,19 @@ def dispersion(
     ax.set_xlabel("Period (s)" if against == "period" else "Frequency (Hz)")
     ax.set_ylabel(f"Velocity ({units}/s)")
     return _axes.end(ax, show)
+
+
+def _draw_image(ax: Axes, image, against, unit) -> None:
+    """The mean of the images, from no colour to that of the text, for light and
+    for dark paper."""
+    from matplotlib.colors import LinearSegmentedColormap
+
+    x = image.frequency if against == "frequency" else 1.0 / image.frequency
+    y = 1.0 / image.slowness / unit
+    ink = ax.xaxis.label.get_color()
+    shades = LinearSegmentedColormap.from_list("ink", [(ink, 0.0), (ink, 1.0)])
+    look: dict[str, Any] = {"shading": "nearest", "rasterized": True}
+    ax.pcolormesh(x, y, image.mean.T, cmap=shades, zorder=0, **look)
 
 
 def _draw_curves(ax: Axes, curves: pd.DataFrame, against, label, unit) -> None:

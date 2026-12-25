@@ -55,7 +55,8 @@ def read_picks(picks) -> Rows:
     """The picks of a pick table or of anything `to_tables()` reads."""
     if isinstance(picks, pd.DataFrame):
         check_picks(picks)
-        _warn.if_none(picks, "picks: there are none", PickSkippedWarning)
+        if not len(picks):
+            _warn.warn(PickSkippedWarning, "picks: the table has none")
         return Rows("frame", picks)
     tables = T.to_tables(picks)
     if not len(tables.picks):

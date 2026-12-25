@@ -69,11 +69,6 @@ pub struct AngleGrid {
 }
 
 impl AngleGrid {
-    /// Angles at a node.
-    pub fn get(&self, i: [usize; 3]) -> TakeOff {
-        unpack(self.packed[i])
-    }
-
     /// Borrowed view of the grid.
     pub fn view(&self) -> AngleValues<'_> {
         AngleValues(self.packed.view())
@@ -298,9 +293,10 @@ mod tests {
             quality: 3,
         });
         let (az, dip, q) = unpack_split(g.packed.view());
-        assert_eq!(dip[[1, 1, 1]], g.get([1, 1, 1]).dip);
+        assert_eq!(dip[[1, 1, 1]], g.view().get([1, 1, 1]).dip);
         // edge nodes are null: NaN
-        assert!(g.get([0, 1, 1]).is_null() && dip[[0, 1, 1]].is_nan() && az[[0, 1, 1]].is_nan());
+        assert!(g.view().get([0, 1, 1]).is_null());
+        assert!(dip[[0, 1, 1]].is_nan() && az[[0, 1, 1]].is_nan());
         assert_eq!(q[[0, 1, 1]], 0);
         let back = pack_split(az.view(), dip.view(), q.view()).unwrap();
         assert_eq!(back.mapv(f32::to_bits), g.packed.mapv(f32::to_bits));
@@ -350,7 +346,7 @@ mod tests {
         // low quality corner -> lowest corner returned
         g.quality[[1, 0, 0]] = 2;
         let a = interp_angles(&geo, &g.grid().view(), [0.5, 0.5, 0.5], false).unwrap();
-        assert_eq!(a, g.grid().get([0, 0, 0]));
+        assert_eq!(a, g.grid().view().get([0, 0, 0]));
         assert!(interp_angles(&geo, &g.grid().view(), [3.0, 0.5, 0.5], false).is_none());
         // 2D flags
         g.quality.fill(10);
@@ -373,9 +369,7 @@ mod tests {
         g.azimuth[[0, 0, 0]] = 10.0;
         let a = interp_angles(&geo, &g.grid().view(), [0.9, 0.9, 0.9], false).unwrap();
         assert!(a.azimuth > 350.0 && a.azimuth < 351.0);
-        let packed = g.grid();
-        assert_eq!(packed.view().shape(), [2, 2, 2]);
-        assert_eq!(packed.view().get([0, 0, 0]), packed.get([0, 0, 0]));
+        assert_eq!(g.grid().view().shape(), [2, 2, 2]);
         assert_eq!(resolve_2d_azimuth(1.0, 30.0), 30.0);
         assert_eq!(resolve_2d_azimuth(-1.0, 30.0), 210.0);
         assert_eq!(resolve_2d_azimuth(400.0, 200.0), 20.0);

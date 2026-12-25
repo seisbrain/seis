@@ -401,6 +401,9 @@ def test_batches_fit_the_memory(monkeypatch):
     monkeypatch.setattr(_memory, "free_memory", lambda: None)
     monkeypatch.setattr(_memory.os, "cpu_count", lambda: 1)
     assert list(_memory.batches(sizes)) == [range(4), range(4, 7)]
+    # (what is free is looked up only where it decides something)
+    monkeypatch.setattr(_memory, "free_memory", lambda: pytest.fail("looked up"))
+    assert list(_memory.batches([500])) == [range(1)]
 
 
 class TestLoad:

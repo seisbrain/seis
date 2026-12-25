@@ -210,15 +210,7 @@ SeisBench reads all waveforms at once, resamples them to the model's `sampling_r
 picks = pick.model_pick(waveforms, "phasenet", settings={"overlap": 20.0, "stacking": "max"})
 ```
 
-| Setting | Meaning |
-|---|---|
-| `overlap` | How much the windows overlap that the model sees one after the other (s). |
-| `blinding` | What is not used at the start and the end of a window (s, s). With an `overlap` below the sum of both, parts of the waveforms are not picked. |
-| `stacking` | `"avg"` or `"max"`: how overlapping windows are combined. |
-| `strict` | Pick only where every component has data; else a missing component is zeros. |
-| `flexible_horizontal_components` | Take components 1 and 2 for N and E. |
-| `zerophase_resample` | A zero-phase filter where the sampling rate falls by a whole factor, such as from 200 to 100 Hz; no effect at other rates. |
-| `batch_size` | Windows in memory at once; no effect on the result. |
+The API reference of [`pick.model_pick`](../reference/pick.model_pick.qmd) says what each one does.
 
 Without a value, thresholds and settings have the defaults of the weights, as SeisBench sets them: `pick.weights.info(model, weights)["defaults"]`. A SeisBench object has its own.
 

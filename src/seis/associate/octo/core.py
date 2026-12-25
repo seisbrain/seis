@@ -48,8 +48,8 @@ _OPTIONS = ("min_picks", "min_p_picks", "min_s_picks", "max_residual")
 SETTINGS = Defaults({k: v for k, v in _octo.DEFAULTS.items() if k not in _OPTIONS})
 """
 The ``settings`` of `associate()` and their defaults, under PyOcto's own names,
-lengths in m and times in s. Give only those that you change; the
-[guide](../user-guide/octo.qmd#settings) says what each one does.
+lengths in m and times in s. Give only those that you change. The function's
+docstring says what each one does.
 """
 
 #: The settings of the travel times, which the association itself doesn't take.
@@ -109,8 +109,43 @@ def associate(
         How far (s) a pick may be from the time predicted for it, for the
         event to take it.
     settings : dict, optional
-        PyOcto's other parameters by its own names, only those you change,
-        such as ``{"min_interevent_time": 10.0}``: see `SETTINGS`.
+        PyOcto's other parameters by its own names, only those you change, such as
+        ``{"min_interevent_time": 10.0}``:
+
+        - ``min_interevent_time``, default 3: Of two events closer in time (s), the
+          one with fewer picks is left out.
+        - ``max_pick_overlap``, default 4: Of two events that share more picks, the
+          one with fewer is left out.
+        - ``tolerance``, default 2: How far (s) a pick may be from what a box of the
+          search predicts to count for it. It may be smaller than ``max_residual``,
+          which decides what the event takes.
+        - ``association_cutoff_distance``, default None: A box counts only stations
+          this close (m). It leaves no station out: the event found may have picks
+          of farther ones.
+        - ``location_cutoff_distance``, default None: The location uses only
+          stations this close (m).
+        - ``time_slicing``, default 1200: Length (s) of the slices of time searched
+          one by one.
+        - ``time_before``, default None: How far (s) each slice reaches back; None:
+          the longest S travel time (P where there is no S) and ``tolerance``.
+        - ``min_node_size``, default 10000: Size (m) of the boxes at which an event
+          is tried.
+        - ``min_node_size_location``, default 1500: Size (m) of the boxes at which
+          its location ends.
+        - ``min_pick_fraction``, default 0.25: Picks beyond the distance at which
+          fewer of the stations have one do not count.
+        - ``refinement_iterations``, default 3: How often an event is located and
+          its picks are taken again.
+        - ``location_split_depth``, default 6: How often the location halves a box
+          at a time.
+        - ``location_split_return``, default 4: How many of these it goes back up
+          from the best one.
+        - ``exponential_edt``, default False: Locate with a misfit that gives
+          outliers little weight.
+        - ``edt_pick_std``, default 1: Standard deviation (s) of the picks. No
+          effect unless ``exponential_edt`` is True.
+        - ``delta``, default 1000: Spacing (m) of the nodes of the travel-time table
+          that is made of a layered model.
 
     Returns
     -------
@@ -170,7 +205,8 @@ def run(
         unused, given = ("delta",), "constant velocities"
     settings = check_settings(settings, SETTINGS, unused, given)
     if not settings.get("exponential_edt"):
-        check_settings(settings, SETTINGS, ("edt_pick_std",), "exponential_edt False")
+        unused, given = ("edt_pick_std",), "exponential_edt False"
+        settings = check_settings(settings, SETTINGS, unused, given)
     fraction = settings.get("min_pick_fraction", 0.0)
     each("settings: min_pick_fraction", fraction, fraction <= 1, "must be at most 1")
     travel = {k: settings.pop(k) for k in _MODEL_SETTINGS if k in settings}

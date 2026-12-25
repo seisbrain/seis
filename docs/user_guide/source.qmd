@@ -382,24 +382,7 @@ The full list, the formulas and the comparisons are in [About source parameters]
 
 ## Settings {#settings}
 
-The parameters of `settings=` with SourceSpec's names and their defaults, `seis.source.SETTINGS`, lengths in m and times in s. Give only those you change: a wrong name is an error, and so is one of the two numbers of the geometric spreading with the model that doesn't use it.
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `noise_pre_time` | 6 | Start of the noise window (s before the P pick). It is as long as that of the signal and ends no later than the P window starts, so a value below the length of the window plus `pre` changes nothing. Without a P pick it ends at the origin time. |
-| `taper_halfwidth` | 0.05 | Part of each window that is tapered at each end. |
-| `spectral_smooth_width_decades` | 0.2 | Width of the smoothing (decades of frequency); the frequencies are a fifth of it apart. |
-
-: `spectra` {tbl-colwidths="[32,14,54]"}
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `geom_spread_model` | r_power_n | Geometric spreading: `"r_power_n"` is $R^n$, with R the hypocentral distance; `"boatwright"` that of Boatwright and others (2002). |
-| `geom_spread_n_exponent` | 1 | n of `"r_power_n"`. |
-| `geom_spread_cutoff_distance` | 50000 | Distance (m) up to which `"boatwright"` is that of body waves. |
-| `weighting` | noise | `"noise"` takes the weights of the spectra, `"no_weight"` the same for all frequencies. |
-
-: `fit_spectra` {tbl-colwidths="[32,14,54]"}
+The API reference of [`source.spectra`](../reference/source.spectra.qmd) and [`source.fit_spectra`](../reference/source.fit_spectra.qmd) says what each of their settings does, with its default and unit. Give only those you change, or a copy of `source.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
 
 ## References
 

@@ -39,8 +39,8 @@ from seis.greens._store import MODEL_COLUMNS, Store, layered_block
 SETTINGS = Defaults({k: v for k, v in _qseis.DEFAULTS.items() if k != "max_frequency"})
 """
 The ``settings`` of `compute()` and their defaults, by the names of QSEIS's
-input file. None is chosen for each run. The
-[guide](../user-guide/qseis.qmd#settings) says what each one does.
+input file. None is chosen for each run. The function's docstring says what each
+one does.
 """
 
 #: Those of a gradient, which layers are only when the Earth is flattened.
@@ -107,7 +107,27 @@ def compute(
         every block; at least 1 / ``frequency_max``, by default four times
         that, as the traces ring before a wave arrives.
     settings : dict, optional
-        QSEIS's other parameters, such as ``{"isurf": 1}``: see `SETTINGS`.
+        QSEIS's other parameters by its own names, only those you change, such as
+        ``{"isurf": 1}``:
+
+        - ``slw``, default (0.0, 0.0, 0.0, 0.0): Four slownesses (s/m) between which
+          waves are kept, with a taper from the first to the second and from the
+          third to the fourth. All 0: every wave.
+        - ``sample_rate``, default None: Fineness of the wavenumbers, relative to
+          the largest distance. None: as fine as the length of the traces needs; a
+          number doesn't follow that length, and is fine enough for short traces
+          only.
+        - ``supp_factor``, default 0.1: What is left of the waves that wrap around
+          from after the period of the transform, between 0 and 1.
+        - ``isurf``, default 0: 0 with the free surface, 1 without it, 2 without it
+          and the amplitude at a receiver on the surface corrected.
+        - ``sw_flat_earth_transform``, default False: Flatten a spherical Earth: for
+          distant stations.
+        - ``vp_res``, default 0.001: Largest step of P velocity (a fraction, QSEIS's
+          is in percent) between the thin layers that flattening makes of one.
+        - ``vs_res``, default 0.001: The same (a fraction) for the S velocity.
+        - ``ro_res``, default 0.001: The same (a fraction) for the density. These
+          three need ``sw_flat_earth_transform``.
 
     Returns
     -------
@@ -156,11 +176,11 @@ def _compute(
     settings,
 ) -> Store:
     """`compute()`, or as the original program does it with ``legacy``."""
-    known = SETTINGS | (_qseis.LEGACY_DEFAULTS if legacy else {})
+    known = Defaults(SETTINGS | _qseis.LEGACY_DEFAULTS) if legacy else SETTINGS
     settings = check_settings(settings, known)
     if not settings.get("sw_flat_earth_transform"):
         given = "layers unless sw_flat_earth_transform is on"
-        check_settings(settings, known, _GRADIENTS, given)
+        settings = check_settings(settings, known, _GRADIENTS, given)
     if frequency_max is not None:
         frequency_max = float(frequency_max)
     _qseis.check_params(legacy, max_frequency=frequency_max, **settings)

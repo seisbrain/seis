@@ -36,15 +36,14 @@ SETTINGS = Defaults(
 )
 """
 The ``settings`` of the functions and their defaults. Give only those that you
-change; the [guide](../user-guide/surface.qmd#settings) says what each one does
-and which functions have it.
+change. Their docstrings say what each one does.
 """
 
 #: The settings of the functions; `dispersion()` and `sensitivity()` share theirs.
-_DISPERSION = ("spherical",)
-_INVERT = ("spherical", "max_iterations")
-_MEASURE = ("alpha", "min_wavelengths", "source_phase")
-_ENERGY = ("alpha",)
+_DISPERSION = SETTINGS.part(["spherical"])
+_INVERT = SETTINGS.part(["spherical", "max_iterations"])
+_MEASURE = SETTINGS.part(["alpha", "min_wavelengths", "source_phase"])
+_ENERGY = SETTINGS.part(["alpha"])
 
 _COLUMNS = ("depth", "vp", "vs", "density")
 
@@ -145,8 +144,10 @@ def dispersion(
     n_modes : int, default 1
         How many modes to compute, from the fundamental (mode 0) up.
     settings : dict, optional
-        The rarely used parameters, only those you change, such as
-        ``{"spherical": True}``: see `SETTINGS`.
+        The rarely used parameter:
+
+        - ``spherical``, default False: Whether the layers are those of a sphere of
+          6371 km, not of a flat earth.
 
     Returns
     -------
@@ -206,7 +207,10 @@ def sensitivity(
     n_modes : int, default 1
         How many modes to compute, from the fundamental (mode 0) up.
     settings : dict, optional
-        The rarely used parameters, as for `dispersion()`.
+        The rarely used parameter:
+
+        - ``spherical``, default False: Whether the layers are those of a sphere of
+          6371 km, not of a flat earth.
 
     Returns
     -------
@@ -285,8 +289,12 @@ def invert_dispersion(
         the rocks of the crust (Brocher, 2005). ``"fixed"`` keeps those of the
         start model, as suits soft ground below the water table.
     settings : dict, optional
-        The rarely used parameters, only those you change, such as
-        ``{"spherical": True}``: see `SETTINGS`.
+        The rarely used parameters, only those you change:
+
+        - ``spherical``, default False: Whether the layers are those of a sphere of
+          6371 km, not of a flat earth.
+        - ``max_iterations``, default 100: Steps of the search for the model before
+          it gives up, with a ``PoorFitWarning``.
 
     Returns
     -------
@@ -483,7 +491,16 @@ def measure_dispersion(
         more, to tell the noise.
     settings : dict, optional
         The rarely used parameters, only those you change, such as
-        ``{"min_wavelengths": 2.0}``: see `SETTINGS`.
+        ``{"min_wavelengths": 2.0}``:
+
+        - ``alpha``, default 50: How narrow the filters are: a larger one separates
+          periods better, and waves in time worse.
+        - ``min_wavelengths``, default 3: Periods with a smaller ``n_wavelengths``
+          have no velocity. That is the arrival time in periods, in the crust some
+          10 % more than the distance in wavelengths.
+        - ``source_phase``, default π/4: The phase (rad) that the source gives the
+          waves of a correlation: π/4 for noise from everywhere, 0 for one in line
+          with the stations.
 
     Returns
     -------
@@ -517,7 +534,7 @@ def measure_dispersion(
     More in the [guide](../user-guide/surface.qmd#measure-curves-from-earthquakes).
     """
     options = _settings(settings, _MEASURE)
-    if velocity_model is None and (settings or {}).get("source_phase") is not None:
+    if velocity_model is None and options.source_phase != SETTINGS["source_phase"]:
         raise ValueError(
             "settings: 'source_phase' has no effect without velocity_model"
         )
@@ -628,7 +645,10 @@ def dispersion_energy(
     wave : str, default "rayleigh"
         ``"rayleigh"`` or ``"love"``.
     settings : dict, optional
-        ``{"alpha": ...}``, the width of the filters: see `SETTINGS`.
+        The rarely used parameter:
+
+        - ``alpha``, default 50: How narrow the filters are: a larger one separates
+          periods better, and waves in time worse.
 
     Returns
     -------

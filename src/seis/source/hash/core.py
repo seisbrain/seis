@@ -54,8 +54,8 @@ _OPTIONS = (
 SETTINGS = Defaults({k: v for k, v in _hash.DEFAULTS.items() if k not in _OPTIONS})
 """
 The ``settings`` of `focal_mechanisms()` and their defaults, under HASH's own
-names, lengths in m. Give only those that you change; the
-[guide](../user-guide/hash.qmd#settings) says what each one does.
+names, lengths in m. Give only those that you change. The function's docstring
+says what each one does.
 """
 
 #: What the ``status`` codes of the binding mean.
@@ -150,9 +150,9 @@ def _checked_settings(settings, traced: bool, ratios: bool, varied: bool) -> dic
             settings, SETTINGS, ("dep2",), "the rays of the arrivals"
         )
     if not ratios:
-        check_settings(settings, SETTINGS, ("qbadfac",), "polarities alone")
+        settings = check_settings(settings, SETTINGS, ("qbadfac",), "polarities alone")
     if not varied:
-        check_settings(settings, SETTINGS, ("sazi", "sthe"), "n_trials 1")
+        settings = check_settings(settings, SETTINGS, ("sazi", "sthe"), "n_trials 1")
     for name in ("sazi", "sthe"):
         if name in settings:
             positive(f"settings: {name}", settings[name])
@@ -375,8 +375,27 @@ def focal_mechanisms(
     seed : int, default 0
         Seed of the random numbers.
     settings : dict, optional
-        HASH's other parameters by its own names, only those you change, such
-        as ``{"dang": 2.0}``: see `SETTINGS`.
+        HASH's other parameters by its own names, only those you change, such as
+        ``{"dang": 2.0}``:
+
+        - ``dang``, default 5: Spacing (°) of the grid of mechanisms, at least 1.
+        - ``nmax0``, default 500: Where more mechanisms than this fit the data, this
+          many of them, drawn at random, are averaged.
+        - ``cangle``, default 45: Mechanisms within this angle (°) of a solution
+          belong to it.
+        - ``prob_max``, default 0.1: A smallest value, despite its name: an event
+          gets a second or further solution only if that one's probability is at
+          least this.
+        - ``qbadfac``, default 0.3: Noise of the S/P ratios (log10; 0.3 is a factor
+          of 2). With ``sp_ratios``.
+        - ``sazi``, default 5: Standard deviation (°) of the azimuths, for all
+          arrivals. Without a ``velocity_model``.
+        - ``sthe``, default None: Standard deviation (°) of the takeoff angles, for
+          all arrivals; without it each arrival's own, else 10. Without a
+          ``velocity_model``.
+        - ``dep2``, default 100000: Depth (m below sea level) that the tables of
+          takeoff angles reach, in steps of 2000 m. Events below it are left out.
+          With a ``velocity_model``.
 
     Returns
     -------

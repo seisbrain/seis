@@ -60,9 +60,8 @@ _OPTIONS = (
 SETTINGS = Defaults({k: v for k, v in _hyp.DEFAULTS.items() if k not in _OPTIONS})
 """
 The ``settings`` of `locate()` and their defaults, under Hypoinverse's own
-names, lengths in m and times in s (``weight_thresholds`` is seis's). Give
-only those that you change; the [guide](../user-guide/hypoinverse.qmd#settings)
-says what each one does.
+names, lengths in m and times in s (``weight_thresholds`` is seis's). Give only
+those that you change. The function's docstring says what each one does.
 """
 
 
@@ -208,8 +207,70 @@ def locate(
         and not at all from three times it. Where the second closest station is
         farther, its distance takes the place of this one.
     settings : dict, optional
-        Hypoinverse's other parameters by its own names, only those you
-        change, such as ``{"dxfix": 10000.0}``: see `SETTINGS`.
+        Hypoinverse's other parameters by its own names, only those you change, such
+        as ``{"dxfix": 10000.0}``:
+
+        - ``itrdis``, default 4: Iteration from which far stations count less.
+        - ``disw1``, default 1: Far stations count less from this times the scale
+          distance: ``full_weight_distance``, or the distance of the second closest
+          station if that is larger.
+        - ``disw2``, default 3: Far stations don't count at all from this times the
+          scale distance.
+        - ``itrdi1``, default 100: Iteration from which another such rule holds, for
+          the stations that the first one leaves at full weight, so for all before
+          ``itrdis``. With 100 it holds only in locations that take more iterations.
+        - ``discu1``, default 50000: Least scale distance (m) of that other rule.
+          Like ``disw11`` and ``disw21`` it has no effect before iteration
+          ``itrdi1``.
+        - ``disw11``, default 3: Stations count less from this times the scale
+          distance of that rule.
+        - ``disw21``, default 6: Stations don't count at all from this times it.
+        - ``itrres``, default 4: Iteration from which large residuals count less.
+        - ``rmscut``, default 0.16: Residuals are compared with the RMS residual, or
+          with this (s) if it is larger.
+        - ``rmsw1``, default 1.5: Residuals count less from this times the value
+          they are compared with.
+        - ``rmsw2``, default 3: Residuals don't count at all from this times that
+          value.
+        - ``ljunk``, default False: Locate an event without the rules of distance
+          and residuals where they would leave fewer than 4 picks, instead of giving
+          it up.
+        - ``weight_thresholds``, default (0.05, 0.1, 0.2, 0.4): Largest
+          uncertainties (s) of the weight codes 0 to 3; a pick above the last has no
+          weight. The name is seis's, as Hypoinverse reads codes.
+        - ``wtvals``, default (1.0, 0.75, 0.5, 0.25): Weights of the codes 0 to 3.
+          Without pick uncertainties every pick has code 0.
+        - ``swt``, default 1: Weight of S beside P.
+        - ``posb``, default 0: Constant (s) added to the S times that
+          ``vp_vs_ratio`` gives, for a ``CrustModel`` only.
+        - ``ielmin``, default -120: Lowest station (m above sea level) that counts
+          for the [depth datum](../user-guide/hypoinverse.qmd#depth-datum); without
+          one the closest station does. No effect in a gradient model, which has
+          none.
+        - ``itrlim``, default 20: Iterations, 1 or more with ``fix_depth``, after
+          which the location ends as soon as the RMS is near its smallest value,
+          with the remark ``#``. It is no hard limit.
+        - ``dquit``, default 40: A step shorter than this (m) ends the location.
+        - ``drqt``, default 0.001: A change of the RMS by less than this (s) ends
+          the location too.
+        - ``dxfix``, default 7000: The depth stays at the start until a step of the
+          epicentre is shorter than this (m). Like ``dzmax`` and ``dzair`` it has no
+          effect with ``fix_depth``.
+        - ``dzmax``, default 30000: Longer depth steps (m) are damped.
+        - ``dzair``, default 0.5: A step that would end above the model goes up by
+          this part of the depth.
+        - ``dxmax``, default 50000: Longest step (m).
+        - ``d2far``, default 250000: An event whose second closest station is
+          farther than this (m) is given up.
+        - ``damp``, default 0.9: Factor of every step.
+        - ``eigtol``, default 0.012: Directions with a smaller singular value are
+          left out: unresolved, remark ``-``. It has Hypoinverse's own scale, not
+          that of SI units.
+        - ``rback``, default 0.02: If the RMS rises by more than this (s), the event
+          goes back by ``bacfac``.
+        - ``bacfac``, default 0.6: The part of the step by which it goes back.
+        - ``ercof``, default 1: Weight of the RMS residual beside ``reading_error``
+          in ERH and ERZ.
 
     Returns
     -------

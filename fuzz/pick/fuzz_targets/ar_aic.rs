@@ -15,8 +15,8 @@ fuzz_target!(|data: &[u8]| {
     let e: Vec<f64> = z.iter().map(|v| v * 0.5).collect();
     let rate = b.rate();
     let p = ArParams {
-        freqmin: b.f64(0.0, 10.0),
-        freqmax: b.f64(0.0, 60.0),
+        frequency_min: b.f64(0.0, 10.0),
+        frequency_max: b.f64(0.0, 60.0),
         p_lta: b.f64(0.0, 3.0),
         p_sta: b.f64(0.0, 1.0),
         s_lta: b.f64(0.0, 6.0),

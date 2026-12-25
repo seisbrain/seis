@@ -12,7 +12,6 @@ import pandas as pd
 
 from seis.citations import cite
 from seis.citations._bib import OBSPY
-from seis.core._params import compiled_names
 from seis.pick import core
 
 
@@ -34,7 +33,6 @@ def filterpicker(
 
 
 @cite("leonard1999", "akazawa2004", *OBSPY)
-@compiled_names(freqmin="frequency_min", freqmax="frequency_max")
 def ar_aic(
     waveforms,
     *,

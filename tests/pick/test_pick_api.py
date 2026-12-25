@@ -496,10 +496,7 @@ def test_the_guide_has_every_option_of_a_method():
     """In its tables, with the defaults."""
     guide = Path(__file__).parents[2] / "docs" / "user_guide" / "pick.qmd"
     rows = [x.split("|") for x in guide.read_text(encoding="utf-8").splitlines()]
-    trigger = {
-        ap.trigger.compiled_names.get(k, k): v
-        for k, v in _pick.TRIGGER_DEFAULTS.items()
-    }
+    trigger = dict(_pick.TRIGGER_DEFAULTS)
     del trigger["max_length"]  # (which belongs to no method)
     for methods in (
         _pick.METHODS | dict.fromkeys(TRIGGERS, trigger),

@@ -27,23 +27,24 @@ pub struct Trigger {
 const BIG: i64 = i64::MAX / 4;
 
 /// Trigger on and off samples of the characteristic function `cf`, as
-/// ObsPy's ``trigger_onset``: a trigger switches on where `cf >= on` and
-/// off at the last sample before `cf` drops below `off`. A trigger longer
-/// than `max_len` samples is cut to `max_len` (a new one can start as soon
-/// as `cf` is above `on` again). NaN values are below both thresholds. `off` must not exceed `on` (ObsPy fails when
-/// no value reaches `off`).
+/// ObsPy's ``trigger_onset``: a trigger switches on where `cf` reaches
+/// `trigger_threshold` and off at the last sample before it drops below
+/// `detrigger_threshold`. A trigger longer than `max_len` samples is cut to
+/// `max_len` (a new one can start as soon as `cf` is above the first threshold
+/// again). NaN values are below both thresholds. The second must not exceed the
+/// first (ObsPy fails when no value reaches it).
 pub fn trigger_onset(
     cf: &[f64],
-    on: f64,
-    off: f64,
+    trigger_threshold: f64,
+    detrigger_threshold: f64,
     max_len: Option<usize>,
 ) -> Result<Vec<Trigger>, PickError> {
-    let on = finite("on", on)?;
-    let off = finite("off", off)?;
+    let on = finite("trigger_threshold", trigger_threshold)?;
+    let off = finite("detrigger_threshold", detrigger_threshold)?;
     if off > on {
         return Err(PickError::param(
-            "off",
-            format!("must not exceed on ({on}), got {off}"),
+            "detrigger_threshold",
+            format!("must not exceed trigger_threshold ({on}), got {off}"),
         ));
     }
     let ind1: Vec<i64> = (0..cf.len())

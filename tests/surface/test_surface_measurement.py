@@ -609,16 +609,22 @@ def test_doubtful_curves_are_left_out_by_their_column(model, truth):
 # ------------------------------------------------------- what is not the wave
 
 
-@pytest.mark.parametrize("distance, whole", [(1200e3, True), (500e3, False)])
-def test_the_fundamental_mode_is_followed(truth, model, distance, whole):
-    """Below 15 s a faster mode is five times larger. Far away the two are
-    apart in time; nearer they overlap, and the curve ends where they do."""
+@pytest.fixture(scope="module")
+def first(model):
+    """The velocities of the first higher mode at any periods."""
     fine = np.geomspace(2.0, 200.0, 400)
 
-    def first(periods, wave, kind):
+    def velocities(periods, wave, kind):
         c = curve(model, fine, kind, wave=wave, mode=1)
         return np.interp(periods, fine[np.isfinite(c)], c[np.isfinite(c)])
 
+    return velocities
+
+
+@pytest.mark.parametrize("distance, whole", [(1200e3, True), (500e3, False)])
+def test_the_fundamental_mode_is_followed(truth, first, distance, whole):
+    """Below 15 s a faster mode is five times larger. Far away the two are
+    apart in time; nearer they overlap, and the curve ends where they do."""
     f = np.fft.rfftfreq(2048, 1.0)
     part = np.clip((f - 1 / 15) * 60, 0, 1)
     x = pulse(first, distance, first=-600, wave="love")
@@ -639,6 +645,16 @@ def test_the_fundamental_mode_is_followed(truth, model, distance, whole):
     near = (8.0, first(8.0, "love", "group"))
     got = surface.measure_dispersion(x, wanted, guide=near, **call)
     np.testing.assert_allclose(got.velocity, first(wanted, "love", "group"), rtol=0.03)
+
+
+def test_two_modes_at_once_are_the_reason(truth, first):
+    """Of records without any noise, whatever the ``min_snr``."""
+    x = sum(pulse(mode, 300e3, first=-600, wave="love") for mode in (truth, first))
+    x = record(x, start=-600, channel="XX.S..HHT")
+    call = event_at(S=300e3) | {"wave": "love", "min_snr": 0}
+    with pytest.warns(sw.DataSkippedWarning) as said:
+        assert surface.measure_dispersion(x, PERIODS[:3], **call).empty
+    assert "3 beyond one whose envelope is not that of one wave" in str(said[0].message)
 
 
 def test_a_curve_ends_at_a_hole_of_the_spectrum(truth):
@@ -694,7 +710,7 @@ def test_a_record_too_short_to_tell_the_noise(truth, lags):
     with pytest.warns(sw.DataSkippedWarning) as said:
         assert measured(400).empty
     assert str(said[0].message).startswith("none of 5 periods has a velocity: ")
-    assert "4 with a record too short after the wave to" in str(said[0].message)
+    assert "5 with a record too short after the wave to" in str(said[0].message)
     # each period by itself: 550 s tell the noise at 20 s and less
     assert measured(550).index.tolist() == periods[:3].tolist()
 

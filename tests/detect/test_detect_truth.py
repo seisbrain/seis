@@ -203,6 +203,26 @@ def test_overlapping_events():
     assert found["magnitude"].to_numpy() == pytest.approx(size, abs=0.25)
 
 
+@pytest.mark.parametrize("unit", [1.0, 0.7])
+def test_known_events_that_overlap(unit):
+    """Both are equally good in the records that their detectors were made of, but for
+    a rounding error, which the unit changes. The later one is taken out first: its
+    window holds less of the other."""
+    rng, at = np.random.default_rng(1), np.array([12000, 12160])
+    data = rng.normal(size=(3, 40 * 600))
+    for i in at:
+        fall = np.exp(-np.arange(320) / 60)
+        data[:, i : i + 320] += 30 * rng.normal(size=(3, 320)) * fall
+    record = dh.patch(unit * data, "S000")
+    time = dh.NOISE_START + (at * 25).astype("timedelta64[ms]")
+    picks = {"event_id": ["first", "second"], "phase_hint": "P", "time": time}
+    codes = {"network": "XX", "station": "S000", "location": "", "channel": "HHZ"}
+    detectors = dh.make(pd.DataFrame(picks | codes), record)
+    found = detect.scan(record, detectors)
+    assert found["event_id"].tolist() == ["first", "second"]
+    assert found["statistic"].to_numpy() == pytest.approx([0.5, 1.0], abs=0.15)
+
+
 def test_a_magnitude_after_another_event():
     """The one before fills one of the ten windows that say how strong the noise is.
     Both are half like the known event, whose detector leaves half of their energy:

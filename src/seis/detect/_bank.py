@@ -66,7 +66,8 @@ class Bank:
         """The logarithm of how often noise gives a statistic of a detector (a
         day)."""
         laws = np.array(self._detectors._laws)[self.rows[which]]
-        return Law(*laws.T).log_rate(statistic)
+        # (an event has the statistic 1 in its own records, but for rounding errors)
+        return Law(*laws.T).log_rate(np.round(statistic, 9))
 
     def read(self, first: int, count: int) -> np.ndarray:
         """``count`` samples from ``first`` on: a row for each component of the

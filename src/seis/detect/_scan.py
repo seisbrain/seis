@@ -253,14 +253,15 @@ def _taken_out(bank: Bank, data: np.ndarray, near: float) -> Iterator[tuple]:
 
     The best comes first, and each is taken out of ``data`` before the next peak
     is judged: the window on the S wave of an event is like that on the P wave of
-    a smaller one. The noise is measured once all are taken out: which of two equal
-    ones comes first is a matter of rounding, and must not change a magnitude.
+    a smaller one. Of as good ones the last comes first, as its window holds less of
+    those before it than theirs of it. The noise is measured once all are taken out:
+    the order must not change a magnitude.
     """
     place, which, statistic = bank.peaks(data)
     log_rate = bank.log_rate(which, statistic)
     kept = np.flatnonzero(_apart(place.astype(np.float64), log_rate, near))
     found = []
-    for i in kept[np.argsort(log_rate[kept], kind="stable")].tolist():
+    for i in kept[np.lexsort((-place[kept], log_rate[kept]))].tolist():
         begin, basis = int(place[i]), bank.bases[which[i]]
         here = slice(begin, begin + bank.size)
         window = level(data[:, here])

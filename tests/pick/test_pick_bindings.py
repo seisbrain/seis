@@ -119,7 +119,10 @@ def test_strided_inputs_are_copied_and_give_the_same_results():
         (lambda: _pick.filterpicker([X], R, period_ratio=-1), "period_ratio"),
         (lambda: _pick.filterpicker([X], R, period_ratio=1), "period_ratio"),
         (lambda: _pick.filterpicker([X], R, up_window=-1.0), "up_window"),
-        (lambda: _pick.trigger([X], R, "classic", detrigger_threshold=9.0), "exceed"),
+        (
+            lambda: _pick.trigger([X], R, "classic", detrigger_threshold=9.0),
+            "detrigger_threshold: must not exceed trigger_threshold",
+        ),
         (lambda: _pick.trigger([X], R, "classic", max_length=-1.0), "max_length"),
         (
             lambda: _pick.trigger([X], R, "classic", trigger_threshold=np.nan),

@@ -240,9 +240,15 @@ def test_outputs_are_moved_not_copied():
         (dict(mode="fixed"), 'mechanism: mode="fixed" needs this setting'),
         (dict(mechanism=(1.0, 2.0, 3.0)), "mechanism: has no effect"),
         (dict(covariance="white"), "covariance"),
-        (dict(time_shift=(5.0, 1.0)), "time_shift_max: must be finite and in order"),
+        (
+            dict(time_shift=(5.0, 1.0)),
+            "time_shift_min and time_shift_max: must be finite and in order",
+        ),
         (dict(time_shift_step=0.0), "time_shift_step"),
-        (dict(time_shift=(0.0, 500.0)), "time_shift_max: must be shorter than the"),
+        (
+            dict(time_shift=(0.0, 500.0)),
+            "time_shift_min and time_shift_max: must be shorter than the records",
+        ),
         (dict(regularization=-1.0), "regularization"),
         (dict(data_variance=0.0), "data_variance"),
         (dict(covariance="noise"), "noise"),

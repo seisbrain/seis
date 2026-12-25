@@ -112,7 +112,9 @@ def test_binding_errors():
         _dvv.check_params("dtw", lag_window=(1.0, 2.0), side=1)
     with pytest.raises(ValueError, match="lag_min and lag_max are required"):
         _dvv.check_params("wcc", window_length=1.0)
-    with pytest.raises(ValueError, match="frequency_max are required"):
+    with pytest.raises(
+        ValueError, match="frequency_min and frequency_max are required"
+    ):
         _dvv.check_params("stretching", lag_window=(1.0, 2.0))
     with pytest.raises(ValueError, match="max_dvv: must be given"):
         _dvv.check_params("wcc", lag_window=(1.0, 2.0), window_length=1.0)

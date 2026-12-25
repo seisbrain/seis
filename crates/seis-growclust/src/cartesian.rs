@@ -19,8 +19,8 @@ use crate::grid::{GridKind, ShallowMode, TravelTimeGrid, reflect};
 use crate::links::PairLists;
 use crate::relocate::{Lookups, Scratch, box_search, misfit, zboxwid};
 use crate::run::{
-    Bootstrap, Cancel, Clusters, Merges, Output, RelocatedEvents, Summary, check_pairs,
-    check_run_inputs, check_table_extent, event_stats, n_clusters_min, rms_or_nan, run_resamples,
+    Bootstrap, Clusters, Merges, Output, RelocatedEvents, Summary, check_pairs, check_run_inputs,
+    check_table_extent, event_stats, n_clusters_min, rms_or_nan, run_resamples,
 };
 use crate::stats::{mad, mean};
 use crate::velocity::{Phase, TableLookup, TravelTimeTables};
@@ -641,24 +641,6 @@ pub fn relocate_3d(
     config: &Config,
     options: &GrowClust3DOptions,
 ) -> Result<Output> {
-    let cancel = Cancel::default();
-    relocate_3d_cancellable(
-        events, stations, dts, model, projection, config, options, &cancel,
-    )
-}
-
-/// [`relocate_3d`] with the bootstrap's cancellation flag.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn relocate_3d_cancellable(
-    events: &Events,
-    stations: &Stations,
-    dts: &DiffTimes,
-    model: TravelTimeModel,
-    projection: &Projection,
-    config: &Config,
-    options: &GrowClust3DOptions,
-    cancel: &Cancel,
-) -> Result<Output> {
     let cfg = config;
     options.validate()?;
     if cfg.datum_km != 0.0 {
@@ -790,18 +772,10 @@ pub(crate) fn relocate_3d_cancellable(
 
     let order = ranked_pairs(&pairs, None, cfg, options);
     let q = (&qx[..], &qy[..], &qz[..]);
-    // The resamples do not depend on the main run: run them alongside it
-    // (and stop starting them if it fails).
+    // The resamples do not depend on the main run: run them alongside it.
     let (main, resamples) = rayon::join(
-        || {
-            cancel.main(cluster_tree(
-                q, &pairs, &order, None, &times, cfg, options, true,
-            ))
-        },
-        || {
-            (cfg.nboot > 0)
-                .then(|| resample_all(q, &pairs, &times, projection, cfg, options, cancel))
-        },
+        || cluster_tree(q, &pairs, &order, None, &times, cfg, options, true),
+        || (cfg.nboot > 0).then(|| resample_all(q, &pairs, &times, projection, cfg, options)),
     );
     let main = main?;
     let fit = misfits(&main, &pairs, &times, cfg)?;
@@ -931,11 +905,10 @@ fn resample_all(
     projection: &Projection,
     cfg: &Config,
     opts: &GrowClust3DOptions,
-    cancel: &Cancel,
 ) -> Result<Bootstrap> {
     let nq = q.0.len();
     // h1 and h2 are the projection's north and east (unrotated).
-    run_resamples(nq, pairs, cfg, cancel, |counts, row| {
+    run_resamples(nq, pairs, cfg, |counts, row| {
         let order = ranked_pairs(pairs, Some(counts), cfg, opts);
         let r = cluster_tree(q, pairs, &order, Some(counts), times, cfg, opts, false)?;
         for e in 0..nq {
@@ -1000,48 +973,6 @@ fn bootstrap_stats(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// As `run::tests::failed_main_pass_cancels_the_bootstrap`, for the
-    /// GrowClust3D driver with table travel times.
-    #[test]
-    fn failed_main_pass_cancels_the_bootstrap() {
-        use crate::run::tests::{Data, cfg, setup};
-        let cfg = Config {
-            nboot: 100,
-            ..cfg()
-        };
-        let tables = setup(&cfg);
-        let proj = Projection::from_proj_names("tmerc", "WGS84", 36.0, -117.0, 0.0, None).unwrap();
-        let opts = GrowClust3DOptions::default();
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(1)
-            .build()
-            .unwrap();
-        for (depth, ok, started) in [(19.5, false, 0), (6.0, true, 100)] {
-            let d = Data::new(&tables, depth);
-            let cancel = Cancel::default();
-            let out = pool.install(|| {
-                d.run_with(|ev, st, dts| {
-                    let model = TravelTimeModel::Tables(&tables);
-                    relocate_3d_cancellable(ev, st, dts, model, &proj, &cfg, &opts, &cancel)
-                })
-            });
-            match out {
-                Ok(_) => assert!(ok, "depth {depth}"),
-                Err(e) => {
-                    assert!(!ok, "depth {depth}");
-                    assert!(matches!(e, GrowClustError::OutsideGrid { .. }), "{e}");
-                    assert_eq!(
-                        e.to_string(),
-                        "no travel time for station 0 at x 1364.758 m, y 1610.961 m, depth \
-                         21150 m (above the grid with shallow mode 'throw', or outside the \
-                         table)"
-                    );
-                }
-            }
-            assert_eq!(cancel.started(), started, "depth {depth}");
-        }
-    }
 
     #[test]
     fn top_n_mean_pads_and_truncates() {

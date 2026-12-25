@@ -5,7 +5,6 @@ use rayon::prelude::*;
 use seis_check::{checked_product, each};
 use seis_core::rng::Rng;
 use seis_core::units::in_m;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::cluster::{Catalog, ClusterResult, Merge, grow_clusters, similarity};
 use crate::config::{Config, MAX_BOOT_VALUES, MIN_BOOT, SampleType};
@@ -494,18 +493,6 @@ pub fn relocate_with_tables(
     tables: &TravelTimeTables,
     config: &Config,
 ) -> Result<Output> {
-    relocate_cancellable(events, stations, dts, tables, config, &Cancel::default())
-}
-
-/// [`relocate_with_tables`] with the bootstrap's cancellation flag.
-fn relocate_cancellable(
-    events: &Events,
-    stations: &Stations,
-    dts: &DiffTimes,
-    tables: &TravelTimeTables,
-    config: &Config,
-    cancel: &Cancel,
-) -> Result<Output> {
     let cfg = config;
     tables.validate()?;
     check_run_inputs(events, stations, dts, cfg)?;
@@ -555,15 +542,10 @@ fn relocate_cancellable(
         min_dep,
     };
     let rfactor = similarity(&pairs, None, cfg, 1);
-    // The resamples do not depend on the main run: run them alongside it
-    // (and stop starting them if it fails).
+    // The resamples do not depend on the main run: run them alongside it.
     let (main, resamples) = rayon::join(
-        || {
-            cancel.main(grow_clusters(
-                &cat, &pairs, None, &rfactor, tables, cfg, true,
-            ))
-        },
-        || (nb > 0).then(|| resample_all(&cat, &pairs, tables, cfg, datum, cancel)),
+        || grow_clusters(&cat, &pairs, None, &rfactor, tables, cfg, true),
+        || (nb > 0).then(|| resample_all(&cat, &pairs, tables, cfg, datum)),
     );
     let main = main?;
     let resid = residual_stats(&main, &pairs, tables, cfg);
@@ -634,42 +616,15 @@ pub(crate) struct ResampleRow<'a> {
     pub size: &'a mut [i64],
 }
 
-/// Lets a failed main pass stop the bootstrap that runs alongside it: a
-/// resample that has not started when the main pass fails is skipped
-/// (its row is left at zero; the run returns the main pass's error).
-#[derive(Default)]
-pub(crate) struct Cancel {
-    stop: AtomicBool,
-    started: AtomicUsize,
-}
-
-impl Cancel {
-    /// `main`, noting its failure.
-    pub fn main<T>(&self, main: Result<T>) -> Result<T> {
-        if main.is_err() {
-            self.stop.store(true, Ordering::Relaxed);
-        }
-        main
-    }
-
-    /// Number of resamples started.
-    #[cfg(test)]
-    pub fn started(&self) -> usize {
-        self.started.load(Ordering::Relaxed)
-    }
-}
-
 /// Run the `cfg.nboot` resamples in parallel: resample `ib` draws its
 /// counts from stream `ib + 1` of `cfg.seed` and writes its row through
 /// `resample`, so the result does not depend on the number of threads. If
 /// resamples fail, the error of the lowest-numbered one is returned. The
-/// horizontal coordinates are left in `lat` (h1) and `lon` (h2). Resamples
-/// not started when `cancel` is set are skipped.
+/// horizontal coordinates are left in `lat` (h1) and `lon` (h2).
 pub(crate) fn run_resamples(
     nq: usize,
     pairs: &PairData,
     cfg: &Config,
-    cancel: &Cancel,
     resample: impl Fn(&[u32], ResampleRow<'_>) -> Result<()> + Sync,
 ) -> Result<Bootstrap> {
     let nb = cfg.nboot;
@@ -696,10 +651,6 @@ pub(crate) fn run_resamples(
         .zip(b.cluster_size.par_chunks_mut(nq))
         .enumerate()
         .map(|(ib, (((((h1, h2), depth), time), cluster), size))| {
-            if cancel.stop.load(Ordering::Relaxed) {
-                return Ok(());
-            }
-            cancel.started.fetch_add(1, Ordering::Relaxed);
             let mut rng = Rng::for_stream(cfg.seed, ib as u64 + 1);
             let counts = resample_counts(pairs, cfg.samp_type, &mut rng);
             resample(
@@ -779,10 +730,9 @@ fn resample_all(
     tables: &TravelTimeTables,
     cfg: &Config,
     datum: f64,
-    cancel: &Cancel,
 ) -> Result<Bootstrap> {
     let nq = cat.lat.len();
-    run_resamples(nq, pairs, cfg, cancel, |counts, row| {
+    run_resamples(nq, pairs, cfg, |counts, row| {
         let rf = similarity(pairs, Some(counts), cfg, MIN_BOOT_PAIR_OBS);
         let r = grow_clusters(cat, pairs, Some(counts), &rf, tables, cfg, false)?;
         row.h1.copy_from_slice(&r.lat);
@@ -957,40 +907,17 @@ pub(crate) mod tests {
     }
 
     /// A main pass that fails (its 3 km search box reaches below the 20 km
-    /// table) stops the bootstrap: on one thread `rayon::join` runs the
-    /// main pass first, so no resample starts. With a main pass that
-    /// succeeds all 100 run.
+    /// table) gives its own error, with resamples too.
     #[test]
-    fn failed_main_pass_cancels_the_bootstrap() {
-        let cfg = Config {
-            nboot: 100,
-            ..cfg()
-        };
+    fn failed_main_pass_with_a_bootstrap() {
+        let cfg = Config { nboot: 3, ..cfg() };
         let tables = setup(&cfg);
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(1)
-            .build()
-            .unwrap();
-        for (depth, ok, started) in [(19.5, false, 0), (6.0, true, 100)] {
-            let d = Data::new(&tables, depth);
-            let cancel = Cancel::default();
-            let out = pool.install(|| {
-                d.run_with(|ev, st, dts| relocate_cancellable(ev, st, dts, &tables, &cfg, &cancel))
-            });
-            match out {
-                Ok(_) => assert!(ok, "depth {depth}"),
-                Err(e) => {
-                    assert!(!ok, "depth {depth}");
-                    assert!(matches!(e, GrowClustError::OutsideTable { .. }), "{e}");
-                    assert_eq!(
-                        e.to_string(),
-                        "position outside the travel-time table (distance 8499.144 m, depth \
-                         21150 m below the datum); extend tt_del1 or tt_dep1"
-                    );
-                }
-            }
-            assert_eq!(cancel.started(), started, "depth {depth}");
-        }
+        let err = Data::new(&tables, 19.5).run(&tables, &cfg).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "position outside the travel-time table (distance 8499.144 m, depth 21150 m below \
+             the datum); extend tt_del1 or tt_dep1"
+        );
     }
 
     #[test]

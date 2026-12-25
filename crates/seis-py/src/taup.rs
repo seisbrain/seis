@@ -24,7 +24,8 @@ use seis_taup::{Model, Paths, Profile, Query, SplitDepths, TaupError, TravelTime
 
 use crate::common::units::{km, m};
 use crate::common::{
-    Addresses, Columns, Text, Unlocked, array_arg, detach, detach_with, functions, value_error,
+    Addresses, Columns, Text, Unlocked, array_arg, detach, detach_with, functions, same_len,
+    value_error,
 };
 
 /// Largest number of queries of one call.
@@ -351,18 +352,11 @@ impl PyModel {
         crate::common::limit("nodes", size, MAX_QUERIES)?;
         let model = Arc::clone(&self.0);
         let radius = m(model.radius());
-        for (k, &x) in d.iter().enumerate() {
-            check_distance(x, "distance", k)?;
-        }
-        for (k, &z) in sd.iter().enumerate() {
-            check_depth(z, radius, "source_depth", k)?;
-        }
-        if !(receiver_depth.is_finite() && (0.0..radius).contains(&receiver_depth)) {
-            return Err(value_error(format!(
-                "receiver_depth: must be at least 0 and less than the model's radius \
-                 ({radius} m), got {receiver_depth}"
-            )));
-        }
+        seis_check::all_finite("distance", &d).map_err(value_error)?;
+        check_depths("source_depth", &sd, radius)?;
+        let ok = (0.0..radius).contains(&receiver_depth);
+        seis_check::require("receiver_depth", receiver_depth, ok, &depth_rule(radius))
+            .map_err(value_error)?;
         let (nx, nz) = (d.len(), sd.len());
         let first = detach(py, || {
             seis_taup::first_arrivals_by(
@@ -423,9 +417,7 @@ impl PyModel {
         let n = check_queries(&sd, &d, &rd, radius)?;
         if let Some(ed) = &ed {
             crate::common::limit("extra_depths", ed.len(), seis_taup::MAX_EXTRA_DEPTHS)?;
-            for (k, &z) in ed.iter().enumerate() {
-                check_depth(z, radius, "extra_depths", k)?;
-            }
+            check_depths("extra_depths", ed, radius)?;
         }
         let (paths, rows, [phase, purist]) = detach_with(py, |u| {
             let query = |k: usize| Query {
@@ -552,42 +544,26 @@ fn check_queries(
     rd: &ArrayView1<'_, f64>,
     radius: f64,
 ) -> PyResult<usize> {
-    let n = sd.len();
-    if d.len() != n || rd.len() != n {
-        return Err(value_error(format!(
-            "source_depth, distance and receiver_depth must have the same length, not \
-             {n}, {} and {}",
-            d.len(),
-            rd.len()
-        )));
-    }
-    crate::common::limit("queries", n, MAX_QUERIES)?;
-    for k in 0..n {
-        check_distance(d[k], "distance", k)?;
-        check_depth(sd[k], radius, "source_depth", k)?;
-        check_depth(rd[k], radius, "receiver_depth", k)?;
-    }
+    let lengths = [
+        ("source_depth", sd.len()),
+        ("distance", d.len()),
+        ("receiver_depth", rd.len()),
+    ];
+    let n = same_len(&lengths, MAX_QUERIES)?;
+    seis_check::all_finite("distance", d).map_err(value_error)?;
+    check_depths("source_depth", sd, radius)?;
+    check_depths("receiver_depth", rd, radius)?;
     Ok(n)
 }
 
-/// ``ValueError`` for a distance (m) that is not finite.
-fn check_distance(x: f64, name: &str, k: usize) -> PyResult<()> {
-    if !x.is_finite() {
-        return Err(value_error(format!("{name}[{k}]: must be finite, got {x}")));
-    }
-    Ok(())
+fn depth_rule(radius: f64) -> String {
+    format!("must be at least 0 and less than the model's radius ({radius} m)")
 }
 
-/// ``ValueError`` for a depth (m) that is not finite or not in
-/// [0, radius).
-fn check_depth(z: f64, radius: f64, name: &str, k: usize) -> PyResult<()> {
-    if !(z.is_finite() && (0.0..radius).contains(&z)) {
-        return Err(value_error(format!(
-            "{name}[{k}]: must be at least 0 and less than the model's radius ({radius} m), \
-             got {z}"
-        )));
-    }
-    Ok(())
+/// ``ValueError`` for a depth (m) that is not in [0, radius).
+fn check_depths(name: &str, values: &ArrayView1<'_, f64>, radius: f64) -> PyResult<()> {
+    let ok = |z: &f64| (0.0..radius).contains(z);
+    seis_check::each(name, values, &depth_rule(radius), ok).map_err(value_error)
 }
 
 /// The columns of arrivals, made without the GIL: ``index``, then

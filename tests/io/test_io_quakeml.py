@@ -591,30 +591,6 @@ def test_reader_arrays_are_moved():
     assert deferred is None
 
 
-def test_parallel_reading_is_deterministic():
-    event = (DATA / "quakeml_1.2_pick.xml").read_text()
-    body = event[event.index("<event ") : event.index("</event>") + 8]
-    data = doc(body * 3000).encode()
-    serial = _q.read(data, parallel=False)
-    parallel = _q.read(data, parallel=True)
-    assert (
-        len(serial["tables"][[k for k, *_ in _q.SCHEMA].index("Event")]["event_type"])
-        == 3000
-    )
-    for a, b in zip(serial["tables"], parallel["tables"], strict=True):
-        assert a.keys() == b.keys()
-        for k in a:
-            x, y = a[k], b[k]
-            for u, v in zip(
-                *((x, y) if isinstance(x, tuple) else ((x,), (y,))), strict=True
-            ):
-                if isinstance(u, np.ndarray):
-                    np.testing.assert_array_equal(u, v)
-                else:
-                    assert u == v, k
-    assert serial["extras"] == parallel["extras"]
-
-
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
 def test_reads_on_seis_pool():
     from seis.test import assert_runs_on_seis_pool
@@ -624,7 +600,7 @@ def test_reads_on_seis_pool():
         "import seis.io.quakeml as m\n"
         f"d = open({str(DATA / 'quakeml_1.2_pick.xml')!r}).read()\n"
         "i, j = d.index('<event '), d.index('</event>') + 8\n"
-        "q.read((d[:i] + d[i:j] * 5000 + d[j:]).encode(), parallel=True)\n"
+        "q.read((d[:i] + d[i:j] * 5000 + d[j:]).encode())\n"
     )
 
 

@@ -152,19 +152,6 @@ where
     py.detach(|| f(&Unlocked(())))
 }
 
-/// [`detach_with`] when `parallel`, else [`detach_serial`].
-pub(crate) fn detach_if_with<T, F>(py: Python<'_>, parallel: bool, f: F) -> PyResult<T>
-where
-    T: Send,
-    F: FnOnce(&Unlocked) -> T + Send,
-{
-    if parallel {
-        detach_with(py, f)
-    } else {
-        Ok(detach_serial(py, f))
-    }
-}
-
 /// [`detach`] when `parallel`, else on this thread (where `f` must not use
 /// rayon).
 pub(crate) fn detach_if<T, F>(py: Python<'_>, parallel: bool, f: F) -> PyResult<T>
@@ -172,7 +159,11 @@ where
     T: Send,
     F: FnOnce() -> T + Send,
 {
-    detach_if_with(py, parallel, |_| f())
+    if parallel {
+        detach(py, f)
+    } else {
+        Ok(detach_serial(py, |_| f()))
+    }
 }
 
 /// Below this many samples in all, a call runs on the calling thread:

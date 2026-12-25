@@ -207,7 +207,7 @@ def relocate(
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
     velocity_model : LayeredModel, pandas.DataFrame or path
         The [earth model](../user-guide/earth_models.qmd): layers with ``vs``. Its first
-        ``depth_min`` is HypoDD's surface: write it above the events and at or below
+        ``depth_min`` is the surface: write it above the events and at or below
         the lowest station.
     differential_times : pandas.DataFrame
         [Differential times](../user-guide/io.qmd#differential-times) of

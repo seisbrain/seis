@@ -616,6 +616,21 @@ class TestCoord:
             coord.max()
         assert pickle.loads(pickle.dumps(coord)) == coord
 
+    def test_only_the_step_of_dates_has_a_unit(self):
+        after = np.array([0, 1, 5, 7], "m8[s]")
+        first, last = "2024-01-01T00:00:00", "2024-01-01T00:00:07"
+        for labels, shown in (
+            (START + after[:0], "0 without labels"),
+            (START + after[:1], f"1: {first}"),
+            (START + after, f"4: {first} to {last}"),
+            (
+                seis.get_coord(start=START, step=1, shape=8),
+                f"8: {first} to {last}, step 1 s",
+            ),
+            (after, "4: 0 to 7 s"),
+        ):
+            assert repr(seis.get_coord(labels)) == f"<seis.Coord {shown}>"
+
     @pytest.mark.parametrize(
         "coord",
         [

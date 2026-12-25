@@ -40,7 +40,7 @@ raw = ex.catalog.replace(picks=pd.concat([picks, more], ignore_index=True))
 ```{python}
 import warnings
 
-from seis.locate import hypoinverse as hypo
+import seis.locate.hypoinverse as hypo
 
 with warnings.catch_warnings(record=True) as caught:
     warnings.simplefilter("always")
@@ -69,7 +69,7 @@ from seis.core import select
 read = select.phase_picks(raw)
 used = select.first_picks(read)
 print(len(raw.picks), "picks,", len(read), "read,", len(used), "first of their station")
-print("unknown stations:", select.missing_stations(raw.picks, ex.inventory))
+print("unknown stations:", select.missing_stations(read, ex.inventory))
 ```
 
 The order of the picks decides, so to use the channel you trust most, list it first:

@@ -2,7 +2,7 @@
 title: "About the pickers"
 ---
 
-Background on `seis.pick`; to use it, see [Phase picking](../user-guide/pick.qmd).
+Background on `seis.pick`; to use it, see [Classic pickers](../user-guide/pick.qmd).
 
 ## Based on
 
@@ -79,7 +79,7 @@ where $\omega_i$ (s²) is 1 when the sum of $\dot{u}_j^2$ is 0. As in `pk_mbaer.
 
 ### AR-AIC
 
-As ObsPy's `ar_pick` [@leonard1999; @akazawa2004], the P search runs on the cube $w_i = u_i^3$ of the band-passed vertical, from the start to just after the maximum of an STA/LTA of its envelope, and is then repeated on the cubed unfiltered vertical in a shorter window around the result; S runs the same way on the band-passed horizontal with the larger amplitude, in a window after P set by the difference of its STA and LTA. With autoregressive coefficients of order $M$ (`p_order`, `s_order`) fitted by Burg's method to the first $L$ samples of the search window (`p_window`, `s_window`), $a_j$, and to its last $L$ samples in reverse, $b_j$, the forward (noise) and backward (signal) prediction errors and their mean squares over $L$ samples on either side of sample $k$ are
+As ObsPy's `ar_pick` [@leonard1999; @akazawa2004], the P search runs on the cube $w_i = u_i^3$ of the band-passed vertical, from the start to just after the maximum of an STA/LTA of its envelope, and is then repeated on the cubed vertical as given in a shorter window around the result; S runs the same way on the band-passed horizontal with the larger amplitude, in a window after P set by the difference of its STA and LTA. With autoregressive coefficients of order $M$ (`p_order`, `s_order`) fitted by Burg's method to the first $L$ samples of the search window (`p_window`, `s_window`), $a_j$, and to its last $L$ samples in reverse, $b_j$, the forward (noise) and backward (signal) prediction errors and their mean squares over $L$ samples on either side of sample $k$ are
 
 $$
 e^{f}_i = w_i - \sum_{j=1}^{M} a_j\,w_{i-j}, \qquad e^{b}_i = w_i - \sum_{j=1}^{M} b_j\,w_{i+j}, \qquad \sigma_f^2(k) = \frac{1}{L}\sum_{i=k-L}^{k-1} \big(e^{f}_i\big)^2, \qquad \sigma_b^2(k) = \frac{1}{L}\sum_{i=k+1}^{k+L} \big(e^{b}_i\big)^2,
@@ -129,6 +129,22 @@ The Rust crate `seis-pick` translates both originals into double precision; trac
 
 The originals are the differential oracles. The comparison with ObsPy runs in every test run; the comparison with filterpicker 1.1.0 runs with `pytest --oracle`, since it needs that package. Tolerances are stated at the top of each test file. With `seis.pick.legacy.filterpicker()`, picks, uncertainties and bands equal 1.1.0's on random synthetics and on its own test data, and the characteristic function agrees to 1e-12 relative. The Baer function agrees with ObsPy's single-precision one to 1e-4 relative with equal picks; legacy AR-AIC picks equal ObsPy's on 20 of 20 synthetics.
 
+### Filtered and raw records {#real-records}
+
+[Study 35](../case-studies/hengill-records-to-catalog.qmd) has two days of records at Hengill, Iceland, at 100 and 200 samples a second and with strong low-frequency noise, and 2,792 P and 2,107 S picks by analysts. The study picked them with the recipe of the [guide](../user-guide/pick.qmd#continuous-p-and-s), FilterPicker, `ar_aic` on windows and `refine`, on records filtered causally or raw. The table counts the analysts' picks that have one of ours at the station within 0.5 s and within 0.1 s, and gives half the range that holds 68 % of the differences. It doesn't say how many picks are of no earthquake; the study has the events that the picks give.
+
+| Records | P: 0.5 s | 0.1 s | Spread (s) | S: 0.5 s | 0.1 s | Spread (s) |
+|---|---|---|---|---|---|---|
+| 2–20 Hz for all three | 1,056 | 1,000 | 0.013 | 1,341 | 1,113 | 0.055 |
+| 2–20 Hz, without `refine` | 1,056 | 1,013 | 0.024 | 1,328 | 802 | 0.103 |
+| 2–20 Hz, `refine` on 1–15 Hz | 896 | 621 | 0.115 | 1,195 | 899 | 0.091 |
+| 2–20 Hz, `refine` on raw records | 885 | 350 | 0.193 | 1,094 | 440 | 0.202 |
+| 2–20 Hz for FilterPicker, raw for the others | 558 | 291 | 0.181 | 587 | 334 | 0.182 |
+| 5–40 Hz for all three, and as `ar_aic`'s band | 1,650 | 1,599 | 0.013 | 1,402 | 1,092 | 0.083 |
+| 5–40 Hz, without `refine` | 1,658 | 1,620 | 0.030 | 1,420 | 900 | 0.090 |
+
+The refined picks, P and S, are 0.02 s late in the median with a filter up to 20 Hz, and 0.015 s with one up to 40 Hz.
+
 ## First-motion polarity
 
 The equations are in [Polarity probability](#polarity-probability). Choices where the paper leaves room:
@@ -162,6 +178,7 @@ The equations are in [Polarity probability](#polarity-probability). Choices wher
   | 30 | 1,307 | 1,307 | 1,466 | 1,466 |
   | 100 | 1,457 | 1,457 | 1,483 | 1,483 |
 
+- A high-pass near the frequency of the waves turns polarities: of 72 P waves of some 5 Hz, picked by FilterPicker, then refined and measured on filtered records, a causal corner at 2 Hz gave 10 the wrong one and a corner at 4 Hz 61 (zero-phase 0 and 53), while corners of 1 Hz and below gave none and left at most 1 undecidable, the raw records 15.
 - `method="sign"` is FilterPicker's rule: the sign of the sum $S$ of the first differences $d_i$ over `window_length` after the pick if $|S| > 0.66 \sum_i |d_i|$, otherwise undecidable.
 
 **Validation.** There is no oracle, so the Rust tests check closed forms: eq. 8 on one step, eqs. 9–14 over two steps, the spreading of the probability with the pick uncertainty, 0.5 without signal and a rise with the signal-to-noise ratio, and that flipping the trace swaps `p_up` and `p_down` exactly. On synthetic traces with the first motions of a known mechanism at the example catalog's 192 P picks, each on the first sample of its signal, with defaults, the decided polarities agree with the truth:
@@ -172,9 +189,31 @@ The equations are in [Polarity probability](#polarity-probability). Choices wher
 | 20 | 143 | 142 |
 | 100 | 180 | 180 |
 
-With the picks' own uncertainties (0.02 s, `pick_uncertainty="own"`) fewer are decided: 42, 108 and 156, all right. The sign method is wrong more often at low signal-to-noise ratios: 73 decided with 66 right at 5, 129 with 126 at 20, and 171 with 171 at 100. On clear onsets where FilterPicker and Baer agree on the polarity, the Bayesian method never contradicts them. HASH reads the polarities, which the test suite checks from a located catalog to focal mechanisms. Of 1,685 P picks by analysts of nine earthquakes in Italy (INGV's catalog, magnitude 3.4 to 5.5, 2022 to 2024), 925 get a polarity. The analysts decided 475 of these too, 463 of them the same. With `pick_offset=1`, 499 of 506 are the same, and with refined picks 527 of 548.
+With the picks' own uncertainties (0.02 s, `pick_uncertainty="own"`) fewer are decided: 42, 108 and 156, all right. The sign method is wrong more often at low signal-to-noise ratios: 73 decided with 66 right at 5, 129 with 126 at 20, and 171 with 171 at 100. On clear onsets where FilterPicker and Baer agree on the polarity, the Bayesian method never contradicts them. HASH reads the polarities, which the test suite checks from a located catalog to focal mechanisms.
 
 On 10,000 picks (ten per 60 s trace at 100 Hz, 16 threads) the Bayesian method takes about 3 ms and the sign method about 1.5 ms. `polarity` takes about 0.1 s on a 10,000-row pick table and 0.5 s on an ObsPy catalog of 10,000 picks, mostly in matching picks to traces and building the output.
+
+### Compared with analysts {#real-first-motions}
+
+Which lower corner is best depends on the waves and on the low-frequency noise. The table has picks that FilterPicker made on 2 to 20 Hz of the records around an analyst's P picks, those within 0.5 s of one, then refined and measured on the same records, raw or filtered causally up to 20 Hz: how many of the polarities that both decided are the same.
+
+| Earthquakes | Raw | From 0.5 Hz | From 1 Hz | From 2 Hz |
+|---|---|---|---|---|
+| Nine in Italy (INGV, 2022 to 2024), magnitude 3.4 to 5.5 | 535 of 550, 97 % | 594 of 624, 95 % | 546 of 622, 88 % | 437 of 623, 70 % |
+| 61 at [La Habra](../case-studies/la-habra-pipeline.qmd), California (SCSN), magnitude 0.8 to 5.1 | 293 of 325, 90 % | 325 of 352, 92 % | 338 of 353, 96 % | 320 of 354, 90 % |
+| Two days at [Hengill](../case-studies/hengill-records-to-catalog.qmd), Iceland, nearly all below magnitude 1.5 | 400 of 597, 67 % | 543 of 888, 61 % | 709 of 937, 76 % | 883 of 960, 92 % |
+
+In the best band of each row, the picks that were not refined have 452 of 473 (96 %), 248 of 287 (86 %) and 557 of 572 (97 %). Without the upper corner, 2 Hz decides fewer at Hengill and errs less: 775 of 796, 97 %.
+
+An analyst's own picks do best where they are, without a low-pass, which delays the onset:
+
+| Earthquakes | Raw | From 1 Hz | 1–20 Hz | Raw, refined |
+|---|---|---|---|---|
+| Italy | 463 of 475, 97 % | 382 of 405, 94 % | 414 of 480, 86 % | 527 of 548, 96 % |
+| La Habra | 320 of 320, 100 % | 318 of 319, 100 % | 205 of 255, 80 % | 294 of 327, 90 % |
+| Hengill | 729 of 810, 90 % | 988 of 988, 100 % | 715 of 795, 90 % | 564 of 783, 72 % |
+
+With `pick_offset=1`, 499 of 506 of the Italian ones are the same on raw records. Of PhaseNet's picks at La Habra, 351 of 374 are the same refined and measured on 1 to 20 Hz, and 646 of 671 get a polarity at all; as they are, on raw records, 262 of 281 and 398 ([study 19](../case-studies/la-habra-pipeline.qmd)).
 
 ## Differences from the originals
 
@@ -184,7 +223,7 @@ On 10,000 picks (ten per 60 s trace at 100 Hz, 16 threads) the Bayesian method t
 - **Offsets and warm-up:** `trigger` and `characteristic` take out the median of each record first, and ObsPy's functions do not. While the averages warm up, `characteristic` is NaN and ObsPy's functions are 0.
 - **Robustness:** several functions give NaN on zero data or fail on short data in the originals; fixed in `seis.pick.legacy` too.
 - **AR-AIC:** ObsPy's `ar_pick` includes the predicted sample in its prediction and accepts only negative criteria. `seis.pick.legacy.ar_aic()` does both. The fixed picker is closer to synthetic truth: of 240 weak P arrivals the two differ by more than 0.2 s, often by seconds, at 35, and the fixed one is nearer at 29 of these. Their S picks differ by up to 0.2 s (both with a band to 20 Hz and `s_order=8`, here and below). Of 2,400 sharp synthetic S arrivals, the original picks 2,077 within 0.1 s and the fixed one 1,330; after `refine`, all picks of both are. Of 4,800 gradual ones, neither picks any within 0.1 s before `refine`.
-- **AR-AIC's defaults** are a band to 15 Hz and 6 coefficients for S. ObsPy has no defaults; its examples take 20 Hz and 8. With them 35 samples a second are enough, and not 45. The 6 coefficients pick S as 8 do. The band matters for P: of 256 arrivals in windows of made-up records (`examples.make_source()`, 100 samples a second), this many were picked within 0.1 s:
+- **AR-AIC's defaults** are a band to 15 Hz and 6 coefficients for S, for which 35 samples a second are enough. ObsPy has no defaults; its examples take 20 Hz and 8, which need 45. The 6 coefficients pick S as 8 do. The band matters for P: of 256 arrivals in windows of made-up records (`examples.make_source()`, 100 samples a second), this many were picked within 0.1 s:
 
   | `noise_level` | to 15 Hz | to 20 Hz |
   |---|---|---|

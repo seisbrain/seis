@@ -108,7 +108,7 @@ Leave out waveforms that fail such a check before you average over days or pairs
 
 ## Settings {#settings}
 
-The API reference of [`dvv.stretching`](../reference/dvv.stretching.qmd), [`dvv.mwcs`](../reference/dvv.mwcs.qmd), [`dvv.wcc`](../reference/dvv.wcc.qmd) and [`dvv.dtw`](../reference/dvv.dtw.qmd) says what each of their settings does, with its default and unit. Give only those you change, or a copy of `dvv.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
+The API reference of [`dvv.stretching`](../reference/dvv.stretching.qmd), [`dvv.mwcs`](../reference/dvv.mwcs.qmd), [`dvv.wcc`](../reference/dvv.wcc.qmd) and [`dvv.dtw`](../reference/dvv.dtw.qmd) says what each of their settings does, with its default and unit. Give only those you change, or a copy of `dvv.SETTINGS` with your changes: a wrong name is an error.
 
 ## Coming from MSNoise
 

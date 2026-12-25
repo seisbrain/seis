@@ -146,7 +146,7 @@ chance = detect.associate(moved, ex.catalog, min_stations=3).catalog
 print(chance.events["is_new"].sum(), "events by chance")
 ```
 
-None here. In the hours after an earthquake of magnitude 5 there can be one in three with three stations: then ask for more stations, or for origin times that agree better: with `max_time_difference=0.5` in place of 1 s, 20 events by chance were left of 151 in two days of aftershocks, and 2,118 events of 2,430.
+None here. In the hours after an earthquake of magnitude 5 there can be one in three with three stations: then ask for more stations, or for origin times that agree better: with `max_time_difference=0.5` in place of 1 s, 19 events by chance were left of 155 in two days of aftershocks, and 2,124 events of 2,444.
 
 ## Relocate them {#relocate}
 

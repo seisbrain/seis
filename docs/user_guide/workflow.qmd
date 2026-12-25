@@ -9,7 +9,7 @@ This tutorial takes a set of picks through association, location, relocation and
 | 1. Associate | [Octo](octo.qmd) | `associate(picks, stations, model).catalog` |
 | 2. Locate | [Hypoinverse](hypoinverse.qmd) or [NonLinLoc](nonlinloc.qmd) | `locate(tables, stations, model).catalog` |
 | 3. Relocate | [GrowClust](growclust.qmd) or [HypoDD](hypodd.qmd) | `relocate(located, stations, ...).catalog` |
-| 4. Mechanisms | [HASH](hash.qmd) | `focal_mechanisms(relocated, stations, model)` |
+| 4. Mechanisms | [HASH](hash.qmd) | `focal_mechanisms(relocated, stations, model).catalog` |
 
 : {.table-stack}
 
@@ -56,7 +56,7 @@ model = ex.model
 ```python
 import seis.io as sio
 
-picks = sio.read_events("picks.xml").picks    # QuakeML; CSV: pd.read_csv(path, dtype=str, na_filter=False)
+picks = sio.read_events("picks.xml").picks    # QuakeML; CSV: pandas.read_csv(path, dtype=str, na_filter=False)
 stations = sio.read_stations("stations.xml")  # StationXML, CSV or Parquet
 model = sio.read_velocity_model("model.csv")  # columns depth_min (m), vp, vs (m/s)
 ```
@@ -69,7 +69,7 @@ model = sio.read_velocity_model("model.csv")  # columns depth_min (m), vp, vs (m
 | `event_id` | Optional: any text that groups the picks of one event. |
 | `network`, `station` | Station codes, matching the station table. |
 | `phase_hint` | `P`, `S` or another first arrival (`Pg`, `Sn`, ...). |
-| `time` | Pick time (UTC), as `datetime64`. |
+| `time` | Pick time (UTC), as `datetime64` or text (`2007-03-01T12:30:00`). |
 | `uncertainty` | Optional: pick error (s), which sets the weights. |
 | `location`, `channel` | SEED codes; `""` where unknown. |
 | `polarity`, `onset` | For HASH: `positive`/`negative` and `impulsive`/`emergent`. |
@@ -79,7 +79,7 @@ model = sio.read_velocity_model("model.csv")  # columns depth_min (m), vp, vs (m
 
 Picks can come from an analyst or from waveforms. The [deep-learning pickers](model_pick.qmd) take raw waveforms; for the [classic pickers](pick.qmd), [process the waveforms](waveform.qmd) first, filtering causally (`zerophase=False`) so the picks are not early.
 
-Unknown phases, unknown stations and second picks of a channel and phase hint are left out with a warning, rejected picks without one: [Check your picks](check_picks.qmd).
+Unknown phases, unknown stations and, from step 2 on, second picks of a channel and phase hint are left out with a warning, rejected picks without one: [Check your picks](check_picks.qmd).
 
 ## 1. Associate {#associate}
 
@@ -153,13 +153,13 @@ mechanisms = result.focal_mechanisms.query("preferred")
 mechanisms[["strike_1", "dip_1", "rake_1", "strike_2", "dip_2", "rake_2"]].round().head(3)
 ```
 
-The example events share one mechanism, 30/60/90, whose auxiliary plane is 210/30/90. HASH reports either plane first, so a solution near 210/30/90 in `strike_1`, `dip_1`, `rake_1` is the same mechanism. With 16 P polarities per event many planes fit, and HASH reports the average of the acceptable ones: expect it up to about 20° (rotation angle) from the truth, about as far as the spread of the acceptable planes that HASH reports as the fault plane uncertainty (about 20° here; [HASH](hash.qmd#find-mechanisms-for-a-catalog)). With several acceptable solutions, an event has more than one row; `preferred` marks the one to use.
+The example events share one mechanism, 30/60/90, whose auxiliary plane is 210/30/90. HASH reports either plane first, so a solution near 210/30/90 in `strike_1`, `dip_1`, `rake_1` is the same mechanism. With 16 P polarities per event many planes fit, and HASH reports the average of the acceptable ones: expect it up to about 20° (rotation angle) from the truth, about as far as the spread of the acceptable planes, the fault plane uncertainty in the mechanism's comment (about 20° here; [HASH](hash.qmd#find-mechanisms-for-a-catalog)). With several acceptable solutions, an event has more than one row; `preferred` marks the one to use.
 
-`core.to_catalog(result)` gives an ObsPy catalog, for example to write QuakeML. It is yours to change ([Results](basics.qmd#results)).
+After `import seis.io as sio`, `sio.write_events(result, "catalog.xml")` writes the result as QuakeML ([Files and formats](io.qmd#save)). `core.to_catalog(result)` gives an ObsPy catalog, which is yours to change ([Results](basics.qmd#results)).
 
 ## An earthquake of your own {#download}
 
-Data centres serve events with their picks, stations and waveforms. ObsPy's client fetches them into files; it needs ObsPy and the network, and this page only shows it. These are four earthquakes of magnitude 1.1 to 3.6 near Newport Beach, California, with the network's picks (about 15 MB in all):
+Data centres serve events with their picks, stations and waveforms. ObsPy's client fetches them into files; it needs ObsPy (`pip install "seis[obspy]"`) and the network, and this page only shows it. These are four earthquakes of magnitude 1.1 to 3.6 near Newport Beach, California, with the network's picks (about 15 MB in all):
 
 ```python
 import obspy
@@ -191,9 +191,9 @@ sio.write_velocity_model(model, "model.csv")
 
 Then read the files as in [Your data](#your-data), "Instead: your own files", and go on from [step 1](#associate). It goes as with the example, but for what real data bring:
 
-- **Associate, locate:** Octo finds the four events again, and Hypoinverse puts them about 1 km from the network's own epicentres, and 0.6 to 1.7 km deeper.
+- **Associate, locate:** Octo finds the four events again, and Hypoinverse puts them about 1 km from the network's own epicentres, and up to 1.7 km deeper.
 - **Relocate:** all four keep their Hypoinverse origins, since no merge of these times fits within GrowClust's `max_rms` of 0.2 s. With `max_rms=0.5` it relocates two of them, and HypoDD relocates all four.
-- **Mechanisms:** HASH finds one for the two largest. The two small events have too few polarities, as a warning says. Some of the picks are automatic (`evaluation_mode`); for mechanisms of your own, check the polarities first.
+- **Mechanisms:** HASH finds one for the two largest. The two small events have too few polarities, as their comments say (`result.events["comments"]`). Some of the picks are automatic (`evaluation_mode`); for mechanisms of your own, check the polarities first.
 - **Stations:** `AdjustedWarning` names the stations whose sensors are not all at one position, where the choice matters: the first listed is used.
 
 `event.mseed` has the records of the first event at four stations, for the [pickers](model_pick.qmd) and the guides on [waveforms](waveform.qmd):

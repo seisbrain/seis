@@ -12,7 +12,7 @@
 [**Documentation**](<https://seisbrain.github.io/seis/>)
 
 > [!WARNING]
-> **Warning: Highly experimental software, use for evaluation only.** 
+> **Highly experimental software, use for evaluation only.**
 
 ## License
 

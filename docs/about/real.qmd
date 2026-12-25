@@ -113,6 +113,7 @@ REAL is © 2019 Miao Zhang, MIT licence. The port is distributed with seis under
 
 ## Limits
 
-- The cost is the number of P picks times the stations times the grid nodes, `(2 * search_radius / horizontal_spacing + 1)**2 * (depth_max / depth_spacing + 1)`: keep `search_radius` near the station spacing. The refined location is not bound to the grid.
+- The cost is the number of P picks times the stations times the grid nodes, `(2 * search_radius / horizontal_spacing + 1)**2 * (depth_max / depth_spacing + 1)`: keep `search_radius` near the station spacing. 640 P picks of 100 stations take 4 s at 40 km, 20 s at 100 km and 1.6 minutes at 224 km, on 6 cores. The refined location is not bound to the grid.
+- `max_rms` has two sides: with 1 s in place of 0.5 s, REAL finds 59 in place of 45 catalogued earthquakes in the picks of La Habra and 30 in place of 26 in those of Ridgecrest, but from shifted picks 15 events in place of 1 and 165 in place of 20.
 
 ## References

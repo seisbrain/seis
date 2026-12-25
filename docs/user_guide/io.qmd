@@ -38,7 +38,7 @@ for src in (csv.encode(), io.BytesIO(csv.encode())):
 stations
 ```
 
-CSV columns are read as text first, so codes such as location `00` and network `NA` stay text. Every reader returns SI units (m, m/s), whatever units the file holds, except the values of [NonLinLoc grids](#read-nonlinloc-grids).
+CSV columns are read as text first, so codes such as location `00` and network `NA` stay text. Every reader returns SI units (m, m/s), whatever units the file holds.
 
 ## Choose the format
 
@@ -62,10 +62,11 @@ sio.formats()[["name", "reads", "writes", "extensions"]]
 |---|---|---|
 | `csv`, `parquet` | stations, events, differential times, layers | [events or picks](#read-events) are only read |
 | `netcdf`, `zarr` | velocity models on a grid, grids | read whole; they need [`seis[io]`](#install-the-optional-formats) |
-| `nonlinloc.grid` | grids | `<root>.hdr` and `<root>.buf`, memory-mapped |
+| `nonlinloc.grid` | grids | `<root>.hdr` and `<root>.buf` |
 | `stationxml` | stations | FDSN StationXML. Dates in a form the format does not allow (`2010-001`) are read as missing, and one `AdjustedWarning` names them |
-| `quakeml` | events | QuakeML 1.2, read and written in Rust as ObsPy reads and writes it. Values the format does not allow (a latitude of `35,1`, a time of `2020-001`) are read as missing, and one `AdjustedWarning` names them |
+| `quakeml` | events | QuakeML 1.2, read and written as by ObsPy. Values the format does not allow (a latitude of `35,1`, a time of `2020-001`) are read as missing, and one `AdjustedWarning` names them |
 | `hypoinverse.crh` | layers | of one wave: `vp_vs_ratio` or a second CRH file (`s_source`) gives the S velocities |
+| `hypoinverse.crt` | none | a table of travel times, no model: `hypo.io.read_crt` reads it for `hypo.legacy.locate` |
 | `growclust.vzmodel` | gradients | `vp_vs_ratio` where its S velocities are 0 |
 | `nonlinloc.layer` | gradients | `LAYER` statements |
 | `nonlinloc.model` | velocity models on a grid | `<root>.P.mod` and `<root>.S.mod` |
@@ -76,7 +77,7 @@ sio.formats()[["name", "reads", "writes", "extensions"]]
 | `hash.stations`, `hash.stations_5char` | stations | read only |
 | `hash.velocity` | gradients | read only; P velocities alone, which is what HASH needs |
 
-ObsPy's other event and inventory formats are read by name (`sio.read_events(path, "NORDIC")`, `sio.read_stations(path, "STATIONTXT")`). ObsPy writes them: `seis.core.to_catalog(catalog).write(path, "NORDIC")`, and `write(path, "STATIONTXT")` of an ObsPy inventory (`seis.Inventory.to_obspy()` gives one). Names are case-insensitive.
+ObsPy's other event and inventory formats are read by name (`sio.read_events(path, "NORDIC")`, `sio.read_stations(path, "STATIONTXT")`). ObsPy writes them: `seis.core.to_catalog(cat).write(path, "NORDIC")`, and `write(path, "STATIONTXT")` of an ObsPy inventory (`seis.Inventory.to_obspy()` gives one). Names are case-insensitive.
 
 ## Write a file
 
@@ -101,19 +102,19 @@ import obspy
 import seis
 from seis import examples
 
-catalog = examples.load().catalog
-picks = catalog.picks
+cat = examples.load().catalog
+picks = cat.picks
 spool = seis.spool(obspy.read())
 ```
 
 ```{python}
 import pandas as pd
 
-sio.write_events(catalog, folder / "catalog.xml")    # QuakeML, of any kind of catalog
+sio.write_events(cat, folder / "catalog.xml")        # QuakeML, of any kind of catalog
 picks.to_parquet(folder / "picks.parquet")           # codes and times come back as they were
 spool.write(folder / "records", "MSEED")             # a miniSEED file for each patch
 
-catalog = sio.read_events(folder / "catalog.xml")
+cat = sio.read_events(folder / "catalog.xml")
 picks = pd.read_parquet(folder / "picks.parquet")
 spool = seis.spool(folder / "records")
 ```
@@ -158,7 +159,7 @@ Every program's `velocity_model` also takes a path. Where the file needs an opti
 
 ## Read NonLinLoc grids
 
-`read_grid` memory-maps NonLinLoc's grid files. Coordinates are in m and values are SI (`attrs["data_units"]`): the grid types whose files are in km (`VELOCITY` km/s, `SLOWNESS` s/km, `VEL2`, `SLOW2`, `DEPTH`, `LENGTH`) are converted as they are read, a copy, and back as they are written. `read_velocity_model` returns m/s whatever the type:
+`read_grid` reads NonLinLoc's grid files. Coordinates are in m and values are SI (`attrs["data_units"]`): the grid types whose files are in km (`VELOCITY` km/s, `SLOWNESS` s/km, `VEL2`, `SLOW2`, `DEPTH`, `LENGTH`) are converted as they are read, and back as they are written:
 
 ```{python}
 vp = block.patches["vp"]
@@ -167,6 +168,8 @@ sio.write_grid(vp, folder / "layer.P.mod", "nonlinloc.grid")
 [back] = sio.read_grid(folder / "layer.P.mod")
 print(back.attrs["grid_type"], back.shape, sio.detect_format(folder / "layer.P.mod"))
 ```
+
+An earth model of such files, in m/s whatever their type: `sio.read_velocity_model(folder / "layer", "nonlinloc.model")`.
 
 ## Read events
 
@@ -206,14 +209,14 @@ Both relocators use `dt - origin_time_correction`, once, and both programs' dt.c
 ```{python}
 from seis import locate
 
-dt = locate.catalog_differential_times(catalog, max_separation=50000.0)
+dt = locate.catalog_differential_times(cat, max_separation=50000.0)
 sio.write_differential_times(dt, folder / "dt.parquet")
 print(sio.read_differential_times(folder / "dt.parquet").equals(dt))
 ```
 
 ## Read and write a program's own files {#read-and-write-a-programs-own-files}
 
-Each program's `io` module (`hypo.io`, `nll.io`, `grow.io`, `hdd.io`, `hash.io`) reads and writes its original's files, with the sources and destinations above. Two kinds of reader, told apart by name, and one kind of writer:
+Each program's `io` module (`real.io`, `hypo.io`, `nll.io`, `grow.io`, `hdd.io`, `hash.io`, `isola.io`) reads its original's files, and most write them too, with the sources and destinations above. Two kinds of reader, told apart by name, and one kind of writer:
 
 | Reader | Returns |
 |---|---|
@@ -235,7 +238,7 @@ print(hypo.io.read_delays(text="STA1  NA  0.12\n")["station"].tolist())
 HypoDD's files hold integer event ids, and their writers raise `ValueError` for any other id (`"smi:local/..."`, `"007"`). `number_events` numbers the events, and gives the number of each id too:
 
 ```{python}
-numbered = sio.number_events(catalog)
+numbered = sio.number_events(cat)
 print(numbered.numbers)
 print(numbered.tables.events["event_id"].tolist())
 ```

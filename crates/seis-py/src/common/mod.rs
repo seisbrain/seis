@@ -170,20 +170,9 @@ pub(crate) fn parallel(py: Python<'_>, samples: usize) -> PyResult<bool> {
     Ok(samples >= PARALLEL_MIN_SAMPLES && alone && pool_threads(py)? > 1)
 }
 
-/// The number of threads of seis's pool, asked once per process (a forked
-/// child builds its own pool, which may have another size).
-pub(crate) fn pool_threads(py: Python<'_>) -> PyResult<usize> {
-    static THREADS: std::sync::Mutex<Option<(u32, usize)>> = std::sync::Mutex::new(None);
-    let pid = std::process::id();
-    let cached = *lock(&THREADS);
-    if let Some((owner, n)) = cached
-        && owner == pid
-    {
-        return Ok(n);
-    }
-    let n = detach(py, rayon::current_num_threads)?;
-    *lock(&THREADS) = Some((pid, n));
-    Ok(n)
+/// The number of threads of seis's pool.
+pub(crate) fn pool_threads(_py: Python<'_>) -> PyResult<usize> {
+    Ok(pool()?.current_num_threads())
 }
 
 /// seis's rayon pool (see [`detach`]).
@@ -194,7 +183,10 @@ pub(crate) fn pool_threads(py: Python<'_>) -> PyResult<usize> {
 fn pool() -> PyResult<&'static rayon::ThreadPool> {
     type Slot = Option<(u32, &'static rayon::ThreadPool)>;
     static POOL: std::sync::Mutex<Slot> = std::sync::Mutex::new(None);
-    let mut slot = lock(&POOL);
+    // (also if another thread panicked while holding it)
+    let mut slot = POOL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let pid = std::process::id();
     if let Some((owner, pool)) = *slot
         && owner == pid
@@ -208,7 +200,7 @@ fn pool() -> PyResult<&'static rayon::ThreadPool> {
         .build()
         .map_err(|e| {
             PyRuntimeError::new_err(format!(
-                "cannot start {threads} threads: {e}; set RAYON_NUM_THREADS to fewer"
+                "cannot start {threads} threads: {e}; RAYON_NUM_THREADS sets how many"
             ))
         })?;
     let pool: &'static rayon::ThreadPool = Box::leak(Box::new(pool));
@@ -232,11 +224,6 @@ pub(crate) fn wanted_threads() -> usize {
         }
     }
     cpus()
-}
-
-/// The value of `m`, also if another thread panicked while holding it.
-fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// ``ValueError`` with the message of `e`.
@@ -1266,8 +1253,8 @@ mod testing {
 
     /// Number of threads in seis's rayon pool, building it if needed.
     #[pyfunction]
-    fn _pool_threads() -> PyResult<usize> {
-        Ok(super::pool()?.current_num_threads())
+    fn _pool_threads(py: Python<'_>) -> PyResult<usize> {
+        super::pool_threads(py)
     }
 
     /// The sum of ``0..n`` computed on rayon's global pool (``py.detach``,

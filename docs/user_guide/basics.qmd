@@ -187,7 +187,7 @@ Wrong arguments raise `ValueError` or `TypeError`. The few exceptions seis defin
 
 ## Threads and reproducibility
 
-Events, grid nodes and bootstrap samples run in parallel on all CPUs; `RAYON_NUM_THREADS` limits them. Under a limit of the address space (`ulimit -v`, Grid Engine's `h_vmem`), allow only a few threads, which take 66 MiB each, and set `MIMALLOC_ARENA_RESERVE=65536`. Results do not depend on the thread count. Programs with random steps (HASH, NonLinLoc) take a seed and draw each event's random numbers from it and the event's picks, so the same data and settings give the same results on every run, whatever the resource ids or the order of the events.
+Events, grid nodes and bootstrap samples run in parallel on all CPUs; `RAYON_NUM_THREADS` limits them. Under a limit of the address space (`ulimit -v`, Grid Engine's `h_vmem`), allow only a few threads and set `MIMALLOC_ARENA_RESERVE=65536`. Results do not depend on the thread count. Programs with random steps (HASH, NonLinLoc) take a seed and draw each event's random numbers from it and the event's picks, so the same data and settings give the same results on every run, whatever the resource ids or the order of the events.
 
 ## Import aliases
 

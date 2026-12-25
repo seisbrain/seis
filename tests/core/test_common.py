@@ -111,6 +111,13 @@ class TestPool:
         cpus = os.cpu_count()
         assert _pool_probe(0, RAYON_RS_NUM_CPUS="2") == [cpus, 1000]
 
+    @pytest.mark.skipif(sys.platform != "linux", reason="tried on Linux only")
+    def test_error_when_no_thread_can_start(self):
+        """An error that names the setting, where rayon's own pool panics."""
+        error = "cannot start 1 threads: .*; RAYON_NUM_THREADS sets how many"
+        with pytest.raises(AssertionError, match=f"RuntimeError: {error}"):
+            _pool_probe(1, RUST_MIN_STACK=str(2**60))  # no room for such a stack
+
     @pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
     def test_after_fork(self):
         """A forked child builds its own pool instead of hanging on the parent's."""

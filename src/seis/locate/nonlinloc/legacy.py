@@ -9,13 +9,13 @@ estimate of Vp/Vs and its largest probability
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping, Sequence
 
 import pandas as pd
 
 from seis._patch import Patch, Spool
 from seis.core._params import takes_settings
+from seis.core.earth import ModelLike
 from seis.core.stations import StationsLike
 from seis.locate.nonlinloc.core import _LOCATE_SETTINGS, _locate_catalog
 
@@ -24,7 +24,7 @@ from seis.locate.nonlinloc.core import _LOCATE_SETTINGS, _locate_catalog
 def locate(
     catalog,
     stations: StationsLike,
-    velocity_model: pd.DataFrame | Spool | str | os.PathLike | None = None,
+    velocity_model: ModelLike | None = None,
     *,
     grids: Spool | Sequence[Patch] | None = None,
     vp_vs_ratio: float | None = None,

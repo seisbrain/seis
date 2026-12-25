@@ -34,6 +34,7 @@ from seis.core._params import (
     refuse_unused,
     takes_settings,
 )
+from seis.core.earth import GridModel, ModelLike, model_for, points
 from seis.core.grid import (
     _nll_arrays,
     geometry,
@@ -51,15 +52,6 @@ from seis.core.stations import (
     warn_split_positions,
 )
 from seis.core.times import epoch_seconds
-from seis.core.velocity import (
-    _checked_layers,
-    _is_3d,
-    _with_vs,
-    check_velocity_grid,
-    check_velocity_model,
-    grids_of,
-    is_layered,
-)
 from seis.locate import _delays
 from seis.locate._failed import output_results, warn_not_located
 from seis.locate._spacing import WIDEST, default_spacing
@@ -90,23 +82,22 @@ _GRID_SETTINGS = SETTINGS.part(_nll.GRID_DEFAULTS)
 # ------------------------------------------------------------- grids
 
 
-def _layers(model: pd.DataFrame, z_top: float) -> np.ndarray:
-    """``(n, 7)`` layer table (new) of a checked 1D model; the first layer is
-    extended up to ``z_top``."""
-    depth = model["depth"].to_numpy(copy=True)
-    depth[0] = min(depth[0], z_top)
-    n = len(depth)
-    return np.column_stack(
-        [
-            depth,
-            model["vp"],
-            np.zeros(n),
-            model["vs"],
-            np.zeros(n),
-            np.full(n, 2700.0),  # density (kg/m³)
-            np.zeros(n),
-        ]
-    )
+def _layer_rows(model, top: float) -> np.ndarray:
+    """The ``LAYER`` rows of a model from ``top`` down, in SI units: depth, vp, its
+    gradient, vs, its gradient, density, its gradient."""
+    bottom = max(top, model.to_frame().iloc[-1, 0]) + 1.0
+    table = points(model, top, bottom)
+    depth = table["depth"].to_numpy()
+    first = np.flatnonzero(np.diff(depth))  # (a boundary is two points at one depth)
+    rows = np.zeros((len(first), 7))
+    rows[:, 0] = depth[first]
+    rows[:, 5] = 2700.0
+    for column, name in ((1, "vp"), (3, "vs")):
+        if name in table:
+            v = table[name].to_numpy()
+            rows[:, column] = v[first]
+            rows[:, column + 1] = np.diff(v)[first] / np.diff(depth)[first]
+    return rows
 
 
 def _station_rows(stations: StationsLike, *, warn: bool = True):
@@ -141,7 +132,7 @@ def _station_rows(stations: StationsLike, *, warn: bool = True):
     return rows, np.unique(every, axis=0)
 
 
-#: Velocity variable of each phase of a 3D model.
+#: The velocities of each phase.
 _MODEL_VARIABLE = {"P": "vp", "S": "vs"}
 
 
@@ -163,16 +154,15 @@ def _grids(r: dict, mode, origin, spacing, projection, attrs) -> list[Patch]:
     return grids
 
 
-def _velocity_model(model, projection):
+def _nodes(model: GridModel, projection):
     """
-    ``(model, origin, spacing, shape, frame)`` of a 3D velocity model: checked
-    (`seis.core.velocity.check_velocity_grid()`), in its own frame (which
-    ``projection``, if given, must be), and with cubic cells to rounding of the
-    node coordinates, whose common spacing is returned for all three axes.
+    ``(origin, spacing, shape, frame)`` of a 3D model, which has its own frame
+    (``projection``, if given, must be it) and cubic cells, to rounding of the
+    node coordinates: their common spacing is returned for all three axes.
     """
-    vp = grids_of(check_velocity_grid(model))["vp"]
+    vp = model.patches["vp"]
     frame = projection_of(vp)
-    assert frame is not None  # (check_velocity_grid)
+    assert frame is not None  # (a GridModel has one)
     if projection is not None and as_projection(projection) != frame:
         raise ValueError(
             f"projection {projection!r} is not the frame of the 3D velocity model "
@@ -182,29 +172,14 @@ def _velocity_model(model, projection):
     # spacings inferred from node coordinates differ in the last bits
     if not np.allclose(spacing, spacing[0], rtol=1e-9, atol=0.0):
         raise ValueError(f"the model needs equal spacings on all axes, not {spacing}")
-    return model, list(origin), [spacing[0]] * 3, list(shape), frame
-
-
-def _model_inputs(model, phases: list[str], projection):
-    """``(models, origin, spacing, projection)`` of a 3D velocity model."""
-    model, origin, spacing, _, frame = _velocity_model(model, projection)
-    models, grids = [], grids_of(model)
-    for phase in phases:
-        name = _MODEL_VARIABLE.get(phase)
-        if name is None:
-            raise ValueError(f"phase: must be 'P' or 'S', got {phase!r}")
-        if name not in grids:
-            raise ValueError(f"phase {phase} needs {name} in the 3D velocity model")
-        # SLOW_LEN = spacing / velocity of each cell, as Vel2Grid makes it
-        models.append(_nll.model_grid(grids[name].data, spacing[0]))
-    return models, origin, spacing, frame
+    return list(origin), [spacing[0]] * 3, list(shape), frame
 
 
 @cite("podvin1991")
 @takes_settings(_GRID_SETTINGS)
 def travel_time_grids(
     stations: StationsLike,
-    velocity_model: pd.DataFrame | Spool | str | os.PathLike,
+    velocity_model: ModelLike,
     *,
     phases: Sequence[str] = ("P", "S"),
     grid_spacing: float | None = None,
@@ -228,11 +203,11 @@ def travel_time_grids(
         A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` (degrees), ``elevation`` (m) and maybe
         ``location``. Each of these codes has a grid, at its first channel.
-    velocity_model : pandas.DataFrame, seis.Spool, str or PathLike
-        A layered model (`seis.core.velocity.layered_model()`), a 3D model
-        (`seis.core.velocity.velocity_grid()`) or a file of one.
+    velocity_model : LayeredModel, GradientModel, GridModel, DataFrame, str or PathLike
+        A `seis.LayeredModel()`, `seis.GradientModel()` or `seis.GridModel()` (3D,
+        with cubic cells), a table of layers, or the path of a file.
     phases : sequence of str, default ("P", "S")
-        ``"P"``, ``"S"`` or both, the first arrivals.
+        ``"P"``, ``"S"`` or both, the first arrivals. S needs a model with ``vs``.
     grid_spacing : float, optional
         Spacing (m) of the distances and depths. Without it, a fiftieth of the
         network's width (the longer side of the box around the stations), at
@@ -297,10 +272,8 @@ def travel_time_grids(
     given = locals()
     settings = check_settings(settings, _GRID_SETTINGS)
     _nll.check_params(grid_mode=settings.get("grid_mode"))
-    velocity_model = sio.as_velocity_model(velocity_model, program="NonLinLoc")
-    if is_layered(velocity_model):
-        velocity_model = _checked_layers(velocity_model)
-    if _is_3d(velocity_model):
+    velocity_model = model_for("NonLinLoc", velocity_model)
+    if isinstance(velocity_model, GridModel):
         beside = "a 3D model, which has its own nodes"
         settings = check_settings(settings, _GRID_SETTINGS, ("grid_mode",), beside)
         names = ("grid_spacing", "margin", "distance_max", "depth_max", "depth_min")
@@ -346,17 +319,27 @@ def _travel_time_grids(
 ):
     """`travel_time_grids()` of a model that is read (``warn``: warn about labels
     with channels at several positions)."""
-    three_d = _is_3d(velocity_model)
-    if not three_d:
-        velocity_model = check_velocity_model(velocity_model)
+    three_d = isinstance(velocity_model, GridModel)
     mode = "3D" if three_d else grid_mode or _nll.GRID_DEFAULTS["grid_mode"]
     phases = list(phases)
     if not phases:
         raise ValueError("phases: must have at least one, got none")
+    for phase in phases:
+        name = _MODEL_VARIABLE.get(phase)
+        if name is None:
+            raise ValueError(f"phase: must be 'P' or 'S', got {phase!r}")
+        if name not in velocity_model._numbers:
+            raise ValueError(
+                f"phase {phase} needs {name}, which this model doesn't have: give "
+                f"model.replace({name}=...) or phases=['P']"
+            )
     if three_d:
-        models, origin, spacings, projection = _model_inputs(
-            velocity_model, phases, projection
-        )
+        origin, spacings, _, projection = _nodes(velocity_model, projection)
+        # SLOW_LEN = spacing / velocity of each cell, as Vel2Grid makes it
+        models = [
+            _nll.model_grid(velocity_model._values(_MODEL_VARIABLE[p]), spacings[0])
+            for p in phases
+        ]
     if directory is not None:
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
@@ -493,7 +476,7 @@ def _layer_inputs(
         ny = math.ceil((y.max() + margin - y0) / spacing) + 1
         shape = [nx, ny, nz]
         origin = [x0, y0, z_top]
-    layers = _layers(model, z_top)
+    layers = _layer_rows(model, z_top)
     # all phases in one call: their stations share the threads
     models = [
         _nll.vel2grid(layers, shape, origin, [spacing] * 3, wave=phase)
@@ -690,7 +673,7 @@ def _known_phases(grids, phase_ids) -> set[str]:
 def locate(
     catalog,
     stations: StationsLike,
-    velocity_model: pd.DataFrame | Spool | str | os.PathLike | None = None,
+    velocity_model: ModelLike | None = None,
     *,
     grids: Spool | Sequence[Patch] | None = None,
     vp_vs_ratio: float | None = None,
@@ -719,16 +702,16 @@ def locate(
         A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` (degrees), ``elevation`` (m) and maybe
         ``location`` and ``channel``.
-    velocity_model : pandas.DataFrame, seis.Spool, str or PathLike, optional
-        A layered model (`seis.core.velocity.layered_model()`), a 3D model
-        (`seis.core.velocity.velocity_grid()`) or a file of one. Not with
+    velocity_model : LayeredModel, GradientModel, GridModel, DataFrame, str or PathLike
+        A `seis.LayeredModel()`, `seis.GradientModel()` or `seis.GridModel()` (3D,
+        with cubic cells), a table of layers, or the path of a file. Not with
         ``grids``.
     grids : seis.Spool, optional
         Travel-time grids of the stations, such as those of
         `travel_time_grids()`, in place of a model.
     vp_vs_ratio : float, optional
-        S travel times are this ratio times those of P, also where the model
-        has S velocities. Without it, S has travel times of its own. With S
+        S travel times are this ratio times those of P, for a model without
+        ``vs``. Without either, only P picks locate. With S
         ``grids`` too, it counts for the S picks of stations with a P pick; give
         the P grids alone for one rule.
     delays : pandas.DataFrame or sequence of (str, str, float), optional
@@ -832,7 +815,7 @@ def locate(
 def location_samples(
     catalog,
     stations: StationsLike,
-    velocity_model: pd.DataFrame | Spool | str | os.PathLike | None = None,
+    velocity_model: ModelLike | None = None,
     *,
     grids: Spool | Sequence[Patch] | None = None,
     vp_vs_ratio: float | None = None,
@@ -858,7 +841,7 @@ def location_samples(
         The events, as `locate()` takes them; so are the others.
     stations : path, Inventory or pandas.DataFrame
         The stations.
-    velocity_model : pandas.DataFrame, seis.Spool or file, optional
+    velocity_model : LayeredModel, GradientModel, GridModel, DataFrame, str or PathLike
         The velocity model; not with ``grids``.
     grids : seis.Spool, optional
         Travel-time grids in place of a model.
@@ -986,15 +969,6 @@ def _locate_catalog(legacy: bool, catalog, stations: StationsLike, *args, **opti
     return output_results(catalog, tables, rows, _catalog.PROGRAM, "NonLinLoc", failed)
 
 
-def _model(velocity_model, vp_vs_ratio) -> pd.DataFrame | Spool:
-    """The velocity model of `locate()`, checked. With ``vp_vs_ratio`` S needs no
-    velocities; a layered model without them gets them by it."""
-    model = sio.as_velocity_model(velocity_model, program="NonLinLoc")
-    if is_layered(model) and "vs" not in model:
-        model = _with_vs(model, vp_vs_ratio)
-    return _checked_layers(model) if is_layered(model) else check_velocity_model(model)
-
-
 def _locate(
     legacy: bool,
     catalog,
@@ -1067,10 +1041,10 @@ def _locate(
             raise ValueError(f"depth_max: must be finite, got {depth_max!r}")
     volume = None
     if grids is None:
-        model = _model(velocity_model, vp_vs_ratio)
-        three_d = _is_3d(model)
+        model = model_for("NonLinLoc", velocity_model, vp_vs_ratio=vp_vs_ratio)
+        three_d = isinstance(model, GridModel)
         if three_d:
-            model, *bounds, projection = _velocity_model(model, projection)
+            *bounds, projection = _nodes(model, projection)
             volume = _shared_volume([bounds])
     else:
         grids = _grid_pairs(grids)
@@ -1131,10 +1105,9 @@ def _locate(
             # (the original's grids have the spacing that they are given)
             grid_spacing = WIDEST if legacy else default_spacing(ax, ay)
         # S times from the P grids with vp_vs_ratio, as NLLoc's GTFILES P
-        phases = ["P"] if vp_vs_ratio is not None else ["P", "S"]
-        if _is_3d(model):
-            # picks of a phase that the model has no velocities of have no grid
-            phases = [p for p in phases if _MODEL_VARIABLE[p] in grids_of(model)]
+        # (and P alone if the model has no vs: the S picks have no grid then)
+        own_s = vp_vs_ratio is None and "vs" in model._numbers
+        phases = ["P", "S"] if own_s else ["P"]
         # reach from each station to the far corners of the search grid,
         # and the top above every station: the grids of the picked stations
         # are those computed for all stations

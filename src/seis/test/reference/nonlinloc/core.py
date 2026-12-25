@@ -17,10 +17,10 @@ from obspy.core.event import ResourceIdentifier
 from obspy.io.nlloc.core import read_nlloc_hyp
 
 from seis.core import to_catalog
+from seis.core.earth import ModelLike, model_for
 from seis.core.select import first_picks
 from seis.core.stations import StationLookup, StationsLike
 from seis.exceptions import ProgramError
-from seis.test.reference import km_model
 from seis.test.reference._events import (
     attach_origin,
     creation_info,
@@ -63,10 +63,10 @@ def station_label(network: str, station: str, location: str) -> str:
     return f"{network}_{station}_{location or '--'}"
 
 
-def _layer_lines(model: pd.DataFrame, z_top: float) -> list[str]:
-    model = km_model(model)
+def _layer_lines(model: ModelLike, z_top: float) -> list[str]:
+    layers = model_for("NonLinLoc", model).to_frame() / 1000.0
     lines = []
-    columns = (model[n].values for n in ("depth", "vp", "vs"))
+    columns = (layers[n].values for n in ("depth_min", "vp", "vs"))
     for i, (d, vp, vs) in enumerate(zip(*columns, strict=True)):
         depth = min(d, z_top) if i == 0 else d
         lines.append(f"LAYER {depth:.4f} {vp:.4f} 0.0 {vs:.4f} 0.0 2.7 0.0")
@@ -124,7 +124,7 @@ def _size_grid(lookup, picks, catalog, margin_km, max_depth_km) -> Grid:
 
 def control_file(
     grid: Grid,
-    model: pd.DataFrame,
+    model: ModelLike,
     stations: dict[str, tuple[float, float, float, float]],
     phase: str,
     *,
@@ -278,7 +278,7 @@ def read_hypocenters(loc_dir) -> list[tuple[int, str, str]]:
 def locate(
     catalog: Catalog,
     stations: StationsLike,
-    velocity_model: pd.DataFrame,
+    velocity_model: ModelLike,
     *,
     grid_spacing: float = 500.0,
     search_spacing: float = 1000.0,
@@ -312,9 +312,8 @@ def locate(
         Inventory or DataFrame with the coordinates of the picked channels.
         Station elevations and burial depths are honoured.
     velocity_model
-        1D model (`seis.core.velocity.layered_model()`, m and m/s) with depths
-        below sea level; its top layer is extended up to the highest
-        station.
+        A `seis.LayeredModel()`, a table of layers, or the path of a file; its
+        top layer is extended up to the highest station.
     grid_spacing
         Node spacing (m) of the velocity and travel-time grids.
     search_spacing

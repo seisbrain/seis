@@ -443,13 +443,13 @@ def ar_aic(
     waveforms,
     *,
     frequency_min: float = 1.0,
-    frequency_max: float = 20.0,
+    frequency_max: float = 15.0,
     p_lta: float = 1.0,
     p_sta: float = 0.1,
     s_lta: float = 4.0,
     s_sta: float = 1.0,
     p_order: int = 2,
-    s_order: int = 8,
+    s_order: int = 6,
     p_window: float = 0.1,
     s_window: float = 0.2,
 ) -> pd.DataFrame:
@@ -468,11 +468,11 @@ def ar_aic(
         The waveforms: anything `seis.spool()` reads. An instrument needs its
         channels ``Z``, ``N`` and ``E`` (or ``Z``, ``1`` and ``2``) at one
         sampling rate; one without is left out with a warning.
-    frequency_min, frequency_max : float, default 1.0 and 20.0
+    frequency_min, frequency_max : float, default 1.0 and 15.0
         Corners of the band-pass (Hz) for the first search.
     p_lta, p_sta, s_lta, s_sta : float, default 1.0, 0.1, 4.0 and 1.0
         Long and short window (s) of the search for P and for S.
-    p_order, s_order : int, default 2 and 8
+    p_order, s_order : int, default 2 and 6
         Numbers of coefficients of the autoregressive models.
     p_window, s_window : float, default 0.1 and 0.2
         Length (s) of the data to which the models are fitted.

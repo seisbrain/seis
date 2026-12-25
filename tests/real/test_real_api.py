@@ -277,7 +277,7 @@ class TestVelocityModels:
         with the same nodes and velocities."""
         ds, pk = layered
         ev = real.associate(pk, ds.inventory, LAYERS, **WIDE)
-        t = taup.travel_time_table(LAYERS, distance_max=400e3, depth_max=30e3)
+        t = taup.travel_time_table(LAYERS, distance_max=400e3, depth_max=50e3)
         t = t.assign(
             vertical_slowness=np.concatenate(
                 [real_core._vertical_slowness(t[t["phase"] == p]) for p in "PS"]
@@ -293,7 +293,7 @@ class TestVelocityModels:
                 "time": (pk["time"] - day).dt.total_seconds(),
             }
         )
-        speeds = real_core._windows(LAYERS, 20e3)
+        speeds = real_core._windows(LAYERS, 40e3)
         out = associate(
             st, by_hand, t, **speeds, **WIDE, SAnum=None, horizontal_spacing=4000.0
         )
@@ -435,7 +435,7 @@ class TestVelocityModels:
             }
         )
         pk = st.assign(phase_hint="P", time=pd.Timestamp("2024-01-01T01:00:00"))
-        out = real.associate(pk, st, LAYERS, search_radius=500.0)
+        out = real.associate(pk, st, LAYERS, search_radius=500.0, depth_max=20e3)
         assert len(out.events) == 1 and len(out.picks) == 9
 
     def test_other_models(self):

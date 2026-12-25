@@ -279,7 +279,7 @@ def station_tables(
     stations: StationsLike,
     *,
     depth_min: float,
-    depth_max: float = 50_000.0,
+    depth_max: float = 40_000.0,
     margin: float = 20_000.0,
     grid_spacing: float = 1000.0,
 ) -> StationTables:
@@ -299,7 +299,7 @@ def station_tables(
         The stations of `associate()`.
     depth_min : float
         Top of the search (m below sea level, negative above it).
-    depth_max : float, default 50000.0
+    depth_max : float, default 40000.0
         Bottom of the search (m below sea level).
     margin : float, default 20000.0
         How far (m) outside the network events are searched. Give `associate()`

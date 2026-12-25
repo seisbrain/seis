@@ -103,7 +103,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             search_radius: None,
-            max_depth: 20.0,
+            max_depth: 40.0,
             grid_spacing: None,
             depth_spacing: 2.0,
             min_interevent_time: 0.0,

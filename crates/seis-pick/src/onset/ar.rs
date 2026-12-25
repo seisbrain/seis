@@ -50,13 +50,13 @@ impl Default for ArParams {
     fn default() -> Self {
         Self {
             freqmin: 1.0,
-            freqmax: 20.0,
+            freqmax: 15.0,
             p_lta: 1.0,
             p_sta: 0.1,
             s_lta: 4.0,
             s_sta: 1.0,
             p_order: 2,
-            s_order: 8,
+            s_order: 6,
             p_window: 0.1,
             s_window: 0.2,
             legacy_obspy: false,

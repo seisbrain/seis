@@ -1047,7 +1047,7 @@ fn antimeridian_network() {
 }
 
 /// The legacy mode reproduces the original's truncations: calculated
-/// times, integer azimuths, coordinates to 0.01 minute.
+/// times in whole hundredths, integer azimuths, coordinates to 0.01 minute.
 #[test]
 fn legacy_mode() {
     let model = CrustModel::with_ratio(layered(), 1.73);
@@ -1069,6 +1069,24 @@ fn legacy_mode() {
     }
     assert!(out.pick_azimuth.iter().all(|a| a.fract() == 0.0));
     assert!(exact.pick_azimuth.iter().any(|a| a.fract() != 0.0));
+    // the calculated time of a P reading is what is left of its arrival time
+    // (to 1e-6 s, as epoch times have a resolution of 2.4e-7 s)
+    let off_hundredths = |out: &Locations| -> Vec<f64> {
+        let event = |i: usize| p.offsets.partition_point(|&o| o <= i as i64) - 1;
+        (0..p.phase.len())
+            .filter(|&i| p.phase[i] == 0)
+            .map(|i| {
+                let t = p.time[i]
+                    - out.origin_time[event(i)]
+                    - out.pick_residual[i]
+                    - out.pick_delay[i];
+                (t - (t * 100.0).round() / 100.0).abs()
+            })
+            .collect()
+    };
+    let off = off_hundredths(&out);
+    assert!(off.len() > 30 && off.iter().all(|&d| d < 1e-6), "{off:?}");
+    assert!(off_hundredths(&exact).iter().any(|&d| d > 1e-3));
 }
 
 /// Legacy mode measures distances to the station coordinates rounded to

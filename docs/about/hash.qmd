@@ -158,20 +158,9 @@ Each difference, with the original routine and the test that shows it: [PORTING.
 
 ## Controls of the original
 
-| Option | HASH | Note |
-|---|---|---|
-| `sp_ratios` | S/P amplitude file (hash_driver3) | |
-| `min_picks` | `npolmin` | |
-| `max_azimuthal_gap`, `max_takeoff_gap` | `max_agap`, `max_pgap` | |
-| `n_trials` | `nmc` | |
-| `bad_fraction` | `badfrac` | |
-| `max_station_distance` | `delmax` | m, not km |
-| `depth_uncertainty` | `sez` | m |
-| `seed` | none | |
+The [settings](../user-guide/hash.qmd#settings) have HASH's names. `seed` has no counterpart in HASH. `maxout`, how many of the acceptable mechanisms the drivers write to their `.out2` file, has none in seis, which gives the solutions only.
 
-The [settings](../user-guide/hash.qmd#settings) have HASH's names. `maxout`, how many of the acceptable mechanisms the drivers write to their `.out2` file, has no counterpart: seis gives the solutions only.
-
-The controls of the three example drivers:
+The controls of the three example drivers, and what a run reads from its files:
 
 | HASH control | ex. 1 | ex. 2 | ex. 3 | In seis |
 |---|---|---|---|---|
@@ -187,6 +176,8 @@ The controls of the three example drivers:
 | `cangle` | 45 | 45 | 45 | `cangle` in `settings` |
 | `prob_max` | 0.25 | 0.25 | 0.25 | `prob_max` in `settings` (0.1 by default) |
 | `ratmin` | | | 3 | none: applied when [preparing S/P ratios](../user-guide/hash.qmd#sp-ratios) |
+| `sez` (of each event in the phase file) | | | | `depth_uncertainty` in m |
+| S/P amplitude file | | | `north3.amp` | `sp_ratios` |
 
 Driver 3 reads `npolmin` and `delmax` but never applies them, and has no gap test.
 

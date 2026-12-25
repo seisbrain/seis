@@ -3,6 +3,13 @@ title: "HASH"
 tbl-colwidths: [30, 20, 50]
 ---
 
+```{python}
+#| echo: false
+import matplotlib.style
+
+matplotlib.style.use("data/seis.mplstyle")
+```
+
 `seis.source.hash.focal_mechanisms` finds double-couple focal mechanisms from P polarities and optional S/P ratios, with uncertainties and quality grades [@hardebeck2002; @hardebeck2003].
 
 Background, validation and licence: [About HASH](../about/hash.qmd).
@@ -179,51 +186,15 @@ This `PoorFitWarning` names events whose ratios misfit their mechanism by far mo
 
 ## Plot a mechanism {#plot}
 
-Lower hemisphere; filled: up, open: down:
+The lower hemisphere with the first motions, full for up and open for down, and the P and T axes ([more](viz.qmd#stereonet)):
 
 ```{python}
-#| code-fold: true
-#| code-summary: "Plot code"
-#| fig-alt: "Two beachballs, the true mechanism and the HASH solution, with the 16 P first-motion polarities plotted on both."
-import matplotlib.pyplot as plt
-import numpy as np
-from obspy.imaging.beachball import beach
+#| fig-alt: "The nodal planes that HASH found and the true ones, some 13 degrees apart. The full points of the first motions up lie between the planes, with the letter T, and the open ones of those down outside, with the letter P."
+from seis import viz
 
-from seis.core import geo, traveltime
-
-origin = cat.origins.query("preferred").iloc[0]
-picks = cat.picks[(cat.picks["event_id"] == origin.event_id) & (cat.picks["polarity"] != "")]
-up = (picks["polarity"] == "positive").to_numpy()
-at = ex.inventory.stations.set_index("station").loc[picks["station"]]
-distance, azimuth, _ = geo.gps2dist_azimuth(origin.latitude, origin.longitude, at.latitude, at.longitude)
-takeoff = np.array([traveltime.first_arrival(ex.model, origin.depth, d, "P")[1] for d in distance])
-upgoing = takeoff > 90  # plotted at its lower-hemisphere antipode
-azimuth = np.radians(azimuth + 180 * upgoing)
-r = np.sqrt(2) * np.sin(np.radians(np.where(upgoing, 180 - takeoff, takeoff)) / 2)  # equal area
-x, y = r * np.sin(azimuth), r * np.cos(azimuth)
-
-fig, axes = plt.subplots(1, 2, figsize=(6, 3.2), layout="constrained")
-for ax, (s, d, r), title in [
-    (axes[0], (30, 60, 90), "True"),
-    (axes[1], (fm.strike_1, fm.dip_1, fm.rake_1), "HASH"),
-]:
-    ax.add_collection(
-        beach(
-            (s, d, r), xy=(0, 0), width=2, facecolor="#b4441f", linewidth=1
-        )
-    )
-    ax.scatter(x[up], y[up], s=36, c="k", zorder=200)
-    ax.scatter(
-        x[~up], y[~up], s=36, facecolor="w", edgecolor="k", zorder=200
-    )
-    ax.set(
-        xlim=(-1.1, 1.1),
-        ylim=(-1.1, 1.1),
-        aspect="equal",
-        title=f"{title}: {s:.0f}/{d:.0f}/{r:.0f}",
-    )
-    ax.axis("off")
-plt.show()
+ax = viz.stereonet(cat, event_id=fm.event_id, label="HASH")
+true = pd.DataFrame({"strike": [30, 210], "dip": [60, 30]})
+viz.stereonet(true, label="true", ax=ax);
 ```
 
 ## Run HASH's input files {#hashs-example-files}

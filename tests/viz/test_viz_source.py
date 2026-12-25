@@ -1,0 +1,225 @@
+"""The stereonet and spectra: what is drawn, and where."""
+
+from __future__ import annotations
+
+from itertools import pairwise
+
+import numpy as np
+import pandas as pd
+import pytest
+from matplotlib.path import Path
+
+import seis.source.hash as hash
+from seis import core, examples, source, viz
+from seis.locate import hypoinverse
+from seis.warnings import EventSkippedWarning
+
+
+def legend(ax) -> list[str]:
+    return [text.get_text() for text in ax.get_legend().get_texts()]
+
+
+def dots(ax) -> dict[str, np.ndarray]:
+    return {c.get_label(): np.asarray(c.get_offsets()) for c in ax.collections}
+
+
+def at(azimuth, plunge) -> list[float]:
+    """Where a direction is on the net: equal area, with r = √2 sin(i/2)."""
+    r = np.sqrt(2) * np.sin(np.radians(90 - plunge) / 2)
+    return [r * np.sin(np.radians(azimuth)), r * np.cos(np.radians(azimuth))]
+
+
+def event(strike, dip, rake, azimuth=(), takeoff=(), polarity=(), **arrivals):
+    """An event with a mechanism, and P picks with rays."""
+    ids = [f"pick/{k}" for k in range(len(azimuth))]
+    picks = {"event_id": "one", "resource_id": ids, "polarity": list(polarity)}
+    rays = {"pick_id": ids, "azimuth": azimuth, "takeoff_angle": takeoff}
+    rays |= {"event_id": "one", "origin_id": "place", "phase": "P"} | arrivals
+    place = {"latitude": 40.0, "longitude": -120.0, "depth": 8e3, "event_id": ["one"]}
+    planes = {"strike_1": [strike], "dip_1": [dip], "rake_1": [rake]}
+    return core.to_tables(
+        {
+            "origins": pd.DataFrame(place | {"resource_id": "place"}),
+            "picks": pd.DataFrame(picks),
+            "arrivals": pd.DataFrame(rays),
+            "focal_mechanisms": pd.DataFrame({"event_id": ["one"]} | planes),
+        }
+    )
+
+
+def test_planes():
+    planes = pd.DataFrame({"strike": [30.0, 0.0, 77.0], "dip": [60.0, 90.0, 0.0]})
+    ax = viz.stereonet(planes, label="faults")
+    assert legend(ax) == ["faults"]
+    (line,) = ax.lines
+    x, y = line.get_data()
+    ends = np.flatnonzero(np.isnan(x))
+    assert len(ends) == 3
+    # from the strike over the dip direction, down 60 degrees, to the other end
+    for k, place in ((0, at(30, 0)), (90, at(120, 60)), (180, at(210, 0))):
+        np.testing.assert_allclose([x[k], y[k]], place, atol=1e-12)
+    vertical, level = (slice(a + 1, b) for a, b in pairwise(ends))
+    np.testing.assert_allclose(x[vertical], 0, atol=1e-12)
+    np.testing.assert_allclose(np.hypot(x[level], y[level]), 1)
+
+
+@pytest.mark.parametrize("mechanism", [(30, 60, 90), (200, 35, -70), (110, 85, 10)])
+def test_polarities_near_the_nodal_planes(mechanism):
+    """Rays 3 degrees off the planes, up and down, are on the side of the plane
+    where the radiation of the moment tensor has their polarity."""
+    rr, tt, pp, rt, rp, tp = source.double_couple_tensor(*mechanism, 1.0)
+    tensor = np.array([[rr, rt, rp], [rt, tt, tp], [rp, tp, pp]])  # up, south, east
+    normals = np.linalg.eigh(tensor)[1][:, [2, 0]] @ [[1, 1], [1, -1]] / np.sqrt(2)
+    rays = []
+    for k in (0, 1):
+        normal, other = normals[:, k], normals[:, 1 - k]
+        third = np.cross(normal, other)
+        for turn in np.radians(np.arange(7, 360, 15)):
+            inside = np.cos(turn) * other + np.sin(turn) * third
+            for off in np.radians([-3, 3]):
+                rays.append(np.cos(off) * inside + np.sin(off) * normal)
+    up, south, east = rays = np.array(rays).T
+    motion = np.einsum("ik,ij,jk->k", rays, tensor, rays)
+    takeoff = np.degrees(np.arccos(-up))
+    assert takeoff.min() < 80 and takeoff.max() > 100
+    azimuth = np.degrees(np.arctan2(east, -south)) % 360
+    polarity = np.where(motion > 0, "positive", "negative")
+    ax = viz.stereonet(event(*mechanism, azimuth, takeoff, polarity))
+    assert legend(ax) == ["up", "down"]
+    # the parts of the net between each drawn plane and the edge it dips to
+    x, y = ax.lines[0].get_data()
+    parts = []
+    for k in (0, 182):
+        curve = np.array([x[k : k + 181], y[k : k + 181]]).T
+        edge = np.arctan2(*curve[0]) + np.linspace(np.pi, 0, 181)
+        parts.append(Path(np.vstack([curve, np.array([np.sin(edge), np.cos(edge)]).T])))
+    (tension,) = (line for line in ax.lines if line.get_marker() == "$T$")
+    for name, points in dots(ax).items():
+        # the first motion is up at T, and changes across each plane
+        crossed = [
+            part.contains_points(points) != part.contains_point(tension.get_xydata()[0])
+            for part in parts
+        ]
+        assert np.array_equal(crossed[0] == crossed[1], [name == "up"] * len(points))
+    assert sum(map(len, dots(ax).values())) == rays.shape[1]
+
+
+def test_rays():
+    """One that goes up is at its opposite; the ray's own azimuth goes first."""
+    one = event(
+        30,
+        60,
+        90,
+        [90.0, 90.0, 10.0, 10.0, np.nan, 50.0, 60.0],
+        [30.0, 150.0, 40.0, 40.0, 40.0, 40.0, np.nan],
+        ["positive", "negative", "positive", "undecidable", *["positive"] * 3],
+        takeoff_azimuth=[np.nan, np.nan, 200.0] + [np.nan] * 4,
+        phase=["P", "Pg", "P", "P", "P", "S", "P"],
+    )
+    drawn = dots(viz.stereonet(one))
+    np.testing.assert_allclose(drawn["up"], [at(90, 60), at(200, 50)])
+    np.testing.assert_allclose(drawn["down"], [at(270, 60)], atol=1e-12)
+    assert not dots(viz.stereonet(one, polarities=False))
+
+
+def test_axes_of_a_mechanism():
+    ax = viz.stereonet(event(30, 60, 90))
+    letters = {line.get_marker(): line.get_xydata()[0] for line in ax.lines[1:]}
+    np.testing.assert_allclose(letters["$P$"], at(120, 15), atol=1e-9)
+    np.testing.assert_allclose(letters["$T$"], at(300, 75), atol=1e-9)
+
+
+def test_mechanisms_of_hash():
+    """That of an event with its polarities, the true one over it, and all."""
+    data = examples.load()
+    located = hypoinverse.locate(data.catalog, data.inventory, data.model)
+    found = core.to_tables(hash.focal_mechanisms(located, data.inventory, data.model))
+    one = found.focal_mechanisms["event_id"].iloc[0]
+    ax = viz.stereonet(found, event_id=one, label="HASH")
+    motions = found.picks.query("event_id == @one and polarity != ''")["polarity"]
+    assert len(dots(ax)["up"]) == (motions == "positive").sum()
+    assert len(dots(ax)["down"]) == (motions == "negative").sum()
+    viz.stereonet(event(30, 60, 90), label="true", ax=ax)
+    assert sorted(legend(ax)) == ["HASH", "down", "true", "up"]
+    first, second = ax.lines[0], ax.lines[3]
+    assert first.get_color() != second.get_color()
+    assert first.get_linestyle() != second.get_linestyle()
+    ax = viz.stereonet(found)
+    n = found.focal_mechanisms["event_id"].nunique()
+    assert np.isnan(ax.lines[0].get_xdata()).sum() == 2 * n
+    assert not ax.collections
+
+
+def test_no_mechanisms():
+    with pytest.warns(EventSkippedWarning, match="there are none to draw"):
+        ax = viz.stereonet(event(30, 60, 90).select([]))
+    assert not ax.collections and not len(ax.lines[0].get_xdata())
+
+
+def stress(azimuth, plunge, uncertainty) -> dict:
+    given = {"azimuth": azimuth, "plunge": plunge, "uncertainty": uncertainty}
+    return {f"s{k}_{name}": x[k - 1] for name, x in given.items() for k in (1, 2, 3)}
+
+
+def test_a_stress():
+    ax = viz.stereonet(stress([90.0, 0.0, 0.0], [0.0, 90.0, 0.0], [10.0, 20.0, 5.0]))
+    assert legend(ax) == ["S1", "S2", "S3"]
+    points, cones = ax.lines[::2], ax.lines[1::2]
+    for point, place in zip(points, (at(90, 0), at(0, 90), at(0, 0)), strict=True):
+        np.testing.assert_allclose(point.get_xydata()[0], place, atol=1e-12)
+    # around the vertical a circle; at the edge two parts, without a line between
+    np.testing.assert_allclose(np.hypot(*cones[1].get_data()), np.hypot(*at(0, 70)))
+    x, y = cones[0].get_data()
+    np.testing.assert_allclose(np.nanmax(np.abs(y)), np.sin(np.radians(10)))
+    assert np.nanmin(x) < -0.98 and np.nanmax(x) > 0.98
+    assert np.nanmax(np.hypot(np.diff(x), np.diff(y))) < 0.01
+    assert len({cone.get_linestyle() for cone in cones}) == 3
+
+
+def test_options_without_effect():
+    planes = pd.DataFrame({"strike": [30.0], "dip": [60.0]})
+    one = stress([90.0, 0.0, 0.0], [0.0, 90.0, 0.0], [10.0, 20.0, 5.0])
+    for result in (planes, one):
+        with pytest.raises(ValueError, match="event_id: is for the events"):
+            viz.stereonet(result, event_id="one")
+    with pytest.raises(ValueError, match="label: is for planes"):
+        viz.stereonet(one, label="mine")
+    with pytest.raises(ValueError, match="dip"):
+        viz.stereonet(planes[["strike"]])
+
+
+# ------------------------------------------------------------------ spectra
+
+
+@pytest.fixture(scope="module")
+def made():
+    data = examples.make_source(n_events=2, n_stations=3)
+    spec = source.spectra(data.catalog, data.waveforms)
+    return spec, source.fit_spectra(data.catalog, data.inventory, data.model, spec)
+
+
+def test_spectra(made):
+    """The combined ones, each with its noise, in a colour for each event."""
+    spec, _ = made
+    ax = viz.spectra(spec)
+    combined = spec.select(combined=spec.get_array("combined"))
+    assert len(ax.lines) == 2 * 6
+    np.testing.assert_array_equal(ax.lines[0].get_ydata(), combined.data[0])
+    noise = combined.get_array("noise")
+    np.testing.assert_array_equal(ax.lines[1].get_ydata(), noise[0])
+    assert ax.lines[1].get_linestyle() == ":"
+    assert legend(ax) == list(dict.fromkeys(combined.get_array("event_id")))
+    assert len({line.get_color() for line in ax.lines}) == 2
+    assert ax.get_xscale() == ax.get_yscale() == "log"
+    assert ax.get_ylabel() == "Displacement amplitude (m·s)"
+
+
+def test_fits(made):
+    """Each on its own spectrum, and only on those drawn."""
+    spec, fits = made
+    ax = viz.spectra(spec.select(station="S001"), fits.iloc[::-1])
+    assert legend(ax)[-1] == "fit" and len(legend(ax)) == 3
+    drawn, models = ax.lines[:4:2], ax.lines[4:]
+    for line, model in zip(drawn, models, strict=True):
+        ratio = np.asarray(model.get_ydata() / line.get_ydata())
+        assert np.nanmax(np.abs(np.log10(ratio))) < 0.05

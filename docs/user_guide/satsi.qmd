@@ -3,6 +3,13 @@ title: "SATSI"
 tbl-colwidths: [30, 20, 50]
 ---
 
+```{python}
+#| echo: false
+import matplotlib.style
+
+matplotlib.style.use("data/seis.mplstyle")
+```
+
 `seis.source.satsi.stress_tensor` finds the stress tensor that best explains the focal mechanisms of a group of earthquakes: the directions of the three principal stresses, their relative size and the direction of the largest horizontal compression, with bootstrap uncertainties [@michael1984; @michael1987; @skoumal2026pysatsi]. `stress_field` does it for many groups at once, such as the cells of a map, and draws the stresses of neighbours together [@hardebeck2006].
 
 Background, validation and licence: [About SATSI](../about/satsi.qmd).
@@ -182,7 +189,7 @@ for (y, x), (azimuth, cone) in zip(place.to_numpy(), values.to_numpy()):
     for angle in (90 - azimuth, 270 - azimuth):  # from east, counterclockwise
         wedges.append(Wedge((x, y), 3.6, angle - cone, angle + cone))
     dx, dy = 3.6 * np.sin(np.radians(azimuth)), 3.6 * np.cos(np.radians(azimuth))
-    ax.plot([x - dx, x + dx], [y - dy, y + dy], color="#7a2a10", linewidth=1)
+    ax.plot([x - dx, x + dx], [y - dy, y + dy], color="#b4441f", linewidth=1)
 ax.add_collection(PatchCollection(wedges, color="#e8875f", alpha=0.7, linewidth=0))
 ax.set(xlabel="East (km)", ylabel="North (km)", aspect="equal")
 plt.show()
@@ -254,38 +261,10 @@ If you know the faults, from aftershocks or the surface, give `fault_plane_proba
 Lower hemisphere; the principal stresses with the cones that hold 95 % of the bootstrap samples:
 
 ```{python}
-#| code-fold: true
-#| code-summary: "Plot code"
 #| fig-alt: "Stereonet with three axes in their cones of uncertainty: S1 at the edge toward 20 degrees and its opposite, S3 at the edge at a right angle to it, and S2 in the middle."
-import matplotlib.pyplot as plt
+from seis import viz
 
-
-def cone(azimuth, plunge, angle):
-    """Points of a cone about an axis, on the lower hemisphere."""
-    a, p = np.radians([azimuth, plunge])
-    axis = np.array([np.cos(p) * np.cos(a), np.cos(p) * np.sin(a), np.sin(p)])
-    one = np.array([-np.sin(a), np.cos(a), 0])
-    around = np.linspace(0, 2 * np.pi, 361)[:, None]
-    circle = np.cos(around) * one + np.sin(around) * np.cross(axis, one)
-    north, east, down = (
-        np.cos(np.radians(angle)) * axis + np.sin(np.radians(angle)) * circle
-    ).T
-    sign = np.where(down < 0, -1, 1)
-    r = 1 / np.sqrt(1 + np.abs(down))  # equal area
-    return sign * r * east, sign * r * north
-
-
-fig, ax = plt.subplots(figsize=(4, 4), layout="constrained")
-ax.add_patch(plt.Circle((0, 0), 1, fill=False))
-for name, color in (("s1", "#b4441f"), ("s2", "#7a7a7a"), ("s3", "#2f6f9f")):
-    axis = stress[f"{name}_azimuth"], stress[f"{name}_plunge"]
-    ax.plot(*cone(*axis, 0), "o", color=color, label=name.upper())
-    ax.plot(*cone(*axis, stress[f"{name}_uncertainty"]), ".", color=color, ms=2)
-ax.text(0, 1.04, "N", ha="center")
-ax.set(xlim=(-1.1, 1.1), ylim=(-1.1, 1.15), aspect="equal")
-ax.axis("off")
-ax.legend(loc="lower right", frameon=False)
-plt.show()
+ax = viz.stereonet(stress)
 ```
 
 ## Settings {#settings}

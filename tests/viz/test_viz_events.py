@@ -298,7 +298,7 @@ def test_the_law_lies_on_the_events():
     """With what seis fits: within a tenth of the numbers where they are large."""
     magnitudes = 0.95 + np.random.default_rng(0).exponential(0.434, 5000)
     table = pd.DataFrame({"magnitude": magnitudes})
-    fit = {"magnitude_bin": 0.1} | catalog.b_value(table, 1.2)
+    fit = catalog.b_value(table, 1.2)
     drawn, law = viz.magnitude_frequency(table, fit).lines
     m, n = drawn.get_data()
     use = (m >= 1.2) & (n > 200)

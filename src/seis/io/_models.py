@@ -251,9 +251,7 @@ def _read_hypodd_inp(src: Source, kind: str) -> LayeredModel:
 
     with src.named("not a hypoDD.inp file: "):
         inp = read_hypodd_inp(text=src.text())
-    layers = _velocity_model_of(inp["velocity_model"], src.name)
-    with src.named():
-        return LayeredModel(**layers.rename(columns={"depth": "depth_min"}))
+    return _velocity_model_of(inp["velocity_model"], src.name)
 
 
 # -------------------------------------------------------------------- TauP

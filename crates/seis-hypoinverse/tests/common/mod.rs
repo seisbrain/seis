@@ -4,8 +4,8 @@
 pub mod synth;
 
 use seis_hypoinverse::formats::{
-    ArchiveEvent, ArchivePhase, ArchiveReading, Dataset, Letters, TrialSource, build_dataset,
-    read_archive, read_crh, read_delays, read_stations,
+    ArchiveEvent, ArchivePhase, ArchiveReading, Dataset, TrialSource, build_dataset, read_archive,
+    read_crh, read_delays, read_stations,
 };
 use seis_hypoinverse::{Config, CrustModel, Locations, SModel, TravelTimeTable, VelocityModel};
 use std::path::{Path, PathBuf};
@@ -53,14 +53,7 @@ pub fn testone() -> Testone {
     let delays = read_delays(&read(&dir.join("gey4.del"))).unwrap();
     let (_, crh) = read_crh(&read(&dir.join("gey.crh"))).unwrap();
     let input = read_archive(&read(&dir.join("testone.phs"))).unwrap();
-    let data = build_dataset(
-        &stations,
-        &delays,
-        &input,
-        Letters::default(),
-        TrialSource::Terminator,
-    )
-    .unwrap();
+    let data = build_dataset(&stations, &delays, &input, TrialSource::Terminator);
     Testone {
         config: testone_config(),
         model: CrustModel::with_ratio(VelocityModel::Layered(crh), 1.78),

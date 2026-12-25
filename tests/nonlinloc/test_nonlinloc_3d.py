@@ -401,7 +401,6 @@ grids = nll.travel_time_grids(ex.inventory, ex.model, angles=True)
 _, arrays = with_arrays(
     nll.locate, ex.catalog, ex.inventory, velocity_model=ex.model,
 )
-arrays["search_info"] = arrays["search_info"].to_pylist()
 times = [g.data for g in grids.select(grid_type="TIME")]
 angles = [g.data for g in grids.select(grid_type="ANGLE")]
 sys.stdout.buffer.write(pickle.dumps((arrays, times, angles)))

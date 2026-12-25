@@ -30,7 +30,7 @@ def locate(
     s_velocity_model: CrustModel | str | os.PathLike | None = None,
     delays: Sequence[tuple[str, str, float]] | pd.DataFrame | None = None,
     start_from: str = "catalog",
-    trial_depths: float | Sequence[float] | None = None,
+    trial_depth: float | None = None,
     fix_depth: bool = False,
     min_picks: int = 4,
     reading_error: float = 0.1,

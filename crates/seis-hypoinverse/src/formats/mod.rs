@@ -12,7 +12,7 @@ pub use archive::{
     ArchiveEvent, ArchiveHeader, ArchivePhase, ArchiveReading, ArchiveTerminator, read_archive,
     write_archive,
 };
-pub use dataset::{Dataset, Letters, TrialSource, build_dataset};
+pub use dataset::{Dataset, TrialSource, build_dataset};
 pub use files::{
     DelayRecord, StationRecord, read_crh, read_crt, read_delays, read_stations, write_crh,
     write_crt, write_delays, write_stations,

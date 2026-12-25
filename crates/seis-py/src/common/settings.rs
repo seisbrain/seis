@@ -332,7 +332,7 @@ pub(crate) fn dump<'py, S: Settings>(py: Python<'py>, cfg: &S) -> PyResult<Bound
 ///     min_observations,                    // Python name == field, kind from the field type
 ///     "max_distance" => max_dist,          // renamed
 ///     "dxfix" => damping.dxfix,            // nested field
-///     trial_depths as TrialDepths,         // converted through a wrapper type
+///     "trial_depth" => depth as Metres,    // converted through a wrapper type
 /// } }
 /// ```
 ///

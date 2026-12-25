@@ -139,12 +139,10 @@ fn recovers_layered_ratio() {
     assert_eq!(n, out.pick_weight.len());
     assert!(out.pick_residual.iter().all(|r| r.abs() < 0.02));
     assert!(out.pick_azimuth.iter().all(|a| (0.0..360.0).contains(a)));
-    assert!(out.pick_importance.iter().all(|x| x.is_finite()));
     let loc = out.event(0);
     assert_eq!(loc.remark, Remark::None);
     assert!(loc.erh > 0.0 && loc.erz > 0.0 && loc.gap < 180.0);
     assert!(loc.quality == b'A' || loc.quality == b'B');
-    assert_eq!(loc.datum_stations, 5);
     // The depth below sea level is the model depth below the datum.
     assert!((loc.depth - (loc.model_depth - loc.depth_datum / 1000.0)).abs() < 1e-12);
     assert!(loc.depth_datum > 0.0);
@@ -223,7 +221,6 @@ fn depth_datum() {
         ..two.stations()
     };
     let out = locate(&c, &model, &st, &p2.picks(), None).unwrap();
-    assert_eq!(out.datum_stations[0], 5);
     let shared = (out.depth_datum[0] - base.depth_datum[0]).abs();
     assert!(
         shared < 1.0,
@@ -265,7 +262,6 @@ fn depth_datum() {
     // left the closest station's elevation is the datum.
     c.min_datum_elevation = 10_000.0;
     let out = locate(&c, &model, &net.stations(), &p.picks(), None).unwrap();
-    assert_eq!(out.datum_stations[0], 0);
     assert!(net.elev.contains(&out.depth_datum[0]));
 }
 
@@ -307,19 +303,13 @@ fn thread_count_does_not_change_results() {
 }
 
 #[test]
-fn multiple_trial_depths_keep_the_best() {
+fn a_fixed_depth_is_held() {
     let model = CrustModel::with_ratio(layered(), 1.73);
     let net = network(12, 40.0);
     let p = exact_picks(&model, &net, &[(38.52, -122.47, 9.0, T0)]);
     let mut c = config();
-    c.trial_depths = vec![0.5, 5.0, 20.0];
-    let out = locate(&c, &model, &net.stations(), &p.picks(), None).unwrap();
-    assert!((out.model_depth[0] - 9.0).abs() < 0.02);
-    assert!(c.trial_depths.contains(&out.trial_depth[0]));
-    // With a fixed depth a single trial depth is needed.
+    c.trial_depth = 0.5;
     c.fix_depth = true;
-    assert!(locate(&c, &model, &net.stations(), &p.picks(), None).is_err());
-    c.trial_depths = vec![0.5];
     let out = locate(&c, &model, &net.stations(), &p.picks(), None).unwrap();
     assert_eq!(out.model_depth[0], 0.5);
     assert_eq!(out.trial_depth[0], 0.5);
@@ -439,7 +429,7 @@ fn degenerate_events() {
     assert_eq!(out.pick_residual.len(), 12);
 }
 
-/// An invalid pick or trial fails only its event, naming the pick.
+/// An invalid pick or trial fails only its event.
 #[test]
 fn invalid_data_fails_one_event() {
     let model = CrustModel::with_ratio(layered(), 1.73);
@@ -459,15 +449,6 @@ fn invalid_data_fails_one_event() {
     p.code[4 * per + 4] = 10;
     let out = locate(&config(), &model, &net.stations(), &p.picks(), None).unwrap();
     assert_eq!(out.status, vec![0, 4, 4, 4, 4, 0]);
-    let first_bad = [
-        -1,
-        (per + 2) as i64,
-        (2 * per + 3) as i64,
-        (3 * per + 1) as i64,
-        (4 * per + 4) as i64,
-        -1,
-    ];
-    assert_eq!(out.invalid_pick, first_bad);
     assert!(out.pick_residual[per..2 * per].iter().all(|r| r.is_nan()));
     // Trials: a fix code outside 0-3, an epicenter off the globe, an
     // infinite value, a depth above the model top or below MAX_DEPTH (found
@@ -489,7 +470,6 @@ fn invalid_data_fails_one_event() {
     )
     .unwrap();
     assert_eq!(out.status, vec![0, 4, 4, 4, 4, 4]);
-    assert_eq!(out.invalid_pick, vec![-1; 6]);
 }
 
 #[test]
@@ -634,7 +614,6 @@ fn time_window_skips_picks() {
             .collect()
     };
     assert_eq!(out.status, vec![0, 0, 2, 2, 0, 2]);
-    assert_eq!(out.invalid_pick, vec![-1; 6]);
     assert_eq!(skipped(0), vec![5]);
     assert!(out.pick_residual[5].is_nan() && out.pick_distance[5].is_nan());
     assert!(out.pick_residual[..5].iter().all(|r| r.abs() < 0.01));
@@ -906,12 +885,12 @@ fn single_weighted_station() {
 }
 
 #[test]
-fn trial_depths_above_the_model_are_errors() {
+fn a_trial_depth_above_the_model_is_an_error() {
     let model = CrustModel::with_ratio(layered(), 1.73);
     let net = network(12, 40.0);
     let p = exact_picks(&model, &net, &[(38.52, -122.47, 7.0, T0)]);
     let mut c = config();
-    c.trial_depths = vec![-1.0, 5.0];
+    c.trial_depth = -1.0;
     let e = locate(&c, &model, &net.stations(), &p.picks(), None).unwrap_err();
     assert!(e.to_string().contains("model top"), "{e}");
     // Gradient models start at their reference elevation.
@@ -924,9 +903,9 @@ fn trial_depths_above_the_model_are_errors() {
         }),
         1.75,
     );
-    c.trial_depths = vec![-0.9];
+    c.trial_depth = -0.9;
     assert!(locate(&c, &crl, &net.stations(), &p.picks(), None).is_ok());
-    c.trial_depths = vec![-1.1];
+    c.trial_depth = -1.1;
     assert!(locate(&c, &crl, &net.stations(), &p.picks(), None).is_err());
 }
 
@@ -938,7 +917,7 @@ fn shallow_events_stay_below_the_surface() {
     let net = network(12, 40.0);
     let p = exact_picks(&model, &net, &[(38.52, -122.47, 0.05, T0)]);
     let mut c = config();
-    c.trial_depths = vec![12.0];
+    c.trial_depth = 12.0;
     let out = locate(&c, &model, &net.stations(), &p.picks(), None).unwrap();
     let z = out.model_depth[0];
     assert!((0.0..0.5).contains(&z), "{z}");
@@ -1090,14 +1069,24 @@ fn legacy_mode() {
     }
     assert!(out.pick_azimuth.iter().all(|a| a.fract() == 0.0));
     assert!(exact.pick_azimuth.iter().any(|a| a.fract() != 0.0));
-    let hundredths = |t: &f64| ((t * 100.0).round() - t * 100.0).abs() < 1e-6;
-    let p_times = out
-        .pick_travel_time
-        .iter()
-        .zip(&p.phase)
-        .filter(|(_, ph)| **ph == 0);
-    assert!(p_times.clone().count() > 30);
-    assert!(p_times.map(|(t, _)| t).all(hundredths));
+    // the calculated time of a P reading is what is left of its arrival time
+    // (to 1e-6 s, as epoch times have a resolution of 2.4e-7 s)
+    let off_hundredths = |out: &Locations| -> Vec<f64> {
+        let event = |i: usize| p.offsets.partition_point(|&o| o <= i as i64) - 1;
+        (0..p.phase.len())
+            .filter(|&i| p.phase[i] == 0)
+            .map(|i| {
+                let t = p.time[i]
+                    - out.origin_time[event(i)]
+                    - out.pick_residual[i]
+                    - out.pick_delay[i];
+                (t - (t * 100.0).round() / 100.0).abs()
+            })
+            .collect()
+    };
+    let off = off_hundredths(&out);
+    assert!(off.len() > 30 && off.iter().all(|&d| d < 1e-6), "{off:?}");
+    assert!(off_hundredths(&exact).iter().any(|&d| d > 1e-3));
 }
 
 /// Legacy mode measures distances to the station coordinates rounded to
@@ -1176,7 +1165,7 @@ fn invalid_inputs_are_errors() {
     let layers = seis_hypoinverse::MAX_TABLE_POINTS + 1;
     assert!(LayeredModel::new(wide(layers), wide(layers)).is_err());
     let bad_config = Config {
-        trial_depths: vec![],
+        trial_depth: f64::NAN,
         ..Config::default()
     };
     assert!(matches!(
@@ -1256,10 +1245,12 @@ proptest! {
         let (lat, lon) = offset(LAT0, LON0, north, east);
         let net = network(12, 40.0);
         let p = exact_picks(&model, &net, &[(lat, lon, z, T0 + ot)]);
-        let mut c = config();
-        c.trial_depths = vec![5.0, 15.0];
-        let out = locate(&c, &model, &net.stations(), &p.picks(), None).unwrap();
-        let loc = out.event(0);
+        // One start can stop at a wrong depth: the better of two.
+        let [a, b] = [5.0, 15.0].map(|trial_depth| {
+            let c = Config { trial_depth, ..config() };
+            locate(&c, &model, &net.stations(), &p.picks(), None).unwrap().event(0)
+        });
+        let loc = if b.rms < a.rms { b } else { a };
         prop_assert_eq!(loc.status, Status::Located);
         // The depth derivative jumps at layer tops, so a source near one
         // (or near the edge of the network) can converge to a nearby point
@@ -1294,18 +1285,17 @@ proptest! {
             code: codes[..n].to_vec(),
         };
         let c = Config {
-            trial_depths: vec![z],
+            trial_depth: z,
             legacy_hypoinverse141: legacy,
             ..Config::default()
         };
         let out = locate(&c, &model, &net.stations(), &p.picks(), None).unwrap();
         prop_assert_eq!(out.len(), 1);
-        let bad = (0..n).find(|&i| {
+        let bad = (0..n).any(|i| {
             !(0..13).contains(&p.station[i]) || !(0..10).contains(&p.code[i]) || p.time[i].is_nan()
         });
-        if let Some(i) = bad {
+        if bad {
             prop_assert_eq!(out.status[0], 4);
-            prop_assert_eq!(out.invalid_pick[0], i as i64);
         } else {
             prop_assert_ne!(out.status[0], 4);
         }

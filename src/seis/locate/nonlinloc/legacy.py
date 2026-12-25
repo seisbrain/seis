@@ -2,8 +2,8 @@
 NonLinLoc with its errors, to compare results with the original's.
 
 `locate()` is `seis.locate.nonlinloc.locate()` with the original's counts of
-stations and their distances, its orientation of the confidence ellipsoid, its
-estimate of Vp/Vs and its largest probability
+stations and their distances, its orientation of the confidence ellipsoid and its
+estimate of Vp/Vs
 ([About NonLinLoc](../about/nonlinloc.qmd#differences-from-the-original)).
 """
 

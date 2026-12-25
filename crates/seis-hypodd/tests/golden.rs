@@ -1,6 +1,6 @@
-//! Golden results: the full output of `ph2dt` (every table and the
-//! statistics) and the full `Relocation` of `relocate` (every event,
-//! cluster, station, residual and iteration column and the selection
+//! Golden results: the full output of `ph2dt` (the differential times and
+//! the statistics) and the full `Relocation` of `relocate` (every event,
+//! cluster, residual and iteration column and the selection
 //! counts) on fixed synthetic catalogs and on the HypoDD examples. The
 //! differential tests only bound the results; these pin them.
 //!
@@ -62,7 +62,11 @@
 //! mean-shift rows (PORTING.md, *Mean-shift constraint*), with the
 //! `synthetic_40_svd` fixture and the example1 svd pins. All five
 //! relocations' changed once more, with their fixtures and pins, when the
-//! event column `invalid_row` went, and nothing else in them. The other
+//! event column `invalid_row` went, and nothing else in them, and again,
+//! with the ph2dt digests, fixtures and pins, when columns that nothing
+//! read went (five of the iteration log, the residuals by station, the
+//! centroids of the clusters, ph2dt's outliers and event status), nothing
+//! else in them. The other
 //! fixtures were written by this file at commit cf4edaf (copied into its
 //! `tests/`) and are the same bytes after the migration onto the shared
 //! core. The committed digests are 64-bit hashes, not data.
@@ -84,25 +88,26 @@ use seis_hypodd::{
     Relocation, Solver, ph2dt, relocate,
 };
 use seis_testsupport::env::flag;
+use seis_testsupport::oracle::required;
 use seis_testsupport::pins::{Columns, Pinned, assert_catches_changes, compare};
-use seis_testsupport::{exact_golden, fnv, note, read_gz, write_gz};
+use seis_testsupport::{exact_golden, fnv, note, on_threads, read_gz, write_gz};
 
 /// (case, digest).
 const GOLDEN: &[(&str, u64)] = &[
     ("example1 dt.ct", 0x6451e76aa4b14b8c),
     ("example2 dt.ct", 0x6c459aede3da6bbd),
-    ("example1 svd", 0xea2f73c816a151b4),
-    ("example1 lsqr", 0x02599969998c23f1),
-    ("synthetic 40 ph2dt", 0x21d5c9a5f307f220),
+    ("example1 svd", 0x2da29200fc390928),
+    ("example1 lsqr", 0x34b49fbc4d8049dd),
+    ("synthetic 40 ph2dt", 0x1518b90af12285d4),
     ("synthetic 40 dt.ct", 0xfb06ae4bc94185ee),
-    ("synthetic 40 svd", 0xfc11f7a59d447101),
-    ("synthetic 150 ph2dt", 0x0dfc93af78b6abbc),
+    ("synthetic 40 svd", 0xbef921a5212ad0f6),
+    ("synthetic 150 ph2dt", 0x8b8e392c372bdc0e),
     ("synthetic 150 dt.ct", 0x1bff853568b31198),
-    ("synthetic 150 lsqr", 0xb491353b4a5b8cf3),
-    ("synthetic 50 ph2dt", 0x343b7eab6f6c4d8b),
+    ("synthetic 150 lsqr", 0x812b8cc21c783475),
+    ("synthetic 50 ph2dt", 0x331f270b02b41fc4),
     ("synthetic 50 dt.ct", 0x99acab2cca2be4c0),
     ("synthetic 50 dt.cc", 0x36c769a8c13ef0a6),
-    ("synthetic 50 both", 0x7720987708ce6710),
+    ("synthetic 50 both", 0xf6cf0aeba958e6bc),
 ];
 
 /// The digest `d` of `case` against [`GOLDEN`]: asserted with
@@ -367,7 +372,7 @@ impl Run {
             write_gz(&path, &text);
         }
         let want = if from_examples(name) && !path.exists() {
-            match missing_pins(name, &path, common::require_reference()) {
+            match missing_pins(name, &path, required()) {
                 Ok(text) => note(&text),
                 Err(text) => panic!("{text}"),
             }
@@ -381,21 +386,6 @@ impl Run {
             want,
         }
     }
-
-    /// Asserts that `pins` (a changed copy of `self.pins`) fails the fixture.
-    fn caught(&self, pins: &Columns<Value>, what: &str) {
-        let bad = compare(pins, self.want.as_ref().unwrap(), tolerance);
-        assert!(!bad.is_empty(), "{}: {what} was not caught", self.name);
-    }
-}
-
-/// `f` on a rayon pool of `threads` threads.
-fn in_pool<R: Send>(threads: usize, f: impl FnOnce() -> R + Send) -> R {
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(threads)
-        .build()
-        .unwrap()
-        .install(f)
 }
 
 /// `n` events at constant density, 30 stations, 10 ms pick noise.
@@ -454,8 +444,8 @@ fn hypodd_config(solver: Solver) -> HypoddConfig {
 /// The ph2dt result of one case, checked: one thread against four, and
 /// the digests of the result and of its dt.ct text.
 fn ph2dt_case(name: &str, run: impl Fn() -> (Ph2dtResult, String) + Sync) -> Run {
-    let (p, text) = in_pool(1, &run);
-    let (four, four_text) = in_pool(4, &run);
+    let (p, text) = on_threads(1, &run);
+    let (four, four_text) = on_threads(4, &run);
     let d = fnv(format!("{p:?}"));
     assert_eq!(d, fnv(format!("{four:?}")), "{name} ph2dt: threads");
     assert_eq!(text, four_text, "{name} dt.ct: threads");
@@ -469,9 +459,13 @@ fn ph2dt_case(name: &str, run: impl Fn() -> (Ph2dtResult, String) + Sync) -> Run
 /// The relocation of one case, checked: one thread against four (bit for
 /// bit, by digest: NaN marks values that do not apply) and the digest.
 fn relocation_case(name: &str, run: impl Fn() -> Relocation + Sync) -> Run {
-    let r = in_pool(1, &run);
+    let r = on_threads(1, &run);
     let d = fnv(format!("{r:?}"));
-    assert_eq!(d, fnv(format!("{:?}", in_pool(4, &run))), "{name}: threads");
+    assert_eq!(
+        d,
+        fnv(format!("{:?}", on_threads(4, &run))),
+        "{name}: threads"
+    );
     check_digest(name, d);
     Run::new(name, &r)
 }
@@ -518,11 +512,7 @@ fn cross_correlation_cases() -> Vec<Run> {
         (p, text)
     })];
     let p = ph2dt(ev, st, pk, &cfg).unwrap();
-    assert!(
-        p.outliers.ev1.len() > 100,
-        "{} outliers",
-        p.outliers.ev1.len()
-    );
+    assert!(p.stats.outliers > 100, "{} outliers", p.stats.outliers);
     assert!(
         p.dt.weight.contains(&0.7) && p.dt.weight.contains(&0.6),
         "flagged pairs weigh (|w1| + |w2|) / 2"
@@ -595,7 +585,7 @@ fn run_cases() -> Vec<Run> {
         }));
     }
     runs.extend(cross_correlation_cases());
-    let Some(ex) = common::available(examples(), "HypoDD example data") else {
+    let Some(ex) = examples() else {
         return runs;
     };
     for name in ["example1", "example2"] {
@@ -668,17 +658,13 @@ fn pins_read_every_field() {
         .find(|r| r.name == "synthetic 40 ph2dt")
         .unwrap();
     assert_eq!(count(ph, "dt."), 9);
-    assert_eq!(count(ph, "outliers."), 9);
-    assert_eq!(count(ph, "status"), 1);
-    assert_eq!(count(ph, "invalid_row"), 1);
     assert_eq!(count(ph, "stats."), 16);
     let rel = runs.iter().find(|r| r.name == "synthetic 40 svd").unwrap();
     for (prefix, n) in [
         ("events.", 22),
-        ("clusters.", 7),
-        ("stations.", 8),
+        ("clusters.", 4),
         ("residuals.", 11),
-        ("iterations.", 23),
+        ("iterations.", 18),
         ("selection.", 9),
     ] {
         assert_eq!(count(rel, prefix), n, "{prefix}");
@@ -736,42 +722,4 @@ fn pins_catch_changes() {
         cancelling += if from_examples(&r.name) { 0 } else { n };
     }
     assert!(cancelling >= 8, "only {cancelling} cancelling swaps");
-}
-
-#[test]
-fn pins_catch_changes_the_old_pins_skipped() {
-    // The pins before the migration (PINNED, 2026-12-14) sampled eight
-    // rows per case, pinned `tt1 - tt2` rather than both times, and no
-    // residual or cluster column. Changes there fail the pins now:
-    // +1e-6 and -1e-6 on two values of the first catalog's ph2dt (rows 1
-    // and 2, between the sampled rows 0 and n / 7), +1e-6 on both times
-    // of one row (the same difference), and +1e-6 and -1e-6 on two
-    // residuals of its relocation.
-    let runs = run_cases();
-    let s = catalog(40);
-    let (ev, st, pk) = (s.catalog.view(), s.stations.view(), s.picks.view());
-    let p = ph2dt(ev, st, pk, &ph2dt_config()).unwrap();
-    let ph = runs
-        .iter()
-        .find(|r| r.name == "synthetic 40 ph2dt")
-        .unwrap();
-    assert_eq!(pins(&p), ph.pins);
-    let mut q = p.clone();
-    q.dt.tt1[1] += 1e-6;
-    q.dt.tt1[2] -= 1e-6;
-    ph.caught(&pins(&q), "tt1[1] + 1e-6, tt1[2] - 1e-6");
-    let mut q = p.clone();
-    q.dt.tt1[0] += 1e-6;
-    q.dt.tt2[0] += 1e-6;
-    ph.caught(&pins(&q), "tt1[0] and tt2[0] + 1e-6");
-    let r = relocate(ev, st, Some(p.dt.view()), None, &hypodd_config(Solver::Svd)).unwrap();
-    let rel = runs.iter().find(|r| r.name == "synthetic 40 svd").unwrap();
-    assert_eq!(write_rows(&pins(&r)), write_rows(&rel.pins));
-    let mut q = r.clone();
-    q.residuals.residual[1] += 1e-6;
-    q.residuals.residual[2] -= 1e-6;
-    rel.caught(&pins(&q), "residual[1] + 1e-6, residual[2] - 1e-6");
-    let mut q = r.clone();
-    q.clusters.lat[0] += 1e-6;
-    rel.caught(&pins(&q), "clusters.lat[0] + 1e-6");
 }

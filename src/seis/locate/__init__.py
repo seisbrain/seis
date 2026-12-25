@@ -26,11 +26,11 @@ import seis.locate.hypoinverse as hypo
 from seis import examples, locate
 
 ex = examples.load()
-located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+located = hypo.locate(ex.catalog, ex.inventory, ex.model).catalog
 dt = locate.catalog_differential_times(located)
 relocated = grow.relocate(
     located, ex.inventory, ex.model, differential_times=dt, fill_cc=1.0
-)
+).catalog
 ```
 """
 

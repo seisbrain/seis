@@ -41,13 +41,6 @@ doc = false
 bench = false
 
 [[bin]]
-name = "dataset"
-path = "fuzz_targets/dataset.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "locate"
 path = "fuzz_targets/locate.rs"
 test = false

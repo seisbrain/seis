@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
+from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -162,6 +163,26 @@ def ph2dt_differential_times(
     return dt_frame(dt, picks, cols["time"])
 
 
+class Relocation(NamedTuple):
+    """What `relocate()` finds."""
+
+    #: The catalog, of the kind given, with the new origins.
+    catalog: Any
+    #: A row for each iteration of each cluster.
+    iterations: pd.DataFrame
+
+
+#: The columns of `Relocation.iterations` and their types.
+_ITERATIONS = dict.fromkeys(
+    [
+        *("cluster", "iteration", "event_fraction", "ct_fraction", "cc_fraction"),
+        *("rms_ct", "rms_cc", "x_shift", "y_shift", "depth_shift", "time_shift"),
+        *("centroid_shift", "n_air_quakes", "condition_number"),
+    ],
+    np.float64,
+) | dict.fromkeys(("cluster", "iteration", "n_air_quakes"), np.int64)
+
+
 @cite("paige1982")
 @takes_settings(_HYPODD)
 def relocate(
@@ -176,7 +197,7 @@ def relocate(
     solver: str = "svd",
     start_from: str = "catalog",
     settings: Mapping | None = None,
-):
+) -> Relocation:
     r"""
     Relocate the events of a catalog relative to each other.
 
@@ -231,13 +252,38 @@ def relocate(
 
     Returns
     -------
-    Catalog or EventTables
+    catalog : Catalog or EventTables
         The catalog, of the kind given. Each relocated event has a new
         preferred origin with the ``cluster``, its ``cluster_size``, the
         differential times used (``n_dt_p``, ``n_dt_s``) and, with
         ``solver="svd"``, 95 % uncertainties; its comment has the RMS residuals
         and the condition number. The others keep their origins, and a comment of
         the event says why. Without any differential times nothing is changed.
+    iterations : pandas.DataFrame
+        A row for each iteration of each ``cluster``, as in the table that HypoDD
+        prints; none of a cluster whose solution failed. The columns:
+
+        - ``iteration``: its number. One that finds air quakes is taken back and
+          repeated without them, which counts as an iteration too. With
+          ``iaq`` False it stands, and nothing is repeated.
+        - ``event_fraction``, ``ct_fraction``, ``cc_fraction``: the parts of the
+          cluster's events, of its times from picks and of those from
+          cross-correlation that the limits of ``schedule`` have not removed, also
+          where the times have no weight.
+        - ``rms_ct``, ``rms_cc``: the RMS (s) of the weighted residuals of these
+          times after the iteration.
+        - ``x_shift`` (east), ``y_shift`` (north), ``depth_shift`` (m) and
+          ``time_shift`` (s): how far the iteration moved the events, as means of
+          the absolute values.
+        - ``centroid_shift``: how far (m) the mean of the events is from where it
+          started, in the one of the three directions where that is most.
+        - ``n_air_quakes``: events found above the surface.
+        - ``condition_number``: that of the equations, for ``solver="lsqr"`` an
+          estimate.
+
+        The residuals and shifts are missing in an iteration that was taken back,
+        and the ``ct`` or ``cc`` columns without such times; the residuals also of
+        times without weight.
 
     Notes
     -----
@@ -266,9 +312,10 @@ def relocate(
     from seis import examples
 
     ex = examples.load()
-    located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+    located = hypo.locate(ex.catalog, ex.inventory, ex.model).catalog
     dt = hdd.ph2dt_differential_times(located, ex.inventory)
-    relocated = hdd.relocate(located, ex.inventory, ex.model, differential_times=dt)
+    result = hdd.relocate(located, ex.inventory, ex.model, differential_times=dt)
+    relocated = result.catalog
     ```
 
     More in the [HypoDD guide](../user-guide/hypodd.qmd).
@@ -302,10 +349,10 @@ def relocate(
                 "event is relocated"
             )
             _warn.warn(LocationFailedWarning, what)
-        return T.output_results(catalog, tables, {})
+        none = pd.DataFrame(columns=list(_ITERATIONS)).astype(_ITERATIONS)
+        return Relocation(T.output_results(catalog, tables, {}), none)
     inputs = collect(tables, channels, times)
-    columns, dropped = differential_time_columns(times, inputs)
-    dropped.warn()
+    columns = differential_time_columns(times, inputs)
     check_weights(schedule, columns)
     out = _hypodd.relocate(
         inputs.events | {"depth": inputs.events["depth"] - tops[0]},
@@ -319,7 +366,8 @@ def relocate(
     _warn_unlinked(out)
     out["events"]["depth"] += tops[0]
     results = result_rows(inputs, out, channels, max_station_distance)
-    return T.output_results(catalog, tables, results)
+    iterations = pd.DataFrame(out["iterations"])
+    return Relocation(T.output_results(catalog, tables, results), iterations)
 
 
 def _warn_raised(inputs: Inputs, result: dict, top: float) -> None:

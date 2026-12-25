@@ -1,10 +1,19 @@
-"""The events that a location program did not locate."""
+"""What the location programs share: their result, and the events not located."""
 
 from __future__ import annotations
+
+from typing import Any, NamedTuple
 
 from seis.core import _failed, _warn
 from seis.core import tables as T
 from seis.warnings import LocationFailedWarning
+
+
+class Location(NamedTuple):
+    """What the ``locate()`` of a location program finds."""
+
+    #: The catalog, of the kind given, with the new origins.
+    catalog: Any
 
 
 def warn_not_located(failed: dict[str, str]) -> None:
@@ -30,4 +39,4 @@ def output_results(
     )
 
 
-__all__ = ["output_results", "warn_not_located"]
+__all__ = ["Location", "output_results", "warn_not_located"]

@@ -116,7 +116,7 @@ This also rewrites the synthetic golden fixtures in `crates/seis-hypodd/tests/da
 
 ## Fuzzing
 
-Each program has a [cargo-fuzz](https://rust-fuzz.github.io/book/cargo-fuzz.html) crate in `fuzz/<program>` with a target per parser and numeric entry point. Run each target you touched for 5 minutes:
+Each program has a [cargo-fuzz](https://rust-fuzz.github.io/book/cargo-fuzz.html) crate in `fuzz/<program>` with a target per parser that a user's file reaches and per numeric entry point. Run each target you touched for 5 minutes:
 
 ```bash
 cargo install cargo-fuzz
@@ -141,7 +141,7 @@ CI does not have the originals, so the oracle tests run only on developers' mach
 
 The label `slow_tests` on a pull request also runs, at once and on each push after (`.github/workflows/slow_tests.yaml`):
 
-- the Python tests against the built wheel, with the slow ones (`SEIS_SLOW_TESTS=1`) and those of [obsplus](https://niosh-mining.github.io/obsplus/)'s own classes, which skip where obsplus is not installed (`uv pip install --group obsplus`);
+- the Python tests against the built wheel, with the slow ones (`SEIS_SLOW_TESTS=1`) and the one that reads [obsplus](https://niosh-mining.github.io/obsplus/)'s tables, which skips where obsplus is not installed (`uv pip install --group obsplus`);
 - the slow tests of the two wavenumber-integration engines (`seis-qseis` and `seis-hspec96`), their coverage and the comparison of the two over a grid of models.
 
-Add it to a pull request that changes one of the engines or `seis-greens`, or how seis reads or makes pydantic catalogs.
+Add it to a pull request that changes one of the engines or `seis-greens`.

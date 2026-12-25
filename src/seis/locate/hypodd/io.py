@@ -2,7 +2,7 @@
 Reading and writing the HypoDD files (User Guide to HypoDD Version 2.1b,
 Waldhauser, 06/2012, extending USGS Open-File Report 01-113):
 station.dat, phase.dat, event.dat, dt.ct, dt.cc, ph2dt.inp, hypoDD.inp
-and the outputs hypoDD.reloc (and .loc), hypoDD.res and hypoDD.sta.
+and the outputs hypoDD.reloc (and .loc) and hypoDD.res.
 
 `read_inputs()` reads hypoDD.inp and its input files as the keywords of
 `seis.locate.hypodd.relocate()` (analysis-ready). The other readers
@@ -925,45 +925,6 @@ def read_res(path=None, *, text: str | None = None) -> pd.DataFrame:
     )
 
 
-def read_sta(path=None, *, text: str | None = None) -> pd.DataFrame:
-    """
-    Read hypoDD.sta as written.
-
-    Parameters
-    ----------
-    path : str, os.PathLike, bytes or file object, optional
-        The file: a path, its contents, or a binary or text file object
-        (compressed or not).
-    text : str, optional
-        Its text, instead of ``path``.
-
-    Returns
-    -------
-    pandas.DataFrame
-        Columns station, latitude, longitude, the numbers of differential times, rms_cc,
-        rms_ct (s) and cluster.
-    """
-    d = _parsed(_hypodd.parse_sta, path, text)
-    d["station"] = _text(d["station"])
-    return pd.DataFrame(
-        {
-            k: d[k]
-            for k in (
-                "station",
-                "latitude",
-                "longitude",
-                "n_cc_p",
-                "n_cc_s",
-                "n_ct_p",
-                "n_ct_s",
-                "rms_cc",
-                "rms_ct",
-                "cluster",
-            )
-        }
-    )
-
-
 __all__ = [
     "read_dt_cc",
     "read_dt_ct",
@@ -974,7 +935,6 @@ __all__ = [
     "read_phase",
     "read_reloc",
     "read_res",
-    "read_sta",
     "read_stations",
     "write_dt_cc",
     "write_dt_ct",

@@ -138,7 +138,7 @@ windows = seis.Spool([
 ])
 picks = pick.refine(records, pick.ar_aic(windows))
 picks = picks.drop_duplicates(["network", "station", "phase_hint", "time"])
-events = octo.associate(picks, stations, model)
+events = octo.associate(picks, stations, model).catalog
 ```
 
 Only the search for the P arrivals uses the filtered records. `ar_aic` filters for itself, and `refine` and [`polarity`](#polarities) need the raw ones. `seis.spool("records")` keeps an [index](patch.qmd#open-a-directory) of the files in the folder.
@@ -222,7 +222,7 @@ The channels of a patch need codes: the component comes from the text coordinate
 
 ## Find first-motion polarities {#polarities}
 
-`polarity` adds first-motion polarities to picks you already have (from any picker, or analyst picks in a catalog). It does not move the picks. It returns the kind it was given: a pick table gets `polarity`, `p_up` and `p_down` (the probabilities of an up and a down first motion); a catalog's picks get `polarity` alone. For the probabilities of a catalog, pass its pick table, `core.to_tables(catalog).picks`.
+`polarity` adds first-motion polarities to picks you already have (from any picker, or analyst picks in a catalog). It does not move the picks. It returns the kind it was given: a pick table gets `polarity`, `p_up` and `p_down` (the probabilities of an up and a down first motion); a catalog's picks get `polarity` alone. For the probabilities of a catalog, pass the table of its P picks, `select.phase_picks(core.to_tables(catalog), phases=("P",))`.
 
 ```{python}
 picks = pick.polarity(patch, picks, overwrite=True)
@@ -294,9 +294,9 @@ cat = ex.catalog.replace(picks=picks.assign(polarity=""))  # without the polarit
 import seis.source.hash as hash
 import seis.locate.hypoinverse as hypo
 
-located = hypo.locate(cat, ex.inventory, ex.model)
+located = hypo.locate(cat, ex.inventory, ex.model).catalog
 with_polarities = pick.polarity(waveforms, located)  # of the P picks
-mechanisms = hash.focal_mechanisms(with_polarities, ex.inventory, ex.model)
+mechanisms = hash.focal_mechanisms(with_polarities, ex.inventory, ex.model).catalog
 fm = mechanisms.focal_mechanisms
 fm[fm["preferred"]][["strike_1", "dip_1", "rake_1", "station_polarity_count"]].round(0)
 ```
@@ -309,8 +309,7 @@ A method has only the options of its row; an option of another method is an erro
 
 | `method` of `trigger` and `characteristic` | Options and defaults |
 |---|---|
-| `recursive` | `sta` 0.5, `lta` 10, `trigger_threshold` 3.5, `detrigger_threshold` 1.5 (the default method) |
-| `classic` | `sta` 0.5, `lta` 10, `trigger_threshold` 3.5, `detrigger_threshold` 1.5 |
+| `recursive`, `classic` | `sta` 0.5, `lta` 10, `trigger_threshold` 3.5, `detrigger_threshold` 1.5 (`recursive` is the default method) |
 | `filterpicker` | `filter_window` 3, `long_window` 5, `trigger_threshold` 10, `period_ratio` 2 (`characteristic` only) |
 
 `characteristic` takes neither threshold, but for the `trigger_threshold` of `filterpicker`.

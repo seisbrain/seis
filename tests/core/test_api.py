@@ -31,7 +31,6 @@ from seis.examples import DEFAULT_MODEL as MODEL
 #: besides the parameters without a default.
 PROGRAMS = {
     "seis.associate.octo.associate": ("octo.DEFAULTS", {"velocity_model": MODEL}),
-    "seis.associate.octo.station_tables": (None, {"velocity_model": MODEL}),
     "seis.associate.real.associate": (
         "real.DEFAULTS",
         {"velocity_model": MODEL, "search_radius": 4e4},
@@ -129,6 +128,7 @@ PROGRAMS = {
     "seis.viz.records": (None, {}),
     "seis.viz.response": (None, {}),
     "seis.viz.section": (None, {}),
+    "seis.viz.source_depth": (None, {}),
     "seis.viz.spectra": (None, {}),
     "seis.viz.stereonet": (None, {}),
     "seis.waveform.cluster": ("xcorr.CLUSTER_DEFAULTS", {}),
@@ -187,6 +187,7 @@ INPUTS = {
     "time": "of the source, the origin time",
     "time_max": "the last time",
     "time_min": "the first time",
+    "trials": "the table of seis.source.isola.moment_tensors()",
     "velocities": "a list of those of the waves (m/s)",
     "velocity_model": "a table or a file",
     "waveforms": "anything seis.spool() reads",
@@ -250,7 +251,6 @@ OPTIONS = {
     "frequency_min": "lower end of the band (Hz)",
     "full_scale": "level from which a record is at full scale (counts)",
     "full_weight_distance": "stations count fully up to this distance (m)",
-    "gamma": "sharpness of the corner of a spectrum",
     "gauge_length": "length over which strain is measured (m)",
     "grid_spacing": "spacing of the nodes of a travel-time table or grid (m)",
     "guide": "points (period, velocity) that the curve passes",
@@ -261,6 +261,7 @@ OPTIONS = {
     "lag_max": "largest lag that is compared (s)",
     "lag_min": "least lag that is compared (s)",
     "lead": "how long before the first P wave the traces start (s)",
+    "linkage": "how the similarity of two clusters follows from that of their members",
     "long_window": "length of the running averages (s)",
     "low_velocity_layers": "whether a layer may be slower than the one above",
     "lta": "length of the long-term average (s)",
@@ -300,7 +301,6 @@ OPTIONS = {
     "mode": "what the moment tensor can be",
     "model_uncertainty": "error of the travel times (s): a share of them, in limits",
     "moment_tensor": "that of a source (N m)",
-    "n": "fall-off of a spectrum above its corner",
     "n_bootstrap": "number of bootstrap resamples",
     "n_iqr": "interquartile ranges from the quartiles to the outliers",
     "n_modes": "number of modes, from the fundamental one up",
@@ -356,7 +356,8 @@ OPTIONS = {
     "time_breaks": "times that divide the events",
     "time_shift_max": "last trial time after the origin time (s)",
     "time_shift_min": "first trial time after the origin time (s)",
-    "trial_depths": "depths that are tried, or that events start at (m)",
+    "trial_depth": "depth that every event starts at (m)",
+    "trial_depths": "depths that are tried (m)",
     "trigger_threshold": "level that starts a trigger",
     "units": "those of an axis, km or m",
     "up_window": "length of the average of a trigger (s)",
@@ -473,6 +474,7 @@ def test_several_results_have_names():
         kind = vars(inspect.getmodule(function)).get(result)
         if hasattr(kind, "_fields"):
             named.add(path)
+            assert "catalog" not in kind._fields[1:], f"{path}: the catalog comes first"
             text = inspect.getdoc(function)
             entries = re.search(r"\nReturns\n-+\n(.*?)(\n\n\S|\Z)", text, re.S)
             assert kind._fields == tuple(re.findall(r"^(\w+) : ", entries[1], re.M))

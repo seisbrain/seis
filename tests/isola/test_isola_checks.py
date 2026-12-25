@@ -30,7 +30,6 @@ from seis.source.isola import core
 from seis.warnings import (
     EventSkippedWarning,
     MissingWaveformWarning,
-    PoorFitWarning,
     RiskySettingWarning,
 )
 
@@ -46,7 +45,7 @@ def run(stream, stations=STATIONS, **kw):
         warnings.simplefilter("always")
         out = isola.moment_tensors(
             event_tables(), stations, None, stream, **quick(**kw)
-        )
+        ).catalog
     said: dict[type, list[str]] = {}
     for w in caught:
         said.setdefault(w.category, []).append(str(w.message))
@@ -201,19 +200,16 @@ def noisy(stream, scale):
     return stream
 
 
-def test_the_stations_that_fit_worst(monkeypatch):
+def test_the_stations_that_fit_worst():
     """A dead one, then one of the wrong polarity."""
     stream = dataset().stream.copy()
     for tr in stream.select(station="[BD]"):
         tr.data = (0.0 if tr.stats.station == "B" else -1.0) * tr.data
     settings = pd.DataFrame({"network": "XX", "station": list(NAMES)})
     settings["use_e"] = [True, True, True, True, False]
-    monkeypatch.setattr(core, "MIN_VARIANCE_REDUCTION", 0.99)
-    out, said = run(stream, station_settings=settings)
-    (message,) = said[PoorFitWarning]
+    out, _ = run(stream, station_settings=settings)
     (comment,) = out.focal_mechanisms["comments"].iloc[0]
-    worst = message[message.index("worst: ") + 7 : -1]
-    assert f"; worst fits {worst}" in comment
+    worst = comment.split("; worst fits ")[1].split("; ")[0]
     fits = [(x.split()[0], float(x.split()[1])) for x in worst.split(", ")]
     assert fits[0] == ("XX.B", -np.inf) and fits[1][0] == "XX.D" and fits[1][1] < 0
     assert len(fits) == 3 and fits == sorted(fits, key=lambda x: x[1])
@@ -228,12 +224,10 @@ def test_an_offset_of_the_records_is_no_signal():
         tr.data = tr.data + (-1) ** k * offset
     for kw in ({}, {"covariance": "noise", "settings": {"noise_length": 110.0}}):
         (a, _), (b, _) = (run(st, **kw) for st in (stream, moved))
-        a, b = (
-            x.focal_mechanisms["moment_tensor"].iloc[0][0].tensor.model_dump()
-            for x in (a, b)
-        )
+        a, b = (x.focal_mechanisms["moment_tensor"].iloc[0][0].tensor for x in (a, b))
         for name in ("m_rr", "m_tt", "m_pp", "m_rt", "m_rp", "m_tp"):
-            assert b[name] == pytest.approx(a[name], abs=1e-9 * np.linalg.norm(TRUTH))
+            want = pytest.approx(getattr(a, name), abs=1e-9 * np.linalg.norm(TRUTH))
+            assert getattr(b, name) == want
     # nothing before the origin time, nothing to remove
     run(dataset().stream.slice(T0))
 
@@ -341,7 +335,7 @@ def test_a_transient_before_the_origin_time_is_no_offset():
 
 
 @pytest.mark.parametrize("unused", [{"weight": 0.0}, dict.fromkeys(USE, False)])
-def test_a_station_that_is_not_used_counts_for_nothing(monkeypatch, unused):
+def test_a_station_that_is_not_used_counts_for_nothing(unused):
     """Three at another rate, the farthest and a dead one among them."""
     stream = faster(dataset().stream, "CDE")
     for tr in stream.select(station="D"):
@@ -349,11 +343,12 @@ def test_a_station_that_is_not_used_counts_for_nothing(monkeypatch, unused):
     settings = pd.DataFrame({"network": "XX", "station": list(NAMES)})
     settings[["weight", *USE]] = [1.0, True, True, True]
     settings.loc[2:, list(unused)] = list(unused.values())
-    monkeypatch.setattr(core, "MIN_VARIANCE_REDUCTION", 1.0)
     out, said = run(stream, station_settings=settings)
     assert used(out) == "AB"
     assert MissingWaveformWarning not in said
-    assert not any(f"XX.{name}" in said[PoorFitWarning][0] for name in "CDE")
+    (comment,) = out.focal_mechanisms["comments"].iloc[0]
+    assert "worst fits XX." in comment
+    assert not any(f"XX.{name}" in comment for name in "CDE")
     assert out.magnitudes["station_count"].iloc[-1] == 2
     # the Kagan angle of the bootstrap is not told of one station: always 0
     for stations, angle in ((2, True), (1, False)):

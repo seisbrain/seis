@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import os
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -29,18 +29,9 @@ from seis.warnings import (
     EventSkippedWarning,
     MissingStationWarning,
     MissingWaveformWarning,
-    PoorFitWarning,
     RiskySettingWarning,
     SearchEdgeWarning,
 )
-
-#: A condition number above it is an ill-posed inversion (Zahradník & Sokos,
-#: 2018).
-MAX_CONDITION_NUMBER = 10.0
-
-#: A variance reduction below it is a poor fit (Vackář et al., 2017; Zahradník &
-#: Sokos, 2018).
-MIN_VARIANCE_REDUCTION = 0.5
 
 #: Trial-source data per call of the elementary seismograms (bytes).
 CHUNK_BYTES = 256 * 2**20
@@ -67,9 +58,8 @@ _PREPARED = (
 #: The settings that a covariance uses, of those that not all of them use.
 _OF_COVARIANCE = {
     "none": ("data_variance",),
-    "exponential": ("correlation_time", "covariance_iterations"),
-    "toeplitz": ("regularization", "covariance_iterations"),
-    "nonstationary": ("moving_window", "regularization", "covariance_iterations"),
+    "toeplitz": ("regularization",),
+    "nonstationary": ("moving_window", "regularization"),
     "noise": ("noise_length", "regularization"),
 }
 
@@ -84,6 +74,27 @@ _INVERSION_TYPES = {
     "fixed": "double couple",
 }
 _STF_TYPES = {"triangle": "triangle", "boxcar": "box car"}
+
+#: The columns of the ``trials`` of `moment_tensors()`.
+_TRIALS = {
+    "event_id": "str",
+    "latitude": "float64",
+    "longitude": "float64",
+    "depth": "float64",
+    "time": "datetime64[ns]",
+    "correlation": "float64",
+    "variance_reduction": "float64",
+    "double_couple": "float64",
+}
+
+
+class MomentTensors(NamedTuple):
+    """What `moment_tensors()` finds."""
+
+    #: The catalog with the new moment tensors.
+    catalog: Any
+    #: A row for each trial source of each event: how well it fits.
+    trials: pd.DataFrame
 
 
 @cite(
@@ -121,7 +132,7 @@ def moment_tensors(
     seed: int = 0,
     station_settings: pd.DataFrame | None = None,
     settings: Mapping | None = None,
-):
+) -> MomentTensors:
     """
     Compute the centroid moment tensors of a catalog's events.
 
@@ -171,8 +182,8 @@ def moment_tensors(
         How the noise of the data is described: ``"none"`` (white noise, with
         uncertainties only if the setting ``data_variance`` says how strong it is),
         ``"noise"`` (from the records before the event, four times
-        ``window_length`` of them), or from the residuals,
-        ``"exponential"``, ``"toeplitz"`` or ``"nonstationary"``.
+        ``window_length`` of them), or from the residuals, ``"toeplitz"`` or
+        ``"nonstationary"``.
     seed : int, default 0
         Seed of the random numbers.
     station_settings : pandas.DataFrame, optional
@@ -208,23 +219,28 @@ def moment_tensors(
           and ``"fixed"``, and no effect with ``"none"`` without ``data_variance``.
         - ``data_variance``, default None: For ``"none"``: variance of the noise
           (m²) in the filtered displacement; None: no uncertainties.
-        - ``correlation_time``, default None: For ``"exponential"``: time (s) over
-          which the noise is correlated; None: 100 samples.
         - ``moving_window``, default None: For ``"nonstationary"``: window (s) in
           which the size of the residuals is taken; None: 301 samples.
         - ``regularization``, default 0.01: For ``"toeplitz"``, ``"nonstationary"``
           and ``"noise"``: share of the largest variance that is added to the
           diagonal.
-        - ``covariance_iterations``, default 1: For the covariances of the
-          residuals: how often they are made anew and the search repeated.
 
     Returns
     -------
-    Catalog or EventTables
+    catalog : Catalog or EventTables
         The catalog, of the kind given. Each event that was inverted has a new
         preferred focal mechanism with its ``moment_tensor`` (N·m), nodal planes
         and a comment on the fit, a centroid origin and a new
         preferred magnitude Mw.
+    trials : pandas.DataFrame
+        A row per trial source of each event that was inverted: ``event_id``;
+        ``latitude``, ``longitude`` (degrees) and ``depth`` (m) of the source;
+        and at its best trial time the ``time`` of the centroid, the
+        ``correlation``, the ``variance_reduction`` (%) and the share of the
+        ``double_couple`` (0 to 1), all four missing where no time has a solution.
+        The correlation (0 to 1) is that of the records, whitened if there is a
+        ``covariance``, with the seismograms of the solution: the catalog has the
+        trial where it is highest.
 
     Examples
     --------
@@ -257,8 +273,9 @@ def moment_tensors(
         frequency_min=0.02, frequency_max=0.1, window_length=100.0,
         trial_depths=[7000.0, 8000.0, 9000.0],
     )
-    (mt,) = out.focal_mechanisms["moment_tensor"].iloc[0]
+    (mt,) = out.catalog.focal_mechanisms["moment_tensor"].iloc[0]
     print(mt.scalar_moment, mt.double_couple, mt.variance_reduction)
+    print(out.trials[["depth", "correlation", "double_couple"]])
     ```
 
     More in the [ISOLA guide](../user-guide/isola.qmd).
@@ -286,7 +303,7 @@ def _moment_tensors(
     seed,
     station_settings,
     settings,
-):
+) -> MomentTensors:
     """`moment_tensors()`, or that of `seis.source.isola.legacy`."""
     from seis.greens import _pairs
 
@@ -347,7 +364,7 @@ def _moment_tensors(
     refused: list[str] = []
     short: list[str] = []
     logs: list[str] = []
-    events = []
+    events, trials = [], []
     shared = None if isinstance(waveforms, Mapping) else _lanes.lanes(waveforms)
     for origin in C.rows_of(refs):
         lanes = shared
@@ -410,6 +427,7 @@ def _moment_tensors(
         short.extend(_before_s(rec, origin, layers))
         # rows now: the records and grids of each event are not kept
         events.append(_event_rows(origin, rec, points, out, opts, mode, layers))
+        trials.append(_trials(origin, points, out, opts))
     if refused and len(refused) == len(refs):
         raise ValueError(refused[0])  # (no fault of an event, but of the call)
     warn_skipped(list(dict.fromkeys(logs)))
@@ -431,7 +449,11 @@ def _moment_tensors(
     )
     _warn.warn_events(EventSkippedWarning, "without a moment tensor", skipped)
     results = _rows(events) if events else {}
-    return T.output_results(catalog, tables, results)
+    none = pd.DataFrame(columns=[*_TRIALS]).astype(_TRIALS)
+    return MomentTensors(
+        T.output_results(catalog, tables, results),
+        pd.concat(trials, ignore_index=True) if trials else none,
+    )
 
 
 def _beyond_store(store, points: pd.DataFrame, rec, datum: float | None) -> str | None:
@@ -591,8 +613,8 @@ def _invert(
 
 def _event_rows(origin, rec, points, out, opts, mode, model) -> tuple:
     """The new origin, magnitude and focal mechanism rows of one event's
-    solution, and its notes for two `PoorFitWarning`, a `RiskySettingWarning`
-    and a `SearchEdgeWarning` (None if not)."""
+    solution, and its notes for a `RiskySettingWarning` and a
+    `SearchEdgeWarning` (None if not)."""
     from seis import source
 
     p, s = out["best_point"], out["best_shift"]
@@ -600,13 +622,6 @@ def _event_rows(origin, rec, points, out, opts, mode, model) -> tuple:
     row = source.decompose_moment_tensor(best[None]).iloc[0]
     vr = float(out["variance_reduction"][p, s])
     cn = float(out["condition_number"][p, s])
-    ill = f"{origin.event_id} (CN {cn:.1f})" if cn > MAX_CONDITION_NUMBER else None
-    worst = _worst_stations(rec, out)
-    poor = (
-        f"{origin.event_id} ({100 * vr:.0f} %; worst: {worst})"
-        if vr < MIN_VARIANCE_REDUCTION
-        else None
-    )
 
     stats = _posterior(out["samples"], out["probability"], points, out["shifts"])
     solved = np.isfinite(out["correlation"])
@@ -618,14 +633,11 @@ def _event_rows(origin, rec, points, out, opts, mode, model) -> tuple:
     oid = T.new_ids(C.PROGRAM, "origin", 1)[0]
     mid = T.new_ids(C.PROGRAM, "magnitude", 1)[0]
     stf = opts["source_time_function"]
-    # a triangle or boxcar starts at the time shift: its centroid is half
-    # its duration later
-    half = 0.0 if stf == "step" else 0.5 * opts["source_duration"]
     origin_row = {
         "event_id": origin.event_id,
         "resource_id": oid,
         "preferred": False,
-        "time": origin.time + pd.Timedelta(seconds=shift + half),
+        "time": _centroid_time(origin, shift, opts),
         "latitude": float(points["latitude"][p]),
         "longitude": float(points["longitude"][p]),
         "depth": depth,
@@ -671,7 +683,8 @@ def _event_rows(origin, rec, points, out, opts, mode, model) -> tuple:
     text = (
         f"ISOLA variance reduction {100 * vr:.2f} %; condition number {cn:.2f}; "
         f"trial source {p + 1} of {len(points)}; time shift "
-        f"{shift:g} s; stations {data_used['station_count']}; worst fits {worst}"
+        f"{shift:g} s; stations {data_used['station_count']}; worst fits "
+        f"{_worst_stations(rec, out)}"
     )
     if (kagan := _bootstrap_kagan(out["bootstrap"], row)) is not None:
         text += f"; bootstrap median Kagan angle {kagan:.1f} deg"
@@ -692,7 +705,38 @@ def _event_rows(origin, rec, points, out, opts, mode, model) -> tuple:
         early = f"{origin.event_id} (time shift {shift:g} s, P wave at {first:.3g} s)"
     if ends := _search_ends(points, p, out["shifts"], s, solved[p]):
         bound = f"{origin.event_id} ({', '.join(ends)})"
-    return origin_row, magnitude_row, mechanism_row, ill, poor, early, bound
+    return origin_row, magnitude_row, mechanism_row, early, bound
+
+
+def _centroid_time(origin, shift: float, opts) -> pd.Timestamp:
+    # a triangle or boxcar starts at the time shift: its centroid is half
+    # its duration later
+    step = opts["source_time_function"] == "step"
+    half = 0.0 if step else 0.5 * opts["source_duration"]
+    return origin.time + pd.Timedelta(seconds=shift + half)
+
+
+def _trials(origin, points: pd.DataFrame, out: dict, opts) -> pd.DataFrame:
+    """The rows of ``trials`` of one event: each of its trial sources at the time
+    shift of the highest correlation, by which the search takes its best."""
+    from seis import source
+
+    found = np.nan_to_num(out["correlation"], nan=-1.0)
+    each = np.arange(len(points)), found.argmax(axis=1)
+    tensor = out["tensor"][each]
+    # without a solution it is NaN, or 0 where a fixed mechanism's moment is negative
+    solved = pd.Series(np.abs(tensor).sum(axis=1) > 0)
+    parts = source.decompose_moment_tensor(tensor)
+    fit = pd.DataFrame(
+        {
+            "time": [_centroid_time(origin, s, opts) for s in out["shifts"][each[1]]],
+            "correlation": found[each],
+            "variance_reduction": 100.0 * out["variance_reduction"][each],
+            "double_couple": parts["double_couple"],
+        }
+    ).where(solved)
+    table = points.reset_index(drop=True).assign(event_id=origin.event_id, **fit)
+    return table[[*_TRIALS]].astype(_TRIALS)
 
 
 def _worst_stations(rec, out) -> str:
@@ -726,19 +770,8 @@ def _search_ends(points: pd.DataFrame, p: int, shifts, s: int, solved) -> list[s
 def _rows(events: list[tuple]) -> dict[str, pd.DataFrame]:
     """The new origins, magnitudes and focal mechanisms of the events'
     `_event_rows()`."""
-    origin_rows, magnitude_rows, mechanism_rows, ill, poor, early, bound = zip(
+    origin_rows, magnitude_rows, mechanism_rows, early, bound = zip(
         *events, strict=True
-    )
-    _warn.warn_events(
-        PoorFitWarning,
-        f"with a condition number above {MAX_CONDITION_NUMBER:g}",
-        [x for x in ill if x is not None],
-    )
-    _warn.warn_events(
-        PoorFitWarning,
-        f"with a variance reduction, of all stations together, below "
-        f"{100 * MIN_VARIANCE_REDUCTION:g} %",
-        [x for x in poor if x is not None],
     )
     _warn.warn_events(
         RiskySettingWarning,
@@ -779,7 +812,7 @@ def _new(table: str, rows: list[dict], **scalars) -> pd.DataFrame:
 
 def _period(frequency: float) -> float | None:
     """The period (s) of a band edge, None for 0 or infinity."""
-    return 1.0 / frequency if 0 < frequency < np.inf else None
+    return 1.0 / float(frequency) if 0 < frequency < np.inf else None
 
 
 def _posterior(samples: dict, probability, points: pd.DataFrame, shifts) -> dict:

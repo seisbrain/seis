@@ -17,8 +17,7 @@ use crate::error::{Error, ErrorKind, Result};
 use crate::model::{
     Channel, Decimation, Document, Dropped, Filter, Network, Response, Sensitivity, Stage, Station,
 };
-use crate::text::{Num, py_float, py_int, py_strip};
-use crate::time::Time;
+use crate::text::{Num, parse_utc, py_float, py_int, py_strip};
 use seis_xml::check_document;
 
 type Elem<'a> = seis_xml::Elem<'a, ErrorKind>;
@@ -621,6 +620,25 @@ fn response(x: &mut Xml<'_>, e: &Elem<'_>) -> Result<Response> {
 // channels, stations, networks
 // --------------------------------------------------------------------------
 
+/// The ``startDate`` and ``endDate`` of `e`, whose code is `of`. A text that is
+/// no time of the format is none, and noted.
+fn epoch(
+    e: &Elem<'_>,
+    of: impl Fn() -> String,
+    noted: &mut Vec<(String, String, String)>,
+) -> Result<[Option<i128>; 2]> {
+    let mut out = [None; 2];
+    for (time, name) in out.iter_mut().zip(["startDate", "endDate"]) {
+        if let Some(text) = e.attr(name)? {
+            *time = parse_utc(&text);
+            if time.is_none() {
+                noted.push((name.to_owned(), text, of()));
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// The coordinates of a station (the first three) and a channel: element,
 /// unit and bound (``Latitude``, ``Longitude``, ``Distance``).
 pub const COORDINATES: [(&str, &str, f64); 4] = [
@@ -651,8 +669,12 @@ fn channel(
     }
     let location_raw = e.attr("locationCode")?;
     let code_raw = e.attr("code")?;
-    let start = Time::of(e.attr("startDate")?.as_deref());
-    let end = Time::of(e.attr("endDate")?.as_deref());
+    let id = || {
+        [station_code, location_raw.as_deref(), code_raw.as_deref()]
+            .map(Option::unwrap_or_default)
+            .join(".")
+    };
+    let [start, end] = epoch(e, id, &mut doc.noted)?;
     let mut first = First::new();
     let mut coords = [None; 4];
     let mut values = [f64::NAN; 3];
@@ -724,8 +746,7 @@ fn station(x: &mut Xml<'_>, e: &Elem<'_>, doc: &mut Document) -> Result<()> {
     let first_channel = doc.channels.len();
     let code_raw = e.attr("code")?;
     let code = code(e, "code")?;
-    let start = Time::of(e.attr("startDate")?.as_deref());
-    let end_time = Time::of(e.attr("endDate")?.as_deref());
+    let [start, end_time] = epoch(e, || code.clone(), &mut doc.noted)?;
     let mut first = First::new();
     let mut coords = [None; 3];
     let mut site = None;
@@ -779,8 +800,7 @@ fn station(x: &mut Xml<'_>, e: &Elem<'_>, doc: &mut Document) -> Result<()> {
 fn network(x: &mut Xml<'_>, e: &Elem<'_>, doc: &mut Document) -> Result<()> {
     let first_station = doc.stations.len();
     let code = code(e, "code")?;
-    let start = Time::of(e.attr("startDate")?.as_deref());
-    let end_time = Time::of(e.attr("endDate")?.as_deref());
+    let [start, end_time] = epoch(e, || code.clone(), &mut doc.noted)?;
     let (end, _) = x.children(e, |x, c| {
         if c.is("Station") {
             station(x, &c, doc)

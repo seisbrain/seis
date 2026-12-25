@@ -86,8 +86,6 @@ class Geometry:
     depth: np.ndarray
     #: Origin time (ns since 1970).
     origin_ns: np.ndarray
-    #: Reference origin id.
-    origin_id: np.ndarray
 
 
 def _instrument_channels(rows: pd.DataFrame, chan: pd.DataFrame) -> pd.DataFrame:
@@ -158,7 +156,6 @@ def geometry(rows: pd.DataFrame, refs: pd.DataFrame, stations) -> Geometry:
         elevation=elevation,
         depth=depth,
         origin_ns=refs["time"].to_numpy().astype("datetime64[ns]").view(np.int64)[p],
-        origin_id=refs["resource_id"].to_numpy(dtype=object)[p],
     )
 
 

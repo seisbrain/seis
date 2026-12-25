@@ -10,8 +10,9 @@ from unittest import mock
 import numpy as np
 from obspy import Trace
 
-#: The SourceSpec modules the fit uses.
+#: The SourceSpec modules that the fit and the oracle tests use.
 MODULES = ("ssp_build_spectra", "ssp_data_types", "ssp_inversion", "ssp_util")
+MODULES += ("ssp_radiated_energy", "ssp_spectral_model", "ssp_summary_statistics")
 MODULES += ("spectrum",)
 
 
@@ -34,6 +35,9 @@ def modules() -> SimpleNamespace:
         build=ssp["ssp_build_spectra"],
         data_types=ssp["ssp_data_types"],
         inversion=ssp["ssp_inversion"],
+        radiated_energy=ssp["ssp_radiated_energy"],
+        spectral_model=ssp["ssp_spectral_model"],
+        summary_statistics=ssp["ssp_summary_statistics"],
         util=ssp["ssp_util"],
         AttributeDict=ssp["spectrum"].AttributeDict,
         Spectrum=ssp["spectrum"].Spectrum,

@@ -141,7 +141,7 @@ CASES = {
     # terminators so that the original holds them fixed.
     "fixed_catalog_depth": ({"fix_depth": True}, 400.0),
     # A given depth counts for every event, at its catalog epicentre.
-    "given_depth": ({"trial_depths": 8000.0}, 0.0),
+    "given_depth": ({"trial_depth": 8000.0}, 0.0),
 }
 
 
@@ -181,7 +181,7 @@ def test_matches_reference(dataset, oracle, case, ours):
         warnings.simplefilter("error")
         located = ours(
             dataset.catalog, elevated(dataset, elevation), **model, **options
-        )
+        ).catalog
     # Legacy mode has the original's integer azimuths (gap as in PORTING.md).
     tol = dict(TOLERANCE, gap=1.0) if ours is legacy.locate else dict(TOLERANCE)
     if options.get("fix_depth"):
@@ -224,7 +224,9 @@ def test_a_model_below_sea_level_matches_the_reference_from_the_datum(dataset):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         theirs = reference(dataset.catalog, stations, level)
-        found = [locate(dataset.catalog, stations, x) for x in (level, above, under)]
+        found = [
+            locate(dataset.catalog, stations, x).catalog for x in (level, above, under)
+        ]
     for ours in found:
         table = origin_table(ours).query("preferred")
         assert (table["depth_datum"] == 400.0).all()
@@ -316,7 +318,7 @@ def test_remark_and_quality_match_the_printed_ones(dataset, case, ours, tmp_path
         )
         located = ours(
             dataset.catalog, dataset.inventory, model, **both, settings=settings
-        )
+        ).catalog
     printed = printed_letters(tmp_path / "seis.sum")
     number = {str(e.resource_id): i + 1 for i, e in enumerate(dataset.catalog)}
 
@@ -381,7 +383,9 @@ def located_both(cat, dataset, stations=None, locate=locate, **kw):
     stations = dataset.inventory if stations is None else stations
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        ours = locate(cat, stations, dataset.model, **kw.get("port", {}), **kw["both"])
+        ours = locate(
+            cat, stations, dataset.model, **kw.get("port", {}), **kw["both"]
+        ).catalog
         theirs = reference(
             cat, stations, dataset.model, **kw.get("ref", {}), **kw["both"]
         )
@@ -463,7 +467,9 @@ def test_reference_minute_is_the_p_of_the_first_card(one_event, late, s_first):
     cat[0].picks = [s, *rest] if s_first else [*rest, s]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        ours = locate(cat, one_event.inventory, one_event.model, start_from="station")
+        ours = locate(
+            cat, one_event.inventory, one_event.model, start_from="station"
+        ).catalog
         theirs = reference(
             cat, one_event.inventory, one_event.model, start_from="station"
         )
@@ -520,6 +526,15 @@ def test_datum_matches_the_reference(one_event, ours):
     expected = sum(rows[i]["elevation"] for _, i in dist[:5]) / 5
     assert abs(datum[0] - expected) <= 0.5, (datum, expected)
     assert abs(datum[1] - expected) <= 0.5, (datum, expected)
+
+
+def test_a_datum_too_deep_for_the_archive_is_not_given(dataset):
+    """Hypoinverse writes ``****`` for a datum below -999 m: the events are
+    located all the same, and the datum is NaN."""
+    stations = channel_table(dataset.inventory).assign(elevation=-1500.0)
+    out = reference(dataset.catalog, stations, dataset.model)
+    table = origin_table(out).query("preferred")
+    assert len(table) == 12 and table["depth_datum"].isna().all()
 
 
 @pytest.mark.parametrize("ours", ["default", "legacy"])
@@ -597,7 +612,7 @@ def test_crh_files_match_the_original_run_on_them(dataset, tmp_path):
             dataset.inventory,
             tmp_path / "seis_p.crh",
             s_velocity_model=tmp_path / "seis_s.crh",
-        )
+        ).catalog
     worst, flips, compared = compare(ours, theirs, TOLERANCE)
     assert compared == 12 * 40
     bad = {k: v for k, v in worst.items() if v > TOLERANCE[k]}
@@ -622,8 +637,8 @@ def test_station_delays_match_the_reference(dataset):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         theirs = reference(late, dataset.inventory, dataset.model, delays=delays)
-        ours = locate(late, dataset.inventory, dataset.model, delays=delays)
-        plain = locate(late, dataset.inventory, dataset.model)
+        ours = locate(late, dataset.inventory, dataset.model, delays=delays).catalog
+        plain = locate(late, dataset.inventory, dataset.model).catalog
     worst, flips, compared = compare(ours, theirs, TOLERANCE)
     assert compared == 12 * 40
     bad = {k: v for k, v in worst.items() if v > TOLERANCE[k]}
@@ -717,7 +732,7 @@ def test_the_original_locates_from_the_exported_files(dataset, tmp_path, without
         changes = {"STA 'my.sta'": "STA 'my.sta'\nDEL 1 'my.del'"}
     write_files(tmp_path, catalog, stations, dataset.model)
     theirs = run_on_files(tmp_path, changes)
-    ours = legacy.locate(catalog, stations, dataset.model, delays=delays)
+    ours = legacy.locate(catalog, stations, dataset.model, delays=delays).catalog
     table = origin_table(ours).query("preferred")
     assert len(table) == 12
     assert theirs["header_event_id"].tolist() == list(range(1, 13))
@@ -738,7 +753,7 @@ def test_the_original_locates_from_the_exported_files(dataset, tmp_path, without
         tmp_path / "my.sta", tmp_path / "my.phs", delays=file
     ).values()
     crh = [tmp_path / f"my_{wave}.crh" for wave in "PS"]
-    same = legacy.locate(*inputs, crh[0], s_velocity_model=crh[1], delays=late)
+    same = legacy.locate(*inputs, crh[0], s_velocity_model=crh[1], delays=late).catalog
     same = origin_table(same).query("preferred")
     assert len(same) == 12
     for name in ("latitude", "longitude"):
@@ -767,7 +782,7 @@ def test_archives_of_the_original_hold_their_depths(
     for file in ("my.sta", "other.sta"):
         read, table, _ = io.read_inputs(tmp_path / file, tmp_path / "my.arc").values()
         np.testing.assert_allclose(read.origins["depth"], want, atol=1e-6)
-        held = legacy.locate(read, table, dataset.model, fix_depth=True)
+        held = legacy.locate(read, table, dataset.model, fix_depth=True).catalog
         held = origin_table(held).query("preferred")
         assert len(held) == 12
         np.testing.assert_allclose(held["depth"], want, atol=0.6)  # (the datum's 1 m)
@@ -825,12 +840,12 @@ def test_trials_of_terminators_hold_at_their_model_depth(dataset, tmp_path):
     assert theirs["terminator_depth"].tolist() == [6000.0] * 12
     assert theirs["header_depth"].tolist() == [6000.0] * 12
     read, table, _ = io.read_inputs(tmp_path / "my.sta", tmp_path / "my.arc").values()
-    held = legacy.locate(read, table, dataset.model, fix_depth=True)
+    held = legacy.locate(read, table, dataset.model, fix_depth=True).catalog
     held = origin_table(held).query("preferred")
     assert len(held) == 12
     # (as in the original, the elevation of the top is rounded to 1 m)
     np.testing.assert_allclose(held["model_depth"], 6000.0, atol=0.5)
-    exact = origin_table(locate(read, table, dataset.model, fix_depth=True))
+    exact = origin_table(locate(read, table, dataset.model, fix_depth=True).catalog)
     exact = exact.query("preferred")
     assert len(exact) == 12
     np.testing.assert_allclose(exact["model_depth"], 6000.0, atol=1e-6)

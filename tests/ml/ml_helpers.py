@@ -31,7 +31,7 @@ _rebuild_tensor_v2.__module__ = "torch._utils"
 _UTILS._rebuild_tensor_v2 = _rebuild_tensor_v2
 _TORCH._utils = _UTILS
 _STORAGES = {}
-for _name in ("FloatStorage", "LongStorage", "DoubleStorage"):
+for _name in ("FloatStorage", "LongStorage"):
     _STORAGES[_name] = type(_name, (), {"__module__": "torch"})
     setattr(_TORCH, _name, _STORAGES[_name])
 
@@ -58,43 +58,26 @@ class _Storage:
 
 
 class _Tensor:
-    def __init__(self, rebuild, storage: _Storage, shape, offset=0, stride=None):
-        self.rebuild, self.storage = rebuild, storage
-        self.shape, self.offset = tuple(shape), offset
-        if stride is None:
-            stride = tuple(int(np.prod(shape[i + 1 :])) for i in range(len(shape)))
-        self.stride = tuple(stride)
+    def __init__(self, rebuild, storage: _Storage, shape):
+        self.rebuild, self.storage, self.shape = rebuild, storage, shape
 
     def __reduce__(self):
-        return (
-            self.rebuild,
-            (
-                self.storage,
-                self.offset,
-                self.shape,
-                self.stride,
-                False,
-                collections.OrderedDict(),
-            ),
-        )
+        stride = [int(np.prod(self.shape[i + 1 :])) for i in range(len(self.shape))]
+        args = (self.storage, 0, self.shape, tuple(stride), False)
+        return self.rebuild, (*args, collections.OrderedDict())
 
 
-def write_pt(path: Path, state: dict[str, np.ndarray], *, raw: dict | None = None):
+def write_pt(path: Path, state: dict[str, np.ndarray]):
     """Write `state` as ``torch.save`` does (a zip of ``archive/data.pkl``
-    and ``archive/data/<key>``). `raw` overrides entries of the archive
-    (for broken files)."""
+    and ``archive/data/<key>``)."""
     files = {}
     with _fake_torch() as (rebuild, storages):
         kind = {
             np.dtype("float32"): storages["FloatStorage"],
             np.dtype("int64"): storages["LongStorage"],
-            np.dtype("float64"): storages["DoubleStorage"],
         }
         tensors = collections.OrderedDict()
         for i, (name, value) in enumerate(state.items()):
-            if isinstance(value, _Tensor):
-                tensors[name] = value
-                continue
             arr = np.asarray(value, order="C")  # 0-d stays 0-d
             storage = _Storage(str(i), arr.ravel(), kind[arr.dtype])
             tensors[name] = _Tensor(rebuild, storage, arr.shape)
@@ -110,7 +93,6 @@ def write_pt(path: Path, state: dict[str, np.ndarray], *, raw: dict | None = Non
         Pickler(buf, protocol=2).dump(tensors)
     files["archive/data.pkl"] = buf.getvalue()
     files["archive/version"] = b"3\n"
-    files.update(raw or {})
     with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as zf:
         for name, data in files.items():
             zf.writestr(name, data)

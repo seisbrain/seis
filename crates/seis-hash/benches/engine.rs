@@ -15,7 +15,7 @@
 //! `legacy_hash_v12`; `HASH_DUMP=<path>` writes the last case's complete
 //! result there with `{:?}` (every float at full precision), for
 //! bit-identity checks across commits. `RAYON_NUM_THREADS=1` measures one
-//! thread and `SEIS_HASH_KERNEL=baseline` the kernels without AVX2.
+//! thread.
 //!
 //! The target exits at once unless run with `--bench`, which `cargo bench`
 //! passes, so that `cargo test --all-targets` does not run it.
@@ -24,7 +24,7 @@
 mod common;
 
 use common::{Event, Flat, model_paths, read_driver_input, synthetic_amp, synthetic_given, tables};
-use seis_hash::{HashParams, TakeoffTable, focal_mechanisms};
+use seis_hash::{FocalMechanisms, HashParams, TakeoffTable, focal_mechanisms};
 use std::path::Path;
 use std::time::Instant;
 
@@ -50,6 +50,7 @@ fn run(name: &str, events: &[Event], models: &[TakeoffTable], params: &HashParam
     for _ in 0..repeat.max(1) {
         let t = Instant::now();
         let r = focal_mechanisms(&flat.observations(), &flat.events(), &rays, &params)
+            .map(FocalMechanisms::from_events)
             .expect("valid input");
         best = best.min(t.elapsed().as_secs_f64());
         result = Some(r);
@@ -58,11 +59,10 @@ fn run(name: &str, events: &[Event], models: &[TakeoffTable], params: &HashParam
     let solved = result.failure.iter().filter(|&&f| f == 0).count();
     let n = events.len();
     println!(
-        "{name:10} {n:6} events {:8} obs {best:9.4} s {:9.2} events/s ({solved} solved, {} threads, kernel {})",
+        "{name:10} {n:6} events {:8} obs {best:9.4} s {:9.2} events/s ({solved} solved, {} threads)",
         flat.azimuth.len(),
         n as f64 / best,
         rayon::current_num_threads(),
-        seis_hash::fit_kernel().expect("a valid SEIS_HASH_KERNEL"),
     );
     if let Ok(path) = std::env::var("HASH_DUMP") {
         std::fs::write(path, format!("{result:?}")).expect("dump");
@@ -88,7 +88,6 @@ fn main() {
     let wanted = |c: &str| names.is_empty() || names.contains(&c);
     let params = HashParams {
         n_trials: 30,
-        max_output: 0,
         ..HashParams::default()
     };
     let n = 40;

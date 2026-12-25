@@ -2,18 +2,7 @@
 title: "Octo"
 ---
 
-```{python}
-#| echo: false
-# Build plumbing: the plotting helpers (docs/benchmarks/_plots.py), found
-# from the page's directory.
-import sys
-from pathlib import Path
-
-here = Path.cwd().resolve()
-top = next(p for p in (here, *here.parents) if (p / "docs/benchmarks/_plots.py").exists())
-sys.path.insert(0, str(top / "docs" / "benchmarks"))
-import _plots as bp
-```
+{{< include _setup.qmd >}}
 
 Octo's PyOcto interface (`seis.associate.octo.compat`) and PyOcto 0.2.2 associate a day of synthetic picks from a 10 × 10 station grid, including one false pick for every two true picks.
 

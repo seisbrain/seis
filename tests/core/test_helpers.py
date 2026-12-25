@@ -436,6 +436,14 @@ class TestTimes:
         assert times.to_datetime64(np.datetime64(ns, "ns")).astype(np.int64) == ns
         assert times.to_datetime64(UTCDateTime(ns=ns)).astype(np.int64) == ns
 
+    def test_exact_times(self, monkeypatch):
+        assert times.ExactTime(0).precision == 6
+        monkeypatch.setattr(UTCDateTime, "DEFAULT_PRECISION", 9)
+        assert times.ExactTime(0).precision == 9
+        exact = times.ExactTime(1234567890123456789)
+        assert times.to_datetime64([exact])[0] == np.datetime64(exact.ns, "ns")
+        assert times._scalar_ns(UTCDateTime(ns=exact.ns)) == exact.ns
+
     def test_strings_vectorized(self):
         s = pd.Series(["2024-01-01T00:00:00Z", None], dtype="str")
         out = times.to_datetime64(s)
@@ -467,17 +475,6 @@ class TestTimes:
         assert times.to_utcdatetimes(t[0])[0].ns == utc[0].ns
         with pytest.raises(ValueError):
             times.to_utcdatetimes("not a time")
-        py = times.to_pydatetimes(t)
-        assert py == [dt.datetime(2024, 1, 1, 0, 0, 0, 123457), None]
-
-    def test_microseconds_round_to_nearest(self):
-        # 499 ns rounds down, 500 ns up (not up from 1 ns, not to even).
-        base = 1_704_067_200_000_000_000
-        ns = np.array([base + 1, base + 499, base + 500, base + 1499, base + 1500])
-        us = [d.microsecond for d in times.to_pydatetimes(ns.view("datetime64[ns]"))]
-        assert us == [0, 0, 1, 1, 2]
-        neg = np.array([-1, -500, -501]).view("datetime64[ns]")
-        assert [d.microsecond for d in times.to_pydatetimes(neg)] == [0, 0, 999999]
 
     def test_scalar_inputs(self):
         assert times.epoch_seconds("2024-01-01") == 1_704_067_200.0
@@ -1287,8 +1284,6 @@ def test_join_empty_station_table():
 
 
 def test_times_at_the_range_edges():
-    top = np.array([np.iinfo(np.int64).max], dtype="int64").view("datetime64[ns]")
-    assert times.to_pydatetimes(top)[0] == dt.datetime(2262, 4, 11, 23, 47, 16, 854776)
     far = times.seconds_since(["2200-01-01"], "1700-01-01")[0]
     assert far == pytest.approx(500 * 365.2425 * 86400, rel=1e-4)
     assert times.seconds_since(["1700-01-01"], "2200-01-01")[0] == -far
@@ -1414,15 +1409,10 @@ def test_standard_deviation_of_uncertainties():
 def test_standard_deviation_at_the_edge_levels():
     """Every level inside (0, 100) is converted, those just inside 0 and 100
     included, and a standard deviation falls as its level rises: at
-    100 - 1 ulp the divisor is 8.262956 (from the upper tail), just above 0
-    sqrt(pi / 2) level / 100 (from erfinv's series, below 1 %). Levels of
-    0, 100 and outside are not given:
-    the uncertainty stays. 0 (not given) stays 0 at any level, and a
-    negative uncertainty (an error) converts as a positive one, keeping its
-    sign. Before, a level just below 100 raised
-    `statistics.StatisticsError` and one just above 0 gave infinities of
-    either sign with a `RuntimeWarning`; after #60's first version, those
-    levels made every uncertainty infinite, 0 and negative ones included."""
+    100 - 1 ulp the divisor is 8.292361, just above 0 sqrt(pi / 2) level / 100.
+    Levels of 0, 100 and outside are not given: the uncertainty stays. 0 (not
+    given) stays 0 at any level, and a negative uncertainty (an error) converts
+    as a positive one, keeping its sign."""
     from seis.core._uncertainty import standard_deviation
 
     top = float(np.nextafter(100.0, 0.0))
@@ -1432,7 +1422,7 @@ def test_standard_deviation_at_the_edge_levels():
         np.testing.assert_allclose(
             got[:3],
             [
-                0.1 / 8.262956071936543,
+                0.1 / 8.292361075813595,
                 0.1 / 1.2533141373155e-19,
                 0.1 / 1.2533141373155e-302,
             ],

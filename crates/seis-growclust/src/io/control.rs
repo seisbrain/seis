@@ -9,14 +9,14 @@ use seis_core::text::{
 };
 
 use super::fortran::{check_format, parse_int};
-use crate::config::{Config, Datum, Norm, SampleType, TdifFormat, VzModelType};
+use crate::config::{Config, Norm, SampleType, TdifFormat};
 use crate::error::{GrowClustError, Result};
 
 /// Contents of a GrowClust control file. The algorithm parameters are in
 /// `config` (the `grow_params` part keeps its defaults until a namelist is
-/// applied), including `tdif_fmt` and the datum: station format 2 selects
-/// [`Datum::MeanStationElevation`], which the driver replaces by the mean
-/// elevation of all listed stations, as the original computes it.
+/// applied), including `tdif_fmt`. The datum is 0 here: with station format 2
+/// the driver sets it to the mean elevation of all listed stations, as the
+/// original computes it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ControlFile {
     /// Event list format (0-3).
@@ -155,11 +155,6 @@ pub fn parse_control_file(text: &str, path: &str) -> Result<ControlFile> {
         p_only: iponly == 1,
         nboot: l16[0] as usize,
         nbranch_min: l16[1].max(0) as usize,
-        datum: if stlist_fmt == 2 {
-            Datum::MeanStationElevation
-        } else {
-            Datum::Zero
-        },
         tdif_fmt,
         ..Config::default()
     };
@@ -308,7 +303,11 @@ pub fn apply_namelist(text: &str, config: &mut Config, path: &str) -> Result<()>
             "mad_nan" => config.mad_nan = real("MAD_nan")?,
             "se_nan" => config.se_nan = real("SE_nan")?,
             "samp_type" => config.samp_type = SampleType::from_code(int("samp_type")?)?,
-            "vzmodel_type" => config.vzmodel_type = VzModelType::from_code(int("vzmodel_type")?)?,
+            "vzmodel_type" => {
+                let code = int("vzmodel_type")?;
+                let rule = "must be 1 or 3, a model by depth (not 2, by radius)";
+                require("vzmodel_type", code, matches!(code, 1 | 3), rule)?;
+            }
             other => {
                 return Err(GrowClustError::parse(
                     path,
@@ -326,7 +325,7 @@ pub fn format_namelist(c: &Config) -> String {
     format!(
         "&growclust_params\n  distmax = {:?},\n  distmax2 = {:?},\n  nclustshiftmin = {},\n  hshiftmax = {:?},\n  \
          vshiftmax = {:?},\n  rmedmax = {:?},\n  boxwid = {:?},\n  nit = {},\n  irelonorm = {},\n  tdifmax = {:?},\n  \
-         iseed = {},\n  rms_nan = {:?},\n  MAD_nan = {:?},\n  SE_nan = {:?},\n  samp_type = {},\n  vzmodel_type = {}\n/\n",
+         iseed = {},\n  rms_nan = {:?},\n  MAD_nan = {:?},\n  SE_nan = {:?},\n  samp_type = {}\n/\n",
         c.distmax,
         c.distmax2,
         c.nclustshiftmin,
@@ -342,7 +341,6 @@ pub fn format_namelist(c: &Config) -> String {
         c.mad_nan,
         c.se_nan,
         c.samp_type.code(),
-        c.vzmodel_type.code(),
     )
 }
 
@@ -377,7 +375,6 @@ mod tests {
         c.stlist_fmt = 2;
         c.config.p_only = true;
         c.config.nboot = 7;
-        c.config.datum = Datum::MeanStationElevation;
         c.config.tdif_fmt = TdifFormat::T2MinusT1;
         let back = parse_control_file(&format_control_file(&c), "x").unwrap();
         assert_eq!(back, c);
@@ -428,7 +425,6 @@ mod tests {
             norm: Norm::RobustL2,
             seed: 42,
             samp_type: SampleType::PerPair,
-            vzmodel_type: VzModelType::Radius,
             mad_nan: -9.0,
             ..Config::default()
         };
@@ -444,6 +440,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!((d.boxwid, d.nit), (2.0, 10));
+        // Codes 1 and 3 both mean a model by depth, the only kind.
+        for code in [1, 3] {
+            let mut same = Config::default();
+            let text = format!("&growclust_params vzmodel_type = {code} /");
+            apply_namelist(&text, &mut same, "x").unwrap();
+            assert_eq!(same, Config::default());
+        }
         for bad in [
             "&other x=1 /",
             "&growclust_params nit = 3",
@@ -454,6 +457,8 @@ mod tests {
             "&growclust_params boxwid = x /",
             "&growclust_params foo = 1 /",
             "&growclust_params irelonorm = 4 /",
+            "&growclust_params vzmodel_type = 2 /",
+            "&growclust_params vzmodel_type = 4 /",
         ] {
             assert!(
                 apply_namelist(bad, &mut Config::default(), "x").is_err(),

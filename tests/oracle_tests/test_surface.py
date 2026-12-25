@@ -49,7 +49,7 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 import pytest
-from shared import DISPERSION, requires_reference
+from shared import requires_reference
 from surface_helpers import RATE, correlations, elsewhere, pulse, shots
 
 import seis
@@ -333,7 +333,7 @@ def test_curves_are_those_of_sacmft96(kind):
     assert np.abs(got.velocity - true).mean() < np.abs(theirs - true).mean()
 
 
-OTHERS = requires_reference(DISPERSION)
+OTHERS = requires_reference("swprocess, seislib and noisepy")
 
 
 def known(model, periods, n_modes=1):

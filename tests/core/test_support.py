@@ -16,7 +16,6 @@ from functools import partial
 import numpy as np
 import pandas as pd
 import pytest
-from _timing import best_times
 from obspy import UTCDateTime
 from obspy.core import event as ev
 from shared import PICK_WEIGHTS, env_flag, weighted_picks_catalog
@@ -24,7 +23,6 @@ from shared import PICK_WEIGHTS, env_flag, weighted_picks_catalog
 import seis
 import seis.locate.hypoinverse as hypo
 from seis import examples, greens, source
-from seis.core import _pydantic as sc
 from seis.core import _relative as relative
 from seis.core import select, to_catalog, traveltime, velocity
 from seis.core import tables as T
@@ -107,26 +105,6 @@ class TestEvents:
             "smi:local/seis/prog/pick/"
         )
         assert str(origin.resource_id).startswith("smi:local/seis/prog/origin")
-        arrival = events.make_arrival(
-            "prog",
-            "smi:local/p",
-            "P",
-            time_residual=math.nan,
-            distance=None,
-            azimuth=1.0,
-        )
-        assert arrival.time_residual is None and arrival.azimuth == 1.0
-        assert str(arrival.pick_id) == "smi:local/p"
-        origin.arrivals.append(arrival)
-        unused = events.make_arrival("prog", "smi:local/q", "S", time_weight=0.0)
-        origin.arrivals.append(unused)
-        quality = events.origin_quality(
-            origin,
-            {"smi:local/p": ("XX", "A"), "smi:local/q": ("XX", "B")},
-            standard_error=0.1,
-        )
-        assert (quality.used_phase_count, quality.associated_phase_count) == (1, 2)
-        assert (quality.used_station_count, quality.associated_station_count) == (1, 2)
         event = ev.Event()
         events.attach_origin(event, origin)
         assert event.preferred_origin() is origin
@@ -182,7 +160,7 @@ class TestRelative:
         # count of components int64, float64 where some are missing.
         picks = relative.check_differential_times(
             dt.assign(
-                pick_id_1=[sc.ResourceIdentifier(id="smi:a/p1")],
+                pick_id_1=[ev.ResourceIdentifier("smi:a/p1")],
                 pick_id_2=[None],
                 n_components=[2.0],
                 weight=[1],
@@ -371,19 +349,10 @@ class TestRelative:
         np.testing.assert_allclose(got["dt"], [r[5] for r in expected], atol=1e-6)
         np.testing.assert_allclose(got["weight"], [r[6] for r in expected])
 
-    def test_numbers_and_distance(self, small_synthetic):
+    def test_numbers(self, small_synthetic):
         cat = small_synthetic.catalog
         numbers = relative.event_numbers(cat)
         assert list(numbers.values()) == list(range(1, len(cat.events) + 1))
-        coords = {
-            s.code: (s.latitude, s.longitude) for s in small_synthetic.inventory[0]
-        }
-        far = relative.max_station_distance(cat, coords)
-        assert 0 < far < 200000
-        empty = cat.copy()
-        for event in empty:
-            event.origins, event.preferred_origin_id = [], None
-        assert relative.max_station_distance(empty, coords) == 0.0
 
 
 class TestVelocity:
@@ -972,65 +941,6 @@ class TestMakeObjects:
             ).resource_id
             is rid
         )
-        arrival = events.make_arrival(
-            "p",
-            "smi:x/pick",
-            "P",
-            time_weight=0.5,
-            time_residual=math.nan,
-            azimuth=None,
-        )
-        assert arrival.time_weight == 0.5 and arrival.time_residual is None
-        assert arrival.azimuth is None and arrival.pick_id.id == "smi:x/pick"
-
-    def test_speed(self):
-        """
-        Time per call (best of 7, the rounds of the four interleaved)
-        against building the same ObsPy object directly, in the same process
-        (so machine speed and load cancel): measured 1.0 times (41 and
-        60 us); building through the tables took 4 to 5 times.
-        """
-
-        def info():
-            return ev.CreationInfo(author="a", creation_time=UTCDateTime(), version="0")
-
-        arrival, bare_arrival, origin, bare_origin = best_times(
-            lambda: events.make_arrival("p", "smi:x/pick", "P", time_weight=1.0),
-            lambda: ev.Arrival(
-                resource_id=ev.ResourceIdentifier(),
-                pick_id=ev.ResourceIdentifier("smi:x/pick"),
-                phase="P",
-                time_weight=1.0,
-                creation_info=info(),
-            ),
-            lambda: events.make_origin(
-                "p", time=UTCDateTime(0), latitude=1.0, longitude=2.0, depth=3000.0
-            ),
-            lambda: ev.Origin(
-                resource_id=ev.ResourceIdentifier(),
-                time=UTCDateTime(0),
-                latitude=1.0,
-                longitude=2.0,
-                depth=3000.0,
-                method_id=ev.ResourceIdentifier("smi:x"),
-                creation_info=info(),
-            ),
-        )
-        assert arrival < 2 * bare_arrival, (arrival, bare_arrival)
-        assert origin < 2 * bare_origin, (origin, bare_origin)
-
-    def test_timing_rounds_are_interleaved(self):
-        """The rounds of `best_times()` alternate between the functions, so
-        a slow stretch of a shared machine slows one round of each (the
-        flake of `test_speed` on macOS x86_64)."""
-        order = []
-        best = best_times(
-            lambda: order.append("a"),
-            lambda: order.append("b"),
-            rounds=3,
-            min_seconds=0,
-        )
-        assert order == ["a", "b"] * 3 and len(best) == 2
 
 
 class TestDifferentialTimeWeights:
@@ -1101,9 +1011,8 @@ class TestRelocationInputs:
         assert {float(v) for v in rxcor} == {0.25}
 
     def test_ids_as_text(self):
-        # astype(str) of a pydantic id is its repr; the ids must come back.
         table = self._table(cc=[0.8, 0.9]).astype({"event_id_1": object})
-        table["event_id_1"] = [sc.ResourceIdentifier(id="smi:a")] * 2
+        table["event_id_1"] = [ev.ResourceIdentifier("smi:a")] * 2
         table["event_id_2"] = [ev.ResourceIdentifier("smi:b"), "smi:b"]
         out = relative.check_differential_times(table)
         assert out["event_id_1"].tolist() == ["smi:a", "smi:a"]

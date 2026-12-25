@@ -71,18 +71,13 @@ pub struct Damping {
 /// All control parameters of a location run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
-    /// Trial depths in km (ZTR), model depths (see
-    /// [`crate::Location::model_depth`]) not above the model top. Hypoinverse
-    /// 1.41 has one; with several (at most [`MAX_TRIAL_DEPTHS`]), each
-    /// free-depth event without its own trial depth is located from each,
-    /// and the best is kept: located first, then too few readings, then
-    /// failures, ties by smallest RMS. Events with a fixed depth use only
-    /// the first. A free depth within 0.2 km of a layer top, an event's own
-    /// trial depth included, starts 0.5 km below it; if the layer there is
-    /// thinner than 1 km, below the next top (not in legacy mode).
-    pub trial_depths: Vec<f64>,
+    /// Trial depth in km (ZTR), a model depth (see
+    /// [`crate::Location::model_depth`]) not above the model top, for events
+    /// without their own. A free depth within 0.2 km of a layer top, an
+    /// event's own trial depth included, starts 0.5 km below it; if the layer
+    /// there is thinner than 1 km, below the next top (not in legacy mode).
+    pub trial_depth: f64,
     /// Hold the depth fixed at the trial depth for all events (ZTR flag).
-    /// Needs a single trial depth.
     pub fix_depth: bool,
     /// Minimum number of weighted readings for a reported location (MIN),
     /// at least 4.
@@ -127,34 +122,17 @@ pub struct Config {
 /// Deepest trial depth (km), per call or per event.
 pub const MAX_DEPTH: f64 = 1000.0;
 
-/// Largest number of [`Config::trial_depths`].
-pub const MAX_TRIAL_DEPTHS: usize = 100;
-
 /// Largest [`Config::max_iterations`].
 pub const MAX_ITERATIONS: i64 = 10_000;
 
 impl Config {
     /// Check that every parameter is usable.
     pub fn validate(&self) -> Result<(), HypoError> {
-        let depths = &self.trial_depths;
-        within(
-            "the number of trial depths",
-            depths.len(),
-            1,
-            MAX_TRIAL_DEPTHS,
-        )?;
-        if let Some((i, &z)) = depths
-            .iter()
-            .enumerate()
-            .find(|(_, z)| !(z.is_finite() && **z <= MAX_DEPTH))
-        {
+        let z = self.trial_depth;
+        if !(z.is_finite() && z <= MAX_DEPTH) {
             let rule = format!("must be finite and at most {} m", in_m(MAX_DEPTH));
-            let e = CheckError::new("trial_depths", rule);
-            return Err(e.at(i).got(in_m(z)).into());
-        }
-        if self.fix_depth && depths.len() > 1 {
-            let e = CheckError::new("trial_depths", "must be a single depth to fix it");
-            return Err(e.got(format!("{} depths", depths.len())).into());
+            let e = CheckError::new("trial_depth", rule);
+            return Err(e.got(in_m(z)).into());
         }
         require(
             "min_picks",
@@ -246,7 +224,7 @@ impl Default for Config {
     /// of 5 km (its own is 7 km) and a reading error of 0.10 s (0.15 s).
     fn default() -> Self {
         Self {
-            trial_depths: vec![5.0],
+            trial_depth: 5.0,
             fix_depth: false,
             min_stations: 4,
             pick_uncertainty: 0.10,
@@ -299,7 +277,7 @@ mod tests {
     #[test]
     fn defaults_validate() {
         Config::default().validate().unwrap();
-        assert_eq!(Config::default().trial_depths, vec![5.0]);
+        assert_eq!(Config::default().trial_depth, 5.0);
     }
 
     #[test]
@@ -336,16 +314,14 @@ mod tests {
     #[test]
     fn rejects_bad_values() {
         let mut c = Config {
-            trial_depths: vec![],
+            trial_depth: f64::NAN,
             ..Config::default()
         };
         assert!(c.validate().is_err());
-        c.trial_depths = vec![f64::NAN];
-        assert!(c.validate().is_err());
         // Found by fuzzing: a trial depth of 1e308 located at infinite rms.
-        c.trial_depths = vec![f64::MAX];
+        c.trial_depth = f64::MAX;
         assert!(c.validate().is_err());
-        c.trial_depths = vec![MAX_DEPTH];
+        c.trial_depth = MAX_DEPTH;
         assert!(c.validate().is_ok());
         c = Config {
             min_stations: 3,
@@ -388,13 +364,6 @@ mod tests {
         c.max_iterations = MAX_ITERATIONS;
         assert!(c.validate().is_ok());
         c.residual_weighting.start_iteration = -1;
-        assert!(c.validate().is_err());
-        c = Config::default();
-        c.trial_depths = vec![1.0; MAX_TRIAL_DEPTHS + 1];
-        assert!(c.validate().is_err());
-        c.trial_depths = vec![1.0, 2.0];
-        assert!(c.validate().is_ok());
-        c.fix_depth = true;
         assert!(c.validate().is_err());
     }
 }

@@ -11,6 +11,7 @@ and cut to a few lines.
 from __future__ import annotations
 
 import re
+import struct
 from collections import Counter
 from pathlib import Path
 
@@ -388,7 +389,7 @@ def test_read_inputs_are_those_of_locate(project):
     np.testing.assert_allclose(sta["longitude"], want["longitude"], atol=1e-6)
     np.testing.assert_allclose(sta["elevation"], want["elevation"], atol=1e-6)
     for model in ({"grids": grids}, {"velocity_model": MODEL}):
-        out = nll.locate(catalog, sta, **model, **options)
+        out = nll.locate(catalog, sta, **model, **options).catalog
         o = out.origins[out.origins["preferred"]]
         x, y = PROJECTION.to_xy(o["latitude"], o["longitude"])
         got = np.column_stack([x, y, o["depth"]])
@@ -670,30 +671,24 @@ def test_the_picks_of_an_event_are_limited_not_those_of_the_file():
         _nll.format_obs(**columns([0, 1, limit + 2]))
 
 
+def scatter_file(samples, prob_max: float = 1.0) -> bytes:
+    """The bytes of a scatter file of ``samples`` ``(n, 4)`` in the file's km."""
+    head = struct.pack("<if8x", len(samples), prob_max)
+    return head + np.asarray(samples, dtype="<f4").tobytes()
+
+
 def test_scatter(tmp_path):
     rng = np.random.default_rng(0)
-    # x, y, z in m, written as float32 km
     samples = rng.normal(size=(50, 4)).astype(np.float32).astype(np.float64)
-    samples[:, :3] *= 1000
-    nll.io.write_scatter(samples, tmp_path / "a.scat")
+    (tmp_path / "a.scat").write_bytes(scatter_file(samples, 0.25))
     p, back = nll.io.read_scatter(tmp_path / "a.scat")
-    np.testing.assert_allclose(back, samples, rtol=1e-7)
-    assert p == pytest.approx(samples[:, 3].max())
-    nll.io.write_scatter(np.zeros((0, 4)), tmp_path / "b.scat")
-    assert nll.io.read_scatter(tmp_path / "b.scat")[1].shape == (0, 4)
-    with pytest.raises(ValueError):
-        nll.io.write_scatter(np.zeros((3, 3)), tmp_path / "c.scat", prob_max=1.0)
+    assert p == 0.25
+    # x, y, z in m, float32 km in the file
+    np.testing.assert_array_equal(back, samples * [1000, 1000, 1000, 1])
+    assert nll.io.read_scatter(scatter_file(np.zeros((0, 4))))[1].shape == (0, 4)
     (tmp_path / "d.scat").write_bytes(b"\x05\0\0\0" + b"\0" * 12)
     with pytest.raises(ValueError):
         nll.io.read_scatter(tmp_path / "d.scat")
-    # checked before the km copy: broadcast samples of any shape or count
-    # take no memory, the copy would
-    wide = np.broadcast_to(np.zeros(1), (2**31, 3))
-    with pytest.raises(ValueError, match="4 columns"):
-        _nll.format_scatter(1.0, wide)
-    many = np.broadcast_to(np.zeros(1), (2**31, 4))
-    with pytest.raises(ValueError, match=r"number of scatter samples: must be at most"):
-        _nll.format_scatter(1.0, many)
 
 
 def test_paths_and_text_are_explicit(tmp_path):
@@ -896,7 +891,7 @@ def check_header(case, outcomes: Counter) -> None:
 
 def check_scatter(junk: bytes, n: int, perturb, outcomes: Counter) -> None:
     samples = np.arange(4 * max(n, 0), dtype=np.float64).reshape(-1, 4)
-    data = bytearray(_nll.format_scatter(1.0, samples))
+    data = bytearray(scatter_file(samples))
     if perturb == "count":
         data[0:4] = int(n * 7 - 3).to_bytes(4, "little", signed=True)
     elif perturb == "nan" and n > 0:

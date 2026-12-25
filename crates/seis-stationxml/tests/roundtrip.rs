@@ -6,7 +6,6 @@ use proptest::prelude::*;
 use seis_core::time::civil_from_days;
 use seis_stationxml::model::Document;
 use seis_stationxml::model::Filter;
-use seis_stationxml::time::Time;
 use seis_stationxml::write::{Header, Kept, NewChannel, NewNetwork, NewStation};
 use seis_stationxml::{ErrorKind, read, write, write_new};
 
@@ -372,14 +371,14 @@ proptest! {
                 let got = s.next().expect("a station");
                 prop_assert_eq!(&got.code, &sta.code);
                 prop_assert_eq!([got.latitude, got.longitude, got.elevation], sta.position);
-                prop_assert_eq!((got.start.ns(), got.end.ns()), (None, Some(1_234_567_891_000)));
+                prop_assert_eq!((got.start, got.end), (None, Some(1_234_567_891_000)));
                 for cha in &sta.channels {
                     let got = c.next().expect("a channel");
                     prop_assert_eq!((&got.code, &got.location), (&cha.code, &cha.location));
                     prop_assert_eq!([got.latitude, got.longitude, got.elevation, got.depth], cha.position);
                     prop_assert_eq!([Some(got.azimuth), Some(got.sample_rate)], [cha.values[0], cha.values[2]]);
                     prop_assert!(got.dip.is_nan());
-                    prop_assert_eq!(got.start.ns(), cha.epoch.0.map(i128::from));
+                    prop_assert_eq!(got.start, cha.epoch.0.map(i128::from));
                 }
             }
         }
@@ -404,7 +403,7 @@ proptest! {
         for (c, g) in doc.channels.iter().zip(&channels) {
             prop_assert_eq!((&c.code, &c.location), (&g.code, &g.location));
             prop_assert_eq!([c.latitude, c.longitude, c.elevation, c.depth], g.coords);
-            prop_assert_eq!(c.start.clone(), g.start.map_or(Time::None, |t| Time::Ns(i128::from(t) * 1_000_000_000)));
+            prop_assert_eq!(c.start, g.start.map(|t| i128::from(t) * 1_000_000_000));
             prop_assert_eq!(c.azimuth.to_bits(), g.azimuth.unwrap_or(f64::NAN).to_bits());
             prop_assert_eq!(c.sample_rate.to_bits(), g.rate.unwrap_or(f64::NAN).to_bits());
             match (&g.stages, c.response) {

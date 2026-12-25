@@ -118,7 +118,9 @@ def test_nonlinloc_grids_in_its_frames(case, frame):
         vp=5500.0 + 0.05 * DEPTH[2:],
         vs=(5500.0 + 0.05 * DEPTH[2:]) / VPVS,
     )
-    cat1 = relocate(data["catalog"], data["stations"], one_d, differential_times=dts)
+    cat1 = relocate(
+        data["catalog"], data["stations"], one_d, differential_times=dts
+    ).catalog
     o = [e.preferred_origin() for e in cat1]
     x1, y1 = projection.to_xy(
         np.array([v.latitude for v in o]), np.array([v.longitude for v in o])

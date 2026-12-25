@@ -512,35 +512,8 @@ pub struct Clusters {
     pub n_events: Vec<i64>,
     /// Status ([`cluster_status`]).
     pub status: Vec<i64>,
-    /// Centroid latitude of the initial locations (NaN unless relocated).
-    pub lat: Vec<f64>,
-    /// Centroid longitude.
-    pub lon: Vec<f64>,
-    /// Centroid depth (km).
-    pub depth: Vec<f64>,
     /// Failure message (empty unless failed).
     pub message: Vec<String>,
-}
-
-/// Station residual statistics of the last iteration (hypoDD.sta).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct StationResiduals {
-    /// Station row.
-    pub station: Vec<i64>,
-    /// Cross-correlation P observations.
-    pub n_cc_p: Vec<i64>,
-    /// Cross-correlation S observations.
-    pub n_cc_s: Vec<i64>,
-    /// Catalog P observations.
-    pub n_ct_p: Vec<i64>,
-    /// Catalog S observations.
-    pub n_ct_s: Vec<i64>,
-    /// RMS residual of cross-correlation data (s; NaN if none).
-    pub rms_cc: Vec<f64>,
-    /// RMS residual of catalog data (s; NaN if none).
-    pub rms_ct: Vec<f64>,
-    /// Cluster number.
-    pub cluster: Vec<i64>,
 }
 
 /// Residuals of the data used in the last iteration (hypoDD.res).
@@ -595,10 +568,6 @@ pub struct IterationLog {
     pub rms_cc: Vec<f64>,
     /// Its change (percent).
     pub rms_cc_change: Vec<f64>,
-    /// Largest station RMS residual (s).
-    pub rms_station: Vec<f64>,
-    /// Station row of that residual, or [`NO_ROW`].
-    pub rms_station_row: Vec<i64>,
     /// Mean absolute adjustment east (m).
     pub dx: Vec<f64>,
     /// Mean absolute adjustment north (m).
@@ -614,13 +583,8 @@ pub struct IterationLog {
     /// Condition number (largest over smallest retained singular value for
     /// SVD, the LSQR estimate otherwise).
     pub cnd: Vec<f64>,
-    /// Mean east error (m) of the events (NaN without error estimates).
-    pub mean_ex: Vec<f64>,
-    /// Mean north error (m).
-    pub mean_ey: Vec<f64>,
-    /// Mean depth error (m).
-    pub mean_ez: Vec<f64>,
-    /// Mean origin time error (s).
+    /// Mean origin time error (s) of the events (NaN without error
+    /// estimates).
     pub mean_et: Vec<f64>,
 }
 
@@ -655,8 +619,6 @@ pub struct Relocation {
     pub events: EventResults,
     /// One row per cluster.
     pub clusters: Clusters,
-    /// Station statistics.
-    pub stations: StationResiduals,
     /// Data residuals.
     pub residuals: DataResiduals,
     /// Iteration log.
@@ -1006,9 +968,6 @@ pub fn relocate(
         } else {
             cluster_status::NOT_SELECTED
         });
-        cl.lat.push(f64::NAN);
-        cl.lon.push(f64::NAN);
-        cl.depth.push(f64::NAN);
         cl.message.push(String::new());
     }
     let mut cluster_obs: Vec<Vec<Obs>> = vec![Vec::new(); ncl];
@@ -1063,9 +1022,6 @@ pub fn relocate(
                     // events keep their own statuses.
                     out.clusters.status[c] = cluster_status::FAILED;
                     out.clusters.message[c] = format!("none of its {n} events was relocated");
-                    out.clusters.lat[c] = f64::NAN;
-                    out.clusters.lon[c] = f64::NAN;
-                    out.clusters.depth[c] = f64::NAN;
                 }
             }
             Err(e) => {
@@ -1099,20 +1055,13 @@ struct EventRow {
 
 /// Results of one cluster, merged into [`Relocation`] in cluster order.
 struct ClusterOutput {
-    number: usize,
-    centroid: (f64, f64, f64),
     events: Vec<EventRow>,
-    stations: StationResiduals,
     residuals: DataResiduals,
     iterations: IterationLog,
 }
 
 impl ClusterOutput {
     fn append_to(self, out: &mut Relocation) {
-        let c = self.number - 1;
-        out.clusters.lat[c] = self.centroid.0;
-        out.clusters.lon[c] = self.centroid.1;
-        out.clusters.depth[c] = self.centroid.2;
         let ev = &mut out.events;
         for r in self.events {
             let i = r.row;
@@ -1151,18 +1100,6 @@ impl ClusterOutput {
             ($dst:expr, $src:expr, $($f:ident),*) => { $( $dst.$f.extend($src.$f); )* };
         }
         extend!(
-            out.stations,
-            self.stations,
-            station,
-            n_cc_p,
-            n_cc_s,
-            n_ct_p,
-            n_ct_s,
-            rms_cc,
-            rms_ct,
-            cluster
-        );
-        extend!(
             out.residuals,
             self.residuals,
             station,
@@ -1190,8 +1127,6 @@ impl ClusterOutput {
             rms_ct_change,
             rms_cc,
             rms_cc_change,
-            rms_station,
-            rms_station_row,
             dx,
             dy,
             dz,
@@ -1199,9 +1134,6 @@ impl ClusterOutput {
             os,
             airquakes,
             cnd,
-            mean_ex,
-            mean_ey,
-            mean_ez,
             mean_et
         );
     }
@@ -1328,7 +1260,11 @@ fn relocate_cluster(
         alive: vec![true; obs.len()],
         err: vec![[f64::NAN; 4]; n],
     };
-    let start_pos = state.pos.clone();
+    // (from where the first iteration has them)
+    let mut start_pos = state.pos.clone();
+    for p in &mut start_pos {
+        p[2] = p[2].max(MIN_SOURCE_DEPTH);
+    }
     let total_cc = obs.iter().filter(|o| o.cc).count();
     let total_ct = obs.len() - total_cc;
     let mut log = IterationLog::default();
@@ -1456,20 +1392,15 @@ fn relocate_cluster(
                         &mut log.rms_ct_change,
                         &mut log.rms_cc,
                         &mut log.rms_cc_change,
-                        &mut log.rms_station,
                         &mut log.dx,
                         &mut log.dy,
                         &mut log.dz,
                         &mut log.dt,
                         &mut log.os,
-                        &mut log.mean_ex,
-                        &mut log.mean_ey,
-                        &mut log.mean_ez,
                         &mut log.mean_et,
                     ] {
                         col.push(f64::NAN);
                     }
-                    log.rms_station_row.push(NO_ROW);
                     repeated = true;
                     continue;
                 }
@@ -1506,10 +1437,6 @@ fn relocate_cluster(
                     .push(change(prev_rms_cc.unwrap_or(rcc0), rcc));
                 prev_rms_ct = Some(rct);
                 prev_rms_cc = Some(rcc);
-                let (rs, row) = station_rms_max(&obs, &post, &live, st_rows.len());
-                log.rms_station.push(rs);
-                log.rms_station_row
-                    .push(row.map_or(NO_ROW, |s| st_rows[s] as i64));
                 let act: Vec<usize> = (0..n).filter(|&k| state.active[k]).collect();
                 for (c, col) in [&mut log.dx, &mut log.dy, &mut log.dz]
                     .into_iter()
@@ -1528,18 +1455,7 @@ fn relocate_cluster(
                         })
                         .fold(0.0, f64::max),
                 );
-                for (c, col) in [
-                    &mut log.mean_ex,
-                    &mut log.mean_ey,
-                    &mut log.mean_ez,
-                    &mut log.mean_et,
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let unit = if c < 3 { 1000.0 } else { 1.0 };
-                    col.push(mean_of(&act, |k| state.err[k][c]) * unit);
-                }
+                log.mean_et.push(mean_of(&act, |k| state.err[k][3]));
                 for (weighed, &weight) in weighed.iter_mut().zip(&w.weight) {
                     *weighed |= weight != 0.0;
                 }
@@ -1578,17 +1494,12 @@ fn relocate_cluster(
         .map(|w| w.weight)
         .unwrap_or_else(|| vec![0.0; obs.len()]);
     let mut out = ClusterOutput {
-        number,
-        centroid: (frame.lat0, frame.lon0, z0),
         events: Vec::with_capacity(n),
-        stations: StationResiduals::default(),
         residuals: DataResiduals::default(),
         iterations: log,
     };
     let mut counts = vec![[0i64; 4]; n];
     let mut sq = vec![[0.0f64; 2]; n];
-    let mut st_counts = vec![[0i64; 4]; st_rows.len()];
-    let mut st_sq = vec![[0.0f64; 2]; st_rows.len()];
     for (l, o) in obs.iter().enumerate() {
         if !state.usable(l, o) {
             continue;
@@ -1606,8 +1517,6 @@ fn relocate_cluster(
             counts[e][kind as usize - 1] += 1;
             sq[e][class] += res * res;
         }
-        st_counts[o.station][kind as usize - 1] += 1;
-        st_sq[o.station][class] += res * res;
         let r = &mut out.residuals;
         r.station.push(st_rows[o.station] as i64);
         r.ev1.push(members[o.ev1] as i64);
@@ -1664,21 +1573,6 @@ fn relocate_cluster(
             ],
         });
     }
-    for (s, &row) in st_rows.iter().enumerate() {
-        let c = st_counts[s];
-        if c.iter().sum::<i64>() == 0 {
-            continue;
-        }
-        let r = &mut out.stations;
-        r.station.push(row as i64);
-        r.n_cc_p.push(c[0]);
-        r.n_cc_s.push(c[1]);
-        r.n_ct_p.push(c[2]);
-        r.n_ct_s.push(c[3]);
-        r.rms_cc.push(rms(st_sq[s][0], c[0] + c[1]));
-        r.rms_ct.push(rms(st_sq[s][1], c[2] + c[3]));
-        r.cluster.push(number as i64);
-    }
     Ok(out)
 }
 
@@ -1703,7 +1597,7 @@ fn sub(a: &[f64; 3], b: &[f64; 3]) -> [f64; 3] {
 }
 
 /// Rays of the keys; with `needed`, only of the keys it marks (the others
-/// are NaN), and without takeoff angles and azimuths.
+/// are NaN).
 fn compute_rays(
     model: &LayeredModel,
     keys: &[(usize, usize, Phase)],
@@ -1716,8 +1610,6 @@ fn compute_rays(
         dtdx: f64::NAN,
         dtdy: f64::NAN,
         dtdz: f64::NAN,
-        takeoff: f64::NAN,
-        azimuth: f64::NAN,
         refracted: false,
     };
     keys.par_iter()
@@ -1735,7 +1627,6 @@ fn compute_rays(
                     [p[0], p[1], model.source_depth(p[2])],
                     st_pos[s],
                     scratch,
-                    needed.is_none(),
                 )
             },
         )
@@ -1755,29 +1646,6 @@ fn class_rms(obs: &[Obs], r: &[f64], w: &[f64], live: &[usize]) -> (f64, f64) {
         out[c] = weighted_rms(&rr, &ww);
     }
     (out[0], out[1])
-}
-
-/// Largest per-station, per-class unweighted RMS residual (s) of the rows
-/// `live` and its station (NaN and none without data).
-fn station_rms_max(obs: &[Obs], r: &[f64], live: &[usize], n_st: usize) -> (f64, Option<usize>) {
-    let mut acc = vec![[(0.0f64, 0usize); 2]; n_st];
-    for &l in live {
-        let a = &mut acc[obs[l].station][usize::from(obs[l].cc)];
-        a.0 += r[l] * r[l];
-        a.1 += 1;
-    }
-    let mut best = (f64::NAN, None);
-    for (s, a) in acc.iter().enumerate() {
-        for &(sum, c) in a {
-            if c > 0 {
-                let v = (sum / c as f64).sqrt();
-                if best.1.is_none() || v > best.0 {
-                    best = (v, Some(s));
-                }
-            }
-        }
-    }
-    best
 }
 
 /// Distance weight of a pair at `ratio` = separation / WDCC or WDCT once
@@ -2155,8 +2023,6 @@ mod tests {
             dtdx: 0.0,
             dtdy: 0.0,
             dtdz: 0.1,
-            takeoff: 90.0,
-            azimuth: 0.0,
             refracted: false,
         };
         let set = IterationSet {
@@ -2285,7 +2151,7 @@ mod tests {
     }
 
     fn relocated(r: &Relocation) -> Vec<usize> {
-        r.events.columns().relocated_rows()
+        r.events.relocated_rows()
     }
 
     /// Largest 3-D distance (km) between relocated and true hypocentres.
@@ -2332,7 +2198,6 @@ mod tests {
         assert_eq!(r.clusters.status, vec![cluster_status::RELOCATED]);
         assert!(r.events.initial_x.iter().all(|v| v.is_finite()));
         assert_eq!(r.events.cluster, vec![1; 10]);
-        assert_eq!(r.stations.station.len(), 12);
         assert_eq!(r.selection.ct_kept, ct.len());
     }
 
@@ -2413,7 +2278,7 @@ mod tests {
         assert!(b.iterations.cnd.iter().all(|&c| c > 0.0));
         // LSQR gives no errors.
         assert!(b.events.ex.iter().all(|v| v.is_nan()));
-        assert!(b.iterations.mean_ex.iter().all(|v| v.is_nan()));
+        assert!(b.iterations.mean_et.iter().all(|v| v.is_nan()));
     }
 
     #[test]
@@ -3025,7 +2890,6 @@ mod tests {
             vec!["none of its 2 events was relocated"]
         );
         assert_eq!(r.clusters.n_events, vec![2]);
-        assert!(r.clusters.lat[0].is_nan() && r.clusters.depth[0].is_nan());
         assert!(r.events.depth.iter().all(|d| d.is_nan()));
         // With a residual cutoff that removes all their data before they
         // move, the cutoffs are the reason.
@@ -3046,7 +2910,6 @@ mod tests {
         assert_eq!(r.events.status, vec![EventStatus::Relocated.code(); 2]);
         assert_eq!(r.clusters.status, vec![cluster_status::RELOCATED]);
         assert_eq!(r.clusters.message, vec![String::new()]);
-        assert!(r.clusters.lat[0].is_finite());
     }
 
     #[test]
@@ -3352,11 +3215,7 @@ mod tests {
         for solver in [Solver::Svd, Solver::Lsqr] {
             let cfg = config(solver, DataTypes::Both, vec![set(2, 5.0), it]);
             let go = |threads: usize| {
-                rayon::ThreadPoolBuilder::new()
-                    .num_threads(threads)
-                    .build()
-                    .unwrap()
-                    .install(|| run(&s, Some(&ct), Some(&cc), &cfg))
+                seis_testsupport::on_threads(threads, || run(&s, Some(&ct), Some(&cc), &cfg))
             };
             // Debug strings compare NaN entries as equal.
             let one = format!("{:?}", go(1));

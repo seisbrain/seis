@@ -15,7 +15,7 @@ import pandas as pd
 
 from seis.core._params import compiled_names, takes_settings
 from seis.core.stations import StationsLike
-from seis.source.isola.core import SETTINGS, _moment_tensors
+from seis.source.isola.core import SETTINGS, MomentTensors, _moment_tensors
 
 
 @compiled_names(freqmin="frequency_min", freqmax="frequency_max")
@@ -39,7 +39,7 @@ def moment_tensors(
     seed: int = 0,
     station_settings: pd.DataFrame | None = None,
     settings: Mapping | None = None,
-):
+) -> MomentTensors:
     """
     Compute centroid moment tensors as ISOLA does, errors included.
 
@@ -56,8 +56,11 @@ def moment_tensors(
 
     Returns
     -------
-    Catalog or EventTables
+    catalog : Catalog or EventTables
         The catalog with the new mechanisms, as there.
+    trials : pandas.DataFrame
+        The fit of each trial source, as there, but with a ``covariance`` too the
+        ``correlation`` is of the records as they are, and can be above 1.
     """
     return _moment_tensors(True, **locals())
 

@@ -1,5 +1,4 @@
-"""`seis.source.isola.io`: ISOLA's files, written and read back, and the
-layouts of the files ISOLA writes."""
+"""`seis.source.isola.io`: the layouts of ISOLA's files."""
 
 from __future__ import annotations
 
@@ -42,24 +41,11 @@ CORR = (
 
 
 def test_allstat(tmp_path):
-    table = pd.DataFrame(
-        {
-            "station": ["AAA", "BBB"],
-            "use": [True, False],
-            "weight_n": [1.0, 0.0],
-            "weight_e": [1.0, 0.5],
-            "weight_z": [2.0, 1.0],
-            "f1": [0.02, 0.03],
-            "f2": [0.03, 0.04],
-            "f3": [0.08, 0.09],
-            "f4": [0.1, 0.11],
-        }
-    )
     path = tmp_path / "allstat.dat"
-    io.write_allstat(table, path)
+    path.write_text("AAA 0 1 1 1 0.1 0.2 0.3 0.4\n")
     got = io.read_allstat(path)
-    pd.testing.assert_frame_equal(got, table)
-    assert tuple(got.columns) == io.ALLSTAT_COLUMNS
+    assert tuple(got.columns) == io.ALLSTAT_COLUMNS and not got["use"].any()
+    assert got.loc[0, ["f1", "f2", "f3", "f4"]].tolist() == [0.1, 0.2, 0.3, 0.4]
     path.write_text("AAA 1 1 1 1 0.1 0.2\n")
     with pytest.raises(ValueError, match="AAA"):
         io.read_allstat(path)
@@ -69,27 +55,12 @@ def test_allstat(tmp_path):
 
 
 def test_inpinv(tmp_path):
-    want = dict(
-        mode=2,
-        dt=0.3,
-        n_sources=5,
-        shift_first=-7,
-        shift_step=1,
-        shift_last=7,
-        n_subevents=1,
-        band=(0.03, 0.04, 0.05, 0.06),
-        data_variance=1.5e-11,
-    )
     path = tmp_path / "inpinv.dat"
-    io.write_inpinv(want, path)
-    assert io.read_inpinv(path) == want
-    assert io.MODES[want["mode"]] == "deviatoric"
-    assert len(path.read_text().splitlines()) == 16
-    with pytest.raises(ValueError, match="mode"):
-        io.write_inpinv(want | dict(mode="deviatoric"), path)
-    with pytest.raises(ValueError, match="needs band, data_variance"):
-        io.write_inpinv({k: want[k] for k in list(want)[:7]}, path)
-    lines = path.read_text().splitlines()
+    assert io.MODES[2] == "deviatoric"
+    text = REFERENCE_FILES["inpinv"].decode()
+    path.write_text(text.replace("0.02 0.02 0.08 0.08", "0.03 0.04 0.05 0.06"))
+    assert io.read_inpinv(path)["band"] == (0.03, 0.04, 0.05, 0.06)
+    lines = text.splitlines()
     lines[1] = "7"
     path.write_text("\n".join(lines))
     with pytest.raises(ValueError, match="unknown inversion mode 7"):
@@ -100,41 +71,22 @@ def test_inpinv(tmp_path):
 
 
 def test_raw(tmp_path):
-    data = np.random.default_rng(0).standard_normal((3, 50)) * 1e-6
     path = tmp_path / "AAAraw.dat"
-    io.write_raw(data, path, sampling_rate=4.0)
+    path.write_bytes(REFERENCE_FILES["raw"])
     got = io.read_raw(path)
     assert list(got.columns) == ["time", "n", "e", "z"]
-    np.testing.assert_allclose(got["time"], np.arange(50) * 0.25)
-    np.testing.assert_allclose(got[["n", "e", "z"]].to_numpy().T, data, rtol=1e-6)
-    with pytest.raises(ValueError, match="shape"):
-        io.write_raw(data[:2], path, sampling_rate=4.0)
-    with pytest.raises(ValueError, match=r"^sampling_rate: must be finite and posit"):
-        io.write_raw(data, path, sampling_rate=0.0)
+    assert got["time"].tolist() == [0.0, 0.25]
     path.write_text("0.0 1.0 2.0\n")
     with pytest.raises(ValueError, match="raw record"):
         io.read_raw(path)
 
 
 def test_crustal(tmp_path):
-    model = pd.DataFrame(
-        {
-            "depth": [0.0, 2000.0, 30000.0],
-            "vp": [5000.0, 6000.0, 8000.0],
-            "vs": [2900.0, 3500.0, 4600.0],
-            "density": [2500.0, 2800.0, 3300.0],
-            "qp": [300.0, 600.0, 1000.0],
-            "qs": [150.0, 300.0, 500.0],
-        }
-    )
     path = tmp_path / "crustal.dat"
-    io.write_crustal(model, path, title="test model")
-    pd.testing.assert_frame_equal(io.read_crustal(path), model)
-    assert path.read_text().startswith("test model\n")
-    lines = path.read_text().splitlines()
+    lines = REFERENCE_FILES["crustal"].decode().splitlines()
     lines[2] = "    9"
     path.write_text("\n".join(lines))
-    with pytest.raises(ValueError, match="announces 9 layers and has 4"):
+    with pytest.raises(ValueError, match="announces 9 layers and has 3"):
         io.read_crustal(path)
     path.write_text("x\n")
     with pytest.raises(ValueError, match="too short"):
@@ -223,9 +175,8 @@ REFERENCE_FILES = {
 
 
 def test_the_oracle_wrapper_writes_its_own_files(tmp_path):
-    """ISOLA's inputs in the reference wrapper, pinned byte for byte, so that
-    the oracle does not depend on this module's writers; read back they are
-    the inputs, as this module's files are."""
+    """ISOLA's inputs in the reference wrapper, pinned byte for byte; read
+    back they are the inputs."""
     from seis.test.reference.isola import core as ref
 
     weights, band = [[1.0, 0.5, 0.0], [1.0] * 3], ([0.02, 0.03], [0.08, 0.1])
@@ -287,8 +238,8 @@ def test_the_oracle_wrapper_writes_its_own_files(tmp_path):
 
 
 def test_the_oracle_wrapper_runs_on_its_own_files(monkeypatch):
-    """`invert` and `elementary_seismograms` of the reference wrapper never
-    call this module's writers."""
+    """`invert` and `elementary_seismograms` of the reference wrapper write
+    the files above."""
     from seis.test.reference.isola import core as ref
 
     class Ran(Exception):
@@ -298,8 +249,6 @@ def test_the_oracle_wrapper_runs_on_its_own_files(monkeypatch):
         raise Ran({p.name: p.read_bytes() for p in cwd.iterdir()})
 
     monkeypatch.setattr(ref, "run_program", run)
-    for name in [n for n in vars(io) if n.startswith("write_")]:
-        monkeypatch.delattr(io, name)
     data = np.zeros((2, 3, ref.MAX_SAMPLES))
     elementary = np.zeros((1, 2, 3, 6, ref.MAX_SAMPLES))
     kw = dict(dt=0.3, freqmin=[0.02, 0.03], freqmax=[0.08, 0.1])

@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import os
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -160,6 +160,13 @@ def _checked_settings(settings, traced: bool, ratios: bool, varied: bool) -> dic
     return settings
 
 
+class FocalMechanisms(NamedTuple):
+    """What `focal_mechanisms()` finds."""
+
+    #: The catalog with the new mechanisms.
+    catalog: Any
+
+
 def run(
     catalog,
     stations: StationsLike | None,
@@ -170,7 +177,7 @@ def run(
     settings: Mapping | None,
     legacy: bool = False,
     **options,
-):
+) -> FocalMechanisms:
     """`focal_mechanisms()`, with the errors of HASH v1.2 if ``legacy``."""
     check_given(options)
     traced = velocity_model is not None
@@ -230,8 +237,8 @@ def run(
     )
     ev, obs = inputs.events, inputs.observations
     if not len(ev):
-        return output_results(
-            catalog, inputs.tables, {}, PROGRAM, _NOTE, inputs.skipped
+        return FocalMechanisms(
+            output_results(catalog, inputs.tables, {}, PROGRAM, _NOTE, inputs.skipped)
         )
     tables: list[_hash.TakeoffTable] = []
     rays: dict[str, Any]
@@ -283,13 +290,11 @@ def run(
     _warn.warn_events(
         AdjustedWarning, "with depths moved to the end of the takeoff tables", moved
     )
-    ring, fixed = _ring_notes(out), _depth_notes(ev)
-    notes = [a + b for a, b in zip(ring, fixed, strict=True)]
-    rows = mechanism_rows(inputs, _solutions(out), notes)
+    rows = mechanism_rows(inputs, _solutions(out), _depth_notes(ev))
     results = {"focal_mechanisms": rows}
     failed = inputs.skipped | failed
     result = output_results(catalog, inputs.tables, results, PROGRAM, _NOTE, failed)
-    return add_rays(result, inputs, out) if traced else result
+    return FocalMechanisms(add_rays(result, inputs, out) if traced else result)
 
 
 #: How the comment of an event without a mechanism begins.
@@ -331,7 +336,7 @@ def focal_mechanisms(
     n_trials: int = 30,
     seed: int = 0,
     settings: Mapping | None = None,
-):
+) -> FocalMechanisms:
     """
     Find the focal mechanisms of located events from P polarities.
 
@@ -401,7 +406,7 @@ def focal_mechanisms(
 
     Returns
     -------
-    Catalog or EventTables
+    catalog : Catalog or EventTables
         The catalog, of the kind given, with the mechanisms: the planes, the P, T
         and N axes, the ``quality`` (A to D), ``probability`` and ``misfit``.
         HASH's first solution of an event, not always the likeliest, is its
@@ -420,8 +425,8 @@ def focal_mechanisms(
     from seis import examples
 
     ex = examples.load()  # one mechanism: strike 30, dip 60, rake 90
-    located = hypo.locate(ex.catalog, ex.inventory, ex.model)
-    mechanisms = hash.focal_mechanisms(located, ex.inventory, ex.model)
+    located = hypo.locate(ex.catalog, ex.inventory, ex.model).catalog
+    mechanisms = hash.focal_mechanisms(located, ex.inventory, ex.model).catalog
     ```
 
     More in the [HASH guide](../user-guide/hash.qmd).
@@ -441,26 +446,6 @@ def focal_mechanisms(
         n_trials=n_trials,
         seed=seed,
     )
-
-
-#: Rays that span less than this (degrees) are a narrow ring.
-NARROW_RING = 15.0
-
-
-def _ring_notes(out: dict) -> list[str]:
-    """For the comment of each event: that its rays (unperturbed) are a narrow
-    ring. A ray and its opposite see the same of a mechanism, so the angles are
-    those from the vertical, up or down."""
-    angles = pd.Series(90.0 - np.abs(out["used_takeoff"] - 90.0))
-    ends = angles.groupby(out["used_event"]).agg(["min", "max"])
-    notes = [""] * len(out["status"])
-    for event, low, high in ends.itertuples():
-        if high - low < NARROW_RING:
-            notes[event] = (
-                f"; the rays leave in a ring from {low:.0f} to {high:.0f} deg from "
-                "the vertical, which constrains the planes only where they cross it"
-            )
-    return notes
 
 
 def _depth_notes(events: pd.DataFrame) -> list[str]:

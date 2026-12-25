@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use ndarray::{Array2, ArrayView2};
+use ndarray::Array2;
 
 use crate::angles::AngleGrid;
 use crate::error::{NllError, Result, parse_err};
@@ -153,32 +153,6 @@ pub fn parse_scatter(bytes: &[u8]) -> Result<(f64, Array2<f64>)> {
     ))
 }
 
-/// Encode scatter samples `(n, 4)` as a scatter file (see
-/// [`parse_scatter`]).
-pub fn format_scatter(prob_max: f64, samples: ArrayView2<f64>) -> Result<Vec<u8>> {
-    if samples.ncols() != 4 {
-        return Err(NllError::InvalidParameter(
-            "scatter samples need 4 columns".into(),
-        ));
-    }
-    let n = i32::try_from(samples.nrows())
-        .map_err(|_| NllError::InvalidParameter("too many scatter samples".into()))?;
-    let mut out = Vec::with_capacity(16 + 16 * samples.nrows());
-    out.extend_from_slice(&n.to_le_bytes());
-    out.extend_from_slice(&(prob_max as f32).to_le_bytes());
-    out.extend_from_slice(&[0u8; 8]);
-    for v in samples.iter() {
-        out.extend_from_slice(&(*v as f32).to_le_bytes());
-    }
-    Ok(out)
-}
-
-/// Write a scatter file.
-pub fn write_scatter(path: &Path, prob_max: f64, samples: ArrayView2<f64>) -> Result<()> {
-    std::fs::write(path, format_scatter(prob_max, samples)?)?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,22 +241,19 @@ mod tests {
     }
 
     #[test]
-    fn scatter_round_trip() {
-        let dir = scratch_dir("nll-io");
+    fn scatter() {
         let s = Array2::from_shape_fn((5, 4), |(i, j)| (i * 4 + j) as f64 * 0.5);
-        let p = dir.join("x.scat");
-        write_scatter(&p, 0.25, s.view()).unwrap();
-        let (pm, back) = read_scatter(&p).unwrap();
+        let mut bytes = 5i32.to_le_bytes().to_vec();
+        bytes.extend(0.25f32.to_le_bytes());
+        bytes.extend([0; 8]);
+        bytes.extend(s.iter().flat_map(|v| (*v as f32).to_le_bytes()));
+        let (pm, back) = parse_scatter(&bytes).unwrap();
         assert_eq!(pm, 0.25);
         assert_eq!(back, s);
-        let bytes = std::fs::read(&p).unwrap();
-        assert_eq!(bytes.len(), 16 + 16 * 5);
         assert!(parse_scatter(&bytes[..20]).is_err());
         assert!(parse_scatter(&bytes[..10]).is_err());
         let mut neg = bytes.clone();
         neg[..4].copy_from_slice(&(-1i32).to_le_bytes());
         assert!(parse_scatter(&neg).is_err());
-        assert!(format_scatter(1.0, Array2::zeros((2, 3)).view()).is_err());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

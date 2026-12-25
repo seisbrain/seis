@@ -166,7 +166,7 @@ def stress_tensor(
     import seis.source.hash as hash
     import seis.source.satsi as satsi
 
-    mechanisms = hash.focal_mechanisms(catalog, inventory, model)
+    mechanisms = hash.focal_mechanisms(catalog, inventory, model).catalog
     stress = satsi.stress_tensor(mechanisms).stress
     ```
 

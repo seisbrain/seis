@@ -146,7 +146,7 @@ def run_both(dataset, dts, kw, keep=None, **cut):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         ref = reference(*args, differential_times=dts, **theirs)
-        new = relocate(*args, differential_times=mine, **kw)
+        new = relocate(*args, differential_times=mine, **kw).catalog
     return ref, new
 
 
@@ -326,7 +326,9 @@ def test_model_depths_are_below_sea_level(dataset, elevation, top):
     dts = noisy_dts(dataset, 0.0)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        new = relocate(dataset.catalog, inventory, model, differential_times=dts)
+        new = relocate(
+            dataset.catalog, inventory, model, differential_times=dts
+        ).catalog
         ref = reference(dataset.catalog, inventory, model, differential_times=dts)
         old = reference(dataset.catalog, inventory, former, differential_times=dts)
     assert assert_same(ref, new, LOOSE) >= 8
@@ -437,8 +439,8 @@ def test_table_settings_give_the_original_grid(tmp_path):
     # test's digit (a double-precision build stays within 0.7 m and 0.5 m).
     dts["dt"] = dts["dt"].round(5)
     dts["cc"] = np.random.default_rng(0).uniform(0.5, 1.0, len(dts)).round(4)
-    grid = dict(tt_dep0=0.0, tt_dep1=24000.0, tt_ddep=2000.0)
-    grid |= dict(tt_del0=0.0, tt_del1=150000.0, tt_ddel=3000.0)
+    grid = dict(tt_dep1=24000.0, tt_ddep=2000.0)
+    grid |= dict(tt_del1=150000.0, tt_ddel=3000.0)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         reference(
@@ -472,7 +474,7 @@ def test_table_settings_give_the_original_grid(tmp_path):
         np.testing.assert_allclose(rows[name], ref[name], atol=atol, rtol=0.0)
     lag = (rows["time"] - ref["time"]).dt.total_seconds()
     assert lag.abs().max() <= 0.002
-    automatic = locations(relocate(*args, differential_times=dts))
+    automatic = locations(relocate(*args, differential_times=dts).catalog)
     assert np.abs(automatic["depth"] - table["depth"]).max() > 2.0
 
 
@@ -485,12 +487,9 @@ SSPRINGS = dict(
     min_obs=0,
     n_bootstrap=0,
     settings=dict(
-        vpvs_factor=1.732,
         rayparam_min=0.0,
-        tt_dep0=0.0,
         tt_dep1=26000.0,
         tt_ddep=1000.0,
-        tt_del0=0.0,
         tt_del1=200000.0,
         tt_ddel=2000.0,
         delmax=80000.0,
@@ -523,13 +522,8 @@ def test_example_from_files(tmp_path):
         **SSPRINGS,
     )
     original = io.read_catalog(EXAMPLE / "OUT/out.growclust_cat")
-    clusters = io.read_clusters(EXAMPLE / "OUT/out.growclust_clust")
-    assert len(clusters) == len(original) == len(out.events) == 1616
+    assert len(original) == len(out.events) == 1616
     assert (original["relocated"].sum(), original["cluster_size"].max()) == (734, 717)
-    by_id = original.set_index("event_id").loc[clusters["event_id"]]
-    np.testing.assert_array_equal(by_id["cluster"], clusters["cluster"])
-    np.testing.assert_array_equal(by_id["cluster_size"], clusters["cluster_size"])
-    np.testing.assert_array_equal(by_id["depth"], clusters["depth"])
     for name in ("cluster", "cluster_size", "n_pairs", "n_dt_p", "n_dt_s"):
         np.testing.assert_array_equal(results["events"][name], original[name])
     table = locations(out)

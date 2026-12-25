@@ -7,7 +7,7 @@ mod common;
 
 use common::*;
 use seis_growclust::io::*;
-use seis_growclust::{Config, DEGKM, Datum, Norm, SampleType, TdifFormat, relocate};
+use seis_growclust::{Config, DEGKM, Norm, SampleType, TdifFormat, relocate};
 
 /// Per-cluster centroid-relative coordinates (km): (x, y, z).
 fn relative(lat: &[f64], lon: &[f64], dep: &[f64], members: &[usize]) -> Vec<[f64; 3]> {
@@ -137,7 +137,6 @@ fn cases() -> Vec<Case> {
             edit: |c| {
                 c.evlist_fmt = 2;
                 c.stlist_fmt = 2;
-                c.config.datum = Datum::MeanStationElevation;
                 c.config.norm = Norm::L2;
                 c.config.nit = 10;
                 c.config.boxwid = 2.0;
@@ -205,7 +204,6 @@ fn cases() -> Vec<Case> {
                 c.config.distmax2 = DISTMAX2;
                 c.config.nbranch_min = 2;
                 c.stlist_fmt = 2;
-                c.config.datum = Datum::MeanStationElevation;
             },
             namelist: true,
             cuts: &[
@@ -315,7 +313,6 @@ fn bootstrap_matches_double_precision_original() {
             c.config.nboot = 12;
             c.config.samp_type = samp;
             c.stlist_fmt = 2;
-            c.config.datum = Datum::MeanStationElevation;
         });
         std::fs::write(d.path().join("params.nml"), format_namelist(&ctl.config)).unwrap();
         run_fortran(&bin, d.path(), "gc.inp", Some("params.nml"));

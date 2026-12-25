@@ -14,11 +14,8 @@ from seis._seis import common
 from seis._seis import satsi as _satsi
 from shared import Draws
 
+from seis.benchmark._programs import satsi as benchmark
 from seis.core import EventTables
-
-#: The environment variable naming the Python that has pySATSI, which needs
-#: numpy below 2.
-PYSATSI_VARIABLE = "SEIS_PYSATSI_PYTHON"
 
 
 class SatsiDraws(Draws):
@@ -184,7 +181,6 @@ def chain(n) -> list:
 _PYSATSI = """
 import contextlib
 import functools
-import importlib.metadata
 import io
 import json
 import sys
@@ -195,8 +191,6 @@ import pySATSI  # puts its folder on the path
 from functions import bootmech, fun, stress
 from functions.default_params import p_dict as defaults
 from scipy import sparse
-
-assert importlib.metadata.version("pysatsi") == "0.2.6"
 
 #: Decimals of pySATSI's results, which it rounds to 1 (angles) and 6.
 PRECISION = 13
@@ -282,6 +276,8 @@ def pysatsi(jobs) -> list[dict]:
     damped field ``cell`` and ``pairs``. Returns, per job, the arrays that
     `_PYSATSI` lists.
     """
+    if why := benchmark.missing():
+        raise RuntimeError(why)
     with tempfile.TemporaryDirectory(prefix="seis-pysatsi-") as tmp:
         root = Path(tmp)
         for k, job in enumerate(jobs):
@@ -289,7 +285,7 @@ def pysatsi(jobs) -> list[dict]:
             planes = {key: job[key] for key in names if key in job}
             parameters = {k: v for k, v in job.items() if k not in planes}
             np.savez(root / f"in{k}.npz", **planes, parameters=json.dumps(parameters))
-        python = os.environ[PYSATSI_VARIABLE]
+        python = os.environ[benchmark.VARIABLE]
         command = [python, "-c", _PYSATSI, str(root), str(len(jobs))]
         run = subprocess.run(command, capture_output=True, text=True)
         if run.returncode:

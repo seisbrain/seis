@@ -750,6 +750,7 @@ impl TravelTimeTables {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+    use seis_testsupport::on_threads;
 
     fn model(depth: &[f64], vp: &[f64]) -> FineModel {
         let vs = vec![0.0; depth.len()];
@@ -922,13 +923,9 @@ mod tests {
         let want = build(COLUMN_BUFFER);
         let ndel = want.n_del();
         for threads in [1, 4] {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build()
-                .unwrap();
             for buffer in [0, ndel, 3 * ndel, COLUMN_BUFFER] {
                 assert_eq!(
-                    pool.install(|| build(buffer)),
+                    on_threads(threads, || build(buffer)),
                     want,
                     "{threads} threads, buffer {buffer}"
                 );

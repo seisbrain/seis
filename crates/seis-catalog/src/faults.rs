@@ -423,6 +423,7 @@ mod tests {
     use super::*;
     use crate::planes::tests::{Catalog, angle};
     use seis_core::geom::sdr_to_vectors;
+    use seis_testsupport::on_threads;
 
     /// Strike, dip and centre (m to the north, to the east and down) of
     /// three faults.
@@ -580,11 +581,7 @@ mod tests {
             fault_planes(&catalog.events(), params).unwrap()
         };
         let planes = run(&at, &params());
-        let one = rayon::ThreadPoolBuilder::new()
-            .num_threads(1)
-            .build()
-            .unwrap();
-        let alone = one.install(|| run(&at, &params()));
+        let alone = on_threads(1, || run(&at, &params()));
         assert_eq!(format!("{alone:?}"), format!("{planes:?}")); // (NaN is NaN)
         let other = run(
             &at,

@@ -13,4 +13,5 @@ seis-xml = { path = "../seis-xml" }
 rayon.workspace = true
 
 [dev-dependencies]
+seis-testsupport = { path = "../seis-testsupport" }
 proptest.workspace = true

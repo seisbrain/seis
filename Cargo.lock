@@ -1439,6 +1439,7 @@ dependencies = [
  "rayon",
  "seis-check",
  "seis-core",
+ "seis-testsupport",
 ]
 
 [[package]]
@@ -1459,6 +1460,7 @@ dependencies = [
  "ndarray",
  "proptest",
  "rayon",
+ "seis-testsupport",
  "thiserror",
 ]
 
@@ -1585,6 +1587,7 @@ dependencies = [
  "rayon",
  "seis-check",
  "seis-core",
+ "seis-testsupport",
  "seis-waveform",
  "thiserror",
 ]
@@ -1600,6 +1603,7 @@ dependencies = [
  "rayon",
  "realfft",
  "seis-pick",
+ "seis-testsupport",
  "seis-waveform",
  "thiserror",
  "tract-onnx",
@@ -1719,6 +1723,7 @@ dependencies = [
  "proptest",
  "rayon",
  "seis-core",
+ "seis-testsupport",
  "seis-xml",
 ]
 
@@ -1745,6 +1750,7 @@ dependencies = [
  "realfft",
  "rustfft",
  "seis-check",
+ "seis-testsupport",
  "seis-waveform",
  "thiserror",
 ]
@@ -1773,6 +1779,7 @@ dependencies = [
  "proptest",
  "rayon",
  "seis-check",
+ "seis-testsupport",
 ]
 
 [[package]]
@@ -1833,6 +1840,7 @@ dependencies = [
  "proptest",
  "rayon",
  "seis-core",
+ "seis-testsupport",
  "thiserror",
 ]
 
@@ -1854,6 +1862,7 @@ dependencies = [
  "rayon",
  "seis-check",
  "seis-core",
+ "seis-testsupport",
 ]
 
 [[package]]
@@ -1879,6 +1888,7 @@ dependencies = [
  "rayon",
  "realfft",
  "seis-slopes",
+ "seis-testsupport",
  "thiserror",
 ]
 

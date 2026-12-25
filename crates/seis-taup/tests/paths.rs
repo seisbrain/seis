@@ -7,6 +7,7 @@ use seis_taup::{
     Arrival, Model, PATH_RAY_PARAM_TOL, PathPoint, Paths, Query, SplitDepths, TaupError, builtin,
     pierce_points_by, ray_paths_by,
 };
+use seis_testsupport::on_threads;
 
 fn names(list: &[&str]) -> Vec<String> {
     list.iter().map(|s| s.to_string()).collect()
@@ -370,11 +371,7 @@ fn results_do_not_depend_on_the_thread_count() {
         distance: k as f64 * 4.4,
     };
     let run = |threads| {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .unwrap();
-        pool.install(|| {
+        on_threads(threads, || {
             (
                 ray_paths_by(&m, n, q, &names(&["ttbasic"]), usize::MAX).unwrap(),
                 pierce_points_by(&m, n, q, &names(&["ttbasic"]), &[500.0], usize::MAX).unwrap(),

@@ -18,5 +18,6 @@ thiserror.workspace = true
 tract-onnx = { version = "0.23.11", default-features = false }
 
 [dev-dependencies]
+seis-testsupport = { path = "../seis-testsupport" }
 proptest.workspace = true
 seis-pick = { path = "../seis-pick" }

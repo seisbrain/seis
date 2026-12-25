@@ -21,6 +21,7 @@ use seis_ml::pieces::Picker;
 use seis_ml::spec::{AnnotateParams, Bandpass, ModelSpec, Norm, NormAxes, Stacking};
 use seis_ml::stream::{Trace, TraceId};
 use seis_ml::{Network, Result};
+use seis_testsupport::on_threads;
 
 /// The stand-in network of the fixtures.
 struct Fake {
@@ -409,11 +410,7 @@ fn pieces_match_too() {
 fn any_number_of_threads_gives_the_same() {
     let cases = parse();
     let run = |threads: usize| -> Vec<String> {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .unwrap();
-        pool.install(|| {
+        on_threads(threads, || {
             cases
                 .iter()
                 .map(|c| {

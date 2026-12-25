@@ -3,6 +3,7 @@
 use approx::assert_abs_diff_eq;
 use ndarray::{Array1, Array2, Array3, Array5, ArrayView5, s};
 use seis_isola::{Arrays, Elementary, Inputs, IsolaError, Kind, Mode, Motion, Params, Result, run};
+use seis_testsupport::on_threads;
 
 const NS: usize = 4;
 const N: usize = 256;
@@ -229,11 +230,9 @@ fn chunks_and_threads_change_nothing() {
     let whole = run(&setup.inputs(), &mut Arrays(g.view()), &p).unwrap();
     let chunked = run(&setup.inputs(), &mut Chunked(g.clone()), &p).unwrap();
     assert_eq!(text(&whole), text(&chunked));
-    let one = rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .unwrap();
-    let single = one.install(|| run(&setup.inputs(), &mut Arrays(g.view()), &p).unwrap());
+    let single = on_threads(1, || {
+        run(&setup.inputs(), &mut Arrays(g.view()), &p).unwrap()
+    });
     assert_eq!(text(&whole), text(&single));
     // other seeds, other draws
     let other = run(

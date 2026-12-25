@@ -526,6 +526,7 @@ mod tests {
     use approx::assert_relative_eq;
     use ndarray::{Array1, Array2, array};
     use proptest::prelude::*;
+    use seis_testsupport::on_threads;
 
     struct Case {
         traces: Vec<Vec<f64>>,
@@ -837,13 +838,7 @@ mod tests {
             tt: None,
         };
         let p = params();
-        let run = |threads| {
-            rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build()
-                .unwrap()
-                .install(|| case.run(&p).unwrap())
-        };
+        let run = |threads| on_threads(threads, || case.run(&p).unwrap());
         let one = run(1);
         assert!(one.status.iter().filter(|&&s| s == 0).count() > n / 2);
         for threads in [2, 4, 8] {

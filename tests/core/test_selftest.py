@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 import sys
 from importlib import metadata
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -190,7 +191,7 @@ def test_a_relocation_that_does_not_move_fails():
 
     def unmoved(tables, *args, **kwargs):
         origins = tables.origins.assign(method_id="smi:local/seis/method/hypodd")
-        return tables.replace(origins=origins)
+        return SimpleNamespace(catalog=tables.replace(origins=origins))
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(hdd, "relocate", unmoved)

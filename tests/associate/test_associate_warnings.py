@@ -34,7 +34,7 @@ def run(program, *args, **options):
     """The events and the messages of the warnings by category."""
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        out = program(*args, **options)
+        out = program(*args, **options).catalog
     return out, {w.category: str(w.message) for w in caught}
 
 

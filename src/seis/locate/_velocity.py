@@ -163,7 +163,9 @@ def invert_velocity_model(
     found = locate.invert_velocity_model(
         ex.catalog, ex.inventory, ex.model, vp_uncertainty=300.0
     )
-    again = nll.locate(ex.catalog, ex.inventory, found.model, delays=found.delays)
+    again = nll.locate(
+        ex.catalog, ex.inventory, found.model, delays=found.delays
+    ).catalog
     ```
     """
     options = {

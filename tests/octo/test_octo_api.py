@@ -254,7 +254,7 @@ class TestSearchArea:
                     )
                 )
         picks, channels, project = geographic(pd.concat(rows), stations)
-        out = octo.associate(picks, channels, V)
+        out = octo.associate(picks, channels, V).catalog
         assert len(out.events) == 3 and (out.origins["used_phase_count"] == 48).all()
         fx, fy = project.to_xy(out.origins["latitude"], out.origins["longitude"])
         if shape == "line":  # (the picks tell only the distance from it)
@@ -268,7 +268,7 @@ class TestSearchArea:
         far = channel_table(ds.inventory)
         west = far["longitude"] < far["longitude"].median()
         near = picks[picks["station"].isin(far["station"][west])]
-        found = octo.associate(near, ds.inventory, V, margin=60_000.0)
+        found = octo.associate(near, ds.inventory, V, margin=60_000.0).catalog
         assert len(found.events) == 1
         truth, o = ds.truth.iloc[0], found.origins.iloc[0]
         away = gps2dist_azimuth(
@@ -300,7 +300,7 @@ class TestAssociate:
         """With the defaults, from P picks alone too."""
         picks = _unassociated(dataset)
         picks = picks[picks["phase_hint"].isin(list(phases))]
-        out = octo.associate(picks, dataset.inventory, dataset.model)
+        out = octo.associate(picks, dataset.inventory, dataset.model).catalog
         assert isinstance(out, T.EventTables)
         cat = T.to_catalog(out)
         assert len(cat) == len(dataset.truth)
@@ -330,10 +330,12 @@ class TestAssociate:
         import seis.locate.hypoinverse as hypo
         import seis.locate.nonlinloc as nll
 
-        out = octo.associate(_unassociated(dataset), dataset.inventory, dataset.model)
+        out = octo.associate(
+            _unassociated(dataset), dataset.inventory, dataset.model
+        ).catalog
         for program in (hypo, nll):
             located = T.to_catalog(
-                program.locate(out, dataset.inventory, dataset.model)
+                program.locate(out, dataset.inventory, dataset.model).catalog
             )
             assert len(located) == len(dataset.truth)
             for event in located:
@@ -349,9 +351,9 @@ class TestAssociate:
         """A table, a file of it and a pair of velocities."""
         picks = _unassociated(dataset, 0)
         HALF_SPACE.to_csv(tmp_path / "model.csv", index=False)
-        table = octo.associate(picks, dataset.inventory, HALF_SPACE)
-        file = octo.associate(picks, dataset.inventory, tmp_path / "model.csv")
-        pair = octo.associate(picks, dataset.inventory, V)
+        table = octo.associate(picks, dataset.inventory, HALF_SPACE).catalog
+        file = octo.associate(picks, dataset.inventory, tmp_path / "model.csv").catalog
+        pair = octo.associate(picks, dataset.inventory, V).catalog
         assert len(table.events) == len(pair.events) == len(dataset.truth)
         pd.testing.assert_frame_equal(file.origins[ORIGIN], table.origins[ORIGIN])
 
@@ -367,17 +369,17 @@ class TestAssociate:
             ({"settings": {"time_before": 30.0, "tolerance": 1.5}}, n),
             ({"settings": {"min_interevent_time": 1e5}}, 1),
         ):
-            assert len(octo.associate(picks, inv, V, **options).events) == found
+            assert len(octo.associate(picks, inv, V, **options).catalog.events) == found
         # (0.02 s of noise, and origins on nodes of 1500 m: 0.1 s)
-        strict = octo.associate(picks, inv, V, max_residual=0.1)
+        strict = octo.associate(picks, inv, V, max_residual=0.1).catalog
         assert 0 < len(strict.picks) < 32 * n
 
     def test_a_pick_table_of_four_columns(self, dataset):
         """``location``, ``channel`` and ids are optional, times may be ObsPy's."""
         picks = _unassociated(dataset, 0)
         few = picks[["network", "station", "phase_hint", "time"]]
-        want = octo.associate(picks, dataset.inventory, V)
-        got = octo.associate(few, dataset.inventory, V)
+        want = octo.associate(picks, dataset.inventory, V).catalog
+        got = octo.associate(few, dataset.inventory, V).catalog
         pd.testing.assert_frame_equal(got.origins[ORIGIN[1:]], want.origins[ORIGIN[1:]])
         assert (got.picks["resource_id"] != "").all()
         with pytest.raises(ValueError, match="picks: there is no column phase_hint"):
@@ -390,7 +392,7 @@ class TestAssociate:
         picks.loc[2, "time"] = pd.NaT
         with warnings.catch_warnings(record=True) as w:
             warnings.simplefilter("always")
-            out = octo.associate(picks, dataset.inventory, V)
+            out = octo.associate(picks, dataset.inventory, V).catalog
         kinds = [x.category for x in w]
         assert sorted(k.__name__ for k in kinds) == [
             MissingStationWarning.__name__,
@@ -401,7 +403,7 @@ class TestAssociate:
 
     def test_nothing_to_associate(self, dataset):
         picks = _unassociated(dataset, 0).iloc[:0]
-        out = octo.associate(picks, dataset.inventory, V)
+        out = octo.associate(picks, dataset.inventory, V).catalog
         assert isinstance(out, T.EventTables) and len(out.events) == 0
 
     def test_models_it_cannot_use(self):
@@ -457,8 +459,8 @@ class TestAssociate:
     def test_legacy(self, dataset):
         """PyOcto's errors don't touch these picks."""
         picks = _unassociated(dataset)
-        want = octo.associate(picks, dataset.inventory, V)
-        got = octo.legacy.associate(picks, dataset.inventory, V)
+        want = octo.associate(picks, dataset.inventory, V).catalog
+        got = octo.legacy.associate(picks, dataset.inventory, V).catalog
         pd.testing.assert_frame_equal(got.origins[ORIGIN], want.origins[ORIGIN])
         columns = ["event_id", "pick_id", "time_residual"]
         pd.testing.assert_frame_equal(got.arrivals[columns], want.arrivals[columns])
@@ -468,7 +470,7 @@ class TestAssociate:
         picks' own ids."""
         ex = load()
         picks = T.to_tables(ex.catalog).picks.drop(columns="event_id")
-        out = octo.associate(picks, ex.inventory, ex.model)
+        out = octo.associate(picks, ex.inventory, ex.model).catalog
         first = out.events["event_id"]
         assert len(first) == 12
         assert first.str.fullmatch(r"smi:local/seis/octo/event/[0-9a-f]{16}").all()
@@ -477,14 +479,18 @@ class TestAssociate:
         digests = [int(x).to_bytes(8, "little", signed=True).hex() for x in streams]
         assert [e.rsplit("/", 1)[1] for e in first] == digests
         renamed = picks.assign(resource_id=[f"smi:x/{i}" for i in range(len(picks))])
-        again = octo.associate(renamed, ex.inventory, ex.model).events["event_id"]
+        again = octo.associate(renamed, ex.inventory, ex.model).catalog.events[
+            "event_id"
+        ]
         assert again.tolist() == first.tolist()
         # Moving one pick by 1 ms renames its event only.
         pick_id = out.picks["resource_id"].iloc[0]
         row = picks.index[picks["resource_id"] == pick_id][0]
         moved = picks.copy()
         moved.loc[row, "time"] += np.timedelta64(1, "ms")
-        shifted = octo.associate(moved, ex.inventory, ex.model).events["event_id"]
+        shifted = octo.associate(moved, ex.inventory, ex.model).catalog.events[
+            "event_id"
+        ]
         changed = set(shifted) ^ set(first)
         assert out.picks["event_id"].iloc[0] in changed and len(changed) == 2
 
@@ -543,7 +549,7 @@ class TestAboveSeaLevel:
     def test_a_model_from_the_stations_height(self, mountain):
         picks, channels, truth = mountain
         model = layered_model([-2000.0], [VP_M], [VS_M])
-        out = octo.associate(picks, channels, model, depth_min=-2000.0, **ABOVE)
+        out = octo.associate(picks, channels, model, depth_min=-2000.0, **ABOVE).catalog
         rows = match(seconds(out.origins), truth)
         assert np.all(rows >= 0) and len(out.origins) == len(truth)
         depth = out.origins["depth"].to_numpy()[rows]
@@ -554,8 +560,8 @@ class TestAboveSeaLevel:
             search = ABOVE | {"depth_min": top}
             want = octo.associate(
                 picks, channels, layered_model([top], [VP_M], [VS_M]), **search
-            )
-            got = octo.associate(picks, channels, HALF_SPACE, **search)
+            ).catalog
+            got = octo.associate(picks, channels, HALF_SPACE, **search).catalog
             pd.testing.assert_frame_equal(got.origins[ORIGIN], want.origins[ORIGIN])
 
     def test_a_mountain(self):
@@ -568,7 +574,9 @@ class TestAboveSeaLevel:
         model = layered_model([-2500.0, 1000.0], [VP_M, 6500.0], [VS_M, 3800.0])
         settings = {"min_node_size_location": 500.0, "delta": 500.0}
         search = SMALL | {"depth_min": -2500.0, "depth_max": 10e3}
-        out = octo.associate(picks, channels, model, **search, settings=settings)
+        out = octo.associate(
+            picks, channels, model, **search, settings=settings
+        ).catalog
         got = seconds(out.origins)
         want = [102.664199, 169.133089, 230.574904, 294.141305, 349.988088, 401.992239]
         np.testing.assert_allclose(got["time"], want, atol=2e-6)
@@ -597,7 +605,9 @@ class TestAboveSeaLevel:
         settings = {"delta": 100.0, "min_node_size": 1000.0}
         settings["min_node_size_location"] = 100.0
         search = {"depth_max": 5000.0, "margin": 2000.0}
-        out = octo.associate(picks, channels, HALF_SPACE, **search, settings=settings)
+        out = octo.associate(
+            picks, channels, HALF_SPACE, **search, settings=settings
+        ).catalog
         assert (out.origins["associated_phase_count"] == 24).all()
         want = ds.truth.sort_values("time")["depth"]
         np.testing.assert_allclose(out.origins["depth"], want, atol=100.0)
@@ -610,7 +620,9 @@ class TestAboveSeaLevel:
         )
         picks, channels = _sensors_down(ds, np.full(20, 60.0), noise=0.01)
         settings = {"min_node_size_location": 100.0}
-        got = octo.associate(picks, channels, HALF_SPACE, settings=settings).origins
+        got = octo.associate(
+            picks, channels, HALF_SPACE, settings=settings
+        ).catalog.origins
         want = ds.truth.sort_values("time")
         off = got["depth"].to_numpy() - want["depth"].to_numpy()
         late = got["time"].to_numpy() - want["time"].to_numpy()
@@ -627,7 +639,9 @@ class TestAboveSeaLevel:
         model = layered_model([-2500.0], [VP_M], [VS_M])
         search = SMALL | {"depth_min": -2200.0, "depth_max": 20e3, "margin": 15e3}
         settings = {"min_node_size_location": 200.0}
-        out = octo.associate(picks, channels, model, **search, settings=settings)
+        out = octo.associate(
+            picks, channels, model, **search, settings=settings
+        ).catalog
         off = np.abs(out.origins["depth"].to_numpy() - made[1]["z"] * 1000.0)
         assert np.median(off) < 300.0
 
@@ -639,7 +653,7 @@ class TestAboveSeaLevel:
         first = channels["station"] == channels["station"].iloc[0]
         for below in (0.0, 1.0):
             channels.loc[first, "elevation"] = -top - below
-            out = octo.associate(picks, channels, HALF_SPACE, depth_min=top)
+            out = octo.associate(picks, channels, HALF_SPACE, depth_min=top).catalog
             assert len(out.events) == len(dataset.truth)
         assert [m.kind for m in used] == ["table", "station_tables"]
 
@@ -679,5 +693,5 @@ class TestAboveSeaLevel:
         picks = _unassociated(dataset, 0)
         table = channel_table(dataset.inventory).assign(elevation=np.nan)
         with pytest.warns(AdjustedWarning, match="16 station"):
-            out = octo.associate(picks, table, V)
+            out = octo.associate(picks, table, V).catalog
         assert len(out.events) == len(dataset.truth)

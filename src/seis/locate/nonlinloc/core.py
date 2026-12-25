@@ -64,7 +64,7 @@ from seis.core.velocity import (
 from seis.io._source import open_source
 from seis.io._table import read_layers
 from seis.locate import _delays
-from seis.locate._failed import output_results, warn_not_located
+from seis.locate._failed import Location, output_results, warn_not_located
 from seis.locate._spacing import WIDEST, default_spacing
 from seis.locate.nonlinloc import _catalog
 from seis.warnings import (
@@ -695,7 +695,7 @@ def locate(
     model_uncertainty: Sequence[float] = (0.02, 0.05, 2.0),
     min_picks: int = 4,
     settings: Mapping | None = None,
-):
+) -> Location:
     """
     Locate the events of a catalog with their probability in space.
 
@@ -790,7 +790,7 @@ def locate(
 
     Returns
     -------
-    Catalog, Event or EventTables
+    catalog : Catalog, Event or EventTables
         The catalog, of the kind given. Each located event has a new preferred
         origin (depth in m below sea level) at its most probable place, with
         its uncertainties and confidence ellipsoid, and arrivals with the
@@ -807,7 +807,7 @@ def locate(
     from seis import examples
 
     ex = examples.load()
-    located = nll.locate(ex.catalog, ex.inventory, ex.model)
+    located = nll.locate(ex.catalog, ex.inventory, ex.model).catalog
     depth = located.origins.query("preferred")["depth"].iloc[0]
     print(f"depth {depth:.0f} m (true {ex.truth.depth[0]:.0f} m)")  # 8409 (8387)
     ```
@@ -966,11 +966,15 @@ class _Located:
     at_top: np.ndarray
 
 
-def _locate_catalog(legacy: bool, catalog, stations: StationsLike, *args, **options):
+def _locate_catalog(
+    legacy: bool, catalog, stations: StationsLike, *args, **options
+) -> Location:
     """`locate()`, or with ``legacy`` that of `seis.locate.nonlinloc.legacy`."""
     tables, failed, r = _locate(legacy, catalog, stations, *args, **options)
     rows = {} if r is None else _catalog.result_rows(**vars(r))
-    return output_results(catalog, tables, rows, _catalog.PROGRAM, "NonLinLoc", failed)
+    return Location(
+        output_results(catalog, tables, rows, _catalog.PROGRAM, "NonLinLoc", failed)
+    )
 
 
 def _model(velocity_model, vp_vs_ratio) -> pd.DataFrame | Spool:

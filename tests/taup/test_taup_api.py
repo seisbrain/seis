@@ -578,7 +578,7 @@ def test_grids_locate_with_nonlinloc(synthetic):
     )
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        out = nll.locate(synthetic.catalog, synthetic.inventory, grids=grids)
+        out = nll.locate(synthetic.catalog, synthetic.inventory, grids=grids).catalog
     loc = core.select.reference_origins(core.to_tables(out))
     start = core.select.reference_origins(core.to_tables(synthetic.catalog))
     # every event got a new preferred origin, close to the truth (the

@@ -138,7 +138,7 @@ windows = seis.Spool([
 ])
 picks = pick.refine(records, pick.ar_aic(windows))
 picks = picks.drop_duplicates(["network", "station", "phase_hint", "time"])
-events = octo.associate(picks, stations, model)
+events = octo.associate(picks, stations, model).catalog
 ```
 
 Only the search for the P arrivals uses the filtered records. `ar_aic` filters for itself, and `refine` and [`polarity`](#polarities) need the raw ones. `seis.spool("records")` keeps an [index](patch.qmd#open-a-directory) of the files in the folder.
@@ -294,7 +294,7 @@ cat = ex.catalog.replace(picks=picks.assign(polarity=""))  # without the polarit
 import seis.source.hash as hash
 import seis.locate.hypoinverse as hypo
 
-located = hypo.locate(cat, ex.inventory, ex.model)
+located = hypo.locate(cat, ex.inventory, ex.model).catalog
 with_polarities = pick.polarity(waveforms, located)  # of the P picks
 mechanisms = hash.focal_mechanisms(with_polarities, ex.inventory, ex.model)
 fm = mechanisms.focal_mechanisms

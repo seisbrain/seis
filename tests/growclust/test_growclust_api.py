@@ -79,7 +79,7 @@ def test_recovers_true_relative_locations(dataset, dts):
         dataset.model,
         differential_times=dts,
         **SHIFTS,
-    )
+    ).catalog
     truth = dataset.truth
     true = offsets(truth.latitude, truth.longitude, truth.depth)
     before = np.linalg.norm(offsets(*origins(dataset.catalog)) - true, axis=1)
@@ -246,10 +246,10 @@ def test_the_table_needs_only_what_growclust_reads(dataset, dts):
     """One written by hand, and also joined to seis's own, where pandas fills
     the columns that it has not."""
     args = (dataset.catalog, dataset.inventory, dataset.model)
-    base = relocate(*args, differential_times=dts, **SHIFTS)
+    base = relocate(*args, differential_times=dts, **SHIFTS).catalog
     few = dts[["event_id_1", "event_id_2", "network", "station", "phase", "dt", "cc"]]
     for given in (few, pd.concat([dts[:9], few[9:]])):
-        out = relocate(*args, differential_times=given, **SHIFTS)
+        out = relocate(*args, differential_times=given, **SHIFTS).catalog
         np.testing.assert_array_equal(origins(out), origins(base))
 
 
@@ -264,7 +264,7 @@ def test_a_pair_goes_in_either_order_and_in_both(dataset, dts):
         turned = dts.copy()
         turned.loc[rows, ids] = dts.loc[rows, ids[::-1]].to_numpy()
         turned.loc[rows, signed] *= -1.0
-        return origins(relocate(*args, differential_times=turned, **SHIFTS))
+        return origins(relocate(*args, differential_times=turned, **SHIFTS).catalog)
 
     base = found(np.zeros(len(dts), dtype=bool))
     for rows in (dts["event_id_1"] == dts["event_id_1"][0], dts["phase"] == "S"):
@@ -281,7 +281,7 @@ def test_too_strict_cut_leaves_events_and_says_so(dataset, dts):
             dataset.model,
             differential_times=noisy,
             max_rms=0.001,
-        )
+        ).catalog
     assert len(record) == 1
     assert all(len(e.origins) == 1 for e in cat)
 
@@ -339,7 +339,9 @@ def test_a_swarm_on_the_date_line(dataset, dts):
             table.assign(longitude=wrap_longitude(table["longitude"] + turn))
             for table in (tables.origins, stations)
         )
-        out = relocate(tables.replace(origins=there), sites, dataset.model, **kw)
+        out = relocate(
+            tables.replace(origins=there), sites, dataset.model, **kw
+        ).catalog
         return out.origins.query("cluster_size > 1")
 
     base = relocated(0.0)
@@ -425,7 +427,7 @@ def test_events_relocated_above_the_model_top_warn(dataset, dts):
     with pytest.warns(SearchEdgeWarning) as caught:
         out = relocate(
             cat, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
-        )
+        ).catalog
     above = [w for w in caught if "relocated above the top" in str(w.message)]
     assert len(above) == 1
     message = str(above[0].message)
@@ -461,7 +463,7 @@ def test_events_below_some_grid_tops_are_not_above_the_model(dataset, dts):
             dataset.inventory,
             differential_times=dts[dts["phase"] == "P"],
             grids=deep,
-        )
+        ).catalog
     assert sum(len(e.origins) == 2 for e in cat) > 5
 
 
@@ -474,7 +476,7 @@ def test_empty_catalog(dataset, dts):
                 dataset.inventory,
                 dataset.model,
                 differential_times=dts.iloc[:0],
-            )
+            ).catalog
         )
         == 0
     )
@@ -483,7 +485,7 @@ def test_empty_catalog(dataset, dts):
             len(
                 relocate(
                     Catalog(), dataset.inventory, dataset.model, differential_times=dts
-                )
+                ).catalog
             )
             == 0
         )
@@ -524,13 +526,13 @@ def test_input_kinds_and_unchanged_input(dataset, dts):
 
     # Tables give tables, with the same origins.
     tables = to_tables(
-        relocate(dataset.catalog, *args, differential_times=dts, **SHIFTS)
+        relocate(dataset.catalog, *args, differential_times=dts, **SHIFTS).catalog
     )
     new = tables.origins[tables.origins["method_id"].str.endswith("growclust")]
     assert len(new) == 12 and new["preferred"].all()
     from_tables = relocate(
         to_tables(dataset.catalog), *args, differential_times=dts, **SHIFTS
-    )
+    ).catalog
     assert isinstance(from_tables, EventTables)
     o = from_tables.origins
     o = o[o["method_id"].str.endswith("growclust")]
@@ -551,7 +553,7 @@ def test_input_kinds_and_unchanged_input(dataset, dts):
         return lists, own, [str(e.preferred_origin_id) for e in c]
 
     before = snapshot(cat)
-    out = relocate(cat, *args, differential_times=dts, **SHIFTS)
+    out = relocate(cat, *args, differential_times=dts, **SHIFTS).catalog
     assert isinstance(out, Catalog)
     assert snapshot(cat) == before and cat == deep
     assert all(a is not b for a, b in zip(out, cat, strict=True))
@@ -687,7 +689,7 @@ def test_stations_without_an_elevation_are_at_sea_level(dataset, dts):
             dataset.model,
             differential_times=dts,
             **SHIFTS,
-        )
+        ).catalog
         return origins(cat)
 
     with pytest.warns(AdjustedWarning, match=r"^1 station.*: XX\.S000$"):
@@ -781,5 +783,5 @@ def test_small_networks_relocate_what_they_did():
     kw["differential_times"] = times[times["station"] == one["station"].iloc[0]]
     moved = one.copy()
     moved.loc[len(moved) - 1, "latitude"] += 1e-6
-    places = [relocate(tables, t, ex.model, **kw).origins for t in (one, moved)]
+    places = [relocate(tables, t, ex.model, **kw).catalog.origins for t in (one, moved)]
     pd.testing.assert_series_equal(places[0]["depth"], places[1]["depth"])

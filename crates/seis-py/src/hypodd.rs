@@ -492,7 +492,16 @@ fn relocation<'py>(
         station, "event_1" => ev1, "event_2" => ev2, kind, residual, weight,
     );
     out.put_value("residuals", residuals.into_dict())?;
-    let iterations = columns!(py, r.iterations; cluster, cnd);
+    let log = &mut r.iterations;
+    for share in [&mut log.events_pct, &mut log.ct_pct, &mut log.cc_pct] {
+        share.iter_mut().for_each(|v| *v /= 100.0);
+    }
+    let iterations = columns!(py, r.iterations;
+        cluster, iteration, "event_fraction" => events_pct, "ct_fraction" => ct_pct,
+        "cc_fraction" => cc_pct, rms_ct, rms_cc, "x_shift" => dx, "y_shift" => dy,
+        "depth_shift" => dz, "time_shift" => dt, "centroid_shift" => os,
+        "n_air_quakes" => airquakes, "condition_number" => cnd,
+    );
     out.put_value("iterations", iterations.into_dict())?;
     Ok(out.into_dict())
 }
@@ -513,7 +522,7 @@ fn relocation<'py>(
 /// (``**params``) are those of ``DEFAULTS``. Returns a dict of tables (dicts
 /// of columns): ``events`` (one row per input event; ``status`` as in
 /// ``EVENT_STATUS``), ``clusters``, ``residuals`` (those of the last
-/// iteration) and ``iterations``.
+/// iteration) and ``iterations`` (a row for each one of each cluster).
 #[pyfunction]
 #[pyo3(signature = (
     events, stations, model_top, model_vp, model_vs, *, catalog_dt=None, cross_dt=None,

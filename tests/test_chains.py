@@ -92,8 +92,8 @@ def test_records_to_events(trigger, associate):
     ]
     picks = pick.refine(records, pick.ar_aic(seis.Spool(windows)))
     picks = picks.drop_duplicates(["network", "station", "phase_hint", "time"])
-    found = ASSOCIATORS[associate](picks, ex.inventory, ex.model)
-    located = hypo.locate(found, ex.inventory, ex.model)
+    found = ASSOCIATORS[associate](picks, ex.inventory, ex.model).catalog
+    located = hypo.locate(found, ex.inventory, ex.model).catalog
     origins = origins_of(located, "hypoinverse")
     apart = np.abs(origins["time"].to_numpy()[:, None] - ex.truth["time"].to_numpy())
     near = apart < np.timedelta64(2, "s")
@@ -107,13 +107,13 @@ def test_records_to_events(trigger, associate):
 def test_picks_to_mechanisms(network):
     """Octo, Hypoinverse, GrowClust with catalog times, HASH."""
     ex, picks = network
-    found = octo.associate(picks, ex.inventory, ex.model)
-    located = hypo.locate(found, ex.inventory, ex.model)
+    found = octo.associate(picks, ex.inventory, ex.model).catalog
+    located = hypo.locate(found, ex.inventory, ex.model).catalog
     times = locate.catalog_differential_times(located)
     with pytest.warns(LocationFailedWarning, match="2 with no link"):
         moved = grow.relocate(
             located, ex.inventory, ex.model, differential_times=times, fill_cc=1.0
-        )
+        ).catalog
     solved = hash.focal_mechanisms(moved, ex.inventory, ex.model)
     assert len(found.events) == len(ex.truth)
     assert len(origins_of(located, "hypoinverse")) == len(ex.truth)
@@ -130,10 +130,14 @@ def test_picks_to_mechanisms(network):
 def test_picks_to_double_differences(network):
     """REAL, Hypoinverse, ph2dt, HypoDD."""
     ex, picks = network
-    found = real.associate(picks, ex.inventory, ex.model, search_radius=40_000.0)
-    located = hypo.locate(found, ex.inventory, ex.model)
+    found = real.associate(
+        picks, ex.inventory, ex.model, search_radius=40_000.0
+    ).catalog
+    located = hypo.locate(found, ex.inventory, ex.model).catalog
     times = hdd.ph2dt_differential_times(located, ex.inventory)
-    moved = hdd.relocate(located, ex.inventory, ex.model, differential_times=times)
+    moved = hdd.relocate(
+        located, ex.inventory, ex.model, differential_times=times
+    ).catalog
     origins = origins_of(moved, "hypodd")
     assert len(origins) == len(ex.truth)
     assert_near(origins, ex.truth, 50, 0.01)
@@ -142,10 +146,12 @@ def test_picks_to_double_differences(network):
 def test_picks_to_probabilities_to_double_differences(network):
     """Octo, NonLinLoc, HypoDD with catalog times."""
     ex, picks = network
-    found = octo.associate(picks, ex.inventory, ex.model)
-    located = nll.locate(found, ex.inventory, ex.model)
+    found = octo.associate(picks, ex.inventory, ex.model).catalog
+    located = nll.locate(found, ex.inventory, ex.model).catalog
     times = locate.catalog_differential_times(located)
-    moved = hdd.relocate(located, ex.inventory, ex.model, differential_times=times)
+    moved = hdd.relocate(
+        located, ex.inventory, ex.model, differential_times=times
+    ).catalog
     assert len(origins_of(located, "nonlinloc")) == len(ex.truth)
     origins = origins_of(moved, "hypodd")
     assert len(origins) == len(ex.truth)
@@ -180,7 +186,7 @@ def test_records_and_picks_to_a_moment_tensor():
     records = greens.seismograms(
         store, greens.source(*place, moment_tensor=tensor), ex.inventory
     )
-    located = nll.locate(ex.catalog, ex.inventory, model)
+    located = nll.locate(ex.catalog, ex.inventory, model).catalog
     band = dict(frequency_min=0.02, frequency_max=0.1, window_length=60.0)
     solved = isola.moment_tensors(located, ex.inventory, model, records, **band)
     assert_near(origins_of(located, "nonlinloc"), ex.truth, 300, 0.05)
@@ -214,7 +220,9 @@ def test_records_to_more_events():
     limit = null.groupby("phase")["cc"].quantile(0.99)
     times = times[times["cc"] >= times["phase"].map(limit)]
     with pytest.warns(LocationFailedWarning, match="no pair with min_obs"):
-        moved = hdd.relocate(found, ex.inventory, ex.model, differential_times=times)
+        moved = hdd.relocate(
+            found, ex.inventory, ex.model, differential_times=times
+        ).catalog
     known = len(ex.catalog.events)
     before = misses(found.origins.query("preferred"), ex.truth)
     assert len(before) > 3 * known

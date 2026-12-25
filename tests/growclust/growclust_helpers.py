@@ -287,10 +287,12 @@ seeded_cases = partial(shared.seeded_cases, draws=Draws)
 
 
 def with_arrays(call, *args, **kwargs):
-    """``call(*args, **kwargs)`` and the arrays that the binding returned in it
+    """The catalog of ``call(*args, **kwargs)`` and the arrays of the binding
     (None without a call), which it does not return."""
     name = "relocate_3d" if kwargs.get("grids") is not None else "relocate"
-    return shared.spy_arrays(f"seis._seis.growclust.{name}", call, *args, **kwargs)
+    name = f"seis._seis.growclust.{name}"
+    out, arrays = shared.spy_arrays(name, call, *args, **kwargs)
+    return out.catalog, arrays
 
 
 def read_vzmodel(path, **options):

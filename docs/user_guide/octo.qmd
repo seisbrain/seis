@@ -13,9 +13,9 @@ from seis import core, examples
 
 ex = examples.load()  # (ex.truth has the true events)
 picks = ex.catalog.picks.drop(columns="event_id")  # picks without events
-events = octo.associate(picks, ex.inventory, ex.model)
+events = octo.associate(picks, ex.inventory, ex.model).catalog
 print(len(events.events), "events,", len(events.picks), "of", len(picks), "picks")
-located = hypo.locate(events, ex.inventory, ex.model)
+located = hypo.locate(events, ex.inventory, ex.model).catalog
 cat = core.to_catalog(located)  # an ObsPy catalog, e.g. to write QuakeML
 ```
 
@@ -93,8 +93,10 @@ shifts = np.random.default_rng(0).uniform(0, seconds.max(), len(codes))
 moved = (seconds + dense["station"].map(pd.Series(shifts, codes))) % seconds.max()
 shifted = dense.assign(time=start + pd.to_timedelta(moved, unit="s"))
 for n in (8, 14, 20):
-    found = octo.associate(dense, ds.inventory, ds.model, min_picks=n)
-    chance = octo.associate(shifted, ds.inventory, ds.model, min_picks=n)
+    found = octo.associate(dense, ds.inventory, ds.model, min_picks=n).catalog
+    chance = octo.associate(
+        shifted, ds.inventory, ds.model, min_picks=n
+    ).catalog
     print(f"min_picks={n}: {len(found.events)} events, {len(chance.events)} from shifted picks")
 ```
 

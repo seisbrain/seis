@@ -44,7 +44,7 @@ from seis.locate import hypoinverse as hypo
 
 with warnings.catch_warnings(record=True) as caught:
     warnings.simplefilter("always")
-    located = hypo.locate(raw, ex.inventory, ex.model)
+    located = hypo.locate(raw, ex.inventory, ex.model).catalog
 for w in caught:
     print(f"{w.category.__name__}: {w.message}")
 ```

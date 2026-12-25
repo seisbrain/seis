@@ -147,9 +147,10 @@ class EventTables:
     constructor normalizes and validates the frames it is given (missing
     tables are empty, missing columns take their missing value, dtypes are
     set, enumerations checked, links verified, bad events left out). The
-    location, relocation and focal-mechanism programs take it and return
-    it, and `seis.associate.octo.associate()` returns it; `to_catalog()`
-    converts it to an ObsPy catalog.
+    location, relocation and focal-mechanism programs take it and give it
+    back, those of `seis.locate` as the ``catalog`` of their result, as
+    `seis.associate.octo.associate()` does; `to_catalog()` converts it to
+    an ObsPy catalog.
 
     The tables and their main columns (units):
 
@@ -282,7 +283,7 @@ class EventTables:
     from seis import examples
 
     ex = examples.load()
-    located = hypo.locate(ex.catalog, ex.inventory, ex.model)  # EventTables too
+    located = hypo.locate(ex.catalog, ex.inventory, ex.model).catalog  # EventTables too
     origins = located.origins.query("preferred")
     print(origins[["event_id", "latitude", "longitude", "depth"]].head(2))
     ```
@@ -291,7 +292,7 @@ class EventTables:
 
     ```python
     picks = tables.picks[["event_id", "network", "station", "phase_hint", "time"]]
-    located = hypo.locate(picks, ex.inventory, ex.model)
+    located = hypo.locate(picks, ex.inventory, ex.model).catalog
     ```
 
     More in [Key concepts](../user-guide/basics.qmd#event-tables).

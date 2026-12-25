@@ -98,8 +98,8 @@ used = channel_table(ex3.inventory).merge(dt3[["network", "station"]].drop_dupli
 labels = set(map(grid.station_label, used.network, used.station, used.location))
 grids = nll.travel_time_grids(ex3.inventory, ex3.model, labels=sorted(labels))
 kw = dict(differential_times=dt3, fill_cc=1.0)
-three_d = grow.relocate(ex3.catalog, ex3.inventory, grids=grids, **kw)
-one_d = grow.relocate(ex3.catalog, ex3.inventory, ex.model, **kw)
+three_d = grow.relocate(ex3.catalog, ex3.inventory, grids=grids, **kw).catalog
+one_d = grow.relocate(ex3.catalog, ex3.inventory, ex.model, **kw).catalog
 ```
 
 ```{python}

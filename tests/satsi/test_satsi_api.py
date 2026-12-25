@@ -175,7 +175,7 @@ def test_hash_mechanisms():
     from seis import examples
 
     ex = examples.load()
-    located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+    located = hypo.locate(ex.catalog, ex.inventory, ex.model).catalog
     found = hash.focal_mechanisms(located, ex.inventory, ex.model)
     stress, planes = satsi.stress_tensor(found, n_bootstrap=10)
     assert stress["plane_spread"] < 18

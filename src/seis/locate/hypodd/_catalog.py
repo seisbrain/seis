@@ -388,7 +388,7 @@ def result_rows(
     failed = ev[ev["status"] != 0]
     ev = ev[ev["status"] == 0].reset_index(drop=True)
     last = out["iterations"]  # (a cluster's iterations in order: the last counts)
-    condition = dict(zip(last["cluster"], last["cnd"], strict=True))
+    condition = dict(zip(last["cluster"], last["condition_number"], strict=True))
     ev["condition"] = ev["cluster"].map(condition)
     ex, ey = ev["x_error"] * _ELLIPSE_95, ev["y_error"] * _ELLIPSE_95
     # (an iteration without data of one direction has no error of it)

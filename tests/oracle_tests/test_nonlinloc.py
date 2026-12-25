@@ -134,8 +134,8 @@ def located(run):
     file, so both sample the same volume from the same initial cells."""
     ds, _, wd = run
     same = search_of(wd)
-    new = nll.locate(ds.catalog, ds.inventory, ds.model, **same)
-    legacy = nll.legacy.locate(ds.catalog, ds.inventory, ds.model, **same)
+    new = nll.locate(ds.catalog, ds.inventory, ds.model, **same).catalog
+    legacy = nll.legacy.locate(ds.catalog, ds.inventory, ds.model, **same).catalog
     return new, legacy
 
 
@@ -171,7 +171,7 @@ def test_control_file_matches_the_original_run_on_it(run):
     the same caps as the model it was written from."""
     ds, ref, wd = run
     control = sio.read_velocity_model(wd / "nll_P.in", "nonlinloc.layer")
-    model = nll.locate(ds.catalog, ds.inventory, control, **search_of(wd))
+    model = nll.locate(ds.catalog, ds.inventory, control, **search_of(wd)).catalog
     check_locations(ref, model)
 
 
@@ -625,7 +625,7 @@ def test_both_locate_an_event_with_an_unreadable_origin(tmp_path):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         ref = reference_locate(cat, ds.inventory, ds.model, workdir=tmp_path)
-        out = nll.locate(cat, ds.inventory, ds.model)
+        out = nll.locate(cat, ds.inventory, ds.model).catalog
         port, _ = collect(T.to_tables(cat), ds.inventory, 0.05)
     for located in (ref, out):
         assert located[0].preferred_origin_id != old.resource_id
@@ -702,7 +702,7 @@ def test_nlloc_on_3d_grids(tmp_path):
     files = read_grids(wd / "time")
     _, res = with_arrays(nll.locate, catalog, stations, grids=files, **options)
     assert list(res["status"]) == [0] * 12
-    out = nll.locate(ex.catalog, ex.inventory, ex.model, **options)
+    out = nll.locate(ex.catalog, ex.inventory, ex.model, **options).catalog
     for row in range(12):
         v = hyps[row + 1]["values"]
         ml = [v["HYPOCENTER.x"], v["HYPOCENTER.y"], v["HYPOCENTER.z"]]

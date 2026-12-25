@@ -1260,7 +1260,11 @@ fn relocate_cluster(
         alive: vec![true; obs.len()],
         err: vec![[f64::NAN; 4]; n],
     };
-    let start_pos = state.pos.clone();
+    // (from where the first iteration has them)
+    let mut start_pos = state.pos.clone();
+    for p in &mut start_pos {
+        p[2] = p[2].max(MIN_SOURCE_DEPTH);
+    }
     let total_cc = obs.iter().filter(|o| o.cc).count();
     let total_ct = obs.len() - total_cc;
     let mut log = IterationLog::default();

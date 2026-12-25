@@ -32,8 +32,8 @@ picks[["time", "station", "phase_hint", "probability"]].head()
 ```
 
 ```python
-events = octo.associate(picks, data.inventory, data.model)
-located = hypo.locate(events, data.inventory, data.model)
+events = octo.associate(picks, data.inventory, data.model).catalog
+located = hypo.locate(events, data.inventory, data.model).catalog
 print(len(located.events), "events,", len(located.picks), "picks")
 ```
 

@@ -108,7 +108,7 @@ def columns(table: pd.DataFrame) -> list:
 def locate(catalog, stations, model, program=hypo, **options) -> pd.DataFrame:
     """The origins of every event of the catalog."""
     options.setdefault("start_from", "station")
-    out = hypo.origin_table(program.locate(catalog, stations, model, **options))
+    out = hypo.origin_table(program.locate(catalog, stations, model, **options).catalog)
     out = out.query("preferred").set_index("event_id")
     assert out.index.tolist() == catalog.events["event_id"].tolist()
     assert len(out) > 0
@@ -368,7 +368,7 @@ def test_a_source_held_on_a_layer_top_is_below_it():
     held = {"start_from": "catalog", "fix_depth": True}
 
     def takeoffs(model, **options):
-        found = hypo.locate(catalog, stations, model, **held, **options)
+        found = hypo.locate(catalog, stations, model, **held, **options).catalog
         return found.arrivals["takeoff_angle"].to_numpy()
 
     got = takeoffs(table)

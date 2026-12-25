@@ -67,7 +67,7 @@ cc = wf.correlation_differential_times(cat, filtered)
 ct = locate.catalog_differential_times(cat)
 relocated = grow.relocate(
     cat, ex.inventory, ex.model, differential_times=pd.concat([ct, cc]), fill_cc=0.0
-)
+).catalog
 cc[["event_id_2", "station", "channel", "phase", "dt", "cc", "weight", "lag"]].head(3)
 ```
 

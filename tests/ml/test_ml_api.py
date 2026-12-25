@@ -1160,5 +1160,5 @@ def test_picks_associate():
         ]
     )
     picks = model_pick(stream(("A", "HHZ", 0, 9, 1.0)), model)
-    events = octo.associate(picks, ex.inventory, ex.model)
+    events = octo.associate(picks, ex.inventory, ex.model).catalog
     assert len(events.events) == len(ex.truth)

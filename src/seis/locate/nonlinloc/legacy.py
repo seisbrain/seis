@@ -17,6 +17,7 @@ import pandas as pd
 from seis._patch import Patch, Spool
 from seis.core._params import takes_settings
 from seis.core.stations import StationsLike
+from seis.locate._failed import Location
 from seis.locate.nonlinloc.core import _LOCATE_SETTINGS, _locate_catalog
 
 
@@ -36,7 +37,7 @@ def locate(
     model_uncertainty: Sequence[float] = (0.02, 0.05, 2.0),
     min_picks: int = 4,
     settings: Mapping | None = None,
-):
+) -> Location:
     """
     Locate the events of a catalog as NonLinLoc does, errors included.
 

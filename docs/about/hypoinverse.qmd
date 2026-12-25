@@ -116,7 +116,7 @@ one = hypo.locate(
         "disw1": 3.5, "disw2": 7.0, "itrdi1": 1, "rmscut": 0.1, "rmsw1": 2.0,
         "wtvals": (1.0, 0.5, 0.2, 0.1),
     },
-)
+).catalog
 os.chdir("../../../about")
 ```
 

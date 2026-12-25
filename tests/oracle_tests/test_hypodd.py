@@ -99,7 +99,7 @@ def relocated(catalog, inventory, model, *, min_obs=8, settings=None, **kw):
         min_obs=min_obs,
         settings=own,
         **kw,
-    )
+    ).catalog
 
 
 def rounded(dataset):
@@ -445,7 +445,7 @@ def test_data_without_channel_codes_match(noisy, tmp_path):
     args = (noisy.catalog, both, noisy.model)
     kw = dict(SMALL, solver="lsqr")
     with pytest.warns(AdjustedWarning, match="the first listed, used"):
-        ours = hypodd.relocate(*args, differential_times=dt, **kw)
+        ours = hypodd.relocate(*args, differential_times=dt, **kw).catalog
     with pytest.warns(AdjustedWarning, match="the first listed, used"):
         theirs = reference.relocate(*args, catalog_dt=dt, workdir=tmp_path, **kw)
     # The caps of test_moved_stations_match, whose table this is.
@@ -500,7 +500,7 @@ def test_cross_correlation_and_datum_match(noisy, tmp_path):
         differential_times=pd.concat([dt, cc.assign(kind="cc")]),
         **SMALL,
         **kw,
-    )
+    ).catalog
     theirs = reference.relocate(
         noisy.catalog,
         noisy.inventory,
@@ -546,14 +546,14 @@ def test_origin_time_corrections_match(noisy, tmp_path):
     )
     kw = dict(solver="svd")
     args = (noisy.catalog, noisy.inventory, noisy.model)
-    ours = hypodd.relocate(*args, differential_times=table, **SMALL, **kw)
-    same = hypodd.relocate(*args, differential_times=corrected, **SMALL, **kw)
+    ours = hypodd.relocate(*args, differential_times=table, **SMALL, **kw).catalog
+    same = hypodd.relocate(*args, differential_times=corrected, **SMALL, **kw).catalog
     plain = hypodd.relocate(
         *args,
         differential_times=pd.concat([dt, cc.drop(columns="origin_time_correction")]),
         **SMALL,
         **kw,
-    )
+    ).catalog
     compare(ours, same, h_max=1e-6, z_max=1e-6, err_max=1e-9)
     moved = [
         abs(a.preferred_origin().depth - b.preferred_origin().depth)
@@ -620,7 +620,9 @@ def test_station_limits_are_from_the_first_event(noisy, settings, tmp_path):
     else:
         kept = dt["distance"] >= limit if name == "minds" else dt["distance"] <= limit
     assert 0 < kept.sum() < len(dt)
-    ours = hypodd.relocate(*args, differential_times=dt[kept], schedule=one, **SMALL)
+    ours = hypodd.relocate(
+        *args, differential_times=dt[kept], schedule=one, **SMALL
+    ).catalog
     compare(ours, theirs, h_max=3.3, z_max=4.0, t_slack=4.7e-3, err_max=0.0096)
 
 
@@ -925,7 +927,7 @@ def test_500_events_match_the_reference(tmp_path):
     oracle = oracle.loc[events["id"]]
     assert len(oracle) == n
     own = table(relocated(*args, **kw))
-    same = table(hypodd.relocate(*args, differential_times=oracle_dt, **kw))
+    same = table(hypodd.relocate(*args, differential_times=oracle_dt, **kw).catalog)
     cos = np.cos(np.radians(oracle["latitude"].mean()))
 
     def apart(a, b):
@@ -993,6 +995,37 @@ class TestNumbering:
         assert list(numbers)[6] == f"{cat[0].resource_id.id}#2"
 
 
+def _iterations_match(iterations, log):
+    """HypoDD's own table of iterations: the counts, and the other values within a
+    print unit (1 %, ms or m), the shifts of the events 0.05 % more (single
+    precision; measured 1.12 m of the first, of 1500 m)."""
+    lines = log.read_text(encoding="latin-1").splitlines()
+    heads = [i for i, line in enumerate(lines) if line.split()[:2] == ["IT", "EV"]]
+    kinds = [k for k in ("CT", "CC") if k in lines[heads[0]].split()]
+    # (all the original's columns: without their kind where it has just one)
+    names = [
+        *("iteration", "successful", "event_fraction"),
+        *(f"{k.lower()}_fraction" for k in kinds),
+        *(f"{c}_{k.lower()}" for k in kinds for c in ("rms", "change")),
+        *("station", "x_shift", "y_shift", "depth_shift", "time_shift"),
+        *("centroid_shift", "n_air_quakes"),
+    ]
+    rows = [[float(v) for v in lines[i + 2].split()] for i in heads]
+    theirs = pd.DataFrame(rows, columns=names)
+    assert (theirs["iteration"] == theirs["successful"]).all()
+    theirs = theirs.drop(columns=["successful", "station"])
+    theirs = theirs.loc[:, ~theirs.columns.str.startswith("change")]
+    assert len(theirs) > 3 and set(iterations["cluster"]) == {1}
+    for name in ("iteration", "n_air_quakes"):
+        assert iterations[name].tolist() == theirs.pop(name).tolist()
+    for name, values in theirs.items():
+        unit = 1e2 if name.endswith("_fraction") else 1.0
+        unit = 1e3 if name.startswith(("rms", "time")) else unit
+        off = np.abs(iterations[name] * unit - values)
+        part = 5e-4 if name in ("x_shift", "y_shift", "depth_shift") else 0.0
+        assert (off < 1.0 + part * values).all(), name
+
+
 @pytest.mark.parametrize(
     ("data", "top_shift"),
     [("both", 0.0), ("ct", 0.0), ("cc", 0.0), ("ct", -1500.0), ("ct", 1500.0)],
@@ -1029,14 +1062,16 @@ def test_read_inputs_matches_the_compiled_hypodd(tmp_path, data, top_shift):
         inputs = io.read_inputs(tmp_path / "hypoDD.inp")
     dropped = [] if data == "ct" else [DataSkippedWarning]
     assert [w.category for w in caught] == dropped
-    out = table(hypodd.relocate(**inputs))
+    result = hypodd.relocate(**inputs)
+    _iterations_match(result.iterations, tmp_path / "hypoDD.log")
+    out = table(result.catalog)
     # The table keeps dt as read and the OTC beside it, so it relocates the
     # same after a round trip through a file (before: dt held DT - OTC).
     path = tmp_path / "dt.parquet"
     sio.write_differential_times(inputs["differential_times"], path)
     again = hypodd.relocate(
         **{**inputs, "differential_times": sio.read_differential_times(path)}
-    )
+    ).catalog
     assert_same(again, out)
     out = out.set_index(out["event_id"].astype(int)).loc[reloc["id"]]
     assert len(reloc) == len(out) == 12 and out["relocated"].all()

@@ -218,7 +218,6 @@ Each item gives the original location, the reason, and the test that shows it. `
 15. **Epoch times.**
     - Original: `HomogDateTime`, `StdDateTime`.
     - Reason: picks are float seconds since 1970. The original handles a pick set that crosses one day boundary or the 1 January boundary only; the port measures times from the earliest pick day and normalizes output dates.
-    - Test: `time::tests::day_time_normalizes`.
 16. **Typed failures instead of undefined results.**
     - Original: `NLLoc` main loop, `LocOctree`, `LocGridSearch`.
     - Reason: every event gets a status (`located`, `rejected`, `not_located`, `invalid`) and a reason. Grids without a valid time anywhere give `no_travel_times`; a singular data covariance gives `singular_covariance`; picks whose origin time cannot be formed (|OT| ≥ 1e12 s) give `origin_time`, where the original prints an undefined time; an invalid pick (NaN time or error) fails only its event with `invalid_pick` and the offending pick index.

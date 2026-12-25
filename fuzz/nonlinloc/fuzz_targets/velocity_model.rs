@@ -28,15 +28,9 @@ fuzz_target!(|data: &[u8]| {
     let narrow = view.mapv(|x| x as f32);
     let (out, wide) = if b.bool() {
         let widened = narrow.mapv(f64::from);
-        (
-            node_velocities(GridValues::F32(narrow.view()), dx),
-            widened,
-        )
+        (node_velocities(GridValues::F32(narrow.view()), dx), widened)
     } else {
-        (
-            node_velocities(GridValues::F64(view), dx),
-            view.to_owned(),
-        )
+        (node_velocities(GridValues::F64(view), dx), view.to_owned())
     };
     let ok = dx.is_finite() && dx > 0.0 && wide.iter().all(|x| x.is_finite() && *x > 0.0);
     match out {

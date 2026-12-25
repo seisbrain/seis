@@ -309,8 +309,7 @@ A method has only the options of its row; an option of another method is an erro
 
 | `method` of `trigger` and `characteristic` | Options and defaults |
 |---|---|
-| `recursive` | `sta` 0.5, `lta` 10, `trigger_threshold` 3.5, `detrigger_threshold` 1.5 (the default method) |
-| `classic` | `sta` 0.5, `lta` 10, `trigger_threshold` 3.5, `detrigger_threshold` 1.5 |
+| `recursive`, `classic` | `sta` 0.5, `lta` 10, `trigger_threshold` 3.5, `detrigger_threshold` 1.5 (`recursive` is the default method) |
 | `filterpicker` | `filter_window` 3, `long_window` 5, `trigger_threshold` 10, `period_ratio` 2 (`characteristic` only) |
 
 `characteristic` takes neither threshold, but for the `trigger_threshold` of `filterpicker`.

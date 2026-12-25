@@ -46,14 +46,13 @@ struct FilterPickerFunction {
     period_ratio: u32,
 }
 
-/// Trigger thresholds of a characteristic function.
-struct Thresholds {
+/// Windows (s) and thresholds of the triggers, and the longest trigger (s;
+/// infinite for no limit).
+struct Trigger {
+    sta: f64,
+    lta: f64,
     on: f64,
     off: f64,
-}
-
-/// The trigger length limit (s; infinite for none).
-struct TriggerLength {
     max_length: f64,
 }
 
@@ -81,8 +80,7 @@ settings! { FilterPickerParams {
 settings! { FilterPickerFunction {
     filter_window, long_window, trigger_threshold, period_ratio as PeriodRatio,
 } }
-settings! { Thresholds { on, off } }
-settings! { TriggerLength { max_length } }
+settings! { Trigger { sta, lta, on, off, max_length } }
 settings! { Baer {
     max_down, min_up, trigger_threshold, update_threshold, noise_length, amplitude_window,
 } }
@@ -165,66 +163,45 @@ fn not_an_option(method: &str, name: &str, own: &[&str]) -> PyErr {
     ))
 }
 
-/// The parameter names of every characteristic method.
-const METHOD_PARAMS: &[&[&str]] = &[StaLta::NAMES, FilterPickerFunction::NAMES];
+/// The method names of ``characteristic``; ``trigger`` has all but the last, whose
+/// triggers the function ``filterpicker`` confirms.
+const METHODS: [&str; 3] = ["classic", "recursive", "filterpicker"];
 
-/// The setting names of `S` (for a value whose type is inferred).
-fn names_of<S: Settings>(_: &S) -> &'static [&'static str] {
-    S::NAMES
+/// The STA/LTA called `method`, which takes its two windows (s). Another name is
+/// an error that lists `methods`.
+fn sta_lta(method: &str, methods: &[&str]) -> PyResult<fn(f64, f64) -> Characteristic> {
+    match method {
+        "classic" => Ok(|sta, lta| Characteristic::Classic { sta, lta }),
+        "recursive" => Ok(|sta, lta| Characteristic::Recursive { sta, lta }),
+        _ => Err(value_error(format!(
+            "unknown method {method:?}; use one of {methods:?}"
+        ))),
+    }
 }
 
-/// The characteristic method `name` with its parameters from `params`
-/// (keyword arguments of `function`); `extra` takes the other parameters
-/// the function has (returning false for a name it does not take). The
-/// parameter of another method is ``ValueError`` unless it is ``None``, any
-/// other name ``TypeError``.
-fn method(
-    name: &str,
-    params: Option<&Bound<'_, PyDict>>,
-    function: &str,
-    extra_names: impl Fn(&str) -> bool,
-    mut extra: impl FnMut(&str, &Bound<'_, PyAny>) -> PyResult<bool>,
-) -> PyResult<Characteristic> {
-    let of_a_method = |p: &str| METHOD_PARAMS.iter().any(|names| names.contains(&p));
-    macro_rules! with {
-        ($cfg:expr) => {{
-            let mut c = $cfg;
-            let names = names_of(&c);
-            let unknown = |p: &str| {
-                if of_a_method(p) {
-                    not_an_option(name, p, names)
-                } else {
-                    unexpected_keyword(function, p)
-                }
-            };
-            let known = |n: &str| of_a_method(n) || extra_names(n);
-            let set = |n: &str, v: &Bound<'_, PyAny>| Ok(c.set(n, v)? || extra(n, v)?);
-            apply_with(params, skip_none(known, set), unknown)?;
-            c
-        }};
+/// The function `method` of ``characteristic`` with its parameters from `params`.
+fn function(method: &str, params: Option<&Bound<'_, PyDict>>) -> PyResult<Characteristic> {
+    if method == "filterpicker" {
+        let mut c = filterpicker_function();
+        apply(&mut c, params, "characteristic")?;
+        return Ok(Characteristic::FilterPicker(FilterPickerParams {
+            filter_window: c.filter_window,
+            long_window: c.long_window,
+            trigger_threshold: c.trigger_threshold,
+            period_ratio: c.period_ratio,
+            ..Default::default()
+        }));
     }
+    let of = sta_lta(method, &METHODS)?;
+    let mut w = windows();
+    apply(&mut w, params, "characteristic")?;
+    Ok(of(w.sta, w.lta))
+}
+
+/// The defaults of the other methods of ``characteristic``.
+fn windows() -> StaLta {
     let (sta, lta, _, _) = defaults::STA_LTA;
-    Ok(match name {
-        "classic" => {
-            let StaLta { sta, lta } = with!(StaLta { sta, lta });
-            Characteristic::Classic { sta, lta }
-        }
-        "recursive" => {
-            let StaLta { sta, lta } = with!(StaLta { sta, lta });
-            Characteristic::Recursive { sta, lta }
-        }
-        "filterpicker" => {
-            let c = with!(filterpicker_function());
-            Characteristic::FilterPicker(FilterPickerParams {
-                filter_window: c.filter_window,
-                long_window: c.long_window,
-                trigger_threshold: c.trigger_threshold,
-                period_ratio: c.period_ratio,
-                ..Default::default()
-            })
-        }
-        _ => return Err(unknown_method(name, &METHODS)),
-    })
+    StaLta { sta, lta }
 }
 
 /// The defaults of the method ``"filterpicker"`` of ``characteristic``.
@@ -238,26 +215,14 @@ fn filterpicker_function() -> FilterPickerFunction {
     }
 }
 
-fn unknown_method(name: &str, methods: &[&str]) -> PyErr {
-    value_error(format!("unknown method {name:?}; use one of {methods:?}"))
-}
-
-/// The method names of ``characteristic``; ``trigger`` has all but the last, whose
-/// triggers the function ``filterpicker`` confirms.
-const METHODS: [&str; 3] = ["classic", "recursive", "filterpicker"];
-
-/// Default trigger thresholds of a method of ``trigger``.
-fn thresholds(name: &str) -> PyResult<Thresholds> {
-    let (_, _, on, off) = defaults::STA_LTA;
-    match name {
-        "classic" | "recursive" => Ok(Thresholds { on, off }),
-        _ => Err(unknown_method(name, &METHODS[..METHODS.len() - 1])),
-    }
-}
-
-/// The parameters of :func:`trigger` that are not a method's.
-fn trigger_length() -> TriggerLength {
-    TriggerLength {
+/// The parameters of :func:`trigger`.
+fn trigger_defaults() -> Trigger {
+    let (sta, lta, on, off) = defaults::STA_LTA;
+    Trigger {
+        sta,
+        lta,
+        on,
+        off,
         max_length: f64::INFINITY,
     }
 }
@@ -285,8 +250,7 @@ fn refine_defaults() -> Refine {
 /// Characteristic functions of the traces: ``method`` is one of
 /// ``"classic"``, ``"recursive"`` and
 /// ``"filterpicker"``, with its parameters (``**params``, those of
-/// ``METHODS[method]`` but ``on`` and ``off``; another method's raise
-/// ``ValueError``). Returns a list of arrays, or with ``stack`` (traces of
+/// ``METHODS[method]``). Returns a list of arrays, or with ``stack`` (traces of
 /// one length) one 2-D array. With ``_debug_input_addresses`` returns
 /// ``(result, addresses)``.
 #[pyfunction]
@@ -302,13 +266,7 @@ fn characteristic<'py>(
     _debug_input_addresses: bool,
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyAny>> {
-    let m = self::method(
-        method,
-        params,
-        "characteristic",
-        |_| false,
-        |_, _| Ok(false),
-    )?;
+    let m = function(method, params)?;
     let t = Traces::new(traces, sampling_rate, "traces")?;
     let mut a = Addresses::new(_debug_input_addresses);
     let data = t.data(&mut a, "traces")?;
@@ -427,11 +385,10 @@ fn trigger_columns<'py>(
 }
 
 /// Triggers of a characteristic function (``characteristic``'s methods but
-/// ``"filterpicker"``, and their parameters) by ObsPy's ``trigger_onset``: on
-/// where it reaches ``on``, off at the last sample before it drops below
-/// ``off`` (``None``: the method's defaults, in ``METHODS[method]``);
-/// ``max_length`` (s) cuts longer triggers. The parameters are keyword
-/// arguments (``**params``). Returns a dict of columns ``trace``, ``on``, ``off``
+/// ``"filterpicker"``) by ObsPy's ``trigger_onset``: on where it reaches ``on``,
+/// off at the last sample before it drops below ``off``; ``max_length`` (s) cuts
+/// longer triggers. The parameters (``**params``) are those of
+/// ``TRIGGER_DEFAULTS``. Returns a dict of columns ``trace``, ``on``, ``off``
 /// (samples) and ``strength`` (the function's maximum from on to off).
 #[pyfunction]
 #[pyo3(signature = (traces, sampling_rate, method, *, _debug_input_addresses=false, **params))]
@@ -443,16 +400,12 @@ fn trigger<'py>(
     _debug_input_addresses: bool,
     params: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let mut t = thresholds(method)?;
-    let mut l = trigger_length();
-    let names = |n: &str| Thresholds::NAMES.contains(&n) || TriggerLength::NAMES.contains(&n);
-    let m = self::method(method, params, "trigger", names, |n, v| {
-        Ok(t.set(n, v)? || l.set(n, v)?)
-    })?;
-    let Thresholds { on, off } = t;
+    let of = sta_lta(method, &METHODS[..2])?;
+    let mut p = trigger_defaults();
+    apply(&mut p, params, "trigger")?;
     // (The functions are never negative, and 0 in zeros.)
-    positive("off", off).map_err(value_error)?;
-    let max_length = l.max_length;
+    positive("off", p.off).map_err(value_error)?;
+    let m = of(p.sta, p.lta);
     let t = Traces::new(traces, sampling_rate, "traces")?;
     let mut a = Addresses::new(_debug_input_addresses);
     let data = t.data(&mut a, "traces")?;
@@ -460,7 +413,7 @@ fn trigger<'py>(
     let per_trace = detach(py, || {
         par_traces(data.len(), |i| {
             let cf = m.of(&data[i], rates[i])?;
-            triggers_of(&cf, rates[i], on, off, max_length)
+            triggers_of(&cf, rates[i], p.on, p.off, p.max_length)
         })
     })?
     .map_err(value_error)?;
@@ -835,15 +788,11 @@ fn polarity<'py>(
     Ok(out)
 }
 
-/// The options of every method of ``characteristic`` and ``trigger``, with
-/// their defaults.
+/// The options of every method of ``characteristic``, with their defaults.
 fn methods(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     let d = PyDict::new(py);
-    let (sta, lta, _, _) = defaults::STA_LTA;
     for name in ["classic", "recursive"] {
-        let own = dump(py, &StaLta { sta, lta })?;
-        thresholds(name)?.dump(&own)?;
-        d.set_item(name, own)?;
+        d.set_item(name, dump(py, &windows())?)?;
     }
     d.set_item("filterpicker", dump(py, &filterpicker_function())?)?;
     Ok(d)
@@ -867,7 +816,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(m; characteristic, trigger, filterpicker, baer, ar_aic, aic, refine, polarity);
     let py = m.py();
     m.add("METHODS", methods(py)?)?;
-    m.add("TRIGGER_DEFAULTS", dump(py, &trigger_length())?)?;
+    m.add("TRIGGER_DEFAULTS", dump(py, &trigger_defaults())?)?;
     m.add(
         "FILTERPICKER_DEFAULTS",
         dump(py, &FilterPickerParams::default())?,

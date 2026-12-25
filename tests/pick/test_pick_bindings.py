@@ -103,10 +103,6 @@ def test_strided_inputs_are_copied_and_give_the_same_results():
         (lambda: _pick.characteristic("abc", R, "classic"), "sequence"),
         (lambda: _pick.characteristic(5, R, "classic"), "sequence"),
         (lambda: _pick.characteristic([X], R, "nope"), "unknown method"),
-        (
-            lambda: _pick.characteristic([X], R, "classic", filter_window=1.0),
-            "has no option",
-        ),
         (lambda: _pick.characteristic([X], R, "classic", sta=20.0), "sta"),
         (lambda: _pick.characteristic([X], np.array([0.0]), "classic"), "sampling"),
         (lambda: _pick.characteristic([X], np.array([np.nan]), "classic"), "sampling"),

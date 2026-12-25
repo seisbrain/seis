@@ -16,7 +16,7 @@ from seis.citations._bib import OBSPY
 from seis.core import _lanes, _warn
 from seis.core import tables as T
 from seis.core._checks import not_negative
-from seis.core._params import Defaults, compiled_names
+from seis.core._params import Defaults, compiled_names, refuse_unused
 from seis.core.select import check_picks
 from seis.core.times import to_datetime64
 from seis.pick import _catalog as C
@@ -115,19 +115,18 @@ def characteristic(
     waveforms,
     *,
     method: str = "recursive",
-    sta: float | None = None,
-    lta: float | None = None,
-    filter_window: float | None = None,
-    long_window: float | None = None,
-    trigger_threshold: float | None = None,
-    period_ratio: int | None = None,
+    sta: float = 0.5,
+    lta: float = 10.0,
+    filter_window: float = 3.0,
+    long_window: float = 5.0,
+    trigger_threshold: float = 10.0,
+    period_ratio: int = 2,
 ) -> Patch | Spool:
     """
     The functions on which `trigger()` and `filterpicker()` trigger.
 
-    Each method has its own options, with the defaults of the
-    [guide](../user-guide/pick.qmd#options). An option of another method is an
-    error. Those of `trigger()` are of each record less its median.
+    An option of another method is an error. The functions of `trigger()` are of
+    each record less its median.
 
     Parameters
     ----------
@@ -136,11 +135,13 @@ def characteristic(
     method : str, default "recursive"
         ``"classic"`` or ``"recursive"``, as for `trigger()`, or
         ``"filterpicker"`` (Lomax et al., 2012).
-    sta, lta : float, optional
-        Short and long window (s). Rounded to samples, ``sta`` must be the
-        shorter one.
-    filter_window, long_window, trigger_threshold, period_ratio : optional
+    sta, lta : float, default 0.5 and 10.0
+        Short and long window (s), for ``"classic"`` and ``"recursive"``. Rounded to
+        samples, ``sta`` must be the shorter one.
+    filter_window, long_window, trigger_threshold : float, default 3.0, 5.0 and 10.0
         Those of `filterpicker()`, for ``"filterpicker"``.
+    period_ratio : int, default 2
+        That of `filterpicker()`, for ``"filterpicker"``.
 
     Returns
     -------
@@ -161,8 +162,11 @@ def characteristic(
     return _characteristic(**locals())
 
 
-def _characteristic(waveforms, method: str, **params):
-    kernel = partial(_pick.characteristic, method=method, **params)
+def _characteristic(waveforms, method: str, **given):
+    own = _pick.METHODS.get(method, given)  # (the binding refuses an unknown one)
+    other = [name for name in given if name not in own]
+    refuse_unused(characteristic, given, other, f"method={method!r}")
+    kernel = partial(_pick.characteristic, method=method, **{k: given[k] for k in own})
     kernel([], np.zeros(0))  # (checks the options before anything is read)
     lanes = _lanes.given_lanes(waveforms)
     data = lanes.data
@@ -179,19 +183,17 @@ def trigger(
     waveforms,
     *,
     method: str = "recursive",
-    sta: float | None = None,
-    lta: float | None = None,
-    trigger_threshold: float | None = None,
-    detrigger_threshold: float | None = None,
+    sta: float = 0.5,
+    lta: float = 10.0,
+    trigger_threshold: float = 3.5,
+    detrigger_threshold: float = 1.5,
     max_length: float = np.inf,
     phases: Mapping[str, str | None] = {"Z": "P"},
 ) -> pd.DataFrame:
     """
     Pick where the ratio of a short and a long average (STA/LTA) is high.
 
-    The defaults of the windows and thresholds are in the
-    [guide](../user-guide/pick.qmd#options). The median of each record is taken
-    out first, as an offset hides arrivals.
+    The median of each record is taken out first, as an offset hides arrivals.
 
     Parameters
     ----------
@@ -199,10 +201,10 @@ def trigger(
         The waveforms: anything `seis.spool()` reads.
     method : str, default "recursive"
         ``"classic"`` (Allen, 1978) or ``"recursive"`` (Withers et al., 1998).
-    sta, lta : float, optional
+    sta, lta : float, default 0.5 and 10.0
         Short and long window (s). Rounded to samples, ``sta`` must be the
         shorter one.
-    trigger_threshold, detrigger_threshold : float, optional
+    trigger_threshold, detrigger_threshold : float, default 3.5 and 1.5
         A trigger begins where the function reaches the first, and ends before it
         falls below the second. Both must be above 0.
     max_length : float, default inf

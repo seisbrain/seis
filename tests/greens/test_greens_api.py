@@ -675,16 +675,14 @@ def test_basis_options():
 
 def test_rate_groups():
     d = np.array([0.0, 1000.0, 2000.0, 3000.0])
-    groups = rate_groups(d, lambda x: np.where(x < 1500, 100.0, 50.0), [(0.0, 5.0)])
+    groups = rate_groups(d, [(0.0, 100.0), (1500.0, 50.0)], [(0.0, 5.0)])
     assert [(g[0].tolist(), g[1], g[2]) for g in groups] == [
         ([0, 1], 100.0, 5.0),
         ([2, 3], 50.0, 5.0),
     ]
-    assert rate_groups(d, lambda x: 20.0)[0][1] == 20.0
     for args, message in [
         (([], 1.0), "non-empty"),
         ((d, None), "required"),
-        ((d, lambda x: [1.0]), "one value per distance"),
         ((d, [[0.0, 1.0, 2.0]]), "rows"),
         ((d, [(0.0, 1.0), (0.0, 2.0)]), "increase"),
         ((d, [(500.0, 1.0)]), "cover"),

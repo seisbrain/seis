@@ -10,7 +10,7 @@ displacements come out too large.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 
 from seis._seis import qseis as _qseis
 from seis.core._params import Defaults, compiled_names, takes_settings
@@ -37,8 +37,8 @@ def compute(
     source_depths,
     distances,
     receiver_depths=None,
-    sampling_rate: float | Callable | Sequence,
-    duration: float | Callable | Sequence | None = None,
+    sampling_rate: float | Sequence,
+    duration: float | Sequence | None = None,
     components: Sequence[str] | None = None,
     frequency_max: float | None = None,
     lead: float | None = None,

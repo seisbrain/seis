@@ -180,8 +180,8 @@ def test_a_rate_per_distance_gives_one_block_per_rate():
         MODEL,
         source_depths=[5000.0],
         distances=distances,
-        sampling_rate=lambda d: np.where(d < 30000.0, 10.0, 2.0),
-        duration=lambda d: np.where(d < 30000.0, 4.0, 12.0),
+        sampling_rate=[(0.0, 10.0), (30000.0, 2.0)],
+        duration=[(0.0, 4.0), (30000.0, 12.0)],
         components=["ZEX"],
     )
     blocks = list(store)
@@ -197,10 +197,6 @@ def test_a_rate_per_distance_gives_one_block_per_rate():
     tp = p_times(source_depths=[5000.0], distances=distances)
     t0 = np.concatenate([b.get_array("t0") for b in blocks], axis=2)
     np.testing.assert_allclose(t0, tp - 8.0)
-    [scalar] = greens.qseis.compute(
-        MODEL, source_depths=[5000.0], distances=distances, sampling_rate=lambda d: 5.0
-    )
-    assert scalar.shape[2] == 3
 
 
 def test_the_lead():

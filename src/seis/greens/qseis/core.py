@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 
 import numpy as np
 import pandas as pd
@@ -65,8 +65,8 @@ def compute(
     source_depths,
     distances,
     receiver_depths=None,
-    sampling_rate: float | Callable | Sequence,
-    duration: float | Callable | Sequence | None = None,
+    sampling_rate: float | Sequence,
+    duration: float | Sequence | None = None,
     components: Sequence[str] | None = None,
     frequency_max: float | None = None,
     lead: float | None = None,
@@ -89,10 +89,10 @@ def compute(
         Horizontal distances (m), above 0 and strictly increasing.
     receiver_depths : array_like of float, optional
         Depths (m), as those of the sources; the free surface if None.
-    sampling_rate : float, callable or table
-        Hz: a number, a function of a distance array, or ``(from_distance,
-        rate)`` rows; distances of each rate (and duration) form one block.
-    duration : float, callable or table, optional
+    sampling_rate : float or table
+        Hz: a number or ``(from_distance, rate)`` rows; distances of each rate
+        (and duration) form one block.
+    duration : float or table, optional
         How long the traces go on after the first P wave (s), given the same
         ways; if None, 1.25 times as long as the slowest wave of the model
         takes over the largest source-receiver distance.

@@ -35,7 +35,7 @@ store[0].select(source_depth=(10000.0, 10000.0), distance=(0.0, 5000.0), compone
 | Option | Meaning |
 |---|---|
 | `source_depths`, `distances` | the grid (m); `receiver_depths` is the surface by default |
-| `sampling_rate` | Hz; a number, a function of distance, or `(from_distance, rate)` rows for coarser rates far away |
+| `sampling_rate` | Hz; a number, or `(from_distance, rate)` rows for coarser rates far away |
 | `duration` | how long the traces go on after the first P wave (s), given the same ways; by default until the waves have passed |
 | `components` | the basis traces to keep (default: all 15, `greens.MOMENT_COMPONENTS` and `greens.FORCE_COMPONENTS`) |
 | `lead` | how long before the first P wave the traces start (s) |

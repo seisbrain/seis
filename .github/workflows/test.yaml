@@ -15,8 +15,8 @@
 #   installed (not the source tree) and tested on Python 3.15 only, to
 #   save CI time. The macOS arm64 wheel is cross-compiled on the Intel
 #   runner and only checked to be arm64: arm64 runners are too often not
-#   acquired. Python 3.14 runs in the lint and coverage jobs (the io
-#   extra's h5py and numcodecs publish no 3.15 wheels yet).
+#   acquired. Python 3.14 runs in the lint and coverage jobs (h5py, of the io
+#   extra, publishes no 3.15 wheels yet).
 #   Free-threaded Pythons (3.14t, 3.15t) are not built: abi3 does not cover
 #   them.
 # - rust: cargo tests with exact golden digests.

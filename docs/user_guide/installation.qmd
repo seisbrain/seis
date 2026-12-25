@@ -18,6 +18,8 @@ Optional parts are extras, as in `pip install "seis[obspy,io]"`:
 
 Python 3.14 or newer. Wheels for Linux, macOS and Windows are self-contained: no compiler, no Fortran or C binaries.
 
+**With `obspy`, `io` or `seisbench` take Python 3.14:** ObsPy, h5py and SeisBench have no wheels for 3.15 yet (December 2026). For Intel Macs and Linux on ARM, ObsPy has none for 3.14 either, and pip needs a compiler to build it.
+
 ## Check it works
 
 Check your install:

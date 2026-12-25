@@ -11,7 +11,6 @@ import math
 import re
 import warnings
 from contextlib import nullcontext
-from functools import partial
 
 import numpy as np
 import pandas as pd
@@ -22,7 +21,7 @@ from shared import PICK_WEIGHTS, env_flag, weighted_picks_catalog
 
 import seis
 import seis.locate.hypoinverse as hypo
-from seis import examples, source, synthetic
+from seis import examples
 from seis.core import _relative as relative
 from seis.core import select, to_catalog, traveltime, velocity
 from seis.core import tables as T
@@ -31,7 +30,6 @@ from seis.core.velocity import (
     layered_model,
     velocity_at,
 )
-from seis.surface import dispersion
 from seis.test.reference import _events as events
 from seis.warnings import (
     DataSkippedWarning,
@@ -411,48 +409,12 @@ class TestVelocity:
             with pytest.raises(ValueError, match=got) if refused else nullcontext():
                 make()
         layered_model([0.0, 4.0], [20.0, 1500.0], [10.0, 500.0])
-        # what takes the table without layered_model(), or Hypoinverse's own model
-        table = pd.DataFrame({"depth": [0.0], "vp": vp})
-        with pytest.raises(ValueError, match=got) if refused else nullcontext():
-            velocity._layer_table(table, ["depth", "vp"], program="QSEIS")
+        # Hypoinverse's own model
         data = examples.make_synthetic(n_events=1)
         crust = hypo.CrustModel.layered(np.array([vp]), np.zeros(1))
         got = got.replace(r"\.vp:", ":")  # (a CrustModel has no vp)
         with pytest.raises(ValueError, match=got) if refused else nullcontext():
             hypo.legacy.locate(data.catalog, data.inventory, crust, vp_vs_ratio=1.73)
-
-    @pytest.mark.parametrize(
-        "density, refused", [(2.8, True), (49.9, True), (50.0, False)]
-    )
-    def test_a_density_in_g_cm3_is_refused(self, tmp_path, density, refused):
-        """In whatever takes one, as the velocities in km/s are."""
-        got = rf"density: must be in kg/m³.* got at most {re.escape(f'{density:g}')}"
-        rho = np.array([density / 2, density])
-        table = pd.DataFrame(
-            {"depth": [0.0, 4e3], "vp": [5e3, 6e3], "vs": [2.9e3, 3.5e3]}
-        ).assign(density=rho, qp=300.0, qs=150.0)
-        path = tmp_path / "model.csv"
-        table.rename(columns={"depth": "depth_min"}).to_csv(path, index=False)
-        grid = dict(source_depths=[2e3], distances=[1e4], sampling_rate=2.0)
-        medium = dict(velocity_p=5e3, velocity_s=2.9e3, density=density)
-        data = examples.make_source(n_events=1, n_stations=2)
-        spectra = source.spectra(data.catalog, data.waveforms)
-        fit = partial(source.fit_spectra, data.catalog, data.inventory)
-        model = data.model.to_frame()
-        for make in (
-            lambda: layered_model(
-                table["depth"], table["vp"], table["vs"], density=rho
-            ),
-            lambda: synthetic.hspec96.compute(path, duration=20.0, **grid),
-            lambda: dispersion(path, [1.0, 2.0]),
-            lambda: synthetic.hspec96.compute(table, duration=20.0, **grid),
-            lambda: synthetic.qseis.compute(table, duration=20.0, **grid),
-            lambda: synthetic.wholespace.compute(**medium, **grid),
-            lambda: fit(model, spectra, density=density),
-            lambda: fit(model.assign(density=density), spectra),
-        ):
-            with pytest.raises(ValueError, match=got) if refused else nullcontext():
-                make()
 
     def test_a_checked_model_is_a_new_table(self):
         depth, vp = np.array([0.0, 4.0]), np.array([5000.0, 6000.0])

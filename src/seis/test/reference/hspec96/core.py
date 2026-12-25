@@ -38,7 +38,7 @@ def _model96(model) -> str:
         "CONSTANT VELOCITY", "LINE08", "LINE09", "LINE10", "LINE11",
         " H VP VS RHO QP QS ETAP ETAS FREFP FREFS",
     ]  # fmt: skip
-    top = model["depth"].to_numpy()
+    top = model["depth_min"].to_numpy()
     thick = np.append(np.diff(top), 0.0) / 1000.0
 
     def q(v):
@@ -97,7 +97,7 @@ def compute_arrays(
 
     Parameters
     ----------
-    velocity_model : pandas.DataFrame or path
+    velocity_model : LayeredModel, pandas.DataFrame or path
         As for `seis.synthetic.hspec96.compute()`.
     source_depths, distances, receiver_depths : array_like of float
         The grid (m; depths below the model top); receivers at the top if
@@ -128,10 +128,9 @@ def compute_arrays(
         receiver depth, distance), ``dt``, ``xleng`` (m, per source and
         receiver depth) and the grid.
     """
-    from seis.core.velocity import _layer_table
-    from seis.synthetic._store import MODEL_COLUMNS
+    from seis.core.earth import model_for
 
-    model = _layer_table(velocity_model, MODEL_COLUMNS, program="hspec96")
+    model = model_for("hspec96", velocity_model).to_frame()
     sd = np.atleast_1d(np.asarray(source_depths, dtype=np.float64))
     rd = np.atleast_1d(
         np.asarray([0.0] if receiver_depths is None else receiver_depths, float)

@@ -668,20 +668,10 @@ def test_store_beyond_hspec96s_limit(monkeypatch):
         isola.moment_tensors(catalog(), STATIONS, MODEL, stream, **quick())
 
 
-@pytest.mark.parametrize(
-    "model", [MODEL.drop(columns="vs"), MODEL.assign(vs=np.nan)], ids=["none", "nan"]
-)
-def test_model_without_shear_velocities(model):
+def test_model_without_shear_velocities():
     """An error that names them, not a skipped event."""
-    d = dataset()
-    with pytest.raises(ValueError, match="vs"):
-        isola.moment_tensors(catalog(), STATIONS, model, d.stream, **quick())
-
-
-@pytest.mark.parametrize("model", [MODEL[:0], MODEL.assign(depth=[np.nan, 1.0, 2.0])])
-def test_model_without_layers(model):
-    d = dataset()
-    with pytest.raises(ValueError, match="velocity_model: must have layers"):
+    d, model = dataset(), MODEL.replace(vs=None)
+    with pytest.raises(ValueError, match=r"^ISOLA needs vs"):
         isola.moment_tensors(catalog(), STATIONS, model, d.stream, **quick())
 
 

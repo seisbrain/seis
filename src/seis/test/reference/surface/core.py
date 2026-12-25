@@ -35,8 +35,7 @@ def _modes(
 ) -> tuple[int, np.ndarray]:
     """Run srfdis96 in ``wd``: the number of layers, and a `_MODE` for each
     mode and period. With ``group`` it finds each mode at two periods."""
-    model = velocity_model.rename(columns={"depth_min": "depth"})
-    text = _model96(model.assign(qp=np.inf, qs=np.inf))
+    text = _model96(velocity_model.assign(qp=np.inf, qs=np.inf))
     if spherical:
         text = text.replace("FLAT EARTH", "SPHERICAL EARTH")
     wd.mkdir(exist_ok=True)

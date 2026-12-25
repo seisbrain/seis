@@ -16,12 +16,9 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 
-import numpy as np
-import pandas as pd
-
 from seis.citations import cite
 from seis.core._params import compiled_names
-from seis.core.velocity import _check_density, _check_metres
+from seis.core.earth import LayeredModel
 from seis.synthetic._engine import axis, rate_groups
 from seis.synthetic._store import (
     FORCE_COMPONENTS,
@@ -91,8 +88,7 @@ def compute(
     Returns
     -------
     seis.synthetic.Store
-        One block per sampling rate and duration, its model one row
-        (``depth`` -inf, Q infinite).
+        One block per sampling rate and duration.
 
     Raises
     ------
@@ -117,8 +113,8 @@ def compute(
     from seis._seis import greens as _greens
 
     vp, vs, density = float(velocity_p), float(velocity_s), float(density)
-    _check_metres(np.array(vp), "velocity_p")
-    _check_density(np.array(density))
+    q = math.inf
+    model = LayeredModel(depth_min=0, vp=vp, vs=vs, density=density, qp=q, qs=q)
     d = axis(distances, "distances")
     sd = axis(source_depths, "source_depths")
     rd = axis([0.0] if receiver_depths is None else receiver_depths, "receiver_depths")
@@ -153,10 +149,6 @@ def compute(
         groups.append(
             {"distances": near.tolist(), "sampling_rate": rate, "duration": dur}
         )
-    model = pd.DataFrame(
-        {"depth": [-math.inf], "vp": [vp], "vs": [vs], "density": [density]}
-        | {"qp": [math.inf], "qs": [math.inf]}
-    )
     medium = {"velocity_p": vp, "velocity_s": vs, "density": density}
     return Store(
         blocks,

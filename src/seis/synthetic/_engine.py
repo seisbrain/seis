@@ -13,6 +13,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from seis._seis import qseis as _qseis
+from seis.core.earth import LayeredModel
 
 #: The highest ``frequency_max`` of an engine of layered media, and its
 #: default, as a fraction of a block's sampling rate: half the Nyquist
@@ -34,13 +35,16 @@ MIN_LEAD_PERIODS = float(_qseis.MIN_LEAD_PERIODS)
 LEAD_PERIODS = float(_qseis.LEAD_PERIODS)
 
 
+def columns(model: LayeredModel) -> list[np.ndarray]:
+    """The arguments of a model with all numbers, as the bindings take them."""
+    return [np.ascontiguousarray(x) for x in model.to_frame().to_numpy().T]
+
+
 def default_duration(vp, vs, sd, rd, d, before, rate: float) -> float:
     """1.25 times the time that the slowest wave of a model takes over each
     trace's source-receiver distance, and the time ``before`` that (s: a lead):
     the longest over the traces, in whole samples."""
     slowest = float(np.min(np.where(vs > 0.05 * vp, vs, vp)))
-    if not (math.isfinite(slowest) and slowest > 0):
-        raise ValueError("vp and vs must be positive")
     dz = np.abs(sd[:, None] - rd[None, :])[:, :, None]
     arrival = 1.25 * np.hypot(d[None, None, :], dz) / slowest
     return math.ceil(float(np.max(arrival + before)) * rate) / rate

@@ -23,6 +23,7 @@ from seis import (
     locate,
     source,
     surface,
+    synthetic,
     taup,
 )
 from seis.core import earth, traveltime
@@ -42,6 +43,9 @@ DATA = examples.load()
 STATION = pd.DataFrame(
     {"network": "XX", "station": "S1", "latitude": [40.001], "longitude": -119.999}
 ).assign(elevation=0.0)
+#: Of Green's functions; the source and the station are not in the fluid.
+GRID = dict(source_depths=[2e4], receiver_depths=[2e4], distances=[1e4])
+GRID |= dict(sampling_rate=1.0, duration=4.0, components=["ZDD"])
 #: Every program that takes the models by itself: how it is run with one. The others
 #: still take their models as they were, and only `earth.model_for()` is asked.
 RUNS = {
@@ -57,6 +61,8 @@ RUNS = {
     "make_synthetic": lambda m: examples.make_synthetic(1, 4, velocity_model=m),
     "TauP": lambda m: taup.travel_time_table(m, distance_max=5e3, depth_max=5e3),
     "seis.surface": lambda model: surface.dispersion(model, [10.0]),
+    "hspec96": lambda model: synthetic.hspec96.compute(model, **GRID),
+    "QSEIS": lambda model: synthetic.qseis.compute(model, **GRID),
     "SPECFEM2D": lambda model: sf2.mesh(
         model, x_min=0, x_max=4e4, depth_max=2e4, frequency_max=0.2
     ),
@@ -67,9 +73,10 @@ def relocated(program, model, **options):
     """The example's events, relocated with a model."""
     if isinstance(model, GradientModel):  # (GrowClust's stays above the centre)
         model = model.replace(depth=model.to_frame()["depth"] / 100.0)
-    ex = examples.load()
-    dt = catalog_differential_times(ex.catalog)
-    program.relocate(ex.catalog, ex.inventory, model, differential_times=dt, **options)
+    dt = catalog_differential_times(DATA.catalog)
+    program.relocate(
+        DATA.catalog, DATA.inventory, model, differential_times=dt, **options
+    )
 
 
 @functools.cache

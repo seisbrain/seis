@@ -5,14 +5,13 @@ from __future__ import annotations
 import importlib.util
 
 import numpy as np
-import pandas as pd
 import pytest
-import xarray as xr
-from greens_helpers import MEDIUM, small_store
+from greens_helpers import small_store
+from shared import assert_same_model
 
 import seis
 import seis.io as sio
-from seis import synthetic
+from seis import LayeredModel, synthetic
 from seis.synthetic import _store as _module
 
 
@@ -117,11 +116,9 @@ def test_store_is_immutable():
         s.foo = 1
     with pytest.raises(AttributeError):
         del s._index
-    index, model = s.index, s.velocity_model
+    index = s.index
     index.loc[0, "geometry"] = "x"
-    model.loc[0, "vp"] = 1.0
     assert s.index.loc[0, "geometry"] == "layered"
-    assert s.velocity_model.loc[0, "vp"] == MEDIUM["velocity_p"]
     with pytest.raises(TypeError):
         s.manifest["engine"] = "x"
     with pytest.raises(ValueError):
@@ -139,33 +136,28 @@ def test_index_and_manifest():
     assert row["shape"][:4] == (2, 1, 3, 15)
     assert s.manifest["conventions"] == _module.CONVENTIONS
     assert s.manifest["engine"] == "wholespace"
-    assert list(s.velocity_model.columns) == list(_module.MODEL_COLUMNS)
+    medium = {"depth_min": 0, "vp": 6000, "vs": 3464, "density": 2700}
+    want = LayeredModel(**medium, qp=np.inf, qs=np.inf)
+    assert_same_model(s.velocity_model, want)
 
 
-def test_model_table():
+def test_velocity_model():
     b = _block()
-    model = pd.DataFrame(
-        {
-            "depth": [0.0, 1000.0],
-            "vp": [5000.0, 6000.0],
-            "vs": [2900.0, 3500.0],
-            "density": [2600.0, 2700.0],
-            "qp": [200.0, 400.0],
-            "qs": [100.0, 200.0],
-        }
+    model = LayeredModel(
+        depth_min=[0.0, 1000.0],
+        vp=[5000.0, 6000.0],
+        vs=[2900.0, 3500.0],
+        density=[2600.0, 2700.0],
+        qp=[200.0, 400.0],
+        qs=[100.0, 200.0],
     )
-    s = _store(b, velocity_model=model)
-    pd.testing.assert_frame_equal(s.velocity_model, model)
-    with pytest.raises(ValueError, match="no column qs"):
-        _store(b, velocity_model=model.drop(columns="qs"))
-    with pytest.raises(ValueError, match="NaN"):
-        _store(b, velocity_model=model.assign(qp=np.nan))
-    with pytest.raises(ValueError, match="depth must increase"):
-        _store(b, velocity_model=model.assign(depth=[1.0, 0.0]))
-    for other in ([1, 2], xr.Dataset.from_dataframe(model.set_index("depth"))):
-        with pytest.raises(TypeError, match=r"DataFrame of layers .*layered_model"):
+    assert _store(b, velocity_model=model).velocity_model is model
+    assert _store(b).velocity_model is None
+    for other in (model.replace(qs=None), model.to_frame()):
+        with pytest.raises(
+            ValueError, match=r"^velocity_model: must be a seis\.Layered"
+        ):
             _store(b, velocity_model=other)
-    assert _store(b).velocity_model.empty
 
 
 def test_parameters():

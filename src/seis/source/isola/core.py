@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import os
 from collections.abc import Mapping, Sequence
 from typing import Any, NamedTuple
 
@@ -19,7 +18,7 @@ from seis.core import tables as T
 from seis.core._checks import in_order, not_negative, positive
 from seis.core._params import Defaults, check_settings, compiled_names, takes_settings
 from seis.core._uncertainty import ONE_SIGMA
-from seis.core.earth import LayeredModel
+from seis.core.earth import LayeredModel, ModelLike, model_for
 from seis.core.select import _located_origins
 from seis.core.stations import StationLookup, StationsLike, warn_sea_level
 from seis.core.traveltime import _first_arrival
@@ -116,7 +115,7 @@ class MomentTensors(NamedTuple):
 def moment_tensors(
     catalog,
     stations: StationsLike,
-    velocity_model: pd.DataFrame | str | os.PathLike | None,
+    velocity_model: ModelLike | None,
     waveforms,
     *,
     frequency_min: float,
@@ -147,9 +146,9 @@ def moment_tensors(
     stations : path, Inventory or pandas.DataFrame
         A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
-    velocity_model : pandas.DataFrame, str, PathLike or None
-        A 1D model with density and Q (`seis.core.velocity.layered_model()`), or
-        the path of a file of one. None with a ``store``.
+    velocity_model : LayeredModel, pandas.DataFrame, path or None
+        The [earth model](../user-guide/earth_models.qmd): layers with ``vs``,
+        ``density``, ``qp`` and ``qs``, none of them a fluid. None with a ``store``.
     waveforms : Spool, Patch, Stream or mapping
         The records of all events, or a mapping of event ids to those of each:
         velocity or displacement, without the instrument response, at one
@@ -250,12 +249,12 @@ def moment_tensors(
     import numpy as np
     import pandas as pd
 
+    import seis
     import seis.source.isola as isola
     from seis import core, source, synthetic
 
-    model = pd.DataFrame({"depth": [0.0, 3000.0], "vp": [5000.0, 6200.0],
-                          "vs": [2900.0, 3600.0], "density": [2500.0, 2800.0],
-                          "qp": [300.0, 600.0], "qs": [150.0, 300.0]})
+    model = seis.LayeredModel(depth_min=[0, 3000], vp=[5000, 6200], vs=[2900, 3600],
+                              density=[2500, 2800], qp=[300, 600], qs=[150, 300])
     stations = pd.DataFrame({"network": "XX", "station": ["A", "B", "C"],
                              "latitude": [0.3, -0.2, 0.05],
                              "longitude": [0.1, 0.3, -0.4], "elevation": 0.0})
@@ -305,8 +304,6 @@ def _moment_tensors(
     settings,
 ) -> MomentTensors:
     """`moment_tensors()`, or that of `seis.source.isola.legacy`."""
-    from seis.synthetic import _pairs
-
     if (velocity_model is None) == (store is None):
         raise ValueError("give either a velocity_model or a store")
     settings = check_settings(settings, SETTINGS)
@@ -353,7 +350,13 @@ def _moment_tensors(
     if covariance == "noise":
         noise_length = opts["noise_length"] or 4.0 * window_length
     station_settings = C.check_station_settings(station_settings)
-    model = None if velocity_model is None else _pairs.model_table(velocity_model)
+    model = (
+        model_for("ISOLA", velocity_model) if store is None else store.velocity_model
+    )
+    if model is None:
+        raise ValueError(
+            "store: must have its velocity_model, for the times of the first waves"
+        )
     lookup = StationLookup(stations)
     tables = T.given_tables(catalog)
     refs = _located_origins(tables)
@@ -423,10 +426,9 @@ def _moment_tensors(
                 "negative moment: try its rake + 180)"
             )
             continue
-        layers = model if store is None else store.velocity_model
-        short.extend(_before_s(rec, origin, layers))
+        short.extend(_before_s(rec, origin, model))
         # rows now: the records and grids of each event are not kept
-        events.append(_event_rows(origin, rec, points, out, opts, mode, layers))
+        events.append(_event_rows(origin, rec, points, out, opts, mode, model))
         trials.append(_trials(origin, points, out, opts))
     if refused and len(refused) == len(refs):
         raise ValueError(refused[0])  # (no fault of an event, but of the call)
@@ -479,11 +481,11 @@ def _beyond_store(store, points: pd.DataFrame, rec, datum: float | None) -> str 
 def _check_ends(store, points: np.ndarray, until: np.ndarray) -> None:
     """``ValueError`` if the traces of ``store`` at ``points`` (rows of source
     depth, receiver depth and distance) end before the window does (``until``, s)
-    and before the slowest S wave of its model, if it has one: the final values that
-    follow would stand for waves."""
+    and before the slowest S wave of its model: the final values that follow would
+    stand for waves."""
     from seis.synthetic import _synth
 
-    vs = store.velocity_model["vs"]
+    vs = store.velocity_model._values("vs")
     slowest = np.hypot(points[:, 0] - points[:, 1], points[:, 2]) / vs[vs > 0].min()
     missing = (np.fmin(until, slowest) - _synth.ends(store, points)).max()
     if missing > 1e-6:
@@ -494,12 +496,13 @@ def _check_ends(store, points: np.ndarray, until: np.ndarray) -> None:
         )
 
 
-def _before_s(rec, origin, model) -> list[str]:
+def _before_s(rec, origin, model: LayeredModel) -> list[str]:
     """The event, if the window ends before the direct S wave can be at one of
     the stations: a straight ray at the fastest S velocity above the source."""
     dist = C.geometry(pd.DataFrame([origin]), rec.stations)[0][0]
     depth = np.maximum(origin.depth + rec.stations["top"].to_numpy(), 0.0)
-    fastest = np.array([model["vs"][model["depth"] <= z].max() for z in depth])
+    layers = model.to_frame()
+    fastest = np.array([layers["vs"][layers["depth_min"] <= z].max() for z in depth])
     end = rec.start + (rec.data.shape[-1] - 1) / rec.sampling_rate
     late = np.hypot(dist, depth) > fastest * end
     if not late.any():
@@ -509,16 +512,13 @@ def _before_s(rec, origin, model) -> list[str]:
     ]
 
 
-def _first_p(rec, source, model) -> float:
+def _first_p(rec, source, model: LayeredModel) -> float:
     """When the first P wave of ``source`` is at the nearest station (s after its
     time)."""
     dist = C.geometry(pd.DataFrame([source]), rec.stations)[0][0]
     top, receiver = rec.stations[["top", "receiver_depth"]].to_numpy()[dist.argmin()]
     depth = max(source.depth + top, receiver)
-    # (the top of a whole space is -inf)
-    layers = model.assign(depth_min=model["depth"].clip(lower=0.0))
-    layers = LayeredModel(**layers.drop(columns="depth"))
-    return _first_arrival(layers, depth, dist.min(), "P", receiver)[0]
+    return _first_arrival(model, depth, dist.min(), "P", receiver)[0]
 
 
 def _invert(

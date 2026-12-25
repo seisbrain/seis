@@ -9,14 +9,13 @@ from __future__ import annotations
 import math
 
 import numpy as np
-import pandas as pd
 
 from seis.citations import cite
 from seis.core._checks import each, positive
-from seis.core.velocity import _layer_table
+from seis.core.earth import LayeredModel, ModelLike, model_for
 from seis.exceptions import GreensStoreError
 from seis.synthetic._engine import LEAD_PERIODS
-from seis.synthetic._store import MODEL_COLUMNS, Store
+from seis.synthetic._store import Store
 from seis.synthetic._synth import NODE_SPACING
 
 #: Sources less deep than this below the receivers (m) take a `NODE_SPACING`
@@ -49,7 +48,7 @@ BAND_PERIODS = 2.0
 
 @cite("herrmann2013cps", "bouchon1981", "wang1980")
 def compute_for_pairs(
-    velocity_model,
+    velocity_model: ModelLike,
     *,
     distances,
     source_depths,
@@ -68,9 +67,9 @@ def compute_for_pairs(
 
     Parameters
     ----------
-    velocity_model : pandas.DataFrame or path
-        A layered model with density and Q, as for
-        `seis.synthetic.hspec96.compute()`.
+    velocity_model : LayeredModel, pandas.DataFrame or path
+        The [earth model](../user-guide/earth_models.qmd): layers with ``vs``,
+        ``density``, ``qp`` and ``qs``, none of them a fluid.
     distances, source_depths, receiver_depths : float or array_like of float
         The horizontal distance, source depth and receiver depth (m) of each
         pair: arrays of one shape, or of shapes that numpy broadcasts to one,
@@ -106,17 +105,13 @@ def compute_for_pairs(
     Examples
     --------
     ```python
-    import pandas as pd
+    import seis
     from seis import synthetic
 
-    model = pd.DataFrame({
-        "depth": [0.0, 2000.0, 20000.0],
-        "vp": [4500.0, 6000.0, 7800.0],
-        "vs": [2600.0, 3460.0, 4400.0],
-        "density": [2400.0, 2700.0, 3300.0],
-        "qp": [200.0, 600.0, 1000.0],
-        "qs": [100.0, 300.0, 500.0],
-    })
+    model = seis.LayeredModel(
+        depth_min=[0, 2000, 20000], vp=[4500, 6000, 7800], vs=[2600, 3460, 4400],
+        density=[2400, 2700, 3300], qp=[200, 600, 1000], qs=[100, 300, 500],
+    )
     store = synthetic.compute_for_pairs(
         model, distances=[12300.0, 17800.0, 31000.0], source_depths=8000.0,
         frequency_max=0.5, sampling_rate=4.0, duration=40.0,
@@ -145,7 +140,7 @@ def compute_for_pairs(
         good = np.isfinite(values) & (values >= 0)
         each(name, values, good, "must be finite and not negative")
     return for_pairs(
-        model_table(velocity_model),
+        model_for("hspec96", velocity_model),
         **pairs,
         frequency_max=highest,
         sampling_rate=rate,
@@ -154,21 +149,8 @@ def compute_for_pairs(
     )
 
 
-def model_table(velocity_model) -> pd.DataFrame:
-    """The layers of a 1D model, as `seis.synthetic.hspec96` takes them."""
-    model = _layer_table(velocity_model, MODEL_COLUMNS, program="hspec96")
-    if not len(model) or not np.isfinite(model["depth"]).all():
-        raise ValueError("velocity_model: must have layers, each with a finite top")
-    if not (model["vs"] > 0).all():
-        raise ValueError(
-            "velocity_model: every layer needs a vs above 0: hspec96 has no fluid "
-            "layers, such as water"
-        )
-    return model
-
-
 def for_pairs(
-    model: pd.DataFrame,
+    model: LayeredModel,
     *,
     distances: np.ndarray,
     source_depths: np.ndarray,
@@ -178,14 +160,14 @@ def for_pairs(
     duration: float,
     components,
 ) -> Store:
-    """`compute_for_pairs()` with a `model_table()` and checked arrays."""
+    """`compute_for_pairs()` with a model that hspec96 can take and checked arrays."""
     from seis.synthetic.hspec96.core import _compute
 
     distances, source_depths, receiver_depths = np.broadcast_arrays(
         distances, source_depths, receiver_depths
     )
-    vs = model["vs"].to_numpy()
-    top = model["depth"].to_numpy() - model["depth"].iloc[0]
+    vs, top = model._values("vs"), model._values("depth_min")
+    top = top - top[0]
     height = float(abs(source_depths - receiver_depths).min())
     near = float(distances.min())
 
@@ -206,7 +188,7 @@ def for_pairs(
     sources = depths(source_depths, receiver_depths, JUMP)
     receivers = depths(receiver_depths, source_depths, 0.0)
     # no later than the first arrival, which no ray is ahead of
-    first = math.hypot(near, height) / model["vp"].max()
+    first = math.hypot(near, height) / model._values("vp").max()
     least = BAND_PERIODS / first if first else math.inf
     usual = min(BAND_FACTOR * frequency_max, sampling_rate / 4)
     band = min(max(usual, least), sampling_rate / 4)

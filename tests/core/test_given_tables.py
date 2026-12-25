@@ -622,8 +622,8 @@ def test_event_depths_in_km():
 
 #: The readers of a layered model, of all the programs that have one.
 MODEL_READERS = {
-    "most programs": lambda model: velocity._checked_1d(model, "HypoDD", ""),
-    "programs of the earth models": lambda model: model_for("Hypoinverse", model),
+    "programs of the old models": lambda model: velocity._checked_1d(model, "HASH", ""),
+    "most programs": lambda model: model_for("HypoDD", model),
     "NonLinLoc's grids": lambda model: travel_time_grids(
         channel_table(stations_file(["00"], dtype=str)),
         model,
@@ -640,11 +640,12 @@ def test_layers_in_km(reader):
     read = MODEL_READERS[reader]
     vp = np.array([5000.0, 6000.0, 8000.0])
     table = seis.LayeredModel(depth_min=[0, 4, 15], vp=vp, vs=vp / 1.75).to_frame()
-    say = "velocity_model.depth: must be in m, the deepest layer starts at 15 (km?)"
-    if reader in ("programs of the earth models", "NonLinLoc's grids"):
-        say = "velocity_model.depth_min: must be in m, the deepest is 15 (km?)"
+    say = "velocity_model.depth_min: must be in m, the deepest is 15 (km?)"
+    if reader == "programs of the old models":
+        say = "velocity_model.depth: must be in m, the deepest layer starts at 15 (km?)"
     one_warning(RiskySettingWarning, say, read, table)
     silent(read, table.assign(depth_min=table["depth_min"] * 1000))
     silent(read, table[:1])
     # Soil is ordinary there.
-    silent(velocity._layer_table, table, ["depth", "vp"], program="QSEIS")
+    layers = table.assign(density=2700.0, qp=300.0, qs=150.0)
+    silent(partial(model_for, "QSEIS"), layers)

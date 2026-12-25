@@ -601,23 +601,3 @@ def _checked_layers(velocity_model) -> pd.DataFrame:
         model["depth"].to_numpy(), "velocity_model.depth", "the deepest layer starts at"
     )
     return model
-
-
-def _layer_table(velocity_model, columns, *, program: str) -> pd.DataFrame:
-    """The ``columns`` (float64) of a layered model, a table or a file of
-    one, for a program that needs more than ``vp`` and ``vs``. The program
-    checks the values, but for their units."""
-    model = _layers(_read_1d(velocity_model, program, "give a layered model"))
-    missing = [c for c in columns if c not in model.columns]
-    if missing:
-        raise ValueError(
-            f"velocity_model: {program} needs {', '.join(columns)}; it has no "
-            f"{', '.join(missing)} (layered_model() takes density= in kg/m³, qp= "
-            "and qs=, inf for no attenuation; a table or file has a column of each)"
-        )
-    out = pd.DataFrame({c: model[c].to_numpy(dtype=np.float64) for c in columns})
-    if "vp" in columns:
-        _check_metres(out["vp"].to_numpy())
-    if "density" in columns:
-        _check_density(out["density"].to_numpy())
-    return out

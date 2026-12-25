@@ -576,7 +576,7 @@ def _check_specfem2d(data: _Data) -> str:
 
 
 def _check_greens(data: _Data) -> str:
-    from seis import synthetic
+    from seis import LayeredModel, synthetic
     from seis.synthetic import hspec96, qseis, wholespace
 
     grid: dict[str, Any] = {
@@ -616,15 +616,13 @@ def _check_greens(data: _Data) -> str:
     off = float(np.abs(left - want).max() / want.max())
     _expect(off < 1e-6, f"displacement of an explosion {off:.1e} off")
     # two methods, one layered model
-    model = pd.DataFrame(
-        {
-            "depth": [0.0, 2000.0],
-            "vp": [4500.0, 6000.0],
-            "vs": [2600.0, 3464.0],
-            "density": [2400.0, 2700.0],
-            "qp": [300.0, 600.0],
-            "qs": [150.0, 300.0],
-        }
+    model = LayeredModel(
+        depth_min=[0.0, 2000.0],
+        vp=[4500.0, 6000.0],
+        vs=[2600.0, 3464.0],
+        density=[2400.0, 2700.0],
+        qp=[300.0, 600.0],
+        qs=[150.0, 300.0],
     )
     tensor = np.array([-0.4, 0.1, 0.3, 0.2, -0.5, 0.6]) * 1e15
     one, other = (
@@ -817,18 +815,16 @@ def _check_isola(data: _Data) -> str:
     import pandas as pd
 
     import seis.source.isola as isola
-    from seis import core, source, synthetic
+    from seis import LayeredModel, core, source, synthetic
     from seis.synthetic import hspec96
 
-    model = pd.DataFrame(
-        {
-            "depth": [0.0, 4000.0],
-            "vp": [5000.0, 6200.0],
-            "vs": [2900.0, 3600.0],
-            "density": [2500.0, 2800.0],
-            "qp": [300.0, 600.0],
-            "qs": [150.0, 300.0],
-        }
+    model = LayeredModel(
+        depth_min=[0.0, 4000.0],
+        vp=[5000.0, 6200.0],
+        vs=[2900.0, 3600.0],
+        density=[2500.0, 2800.0],
+        qp=[300.0, 600.0],
+        qs=[150.0, 300.0],
     )
     stations = pd.DataFrame(
         {

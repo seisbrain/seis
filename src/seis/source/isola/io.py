@@ -14,6 +14,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from seis.core.earth import LayeredModel
 from seis.io._source import source_text
 
 MODES = {1: "full", 2: "deviatoric", 3: "double_couple", 4: "fixed"}
@@ -216,7 +217,7 @@ def read_raw(path=None, *, text: str | None = None) -> pd.DataFrame:
     )
 
 
-def read_crustal(path=None, *, text: str | None = None) -> pd.DataFrame:
+def read_crustal(path=None, *, text: str | None = None) -> LayeredModel:
     """
     Read ISOLA's crustal model (``crustal.dat``) as written, in seis's
     units.
@@ -233,9 +234,8 @@ def read_crustal(path=None, *, text: str | None = None) -> pd.DataFrame:
 
     Returns
     -------
-    pandas.DataFrame
-        A layered model of `seis.synthetic.hspec96.compute()`: ``depth`` (m),
-        ``vp``, ``vs`` (m/s), ``density`` (kg/m³), ``qp``, ``qs``.
+    seis.LayeredModel
+        The model, for `moment_tensors()` and `seis.synthetic.hspec96.compute()`.
 
     Raises
     ------
@@ -250,15 +250,9 @@ def read_crustal(path=None, *, text: str | None = None) -> pd.DataFrame:
     if n < 1 or len(rows) < n:
         raise ValueError(f"crustal.dat announces {n} layers and has {len(rows)}")
     v = np.array([_numbers(r, 6, "layer") for r in rows], dtype=np.float64)
-    return pd.DataFrame(
-        {
-            "depth": 1000.0 * v[:, 0],
-            "vp": 1000.0 * v[:, 1],
-            "vs": 1000.0 * v[:, 2],
-            "density": 1000.0 * v[:, 3],
-            "qp": v[:, 4],
-            "qs": v[:, 5],
-        }
+    top, vp, vs, density = 1000.0 * v[:, :4].T
+    return LayeredModel(
+        depth_min=top, vp=vp, vs=vs, density=density, qp=v[:, 4], qs=v[:, 5]
     )
 
 

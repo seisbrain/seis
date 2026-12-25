@@ -34,12 +34,6 @@ pub const MAX_EVENTS: usize = 1 << 22;
 /// stands for, as in HASH (`if (sez.le.0.) sez=1.`).
 const DEFAULT_DEPTH_SIGMA: f64 = 1.0;
 
-/// Largest accepted number of acceptable-mechanism rows that a call may
-/// return: 2^25, about 33 million rows of 32 bytes (1 GB). Checked before
-/// the search as the number of events with at least ``min_observations``
-/// observations times ``max_output`` (at most the grid size).
-pub const MAX_OUTPUT_ROWS: usize = 1 << 25;
-
 /// Control parameters of [`focal_mechanisms`]. The defaults are those
 /// suggested by the HASH example drivers.
 #[derive(Clone, Debug, PartialEq)]
@@ -59,8 +53,6 @@ pub struct HashParams {
     /// Number of acceptable mechanisms used for the preferred solution; a
     /// random subset is drawn when there are more (HASH ``nmax0``).
     pub max_mechanisms: usize,
-    /// Number of acceptable mechanisms reported per event (HASH ``maxout``).
-    pub max_output: usize,
     /// Assumed fraction of wrong polarities (HASH ``badfrac``), 0 to 1.
     pub bad_fraction: f64,
     /// Maximum source-station distance (km).
@@ -105,7 +97,6 @@ impl Default for HashParams {
             grid_spacing: 5.0,
             n_trials: 30,
             max_mechanisms: 500,
-            max_output: 500,
             bad_fraction: 0.1,
             max_distance: 120.0,
             cutoff_angle: 45.0,
@@ -274,8 +265,6 @@ pub struct EventResult {
     pub n_depth_above_table: usize,
     pub n_depth_below_table: usize,
     pub invalid_observation: Option<usize>,
-    /// Up to ``max_output`` acceptable mechanisms as (strike, dip, rake).
-    pub acceptable: Vec<[f64; 3]>,
     /// Indices (into the observation arrays) of the observations used.
     pub used: Vec<usize>,
     /// First-trial azimuth of each used observation.
@@ -343,11 +332,6 @@ pub struct FocalMechanisms {
     /// Quality letter (ASCII) of each solution.
     pub solution_quality: Vec<u8>,
 
-    pub acceptable_event: Vec<i64>,
-    pub acceptable_strike: Vec<f64>,
-    pub acceptable_dip: Vec<f64>,
-    pub acceptable_rake: Vec<f64>,
-
     pub used_event: Vec<i64>,
     /// Index into the observation arrays.
     pub used_observation: Vec<i64>,
@@ -376,7 +360,6 @@ impl FocalMechanisms {
     /// The result of event ``i`` gathered into one struct.
     pub fn event(&self, i: usize) -> EventResult {
         let sol = rows(&self.solution_event, i);
-        let acc = rows(&self.acceptable_event, i);
         let used = rows(&self.used_event, i);
         let grade = |q: u8| match q {
             b'A' => Quality::A,
@@ -408,15 +391,6 @@ impl FocalMechanisms {
             n_depth_above_table: self.n_depth_above_table[i] as usize,
             n_depth_below_table: self.n_depth_below_table[i] as usize,
             invalid_observation: usize::try_from(self.invalid_observation[i]).ok(),
-            acceptable: acc
-                .map(|k| {
-                    [
-                        self.acceptable_strike[k],
-                        self.acceptable_dip[k],
-                        self.acceptable_rake[k],
-                    ]
-                })
-                .collect(),
             used: self.used_observation[used.clone()]
                 .iter()
                 .map(|&k| k as usize)
@@ -452,12 +426,6 @@ impl FocalMechanisms {
             self.station_distribution_ratio
                 .push(m.station_distribution_ratio);
             self.solution_quality.push(m.quality.code() as u8);
-        }
-        for a in &r.acceptable {
-            self.acceptable_event.push(e);
-            self.acceptable_strike.push(a[0]);
-            self.acceptable_dip.push(a[1]);
-            self.acceptable_rake.push(a[2]);
         }
         for (k, &i) in r.used.iter().enumerate() {
             self.used_event.push(e);
@@ -579,19 +547,6 @@ pub fn focal_mechanisms(
     check_params(params)?;
     let ranges = check_input(obs, events, rays, params)?;
     let grid = &RotationGrid::new(params.grid_spacing)?;
-    let candidates = ranges
-        .iter()
-        .filter(|(a, b)| b - a >= params.min_observations)
-        .count();
-    let rows = candidates.saturating_mul(params.max_output.min(grid.len()));
-    if rows > MAX_OUTPUT_ROWS {
-        let rule = format!(
-            "must give at most {MAX_OUTPUT_ROWS} rows of acceptable mechanisms for the \
-             {candidates} events"
-        );
-        let e = CheckError::new(Kind::TooLarge, "max_output", rule);
-        return Err(e.got(params.max_output).into());
-    }
     let results: Vec<EventResult> = ranges
         .par_iter()
         .enumerate()
@@ -643,7 +598,6 @@ fn empty_result() -> EventResult {
         n_depth_above_table: 0,
         n_depth_below_table: 0,
         invalid_observation: None,
-        acceptable: Vec::new(),
         used: Vec::new(),
         azimuth: Vec::new(),
         takeoff: Vec::new(),
@@ -910,14 +864,6 @@ fn run_event(
     let sample = sample_acceptable(&accepted, p.max_mechanisms, &mut rng);
     let normals: Vec<_> = sample.iter().map(|&i| grid.normal(i)).collect();
     let slips: Vec<_> = sample.iter().map(|&i| grid.slip(i)).collect();
-    result.acceptable = sample
-        .iter()
-        .take(p.max_output)
-        .map(|&i| {
-            let (s, d, r) = grid.sdr(i);
-            [s, d, r]
-        })
-        .collect();
 
     let solutions = probability(
         &normals,
@@ -1141,7 +1087,6 @@ mod tests {
             assert_eq!(m.sp_misfit, 0.0);
             assert_eq!(r.n_polarities, 40);
             assert_eq!(r.used, (ev * 40..ev * 40 + 40).collect::<Vec<_>>());
-            assert!(r.n_acceptable >= r.acceptable.len());
             assert_eq!((r.n_depth_above_table, r.n_depth_below_table), (0, 0));
             assert_eq!(res.quality[ev], r.quality_code() as u8);
             assert!(matches!(r.quality_code(), 'A'..='D'));
@@ -1149,7 +1094,6 @@ mod tests {
         // Column lengths agree.
         assert_eq!(res.solution_event.len(), res.strike.len());
         assert_eq!(res.used_event.len(), 120);
-        assert_eq!(res.acceptable_event.len(), res.acceptable_rake.len());
     }
 
     #[test]
@@ -1358,27 +1302,6 @@ mod tests {
     }
 
     #[test]
-    fn subsets_and_output_limits() {
-        // Few, noisy polarities: many acceptable mechanisms.
-        let mut d = data(2, 10, [10.0, 50.0, 0.0], 0);
-        for k in [0, 3, 7] {
-            d.polarity[k] = -d.polarity[k];
-        }
-        let p = HashParams {
-            max_mechanisms: 50,
-            max_output: 20,
-            ..params()
-        };
-        let r = d.run(&p).unwrap().event(0);
-        assert!(r.n_acceptable > 50);
-        assert_eq!(r.acceptable.len(), 20);
-        // Different seeds draw different subsets.
-        let p2 = HashParams { seed: 99, ..p };
-        let r2 = d.run(&p2).unwrap().event(0);
-        assert_ne!(r.acceptable, r2.acceptable);
-    }
-
-    #[test]
     fn independent_of_thread_count() {
         let mut d = data(6, 16, [200.0, 30.0, 120.0], 4);
         d.polarity[2] = -d.polarity[2];
@@ -1569,7 +1492,7 @@ mod tests {
     }
 
     #[test]
-    fn event_and_output_counts_are_bounded() {
+    fn the_number_of_events_is_bounded() {
         // Offsets broadcast from one value describe many empty events in a
         // few bytes; they are rejected before anything is allocated.
         let zero = aview1(&[0i64]);
@@ -1597,28 +1520,6 @@ mod tests {
             err,
             HashError::Check(e) if e.kind == Kind::TooLarge
         ));
-        // Acceptable-mechanism rows: events times max_output (at most the
-        // grid size) is checked before the search.
-        let grid = RotationGrid::new(params().grid_spacing).unwrap();
-        let n = MAX_OUTPUT_ROWS / grid.len() + 1;
-        let d = data(n, 1, [10.0, 50.0, 0.0], 0);
-        let p = HashParams {
-            min_observations: 1,
-            max_output: usize::MAX,
-            ..params()
-        };
-        let err = d.run(&p).unwrap_err();
-        assert!(matches!(
-            err,
-            HashError::Check(e) if e.name == "max_output"
-        ));
-        let p = HashParams {
-            max_output: 0,
-            n_trials: 1,
-            max_mechanisms: 1,
-            ..p
-        };
-        assert!(d.run(&p).is_ok());
     }
 
     #[test]

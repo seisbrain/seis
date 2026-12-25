@@ -138,7 +138,6 @@ impl Control {
             max_takeoff_gap: self.max_pgap as f64,
             grid_spacing: self.dang,
             n_trials: self.nmc,
-            max_output: self.maxout,
             bad_fraction: self.badfrac,
             max_distance: self.delmax,
             cutoff_angle: self.cangle,

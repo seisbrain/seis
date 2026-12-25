@@ -88,7 +88,6 @@ fn main() {
     let wanted = |c: &str| names.is_empty() || names.contains(&c);
     let params = HashParams {
         n_trials: 30,
-        max_output: 0,
         ..HashParams::default()
     };
     let n = 40;

@@ -195,11 +195,7 @@ settings! { HashParams {
 /// ``HashParams`` from the keyword parameters of `function` (``None``: the
 /// default).
 fn params(params: Option<&Bound<'_, PyDict>>, function: &str) -> PyResult<HashParams> {
-    // (the catalog API gives the solutions, not every acceptable mechanism)
-    let mut p = HashParams {
-        max_output: 0,
-        ..HashParams::default()
-    };
+    let mut p = HashParams::default();
     apply(&mut p, params, function)?;
     Ok(p)
 }

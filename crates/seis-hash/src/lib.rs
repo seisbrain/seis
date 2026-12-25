@@ -49,8 +49,8 @@ pub mod search;
 pub mod table;
 
 pub use driver::{
-    EventResult, Events, Failure, FocalMechanisms, HashParams, MAX_EVENTS, MAX_OUTPUT_ROWS,
-    MAX_TRIAL_RAYS, Mechanism, Observations, Quality, RaySource, focal_mechanisms,
+    EventResult, Events, Failure, FocalMechanisms, HashParams, MAX_EVENTS, MAX_TRIAL_RAYS,
+    Mechanism, Observations, Quality, RaySource, focal_mechanisms,
 };
 pub use error::HashError;
 pub use grid::RotationGrid;

@@ -30,10 +30,11 @@ use numpy::{Element, IntoPyArray, PyArray2, PyReadonlyArrayDyn};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use seis_xcorr::align as alignment;
+use seis_xcorr::linkage::Method as Linkage;
 use seis_xcorr::subspace::Detectors;
 use seis_xcorr::{MAX_ROWS, Params, Rows};
 
-use crate::common::settings::{apply, dump};
+use crate::common::settings::{Setting, apply, dump, expected};
 use crate::common::traces::Traces;
 use crate::common::{
     Addresses, array_arg, columns, count, detach, functions, settings, slice, value_error, view,
@@ -139,7 +140,36 @@ fn measure<'py>(
     Ok(out)
 }
 
-settings! { alignment::Params { max_lag, min_cc } }
+/// [`Linkage`] by name.
+struct LinkageName(Linkage);
+
+impl From<Linkage> for LinkageName {
+    fn from(l: Linkage) -> Self {
+        Self(l)
+    }
+}
+
+impl From<LinkageName> for Linkage {
+    fn from(l: LinkageName) -> Self {
+        l.0
+    }
+}
+
+impl Setting for LinkageName {
+    fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
+        let text: String = value
+            .extract()
+            .map_err(|_| expected(name, "a str", value))?;
+        Linkage::from_name(&text).map(Self).map_err(value_error)
+    }
+    fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        self.0.name().to_string().put(py)
+    }
+}
+
+settings! { alignment::Params {
+    max_lag, linkage as LinkageName, min_cc,
+} }
 
 /// The parameters of ``cluster`` from the keywords of `function`, checked.
 fn cluster_params(

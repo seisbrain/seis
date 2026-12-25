@@ -60,6 +60,8 @@ $$
 
 with $M_0$ in N·m. @hanks1979 [eq. 7] define $M_w = \tfrac{2}{3} \log_{10} M_0 - 10.7$ with $M_0$ in dyn·cm, which is 9.05 in place of 9.1 in N·m: the IASPEI form gives an $M_w$ 0.033 lower for the same moment.
 
+**Spectral level.** `spectral_level` is $M_0$ in the units of the spectrum, $\Omega_0 = M_0 / (C \, G)$ (m·s), so that $\Omega_0 \, 10^{1.5 (\hat{Y}(f) - M_w)}$ is the fitted displacement spectrum. Boatwright's $G$ depends on the frequency below 0.25 Hz: the level then has the $G$ of 0.25 Hz and above, and below that the curve is off the spectrum by the ratio of the two.
+
 **Source radius and stress drop.** For a circular source [@kaneko2014, eqs. 1 and 2]
 
 $$

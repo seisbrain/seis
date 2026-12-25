@@ -157,8 +157,8 @@ fn completeness_magnitude<'py>(
 
 /// The b-value and a-value of the magnitudes at or above
 /// ``completeness_magnitude``. Returns a dict of the floats ``b_value``,
-/// ``b_value_uncertainty``, ``a_value`` and ``completeness_magnitude`` and
-/// the int ``n_events``.
+/// ``b_value_uncertainty``, ``a_value``, ``completeness_magnitude`` and
+/// ``magnitude_bin`` and the int ``n_events``.
 #[pyfunction]
 #[pyo3(signature = (magnitudes, completeness_magnitude, _debug_input_addresses=false, **params))]
 fn b_value<'py>(
@@ -175,6 +175,7 @@ fn b_value<'py>(
         |out, r| {
             columns!(into *out, r; scalar b_value, scalar b_value_uncertainty, scalar a_value,
                 scalar completeness_magnitude, scalar n_events);
+            columns!(into *out, p; scalar magnitude_bin);
             Ok(())
         },
     )

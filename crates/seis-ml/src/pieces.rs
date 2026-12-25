@@ -785,8 +785,7 @@ impl Long {
             .map(|b| (b, raw(b.record, b.raw.clone())))
             .collect();
         // (what they notice is known: [`Picker::new`], [`Long::new`])
-        let zerophase = params.zerophase_resample;
-        stream::preprocess(&mut whole, spec, zerophase, &mut Notes::default())?;
+        stream::preprocess(&mut whole, spec, &mut Notes::default())?;
         let whole = whole.into_iter().map(|t| t.data.into_owned());
         self.kept.extend(load.into_iter().zip(whole));
         self.kept
@@ -797,7 +796,7 @@ impl Long {
                 return Ok(());
             }
             let t = std::slice::from_mut(t);
-            stream::preprocess(t, spec, zerophase, &mut Notes::default())
+            stream::preprocess(t, spec, &mut Notes::default())
         })?;
         let mut blocks = blocks.into_iter().map(|(_, t)| t);
         let arrays = pieces.iter().map(|p| {
@@ -902,8 +901,6 @@ mod tests {
             stacking: Stacking::Avg,
             strict,
             flexible_horizontal_components: true,
-            zerophase_resample: true,
-            batch_size: 7,
         }
     }
 

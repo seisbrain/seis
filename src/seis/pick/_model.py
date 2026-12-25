@@ -49,8 +49,6 @@ _SETTINGS = dict.fromkeys(
         "stacking",
         "strict",
         "flexible_horizontal_components",
-        "zerophase_resample",
-        "batch_size",
     )
 )
 
@@ -99,8 +97,6 @@ def _checked(options: dict, defaults: dict) -> dict:
             rule = "two times (s) of at least 0, before and after"
         elif name == "stacking":
             good, rule = value in ("avg", "max"), "'avg' or 'max'"
-        elif name == "batch_size":
-            good, rule = value >= 1 and value % 1 == 0, "a whole number of at least 1"
         else:
             good, rule = isinstance(value, bool | np.bool_), "True or False"
         if not good:
@@ -133,7 +129,6 @@ def _prepared(entry: dict, options: dict, waveforms) -> tuple[dict, _lanes.Lanes
         waveforms, order, flexible, values["strict"], rate, SLOWEST
     )
     needs = ("component_order", "in_samples", "norm", "norm_axes", "taper", "filter")
-    how = ("stacking", "strict", "zerophase_resample", "batch_size")
     given = {
         "sampling_rate": rates,
         "start": lanes.start,
@@ -142,8 +137,9 @@ def _prepared(entry: dict, options: dict, waveforms) -> tuple[dict, _lanes.Lanes
         "model_sampling_rate": rate,
         "overlap": float(overlap),
         "blinding": blinding,
+        "stacking": values["stacking"],
+        "strict": values["strict"],
         "flexible_horizontal_components": flexible,
-        **{name: values[name] for name in how},
     }
     return values, lanes, given
 
@@ -332,11 +328,6 @@ def model_pick(
           missing component is zeros.
         - ``flexible_horizontal_components``, default None: Take components 1 and 2
           for N and E.
-        - ``zerophase_resample``, default None: Filter with zero phase where the
-          sampling rate falls by a whole factor, such as from 200 to 100 Hz; no
-          effect at other rates.
-        - ``batch_size``, default None: Windows in memory at once; no effect on the
-          result.
 
     Returns
     -------
@@ -398,11 +389,6 @@ def model_detection(
           missing component is zeros.
         - ``flexible_horizontal_components``, default None: Take components 1 and 2
           for N and E.
-        - ``zerophase_resample``, default None: Filter with zero phase where the
-          sampling rate falls by a whole factor, such as from 200 to 100 Hz; no
-          effect at other rates.
-        - ``batch_size``, default None: Windows in memory at once; no effect on the
-          result.
 
     Returns
     -------
@@ -457,11 +443,6 @@ def model_characteristic(
           missing component is zeros.
         - ``flexible_horizontal_components``, default None: Take components 1 and 2
           for N and E.
-        - ``zerophase_resample``, default None: Filter with zero phase where the
-          sampling rate falls by a whole factor, such as from 200 to 100 Hz; no
-          effect at other rates.
-        - ``batch_size``, default None: Windows in memory at once; no effect on the
-          result.
 
     Returns
     -------

@@ -52,8 +52,6 @@ SPEC = dict(
     stacking="avg",
     strict=False,
     flexible_horizontal_components=True,
-    zerophase_resample=True,
-    batch_size=8,
 )
 
 
@@ -150,13 +148,6 @@ def address(a: np.ndarray) -> int:
     return a.__array_interface__["data"][0]
 
 
-def test_huge_batch_sizes_hold_only_the_windows_there_are():
-    out = annotate(batch_size=2**63 - 1)
-    np.testing.assert_array_equal(
-        np.concatenate(out["data"]), np.concatenate(annotate()["data"])
-    )
-
-
 @pytest.mark.parametrize("order", [[0, 1], [1, 0]])
 @pytest.mark.parametrize("longest", [10**9, 4000])
 def test_a_record_within_another_of_short_samples(order, longest):
@@ -240,7 +231,6 @@ def test_strided_traces_are_copied_and_give_the_same_annotations():
         (dict(stacking="mean"), "stacking"),
         (dict(component_order="ZZE"), "component_order"),
         (dict(in_samples=-1), "in_samples"),
-        (dict(batch_size=0), "batch_size"),
         (dict(blinding=(-1, 0)), "blinding"),
         (dict(overlap=3001.0), "overlap"),
         (dict(filter=(1.0, 45.0, -2, True)), "corners"),
@@ -466,9 +456,7 @@ SCRIPT = """
 import pickle, sys
 import numpy as np
 from test_ml_bindings import NET, annotate, stream
-out = [
-    annotate(**stream(n=20000, seed=s), batch_size=b) for s in range(3) for b in (1, 64)
-]
+out = [annotate(**stream(n=20000, seed=s)) for s in range(3)]
 sys.stdout.buffer.write(pickle.dumps([[d.tolist() for d in o["data"]] for o in out]))
 """
 
@@ -477,9 +465,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PATH = [HERE, os.path.dirname(HERE)]
 
 
-def test_thread_count_and_batch_size_do_not_change_results():
-    one, _ = run_with_threads(SCRIPT, path=PATH)
-    assert one[0] == one[1]
+def test_thread_count_does_not_change_results():
+    run_with_threads(SCRIPT, path=PATH)
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")

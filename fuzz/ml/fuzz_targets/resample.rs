@@ -15,7 +15,7 @@ fuzz_target!(|data: &[u8]| {
     if !(sr.is_finite() && sr > 0.0 && target.is_finite() && target > 0.0) {
         return;
     }
-    match resample(&x, sr, target, b.bool()) {
+    match resample(&x, sr, target) {
         Ok(None) => assert_eq!(sr, target),
         Ok(Some(r)) => {
             assert!(r.sampling_rate > 0.0);

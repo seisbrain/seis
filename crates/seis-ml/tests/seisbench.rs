@@ -121,8 +121,6 @@ fn parse() -> Vec<Case> {
                     stacking: Stacking::from_name(f[3]).unwrap(),
                     strict: f[4] == "1",
                     flexible_horizontal_components: f[5] == "1",
-                    zerophase_resample: true,
-                    batch_size: 4,
                 });
             }
             "notes" => {

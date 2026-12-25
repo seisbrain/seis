@@ -178,11 +178,6 @@ pub struct AnnotateParams {
     pub strict: bool,
     /// Take components 1 and 2 for N and E (and the reverse).
     pub flexible_horizontal_components: bool,
-    /// The anti-alias filter before decimation is zero-phase.
-    pub zerophase_resample: bool,
-    /// Windows held in memory at once per instrument (no effect on the
-    /// result).
-    pub batch_size: usize,
 }
 
 impl AnnotateParams {
@@ -223,9 +218,6 @@ impl AnnotateParams {
                 "blinding",
                 format!("must be 0 to {in_samples} samples each, got {pre} and {post}"),
             ));
-        }
-        if self.batch_size == 0 {
-            return Err(MlError::param("batch_size", "must be positive"));
         }
         Ok(())
     }
@@ -313,8 +305,6 @@ mod tests {
             stacking: Stacking::Avg,
             strict: false,
             flexible_horizontal_components: true,
-            zerophase_resample: true,
-            batch_size: 256,
         };
         p.validate(3001).unwrap();
         assert!(
@@ -329,11 +319,6 @@ mod tests {
             }
             .validate(3001)
             .is_err()
-        );
-        assert!(
-            AnnotateParams { batch_size: 0, ..p }
-                .validate(3001)
-                .is_err()
         );
     }
 }

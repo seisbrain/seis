@@ -776,9 +776,6 @@ def test_keywords_are_checked(synthetic, data):
         ("strict", "False"),
         ("strict", 1),
         ("flexible_horizontal_components", 0),
-        ("zerophase_resample", np.float64(1.0)),
-        ("batch_size", 1.5),
-        ("batch_size", 0),
         ("stacking", 42),
         ("overlap", -1),
         ("blinding", (1, float("inf"))),
@@ -827,8 +824,8 @@ def test_durations_are_seconds_within_the_window(synthetic, data, kwargs, match)
 )
 def test_a_wrong_setting_lists_the_right_ones(function):
     """Of both engines, before the waveforms are read."""
-    names = "overlap, blinding, stacking, strict, flexible_horizontal_components, "
-    match = f"^settings: no 'overlaps'; there are {names}zerophase_resample, batch_size"
+    names = "overlap, blinding, stacking, strict, flexible_horizontal_components"
+    match = f"^settings: no 'overlaps'; there are {names}$"
     for model in ("eqtransformer", Model()):
         with pytest.raises(ValueError, match=match):
             function(Unreadable(), model, settings={"overlaps": 1})

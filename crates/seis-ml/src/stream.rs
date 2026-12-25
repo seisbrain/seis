@@ -308,12 +308,7 @@ pub(crate) fn check_bandpass(traces: &[Span], spec: &ModelSpec) -> Result<bool> 
 /// ``annotate_stream_validate``: the model's band-pass on every trace (ObsPy's
 /// ``Stream.filter``), cut to [`resample::whole`] before, then each trace
 /// resampled to the model's rate.
-pub fn preprocess(
-    traces: &mut [Trace<'_>],
-    spec: &ModelSpec,
-    zerophase_resample: bool,
-    notes: &mut Notes,
-) -> Result<()> {
+pub fn preprocess(traces: &mut [Trace<'_>], spec: &ModelSpec, notes: &mut Notes) -> Result<()> {
     let target = spec.sampling_rate;
     let results: Vec<Result<bool>> = traces
         .par_iter_mut()
@@ -327,8 +322,7 @@ pub fn preprocess(
             }
             let highpass = bandpass(t, spec).map_err(of_trace)?;
             if let Some(r) =
-                resample::resample(&t.data, t.sampling_rate, target, zerophase_resample)
-                    .map_err(of_trace)?
+                resample::resample(&t.data, t.sampling_rate, target).map_err(of_trace)?
             {
                 t.data = Cow::Owned(r.data);
                 t.sampling_rate = r.sampling_rate;
@@ -742,14 +736,14 @@ mod tests {
         let mut t = vec![tr(0, 0, vec![0.0; 300]), tr(0, 0, vec![1.0; 300])];
         t[0].sampling_rate = 200.0;
         t[1].sampling_rate = 50.0;
-        preprocess(&mut t, &spec, true, &mut notes).unwrap();
+        preprocess(&mut t, &spec, &mut notes).unwrap();
         assert_eq!(t[0].data.len(), 150);
         assert_eq!(t[1].data.len(), 600);
         // 45 Hz is above the 25 Hz Nyquist of the 50 Hz trace.
         assert!(notes.became_highpass);
         let mut bad = vec![tr(0, 0, vec![1.0; 10])];
         bad[0].sampling_rate = 1.5;
-        let e = preprocess(&mut bad, &spec, true, &mut notes).unwrap_err();
+        let e = preprocess(&mut bad, &spec, &mut notes).unwrap_err();
         assert!(e.to_string().contains("trace 0"), "{e}");
     }
 }

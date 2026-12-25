@@ -200,6 +200,8 @@ model = sbm.PhaseNet.from_pretrained("original")
 same = pick.model_pick(data.waveforms, model, p_threshold=0.1, s_threshold=0.1)
 ```
 
+What seis has no setting for is set on the object: `model.default_args["batch_size"] = 1024`.
+
 SeisBench reads all waveforms at once, resamples them to the model's `sampling_rate` and filters them only where its weights define a filter (`model.filter_args`). Without a threshold of its own a model has SeisBench's: 0.3 for `PhaseNet`, 0.1 for `EQTransformer`. A model that gives polarities, such as EQTransformer-Polarity, fills the column `polarity`.
 
 ## Settings {#settings}

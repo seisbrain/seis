@@ -121,8 +121,6 @@ impl Bytes<'_> {
             },
             strict: self.bool(),
             flexible_horizontal_components: self.bool(),
-            zerophase_resample: self.bool(),
-            batch_size: self.below(5),
         }
     }
 }

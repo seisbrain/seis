@@ -288,22 +288,13 @@ fn model(
         bool,
         Option<(f64, f64, i64, bool)>,
     ),
-    (overlap, blinding, stacking, strict, flexible, zerophase_resample, batch_size): (
-        f64,
-        (i64, i64),
-        &str,
-        bool,
-        bool,
-        bool,
-        i64,
-    ),
+    (overlap, blinding, stacking, strict, flexible): (f64, (i64, i64), &str, bool, bool),
 ) -> PyResult<(ModelSpec, AnnotateParams)> {
     let in_samples = count("in_samples", in_samples)?;
     let blinding = (
         count("blinding", blinding.0)?,
         count("blinding", blinding.1)?,
     );
-    let batch_size = count("batch_size", batch_size)?;
     let spec = model_spec(
         component_order,
         in_samples,
@@ -319,8 +310,6 @@ fn model(
         stacking: Stacking::from_name(stacking).map_err(value_error)?,
         strict,
         flexible_horizontal_components: flexible,
-        zerophase_resample,
-        batch_size,
     };
     params.validate(in_samples).map_err(value_error)?;
     Ok((spec, params))
@@ -337,7 +326,7 @@ fn model(
     network, traces, sampling_rate, start, trace_network, trace_station, trace_location,
     trace_channel, *, component_order, in_samples, model_sampling_rate, norm,
     norm_axes, taper, filter, overlap, blinding, stacking, strict, flexible_horizontal_components,
-    zerophase_resample, batch_size, _debug_input_addresses=false
+    _debug_input_addresses=false
 ))]
 #[allow(clippy::too_many_arguments)]
 fn annotate<'py>(
@@ -362,8 +351,6 @@ fn annotate<'py>(
     stacking: &str,
     strict: bool,
     flexible_horizontal_components: bool,
-    zerophase_resample: bool,
-    batch_size: i64,
     _debug_input_addresses: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     let (spec, params) = model(
@@ -382,8 +369,6 @@ fn annotate<'py>(
             stacking,
             strict,
             flexible_horizontal_components,
-            zerophase_resample,
-            batch_size,
         ),
     )?;
     let t = Traces::new(traces, sampling_rate, "traces")?;
@@ -505,8 +490,7 @@ fn lying(
 #[pyo3(signature = (
     network, read, sampling_rate, start, npts, trace_network, trace_station, trace_location,
     trace_channel, *, rules, longest, component_order, in_samples, model_sampling_rate, norm,
-    norm_axes, taper, filter, overlap, blinding, stacking, strict, flexible_horizontal_components,
-    zerophase_resample, batch_size
+    norm_axes, taper, filter, overlap, blinding, stacking, strict, flexible_horizontal_components
 ))]
 #[allow(clippy::too_many_arguments)]
 fn pick<'py>(
@@ -534,8 +518,6 @@ fn pick<'py>(
     stacking: &str,
     strict: bool,
     flexible_horizontal_components: bool,
-    zerophase_resample: bool,
-    batch_size: i64,
 ) -> PyResult<Bound<'py, PyDict>> {
     let (spec, params) = model(
         (
@@ -553,8 +535,6 @@ fn pick<'py>(
             stacking,
             strict,
             flexible_horizontal_components,
-            zerophase_resample,
-            batch_size,
         ),
     )?;
     let rules = class_rules(rules)?;

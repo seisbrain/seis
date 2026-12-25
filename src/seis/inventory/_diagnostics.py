@@ -13,9 +13,8 @@ __all__ = ["every", "warn", "warn_diagnostics"]
 
 
 def every(ids: Sequence[str]) -> str:
-    """``ids`` (in order, each once), as one name or a count and every name:
-    an error names every channel that lacks a response."""
-    ids = list(dict.fromkeys(ids))
+    """``ids`` as one name or a count and every name: an error names every
+    channel that lacks a response."""
     if len(ids) == 1:
         return ids[0]
     return f"{len(ids)} channels ({', '.join(ids)})"

@@ -25,7 +25,6 @@ from stationxml_helpers import (
 )
 
 import seis
-from seis.core.times import text_ns
 from seis.io._stationxml import parse_document
 
 
@@ -36,12 +35,6 @@ def address(b: bytes) -> int:
 def moved(a: np.ndarray) -> bool:
     """Owned by a Rust allocation moved into numpy (not copied)."""
     return a.flags.owndata is False and a.base is not None
-
-
-def parsed(data: bytes):
-    doc = sx.parse(data)
-    doc.resolve_times([text_ns(t) for t in doc.time_texts()])
-    return doc
 
 
 def utc_ns(text: str) -> int | None:
@@ -68,7 +61,7 @@ def test_the_input_is_read_in_place():
 
 
 def test_columns_and_results_are_moved_out_of_rust():
-    doc = parsed(example())
+    doc = parse_document(example())
     cols = doc.columns()
     numeric = [
         v
@@ -91,7 +84,7 @@ def test_channel_indices_are_read_with_their_strides():
         channel("HH" + c, inner=RESPONSE.replace("10000", str(v)))
         for c, v in zip("ZNE", (1, 2, 3), strict=True)
     )
-    doc = parsed(document(network("XX", station("AAA", channels))))
+    doc = parse_document(document(network("XX", station("AAA", channels))))
     idx = np.array([1, 0, 2], dtype=np.int64)[::-1]
     assert not idx.flags.c_contiguous
     assert doc.response_columns(idx)["sensitivity"].tolist() == [3.0, 1.0, 2.0]
@@ -110,7 +103,7 @@ def test_channel_indices_are_read_with_their_strides():
 )
 def test_bad_arguments(call, match):
     with pytest.raises(ValueError, match=match):
-        call(parsed(example()))
+        call(parse_document(example()))
 
 
 def test_lookups_need_resolved_dates():
@@ -196,11 +189,11 @@ def broken_documents(draw):
 def test_fuzz_parse(data):
     # A ValueError or a document, never a crash.
     try:
-        doc = parsed(data)
+        doc = parse_document(data)
     except ValueError:
         return
     doc.columns()
-    again = parsed(doc.write())
+    again = parse_document(doc.write())
     assert again.write() == doc.write()
 
 
@@ -236,7 +229,7 @@ def test_fuzz_reaches_the_success_path():
         piece = PIECES[int(rng.integers(0, len(PIECES)))]
         data = (base[:i] + piece + base[i + int(rng.integers(0, 3)) :]).encode()
         try:
-            parsed(data)
+            parse_document(data)
             read += 1
         except ValueError:
             failed += 1

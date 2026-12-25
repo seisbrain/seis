@@ -58,14 +58,15 @@ def data(n: int = 3, length: int = 2000, dtype: str = "float64", step=7) -> list
     return [x.astype(dtype) for x in made]
 
 
-def remove(xs, cols=None, index=None, delta=None, **kw) -> list:
+def remove(xs, cols=None, index=None, delta=None, names=None, **kw) -> list:
     """The arrays without their responses, those of ``cols`` in turn."""
     cols = columns() if cols is None else cols
     if index is None:
         n = len(cols["response_offsets"]) - 1
         index = np.arange(len(xs), dtype=np.int64) % max(n, 1)
     delta = np.full(len(xs), 0.005) if delta is None else delta
-    removal = rs.Removal([len(x) for x in xs], [cols], index, delta, **kw)
+    names = [f"S{i}.HHZ" for i in range(len(xs))] if names is None else names
+    removal = rs.Removal([len(x) for x in xs], [cols], index, delta, names, **kw)
     return removal.process(0, xs)
 
 
@@ -219,9 +220,10 @@ def test_bad_traces():
     for kw, match in (
         ({"index": one}, "response_index has 1 values"),
         ({"delta": np.ones(3)}, "delta has 3 values"),
+        ({"names": ["S0.HHZ"]}, "names has 1 values, expected 2"),
         ({"index": np.array([0, 5], np.int64)}, "out of range"),
         ({"index": np.array([0, -1], np.int64)}, "out of range"),
-        ({"delta": np.array([0.01, 0.0])}, "sample interval"),
+        ({"delta": np.array([0.01, 0.0])}, r"^S1\.HHZ: .*sample interval"),
         ({"delta": np.array([0.01, np.nan])}, "sample interval"),
         ({"arrays": [xs[0], np.zeros(0)]}, "no samples"),
         ({"arrays": [xs[0], np.zeros(3, np.uint8)]}, "dtype"),
@@ -230,11 +232,6 @@ def test_bad_traces():
     ):
         with pytest.raises((ValueError, TypeError), match=match):
             call(**kw)
-    with pytest.raises(ValueError, match=r"^S1\.HHZ: .*sample interval"):
-        call(delta=np.array([0.01, -1.0]), names=["S0.HHZ", "S1.HHZ"])
-    # (Fewer names than arrays: the place.)
-    with pytest.raises(ValueError, match=r"^trace 1: .*sample interval"):
-        call(delta=np.array([0.01, -1.0]), names=["S0.HHZ"])
 
 
 def test_several_sets_of_responses():
@@ -245,11 +242,11 @@ def test_several_sets_of_responses():
     cols = response_columns([*sets[0], *sets[1]])
     parts = list(map(response_columns, sets))
     index, delta = np.array([0, 1, 2], np.int64), np.full(3, 0.005)
-    xs = data(3)
+    xs, names = data(3), ["a", "b", "c"]
     npts = [len(x) for x in xs]
     for kw in ({}, {"output": "DEF"}, {"end_stage": 1, "pre_filt": [1.0, 2, 30, 40]}):
-        one = rs.Removal(npts, [cols], index, delta, **kw)
-        kept = rs.Removal(npts, parts, index, delta, **kw)
+        one = rs.Removal(npts, [cols], index, delta, names, **kw)
+        kept = rs.Removal(npts, parts, index, delta, names, **kw)
         assert kept.report.keys() == one.report.keys()
         for name, values in kept.report.items():
             np.testing.assert_array_equal(values, one.report[name])
@@ -264,15 +261,15 @@ def test_several_sets_of_responses():
     for lengths, wrong, kw in (
         (npts, (index[:1], delta), {}),
         (npts, (index + 1, delta), {}),
-        (npts, (index, np.zeros(3)), {"names": ["a", "b", "c"]}),
+        (npts, (index, np.zeros(3)), {}),
         ([5, 0, 5], (index, delta), {}),
         (npts, (index, delta), {"start_stage": 2}),
         (npts, (index, delta), {"taper_fraction": 2.0}),
     ):
         with pytest.raises(ValueError) as one:
-            rs.Removal(lengths, [cols], *wrong, **kw)
+            rs.Removal(lengths, [cols], *wrong, names, **kw)
         with pytest.raises(ValueError) as found:
-            rs.Removal(lengths, parts, *wrong, **kw)
+            rs.Removal(lengths, parts, *wrong, names, **kw)
         assert str(found.value) == str(one.value)
 
 
@@ -490,7 +487,8 @@ xs = [rng.standard_normal(500 + 997 * (i % 7)) for i in range(60)]
 index = np.arange(60, dtype=np.int64) % len(responses)
 delta = np.where(np.arange(60) % 2, 0.005, 0.01)
 def remove(xs, *args, **options):
-    removal = rs.Removal([len(x) for x in xs], [cols], *args, **options)
+    names = [str(i) for i in range(len(xs))]
+    removal = rs.Removal([len(x) for x in xs], [cols], *args, names, **options)
     out.extend(removal.process(0, xs))
 remove(xs, index, delta, pre_filt=[0.1, 0.2, 20.0, 40.0])
 long = [rng.standard_normal(2_000_000) for _ in range(3)]

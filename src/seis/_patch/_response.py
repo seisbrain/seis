@@ -296,7 +296,7 @@ def _removal(found: _Responses, options: dict, hide_mismatch: bool) -> _rs.Remov
         columns,
         place,
         np.array([one.delta for one in found.channels], dtype=np.float64),
-        names=names,
+        names,
         **options,
     )
     warn_diagnostics(removal.report, names, hide_mismatch)

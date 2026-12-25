@@ -2,7 +2,7 @@
 title: "Waves in a section (SPECFEM2D)"
 ---
 
-`seis.simulate.specfem2d` computes how waves travel through a vertical section of the ground [@komatitsch1998]: P and SV waves that move in the section, or SH waves that move across it, with a free surface on top. You describe the layers, seis cuts them into elements and steps the motion forward in time.
+`seis.synthetic.specfem2d` computes how waves travel through a vertical section of the ground [@komatitsch1998]: P and SV waves that move in the section, or SH waves that move across it, with a free surface on top. You describe the layers, seis cuts them into elements and steps the motion forward in time.
 
 Nothing changes across the section, so **a source is an endless line**, not a point. Arrival times and kinds of waves are right. Amplitudes and the shape of pulses are not those of an earthquake or a shot; [what you may compare with a record](../about/specfem2d.qmd#line-and-point) is on the about page, with background, validation and licence. For a layered model and a real point source, use [Green's functions](greens.qmd).
 
@@ -12,7 +12,7 @@ Nothing changes across the section, so **a source is an endless line**, not a po
 import numpy as np
 import pandas as pd
 import seis
-import seis.simulate.specfem2d as sf2
+import seis.synthetic.specfem2d as sf2
 
 model = seis.LayeredModel(
     depth_min=[0.0, 200.0],    # tops, m
@@ -199,4 +199,4 @@ In layers, take the velocities of the fastest: in the model above, that changed 
 
 ## Settings {#settings}
 
-The API reference of [`sf2.simulate`](../reference/simulate.specfem2d.simulate.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `sf2.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
+The API reference of [`sf2.simulate`](../reference/synthetic.specfem2d.simulate.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `sf2.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.

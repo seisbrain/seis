@@ -1,5 +1,5 @@
 # QSEIS 2006a (Rongjiang Wang, GFZ Potsdam), from Pyrocko's fomosto-qseis,
-# GPL-3, built for seis as the oracle of seis.greens.qseis.
+# GPL-3, built for seis as the oracle of seis.synthetic.qseis.
 #
 # fomosto-qseis also bundles four Numerical Recipes routines (bessj.f,
 # bessj0.f, bessj1.f, four1.f). Numerical Recipes code cannot be

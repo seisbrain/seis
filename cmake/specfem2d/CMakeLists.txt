@@ -1,6 +1,6 @@
 # SPECFEM2D 8.1.0 (GPL-3.0-or-later), downloaded from its repository at build
 # time (200 MB, most of it examples and manuals). It is the oracle of
-# seis.simulate.specfem2d for the oracle tests, never shipped in wheels.
+# seis.synthetic.specfem2d for the oracle tests, never shipped in wheels.
 #
 # Built in double precision, in which seis computes, and without MPI: the
 # partitioner it needs with MPI, Scotch, is too old for present C compilers.

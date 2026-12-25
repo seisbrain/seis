@@ -1,5 +1,5 @@
 """
-`seis.simulate.specfem2d` against exact solutions of a half-space
+`seis.synthetic.specfem2d` against exact solutions of a half-space
 (`seis.test.line_source`), each before the first wave from an edge arrives.
 
 The tolerances are errors of the method, for elements of two thirds of a
@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import seis.simulate.specfem2d as sf2
+import seis.synthetic.specfem2d as sf2
 from seis import Body, LayeredModel, SectionModel
 from seis.test import line_source
 

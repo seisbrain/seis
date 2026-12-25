@@ -93,12 +93,12 @@ def compute_arrays(
 ) -> dict:
     """
     The basis traces of hprep96, hspec96 and ``hpulse96 -STEP``, in seis's
-    convention (as `seis.greens.hspec96.compute()`).
+    convention (as `seis.synthetic.hspec96.compute()`).
 
     Parameters
     ----------
     velocity_model : pandas.DataFrame or path
-        As for `seis.greens.hspec96.compute()`.
+        As for `seis.synthetic.hspec96.compute()`.
     source_depths, distances, receiver_depths : array_like of float
         The grid (m; depths below the model top); receivers at the top if
         None. One run per
@@ -129,7 +129,7 @@ def compute_arrays(
         receiver depth) and the grid.
     """
     from seis.core.velocity import _layer_table
-    from seis.greens._store import MODEL_COLUMNS
+    from seis.synthetic._store import MODEL_COLUMNS
 
     model = _layer_table(velocity_model, MODEL_COLUMNS, program="hspec96")
     sd = np.atleast_1d(np.asarray(source_depths, dtype=np.float64))

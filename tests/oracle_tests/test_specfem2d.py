@@ -1,5 +1,5 @@
 """
-`seis.simulate.specfem2d` against SPECFEM2D 8.1.0 on the same meshes with the
+`seis.synthetic.specfem2d` against SPECFEM2D 8.1.0 on the same meshes with the
 same time steps (`seis.test.reference.specfem2d`).
 
 Both do the same sums, in another order, so in double precision they differ
@@ -19,7 +19,7 @@ import pytest
 from scipy.interpolate import CubicSpline
 from shared import requires_reference
 
-import seis.simulate.specfem2d as sf2
+import seis.synthetic.specfem2d as sf2
 from seis import Body, LayeredModel, SectionModel
 from seis.exceptions import ProgramError
 from seis.test.reference import specfem2d as reference

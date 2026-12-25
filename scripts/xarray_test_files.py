@@ -93,8 +93,8 @@ def pack(folder: Path, dest: Path) -> None:
 
 
 def main(root: Path) -> None:
-    from seis import greens
     from seis import io as sio
+    from seis import synthetic
 
     data = root / "tests/io/data"
     data.mkdir(exist_ok=True)
@@ -108,7 +108,7 @@ def main(root: Path) -> None:
             ds.to_zarr(store, consolidated=False, encoding=encoding)
             pack(store, data / f"{name}_zarr.zip")
         # The store of `greens_helpers.small_store()` with these arguments.
-        store = greens.wholespace.compute(
+        store = synthetic.wholespace.compute(
             velocity_p=6000.0,
             velocity_s=3464.0,
             density=2700.0,

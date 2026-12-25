@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 
 import seis
-import seis.simulate.specfem2d as sf2
+import seis.synthetic.specfem2d as sf2
 from seis import GradientModel, GridModel, LayeredModel, SectionModel, surface, taup
 from seis.core import earth
 

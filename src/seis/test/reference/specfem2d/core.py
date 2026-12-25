@@ -159,7 +159,7 @@ def write_mesh(mesh, absorbing, directory) -> list[str]:
 
     Parameters
     ----------
-    mesh : seis.simulate.specfem2d.Mesh
+    mesh : seis.synthetic.specfem2d.Mesh
         The mesh.
     absorbing : sequence of str
         Its absorbing edges.
@@ -232,7 +232,7 @@ def seismograms(
     timeout: float | None = 3600.0,
 ) -> dict[str, np.ndarray]:
     """
-    Run SPECFEM2D on a mesh of `seis.simulate.specfem2d`.
+    Run SPECFEM2D on a mesh of `seis.synthetic.specfem2d`.
 
     Its sources are times a Ricker wavelet, which it multiplies with -1; the
     amplitudes are given to it with the opposite sign, so that the peak of
@@ -240,7 +240,7 @@ def seismograms(
 
     Parameters
     ----------
-    mesh : seis.simulate.specfem2d.Mesh
+    mesh : seis.synthetic.specfem2d.Mesh
         The mesh.
     sources : list of dict
         ``x`` and ``depth`` (m) and ``force``, the parts along x and up (N/m;

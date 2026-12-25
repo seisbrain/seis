@@ -14,8 +14,8 @@ point. Arrival times and kinds of waves are right; amplitudes and the shape
 of pulses differ from those of an earthquake or a shot.
 """
 
-from seis.simulate.specfem2d._mesh import Mesh, mesh
-from seis.simulate.specfem2d.core import (
+from seis.synthetic.specfem2d._mesh import Mesh, mesh
+from seis.synthetic.specfem2d.core import (
     SETTINGS,
     Cable,
     Grid,

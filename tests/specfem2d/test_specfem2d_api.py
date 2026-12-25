@@ -1,4 +1,4 @@
-"""The interface of `seis.simulate.specfem2d`: meshes, checks, output."""
+"""The interface of `seis.synthetic.specfem2d`: meshes, checks, output."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import pandas as pd
 import pytest
 from seis._seis import specfem2d as binding
 
-import seis.simulate.specfem2d as sf2
+import seis.synthetic.specfem2d as sf2
 from seis import Body, LayeredModel, SectionModel
 
 MODEL = LayeredModel(
@@ -145,7 +145,7 @@ def test_what_a_run_takes(caplog):
     assert needs["time_step"] <= 0.3 * m._check()["crossing_time"]
     more = needs["steps"] + 4 * needs["samples"]
     assert needs["memory"] > m._check()["memory"] + 8 * more
-    with caplog.at_level(logging.INFO, logger="seis.simulate"):
+    with caplog.at_level(logging.INFO, logger="seis.synthetic"):
         patch = sf2.simulate(m, source, RECEIVERS, duration=0.5)
     assert patch.shape == (4, needs["samples"])
     assert "160 elements" in caplog.text
@@ -227,7 +227,7 @@ def test_the_code_of_the_guide_runs():
 
 
 def test_a_run_too_large_is_refused_before_anything_large_is_made(monkeypatch):
-    from seis.simulate.specfem2d import core
+    from seis.synthetic.specfem2d import core
 
     def never(*_, **__):
         raise AssertionError("made before the check")
@@ -419,7 +419,7 @@ def samples(function, start, stop, rate=100.0, **more) -> sf2.Source:
 
 
 def pulse(frequency, name="ricker"):
-    from seis.simulate.specfem2d.core import _PULSES
+    from seis.synthetic.specfem2d.core import _PULSES
 
     return lambda t: _PULSES[name](t, frequency)
 

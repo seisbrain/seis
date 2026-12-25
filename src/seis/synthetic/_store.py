@@ -21,7 +21,7 @@ from seis.core._checks import positive
 from seis.core.velocity import old_form
 
 if TYPE_CHECKING:
-    from seis.greens._io import StoredBlock
+    from seis.synthetic._io import StoredBlock
 
 CONVENTIONS = "seis-greens-2"
 """The conventions a store follows (`Store.manifest`)."""
@@ -284,7 +284,7 @@ def _check_leads(index: pd.DataFrame) -> None:
         raise ValueError(
             f"the blocks have different leads ({', '.join(map(str, leads))} s): "
             "interpolation between them would misalign their arrivals; compute "
-            f"the stores with one lead (e.g. greens.wholespace.compute(..., "
+            f"the stores with one lead (e.g. synthetic.wholespace.compute(..., "
             f"lead={leads[-1]}))"
         )
 
@@ -340,12 +340,12 @@ class Store:
     with the dims ``source_depth``, ``receiver_depth``, ``distance``,
     ``component`` and ``time``. ``store[i]`` is a block, ``len(store)``
     their number, and a loop over the store gives each. A block of a store
-    on disk is read whole each time, and `seis.greens.seismograms()` reads
+    on disk is read whole each time, and `seis.synthetic.seismograms()` reads
     only the traces it uses. The index has one row per block:
     ``{dim}_min``, ``{dim}_max`` and ``{dim}_step`` for every dimensional
     coordinate (the step NaN where it is uneven), the block attributes, the
     block's ``shape`` and its ``location`` in storage. Engines build stores
-    (`seis.greens.wholespace.compute()`); `seis.io.read_greens()` opens a
+    (`seis.synthetic.wholespace.compute()`); `seis.io.read_greens()` opens a
     stored one lazily.
 
     Parameters
@@ -372,9 +372,9 @@ class Store:
     Examples
     --------
     ```python
-    from seis import greens
+    from seis import synthetic
 
-    store = greens.wholespace.compute(
+    store = synthetic.wholespace.compute(
         velocity_p=6000.0, velocity_s=3464.0, density=2700.0,
         source_depths=[5000.0], distances=[1000.0, 2000.0], sampling_rate=50.0,
     )
@@ -442,7 +442,7 @@ class Store:
     def __repr__(self) -> str:
         geometries = sorted(set(self._index["geometry"])) or ["empty"]
         return (
-            f"<seis.greens.Store: {len(self)} blocks, "
+            f"<seis.synthetic.Store: {len(self)} blocks, "
             f"{'/'.join(geometries)}, engine {self._manifest['engine']}>"
         )
 
@@ -579,7 +579,7 @@ def concat(stores: Iterable[Store]) -> Store:
     Merge stores into one.
 
     For example a high-rate near-field store with a long-period one. Where
-    several blocks hold one grid node, `seis.greens.seismograms()` uses the
+    several blocks hold one grid node, `seis.synthetic.seismograms()` uses the
     one of the highest sampling rate. The stores must share one ``lead``, so
     that interpolation between their blocks aligns arrivals: compute them
     with the same ``lead=``.
@@ -605,18 +605,18 @@ def concat(stores: Iterable[Store]) -> Store:
     Examples
     --------
     ```python
-    from seis import greens
+    from seis import synthetic
 
     medium = {"vp": 6000.0, "vs": 3500.0, "density": 2700.0}
-    near = greens.wholespace.compute(
+    near = synthetic.wholespace.compute(
         **medium, source_depths=[5000.0], distances=[0.0, 1000.0, 2000.0],
         sampling_rate=100.0, lead=0.2,
     )
-    far = greens.wholespace.compute(
+    far = synthetic.wholespace.compute(
         **medium, source_depths=[5000.0], distances=[3000.0, 6000.0],
         sampling_rate=10.0, lead=0.2,
     )
-    both = greens.concat([near, far])
+    both = synthetic.concat([near, far])
     ```
     """
     stores = list(stores)

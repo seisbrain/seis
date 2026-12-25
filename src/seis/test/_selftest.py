@@ -556,7 +556,7 @@ def _check_surface(data: _Data) -> str:
 
 
 def _check_specfem2d(data: _Data) -> str:
-    import seis.simulate.specfem2d as sf2
+    import seis.synthetic.specfem2d as sf2
     from seis import LayeredModel
     from seis.test import line_source
 
@@ -576,8 +576,8 @@ def _check_specfem2d(data: _Data) -> str:
 
 
 def _check_greens(data: _Data) -> str:
-    from seis import greens
-    from seis.greens import hspec96, qseis, wholespace
+    from seis import synthetic
+    from seis.synthetic import hspec96, qseis, wholespace
 
     grid: dict[str, Any] = {
         "source_depths": [8000.0],
@@ -595,10 +595,10 @@ def _check_greens(data: _Data) -> str:
     )
 
     def at_station(store, tensor, **source):
-        source = greens.source(
+        source = synthetic.source(
             0.0, 0.0, 8000.0, "2024-01-01", moment_tensor=tensor, **source
         )
-        [patch] = greens.seismograms(
+        [patch] = synthetic.seismograms(
             store,
             source,
             station,
@@ -817,8 +817,8 @@ def _check_isola(data: _Data) -> str:
     import pandas as pd
 
     import seis.source.isola as isola
-    from seis import core, greens, source
-    from seis.greens import hspec96
+    from seis import core, source, synthetic
+    from seis.synthetic import hspec96
 
     model = pd.DataFrame(
         {
@@ -850,8 +850,8 @@ def _check_isola(data: _Data) -> str:
     event = {"event_id": ["event"], "time": ["2024-01-01"], "depth": [8000.0]}
     event |= {"latitude": [0.0], "longitude": [0.0]}
     truth = source.double_couple_tensor(30.0, 60.0, 90.0, 1e15)
-    src = greens.source(0.0, 0.0, 8000.0, "2024-01-01", moment_tensor=truth)
-    spool = greens.seismograms(store, src, stations, quantity="velocity")
+    src = synthetic.source(0.0, 0.0, 8000.0, "2024-01-01", moment_tensor=truth)
+    spool = synthetic.seismograms(store, src, stations, quantity="velocity")
     out = isola.moment_tensors(
         core.EventTables(events=pd.DataFrame(event)),
         stations,

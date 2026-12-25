@@ -16,7 +16,7 @@ from seis.test.reference._workdir import working_directory
 #: strike-slip, dip-slip, CLVD, vertical (down) and horizontal (north) force.
 SOURCES = ("ex", "ss", "ds", "cl", "fz", "fh")
 
-#: The basis components of seis (Z up; see `seis.greens`) from QSEIS's
+#: The basis components of seis (Z up; see `seis.synthetic`) from QSEIS's
 #: files (z down): name to (source, file extension, factor).
 BASIS = {
     "ZSS": ("ss", "tz", -1.0),

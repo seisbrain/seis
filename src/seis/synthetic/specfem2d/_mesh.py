@@ -237,7 +237,7 @@ def mesh(
     --------
     ```python
     import seis
-    import seis.simulate.specfem2d as sf2
+    import seis.synthetic.specfem2d as sf2
 
     ground = seis.LayeredModel(
         depth_min=[0, 200], vp=[1800, 3000], vs=[900, 1700], density=[2000, 2300]

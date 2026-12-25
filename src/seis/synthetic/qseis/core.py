@@ -6,7 +6,7 @@ The traces are the displacement for a step source in m per N·m (moment
 tensors) or m per N (forces), Z up, R away from the source, T 90° clockwise
 from R seen from above: point samples of the zero-phase response, flat to
 ``frequency_max`` and tapered to zero at twice it by a half-cosine, as
-`seis.greens.hspec96` defines it.
+`seis.synthetic.hspec96` defines it.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from seis.core._params import (
     takes_settings,
 )
 from seis.core.velocity import _check_density, _check_metres, _layer_table
-from seis.greens._engine import (
+from seis.synthetic._engine import (
     LEAD_PERIODS,
     MAX_FREQUENCY_FRACTION,
     MIN_LEAD_PERIODS,
@@ -32,7 +32,7 @@ from seis.greens._engine import (
     default_duration,
     rate_groups,
 )
-from seis.greens._store import MODEL_COLUMNS, Store, layered_block
+from seis.synthetic._store import MODEL_COLUMNS, Store, layered_block
 
 SETTINGS = Defaults({k: v for k, v in _qseis.DEFAULTS.items() if k != "max_frequency"})
 """
@@ -46,7 +46,7 @@ _GRADIENTS = ("vp_res", "vs_res", "ro_res")
 
 
 def _axis(values, name: str) -> np.ndarray:
-    """`seis.greens._engine.axis()`, whose nodes must increase strictly."""
+    """`seis.synthetic._engine.axis()`, whose nodes must increase strictly."""
     arr = axis(values, name)
     if not np.all(np.isfinite(arr)):
         raise ValueError(f"{name}: must be finite")
@@ -125,7 +125,7 @@ def compute(
 
     Returns
     -------
-    seis.greens.Store
+    seis.synthetic.Store
         A block for each sampling rate and duration.
 
     Raises
@@ -138,13 +138,13 @@ def compute(
     --------
     ```python
     import pandas as pd
-    from seis import greens
+    from seis import synthetic
 
     model = pd.DataFrame({
         "depth": [0.0, 2000.0], "vp": [4000.0, 6000.0], "vs": [2300.0, 3500.0],
         "density": [2500.0, 2800.0], "qp": [200.0, 500.0], "qs": [100.0, 250.0],
     })
-    store = greens.qseis.compute(
+    store = synthetic.qseis.compute(
         model, source_depths=[5000.0], distances=[10000.0, 20000.0],
         sampling_rate=10.0, duration=15.0,
     )

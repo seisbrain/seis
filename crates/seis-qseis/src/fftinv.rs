@@ -41,7 +41,7 @@ fn sinc(y: C) -> C {
 
 /// The band limit and the sample integration of [`Filter::Band`] at the
 /// complex frequencies `l df + i fi`: the taper [`crate::band`] at the real
-/// frequencies, as `seis.greens.hspec96` applies it, times the spectrum of
+/// frequencies, as `seis.synthetic.hspec96` applies it, times the spectrum of
 /// the mean over the preceding sample interval, `exp(-i pi x) sinc(x)` with
 /// `x = (l df + i fi) dt`. That mean is exact at the complex frequencies, so
 /// once the damping is undone, the running sum of the samples times `dt` is

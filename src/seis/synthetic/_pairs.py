@@ -1,6 +1,6 @@
 """
 Stores for given sources and receivers: `compute_for_pairs()` chooses the
-grid and the band that `seis.greens.hspec96` is asked for. How well each choice
+grid and the band that `seis.synthetic.hspec96` is asked for. How well each choice
 below does is on the page "About Green's-function stores".
 """
 
@@ -15,9 +15,9 @@ from seis.citations import cite
 from seis.core._checks import each, positive
 from seis.core.velocity import _layer_table
 from seis.exceptions import GreensStoreError
-from seis.greens._engine import LEAD_PERIODS
-from seis.greens._store import MODEL_COLUMNS, Store
-from seis.greens._synth import NODE_SPACING
+from seis.synthetic._engine import LEAD_PERIODS
+from seis.synthetic._store import MODEL_COLUMNS, Store
+from seis.synthetic._synth import NODE_SPACING
 
 #: Sources less deep than this below the receivers (m) take a `NODE_SPACING`
 #: smaller in proportion, down to a third: their surface waves are rich in content
@@ -62,7 +62,7 @@ def compute_for_pairs(
     """
     Compute a store for given sources and receivers, on a grid it chooses.
 
-    `seis.greens.hspec96.compute()` takes the grid of a store; this takes the
+    `seis.synthetic.hspec96.compute()` takes the grid of a store; this takes the
     source-receiver pairs, and asks it for a grid on which `seismograms()`
     interpolates each of them well up to ``frequency_max``.
 
@@ -70,7 +70,7 @@ def compute_for_pairs(
     ----------
     velocity_model : pandas.DataFrame or path
         A layered model with density and Q, as for
-        `seis.greens.hspec96.compute()`.
+        `seis.synthetic.hspec96.compute()`.
     distances, source_depths, receiver_depths : float or array_like of float
         The horizontal distance, source depth and receiver depth (m) of each
         pair: arrays of one shape, or of shapes that numpy broadcasts to one,
@@ -86,7 +86,7 @@ def compute_for_pairs(
     duration : float
         How long the traces go on after the first P wave (s).
     components : sequence of str, optional
-        Basis components, as for `seis.greens.hspec96.compute()`; all fifteen
+        Basis components, as for `seis.synthetic.hspec96.compute()`; all fifteen
         if None. `MOMENT_COMPONENTS` are enough for moment tensors.
 
     Returns
@@ -107,7 +107,7 @@ def compute_for_pairs(
     --------
     ```python
     import pandas as pd
-    from seis import greens
+    from seis import synthetic
 
     model = pd.DataFrame({
         "depth": [0.0, 2000.0, 20000.0],
@@ -117,7 +117,7 @@ def compute_for_pairs(
         "qp": [200.0, 600.0, 1000.0],
         "qs": [100.0, 300.0, 500.0],
     })
-    store = greens.compute_for_pairs(
+    store = synthetic.compute_for_pairs(
         model, distances=[12300.0, 17800.0, 31000.0], source_depths=8000.0,
         frequency_max=0.5, sampling_rate=4.0, duration=40.0,
     )
@@ -155,7 +155,7 @@ def compute_for_pairs(
 
 
 def model_table(velocity_model) -> pd.DataFrame:
-    """The layers of a 1D model, as `seis.greens.hspec96` takes them."""
+    """The layers of a 1D model, as `seis.synthetic.hspec96` takes them."""
     model = _layer_table(velocity_model, MODEL_COLUMNS, program="hspec96")
     if not len(model) or not np.isfinite(model["depth"]).all():
         raise ValueError("velocity_model: must have layers, each with a finite top")
@@ -179,7 +179,7 @@ def for_pairs(
     components,
 ) -> Store:
     """`compute_for_pairs()` with a `model_table()` and checked arrays."""
-    from seis.greens.hspec96.core import _compute
+    from seis.synthetic.hspec96.core import _compute
 
     distances, source_depths, receiver_depths = np.broadcast_arrays(
         distances, source_depths, receiver_depths

@@ -1,5 +1,5 @@
 """
-hprep96, hspec96 and hpulse96 as they are, where `seis.greens.hspec96`
+hprep96, hspec96 and hpulse96 as they are, where `seis.synthetic.hspec96`
 departs from them: for comparisons with the original.
 
 The FFT isn't padded, the band is cut at ``frequency_max`` without a taper,
@@ -12,8 +12,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from seis.core._params import compiled_names, takes_settings
-from seis.greens._store import Store
-from seis.greens.hspec96.core import SETTINGS, _compute
+from seis.synthetic._store import Store
+from seis.synthetic.hspec96.core import SETTINGS, _compute
 
 __all__ = ["compute"]
 
@@ -33,5 +33,5 @@ def compute(
     lead: float | None = None,
     settings: Mapping | None = None,
 ) -> Store:
-    """`seis.greens.hspec96.compute()` as the original programs do it."""
+    """`seis.synthetic.hspec96.compute()` as the original programs do it."""
     return _compute(True, **locals())

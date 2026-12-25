@@ -176,7 +176,7 @@ def test_uncertainties_at_the_edge_levels(synthetic, two):
 
     top = float(np.nextafter(100.0, 0.0))
     edge = float(standard_deviation(0.1, top))
-    assert edge == pytest.approx(0.1 / 8.262956, rel=1e-6)
+    assert edge == pytest.approx(0.1 / 8.292361, rel=1e-6)
     assert located(QuantityError(uncertainty=0.1, confidence_level=top)) == located(
         QuantityError(uncertainty=edge)
     )

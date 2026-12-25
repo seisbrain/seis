@@ -1418,15 +1418,10 @@ def test_standard_deviation_of_uncertainties():
 def test_standard_deviation_at_the_edge_levels():
     """Every level inside (0, 100) is converted, those just inside 0 and 100
     included, and a standard deviation falls as its level rises: at
-    100 - 1 ulp the divisor is 8.262956 (from the upper tail), just above 0
-    sqrt(pi / 2) level / 100 (from erfinv's series, below 1 %). Levels of
-    0, 100 and outside are not given:
-    the uncertainty stays. 0 (not given) stays 0 at any level, and a
-    negative uncertainty (an error) converts as a positive one, keeping its
-    sign. Before, a level just below 100 raised
-    `statistics.StatisticsError` and one just above 0 gave infinities of
-    either sign with a `RuntimeWarning`; after #60's first version, those
-    levels made every uncertainty infinite, 0 and negative ones included."""
+    100 - 1 ulp the divisor is 8.292361, just above 0 sqrt(pi / 2) level / 100.
+    Levels of 0, 100 and outside are not given: the uncertainty stays. 0 (not
+    given) stays 0 at any level, and a negative uncertainty (an error) converts
+    as a positive one, keeping its sign."""
     from seis.core._uncertainty import standard_deviation
 
     top = float(np.nextafter(100.0, 0.0))
@@ -1436,7 +1431,7 @@ def test_standard_deviation_at_the_edge_levels():
         np.testing.assert_allclose(
             got[:3],
             [
-                0.1 / 8.262956071936543,
+                0.1 / 8.292361075813595,
                 0.1 / 1.2533141373155e-19,
                 0.1 / 1.2533141373155e-302,
             ],

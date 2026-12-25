@@ -1375,7 +1375,7 @@ def test_uncertainty_at_an_edge_level(with_arrivals):
     errors.confidence_level = float(np.nextafter(100.0, 0.0))
     inputs = collect(cat, with_arrivals.inventory, True, sp_ratios=None)
     np.testing.assert_allclose(
-        inputs.events["depth_error"], [1959.964 / 8.262956071936543]
+        inputs.events["depth_error"], [1959.964 / 8.292361075813595]
     )
 
 

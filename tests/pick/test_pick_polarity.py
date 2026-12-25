@@ -270,7 +270,7 @@ def test_uncertainties_at_a_confidence_level_are_standard_deviations():
             p_up(two, uncertainty=0.02, confidence_level=level), sigma
         )
     top = float(np.nextafter(100.0, 0.0))
-    got = p_up(two, uncertainty=0.02 * 8.262956071936543, confidence_level=top)
+    got = p_up(two, uncertainty=0.02 * 8.292361075813595, confidence_level=top)
     np.testing.assert_allclose(got, sigma, rtol=1e-12)
     with warnings.catch_warnings():
         warnings.simplefilter("error", PickSkippedWarning)

@@ -2,7 +2,7 @@
 title: "About Green's-function stores"
 ---
 
-Background on `seis.greens`: the store format, its conventions, how seismograms are made from it, and how it is validated. To use it, see [Synthetic seismograms from Green's functions](../user-guide/greens.qmd).
+Background on `seis.synthetic`: the store format, its conventions, how seismograms are made from it, and how it is validated. To use it, see [Synthetic seismograms from Green's functions](../user-guide/greens.qmd).
 
 ## Based on
 
@@ -66,7 +66,7 @@ The interpolated basis traces are combined for the moment tensor and force at th
 
 ## Stores for given pairs
 
-`greens.compute_for_pairs` computes a hspec96 store for given source-receiver pairs. The store has the pairs' own distances and depths or, where that is fewer nodes, a grid between which `seismograms` interpolates:
+`synthetic.compute_for_pairs` computes a hspec96 store for given source-receiver pairs. The store has the pairs' own distances and depths or, where that is fewer nodes, a grid between which `seismograms` interpolates:
 
 - **Distances** at most a tenth of the shortest S wavelength at the given `frequency_max` apart. For a shallowest source under 8 km below the receivers it is less in proportion to its depth, down to a 30th: shallow sources' Green's functions change faster with distance, as their surface waves are rich in content above `frequency_max`, some of which a filter keeps.
 - Distances also at most a tenth of the distance from the shallowest source apart: near the source the Green's functions change with the takeoff angle, over a length set by the source depth rather than the wavelength.
@@ -92,7 +92,7 @@ Shallow sources do as well: 24 pairs of 0.6 to 4.4 km depth, 8 to 51 km apart, i
 
 ## How it was made
 
-The store, its files and the choice of a grid for given pairs are Python (`seis.greens`); the whole-space engine and the seismograms are Rust (crate `seis-greens`), written from the equations. The traces of layered media come from ports of [hspec96](hspec96.qmd) and [QSEIS](qseis.qmd). The grid that `compute_for_pairs` chooses is the one that seis's ISOLA took for its moment tensors; both now use the same code.
+The store, its files and the choice of a grid for given pairs are Python (`seis.synthetic`); the whole-space engine and the seismograms are Rust (crate `seis-greens`), written from the equations. The traces of layered media come from ports of [hspec96](hspec96.qmd) and [QSEIS](qseis.qmd). The grid that `compute_for_pairs` chooses is the one that seis's ISOLA took for its moment tensors; both now use the same code.
 
 ## Validation
 
@@ -107,7 +107,7 @@ The store, its files and the choice of a grid for given pairs are Python (`seis.
 
 ## Licence and attribution
 
-`seis-greens` and `seis.greens` are seis's own code, GPL-3.0-only. The engines for layered media have licences and authors of their own: see the pages on [hspec96](hspec96.qmd) and [QSEIS](qseis.qmd).
+`seis-greens` and `seis.synthetic` are seis's own code, GPL-3.0-only. The engines for layered media have licences and authors of their own: see the pages on [hspec96](hspec96.qmd) and [QSEIS](qseis.qmd).
 
 ## Limits
 

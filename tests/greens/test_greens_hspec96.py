@@ -1,4 +1,4 @@
-"""greens.hspec96: the layered-model engine against the whole space, its
+"""synthetic.hspec96: the layered-model engine against the whole space, its
 Python API and its binding (zero copy, fuzzing, thread counts)."""
 
 from __future__ import annotations
@@ -16,17 +16,17 @@ from seis._seis.common import _data_address
 from shared import Draws, layers_dataset, run_fuzz, run_with_threads, slow
 
 import seis
-from seis import greens
 from seis import io as sio
+from seis import synthetic
 from seis.core.velocity import layered_model, layered_to_grid
-from seis.greens import hspec96
-from seis.greens._engine import LEAD_PERIODS
-from seis.greens._store import MODEL_COLUMNS
+from seis.synthetic import hspec96
+from seis.synthetic._engine import LEAD_PERIODS
+from seis.synthetic._store import MODEL_COLUMNS
 from seis.test import assert_runs_on_seis_pool
 
 MEDIUM = {"velocity_p": 6000.0, "velocity_s": 3464.0, "density": 2700.0}
-COMPONENTS = greens.MOMENT_COMPONENTS + greens.FORCE_COMPONENTS
-MOMENT, FORCE = set(greens.MOMENT_COMPONENTS), set(greens.FORCE_COMPONENTS)
+COMPONENTS = synthetic.MOMENT_COMPONENTS + synthetic.FORCE_COMPONENTS
+MOMENT, FORCE = set(synthetic.MOMENT_COMPONENTS), set(synthetic.FORCE_COMPONENTS)
 
 
 def whole_space_model() -> pd.DataFrame:
@@ -104,7 +104,7 @@ def test_matches_the_whole_space(source_depth, receiver_depth, distance):
         receiver_depths=[receiver_depth],
         sampling_rate=rate,
     )
-    exact = greens.wholespace.compute(**MEDIUM, duration=12.0, **kw)[0]
+    exact = synthetic.wholespace.compute(**MEDIUM, duration=12.0, **kw)[0]
     ours = hspec96.compute(
         whole_space_model(),
         duration=12.0,
@@ -165,7 +165,7 @@ def test_both_engines_start_and_end_their_traces_alike(kw):
         components=["ZEX"],
         **kw,
     )
-    stores = [engine.compute(crust(), **kw) for engine in (hspec96, greens.qseis)]
+    stores = [engine.compute(crust(), **kw) for engine in (hspec96, synthetic.qseis)]
     for one, other in zip(*stores, strict=True):
         assert one.shape == other.shape
         assert one.attrs["lead"] == other.attrs["lead"]
@@ -176,13 +176,13 @@ def test_both_engines_start_and_end_their_traces_alike(kw):
         assert 0.0 <= after + 1e-9 < 1.0 / rate + 1e-9
 
 
-@pytest.mark.parametrize("engine", [hspec96, greens.qseis])
+@pytest.mark.parametrize("engine", [hspec96, synthetic.qseis])
 def test_the_default_traces_hold_the_waves(engine):
     """Low frequencies pass long after the S arrival at 5.9 s: with the end at
     1.25 times that, the velocity peaked at the last sample."""
     model = crust().iloc[:1].assign(vp=6000.0, vs=3500.0)
     kw = dict(source_depths=[5e3], distances=[20e3], sampling_rate=10.0)
-    kw |= dict(frequency_max=0.2, components=greens.MOMENT_COMPONENTS)
+    kw |= dict(frequency_max=0.2, components=synthetic.MOMENT_COMPONENTS)
     default, long = (
         np.diff(engine.compute(model, duration=t, **kw)[0].data[0, 0, 0])
         for t in (None, 30.0)
@@ -192,7 +192,7 @@ def test_the_default_traces_hold_the_waves(engine):
     assert np.abs(long[:, default.shape[1] :]).max() < 0.1 * peak
 
 
-@pytest.mark.parametrize("engine", [hspec96, greens.qseis])
+@pytest.mark.parametrize("engine", [hspec96, synthetic.qseis])
 def test_a_lead_or_a_duration_too_short(engine):
     kw = dict(
         source_depths=[8000.0],

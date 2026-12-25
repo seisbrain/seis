@@ -1,4 +1,4 @@
-"""`seis.greens.qseis` and its binding ``seis._seis.qseis``: the API,
+"""`seis.synthetic.qseis` and its binding ``seis._seis.qseis``: the API,
 physical checks, zero copy, validation, fuzzing and thread-count
 determinism. The comparisons with the original QSEIS are in
 ``tests/oracle_tests/test_greens.py``."""
@@ -20,10 +20,10 @@ from seis._seis import qseis as _qseis
 from seis._seis.common import _data_address
 from shared import layers_dataset, run_with_threads
 
-from seis import greens
+from seis import synthetic
 from seis.core.velocity import layered_model
-from seis.greens._engine import LEAD_PERIODS, MAX_FREQUENCY_FRACTION
-from seis.greens._store import LAYERED_DIMS, MODEL_COLUMNS
+from seis.synthetic._engine import LEAD_PERIODS, MAX_FREQUENCY_FRACTION
+from seis.synthetic._store import LAYERED_DIMS, MODEL_COLUMNS
 from seis.test import assert_runs_on_seis_pool
 
 #: A crust over a mantle, with attenuation.
@@ -45,7 +45,7 @@ GRID = dict(source_depths=[5000.0], distances=[10000.0, 20000.0])
 #: (observed: 2.2 %, ZDD; the wrapped-around late field and the repeated
 #: static field of the wavenumber sum).
 TOLERANCE_EARLY = 0.03
-#: The largest difference from greens.wholespace, relative to the peak.
+#: The largest difference from synthetic.wholespace, relative to the peak.
 TOLERANCE_WHOLE_SPACE = 0.04
 
 
@@ -60,8 +60,8 @@ def arrays(model=LAYERS, **kw):
 
 
 def test_compute_gives_a_store():
-    store = greens.qseis.compute(MODEL, **GRID, sampling_rate=10.0, duration=10.4)
-    assert isinstance(store, greens.Store)
+    store = synthetic.qseis.compute(MODEL, **GRID, sampling_rate=10.0, duration=10.4)
+    assert isinstance(store, synthetic.Store)
     [block] = store
     assert block.dims == LAYERED_DIMS
     assert block.dtype == np.float32 and not block.data.flags.writeable
@@ -87,7 +87,7 @@ def test_compute_gives_a_store():
 
 
 def test_compute_matches_the_binding():
-    store = greens.qseis.compute(
+    store = synthetic.qseis.compute(
         MODEL, **GRID, sampling_rate=10.0, duration=10.4, components=["ZSS", "THF"]
     )
     [block] = store
@@ -161,7 +161,7 @@ def test_p_times_take_the_head_wave_under_a_fast_lid():
     assert tp == pytest.approx(40000.0 / 7500.0 + 2 * 4000.0 * c, rel=1e-12)
     assert tp < 40000.0 / 5000.0 - 1.0
     # compute() starts the traces from it.
-    store = greens.qseis.compute(
+    store = synthetic.qseis.compute(
         lid,
         source_depths=[6000.0],
         receiver_depths=[6000.0],
@@ -176,7 +176,7 @@ def test_p_times_take_the_head_wave_under_a_fast_lid():
 
 def test_a_rate_per_distance_gives_one_block_per_rate():
     distances = [10000.0, 20000.0, 50000.0]
-    store = greens.qseis.compute(
+    store = synthetic.qseis.compute(
         MODEL,
         source_depths=[5000.0],
         distances=distances,
@@ -201,23 +201,23 @@ def test_a_rate_per_distance_gives_one_block_per_rate():
 
 def test_the_lead():
     kw = dict(**GRID, sampling_rate=10.0, duration=12.0, components=["ZEX"])
-    store = greens.qseis.compute(MODEL, lead=1.0, **kw)
+    store = synthetic.qseis.compute(MODEL, lead=1.0, **kw)
     assert json.loads(store.manifest["parameters"])["lead"] == 1.0
     assert [b.attrs["lead"] for b in store] == [1.0]
     # Stores of one lead join.
-    far = greens.qseis.compute(
+    far = synthetic.qseis.compute(
         MODEL, lead=1.0, **(kw | {"distances": [30000.0, 40000.0]})
     )
-    assert len(greens.concat([store, far])) == 2
+    assert len(synthetic.concat([store, far])) == 2
     # At least a period of frequency_max (2.5 Hz).
     with pytest.raises(ValueError, match=r"at least 1 / frequency_max, 0\.4 s"):
-        greens.qseis.compute(MODEL, lead=0.3, **kw)
-    assert greens.qseis.compute(MODEL, lead=0.4, **kw)[0].attrs["lead"] == 0.4
+        synthetic.qseis.compute(MODEL, lead=0.3, **kw)
+    assert synthetic.qseis.compute(MODEL, lead=0.4, **kw)[0].attrs["lead"] == 0.4
 
 
 def test_max_frequency_is_the_same_for_every_block():
     kw = dict(source_depths=[5000.0], components=["ZEX"])
-    blocks = greens.qseis.compute(
+    blocks = synthetic.qseis.compute(
         MODEL,
         distances=[10000.0, 50000.0],
         sampling_rate=[(0.0, 10.0), (30000.0, 2.0)],
@@ -242,7 +242,7 @@ def test_max_frequency_is_the_same_for_every_block():
     with pytest.raises(ValueError, match="at least one frequency step"):
         arrays(max_frequency=1e-4)
     # A numpy scalar is recorded as a float, so the manifest is JSON.
-    store = greens.qseis.compute(
+    store = synthetic.qseis.compute(
         MODEL, **GRID, sampling_rate=10.0, duration=12.0, frequency_max=np.float32(1.0)
     )
     assert json.loads(store.manifest["parameters"])["frequency_max"] == 1.0
@@ -250,7 +250,7 @@ def test_max_frequency_is_the_same_for_every_block():
 
 def test_legacy_qseis_takes_qseis_wavelet():
     # frequency_max follows from the wavelet: 2 % attenuation.
-    store = greens.qseis.legacy.compute(
+    store = synthetic.qseis.legacy.compute(
         MODEL,
         **GRID,
         sampling_rate=10.0,
@@ -264,7 +264,7 @@ def test_legacy_qseis_takes_qseis_wavelet():
     # The lead: the wavelet's duration, at least half of it.
     assert block.attrs["lead"] == pytest.approx(0.8)
     with pytest.raises(ValueError, match=r"at least half the longest wavelet, 0\.4 s"):
-        greens.qseis.legacy.compute(
+        synthetic.qseis.legacy.compute(
             MODEL,
             **GRID,
             sampling_rate=10.0,
@@ -272,7 +272,7 @@ def test_legacy_qseis_takes_qseis_wavelet():
             lead=0.3,
         )
     # Its default wavelet is 4 samples.
-    [default] = greens.qseis.legacy.compute(
+    [default] = synthetic.qseis.legacy.compute(
         MODEL, **GRID, sampling_rate=10.0, duration=12.0
     )
     assert default.attrs["frequency_max"] == pytest.approx(
@@ -280,32 +280,32 @@ def test_legacy_qseis_takes_qseis_wavelet():
     )
     kw = dict(**GRID, sampling_rate=10.0, duration=12.0)
     with pytest.raises(ValueError, match="no 'wavelet_duration'; there are slw, "):
-        greens.qseis.compute(MODEL, **kw, settings={"wavelet_duration": 4.0})
+        synthetic.qseis.compute(MODEL, **kw, settings={"wavelet_duration": 4.0})
     with pytest.raises(ValueError, match="does not apply to legacy runs"):
-        greens.qseis.legacy.compute(MODEL, **kw, frequency_max=1.0)
+        synthetic.qseis.legacy.compute(MODEL, **kw, frequency_max=1.0)
     with pytest.raises(ValueError, match="at least 1"):
-        greens.qseis.legacy.compute(MODEL, **kw, settings={"wavelet_duration": 0.5})
+        synthetic.qseis.legacy.compute(MODEL, **kw, settings={"wavelet_duration": 0.5})
 
 
 def test_models_from_layered_model_and_a_csv_file(tmp_path):
     kw = dict(**GRID, sampling_rate=5.0, duration=8.0)
-    want = greens.qseis.compute(MODEL, **kw)
+    want = synthetic.qseis.compute(MODEL, **kw)
     layered = layered_model(**MODEL)
     path = tmp_path / "model.csv"
     MODEL.rename(columns={"depth": "depth_min"}).to_csv(path, index=False)
     for model in (layered, path, str(path)):
-        got = greens.qseis.compute(model, **kw)
+        got = synthetic.qseis.compute(model, **kw)
         assert got[0] == want[0]
 
 
 def test_the_default_duration_covers_the_slowest_wave():
-    [block] = greens.qseis.compute(MODEL, **GRID, sampling_rate=5.0)
+    [block] = synthetic.qseis.compute(MODEL, **GRID, sampling_rate=5.0)
     after = block.get_array("time")[-1] - block.attrs["lead"]  # (the first P)
     assert after == pytest.approx(1.25 * np.hypot(20000.0, 5000.0) / 2300.0, abs=0.2)
 
 
 def test_no_default_duration_without_velocities():
-    for engine in (greens.hspec96, greens.qseis):
+    for engine in (synthetic.hspec96, synthetic.qseis):
         with pytest.raises(ValueError, match="vp and vs must be positive"):
             engine.compute(MODEL.assign(vp=0.0, vs=0.0), **GRID, sampling_rate=5.0)
 
@@ -324,7 +324,7 @@ def test_the_default_duration_reaches_the_first_arrival():
             "qs": [np.inf],
         }
     )
-    [block] = greens.qseis.compute(
+    [block] = synthetic.qseis.compute(
         model,
         source_depths=[100.0],
         distances=[100.0],
@@ -337,7 +337,7 @@ def test_the_default_duration_reaches_the_first_arrival():
 def test_a_fluid_layer_on_top():
     ocean = MODEL.copy()
     ocean.loc[0, ["vs", "qs"]] = [0.0, 0.0]
-    [block] = greens.qseis.compute(
+    [block] = synthetic.qseis.compute(
         ocean,
         source_depths=[5000.0],
         distances=[10000.0],
@@ -378,7 +378,7 @@ def test_a_fluid_layer_on_top():
 def test_bad_inputs_raise_value_error(change, message):
     kw = dict(velocity_model=MODEL, **GRID, sampling_rate=5.0, duration=4.8) | change
     with pytest.raises(ValueError, match=message):
-        greens.qseis.compute(**kw)
+        synthetic.qseis.compute(**kw)
 
 
 def test_the_binding_checks_its_starts():
@@ -397,13 +397,13 @@ def test_bad_model_kinds():
     old = layers_dataset(layered_model([0.0], [5000.0], [2900.0], density=[2600.0]))
     for other in ([1.0], old):
         with pytest.raises(TypeError, match=r"seis\.core\.velocity\.layered_model"):
-            greens.qseis.compute(other, **GRID, sampling_rate=5.0)
+            synthetic.qseis.compute(other, **GRID, sampling_rate=5.0)
 
 
 def test_settings_are_read_only_and_checked_by_the_binding():
     with pytest.raises(TypeError):
-        greens.qseis.SETTINGS["isurf"] = 2  # type: ignore[index]
-    assert set(greens.qseis.legacy.SETTINGS) - set(greens.qseis.SETTINGS) == {
+        synthetic.qseis.SETTINGS["isurf"] = 2  # type: ignore[index]
+    assert set(synthetic.qseis.legacy.SETTINGS) - set(synthetic.qseis.SETTINGS) == {
         "sample_rate",
         "sw_algorithm",
         "wavelet_duration",
@@ -493,11 +493,11 @@ WHOLE_SPACE_GRID = dict(
 
 
 def _whole_space(legacy=False, **settings):
-    """QSEIS with the free surface filtered out and greens.wholespace."""
-    engine = greens.qseis.legacy if legacy else greens.qseis
+    """QSEIS with the free surface filtered out and synthetic.wholespace."""
+    engine = synthetic.qseis.legacy if legacy else synthetic.qseis
     settings = {"isurf": 1} | settings
     [q] = engine.compute(ONE_LAYER, settings=settings, **WHOLE_SPACE_GRID)
-    [w] = greens.wholespace.compute(**WHOLE_SPACE, **WHOLE_SPACE_GRID)
+    [w] = synthetic.wholespace.compute(**WHOLE_SPACE, **WHOLE_SPACE_GRID)
     return q, w
 
 
@@ -533,18 +533,18 @@ def _band(data, rate, band):
 
 
 def _off_the_whole_space(rate, band, **grid):
-    """The largest difference of `greens.qseis` without the free surface from
-    `greens.wholespace`, low- or band-passed well inside the store's band, as
+    """The largest difference of `synthetic.qseis` without the free surface from
+    `synthetic.wholespace`, low- or band-passed well inside the store's band, as
     a part of the largest trace of the same source kind and distance.
-    `greens.wholespace` samples 20 times as fast, as its samples are means."""
-    [q] = greens.qseis.compute(
+    `synthetic.wholespace` samples 20 times as fast, as its samples are means."""
+    [q] = synthetic.qseis.compute(
         ONE_LAYER,
         **grid,
         components=COMPONENTS,
         sampling_rate=rate,
         settings={"isurf": 1},
     )
-    [w] = greens.wholespace.compute(
+    [w] = synthetic.wholespace.compute(
         **WHOLE_SPACE, **grid, components=COMPONENTS, sampling_rate=20 * rate
     )
     np.testing.assert_allclose(q.get_array("t0"), w.get_array("t0"), atol=1e-9)
@@ -674,8 +674,8 @@ def test_a_narrow_band_matches_hspec96_in_a_crust():
         lead=60.0,
         duration=120.0,
     )
-    [q] = greens.qseis.compute(model, **kw)
-    [h] = greens.hspec96.compute(model, **kw, settings={"causal_q": False})
+    [q] = synthetic.qseis.compute(model, **kw)
+    [h] = synthetic.hspec96.compute(model, **kw, settings={"causal_q": False})
     np.testing.assert_allclose(q.get_array("t0"), h.get_array("t0"), atol=1e-9)
     a, b = (_band(np.gradient(x.data, axis=-1), 0.5, (0.02, 0.1)) for x in (q, h))
     err = np.linalg.norm(a - b, axis=-1) / np.linalg.norm(b, axis=-1)
@@ -841,10 +841,10 @@ def test_thread_count_does_not_change_results():
 def test_runs_on_the_seis_pool():
     assert_runs_on_seis_pool(
         "import pandas as pd\n"
-        "from seis import greens\n"
+        "from seis import synthetic\n"
         "m = pd.DataFrame({'depth': [0.0], 'vp': [6000.0], 'vs': [3500.0],\n"
         "    'density': [2700.0], 'qp': [500.0], 'qs': [250.0]})\n"
-        "greens.qseis.compute(m, source_depths=[5000.0], distances=[1e4],\n"
+        "synthetic.qseis.compute(m, source_depths=[5000.0], distances=[1e4],\n"
         "    sampling_rate=10.0, duration=4.4)\n",
         threads=3,
     )

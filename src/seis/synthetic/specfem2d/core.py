@@ -18,9 +18,9 @@ from seis._seis import specfem2d as _specfem2d
 from seis.core._checks import code_text, positive, require_columns
 from seis.core._params import Defaults, check_settings, takes_settings
 from seis.core.times import to_datetime64
-from seis.simulate.specfem2d._mesh import Mesh, frozen
+from seis.synthetic.specfem2d._mesh import Mesh, frozen
 
-_log = logging.getLogger("seis.simulate")
+_log = logging.getLogger("seis.synthetic")
 
 SETTINGS = Defaults(
     {"time": "1970-01-01", "channel_prefix": "XX", "max_memory": 4 * 2**30}
@@ -205,7 +205,7 @@ def source(
     --------
     ```python
     import numpy as np
-    import seis.simulate.specfem2d as sf2
+    import seis.synthetic.specfem2d as sf2
 
     shot = sf2.source(500.0, 10.0, moment_tensor=[1e9, 1e9, 1e9, 0, 0, 0])
     weight = sf2.source(500.0, 0.0, force=[0.0, 0.0, -1e4], frequency=20.0)
@@ -413,7 +413,7 @@ def cable(x, depth, *, spacing: float, gauge_length: float) -> Cable:
     Examples
     --------
     ```python
-    import seis.simulate.specfem2d as sf2
+    import seis.synthetic.specfem2d as sf2
 
     fibre = sf2.cable([200.0, 1800.0], 1.0, spacing=5.0, gauge_length=10.0)
     ```
@@ -491,7 +491,7 @@ def grid(x, depth, *, component: str | None = None) -> Grid:
     --------
     ```python
     import numpy as np
-    import seis.simulate.specfem2d as sf2
+    import seis.synthetic.specfem2d as sf2
 
     x, depth = np.arange(0.0, 2001.0, 10.0), np.arange(0.0, 1001.0, 10.0)
     points = sf2.grid(x, depth, component="Z")
@@ -1010,7 +1010,7 @@ def simulate(
     Simulate the waves of sources in a section and record them.
 
     Before it starts, it logs what the run takes (`requirements()`, logger
-    ``seis.simulate``, level INFO).
+    ``seis.synthetic``, level INFO).
 
     Parameters
     ----------
@@ -1096,12 +1096,11 @@ def simulate(
     --------
     ```python
     import pandas as pd
-    import seis.simulate.specfem2d as sf2
-    from seis.core import velocity
+    import seis
+    import seis.synthetic.specfem2d as sf2
 
-    model = velocity.layered_model([0.0], [3000.0], [1700.0], density=[2300.0])
-    section = sf2.section(model, x_min=0.0, x_max=2000.0, depth_max=1000.0)
-    mesh = sf2.mesh(section, frequency_max=20.0)
+    rock = seis.LayeredModel(depth_min=0.0, vp=3000.0, vs=1700.0, density=2300.0)
+    mesh = sf2.mesh(rock, x_min=0, x_max=2000, depth_max=1000, frequency_max=20)
     shot = sf2.source(800.0, 20.0, moment_tensor=[1e9, 1e9, 1e9, 0, 0, 0])
     receivers = pd.DataFrame({"x": [1000.0, 1200.0], "depth": 0.0})
     patch = sf2.simulate(mesh, shot, receivers, duration=0.5)

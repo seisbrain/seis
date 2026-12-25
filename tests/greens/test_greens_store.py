@@ -12,8 +12,8 @@ from greens_helpers import MEDIUM, small_store
 
 import seis
 import seis.io as sio
-from seis import greens
-from seis.greens import _store as _module
+from seis import synthetic
+from seis.synthetic import _store as _module
 
 
 def _block(**kw):
@@ -34,7 +34,7 @@ def _block(**kw):
 
 
 def _store(*blocks, **kw):
-    return greens.Store(list(blocks), engine="test", **kw)
+    return synthetic.Store(list(blocks), engine="test", **kw)
 
 
 def changed(block, data=None, dims=None, drop=(), attrs=None, **coords):
@@ -105,7 +105,7 @@ def test_block_structure_problems():
     with pytest.raises(ValueError, match="evenly"):
         _store(changed(b, time=("time", [0.0, 0.1, 0.3, 0.4])))
     with pytest.raises(ValueError, match="engine"):
-        greens.Store([b], engine="")
+        synthetic.Store([b], engine="")
     # float64 values are stored as float32.
     s = _store(b.update(data=b.data.astype(np.float64)))
     assert s[0].dtype == np.float32
@@ -231,23 +231,23 @@ def test_a_grid_keeps_the_numbers_it_was_given(tmp_path):
 def test_concat():
     a = small_store(distances=[0.0, 1000.0])
     b = small_store(distances=[2000.0, 3000.0])
-    s = greens.concat([a, b])
+    s = synthetic.concat([a, b])
     assert len(s) == 2
     assert s.manifest["engine"] == "wholespace"
     assert s.manifest["parameters"].startswith('{"stores"')
     other = small_store(velocity_p=6100.0)
     with pytest.raises(ValueError, match="models"):
-        greens.concat([a, other])
+        synthetic.concat([a, other])
     x = _store(_block(lead=a.index["lead"].iloc[0]), velocity_model=a.velocity_model)
-    mixed = greens.concat([a, x])
+    mixed = synthetic.concat([a, x])
     assert mixed.manifest["engine"] == "wholespace+test"
     # Stores of different leads would misalign arrivals between them.
     with pytest.raises(ValueError, match=r"different leads .* lead=0\.04\)"):
-        greens.concat([a, _store(_block(), velocity_model=a.velocity_model)])
+        synthetic.concat([a, _store(_block(), velocity_model=a.velocity_model)])
     with pytest.raises(ValueError, match="at least one"):
-        greens.concat([])
+        synthetic.concat([])
     with pytest.raises(TypeError, match="Stores"):
-        greens.concat([a, 1])
+        synthetic.concat([a, 1])
 
 
 def test_concat_of_engine_versions():
@@ -256,7 +256,7 @@ def test_concat_of_engine_versions():
 
     def of_version(version, engine="wholespace"):
         block = _block(lead=a.index["lead"].iloc[0])
-        return greens.Store(
+        return synthetic.Store(
             [block],
             velocity_model=a.velocity_model,
             engine=engine,
@@ -267,7 +267,7 @@ def test_concat_of_engine_versions():
         with pytest.raises(
             ValueError, match=f"versions of wholespace .*'2' and '{old}'"
         ):
-            greens.concat([a, of_version(old)])
-    assert len(greens.concat([a, of_version("2")])) == 2
+            synthetic.concat([a, of_version(old)])
+    assert len(synthetic.concat([a, of_version("2")])) == 2
     # Versions of different engines have nothing to do with each other.
-    assert len(greens.concat([a, of_version("1", engine="test")])) == 2
+    assert len(synthetic.concat([a, of_version("1", engine="test")])) == 2

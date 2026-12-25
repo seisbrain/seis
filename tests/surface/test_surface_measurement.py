@@ -1,6 +1,6 @@
 """
 `seis.surface.measure_dispersion()` and `dispersion_energy()` against known
-truth: seismograms of `seis.greens.hspec96` and correlations of noise sources in
+truth: seismograms of `seis.synthetic.hspec96` and correlations of noise sources in
 models whose dispersion `seis.surface.dispersion()` computes. The comparison with
 sacmft96 is in ``tests/oracle_tests/test_surface.py``.
 """
@@ -21,7 +21,7 @@ from surface_helpers import correlations, curve, pulse
 import seis
 import seis.warnings as sw
 import seis.waveform as wf
-from seis import LayeredModel, core, greens, surface
+from seis import LayeredModel, core, surface, synthetic
 from seis.core import earth
 from seis.core import tables as T
 from seis.core.geo import gps2dist_azimuth
@@ -114,7 +114,7 @@ def earthquakes(model):
         }
     )
     stations["latitude"] /= 0.99330562  # a degree along a meridian is shorter there
-    store = greens.hspec96.compute(
+    store = synthetic.hspec96.compute(
         model.to_frame().rename(columns={"depth_min": "depth"}),
         source_depths=[6e3, 18e3],
         distances=[200e3, 400e3, 600e3],
@@ -127,11 +127,11 @@ def earthquakes(model):
     for k, (depth, plane) in enumerate((d, m) for d in (6e3, 18e3) for m in mechanisms):
         begin = ORIGIN + np.timedelta64(k, "h")
         moment = double_couple_tensor(*plane, 1e17)
-        source = greens.source(
+        source = synthetic.source(
             0.0, 0.0, depth, begin, moment_tensor=moment,
             source_time_function="triangle", duration=8.0,
         )  # fmt: skip
-        for p in greens.seismograms(store, source, stations, components="ZRT"):
+        for p in synthetic.seismograms(store, source, stations, components="ZRT"):
             # (with 500 s before it, and enough after it to tell the noise)
             x = np.pad(p.data - p.data[:, :1], ((0, 0), (500, 700)), mode="edge")
             x = noisy(x, 0.002, rng)

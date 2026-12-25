@@ -27,7 +27,11 @@ from seis.core import to_catalog, to_tables
 from seis.core._relative import travel_time_differences
 from seis.core.velocity import layered_model
 from seis.locate.hypodd import io
-from seis.warnings import DataSkippedWarning, MissingStationWarning
+from seis.warnings import (
+    DataSkippedWarning,
+    LocationFailedWarning,
+    MissingStationWarning,
+)
 
 #: A model for a hypoDD.inp whose model does not matter.
 HALF_SPACE = layered_model([0.0], [5000.0], [3000.0])
@@ -462,14 +466,15 @@ def test_the_alternative_to_an_event_selection(tmp_path):
 
 
 def test_no_time_of_the_selected_phase(tmp_path):
-    """IPHA leaves no row: relocate says that the table is empty."""
+    """IPHA leaves no row: nothing is relocated, and a warning says why."""
     write_hypodd_files(tmp_path, data="ct", phases="P", **INP)
     path = tmp_path / "dt.ct"
     lines = path.read_text().splitlines(keepends=True)
     path.write_text("".join(x for x in lines if not x.rstrip().endswith("P")))
     inputs = io.read_inputs(tmp_path / "hypoDD.inp")
-    with pytest.raises(ValueError, match="the table has no rows"):
-        hypodd.relocate(**inputs)
+    with pytest.warns(LocationFailedWarning, match="the table has no rows"):
+        out = hypodd.relocate(**inputs)
+    pd.testing.assert_frame_equal(out.origins, inputs["catalog"].origins)
 
 
 def exported(directory, catalog, stations, model, dt, **options) -> dict:

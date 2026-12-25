@@ -10,7 +10,7 @@ from seis.core import _checks, _objects, _warn, select
 from seis.core import tables as T
 from seis.core._keys import is_event
 from seis.core.times import to_datetime64
-from seis.warnings import EventSkippedWarning
+from seis.warnings import DataSkippedWarning, EventSkippedWarning
 
 #: The columns of `scan()` that are read: text, times and numbers.
 _TEXT = ("network", "station", "event_id", "magnitude_type")
@@ -84,8 +84,11 @@ def associate(
     width = _checks.positive("max_time_difference", max_time_difference)
     _checks.require_columns(detections, (*_TEXT, *_TIMES, *_NUMBERS), "detections")
     tables = T.to_tables(catalog)
+    if not len(detections):
+        what = "detections: there are none, so no event is added"
+        _warn.warn(DataSkippedWarning, what)
     origins, usable, _ = select.usable_origins(tables)
-    if not usable.any():
+    if len(detections) and not usable.any():
         raise ValueError(
             "catalog: no event has an origin with a time, position and depth: locate "
             "them first"
@@ -163,7 +166,7 @@ def _with_origins(
         noun="detection(s)",
         count=int(later.isna().sum()),
     )
-    found["origin"] = found["event_id"].map(known) + later
+    found["origin"] = known.reindex(found["event_id"]).to_numpy() + later
     found["rounding"] = 1.0 / (12.0 * found["sampling_rate"] ** 2)
     return found[found["origin"].notna()].reset_index(drop=True)
 

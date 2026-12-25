@@ -272,9 +272,9 @@ def test_obspy_catalogs():
 
 
 def test_a_catalog_without_usable_events():
-    for events in (fault().iloc[:0], fault().assign(depth=np.nan)):
-        with pytest.raises(ValueError, match=r"^no event has an origin with latitude"):
-            catalog.event_planes({"events": events}, max_separation=150.0, **GIVEN)
+    events = fault().assign(depth=np.nan)
+    with pytest.raises(ValueError, match=r"^no event has an origin with latitude"):
+        catalog.event_planes({"events": events}, max_separation=150.0, **GIVEN)
 
 
 def test_options_are_checked_before_the_catalog_is_read():

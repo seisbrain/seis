@@ -341,7 +341,7 @@ def collect(
     depth and time (see `_trials()`); otherwise nothing is given and
     Hypoinverse's own rule applies.
     """
-    tables = T.to_tables(catalog)
+    tables = T.given_tables(catalog)
     ev = tables.events
     # Each event's picks in catalog order (table row order); tables may
     # interleave the picks of several events, which does not matter.

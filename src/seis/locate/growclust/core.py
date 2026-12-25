@@ -233,7 +233,7 @@ def relocate(
         **{k: v for k, v in params.items() if not k.startswith("tt_")},
     )
     # GrowClust reads no picks, but the new origins carry the arrivals.
-    tables = T.to_tables(catalog, read_picks=read_arrivals(catalog))
+    tables = T.given_tables(catalog, read_picks=read_arrivals(catalog))
     channels = channel_table(stations)
     events, sites, arrays = inputs(tables, channels, differential_times, fill_cc)
     if grids is None:

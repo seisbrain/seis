@@ -18,9 +18,10 @@ import pandas as pd
 
 from seis._patch import Spool
 from seis._seis import common
-from seis.core import _warn
+from seis.core import _objects, _warn
 from seis.core import tables as T
 from seis.core._checks import code_text, floats, require_columns
+from seis.core._keys import id_string
 from seis.core._uncertainty import standard_deviation
 from seis.core.geo import degrees_to_metres, gps2dist_azimuth
 from seis.core.select import (
@@ -87,6 +88,7 @@ OBSERVATION_COLUMNS = (
     "polarity",  # +1 up, -1 down, 0 for an S/P ratio
     "impulsive",
     "log_sp",  # log10 S/P ratio, 0 for a polarity
+    "pick_id",  # "" for an S/P ratio
 )
 
 
@@ -488,9 +490,9 @@ def collect(
                 )
                 + MISSING_RAY_HINT,
             )
-    parts = [pol.assign(_kind=0)]
+    parts = [pol.assign(_kind=0, pick_id=pol["resource_id"])]
     if sp is not None:
-        parts.append(sp.assign(_kind=1))
+        parts.append(sp.assign(_kind=1, pick_id=""))
     height = _mean_height(parts, max_station_distance) if use_tables else math.nan
     columns = ["event", "_kind", *OBSERVATION_COLUMNS]
     obs = pd.concat([p[columns] for p in parts], ignore_index=True)
@@ -506,6 +508,7 @@ def collect(
             "polarity": obs["polarity"].to_numpy(dtype=np.int64),
             "impulsive": obs["impulsive"].to_numpy(dtype=bool),
             "log_sp": obs["log_sp"].to_numpy(dtype=np.float64),
+            "pick_id": obs["pick_id"].to_numpy(dtype=object),
         }
     )
     return Inputs(tables, events, observations, event_offsets, height, skipped)
@@ -604,10 +607,81 @@ def mechanism_rows(
     )
 
 
+#: The columns of a ray in the arrivals table.
+RAY_COLUMNS = ["azimuth", "takeoff_angle"]
+
+
+def _missing_rays(inputs: Inputs, out: dict) -> pd.DataFrame:
+    """
+    The rows of the arrivals table that lack an azimuth or a takeoff angle and
+    whose pick is an observation the engine used: their `RAY_COLUMNS` with what
+    is missing from the engine's first trial (``out``), and their ``position``
+    among the arrivals of the origin.
+    """
+    traced = pd.DataFrame(
+        {
+            "event_id": inputs.events["event_id"].to_numpy()[out["used_event"]],
+            "pick_id": inputs.observations["pick_id"].to_numpy()[
+                out["used_observation"]
+            ],
+            "azimuth": out["used_azimuth"],
+            "takeoff_angle": out["used_takeoff"],
+        }
+    )
+    arrivals = inputs.tables.arrivals
+    origin = ["event_id", "origin_id"]
+    arrivals["position"] = arrivals.groupby(origin).cumcount()
+    rows = _reference_arrivals(inputs.tables, one_per_pick=False)
+    rows = arrivals.loc[rows.index]
+    rows = rows[rows[RAY_COLUMNS].isna().any(axis=1)]
+    # (An S/P ratio has no pick. An inner merge keeps the order of the left keys.)
+    found = rows.reset_index().merge(
+        traced[traced["pick_id"] != ""],
+        on=["event_id", "pick_id"],
+        suffixes=("", "_traced"),
+    )
+    for name in RAY_COLUMNS:
+        found[name] = found[name].fillna(found[f"{name}_traced"])
+    return found.set_index("index")[[*origin, "position", *RAY_COLUMNS]]
+
+
+def add_rays(result, inputs: Inputs, out: dict):
+    """
+    ``result`` (`seis.core.tables.output_results()` of ``inputs``) with the rays
+    of the engine's first trial (``out``) in the arrivals that have none
+    (`_missing_rays()`).
+    """
+    rays = _missing_rays(inputs, out)
+    if rays.empty:
+        return result
+    if isinstance(result, T.EventTables):
+        arrivals = result.arrivals
+        arrivals.loc[rays.index, RAY_COLUMNS] = rays[RAY_COLUMNS]
+        return result.replace(arrivals=arrivals)
+    new: dict = {}
+    for event, origin, position, *ray in rays.itertuples(index=False, name=None):
+        ray = dict(zip(RAY_COLUMNS, ray, strict=True))
+        new.setdefault((event, origin), {})[position] = ray
+    # (the lists of the events are the result's own)
+    ids = inputs.tables.events["event_id"]
+    for event, key in zip(T.events_of(result), ids, strict=True):
+        for i, origin in enumerate(event.origins):
+            # (of origins that repeat an id, the tables hold the first)
+            traced = new.pop((key, id_string(origin.resource_id)), None)
+            if traced is None:
+                continue
+            arrivals = list(origin.arrivals)
+            for k, ray in traced.items():
+                arrivals[k] = _objects.updated(arrivals[k], ray)
+            event.origins[i] = _objects.updated(origin, {"arrivals": arrivals})
+    return result
+
+
 __all__ = [
     "OBSERVATION_COLUMNS",
     "SOLUTION_COLUMNS",
     "Inputs",
+    "add_rays",
     "check_sp_ratios",
     "collect",
     "mechanism_rows",

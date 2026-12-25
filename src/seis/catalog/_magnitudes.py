@@ -216,8 +216,8 @@ def b_value(
     dict of float and int
         ``b_value`` and its standard deviation ``b_value_uncertainty``;
         ``a_value``, for the time and the region of the whole catalog; and the
-        ``completeness_magnitude`` and the number of events ``n_events`` that
-        were used. The law gives
+        ``completeness_magnitude``, the ``magnitude_bin`` and the number of events
+        ``n_events`` that were used. The law gives
         ``10 ** (a_value - b_value * (m - magnitude_bin / 2))`` events of
         magnitude ``m``, the centre of a bin, or larger.
 

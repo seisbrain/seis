@@ -23,7 +23,7 @@ import seis.source.hash as hash
 import seis.source.satsi as satsi
 import seis.waveform as wf
 from seis import catalog, detect, dvv, examples, locate, pick, source, surface, taup
-from seis.warnings import SeisWarning
+from seis.warnings import PickSkippedWarning, SeisWarning
 
 
 class Given:
@@ -152,6 +152,9 @@ PROGRAMS = {
     "detect.associate": lambda g: detect.associate(
         g.detections, g.swarm_catalog
     ).events.query("is_new"),
+    "detect.associate, no events": lambda g: detect.associate(
+        g.detections, g.swarm
+    ).events.query("is_new"),
     "pick.trigger": lambda g: pick.trigger(g.of_shots),
     "pick.baer": lambda g: pick.baer(g.of_shots),
     "pick.filterpicker": lambda g: pick.filterpicker(g.of_shots),
@@ -268,3 +271,10 @@ def test_no_data_for_numbers_is_an_error(name, none):
         warnings.simplefilter("error")
         with pytest.raises(ValueError, match=r"\b(no|none|empty)\b"):
             NUMBERS[name](none)
+
+
+def test_polarity_of_a_catalog_without_picks(some, none):
+    """The catalog comes back, so the warning doesn't call the result empty."""
+    with pytest.warns(PickSkippedWarning, match="^picks: the catalog has none$"):
+        out = pick.polarity(some.of_shots, none.no_picks)
+    pd.testing.assert_frame_equal(out.events, none.no_picks.events)

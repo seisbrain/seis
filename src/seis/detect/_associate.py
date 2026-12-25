@@ -166,7 +166,7 @@ def _with_origins(
         noun="detection(s)",
         count=int(later.isna().sum()),
     )
-    found["origin"] = found["event_id"].map(known) + later
+    found["origin"] = known.reindex(found["event_id"]).to_numpy() + later
     found["rounding"] = 1.0 / (12.0 * found["sampling_rate"] ** 2)
     return found[found["origin"].notna()].reset_index(drop=True)
 

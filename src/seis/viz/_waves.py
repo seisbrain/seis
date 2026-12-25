@@ -246,7 +246,7 @@ def dispersion(
     ----------
     result : pandas.DataFrame, Patch or Spool
         Curves: a table of `seis.surface.dispersion()`, `measure_dispersion()` or
-        `pick_dispersion()`, or the second result of `invert_dispersion()`. Velocities
+        `pick_dispersion()`, or the ``fit`` of `invert_dispersion()`. Velocities
         with an ``uncertainty`` are points with bars, others lines, and those
         ``predicted`` lines too. Or an image: the patch of
         `seis.surface.dispersion_energy()` for one record, or those of DASCore's

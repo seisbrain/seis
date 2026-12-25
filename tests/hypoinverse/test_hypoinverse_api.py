@@ -1156,7 +1156,7 @@ def test_an_archive_with_picks_of_code_4_keeps_the_depths(dataset, tmp_path):
     catalog = catalog.replace(picks=picks.assign(uncertainty=poor))
     io.write_archive(catalog, stations, tmp_path / "a.phs")
     io.write_stations(stations, tmp_path / "a.sta")
-    again, _, _ = io.read_inputs(tmp_path / "a.sta", tmp_path / "a.phs")
+    again, _, _ = io.read_inputs(tmp_path / "a.sta", tmp_path / "a.phs").values()
     assert (again.picks["evaluation_status"] == "rejected").sum() > 0
     want = catalog.origins["depth"].to_numpy()
     assert len(again.origins) == len(want) > 0
@@ -1186,7 +1186,7 @@ def test_a_rejected_pick_does_not_displace_one_that_counts(dataset, tmp_path):
         for k, v in good.items()
     }
     (tmp_path / "both.phs").write_text(_hyp.write_archive(both))
-    read, _, _ = io.read_inputs(tmp_path / "a.sta", tmp_path / "both.phs")
+    read, _, _ = io.read_inputs(tmp_path / "a.sta", tmp_path / "both.phs").values()
     assert len(read.picks) == 2 * len(picks) > 0
     np.testing.assert_allclose(
         read.origins["depth"], good["header_depth"] - 1000.0, atol=1e-6
@@ -1221,7 +1221,7 @@ def test_exported_files_are_the_inputs(dataset, tmp_path):
     io.write_stations(dataset.inventory, tmp_path / "a.sta")
     for wave in "PS":
         io.write_crh(dataset.model, tmp_path / f"{wave}.crh", phase=wave)
-    again, stations, _ = io.read_inputs(tmp_path / "a.sta", tmp_path / "a.phs")
+    again, stations, _ = io.read_inputs(tmp_path / "a.sta", tmp_path / "a.phs").values()
     assert again.events["event_id"].tolist() == [str(k + 1) for k in range(len(cat))]
     got = locate(
         again, stations, tmp_path / "P.crh", s_velocity_model=tmp_path / "S.crh"

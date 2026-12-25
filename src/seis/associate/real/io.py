@@ -28,6 +28,7 @@ from seis._seis import real as _real
 from seis.associate._picks import station_places
 from seis.associate.real.core import _M_PER_DEGREE, _floats, _vertical_slowness
 from seis.core._checks import code_text, require_columns
+from seis.core._schema import EventsAndPicks
 from seis.core.select import check_picks, phase_kind, rejected
 from seis.core.stations import (
     StationsLike,
@@ -492,9 +493,7 @@ def read_catalog_sel(path=None, *, text: str | None = None) -> pd.DataFrame:
     return _catalog_frame(_real.parse_catalog(source_text(path, text=text)))
 
 
-def read_phase_sel(
-    path=None, *, text: str | None = None
-) -> tuple[pd.DataFrame, pd.DataFrame]:
+def read_phase_sel(path=None, *, text: str | None = None) -> EventsAndPicks:
     """
     Read REAL's ``phase_sel.txt`` (the events and their picks).
 
@@ -541,7 +540,7 @@ def read_phase_sel(
             "backazimuth": d["pick_backazimuth"],
         }
     )
-    return events, picks
+    return EventsAndPicks(events, picks)
 
 
 def _hypo_frame(d: dict, full: bool) -> pd.DataFrame:
@@ -584,9 +583,7 @@ def read_hypoloc_sa(path=None, *, text: str | None = None) -> pd.DataFrame:
     return _hypo_frame(_real.parse_hypoloc(source_text(path, text=text)), True)
 
 
-def read_hypophase(
-    path=None, *, text: str | None = None
-) -> tuple[pd.DataFrame, pd.DataFrame]:
+def read_hypophase(path=None, *, text: str | None = None) -> EventsAndPicks:
     """
     Read REAL's ``hypophase.dat`` (the refined events and their picks, the
     input of HypoDD's ph2dt).
@@ -626,7 +623,7 @@ def read_hypophase(
             + np.round(d["pick_travel_time"] * 1e9).astype("timedelta64[ns]"),
         }
     )
-    return events, picks
+    return EventsAndPicks(events, picks)
 
 
 __all__ = [

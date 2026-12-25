@@ -16,11 +16,12 @@ import ast
 import importlib
 import inspect
 import re
+import textwrap
 from pathlib import Path
 
 import numpy as np
 import pytest
-from shared import Unreadable
+from shared import Unreadable, documented_objects
 
 from seis.core._params import Defaults, check_settings, compiled_names
 from seis.examples import DEFAULT_MODEL as MODEL
@@ -184,7 +185,7 @@ INPUTS = {
     "stations": "a station file, an inventory or a station table",
     "store": "Green's functions",
     "stores": "several of them",
-    "stress": "the first result of seis.source.satsi.stress_field()",
+    "stress": "the stress of seis.source.satsi.stress_tensor()",
     "time": "of the source, the origin time",
     "time_max": "the last time",
     "time_min": "the first time",
@@ -453,6 +454,40 @@ def test_one_function_for_a_task(path):
     public = importlib.import_module(package).__all__
     assert name in public
     assert not {f"{name}_tables", f"{name}_arrays"} & set(public)
+
+
+def returned(function) -> list:
+    """The values of the ``return`` statements of a function, without those of the
+    functions defined in it."""
+    (tree,) = ast.parse(textwrap.dedent(inspect.getsource(function))).body
+    out, left = [], list(tree.body)
+    while left:
+        node = left.pop()
+        if isinstance(node, ast.Return):
+            out.append(node.value)
+        if not isinstance(node, ast.FunctionDef | ast.Lambda | ast.ClassDef):
+            left += ast.iter_child_nodes(node)
+    return out
+
+
+def test_several_results_have_names():
+    """In a named tuple, whose fields are those that the docstring describes. Only
+    what follows another package gives them as that does."""
+    named = set()
+    for path, function in documented_objects():
+        function = inspect.unwrap(function)
+        if not inspect.isfunction(function) or ".compat." in path:
+            continue
+        result = str(inspect.signature(function).return_annotation)
+        assert not result.startswith("tuple[") or result.endswith("...]"), path
+        assert not any(isinstance(x, ast.Tuple) for x in returned(function)), path
+        kind = vars(inspect.getmodule(function)).get(result)
+        if hasattr(kind, "_fields"):
+            named.add(path)
+            text = inspect.getdoc(function)
+            entries = re.search(r"\nReturns\n-+\n(.*?)(\n\n\S|\Z)", text, re.S)
+            assert kind._fields == tuple(re.findall(r"^(\w+) : ", entries[1], re.M))
+    assert {"waveform.local_slopes", "catalog.fault_planes"} <= named
 
 
 @pytest.mark.parametrize("package", PACKAGES)

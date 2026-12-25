@@ -7,6 +7,7 @@ import logging
 import math
 from collections.abc import Callable, Mapping, Sequence
 from fractions import Fraction
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -269,6 +270,15 @@ def source(
     )
 
 
+class Positions(NamedTuple):
+    """Where points of a `Cable` are."""
+
+    #: Along the section (m).
+    x: np.ndarray
+    #: Below sea level (m).
+    depth: np.ndarray
+
+
 @dataclasses.dataclass(frozen=True, eq=False)
 class Cable:
     """
@@ -304,7 +314,7 @@ class Cable:
         steps = np.hypot(np.diff(self.x), np.diff(self.depth))
         return np.append(0.0, np.cumsum(steps))
 
-    def positions(self, distance) -> tuple[np.ndarray, np.ndarray]:
+    def positions(self, distance) -> Positions:
         """
         Where points along the fibre are.
 
@@ -315,11 +325,15 @@ class Cable:
 
         Returns
         -------
-        tuple of numpy.ndarray
-            Their ``x`` (m) and ``depth`` (m below sea level).
+        x : float or numpy.ndarray
+            Along the section (m), of the shape of ``distance``.
+        depth : float or numpy.ndarray
+            Below sea level (m), likewise.
         """
         s = self._along()
-        return np.interp(distance, s, self.x), np.interp(distance, s, self.depth)
+        return Positions(
+            np.interp(distance, s, self.x), np.interp(distance, s, self.depth)
+        )
 
     def _coords(self) -> dict:
         """What labels its channels."""

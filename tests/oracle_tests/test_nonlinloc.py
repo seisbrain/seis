@@ -117,7 +117,8 @@ def cap(name: str) -> float:
 
 def search_of(wd: Path) -> dict:
     """Options of `locate` for the projection and search grid of a run."""
-    _, _, options = nll.io.read_inputs(wd / "nll_P.in", root=wd)
+    options = nll.io.read_inputs(wd / "nll_P.in", root=wd)
+    del options["catalog"], options["stations"]
     return dict(
         settings={k: options["settings"][k] for k in ("projection", "search_grid")}
     )
@@ -300,7 +301,8 @@ def test_locations_with_the_original_files_match_the_hyp_files(run):
     subdivision), and its statistics within the scatter sampling error."""
     _, _, wd = run
     obs = nll.io.read_obs(wd / "seis.obs")
-    catalog, stations, options = nll.io.read_inputs(wd / "nll_P.in", root=wd)
+    options = nll.io.read_inputs(wd / "nll_P.in", root=wd)
+    catalog, stations = (options.pop(k) for k in ("catalog", "stations"))
     grids = read_grids(wd / "time")
     times = [g.data for g, angles in G.time_grids(grids) if angles is not None]
     assert len(times) == 32
@@ -446,7 +448,7 @@ def test_control_file_round_trip(run):
         == statements
     )
     assert dict(statements)["LOCGRID"]["save"] == "SAVE"
-    _, stations, _ = nll.io.read_inputs(str(wd / "nll_P.in"), root=wd)
+    stations = nll.io.read_inputs(str(wd / "nll_P.in"), root=wd)["stations"]
     assert len(stations) == 16
 
 
@@ -686,7 +688,8 @@ def test_nlloc_on_3d_grids(tmp_path):
             hyps[int(h["text"]["PUBLIC_ID"])] = h
     assert sorted(hyps) == list(range(1, 13))
     assert all(h["status"] == "LOCATED" for h in hyps.values())
-    catalog, stations, options = nll.io.read_inputs(wd / "nll.in", root=wd)
+    options = nll.io.read_inputs(wd / "nll.in", root=wd)
+    catalog, stations = (options.pop(k) for k in ("catalog", "stations"))
     files = read_grids(wd / "time")
     _, res = with_arrays(nll.locate, catalog, stations, grids=files, **options)
     assert list(res["status"]) == [0] * 12
@@ -752,7 +755,8 @@ def test_vp_vs_ratio_matches_nlloc(run, tmp_path, phases):
             (h,) = nll.io.read_hyp(path)
             hyps[h["text"]["PUBLIC_ID"]] = h
     assert sorted(hyps) == sorted(obs["public_id"])
-    catalog, stations, options = nll.io.read_inputs(tmp_path / "nll.in", root=tmp_path)
+    options = nll.io.read_inputs(tmp_path / "nll.in", root=tmp_path)
+    catalog, stations = (options.pop(k) for k in ("catalog", "stations"))
     assert options["vp_vs_ratio"] == ratio
     grids = read_grids(tmp_path / "time")
     _, res = with_arrays(nll.locate, catalog, stations, grids=grids, **options)

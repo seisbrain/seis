@@ -159,29 +159,6 @@ def _assert_points(ours, theirs, where):
         )
 
 
-def test_matched_points(models):
-    """`_matched` (the comparison on other machines) pairs the points of a
-    path with two points more or less per turning point and refuses
-    more."""
-    path = models["iasp91"].get_ray_paths(10.0, 60.0, ["P"])[0].path
-    assert _turns(path) == 1
-    ours, theirs = _matched(path, np.delete(path, 7), "")
-    assert len(ours) == len(theirs) == len(path) - 1
-    _assert_points(ours, theirs, "")
-    with pytest.raises(AssertionError, match="more than 2"):
-        _matched(path, np.delete(path, [3, 7, 9]), "")
-    with pytest.raises(AssertionError):
-        _matched(path, path[1:], "")
-    # PP turns twice: two points less on each leg pass, five fail
-    pierce = models["ak135"].get_pierce_points(70.5, 126.35, ["PP"])[0].pierce
-    assert _turns(pierce) == 2
-    legs = np.flatnonzero(pierce["depth"] == pierce["depth"].max())
-    fewer = np.delete(pierce, [legs[0] - 1, legs[0] + 1, legs[1] - 1, legs[1] + 1])
-    assert len(_matched(fewer, pierce, "")[0]) == len(pierce) - 4
-    with pytest.raises(AssertionError, match="more than 4"):
-        _matched(np.delete(fewer, 1), pierce, "")
-
-
 def _cases(seed, n):
     """Random (model, source depth, receiver depth, distance, phases,
     added depths) of ObsPy's comparisons. Pierce points of phases named

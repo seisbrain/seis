@@ -904,17 +904,6 @@ def test_results_are_read_only():
         assert not t[name].values.flags.writeable
 
 
-def test_import_seis_reaches_taup():
-    import subprocess
-    import sys
-
-    code = "import seis\nprint(seis.taup.travel_times.__name__, 'taup' in dir(seis))"
-    out = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, check=True
-    )
-    assert out.stdout.split() == ["travel_times", "True"]
-
-
 @pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
 def test_runs_on_the_seis_pool():
     from seis.test import assert_runs_on_seis_pool

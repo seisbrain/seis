@@ -10,7 +10,6 @@ import pandas as pd
 
 from seis.core import _lanes, select
 from seis.core._checks import require_columns
-from seis.core._keys import keys
 from seis.core._warn import warn
 from seis.core.times import epoch_ns
 from seis.inventory import Response
@@ -67,20 +66,20 @@ def _rows(lanes: _lanes.Lanes, zeros: np.ndarray) -> list[list[int]]:
     return rows
 
 
-def _stations(lanes: _lanes.Lanes) -> np.ndarray:
-    """The network and station of each lane, as one key."""
-    codes = pd.DataFrame({"network": lanes.network, "station": lanes.station})
-    return keys(codes, "network", "station")
+def _of_station(network, station, lanes: _lanes.Lanes, k: int) -> np.ndarray:
+    """Which of the codes are those of lane ``k``."""
+    return (network == lanes.network[k]) & (station == lanes.station[k])
 
 
 def _pairs(lanes: _lanes.Lanes, made: _lanes.Lanes) -> dict[int, np.ndarray]:
     """The synthetic seismograms ``made`` of the station, the component and the
     time of each of the ``lanes`` that has any."""
     component = np.array([code[-1:] for code in made.channel])
-    station, of = _stations(lanes), _stations(made)
     pairs = {}
     for k in range(len(lanes)):
-        same = (of == station[k]) & (component == lanes.channel[k][-1:])
+        same = _of_station(made.network, made.station, lanes, k) & (
+            component == lanes.channel[k][-1:]
+        )
         same &= (made.start <= lanes.end[k]) & (made.end >= lanes.start[k])
         if same.any():
             pairs[k] = np.flatnonzero(same)
@@ -94,20 +93,19 @@ def _pairs(lanes: _lanes.Lanes, made: _lanes.Lanes) -> dict[int, np.ndarray]:
 def _draw_picks(ax: Axes, picks, lanes, rows, axis) -> None:
     """A mark for each pick on every row of its station that has its time."""
     given = read_picks(picks)
-    hint = given.picks["phase_hint"].to_numpy(dtype=object)
-    if given.tables is not None:  # (with those of the arrivals)
-        hint = select._hints(given.tables)[0]
-    kind = select.phase_kind(hint)
+    if given.tables is None:
+        kind = select.phase_kind(given.picks["phase_hint"])
+    else:  # (with those of the arrivals)
+        kind = select.phase_kind(select._hints(given.tables)[0])
     time = epoch_ns(given.picks["time"])
     usable = ~select.rejected(given.picks)
-    codes = {c: _text(given.picks, c) for c in ("network", "station")}
-    station, of = _stations(lanes), keys(pd.DataFrame(codes), *codes)
+    codes = [_text(given.picks, c) for c in ("network", "station")]
     drawn = 0
     for phase, (color, style) in _PICKS.items():
         x, y = [], []
         for height, row in enumerate(rows):
             for k in row:
-                here = usable & (kind == phase) & (of == station[k])
+                here = usable & (kind == phase) & _of_station(*codes, lanes, k)
                 here &= (time >= lanes.start[k]) & (time <= lanes.end[k])
                 x.append(axis(time[here], k))
                 y.append(np.full(here.sum(), height))

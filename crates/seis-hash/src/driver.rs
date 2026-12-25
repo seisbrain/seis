@@ -533,8 +533,8 @@ fn check_input(
 /// computed from (a random subset of) them, and each solution is graded A
 /// to D.
 ///
-/// Errors are returned only for invalid parameters, inconsistent array
-/// shapes and an invalid ``SEIS_HASH_KERNEL`` (see [`crate::fit_kernel`]).
+/// Errors are returned only for invalid parameters and inconsistent array
+/// shapes.
 /// Results do not depend on the number of threads: event ``i`` draws its
 /// random numbers from stream ``Events::stream[i]`` (default ``i``) of
 /// ``seed``.

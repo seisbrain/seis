@@ -13,19 +13,14 @@
 //! values in the same order. Rust never fuses or reassociates, so the
 //! results are bit-identical to it whatever the instruction set. On x86-64
 //! the kernels are also compiled for AVX2 and FMA (x86-64-v3) and selected
-//! at run time; see [`fit_kernel`] for the ``SEIS_HASH_KERNEL`` override.
+//! at run time.
 
 use crate::amp::{AmpTable, NormalFrame};
 use crate::driver::MAX_TRIAL_RAYS;
-use crate::error::HashError;
 use crate::grid::{GridColumns, RotationGrid};
 use ndarray::ArrayView1;
 use rayon::prelude::*;
 use seis_core::geom::Vec3;
-use std::sync::OnceLock;
-
-/// Environment variable that overrides the choice of fit kernel.
-const KERNEL_VAR: &str = "SEIS_HASH_KERNEL";
 
 /// Instruction set of the fit kernels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,35 +34,6 @@ pub(crate) enum Isa {
 }
 
 impl Isa {
-    /// The instruction set chosen by ``SEIS_HASH_KERNEL`` (see
-    /// [`fit_kernel`]). The variable is read once per process.
-    pub(crate) fn detect() -> Result<Self, HashError> {
-        static ISA: OnceLock<Result<Isa, HashError>> = OnceLock::new();
-        ISA.get_or_init(|| {
-            let setting = std::env::var_os(KERNEL_VAR).map(|v| v.to_string_lossy().into_owned());
-            Self::choose(setting.as_deref())
-        })
-        .clone()
-    }
-
-    /// The instruction set for a value of ``SEIS_HASH_KERNEL``.
-    fn choose(setting: Option<&str>) -> Result<Self, HashError> {
-        let setting = setting.map(|s| s.trim().to_ascii_lowercase());
-        match setting.as_deref() {
-            None | Some("" | "auto") => Ok(Self::best()),
-            Some("baseline") => Ok(Self::Baseline),
-            Some("avx2") => match Self::best() {
-                Self::Baseline => Err(HashError::Kernel(
-                    "avx2 needs a CPU with AVX2 and FMA, which this one lacks".into(),
-                )),
-                avx2 => Ok(avx2),
-            },
-            Some(other) => Err(HashError::Kernel(format!(
-                "{other:?} is not one of auto, baseline, avx2"
-            ))),
-        }
-    }
-
     /// The best instruction set this CPU supports.
     pub(crate) fn best() -> Self {
         #[cfg(target_arch = "x86_64")]
@@ -76,31 +42,6 @@ impl Isa {
         }
         Self::Baseline
     }
-
-    /// Name reported by [`fit_kernel`].
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Baseline => "baseline",
-            #[cfg(target_arch = "x86_64")]
-            Self::Avx2 => "avx2",
-        }
-    }
-}
-
-/// Name of the fit kernel build that [`crate::focal_mechanisms`] uses in
-/// this process: ``"avx2"`` (x86-64 with AVX2 and FMA) or ``"baseline"``.
-/// Both give bit-identical results.
-///
-/// The environment variable ``SEIS_HASH_KERNEL`` overrides the choice:
-/// ``auto`` (the default, also when unset or empty) picks the best build
-/// this CPU runs, ``baseline`` forces the baseline build, and ``avx2``
-/// requires the AVX2 build. Case and surrounding whitespace are ignored.
-/// The variable is read once per process, the first time a
-/// [`RotationGrid`] is built or this function is called. Any other value,
-/// or ``avx2`` on a CPU without AVX2 and FMA, is an error
-/// ([`HashError::Kernel`]) from this function and from every grid search.
-pub fn fit_kernel() -> Result<&'static str, HashError> {
-    Isa::detect().map(Isa::name)
 }
 
 /// Orientations per parallel task, rounded to whole normals.
@@ -126,8 +67,8 @@ macro_rules! kernel {
                     // SAFETY: the CPU has AVX2 and FMA. Isa::Avx2 is
                     // constructed only by Isa::best, after detecting both,
                     // and RotationGrid::with_isa, which accepts any Isa, is
-                    // crate-private: its callers pass Isa::Baseline or a
-                    // value from Isa::best or Isa::detect.
+                    // crate-private: its callers pass Isa::Baseline or the
+                    // value of Isa::best.
                     unsafe { avx2(c, o, out) }
                 }
             }
@@ -463,43 +404,6 @@ mod tests {
                     .iter()
                     .all(|f| *f == (0, 0.0))
             );
-        }
-    }
-
-    #[test]
-    fn instruction_set_choice() {
-        let best = Isa::best();
-        for auto in [None, Some(""), Some("auto"), Some(" AUTO\n")] {
-            assert_eq!(Isa::choose(auto), Ok(best));
-        }
-        for baseline in ["baseline", "Baseline", " BASELINE "] {
-            assert_eq!(Isa::choose(Some(baseline)), Ok(Isa::Baseline));
-        }
-        let avx2 = Isa::choose(Some(" AVX2"));
-        if best == Isa::Baseline {
-            assert_eq!(
-                avx2.unwrap_err().to_string(),
-                "invalid SEIS_HASH_KERNEL: avx2 needs a CPU with AVX2 and FMA, which this one lacks"
-            );
-        } else {
-            assert_eq!(avx2.map(Isa::name), Ok("avx2"));
-        }
-        for bad in ["sse2", "0", "off", "base line"] {
-            let err = Isa::choose(Some(bad)).unwrap_err();
-            assert!(matches!(err, HashError::Kernel(_)), "{bad}");
-            assert!(
-                err.to_string()
-                    .contains("is not one of auto, baseline, avx2")
-            );
-        }
-        assert_eq!(Isa::Baseline.name(), "baseline");
-        // The process-wide choice follows the environment the tests run in.
-        let setting = std::env::var_os(KERNEL_VAR).map(|v| v.to_string_lossy().into_owned());
-        assert_eq!(Isa::detect(), Isa::choose(setting.as_deref()));
-        assert_eq!(fit_kernel(), Isa::detect().map(Isa::name));
-        #[cfg(target_arch = "x86_64")]
-        if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
-            assert_eq!(best, Isa::Avx2);
         }
     }
 }

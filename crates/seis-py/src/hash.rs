@@ -208,9 +208,7 @@ fn params(params: Option<&Bound<'_, PyDict>>, function: &str) -> PyResult<HashPa
 fn check_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
     self::params(params, "check_params")?
         .validate()
-        .map_err(value_error)?;
-    // The search kernel (SEIS_HASH_KERNEL) is chosen with the grid.
-    seis_hash::fit_kernel().map(drop).map_err(value_error)
+        .map_err(value_error)
 }
 
 /// Focal mechanisms of many events (HASH's drivers 1 to 3).
@@ -473,14 +471,6 @@ fn parse_velocity<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDic
     Ok(columns!(py, v; depth, vp).into_dict())
 }
 
-/// Name of the fit kernel build in use, ``"avx2"`` or ``"baseline"``
-/// (``seis_hash::fit_kernel``). Raises ``ValueError`` if
-/// ``SEIS_HASH_KERNEL`` is invalid.
-#[pyfunction]
-fn kernel() -> PyResult<&'static str> {
-    seis_hash::fit_kernel().map_err(value_error)
-}
-
 /// The defaults of `seis.source.hash.focal_mechanisms()`: its options and its
 /// ``settings``.
 fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
@@ -499,7 +489,7 @@ fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyTakeoffTable>()?;
-    functions!(m; focal_mechanisms, check_params, kernel);
+    functions!(m; focal_mechanisms, check_params);
     functions!(m;
         parse_fpfit_phase, parse_scedc_phase, parse_amplitudes, parse_corrections,
         parse_reversals, parse_stations, parse_stations_5char, parse_velocity,

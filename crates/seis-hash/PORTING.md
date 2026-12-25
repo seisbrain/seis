@@ -148,8 +148,7 @@ These are implementation choices, not deviations. Each output is bit-identical t
     - Every float operation is the same as before, with the same operands in the same order, except the table index (below).
   - Instruction set:
     - On x86-64 the kernels are also compiled for AVX2 and FMA and chosen at run time with `is_x86_feature_detected!`, so wheels stay baseline x86-64. Rust neither reassociates nor fuses multiply-adds, so both builds give the same results.
-    - `SEIS_HASH_KERNEL` overrides the choice: `auto` (default, also when unset or empty), `baseline` or `avx2`, ignoring case and surrounding whitespace. It is read once per process. Any other value, or `avx2` on a CPU without AVX2 and FMA, is a `HashError::Kernel` (a `ValueError` in Python) from every grid search. `seis_hash::fit_kernel()` and `seis.source.hash.kernel()` report the build in use.
-    - Under `RUSTFLAGS="-C target-cpu=native"` (or `x86-64-v3`) the baseline build is itself compiled for AVX2 and FMA. `SEIS_HASH_KERNEL=baseline` then does not run SSE2 code, and the tests that compare the two builds compare two AVX2 builds. Nothing in the repository sets these flags. On CPUs without AVX2 (and on aarch64) only the baseline build exists, and the comparing tests say so.
+    - Under `RUSTFLAGS="-C target-cpu=native"` (or `x86-64-v3`) the baseline build is itself compiled for AVX2 and FMA, and the tests that compare the two builds compare two AVX2 builds. Nothing in the repository sets these flags. On CPUs without AVX2 (and on aarch64) only the baseline build exists, and the comparing tests say so.
   - Libm `round` in the table lookup, a function call on baseline x86-64, is replaced by truncation plus a test of the fraction. That is exact for non-negative arguments, and negative or NaN arguments give index 0, as before.
 - **MECH_ROT** computes once the dot and cross products its four equivalent forms share; the forms differ from each other only by exact sign changes, and each angle sums its terms in the original order.
 - **Tests:**
@@ -157,7 +156,6 @@ These are implementation choices, not deviations. Each output is bit-identical t
   - `kernel::tests::kernels_match_the_per_orientation_form_bit_for_bit`: both instruction sets, five grid spacings, rays on axes and nodal planes, against copies of the pre-kernel `ray_in_frame` and table lookup.
   - `amp::tests::cos_index_rounds_like_libm`.
   - `prob::tests::shared_terms_are_bit_identical` and `exact_ties_keep_the_first_form`, against a copy of the pre-change MECH_ROT.
-  - `tests/hash/test_hash_bindings.py::test_kernel_override`: `SEIS_HASH_KERNEL` end to end in subprocesses (baseline and auto give the same result digest; invalid values raise `ValueError`).
   - The fuzz target `search` compares the baseline and the best build on arbitrary rays.
 - **Benchmark:** `cargo bench -p seis-hash --bench engine` times synthetic cases and prints events per second. Given control files of the reference driver (`cargo bench -p seis-hash --bench engine -- <control file>`), it times the same input `hash_seis` reads; `HASH_DUMP=<path>` writes the full-precision result, for bit-identity checks across commits.
 - **Measured speed-up** (2026-12-13, x86-64 with AVX2, 16 cores, best of 2). Fortran is the engine time of `hash_seis` built with a timer around its event loop (file I/O excluded); Rust is `RAYON_NUM_THREADS=1 HASH_REPEAT=2 cargo bench -p seis-hash --bench engine -- <control file>` on the same files, and the last column the same with all cores. north1 is `vendor/hash/north1.phase` (24 events) with given rays and with tables; syn and amp are `seis.test` catalogs written by `seis.test.reference.hash` (amp with S/P ratios); 30 trials, 5 degree grid.
@@ -170,7 +168,7 @@ These are implementation choices, not deviations. Each output is bit-identical t
   | amp100 | 100 | 49.44 | 14.85 | 3.3x | 1.41 |
   | syn1000 | 1000 | 95.44 | 18.47 | 5.2x | 2.87 |
 
-  On the whole engine at one thread the AVX2 build is 1.04 to 1.30 times faster than the baseline build (`SEIS_HASH_KERNEL=baseline`).
+  On the whole engine at one thread the AVX2 build is 1.04 to 1.30 times faster than the baseline build.
 
 ## Golden results
 
@@ -193,7 +191,7 @@ Exact digests depend on the math library: `sin`, `cos`, `atan2`, `acos`, `exp` a
 | glibc, default (FMA) path | 0 of 12 | 0 | unchanged | 0 |
 | glibc without FMA (`GLIBC_TUNABLES=glibc.cpu.hwcaps=-FMA`) | 2 of 12 (default mode of `polarity_7_tables` and `amplitude_7_tables`) | 4 | unchanged | 2.2e-16 |
 | OpenLibm (`LD_PRELOAD` of Julia 1.12's `libopenlibm.so`) | 12 of 12 | 1441 | unchanged | 5.7e-14 (5.5e-14 relative) |
-| OpenLibm, glibc without FMA and `SEIS_HASH_KERNEL=baseline` | 12 of 12 | 1441 | unchanged | 5.7e-14 (5.5e-14 relative) |
+| OpenLibm, glibc without FMA, baseline build of the kernels | 12 of 12 | 1441 | unchanged | 5.7e-14 (5.5e-14 relative) |
 
 The tolerance is at least 17,000 times the largest measured change. The pins pass under all four setups.
 

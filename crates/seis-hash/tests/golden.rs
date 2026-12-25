@@ -33,9 +33,7 @@
 //! printed table, stating in the change why the results moved. The digests
 //! were generated from the crate before the fit kernels (commit fdbfd96,
 //! with this file copied into its `tests/`), and written again without the
-//! columns that were taken out since, with the others unchanged. Run
-//! with `SEIS_HASH_KERNEL=baseline` as well to cover the baseline build of
-//! the kernels on an AVX2 machine.
+//! columns that were taken out since, with the others unchanged.
 
 mod common;
 

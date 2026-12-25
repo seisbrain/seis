@@ -220,7 +220,7 @@ fn check_cluster_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
 }
 
 /// Cluster traces by similarity and walk the dendrogram (see
-/// ``seis_xcorr::align``: ``cluster``, then ``align`` along it). Returns a
+/// ``seis_xcorr::align``). Returns a
 /// dict of ``cluster`` (int64), ``shift`` (s, to add to each start time to
 /// line the traces up) and ``stack_cc``, one value per trace; ``cc``,
 /// ``lag`` (s, the delay of trace j behind trace i, positive when j
@@ -256,21 +256,15 @@ fn cluster<'py>(
         slice(t.rates(&mut a)?, "sampling_rate")?,
         slice(start, "starttime")?,
     );
-    let (clustering, out) = detach(py, || {
-        let c = alignment::cluster(&data, &rates, &start, &p)?;
-        let a = alignment::align(&data, &rates, &start, &c.pairs, &c.linkage, &p)?;
-        Ok::<_, seis_xcorr::error::XcorrError>((c, a))
-    })?
-    .map_err(value_error)?;
-    let rows: Vec<f64> = clustering
+    let out = detach(py, || alignment::cluster(&data, &rates, &start, &p))?.map_err(value_error)?;
+    let rows: Vec<f64> = out
         .linkage
         .iter()
         .flat_map(|m| [m.a as f64, m.b as f64, m.distance, m.count as f64])
         .collect();
-    let linkage =
-        Array2::from_shape_vec((clustering.linkage.len(), 4), rows).map_err(value_error)?;
+    let linkage = Array2::from_shape_vec((out.linkage.len(), 4), rows).map_err(value_error)?;
     let c = columns!(py, out; shift, cluster, stack_cc);
-    columns!(into c, clustering.pairs; cc, lag);
+    columns!(into c, out.pairs; cc, lag);
     c.put_array("linkage", linkage)?;
     let dict = c.into_dict();
     a.attach(&dict)?;

@@ -1,6 +1,6 @@
 # Porting notes: clustering, alignment by similarity and subspace detection (Detex)
 
-`seis_xcorr::align` clusters waveforms by their pairwise correlations (`cluster`) and lines them up by walking the dendrogram with the stored pair lags (`align`), the method of Detex (Derrick Chambers, <https://github.com/d-chambers/Detex>, BSD-3-Clause). It was written from the method as Detex implements it, not translated; the routines read are named below. Detex was read, not run: it is Python 2-era code (`xrange`, `pd.rolling_mean`, Basemap) that modern pandas and Python no longer import, so the oracles are SciPy (the linkage) and ObsPy (the pairwise lags), in `tests/waveform/test_waveform_window_api.py`. In Python, `seis.waveform.cluster` returns both steps' results as an `xarray.Dataset` and `seis.waveform.trim_to` cuts the lined-up windows.
+`seis_xcorr::align::cluster` clusters waveforms by their pairwise correlations and lines them up by walking the dendrogram with the lags of the pairs, the method of Detex (Derrick Chambers, <https://github.com/d-chambers/Detex>, BSD-3-Clause). It was written from the method as Detex implements it, not translated; the routines read are named below. Detex was read, not run: it is Python 2-era code (`xrange`, `pd.rolling_mean`, Basemap) that modern pandas and Python no longer import, so the oracles are SciPy (the linkage) and ObsPy (the pairwise lags), in `tests/waveform/test_waveform_window_api.py`. In Python it is `seis.waveform.cluster`, and `seis.waveform.trim_to` cuts the lined-up windows.
 
 ## The method in Detex
 

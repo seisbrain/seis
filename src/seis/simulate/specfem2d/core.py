@@ -325,10 +325,10 @@ class Cable:
 
         Returns
         -------
-        x : numpy.ndarray
-            Along the section (m).
-        depth : numpy.ndarray
-            Below sea level (m).
+        x : float or numpy.ndarray
+            Along the section (m), of the shape of ``distance``.
+        depth : float or numpy.ndarray
+            Below sea level (m), likewise.
         """
         s = self._along()
         return Positions(

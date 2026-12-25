@@ -468,9 +468,9 @@ def read_hyp(path=None, *, text: str | None = None) -> list[dict]:
 class Scatter(NamedTuple):
     """What a scatter file holds."""
 
-    #: The largest probability density.
+    #: The maximum in its header, as the program that wrote it scaled it.
     prob_max: float
-    #: x, y, z (m) and the density of each sample.
+    #: x, y, z (m) and the pdf value of each sample, as written.
     samples: np.ndarray
 
 
@@ -487,9 +487,10 @@ def read_scatter(path) -> Scatter:
     Returns
     -------
     prob_max : float
-        The largest probability density.
+        The maximum in its header, as the program that wrote it scaled it.
     samples : numpy.ndarray
-        The samples ``(n, 4)``: x, y, z (m) and pdf value.
+        The samples ``(n, 4)``: x, y, z (m) and the pdf value as written: of
+        NLLoc's oct-tree, the logarithm of a density.
     """
     return Scatter(*_nll.parse_scatter(open_source(path).data()))
 

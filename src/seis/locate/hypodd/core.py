@@ -31,7 +31,7 @@ from seis.locate.hypodd._catalog import (
     schedule_array,
     schedule_frame,
 )
-from seis.warnings import AdjustedWarning, PoorFitWarning
+from seis.warnings import AdjustedWarning, LocationFailedWarning, PoorFitWarning
 
 #: The parameters of the bindings that are options of the functions.
 _OPTIONS = (
@@ -154,7 +154,7 @@ def ph2dt_differential_times(
         **check_settings(settings, _PH2DT),
     )
     _hypodd.check_ph2dt_params(**params)
-    inputs = collect(T.to_tables(catalog), stations)
+    inputs = collect(T.given_tables(catalog), stations)
     cols, picks = catalog_picks(inputs)
     dt = _hypodd.ph2dt(inputs.events, inputs.stations, cols, **params)
     return dt_frame(dt, picks, cols["time"])
@@ -290,7 +290,16 @@ def relocate(
     data = kinds[0] if len(kinds) == 1 else "both"
     _hypodd.check_params(data=data, model=layers, **params)
     # HypoDD reads no picks, but the new origins carry the arrivals.
-    tables = T.to_tables(catalog, read_picks=read_arrivals(catalog))
+    tables = T.given_tables(catalog, read_picks=read_arrivals(catalog))
+    if not len(times):
+        if len(tables.events):
+            what = (
+                "differential times: the table has no rows, as of a single event or of "
+                "limits (min_obs, max_separation, maxdist) that leave no pair: no "
+                "event is relocated"
+            )
+            _warn.warn(LocationFailedWarning, what)
+        return T.output_results(catalog, tables, {})
     channels = channel_table(stations)
     inputs = collect(tables, channels, times)
     columns, dropped = differential_time_columns(times, inputs)

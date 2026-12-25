@@ -421,7 +421,7 @@ def collect(
     ``ValueError`` for a negative one, and for a takeoff angle that is not from 0
     to 180 degrees, of any P arrival, whether HASH uses it or not.
     """
-    tables = T.to_tables(catalog)
+    tables = T.given_tables(catalog)
     events, skipped = _events(tables, use_tables, bottom, depth_uncertainty)
     picks = phase_picks(tables.select(events["event_id"]), ("P",), arrivals=False)
     picks["event"] = pd.Index(events["event_id"]).get_indexer(picks["event_id"])

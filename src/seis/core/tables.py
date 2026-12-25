@@ -1070,6 +1070,14 @@ def _set_preferred(df: pd.DataFrame, events: pd.DataFrame, column: str) -> pd.Da
 _PICKS = ("event_id", "station", "phase_hint", "time")
 
 
+def given_tables(catalog, *, read_picks: bool = True) -> EventTables:
+    """The `to_tables()` of the ``catalog`` of a program, with one
+    `EventSkippedWarning` if it has no events: the result is empty then."""
+    tables = to_tables(catalog, read_picks=read_picks)
+    _warn.if_none(tables.events, "catalog: it has no events")
+    return tables
+
+
 def object_kind(obj) -> str:
     """``"obspy"``, ``"pydantic"`` or ``"tables"``: the kind of an input, which its
     results have too; ``TypeError`` for anything `to_tables()` does not read."""

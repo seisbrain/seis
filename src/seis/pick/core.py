@@ -41,7 +41,8 @@ def _phased(
     if "" not in rule:
         C.warn_unnamed(lanes, ', or pick them with phases={"": "P"}')
     of = [channel[-1:].upper() for channel in lanes.channel]
-    lanes = C.not_none(lanes.take([k for k, c in enumerate(of) if c in rule]), rule)
+    lanes = lanes.take([k for k, c in enumerate(of) if c in rule])
+    lanes = C.not_none(lanes, rule, waveforms)
     return lanes, [rule[c] for c in of if c in rule]
 
 
@@ -167,7 +168,7 @@ def characteristic(
 def _characteristic(waveforms, method: str, **params):
     kernel = partial(_pick.characteristic, method=method, **params)
     kernel([], np.zeros(0))  # (checks the options before anything is read)
-    lanes = _lanes.lanes(waveforms)
+    lanes = _lanes.given_lanes(waveforms)
     data = lanes.data
     cfs = kernel(data, lanes.rate, stack=isinstance(data, np.ndarray))
     # (every function but carl's is a ratio)
@@ -495,7 +496,7 @@ def ar_aic(
 
 def _ar_aic(waveforms, frequency_min, frequency_max, **params) -> pd.DataFrame:
     params |= {"freqmin": frequency_min, "freqmax": frequency_max}
-    lanes = C.not_none(_lanes.lanes(waveforms), "ZNE")
+    lanes = C.not_none(_lanes.lanes(waveforms), "ZNE", waveforms)
     found, skipped = _stations(lanes)
     _warn.warn_events(
         MissingWaveformWarning,
@@ -576,6 +577,7 @@ def refine(
     """
     pre, post = not_negative("pre", pre), not_negative("post", post)
     check_picks(picks, ("network", "station", "time"))
+    _warn.if_none(picks, "picks: there are none", PickSkippedWarning)
     out = picks.copy()
     rows, lanes, lane, index, missing = C.find_lanes(
         _lanes.lanes(waveforms), out, range(len(out)), C.components(out), (pre, post)

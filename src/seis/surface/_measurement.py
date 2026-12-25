@@ -156,12 +156,17 @@ def find_records(
     source to the lane's first sample (s).
     """
     waveforms, sources, came_from = _by_source(waveforms)
-    lanes = _lanes.lanes(waveforms, lags=True)
+    lanes = _lanes.given_lanes(waveforms, lags=True)
     lags = bool(lanes.lag.any())
-    if not len(lanes):
-        raise ValueError("waveforms: there are none")
     if lags and not lanes.lag.all():
         raise ValueError("waveforms: some have dates and some have lags")
+    if not len(lanes):
+        kinds = {
+            "lane": np.int64,
+            **dict.fromkeys(("event_id", "source_seed_id", "seed_id"), "str"),
+            **dict.fromkeys(("distance", "start"), np.float64),
+        }
+        return pd.DataFrame(columns=list(kinds)).astype(kinds), lanes
     given = dict(catalog=catalog, stations=stations, distance=distance)
     given = {name for name, value in given.items() if value is not None}
     if given not in (

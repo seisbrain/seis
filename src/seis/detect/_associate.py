@@ -10,7 +10,7 @@ from seis.core import _checks, _objects, _warn, select
 from seis.core import tables as T
 from seis.core._keys import is_event
 from seis.core.times import to_datetime64
-from seis.warnings import EventSkippedWarning
+from seis.warnings import DataSkippedWarning, EventSkippedWarning
 
 #: The columns of `scan()` that are read: text, times and numbers.
 _TEXT = ("network", "station", "event_id", "magnitude_type")
@@ -84,6 +84,7 @@ def associate(
     width = _checks.positive("max_time_difference", max_time_difference)
     _checks.require_columns(detections, (*_TEXT, *_TIMES, *_NUMBERS), "detections")
     tables = T.to_tables(catalog)
+    _warn.if_none(detections, "detections: there are none", DataSkippedWarning)
     origins, usable, _ = select.usable_origins(tables)
     if not usable.any():
         raise ValueError(

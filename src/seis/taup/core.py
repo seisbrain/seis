@@ -35,7 +35,7 @@ from seis.core.stations import (
     receiver_elevation,
     warn_split_positions,
 )
-from seis.core.tables import to_tables
+from seis.core.tables import given_tables
 from seis.core.times import from_seconds
 from seis.core.traveltime import _nodes
 from seis.core.velocity import (
@@ -282,7 +282,7 @@ class _Pairs:
     """
 
     def __init__(self, catalog, stations, tm, datum):
-        ref = _located_origins(to_tables(catalog, read_picks=False))
+        ref = _located_origins(given_tables(catalog, read_picks=False))
         chans = first_channels(channel_table(stations)).reset_index(drop=True)
         top, receiver_depth, receiver_sea = _tops(chans, datum)
         ne, ns = len(ref), len(chans)

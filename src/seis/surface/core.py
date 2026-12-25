@@ -568,7 +568,7 @@ def measure_dispersion(
         asked.min() <= options.guide[0, 0] <= asked.max()
     ):
         raise ValueError("guide: its period must be within periods")
-    lags = bool(found.lanes.lag[0])
+    lags = bool(found.lanes.lag.all())  # (also without a record)
     options.source_error = 0.0 if lags else _measurement.SOURCE_ERROR
     # noise from everywhere gives J0(kr), but Love waves on T J0 - J2, 1 / kr ahead
     options.ahead = float(wave == "love" and options.source_phase != 0)
@@ -777,6 +777,9 @@ def pick_dispersion(
     """
     guide = None if guide is None else _points(guide)
     images = _picking.read(image)
+    if images is None:
+        _warn.if_none((), "image: holds no patches", sw.MissingWaveformWarning)
+        return pd.DataFrame(columns=list(_picking.COLUMNS)).astype(_picking.COLUMNS)
     shortest = _picking.SHORTEST * images.spacing
     longest = _picking.LONGEST * images.length
     if wavelength_min is not None:

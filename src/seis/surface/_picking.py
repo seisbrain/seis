@@ -26,6 +26,14 @@ RIVAL = 0.5
 #: The error that the height doesn't tell, as a part of the width of a peak.
 UNTOLD = 0.03
 
+#: The columns of a curve, and their types.
+COLUMNS = {
+    **dict.fromkeys(("wave", "velocity_type"), "str"),
+    "mode": np.int64,
+    **dict.fromkeys(("period", "velocity", "uncertainty", "height"), np.float64),
+    "n_wavelengths": np.float64,
+}
+
 #: Why a period has no velocity, as the warnings say it.
 REASONS = {
     "short": "of waves shorter than {shortest:.3g} m (wavelength_min)",
@@ -44,11 +52,11 @@ def read(given) -> SimpleNamespace:
     patches, with the ``length`` and ``spacing`` of the line (NaN where not
     stated), whether the values are ``coherent``, how well the channels agree,
     and the ``wave`` and ``velocity_type`` that are stated, or None. Frequencies
-    and slownesses increase.
+    and slownesses increase. None without a patch.
     """
     patches = spool(given)
     if not len(patches):
-        raise ValueError("image: holds no patches")
+        return None
     first = patches[0]
     along = "period" if "period" in first.dims else "frequency"
     if not {along, "velocity"} <= set(first.dims):

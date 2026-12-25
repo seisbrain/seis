@@ -67,7 +67,7 @@ def reject_windows(windows, *, max_over_std: float = 10.0) -> Patch | Spool:
     if not max_over_std > 0:
         raise ValueError(f"max_over_std: must be above 0, got {max_over_std}")
     of = [windows] if isinstance(windows, Patch) else spool(windows)
-    lanes = _lanes.lanes(windows if isinstance(windows, Patch) else of)
+    lanes = _lanes.given_lanes(windows if isinstance(windows, Patch) else of)
     std, peak = np.zeros((2, len(lanes)))
     channels: dict[tuple, int] = {}
     channel = np.zeros(len(lanes), dtype=np.int64)
@@ -198,6 +198,7 @@ def stack(
         if value is not None and not 0 < value < math.inf:
             raise ValueError(f"{name}: must be above 0 s, got {value}")
     of = spool(correlations)
+    _warn.if_none(of, "correlations: there are none", MissingWaveformWarning)
     windows = sorted(_windows(of, window_length is not None), key=lambda w: w.start)
     periods: dict[int, list[_Window]] = {}
     for window in windows:

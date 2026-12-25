@@ -436,9 +436,14 @@ def pick_pairs(
     if len(origins) < 2:  # no pair, so no picks to read (and to warn of)
         origins = origins.iloc[:0]
     picks = select.used_picks(t.select(origins.index)).reset_index(drop=True)
-    none = np.zeros(0, np.int64)
-    empty = PickPairs(picks.iloc[:0], np.zeros(0), none, none)
+    no_rows = np.zeros(0, np.int64)
+    empty = PickPairs(picks.iloc[:0], np.zeros(0), no_rows, no_rows)
+    none = (
+        f"catalog: no two events within {max_separation:g} m (max_separation) have "
+        f"{min_obs} pick(s) of the same station and phase (min_obs)"
+    )
     if not len(origins):
+        _warn.if_none(origins, none)
         return empty
     travel = select.relative_seconds(picks, origins)
     obs = pd.DataFrame(
@@ -455,6 +460,7 @@ def pick_pairs(
     xyz = geo.ecef(origins["latitude"], origins["longitude"], depth)
     pairs = KDTree(xyz).query_pairs(max_separation, output_type="ndarray")
     if not len(pairs):
+        _warn.if_none(pairs, none)
         return empty
     pairs = pd.DataFrame({"event": pairs.min(axis=1), "event_2": pairs.max(axis=1)})
     links = pairs.merge(obs, on="event").merge(
@@ -466,6 +472,7 @@ def pick_pairs(
     links = links[counts >= min_obs].sort_values(
         ["event", "event_2", "network", "station", "phase"]
     )
+    _warn.if_none(links, none)
     return PickPairs(
         picks,
         travel,

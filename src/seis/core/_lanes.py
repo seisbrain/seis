@@ -24,7 +24,9 @@ from seis._patch import Patch, Spool, get_coord, spool
 from seis._patch._convert import MOTION as MOTION
 from seis._seis import patch as _bindings
 from seis._seis.patch import equal_rates as equal_rates
+from seis.core import _warn
 from seis.core.select import NSLC
+from seis.warnings import MissingWaveformWarning
 
 #: The samples that `Lanes.parts()` hands on at once (256 MB as float64), and
 #: those up to which a patch is read whole.
@@ -747,6 +749,14 @@ def _like(patch: Patch, rows: np.ndarray, arrays, attrs: dict) -> Patch:
     kept = {name: v for name, v in patch.attrs.items() if name not in attrs}
     given = {name: v for name, v in attrs.items() if v is not None}
     return Patch(data, coords, patch.dims, kept | given)
+
+
+def given_lanes(waveforms, *, lags: bool = False) -> Lanes:
+    """The `lanes()` of the ``waveforms`` of a program, with one
+    `MissingWaveformWarning` if there are none: the result is empty then."""
+    found = lanes(waveforms, lags=lags)
+    _warn.if_none(found, "waveforms: there are none", MissingWaveformWarning)
+    return found
 
 
 def some(waveforms) -> Lanes:

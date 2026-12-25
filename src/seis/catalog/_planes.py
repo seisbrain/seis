@@ -21,7 +21,7 @@ from seis.core._checks import code_text, positive, require_columns
 from seis.core._mechanism import mechanisms
 from seis.core._params import check_settings, takes_settings
 from seis.core._uncertainty import standard_deviation
-from seis.core._warn import skip_events, warn_events
+from seis.core._warn import if_none, skip_events, warn_events
 from seis.core.select import usable_origins
 from seis.core.times import epoch_seconds
 from seis.source.satsi import SETTINGS as SATSI
@@ -74,15 +74,16 @@ def _located(catalog, horizontal_uncertainty, depth_uncertainty, *also: str):
         )
     ]
     need = ("latitude", "longitude", "depth", *also)
-    origins, usable, _ = usable_origins(T.to_tables(catalog, read_picks=False), need)
-    if not usable.any():
+    tables = T.given_tables(catalog, read_picks=False)
+    origins, usable, _ = usable_origins(tables, need)
+    if len(usable) and not usable.any():
         raise ValueError(f"no event has an origin with {', '.join(need)}")
     skip_events(f"without {', '.join(need)}", origins["event_id"][~usable])
     origins = origins[usable].reset_index(drop=True)
     columns = _location_errors(origins, *otherwise)
     known = columns.notna().all(axis=1)
     how = "give horizontal_uncertainty and depth_uncertainty (m, one sigma)"
-    if not known.any():
+    if len(known) and not known.any():
         raise ValueError(f"no event has location errors: {how}")
     skip_events(f"without location errors ({how})", origins["event_id"][~known])
     columns = columns.join(origins[["latitude", "longitude", "depth"]])[known]
@@ -95,7 +96,7 @@ def _located(catalog, horizontal_uncertainty, depth_uncertainty, *also: str):
         "is no fault, so leave them out",
         origins["event_id"][fixed].tolist(),
     )
-    return origins["event_id"][known].array, arrays
+    return origins["event_id"][known].astype("str").array, arrays
 
 
 def _with_level(table: pd.DataFrame, params: dict) -> pd.DataFrame:
@@ -406,7 +407,9 @@ def compare_planes(planes: pd.DataFrame, catalog, *, stress=None) -> pd.DataFram
     normal = _normals(strike, dip)
     to_given, to_other = (_angles(normal, _normals(*x[:2])) for x in (given, other))
     angle = np.minimum(to_given, to_other)
-    if tensor is None and np.isnan(angle).all():
+    if not len(planes):
+        if_none(planes, "planes: there are none")
+    elif tensor is None and np.isnan(angle).all():
         raise ValueError(
             "no event has both a plane and a focal mechanism in the catalog (the "
             "event_id of both must be the same)"
@@ -430,7 +433,7 @@ def _tensor(stress) -> np.ndarray:
         if all(name in stress for name in names):
             return np.array([stress[name] for name in names], np.float64)
     raise ValueError(
-        "stress: must be the first result of satsi.stress_tensor() or one row of that "
+        "stress: must be the stress of satsi.stress_tensor() or one row of that "
         f"of satsi.stress_field(), got {type(stress).__name__}"
     )
 

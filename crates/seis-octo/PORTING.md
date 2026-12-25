@@ -61,7 +61,7 @@ Each entry gives the original location, the change, the reason and the tests tha
 
 13. **A station is a network and station code (seis, not the original).** The C++ core counts station indices, and `associator.py` numbers the ids of its station table, for which `inventory_to_df` gives one row per location code: two sensors of a station then count as two stations in `n_p_picks`, `n_s_picks` and `n_p_and_s_picks`. `seis.associate.octo.associate` gives the core one station per network and station code, so that an event takes the earlier of two sensors' picks of a phase; `compat` keeps the ids it is given. Test: `tests/associate/test_associate_picks.py::test_two_sensors_count_as_one_station`.
 
-14. **The pick minima (seis, not the original).** `n_picks` is 10 in PyOcto and 8 in `associate` (`min_picks`), as for REAL. `n_s_picks` and `n_p_and_s_picks` are 3 in PyOcto, so that P picks alone give no event. They are 0 in `associate`, whose option for the first is `min_s_picks`; there is none for the second, which only `compat` keeps. Tests: `tests/octo/test_octo_bindings.py::test_defaults`, `tests/octo/test_octo_api.py::TestAssociate::test_recovers_events`.
+14. **The pick minima (seis, not the original).** `n_picks` is 10 in PyOcto and 8 in `associate` (`min_picks`), as for REAL. `n_s_picks` and `n_p_and_s_picks` are 3 in PyOcto, so that P picks alone give no event. They are 0 in `associate`, whose option for the first is `min_s_picks`; there is none for the second, which only `compat` keeps. Tests: `tests/octo/test_octo_bindings.py::TestAssociate::test_defaults`, `tests/octo/test_octo_api.py::TestAssociate::test_recovers_events`.
 
 ## Kept behaviour
 

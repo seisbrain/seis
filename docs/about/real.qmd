@@ -80,7 +80,7 @@ The Rust crate `seis-real` translates `REAL.c`: the grid search, the selection a
 
 ## Validation
 
-The original, built from `vendor/real`, is the differential oracle (`pytest --oracle` and `SEIS_ORACLE=1 cargo test`). REAL's own mode, which `compat.run` and `real.legacy.associate` run, agrees with REAL to the last printed digit (origin times within 0.0005 s, spreads within 0.00005 s, coordinates within 0.00005°, depths within 0.005 km, gaps within 0.005°): both compute the same double-precision operations in the same order, so only REAL's printing rounds. The demo is run through `compat.run`, whose options are all of REAL's; `real.legacy.associate` has no smallest number of stations with both phases. The same events with the same picks in the same order were found on:
+The original, built from `vendor/real`, is the differential oracle (`pytest --oracle`). REAL's own mode, which `compat.run` and `real.legacy.associate` run, agrees with REAL to the last printed digit (origin times within 0.0005 s, spreads within 0.00005 s, coordinates within 0.00005°, depths within 0.005 km, gaps within 0.005°): both compute the same double-precision operations in the same order, so only REAL's printing rounds. The demo is run through `compat.run`, whose options are all of REAL's; `real.legacy.associate` has no smallest number of stations with both phases. The same events with the same picks in the same order were found on:
 
 - REAL's demo day (central Italy, 2016-10-14, 60 stations, 85,289 STA/LTA picks): all 895 events of the day, and one-hour slices by default;
 - an hour of the demo's PhaseNet picks with LOC-FLOW's settings;

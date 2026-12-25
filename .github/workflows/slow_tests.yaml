@@ -60,7 +60,7 @@ jobs:
       - name: Test
         env:
           SEIS_SLOW_TESTS: "1"
-        run: .venv/bin/python -m pytest tests -q -ra --durations=10 -p no:cacheprovider
+        run: .venv/bin/python -m pytest tests -n 4 -q -ra --durations=10 -p no:cacheprovider
 
   coverage-rust-engines:
     name: coverage (Rust, seis-qseis and seis-hspec96)

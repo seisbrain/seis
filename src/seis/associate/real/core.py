@@ -30,7 +30,7 @@ from seis.core._params import (
 from seis.core.stations import StationsLike, receiver_elevation
 from seis.core.velocity import _read_1d, check_layered_model, velocity_at
 from seis.taup import travel_time_table
-from seis.warnings import EventSkippedWarning, PickSkippedWarning
+from seis.warnings import PickSkippedWarning
 
 #: The parameters of the binding that are options of `associate()`.
 _OPTIONS = (
@@ -201,27 +201,6 @@ def _weights(picks: pd.DataFrame, use: np.ndarray) -> np.ndarray:
     return np.where(np.isnan(w), 1.0, w)
 
 
-def _warn_events(out: dict) -> None:
-    """One `EventSkippedWarning` where ``nxd`` or ``max_rms`` leave no event of a
-    binding's result, and one `SearchEdgeWarning` for events at the deepest depth
-    searched."""
-    resolved = out["resolved"]
-    far, spread = resolved["n_too_far"], resolved["n_spread"]
-    if far + spread and not len(out["time"]):
-        rules = {
-            "nearest station beyond nxd times max_station_distance": far,
-            "origin times of the picks apart by more than max_rms (raise it, or give "
-            "a finer horizontal_spacing)": spread,
-        }
-        reasons = "; ".join(f"{rule}: {k}" for rule, k in rules.items() if k)
-        _warn.warn(
-            EventSkippedWarning,
-            f"no events: all {far + spread} candidates left out: {reasons}",
-        )
-    # (the relocation stops at the deepest depth itself)
-    warn_depth_edges(out["depth"], 0.0, resolved["max_depth"], within=1.0)
-
-
 @cite("zhang2019real", "zhang2022locflow", "ingber1989", "crotwell1999")
 @compiled_names(max_depth="depth_max")
 @takes_settings(SETTINGS)
@@ -307,9 +286,8 @@ def associate(
         - ``rsel``, default 4: The final picks of an event are within so many
           standard deviations of their times.
         - ``rweig``, default 0.85: Smallest mean weight of an event's picks, which
-          falls with the distance of the station.
-        - ``rnps``, default 2: ``rweig`` counts for events of at most so many times
-          ``min_picks`` picks.
+          falls with the distance of the station. It counts for events of at most
+          twice ``min_picks`` picks.
         - ``vp0``, default None: Average P velocity (m/s), from which the time
           windows follow; None: that of a vertical ray from ``depth_max`` to sea
           level.
@@ -449,7 +427,8 @@ def run(
     )
     if not len(out["time"]):
         warn_no_event(prepared, options)
-    _warn_events(out)
+    # (the relocation stops at the deepest depth itself)
+    warn_depth_edges(out["depth"], 0.0, out["resolved"]["max_depth"], within=1.0)
     event = out["pick_event"]
     origins, arrivals = new_associations(
         "real",

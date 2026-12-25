@@ -661,9 +661,11 @@ def test_spectral_magnitudes():
             assert types == {mag.magnitude_type}
             assert w.sum() == pytest.approx(1.0)
             assert w @ m == pytest.approx(mag.mag, abs=1e-9)
-    # An event with a preferred magnitude keeps it.
+    # The newest Mw is the preferred magnitude, not the Me after it.
     again = source.spectral_magnitudes(cat, s_fits())
-    assert again[0].preferred_magnitude().resource_id == cat[0].preferred_magnitude_id
+    kinds = [m.magnitude_type for m in again[0].magnitudes]
+    newest = [m for m in again[0].magnitudes if m.magnitude_type == "Mw"][-1]
+    assert kinds.count("Mw") == 2 and again[0].preferred_magnitude() is newest
     # Tables give tables; the input is not changed.
     tables = T.to_tables(d.catalog)
     frames = copy.deepcopy(tables.as_dict())

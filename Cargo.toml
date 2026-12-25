@@ -52,6 +52,7 @@ proptest = "1.12"
 approx = "0.5"
 geographiclib-rs = { version = "0.2", default-features = false }
 memmap2 = "0.9"
+nalgebra = { version = "0.35", default-features = false, features = ["std"] }
 realfft = "3.5"
 rustfft = "6.4"
 quick-xml = "0.42"

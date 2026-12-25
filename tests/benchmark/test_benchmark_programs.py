@@ -491,8 +491,8 @@ def test_the_octo_generator_keeps_only_detected_events():
     phases, or 10 picks, are drawn again; false picks are added."""
     mod = program("octo")
     table = SimpleNamespace(interpolate=lambda d, z, phase: np.hypot(d, z) / 6000.0)
-    stations, picks = mod.generate("deep", 40, 0.5, seed=1, table=table)
-    assert len(stations) == 160
+    stations, picks = mod.generate(40, 0.5, seed=1, table=table)
+    assert len(stations) == 100
     true = picks[picks["event"] >= 0]
     assert sorted(set(true["event"])) == list(range(40))
     both = true.groupby(["event", "station"])["phase"].nunique()

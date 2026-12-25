@@ -4,17 +4,16 @@ Readers and writers of REAL's files.
 REAL's inputs are a station list (``station.dat``: longitude, latitude,
 network, station, channel and elevation in km), one pick file per station
 and phase (``<NET>.<STA>.P.txt`` and ``.S.txt`` in a directory: time in s
-after midnight of the day of ``-D``, weight and amplitude) and, for
-layered models, a travel-time table (``ttdb.txt``). `read_stations()`,
-`read_picks()` and `read_travel_time_table()` read them as the inputs of
+after midnight of the day of ``-D``, weight and amplitude).
+`read_stations()` and `read_picks()` read them as the inputs of
 `seis.associate.real.associate()` (SI units; times as ``datetime64``),
-and `write_stations()`, `write_picks()` and `write_travel_time_table()`
-write them for REAL. Its outputs, `catalog_sel.txt`, `phase_sel.txt`,
-`hypolocSA.dat` and `hypophase.dat`, are read by `read_catalog_sel()`,
-`read_phase_sel()`, `read_hypoloc_sa()` and `read_hypophase()`
-(depths in m, times as ``datetime64``; REAL's other values as written). Each
-reader takes a ``path`` (a path, ``bytes`` or a file object, compressed or
-not) or ``text=``; the files are parsed by the Rust crate's parsers.
+and `write_stations()` and `write_picks()` write them for REAL. Its
+outputs, `catalog_sel.txt`, `phase_sel.txt`, `hypolocSA.dat` and
+`hypophase.dat`, are read by `read_catalog_sel()`, `read_phase_sel()`,
+`read_hypoloc_sa()` and `read_hypophase()` (depths in m, times as
+``datetime64``; REAL's other values as written). Each reader takes a
+``path`` (a path, ``bytes`` or a file object, compressed or not) or
+``text=``; the files are parsed by the Rust crate's parsers.
 """
 
 from __future__ import annotations
@@ -26,8 +25,7 @@ import pandas as pd
 
 from seis._seis import real as _real
 from seis.associate._picks import station_places
-from seis.associate.real.core import _M_PER_DEGREE, _floats, _vertical_slowness
-from seis.core._checks import code_text, require_columns
+from seis.core._checks import code_text
 from seis.core._schema import EventsAndPicks
 from seis.core.select import check_picks, phase_kind, rejected
 from seis.core.stations import (
@@ -37,16 +35,10 @@ from seis.core.stations import (
     receiver_elevation,
 )
 from seis.core.times import to_datetime64
-from seis.core.traveltime import _nodes
 from seis.io._source import creating_directory, source_text, write_text
 
 #: m per km.
 _M_PER_KM = 1000.0
-
-#: The phases REAL reads of a travel-time table, and the columns it needs
-#: beside a vertical slowness or a takeoff angle.
-_TABLE_PHASES = ("P", "S")
-_TABLE_COLUMNS = ("phase", "depth", "distance", "travel_time", "ray_parameter")
 
 
 def _str(values) -> pd.Series:
@@ -276,176 +268,6 @@ def write_picks(picks: pd.DataFrame, directory, *, date) -> None:
             (out / f"{net}.{sta}.{k}.txt").write_text(text)
 
 
-def _table(d: dict) -> pd.DataFrame:
-    """The table (SI) of REAL's table columns ``d``; ``ValueError`` if
-    its rows are not a grid."""
-    distance, depth = d["distance"], d["depth"]
-    nx = int(np.count_nonzero(depth == depth[0])) if len(depth) else 0
-    if nx == 0 or len(depth) % nx:
-        raise ValueError("the travel-time table is not a grid of depths by distances")
-    nz = len(depth) // nx
-    grid_x = distance[:nx]
-    grid_z = depth[::nx]
-    if not (
-        (distance.reshape(nz, nx) == grid_x).all()
-        and (depth.reshape(nz, nx) == grid_z[:, None]).all()
-        and (np.diff(grid_x) > 0).all()
-        and (np.diff(grid_z) > 0).all()
-    ):
-        raise ValueError(
-            "the travel-time table is not a grid: give its rows depth by depth, each "
-            "over the same increasing distances"
-        )
-    scale = {
-        "travel_time": 1.0,
-        "ray_parameter": 1.0 / _M_PER_DEGREE,
-        "vertical_slowness": 1.0 / _M_PER_KM,
-    }
-    table = _nodes(_TABLE_PHASES, grid_z * _M_PER_KM, grid_x * _M_PER_DEGREE)
-    for name, factor in scale.items():
-        of = "time" if name == "travel_time" else name
-        table[name] = np.concatenate([d[f"p_{of}"], d[f"s_{of}"]]) * factor
-    table["phase_name"] = _str(np.concatenate([d["p_phase"], d["s_phase"]]))
-    return table
-
-
-def _table_rows(table: pd.DataFrame) -> dict[str, pd.DataFrame]:
-    """
-    The rows of a travel-time table that REAL reads, by phase, each depth by
-    depth over the distances. ``ValueError`` unless they are a full grid, the
-    same for P and S.
-    """
-    require_columns(table, _TABLE_COLUMNS, "travel-time table")
-    if "takeoff_angle" not in table:
-        require_columns(table, ["vertical_slowness"], "travel-time table")
-    names = table["phase"].to_numpy(dtype=object)
-    missing = [p for p in _TABLE_PHASES if not (names == p).any()]
-    if missing:
-        raise ValueError(
-            f"the travel-time table has no phase {missing} (its phases: "
-            f"{sorted({str(n) for n in names})}); REAL reads P and S"
-        )
-    read = np.isin(names, _TABLE_PHASES)
-    names, table = names[read], table[read]
-    axes = {}
-    for name in ("distance", "depth"):
-        labels = _floats(table, name)
-        if not np.isfinite(labels).all():
-            raise ValueError(f"the travel-time table's {name} must be finite")
-        axes[name] = np.unique(labels, return_inverse=True)
-    (distance, column), (depth, row) = axes["distance"], axes["depth"]
-    nodes = len(distance) * len(depth)
-    out = {}
-    for phase in _TABLE_PHASES:
-        here = names == phase
-        node = row[here] * len(distance) + column[here]
-        order = np.argsort(node, kind="stable")
-        found = node[order]
-        off = np.flatnonzero(found != np.arange(len(found)))
-        first = int(off[0]) if len(off) else len(found)
-        if first < max(nodes, len(found)):
-            twice = first < len(found) and found[first] < first
-            z, x = divmod(first - twice, len(distance))
-            raise ValueError(
-                "the travel-time table is not a full grid: it has "
-                f"{'more than one' if twice else 'no'} row of {phase} at distance "
-                f"{distance[x]:g} m and depth {depth[z]:g} m; each phase needs one "
-                "for every distance at every depth"
-            )
-        out[phase] = table[here].iloc[order]
-    return out
-
-
-def _table_columns(by_phase: dict[str, pd.DataFrame]) -> list[np.ndarray]:
-    """
-    REAL's table columns (SI) of the rows of each phase (`_table_rows()`):
-    distance, depth, then the P and S times, ray parameters and vertical
-    slownesses. ``ValueError`` for a node without an arrival, which REAL's file
-    cannot have.
-    """
-    columns = [_floats(by_phase["P"], c) for c in ("distance", "depth")]
-    for name in ("travel_time", "ray_parameter", "vertical_slowness"):
-        for phase, rows in by_phase.items():
-            own = name in rows
-            values = _floats(rows, name) if own else _vertical_slowness(rows)
-            bad = ~np.isfinite(values)
-            if bad.any():
-                k = int(np.argmax(bad))
-                node = rows.iloc[k]
-                raise ValueError(
-                    f"the travel-time table's {phase} {name} is {values[k]:g} at "
-                    f"distance {node['distance']:g} m and depth {node['depth']:g} m; "
-                    "REAL has no node without an arrival"
-                )
-            columns.append(values)
-    return columns
-
-
-def read_travel_time_table(path=None, *, text: str | None = None) -> pd.DataFrame:
-    """
-    Read REAL's travel-time table.
-
-    Parameters
-    ----------
-    path : str, os.PathLike, bytes or file object, optional
-        The table (``ttdb.txt``): rows of distance (degrees), depth (km),
-        P and S times (s), ray parameters (s/degree), vertical slownesses
-        (s/km) and phase names, depth by depth over the same distances.
-    text : str, optional
-        Its text, instead of ``path``.
-
-    Returns
-    -------
-    pandas.DataFrame
-        A table like `seis.taup.travel_time_table()`'s, a row for each
-        node and phase: ``phase`` (``"P"`` or ``"S"``), ``depth`` and
-        ``distance`` (m, at REAL's 111.19 km a degree), ``travel_time`` (s),
-        ``ray_parameter`` and ``vertical_slowness`` (s/m), and ``phase_name``,
-        the file's name of the phase.
-
-    Raises
-    ------
-    ValueError
-        If the table cannot be read or its rows are not a grid.
-    """
-    return _table(_real.parse_table(source_text(path, text=text)))
-
-
-def write_travel_time_table(table: pd.DataFrame, path) -> None:
-    """
-    Write a travel-time table in REAL's format.
-
-    Parameters
-    ----------
-    table : pandas.DataFrame
-        A table of `seis.taup.travel_time_table()` (SI units, phases ``"P"`` and
-        ``"S"``), its rows in any order. The file's phase names are those of
-        the column ``phase_name``, or ``"P"`` and ``"S"`` without it.
-    path : str, os.PathLike or binary file object
-        Where to write.
-
-    Raises
-    ------
-    ValueError
-        If ``table`` lacks a column or is not a full grid, or has a node
-        without an arrival (NaN), which REAL's format cannot hold.
-    """
-    # REAL's units: degrees, km, s, s/degree and s/km
-    factors = (1 / _M_PER_DEGREE, 1 / _M_PER_KM, 1, 1) + (_M_PER_DEGREE,) * 2
-    factors += (_M_PER_KM,) * 2
-    rows = _table_rows(table)
-    cols = _table_columns(rows)
-    cols = [c * f for c, f in zip(cols, factors, strict=True)]
-    n = len(cols[0])
-    column = "phase_name" if "phase_name" in table else "phase"
-    names = [t[column].astype(str).to_numpy() for t in rows.values()]
-    lines = [
-        " ".join(repr(float(c[i])) for c in cols) + f" {names[0][i]} {names[1][i]}\n"
-        for i in range(n)
-    ]
-    write_text(path, "".join(lines))
-
-
 def _catalog_frame(d: dict) -> pd.DataFrame:
     return pd.DataFrame(
         {
@@ -633,8 +455,6 @@ __all__ = [
     "read_phase_sel",
     "read_picks",
     "read_stations",
-    "read_travel_time_table",
     "write_picks",
     "write_stations",
-    "write_travel_time_table",
 ]

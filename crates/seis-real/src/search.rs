@@ -4,6 +4,7 @@
 
 use rayon::prelude::*;
 
+use crate::config::RNPS;
 use crate::geo::{KM_PER_DEG, Point};
 use crate::model::Phase;
 use crate::picks::{self, MAXTIME};
@@ -59,7 +60,7 @@ impl Ctx<'_> {
     ) -> bool {
         let c = self.config;
         let n_f = n as f64;
-        let rn = c.rnps * c.n_picks as f64;
+        let rn = RNPS * c.n_picks as f64;
         n_p >= c.n_p_picks
             && n_s >= c.n_s_picks
             && n >= c.n_picks

@@ -286,9 +286,8 @@ def associate(
         - ``rsel``, default 4: The final picks of an event are within so many
           standard deviations of their times.
         - ``rweig``, default 0.85: Smallest mean weight of an event's picks, which
-          falls with the distance of the station.
-        - ``rnps``, default 2: ``rweig`` counts for events of at most so many times
-          ``min_picks`` picks.
+          falls with the distance of the station. It counts for events of at most
+          twice ``min_picks`` picks.
         - ``vp0``, default None: Average P velocity (m/s), from which the time
           windows follow; None: that of a vertical ray from ``depth_max`` to sea
           level.

@@ -12,6 +12,10 @@ pub const MAX_NODES: usize = 1 << 20;
 /// Most iterations of each stage of the simulated annealing.
 pub const MAX_ANNEALING_ITERATIONS: usize = 10_000_000;
 
+/// `rweig` applies to events of at most so many times `n_picks` picks
+/// (REAL's `rnps`).
+pub(crate) const RNPS: f64 = 2.0;
+
 /// The association's settings. Every field but `search_radius` has a
 /// default ([`Config::default`]); the other `None` fields are computed from
 /// the stations and the model ([`crate::associate`]).
@@ -83,11 +87,9 @@ pub struct Config {
     /// Picks with residuals beyond `rsel` standard deviations are dropped
     /// (`rsel`).
     pub rsel: f64,
-    /// Events with at most `rnps · n_picks` picks need a distance-weighted
+    /// Events with at most twice `n_picks` picks need a distance-weighted
     /// pick count of at least `rweig` times their picks (`rweig`).
     pub rweig: f64,
-    /// See `rweig` (`rnps`).
-    pub rnps: f64,
     /// Cooling factor of the simulated annealing (temperature
     /// `sacoef^iteration`; `SAcoef`).
     pub sacoef: f64,
@@ -129,7 +131,6 @@ impl Default for Config {
             nxd: None,
             rsel: 4.0,
             rweig: 0.85,
-            rnps: 2.0,
             sacoef: 0.99,
             sanum: 1000,
             seed: 0,
@@ -215,11 +216,7 @@ impl Config {
         if !positive(self.nrt) {
             return err("nrt: must be finite and positive");
         }
-        for (name, v) in [
-            ("drt", self.drt),
-            ("nxd", self.nxd.unwrap_or(0.0)),
-            ("rnps", self.rnps),
-        ] {
+        for (name, v) in [("drt", self.drt), ("nxd", self.nxd.unwrap_or(0.0))] {
             if !non_negative(v) {
                 return err(&format!("{name}: must be finite and not negative"));
             }

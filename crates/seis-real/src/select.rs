@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use rayon::prelude::*;
 
+use crate::config::RNPS;
 use crate::geo::Point;
 use crate::model::Phase;
 use crate::picks;
@@ -132,7 +133,7 @@ pub(crate) fn reselect_final(ctx: &Ctx, candidates: Vec<Candidate>) -> Vec<Candi
                 || r.n_s < c.n_s_picks
                 || r.n < c.n_picks
                 || *both < c.n_p_and_s_picks
-                || (r.weight < c.rweig * n && n <= c.rnps * c.n_picks as f64))
+                || (r.weight < c.rweig * n && n <= RNPS * c.n_picks as f64))
         })
         .map(|((r, _), _)| r)
         .collect()

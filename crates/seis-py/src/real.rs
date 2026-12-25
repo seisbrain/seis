@@ -44,7 +44,7 @@ settings! { Config {
     "min_p_and_s_picks" => n_p_and_s_picks, "max_rms" => std0,
     vp0, vs0, "s_vp0" => surface_p_velocity, "s_vs0" => surface_s_velocity,
     "ielev" => use_elevation, "tint" => min_interevent_time, "gap" => max_gap, latref0, lonref0,
-    dtps, nrt, drt, nxd, rsel, rweig, rnps, "SAcoef" => sacoef, "SAnum" => sanum, seed,
+    dtps, nrt, drt, nxd, rsel, rweig, "SAcoef" => sacoef, "SAnum" => sanum, seed,
     latitude_center, legacy_real,
 } }
 

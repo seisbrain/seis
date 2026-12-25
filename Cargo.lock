@@ -1653,7 +1653,6 @@ name = "seis-py"
 version = "0.0.1"
 dependencies = [
  "arrow-array",
- "arrow-buffer",
  "arrow-data",
  "arrow-schema",
  "dasrust",

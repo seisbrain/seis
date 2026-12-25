@@ -11,8 +11,6 @@
 //!
 //! Program-specific output rules have their own names:
 //!
-//! * [`CivilTime::from_epoch_round_epoch`]: round the time itself, then
-//!   split it (GrowClust's writers).
 //! * [`CivilTime::from_epoch_round_seconds`]: split, round the seconds
 //!   field and carry into the minute, hour, day, month and year (HypoDD's
 //!   writers).
@@ -224,14 +222,6 @@ impl CivilTime {
         }
     }
 
-    /// GrowClust's output rule (with 3 decimals): round `t` to `decimals`
-    /// decimals of a second, then split it, so that 59.9996 s is printed as
-    /// 0.000 s of the next minute. `decimals` 0 to 9.
-    pub fn from_epoch_round_epoch(t: f64, decimals: u32) -> Self {
-        let f = 10f64.powi(decimals.min(9) as i32);
-        Self::from_epoch((t * f).round() / f)
-    }
-
     /// HypoDD's output rule: split `t`, round the seconds field to
     /// `decimals` decimals and, when that gives 60, carry into the next
     /// minute (and hour, day, month, year). `decimals` 0 to 9.
@@ -343,15 +333,11 @@ mod tests {
     }
 
     #[test]
-    fn rounding_rules() {
-        // Both rules carry 59.9996 s into the next year.
+    fn rounding_the_seconds_field() {
+        // 59.9996 s is carried into the next year.
         let t = epoch_seconds(1999, 12, 31, 23, 59, 59.9996);
         assert_eq!(
             fields(CivilTime::from_epoch_round_seconds(t, 3)),
-            (2000, 1, 1, 0, 0, 0.0)
-        );
-        assert_eq!(
-            fields(CivilTime::from_epoch_round_epoch(t, 3)),
             (2000, 1, 1, 0, 0, 0.0)
         );
         let t = epoch_seconds(2001, 2, 28, 23, 59, 59.996);
@@ -361,7 +347,6 @@ mod tests {
         );
         let c = CivilTime::from_epoch_round_seconds(epoch_seconds(2001, 2, 28, 12, 0, 1.234), 2);
         assert!((c.second - 1.23).abs() < 1e-9);
-        assert_eq!(CivilTime::from_epoch_round_epoch(0.4, 0).second, 0.0);
     }
 
     #[test]

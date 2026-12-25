@@ -43,7 +43,6 @@ seis-waveform = { path = "../seis-waveform" }
 seis-xcorr = { path = "../seis-xcorr" }
 seis-xml = { path = "../seis-xml" }
 arrow-array = { version = "60.1", features = ["ffi"] }
-arrow-buffer = "60.1"
 arrow-data = { version = "60.1", features = ["ffi"] }
 arrow-schema = { version = "60.1", features = ["ffi"] }
 # Patches and spools (patch/): dasrust's Rust API, and its engine for the

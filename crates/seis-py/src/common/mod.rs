@@ -12,13 +12,11 @@
 //!   columns with [`Strings`] (Arrow read as [`ArrowStrings`], ``&str``
 //!   slices into the Arrow buffers, no per-string copy, UTF-8 checked; a
 //!   list or numpy ``U`` array copied; [`Strings::extract_valid`] refuses
-//!   nulls) and numeric columns with
-//!   [`numeric_column`], which reads numpy arrays, and Arrow arrays of one
-//!   chunk without nulls, without a copy.
+//!   nulls).
 //! * Zero-copy proof: build an [`Addresses`] from the hidden
 //!   ``_debug_input_addresses`` flag, read inputs through
-//!   [`Addresses::view`], [`Addresses::numeric`] or [`Addresses::strings`],
-//!   and [`Addresses::attach`] the dict of data addresses to the result.
+//!   [`Addresses::view`] or [`Addresses::strings`], and
+//!   [`Addresses::attach`] the dict of data addresses to the result.
 //! * Sizes: [`count`] for non-negative counts, [`limit`] and
 //!   [`same_len`] before allocating per row, [`rows_checked`] for the rows
 //!   of element-wise functions (limited to [`MAX_ROWS`] only when every
@@ -59,7 +57,7 @@
 //!   every line ending made ``\n``), ``write_file`` writes bytes as they
 //!   are, atomically; ``seis.io`` reads and writes through them.
 //! * Tests: ``seis._seis.common._testing`` holds the private test windows
-//!   onto these helpers and onto ``seis_core::time``; no program uses it.
+//!   onto these helpers; no program uses it.
 
 pub(crate) mod grid;
 pub(crate) mod proj;
@@ -80,9 +78,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use arrow_array::cast::AsArray;
 use arrow_array::ffi::from_ffi_and_data_type;
 use arrow_array::ffi_stream::FFI_ArrowArrayStream;
-use arrow_array::types::{Float64Type, Int64Type};
-use arrow_array::{Array, ArrayRef, ArrowPrimitiveType, LargeStringArray, make_array};
-use arrow_buffer::{ArrowNativeType, ScalarBuffer};
+use arrow_array::{Array, ArrayRef, LargeStringArray, make_array};
 use arrow_data::ffi::FFI_ArrowArray;
 use arrow_schema::DataType;
 use arrow_schema::ffi::FFI_ArrowSchema;
@@ -97,7 +93,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyCapsule, PyCapsuleMethods, PyDict};
 use rayon::prelude::*;
 use seis_core::tensor::tensor_from_plane;
-use seis_core::{geo, geom, time};
+use seis_core::{geo, geom};
 
 /// Rows of the element-wise functions of this module (outputs are
 /// allocated per row, and a broadcast input takes no memory).
@@ -486,58 +482,6 @@ pub(crate) fn array_arg<'py, T: Element, D: Dimension>(
     obj.extract::<PyReadonlyArray<'py, T, D>>()
 }
 
-/// Numeric element types that can also be read from Arrow without a copy
-/// (Arrow booleans are bit-packed, so ``bool`` columns are numpy only).
-pub(crate) trait ArrowNumeric: Element + ArrowNativeType {
-    /// The Arrow primitive type of the same layout.
-    type Arrow: ArrowPrimitiveType<Native = Self>;
-    /// The value that stands for an Arrow null under [`Nulls::Nan`].
-    const NAN: Option<Self>;
-}
-
-impl ArrowNumeric for f64 {
-    type Arrow = Float64Type;
-    const NAN: Option<Self> = Some(f64::NAN);
-}
-
-impl ArrowNumeric for i64 {
-    type Arrow = Int64Type;
-    const NAN: Option<Self> = None;
-}
-
-/// What to do with nulls in an Arrow numeric column.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Nulls {
-    /// Raise ``ValueError``.
-    Reject,
-    /// Copy the values with NaN for the nulls (float64 only; document it
-    /// where used, since it is the one Arrow path that copies).
-    Nan,
-}
-
-/// A one-dimensional numeric column read without a copy from a numpy
-/// array or an Arrow array or stream; see [`numeric_column`].
-pub(crate) enum NumericColumn<'py, T: ArrowNumeric> {
-    /// A borrowed numpy array.
-    Numpy(PyReadonlyArray1<'py, T>),
-    /// The values buffer of a single-chunk Arrow array without nulls,
-    /// shared (reference counted) with the exporter.
-    Arrow(ScalarBuffer<T>),
-    /// A copy with NaN for nulls ([`Nulls::Nan`]), or an empty stream.
-    Filled(Vec<T>),
-}
-
-impl<T: ArrowNumeric> NumericColumn<'_, T> {
-    /// The values (checked like [`view`] for numpy).
-    pub(crate) fn view(&self, name: &str) -> PyResult<ArrayView1<'_, T>> {
-        match self {
-            Self::Numpy(a) => view(a, name),
-            Self::Arrow(b) => Ok(ArrayView1::from(&b[..])),
-            Self::Filled(v) => Ok(ArrayView1::from(&v[..])),
-        }
-    }
-}
-
 /// The C data interface struct in a capsule named `name`.
 fn capsule_ptr<T>(capsule: &Bound<'_, PyAny>, name: &std::ffi::CStr) -> PyResult<*mut T> {
     let capsule = capsule.cast::<PyCapsule>()?;
@@ -570,8 +514,8 @@ const _: () = assert!(std::mem::size_of::<RawArray>() == std::mem::size_of::<FFI
 /// by an item size of up to 32 bytes, which must not overflow.
 const MAX_ARROW_LEN: i64 = i64::MAX >> 8;
 
-/// The type of an Arrow schema struct if it is a flat array type (numbers,
-/// times, text: no children, no dictionary), which is all seis reads.
+/// The type of an Arrow schema struct if it is a flat array type (no
+/// children, no dictionary), as text is.
 fn flat_type(schema: &FFI_ArrowSchema) -> Result<DataType, String> {
     if schema.release().is_none() {
         return Err("its schema was already released".into());
@@ -579,8 +523,7 @@ fn flat_type(schema: &FFI_ArrowSchema) -> Result<DataType, String> {
     let dt = DataType::try_from(schema).map_err(|e| e.to_string())?;
     if dt.is_nested() || matches!(dt, DataType::Dictionary(..) | DataType::RunEndEncoded(..)) {
         return Err(format!(
-            "Arrow type {dt} is not supported (only flat arrays of numbers, times \
-             or text)"
+            "Arrow type {dt} is not supported (only flat arrays of text)"
         ));
     }
     Ok(dt)
@@ -706,11 +649,13 @@ fn import_stream(mut stream: FFI_ArrowArrayStream) -> Result<Vec<ArrayRef>, Stri
 /// ChunkedArray), imported through the C data interface without copying
 /// any buffer and validated in full (offsets, and UTF-8 of text, so text
 /// can be read as ``&str``); ``None`` for an object that is neither.
+/// (arrow-rs copies a buffer whose address is no multiple of its items'
+/// size; pyarrow and pandas make none.)
 ///
-/// Only flat types are read (numbers, times, text). A malformed or reused
-/// provider (a released capsule, a schema that disagrees with the array, a
-/// wrong buffer count) raises ``ValueError``; nothing on this path panics.
-pub(crate) fn arrow_chunks(obj: &Bound<'_, PyAny>, name: &str) -> PyResult<Option<Vec<ArrayRef>>> {
+/// Only flat types are read. A malformed or reused provider (a released
+/// capsule, a schema that disagrees with the array, a wrong buffer count)
+/// raises ``ValueError``; nothing on this path panics.
+fn arrow_chunks(obj: &Bound<'_, PyAny>, name: &str) -> PyResult<Option<Vec<ArrayRef>>> {
     let unreadable = |e: &dyn Display| {
         PyValueError::new_err(format!("{name} is not a readable Arrow array: {e}"))
     };
@@ -744,68 +689,6 @@ pub(crate) fn arrow_chunks(obj: &Bound<'_, PyAny>, name: &str) -> PyResult<Optio
         import_stream(stream).map(Some).map_err(|e| unreadable(&e))
     } else {
         Ok(None)
-    }
-}
-
-/// A numeric column from a numpy array (the default path) or an Arrow
-/// array or stream with zero copy.
-///
-/// An Arrow input must have the Arrow type of `T` (float64 or int64) and,
-/// to be read without a copy, a single chunk without nulls. Several
-/// chunks raise ``ValueError`` (combine them first, e.g.
-/// ``ChunkedArray.combine_chunks()``, or iterate [`arrow_chunks`]); nulls
-/// raise ``ValueError`` unless `nulls` is [`Nulls::Nan`], which copies.
-/// Note that pandas exports a float Series' NaN as Arrow nulls, so pass
-/// ``series.to_numpy()`` for numpy-backed columns.
-///
-/// One copy happens before this function sees the data: arrow-rs's C
-/// Data Interface import realigns a buffer whose address is not a
-/// multiple of the element size. pyarrow and pandas allocate 64-byte
-/// aligned buffers (slices keep their buffer and add an offset), so only
-/// foreign buffers at odd addresses are affected; zero-copy tests detect
-/// it, because the recorded address then differs from the exporter's.
-pub(crate) fn numeric_column<'py, T: ArrowNumeric>(
-    obj: &Bound<'py, PyAny>,
-    name: &str,
-    nulls: Nulls,
-) -> PyResult<NumericColumn<'py, T>> {
-    if obj.is_instance_of::<PyUntypedArray>() {
-        return Ok(NumericColumn::Numpy(array_arg::<T, Ix1>(obj, name)?));
-    }
-    let Some(chunks) = arrow_chunks(obj, name)? else {
-        return Ok(NumericColumn::Numpy(array_arg::<T, Ix1>(obj, name)?));
-    };
-    let want = T::Arrow::DATA_TYPE;
-    if let Some(c) = chunks.iter().find(|c| c.data_type() != &want) {
-        return Err(PyValueError::new_err(format!(
-            "{name} has Arrow type {}, not {want}",
-            c.data_type()
-        )));
-    }
-    match chunks.as_slice() {
-        [] => Ok(NumericColumn::Filled(Vec::new())),
-        [chunk] => {
-            let a = chunk.as_primitive::<T::Arrow>();
-            if a.null_count() == 0 {
-                return Ok(NumericColumn::Arrow(a.values().clone()));
-            }
-            // Bound the size before the filled copy is allocated.
-            limit(&format!("the length of {name}"), a.len(), MAX_ROWS)?;
-            match (nulls, T::NAN) {
-                (Nulls::Nan, Some(nan)) => Ok(NumericColumn::Filled(
-                    a.iter().map(|v| v.unwrap_or(nan)).collect(),
-                )),
-                _ => Err(PyValueError::new_err(format!(
-                    "{name} has {} null(s); fill them first",
-                    a.null_count()
-                ))),
-            }
-        }
-        many => Err(PyValueError::new_err(format!(
-            "{name} has {} Arrow chunks; combine them first (e.g. \
-             ChunkedArray.combine_chunks())",
-            many.len()
-        ))),
     }
 }
 
@@ -1107,18 +990,6 @@ impl Addresses {
         name: &str,
     ) -> PyResult<Option<ArrayView<'a, T, D>>> {
         array.as_ref().map(|a| self.view(a, name)).transpose()
-    }
-
-    /// [`numeric_column`], recording the address of the values Rust reads.
-    pub(crate) fn numeric<'py, T: ArrowNumeric>(
-        &mut self,
-        obj: &Bound<'py, PyAny>,
-        name: &str,
-        nulls: Nulls,
-    ) -> PyResult<NumericColumn<'py, T>> {
-        let column = numeric_column(obj, name, nulls)?;
-        self.record(name, column.view(name)?.as_ptr());
-        Ok(column)
     }
 
     /// [`Strings::extract`], recording each Arrow chunk's buffer addresses
@@ -1560,131 +1431,9 @@ fn _data_address(array: &Bound<'_, PyAny>) -> PyResult<usize> {
 }
 
 /// Private test windows (``seis._seis.common._testing``) onto the
-/// helpers above and onto ``seis_core::time``, which the programs call
-/// from Rust; Python code uses ``seis.core.times``.
+/// helpers above.
 mod testing {
     use super::*;
-
-    /// Private test window onto ``seis_core::time`` (the programs call it from
-    /// Rust; Python callers use ``seis.core.times``).
-    ///
-    /// Civil date and time of epoch times (``time`` in seconds since
-    /// 1970-01-01, UTC, proleptic Gregorian, no leap seconds).
-    ///
-    /// Returns a dict of int64 ``year``, ``month``, ``day``, ``hour``,
-    /// ``minute`` and float64 ``second`` columns. ``round_seconds=d`` rounds
-    /// the seconds to ``d`` decimals and carries a 60 into the minute (HypoDD's
-    /// output rule); ``round_epoch=d`` rounds the time itself first (GrowClust's
-    /// output rule); give at most one, 0 to 9. Times beyond +-1e15 s are
-    /// clamped; NaN gives 1970-01-01 00:00 and a NaN second. ``time`` is a
-    /// float64 numpy array or Arrow array (one chunk); Arrow nulls are read as
-    /// NaN (a copy).
-    #[pyfunction]
-    #[pyo3(signature = (time, *, round_seconds=None, round_epoch=None, _debug_input_addresses=false))]
-    fn _civil_times<'py>(
-        py: Python<'py>,
-        time: &Bound<'py, PyAny>,
-        round_seconds: Option<u32>,
-        round_epoch: Option<u32>,
-        _debug_input_addresses: bool,
-    ) -> PyResult<Bound<'py, PyDict>> {
-        let rule: fn(f64, u32) -> time::CivilTime = match (round_seconds, round_epoch) {
-            (Some(_), Some(_)) => {
-                return Err(PyValueError::new_err(
-                    "give round_seconds or round_epoch, not both",
-                ));
-            }
-            (Some(d), None) | (None, Some(d)) if d > 9 => {
-                return Err(PyValueError::new_err(format!(
-                    "decimals: must be 0 to 9, got {d}"
-                )));
-            }
-            (Some(_), None) => time::CivilTime::from_epoch_round_seconds,
-            (None, Some(_)) => time::CivilTime::from_epoch_round_epoch,
-            (None, None) => |t, _| time::CivilTime::from_epoch(t),
-        };
-        let decimals = round_seconds.or(round_epoch).unwrap_or(0);
-        let mut addresses = Addresses::new(_debug_input_addresses);
-        let time = addresses.numeric::<f64>(time, "time", Nulls::Nan)?;
-        let t = time.view("time")?;
-        limit("the number of times", t.len(), MAX_ROWS)?;
-        let c: Vec<time::CivilTime> = detach(py, || {
-            t.as_slice().map_or_else(
-                || t.iter().map(|&x| rule(x, decimals)).collect(),
-                |s| s.par_iter().map(|&x| rule(x, decimals)).collect(),
-            )
-        })?;
-        let out = Columns::new(py);
-        out.put("year", c.iter().map(|c| c.year).collect())?
-            .put("month", c.iter().map(|c| c.month).collect())?
-            .put("day", c.iter().map(|c| c.day).collect())?
-            .put("hour", c.iter().map(|c| c.hour).collect())?
-            .put("minute", c.iter().map(|c| c.minute).collect())?
-            .put("second", c.iter().map(|c| c.second).collect())?;
-        let out = out.into_dict();
-        addresses.attach(&out)?;
-        Ok(out)
-    }
-
-    /// Private test window onto ``seis_core::time::epoch_seconds`` (not
-    /// ``seis.core.times.epoch_seconds``, which converts datetimes).
-    ///
-    /// Epoch seconds of civil times (int64 ``year``, ``month``, ``day``,
-    /// ``hour``, ``minute`` and float64 ``second`` arrays of one length).
-    /// Out-of-range fields carry over (month 13, minute 60, second 61.5, ...).
-    #[pyfunction]
-    fn _epoch_seconds<'py>(
-        py: Python<'py>,
-        year: PyReadonlyArray1<'py, i64>,
-        month: PyReadonlyArray1<'py, i64>,
-        day: PyReadonlyArray1<'py, i64>,
-        hour: PyReadonlyArray1<'py, i64>,
-        minute: PyReadonlyArray1<'py, i64>,
-        second: PyReadonlyArray1<'py, f64>,
-    ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-        let (y, mo, d) = (
-            view(&year, "year")?,
-            view(&month, "month")?,
-            view(&day, "day")?,
-        );
-        let (h, mi, s) = (
-            view(&hour, "hour")?,
-            view(&minute, "minute")?,
-            view(&second, "second")?,
-        );
-        let n = same_len(
-            &[
-                ("year", y.len()),
-                ("month", mo.len()),
-                ("day", d.len()),
-                ("hour", h.len()),
-                ("minute", mi.len()),
-                ("second", s.len()),
-            ],
-            MAX_ROWS,
-        )?;
-        let out: Vec<f64> = detach(py, || {
-            (0..n)
-                .into_par_iter()
-                .map(|i| time::epoch_seconds(y[i], mo[i], d[i], h[i], mi[i], s[i]))
-                .collect()
-        })?;
-        Ok(out.into_pyarray(py))
-    }
-
-    /// Private test window onto [`offsets`].
-    ///
-    /// Number of events of ``offsets`` (int64 numpy or Arrow array without
-    /// nulls, the rows of event ``i`` being
-    /// ``offsets[i]:offsets[i + 1]``) over ``n_rows`` rows, checked as every
-    /// binding checks offsets: ``ValueError`` unless they start at 0, never
-    /// decrease, end at ``n_rows`` and describe at most ``max_events`` events.
-    #[pyfunction]
-    fn _check_offsets(offsets: &Bound<'_, PyAny>, n_rows: i64, max_events: i64) -> PyResult<usize> {
-        let o = numeric_column::<i64>(offsets, "offsets", Nulls::Reject)?;
-        let (n_rows, max_events) = (count("n_rows", n_rows)?, count("max_events", max_events)?);
-        self::offsets("offsets", o.view("offsets")?, n_rows, max_events)
-    }
 
     /// Integer codes of a text column ([`Strings`]: an Arrow string array or
     /// stream, e.g. a pandas ``str`` Series, or a sequence of str):
@@ -1865,9 +1614,6 @@ mod testing {
     pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(wrap_pyfunction!(_address_space, m)?)?;
         m.add_function(wrap_pyfunction!(_build_pool, m)?)?;
-        m.add_function(wrap_pyfunction!(_civil_times, m)?)?;
-        m.add_function(wrap_pyfunction!(_epoch_seconds, m)?)?;
-        m.add_function(wrap_pyfunction!(_check_offsets, m)?)?;
         m.add_function(wrap_pyfunction!(_factorize_strings, m)?)?;
         m.add_function(wrap_pyfunction!(_helpers_selftest, m)?)?;
         m.add_function(wrap_pyfunction!(_pool_threads, m)?)?;

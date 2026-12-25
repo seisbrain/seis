@@ -1,11 +1,9 @@
 """Tests of the shared Rust bindings and the zero-copy contract (numpy and Arrow)."""
 
 import ctypes
-import datetime as dt
 import functools
 import gc
 import importlib
-import math
 import os
 import subprocess
 import sys
@@ -377,145 +375,6 @@ def test_allocators_coexist(first):
     )
     assert proc.returncode == 0, proc.stderr[-2000:]
     assert proc.stdout.split() == ["8"]
-
-
-class TestTimes:
-    def test_civil_times(self):
-        t = np.array([0.0, 1_700_000_000.25, -1.5, np.nan])
-        c = testing._civil_times(t, _debug_input_addresses=True)
-        assert c["_input_addresses"] == {"time": t.ctypes.data}
-        expected = dt.datetime(2023, 11, 14, 22, 13, 20)
-        assert [c[k][1] for k in ("year", "month", "day", "hour", "minute")] == [
-            expected.year,
-            expected.month,
-            expected.day,
-            expected.hour,
-            expected.minute,
-        ]
-        assert c["second"][1] == 20.25
-        assert (c["year"][2], c["second"][2]) == (1969, 58.5)
-        assert np.isnan(c["second"][3]) and c["year"][3] == 1970
-        for arr in c.values():
-            if isinstance(arr, np.ndarray):
-                assert arr.flags.owndata is False and arr.base is not None
-        back = testing._epoch_seconds(
-            *(c[k] for k in ("year", "month", "day", "hour", "minute", "second"))
-        )
-        np.testing.assert_array_equal(back[:3], t[:3])
-
-    def test_rules_differ(self):
-        # The two rules give different seconds here: rounding the epoch
-        # time first keeps its float error, rounding the field does not.
-        t = np.array([1_700_000_000.1234565])
-        epoch = testing._civil_times(t, round_epoch=6)["second"][0]
-        seconds = testing._civil_times(t, round_seconds=6)["second"][0]
-        # t * 1e6 is ...123456.5 exactly: Rust's round goes half away from
-        # zero, to ...457, and the minute's start is then subtracted.
-        assert epoch == math.floor(t[0] * 1e6 + 0.5) / 1e6 - 1_699_999_980.0
-        assert epoch == 20.123456954956055
-        assert seconds == 20.123456
-        assert epoch != seconds
-
-    def test_strided_input(self):
-        t = np.arange(0.0, 10.0)[::2]
-        out = testing._civil_times(t, _debug_input_addresses=True)
-        assert out["second"].tolist() == [0.0, 2.0, 4.0, 6.0, 8.0]
-        assert out["_input_addresses"]["time"] == t.ctypes.data
-        rounded = testing._civil_times(t + 0.4, round_seconds=0)["second"]
-        assert rounded.tolist() == [0.0, 2.0, 4.0, 6.0, 8.0]
-
-    def test_rounding_rules(self):
-        t = np.array([59.9996])
-        assert testing._civil_times(t, round_seconds=3)["minute"][0] == 1
-        assert testing._civil_times(t, round_seconds=3)["second"][0] == 0.0
-        assert testing._civil_times(t, round_epoch=3)["second"][0] == 0.0
-        with pytest.raises(ValueError, match="not both"):
-            testing._civil_times(t, round_seconds=1, round_epoch=1)
-        with pytest.raises(ValueError, match="0 to 9"):
-            testing._civil_times(t, round_epoch=10)
-
-    def test_epoch_seconds_carry(self):
-        one = np.ones(1, dtype=np.int64)
-        e = testing._epoch_seconds(
-            one * 2023, one * 13, one, one * 0, one * 60, np.array([61.5])
-        )
-        assert e[0] == pytest.approx(
-            (
-                dt.datetime(2024, 1, 1, 1, 1, 1, 500000) - dt.datetime(1970, 1, 1)
-            ).total_seconds()
-        )
-        with pytest.raises(ValueError, match="elements"):
-            testing._epoch_seconds(one, one, one, one, one, np.zeros(2))
-
-    @given(arrays(np.float64, st.integers(0, 30)))
-    def test_fuzz_civil_times(self, t):
-        c = testing._civil_times(t)
-        assert len(c["year"]) == len(t)
-        finite = np.isfinite(t) & (np.abs(t) < 1e11)
-        back = testing._epoch_seconds(
-            *(c[k] for k in ("year", "month", "day", "hour", "minute", "second"))
-        )
-        np.testing.assert_allclose(back[finite], t[finite], rtol=0, atol=1e-4)
-
-
-class TestOffsets:
-    def test_check_offsets(self):
-        assert testing._check_offsets(np.array([0, 2, 5]), 5, 10) == 2
-        assert testing._check_offsets(pa.array([0, 2, 5]), 5, 10) == 2
-        for bad, match in (
-            (np.array([1, 5]), r"offsets\[0\]: must be 0, got 1"),
-            (np.array([0, 3, 2, 5]), "must not decrease from 3, got 2"),
-            (np.array([0, 4]), "must be the number of rows 5, got 4"),
-        ):
-            with pytest.raises(ValueError, match=match):
-                testing._check_offsets(bad, 5, 10)
-        with pytest.raises(ValueError, match=r"at most|events"):
-            testing._check_offsets(np.array([0, 1, 2]), 2, 1)
-        with pytest.raises(ValueError, match="negative"):
-            testing._check_offsets(np.array([0]), -1, 1)
-        with pytest.raises(ValueError, match="null"):
-            testing._check_offsets(pa.array([0, None]), 1, 5)
-        with pytest.raises(ValueError, match="dtype int64"):
-            testing._check_offsets(np.array([0.0]), 0, 1)
-
-
-class TestArrowNumeric:
-    def test_zero_copy(self):
-        a = pa.array([1.0, 2.0, 3.0])
-        out = testing._civil_times(a, _debug_input_addresses=True)
-        # Rust reads from the array's offset (0 here; see TestArrowSlices).
-        assert out["_input_addresses"]["time"] == a.buffers()[1].address + 8 * a.offset
-        s = pd.Series([1.0, 2.0])
-        assert testing._civil_times(s)["second"].tolist() == [1.0, 2.0]
-        chunked = pa.chunked_array([[5.0, 6.0]])
-        out = testing._civil_times(chunked, _debug_input_addresses=True)
-        assert out["_input_addresses"]["time"] == chunked.chunk(0).buffers()[1].address
-
-    def test_nulls_and_chunks(self):
-        out = testing._civil_times(pa.array([1.0, None]))
-        assert out["second"][0] == 1.0 and np.isnan(out["second"][1])
-        assert (
-            len(testing._civil_times(pa.chunked_array([], type=pa.float64()))["year"])
-            == 0
-        )
-        with pytest.raises(ValueError, match="2 Arrow chunks"):
-            testing._civil_times(pa.chunked_array([[1.0], [2.0]]))
-        with pytest.raises(ValueError, match="Arrow type Int64"):
-            testing._civil_times(pa.array([1, 2]))
-        with pytest.raises(ValueError, match="dtype float64"):
-            testing._civil_times(np.array([1, 2]))
-        with pytest.raises(ValueError, match="numpy array of float64"):
-            testing._civil_times([1.0, 2.0])
-
-
-class TestArrowNumericBounds:
-    def test_nulls_are_bounded_before_filling(self, monkeypatch):
-        # A null-holding column longer than MAX_ROWS is refused before the
-        # filled copy is allocated (the limit names the column).
-        n = common.MAX_ROWS + 1
-        a = pa.nulls(n, type=pa.float64())
-        with pytest.raises(ValueError, match="the length of time"):
-            testing._civil_times(a)
 
 
 VENDOR = Path(__file__).parents[2] / "vendor"
@@ -914,11 +773,6 @@ class TestArrowMalformed:
 
     @pytest.mark.parametrize("stream", [False, True])
     def test_reused_capsule(self, stream):
-        numbers = pa.chunked_array([[1.0, 2.0]]) if stream else pa.array([1.0, 2.0])
-        cached = _Cached(numbers, stream)
-        assert testing._civil_times(cached)["second"].tolist() == [1.0, 2.0]
-        with pytest.raises(ValueError, match="already released"):
-            testing._civil_times(cached)
         text = pa.chunked_array([["a", "b"]]) if stream else pa.array(["a", "b"])
         cached = _Cached(text, stream)
         assert testing._factorize_strings(cached)["codes"].tolist() == [0, 1]
@@ -926,11 +780,11 @@ class TestArrowMalformed:
             testing._factorize_strings(cached)
 
     def test_released_schema(self):
-        schema = pa.int64().__arrow_c_schema__()
+        schema = pa.string().__arrow_c_schema__()
         pa.DataType._import_from_c_capsule(schema)  # moves (releases) it
-        _, array = pa.array([0]).__arrow_c_array__()
+        _, array = pa.array(["a"]).__arrow_c_array__()
         with pytest.raises(ValueError, match="schema was already released"):
-            testing._check_offsets(_Pair(schema, array), 0, 1)
+            testing._factorize_strings(_Pair(schema, array))
 
     @pytest.mark.parametrize(
         "schema_of, array, match",
@@ -948,19 +802,13 @@ class TestArrowMalformed:
     def test_schema_disagrees_with_array(self, schema_of, array, match):
         schema, _ = schema_of.__arrow_c_array__()
         _, data = array.__arrow_c_array__()
-        call = (
-            testing._factorize_strings
-            if pa.types.is_string(schema_of.type)
-            or pa.types.is_string_view(schema_of.type)
-            else lambda x: testing._check_offsets(x, 0, 1)
-        )
         with pytest.raises(ValueError, match=match):
-            call(_Pair(schema, data))
+            testing._factorize_strings(_Pair(schema, data))
 
     @pytest.mark.parametrize(
         "edit, match",
         [
-            (_set(n_buffers=1), "1 buffers, but type Int64 has 2"),
+            (_set(n_buffers=1), "1 buffers, but type Utf8 has 3"),
             (_set(n_buffers=0, buffers=None), "0 buffers"),
             (_set(buffers=None), "buffer list is null"),
             (_null_buffer(1), "buffer 1 is null"),
@@ -970,17 +818,17 @@ class TestArrowMalformed:
         ],
     )
     def test_broken_struct_is_refused_and_released(self, edit, match):
-        provider = CountingProvider(pa.array([0, 1, 2]), edit)
+        provider = CountingProvider(pa.array(["a", "b", "c"]), edit)
         with pytest.raises(ValueError, match=match):
-            testing._check_offsets(provider, 2, 5)
+            testing._factorize_strings(provider)
         gc.collect()
         assert provider.released == 1
 
     def test_null_count_comes_from_the_bitmap(self):
         # A producer's wrong null count does not turn a null into a value.
-        provider = CountingProvider(pa.array([0.0, None, 2.0]), _set(null_count=0))
-        got = testing._civil_times(provider)["second"]
-        np.testing.assert_array_equal(got, [0.0, np.nan, 2.0])
+        provider = CountingProvider(pa.array(["a", None, "b"]), _set(null_count=0))
+        got = testing._factorize_strings(provider)
+        assert got["codes"].tolist() == [0, -1, 1] and got["null_count"] == 1
         assert provider.released == 1
 
     def test_broken_string_struct(self):
@@ -1007,19 +855,15 @@ class TestArrowRelease:
         numbers = CountingProvider(pa.array([1.0, 2.0, 3.0]))
         text = CountingProvider(pa.array(["a", None, "b"]))
         for k in range(1, 6):
-            testing._civil_times(numbers)
             testing._factorize_strings(text)
             # An error after the import releases too.
-            with pytest.raises(ValueError, match=r"dtype|Arrow type"):
-                testing._check_offsets(numbers, 0, 1)
-            assert numbers.released == 2 * k and text.released == k
+            with pytest.raises(ValueError, match="not a string type"):
+                testing._factorize_strings(numbers)
+            assert numbers.released == text.released == k
 
     def test_pool_returns_to_start(self):
         def round_trip():
-            a = pa.array(np.arange(10_000.0))
             s = pa.array([f"s{k}" for k in range(10_000)])
-            testing._civil_times(a)
-            testing._civil_times(pa.chunked_array([a]))
             testing._factorize_strings(s)
             testing._factorize_strings(pa.chunked_array([s, s]))
             testing._factorize_strings(pd.Series(s.to_pylist(), dtype="str"))
@@ -1035,24 +879,6 @@ class TestArrowRelease:
 
 class TestArrowSlices:
     """Arrays with a nonzero offset are read from that offset, in place."""
-
-    def test_numeric(self):
-        whole = pa.array([1.0, 2.0, 3.0, 4.0, 5.0])
-        a = whole.slice(1, 3)
-        out = testing._civil_times(a, _debug_input_addresses=True)
-        assert out["second"].tolist() == [2.0, 3.0, 4.0]
-        assert out["_input_addresses"]["time"] == a.buffers()[1].address + 8 * a.offset
-        ints = pa.array([9, 0, 2, 5]).slice(1)
-        assert testing._check_offsets(ints, 5, 10) == 2
-
-    def test_numeric_with_nulls(self):
-        # The validity bitmap is read at an offset that is not a multiple of 8.
-        values = [None if k % 3 == 0 else float(k) for k in range(30)]
-        a = pa.array(values).slice(11, 13)
-        assert a.offset == 11
-        got = testing._civil_times(a)["second"]
-        want = [np.nan if v is None else float(v) for v in values[11:24]]
-        np.testing.assert_array_equal(got, want)
 
     @pytest.mark.parametrize("kind", [pa.string(), pa.large_string(), pa.string_view()])
     @pytest.mark.parametrize("stream", [False, True])

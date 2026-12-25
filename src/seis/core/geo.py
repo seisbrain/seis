@@ -43,7 +43,6 @@ def distance(lat1, lon1, lat2, lon2) -> np.ndarray:
     return 2 * EARTH_RADIUS * np.arcsin(np.sqrt(np.clip(a, 0.0, 1.0)))
 
 
-@cite("karney2013")
 class DistanceAzimuth(NamedTuple):
     """What `gps2dist_azimuth()` gives."""
 
@@ -55,6 +54,7 @@ class DistanceAzimuth(NamedTuple):
     back_azimuth: np.ndarray
 
 
+@cite("karney2013")
 def gps2dist_azimuth(lat1, lon1, lat2, lon2) -> DistanceAzimuth:
     """
     Return the distance, azimuth and back azimuth between points on the WGS84 ellipsoid.

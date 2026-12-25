@@ -96,7 +96,7 @@ def number_events(tables) -> NumberedEvents:
     ... )
     >>> numbered = sio.number_events(tables)
     >>> numbered.numbers
-    {'smi:a': 8, '7': 7, 'smi:b': 9}
+    {'7': 7, 'smi:a': 8, 'smi:b': 9}
     >>> numbered.tables.events["event_id"].tolist()
     ['8', '7', '9']
     """

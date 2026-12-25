@@ -12,9 +12,10 @@ from seis.core import select
 from seis.core import tables as T
 from seis.core._checks import require_columns
 from seis.core._mechanism import mechanisms
+from seis.core._warn import if_none
 from seis.source.core import _SPECTRUM_CODES, source_spectrum
 from seis.viz import _axes
-from seis.viz._events import _warn_none
+from seis.warnings import MissingWaveformWarning
 
 if TYPE_CHECKING:
     from matplotlib.axes import Axes
@@ -155,11 +156,12 @@ def stereonet(
     tables = axes = None
     if of_planes:
         require_columns(result, ("strike", "dip"), "planes")
+        if_none(result, "planes: there are none")
         planes = result[["strike", "dip"]].to_numpy(np.float64)
     elif not of_stress:
         tables = T.to_tables(result)
         tables = tables if event_id is None else tables.select(event_id)
-        _warn_none(len(tables.events))
+        if_none(tables.events, "events: there are none to draw")
         found = mechanisms(tables)
         given = [found[c].to_numpy(np.float64) for c in ("strike", "dip", "rake")]
         other = common.auxiliary_plane(*given)
@@ -234,9 +236,12 @@ def spectra(
     More in the [guide](../user-guide/viz.qmd#spectra).
     """
     keys = [*_SPECTRUM_CODES]
-    combined = spectra.select(combined=spectra.get_array("combined"))
-    frequency, noise = combined.get_array("frequency"), combined.get_array("noise")
-    rows = pd.DataFrame({key: combined.get_array(key).astype(str) for key in keys})
+    frequency = spectra.get_array("frequency")
+    combined = spectra.get_array("combined").astype(bool)  # (floats if it is empty)
+    codes = {key: spectra.get_array(key)[combined].astype(str) for key in keys}
+    rows = pd.DataFrame(codes)
+    amplitude, noise = spectra.data[combined], spectra.get_array("noise")[combined]
+    if_none(rows, "spectra: there are none", MissingWaveformWarning)
     if fits is not None:
         model = ["spectral_level", "fc", "t_star", "n", "gamma"]
         require_columns(fits, (*keys, "phase", *model), "fits")
@@ -249,7 +254,7 @@ def spectra(
     for k, event in enumerate(rows["event_id"]):
         label = None if event in colors else event  # (one entry in the legend)
         color = colors.setdefault(event, f"C{len(colors)}")
-        ax.plot(frequency, combined.data[k], color=color, label=label, **look)
+        ax.plot(frequency, amplitude[k], color=color, label=label, **look)
         ax.plot(frequency, noise[k], ":", color=color, lw=0.8)
     if fits is not None:
         ink, label = ax.xaxis.label.get_color(), "fit"

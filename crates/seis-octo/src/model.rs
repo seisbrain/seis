@@ -170,15 +170,6 @@ impl PickSet {
                 .push((*slot, phase, elevation, st.residual(phase)));
         }
     }
-
-    /// The travel time of each pick from a row of travel times by station
-    /// and phase (`row[2 * station + phase]`), into `out`.
-    pub(crate) fn gather(&self, row: &[f64], out: &mut Vec<f64>) {
-        out.clear();
-        out.extend(self.picks.iter().map(|&(slot, phase, _, _)| {
-            row[2 * self.stations[slot as usize] as usize + phase as usize]
-        }));
-    }
 }
 
 /// The original's cutoff when none is given (km).

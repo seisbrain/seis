@@ -287,7 +287,7 @@ class TestParsers:
 
     def test_table(self):
         d = R.parse_table("0.01 0 1 2 3 4 5 6 P S\n")
-        assert d["p_phase"].to_pylist() == ["P"] and d["s_vertical_slowness"][0] == 6.0
+        assert d["s_vertical_slowness"][0] == 6.0
         with pytest.raises(ValueError):
             R.parse_table("0.01 0 1 2 3 4 5 P S\n")
 

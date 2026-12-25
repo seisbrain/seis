@@ -1613,7 +1613,7 @@ fn sub(a: &[f64; 3], b: &[f64; 3]) -> [f64; 3] {
 }
 
 /// Rays of the keys; with `needed`, only of the keys it marks (the others
-/// are NaN), and without takeoff angles and azimuths.
+/// are NaN).
 fn compute_rays(
     model: &LayeredModel,
     keys: &[(usize, usize, Phase)],
@@ -1626,8 +1626,6 @@ fn compute_rays(
         dtdx: f64::NAN,
         dtdy: f64::NAN,
         dtdz: f64::NAN,
-        takeoff: f64::NAN,
-        azimuth: f64::NAN,
         refracted: false,
     };
     keys.par_iter()
@@ -1645,7 +1643,6 @@ fn compute_rays(
                     [p[0], p[1], model.source_depth(p[2])],
                     st_pos[s],
                     scratch,
-                    needed.is_none(),
                 )
             },
         )
@@ -2042,8 +2039,6 @@ mod tests {
             dtdx: 0.0,
             dtdy: 0.0,
             dtdz: 0.1,
-            takeoff: 90.0,
-            azimuth: 0.0,
             refracted: false,
         };
         let set = IterationSet {

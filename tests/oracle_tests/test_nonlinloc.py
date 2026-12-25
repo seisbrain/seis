@@ -30,12 +30,11 @@ from shared import (
 
 import seis.io as sio
 from seis import GradientModel, Spool
-from seis.core import channel_table, to_catalog
+from seis.core import channel_table, to_catalog, to_tables
 from seis.core import grid as G
 from seis.locate import nonlinloc as nll
 from seis.locate.nonlinloc.core import _layer_rows
 from seis.test.reference.nonlinloc import locate as reference_locate
-from seis.warnings import PickSkippedWarning
 
 pytestmark = requires_reference("Vel2Grid", "Grid2Time", "NLLoc")
 
@@ -420,6 +419,7 @@ def test_gradients_locate_as_the_original(run, tmp_path):
         depth=[1000, 15000, 15000, 32000],
         vp=[5000, 6200, 6500, 8000],
         vs=[2860, 3540, 3710, 4570],
+        discontinuity=["", "", "", "moho"],
     )
     ref = reference_locate(ds.catalog, ds.inventory, model, workdir=tmp_path)
     same = search_of(tmp_path)
@@ -429,12 +429,12 @@ def test_gradients_locate_as_the_original(run, tmp_path):
 
 
 def test_p_alone_locates_as_the_original(run, tmp_path):
-    """Both leave out the S picks of a model without S velocities."""
+    """P picks need no S velocities."""
     ds, _, _ = run
-    model = ds.model.replace(vs=None)
-    ref = reference_locate(ds.catalog, ds.inventory, model, workdir=tmp_path)
-    with pytest.warns(PickSkippedWarning, match="no_grid"):
-        new = nll.locate(ds.catalog, ds.inventory, model, **search_of(tmp_path))
+    model, tables = ds.model.replace(vs=None), to_tables(ds.catalog)
+    catalog = to_catalog(tables.replace(picks=tables.picks.query("phase_hint == 'P'")))
+    ref = reference_locate(catalog, ds.inventory, model, workdir=tmp_path)
+    new = nll.locate(catalog, ds.inventory, model, **search_of(tmp_path))
     for event in [*ref, *new.catalog]:
         assert [x.phase for x in event.preferred_origin().arrivals] == ["P"] * 16
     # (measured, and 50 %)

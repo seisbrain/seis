@@ -82,7 +82,7 @@ def _layer_lines(model: ModelLike, z_top: float) -> list[str]:
             "NonLinLoc's reference takes layers or gradients, and this is a "
             "GridModel: Vel2Grid makes the grids of a 1D model"
         )
-    table = model.to_frame() / 1000.0
+    table = model.to_frame().select_dtypes("number") / 1000.0
     depth, vp = table.iloc[:, 0].to_numpy(), table["vp"].to_numpy()
     vs = table["vs"].to_numpy() if "vs" in table else np.zeros_like(vp)
     if isinstance(model, LayeredModel):

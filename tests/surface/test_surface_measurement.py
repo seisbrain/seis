@@ -339,8 +339,6 @@ def test_curves_of_noise_are_those_of_the_model(noise, model, truth, wave):
     assert (got.event_id == "").all() and (got["mode"] == 0).all()
     group, phase = (got[got.velocity_type == k] for k in ("group", "phase"))
     assert len(group) == len(phase) > 18
-    assert group.cycles_from_reference.isna().all()
-    assert np.abs(phase.cycles_from_reference).max() < 0.25
     for kind, most in (("group", 0.05), ("phase", 0.01)):
         off, ratio = errors(got, truth, kind)
         assert np.median(np.abs(off)) < most / 4 and np.abs(off).max() < 1.5 * most
@@ -499,7 +497,8 @@ def test_the_best_cycle_can_suit_no_single_period(factor):
     waves = correlations(pulse(lambda periods, *_: true, 900e3))
     got, warned = cycles_warned(waves, [6.0, 7.5, 9.0], off, 900e3)
     np.testing.assert_allclose(got.velocity, true, rtol=1e-3)
-    assert warned and got.cycles_from_reference.abs().min() > 2
+    cycles = 900e3 / got.period * (1.0 / (factor * true) - 1.0 / got.velocity)
+    assert warned and cycles.abs().min() > 2
 
 
 @pytest.mark.parametrize("factor", [0.97, 1.0, 1.08])

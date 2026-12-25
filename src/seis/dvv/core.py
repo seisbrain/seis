@@ -171,6 +171,8 @@ def _measure(
         table[name] = np.full(len(lanes), fill, dtype=out[name].dtype)
         table.loc[match, name] = out[name]
     failed = table["status"][table["status"] != 0]
+    if len(failed) < len(table):  # (some have too few windows, or no correlation)
+        failed = failed[~failed.isin([3, 5])]
     if len(failed):
         reasons = "; ".join(
             f"{n} {STATUS[code]}" for code, n in failed.value_counts(sort=False).items()
@@ -250,8 +252,9 @@ def stretching(
         itself), ``cc`` (the correlation with the reference at that change) and
         ``status``.
         Where the status isn't 0 nothing was measured, for the reason in
-        `STATUS`, and a warning counts such rows. A waveform of noise alone mostly
-        has status 0 too, at a low ``cc``.
+        `STATUS`. A warning counts such rows, but those with too few windows or no
+        positive correlation only if no row was measured. A waveform of noise alone
+        mostly has status 0 too, at a low ``cc``.
 
     Examples
     --------

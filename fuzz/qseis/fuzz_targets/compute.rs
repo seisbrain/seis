@@ -22,16 +22,16 @@ fuzz_target!(|data: &[u8]| {
         .map(|_| b.below(COMPONENTS.len() + 1))
         .collect();
     let sampling = b.sampling();
-    // Sometimes a start per trace, of any shape.
-    let starts = if b.bool() {
-        let dims = (b.below(3), b.below(3), b.below(4));
-        let values = (0..dims.0 * dims.1 * dims.2)
-            .map(|_| b.f64(-5.0, 30.0))
-            .collect();
-        Some(ndarray::Array3::from_shape_vec(dims, values).unwrap())
+    // Mostly a start per trace, sometimes of any shape.
+    let dims = if b.below(4) > 0 {
+        (sources.len(), receivers.len(), distances.len())
     } else {
-        None
+        (b.below(3), b.below(3), b.below(4))
     };
+    let values = (0..dims.0 * dims.1 * dims.2)
+        .map(|_| b.f64(-5.0, 30.0))
+        .collect();
+    let starts = ndarray::Array3::from_shape_vec(dims, values).unwrap();
     // Keep a call fast: far distances need very many wavenumbers.
     if distances.iter().any(|r| r.is_finite() && r.abs() > 1e6) {
         return;
@@ -43,7 +43,7 @@ fuzz_target!(|data: &[u8]| {
         &distances,
         &components,
         sampling,
-        starts.as_ref().map(|s| s.view()),
+        starts.view(),
         &params,
     ) else {
         return;

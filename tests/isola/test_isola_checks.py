@@ -380,25 +380,6 @@ def test_the_first_sensor_by_its_codes():
         assert {i.location_code or "" for i in first} == {""}
 
 
-@pytest.mark.parametrize(("frequency_max", "coarse"), [(0.1, False), (0.45, True)])
-def test_coarse_nodes_are_judged_in_the_band(frequency_max, coarse):
-    """Nodes 1 km apart: a tenth of the S wavelength of 3500 m/s is 3.5 km at
-    0.1 Hz, 0.8 km at 0.45 Hz and 0.7 km at the store's 0.5 Hz."""
-    store = greens.wholespace.compute(
-        velocity_p=6000.0,
-        velocity_s=3500.0,
-        density=2700.0,
-        source_depths=DEPTHS,
-        distances=np.arange(30e3, 62e3, 1e3),
-        sampling_rate=5.0,
-        duration=60.0,
-    )
-    _, said = run(
-        records(), store=store, frequency_max=frequency_max, window_length=40.0
-    )
-    assert (RiskySettingWarning in said) == coarse
-
-
 def test_a_store_that_does_not_reach_the_band():
     """The error says what to compute."""
     store = greens.wholespace.compute(

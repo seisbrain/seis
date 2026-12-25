@@ -282,9 +282,4 @@ impl TauModel {
         }
         tau_err(format!("no branch contains depth {depth}"))
     }
-
-    /// The depths of the tops of the branches.
-    pub fn branch_depths(&self) -> Vec<f64> {
-        self.p_branches.iter().map(|b| b.top_depth).collect()
-    }
 }

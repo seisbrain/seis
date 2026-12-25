@@ -15,7 +15,6 @@ fuzz_target!(|data: &[u8]| {
     let params = Params {
         magnitude_bin: [0.0, 0.01, 0.1, 0.5, b.f64(0.01, 1.0)][b.below(5)],
         correction: b.f64(0.0, 1.0),
-        min_goodness: b.f64(80.0, 100.0),
         stability_range: b.f64(0.0, 3.0),
         min_difference: b.bool().then(|| b.f64(0.0, 2.0)),
     };
@@ -41,20 +40,11 @@ fuzz_target!(|data: &[u8]| {
         assert!(fit.b_value_uncertainty > 0.0);
         assert!((2..magnitudes.len() as i64).contains(&fit.n_differences));
     }
-    for method in [
-        Method::MaximumCurvature,
-        Method::GoodnessOfFit,
-        Method::BValueStability,
-    ] {
+    for method in [Method::MaximumCurvature, Method::BValueStability] {
         if let Ok(all) = completeness_magnitude(&magnitudes, method, &params) {
             assert_eq!(all.n_events[0], magnitudes.len() as i64);
             assert!(all.n_events.is_sorted_by(|a, b| a >= b));
             assert!(all.b_value[0] > 0.0);
-            assert!(
-                all.goodness_of_fit
-                    .iter()
-                    .all(|&r| r.is_nan() || r <= 100.0)
-            );
             let found = all.completeness_magnitude;
             assert!(
                 found >= all.cutoff[0] || (found.is_nan() && method != Method::MaximumCurvature)

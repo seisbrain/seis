@@ -12,7 +12,7 @@ use rayon::prelude::*;
 use crate::error::{Result, TaupError};
 use crate::model::TauModel;
 use crate::phase::{Arrival, PATH_RAY_PARAM_TOL, PathPoint, SeismicPhase};
-use crate::slowness::{Sampling, SlownessModel};
+use crate::slowness::SlownessModel;
 use crate::velocity::{Profile, VelocityModel, parse_nd, parse_tvel};
 
 /// The bits of a source and a receiver depth (a key of the cache).
@@ -56,13 +56,8 @@ impl Model {
     /// The model of a velocity profile, sampled with the default
     /// parameters of ObsPy's `taup_create`.
     pub fn from_profile(name: &str, profile: &Profile) -> Result<Self> {
-        Self::with_sampling(name, profile, Sampling::default())
-    }
-
-    /// The model of a velocity profile, sampled with `sampling`.
-    pub fn with_sampling(name: &str, profile: &Profile, sampling: Sampling) -> Result<Self> {
         let v = Arc::new(VelocityModel::from_profile(name, profile)?);
-        let s = Arc::new(SlownessModel::new(v, sampling)?);
+        let s = Arc::new(SlownessModel::new(v)?);
         let tau = Arc::new(TauModel::new(s)?);
         Ok(Model {
             name: name.to_string(),
@@ -183,8 +178,6 @@ pub struct SplitDepths {
     /// The extra depths to split at, in order, none within 1e-6 km of
     /// the source's, the receiver's or another.
     pub extra: Vec<f64>,
-    /// The index in `extra_depths` of each of `extra`.
-    pub kept: Vec<usize>,
 }
 
 impl Model {
@@ -229,20 +222,18 @@ impl Model {
             r if near(r, source) => source,
             r => r,
         };
-        let (mut extra, mut kept) = (vec![], vec![]);
-        for (j, &d) in extra_depths.iter().enumerate() {
+        let mut extra = vec![];
+        for &d in extra_depths {
             check_depth(d, radius, "extra")?;
             let d = on_boundary(d);
             if !near(d, source) && !near(d, receiver) && !extra.iter().any(|&k| near(d, k)) {
                 extra.push(d);
-                kept.push(j);
             }
         }
         Ok(SplitDepths {
             source,
             receiver,
             extra,
-            kept,
         })
     }
 }
@@ -896,22 +887,18 @@ where
 mod tests {
     use super::*;
 
-    /// A phase whose angles cannot be computed is left out with its
+    /// A phase whose arrivals cannot be computed is left out with its
     /// reason, once, and the other phases keep their arrivals.
     #[test]
     fn failed_arrivals_are_skipped_with_the_reason() {
         let m = builtin("iasp91").unwrap();
-        let (mut phases, _) = m.phases(&["P".into(), "S".into()], 0.0, 0.0).unwrap();
-        let broken = phases.pop().unwrap().ending_in("v410");
-        phases.push(broken);
-        let (arrivals, skipped) = arrivals_at(&phases, 30.0, crate::RAY_PARAM_TOL, &|_, _| Ok(()));
+        let (phases, _) = m.phases(&["P".into(), "S".into()], 0.0, 0.0).unwrap();
+        let more = |ph: &SeismicPhase, _: &_| match ph.name.as_str() {
+            "S" => Err(TaupError::Input("no such ray".into())),
+            _ => Ok(()),
+        };
+        let (arrivals, skipped) = arrivals_at(&phases, 30.0, crate::RAY_PARAM_TOL, &more);
         assert!(!arrivals.is_empty() && arrivals.iter().all(|(i, _, ())| *i == 0));
-        assert_eq!(skipped.len(), 1);
-        assert_eq!(skipped[0].0, "S");
-        assert!(
-            skipped[0].1.contains("cannot be looked up"),
-            "{}",
-            skipped[0].1
-        );
+        assert_eq!(skipped, [("S".to_string(), "no such ray".to_string())]);
     }
 }

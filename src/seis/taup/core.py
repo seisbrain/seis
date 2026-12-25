@@ -32,7 +32,6 @@ from seis.core.stations import (
     at_sea_level,
     channel_table,
     first_channels,
-    receiver_elevation,
     warn_split_positions,
 )
 from seis.core.tables import given_tables
@@ -284,7 +283,7 @@ class _Pairs:
     def __init__(self, catalog, stations, tm, datum):
         ref = _located_origins(given_tables(catalog, read_picks=False))
         chans = first_channels(channel_table(stations)).reset_index(drop=True)
-        top, receiver_depth, receiver_sea = _tops(chans, datum)
+        top, receiver_depth = _tops(chans, datum)
         ne, ns = len(ref), len(chans)
         if not ns:
             raise ValueError("no stations")
@@ -321,19 +320,16 @@ class _Pairs:
         self.source_depth = np.maximum(source_depth, 0.0)
         self.receiver_depth = receiver_depth[s]
         self.top = top[s]
-        # The depths (m below sea level) of the sources and receivers.
-        self.source_sea = np.where(above, 0.0 - self.top, depth)
-        self.receiver_sea = receiver_sea[s]
         self.ref, self.chans, self.event, self.station = ref, chans, e, s
 
     def warn_without(self, k: np.ndarray, names: list[str]) -> None:
-        """Warn of the queries that are not in ``k``, those with an arrival of
-        the phases ``names``."""
+        """Warn if there are queries and none is in ``k``, those with an
+        arrival of the phases ``names``."""
         n = len(self.event)
-        if none := np.count_nonzero(np.bincount(k, minlength=n) == 0):
+        if n and not len(k):
             _warn.warn(
                 DataSkippedWarning,
-                f"{none} of {n} event-station pair(s) without an arrival of any phase "
+                f"{n} event-station pair(s) without an arrival of any phase "
                 f"asked for ({', '.join(names)}); a wave that leaves the source "
                 "upward, as the first of a local event does, is p or s, not P or S; a "
                 "station deeper than the source gets no direct wave "
@@ -356,17 +352,17 @@ class _Pairs:
         }
 
 
-def _tops(table: pd.DataFrame, datum) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _tops(table: pd.DataFrame, datum) -> tuple[np.ndarray, np.ndarray]:
     """
     The model's top at each row's station (m above sea level: ``datum``, or
     the station's ground, its elevation, if None), the depth of its
     receiver (the elevation less the burial depth) below that top (m), as
-    `seis.greens` places them, and below sea level (m). Stations without an
-    elevation are at sea level (`seis.core.stations.at_sea_level()`).
+    `seis.greens` places them. Stations without an elevation are at sea level
+    (`seis.core.stations.at_sea_level()`).
     """
     table = at_sea_level(table)
     top = _model_top(table, datum)
-    return top, _depth_below(top, table), 0.0 - receiver_elevation(table)  # (no -0.0)
+    return top, _depth_below(top, table)
 
 
 @cite("buland1983", "crotwell1999")
@@ -382,9 +378,8 @@ def travel_times(
     Compute the arrivals of seismic phases from events at stations.
 
     Distances are great circles between the geographic latitudes on the model's
-    sphere, without corrections for the Earth's flattening: in 300 random pairs
-    of a far event and a station the first P was 0.6 s off in the median and 2.3 s
-    at most, the first S 0.8 s and 4.3 s.
+    sphere, without corrections for the Earth's flattening: for a far event P is
+    up to about 2 s off and S 4 s.
 
     Parameters
     ----------
@@ -544,29 +539,21 @@ _CHUNK = 1 << 20
 
 def _path_table(q: _Pairs, out: dict, radius: float, names: list[str]) -> pd.DataFrame:
     """The DataFrame of `ray_paths()` or `pierce_points()` from the
-    binding's points of the queries ``q`` (with their depths below sea
-    level in ``sea_depth``, if given, else the model's depths less its
-    top), the source's and receiver's depths kept exact. The positions and
-    times are computed in chunks of `_CHUNK` points, each query's great
-    circle once per chunk."""
+    binding's points of the queries ``q``. Their depths below sea level are
+    rounded to a micrometre, so that the depths given come back as given (but for
+    those within 1 mm of another or of a discontinuity). The
+    positions and times are computed in chunks of `_CHUNK` points, each
+    query's great circle once per chunk."""
     k = out["index"]
     q.warn_without(k, names)
-    model_depth = out["point_depth"]
     n = len(k)
-    depth = out.pop("sea_depth") if "sea_depth" in out else model_depth - q.top[k]
+    depth = np.round(out["point_depth"] - q.top[k], 6) + 0.0  # (no -0.0)
     lat, lon = np.empty(n), np.empty(n)
     when = np.empty(n, dtype="datetime64[ns]")
     origins = q.ref["time"].to_numpy(dtype="datetime64[ns]")
     for start in range(0, n, _CHUNK):
         rows = slice(start, start + _CHUNK)
-        kk, md, chunk = k[rows], model_depth[rows], depth[rows]
-        # (the source's depth wins over the receiver's)
-        for model, sea in (
-            (q.receiver_depth, q.receiver_sea),
-            (q.source_depth, q.source_sea),
-        ):
-            hit = np.flatnonzero(md == model[kk])
-            chunk[hit] = sea[kk[hit]]
+        kk = k[rows]
         angle = _signed_angle(
             out["point_distance"][rows], out["purist_distance"][rows], radius
         )
@@ -743,10 +730,6 @@ def pierce_points(
         skipped += out["skipped"]
         out = _per_point(out)
         out["index"] = idx[out["index"]]
-        sea = out["point_depth"] - top
-        for model, depth in zip(shifted[keep][::-1], depths[keep][::-1], strict=True):
-            sea[out["point_depth"] == model] = depth
-        out["sea_depth"] = sea
         parts.append(out)
     _warn_skipped(list(dict(skipped).items()))
     return _path_table(q, _merge(parts), tm.radius, names)
@@ -902,9 +885,7 @@ def travel_time_table(
     _warn_skipped(skipped)
     values = {"travel_time": values.pop("time"), **values}
     table = _nodes(labels, depth, distance)
-    table = table.assign(**{k: v.swapaxes(1, 2).ravel() for k, v in values.items()})
-    table.attrs = {"model": tm.name, "spacing": spacing, "receiver_depth": rd}
-    return table
+    return table.assign(**{k: v.swapaxes(1, 2).ravel() for k, v in values.items()})
 
 
 def _receivers(stations: StationsLike, datum):
@@ -920,7 +901,7 @@ def _receivers(stations: StationsLike, datum):
     ]
     warn_split_positions(labels, table, "grid label")
     first = table[~pd.Series(labels).duplicated().to_numpy()]
-    top, depth, _ = _tops(first, datum)
+    top, depth = _tops(first, datum)
     rows = zip(first["latitude"], first["longitude"], top, depth, strict=True)
     return {
         label: tuple(float(v) for v in row)

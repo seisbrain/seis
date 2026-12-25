@@ -7,7 +7,7 @@
 //! hypo_fault_imaging 0.1.1 (Sandro Truttmann, GPL-3.0).
 
 use rayon::prelude::*;
-use seis_check::{Result, all_finite, between, each, positive, require, require_len, within};
+use seis_check::{Result, all_finite, each, positive, require, require_len, within};
 use seis_core::geo::{WGS84_A, WGS84_E2, local_axes, wrap360};
 use seis_core::geom::{Vec3, cross, dot, mean_axis, norm, symmetric_eigen3};
 use seis_core::neighbors::PointGrid;
@@ -21,6 +21,9 @@ pub(crate) const MIN_TRIALS: usize = 3;
 pub const MAX_TRIALS: usize = 1_000_000;
 /// The part of the samples that must give an event a plane.
 pub(crate) const MIN_FRACTION: f64 = 0.8;
+/// The percentage of the normals of the trials that the cone about their mean
+/// holds.
+pub(crate) const CONFIDENCE_LEVEL: f64 = 95.0;
 /// Most planes of samples held at a time (32 bytes each). A large catalog
 /// takes its turn in blocks of events.
 const MAX_HELD: usize = 10 << 20;
@@ -60,8 +63,6 @@ pub struct Params {
     pub min_planarity: f64,
     pub n_trials: usize,
     pub seed: u64,
-    /// The percentage of the normals that the cone about their mean holds.
-    pub confidence_level: f64,
 }
 
 impl Default for Params {
@@ -72,7 +73,6 @@ impl Default for Params {
             min_planarity: 5.0,
             n_trials: 1000,
             seed: 0,
-            confidence_level: 95.0,
         }
     }
 }
@@ -92,8 +92,7 @@ impl Params {
         let n = self.min_events;
         require("min_events", n, n >= 4, "must be at least 4")?;
         positive("min_planarity", self.min_planarity)?;
-        within("n_trials", self.n_trials, MIN_TRIALS, MAX_TRIALS)?;
-        between("confidence_level", self.confidence_level, 1.0, 100.0).map(drop)
+        within("n_trials", self.n_trials, MIN_TRIALS, MAX_TRIALS).map(drop)
     }
 }
 
@@ -105,7 +104,7 @@ pub struct EventPlanes {
     pub strike: Vec<f64>,
     pub dip: Vec<f64>,
     /// The angle (degrees) about the mean normal that holds
-    /// `confidence_level` percent of the normals of the samples.
+    /// 95 percent of the normals of the samples.
     pub normal_uncertainty: Vec<f64>,
     /// The median over the samples of the ratio that `min_planarity` limits.
     pub planarity: Vec<f64>,
@@ -384,7 +383,7 @@ fn in_blocks(
             let [strike, dip, uncertainty, planarity] = if fraction < MIN_FRACTION {
                 [f64::NAN; 4]
             } else {
-                mean_plane(&found, local, params.confidence_level)
+                mean_plane(&found, local, CONFIDENCE_LEVEL)
             };
             [strike, dip, uncertainty, planarity, fraction]
         };
@@ -494,7 +493,6 @@ pub(crate) mod tests {
         min_planarity: 5.0,
         n_trials: MIN_TRIALS,
         seed: 0,
-        confidence_level: 95.0,
     };
 
     /// Exact events on a plane give it back, anywhere on the Earth.
@@ -516,41 +514,37 @@ pub(crate) mod tests {
     }
 
     /// Events observed with errors, about faults that are known: the cone
-    /// holds the true normal about as often as it says, or more often.
+    /// holds the true normal as often as it says, or more often.
     #[test]
     fn the_cone_holds_the_true_plane() {
-        for (level, least, most) in [(50.0, 0.5, 0.7), (95.0, 0.95, 1.0)] {
-            let params = Params {
-                n_trials: 100,
-                confidence_level: level,
-                ..Params::default()
-            };
-            let (mut found, mut held) = (0, 0);
-            for fault in 0..12 {
-                let (strike, dip) = (30.0 * fault as f64, 5.0 + 7.0 * fault as f64);
-                let mut rng = Rng::new(fault);
-                let mut offsets = on_plane(250, strike, dip, 450.0);
-                for (x, sigma) in offsets
-                    .as_flattened_mut()
-                    .iter_mut()
-                    .zip([5.0, 5.0, 10.0].iter().cycle())
-                {
-                    *x += sigma * rng.normal();
-                }
-                let planes = Catalog::new(&offsets, [46.0, 7.4], 5.0).planes(150.0, &params);
-                for i in 0..250 {
-                    assert_eq!(planes.strike[i].is_nan(), planes.plane_fraction[i] < 0.8);
-                    if planes.strike[i].is_finite() {
-                        found += 1;
-                        held +=
-                            (off(&planes, i, strike, dip) <= planes.normal_uncertainty[i]) as i32;
-                    }
+        let params = Params {
+            n_trials: 100,
+            ..Params::default()
+        };
+        let (mut found, mut held) = (0, 0);
+        for fault in 0..12 {
+            let (strike, dip) = (30.0 * fault as f64, 5.0 + 7.0 * fault as f64);
+            let mut rng = Rng::new(fault);
+            let mut offsets = on_plane(250, strike, dip, 450.0);
+            for (x, sigma) in offsets
+                .as_flattened_mut()
+                .iter_mut()
+                .zip([5.0, 5.0, 10.0].iter().cycle())
+            {
+                *x += sigma * rng.normal();
+            }
+            let planes = Catalog::new(&offsets, [46.0, 7.4], 5.0).planes(150.0, &params);
+            for i in 0..250 {
+                assert_eq!(planes.strike[i].is_nan(), planes.plane_fraction[i] < 0.8);
+                if planes.strike[i].is_finite() {
+                    found += 1;
+                    held += (off(&planes, i, strike, dip) <= planes.normal_uncertainty[i]) as i32;
                 }
             }
-            let part = held as f64 / found as f64;
-            assert!(found > 2700, "{found} planes");
-            assert!((least..=most).contains(&part), "{level} %: {part}");
         }
+        let part = held as f64 / found as f64;
+        assert!(found > 2700, "{found} planes");
+        assert!(part >= 0.95, "{part}");
     }
 
     /// The angle that holds a part of the normals, which are
@@ -700,14 +694,6 @@ pub(crate) mod tests {
                 9.0,
                 Params {
                     n_trials: MIN_TRIALS - 1,
-                    ..EXACT
-                },
-            ),
-            (
-                "confidence_level",
-                9.0,
-                Params {
-                    confidence_level: 100.0,
                     ..EXACT
                 },
             ),

@@ -47,7 +47,7 @@ def test_first_arrivals_zero_copy():
 
 
 def test_shape_errors():
-    with pytest.raises(ValueError, match="same length"):
+    with pytest.raises(ValueError, match="distance has 3 elements"):
         MODEL.travel_times(np.zeros(2), np.zeros(3), np.zeros(2), ["P"])
     with pytest.raises(ValueError, match="nodes"):
         big = np.broadcast_to(0.0, 1 << 14)

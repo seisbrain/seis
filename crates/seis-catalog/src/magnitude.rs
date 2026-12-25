@@ -33,8 +33,6 @@ pub struct Params {
     pub magnitude_bin: f64,
     /// What [`Method::MaximumCurvature`] adds to the fullest bin.
     pub correction: f64,
-    /// The goodness of fit (%) that [`Method::GoodnessOfFit`] asks for.
-    pub min_goodness: f64,
     /// The range of cutoffs over which [`Method::BValueStability`]
     /// averages the b-value.
     pub stability_range: f64,
@@ -48,7 +46,6 @@ impl Default for Params {
         Self {
             magnitude_bin: 0.1,
             correction: 0.2,
-            min_goodness: 95.0,
             stability_range: 0.5,
             min_difference: None,
         }
@@ -67,7 +64,6 @@ impl Params {
             &format!("must be 0 or from {low} to {high}"),
         )?;
         nonnegative("correction", self.correction)?;
-        within("min_goodness", self.min_goodness, 0.0, 100.0)?;
         positive("stability_range", self.stability_range)?;
         if let Some(d) = self.min_difference {
             nonnegative("min_difference", d)?;
@@ -98,9 +94,6 @@ pub enum Method {
     /// distribution (Wiemer and Wyss, 2000), plus a correction. The lowest
     /// of several equally full bins.
     MaximumCurvature,
-    /// The lowest cutoff above which the Gutenberg-Richter law fits the
-    /// cumulative distribution well enough (Wiemer and Wyss, 2000).
-    GoodnessOfFit,
     /// The lowest cutoff whose b-value is within its uncertainty of the mean
     /// over the cutoffs that follow (Cao and Gao, 2002; Woessner and Wiemer,
     /// 2005).
@@ -122,9 +115,6 @@ pub struct Completeness {
     pub b_value: Vec<f64>,
     /// Its standard deviation.
     pub b_value_uncertainty: Vec<f64>,
-    /// How well the Gutenberg-Richter law fits them (%): 100 less the
-    /// summed misfit of the cumulative counts, over their sum.
-    pub goodness_of_fit: Vec<f64>,
     /// The mean b-value of the cutoffs from this one on within
     /// `stability_range`; NaN where one of them has none.
     pub mean_b_value: Vec<f64>,
@@ -355,23 +345,6 @@ pub fn b_positive(magnitudes: &[f64], params: &Params) -> Result<BPositive> {
     })
 }
 
-/// The goodness of fit (Wiemer and Wyss, 2000) of the law of rate `beta` to
-/// `n_events`, the numbers of events in each bin or above, from the first
-/// bin on: `100 (1 - sum |observed - law| / sum observed)`.
-fn goodness_of_fit(n_events: &[i64], beta: f64, bin: f64) -> f64 {
-    if beta.is_nan() {
-        return f64::NAN; // (the highest bin alone would fit perfectly)
-    }
-    let step = (-beta * bin).exp();
-    let (mut law, mut misfit, mut total) = (n_events[0] as f64, 0.0, 0.0);
-    for &n in n_events {
-        misfit += (n as f64 - law).abs();
-        total += n as f64;
-        law *= step;
-    }
-    100.0 * (1.0 - misfit / total)
-}
-
 /// The completeness magnitude by `method`, with what each method compares
 /// at every cutoff. Reads `magnitude_bin`, which must not be 0, and the
 /// setting of the method.
@@ -405,9 +378,6 @@ pub fn completeness_magnitude(
             (b_value[i], uncertainty[i]) = (b, error);
         }
     }
-    let goodness: Vec<f64> = (0..size)
-        .map(|i| goodness_of_fit(&n_events[i..], b_value[i] * LN_10, bin))
-        .collect();
     let mean_b_value: Vec<f64> = (0..size)
         .map(|i| match b_value.get(i..i + window) {
             Some(b) => b.iter().sum::<f64>() / window as f64,
@@ -420,14 +390,13 @@ pub fn completeness_magnitude(
             let fullest = counts.iter().max();
             counts.iter().position(|n| Some(n) == fullest)
         }
-        Method::GoodnessOfFit => goodness.iter().position(|&r| r >= params.min_goodness),
         Method::BValueStability => {
             (0..size).find(|&i| (mean_b_value[i] - b_value[i]).abs() <= uncertainty[i])
         }
     };
     let correction = match method {
         Method::MaximumCurvature => params.correction,
-        Method::GoodnessOfFit | Method::BValueStability => 0.0,
+        Method::BValueStability => 0.0,
     };
     Ok(Completeness {
         completeness_magnitude: chosen.map_or(f64::NAN, |i| tidy(cutoff[i] + correction)),
@@ -435,7 +404,6 @@ pub fn completeness_magnitude(
         n_events,
         b_value,
         b_value_uncertainty: uncertainty,
-        goodness_of_fit: goodness,
         mean_b_value,
     })
 }
@@ -593,7 +561,7 @@ mod tests {
             assert!((all.mean_b_value[i] - mean).abs() < 1e-12 || mean.is_nan());
             assert_eq!(all.mean_b_value[i].is_nan(), mean.is_nan());
             let Ok(fit) = b_value(&magnitudes, cutoff, &Params::default()) else {
-                assert!(all.b_value[i].is_nan() && all.goodness_of_fit[i].is_nan());
+                assert!(all.b_value[i].is_nan());
                 continue;
             };
             assert_relative_eq!(all.b_value[i], fit.b_value, max_relative = 1e-12);
@@ -602,14 +570,6 @@ mod tests {
                 fit.b_value_uncertainty,
                 max_relative = 1e-12
             );
-            let (mut misfit, mut total) = (0.0, 0.0);
-            for &m in &all.cutoff[i..] {
-                let law = fit.n_events as f64 * 10f64.powf(-fit.b_value * (m - cutoff));
-                misfit += (above(m) as f64 - law).abs();
-                total += above(m) as f64;
-            }
-            let want = 100.0 - 100.0 * misfit / total;
-            assert_relative_eq!(all.goodness_of_fit[i], want, max_relative = 1e-9);
         }
     }
 
@@ -648,16 +608,6 @@ mod tests {
         };
         let stable = found(&magnitudes, Method::BValueStability, Params::default());
         assert_eq!(stable, 1.5);
-        let strict = Params {
-            min_goodness: 98.0,
-            ..Params::default()
-        };
-        assert_eq!(found(&magnitudes, Method::GoodnessOfFit, strict), 1.5);
-        let impossible = Params {
-            min_goodness: 100.0,
-            ..Params::default()
-        };
-        assert!(found(&magnitudes, Method::GoodnessOfFit, impossible).is_nan());
 
         magnitudes.retain(|&m| m >= 1.45 || rng.uniform() < 0.25); // now 1 of 16
         let fullest = Params {
@@ -723,7 +673,6 @@ mod tests {
         );
         assert!(wrong(|p| p.magnitude_bin = f64::NAN).starts_with("magnitude_bin"));
         assert!(wrong(|p| p.correction = -0.1).starts_with("correction"));
-        assert!(wrong(|p| p.min_goodness = 101.0).starts_with("min_goodness"));
         assert!(wrong(|p| p.stability_range = 0.0).starts_with("stability_range"));
         assert!(wrong(|p| p.min_difference = Some(-0.1)).starts_with("min_difference"));
         assert!(b_value(&[1.0, 2.0], f64::NAN, &Params::default()).is_err());

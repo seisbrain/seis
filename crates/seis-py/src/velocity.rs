@@ -18,7 +18,7 @@ use seis_velocity::{Events, Layers, Output, Params, Picks, Stations};
 use crate::common::settings::{apply, dump};
 use crate::common::{Addresses, Table, columns, detach, functions, settings, slice, value_error};
 
-settings! { Params { delay_uncertainty, low_velocity_layers, n_trials, seed } }
+settings! { Params { delay_uncertainty, low_velocity_layers, n_trials } }
 
 fn params(params: Option<&Bound<'_, PyDict>>, function: &str) -> PyResult<Params> {
     let mut p = Params::default();
@@ -71,7 +71,6 @@ fn invert<'py>(
         f64(&layers, "vs")?,
         f64(&layers, "vp_uncertainty")?,
         f64(&layers, "vs_uncertainty")?,
-        f64(&layers, "top_uncertainty")?,
     ];
     let station = [
         f64(&stations, "latitude")?,
@@ -91,21 +90,13 @@ fn invert<'py>(
         t.record(&mut a);
     }
     let out = detach(py, || {
-        let [
-            depth,
-            vp,
-            vs,
-            vp_uncertainty,
-            vs_uncertainty,
-            top_uncertainty,
-        ] = &layer;
+        let [depth, vp, vs, vp_uncertainty, vs_uncertainty] = &layer;
         let layers = Layers {
             depth,
             vp,
             vs,
             vp_uncertainty,
             vs_uncertainty,
-            top_uncertainty,
         };
         let [latitude, longitude, elevation] = &station;
         let stations = Stations {

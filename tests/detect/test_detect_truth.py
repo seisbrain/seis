@@ -8,13 +8,11 @@ import detect_helpers as dh
 import numpy as np
 import pandas as pd
 import pytest
-from scipy.stats import beta
 
 import seis
 from seis import detect, examples
 from seis.core.geo import gps2dist_azimuth
 from seis.core.traveltime import first_arrival
-from seis.detect import _law
 
 pytestmark = pytest.mark.filterwarnings("ignore::seis.warnings.MissingWaveformWarning")
 
@@ -29,36 +27,28 @@ def one_event():
 
 
 @pytest.mark.parametrize(
-    ("kind", "fitted", "theory"),
-    [
-        # (of as many as were asked for)
-        ("white", (0.7, 1.3), (0.0, 0.3)),
-        ("coloured", (0.4, 1.3), (0.0, 0.3)),
-        ("traffic", (1.0, 3.0), (0.3, 5.0)),
-    ],
+    # (of as many as were asked for)
+    ("kind", "low", "high"),
+    [("white", 0.7, 1.3), ("coloured", 0.4, 1.3), ("traffic", 1.0, 3.0)],
 )
-def test_false_alarms(kind, fitted, theory):
+def test_false_alarms(kind, low, high):
     ex, records, _ = dh.swarm(n_hidden=0, n_stations=2, duration=3600.0)
     made = dh.make(ex.catalog, records, min_cc=0.3)
     rng, rate, days = np.random.default_rng(1), 50.0, 3
-    ready = [
-        detect.set_thresholds(made, noise, false_alarm_rate=rate)
-        for noise in (dh.noise_records(rng, kind, STATIONS), None)
+    noise = dh.noise_records(rng, kind, STATIONS)
+    ready = detect.set_thresholds(made, noise, false_alarm_rate=rate)
+    found = [
+        detect.scan(dh.noise_records(rng, kind, STATIONS, first=day + 1), ready)
+        for day in range(days)
     ]
-    found = [[], []]
-    for day in range(days):
-        noise = dh.noise_records(rng, kind, STATIONS, first=day + 1)
-        for one, detectors in zip(found, ready, strict=True):
-            one.append(detect.scan(noise, detectors))
-    for one, (low, high) in zip(found, (fitted, theory), strict=True):
-        rates = pd.concat(one)["false_alarm_rate"]
-        assert (rates <= rate * (1 + 1e-9)).all()
-        # The rates of the detections say the same of a higher threshold.
-        for asked in (rate, rate / 5):
-            expected = asked * days * len(STATIONS)
-            chance = 3 * np.sqrt(expected)
-            count = (rates <= asked).sum()
-            assert low * expected - chance <= count <= high * expected + chance
+    rates = pd.concat(found)["false_alarm_rate"]
+    assert (rates <= rate * (1 + 1e-9)).all()
+    # The rates of the detections say the same of a higher threshold.
+    for asked in (rate, rate / 5):
+        expected = asked * days * len(STATIONS)
+        chance = 3 * np.sqrt(expected)
+        count = (rates <= asked).sum()
+        assert low * expected - chance <= count <= high * expected + chance
 
 
 def test_false_alarms_with_a_channel_filled():
@@ -87,24 +77,6 @@ def test_false_alarms_with_a_channel_filled():
     chance = 3 * np.sqrt(expected)
     assert counts[0] > 10 * expected
     assert 0.7 * expected - chance <= counts[1] <= 1.3 * expected + chance
-
-
-def test_theory_holds_for_noise_of_the_spectrum_of_the_events():
-    """At one place of the window Harris's beta distribution, and over a record
-    Rice's rate of crossings, of which samples see most but not all."""
-    rng = np.random.default_rng(2)
-    size, d = 360, 3
-    windows = dh.noise(rng, "white", 200 * size).reshape(3, 200, size).swapaxes(0, 1)
-    windows = windows - windows.mean(axis=-1, keepdims=True)
-    basis = np.linalg.qr(windows[:d].reshape(d, -1).T)[0].T.reshape(d, 3, size)
-    law = _law.theoretical(basis, windows, dh.RATE)
-    c = dh.statistic(dh.noise(rng, "white", 4_000_000), basis)
-    for probability in (1e-2, 1e-3):
-        level = beta.isf(probability, law.a, law.b)
-        assert (c > level).mean() == pytest.approx(probability, rel=0.35)
-    level = law.level(2000.0)
-    rises = ((c[1:] >= level) & (c[:-1] < level)).sum() / (len(c) / dh.DAY)
-    assert 0.6 * 2000.0 < rises < 1.1 * 2000.0
 
 
 def stalta(record, sta=40, lta=1200):

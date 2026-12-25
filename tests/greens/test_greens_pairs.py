@@ -17,7 +17,6 @@ from seis import greens
 from seis.exceptions import GreensStoreError
 from seis.greens import hspec96
 from seis.greens._synth import basis_arrays
-from seis.warnings import RiskySettingWarning
 
 #: A three-layer crust over a half-space, with density and Q.
 MODEL = pd.DataFrame(
@@ -39,20 +38,17 @@ def seismograms(store, distance, source_depth, receiver_depth, frequency_max, ra
     band-passed to two octaves below ``frequency_max``."""
     distance = np.atleast_1d(distance)
     n = len(distance)
-    with warnings.catch_warnings():
-        # (it warns of what the band-pass takes away)
-        warnings.simplefilter("ignore", RiskySettingWarning)
-        out = basis_arrays(
-            store,
-            source_depth=np.broadcast_to(source_depth, n),
-            receiver_depth=np.broadcast_to(receiver_depth, n),
-            distance=distance,
-            azimuth=np.full(n, 30.0),
-            elements=["Mrr", "Mtt", "Mpp", "Mrt", "Mrp", "Mtp"],
-            sampling_rate=rate,
-            start=np.zeros(n),
-            npts=int(70 * rate),
-        )
+    out = basis_arrays(
+        store,
+        source_depth=np.broadcast_to(source_depth, n),
+        receiver_depth=np.broadcast_to(receiver_depth, n),
+        distance=distance,
+        azimuth=np.full(n, 30.0),
+        elements=["Mrr", "Mtt", "Mpp", "Mrt", "Mrp", "Mtp"],
+        sampling_rate=rate,
+        start=np.zeros(n),
+        npts=int(70 * rate),
+    )
     band = butter(
         4, [frequency_max / 4, frequency_max], "bandpass", fs=rate, output="sos"
     )

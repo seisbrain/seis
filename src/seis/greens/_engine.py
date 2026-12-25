@@ -7,7 +7,7 @@ model start and end.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -55,26 +55,17 @@ def axis(values, name: str) -> np.ndarray:
 
 
 def _per_distance(value, distances: np.ndarray, name: str) -> np.ndarray:
-    """``value`` (None, a scalar, a callable of distance or a table of
-    ``(from_distance, value)`` rows) at each distance (NaN for None)."""
+    """``value`` (None, a scalar or a table of ``(from_distance, value)`` rows) at
+    each distance (NaN for None)."""
     n = len(distances)
     if value is None:
         return np.full(n, np.nan)
-    if callable(value):
-        out = np.asarray(value(distances.copy()), dtype=np.float64)
-        if out.shape == ():
-            out = np.full(n, float(out))
-        if out.shape != (n,):
-            raise ValueError(f"{name}: the function must give one value per distance")
-    elif np.ndim(value) == 0:
+    if np.ndim(value) == 0:
         out = np.full(n, float(value))
     else:
         table = np.asarray(value, dtype=np.float64)
         if table.ndim != 2 or table.shape[1] != 2 or not len(table):
-            raise ValueError(
-                f"{name}: give a number, a function of distance or (from_distance, "
-                "value) rows"
-            )
+            raise ValueError(f"{name}: give a number or (from_distance, value) rows")
         if np.any(np.diff(table[:, 0]) <= 0):
             raise ValueError(f"{name}: the table's distances must increase strictly")
         if distances.min() < table[0, 0]:
@@ -89,15 +80,14 @@ def _per_distance(value, distances: np.ndarray, name: str) -> np.ndarray:
 
 def rate_groups(
     distances: ArrayLike,
-    sampling_rate: float | Callable | Sequence | None,
-    duration: float | Callable | Sequence | None = None,
+    sampling_rate: float | Sequence | None,
+    duration: float | Sequence | None = None,
 ) -> list[tuple[np.ndarray, float, float | None]]:
     """
     Runs of consecutive distances (m) of one sampling rate (Hz) and duration
     (s; None: left to the engine), a block each: the indices of its distances,
-    the rate and the duration. Both are a number, a function of an array of
-    distances, or ``(from_distance, value)`` rows, each value from its distance
-    to the next row's.
+    the rate and the duration. Both are a number or ``(from_distance, value)``
+    rows, each value from its distance to the next row's.
     """
     d = np.asarray(distances, dtype=np.float64)
     if d.ndim != 1 or not len(d):

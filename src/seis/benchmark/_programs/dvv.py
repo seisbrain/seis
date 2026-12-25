@@ -1,7 +1,7 @@
 """Velocity changes (dv/v): the four methods of `seis.dvv` against
 SeisDvv.jl (Julia, through ``seis.test.reference.dvv``) on the same synthetic
 codas (200 s at 20 Hz, measured from 20 to 180 s, with the parameters
-`PARAMS`, which ``crates/seis-dvv/benches/bench_vs_seisdvv.py`` uses too).
+`PARAMS`).
 
 SeisDvv.jl runs on one Julia thread (its loop over current traces is
 serial). Each repetition is one job of a single Julia process; every job

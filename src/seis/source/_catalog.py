@@ -277,9 +277,3 @@ def station_magnitude_events(rows: pd.DataFrame) -> pd.DataFrame:
         ],
         **{c: rows[c].to_numpy() for c in columns},
     )
-
-
-def without_preferred_magnitude(tables: T.EventTables, event_ids) -> np.ndarray:
-    """Whether each of ``event_ids`` has no preferred magnitude yet."""
-    ev = tables.events.set_index("event_id")["preferred_magnitude_id"]
-    return (ev.reindex(pd.Index(event_ids)).fillna("") == "").to_numpy()

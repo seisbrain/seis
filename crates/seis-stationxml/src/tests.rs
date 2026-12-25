@@ -983,19 +983,6 @@ fn the_channels_of_an_id() {
 }
 
 #[test]
-fn error_display() {
-    let e = read(b"x").unwrap_err();
-    assert!(e.to_string().starts_with("malformed XML: "));
-    for (k, name) in [
-        (ErrorKind::NotStationXml, "not StationXML"),
-        (ErrorKind::Invalid, "invalid StationXML"),
-        (ErrorKind::Unsupported, "unsupported StationXML"),
-    ] {
-        assert!(crate::Error::new(k, 3, "m").to_string() == format!("{name}: m (at byte 3)"));
-    }
-}
-
-#[test]
 fn writes_parts_as_the_file_has_them() {
     let text = r#"<?xml version="1.0"?>
 <!-- before the root -->

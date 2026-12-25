@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import itertools
 import pickle
+import re
 import warnings
 from pathlib import Path
 
@@ -330,6 +331,7 @@ def test_an_inventory_file_is_read_first(tmp_path):
     assert_like_obspy(ours(st, seis.read_inventory(path)), expected)
 
 
+@pytest.mark.filterwarnings("ignore:.*sensitivities differ")
 def test_the_first_listed_epoch_counts():
     """Of several that hold the start of the record, with a warning."""
     st = stream_of([seismometer(1500.0)])
@@ -337,9 +339,7 @@ def test_the_first_listed_epoch_counts():
     for given in (invs, invs[::-1]):
         for inv in (given, given[0] + given[1]):
             with pytest.warns(ResponseWarning, match="more than one matching"):
-                spool = seis.Spool.from_obspy(st).remove_response(
-                    inv, hide_sensitivity_mismatch_warning=True
-                )
+                spool = seis.Spool.from_obspy(st).remove_response(inv)
             assert_like_obspy(spool, theirs(st, given[0]))
 
 
@@ -419,13 +419,14 @@ def test_several_matches_use_the_first():
     inv = inventory_of(st, rs, extra=[("S0", second, T0 + 100, None)])
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        given.remove_response(inv, hide_sensitivity_mismatch_warning=True)
+        warnings.filterwarnings("ignore", ".*sensitivities differ", ResponseWarning)
+        given.remove_response(inv)
 
 
 class TestChangesDuringTheRecord:
     """The response at the start of a record is used to its end."""
 
-    CHANGE = "begins before the record ends"
+    CHANGE = r".*change\(s\) of response during a record"
 
     def given(self, *later):
         """Two channels, and an inventory with other epochs of the first
@@ -444,15 +445,26 @@ class TestChangesDuringTheRecord:
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             getattr(spool, method)([inv, another])
-        (one,) = (w for w in caught if self.CHANGE in str(w.message))
+        (one,) = (w for w in caught if re.match(self.CHANGE, str(w.message)))
         named = (f"XX.S{k}..HHZ at {str(T0 + 2 + k)[:19]}" for k in range(2))
-        assert str(one.message).endswith(f"time=...)): {', '.join(named)}.")
+        assert str(one.message).startswith("2 change(s)")
+        assert str(one.message).endswith(f"time=...)): {', '.join(named)}")
         assert one.filename == __file__ and one.category is ResponseWarning
         # Before the change there is nothing to say.
         early = spool.select(time=(None, str(T0 + 2)))
         with warnings.catch_warnings():
             warnings.filterwarnings("error", self.CHANGE)
             getattr(early, method)(inv)
+
+    @pytest.mark.parametrize("method", METHODS)
+    def test_records_of_one_channel(self, method):
+        """Each change is counted, and named with its time."""
+        st, inv = self.given(seismometer(3000.0), seismometer(4000.0))
+        patch, cut = seis.Patch.from_obspy(st[0]), str(T0 + 3)
+        records = [patch.select(time=t) for t in ((None, cut), (cut, None))]
+        named = ", ".join(f"XX.S0..HHZ at {str(T0 + t)[:19]}" for t in (2, 4))
+        with pytest.warns(ResponseWarning, match=rf"^2 change\(s\) .*: {named}$"):
+            getattr(seis.Spool(records), method)(inv)
 
     @pytest.mark.parametrize("method", METHODS)
     def test_at_the_change_of_two_inventories(self, method):
@@ -465,7 +477,7 @@ class TestChangesDuringTheRecord:
         want = getattr(late, method)(new)[0].data
         for given in ([old, new], [new, old]):
             with warnings.catch_warnings():
-                warnings.filterwarnings("error", "Found more than one")
+                warnings.filterwarnings("error", ".*more than one matching")
                 out = getattr(late, method)(given)
             np.testing.assert_array_equal(out[0].data, want)
         with pytest.raises(ValueError, match="no response in the inventory"):
@@ -726,7 +738,7 @@ def test_parameter_forms():
     for kw in (
         {"output": "disp", "pre_filt": [0.01, 0.02, 30, 40]},
         {"water_level": 10, "taper": False, "taper_fraction": 7},
-        {"start_stage": 1, "end_stage": 2.0, "hide_sensitivity_mismatch_warning": True},
+        {"start_stage": 1, "end_stage": 2.0},
         {"zero_mean": False, "taper_fraction": 1},
     ):
         same_as_obspy(st, inv, **kw)
@@ -747,18 +759,12 @@ def test_warnings_are_aggregated():
     assert {x.filename for x in found} == {__file__}
     texts = sorted(str(x.message) for x in found)
     assert len(texts) == 2, texts
-    assert "extrapolated" in texts[0] and texts[0].endswith("XX.S2..HHZ.")
-    assert "differ by more than 5 percent: XX.S0..HHZ, XX.S1..HHZ." in texts[1]
-    with warnings.catch_warnings(record=True) as w:
-        warnings.simplefilter("always")
-        spool.remove_response(inv, hide_sensitivity_mismatch_warning=True)
-    assert not any("percent" in str(x.message) for x in w)
-    many = stream_of([mismatched] * 13)
-    with pytest.warns(
-        ResponseWarning, match=r"XX\.S8\.\.HHZ, XX\.S9\.\.HHZ and 3 more\.$"
-    ):
+    assert "extrapolated" in texts[0] and texts[0].endswith("XX.S2..HHZ")
+    assert texts[1].endswith("more than 5 percent: XX.S0..HHZ, XX.S1..HHZ")
+    many = stream_of([mismatched] * 23)
+    with pytest.warns(ResponseWarning, match=r"^23 .* XX\.S19\.\.HHZ and 3 more$"):
         seis.Spool.from_obspy(many).remove_response(
-            inventory_of(many, [mismatched] * 13)
+            inventory_of(many, [mismatched] * 23)
         )
     poly = polynomial(2, (0.5, 2.0))
     poly.input_units = "V"

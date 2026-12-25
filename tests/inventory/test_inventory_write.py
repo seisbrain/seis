@@ -9,13 +9,13 @@ from __future__ import annotations
 
 import io
 import pickle
-import random
 import warnings
 
 import numpy as np
 import obspy
 import pandas as pd
 import pytest
+from inventory_helpers import polynomial, response
 from lxml import etree
 from obspy.io.stationxml.core import validate_stationxml
 from seis._seis import stationxml as _sx
@@ -122,32 +122,6 @@ def test_keeps_what_obspy_has_no_place_for():
     assert infoset(etree.fromstring(ours)) == infoset(etree.fromstring(data))
 
 
-def _shuffle(element, rng) -> None:
-    """Put the children of ``element``, at every depth, in a random order
-    (those of one name stay in order)."""
-    key = {name: rng.random() for name in {e.tag for e in element}}
-    for child in element:
-        _shuffle(child, rng)
-    element[:] = sorted(element, key=lambda e: key[e.tag])
-
-
-@pytest.mark.parametrize("version", ["1.0", "1.1", "1.2"])
-def test_orders_elements_as_the_schema(version):
-    """Files with their elements in any order are written in the schema's."""
-    checked = 0
-    for param in FILES:
-        data = param.values[0].read_bytes()
-        root = etree.fromstring(data)
-        if root.get("schemaVersion") != version or not _valid(data):
-            continue
-        _shuffle(root, random.Random(checked))
-        ours = written(read(etree.tostring(root), seis.read_inventory))
-        assert _valid(ours)
-        _assert_same(read(ours), read(data))
-        checked += 1
-    assert checked >= 2
-
-
 def _channel(code: str) -> str:
     return (
         f'<Channel code="{code}" locationCode="00"><!-- kept -->'
@@ -185,10 +159,14 @@ def test_files(tmp_path):
 
 
 def test_inventories_of_obspys(tmp_path):
-    """Written by ObsPy."""
+    """Written by ObsPy, which leaves out the gain of a polynomial stage, as the
+    schema asks."""
     inv = read(TWO)
+    inv[0][0][0].response = response([polynomial()])
     sio.write_stations(inv, tmp_path / "a.xml")
-    assert (tmp_path / "a.xml").read_bytes() == _by_obspy(inv)
+    data = (tmp_path / "a.xml").read_bytes()
+    assert data == _by_obspy(inv) and b"<Polynomial" in data
+    assert _valid(data)
 
 
 def _table() -> pd.DataFrame:
@@ -257,13 +235,6 @@ def test_tables_of_padded_codes_and_unused_rows():
         ValueError, match=r"stations: the latitude of XX\.A: must be finite, got NaN"
     ):
         sio.write_stations(table[::-1], buf, file_format="stationxml")
-
-
-def test_tables_in_obspys_other_formats(tmp_path):
-    table = _table().query("channel != ''")
-    sio.write_stations(table, tmp_path / "s.txt", file_format="STATIONTXT")
-    lines = (tmp_path / "s.txt").read_text().splitlines()[1:]
-    assert sorted(line.split("|")[1] for line in lines) == ["A", "A", "A", "C"]
 
 
 def test_dropped_channels_are_warned_of_at_the_call():

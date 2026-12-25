@@ -58,14 +58,15 @@ def data(n: int = 3, length: int = 2000, dtype: str = "float64", step=7) -> list
     return [x.astype(dtype) for x in made]
 
 
-def remove(xs, cols=None, index=None, delta=None, **kw) -> list:
+def remove(xs, cols=None, index=None, delta=None, names=None, **kw) -> list:
     """The arrays without their responses, those of ``cols`` in turn."""
     cols = columns() if cols is None else cols
     if index is None:
         n = len(cols["response_offsets"]) - 1
         index = np.arange(len(xs), dtype=np.int64) % max(n, 1)
     delta = np.full(len(xs), 0.005) if delta is None else delta
-    removal = rs.Removal([len(x) for x in xs], [cols], index, delta, **kw)
+    names = [f"S{i}.HHZ" for i in range(len(xs))] if names is None else names
+    removal = rs.Removal([len(x) for x in xs], [cols], index, delta, names, **kw)
     return removal.process(0, xs)
 
 
@@ -99,22 +100,22 @@ def test_samples_reach_rust_without_copies(dtype, monkeypatch):
         assert moved(a) and a.dtype == np.float64
 
 
-def test_spectra_read_the_frequencies_in_place():
+def test_a_spectrum_reads_the_frequencies_in_place():
     f = np.linspace(0.0, 50.0, 2001)
-    out = rs.response_spectra(columns(), f, _debug_input_addresses=True)
+    out = rs.response_spectrum(columns(1), f, "X", _debug_input_addresses=True)
     assert out["_input_addresses"] == [address(f)]
     for key in (
-        "spectra",
+        "spectrum",
         "sensitivity_mismatch",
         "list_extrapolated",
         "polynomial_offset",
     ):
         assert moved(out[key])
-    assert out["spectra"].shape == (2, len(f))
+    assert out["spectrum"].shape == f.shape
     # A strided view is read as it is (copied once inside, same result).
     strided = np.repeat(f, 2)[::2]
     np.testing.assert_array_equal(
-        rs.response_spectra(columns(), strided)["spectra"], out["spectra"]
+        rs.response_spectrum(columns(1), strided, "X")["spectrum"], out["spectrum"]
     )
 
 
@@ -178,7 +179,7 @@ BAD_COLUMNS = [
 @pytest.mark.parametrize("cols, match", BAD_COLUMNS)
 def test_bad_columns(cols, match):
     for call in (
-        lambda: rs.response_spectra(cols, np.ones(3)),
+        lambda: rs.response_spectrum(cols, np.ones(3), "X"),
         lambda: remove(data(2), cols),
     ):
         with pytest.raises(ValueError, match=match):
@@ -219,9 +220,10 @@ def test_bad_traces():
     for kw, match in (
         ({"index": one}, "response_index has 1 values"),
         ({"delta": np.ones(3)}, "delta has 3 values"),
+        ({"names": ["S0.HHZ"]}, "names has 1 values, expected 2"),
         ({"index": np.array([0, 5], np.int64)}, "out of range"),
         ({"index": np.array([0, -1], np.int64)}, "out of range"),
-        ({"delta": np.array([0.01, 0.0])}, "sample interval"),
+        ({"delta": np.array([0.01, 0.0])}, r"^S1\.HHZ: .*sample interval"),
         ({"delta": np.array([0.01, np.nan])}, "sample interval"),
         ({"arrays": [xs[0], np.zeros(0)]}, "no samples"),
         ({"arrays": [xs[0], np.zeros(3, np.uint8)]}, "dtype"),
@@ -230,11 +232,6 @@ def test_bad_traces():
     ):
         with pytest.raises((ValueError, TypeError), match=match):
             call(**kw)
-    with pytest.raises(ValueError, match=r"^S1\.HHZ: .*sample interval"):
-        call(delta=np.array([0.01, -1.0]), names=["S0.HHZ", "S1.HHZ"])
-    # (A view of one value: nothing is allocated before the check.)
-    with pytest.raises(ValueError, match="exceed"):
-        rs.response_spectra(columns(3), np.broadcast_to(1.0, 2**29))
 
 
 def test_several_sets_of_responses():
@@ -245,11 +242,11 @@ def test_several_sets_of_responses():
     cols = response_columns([*sets[0], *sets[1]])
     parts = list(map(response_columns, sets))
     index, delta = np.array([0, 1, 2], np.int64), np.full(3, 0.005)
-    xs = data(3)
+    xs, names = data(3), ["a", "b", "c"]
     npts = [len(x) for x in xs]
     for kw in ({}, {"output": "DEF"}, {"end_stage": 1, "pre_filt": [1.0, 2, 30, 40]}):
-        one = rs.Removal(npts, [cols], index, delta, **kw)
-        kept = rs.Removal(npts, parts, index, delta, **kw)
+        one = rs.Removal(npts, [cols], index, delta, names, **kw)
+        kept = rs.Removal(npts, parts, index, delta, names, **kw)
         assert kept.report.keys() == one.report.keys()
         for name, values in kept.report.items():
             np.testing.assert_array_equal(values, one.report[name])
@@ -264,27 +261,24 @@ def test_several_sets_of_responses():
     for lengths, wrong, kw in (
         (npts, (index[:1], delta), {}),
         (npts, (index + 1, delta), {}),
-        (npts, (index, np.zeros(3)), {"names": ["a", "b", "c"]}),
+        (npts, (index, np.zeros(3)), {}),
         ([5, 0, 5], (index, delta), {}),
         (npts, (index, delta), {"start_stage": 2}),
         (npts, (index, delta), {"taper_fraction": 2.0}),
     ):
         with pytest.raises(ValueError) as one:
-            rs.Removal(lengths, [cols], *wrong, **kw)
+            rs.Removal(lengths, [cols], *wrong, names, **kw)
         with pytest.raises(ValueError) as found:
-            rs.Removal(lengths, parts, *wrong, **kw)
+            rs.Removal(lengths, parts, *wrong, names, **kw)
         assert str(found.value) == str(one.value)
 
 
-def test_errors_name_the_response():
-    cols = response_columns([seismometer(), response([pz(1)], 1.0)])
-    with pytest.raises(ValueError, match=r"^second: no stages"):
-        rs.response_spectra(cols, np.ones(2), start_stage=2, names=["first", "second"])
-    with pytest.raises(ValueError, match=r"^response 1: no stages"):
-        rs.response_spectra(cols, np.ones(2), start_stage=2)
-    # (Fewer names than responses: the position.)
-    with pytest.raises(ValueError, match=r"^response 1: no stages"):
-        rs.response_spectra(cols, np.ones(2), start_stage=2, names=["first"])
+def test_errors_of_a_spectrum():
+    with pytest.raises(ValueError, match=r"^XX\.S0\.\.HHZ: no stages"):
+        rs.response_spectrum(columns(1), np.ones(2), "XX.S0..HHZ", start_stage=9)
+    for n in (0, 2):
+        with pytest.raises(ValueError, match=f"^response has {n} values, expected 1"):
+            rs.response_spectrum(columns(n), np.ones(2), "X")
 
 
 # --------------------------------------------------------------------------
@@ -381,7 +375,9 @@ FLOAT_COLUMNS = (
 
 
 def fuzz_case(d: Draws, outcomes: Counter):
-    responses = [fuzz_response(d) for _ in range(d.integer(0, 3))]
+    entry = d.choice(["spectrum", "remove"])
+    n = 1 if entry == "spectrum" else d.integer(0, 3)
+    responses = [fuzz_response(d) for _ in range(n)]
     try:
         cols = response_columns(responses)
     except ValueError:
@@ -399,8 +395,7 @@ def fuzz_case(d: Draws, outcomes: Counter):
         "start_stage": d.rare(None, d.choice([1, 2, -3])),
         "end_stage": d.rare(None, d.choice([1, 3])),
     }
-    entry = d.choice(["spectra", "remove"])
-    if entry == "spectra":
+    if entry == "spectrum":
         f = np.array(
             [d.choice([d.float(), 1.0, 10.0]) for _ in range(d.integer(0, 30))]
         )
@@ -408,7 +403,7 @@ def fuzz_case(d: Draws, outcomes: Counter):
             f = np.fft.rfftfreq(2 * d.integer(1, 1500), d.choice([0.01, 0.005, 1.0]))
 
         def call():
-            return rs.response_spectra(cols, f, output=output, **stages)
+            return rs.response_spectrum(cols, f, "X", output=output, **stages)
     else:
         n = d.integer(0, 4)
         xs = []
@@ -467,7 +462,7 @@ def test_fuzz_inputs_reach_the_success_path():
     assert calls + outcomes["compile"] == 600
     assert outcomes["ok"] >= 0.3 * calls
     assert outcomes["error"] >= 0.05 * calls
-    assert outcomes["spectra"] >= 150 and outcomes["remove"] >= 150
+    assert outcomes["spectrum"] >= 150 and outcomes["remove"] >= 150
 
 
 # --------------------------------------------------------------------------
@@ -485,13 +480,15 @@ import seis._seis.response as rs
 responses = [seismometer(1500.0 + i, fir_taps=64 + 50 * (i % 3)) for i in range(12)]
 responses.append(response([response_list(1), gain(2)], None))
 cols = response_columns(responses)
-out = [rs.response_spectra(cols, np.linspace(0.0, 100.0, 15001))["spectra"]]
+f = np.linspace(0.0, 100.0, 70001)
+out = [rs.response_spectrum(response_columns(responses[:1]), f, "X")["spectrum"]]
 rng = np.random.default_rng(1)
 xs = [rng.standard_normal(500 + 997 * (i % 7)) for i in range(60)]
 index = np.arange(60, dtype=np.int64) % len(responses)
 delta = np.where(np.arange(60) % 2, 0.005, 0.01)
 def remove(xs, *args, **options):
-    removal = rs.Removal([len(x) for x in xs], [cols], *args, **options)
+    names = [str(i) for i in range(len(xs))]
+    removal = rs.Removal([len(x) for x in xs], [cols], *args, names, **options)
     out.extend(removal.process(0, xs))
 remove(xs, index, delta, pre_filt=[0.1, 0.2, 20.0, 40.0])
 long = [rng.standard_normal(2_000_000) for _ in range(3)]
@@ -515,8 +512,8 @@ def test_runs_on_the_seis_pool():
         "from inventory_helpers import response_columns, seismometer, stream_like\n"
         "import seis\n"
         "import seis._seis.response as rs\n"
-        "cols = response_columns([seismometer()] * 8)\n"
-        "rs.response_spectra(cols, np.linspace(0.0, 100.0, 50001))\n"
+        "cols = response_columns([seismometer()])\n"
+        "rs.response_spectrum(cols, np.linspace(0.0, 100.0, 70001), 'X')\n"
         "st, inv = stream_like(40)\n"
         "seis.spool(st).remove_response(inv)\n",
         threads=3,

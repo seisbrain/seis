@@ -245,8 +245,7 @@ def read_quakeml(path=None, *, text=None):
     format does not allow (a latitude of ``35,1``, an event type of ``quarry``)
     are read as missing, and one `seis.warnings.AdjustedWarning` names them. A
     time with a space and a time zone (``2020-01-01 12:00:00-05:00``), which
-    ObsPy drops or reads wrongly, is the time it says. Events are read in
-    parallel for large files.
+    ObsPy drops or reads wrongly, is the time it says.
 
     Parameters
     ----------

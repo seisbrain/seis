@@ -1,12 +1,9 @@
-"""The seis._seis.stationxml bindings: zero copy, validation, dates,
-fuzzing with malformed documents and thread-count determinism."""
+"""The seis._seis.stationxml bindings: zero copy, validation, dates and
+fuzzing with malformed documents."""
 
 from __future__ import annotations
 
 import io
-import os
-import pickle
-import sys
 import warnings
 
 import numpy as np
@@ -17,7 +14,6 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import example as with_example
 from hypothesis import strategies as st
 from obspy import UTCDateTime
-from shared import run_with_threads
 from stationxml_helpers import (
     RESPONSE,
     assert_same_channels,
@@ -29,9 +25,7 @@ from stationxml_helpers import (
 )
 
 import seis
-from seis.core.times import text_ns
 from seis.io._stationxml import parse_document
-from seis.test import assert_runs_on_seis_pool
 
 
 def address(b: bytes) -> int:
@@ -41,12 +35,6 @@ def address(b: bytes) -> int:
 def moved(a: np.ndarray) -> bool:
     """Owned by a Rust allocation moved into numpy (not copied)."""
     return a.flags.owndata is False and a.base is not None
-
-
-def parsed(data: bytes, **kwargs):
-    doc = sx.parse(data, **kwargs)
-    doc.resolve_times([text_ns(t) for t in doc.time_texts()])
-    return doc
 
 
 def utc_ns(text: str) -> int | None:
@@ -73,7 +61,7 @@ def test_the_input_is_read_in_place():
 
 
 def test_columns_and_results_are_moved_out_of_rust():
-    doc = parsed(example())
+    doc = parse_document(example())
     cols = doc.columns()
     numeric = [
         v
@@ -96,7 +84,7 @@ def test_channel_indices_are_read_with_their_strides():
         channel("HH" + c, inner=RESPONSE.replace("10000", str(v)))
         for c, v in zip("ZNE", (1, 2, 3), strict=True)
     )
-    doc = parsed(document(network("XX", station("AAA", channels))))
+    doc = parse_document(document(network("XX", station("AAA", channels))))
     idx = np.array([1, 0, 2], dtype=np.int64)[::-1]
     assert not idx.flags.c_contiguous
     assert doc.response_columns(idx)["sensitivity"].tolist() == [3.0, 1.0, 2.0]
@@ -115,7 +103,7 @@ def test_channel_indices_are_read_with_their_strides():
 )
 def test_bad_arguments(call, match):
     with pytest.raises(ValueError, match=match):
-        call(parsed(example()))
+        call(parse_document(example()))
 
 
 def test_lookups_need_resolved_dates():
@@ -201,11 +189,11 @@ def broken_documents(draw):
 def test_fuzz_parse(data):
     # A ValueError or a document, never a crash.
     try:
-        doc = parsed(data)
+        doc = parse_document(data)
     except ValueError:
         return
     doc.columns()
-    again = parsed(doc.write())
+    again = parse_document(doc.write())
     assert again.write() == doc.write()
 
 
@@ -241,75 +229,9 @@ def test_fuzz_reaches_the_success_path():
         piece = PIECES[int(rng.integers(0, len(PIECES)))]
         data = (base[:i] + piece + base[i + int(rng.integers(0, 3)) :]).encode()
         try:
-            parsed(data)
+            parse_document(data)
             read += 1
         except ValueError:
             failed += 1
     # (Measured: 25 read, 375 refused.)
     assert read >= 15 and failed > 300, (read, failed)
-
-
-# --------------------------------------------------------------------------
-# threads
-# --------------------------------------------------------------------------
-
-
-def big_document(stations: int = 400) -> bytes:
-    chans = "".join(channel(f"HH{c}", "00") for c in "ZNE")
-    return document(
-        network("XX", "".join(station(f"S{i:03d}", chans) for i in range(stations)))
-        + network("YY", "".join(station(f"T{i:03d}", chans) for i in range(stations)))
-    )
-
-
-def summary(doc) -> bytes:
-    cols = doc.columns()
-    parts = [
-        (k, c, v.tolist() if hasattr(v, "tolist") else v)
-        for k, part in cols.items()
-        for c, v in part.items()
-    ]
-    found = doc.lookup([f"XX.S{i:03d}.00.HHZ" for i in range(0, 400, 7)])
-    resp = doc.response_columns(np.arange(0, 30, dtype=np.int64))
-    found = {k: v.tolist() for k, v in found.items()}
-    resp = {k: (v.tolist() if hasattr(v, "tolist") else v) for k, v in resp.items()}
-    return pickle.dumps((parts, found, resp, doc.write()))
-
-
-def test_parallel_reading_gives_the_same_document():
-    data = big_document()
-    assert summary(parsed(data, parallel=True)) == summary(parsed(data, parallel=False))
-    # Errors: the first in document order either way.
-    bad = data.replace(b"<Latitude>1</Latitude>", b"<Latitude>99</Latitude>", 3)
-    bad = bad.replace(b'code="HHN"', b'code="HHN" x="1" x="2"', 1)
-    errors = []
-    for parallel in (True, False):
-        with pytest.raises(ValueError) as e:
-            sx.parse(bad, parallel=parallel)
-        errors.append(str(e.value))
-    assert errors[0] == errors[1]
-
-
-SCRIPT = """
-import pickle, sys
-from test_inventory_stationxml_bindings import big_document, parsed, summary
-pickle.dump(summary(parsed(big_document(), parallel=True)), sys.stdout.buffer)
-"""
-
-
-def test_thread_count_does_not_change_the_document():
-    here = os.path.dirname(os.path.abspath(__file__))
-    one, _ = run_with_threads(SCRIPT, path=[os.path.dirname(here), here])
-    assert len(one) > 1000
-
-
-@pytest.mark.skipif(sys.platform != "linux", reason="thread census needs Linux")
-def test_runs_on_the_seis_pool():
-    here = os.path.dirname(os.path.abspath(__file__))
-    assert_runs_on_seis_pool(
-        f"import sys\nsys.path[:0] = [{os.path.dirname(here)!r}, {here!r}]\n"
-        "from test_inventory_stationxml_bindings import big_document\n"
-        "import seis._seis.stationxml as sx\n"
-        "sx.parse(big_document(), parallel=True)\n",
-        threads=3,
-    )

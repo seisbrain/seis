@@ -30,9 +30,6 @@ use seis_quakeml::store::{
 
 use crate::common;
 
-/// Documents at least this large are read in parallel.
-const PARALLEL_BYTES: usize = 1 << 22;
-
 fn error(e: &seis_quakeml::Error) -> PyErr {
     PyValueError::new_err(e.to_string())
 }
@@ -261,22 +258,11 @@ fn to_py<'py>(py: Python<'py>, store: &Store) -> PyResult<Bound<'py, PyDict>> {
 }
 
 /// Read the QuakeML document `data` into a store (see the module
-/// documentation). Events are read in parallel on seis's pool for large
-/// documents (`parallel` None) or as told; the result is the same.
+/// documentation), its events in parallel on seis's pool.
 #[pyfunction]
-#[pyo3(signature = (data, parallel=None))]
-fn read<'py>(
-    py: Python<'py>,
-    data: Bound<'py, PyBytes>,
-    parallel: Option<bool>,
-) -> PyResult<Bound<'py, PyDict>> {
+fn read<'py>(py: Python<'py>, data: Bound<'py, PyBytes>) -> PyResult<Bound<'py, PyDict>> {
     let bytes = data.as_bytes();
-    let parallel = match parallel {
-        Some(p) => p,
-        None => bytes.len() >= PARALLEL_BYTES && common::pool_threads(py)? > 1,
-    };
-    let store = common::detach_if(py, parallel, || seis_quakeml::read(bytes, parallel))?
-        .map_err(|e| error(&e))?;
+    let store = common::detach(py, || seis_quakeml::read(bytes, true))?.map_err(|e| error(&e))?;
     to_py(py, &store)
 }
 

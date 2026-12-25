@@ -33,7 +33,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# NetCDF 4 (HDF5) files and zarr stores in seis.io; NetCDF 3 needs nothing more.
+# NetCDF 4 (HDF5) files and zarr stores in seis.io.
 io = [
   "h5netcdf>=1.8",
   "h5py>=3.15",

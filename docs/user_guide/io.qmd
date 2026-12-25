@@ -61,7 +61,7 @@ sio.formats()[["name", "reads", "writes", "extensions"]]
 | Format | Kinds | Note |
 |---|---|---|
 | `csv`, `parquet` | stations, events, differential times, 1D velocity models | [events or picks](#read-events) are only read, CSV by its extension or by name; a velocity model without `vs`: give `vp_vs_ratio` |
-| `netcdf`, `zarr` | 1D and 3D velocity models, grids | read whole; NetCDF 4 and zarr need [`seis[io]`](#install-the-optional-formats) |
+| `netcdf`, `zarr` | 1D and 3D velocity models, grids | read whole; they need [`seis[io]`](#install-the-optional-formats) |
 | `nonlinloc.grid` | grids | `<root>.hdr` and `<root>.buf`, memory-mapped |
 | `stationxml` | stations | FDSN StationXML |
 | `quakeml` | events | QuakeML 1.2, read and written in Rust as ObsPy reads and writes it. Values the format does not allow (a latitude of `35,1`) are read as missing, and one `AdjustedWarning` names them |
@@ -76,7 +76,7 @@ sio.formats()[["name", "reads", "writes", "extensions"]]
 | `hash.stations`, `hash.stations_5char` | stations | read only |
 | `hash.velocity` | 1D velocity models | read only, with `vp_vs_ratio`; [gradients](#gradients) |
 
-ObsPy's other event and inventory formats work by name (`sio.read_events(path, "NORDIC")`, `sio.read_stations(path, "STATIONTXT")`). Names are case-insensitive, with aliases such as `nc` for `netcdf`.
+ObsPy's other event and inventory formats are read by name (`sio.read_events(path, "NORDIC")`, `sio.read_stations(path, "STATIONTXT")`). ObsPy writes them: `seis.core.to_catalog(catalog).write(path, "NORDIC")`, and `write(path, "STATIONTXT")` of an ObsPy inventory (`seis.Inventory.to_obspy()` gives one). Names are case-insensitive, with aliases such as `nc` for `netcdf`.
 
 ## Write a file
 
@@ -255,10 +255,10 @@ Ids that already are decimal integers keep their numbers; the others get the nex
 
 ## Install the optional formats
 
-NetCDF 4 (HDF5) files and zarr stores need h5netcdf, h5py and zarr:
+NetCDF files and zarr stores need h5netcdf, h5py and zarr:
 
 ```bash
 pip install 'seis[io]'
 ```
 
-Without them, reading such a file raises an `ImportError` that names the extra.
+Without them, reading or writing such a file raises an `ImportError` that names the extra. Old NetCDF 3 files are read without them.

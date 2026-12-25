@@ -199,17 +199,6 @@ pub struct ClassDef {
     pub skip_empty: bool,
 }
 
-impl ClassDef {
-    /// The number of columns of the class's table.
-    #[must_use]
-    pub fn n_columns(&self) -> usize {
-        self.fields
-            .iter()
-            .map(|f| 1 + usize::from(matches!(f.kind, Kind::Value(_))))
-            .sum()
-    }
-}
-
 /// An enumeration of QuakeML (ObsPy's ``obspy.core.event.header``).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Enumeration {
@@ -1030,7 +1019,6 @@ mod tests {
             Some("Flinn-Engdahl region")
         );
         assert_eq!(PickPolarity.lookup("bad"), None);
-        assert_eq!(Cls::Origin.def().n_columns(), 25);
     }
 
     #[test]

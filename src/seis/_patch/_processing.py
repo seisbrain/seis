@@ -897,8 +897,7 @@ class Processing(ABC):
             The fraction of the patch tapered, both ends together.
         **stages
             ``start_stage`` and ``end_stage`` (int), the first and the last
-            stage of the response to remove, and
-            ``hide_sensitivity_mismatch_warning`` (bool).
+            stage of the response to remove.
 
         Returns
         -------

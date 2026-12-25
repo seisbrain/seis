@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from shared import assert_same_grids, layers_dataset, make_synthetic
+from shared import assert_same_grids, grids_dataset, layers_dataset, make_synthetic
 
 import seis.associate.octo as octo
 import seis.associate.real as real
@@ -22,7 +22,7 @@ import seis.locate.hypodd as hdd
 import seis.locate.hypoinverse as hypo
 import seis.locate.nonlinloc as nll
 import seis.source.hash as hash
-from seis import Spool
+from seis import Spool, taup
 from seis.associate.octo.models import TravelTimeTable
 from seis.core import to_tables, velocity
 from seis.core._relative import catalog_differential_times
@@ -41,23 +41,44 @@ def dataset():
 
 @pytest.fixture(scope="module")
 def files(tmp_path_factory) -> dict[str, Path]:
-    """The dataset's model as a CSV table and an old NetCDF file, and a 3D model."""
+    """The dataset's model as a CSV table and as an old NetCDF file."""
     folder = tmp_path_factory.mktemp("models")
     model = dataset().model
     out = {"csv": folder / "model.csv", "nc": folder / "model.nc"}
     sio.write_velocity_model(model, out["csv"])
     layers_dataset(model).to_netcdf(out["nc"], engine="scipy")
-    out["3d"] = folder / "model3d.nc"
-    sio.write_velocity_model(_model_3d(model), out["3d"])
     return out
 
 
-def _model_3d(model: pd.DataFrame) -> Spool:
+def _model_3d() -> Spool:
+    """The dataset's model on a grid."""
     x = np.arange(-80000.0, 81000.0, 4000.0)
     depth = np.arange(-2000.0, 41000.0, 4000.0)
     return velocity.layered_to_grid(
-        model, x, x, depth, "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
+        dataset().model, x, x, depth, "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
     )
+
+
+def test_the_file_of_a_3d_model_is_refused(tmp_path):
+    """Every program that takes layers only says so."""
+    ds = dataset()
+    tables = to_tables(ds.catalog)
+    picks = tables.picks.drop(columns="event_id")
+    dts = catalog_differential_times(ds.catalog).assign(cc=1.0)
+    path = tmp_path / "m.nc"
+    grids_dataset(_model_3d()).to_netcdf(path, engine="scipy")
+    for program, call, first, needs in (
+        ("HASH", hash.focal_mechanisms, tables, {}),
+        ("Hypoinverse", hypo.locate, tables, {}),
+        ("HypoDD", hdd.relocate, tables, {"differential_times": dts}),
+        ("GrowClust", grow.relocate, tables, {"differential_times": dts}),
+        ("TauP", taup.travel_times, tables, {}),
+        ("Octo", octo.associate, picks, {}),
+        ("REAL", real.associate, picks, {"search_radius": 4e4}),
+    ):
+        match = f"^{program} supports 1D velocity models only; "
+        with pytest.raises(ValueError, match=match):
+            call(first, ds.inventory, path, **needs)
 
 
 def same_tables(a, b) -> None:
@@ -100,8 +121,6 @@ def test_hash(files):
             else:
                 same_tables(got, want)
     assert len(want.focal_mechanisms)
-    with pytest.raises(ValueError, match="HASH supports 1D velocity models only"):
-        hash.focal_mechanisms(tables, ds.inventory, files["3d"])
 
 
 # -------------------------------------------------------------- Hypoinverse
@@ -140,8 +159,6 @@ def test_hypoinverse(files, tmp_path):
     with pytest.raises(TypeError, match=r"s_velocity_model: got .* a table"):
         crust = hpf.read_crh(text=CRH)
         hypo.locate(tables, ds.inventory, crust, s_velocity_model=tmp_path / "s.crh")
-    with pytest.raises(ValueError, match="Hypoinverse supports 1D velocity models"):
-        hypo.locate(tables, ds.inventory, files["3d"])
 
 
 def test_hypoinverse_crh_path_is_the_crust_model(tmp_path):
@@ -181,16 +198,17 @@ def test_nonlinloc(files, tmp_path):
         assert_same_grids(grids, again)
 
 
-def test_nonlinloc_model_grids(files, tmp_path):
+def test_nonlinloc_model_grids(tmp_path):
     """A 3D model from NetCDF or from NonLinLoc model grids."""
-    ds = dataset()
-    model = sio.read_velocity_model(files["3d"])
+    model = _model_3d()
+    grids_dataset(model).to_netcdf(tmp_path / "m.nc", engine="scipy")
     for wave, grid in zip("PS", model, strict=True):
         sio.write_grid(grid, tmp_path / f"m.{wave}.mod", "nonlinloc.grid")
-    stations = ds.inventory.select(station="S00*")
-    for path in (files["3d"], tmp_path / "m"):
-        got = nll.travel_time_grids(stations, path)
-        want = nll.travel_time_grids(stations, model)
+    grids = sio.read_velocity_model(tmp_path / "m", "nonlinloc.model")
+    stations = dataset().inventory.select(station="S00*")
+    want = nll.travel_time_grids(stations, model)
+    for source in (tmp_path / "m.nc", grids):
+        got = nll.travel_time_grids(stations, source)
         assert len(got)
         assert_same_grids(got, want)
 
@@ -207,8 +225,6 @@ def test_hypodd(files):
         kw = dict(differential_times=dt, max_station_distance=200000.0)
         want = hdd.relocate(tables, ds.inventory, ds.model, **kw)
         same_tables(hdd.relocate(tables, ds.inventory, files["csv"], **kw), want)
-    with pytest.raises(ValueError, match="HypoDD supports 1D velocity models only"):
-        hdd.relocate(tables, ds.inventory, files["3d"], **kw)
 
 
 # ---------------------------------------------------------------- GrowClust
@@ -241,8 +257,6 @@ def test_associators(files, tmp_path, name):
         got = program.associate(picks, ds.inventory, files["csv"], **needs)
     same_tables(got, want)
     assert len(want.events)
-    with pytest.raises(ValueError, match="supports 1D velocity models only"):
-        program.associate(picks, ds.inventory, files["3d"], **needs)
     # a PyOcto table is no velocity model file
     ones = np.ones(9)
     table = TravelTimeTable.from_velocities(6000 * ones, 3500 * ones, 1000.0, 10, 10)

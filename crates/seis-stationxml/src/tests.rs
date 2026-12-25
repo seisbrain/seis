@@ -54,16 +54,12 @@ fn pz(inner: &str) -> String {
 const NORM: &str = "<NormalizationFactor>2</NormalizationFactor><NormalizationFrequency>1</NormalizationFrequency>";
 
 fn ok(xml: &str) -> Document {
-    let (_, doc) = read(xml.as_bytes(), false).unwrap_or_else(|e| panic!("{e}: {xml}"));
-    let (_, par) = read(xml.as_bytes(), true).expect("parallel");
-    assert_eq!(format!("{doc:?}"), format!("{par:?}"));
+    let (_, doc) = read(xml.as_bytes()).unwrap_or_else(|e| panic!("{e}: {xml}"));
     doc
 }
 
 fn kind(xml: &str) -> ErrorKind {
-    let e = read(xml.as_bytes(), false).expect_err(xml);
-    assert_eq!(read(xml.as_bytes(), true).expect_err(xml), e);
-    e.kind
+    read(xml.as_bytes()).expect_err(xml).kind
 }
 
 fn stage(xml: &str) -> crate::model::Stage {
@@ -164,7 +160,7 @@ fn stations_declare_their_own_namespaces() {
         sta("", "")
     ));
     assert_eq!(ok(&other).stations.len(), 1);
-    // An empty station (skipped whole when read in parallel).
+    // An empty station.
     assert_eq!(kind(&net(r#"<Station code="S"/>"#)), ErrorKind::Invalid);
     // Line ends in character data are normalized.
     let crlf = doc(&format!(r#"<Network code="N">{}</Network>"#, sta("", ""))
@@ -403,7 +399,7 @@ fn unsupported_left_to_obspy() {
         assert_eq!(kind(&xml), ErrorKind::Unsupported, "{xml}");
     }
     assert_eq!(
-        read(&[0xff, 0xfe, b'<', 0], false).unwrap_err().kind,
+        read(&[0xff, 0xfe, b'<', 0]).unwrap_err().kind,
         ErrorKind::Unsupported
     );
 }
@@ -492,9 +488,7 @@ fn malformed_and_not_stationxml() {
         ErrorKind::Malformed
     );
     assert_eq!(
-        read(&[b'<', 0xc3, 0x28, b'/', b'>'], false)
-            .unwrap_err()
-            .kind,
+        read(&[b'<', 0xc3, 0x28, b'/', b'>']).unwrap_err().kind,
         ErrorKind::Malformed
     );
     for xml in [
@@ -519,12 +513,12 @@ fn encodings() {
         .chars()
         .map(|c| u8::try_from(c).expect("latin-1"))
         .collect();
-    let (text, d) = read(&latin, false).expect("latin-1");
+    let (text, d) = read(&latin).expect("latin-1");
     assert!(matches!(text, std::borrow::Cow::Owned(_)) && text.contains("café"));
     assert_eq!(d.networks.len(), 1);
     let ascii = doc("").replace("UTF-8", "latin1");
     assert!(matches!(
-        read(ascii.as_bytes(), false).unwrap().0,
+        read(ascii.as_bytes()).unwrap().0,
         std::borrow::Cow::Borrowed(_)
     ));
     ok(&doc("").replace("UTF-8", "us-ascii"));
@@ -544,15 +538,12 @@ fn encodings() {
         ErrorKind::Unsupported
     );
     let bom = [&[0xef, 0xbb, 0xbf][..], doc("").as_bytes()].concat();
-    let (text, _) = read(&bom, false).expect("bom");
+    let (text, _) = read(&bom).expect("bom");
     assert!(text.starts_with("<?xml"));
     // (quick-xml would skip a second one, and lxml refuses it.)
     for rest in [doc(""), "<a/>".to_owned()] {
         let two = [&[0xef, 0xbb, 0xbf, 0xef, 0xbb, 0xbf][..], rest.as_bytes()].concat();
-        assert_eq!(
-            read(&two, false).expect_err("two").kind,
-            ErrorKind::Malformed
-        );
+        assert_eq!(read(&two).expect_err("two").kind, ErrorKind::Malformed);
     }
 }
 
@@ -992,30 +983,6 @@ fn the_channels_of_an_id() {
 }
 
 #[test]
-fn error_display() {
-    let e = read(b"x", false).unwrap_err();
-    assert!(e.to_string().starts_with("malformed XML: "));
-    for (k, name) in [
-        (ErrorKind::NotStationXml, "not StationXML"),
-        (ErrorKind::Invalid, "invalid StationXML"),
-        (ErrorKind::Unsupported, "unsupported StationXML"),
-    ] {
-        assert!(crate::Error::new(k, 3, "m").to_string() == format!("{name}: m (at byte 3)"));
-    }
-}
-
-#[test]
-fn parallel_errors_are_the_first_in_order() {
-    // Two stations with errors: the first one's, with any thread count.
-    let bad = |c: &str| format!(r#"<Station code="{c}"><Site/></Station>"#);
-    let xml = net(&(bad("A") + &bad("B")));
-    let seq = read(xml.as_bytes(), false).unwrap_err();
-    let par = read(xml.as_bytes(), true).unwrap_err();
-    assert_eq!(seq, par);
-    assert!(seq.position < xml.find("code=\"B\"").unwrap());
-}
-
-#[test]
 fn writes_parts_as_the_file_has_them() {
     let text = r#"<?xml version="1.0"?>
 <!-- before the root -->
@@ -1046,7 +1013,7 @@ fn writes_parts_as_the_file_has_them() {
 </s:FDSNStationXML>
 <?after the root?>
 "#;
-    let (_, d) = read(text.as_bytes(), false).expect("valid");
+    let (_, d) = read(text.as_bytes()).expect("valid");
     // HHN has no complete coordinates: it is not read, nor written.
     let lines: Vec<&str> = text.lines().collect();
     // (Lines counted from 0, the last one not dropped.)
@@ -1078,65 +1045,14 @@ fn writes_parts_as_the_file_has_them() {
     let text = text
         .replace("<s:Channel code=\"HHZ\"", "]]<s:Channel code=\"HHZ\"")
         .replacen("</s:Channel>", "</s:Channel>>", 1);
-    let (text, d) = read(text.as_bytes(), false).expect("valid");
+    let (text, d) = read(text.as_bytes()).expect("valid");
     let kept = Kept {
         networks: &[0],
         stations: &[0],
         channels: &[1],
     };
     let written = write(&text, &d, Some(kept));
-    assert_eq!(
-        read(written.as_bytes(), false)
-            .expect("valid")
-            .1
-            .channels
-            .len(),
-        1
-    );
-}
-
-#[test]
-fn puts_elements_in_the_order_of_the_schema() {
-    let text = r#"<?xml-stylesheet href="a.xsl"?>
-<FDSNStationXML xmlns="http://www.fdsn.org/xml/station/1" schemaVersion="1.2">
- <Created>2020-01-01T00:00:00</Created>
- <!-- whose -->
- <Source>s</Source>
- <Network code="N">
-  <Station code="S">
-   <Longitude>2</Longitude><Latitude>1</Latitude>
-   <New>of a later schema</New>
-   <Elevation>3</Elevation>
-   <Site><Country>c</Country><Name>n</Name></Site>
-   <e xmlns="urn:x"><b/><a/></e>
-   <Comment><Value>one</Value></Comment>
-   <Comment><Author><Email>a@b.c</Email><Name>w</Name></Author><Value>two</Value></Comment>
-  </Station>
-  <Description/>
- </Network>
-</FDSNStationXML>"#;
-    let want = r#"<?xml version='1.0' encoding='UTF-8'?>
-<?xml-stylesheet href="a.xsl"?>
-<FDSNStationXML xmlns="http://www.fdsn.org/xml/station/1" schemaVersion="1.2">
- <!-- whose -->
- <Source>s</Source>
- <Created>2020-01-01T00:00:00</Created>
- <Network code="N">
-  <Description/>
-  <Station code="S">
-   <Comment><Value>one</Value></Comment>
-   <Comment><Value>two</Value><Author><Name>w</Name><Email>a@b.c</Email></Author></Comment>
-   <e xmlns="urn:x"><b/><a/></e><Latitude>1</Latitude>
-   <New>of a later schema</New>
-   <Longitude>2</Longitude>
-   <Elevation>3</Elevation>
-   <Site><Name>n</Name><Country>c</Country></Site>
-  </Station>
- </Network>
-</FDSNStationXML>
-"#;
-    let (text, d) = read(text.as_bytes(), false).expect("valid");
-    assert_eq!(write(&text, &d, None), want);
+    assert_eq!(read(written.as_bytes()).expect("valid").1.channels.len(), 1);
 }
 
 #[test]
@@ -1284,8 +1200,6 @@ fn coordinates_out_of_range_are_not_written() {
 
 #[test]
 fn nesting_is_limited_as_lxml_limits_it() {
-    // Elements inside each other that the writer follows to put them in
-    // order: without a limit, deep ones would use up the stack.
     let doc = |n: usize| {
         let comments = "<Comment>".repeat(n) + &"</Comment>".repeat(n);
         format!(
@@ -1297,13 +1211,11 @@ fn nesting_is_limited_as_lxml_limits_it() {
         )
     };
     // (The root, network and station are the first three of 256.)
-    for parallel in [false, true] {
-        let text = doc(253);
-        let (_, read_back) = read(text.as_bytes(), parallel).expect("not too deep");
-        assert!(write(&text, &read_back, None).ends_with(&text[..]));
-        for n in [254, 25_000] {
-            let e = read(doc(n).as_bytes(), parallel).expect_err("too deep");
-            assert_eq!(e.kind, ErrorKind::Malformed);
-        }
+    let text = doc(253);
+    let (_, read_back) = read(text.as_bytes()).expect("not too deep");
+    assert!(write(&text, &read_back, None).ends_with(&text[..]));
+    for n in [254, 25_000] {
+        let e = read(doc(n).as_bytes()).expect_err("too deep");
+        assert_eq!(e.kind, ErrorKind::Malformed);
     }
 }

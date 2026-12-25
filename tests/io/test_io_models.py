@@ -14,7 +14,7 @@ import pandas as pd
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from io_helpers import model_1d, model_3d
+from io_helpers import model_1d, model_3d, needs_hdf5
 from seis._seis import hypoinverse as _hyp
 from shared import assert_same_grids, assert_same_layers, layers_dataset, written
 
@@ -425,6 +425,7 @@ def _sniff(path: Path) -> bool:
     return _models._sniff_model(_source(path, None), "velocity_model")
 
 
+@needs_hdf5
 def test_labels_count_where_the_stated_spacing_is_another(tmp_path):
     """A file of every second node of a grid, whose attr still states the
     spacing of all of them."""
@@ -558,6 +559,7 @@ def test_a_path_is_read_and_checked(tmp_path):
         sio.as_velocity_model(tmp_path / "missing.csv", program="X")
 
 
+@needs_hdf5
 def test_3d_models(tmp_path):
     """A 3D model is read and its file closed; a 1D-only program refuses it."""
     model = model_3d()

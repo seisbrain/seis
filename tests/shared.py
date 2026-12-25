@@ -837,3 +837,9 @@ def layers_dataset(model: pd.DataFrame) -> xr.Dataset:
     """A 1D velocity model as seis once held it, a Dataset: no program takes
     it, but files of it are read."""
     return model.set_index("depth").to_xarray().assign_attrs(model.attrs)
+
+
+def grids_dataset(model: Spool) -> xr.Dataset:
+    """A 3D velocity model as xarray holds it, which writes the NetCDF 3 files
+    that seis only reads."""
+    return xr.Dataset({grid.attrs["quantity"]: grid.to_xarray() for grid in model})

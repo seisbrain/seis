@@ -274,11 +274,11 @@ class Response(_Immutable):
             raise ValueError("frequencies: must be one-dimensional")
         doc, rows = self._inventory._contents.doc, self._inventory._kept[2]
         stages = {"start_stage": start_stage, "end_stage": end_stage}
-        res = _rs.response_spectra(
+        res = _rs.response_spectrum(
             doc.response_columns(rows, **stages),
             freqs,
+            self.seed_id,
             output=output,
-            names=[self.seed_id],
             **stages,
         )
         if output.upper() != "DEF" and not res["ground_motion"][0]:
@@ -286,8 +286,8 @@ class Response(_Immutable):
                 f"{self.seed_id}: no response to {output}: the first stage used does "
                 "not take ground motion; use output='DEF' for its own input units"
             )
-        _diagnostics.warn_diagnostics(res, [self.seed_id], False, stacklevel=2)
-        return res["spectra"][0]
+        _diagnostics.warn_diagnostics(res, [self.seed_id])
+        return res["spectrum"]
 
 
 class Inventory(_Immutable):
@@ -689,7 +689,7 @@ class Inventory(_Immutable):
         if len(rows) > 1:
             if time is None:
                 raise ValueError(f"{seed_id}: {len(rows)} responses; give a time")
-            _diagnostics.warn("several", [seed_id], stacklevel=2)
+            _diagnostics.warn("several", [seed_id])
         return Response._of(Inventory._of(self._contents, self._above(rows[:1])))
 
     def _responses(

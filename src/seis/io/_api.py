@@ -389,7 +389,7 @@ def detect_format(path=None, kind: str | None = None, *, text=None) -> str:
 
 def write_stations(stations, path, file_format=None) -> None:
     """
-    Write stations as a table, StationXML or an ObsPy inventory format.
+    Write stations as a table or StationXML.
 
     StationXML of a table has its networks, stations and channels with their
     coordinates and epochs, and what its columns ``azimuth`` and ``dip``
@@ -404,9 +404,10 @@ def write_stations(stations, path, file_format=None) -> None:
         A path, written atomically (compressed by a ``.gz``, ``.bz2``,
         ``.xz`` or ``.zst`` suffix for text formats), or a binary file object.
     file_format : str, optional
-        ``csv``, ``parquet`` (both the channel table), ``stationxml`` or one of
-        ObsPy's inventory formats (``"STATIONTXT"``). By default the extension
-        of ``path`` says it.
+        ``csv``, ``parquet`` (both the channel table) or ``stationxml``. By
+        default the extension of ``path`` says it. ObsPy writes other formats:
+        ``write(path, "STATIONTXT")`` of an ObsPy inventory
+        (`seis.Inventory.to_obspy()` gives one).
 
     Raises
     ------
@@ -423,7 +424,7 @@ def write_stations(stations, path, file_format=None) -> None:
 
 def write_events(catalog, path, file_format=None) -> None:
     """
-    Write events as QuakeML or an ObsPy event format.
+    Write events as QuakeML.
 
     Parameters
     ----------
@@ -433,8 +434,8 @@ def write_events(catalog, path, file_format=None) -> None:
         A path, written atomically (compressed by a ``.gz``, ``.bz2``,
         ``.xz`` or ``.zst`` suffix), or a binary file object.
     file_format : str, optional
-        ``quakeml`` or one of ObsPy's event formats (``"NORDIC"``). By default
-        the extension of ``path`` says it.
+        ``quakeml``. By default the extension of ``path`` says it. ObsPy writes
+        other formats: ``seis.core.to_catalog(catalog).write(path, "NORDIC")``.
 
     Raises
     ------

@@ -22,9 +22,6 @@ use seis_stationxml::{read, write, write_new as new_document};
 
 use crate::common::{self, Columns, value_error};
 
-/// Documents at least this large are read in parallel.
-const PARALLEL_BYTES: usize = 1 << 22;
-
 /// The decoded text of a document.
 enum Text {
     /// The input bytes from this offset (UTF-8 without a byte order mark).
@@ -252,7 +249,7 @@ impl Document {
 
     /// The StationXML file of the networks, stations and channels with
     /// these (ascending) indices, or of all of them: the document's own
-    /// text, with elements out of the schema's order put into it.
+    /// text.
     #[pyo3(signature = (networks=None, stations=None, channels=None))]
     fn write<'py>(
         &self,
@@ -523,19 +520,12 @@ fn columns<'py>(py: Python<'py>, responses: &[CompiledResponse]) -> PyResult<Bou
 }
 
 /// Read the StationXML document ``data`` (``ValueError`` names what the
-/// reader does not read, or does not read as ObsPy would). Documents of
-/// 4 MiB or more are read in parallel when seis's pool has more than one
-/// thread (``parallel`` forces either), with the same result.
+/// reader does not read, or does not read as ObsPy would).
 #[pyfunction]
-#[pyo3(signature = (data, parallel=None))]
-fn parse(py: Python<'_>, data: Bound<'_, PyBytes>, parallel: Option<bool>) -> PyResult<Document> {
+fn parse(py: Python<'_>, data: Bound<'_, PyBytes>) -> PyResult<Document> {
     let bytes = data.as_bytes();
-    let parallel = match parallel {
-        Some(p) => p,
-        None => bytes.len() >= PARALLEL_BYTES && common::pool_threads(py)? > 1,
-    };
-    let (text, model, codes) = common::detach_if_with(py, parallel, |u| {
-        read(bytes, parallel).map(|(text, model)| {
+    let (text, model, codes) = common::detach_serial(py, |u| {
+        read(bytes).map(|(text, model)| {
             let text = match text {
                 std::borrow::Cow::Borrowed(s) => {
                     Text::Input(s.as_ptr() as usize - bytes.as_ptr() as usize)
@@ -545,7 +535,7 @@ fn parse(py: Python<'_>, data: Bound<'_, PyBytes>, parallel: Option<bool>) -> Py
             let codes = Codes::new(u, &model);
             (text, model, codes)
         })
-    })?
+    })
     .map_err(value_error)?;
     Ok(Document {
         data: data.unbind(),

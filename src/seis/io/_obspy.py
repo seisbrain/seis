@@ -1,23 +1,20 @@
 """
 ObsPy's event and inventory formats other than QuakeML and StationXML,
-read and written through ObsPy.
+read through ObsPy.
 """
 
 from __future__ import annotations
 
 import contextlib
 import importlib.util
-import io
 import os
 import re
 import tempfile
 from collections.abc import Generator
 
 from seis._seis import common as _common
-from seis.core.tables import to_catalog
-from seis.io import _stationxml
 from seis.io._format import Format
-from seis.io._source import Source, write_bytes
+from seis.io._source import Source
 
 _COMMENT = re.compile(r"<!--.*?(-->|$)", re.S)
 _ELEMENT = re.compile(r"<(?![?!])(?:[\w.\-]+:)?([\w.\-]+)")
@@ -62,48 +59,18 @@ def read(src: Source, kind: str, format: str | None = None):
         raise ValueError(f"{src.name}: not readable as {what}: {e}") from e
 
 
-def _written(obj, target, format: str):
-    """``obj.write(target, ...)``, or None if the writer cannot write to a
-    target of this kind (ObsPy's writers disagree on file objects)."""
-    try:
-        obj.write(target, format=format)
-    except (TypeError, AttributeError):
-        return None
-    return target
-
-
-def obspy_bytes(obj, format: str, what: str) -> bytes:
-    """
-    The file ObsPy's ``obj.write`` writes in ``format``, written to memory:
-    a binary buffer, or a text one for writers that write text (whose
-    ``\n`` endings stay as they are, where a text file on Windows would get
-    ``\r\n``), or, for writers that take only a file name, a file in a new
-    temporary directory (with the line endings the writer writes).
-    ``ValueError`` for a format that writes several files.
-    """
-    try:
-        buf = _written(obj, io.BytesIO(), format)
-        if buf is not None:
-            return buf.getvalue()
-        text = _written(obj, io.StringIO(), format)
-        if text is not None:
-            return text.getvalue().encode("utf-8")
-        with tempfile.TemporaryDirectory(prefix="seis-io-") as tmp:
-            obj.write(os.path.join(tmp, "out"), format=format)
-            files = os.listdir(tmp)  # (a writer may add an extension)
-            if len(files) != 1:
-                raise ValueError(f"it writes {len(files)} files, not one")
-            with open(os.path.join(tmp, files[0]), "rb") as f:
-                return f.read()
-    except Exception as e:  # (ObsPy's writers raise many kinds)
-        raise ValueError(f"cannot write the {what} as {format}: {e}") from e
-
-
 #: What the error for a file or format seis does not read adds where ObsPy
 #: is missing.
-MISSING = (
-    " (ObsPy, which is not installed, reads and writes more: pip install 'seis[obspy]')"
-)
+MISSING = " (ObsPy, which is not installed, reads more: pip install 'seis[obspy]')"
+
+#: How ObsPy writes the formats that seis does not.
+WRITERS = {
+    "events": 'seis.core.to_catalog(catalog).write(path, "NORDIC")',
+    "stations": (
+        'write(path, "STATIONTXT") of an ObsPy inventory '
+        "(seis.Inventory.to_obspy() gives one)"
+    ),
+}
 
 
 def installed() -> bool:
@@ -124,37 +91,23 @@ def _plugins(group: str) -> set[str]:
     return set(ENTRY_POINTS[group])
 
 
-#: ObsPy's plugin groups by kind and mode.
-_GROUPS = {
-    ("events", "read"): "event",
-    ("events", "write"): "event_write",
-    ("stations", "read"): "inventory",
-    ("stations", "write"): "inventory_write",
-}
+#: ObsPy's plugin groups that read each kind.
+_GROUPS = {"events": "event", "stations": "inventory"}
 
 
-def fallback(name: str, kind: str, mode: str) -> Format | None:
+def fallback(name: str, kind: str) -> Format | None:
     """
-    A format record for ObsPy's format ``name`` (case-insensitive) of
-    ``kind`` (``mode`` "read" or "write"), or None if ObsPy has none or is
-    not installed.
+    A format record that reads ``kind`` in ObsPy's format ``name``
+    (case-insensitive), or None if ObsPy has none or is not installed.
     """
-    group = _GROUPS.get((kind, mode))
-    if group is None or not installed() or name.upper() not in _plugins(group):
-        return None
     upper = name.upper()
-
-    def write(data, dest, kind) -> None:
-        if kind == "stations":
-            _stationxml._write_inventory(data, dest, upper)
-        else:
-            write_bytes(dest, obspy_bytes(to_catalog(data), upper, "events"))
-
+    group = _GROUPS.get(kind)
+    if group is None or not installed() or upper not in _plugins(group):
+        return None
     return Format(
         name=f"obspy:{upper}",
         description=f"ObsPy's {upper} format",
         reads=(kind,),
-        writes=(kind,),
+        writes=(),
         read=lambda src, kind: read(src, kind, upper),
-        write=write,
     )

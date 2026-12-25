@@ -55,6 +55,7 @@ class TestMaterial:
             ({"vp": 6.0}, "vp: must be in m/s, got at most 6 (km/s?)"),
             ({"vs": -1}, "vs: must be at least 0 (a fluid) and below vp, got -1.0"),
             ({"vs": 5000}, "vs: must be at least 0 (a fluid) and below vp, got 5000"),
+            ({"vs": 1.75}, "vs: must be in m/s, got at most 1.75 (km/s?)"),
             (
                 {"vs": np.nan},
                 "vs: must be at least 0 (a fluid) and below vp, got nan",
@@ -72,7 +73,7 @@ class TestMaterial:
 
     def test_one_number_for_all_and_none_that_is_missing(self, make):
         make(**ROCK)
-        make(vp=50.0)  # (the slowest that is no km/s)
+        make(vp=50, vs=10, density=50)  # (the least that is not in km/s or g/cm³)
         make(vp=5000, vs=0, qs=np.inf)  # a fluid
         with pytest.raises(ValueError, match=r"vp: must be one number.*shape"):
             make(vp=[5000.0, 6000.0, 7000.0])

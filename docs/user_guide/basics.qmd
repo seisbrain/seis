@@ -213,7 +213,7 @@ What the programs share:
 | Import | Module |
 |---|---|
 | `from seis import core, examples, locate, test` | shared tables and models, example data, differential times, the self-test |
-| `from seis.core import grid, proj, select, tables, velocity, ...` | `seis.core` modules by their own names |
+| `from seis.core import earth, grid, proj, select, tables, ...` | `seis.core` modules by their own names |
 | `from seis import citations` | what to cite |
 | `import seis.warnings as sw`, `import seis.exceptions as se` | the warnings and exceptions of seis |
 

@@ -65,8 +65,9 @@ MATERIAL: dict[str, tuple[str | None, str, Callable]] = {
     "qp": (None, *_QUALITY),
     "qs": (None, *_QUALITY),
 }
-#: The units of papers: values that are all below 50 are in them.
-_PAPERS = {"vp": "km/s", "density": "g/cm³"}
+#: The units of papers: values that are all below these limits are in them (or ``vs``
+#: is a ratio).
+_PAPERS = {"vp": ("km/s", 50), "vs": ("km/s", 10), "density": ("g/cm³", 50)}
 
 
 def _material(given: dict, shape: tuple[int, ...], of: str) -> dict[str, np.ndarray]:
@@ -88,9 +89,10 @@ def _material(given: dict, shape: tuple[int, ...], of: str) -> dict[str, np.ndar
             )
         x = numbers[name] = np.broadcast_to(x, shape)
         each(name, x, good(x, numbers["vp"]), f"must be {rule}")
-        if name in _PAPERS and (most := x.max()) < 50:
+        theirs, limit = _PAPERS.get(name, ("", 0))
+        if 0 < (most := x.max()) < limit:
             raise ValueError(
-                f"{name}: must be in {unit}, got at most {most:g} ({_PAPERS[name]}?)"
+                f"{name}: must be in {unit}, got at most {most:g} ({theirs}?)"
             )
     return numbers
 

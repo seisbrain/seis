@@ -150,7 +150,7 @@ fn qseis(l: &Layers, zr: f64, r: f64, window: f64, t0: f64, suppression: f64) ->
         &[r],
         &all,
         Sampling { dt, n },
-        Some(starts.view()),
+        starts.view(),
         &Params {
             supp_factor: suppression,
             max_frequency: Some(max_frequency),

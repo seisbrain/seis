@@ -31,9 +31,8 @@
 //! * `invert`: the search, the trials and the variances of the times.
 //!
 //! Inputs and outputs are in m and m/s, and the work in km and km/s. The
-//! trials run in parallel on the current rayon pool, those that are drawn each
-//! with a random stream of its own, so results do not depend on the number of
-//! threads.
+//! trials run in parallel on the current rayon pool, and results do not depend
+//! on the number of threads.
 
 mod bounded;
 mod event;
@@ -69,9 +68,6 @@ pub struct Layers<'a> {
     /// One standard deviation of each (m/s); 0 holds it.
     pub vp_uncertainty: &'a [f64],
     pub vs_uncertainty: &'a [f64],
-    /// One standard deviation of the tops (m) but the first, by which the
-    /// trials move them; the model keeps those given.
-    pub top_uncertainty: &'a [f64],
 }
 
 /// The receivers (degrees, and m above sea level).
@@ -110,10 +106,8 @@ pub struct Params {
     pub delay_uncertainty: f64,
     /// Whether a layer may be slower than the one above it.
     pub low_velocity_layers: bool,
-    /// How many slower and faster start models to try besides the one given,
-    /// and how many to draw with this seed if tops may be wrong.
+    /// How many slower and faster start models to try besides the one given.
     pub n_trials: usize,
-    pub seed: u64,
 }
 
 impl Default for Params {
@@ -122,7 +116,6 @@ impl Default for Params {
             delay_uncertainty: 0.3,
             low_velocity_layers: false,
             n_trials: 20,
-            seed: 0,
         }
     }
 }
@@ -259,7 +252,6 @@ pub fn invert(
             .collect(),
         own,
         top: km(layers.depth),
-        top_error: km(layers.top_uncertainty),
         scale: errors.iter().zip(&velocities).map(|(e, v)| e / v).collect(),
         start,
         delay_error: params.delay_uncertainty,
@@ -267,7 +259,7 @@ pub fn invert(
         delays,
         bounds,
     };
-    let (end, trials) = problem.run(&mut setting, params.n_trials, params.seed);
+    let (end, trials) = problem.run(&mut setting, params.n_trials);
     let off_the_map = |l: &event::Located| !frame.maps([l.at[1], l.at[2], l.at[3]]);
     if end.state.located.iter().any(off_the_map) {
         let rule = "must stay near the stations: are the coordinates of every station right?";
@@ -308,11 +300,6 @@ fn check(
     if !layers.depth.is_sorted_by(|a, b| a < b) {
         return Err(CheckError::value("depth", "must increase"));
     }
-    rows.column("top_uncertainty", layers.top_uncertainty.len())?;
-    let rule = "must be from 0 to 1e6 m";
-    each("top_uncertainty", layers.top_uncertainty, rule, |e| {
-        (0.0..=1e6).contains(e)
-    })?;
     for (name, v, error) in [
         ("vp", layers.vp, layers.vp_uncertainty),
         ("vs", layers.vs, layers.vs_uncertainty),

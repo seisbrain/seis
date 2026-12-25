@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
-from greens_helpers import MEDIUM, check, seismograms_arrays, small_store
+from greens_helpers import MEDIUM, small_store
 
 import seis
 import seis.io as sio
@@ -35,37 +35,6 @@ def _block(**kw):
 
 def _store(*blocks, **kw):
     return greens.Store(list(blocks), engine="test", **kw)
-
-
-def block_3d(station="XX.A.", coords=None, **attrs):
-    shape = (3, 2, 2, 2, 3, 5)
-    return seis.Patch(
-        np.zeros(shape, dtype=np.float32),
-        coords={
-            "receiver_component": ["E", "N", "Z"],
-            "source_component": ["Fx", "Fz"],
-            "source_z": [-2000.0, -1000.0],
-            "source_y": [0.0, 500.0],
-            "source_x": [0.0, 500.0, 1000.0],
-            "time": np.arange(5) * 0.1,
-            "t0": (("source_z", "source_y", "source_x"), np.zeros((2, 2, 3))),
-            "static": (_module.DIMS_3D[:-1], np.zeros(shape[:-1], dtype=np.float32)),
-        }
-        | (coords or {}),
-        dims=_module.DIMS_3D,
-        attrs={
-            "geometry": "3d",
-            "lead": 0.0,
-            "frequency_max": 2.0,
-            "quantity": "displacement",
-            "source": "step",
-            "station": station,
-            "receiver_x": 0.0,
-            "receiver_y": 0.0,
-            "receiver_z": 0.0,
-            **attrs,
-        },
-    )
 
 
 def changed(block, data=None, dims=None, drop=(), attrs=None, **coords):
@@ -142,33 +111,6 @@ def test_block_structure_problems():
     assert s[0].dtype == np.float32
 
 
-def test_3d_blocks_are_validated():
-    s = _store(block_3d(), block_3d("XX.B."), projection="utm:11N")
-    check(s)
-    assert list(s.index["station"]) == ["XX.A.", "XX.B."]
-    assert s.index["source_x_step"].iloc[0] == 500.0
-    assert np.isnan(s.index["distance_min"].iloc[0])
-    with pytest.raises(ValueError, match="station"):
-        _store(block_3d(""))
-    with pytest.raises(ValueError, match="receiver_x"):
-        _store(block_3d(receiver_x=float("nan")))
-    bad = block_3d(coords={"receiver_component": ["E", "N", "X"]})
-    with pytest.raises(ValueError, match="receiver_component"):
-        _store(bad)
-    bad = block_3d(coords={"source_component": ["Fx", "Mzx"]})
-    with pytest.raises(ValueError, match="source_component"):
-        _store(bad)
-    with pytest.raises(ValueError, match="3D stores are not implemented"):
-        seismograms_arrays(
-            s,
-            source_depth=0.0,
-            receiver_depth=0.0,
-            distance=0.0,
-            azimuth=0.0,
-            moment_tensor=[1.0] * 6,
-        )
-
-
 def test_store_is_immutable():
     s = small_store()
     with pytest.raises(AttributeError):
@@ -198,17 +140,6 @@ def test_index_and_manifest():
     assert s.manifest["conventions"] == _module.CONVENTIONS
     assert s.manifest["engine"] == "wholespace"
     assert list(s.velocity_model.columns) == list(_module.MODEL_COLUMNS)
-    assert len(s.store_id) == 32
-
-
-def test_store_id_is_stable():
-    # The digest of the index, model and parameters, fixed for a fixed
-    # store: a change here means stored ids change too.
-    a = small_store(distances=[0.0, 1000.0], components=["ZEX", "REX"])
-    b = small_store(distances=[0.0, 1000.0], components=["ZEX", "REX"])
-    assert a.store_id == b.store_id == "1c4335729ce6f4e15e7c10ef6097f737"
-    c = small_store(distances=[0.0, 1000.0], components=["ZEX"])
-    assert c.store_id != a.store_id
 
 
 def test_model_table():
@@ -247,7 +178,7 @@ def test_parameters():
         _store(b, parameters={"a": object()})
 
 
-def test_select_ranges_and_boxes():
+def test_select_ranges():
     s = small_store(distances=np.arange(0.0, 4001.0, 1000.0))
     assert len(s.select()) == 1
     sub = s.select(distance=(500.0, 2500.0), source_depth=(None, 3000.0))
@@ -255,26 +186,14 @@ def test_select_ranges_and_boxes():
     np.testing.assert_array_equal(block.get_array("distance"), [1000.0, 2000.0])
     np.testing.assert_array_equal(block.get_array("source_depth"), [3000.0])
     assert sub.index.iloc[0]["distance_min"] == 1000.0
-    assert sub.store_id != s.store_id
     assert len(s.select(distance=(5000.0, 6000.0))) == 0
     assert len(s.select(distance=(np.nan, np.nan))) == 1
     assert len(s.select(distance=None)) == 1
-    boxes = s.select(
-        distance=np.array([[0.0, 1000.0], [3000.0, 4000.0], [9000.0, 9500.0]]),
-        source_depth=(3000.0, 4000.0),
-    )
-    assert len(boxes) == 2
-    assert [b.get_array("distance").tolist() for b in boxes] == [
-        [0.0, 1000.0],
-        [3000.0, 4000.0],
-    ]
     # The range overlaps the block but holds none of its nodes.
     assert len(s.select(distance=(1100.0, 1200.0))) == 0
-    with pytest.raises(ValueError, match="one row count"):
-        s.select(distance=np.zeros((2, 2)), source_depth=np.zeros((3, 2)))
     with pytest.raises(ValueError, match="starts after"):
         s.select(distance=(2.0, 1.0))
-    with pytest.raises(ValueError, match=r"\(n, 2\)"):
+    with pytest.raises(ValueError, match=r"give a \(start, stop\) range"):
         s.select(distance=(1.0, 2.0, 3.0))
     with pytest.raises(TypeError, match="unknown name"):
         s.select(depth=(0, 1))
@@ -287,7 +206,6 @@ def test_a_grid_keeps_the_numbers_it_was_given(tmp_path):
     last digit."""
     distances, depths = [0.0, 0.1, 0.2, 0.3], np.arange(5, 9) * 333.3
     s = small_store(distances=distances, source_depths=depths, components=["ZEX"])
-    assert s.store_id == "3cd1e1dabc09db2a7785651808d9ed63"
     stores = [s]
     if importlib.util.find_spec("zarr"):
         sio.write_greens(s, tmp_path / "s.zarr")
@@ -299,26 +217,15 @@ def test_a_grid_keeps_the_numbers_it_was_given(tmp_path):
             [block] = store.select(distance=(d, d))
             assert block.get_array("distance").tolist() == [d]
             assert store[0].select(distance=(d, d)).shape[2] == 1
-        assert len(store.select(source_depth=np.column_stack([depths, depths]))) == 4
+        for z in depths:
+            assert len(store.select(source_depth=(z, z))) == 1
         some = store.select(distance=(None, 0.2))
         assert some[0].get_array("distance").tolist() == distances[:3]
         assert some[0].get_array("source_depth").tolist() == depths.tolist()
         assert len(some.select(distance=(0.2, 0.2))) == 1
-    assert s[0] == stores[-1][0] == seis.Patch.from_xarray(s.to_xarray())
+    assert s[0] == stores[-1][0]
     # an axis that a start and a step give to the bit has a step
     assert small_store()[0].get_coord("distance").step == 2000.0
-
-
-def test_select_attributes():
-    a = small_store(sampling_rate=50.0, lead=0.1)
-    b = small_store(sampling_rate=20.0, lead=0.1)
-    s = greens.concat([a, b])
-    assert len(s.select(lead=0.1)) == 2
-    assert len(s.select(frequency_max=2.0)) == 1
-    assert len(s.select(frequency_max=[2.0, 5.0])) == 2
-    assert len(s.select(geometry="lay*")) == 2
-    assert len(s.select(geometry="3d")) == 0
-    assert len(s.select(components="ZSS,*")) == 2
 
 
 def test_concat():
@@ -328,8 +235,6 @@ def test_concat():
     assert len(s) == 2
     assert s.manifest["engine"] == "wholespace"
     assert s.manifest["parameters"].startswith('{"stores"')
-    c = greens.concat([a])
-    assert c.store_id == a.store_id
     other = small_store(velocity_p=6100.0)
     with pytest.raises(ValueError, match="models"):
         greens.concat([a, other])
@@ -339,10 +244,6 @@ def test_concat():
     # Stores of different leads would misalign arrivals between them.
     with pytest.raises(ValueError, match=r"different leads .* lead=0\.04\)"):
         greens.concat([a, _store(_block(), velocity_model=a.velocity_model)])
-    with pytest.raises(ValueError, match="projection"):
-        greens.concat(
-            [x, _store(_block(), velocity_model=a.velocity_model, projection="utm:11N")]
-        )
     with pytest.raises(ValueError, match="at least one"):
         greens.concat([])
     with pytest.raises(TypeError, match="Stores"):
@@ -370,25 +271,3 @@ def test_concat_of_engine_versions():
     assert len(greens.concat([a, of_version("2")])) == 2
     # Versions of different engines have nothing to do with each other.
     assert len(greens.concat([a, of_version("1", engine="test")])) == 2
-
-
-def test_to_xarray():
-    a = small_store(distances=[0.0, 1000.0], duration=1.0)
-    b = small_store(distances=[2000.0, 3000.0], duration=1.0)
-    da = greens.concat([a, b]).to_xarray()
-    assert da.sizes["distance"] == 4
-    assert da.dtype == np.float32
-    assert da.attrs["geometry"] == "layered"
-    assert seis.Patch.from_xarray(a.to_xarray()) == a[0]
-    with pytest.raises(ValueError, match="empty"):
-        a.select(distance=(9e9, 9e9)).to_xarray()
-    c = small_store(distances=[0.0, 1000.0], duration=2.0)
-    with pytest.raises(ValueError, match="uniform"):
-        greens.concat([a, c]).to_xarray()
-    holes = greens.concat(
-        [a, small_store(distances=[2000.0], source_depths=[3000.0], duration=1.0)]
-    )
-    with pytest.raises(ValueError, match="tile"):
-        holes.to_xarray()
-    with pytest.raises(ValueError, match="tile"):
-        greens.concat([a, a]).to_xarray()

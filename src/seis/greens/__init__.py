@@ -17,7 +17,7 @@ of a moment-tensor inversion.
 
 The conventions: SI units (m, s, N·m, N), Z up, R
 away from the source, T 90° clockwise from R seen from above (ObsPy's
-``NE->RT``), depths positive down, 3D axes x east, y north, z up.
+``NE->RT``), depths positive down.
 """
 
 from seis import _lazy

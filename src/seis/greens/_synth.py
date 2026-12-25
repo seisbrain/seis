@@ -85,12 +85,6 @@ class _Plan:
     def __init__(self, store: Store, points: np.ndarray, method: str):
         if not len(store):
             raise ValueError("the store is empty")
-        geometry = store._index["geometry"]
-        if (geometry != "layered").any():
-            raise ValueError(
-                "seismograms from 3D stores are not implemented yet: select the "
-                "layered blocks (store.select(geometry='layered'))"
-            )
         self.store = store
         self._opened: dict[int, tuple] = {}
         index = store._index
@@ -308,44 +302,6 @@ def _warn_fine(sources: list[Source], dt: float) -> None:
         )
 
 
-def _warn_coarse(
-    plan: _Plan, used, sources: list[Source], method: str, highest: float
-) -> None:
-    """A `RiskySettingWarning` if the nodes are far apart for seismograms used
-    to ``highest`` (Hz)."""
-    if method != "linear":
-        return
-    vs = plan.store._model["vs"].to_numpy()
-    vs = vs[vs > 0]
-    if not len(vs):
-        return
-    fmax = min(_frequency_max(plan, used), highest)
-    # The source of the shortest time function sets the band (a step
-    # source the store's own).
-    shortest = min(s.stf_duration() for s in sources)
-    if shortest > 0:
-        fmax = min(fmax, 1.0 / shortest)
-    tenth = NODE_SPACING * vs.min() / fmax
-    worst = 0.0
-    for k in range(8):
-        for j in range(8):
-            ok = (plan.weight[:, k] > 0) & (plan.weight[:, j] > 0)
-            if not ok.any():
-                continue
-            for d in (0, 1, 2):
-                a = _coordinate(plan, k, d)
-                b = _coordinate(plan, j, d)
-                worst = max(worst, float(np.nanmax(np.abs(a - b)[ok], initial=0.0)))
-    if worst > tenth * (1 + 1e-9):
-        _warn.warn(
-            RiskySettingWarning,
-            f"linear interpolation between grid nodes {worst:.6g} m apart, more than "
-            f"a tenth of the shortest S wavelength ({tenth:.6g} m at "
-            f"{fmax:.6g} Hz): the seismograms are approximate; compute the store "
-            "with more depths and distances, or with the frequency_max that you use",
-        )
-
-
 def _warn_layers(plan: _Plan, rows: dict, sources: list[Source]) -> None:
     """A `RiskySettingWarning` if a moment tensor takes traces of the store from
     another layer than its own: they jump at an interface, by about the ratio of
@@ -361,7 +317,7 @@ def _warn_layers(plan: _Plan, rows: dict, sources: list[Source]) -> None:
         return moduli[:, np.maximum(layer, 0)]
 
     depth = np.asarray(rows["source_depth"], dtype=np.float64)
-    nodes = np.array([_coordinate(plan, k, 0) for k in range(8)]).T
+    nodes = np.array([_source_depth(plan, k) for k in range(8)]).T
     with np.errstate(divide="ignore", invalid="ignore"):  # (no vs in water)
         off = np.nan_to_num(abs(at(nodes) / at(depth)[..., None] - 1.0)).max(axis=0)
     off = (plan.weight * off).sum(axis=1)
@@ -382,11 +338,11 @@ def _warn_layers(plan: _Plan, rows: dict, sources: list[Source]) -> None:
         )
 
 
-def _coordinate(plan: _Plan, k: int, d: int) -> np.ndarray:
+def _source_depth(plan: _Plan, k: int) -> np.ndarray:
     out = np.full(len(plan.block), np.nan)
     for b in np.unique(plan.block[:, k][plan.block[:, k] >= 0]):
         rows = plan.block[:, k] == b
-        out[rows] = plan.axes(b)[d][plan.local[rows, k, d]]
+        out[rows] = plan.axes(b)[0][plan.local[rows, k, 0]]
     return out
 
 
@@ -484,9 +440,7 @@ def _run(
     if check_components:
         _check_components(plan, used, sources)
     held = _frequency_max(plan, used)
-    if highest is None:
-        highest = math.inf
-    elif highest > held * (1 + 1e-9):
+    if highest is not None and highest > held * (1 + 1e-9):
         raise ValueError(
             f"store: every block of it that is used must hold all frequencies up to "
             f"{highest:g} Hz, and one holds up to {held:g} Hz; compute it with a "
@@ -494,7 +448,6 @@ def _run(
             "use lower ones"
         )
     _warn_fine(sources, dt)
-    _warn_coarse(plan, used, sources, interpolation, highest)
     _warn_layers(plan, rows, sources)
     terms = _terms(sources, dt, quantity)
     n_groups = len(groups) - 1
@@ -663,17 +616,16 @@ def seismograms(
     ------
     ValueError
         For a point outside the store, a store without the components a
-        source needs, traces of several rates without ``sampling_rate``, a 3D
-        store, sources too far apart in time for one record of each station, or a
+        source needs, traces of several rates without ``sampling_rate``,
+        sources too far apart in time for one record of each station, or a
         bad option.
 
     Warns
     -----
     RiskySettingWarning
-        Linear interpolation between nodes more than a tenth of the
-        shortest S wavelength apart; a moment tensor made from depths of the
-        store in another layer than its own; or a source time function sampled
-        more finely than the seismograms.
+        A moment tensor made from depths of the store in another layer than
+        its own, or a source time function sampled more finely than the
+        seismograms.
 
     Examples
     --------
@@ -827,7 +779,7 @@ def basis_arrays(
     ``azimuth + 180`` if None) are arrays, or one for all.
 
     ``highest`` is the highest frequency (Hz) the seismograms are used to: a
-    store without it is an error, and warnings are about the band below it.
+    store without it is an error.
     ``start`` is the time of the first sample after the origin time (s) of each
     receiver, so that several calls share one time axis (zero before the
     store's traces begin, their final value after they end), and ``npts`` the
@@ -1057,33 +1009,3 @@ def basis_seismograms(
             "sampling_rate": float(out["sampling_rate"]),
         },
     )
-
-
-def point_traces(
-    store: Store,
-    *,
-    source_depth,
-    distance,
-    receiver_depth,
-    interpolation,
-    sampling_rate,
-) -> Patch:
-    """`Store.traces()`."""
-    _option("interpolation", interpolation, ("linear", "nearest"))
-    if receiver_depth is None:
-        depths = np.unique(store._index[["receiver_depth_min", "receiver_depth_max"]])
-        if len(depths) != 1:
-            raise ValueError(
-                "the store has several receiver depths: give receiver_depth"
-            )
-        receiver_depth = float(depths[0])
-    point = np.array([[float(source_depth), float(receiver_depth), float(distance)]])
-    plan = _Plan(store, point, interpolation)
-    dt_out = None if sampling_rate is None else 1.0 / _rate(sampling_rate)
-    sets, corner_set, corner_node, dt, _ = plan.node_sets(dt_out)
-    out = _greens().interpolate(sets, corner_set, corner_node, plan.weight, dt)
-    known = MOMENT_COMPONENTS + FORCE_COMPONENTS
-    start = from_seconds(float(out["t0"]), _EPOCH)[()]
-    channels = [known[s] for s in out["slots"]]
-    patch = Patch.from_timeseries(out["data"], start=start, step=dt, channel=channels)
-    return patch.update_attrs(data_type="displacement")

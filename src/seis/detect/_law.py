@@ -1,12 +1,11 @@
-"""How often noise gives a statistic: the law of its peaks, from theory or
-fitted to records."""
+"""How often noise gives a statistic: the law of its peaks, fitted to records."""
 
 from __future__ import annotations
 
 from typing import NamedTuple
 
 import numpy as np
-from scipy import optimize, signal, special
+from scipy import optimize
 
 DAY = 86400.0
 
@@ -58,40 +57,6 @@ class Law(NamedTuple):
         if above(self.commonest) <= 0.0:
             return self.commonest
         return float(optimize.brentq(above, self.commonest, 1.0 - 1e-15, xtol=1e-12))
-
-
-def theoretical(basis: np.ndarray, windows: np.ndarray, rate: float) -> Law:
-    """
-    The law for noise in the band of the events: Gaussian, and of the spectrum
-    that their ``windows`` (event, channel, sample) have on each channel.
-
-    Harris (2006) gives the distribution of the statistic, and Rice (1945) how
-    often a process with a spectrum crosses a level.
-    """
-    d, _, size = basis.shape
-    length = 2 * size
-    omega = 2.0 * np.pi * np.fft.rfftfreq(length, 1.0 / rate) * DAY
-    power = np.abs(np.fft.rfft(basis, length)) ** 2
-    # (a smooth spectrum: that of a window has the peaks and holes of chance)
-    segment = max(size // 8, 8)
-    _at, noise = signal.welch(windows, rate, nperseg=segment, nfft=length, axis=-1)
-    noise = noise.mean(axis=0)
-    noise[:, 0] = 0.0  # (the mean of a window is taken off)
-    seen = (power * noise).sum(axis=0)
-    share = seen.sum() / d / (size * noise.sum())
-    dimension = max(1.0 / share, d + 2.0)
-    a, b = d / 2, (dimension - d) / 2
-    inside = (seen * omega**2).sum() / seen.sum()
-    return Law(
-        0.5 * np.log(2.0 / np.pi * inside)
-        + special.gammaln((dimension - 1) / 2)
-        - special.gammaln(dimension / 2)
-        - 0.5 * np.log(2.0)
-        - special.betaln(a, b),
-        a,
-        b,
-        dimension,
-    )
 
 
 def independent_samples(energies: np.ndarray) -> float:

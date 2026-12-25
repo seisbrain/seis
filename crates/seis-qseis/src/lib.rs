@@ -19,7 +19,7 @@
 //!
 //! # What it computes
 //!
-//! [`compute`] returns, for every source depth, receiver depth and
+//! [`compute_with_starts`] returns, for every source depth, receiver depth and
 //! epicentral distance, the displacement of the 15 basis sources of
 //! [`COMPONENTS`] for a unit step source (Heaviside at the origin time),
 //! in m per N·m (moment tensors) or m per N (forces). Z is up, R
@@ -105,7 +105,7 @@ pub const MAX_SUBLAYERS: usize = 1 << 13;
 /// times distances times components times samples), 2 GiB.
 pub const MAX_OUTPUT_VALUES: usize = 1 << 28;
 
-/// Errors of [`compute`].
+/// Errors of [`compute_with_starts`].
 #[derive(Debug, Error, PartialEq)]
 pub enum QseisError {
     /// An input or parameter is invalid; the message says which and why.
@@ -129,13 +129,6 @@ fn invalid(msg: impl Into<String>) -> QseisError {
 /// no common seis name; values are in SI units.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Params {
-    /// Start of the time window in s after the origin time (QSEIS's
-    /// `t_start`), at distance zero when [`Params::t_reduce`] is set.
-    pub t_start: f64,
-    /// Reduction velocity in m/s (QSEIS's `t_reduce`): the window of a
-    /// trace at distance `r` starts at `t_start + r / t_reduce`; 0 for
-    /// none.
-    pub t_reduce: f64,
     /// QSEIS's `sw_algorithm`: the number (0 to 4) of differential
     /// transforms applied to the wavenumber integrand to speed up its
     /// convergence; 0 for full wave fields.
@@ -195,8 +188,6 @@ pub struct Params {
 impl Default for Params {
     fn default() -> Self {
         Self {
-            t_start: 0.0,
-            t_reduce: 0.0,
             sw_algorithm: 0,
             slw: [0.0; 4],
             sample_rate: None,
@@ -216,12 +207,6 @@ impl Default for Params {
 impl Params {
     /// Check the values, with a message naming the parameter.
     pub fn validate(&self) -> Result<()> {
-        if !self.t_start.is_finite() {
-            return Err(invalid("t_start: must be finite"));
-        }
-        if !(self.t_reduce.is_finite() && self.t_reduce >= 0.0) {
-            return Err(invalid("t_reduce: must be a velocity >= 0 (0 for none)"));
-        }
         if self.sw_algorithm > 4 {
             return Err(invalid(format!(
                 "sw_algorithm: must be 0 to 4, got {}",
@@ -314,7 +299,7 @@ pub struct Sampling {
     pub n: usize,
 }
 
-/// The result of [`compute`].
+/// The result of [`compute_with_starts`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Output {
     /// Step-response displacement, `(source_depth, receiver_depth,
@@ -361,36 +346,12 @@ pub fn component_indices<S: AsRef<str>>(names: &[S]) -> Result<Vec<usize>> {
 /// model top, distances > 0), components `components` (indices into
 /// [`COMPONENTS`]) and `sampling`.
 ///
-/// The window of each trace starts at `t_start + distance / t_reduce` of
-/// `params`; [`compute_with_starts`] takes one start per trace.
+/// The window of each trace starts at `starts[[source depth, receiver depth,
+/// distance]]` (s after the origin time).
 ///
 /// Each pair of source and receiver depths is one QSEIS run over all
 /// distances; runs follow one another and each runs in parallel over
 /// frequencies and traces.
-pub fn compute(
-    model: &Model,
-    source_depths: &[f64],
-    receiver_depths: &[f64],
-    distances: &[f64],
-    components: &[usize],
-    sampling: Sampling,
-    params: &Params,
-) -> Result<Output> {
-    compute_with_starts(
-        model,
-        source_depths,
-        receiver_depths,
-        distances,
-        components,
-        sampling,
-        None,
-        params,
-    )
-}
-
-/// [`compute`] with the window of each trace starting at `starts[[source
-/// depth, receiver depth, distance]]` (s after the origin time), if
-/// given; `t_start` and `t_reduce` of `params` must then be 0.
 #[allow(clippy::too_many_arguments)]
 pub fn compute_with_starts(
     model: &Model,
@@ -399,24 +360,19 @@ pub fn compute_with_starts(
     distances: &[f64],
     components: &[usize],
     sampling: Sampling,
-    starts: Option<ArrayView3<f64>>,
+    starts: ArrayView3<f64>,
     params: &Params,
 ) -> Result<Output> {
     params.validate()?;
-    if let Some(s) = &starts {
-        let want = (source_depths.len(), receiver_depths.len(), distances.len());
-        if s.dim() != want {
-            return Err(invalid(format!(
-                "starts: must have shape {want:?}, got {:?}",
-                s.dim()
-            )));
-        }
-        if s.iter().any(|t| !t.is_finite()) {
-            return Err(invalid("starts: must be finite"));
-        }
-        if params.t_start != 0.0 || params.t_reduce != 0.0 {
-            return Err(invalid("give starts or t_start and t_reduce, not both"));
-        }
+    let want = (source_depths.len(), receiver_depths.len(), distances.len());
+    if starts.dim() != want {
+        return Err(invalid(format!(
+            "starts: must have shape {want:?}, got {:?}",
+            starts.dim()
+        )));
+    }
+    if starts.iter().any(|t| !t.is_finite()) {
+        return Err(invalid("starts: must be finite"));
     }
     // the frequencies of the pair that needs the most, which bound every
     // run's
@@ -428,7 +384,7 @@ pub fn compute_with_starts(
         distances,
         components,
         sampling,
-        starts.as_ref(),
+        &starts,
     )?;
     // The first P arrivals the windows must start before (the original
     // does not check); a model of too many sublayers is refused here, before
@@ -451,17 +407,7 @@ pub fn compute_with_starts(
     let sorted: Vec<f64> = order.iter().map(|&i| distances[i]).collect();
     for (is, &zs) in source_depths.iter().enumerate() {
         for (ir, &zr) in receiver_depths.iter().enumerate() {
-            let t0_run: Vec<f64> = match &starts {
-                Some(s) => order.iter().map(|&id| s[[is, ir, id]]).collect(),
-                None => {
-                    let slw0 = if params.t_reduce > 0.0 {
-                        1.0 / params.t_reduce
-                    } else {
-                        0.0
-                    };
-                    sorted.iter().map(|r| params.t_start + r * slw0).collect()
-                }
-            };
+            let t0_run: Vec<f64> = order.iter().map(|&id| starts[[is, ir, id]]).collect();
             // Whether a first arrival falls within its window: then the
             // layers down to the deeper end are kept (the original keeps
             // them only for arrivals from below).
@@ -613,7 +559,7 @@ fn check_request(
     distances: &[f64],
     components: &[usize],
     sampling: Sampling,
-    starts: Option<&ArrayView3<f64>>,
+    starts: &ArrayView3<f64>,
 ) -> Result<Grid> {
     if source_depths.is_empty() || receiver_depths.is_empty() || distances.is_empty() {
         return Err(invalid(
@@ -680,14 +626,7 @@ fn check_request(
         }
     }
     // The latest end of a window (s after the origin time).
-    let start = match starts {
-        Some(s) => s.iter().fold(f64::NEG_INFINITY, |a, &t| a.max(t)),
-        None if params.t_reduce > 0.0 => {
-            let far = distances.iter().fold(0.0, |a: f64, &r| a.max(r));
-            params.t_start + far / params.t_reduce
-        }
-        None => params.t_start,
-    };
+    let start = starts.iter().fold(f64::NEG_INFINITY, |a, &t| a.max(t));
     let end = start + window;
     if !end.is_finite() {
         return Err(invalid(
@@ -705,33 +644,18 @@ fn check_request(
     checked_product(name, &dims, MAX_OUTPUT_VALUES)?;
     // The longest time from a window's start to the settling of its step
     // response, which the FFT period covers (of the pair with the longest:
-    // each run takes its own, `pair_settle`). Without starts, the largest
-    // depth difference settles last at every distance.
+    // each run takes its own, `pair_settle`).
     let settle = if params.legacy_qseis {
         0.0
     } else {
         let slowest = model.slowest();
-        match starts {
-            Some(s) => s
-                .indexed_iter()
-                .map(|((is, ir, id), &t)| {
-                    let span = distances[id].hypot(source_depths[is] - receiver_depths[ir]);
-                    seis_greens::band::settle_time(span, slowest) - t
-                })
-                .fold(f64::NEG_INFINITY, f64::max),
-            None => {
-                let (smin, smax) = bounds(source_depths);
-                let (rmin, rmax) = bounds(receiver_depths);
-                let dz = (smax - rmin).max(rmax - smin);
-                distances
-                    .iter()
-                    .map(|&r| {
-                        seis_greens::band::settle_time(r.hypot(dz), slowest)
-                            - window_start(params, r)
-                    })
-                    .fold(f64::NEG_INFINITY, f64::max)
-            }
-        }
+        starts
+            .indexed_iter()
+            .map(|((is, ir, id), &t)| {
+                let span = distances[id].hypot(source_depths[is] - receiver_depths[ir]);
+                seis_greens::band::settle_time(span, slowest) - t
+            })
+            .fold(f64::NEG_INFINITY, f64::max)
     };
     if !settle.is_finite() {
         return Err(invalid(
@@ -750,24 +674,6 @@ fn check_request(
     let dims = [grid.nf, distances.len()];
     checked_product("frequencies times distances", &dims, MAX_SPECTRUM_VALUES)?;
     Ok(grid)
-}
-
-/// The smallest and largest of `values`.
-fn bounds(values: &[f64]) -> (f64, f64) {
-    values
-        .iter()
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| {
-            (a.min(v), b.max(v))
-        })
-}
-
-/// QSEIS's start of a window at distance `r` (m), without starts.
-fn window_start(params: &Params, r: f64) -> f64 {
-    if params.t_reduce > 0.0 {
-        params.t_start + r / params.t_reduce
-    } else {
-        params.t_start
-    }
 }
 
 /// The longest time (s) from the start `t0` of a window of one depth pair

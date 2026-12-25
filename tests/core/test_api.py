@@ -367,7 +367,6 @@ OPTIONS = {
     "time_breaks": "times that divide the events",
     "time_shift_max": "last trial time after the origin time (s)",
     "time_shift_min": "first trial time after the origin time (s)",
-    "top_uncertainty": "of the tops of the start model's layers (m)",
     "trial_depth": "depth that every event starts at (m)",
     "trial_depths": "depths that are tried (m)",
     "trigger_threshold": "level that starts a trigger",

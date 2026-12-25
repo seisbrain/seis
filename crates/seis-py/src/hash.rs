@@ -256,6 +256,7 @@ fn focal_mechanisms<'py>(
             };
             detach(py, || {
                 seis_hash::focal_mechanisms(&obs, &events, &rays, &params)
+                    .map(FocalMechanisms::from_events)
             })?
         }
         ((None, None, None), Some(tables), (Some(depth), Some(depth_sigma))) => {
@@ -269,6 +270,7 @@ fn focal_mechanisms<'py>(
                     depth_sigma: depth_sigma.view(),
                 };
                 seis_hash::focal_mechanisms(&obs, &events, &rays, &params)
+                    .map(FocalMechanisms::from_events)
             })?
         }
         _ => {

@@ -38,7 +38,7 @@
 mod common;
 
 use common::{Event, Flat, Obs, model_paths, synthetic_amp, synthetic_given, tables};
-use seis_hash::{FocalMechanisms, HashParams, TakeoffTable};
+use seis_hash::{FocalMechanisms, HashParams, TakeoffTable, focal_mechanisms};
 use seis_testsupport::{Fnv, exact_golden, note, on_threads};
 
 /// The integer and text columns of `out` (the discrete results).
@@ -412,8 +412,9 @@ fn run_cases() -> Vec<(&'static str, [FocalMechanisms; 2])> {
                         Rays::Given => flat.given(),
                         Rays::Tables => flat.tables(&models),
                     };
-                    seis_hash::focal_mechanisms(&flat.observations(), &flat.events(), &rays, &p)
-                        .unwrap()
+                    FocalMechanisms::from_events(
+                        focal_mechanisms(&flat.observations(), &flat.events(), &rays, &p).unwrap(),
+                    )
                 };
                 let out = run();
                 assert!(!out.strike.is_empty(), "{}: no mechanisms", case.name);

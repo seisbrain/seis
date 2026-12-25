@@ -24,7 +24,7 @@
 mod common;
 
 use common::{Event, Flat, model_paths, read_driver_input, synthetic_amp, synthetic_given, tables};
-use seis_hash::{HashParams, TakeoffTable, focal_mechanisms};
+use seis_hash::{FocalMechanisms, HashParams, TakeoffTable, focal_mechanisms};
 use std::path::Path;
 use std::time::Instant;
 
@@ -50,6 +50,7 @@ fn run(name: &str, events: &[Event], models: &[TakeoffTable], params: &HashParam
     for _ in 0..repeat.max(1) {
         let t = Instant::now();
         let r = focal_mechanisms(&flat.observations(), &flat.events(), &rays, &params)
+            .map(FocalMechanisms::from_events)
             .expect("valid input");
         best = best.min(t.elapsed().as_secs_f64());
         result = Some(r);

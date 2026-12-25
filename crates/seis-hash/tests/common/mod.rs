@@ -9,8 +9,8 @@ use seis_core::rng::Rng;
 use seis_hash::files::{PhaseFile, parse_fpfit_phase, parse_velocity};
 use seis_hash::misfit::{predicted_polarity, predicted_sp_ratio};
 use seis_hash::{
-    EventResult, Events, FocalMechanisms, HashError, HashParams, Observations, RaySource,
-    TableGrid, TakeoffTable, focal_mechanisms,
+    EventResult, Events, HashError, HashParams, Observations, RaySource, TableGrid, TakeoffTable,
+    focal_mechanisms,
 };
 use seis_testsupport::scratch_dir;
 use std::collections::HashMap;

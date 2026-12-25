@@ -85,8 +85,7 @@ fuzz_target!(|data: &[u8]| {
     };
     if let Ok(r) = focal_mechanisms(&obs, &events, &rays, &params) {
         assert_eq!(r.len() + 1, offsets.len());
-        for i in 0..r.len() {
-            let e = r.event(i);
+        for e in r {
             assert!(e.failure.is_some() || !e.mechanisms.is_empty());
         }
     }

@@ -25,7 +25,7 @@ if(NOT APPLE)
   endforeach()
 endif()
 
-# seis_program(<target>) installs a program into the package.
+# seis_install_programs(<target>...) installs programs.
 function(seis_install_programs)
   install(TARGETS ${ARGN} RUNTIME DESTINATION ${SEIS_BIN_DIR})
 endfunction()

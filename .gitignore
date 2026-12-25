@@ -106,7 +106,6 @@ prof/
 
 # seis
 .scratch/
-src/seis/bin/
 /target/
 /build/
 /fuzz/*/Cargo.lock

@@ -221,9 +221,9 @@ impl PyProjection {
         }
     }
 
-    /// The lossless text form: kind, ellipsoid (table and name, or radius
-    /// and flattening), origin, rotation, parallels, scale and false easting,
-    /// with every number in a form that reads back exactly.
+    /// The lossless text form: kind, ellipsoid (table and name), origin,
+    /// rotation, parallels, scale and false easting, with every number in a
+    /// form that reads back exactly.
     #[pyo3(name = "to_string")]
     fn text(&self) -> String {
         self.inner.to_string()
@@ -290,14 +290,14 @@ impl PyProjection {
     /// The ellipsoid's name in its table, or None.
     #[getter]
     fn ellipsoid(&self) -> Option<&'static str> {
-        self.inner.ellipsoid().and_then(|e| e.name())
+        self.inner.ellipsoid().map(|e| e.name())
     }
 
     /// The table of the ellipsoid's name: ``"nonlinloc"``, ``"proj"``, or
-    /// None (no ellipsoid, or one given by radius and flattening).
+    /// None (no ellipsoid).
     #[getter]
     fn ellipsoid_table(&self) -> Option<&'static str> {
-        self.inner.ellipsoid().and_then(|e| e.table())
+        self.inner.ellipsoid().map(|e| e.table())
     }
 
     /// Equatorial radius of the ellipsoid (m), or None.

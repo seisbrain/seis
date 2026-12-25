@@ -381,7 +381,6 @@ proptest! {
     ) {
         let nll = Ellipsoid::nonlinloc(NLL_ELLIPSOIDS[ell].0).unwrap();
         let proj = Ellipsoid::proj(PROJ_ELLIPSOIDS[ell % 12]).unwrap();
-        let custom = Ellipsoid::custom(nll.a * 1.001, nll.f).unwrap();
         let p = match kind {
             0 => Projection::identity(),
             1 => Projection::new(ProjectionKind::Simple, None, lat0, lon0, rot).unwrap(),
@@ -398,7 +397,7 @@ proptest! {
                 p.unwrap()
             }
             6 => Projection::new(ProjectionKind::Mercator, Some(proj), lat0, lon0, rot).unwrap(),
-            _ => Projection::new(ProjectionKind::AzimuthalEquidistant, Some(custom), lat0, lon0, rot).unwrap(),
+            _ => Projection::new(ProjectionKind::AzimuthalEquidistant, Some(proj), lat0, lon0, rot).unwrap(),
         };
         prop_assert_eq!(&Projection::from_string(&p.to_string()).unwrap(), &p);
         if kind <= 5 {
@@ -545,7 +544,7 @@ fn ellipsoids_match_proj() {
     ];
     for (name, a, f, x, y) in proj {
         let e = Ellipsoid::proj(name).unwrap();
-        assert_eq!((e.a, e.name(), e.table()), (a, Some(name), Some("proj")));
+        assert_eq!((e.a, e.name(), e.table()), (a, name, "proj"));
         assert!((e.f - f).abs() < 1e-17, "{name}: {} vs {f}", e.f);
         let p = Projection::new(
             ProjectionKind::TransverseMercator,
@@ -758,7 +757,7 @@ fn trans_merc_and_lambert_in_nonlinloc_syntax() {
     // NonLinLoc's defaults for the shorter forms (GridLib.c, 5 to 8 fields)
     let five = Projection::from_nll_trans("TRANS_MERC WGS-84 35 -118 20").unwrap();
     assert_eq!(five.scale_and_false_easting(), (1.0, 0.0));
-    assert_eq!(five.ellipsoid().unwrap().table(), Some("nonlinloc"));
+    assert_eq!(five.ellipsoid().unwrap().table(), "nonlinloc");
     let six = Projection::from_nll_trans("TRANS_MERC WGS-84 35 -118 20 1").unwrap();
     assert_eq!(six.scale_and_false_easting(), (1.0, 500.0));
     let eight = Projection::from_nll_trans("TRANS_MERC WGS-84 35 -118 0 1 500000 0.9996").unwrap();
@@ -899,7 +898,6 @@ fn spherical_azimuthal_equidistant_edges() {
 #[test]
 fn text_form_errors() {
     for text in [
-        "aeqd a=1e20 f=0 lat0=1 lon0=2 rotation=0",
         "tmerc proj:WGS84 lat0=1 lon0=2 rotation=0 scale=-1 false_easting=0",
         "simple lat0=1 lon0=2",
         "simple lat0=1 lon0=2 rotation=0 extra=3",
@@ -927,12 +925,8 @@ fn validation_and_errors() {
         (f64::MAX, 0.0),
         (1.1e9, 0.0),
     ] {
-        assert!(Ellipsoid::custom(a, f).is_err());
-        let e = Ellipsoid {
-            a,
-            f,
-            id: EllipsoidId::Custom,
-        };
+        let id = EllipsoidId::Proj("WGS84");
+        let e = Ellipsoid { a, f, id };
         assert!(Projection::new(tm, Some(e), 0.0, 0.0, 0.0).is_err());
     }
     for (lat1, lat2) in [
@@ -952,8 +946,6 @@ fn validation_and_errors() {
     assert_eq!(p.kind(), ProjectionKind::AzimuthalEquidistant);
     assert_eq!((p.origin(), p.rotation()), ((10.0, 20.0), 5.0));
     assert_eq!(p.ellipsoid().unwrap().a, 6_378_137.0);
-    assert_eq!(Ellipsoid::custom(6e6, 0.0).unwrap().name(), None);
-    assert_eq!(Ellipsoid::custom(6e6, 0.0).unwrap().table(), None);
     let e = ProjError::InvalidParameter {
         name: "lat0",
         message: "x".into(),
@@ -973,7 +965,7 @@ fn validation_and_errors() {
         "tmerc proj:WGS84 lat0=0 lon0=0 rotation=0",
         "aeqd proj:mars lat0=0 lon0=0 rotation=0",
         "aeqd nonlinloc:mars lat0=0 lon0=0 rotation=0",
-        "aeqd a=1 lat0=0 lon0=0 rotation=0",
+        "aeqd lat0=0 lon0=0 rotation=0",
         "lcc proj:WGS84 lat0=0 lon0=0 rotation=0",
     ] {
         assert!(Projection::from_string(bad).is_err(), "{bad}");
@@ -1000,16 +992,8 @@ fn equality_and_hash() {
     assert_ne!(lcc, lcc2);
     assert_ne!(h(&lcc), h(&lcc2));
     // the same values from another table differ
-    let nll = Projection::from_nll_trans("TRANS_MERC GRS-80 35 -118 0").unwrap();
-    let e = nll.ellipsoid().unwrap();
-    let custom = Projection::new(
-        ProjectionKind::TransverseMercator,
-        Some(Ellipsoid::custom(e.a, e.f).unwrap()),
-        35.0,
-        -118.0,
-        0.0,
-    )
-    .unwrap();
-    assert_ne!(nll, custom);
-    assert_eq!(nll.to_xy(36.0, -117.0), custom.to_xy(36.0, -117.0));
+    let nll = Projection::from_nll_trans("TRANS_MERC WGS-72 35 -118 0").unwrap();
+    let proj = Projection::from_proj_names("tmerc", "WGS72", 35.0, -118.0, 0.0, None).unwrap();
+    assert_ne!(nll, proj);
+    assert_eq!(nll.to_xy(36.0, -117.0), proj.to_xy(36.0, -117.0));
 }

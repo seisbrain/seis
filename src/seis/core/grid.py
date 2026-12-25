@@ -630,7 +630,7 @@ def _projection_arg(grid: Patch) -> Projection | None:
     if projection is not None and projection.transform is None:
         raise ValueError(
             f"projection {projection.to_string()!r} cannot be written in a NonLinLoc "
-            "header (PROJ or custom ellipsoid, aeqd or merc)"
+            "header (PROJ ellipsoid, aeqd or merc)"
         )
     return projection
 

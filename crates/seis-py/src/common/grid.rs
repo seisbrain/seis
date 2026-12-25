@@ -347,8 +347,8 @@ fn header(
     let transform = match projection {
         Some(p) => Some(p.inner.nll_transform_line().ok_or_else(|| {
             PyValueError::new_err(format!(
-                "projection {} has no NonLinLoc TRANSFORM form (PROJ or custom ellipsoid, \
-                 aeqd or merc, or an origin outside NonLinLoc's ranges)",
+                "projection {} has no NonLinLoc TRANSFORM form (PROJ ellipsoid, aeqd or \
+                 merc, or an origin outside NonLinLoc's ranges)",
                 p.inner
             ))
         })?),

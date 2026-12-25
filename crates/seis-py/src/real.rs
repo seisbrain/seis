@@ -29,8 +29,8 @@ use seis_real::{Config, Model, Phase, Picks, Row, Station, Table, associate as r
 use crate::common::settings::{apply, dump};
 use crate::common::units::{km, m};
 use crate::common::{
-    Addresses, Built, Columns, MAX_ROWS, Rows, Strings, detach, detach_with, functions,
-    rows_checked, same_len, settings, value_error, view,
+    Addresses, Built, Columns, Strings, detach, detach_with, functions, same_len, settings,
+    value_error, view,
 };
 
 /// Metres of one degree of arc (REAL's 111.19 km).
@@ -364,14 +364,12 @@ fn associate<'py>(
     let lat = addr.view(&station_latitude, "station_latitude")?;
     let lon = addr.view(&station_longitude, "station_longitude")?;
     let elev = addr.view(&station_elevation, "station_elevation")?;
-    let n_stations = rows_checked(
-        &[
-            ("station_latitude", &lat),
-            ("station_longitude", &lon),
-            ("station_elevation", &elev),
-        ],
-        MAX_ROWS,
-    )?;
+    let lens = [
+        ("station_latitude", lat.len()),
+        ("station_longitude", lon.len()),
+        ("station_elevation", elev.len()),
+    ];
+    let n_stations = same_len(&lens, usize::MAX)?;
     let network = texts(station_network, "station_network", n_stations, |_| {
         String::new()
     })?;
@@ -380,16 +378,15 @@ fn associate<'py>(
     let station = addr.view(&pick_station, "pick_station")?;
     let phase = addr.view(&pick_phase, "pick_phase")?;
     let weight = addr.view_opt(&pick_weight, "pick_weight")?;
-    let mut rows: Vec<(&str, &dyn Rows)> = vec![
-        ("pick_time", &time),
-        ("pick_station", &station),
-        ("pick_phase", &phase),
+    let mut lens = vec![
+        ("pick_time", time.len()),
+        ("pick_station", station.len()),
+        ("pick_phase", phase.len()),
     ];
     if let Some(w) = &weight {
-        rows.push(("pick_weight", w));
+        lens.push(("pick_weight", w.len()));
     }
-    let n_picks = rows_checked(&rows, MAX_ROWS)?;
-    drop(rows);
+    let n_picks = same_len(&lens, usize::MAX)?;
     let (columns, resolved) = detach(py, || {
         let ones = Array1::from_elem(if weight.is_some() { 0 } else { n_picks }, 1.0);
         let weight = weight.unwrap_or_else(|| ones.view());

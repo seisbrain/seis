@@ -18,10 +18,8 @@
 //!   [`Addresses::view`] or [`Addresses::strings`], and
 //!   [`Addresses::attach`] the dict of data addresses to the result.
 //! * Sizes: [`count`] for non-negative counts, [`limit`] and
-//!   [`same_len`] before allocating per row, [`rows_checked`] for the rows
-//!   of element-wise functions (limited to [`MAX_ROWS`] only when every
-//!   input is broadcast, 0-d or one row), [`offsets`] for event offsets.
-//!   They wrap ``seis_check``.
+//!   [`same_len`] before allocating per row, [`offsets`] for event
+//!   offsets. They wrap ``seis_check``.
 //! * Outputs: [`Columns`] moves owned ``Vec``/``Array`` values into numpy
 //!   (``into_pyarray``, no copy) and text into pyarrow ``large_string``
 //!   arrays: a [`Text`] built once in Rust without the GIL, in the
@@ -93,8 +91,8 @@ use rayon::prelude::*;
 use seis_core::tensor::tensor_from_plane;
 use seis_core::{geo, geom};
 
-/// Rows of the element-wise functions of this module (outputs are
-/// allocated per row, and a broadcast input takes no memory).
+/// The most rows of the calls that limit them to it (outputs are allocated
+/// per row).
 pub const MAX_ROWS: usize = 1 << 25;
 
 /// Release the GIL and run `f` on seis's rayon pool.
@@ -897,47 +895,6 @@ pub(crate) fn same_len(arrays: &[(&str, usize)], max: usize) -> PyResult<usize> 
     limit("the number of rows", n, max)
 }
 
-/// An input array as [`rows_checked`] sees it.
-pub trait Rows {
-    /// The number of rows (the length of the first axis); None for 0-d.
-    fn n_rows(&self) -> Option<usize>;
-    /// Whether the rows take memory of their own: more than one row and a
-    /// first-axis stride that is not 0 (``np.broadcast_to`` gives 0).
-    fn stores_rows(&self) -> bool;
-}
-
-impl<T, D: Dimension> Rows for ArrayView<'_, T, D> {
-    fn n_rows(&self) -> Option<usize> {
-        (self.ndim() > 0).then(|| self.len_of(ndarray::Axis(0)))
-    }
-
-    fn stores_rows(&self) -> bool {
-        self.ndim() > 0 && self.len_of(ndarray::Axis(0)) > 1 && self.strides()[0] != 0
-    }
-}
-
-/// The common number of rows of `arrays` (given as ``(name, view)``) for
-/// an element-wise function, limited to `max` only when no input holds
-/// its rows in memory: every input is 0-d, has one row, or is broadcast
-/// (a first-axis stride of 0, as ``np.broadcast_to`` makes), so that it
-/// can claim any length without memory behind it. An input that stores
-/// its rows already bounds the per-row outputs, so the rows are then not
-/// limited. 0-d inputs are scalars and take no part in the length check;
-/// every other input must have the common length (one row is not
-/// broadcast: the caller indexes every input by row). ``ValueError``
-/// names the first input of another length, or the limit.
-pub fn rows_checked(arrays: &[(&str, &dyn Rows)], max: usize) -> PyResult<usize> {
-    let lens: Vec<(&str, usize)> = arrays
-        .iter()
-        .filter_map(|(name, a)| a.n_rows().map(|n| (*name, n)))
-        .collect();
-    let n = same_len(&lens, usize::MAX)?;
-    if arrays.iter().any(|(_, a)| a.stores_rows()) {
-        return Ok(n);
-    }
-    limit("the number of rows of broadcast inputs", n, max)
-}
-
 /// Number of events of `offsets` (the argument `name`) over `n_rows` rows,
 /// at most `max_events` ([`seis_check::check_offsets`]).
 pub(crate) fn offsets(
@@ -1346,8 +1303,7 @@ fn kagan_angle<'py>(
 /// ``seis_core::geo::wgs84_inverse``, Karney's algorithm) as
 /// ``obspy.geodetics.gps2dist_azimuth`` gives them; NaN where a coordinate
 /// is not finite or a latitude is outside [-90, 90]. The four arrays have
-/// one length (broadcast ones, with a zero stride, are read in place and
-/// limited to ``MAX_ROWS`` rows).
+/// one length (broadcast ones, with a zero stride, are read in place).
 #[pyfunction]
 #[allow(clippy::type_complexity)]
 fn wgs84_inverse<'py>(
@@ -1363,10 +1319,13 @@ fn wgs84_inverse<'py>(
 )> {
     let (a, b) = (view(&lat1, "lat1")?, view(&lon1, "lon1")?);
     let (c, d) = (view(&lat2, "lat2")?, view(&lon2, "lon2")?);
-    let n = rows_checked(
-        &[("lat1", &a), ("lon1", &b), ("lat2", &c), ("lon2", &d)],
-        MAX_ROWS,
-    )?;
+    let lens = [
+        ("lat1", a.len()),
+        ("lon1", b.len()),
+        ("lat2", c.len()),
+        ("lon2", d.len()),
+    ];
+    let n = same_len(&lens, usize::MAX)?;
     let (s, (az, back)): (Vec<f64>, (Vec<f64>, Vec<f64>)) = detach(py, || {
         (0..n)
             .into_par_iter()
@@ -1490,23 +1449,6 @@ mod testing {
         Ok(out)
     }
 
-    /// Private test window onto [`rows_checked`]: the rows of float64
-    /// arrays of any dimension, limited to `max` as it limits them.
-    #[pyfunction]
-    fn _rows_checked(arrays: Vec<PyReadonlyArrayDyn<'_, f64>>, max: usize) -> PyResult<usize> {
-        let views = arrays
-            .iter()
-            .map(|a| view(a, "array"))
-            .collect::<PyResult<Vec<_>>>()?;
-        let names: Vec<String> = (0..views.len()).map(|i| format!("a{i}")).collect();
-        let inputs: Vec<(&str, &dyn Rows)> = names
-            .iter()
-            .zip(&views)
-            .map(|(name, v)| (name.as_str(), v as &dyn Rows))
-            .collect();
-        rows_checked(&inputs, max)
-    }
-
     /// Number of threads in seis's rayon pool, building it if needed.
     #[pyfunction]
     fn _pool_threads() -> PyResult<usize> {
@@ -1547,7 +1489,6 @@ mod testing {
         m.add_function(wrap_pyfunction!(_factorize_strings, m)?)?;
         m.add_function(wrap_pyfunction!(_helpers_selftest, m)?)?;
         m.add_function(wrap_pyfunction!(_pool_threads, m)?)?;
-        m.add_function(wrap_pyfunction!(_rows_checked, m)?)?;
         m.add_function(wrap_pyfunction!(_sum_on_global_pool, m)?)?;
         Ok(())
     }
@@ -1560,7 +1501,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(kagan_angle, m)?)?;
     m.add_function(wrap_pyfunction!(wgs84_inverse, m)?)?;
     m.add_function(wrap_pyfunction!(_data_address, m)?)?;
-    m.add("MAX_ROWS", MAX_ROWS)?;
     proj::register(m)?;
     grid::register(m)?;
     text::register(m)?;

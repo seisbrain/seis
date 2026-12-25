@@ -9,7 +9,7 @@ use rayon::prelude::*;
 use seis_core::proj::{Ellipsoid, Projection, ProjectionKind};
 
 use super::units::{km, m};
-use super::{Addresses, MAX_ROWS, detach, limit, rows_checked, value_error};
+use super::{Addresses, MAX_ROWS, detach, limit, same_len, value_error};
 
 /// A map projection between latitude and longitude (degrees) and a
 /// rectangular frame in metres: x east, y north, after a clockwise rotation
@@ -114,7 +114,7 @@ impl PyProjection {
         let (a, b, shape) = flat_pair(a, b, names)?;
         let mut addresses = Addresses::new(debug);
         let (u, v) = (addresses.view(&a, names[0])?, addresses.view(&b, names[1])?);
-        rows_checked(&[(names[0], &u), (names[1], &v)], MAX_ROWS)?;
+        same_len(&[(names[0], u.len()), (names[1], v.len())], usize::MAX)?;
         let p = &self.inner;
         let (x, y): (Vec<f64>, Vec<f64>) = detach(py, || {
             (0..u.len())

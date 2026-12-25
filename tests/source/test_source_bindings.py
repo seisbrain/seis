@@ -183,8 +183,6 @@ def test_broadcast_inputs_cannot_claim_huge_outputs():
     offsets = np.array([0, n], dtype=np.int64)
     with pytest.raises(ValueError, match="values"):
         _src.summarize(big, big, big, offsets)
-    with pytest.raises(ValueError, match="rows"):
-        _src.moment_magnitude(big)
     # The public functions refuse a broadcast before materializing it.
     with pytest.raises(ValueError, match="broadcast"):
         source.moment_magnitude(big)

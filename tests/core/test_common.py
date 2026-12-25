@@ -751,55 +751,12 @@ class TestArrowSlices:
         assert out["uniques"].to_pylist() == ["c", "b"]
 
 
-class TestRowsChecked:
-    """The row limit applies only when no input holds its rows in memory."""
-
-    def test_broadcast_inputs_are_limited(self):
-        big = np.broadcast_to(np.float64(1.0), (10,))
-        assert big.strides == (0,)
-        with pytest.raises(
-            ValueError, match="rows of broadcast inputs: must be at most 9, got 10"
-        ):
-            testing._rows_checked([big, big], 9)
-        assert testing._rows_checked([big, big], 10) == 10
-        # One real input bounds the outputs: no limit.
-        assert testing._rows_checked([big, np.zeros(10)], 0) == 10
-
-    def test_zero_d_and_one_row(self):
-        scalar = np.array(2.0)
-        one = np.zeros(1)
-        # 0-d: a scalar, outside the length check, and no memory per row.
-        assert testing._rows_checked([scalar, np.zeros(5)], 0) == 5
-        with pytest.raises(ValueError, match="at most 4,"):
-            testing._rows_checked([scalar, np.broadcast_to(1.0, (5,))], 4)
-        assert testing._rows_checked([scalar], 1) == 0  # (no input has rows)
-        # One row (any stride) holds no rows: the limit applies.
-        assert one.strides == (8,)
-        with pytest.raises(ValueError, match="at most 0,"):
-            testing._rows_checked([one, one], 0)
-        assert testing._rows_checked([one, np.broadcast_to(1.0, (1,))], 1) == 1
-        # One row is not broadcast to the others' length.
-        with pytest.raises(ValueError, match="a1 has 3 elements but a0 has 1"):
-            testing._rows_checked([one, np.zeros(3)], 10)
-
-    def test_two_d_rows(self):
-        rows = np.broadcast_to(np.arange(3.0), (6, 3))  # one real row, repeated
-        assert testing._rows_checked([rows], 6) == 6
-        with pytest.raises(ValueError, match="at most 5,"):
-            testing._rows_checked([rows], 5)
-        assert testing._rows_checked([np.zeros((6, 3))], 0) == 6
-
-
 class TestWgs84:
     def test_outputs_moved_and_inputs_read_in_place(self):
         lat = np.array([40.0, 0.0])
         s, az, baz = common.wgs84_inverse(lat, lat, lat + 1.0, lat)
         for arr in (s, az, baz):
             assert arr.flags.owndata is False and arr.base is not None
-        # Broadcast inputs take no memory: limited to MAX_ROWS rows.
-        huge = np.broadcast_to(np.float64(0.0), (common.MAX_ROWS + 1,))
-        with pytest.raises(ValueError, match="broadcast inputs"):
-            common.wgs84_inverse(huge, huge, huge, huge)
         with pytest.raises(ValueError, match="lon2 has 1 elements"):
             common.wgs84_inverse(lat, lat, lat, lat[:1])
 

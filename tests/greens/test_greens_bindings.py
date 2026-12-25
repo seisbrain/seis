@@ -93,6 +93,14 @@ def test_inputs_are_not_copied():
     assert "_input_addresses" not in _synth()
 
 
+def test_reversed_arrays_are_read_in_order():
+    """An array with a negative stride gives the traces of its copy."""
+    kw = dict(source_depths=SD, receiver_depths=RD, components=["ZDD"], dt=0.02)
+    want = _g.wholespace(**MEDIUM, **kw, distances=D)
+    got = _g.wholespace(**MEDIUM, **kw, distances=D[::-1].copy()[::-1])
+    np.testing.assert_array_equal(got["data"], want["data"])
+
+
 def test_outputs_are_moved():
     out = _g.wholespace(
         **MEDIUM,

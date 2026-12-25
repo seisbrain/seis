@@ -20,9 +20,7 @@ use seis_greens::stf::Stf;
 use seis_greens::synth::{self, Corner, Group, NodeSet, Pair, Quantity, Radiator, Source, Term};
 use seis_greens::wholespace::{Grid, Medium, compute as wholespace_compute};
 
-use crate::common::{
-    Addresses, Columns, MAX_ROWS, array_arg, detach, functions, limit, slice, value_error, view,
-};
+use crate::common::{Addresses, Columns, array_arg, detach, functions, slice, value_error, view};
 
 type F64x1<'py> = PyReadonlyArray<'py, f64, Ix1>;
 type F64x2<'py> = PyReadonlyArray<'py, f64, Ix2>;
@@ -123,7 +121,7 @@ fn corners<'py>(
     for (x, name) in axes.iter().zip(seis_greens::interp::AXES) {
         check_axis(x, name).map_err(value_error)?;
     }
-    let n = limit("the number of points", p.nrows(), MAX_ROWS)?;
+    let n = p.nrows();
     let found = py
         .detach(|| {
             (0..n)
@@ -256,19 +254,9 @@ fn node_sets<'a>(arrays: &'a [SetArrays<'_>], a: &mut Addresses) -> PyResult<Vec
                         .ok_or_else(|| value_error(format!("sets[{i}].slots: unknown slot {v}")))
                 })
                 .collect::<PyResult<Vec<_>>>()?;
-            let data = a.view(&s.data, &format!("sets[{i}].data"))?;
-            let t0 = a.view(&s.t0, &format!("sets[{i}].t0"))?;
-            // Whole traces are copied, and all of them at another interval:
-            // a broadcast array must not claim more than memory holds.
-            let name = |what: &str| format!("the number of {what} of sets[{i}].data");
-            limit(&name("nodes"), t0.len(), MAX_ROWS)?;
-            limit(&name("samples per trace"), data.dim().2, MAX_ROWS)?;
-            if !data.is_standard_layout() {
-                limit(&name("samples"), data.len(), synth::MAX_SAMPLES)?;
-            }
             Ok(NodeSet {
-                data,
-                t0,
+                data: a.view(&s.data, &format!("sets[{i}].data"))?,
+                t0: a.view(&s.t0, &format!("sets[{i}].t0"))?,
                 statics: a.view(&s.statics, &format!("sets[{i}].static"))?,
                 slots,
                 dt: s.dt,
@@ -306,7 +294,6 @@ fn corner_rows(
             "corner_set, corner_node and corner_weight must have one shape",
         ));
     }
-    limit("the number of corners", set.len(), synth::MAX_SAMPLES)?;
     Ok((0..set.nrows())
         .map(|i| {
             (0..set.ncols())
@@ -393,7 +380,6 @@ fn synthesize<'py>(
                 "term_vector: must have one row of 6 per term (term_kind)",
             ));
         }
-        limit("the number of terms", kinds.len(), MAX_ROWS)?;
         let weights = slice(weights, "term_weights")?;
         let term_offsets = slice(term_offsets, "term_offsets")?;
         let term_ranges = ranges(&term_offsets, weights.len(), "term_offsets")?;
@@ -423,7 +409,7 @@ fn synthesize<'py>(
                 terms: terms[r].to_vec(),
             })
             .collect();
-        let np = limit("the number of pairs", ps.len(), MAX_ROWS)?;
+        let np = ps.len();
         if po.len() != np || pa.len() != np || pb.len() != np || corner_set.nrows() != np {
             return Err(value_error("the pair arrays must have one length"));
         }

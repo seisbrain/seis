@@ -2,7 +2,7 @@
 //!
 //! Traces are a sequence of 1-D float64 numpy arrays (any lengths),
 //! borrowed without a copy when contiguous (strided ones are copied, at
-//! most ``common.MAX_ROWS`` samples each); ``sampling_rate`` holds one rate
+//! most ``common::MAX_ROWS`` samples each); ``sampling_rate`` holds one rate
 //! (Hz) per trace. Windows are in seconds; parameters are keyword
 //! arguments (``**params``) and those left ``None`` take the Rust defaults
 //! (``FILTERPICKER_DEFAULTS`` and so on; ``METHODS`` and

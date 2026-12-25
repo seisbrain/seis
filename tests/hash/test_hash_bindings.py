@@ -14,9 +14,8 @@ import numpy as np
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from seis._seis import common
 from seis._seis import hash as _hash
-from shared import SAMPLE_SEED, Draws, run_with_threads, slow
+from shared import SAMPLE_SEED, Draws, run_with_threads
 
 from seis.core import channel_table
 from seis.examples import make_synthetic, radiation
@@ -217,22 +216,12 @@ def test_validation(table):
         TakeoffTable(*LAYERS, max_depth=1000.0, depth_spacing=2000.0)
     with pytest.raises(ValueError, match="depth has 3 elements but distance has 2"):
         table.takeoff(np.zeros(2), np.zeros(3))
-    # Lookups are allocated per row: inputs that are all broadcast cannot ask
-    # for more than common.MAX_ROWS.
-    many = np.broadcast_to(np.zeros(1), common.MAX_ROWS + 1)
-    with pytest.raises(ValueError, match="must be at most"):
-        table.takeoff(many, many)
-    # The km copies of metre inputs are checked first: broadcast inputs
-    # (no memory of their own) cannot ask for an allocation beyond the limits
-    with pytest.raises(ValueError, match="must be at most"):
-        TakeoffTable(many, many)
-    with pytest.raises(ValueError, match="must be at most"):
-        run(**dict(ev, azimuth=many, distance=many))
+    # The limit on the events is checked before their depths are copied.
     per_event = np.broadcast_to(np.zeros(1), MAX_EVENTS + 1)
     for name in ("depth", "depth_sigma"):
         with pytest.raises(ValueError, match=f"length of {name}: must be at most"):
             run(**dict(ev, **{name: per_event}))
-    # With an array in memory, broadcasting the other input is fine.
+    # A broadcast input is read as its copy is.
     distance = np.linspace(0.0, 100000.0, 5)
     for depth in (np.broadcast_to(10000.0, 5), np.full(5, 10000.0)):
         angle, kind = table.takeoff(distance, depth)
@@ -241,27 +230,6 @@ def test_validation(table):
         table.takeoff(distance, np.broadcast_to(10000.0, 5))[0],
         table.takeoff(distance, np.full(5, 10000.0))[0],
     )
-
-
-@slow  # needs about 1.3 GB
-def test_takeoff_takes_any_number_of_lookups_in_memory(table):
-    """
-    Arrays in memory are not limited: a 6000 x 6000 mesh, flattened, also
-    with the depth broadcast.
-    """
-    mesh = np.meshgrid(np.linspace(0, 120e3, 6000), np.linspace(0, 25e3, 6000))
-    distance, depth = (a.ravel() for a in mesh)
-    del mesh
-    assert distance.size > common.MAX_ROWS
-    angle, kind = table.takeoff(distance, depth)
-    assert angle.shape == kind.shape == distance.shape
-    k = 1234567
-    one = table.takeoff(distance[k : k + 1], depth[k : k + 1])
-    assert (angle[k], kind[k]) == (one[0][0], one[1][0])
-    del angle, kind
-    flat = np.broadcast_to(depth[k], distance.shape)
-    angle, kind = table.takeoff(distance, flat)
-    assert (angle[k], kind[k]) == (one[0][0], one[1][0])
 
 
 def test_invalid_observation_fails_only_its_event():

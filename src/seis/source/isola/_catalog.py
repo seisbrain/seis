@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from seis._seis.patch import same_units
-from seis.core._checks import code_text, floats
+from seis.core._checks import code_text, floats, require_columns
 from seis.core._keys import pydantic_schema
 from seis.core._lanes import MOTION, Lanes, equal_rates
 from seis.core._uncertainty import ONE_SIGMA
@@ -54,23 +54,12 @@ def check_station_settings(settings: pd.DataFrame | None) -> pd.DataFrame | None
     ``ValueError`` for a bad table."""
     if settings is None:
         return None
-    if not isinstance(settings, pd.DataFrame):
-        raise ValueError(
-            f"station_settings must be a DataFrame, not {type(settings).__name__}"
-        )
-    missing = {"network", "station"} - set(settings.columns)
-    if missing:
-        raise ValueError(f"station_settings lacks the columns {sorted(missing)}")
-    unknown = set(settings.columns) - {"network", "station", *STATION_SETTINGS}
-    if unknown:
-        raise ValueError(
-            f"station_settings has unknown columns {sorted(unknown)}; known: "
-            f"network, station, {', '.join(STATION_SETTINGS)}"
-        )
+    codes = ["network", "station"]
+    require_columns(settings, codes, "station_settings", STATION_SETTINGS, only=True)
     out = settings.copy()
-    for name in ("network", "station"):
+    for name in codes:
         out[name] = code_text(out[name], f"station_settings.{name}")
-    if out.duplicated(["network", "station"]).any():
+    if out.duplicated(codes).any():
         raise ValueError("station_settings repeats a network and station")
     for name, default in STATION_SETTINGS.items():
         if name not in out:

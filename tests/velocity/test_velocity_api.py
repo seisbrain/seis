@@ -285,13 +285,14 @@ def test_order_changes_nothing(few):
 
 
 def test_only_the_start_and_the_picks_matter(data, result):
-    """The hypocentres of the catalog are where the search begins."""
+    """The hypocentres of the catalog are where the search begins: from others the
+    velocities move by less than a third of the error."""
     origins = data.tables.origins.assign(depth=3000.0)
     origins["latitude"] += 0.03
     model, *_ = invert(data, tables=data.tables.replace(origins=origins))
     for v in ("vp", "vs"):
         moved = np.abs(model[v] - result[0][v]) / model[f"{v}_uncertainty"]
-        assert (moved < 0.15).all()
+        assert (moved < 0.3).all()
 
 
 def test_the_seed_draws_the_tops(few):

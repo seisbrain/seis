@@ -52,8 +52,13 @@ def check_kind(kind: str | None, allow_none: bool = True) -> None:
     raise ValueError(f"kind: must be one of {list(KINDS)}, got {kind!r}")
 
 
-def _names(kind: str | None, mode: str) -> list[str]:
-    return [f.name for f in all_formats() if kind in _kinds(f, mode)]
+def choices(kind: str, mode: str) -> str:
+    """What ``file_format`` may be to read or write ``kind``, for an error."""
+    names = f"{[f.name for f in all_formats() if kind in _kinds(f, mode)]}"
+    if kind not in ("events", "stations"):
+        return names
+    more = " or a format name of ObsPy" if _obspy.installed() else _obspy.MISSING
+    return names + more
 
 
 def _kinds(fmt: Format, mode: str) -> tuple[str, ...]:
@@ -64,25 +69,22 @@ def resolve(name, kind: str, mode: str) -> Format:
     """
     The format named ``name`` (a name or alias, case-insensitive) that
     reads (``mode="read"``) or writes ``kind``; ObsPy's format of that name
-    for events and stations when seis has none for the kind.
-    `FormatError` otherwise.
+    for events and stations when seis has none for the kind, to read or to
+    write. `FormatError` otherwise.
     """
     if not isinstance(name, str):
         raise TypeError(f"file_format: must be a str, got {type(name).__name__}")
     fmt = _by_name().get(name.lower())
     if fmt is not None and kind in _kinds(fmt, mode):
         return fmt
-    obspy = _obspy.fallback(name, kind, mode)
-    if obspy is not None:
-        return obspy
-    choices = f"the formats that {mode} {kind}: {_names(kind, mode)}"
+    if fmt is None or kind not in fmt.reads:
+        obspy = _obspy.fallback(name, kind, mode)
+        if obspy is not None:
+            return obspy
+    wrong = f"unknown format {name!r}"
     if fmt is not None:
-        raise FormatError(f"format {fmt.name!r} does not {mode} {kind}; {choices}")
-    hint = ""
-    if kind in ("events", "stations"):
-        more = " or a format name of ObsPy"
-        hint = more if _obspy.installed() else _obspy.MISSING
-    raise FormatError(f"unknown format {name!r}; {choices}{hint}")
+        wrong = f"format {fmt.name!r} does not {mode} {kind}"
+    raise FormatError(f"{wrong}; the formats that {mode} {kind}: {choices(kind, mode)}")
 
 
 def by_extension(extension: str, kind: str, mode: str) -> list[Format]:
@@ -125,13 +127,6 @@ def detect(src: Source, kind: str | None) -> Format:
             "constant in each layer. If they are linear between the lines, read it "
             'with seis.io.read_velocity_model(path, "growclust.vzmodel"); else write '
             "it as CSV with the columns depth, vp, vs (m, m/s)"
-        )
-    if kind == "events" and src.extension == ".csv":
-        raise FormatError(
-            f"{src.name}: a CSV file of events is a table, which every program takes "
-            'as {"events": pandas.read_csv(path, dtype={"event_id": str})}, with the '
-            "columns event_id, time (UTC), latitude, longitude, depth (m, positive "
-            "down) and magnitude"
         )
     raise FormatError(
         f"no format{of} recognized in {src.name}; give file_format, one of "

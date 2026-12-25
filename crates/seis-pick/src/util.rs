@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use crate::error::{PickError, check_finite};
+use crate::error::PickError;
 
 /// Sums of `src` over each window of `w` samples: `out[s]` is the sum of
 /// `src[s .. s + w]`, for `s` in `0 ..= n - w` (empty when `w` is 0 or
@@ -27,17 +27,17 @@ pub(crate) fn window_sums(src: &[f64], w: usize) -> Vec<f64> {
     out
 }
 
-/// The largest |value| of `x` (0 for no data; NaN ignored, as by
-/// `f64::max`) and whether every value is finite, in one pass of eight
+/// The largest |value| of `x` less `level` (0 for no data; NaN ignored, as
+/// by `f64::max`) and whether every value is finite, in one pass of eight
 /// lanes that the compiler vectorizes (`f64::max` alone is a chain of
 /// dependent operations).
-fn scan(x: &[f64]) -> (f64, bool) {
+fn scan(x: &[f64], level: f64) -> (f64, bool) {
     let mut lanes = [0.0f64; 8];
     let mut finite = [true; 8];
     let (blocks, rest) = x.as_chunks::<8>();
     for block in blocks {
         for ((m, f), v) in lanes.iter_mut().zip(&mut finite).zip(block) {
-            let a = v.abs();
+            let a = (v - level).abs();
             // (false for NaN: NaN is ignored, as by f64::max)
             *m = if a > *m { a } else { *m };
             *f &= a <= f64::MAX;
@@ -46,15 +46,15 @@ fn scan(x: &[f64]) -> (f64, bool) {
     let mut max = lanes.iter().fold(0.0f64, |m, &v| m.max(v));
     let mut all_finite = finite.iter().all(|&f| f);
     for v in rest {
-        max = max.max(v.abs());
-        all_finite &= v.is_finite();
+        max = max.max((v - level).abs());
+        all_finite &= (v - level).is_finite();
     }
     (max, all_finite)
 }
 
 /// The largest |value| of `x` ([`scan`]).
 pub(crate) fn largest(x: &[f64]) -> f64 {
-    scan(x).0
+    scan(x, 0.0).0
 }
 
 /// Power of two that brings `max` (a largest |value|) into `[1, 2)` (as
@@ -99,24 +99,30 @@ fn scaled_by(x: &[f64], k: f64) -> Cow<'_, [f64]> {
     }
 }
 
-/// `x` checked finite ([`check_finite`]) and multiplied by
-/// [`safe_scale`] (borrowed when that is 1), in one pass over finite data.
-/// For functions that do not depend on the scale of the data.
+/// [`safe_scale`] of `x` less `level`, checked finite, in one pass over
+/// finite data. For functions that do not depend on the scale of the data.
+pub(crate) fn finite_scale(name: &'static str, x: &[f64], level: f64) -> Result<f64, PickError> {
+    let (max, finite) = scan(x, level);
+    if !finite {
+        let index = x.iter().position(|v| !(v - level).is_finite());
+        let index = index.expect("scan found a value that is not finite");
+        return Err(PickError::NonFinite { name, index });
+    }
+    Ok(safe_scale_of(max))
+}
+
+/// `x` multiplied by its [`finite_scale`] (borrowed when that is 1).
 pub(crate) fn finite_safely_scaled<'a>(
     name: &'static str,
     x: &'a [f64],
 ) -> Result<Cow<'a, [f64]>, PickError> {
-    let (max, finite) = scan(x);
-    if !finite {
-        check_finite(name, x)?;
-        unreachable!("scan found a non-finite value that check_finite did not");
-    }
-    Ok(scaled_by(x, safe_scale_of(max)))
+    Ok(scaled_by(x, finite_scale(name, x, 0.0)?))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::check_finite;
 
     #[test]
     fn scales() {
@@ -130,6 +136,11 @@ mod tests {
         assert!(matches!(scaled(&[1.0]), Cow::Borrowed(_)));
         assert_eq!(&*scaled(&[1e300]), &[1e300 * 2f64.powi(-996)]);
         assert_eq!(&*scaled(&[3.0; 11]), &[3.0; 11]);
+        // Less a level, from which a finite value can be too far.
+        assert_eq!(finite_scale("x", &[7.0, 7.5], 7.0), Ok(1.0));
+        assert_eq!(finite_scale("x", &[1e300, 0.0], 1e300), Ok(2f64.powi(-996)));
+        let e = finite_scale("x", &[0.0, 1e308], -1e308).unwrap_err();
+        assert!(matches!(e, PickError::NonFinite { index: 1, .. }));
         // Non-finite data: the error of check_finite, wherever the value is.
         for n in [1, 7, 8, 9, 300, 1000] {
             for at in [0, n / 2, n - 1] {

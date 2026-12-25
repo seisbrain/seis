@@ -75,14 +75,8 @@ SP_COLUMNS = ("event_id", "network", "station", "sp_ratio")
 def check_sp_ratios(sp_ratios: pd.DataFrame | None) -> None:
     """Check the columns of the S/P ratio table (before any work)."""
     if sp_ratios is not None:
-        require_columns(sp_ratios, SP_COLUMNS, "sp_ratios")
-        known = (*SP_COLUMNS, "location", "channel")
-        more = [str(c) for c in sp_ratios.columns if c not in known]
-        if more:
-            raise ValueError(
-                f"sp_ratios: HASH reads {', '.join(SP_COLUMNS)} alone, not "
-                f"{', '.join(more)}"
-            )
+        codes = ("location", "channel")
+        require_columns(sp_ratios, SP_COLUMNS, "sp_ratios", codes, only=True)
 
 
 #: Columns of `Inputs.observations`.

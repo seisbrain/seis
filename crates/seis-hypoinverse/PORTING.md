@@ -446,7 +446,7 @@ Hypoinverse now uses the shared layer:
 
 - **Rust crate.** `seis_core::time` (`days_from_civil`, `civil_from_days`, `epoch_seconds`) for archive minutes in `formats/fortran.rs`; `seis_core::geo` (`wrap_dlon` in `utm.rs`, `normalize_longitude` in `locate.rs`); `seis_check` for the station, pick and event counts, the event offsets and the values in `config.rs` and `input.rs` (`HypoError::Check`). The golden digests did not change: the crate's results are bit for bit those of before.
 - **Bindings.** `common.rs`: `view`, `view_opt`, `value_error`, `same_len`, `limit`, `Addresses`, `Columns`, `MAX_ROWS` and `detach` (every rayon call).
-- **Python.** `seis.core.tables` (`to_tables`, `new_rows`, `output_results`, `check_input`), `select` (`preferred_origins`, `phase_picks`, `join_stations`), `params.Defaults`, `checks.as_1d`, `times` and `warnings`. The catalog is read once into event tables, and the picks, stations and trials are columns; the origins and arrivals go back through `output_results`. The reference wrapper reads the catalog and writes its results through the same code.
+- **Python.** `seis.core.tables` (`to_tables`, `new_rows`, `output_results`), `select` (`preferred_origins`, `phase_picks`, `join_stations`), `params.Defaults`, `checks.as_1d`, `times` and `warnings`. The catalog is read once into event tables, and the picks, stations and trials are columns; the origins and arrivals go back through `output_results`. The reference wrapper reads the catalog and writes its results through the same code.
 
 The pick-weight rule of `seis.core._relative` (`time_weight` when finite, else 1) does not apply: Hypoinverse weights picks by weight codes from their uncertainties, as before.
 

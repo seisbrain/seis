@@ -39,8 +39,7 @@ def runs():
         )
         places = first_channels(channel_table(data.inventory))
         other = velest(data.tables, places, data.start)
-        # (VELEST prints 0.01 km/s)
-        doubt = np.hypot([model["vp_uncertainty"], model["vs_uncertainty"]], 5.0)
+        doubt = np.array([model["vp_uncertainty"], model["vs_uncertainty"]])
         velocities = [np.array([m["vp"], m["vs"]]) for m in (model, vars(other), EARTH)]
         delays = delays.set_index("station")[DELAYS]
         late = [d - d.mean() for d in (delays, other.delays.loc[delays.index])]

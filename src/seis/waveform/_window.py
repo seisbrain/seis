@@ -21,7 +21,7 @@ from seis._seis import xcorr as _xcorr
 from seis.citations import cite
 from seis.core import _lanes, _warn
 from seis.core._checks import require_columns
-from seis.core.select import _keep, phase_kind, phase_picks, timed_picks
+from seis.core.select import check_picks, phase_picks, timed_picks
 from seis.core.tables import conform, to_tables
 from seis.warnings import MissingWaveformWarning
 
@@ -211,13 +211,11 @@ def _pick_table(picks, phase: str) -> pd.DataFrame:
     """The picks of ``phase`` with a time: network, station, location,
     channel, time (ns), event_id and resource_id."""
     if isinstance(picks, pd.DataFrame):
-        require_columns(picks, ("network", "station", "time", "phase_hint"), "picks")
-        table = conform(picks, "picks")
-        hint = table["phase_hint"].to_numpy(dtype=object)
-        table = table[_keep(table, hint, phase_kind(hint), (phase,))]
+        check_picks(picks)
+        tables = conform(picks, "picks")
     else:
-        table = phase_picks(to_tables(picks), (phase,), arrivals=False)
-    table = timed_picks(table)
+        tables = to_tables(picks)
+    table = timed_picks(phase_picks(tables, (phase,), arrivals=False))
     cols = ["network", "station", "location", "channel", "event_id", "resource_id"]
     out = pd.DataFrame(
         {c: table[c].fillna("").astype(str).to_numpy(dtype=object) for c in cols}
@@ -362,7 +360,7 @@ def trim_to(
     ----------
     waveforms : obspy.Stream, Patch or Spool
         The records, of each event or continuous: anything that `seis.spool()` reads.
-    references : Catalog, EventTables, pandas.DataFrame or Clusters
+    references : path, Catalog, Event, EventTables, pandas.DataFrame or Clusters
         What to cut around: the picks of a catalog, or of a table with at least
         ``network``, ``station``, ``time`` and ``phase_hint``. Or the clusters that
         `cluster()` found in these same traces: then the windows of a cluster hold

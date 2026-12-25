@@ -17,7 +17,7 @@ from seis._seis import pick as _pick
 from seis.core import _lanes, _objects, _warn
 from seis.core import tables as T
 from seis.core._checks import code_text
-from seis.core.select import NSLC, _hints, phase_kind, pick_errors
+from seis.core.select import NSLC, _hints, check_picks, phase_kind, pick_errors
 from seis.core.times import to_datetime64
 from seis.warnings import MissingWaveformWarning, PickSkippedWarning
 from seis.waveform._xcorr import CHANNELS
@@ -54,14 +54,10 @@ class Rows:
 def read_picks(picks) -> Rows:
     """The picks of a pick table or of anything `to_tables()` reads."""
     if isinstance(picks, pd.DataFrame):
-        need = ("network", "station", "time", "phase_hint")
-        missing = [c for c in need if c not in picks]
-        if missing:
-            raise ValueError(f"picks: a pick table needs the columns {missing}")
+        check_picks(picks)
         return Rows("frame", picks)
-    kind = T.check_input(picks)
     tables = T.to_tables(picks)
-    return Rows(kind, tables.picks, tables)
+    return Rows(T.object_kind(picks), tables.picks, tables)
 
 
 def _text(df: pd.DataFrame, name: str) -> np.ndarray:

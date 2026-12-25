@@ -702,34 +702,6 @@ class TestColumns:
             want = [_expected(*r, path) for r in rows]
             assert got == want, (table, column)
 
-    def test_brief_read_matches_the_full_one(self, full, full_tables):
-        # pick_table's shortcut: pick columns it does not use are blank.
-        brief = T._read(full, brief=True)
-        used = [
-            "event_id",
-            "resource_id",
-            "time",
-            "network",
-            "station",
-            "location",
-            "channel",
-            "waveform_resource_uri",
-            "phase_hint",
-            "polarity",
-            "onset",
-            "uncertainty",
-            "lower_uncertainty",
-            "upper_uncertainty",
-            "confidence_level",
-        ]
-        pd.testing.assert_frame_equal(brief.picks[used], full_tables.picks[used])
-        assert list(brief.picks.columns) == list(schema.PICK_SCHEMA)
-        for name in schema.TABLES:
-            if name != "picks":
-                pd.testing.assert_frame_equal(
-                    getattr(brief, name), getattr(full_tables, name)
-                )
-
 
 class TestRoundTrip:
     @pytest.mark.parametrize("output", ["pydantic", "obspy"])
@@ -935,14 +907,18 @@ class TestMappingInput:
         with pytest.raises(ValueError, match="picks has rows without an event_id"):
             T.to_tables({"picks": blank})
 
-    @pytest.mark.parametrize("name", ["events", "picks", "arrivals"])
-    def test_no_column_event_id(self, name):
-        """As in a file whose column is ``id``: the error has its columns."""
-        table = pd.DataFrame({"id": [1], "lat": [35.0], "depth_km": [8.0]})
-        match = rf"{name}: there is no column event_id; .*\['id', 'lat', 'depth_km'\]"
-        with pytest.raises(ValueError, match=match):
-            T.to_tables({name: table})
-        assert not len(T.to_tables({name: table.iloc[:0]}).events)
+    def test_no_column_event_id(self):
+        """Only the events by themselves need none: they are numbered."""
+        table = pd.DataFrame({"time": [0.0, 1.0]})
+        for obj in (table, {"events": table}):
+            assert T.to_tables(obj).origins["event_id"].tolist() == ["0", "1"]
+        match = r"there is no column event_id; the columns are \['time'\]"
+        for tables in ({"picks": table}, {"events": table, "picks": pd.DataFrame()}):
+            with pytest.raises(ValueError, match=f"^{next(iter(tables))}: {match}$"):
+                T.to_tables(tables)
+        with pytest.raises(ValueError, match="arrivals has rows without an event_id"):
+            T.to_tables({"arrivals": pd.DataFrame({"phase": ["P"]})})
+        assert not len(T.to_tables({"picks": table[:0]}).events)
 
     def test_duplicate_ids(self):
         picks = pd.DataFrame(
@@ -1038,47 +1014,35 @@ class TestMappingInput:
         assert T.EventTables.picks.name == "picks"
 
     def test_bad_input(self):
-        with pytest.raises(TypeError, match="expected an ObsPy"):
+        with pytest.raises(TypeError, match=r"^catalog: must be a path, .* got int$"):
             T.to_tables(42)
 
-    def test_a_table_of_picks_is_a_catalog(self, full_tables):
-        """By itself, and no other table is."""
+    def test_a_table_is_a_catalog(self, full_tables):
+        """One of picks if it has a column ``station``, else one of events."""
         picks, events = full_tables.picks, full_tables.events
         assert T.object_kind(picks) == "tables"
         assert_tables_equal(T.to_tables(picks), T.to_tables({"picks": picks}))
         for obj in (picks, {"picks": picks}):
-            for read in (True, False):
-                t = T.to_tables(obj, read_picks=read)
-                assert t.events["event_id"].tolist() == events["event_id"].tolist()
-                assert len(t.picks) == read * len(picks)
-        # The picks give the order of the events, also unread.
+            t = T.to_tables(obj, read_picks=False)  # (tables keep them)
+            assert_tables_equal(t, T.to_tables(picks))
+            assert t.events["event_id"].tolist() == events["event_id"].tolist()
+        # The picks give the order of the events.
         named = {"focal_mechanisms": pd.DataFrame({"event_id": ["b", "a"]})}
         named["picks"] = pd.DataFrame({"event_id": ["a", "b"], "time": 0.0})
-        for read in (True, False):
-            t = T.to_tables(named, read_picks=read)
-            assert t.events["event_id"].tolist() == ["a", "b"]
-        for table, lacks in (
-            (picks.drop(columns="event_id"), "event_id"),
-            (events, "station, phase_hint, time"),
+        assert T.to_tables(named).events["event_id"].tolist() == ["a", "b"]
+        assert_tables_equal(T.to_tables(events), T.to_tables({"events": events}))
+        with pytest.raises(
+            ValueError, match=r"^picks: there is no column event_id, time"
         ):
-            with pytest.raises(
-                TypeError, match=f"no column {lacks}; give other tables"
-            ):
-                T.to_tables(table)
+            T.to_tables(picks.drop(columns=["event_id", "time"]))
 
 
 class TestOutput:
-    def test_check_input(self, full, full_tables):
-        assert T.check_input(full) == "obspy"
-        assert T.check_input({}) == "tables"
-        assert T.check_input(full_tables) == "tables"
-        with pytest.raises(TypeError, match=r"not str .*seis\.io\.read_events"):
-            T.check_input("catalog.xml")
-
     def test_object_kind(self, full, full_tables):
         assert T.object_kind(full) == "obspy"
         assert T.object_kind(T.to_pydantic(full_tables)) == "pydantic"
-        assert T.object_kind(full_tables) == "tables"
+        for tables in (full_tables, {}, full_tables.events, "events.xml"):
+            assert T.object_kind(tables) == "tables"
 
 
 def _results(t: T.EventTables):

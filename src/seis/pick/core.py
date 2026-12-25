@@ -15,8 +15,9 @@ from seis.citations import cite
 from seis.citations._bib import OBSPY
 from seis.core import _lanes, _warn
 from seis.core import tables as T
-from seis.core._checks import not_negative, require_columns
+from seis.core._checks import not_negative
 from seis.core._params import Defaults, compiled_names
+from seis.core.select import check_picks
 from seis.core.times import to_datetime64
 from seis.pick import _catalog as C
 from seis.warnings import MissingWaveformWarning, PickSkippedWarning
@@ -137,7 +138,8 @@ def characteristic(
         ``"classic"``, ``"recursive"``, ``"delayed"``, ``"carl"`` or ``"z"``,
         as for `trigger()`, or ``"filterpicker"`` (Lomax et al., 2012).
     sta, lta : float, optional
-        Short and long window (s). ``"z"`` has only ``sta``.
+        Short and long window (s). Rounded to samples, ``sta`` must be the
+        shorter one. ``"z"`` has only ``sta``.
     ratio, quiet : float, optional
         The factor of the long average and the noise of ``"carl"``.
     filter_window, long_window, trigger_threshold, period_ratio : optional
@@ -207,7 +209,8 @@ def trigger(
         et al., 1998), ``"carl"`` (Earthworm's carlSTAtrig) or ``"z"`` (the
         Z-detector).
     sta, lta : float, optional
-        Short and long window (s). ``"z"`` has only ``sta``.
+        Short and long window (s). Rounded to samples, ``sta`` must be the
+        shorter one. ``"z"`` has only ``sta``.
     ratio, quiet : float, optional
         The factor of the long average and the noise of ``"carl"``.
     trigger_threshold, detrigger_threshold : float, optional
@@ -572,7 +575,7 @@ def refine(
     [guide](../user-guide/pick.qmd#which-channel).
     """
     pre, post = not_negative("pre", pre), not_negative("post", post)
-    require_columns(picks, ("network", "station", "time"), "picks")
+    check_picks(picks, ("network", "station", "time"))
     out = picks.copy()
     rows, lanes, lane, index, missing = C.find_lanes(
         _lanes.lanes(waveforms), out, range(len(out)), C.components(out), (pre, post)
@@ -634,7 +637,7 @@ def polarity(
     ----------
     waveforms : obspy.Stream, Patch or Spool
         The raw waveforms, positive up: anything `seis.spool()` reads.
-    picks : Catalog, EventTables or pandas.DataFrame
+    picks : path, Catalog, Event, EventTables or pandas.DataFrame
         A catalog or event of any kind, or a pick table with ``network``,
         ``station``, ``time`` and ``phase_hint``.
     method : str, default "pugh"

@@ -168,9 +168,11 @@ def test_source_parameters_skip_failed_fits_and_need_a_fit_table():
     assert len(par) == 1
     with pytest.raises(ValueError, match=r"^fits: none has status 0"):
         source.source_parameters(fits.assign(status=5))
-    with pytest.raises(ValueError, match="fit_spectra"):
+    with pytest.raises(ValueError, match="fits: there is no column event_id, "):
         source.source_parameters(pd.DataFrame({"mw": [1.0]}))
-    with pytest.raises(ValueError, match=r"missing \['fc_lower_uncertainty'\]$"):
+    with pytest.raises(
+        ValueError, match="fits: there is no column fc_lower_uncertainty; "
+    ):
         source.source_parameters(fits.drop(columns="fc_lower_uncertainty"))
     with pytest.raises(ValueError, match="n_iqr"):
         source.source_parameters(fits, n_iqr=-1.0)

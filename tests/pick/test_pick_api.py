@@ -245,7 +245,7 @@ def test_refine_finds_traces_as_polarity_does():
     pd.testing.assert_series_equal(no_channel["time"], named["time"])
     numeric = base.iloc[:2].assign(time=lambda d: d["time"].astype("int64") / 1e9)
     pd.testing.assert_series_equal(ap.refine(st, numeric)["time"], named["time"])
-    with pytest.raises(ValueError, match=r"missing columns \['time'\]"):
+    with pytest.raises(ValueError, match="picks: there is no column time"):
         ap.refine(st, base.drop(columns="time"))
 
 
@@ -478,6 +478,8 @@ def test_no_channel_of_the_component(stream):
         ap.filterpicker(stream, phases=["Z", "N"])
     with pytest.raises(ValueError, match=r"sta: must be shorter than lta \(0.5 s\)"):
         ap.trigger(stream, sta=10, lta=0.5)
+    with pytest.raises(ValueError, match=r"got 0\.1 s: 10 and 10 samples at 100 Hz"):
+        ap.trigger(stream, sta=0.1, lta=0.104)
     with pytest.raises(ValueError, match="none of component Z"):
         ap.filterpicker(stream.select(channel="HHN"))
 

@@ -11,7 +11,6 @@ import numpy as np
 import pandas as pd
 from obspy import UTCDateTime
 
-from seis.core import tables as T
 from seis.core.stations import StationLookup, StationsLike
 from seis.core.times import to_datetime64, to_utcdatetimes
 from seis.exceptions import ProgramError
@@ -272,7 +271,6 @@ def locate(
     with arrivals linked to the picks. Events Hypoinverse could not locate
     keep their origins, listed in one ``LocationFailedWarning``.
     """
-    T.check_input(catalog)
     _catalog.check_start(start_from)
     station_delays = _catalog.check_delays(delays)
     for station, _ in station_delays:

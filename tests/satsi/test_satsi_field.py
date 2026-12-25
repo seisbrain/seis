@@ -115,10 +115,9 @@ def test_event_ids_that_are_numbers():
         assert stress["n_mechanisms"].tolist() == [20, 20]
 
 
-def test_columns_of_other_names():
+def test_mechanisms_without_planes():
     """The message has the names that the columns must have."""
-    planes = pd.DataFrame(field([20], 0)[1], ["strike", "dip", "rake"]).T
-    given = {"focal_mechanisms": planes.assign(event_id=np.arange(20).astype(str))}
+    given = {"focal_mechanisms": pd.DataFrame({"event_id": ["0", "1"]})}
     wanted = "strike_1, dip_1 and rake_1 in the table focal_mechanisms"
     for call in (satsi.stress_tensor, lambda x: satsi.stress_field(x, groups={"0": 1})):
         with (

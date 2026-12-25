@@ -174,7 +174,7 @@ INPUTS = {
     "spectra": "the patch of seis.source.spectra()",
     "start": "that of the samples of a source",
     "station_settings": "a table of the stations to use, their weights and bands",
-    "stations": "an inventory or a station table",
+    "stations": "a station file, an inventory or a station table",
     "store": "Green's functions",
     "stores": "several of them",
     "stress": "the first result of seis.source.satsi.stress_field()",

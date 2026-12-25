@@ -55,10 +55,10 @@ def fit_etas(
 
     Parameters
     ----------
-    catalog : Catalog, Event or EventTables
-        Any catalog, or ``{"events": df}``. An event counts with its preferred
-        origin and magnitude, else its last; one without a magnitude, an origin
-        time or an epicentre is left out with a warning.
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
+        Any catalog, or a table of events. An event counts with its preferred origin and
+        magnitude, else its last; one without a magnitude, an origin time or an
+        epicentre is left out with a warning.
     completeness_magnitude : float
         The magnitude from which the catalog has every event, such as
         `seis.catalog.completeness_magnitude()` gives. It is the centre of a
@@ -214,7 +214,7 @@ def simulate_etas(
     time_min, time_max : datetime-like
         The first and the last time of the catalog. A forecast can start at
         the very time of an earthquake of ``catalog``.
-    catalog : Catalog, Event or EventTables, optional
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame, optional
         The events up to ``time_min``, itself included, whose aftershocks go on
         in the new catalog. Those after ``time_min`` and those below the reference
         magnitude are not read. Without it nothing happened before.

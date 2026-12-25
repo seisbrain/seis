@@ -206,7 +206,9 @@ class TestRelative:
         assert spaced["phase"].tolist() == ["S"]  # the one P/S rule
         kept = relative.check_differential_times(dt.assign(cc=0.8))
         assert kept["cc"].tolist() == [0.8] and kept["weight"].tolist() == [1.0]
-        with pytest.raises(ValueError, match="missing columns"):
+        with pytest.raises(
+            ValueError, match="differential times: there is no column dt"
+        ):
             relative.check_differential_times(dt.drop(columns="dt"))
         for depth in ("pP", "PKP", "pg"):
             match = rf"must be P or S first arrivals.*'{depth}'"

@@ -137,6 +137,8 @@ print(f"median depth error {depth_error(before):.0f} m, then {depth_error(after)
 
 A tenth is narrow, as the start model has already located the earthquakes. State more if yours may be further off: from start models 15 or 20 % too fast, the worst velocity below 1 km was 13 % off with a tenth, and 7 % with a fifth (the median of [20 made-up runs](../about/velocity_model.qmd#how-far-to-trust-the-uncertainties), picks with errors of 0.05 s). [`invert_dispersion()`](surface.qmd) has 0.4 of Vs, for curves alone.
 
+If you trust your model, give `vp_uncertainty=0, vs_uncertainty=0`: the velocities stay as they are and you get its delays alone, which in a [made-up 3D earth](https://seisbrain.github.io/seis_studies/studies/28-velocity-model-from-picks/) improved the locations as much as an inversion did.
+
 You don't need uncertainties for the picks. What the model can't explain is found from the residuals and added to each pick's own uncertainty. Here the picks claim 0.02 s but were made with 0.05 s, so for P and S this much is added (s):
 
 ```{python}
@@ -171,6 +173,8 @@ wrong = fit[fit["residual"].abs() > 0.5]
 clean = catalog.replace(picks=picks[~picks["resource_id"].isin(wrong["pick_id"])])
 len(wrong)
 ```
+
+- **Run it again without the picks that fit badly,** more than 0.5 s off: in a made-up 3D earth this moved 79 of 200 velocities by more than their uncertainty, in an earth of layers 10 of 200.
 
 - **Look at the delays on a map.** Neighbours should be alike, late on sediments and early on hard rock. One that stands out may have a wrong clock or wrong coordinates. If they are wrong by degrees, the result can converge to nonsense without a warning, with a `p_time_uncertainty` of seconds.
 

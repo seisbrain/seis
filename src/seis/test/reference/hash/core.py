@@ -195,7 +195,6 @@ def focal_mechanisms(
     solution and its multiples are added as focal mechanisms; ``catalog`` is not
     changed.
     """
-    T.check_input(catalog)
     known = SETTINGS | check_settings(
         settings, SETTINGS, ("nmax0", "dep2"), "the original, which fixes it"
     )

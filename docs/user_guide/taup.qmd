@@ -48,11 +48,9 @@ first[["station", "wave", "phase", "travel_time"]].head(4)
 ### From your own files
 
 ```python
-import seis.io as sio
-
 arrivals = taup.travel_times(
-    sio.read_events("events.xml"),  # QuakeML, NORDIC, ...
-    sio.read_stations("stations.xml"),  # StationXML, or CSV
+    "events.xml",  # QuakeML, NORDIC, ...
+    "stations.xml",  # StationXML, or CSV
     "model.csv",
 )
 arrivals.to_csv("arrivals.csv", index=False)

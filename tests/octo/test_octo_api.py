@@ -396,7 +396,7 @@ class TestAssociate:
         got = octo.associate(few, dataset.inventory, V)
         pd.testing.assert_frame_equal(got.origins[ORIGIN[1:]], want.origins[ORIGIN[1:]])
         assert (got.picks["resource_id"] != "").all()
-        with pytest.raises(ValueError, match=r"missing columns.*phase_hint"):
+        with pytest.raises(ValueError, match="picks: there is no column phase_hint"):
             octo.associate(few.drop(columns="phase_hint"), dataset.inventory, V)
 
     def test_skips_and_warns(self, dataset):

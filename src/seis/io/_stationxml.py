@@ -1,8 +1,7 @@
 """
-FDSN StationXML, read into a channel table (`seis.core.stations.channel_table()`)
-and written by Rust (an ObsPy inventory by ObsPy). ``seis.read_inventory`` reads
-inventories with this reader. ObsPy reads and writes its other inventory formats
-(``SC3ML``, ``STATIONTXT``, ...) where ``file_format`` names one.
+FDSN StationXML, read into an inventory and written by Rust (an ObsPy inventory by
+ObsPy). ObsPy reads and writes its other inventory formats (``SC3ML``,
+``STATIONTXT``, ...) where ``file_format`` names one.
 """
 
 from __future__ import annotations
@@ -15,8 +14,9 @@ import pandas as pd
 
 from seis._seis import stationxml as _sx
 from seis.core import _warn
+from seis.core._checks import floats, require_columns
 from seis.core._keys import is_inventory
-from seis.core.stations import _channel_rows, channel_table
+from seis.core.stations import CHANNEL_COLUMNS, _channel_rows, channel_table
 from seis.core.times import ExactTime, text_ns
 from seis.io._format import Format
 from seis.io._source import Source, text_arrays, write_bytes
@@ -34,12 +34,14 @@ def _document(stations) -> bytes:
     """
     import seis
 
+    names = [*_CHANNEL_VALUES, "site"]
+    require_columns(stations, (), "stations", (*CHANNEL_COLUMNS, *names))
     table = _channel_rows(stations)
     codes = ["network", "station", "location", "channel"]
     table = table.assign(**{c: table[c].str.strip() for c in codes})
-    more = stations.reindex(columns=[*_CHANNEL_VALUES, "site"]).iloc[table.index]
+    more = stations.reindex(columns=names).iloc[table.index]
     for name in _CHANNEL_VALUES:
-        table[name] = pd.to_numeric(more[name]).array
+        table[name] = floats(more[name], f"stations.{name}")
     table["site"] = more["site"].astype(object).where(more["site"].notna(), "").array
     networks: dict[str, dict[str, list]] = {}
     rows: Iterable[Any] = table.itertuples(index=False)
@@ -105,26 +107,6 @@ def _write_inventory(stations, path, format: str) -> None:
             stations = Inventory.from_table(stations)
         stations = stations.to_obspy()
     write_bytes(path, obspy_bytes(stations, format, "stations"))
-
-
-def _read_inventory(src: Source, format: str | None = None):
-    """The ``obspy.Inventory`` of a file read by ObsPy (``format`` None:
-    detected)."""
-    import obspy
-
-    from seis.io._obspy import on_disk
-
-    try:
-        with on_disk(src) as path:
-            return obspy.read_inventory(path, format)
-    except Exception as e:  # (ObsPy's readers raise many kinds)
-        what = format or "an inventory"
-        raise ValueError(f"{src.name}: not readable as {what}: {e}") from e
-
-
-def _read_stations(src: Source, format: str | None = None) -> pd.DataFrame:
-    """The channel table of `_read_inventory()`."""
-    return channel_table(_read_inventory(src, format))
 
 
 def parse_document(data: bytes):
@@ -212,11 +194,15 @@ def document_table(frames: dict[str, pd.DataFrame], kept: tuple | None = None):
     return channel_table(rows.sort_values("station_row", kind="stable"))
 
 
-def _read(src: Source, kind: str) -> pd.DataFrame:
+def _read(src: Source, kind: str):
+    """The inventory of a file: ObsPy's of one that seis's reader leaves to it."""
+    from seis.inventory._inventory import Inventory, _Contents
+    from seis.io import _obspy
+
     doc = read_document(src)
     if doc is None:
-        return _read_stations(src, "STATIONXML")  # (read, or refused, by ObsPy)
-    return document_table(document_frames(doc))
+        return _obspy.read(src, kind, "STATIONXML")
+    return Inventory._of(_Contents(doc))
 
 
 def _write(stations, dest, kind: str) -> None:

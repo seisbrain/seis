@@ -54,11 +54,11 @@ def invert_velocity_model(
 
     Parameters
     ----------
-    catalog : Catalog, Event or EventTables
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
         Events with P and S picks, and origins to start from. Use well recorded
         events: ten or more picks each, with stations on all sides and one of
         them near. Events with fewer than 5 usable picks are left out.
-    stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
+    stations : path, Inventory or pandas.DataFrame
         The stations with their coordinates.
     velocity_model : pandas.DataFrame or path
         The layers to start from (`seis.core.velocity.layered_model()`). The

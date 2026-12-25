@@ -12,7 +12,6 @@ import pandas as pd
 
 from seis._seis import hash as _hash
 from seis.core import _warn
-from seis.core import tables as T
 from seis.core._checks import as_1d, positive
 from seis.core._failed import output_results
 from seis.core._params import (
@@ -21,7 +20,7 @@ from seis.core._params import (
     check_settings,
     takes_settings,
 )
-from seis.core.stations import StationsLike
+from seis.core.stations import StationsLike, channel_table
 from seis.core.velocity import layer_nodes, model_from
 from seis.source.hash._catalog import (
     PROGRAM,
@@ -173,7 +172,6 @@ def run(
     **options,
 ):
     """`focal_mechanisms()`, with the errors of HASH v1.2 if ``legacy``."""
-    T.check_input(catalog)
     check_given(options)
     traced = velocity_model is not None
     if traced and stations is None:
@@ -217,7 +215,7 @@ def run(
     farthest = options["max_station_distance"]
     inputs = collect(
         catalog,
-        stations,
+        None if stations is None else channel_table(stations),
         traced,
         sp_ratios=sp_ratios,
         takeoff_uncertainty=sthe,
@@ -343,13 +341,13 @@ def focal_mechanisms(
 
     Parameters
     ----------
-    catalog : Catalog, Event or EventTables
-        Located events whose P picks have a ``polarity``: an ObsPy or pydantic
-        catalog or event, or event tables.
-    stations : Inventory or pandas.DataFrame, optional
-        An Inventory (seis's or ObsPy's), or a table with ``network``,
-        ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
-        Needed with a ``velocity_model``.
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
+        Located events whose P picks have a ``polarity``: anything
+        `seis.core.to_tables()` reads.
+    stations : path, Inventory or pandas.DataFrame, optional
+        A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
+        ``station``, ``latitude``, ``longitude`` and ``elevation`` (m). Needed with a
+        ``velocity_model``.
     velocity_model : pandas.DataFrame, str, PathLike or a list of them, optional
         A 1D model (`seis.core.velocity.layered_model()`) to trace the rays in,
         or the path of a file of one. It is cut at the mean elevation of the

@@ -188,9 +188,9 @@ def test_writer_and_reader_errors(tmp_path):
     bad.write_text("AAA 1.0\n")
     with pytest.raises(ValueError, match="station"):
         io.read_stations(bad)
-    with pytest.raises(ValueError, match="missing columns"):
+    with pytest.raises(ValueError, match="stations: there is no column latitude, "):
         io.write_stations(pd.DataFrame({"code": ["A"]}), tmp_path / "s")
-    with pytest.raises(ValueError, match=r"missing columns \['code'\]"):
+    with pytest.raises(ValueError, match="stations: there is no column network, st"):
         io.write_stations(
             pd.DataFrame({"latitude": [1.0], "longitude": [1.0], "elevation": [0.0]}),
             tmp_path / "s",

@@ -28,7 +28,7 @@
 //! underflow.
 
 use crate::error::{PickError, check_finite};
-use crate::util::{finite_safely_scaled, window_sums};
+use crate::util::{finite_safely_scaled, finite_scale, window_sums};
 use dasrust_core::kernels::detect::Stalta;
 use std::borrow::Cow;
 
@@ -113,16 +113,25 @@ fn mean_square_ratio(short: &[f64], long: &[f64], nsta: usize, nlta: usize, out:
 
 /// Recursive STA/LTA: `sta = x²/nsta + (1 - 1/nsta) sta` and likewise
 /// `lta`, from sample 1 on (as ObsPy), `out[i] = sta / lta`; the first
-/// `nlta` samples (all, for shorter data) are 0.
-pub fn recursive(x: &[f64], nsta: usize, nlta: usize, out: &mut [f64]) -> Result<(), PickError> {
-    let x = &*checked(x, out)?;
+/// `nlta` samples (all, for shorter data) are 0. Here `x` is the data less
+/// `level`, without a copy of them.
+pub fn recursive(
+    x: &[f64],
+    level: f64,
+    nsta: usize,
+    nlta: usize,
+    out: &mut [f64],
+) -> Result<(), PickError> {
+    check_length(x, out)?;
+    let k = finite_scale("data", x, level)?;
     window("nsta", nsta)?;
     window("nlta", nlta)?;
     let csta = 1.0 / nsta as f64;
     let clta = 1.0 / nlta as f64;
     let (mut sta, mut lta) = (0.0, 0.0);
     for i in 1..x.len() {
-        let x2 = x[i] * x[i];
+        let v = (x[i] - level) * k;
+        let x2 = v * v;
         sta = csta * x2 + (1.0 - csta) * sta;
         lta = clta * x2 + (1.0 - clta) * lta;
         out[i] = ratio(sta, lta);
@@ -241,6 +250,11 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    /// [`recursive`] with a level of 0, as the others are called.
+    fn recursive_of_all(x: &[f64], s: usize, l: usize, out: &mut [f64]) -> Result<(), PickError> {
+        recursive(x, 0.0, s, l, out)
+    }
+
     fn noise(n: usize, seed: u64) -> Vec<f64> {
         // A small deterministic generator (no dependency).
         let mut s = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
@@ -299,7 +313,7 @@ mod tests {
     #[test]
     fn recursive_matches_its_recursion() {
         let x = noise(300, 2);
-        let out = run(|x, o| recursive(x, 5, 50, o), &x);
+        let out = run(|x, o| recursive(x, 0.0, 5, 50, o), &x);
         let (mut sta, mut lta) = (0.0, 0.0);
         for i in 1..300 {
             sta += (x[i] * x[i] - sta) / 5.0;
@@ -312,15 +326,32 @@ mod tests {
         // A long window beyond the data: all zero (ObsPy leaves the first
         // sample unset).
         assert!(
-            run(|x, o| recursive(x, 5, 500, o), &x)
+            run(|x, o| recursive(x, 0.0, 5, 500, o), &x)
                 .iter()
                 .all(|&v| v == 0.0)
         );
         assert!(
-            run(|x, o| recursive(x, 5, 50, o), &[0.0; 80])
+            run(|x, o| recursive(x, 0.0, 5, 50, o), &[0.0; 80])
                 .iter()
                 .all(|&v| v == 0.0)
         );
+    }
+
+    #[test]
+    fn recursive_takes_the_level_off_on_the_fly() {
+        for (shift, scale) in [(0.3, 1.0), (-7.0, 1e-200), (2.5, 1e200)] {
+            let x: Vec<f64> = noise(700, 9).iter().map(|v| (v + shift) * scale).collect();
+            let level = seis_core::stats::median(&x);
+            let less: Vec<f64> = x.iter().map(|v| v - level).collect();
+            assert_eq!(
+                run(|x, o| recursive(x, level, 5, 50, o), &x),
+                run(|x, o| recursive(x, 0.0, 5, 50, o), &less)
+            );
+        }
+        // The last value less the median is too large.
+        let far = crate::Characteristic::Recursive { sta: 0.1, lta: 1.0 };
+        let e = far.of(&[-1e308, -1e308, 1e308], 100.0).unwrap_err();
+        assert!(matches!(e, PickError::NonFinite { index: 2, .. }));
     }
 
     #[test]
@@ -427,7 +458,7 @@ mod tests {
         type F = fn(&[f64], &mut [f64]) -> Result<(), PickError>;
         let fs: [F; 4] = [
             |x, o| classic(x, 5, 50, o),
-            |x, o| recursive(x, 5, 50, o),
+            |x, o| recursive(x, 0.0, 5, 50, o),
             |x, o| delayed(x, 5, 50, o),
             |x, o| z_detect(x, 5, o),
         ];
@@ -536,7 +567,7 @@ mod tests {
         let x = [1.0; 3];
         assert!(classic(&x, 0, 2, &mut o).is_err());
         assert!(classic(&x, 3, 2, &mut o).is_err());
-        assert!(recursive(&x, 1, 0, &mut o).is_err());
+        assert!(recursive(&x, 0.0, 1, 0, &mut o).is_err());
         assert!(delayed(&x, 0, 1, &mut o).is_err());
         assert!(delayed(&x, 3, 2, &mut o).is_err());
         for f in [classic, delayed] {
@@ -559,7 +590,7 @@ mod tests {
         ) {
             let nlta = nsta + extra;
             let mut o = vec![0.0; x.len()];
-            for f in [classic, recursive, delayed] {
+            for f in [classic, recursive_of_all, delayed] {
                 f(&x, nsta, nlta, &mut o).unwrap();
                 prop_assert!(o.iter().all(|v| v.is_finite() && *v >= 0.0));
             }
@@ -577,7 +608,7 @@ mod tests {
             let s = 2f64.powi(k);
             let y: Vec<f64> = x.iter().map(|v| v * s).collect();
             let (mut a, mut b) = (vec![0.0; x.len()], vec![0.0; x.len()]);
-            for f in [classic, recursive, delayed] {
+            for f in [classic, recursive_of_all, delayed] {
                 f(&x, 3, 30, &mut a).unwrap();
                 f(&y, 3, 30, &mut b).unwrap();
                 prop_assert_eq!(&a, &b);

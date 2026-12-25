@@ -388,14 +388,14 @@ def travel_times(
 
     Parameters
     ----------
-    catalog : Catalog, Event or EventTables
-        An ObsPy or pydantic catalog or event, or event tables. The source is
-        the preferred origin of each event, else its last. One above the
-        model's surface counts as at it, with an `AdjustedWarning`.
-    stations : Inventory or pandas.DataFrame
-        An Inventory (seis's or ObsPy's), or a table with ``network``,
-        ``station``, ``latitude``, ``longitude`` and ``elevation`` (m). The
-        receiver is the first channel of each station.
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
+        Anything `seis.core.to_tables()` reads. The source is the preferred origin of
+        each event, else its last. One above the model's surface counts as at it, with
+        an `AdjustedWarning`.
+    stations : path, Inventory or pandas.DataFrame
+        A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
+        ``station``, ``latitude``, ``longitude`` and ``elevation`` (m). The receiver is
+        the first channel of each station.
     velocity_model : str, PathLike or pandas.DataFrame, default "iasp91"
         ``"iasp91"``, ``"ak135"`` or ``"prem"``, the path of a model file, or
         a 1D model (`seis.core.velocity.layered_model()`): see
@@ -625,9 +625,9 @@ def ray_paths(
 
     Parameters
     ----------
-    catalog : Catalog, Event or EventTables
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
         The events, as for `travel_times()`.
-    stations : Inventory or pandas.DataFrame
+    stations : path, Inventory or pandas.DataFrame
         The stations, as for `travel_times()`.
     velocity_model : str, PathLike or pandas.DataFrame, default "iasp91"
         The model, as for `travel_times()`.
@@ -682,9 +682,9 @@ def pierce_points(
 
     Parameters
     ----------
-    catalog : Catalog, Event or EventTables
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
         The events, as for `travel_times()`.
-    stations : Inventory or pandas.DataFrame
+    stations : path, Inventory or pandas.DataFrame
         The stations, as for `travel_times()`.
     velocity_model : str, PathLike or pandas.DataFrame, default "iasp91"
         The model, as for `travel_times()`.
@@ -948,7 +948,7 @@ def travel_time_grids(
 
     Parameters
     ----------
-    stations : Inventory or pandas.DataFrame
+    stations : path, Inventory or pandas.DataFrame
         The stations, as for `travel_times()`.
     velocity_model : str, PathLike or pandas.DataFrame, default "iasp91"
         The model, as for `travel_times()`.

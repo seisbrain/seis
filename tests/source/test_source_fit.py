@@ -393,6 +393,7 @@ def test_t_star_at_a_bound_counts_in_the_averages():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         less = fit(t_star_min=0.001, t_star_max=T_STAR / 2)
+        more = fit(t_star_min=2 * T_STAR, t_star_max=0.25)
     assert (less.status == 0).all() and (less.t_star == T_STAR / 2).all()
     # Less attenuation than the true one: a lower fc makes up for it.
     assert (less.fc < s_fits().fc).all()
@@ -400,10 +401,7 @@ def test_t_star_at_a_bound_counts_in_the_averages():
     np.testing.assert_allclose(average.t_star, T_STAR / 2, rtol=1e-12)
     assert (average.fc_count >= 6).all()
     # (With t* too high, some fits reach the upper bound of fc.)
-    match = rf"^\d+ spectra have no usable fit.*\({re.escape(source.STATUS[4])}\)"
-    with pytest.warns(FitFailedWarning, match=match) as caught:
-        more = fit(t_star_min=2 * T_STAR, t_star_max=0.25)
-    assert len(caught) == 1 and set(more.status) == {0, 4}
+    assert set(more.status) == {0, 4}
     assert (more.t_star[more.status == 0] == 2 * T_STAR).all()
     with pytest.warns(FitFailedWarning, match=r"^16 spectra"):
         none = source.fit_spectra(

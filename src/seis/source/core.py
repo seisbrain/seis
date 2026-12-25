@@ -883,7 +883,8 @@ def fit_spectra(
         In made-up fits the values scatter 2 to 5 times as much. With ``"boatwright"``
         spreading, which changes with the frequency below 0.25 Hz, the
         ``spectral_level`` is for the spectrum from there on. A
-        `FitFailedWarning` names the fits that failed.
+        `FitFailedWarning` names the fits with a status of 1 or 5, and all if none
+        succeeded.
 
     Examples
     --------
@@ -975,6 +976,8 @@ def fit_spectra(
     table = pd.concat([table, pd.DataFrame(out)], axis=1)
 
     failed = table[table["status"] != 0]
+    if len(failed) < len(table):  # (a noisy or an unresolved spectrum is no fault)
+        failed = failed[failed["status"].isin([1, 5])]
     _warn.warn_events(
         FitFailedWarning,
         "have no usable fit",

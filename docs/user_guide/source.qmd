@@ -117,7 +117,7 @@ The options (windows, frequency band, limits of fc and t*, radiation pattern, ra
 
 ## Check the fits {#quality-control}
 
-Only fits with a `status` of 0 count in the averages. `source.STATUS` says what the others mean: 3 is an fc within 10 % of its lower bound, and 4 one at its upper bound; a `FitFailedWarning` names them. Worth a look as well are the band where the signal-to-noise weight is above 0.2, the weight at fc, `snr`, `n_frequencies` and `energy_status` (`source.ENERGY_STATUS`):
+Only fits with a `status` of 0 count in the averages. `source.STATUS` says what the others mean: 3 is an fc within 10 % of its lower bound, and 4 one at its upper bound. A `FitFailedWarning` names the fits with too few frequencies (1) or an invalid distance, velocity or density (5), and all of them if none succeeded. Worth a look as well are the band where the signal-to-noise weight is above 0.2, the weight at fc, `snr`, `n_frequencies` and `energy_status` (`source.ENERGY_STATUS`):
 
 ```{python}
 keys = ["event_id", "network", "station", "location", "channel"]

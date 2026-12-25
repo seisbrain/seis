@@ -54,9 +54,10 @@ records = greens.seismograms(store, src, stations, quantity="velocity")
 import seis.source.isola as isola
 
 # half a minute, most of it for the model's Green's functions
-out = isola.moment_tensors(
+result = isola.moment_tensors(
     catalog, stations, model, records, frequency_min=0.02, frequency_max=0.1, window_length=100.0
 )
+out = result.catalog
 # a row for each event: its mechanism, the centroid's time and depth, and Mw
 # (the catalog had no centroids and no Mw before)
 centroids = out.origins.query("origin_type == 'centroid'")[["event_id", "time", "depth"]]
@@ -90,7 +91,7 @@ records = seis.spool("waveforms/").remove_response(inventory, output="VEL")
 out = isola.moment_tensors(
     "events.xml", inventory, "model.csv", records,
     frequency_min=0.02, frequency_max=0.1, window_length=100.0,
-)
+).catalog
 sio.write_events(out, "tensors.xml")
 ```
 
@@ -150,6 +151,8 @@ They are the lowest of five bands that found 11 of 12 mechanisms to 12° or bett
 | `origins` | The centroid (`origin_type` `"centroid"`), its place and time, `depth_uncertainty` and `time_uncertainty`; not preferred, unless you set the `preferred_origin_id` of `events` to it |
 | `magnitudes` | A preferred row: `magnitude`, of type `Mw`, and `magnitude_uncertainty` |
 
+These are tables of `result.catalog`. `result.trials` has a row for each trial source of each event: `event_id`, `latitude`, `longitude`, `depth`, `time`, `correlation`, `variance_reduction` (%) and `double_couple` (0 to 1). The catalog has the one of the highest `correlation`.
+
 - **Moment tensor:** `mt.tensor.m_rr`, `m_tt`, `m_pp`, `m_rt`, `m_rp`, `m_tp` (N·m; [Conventions](../about/conventions.qmd)) with `mt.tensor.m_rr_errors.uncertainty` and so on, `mt.scalar_moment`, the shares `mt.double_couple`, `mt.clvd` and `mt.iso`, and `mt.variance_reduction` (%).
 - **Fit:** the comment has the variance reduction of all stations together (100 % is a perfect fit), the condition number and the three stations that fit worst. A condition number above 10 or a variance reduction below 50 % is a reason to look closer, but right solutions have them too.
 - **Uncertainties** need a measure of the noise: the defaults have none ([Describe the noise](#noise)). They are standard deviations over the trial sources, times and tensors that fit the records, given that noise. Those of depth and time are at least the step of the search over √12, 289 m for steps of 1 km, so they are not 0 with perfect records.
@@ -185,8 +188,6 @@ A model that is too slow puts the event too deep. With one 10 % too slow the bes
 
 ```{python}
 #| fig-alt: "A row for each station and component: the thin seismograms lie on the wide records."
-from seis import viz
-
 made = greens.seismograms(store, out, stations, quantity="velocity")
 band = {"time": (0.02, 0.1)}
 ax = viz.records(records.pass_filter(**band), synthetics=made.pass_filter(**band), reference_time=t0)
@@ -204,7 +205,7 @@ out = isola.moment_tensors(
     catalog, stations, None, records, store=store,
     frequency_min=0.02, frequency_max=0.1, window_length=100.0,
     trial_depths=[6000.0, 7000.0, 8000.0, 9000.0, 10000.0],
-)
+).catalog
 ```
 
 Its seismograms must go on to the end of the window or the slowest S wave of its model, whichever comes first, at every station used: else the event is skipped, and the warning (the error, if no event is left) says which `duration` would do. Its source depths count from the ground of each station: from the first of the `trial_depths` plus the lowest elevation, to the last plus the highest. ([Another datum](#datum).) Each of its blocks that is used must hold every station's band.
@@ -246,7 +247,7 @@ station_settings = pd.DataFrame({
 out = isola.moment_tensors(
     catalog, stations, isola.io.read_crustal("green/crustal.dat"), seis.Spool(patches),
     frequency_min=0.02, frequency_max=0.1, window_length=250.0, station_settings=station_settings,
-)
+).catalog
 ```
 
 `t0` is the origin time, at which ISOLA's records begin. The components of a station have one weight, or 0 (`use_z` and so on): other unequal weights of `allstat.dat` cannot be given. Its results are read by `isola.io.read_inv1`, `read_inv3` and `read_corr`, its settings by `read_inpinv`.

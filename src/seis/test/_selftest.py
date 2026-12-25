@@ -861,7 +861,7 @@ def _check_isola(data: _Data) -> str:
         time_shift_min=-2.0,
         time_shift_max=2.0,
         settings={"data_variance": 1e-12, "n_samples": 100, "n_bootstrap": 5},
-    )
+    ).catalog
     mechanisms = out.focal_mechanisms
     _expect(len(mechanisms) == 1, f"{len(mechanisms)} moment tensors")
     (mt,) = mechanisms["moment_tensor"].iloc[0]

@@ -182,7 +182,7 @@ def test_records_and_picks_to_a_moment_tensor():
     )
     located = nll.locate(ex.catalog, ex.inventory, model)
     band = dict(frequency_min=0.02, frequency_max=0.1, window_length=60.0)
-    solved = isola.moment_tensors(located, ex.inventory, model, records, **band)
+    solved = isola.moment_tensors(located, ex.inventory, model, records, **band).catalog
     assert_near(origins_of(located, "nonlinloc"), ex.truth, 300, 0.05)
     best = solved.focal_mechanisms.query("preferred")
     off = source.kagan_angle(

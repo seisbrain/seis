@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import os
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -75,6 +75,27 @@ _INVERSION_TYPES = {
 }
 _STF_TYPES = {"triangle": "triangle", "boxcar": "box car"}
 
+#: The columns of the ``trials`` of `moment_tensors()`.
+_TRIALS = {
+    "event_id": "str",
+    "latitude": "float64",
+    "longitude": "float64",
+    "depth": "float64",
+    "time": "datetime64[ns]",
+    "correlation": "float64",
+    "variance_reduction": "float64",
+    "double_couple": "float64",
+}
+
+
+class MomentTensors(NamedTuple):
+    """What `moment_tensors()` finds."""
+
+    #: The catalog with the new moment tensors.
+    catalog: Any
+    #: A row for each trial source of each event: how well it fits.
+    trials: pd.DataFrame
+
 
 @cite(
     "sokos2008",
@@ -111,7 +132,7 @@ def moment_tensors(
     seed: int = 0,
     station_settings: pd.DataFrame | None = None,
     settings: Mapping | None = None,
-):
+) -> MomentTensors:
     """
     Compute the centroid moment tensors of a catalog's events.
 
@@ -206,11 +227,20 @@ def moment_tensors(
 
     Returns
     -------
-    Catalog or EventTables
+    catalog : Catalog or EventTables
         The catalog, of the kind given. Each event that was inverted has a new
         preferred focal mechanism with its ``moment_tensor`` (N·m), nodal planes
         and a comment on the fit, a centroid origin and a new
         preferred magnitude Mw.
+    trials : pandas.DataFrame
+        A row per trial source of each event that was inverted: ``event_id``;
+        ``latitude``, ``longitude`` (degrees) and ``depth`` (m) of the source;
+        and at its best trial time the ``time`` of the centroid, the
+        ``correlation``, the ``variance_reduction`` (%) and the share of the
+        ``double_couple`` (0 to 1), all four missing where no time has a solution.
+        The correlation (0 to 1) is that of the records, whitened if there is a
+        ``covariance``, with the seismograms of the solution: the catalog has the
+        trial where it is highest.
 
     Examples
     --------
@@ -243,8 +273,9 @@ def moment_tensors(
         frequency_min=0.02, frequency_max=0.1, window_length=100.0,
         trial_depths=[7000.0, 8000.0, 9000.0],
     )
-    (mt,) = out.focal_mechanisms["moment_tensor"].iloc[0]
+    (mt,) = out.catalog.focal_mechanisms["moment_tensor"].iloc[0]
     print(mt.scalar_moment, mt.double_couple, mt.variance_reduction)
+    print(out.trials[["depth", "correlation", "double_couple"]])
     ```
 
     More in the [ISOLA guide](../user-guide/isola.qmd).
@@ -272,7 +303,7 @@ def _moment_tensors(
     seed,
     station_settings,
     settings,
-):
+) -> MomentTensors:
     """`moment_tensors()`, or that of `seis.source.isola.legacy`."""
     from seis.greens import _pairs
 
@@ -333,7 +364,7 @@ def _moment_tensors(
     refused: list[str] = []
     short: list[str] = []
     logs: list[str] = []
-    events = []
+    events, trials = [], []
     shared = None if isinstance(waveforms, Mapping) else _lanes.lanes(waveforms)
     for origin in C.rows_of(refs):
         lanes = shared
@@ -396,6 +427,7 @@ def _moment_tensors(
         short.extend(_before_s(rec, origin, layers))
         # rows now: the records and grids of each event are not kept
         events.append(_event_rows(origin, rec, points, out, opts, mode, layers))
+        trials.append(_trials(origin, points, out, opts))
     if refused and len(refused) == len(refs):
         raise ValueError(refused[0])  # (no fault of an event, but of the call)
     warn_skipped(list(dict.fromkeys(logs)))
@@ -417,7 +449,11 @@ def _moment_tensors(
     )
     _warn.warn_events(EventSkippedWarning, "without a moment tensor", skipped)
     results = _rows(events) if events else {}
-    return T.output_results(catalog, tables, results)
+    none = pd.DataFrame(columns=[*_TRIALS]).astype(_TRIALS)
+    return MomentTensors(
+        T.output_results(catalog, tables, results),
+        pd.concat(trials, ignore_index=True) if trials else none,
+    )
 
 
 def _beyond_store(store, points: pd.DataFrame, rec, datum: float | None) -> str | None:
@@ -597,14 +633,11 @@ def _event_rows(origin, rec, points, out, opts, mode, model) -> tuple:
     oid = T.new_ids(C.PROGRAM, "origin", 1)[0]
     mid = T.new_ids(C.PROGRAM, "magnitude", 1)[0]
     stf = opts["source_time_function"]
-    # a triangle or boxcar starts at the time shift: its centroid is half
-    # its duration later
-    half = 0.0 if stf == "step" else 0.5 * opts["source_duration"]
     origin_row = {
         "event_id": origin.event_id,
         "resource_id": oid,
         "preferred": False,
-        "time": origin.time + pd.Timedelta(seconds=shift + half),
+        "time": _centroid_time(origin, shift, opts),
         "latitude": float(points["latitude"][p]),
         "longitude": float(points["longitude"][p]),
         "depth": depth,
@@ -673,6 +706,37 @@ def _event_rows(origin, rec, points, out, opts, mode, model) -> tuple:
     if ends := _search_ends(points, p, out["shifts"], s, solved[p]):
         bound = f"{origin.event_id} ({', '.join(ends)})"
     return origin_row, magnitude_row, mechanism_row, early, bound
+
+
+def _centroid_time(origin, shift: float, opts) -> pd.Timestamp:
+    # a triangle or boxcar starts at the time shift: its centroid is half
+    # its duration later
+    step = opts["source_time_function"] == "step"
+    half = 0.0 if step else 0.5 * opts["source_duration"]
+    return origin.time + pd.Timedelta(seconds=shift + half)
+
+
+def _trials(origin, points: pd.DataFrame, out: dict, opts) -> pd.DataFrame:
+    """The rows of ``trials`` of one event: each of its trial sources at the time
+    shift of the highest correlation, by which the search takes its best."""
+    from seis import source
+
+    found = np.nan_to_num(out["correlation"], nan=-1.0)
+    each = np.arange(len(points)), found.argmax(axis=1)
+    tensor = out["tensor"][each]
+    # without a solution it is NaN, or 0 where a fixed mechanism's moment is negative
+    solved = pd.Series(np.abs(tensor).sum(axis=1) > 0)
+    parts = source.decompose_moment_tensor(tensor)
+    fit = pd.DataFrame(
+        {
+            "time": [_centroid_time(origin, s, opts) for s in out["shifts"][each[1]]],
+            "correlation": found[each],
+            "variance_reduction": 100.0 * out["variance_reduction"][each],
+            "double_couple": parts["double_couple"],
+        }
+    ).where(solved)
+    table = points.reset_index(drop=True).assign(event_id=origin.event_id, **fit)
+    return table[[*_TRIALS]].astype(_TRIALS)
 
 
 def _worst_stations(rec, out) -> str:

@@ -140,15 +140,15 @@ The Rust crate `seis-source` is written from the published method and the papers
 
 ## ML of few stations {#ml-of-few-stations}
 
-No station corrections are applied, so each station's site shifts its magnitudes, always in the same direction; with many stations these shifts average out. Leaving out noise takes stations from the weak events first, and leaves them those that read high. In the [La Habra study](../case-studies/la-habra-pipeline.qmd), 143 aftershocks in southern California, the medians of the stations' residuals run from −0.51 to +0.93, from 30 events with at least 12 stations, and the station with +0.93 is the one kept most often. With `min_snr` = 2 in place of 0:
+No station corrections are applied, so each station's site shifts its magnitudes, always in the same direction; with many stations these shifts average out. Leaving out noise takes stations from the weak events first, and leaves them those that read high. In the [La Habra study](../case-studies/la-habra-pipeline.qmd), 144 earthquakes in southern California, each station's ML differs from the median of the event's stations by −0.51 to +0.94 in the median, from 30 events with at least 12 stations, and the station with +0.94 is the one kept most often. With `min_snr` = 2 in place of 0:
 
 | Stations left | Median change of ML |
 |---|---|
-| 1 | +0.37 |
+| 1 | +0.34 |
 | 2 | +0.23 |
-| more than 8 | +0.02 |
+| more than 8 | 0.00 |
 
-Against the network's Ml, for the 52 events that have one in both cases, the median difference goes from +0.19 to +0.23 and its standard deviation from 0.20 to 0.31; the 40 events with at least five stations left have +0.19 and 0.12. Noise itself is worse: four of the six events of the network that have no ML with the limit had one 0.8 to 1.2 too high without it. Hence the advice to leave out events with fewer than three stations, and not a lower limit.
+Against the network's Ml, for the 52 events that have one in both cases, the median difference goes from +0.19 to +0.23 and its standard deviation from 0.20 to 0.30; the 40 events with at least five stations left have +0.19 and 0.11. Noise itself is worse: four of the six events of the network that have no ML with the limit had one 0.8 to 1.2 too high without it. Hence the advice to leave out events with fewer than three stations, and not a lower limit.
 
 ## ML between agencies {#ml-between-agencies}
 

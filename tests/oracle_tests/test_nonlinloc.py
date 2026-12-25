@@ -365,7 +365,6 @@ def test_travel_times_match_grid2time(run):
         depth_min=-1000.0,
         margin=None,
         angles=True,
-        labels=None,
         directory=None,
         distance_max=130000.0,
         projection=proj,

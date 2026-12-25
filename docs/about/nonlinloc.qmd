@@ -143,7 +143,6 @@ The options and settings of `locate` and `travel_time_grids` and the NonLinLoc s
 | `phases` | `VGTYPE` |
 | `depth_min` | `VGGRID` `z_orig` |
 | `grid_mode` | `GTMODE` `GRID2D`/`GRID3D` |
-| `labels` | `GTSRCE` |
 | `directory` | `GTFILES` |
 | `max_memory` | none |
 

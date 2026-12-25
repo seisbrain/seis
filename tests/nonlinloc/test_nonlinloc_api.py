@@ -42,7 +42,7 @@ from seis.core.stations import StationLookup, channel_table
 from seis.core.velocity import layered_model
 from seis.locate import nonlinloc as nll
 from seis.locate.nonlinloc._catalog import M_PER_DEG, grid_stations
-from seis.locate.nonlinloc.core import _WHY, _box
+from seis.locate.nonlinloc.core import _WHY, _box, _travel_time_grids
 from seis.warnings import (
     AdjustedWarning,
     EventSkippedWarning,
@@ -374,8 +374,7 @@ def test_grids_count_each_receiver_once(synthetic):
 def test_grids_do_without_a_station_that_has_no_place(synthetic):
     table = channel_table(synthetic.inventory)
     lost = table["station"] == table["station"].iloc[0]
-    label = "_".join([*table.iloc[-1][["network", "station"]], "--"])
-    kw = dict(labels=[label], grid_spacing=1000.0)
+    kw = dict(grid_spacing=1000.0, phases=["P"])
     given = table.assign(latitude=table["latitude"].mask(lost))
     got = nll.travel_time_grids(given, synthetic.model, **kw)
     want = nll.travel_time_grids(table[~lost], synthetic.model, **kw)
@@ -633,17 +632,24 @@ def test_2d_grids_that_all_end_inside_the_search(synthetic):
 
 @pytest.mark.parametrize("mode", ["2D", "3D"])
 def test_grids_of_some_stations_are_those_of_all(synthetic, mode):
-    """``labels`` only selects which grids are computed: they are sized
+    """`locate` computes grids for the stations with picks only: they are sized
     (and the default projection centred) from all stations, so they equal
-    those of a call without ``labels`` and cover the default search of
-    ``locate``, which drops no pick."""
+    those of a call for all and cover the default search of ``locate``, which
+    drops no pick."""
     ds = synthetic
-    kw = dict(grid_spacing=1000.0, settings={"grid_mode": mode})
-    every = nll.travel_time_grids(ds.inventory, ds.model, **kw, angles=True)
-    labels = sorted({g.attrs["station"] for g in every})[:3]
-    some = nll.travel_time_grids(
-        ds.inventory, ds.model, labels=labels, **kw, angles=True
+    kw = dict(
+        phases=("P", "S"),
+        grid_spacing=1000.0,
+        depth_max=40000.0,
+        depth_min=None,
+        margin=30000.0,
+        angles=True,
+        directory=None,
+        grid_mode=mode,
     )
+    every = _travel_time_grids(ds.inventory, ds.model, **kw)
+    labels = sorted({g.attrs["station"] for g in every})[:3]
+    some = _travel_time_grids(ds.inventory, ds.model, labels=labels, **kw)
     assert len(some) == 12 and some == every.select(station=labels)
     # events picked only at those stations
     cat = to_catalog(ds.catalog)
@@ -815,10 +821,9 @@ def test_travel_time_grids_options():
         margin=5000.0,
         depth_max=10000.0,
         phases=["P"],
-        labels=["XX_S00_--", "XX_S01_--"],
     )
     # (no angles)
-    assert [g.attrs["station"] for g in g3] == ["XX_S00_--", "XX_S01_--"]
+    assert [g.attrs["station"] for g in g3] == [f"XX_S0{i}_--" for i in range(8)]
     g = g3[0]
     assert g.attrs["grid_type"] == "TIME" and g.attrs["phase"] == "P"
     sx, sy, sz = g.attrs["source"]
@@ -832,10 +837,8 @@ def test_travel_time_grids_options():
     assert t == pytest.approx(5.0 / 5.0, rel=0.02)
     with pytest.raises(ValueError, match="grid_mode"):
         nll.travel_time_grids(sta, MODEL, settings={"grid_mode": "1D"})
-    with pytest.raises(ValueError, match=r"not among the stations: \['nope'\]"):
-        nll.travel_time_grids(sta, MODEL, labels=["XX_S00_--", "nope"], angles=True)
     with pytest.raises(ValueError, match="no stations"):
-        nll.travel_time_grids(sta, MODEL, labels=[], angles=True)
+        nll.travel_time_grids(sta[:0], MODEL, angles=True)
     with pytest.raises(ValueError, match="phases: must have"):
         nll.travel_time_grids(sta, MODEL, phases=[], angles=True)
     # a station below the grid fails alone
@@ -962,15 +965,13 @@ def test_travel_time_grids_to_a_directory(tmp_path):
 
 def test_dataframe_stations_with_locations():
     sta = stations().assign(location="00", channel="HHZ", depth=0.0)
-    [g, _] = nll.travel_time_grids(
-        sta, MODEL, labels=["XX_S03_00"], phases=["P"], depth_max=5000.0, angles=True
-    )
+    [g] = nll.travel_time_grids(sta[3:4], MODEL, phases=["P"], depth_max=5000.0)
     assert g.attrs["station"] == G.station_label("XX", "S03", "00") == "XX_S03_00"
     assert G.station_label("XX", "S03") == "XX_S03_--"
     # a NonLinLoc label of its own
     assert G.station_label("", "S03") == "S03"
     plain = sta.assign(network="", location="")
-    [g] = nll.travel_time_grids(plain, MODEL, labels=["S03"], phases=["P"])
+    [g] = nll.travel_time_grids(plain[3:4], MODEL, phases=["P"])
     assert g.attrs["station"] == "S03"
 
 
@@ -1294,13 +1295,12 @@ def test_station_frame_dataframe():
     g = nll.travel_time_grids(
         sta.assign(depth=[100.0] + [0.0] * 7),
         MODEL,
-        labels=["XX_S00_--"],
         phases=["P"],
         depth_max=5000.0,
         angles=True,
     )
     assert g[0].attrs["source"][2] == pytest.approx(-200.0)
-    assert math.isfinite(G.travel_time(g, 0.0, 0.0, 3000.0))
+    assert math.isfinite(G.travel_time(g[0], 0.0, 0.0, 3000.0))
 
 
 def test_input_untouched(synthetic):
@@ -1507,7 +1507,7 @@ def _network(width: float, n: int = 6) -> pd.DataFrame:
 )
 def test_default_spacing_follows_the_network(width, expected):
     """A fiftieth of the width, from 20 to 500 m, for grids and locations."""
-    kw = dict(phases=["P"], margin=1000.0, depth_max=2000.0, labels=["XX_S0_--"])
+    kw = dict(phases=["P"], margin=1000.0, depth_max=2000.0)
     grid = nll.travel_time_grids(_network(width), MODEL, **kw)[0]
     spacing = np.diff(grid.get_array("depth"))
     assert np.allclose(spacing, expected, rtol=1e-3)

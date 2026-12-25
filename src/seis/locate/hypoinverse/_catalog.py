@@ -18,6 +18,7 @@ from seis._seis import hypoinverse as _hyp
 from seis.core import tables as T
 from seis.core._keys import keys
 from seis.core._uncertainty import ONE_SIGMA
+from seis.core.earth import LayeredModel
 from seis.core.geo import metres_to_degrees
 from seis.core.select import (
     NSLC,
@@ -29,7 +30,6 @@ from seis.core.select import (
 )
 from seis.core.stations import StationsLike, at_sea_level, receiver_elevation
 from seis.core.times import epoch_seconds, to_datetime64
-from seis.core.velocity import check_layered_model
 from seis.locate import _delays
 from seis.warnings import (
     MissingStationWarning,
@@ -99,24 +99,17 @@ def weight_codes(uncertainty, limits: np.ndarray) -> np.ndarray:
     return np.where(np.isnan(unc), 0, codes).astype(np.int64)
 
 
-#: What to do instead of giving Hypoinverse a 3D velocity model.
-THREE_D_ALTERNATIVE = (
-    "locate with seis.locate.nonlinloc.locate, which takes a 3D velocity_model"
-)
-
-
 def crust_model(
-    velocity_model: pd.DataFrame, wave: str, *, below_ground: bool = True
+    model: LayeredModel, wave: str, *, below_ground: bool = True
 ) -> _hyp.CrustModel:
     """
     The P or S velocities (``wave``) of a layered model as a Hypoinverse CRH
     model: its depths from the model top, where the stations are, or without
     ``below_ground`` below sea level, cut at the depth datum of each event.
     """
-    model = check_layered_model(velocity_model)
     # (float64, contiguous: not copied)
-    velocity = model["vp" if wave == "P" else "vs"].values
-    depth = model["depth"].to_numpy()
+    velocity = model._values("vp" if wave == "P" else "vs")
+    depth = model._values("depth_min")
     if below_ground:
         return _hyp.CrustModel.layered(velocity, depth - depth[0])
     return _hyp.CrustModel._below_sea_level(velocity, depth)

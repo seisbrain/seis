@@ -19,7 +19,7 @@ $$
 r_k = t_k - t_0 - T_k(\mathbf{x}) - d_k ,
 $$
 
-where $t_k$ is the arrival time (s) of pick $k$, $t_0$ the origin time (s), $T_k(\mathbf{x})$ the travel time (s) from the hypocentre $\mathbf{x} = (x, y, z)$ (east, north, depth; m) to the receiver of pick $k$ and $d_k$ its station delay (s) [@klein2002, p. 109]. Without an S model, an S travel time is `vp_vs_ratio` times the P time plus `posb`, its delay the one given for S (with the table of a delay file, `vp_vs_ratio` times that of P), and its derivatives below are `vp_vs_ratio` times the P derivatives.
+where $t_k$ is the arrival time (s) of pick $k$, $t_0$ the origin time (s), $T_k(\mathbf{x})$ the travel time (s) from the hypocentre $\mathbf{x} = (x, y, z)$ (east, north, depth; m) to the receiver of pick $k$ and $d_k$ its station delay (s) [@klein2002, p. 109]. Without an S model, an S travel time is `vp_vs_ratio` times the P time (plus `posb` in `hypo.legacy.locate`), its delay the one given for S (with the table of a delay file, `vp_vs_ratio` times that of P), and its derivatives below are `vp_vs_ratio` times the P derivatives.
 
 Each iteration solves, in the least-squares sense, the weighted linearised equations for the adjustment $\delta\mathbf{m} = (\delta t_0, \delta x, \delta y, \delta z)$:
 
@@ -106,7 +106,7 @@ import seis.locate.hypoinverse as hypo
 
 os.chdir("../user-guide/data/hypoinverse")
 inputs = hypo.io.read_inputs("testone.sta", "testone.phs", delays="testone.del")
-one = hypo.locate(
+one = hypo.legacy.locate(
     **inputs,
     velocity_model="gey.crh",
     start_from="station",
@@ -142,7 +142,7 @@ The weight of an arrival is Hypoinverse's final weight, scaled to a mean of 1 ov
 - **Added:** independent P and S station `delays` (with a separate S model the original locates S readings with the P delays), named by station code or `NET.STA` as NonLinLoc's, a station not among the stations raising `ValueError`; networks across the antimeridian; both the depth below sea level and the model depth are reported (no `GEO` switch).
 - **Trial depths near a layer top:** a free trial depth within 200 m of a layer top, also one from an event's own origin, starts 500 m below it; of two such tops the deeper one counts. If the layer there is thinner than 1 km, the start is below the next top instead (once), or in the middle of the next layer if that is thin too. Hypoinverse starts at the trial depth itself, where rays to distant stations may have no depth derivative, so that the depth never moves. `hypo.legacy.locate` and fixed depths start as given.
 - **One start:** as in the original, the iterations can stop at a depth kilometres wrong: of 20 events at depths up to 300 m with noisy picks, both programs placed the median event more than 8 km too deep. A run from another start [shows it](../user-guide/hypoinverse.qmd#unresolved-depths). seis does not choose between starts by their RMS, as the lowest is not always that of the better depth: with velocities 5 % too high, the lowest of three starts repaired 1 of 60 made-up depths and spoiled 13, and of 26 events around Trona, California, that another start fitted clearly better, 21 ended farther from the network's own depth.
-- **Depths of a layered model:** below sea level, where Hypoinverse's are below the ground. For each event the model is cut at the depth datum of its start, or its top layer is extended up to it, and the depth found is given back from there. The datum stays that of the start, and with the stations closest to the epicentre found it can be another: around Trona, California, by up to 495 m, and by more than 100 m for 47 of 2657 events. Following the epicentre is not nearer to the truth: for 1200 made-up events the median depth error is 0.98 km both ways. `hypo.legacy.locate`, CRH files by their path and CRH and CRT `CrustModel` objects hang the model's top at the datum of the epicentre found, as in the original.
+- **Depths of a layered model:** below sea level, where Hypoinverse's are below the ground. For each event the model is cut at the depth datum of its start, or its top layer is extended up to it, and the depth found is given back from there. The datum stays that of the start, and with the stations closest to the epicentre found it can be another: around Trona, California, by up to 495 m, and by more than 100 m for 47 of 2657 events. Following the epicentre is not nearer to the truth: for 1200 made-up events the median depth error is 0.98 km both ways. `hypo.legacy.locate` hangs the top of the model at the datum of the epicentre found, as in the original.
 - **Where an event starts:** at the epicentre, time and depth of its origin in the catalog; one without an epicentre starts below its earliest station, as in the original. An origin above the depth datum, the mean elevation of the closest stations, is no error: a free depth starts at 5000 m and a fixed one is held at the top. In mountains and in catalogs with depths above sea level such origins are common: 73 of the 121 events of the [Green River study](../case-studies/green-river-wyoming.qmd), none of 2,662 around Trona, California.
 - **Station elevation:** each channel is given the elevation of its sensor, the inventory's elevation less its burial depth, in the channel's epoch at the pick time (see [Stations](../user-guide/basics.qmd#stations)); the depth datum is computed from these elevations.
 - **Defaults:** Hypoinverse's, but for the trial depth (5000 m for events without a depth, not 7000 m) and `reading_error` (0.10 s, not 0.15 s).
@@ -160,8 +160,8 @@ Hypoinverse's commands and what replaces them (lengths in m, not km). The settin
 | `ZTR` | `trial_depth`, `fix_depth` | |
 | `MIN` | `min_picks` | |
 | `POS` | `vp_vs_ratio` | |
-| `PSM` (ratio and constant of one model) | `vp_vs_ratio` | `posb` |
-| `SAL` | `s_velocity_model` | |
+| `PSM` (ratio and constant of one model) | `vp_vs_ratio` | `posb` (`hypo.legacy.locate`) |
+| `SAL` | `s_velocity_model` (`hypo.legacy.locate`) | |
 | `DEL` | `delays` | |
 | `H71`, trials in the phase file | `start_from` | |
 | `ERR`, `ERC` | `reading_error` | `ercof` |

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import os
 from collections.abc import Mapping
 from typing import Any, NamedTuple
 
@@ -15,14 +14,9 @@ from seis.core import _warn
 from seis.core import grid as G
 from seis.core import tables as T
 from seis.core._params import Defaults, check_settings, takes_settings
+from seis.core.earth import GradientModel, LayeredModel, ModelLike, model_for, points
 from seis.core.select import PHASE_CODES
 from seis.core.stations import StationsLike, channel_table, receiver_elevation
-from seis.core.velocity import (
-    _checked_1d,
-    check_layered_model,
-    layer_nodes,
-    model_from,
-)
 from seis.locate._relocated import carried_arrivals, read_arrivals
 from seis.locate._spacing import WIDEST, spacing_around
 from seis.locate.growclust._catalog import PROGRAM, inputs, result_rows
@@ -56,14 +50,6 @@ _TABLE_SETTINGS = (*_TABLE, "rayparam_min")
 #: The settings of GrowClust3D, for a run with grids alone.
 _GRID_SETTINGS = ("maxlink", "nbeststa", "torgdifmax")
 
-#: What to do with a 3D velocity model, which the relocation does not take.
-THREE_D_ALTERNATIVE = (
-    "compute its travel-time grids first, grids = "
-    "seis.locate.nonlinloc.travel_time_grids(stations, velocity_model) (labels= "
-    "limits them to the stations the differential times use), then relocate with "
-    "grids=grids and no velocity_model"
-)
-
 
 class Relocation(NamedTuple):
     """What `relocate()` finds."""
@@ -76,7 +62,7 @@ class Relocation(NamedTuple):
 def relocate(
     catalog,
     stations: StationsLike,
-    velocity_model: pd.DataFrame | str | os.PathLike | None = None,
+    velocity_model: ModelLike | None = None,
     *,
     differential_times: pd.DataFrame,
     fill_cc: float | None = None,
@@ -102,9 +88,9 @@ def relocate(
     stations : path, Inventory or pandas.DataFrame
         A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
-    velocity_model : pandas.DataFrame, str or PathLike, optional
-        A 1D model (`seis.core.velocity.layered_model()`), or the path of a
-        file of one. Give this or ``grids``.
+    velocity_model : model, pandas.DataFrame or path-like, optional
+        A `seis.LayeredModel` or `seis.GradientModel`, a table of layers, or a file
+        of a model. Give this or ``grids``.
     differential_times : pandas.DataFrame
         [Differential times](../user-guide/io.qmd#differential-times) of
         `seis.locate.catalog_differential_times()`,
@@ -207,7 +193,7 @@ def relocate(
     if (velocity_model is None) == (grids is None):
         raise ValueError("give either a velocity_model or grids")
     if grids is None:
-        model = _checked_1d(velocity_model, "GrowClust", THREE_D_ALTERNATIVE)
+        model = model_for("GrowClust", velocity_model)
         settings = check_settings(
             settings, SETTINGS, _GRID_SETTINGS, "a velocity_model"
         )
@@ -260,11 +246,11 @@ def relocate(
 def _relocate_1d(
     arrays: dict,
     sites: pd.DataFrame,
-    model: pd.DataFrame,
+    model: LayeredModel | GradientModel,
     params: dict,
     spacing: float,
 ):
-    """The binding's results with travel-time tables of a 1D model, and the
+    """The binding's results with travel-time tables of a model, and the
     top of the tables (m below sea level). ``spacing`` (m) is that of the depths
     for the network's width."""
     # GrowClust takes differences and means of longitudes as they are. Where an event
@@ -274,8 +260,9 @@ def _relocate_1d(
     turn = 360.0 * (np.abs(apart).max(initial=0.0) > 180.0)
     arrays["longitude"] = lon + turn * (lon < 0.0)
     arrays["station_longitude"] = site + turn * (site < 0.0)
-    # GrowClust puts its stations and the top of its model at one datum: the
-    # mean elevation of the stations used, as its station format 2 does.
+    # GrowClust puts its stations and the top of its model at one datum, from which it
+    # counts all depths: the mean elevation of the stations used, as its station
+    # format 2 does.
     used = np.unique(arrays["station"])
     datum = float(receiver_elevation(sites)[used].mean()) if len(used) else 0.0
     deepest = float(arrays["depth"].max()) if len(arrays["depth"]) else 10000.0
@@ -293,12 +280,13 @@ def _relocate_1d(
         ("tt_ddel", "tt_del1", 1000.0),
     ):
         params.setdefault(step, _table_step(usual * share, usual, params[last]))
-    depth, vp, vs = model_nodes(model, deepest, datum)
+    last = model.to_frame().iloc[-1, 0]
+    nodes = points(model, -datum, max(deepest * 2 + 20000.0, last + 10000.0))
     out = _growclust.relocate(
         **arrays,
-        model_depth=depth,
-        model_vp=vp,
-        model_vs=vs,
+        model_depth=nodes["depth"].to_numpy() + datum,
+        model_vp=nodes["vp"].to_numpy(),
+        model_vs=nodes["vs"].to_numpy(),
         datum=datum,
         **params,
     )
@@ -395,33 +383,6 @@ def _station_grids(grids: list, sites: pd.DataFrame):
             index[PHASE_CODES[phase], k] = len(used)
             used.append(grid)
     return used, index
-
-
-def model_nodes(
-    velocity_model: pd.DataFrame, max_source_depth: float, datum: float = 0.0
-):
-    """
-    Depth, Vp and Vs points of a layered model as GrowClust reads them.
-
-    Interfaces are repeated depths, and the points extend below
-    ``max_source_depth`` (m below sea level) as the reference wrapper does.
-    The model's depths are m below sea level and its velocities m/s, as
-    everywhere in seis. GrowClust measures its model's depths from the
-    datum, the top of its model, where its stations are: ``datum`` (m
-    above sea level, e.g. the mean station elevation). The returned
-    depths are therefore m below the datum (model depth + ``datum``),
-    starting at 0. A model whose top is below the datum has its top layer
-    extended up to it; the part of a model above the datum is cut off.
-    """
-    given = check_layered_model(velocity_model)
-    deepest = float(given["depth"].iloc[-1])
-    bottom = max(max_source_depth * 2 + 20000.0, deepest + 10000.0)
-    top = -float(datum)
-    model = model_from(given, top)
-    # (new arrays: the layers as piecewise-linear profiles)
-    depth, vp = layer_nodes(model, bottom, "P")
-    _, vs = layer_nodes(model, bottom, "S")
-    return depth - top, vp, vs
 
 
 #: Largest radius of curvature of the WGS84 ellipsoid (m, at the poles):

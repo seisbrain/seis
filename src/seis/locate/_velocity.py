@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -16,6 +15,7 @@ from seis.core import tables as T
 from seis.core._checks import velocity_uncertainty
 from seis.core._keys import isin, keys
 from seis.core._params import check_given
+from seis.core.earth import LayeredModel, ModelLike, model_for
 from seis.core.geo import azimuthal_gaps, gps2dist_azimuth, metres_to_degrees
 from seis.core.stations import (
     StationsLike,
@@ -25,7 +25,6 @@ from seis.core.stations import (
     receiver_elevation,
 )
 from seis.core.times import from_seconds, seconds_since
-from seis.core.velocity import _checked_1d
 
 PROGRAM = "velocity-model"
 
@@ -35,8 +34,10 @@ class VelocityInversion(NamedTuple):
 
     #: The catalog with the new hypocentres.
     catalog: Any
-    #: The layers with the new velocities.
-    model: pd.DataFrame
+    #: The start model with the new velocities.
+    model: LayeredModel
+    #: The model as a table, with the uncertainties.
+    layers: pd.DataFrame
     #: A row for each station: its delays.
     delays: pd.DataFrame
     #: A row for each pick used: its residual.
@@ -47,7 +48,7 @@ class VelocityInversion(NamedTuple):
 def invert_velocity_model(
     catalog,
     stations: StationsLike,
-    velocity_model: pd.DataFrame | str | os.PathLike,
+    velocity_model: ModelLike,
     *,
     vp_uncertainty=None,
     vs_uncertainty=None,
@@ -72,9 +73,9 @@ def invert_velocity_model(
         them near. Events with fewer than 5 usable picks are left out.
     stations : path, Inventory or pandas.DataFrame
         The stations with their coordinates.
-    velocity_model : pandas.DataFrame or path
-        The layers to start from (`seis.core.velocity.layered_model()`). The
-        first one reaches up to the highest station.
+    velocity_model : LayeredModel, pandas.DataFrame or path-like
+        The layers to start from: a `seis.LayeredModel`, a table of layers, or a file
+        of a model. The first one reaches up to the highest station.
     vp_uncertainty, vs_uncertainty : float or array_like, optional
         How wrong the velocities of the start model may be: one standard
         deviation in m/s, for all layers or one for each. 0 holds a layer
@@ -96,13 +97,13 @@ def invert_velocity_model(
     catalog : Catalog or EventTables
         The catalog, of the kind given, with the new hypocentres as preferred
         origins, with their uncertainties and arrivals. Events left out keep theirs.
-    model : pandas.DataFrame
-        The layers of ``velocity_model`` with the new ``vp`` and ``vs`` (m/s),
-        ready for every program that takes a velocity model, and more columns
-        for each of the two (here of ``vp``): ``vp_uncertainty``, one standard
-        deviation; ``vp_spread``, the root mean square distance from ``vp`` at
-        which the search ended from all start models, those that fit worse
-        counting less (both m/s; NaN if ``n_trials`` is 0);
+    model : seis.LayeredModel
+        The start model with the new ``vp`` and ``vs``.
+    layers : pandas.DataFrame
+        The same as a table, with more columns for each of the two (here of ``vp``):
+        ``vp_uncertainty``, one standard deviation; ``vp_spread``, the root mean
+        square distance from ``vp`` at which the search ended from all start models,
+        those that fit worse counting less (both m/s; NaN if ``n_trials`` is 0);
         ``vp_resolution``, the part of the start model's variance that the picks
         remove (0: none, near 1: almost all); and ``start_vp`` and
         ``start_vp_uncertainty`` (m/s), those of the start model, as used. The
@@ -175,7 +176,12 @@ def invert_velocity_model(
     }
     check_given(options)
     _velocity.check_params(**options)
-    layers = _layers(velocity_model, vp_uncertainty, vs_uncertainty)
+    start = model_for("invert_velocity_model", velocity_model)
+    layers = start.to_frame()
+    for v, given in (("vp", vp_uncertainty), ("vs", vs_uncertainty)):
+        name = f"{v}_uncertainty"
+        doubt = 0.1 * layers[v] if given is None else given
+        layers[name] = velocity_uncertainty(name, doubt, len(layers))
     tables = T.to_tables(catalog)
     picks, places, events = _collect(tables, stations)
 
@@ -183,7 +189,7 @@ def invert_velocity_model(
         return {n: frame[n].to_numpy(dtype=np.float64) for n in names}
 
     out = _velocity.invert(
-        columns(layers, *_LAYERS),
+        columns(layers, *_VELOCITIES) | {"depth": layers["depth_min"].to_numpy()},
         columns(places, "latitude", "longitude")
         | {"elevation": receiver_elevation(places)},
         columns(events, "latitude", "longitude", "depth")
@@ -192,36 +198,27 @@ def invert_velocity_model(
         | {n: picks[n].to_numpy(dtype=np.int64) for n in ("station", "phase")},
         **options,
     )
-    start = {f"start_{n}": layers[n] for n in _LAYERS[1:]}
+    before = {f"start_{n}": layers[n] for n in _VELOCITIES}
     of = ("", "_uncertainty", "_spread", "_resolution")
-    model = layers.assign(**{n: out[n] for o in of for n in (f"vp{o}", f"vs{o}")})
-    model = model.assign(**start)
+    found = {n: out[n] for o in of for n in (f"vp{o}", f"vs{o}")}
+    layers = layers.assign(**found, **before)
     # (of a phase without picks nothing is known)
     known = np.isin([0, 1], picks["phase"])
     p, s = np.where(known, out["extra_uncertainty"], np.nan).tolist()
-    model.attrs |= dict(
+    layers.attrs = dict(
         p_time_uncertainty=p, s_time_uncertainty=s, converged=out["converged"]
     )
-    _judge(model)
+    _judge(layers)
     of = [f"{n}{o}" for n in ("p_delay", "s_delay") for o in ("", "_uncertainty")]
     delays = places[["network", "station"]].assign(**{n: out[n] for n in of})
     results, fit = _results(picks, places, events, out)
     located = T.output_results(catalog, tables, results)
-    return VelocityInversion(located, model, delays, fit)
+    model = start.replace(vp=out["vp"], vs=out["vs"])
+    return VelocityInversion(located, model, layers, delays, fit)
 
 
-_LAYERS = ("depth", "vp", "vs", "vp_uncertainty", "vs_uncertainty")
-
-
-def _layers(velocity_model, vp_uncertainty, vs_uncertainty) -> pd.DataFrame:
-    """The start model with the uncertainty of each layer."""
-    of = "seis.locate.invert_velocity_model"
-    layers = _checked_1d(velocity_model, of, "give a layered model")
-    for v, given in (("vp", vp_uncertainty), ("vs", vs_uncertainty)):
-        name = f"{v}_uncertainty"
-        doubt = 0.1 * layers[v] if given is None else given
-        layers[name] = velocity_uncertainty(name, doubt, len(layers))
-    return layers
+#: What the inversion takes and gives of each layer.
+_VELOCITIES = ("vp", "vs", "vp_uncertainty", "vs_uncertainty")
 
 
 def _collect(tables: T.EventTables, stations: StationsLike):
@@ -266,14 +263,16 @@ def _collect(tables: T.EventTables, stations: StationsLike):
     return picks, places, events.reset_index(drop=True)
 
 
-def _judge(model: pd.DataFrame) -> None:
+def _judge(layers: pd.DataFrame) -> None:
     """Warn of a result that is not to be relied on."""
-    if not model.attrs["converged"]:
+    if not layers.attrs["converged"]:
         _warn.search_stopped("model", "fewer or thicker layers")
     far = [
         f"{v} at {depth:g} m"
         for v in ("vp", "vs")
-        for depth in model["depth"][model[f"{v}_spread"] > model[f"{v}_uncertainty"]]
+        for depth in layers["depth_min"][
+            layers[f"{v}_spread"] > layers[f"{v}_uncertainty"]
+        ]
     ]
     what = "for which other start models ended further away than the uncertainty"
     _warn.warn_events(sw.PoorFitWarning, what, far, noun="velocity(ies)")

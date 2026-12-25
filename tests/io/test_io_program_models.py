@@ -62,20 +62,18 @@ def test_the_file_of_a_3d_model_is_refused(tmp_path):
     ds = dataset()
     tables = to_tables(ds.catalog)
     picks = tables.picks.drop(columns="event_id")
-    dts = catalog_differential_times(ds.catalog).assign(cc=1.0)
     path = tmp_path / "m.nc"
     grids_dataset(_model_3d()).to_netcdf(path, engine="scipy")
     for program, call, first, needs in (
         ("HASH", hash.focal_mechanisms, tables, {}),
-        ("Hypoinverse", hypo.locate, tables, {}),
-        ("HypoDD", hdd.relocate, tables, {"differential_times": dts}),
-        ("GrowClust", grow.relocate, tables, {"differential_times": dts}),
         ("Octo", octo.associate, picks, {}),
         ("REAL", real.associate, picks, {"search_radius": 4e4}),
     ):
         match = f"^{program} supports 1D velocity models only; "
         with pytest.raises(ValueError, match=match):
             call(first, ds.inventory, path, **needs)
+    with pytest.raises(ValueError, match=r"^Hypoinverse takes layers, .*GridModel"):
+        hypo.locate(tables, ds.inventory, path)
 
 
 def same_tables(a, b) -> None:
@@ -134,8 +132,12 @@ def test_hypoinverse(files, tmp_path):
                 "vp_vs_ratio": kw.get("vp_vs_ratio"),
                 "s_velocity_model": kw.get("s_source"),
             }
-            got = hypo.locate(tables, ds.inventory, tmp_path / "p.crh", **mine).catalog
-            same_tables(got, hypo.locate(tables, ds.inventory, model).catalog)
+            inputs = tables, ds.inventory
+            got = hypo.legacy.locate(*inputs, tmp_path / "p.crh", **mine).catalog
+            same_tables(got, hypo.legacy.locate(*inputs, model).catalog)
+        got = hypo.locate(*inputs, tmp_path / "p.crh", vp_vs_ratio=1.75).catalog
+        model = sio.read_velocity_model(tmp_path / "p.crh", vp_vs_ratio=1.75)
+        same_tables(got, hypo.locate(*inputs, model).catalog)
     with pytest.raises(ValueError, match="give vp_vs_ratio"):
         hypo.locate(tables, ds.inventory, tmp_path / "p.crh")
     with pytest.raises(ValueError, match=r"S velocities \(vs\) of its own"):
@@ -148,9 +150,9 @@ def test_hypoinverse(files, tmp_path):
             vp_vs_ratio=1.7,
             settings={"posb": 1.0},
         )
-    with pytest.raises(TypeError, match=r"s_velocity_model: got .* a table"):
+    with pytest.raises(TypeError, match="s_velocity_model: must be a CrustModel"):
         crust = hpf.read_crh(text=CRH)
-        hypo.locate(tables, ds.inventory, crust, s_velocity_model=tmp_path / "s.crh")
+        hypo.legacy.locate(*inputs, crust, s_velocity_model=tmp_path / "s.crh")
 
 
 def test_hypoinverse_crh_path_is_the_crust_model(tmp_path):
@@ -160,8 +162,7 @@ def test_hypoinverse_crh_path_is_the_crust_model(tmp_path):
 
     (tmp_path / "p.crh").write_text(CRH)
     crust = hpf.read_crh(text=CRH)
-    options = {"program": "Hypoinverse", "vp_vs_ratio": 1.75}
-    model = sio.as_velocity_model(tmp_path / "p.crh", **options)
+    model = sio.read_velocity_model(tmp_path / "p.crh")
     for key, value in crust_model(model, "P").parameters().items():
         np.testing.assert_array_equal(value, crust.parameters()[key])
 

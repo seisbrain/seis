@@ -11,6 +11,8 @@ import pandas as pd
 import pytest
 
 import seis
+import seis.locate.hypoinverse as hypo
+import seis.locate.nonlinloc as nll
 import seis.synthetic.specfem2d as sf2
 from seis import (
     GradientModel,
@@ -18,11 +20,13 @@ from seis import (
     LayeredModel,
     SectionModel,
     examples,
+    locate,
     source,
     surface,
     taup,
 )
 from seis.core import earth, traveltime
+from seis.locate import catalog_differential_times, growclust, hypodd
 
 FRAME = "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
 #: The numbers of three layers, or depths of nodes.
@@ -33,24 +37,23 @@ MATERIAL = {
     "qp": [300.0, 600.0, 900.0],
     "qs": [150.0, 300.0, 450.0],
 }
-
-
-@functools.cache
-def spectra():
-    data = examples.make_source(n_events=1, n_stations=2)
-    return data, source.spectra(data.catalog, data.waveforms)
-
-
-def fit(model):
-    data, of_it = spectra()
-    return source.fit_spectra(data.catalog, data.inventory, model, of_it)
-
-
+DATA = examples.load()
+#: In the first cell of a grid.
+STATION = pd.DataFrame(
+    {"network": "XX", "station": "S1", "latitude": [40.001], "longitude": -119.999}
+).assign(elevation=0.0)
 #: Every program that takes the models by itself: how it is run with one. The others
 #: still take their models as they were, and only `earth.model_for()` is asked.
 RUNS = {
+    "Hypoinverse": lambda model: hypo.locate(DATA.catalog, DATA.inventory, model),
+    "NonLinLoc": lambda model: nll.travel_time_grids(STATION, model, phases=["P"]),
+    "HypoDD": lambda model: relocated(hypodd, model),
+    "GrowClust": lambda model: relocated(growclust, model, fill_cc=1.0),
+    "invert_velocity_model": lambda model: locate.invert_velocity_model(
+        DATA.catalog, DATA.inventory, model, n_trials=0
+    ),
     "first_arrival": lambda model: traveltime.first_arrival(model, 8e3, 1e4, "S"),
-    "fit_spectra": fit,
+    "fit_spectra": lambda model: fit(model),
     "make_synthetic": lambda m: examples.make_synthetic(1, 4, velocity_model=m),
     "TauP": lambda m: taup.travel_time_table(m, distance_max=5e3, depth_max=5e3),
     "seis.surface": lambda model: surface.dispersion(model, [10.0]),
@@ -58,6 +61,28 @@ RUNS = {
         model, x_min=0, x_max=4e4, depth_max=2e4, frequency_max=0.2
     ),
 }
+
+
+def relocated(program, model, **options):
+    """The example's events, relocated with a model."""
+    if isinstance(model, GradientModel):  # (GrowClust's stays above the centre)
+        model = model.replace(depth=model.to_frame()["depth"] / 100.0)
+    ex = examples.load()
+    dt = catalog_differential_times(ex.catalog)
+    program.relocate(ex.catalog, ex.inventory, model, differential_times=dt, **options)
+
+
+@functools.cache
+def spectra():
+    """An event at two stations, and its spectra."""
+    data = examples.make_source(n_events=1, n_stations=2)
+    return data, source.spectra(data.catalog, data.waveforms)
+
+
+def fit(model):
+    """The fits of these spectra with a model."""
+    data, held = spectra()
+    return source.fit_spectra(data.catalog, data.inventory, model, held)
 
 
 def made(kind: type, names, fluid: int | None = None):

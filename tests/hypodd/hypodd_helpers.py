@@ -14,7 +14,6 @@ from shared import make_synthetic
 
 from seis.core import to_catalog, to_tables
 from seis.core._relative import station_codes
-from seis.core.velocity import old_form
 from seis.locate.hypodd import io
 from seis.locate.hypodd._catalog import (
     catalog_picks,
@@ -74,8 +73,8 @@ def assert_same(a, b) -> None:
 
 def layers(model) -> tuple[np.ndarray, ...]:
     """The binding's arrays of a model whose top is at 0."""
-    model = old_form(model)
-    return tuple(model[k].to_numpy(np.float64) for k in ("depth", "vp", "vs"))
+    model = model.to_frame()
+    return tuple(model[k].to_numpy() for k in ("depth_min", "vp", "vs"))
 
 
 def pick_times(events, stations, picks, **kw) -> dict:
@@ -199,7 +198,7 @@ def write_hypodd_files(
     tops moved by ``top_shift`` m (the events and stations stay).
     """
     inputs, picks, _ = synthetic_arrays()
-    layers = exact_dataset().model.to_frame()
+    model = exact_dataset().model
     ids, codes = inputs.events["id"], np.asarray(codes_of(inputs), dtype=object)
     stations = pd.DataFrame({"code": codes, **inputs.stations})
     columns = ("id", "time", "latitude", "longitude", "depth")
@@ -237,7 +236,7 @@ def write_hypodd_files(
     }
     io.write_hypodd_inp(
         files,
-        layers.assign(depth_min=layers["depth_min"] + top_shift),
+        model.replace(depth_min=layers(model)[0] + top_shift),
         directory / "hypoDD.inp",
         data=data,
         **params,
@@ -271,8 +270,10 @@ def file_arrays(directory) -> dict:
             k: stations[k].to_numpy() for k in ("latitude", "longitude", "elevation")
         },
         **{
-            f"model_{k}": inp["velocity_model"][column].to_numpy(np.float64)
-            for k, column in (("top", "depth"), ("vp", "vp"), ("vs", "vs"))
+            f"model_{k}": values
+            for k, values in zip(
+                ("top", "vp", "vs"), layers(inp["velocity_model"]), strict=True
+            )
         },
         catalog_dt={
             **rows(ct),

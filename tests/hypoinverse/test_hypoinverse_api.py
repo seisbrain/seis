@@ -24,9 +24,10 @@ from shared import (
     written,
 )
 
+import seis.io as sio
 import seis.locate.hypoinverse as hp
 from seis import LayeredModel
-from seis.core import channel_table, to_catalog, velocity
+from seis.core import channel_table, to_catalog
 from seis.core import tables as T
 from seis.core.geo import metres_to_degrees
 from seis.core.traveltime import first_arrival
@@ -209,7 +210,7 @@ def test_the_reason_is_the_true_one(dataset):
         light = locate(
             s_only, dataset.inventory, dataset.model, settings={"swt": 0.0}
         ).catalog
-        no_ray = locate(dataset.catalog[:1], high, slow, vp_vs_ratio=1.7).catalog
+        no_ray = legacy.locate(dataset.catalog[:1], high, slow, vp_vs_ratio=1.7).catalog
         depthless = locate(
             no_depth, dataset.inventory, dataset.model, fix_depth=True
         ).catalog
@@ -589,7 +590,7 @@ def test_no_uncertainty_where_nothing_resolves_the_depth():
         depth_max=200.0,
         station_radius=8000.0,
     )
-    model = velocity.layered_model([0.0, 20000.0], [5000.0, 7000.0], [2900.0, 4000.0])
+    model = LayeredModel(depth_min=[0, 20000], vp=[5000, 7000], vs=[2900, 4000])
     kw = dict(trial_depth=0.0)
     with pytest.raises(ValueError, match="eigtol: must be finite and positive"):
         locate(ex.catalog, ex.inventory, model, settings={"eigtol": 0.0}, **kw)
@@ -681,18 +682,17 @@ def test_options_that_contradict_each_other(dataset):
             "fix_depth: give the depth, trial_depth",
         ),
         (dataset.model, dict(settings={"itrlim": -1}), "itrlim"),
-        (dataset.model, dict(vp_vs_ratio=1.7), "own S velocities"),
-        (dataset.model, dict(s_velocity_model=p), "own S velocities"),
-        (
-            dataset.model.to_frame().drop(columns="vs"),
-            {},
-            "has no vs: give vp_vs_ratio",
-        ),
+        (dataset.model, dict(vp_vs_ratio=1.7), "S velocities .* of its own"),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            locate(*inputs, model, **kw)
+    for model, kw, message in [
+        (dataset.model, dict(s_velocity_model=p), "S velocities .* of its own"),
         (p, {}, "either vp_vs_ratio or s_velocity_model"),
         (p, dict(vp_vs_ratio=1.7, s_velocity_model=p), "either vp_vs_ratio or"),
     ]:
         with pytest.raises(ValueError, match=message):
-            locate(*inputs, model, **kw)
+            legacy.locate(*inputs, model, **kw)
 
 
 def test_settings(dataset):
@@ -700,13 +700,14 @@ def test_settings(dataset):
     option, or one that the model does not use is an error."""
     inputs = dataset.catalog[:1], dataset.inventory
     p = crust_model(dataset.model, "P")
-    for model, kw, unused in (
-        (dataset.model, {}, {"posb"}),
-        (p, {"vp_vs_ratio": 1.75}, set()),
+    for function, model, kw, unused in (
+        (locate, dataset.model, {}, {"posb"}),
+        (legacy.locate, dataset.model, {}, {"posb"}),
+        (legacy.locate, p, {"vp_vs_ratio": 1.75}, set()),
     ):
         given = {k: v for k, v in SETTINGS.items() if k not in unused}
         (a,), (b,) = (
-            hp.origin_table(locate(*inputs, model, settings=s, **kw).catalog)[
+            hp.origin_table(function(*inputs, model, settings=s, **kw).catalog)[
                 ["latitude", "longitude", "depth"]
             ].values.tolist()
             for s in (given, None)
@@ -715,7 +716,7 @@ def test_settings(dataset):
     # S arrivals are later by posb, which the depth takes up
     one, two = (
         hp.origin_table(
-            locate(*inputs, p, vp_vs_ratio=1.75, settings={"posb": posb}).catalog
+            legacy.locate(*inputs, p, vp_vs_ratio=1.75, settings={"posb": posb}).catalog
         )["depth"][0]
         for posb in (0.0, 0.3)
     )
@@ -727,9 +728,9 @@ def test_settings(dataset):
             function(*inputs, dataset.model, itrlim=30)
         with pytest.raises(TypeError, match="unexpected keyword argument 'nope'"):
             function(*inputs, dataset.model, nope=30)
-    for settings in ({"posb": 0.1}, {"min_picks": 5}, {"nope": 1}):
-        with pytest.raises((TypeError, ValueError), match=next(iter(settings))):
-            locate(*inputs, dataset.model, settings=settings)
+        for settings in ({"posb": 0.1}, {"min_picks": 5}, {"nope": 1}):
+            with pytest.raises((TypeError, ValueError), match=next(iter(settings))):
+                function(*inputs, dataset.model, settings=settings)
 
 
 @pytest.mark.parametrize("kind", ["table", "csv", "parquet"])
@@ -745,9 +746,9 @@ def test_a_table_without_vs(dataset, tmp_path, kind):
         model = path
         with pytest.raises(ValueError, match=r"S velocities .* of its own"):
             locate(*inputs, whole, vp_vs_ratio=1.75)
-        with pytest.raises(TypeError, match=r"^s_velocity_model: got str\. There"):
-            locate(*inputs, str(model), s_velocity_model=str(model))
-    with pytest.raises(ValueError, match="has no vs: give vp_vs_ratio"):
+        with pytest.raises(ValueError, match=r"s_velocity_model: is for .* a CRH file"):
+            legacy.locate(*inputs, str(model), s_velocity_model=str(model))
+    with pytest.raises(ValueError, match=r"needs vs, .* or give vp_vs_ratio"):
         locate(*inputs, model)
     for ratio in (0.0, -1.7, np.nan, np.inf):
         with pytest.raises(ValueError, match="vp_vs_ratio: must be finite and pos"):
@@ -775,32 +776,26 @@ def test_crust_models(dataset, tmp_path):
             vp_vs_ratio=float(np.mean(layers["vp"].values / layers["vs"].values)),
         ),
     ]:
-        origin = locate(cat, dataset.inventory, **kwargs).catalog[0].preferred_origin()
+        out = legacy.locate(cat, dataset.inventory, **kwargs).catalog
+        origin = out[0].preferred_origin()
         assert horizontal(origin, base) < 50.0
         assert origin.depth == pytest.approx(base.depth, abs=100.0)
-    with pytest.raises(ValueError, match="own S velocities"):
-        locate(cat, dataset.inventory, dataset.model, vp_vs_ratio=1.7)
     file = written(io.write_crh, dataset.model).encode()
     (tmp_path / "p.crh").write_bytes(file)
-    for pair in (
-        dict(velocity_model=1),
-        dict(velocity_model=p, s_velocity_model=file),
-        dict(velocity_model=tmp_path / "p.crh", s_velocity_model=p),
+    layers = dataset.model
+    for pair, error in (
+        (dict(velocity_model=1), TypeError),
+        (dict(velocity_model=p, s_velocity_model=file), TypeError),
+        (dict(velocity_model=p, s_velocity_model=layers), TypeError),
+        (dict(velocity_model=tmp_path / "p.crh", s_velocity_model=p), ValueError),
     ):
-        with pytest.raises(TypeError, match=r"velocity_model: got .* a table"):
-            locate(cat, dataset.inventory, **pair)
-    x = np.array([0.0, 1e4])
-    v = np.full((2, 2, 2), 5000.0)
-    frame = "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
-    grid = velocity.velocity_grid(v, v / 2, x=x, y=x, depth=x, projection=frame)
-    for pair in (
-        dict(velocity_model=grid),
-        dict(velocity_model=p, s_velocity_model=grid),
-    ):
-        with pytest.raises(ValueError, match=r"1D velocity models only.*nonlinloc"):
-            locate(cat, dataset.inventory, **pair)
+        with pytest.raises(error, match=r"velocity_model: .* CrustModel|got int"):
+            legacy.locate(cat, dataset.inventory, **pair)
+    with pytest.raises(TypeError, match=r"velocity_model: .*, got CrustModel"):
+        locate(cat, dataset.inventory, p, vp_vs_ratio=1.7)
     # S velocities are only needed for S picks.
-    slow = dataset.model.replace(vs=0.5)  # < 1 m/s
+    falling = dataset.model.to_frame()["vs"].to_numpy()[::-1]
+    slow = dataset.model.replace(vs=falling)  # (Hypoinverse takes no slower layers)
     p_only = cat.copy()
     p_only[0].picks = [p for p in cat[0].picks if p.phase_hint == "P"]
     origin = locate(p_only, dataset.inventory, slow).catalog[0].preferred_origin()
@@ -834,22 +829,6 @@ def test_docstrings_document_every_parameter(name):
     assert sorted(set(entries) - variadic) == sorted(params), name
     returns = sections.get("Returns", [])
     assert returns and not returns[0][0].isspace(), name
-
-
-def test_a_3d_velocity_model_is_refused(dataset):
-    """Hypoinverse takes 1D models only and names the alternative."""
-    grid = velocity.layered_to_grid(
-        dataset.model,
-        [0.0, 1.0],
-        [0.0, 1.0],
-        [0.0, 1.0],
-        "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0",
-    )
-    match = (
-        "Hypoinverse supports 1D velocity models only; .*seis.locate.nonlinloc.locate"
-    )
-    with pytest.raises(ValueError, match=match):
-        locate(dataset.catalog, dataset.inventory, grid)
 
 
 def test_origin_table(dataset, tmp_path):
@@ -1110,9 +1089,9 @@ def test_models_in_km_per_s_are_refused(kind, dataset):
     rule = r"must be in m/s \(and depths in m\), got at most 6 \(km/s\?\)"
     catalog, stations = dataset.catalog, dataset.inventory
     with pytest.raises(ValueError, match=f"^velocity_model: {rule}"):
-        locate(catalog, stations, model, vp_vs_ratio=1.73)
+        legacy.locate(catalog, stations, model, vp_vs_ratio=1.73)
     with pytest.raises(ValueError, match=f"^s_velocity_model: {rule}"):
-        locate(catalog, stations, good, s_velocity_model=model)
+        legacy.locate(catalog, stations, good, s_velocity_model=model)
 
 
 def test_the_check_of_the_units_copies_no_table(monkeypatch):
@@ -1124,7 +1103,7 @@ def test_the_check_of_the_units_copies_no_table(monkeypatch):
 
     monkeypatch.setattr(hp.core, "CrustModel", Model)
     model = Model()
-    assert hp.core._models(model, None, 1.7) == (model, {"vp_vs_ratio": 1.7}, False)
+    assert hp.core._s_of_crust(model, None, 1.7) == {"vp_vs_ratio": 1.7}
 
 
 def test_shallow_events_need_a_shallow_start():
@@ -1234,9 +1213,8 @@ def test_exported_files_are_the_inputs(dataset, tmp_path):
         io.write_crh(dataset.model, tmp_path / f"{wave}.crh", phase=wave)
     again, stations, _ = io.read_inputs(tmp_path / "a.sta", tmp_path / "a.phs").values()
     assert again.events["event_id"].tolist() == [str(k + 1) for k in range(len(cat))]
-    got = locate(
-        again, stations, tmp_path / "P.crh", s_velocity_model=tmp_path / "S.crh"
-    ).catalog
+    model = sio.read_velocity_model(tmp_path / "P.crh", s_source=tmp_path / "S.crh")
+    got = locate(again, stations, model).catalog
     want = locate(cat, dataset.inventory, dataset.model).catalog
     got, want = hp.origin_table(got), hp.origin_table(want)
     assert len(got) == len(want) == len(cat) > 0

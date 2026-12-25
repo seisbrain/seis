@@ -19,8 +19,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from shared import assert_same_model
 
 import seis.io as sio
+from seis import LayeredModel
 from seis.core.tables import EventTables
 from seis.examples import make_synthetic
 from seis.locate.growclust import io as gio
@@ -300,7 +302,9 @@ WRITERS = [
 
 def same(a, b) -> None:
     """``a`` and ``b`` hold the same values (NaN equal to NaN)."""
-    if isinstance(a, pd.DataFrame):
+    if isinstance(a, LayeredModel):
+        assert_same_model(a, b)
+    elif isinstance(a, pd.DataFrame):
         pd.testing.assert_frame_equal(a, b)
     elif isinstance(a, EventTables):
         same(a.as_dict(), b.as_dict())

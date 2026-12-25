@@ -417,10 +417,9 @@ class TestVelocity:
             velocity._layer_table(table, ["depth", "vp"], program="QSEIS")
         data = examples.make_synthetic(n_events=1)
         crust = hypo.CrustModel.layered(np.array([vp]), np.zeros(1))
-        # (a CrustModel has no vp)
-        got = got.replace(re.escape("velocity_model.vp"), "velocity_model")
+        got = got.replace(r"\.vp:", ":")  # (a CrustModel has no vp)
         with pytest.raises(ValueError, match=got) if refused else nullcontext():
-            hypo.locate(data.catalog, data.inventory, crust, vp_vs_ratio=1.73)
+            hypo.legacy.locate(data.catalog, data.inventory, crust, vp_vs_ratio=1.73)
 
     @pytest.mark.parametrize(
         "density, refused", [(2.8, True), (49.9, True), (50.0, False)]

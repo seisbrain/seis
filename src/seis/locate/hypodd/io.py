@@ -20,7 +20,6 @@ catalog first (`seis.io.number_events()`).
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TypeGuard
@@ -36,6 +35,7 @@ from seis.core._keys import is_path
 from seis.core._params import check_settings, takes_settings
 from seis.core._relative import check_differential_times
 from seis.core._schema import EventsAndPicks
+from seis.core.earth import LayeredModel, ModelLike, model_for
 from seis.core.select import (
     PHASE_CODES,
     _located_origins,
@@ -50,7 +50,6 @@ from seis.core.stations import (
     receiver_elevation,
 )
 from seis.core.times import epoch_seconds
-from seis.core.velocity import _checked_1d, layered_model
 from seis.io import _api
 from seis.io._ids import integer_ids
 from seis.io._source import open_source, write_text
@@ -59,11 +58,7 @@ from seis.locate.hypodd._catalog import (
     schedule_array,
     schedule_frame,
 )
-from seis.locate.hypodd.core import (
-    _HYPODD,
-    _PH2DT,
-    THREE_D_ALTERNATIVE,
-)
+from seis.locate.hypodd.core import _HYPODD, _PH2DT
 from seis.warnings import DataSkippedWarning, MissingStationWarning
 
 
@@ -610,9 +605,9 @@ def read_hypodd_inp(path=None, *, text: str | None = None) -> dict:
         files too.
     """
     out = _with_settings(_parsed(_hypodd.parse_hypodd_inp, path, text), _HYPODD)
-    model = layered_model(*(out.pop(f"model_{k}") for k in ("top", "vp", "vs")))
+    top, vp, vs = (out.pop(f"model_{k}") for k in ("top", "vp", "vs"))
     return out | {
-        "velocity_model": model,
+        "velocity_model": LayeredModel(depth_min=top, vp=vp, vs=vs),
         "schedule": schedule_frame(out["schedule"]),
     }
 
@@ -620,7 +615,7 @@ def read_hypodd_inp(path=None, *, text: str | None = None) -> dict:
 @takes_settings(_HYPODD)
 def write_hypodd_inp(
     files: dict,
-    velocity_model: pd.DataFrame | str | os.PathLike,
+    velocity_model: ModelLike,
     path,
     *,
     data: str,
@@ -642,9 +637,9 @@ def write_hypodd_inp(
     files : dict
         File names by key, as `read_hypodd_inp()` gives them, such as
         ``{"events": "event.dat", "stations": "station.dat", "dt_ct": "dt.ct"}``.
-    velocity_model : pandas.DataFrame, str or PathLike
-        A 1D model, or the path of a file of one. hypoDD's surface is depth 0,
-        whatever the top of its first layer.
+    velocity_model : LayeredModel, pandas.DataFrame or path-like
+        A `seis.LayeredModel`, a table of layers, or a file of a model. hypoDD's
+        surface is depth 0, whatever its first ``depth_min``.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.
     data : str
@@ -658,10 +653,10 @@ def write_hypodd_inp(
     event_ids : array_like of int, optional
         Relocate these events; without it, all.
     """
-    model = _checked_1d(velocity_model, "HypoDD", THREE_D_ALTERNATIVE)
+    model = model_for("HypoDD", velocity_model).to_frame()
     text = _hypodd.format_hypodd_inp(
         files,
-        *(model[k].to_numpy(np.float64) for k in ("depth", "vp", "vs")),
+        *(model[k].to_numpy() for k in ("depth_min", "vp", "vs")),
         data=data,
         max_station_distance=max_station_distance,
         min_obs=min_obs,
@@ -676,21 +671,21 @@ def write_hypodd_inp(
     write_text(path, text)
 
 
-def _velocity_model_of(model: pd.DataFrame, name: str) -> pd.DataFrame:
+def _velocity_model_of(model: LayeredModel, name: str) -> LayeredModel:
     """
     The ``velocity_model`` of `read_hypodd_inp()` (``name`` names the file in
     error messages), with the first layer top at 0, where ``relocate`` puts
     hypoDD's surface (see `read_inputs()`). ``ValueError`` for another layer
     top at or above depth 0.
     """
-    top = model["depth"].to_numpy(np.float64, copy=True)
+    top = model.to_frame()["depth_min"].to_numpy(copy=True)
     if len(top) > 1 and top[1] <= 0.0:
         raise ValueError(
             f"{name} has a layer top other than the first at or above depth 0 "
             f"({top[1]} m), where relocate puts hypoDD's surface"
         )
     top[0] = 0.0  # (hypoDD.inp has at least one layer)
-    return model.assign(depth=top)
+    return model.replace(depth_min=top)
 
 
 def read_inputs(path) -> dict:

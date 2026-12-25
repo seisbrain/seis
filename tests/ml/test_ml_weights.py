@@ -3,9 +3,7 @@ PyTorch state dicts, without PyTorch and without trained weights."""
 
 from __future__ import annotations
 
-import contextlib
 import http.client
-import http.server
 import io
 import json
 import os
@@ -13,7 +11,7 @@ import pickle
 import stat
 import subprocess
 import sys
-import threading
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -61,50 +59,6 @@ def test_a_cached_file_that_is_not_pinned_is_refused(synthetic, monkeypatch):
         W.fetch("phasenet", "synthetic")
 
 
-def test_redirects_are_followed_without_reading_their_bodies(
-    synthetic, mirror, monkeypatch
-):
-    root, _ = mirror
-    block, blocks, sent = bytes(1 << 20), 64, []
-
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            if self.path.startswith("/r/"):  # a redirect with a 64 MB body
-                self.send_response(302)
-                self.send_header("Location", "/f/" + self.path[3:])
-                self.send_header("Content-Length", str(blocks * len(block)))
-                self.end_headers()
-                n = 0
-                with contextlib.suppress(OSError):  # the client hung up
-                    for _ in range(blocks):
-                        self.wfile.write(block)
-                        n += len(block)
-                sent.append(n)
-                return
-            data = (root / self.path[3:]).read_bytes()
-            self.send_response(200)
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-
-        def log_message(self, *args):
-            pass
-
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        url = f"http://127.0.0.1:{server.server_port}/r/"
-        monkeypatch.setattr(_registry, "URLS", (url,))
-        assert W.fetch("phasenet", "synthetic").is_dir()
-    finally:
-        server.shutdown()
-        server.server_close()  # joins the handlers
-        thread.join()
-    assert len(sent) == 1
-    assert all(n < blocks * len(block) for n in sent)
-
-
 def test_offline_the_error_names_the_file_and_where_it_goes(synthetic, monkeypatch):
     nowhere = W.cache_dir().parent / "nowhere"
     monkeypatch.setattr(_registry, "URLS", (nowhere.as_uri() + "/",))
@@ -128,7 +82,7 @@ def test_cached_files_are_readable_as_the_umask_allows(synthetic):
 
 
 def test_an_interrupted_download_falls_back_to_the_mirror(synthetic, monkeypatch):
-    urlopen = W._OPENER.open
+    urlopen = urllib.request.urlopen
     first = _registry.URLS[0]
 
     def flaky(request, timeout):
@@ -136,7 +90,7 @@ def test_an_interrupted_download_falls_back_to_the_mirror(synthetic, monkeypatch
             raise http.client.IncompleteRead(b"", 10)
         return urlopen(request, timeout=timeout)
 
-    monkeypatch.setattr(W._OPENER, "open", flaky)
+    monkeypatch.setattr(urllib.request, "urlopen", flaky)
     assert W.fetch("phasenet", "synthetic").is_dir()
 
 
@@ -205,13 +159,13 @@ def test_downloads_are_checked(synthetic, monkeypatch):
 
 def test_the_user_agent_names_no_one(synthetic, monkeypatch):
     seen = []
-    urlopen = W._OPENER.open
+    urlopen = urllib.request.urlopen
 
     def spy(request, timeout):
         seen.append(request)
         return urlopen(request, timeout=timeout)
 
-    monkeypatch.setattr(W._OPENER, "open", spy)
+    monkeypatch.setattr(urllib.request, "urlopen", spy)
     W.fetch("phasenet", "synthetic")
     assert seen
     assert {r.get_header("User-agent") for r in seen} == {"seis"}

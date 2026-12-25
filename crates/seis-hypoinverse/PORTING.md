@@ -395,16 +395,7 @@ A comparison with the original of a poorly resolved event is fair only on the in
 
 ### Golden results
 
-`tests/golden.rs` runs seven synthetic data sets of 100 events: CRH with an S model; CRH with a P/S ratio, the testone weighting and station delays, with free depths, header trials and fixed depths; CRT; CRL; CRV. Each runs in the default and the legacy mode (14 case-modes), and each run checks three things:
-
-- **One thread equals all threads**, bit for bit (FNV-1a digests of every column). Always asserted.
-- **Tolerance pins**, always asserted, of every value of every column, element by element, against the fixtures `tests/data/golden/<case>.txt.gz` (one gzip-compressed text file per case, both modes, floats as shortest round-trip decimals):
-  - the integer columns (status, weighted and valid counts, iterations, free parameters), the remark and quality letters and the stopped-far and skipped-pick flags, exactly;
-  - the 16 event float columns (origin time, hypocenter, depths, datum, statistics, trial depth, and the error axes and singular values row by row) and the 6 pick float columns (about 3,000 rows a case), 292,424 values in all, NaN matching NaN, within `1e-7 + 1e-13 * |value|`. The test asserts that every tolerance is below 1e-6.
-  - Origin times are pinned relative to each event's first pick time (an exact difference of under a minute) within 5e-7 s. The origin time itself is computed near the epoch, 1.6e9 s, where one ulp is 2.4e-7 s: a libm difference that rounds the time the other way moves it by one ulp, which the tolerance covers with a margin. A change of 1e-6 s fails it.
-
-  The fixtures hold 4.7 MB of text, 1.59 MB compressed (`flate2`, a dev-dependency). `SEIS_GOLDEN_PRINT` follows the same rule as `SEIS_GOLDEN_EXACT` (the switch rule of AGENTS.md, Testing): `SEIS_GOLDEN_PRINT=0` or an empty value leaves the fixtures alone.
-- **Exact digests** of every column, bit for bit. Asserted only when `SEIS_GOLDEN_EXACT` is on (the switch rule of AGENTS.md, Testing) on linux x86-64. Otherwise a mismatch prints `note: <case>: exact digest differs` (to stderr, also without `--nocapture`) and the test passes on the pins. Set on another platform, it prints `note: exact check skipped on this platform`.
+`tests/golden.rs` compares every output column of seven synthetic data sets of 100 events, each in the default and the legacy mode (14 case-modes): one thread with all, every value within a tolerance of a fixture (the pins), and with `SEIS_GOLDEN_EXACT` on Linux x86-64 the digest of every bit; the first lines of the file say how to run it and when to write new results.
 
 The digests were generated from the crate before the kernel optimizations (commit 0893d745) and have not changed since, also through the migration onto the shared core, but for the default mode of `crh_header_trial`: four of its trials are near a layer top and now start below it. Five columns that no Python call returned (the first invalid pick, the number of datum stations, the covariance, and the travel time and importance of each pick) have since been taken out of the results, the fixtures and the digests; no other value moved. A change meant to keep the results bit for bit is proven to do so only by a run with `SEIS_GOLDEN_EXACT=1` on linux x86-64. A change meant to alter results rewrites the fixtures and prints new digests (`SEIS_GOLDEN_PRINT=1`, see the test's documentation), and says why they moved.
 
@@ -419,76 +410,30 @@ Exact digests depend on the math library: `sin`, `cos`, `tan`, `asin`, `atan`, `
 
 No iteration count, remark, quality letter or weighted count changed. The iterations amplify last-bit differences (up to 3.4e-11 relative in the covariance of a poorly constrained event) but did not flip a discrete decision in these cases. Another platform could flip one (a convergence test, a singular value at `EIGTOL`). The integer pins then fail, and the case must be investigated, not the tolerance widened. The tolerance is at least 60 times the largest measured change.
 
-Each of these changes of any one column fails the pins, in every case and mode (`pins_catch_changes`, whose changes are those of `seis_testsupport::pins::assert_catches_changes`):
-
-- 1e-6 added to its first or its last finite value, or an integer, letter or flag changed;
-- +1e-6 and -1e-6 on two values, which leaves its sum unchanged;
-- a value turned NaN;
-- its rows reversed, or two unequal values swapped;
-- double swaps that leave a position-weighted sum unchanged: rows `i, i + d` and `k, k + d` with values `a, b` and `b, a` at least 1e-4 apart, 59 in the 14 case-modes.
-
-Changes to the engine were caught as well. These were tried by hand on `locate.rs` with the sampled pins and reverted, and run without `SEIS_GOLDEN_EXACT`; each changed a value by at least 1e-6, which the pins of every value also catch:
-
-- Starting every trial 1e-6 km deeper (`ev.locate(&trial, z0 + 1e-6)`) failed the trial depth, depth, model depth, ERZ and error axis pins.
-- Adding 1e-6 to the latitude of event 50 failed `latitude[50]`.
-- Reversing the event order of the results before `Locations::collect` failed the integer pins (counts, iterations) and the float pins.
-- Swapping the latitudes of events 0 and 1 failed `latitude[0]`.
-- Swapping the first two pick rows of events 0 and 1 failed the pick pins.
-- Reversing each event's pick rows failed the pick pins.
-
-Adding 1.0 to every `pick_distance` in `result.rs` failed `pick_distance[0]` with `SEIS_GOLDEN_PRINT=0` and with `SEIS_GOLDEN_PRINT=` (empty), and left the fixtures unchanged.
-
-A CI job may set `SEIS_GOLDEN_EXACT=1` on a linux x86-64 runner once its digests match; every other platform relies on the pins.
-
 ## Migration onto the shared core (2026-12-14)
 
-Hypoinverse now uses the shared layer:
-
-- **Rust crate.** `seis_core::time` (`days_from_civil`, `civil_from_days`, `epoch_seconds`) for archive minutes in `formats/fortran.rs`; `seis_core::geo` (`wrap_dlon` in `utm.rs`, `normalize_longitude` in `locate.rs`); `seis_check` for the station, pick and event counts, the event offsets and the values in `config.rs` and `input.rs` (`HypoError::Check`). The golden digests did not change: the crate's results are bit for bit those of before.
-- **Bindings.** `common.rs`: `view`, `view_opt`, `value_error`, `same_len`, `limit`, `Addresses`, `Columns` and `detach` (every rayon call).
-- **Python.** `seis.core.tables` (`to_tables`, `new_rows`, `output_results`), `select` (`preferred_origins`, `phase_picks`, `join_stations`), `params.Defaults`, `checks.as_1d`, `times` and `warnings`. The catalog is read once into event tables, and the picks, stations and trials are columns; the origins and arrivals go back through `output_results`. The reference wrapper reads the catalog and writes its results through the same code.
-
 The pick-weight rule of `seis.core._relative` (`time_weight` when finite, else 1) does not apply: Hypoinverse weights picks by weight codes from their uncertainties, as before.
-
-A before/after run compared the catalog API and the reference wrapper on adversarial catalogs. The pre-migration package was the `src/seis` tree of the merge's parent (8956b5b^1, with its own `_catalog.pick_table`), run against the same extension. Two sets of catalogs:
-
-- 20 catalogs (18 through the reference wrapper): duplicate picks, repeated pick resource ids, and picks shared between events; missing stations (DataFrame and Inventory); several origins, dangling preferred origins, no origin, and origins without a depth or time, or with a zero epicenter; a preferred origin of another event; NaN and infinite uncertainties (default and custom thresholds); events and picks without resource ids, and repeated events; S picks without P, picks without times and phase hints; legacy mode with several trial depths, a CRH model, fixed depths, no catalog trials, and 40 noisy events.
-- 29 catalogs (all also through the reference wrapper): no events, no picks, every event failing; stations across the antimeridian, at longitudes beyond 180 or with 360 added, NaN or infinite coordinates and elevations, station-level DataFrames, a repeated inventory epoch; times before 1970 and at a leap second; picks with no location code or network, lowercase phase hints, other phases, a far pick; uncertainties with only an upper or a NaN lower or upper; the same event object listed twice; 200 events.
-
-The comparison canonicalized every new origin (time in ns, latitude, longitude, depth, uncertainties, quality counts, comments and arrivals), the errors and the warnings. After core round 4, 41 of the 49 catalogs through the API (15 of the 20 and 26 of the 29) and 13 of the 18 of the first set through the reference wrapper were identical, bit for bit. (The 29 were then run through the API twice by mistake; the reference wrapper's run of them is below.) The input catalog was unchanged in every run. The differences were all listed below:
-
-- the preferred origin of another event, picks without ids, events without ids, a NaN station latitude, and the same event object listed twice: intended;
-- a repeated pick resource id: the same locations, with core's `DataSkippedWarning` in place of a `DuplicatePickWarning`;
-- two uncertainty catalogs with an explicit NaN in a `QuantityError` field (`uncertainty=nan` with lower and upper given; a lower with `upper_uncertainty=nan`): NaN now counts as missing. With `None` in place of each explicit NaN, the three uncertainty catalogs are identical through both paths.
-
-Since core round 5, core's `epoch_seconds` is exact, and moves about a quarter of present-day pick times by one ulp (2.4e-7 s). Rerun on the same catalogs (the cases above left out of the sizes), the port's locations move by up to one ulp of the origin time (256 ns), 7e-9 degrees and 1.9 mm of depth (legacy mode and the 200-event catalog); no count, arrival or warning changed. Bit for bit, 0 of the 20 and 6 of the 29 are identical to the parent's through the API, and all 49 are identical to those of the tree before the canonical pick order was tried and reverted (below), so these moves are the only difference besides those listed. Through the reference wrapper (its files hold times to 0.01 s) every location is unchanged: 23 of the 27 catalogs of the second set that it takes (two use settings it does not have: legacy mode and several trial depths) are identical; the others are three of the cases above and an antimeridian catalog on which hyp2000 fails in both versions (a time-out, now a segmentation fault). In the first set only the order of the arrivals changed (below).
-
-Behaviour that changed:
 
 - **Inputs and outputs.** `locate` and the reference wrapper take ObsPy catalogs or events, or event tables. They return a catalog of the input's kind, `locate` as the `catalog` of its result (no keyword changes the return type) and never change the input (the former `inplace=` was removed).
   - An ObsPy result shares nothing with the input; an unlocated event equals its input event.
   - The settings, the weight thresholds and the models are checked before the catalog is read.
   - Tests: `tests/core/test_program_contract.py::test_result_is_of_the_input_kind`, `test_an_event_gives_an_event`, `test_input_is_unchanged`; `tests/hypoinverse/test_hypoinverse_catalog.py::test_tables_with_events_interleaved`, `test_checks_come_before_the_catalog_is_read` (a catalog whose `.events` and `__iter__` fail).
 - **Preferred origins** are looked up within the event (`select.preferred_origins`), else the event's last origin.
-  - Before, ObsPy resolved a preferred origin id of another event's origin to that origin. Its time then skipped the event's picks, and the event was not located.
   - Test: `test_preferred_origin_of_another_event_is_not_used`.
 - **Repeated events** (an event and its copy) are located alike. Warnings name the copy `x#2`; before, it was `x`.
   - The same event object listed twice gives two output events with one new origin each. Before, the output's deep copy kept them one object, which got both new origins.
   - Test: `test_repeated_events_are_located_alike`.
 - **Repeated pick resource ids.** `to_tables` keeps the first pick of a repeated resource id (a pick appended as a copy) and leaves the others out, with core's `seis.warnings.DataSkippedWarning`; the event is located as without the copy.
-  - Before, the copy reached the pick table and was left out as a second pick of its channel and phase, with a `DuplicatePickWarning`. The locations are the same; the warning differs.
   - Test: `test_repeated_pick_id_uses_the_first`.
 - **Stations without coordinates.** A channel without a finite latitude and longitude has no coordinates, in every program of seis: its picks are left out with a `MissingStationWarning`, as for a channel missing from the inventory.
-  - This replaces the earlier rule (2026-12-14), by which only a NaN latitude meant "no coordinates", and an infinite coordinate or a NaN longitude was a `ValueError`.
   - A finite coordinate out of range is still a `ValueError`; a missing elevation is sea level, with a warning.
   - Tests: `test_a_channel_without_coordinates_is_missing` here, and `test_a_station_without_coordinates_is_left_out` and `test_a_coordinate_out_of_range_is_an_error` for every program (`tests/core/test_program_contract.py`).
 - **Uncertainties** follow the shared rule (`seis.core.select.derived_uncertainty`) since the API audit (2026-12-16): the uncertainty where given, else the mean of lower and upper, else the one bound given; NaN means full weight (code 0). A pick with an infinite or negative uncertainty is left out with a `PickSkippedWarning`, as NonLinLoc leaves it out. Hypoinverse itself reads weight codes, not uncertainties, so the rule is seis's own, in `legacy` too. In catalogs ERH and ERZ are one-sigma uncertainties (confidence level 68.27), except the placeholder of a parameter not solved for (`hysol.for`: variance 999 km², printed 31.61 km), which the catalog leaves empty (`seis.locate.hypoinverse._catalog.solved`; test `tests/hypoinverse/test_hypoinverse_catalog.py::test_unsolved_depth_has_no_uncertainty`).
-  - Before (the rule of the previous seis API, `_catalog.pick_uncertainty`): a negative uncertainty met the first threshold and got full weight, an upper bound alone was ignored (full weight), a lower bound alone was halved (a missing upper counting as 0), and an infinite one got code 4.
   - The first threshold at or above the uncertainty wins, above all of them code 4. `weight_thresholds` must be 1 to 4 finite, non-negative values in increasing order (codes 0-3; before, only their dimension was checked, and unsorted thresholds assigned codes out of order).
   - A confidence level of a pick's uncertainty converts it to one standard deviation (`seis.core.select.pick_errors`) before it meets the thresholds. Test: `test_weight_codes_are_of_standard_deviations`.
   - ERH and ERZ, the largest projections of the principal standard errors (`hysol.for`), are recorded so that consumers needing a standard deviation get them back: ERZ at the one-sigma confidence level (68.27, `depth_errors.confidence_level`), ERH without a level, as 68.27 % of a horizontal uncertainty is 1.5 standard deviations.
   - `locate` gives Hypoinverse one P and one S reading of a station, the first listed (`seis.core.select.first_picks`), while a phase file may hold a card for each channel, all of which the crate takes. A station without an elevation is at sea level.
-  - Tests: `test_nan_and_infinite_uncertainties` (fails with the old rule), `test_bad_weight_thresholds`, `test_errors_are_one_sigma`.
+  - Tests: `test_nan_and_infinite_uncertainties`, `test_bad_weight_thresholds`, `test_errors_are_one_sigma`.
 - **Warnings.** They are the kinds of `seis.warnings`.
   - Tests: `test_shared_filters_catch_hypoinverse_warnings`.
 - **Defaults.** Those of `Config::default`, which are Hypoinverse's (`hybda.for`) but for a trial depth of 5 km (its own is 7 km) and a reading error of 0.10 s (0.15 s). In Python the options have them in the signature of `locate`, the other parameters in `SETTINGS`, by Hypoinverse's own names.
@@ -506,7 +451,6 @@ Behaviour that changed:
   - Tests: `tests/hypoinverse/test_hypoinverse_catalog.py::test_tables_with_events_interleaved` (5 interleavings, bit for bit), `test_picks_are_read_as_phase_cards`, `test_arrivals_keep_the_catalog_order`; `tests/oracle_tests/test_hypoinverse.py::test_reference_minute_is_the_first_cards`, `test_reference_minute_is_the_p_of_the_first_card`, `test_trial_station_is_the_last_of_equal_earliest_p` (the port and hyp2000 on both orders of the same picks), `test_reference_arrivals_keep_the_catalog_order`.
 - **Text as Arrow.** The binding returns text (the readers' codes, `locate`'s `remark` and `quality`) as pyarrow `large_string` arrays, moved from Rust without a copy, and every text input (`write_stations`, `write_delays`, `write_archive`) takes them back, as well as pandas `str` Series, lists and numpy `U` arrays (core's `common::Strings`; missing values are refused). The public readers return pandas `str` arrays wrapping the binding's, without a copy. Before, readers returned lists that Python converted to numpy `U`, and `locate` returned the letters as bytes viewed as `U1`.
   - Tests: `tests/hypoinverse/test_hypoinverse_bindings.py::test_text_is_arrow_and_round_trips`, `test_outputs_are_moved_not_copied`, `test_testone_files_round_trip`, `test_archive_round_trip`, `tests/hypoinverse/test_hypoinverse_api.py`.
-- **Internals removed.** `_catalog`'s `StationLookup`, `pick_table`, `Arrival`, `Solution`, `make_origin`, `attach` and its own `warn` helper are gone, in favour of the tables path; `_catalog.collect` now returns columns.
 
 ## SI base units at the Python boundary (2026-12-16)
 

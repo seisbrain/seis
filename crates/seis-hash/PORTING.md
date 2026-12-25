@@ -172,15 +172,7 @@ These are implementation choices, not deviations. Each output is bit-identical t
 
 ## Golden results
 
-`tests/golden.rs` checks three things on every run of the golden cases:
-
-- **One thread equals all threads**, bit for bit (FNV-1a digests of every column). Always asserted.
-- **Elementwise pins**, always asserted. Every value of every output column of each case and mode is pinned in `tests/data/golden/<case>.tsv`: one line per mode and column, with floats in their shortest round-trip form. In all, 5,350 float values and the integer and quality columns take 85,534 bytes, so every row is pinned and none is sampled.
-  - Integer and quality values must be equal, and the column lengths must match.
-  - NaN must be NaN.
-  - Other floats must be within `1e-9 + 1e-13 * |pinned|`, which is at most 1.04e-9 because the pinned floats are at most 360 in magnitude.
-  - A failure lists the first 8 mismatches, each with its column, row and both values.
-- **Exact digests** of every column, bit for bit. Asserted only when `SEIS_GOLDEN_EXACT` is on (the switch rule of AGENTS.md, Testing) on linux x86-64. Otherwise a mismatch prints a `note:` that the exact digests of the case differ (to stderr, also without `--nocapture`) and the test passes on the pins. Set on another platform, it prints that the exact check was skipped.
+`tests/golden.rs` compares every output column of six synthetic data sets, each in the default and the legacy mode (12 case-modes): one thread with all, every value within a tolerance of a fixture (the pins), and with `SEIS_GOLDEN_EXACT` on Linux x86-64 the digest of every bit; the first lines of the file say how to run it and when to write new results.
 
 A change meant to keep the results bit for bit is proven to do so only by a run with `SEIS_GOLDEN_EXACT=1` on linux x86-64. `SEIS_GOLDEN_PRINT=1` rewrites the fixtures and prints the digests.
 
@@ -194,19 +186,6 @@ Exact digests depend on the math library: `sin`, `cos`, `atan2`, `acos`, `exp` a
 | OpenLibm, glibc without FMA, baseline build of the kernels | 12 of 12 | 1441 | unchanged | 5.7e-14 (5.5e-14 relative) |
 
 The tolerance is at least 17,000 times the largest measured change. The pins pass under all four setups.
-
-The tests below check that the pins catch changes:
-
-- **`pins_catch_a_change_of_one_millionth`** adds 1e-6 to one value of each float column in turn. It also turns a value into NaN, changes one acceptable-mechanism count and one quality letter, and drops a row. Each is caught exactly once, at its row.
-- **`pins_catch_reordered_rows`** runs on every case and mode. It reverses each event's rays and swaps the strikes of two events' first solutions. Each moved value is reported.
-
-Changes to the engine were tried by hand and reverted:
-
-- **Strike swap:** swapping the strikes of the first solutions of events 0 and 1 in `FocalMechanisms::push` fails with 2 mismatches.
-- **Strike plus 1e-6:** adding 1e-6 to every solution strike fails with 20 mismatches in `polarity_5`.
-- **MECH_AVG scale:** scaling the first component of MECH_AVG's summed normal by `1 + 1e-6` fails with 136 mismatches in `polarity_5`.
-
-A CI job may set `SEIS_GOLDEN_EXACT=1` on a linux x86-64 runner once its digests match; every other platform relies on the pins.
 
 ## Migration onto the shared core (2026-12-14)
 

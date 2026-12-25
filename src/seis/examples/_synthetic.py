@@ -410,7 +410,9 @@ def make_source(
                 channel=[f"{pk['network']}.{pk['station']}..HH{c}" for c in comps],
             ).update_attrs(data_type="velocity")
         )
-    return SourceExample(ds.catalog, ds.inventory, ds.model, Spool(patches), truth)
+    channels = ds.inventory.channels.assign(sampling_rate=sampling_rate)
+    inventory = Inventory.from_table(channels)
+    return SourceExample(ds.catalog, inventory, ds.model, Spool(patches), truth)
 
 
 def _coda(t, freqs, amplitudes, phases, decay):

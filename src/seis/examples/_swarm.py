@@ -222,4 +222,6 @@ def make_swarm(
     catalog = EventTables(
         events=events, origins=origins, magnitudes=magnitudes, picks=_timed(picks)
     )
-    return SwarmExample(catalog, base.inventory, model, Spool(patches), truth)
+    channels = base.inventory.channels.assign(sampling_rate=sampling_rate)
+    inventory = Inventory.from_table(channels)
+    return SwarmExample(catalog, inventory, model, Spool(patches), truth)

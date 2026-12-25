@@ -144,6 +144,7 @@ def test_source_waveforms_are_a_patch_per_record():
     rate = 99.98
     data = examples.make_source(n_events=2, n_stations=3, sampling_rate=rate)
     assert type(data.waveforms) is seis.Spool and len(data.waveforms) == 2 * 3
+    assert set(data.inventory.channels["sampling_rate"]) == {rate}
     picks = to_tables(data.catalog).picks
     origins = to_tables(data.catalog).origins.set_index("event_id")["time"]
     for patch in data.waveforms:
@@ -191,6 +192,7 @@ def test_a_swarm_is_in_its_records():
     assert truth["magnitude"][~truth["known"]].between(-0.5, 1.0).all()
     assert len(ex.catalog.picks) == 3 * 2 * 2
     assert [p.shape for p in ex.waveforms] == [(3, 48000)] * 2
+    assert set(ex.inventory.channels["sampling_rate"]) == {48000 / 1200.0}
     # Each pick is at an arrival: the record is still before P, and large at S.
     record = {str(p.get_array("station")[0]): p for p in ex.waveforms}
     for pick in ex.catalog.picks.itertuples():

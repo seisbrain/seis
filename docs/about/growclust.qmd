@@ -128,7 +128,7 @@ print(f"3D model: {spread(three_d):.0f} m, layered model: {spread(one_d):.0f} m"
 ## Differences from the original
 
 - **Precision:** double precision, so grid-search near-ties can differ and results agree statistically ([Validation](#validation)).
-- **Velocity model:** GrowClust interpolates between model points; seis uses constant layers, for a gradient thin ones (`model.to_layers(step=250)`; GrowClust samples every 250 m by default), and does not round the fine model. Where a merger is near a limit such as `hshiftmax`, this can put events into other clusters than the original's; in a made-up example of 100 events, velocities rounded to 0.1 m/s gave the original's again.
+- **Velocity model:** both interpolate linearly between the points of a model, and seis does not round the fine model that comes of it. Where a merger is near a limit such as `hshiftmax`, this can put events into other clusters than the original's; in a made-up example of 100 events, velocities rounded to 0.1 m/s gave the original's again.
 - **Bootstrap:** one random stream per resample (independent of the thread count); fixes the original's broken nonzero `iseed` (gfortran), non-uniform resampling and skipped first pair.
 - **Uncertainties** leave out the resamples in which the event stayed alone ([above](#method)).
 - **Limits and errors:** no array limits; where the original stops (e.g. an origin-time correction above 50 s), `ValueError`, and so where no time is good, with which the original relocates all the same.

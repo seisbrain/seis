@@ -226,7 +226,7 @@ windows = wf.trim_to(waveforms, picks, pre=2.0, post=6.0)
 windows[0]
 ```
 
-Each window says where it was cut in its coordinates: `reference_time` (the pick), `event_id` and `pick_id`, so `windows.select(event_id="ev3")` takes those of one event. `windows.to_obspy()` puts them in the traces' `stats.window`. A window starts at the sample nearest `pick - pre`, at most half a sample from it; `offset` is the difference (s). Records without a pick in their time span, and windows that reach beyond the data, are left out with a `MissingWaveformWarning`.
+Each window says where it was cut in its coordinates: `reference_time` (the pick), `event_id` and `pick_id`, so `windows.select(event_id="ev3")` takes those of one event. `windows.to_obspy()` puts them in the traces' `stats.window`. A window starts at the sample nearest `pick - pre`, at most half a sample from it; `offset` is the difference (s). A record without a pick in its time span gives no window. Windows that reach beyond the data are left out with a `MissingWaveformWarning`.
 
 Records may be continuous: each gives a window for every event that it holds a pick of, in order of time. Here four hours of a swarm of eight events:
 
@@ -289,8 +289,7 @@ Windows hold whole samples: each starts at the sample nearest the reference time
 | `pre`, `post` | required | Seconds before and after the reference time, to the nanosecond (`trim_to`) |
 | `phase` | `"P"` | The picks to cut at, `"P"` or `"S"` (`trim_to` with picks only) |
 | `max_lag` | 0.3 s | Largest lag searched between two waveforms (`cluster`). So much at each end of a window is not compared |
-| `min_cc` | 0.5 | Groups join, and are lined up, only at a correlation of at least this (`cluster`) |
-| `linkage` | `"single"` | How groups join: by their most similar pair; `"average"`, `"complete"` or `"weighted"` as in SciPy (`cluster`) |
+| `min_cc` | 0.5 | Groups join, and are lined up, only where their two most similar waveforms correlate by at least this (`cluster`) |
 
 : Options of `wf.trim_to` and `wf.cluster` {tbl-colwidths="[16,16,68]"}
 

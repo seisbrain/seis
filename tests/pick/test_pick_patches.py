@@ -187,12 +187,11 @@ class TestCharacteristic:
         assert pick.characteristic(line).data.dtype == np.float64
 
     def test_units(self):
-        """The functions are ratios, but carl's, which has the units of the
-        samples."""
+        """The functions are ratios."""
         for method in _pick.METHODS:
             attrs = dict(pick.characteristic(self.patch(), method=method).attrs)
             assert attrs["station"] == "A"
-            assert attrs.get("data_units") == ("m/s" if method == "carl" else None)
+            assert attrs.get("data_units") is None
 
     def test_spool(self):
         st = gappy()

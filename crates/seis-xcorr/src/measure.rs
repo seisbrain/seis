@@ -10,43 +10,6 @@ use crate::error::{Result, XcorrError};
 /// Most rows (pairs times components) of one call.
 pub const MAX_ROWS: usize = 1 << 25;
 
-/// How the components of a row (e.g. the two horizontals of an S pick)
-/// make one measurement.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Combine {
-    /// The mean of the components' correlation functions, whose peak gives
-    /// the lag and the coefficient.
-    Mean,
-    /// The component with the largest peak coefficient.
-    Best,
-}
-
-impl Combine {
-    /// The names, as the bindings take them.
-    pub const NAMES: [&'static str; 2] = ["mean", "best"];
-
-    /// The rule named `name` ([`Combine::NAMES`]).
-    pub fn from_name(name: &str) -> Result<Self> {
-        match name {
-            "mean" => Ok(Self::Mean),
-            "best" => Ok(Self::Best),
-            _ => Err(XcorrError::invalid(format!(
-                "combine: must be one of {:?}, got {name:?}",
-                Self::NAMES
-            ))),
-        }
-    }
-
-    /// The rule's name.
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Mean => "mean",
-            Self::Best => "best",
-        }
-    }
-}
-
 /// Parameters of [`measure`]. Times are in seconds and become whole
 /// samples at each trace's rate (rounded half away from zero).
 #[derive(Debug, Clone, PartialEq)]
@@ -57,8 +20,6 @@ pub struct Params {
     pub post: f64,
     /// Largest lag searched, either way.
     pub max_lag: f64,
-    /// How the components of a row are combined.
-    pub combine: Combine,
     /// Take the coefficient largest in size, negative or positive (else
     /// only the largest positive one).
     pub allow_negative: bool,
@@ -70,7 +31,6 @@ impl Default for Params {
             pre: 0.25,
             post: 1.0,
             max_lag: 0.3,
-            combine: Combine::Mean,
             allow_negative: false,
         }
     }
@@ -160,8 +120,7 @@ pub struct Measurements {
     pub status: Vec<i64>,
     /// Components correlated (whose windows were usable).
     pub n_components: Vec<i64>,
-    /// The component chosen by [`Combine::Best`], or the first one
-    /// correlated with [`Combine::Mean`] (-1 for a failed row).
+    /// The first component correlated (-1 for a failed row).
     pub component: Vec<i64>,
 }
 
@@ -200,79 +159,18 @@ fn center(index: f64) -> Option<i64> {
     (index.is_finite() && index.abs() < 1e18).then(|| index.round() as i64)
 }
 
-/// The data around one pick of one trace (a sample `c`), borrowed: the
-/// window `[c - before, c + after]` and the search span, `lag` more each
-/// side, where the trace has it.
-struct Slot<'a> {
-    /// The sample of the trace that `data[0]` is.
-    start: i128,
-    data: &'a [f64],
-    /// The window lies within the trace and is finite.
-    window: std::result::Result<(), Status>,
-    /// The search span lies within the trace and is finite.
-    search: std::result::Result<(), Status>,
-}
-
-/// Inputs shared by the slots and rows of one call.
-struct Call<'a, T> {
-    traces: &'a [T],
-    rates: ArrayView1<'a, f64>,
-    params: &'a Params,
-}
-
-impl<'a, T: AsRef<[f64]> + Sync> Call<'a, T> {
-    fn geometry(&self, trace: usize) -> Geometry {
-        Geometry::new(self.params, self.rates[trace])
+/// The samples of `x` from `before` to `after` its sample `c`, if it has them
+/// all and they are finite.
+fn around(x: &[f64], c: i64, before: i128, after: i128) -> std::result::Result<&[f64], Status> {
+    let (first, last) = (i128::from(c) - before, i128::from(c) + after);
+    if first < 0 || last >= x.len() as i128 {
+        return Err(Status::OutsideTrace);
     }
-
-    /// The span `[start, end]` of trace samples a slot keeps (empty when its
-    /// window is outside the trace).
-    fn span(&self, trace: usize, c: i64) -> (i128, i128) {
-        let g = self.geometry(trace);
-        let len = self.traces[trace].as_ref().len() as i128;
-        let c = i128::from(c);
-        let (w0, w1) = (c - g.before, c + g.after);
-        if w0 < 0 || w1 >= len {
-            return (0, -1);
-        }
-        ((w0 - g.lag).max(0), (w1 + g.lag).min(len - 1))
-    }
-
-    fn slot(&self, trace: usize, c: i64) -> Slot<'a> {
-        let g = self.geometry(trace);
-        let all = self.traces[trace].as_ref();
-        let (start, end) = self.span(trace, c);
-        if end < start {
-            return Slot {
-                start,
-                data: &[],
-                window: Err(Status::OutsideTrace),
-                search: Err(Status::OutsideTrace),
-            };
-        }
-        let data = &all[start as usize..=end as usize];
-        let c = i128::from(c);
-        let len = all.len() as i128;
-        let check = |lo: i128, hi: i128| {
-            if lo < 0 || hi >= len {
-                Err(Status::OutsideTrace)
-            } else if data[(lo - start) as usize..=(hi - start) as usize]
-                .iter()
-                .all(|v| v.is_finite())
-            {
-                Ok(())
-            } else {
-                Err(Status::NotFinite)
-            }
-        };
-        let window = check(c - g.before, c + g.after);
-        let search = check(c - g.before - g.lag, c + g.after + g.lag);
-        Slot {
-            start,
-            data,
-            window,
-            search,
-        }
+    let part = &x[first as usize..=last as usize];
+    if part.iter().all(|v| v.is_finite()) {
+        Ok(part)
+    } else {
+        Err(Status::NotFinite)
     }
 }
 
@@ -354,43 +252,35 @@ fn refine(ym: f64, y0: f64, yp: f64) -> (f64, f64) {
     (d, value.min(1.0))
 }
 
+/// The inputs of one call, checked, and the plans of its FFTs.
 struct Measure<'a, 'r, T> {
-    call: Call<'a, T>,
+    traces: &'a [T],
+    rates: ArrayView1<'a, f64>,
     rows: &'a Rows<'r>,
-    keys: Vec<(usize, i64)>,
-    slots: Vec<Slot<'a>>,
+    params: &'a Params,
     plans: Plans,
 }
 
 impl<T: AsRef<[f64]> + Sync> Measure<'_, '_, T> {
-    fn slot(&self, trace: usize, c: i64) -> &Slot<'_> {
-        let k = self.keys.binary_search(&(trace, c));
-        &self.slots[k.expect("every key of a row has a slot")]
-    }
-
     /// The correlation function of component `j` of row `r` into
     /// `work.functions`, or why there is none.
     fn component(&self, r: usize, j: usize, work: &mut RowWork) -> std::result::Result<(), Status> {
         let rows = self.rows;
         let (t1, t2) = (rows.trace_1[[r, j]] as usize, rows.trace_2[[r, j]] as usize);
-        let rate = self.call.rates[t1];
+        let rate = self.rates[t1];
         let (i1, i2) = (rows.index_1[[r, j]], rows.index_2[[r, j]]);
         let (Some(c1), Some(c2)) = (center(i1), center(i2)) else {
             return Err(Status::OutsideTrace);
         };
-        let (s1, s2) = (self.slot(t1, c1), self.slot(t2, c2));
-        s1.window?;
-        s2.search?;
-        let g = self.call.geometry(t1);
+        let g = Geometry::new(self.params, rate);
+        let template = around(self.traces[t1].as_ref(), c1, g.before, g.after)?;
+        let (before, after) = (g.before + g.lag, g.after + g.lag);
+        let segment = around(self.traces[t2].as_ref(), c2, before, after)?;
         // On one trace, the search reaches the template's own samples at
         // the lag c1 - c2: a perfect, meaningless match.
         if t1 == t2 && i128::from(c1).abs_diff(i128::from(c2)) <= g.lag as u128 {
             return Err(Status::SameSamples);
         }
-        let n = g.n() as usize;
-        let at = |s: &Slot, c: i64, back: i128| (i128::from(c) - back - s.start) as usize;
-        let template = &s1.data[at(s1, c1, g.before)..][..n];
-        let segment = &s2.data[at(s2, c2, g.before + g.lag)..][..n + 2 * g.lag as usize];
         let mut values = work.spare.pop().unwrap_or_default();
         let r = correlate::normalized(
             template,
@@ -437,64 +327,33 @@ impl<T: AsRef<[f64]> + Sync> Measure<'_, '_, T> {
         let Some(first) = work.functions.first() else {
             return RowResult::failed(failure.unwrap_or(Status::NoComponent), 0);
         };
-        let negative = self.call.params.allow_negative;
-        match self.call.params.combine {
-            Combine::Best => {
-                let mut best: Option<(f64, f64, usize)> = None;
-                let mut why = None;
-                for f in &work.functions {
-                    match pick(f, negative) {
-                        Ok((lag, cc)) => {
-                            if best.is_none_or(|b| cc.abs() > b.1.abs()) {
-                                best = Some((lag, cc, f.component));
-                            }
-                        }
-                        Err(s) => {
-                            why.get_or_insert(s);
-                        }
-                    }
-                }
-                match best {
-                    Some((lag, cc, j)) => RowResult {
-                        lag,
-                        cc,
-                        status: Status::Measured,
-                        n_components: n as i64,
-                        component: j as i64,
-                    },
-                    None => RowResult::failed(why.unwrap_or(Status::NoPeak), n),
-                }
-            }
-            Combine::Mean => {
-                let mut mean = std::mem::take(&mut work.mean);
-                mean.clear();
-                mean.resize(first.values.len(), 0.0);
-                for f in &work.functions {
-                    add_aligned(&mut mean, &f.values, f.offset - first.offset);
-                }
-                let scale = 1.0 / n as f64;
-                mean.iter_mut().for_each(|m| *m *= scale);
-                let stacked = Function {
-                    component: 0,
-                    rate: first.rate,
-                    lag: first.lag,
-                    offset: first.offset,
-                    values: mean,
-                };
-                let out = match pick(&stacked, negative) {
-                    Ok((lag, cc)) => RowResult {
-                        lag,
-                        cc,
-                        status: Status::Measured,
-                        n_components: n as i64,
-                        component: first.component as i64,
-                    },
-                    Err(s) => RowResult::failed(s, n),
-                };
-                work.mean = stacked.values;
-                out
-            }
+        let mut mean = std::mem::take(&mut work.mean);
+        mean.clear();
+        mean.resize(first.values.len(), 0.0);
+        for f in &work.functions {
+            add_aligned(&mut mean, &f.values, f.offset - first.offset);
         }
+        let scale = 1.0 / n as f64;
+        mean.iter_mut().for_each(|m| *m *= scale);
+        let stacked = Function {
+            component: first.component,
+            rate: first.rate,
+            lag: first.lag,
+            offset: first.offset,
+            values: mean,
+        };
+        let out = match pick(&stacked, self.params.allow_negative) {
+            Ok((lag, cc)) => RowResult {
+                lag,
+                cc,
+                status: Status::Measured,
+                n_components: n as i64,
+                component: stacked.component as i64,
+            },
+            Err(s) => RowResult::failed(s, n),
+        };
+        work.mean = stacked.values;
+        out
     }
 }
 
@@ -594,10 +453,10 @@ fn check_rows(rows: &Rows<'_>, rates: ArrayView1<'_, f64>) -> Result<usize> {
 /// `[pre, post]` around pick 1 (the template) is correlated with every
 /// equally long window of trace 2 within `max_lag` of pick 2, each
 /// demeaned and normalized (Pearson's coefficient; [`correlate`]). The
-/// components' functions are combined ([`Combine`]), the peak is refined
-/// between samples ([`correlate::interpolate`]), and the lag includes the
-/// picks' offsets from their nearest samples. The traces are measured as
-/// given: filter them first.
+/// components' functions are averaged, the peak is refined between samples
+/// ([`correlate::interpolate`]), and the lag includes the picks' offsets
+/// from their nearest samples. The traces are measured as given: filter
+/// them first.
 ///
 /// # Errors
 ///
@@ -627,47 +486,20 @@ pub fn measure<T: AsRef<[f64]> + Sync>(
         )));
     }
     let n = check_rows(rows, rates)?;
-    let mut keys = Vec::new();
-    for ((t, i), (u, k)) in rows
-        .trace_1
-        .iter()
-        .zip(&rows.index_1)
-        .zip(rows.trace_2.iter().zip(&rows.index_2))
-    {
-        if *t >= 0
-            && *u >= 0
-            && let (Some(a), Some(b)) = (center(*i), center(*k))
-        {
-            keys.push((*t as usize, a));
-            keys.push((*u as usize, b));
-        }
-    }
-    keys.par_sort_unstable();
-    keys.dedup();
-    let call = Call {
+    // The FFTs of the windows that fit into their traces.
+    let lengths = rates.iter().zip(traces).filter_map(|(&rate, x)| {
+        let g = Geometry::new(params, rate);
+        let (n, lags) = (g.n(), 2 * g.lag + 1);
+        let fits = n + lags - 1 <= x.as_ref().len() as i128;
+        (fits && Method::Auto.fft(n as usize, lags as usize)).then_some((n + lags - 1) as usize)
+    });
+    let plans = Plans::new(lengths);
+    let m = Measure {
         traces,
         rates,
-        params,
-    };
-    let slots: Vec<Slot<'_>> = keys.par_iter().map(|&(t, c)| call.slot(t, c)).collect();
-    let mut lengths: Vec<usize> = keys
-        .iter()
-        .zip(&slots)
-        .filter(|(_, s)| s.search.is_ok())
-        .filter_map(|(&(t, _), _)| {
-            let g = call.geometry(t);
-            let (n, lags) = (g.n() as usize, 2 * g.lag as usize + 1);
-            Method::Auto.fft(n, lags).then_some(n + lags - 1)
-        })
-        .collect();
-    lengths.sort_unstable();
-    lengths.dedup();
-    let m = Measure {
-        call,
         rows,
-        keys,
-        slots,
-        plans: Plans::new(lengths),
+        params,
+        plans,
     };
     let results: Vec<RowResult> = (0..n)
         .into_par_iter()
@@ -823,7 +655,7 @@ mod tests {
     }
 
     #[test]
-    fn components_mean_and_best() {
+    fn components_are_averaged() {
         let rate = 50.0;
         let clean = |t0, seed| wavelet(300, rate, t0, 3.0, 0.01, seed);
         let noise = |seed| wavelet(300, rate, -100.0, 3.0, 1.0, seed);
@@ -838,26 +670,12 @@ mod tests {
             i2: array![[150.0, 150.0, 150.0]],
             tt: None,
         };
-        let mean = case.run(&params()).unwrap();
-        let best = case
-            .run(&Params {
-                combine: Combine::Best,
-                ..params()
-            })
-            .unwrap();
-        assert_eq!((mean.status[0], best.status[0]), (0, 0));
-        assert_eq!((mean.n_components[0], best.n_components[0]), (2, 2));
-        assert_eq!((mean.component[0], best.component[0]), (0, 0));
-        assert!(
-            best.cc[0] > 0.99 && mean.cc[0] < 0.75,
-            "{} {}",
-            best.cc[0],
-            mean.cc[0]
-        );
-        assert!((best.lag[0] - 0.04).abs() < 0.05 / rate);
+        let m = case.run(&params()).unwrap();
+        assert_eq!((m.status[0], m.n_components[0], m.component[0]), (0, 2, 0));
+        assert!(m.cc[0] < 0.75, "{}", m.cc[0]);
         // (The noise-only component drags the mean's peak by a fraction of
         // a sample.)
-        assert!((mean.lag[0] - 0.04).abs() < 1.0 / rate);
+        assert!((m.lag[0] - 0.04).abs() < 1.0 / rate);
     }
 
     #[test]
@@ -901,17 +719,10 @@ mod tests {
             i2: array![[199.55, 200.45]],
             tt: None,
         };
-        let mean = case.run(&params()).unwrap();
-        let best = case
-            .run(&Params {
-                combine: Combine::Best,
-                ..params()
-            })
-            .unwrap();
-        assert_eq!((mean.status[0], best.status[0]), (0, 0));
-        assert!(mean.cc[0] > 0.99, "{}", mean.cc[0]);
-        assert!((mean.lag[0] - 0.009).abs() < 0.05 / rate, "{}", mean.lag[0]);
-        assert!((best.lag[0] - 0.009).abs() < 0.05 / rate, "{}", best.lag[0]);
+        let m = case.run(&params()).unwrap();
+        assert_eq!(m.status[0], 0);
+        assert!(m.cc[0] > 0.99, "{}", m.cc[0]);
+        assert!((m.lag[0] - 0.009).abs() < 0.05 / rate, "{}", m.lag[0]);
     }
 
     #[test]
@@ -965,34 +776,23 @@ mod tests {
             max_lag: 0.05,
             ..params()
         };
-        let flipped = flipped_wavelet(&a);
-        let c = Case::pair(a.clone(), flipped.clone(), rate, 100.0, 100.0);
+        let c = Case::pair(a.clone(), flipped_wavelet(&a), rate, 100.0, 100.0);
         assert_eq!(status(&c, &tight), Status::NoPeak as i64);
         let neg = c
             .run(&Params {
                 allow_negative: true,
-                ..tight.clone()
+                ..tight
             })
             .unwrap();
         assert_eq!(neg.status[0], 0);
         assert!(neg.cc[0] < -0.99);
         assert!(neg.lag[0].abs() < 1e-3 / rate, "{}", neg.lag[0]);
-        // Best of failing components: the first failure.
-        let mut c = Case::pair(a.clone(), flipped, rate, 100.0, 100.0);
-        c.traces.push(wavelet(200, rate, 5.25, 2.0, 0.01, 7));
-        c.t1 = array![[0, 0]];
-        c.i1 = array![[100.0, 100.0]];
-        c.t2 = array![[1, 2]];
-        c.i2 = array![[100.0, 100.0]];
-        c.rates.push(rate);
-        let best = Params {
-            combine: Combine::Best,
-            ..tight
-        };
-        assert_eq!(status(&c, &best), Status::NoPeak as i64);
         // All components failing: the first component's reason.
-        c.traces[2] = vec![1.0; 200];
+        let mut c = Case::pair(a.clone(), vec![1.0; 200], rate, 100.0, 100.0);
+        c.t1 = array![[0, 0]];
         c.i1 = array![[f64::NAN, 100.0]];
+        c.t2 = array![[1, 1]];
+        c.i2 = array![[100.0, 100.0]];
         assert_eq!(status(&c, &p), Status::OutsideTrace as i64);
         // Two picks on one trace, closer than the search: the second
         // window could slide onto the first's own samples.
@@ -1148,10 +948,6 @@ mod tests {
     fn parameters() {
         let p = Params::default();
         assert!(p.validate().is_ok());
-        for name in Combine::NAMES {
-            assert_eq!(Combine::from_name(name).unwrap().name(), name);
-        }
-        assert!(Combine::from_name("max").is_err());
         assert_eq!(samples(1e300), 1 << 62);
         assert_eq!(samples(-2.5), -3);
         assert_eq!(center(f64::INFINITY), None);
@@ -1197,14 +993,12 @@ mod tests {
             i2 in -10.0..90.0f64,
             pre in 0.0..2.0f64,
             max_lag in 0.0..1.0f64,
-            combine in prop_oneof![Just(Combine::Mean), Just(Combine::Best)],
         ) {
             let case = Case::pair(data.clone(), data, rate, i1, i2);
             let p = Params {
                 pre,
                 post: 0.3,
                 max_lag,
-                combine,
                 ..Params::default()
             };
             if let Ok(m) = case.run(&p) {

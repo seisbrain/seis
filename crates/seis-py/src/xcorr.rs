@@ -30,46 +30,16 @@ use numpy::{Element, IntoPyArray, PyArray2, PyReadonlyArrayDyn};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use seis_xcorr::align as alignment;
-use seis_xcorr::linkage::Method as Linkage;
 use seis_xcorr::subspace::Detectors;
-use seis_xcorr::{Combine, MAX_ROWS, Params, Rows};
+use seis_xcorr::{MAX_ROWS, Params, Rows};
 
-use crate::common::settings::{Setting, apply, dump, expected};
+use crate::common::settings::{apply, dump};
 use crate::common::traces::Traces;
 use crate::common::{
     Addresses, array_arg, columns, count, detach, functions, settings, slice, value_error, view,
 };
 
-/// [`Combine`] by name.
-struct CombineName(Combine);
-
-impl From<Combine> for CombineName {
-    fn from(c: Combine) -> Self {
-        Self(c)
-    }
-}
-
-impl From<CombineName> for Combine {
-    fn from(c: CombineName) -> Self {
-        c.0
-    }
-}
-
-impl Setting for CombineName {
-    fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
-        let text: String = value
-            .extract()
-            .map_err(|_| expected(name, "a str", value))?;
-        Combine::from_name(&text).map(Self).map_err(value_error)
-    }
-    fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        self.0.name().to_string().put(py)
-    }
-}
-
-settings! { Params {
-    pre, post, max_lag, combine as CombineName, allow_negative,
-} }
+settings! { Params { pre, post, max_lag, allow_negative } }
 
 /// The parameters from the keywords of `function` (``None``: the default),
 /// checked.
@@ -169,36 +139,7 @@ fn measure<'py>(
     Ok(out)
 }
 
-/// [`Linkage`] by name.
-struct LinkageName(Linkage);
-
-impl From<Linkage> for LinkageName {
-    fn from(l: Linkage) -> Self {
-        Self(l)
-    }
-}
-
-impl From<LinkageName> for Linkage {
-    fn from(l: LinkageName) -> Self {
-        l.0
-    }
-}
-
-impl Setting for LinkageName {
-    fn get(value: &Bound<'_, PyAny>, name: &str) -> PyResult<Self> {
-        let text: String = value
-            .extract()
-            .map_err(|_| expected(name, "a str", value))?;
-        Linkage::from_name(&text).map(Self).map_err(value_error)
-    }
-    fn put<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        self.0.name().to_string().put(py)
-    }
-}
-
-settings! { alignment::Params {
-    max_lag, linkage as LinkageName, min_cc,
-} }
+settings! { alignment::Params { max_lag, min_cc } }
 
 /// The parameters of ``cluster`` from the keywords of `function`, checked.
 fn cluster_params(
@@ -220,7 +161,7 @@ fn check_cluster_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
 }
 
 /// Cluster traces by similarity and walk the dendrogram (see
-/// ``seis_xcorr::align``: ``cluster``, then ``align`` along it). Returns a
+/// ``seis_xcorr::align``). Returns a
 /// dict of ``cluster`` (int64), ``shift`` (s, to add to each start time to
 /// line the traces up) and ``stack_cc``, one value per trace; ``cc``,
 /// ``lag`` (s, the delay of trace j behind trace i, positive when j
@@ -256,21 +197,15 @@ fn cluster<'py>(
         slice(t.rates(&mut a)?, "sampling_rate")?,
         slice(start, "starttime")?,
     );
-    let (clustering, out) = detach(py, || {
-        let c = alignment::cluster(&data, &rates, &start, &p)?;
-        let a = alignment::align(&data, &rates, &start, &c.pairs, &c.linkage, &p)?;
-        Ok::<_, seis_xcorr::error::XcorrError>((c, a))
-    })?
-    .map_err(value_error)?;
-    let rows: Vec<f64> = clustering
+    let out = detach(py, || alignment::cluster(&data, &rates, &start, &p))?.map_err(value_error)?;
+    let rows: Vec<f64> = out
         .linkage
         .iter()
         .flat_map(|m| [m.a as f64, m.b as f64, m.distance, m.count as f64])
         .collect();
-    let linkage =
-        Array2::from_shape_vec((clustering.linkage.len(), 4), rows).map_err(value_error)?;
+    let linkage = Array2::from_shape_vec((out.linkage.len(), 4), rows).map_err(value_error)?;
     let c = columns!(py, out; shift, cluster, stack_cc);
-    columns!(into c, clustering.pairs; cc, lag);
+    columns!(into c, out.pairs; cc, lag);
     c.put_array("linkage", linkage)?;
     let dict = c.into_dict();
     a.attach(&dict)?;

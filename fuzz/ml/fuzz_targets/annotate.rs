@@ -1,6 +1,5 @@
 //! The annotate pipeline on messy streams with a stand-in network: an
-//! error or annotations of the network's classes at the model's rate,
-//! the same whether windows run in parallel or in batches.
+//! error or annotations of the network's classes at the model's rate.
 #![no_main]
 
 mod common;
@@ -19,42 +18,33 @@ fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);
     let ids = b.ids();
     let n = 1 + b.below(8);
-    let traces: Vec<(usize, i64, f64, i32, f64, Vec<f64>)> = (0..n)
+    let traces: Vec<(usize, i64, f64, Vec<f64>)> = (0..n)
         .map(|_| {
             // Now and then an id beyond the list, which annotate refuses.
             let beyond = usize::from(b.u8() == 0);
             let id = b.below(ids.len() + beyond);
-            let dtype = [12, 11, 5, 7][b.below(4)];
-            let calib = if b.u8() == 0 { 2.0 } else { 1.0 };
-            (id, b.start(), b.rate(), dtype, calib, b.data(700))
+            (id, b.start(), b.rate(), b.data(700))
         })
         .collect();
     let spec = b.spec();
     let params = b.params(spec.in_samples);
     let classes = 1 + b.below(3);
     let size = b.u8();
-    let run = |parallel: bool| {
-        let input: Vec<Trace<'_>> = traces
-            .iter()
-            .map(|(id, start, sr, dtype, calib, d)| Trace {
-                id: *id,
-                start: *start,
-                sampling_rate: *sr,
-                data: Cow::Borrowed(d),
-                dtype: *dtype,
-                calib: *calib,
-            })
-            .collect();
-        let net = Fake {
-            channels: spec.channels().max(1),
-            samples: spec.in_samples,
-            classes,
-            parallel,
-        };
-        annotate(input, &ids, &spec, &params, &net)
+    let net = Fake {
+        channels: spec.channels().max(1),
+        samples: spec.in_samples,
+        classes,
     };
-    let a = run(true);
-    if let Ok(out) = &a {
+    let input: Vec<Trace<'_>> = traces
+        .iter()
+        .map(|(id, start, sr, d)| Trace {
+            id: *id,
+            start: *start,
+            sampling_rate: *sr,
+            data: Cow::Borrowed(d),
+        })
+        .collect();
+    if let Ok(out) = annotate(input, &ids, &spec, &params, &net) {
         for x in &out.annotations {
             // Empty when blinding or NaN leaves nothing (SeisBench's trim).
             assert!(x.id < ids.len() && x.label < classes);
@@ -62,8 +52,6 @@ fuzz_target!(|data: &[u8]| {
             assert!(x.data.iter().all(|v| v.is_nan() || (0.0..=1.0).contains(v)));
         }
     }
-    let b = run(false);
-    assert_eq!(format!("{a:?}"), format!("{b:?}"));
 
     // The picks in pieces of any size: those of the whole where no filter or
     // rate is involved.
@@ -74,14 +62,8 @@ fuzz_target!(|data: &[u8]| {
             kind: Kind::Pick,
         })
         .collect();
-    let net = Fake {
-        channels: spec.channels().max(1),
-        samples: spec.in_samples,
-        classes,
-        parallel: true,
-    };
     let spans: Vec<Span> = (traces.iter())
-        .map(|(id, start, sampling_rate, .., d)| Span {
+        .map(|(id, start, sampling_rate, d)| Span {
             id: *id,
             start: *start,
             sampling_rate: *sampling_rate,
@@ -89,13 +71,12 @@ fuzz_target!(|data: &[u8]| {
             t_offset: 0.0,
         })
         .collect();
-    let dtypes: Vec<i32> = traces.iter().map(|t| t.3).collect();
     let find = |longest: usize| -> seis_ml::Result<Vec<(usize, i64, i64, i64, u32)>> {
         let spans = spans.clone();
-        let mut picker = Picker::new(spans, &dtypes, &ids, &spec, &params, &rules, &net, longest)?;
+        let mut picker = Picker::new(spans, &ids, &spec, &params, &rules, &net, longest)?;
         while let Some(reads) = picker.next()? {
             let samples = (reads.iter())
-                .map(|r| Cow::Borrowed(&traces[r.trace].5[r.first..r.first + r.count]))
+                .map(|r| Cow::Borrowed(&traces[r.trace].3[r.first..r.first + r.count]))
                 .collect();
             picker.give(samples)?;
         }

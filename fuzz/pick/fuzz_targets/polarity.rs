@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::Bytes;
+use common::{Bytes, bounded};
 use libfuzzer_sys::fuzz_target;
 use seis_pick::polarity::{Method, Status};
 use seis_pick::{PolarityParams, polarities};
@@ -14,7 +14,7 @@ fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);
     let specials = b.bool();
     let traces: Vec<Vec<f64>> = (0..1 + b.below(3))
-        .map(|_| b.trace(3000, specials))
+        .map(|_| bounded(b.trace(3000, specials)))
         .collect();
     let rates: Vec<f64> = traces.iter().map(|_| b.rate()).collect();
     let n = b.below(8);

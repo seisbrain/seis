@@ -439,7 +439,6 @@ def test_keywords_reach_seisbench_alike(stream, key):
         "blinding": (2.0, 3.0),
         "stacking": "max",
         "strict": True,
-        "batch_size": 7,
     }
     direct = {
         "overlap": round(12.5 * rate),

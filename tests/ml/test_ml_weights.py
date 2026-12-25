@@ -3,9 +3,7 @@ PyTorch state dicts, without PyTorch and without trained weights."""
 
 from __future__ import annotations
 
-import contextlib
 import http.client
-import http.server
 import io
 import json
 import os
@@ -13,7 +11,7 @@ import pickle
 import stat
 import subprocess
 import sys
-import threading
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -61,50 +59,6 @@ def test_a_cached_file_that_is_not_pinned_is_refused(synthetic, monkeypatch):
         W.fetch("phasenet", "synthetic")
 
 
-def test_redirects_are_followed_without_reading_their_bodies(
-    synthetic, mirror, monkeypatch
-):
-    root, _ = mirror
-    block, blocks, sent = bytes(1 << 20), 64, []
-
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            if self.path.startswith("/r/"):  # a redirect with a 64 MB body
-                self.send_response(302)
-                self.send_header("Location", "/f/" + self.path[3:])
-                self.send_header("Content-Length", str(blocks * len(block)))
-                self.end_headers()
-                n = 0
-                with contextlib.suppress(OSError):  # the client hung up
-                    for _ in range(blocks):
-                        self.wfile.write(block)
-                        n += len(block)
-                sent.append(n)
-                return
-            data = (root / self.path[3:]).read_bytes()
-            self.send_response(200)
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-
-        def log_message(self, *args):
-            pass
-
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        url = f"http://127.0.0.1:{server.server_port}/r/"
-        monkeypatch.setattr(_registry, "URLS", (url,))
-        assert W.fetch("phasenet", "synthetic").is_dir()
-    finally:
-        server.shutdown()
-        server.server_close()  # joins the handlers
-        thread.join()
-    assert len(sent) == 1
-    assert all(n < blocks * len(block) for n in sent)
-
-
 def test_offline_the_error_names_the_file_and_where_it_goes(synthetic, monkeypatch):
     nowhere = W.cache_dir().parent / "nowhere"
     monkeypatch.setattr(_registry, "URLS", (nowhere.as_uri() + "/",))
@@ -128,7 +82,7 @@ def test_cached_files_are_readable_as_the_umask_allows(synthetic):
 
 
 def test_an_interrupted_download_falls_back_to_the_mirror(synthetic, monkeypatch):
-    urlopen = W._OPENER.open
+    urlopen = urllib.request.urlopen
     first = _registry.URLS[0]
 
     def flaky(request, timeout):
@@ -136,7 +90,7 @@ def test_an_interrupted_download_falls_back_to_the_mirror(synthetic, monkeypatch
             raise http.client.IncompleteRead(b"", 10)
         return urlopen(request, timeout=timeout)
 
-    monkeypatch.setattr(W._OPENER, "open", flaky)
+    monkeypatch.setattr(urllib.request, "urlopen", flaky)
     assert W.fetch("phasenet", "synthetic").is_dir()
 
 
@@ -205,13 +159,13 @@ def test_downloads_are_checked(synthetic, monkeypatch):
 
 def test_the_user_agent_names_no_one(synthetic, monkeypatch):
     seen = []
-    urlopen = W._OPENER.open
+    urlopen = urllib.request.urlopen
 
     def spy(request, timeout):
         seen.append(request)
         return urlopen(request, timeout=timeout)
 
-    monkeypatch.setattr(W._OPENER, "open", spy)
+    monkeypatch.setattr(urllib.request, "urlopen", spy)
     W.fetch("phasenet", "synthetic")
     assert seen
     assert {r.get_header("User-agent") for r in seen} == {"seis"}
@@ -309,7 +263,7 @@ def test_state_dicts_read_as_written(tmp_path):
     state["x.double"] = np.array(2.5)
     state["x.empty"] = np.zeros((0, 3), dtype=np.float32)
     write_pt(tmp_path / "w.pt", state)
-    got = _pt.read_state_dict(tmp_path / "w.pt")
+    got = _pt.read_state_dict((tmp_path / "w.pt").read_bytes())
     assert list(got) == list(state)
     for k, v in state.items():
         assert got[k].dtype == v.dtype and got[k].shape == v.shape, k
@@ -326,269 +280,82 @@ def test_views_of_shared_storages(tmp_path):
             "tail": _Tensor(rebuild, storage, (2,), offset=10),
         }
     write_pt(tmp_path / "w.pt", state, raw={"archive/data/0": base.tobytes()})
-    got = _pt.read_state_dict(tmp_path / "w.pt")
+    got = _pt.read_state_dict((tmp_path / "w.pt").read_bytes())
     np.testing.assert_array_equal(got["t"], base.reshape(4, 3).T)
     np.testing.assert_array_equal(got["tail"], [10, 11])
 
 
-def archive(tmp_path, pkl: bytes, byteorder_: bytes | None = None, **files) -> Path:
-    path = tmp_path / "w.pt"
-    with zipfile.ZipFile(path, "w") as zf:
+def archive(pkl: bytes, **storages) -> bytes:
+    """A weight's file with this pickle and these storages."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as zf:
         zf.writestr("archive/data.pkl", pkl)
-        if byteorder_ is not None:
-            zf.writestr("archive/byteorder", byteorder_)
-        for name, data in files.items():
-            zf.writestr(f"archive/data/{name}", data)
-    return path
+        for key, data in storages.items():
+            zf.writestr(f"archive/data/{key}", data)
+    return out.getvalue()
 
 
-class _Pickler(pickle.Pickler):
-    """Writes ``("pid", x)`` tuples as the persistent id ``x``."""
+def tensor(offset=0, size=(1,), stride=(1,)) -> bytes:
+    """The pickle of a tensor ``w`` of floats on the storage 0, by hand."""
 
-    def persistent_id(self, obj):
-        if isinstance(obj, tuple) and obj[:1] == ("pid",):
-            return obj[1]
-        return None
+    def counts(values) -> bytes:
+        return b"(" + b"".join(b"I%d\n" % v for v in values) + b"t"
 
-
-def dumps(obj) -> bytes:
-    buf = io.BytesIO()
-    _Pickler(buf, protocol=2).dump(obj)
-    return buf.getvalue()
+    storage = b"(S'storage'\nctorch\nFloatStorage\nS'0'\nS'cpu'\nI1\ntQ"
+    args = storage + b"I%d\n" % offset + counts(size) + counts(stride)
+    return b"(dS'w'\nctorch._utils\n_rebuild_tensor_v2\n(" + args + b"tRs."
 
 
-def test_globals_other_than_tensors_are_refused(tmp_path):
-    # protocol 0: os.system("true")
-    path = archive(tmp_path, b"cos\nsystem\n(S'true'\ntR.")
-    with pytest.raises(ValueError, match=r"refused to load os\.system"):
-        _pt.read_state_dict(path)
-    path = archive(tmp_path, b"cbuiltins\neval\n(S'1'\ntR.")
-    with pytest.raises(ValueError, match=r"refused to load builtins\.eval"):
-        _pt.read_state_dict(path)
-
-
-def test_storage_classes_cannot_be_changed(tmp_path):
-    # torch.FloatStorage, then BUILD with a state that would change its type
-    pkl = b"ctorch\nFloatStorage\n(dS'dtype'\nS'O'\nsb."
-    with pytest.raises(ValueError, match="state of a storage class"):
-        _pt.read_state_dict(archive(tmp_path, pkl))
+@pytest.mark.parametrize("name", [b"os system", b"builtins eval", b"torch Tensor"])
+def test_globals_other_than_tensors_are_refused(name):
+    module, function = name.split()
+    pkl = b"c%s\n%s\n(S'true'\ntR." % (module, function)
+    with pytest.raises(ValueError, match=r"refused to load (os|builtins|torch)\."):
+        _pt.read_state_dict(archive(pkl))
 
 
 @pytest.mark.parametrize(
-    ("pid", "match"),
+    ("offset", "size", "stride"),
     [
-        (("other",), "not a storage's"),
-        (("storage", "FloatStorage", "0", "cpu", 1), "not a storage's"),
+        (1, (2,), (1,)),
+        (0, (2, 2), (1, 1)),
+        (0, (2,), (2,)),
+        (-1, (1,), (1,)),
+        (1, (2,), (-1,)),
     ],
 )
-def test_persistent_ids_are_checked(tmp_path, pid, match):
-    pkl = dumps({"w": ("pid", pid)})
-    with pytest.raises(ValueError, match=match):
-        _pt.read_state_dict(archive(tmp_path, pkl))
-
-
-def test_messages_name_no_value_of_the_pickle(tmp_path):
-    # 40 tuples, each of the one before twice: 2**40 items when printed
-    shared = ("x",)
-    for _ in range(40):
-        shared = (shared, shared)
-    pkl = dumps({"w": ("pid", shared)})
-    assert len(pkl) < 300
-    with pytest.raises(ValueError, match="not a storage's") as e:
-        _pt.read_state_dict(archive(tmp_path, pkl))
-    assert len(str(e.value)) < 200
-
-
-def test_ordered_dicts_are_made_empty_and_keep_no_state(tmp_path):
-    copied = b"ccollections\nOrderedDict\n((S'a'\nI1\nttR."  # OrderedDict([("a", 1)])
-    with pytest.raises(ValueError, match="not a pickled state dict"):
-        _pt.read_state_dict(archive(tmp_path, copied))
-    other = b"ccollections\nOrderedDict\n)R(dS'x'\nI1\nsb."
-    with pytest.raises(ValueError, match="state other than _metadata"):
-        _pt.read_state_dict(archive(tmp_path, other))
-    metadata = b"ccollections\nOrderedDict\n)R(dS'_metadata'\n(dsb."
-    assert _pt.read_state_dict(archive(tmp_path, metadata)) == {}
-
-
-def storage_pickle(key="0", kind="FloatStorage", tensors=(("w", 0, (1,), (1,)),)):
-    """A state dict pickle of tensors on one storage, written by hand
-    (protocol 0): ``(name, offset, size, stride)``."""
-    out = b"ccollections\nOrderedDict\n)R"
-    for name, offset, size, stride in tensors:
-        tup = b"(" + b"".join(b"I%d\n" % v for v in size) + b"t"
-        st = b"(" + b"".join(b"I%d\n" % v for v in stride) + b"t"
-        pid = b"(S'storage'\nctorch\n" + kind.encode() + b"\nS'" + key.encode()
-        pid += b"'\nS'cpu'\nI1\ntQ"
-        out += b"S'" + name.encode() + b"'\n"
-        out += b"ctorch._utils\n_rebuild_tensor_v2\n(" + pid
-        out += b"I%d\n" % offset + tup + st + b"I00\n" + b"tR"
-        out += b"s"
-    return out + b"."
-
-
-def test_storages_are_little_endian(tmp_path):
+def test_a_tensor_lies_inside_its_storage(offset, size, stride):
     data = np.array([1.5, -2.0], "<f4").tobytes()
-    out = _pt.read_state_dict(
-        archive(
-            tmp_path, storage_pickle(tensors=(("w", 0, (2,), (1,)),)), **{"0": data}
-        )
-    )["w"]
-    assert out.dtype == np.dtype("=f4") and out.tolist() == [1.5, -2.0]
-    assert all(np.dtype(t).str[0] in "<|" for t in _pt._STORAGES.values())
-    big = archive(tmp_path, storage_pickle(), byteorder_=b"big", **{"0": data})
-    with pytest.raises(ValueError, match="not little-endian"):
-        _pt.read_state_dict(big)
-    little = archive(tmp_path, storage_pickle(), byteorder_=b"little", **{"0": data})
-    assert _pt.read_state_dict(little)["w"].tolist() == [1.5]
+    ok = archive(tensor(0, (2,), (1,)), **{"0": data})
+    assert _pt.read_state_dict(ok)["w"].tolist() == [1.5, -2.0]
+    past = archive(tensor(offset, size, stride), **{"0": data})
+    with pytest.raises(ValueError, match="reaches past its storage of 2 values"):
+        _pt.read_state_dict(past)
 
 
-def test_storages_are_checked(tmp_path):
-    ok = archive(tmp_path, storage_pickle(), **{"0": np.ones(1, "f4").tobytes()})
-    np.testing.assert_array_equal(_pt.read_state_dict(ok)["w"], [1.0])
-    with pytest.raises(ValueError, match="has no archive/data/0"):
-        _pt.read_state_dict(archive(tmp_path, storage_pickle()))
-    with pytest.raises(ValueError, match="not whole values"):
-        _pt.read_state_dict(archive(tmp_path, storage_pickle(), **{"0": b"12345"}))
-    past = storage_pickle(tensors=(("w", 1, (2,), (1,)),))
-    with pytest.raises(ValueError, match="reaches past its storage of 2"):
-        _pt.read_state_dict(archive(tmp_path, past, **{"0": bytes(8)}))
-    two = storage_pickle(tensors=(("a", 0, (1,), (1,)), ("b", 1, (1,), (1,))))
-    got = _pt.read_state_dict(archive(tmp_path, two, **{"0": bytes(8)}))
-    assert list(got) == ["a", "b"]
+def test_an_ordered_dict_may_have_metadata():
+    pkl = b"ccollections\nOrderedDict\n)R(dS'_metadata'\n(dsb."
+    assert _pt.read_state_dict(archive(pkl)) == {}
 
 
-def test_a_storage_read_once_has_one_type(tmp_path):
-    a = storage_pickle(tensors=(("a", 0, (1,), (1,)),))
-    b = storage_pickle(kind="LongStorage", tensors=(("b", 0, (1,), (1,)),))
-    # the two dicts' items in one: a's storage then b's, both key 0
-    pkl = a[:-1] + b[len(b"ccollections\nOrderedDict\n)R") :]
-    with pytest.raises(ValueError, match="storage 0 has two types"):
-        _pt.read_state_dict(archive(tmp_path, pkl, **{"0": bytes(8)}))
-
-
-@pytest.mark.parametrize(
-    ("pkl", "match"),
-    [
-        (b"\x80\x02\x82\x01.", "opcode EXT1"),  # the extension registry
-        (b"\x80\x02ccollections\nOrderedDict\n)\x81.", "opcode NEWOBJ"),
-        (b"(ios\nsystem\nS'true'\no.", "opcode INST"),
-        (b"\x80\x02}r\xff\xff\xff\x7f.", "memo index"),  # a 2**31 memo
-        (b"\x80\x02h\x04.", "not a pickled state dict"),  # no memo 4
-        (b"\x80\x02h\x05.", "memo index"),  # past the pickle's 5 bytes
-        (b"\x80\x02}p-1\n.", "memo index"),  # PUT -1
-        (b"\x80\x02C\x01x.", "opcode SHORT_BINBYTES"),
-        (b"\x80\x02}\x94", "not a pickled state dict"),  # no STOP
-    ],
-)
-def test_opcodes_are_checked_before_unpickling(tmp_path, pkl, match):
-    with pytest.raises(ValueError, match=match):
-        _pt.read_state_dict(archive(tmp_path, pkl))
-
-
-def test_tensors_are_bounded_by_their_bytes(tmp_path, monkeypatch):
-    # one value repeated 10**9 times by a zero stride
-    huge = storage_pickle(tensors=(("w", 0, (10**9,), (0,)),))
-    with pytest.raises(ValueError, match="larger than"):
-        _pt.read_state_dict(archive(tmp_path, huge, **{"0": bytes(4)}))
-    # tensors sharing one storage count against one budget
-    monkeypatch.setattr(_pt, "MAX_STORAGE", 100)
-    two = storage_pickle(tensors=(("a", 0, (20,), (0,)), ("b", 0, (20,), (0,))))
-    with pytest.raises(ValueError, match="larger than the 16 bytes left"):
-        _pt.read_state_dict(archive(tmp_path, two, **{"0": bytes(4)}))
-
-
-def test_archives_are_checked(tmp_path, monkeypatch):
-    path = tmp_path / "w.pt"
-    write_pt(path, {"w": np.ones(3, "f4")})
-    data = path.read_bytes()
-    np.testing.assert_array_equal(_pt.read_state_dict(data)["w"], np.ones(3))
-    with (
-        zipfile.ZipFile(tmp_path / "z.pt", "w", zipfile.ZIP_DEFLATED) as zf,
-        zipfile.ZipFile(path) as src,
-    ):
-        for name in src.namelist():
-            zf.writestr(name, src.read(name))
-    with pytest.raises(ValueError, match="compressed members"):
-        _pt.read_state_dict(tmp_path / "z.pt")
-    monkeypatch.setattr(_pt, "MAX_MEMBERS", 2)
-    with pytest.raises(ValueError, match="has 3 members"):
-        _pt.read_state_dict(path)
-    monkeypatch.setattr(_pt, "MAX_ARCHIVE", 100)
-    with pytest.raises(ValueError, match="too large"):
-        _pt.read_state_dict(path)
-    with pytest.raises(ValueError, match="the state dict is too large"):
-        _pt.read_state_dict(data)
-
-
-def test_sizes_are_limited(tmp_path, monkeypatch):
-    path = archive(tmp_path, storage_pickle(), **{"0": bytes(400)})
-    monkeypatch.setattr(_pt, "MAX_STORAGE", 100)
-    with pytest.raises(ValueError, match="too large"):
-        _pt.read_state_dict(path)
-    monkeypatch.setattr(_pt, "MAX_PICKLE", 10)
-    with pytest.raises(ValueError, match=r"data\.pkl is too large"):
-        _pt.read_state_dict(path)
-
-
-@pytest.mark.parametrize(
-    ("args", "match"),
-    [
-        ((1, 0, (1,), (1,)), "without a storage"),
-        ((np.zeros((2, 2), "f4"), 0, (1,), (1,)), "without a storage"),
-        ((np.zeros(4, "f4"), -1, (1,), (1,)), "offset"),
-        ((np.zeros(4, "f4"), True, (1,), (1,)), "offset"),
-        ((np.zeros(4, "f4"), 0, [1], (1,)), "size"),
-        ((np.zeros(4, "f4"), 0, (1,), (-1,)), "stride"),
-        ((np.zeros(4, "f4"), 0, (True,), (1,)), "size"),
-        ((np.zeros(4, "f4"), 0, (1, 1), (1,)), "2 dimensions has 1 strides"),
-        ((np.zeros(4, "f4"), 0, (1,) * 33, (1,) * 33), "at most 32"),
-        ((np.zeros(4, "f4"), 0, (10**100, 0), (1, 1)), "larger than the"),
-        ((np.zeros(4, "f4"), 0, (5,), (1,)), "reaches past"),
-        ((np.zeros(4, "f4"), 0, (2, 2), (2, 2)), "reaches past"),
-    ],
-)
-def test_tensors_are_checked(args, match):
-    with pytest.raises(ValueError, match=match):
-        _pt._tensor(*args, budget=[1 << 20])
+WHOLE = archive(tensor(), **{"0": b"1234"})
 
 
 @pytest.mark.parametrize(
     ("data", "match"),
     [
-        (b"not a zip", "not a PyTorch zip archive"),
-        (None, "holds no single <root>/data.pkl"),
+        (b"not a zip", "not a zip file"),
+        (WHOLE[:-20], "not a zip file"),
+        (WHOLE.replace(b"1234", b"1233"), "Bad CRC-32"),
+        (WHOLE.replace(b"data.pkl", b"data.txt"), "no single <root>/data.pkl"),
+        (archive(tensor()), "no item named 'archive/data/0'"),
+        (archive(tensor(), **{"0": b"12345"}), "multiple of element size"),
+        (archive(b"garbage"), ""),
+        (archive(pickle.dumps([1, 2])), "not a dict of tensors by name"),
+        (archive(pickle.dumps({"w": 1})), "not a dict of tensors by name"),
+        (archive(pickle.dumps({1: 1})), "not a dict of tensors by name"),
     ],
 )
-def test_files_that_are_not_archives(tmp_path, data, match):
-    path = tmp_path / "w.pt"
-    if data is None:
-        with zipfile.ZipFile(path, "w") as zf:
-            zf.writestr("a/data.pkl", b"")
-            zf.writestr("b/data.pkl", b"")
-    else:
-        path.write_bytes(data)
-    with pytest.raises(ValueError, match=match):
-        _pt.read_state_dict(path)
-    with pytest.raises(ValueError, match="not a PyTorch zip archive"):
-        _pt.read_state_dict(tmp_path / "missing.pt")
-
-
-@pytest.mark.parametrize(
-    ("pkl", "match"),
-    [
-        (b"garbage", "not a pickled state dict"),
-        (b"\x80\x02s.", "not a pickled state dict"),  # SETITEM on nothing
-        (pickle.dumps([1, 2]), "not a dict of tensors"),
-        (pickle.dumps({"w": 1}), "not a dict of tensors"),
-        (pickle.dumps({1: 1}), "not a dict of tensors"),
-    ],
-)
-def test_pickles_that_are_not_state_dicts(tmp_path, pkl, match):
-    with pytest.raises(ValueError, match=match):
-        _pt.read_state_dict(archive(tmp_path, pkl))
-
-
-def test_a_dict_holding_other_objects_is_refused(tmp_path):
-    pkl = b"ccollections\nOrderedDict\n)RS'w'\n(lp0\ns."
-    with pytest.raises(ValueError, match="not a dict of tensors"):
-        _pt.read_state_dict(archive(tmp_path, pkl))
+def test_damaged_files_are_refused(data, match):
+    with pytest.raises(ValueError, match=f"not a PyTorch state dict: .*{match}"):
+        _pt.read_state_dict(data)

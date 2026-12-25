@@ -1,5 +1,6 @@
-//! SeisBench's ``WaveformModel.resample``: decimation by an integer factor
-//! after a low-pass, or ObsPy's Fourier ``Trace.resample``.
+//! SeisBench's ``WaveformModel.resample`` with the ``zerophase_resample`` of
+//! all weights, true: decimation by an integer factor after a low-pass, or
+//! ObsPy's Fourier ``Trace.resample``.
 
 use realfft::RealFftPlanner;
 use realfft::num_complex::Complex;
@@ -20,8 +21,6 @@ pub struct Resampled {
     pub data: Vec<f64>,
     /// The new sampling rate (Hz).
     pub sampling_rate: f64,
-    /// ObsPy warned that the trace would have had no sample and kept one.
-    pub one_sample: bool,
 }
 
 /// `sampling_rate / target` as a ratio of whole numbers (samples in, samples
@@ -80,46 +79,37 @@ pub(crate) fn samples(npts: usize, sampling_rate: f64, target: f64) -> usize {
 
 /// SeisBench's resampling of one trace at `sampling_rate` to `target`:
 /// unchanged at the target rate; for a whole multiple of it, ObsPy's
-/// ``lowpass`` at half the target rate (4 corners, zero-phase if
-/// `zerophase`) and every ``factor``-th sample (``decimate(factor,
-/// no_filter=True)``); otherwise ObsPy's ``resample(target,
-/// no_filter=True)`` of the [`whole`] samples. `None` when the rate is the
-/// target's.
-pub fn resample(
-    data: &[f64],
-    sampling_rate: f64,
-    target: f64,
-    zerophase: bool,
-) -> Result<Option<Resampled>> {
+/// ``lowpass`` at half the target rate (4 corners, zero-phase) and every
+/// ``factor``-th sample (``decimate(factor, no_filter=True)``); otherwise
+/// ObsPy's ``resample(target, no_filter=True)`` of the [`whole`] samples.
+/// `None` when the rate is the target's.
+pub fn resample(data: &[f64], sampling_rate: f64, target: f64) -> Result<Option<Resampled>> {
     if sampling_rate == target {
         return Ok(None);
     }
     if py_mod(sampling_rate, target) == 0.0 {
         let mut x = data.to_vec();
-        Filter::new((0.0, target * 0.5), 4, zerophase, sampling_rate)?.run(&mut x);
+        Filter::new((0.0, target * 0.5), 4, true, sampling_rate)?.run(&mut x);
         let factor = (sampling_rate / target) as usize;
         let data: Vec<f64> = x.into_iter().step_by(factor).collect();
         return Ok(Some(Resampled {
             data,
             sampling_rate: sampling_rate / factor as f64,
-            one_sample: false,
         }));
     }
     let data = &data[..whole(data.len(), sampling_rate, target)];
-    let one_sample = check(data.len(), sampling_rate, target)?;
+    check(data.len(), sampling_rate, target)?;
     let num = samples(data.len(), sampling_rate, target);
     Ok(Some(Resampled {
         data: fourier(data, sampling_rate, target, num),
         sampling_rate: target,
-        one_sample,
     }))
 }
 
-/// Whether [`resample`] leaves one sample of `npts` that would have been
-/// none, or fails.
-pub(crate) fn check(npts: usize, sampling_rate: f64, target: f64) -> Result<bool> {
+/// Checks that [`resample`] can take `npts` samples to `target`.
+pub(crate) fn check(npts: usize, sampling_rate: f64, target: f64) -> Result<()> {
     if sampling_rate == target || py_mod(sampling_rate, target) == 0.0 {
-        return Ok(false);
+        return Ok(());
     }
     // ObsPy's frequency step; not finite for rates near f64's limits.
     let df = 1.0 / (npts as f64 * (1.0 / sampling_rate));
@@ -136,7 +126,7 @@ pub(crate) fn check(npts: usize, sampling_rate: f64, target: f64) -> Result<bool
             crate::MAX_SAMPLES
         )));
     }
-    Ok((npts as f64 / (sampling_rate / target)) < 1.0)
+    Ok(())
 }
 
 /// numpy's ``interp(x, xp, fp)`` for increasing `xp` (no NaN), with the
@@ -238,7 +228,7 @@ mod tests {
     #[test]
     fn refuses_rates_without_a_frequency_step() {
         // 1 / (1 / f64::MAX) overflows: ObsPy's frequencies would be NaN.
-        let e = resample(&[1.0], f64::MAX, 100.0, true).unwrap_err();
+        let e = resample(&[1.0], f64::MAX, 100.0).unwrap_err();
         assert!(e.to_string().contains("frequency step"), "{e}");
     }
 
@@ -301,7 +291,7 @@ mod tests {
                     (1.0 - 2.0 * u) * (-u).exp()
                 })
                 .collect();
-            let of = |n: usize| resample(&x[..n], rate, 100.0, true).unwrap().unwrap().data;
+            let of = |n: usize| resample(&x[..n], rate, 100.0).unwrap().unwrap().data;
             let want = of(n);
             assert_eq!(want, fourier(&x[..n], rate, 100.0, n / i * o));
             assert_eq!(samples(n, rate, 100.0), want.len());
@@ -337,26 +327,25 @@ mod tests {
     #[test]
     fn decimates_and_keeps_rates() {
         let x: Vec<f64> = (0..400).map(|i| (i as f64 * 0.05).sin()).collect();
-        assert_eq!(resample(&x, 100.0, 100.0, true).unwrap(), None);
-        let r = resample(&x, 200.0, 100.0, true).unwrap().unwrap();
+        assert_eq!(resample(&x, 100.0, 100.0).unwrap(), None);
+        let r = resample(&x, 200.0, 100.0).unwrap().unwrap();
         assert_eq!(r.sampling_rate, 100.0);
         assert_eq!(r.data.len(), 200);
-        let r = resample(&x, 40.0, 100.0, true).unwrap().unwrap();
+        let r = resample(&x, 40.0, 100.0).unwrap().unwrap();
         assert_eq!((r.sampling_rate, r.data.len()), (100.0, 1000));
-        let r = resample(&x[..1], 250.0, 3.0, true).unwrap().unwrap();
-        assert!(r.one_sample);
+        let r = resample(&x[..1], 250.0, 3.0).unwrap().unwrap();
         assert_eq!(r.data.len(), 1);
         assert_eq!(fourier(&[], 1.0, 2.0, 0), Vec::<f64>::new());
         // At most 1000 times as many, however few they are.
-        let r = resample(&x[..1], 0.1, 100.0, true).unwrap().unwrap();
+        let r = resample(&x[..1], 0.1, 100.0).unwrap().unwrap();
         assert_eq!(r.data.len(), 1000);
-        let e = resample(&x[..1], 0.099, 100.0, true).unwrap_err();
+        let e = resample(&x[..1], 0.099, 100.0).unwrap_err();
         assert!(e.to_string().contains("more than 1000 times"), "{e}");
         let e = check(crate::MAX_SAMPLES, 99.98, 100.0).unwrap_err();
         assert!(e.to_string().contains("or than 2147483648"), "{e}");
         // An odd number of samples, both ways.
         for (from, to, n) in [(100.0, 30.0, 90), (30.0, 100.0, 1000)] {
-            let r = resample(&x[..301], from, to, true).unwrap().unwrap();
+            let r = resample(&x[..301], from, to).unwrap().unwrap();
             assert_eq!(r.data.len(), n);
             assert_eq!(samples(301, from, to), n);
         }

@@ -58,7 +58,9 @@ def test_outputs_are_moved(entry):
     for key, value in out.items():
         arrays = value if key == "characteristic" else [value]
         assert all(moved(a) for a in arrays), key
-    stacked = _pick.characteristic([X, X], np.array([RATE, RATE]), "z", stack=True)
+    stacked = _pick.characteristic(
+        [X, X], np.array([RATE, RATE]), "classic", stack=True
+    )
     assert stacked.shape == (2, len(X)) and moved(stacked)
 
 
@@ -93,27 +95,38 @@ def test_strided_inputs_are_copied_and_give_the_same_results():
 @pytest.mark.parametrize(
     ("call", "match"),
     [
-        (lambda: _pick.characteristic([X], np.array([1.0, 2.0]), "z"), "sampling_rate"),
-        (lambda: _pick.characteristic([X.astype(np.float32)], R, "z"), "float64"),
-        (lambda: _pick.characteristic("abc", R, "z"), "sequence"),
-        (lambda: _pick.characteristic(5, R, "z"), "sequence"),
-        (lambda: _pick.characteristic([X], R, "nope"), "unknown method"),
-        (lambda: _pick.characteristic([X], R, "z", lta=1.0), "has no option"),
-        (lambda: _pick.characteristic([X], R, "classic", sta=20.0), "sta"),
-        (lambda: _pick.characteristic([X], np.array([0.0]), "z"), "sampling"),
-        (lambda: _pick.characteristic([X], np.array([np.nan]), "z"), "sampling"),
         (
-            lambda: _pick.characteristic([X, X[:5]], np.full(2, RATE), "z", stack=True),
+            lambda: _pick.characteristic([X], np.array([1.0, 2.0]), "classic"),
+            "sampling_rate",
+        ),
+        (lambda: _pick.characteristic([X.astype(np.float32)], R, "classic"), "float64"),
+        (lambda: _pick.characteristic("abc", R, "classic"), "sequence"),
+        (lambda: _pick.characteristic(5, R, "classic"), "sequence"),
+        (lambda: _pick.characteristic([X], R, "nope"), "unknown method"),
+        (
+            lambda: _pick.characteristic([X], R, "classic", filter_window=1.0),
+            "has no option",
+        ),
+        (lambda: _pick.characteristic([X], R, "classic", sta=20.0), "sta"),
+        (lambda: _pick.characteristic([X], np.array([0.0]), "classic"), "sampling"),
+        (lambda: _pick.characteristic([X], np.array([np.nan]), "classic"), "sampling"),
+        (
+            lambda: _pick.characteristic(
+                [X, X[:5]], np.full(2, RATE), "classic", stack=True
+            ),
             "one length",
         ),
-        (lambda: _pick.characteristic([np.array([1.0, np.nan])], R, "z"), "trace 0"),
+        (
+            lambda: _pick.characteristic([np.array([1.0, np.nan])], R, "classic"),
+            "trace 0",
+        ),
         (lambda: _pick.filterpicker([X], R, period_ratio=-1), "period_ratio"),
         (lambda: _pick.filterpicker([X], R, period_ratio=1), "period_ratio"),
         (lambda: _pick.filterpicker([X], R, up_window=-1.0), "up_window"),
-        (lambda: _pick.trigger([X], R, "z", on=1.0, off=2.0), "off"),
-        (lambda: _pick.trigger([X], R, "z", max_length=-1.0), "max_length"),
-        (lambda: _pick.trigger([X], R, "z", on=np.nan, off=0.0), "on"),
-        (lambda: _pick.trigger([X], R, "z", on="x"), "on: expected"),
+        (lambda: _pick.trigger([X], R, "classic", on=1.0, off=2.0), "off"),
+        (lambda: _pick.trigger([X], R, "classic", max_length=-1.0), "max_length"),
+        (lambda: _pick.trigger([X], R, "classic", on=np.nan, off=0.0), "on"),
+        (lambda: _pick.trigger([X], R, "classic", on="x"), "on: expected"),
         (lambda: _pick.trigger([X], R, "filterpicker"), "unknown method"),
         (lambda: _pick.polarity([X], R, R, R, method="z"), "method"),
         (lambda: _pick.baer([X], R, min_up=np.inf), "min_up"),
@@ -180,9 +193,6 @@ def test_fuzz_characteristic_and_trigger(data, rate, method, a, b, stack):
     kw = {
         "classic": dict(sta=a, lta=b),
         "recursive": dict(sta=a, lta=b),
-        "delayed": dict(sta=a, lta=b),
-        "carl": dict(sta=a, lta=b, ratio=a, quiet=b),
-        "z": dict(sta=a),
         "filterpicker": dict(filter_window=a, long_window=b),
     }[method]
     r = rates_for(data, rate)
@@ -289,7 +299,7 @@ xs = [onset_signal(s, n=8000, at=3000 + 100 * s) for s in range(12)]
 r = np.full(12, 100.0)
 out = [p.characteristic(xs, r, m) for m in p.METHODS]
 out.append(p.trigger(xs, r, "recursive"))
-out.append(p.trigger(xs, r, "z", on=2.0, off=1.0))
+out.append(p.trigger(xs, r, "classic", on=2.0, off=1.0))
 out.append(p.filterpicker(xs, r, characteristic=True))
 out.append(p.baer(xs, r))
 comps = [three_component(s, n=4000, p=1500, s=2500) for s in range(6)]
@@ -324,23 +334,8 @@ def test_runs_on_the_seis_pool():
         "p.filterpicker(x, r)\n"
         "p.baer(x, r)\n"
         "p.ar_aic(x, x * 3, x * 2, r)\n"
-        "p.trigger(x, r, 'z')\n"
+        "p.trigger(x, r, 'recursive')\n"
         "p.refine(x, r, of, np.full(8, 100))\n"
         "p.polarity(x, r, of, np.full(8, 2000.0))\n",
         threads=3,
     )
-
-
-@pytest.mark.parametrize("scale", [2.0**-1000, 2.0**900])
-def test_huge_and_tiny_data_give_the_same_results(scale):
-    """Scale-invariant functions and pickers are exact for any scale."""
-    for method in ("classic", "recursive", "delayed", "z", "filterpicker"):
-        np.testing.assert_array_equal(
-            _pick.characteristic([X * scale], R, method)[0],
-            _pick.characteristic([X], R, method)[0],
-            err_msg=method,
-        )
-    for picker in (_pick.filterpicker, _pick.baer):
-        a, b = picker([X * scale], R), picker([X], R)
-        np.testing.assert_array_equal(a["index"], b["index"])
-        assert len(a["index"]) > 0

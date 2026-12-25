@@ -262,11 +262,8 @@ pub fn filterpicker(
 /// Run the bands over the data: fills `fns` with the summary function and
 /// returns the trigger candidates after the first `long` samples.
 fn characteristic(x: &[f64], s: &Setup, fns: &mut [f64]) -> Vec<Candidate> {
-    let k = crate::util::safe_scale(x);
-    let y = |i: usize| x[i] * k;
-    let n = x.len();
-    let n_avg = s.long.min(n);
-    let y0 = (0..n_avg).map(y).sum::<f64>() / n_avg as f64;
+    let n_avg = s.long.min(x.len());
+    let y0 = x[..n_avg].iter().sum::<f64>() / n_avg as f64;
     let c_long = 1.0 - 1.0 / s.long as f64;
     let c_new = 1.0 - c_long;
     let mut bands: Vec<Band> = s
@@ -285,8 +282,7 @@ fn characteristic(x: &[f64], s: &Setup, fns: &mut [f64]) -> Vec<Candidate> {
     let clip = 5.0 * s.s1;
     let mut prev = y0;
     let mut candidates = Vec::new();
-    for (i, slot) in fns.iter_mut().enumerate() {
-        let yi = y(i);
+    for (i, (slot, &yi)) in fns.iter_mut().zip(x).enumerate() {
         let mut best = 0.0f64;
         let mut trigger_band = None;
         for (j, b) in bands.iter_mut().enumerate() {

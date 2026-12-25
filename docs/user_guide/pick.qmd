@@ -10,27 +10,6 @@ Background, validation and licences: [About the deep-learning pickers](../about/
 
 Give `pick.model_pick` the raw waveforms, at any sampling rate: the model filters and resamples them itself. The weights (1 to 2 MB) are downloaded on first use.
 
-```python
-from seis import examples, pick
-
-# Synthetic 3-component records of 4 events at 10 stations.
-data = examples.make_source(n_events=4, n_stations=10, noise_level=0.03, fc=3.0, t_star=0.08)
-
-picks = pick.model_pick(data.waveforms, "phasenet", p_threshold=0.1, s_threshold=0.1)
-picks[["time", "station", "phase_hint", "probability"]].head()
-```
-
-```
-                           time station phase_hint  probability
-0 2024-05-01 12:00:35.009474049    S009          P     0.374269
-1 2024-05-01 12:00:35.229474049    S008          P     0.797822
-2 2024-05-01 12:00:36.399474049    S009          S     0.233284
-3 2024-05-01 12:00:36.769474049    S008          S     0.212324
-4 2024-05-01 12:00:37.779474049    S003          P     0.446858
-```
-
-`probability` is the model's at the pick, and `p_threshold` and `s_threshold` are the least a pick needs (0.3 by default for these weights; lower here, because the records are synthetic). `"eqtransformer"` instead of `"phasenet"` runs EQTransformer, and `pick.model_detection` gives its event detections.
-
 The picks go straight to an associator and a locator. [Deep-learning pickers](model_pick.qmd) shows that, the other weights and every option, and how to give `model_pick` one of [SeisBench's other models](model_pick.qmd#seisbench-models).
 
 ## Use a classic picker {#classic-pickers}
@@ -108,7 +87,7 @@ An S wave often triggers the vertical again, as a P pick, and six of them make a
 | Function | Pick | `strength` |
 |---|---|---|
 | `model_pick(waveforms, "phasenet" \| "eqtransformer")` | P and S of each instrument, where the model's probability peaks | — (`probability`) |
-| `trigger(waveforms, method=...)`: `"recursive"` (default), `"classic"`, `"delayed"`, `"carl"` or `"z"` | first sample at or above `trigger_threshold`; `time_max` is the last before it falls below `detrigger_threshold` | maximum of the function during the trigger |
+| `trigger(waveforms, method=...)`: `"recursive"` (default) or `"classic"` | first sample at or above `trigger_threshold`; `time_max` is the last before it falls below `detrigger_threshold` | maximum of the function during the trigger |
 | `filterpicker(waveforms)` | onset before each confirmed trigger, with `uncertainty` and `polarity`; `period` is the trigger band's | function at the trigger |
 | `baer(waveforms)` | first P of each record, with `polarity`; `onset` impulsive or emergent | amplitude ratio after/before the pick |
 | `ar_aic(waveforms)` | one P and one S for each record: [cut windows around the events first](#continuous-p-and-s) | — |
@@ -243,7 +222,7 @@ The channels of a patch need codes: the component comes from the text coordinate
 
 ## Find first-motion polarities {#polarities}
 
-`polarity` adds first-motion polarities to picks you already have (from any picker, or analyst picks in a catalog). It does not move the picks. It returns the kind it was given: a pick table gets `polarity`, `p_up` and `p_down` (the probabilities of an up and a down first motion); a catalog's picks get `polarity`, with the probabilities in a pick comment.
+`polarity` adds first-motion polarities to picks you already have (from any picker, or analyst picks in a catalog). It does not move the picks. It returns the kind it was given: a pick table gets `polarity`, `p_up` and `p_down` (the probabilities of an up and a down first motion); a catalog's picks get `polarity` alone. For the probabilities of a catalog, pass its pick table, `core.to_tables(catalog).picks`.
 
 ```{python}
 picks = pick.polarity(patch, picks, overwrite=True)
@@ -332,12 +311,9 @@ A method has only the options of its row; an option of another method is an erro
 |---|---|
 | `recursive` | `sta` 0.5, `lta` 10, `trigger_threshold` 3.5, `detrigger_threshold` 1.5 (the default method) |
 | `classic` | `sta` 0.5, `lta` 10, `trigger_threshold` 3.5, `detrigger_threshold` 1.5 |
-| `delayed` | `sta` 0.5, `lta` 10, `trigger_threshold` 3.5, `detrigger_threshold` 1.5 |
-| `carl` | `sta` 5, `lta` 10, `ratio` 0.8, `quiet` 0.8, `trigger_threshold` 20, `detrigger_threshold` −20 |
-| `z` | `sta` 1, `trigger_threshold` 3, `detrigger_threshold` 1 |
 | `filterpicker` | `filter_window` 3, `long_window` 5, `trigger_threshold` 10, `period_ratio` 2 (`characteristic` only) |
 
-`characteristic` takes neither threshold, but for the `trigger_threshold` of `filterpicker`. The function of `carl` is in the units of the data: its thresholds suit raw counts.
+`characteristic` takes neither threshold, but for the `trigger_threshold` of `filterpicker`.
 
 | `method` of `polarity` | Options and defaults |
 |---|---|
@@ -353,7 +329,6 @@ The other functions have one method, and their options and defaults are in the s
 | Windows in samples (`nsta`, `nlta`, `max_len`, `tdownmax`, ...) | seconds (`sta`, `lta`, `max_length`, `max_down`, ...) |
 | `f1`, `f2`, `lta_p`, `thr1` and the other names of `ar_pick` and `pk_baer` | [the names in seis](../about/pick.qmd#controls-of-the-originals) |
 | `pk_baer` returns a 1-based sample number, 1 for no pick | the same time, and no row for no pick |
-| `delayed_sta_lta` adds the leaving sample ([obspy#3823](https://github.com/obspy/obspy/issues/3823)) | the ratio of the two windows, not ObsPy's |
 | `ar_pick` uses each sample in its own prediction, and drops picks whose criterion is not negative | neither, so some picks differ; `pick.legacy.ar_aic()` gives ObsPy's |
 | filterpicker 1.1.0 | follows the paper; `pick.legacy.filterpicker()` gives 1.1.0's picks |
 

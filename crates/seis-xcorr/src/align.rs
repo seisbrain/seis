@@ -16,24 +16,19 @@
 //!    arrives later. A peak at `max_lag`, no positive peak, constant data
 //!    or too little overlap leaves the pair unmeasured (NaN).
 //! 2. **Dendrogram.** The traces are clustered on the distance `1 - cc`
-//!    ([`crate::linkage`], single linkage by default as in Detex; an
-//!    unmeasured pair is at distance 2).
+//!    ([`crate::linkage`], single linkage as in Detex; an unmeasured pair
+//!    is at distance 2).
 //! 3. **Walk.** The merges are taken from the leaves up. At each merge of
 //!    clusters `a` and `b` at a distance up to `1 - min_cc`, the most
-//!    correlated pair of traces across them (for single linkage the pair
-//!    that made the merge, as Detex takes), `p` of `a` and `q` of `b`,
+//!    correlated pair of traces across them (the pair that made the
+//!    merge, as Detex takes), `p` of `a` and `q` of `b`,
 //!    gives the lag: every trace of `b` is shifted by the same amount so
 //!    that `shift[q] - shift[p]` is minus the delay of `q` behind `p` (a
 //!    later `q` moves earlier). Merges above `1 - min_cc` are not
 //!    aligned: they separate clusters (Detex's `ccReq`).
 //! 4. **Result.** The shifts of each cluster are made to average zero;
 //!    each trace gets its cluster number and the correlation with the
-//!    stack of the other traces of its cluster ([`Alignment::stack_cc`]).
-//!
-//! Steps 1 and 2 are [`cluster`], which also labels the clusters cut at
-//! `min_cc`; steps 3 and 4 are [`align`], which walks a [`Clustering`]
-//! without correlating again, so a clustering can be kept, inspected and
-//! applied to the traces later (filtered or not).
+//!    stack of the other traces of its cluster ([`Clustering::stack_cc`]).
 //!
 //! Pairs run in parallel on the current rayon pool; each depends only on
 //! its own inputs, and the rest is sequential, so the result does not
@@ -43,7 +38,7 @@ use rayon::prelude::*;
 
 use crate::correlate::{self, Method, Plans, Workspace};
 use crate::error::{Result, XcorrError};
-use crate::linkage::{self, Merge, condensed_index};
+use crate::linkage::{Merge, condensed_index, linkage};
 use crate::measure::{Function, pick, samples};
 
 /// Most traces of one call: the pair results take `n (n - 1) / 2`
@@ -53,15 +48,12 @@ pub const MAX_TRACES: usize = 10_000;
 /// Largest distance of a start time from the first, in samples (2^52).
 const MAX_SPAN: f64 = 4_503_599_627_370_496.0;
 
-/// Parameters of [`cluster`] (and of [`align`], which takes those of the
-/// clustering).
+/// Parameters of [`cluster`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Params {
     /// Largest lag searched either way for each pair (s), in whole samples
     /// from the traces' relative position.
     pub max_lag: f64,
-    /// How the dendrogram merges clusters.
-    pub linkage: linkage::Method,
     /// Clusters merge, and align, only at a distance up to `1 - min_cc`.
     pub min_cc: f64,
 }
@@ -70,7 +62,6 @@ impl Default for Params {
     fn default() -> Self {
         Self {
             max_lag: 0.3,
-            linkage: linkage::Method::Single,
             min_cc: 0.5,
         }
     }
@@ -110,7 +101,7 @@ pub struct Pairs {
     pub lag: Vec<f64>,
 }
 
-/// The result of [`cluster`]: the pairs, the dendrogram and the clusters.
+/// The result of [`cluster`].
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Clustering {
     /// The pairs.
@@ -121,16 +112,9 @@ pub struct Clustering {
     /// `1 - min_cc`, numbered from 0 in order of each cluster's first trace
     /// (a trace alone is a cluster too).
     pub cluster: Vec<i64>,
-}
-
-/// The result of [`align`]: one value per trace.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Alignment {
     /// The time (s) added to each trace's start time; the shifts of a
     /// cluster average zero, a trace alone has 0.
     pub shift: Vec<f64>,
-    /// The cluster of each trace, as [`Clustering::cluster`].
-    pub cluster: Vec<i64>,
     /// Pearson's coefficient of each aligned trace with the stack of the
     /// other traces of its cluster where they overlap (each demeaned,
     /// scaled to unit root mean square and placed at its nearest whole
@@ -302,12 +286,12 @@ pub fn pairs<T: AsRef<[f64]> + Sync>(
     Ok(out)
 }
 
-/// Clusters `traces` by similarity (see the module docs): the pairs, the
-/// dendrogram and the clusters cut at `min_cc`.
+/// Clusters `traces` by similarity and lines up those of each cluster (see
+/// the module docs).
 ///
 /// # Errors
 ///
-/// As [`pairs`], and invalid parameters.
+/// As [`pairs`], invalid parameters and a shift that is not finite.
 pub fn cluster<T: AsRef<[f64]> + Sync>(
     traces: &[T],
     rates: &[f64],
@@ -322,55 +306,8 @@ pub fn cluster<T: AsRef<[f64]> + Sync>(
         .iter()
         .map(|cc| if cc.is_nan() { 2.0 } else { 1.0 - cc })
         .collect();
-    let merges = linkage::linkage(&distance, n, params.linkage)?;
-    let (_, cluster) = walk(&pairs, &merges, n, 1.0 - params.min_cc);
-    Ok(Clustering {
-        pairs,
-        linkage: merges,
-        cluster,
-    })
-}
-
-/// Checks that `pairs` and `merges` are of `n` traces: the pair vectors'
-/// lengths and the dendrogram's size and structure ([`linkage::check`]).
-fn check_clustering(p: &Pairs, merges: &[Merge], n: usize) -> Result<()> {
-    let pairs = n * n.saturating_sub(1) / 2;
-    for (name, len) in [("cc", p.cc.len()), ("lag", p.lag.len())] {
-        if len != pairs {
-            return Err(XcorrError::invalid(format!(
-                "{name} has {len} pairs but {n} traces have {pairs}"
-            )));
-        }
-    }
-    linkage::check(merges, n)
-}
-
-/// Aligns `traces` along a clustering (its `pairs` and dendrogram
-/// `merges`), which [`cluster`] made of traces with the same start times
-/// and rate and with `params`: walks the dendrogram with the pair lags
-/// (nothing is correlated again), then
-/// correlates each aligned trace with its cluster's stack. The samples may
-/// differ from the clustered ones (filtered, say): only `stack_cc` reads
-/// them.
-///
-/// # Errors
-///
-/// Invalid traces, rates, start times or parameters, as [`pairs`]; a
-/// clustering of another number of traces or a malformed dendrogram; a
-/// shift that is not finite.
-pub fn align<T: AsRef<[f64]> + Sync>(
-    traces: &[T],
-    rates: &[f64],
-    starttime: &[f64],
-    pairs: &Pairs,
-    merges: &[Merge],
-    params: &Params,
-) -> Result<Alignment> {
-    params.validate()?;
-    check(traces, rates, starttime)?;
-    let n = traces.len();
-    check_clustering(pairs, merges, n)?;
-    let (mut shift, cluster) = walk(pairs, merges, n, 1.0 - params.min_cc);
+    let merges = linkage(&distance, n)?;
+    let (mut shift, cluster) = walk(&pairs, &merges, n, 1.0 - params.min_cc);
     let groups = groups(&cluster);
     for members in &groups {
         let mean = members.iter().map(|&k| shift[k]).sum::<f64>() / members.len() as f64;
@@ -389,9 +326,11 @@ pub fn align<T: AsRef<[f64]> + Sync>(
             stack_cc[k] = cc;
         }
     }
-    Ok(Alignment {
-        shift,
+    Ok(Clustering {
+        pairs,
+        linkage: merges,
         cluster,
+        shift,
         stack_cc,
     })
 }
@@ -470,8 +409,7 @@ struct OnGrid {
 /// the others, on a grid of the rate starting at the earliest aligned
 /// start; none (NaN) when the members span more samples than their
 /// lengths and lags (`lag` samples, at most twice the longest trace) allow,
-/// which only rounding of extreme start times or rates, or lags that no
-/// clustering measured, can cause.
+/// which only rounding of extreme start times or rates can cause.
 fn stack_correlations<T: AsRef<[f64]>>(
     traces: &[T],
     rate: f64,
@@ -607,38 +545,13 @@ mod tests {
         }
     }
 
-    /// The clustering and the alignment of one call, as one.
-    #[derive(Debug)]
-    struct Run {
-        shift: Vec<f64>,
-        cluster: Vec<i64>,
-        stack_cc: Vec<f64>,
-        pairs: Pairs,
-        linkage: Vec<Merge>,
-    }
-
-    /// [`cluster`], then [`align`] along it; the two label the clusters
-    /// alike.
-    fn align_all(traces: &[Vec<f64>], rates: &[f64], starts: &[f64], p: &Params) -> Result<Run> {
-        let c = cluster(traces, rates, starts, p)?;
-        let a = align(traces, rates, starts, &c.pairs, &c.linkage, p)?;
-        assert_eq!(a.cluster, c.cluster);
-        Ok(Run {
-            shift: a.shift,
-            cluster: a.cluster,
-            stack_cc: a.stack_cc,
-            pairs: c.pairs,
-            linkage: c.linkage,
-        })
-    }
-
-    fn run(traces: &[Vec<f64>], starts: &[f64], p: &Params) -> Result<Run> {
-        align_all(traces, &vec![100.0; traces.len()], starts, p)
+    fn run(traces: &[Vec<f64>], starts: &[f64], p: &Params) -> Result<Clustering> {
+        cluster(traces, &vec![100.0; traces.len()], starts, p)
     }
 
     /// The arrival of trace `k` after alignment: its true arrival plus its
     /// start time and shift.
-    fn arrivals(a: &Run, truth: &[f64], starts: &[f64]) -> Vec<f64> {
+    fn arrivals(a: &Clustering, truth: &[f64], starts: &[f64]) -> Vec<f64> {
         (0..truth.len())
             .map(|k| truth[k] + starts[k] + a.shift[k])
             .collect()
@@ -653,24 +566,18 @@ mod tests {
             .map(|(k, t)| wavelet(800, 100.0, *t, 4.0, 0.05, k as u64))
             .collect();
         let starts = vec![0.0; truth.len()];
-        for linkage in linkage::Method::NAMES {
-            let p = Params {
-                linkage: linkage::Method::from_name(linkage).unwrap(),
-                ..params()
-            };
-            let a = run(&traces, &starts, &p).unwrap();
-            let at = arrivals(&a, &truth, &starts);
-            for t in &at {
-                assert!((t - at[0]).abs() < 2e-3, "{linkage}: {at:?}");
-            }
-            // The shifts average zero: the mean arrival is kept.
-            let mean = at.iter().sum::<f64>() / at.len() as f64;
-            let true_mean = truth.iter().sum::<f64>() / truth.len() as f64;
-            assert!((mean - true_mean).abs() < 2e-3);
-            assert_eq!(a.cluster, vec![0; 6]);
-            assert!(a.stack_cc.iter().all(|c| *c > 0.95), "{:?}", a.stack_cc);
-            assert_eq!(a.linkage.len(), 5);
+        let a = run(&traces, &starts, &params()).unwrap();
+        let at = arrivals(&a, &truth, &starts);
+        for t in &at {
+            assert!((t - at[0]).abs() < 2e-3, "{at:?}");
         }
+        // The shifts average zero: the mean arrival is kept.
+        let mean = at.iter().sum::<f64>() / at.len() as f64;
+        let true_mean = truth.iter().sum::<f64>() / truth.len() as f64;
+        assert!((mean - true_mean).abs() < 2e-3);
+        assert_eq!(a.cluster, vec![0; 6]);
+        assert!(a.stack_cc.iter().all(|c| *c > 0.95), "{:?}", a.stack_cc);
+        assert_eq!(a.linkage.len(), 5);
     }
 
     #[test]
@@ -794,7 +701,7 @@ mod tests {
         };
         let p = pairs(0.5);
         let d: Vec<f64> = p.cc.iter().map(|c| 1.0 - c).collect();
-        let z = linkage::linkage(&d, 3, linkage::Method::Single).unwrap();
+        let z = linkage(&d, 3).unwrap();
         // 0 and 1 merge, then 2 joins through its best pair, (1, 2): the
         // cluster {0, 1} moves so that 1 is -0.05 s from 2.
         let (shift, cluster) = walk(&p, &z, 3, 1.0);
@@ -835,7 +742,7 @@ mod tests {
     }
 
     #[test]
-    fn linkage_and_cut_decide_the_number_of_clusters() {
+    fn the_cut_decides_the_number_of_clusters() {
         // 24 traces of two families, lengths 500 to 800, start times off by
         // milliseconds at an epoch of 1.7e9 s.
         let traces: Vec<Vec<f64>> = (0..24u64)
@@ -857,101 +764,31 @@ mod tests {
         let starts: Vec<f64> = (0..24)
             .map(|k| 1.7e9 + 0.0031 * k as f64 - 0.02 * (k % 5) as f64)
             .collect();
-        for (name, clusters) in [
-            ("single", [2, 2, 9]),
-            ("complete", [4, 4, 10]),
-            ("average", [3, 3, 10]),
-            ("weighted", [2, 2, 10]),
-        ] {
-            for (min_cc, clusters) in [0.3, 0.5, 0.8].into_iter().zip(clusters) {
-                let p = Params {
-                    max_lag: 0.4,
-                    linkage: linkage::Method::from_name(name).unwrap(),
-                    min_cc,
-                };
-                let a = align_all(&traces, &[100.0; 24], &starts, &p).unwrap();
-                let found = a.cluster.iter().max().unwrap() + 1;
-                assert_eq!(found, clusters, "{name} {min_cc}");
-            }
+        for (min_cc, clusters) in [(0.3, 2), (0.5, 2), (0.8, 9)] {
+            let p = Params {
+                max_lag: 0.4,
+                min_cc,
+            };
+            let a = cluster(&traces, &[100.0; 24], &starts, &p).unwrap();
+            let found = a.cluster.iter().max().unwrap() + 1;
+            assert_eq!(found, clusters, "{min_cc}");
         }
-    }
-
-    /// [`align`] along a [`Clustering`].
-    fn along(
-        traces: &[Vec<f64>],
-        rates: &[f64],
-        starts: &[f64],
-        c: &Clustering,
-        p: &Params,
-    ) -> Result<Alignment> {
-        align(traces, rates, starts, &c.pairs, &c.linkage, p)
     }
 
     #[test]
-    fn align_checks_the_clustering() {
-        let w = vec![wavelet(300, 100.0, 1.5, 4.0, 0.05, 0); 3];
-        let (rates, starts) = ([100.0; 3], [0.0, 0.01, 0.02]);
-        let c = cluster(&w, &rates, &starts, &params()).unwrap();
-        // Of two traces only.
-        let e = along(&w[..2], &rates[..2], &starts[..2], &c, &params()).unwrap_err();
-        assert!(
-            e.to_string().contains("cc has 3 pairs but 2 traces have 1"),
-            "{e}"
-        );
-        let edits: [fn(&mut Clustering); 4] = [
-            |c| c.pairs.lag.truncate(2),
-            |c| c.pairs.cc.push(0.5),
-            |c| c.linkage[1].a = 7,
-            |c| c.linkage.truncate(1),
-        ];
-        for edit in edits {
-            let mut bad = c.clone();
-            edit(&mut bad);
-            assert!(along(&w, &rates, &starts, &bad, &params()).is_err());
-        }
-        // Huge finite lags, with a huge max_lag: no stack (NaN), not a huge
-        // allocation.
-        let mut far = c.clone();
-        far.pairs.lag.iter_mut().for_each(|l| *l = 1e12);
-        let wide = Params {
-            max_lag: 1e12,
+    fn a_shift_that_is_not_finite_is_an_error() {
+        // Each of three copies a sample later than the one before, at a rate
+        // where two samples are more seconds than a number holds.
+        let w: Vec<Vec<f64>> = [0.0, 0.01, 0.02]
+            .iter()
+            .map(|t| wavelet(300, 100.0, 1.5 + t, 4.0, 0.0, 0))
+            .collect();
+        let p = Params {
+            max_lag: 1.7e308,
             ..params()
         };
-        let a = along(&w, &rates, &starts, &far, &wide).unwrap();
-        assert!(a.stack_cc.iter().all(|c| c.is_nan()), "{:?}", a.stack_cc);
-        // Merge heights out of order or negative.
-        let mut bad = c.clone();
-        bad.linkage[0].distance = 0.9;
-        bad.linkage[1].distance = 0.1;
-        assert!(along(&w, &rates, &starts, &bad, &params()).is_err());
-        bad.linkage[0].distance = -0.1;
-        assert!(along(&w, &rates, &starts, &bad, &params()).is_err());
-        // A lag that is not finite gives a shift that is not.
-        let mut bad = c.clone();
-        bad.pairs.lag.iter_mut().for_each(|l| *l = f64::INFINITY);
-        let e = along(&w, &rates, &starts, &bad, &params()).unwrap_err();
+        let e = cluster(&w, &[1e-308; 3], &[0.0; 3], &p).unwrap_err();
         assert!(e.to_string().contains("is not finite"), "{e}");
-        // The traces are checked as for clustering.
-        let e = along(&w, &[100.0, 100.0, 50.0], &starts, &c, &params()).unwrap_err();
-        assert!(e.to_string().contains("one sampling rate"), "{e}");
-        let bad = Params {
-            min_cc: 2.0,
-            ..params()
-        };
-        assert!(along(&w, &rates, &starts, &c, &bad).is_err());
-        // Other samples (here one trace reversed in sign) change only
-        // stack_cc.
-        let a = along(&w, &rates, &starts, &c, &params()).unwrap();
-        let mut flipped = w.clone();
-        flipped[0].iter_mut().for_each(|v| *v = -*v);
-        let b = along(&flipped, &rates, &starts, &c, &params()).unwrap();
-        assert_eq!((&a.shift, &a.cluster), (&b.shift, &b.cluster));
-        assert!(
-            a.stack_cc[0] > 0.9 && b.stack_cc[0] < -0.9,
-            "{:?} {:?}",
-            a.stack_cc,
-            b.stack_cc
-        );
     }
 
     #[test]
@@ -974,25 +811,25 @@ mod tests {
     fn errors() {
         let w = vec![wavelet(100, 100.0, 0.5, 4.0, 0.0, 0); 2];
         let starts = [0.0, 0.0];
-        let e = align_all(&w, &[100.0; 2], &[0.0, 1e14], &params()).unwrap_err();
+        let e = cluster(&w, &[100.0; 2], &[0.0, 1e14], &params()).unwrap_err();
         assert!(
             e.to_string().contains("starttime[1] is more than 2^52"),
             "{e}"
         );
-        assert!(align_all(&w, &[100.0; 2], &[f64::MAX, -f64::MAX], &params()).is_err());
+        assert!(cluster(&w, &[100.0; 2], &[f64::MAX, -f64::MAX], &params()).is_err());
         assert!(
-            align_all(&w, &[100.0, 50.0], &starts, &params())
+            cluster(&w, &[100.0, 50.0], &starts, &params())
                 .unwrap_err()
                 .to_string()
                 .contains("data[1] 50 Hz")
         );
-        assert!(align_all(&w, &[100.0], &starts, &params()).is_err());
-        assert!(align_all(&w, &[0.0, 0.0], &starts, &params()).is_err());
-        assert!(align_all(&w, &[100.0; 2], &[0.0], &params()).is_err());
-        assert!(align_all(&w, &[100.0; 2], &[0.0, f64::NAN], &params()).is_err());
+        assert!(cluster(&w, &[100.0], &starts, &params()).is_err());
+        assert!(cluster(&w, &[0.0, 0.0], &starts, &params()).is_err());
+        assert!(cluster(&w, &[100.0; 2], &[0.0], &params()).is_err());
+        assert!(cluster(&w, &[100.0; 2], &[0.0, f64::NAN], &params()).is_err());
         let mut bad = w.clone();
         bad[1][3] = f64::INFINITY;
-        let e = align_all(&bad, &[100.0; 2], &starts, &params()).unwrap_err();
+        let e = cluster(&bad, &[100.0; 2], &starts, &params()).unwrap_err();
         assert!(e.to_string().contains("data[1]"), "{e}");
         for p in [
             Params {
@@ -1012,7 +849,7 @@ mod tests {
                 ..params()
             },
         ] {
-            assert!(align_all(&w, &[100.0; 2], &starts, &p).is_err());
+            assert!(cluster(&w, &[100.0; 2], &starts, &p).is_err());
         }
         let many = vec![Vec::<f64>::new(); MAX_TRACES + 1];
         assert!(
@@ -1094,8 +931,8 @@ mod tests {
             min_cc in -0.99..1.0f64,
         ) {
             let n = data.len();
-            let p = Params { max_lag, min_cc, ..params() };
-            let a = align_all(&data, &vec![50.0; n], &starts[..n], &p).unwrap();
+            let p = Params { max_lag, min_cc };
+            let a = cluster(&data, &vec![50.0; n], &starts[..n], &p).unwrap();
             prop_assert_eq!(a.shift.len(), n);
             prop_assert_eq!(a.linkage.len(), n.saturating_sub(1));
             prop_assert!(a.shift.iter().all(|s| s.is_finite()));

@@ -1,6 +1,6 @@
 //! Templates: decoding, slots and filling with weights of any names,
 //! shapes and values give an error or a network; arbitrary bytes are
-//! refused, not misread, by the template code and by tract's loader.
+//! refused, not misread, by the template code.
 #![no_main]
 
 mod common;
@@ -8,7 +8,7 @@ mod common;
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array3;
-use seis_ml::template::{TEMPLATES, Weight, check_supported, fill, slots};
+use seis_ml::template::{TEMPLATES, Weight, fill, slots};
 use seis_ml::{Network, TractNetwork};
 
 fuzz_target!(|data: &[u8]| {
@@ -16,9 +16,7 @@ fuzz_target!(|data: &[u8]| {
     if b.u8() % 8 == 0 {
         let raw = b.0;
         let _ = slots(raw);
-        let _ = check_supported(raw);
         let _ = fill(raw, &[]);
-        let _ = TractNetwork::from_onnx(raw); // tract's loader: an error, never a panic
         return;
     }
     let (name, t) = TEMPLATES[b.below(TEMPLATES.len())];

@@ -3,8 +3,8 @@ Differential tests against ObsPy's ``obspy.signal.trigger`` (always
 available; FilterPicker 1.1.0 is compared in ``tests/oracle_tests``).
 
 Tolerances: the STA/LTA functions compute in float64 as ObsPy's C does
-(recursive is bit-identical here; the window sums of classic, z and carl
-differ by round-off, 1e-9 relative, on records with no strong event: see
+(recursive is bit-identical here; the window sums of classic differ by
+round-off, 1e-9 relative, on records with no strong event: see
 ``test_ratios_are_right_after_a_strong_event``).
 ``pk_baer`` and ``ar_pick`` compute in float32, ours in float64: the Baer
 function agrees to 1e-4 relative and the picks exactly (ObsPy returns a
@@ -40,18 +40,13 @@ import seis.test.reference.pick as ref
         ("classic", dict(sta=0.03, lta=0.2)),
         ("recursive", dict(sta=0.5, lta=10.0)),
         ("recursive", dict(sta=1.0, lta=2.0)),
-        ("z", dict(sta=1.0)),
-        ("z", dict(sta=0.07)),
-        ("carl", dict(sta=0.5, lta=10.0, ratio=0.8, quiet=0.8)),
-        ("carl", dict(sta=0.05, lta=0.3, ratio=1.5, quiet=0.0)),
     ],
 )
 def test_characteristic_matches_obspy(seed, method, params):
     x = onset_signal(seed, n=4000, at=2500) * 10.0 ** (seed - 2)
     ours = of_one("characteristic", x, method, **params)
     theirs = ref.characteristic(x - np.median(x), RATE, method, **params)
-    warm = round(RATE * params["sta" if method == "z" else "lta"])
-    warm -= method == "classic"
+    warm = round(RATE * params["lta"]) - (method == "classic")
     assert np.isnan(ours[:warm]).all()
     ours, theirs = ours[warm:], theirs[warm:]
     scale = np.max(np.abs(theirs))
@@ -61,13 +56,10 @@ def test_characteristic_matches_obspy(seed, method, params):
 @pytest.mark.parametrize("method", [m for m in _pick.METHODS if m != "filterpicker"])
 def test_an_offset_hides_no_arrival(method):
     """As in raw counts. A gap filled with zeros moves the mean, not the median."""
-    levels = {"carl": dict(sta=0.5, on=5.0, off=0.0)}.get(method, {})
     x = onset_signal(0)  # 30 times the noise, at sample 3000
-    records = [x, x + 1e4, x - 123.4]
-    if method != "z":  # (which compares with the whole record, gap and all)
-        records.append(np.where(np.arange(len(x)) < 5500, x + 1e4, 0.0))
-    for record in records:
-        on = of_one("trigger", record, method, **levels)["on"]
+    gap = np.where(np.arange(len(x)) < 5500, x + 1e4, 0.0)
+    for record in (x, x + 1e4, x - 123.4, gap):
+        on = of_one("trigger", record, method)["on"]
         assert ((on >= 3000) & (on <= 3030)).any(), on
 
 
@@ -84,27 +76,25 @@ def after_an_event():
     return x
 
 
-@pytest.mark.parametrize(("method", "gap"), [("classic", 0), ("delayed", 51)])
-def test_ratios_are_right_after_a_strong_event(method, gap):
+def test_ratios_are_right_after_a_strong_event():
     """Sums from which the samples that leave a window are subtracted keep
     the rounding of an event that has left them, as ObsPy's do."""
     x = after_an_event()
     x -= np.median(x)
     nsta, nlta = 50, 1000
-    first = {"classic": nlta - 1, "delayed": nsta + nlta + 50}[method]
+    first = nlta - 1
     windows = np.lib.stride_tricks.sliding_window_view
     # (slices, which are views: indices would copy every window)
     sta = windows(x * x, nsta)[first - nsta + 1 :].mean(axis=1)
-    lta = windows(x[: len(x) - gap] ** 2, nlta)[first - gap - nlta + 1 :]
-    want = sta / lta.mean(axis=1)
-    ours = of_one("characteristic", x, method, sta=0.5, lta=10.0)
+    want = sta / windows(x * x, nlta).mean(axis=1)
+    ours = of_one("characteristic", x, "classic", sta=0.5, lta=10.0)
     np.testing.assert_allclose(ours[first:], want, rtol=1e-12, atol=0)
     assert np.isnan(ours[:first]).all()
-    picks = of_one("trigger", x, method, sta=0.5, lta=10.0, on=3.5, off=1.5)
+    picks = of_one("trigger", x, "classic", sta=0.5, lta=10.0, on=3.5, off=1.5)
     np.testing.assert_array_equal(picks["on"], [60_001, 150_004, 250_004])
-    if method == "classic":  # (its picks of the arrivals: 3 and 2 samples late)
-        theirs = obspy_trigger.classic_sta_lta(x, nsta, nlta)[first:]
-        assert np.abs(theirs - want).max() > 1  # 2.8
+    # (ObsPy's picks of the arrivals: 3 and 2 samples late)
+    theirs = obspy_trigger.classic_sta_lta(x, nsta, nlta)[first:]
+    assert np.abs(theirs - want).max() > 1  # 2.8
 
 
 def test_ratios_are_zero_in_zeros_after_data():
@@ -112,40 +102,18 @@ def test_ratios_are_zero_in_zeros_after_data():
     running sum by that in the other."""
     x = np.random.default_rng(0).normal(size=4000)
     x[2000:] = 0.0
-    for method in ("classic", "delayed"):
-        ours = of_one("characteristic", x, method, sta=0.5, lta=10.0)
-        assert not ours[2050:].any()
+    ours = of_one("characteristic", x, "classic", sta=0.5, lta=10.0)
+    assert not ours[2050:].any()
     theirs = obspy_trigger.classic_sta_lta(x, 50, 1000)
     assert np.abs(theirs[3000:]).max() > 0.1
-
-
-def test_delayed_matches_its_definition_and_fixes_obspy():
-    """ObsPy's delayed STA/LTA adds the leaving sample (``+`` for ``-``),
-    so its STA keeps growing; ours is the windowed ratio of the
-    definition."""
-    x = onset_signal(0, n=3000, at=2000)
-    nsta, nlta = 20, 200
-    ours = of_one("characteristic", x, "delayed", sta=0.2, lta=2.0)
-    sq = (x - np.median(x)) ** 2
-    for i in range(nsta + nlta + 50, len(x), 37):
-        sta = sq[i - nsta + 1 : i + 1].mean()
-        lta = sq[i - nsta - nlta : i - nsta].mean()
-        assert ours[i] == pytest.approx(sta / lta, rel=1e-9)
-    assert np.isnan(ours[: nsta + nlta + 50]).all()
-    # ObsPy's is about nlta / nsta on stationary noise.
-    noise = np.random.default_rng(1).normal(size=3000)
-    theirs = obspy_trigger.delayed_sta_lta(noise, nsta, nlta)
-    assert np.median(theirs[1000:]) == pytest.approx(nlta / nsta, rel=0.1)
-    mine = of_one("characteristic", noise, "delayed", sta=0.2, lta=2.0)
-    assert np.median(mine[1000:]) == pytest.approx(1.0, rel=0.2)
 
 
 def test_obspy_nan_for_zero_data_ours_zero():
     zeros = np.zeros(500)
     assert np.isnan(obspy_trigger.classic_sta_lta(zeros, 5, 50)[100])
-    for method in ("classic", "recursive", "delayed"):
+    for method in ("classic", "recursive"):
         cf = of_one("characteristic", zeros, method, sta=0.05, lta=0.5)
-        assert (cf[105:] == 0).all(), method
+        assert (cf[50:] == 0).all(), method
 
 
 @pytest.mark.parametrize("seed", range(5))

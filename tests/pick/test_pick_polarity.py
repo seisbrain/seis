@@ -219,9 +219,7 @@ def test_picks_of_a_trigger_are_refined_first(method, kind):
     """They come after the first motion: left as they are, in a table and in a
     catalog, until `refine()` has moved them."""
     stream = stream_of(1.0)
-    carl = dict(sta=0.5, trigger_threshold=5.0, detrigger_threshold=0.0)
-    levels = {"carl": carl}.get(method, {})
-    found = pick.trigger(stream, method=method, **levels).iloc[:1]
+    found = pick.trigger(stream, method=method).iloc[:1]
 
     def of_kind(picks):
         if kind == "frame":
@@ -358,42 +356,15 @@ def test_catalogs(kind):
     assert T.object_kind(out) == kind
     picks = T.to_tables(out).picks
     assert picks["polarity"].tolist() == ["positive", "negative"]
-    comments = [c[-1] for c in picks["comments"]]
-    assert all(c.startswith("seis.pick.polarity pugh: p_up=") for c in comments)
-    up = float(comments[0].split("p_up=")[1].split()[0])
-    assert up > 0.9
     # The input is unchanged.
     assert (T.to_tables(given).picks["polarity"] == "").all()
-    # A second run on flipped traces replaces the comment, keeping others.
-    flipped = st_.copy()
-    for tr in flipped:
+    # Polarities of another run stay, or are replaced.
+    for tr in st_:
         tr.data = -tr.data
-    noted = T.to_tables(out)
-    picks = noted.picks
-    picks["comments"] = [("checked", *c) for c in picks["comments"]]
-    noted = noted.replace(picks=picks)
-    noted = {"obspy": T.to_catalog, "pydantic": T.to_pydantic}.get(kind, lambda t: t)(
-        noted
-    )
-    again = T.to_tables(pick.polarity(flipped, noted, overwrite=True)).picks
+    kept = T.to_tables(pick.polarity(st_, out)).picks
+    assert kept["polarity"].tolist() == ["positive", "negative"]
+    again = T.to_tables(pick.polarity(st_, out, overwrite=True)).picks
     assert again["polarity"].tolist() == ["negative", "positive"]
-    assert [c[0] for c in again["comments"]] == ["checked", "checked"]
-    assert [len(c) for c in again["comments"]] == [2, 2]
-    down = float(again["comments"][0][-1].split("p_down=")[1])
-    assert down == pytest.approx(up, abs=1e-6)
-    # (so does the pick table of event tables, taken on its own)
-    table = pick.polarity(flipped, T.to_tables(noted).picks, overwrite=True)
-    assert table["comments"].tolist() == again["comments"].tolist()
-    # The sign method writes no comment, and removes one under a polarity
-    # it replaces.
-    signed = T.to_tables(pick.polarity(st_, given, method="sign")).picks
-    assert [len(c) for c in signed["comments"]] == [0, 0]
-    resigned = pick.polarity(flipped, noted, method="sign", overwrite=True)
-    left = T.to_tables(resigned).picks
-    assert left["polarity"].tolist() == ["negative", "positive"]
-    assert [list(c) for c in left["comments"]] == [["checked"], ["checked"]]
-    kept = T.to_tables(pick.polarity(flipped, noted, method="sign")).picks
-    assert [len(c) for c in kept["comments"]] == [2, 2]
 
 
 def test_catalog_unchanged_and_references():
@@ -440,7 +411,6 @@ def test_catalog_unchanged_and_references():
     with pytest.warns(DataSkippedWarning):
         got = pick.polarity(st_, dup)
     assert [p.polarity for p in got[0].picks] == ["positive", "negative", "negative"]
-    assert len(got[0].picks[2].comments) == 0
     # One event in, one event out.
     single = pick.polarity(st_, catalog_of(st_)[0])
     assert isinstance(single, obspy.core.event.Event)

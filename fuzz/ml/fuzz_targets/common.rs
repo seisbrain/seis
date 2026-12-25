@@ -121,19 +121,16 @@ impl Bytes<'_> {
             },
             strict: self.bool(),
             flexible_horizontal_components: self.bool(),
-            zerophase_resample: self.bool(),
-            batch_size: self.below(5),
         }
     }
 }
 
 /// ``y = x^2 / (1 + x^2)`` of input channel ``k % channels`` for class
-/// ``k``: a network of any shape, run one window at a time or in batches.
+/// ``k``: a network of any shape.
 pub struct Fake {
     pub channels: usize,
     pub samples: usize,
     pub classes: usize,
-    pub parallel: bool,
 }
 
 impl Network for Fake {
@@ -152,11 +149,5 @@ impl Network for Fake {
             let v = x[[i, k % self.channels, j]];
             v * v / (1.0 + v * v)
         }))
-    }
-    fn parallel(&self) -> bool {
-        self.parallel
-    }
-    fn batch_size(&self) -> usize {
-        2
     }
 }

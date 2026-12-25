@@ -444,8 +444,7 @@ pub(crate) fn check_model(
 
 /// SeisBench's ``annotate`` of `traces` (ids indexing `ids`) with the
 /// network `net`: the class probabilities of each instrument and interval.
-/// The result does not depend on the number of threads or on
-/// ``params.batch_size``.
+/// The result does not depend on the number of threads.
 pub fn annotate(
     traces: Vec<Trace<'_>>,
     ids: &[TraceId],
@@ -459,7 +458,7 @@ pub fn annotate(
     stream::check_bandpass(&spans, spec)?;
     let mut notes = Notes::default();
     let mut traces = stream::cleanup(traces, ids)?;
-    stream::preprocess(&mut traces, spec, params.zerophase_resample, &mut notes)?;
+    stream::preprocess(&mut traces, spec, &mut notes)?;
     let traces = stream::sanitize(traces, ids, &mut notes)?;
     let spans: Vec<Span> = traces.iter().map(Trace::span).collect();
     let stretches = group::stretches(
@@ -500,10 +499,13 @@ pub fn annotate(
     Ok(Annotated { annotations, notes })
 }
 
+/// How many windows are in memory at once.
+const BATCH: usize = 256;
+
 /// Runs the windows of `arrays` (with the offsets of their windows) in
-/// batches of ``params.batch_size`` (a batch may span arrays; each array and
-/// stack live only while its windows run), stacks them in window order, and
-/// hands the stack of each array to `done`, in their order.
+/// batches of [`BATCH`] (a batch may span arrays; each array and stack live
+/// only while its windows run), stacks them in window order, and hands the
+/// stack of each array to `done`, in their order.
 pub(crate) fn run(
     mut arrays: impl Iterator<Item = (Array2<f32>, Vec<usize>)>,
     spec: &ModelSpec,
@@ -512,13 +514,12 @@ pub(crate) fn run(
     mut done: impl FnMut(Stack) -> Result<()>,
 ) -> Result<()> {
     let (c, n) = (spec.channels(), spec.in_samples);
-    let batch = params.batch_size;
     let mut active: VecDeque<Active> = VecDeque::new();
     loop {
         // Start arrays until a batch is full.
         let waiting =
             |a: &VecDeque<Active>| a.iter().map(|a| a.offsets.len() - a.next).sum::<usize>();
-        while waiting(&active) < batch {
+        while waiting(&active) < BATCH {
             let Some((data, offsets)) = arrays.next() else {
                 break;
             };
@@ -533,10 +534,10 @@ pub(crate) fn run(
         if active.is_empty() {
             return Ok(());
         }
-        let mut take: Vec<(usize, usize)> = Vec::with_capacity(batch.min(waiting(&active)));
+        let mut take: Vec<(usize, usize)> = Vec::with_capacity(BATCH);
         'fill: for (ai, a) in active.iter().enumerate() {
             for w in a.next..a.offsets.len() {
-                if take.len() == batch {
+                if take.len() == BATCH {
                     break 'fill;
                 }
                 take.push((ai, w));
@@ -570,7 +571,6 @@ pub(crate) fn run(
 mod tests {
     use super::*;
     use crate::group::{Sliced, stretch};
-    use crate::stream::FLOAT64;
     use std::borrow::Cow;
 
     #[test]
@@ -704,8 +704,6 @@ mod tests {
             start: 0,
             sampling_rate: 1.0,
             data: Cow::Borrowed(data),
-            dtype: FLOAT64,
-            calib: 1.0,
         }
     }
 

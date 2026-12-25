@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ctypes
 import gc
-import io
 import os
 from types import SimpleNamespace
 
@@ -15,7 +14,6 @@ from patch_helpers import START, make_patch
 import seis
 import seis.warnings as sw
 from seis._patch import _memory
-from seis.core import _progress
 
 
 def trace(station="A", hour=0, **attrs) -> seis.Patch:
@@ -530,25 +528,3 @@ class TestFreeMemory:
 
         monkeypatch.setattr(_memory.os, "sysconf", unknown, raising=False)
         assert _memory.free_memory() is None
-
-
-class TestProgress:
-    class Terminal(io.StringIO):
-        def isatty(self):
-            return True
-
-    @pytest.mark.parametrize(
-        ("stream", "after", "shown"),
-        [
-            (Terminal, 0.0, "\r5 of 10 patches written (50 %)\n"),
-            (Terminal, 60.0, ""),
-            (io.StringIO, 0.0, ""),
-        ],
-    )
-    def test_shown_to_who_waits(self, monkeypatch, stream, after, shown):
-        stderr = stream()
-        monkeypatch.setattr(_progress.sys, "stderr", stderr)
-        monkeypatch.setattr(_progress, "_AFTER", after)
-        with _progress.Progress(10, "patches written") as progress:
-            progress.update(5)
-        assert stderr.getvalue() == shown

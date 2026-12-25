@@ -1,4 +1,4 @@
-NumPy (the summation order of np.sum), ported in crates/seis-waveform:
+NumPy (the division of complex numbers), ported in crates/seis-waveform:
 
 Copyright (c) 2005-2025, NumPy Developers.
 All rights reserved.

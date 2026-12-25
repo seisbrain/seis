@@ -103,7 +103,6 @@ def cluster(
     waveforms,
     *,
     max_lag: float = 0.3,
-    linkage: str = "single",
     min_cc: float = 0.5,
 ) -> Clusters:
     """
@@ -124,12 +123,9 @@ def cluster(
     max_lag : float, default 0.3
         Longest delay (s) that is looked for between two traces, either way. So much
         at each end of a trace is not compared.
-    linkage : str, default "single"
-        How clusters are joined: by their most similar pair (``"single"``), the least
-        similar one (``"complete"``), or the mean of the pairs (``"average"``) or of
-        the clusters that were joined (``"weighted"``).
     min_cc : float, default 0.5
-        Lowest correlation with which clusters are joined.
+        Clusters are joined where their two most similar traces correlate by at least
+        this.
 
     Returns
     -------
@@ -157,7 +153,7 @@ def cluster(
 
     More in the [guide](../user-guide/xcorr.qmd#cluster-similar-waveforms).
     """
-    params = dict(max_lag=max_lag, linkage=linkage, min_cc=min_cc)
+    params = dict(max_lag=max_lag, min_cc=min_cc)
     _xcorr.check_cluster_params(**params)
     lanes = _lanes.some(waveforms)
     ids, rates, n = lanes.ids, _lanes.equal_rates(lanes.rate), len(lanes)
@@ -380,8 +376,9 @@ def trim_to(
         sampling rate have the same number of samples: the first is the one nearest
         to ``reference - pre``. New coordinates say where each was cut:
         ``reference_time``, ``offset`` (s, from ``reference - pre`` to the first
-        sample), and ``event_id`` and ``pick_id``, or ``cluster``. Records without a
-        pick and windows beyond the data are left out, with a warning.
+        sample), and ``event_id`` and ``pick_id``, or ``cluster``. A record without a
+        pick gives none, with a warning if that is so for all of them. Windows beyond
+        the data are left out, with a warning.
 
     Examples
     --------
@@ -430,14 +427,14 @@ def trim_to(
         labels = rows[["resource_id", "event_id"]]
         labels = labels.set_axis(["pick_id", "event_id"], axis=1)
         times = rows["time"].to_numpy()
-        without = sorted(set(range(len(lanes))).difference(of))
-        _warn.warn_events(
-            MissingWaveformWarning,
-            f"without a {phase} pick in their time span left out",
-            [lanes.ids[k] for k in without],
-            noun="record(s)",
-            count=len(without),
-        )
+        if not of:
+            _warn.warn_events(
+                MissingWaveformWarning,
+                f"without a {phase} pick in their time span left out",
+                lanes.ids,
+                noun="record(s)",
+                count=len(lanes),
+            )
     windows = [
         _window(lanes, k, int(time), pre_ns, post_ns, info)
         for k, time, info in zip(of, times, labels.to_dict("records"), strict=True)

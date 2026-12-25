@@ -668,10 +668,10 @@ def polarity(
     -------
     Catalog, EventTables or pandas.DataFrame
         The picks, of the kind given, with ``"positive"``, ``"negative"`` or
-        ``"undecidable"`` as ``polarity``. A pick table gets the probabilities
-        as ``p_up`` and ``p_down``; in a catalog they are in a comment of the
-        pick. Picks of other phases stay as they are, and so do P picks that
-        cannot be measured, with a `PickSkippedWarning`.
+        ``"undecidable"`` as ``polarity``. A pick table also gets the
+        probabilities, as ``p_up`` and ``p_down``; a catalog has no place for them.
+        Picks of other phases stay as they are, and so do P picks that cannot be
+        measured, with a `PickSkippedWarning`.
 
     Examples
     --------
@@ -716,7 +716,7 @@ def polarity(
         return _pick.polarity(data, rates, trace, p.index[picks], uncertainty, **params)
 
     r = p.lanes.at_picks(kernel, p.trace)
-    res = C.results(rows.picks, p, r, overwrite, method)
+    res = C.results(rows.picks, p, r, overwrite)
     if rows.kind == "frame":
         return C.write_frame(picks, res)
     if rows.kind == "tables":

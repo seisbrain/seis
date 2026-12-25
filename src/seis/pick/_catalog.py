@@ -6,7 +6,6 @@ results written back into the kind of input; the trace of each pick, for
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Sized
 from dataclasses import dataclass
 
@@ -14,7 +13,7 @@ import numpy as np
 import pandas as pd
 
 from seis._seis import pick as _pick
-from seis.core import _lanes, _objects, _warn
+from seis.core import _lanes, _warn
 from seis.core import tables as T
 from seis.core._checks import code_text
 from seis.core.select import NSLC, _hints, check_picks, phase_kind, pick_errors
@@ -27,12 +26,6 @@ METHOD_ID = "smi:local/seis/method/pick/"
 
 #: Those of the picks of `seis.pick.trigger()`.
 _TRIGGERS = {METHOD_ID + m for m in _pick.METHODS if m != "filterpicker"}
-
-#: Start of the pick comment that holds the probabilities.
-COMMENT_PREFIX = "seis.pick.polarity"
-
-#: A comment written by `polarity()` (other comments are kept).
-_GENERATED = re.compile(rf"{re.escape(COMMENT_PREFIX)} \w+: p_up=")
 
 #: The first motions of the binding as QuakeML polarities.
 LABELS = {1: "positive", -1: "negative", 0: "undecidable"}
@@ -259,18 +252,14 @@ class Results:
     polarity: list
     p_up: np.ndarray
     p_down: np.ndarray
-    #: The probability comment ("": remove an earlier one).
-    comment: list
 
 
-def results(
-    picks: pd.DataFrame, p: Plan, r: dict, overwrite: bool, method: str
-) -> Results:
+def results(picks: pd.DataFrame, p: Plan, r: dict, overwrite: bool) -> Results:
     """
-    The polarity label and comment of each pick of ``picks`` from the
-    binding's result ``r`` for the rows of ``p`` (picks not measured are
-    left unchanged with one `PickSkippedWarning` per status). A polarity
-    the pick already has (undecidable is none) is kept unless ``overwrite``.
+    The polarity label of each pick of ``picks`` from the binding's result
+    ``r`` for the rows of ``p`` (picks not measured are left unchanged with
+    one `PickSkippedWarning` per status). A polarity the pick already has
+    (undecidable is none) is kept unless ``overwrite``.
     """
     n = len(picks)
     labels = pick_labels(picks)
@@ -285,7 +274,6 @@ def results(
         )
     existing = _text(picks, "polarity")
     polarity: list = [None] * n
-    comment: list = [None] * n
     p_up, p_down = np.full(n, np.nan), np.full(n, np.nan)
     for row, pol, up, down in zip(
         p.rows[ok],
@@ -294,27 +282,14 @@ def results(
         np.asarray(r["p_down"])[ok],
         strict=True,
     ):
-        written = overwrite or existing[row] in ("", LABELS[0])
-        if written:
+        if overwrite or existing[row] in ("", LABELS[0]):
             polarity[row] = LABELS[int(pol)]
         p_up[row], p_down[row] = up, down
-        if not np.isnan(up):
-            comment[row] = f"{COMMENT_PREFIX} {method}: p_up={up:.6f} p_down={down:.6f}"
-        elif written:  # no probabilities for the new polarity
-            comment[row] = ""
-    return Results(polarity, p_up, p_down, comment)
-
-
-def _with_comment(old, new) -> list:
-    """The comments ``old`` (texts, or objects with a ``text``) without an
-    earlier probability comment, then ``new`` (None: none)."""
-    kept = [c for c in old if not _GENERATED.match(str(getattr(c, "text", c) or ""))]
-    return kept if new is None else [*kept, new]
+    return Results(polarity, p_up, p_down)
 
 
 def write_frame(picks: pd.DataFrame, res: Results) -> pd.DataFrame:
-    """A copy of the pick table with ``polarity``, ``p_up`` and ``p_down``, and
-    the probabilities in its ``comments`` where it has those of event tables."""
+    """A copy of the pick table with ``polarity``, ``p_up`` and ``p_down``."""
     out = picks.copy()
     if "polarity" not in out:
         out["polarity"] = pd.array([""] * len(out), dtype="str")
@@ -328,53 +303,24 @@ def write_frame(picks: pd.DataFrame, res: Results) -> pd.DataFrame:
             col = col.astype(object)
         col.iloc[rows] = [res.polarity[i] for i in rows]
         out["polarity"] = col
-    if "comments" in out and len(out):  # (a column of no lists has another type)
-        out["comments"] = [
-            tuple(_with_comment(old, text or None))
-            if text is not None and isinstance(old, tuple | list)
-            else old
-            for old, text in zip(out["comments"], res.comment, strict=True)
-        ]
     out["p_up"] = res.p_up
     out["p_down"] = res.p_down
     return out
 
 
 def write_tables(tables: T.EventTables, res: Results) -> T.EventTables:
-    """Event tables with the picks' new polarities and comments."""
+    """Event tables with the picks' new polarities."""
     picks = write_frame(tables.picks, res).drop(columns=["p_up", "p_down"])
     return tables.replace(picks=picks)
 
 
 def write_objects(source, rows: Rows, res: Results):
-    """The ObsPy or pydantic input with the picks' new polarities and
-    comments (`seis.core.tables.update_children()`)."""
-    kit = _objects.kit(rows.kind, source)
-
-    def change(rid: str, polarity: str | None, text: str | None):
-        """The new attributes of a pick (None: unchanged; a ``text`` of "":
-        without its probability comment)."""
-
-        def attributes(pick) -> dict:
-            new: dict = {} if polarity is None else {"polarity": polarity}
-            if text is not None:
-                comment = None
-                if text:
-                    comment = kit.new(
-                        "Comment",
-                        resource_id=kit.rid(f"{rid}/comment/polarity"),
-                        text=text,
-                    )
-                new["comments"] = _with_comment(pick.comments, comment)
-            return new
-
-        return attributes
-
+    """The ObsPy or pydantic input with the picks' new polarities
+    (`seis.core.tables.update_children()`)."""
     changes: dict[str, dict] = {}
     ids = rows.picks[["event_id", "resource_id"]].itertuples(index=False, name=None)
-    for (event, rid), polarity, text in zip(
-        ids, res.polarity, res.comment, strict=True
-    ):
-        if polarity is not None or text is not None:
-            changes.setdefault(event, {})[rid] = change(rid, polarity, text)
+    for (event, rid), polarity in zip(ids, res.polarity, strict=True):
+        if polarity is not None:
+            new = {"polarity": polarity}
+            changes.setdefault(event, {})[rid] = lambda _pick, new=new: new
     return T.update_children(source, "picks", changes)

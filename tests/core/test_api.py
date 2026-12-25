@@ -484,6 +484,7 @@ def test_several_results_have_names():
         kind = vars(inspect.getmodule(function)).get(result)
         if hasattr(kind, "_fields"):
             named.add(path)
+            assert "catalog" not in kind._fields[1:], f"{path}: the catalog comes first"
             text = inspect.getdoc(function)
             entries = re.search(r"\nReturns\n-+\n(.*?)(\n\n\S|\Z)", text, re.S)
             assert kind._fields == tuple(re.findall(r"^(\w+) : ", entries[1], re.M))

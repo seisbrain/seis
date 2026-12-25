@@ -29,6 +29,7 @@ from seis.core import _objects, _obspy, select
 from seis.core import _schema as schema
 from seis.core import tables as T
 from seis.core._keys import id_string
+from seis.locate._failed import Location
 from seis.warnings import AdjustedWarning, DataSkippedWarning, EventSkippedWarning
 
 T0 = UTCDateTime("2024-05-01T12:00:00.123456789")
@@ -969,9 +970,11 @@ class TestMappingInput:
         # see it), not a frame
         assert T.EventTables.picks.name == "picks"
 
-    def test_bad_input(self):
+    def test_bad_input(self, full_tables):
         with pytest.raises(TypeError, match=r"^catalog: must be a path, .* got int$"):
             T.to_tables(42)
+        with pytest.raises(TypeError, match=r"got Location: give its \.catalog$"):
+            T.to_tables(Location(full_tables))
 
     def test_a_table_is_a_catalog(self, full_tables):
         """One of picks if it has a column ``station``, else one of events."""

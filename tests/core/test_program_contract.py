@@ -70,8 +70,7 @@ class Program(NamedTuple):
         return getattr(importlib.import_module(self.package), self.verb)
 
     def result(self, data_input, data, **kw):
-        found = self.call(self.function(), data_input, data, **kw)
-        return getattr(found, "catalog", found)
+        return self.call(self.function(), data_input, data, **kw).catalog
 
     def run(self, data_input, **kw):
         with warnings.catch_warnings():

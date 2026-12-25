@@ -1062,9 +1062,12 @@ def object_kind(obj) -> str:
         return "obspy"
     if is_path(obj) or isinstance(obj, EventTables | pd.DataFrame | Mapping):
         return "tables"
+    given = type(obj).__name__
+    if hasattr(obj, "catalog"):  # (the result of a program)
+        given += ": give its .catalog"
     raise TypeError(
         "catalog: must be a path, an ObsPy Catalog or Event, EventTables, a DataFrame "
-        f"or a mapping of them, got {type(obj).__name__}"
+        f"or a mapping of them, got {given}"
     )
 
 

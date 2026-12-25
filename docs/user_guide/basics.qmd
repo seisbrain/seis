@@ -5,12 +5,12 @@ title: "Key concepts"
 ::: {.callout-tip title="In short"}
 - **Units:** SI base units everywhere (m, s, m/s), angles in degrees; [Names and units](#names-and-units).
 - **Results:** no function changes its input, and an ObsPy catalog that seis returns is yours to change; [Results](#results).
-- **One function for a task,** which takes a catalog, of ObsPy or event tables, and gives the same kind back (as the `.catalog` of a location), or what it measured: a table, a number or a dict; [Events and picks](#events-and-picks).
+- **One function for a task,** which takes a catalog, of ObsPy or event tables, and gives a new one of the same kind, the `.catalog` of its result, or what it measured: a table, a number or a dict; [Events and picks](#events-and-picks).
 - **Imports:** one short alias per module, the same in every example; [Import aliases](#import-aliases).
 - **Files:** `seis.io` reads and writes data files; waveforms with `seis.spool`, inventories with `seis.read_inventory`; [Files and formats](io.qmd). To save a catalog, picks or waveforms: [three lines](io.qmd#save).
 :::
 
-What every program takes and returns, in which units. The location, relocation and focal-mechanism programs take events, then stations; the events with their new origins are the `.catalog` of what `associate`, `locate` and `relocate` return:
+What every program takes and returns, in which units. The location, relocation and focal-mechanism programs take events, then stations. What gives a catalog gives a named tuple: its `.catalog`, and beside it what else was found, such as the `.iterations` of HypoDD:
 
 | Step | Call |
 |---|---|
@@ -118,7 +118,7 @@ Every program uses the same names:
 |---|---|---|
 | Functions | one for a task: `<verb>` for catalogs and event tables | `hypo.locate` |
 | Inputs | events, then `stations`; the rest as in the table at the top | `hypo.locate(cat, inv, model)` |
-| Results | a catalog of the kind given, or a table, a number or a dict; the input is never changed; convert with `core.to_catalog`, `core.to_tables` | `core.to_catalog(hypo.locate(tables, ...).catalog)` |
+| Results | a named tuple with a `catalog` of the kind given, or a table, a number or a dict; the input is never changed; convert with `core.to_catalog`, `core.to_tables` | `core.to_catalog(hypo.locate(tables, ...).catalog)` |
 | Errors of picks (s) | `pick_uncertainty`: in NonLinLoc for the picks without an uncertainty of their own; in `pick.polarity(method="pugh")` for all, unless it is `"own"`. Hypoinverse's `reading_error` holds for all picks, whose own uncertainties are only their weights | `nll.locate(..., pick_uncertainty=0.1)` |
 | Status | `STATUS` maps the codes of the `status` column | `seis.dvv.STATUS` |
 | Warnings | one class per kind, the same for every program | `seis.warnings.EventSkippedWarning` |
@@ -135,7 +135,7 @@ Every quantity is in SI base units (m, s, m/s, kg/m³, N·m, J, Pa, Hz), and nam
 
 ## Results
 
-The events that a program gives back, such as the `.catalog` of a location, are of the kind it was given, whatever its options; what is measured (picks of waveforms, dv/v, statistics of a catalog) comes as a table, or as a number or a dict. No program changes its input: catalogs, event tables, DataFrames, arrays, velocity models and inventories stay as they were.
+The `.catalog` of a result is of the kind that was given, whatever the options, and goes into the next program; what is measured (picks of waveforms, dv/v, statistics of a catalog) comes as a table, or as a number or a dict. No program changes its input: catalogs, event tables, DataFrames, arrays, velocity models and inventories stay as they were.
 
 What is guaranteed, and what is not:
 

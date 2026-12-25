@@ -94,10 +94,8 @@ def layers_or_velocities(
 ) -> LayeredModel | tuple[float, float]:
     """The layers that a user gave to a ``program``, or the P and S velocity (m/s)
     given in place of them, checked as those of a layer."""
-    if (
-        len({velocity_model is None, velocity_p is not None, velocity_s is not None})
-        > 1
-    ):
+    both = velocity_p is not None, velocity_s is not None
+    if both != (velocity_model is None,) * 2:
         raise ValueError("give either a velocity_model or velocity_p and velocity_s")
     if velocity_model is not None:
         return model_for(program, velocity_model)

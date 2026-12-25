@@ -93,10 +93,9 @@ def eikonal_table(
 ) -> TravelTimeTable:
     """
     The travel-time table of a layered ``model``, by seis's 2D eikonal solver,
-    on nodes ``grid_spacing`` m apart, for a station at depth
-    ``top`` (m below sea level). It serves every epicentral distance up to
-    ``distance_max`` and every depth down to ``depth_max`` below ``top``, both
-    included: it ends at the first node past each. The layers are constant: each
+    on nodes ``grid_spacing`` m apart, for a station at depth ``top`` (m below sea
+    level). It serves every epicentral distance up to ``distance_max`` and
+    every depth down to ``depth_max`` below ``top``, both included: it ends at the first node past each. The layers are constant: each
     cell of the solver takes the velocity at its centre. (PyOcto reads the rows
     of a model as points with velocities linear between them, as
     `seis.associate.octo.compat` does.)
@@ -258,10 +257,9 @@ def station_tables(
     grid_spacing: float,
 ) -> StationTables:
     """
-    The travel times of a layered ``model`` for a search
-    above stations: a table for each of the stations ``keys`` at ``depth`` (m below
-    sea level), on nodes ``grid_spacing`` m apart, over ``depth_range`` (m
-    below sea level) and up to ``reach`` m away. Above the model's top its first layer
+    The travel times of a layered ``model`` for a search above stations: a
+    table for each of the stations ``keys`` at ``depth`` (m below sea level),
+    on nodes ``grid_spacing`` m apart, over ``depth_range`` (m below sea level) and up to ``reach`` m away. Above the model's top its first layer
     counts.
     """
     depth_min, depth_max = depth_range

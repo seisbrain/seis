@@ -29,7 +29,7 @@ fuzz_target!(|data: &[u8]| {
     let starts = b.floats(n, -1.0, 1.0);
     let params = Params {
         max_lag: b.f64(0.0, 0.5),
-        min_cc: b.f64(-1.0, 1.0),
+        min_cc: b.f64(0.0, 1.0),
     };
     let Ok(c) = cluster(&traces, &rates, &starts, &params) else {
         return;

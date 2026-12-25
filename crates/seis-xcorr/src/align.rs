@@ -54,7 +54,8 @@ pub struct Params {
     /// Largest lag searched either way for each pair (s), in whole samples
     /// from the traces' relative position.
     pub max_lag: f64,
-    /// Clusters merge, and align, only at a distance up to `1 - min_cc`.
+    /// Clusters merge, and align, only at a distance up to `1 - min_cc`
+    /// (from 0 to 1).
     pub min_cc: f64,
 }
 
@@ -76,9 +77,9 @@ impl Params {
                 self.max_lag
             )));
         }
-        if !(self.min_cc > -1.0 && self.min_cc <= 1.0) {
+        if !(0.0..=1.0).contains(&self.min_cc) {
             return Err(XcorrError::invalid(format!(
-                "min_cc: must be above -1 and at most 1, got {}",
+                "min_cc: must be from 0 to 1, got {}",
                 self.min_cc
             )));
         }
@@ -841,7 +842,7 @@ mod tests {
                 ..params()
             },
             Params {
-                min_cc: -1.0,
+                min_cc: -0.1,
                 ..params()
             },
             Params {
@@ -928,7 +929,7 @@ mod tests {
             data in prop::collection::vec(prop::collection::vec(-1e3..1e3f64, 0..60), 0..6),
             starts in prop::collection::vec(-1.0..1.0f64, 6),
             max_lag in 0.0..0.3f64,
-            min_cc in -0.99..1.0f64,
+            min_cc in 0.0..1.0f64,
         ) {
             let n = data.len();
             let p = Params { max_lag, min_cc };

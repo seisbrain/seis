@@ -125,7 +125,7 @@ def cluster(
         at each end of a trace is not compared.
     min_cc : float, default 0.5
         Clusters are joined where their two most similar traces correlate by at least
-        this.
+        this, from 0 to 1.
 
     Returns
     -------

@@ -103,7 +103,7 @@ def calls(draw):
     starts = np.array([draw(st.floats(-0.5, 0.5)) for _ in range(n_tr)])
     kw = {
         "max_lag": draw(st.one_of(st.floats(0.0, 0.3), st.just(-1.0))),
-        "min_cc": draw(st.floats(-0.99, 1.0)),
+        "min_cc": draw(st.floats(0.0, 1.0)),
     }
     return traces, rates, starts, kw
 

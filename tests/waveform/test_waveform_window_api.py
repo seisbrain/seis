@@ -669,8 +669,8 @@ def test_cluster_errors_name_the_traces():
     with pytest.raises(ValueError, match=r"max_lag: without 0\.5 s"):
         wf.cluster(short, max_lag=0.5)
     assert len(wf.cluster(st[:1], max_lag=5.0).traces) == 1  # (no pair)
-    with pytest.raises(ValueError, match="min_cc"):
-        wf.cluster(st, min_cc=-1.0)
+    with pytest.raises(ValueError, match=r"min_cc: must be from 0 to 1, got -0\.1"):
+        wf.cluster(st, min_cc=-0.1)
     with pytest.raises(TypeError):
         wf.cluster(st, cc_req=0.5)
 

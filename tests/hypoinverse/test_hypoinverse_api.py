@@ -794,7 +794,8 @@ def test_crust_models(dataset, tmp_path):
     with pytest.raises(TypeError, match=r"velocity_model: .*, got CrustModel"):
         locate(cat, dataset.inventory, p, vp_vs_ratio=1.7)
     # S velocities are only needed for S picks.
-    slow = dataset.model.replace(vs=0.5)  # < 1 m/s
+    falling = dataset.model.to_frame()["vs"].to_numpy()[::-1]
+    slow = dataset.model.replace(vs=falling)  # (Hypoinverse takes no slower layers)
     p_only = cat.copy()
     p_only[0].picks = [p for p in cat[0].picks if p.phase_hint == "P"]
     origin = locate(p_only, dataset.inventory, slow).catalog[0].preferred_origin()

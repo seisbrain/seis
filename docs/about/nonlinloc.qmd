@@ -152,7 +152,7 @@ NonLinLoc is copyright Anthony Lomax (ALomax Scientific) and contributors and di
 ## Limits
 
 - **Under flat ground** a place in the air fits as well as its mirror image below: of 36 events 300 to 1000 m under a plateau 18 came to lie at the height of the stations or above it, up to 1.7 km off, and 10 with a `search_spacing` of 250 m, up to 0.9 km off.
-- **Two places can fit:** an earthquake at La Habra, California, with 8 picks got a depth of 1.7 ± 7.1 km, but 73 % of its samples lie about 2 km deep and the others 7 km farther north and 17 km deep.
+- **Two places can fit:** an earthquake of the [La Habra study](../case-studies/la-habra-pipeline.qmd) with 8 picks, at 05:14:21, got a depth of 0.9 ± 5.2 km. There lie 91 % of its samples, but the others some 15 km farther south and 18 km deep.
 - **The search alone moves a place,** with another `margin` by 10 to 50 m across for ordinary events (medians of three data sets), much less than their uncertainty; a `max_num_nodes` of 100000 makes that a third less and takes four to five times as long.
 
 Not included: NonLinLoc's other programs (Grid2GMT, Vel2Grid3D (3D models come as model grids instead), PhsAssoc, SSST, NLDiffLoc, format converters and grid utilities); `LOCSEARCH MET` and `GRID` and the `LOCMETH` methods other than `EDT`, `EDT_OT_WT`, `EDT_OT_WT_ML` and `GAU_ANALYTIC`; priors, station weighting, elevation corrections, topography, magnitudes; the `GLOBAL` projection; observation formats other than `NLLOC_OBS`; velocity formats other than `LAYER` and model grids. Full list: [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-nonlinloc/PORTING.md#scope).

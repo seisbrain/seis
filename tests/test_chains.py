@@ -238,7 +238,7 @@ def test_records_to_magnitudes():
     parameters = source.source_parameters(fits)
     np.testing.assert_allclose(parameters["mw"], ex.truth["mw"], atol=0.02)
     np.testing.assert_allclose(parameters["fc"], ex.truth["fc"], rtol=0.02)
-    out = source.spectral_magnitudes(ex.catalog, fits)
+    out = source.spectral_magnitudes(ex.catalog, fits).catalog
     given = out.magnitudes.pivot(
         index="event_id", columns="magnitude_type", values="magnitude"
     ).loc[parameters["event_id"]]

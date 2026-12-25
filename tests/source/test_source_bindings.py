@@ -278,7 +278,7 @@ d = dataset()
 spec = source.spectra(d.catalog, d.waveforms)
 fits = source.fit_spectra(d.catalog, d.inventory, d.model, spec)
 wa = source.wood_anderson(d.waveforms)
-cat = source.local_magnitudes(d.catalog, d.inventory, wa)
+cat = source.local_magnitudes(d.catalog, d.inventory, wa).catalog
 sys.stdout.buffer.write(pickle.dumps((
     spec.data, fits.drop(columns=[]).to_numpy(dtype=object),
     [m.mag for ev in cat for m in ev.magnitudes],

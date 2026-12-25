@@ -928,7 +928,7 @@ def _check_magnitudes(data: _Data) -> str:
 
     src = data.source
     wa = source.wood_anderson(src.waveforms)
-    cat = source.local_magnitudes(src.catalog, src.inventory, wa)
+    cat = source.local_magnitudes(src.catalog, src.inventory, wa).catalog
     found = cat.magnitudes.query("magnitude_type == 'ML'").set_index("event_id")[
         "magnitude"
     ]

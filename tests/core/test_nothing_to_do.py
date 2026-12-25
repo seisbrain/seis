@@ -227,8 +227,10 @@ PROGRAMS = {
     "source.peak_ground_motion": lambda g: source.peak_ground_motion(g.of_shots),
     "source.horizontal_peaks": lambda g: source.horizontal_peaks(g.of_shots),
     "source.wood_anderson": lambda g: source.wood_anderson(g.of_shots),
-    "source.local_magnitudes": lambda g: source.local_magnitudes(
-        g.shot_catalog, g.shots.inventory, g.displacement
+    "source.local_magnitudes": lambda g: (
+        source.local_magnitudes(
+            g.shot_catalog, g.shots.inventory, g.displacement
+        ).catalog
     ),
     "waveform.trim_to": lambda g: wf.trim_to(
         g.of_shots, g.shots.catalog.picks, pre=1.0, post=2.0

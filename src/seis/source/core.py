@@ -10,7 +10,7 @@ import math
 from collections.abc import Iterable, Mapping
 from itertools import product
 from types import MappingProxyType
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 import numpy as np
 import pandas as pd
@@ -1112,8 +1112,17 @@ def _averages(fits: pd.DataFrame, k: float | None):
     return good, out, weights
 
 
+class Magnitudes(NamedTuple):
+    """What `local_magnitudes()` and `spectral_magnitudes()` find."""
+
+    #: The catalog with the new magnitudes.
+    catalog: Any
+
+
 @cite("satriano2024sourcespec", *_CITE_MOMENT, *_CITE_ENERGY_MAGNITUDE)
-def spectral_magnitudes(catalog, fits: pd.DataFrame, *, n_iqr: float = 1.5):
+def spectral_magnitudes(
+    catalog, fits: pd.DataFrame, *, n_iqr: float = 1.5
+) -> Magnitudes:
     """
     Add the moment and energy magnitudes of `source_parameters()`, with their
     station magnitudes, to the events.
@@ -1129,7 +1138,7 @@ def spectral_magnitudes(catalog, fits: pd.DataFrame, *, n_iqr: float = 1.5):
 
     Returns
     -------
-    Catalog or EventTables
+    catalog : Catalog or EventTables
         The catalog, of the kind given. Each event has an ``Mw``, its new
         preferred magnitude, with a comment that has fc, the stress drop, the
         energy, t* and the radius; and an ``Me`` where its energy is known. Each
@@ -1142,7 +1151,7 @@ def spectral_magnitudes(catalog, fits: pd.DataFrame, *, n_iqr: float = 1.5):
     >>> data = examples.make_source(n_events=1, n_stations=6, mw=3.0)
     >>> spec = source.spectra(data.catalog, data.waveforms)
     >>> fits = source.fit_spectra(data.catalog, data.inventory, data.model, spec)
-    >>> cat = source.spectral_magnitudes(data.catalog, fits)
+    >>> cat = source.spectral_magnitudes(data.catalog, fits).catalog
     >>> list(cat.magnitudes["magnitude_type"])
     ['Mw', 'Me']
 
@@ -1202,14 +1211,11 @@ def spectral_magnitudes(catalog, fits: pd.DataFrame, *, n_iqr: float = 1.5):
         contributions["Me"],
     )
     magnitudes = pd.concat([mw, me], ignore_index=True)
-    return T.output_results(
-        catalog,
-        tables,
-        {
-            "magnitudes": magnitudes,
-            "events": C.station_magnitude_events(pd.concat(station_rows)),
-        },
-    )
+    results = {
+        "magnitudes": magnitudes,
+        "events": C.station_magnitude_events(pd.concat(station_rows)),
+    }
+    return Magnitudes(T.output_results(catalog, tables, results))
 
 
 # ----------------------------------------------------------- ground motion
@@ -1391,7 +1397,7 @@ def local_magnitudes(
     window_length: float = 15.0,
     min_snr: float = 2.0,
     n_iqr: float = 1.5,
-):
+) -> Magnitudes:
     """
     Local magnitudes (ML) from the peak Wood-Anderson amplitudes of the
     horizontal channels after the S pick.
@@ -1422,7 +1428,7 @@ def local_magnitudes(
 
     Returns
     -------
-    Catalog or EventTables
+    catalog : Catalog or EventTables
         The catalog, of the kind given. Each event has an ``ML``, its new
         preferred magnitude: the mean of its stations, with their standard
         deviation as its uncertainty (none from one station). Each channel has an
@@ -1435,7 +1441,7 @@ def local_magnitudes(
     >>> from seis import examples, source
     >>> data = examples.make_source(n_events=1, n_stations=4)
     >>> wa = source.wood_anderson(data.waveforms)
-    >>> cat = source.local_magnitudes(data.catalog, data.inventory, wa)
+    >>> cat = source.local_magnitudes(data.catalog, data.inventory, wa).catalog
     >>> cat.magnitudes["magnitude_type"].iloc[0]
     'ML'
 
@@ -1559,15 +1565,12 @@ def local_magnitudes(
     )
     good = good.assign(amplitude_id=amplitudes["resource_id"].to_numpy(dtype=object))
     magnitudes, station_rows = _event_local_magnitudes(refs, good, k)
-    return T.output_results(
-        catalog,
-        tables,
-        {
-            "amplitudes": amplitudes,
-            "magnitudes": magnitudes,
-            "events": C.station_magnitude_events(station_rows),
-        },
-    )
+    results = {
+        "amplitudes": amplitudes,
+        "magnitudes": magnitudes,
+        "events": C.station_magnitude_events(station_rows),
+    }
+    return Magnitudes(T.output_results(catalog, tables, results))
 
 
 def _event_local_magnitudes(refs, good: pd.DataFrame, k: float | None):

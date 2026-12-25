@@ -106,7 +106,7 @@ def _local_magnitudes(d, t, stations=None):
     records = source.wood_anderson(d.waveforms)
     out = source.local_magnitudes(
         t, d.inventory if stations is None else stations, records
-    )
+    ).catalog
     return out.amplitudes[["pick_id", "generic_amplitude"]]
 
 

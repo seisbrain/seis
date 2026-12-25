@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `seis.test.reference.growclust.relocate()` reads the day 32 or 0 that the original GrowClust writes where an origin moves past midnight into another month. It stopped with a `ValueError`.
+
 ## 0.0.1 (December 2026)
 
 The first release: the programs on the [home page](https://seisbrain.github.io/seis/), compared with the originals ([About seis](https://seisbrain.github.io/seis/about/seis.html)), and [35 case studies](https://seisbrain.github.io/seis/case-studies/) that put them to use.

@@ -373,14 +373,6 @@ class Store:
         _raise(problems)
         if not isinstance(engine, str) or not engine:
             raise ValueError("engine: must be a non-empty str")
-        if velocity_model is not None and (
-            not isinstance(velocity_model, LayeredModel)
-            or velocity_model._numbers != [*MATERIAL]
-        ):
-            raise ValueError(
-                "velocity_model: must be a seis.LayeredModel with all numbers: "
-                f"{', '.join(MATERIAL)}"
-            )
         index = _index([_index_row(b, "") for b in blocks])
         params = _parameters_json(parameters)
         manifest = {
@@ -393,6 +385,13 @@ class Store:
         self._set(blocks, index, manifest, velocity_model)
 
     def _set(self, handles, index, manifest, model) -> None:
+        if model is not None and (
+            not isinstance(model, LayeredModel) or model._numbers != [*MATERIAL]
+        ):
+            raise ValueError(
+                "velocity_model: must be a seis.LayeredModel with all numbers: "
+                f"{', '.join(MATERIAL)}"
+            )
         _check_leads(index)
         object.__setattr__(self, "_handles", tuple(handles))
         object.__setattr__(self, "_index", index)
@@ -576,8 +575,9 @@ def concat(stores: Iterable[Store]) -> Store:
     Raises
     ------
     ValueError
-        If there are no stores, their models or leads differ, or stores
-        of one engine have different ``engine_version``.
+        If there are no stores, their models or leads differ, stores of one
+        engine have different ``engine_version``, or only some are of a whole
+        space, which has no free surface.
 
     Examples
     --------
@@ -607,6 +607,10 @@ def concat(stores: Iterable[Store]) -> Store:
     ]
     if not all(model.equals(models[0]) for model in models):
         raise ValueError("the stores have different models")
+    if len({s._manifest["engine"] == "wholespace" for s in stores}) > 1:
+        raise ValueError(
+            "a whole space has no free surface: its stores can't be joined to others"
+        )
     versions: dict[str, str] = {}
     for s in stores:
         engine, version = s._manifest["engine"], s._manifest["engine_version"]

@@ -82,11 +82,10 @@ def carried_arrivals(
 
 def read_arrivals(catalog) -> bool:
     """Whether to read the picks of ``catalog`` (`seis.core.tables.to_tables()`
-    ``read_picks``) for `carried_arrivals()`: tables always (they are at
-    hand), objects only when an origin has arrivals to carry."""
-    if T.object_kind(catalog) == "tables":
-        return True
-    return any(o.arrivals for e in T.events_of(catalog) for o in e.origins)
+    ``read_picks``, which tables have all the same) for `carried_arrivals()`: only
+    when an origin has arrivals to carry."""
+    events = [] if T.object_kind(catalog) == "tables" else T.events_of(catalog)
+    return any(o.arrivals for e in events for o in e.origins)
 
 
 __all__ = ["carried_arrivals", "read_arrivals"]

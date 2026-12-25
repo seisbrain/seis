@@ -2,21 +2,24 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pandas as pd
 
 from seis._patch import Spool
-from seis.core.tables import EventTables
+from seis.core._keys import is_path
+from seis.core.stations import channel_table
+from seis.core.tables import EventTables, to_tables
 from seis.core.velocity import check_velocity_model, require_1d
 from seis.exceptions import FormatError
 from seis.io import _obspy, _registry
 from seis.io._grid import _header_path
 from seis.io._models import model_roots
-from seis.io._source import Source, is_path, open_source, suffix
+from seis.io._source import Source, open_source, suffix
 
-#: Kinds that content no seis format recognizes is tried with ObsPy for.
-_OBSPY_KINDS = ("events", "stations")
+#: The kinds that ObsPy reads too, and what makes the shared type of what a file has.
+_SHARED: dict[str, Callable] = {"events": to_tables, "stations": channel_table}
 
 
 def _source(source, text) -> Source:
@@ -35,9 +38,12 @@ def _source(source, text) -> Source:
     return open_source(source, text=text)
 
 
-def _read(kind: str, source, file_format, text=None, **options):
-    """What ``source`` holds of ``kind``. An option that is not None is an error
-    for a format that doesn't take it."""
+def _read(
+    kind: str, source, file_format=None, text=None, *, whole: bool = False, **options
+):
+    """What ``source`` holds of ``kind`` in its shared type, or ``whole``: of stations
+    an inventory with its responses, or a table with all its columns. An option that
+    is not None is an error for a format that doesn't take it."""
     named = file_format is not None
     fmt = _registry.resolve(file_format, kind, "read") if named else None
     src = _source(source, text)
@@ -45,22 +51,29 @@ def _read(kind: str, source, file_format, text=None, **options):
         try:
             fmt = _registry.detect(src, kind)
         except FormatError as e:
-            if kind not in _OBSPY_KINDS:
+            if kind not in _SHARED:
                 raise
             _obspy.require(str(e), FormatError)
             try:
-                return _obspy.detected(src, kind)
-            except (TypeError, ValueError) as obspy_error:
+                found = _obspy.read(src, kind)
+            except ValueError as obspy_error:
                 raise FormatError(
                     f"{e}; ObsPy did not read it either ({obspy_error})"
                 ) from obspy_error
-    given = {k: v for k, v in options.items() if v is not None}
-    if unknown := given.keys() - set(fmt.read_options):
-        raise TypeError(
-            f"{src.name} is read as {fmt.name}, which takes no "
-            f"{', '.join(sorted(unknown))}"
-        )
-    return fmt.read(src, kind, **given)
+    if fmt is not None:
+        given = {k: v for k, v in options.items() if v is not None}
+        if unknown := given.keys() - set(fmt.read_options):
+            raise TypeError(
+                f"{src.name} is read as {fmt.name}, which takes no "
+                f"{', '.join(sorted(unknown))}"
+            )
+        found = fmt.read(src, kind, **given)
+    if whole or kind not in _SHARED:
+        return found
+    try:
+        return _SHARED[kind](found)
+    except ValueError as e:
+        raise ValueError(f"{src.name}: {e}") from e
 
 
 def _write(kind: str, data, path, file_format) -> None:
@@ -68,10 +81,9 @@ def _write(kind: str, data, path, file_format) -> None:
         extension = suffix(str(Path(path))) if is_path(path) else ""
         named = _registry.by_extension(extension, kind, "write") if extension else []
         if len(named) != 1:
-            names = [f.name for f in _registry.all_formats() if kind in f.writes]
             raise FormatError(
                 f"cannot tell the format to write {kind} in from {path!r}; give "
-                f"file_format, one of {names}"
+                f"file_format, one of {_registry.choices(kind, 'write')}"
             )
         fmt = named[0]
     else:
@@ -129,14 +141,15 @@ def read_events(path=None, file_format=None, *, text=None) -> EventTables:
 
     Events without an origin are kept. For an ObsPy or pydantic catalog,
     convert the tables with `seis.core.to_catalog()` or
-    `seis.core.to_pydantic()`.
+    `seis.core.to_pydantic()`. A CSV or Parquet file is one table, of picks if it
+    has a column ``station``, else of events (`seis.core.to_tables()`).
 
     Parameters
     ----------
     path : str, os.PathLike, bytes or file object, optional
         A path, ``bytes`` or a file object (compressed or not).
     file_format : str, optional
-        ``quakeml``, another of `formats()` or one of ObsPy's event formats
+        ``quakeml``, ``csv``, another of `formats()` or one of ObsPy's event formats
         (``"NORDIC"``). By default the extension says it, else the content.
     text : str, optional
         Literal text to read instead of ``path``.
@@ -380,13 +393,13 @@ def write_stations(stations, path, file_format=None) -> None:
 
     StationXML of a table has its networks, stations and channels with their
     coordinates and epochs, and what its columns ``azimuth`` and ``dip``
-    (degrees), ``sampling_rate`` (Hz) and ``site`` hold; of an inventory
-    everything it has.
+    (degrees), ``sampling_rate`` (Hz) and ``site`` hold; of an inventory, or a
+    file of one, everything it has.
 
     Parameters
     ----------
-    stations : Inventory or DataFrame
-        An ObsPy or seis Inventory, or a station or channel table.
+    stations : path, Inventory or pandas.DataFrame
+        A file, an ObsPy or seis Inventory, or a station or channel table.
     path : str, os.PathLike or file object
         A path, written atomically (compressed by a ``.gz``, ``.bz2``,
         ``.xz`` or ``.zst`` suffix for text formats), or a binary file object.
@@ -403,6 +416,8 @@ def write_stations(stations, path, file_format=None) -> None:
     ValueError
         If the format cannot hold a value (StationXML a latitude of 91).
     """
+    if is_path(stations):
+        stations = _read("stations", stations, whole=True)
     _write("stations", stations, path, file_format)
 
 
@@ -412,8 +427,8 @@ def write_events(catalog, path, file_format=None) -> None:
 
     Parameters
     ----------
-    catalog : EventTables or Catalog
-        Event tables, an ObsPy or a pydantic catalog.
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
+        Anything `seis.core.to_tables()` reads.
     path : str, os.PathLike or file object
         A path, written atomically (compressed by a ``.gz``, ``.bz2``,
         ``.xz`` or ``.zst`` suffix), or a binary file object.

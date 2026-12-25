@@ -330,6 +330,10 @@ def test_the_pieces_of_a_cable_are_estimated_before_they_are_made(gauge):
             "max_memory: must be at least",
         ),
         ({"sources": sf2.source(0.0, 0.0, **SHOT, frequency=5.0)}, "at most the mesh"),
+        (
+            {"receivers": RECEIVERS.assign(sta="A")},
+            r"^receivers: there is no column station; is it `sta`\?$",
+        ),
     ],
 )
 def test_bad_runs(change, message):

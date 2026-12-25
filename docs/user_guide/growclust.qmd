@@ -37,8 +37,8 @@ A pair of events that has catalog times alone is ranked by how many good ones it
 import seis.io as sio
 
 relocated = grow.relocate(
-    sio.read_events("events.xml"),  # QuakeML, NORDIC, ...
-    sio.read_stations("stations.xml"),  # StationXML, or CSV
+    "events.xml",  # QuakeML, NORDIC, ...
+    "stations.xml",  # StationXML, or CSV
     sio.read_velocity_model("model.csv"),  # depth, vp, vs of each layer
     differential_times=sio.read_differential_times("dt.csv"),  # the columns below
 )  # fill_cc=1.0 if they have no cc

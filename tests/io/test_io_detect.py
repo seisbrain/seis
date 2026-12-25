@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 from pathlib import Path
 
+import numpy as np
 import obspy
 import pandas as pd
 import pytest
@@ -26,6 +27,7 @@ from seis.exceptions import FormatError
 from seis.io import _netcdf, _obspy, _registry
 from seis.io._format import KINDS
 from seis.io._grid import _header_path
+from seis.warnings import DataSkippedWarning
 
 VENDOR = Path(__file__).parents[2] / "vendor"
 #: Program files of vendor/: (format, file, kind).
@@ -125,35 +127,84 @@ def test_undetected_content(tmp_path):
         sio.read_stations(text="neither,stations\n1,2\n")
 
 
-def test_a_csv_file_of_events_is_a_table(tmp_path):
-    """The error says what goes into the programs instead, and it does."""
-    path = tmp_path / "regional.csv"
-    path.write_text(
-        "event_id,time,latitude,longitude,depth,magnitude\n"
-        "01,2020-01-01T00:00:05,35.0,-117.0,8000,2.5\n"
-        "02,2020-01-01T00:01:05,35.0,-117.0,9000,\n"
-    )
-    with pytest.raises(FormatError, match=r'pandas\.read_csv\(path, dtype=\{"event_id'):
-        sio.read_events(path)
-    # or all of it as text, as a table of codes is read
-    for options in {"dtype": {"event_id": str}}, {"dtype": str, "na_filter": False}:
-        tables = to_tables({"events": pd.read_csv(path, **options)})
-        assert tables.events["event_id"].tolist() == ["01", "02"]
-        assert tables.origins["depth"].tolist() == [8000.0, 9000.0]
-        assert tables.magnitudes["magnitude"].tolist() == [2.5]
+#: Three events, the last without an origin, and a pick, whose codes pandas takes
+#: for numbers and a missing value.
+EVENTS = pd.DataFrame(
+    {
+        "event_id": ["01", "02", "03"],
+        "time": pd.to_datetime(["2020-01-01T00:00:05", "2020-01-01T00:01:05", None]),
+        "latitude": [35.0, 35.5, np.nan],
+        "longitude": [-117.0, -117.5, np.nan],
+        "depth": [8000.0, 9000.0, np.nan],
+        "magnitude": [2.5, np.nan, 1.5],
+    }
+)
+PICKS = pd.DataFrame(
+    {
+        "event_id": ["01"],
+        "resource_id": "smi:local/pick/1",
+        "network": "NA",
+        "station": "001",
+        "location": "00",
+        "phase_hint": "P",
+        "time": pd.to_datetime(["2020-01-01T00:00:07.123456789"]),
+        "uncertainty": 0.05,
+    }
+)
 
 
-def test_picks_through_csv(tmp_path):
-    """Codes that pandas takes for numbers and missing values stay codes, as
-    the io guide reads them."""
-    codes = {"network": ["NA"], "station": ["001"], "location": ["00"]}
-    time = ["2020-01-01T00:00:07.123456789"]
-    given = {"event_id": ["01"], **codes, "time": time, "uncertainty": [0.05]}
-    want = to_tables({"picks": pd.DataFrame(given)}).picks
-    want.drop(columns="comments").to_csv(tmp_path / "picks.csv", index=False)
-    picks = pd.read_csv(tmp_path / "picks.csv", dtype=str, na_filter=False)
-    got = to_tables({"picks": picks}).picks
-    pd.testing.assert_frame_equal(got, want)
+@pytest.mark.parametrize("table", [EVENTS, PICKS], ids=["events", "picks"])
+def test_a_file_of_events_or_picks(tmp_path, table):
+    """It gives what its table gives."""
+    names = ("t.csv.gz", "t.parquet", "text.parquet")
+    csv, parquet, texts = (tmp_path / name for name in names)
+    table.to_csv(csv, index=False)
+    table.to_parquet(parquet)
+    # (the second as the io guide reads a table with codes)
+    text = pd.read_csv(csv, dtype=str, na_filter=False)
+    text.to_parquet(texts)
+    for got, rows in (
+        *((read(csv), table) for read in (sio.read_events, to_tables)),
+        (to_tables(text), table),
+        *((to_tables(path), table) for path in (parquet, texts)),
+    ):
+        want = to_tables(rows)
+        assert len(want.origins) == (2 if table is EVENTS else 0)
+        for name, frame in want.as_dict().items():
+            pd.testing.assert_frame_equal(getattr(got, name), frame)
+
+
+def test_a_parquet_file_of_origins(tmp_path):
+    """With its lists, which come back as arrays."""
+    origins = to_tables(EVENTS).origins
+    origins.assign(remarks=[["a", "b"]] * 2).to_parquet(tmp_path / "t.parquet")
+    with pytest.warns(DataSkippedWarning, match=r"\['remarks'\]"):
+        got = to_tables(tmp_path / "t.parquet").origins
+    pd.testing.assert_frame_equal(got, origins)
+
+
+def test_events_whose_ids_are_the_index(tmp_path):
+    """They would be lost, as the rows of a table without ids are numbered."""
+    table = EVENTS.set_index("event_id")
+    table.to_parquet(tmp_path / "t.parquet")
+    for given in (table, {"events": table}, tmp_path / "t.parquet"):
+        with pytest.raises(ValueError, match=r"events: event_id is the index: call re"):
+            to_tables(given)
+    table.to_csv(tmp_path / "t.csv")  # (which has its index as a column)
+    assert list(to_tables(tmp_path / "t.csv").events["event_id"]) == ["01", "02", "03"]
+
+
+def test_a_file_of_events_with_a_wrong_column(tmp_path):
+    EVENTS.rename(columns={"latitude": "lat"}).to_csv(tmp_path / "t.csv", index=False)
+    message = r"t\.csv: events: there is no column latitude; is it `lat`\?$"
+    with pytest.raises(ValueError, match=message):
+        to_tables(tmp_path / "t.csv")
+    # seis writes no CSV files of events, nor does ObsPy by that name
+    names = r".* \['quakeml'\] or a format name of ObsPy$"
+    with pytest.raises(FormatError, match=f"^format 'csv' does not write ev{names}"):
+        sio.write_events(EVENTS, tmp_path / "again.csv", "csv")
+    with pytest.raises(FormatError, match=f"^cannot tell the format to write{names}"):
+        sio.write_events(EVENTS, tmp_path / "again.csv")
 
 
 def test_ambiguous_content(tmp_path):
@@ -219,6 +270,8 @@ def test_formats_table():
     ]
     assert df["name"].tolist() == [f.name for f in _registry.all_formats()]
     assert set(sio.formats("events")["name"]) == {
+        "csv",
+        "parquet",
         "quakeml",
         "nonlinloc.obs",
         "hash.fpfit_phase",
@@ -257,18 +310,12 @@ def test_obspy_event_formats_by_name_and_by_content(tmp_path, synthetic):
     # detected by ObsPy when no seis format recognizes the content
     detected = sio.read_events((tmp_path / "c.zmap").read_bytes())
     assert len(detected.events) == len(cat)
-    # ObsPy's CSV event format, by name, though seis has a csv format
-    with pytest.warns(UserWarning, match="No magnitude"):
-        sio.write_events(cat, tmp_path / "c.csv", file_format="csv")
-    assert len(sio.read_events(tmp_path / "c.csv", file_format="CSV").events) == len(
-        cat
-    )
     with pytest.raises(ValueError, match="not readable as QuakeML"):
         sio.read_events(text="<quakeml><broken", file_format="quakeml")
     with pytest.raises(ValueError, match="cannot write the events as SHAPEFILE"):
         sio.write_events(cat, tmp_path / "c.shp", file_format="shapefile")
     with pytest.raises(TypeError):
-        sio.write_events("not a catalog", tmp_path / "c.xml")
+        sio.write_events(["not a catalog"], tmp_path / "c.xml")
     # writers that take only a file name (NORDIC), or write several files
     sio.write_events(cat, tmp_path / "c.nordic", file_format="nordic")
     nordic = sio.read_events(tmp_path / "c.nordic", file_format="nordic")

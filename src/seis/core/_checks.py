@@ -20,19 +20,69 @@ from seis.warnings import RiskySettingWarning
 _NEAR_SEA_LEVEL = 100.0
 
 
-def require_columns(frame, columns: Iterable[str], what: str) -> None:
+#: The columns of seis's tables, and what they are called, in lower case, in the text
+#: files of the FDSN and of ComCat and by ObsPy, obsplus, SeisBench and many others.
+_OTHER_NAMES = {
+    other: name
+    for name, others in {
+        "channel": "cha chan channel_code",
+        "dip_1": "dip",
+        "elevation": "elev",
+        "event_id": "id eventid",
+        "latitude": "lat",
+        "location": "loc location_code",
+        "longitude": "lon long",
+        "magnitude": "mag",
+        "magnitude_type": "magtype",
+        "network": "net network_code",
+        "phase_hint": "phase",
+        "rake_1": "rake",
+        "sampling_rate": "sample_rate samplerate",
+        "site": "sitename",
+        "station": "sta station_code",
+        "strike_1": "strike",
+        "time_max": "end_date endtime",
+        "time_min": "start_date starttime",
+    }.items()
+    for other in others.split()
+}
+
+
+def require_columns(
+    frame,
+    columns: Iterable[str],
+    what: str,
+    known: Iterable[str] = (),
+    *,
+    only: bool = False,
+) -> None:
     """
-    ``TypeError`` unless ``frame`` is a DataFrame, ``ValueError`` naming the
-    missing ones unless it has all of ``columns``; ``what`` names the table
-    in the messages (e.g. ``"differential times"``).
+    Check the columns of a table that a user gives, ``what`` in the messages (e.g.
+    ``"stations"``): ``TypeError`` unless ``frame`` is a DataFrame, ``ValueError`` if
+    it lacks one of ``columns``, or has one of these or of the ``known`` ones, which it
+    may lack, under another name (`_OTHER_NAMES`, or in capitals), and with ``only``
+    also for a column that is none of them.
     """
     if not isinstance(frame, pd.DataFrame):
-        raise TypeError(
-            f"{what}: must be a pandas DataFrame, got {type(frame).__name__}"
+        raise TypeError(f"{what}: must be a DataFrame, got {type(frame).__name__}")
+    needed = tuple(columns)
+    names = tuple(dict.fromkeys((*needed, *known)))
+    other: dict[str | None, object] = {}
+    for column in frame.columns:
+        if column not in names:
+            name = str(column).strip(" #").lower()
+            other.setdefault(name if name in names else _OTHER_NAMES.get(name), column)
+    absent = [n for n in names if n not in frame.columns]
+    if wrong := [n for n in absent if n in needed or n in other]:
+        hints = ", ".join(f"`{other[n]}`" for n in wrong if n in other)
+        raise ValueError(
+            f"{what}: there is no column {', '.join(wrong)}; "
+            + (f"is it {hints}?" if hints else f"the columns are {[*frame.columns]}")
         )
-    missing = [c for c in columns if c not in frame.columns]
-    if missing:
-        raise ValueError(f"{what} table is missing columns {missing}")
+    if only and (more := [str(c) for c in frame.columns if c not in names]):
+        raise ValueError(
+            f"{what}: takes no column {', '.join(more)}, only {', '.join(names)}"
+        )
 
 
 def as_1d(x, dtype, name: str) -> np.ndarray | None:

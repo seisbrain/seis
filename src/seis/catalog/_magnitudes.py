@@ -120,9 +120,9 @@ def completeness_magnitude(
 
     Parameters
     ----------
-    catalog : Catalog, Event or EventTables
-        Any catalog, or ``{"events": df}``. An event counts with its preferred
-        magnitude, else its last; one without is left out with a warning.
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
+        Any catalog, or a table of events. An event counts with its preferred magnitude,
+        else its last; one without is left out with a warning.
     method : str, default "maximum_curvature"
         ``"maximum_curvature"``, the magnitude with the most events plus 0.2;
         ``"goodness_of_fit"``, the lowest cutoff where the law fits to 95 %; or
@@ -149,9 +149,8 @@ def completeness_magnitude(
     from seis import catalog
 
     magnitudes = 0.95 + np.random.default_rng(0).exponential(0.434, 5000)
-    ids = [f"event {i}" for i in range(5000)]
-    events = pd.DataFrame({"event_id": ids, "magnitude": magnitudes})
-    print(catalog.completeness_magnitude({"events": events}))  # 1.2
+    events = pd.DataFrame({"magnitude": magnitudes})
+    print(catalog.completeness_magnitude(events))  # 1.2
     ```
 
     More in the [guide](../user-guide/catalog.qmd#completeness).
@@ -191,9 +190,9 @@ def b_value(
 
     Parameters
     ----------
-    catalog : Catalog, Event or EventTables
-        Any catalog, or ``{"events": df}``. An event counts with its preferred
-        magnitude, else its last; one without is left out with a warning.
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
+        Any catalog, or a table of events. An event counts with its preferred magnitude,
+        else its last; one without is left out with a warning.
     completeness_magnitude : float
         The centre of the lowest bin to use, such as `completeness_magnitude()`
         gives: events from half a bin below it count. One between two centres
@@ -231,9 +230,8 @@ def b_value(
     from seis import catalog
 
     magnitudes = 0.95 + np.random.default_rng(0).exponential(0.434, 5000)
-    ids = [f"event {i}" for i in range(5000)]
-    events = pd.DataFrame({"event_id": ids, "magnitude": magnitudes})
-    fit = catalog.b_value({"events": events}, 1.0)
+    events = pd.DataFrame({"magnitude": magnitudes})
+    fit = catalog.b_value(events, 1.0)
     print(f"{fit['b_value']:.2f} +- {fit['b_value_uncertainty']:.2f}")  # 0.99 +- 0.01
     ```
 
@@ -256,10 +254,10 @@ def b_positive(
 
     Parameters
     ----------
-    catalog : Catalog, Event or EventTables
-        Any catalog, or ``{"events": df}`` with the columns ``event_id``,
-        ``time`` and ``magnitude``, which is put in the order of time. An event
-        without a magnitude or an origin time is left out with a warning.
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
+        Any catalog, or a table of events with ``time`` and ``magnitude``, which is put
+        in the order of time. An event without a magnitude or an origin time is left out
+        with a warning.
     magnitude_bin : float, default 0.1
         Width of the magnitude bins, whose centres are its multiples: the
         catalog's rounding, or a multiple of it. 0 for magnitudes that are not
@@ -285,12 +283,11 @@ def b_positive(
 
     events = pd.DataFrame(
         {
-            "event_id": [f"event {i}" for i in range(5000)],
             "time": pd.date_range("2024-01-01", periods=5000, freq="min"),
             "magnitude": 0.95 + np.random.default_rng(1).exponential(0.434, 5000),
         }
     )
-    fit = catalog.b_positive({"events": events})
+    fit = catalog.b_positive(events)
     print(f"{fit['b_value']:.2f} +- {fit['b_value_uncertainty']:.2f}")  # 1.00 +- 0.02
     ```
 

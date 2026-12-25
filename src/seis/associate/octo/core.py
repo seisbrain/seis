@@ -89,8 +89,8 @@ def associate(
         A pick table, as a picker of `seis.pick` gives it: ``network``,
         ``station``, ``phase_hint`` and ``time``. P and S first arrivals
         (``Pg``, ``Sn`` ...) are used.
-    stations : Inventory or pandas.DataFrame
-        An Inventory (seis's or ObsPy's), or a table with ``network``,
+    stations : path, Inventory or pandas.DataFrame
+        A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
     velocity_model : pandas.DataFrame, str, PathLike or tuple of float
         A 1D model (`seis.core.velocity.layered_model()`), the path of a file

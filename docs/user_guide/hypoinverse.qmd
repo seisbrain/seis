@@ -23,9 +23,7 @@ print(f"RMS residual {o.standard_error:.4f} s")
 Your own files go in the same way ([Your data](workflow.qmd#your-data)):
 
 ```python
-import seis.io as sio
-
-located = hypo.locate(sio.read_events("picks.xml"), sio.read_stations("stations.xml"), "model.csv")
+located = hypo.locate("picks.xml", "stations.xml", "model.csv")
 ```
 
 - **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)); of each event, the first P and the first S at a station ([Check your picks](check_picks.qmd)); pick uncertainties, as standard deviations, only weight the picks, and one above 0.4 s takes a pick out, which leaves its arrival with a `time_weight` of 0 (`weight_thresholds` of the [settings](#settings)); picks with an infinite or negative uncertainty are left out.

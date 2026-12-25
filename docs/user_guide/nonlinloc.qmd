@@ -32,7 +32,7 @@ from_tables = nll.locate(picks, stations, model)
 picks.head(3)
 ```
 
-Files too: `nll.locate(sio.read_events("picks.xml"), sio.read_stations("stations.xml"), "model.csv")`, with `import seis.io as sio`. Only P and S first arrivals count ([which phases](basics.qmd#events-and-picks)).
+Files too: `nll.locate("picks.xml", "stations.xml", "model.csv")`. Only P and S first arrivals count ([which phases](basics.qmd#events-and-picks)).
 
 ## Read the results
 

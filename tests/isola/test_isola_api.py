@@ -770,15 +770,17 @@ NOT_NONE = ("mode", "time_shift_min", "time_shift_max", "covariance", "seed")
             "'data_variance' has no effect with covariance='noise'",
         ),
         (dict(mode="double_couple"), "'n_samples' has no effect with mode='double"),
-        (dict(station_settings=[1]), "DataFrame"),
-        (dict(station_settings=pd.DataFrame({"network": ["XX"]})), "station"),
+        (
+            dict(station_settings=pd.DataFrame({"network": ["XX"]})),
+            "station_settings: there is no column station",
+        ),
         (
             dict(
                 station_settings=pd.DataFrame(
                     {"network": ["X"], "station": "A", "x": 1}
                 )
             ),
-            "unknown",
+            "station_settings: takes no column x, only network, ",
         ),
         (
             dict(

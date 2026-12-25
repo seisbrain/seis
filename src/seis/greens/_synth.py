@@ -609,19 +609,18 @@ def seismograms(
     ----------
     store : Store
         A layered store.
-    sources : Source, Catalog, EventTables or list
-        A `seis.greens.source()`; events, as every program takes them (event
-        tables, a seis or ObsPy ``Catalog`` or ``Event``); or a list of
-        either. An event's source is its moment tensor, or its nodal plane
-        with the scalar moment or Mw, at the origin its moment tensor was
+    sources : Source, path, Catalog, Event, EventTables or list
+        A `seis.greens.source()`; events, as `seis.core.to_tables()` reads them;
+        or a list of either. An event's source is its moment tensor, or its nodal
+        plane with the scalar moment or Mw, at the origin its moment tensor was
         computed at, else its reference origin, timed as
         [Conventions](../about/conventions.qmd#greens-functions) say.
-    stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
-        An inventory, or a table with ``network``, ``station``, ``latitude``,
-        ``longitude`` and ``elevation`` (m; if none is known at a position it is
-        0, with a warning) and, if you like, the other columns that
-        `seis.core.stations.channel_table()` reads. One output per network and
-        station, at its first channel's position.
+    stations : path, Inventory or pandas.DataFrame
+        A station file, an inventory, or a table with ``network``, ``station``,
+        ``latitude``, ``longitude`` and ``elevation`` (m; if none is known at a position
+        it is 0, with a warning) and, if you like, the other columns that
+        `seis.core.channel_table()` reads. One output per network and station,
+        at its first channel's position.
     quantity : str, default "displacement"
         ``"displacement"`` (m), ``"velocity"`` (m/s) or ``"acceleration"``
         (m/s²).
@@ -932,14 +931,14 @@ def basis_seismograms(
     ----------
     store : Store
         A layered store.
-    source_location : Source, Event, EventTables or tuple
+    source_location : Source, path, Catalog, Event, EventTables or tuple
         Where the source is: a `seis.greens.source()` (its position, depth
         and origin time alone, not its source time function); one event, as
         `seismograms()` takes them (its origin as there, the source time
         function timed as [Conventions](../about/conventions.qmd#greens-functions)
         say); or ``(latitude, longitude, depth)`` (degrees, m) with the origin
         time 1970-01-01.
-    stations : seis.Inventory, obspy.Inventory or pandas.DataFrame
+    stations : path, Inventory or pandas.DataFrame
         As for `seismograms()`.
     elements : sequence of str, optional
         Of ``Mrr Mtt Mpp Mrt Mrp Mtp`` (1 N·m each, QuakeML's r, t, p order) and

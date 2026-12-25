@@ -394,18 +394,13 @@ KINDS = {
 }
 
 
-def read_events(
-    events: list, brief: bool = False, read_picks: bool = True
-) -> dict[str, dict]:
+def read_events(events: list, read_picks: bool = True) -> dict[str, dict]:
     """
     Columns of every table of a list of ObsPy or pydantic events. A table's
     ``OUT_OF_RANGE`` entry, when present, maps time columns to the rows
     whose times lie outside the ``datetime64[ns]`` range (stored as NaT);
     the arrivals' ``ORIGIN_ROW`` entry is the origins row of each arrival.
-    With ``brief``, pick columns that `seis.test.reference._events.pick_table()`
-    does not use are left blank (an internal shortcut: the ids, and so the
-    checks of `seis.core.tables.to_tables()`, are complete). Without
-    ``read_picks``, the picks, arrivals and amplitudes are left unread
+    Without ``read_picks``, the picks, arrivals and amplitudes are left unread
     (empty columns).
     """
     keys = event_keys(events)
@@ -414,22 +409,11 @@ def read_events(
     return {
         "events": _event_columns(events, keys),
         "origins": _origin_columns(events, keys),
-        **pick_columns(phases, phase_keys, brief),
+        "picks": _pick_columns(phases, phase_keys),
+        "arrivals": _arrival_columns(phases, phase_keys),
+        "amplitudes": _amplitude_columns(phases, phase_keys),
         "focal_mechanisms": _focal_mechanism_columns(events, keys),
         "magnitudes": _magnitude_columns(events, keys),
-    }
-
-
-def pick_columns(events: list, keys: list, brief: bool = False) -> dict[str, dict]:
-    """
-    The picks, arrivals and amplitudes columns of `read_events()` for
-    ``events`` with event ids ``keys`` (their `event_keys()` in the
-    whole list, so some of a list's events can be read alone).
-    """
-    return {
-        "picks": _pick_columns(events, keys, brief),
-        "arrivals": _arrival_columns(events, keys),
-        "amplitudes": _amplitude_columns(events, keys),
     }
 
 
@@ -529,26 +513,17 @@ _PICK_ATTRS = (
     *_PICK_FLOATS,
     *(f"{n}_errors" for n in _PICK_FLOATS),
 )
-#: What `seis.test.reference._events.pick_table()` reads (``brief``).
-_PICK_BRIEF = ("time", "waveform_id", "time_errors", "phase_hint", "polarity", "onset")
 
 
-def _pick_columns(events, keys, brief: bool = False) -> dict:
+def _pick_columns(events, keys) -> dict:
     objs, ids, rids = _flatten(events, keys, "picks")
     out = {"event_id": ids, "resource_id": rids}
-    attrs = _PICK_BRIEF if brief else _PICK_ATTRS
-    v = dict(zip(attrs, _fields(objs, *attrs), strict=True))
+    v = dict(zip(_PICK_ATTRS, _fields(objs, *_PICK_ATTRS), strict=True))
     _times(v["time"], out, "time")
     _nslc(objs, out, v["waveform_id"])
     out.update(_errors(objs, "", errs=v["time_errors"]))
     for name in _PICK_TEXT:
-        out[name] = _texts(v[name]) if name in v else None
-    if brief:  # the other columns blank
-        n = len(objs)
-        for name, kind in SCHEMAS["picks"].items():
-            if out.get(name) is None:
-                out[name] = _blank(kind, n)
-        return out
+        out[name] = _texts(v[name])
     for name in _PICK_FLOATS:
         out[name] = _floats(v[name])
         out.update(_errors(objs, "", f"{name}_", v[f"{name}_errors"]))
@@ -556,18 +531,6 @@ def _pick_columns(events, keys, brief: bool = False) -> dict:
         out[name] = _rids(v[name])
     _creation(objs, out, v["creation_info"])
     return out
-
-
-def _blank(kind: str, n: int):
-    """A column of ``n`` missing values of a schema kind (see ``_frame``)."""
-    if kind == "str":
-        return [""] * n
-    if kind == "float":
-        return np.full(n, np.nan)
-    if kind == "time":
-        return np.full(n, np.datetime64("NaT", "ns"))
-    assert kind == "comments", kind
-    return np.fromiter(((),) * n, dtype=object, count=n)
 
 
 #: Key of the reader's arrival columns that holds the origins-table row of
@@ -2027,7 +1990,6 @@ __all__ = [
     "lacks_ids",
     "own_lists",
     "paused_gc",
-    "pick_columns",
     "read_events",
     "updated",
     "with_ids",

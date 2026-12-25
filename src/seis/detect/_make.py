@@ -40,7 +40,7 @@ def make_detectors(
 
     Parameters
     ----------
-    catalog : Catalog or EventTables
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
         The events with their picks, and with magnitudes if the new events are to
         have some.
     waveforms : obspy.Stream, Patch or Spool

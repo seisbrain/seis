@@ -38,7 +38,9 @@ or a binary file object (not NetCDF, zarr or grid files). Text is written as
 UTF-8 bytes with ``\n`` line endings on every platform. Writers return
 None. ``file_format`` defaults to the format the extension names.
 
-Programs. Every program's ``velocity_model`` takes a path as well as a model.
+Programs. Every program's ``catalog`` and ``stations`` take a path too, which
+`read_events()` and `read_stations()` read.
+Every program's ``velocity_model`` takes a path as well as a model.
 A file that needs an option (a CRH file's Vp/Vs, the ``gradient_step`` of a
 model with gradients) is read with `read_velocity_model()` first. Its depths
 are below sea level then, those of a CRH file too.

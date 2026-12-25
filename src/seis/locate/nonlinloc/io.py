@@ -31,6 +31,7 @@ import pandas as pd
 from seis._seis import common as _common
 from seis._seis import nonlinloc as _nll
 from seis.core import tables as T
+from seis.core._keys import is_path
 from seis.core._objects import unique_keys
 from seis.core.grid import _label_codes
 from seis.core.select import phase_kind
@@ -39,7 +40,6 @@ from seis.core.times import epoch_seconds, to_datetime64
 from seis.io._format import Format
 from seis.io._source import (
     Source,
-    is_path,
     open_source,
     source_text,
     text_arrays,
@@ -379,9 +379,9 @@ def write_obs(catalog, stations: StationsLike, path) -> None:
 
     Parameters
     ----------
-    catalog : Catalog, Event or EventTables
-        An ObsPy or pydantic catalog or event, or event tables.
-    stations : Inventory or pandas.DataFrame
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
+        Events with picks: anything `seis.core.to_tables()` reads.
+    stations : path, Inventory or pandas.DataFrame
         The stations, as for `locate()`.
     path : str, os.PathLike or file object
         The file: a path (written atomically) or a binary file object.

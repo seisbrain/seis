@@ -29,8 +29,7 @@ from seis.core._keys import is_inventory
 from seis.core.stations import CHANNEL_COLUMNS, _bounds, split_positions
 from seis.core.times import MAX_SECONDS, _scalar_ns
 from seis.inventory import _diagnostics
-from seis.io import _stationxml
-from seis.io._obspy import require
+from seis.io import _obspy, _stationxml
 from seis.io._source import open_source, write_bytes
 
 __all__ = ["Inventory", "Response", "inventories", "read_inventory"]
@@ -371,13 +370,9 @@ class Inventory(_Immutable):
         TypeError
             If ``stations`` is not a DataFrame.
         ValueError
-            For a value StationXML does not allow (see
-            `seis.io.write_stations()`).
+            If a column is missing, or has another name (``lat``), or for a value
+            StationXML does not allow (see `seis.io.write_stations()`).
         """
-        if not isinstance(stations, pd.DataFrame):
-            raise TypeError(
-                f"stations: must be a DataFrame, got {type(stations).__name__}"
-            )
         return _parsed(_stationxml._document(stations))
 
     @classmethod
@@ -1022,9 +1017,8 @@ def read_inventory(path, file_format: str | None = None) -> Inventory:
     if file_format is None and _stationxml._sniff(src, None):
         file_format = "STATIONXML"
     if file_format is not None and file_format.upper() == "STATIONXML":
-        doc = _stationxml.read_document(src)
-        if doc is not None:
-            return Inventory._of(_Contents(doc))
+        found = _stationxml._read(src, "stations")
     else:
-        require(f"{src.name}: not StationXML, which seis reads")
-    return Inventory.from_obspy(_stationxml._read_inventory(src, file_format))
+        _obspy.require(f"{src.name}: not StationXML, which seis reads")
+        found = _obspy.read(src, "stations", file_format)
+    return found if isinstance(found, Inventory) else Inventory.from_obspy(found)

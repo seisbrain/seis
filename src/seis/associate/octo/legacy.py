@@ -44,7 +44,7 @@ def associate(
     ----------
     picks : pandas.DataFrame
         A pick table; all parameters are those of `seis.associate.octo.associate()`.
-    stations : Inventory or pandas.DataFrame
+    stations : path, Inventory or pandas.DataFrame
         The stations.
     velocity_model : pandas.DataFrame, str, PathLike or tuple of float
         The velocity model.

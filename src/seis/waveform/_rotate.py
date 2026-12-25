@@ -64,7 +64,7 @@ def rotate(
         (degrees clockwise from north), one for all stations, or one for each by its
         codes, such as ``{"IU.ANMO": 57.1, "IU.COLA": 231.4}``.
         `seis.core.geo.gps2dist_azimuth()` gives it.
-    stations : Inventory or pandas.DataFrame
+    stations : path, Inventory or pandas.DataFrame
         For ``"->ZNE"``: the orientations of the channels.
 
     Returns

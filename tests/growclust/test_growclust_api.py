@@ -210,7 +210,7 @@ def test_wrong_calls(dataset, dts):
         with pytest.raises(ValueError, match="either a velocity_model or grids"):
             relocate(*args, differential_times=dts, **model)
     args = (*args, dataset.model)
-    with pytest.raises(ValueError, match="missing columns"):
+    with pytest.raises(ValueError, match="differential times: there is no column dt"):
         relocate(*args, differential_times=dts.drop(columns="dt"))
     odd = dts.replace({"phase": {"S": "X"}})
     with pytest.raises(ValueError, match="phases must be P or S"):

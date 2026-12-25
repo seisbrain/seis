@@ -295,7 +295,7 @@ def station_tables(
     velocity_model : pandas.DataFrame, str or PathLike
         A 1D model (`seis.core.velocity.layered_model()`), or the path of a
         file of one. Above its top its first layer counts.
-    stations : Inventory or pandas.DataFrame
+    stations : path, Inventory or pandas.DataFrame
         The stations of `associate()`.
     depth_min : float
         Top of the search (m below sea level, negative above it).

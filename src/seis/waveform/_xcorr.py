@@ -64,7 +64,7 @@ def correlation_differential_times(
 
     Parameters
     ----------
-    catalog : Catalog or EventTables
+    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
         The events with their origins and picks.
     waveforms : obspy.Stream, Patch or Spool
         The records that hold the picks, of each event or continuous: anything that

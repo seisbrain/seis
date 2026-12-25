@@ -7,6 +7,7 @@ import datetime as dt
 import json
 import os
 import pickle
+import re
 import warnings
 
 import numpy as np
@@ -385,9 +386,7 @@ class TestStations:
             pd.concat([table, table]),
         ):
             assert channel_table(not_one) is not not_one
-        with pytest.raises(ValueError, match="missing columns"):
-            channel_table(df.drop(columns="latitude"))
-        with pytest.raises(TypeError, match=r"Inventory.*seis\.io\.read_stations"):
+        with pytest.raises(TypeError, match=r"stations: must be a path, .* got list$"):
             channel_table([1])
 
 
@@ -630,13 +629,27 @@ class TestWarnings:
 class TestChecks:
     def test_require_columns(self):
         frame = pd.DataFrame({"a": [1], "b": [2]})
-        checks.require_columns(frame, ["a", "b"], "picks")
-        with pytest.raises(ValueError, match=r"picks table is missing columns \['c'\]"):
-            checks.require_columns(frame, ["a", "c"], "picks")
-        with pytest.raises(
-            TypeError, match="picks: must be a pandas DataFrame, got dict"
+        checks.require_columns(frame, ["a"], "picks", ["c"])
+        for args, kw, said in (
+            (["a", "c"], {}, "there is no column c; the columns are ['a', 'b']"),
+            (["a"], {"only": True}, "takes no column b, only a"),
         ):
+            with pytest.raises(ValueError, match=rf"^picks: {re.escape(said)}$"):
+                checks.require_columns(frame, args, "picks", **kw)
+        with pytest.raises(TypeError, match=r"^picks: must be a DataFrame, got dict$"):
             checks.require_columns({"a": [1]}, ["a"], "picks")
+
+    @pytest.mark.parametrize("other, name", checks._OTHER_NAMES.items())
+    def test_other_names(self, other, name):
+        """The right name is said for a needed and for a known column, in capitals and
+        after the ``#`` of the FDSN's text too; a table with both is right."""
+        for column in (other, other.upper(), f"#{other.title()}"):
+            table = pd.DataFrame({column: [1]})
+            said = rf"^x: there is no column {name}; is it `{column}`\?$"
+            for names in ([name], "x"), ([], "x", [name]):
+                with pytest.raises(ValueError, match=said):
+                    checks.require_columns(table, *names)
+            checks.require_columns(table.assign(**{name: 1}), [name], "x")
 
     def test_positive(self):
         assert checks.positive("a", np.int64(2)) == 2.0

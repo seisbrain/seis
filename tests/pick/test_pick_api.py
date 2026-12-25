@@ -245,7 +245,7 @@ def test_refine_finds_traces_as_polarity_does():
     pd.testing.assert_series_equal(no_channel["time"], named["time"])
     numeric = base.iloc[:2].assign(time=lambda d: d["time"].astype("int64") / 1e9)
     pd.testing.assert_series_equal(ap.refine(st, numeric)["time"], named["time"])
-    with pytest.raises(ValueError, match=r"missing columns \['time'\]"):
+    with pytest.raises(ValueError, match="picks: there is no column time"):
         ap.refine(st, base.drop(columns="time"))
 
 

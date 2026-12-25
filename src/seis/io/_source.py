@@ -41,6 +41,7 @@ import pandas as pd
 import pyarrow as pa
 
 from seis._seis import common as _common
+from seis.core._keys import is_path
 
 #: Bytes read from the start of a source for format detection.
 PREFIX = 64 << 10
@@ -208,7 +209,7 @@ def open_source(source=None, *, text: str | None = None) -> Source:
         return Source("<text>", data=text.encode("utf-8", "surrogatepass"))
     if source is None:
         raise ValueError("give a file (a path, bytes or a file object) or text=")
-    if isinstance(source, str | os.PathLike):
+    if is_path(source):
         path = Path(source)
         name = str(path)
         if path.is_dir():
@@ -263,11 +264,6 @@ def text_arrays(columns: dict) -> dict:
 
 
 # ------------------------------------------------------------------ writing
-
-
-def is_path(dest) -> bool:
-    """Whether a writer's destination is a path."""
-    return isinstance(dest, str | os.PathLike)
 
 
 def write_bytes(dest, data: bytes) -> None:

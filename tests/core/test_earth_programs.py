@@ -170,6 +170,15 @@ def test_the_sentences(program, model, message):
         earth.model_for(program, model)
 
 
+def test_the_way_out_for_a_path(tmp_path):
+    """There is no model yet whose method could be called."""
+    path = tmp_path / "ramp.nd"
+    path.write_text("0 5 2.9 2.7\n10 6 3.5 2.7\n")
+    way = "give seis.io.read_velocity_model(path).to_layers(step=250)"
+    with pytest.raises(ValueError, match=re.escape(f"is a GradientModel: {way}")):
+        earth.model_for("HypoDD", path)
+
+
 def test_the_table_of_the_guide():
     """It has a row for each program, with what `PROGRAMS` says in words."""
     guide = Path(__file__).parents[2] / "docs" / "user_guide" / "earth_models.qmd"

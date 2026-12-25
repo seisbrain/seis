@@ -96,7 +96,7 @@ def _model(value):
         if deepest < _MIN_RADIUS:
             raise ValueError(
                 "TauP takes gradients only down to the centre of a planet, and this "
-                f"model ends at {deepest:g} m: give model.to_layers(step=250)"
+                f"model ends at {deepest:g} m: {earth.way_to_layers(value)}"
             )
         found = model._boundaries()
         bounds = tuple(found.get(name) for name in earth.BOUNDARIES)

@@ -630,7 +630,7 @@ def test_a_crust_and_the_antipode(tmp_path, synthetic):
     300 km in 12 s), and no table goes past the antipode."""
     crust = tmp_path / "crust.nd"
     crust.write_text("0 5.8 3.3\n20 5.8 3.3\n20 6.5 3.75\n35 6.5 3.75\n60 8 4.5\n")
-    with pytest.raises(ValueError, match=r"ends at 60000 m: give model.to_layers\("):
+    with pytest.raises(ValueError, match=r"60000 m: give seis\..*\(path\).to_layers\("):
         taup.travel_time_table(crust)
     layered = sio.read_velocity_model(crust).to_layers(step=1000.0)
     t = taup.travel_time_table(layered, distance_max=300000.0, depth_max=10000.0)

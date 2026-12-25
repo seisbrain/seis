@@ -200,20 +200,14 @@ class _View:
         return obj.own_fields(extras, table)
 
 
-def _ids(view: _View, owner: np.ndarray, parents: list[str], kind: str) -> list[str]:
-    """The resource ids of objects (their own, else generated from their
-    holder's id, as ``_objects.child_ids`` makes them)."""
+def _ids(view: _View, owner: np.ndarray, parents: list[str], name: str) -> list[str]:
+    """The resource ids of the objects of the list ``name`` of each holder."""
     ids = view.texts("resource_id")
-    if all(ids):
-        return ids
-    out = list(ids)
-    bounds = np.flatnonzero(np.diff(owner)) + 1
-    for lo, hi in zip(
-        [0, *bounds.tolist()], [*bounds.tolist(), len(owner)], strict=True
-    ):
-        if lo < hi and not all(out[lo:hi]):
-            out[lo:hi] = obj.sibling_ids(out[lo:hi], parents[int(owner[lo])], kind)
-    return out
+    if not all(ids):
+        i = ids.index("")
+        first = int(np.searchsorted(owner, owner[i]))
+        raise obj.no_id(name, i - first, parents[owner[i]])
+    return ids
 
 
 def _preferred(rids: list, owner: np.ndarray, preferred) -> np.ndarray:
@@ -275,19 +269,18 @@ class _Objects:
         return [None if r < 0 else objs[r] for r in rows]
 
 
-def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
+def tables_columns(store: dict, schema, builder) -> dict[str, dict]:
     """
     The columns ``seis.core._objects.read_events`` reads from the catalog
     of ``store`` (``builder`` builds the plain objects of ``objects``
-    columns), or None if an event has no resource id (its id in the tables
-    is a digest of its objects: read through the catalog instead).
+    columns).
     """
     s = _Store(store, schema, builder)
     cat = s.index["Catalog"]
     events, _ = _View(s, cat, np.zeros(1, np.int64)).items("events")
     source = events.texts("resource_id")
     if not all(source):
-        return None
+        raise obj.no_id("events", source.index(""))
     keys = obj.unique_keys(list(source))
     objects = _Objects(s, builder)
     out: dict[str, dict] = {}
@@ -305,11 +298,7 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
             "event_descriptions",
         )
     }
-    rids = {
-        attr: _ids(view, owner, keys, obj.KINDS[attr])
-        for attr, (view, owner) in kids.items()
-        if attr in obj.KINDS
-    }
+    rids = {attr: _ids(*kids[attr], keys, attr) for attr in obj.CHILDREN}
     origins, origin_owner = kids["origins"]
     fms, fm_owner = kids["focal_mechanisms"]
     mags, mag_owner = kids["magnitudes"]
@@ -343,11 +332,9 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
     built = builder.objects[other.cls]
     for r, e in zip(other.rows.tolist(), other_owner.tolist(), strict=True):
         by_event[e].append(built[r])
-    o["other_event_descriptions"] = obj._models(
-        by_event, "other_event_descriptions", keys
-    )
+    o["other_event_descriptions"] = obj._models(by_event, "other_event_descriptions")
     o["station_magnitudes"] = obj._models(
-        objects.lists(events, "station_magnitudes"), "station_magnitudes", keys
+        objects.lists(events, "station_magnitudes"), "station_magnitudes"
     )
     for name in (
         "preferred_origin_id",
@@ -392,7 +379,7 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
             text = ORIGIN_SCHEMA[name] == "str"
             o[name] = parent.texts(name) if text else parent.floats(name)
     o["composite_times"] = obj._models(
-        objects.lists(origins, "composite_times"), "composite_times", orids
+        objects.lists(origins, "composite_times"), "composite_times"
     )
     origins.creation(o)
     o.update(origins.own("origins"))
@@ -427,7 +414,7 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
         obj.ORIGIN_ROW: a_owner.astype(np.int64),
         "event_id": [ids[i] for i in a_owner.tolist()],
         "origin_id": origin_ids,
-        "resource_id": _ids(arrivals, a_owner, orids, "arrival"),
+        "resource_id": _ids(arrivals, a_owner, orids, "arrivals"),
         "pick_id": arrivals.texts("pick_id"),
         "phase": arrivals.texts("phase"),
     }
@@ -502,11 +489,9 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
     for name in ("evaluation_mode", "evaluation_status"):
         o[name] = fms.texts(name)
     o["moment_tensor"] = obj._models(
-        objects.child(fms, "moment_tensor"), "moment_tensor", fids
+        objects.child(fms, "moment_tensor"), "moment_tensor"
     )
-    o["waveform_ids"] = obj._models(
-        objects.lists(fms, "waveform_id"), "waveform_ids", fids
-    )
+    o["waveform_ids"] = obj._models(objects.lists(fms, "waveform_id"), "waveform_ids")
     fms.creation(o)
     own = fms.own("focal_mechanisms")
     for name in AXIS_FIELDS:
@@ -533,7 +518,6 @@ def tables_columns(store: dict, schema, builder) -> dict[str, dict] | None:
         "station_magnitude_contributions": obj._models(
             objects.lists(mags, "station_magnitude_contributions"),
             "station_magnitude_contributions",
-            mids,
         ),
     }
     for name in ("evaluation_mode", "evaluation_status"):

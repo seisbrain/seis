@@ -9,7 +9,6 @@ from __future__ import annotations
 import ast
 import io
 import pickle
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -168,40 +167,36 @@ def test_programs_and_quakeml(tmp_path):
         assert (np.abs(late).min(axis=0) < np.timedelta64(1, "s")).all(), name
 
 
-#: Reads each file into tables and writes it again.
+#: Reads a file into tables and writes it again.
 READS_AND_WRITES = """
 import pickle
 from pathlib import Path
 
 import seis.io as sio
 
-for path in Path(sys.argv[1]).glob("*.in"):
-    tables = sio.read_events(path, file_format="quakeml")
-    path.with_suffix(".pickle").write_bytes(pickle.dumps(tables))
-    sio.write_events(tables, path.with_suffix(".out"), file_format="quakeml")
+path = Path(sys.argv[1])
+tables = sio.read_events(path, file_format="quakeml")
+path.with_suffix(".pickle").write_bytes(pickle.dumps(tables))
+sio.write_events(tables, path.with_suffix(".out"), file_format="quakeml")
 """
 
 
 def test_files_as_with_obspy(tmp_path):
-    """Every kind of element, of events with ids and without (those are read
-    through objects): the tables and files seis makes with ObsPy imported."""
-    rich = quakeml.quakeml_bytes(rich_catalog())
-    (tmp_path / "ids.in").write_bytes(rich)
-    (tmp_path / "none.in").write_bytes(
-        re.sub(rb'<event publicID="[^"]*"', b"<event", rich)
-    )
-    _blocked(READS_AND_WRITES, str(tmp_path), warn="ignore")
-    for path in tmp_path.glob("*.in"):
-        tables = sio.read_events(path, file_format="quakeml")
-        blocked = pickle.loads(path.with_suffix(".pickle").read_bytes())
-        # (Through ObsPy's objects: another way to the tables.)
-        via = core.to_tables(quakeml.read_quakeml(path))
-        for name, table in tables.as_dict().items():
-            pd.testing.assert_frame_equal(blocked.as_dict()[name], table)
-            pd.testing.assert_frame_equal(via.as_dict()[name], table)
-        written = path.with_suffix(".out").read_bytes()
-        expected = quakeml.quakeml_bytes(tables)
-        assert without_catalog_id(written) == without_catalog_id(expected)
+    """Every kind of element: the tables and files seis makes with ObsPy
+    imported."""
+    path = tmp_path / "rich.in"
+    path.write_bytes(quakeml.quakeml_bytes(rich_catalog()))
+    _blocked(READS_AND_WRITES, str(path), warn="ignore")
+    tables = sio.read_events(path, file_format="quakeml")
+    blocked = pickle.loads(path.with_suffix(".pickle").read_bytes())
+    # (Through ObsPy's objects: another way to the tables.)
+    via = core.to_tables(quakeml.read_quakeml(path))
+    for name, table in tables.as_dict().items():
+        pd.testing.assert_frame_equal(blocked.as_dict()[name], table)
+        pd.testing.assert_frame_equal(via.as_dict()[name], table)
+    written = path.with_suffix(".out").read_bytes()
+    expected = quakeml.quakeml_bytes(tables)
+    assert without_catalog_id(written) == without_catalog_id(expected)
 
 
 FORMATS = """

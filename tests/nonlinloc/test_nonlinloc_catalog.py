@@ -1,8 +1,8 @@
 """
 The catalog API on the shared event tables (``seis.core``): input and
-output kinds, inputs left unchanged, pick uncertainties, shared warnings, events and
-picks without ids. Each deliberate change of the migration onto the shared
-core (``crates/seis-nonlinloc/PORTING.md``) has a test here.
+output kinds, inputs left unchanged, pick uncertainties, shared warnings. Each
+deliberate change of the migration onto the shared core
+(``crates/seis-nonlinloc/PORTING.md``) has a test here.
 """
 
 from __future__ import annotations
@@ -311,42 +311,6 @@ def test_parameters_fail_before_the_catalog_is_read(synthetic):
         nll.locate(cat, ds.inventory)
 
 
-def test_events_and_picks_without_ids(synthetic, two):
-    """
-    An event without a resource id gets the content id of the event tables
-    (its random stream follows its picks, not its position or id), and
-    arrivals of picks without ids link to the ids the tables gave them.
-    """
-    ds = synthetic
-    cat = two.copy()
-    cat[0].resource_id = None
-    for pick in cat[1].picks:
-        pick.resource_id = None
-    out = quiet_locate(cat, ds)
-    assert str(out[0].resource_id).startswith("smi:local/seis/tables/event/")
-    for event in out:
-        ids = {str(p.resource_id) for p in event.picks}
-        arrivals = event.preferred_origin().arrivals
-        assert arrivals and all(str(a.pick_id) in ids for a in arrivals)
-    # the input keeps its missing ids
-    assert cat[0].resource_id is None or str(cat[0].resource_id) in ("", "None")
-    # position-independent: alone or after another event, the same result,
-    # errors and ellipsoid (from the random stream) included
-    alone = quiet_locate(Catalog([cat[0]]), ds)
-    swapped = quiet_locate(Catalog([cat[1], cat[0]]), ds)
-    for other in (alone[0], swapped[1]):
-        a, b = other.preferred_origin(), out[0].preferred_origin()
-        assert hypocentre(a) == hypocentre(b)
-        assert errors(a) == errors(b)
-    # the stream comes from the picks, not from any id: named, the event
-    # gives the same errors
-    named = cat[0].copy()
-    named.resource_id = "smi:local/named"
-    on_name = quiet_locate(Catalog([named]), ds)[0].preferred_origin()
-    assert hypocentre(on_name) == hypocentre(out[0].preferred_origin())
-    assert errors(on_name) == errors(out[0].preferred_origin())
-
-
 def test_duplicate_picks_and_missing_stations_are_named(synthetic, two):
     """
     Second picks of a station and phase, and picks without station
@@ -569,23 +533,6 @@ def test_each_uncertainty_bound_is_checked(synthetic, two, errors):
         out = nll.locate(cat, ds.inventory, ds.model, **KW)
     used = {str(a.pick_id) for a in out[0].preferred_origin().arrivals}
     assert str(bad.resource_id) not in used
-
-
-def test_shared_pick_without_id(synthetic, two):
-    """Arrivals of a Pick object without an id that two events share link
-    to the id the Pick carries in each output event; the input's Pick keeps
-    no id."""
-    ds = synthetic
-    cat = two.copy()
-    shared = cat[0].picks[0]
-    shared.resource_id = None
-    cat[1].picks.append(shared)
-    out = quiet_locate(cat, ds)
-    assert shared.resource_id is None
-    for event in out:
-        ids = {str(p.resource_id) for p in event.picks}
-        arrivals = event.preferred_origin().arrivals
-        assert all(str(a.pick_id) in ids for a in arrivals)
 
 
 def _corrections(cat) -> pd.DataFrame:

@@ -9,18 +9,14 @@ without validation (ObsPy's ``__new__`` with the attributes ``__init__`` would
 set); the table normalization in `seis.core.tables` keeps the values valid
 (enumerations, types).
 
-An object without a resource id gets `generated_id()`, made from its
-parent's id and its position (made unique among its siblings by
-`child_ids()`), so every reading of the same objects gives the same
-ids, and outputs can carry them. An event without one gets an id from its
-content (`content_digest()`), not its position.
+Each row of the tables is known by its object's resource id, so an event, origin,
+pick, arrival, amplitude, focal mechanism or magnitude without one is an error
+(`own_ids()`). What a cell holds (station magnitudes, moment tensors) may lack one.
 """
 
 from __future__ import annotations
 
 import gc
-import hashlib
-import re
 import uuid
 from collections.abc import Callable, Mapping
 from contextlib import contextmanager
@@ -49,7 +45,6 @@ from seis.core.times import (
     ExactTime,
     _checked_ns,
     _from_ints,
-    _scalar_ns,
     exact_types,
 )
 
@@ -134,33 +129,27 @@ def _times(values, out: dict, name: str) -> None:
 OUT_OF_RANGE = "__out_of_range__"
 
 
-def _models(values, column: str, parents: list) -> np.ndarray:
+def _models(values, column: str) -> np.ndarray:
     """
     An ``objects`` column: per row a tuple of plain objects (`PlainKit`) of
-    the column's class, from lists, single objects or None, copied by
-    `Converter`, so the tables never share them with the input;
-    ``parents`` are the ids of the objects holding them.
+    the column's class, from lists, single objects or None, copied, so the
+    tables never share them with the input.
     """
     if not any(values):
         return np.fromiter((() for _ in values), dtype=object, count=len(values))
     name = OBJECT_CLASSES[column]
-    copies = Converter(kit("plain")).value
+    copies = kit("plain").models
 
-    def row(v, parent):
+    def row(v):
         if not v:
             return ()
         items = v if isinstance(v, list | tuple) else (v,)
         for x in items:
             if type(x).__name__ != name:
                 raise TypeError(f"{column} holds {type(x).__name__}, not {name}")
-        # (as a list: siblings get their ids from child_ids)
-        return tuple(copies(list(items), parent))
+        return tuple(copies(items))
 
-    return np.fromiter(
-        (row(v, p) for v, p in zip(values, parents, strict=True)),
-        dtype=object,
-        count=len(values),
-    )
+    return np.fromiter(map(row, values), dtype=object, count=len(values))
 
 
 def _floats(values) -> np.ndarray:
@@ -222,77 +211,35 @@ def _nslc(objs, out: dict, wids=None) -> None:
     out["waveform_resource_uri"] = _rids(uris)
 
 
-#: The prefix of the key of an event without a resource id, followed by
-#: 16 hex digits of `content_digest()`.
-CONTENT_KEY_PREFIX = "smi:local/seis/tables/event/"
+def no_id(name: str, i: int, holder: str = "") -> ValueError:
+    """The error of an object without a resource id, item ``i`` of the list
+    ``name`` of the event (of an arrival: origin) ``holder``."""
+    of = f" of {'origin' if name == 'arrivals' else 'event'} {holder}" if holder else ""
+    return ValueError(
+        f"{name}[{i}]{of} has no resource id: give it one, such as "
+        "obspy.core.event.ResourceIdentifier()"
+    )
 
 
-def _us(t) -> int | None:
-    """Microseconds since 1970 of a time, rounded half up."""
-    ns = _scalar_ns(t)
-    return None if ns is None else ns // 1000 + (ns % 1000 >= 500)
-
-
-def _float(x) -> float | None:
-    return None if x is None else float(x)
-
-
-def content_digest(event) -> str:
-    """
-    16 hex digits of a BLAKE2b digest (``digest_size=8``) of an event's
-    content: the resource id, time (to the microsecond), latitude,
-    longitude and depth of each origin; the resource id, time, network,
-    station, location and channel codes and phase hint of each pick; the
-    resource id, value and type of each magnitude; in their order. It
-    depends on nothing else (not the event's position or the rest of the
-    catalog).
-    """
-    parts = []
-    for o in event.origins:
-        parts.append(
-            (
-                "o",
-                _rid(o.resource_id),
-                _us(o.time),
-                _float(o.latitude),
-                _float(o.longitude),
-                _float(o.depth),
-            )
-        )
-    for p in event.picks:
-        w = p.waveform_id
-        codes = (
-            ("", "", "", "")
-            if w is None
-            else tuple(
-                _text(getattr(w, f"{c}_code"))
-                for c in ("network", "station", "location", "channel")
-            )
-        )
-        parts.append(
-            ("p", _rid(p.resource_id), _us(p.time), *codes, _text(p.phase_hint))
-        )
-    for m in event.magnitudes:
-        parts.append(("m", _rid(m.resource_id), _float(m.mag), _text(m.magnitude_type)))
-    data = repr(parts).encode("utf-8")
-    return hashlib.blake2b(data, digest_size=8).hexdigest()
+def own_ids(objs, name: str, holder: str = "") -> list[str]:
+    """The resource id of each object of a list (see `no_id()`)."""
+    rids = [_rid(o.__dict__.get("resource_id")) for o in objs]
+    if not all(rids):
+        raise no_id(name, rids.index(""), holder)
+    return rids
 
 
 def event_keys(events) -> list[str]:
     """
     The event id of each event in the tables: its resource id, made unique
     where events repeat one (``cat + cat.copy()``): the second event with
-    id ``x`` becomes ``x#2``, the third ``x#3`` (skipping ids in use). An
-    event without an id gets ``smi:local/seis/tables/event/<content_digest>``
-    (`content_digest()`), which does not depend on its position.
+    id ``x`` becomes ``x#2``, the third ``x#3`` (skipping ids in use).
     """
-    return unique_keys(
-        [_rid(e.resource_id) or CONTENT_KEY_PREFIX + content_digest(e) for e in events]
-    )
+    return unique_keys(own_ids(events, "events"))
 
 
 def unique_keys(ids: list[str]) -> list[str]:
-    """`event_keys()` of events of resource ids ``ids`` (none empty)."""
+    """`event_keys()` of events of resource ids ``ids``."""
     if len(set(ids)) == len(ids):
         return ids
     used, seen, out = set(ids), {}, []
@@ -310,71 +257,16 @@ def unique_keys(ids: list[str]) -> list[str]:
     return out
 
 
-def generated_id(parent: str, kind: str, i: int) -> str:
-    """
-    The resource id of the ``i``-th ``kind`` object (``"pick"``,
-    ``"arrival"``, ...) of a parent (an event id of the tables, or the id
-    of the object holding it) that has none: ``<parent>/<kind>/<i>``
-    (`child_ids()` makes it unique among its siblings).
-    """
-    return f"{parent}/{kind}/{i}"
-
-
-def child_ids(objs, parent: str, kind: str) -> list[str]:
-    """
-    The resource id of each of a list of sibling objects (an event's picks,
-    an origin's arrivals, ...): its own, else `generated_id()`, or,
-    when a sibling already has that id, the generated id with ``#2``
-    (``#3``, ...) appended. The reader, the converter and the output all
-    use this, so they give the same ids.
-    """
-    return sibling_ids(
-        [_rid(o.__dict__.get("resource_id")) for o in objs], parent, kind
-    )
-
-
-def sibling_ids(ids: list[str], parent: str, kind: str) -> list[str]:
-    """`child_ids()` of siblings of resource ids ``ids`` ("" for none;
-    the list is changed)."""
-    if all(ids):
-        return ids
-    used = set(ids)
-    for i, rid in enumerate(ids):
-        if not rid:
-            rid = base = generated_id(parent, kind, i)
-            n = 2
-            while rid in used:
-                rid = f"{base}#{n}"
-                n += 1
-            used.add(rid)
-            ids[i] = rid
-    return ids
-
-
 def _flatten(events, keys, attr):
     """Children of the events, the event key of each, and their ids."""
     objs, ids, rids = [], [], []
-    kind = KINDS[attr]
     for e, key in zip(events, keys, strict=True):
         children = getattr(e, attr)
         if children:
             objs.extend(children)
             ids.extend([key] * len(children))
-            rids.extend(child_ids(children, key, kind))
+            rids.extend(own_ids(children, attr, key))
     return objs, ids, rids
-
-
-#: The kind of each child list of an event (and of an origin's arrivals),
-#: as named in generated ids.
-KINDS = {
-    "picks": "pick",
-    "amplitudes": "amplitude",
-    "focal_mechanisms": "focal_mechanism",
-    "origins": "origin",
-    "magnitudes": "magnitude",
-    "station_magnitudes": "station_magnitude",
-    "arrivals": "arrival",
-}
 
 
 def read_events(events: list, read_picks: bool = True) -> dict[str, dict]:
@@ -415,10 +307,10 @@ def _event_columns(events, keys) -> dict:
             for e in events
         ],
         "other_event_descriptions": _models(
-            [e.event_descriptions[1:] for e in events], "other_event_descriptions", keys
+            [e.event_descriptions[1:] for e in events], "other_event_descriptions"
         ),
         "station_magnitudes": _models(
-            [e.station_magnitudes for e in events], "station_magnitudes", keys
+            [e.station_magnitudes for e in events], "station_magnitudes"
         ),
         "preferred_origin_id": [_rid(e.preferred_origin_id) for e in events],
         "preferred_magnitude_id": [_rid(e.preferred_magnitude_id) for e in events],
@@ -475,9 +367,7 @@ def _origin_columns(events, keys) -> dict:
             values = _get(parent, name)
             text = ORIGIN_SCHEMA[name] == "str"
             out[name] = _texts(values) if text else _floats(values)
-    out["composite_times"] = _models(
-        _get(objs, "composite_times"), "composite_times", rids
-    )
+    out["composite_times"] = _models(_get(objs, "composite_times"), "composite_times")
     _creation(objs, out)
     out.update(_own_fields(objs, "origins"))
     return out
@@ -528,14 +418,13 @@ def _arrival_columns(events, keys) -> dict:
         if not any(o.arrivals for o in e.origins):
             row += len(e.origins)
             continue
-        # The origins' ids as the origins table holds them.
-        for o, oid in zip(e.origins, child_ids(e.origins, eid, "origin"), strict=True):
+        for o, oid in zip(e.origins, own_ids(e.origins, "origins", eid), strict=True):
             arrivals = o.arrivals
             if arrivals:
                 objs.extend(arrivals)
                 ids.extend([eid] * len(arrivals))
                 origin_ids.extend([oid] * len(arrivals))
-                rids.extend(child_ids(arrivals, oid, "arrival"))
+                rids.extend(own_ids(arrivals, "arrivals", oid))
                 rows.extend([row] * len(arrivals))
             row += 1
     # (All fields in one pass over the arrivals.)
@@ -692,8 +581,8 @@ def _focal_mechanism_columns(events, keys) -> dict:
     out["method_id"] = _rids(_get(objs, "method_id"))
     for name in ("evaluation_mode", "evaluation_status"):
         out[name] = _texts(_get(objs, name))
-    out["moment_tensor"] = _models(_get(objs, "moment_tensor"), "moment_tensor", rids)
-    out["waveform_ids"] = _models(_get(objs, "waveform_id"), "waveform_ids", rids)
+    out["moment_tensor"] = _models(_get(objs, "moment_tensor"), "moment_tensor")
+    out["waveform_ids"] = _models(_get(objs, "waveform_id"), "waveform_ids")
     _creation(objs, out)
     own = _own_fields(objs, "focal_mechanisms")
     # Axes that QuakeML could not hold are own fields (`AXIS_FIELDS`).
@@ -720,7 +609,6 @@ def _magnitude_columns(events, keys) -> dict:
         "station_magnitude_contributions": _models(
             _get(objs, "station_magnitude_contributions"),
             "station_magnitude_contributions",
-            rids,
         ),
     }
     for name in ("evaluation_mode", "evaluation_status"):
@@ -742,6 +630,8 @@ class Kit:
     kind: str
     new: Callable
     rid: Callable
+    exact: Callable
+    fields: Callable
 
     def new_each(self, name: str, columns: dict[str, list]) -> list:
         """`new()` of each row of ``columns`` (lists of one length)."""
@@ -769,14 +659,38 @@ class Kit:
     def finish_event(self, event):
         return event
 
-    def models(self, values: tuple) -> list:
-        """Copies of the objects of an ``objects`` cell, of this kind."""
-        to_kind = Converter(self).obj
-        return [to_kind(v, "", 0) for v in values]
+    def models(self, values) -> list:
+        """
+        Copies of the event objects ``values`` (ObsPy's or plain) as objects of
+        this kind, made without validation, which share nothing mutable with
+        them. Fields that this kind's class lacks are dropped.
+        """
+        return [self._copy(v) for v in values]
+
+    def _copy(self, v):
+        if isinstance(v, list | tuple):
+            return self.models(v)
+        if isinstance(v, exact_types()):
+            return self.exact(v.ns)
+        if isinstance(v, np.generic):  # (ObsPy's QuantityError keeps them)
+            return v.item()
+        name = type(v).__name__
+        if name == "ResourceIdentifier":
+            return self.rid(v.id)
+        given, values = v.__dict__, {}
+        for f in self.fields(name):
+            x = given.get(f)
+            if x is not None:
+                values[f] = x if type(x) in _PLAIN else self._copy(x)
+        return self.new(name, **values)
 
     def catalog(self, events: list, **attributes):
         attributes.setdefault("resource_id", self.rid(new_ids("tables/catalog", 1)[0]))
         return self.new("Catalog", events=events, **attributes)
+
+
+#: The types of values that copies share with their source.
+_PLAIN = frozenset({str, float, int, bool})
 
 
 class _Plain:
@@ -878,156 +792,6 @@ class PlainKit(Kit):
         value = value if isinstance(value, str) else float(value)
         extra = obj.__dict__.setdefault("extra", {})
         extra[name] = {"value": value, "namespace": NAMESPACE}
-
-
-_PLAIN = frozenset({str, float, int, bool})
-
-
-class Converter:
-    """
-    Copies of ObsPy or plain event objects as objects of the kind of kit
-    ``k``, made as the kit makes them (no validation, no ObsPy setters) and
-    sharing nothing mutable with the source. Fields the target class lacks are
-    dropped. An object without a resource id gets `generated_id()` from the id
-    of the object holding it, as the reader gives it.
-    """
-
-    def __init__(self, k):
-        self.k = k
-        self.new = k.new
-        self.rid = k.rid
-        self._plans: dict = {}
-
-    def _plan(self, name: str) -> tuple:
-        plan = self._plans.get(name)
-        if plan is None:
-            fields = self.k.fields(name)
-            plan = self._plans[name] = (
-                tuple(f for f in fields if f != "resource_id"),
-                "resource_id" in fields,
-                _snake(name),
-            )
-        return plan
-
-    def obj(self, x, parent: str, i: int, rid: str | None = None):
-        """
-        ``x`` as the target kind; ``parent`` and ``i`` make its id when it
-        has none (``rid`` overrides it; a list's items get theirs from
-        `child_ids()`). The ids made for its children start with its id.
-        """
-        name = type(x).__name__
-        if name == "ResourceIdentifier":
-            return self.rid(x.id)
-        fields, has_rid, kind = self._plan(name)
-        d = x.__dict__
-        values = {}
-        own = parent
-        if has_rid:
-            if rid is None:
-                r = d.get("resource_id")
-                rid = r.id if r is not None and r.id else generated_id(parent, kind, i)
-            values["resource_id"] = self.rid(rid)
-            own = rid
-        for f in fields:
-            v = d.get(f)
-            if v is not None:
-                values[f] = self.value(v, own)
-        return self.new(name, **values)
-
-    def value(self, v, parent: str):
-        t = type(v)
-        if t in _PLAIN:
-            return v
-        if isinstance(v, list | tuple):
-            rids = None
-            if v and "resource_id" in getattr(v[0], "__dict__", ()):
-                rids = child_ids(v, parent, _snake(type(v[0]).__name__))
-            return [
-                e
-                if type(e) in _PLAIN
-                else self.value_at(e, parent, j, None if rids is None else rids[j])
-                for j, e in enumerate(v)
-            ]
-        return self.value_at(v, parent, 0)
-
-    def value_at(self, v, parent: str, i: int, rid: str | None = None):
-        if isinstance(v, exact_types()):
-            return self.k.exact(v.ns)
-        if isinstance(v, np.generic):  # (ObsPy's QuantityError keeps them)
-            return v.item()
-        return self.obj(v, parent, i, rid)
-
-
-def _snake(name: str) -> str:
-    return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
-
-
-def with_ids(event, key: str, k) -> dict:
-    """
-    The child lists of an event that hold objects without a resource id
-    (or origins with arrivals without one), with those objects `updated()` to
-    carry the ids the tables gave them, so that outputs can refer to them; an
-    event without an id also takes its id of the tables (``resource_id``). An
-    object shared by events carries in each the id of that event's tables
-    (``.../e/pick/0``, ``.../f/pick/0``).
-    """
-    from seis.core._obspy import updated
-
-    def has_id(o) -> bool:
-        return bool(_rid(o.resource_id))
-
-    out = {} if _rid(event.resource_id) else {"resource_id": k.rid(key)}
-    for attr, kind in KINDS.items():
-        if attr == "arrivals":
-            continue
-        objs = getattr(event, attr)
-        if all(
-            has_id(o) and (attr != "origins" or all(has_id(a) for a in o.arrivals))
-            for o in objs
-        ):
-            continue
-        new = []
-        for o, rid in zip(objs, child_ids(objs, key, kind), strict=True):
-            changes = {}
-            if _rid(o.resource_id) != rid:
-                changes["resource_id"] = k.rid(rid)
-            if attr == "origins":
-                arrival_ids = child_ids(o.arrivals, rid, "arrival")
-                if any(
-                    _rid(a.resource_id) != i
-                    for a, i in zip(o.arrivals, arrival_ids, strict=True)
-                ):
-                    changes["arrivals"] = [
-                        a
-                        if _rid(a.resource_id) == i
-                        else updated(a, {"resource_id": k.rid(i)})
-                        for a, i in zip(o.arrivals, arrival_ids, strict=True)
-                    ]
-            new.append(updated(o, changes) if changes else o)
-        out[attr] = new
-    return out
-
-
-def lacks_ids(event) -> bool:
-    """
-    Whether an object of ``event`` (or an arrival of its origins) has no
-    resource id, so that `with_ids()` gives it one.
-    """
-    d = event.__dict__
-    for attr in _ID_LISTS:
-        for o in d[attr]:
-            rid = o.__dict__.get("resource_id")
-            if rid is None or not rid.id:
-                return True
-    return any(
-        not _rid(a.__dict__.get("resource_id"))
-        for o in d["origins"]
-        for a in o.__dict__["arrivals"]
-    )
-
-
-#: The event lists whose objects have ids of the tables.
-_ID_LISTS = tuple(attr for attr in KINDS if attr != "arrivals")
 
 
 @contextmanager
@@ -1648,17 +1412,11 @@ def build_catalog(tables, kind: str):
 
 
 __all__ = [
-    "Converter",
     "PlainKit",
     "build_catalog",
     "build_children",
     "build_events",
-    "child_ids",
-    "content_digest",
-    "generated_id",
     "kit",
-    "lacks_ids",
     "paused_gc",
     "read_events",
-    "with_ids",
 ]

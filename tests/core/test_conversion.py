@@ -1,7 +1,7 @@
 """
-Conversions between ObsPy catalogs and event tables, the ids the tables
-give objects without one, and events that cannot be used: the caller's
-objects are never changed, and one bad event never aborts the catalog.
+Conversions between ObsPy catalogs and event tables, and events that cannot
+be used: the caller's objects are never changed, and one bad event never aborts
+the catalog.
 """
 
 from __future__ import annotations
@@ -42,16 +42,12 @@ def _picks(n: int, location=None) -> list:
 
 def _awkward_catalog() -> ev.Catalog:
     """
-    Unusual events that ObsPy allows: None location codes, a pick and arrivals
-    without a publicID, an origin without time.
+    Unusual events that ObsPy allows: None location codes, an origin without
+    time.
     """
     picks = _picks(3)
-    picks[0].resource_id = None
     origin = ev.Origin(time=T0, latitude=1.0, longitude=2.0)
-    origin.arrivals = [
-        ev.Arrival(pick_id=p.resource_id, phase="P", force_resource_id=False)
-        for p in picks[1:]
-    ]
+    origin.arrivals = [ev.Arrival(pick_id=p.resource_id, phase="P") for p in picks[1:]]
     first = ev.Event(
         resource_id=ev.ResourceIdentifier("smi:local/awkward/0"),
         picks=picks,
@@ -119,13 +115,7 @@ class TestInputUnchanged:
                 f"smi:local/awkward/{i}" for i in range(3)
             ]
         assert cat == before and _attribute_names(cat) == names
-        first = out.events[0]
-        assert first.picks[0].waveform_id.location_code is None
-        assert first.picks[0].resource_id.id == "smi:local/awkward/0/pick/0"
-        origin = first.origins[0]
-        assert [a.resource_id.id for a in origin.arrivals] == [
-            f"{origin.resource_id.id}/arrival/{j}" for j in range(2)
-        ]
+        assert out.events[0].picks[0].waveform_id.location_code is None
 
 
 class TestObsPyOutput:
@@ -269,59 +259,6 @@ class TestConvert:
             T.to_catalog(42)
 
 
-class TestGeneratedIds:
-    """Ids the tables give objects without one reach the output objects."""
-
-    def test_pick_without_id(self):
-        cat = _awkward_catalog()
-        source_pick = cat.events[0].picks[0]
-        t = T.to_tables(cat)
-        pid = t.picks["resource_id"].iloc[0]
-        assert pid == "smi:local/awkward/0/pick/0"
-        origins = T.new_rows(
-            "origins", "p", event_id=["smi:local/awkward/0"], time=[0.0]
-        )
-        arrivals = T.new_rows(
-            "arrivals",
-            "p",
-            origin_id=origins["resource_id"].to_numpy(),
-            pick_id=[pid],
-            phase="P",
-        )
-        out = T.output_results(cat, t, {"origins": origins, "arrivals": arrivals})
-        event = out.events[0]
-        assert event.picks[0].resource_id.id == pid
-        arrival = event.origins[-1].arrivals[0]
-        assert arrival.pick_id.get_referred_object() is event.picks[0]
-        assert event.picks[0] is not source_pick
-        assert source_pick.resource_id is None
-
-    def test_origin_without_id(self):
-        picks = _picks(3)
-        origin = ev.Origin(time=T0, force_resource_id=False)
-        origin.arrivals = [
-            ev.Arrival(pick_id=p.resource_id, phase="P", force_resource_id=False)
-            for p in picks
-        ]
-        event = ev.Event(
-            resource_id=ev.ResourceIdentifier("smi:x/e"), picks=picks, origins=[origin]
-        )
-        t = T.to_tables(event)
-        oid = t.origins["resource_id"].iloc[0]
-        assert oid == "smi:x/e/origin/0"
-        assert t.arrivals["origin_id"].tolist() == [oid] * 3
-        assert t.arrivals["resource_id"].tolist() == [
-            f"{oid}/arrival/{j}" for j in range(3)
-        ]
-        out = T.output_results(event, t, _new_origin(t, "smi:x/e"))
-        assert out.origins[0].resource_id.id == oid
-        assert [a.resource_id.id for a in out.origins[0].arrivals] == [
-            f"{oid}/arrival/{j}" for j in range(3)
-        ]
-        assert origin.resource_id is None
-        assert all(a.resource_id is None for a in origin.arrivals)
-
-
 class TestQuakeML:
     def test_converted_output_writes_and_reads(self, tmp_path):
         cat = rich_catalog(3)
@@ -355,7 +292,7 @@ class TestQuakeML:
             buf.seek(0)
             back = read_events(buf)
         assert len(back) == 3 and back.events[0].picks[0].resource_id.id == (
-            "smi:local/awkward/0/pick/0"
+            cat.events[0].picks[0].resource_id.id
         )
 
 
@@ -421,14 +358,12 @@ class TestOddObjects:
 
 
 class TestCounterpartFindings:
-    """Generated ids of copies, preferred ids of copied lists, numpy values."""
+    """Results of copies, and preferred ids of copied lists."""
 
     def test_copy_ids_follow_the_tables(self):
         event = ev.Event(resource_id=ev.ResourceIdentifier("smi:x/e"), picks=_picks(3))
-        event.picks[0].resource_id = None
         cat = ev.Catalog(events=[event, event.copy()])
         t = T.to_tables(cat)
-        assert t.picks["resource_id"].iloc[3] == "smi:x/e#2/pick/0"
         parts = [_new_origin(t, e) for e in ("smi:x/e", "smi:x/e#2")]
         results = {
             n: pd.concat([p[n] for p in parts], ignore_index=True)
@@ -439,15 +374,11 @@ class TestCounterpartFindings:
             pick_ids = {p.resource_id.id for p in e.picks}
             assert e.origins[-1].arrivals[0].pick_id.id in pick_ids
         assert out.events[1].resource_id.id == "smi:x/e"
-        assert out.events[1].picks[0].resource_id.id == "smi:x/e#2/pick/0"
 
     def test_preferred_origin_follows_its_copy(self):
         picks = _picks(3)
         origin = ev.Origin(time=T0)
-        origin.arrivals = [
-            ev.Arrival(pick_id=p.resource_id, phase="P", force_resource_id=False)
-            for p in picks
-        ]
+        origin.arrivals = [ev.Arrival(pick_id=p.resource_id, phase="P") for p in picks]
         event = ev.Event(
             resource_id=ev.ResourceIdentifier("smi:x/e"),
             picks=picks,
@@ -458,9 +389,7 @@ class TestCounterpartFindings:
         rows = T.new_rows("focal_mechanisms", "p", event_id=["smi:x/e"])
         out = T.output_results(event, t, {"focal_mechanisms": rows})
         assert out.preferred_origin() is out.origins[0] is not origin
-        assert out.origins[0].arrivals[0].resource_id is not None
         assert event.preferred_origin() is origin
-        assert origin.arrivals[0].resource_id is None
 
     def test_numpy_values_in_quantity_errors(self):
         """ObsPy keeps them; the objects that tables hold have plain numbers."""

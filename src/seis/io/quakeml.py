@@ -471,7 +471,7 @@ def read_tables(src: Source):
     The event tables of a QuakeML source: those of
     ``to_tables(read_quakeml(src))``, read from the store's arrays without
     ObsPy and without building objects (except those of the ``objects``
-    columns, and every event when one has no resource id).
+    columns).
     """
     from seis.core.tables import tables_of_columns, to_tables
     from seis.io._quakeml_tables import tables_columns
@@ -481,9 +481,10 @@ def read_tables(src: Source):
         return to_tables(_obspy_read(src))
     with paused_gc():
         builder = _Builder(store, "plain")
-        columns = tables_columns(store, _SCHEMA, builder)
-        if columns is None:
-            columns = _objects.read_events(builder.events())
+        try:
+            columns = tables_columns(store, _SCHEMA, builder)
+        except ValueError as e:  # (an object without a resource id)
+            raise ValueError(f"{src.name}: {e}") from None
         return tables_of_columns(columns)
 
 

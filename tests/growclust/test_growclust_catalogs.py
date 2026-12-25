@@ -93,13 +93,10 @@ def test_reference_origin_is_the_events_own(dataset, dts, clean):
     assert run(cat, dataset, dts)[0] == clean[0]
 
 
-def test_events_without_ids_and_repeated_events(dataset):
-    """Events without a resource id get one from their content and repeated
-    events ``x#2``, as the differential times name them (before: a
-    ``ValueError`` "event_id values must be unique")."""
+def test_repeated_events(dataset):
+    """A repeated event is ``x#2``, as the differential times name it (before:
+    a ``ValueError`` "event_id values must be unique")."""
     cat = to_catalog(dataset.catalog)
-    cat[0].resource_id = None
-    cat[1].resource_id = None
     cat.append(cat[2].copy())
     dts = catalog_differential_times(cat).assign(cc=1.0)
     ids = events_table(cat)["event_id"]
@@ -111,11 +108,8 @@ def test_events_without_ids_and_repeated_events(dataset):
             cat, dataset.inventory, dataset.model, differential_times=dts, **SHIFTS
         )
     assert all(len(e.origins) == 2 for e in out)
-    # Id-less output events carry the tables' ids, a repeated event keeps its
-    # own; the input is not changed.
     assert [str(e.resource_id) for e in out[:12]] == list(ids[:12])
-    assert out[12].resource_id == cat[2].resource_id
-    assert cat[0].resource_id is None
+    assert out[12].resource_id == cat[2].resource_id  # (its own)
 
 
 def test_an_event_without_an_origin_time_is_left_out(dataset, dts):

@@ -914,14 +914,10 @@ def test_a_run_without_a_usable_polarity_is_an_error(with_arrivals):
     assert str(err.value).endswith(MISSING_RAY_HINT)
 
 
-def test_events_without_a_resource_id_get_their_own_streams(dataset):
-    """
-    Events read without a resource id get content ids, so each has its own
-    random stream, which does not depend on the other events.
-    """
+def test_events_have_their_own_streams(dataset):
+    """Each event has a random stream of its own, which does not depend on the
+    other events."""
     cat = to_catalog(dataset.catalog)[:3]
-    for event in cat:
-        event.resource_id = None
     inputs = collect(cat, dataset.inventory, True, sp_ratios=None)
     streams = inputs.events["random_stream"].tolist()
     assert len(set(streams)) == 3

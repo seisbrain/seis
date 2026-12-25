@@ -1206,24 +1206,6 @@ def test_repeated_events_are_numbered(dataset):
     assert f"{first}#2" in set(dt["event_id_1"]) | set(dt["event_id_2"])
 
 
-def test_events_and_picks_without_ids(dataset):
-    """An event without a resource id gets a content id, and its picks
-    without ids are used (before the migration: an AttributeError)."""
-    catalog = to_catalog(dataset.catalog)
-    catalog[5].resource_id = None
-    for pick in catalog[6].picks[:3]:
-        pick.resource_id = None
-    base = table(dd(dataset.catalog, dataset.inventory, dataset.model))
-    frame = table(dd(catalog, dataset.inventory, dataset.model))
-    assert frame["event_id"][5].startswith("smi:local/seis/tables/event/")
-    assert frame["relocated"].all()
-    # The same relocation (the content id changes no input).
-    for col in ("latitude", "longitude", "depth"):
-        np.testing.assert_array_equal(frame[col], base[col])
-    out = dd(catalog, dataset.inventory, dataset.model)
-    assert len(out[5].origins) == 2
-
-
 def test_preferred_origin_of_another_event(dataset):
     """A preferred origin id naming another event's origin is not followed:
     the event starts from its own last origin (before the migration obsplus

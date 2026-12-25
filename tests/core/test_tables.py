@@ -1755,17 +1755,6 @@ class TestRepeatedIds:
             "smi:sc/pick/1"
         ] * 2
 
-    def test_arrivals_without_public_id(self, full):
-        event = copy.deepcopy(full.events[0])
-        for arrival in event.origins[0].arrivals:
-            arrival.resource_id = None
-        t = T.to_tables(event)
-        origin_id = event.origins[0].resource_id.id
-        ids = t.arrivals.loc[t.arrivals["origin_id"] == origin_id, "resource_id"]
-        assert ids.tolist() == [f"{origin_id}/arrival/{i}" for i in range(len(ids))]
-        out = T.output_results(event, t, _one_origin(t))
-        assert len(out.origins) == 4
-
     def test_repeated_ids_keep_the_first(self, full):
         cat = copy.deepcopy(full)
         bad = cat.events[0]
@@ -1941,7 +1930,7 @@ def test_waveform_resource_uri_only():
 
 
 class TestRepeatedIdsAndReferences:
-    """Ids shared across events, nested references, events without an id."""
+    """Ids shared across events, and nested references."""
 
     def test_arrivals_stay_with_their_event(self):
         # Two events share an origin id with different arrivals.
@@ -1983,19 +1972,6 @@ class TestRepeatedIdsAndReferences:
             is not other.events[0].origins[0]
         )
         assert got.moment_magnitude_id.get_referred_object() is event.magnitudes[0]
-
-    def test_event_without_id(self):
-        source = ev.Event(picks=[ev.Pick(time=T0)])
-        source.resource_id = None
-        t = T.to_tables(source)
-        eid = t.events["event_id"].iloc[0]
-        results = _one_origin(t)
-        results["events"] = T.new_rows("events", "p", event_id=[eid], comments="hi")
-        out = T.output_results(source, t, results)
-        # The changed copy carries its id of the tables; the source has none.
-        assert out.resource_id.id == eid and source.resource_id is None
-        assert len(out.origins) == 1 and out.comments[-1].text == "hi"
-        assert str(out.comments[-1].resource_id.id) == f"{eid}/comment/0"
 
     def test_ids_of_new_comments(self):
         """On from the highest number there is, not from how many there are."""
@@ -2069,98 +2045,43 @@ def _wid(station):
     return ev.WaveformStreamID("XX", station, "", "HHZ")
 
 
-class TestGeneratedIds:
-    """Generated ids never take an id that a sibling has (item: a pick
-    without an id next to a pick whose explicit id is the generated one)."""
+class TestMissingIds:
+    """An object of a row without a resource id is an error that names it."""
 
-    @staticmethod
-    def _event():
-        eid = "smi:local/e"
-        picks = [
-            ev.Pick(time=T0, waveform_id=_wid("A"), force_resource_id=False),
-            ev.Pick(
-                resource_id=ev.ResourceIdentifier(f"{eid}/pick/0"),
-                time=T0 + 1,
-                waveform_id=_wid("B"),
-            ),
-        ]
-        origin = ev.Origin(
-            resource_id=ev.ResourceIdentifier("smi:local/o"), time=T0, latitude=1.0
-        )
-        origin.arrivals = [
-            ev.Arrival(
-                pick_id=picks[0].resource_id, phase="P", force_resource_id=False
-            ),
-            ev.Arrival(
-                resource_id=ev.ResourceIdentifier("smi:local/o/arrival/0"),
-                pick_id=picks[1].resource_id,
-                phase="P",
-            ),
-        ]
-        picks[0].resource_id = None
-        origin.arrivals[0].pick_id = None
-        return ev.Event(
-            resource_id=ev.ResourceIdentifier(eid), picks=picks, origins=[origin]
-        )
+    @pytest.mark.parametrize("attr", _objects.CHILDREN)
+    def test_an_object_of_an_event(self, attr):
+        cat = rich_catalog()
+        objects, eid = getattr(cat[1], attr), cat[1].resource_id.id
+        objects.append(type(objects[0])(force_resource_id=False))
+        with pytest.raises(
+            ValueError, match=rf"^{attr}\[3\] of event {eid} has no res"
+        ):
+            T.to_tables(cat)
 
-    def test_nested_objects_read_like_conversion(self):
-        # Objects held in a column (station magnitudes) get their ids as a
-        # direct conversion gives them, not one at a time.
-        eid = "smi:local/e"
-        event = ev.Event(
-            resource_id=ev.ResourceIdentifier(eid),
-            station_magnitudes=[
-                ev.StationMagnitude(mag=1.0, force_resource_id=False),
-                ev.StationMagnitude(
-                    resource_id=ev.ResourceIdentifier(f"{eid}/station_magnitude/0"),
-                    mag=2.0,
-                ),
-            ],
-        )
-        event.station_magnitudes[0].resource_id = None
-        ids = [f"{eid}/station_magnitude/0#2", f"{eid}/station_magnitude/0"]
-        held = T.to_tables(event).events["station_magnitudes"].iloc[0]
-        assert [m.resource_id.id for m in held] == ids
-        direct = T.to_catalog(T.to_tables(event)).events[0]
-        assert [m.resource_id.id for m in direct.station_magnitudes] == ids
+    def test_an_event_or_arrival(self):
+        cat = rich_catalog()
+        origin = cat[1].origins[2]
+        origin.arrivals.append(ev.Arrival(force_resource_id=False))
+        found = rf"^arrivals\[3\] of origin {origin.resource_id.id} has no resource id"
+        with pytest.raises(ValueError, match=found):
+            T.to_tables(cat)
+        cat.append(ev.Event(force_resource_id=False))
+        with pytest.raises(ValueError, match=r"^events\[2\] has no resource id: give"):
+            T.to_tables(cat)
 
-    def test_generated_ids_avoid_explicit_ones(self):
-        event = self._event()
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", EventSkippedWarning)
-            t = T.to_tables(event)
-        picks = ["smi:local/e/pick/0#2", "smi:local/e/pick/0"]
-        arrivals = ["smi:local/o/arrival/0#2", "smi:local/o/arrival/0"]
-        assert t.picks["resource_id"].tolist() == picks
-        assert t.arrivals["resource_id"].tolist() == arrivals
-        # The output gives the objects the ids the tables gave them.
-        out = T.output_results(event, t, _one_origin(t))
-        assert [p.resource_id.id for p in out.picks] == picks
-        assert [a.resource_id.id for a in out.origins[0].arrivals] == arrivals
-        assert out.origins[-1].arrivals[0].pick_id.id == picks[0]
-        back = T.to_tables(out)
-        assert back.picks["resource_id"].tolist() == picks
-        assert back.arrivals["resource_id"].tolist()[:2] == arrivals
-        assert event.picks[0].resource_id is None  # the input is unchanged
-
-    def test_child_ids(self):
-        objs = [
-            ev.Comment(text="a", force_resource_id=False),
-            ev.Comment(text="b", resource_id=ev.ResourceIdentifier("p/comment/0")),
-            ev.Comment(text="c", resource_id=ev.ResourceIdentifier("p/comment/0#2")),
-            ev.Comment(text="d", force_resource_id=False),
-        ]
-        assert _objects.child_ids(objs, "p", "comment") == [
-            "p/comment/0#3",
-            "p/comment/0",
-            "p/comment/0#2",
-            "p/comment/3",
-        ]
+    def test_objects_of_cells_may_lack_one(self):
+        magnitude = ev.StationMagnitude(mag=1.0, comments=[ev.Comment(text="x")])
+        magnitude.resource_id = magnitude.comments[0].resource_id = None
+        t = T.to_tables(ev.Event(station_magnitudes=[magnitude]))
+        (held,) = t.events["station_magnitudes"][0]
+        (back,) = T.to_catalog(t)[0].station_magnitudes
+        for m in (held, back):
+            assert m.resource_id is m.comments[0].resource_id is None and m.mag == 1.0
 
 
 class TestCopiedOriginReferences:
-    """An origin copied to give its arrivals ids: the output's references
-    resolve to the copy, the caller's to the caller's objects."""
+    """The output's references resolve to its own objects, the caller's to the
+    caller's."""
 
     @staticmethod
     def _catalog(mode: str = "set"):
@@ -2171,7 +2092,6 @@ class TestCopiedOriginReferences:
         pick = ev.Pick(resource_id=rid("smi:x/p"), time=T0, waveform_id=_wid("A"))
         origin = ev.Origin(resource_id=rid("smi:x/o"), time=T0, latitude=1.0)
         origin.arrivals = [ev.Arrival(pick_id=rid("smi:x/p"), phase="P")]
-        origin.arrivals[0].resource_id = None
         amplitude = ev.Amplitude(resource_id=rid("smi:x/a"), pick_id=rid("smi:x/p"))
         station_mag = ev.StationMagnitude(
             resource_id=rid("smi:x/sm"), origin_id=rid("smi:x/o"), mag=1.0
@@ -2262,8 +2182,6 @@ class TestCopiedOriginReferences:
             out = T.output_results(cat, t, results)
             mine, theirs = out.events[0], cat.events[0]
             assert mine.origins[0] is not theirs.origins[0]  # the copy
-            assert mine.origins[0].arrivals[0].resource_id.id == "smi:x/o/arrival/0"
-            assert theirs.origins[0].arrivals[0].resource_id is None
             self._assert_resolve_within(mine)
             self._assert_resolve_within(theirs)
             assert mine.picks[0] == theirs.picks[0]
@@ -2441,56 +2359,11 @@ class TestRepeatedObjects:
             assert len(arrivals) == n
 
 
-class TestEventStreams:
-    """Content ids of events without a resource id (not their position)."""
-
-    @staticmethod
-    def _anonymous(k):
-        """An event without an id (its origin and pick have theirs)."""
-        rid = ev.ResourceIdentifier
-        e = ev.Event(
-            origins=[
-                ev.Origin(
-                    resource_id=rid(f"smi:c/o/{k}"),
-                    time=T0 + k,
-                    latitude=1.0 + k,
-                    longitude=2.0,
-                )
-            ],
-            picks=[
-                ev.Pick(
-                    resource_id=rid(f"smi:c/p/{k}"),
-                    time=T0 + k + 1,
-                    waveform_id=_wid("A"),
-                    phase_hint="P",
-                )
-            ],
-            magnitudes=[ev.Magnitude(resource_id=rid(f"smi:c/m/{k}"), mag=1.5)],
-        )
-        e.resource_id = None
-        return e
-
-    def test_mapping_input_takes_event_id(self):
-        events = pd.DataFrame({"event_id": ["a", "b"]})
-        t = T.to_tables({"events": events})
-        assert (t.events["source_id"] == "").all()
-        assert t.events["event_id"].tolist() == ["a", "b"]
-
-    def test_position_free_without_an_id(self):
-        named = ev.Event(resource_id=ev.ResourceIdentifier("smi:local/event/1"))
-        a, b = self._anonymous(0), self._anonymous(1)
-        first = T.to_tables(ev.Catalog(events=[a, named, b])).events["event_id"]
-        swapped = T.to_tables(ev.Catalog(events=[b, a, named])).events["event_id"]
-        assert first.tolist() == [swapped[1], "smi:local/event/1", swapped[0]]
-        doubled = T.to_tables(ev.Catalog(events=[a, copy.deepcopy(a)]))
-        assert doubled.events["event_id"].tolist() == [first[0], first[0] + "#2"]
-
-    def test_content_digest_golden(self):
-        key = T.to_tables(self._anonymous(0)).events["event_id"].iloc[0]
-        assert key == "smi:local/seis/tables/event/" + _objects.content_digest(
-            self._anonymous(0)
-        )
-        assert _objects.content_digest(self._anonymous(0)) == "1920a3af841f9cb7"
+def test_mapping_input_takes_event_id():
+    events = pd.DataFrame({"event_id": ["a", "b"]})
+    t = T.to_tables({"events": events})
+    assert (t.events["source_id"] == "").all()
+    assert t.events["event_id"].tolist() == ["a", "b"]
 
 
 def _digests(tables) -> list[str]:
@@ -2498,12 +2371,6 @@ def _digests(tables) -> list[str]:
     return [
         int(x).to_bytes(8, "little", signed=True).hex() for x in T.stream_ids(tables)
     ]
-
-
-def _idless(obj):
-    """``obj`` without a resource id (as an object made without one)."""
-    obj.resource_id = None
-    return obj
 
 
 class TestRepeatedIdBinding:
@@ -2522,157 +2389,38 @@ class TestRepeatedIdBinding:
         arrival = out.origins[-1].arrivals[0]
         assert arrival.pick_id.get_referred_object() is out.picks[0]
 
-    def test_relinked_reference_binds_to_the_first_origin(self):
-        # Both origins get copies (their arrivals get ids); the magnitude's
-        # reference to their id is bound to the first copy.
-        rid = ev.ResourceIdentifier
-        origin = ev.Origin(resource_id=rid("smi:x/o"), time=T0)
-        origin.arrivals = [_idless(ev.Arrival(phase="P"))]
-        twin = copy.copy(origin)
-        twin.arrivals = [_idless(ev.Arrival(phase="S"))]
-        twin.time = T0 + 5
-        event = ev.Event(
-            resource_id=rid("smi:x/e"),
-            picks=[ev.Pick(time=T0, waveform_id=_wid("A"))],
-            origins=[origin, twin],
-            magnitudes=[ev.Magnitude(mag=1.0, origin_id=rid("smi:x/o"))],
-        )
-        with pytest.warns(DataSkippedWarning):
-            t = T.to_tables(event)
-        out = T.output_results(event, t, _one_origin(t))
-        target = out.magnitudes[0].origin_id.get_referred_object()
-        assert target is out.origins[0]
-        assert target.time == T0
 
-
-class TestSharedObjects:
-    """An id-less object shared by two events: each output event's object
-    carries the id its tables gave it."""
-
-    @staticmethod
-    def _catalog():
-        pick = _idless(ev.Pick(time=T0, waveform_id=_wid("A")))
-        origin = ev.Origin(time=T0, latitude=1.0)
-        origin.arrivals = [_idless(ev.Arrival(phase="P"))]
-        _idless(origin)
-        events = [
-            ev.Event(resource_id=ev.ResourceIdentifier(f"smi:x/{e}"))
-            for e in ("e", "f")
-        ]
-        for event in events:
-            event.picks = [pick]
-            event.origins = [origin]
-        return ev.Catalog(events=events)
-
-    def test_each_event_carries_its_ids(self):
-        # (Only ObsPy objects can lack an id.)
-        cat = self._catalog()
-        t = T.to_tables(cat)
-        assert t.picks["resource_id"].tolist() == ["smi:x/e/pick/0", "smi:x/f/pick/0"]
-        out = T.output_results(cat, t, _one_origin(t))
-        assert out is not cat
-        assert [p.resource_id for e in cat.events for p in e.picks] == [None, None]
-        for event in out.events:
-            eid = event.resource_id.id
-            rows = {
-                name: df.loc[df["event_id"] == eid, "resource_id"].tolist()
-                for name, df in (("picks", t.picks), ("arrivals", t.arrivals))
-            }
-            assert [p.resource_id.id for p in event.picks] == rows["picks"]
-            assert event.origins[0].resource_id.id == f"{eid}/origin/0"
-            arrivals = [a.resource_id.id for o in event.origins for a in o.arrivals]
-            assert arrivals[:1] == rows["arrivals"][:1]
-            # The new arrival names the event's own pick.
-            assert event.origins[-1].arrivals[0].pick_id.id == rows["picks"][0]
-        assert len({id(e.picks[0]) for e in out.events}) == 2
-
-
-def _notes(*event_ids) -> dict:
-    """Results that add a comment to each of the events."""
-    return {
-        "events": pd.DataFrame(
-            {"event_id": list(event_ids), "comments": [("note",)] * len(event_ids)}
-        )
-    }
-
-
-class TestReferencesToCopies:
-    """References in the output resolve to the output's objects, the first
-    of a repeated id, wherever with_ids made copies."""
-
-    def test_unchanged_first_origin_wins(self):
-        # Only the second origin is copied (its arrival gets an id); the
-        # magnitude, which resolved to it, binds to the first, unchanged.
-        rid = ev.ResourceIdentifier
-        first = ev.Origin(resource_id=rid("smi:r1/o"), time=T0)
-        second = ev.Origin(resource_id=rid("smi:r1/o"), time=T0 + 5)
-        second.arrivals = [_idless(ev.Arrival(phase="P"))]
-        magnitude = ev.Magnitude(mag=1.0, origin_id=rid("smi:r1/o"))
-        event = ev.Event(
-            resource_id=rid("smi:r1/e"),
-            origins=[first, second],
-            magnitudes=[magnitude],
-        )
-        assert magnitude.origin_id.get_referred_object() is second
-        with pytest.warns(DataSkippedWarning):
-            t = T.to_tables(event)
-        out = T.output_results(event, t, _notes("smi:r1/e"))
-        assert out.magnitudes[0].origin_id.get_referred_object() is out.origins[0]
-        assert out.origins[0].time == T0
-        assert magnitude.origin_id.get_referred_object() is second  # the caller's
-
-    def test_existing_references_follow_copies(self):
-        # e and f share an id-less pick and origin; f's amplitude and focal
-        # mechanism name (and are bound to) them by f's ids of the tables.
-        rid = ev.ResourceIdentifier
-        pick = _idless(ev.Pick(time=T0, waveform_id=_wid("A")))
-        origin = _idless(ev.Origin(time=T0, latitude=1.0))
-        e, f = (ev.Event(resource_id=rid(f"smi:r2/{x}")) for x in "ef")
-        for event in (e, f):
-            event.picks, event.origins = [pick], [origin]
-        pick_id, origin_id = rid("smi:r2/f/pick/0"), rid("smi:r2/f/origin/0")
-        pick_id.set_referred_object(pick, warn=False)
-        origin_id.set_referred_object(origin, warn=False)
-        f.amplitudes = [ev.Amplitude(pick_id=pick_id)]
-        f.focal_mechanisms = [ev.FocalMechanism(triggering_origin_id=origin_id)]
-        cat = ev.Catalog(events=[e, f])
-        t = T.to_tables(cat)
-        out = T.output_results(cat, t, _notes("smi:r2/e", "smi:r2/f"))
-        g = out.events[1]
-        assert g.picks[0].resource_id.id == pick_id.id
-        assert g.amplitudes[0].pick_id.get_referred_object() is g.picks[0]
-        mechanism = g.focal_mechanisms[0]
-        assert mechanism.triggering_origin_id.get_referred_object() is g.origins[0]
-
-    def test_events_without_results_carry_their_ids(self):
-        pick = _idless(ev.Pick(time=T0, waveform_id=_wid("A")))
-        events = [
-            ev.Event(resource_id=ev.ResourceIdentifier(f"smi:r3/{x}"), picks=[pick])
-            for x in "ef"
-        ]
-        cat = ev.Catalog(events=events)
-        t = T.to_tables(cat)
-        out = T.output_results(cat, t, _notes("smi:r3/e"))
-        assert [e.picks[0].resource_id.id for e in out] == [
-            "smi:r3/e/pick/0",
-            "smi:r3/f/pick/0",
-        ]
-        back = T.to_tables(out).picks["resource_id"].tolist()
-        assert back == t.picks["resource_id"].tolist()
+def test_unchanged_first_origin_wins():
+    # The magnitude, which resolved to the second origin of its id, binds to
+    # the first in the output.
+    rid = ev.ResourceIdentifier
+    first = ev.Origin(resource_id=rid("smi:r1/o"), time=T0)
+    second = ev.Origin(resource_id=rid("smi:r1/o"), time=T0 + 5)
+    magnitude = ev.Magnitude(mag=1.0, origin_id=rid("smi:r1/o"))
+    event = ev.Event(
+        resource_id=rid("smi:r1/e"), origins=[first, second], magnitudes=[magnitude]
+    )
+    assert magnitude.origin_id.get_referred_object() is second
+    with pytest.warns(DataSkippedWarning):
+        t = T.to_tables(event)
+    note = T.new_rows("events", "p", event_id=["smi:r1/e"], comments="note")
+    out = T.output_results(event, t, {"events": note})
+    assert out.magnitudes[0].origin_id.get_referred_object() is out.origins[0]
+    assert out.origins[0].time == T0
+    assert magnitude.origin_id.get_referred_object() is second  # the caller's
 
 
 def test_rebinding_leaves_the_callers_objects():
-    # e and f share an id-less pick. f's own amplitude and origin (with an
-    # arrival) name f's id of it, bound to it; an amplitude held by both
-    # events names it too. The output's f holds copies rebound to its copy
-    # of the pick; the caller's objects keep their references.
+    # e and f share a pick, which f's own amplitude and arrival name, and an
+    # amplitude held by both events too. The output's f holds copies rebound to
+    # its copy of the pick; the caller's objects keep their references.
     rid = ev.ResourceIdentifier
-    pick = _idless(ev.Pick(time=T0, waveform_id=_wid("A")))
+    pick = ev.Pick(resource_id=rid("smi:r5/p"), time=T0, waveform_id=_wid("A"))
     e, f = (ev.Event(resource_id=rid(f"smi:r5/{x}")) for x in "ef")
     e.picks = f.picks = [pick]
 
     def named():
-        pick_id = rid("smi:r5/f/pick/0")
+        pick_id = rid("smi:r5/p")
         pick_id.set_referred_object(pick, warn=False)
         return pick_id
 
@@ -2686,12 +2434,12 @@ def test_rebinding_leaves_the_callers_objects():
     out = T.output_results(cat, T.to_tables(cat), {})
     g = out.events[1]
     mine = g.picks[0]
-    assert mine is not pick and mine.resource_id.id == "smi:r5/f/pick/0"
+    assert mine is not pick and mine == pick
     held = (g.amplitudes[0], g.origins[0].arrivals[0], g.amplitudes[1])
     for obj in held:
         assert obj.pick_id.get_referred_object() is mine
     # The caller's objects are as they were.
-    assert e.picks[0] is pick and f.picks[0] is pick and pick.resource_id is None
+    assert e.picks[0] is pick and f.picks[0] is pick
     assert f.amplitudes == [amplitude, both] and f.origins == [origin]
     assert origin.arrivals == [arrival] and e.amplitudes == [both]
     for obj in (amplitude, both, arrival):
@@ -2699,11 +2447,11 @@ def test_rebinding_leaves_the_callers_objects():
 
 
 def test_a_nested_object_shared_between_events_is_copied():
-    # e and f share an id-less pick (so f gets a copy and is relinked) and,
-    # through their distinct focal mechanisms, one moment tensor whose
-    # reference names their origins' common id, bound to e's origin.
+    # e and f share a pick and, through their distinct focal mechanisms, one
+    # moment tensor whose reference names their origins' common id, bound to
+    # e's origin.
     rid = ev.ResourceIdentifier
-    pick = _idless(ev.Pick(time=T0, waveform_id=_wid("A")))
+    pick = ev.Pick(time=T0, waveform_id=_wid("A"))
     origins = [ev.Origin(resource_id=rid("smi:r6/o"), time=T0 + i) for i in range(2)]
     derived = rid("smi:r6/o")
     derived.set_referred_object(origins[0], warn=False)
@@ -2732,13 +2480,13 @@ def test_a_nested_object_shared_between_events_is_copied():
 
 def _random_shared_catalog(rnd):
     """
-    Events sharing an id-less pick, each with its own origin (all with one
+    Events sharing a pick, each with its own origin (all with one
     id), and focal mechanisms, moment tensors, arrivals and amplitudes made
     for an event (referring to its pick and origin) or shared with an
     earlier event at random; and the ``id()`` of the objects so shared.
     """
     rid = ev.ResourceIdentifier
-    pick = _idless(ev.Pick(time=T0, waveform_id=_wid("A")))
+    pick = ev.Pick(resource_id=rid("smi:h/p"), time=T0, waveform_id=_wid("A"))
     pools = {name: [] for name in ("tensor", "mechanism", "arrival", "amplitude")}
     events, reused, bindings = [], set(), []
     for i in range(rnd.randint(2, 4)):
@@ -2758,7 +2506,6 @@ def _random_shared_catalog(rnd):
             pools[slot].append(obj)
             return obj
 
-        pick_id = f"smi:h/{i}/pick/0"  # (the event's id of the shared pick)
         tensor = get(
             "tensor",
             lambda o=origin: ev.MomentTensor(derived_origin_id=bound("smi:h/o", o)),
@@ -2769,10 +2516,10 @@ def _random_shared_catalog(rnd):
                 triggering_origin_id=bound("smi:h/o", o), moment_tensor=t
             ),
         )
-        arrival = get("arrival", lambda p=pick_id: ev.Arrival(pick_id=bound(p, pick)))
+        arrival = get("arrival", lambda: ev.Arrival(pick_id=bound("smi:h/p", pick)))
         origin.arrivals = [arrival]
         amplitude = get(
-            "amplitude", lambda p=pick_id: ev.Amplitude(pick_id=bound(p, pick))
+            "amplitude", lambda: ev.Amplitude(pick_id=bound("smi:h/p", pick))
         )
         events.append(
             ev.Event(
@@ -2817,9 +2564,7 @@ def test_relink_with_random_sharing(rnd):
                 (event.amplitudes[0].pick_id, "picks"),
             ]
             for ref, name in refs:
-                target = lists[name].get(ref.id)
-                if target is not None:  # (an id of the event's own)
-                    assert ref.get_referred_object() is target
+                assert ref.get_referred_object() is lists[name][ref.id]
             # The caller's event keeps its objects.
             now = (
                 old_event.focal_mechanisms[0],

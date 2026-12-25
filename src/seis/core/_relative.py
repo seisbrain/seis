@@ -647,10 +647,9 @@ def events_table(catalog) -> pd.DataFrame:
 def event_numbers(catalog) -> dict[str, int]:
     """
     1-based event numbers (catalog order) by event id of the tables: the
-    resource id, ``x#2`` for the second event with id ``x`` (as the
-    differential time tables name events), and
-    ``smi:local/seis/tables/event/<digest>`` (from its content) for an event
-    without one. ``catalog`` is an ObsPy catalog or event.
+    resource id, and ``x#2`` for the second event with id ``x`` (as the
+    differential time tables name events). ``catalog`` is an ObsPy catalog or
+    event.
     """
     keys = _objects.event_keys(tables.events_of(catalog))
     return {key: i + 1 for i, key in enumerate(keys)}

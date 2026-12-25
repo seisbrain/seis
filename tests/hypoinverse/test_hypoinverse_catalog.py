@@ -278,44 +278,6 @@ def test_preferred_origin_of_another_event_is_not_used(dataset):
     np.testing.assert_array_equal(located(out), located(run(dataset.catalog, dataset)))
 
 
-def test_picks_without_ids_are_linked(dataset):
-    cat = to_catalog(dataset.catalog[:1])
-    for pick in cat[0].picks[:2]:
-        pick.resource_id = None
-    out = run(cat, dataset)[0]
-    origin = out.preferred_origin()
-    picks = {str(p.resource_id): p for p in out.picks}
-    assert None not in [p.resource_id for p in out.picks]
-    assert all(str(a.pick_id) in picks for a in origin.arrivals)
-    used = {
-        picks[str(a.pick_id)].waveform_id.station_code
-        for a in origin.arrivals
-        if a.time_weight is None or a.time_weight > 0
-    }
-    assert origin.quality.used_station_count == len(used) == 16
-
-
-def test_events_without_ids_get_one(dataset):
-    cat = to_catalog(dataset.catalog[:2])
-    cat[0].resource_id = None
-    cat[1].picks = []
-    cat[1].resource_id = None
-    ids = T.to_tables(cat).events["event_id"].tolist()
-    assert all(i.startswith("smi:local/seis/tables/event/") for i in ids)
-    with pytest.warns(LocationFailedWarning, match=f"{ids[1]} ") as rec:
-        out = run(cat, dataset)
-    assert len(rec) == 1
-    # The located event carries its table id; the other is an event of its own
-    # with a comment, sharing its objects with the input.
-    assert str(out[0].resource_id) == ids[0]
-    assert [c.text for c in out[1].comments] == [
-        "Hypoinverse: not located (fewer than 4 usable picks)"
-    ]
-    assert out[1] is not cat[1] and out[1].origins is not cat[1].origins
-    assert out[1].origins[0] == cat[1].origins[0]
-    assert out[0].preferred_origin().method_id is not None
-
-
 def test_repeated_pick_id_uses_the_first(dataset):
     # A pick appended twice is used once (the core keeps the first of a
     # repeated resource id, with a DataSkippedWarning); the event is located

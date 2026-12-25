@@ -70,14 +70,11 @@ def _errors(prefix: str) -> dict:
 
 
 #: One row per event. ``event_id`` is unique: an event that repeats the
-#: resource id of an earlier one (``cat + cat.copy()``) gets ``<id>#2``,
-#: and an event without one ``smi:local/seis/tables/event/<digest>``, from the
-#: event's content (`seis.core._objects.content_digest()`), never from
-#: its position.
-#: ``source_id`` is the event's own resource id (``""`` without one), which
-#: may repeat; events built from the tables take it. ``preferred_*_id`` are the source
-#: of truth for the preferred objects; the ``preferred`` flags of the other
-#: tables mirror them.
+#: resource id of an earlier one (``cat + cat.copy()``) gets ``<id>#2``.
+#: ``source_id`` is the event's own resource id (``""`` in tables that were not
+#: read from a catalog), which may repeat; events built from the tables take it.
+#: ``preferred_*_id`` are the source of truth for the preferred objects; the
+#: ``preferred`` flags of the other tables mirror them.
 #: ``is_new`` is seis's own (`OWN_FIELDS`): whether `seis.detect.associate()` found
 #: the event.
 EVENT_SCHEMA = MappingProxyType(

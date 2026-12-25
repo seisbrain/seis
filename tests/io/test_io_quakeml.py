@@ -298,8 +298,8 @@ def test_values_the_format_does_not_allow():
         "bad</value></time><latitude><value>35,1</value><uncertainty>x</uncertainty>"
         "</latitude><longitude><value>7.5</value></longitude><depth><value>inf"
         "</value></depth><evaluationMode>no</evaluationMode><quality>"
-        "<usedPhaseCount>1.5</usedPhaseCount></quality><arrival><phase>P</phase>"
-        "<timeWeight>1,5</timeWeight></arrival></origin>"
+        '<usedPhaseCount>1.5</usedPhaseCount></quality><arrival publicID="r">'
+        "<phase>P</phase><timeWeight>1,5</timeWeight></arrival></origin>"
         '<amplitude publicID="a"><snr>x</snr></amplitude><focalMechanism '
         'publicID="f"><nodalPlanes preferredPlane="x"/></focalMechanism></event>'
     ).encode()
@@ -311,8 +311,8 @@ def test_values_the_format_does_not_allow():
             "missing: type 'quarry' of event e, time 'bad' of origin o, latitude "
             "'35,1' of origin o, latitude uncertainty 'x' of origin o, depth 'inf' of "
             "origin o, quality usedPhaseCount '1.5' of origin o, evaluationMode 'no' "
-            "of origin o, arrival timeWeight '1,5' of origin o, snr 'x' of amplitude "
-            "a, nodalPlanes preferredPlane 'x' of focalMechanism f"
+            "of origin o, timeWeight '1,5' of arrival r, snr 'x' of amplitude a, "
+            "nodalPlanes preferredPlane 'x' of focalMechanism f"
         ]
         assert caught[0].filename == __file__
     (origin,) = got.origins.itertuples()
@@ -360,8 +360,8 @@ def test_other_quakeml_versions_as_obspy():
         # Numbers and times of other forms.
         '<event publicID="e"><origin publicID="o"><time><value>'
         "2020-01-01T00:00:00.123456789Z</value></time><latitude><value> 1_0 "
-        "</value></latitude></origin><pick><time><value>2500-01-01T00:00:00Z</value></time></pick>"
-        "</event>",
+        '</value></latitude></origin><pick publicID="p"><time><value>'
+        "2500-01-01T00:00:00Z</value></time></pick></event>",
         '<event publicID="e"><focalMechanism publicID="f"><nodalPlanes '
         'preferredPlane="x"><nodalPlane1><strike><value>1</value></strike>'
         '</nodalPlane1></nodalPlanes></focalMechanism><focalMechanism publicID="g">'
@@ -374,7 +374,7 @@ def test_other_quakeml_versions_as_obspy():
         '<x:c>1</x:c><event publicID="e" x:a="1"><x:n><x:m k="v">1</x:m><x:m>2</x:m>'
         '</x:n><x:e k="v"/><x:a>3</x:a><origin publicID="o"><time x:t="1"><value>'
         "2020-01-01T00:00:00Z</value><x:u>u</x:u></time></origin></event>",
-        # No ids (the tables give digests), and a catalog without one.
+        # No ids (an error in the tables), and a catalog without one.
         "<event><origin><time><value>2020-01-01T00:00:00Z</value></time></origin>"
         "<pick><time><value>2020-01-01T00:00:01Z</value></time></pick></event>",
     ],
@@ -397,9 +397,33 @@ def test_reads_as_obspy_in_odd_cases(events):
         tables_equal(sio.read_events(data, file_format="quakeml"), via)
 
 
+@pytest.mark.parametrize(
+    ("event", "named"),
+    [
+        ("<event/>", "events[1]"),
+        (
+            '<event publicID="f"><pick publicID="p"/><pick/></event>',
+            "picks[1] of event f",
+        ),
+        (
+            '<event publicID="f"><origin publicID="n"/><origin publicID="o"><arrival '
+            'publicID="a"/><arrival/></origin></event>',
+            "arrivals[1] of origin o",
+        ),
+    ],
+)
+def test_a_missing_id_is_an_error_that_names_file_and_object(tmp_path, event, named):
+    path = tmp_path / "events.xml"
+    first = '<event publicID="e"><pick publicID="p"/><pick publicID="q"/></event>'
+    path.write_text(doc(first + event))
+    with pytest.raises(ValueError) as error:
+        sio.read_events(path)
+    assert str(error.value).startswith(f"{path}: {named} has no resource id: give it")
+
+
 def test_tables_of_unusual_catalogs():
     # Times out of the datetime64 range, deferred values in children,
-    # several descriptions, own fields in extra, objects without ids.
+    # several descriptions, own fields in extra, a moment tensor without an id.
     ns = "https://seisbrain.github.io/seis"
     events = (
         f'<event publicID="e" xmlns:s="{ns}"><description><text>a</text></description>'
@@ -409,19 +433,21 @@ def test_tables_of_unusual_catalogs():
         "</creationInfo><s:cluster>3</s:cluster><s:n_dt_p><s:x>1</s:x></s:n_dt_p>"
         "<compositeTime><year><value>2020</value></year><month><value>x</value>"
         "</month></compositeTime>"
-        "<arrival><pickID>p</pickID><phase>P</phase></arrival><arrival/></origin>"
-        "<origin><time><value>2500-01-01T00:00:00.1234567891Z</value></time></origin>"
-        "<pick><time><value>2020-01-01T00:00:01Z</value></time><waveformID "
-        'networkCode="N" stationCode="S"/></pick>'
-        "<amplitude><genericAmplitude><value>1</value></genericAmplitude>"
+        '<arrival publicID="a"><pickID>p</pickID><phase>P</phase></arrival>'
+        '<arrival publicID="a2"/></origin><origin publicID="o2"><time><value>'
+        "2500-01-01T00:00:00.1234567891Z</value></time></origin>"
+        '<pick publicID="p"><time><value>2020-01-01T00:00:01Z</value></time>'
+        '<waveformID networkCode="N" stationCode="S"/></pick>'
+        '<amplitude publicID="x"><genericAmplitude><value>1</value></genericAmplitude>'
         "<timeWindow><begin>0</begin><end>1</end><reference>bad</reference>"
         "</timeWindow></amplitude>"
-        '<focalMechanism><momentTensor publicID="m"><scalarMoment><value>1</value>'
+        '<focalMechanism publicID="f"><momentTensor><scalarMoment><value>1</value>'
         "</scalarMoment><creationInfo><creationTime>1500-01-01T00:00:00.1234567Z"
         '</creationTime></creationInfo></momentTensor><waveformID networkCode="N"/>'
         "<principalAxes><tAxis><azimuth><value>1</value></azimuth></tAxis>"
         "</principalAxes><s:quality>A</s:quality></focalMechanism>"
-        "<magnitude><mag><value>1</value></mag><stationMagnitudeContribution>"
+        '<magnitude publicID="m"><mag><value>1</value></mag>'
+        "<stationMagnitudeContribution>"
         "<stationMagnitudeID>sm</stationMagnitudeID></stationMagnitudeContribution>"
         '</magnitude><stationMagnitude publicID="sm"><mag><value>1</value></mag>'
         "</stationMagnitude></event>"

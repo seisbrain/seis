@@ -29,12 +29,11 @@ The tables hold every field of ObsPy's event objects except those in
 creation info of comments, and the errors of nodal planes and principal axes)
 and ``extra`` elements that are not seis's own; those are lost only when objects
 are built from tables. Text that is empty or None becomes ``""`` in the tables
-and None in objects. Times are exact to the nanosecond. Objects without a
-resource id get one (`seis.core._objects.child_ids()`, never one a
-sibling has), which object outputs carry too; an event without one gets
-an id from its content (`seis.core._objects.content_digest()`).
+and None in objects. Times are exact to the nanosecond.
 
-One bad object never aborts a catalog, and costs as little as it can:
+An object of a row (an event, an origin, a pick, ...) without a resource id is an
+error (`seis.core._objects.own_ids()`); only the rows of your own DataFrames get
+ids. Other bad objects never abort a catalog, and cost as little as they can:
 
 - objects that repeat a resource id within an event's origins, picks,
   focal mechanisms or magnitudes (so references to it are ambiguous):
@@ -1082,10 +1081,9 @@ def to_tables(obj, *, read_picks: bool = True) -> EventTables:
     Event tables of a file, of an ObsPy catalog, or of your own tables.
 
     Events that repeat an event id get unique ids in the tables (``x#2``);
-    other ids may repeat across events. Objects without an id get one. A time
-    outside 1677 to 2262 counts as missing, with an
-    `seis.warnings.AdjustedWarning` that names the objects. Objects that repeat
-    an id within an event are left out, with a
+    other ids may repeat across events. A time outside 1677 to 2262 counts as
+    missing, with an `seis.warnings.AdjustedWarning` that names the objects.
+    Objects that repeat an id within an event are left out, with a
     `seis.warnings.DataSkippedWarning`.
 
     Parameters
@@ -1120,7 +1118,9 @@ def to_tables(obj, *, read_picks: bool = True) -> EventTables:
         If ``obj`` is none of the accepted kinds, or a mapping names unknown
         tables.
     ValueError
-        If a table lacks a column, or has one under another name (``lat``).
+        If a table lacks a column, or has one under another name (``lat``), or if
+        an event, origin, pick, arrival, amplitude, focal mechanism or magnitude
+        of a catalog has no resource id.
     """
     if object_kind(obj) != "tables":
         with _objects.paused_gc():  # many lists over a large heap of objects
@@ -1571,10 +1571,9 @@ def output_results(
     `object_kind()`).
 
     An ObsPy result is a copy of the input, which shares nothing with it. The
-    input is never changed. Objects without a resource id carry the id the
-    tables gave them in the result, so new objects can refer to them. Rows for a
-    table that was not read (`EventTables.unread`) are added beside the catalog's own.
-    A tables input gives tables, a single input Event an Event.
+    input is never changed. Rows for a table that was not read
+    (`EventTables.unread`) are added beside the catalog's own. A tables input gives
+    tables, a single input Event an Event.
     """
     # The collector's passes over a large catalog would take most of the time.
     with _objects.paused_gc():
@@ -1613,12 +1612,11 @@ def update_children(source, name: str, changes: Mapping[str, Mapping[str, Callab
     out = _obspy.copied(source)
     events = events_of(out)
     for event, key in zip(events, _objects.event_keys(events), strict=True):
-        objects = getattr(event, name)
         wanted = dict(changes.get(key, {}))
-        ids = _objects.child_ids(objects, key, _objects.KINDS[name])
-        for obj, rid in zip(objects, ids, strict=True):
+        for obj in getattr(event, name):
+            rid = id_string(obj.resource_id)
             if rid in wanted:
-                _obspy.updated(obj, wanted.pop(rid)(obj))
+                obj.__dict__.update(wanted.pop(rid)(obj))
     return out
 
 
@@ -1672,27 +1670,22 @@ def _attach_objects(source, combined: EventTables, results):
         for name, column in PREFERRED.items()
     }
     for event, key in zip(events, _objects.event_keys(events), strict=True):
-        # (Every event, with results or not, carries the ids of its tables.)
-        lacks = _objects.lacks_ids(event)
-        updates = _objects.with_ids(event, key, k) if lacks or key in affected else {}
-        if key not in affected and not updates:
+        if key not in affected:
             continue
         added = {
             n: by_event[key] for n, by_event in children.items() if key in by_event
         }
         if key in station_mags:
-            added["station_magnitudes"] = k.models(tuple(station_mags[key]))
-        for n, v in added.items():
-            updates[n] = updates.get(n, getattr(event, n)) + v
+            added["station_magnitudes"] = k.models(station_mags[key])
+        updates = {n: getattr(event, n) + v for n, v in added.items()}
         if key in notes:
             updates["comments"] = _comments(event, key, notes[key], k)
         for name, column in PREFERRED.items():
             if name in added and preferred[name][key]:
                 updates[column] = k.rid(preferred[name][key])
-        _obspy.updated(event, updates)
-        # (references to the new ids, or of the new objects)
+        event.__dict__.update(updates)
         new_objects = [o for objects in added.values() for o in objects]
-        _obspy.scope_references(event, None if lacks else new_objects)
+        _obspy.scope_references(event, new_objects)
     return out
 
 

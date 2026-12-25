@@ -13,6 +13,7 @@ import seis.locate.hypoinverse as hypo
 import seis.locate.nonlinloc as nll
 from seis import GradientModel, GridModel, LayeredModel, SectionModel, examples
 from seis.core import earth
+from seis.locate import catalog_differential_times, growclust, hypodd
 
 FRAME = "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
 #: The numbers of three layers, points or depths of nodes.
@@ -33,7 +34,18 @@ STATION = pd.DataFrame(
 RUNS = {
     "Hypoinverse": lambda model: hypo.locate(DATA.catalog, DATA.inventory, model),
     "NonLinLoc": lambda model: nll.travel_time_grids(STATION, model, phases=["P"]),
+    "HypoDD": lambda model: relocated(hypodd, model),
+    "GrowClust": lambda model: relocated(growclust, model, fill_cc=1.0),
 }
+
+
+def relocated(program, model, **options):
+    """The example's events, relocated with a model."""
+    if isinstance(model, GradientModel):  # (GrowClust's stays above the centre)
+        model = model.replace(depth=[0.0, 4000.0, 15000.0])
+    ex = examples.load()
+    dt = catalog_differential_times(ex.catalog)
+    program.relocate(ex.catalog, ex.inventory, model, differential_times=dt, **options)
 
 
 def made(kind: type, names, fluid: int | None = None):

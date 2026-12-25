@@ -43,6 +43,7 @@ from seis.core._keys import id_string
 from seis.core._params import check_settings, takes_settings
 from seis.core._relative import check_differential_times, station_codes
 from seis.core._uncertainty import standard_deviation
+from seis.core.earth import ModelLike, model_for
 from seis.core.stations import (
     StationsLike,
     channel_table,
@@ -52,7 +53,6 @@ from seis.core.stations import (
 from seis.exceptions import ProgramError
 from seis.locate.hypodd import SCHEDULE, SETTINGS
 from seis.locate.hypodd._catalog import schedule_array
-from seis.test.reference import km_model
 from seis.test.reference._events import reference_origin
 from seis.test.reference._programs import run_program
 from seis.test.reference._workdir import working_directory
@@ -313,8 +313,7 @@ def _hypodd_inp(files: dict, model: pd.DataFrame, data: str, opt: dict) -> str:
     iterations[:, [4, 8]] /= 1000.0
     cutoffs = iterations[:, [3, 4, 7, 8]]
     iterations[:, [3, 4, 7, 8]] = np.where(cutoffs < np.inf, cutoffs, -9.0)
-    model = km_model(model)
-    depth, vp, vs = (model[n].values for n in ("depth", "vp", "vs"))
+    depth, vp, vs = (model[n].values / 1000.0 for n in ("depth_min", "vp", "vs"))
     top = depth - depth[0]
     lines = ["hypoDD_2"]
     lines += [files.get(k) or "-" for k in ("cc", "ct", "event", "station")]
@@ -445,7 +444,7 @@ def _origins(reloc: pd.DataFrame, by_number: dict, datum: float, errors: bool):
 def relocate(
     catalog,
     stations: StationsLike,
-    velocity_model: pd.DataFrame,
+    velocity_model: ModelLike,
     *,
     catalog_dt: pd.DataFrame | None = None,
     cross_dt: pd.DataFrame | None = None,
@@ -492,7 +491,7 @@ def relocate(
     stations
         Inventory or DataFrame with the station coordinates.
     velocity_model
-        Layered model (constant velocity layers, depths of layer tops).
+        A `seis.LayeredModel`, a table of layers, or a file of a model.
     catalog_dt, cross_dt
         Optional catalog and cross-correlation differential times
         (`seis.core._relative` tables). Catalog rows take their
@@ -539,7 +538,8 @@ def relocate(
         "schedule": schedule,
         "solver": solver,
     }
-    datum = float(km_model(velocity_model)["depth"].values[0])
+    model = model_for("HypoDD", velocity_model).to_frame()
+    datum = float(model["depth_min"].iloc[0]) / 1000.0
     # For the output only: the picks are read from the objects, and the
     # output (of the catalog's object kind) keeps the catalog's.
     tables = T.to_tables(catalog, read_picks=False)
@@ -597,7 +597,7 @@ def relocate(
             else next(k for k in ("ct", "cc") if k in files)
         )
         _write(wd, "station.dat", stas.text(datum))
-        _write(wd, "hypoDD.inp", _hypodd_inp(files, velocity_model, data, opt))
+        _write(wd, "hypoDD.inp", _hypodd_inp(files, model, data, opt))
         proc = run_program("hypoDD", ["hypoDD.inp"], cwd=wd, timeout=timeout)
         out = os.path.join(wd, "hypoDD.reloc")
         if not os.path.exists(out):

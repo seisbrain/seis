@@ -158,14 +158,13 @@ pub struct Output {
 }
 
 /// Basis traces interpolated at one point.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Interpolated {
+struct Interpolated {
     /// Time of the first sample after the origin time (s).
-    pub t0: f64,
+    t0: f64,
     /// The trace of each slot the nodes all have.
-    pub traces: [Option<Vec<f64>>; N_SLOTS],
+    traces: [Option<Vec<f64>>; N_SLOTS],
     /// The static value of each slot.
-    pub statics: [f64; N_SLOTS],
+    statics: [f64; N_SLOTS],
 }
 
 /// A node set at the output interval. Where any set used is resampled,
@@ -337,20 +336,6 @@ fn interpolate_resampled(sets: &[Resampled<'_, '_>], corners: &[Corner]) -> Resu
         traces,
         statics,
     })
-}
-
-/// The basis traces at one point: the weighted sum of the traces of
-/// `corners`, resampled to `dt` (see the module docs).
-pub fn interpolate(sets: &[NodeSet<'_>], corners: &[Corner], dt: f64) -> Result<Interpolated> {
-    positive("the output sampling interval", dt)?;
-    for (i, s) in sets.iter().enumerate() {
-        check_set(s, i)?;
-    }
-    let used: Vec<bool> = (0..sets.len())
-        .map(|i| corners.iter().any(|c| c.set == i))
-        .collect();
-    let resampled = resample_sets(sets, &used, dt)?;
-    interpolate_resampled(&resampled, corners)
 }
 
 /// `x` (extended by `last`) convolved with `w`: `len(x) + len(w) - 1`
@@ -632,7 +617,8 @@ mod tests {
     fn interpolation_aligns_first_samples() {
         let a = arrays(1);
         let sets = [set(&a, 0.1)];
-        let got = interpolate(&sets, &[corner(0, 0.25), corner(1, 0.75)], 0.1).unwrap();
+        let sets = resample_sets(&sets, &[true], 0.1).unwrap();
+        let got = interpolate_resampled(&sets, &[corner(0, 0.25), corner(1, 0.75)]).unwrap();
         assert_relative_eq!(got.t0, 1.75);
         // Slot 0 ends at 0.25 * 1 + 0.75 * 2.
         let zss = got.traces[0].as_ref().unwrap();
@@ -799,12 +785,21 @@ mod tests {
     }
 
     #[test]
-    fn interpolate_skips_unused_sets() {
+    fn unused_sets_are_skipped() {
         let a = arrays(1);
         let b = arrays(1);
         let sets = [set(&a, 0.1), set(&b, 0.3)];
-        let got = interpolate(&sets, &[corner(0, 1.0)], 0.1).unwrap();
-        assert_eq!(got.traces[0].as_ref().unwrap().len(), 10);
+        let out = synthesize(
+            &sets,
+            &[step(Radiator::Moment([1.0; 6]))],
+            &[pair(0, vec![corner(0, 1.0)], 0.0)],
+            &[group(vec![0])],
+            0.1,
+            Quantity::Displacement,
+            None,
+        )
+        .unwrap();
+        assert_eq!(out[0].data[0].len(), 10);
     }
 
     #[test]
@@ -899,7 +894,19 @@ mod tests {
     #[test]
     fn bad_sets() {
         let a = arrays(1);
-        let check = |s: NodeSet<'_>| interpolate(&[s], &[corner(0, 1.0)], 0.1).is_err();
+        let run = |s: NodeSet<'_>, weight: f64, dt: f64| {
+            synthesize(
+                &[s],
+                &[step(Radiator::Moment([1.0; 6]))],
+                &[pair(0, vec![corner(0, weight)], 0.0)],
+                &[group(vec![0])],
+                dt,
+                Quantity::Displacement,
+                None,
+            )
+        };
+        assert!(run(set(&a, 0.1), 1.0, 0.1).is_ok());
+        let check = |s: NodeSet<'_>| run(s, 1.0, 0.1).is_err();
         let mut s = set(&a, 0.1);
         s.slots = vec![0];
         assert!(check(s));
@@ -913,7 +920,7 @@ mod tests {
         let mut s = set(&a, 0.1);
         s.t0 = t0.view();
         assert!(check(s));
-        assert!(interpolate(&[set(&a, 0.1)], &[corner(0, 1.0)], -1.0).is_err());
-        assert!(interpolate(&[set(&a, 0.1)], &[corner(0, f64::NAN)], 0.1).is_err());
+        assert!(run(set(&a, 0.1), 1.0, -1.0).is_err());
+        assert!(run(set(&a, 0.1), f64::NAN, 0.1).is_err());
     }
 }

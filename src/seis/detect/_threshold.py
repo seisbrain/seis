@@ -7,8 +7,7 @@ from dataclasses import replace
 import numpy as np
 
 from seis.citations import cite
-from seis.core import _lanes, _warn
-from seis.warnings import MissingWaveformWarning
+from seis.core import _lanes
 
 from . import _law
 from ._bank import Bank
@@ -39,13 +38,11 @@ def set_thresholds(
     ----------
     detectors : Detectors
         The detectors of `make_detectors()`.
-    noise : obspy.Stream, Patch, Spool or None
+    noise : obspy.Stream, Patch or Spool
         Records of the same stations, filtered in the same way, that are mostly
         noise. Those to scan do if earthquakes are rare in them; for a swarm take
         some from before it. Up to a day of them is used, without the events that the
-        detectors of the same instrument are made of. None for thresholds from theory,
-        which are far off where the noise is not like it. A detector needs 17 minutes:
-        if only some have them the others get the thresholds of theory, with a warning.
+        detectors of the same instrument are made of. Every detector needs 17 minutes.
     false_alarm_rate : float, default 1.0
         How often noise may give a detection at a station (a day), all of its
         detectors together. At most 1000.
@@ -75,31 +72,19 @@ def set_thresholds(
         )
     table = detectors.table
     laws: dict[int, _law.Law] = {}
-    for records in instruments(_lanes.lanes(noise)) if noise is not None else ():
+    for records in instruments(_lanes.lanes(noise)):
         bank = Bank(detectors, records)
         if len(bank.rows):
             found = _fitted(detectors, bank, records)
             laws.update(zip(bank.rows.tolist(), found, strict=False))
-    without = [i for i in range(len(table)) if i not in laws]
-    if noise is not None:
-        if not laws:
-            sites = zip(instrument_names(table), table["components"], strict=True)
-            names = sorted({f"{name}[{of}]" for name, of in sites})[: _warn.MAX_LISTED]
-            raise ValueError(
-                "noise: no detector has the 17 minutes that it needs, on all of its "
-                f"channels and without its events: {', '.join(names)}"
-            )
-        _warn.warn_events(
-            MissingWaveformWarning,
-            "with less than 17 minutes of noise on all of their channels have the "
-            "thresholds of theory, at",
-            instrument_names(table.iloc[without]),
-            noun="detector(s)",
-            count=len(without),
+    without = table.iloc[[i for i in range(len(table)) if i not in laws]]
+    if len(without):
+        sites = zip(instrument_names(without), without["components"], strict=True)
+        names = sorted({f"{name}[{of}]" for name, of in sites})
+        raise ValueError(
+            "noise: less than the 17 minutes that a detector needs, on all of its "
+            f"channels and without its events, for: {', '.join(names)}"
         )
-    for i in without:
-        rate_of = table["sampling_rate"].iloc[i]
-        laws[i] = _law.theoretical(detectors.bases[i], detectors.waveforms[i], rate_of)
     sharing = table.groupby(["network", "station"])["station"].transform("size")
     share = false_alarm_rate / sharing
     ordered = tuple(laws[i] for i in range(len(table)))

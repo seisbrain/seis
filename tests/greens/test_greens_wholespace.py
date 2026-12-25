@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import sys
-import warnings
 from pathlib import Path
 
 import numpy as np
@@ -26,7 +25,6 @@ from shared import run_with_threads
 
 from seis import greens
 from seis.test import assert_runs_on_seis_pool
-from seis.warnings import RiskySettingWarning
 
 RNG = np.random.default_rng(20261217)
 
@@ -202,11 +200,9 @@ def test_velocity_and_acceleration_of_a_step():
         "azimuth": 33.0,
         "moment_tensor": [1e15, 2e15, -3e15, 0.5e15, 0.0, 1e15],
     }
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RiskySettingWarning)
-        d = seismograms_arrays(store, **args)
-        v = seismograms_arrays(store, **args, quantity="velocity")
-        a = seismograms_arrays(store, **args, quantity="acceleration")
+    d = seismograms_arrays(store, **args)
+    v = seismograms_arrays(store, **args, quantity="velocity")
+    a = seismograms_arrays(store, **args, quantity="acceleration")
     dt = 1 / d["sampling_rate"]
     n = d["n"][0]
     # The trace is 0 before its first sample and static after its last.
@@ -338,11 +334,7 @@ def test_sources_sum():
     # One position and depth, so the contributions share whole samples.
     s2 = greens.source(0.0, 0.0, 3000.0, t + 0.06, force=[1e9, 0.0, -2e9])
     sta = stations([0.0], [0.03])
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RiskySettingWarning)
-        both, one, two = (
-            greens.seismograms(store, s, sta)[0] for s in ([s1, s2], s1, s2)
-        )
+    both, one, two = (greens.seismograms(store, s, sta)[0] for s in ([s1, s2], s1, s2))
     residual = np.array(both.data)
     start, npts = both.get_array("time")[0], both.shape[1]
     for part in (one, two):
@@ -364,10 +356,8 @@ def test_basis_seismograms_combine_to_seismograms():
     mt = RNG.normal(size=6) * 1e15
     src = greens.source(0.0, 0.0, 3500.0, t, moment_tensor=mt, force=[1e9, 2e9, 3e9])
     sta = stations([0.01, -0.01], [0.0, 0.02])
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RiskySettingWarning)
-        g = greens.basis_seismograms(store, src, sta, components="ZRT")
-        st = greens.seismograms(store, src, sta, components="ZRT")
+    g = greens.basis_seismograms(store, src, sta, components="ZRT")
+    st = greens.seismograms(store, src, sta, components="ZRT")
     assert g.dims == ("station", "component", "element", "time")
     assert g.get_array("element").tolist() == [
         "Mrr",
@@ -396,23 +386,6 @@ def test_basis_seismograms_combine_to_seismograms():
     )
     assert one.shape[:3] == (2, 3, 1)
     assert one.attrs["origin_time"].startswith("1970")
-
-
-def test_point_traces_are_the_stored_traces():
-    store = small_store()
-    at = store.traces(source_depth=3900.0, distance=2100.0)
-    block = store[0].select(source_depth=(4000.0, 4000.0), distance=(2000.0, 2000.0))
-    assert at.dims == ("channel", "time")
-    assert (at.get_array("channel") == block.get_array("component")).all()
-    np.testing.assert_array_equal(at.data, block.data[0, 0, 0])
-    zss = at.select(channel="ZSS")
-    np.testing.assert_array_equal(zss.data, block.select(component="ZSS").data[0, 0, 0])
-    start = obspy.UTCDateTime(0) + block.get_array("t0").item()
-    assert at.get_array("time")[0] == np.datetime64(start.ns, "ns")
-    lin = store.traces(
-        source_depth=3500.0, distance=2000.0, interpolation="linear", sampling_rate=25.0
-    )
-    assert 1 / lin.get_coord("time").step_exact == 25
 
 
 def test_thread_count_does_not_change_results():

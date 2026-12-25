@@ -98,7 +98,7 @@ truth
 : {tbl-colwidths="[15,85]"}
 
 ::: {.callout-important}
-The uncertainties, one standard deviation each, hold only if the tops of the layers are right and the earth is layered. In made-up earths whose tops were 500 m off, fewer than half of the velocities were within two uncertainties of the truth, and most runs gave no warning. [Say how sure you are of the tops, and compare two halves of the earthquakes](#check), before you use a model.
+The uncertainties, one standard deviation each, hold only if the tops of the layers are right and the earth is layered. In made-up earths whose tops were 500 m off, fewer than half of the velocities were within two uncertainties of the truth, and most runs gave no warning. [Run it again with other tops, and compare two halves of the earthquakes](#check), before you use a model.
 :::
 
 Locate the rest of your catalog with the first two. A delay belongs to its model, so use them together. Hypoinverse puts all stations of an event at [one height](hypoinverse.qmd#depth-datum): where theirs differ much, use [NonLinLoc](nonlinloc.qmd).
@@ -129,7 +129,6 @@ print(f"median depth error {depth_error(before):.0f} m, then {depth_error(after)
 |---|---|
 | how far off the start model may be | `vp_uncertainty` and `vs_uncertainty` in m/s, for all layers or each (default: a tenth of the velocity) |
 | that a layer is known | an uncertainty of 0 for it |
-| how far off the tops may be | `top_uncertainty` in m, for all layers or each (default 0) |
 | how large delays may be | `delay_uncertainty` in s (default 0.3); 0 for a model without delays |
 | that a layer may be slower than the one above | `low_velocity_layers=True`. First arrivals hardly see such a layer, so give a small uncertainty |
 
@@ -147,19 +146,26 @@ You don't need uncertainties for the picks. What the model can't explain is foun
 
 ## Check the result {#check}
 
-**Say how sure you are of the tops.** With `top_uncertainty` the uncertainties hold what wrong tops do to the velocities. Here the tops may be off by 1 km (one standard deviation):
+**Run it again with other tops.** The uncertainties take the tops that you gave as right. Here all but the first are 1 km higher, then 1 km deeper:
 
 ```{python}
-doubted = locate.invert_velocity_model(
-    catalog, data.inventory, start, top_uncertainty=1000.0
-)
-doubted.model[["depth", "vp", "vp_uncertainty"]].round(0)
+runs = {}
+for move in (0.0, -1000.0, 1000.0):
+    tops = start["depth"].where(start["depth"] == 0.0, start["depth"] + move)
+    other = locate.invert_velocity_model(catalog, data.inventory, start.assign(depth=tops))
+    runs[move] = {
+        "vp": other.model["vp"].round().tolist(),
+        "median depth": other.located.origins.query("preferred")["depth"].median().round(),
+        "largest P delay": other.delays["p_delay"].abs().max().round(2),
+        "p_time_uncertainty": round(other.model.attrs["p_time_uncertainty"], 3),
+    }
+pd.DataFrame(runs).T.rename_axis("tops moved by")
 ```
 
-The velocities are the same as before. In made-up earths with tops off by as much as stated, 88 to 94 % of the velocities were within two of it. The uncertainties of depths and delays do not have this part: in a made-up case a top 1 km too deep put the earthquakes 0.85 km too deep, with uncertainties of 0.18 km. Those of the velocities come from start models drawn at random, and one that ends in a poorer model counts in full. So they can be many times too large: in a made-up case 605 m/s instead of 49, for a top that no ray reaches.
+`p_time_uncertainty` is what a model can't explain. It is about the same for all three, so the picks don't say which tops are right. The velocities differ by up to 400 m/s, where 50 to 80 m/s are stated, and the median depth of the earthquakes by 1.2 km. Count such differences as a part of the uncertainties.
 
 - **Run it on two halves of the earthquakes.** With thousands of picks an earth that isn't layered matters more than the errors of the picks, and the halves show by how much. [How far to trust it](../about/velocity_model.qmd#how-far-to-trust-the-uncertainties) has the numbers.
-- **Look for a `PoorFitWarning`.** The search is repeated from 20 more start models, slower and faster than yours or with a steeper rise of the velocities, and `vp_spread` and `vs_spread` are how far from the result the search ended. Ends that fit worse count less. The warning comes if that is further than the uncertainty, but not with `top_uncertainty`, where the spread is a part of the uncertainty. Then the picks don't decide between several models: give fewer layers, or a start model that you are surer of.
+- **Look for a `PoorFitWarning`.** The search is repeated from 20 more start models, slower and faster than yours or with a steeper rise of the velocities, and `vp_spread` and `vs_spread` are how far from the result the search ended. Ends that fit worse count less. The warning comes if that is further than the uncertainty. Then the picks don't decide between several models: give fewer layers, or a start model that you are surer of.
 - **Look at the resolution**, the part of the start model's variance that the picks remove. Near 1 they decide the velocity. Where it is near 1 and the `PoorFitWarning` comes all the same, believe the warning: the resolution knows only the one model that was found.
 
 ```{python}

@@ -14,7 +14,7 @@ other engines.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 
 import numpy as np
 import pandas as pd
@@ -27,7 +27,7 @@ from seis.greens._store import FORCE_COMPONENTS, MOMENT_COMPONENTS, Store, layer
 
 __all__ = ["compute"]
 
-#: Part of a store's id: raised when the same inputs give other samples. 2:
+#: Part of a store's manifest: raised when the same inputs give other samples. 2:
 #: triangle-weighted means (stores without a version hold interval means).
 ENGINE_VERSION = "2"
 
@@ -50,8 +50,8 @@ def compute(
     source_depths,
     distances,
     receiver_depths=None,
-    sampling_rate: float | Callable | Sequence,
-    duration: float | Callable | Sequence | None = None,
+    sampling_rate: float | Sequence,
+    duration: float | Sequence | None = None,
     components: Sequence[str] | None = None,
     lead: float | None = None,
 ) -> Store:
@@ -68,12 +68,12 @@ def compute(
         The grid (m), each strictly increasing; distances horizontal.
     receiver_depths : array_like of float, optional
         Receiver depths (m); ``[0.0]`` if None.
-    sampling_rate : float, callable or table
-        Hz: a number, a function of a distance array, or ``(from_distance,
-        rate)`` rows; each run of distances of one rate (and duration)
-        forms one block. Samples are means over the sampling interval, so good
-        to a tenth of the rate: give a higher one for more.
-    duration : float, callable or table, optional
+    sampling_rate : float or table
+        Hz: a number or ``(from_distance, rate)`` rows; each run of
+        distances of one rate (and duration) forms one block. Samples are
+        means over the sampling interval, so good to a tenth of the rate:
+        give a higher one for more.
+    duration : float or table, optional
         How long the traces go on after the P wave (s), given the same ways;
         the shortest that reaches every static displacement if None.
     components : sequence of str, optional

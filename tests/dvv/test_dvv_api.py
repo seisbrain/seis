@@ -558,6 +558,11 @@ def test_wcc_says_which_max_dvv_is_safe():
     with pytest.warns(FitFailedWarning, match="too few usable windows"):
         low = dvv.wcc(*pair, max_dvv=0.001, **options)
     assert low.status.tolist() == [3] and low.n_windows.tolist() == [0]
+    # which is no news beside one that is measured
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        both = dvv.wcc(pair[0], [pair[0], *pair[1]], max_dvv=0.001, **options)
+    assert both.status.tolist() == [0, 3]
 
 
 def test_errors(pair):

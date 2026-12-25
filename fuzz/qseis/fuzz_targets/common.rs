@@ -52,12 +52,6 @@ impl Bytes<'_> {
         let wavelet_duration = (legacy_qseis && self.bool()).then(|| self.f64(0.5, 10.0));
         let max_frequency = (!legacy_qseis && self.bool()).then(|| self.f64(0.0, 5.0));
         Params {
-            t_start: self.f64(-5.0, 5.0),
-            t_reduce: if self.bool() {
-                0.0
-            } else {
-                self.f64(1000.0, 1e4)
-            },
             sw_algorithm: self.below(6),
             slw: window,
             sample_rate: self.bool().then(|| self.f64(1.0, 4.0)),

@@ -74,18 +74,13 @@ def test_the_cone_against_samples_drawn_here():
     mean = np.linalg.eigh(normals.T @ normals)[1][:, -1]
     angles = angle(normals, mean)
     errors = {"horizontal_uncertainty": 3.0, "depth_uncertainty": 6.0}
-    for level in (50.0, 95.0):
-        plane = catalog.event_planes(
-            {"events": located(points)},
-            max_separation=1000.0,
-            n_trials=n,
-            settings={"confidence_level": level},
-            **errors,
-        ).iloc[0]
-        assert plane["plane_fraction"] == pytest.approx(len(normals) / n, abs=0.01)
-        assert angle(normal(plane["strike"], plane["dip"]), mean) < 0.2
-        cone = np.percentile(angles, level)
-        assert plane["normal_uncertainty"] == pytest.approx(cone, rel=0.03)
+    plane = catalog.event_planes(
+        {"events": located(points)}, max_separation=1000.0, n_trials=n, **errors
+    ).iloc[0]
+    assert plane["plane_fraction"] == pytest.approx(len(normals) / n, abs=0.01)
+    assert angle(normal(plane["strike"], plane["dip"]), mean) < 0.2
+    cone = np.percentile(angles, 95.0)
+    assert plane["normal_uncertainty"] == pytest.approx(cone, rel=0.03)
 
 
 def test_events_without_a_plane():
@@ -288,25 +283,11 @@ def test_options_are_checked_before_the_catalog_is_read():
     }.items():
         with pytest.raises(ValueError, match=f"^{name}: "):
             catalog.event_planes(Unreadable(), **{"max_separation": 1.0, name: value})
-    for settings in ({"min_planarity": np.nan}, {"confidence_level": 0.95}):
-        with pytest.raises(ValueError, match=f"^{next(iter(settings))}: "):
-            catalog.event_planes(Unreadable(), max_separation=1.0, settings=settings)
+    with pytest.raises(ValueError, match=r"^min_planarity: "):
+        catalog.event_planes(
+            Unreadable(), max_separation=1.0, settings={"min_planarity": np.nan}
+        )
     with pytest.raises(ValueError, match="no 'min_plane_fraction'; there are"):
         catalog.event_planes(
             Unreadable(), max_separation=1.0, settings={"min_plane_fraction": 0.5}
         )
-
-
-def test_confidence_levels():
-    low, exact, high = (
-        catalog.event_planes(
-            {"events": fault()},
-            max_separation=150.0,
-            settings={"confidence_level": level},
-            **GIVEN,
-        )
-        for level in (50.0, None, 99.99)
-    )
-    angles = [x["normal_uncertainty"].dropna() for x in (low, exact, high)]
-    assert (angles[0] < angles[1]).all() and (angles[1] < angles[2]).all()
-    assert low.attrs["confidence_level"] == 50.0

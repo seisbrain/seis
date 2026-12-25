@@ -8,7 +8,7 @@ Abramowitz and Stegun's approximations to 1e-8) and prints 4 digits of
 ``xleng`` (a relative change of 1e-4 in it moves the traces by up to 3e-3
 of their peak). Each trace must agree to 5e-4 of its peak (or of 1e-3 of
 the largest trace of its source kind at its distance, for nodal traces);
-observed up to 1.4e-4.
+observed up to 1.2e-4.
 
 **QSEIS** against the original (``seis.test.reference.qseis``). Both
 compute the step-response Green's functions of the same model, depths and
@@ -66,6 +66,27 @@ SOCAL = pd.DataFrame(
     }
 )
 
+CRUST_3 = pd.DataFrame(
+    {
+        "depth": [0.0, 5000.0, 15000.0],
+        "vp": [5000.0, 6100.0, 6700.0],
+        "vs": [2890.0, 3520.0, 3870.0],
+        "density": [2500.0, 2730.0, 3000.0],
+        "qp": [200.0, 400.0, 800.0],
+        "qs": [100.0, 200.0, 400.0],
+    }
+)
+
+WHOLE_SPACE = pd.DataFrame(
+    {
+        "depth": [0.0],
+        "vp": [6000.0],
+        "vs": [3464.0],
+        "density": [2700.0],
+        "qp": [np.inf],
+        "qs": [np.inf],
+    }
+)
 
 # Shallow sources under the free surface (the default receiver): the
 # low-frequency wavenumber sums lose precision there (PORTING.md item 9), in
@@ -85,6 +106,7 @@ SHALLOW_TOLERANCE = 3e-3
         "rate",
         "duration",
         "tolerance",
+        "controls",
     ),
     [
         (
@@ -95,6 +117,7 @@ SHALLOW_TOLERANCE = 3e-3
             10.0,
             25.5,
             HSPEC96_TOLERANCE,
+            {},
         ),
         (
             SOCAL,
@@ -104,6 +127,7 @@ SHALLOW_TOLERANCE = 3e-3
             20.0,
             25.55,
             HSPEC96_TOLERANCE,
+            {},
         ),
         (
             CRUST,
@@ -113,13 +137,41 @@ SHALLOW_TOLERANCE = 3e-3
             5.0,
             51.0,
             SHALLOW_TOLERANCE,
+            {},
+        ),
+        (
+            CRUST_3,
+            [8000.0],
+            [0.0],
+            [5000.0, 20000.0, 50000.0],
+            10.0,
+            25.5,
+            HSPEC96_TOLERANCE,
+            {"xleng": 400000.0, "vred": 8000.0, "time_shift": -2.0},
+        ),
+        (
+            WHOLE_SPACE,
+            [10000.0],
+            [4000.0],
+            [8000.0],
+            50.0,
+            10.22,
+            HSPEC96_TOLERANCE,
+            {"xleng": 200000.0, "top_boundary": "halfspace", "time_shift": 0.0},
         ),
     ],
-    ids=["crust", "socal", "shallow"],
+    ids=["crust", "socal", "shallow", "reduced-time", "whole-space"],
 )
 @requires_reference("hprep96", "hspec96", "hpulse96")
 def test_hspec96_matches_the_original(
-    model, source_depths, receiver_depths, distances, rate, duration, tolerance
+    model,
+    source_depths,
+    receiver_depths,
+    distances,
+    rate,
+    duration,
+    tolerance,
+    controls,
 ):
     kw = dict(
         source_depths=source_depths,
@@ -128,16 +180,21 @@ def test_hspec96_matches_the_original(
         sampling_rate=rate,
         duration=duration,
     )
-    want = reference.compute_arrays(model, time_shift=-1.0, **kw)
+    controls = {"time_shift": -1.0, "vred": np.inf, "top_boundary": "free"} | controls
+    want = reference.compute_arrays(model, **controls, **kw)
+    params = {
+        "legacy": True,
+        "vred": controls["vred"],
+        "lead": -controls["time_shift"],
+        "top_boundary": controls["top_boundary"],
+    }
     for i in range(len(source_depths)):
-        got = hspec96_arrays(
-            model,
-            **{**kw, "source_depths": [source_depths[i]]},
-            legacy=True,
-            xleng=float(want["xleng"][i, 0]),
-            vred=np.inf,
-            lead=1.0,
-        )
+        kw["source_depths"], xleng = [source_depths[i]], float(want["xleng"][i, 0])
+        if "xleng" not in controls:
+            # the automatic one is the original's
+            auto = hspec96_arrays(model, **kw, **params, max_frequency=0.5)["xleng"]
+            assert auto == pytest.approx(xleng, rel=1e-3)
+        got = hspec96_arrays(model, **kw, **params, xleng=xleng)
         assert got["components"] == want["components"]
         np.testing.assert_allclose(got["t0"][0], want["t0"][i], atol=1e-4)
         ours, theirs = got["data"][0], want["data"][i]

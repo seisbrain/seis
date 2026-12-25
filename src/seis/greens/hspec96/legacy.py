@@ -9,7 +9,7 @@ the static offset that the following windows leave isn't corrected, and
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 
 from seis.core._params import compiled_names, takes_settings
 from seis.greens._store import Store
@@ -26,8 +26,8 @@ def compute(
     source_depths,
     distances,
     receiver_depths=None,
-    sampling_rate: float | Callable | Sequence,
-    duration: float | Callable | Sequence | None = None,
+    sampling_rate: float | Sequence,
+    duration: float | Sequence | None = None,
     components: Sequence[str] | None = None,
     frequency_max: float | None = None,
     lead: float | None = None,

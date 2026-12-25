@@ -13,7 +13,7 @@ import pandas as pd
 
 from seis._seis import catalog as _catalog
 from seis._seis import common
-from seis.catalog._magnitudes import EVENT_PLANES, FAULT_PLANES, SETTINGS
+from seis.catalog._magnitudes import EVENT_PLANES, FAULT_PLANES
 from seis.citations import cite
 from seis.core import geo
 from seis.core import tables as T
@@ -99,13 +99,6 @@ def _located(catalog, horizontal_uncertainty, depth_uncertainty, *also: str):
     return origins["event_id"][known].astype("str").array, arrays
 
 
-def _with_level(table: pd.DataFrame, params: dict) -> pd.DataFrame:
-    """``table`` with the level of its ``normal_uncertainty``."""
-    level = params.get("confidence_level", SETTINGS["confidence_level"])
-    table.attrs["confidence_level"] = level
-    return table
-
-
 @cite("truttmann2023")
 @takes_settings(EVENT_PLANES)
 def event_planes(
@@ -157,8 +150,6 @@ def event_planes(
         - ``min_planarity``, default 5: How flat the events around one, or those of
           a fault, must be: the ratio of the middle to the smallest eigenvalue of
           the covariance of their positions.
-        - ``confidence_level``, default 95: The part (%, above 1 and below 100) of
-          the trials whose normals ``normal_uncertainty`` holds.
 
     Returns
     -------
@@ -212,7 +203,8 @@ def event_planes(
     )
     result = _catalog.event_planes(columns, max_separation, **params)
     table = pd.DataFrame({"event_id": events, **result})
-    return _with_level(table, params)
+    table.attrs["confidence_level"] = 95.0
+    return table
 
 
 class FaultPlanes(NamedTuple):
@@ -277,8 +269,6 @@ def fault_planes(
         - ``min_planarity``, default 5: How flat the events around one, or those of
           a fault, must be: the ratio of the middle to the smallest eigenvalue of
           the covariance of their positions.
-        - ``confidence_level``, default 95: The part (%, above 1 and below 100) of
-          the trials whose normals ``normal_uncertainty`` holds.
         - ``min_plane_fraction``, default 0.8: ``fault_planes``: the least part of
           the trials that found a plane.
 
@@ -341,7 +331,8 @@ def fault_planes(
         {"event_id": events, **{k: result.pop(k) for k in ("plane_id", "membership")}}
     )
     planes = pd.DataFrame({"plane_id": np.arange(len(result["strike"])), **result})
-    return FaultPlanes(_with_level(planes, params), members)
+    planes.attrs["confidence_level"] = 95.0
+    return FaultPlanes(planes, members)
 
 
 @cite("vavrycuk2014")

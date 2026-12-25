@@ -292,39 +292,21 @@ impl View {
 /// read as km, a planet of 1e99 km) is refused instead of filling memory.
 pub const MAX_LAYERS: usize = 10_000;
 
-/// The sampling parameters of a slowness model (TauP's `taup.create`
-/// properties).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Sampling {
-    /// Smallest slowness step of a split (s/rad).
-    pub min_delta_p: f64,
-    /// Largest slowness step of a layer (s/rad).
-    pub max_delta_p: f64,
-    /// Thickest layer (km).
-    pub max_depth_interval: f64,
-    /// Largest distance step between samples (rad).
-    pub max_range_interval: f64,
-    /// Largest interpolation error in time (s).
-    pub max_interp_error: f64,
-    /// Whether S waves propagate in the inner core.
-    pub allow_inner_core_s: bool,
-    /// Slownesses closer than this are equal (s/rad).
-    pub slowness_tolerance: f64,
-}
+// The sampling parameters of a slowness model, ObsPy's defaults (TauP's
+// `taup.create` properties).
 
-impl Default for Sampling {
-    fn default() -> Self {
-        Sampling {
-            min_delta_p: 0.1,
-            max_delta_p: 11.0,
-            max_depth_interval: 115.0,
-            max_range_interval: 2.5 * std::f64::consts::PI / 180.0,
-            max_interp_error: 0.05,
-            allow_inner_core_s: true,
-            slowness_tolerance: 1e-16,
-        }
-    }
-}
+/// Smallest slowness step of a split (s/rad).
+const MIN_DELTA_P: f64 = 0.1;
+/// Largest slowness step of a layer (s/rad).
+const MAX_DELTA_P: f64 = 11.0;
+/// Thickest layer (km).
+const MAX_DEPTH_INTERVAL: f64 = 115.0;
+/// Largest distance step between samples (rad).
+const MAX_RANGE_INTERVAL: f64 = 2.5 * std::f64::consts::PI / 180.0;
+/// Largest interpolation error in time (s).
+const MAX_INTERP_ERROR: f64 = 0.05;
+/// Slownesses closer than this are equal (s/rad).
+const SLOWNESS_TOLERANCE: f64 = 1e-16;
 
 /// The slowness sampling of a velocity model (ObsPy's `SlownessModel`).
 #[derive(Debug, Clone)]
@@ -333,8 +315,6 @@ pub struct SlownessModel {
     pub v_mod: Arc<VelocityModel>,
     /// Radius of the planet (km).
     pub radius: f64,
-    /// Sampling parameters.
-    pub sampling: Sampling,
     /// Critical depths, top to bottom.
     pub critical_depths: Vec<CriticalDepth>,
     /// High-slowness zones of P.
@@ -353,16 +333,12 @@ pub struct SlownessModel {
 
 impl SlownessModel {
     /// Sample a velocity model (`create_sample`).
-    pub fn new(v_mod: Arc<VelocityModel>, sampling: Sampling) -> Result<Self> {
-        if sampling.max_depth_interval.is_nan() || sampling.max_depth_interval <= 0.0 {
-            return slowness_err("max_depth_interval must be positive");
-        }
+    pub fn new(v_mod: Arc<VelocityModel>) -> Result<Self> {
         v_mod.validate()?;
         let radius = v_mod.radius;
         let mut s = SlownessModel {
             v_mod,
             radius,
-            sampling,
             critical_depths: vec![],
             high_slowness_p: vec![],
             high_slowness_s: vec![],
@@ -483,12 +459,10 @@ impl SlownessModel {
     fn find_critical_points(&mut self) -> Result<()> {
         let v = Arc::clone(&self.v_mod);
         let r = self.radius;
-        let allow_s = self.sampling.allow_inner_core_s;
         let mut hsz_p = DepthRange::top(f64::NAN, -1.0);
         let mut hsz_s = DepthRange::top(f64::NAN, -1.0);
         let mut fluid_zone = DepthRange::top(f64::NAN, -1.0);
         let mut in_fluid = false;
-        let mut below_outer_core = false;
         let mut in_hsz_p = false;
         let mut in_hsz_s = false;
         let mut min_p = 1.1e300;
@@ -539,15 +513,12 @@ impl SlownessModel {
                 fluid_zone = DepthRange::top(curr_v.top_depth, -1.0);
             }
             if in_fluid && curr_v.top_vs != 0.0 {
-                if prev_v.bot_depth > v.iocb_depth {
-                    below_outer_core = true;
-                }
                 in_fluid = false;
                 fluid_zone.bot_depth = prev_v.bot_depth;
                 self.fluid.push(fluid_zone);
             }
             curr_p = from_velocity_layer(&curr_v, Wave::P, r);
-            curr_s = if in_fluid || (below_outer_core && !allow_s) {
+            curr_s = if in_fluid {
                 curr_p
             } else {
                 from_velocity_layer(&curr_v, Wave::S, r)
@@ -670,7 +641,6 @@ impl SlownessModel {
         if top_layer > bot_layer {
             return slowness_err("find_depth: no layers to search");
         }
-        let tol = self.sampling.slowness_tolerance;
         let layers = &self.v_mod.layers;
         for layer_num in top_layer..=bot_layer {
             let vl = layers[layer_num];
@@ -678,10 +648,10 @@ impl SlownessModel {
             let bv = vl.bot(wave);
             let top_p = self.to_slowness(tv, vl.top_depth)?;
             let bot_p = self.to_slowness(bv, vl.bot_depth)?;
-            if (top_p - p).abs() < tol {
+            if (top_p - p).abs() < SLOWNESS_TOLERANCE {
                 return Ok(vl.top_depth);
             }
-            if (p - bot_p).abs() < tol {
+            if (p - bot_p).abs() < SLOWNESS_TOLERANCE {
                 return Ok(vl.bot_depth);
             }
             if (top_p - p) * (p - bot_p) >= 0.0 {
@@ -709,7 +679,6 @@ impl SlownessModel {
     fn coarse_sample(&mut self) -> Result<()> {
         let v = Arc::clone(&self.v_mod);
         let r = self.radius;
-        let allow_s = self.sampling.allow_inner_core_s;
         let mut p_layers: Vec<SlownessLayer> = v
             .layers
             .iter()
@@ -721,7 +690,7 @@ impl SlownessModel {
             .map(|l| from_velocity_layer(l, Wave::S, r))
             .collect();
         for (k, l) in v.layers.iter().enumerate() {
-            if self.depth_in_fluid(l.top_depth) || (!allow_s && l.top_depth >= v.iocb_depth) {
+            if self.depth_in_fluid(l.top_depth) {
                 s_layers[k] = p_layers[k];
             }
         }
@@ -732,9 +701,7 @@ impl SlownessModel {
             if k > 0 {
                 let above = v.layers[k - 1];
                 let below = v.layers[k];
-                if above.bot_vp != below.top_vp
-                    || (above.bot_vs != below.top_vs && (allow_s || below.top_depth < v.iocb_depth))
-                {
+                if above.bot_vp != below.top_vp || above.bot_vs != below.top_vs {
                     let top_s = if above.bot_vs == 0.0 {
                         above.bot_vp
                     } else {
@@ -756,9 +723,7 @@ impl SlownessModel {
                     };
                     let pl = from_velocity_layer(&zl, Wave::P, r);
                     let mut sl = from_velocity_layer(&zl, Wave::S, r);
-                    if (above.bot_vs == 0.0 && below.top_vs == 0.0)
-                        || (!allow_s && d >= v.iocb_depth)
-                    {
+                    if above.bot_vs == 0.0 && below.top_vs == 0.0 {
                         sl = pl;
                     }
                     new_p.push(pl);
@@ -837,13 +802,8 @@ impl SlownessModel {
             } else {
                 (above, below)
             };
-            if wave == Wave::S {
-                if tv == 0.0 {
-                    continue;
-                }
-                if !self.sampling.allow_inner_core_s && l.bot_depth > self.v_mod.iocb_depth {
-                    continue;
-                }
+            if wave == Wave::S && tv == 0.0 {
+                continue;
             }
             let depth = if nonzero {
                 let slope = (bv - tv) / (l.bot_depth - l.top_depth);
@@ -955,7 +915,7 @@ impl SlownessModel {
     }
 
     fn ray_param_inc_check(&mut self) -> Result<()> {
-        let max = self.sampling.max_delta_p;
+        let max = MAX_DELTA_P;
         for wave in [Wave::S, Wave::P] {
             let layers = self.layers(wave).to_vec();
             // (each new sample splits a layer of both waves)
@@ -983,7 +943,7 @@ impl SlownessModel {
     }
 
     fn depth_inc_check(&mut self) -> Result<()> {
-        let max = self.sampling.max_depth_interval;
+        let max = MAX_DEPTH_INTERVAL;
         let v = Arc::clone(&self.v_mod);
         for wave in [Wave::S, Wave::P] {
             let layers = self.layers(wave).to_vec();
@@ -1004,10 +964,7 @@ impl SlownessModel {
                 for j in 1..n {
                     let depth = l.top_depth + j as f64 * step;
                     let mut vel = v.evaluate_above(depth, wave)?;
-                    if wave == Wave::S
-                        && (vel == 0.0
-                            || (!self.sampling.allow_inner_core_s && depth >= v.iocb_depth))
-                    {
+                    if wave == Wave::S && vel == 0.0 {
                         vel = v.evaluate_above(depth, Wave::P)?;
                     }
                     slownesses.push(self.to_slowness(vel, depth)?);
@@ -1032,7 +989,6 @@ impl SlownessModel {
     }
 
     fn distance_check(&mut self) -> Result<()> {
-        let s = self.sampling;
         for wave in [Wave::S, Wave::P] {
             let mut is_curr_ok = false;
             let mut is_prev_ok = false;
@@ -1064,8 +1020,8 @@ impl SlownessModel {
                     curr_td = Some(curr);
                     is_curr_ok = true;
                     let prev = prev_td.expect("set above");
-                    if (prev.dist - curr.dist).abs() > s.max_range_interval
-                        && (sl.top_p - sl.bot_p).abs() > 2.0 * s.min_delta_p
+                    if (prev.dist - curr.dist).abs() > MAX_RANGE_INTERVAL
+                        && (sl.top_p - sl.bot_p).abs() > 2.0 * MIN_DELTA_P
                     {
                         let p = (sl.top_p + sl.bot_p) / 2.0;
                         self.add_both(p, &mut [&mut s_layer, &mut prev_s_layer])?;
@@ -1093,7 +1049,7 @@ impl SlownessModel {
                             - ((split_time - prev.time)
                                 * ((curr.dist - prev.dist) / (split_dist - prev.dist))
                                 + prev.time);
-                        if diff.abs() > s.max_interp_error {
+                        if diff.abs() > MAX_INTERP_ERROR {
                             let p1 = (prev_s_layer.value.top_p + prev_s_layer.value.bot_p) / 2.0;
                             let p2 = (sl.top_p + sl.bot_p) / 2.0;
                             self.add_both(p1, &mut [&mut s_layer, &mut prev_s_layer])?;
@@ -1205,9 +1161,9 @@ impl SlownessModel {
         let top_radius = r - l.top_depth;
         let bot_radius = r - l.bot_depth;
         let vel = bot_radius / l.bot_p;
-        let td = if (top_radius / l.top_p - vel).abs() < self.sampling.slowness_tolerance {
+        let td = if (top_radius / l.top_p - vel).abs() < SLOWNESS_TOLERANCE {
             let mut top_term = top_radius * top_radius - (p * vel) * (p * vel);
-            if top_term.abs() < self.sampling.slowness_tolerance {
+            if top_term.abs() < SLOWNESS_TOLERANCE {
                 top_term = 0.0;
             }
             let bot_term = if p != l.bot_p {

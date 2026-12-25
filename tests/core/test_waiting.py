@@ -83,7 +83,7 @@ def swarm() -> examples.SwarmExample:
 @cache
 def detectors() -> detect.Detectors:
     made = detect.make_detectors(swarm().catalog, swarm().waveforms, **WINDOW)
-    return detect.set_thresholds(made, None)
+    return detect.set_thresholds(made, swarm().waveforms)
 
 
 def hours() -> list:

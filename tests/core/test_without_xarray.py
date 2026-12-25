@@ -15,7 +15,6 @@ import numpy as np
 import pytest
 
 import seis
-from seis import greens
 
 
 def test_imports_of_xarray():
@@ -53,10 +52,6 @@ def test_the_self_test_runs():
 
 def test_the_conversions_say_what_to_install(monkeypatch):
     monkeypatch.setitem(sys.modules, "xarray", None)
-    store = greens.wholespace.compute(
-        velocity_p=6000.0, velocity_s=3500.0, density=2700.0, source_depths=[5000.0],
-        distances=[0.0, 80000.0], sampling_rate=2.0, duration=60.0,
-    )  # fmt: skip
-    for value in (seis.Patch(np.zeros(3), {"time": np.arange(3.0)}, "time"), store):
-        with pytest.raises(ImportError, match="xarray: pip install xarray"):
-            value.to_xarray()
+    patch = seis.Patch(np.zeros(3), {"time": np.arange(3.0)}, "time")
+    with pytest.raises(ImportError, match="xarray: pip install xarray"):
+        patch.to_xarray()

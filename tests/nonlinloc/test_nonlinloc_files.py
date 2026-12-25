@@ -529,12 +529,12 @@ def test_read_inputs_refuse_a_file_without_what_a_location_needs(project):
 
 def test_a_catalog_comes_back_from_the_files(project):
     """`write_obs()` writes the picks that `locate()` uses; the original's 0.1 ms
-    and three digits are what they lose."""
+    and three digits, and the kinds of P and S, are what they lose."""
     folder, _, _ = project
     ds = make_synthetic(n_events=2, seed=3)
     tables = to_tables(ds.catalog)
     picks = tables.picks.assign(
-        phase_hint=tables.picks["phase_hint"].replace("P", "Pg"),
+        phase_hint=tables.picks["phase_hint"].replace({"P": "Pg", "S": "Sb"}),
         polarity=np.resize(["positive", "negative", ""], len(tables.picks)),
         onset=np.resize(["impulsive", "emergent", ""], len(tables.picks)),
     )
@@ -545,6 +545,7 @@ def test_a_catalog_comes_back_from_the_files(project):
     back = nll.io.read_inputs(folder / "nll.in", root=folder)["catalog"]
     assert list(back.events["event_id"]) == list(tables.events["event_id"])
     want = picks.drop(index=5).fillna({"uncertainty": 0.05})
+    want["phase_hint"] = want["phase_hint"].str[0]  # (NLLoc may not know Pg or Sb)
     shared = ["event_id", "network", "station", "location", "channel"]
     shared += ["phase_hint", "polarity", "onset"]
     for name in shared:

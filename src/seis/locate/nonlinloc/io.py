@@ -35,7 +35,6 @@ from seis.core import tables as T
 from seis.core._keys import is_path
 from seis.core._objects import unique_keys
 from seis.core.grid import _label_codes
-from seis.core.select import phase_kind
 from seis.core.stations import StationsLike
 from seis.core.times import epoch_seconds, to_datetime64
 from seis.io._format import Format
@@ -375,7 +374,9 @@ def write_obs(catalog, stations: StationsLike, path) -> None:
     ``NET_STA_LOC`` of its station, as the travel-time grids that
     `seis.locate.nonlinloc.travel_time_grids()` writes. Times are to 0.1 ms
     and errors to three digits. A pick without an uncertainty has the 0.05 s
-    of `locate()`, and an event without picks is left out.
+    of `locate()`, and an event without picks is left out. Every phase is
+    written as P or S, which are the phases of those grids: NonLinLoc leaves out a
+    Pn or Pb that its control file does not name.
 
     Parameters
     ----------
@@ -395,11 +396,10 @@ def write_obs(catalog, stations: StationsLike, path) -> None:
     picks, _ = _catalog.collect(tables, stations, 0.05)
     event = picks["event"].to_numpy(dtype=np.int64)
     rows = np.unique(event)
-    hint = picks["phase_hint"].astype(str).str.strip()
     ids = tables.events["event_id"].to_numpy(dtype=object)[rows]
     text = _nll.format_obs(
         picks["label"].tolist(),
-        hint.where(phase_kind(hint) != "", picks["phase"]).tolist(),
+        picks["phase"].tolist(),
         epoch_seconds(picks["time"].to_numpy()),
         picks["error"].to_numpy(dtype=np.float64),
         np.append(np.searchsorted(event, rows), len(picks)).astype(np.int64),

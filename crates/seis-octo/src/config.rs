@@ -108,7 +108,7 @@ impl Config {
     /// values: seis's API passes them in m, the compatibility layer in
     /// PyOcto's km.
     pub fn checked(self) -> Result<Self> {
-        let err = |m: String| Err(PyOctoError::Config(m));
+        let err = |m: String| Err(PyOctoError::Input(m));
         for (name, (lo, hi)) in [
             ("xlim", self.xlim),
             ("ylim", self.ylim),

@@ -5,12 +5,6 @@ use thiserror::Error;
 /// Everything that can go wrong in building a model or computing times.
 #[derive(Debug, Error, Clone, PartialEq)]
 pub enum TaupError {
-    /// A model file or profile that cannot be read.
-    #[error("{0}")]
-    Parse(String),
-    /// A velocity model that TauP cannot use.
-    #[error("{0}")]
-    Model(String),
     /// A slowness sampling that went wrong (ObsPy's `SlownessModelError`).
     #[error("slowness model: {0}")]
     Slowness(String),
@@ -20,7 +14,7 @@ pub enum TaupError {
     /// A phase name that cannot be read or does not exist in the model.
     #[error("{0}")]
     Phase(String),
-    /// An input value out of range.
+    /// An input or parameter is invalid; the message says which and why.
     #[error("{0}")]
     Input(String),
     /// More points than the limit of a call of ray paths or pierce points.

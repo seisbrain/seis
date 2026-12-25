@@ -348,18 +348,30 @@ fn rejects_bad_inputs() {
             &m,
         )
     };
-    let input = |r: Result<Association, PyOctoError>| {
-        assert!(matches!(r, Err(PyOctoError::Input(_))), "{r:?}")
+    let input = |r: Result<Association, PyOctoError>, why: &str| {
+        assert!(
+            matches!(&r, Err(PyOctoError::Input(m)) if m.contains(why)),
+            "{r:?}"
+        )
     };
-    input(call(&t, &short, &p, &st));
-    input(call(&t, &s, &short, &st));
-    input(call(&Array1::from(vec![1.0, f64::NAN]), &s, &p, &st));
-    input(call(&t, &Array1::from(vec![0_i64, 9]), &p, &st));
-    input(call(&t, &Array1::from(vec![0_i64, -2]), &p, &st));
-    input(call(&t, &s, &Array1::from(vec![0_i64, 2]), &st));
+    input(call(&t, &short, &p, &st), "one length");
+    input(call(&t, &s, &short, &st), "one length");
+    input(
+        call(&Array1::from(vec![1.0, f64::NAN]), &s, &p, &st),
+        "time that is not finite",
+    );
+    input(
+        call(&t, &Array1::from(vec![0_i64, 9]), &p, &st),
+        "station 9",
+    );
+    input(
+        call(&t, &Array1::from(vec![0_i64, -2]), &p, &st),
+        "station -2",
+    );
+    input(call(&t, &s, &Array1::from(vec![0_i64, 2]), &st), "phase 2");
     let mut bad = st.clone();
     bad[1].p_residual = f64::INFINITY;
-    input(call(&t, &s, &p, &bad));
+    input(call(&t, &s, &p, &bad), "station 1 has a value");
     // too many slices for the time span
     let mut tiny = c.clone();
     tiny.time_slicing = 1e-9;
@@ -375,7 +387,7 @@ fn rejects_bad_inputs() {
         &m,
         &m,
     );
-    assert!(matches!(r, Err(PyOctoError::Config(_))), "{r:?}");
+    input(r, "time slices");
     // a station-table model needs a table per station
     let tables = VelocityModel::StationTables(StationTables {
         tables: vec![table(10.0)],

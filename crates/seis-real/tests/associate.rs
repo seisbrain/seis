@@ -323,11 +323,11 @@ fn tables_are_read_by_coordinates() {
         max_depth: 30.0,
         ..c.clone()
     };
-    assert!(matches!(case.run(&at_zero, &deep), Err(RealError::Config(m)) if m.contains("deeper")));
+    assert!(matches!(case.run(&at_zero, &deep), Err(RealError::Input(m)) if m.contains("deeper")));
     let no_window = Config { vp0: None, ..c };
     assert!(matches!(
         case.run(&at_zero, &no_window),
-        Err(RealError::Config(_))
+        Err(RealError::Input(m)) if m.contains("vp0 and vs0")
     ));
 }
 
@@ -402,7 +402,7 @@ fn empty_and_degenerate_inputs() {
     one.picks.retain(|p| p.1 == 0);
     assert!(matches!(
         one.run(&HOMOGENEOUS, &Config::default()),
-        Err(RealError::Config(_))
+        Err(RealError::Input(m)) if m.contains("search_radius: must be given")
     ));
     // one station, a given radius: no cutoff distance, no events
     assert!(
@@ -428,7 +428,7 @@ fn rejects_bad_input() {
     let bad_model = Model::Homogeneous { vp: -1.0, vs: VS };
     assert!(matches!(
         case.run(&bad_model, &config(false)),
-        Err(RealError::Config(_))
+        Err(RealError::Input(m)) if m.contains("velocities")
     ));
     let bad_config = Config {
         std0: -1.0,
@@ -436,7 +436,7 @@ fn rejects_bad_input() {
     };
     assert!(matches!(
         case.run(&HOMOGENEOUS, &bad_config),
-        Err(RealError::Config(_))
+        Err(RealError::Input(m)) if m.contains("max_rms")
     ));
     let huge = Config {
         grid_spacing: Some(1e-5),
@@ -455,7 +455,7 @@ fn rejects_bad_input() {
     far.stations[0].latitude = 95.0;
     assert!(matches!(
         far.run(&HOMOGENEOUS, &config(false)),
-        Err(RealError::Input(_))
+        Err(RealError::Input(m)) if m.contains("latitude")
     ));
     for change in [
         |p: &mut (f64, i64, i64, f64)| p.0 = f64::NAN,
@@ -467,7 +467,7 @@ fn rejects_bad_input() {
         change(&mut c.picks[0]);
         assert!(matches!(
             c.run(&HOMOGENEOUS, &config(false)),
-            Err(RealError::Input(_))
+            Err(RealError::Input(m)) if m.starts_with("pick 0 ")
         ));
     }
     let time = Array1::from(vec![1.0, 2.0]);
@@ -481,7 +481,7 @@ fn rejects_bad_input() {
     };
     assert!(matches!(
         associate(&case.stations, picks, &HOMOGENEOUS, &config(false)),
-        Err(RealError::Input(_))
+        Err(RealError::Input(m)) if m.contains("differ in length")
     ));
 }
 
@@ -498,7 +498,9 @@ fn irregular_tables_only_in_legacy_mode() {
         vs0: Some(VS),
         ..config(false)
     };
-    assert!(matches!(case.run(&t, &c), Err(RealError::Table(_))));
+    assert!(
+        matches!(case.run(&t, &c), Err(RealError::Input(m)) if m.contains("not a regular grid"))
+    );
     let legacy = Config {
         legacy_real: true,
         ..c
@@ -813,7 +815,7 @@ fn nodes_without_an_arrival() {
         legacy_real: true,
         ..c
     };
-    assert!(matches!(case.run(&partial, &legacy), Err(RealError::Table(m)) if m.contains("NaN")));
+    assert!(matches!(case.run(&partial, &legacy), Err(RealError::Input(m)) if m.contains("NaN")));
 }
 
 #[test]

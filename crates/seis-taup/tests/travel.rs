@@ -105,11 +105,11 @@ fn bad_inputs_are_errors() {
     let p = names(&["P"]);
     assert!(matches!(
         travel_times(&m, &[0.0], &[0.0], &[1.0, 2.0], &p),
-        Err(TaupError::Input(_))
+        Err(TaupError::Input(s)) if s.contains("same length")
     ));
     assert!(matches!(
         travel_times(&m, &[0.0], &[0.0], &[f64::NAN], &p),
-        Err(TaupError::Input(_))
+        Err(TaupError::Input(s)) if s.contains("distance must be finite")
     ));
     assert!(travel_times(&m, &[-1.0], &[0.0], &[1.0], &p).is_err());
     assert!(travel_times(&m, &[0.0], &[6371.0], &[1.0], &p).is_err());

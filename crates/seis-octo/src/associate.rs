@@ -290,7 +290,7 @@ fn slices(all: &[Pick], c: &Config) -> Result<Vec<(usize, usize, Volume)>> {
     let (first, last) = (all[0].time, all[n - 1].time);
     let span = last + c.time_before - first;
     let too_many = || {
-        PyOctoError::Config(format!(
+        PyOctoError::Input(format!(
             "the picks span {span} s, more than {MAX_SLICES} time slices of {} s",
             c.time_slicing
         ))

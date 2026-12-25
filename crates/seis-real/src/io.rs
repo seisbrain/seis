@@ -122,20 +122,20 @@ pub struct HypoPhaseLine {
 fn number(token: &str, what: &str, place: &str) -> Result<f64> {
     token
         .parse::<f64>()
-        .map_err(|_| RealError::Parse(format!("{place}: {what} {token:?} is not a number")))
+        .map_err(|_| RealError::Input(format!("{place}: {what} {token:?} is not a number")))
 }
 
 fn integer(token: &str, what: &str, place: &str) -> Result<i64> {
     token
         .parse::<i64>()
-        .map_err(|_| RealError::Parse(format!("{place}: {what} {token:?} is not an integer")))
+        .map_err(|_| RealError::Input(format!("{place}: {what} {token:?} is not an integer")))
 }
 
 /// Whitespace-separated records of `n` fields.
 fn records(text: &str, n: usize, what: &str) -> Result<Vec<Vec<String>>> {
     let tokens: Vec<&str> = text.split_whitespace().collect();
     if !tokens.len().is_multiple_of(n) {
-        return Err(RealError::Parse(format!(
+        return Err(RealError::Input(format!(
             "{what}: {} fields do not make records of {n}",
             tokens.len()
         )));
@@ -208,7 +208,7 @@ pub fn parse_table(text: &str) -> Result<Vec<Row>> {
 fn clock(token: &str, place: &str) -> Result<([i64; 2], f64)> {
     let parts: Vec<&str> = token.split(':').collect();
     if parts.len() != 3 {
-        return Err(RealError::Parse(format!(
+        return Err(RealError::Input(format!(
             "{place}: time {token:?} is not hh:mm:ss.sss"
         )));
     }
@@ -260,7 +260,7 @@ pub fn parse_catalog(text: &str) -> Result<Vec<CatalogLine>> {
         .map(|(n, t)| {
             let place = format!("catalog_sel.txt, line {n}");
             if t.len() != 17 {
-                return Err(RealError::Parse(format!(
+                return Err(RealError::Input(format!(
                     "{place}: {} fields, an event line has 17",
                     t.len()
                 )));
@@ -281,7 +281,7 @@ pub fn parse_phase_sel(text: &str) -> Result<(Vec<CatalogLine>, Vec<PhaseLine>)>
             17 => events.push(catalog_line(&t, &place)?),
             9 => {
                 if events.is_empty() {
-                    return Err(RealError::Parse(format!(
+                    return Err(RealError::Input(format!(
                         "{place}: a pick line before any event line"
                     )));
                 }
@@ -300,7 +300,7 @@ pub fn parse_phase_sel(text: &str) -> Result<(Vec<CatalogLine>, Vec<PhaseLine>)>
                 });
             }
             k => {
-                return Err(RealError::Parse(format!(
+                return Err(RealError::Input(format!(
                     "{place}: {k} fields; event lines have 17 and pick lines 9"
                 )));
             }
@@ -333,7 +333,7 @@ pub fn parse_hypoloc(text: &str) -> Result<Vec<HypoLine>> {
         .map(|(n, t)| {
             let place = format!("hypolocSA.dat, line {n}");
             if t.len() != 14 {
-                return Err(RealError::Parse(format!(
+                return Err(RealError::Input(format!(
                     "{place}: {} fields, an event line has 14",
                     t.len()
                 )));
@@ -352,7 +352,7 @@ pub fn parse_hypophase(text: &str) -> Result<(Vec<HypoLine>, Vec<HypoPhaseLine>)
         let place = format!("hypophase.dat, line {n}");
         if t[0] == "#" {
             if t.len() != 15 {
-                return Err(RealError::Parse(format!(
+                return Err(RealError::Input(format!(
                     "{place}: {} fields, an event line has 15",
                     t.len()
                 )));
@@ -360,7 +360,7 @@ pub fn parse_hypophase(text: &str) -> Result<(Vec<HypoLine>, Vec<HypoPhaseLine>)
             events.push(hypo_line(&t[1..], &place, false)?);
         } else if t.len() == 4 {
             if events.is_empty() {
-                return Err(RealError::Parse(format!(
+                return Err(RealError::Input(format!(
                     "{place}: a pick line before any event line"
                 )));
             }
@@ -371,7 +371,7 @@ pub fn parse_hypophase(text: &str) -> Result<(Vec<HypoLine>, Vec<HypoPhaseLine>)
                 phase: t[3].to_string(),
             });
         } else {
-            return Err(RealError::Parse(format!(
+            return Err(RealError::Input(format!(
                 "{place}: {} fields; pick lines have 4",
                 t.len()
             )));

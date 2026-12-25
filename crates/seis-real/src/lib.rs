@@ -415,21 +415,21 @@ pub fn associate(
     let (vp0, vs0) = match model {
         Model::Homogeneous { vp, vs } => {
             if !(vp.is_finite() && *vp > 0.0 && vs.is_finite() && *vs > 0.0) {
-                return Err(RealError::Config(
+                return Err(RealError::Input(
                     "the velocities must be finite and positive".into(),
                 ));
             }
             (config.vp0.unwrap_or(*vp), config.vs0.unwrap_or(*vs))
         }
         Model::Table(t) if !(legacy || t.is_regular()) => {
-            return Err(RealError::Table(
+            return Err(RealError::Input(
                 "the travel-time table is not a regular grid; only REAL's own lookup reads \
                  such tables"
                     .into(),
             ));
         }
         Model::Table(t) if legacy && !t.is_complete() => {
-            return Err(RealError::Table(
+            return Err(RealError::Input(
                 "the travel-time table has nodes without an arrival (NaN), which \
                  real.legacy.associate cannot read"
                     .into(),
@@ -438,7 +438,7 @@ pub fn associate(
         Model::Table(_) => match (config.vp0, config.vs0) {
             (Some(vp0), Some(vs0)) => (vp0, vs0),
             _ => {
-                return Err(RealError::Config(
+                return Err(RealError::Input(
                     "vp0 and vs0 (average velocities for the windows) are required with a \
                      travel-time table"
                         .into(),
@@ -472,7 +472,7 @@ pub fn associate(
         && !legacy
         && rh > t.extent().1 + 1e-9
     {
-        return Err(RealError::Config(format!(
+        return Err(RealError::Input(format!(
             "max_depth ({rh} km) is deeper than the travel-time table ({} km)",
             t.extent().1
         )));
@@ -522,7 +522,7 @@ pub fn associate(
         config::MAX_NODES,
     )?;
     if tint >= 1.0e7 {
-        return Err(RealError::Config("tint: must be below 1e7 s".into()));
+        return Err(RealError::Input("tint: must be below 1e7 s".into()));
     }
 
     let elev: Vec<f64> = stations

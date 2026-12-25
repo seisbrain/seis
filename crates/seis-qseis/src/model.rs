@@ -458,7 +458,7 @@ impl Structure {
             }
         }
         match lcut.filter(|_| arrived) {
-            None => Err(QseisError::Failed(
+            None => Err(QseisError::Invalid(
                 "time window too small: no wave arrives within it".into(),
             )),
             Some(c) => {

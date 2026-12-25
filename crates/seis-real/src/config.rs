@@ -144,7 +144,7 @@ impl Config {
     /// values: seis's API passes them in m, the compatibility layer in
     /// REAL's degrees and km.
     pub fn checked(self) -> Result<Self> {
-        let err = |m: &str| Err(RealError::Config(m.to_string()));
+        let err = |m: &str| Err(RealError::Input(m.to_string()));
         let positive = |v: f64| v.is_finite() && v > 0.0;
         let non_negative = |v: f64| v.is_finite() && v >= 0.0;
         match self.search_radius {

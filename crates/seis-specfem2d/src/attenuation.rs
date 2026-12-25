@@ -64,7 +64,7 @@ impl Relaxation {
         if q >= LEAST && weight.iter().all(|w| w.is_finite() && *w >= 0.0) {
             return Ok(Self { theta, weight });
         }
-        Err(Error::Attenuation(format!(
+        Err(Error::Input(format!(
             "a quality factor must be at least {LEAST}, got {q:.4}"
         )))
     }
@@ -150,7 +150,7 @@ pub fn bulk_quality(vp: f64, vs: f64, qp: f64, qs: f64) -> Result<f64> {
     if loss < -1e-12 || loss > (1.0 + 1e-12) / LEAST {
         let most = qs * (vp / vs).powi(2);
         let least = 1.0 / ((1.0 - (vs / vp).powi(2)) / LEAST + 1.0 / most);
-        return Err(Error::Attenuation(format!(
+        return Err(Error::Input(format!(
             "qp must be from {least:.4} to {most:.4} at qs = {qs}, got {qp}"
         )));
     }

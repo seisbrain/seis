@@ -472,15 +472,19 @@ fn rejects_bad_inputs() {
 fn limits() {
     let g = elements(1);
     let setup = Setup::new(records(&g, 0, TRUTH, 3, 0.0));
-    // replicates times trial sources, before any is computed
-    let p = Params {
-        n_bootstrap: 100_000,
-        ..params()
-    };
-    assert!(matches!(
-        run(&setup.inputs(), &mut Many, &p),
-        Err(IsolaError::TooLarge(_))
-    ));
+    // trial sources times time shifts, and replicates times trial sources,
+    // before any is computed
+    for (time_shift, why) in [([0.0, 2.0], "sources times"), ([0.0; 2], "n_bootstrap")] {
+        let p = Params {
+            time_shift,
+            n_bootstrap: 100_000,
+            ..params()
+        };
+        assert!(matches!(
+            run(&setup.inputs(), &mut Many, &p),
+            Err(IsolaError::Invalid(m)) if m.contains(why)
+        ));
+    }
     assert!(
         run(
             &setup.inputs(),

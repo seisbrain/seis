@@ -96,14 +96,14 @@ impl TravelTimeTable {
         check_shape(nx, nz, delta)?;
         let n = nx * nz;
         if p.len() != n || s.len() != n {
-            return Err(PyOctoError::Table(format!(
+            return Err(PyOctoError::Input(format!(
                 "a table of {nx} x {nz} nodes needs {n} P and S times, not {} and {}",
                 p.len(),
                 s.len()
             )));
         }
         if !p.iter().chain(&s).all(|t| t.is_finite()) {
-            return Err(PyOctoError::Table("travel times must be finite".into()));
+            return Err(PyOctoError::Input("travel times must be finite".into()));
         }
         let mut table = Self {
             nx,
@@ -125,7 +125,7 @@ impl TravelTimeTable {
         for (name, v) in [("vp", vp), ("vs", vs)] {
             if !(v.is_finite() && v > 0.0) {
                 // built from m/s in Python (km/s here)
-                return Err(PyOctoError::Table(format!(
+                return Err(PyOctoError::Input(format!(
                     "{name}: must be finite and positive, got {} m/s",
                     in_m(v)
                 )));
@@ -156,12 +156,12 @@ impl TravelTimeTable {
     ) -> Result<Self> {
         check_shape(nx, nz, delta)?;
         if source >= nz {
-            return Err(PyOctoError::Table(format!(
+            return Err(PyOctoError::Input(format!(
                 "the source node {source} is not one of the {nz} depth nodes"
             )));
         }
         if vp.len() != nz - 1 || vs.len() != nz - 1 {
-            return Err(PyOctoError::Table(format!(
+            return Err(PyOctoError::Input(format!(
                 "{nz} depth nodes need {} cell velocities, not {} (P) and {} (S)",
                 nz - 1,
                 vp.len(),
@@ -169,7 +169,7 @@ impl TravelTimeTable {
             )));
         }
         if !vp.iter().chain(vs).all(|v| v.is_finite() && *v > 0.0) {
-            return Err(PyOctoError::Table(
+            return Err(PyOctoError::Input(
                 "velocities: must be finite and positive".into(),
             ));
         }
@@ -378,28 +378,28 @@ impl TravelTimeTable {
         let path = path.as_ref();
         let name = path.display();
         let mut f = std::fs::File::open(path).map_err(|e| {
-            PyOctoError::Table(format!("cannot open travel-time table {name}: {e}"))
+            PyOctoError::Input(format!("cannot open travel-time table {name}: {e}"))
         })?;
         let mut header = [0u8; HEADER];
         f.read_exact(&mut header).map_err(|_| {
-            PyOctoError::Table(format!("travel-time table {name} has no complete header"))
+            PyOctoError::Input(format!("travel-time table {name} has no complete header"))
         })?;
         let nx = i32::from_le_bytes(header[0..4].try_into().expect("4 bytes"));
         let nz = i32::from_le_bytes(header[4..8].try_into().expect("4 bytes"));
         let delta = f64::from_le_bytes(header[8..16].try_into().expect("8 bytes"));
         if nx <= 0 || nz <= 0 {
-            return Err(PyOctoError::Table(format!(
+            return Err(PyOctoError::Input(format!(
                 "travel-time table {name}: nx and nz must be positive, not {nx} and {nz}"
             )));
         }
         let (nx, nz) = (nx as usize, nz as usize);
         check_shape(nx, nz, delta)
-            .map_err(|e| PyOctoError::Table(format!("travel-time table {name}: {e}")))?;
+            .map_err(|e| PyOctoError::Input(format!("travel-time table {name}: {e}")))?;
         let n = nx * nz;
         let len = f.metadata()?.len();
         let need = (HEADER + 16 * n) as u64;
         if len < need {
-            return Err(PyOctoError::Table(format!(
+            return Err(PyOctoError::Input(format!(
                 "travel-time table {name} is truncated: {len} bytes, {need} needed for \
                  {nx} x {nz} nodes"
             )));
@@ -417,7 +417,7 @@ impl TravelTimeTable {
         let p = read_times()?;
         let s = read_times()?;
         Self::from_times(nx, nz, delta, p, s)
-            .map_err(|e| PyOctoError::Table(format!("travel-time table {name}: {e}")))
+            .map_err(|e| PyOctoError::Input(format!("travel-time table {name}: {e}")))
     }
 
     /// Write the table in the format [`TravelTimeTable::read`] reads (the
@@ -442,7 +442,7 @@ impl TravelTimeTable {
 /// spacing.
 fn check_shape(nx: usize, nz: usize, delta: f64) -> Result<()> {
     if nx < 2 || nz < 2 {
-        return Err(PyOctoError::Table(format!(
+        return Err(PyOctoError::Input(format!(
             "a table needs at least 2 nodes per axis, not {nx} x {nz}"
         )));
     }
@@ -453,7 +453,7 @@ fn check_shape(nx: usize, nz: usize, delta: f64) -> Result<()> {
     )?;
     // no value: a table file holds km, seis's API m
     if !(delta.is_finite() && delta > 0.0) {
-        return Err(PyOctoError::Table(
+        return Err(PyOctoError::Input(
             "grid_spacing: must be finite and positive".into(),
         ));
     }

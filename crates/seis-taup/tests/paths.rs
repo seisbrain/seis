@@ -184,12 +184,15 @@ fn bad_inputs_are_errors() {
     let m = builtin("iasp91").unwrap();
     for extra in [-1.0, f64::NAN, 6371.0, f64::INFINITY] {
         let e = pierce_points_by(&m, 1, query(0.0, 0.0, 30.0), &names(&["P"]), &[extra], 10);
-        assert!(matches!(e, Err(TaupError::Input(_))), "{extra}");
+        assert!(
+            matches!(e, Err(TaupError::Input(ref s)) if s.contains("extra depth")),
+            "{extra}"
+        );
     }
     let e = ray_paths_by(&m, 1, query(-1.0, 0.0, 30.0), &names(&["P"]), 10);
-    assert!(matches!(e, Err(TaupError::Input(_))));
+    assert!(matches!(e, Err(TaupError::Input(ref s)) if s.contains("source depth")));
     let e = ray_paths_by(&m, 1, query(0.0, 0.0, f64::NAN), &names(&["P"]), 10);
-    assert!(matches!(e, Err(TaupError::Input(_))));
+    assert!(matches!(e, Err(TaupError::Input(ref s)) if s.contains("distance")));
     let e = ray_paths_by(&m, 1, query(0.0, 0.0, 30.0), &names(&["Pv410"]), 10);
     assert!(matches!(e, Err(TaupError::Phase(_))));
 }

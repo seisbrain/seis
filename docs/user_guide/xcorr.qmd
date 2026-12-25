@@ -301,13 +301,6 @@ All options: [`seis.waveform.trim_to`](../reference/waveform.trim_to.qmd), [`sei
 
 ## Settings {#settings}
 
-What `settings=` of `wf.correlation_differential_times` takes, such as `settings={"combine": "best"}`. `seis.waveform.SETTINGS` has the defaults. Give only those you change: a wrong name is an error.
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `combine` | mean | Of several components, such as those of S: `"mean"` averages their correlations before the peak is taken; `"best"` takes the component with the highest peak. |
-| `allow_negative` | False | Whether the largest negative correlation counts too, for events of opposite polarity. Without it their delay is wrong by up to half a period, and `cc` can still be high. |
-
-: Settings of `correlation_differential_times` {tbl-colwidths="[20,12,68]"}
+The API reference of [`wf.correlation_differential_times`](../reference/waveform.correlation_differential_times.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `wf.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
 
 ## References

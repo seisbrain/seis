@@ -38,9 +38,6 @@ from seis.greens._store import (
 )
 from seis.warnings import RiskySettingWarning
 
-#: The settings of `basis_seismograms()`.
-_BASIS = ("interpolation",)
-
 SETTINGS = Defaults({"interpolation": "linear", "channel_prefix": "XX"})
 """
 The ``settings`` of `seismograms()` and `basis_seismograms()` and their defaults:
@@ -48,6 +45,9 @@ The ``settings`` of `seismograms()` and `basis_seismograms()` and their defaults
 ``"nearest"``, and ``channel_prefix``, the band and instrument codes of the
 channels (of `seismograms()` alone).
 """
+
+#: The settings of `basis_seismograms()`.
+_BASIS = SETTINGS.part(["interpolation"])
 
 _SLOTS = {name: i for i, name in enumerate(MOMENT_COMPONENTS + FORCE_COMPONENTS)}
 _ELEMENTS = TENSOR_ELEMENTS + FORCE_ELEMENTS
@@ -642,7 +642,12 @@ def seismograms(
         depths are below sea level, so a store's source depth is ``depth +
         datum``.
     settings : dict, optional
-        ``interpolation`` and ``channel_prefix``: see `SETTINGS`.
+        The rarely used parameters, only those you change:
+
+        - ``interpolation``, default "linear": ``"linear"`` between the nodes of the
+          store, or ``"nearest"``, for sources and stations at its nodes.
+        - ``channel_prefix``, default "XX": The band and instrument codes of the
+          channels: ``"HH"`` gives ``HHZ``, ``HHN``, ``HHE``.
 
     Returns
     -------
@@ -959,7 +964,10 @@ def basis_seismograms(
         Receiver depth below the model's top and the top's elevation (m),
         as for `seismograms()`.
     settings : dict, optional
-        ``{"interpolation": "nearest"}``: see `SETTINGS`.
+        The rarely used parameter:
+
+        - ``interpolation``, default "linear": ``"linear"`` between the nodes of the
+          store, or ``"nearest"``, for sources and stations at its nodes.
 
     Returns
     -------

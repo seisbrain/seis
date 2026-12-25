@@ -140,11 +140,4 @@ near.index[["source_depth_min", "source_depth_max", "distance_min", "distance_ma
 
 ## Settings {#settings}
 
-The parameters of `settings=` of `greens.seismograms`, and of `greens.basis_seismograms` the first. `greens.SETTINGS` has the defaults.
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `interpolation` | linear | `"linear"` between the nodes of the store, or `"nearest"`, for sources and stations at its nodes. |
-| `channel_prefix` | XX | The band and instrument codes of the channels: `"HH"` gives `HHZ`, `HHN`, `HHE`. |
-
-: Seismograms {tbl-colwidths="[20,12,68]"}
+The API reference of [`greens.seismograms`](../reference/greens.seismograms.qmd) and [`greens.basis_seismograms`](../reference/greens.basis_seismograms.qmd) says what each of their settings does, with its default and unit. Give only those you change, or a copy of `greens.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.

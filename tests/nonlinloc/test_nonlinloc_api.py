@@ -1145,7 +1145,7 @@ def test_what_has_no_effect_is_an_error(synthetic):
     for model, kw, name in (
         (ds.model, dict(distance_max=1e4, margin=1.0), "margin: "),
         (ds.model, dict(distance_max=1e4, settings={"grid_mode": "3D"}), "dist"),
-        (model3, dict(settings={"grid_mode": "2D"}), ".*grid_mode"),
+        (model3, dict(settings={"grid_mode": "3D"}), ".*grid_mode"),
         (model3, dict(distance_max=1e4), "distance_max: "),
         (model3, dict(depth_max=1e4), "depth_max: "),
         (model3, dict(depth_min=0.0), "depth_min: "),

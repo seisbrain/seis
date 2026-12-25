@@ -468,7 +468,11 @@ def _draw_curves(ax: Axes, curves: pd.DataFrame, against, label, unit) -> None:
             [
                 str(wave).capitalize(),
                 str(velocity_type),
-                *(f"mode {float(m):g}" for m in mode if pd.notna(m)),
+                *(
+                    f"mode {int(m) if isinstance(m, float) else m}"
+                    for m in mode
+                    if pd.notna(m)
+                ),
             ]
         )
         name = (

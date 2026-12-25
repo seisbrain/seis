@@ -401,10 +401,14 @@ def test_a_gap_in_a_curve():
     assert legend(ax) == ["Love phase"]
 
 
-def test_a_mode_that_is_not_known():
-    """Its curve is drawn too."""
-    ax = viz.dispersion(curves(mode=["0", "0", None, None]))
-    assert legend(ax) == ["Rayleigh group", "Rayleigh phase mode 0"]
+@pytest.mark.parametrize(
+    ("mode", "says"), [(0, "0"), (0.0, "0"), ("0", "0"), ("fundamental", "fundamental")]
+)
+def test_a_mode_that_is_not_known(mode, says):
+    """Its curve is drawn too, and the other is named as the table has it."""
+    ax = viz.dispersion(curves(mode=[mode, mode, None, None]))
+    assert len(ax.lines) == 2
+    assert legend(ax) == ["Rayleigh group", f"Rayleigh phase mode {says}"]
 
 
 def test_gaps_in_what_a_model_predicts():

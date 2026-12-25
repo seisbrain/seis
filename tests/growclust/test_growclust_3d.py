@@ -54,6 +54,16 @@ def with_attrs(grids, **changes) -> Spool:
     return Spool([g.update_attrs(**changes) for g in grids])
 
 
+def placed(grids, stations, projection) -> list:
+    """The grids with the places that their stations have in a projection."""
+    x, y = projection.to_xy(stations["latitude"], stations["longitude"])
+    source = dict(zip(stations["station"], zip(x, y, strict=True), strict=True))
+    return [
+        g.update_attrs(source=(*source[g.attrs["station"].split("_")[1]], 0.0))
+        for g in with_attrs(grids, projection=projection)
+    ]
+
+
 def replaced(grids, new) -> Spool:
     """The grids with those of ``new`` in place of their stations'."""
     names = {g.attrs["station"] for g in new}
@@ -154,6 +164,9 @@ def test_missing_grids_and_projection_checks(data):
         relocate(
             *args, differential_times=dts, grids=with_attrs(grids, projection="NONE")
         )
+    moved = data["stations"].assign(latitude=data["stations"]["latitude"] + 0.03)
+    with pytest.raises(ValueError, match=r"S00 are of a place 33.. m from it: "):
+        relocate(data["catalog"], moved, differential_times=dts, grids=grids)
     # Grids that are not travel-time grids, or not grids, and bad labels.
     grid = grids[0]
     velocity = make_grid(
@@ -337,11 +350,12 @@ def test_nonlinloc_frames_are_accepted(tmp_path, data, transform, kind):
         phase[x.attrs["phase"]].update_attrs(station=x.attrs["station"])
         for x in data["grids"]
     ]
+    grids = placed(grids, data["stations"], p)
     _, res = with_arrays(relocate, *args, differential_times=dts, grids=grids)
     assert res["summary"]["n_relocated"] >= 6
     if kind == "aeqd_sphere":
         proj = Projection.from_proj("aeqd", "WGS84", 36.0, -117.0, 20.0)
-        theirs = with_attrs(grids, projection=proj)
+        theirs = placed(grids, data["stations"], proj)
         _, old = with_arrays(relocate, *args, differential_times=dts, grids=theirs)
         assert old["summary"]["n_relocated"] >= 6
         # The spherical and geodesic frames differ by up to 0.33 % of the

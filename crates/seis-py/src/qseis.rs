@@ -81,7 +81,7 @@ fn model(v: &[ArrayView1<'_, f64>], layers: bool) -> PyResult<Model> {
     new(&m[0], &m[1], &m[2], &m[3], &m[4], &m[5]).map_err(value_error)
 }
 
-/// Step-response Green's functions (``seis_qseis::compute``).
+/// Step-response Green's functions (``seis_qseis::compute_with_starts``).
 ///
 /// ``model`` is a tuple of six float64 arrays: depth (m; the top of each
 /// layer with ``layers``, else QSEIS's nodes), vp, vs (m/s), density
@@ -155,7 +155,7 @@ fn compute_py<'py>(
             &pts[2],
             &comps,
             Sampling { dt, n },
-            Some(t0_view),
+            t0_view,
             &p,
         )
         .map_err(value_error)

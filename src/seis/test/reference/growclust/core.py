@@ -200,7 +200,7 @@ def write_inputs(
     event depth and station distance (km) used to size the travel-time
     tables.
 
-    The model's depths are km below sea level. GrowClust reads its model in
+    The model's depths are m below sea level. GrowClust reads its model in km, in
     depths below its datum, the mean elevation of the listed stations
     (station list format 2), so the model is written shifted to that datum:
     its top layer extended up to the datum, or the part above the datum

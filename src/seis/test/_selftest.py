@@ -797,7 +797,7 @@ def _check_hash(data: _Data) -> str:
     from seis import core, source
 
     ex = data.example
-    result = hash.focal_mechanisms(data.located, ex.inventory, ex.model)
+    result = hash.focal_mechanisms(data.located, ex.inventory, ex.model).catalog
     fm = core.to_tables(result).focal_mechanisms
     fm = fm[fm["preferred"]]
     _expect(len(fm) == len(ex.truth), f"{len(fm)} of {len(ex.truth)} mechanisms")

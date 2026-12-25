@@ -165,8 +165,8 @@ PROGRAMS = {
     "locate.catalog_differential_times": lambda g: locate.catalog_differential_times(
         g.catalog
     ),
-    "hash.focal_mechanisms": lambda g: hash.focal_mechanisms(
-        g.catalog, g.stations, g.model
+    "hash.focal_mechanisms": lambda g: (
+        hash.focal_mechanisms(g.catalog, g.stations, g.model).catalog
     ),
     "taup.travel_times": lambda g: taup.travel_times(g.catalog, g.stations),
     "catalog.decluster": lambda g: catalog.decluster(

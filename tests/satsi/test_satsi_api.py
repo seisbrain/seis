@@ -178,7 +178,7 @@ def test_hash_mechanisms():
 
     ex = examples.load()
     located = hypo.locate(ex.catalog, ex.inventory, ex.model)
-    found = hash.focal_mechanisms(located, ex.inventory, ex.model)
+    found = hash.focal_mechanisms(located, ex.inventory, ex.model).catalog
     stress, planes = satsi.stress_tensor(found, n_bootstrap=10)
     assert stress["plane_spread"] < 18
     assert stress["n_mechanisms"] == len(planes) == len(found.events)

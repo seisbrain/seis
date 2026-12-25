@@ -89,13 +89,15 @@ def test_hash(files):
     tables = to_tables(ds.catalog)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        want = hash.focal_mechanisms(tables, ds.inventory, ds.model, n_trials=5)
+        want = hash.focal_mechanisms(tables, ds.inventory, ds.model, n_trials=5).catalog
         for models in (files["csv"], str(files["nc"]), [files["csv"], ds.model]):
-            got = hash.focal_mechanisms(tables, ds.inventory, models, n_trials=5)
+            got = hash.focal_mechanisms(
+                tables, ds.inventory, models, n_trials=5
+            ).catalog
             if isinstance(models, list):
                 twice = hash.focal_mechanisms(
                     tables, ds.inventory, [ds.model, ds.model], n_trials=5
-                )
+                ).catalog
                 same_tables(got, twice)
             else:
                 same_tables(got, want)

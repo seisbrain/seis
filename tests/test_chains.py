@@ -114,7 +114,7 @@ def test_picks_to_mechanisms(network):
         moved = grow.relocate(
             located, ex.inventory, ex.model, differential_times=times, fill_cc=1.0
         )
-    solved = hash.focal_mechanisms(moved, ex.inventory, ex.model)
+    solved = hash.focal_mechanisms(moved, ex.inventory, ex.model).catalog
     assert len(found.events) == len(ex.truth)
     assert len(origins_of(located, "hypoinverse")) == len(ex.truth)
     assert len(origins_of(moved, "growclust")) == len(ex.truth) - 2

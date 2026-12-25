@@ -317,7 +317,7 @@ import seis.locate.hypoinverse as hypo
 
 located = hypo.locate(cat, ex.inventory, ex.model)
 with_polarities = pick.polarity(waveforms, located)  # of the P picks
-mechanisms = hash.focal_mechanisms(with_polarities, ex.inventory, ex.model)
+mechanisms = hash.focal_mechanisms(with_polarities, ex.inventory, ex.model).catalog
 fm = mechanisms.focal_mechanisms
 fm[fm["preferred"]][["strike_1", "dip_1", "rake_1", "station_polarity_count"]].round(0)
 ```

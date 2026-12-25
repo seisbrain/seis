@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import os
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -160,6 +160,13 @@ def _checked_settings(settings, traced: bool, ratios: bool, varied: bool) -> dic
     return settings
 
 
+class FocalMechanisms(NamedTuple):
+    """What `focal_mechanisms()` finds."""
+
+    #: The catalog with the new mechanisms.
+    catalog: Any
+
+
 def run(
     catalog,
     stations: StationsLike | None,
@@ -170,7 +177,7 @@ def run(
     settings: Mapping | None,
     legacy: bool = False,
     **options,
-):
+) -> FocalMechanisms:
     """`focal_mechanisms()`, with the errors of HASH v1.2 if ``legacy``."""
     check_given(options)
     traced = velocity_model is not None
@@ -230,8 +237,8 @@ def run(
     )
     ev, obs = inputs.events, inputs.observations
     if not len(ev):
-        return output_results(
-            catalog, inputs.tables, {}, PROGRAM, _NOTE, inputs.skipped
+        return FocalMechanisms(
+            output_results(catalog, inputs.tables, {}, PROGRAM, _NOTE, inputs.skipped)
         )
     tables: list[_hash.TakeoffTable] = []
     rays: dict[str, Any]
@@ -287,7 +294,7 @@ def run(
     results = {"focal_mechanisms": rows}
     failed = inputs.skipped | failed
     result = output_results(catalog, inputs.tables, results, PROGRAM, _NOTE, failed)
-    return add_rays(result, inputs, out) if traced else result
+    return FocalMechanisms(add_rays(result, inputs, out) if traced else result)
 
 
 #: How the comment of an event without a mechanism begins.
@@ -329,7 +336,7 @@ def focal_mechanisms(
     n_trials: int = 30,
     seed: int = 0,
     settings: Mapping | None = None,
-):
+) -> FocalMechanisms:
     """
     Find the focal mechanisms of located events from P polarities.
 
@@ -399,7 +406,7 @@ def focal_mechanisms(
 
     Returns
     -------
-    Catalog or EventTables
+    catalog : Catalog or EventTables
         The catalog, of the kind given, with the mechanisms: the planes, the P, T
         and N axes, the ``quality`` (A to D), ``probability`` and ``misfit``.
         HASH's first solution of an event, not always the likeliest, is its
@@ -419,7 +426,7 @@ def focal_mechanisms(
 
     ex = examples.load()  # one mechanism: strike 30, dip 60, rake 90
     located = hypo.locate(ex.catalog, ex.inventory, ex.model)
-    mechanisms = hash.focal_mechanisms(located, ex.inventory, ex.model)
+    mechanisms = hash.focal_mechanisms(located, ex.inventory, ex.model).catalog
     ```
 
     More in the [HASH guide](../user-guide/hash.qmd).

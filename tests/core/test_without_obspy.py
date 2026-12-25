@@ -121,7 +121,7 @@ assert citations.of(hypo.locate)
 assert len(taup.travel_times(tables, stations, phases=["p", "P"]))
 
 located = hypo.locate(tables, stations, model)
-mechanisms = hash.focal_mechanisms(located, stations, model)
+mechanisms = hash.focal_mechanisms(located, stations, model).catalog
 sio.write_events(mechanisms, tmp / "mechanisms.xml")
 sio.write_events(core.to_pydantic(mechanisms), tmp / "pydantic.xml")
 assert len(nll.locate(tables, stations, model).origins) > len(tables.origins)

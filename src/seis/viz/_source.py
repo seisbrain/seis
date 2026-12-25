@@ -141,7 +141,7 @@ def stereonet(
     import seis.source.hash as hash
     from seis import viz
 
-    mechanisms = hash.focal_mechanisms(catalog, inventory, model)
+    mechanisms = hash.focal_mechanisms(catalog, inventory, model).catalog
     ax = viz.stereonet(mechanisms, event_id=event_id)
     ```
 

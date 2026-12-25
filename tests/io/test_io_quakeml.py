@@ -256,7 +256,9 @@ class TestTablesAndPydantic:
 
         tables = to_tables(synthetic.catalog)
         located = hypo.locate(tables, synthetic.inventory, synthetic.model)
-        out = hash.focal_mechanisms(located, synthetic.inventory, synthetic.model)
+        out = hash.focal_mechanisms(
+            located, synthetic.inventory, synthetic.model
+        ).catalog
         assert_writes_as_obspy(out)
         assert_writes_as_obspy(core.to_pydantic(out))
 

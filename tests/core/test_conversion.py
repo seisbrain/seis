@@ -544,6 +544,7 @@ def test_the_catalog_functions_need_no_obsplus():
         "data = examples.load()\n"
         "cat = core.to_pydantic(data.catalog.select(data.truth['event_id'][:2]))\n"
         "out = hash.focal_mechanisms(cat, data.inventory, data.model, n_trials=2)\n"
+        "out = out.catalog\n"
         "ids = _catalog.waveform_ids([('XX', 'A', '', 'HHZ')])\n"
         "print(type(out).__module__, type(core.to_catalog(out)).__name__,\n"
         "      len(core.to_tables(out).picks) > 0, ids[0].seed_string)\n"

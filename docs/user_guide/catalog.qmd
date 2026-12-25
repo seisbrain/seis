@@ -578,7 +578,7 @@ Two faults can come as one plane between them if they cross at less than about 3
 
 ## Faults against mechanisms and stress {#mechanisms}
 
-A focal mechanism has two nodal planes, and the locations can say which one is the fault. `catalog.compare_planes` takes a table with `event_id`, `strike` and `dip`, from either function, and a catalog with focal mechanisms, such as the result of [HASH](hash.qmd). In tables of your own, these are `focal_mechanisms`, with the columns `event_id`, `strike_1`, `dip_1` and `rake_1` (degrees, Aki & Richards):
+A focal mechanism has two nodal planes, and the locations can say which one is the fault. `catalog.compare_planes` takes a table with `event_id`, `strike` and `dip`, from either function, and a catalog with focal mechanisms, such as that of [HASH](hash.qmd). In tables of your own, these are `focal_mechanisms`, with the columns `event_id`, `strike_1`, `dip_1` and `rake_1` (degrees, Aki & Richards):
 
 ```{python}
 #| code-fold: true

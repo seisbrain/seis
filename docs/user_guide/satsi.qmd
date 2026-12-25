@@ -16,7 +16,7 @@ Background, validation and licence: [About SATSI](../about/satsi.qmd).
 
 ## Find the stress of a catalog
 
-Any catalog with focal mechanisms will do, such as the result of [HASH](hash.qmd). The events are taken to have slipped in one stress, so select those of one volume and time first. Here, 60 mechanisms of a known stress stand in for a catalog: S1 is horizontal toward 20°, S2 vertical and `phi` 0.6.
+Any catalog with focal mechanisms will do, such as that of [HASH](hash.qmd). The events are taken to have slipped in one stress, so select those of one volume and time first. Here, 60 mechanisms of a known stress stand in for a catalog: S1 is horizontal toward 20°, S2 vertical and `phi` 0.6.
 
 ```{python}
 #| code-fold: true

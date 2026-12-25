@@ -133,7 +133,6 @@ def test_blocks_need_explicit_coordinates():
 
 def test_empty_selections():
     store = small_store()
-    assert len(store.select(distance=np.empty((0, 2)))) == 0
     with pytest.raises(ValueError, match="sampling_rate"):
         store.traces(source_depth=3000.0, distance=0.0, sampling_rate=0.0)
 

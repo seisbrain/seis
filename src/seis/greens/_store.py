@@ -5,7 +5,6 @@ manifest (`Store`), with `layered_block()` and `concat()`.
 
 from __future__ import annotations
 
-import fnmatch
 import json
 import math
 import operator
@@ -477,20 +476,15 @@ class Store:
         """
         Return a new store of the blocks (and parts of blocks) selected.
 
-        Selection works as a DASCore spool's: the index is filtered first,
-        then each matching block is trimmed lazily.
+        The index is filtered first, then each matching block is trimmed
+        lazily.
 
         Parameters
         ----------
         **kwargs
             A dimensional coordinate (``source_depth``, ``receiver_depth``,
-            ``distance``) takes one ``(start, stop)`` range, inclusive
-            (None or NaN is open), or an ``(n, 2)`` array of ranges: row
-            ``i`` of every array (they need one row count) forms one box,
-            and each box selects its own pieces, in row order. An attribute
-            (``geometry``, ``frequency_max``, ``quantity``, ``source``,
-            ``components``) takes a value, a glob pattern for text
-            (``components="ZSS,*"``) or a list of values.
+            ``distance``) and its ``(start, stop)`` range, inclusive (None
+            or NaN is open).
 
         Returns
         -------
@@ -503,31 +497,23 @@ class Store:
             For an unknown name, or ``time`` (blocks keep their whole
             traces).
         ValueError
-            For a malformed range or ranges of different row counts.
+            For a malformed range.
         """
-        coords, attrs = {}, {}
+        box = {}
         for name, value in kwargs.items():
-            if name in _ALL_DIMS and name != "time":
-                coords[name] = value
-            elif name in _ATTR_COLUMNS:
-                attrs[name] = value
-            elif name == "time":
+            if name == "time":
                 raise TypeError("time cannot be selected: blocks keep whole traces")
-            else:
+            if name not in _SPATIAL:
                 raise TypeError(f"select: unknown name {name!r}")
-        keep = np.ones(len(self), dtype=bool)
-        for name, value in attrs.items():
-            keep &= _attr_match(self._index[name], value)
-        boxes = _boxes(coords)
+            box[name] = _range(value, name)
         handles, rows = [], []
-        for box in boxes:
-            for i in np.flatnonzero(keep & _overlaps(self._index, box)):
-                piece = _trim(self._handles[i], box, self._index.iloc[i])
-                if piece is None:
-                    continue
-                handle, row = piece
-                handles.append(handle)
-                rows.append(row)
+        for i in np.flatnonzero(_overlaps(self._index, box)):
+            piece = _trim(self._handles[i], box, self._index.iloc[i])
+            if piece is None:
+                continue
+            handle, row = piece
+            handles.append(handle)
+            rows.append(row)
         index = _index(rows) if rows else self._index.iloc[:0].reset_index(drop=True)
         return Store._from_parts(handles, index, self._manifest, self._model)
 
@@ -582,52 +568,16 @@ class Store:
         )
 
 
-def _attr_match(column: pd.Series, value) -> np.ndarray:
-    if isinstance(value, list | tuple | set | np.ndarray):
-        out = np.zeros(len(column), dtype=bool)
-        for v in value:
-            out |= _attr_match(column, v)
-        return out
-    if isinstance(value, str):
-        return np.array(
-            [fnmatch.fnmatchcase(str(x), value) for x in column], dtype=bool
-        )
-    return (column == value).to_numpy(dtype=bool)
-
-
-def _range(value, name: str) -> np.ndarray:
-    """A selector as an (n, 2) float array (NaN open), or (1, 2)."""
+def _range(value, name: str) -> tuple[float, float]:
+    """A selector as its ends (NaN open)."""
     if value is None:
-        return np.array([[np.nan, np.nan]])
-    arr = np.array(value, dtype=object)
-    if arr.ndim == 1 and len(arr) == 2:
-        arr = arr[None, :]
-    if arr.ndim != 2 or arr.shape[1] != 2:
-        raise ValueError(
-            f"{name}: give a (start, stop) range or an (n, 2) array of them"
-        )
-    out = np.array(
-        [[np.nan if v is None else float(v) for v in row] for row in arr],
-        dtype=np.float64,
-    ).reshape(-1, 2)
-    lo, hi = out[:, 0], out[:, 1]
-    if np.any(lo > hi):
+        return math.nan, math.nan
+    if np.shape(value) != (2,):
+        raise ValueError(f"{name}: give a (start, stop) range")
+    lo, hi = (math.nan if v is None else float(v) for v in value)
+    if lo > hi:
         raise ValueError(f"{name}: a range starts after it stops")
-    return out
-
-
-def _boxes(coords: dict) -> list[dict]:
-    ranges = {name: _range(v, name) for name, v in coords.items()}
-    if any(len(r) == 0 for r in ranges.values()):
-        return []
-    counts = {len(r) for r in ranges.values() if len(r) > 1}
-    if len(counts) > 1:
-        raise ValueError("the (n, 2) range arrays of select() need one row count")
-    n = counts.pop() if counts else 1
-    return [
-        {name: r[i if len(r) > 1 else 0] for name, r in ranges.items()}
-        for i in range(n)
-    ]
+    return lo, hi
 
 
 def _overlaps(index: pd.DataFrame, box: dict) -> np.ndarray:

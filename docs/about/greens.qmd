@@ -23,7 +23,7 @@ A store is a list of blocks, an index of the blocks, a manifest and a velocity m
 
 : Parts of a store {tbl-colwidths="[22,78]"}
 
-The index follows DASCore's spool contents (`time_min`, `time_max`, `time_step` and the attributes), and `Store.select` takes the same forms (a `(min, max)` range per dim with None or NaN open, an `(n, 2)` array of ranges, and patterns or lists for text attributes). Blocks may differ in rate and grid: an engine can use coarser sampling far from the source. `time` cannot be selected, since every trace has its own `t0`.
+The index follows DASCore's spool contents (`time_min`, `time_max`, `time_step` and the attributes), and `Store.select` takes a `(min, max)` range per dim, with None or NaN open. Blocks may differ in rate and grid: an engine can use coarser sampling far from the source. `time` cannot be selected, since every trace has its own `t0`.
 
 On disk a store is a zarr v3 group: the manifest in the root attributes, `model/` and `index/` groups of columns, and one group per block (`blocks/0`, …) in xarray's layout, chunked by one source depth and 16 distances. `seis.io.read_greens` reads only the index, a selection the coordinates of its blocks, `store[i]` a whole block, each time, and seismograms the chunks that hold their traces.
 

@@ -132,7 +132,7 @@ near = stored.select(distance=(0.0, 5000.0), source_depth=(9000.0, 11000.0))
 near.index[["source_depth_min", "source_depth_max", "distance_min", "distance_max", "shape"]]
 ```
 
-`select` takes ranges, `(n, 2)` arrays of ranges, and patterns for the text columns of `store.index`; `greens.concat` joins stores of one model.
+`select` takes a range of each dimension; `greens.concat` joins stores of one model.
 
 ## Settings {#settings}
 

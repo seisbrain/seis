@@ -178,7 +178,7 @@ def test_parameters():
         _store(b, parameters={"a": object()})
 
 
-def test_select_ranges_and_boxes():
+def test_select_ranges():
     s = small_store(distances=np.arange(0.0, 4001.0, 1000.0))
     assert len(s.select()) == 1
     sub = s.select(distance=(500.0, 2500.0), source_depth=(None, 3000.0))
@@ -189,22 +189,11 @@ def test_select_ranges_and_boxes():
     assert len(s.select(distance=(5000.0, 6000.0))) == 0
     assert len(s.select(distance=(np.nan, np.nan))) == 1
     assert len(s.select(distance=None)) == 1
-    boxes = s.select(
-        distance=np.array([[0.0, 1000.0], [3000.0, 4000.0], [9000.0, 9500.0]]),
-        source_depth=(3000.0, 4000.0),
-    )
-    assert len(boxes) == 2
-    assert [b.get_array("distance").tolist() for b in boxes] == [
-        [0.0, 1000.0],
-        [3000.0, 4000.0],
-    ]
     # The range overlaps the block but holds none of its nodes.
     assert len(s.select(distance=(1100.0, 1200.0))) == 0
-    with pytest.raises(ValueError, match="one row count"):
-        s.select(distance=np.zeros((2, 2)), source_depth=np.zeros((3, 2)))
     with pytest.raises(ValueError, match="starts after"):
         s.select(distance=(2.0, 1.0))
-    with pytest.raises(ValueError, match=r"\(n, 2\)"):
+    with pytest.raises(ValueError, match=r"give a \(start, stop\) range"):
         s.select(distance=(1.0, 2.0, 3.0))
     with pytest.raises(TypeError, match="unknown name"):
         s.select(depth=(0, 1))
@@ -228,7 +217,8 @@ def test_a_grid_keeps_the_numbers_it_was_given(tmp_path):
             [block] = store.select(distance=(d, d))
             assert block.get_array("distance").tolist() == [d]
             assert store[0].select(distance=(d, d)).shape[2] == 1
-        assert len(store.select(source_depth=np.column_stack([depths, depths]))) == 4
+        for z in depths:
+            assert len(store.select(source_depth=(z, z))) == 1
         some = store.select(distance=(None, 0.2))
         assert some[0].get_array("distance").tolist() == distances[:3]
         assert some[0].get_array("source_depth").tolist() == depths.tolist()
@@ -236,17 +226,6 @@ def test_a_grid_keeps_the_numbers_it_was_given(tmp_path):
     assert s[0] == stores[-1][0]
     # an axis that a start and a step give to the bit has a step
     assert small_store()[0].get_coord("distance").step == 2000.0
-
-
-def test_select_attributes():
-    a = small_store(sampling_rate=50.0, lead=0.1)
-    b = small_store(sampling_rate=20.0, lead=0.1)
-    s = greens.concat([a, b])
-    assert len(s.select(lead=0.1)) == 2
-    assert len(s.select(frequency_max=2.0)) == 1
-    assert len(s.select(frequency_max=[2.0, 5.0])) == 2
-    assert len(s.select(geometry="lay*")) == 2
-    assert len(s.select(components="ZSS,*")) == 2
 
 
 def test_concat():

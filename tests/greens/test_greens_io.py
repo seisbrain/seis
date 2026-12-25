@@ -178,9 +178,7 @@ def test_lazy_select_and_seismograms_timing(tmp_path):
     d = rng.uniform(5000.0, 95000.0, n)
     az = rng.uniform(0, 360, n)
     start = time.perf_counter()
-    sub = store.select(
-        source_depth=(9000.0, 11000.0), distance=np.column_stack([d - 200.0, d + 200.0])
-    )
+    sub = store.select(source_depth=(9000.0, 11000.0), distance=(4800.0, 95200.0))
     mid = time.perf_counter()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SeisWarning)

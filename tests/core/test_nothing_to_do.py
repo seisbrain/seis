@@ -25,6 +25,7 @@ import seis.source.satsi as satsi
 import seis.waveform as wf
 from seis import (
     catalog,
+    core,
     detect,
     dvv,
     examples,
@@ -85,6 +86,9 @@ class Given:
         ex = self.shots
         self.spectra = source.spectra(ex.catalog, ex.waveforms)
         self.fits = source.fit_spectra(ex.catalog, ex.inventory, ex.model, self.spectra)
+        self.mechanisms = core.EventTables(
+            events=self.planes[["event_id"]], **MECHANISMS
+        )
         self.curves = pd.DataFrame(
             {
                 "wave": "love",
@@ -97,6 +101,7 @@ class Given:
             return
         self.catalog = self.shot_catalog = self.catalog.select([])
         self.swarm = self.swarm.select([])
+        self.mechanisms = self.mechanisms.select([])
         for name in ("picks", "times", "events", "planes", "detections", "curves"):
             setattr(self, name, getattr(self, name).iloc[:0])
         self.no_picks = self.no_picks.replace(picks=self.no_picks.picks.iloc[:0])
@@ -246,6 +251,9 @@ PROGRAMS = {
     "viz.records": lambda g: drawn(viz.records, g.of_shots),
     "viz.dispersion": lambda g: drawn(viz.dispersion, g.curves),
     "viz.dispersion, image": lambda g: drawn(viz.dispersion, g.image),
+    "viz.stereonet": lambda g: drawn(viz.stereonet, g.mechanisms),
+    "viz.stereonet, planes": lambda g: drawn(viz.stereonet, g.planes),
+    "viz.spectra": lambda g: drawn(viz.spectra, g.spectra),
     "viz.dispersion, no records": lambda g: drawn(viz.dispersion, g.no_image),
 }
 

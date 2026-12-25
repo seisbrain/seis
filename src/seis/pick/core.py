@@ -459,7 +459,8 @@ def ar_aic(
         channels ``Z``, ``N`` and ``E`` (or ``Z``, ``1`` and ``2``) at one
         sampling rate; one without is left out with a warning.
     frequency_min, frequency_max : float, default 1.0 and 15.0
-        Corners of the band-pass (Hz) for the first search.
+        Corners of the band-pass (Hz) for the first search. The onset of P is
+        then found on the records as given: filter microseisms out first.
     p_lta, p_sta, s_lta, s_sta : float, default 1.0, 0.1, 4.0 and 1.0
         Long and short window (s) of the search for P and for S.
     p_order, s_order : int, default 2 and 6
@@ -531,9 +532,9 @@ def refine(
     Move picks to the onset, where noise becomes signal (Maeda, 1985).
 
     Useful after a trigger, which comes late: the window around each pick is
-    split where the two parts differ most in their variance. Give the raw
-    records, as a filter delays the onset or hides the first motion. It suits
-    sharp onsets: a good pick of an emergent one moves late.
+    split where the two parts differ most in their variance. Give filtered
+    records, such as those that you picked on: on raw ones it finds the swings of
+    microseisms. It suits sharp onsets: a good pick of an emergent one moves late.
 
     Parameters
     ----------
@@ -621,14 +622,15 @@ def polarity(
 
     Each is measured on the vertical channel of its station. A pick that comes
     after the first motion gets the polarity of a later swing, often the wrong
-    one. So do all picks on records without their low frequencies: refine picks
-    (`refine()`) and measure polarities on the raw records. The picks of
-    `trigger()`, which come late, are left as they are until they are refined.
+    one: refine the picks first (`refine()`), on the same records. A high-pass
+    near the frequency of the waves turns polarities too: filter no more than
+    microseisms demand. The picks of `trigger()`, which come late, are left as
+    they are until they are refined.
 
     Parameters
     ----------
     waveforms : obspy.Stream, Patch or Spool
-        The raw waveforms, positive up: anything `seis.spool()` reads.
+        The waveforms, positive up: anything `seis.spool()` reads.
     picks : path, Catalog, Event, EventTables or pandas.DataFrame
         A catalog or event of any kind, or a pick table with ``network``,
         ``station``, ``time`` and ``phase_hint``.

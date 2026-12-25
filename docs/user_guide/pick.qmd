@@ -97,7 +97,7 @@ The `uncertainty` of `filterpicker` is the time from the pick to the trigger, a 
 
 ### Refine late picks {#refine}
 
-Triggers start late: `pick.refine(waveforms, picks)` moves their picks to the onset. Give it the raw records, also where you picked on filtered ones: a causal filter delays every onset a little, and one that takes away the wave's own frequencies makes `refine` find a later swing.
+Triggers start late: `pick.refine(waveforms, picks)` moves their picks to the onset. Give it causally filtered records, such as those that you picked on: on raw ones it finds the swings of the ocean's microseisms. In Iceland, 95 % of the P picks near an analyst's were within 0.1 s of it after `refine` on filtered records, and 40 % on raw ones ([numbers](../about/pick.qmd#real-records)). The filter delays all onsets alike, by some 0.02 s if it ends at 20 Hz.
 
 A pick moves by up to `pre` (1 s) back and `post` (0.5 s) forward. One that was no arrival goes to the next change of the noise, so `refine` does not tell you which picks are good.
 
@@ -113,7 +113,7 @@ It suits sharp onsets. A good pick of an arrival that grows slowly moves 0.02 to
 
 ## Pick P and S of continuous records {#continuous-p-and-s}
 
-`ar_aic` tells P from S, but gives one of each for a record of any length. So find the P arrivals with FilterPicker, cut a window around each, and pick the windows:
+`ar_aic` tells P from S, but gives one of each for a record of any length. So filter the records, find the P arrivals with FilterPicker, cut a window around each, and pick the windows:
 
 ```python
 import pandas as pd
@@ -121,33 +121,36 @@ import pandas as pd
 import seis.associate.octo as octo
 
 # a folder of files: join them first, as FilterPicker skips the first 5 s of each record
-records = seis.spool("records").chunk(time=None).load()
+records = seis.spool("records").chunk(time=None)
 band = (
     records.detrend("time")
     .taper(time=(1.0, "s"))
-    .pass_filter(time=(2.0, 15.0), zerophase=False)
+    .pass_filter(time=(2.0, 20.0), zerophase=False)
+    .load()  # or each window would be filtered again
 )
 found = pick.filterpicker(band)
 before, after = pd.Timedelta("10s"), pd.Timedelta("30s")
 windows = seis.Spool([
     window
     for p in found.itertuples()
-    for window in records.select(
+    for window in band.select(
         network=p.network, station=p.station, time=(p.time - before, p.time + after)
     )
 ])
-picks = pick.refine(records, pick.ar_aic(windows))
+picks = pick.refine(band, pick.ar_aic(windows))
 picks = picks.drop_duplicates(["network", "station", "phase_hint", "time"])
 events = octo.associate(picks, stations, model).catalog
 ```
 
-Only the search for the P arrivals uses the filtered records. `ar_aic` filters for itself, and `refine` and [`polarity`](#polarities) need the raw ones. `seis.spool("records")` keeps an [index](patch.qmd#open-a-directory) of the files in the folder.
+All three steps use the filtered records. On raw ones, microseisms make `ar_aic` miss P waves and `refine` move good picks away: of 2,792 P picks by analysts in Iceland the recipe found 1,002 to within 0.1 s, and 291 with raw records for these two steps. The filter needs more than 40 samples a second; for 40, let it end at 15 Hz. `seis.spool("records")` keeps an [index](patch.qmd#open-a-directory) of the files in the folder.
 
-The windows must be longer than the S−P time of the farthest station, but not much: of two earthquakes in one window at most one gets its P pick. The defaults need 35 samples a second. Keep the call of `refine`: in `examples.make_swarm()` the depths from [Hypoinverse](hypoinverse.qmd) were off by 230 m in the median with it and by 730 m without. Weak events within some 10 km are another matter: move the band of `ar_aic` up, such as `frequency_min=5.0, frequency_max=40.0` where the records have 100 samples a second or more, and look on events that you know whether `refine` helps. On the days of a network in Iceland it moved good picks away.
+The windows must be longer than the S−P time of the farthest station, but not much: of two earthquakes in one window at most one gets its P pick. Keep the call of `refine`: it brought 1,113 S picks to within 0.1 s of an analyst's, in place of 802.
+
+Weak events within some 10 km are another matter: filter from 5 to 40 Hz, and give `ar_aic` that band too, `frequency_min=5.0, frequency_max=40.0`, where the records have 100 samples a second or more. In Iceland this found 1,603 of the P picks.
 
 ## Filter before picking {#filtering-before-picking}
 
-The deep-learning pickers, `refine` and `polarity` take raw waveforms, and `ar_aic` has a band-pass of its own. For the triggers, FilterPicker and Baer, filter causally: `pass_filter` runs forward and back unless you pass `zerophase=False`. Such a zero-phase filter spreads an onset's energy to before it, so picks come early. Here the onset is at 30 s:
+The deep-learning pickers take raw waveforms. For all others, filter causally (the band-pass of `ar_aic` is for its first search only): `pass_filter` runs forward and back unless you pass `zerophase=False`. Such a zero-phase filter spreads an onset's energy to before it, so picks come early. Here the onset is at 30 s:
 
 ```{python}
 start = patch.get_array("time")[0]
@@ -233,11 +236,13 @@ Only P picks are measured, on the vertical channel of their station; picks of ot
 
 **`"positive"` is up.** A vertical channel with a `dip` of 90 in the inventory points down, and its polarities come out reversed. Turn its records first, `wf.rotate(waveforms, "->ZNE", stations=inventory)`, or swap the polarities of a station that has the vertical alone.
 
-**Refine the picks of a trigger first.** They come after the first motion, where a later swing gives the wrong polarity with a high probability, so `polarity` leaves them unchanged too until [`refine`](#refine) has moved them. Refine the picks of `filterpicker` and `baer` too: more of them then get a polarity, and fewer a wrong one ([numbers](../about/pick.qmd#first-motion-polarity)).
+**Refine the picks of a trigger first.** They come after the first motion, where a later swing gives the wrong polarity with a high probability, so `polarity` leaves them unchanged too until [`refine`](#refine) has moved them. Refine the picks of `filterpicker`, `baer` and the deep-learning pickers too: more of them then get a polarity, and fewer a wrong one ([numbers](../about/pick.qmd#first-motion-polarity)).
 
 **A polarity is no sign of an arrival.** The probabilities say which way the trace goes at the pick, and in noise it goes up or down too. They mean something only for picks on a clear onset.
 
-**Give `refine` and `polarity` the raw records.** Where low frequencies are noisy, a high-pass well below the frequency of the waves helps. One near that frequency makes the first swing small and the next one large, and then that one is found, with a high probability.
+**Refine and measure on the same records, filtered no more than the microseisms demand.** A high-pass near the frequency of the waves makes the first swing small and the next one large, and then that one is found, with a high probability. The best lower corner was 2 Hz for small earthquakes under the strong microseisms of Iceland (92 % of the polarities were those of the analysts), 1 Hz in California (96 %), and none for magnitudes 3.4 to 5.5 in Italy (97 %, but 70 % with 2 Hz) ([numbers](../about/pick.qmd#real-first-motions)).
+
+**Leave an analyst's picks where they are,** and give `polarity` records without a low-pass, which would delay the onset.
 
 A `"positive"` or `"negative"` that a pick already has is kept unless `overwrite=True`; `"undecidable"` counts as no polarity and is measured again.
 

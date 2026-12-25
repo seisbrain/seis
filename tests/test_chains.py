@@ -89,18 +89,17 @@ def test_records_to_events(trigger, associate):
     """A trigger, windows around what it finds, their P and S, their onsets,
     events, Hypoinverse: every event of the catalog, and none that is not one."""
     ex = examples.make_swarm()
-    records = ex.waveforms
-    band = records.detrend("time").taper(time=(1.0, "s"))
-    band = band.pass_filter(time=(2.0, 15.0), zerophase=False)
+    band = ex.waveforms.detrend("time").taper(time=(1.0, "s"))
+    band = band.pass_filter(time=(2.0, 15.0), zerophase=False).load()
     before, after = pd.Timedelta("10s"), pd.Timedelta("30s")
     windows = [
         window
         for p in trigger(band).itertuples()
-        for window in records.select(
+        for window in band.select(
             network=p.network, station=p.station, time=(p.time - before, p.time + after)
         )
     ]
-    picks = pick.refine(records, pick.ar_aic(seis.Spool(windows)))
+    picks = pick.refine(band, pick.ar_aic(seis.Spool(windows)))
     picks = picks.drop_duplicates(["network", "station", "phase_hint", "time"])
     found = ASSOCIATORS[associate](picks, ex.inventory, ex.model).catalog
     located = hypo.locate(found, ex.inventory, ex.model).catalog

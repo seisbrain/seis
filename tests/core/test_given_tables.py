@@ -35,7 +35,6 @@ from seis.simulate.specfem2d.core import _stations
 from seis.source.hash._catalog import _sp_rows
 from seis.source.isola._catalog import check_station_settings
 from seis.surface._inversion import check_curves
-from seis.taup.core import _layered_model
 from seis.warnings import DataSkippedWarning, EventSkippedWarning, RiskySettingWarning
 from seis.waveform._window import _pick_table
 
@@ -633,7 +632,6 @@ MODEL_READERS = {
         depth_max=3000.0,
         angles=False,
     ),
-    "TauP": _layered_model,
     "a ray": lambda model: first_arrival(model, 10.0, 5.0, "P"),
 }
 

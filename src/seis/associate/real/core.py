@@ -171,7 +171,7 @@ def _times(model: pd.DataFrame, places: pd.DataFrame, params: dict, legacy: bool
             f"{reach:.0f} m and down to {bottom:g} m, got {2 * spacing:g} m"
         )
     table = travel_time_table(
-        model,
+        model.rename(columns={"depth": "depth_min"}),
         grid_spacing=spacing,
         distance_max=reach,
         depth_max=max(bottom, spacing),

@@ -22,7 +22,7 @@ import seis.locate.hypodd as hdd
 import seis.locate.hypoinverse as hypo
 import seis.locate.nonlinloc as nll
 import seis.source.hash as hash
-from seis import GridModel, taup
+from seis import GridModel
 from seis.associate.octo.models import TravelTimeTable
 from seis.core import to_tables
 from seis.core._relative import catalog_differential_times
@@ -70,7 +70,6 @@ def test_the_file_of_a_3d_model_is_refused(tmp_path):
         ("Hypoinverse", hypo.locate, tables, {}),
         ("HypoDD", hdd.relocate, tables, {"differential_times": dts}),
         ("GrowClust", grow.relocate, tables, {"differential_times": dts}),
-        ("TauP", taup.travel_times, tables, {}),
         ("Octo", octo.associate, picks, {}),
         ("REAL", real.associate, picks, {"search_radius": 4e4}),
     ):

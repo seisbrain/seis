@@ -6,9 +6,9 @@ How `seis.io` detects, decodes and writes files. To read and write files, see [F
 
 ## Design
 
-`seis.io` has one reader and one writer for each kind of data (`read_stations`, `read_events`, `read_differential_times`, `read_velocity_model`, `read_grid`). A reader returns one type, whatever the file format, so any program takes what any of them reads. A function's return type never depends on a keyword. Where a kind has two types, the file decides: a velocity model is a table of layers or, of a file of 3D grids, a spool. Grids are always a spool, of one grid or several. An option that the file's format does not take is an error. Writers return None.
+`seis.io` has one reader and one writer for each kind of data (`read_stations`, `read_events`, `read_differential_times`, `read_velocity_model`, `read_grid`). A reader returns one type, whatever the file format, so any program takes what any of them reads. A function's return type never depends on a keyword. Only a velocity model has several types, which the format decides: layers, gradients or a grid. Grids are always a spool, of one grid or several. An option that the file's format does not take is an error. Writers return None.
 
-A program's own files are read and written by its `io` module (`seis.locate.hypoinverse.io`, `seis.locate.nonlinloc.io`, `seis.locate.growclust.io`, `seis.locate.hypodd.io`, `seis.associate.real.io`, `seis.source.hash.io`, `seis.source.isola.io`, `seis.taup.io`), through the same sources and writers as `seis.io`; their velocity models, HASH's phase and station files are also read by `seis.io`'s functions. Octo's PyOcto tables are `seis.associate.octo`'s own.
+A program's own files are read and written by its `io` module (`seis.locate.hypoinverse.io`, `seis.locate.nonlinloc.io`, `seis.locate.growclust.io`, `seis.locate.hypodd.io`, `seis.associate.real.io`, `seis.source.hash.io`, `seis.source.isola.io`), through the same sources and writers as `seis.io`; their velocity models, HASH's phase and station files are also read by `seis.io`'s functions. Octo's PyOcto tables are `seis.associate.octo`'s own.
 
 ## Detection
 

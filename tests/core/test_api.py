@@ -131,6 +131,7 @@ PROGRAMS = {
     "seis.viz.source_depth": (None, {}),
     "seis.viz.spectra": (None, {}),
     "seis.viz.stereonet": (None, {}),
+    "seis.viz.velocity_model": (None, {}),
     "seis.waveform.cluster": ("xcorr.CLUSTER_DEFAULTS", {}),
     "seis.waveform.correlation_differential_times": ("xcorr.DEFAULTS", {}),
     "seis.waveform.reject_windows": (None, {}),

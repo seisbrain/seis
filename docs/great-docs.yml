@@ -648,6 +648,7 @@ reference:
         - viz.section
         - viz.records
         - viz.magnitude_frequency
+        - viz.velocity_model
         - viz.dispersion
         - viz.response
         - viz.stereonet

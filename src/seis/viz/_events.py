@@ -65,10 +65,7 @@ def _scatter(ax: Axes, x, y, origins: pd.DataFrame, color_by, label) -> None:
     look["cmap"] = mpl.colormaps["cividis"].with_extremes(bad="0.6")
     look |= {"lw": 0.8, "edgecolors": ax.xaxis.label.get_color()}
     drawn = ax.scatter(x, y, c=values, plotnonfinite=True, **look)
-    # (as high as the axes, whatever their shape)
-    beside = ax.inset_axes((1.03, 0.0, 0.04, 1.0))
-    name = _NAMES.get(color_by, color_by)
-    ax.figure.colorbar(drawn, cax=beside, label=name, **dates)
+    _axes.color_bar(ax, drawn, _NAMES.get(color_by, color_by), **dates)
 
 
 def map_events(

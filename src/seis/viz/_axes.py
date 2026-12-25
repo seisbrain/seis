@@ -40,6 +40,13 @@ def end(ax: Axes, show: bool, *, inside: bool = False) -> Axes:
     return ax
 
 
+def color_bar(ax: Axes, drawn, label: str, **look) -> None:
+    """The colour bar of what is ``drawn``, right of the axes and as high, whatever
+    their shape."""
+    beside = ax.inset_axes((1.03, 0.0, 0.04, 1.0))
+    ax.figure.colorbar(drawn, cax=beside, label=label, **look)
+
+
 def metres(units: Units) -> float:
     """The length of the unit of an axis (m)."""
     if units not in ("km", "m"):

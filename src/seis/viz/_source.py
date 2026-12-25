@@ -254,8 +254,7 @@ def source_depth(
     star: dict[str, Any] = {"ms": 18, "mfc": "none", "mec": ink}
     ax.plot(top["depth"] / 1000, top["correlation"], "*", **star)
     if not ax.child_axes:  # (the scale of all is the same)
-        beside = ax.inset_axes((1.03, 0.0, 0.04, 1.0))
-        ax.figure.colorbar(drawn, cax=beside, label="Share of the double couple")
+        _axes.color_bar(ax, drawn, "Share of the double couple")
     ax.set(xlabel="Depth (km)", ylabel="Correlation")
     return _axes.end(ax, show)
 

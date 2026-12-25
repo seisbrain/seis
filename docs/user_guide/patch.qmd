@@ -244,7 +244,7 @@ days = seis.spool(sorted(folder.glob("[ab].mseed")))
 days.get_channels()
 ```
 
-`days.get_gaps()` has a row for each gap and each overlap, with its `duration` (s), negative for an overlap. One of less than a fifth of a sample is not listed, as `chunk(time=None)` joins the records then. A channel is told by its codes and its sampling rate.
+`days.get_gaps()` has a row for each gap and each overlap, with its `duration` (s), negative for an overlap. One of less than a fifth of a sample is not listed. A channel is told by its codes and its sampling rate.
 
 ### Process every patch
 

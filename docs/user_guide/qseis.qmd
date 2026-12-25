@@ -51,4 +51,4 @@ The store goes into [`synthetic.seismograms`](greens.qmd#compute-seismograms), a
 
 Every setting with its default: `synthetic.qseis.SETTINGS`, explained in the reference of [`synthetic.qseis.compute`](../reference/synthetic.qseis.compute.qmd).
 
-`synthetic.qseis.legacy.compute` takes the same arguments and does it as the original program, where seis [departs from it](../about/qseis.qmd#method).
+`synthetic.qseis.legacy.compute` does it as the original program, where seis [departs from it](../about/qseis.qmd#method). It takes the length of a wavelet, the setting `wavelet_duration`, in place of `frequency_max`.

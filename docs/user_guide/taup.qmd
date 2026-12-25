@@ -96,7 +96,7 @@ It is ObsPy's class, with its arguments and units: an ObsPy script needs only an
 : Names of phases {tbl-colwidths="[45,55]"}
 
 - **First arrivals** at any distance are among the default phases ([one for each station](#first)). With `["P", "S"]` alone the stations near an event have no arrival. A warning comes only when no station has one.
-- **A name ends** with the leg that reaches the station, P or S (`Pv410p`, not `Pv410`), or is the speed of a surface wave (`4kmps`). Any other is an error. A phase that the model cannot have, such as `PKP` without a core, is left out without a warning.
+- **A name ends** with the leg that reaches the station, P or S (`Pv410p`, not `Pv410`), or is the speed of a surface wave (`4kmps`). Any other is an error. A phase that the model cannot have, such as `PKP` without a core, has no row.
 - **A station deeper than the event** gets no direct wave, as in ObsPy. `travel_time_table` and `travel_time_grids` have it.
 
 ## Choose a model {#choose-a-model}

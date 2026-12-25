@@ -79,7 +79,7 @@ A numpy array is made a patch first, as in the setup above: `seis.Patch.from_tim
 
 The triggers, FilterPicker and Baer pick only vertical components and label their picks P ([Phases](#phases)); `ar_aic` gives P and S. [Octo](octo.qmd) and [REAL](real.qmd) take P picks alone; [S picks too](#continuous-p-and-s) make the depths better.
 
-An S wave often triggers the vertical again, as a P pick, and six of them make a second event some seconds after the first. FilterPicker takes fewer S waves for P than the triggers do, but strong ones still: make the associator leave out the smaller of two events within 10 s: `settings={"min_interevent_time": 10.0}` of Octo, `settings={"tint": 10.0}` of REAL.
+An S wave often triggers the vertical again, as a P pick, and enough of them make a second event some seconds after the first. FilterPicker takes fewer S waves for P than the triggers do, but strong ones still: make the associator leave out one of two events within 10 s: `settings={"min_interevent_time": 10.0}` of Octo, `settings={"tint": 10.0}` of REAL.
 :::
 
 ## Choose a method

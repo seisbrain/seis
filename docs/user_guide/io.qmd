@@ -216,7 +216,7 @@ print(sio.read_differential_times(folder / "dt.parquet").equals(dt))
 
 ## Read and write a program's own files {#read-and-write-a-programs-own-files}
 
-Each program's `io` module (`real.io`, `hypo.io`, `nll.io`, `grow.io`, `hdd.io`, `hash.io`, `isola.io`) reads and writes its original's files, with the sources and destinations above. Two kinds of reader, told apart by name, and one kind of writer:
+Each program's `io` module (`real.io`, `hypo.io`, `nll.io`, `grow.io`, `hdd.io`, `hash.io`, `isola.io`) reads its original's files, and most write them too, with the sources and destinations above. Two kinds of reader, told apart by name, and one kind of writer:
 
 | Reader | Returns |
 |---|---|

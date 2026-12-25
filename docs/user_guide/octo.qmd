@@ -37,7 +37,7 @@ cat = core.to_catalog(located)  # an ObsPy catalog
 The other parameters of PyOcto go in `settings` by its own names, only those you change: `settings={"min_interevent_time": 10.0}`. [All settings](#settings).
 
 - **S picks at the time of a P pick**, as a [picker of horizontals](pick.qmd#phases) gives them, make the depths kilometres too shallow: leave them out first.
-- **P picks of S waves:** a trigger often picks the S wave on the vertical again, and enough of them make a second event some seconds after the first. FilterPicker does it less often, but with strong S waves still: for the picks of either set `min_interevent_time` to 10 s, which also loses the smaller of two real events closer than that.
+- **P picks of S waves:** a trigger often picks the S wave on the vertical again, and enough of them make a second event some seconds after the first. FilterPicker does it less often, but with strong S waves still: for the picks of either set `min_interevent_time` to 10 s, which also loses one of two real events closer than that.
 
 ## Read the result {#result}
 

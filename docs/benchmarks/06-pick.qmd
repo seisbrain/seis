@@ -17,9 +17,9 @@ import _plots as bp
 
 `seis.pick` against ObsPy 1.5.2 and FilterPicker 1.1.0 on hour-long traces at 100 Hz with an onset every ten minutes (three traces per station for AR-AIC). seis takes all traces in one call; the originals loop over them. The time is that of the picking, without the tables that seis makes of the picks.
 
-The STA/LTA methods of seis take the median out of each record first, as an offset hides arrivals from them. ObsPy's do not. This costs about 1 ms for an hour at 100 Hz: without it, 100 traces on one thread took 0.13 s instead of 0.24 s (classic) and 0.10 s instead of 0.19 s (recursive).
+The STA/LTA methods of seis take the median out of each record first, as an offset hides arrivals from them. ObsPy's do not. The version of seis that brought this takes about 1 ms longer for an hour at 100 Hz than the one before: 0.24 instead of 0.13 s for 100 traces on one thread (classic), and 0.19 instead of 0.10 s (recursive).
 
-With 300 traces on one thread, the repetitions of seis vary from 0.7 to 4.5 s (classic) and from 0.6 to 3.4 s (recursive). The results take 860 MB, and where that memory has to be fetched from the system again, this takes longer than the calculation.
+With 300 traces on one thread, the repetitions of seis vary from 0.7 to 4.5 s (classic) and from 0.6 to 3.4 s (recursive). The results alone take 860 MB. In the slow repetitions the system spends up to some 3 s on handing out memory again, in the fast ones nearly nothing.
 
 seis also fixes bugs of the originals; see [Differences from the originals](../about/pick.qmd#differences-from-the-originals).
 

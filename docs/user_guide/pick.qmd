@@ -326,7 +326,7 @@ The true mechanism has strike 30°, dip 60° and rake 90° (or 210°, 30°, 90°
 
 ## All options {#options}
 
-A method has only the options of its row; an option of another method is an error. Times are in seconds. `sta` must be shorter than `lta` after both are rounded to samples.
+A method has only the options of its row; an option of another method is an error. Times are in seconds. `sta` must be shorter than `lta` after both are rounded to samples, at the rate of each record.
 
 | `method` of `trigger` and `characteristic` | Options and defaults |
 |---|---|

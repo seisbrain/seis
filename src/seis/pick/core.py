@@ -137,8 +137,8 @@ def characteristic(
         ``"classic"``, ``"recursive"``, ``"delayed"``, ``"carl"`` or ``"z"``,
         as for `trigger()`, or ``"filterpicker"`` (Lomax et al., 2012).
     sta, lta : float, optional
-        Short and long window (s), the short one of fewer samples. ``"z"`` has
-        only ``sta``.
+        Short and long window (s). Rounded to samples, ``sta`` must be the
+        shorter one. ``"z"`` has only ``sta``.
     ratio, quiet : float, optional
         The factor of the long average and the noise of ``"carl"``.
     filter_window, long_window, trigger_threshold, period_ratio : optional
@@ -208,8 +208,8 @@ def trigger(
         et al., 1998), ``"carl"`` (Earthworm's carlSTAtrig) or ``"z"`` (the
         Z-detector).
     sta, lta : float, optional
-        Short and long window (s), the short one of fewer samples. ``"z"`` has
-        only ``sta``.
+        Short and long window (s). Rounded to samples, ``sta`` must be the
+        shorter one. ``"z"`` has only ``sta``.
     ratio, quiet : float, optional
         The factor of the long average and the noise of ``"carl"``.
     trigger_threshold, detrigger_threshold : float, optional

@@ -280,7 +280,7 @@ mod tests {
             let e = Characteristic::Recursive { sta, lta }.of(&x, 100.0);
             assert!(e.unwrap_err().to_string().contains("shorter than lta"));
         }
-        // Different in seconds, the same in samples: a ratio of 1 everywhere.
+        // Different in seconds, the same in samples: no short window.
         let windows = Characteristic::Classic {
             sta: 0.1,
             lta: 0.11,

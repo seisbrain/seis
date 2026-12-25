@@ -606,7 +606,7 @@ def load_note(program: str) -> str:
     run = machine()["programs"].get(program, {})
     if not run:
         return ""
-    software = run.get("software", {})
+    software = run["software"]
     libraries = [
         f"{name} {software[name]}"
         for name in ("Python", "NumPy", "SciPy", "ObsPy")
@@ -747,7 +747,7 @@ def _cpu(model: str) -> str:
 
 
 def _hardware(r: dict) -> str:
-    m, sw = r["machine"], r.get("software", {})
+    m, sw = r["machine"], r["software"]
     cores = f"{m['physical_cores']} cores, " if m.get("physical_cores") else ""
     parts = [f"{_cpu(m['cpu'])} ({cores}{m['logical_cpus']} threads)"]
     if m.get("memory_gb"):
@@ -797,12 +797,12 @@ SOFTWARE = (
 def software_table() -> str:
     """The versions recorded when each run started, as a Markdown table."""
     runs = machine()["programs"]
-    if not runs or not any("software" in r for r in runs.values()):
+    if not runs:
         return ""
 
     def row(names):
         def describe(r):
-            sw = r.get("software", {})
+            sw = r["software"]
             values = [
                 f"{n.removesuffix(' compiler')} {sw[n]}"
                 if len(names) > 1
@@ -814,22 +814,8 @@ def software_table() -> str:
 
         return describe
 
-    def recorded(names):
-        """The runs that looked for one of ``names``: older ones did not
-        look for every program."""
-        return {
-            k: r
-            for k, r in runs.items()
-            if any(n in r.get("software", {}) for n in names)
-        }
-
-    lines = [
-        (label, _per_run(here, row(names)))
-        for label, names in SOFTWARE
-        if (here := recorded(names))
-    ]
     return "| Software | Version |\n|---|---|\n" + "".join(
-        f"| {k} | {v} |\n" for k, v in lines
+        f"| {label} | {_per_run(runs, row(names))} |\n" for label, names in SOFTWARE
     )
 
 

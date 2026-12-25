@@ -78,11 +78,11 @@ impl Phase {
     }
 }
 
-/// A 1-D velocity model as three columns (first column depth or radius in
-/// km, Vp and Vs in km/s; Vs = 0 means Vp / vpvs_factor).
+/// A 1-D velocity model as three columns (first column depth in km,
+/// Vp and Vs in km/s; Vs = 0 means Vp / vpvs_factor).
 #[derive(Clone, Copy, Debug)]
 pub struct VelocityModel<'a> {
-    /// Depth (or radius) of each point (km).
+    /// Depth of each point (km).
     pub depth: ArrayView1<'a, f64>,
     /// P velocity (km/s).
     pub vp: ArrayView1<'a, f64>,
@@ -348,8 +348,8 @@ impl TravelTimeTable {
                 GrowClustError::param(name, "table needs 2 or more nodes and not too many")
             })
         };
-        let ndep = axis("tt_dep0, tt_dep1, tt_ddep", dep)?;
-        let ndel = axis("tt_del0, tt_del1, tt_ddel", del)?;
+        let ndep = axis("tt_dep1, tt_ddep", dep)?;
+        let ndel = axis("tt_del1, tt_ddel", del)?;
         if ndep.saturating_mul(N_RAYS + 1) > MAX_RAY_DEPTH_NODES
             || ndel.saturating_mul(ndep) > MAX_TABLE_NODES
         {

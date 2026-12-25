@@ -664,7 +664,7 @@ pub fn format_xcor(x: &XcorData) -> String {
 /// A velocity model file (owned columns).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct VelocityModelData {
-    /// Depth (or radius) (km).
+    /// Depth (km).
     pub depth: Vec<f64>,
     /// Vp (km/s).
     pub vp: Vec<f64>,

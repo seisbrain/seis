@@ -4,9 +4,8 @@
 //! control file named by `GROWCLUST_BENCH_CTL` (relative paths in it are
 //! resolved against its directory). Reports the minimum of
 //! `GROWCLUST_BENCH_REPS` (default 3) runs of: the table build, the 1-D
-//! relocation with nboot 0 and 10, and the 3-D relocation with the same
-//! tables and with volume grids (homogeneous 6 km/s) with nboot 0, all
-//! without file I/O. Each line gives the minimum wall time and the minimum
+//! relocation with nboot 0 and 10, and the 3-D relocation with volume grids
+//! (homogeneous 6 km/s) with nboot 0, all without file I/O. Each line gives the minimum wall time and the minimum
 //! CPU time of the process over the runs (CPU time is read from
 //! `/proc/self/task/*/schedstat`, so it is Linux-only and `-` elsewhere).
 //! Set `RAYON_NUM_THREADS` to fix the thread count. `cargo test

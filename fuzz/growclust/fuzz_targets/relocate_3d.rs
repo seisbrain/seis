@@ -1,6 +1,5 @@
-//! `relocate_3d` on random events, stations, differential times, grids or
-//! tables, projections and options: never panics, and returns one row per
-//! event.
+//! `relocate_3d` on random events, stations, differential times, grids,
+//! projections and options: never panics, and returns one row per event.
 
 #![no_main]
 

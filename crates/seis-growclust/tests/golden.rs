@@ -41,9 +41,11 @@
 //! stating in the change why the results moved. The digests were generated
 //! from the port before the optimizations described under "Performance" in
 //! `PORTING.md` and have not changed since, nor with the migration onto the
-//! shared core (PORTING.md, "Migration onto the shared core"), but for the two
-//! "small" cases with resamples, whose uncertainties leave out the resamples
-//! in which an event was alone (PORTING.md, deviation 10a).
+//! shared core (PORTING.md, "Migration onto the shared core"), but for the
+//! "small" case with resamples, whose uncertainties leave out the resamples
+//! in which an event was alone (PORTING.md, deviation 10a), and for the
+//! column `event_index` of the events, 0, 1, 2, ..., which went from every
+//! relocation with nothing else in them.
 
 mod common;
 
@@ -55,8 +57,8 @@ use common::{SynthSpec, example_model, example_tables, synthetic};
 use ndarray::Array3;
 use seis_growclust::io::read_control_inputs;
 use seis_growclust::{
-    Config, Datum, GridKind, GridValues, GrowClust3DOptions, Output, StationGrids, TravelTimeGrid,
-    TravelTimeModel, TravelTimeTables, relocate_3d, relocate_with_tables,
+    Config, GridKind, GridValues, GrowClust3DOptions, Output, StationGrids, TravelTimeGrid,
+    TravelTimeTables, relocate_with_tables,
 };
 use seis_testsupport::env::flag;
 use seis_testsupport::pins::Pins;
@@ -65,24 +67,22 @@ use seis_testsupport::{exact_golden, fnv, note, on_threads, read_gz, write_gz};
 /// The digests, by case name (checked with ``SEIS_GOLDEN_EXACT`` on).
 const GOLDEN: &[(&str, u64)] = &[
     ("tables 0.7/1.3", 0x1ff97acb507c95af),
-    ("small 1-D nboot 0", 0x669c40f9b2aaa82b),
-    ("small 3-D tables nboot 0", 0x6cb13171c3e25ef9),
-    ("small 1-D nboot 4", 0x5360fc5ef0c42d39),
-    ("small 3-D tables nboot 4", 0x897e38b4476ca355),
-    ("synthetic 1-D nboot 0", 0x2a0b5dd88edd2476),
-    ("synthetic 1-D nboot 3", 0x2bc58e20ed5242cf),
-    ("synthetic 3-D volume nboot 0", 0x0db7361f9f2ad9b9),
-    ("synthetic 3-D volume nboot 3", 0x5d119c3519d5808c),
+    ("small 1-D nboot 0", 0x9a5a147d59c79fb2),
+    ("small 1-D nboot 4", 0x49a44412013e4328),
+    ("synthetic 1-D nboot 0", 0x0937b44f003414ac),
+    ("synthetic 1-D nboot 3", 0x57cd6ded899aa075),
+    ("synthetic 3-D volume nboot 0", 0xd7da17ad6574b0a2),
+    ("synthetic 3-D volume nboot 3", 0x80756d7fa7cab169),
     (
         "synthetic 3-D volume 0.3/0.35/0.55 nboot 0",
-        0xdafe477e24e2bc1a,
+        0x967767dd3eb169c7,
     ),
     (
         "synthetic 3-D volume 0.3/0.35/0.55 nboot 3",
-        0x7699224ea3dbb7ea,
+        0x7df86bd21152d359,
     ),
-    ("synthetic 3-D distance nboot 0", 0x1decf9f8d50b28e0),
-    ("synthetic 3-D distance nboot 3", 0x85a48e99175cafc0),
+    ("synthetic 3-D distance nboot 0", 0x54192ee108c38a33),
+    ("synthetic 3-D distance nboot 3", 0x205aa8963158708b),
 ];
 
 /// The largest change of each float column measured with other math
@@ -183,7 +183,6 @@ fn column_tolerance(name: &str, want: f64) -> f64 {
 fn output_pins(o: &Output, t0: &[f64]) -> Pins {
     let mut p = Pins::default();
     let e = &o.events;
-    p.exact("events.event_index", &e.event_index);
     p.exact("events.cluster", &e.cluster);
     p.exact("events.cluster_size", &e.cluster_size);
     p.exact("events.n_pairs", &e.n_pairs);
@@ -392,8 +391,6 @@ fn small_fixture_cases(out: &mut Vec<Case>) {
     let t0 = ev.time.to_vec();
     let base = &inputs.control.config;
     let tables = TravelTimeTables::build(&inputs.model.view(), base).unwrap();
-    let proj = small_projection(&ev);
-    let opts = GrowClust3DOptions::default();
     for nboot in [0, 4] {
         let cfg = Config {
             nboot,
@@ -402,31 +399,7 @@ fn small_fixture_cases(out: &mut Vec<Case>) {
         out.push(golden(&format!("small 1-D nboot {nboot}"), &t0, || {
             relocate_with_tables(&ev, &st, &dts, &tables, &cfg).unwrap()
         }));
-        let cfg = Config {
-            datum: Datum::Zero,
-            ..cfg
-        };
-        out.push(golden(
-            &format!("small 3-D tables nboot {nboot}"),
-            &t0,
-            || {
-                let model = TravelTimeModel::Tables(&tables);
-                relocate_3d(&ev, &st, &dts, model, &proj, &cfg, &opts).unwrap()
-            },
-        ));
     }
-}
-
-fn small_projection(ev: &seis_growclust::Events<'_>) -> seis_growclust::Projection {
-    seis_growclust::Projection::from_proj_names(
-        "tmerc",
-        "WGS84",
-        ev.lat.mean().unwrap(),
-        ev.lon.mean().unwrap(),
-        0.0,
-        None,
-    )
-    .unwrap()
 }
 
 fn synthetic_1d_cases(out: &mut Vec<Case>) {
@@ -505,7 +478,7 @@ fn synthetic_3d_cases(out: &mut Vec<Case>) {
             out.push(golden(
                 &format!("synthetic 3-D {name} nboot {nboot}"),
                 &s.time,
-                || s.run(TravelTimeModel::Grids(g), &cfg, &opts).unwrap(),
+                || s.run(g, &cfg, &opts).unwrap(),
             ));
         }
     }
@@ -584,41 +557,6 @@ fn golden_case_names_are_distinct() {
     files.sort_unstable();
     files.dedup();
     assert_eq!(files.len(), GOLDEN.len());
-}
-
-#[test]
-fn maxlink_beyond_the_pair_count_keeps_every_pair() {
-    // `maxlink` beyond the number of pairs, up to `usize::MAX`, keeps every
-    // linking pair: the same result as any `maxlink` above the pair count.
-    let ctl = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/small/small.inp");
-    let inputs = read_control_inputs(&ctl, None, ctl.parent().unwrap()).unwrap();
-    let (ev, st, dts) = (
-        inputs.events.view(),
-        inputs.stations.view(),
-        inputs.dts.view(),
-    );
-    let base = &inputs.control.config;
-    let tables = TravelTimeTables::build(&inputs.model.view(), base).unwrap();
-    let proj = small_projection(&ev);
-    let cfg = Config {
-        datum: Datum::Zero,
-        ..base.clone()
-    };
-    let run = |maxlink| {
-        let opts = GrowClust3DOptions {
-            maxlink,
-            ..GrowClust3DOptions::default()
-        };
-        let model = TravelTimeModel::Tables(&tables);
-        format!(
-            "{:?}",
-            relocate_3d(&ev, &st, &dts, model, &proj, &cfg, &opts).unwrap()
-        )
-    };
-    let all = run(dts.len() + 1);
-    for maxlink in [usize::MAX / 2 + 2, usize::MAX] {
-        assert!(run(maxlink) == all, "maxlink {maxlink}");
-    }
 }
 
 #[test]

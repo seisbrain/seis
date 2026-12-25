@@ -27,20 +27,6 @@ doc = false
 bench = false
 
 [[bin]]
-name = "control"
-path = "fuzz_targets/control.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "outputs"
-path = "fuzz_targets/outputs.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "relocate"
 path = "fuzz_targets/relocate.rs"
 test = false

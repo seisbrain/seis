@@ -12,7 +12,7 @@ fuzz_target!(|data: &[u8]| {
     let text = String::from_utf8_lossy(rest);
     let codes: Vec<String> = ["NCCAI", "NCCBW", "A", "STA1"].map(String::from).to_vec();
     let ids = Array1::from(vec![38542_i64, 38520, 1, 2, 3]);
-    match which % 10 {
+    match which % 9 {
         0 => {
             if let Ok(s) = io::parse_stations(&text) {
                 let _ = io::format_stations(&s.code, s.view());
@@ -52,11 +52,8 @@ fuzz_target!(|data: &[u8]| {
         7 => {
             let _ = output::parse_reloc(&text);
         }
-        8 => {
-            let _ = output::parse_res(&text);
-        }
         _ => {
-            let _ = output::parse_sta(&text);
+            let _ = output::parse_res(&text);
         }
     }
 });

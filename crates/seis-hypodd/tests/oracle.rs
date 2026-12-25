@@ -17,7 +17,7 @@
 mod common;
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use common::examples;
@@ -35,20 +35,8 @@ use seis_hypodd::synthetic::{SyntheticConfig, generate};
 use seis_hypodd::{
     Col, DataTypes, HypoddConfig, IterationSet, Ph2dtConfig, Solver, ph2dt, relocate,
 };
-
-fn binary(name: &str) -> Option<PathBuf> {
-    let dir = std::env::var_os("SEIS_BIN_DIR")?;
-    let p = Path::new(&dir).join(name);
-    p.is_file().then_some(p)
-}
-
-/// Fresh scratch directory under the system temp directory.
-fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("seis-hypodd-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
+use seis_testsupport::oracle::program;
+use seis_testsupport::scratch_dir;
 
 fn copy(from: &Path, to: &Path, files: &[&str]) {
     for f in files {
@@ -167,7 +155,7 @@ fn pick_times(
 /// oracle's time difference is, within the 2.1 ms tolerance, the one that
 /// another pick of a duplicated pair of picks gives.
 fn ph2dt_both(dir: &Path, inp: &str) -> (DtComparison, Vec<DtKey>, seis_hypodd::ph2dt::Ph2dtStats) {
-    run(&binary("ph2dt").unwrap(), dir, inp);
+    run(&program("ph2dt").unwrap(), dir, inp);
     let ctl = parse_ph2dt_inp(&read_file(dir.join(inp)).unwrap()).unwrap();
     let stations = parse_stations(&read_file(dir.join(&ctl.station_file)).unwrap()).unwrap();
     let phases = parse_phase(
@@ -380,7 +368,7 @@ fn port_iteration(dir: &Path, inp: &str, k: usize) -> RelocTable {
         &ctl.config,
     )
     .unwrap();
-    parse_reloc(&format_reloc(&r.events.columns(), events.view()).unwrap()).unwrap()
+    parse_reloc(&format_reloc(&r.events, events.view()).unwrap()).unwrap()
 }
 
 /// RMS differences (m) after each of the first iterations, which are
@@ -406,7 +394,7 @@ fn run_both(dir: &Path, inp: &str) -> (RelocTable, Port) {
 /// coordinates of example 2 match the port's to their 0.1 m print digit
 /// only then; in double precision they differ by 0.2 m RMS).
 fn run_both_with(dir: &Path, inp: &str, single: bool) -> (RelocTable, Port) {
-    let bin = binary("hypoDD").unwrap();
+    let bin = program("hypoDD").unwrap();
     let ctl = parse_hypodd_inp(&read_file(dir.join(inp)).unwrap()).unwrap();
     let f = &ctl.files;
     // hypoDD leaves the files of a run whose clusters are all skipped as
@@ -443,9 +431,9 @@ fn run_both_with(dir: &Path, inp: &str, single: bool) -> (RelocTable, Port) {
         &ctl.config,
     )
     .unwrap();
-    let ours = format_reloc(&r.events.columns(), events.view()).unwrap();
+    let ours = format_reloc(&r.events, events.view()).unwrap();
     write_file(dir.join("port.reloc"), &ours).unwrap();
-    let res = seis_hypodd::output::format_res(&r.residuals.columns(), ids, &stations.code).unwrap();
+    let res = seis_hypodd::output::format_res(&r.residuals, ids, &stations.code).unwrap();
     let oracle = parse_reloc(&read_file(dir.join(f.reloc.as_ref().unwrap())).unwrap()).unwrap();
     let port = Port {
         row: events
@@ -502,8 +490,8 @@ fn log_percentages(log: &str) -> Vec<(f64, f64)> {
 
 #[test]
 fn example_ph2dt_matches_oracle() {
-    require!(binary("ph2dt"), "ph2dt binary");
-    let ex = require!(examples(), "HypoDD example data");
+    let Some(_) = program("ph2dt") else { return };
+    let Some(ex) = examples() else { return };
     // (example, files, observations, pairs, value mismatches)
     let cases: [(&str, &[&str], usize, usize, usize); 3] = [
         (
@@ -533,7 +521,7 @@ fn example_ph2dt_matches_oracle() {
         ),
     ];
     for (name, files, n_obs, n_pairs, mismatches) in cases {
-        let dir = scratch(&format!("{name}-ph2dt"));
+        let dir = scratch_dir(&format!("{name}-ph2dt"));
         copy(&ex.join(name), &dir, files);
         let (cmp, unexplained, stats) = ph2dt_both(&dir, "ph2dt.inp");
         eprintln!("{name}: {cmp:?}");
@@ -560,9 +548,9 @@ fn example_ph2dt_matches_oracle() {
 /// at near-tied separations differ; PORTING.md.)
 #[test]
 fn ph2dt_min_obs_above_max_obs_matches_oracle() {
-    require!(binary("ph2dt"), "ph2dt binary");
-    let ex = require!(examples(), "HypoDD example data");
-    let dir = scratch("ph2dt-flagged");
+    let Some(_) = program("ph2dt") else { return };
+    let Some(ex) = examples() else { return };
+    let dir = scratch_dir("ph2dt-flagged");
     copy(&ex.join("example1"), &dir, &["station.dat"]);
     let mut k = 0;
     let flagged: String = read_file(ex.join("example1/El16.pha"))
@@ -630,8 +618,8 @@ fn ph2dt_min_obs_above_max_obs_matches_oracle() {
 /// order (PORTING.md, *Ties at the MAXOBS cap*; issue #83).
 #[test]
 fn ph2dt_phase_kept_at_the_cap_follows_the_file_order() {
-    require!(binary("ph2dt"), "ph2dt binary");
-    let dir = scratch("ph2dt-cap-order");
+    let Some(_) = program("ph2dt") else { return };
+    let dir = scratch_dir("ph2dt-cap-order");
     let n = 30;
     // Stations 3 km apart on a line, each with a P and an S pick of both
     // events; 25 observations are 12 stations and one phase of the next.
@@ -709,9 +697,9 @@ fn ph2dt_phase_kept_at_the_cap_follows_the_file_order() {
 /// writes 68 rows at NCCBR with MINWGHT 0 and none with 0.5.
 #[test]
 fn ph2dt_zero_weight_picks_match_oracle() {
-    require!(binary("ph2dt"), "ph2dt binary");
-    let ex = require!(examples(), "HypoDD example data");
-    let dir = scratch("ph2dt-zero");
+    let Some(_) = program("ph2dt") else { return };
+    let Some(ex) = examples() else { return };
+    let dir = scratch_dir("ph2dt-zero");
     copy(&ex.join("example1"), &dir, &["station.dat", "ph2dt.inp"]);
     let zero: String = read_file(ex.join("example1/El16.pha"))
         .unwrap()
@@ -766,8 +754,8 @@ fn ph2dt_zero_weight_picks_match_oracle() {
 /// shares as many as the poorer event has.
 #[test]
 fn ph2dt_min_obs_counts_observations_before_max_obs() {
-    require!(binary("ph2dt"), "ph2dt binary");
-    let dir = scratch("ph2dt-min-obs");
+    let Some(_) = program("ph2dt") else { return };
+    let dir = scratch_dir("ph2dt-min-obs");
     let lon_scale = 111.19 * 35f64.to_radians().cos();
     let stations: String = (0..8)
         .map(|s| {
@@ -847,9 +835,9 @@ fn example1(dir: &Path, ex: &Path) {
 
 #[test]
 fn example1_hypodd_svd_matches_oracle() {
-    require!(binary("hypoDD"), "hypoDD binary");
-    let ex = require!(examples(), "HypoDD example data");
-    let dir = scratch("ex1-svd");
+    let Some(_) = program("hypoDD") else { return };
+    let Some(ex) = examples() else { return };
+    let dir = scratch_dir("ex1-svd");
     example1(&dir, &ex);
     let (oracle, port) = run_both(&dir, "hypoDD.inp");
     let ours = &port.reloc;
@@ -922,9 +910,9 @@ fn error_ratios(oracle: &RelocTable, port: &Port, min: f64) -> Vec<f64> {
 /// to 0.1 m stays under 1%; the ratios lie within 0.15% of 1.
 #[test]
 fn example1_svd_error_scale() {
-    require!(binary("hypoDD"), "hypoDD binary");
-    let ex = require!(examples(), "HypoDD example data");
-    let dir = scratch("ex1-scale");
+    let Some(_) = program("hypoDD") else { return };
+    let Some(ex) = examples() else { return };
+    let dir = scratch_dir("ex1-scale");
     example1(&dir, &ex);
     let mut ctl = parse_hypodd_inp(&read_file(dir.join("hypoDD.inp")).unwrap()).unwrap();
     ctl.config.iterations.truncate(1);
@@ -945,9 +933,9 @@ fn example1_svd_error_scale() {
 
 #[test]
 fn example1_hypodd_lsqr_matches_oracle() {
-    require!(binary("hypoDD"), "hypoDD binary");
-    let ex = require!(examples(), "HypoDD example data");
-    let dir = scratch("ex1-lsqr");
+    let Some(_) = program("hypoDD") else { return };
+    let Some(ex) = examples() else { return };
+    let dir = scratch_dir("ex1-lsqr");
     example1(&dir, &ex);
     let mut ctl = parse_hypodd_inp(&read_file(dir.join("hypoDD.inp")).unwrap()).unwrap();
     ctl.config.solver = Solver::Lsqr;
@@ -978,9 +966,9 @@ fn example1_hypodd_lsqr_matches_oracle() {
 #[test]
 #[ignore = "slow in debug builds; run with --release --include-ignored"]
 fn example2_hypodd_lsqr_statistics() {
-    require!(binary("hypoDD"), "hypoDD binary");
-    let ex = require!(examples(), "HypoDD example data");
-    let dir = scratch("ex2");
+    let Some(_) = program("hypoDD") else { return };
+    let Some(ex) = examples() else { return };
+    let dir = scratch_dir("ex2");
     copy(
         &ex.join("example2"),
         &dir,
@@ -1021,9 +1009,9 @@ fn example2_hypodd_lsqr_statistics() {
 #[test]
 #[ignore = "slow in debug builds; run with --release --include-ignored"]
 fn example3_hypodd_removal_rules() {
-    require!(binary("hypoDD"), "hypoDD binary");
-    let ex = require!(examples(), "HypoDD example data");
-    let dir = scratch("ex3");
+    let Some(_) = program("hypoDD") else { return };
+    let Some(ex) = examples() else { return };
+    let dir = scratch_dir("ex3");
     copy(
         &ex.join("example3"),
         &dir,
@@ -1090,9 +1078,9 @@ fn example3_hypodd_removal_rules() {
 
 #[test]
 fn synthetic_catalog_matches_oracle() {
-    require!(binary("ph2dt"), "ph2dt binary");
-    require!(binary("hypoDD"), "hypoDD binary");
-    let dir = scratch("synthetic");
+    let Some(_) = program("ph2dt") else { return };
+    let Some(_) = program("hypoDD") else { return };
+    let dir = scratch_dir("synthetic");
     let cfg = SyntheticConfig {
         n_events: 25,
         n_stations: 14,
@@ -1310,9 +1298,9 @@ fn distance_set(niter: usize, wd: (f64, f64), damp: f64) -> IterationSet {
 #[test]
 #[ignore = "slow in debug builds; run with --release --include-ignored"]
 fn example2_first_distance_cutoff_matches_oracle() {
-    require!(binary("hypoDD"), "hypoDD binary");
-    let ex = require!(examples(), "HypoDD example data");
-    let dir = scratch("ex2-first-cutoff");
+    let Some(_) = program("hypoDD") else { return };
+    let Some(ex) = examples() else { return };
+    let dir = scratch_dir("ex2-first-cutoff");
     copy(
         &ex.join("example2"),
         &dir,
@@ -1366,9 +1354,9 @@ fn example2_first_distance_cutoff_matches_oracle() {
 #[test]
 #[ignore = "slow in debug builds; run with --release --include-ignored"]
 fn example2_distance_weights_match_oracle() {
-    require!(binary("hypoDD"), "hypoDD binary");
-    let ex = require!(examples(), "HypoDD example data");
-    let dir = scratch("ex2-distance");
+    let Some(_) = program("hypoDD") else { return };
+    let Some(ex) = examples() else { return };
+    let dir = scratch_dir("ex2-distance");
     copy(
         &ex.join("example2"),
         &dir,
@@ -1468,9 +1456,9 @@ fn example2_distance_weights_match_oracle() {
 #[test]
 #[ignore = "slow in debug builds; run with --release --include-ignored"]
 fn example2_light_data_removal_matches_oracle() {
-    require!(binary("hypoDD"), "hypoDD binary");
-    let ex = require!(examples(), "HypoDD example data");
-    let dir = scratch("ex2-light");
+    let Some(_) = program("hypoDD") else { return };
+    let Some(ex) = examples() else { return };
+    let dir = scratch_dir("ex2-light");
     copy(
         &ex.join("example2"),
         &dir,
@@ -1582,9 +1570,9 @@ fn example2_light_data_removal_matches_oracle() {
 /// air quakes in the first try, and the final weights untapered.
 #[test]
 fn example1_airquake_repeat_is_not_tapered() {
-    require!(binary("hypoDD"), "hypoDD binary");
-    let ex = require!(examples(), "HypoDD example data");
-    let dir = scratch("ex1-aq");
+    let Some(_) = program("hypoDD") else { return };
+    let Some(ex) = examples() else { return };
+    let dir = scratch_dir("ex1-aq");
     example1(&dir, &ex);
     let mut events = parse_events(&read_file(dir.join("event.sel")).unwrap()).unwrap();
     events.depth.iter_mut().for_each(|z| *z -= 9.5);
@@ -1639,8 +1627,8 @@ fn example1_airquake_repeat_is_not_tapered() {
 #[test]
 #[ignore = "slow in debug builds; run with --release --include-ignored"]
 fn residual_cutoff_counts_the_data_dropped_in_the_iteration() {
-    require!(binary("hypoDD"), "hypoDD binary");
-    let ex = require!(examples(), "HypoDD example data");
+    let Some(_) = program("hypoDD") else { return };
+    let Some(ex) = examples() else { return };
     // The caps are 1.3 times the largest difference measured, 3.95e-4,
     // 2.42e-3 and 1.31e-4. With the other rule each case is out: 0.35, 0.33
     // and 0.10.
@@ -1650,7 +1638,7 @@ fn residual_cutoff_counts_the_data_dropped_in_the_iteration() {
         ("example2", (0.3, 0.6), 0.0, true, 3.1e-3, 4),
         ("example1", (none, none), 9.5, false, 1.7e-4, 0),
     ] {
-        let dir = scratch(&format!("cutoff-{name}"));
+        let dir = scratch_dir(&format!("cutoff-{name}"));
         if name == "example1" {
             example1(&dir, &ex);
         } else {
@@ -1711,9 +1699,9 @@ fn residual_cutoff_counts_the_data_dropped_in_the_iteration() {
 /// with distance cutoffs; then two events of the copy renumbered.
 #[test]
 fn equal_clusters_match_oracle() {
-    require!(binary("hypoDD"), "hypoDD binary");
-    let ex = require!(examples(), "HypoDD example data");
-    let dir = scratch("ex1-twice");
+    let Some(_) = program("hypoDD") else { return };
+    let Some(ex) = examples() else { return };
+    let dir = scratch_dir("ex1-twice");
     example1(&dir, &ex);
     let read = |name: &str| read_file(dir.join(name)).unwrap();
     let events = parse_events(&read("event.sel")).unwrap();
@@ -1814,8 +1802,8 @@ fn equal_clusters_match_oracle() {
 /// and the errors, that of the origin time included, must match.
 #[test]
 fn three_events_svd_match_oracle() {
-    require!(binary("hypoDD"), "hypoDD binary");
-    let dir = scratch("three-events");
+    let Some(_) = program("hypoDD") else { return };
+    let dir = scratch_dir("three-events");
     let cfg = SyntheticConfig {
         n_events: 3,
         n_stations: 12,
@@ -1922,9 +1910,9 @@ fn three_events_svd_match_oracle() {
 /// 0.
 #[test]
 fn example1_zero_type_weight_matches_oracle() {
-    require!(binary("hypoDD"), "hypoDD binary");
-    let ex = require!(examples(), "HypoDD example data");
-    let dir = scratch("ex1-zero");
+    let Some(_) = program("hypoDD") else { return };
+    let Some(ex) = examples() else { return };
+    let dir = scratch_dir("ex1-zero");
     example1(&dir, &ex);
     let mut ctl = parse_hypodd_inp(&read_file(dir.join("hypoDD.inp")).unwrap()).unwrap();
     let cc = IterationSet {
@@ -2015,9 +2003,9 @@ fn example1_zero_type_weight_matches_oracle() {
 /// km shallower (air quakes) or as they are.
 #[test]
 fn example1_airquake_repeat_removes_light_data() {
-    require!(binary("hypoDD"), "hypoDD binary");
-    let ex = require!(examples(), "HypoDD example data");
-    let dir = scratch("ex1-aq-light");
+    let Some(_) = program("hypoDD") else { return };
+    let Some(ex) = examples() else { return };
+    let dir = scratch_dir("ex1-aq-light");
     example1(&dir, &ex);
     let catalog = parse_events(&read_file(dir.join("event.sel")).unwrap()).unwrap();
     let mut ctl = parse_hypodd_inp(&read_file(dir.join("hypoDD.inp")).unwrap()).unwrap();

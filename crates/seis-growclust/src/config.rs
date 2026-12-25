@@ -68,34 +68,6 @@ impl SampleType {
     }
 }
 
-/// Meaning of the first column of the velocity model (`vzmodel_type`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VzModelType {
-    /// Depth below the surface in km (`vzmodel_type = 1`; 3 is an alias).
-    Depth,
-    /// Radius from the Earth's center in km (`vzmodel_type = 2`).
-    Radius,
-}
-
-impl VzModelType {
-    /// The `vzmodel_type` code.
-    pub fn code(self) -> i64 {
-        match self {
-            VzModelType::Depth => 1,
-            VzModelType::Radius => 2,
-        }
-    }
-
-    /// Model type from its `vzmodel_type` code.
-    pub fn from_code(code: i64) -> std::result::Result<Self, CheckError> {
-        match code {
-            1 | 3 => Ok(VzModelType::Depth),
-            2 => Ok(VzModelType::Radius),
-            _ => Err(CheckError::value("vzmodel_type", "must be 1, 2 or 3").got(code)),
-        }
-    }
-}
-
 /// Sign convention of differential times (`tdif_fmt`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TdifFormat {
@@ -132,20 +104,6 @@ impl TdifFormat {
             TdifFormat::T2MinusT1 => 1.0,
         }
     }
-}
-
-/// Elevation of the top of the velocity model. Event depths, given and
-/// returned, stay below elevation 0; the datum is added to them internally.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Datum {
-    /// Elevation 0 (the original with station formats 0 and 1).
-    Zero,
-    /// The mean elevation of the stations referenced by the differential
-    /// times (the original with station format 2, whose station lists hold
-    /// only the stations used).
-    MeanStationElevation,
-    /// This elevation (km).
-    Km(f64),
 }
 
 /// All GrowClust parameters. [`Config::default`] gives the values of the
@@ -232,12 +190,12 @@ pub struct Config {
     pub se_nan: f64,
     /// Bootstrap resampling scheme.
     pub samp_type: SampleType,
-    /// Meaning of the velocity model's first column.
-    pub vzmodel_type: VzModelType,
     // ---- inputs ----
-    /// Reference level of depths (the original uses the mean station
-    /// elevation for station list format 2, else zero).
-    pub datum: Datum,
+    /// Elevation (km) of the top of the velocity model, where the stations
+    /// are: 0, or with station list format 2 the mean elevation of the
+    /// stations. Event depths, given and returned, stay below elevation 0;
+    /// the datum is added to them internally.
+    pub datum_km: f64,
     /// Sign convention of the differential times (`tdif_fmt` of the control
     /// file).
     pub tdif_fmt: TdifFormat,
@@ -278,8 +236,7 @@ impl Default for Config {
             mad_nan: -1.0,
             se_nan: -1.0,
             samp_type: SampleType::Global,
-            vzmodel_type: VzModelType::Depth,
-            datum: Datum::Zero,
+            datum_km: 0.0,
             tdif_fmt: TdifFormat::T1MinusT2,
         }
     }
@@ -359,9 +316,7 @@ impl Config {
         ] {
             not_nan(name, v)?;
         }
-        if let Datum::Km(d) = self.datum {
-            finite("datum", d)?;
-        }
+        finite("datum", self.datum_km)?;
         check_size("n_bootstrap", self.nboot, MAX_BOOT)?;
         require(
             "n_bootstrap",
@@ -371,14 +326,14 @@ impl Config {
         )?;
         if self.tt_dep0 < 0.0 || self.tt_dep1 < self.tt_dep0 || self.tt_ddep > self.tt_dep1 {
             return Err(GrowClustError::param(
-                "tt_dep0, tt_dep1, tt_ddep",
-                "need 0 <= tt_dep0 <= tt_dep1 and tt_ddep <= tt_dep1",
+                "tt_dep1, tt_ddep",
+                "tt_dep1 must be at least tt_ddep and the first depth, which must not be negative",
             ));
         }
         if self.tt_del0 < 0.0 || self.tt_del1 < self.tt_del0 || self.tt_ddel > self.tt_del1 {
             return Err(GrowClustError::param(
-                "tt_del0, tt_del1, tt_ddel",
-                "need 0 <= tt_del0 <= tt_del1 and tt_ddel <= tt_del1",
+                "tt_del1, tt_ddel",
+                "tt_del1 must be at least tt_ddel and the first distance, which must not be negative",
             ));
         }
         // (the message in m, the check on the km as given)
@@ -389,13 +344,13 @@ impl Config {
         let nodes = |n: Option<usize>| n.is_some_and(|n| n >= 2);
         if !nodes(grid_count(self.tt_dep0, self.tt_dep1, self.tt_ddep)) {
             return Err(GrowClustError::param(
-                "tt_dep0, tt_dep1, tt_ddep",
+                "tt_dep1, tt_ddep",
                 format!("table needs 2 to {MAX_GRID_NODES} depths"),
             ));
         }
         if !nodes(grid_count(self.tt_del0, self.tt_del1, self.tt_ddel)) {
             return Err(GrowClustError::param(
-                "tt_del0, tt_del1, tt_ddel",
+                "tt_del1, tt_ddel",
                 format!("table needs 2 to {MAX_GRID_NODES} distances"),
             ));
         }
@@ -460,13 +415,8 @@ mod tests {
         for s in [SampleType::PerPair, SampleType::Global] {
             assert_eq!(SampleType::from_code(s.code()).unwrap(), s);
         }
-        for v in [VzModelType::Depth, VzModelType::Radius] {
-            assert_eq!(VzModelType::from_code(v.code()).unwrap(), v);
-        }
-        assert_eq!(VzModelType::from_code(3).unwrap(), VzModelType::Depth);
         assert!(Norm::from_code(0).is_err());
         assert!(SampleType::from_code(3).is_err());
-        assert!(VzModelType::from_code(4).is_err());
         for t in [TdifFormat::T1MinusT2, TdifFormat::T2MinusT1] {
             assert_eq!(TdifFormat::from_code(t.code()).unwrap(), t);
         }
@@ -564,7 +514,7 @@ mod tests {
                 ..Config::default()
             },
             Config {
-                datum: Datum::Km(f64::NAN),
+                datum_km: f64::NAN,
                 ..Config::default()
             },
         ];

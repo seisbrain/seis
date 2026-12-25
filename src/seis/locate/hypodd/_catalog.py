@@ -11,7 +11,7 @@ velocity model; here depths and elevations are from sea level.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
@@ -222,35 +222,6 @@ def catalog_picks(inputs: Inputs) -> tuple[dict[str, np.ndarray], pd.DataFrame]:
     return out, rows.drop(columns=["event", "row"]).reset_index(drop=True)
 
 
-@dataclass
-class Dropped:
-    """Differential time rows that HypoDD does not use, by cause."""
-
-    #: Unknown (or skipped) event ids, and the rows of such events.
-    events: list = field(default_factory=list)
-    event_rows: int = 0
-    #: Unknown stations (network.station), and the rows at them.
-    stations: list = field(default_factory=list)
-    station_rows: int = 0
-
-    def warn(self) -> None:
-        """At most one warning per cause."""
-        _warn.warn_events(
-            DataSkippedWarning,
-            "of unknown or left-out events left out",
-            self.events,
-            noun="differential time(s)",
-            count=self.event_rows,
-        )
-        _warn.warn_events(
-            MissingStationWarning,
-            "at stations without coordinates left out",
-            self.stations,
-            noun="differential time(s)",
-            count=self.station_rows,
-        )
-
-
 #: Separator of network and station codes in station keys.
 _SEP = "\x1f"
 
@@ -315,7 +286,7 @@ def data_kinds(table: pd.DataFrame) -> list[str]:
 
 def differential_time_columns(
     table: pd.DataFrame, inputs: Inputs
-) -> tuple[dict[str, dict[str, np.ndarray]], Dropped]:
+) -> dict[str, dict[str, np.ndarray]]:
     """
     The catalog ("ct") and cross-correlation ("cc") columns of hypoDD of a
     checked table (`checked_differential_times()`), for each of its
@@ -324,9 +295,9 @@ def differential_time_columns(
     applied here (`seis.core._relative.travel_time_differences()`, DT -
     OTC as hypoDD applies it), to ``dt`` and to the catalog rows'
     ``travel_time_1``, so hypoDD gets no correction of its own. Rows of
-    events or stations not in ``inputs`` are dropped. (The crate drops weights
-    below 1e-5 when it reads them; the original at its first iteration set with a
-    cutoff, PORTING.md.) Returns the columns by kind and what was dropped.
+    events or stations not in ``inputs`` are dropped, with a warning for each of the
+    two causes. (The crate drops weights below 1e-5 when it reads them; the original
+    at its first iteration set with a cutoff, PORTING.md.)
     """
     events = dt_events(table, inputs.event_ids)
     e1, e2, events_ok = events.event_1, events.event_2, events.known
@@ -336,11 +307,19 @@ def differential_time_columns(
     unknown = table.loc[no_station, ["network", "station"]].drop_duplicates()
     stations = sorted(f"{n}.{c}" for n, c in unknown.itertuples(index=False))
     weight = table["weight"].to_numpy(np.float64)
-    dropped = Dropped(
-        events=events.unknown,
-        event_rows=int((~events_ok).sum()),
-        stations=stations,
-        station_rows=int(no_station.sum()),
+    _warn.warn_events(
+        DataSkippedWarning,
+        "of unknown or left-out events left out",
+        events.unknown,
+        noun="differential time(s)",
+        count=int((~events_ok).sum()),
+    )
+    _warn.warn_events(
+        MissingStationWarning,
+        "at stations without coordinates left out",
+        stations,
+        noun="differential time(s)",
+        count=int(no_station.sum()),
     )
     is_cc = (table["kind"] == "cc").to_numpy()
     phase = phase_codes(table["phase"])
@@ -363,7 +342,7 @@ def differential_time_columns(
         else:
             columns["dt"] = corrected[rows]
         out[kind] = columns
-    return out, dropped
+    return out
 
 
 def dt_frame(dt: dict, picks: pd.DataFrame, travel_times) -> pd.DataFrame:

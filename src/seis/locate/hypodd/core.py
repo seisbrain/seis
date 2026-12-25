@@ -304,8 +304,7 @@ def relocate(
             _warn.warn(LocationFailedWarning, what)
         return T.output_results(catalog, tables, {})
     inputs = collect(tables, channels, times)
-    columns, dropped = differential_time_columns(times, inputs)
-    dropped.warn()
+    columns = differential_time_columns(times, inputs)
     check_weights(schedule, columns)
     out = _hypodd.relocate(
         inputs.events | {"depth": inputs.events["depth"] - tops[0]},

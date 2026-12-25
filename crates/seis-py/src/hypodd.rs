@@ -21,8 +21,7 @@
 //! ``check_ph2dt_params`` check them without data. Unknown parameters
 //! raise ``TypeError``; invalid parameters and inconsistent tables raise
 //! ``ValueError`` (naming a column as ``table['column']``); bad values of
-//! single events (NaN, out-of-range coordinates) fail only those events,
-//! as the status columns report.
+//! single events (NaN, out-of-range coordinates) fail only those events.
 
 use numpy::ndarray::{Array1, Array2, ArrayView2};
 use numpy::{IntoPyArray, PyReadonlyArray1, PyReadonlyArray2};
@@ -728,8 +727,8 @@ fn format_dt_ct(
     let c = codes(codes_, "codes")?;
     let d = Table::new("catalog_dt", dt);
     let (t, i) = (catalog_dt_ref(&d)?, view(&ids, "ids")?);
-    // The pairs are formatted in parallel.
-    detach(py, || io::format_dt_ct(t, i, &c))?.map_err(value_error)
+    py.detach(|| io::format_dt_ct(t, i, &c))
+        .map_err(value_error)
 }
 
 /// Write dt.cc from its columns, the event ``ids`` and station ``codes``
@@ -936,22 +935,6 @@ fn parse_res<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
     .into_dict())
 }
 
-/// Read hypoDD.sta: dict of columns (``station`` a pyarrow large_string array).
-#[pyfunction]
-fn parse_sta<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
-    let (t, [station]) = detach_serial(py, |u| {
-        let mut t = output::parse_sta(text)?;
-        let s = u.take([&mut t.station]);
-        Ok::<_, seis_hypodd::Error>((t, s))
-    })
-    .map_err(value_error)?;
-    Ok(columns!(py, t;
-        "latitude" => lat, "longitude" => lon, n_cc_p, n_cc_s, n_ct_p, n_ct_s, rms_cc,
-        rms_ct, cluster, text "station" = station,
-    )
-    .into_dict())
-}
-
 /// The Rust defaults of the parameters of :func:`relocate`.
 fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     dump(py, &HypoddConfig::new(placeholder_model()?))
@@ -993,7 +976,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         ph2dt, check_ph2dt_params, relocate, check_params, parse_stations,
         format_stations, parse_phase, format_phase, parse_events, format_events, parse_dt_ct,
         parse_dt_cc, format_dt_ct, format_dt_cc, parse_ph2dt_inp, format_ph2dt_inp,
-        parse_hypodd_inp, format_hypodd_inp, parse_reloc, parse_res, parse_sta,
+        parse_hypodd_inp, format_hypodd_inp, parse_reloc, parse_res,
     );
     m.add("DEFAULTS", defaults(m.py())?)?;
     m.add("PH2DT_DEFAULTS", dump(m.py(), &Ph2dtConfig::default())?)?;

@@ -31,23 +31,10 @@ use crate::common::{
     value_error,
 };
 
-/// Windows (s) of the classic, recursive and delayed STA/LTA.
+/// Windows (s) of the classic and the recursive STA/LTA.
 struct StaLta {
     sta: f64,
     lta: f64,
-}
-
-/// Parameters of carlSTAtrig.
-struct Carl {
-    sta: f64,
-    lta: f64,
-    ratio: f64,
-    quiet: f64,
-}
-
-/// The window (s) of the Z-detector.
-struct ZDetector {
-    sta: f64,
 }
 
 /// The parameters of [`FilterPickerParams`] that its characteristic function
@@ -87,8 +74,6 @@ struct Refine {
 }
 
 settings! { StaLta { sta, lta } }
-settings! { Carl { sta, lta, ratio, quiet } }
-settings! { ZDetector { sta } }
 settings! { FilterPickerParams {
     filter_window, long_window, up_window, trigger_threshold, pick_threshold,
     period_ratio as PeriodRatio,
@@ -181,12 +166,7 @@ fn not_an_option(method: &str, name: &str, own: &[&str]) -> PyErr {
 }
 
 /// The parameter names of every characteristic method.
-const METHOD_PARAMS: &[&[&str]] = &[
-    StaLta::NAMES,
-    Carl::NAMES,
-    ZDetector::NAMES,
-    FilterPickerFunction::NAMES,
-];
+const METHOD_PARAMS: &[&[&str]] = &[StaLta::NAMES, FilterPickerFunction::NAMES];
 
 /// The setting names of `S` (for a value whose type is inferred).
 fn names_of<S: Settings>(_: &S) -> &'static [&'static str] {
@@ -233,28 +213,6 @@ fn method(
             let StaLta { sta, lta } = with!(StaLta { sta, lta });
             Characteristic::Recursive { sta, lta }
         }
-        "delayed" => {
-            let StaLta { sta, lta } = with!(StaLta { sta, lta });
-            Characteristic::Delayed { sta, lta }
-        }
-        "carl" => {
-            let (sta, lta, ratio, quiet, _, _) = defaults::CARL;
-            let c = with!(Carl {
-                sta,
-                lta,
-                ratio,
-                quiet
-            });
-            Characteristic::Carl {
-                sta: c.sta,
-                lta: c.lta,
-                ratio: c.ratio,
-                quiet: c.quiet,
-            }
-        }
-        "z" => Characteristic::Z {
-            sta: with!(ZDetector { sta: defaults::Z.0 }).sta,
-        },
         "filterpicker" => {
             let c = with!(filterpicker_function());
             Characteristic::FilterPicker(FilterPickerParams {
@@ -286,24 +244,15 @@ fn unknown_method(name: &str, methods: &[&str]) -> PyErr {
 
 /// The method names of ``characteristic``; ``trigger`` has all but the last, whose
 /// triggers the function ``filterpicker`` confirms.
-const METHODS: [&str; 6] = [
-    "classic",
-    "recursive",
-    "delayed",
-    "carl",
-    "z",
-    "filterpicker",
-];
+const METHODS: [&str; 3] = ["classic", "recursive", "filterpicker"];
 
 /// Default trigger thresholds of a method of ``trigger``.
 fn thresholds(name: &str) -> PyResult<Thresholds> {
-    let (on, off) = match name {
-        "classic" | "recursive" | "delayed" => (defaults::STA_LTA.2, defaults::STA_LTA.3),
-        "carl" => (defaults::CARL.4, defaults::CARL.5),
-        "z" => (defaults::Z.1, defaults::Z.2),
-        _ => return Err(unknown_method(name, &METHODS[..METHODS.len() - 1])),
-    };
-    Ok(Thresholds { on, off })
+    let (_, _, on, off) = defaults::STA_LTA;
+    match name {
+        "classic" | "recursive" => Ok(Thresholds { on, off }),
+        _ => Err(unknown_method(name, &METHODS[..METHODS.len() - 1])),
+    }
 }
 
 /// The parameters of :func:`trigger` that are not a method's.
@@ -334,7 +283,7 @@ fn refine_defaults() -> Refine {
 }
 
 /// Characteristic functions of the traces: ``method`` is one of
-/// ``"classic"``, ``"recursive"``, ``"delayed"``, ``"carl"``, ``"z"`` and
+/// ``"classic"``, ``"recursive"`` and
 /// ``"filterpicker"``, with its parameters (``**params``, those of
 /// ``METHODS[method]`` but ``on`` and ``off``; another method's raise
 /// ``ValueError``). Returns a list of arrays, or with ``stack`` (traces of
@@ -884,37 +833,16 @@ fn polarity<'py>(
     Ok(out)
 }
 
-/// The defaults of `params` and, for a method of ``trigger``, its thresholds.
-fn method_defaults<'py, S: Settings>(
-    py: Python<'py>,
-    params: &S,
-    name: &str,
-) -> PyResult<Bound<'py, PyDict>> {
-    let d = dump(py, params)?;
-    if let Ok(t) = thresholds(name) {
-        t.dump(&d)?;
-    }
-    Ok(d)
-}
-
 /// The options of every method of ``characteristic`` and ``trigger``, with
 /// their defaults.
 fn methods(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     let d = PyDict::new(py);
     let (sta, lta, _, _) = defaults::STA_LTA;
-    for name in ["classic", "recursive", "delayed"] {
-        d.set_item(name, method_defaults(py, &StaLta { sta, lta }, name)?)?;
+    for name in ["classic", "recursive"] {
+        let own = dump(py, &StaLta { sta, lta })?;
+        thresholds(name)?.dump(&own)?;
+        d.set_item(name, own)?;
     }
-    let (sta, lta, ratio, quiet, _, _) = defaults::CARL;
-    let carl = Carl {
-        sta,
-        lta,
-        ratio,
-        quiet,
-    };
-    d.set_item("carl", method_defaults(py, &carl, "carl")?)?;
-    let z = ZDetector { sta: defaults::Z.0 };
-    d.set_item("z", method_defaults(py, &z, "z")?)?;
     d.set_item("filterpicker", dump(py, &filterpicker_function())?)?;
     Ok(d)
 }

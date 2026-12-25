@@ -46,21 +46,16 @@ def check_table(df: pd.DataFrame, method: str):
     T.conform(df.assign(event_id="smi:local/e"), "picks")
 
 
-#: carl's function is in data units and its defaults (ObsPy's tutorial, for
-#: counts) too high and slow for unit noise.
-THRESHOLDS = {"carl": dict(trigger_threshold=1.0, detrigger_threshold=0.0, sta=0.5)}
-
-
 @pytest.mark.parametrize("method", TRIGGERS)
 def test_trigger_picks_the_p_onsets(stream, method):
-    df = ap.trigger(stream, method=method, **THRESHOLDS.get(method, {}))
+    df = ap.trigger(stream, method=method)
     check_table(df, method)
     assert set(df["channel"]) == {"HHZ"} and set(df["phase_hint"]) == {"P"}
     for sta, truth in (("A", 25.0), ("B", 20.0)):
         first = seconds(df[df["station"] == sta]).min()
         assert truth - 0.05 <= first <= truth + 0.5, (method, sta)
     assert (df["time_max"] >= df["time"]).all()
-    assert (df["strength"] > 0).all() or method == "carl"
+    assert (df["strength"] > 0).all()
 
 
 def test_trigger_phases_rule_picks_horizontals_as_s(stream):
@@ -342,14 +337,7 @@ def test_a_letter_that_is_not_listed_is_not_picked():
 
 @pytest.mark.parametrize(
     ("method", "seconds"),
-    [
-        ("classic", 9.99),
-        ("recursive", 10.0),
-        ("delayed", 11.0),
-        ("carl", 10.0),
-        ("z", 1.0),
-        ("filterpicker", 5.0),
-    ],
+    [("classic", 9.99), ("recursive", 10.0), ("filterpicker", 5.0)],
 )
 def test_a_function_is_nan_while_it_warms_up(method, seconds):
     (cf,) = ap.characteristic(trace("HHZ", onset_signal(0)), method=method)
@@ -385,10 +373,8 @@ def test_an_array_makes_a_patch_first(function):
 
 
 @pytest.mark.parametrize("function", [ap.characteristic, ap.trigger])
-def test_an_option_of_another_method(function):
-    """An error that names those of the method, before anything is read."""
-    with pytest.raises(ValueError, match='method "z" has no option "lta"; it has sta'):
-        function(Unreadable(), method="z", lta=3.0)
+def test_a_wrong_method_or_window(function):
+    """An error before anything is read."""
     with pytest.raises(ValueError, match="unknown method"):
         function(Unreadable(), method="nope")
     with pytest.raises(ValueError, match="sta"):

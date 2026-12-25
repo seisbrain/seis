@@ -110,15 +110,13 @@ def _table(
 # --------------------------------------------------------- characteristic
 
 
-@cite("allen1978", "withers1998", "johnson1995", "lomax2012", *OBSPY)
+@cite("allen1978", "withers1998", "lomax2012", *OBSPY)
 def characteristic(
     waveforms,
     *,
     method: str = "recursive",
     sta: float | None = None,
     lta: float | None = None,
-    ratio: float | None = None,
-    quiet: float | None = None,
     filter_window: float | None = None,
     long_window: float | None = None,
     trigger_threshold: float | None = None,
@@ -136,13 +134,11 @@ def characteristic(
     waveforms : obspy.Stream, Patch or Spool
         The waveforms: anything `seis.spool()` reads.
     method : str, default "recursive"
-        ``"classic"``, ``"recursive"``, ``"delayed"``, ``"carl"`` or ``"z"``,
-        as for `trigger()`, or ``"filterpicker"`` (Lomax et al., 2012).
+        ``"classic"`` or ``"recursive"``, as for `trigger()`, or
+        ``"filterpicker"`` (Lomax et al., 2012).
     sta, lta : float, optional
         Short and long window (s). Rounded to samples, ``sta`` must be the
-        shorter one. ``"z"`` has only ``sta``.
-    ratio, quiet : float, optional
-        The factor of the long average and the noise of ``"carl"``.
+        shorter one.
     filter_window, long_window, trigger_threshold, period_ratio : optional
         Those of `filterpicker()`, for ``"filterpicker"``.
 
@@ -171,14 +167,13 @@ def _characteristic(waveforms, method: str, **params):
     lanes = _lanes.given_lanes(waveforms)
     data = lanes.data
     cfs = kernel(data, lanes.rate, stack=isinstance(data, np.ndarray))
-    # (every function but carl's is a ratio)
-    return lanes.like(cfs, **({} if method == "carl" else {"data_units": None}))
+    return lanes.like(cfs, data_units=None)  # (they are ratios)
 
 
 # ----------------------------------------------------------------- pickers
 
 
-@cite("allen1978", "withers1998", "johnson1995", *OBSPY)
+@cite("allen1978", "withers1998", *OBSPY)
 @compiled_names(on="trigger_threshold", off="detrigger_threshold")
 def trigger(
     waveforms,
@@ -186,8 +181,6 @@ def trigger(
     method: str = "recursive",
     sta: float | None = None,
     lta: float | None = None,
-    ratio: float | None = None,
-    quiet: float | None = None,
     trigger_threshold: float | None = None,
     detrigger_threshold: float | None = None,
     max_length: float = np.inf,
@@ -196,24 +189,19 @@ def trigger(
     """
     Pick where the ratio of a short and a long average (STA/LTA) is high.
 
-    Each method has its own windows and thresholds, with the defaults of the
-    [guide](../user-guide/pick.qmd#options). An option of another method is an
-    error. The median of each record is taken out first, as an offset hides
-    arrivals.
+    The defaults of the windows and thresholds are in the
+    [guide](../user-guide/pick.qmd#options). The median of each record is taken
+    out first, as an offset hides arrivals.
 
     Parameters
     ----------
     waveforms : obspy.Stream, Patch or Spool
         The waveforms: anything `seis.spool()` reads.
     method : str, default "recursive"
-        ``"classic"`` (Allen, 1978), ``"recursive"`` or ``"delayed"`` (Withers
-        et al., 1998), ``"carl"`` (Earthworm's carlSTAtrig) or ``"z"`` (the
-        Z-detector).
+        ``"classic"`` (Allen, 1978) or ``"recursive"`` (Withers et al., 1998).
     sta, lta : float, optional
         Short and long window (s). Rounded to samples, ``sta`` must be the
-        shorter one. ``"z"`` has only ``sta``.
-    ratio, quiet : float, optional
-        The factor of the long average and the noise of ``"carl"``.
+        shorter one.
     trigger_threshold, detrigger_threshold : float, optional
         A trigger begins where the function reaches the first, and ends before it
         falls below the second.

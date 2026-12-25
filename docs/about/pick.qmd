@@ -7,7 +7,7 @@ Background on `seis.pick`; to use it, see [Phase picking](../user-guide/pick.qmd
 ## Based on
 
 - **FilterPicker** [@lomax2012], from M. Bagagli's NumPy implementation, PyPI `filterpicker` 1.1.0 (MIT), checked against the paper, its erratum to eq. 5 and Earthworm's `pick_FP` documentation. Lomax's own C and Java code was not used.
-- **ObsPy's `obspy.signal.trigger`** 1.5.2 [@beyreuther2010] (LGPL-3.0), its Python functions and C sources: the classic [@allen1978], recursive [@withers1998] and delayed STA/LTA, Earthworm's carlSTAtrig, the Z-detector, the trigger on/off logic, the Baer–Kradolfer picker [@baer1987] and the AR-AIC picker [@leonard1999; @akazawa2004].
+- **ObsPy's `obspy.signal.trigger`** 1.5.2 [@beyreuther2010] (LGPL-3.0), its Python functions and C sources: the classic [@allen1978] and the recursive STA/LTA [@withers1998], the trigger on/off logic, the Baer–Kradolfer picker [@baer1987] and the AR-AIC picker [@leonard1999; @akazawa2004].
 - **AIC onset refinement** [@maeda1985], which has no ObsPy counterpart: it cuts a window around a pick and moves the pick to the first sample after the AIC minimum.
 - **First-motion polarity** [@pugh2016], the Bayesian method of Pugh, White and Christie, written from the paper's equations; no code of any implementation was used, and there is no oracle. The Bayesian method of Pugh et al. (2016) is the subject of US patent 11,035,967. `method="sign"` uses FilterPicker's polarity rule instead.
 
@@ -34,29 +34,6 @@ s_i = \frac{u_i^2}{n_s} + \Big(1 - \frac{1}{n_s}\Big)s_{i-1}, \qquad l_i = \frac
 $$
 
 with $c_i$ NaN for $i < n_l$, while the long average builds up.
-
-**Delayed STA/LTA** [@withers1998] is the classic ratio with a long window that ends before the short one starts: the numerator as above and the denominator $\frac{1}{n_l}\sum_{j=i-n_s-n_l}^{i-n_s-1} u_j^2$, with $c_i$ NaN for $i < n_s + n_l + 50$. Each window is again summed from its own samples. ObsPy's `delayed_sta_lta` has a sign error: it adds the sample that leaves a window instead of subtracting it, and its ratio tends to $n_l/n_s$ on stationary noise. seis gives the ratio defined here, not ObsPy's.
-
-**Z-detector** [@withers1998], of Swindell and Snell (1977), as ObsPy's `z_detect`: the energy of the $n_s$ samples before each sample, standardized over the trace,
-
-$$
-e_i = \sum_{j=i-n_s}^{i-1} u_j^2 \quad (e_i = 0 \text{ for } i < n_s), \qquad c_i = \frac{e_i - \bar{e}}{\sigma_e},
-$$
-
-where $\bar{e}$ and $\sigma_e$ are the mean and the standard deviation (ddof 0) of $e$ over the whole trace ($c_i$ is NaN for $i < n_s$, and else 0 when $\sigma_e = 0$).
-
-**carlSTAtrig**, Earthworm's trigger [@johnson1995] as ObsPy's `carl_sta_trig`, works on the samples rather than their squares, with means over the samples before $i$ and a long-term mean delayed by one more sample:
-
-$$
-\begin{aligned}
-s_i &= \frac{1}{n_s}\sum_{j=i-n_s}^{i-1} u_j, & l_i &= \frac{1}{n_l}\sum_{j=i-n_l-1}^{i-2} s_j, \\
-s^{r}_i &= \frac{1}{n_s}\sum_{j=i-n_s}^{i-1} \lvert u_j - l_j \rvert, & l^{r}_i &= \frac{1}{n_l}\sum_{j=i-n_l}^{i-1} s^{r}_j,
-\end{aligned}
-\qquad
-c_i = s^{r}_i - \rho\, l^{r}_i - \lvert s_i - l_i \rvert - q,
-$$
-
-where $\rho$ is `ratio` and $q$ is `quiet` (in the data's units); each mean is 0 until its window fits in the trace, and $c_i$ is NaN for $i < n_l$.
 
 **Triggers.** A trigger switches on at the first sample where $c_i \ge c_\mathrm{on}$ and off at the last sample before $c_i < c_\mathrm{off}$, with $c_\mathrm{off} \le c_\mathrm{on}$ (`trigger_threshold`, `detrigger_threshold`; NaN is below both), as ObsPy's `trigger_onset`. The pick is the on sample.
 
@@ -204,8 +181,7 @@ On 10,000 picks (ten per 60 s trace at 100 Hz, 16 threads) the Bayesian method t
 - **FilterPicker** follows the paper where 1.1.0 departs from it. The bands run from `n = 0` (`T_0 = Δt`) to the first period at or above `filter_window`, as in the paper's worked example and Earthworm's pick_FP (Table 1's count has one band fewer; 1.1.0 omits band 0 as well). A trigger is confirmed by the integral over all of `T_up`, also near the end of the data. The uncertainty floor is `T/40` on the half width, as in the paper, and at least one sample. After a pick, no new pick is made until the function drops below 2. Picks also get a polarity and a strength. As in 1.1.0, the data are differenced once and the pick is the last sample in the noise before the trigger. `seis.pick.legacy.filterpicker()` gives 1.1.0's picks.
 - **Baer:** ObsPy's `pk_baer` returns a 1-based sample number `p` (and 1 for no pick); `seis.pick.baer` reports the same time, `(p - 1) / df` after the first sample, and no row for no pick.
 - **Classic STA/LTA:** ObsPy adds the sample that enters a running sum and subtracts the one that leaves it, so the rounding of a strong event stays in the ratios to the end of the data. seis sums each window from its own samples.
-- **Delayed STA/LTA:** ObsPy adds instead of subtracting the leaving sample ([obspy#3823](https://github.com/obspy/obspy/issues/3823)), so its ratios are not reproduced; seis gives those of the method as defined above.
-- **Offsets and warm-up:** `trigger` and `characteristic` take out the median of each record first, and ObsPy's functions do not. While the averages warm up, `characteristic` is NaN, ObsPy's functions 0 and `carl_sta_trig` −1.
+- **Offsets and warm-up:** `trigger` and `characteristic` take out the median of each record first, and ObsPy's functions do not. While the averages warm up, `characteristic` is NaN and ObsPy's functions are 0.
 - **Robustness:** several functions give NaN on zero data or fail on short data in the originals; fixed in `seis.pick.legacy` too.
 - **AR-AIC:** ObsPy's `ar_pick` includes the predicted sample in its prediction and accepts only negative criteria. `seis.pick.legacy.ar_aic()` does both. The fixed picker is closer to synthetic truth: of 240 weak P arrivals the two differ by more than 0.2 s, often by seconds, at 35, and the fixed one is nearer at 29 of these. Their S picks differ by up to 0.2 s (both with a band to 20 Hz and `s_order=8`, here and below). Of 2,400 sharp synthetic S arrivals, the original picks 2,077 within 0.1 s and the fixed one 1,330; after `refine`, all picks of both are. Of 4,800 gradual ones, neither picks any within 0.1 s before `refine`.
 - **AR-AIC's defaults** are a band to 15 Hz and 6 coefficients for S. ObsPy has no defaults; its examples take 20 Hz and 8. With them 35 samples a second are enough, and not 45. The 6 coefficients pick S as 8 do. The band matters for P: of 256 arrivals in windows of made-up records (`examples.make_source()`, 100 samples a second), this many were picked within 0.1 s:
@@ -228,7 +204,6 @@ The full list, with the original locations and tests, is in [PORTING.md](https:/
 | `filter_window`, `long_window`, `up_window` | `filter_window`, `longterm_window`, `t_up` |
 | `trigger_threshold`, `pick_threshold`, `period_ratio` (FilterPicker) | `threshold_1`, `threshold_2`, `base` |
 | `sta`, `lta` (s) | `nsta`, `nlta` (samples) |
-| `ratio`, `quiet` (carl) | `ratio`, `quiet` |
 | `max_length` (s) | `max_len` (samples); `max_len_delete` is not ported |
 | `max_down`, `min_up`, `noise_length`, `amplitude_window` (s) | `pk_baer`'s `tdownmax`, `tupevent`, `preset_len`, `p_dur` (samples) |
 | `trigger_threshold`, `update_threshold` (Baer) | `thr1`, `thr2` |
@@ -242,6 +217,6 @@ FilterPicker's implementation is © 2019 Matteo Bagagli, MIT licence. The ObsPy 
 
 ## Limits
 
-Not ported: ObsPy's `energy_ratio` and `modified_energy_ratio`, its `coincidence_trigger` (pick tables go to an associator instead), the options `max_len_delete` and `s_pick`, and the plotting helpers of both originals.
+Not ported: ObsPy's `delayed_sta_lta`, `carl_sta_trig`, `z_detect`, `energy_ratio` and `modified_energy_ratio`, its `coincidence_trigger` (pick tables go to an associator instead), the options `max_len_delete` and `s_pick`, and the plotting helpers of both originals.
 
 ## References

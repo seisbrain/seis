@@ -1,4 +1,4 @@
-//! Energy-ratio characteristic functions (ObsPy ``obspy.signal.trigger``).
+//! The STA/LTA functions (ObsPy ``obspy.signal.trigger``).
 //!
 //! Each function fills `out` (the length of the data) with one value per
 //! sample. Window lengths are in samples. The data must be finite; any
@@ -10,25 +10,16 @@
 //! * [`recursive`]: the recursive STA/LTA (Withers et al., 1998), with
 //!   exponentially decaying averages (ObsPy ``recursive_sta_lta``, C
 //!   ``recstalta.c``).
-//! * [`delayed`]: the delayed STA/LTA (Withers et al., 1998), whose long
-//!   window ends just before the short one starts (not what ObsPy's
-//!   ``delayed_sta_lta`` gives, which has a sign error; see
-//!   ``PORTING.md``).
-//! * [`carl`]: Earthworm's carlSTAtrig (Johnson et al., 1995), as ObsPy's
-//!   ``carl_sta_trig``.
-//! * [`z_detect`]: the Z-detector (Swindell & Snell, 1977), as ObsPy's
-//!   ``z_detect``.
 //!
-//! dasrust sums each window of [`classic`] and [`delayed`] from its own
-//! samples (`Stalta`), so that a strong event leaves nothing behind.
+//! dasrust sums each window of [`classic`] from its own samples (`Stalta`),
+//! so that a strong event leaves nothing behind.
 //!
-//! All but [`carl`] do not depend on the scale of the data: data whose
-//! largest |value| is outside `[2^-60, 2^60]` are first scaled by a power
-//! of two (exact), so that the largest squares neither overflow nor
-//! underflow.
+//! Neither depends on the scale of the data: data whose largest |value| is
+//! outside `[2^-60, 2^60]` are first scaled by a power of two (exact), so
+//! that the largest squares neither overflow nor underflow.
 
-use crate::error::{PickError, check_finite};
-use crate::util::{finite_safely_scaled, finite_scale, window_sums};
+use crate::error::PickError;
+use crate::util::{finite_safely_scaled, finite_scale};
 use dasrust_core::kernels::detect::Stalta;
 use std::borrow::Cow;
 
@@ -43,13 +34,8 @@ fn check_length(x: &[f64], out: &[f64]) -> Result<(), PickError> {
     Ok(())
 }
 
-fn check(x: &[f64], out: &[f64]) -> Result<(), PickError> {
-    check_length(x, out)?;
-    check_finite("data", x)
-}
-
-/// `x` checked as by [`check`], and safely scaled
-/// ([`crate::util::finite_safely_scaled`]), in one pass over the data.
+/// `x` checked, and safely scaled ([`crate::util::finite_safely_scaled`]),
+/// in one pass over the data.
 fn checked<'a>(x: &'a [f64], out: &[f64]) -> Result<Cow<'a, [f64]>, PickError> {
     check_length(x, out)?;
     finite_safely_scaled("data", x)
@@ -60,18 +46,6 @@ fn window(name: &'static str, n: usize) -> Result<usize, PickError> {
         return Err(PickError::param(name, "must be at least 1 sample"));
     }
     Ok(n)
-}
-
-fn short_long(nsta: usize, nlta: usize) -> Result<(), PickError> {
-    window("nsta", nsta)?;
-    window("nlta", nlta)?;
-    if nsta > nlta {
-        return Err(PickError::param(
-            "nsta",
-            format!("must not exceed nlta ({nlta}), got {nsta}"),
-        ));
-    }
-    Ok(())
 }
 
 /// `num / den`, or 0 where `den` is not positive (all-zero data, where
@@ -85,30 +59,30 @@ fn ratio(num: f64, den: f64) -> f64 {
 /// for `i >= nlta - 1`, and 0 before. Each window is summed from its own
 /// samples, so the ratios after a strong event are right, where ObsPy's
 /// running sums keep the event's rounding (see `PORTING.md`). Data shorter
-/// than `nlta` give zeros (ObsPy raises).
+/// than `nlta` give zeros (ObsPy raises), and so does a long window that is
+/// zero, or so small that the ratio overflows.
 pub fn classic(x: &[f64], nsta: usize, nlta: usize, out: &mut [f64]) -> Result<(), PickError> {
     let x = &*checked(x, out)?;
-    short_long(nsta, nlta)?;
-    mean_square_ratio(x, x, nsta, nlta, out);
-    Ok(())
-}
-
-/// The ratio of the mean squares over the `nsta` samples of `short` and the
-/// `nlta` of `long` that end at each sample, two slices as long as `out`; 0
-/// before the windows are full, and where those of `long` are zero, or so
-/// small that the ratio overflows.
-fn mean_square_ratio(short: &[f64], long: &[f64], nsta: usize, nlta: usize, out: &mut [f64]) {
+    window("nsta", nsta)?;
+    window("nlta", nlta)?;
+    if nsta > nlta {
+        return Err(PickError::param(
+            "nsta",
+            format!("must not exceed nlta ({nlta}), got {nsta}"),
+        ));
+    }
     let windows = Stalta {
         short: nsta,
         long: nlta,
         scale: None,
     };
-    if windows.of_squares_apart(short, long, out) {
+    if windows.of_squares(x, out) {
         out.iter_mut()
             .for_each(|v| *v = if v.is_finite() { *v } else { 0.0 });
     } else {
         out.fill(0.0);
     }
+    Ok(())
 }
 
 /// Recursive STA/LTA: `sta = x²/nsta + (1 - 1/nsta) sta` and likewise
@@ -141,116 +115,12 @@ pub fn recursive(
     Ok(())
 }
 
-/// Delayed STA/LTA (Withers et al., 1998): `out[i]` is the mean of `x²` over
-/// the `nsta` samples ending at `i` divided by its mean over the `nlta`
-/// samples ending at `i - nsta - 1`; the first `nsta + nlta + 50` samples
-/// are 0 (as ObsPy, whose ratios are others: it adds the sample that leaves
-/// a window, see `PORTING.md`). Each window is summed from its own samples,
-/// as in [`classic`].
-pub fn delayed(x: &[f64], nsta: usize, nlta: usize, out: &mut [f64]) -> Result<(), PickError> {
-    let x = &*checked(x, out)?;
-    short_long(nsta, nlta)?;
-    let delay = nsta.saturating_add(1).min(x.len());
-    mean_square_ratio(
-        &x[delay..],
-        &x[..x.len() - delay],
-        nsta,
-        nlta,
-        &mut out[delay..],
-    );
-    let warm = nsta.saturating_add(nlta).saturating_add(50);
-    out[..warm.min(x.len())].fill(0.0);
-    Ok(())
-}
-
-/// `out[t]` = the sum of `src[t - w .. t]` for `t >= w`, else 0
-/// ([`window_sums`]).
-fn lagged_sum(src: &[f64], w: usize, out: &mut [f64]) {
-    let n = src.len();
-    out[..w.min(n)].fill(0.0);
-    for (t, s) in (w..n).zip(window_sums(src, w)) {
-        out[t] = s;
-    }
-}
-
-/// Earthworm's carlSTAtrig characteristic function as ObsPy defines it:
-/// `eta = star - ratio * ltar - |sta - lta| - quiet`, where `sta` is the
-/// mean of the `nsta` samples before each sample, `lta` the mean of `sta`
-/// over the `nlta` samples before (delayed by one more sample, as ObsPy),
-/// `star` the mean of `|x - lta|` over `nsta` samples and `ltar` the mean
-/// of `star` over `nlta` samples. The first `nlta` samples (all, for data
-/// not longer than `nlta`) are -1.
-pub fn carl(
-    x: &[f64],
-    nsta: usize,
-    nlta: usize,
-    ratio: f64,
-    quiet: f64,
-    out: &mut [f64],
-) -> Result<(), PickError> {
-    check(x, out)?;
-    short_long(nsta, nlta)?;
-    crate::error::finite("ratio", ratio)?;
-    crate::error::finite("quiet", quiet)?;
-    let n = x.len();
-    if n <= nlta {
-        out.fill(-1.0);
-        return Ok(());
-    }
-    let (fsta, flta) = (nsta as f64, nlta as f64);
-    let mut sta = vec![0.0; n];
-    lagged_sum(x, nsta, &mut sta);
-    sta.iter_mut().for_each(|v| *v /= fsta);
-    let mut lta = vec![0.0; n];
-    lagged_sum(&sta, nlta, &mut lta);
-    // ObsPy shifts the LTA by one more sample.
-    lta.rotate_right(1);
-    lta[0] = 0.0;
-    lta.iter_mut().for_each(|v| *v /= flta);
-    let dev: Vec<f64> = x.iter().zip(&lta).map(|(a, l)| (a - l).abs()).collect();
-    let mut star = vec![0.0; n];
-    lagged_sum(&dev, nsta, &mut star);
-    star.iter_mut().for_each(|v| *v /= fsta);
-    lagged_sum(&star, nlta, out);
-    for t in 0..n {
-        let ltar = out[t] / flta;
-        out[t] = if t < nlta {
-            -1.0
-        } else {
-            star[t] - ratio * ltar - (sta[t] - lta[t]).abs() - quiet
-        };
-    }
-    Ok(())
-}
-
-/// Z-detector: the sum of `x²` over the `nsta` samples before each sample
-/// (0 for the first `nsta`), standardized by its mean and (population)
-/// standard deviation over the whole trace; all 0 when that deviation is 0
-/// (ObsPy divides by it).
-pub fn z_detect(x: &[f64], nsta: usize, out: &mut [f64]) -> Result<(), PickError> {
-    let x = &*checked(x, out)?;
-    window("nsta", nsta)?;
-    let n = x.len();
-    if n == 0 {
-        return Ok(());
-    }
-    let sq: Vec<f64> = x.iter().map(|v| v * v).collect();
-    lagged_sum(&sq, nsta, out);
-    let mean = out.iter().sum::<f64>() / n as f64;
-    let var = out.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / n as f64;
-    let std = var.sqrt();
-    for v in out.iter_mut() {
-        *v = if std > 0.0 { (*v - mean) / std } else { 0.0 };
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    /// [`recursive`] with a level of 0, as the others are called.
+    /// [`recursive`] with a level of 0, as [`classic`] is called.
     fn recursive_of_all(x: &[f64], s: usize, l: usize, out: &mut [f64]) -> Result<(), PickError> {
         recursive(x, 0.0, s, l, out)
     }
@@ -355,112 +225,14 @@ mod tests {
     }
 
     #[test]
-    fn delayed_is_a_ratio_of_disjoint_window_means() {
-        let x = noise(400, 3);
-        let out = run(|x, o| delayed(x, 10, 100, o), &x);
-        assert!(out[..160].iter().all(|&v| v == 0.0));
-        for i in [160, 300, 399] {
-            let want = ms(&x, i + 1 - 10, i + 1) / ms(&x, i - 10 - 100, i - 10);
-            assert!(
-                (out[i] - want).abs() < 1e-9 * want,
-                "{i}: {} {want}",
-                out[i]
-            );
-        }
-        // Data that resume after a gap of zeros: 0 while the long window is
-        // zero, not infinity.
-        let mut gap = [0.0; 53];
-        gap[52] = 1.0;
-        assert_eq!(run(|x, o| delayed(x, 1, 1, o), &gap)[52], 0.0);
-        // Stationary noise gives ratios near 1 (ObsPy's sign error gives
-        // nlta / nsta, see PORTING.md).
-        let x = noise(20000, 4);
-        let out = run(|x, o| delayed(x, 50, 500, o), &x);
-        let mean = out[600..].iter().sum::<f64>() / (out.len() - 600) as f64;
-        assert!((mean - 1.0).abs() < 0.1, "{mean}");
-        assert!(
-            run(|x, o| delayed(x, 5, 50, o), &[0.0; 200])
-                .iter()
-                .all(|&v| v == 0.0)
-        );
-    }
-
-    #[test]
-    fn lagged_sums_are_exact_window_sums() {
-        let x = noise(1000, 5);
-        let mut out = vec![0.0; 1000];
-        lagged_sum(&x, 7, &mut out);
-        for t in 7..1000 {
-            let want: f64 = x[t - 7..t].iter().sum();
-            assert!((out[t] - want).abs() < 1e-12, "{t}");
-        }
-        assert!(out[..7].iter().all(|&v| v == 0.0));
-        let mut short = vec![1.0; 3];
-        lagged_sum(&x[..3], 7, &mut short);
-        assert_eq!(short, [0.0; 3]);
-    }
-
-    #[test]
-    fn carl_follows_its_definition() {
-        let x = noise(300, 6);
-        let (ns, nl) = (5, 20);
-        let out = run(|x, o| carl(x, ns, nl, 0.8, 0.5, o), &x);
-        let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
-        let sta: Vec<f64> = (0..300)
-            .map(|t| if t >= ns { mean(&x[t - ns..t]) } else { 0.0 })
-            .collect();
-        let pre: Vec<f64> = (0..300)
-            .map(|t| if t >= nl { mean(&sta[t - nl..t]) } else { 0.0 })
-            .collect();
-        let lta: Vec<f64> = (0..300)
-            .map(|t| if t > 0 { pre[t - 1] } else { 0.0 })
-            .collect();
-        let dev: Vec<f64> = (0..300).map(|t| (x[t] - lta[t]).abs()).collect();
-        let star: Vec<f64> = (0..300)
-            .map(|t| if t >= ns { mean(&dev[t - ns..t]) } else { 0.0 })
-            .collect();
-        for t in nl..300 {
-            let ltar = mean(&star[t - nl..t]);
-            let want = star[t] - 0.8 * ltar - (sta[t] - lta[t]).abs() - 0.5;
-            assert!((out[t] - want).abs() < 1e-12, "{t}");
-        }
-        assert!(out[..nl].iter().all(|&v| v == -1.0));
-        assert!(
-            run(|x, o| carl(x, 2, 30, 1.0, 1.0, o), &x[..30])
-                .iter()
-                .all(|&v| v == -1.0)
-        );
-        let mut o = vec![0.0; 300];
-        assert!(carl(&x, 5, 20, f64::NAN, 0.0, &mut o).is_err());
-        assert!(carl(&x, 5, 20, 0.0, f64::INFINITY, &mut o).is_err());
-    }
-
-    #[test]
-    fn z_detect_standardizes_the_short_term_energy() {
-        let x = noise(200, 7);
-        let out = run(|x, o| z_detect(x, 10, o), &x);
-        let mean = out.iter().sum::<f64>() / 200.0;
-        let var = out.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / 200.0;
-        assert!(mean.abs() < 1e-12 && (var - 1.0).abs() < 1e-12);
-        assert!(
-            run(|x, o| z_detect(x, 10, o), &[1.0; 5])
-                .iter()
-                .all(|&v| v == 0.0)
-        );
-        assert!(run(|x, o| z_detect(x, 10, o), &[]).is_empty());
-    }
-
-    #[test]
     fn huge_and_tiny_data_are_scaled() {
         let x: Vec<f64> = (0..400)
             .map(|i| ((i * 7919) % 211) as f64 - 105.0)
             .collect();
         type F = fn(&[f64], &mut [f64]) -> Result<(), PickError>;
-        let fs: [F; 4] = [
+        let fs: [F; 2] = [
             |x, o| classic(x, 5, 50, o),
             |x, o| recursive(x, 0.0, 5, 50, o),
-            |x, o| delayed(x, 5, 50, o),
-            |x, o| z_detect(x, 5, o),
         ];
         for f in fs {
             let mut want = vec![0.0; x.len()];
@@ -480,15 +252,6 @@ mod tests {
         let at = |i: usize| match i + 1 < nlta {
             true => 0.0,
             false => ratio(ms(x, i + 1 - nsta, i + 1), ms(x, i + 1 - nlta, i + 1)),
-        };
-        (0..x.len()).map(at).collect()
-    }
-
-    /// The delayed STA/LTA, likewise.
-    fn delayed_by_window(x: &[f64], nsta: usize, nlta: usize) -> Vec<f64> {
-        let at = |i: usize| match i < nsta + nlta + 50 {
-            true => 0.0,
-            false => ratio(ms(x, i + 1 - nsta, i + 1), ms(x, i - nsta - nlta, i - nsta)),
         };
         (0..x.len()).map(at).collect()
     }
@@ -517,9 +280,6 @@ mod tests {
                 for (nsta, nlta) in [(1, 1), (5, 50), (50, 50), (100, 1000)] {
                     let got = run(|x, o| classic(x, nsta, nlta, o), x);
                     let want = classic_by_window(x, nsta, nlta);
-                    assert_rounds_to(&got, &want, nsta, nlta);
-                    let got = run(|x, o| delayed(x, nsta, nlta, o), x);
-                    let want = delayed_by_window(x, nsta, nlta);
                     assert_rounds_to(&got, &want, nsta, nlta);
                 }
             }
@@ -568,13 +328,8 @@ mod tests {
         assert!(classic(&x, 0, 2, &mut o).is_err());
         assert!(classic(&x, 3, 2, &mut o).is_err());
         assert!(recursive(&x, 0.0, 1, 0, &mut o).is_err());
-        assert!(delayed(&x, 0, 1, &mut o).is_err());
-        assert!(delayed(&x, 3, 2, &mut o).is_err());
-        for f in [classic, delayed] {
-            assert!(f(&x, 1, usize::MAX, &mut o).is_ok() && o == [0.0; 3]);
-            assert!(f(&x, usize::MAX, usize::MAX, &mut o).is_ok() && o == [0.0; 3]);
-        }
-        assert!(z_detect(&x, 0, &mut o).is_err());
+        assert!(classic(&x, 1, usize::MAX, &mut o).is_ok() && o == [0.0; 3]);
+        assert!(classic(&x, usize::MAX, usize::MAX, &mut o).is_ok() && o == [0.0; 3]);
         assert!(matches!(
             classic(&x, 1, 2, &mut [0.0; 2]),
             Err(PickError::LengthMismatch { .. })
@@ -590,14 +345,10 @@ mod tests {
         ) {
             let nlta = nsta + extra;
             let mut o = vec![0.0; x.len()];
-            for f in [classic, recursive_of_all, delayed] {
+            for f in [classic, recursive_of_all] {
                 f(&x, nsta, nlta, &mut o).unwrap();
                 prop_assert!(o.iter().all(|v| v.is_finite() && *v >= 0.0));
             }
-            carl(&x, nsta, nlta, 0.8, 0.8, &mut o).unwrap();
-            prop_assert!(o.iter().all(|v| v.is_finite()));
-            z_detect(&x, nsta, &mut o).unwrap();
-            prop_assert!(o.iter().all(|v| v.is_finite()));
         }
 
         #[test]
@@ -608,7 +359,7 @@ mod tests {
             let s = 2f64.powi(k);
             let y: Vec<f64> = x.iter().map(|v| v * s).collect();
             let (mut a, mut b) = (vec![0.0; x.len()], vec![0.0; x.len()]);
-            for f in [classic, recursive_of_all, delayed] {
+            for f in [classic, recursive_of_all] {
                 f(&x, 3, 30, &mut a).unwrap();
                 f(&y, 3, 30, &mut b).unwrap();
                 prop_assert_eq!(&a, &b);

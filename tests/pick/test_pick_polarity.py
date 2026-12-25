@@ -219,9 +219,7 @@ def test_picks_of_a_trigger_are_refined_first(method, kind):
     """They come after the first motion: left as they are, in a table and in a
     catalog, until `refine()` has moved them."""
     stream = stream_of(1.0)
-    carl = dict(sta=0.5, trigger_threshold=5.0, detrigger_threshold=0.0)
-    levels = {"carl": carl}.get(method, {})
-    found = pick.trigger(stream, method=method, **levels).iloc[:1]
+    found = pick.trigger(stream, method=method).iloc[:1]
 
     def of_kind(picks):
         if kind == "frame":

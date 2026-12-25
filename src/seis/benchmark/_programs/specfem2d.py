@@ -1,4 +1,4 @@
-"""Waves in a vertical section: `seis.simulate.specfem2d` against SPECFEM2D
+"""Waves in a vertical section: `seis.synthetic.specfem2d` against SPECFEM2D
 on the same mesh with the same time steps: P-SV waves until 1 s after an explosion,
 for sections of 10 to 60 rows of elements and twice as many columns."""
 
@@ -7,7 +7,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-import seis.simulate.specfem2d as sf2
+import seis.synthetic.specfem2d as sf2
 from seis import LayeredModel
 from seis.benchmark._harness import Case, timed
 from seis.benchmark._programs import _data

@@ -22,7 +22,7 @@ from shared import PICK_WEIGHTS, env_flag, weighted_picks_catalog
 
 import seis
 import seis.locate.hypoinverse as hypo
-from seis import examples, greens, source
+from seis import examples, source, synthetic
 from seis.core import _relative as relative
 from seis.core import select, to_catalog, traveltime, velocity
 from seis.core import tables as T
@@ -442,11 +442,11 @@ class TestVelocity:
             lambda: layered_model(
                 table["depth"], table["vp"], table["vs"], density=rho
             ),
-            lambda: greens.hspec96.compute(path, duration=20.0, **grid),
+            lambda: synthetic.hspec96.compute(path, duration=20.0, **grid),
             lambda: dispersion(path, [1.0, 2.0]),
-            lambda: greens.hspec96.compute(table, duration=20.0, **grid),
-            lambda: greens.qseis.compute(table, duration=20.0, **grid),
-            lambda: greens.wholespace.compute(**medium, **grid),
+            lambda: synthetic.hspec96.compute(table, duration=20.0, **grid),
+            lambda: synthetic.qseis.compute(table, duration=20.0, **grid),
+            lambda: synthetic.wholespace.compute(**medium, **grid),
             lambda: fit(model, spectra, density=density),
             lambda: fit(model.assign(density=density), spectra),
         ):

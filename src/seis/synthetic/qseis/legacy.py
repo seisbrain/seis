@@ -1,5 +1,5 @@
 """
-QSEIS as it is, where `seis.greens.qseis` departs from it: for comparisons
+QSEIS as it is, where `seis.synthetic.qseis` departs from it: for comparisons
 with the original.
 
 The band is limited by QSEIS's wavelet, at real frequencies, instead of
@@ -14,15 +14,15 @@ from collections.abc import Mapping, Sequence
 
 from seis._seis import qseis as _qseis
 from seis.core._params import Defaults, compiled_names, takes_settings
-from seis.greens._store import Store
-from seis.greens.qseis.core import SETTINGS as _SETTINGS
-from seis.greens.qseis.core import _compute
+from seis.synthetic._store import Store
+from seis.synthetic.qseis.core import SETTINGS as _SETTINGS
+from seis.synthetic.qseis.core import _compute
 
 __all__ = ["compute"]
 
 SETTINGS = Defaults(_SETTINGS | _qseis.LEGACY_DEFAULTS)
 """
-The ``settings`` of `compute()`: those of `seis.greens.qseis.SETTINGS`, and
+The ``settings`` of `compute()`: those of `seis.synthetic.qseis.SETTINGS`, and
 ``sw_algorithm`` (0 to 4, the number of differential transforms that speed up
 the wavenumber integral), ``wavelet_duration`` (samples; None: 4) and
 ``sample_rate`` (the fineness of the wavenumbers; None: 10).
@@ -44,7 +44,7 @@ def compute(
     lead: float | None = None,
     settings: Mapping | None = None,
 ) -> Store:
-    """`seis.greens.qseis.compute()` as the original program does it. It takes
+    """`seis.synthetic.qseis.compute()` as the original program does it. It takes
     no ``frequency_max``, and ``lead`` is by default as long as the wavelet and
     at least half as long. Its ``settings`` have three more:
 

@@ -1,4 +1,4 @@
-"""Edge cases of seis.greens found in review: sampling ties, alignment
+"""Edge cases of seis.synthetic found in review: sampling ties, alignment
 across rates, immutability, input shapes and clocks."""
 
 from __future__ import annotations
@@ -14,9 +14,9 @@ from greens_helpers import seismograms_arrays, small_store, stations
 from obspy.core.event import Event, Origin
 
 import seis
-from seis import greens
-from seis.greens import _store, _synth
-from seis.greens._synth import basis_arrays
+from seis import synthetic
+from seis.synthetic import _store, _synth
+from seis.synthetic._synth import basis_arrays
 from seis.warnings import RiskySettingWarning, SeisWarning
 
 M_ISO = [1e15, 1e15, 1e15, 0.0, 0.0, 0.0]
@@ -33,14 +33,14 @@ def test_an_s_impulse_on_a_sample_edge_keeps_its_area():
     # ts = 2.1 s falls on an interval edge at 50 Hz: the TSS impulse is
     # split between two samples, not lost (nor doubled).
     medium = {"velocity_p": 6000.0, "velocity_s": 3000.0, "density": 2700.0}
-    tie = greens.wholespace.compute(
+    tie = synthetic.wholespace.compute(
         **medium,
         source_depths=[0.0],
         distances=[6300.0],
         sampling_rate=50,
         components=["TSS"],
     )
-    off = greens.wholespace.compute(
+    off = synthetic.wholespace.compute(
         **medium,
         source_depths=[0.0],
         distances=[6300.001],
@@ -55,7 +55,7 @@ def test_an_s_impulse_on_a_sample_edge_keeps_its_area():
 
 
 def test_traces_at_different_rates_align_on_the_p_time():
-    store = greens.wholespace.compute(
+    store = synthetic.wholespace.compute(
         velocity_p=6000.0,
         velocity_s=3000.0,
         density=2700.0,
@@ -102,7 +102,7 @@ def test_stores_cannot_be_changed_through_their_parts():
         frequency_max=1.0,
         lead=0.0,
     )
-    store = greens.Store([block], engine="x")
+    store = synthetic.Store([block], engine="x")
     data[...] = 7.0
     t0[...] = 9.0
     [b] = store
@@ -119,13 +119,13 @@ def test_blocks_need_explicit_coordinates():
     coords = {n: (block.coords.dim_map[n], c) for n, c in block.coords.items()}
     bare = {n: c for n, c in coords.items() if n != "distance"}
     with pytest.raises(ValueError, match="no coordinate"):
-        greens.Store(
+        synthetic.Store(
             [seis.Patch(block.data, bare, block.dims, block.attrs)], engine="x"
         )
     coords["time"] = ("time", [0.0, 0.0, 0.1])
     uneven = seis.Patch(block.data[..., :3], coords, block.dims, block.attrs)
     with pytest.raises(ValueError, match="evenly"):
-        greens.Store([uneven], engine="x")
+        synthetic.Store([uneven], engine="x")
 
 
 def test_row_inputs_are_checked():
@@ -219,7 +219,7 @@ def test_basis_from_an_event_without_a_mechanism():
     origin = Origin(latitude=0.0, longitude=0.0, depth=3000.0, time=0.0)
     ev = Event(origins=[origin])
     with _quiet():
-        g = greens.basis_seismograms(small_store(), ev, stations([0.0], [0.01]))
+        g = synthetic.basis_seismograms(small_store(), ev, stations([0.0], [0.01]))
     assert g.shape[2] == 9
 
 
@@ -243,7 +243,7 @@ def test_origin_clock_does_not_change_the_output():
 
 
 def test_upsampled_traces_reach_their_static_values():
-    store = greens.wholespace.compute(
+    store = synthetic.wholespace.compute(
         velocity_p=6000.0,
         velocity_s=3000.0,
         density=2700.0,
@@ -282,13 +282,13 @@ def test_a_moment_tensor_between_depths_in_different_layers():
 
     def velocity(depths, warned=False, **radiator):
         grid = dict(source_depths=depths, distances=[20000.0], duration=15.0)
-        store = greens.qseis.compute(model, **grid, sampling_rate=5.0)
+        store = synthetic.qseis.compute(model, **grid, sampling_rate=5.0)
         pulse = dict(source_time_function="triangle", duration=2.0)
-        src = greens.source(0.0, 0.0, 1900.0, 0.0, **radiator, **pulse)
+        src = synthetic.source(0.0, 0.0, 1900.0, 0.0, **radiator, **pulse)
         at = stations([0.0], [np.degrees(20000.0 / 6378137.0)])
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            [patch] = greens.seismograms(store, src, at, quantity="velocity")
+            [patch] = synthetic.seismograms(store, src, at, quantity="velocity")
         assert len(caught) == warned
         for w in caught:
             assert w.category is RiskySettingWarning
@@ -317,13 +317,13 @@ def test_which_depths_in_different_layers_warn():
             "qs": [9e9] * 2,
         }
         blocks = list(small_store(distances=[0.0, 50.0], **kwargs))
-        return greens.Store(blocks, velocity_model=pd.DataFrame(layers), engine="x")
+        return synthetic.Store(blocks, velocity_model=pd.DataFrame(layers), engine="x")
 
     def warned(store, depth, **settings):
-        src = greens.source(0.0, 0.0, depth, 0.0, moment_tensor=M_ISO)
+        src = synthetic.source(0.0, 0.0, depth, 0.0, moment_tensor=M_ISO)
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            greens.seismograms(store, src, stations([0.0], [0.0]), settings=settings)
+            synthetic.seismograms(store, src, stations([0.0], [0.0]), settings=settings)
         return any("a layer begins at 3500 m" in str(w.message) for w in caught)
 
     apart = store(2.0)
@@ -345,9 +345,9 @@ def test_sources_too_far_apart_for_one_record():
 
     def record(*times):
         sources = [
-            greens.source(0.0, 0.0, 3000.0, t, moment_tensor=M_ISO) for t in times
+            synthetic.source(0.0, 0.0, 3000.0, t, moment_tensor=M_ISO) for t in times
         ]
-        return greens.seismograms(store, sources, stations([0.0], [0.0]))[0]
+        return synthetic.seismograms(store, sources, stations([0.0], [0.0]))[0]
 
     assert record("2024-01-01T00:00", "2024-01-01T00:10").shape[1] > 600 * 50
     with pytest.raises(ValueError, match=r"sources: .* 31 days at 50 Hz are too long"):
@@ -364,7 +364,7 @@ def test_a_store_without_the_band_used_is_refused():
 
 def test_finely_sampled_histories_warn():
     store = small_store()
-    src = greens.source(
+    src = synthetic.source(
         0.0,
         0.0,
         3000.0,
@@ -373,7 +373,7 @@ def test_finely_sampled_histories_warn():
         sampling_rate=100.0,
     )
     with pytest.warns(RiskySettingWarning, match="more finely"):
-        greens.seismograms(
+        synthetic.seismograms(
             store,
             src,
             stations([0.0], [0.01]),
@@ -385,7 +385,7 @@ def test_finely_sampled_histories_warn():
 def test_points_between_blocks_are_bounded(monkeypatch):
     a = small_store(distances=[0.0, 1000.0])
     b = small_store(distances=[2000.0, 3000.0])
-    joined = greens.concat([a, b])
+    joined = synthetic.concat([a, b])
     far = small_store(distances=[10000.0, 11000.0])
     args = {
         "source_depth": 3500.0,
@@ -398,7 +398,7 @@ def test_points_between_blocks_are_bounded(monkeypatch):
         # A block away from the points adds no nodes between the blocks.
         np.testing.assert_array_equal(
             seismograms_arrays(joined, **args)["data"],
-            seismograms_arrays(greens.concat([a, far, b]), **args)["data"],
+            seismograms_arrays(synthetic.concat([a, far, b]), **args)["data"],
         )
     monkeypatch.setattr(_synth, "_MAX_LATTICE", 3)
     with pytest.raises(ValueError, match="span"):
@@ -413,7 +413,7 @@ def test_points_between_blocks_are_bounded(monkeypatch):
 
 
 def test_points_outside_report_the_store_range():
-    joined = greens.concat(
+    joined = synthetic.concat(
         [
             small_store(distances=[1000.0, 2000.0]),
             small_store(distances=[2500.0, 3000.0]),
@@ -437,30 +437,30 @@ def test_depths_are_measured_from_one_datum():
     high = stations([0.0], [0.02])
     high["elevation"] = [1000.0]
     high["depth"] = [0.0]
-    src = greens.source(0.0, 0.0, 3000.0, 0.0, moment_tensor=M_ISO)
+    src = synthetic.source(0.0, 0.0, 3000.0, 0.0, moment_tensor=M_ISO)
     with _quiet():
-        got = greens.seismograms(store, src, high)
+        got = synthetic.seismograms(store, src, high)
         # The model below the station: the source 3 km below sea level is
         # 4 km below the station's ground.
-        want = greens.seismograms(
+        want = synthetic.seismograms(
             store, src.replace(depth=4000.0), high, datum=0.0, receiver_depth=0.0
         )
         np.testing.assert_array_equal(got[0].data, want[0].data)
         # A datum of 1500 m: source 4.5 km below the top, receiver 500 m.
-        mid = greens.seismograms(store, src, high, datum=1500.0)
-        ref = greens.seismograms(
+        mid = synthetic.seismograms(store, src, high, datum=1500.0)
+        ref = synthetic.seismograms(
             store, src.replace(depth=4500.0), high, datum=0.0, receiver_depth=500.0
         )
         np.testing.assert_array_equal(mid[0].data, ref[0].data)
-        b = greens.basis_seismograms(store, src, high, datum=1500.0)
-        c = greens.basis_seismograms(
+        b = synthetic.basis_seismograms(store, src, high, datum=1500.0)
+        c = synthetic.basis_seismograms(
             store, src.replace(depth=4500.0), high, datum=0.0, receiver_depth=500.0
         )
         np.testing.assert_array_equal(b.data, c.data)
     with pytest.raises(ValueError, match="above the model's top"):
-        greens.seismograms(store, src, high, datum=500.0)
+        synthetic.seismograms(store, src, high, datum=500.0)
     with pytest.raises(ValueError, match="datum: must be finite"):
-        greens.seismograms(store, src, high, datum=float("nan"))
+        synthetic.seismograms(store, src, high, datum=float("nan"))
 
 
 @pytest.mark.parametrize("stf", [None, "triangle"])

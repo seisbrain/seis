@@ -6,7 +6,7 @@ what any reader returns: `read_stations()` (a channel table), `read_events()`
 (`seis.core.EventTables`), `read_differential_times()` (a table),
 `read_velocity_model()` (a `seis.LayeredModel`, `seis.GradientModel` or
 `seis.GridModel`: the format decides), `read_grid()` (a `seis.Spool`)
-and `read_greens()` (a `seis.greens.Store`), with a ``write_<kind>`` for each.
+and `read_greens()` (a `seis.synthetic.Store`), with a ``write_<kind>`` for each.
 ``seis.spool`` reads waveforms and ``seis.read_inventory`` inventories with
 their responses. `seis.io.quakeml.read_quakeml()` reads QuakeML as an ObsPy
 catalog.
@@ -78,14 +78,14 @@ from seis.io._ids import number_events
 from seis.io._registry import formats
 
 if TYPE_CHECKING:  # the lazy names below, for type checkers
-    from seis.greens._io import read_greens as read_greens
-    from seis.greens._io import write_greens as write_greens
+    from seis.synthetic._io import read_greens as read_greens
+    from seis.synthetic._io import write_greens as write_greens
 
-# (Imported on first access, as the rest of this does not need seis.greens.)
+# (Imported on first access, as the rest of this does not need seis.synthetic.)
 __getattr__, __dir__ = _lazy.attributes(
     __name__,
     globals(),
-    names={"read_greens": "seis.greens._io", "write_greens": "seis.greens._io"},
+    names={"read_greens": "seis.synthetic._io", "write_greens": "seis.synthetic._io"},
 )
 
 __all__ = [

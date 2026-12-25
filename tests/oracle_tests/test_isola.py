@@ -62,9 +62,9 @@ import pytest
 from isola_helpers import elementary_arrays, solve, synthetic_data
 from shared import isola_example, requires_reference
 
-from seis import greens, source
-from seis.greens._synth import basis_arrays
+from seis import source, synthetic
 from seis.source.isola import io
+from seis.synthetic._synth import basis_arrays
 from seis.test.reference import isola as ref
 
 ELEMENTS = ["m_rr", "m_tt", "m_pp", "m_rt", "m_rp", "m_tp"]
@@ -288,7 +288,7 @@ def test_forward():
     shipped = ex.elementary[2]
     scale = np.abs(shipped).max()
     np.testing.assert_allclose(theirs, shipped, atol=2e-3 * scale)
-    store = greens.hspec96.compute(
+    store = synthetic.hspec96.compute(
         ex.model,
         source_depths=[depth],
         distances=ex.distance,
@@ -336,7 +336,7 @@ def test_event20_end_to_end():
     # slowest S wave's travel time, 453 s at 238 km under the 1574 m/s
     # surface layer), which doubles the period of these 1024-sample traces
     # and puts the default band (0.83 Hz) over hspec96's work limit.
-    store = greens.hspec96.compute(
+    store = synthetic.hspec96.compute(
         ex.model,
         source_depths=depths,
         distances=ex.distance,

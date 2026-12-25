@@ -23,7 +23,7 @@ from obspy.signal.rotate import rotate_ne_rt
 from scipy.signal import butter, sosfiltfilt
 from shared import run_with_threads
 
-from seis import greens
+from seis import synthetic
 from seis.test import assert_runs_on_seis_pool
 
 RNG = np.random.default_rng(20261217)
@@ -84,11 +84,11 @@ def test_geographic_stations_and_rotation():
     store = small_store(sampling_rate=40.0, distances=np.arange(0.0, 6001.0, 500.0))
     t = obspy.UTCDateTime(2021, 5, 6, 7, 8, 9)
     mt = RNG.normal(size=6) * 1e15
-    src = greens.source(10.0, 20.0, 3000.0, t, moment_tensor=mt)
+    src = synthetic.source(10.0, 20.0, 3000.0, t, moment_tensor=mt)
     sta = stations([10.02, 10.0, 9.98], [20.0, 20.03, 20.01])
     nearest = {"interpolation": "nearest"}
-    st = greens.seismograms(store, src, sta, settings=nearest)
-    rt = greens.seismograms(store, src, sta, settings=nearest, components="ZRT")
+    st = synthetic.seismograms(store, src, sta, settings=nearest)
+    rt = synthetic.seismograms(store, src, sta, settings=nearest, components="ZRT")
     from seis.core.geo import gps2dist_azimuth
 
     dist, az, baz = gps2dist_azimuth(10.0, 20.0, sta["latitude"], sta["longitude"])
@@ -148,12 +148,12 @@ def test_finite_sources_match_the_closed_form(name, duration, quantity, worst):
     history = {"triangle": triangle, "boxcar": boxcar}[name](duration)
     mt = [0.2e15, -0.3e15, 0.1e15, 0.5e15, -0.4e15, 1e15]
     distances = (50 + np.arange(10) / 10) * dt / per_metre
-    store = greens.wholespace.compute(
+    store = synthetic.wholespace.compute(
         **MEDIUM,
         source_depths=[0.0],
         distances=distances,
         sampling_rate=rate,
-        components=greens.MOMENT_COMPONENTS,
+        components=synthetic.MOMENT_COMPONENTS,
     )
     out = seismograms_arrays(
         store,
@@ -258,12 +258,12 @@ def test_source_time_function_is_a_convolution():
 def test_polarity_matches_obspy_farfield():
     from obspy.imaging.source import farfield
 
-    store = greens.wholespace.compute(
+    store = synthetic.wholespace.compute(
         **MEDIUM,
         source_depths=[10000.0],
         distances=[30000.0],
         sampling_rate=500.0,
-        components=greens.MOMENT_COMPONENTS,
+        components=synthetic.MOMENT_COMPONENTS,
     )
     for _ in range(5):
         mt = RNG.normal(size=6)
@@ -330,11 +330,13 @@ def test_mixed_rate_store_matches_a_single_rate_store():
 def test_sources_sum():
     store = small_store()
     t = obspy.UTCDateTime(2020, 1, 1)
-    s1 = greens.source(0.0, 0.0, 3000.0, t, moment_tensor=[1e15, 0, -1e15, 0, 0, 0])
+    s1 = synthetic.source(0.0, 0.0, 3000.0, t, moment_tensor=[1e15, 0, -1e15, 0, 0, 0])
     # One position and depth, so the contributions share whole samples.
-    s2 = greens.source(0.0, 0.0, 3000.0, t + 0.06, force=[1e9, 0.0, -2e9])
+    s2 = synthetic.source(0.0, 0.0, 3000.0, t + 0.06, force=[1e9, 0.0, -2e9])
     sta = stations([0.0], [0.03])
-    both, one, two = (greens.seismograms(store, s, sta)[0] for s in ([s1, s2], s1, s2))
+    both, one, two = (
+        synthetic.seismograms(store, s, sta)[0] for s in ([s1, s2], s1, s2)
+    )
     residual = np.array(both.data)
     start, npts = both.get_array("time")[0], both.shape[1]
     for part in (one, two):
@@ -354,10 +356,10 @@ def test_basis_seismograms_combine_to_seismograms():
     store = small_store()
     t = obspy.UTCDateTime(2020, 1, 1)
     mt = RNG.normal(size=6) * 1e15
-    src = greens.source(0.0, 0.0, 3500.0, t, moment_tensor=mt, force=[1e9, 2e9, 3e9])
+    src = synthetic.source(0.0, 0.0, 3500.0, t, moment_tensor=mt, force=[1e9, 2e9, 3e9])
     sta = stations([0.01, -0.01], [0.0, 0.02])
-    g = greens.basis_seismograms(store, src, sta, components="ZRT")
-    st = greens.seismograms(store, src, sta, components="ZRT")
+    g = synthetic.basis_seismograms(store, src, sta, components="ZRT")
+    st = synthetic.seismograms(store, src, sta, components="ZRT")
     assert g.dims == ("station", "component", "element", "time")
     assert g.get_array("element").tolist() == [
         "Mrr",
@@ -377,7 +379,7 @@ def test_basis_seismograms_combine_to_seismograms():
         assert st[i].get_array("time")[0] == np.datetime64(start.ns, "ns")
         for x, y in zip(syn[i], st[i].data, strict=True):
             np.testing.assert_allclose(x[: len(y)], y, atol=1e-9 * np.abs(y).max())
-    one = greens.basis_seismograms(
+    one = synthetic.basis_seismograms(
         store,
         (0.0, 0.0, 3000.0),
         sta,
@@ -393,9 +395,9 @@ def test_thread_count_does_not_change_results():
 import pickle, sys, warnings
 import numpy as np
 from greens_helpers import seismograms_arrays
-from seis import greens
+from seis import synthetic
 warnings.simplefilter("ignore")
-store = greens.wholespace.compute(
+store = synthetic.wholespace.compute(
     velocity_p=6000.0, velocity_s=3464.0, density=2700.0,
     source_depths=[3000.0, 4000.0], distances=np.arange(0.0, 5001.0, 250.0),
     sampling_rate=[(0.0, 80.0), (2500.0, 40.0)])
@@ -414,8 +416,8 @@ sys.stdout.buffer.write(pickle.dumps({k: out[k] for k in ("data", "start", "n")}
 def test_runs_on_the_seis_pool():
     assert_runs_on_seis_pool(
         "import numpy as np\n"
-        "from seis import greens\n"
-        "s = greens.wholespace.compute(velocity_p=6000.0, velocity_s=3464.0,"
+        "from seis import synthetic\n"
+        "s = synthetic.wholespace.compute(velocity_p=6000.0, velocity_s=3464.0,"
         " density=2700.0,"
         " source_depths=[3000.0], distances=np.arange(0.0, 3000.0, 100.0),"
         " sampling_rate=50.0)\n"
@@ -423,7 +425,7 @@ def test_runs_on_the_seis_pool():
         "at = pd.DataFrame({'network': 'XX', 'elevation': 0.0,"
         " 'station': [f'S{i}' for i in range(50)],"
         " 'latitude': 0.0, 'longitude': np.linspace(0, 0.026, 50)})\n"
-        "greens.seismograms(s, greens.source(0.0, 0.0, 3000.0, 0.0,"
+        "synthetic.seismograms(s, synthetic.source(0.0, 0.0, 3000.0, 0.0,"
         " moment_tensor=[1.0] * 6), at, sampling_rate=20.0)\n",
         threads=3,
     )

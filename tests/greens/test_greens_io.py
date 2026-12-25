@@ -14,8 +14,8 @@ from greens_helpers import check, seismograms_arrays, small_store
 from shared import slow
 
 import seis.io as sio
-from seis import greens
-from seis.greens import _io
+from seis import synthetic
+from seis.synthetic import _io
 
 zarr = pytest.importorskip("zarr")
 
@@ -154,7 +154,7 @@ def test_lazy_select_and_seismograms_timing(tmp_path):
     depths = np.linspace(1000.0, 20800.0, 100)
     distances = np.linspace(1000.0, 100900.0, 1000)
     parts = [
-        greens.wholespace.compute(
+        synthetic.wholespace.compute(
             velocity_p=6000.0,
             velocity_s=3464.0,
             density=2700.0,
@@ -162,12 +162,12 @@ def test_lazy_select_and_seismograms_timing(tmp_path):
             distances=distances,
             sampling_rate=2.0,
             duration=15.0,
-            components=greens.MOMENT_COMPONENTS,
+            components=synthetic.MOMENT_COMPONENTS,
         )
         for i in range(0, 100, 10)
     ]
     path = tmp_path / "big.zarr"
-    sio.write_greens(greens.concat(parts), path)
+    sio.write_greens(synthetic.concat(parts), path)
     store = sio.read_greens(path)
     rng = np.random.default_rng(1)
     n = 1000
@@ -214,7 +214,7 @@ def test_blocks_are_new_arrays_each_read(tmp_path):
     with pytest.raises(IndexError, match="a store of 1 blocks"):
         lazy[1]
     # The blocks make a new store as they are.
-    again = greens.Store(lazy, engine="x")
+    again = synthetic.Store(lazy, engine="x")
     assert again[0] == lazy[0]
 
 

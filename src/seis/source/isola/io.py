@@ -234,7 +234,7 @@ def read_crustal(path=None, *, text: str | None = None) -> pd.DataFrame:
     Returns
     -------
     pandas.DataFrame
-        A layered model of `seis.greens.hspec96.compute()`: ``depth`` (m),
+        A layered model of `seis.synthetic.hspec96.compute()`: ``depth`` (m),
         ``vp``, ``vs`` (m/s), ``density`` (kg/m³), ``qp``, ``qs``.
 
     Raises

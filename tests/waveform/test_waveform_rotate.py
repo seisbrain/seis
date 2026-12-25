@@ -16,9 +16,9 @@ from obspy.core.inventory import Channel, Inventory, Network, Station
 
 import seis
 import seis.waveform as wf
-from seis import greens
+from seis import synthetic
 from seis.core import geo
-from seis.greens import wholespace
+from seis.synthetic import wholespace
 from seis.warnings import MissingWaveformWarning
 
 T0 = obspy.UTCDateTime("2024-01-01")
@@ -114,14 +114,16 @@ def test_synthetics():
         distances=np.arange(0.0, 6001.0, 500.0),
         sampling_rate=20.0,
     )
-    source = greens.source(10.0, 20.0, 3000.0, T0, moment_tensor=1e15 * np.arange(6.0))
+    source = synthetic.source(
+        10.0, 20.0, 3000.0, T0, moment_tensor=1e15 * np.arange(6.0)
+    )
     lat, lon = np.array([10.02, 10.0, 9.98]), np.array([20.0, 20.03, 20.01])
     stations = pd.DataFrame(
         {"network": "XX", "station": list("ABC"), "latitude": lat, "longitude": lon}
     ).assign(elevation=0.0)
     back = geo.gps2dist_azimuth(10.0, 20.0, lat, lon)[2]
     zne, zrt = (
-        greens.seismograms(store, source, stations, components=c)
+        synthetic.seismograms(store, source, stations, components=c)
         for c in ("ZNE", "ZRT")
     )
     back = pd.Series(back, index=["XX.A", "XX.B", "XX.C"])

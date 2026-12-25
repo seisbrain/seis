@@ -232,7 +232,7 @@ def _tops(table: pd.DataFrame, datum) -> tuple[np.ndarray, np.ndarray]:
     The model's top at each row's station (m above sea level: ``datum``, or
     the station's ground, its elevation, if None), the depth of its
     receiver (the elevation less the burial depth) below that top (m), as
-    `seis.greens` places them. Stations without an elevation are at sea level
+    `seis.synthetic` places them. Stations without an elevation are at sea level
     (`seis.core.stations.at_sea_level()`).
     """
     table = at_sea_level(table)

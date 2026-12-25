@@ -24,7 +24,9 @@ import pandas as pd
 
 from seis._patch import Patch, get_coord
 from seis._patch._coords import as_given
-from seis.greens._store import (
+from seis.io import _netcdf
+from seis.io._netcdf import Variable
+from seis.synthetic._store import (
     _ALL_DIMS,
     CONVENTIONS,
     MODEL_COLUMNS,
@@ -33,8 +35,6 @@ from seis.greens._store import (
     _step,
     labels,
 )
-from seis.io import _netcdf
-from seis.io._netcdf import Variable
 
 #: Blocks are chunked by one source depth and this many distances, whole along
 #: the other dims.
@@ -71,7 +71,7 @@ def write_greens(store: Store, path) -> None:
 
     Parameters
     ----------
-    store : seis.greens.Store
+    store : seis.synthetic.Store
         The store.
     path : str or os.PathLike
         The new zarr store (a directory).
@@ -83,13 +83,13 @@ def write_greens(store: Store, path) -> None:
     ImportError
         If zarr is not installed.
     TypeError
-        If ``store`` is not a `seis.greens.Store`.
+        If ``store`` is not a `seis.synthetic.Store`.
     """
     from seis.io._source import creating_directory, require_path
 
     if not isinstance(store, Store):
         raise TypeError(
-            f"write_greens takes a seis.greens.Store, not {type(store).__name__}"
+            f"write_greens takes a seis.synthetic.Store, not {type(store).__name__}"
         )
     zarr = _zarr()
     dest = require_path(path, "a zarr store")
@@ -175,7 +175,7 @@ class StoredBlock:
 
     def traces(self, nodes: np.ndarray) -> np.ndarray:
         """The traces at the nodes of a layered block
-        (`seis.greens._store.traces()`), of which one chunk is held at a
+        (`seis.synthetic._store.traces()`), of which one chunk is held at a
         time."""
         nodes = nodes + [part.start for part in self._part(self.dims)[:3]]
         samples = self._read()[0].values
@@ -218,7 +218,7 @@ def read_greens(path) -> Store:
 
     Needs the ``seis[io]`` extra. The manifest, model and index are read
     at once. A block is opened when it is first used: ``store[i]`` reads it
-    whole, and `seis.greens.seismograms()` the traces it needs.
+    whole, and `seis.synthetic.seismograms()` the traces it needs.
 
     Parameters
     ----------
@@ -227,7 +227,7 @@ def read_greens(path) -> Store:
 
     Returns
     -------
-    seis.greens.Store
+    seis.synthetic.Store
         The store; its index's ``location`` is each block's group.
 
     Raises

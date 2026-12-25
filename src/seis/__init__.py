@@ -44,11 +44,10 @@ namespaces, by task (with the alias the documentation imports them as):
   from noise, and S velocities from them.
 - `seis.core`: event and station tables, earth models, grids and
   projections shared by every task.
-- `seis.greens` (``greens``): Green's-function stores and synthetic
-  seismograms, with the engines `seis.greens.wholespace`,
-  `seis.greens.qseis` and `seis.greens.hspec96`.
-- `seis.simulate` (``simulate``): simulations of waves in the ground, with
-  `seis.simulate.specfem2d`.
+- `seis.synthetic` (``synthetic``): synthetic seismograms, from stores of
+  Green's functions with the engines `seis.synthetic.wholespace`,
+  `seis.synthetic.qseis` and `seis.synthetic.hspec96`, and simulations of waves in
+  a section of the ground with `seis.synthetic.specfem2d` (``sf2``).
 - `seis.viz` (``viz``): pictures of catalogs, records, dispersion and
   instrument responses, with matplotlib.
 - `seis.examples`: example datasets with known truth.
@@ -94,14 +93,13 @@ __getattr__, __dir__ = _lazy.attributes(
         "dvv",
         "examples",
         "exceptions",
-        "greens",
         "inventory",
         "io",
         "locate",
         "pick",
-        "simulate",
         "source",
         "surface",
+        "synthetic",
         "taup",
         "test",
         "viz",

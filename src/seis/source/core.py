@@ -1661,16 +1661,16 @@ def double_couple_tensor(
     -------
     numpy.ndarray
         ``(m_rr, m_tt, m_pp, m_rt, m_rp, m_tp)`` in N·m, with r up, t south, p east
-        ([Conventions](../about/conventions.qmd)), as `seis.greens.source()` and
+        ([Conventions](../about/conventions.qmd)), as `seis.synthetic.source()` and
         `decompose_moment_tensor()` take them.
 
     Examples
     --------
     ```python
-    from seis import greens, source
+    from seis import source, synthetic
 
     tensor = source.double_couple_tensor(30.0, 60.0, 90.0, 1e15)
-    src = greens.source(35.0, -117.0, 8000.0, "2020-01-01", moment_tensor=tensor)
+    src = synthetic.source(35.0, -117.0, 8000.0, "2020-01-01", moment_tensor=tensor)
     ```
     """
     return tensor_from_planes(strike, dip, rake, m0)

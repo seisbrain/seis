@@ -362,7 +362,7 @@ def test_sources_above_the_ground_warn_once(synthetic):
 
 def test_travel_times_receivers_below_and_above(synthetic):
     """The model hangs at each station's ground by default, or at ``datum``
-    (as in seis.greens): a source's model depth is ``depth + datum``, a
+    (as in seis.synthetic): a source's model depth is ``depth + datum``, a
     receiver's ``datum - elevation`` (found by review: stations above sea
     level were moved down to it without a word)."""
     chans = core.channel_table(synthetic.inventory)

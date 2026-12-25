@@ -446,7 +446,6 @@ reference:
         - locate.nonlinloc.io.read_grid_header
         - locate.nonlinloc.io.write_control
         - locate.nonlinloc.io.write_obs
-        - locate.nonlinloc.io.write_scatter
     - subtitle: GrowClust
       desc: Relative relocation by hierarchical clustering of differential times.
       contents:

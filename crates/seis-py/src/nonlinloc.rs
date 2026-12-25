@@ -34,7 +34,7 @@ use std::path::PathBuf;
 use numpy::ndarray::{Array1, Array2, ArrayView3};
 use numpy::{IntoPyArray, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyDict, PyList};
+use pyo3::types::{PyDict, PyList};
 
 use crate::common::grid::{Grid3, geometry, shape3};
 use crate::common::proj::PyProjection;
@@ -751,36 +751,6 @@ fn parse_scatter<'py>(
     Ok((p, s.into_pyarray(py)))
 }
 
-/// Scatter file bytes of ``samples`` ``(n, 4)``: x, y, z (m), pdf value
-/// (the inverse of ``parse_scatter``; float32 km on disk).
-#[pyfunction]
-fn format_scatter<'py>(
-    py: Python<'py>,
-    prob_max: f64,
-    samples: PyReadonlyArray2<'py, f64>,
-) -> PyResult<Bound<'py, PyBytes>> {
-    // checked before the km copy (a broadcast array may hold billions)
-    let v = view(&samples, "samples")?;
-    if v.ncols() != 4 {
-        return Err(value_error("scatter samples need 4 columns"));
-    }
-    limit(
-        "the number of scatter samples",
-        v.nrows(),
-        i32::MAX as usize,
-    )?;
-    let mut s = v.to_owned();
-    for mut row in s.rows_mut() {
-        for j in 0..3 {
-            row[j] = km(row[j]);
-        }
-    }
-    let b = py
-        .detach(|| seis_nonlinloc::io::format_scatter(prob_max, s.view()))
-        .map_err(value_error)?;
-    Ok(PyBytes::new(py, &b))
-}
-
 fn obs_options(
     qual2err: Option<Vec<f64>>,
     phase_ids: Option<Vec<(String, Vec<String>)>>,
@@ -1425,7 +1395,7 @@ fn control_fields(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(m; vel2grid, model_grid, grid2time, locate, check_params, parse_scatter,
-        format_scatter, parse_obs, format_obs, parse_hyp, parse_control,
+        parse_obs, format_obs, parse_hyp, parse_control,
         format_control, control_inputs, control_layers);
     m.add("DEFAULTS", defaults(m.py())?)?;
     m.add("GRID_DEFAULTS", grid_defaults(m.py())?)?;

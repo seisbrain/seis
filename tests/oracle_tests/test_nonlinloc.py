@@ -470,9 +470,9 @@ def test_observations_match_the_catalog(run):
     assert [p for _, p in got] == [p for _, p in picks]
 
 
-def test_hyp_and_scatter_files(run, tmp_path):
+def test_hyp_and_scatter_files(run):
     """Hyp files parse to the reference catalog; scatter files to samples
-    whose mean is the hyp expectation; both are written back exactly."""
+    whose mean is the hyp expectation."""
     _, ref, wd = run
     for event, path in zip(ref, hyp_files(wd), strict=True):
         (h,) = nll.io.read_hyp(text=path.read_text())
@@ -490,8 +490,10 @@ def test_hyp_and_scatter_files(run, tmp_path):
         v = h["values"]
         sd = math.sqrt(v["STATISTICS.ZZ"])
         assert samples[:, 2].mean() == pytest.approx(v["STATISTICS.Z"], abs=0.2 * sd)
-        nll.io.write_scatter(samples, tmp_path / "x.scat", prob_max=prob_max)
-        assert (tmp_path / "x.scat").read_bytes() == scat.read_bytes()
+        data = scat.read_bytes()
+        assert prob_max == np.frombuffer(data[4:8], "<f4")[0]
+        written = np.frombuffer(data[16:], "<f4").reshape(-1, 4).astype(np.float64)
+        np.testing.assert_array_equal(samples, written * [1000, 1000, 1000, 1])
     # The summary file holds every event.
     events = nll.io.read_hyp(wd / "loc" / "seis.sum.grid0.loc.hyp")
     assert len(events) == 6 and all(e["status"] == "LOCATED" for e in events)

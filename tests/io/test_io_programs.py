@@ -13,6 +13,7 @@ from __future__ import annotations
 import importlib
 import inspect
 import io
+import struct
 from pathlib import Path
 
 import numpy as np
@@ -408,9 +409,7 @@ def test_every_reader_and_writer_has_the_form():
     """Each public reader and writer of each io module has the documented
     signature, and the tests above cover it."""
     tested = {r[0] for r in READERS} | NOT_ONE_TEXT_FILE
-    # a binary file, tested in tests/nonlinloc
-    binary = {nio.write_scatter}
-    tested_writers = {w[0] for w in WRITERS} | binary
+    tested_writers = {w[0] for w in WRITERS}
     for module in PROGRAMS.values():
         for func in _public_functions(module):
             params = list(inspect.signature(func).parameters.values())
@@ -450,12 +449,11 @@ def test_programs_expose_io_not_readers():
 
 def test_scatter_is_binary(tmp_path):
     """The binary scatter file takes a path, bytes or a binary file object."""
-    samples = np.array([[1.0, 2.0, 3.0, -1.5], [4.0, 5.0, 6.0, -2.5]])
+    samples = np.array([[1.0, 2.0, 3.0, -1.5], [4.0, 5.0, 6.0, -2.5]], dtype="<f4")
+    data = struct.pack("<if8x", 2, 1.0) + samples.tobytes()
     path = tmp_path / "a.scat"
-    assert nio.write_scatter(samples, path, prob_max=1.0) is None
-    out = io.BytesIO()
-    assert nio.write_scatter(samples, out, prob_max=1.0) is None
-    assert out.getvalue() == path.read_bytes()
+    path.write_bytes(data)
     want = nio.read_scatter(path)
-    for source in (str(path), out.getvalue(), io.BytesIO(out.getvalue())):
+    assert want.samples.shape == (2, 4)
+    for source in (str(path), data, io.BytesIO(data)):
         same(nio.read_scatter(source), want)

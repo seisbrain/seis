@@ -734,7 +734,8 @@ def test_borehole_stations_under_a_velocity_inversion(tmp_path):
     sites = pd.DataFrame(columns, index=codes).loc[rows["station"]]
     at = pd.DataFrame(arrays).set_index("id")
     wave = np.where(rows["kind"] == 4, "vs", "vp")
-    lid, below = (np.array([model[w][k] for w in wave]) for k in (0, 1))
+    speeds = model.to_frame()
+    lid, below = (np.array([speeds[w][k] for w in wave]) for k in (0, 1))
 
     def buried(event):
         ev = at.loc[rows[event]]

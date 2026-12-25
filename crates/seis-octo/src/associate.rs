@@ -26,7 +26,7 @@ use crate::config::{Config, MAX_SLICES};
 use crate::error::{PyOctoError, Result};
 use crate::heap::StdHeap;
 use crate::model::{Parts, Phase, PickSet, Station, VelocityModel};
-use crate::picks::{Counts, GroupCache, Grouper, Pick, Stations, bin_search};
+use crate::picks::{Counts, GroupCache, Grouper, LEGACY_CACHE_SIZE, Pick, Stations, bin_search};
 use crate::volume::{Volume, min_max_dist};
 
 /// The picks to associate, one row each: time (s, any epoch), station
@@ -451,8 +451,7 @@ impl Search<'_> {
         let mut active = Vec::new();
         stations.sorted(&every, all, &mut active);
         let mut used = vec![false; all.len()];
-        let mut cache =
-            GroupCache::new(self.config.legacy_pyocto, self.config.pick_cache_hash_size);
+        let mut cache = GroupCache::new(self.config.legacy_pyocto, LEGACY_CACHE_SIZE);
         let mut filter = Filter {
             heap: StdHeap::new(),
             keep: vec![false; n_stations],
@@ -533,12 +532,9 @@ impl Search<'_> {
             } else {
                 [a, b]
             };
-            let maxw = node.volume.maxw();
             for child in children {
                 // queue_choice
-                if maxw > self.config.dfs_node_size
-                    && queue.len() < self.config.queue_memory_protection_dfs_size as usize
-                {
+                if queue.len() < self.config.queue_memory_protection_dfs_size as usize {
                     let count = child.picks.len() as u32;
                     let slot = if let Some(slot) = free.pop() {
                         slots[slot as usize] = Some(child);

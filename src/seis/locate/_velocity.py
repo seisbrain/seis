@@ -73,9 +73,9 @@ def invert_velocity_model(
         them near. Events with fewer than 5 usable picks are left out.
     stations : path, Inventory or pandas.DataFrame
         The stations with their coordinates.
-    velocity_model : LayeredModel, pandas.DataFrame or path-like
-        The layers to start from: a `seis.LayeredModel`, a table of layers, or a file
-        of a model. The first one reaches up to the highest station.
+    velocity_model : LayeredModel, pandas.DataFrame or path
+        The [earth model](../user-guide/earth_models.qmd) to start from: layers with
+        ``vs``, the first of which reaches up to the highest station.
     vp_uncertainty, vs_uncertainty : float or array_like, optional
         How wrong the velocities of the start model may be: one standard
         deviation in m/s, for all layers or one for each. 0 holds a layer

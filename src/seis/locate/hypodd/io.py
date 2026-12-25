@@ -637,7 +637,7 @@ def write_hypodd_inp(
     files : dict
         File names by key, as `read_hypodd_inp()` gives them, such as
         ``{"events": "event.dat", "stations": "station.dat", "dt_ct": "dt.ct"}``.
-    velocity_model : LayeredModel, pandas.DataFrame or path-like
+    velocity_model : LayeredModel, pandas.DataFrame or path
         A `seis.LayeredModel`, a table of layers, or a file of a model. hypoDD's
         surface is depth 0, whatever its first ``depth_min``.
     path : str, os.PathLike or file object

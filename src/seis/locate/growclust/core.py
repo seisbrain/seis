@@ -88,9 +88,9 @@ def relocate(
     stations : path, Inventory or pandas.DataFrame
         A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
-    velocity_model : model, pandas.DataFrame or path-like, optional
-        A `seis.LayeredModel` or `seis.GradientModel`, a table of layers, or a file
-        of a model. Give this or ``grids``.
+    velocity_model : LayeredModel, GradientModel, pandas.DataFrame or path, optional
+        The [earth model](../user-guide/earth_models.qmd): layers or gradients, with
+        ``vs``. Give this or ``grids``.
     differential_times : pandas.DataFrame
         [Differential times](../user-guide/io.qmd#differential-times) of
         `seis.locate.catalog_differential_times()`,

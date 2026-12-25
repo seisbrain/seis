@@ -352,12 +352,12 @@ def focal_mechanisms(
         A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m). Needed with a
         ``velocity_model``.
-    velocity_model : LayeredModel, GradientModel, table, path or a list, optional
-        The model to trace the rays in: layers, points with gradients between them, a
-        table of layers or the path of a file. It needs ``vp`` alone. It is cut at the
-        mean elevation of the stations used, or goes on up to it. Of several, the trials
-        take one each in turn: the first trial the first, the second the third and
-        so on. Without one, the takeoff angles and azimuths of the arrivals count.
+    velocity_model : LayeredModel, GradientModel, DataFrame, path or a list, optional
+        The [earth model](../user-guide/earth_models.qmd) to trace the rays in: layers
+        or gradients, which need ``vp`` alone. It is cut at the mean elevation of the
+        stations used, or goes on up to it. Of several, the trials take one each in
+        turn: the first trial the first, the second the third and so on. Without one,
+        the takeoff angles and azimuths of the arrivals count.
     sp_ratios : pandas.DataFrame, optional
         S/P amplitude ratios: ``event_id``, ``network``, ``station`` and
         ``sp_ratio``, S/P as observed (not its logarithm, nor divided by the cube

@@ -116,12 +116,12 @@ def locate(
     stations : path, Inventory or pandas.DataFrame
         A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
-    velocity_model : LayeredModel, pandas.DataFrame, str or PathLike
-        A `seis.LayeredModel()`, a table of layers, or the path of a file. For each
-        event it begins at the mean elevation of the stations closest to the start:
-        layers above that are left out, and a model that starts deeper has its first
-        layer extended up to it. The depths of a CRH file count from sea level too.
-        A `CrustModel` goes to `seis.locate.hypoinverse.legacy.locate()`.
+    velocity_model : LayeredModel, pandas.DataFrame or path
+        The [earth model](../user-guide/earth_models.qmd): layers. For each event it
+        begins at the mean elevation of the stations closest to the start: layers above
+        that are left out, and a model that starts deeper has its first layer extended
+        up to it. The depths of a CRH file count from sea level too. A `CrustModel`
+        goes to `seis.locate.hypoinverse.legacy.locate()`.
     vp_vs_ratio : float, optional
         Ratio of the P to the S velocity, for a model without ``vs``.
     delays : sequence of (str, str, float) or pandas.DataFrame, optional

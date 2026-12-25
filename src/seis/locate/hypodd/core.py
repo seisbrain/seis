@@ -205,8 +205,8 @@ def relocate(
     stations : path, Inventory or pandas.DataFrame
         A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
-    velocity_model : LayeredModel, pandas.DataFrame or path-like
-        A `seis.LayeredModel`, a table of layers, or a file of a model. Its first
+    velocity_model : LayeredModel, pandas.DataFrame or path
+        The [earth model](../user-guide/earth_models.qmd): layers with ``vs``. Its first
         ``depth_min`` is HypoDD's surface: write it above the events and at or below
         the lowest station.
     differential_times : pandas.DataFrame

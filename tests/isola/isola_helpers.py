@@ -13,16 +13,16 @@ import pandas as pd
 from obspy.core.event import Catalog, Event, Origin, ResourceIdentifier
 from seis._seis import isola as _isola
 
+from seis import LayeredModel
+
 #: A three-layer crust over a half-space, with density and Q.
-MODEL = pd.DataFrame(
-    {
-        "depth": [0.0, 3000.0, 25000.0],
-        "vp": [5000.0, 6200.0, 7800.0],
-        "vs": [2900.0, 3600.0, 4400.0],
-        "density": [2500.0, 2800.0, 3300.0],
-        "qp": [300.0, 600.0, 1000.0],
-        "qs": [150.0, 300.0, 500.0],
-    }
+MODEL = LayeredModel(
+    depth_min=[0.0, 3000.0, 25000.0],
+    vp=[5000.0, 6200.0, 7800.0],
+    vs=[2900.0, 3600.0, 4400.0],
+    density=[2500.0, 2800.0, 3300.0],
+    qp=[300.0, 600.0, 1000.0],
+    qs=[150.0, 300.0, 500.0],
 )
 
 #: Five stations 30 to 60 km around the epicentre (0, 0).

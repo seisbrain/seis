@@ -476,9 +476,7 @@ def test_the_depths_of_a_model_count_from_its_top(top):
         isola.moment_tensors(
             catalog(),
             STATIONS.iloc[:2],
-            MODEL.rename(columns={"depth": "depth_min"}).assign(
-                depth_min=MODEL["depth"] + first
-            ),
+            MODEL.replace(depth_min=MODEL.to_frame()["depth_min"] + first),
             stream,
             **quick(trial_depths=[8000.0], settings=settings),
         )[0].focal_mechanisms[0]
@@ -690,7 +688,9 @@ def test_store_beyond_hspec96s_limit(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "model", [MODEL.drop(columns="vs"), MODEL.assign(vs=np.nan)], ids=["none", "nan"]
+    "model",
+    [MODEL.replace(vs=None), MODEL.to_frame().assign(vs=np.nan)],
+    ids=["none", "nan"],
 )
 def test_model_without_shear_velocities(model):
     """An error that names them, not a skipped event."""
@@ -699,10 +699,15 @@ def test_model_without_shear_velocities(model):
         isola.moment_tensors(catalog(), STATIONS, model, d.stream, **quick())
 
 
-@pytest.mark.parametrize("model", [MODEL[:0], MODEL.assign(depth=[np.nan, 1.0, 2.0])])
+@pytest.mark.parametrize(
+    "model",
+    [MODEL.to_frame()[:0], MODEL.to_frame().assign(depth_min=[np.nan, 1.0, 2.0])],
+)
 def test_model_without_layers(model):
     d = dataset()
-    with pytest.raises(ValueError, match="velocity_model: must have layers"):
+    with pytest.raises(
+        ValueError, match=r"^depth_min.*: must be (at least one|finite)"
+    ):
         isola.moment_tensors(catalog(), STATIONS, model, d.stream, **quick())
 
 

@@ -183,7 +183,7 @@ def test_the_oracle_wrapper_writes_its_own_files(tmp_path):
     record = np.array([[1e-6, 2e-6], [-3e-6, 4e-6], [5e-7, 0.0]])
     model = pd.DataFrame(
         {
-            "depth": [0.0, 2000.0],
+            "depth_min": [0.0, 2000.0],
             "vp": [5000.0, 6000.0],
             "vs": [2900.0, 3500.0],
             "density": [2500.0, 2700.0],
@@ -265,7 +265,7 @@ def test_the_oracle_wrapper_runs_on_its_own_files(monkeypatch):
         with pytest.raises(ValueError, match="weights: shape"):
             ref.invert(data, elementary, weights=wrong, **kw)
     model = pd.DataFrame(
-        {"depth": [0.0], "vp": [5000.0], "vs": [2900.0], "density": [2500.0]}
+        {"depth_min": [0.0], "vp": [5000.0], "vs": [2900.0], "density": [2500.0]}
     ).assign(qp=300.0, qs=150.0)
     with pytest.raises(Ran) as ran:
         ref.elementary_seismograms(model, north=1e4, east=0.0, depth=5e3, dt=0.3)

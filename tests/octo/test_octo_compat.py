@@ -22,10 +22,10 @@ from octo_helpers import (
 from shared import make_synthetic
 
 import seis
+from seis import LayeredModel
 from seis.associate.octo import compat
 from seis.associate.octo import models as po
 from seis.core.proj import Projection
-from seis.core.velocity import layered_model
 from seis.warnings import QualityWarning
 
 
@@ -74,11 +74,15 @@ class TestModelClasses:
         assert np.isnan(short.interpolate(np.array([10000.0]), np.zeros(1), "P")).all()
 
     def test_create_model_takes_pyoctos_frames_only(self, tmp_path):
-        """A seis model (m) is no PyOcto model (km): both are tables, so its
-        velocities tell."""
-        layered = layered_model(depth=[0.0], vp=[6000.0], vs=[3500.0])
+        """A seis model (m) is no PyOcto model (km): of a table its velocities tell."""
+        layered = LayeredModel(depth_min=[0.0], vp=[6000.0], vs=[3500.0])
+        metres = layered.to_frame().rename(columns={"depth_min": "depth"})
         stations = pd.DataFrame({"id": ["A"], "elevation": [0.0]})
-        for model, error in ((layered, ValueError), ("model.csv", TypeError)):
+        for model, error in (
+            (metres, ValueError),
+            (layered, TypeError),
+            ("model.csv", TypeError),
+        ):
             with pytest.raises(error, match=r"octo\.associate"):
                 compat.VelocityModel1D.create_model(
                     model, 1.0, 50.0, 30.0, tmp_path / "m"
@@ -494,9 +498,9 @@ class TestOctoAssociator:
         """seis's own models (in m) are refused: the associator is PyOcto's,
         in km, and takes PyOcto's model classes only (finding 23)."""
         stations, picks, _ = case
-        model = layered_model(depth=[0.0], vp=[VP_M], vs=[VS_M])
+        model = LayeredModel(depth_min=[0.0], vp=[VP_M], vs=[VS_M])
         if form == "file":
-            model.to_csv(tmp_path / "model.csv", index=False)
+            model.to_frame().to_csv(tmp_path / "model.csv", index=False)
             model = tmp_path / "model.csv"
         elif form == "pair":
             model = (VP, VS)

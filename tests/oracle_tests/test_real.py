@@ -405,7 +405,8 @@ def test_api_legacy_matches_real(tmp_path):
     origins = real.legacy.associate(
         back,
         named_stations(st),
-        (VP, VS),
+        velocity_p=VP,
+        velocity_s=VS,
         search_radius=0.15 * 111_190.0,
         horizontal_spacing=0.02 * 111_190.0,
         min_s_picks=2,

@@ -437,8 +437,11 @@ def test_a_store_that_ends_before_the_window(duration, enough):
 
 def test_a_density_in_g_cm3_is_refused():
     """(It gave Mw 1.99 instead of 3.99.)"""
-    model = MODEL.assign(density=MODEL["density"] / 1000)
-    with pytest.raises(ValueError, match=r"density: must be in kg/m³ .*at most 3\.3"):
+    table = MODEL.to_frame()
+    model = table.assign(density=table["density"] / 1000)
+    with pytest.raises(
+        ValueError, match=r"density: must be in kg/m³, got at most 3\.3"
+    ):
         isola.moment_tensors(
             event_tables(), STATIONS, model, dataset().stream, **quick()
         )

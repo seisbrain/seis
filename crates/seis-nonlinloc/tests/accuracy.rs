@@ -1046,28 +1046,28 @@ fn second_order_matters() {
     }
 }
 
-/// Fast marching is the check of Podvin-Lecomte where no exact time is
-/// known: models that vary along every axis (a dipping interface, a smooth
-/// model, a slow ball over a fast layer), sources near the surface, in a
-/// corner and at depth, 0.5 km cells.
+/// Fast marching is the check of Podvin-Lecomte where no exact time is known:
+/// models that vary along every axis (a dipping interface, a smooth model, a
+/// slow ball over a fast layer), sources near the surface, in a corner and at
+/// depth, 0.5 km cells.
 ///
-/// Tolerance: each solver may be off by its own error, so two right solvers
-/// differ by at most the sum of the two. The errors are known from the
-/// models with exact times above. Of those with the same cells and like
-/// velocities (no 1:5 contrast, no gradient of more than 5% per cell), the
-/// largest are fast marching's 0.0269 s (two layers) and Podvin-Lecomte's
-/// 0.0490 s (gradient), both with a slowest cell of 0.5 km at 4 km/s. An
-/// error of a time grid is a share of the time through a cell, so the sum,
-/// 0.0759 s, is 0.61 of the time through the slowest cell.
+/// Tolerance: a limit from experience, not a proven bound, as the errors in
+/// these models are not known. It is the sum of the errors that the two
+/// solvers have in the models with exact times above. Of those with the same
+/// cells and like velocities (no 1:5 contrast, no gradient of more than 5% per
+/// cell), the largest are fast marching's 0.0269 s (two layers) and Podvin-
+/// Lecomte's 0.0490 s (gradient), both with a slowest cell of 0.5 km at 4
+/// km/s. An error of a time grid is a share of the time through a cell, so the
+/// sum, 0.0759 s, is 0.61 of the time through the slowest cell.
 ///
 /// The scale per cell was chosen with the differences known: as a plain time,
 /// 0.0759 s, the sum is less than two of the slow ball's differences.
 /// Measured: at most 0.088 s, 0.53 of the slowest cell (the slow ball).
 ///
-/// So the solvers are also compared with cells of 0.25 km, without that
-/// scale. A first-order error halves with the cell (ratio 0.5), a
-/// disagreement of the solvers stays (ratio 1); the test asks which of the
-/// two the largest difference is, so the bound is the middle, 0.75.
+/// The check that depends on neither the limit nor the scale is the second
+/// one, with cells of 0.25 km. A first-order error halves with the cell (ratio
+/// 0.5), a disagreement of the solvers stays (ratio 1); the test asks which of
+/// the two the largest difference is, so the bound is the middle, 0.75.
 /// Measured: 0.51 to 0.66. The slowest case, the dipping interface with the
 /// source near the surface (0.0476 s, then 0.0316 s), goes on falling with
 /// 0.125 km, to 0.0196 s.

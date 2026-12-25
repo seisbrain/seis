@@ -178,8 +178,6 @@ pub struct SplitDepths {
     /// The extra depths to split at, in order, none within 1e-6 km of
     /// the source's, the receiver's or another.
     pub extra: Vec<f64>,
-    /// The index in `extra_depths` of each of `extra`.
-    pub kept: Vec<usize>,
 }
 
 impl Model {
@@ -224,20 +222,18 @@ impl Model {
             r if near(r, source) => source,
             r => r,
         };
-        let (mut extra, mut kept) = (vec![], vec![]);
-        for (j, &d) in extra_depths.iter().enumerate() {
+        let mut extra = vec![];
+        for &d in extra_depths {
             check_depth(d, radius, "extra")?;
             let d = on_boundary(d);
             if !near(d, source) && !near(d, receiver) && !extra.iter().any(|&k| near(d, k)) {
                 extra.push(d);
-                kept.push(j);
             }
         }
         Ok(SplitDepths {
             source,
             receiver,
             extra,
-            kept,
         })
     }
 }

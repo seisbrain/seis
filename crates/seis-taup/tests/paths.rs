@@ -340,7 +340,6 @@ fn nearly_equal_split_depths_are_one() {
             source: 1.0,
             receiver: 1.0,
             extra: vec![2.0, 3.0],
-            kept: vec![0, 3],
         }
     );
     // depths within 1e-6 km of a discontinuity (iasp91's 210 km, 35 km,
@@ -354,7 +353,6 @@ fn nearly_equal_split_depths_are_one() {
             source: 210.0,
             receiver: 0.0,
             extra: vec![35.0, 100.0],
-            kept: vec![1, 2],
         }
     );
     // a receiver near both the source and a discontinuity is on the
@@ -373,7 +371,7 @@ fn nearly_equal_split_depths_are_one() {
     let split = m
         .split_depths(10.0, 0.0, &[10.0000008, 10.0000011])
         .unwrap();
-    assert_eq!((split.extra, split.kept), (vec![10.0000011], vec![1]));
+    assert_eq!(split.extra, vec![10.0000011]);
     let many: Vec<f64> = (0..=seis_taup::MAX_EXTRA_DEPTHS)
         .map(|k| 10.0 + k as f64)
         .collect();

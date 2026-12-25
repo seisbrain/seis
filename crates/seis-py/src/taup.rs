@@ -20,7 +20,7 @@ use ndarray::{ArrayView1, Ix1};
 use numpy::IntoPyArray;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
-use seis_taup::{Model, Paths, Profile, Query, SplitDepths, TaupError, TravelTimes};
+use seis_taup::{Model, Paths, Profile, Query, TaupError, TravelTimes};
 
 use crate::common::units::{km, m};
 use crate::common::{
@@ -247,10 +247,8 @@ impl PyModel {
     /// ``k``: where each crosses a discontinuity of the model, the source
     /// or receiver depth, or one of ``extra_depths`` (m), turns, or ends a
     /// head or diffracted wave, as ObsPy's ``get_pierce_points``. The dict
-    /// of ``ray_paths``; a point at one of the depths of its query
-    /// (``source_depth``, ``receiver_depth``, ``extra_depths``) has that
-    /// depth exactly (the first of them; depths within 1 mm of each other
-    /// or of a discontinuity are one).
+    /// of ``ray_paths``; depths within 1 mm of each other or of a
+    /// discontinuity are one.
     /// ``points_before``: the points earlier calls made toward the limit
     /// ``LIMITS["max_points"]`` of one result.
     #[pyo3(signature = (source_depth, distance, receiver_depth, phases, extra_depths, points_before=0, _debug_input_addresses=false))]
@@ -425,7 +423,6 @@ impl PyModel {
                 receiver_depth: km(rd[k]),
                 distance: degrees(d[k], radius),
             };
-            // (at most MAX_EXTRA_DEPTHS, so searched in order below)
             let ed_km: Vec<f64> = ed.iter().flatten().map(|&z| km(z)).collect();
             let budget = MAX_POINTS.saturating_sub(before);
             let paths = if ed.is_some() {
@@ -433,29 +430,7 @@ impl PyModel {
             } else {
                 seis_taup::ray_paths_by(&model, n, query, &phases, budget)
             }?;
-            // (a point at a depth the query's model is split at has the
-            // depth given for it: the source's, the receiver's or an extra
-            // depth kept, as `split_depths` puts them; the points come by
-            // query, so each query's depths are found once)
-            let mut split: Option<(usize, SplitDepths)> = None;
-            let rows = point_rows(&paths, radius, |k, depth| {
-                if split.as_ref().is_none_or(|(at, _)| *at != k) {
-                    let q = query(k);
-                    let s = model.split_depths(q.source_depth, q.receiver_depth, &ed_km);
-                    // (the query's model was split so: it cannot fail now)
-                    split = Some((k, s.expect("the query was split before")));
-                }
-                let s = &split.as_ref().expect("set above").1;
-                if depth == s.source {
-                    sd[k]
-                } else if depth == s.receiver {
-                    rd[k]
-                } else if let Some(i) = s.extra.iter().position(|&z| z == depth) {
-                    ed.as_ref().map_or(depth, |e| e[s.kept[i]])
-                } else {
-                    m(depth)
-                }
-            });
+            let rows = point_rows(&paths, radius);
             // (the points are in the rows now: free them before the text)
             let Paths {
                 arrivals: tt,
@@ -505,13 +480,8 @@ struct PointRows {
     time: Vec<f64>,
 }
 
-/// The rows of `paths`, with distances in m on a sphere of `radius_m`
-/// and depths in m by `depth_m(query, depth km)`.
-fn point_rows(
-    paths: &Paths,
-    radius_m: f64,
-    mut depth_m: impl FnMut(usize, f64) -> f64,
-) -> PointRows {
+/// The rows of `paths`, with distances in m on a sphere of `radius_m`.
+fn point_rows(paths: &Paths, radius_m: f64) -> PointRows {
     let n = paths.points.len();
     let mut out = PointRows {
         index: Vec::with_capacity(n),
@@ -527,7 +497,7 @@ fn point_rows(
             out.arrival.push(i as i64);
             out.ray_parameter.push(r.ray_param / radius_m);
             out.distance.push(x.dist * radius_m);
-            out.depth.push(depth_m(r.index, x.depth));
+            out.depth.push(m(x.depth));
             out.time.push(x.time);
         }
     }

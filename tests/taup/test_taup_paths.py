@@ -665,9 +665,8 @@ def test_ray_paths_of_a_catalog(synthetic):
             (s["latitude"], s["longitude"]), abs=1e-6
         )
         # the station's elevation is the model's top (datum None)
-        assert (
-            first["point_depth"] == o["depth"]
-            and last["point_depth"] == -s["elevation"] + 0.0
+        assert (first["point_depth"], last["point_depth"]) == pytest.approx(
+            (o["depth"], -s["elevation"]), abs=1e-6
         )
         assert rows["point_time"].iloc[0] == o["time"]
         assert np.all(np.diff(rows["point_travel_time"]) >= 0)
@@ -705,7 +704,7 @@ def _stations(synthetic, **columns):
 
 def test_catalog_depths_below_sea_level(synthetic):
     """Depths are below sea level whatever the model's top: the source's
-    and receiver's exactly, the others the model's depth less the top's
+    and receiver's as given, the others the model's depth less the top's
     height; the extra depths of pierce points are below sea level too."""
     cat = synthetic.catalog[:1]
     o = _origin(cat)
@@ -717,7 +716,7 @@ def test_catalog_depths_below_sea_level(synthetic):
         for station, rows in df.groupby("station"):
             top = tops[station] if tops else datum
             height = {"S000": 1000.0, "S001": -3200.0}[station]
-            assert rows["point_depth"].iloc[0] == o["depth"]
+            assert rows["point_depth"].iloc[0] == pytest.approx(o["depth"], abs=1e-6)
             assert rows["point_depth"].iloc[-1] == -height
             r = th.ray_paths(
                 o["depth"] + top,
@@ -874,11 +873,11 @@ def test_nearly_equal_depths_are_one(synthetic):
     assert p["point_depth"][0] == 10000.0 and p["point_depth"][-1] == 5000.0
     # a station at 100.1 m with its sensor 0.2 m down, and a pierce depth
     # of 99.9 m above sea level: one depth (0.2 m in the model, within
-    # roundoff), the receiver's
+    # roundoff)
     chans = _stations(synthetic, elevation=[100.1, 100.1], depth=[0.2, 0.2])
     df = taup.pierce_points(synthetic.catalog[:1], chans, CRUST, extra_depths=[-99.9])
     ends = df.groupby("arrival")["point_depth"].last()
-    assert len(ends) and (ends == 0.0 - (100.1 - 0.2)).all()
+    assert len(ends) and (ends == -99.9).all()
     with pytest.raises(ValueError, match="extra_depths: must be at most 64, got 65"):
         th.pierce_points(0.0, 3e6, phases="P", extra_depths=np.arange(65) * 1000.0)
     assert _taup.LIMITS["max_extra_depths"] == 64
@@ -889,8 +888,8 @@ def test_depths_near_a_discontinuity_are_on_it():
     (iasp91's at 210 km) are on it: the three functions find the same
     arrivals, with no warning (ObsPy fails on a source at 209.999999 km,
     and loses P and pP from one at 210.0000005 km, and P's pierce points
-    with an extra depth there), and the points there keep the depths asked
-    for."""
+    with an extra depth there), and the points there have the
+    discontinuity's depth."""
     names = ["P", "pP", "S"]
     for source, distance in ((209999.999, 50 * DEG), (210000.0005, 78.6 * DEG)):
         tt = th.travel_times(source, distance, phases=names)
@@ -905,11 +904,8 @@ def test_depths_near_a_discontinuity_are_on_it():
         for out in (r, p):
             first = np.flatnonzero(np.diff(out["arrival"], prepend=-1))
             assert out["phase"].take(first).to_pylist() == tt["phase"].to_pylist()
-            assert (out["point_depth"][first] == source).all()
-        # (the extra depths are the discontinuity's, kept at the source's
-        # depth, and the 35 km discontinuity's, kept at the depth asked for)
-        assert 210000.0005 not in p["point_depth"] or source == 210000.0005
-        assert 35000.0001 in p["point_depth"] and 35000.0 not in p["point_depth"]
+            assert (out["point_depth"][first] == 210000.0).all()
+        assert 35000.0 in p["point_depth"] and 35000.0001 not in p["point_depth"]
     # a receiver within 1 mm of the discontinuity and of a source 1.2 mm
     # above it is on the discontinuity, not at the source's depth
     at = {
@@ -918,16 +914,11 @@ def test_depths_near_a_discontinuity_are_on_it():
     }
     assert at[34999.9995]["incidence_angle"] == at[35000.0]["incidence_angle"]
     p = th.pierce_points(34999.9988, 50 * DEG, receiver_depth=34999.9995, phases="P")
-    assert p["point_depth"][0] == 34999.9988 and p["point_depth"][-1] == 34999.9995
-    # an extra depth left out (within 1 mm of the source's) does not take
-    # the place of one kept 0.3 mm from it
-    p = th.pierce_points(
-        10000.0, 50 * DEG, phases="P", extra_depths=[10000.0008, 10000.0011]
-    )
-    assert 10000.0011 in p["point_depth"] and 10000.0008 not in p["point_depth"]
+    assert p["point_depth"][0] == pytest.approx(34999.9988, abs=1e-6)
+    assert p["point_depth"][-1] == 35000.0
     p = th.pierce_points(10000.0, 50 * DEG, phases="P", extra_depths=210000.0005)
     q = th.pierce_points(10000.0, 50 * DEG, phases="P")
-    assert np.count_nonzero(p["point_depth"] == 210000.0005) == 2
+    assert np.count_nonzero(p["point_depth"] == 210000.0) == 2
     assert len(p["point_depth"]) == len(q["point_depth"])
 
 

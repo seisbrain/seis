@@ -1452,6 +1452,27 @@ class TestKits:
         assert a.comments == [] and a.comments is not b.comments
         assert a == sc.Pick.model_construct(resource_id=a.resource_id)
 
+    def test_plain_objects_are_values(self):
+        """The objects in the cells of the tables: equal, printed, copied and
+        pickled by what they hold, and none shares a part with another."""
+        k = _objects.kit("plain")
+
+        def comment(ns: int):
+            made = k.new("CreationInfo", creation_time=k.exact(ns))
+            return k.new("Comment", text="", creation_info=made)
+
+        assert comment(1) == comment(1) != comment(2) != "a comment"
+        assert repr(comment(1)) == (
+            "Comment(text='', creation_info=CreationInfo("
+            "creation_time=ExactTime(1970-01-01T00:00:00.000000001)))"
+        )
+        for copied in (copy.deepcopy, lambda x: pickle.loads(pickle.dumps(x))):
+            assert copied(comment(1)) == comment(1)
+            assert copied(k.rid("a")) == k.rid("a")
+        a, b = k.new("Pick"), k.new("Pick")
+        assert a == b and a.comments is not b.comments
+        assert a.time_errors == k.error() and a.time_errors is not b.time_errors
+
     def test_obspy_kit(self):
         k = _objects.kit("obspy")
         pick = k.new("Pick", resource_id=k.rid("smi:local/p"))

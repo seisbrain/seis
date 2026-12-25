@@ -782,7 +782,7 @@ def _new(table: str, rows: list[dict], **scalars) -> pd.DataFrame:
 
 def _period(frequency: float) -> float | None:
     """The period (s) of a band edge, None for 0 or infinity."""
-    return 1.0 / frequency if 0 < frequency < np.inf else None
+    return 1.0 / float(frequency) if 0 < frequency < np.inf else None
 
 
 def _posterior(samples: dict, probability, points: pd.DataFrame, shifts) -> dict:

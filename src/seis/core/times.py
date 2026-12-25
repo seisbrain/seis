@@ -72,8 +72,8 @@ class ExactTime:
     A time of any year, as ObsPy's ``UTCDateTime`` holds it: integer
     nanoseconds since 1970 (``ns``) and the decimals of a second its text
     has (``precision``: 6, or the ``UTCDateTime.DEFAULT_PRECISION`` a user of
-    ObsPy has set). seis's own, for times between a file and the tables or
-    pydantic objects.
+    ObsPy has set). seis's own, for the times of the objects in event tables and
+    those between a file and the tables.
     """
 
     __slots__ = ("ns", "precision")
@@ -81,6 +81,13 @@ class ExactTime:
     def __init__(self, ns: int):
         self.ns = ns
         self.precision = getattr(_utcdatetime(), "DEFAULT_PRECISION", 6)
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, ExactTime) and other.ns == self.ns
+
+    def __repr__(self) -> str:
+        seconds, ns = divmod(self.ns, 10**9)
+        return f"ExactTime({np.datetime64(seconds, 's')}.{ns:09d})"
 
 
 def _utcdatetime() -> type | None:

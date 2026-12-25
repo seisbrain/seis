@@ -546,12 +546,12 @@ def test_the_catalog_functions_need_no_obsplus():
         "out = hash.focal_mechanisms(cat, data.inventory, data.model, n_trials=2)\n"
         "ids = _catalog.waveform_ids([('XX', 'A', '', 'HHZ')])\n"
         "print(type(out).__module__, type(core.to_catalog(out)).__name__,\n"
-        "      len(core.to_tables(out).picks) > 0, ids[0].seed_string)\n"
+        "      len(core.to_tables(out).picks) > 0, ids[0].station_code)\n"
     )
     out = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True, check=True
     )
-    assert out.stdout.split() == ["seis.core._pydantic", "Catalog", "True", "XX.A..HHZ"]
+    assert out.stdout.split() == ["seis.core._pydantic", "Catalog", "True", "A"]
 
 
 def test_obsplus_catalogs_keep_their_classes():

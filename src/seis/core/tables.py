@@ -1352,9 +1352,8 @@ def new_station_magnitudes(program: str, **columns) -> pd.DataFrame:
     """
     New station magnitudes made by ``program``, as rows of the ``"events"``
     results of `output_results()`: one row per event, its ``event_id`` and
-    a ``station_magnitudes`` cell (a tuple of pydantic
-    ``StationMagnitude``), which are appended to the event's station
-    magnitudes.
+    a ``station_magnitudes`` cell (a tuple of ``StationMagnitude``), which
+    are appended to the event's station magnitudes.
 
     The columns (arrays or scalars, one value per station magnitude) are
     those of a new magnitudes row (`new_rows()`: ``event_id``,
@@ -1373,7 +1372,7 @@ def new_station_magnitudes(program: str, **columns) -> pd.DataFrame:
     kind = columns.pop("station_magnitude_type", "")
     rows = new_rows("magnitudes", program, magnitude_type=kind, **columns)
     rows = rows.assign(**{c: _text(v, len(rows)) for c, v in extra.items()})
-    objs = _objects.build_station_magnitudes(rows, _objects.kit("pydantic"))
+    objs = _objects.build_station_magnitudes(rows, _objects.kit("plain"))
     by_event = _objects.group(objs, rows["event_id"].tolist())
     return pd.DataFrame(
         {
@@ -1393,12 +1392,12 @@ def _text(values, n: int) -> list:
 def magnitude_contributions(station_magnitude_id, weight=None, residual=None) -> tuple:
     """
     One magnitude's ``station_magnitude_contributions`` cell (a
-    magnitudes column of `new_rows()`): a tuple of pydantic
+    magnitudes column of `new_rows()`): a tuple of
     ``StationMagnitudeContribution``, one per id of
     ``station_magnitude_id``, with its ``weight`` and ``residual`` (arrays
     as long, NaN or None for none).
     """
-    k = _objects.kit("pydantic")
+    k = _objects.kit("plain")
     ids = [str(i) for i in station_magnitude_id]
 
     def values(v):

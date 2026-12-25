@@ -150,15 +150,15 @@ OUT_OF_RANGE = "__out_of_range__"
 
 def _models(values, column: str, parents: list) -> np.ndarray:
     """
-    An ``objects`` column: per row a tuple of pydantic objects of
-    the column's class, from lists, single objects or None, converted (or
-    copied) by `Converter`, so the tables never share them with the
-    input; ``parents`` are the ids of the objects holding them.
+    An ``objects`` column: per row a tuple of plain objects (`PlainKit`) of
+    the column's class, from lists, single objects or None, copied by
+    `Converter`, so the tables never share them with the input;
+    ``parents`` are the ids of the objects holding them.
     """
     if not any(values):
         return np.fromiter((() for _ in values), dtype=object, count=len(values))
     name = OBJECT_CLASSES[column]
-    to_pydantic = Converter(kit("pydantic")).value
+    copies = Converter(kit("plain")).value
 
     def row(v, parent):
         if not v:
@@ -168,7 +168,7 @@ def _models(values, column: str, parents: list) -> np.ndarray:
             if type(x).__name__ != name:
                 raise TypeError(f"{column} holds {type(x).__name__}, not {name}")
         # (as a list: siblings get their ids from child_ids)
-        return tuple(to_pydantic(list(items), parent))
+        return tuple(copies(list(items), parent))
 
     return np.fromiter(
         (row(v, p) for v, p in zip(values, parents, strict=True)),
@@ -828,13 +828,18 @@ def _model(cls, data: dict, fields_set: set):
 class Kit:
     """
     Makes the event objects of one kind (`kit()`): `new()` one of the class
-    named, `rid()` a resource id, `times()` and `time()` times; ``kind`` is
-    its name and `fields()` the attributes of a class.
+    named, `rid()` a resource id, `exact()`, `times()` and `time()` times;
+    ``kind`` is its name and `fields()` the attributes of a class.
     """
 
     kind: str
     new: Callable
     rid: Callable
+    exact: Callable
+
+    def time(self, value):
+        """A time of any kind as this kind's."""
+        return self.exact(_scalar_ns(value))
 
     def new_each(self, name: str, columns: dict[str, list]) -> list:
         """`new()` of each row of ``columns`` (lists of one length)."""
@@ -970,6 +975,19 @@ class _Plain:
     def __init__(self, **values):
         self.__dict__.update(values)
 
+    def __eq__(self, other) -> bool:
+        return type(other) is type(self) and other.__dict__ == self.__dict__
+
+    def __repr__(self) -> str:
+        """Its class and the attributes that hold a value."""
+        held = {k: v for k, v in self.__dict__.items() if bool(v) or v in (0, "")}
+        values = ", ".join(f"{k}={v!r}" for k, v in held.items())
+        return f"{type(self).__name__}({values})"
+
+    def __reduce__(self) -> tuple:
+        """(A pickle does not find its class by name.)"""
+        return _plain, (type(self).__name__, self.__dict__)
+
     def __bool__(self):
         """Whether it holds a value (0 and ``""`` are), as ObsPy's objects
         test it; ``extra`` does not count."""
@@ -980,29 +998,34 @@ class _Plain:
         )
 
 
+def _plain(name: str, values: dict) -> _Plain:
+    """The object of class ``name`` of `PlainKit` with the attributes ``values``."""
+    return kit("plain").classes[name](**values)
+
+
 class PlainKit(Kit):
     """
     Makes plain event objects: classes of ObsPy's names with the attributes
-    QuakeML has for them (those of ObsPy's), and nothing else. The QuakeML
-    reader and writer (`seis.io.quakeml`) hold them between a file and event
-    tables or pydantic objects, where those would lose a field or the exact
-    time (`seis.core.times.ExactTime`); users never get one. Their
-    ``extra`` is a dict.
+    QuakeML has for them (those of ObsPy's), and nothing else. The
+    ``objects`` columns of event tables hold them, and the QuakeML reader and
+    writer (`seis.io.quakeml`) between a file and the tables. Their times are
+    exact (`seis.core.times.ExactTime`), and their ``extra`` is a dict.
     """
 
     kind = "plain"
 
     def __init__(self):
         self._specs = {}
+        self._rid_cls = type("ResourceIdentifier", (_Plain,), {})
+        self.classes: dict[str, type] = {"ResourceIdentifier": self._rid_cls}
         for _, name, _, columns in _quakeml.SCHEMA:
+            cls = self.classes[name] = type(name, (_Plain,), {})
             self._specs[name] = (
-                type(name, (_Plain,), {}),
+                cls,
                 dict.fromkeys(a for a, *_ in columns),
                 tuple(a for a, conv, *_ in columns if conv == "list"),
                 tuple(a for a, *_ in columns if a.endswith("_errors")),
             )
-        self._rid_cls = type("ResourceIdentifier", (_Plain,), {})
-        self._no_error = self.error()
 
     def fields(self, name: str) -> tuple:
         """The attributes of class ``name``."""
@@ -1017,7 +1040,7 @@ class PlainKit(Kit):
                 data[field] = []
         for field in errors:  # (as ObsPy's objects: an empty error, not None)
             if data[field] is None:
-                data[field] = self._no_error
+                data[field] = self.error()
         return cls(**data)
 
     def error(self, **values):
@@ -1038,12 +1061,6 @@ class PlainKit(Kit):
         ns = values.view(np.int64).tolist()
         missing = np.isnat(values).tolist()
         return [None if m else ExactTime(n) for n, m in zip(ns, missing, strict=True)]
-
-    def time(self, value) -> ExactTime:
-        """A time of any kind as this kind's."""
-        ns = _scalar_ns(value)
-        assert ns is not None
-        return ExactTime(ns)
 
     def set_own(self, obj, name: str, value) -> None:
         """Give ``obj`` one of seis's own fields, in its ``extra`` under

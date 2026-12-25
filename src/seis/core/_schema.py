@@ -25,11 +25,10 @@ Kinds and missing values ("no value" is NaN):
 ``comments``
     object: a tuple of comment texts (empty tuple for none).
 ``objects``
-    object: a tuple of pydantic objects (empty tuple for none), for
-    nested structures that no program reads (moment tensors, station
-    magnitudes, ...), kept so that the tables lose nothing the pydantic
-    schema holds. The tables, and objects built from them, hold their own
-    copies.
+    object: a tuple of objects that hold QuakeML's attributes, with ObsPy's
+    names (`seis.core._objects.PlainKit`; an empty tuple for none), for
+    nested structures (moment tensors, station magnitudes, ...). The tables,
+    and objects built from them, hold their own copies.
 
 Units are QuakeML's: depths and elevations in metres, epicentral distances
 in degrees, horizontal slowness in s/degree, angles in degrees (takeoff
@@ -337,7 +336,7 @@ MAGNITUDE_SCHEMA = MappingProxyType(
     }
 )
 
-#: The pydantic class held by each ``objects`` column.
+#: The class held by each ``objects`` column.
 OBJECT_CLASSES = MappingProxyType(
     {
         "other_event_descriptions": "EventDescription",

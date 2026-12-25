@@ -746,13 +746,14 @@ def test_fits_of_a_csv(tmp_path):
     def found(fits):
         events = source.spectral_magnitudes(tables, fits).events
         return [
-            (m.waveform_id.seed_string, m.station_magnitude_type, m.mag)
+            (m.waveform_id, m.station_magnitude_type, m.mag)
             for cell in events["station_magnitudes"]
             for m in cell
         ]
 
     assert len(found(fits)) == 2 * 2 * 8 and found(read) == found(fits)
-    assert found(read)[0][0] == "XX.S000..HH"
+    first = found(read)[0][0]
+    assert (first.station_code, first.location_code) == ("S000", "")
     with pytest.raises(ValueError, match=r"^fits\.event_id: must be text, got 0\.0 "):
         found(read.astype({"event_id": float}))
     # A location 00 must be read as text, as it goes into the catalog.
@@ -760,7 +761,7 @@ def test_fits_of_a_csv(tmp_path):
     with pytest.raises(ValueError, match=r"^fits\.location: must be text, got 0 "):
         found(pd.read_csv(tmp_path / "fits.csv"))
     read = pd.read_csv(tmp_path / "fits.csv", dtype={"location": str})
-    assert found(read)[0][0] == "XX.S000.00.HH"
+    assert found(read)[0][0].location_code == "00"
 
 
 def test_ids_that_are_partly_numbers():

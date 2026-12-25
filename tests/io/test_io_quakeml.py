@@ -180,8 +180,8 @@ class TestTablesAndPydantic:
         tables = to_tables(cat)
         assert_writes_as_obspy(tables)
         assert_writes_as_obspy(to_catalog(tables))
-        # ObsPy reads back all of it but what QuakeML has no place for: a
-        # seed_string, fractions in the errors of whole numbers.
+        # ObsPy reads back all of it but what QuakeML has no place for: fractions
+        # in the errors of whole numbers.
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             back = obspy.read_events(io.BytesIO(quakeml.quakeml_bytes(tables)))
@@ -192,7 +192,6 @@ class TestTablesAndPydantic:
             "QuantityError.lower_uncertainty",
             "QuantityError.uncertainty",
             "QuantityError.upper_uncertainty",
-            "WaveformStreamID.seed_string",
         }
 
     def test_ids_and_times_as_obspy(self):

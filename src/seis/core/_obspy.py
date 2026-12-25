@@ -268,11 +268,6 @@ class ObsPyKit(_objects.Kit):
     def times(self, values: np.ndarray) -> list:
         return to_utcdatetimes(values)
 
-    def time(self, value):
-        """A time of either kind as this kind's (a new object; a UTCDateTime
-        copies its nanoseconds)."""
-        return UTCDateTime(value)
-
     def finish_event(self, event):
         scope_references(event)
         return event

@@ -109,8 +109,6 @@ impl<'a> Trace<'a> {
 pub struct Notes {
     /// A band-pass at or above Nyquist became a high-pass (ObsPy warns).
     pub became_highpass: bool,
-    /// Resampling left one sample of a trace that would have had none.
-    pub one_sample: bool,
     /// Overlapping traces that disagree were dropped: each id, and for how long
     /// (ns) it is missing.
     pub mismatching_records: Vec<(String, i64)>,
@@ -127,7 +125,6 @@ impl Notes {
     /// Adds what was noticed of other instruments.
     pub(crate) fn add(&mut self, other: Notes) {
         self.became_highpass |= other.became_highpass;
-        self.one_sample |= other.one_sample;
         self.mismatching_records.extend(other.mismatching_records);
         self.short_fragments |= other.short_fragments;
         self.both_horizontals.extend(other.both_horizontals);
@@ -318,7 +315,7 @@ pub fn preprocess(
     notes: &mut Notes,
 ) -> Result<()> {
     let target = spec.sampling_rate;
-    let results: Vec<Result<(bool, bool)>> = traces
+    let results: Vec<Result<bool>> = traces
         .par_iter_mut()
         .enumerate()
         .map(|(i, t)| {
@@ -329,22 +326,18 @@ pub fn preprocess(
                 Cow::Owned(x) => x.truncate(n),
             }
             let highpass = bandpass(t, spec).map_err(of_trace)?;
-            let mut one = false;
             if let Some(r) =
                 resample::resample(&t.data, t.sampling_rate, target, zerophase_resample)
                     .map_err(of_trace)?
             {
-                one = r.one_sample;
                 t.data = Cow::Owned(r.data);
                 t.sampling_rate = r.sampling_rate;
             }
-            Ok((highpass, one))
+            Ok(highpass)
         })
         .collect();
-    for r in results {
-        let (highpass, one) = r?;
-        notes.became_highpass |= highpass;
-        notes.one_sample |= one;
+    for highpass in results {
+        notes.became_highpass |= highpass?;
     }
     if let Some(t) = traces.iter().find(|t| t.sampling_rate != target) {
         // Resampling always gives the target rate; kept as SeisBench's check.

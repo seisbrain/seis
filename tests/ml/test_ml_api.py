@@ -895,9 +895,6 @@ def test_warnings_name_what_seisbench_warns_about(synthetic):
     clash = stream(("A", "HHZ", 0, 4000, 100.0), ("A", "HHZ", 10, 4000, 100.0))
     notes = warned(model_characteristic, clash, "phasenet", weights="synthetic")
     assert "disagreed" in notes[MissingWaveformWarning]
-    one = stream(("A", "HHZ", 0, 4000, 100.0), ("B", "HHZ", 0, 2, 250.0))
-    notes = warned(model_characteristic, one, "phasenet", weights="synthetic")
-    assert "single sample" in notes[AdjustedWarning]
 
 
 def test_nan_samples_are_named(synthetic):

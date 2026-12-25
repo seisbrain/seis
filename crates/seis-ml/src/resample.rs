@@ -20,8 +20,6 @@ pub struct Resampled {
     pub data: Vec<f64>,
     /// The new sampling rate (Hz).
     pub sampling_rate: f64,
-    /// ObsPy warned that the trace would have had no sample and kept one.
-    pub one_sample: bool,
 }
 
 /// `sampling_rate / target` as a ratio of whole numbers (samples in, samples
@@ -102,24 +100,21 @@ pub fn resample(
         return Ok(Some(Resampled {
             data,
             sampling_rate: sampling_rate / factor as f64,
-            one_sample: false,
         }));
     }
     let data = &data[..whole(data.len(), sampling_rate, target)];
-    let one_sample = check(data.len(), sampling_rate, target)?;
+    check(data.len(), sampling_rate, target)?;
     let num = samples(data.len(), sampling_rate, target);
     Ok(Some(Resampled {
         data: fourier(data, sampling_rate, target, num),
         sampling_rate: target,
-        one_sample,
     }))
 }
 
-/// Whether [`resample`] leaves one sample of `npts` that would have been
-/// none, or fails.
-pub(crate) fn check(npts: usize, sampling_rate: f64, target: f64) -> Result<bool> {
+/// Checks that [`resample`] can take `npts` samples to `target`.
+pub(crate) fn check(npts: usize, sampling_rate: f64, target: f64) -> Result<()> {
     if sampling_rate == target || py_mod(sampling_rate, target) == 0.0 {
-        return Ok(false);
+        return Ok(());
     }
     // ObsPy's frequency step; not finite for rates near f64's limits.
     let df = 1.0 / (npts as f64 * (1.0 / sampling_rate));
@@ -136,7 +131,7 @@ pub(crate) fn check(npts: usize, sampling_rate: f64, target: f64) -> Result<bool
             crate::MAX_SAMPLES
         )));
     }
-    Ok((npts as f64 / (sampling_rate / target)) < 1.0)
+    Ok(())
 }
 
 /// numpy's ``interp(x, xp, fp)`` for increasing `xp` (no NaN), with the
@@ -344,7 +339,6 @@ mod tests {
         let r = resample(&x, 40.0, 100.0, true).unwrap().unwrap();
         assert_eq!((r.sampling_rate, r.data.len()), (100.0, 1000));
         let r = resample(&x[..1], 250.0, 3.0, true).unwrap().unwrap();
-        assert!(r.one_sample);
         assert_eq!(r.data.len(), 1);
         assert_eq!(fourier(&[], 1.0, 2.0, 0), Vec::<f64>::new());
         // At most 1000 times as many, however few they are.

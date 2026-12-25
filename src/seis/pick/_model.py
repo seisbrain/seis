@@ -177,20 +177,12 @@ def _warn_input(out: dict) -> None:
             skipped.append(_warn.warning_message(what, items, noun=noun))
     if skipped:
         _warn.warn(MissingWaveformWarning, "; ".join(skipped))
-    adjusted = [
-        text
-        for flag, text in (
-            (
-                "became_highpass",
-                "the model's band-pass reaches the Nyquist frequency of some "
-                "traces: a high-pass was applied instead",
-            ),
-            ("one_sample", "resampling left a trace with a single sample"),
+    if out["became_highpass"]:
+        _warn.warn(
+            AdjustedWarning,
+            "the model's band-pass reaches the Nyquist frequency of some traces: a "
+            "high-pass was applied instead",
         )
-        if out[flag]
-    ]
-    if adjusted:
-        _warn.warn(AdjustedWarning, "; ".join(adjusted))
     _warn.warn_events(
         RiskySettingWarning,
         "have both 1 and N (or 2 and E) components, taken as one instrument "

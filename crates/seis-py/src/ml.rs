@@ -331,7 +331,7 @@ fn model(
 /// component, as pyarrow strings; ``label``, ``start`` in ns, ``sampling_rate``; ``data``, a
 /// list of float32 arrays) and what SeisBench would have warned about
 /// (``short_fragments``, ``mismatching_records``, ``became_highpass``,
-/// ``one_sample``, ``both_horizontals``, ``nan_samples``).
+/// ``both_horizontals``, ``nan_samples``).
 #[pyfunction]
 #[pyo3(signature = (
     network, traces, sampling_rate, start, trace_network, trace_station, trace_location,
@@ -629,7 +629,6 @@ fn put_notes(c: &Columns<'_>, notes: Notes) -> PyResult<()> {
     let nan: Vec<_> = notes.nan_samples.into_iter().map(seconds).collect();
     c.put_value("nan_samples", nan)?;
     c.put_value("became_highpass", notes.became_highpass)?;
-    c.put_value("one_sample", notes.one_sample)?;
     c.put_value("both_horizontals", notes.both_horizontals)?;
     Ok(())
 }

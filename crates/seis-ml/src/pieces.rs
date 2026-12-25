@@ -313,7 +313,7 @@ impl Long {
         let mut resampled = Vec::with_capacity(records.len());
         for (k, (Record { span, .. }, _)) in records.iter().enumerate() {
             let rate = span.sampling_rate;
-            notes.one_sample |= resample::check(span.npts, rate, target)?;
+            resample::check(span.npts, rate, target)?;
             let span = Span {
                 npts: resample::samples(span.npts, rate, target),
                 sampling_rate: target,
@@ -1233,8 +1233,6 @@ mod tests {
         let slow = (at(1, 200 * NS, 40.0, 12), &x[..12]);
         let got = run(&ids(), &[z, slow], &band, &params(false, 10), &RULES, 3000).unwrap();
         assert!(got.1.became_highpass);
-        let one = check((at(1, 0, 125.0, 1), &x[..1]), &plain).unwrap();
-        assert!(one.1.one_sample);
         // Too long once it is resampled.
         let long = [(at(0, 0, 0.01, 250_000), x.as_slice())];
         let e = error(same(&long, (&plain, &params(true, 10), &RULES), 3000));

@@ -88,11 +88,11 @@ def _check_pair(one, lanes, lags: bool) -> None:
 
 
 def _measure(
-    method, reference, current, window, zero_lag, settings, **options
+    method, reference, current, lag_min, lag_max, zero_lag, settings, **options
 ) -> pd.DataFrame:
     """The table of ``method``, a function of the binding."""
     params = options | check_settings(settings, _OF_METHOD[method])
-    low, high = in_order("lag", *window)
+    low, high = in_order("lag", lag_min, lag_max)
     params["lag_window"] = not_negative("lag_min", low), high
     _dvv.check_params(method, **params)
     one = _lanes.lanes(reference, lags=True)
@@ -273,12 +273,7 @@ def stretching(
 
     More in the [guide](../user-guide/dvv.qmd).
     """
-    window = lag_min, lag_max
-    band = {"frequency_min": frequency_min, "frequency_max": frequency_max}
-    options = {"side": side, "max_dvv": max_dvv} | band
-    return _measure(
-        "stretching", reference, current, window, zero_lag, settings, **options
-    )
+    return _measure("stretching", **locals())
 
 
 @cite("snieder2002", "poupinet1984", "clarke2011", "lecocq2014")
@@ -352,11 +347,7 @@ def mwcs(
 
     More in the [guide](../user-guide/dvv.qmd).
     """
-    window = lag_min, lag_max
-    band = {"frequency_min": frequency_min, "frequency_max": frequency_max}
-    options = {"side": side, "max_dvv": max_dvv} | band
-    options["window_length"] = window_length
-    return _measure("mwcs", reference, current, window, zero_lag, settings, **options)
+    return _measure("mwcs", **locals())
 
 
 @cite("snieder2002", "mikesell2015", "cespedes1995")
@@ -423,9 +414,7 @@ def wcc(
 
     More in the [guide](../user-guide/dvv.qmd).
     """
-    window = lag_min, lag_max
-    options = dict(side=side, max_dvv=max_dvv, window_length=window_length)
-    return _measure("wcc", reference, current, window, zero_lag, settings, **options)
+    return _measure("wcc", **locals())
 
 
 @cite("snieder2002", "hale2013", "mikesell2015")
@@ -489,6 +478,4 @@ def dtw(
 
     More in the [guide](../user-guide/dvv.qmd).
     """
-    window = lag_min, lag_max
-    options = dict(side=side, max_dvv=max_dvv)
-    return _measure("dtw", reference, current, window, zero_lag, settings, **options)
+    return _measure("dtw", **locals())

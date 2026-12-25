@@ -72,26 +72,7 @@ def associate(
     catalog : seis.core.EventTables
         The events, as `seis.associate.real.associate()` gives them.
     """
-    return Association(
-        run(
-            picks,
-            stations,
-            velocity_model,
-            velocity_p,
-            velocity_s,
-            settings=settings,
-            search_radius=search_radius,
-            horizontal_spacing=horizontal_spacing,
-            depth_max=depth_max,
-            depth_spacing=depth_spacing,
-            max_station_distance=max_station_distance,
-            min_picks=min_picks,
-            min_p_picks=min_p_picks,
-            min_s_picks=min_s_picks,
-            max_rms=max_rms,
-            legacy_real=True,
-        )
-    )
+    return Association(run(**locals(), legacy_real=True))
 
 
 __all__ = ["associate"]

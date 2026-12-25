@@ -323,25 +323,7 @@ def associate(
 
     More in the [REAL guide](../user-guide/real.qmd).
     """
-    return Association(
-        run(
-            picks,
-            stations,
-            velocity_model,
-            velocity_p,
-            velocity_s,
-            settings=settings,
-            search_radius=search_radius,
-            horizontal_spacing=horizontal_spacing,
-            depth_max=depth_max,
-            depth_spacing=depth_spacing,
-            max_station_distance=max_station_distance,
-            min_picks=min_picks,
-            min_p_picks=min_p_picks,
-            min_s_picks=min_s_picks,
-            max_rms=max_rms,
-        )
-    )
+    return Association(run(**locals()))
 
 
 def run(

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import os
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -19,6 +18,7 @@ from seis.core import tables as T
 from seis.core._checks import in_order, not_negative, positive
 from seis.core._params import Defaults, check_settings, compiled_names, takes_settings
 from seis.core._uncertainty import ONE_SIGMA
+from seis.core.earth import ModelLike, model_for
 from seis.core.select import _located_origins
 from seis.core.stations import StationLookup, StationsLike, warn_sea_level
 from seis.core.traveltime import _first_arrival
@@ -105,7 +105,7 @@ _STF_TYPES = {"triangle": "triangle", "boxcar": "box car"}
 def moment_tensors(
     catalog,
     stations: StationsLike,
-    velocity_model: pd.DataFrame | str | os.PathLike | None,
+    velocity_model: ModelLike | None,
     waveforms,
     *,
     frequency_min: float,
@@ -136,9 +136,9 @@ def moment_tensors(
     stations : path, Inventory or pandas.DataFrame
         A station file, an inventory (seis's or ObsPy's), or a table with ``network``,
         ``station``, ``latitude``, ``longitude`` and ``elevation`` (m).
-    velocity_model : pandas.DataFrame, str, PathLike or None
-        A 1D model with density and Q (`seis.core.velocity.layered_model()`), or
-        the path of a file of one. None with a ``store``.
+    velocity_model : LayeredModel, pandas.DataFrame, str, PathLike or None
+        The layers, with ``vs``, ``density``, ``qp`` and ``qs``: a model, a table or the
+        path of a file. None with a ``store``.
     waveforms : Spool, Patch, Stream or mapping
         The records of all events, or a mapping of event ids to those of each:
         velocity or displacement, without the instrument response, at one
@@ -237,7 +237,7 @@ def moment_tensors(
     import seis.source.isola as isola
     from seis import core, greens, source
 
-    model = pd.DataFrame({"depth": [0.0, 3000.0], "vp": [5000.0, 6200.0],
+    model = pd.DataFrame({"depth_min": [0.0, 3000.0], "vp": [5000.0, 6200.0],
                           "vs": [2900.0, 3600.0], "density": [2500.0, 2800.0],
                           "qp": [300.0, 600.0], "qs": [150.0, 300.0]})
     stations = pd.DataFrame({"network": "XX", "station": ["A", "B", "C"],
@@ -336,7 +336,9 @@ def _moment_tensors(
     if covariance == "noise":
         noise_length = opts["noise_length"] or 4.0 * window_length
     station_settings = C.check_station_settings(station_settings)
-    model = None if velocity_model is None else _pairs.model_table(velocity_model)
+    model = None
+    if velocity_model is not None:  # (as a store has it)
+        model = _pairs.model_table(model_for("ISOLA", velocity_model))
     lookup = StationLookup(stations)
     tables = T.given_tables(catalog)
     refs = _located_origins(tables)

@@ -8,12 +8,12 @@ for every time shift and two errors of the uncertainties
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping, Sequence
 
 import pandas as pd
 
 from seis.core._params import compiled_names, takes_settings
+from seis.core.earth import ModelLike
 from seis.core.stations import StationsLike
 from seis.source.isola.core import SETTINGS, _moment_tensors
 
@@ -23,7 +23,7 @@ from seis.source.isola.core import SETTINGS, _moment_tensors
 def moment_tensors(
     catalog,
     stations: StationsLike,
-    velocity_model: pd.DataFrame | str | os.PathLike | None,
+    velocity_model: ModelLike | None,
     waveforms,
     *,
     frequency_min: float,

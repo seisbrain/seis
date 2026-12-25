@@ -350,8 +350,8 @@ def read_crustal(path=None, *, text: str | None = None) -> pd.DataFrame:
     Returns
     -------
     pandas.DataFrame
-        A layered model of `seis.greens.hspec96.compute()`: ``depth`` (m),
-        ``vp``, ``vs`` (m/s), ``density`` (kg/m³), ``qp``, ``qs``.
+        A layered model of `seis.greens.hspec96.compute()`: ``depth_min``
+        (m), ``vp``, ``vs`` (m/s), ``density`` (kg/m³), ``qp``, ``qs``.
 
     Raises
     ------
@@ -368,7 +368,7 @@ def read_crustal(path=None, *, text: str | None = None) -> pd.DataFrame:
     v = np.array([_numbers(r, 6, "layer") for r in rows], dtype=np.float64)
     return pd.DataFrame(
         {
-            "depth": 1000.0 * v[:, 0],
+            "depth_min": 1000.0 * v[:, 0],
             "vp": 1000.0 * v[:, 1],
             "vs": 1000.0 * v[:, 2],
             "density": 1000.0 * v[:, 3],
@@ -401,7 +401,7 @@ def write_crustal(
         "depth of layer top(km)   Vp(km/s)    Vs(km/s)    Rho(g/cm**3)    Qp     Qs",
     ]
     lines += [
-        f"{r.depth / 1000:9.3f} {r.vp / 1000:20.3f} {r.vs / 1000:12.3f} "
+        f"{r.depth_min / 1000:9.3f} {r.vp / 1000:20.3f} {r.vs / 1000:12.3f} "
         f"{r.density / 1000:13.3f} {r.qp:14.1f} {r.qs:6.1f}"
         for r in _rows(velocity_model)
     ]

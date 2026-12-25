@@ -821,7 +821,7 @@ def _check_isola(data: _Data) -> str:
 
     model = pd.DataFrame(
         {
-            "depth": [0.0, 4000.0],
+            "depth_min": [0.0, 4000.0],
             "vp": [5000.0, 6200.0],
             "vs": [2900.0, 3600.0],
             "density": [2500.0, 2800.0],

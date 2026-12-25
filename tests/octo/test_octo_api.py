@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import warnings
 
 import numpy as np
@@ -31,7 +30,6 @@ from seis.warnings import (
     AdjustedWarning,
     MissingStationWarning,
     PickSkippedWarning,
-    SearchEdgeWarning,
 )
 
 V = (6000.0, 3500.0)

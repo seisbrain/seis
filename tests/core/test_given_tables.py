@@ -627,7 +627,7 @@ MODEL_READERS = {
     "NonLinLoc's grids": lambda model: travel_time_grids(
         channel_table(stations_file(["00"], dtype=str)),
         model,
-        distance_max=3000.0,
+        margin=3000.0,
         depth_max=3000.0,
         angles=False,
     ),

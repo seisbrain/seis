@@ -11,7 +11,7 @@ import pytest
 import seis
 from seis import GradientModel, GridModel, LayeredModel, SectionModel, examples
 from seis.core import earth
-from seis.locate import catalog_differential_times, growclust
+from seis.locate import catalog_differential_times, growclust, hypodd
 
 FRAME = "AZIMUTHAL_EQUIDIST WGS-84 40 -120 0"
 #: The numbers of three layers, points or depths of nodes.
@@ -25,6 +25,7 @@ MATERIAL = {
 #: Every program that takes the models by itself: how it is run with one. The others
 #: still take their models as they were, and only `earth.model_for()` is asked.
 RUNS = {
+    "HypoDD": lambda model: relocated(hypodd, model),
     "GrowClust": lambda model: relocated(growclust, model, fill_cc=1.0),
 }
 

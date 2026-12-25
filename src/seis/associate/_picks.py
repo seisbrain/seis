@@ -1,11 +1,12 @@
 """
 What the association programs share: their picks and stations read from a
-pick table and an inventory, and the event tables of their events.
+pick table and an inventory, the event tables of their events, and their result.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -146,6 +147,13 @@ def warn_no_event(prepared: Prepared, minima: dict) -> None:
                 f"{what}, {option} is {minima[option]}",
             )
             return
+
+
+class Association(NamedTuple):
+    """What the ``associate()`` of an association program finds."""
+
+    #: The events, each with an origin and its picks.
+    catalog: T.EventTables
 
 
 @dataclass(frozen=True)

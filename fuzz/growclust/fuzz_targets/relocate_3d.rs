@@ -1,17 +1,16 @@
-//! `relocate_3d` on random events, stations, differential times, grids or
-//! tables, projections and options: never panics, and returns one row per
-//! event.
+//! `relocate_3d` on random events, stations, differential times, grids,
+//! projections and options: never panics, and returns one row per event.
 
 #![no_main]
 
 mod common;
 
-use common::{Bytes, small_config, tables};
+use common::{Bytes, small_config};
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array3;
 use seis_growclust::{
-    Datum, DiffTimes, Events, GridKind, GridValues, GrowClust3DOptions, Projection, ShallowMode,
-    StationGrids, Stations, TravelTimeGrid, TravelTimeModel, relocate_3d,
+    DiffTimes, Events, GridKind, GridValues, GrowClust3DOptions, Projection, StationGrids,
+    Stations, TravelTimeGrid, relocate_3d,
 };
 
 fuzz_target!(|data: &[u8]| {
@@ -39,7 +38,6 @@ fuzz_target!(|data: &[u8]| {
     let depth = b.floats(nq, -1.0, 15.0);
     let slat = b.floats(ns, 35.9, 36.1);
     let slon = b.floats(ns, lon0 - 0.1, lon0 + 0.1).mapv(wrap);
-    let elev = b.floats(ns, 0.0, 2000.0);
     let ev1 = b.ints(nd, -1, nq as i64);
     let ev2 = b.ints(nd, -1, nq as i64);
     let station = b.ints(nd, -1, ns as i64);
@@ -49,18 +47,12 @@ fuzz_target!(|data: &[u8]| {
     let mut cfg = small_config();
     b.config(&mut cfg);
     if b.u8() < 230 {
-        cfg.datum = Datum::Zero;
+        cfg.datum_km = 0.0;
     }
     let opts = GrowClust3DOptions {
         maxlink: b.below(5),
         nbeststa: b.below(30),
         torgdifmax: b.f64(0.0, 20.0),
-        shallow: match b.below(4) {
-            0 => ShallowMode::Flat,
-            1 => ShallowMode::Reflect,
-            2 => ShallowMode::Linear,
-            _ => ShallowMode::Error,
-        },
     };
     // GrowClust3D's PROJ frames, or NonLinLoc's (the shared projection
     // reads both).
@@ -117,11 +109,6 @@ fuzz_target!(|data: &[u8]| {
             .map(|_| [None, Some(0), Some(1)][b.below(3)])
             .collect(),
     };
-    let model = if b.bool() {
-        TravelTimeModel::Tables(tables())
-    } else {
-        TravelTimeModel::Grids(&grids)
-    };
     let events = Events {
         time: time.view(),
         lat: lat.view(),
@@ -131,7 +118,6 @@ fuzz_target!(|data: &[u8]| {
     let stations = Stations {
         lat: slat.view(),
         lon: slon.view(),
-        elev: elev.view(),
     };
     let dts = DiffTimes {
         ev1: ev1.view(),
@@ -141,7 +127,7 @@ fuzz_target!(|data: &[u8]| {
         dt: dt.view(),
         rxcor: rxcor.view(),
     };
-    if let Ok(out) = relocate_3d(&events, &stations, &dts, model, &proj, &cfg, &opts) {
+    if let Ok(out) = relocate_3d(&events, &stations, &dts, &grids, &proj, &cfg, &opts) {
         assert_eq!(out.events.lat.len(), nq);
         assert_eq!(out.summary.n_events, nq);
         // Longitudes come back in the input's convention.

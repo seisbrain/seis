@@ -283,16 +283,16 @@ def dispersion(
     ```python
     import numpy as np
 
+    import seis
     from seis import surface, viz
-    from seis.core import velocity
 
-    model = velocity.layered_model(
-        [0.0, 5_000.0, 30_000.0],
-        [5_500.0, 6_300.0, 8_100.0],
-        [3_200.0, 3_600.0, 4_500.0],
+    crust = seis.LayeredModel(
+        depth_min=[0.0, 5_000.0, 30_000.0],
+        vp=[5_500.0, 6_300.0, 8_100.0],
+        vs=[3_200.0, 3_600.0, 4_500.0],
         density=[2_600.0, 2_800.0, 3_300.0],
     )
-    curves = surface.dispersion(model, np.geomspace(1.0, 30.0, 40))
+    curves = surface.dispersion(crust, np.geomspace(1.0, 30.0, 40))
     ax = viz.dispersion(curves)
     ```
 

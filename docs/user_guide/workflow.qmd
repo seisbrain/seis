@@ -6,9 +6,9 @@ This tutorial takes a set of picks through association, location, relocation and
 
 | Step | Program | Call |
 |---|---|---|
-| 1. Associate | [Octo](octo.qmd) | `associate(picks, stations, model)` |
-| 2. Locate | [Hypoinverse](hypoinverse.qmd) or [NonLinLoc](nonlinloc.qmd) | `locate(tables, stations, model)` |
-| 3. Relocate | [GrowClust](growclust.qmd) or [HypoDD](hypodd.qmd) | `relocate(located, stations, ...)` |
+| 1. Associate | [Octo](octo.qmd) | `associate(picks, stations, model).catalog` |
+| 2. Locate | [Hypoinverse](hypoinverse.qmd) or [NonLinLoc](nonlinloc.qmd) | `locate(tables, stations, model).catalog` |
+| 3. Relocate | [GrowClust](growclust.qmd) or [HypoDD](hypodd.qmd) | `relocate(located, stations, ...).catalog` |
 | 4. Mechanisms | [HASH](hash.qmd) | `focal_mechanisms(relocated, stations, model)` |
 
 : {.table-stack}
@@ -79,7 +79,7 @@ model = sio.read_velocity_model("model.csv")  # depth (m), vp, vs (m/s) columns
 
 Picks can come from an analyst or from waveforms. The [deep-learning pickers](model_pick.qmd) take raw waveforms; for the [classic pickers](pick.qmd), [process the waveforms](waveform.qmd) first, filtering causally (`zerophase=False`) so the picks are not early.
 
-Unknown phases, unknown stations and repeated readings are left out with a warning, rejected picks without one: [Check your picks](check_picks.qmd).
+Unknown phases, unknown stations and second picks of a channel and phase hint are left out with a warning, rejected picks without one: [Check your picks](check_picks.qmd).
 
 ## 1. Associate {#associate}
 
@@ -88,7 +88,7 @@ Picks without events: [Octo](octo.qmd) groups them into events, each with a firs
 ```{python}
 import seis.associate.octo as octo
 
-tables = octo.associate(picks, stations, model)  # ignores any event_id
+tables = octo.associate(picks, stations, model).catalog  # ignores any event_id
 assert len(tables.events) > 0, "no events: lower Octo's min_picks"
 len(tables.events)
 ```
@@ -104,7 +104,7 @@ Skip association and give the picks to the next step in place of `tables`. Hypoi
 ```{python}
 import seis.locate.hypoinverse as hypo
 
-located = hypo.locate(tables, stations, model)
+located = hypo.locate(tables, stations, model).catalog
 ```
 
 Tables in give tables out: `EventTables`, which every program takes. [NonLinLoc](nonlinloc.qmd) works the same way.
@@ -137,7 +137,7 @@ dt = locate.catalog_differential_times(located)
 # fill_cc=1.0: catalog times have no correlation; count them all alike
 relocated = grow.relocate(
     located, stations, model, differential_times=dt, fill_cc=1.0
-)
+).catalog
 check(relocated)
 ```
 
@@ -148,7 +148,7 @@ The table grows with the square of the event density; for thousands of events lo
 ```{python}
 import seis.source.hash as hash
 
-result = hash.focal_mechanisms(relocated, stations, model)
+result = hash.focal_mechanisms(relocated, stations, model).catalog
 mechanisms = result.focal_mechanisms.query("preferred")
 mechanisms[["strike_1", "dip_1", "rake_1", "strike_2", "dip_2", "rake_2"]].round().head(3)
 ```

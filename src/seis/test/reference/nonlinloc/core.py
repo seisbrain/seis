@@ -6,7 +6,6 @@ import math
 import os
 import re
 import warnings
-from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,6 +32,14 @@ from seis.test.reference._workdir import working_directory
 
 PROGRAM = "nonlinloc"
 KM_PER_DEG = 111.19492664455873
+
+#: Spacing (km) of the travel-time grids and of the search, and how far the
+#: search reaches beyond the stations and epicentres.
+_GRID_SPACING = 0.5
+_SEARCH_SPACING = 1.0
+_MARGIN = 30.0
+#: Uncertainty (s) of picks without one.
+_DEFAULT_UNCERTAINTY = 0.05
 
 _ONSET = {"impulsive": "i", "emergent": "e"}
 _POLARITY = {"positive": "U", "negative": "D"}
@@ -90,7 +97,7 @@ def _usable(picks: pd.DataFrame) -> pd.DataFrame:
     return picks[~bad]
 
 
-def _size_grid(lookup, picks, catalog, margin_km, max_depth_km) -> Grid:
+def _size_grid(lookup, picks, catalog, max_depth_km) -> Grid:
     lats, lons, elevs = [], [], []
     for row in picks.itertuples(index=False):
         coords = lookup.get(
@@ -113,8 +120,8 @@ def _size_grid(lookup, picks, catalog, margin_km, max_depth_km) -> Grid:
             if origin.depth is not None:
                 depths.append(origin.depth / 1000.0)
     xs, ys = zip(*pts, strict=True)
-    grid.x_min, grid.x_max = min(xs) - margin_km, max(xs) + margin_km
-    grid.y_min, grid.y_max = min(ys) - margin_km, max(ys) + margin_km
+    grid.x_min, grid.x_max = min(xs) - _MARGIN, max(xs) + _MARGIN
+    grid.y_min, grid.y_max = min(ys) - _MARGIN, max(ys) + _MARGIN
     grid.z_min = math.floor(-max(elevs) / 1000.0) - 1.0
     if max_depth_km is None:
         max_depth_km = max([40.0, *(1.5 * d + 10.0 for d in depths)])
@@ -127,17 +134,9 @@ def control_file(
     model: ModelLike,
     stations: dict[str, tuple[float, float, float, float]],
     phase: str,
-    *,
-    grid_spacing: float,
-    search_spacing: float,
-    method: str,
-    min_picks: int,
-    sigma_time: float,
-    gau2: tuple[float, float, float],
-    octtree: tuple[int, int, int, float, int, int],
-    statements: Sequence[str],
 ) -> str:
     """Return a NonLinLoc control file computing ``phase`` travel times."""
+    grid_spacing, search_spacing = _GRID_SPACING, _SEARCH_SPACING
     # The 2D travel-time grids must reach from each station to the far
     # corners of the search grid.
     corners = [
@@ -173,19 +172,18 @@ def control_file(
         "LOCCOM seis NonLinLoc run",
         "LOCFILES ./seis.obs NLLOC_OBS ./time/layer ./loc/seis",
         "LOCHYPOUT SAVE_NLLOC_ALL NLL_FORMAT_VER_2 FILENAME_PUBLIC_ID",
-        "LOCSEARCH OCT {} {} {} {} {} {} 0 1".format(*octtree),
+        "LOCSEARCH OCT 10 10 5 0.01 20000 1000 0 1",
         f"LOCGRID {nx_loc} {ny_loc} {nz_loc} {grid.x_min:.4f} {grid.y_min:.4f} "
         f"{grid.z_min:.4f} {search_spacing} {search_spacing} {search_spacing} "
         "PROB_DENSITY SAVE",
-        f"LOCMETH {method} 9999.0 {min_picks} -1 -1 -1 6 -1.0 1",
-        f"LOCGAU {sigma_time} 0.0",
-        f"LOCGAU2 {gau2[0]} {gau2[1]} {gau2[2]}",
+        "LOCMETH EDT_OT_WT 9999.0 4 -1 -1 -1 6 -1.0 1",
+        "LOCGAU 0.2 0.0",
+        "LOCGAU2 0.02 0.05 2.0",
         "LOCPHASEID P P p Pn Pg",
         "LOCPHASEID S S s Sn Sg",
         "LOCQUAL2ERR 0.1 0.5 1.0 2.0 99999.9",
         "LOCANGLES ANGLES_YES 5",
         "LOCPHSTAT 9999.0 -1 9999.0 1.0 1.0 9999.9 -9999.9 9999.9",
-        *statements,
     ]
     return "\n".join(lines) + "\n"
 
@@ -280,19 +278,8 @@ def locate(
     stations: StationsLike,
     velocity_model: ModelLike,
     *,
-    grid_spacing: float = 500.0,
-    search_spacing: float = 1000.0,
-    margin: float = 30000.0,
     max_depth: float | None = None,
-    method: str = "EDT_OT_WT",
-    min_picks: int = 4,
-    sigma_time: float = 0.2,
-    gau2: tuple[float, float, float] = (0.02, 0.05, 2.0),
-    octtree: tuple[int, int, int, float, int, int] = (10, 10, 5, 10.0, 20000, 1000),
-    default_uncertainty: float = 0.05,
-    statements: Sequence[str] = (),
     workdir: str | os.PathLike | None = None,
-    timeout: float | None = None,
 ) -> Catalog:
     """
     Locate the events of a catalog with NonLinLoc.
@@ -301,7 +288,7 @@ def locate(
     for every picked station with the eikonal finite-difference solver
     (Grid2Time, 2D mode), and each event is located with the oct-tree
     search of NLLoc. Grids are centred on the picked stations and extend
-    ``margin`` beyond the stations and catalog epicenters. Lengths are m,
+    30 km beyond the stations and catalog epicenters. Lengths are m,
     written to the control file in NonLinLoc's km.
 
     Parameters
@@ -314,38 +301,12 @@ def locate(
     velocity_model
         A `seis.LayeredModel()`, a table of layers, or the path of a file; its
         top layer is extended up to the highest station.
-    grid_spacing
-        Node spacing (m) of the velocity and travel-time grids.
-    search_spacing
-        Node spacing (m) of the search grid (LOCGRID).
-    margin
-        Horizontal margin (m) of the search grid around stations and
-        epicenters.
     max_depth
         Bottom of the grids (m), at the next node of the search grid; by
         default 40000 m or 1.5 times the deepest catalog depth plus 10000 m.
-    method
-        LOCMETH method (EDT_OT_WT, EDT, GAU_ANALYTIC, ...).
-    min_picks
-        Minimum number of picks to locate an event.
-    sigma_time
-        LOCGAU travel-time error (s).
-    gau2
-        LOCGAU2 parameters: fraction of travel time, minimum and maximum
-        travel-time error (s).
-    octtree
-        LOCSEARCH OCT parameters: initial cells in x, y, z, minimum node
-        size (m), maximum nodes, scatter samples.
-    default_uncertainty
-        Pick uncertainty (s) used for picks without one.
-    statements
-        Extra control-file statements, appended last (later statements
-        override earlier ones for non-repeatable keywords).
     workdir
         Directory in which to keep the run files; a temporary one is used
         and deleted when None.
-    timeout
-        Seconds after which each program run is aborted.
 
     Returns
     -------
@@ -358,21 +319,17 @@ def locate(
     picks = first_picks(_usable(pick_table(catalog)))
     if picks.empty:
         return catalog
-    # the control file's km, from the keywords' m
-    grid_spacing, search_spacing = grid_spacing / 1000.0, search_spacing / 1000.0
-    octtree = (*octtree[:3], octtree[3] / 1000.0, *octtree[4:])
     grid = _size_grid(
         lookup,
         picks,
         catalog,
-        margin / 1000.0,
         None if max_depth is None else max_depth / 1000.0,
     )
     with working_directory(workdir) as wd:
         for sub in ("model", "time", "loc"):
             os.makedirs(os.path.join(wd, sub), exist_ok=True)
         station_coords, pick_ids = write_observations(
-            os.path.join(wd, "seis.obs"), catalog, picks, lookup, default_uncertainty
+            os.path.join(wd, "seis.obs"), catalog, picks, lookup, _DEFAULT_UNCERTAINTY
         )
         for phase in ("P", "S"):
             with open(os.path.join(wd, f"nll_{phase}.in"), "w") as fh:
@@ -382,20 +339,12 @@ def locate(
                         velocity_model,
                         station_coords,
                         phase,
-                        grid_spacing=grid_spacing,
-                        search_spacing=search_spacing,
-                        method=method,
-                        min_picks=min_picks,
-                        sigma_time=sigma_time,
-                        gau2=gau2,
-                        octtree=octtree,
-                        statements=statements,
                     )
                 )
-        run_program("Vel2Grid", ["nll_P.in"], cwd=wd, timeout=timeout)
-        run_program("Grid2Time", ["nll_P.in"], cwd=wd, timeout=timeout)
-        run_program("Grid2Time", ["nll_S.in"], cwd=wd, timeout=timeout)
-        proc = run_program("NLLoc", ["nll_P.in"], cwd=wd, timeout=timeout)
+        run_program("Vel2Grid", ["nll_P.in"], cwd=wd)
+        run_program("Grid2Time", ["nll_P.in"], cwd=wd)
+        run_program("Grid2Time", ["nll_S.in"], cwd=wd)
+        proc = run_program("NLLoc", ["nll_P.in"], cwd=wd)
         results = read_hypocenters(os.path.join(wd, "loc"))
         if not results:
             raise ProgramError("NLLoc", proc.returncode, proc.stdout, proc.stderr)

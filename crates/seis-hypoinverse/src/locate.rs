@@ -55,15 +55,15 @@ pub fn locate(
 }
 
 /// The checks of [`locate`] that need no data: the configuration, the
-/// models, and the trial depths against the top of the P model.
+/// models, and the trial depth against the top of the P model.
 pub fn check(config: &Config, model: &CrustModel) -> Result<(), HypoError> {
     config.validate()?;
     model.validate()?;
     let top = model.p.min_depth();
-    if let Some(i) = config.trial_depths.iter().position(|&z| z < top) {
+    if config.trial_depth < top {
         let rule = format!("must not be above the model top ({} m)", in_m(top));
-        let e = CheckError::new("trial_depths", rule).at(i);
-        return Err(e.got(in_m(config.trial_depths[i])).into());
+        let e = CheckError::new("trial_depth", rule);
+        return Err(e.got(in_m(config.trial_depth)).into());
     }
     Ok(())
 }
@@ -122,10 +122,9 @@ struct Event<'e, 'a> {
     slot: Vec<usize>,
     /// Reference time (earliest pick) subtracted from all times.
     tref: f64,
-    /// Depth datum (m above sea level) at which the model is cut, and the
-    /// number of sites it averages; `None` for a model that is hung at the
-    /// datum of the solution.
-    cut: Option<(f64, i64)>,
+    /// Depth datum (m above sea level) at which the model is cut; `None` for a
+    /// model that is hung at the datum of the solution.
+    cut: Option<f64>,
 }
 
 /// The picks of event `e` kept by the time window (`hyphs.for`): global
@@ -222,18 +221,17 @@ fn locate_one(
     e: usize,
 ) -> (Location, Vec<PickRow>) {
     let range = picks.range(e);
-    let failed = |status, invalid_pick: i64| {
-        let mut loc = Location::failed(status, f64::NAN, 0);
-        loc.invalid_pick = invalid_pick;
+    let invalid = || {
+        let loc = Location::failed(Status::InvalidData, f64::NAN, 0);
         (loc, vec![PickRow::NAN; range.len()])
     };
-    if let Some(i) = picks.first_invalid(range.clone(), net.st.len()) {
-        return failed(Status::InvalidData, i as i64);
+    if picks.first_invalid(range.clone(), net.st.len()).is_some() {
+        return invalid();
     }
     let trial = match trials.map(|t| t.get(e, &model.p)) {
         None => Trial::NONE,
         Some(Some(t)) => t,
-        Some(None) => return failed(Status::InvalidData, -1),
+        Some(None) => return invalid(),
     };
     let kept = window(picks, &trial, e);
     let mut ev = Event::new(cfg, model, net, picks, &kept);
@@ -241,33 +239,21 @@ fn locate_one(
     let below;
     if model.below_sea_level() && !ev.obs.is_empty() {
         let datum = ev.datum_at(ev.epicenter(&trial));
-        below = model.cut(datum.0 / 1000.0);
+        below = model.cut(datum / 1000.0);
         ev.model = &below;
         ev.cut = Some(datum);
     }
-    let depths: Vec<f64> = if trial.depth.is_finite() {
-        vec![trial.depth]
-    } else if cfg.fix_depth || trial.fix != FixMode::Free {
-        vec![cfg.trial_depths[0]]
+    let mut z0 = if trial.depth.is_finite() {
+        trial.depth
     } else {
-        cfg.trial_depths.clone()
+        cfg.trial_depth
     };
-    // A source on a layer top is below it, however the sums with the datum round.
-    let on_top = |z0: f64| {
+    if ev.cut.is_some() {
+        // A source on a layer top is below it, however the sums with the datum round.
         let mut tops = layer_tops(ev.model, ev.has_s());
-        tops.find(|t| (t - z0).abs() <= MM).unwrap_or(z0)
-    };
-    let cut = ev.cut.is_some();
-    let depths = depths.into_iter().map(|z| if cut { on_top(z) } else { z });
-    let mut best: Option<(Location, Vec<PickRow>)> = None;
-    for z0 in depths {
-        let cand = ev.locate(&trial, z0);
-        if best.as_ref().is_none_or(|(b, _)| rank(&cand.0) < rank(b)) {
-            best = Some(cand);
-        }
+        z0 = tops.find(|t| (t - z0).abs() <= MM).unwrap_or(z0);
     }
-    // There is at least one trial depth.
-    let (loc, rows) = best.unwrap_or_else(|| failed(Status::Insufficient, -1));
+    let (loc, rows) = ev.locate(&trial, z0);
     if kept.len() == range.len() {
         return (loc, rows);
     }
@@ -315,27 +301,9 @@ pub fn trial_datums(
             if ev.obs.is_empty() {
                 return f64::NAN;
             }
-            ev.datum_at(ev.epicenter(&trial)).0
+            ev.datum_at(ev.epicenter(&trial))
         })
         .collect())
-}
-
-/// Ordering of candidate solutions from different trial depths: usable
-/// solutions first (one stopped far from the stations is none), then the
-/// smallest RMS.
-fn rank(loc: &Location) -> (u8, f64) {
-    let s = match loc.status {
-        Status::Located if !loc.stopped_far => 0,
-        Status::Located => 1,
-        Status::TooFewReadings => 1,
-        _ => 2,
-    };
-    let rms = if loc.rms.is_nan() {
-        f64::INFINITY
-    } else {
-        loc.rms
-    };
-    (s, rms)
 }
 
 /// Travel-time quantities of one reading at the current hypocenter.
@@ -395,7 +363,6 @@ struct Solution {
     itr: i64,
     nfree: usize,
     singular_values: [f64; 4],
-    importance: Vec<f64>,
     errors: Option<Errors>,
     conerr: bool,
     lfreew: bool,
@@ -554,7 +521,6 @@ impl Event<'_, '_> {
         let mut stopped_far = false;
         let mut nfree = 0;
         let mut singular_values = [0.0; 4];
-        let mut importance = Vec::new();
         let mut errors = None;
         let lim = self.model.p.elevation_limit();
         let damp_after = cfg.max_iterations * 3 / 5;
@@ -773,7 +739,6 @@ impl Event<'_, '_> {
                 nfree = step.nfree;
                 singular_values = step.singular_values;
                 if done {
-                    importance = step.importance;
                     errors = step.errors;
                 }
                 conerr = false;
@@ -853,7 +818,6 @@ impl Event<'_, '_> {
             itr,
             nfree,
             singular_values,
-            importance,
             errors,
             conerr,
             lfreew,
@@ -862,7 +826,7 @@ impl Event<'_, '_> {
     }
 
     /// [`Event::datum`] for an epicenter (degrees).
-    fn datum_at(&self, (lat, lon): (f64, f64)) -> (f64, i64) {
+    fn datum_at(&self, (lat, lon): (f64, f64)) -> f64 {
         let bigmo = origin_meridian(lat);
         let dist: Vec<f64> = self
             .obs
@@ -877,11 +841,11 @@ impl Event<'_, '_> {
         self.datum(&dist)
     }
 
-    /// Depth datum (m above sea level) and the number of sites it averages
-    /// (`hydatum.for`): the mean elevation of up to 5 sites within 100 km
-    /// and at or above `min_datum_elevation`, closest first by the reading
-    /// distances `dist`; the closest station's elevation if there is none.
-    fn datum(&self, dist: &[f64]) -> (f64, i64) {
+    /// Depth datum (m above sea level; `hydatum.for`): the mean elevation of
+    /// up to 5 sites within 100 km and at or above `min_datum_elevation`,
+    /// closest first by the reading distances `dist`; the closest station's
+    /// elevation if there is none.
+    fn datum(&self, dist: &[f64]) -> f64 {
         let cfg = self.cfg;
         let mut order: Vec<usize> = (0..self.obs.len()).collect();
         order.sort_by(|&a, &b| dist[a].total_cmp(&dist[b]));
@@ -902,16 +866,15 @@ impl Event<'_, '_> {
             }
         }
         if chosen.is_empty() {
-            return (self.st.elevation[self.obs[order[0]].station], 0);
+            return self.st.elevation[self.obs[order[0]].station];
         }
         let mean = chosen.iter().map(|c| c.1).sum::<f64>() / chosen.len() as f64;
         // `hydatum.for` rounds the mean to whole metres (`NINT`).
-        let mean = if cfg.legacy_hypoinverse141 {
+        if cfg.legacy_hypoinverse141 {
             mean.round()
         } else {
             mean
-        };
-        (mean, chosen.len() as i64)
+        }
     }
 
     /// Event statistics and per-pick output (`hylst`, `hydatum`, `hysum`).
@@ -932,10 +895,10 @@ impl Event<'_, '_> {
         }
         let gap = largest_gap(weighted.iter().map(|&i| s.az[i]).collect());
 
-        let (datum, datum_stations) = match self.cut {
+        let datum = match self.cut {
             Some(datum) => datum,
             None if self.model.p.depth_below_surface() => self.datum(&s.dist),
-            None => (0.0, 0),
+            None => 0.0,
         };
         let depth = s.z - datum / 1000.0;
 
@@ -975,19 +938,16 @@ impl Event<'_, '_> {
         };
         let loc = Location {
             status,
-            invalid_pick: -1,
             origin_time: self.tref + s.t1,
             latitude: s.lat,
             longitude: geo::normalize_longitude(s.lon),
             depth,
             model_depth: s.z,
             depth_datum: datum,
-            datum_stations,
             rms: s.rms,
             erh,
             erz,
             error_axes: axes,
-            covariance: errors.map_or([[f64::NAN; 4]; 4], |e| e.covariance),
             singular_values: s.singular_values,
             n_weighted: s.nwr as i64,
             n_s_weighted: s.nws as i64,
@@ -1008,9 +968,7 @@ impl Event<'_, '_> {
                 distance: s.dist[i],
                 azimuth: s.az[i].rem_euclid(360.0),
                 takeoff: s.calc[i].takeoff,
-                travel_time: s.calc[i].tcal,
                 delay: s.calc[i].delay,
-                importance: s.importance.get(i).copied().unwrap_or(f64::NAN),
                 skipped: false,
             })
             .collect();
@@ -1153,17 +1111,6 @@ mod tests {
     use super::*;
     use crate::model::{LayeredModel, VelocityModel};
     use proptest::prelude::*;
-
-    #[test]
-    fn a_solution_stopped_far_away_ranks_behind_a_usable_one() {
-        let of = |stopped_far, rms| Location {
-            stopped_far,
-            rms,
-            ..Location::failed(Status::Located, 5.0, 1)
-        };
-        assert!(rank(&of(false, 0.3)) < rank(&of(false, 0.4)));
-        assert!(rank(&of(false, 0.3)) < rank(&of(true, 0.01)));
-    }
 
     #[test]
     fn quality_letters() {

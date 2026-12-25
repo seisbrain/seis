@@ -4,11 +4,7 @@ the classes of `seis.core.earth`: the format says which.
 
 ``hypoinverse.crh`` and ``hypodd.inp`` are layers; ``growclust.vzmodel``,
 ``hash.velocity``, ``nonlinloc.layer``, ``taup.nd`` and ``taup.tvel`` are points with
-gradients between them; ``nonlinloc.model`` is a grid. ``growclust.vzmodel`` and
-``hypodd.inp`` are read only where ``file_format`` names them.
-
-The text formats are recognized by their own parsers on the first 64 KiB
-of the content (cut at a line end), never on content with a NUL byte.
+gradients between them; ``nonlinloc.model`` is a grid.
 """
 
 from __future__ import annotations
@@ -19,7 +15,6 @@ from pathlib import Path
 import numpy as np
 
 from seis._patch import Patch
-from seis._seis import common as _common
 from seis._seis import growclust as _growclust
 from seis._seis import hypoinverse as _hyp
 from seis._seis import nonlinloc as _nll
@@ -34,36 +29,9 @@ from seis.core.earth import (
 )
 from seis.io._format import Format
 from seis.io._grid import _header_path
-from seis.io._source import PREFIX, Source, open_source, write_text
+from seis.io._source import Source, open_source, write_text
 
 _KIND = ("velocity_model",)
-
-
-def _head(src: Source) -> tuple[str, bool] | None:
-    """The start of the content as text, cut at the last line end when the
-    prefix may not be all of it, and whether it was cut; None for content
-    with a NUL byte (binary), or a prefix without a line end."""
-    head = src.prefix()
-    if b"\x00" in head:
-        return None
-    truncated = len(head) >= PREFIX
-    if truncated:
-        end = head.rfind(b"\n")
-        if end < 0:
-            return None
-        head = head[: end + 1]
-    return _common.decode_text(head), truncated
-
-
-def _parses(src: Source, parse) -> bool:
-    head = _head(src)
-    if head is None:
-        return False
-    try:
-        parse(head[0])
-    except ValueError:
-        return False
-    return True
 
 
 # ------------------------------------------------------------- Hypoinverse
@@ -101,19 +69,6 @@ def _read_crt(src: Source, kind: str) -> LayeredModel:
     )
 
 
-def _sniff_crt(src: Source, kind: str | None) -> bool:
-    head = _head(src)
-    if head is None:
-        return False
-    text, truncated = head
-    try:
-        _hyp.read_crt(text)
-    except ValueError as e:
-        # (a table longer than the prefix ends early there)
-        return truncated and "ends early" in str(e)
-    return True
-
-
 # --------------------------------------------------------------- GrowClust
 
 
@@ -129,17 +84,6 @@ def _read_vzmodel(src: Source, kind: str) -> GradientModel:
     with src.named():
         vs = None if none.all() else d["vs"]
         return GradientModel(depth=d["depth"], vp=d["vp"], vs=vs)
-
-
-def is_table_of_numbers(src: Source) -> bool:
-    """Whether the content is lines of three numbers or more alone, which do not
-    say if the velocities are layers' or points' of a profile (GrowClust's)."""
-    text, _ = _head(src) or ("", False)
-    rows = [line.replace(",", " ").split() for line in text.splitlines()]
-    try:
-        return any(rows) and all(len(list(map(float, r))) > 2 for r in rows if r)
-    except ValueError:
-        return False
 
 
 # --------------------------------------------------------------- NonLinLoc
@@ -193,28 +137,6 @@ def _layers(text: str) -> np.ndarray:
     if not lines:
         raise ValueError("no LAYER statements")
     return _nll.control_layers("\n".join(lines))
-
-
-def _sniff_layer(src: Source, kind: str | None) -> bool:
-    """LAYER statements in the prefix; or, when the prefix holds only
-    comments and statements (a control file) and ends before any LAYER, in
-    the whole text."""
-    head = _head(src)
-    if head is None:
-        return False
-    text, truncated = head
-    if truncated and not any(key == "LAYER" for key, _ in _statements(text)):
-        control = all(
-            key.startswith("#") or key.isupper() for key, _ in _statements(text)
-        )
-        if not control:
-            return False
-        text = src.text()
-    try:
-        _layers(text)
-    except ValueError:
-        return False
-    return True
 
 
 def _read_layer(src: Source, kind: str) -> GradientModel:
@@ -321,23 +243,6 @@ def grid_model(patches: dict[str, Patch]) -> GridModel:
     return GridModel(**axes, **{name: patch.data for name, patch in patches.items()})
 
 
-def _sniff_model(src: Source, kind: str | None) -> bool:
-    """Model grids named by ``src``; for any kind (None), not a grid's own
-    file or root, which is ``nonlinloc.grid``."""
-    if src.path is None or not src.path.name:  # (".", "/": no model root)
-        return False
-    if kind is None and _header_path(src.path).exists():
-        return False
-    roots = model_roots(src.path)
-    if "P" not in roots:
-        return False
-    try:
-        header = _common.parse_grid_header(_common.read_text(_header_path(roots["P"])))
-    except (OSError, ValueError):
-        return False
-    return header["grid_type"] in _MODEL_TYPES
-
-
 # ------------------------------------------------------------------ HypoDD
 
 
@@ -407,7 +312,6 @@ FORMATS = (
         reads=_KIND,
         writes=(),
         read=_read_crh,
-        sniff=lambda src, kind: _parses(src, _hyp.read_crh),
         extensions=(".crh",),
         read_options=("s_source",),
     ),
@@ -417,13 +321,11 @@ FORMATS = (
         reads=_KIND,
         writes=(),
         read=_read_crt,
-        sniff=_sniff_crt,
         extensions=(".crt",),
     ),
     Format(
         name="growclust.vzmodel",
-        description="GrowClust velocity model (points of depth, vp and vs; only with "
-        "file_format)",
+        description="GrowClust velocity model (points of depth, vp and vs)",
         reads=_KIND,
         writes=(),
         read=_read_vzmodel,
@@ -434,7 +336,6 @@ FORMATS = (
         reads=_KIND,
         writes=(),
         read=_read_layer,
-        sniff=_sniff_layer,
     ),
     Format(
         name="nonlinloc.model",
@@ -442,12 +343,10 @@ FORMATS = (
         reads=_KIND,
         writes=(),
         read=_read_model,
-        sniff=_sniff_model,
-        aliases=("nlloc_model",),
     ),
     Format(
         name="hypodd.inp",
-        description="the model of hypoDD.inp (only with file_format)",
+        description="the model of hypoDD.inp",
         reads=_KIND,
         writes=(),
         read=_read_hypodd_inp,

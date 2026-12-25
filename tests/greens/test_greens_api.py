@@ -379,7 +379,7 @@ def test_double_couple_tensor():
     )
 
 
-@pytest.mark.parametrize("kind", [obspy.Catalog, core.to_tables, core.to_pydantic])
+@pytest.mark.parametrize("kind", [obspy.Catalog, core.to_tables])
 def test_event_seismograms_equal_source_seismograms(kind):
     """Events of each kind that programs take, alone and in a list."""
     tensor = Tensor(m_rr=1e15, m_tt=-1e15, m_pp=0.0, m_rt=0.0, m_rp=0.0, m_tp=0.0)

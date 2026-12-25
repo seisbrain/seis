@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
 project(seis LANGUAGES C Fortran)
 
-# Compiled programs are installed into the Python package (seis/bin) and
-# run as subprocesses by the Python wrappers.
+# The folder of the programs, in the install prefix that
+# scripts/build_reference.sh gives.
 set(SEIS_BIN_DIR "seis/bin" CACHE STRING "Install directory of the programs")
 
 option(SEIS_HASH "Build HASH" ON)

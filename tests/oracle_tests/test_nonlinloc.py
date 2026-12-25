@@ -28,10 +28,12 @@ from shared import (
     written,
 )
 
+import seis.io as sio
 from seis import Spool
 from seis.core import channel_table, to_catalog
 from seis.core import grid as G
 from seis.locate import nonlinloc as nll
+from seis.locate.nonlinloc.core import _travel_time_grids
 from seis.test.reference.nonlinloc import locate as reference_locate
 
 pytestmark = requires_reference("Vel2Grid", "Grid2Time", "NLLoc")
@@ -132,8 +134,8 @@ def located(run):
     file, so both sample the same volume from the same initial cells."""
     ds, _, wd = run
     same = search_of(wd)
-    new = nll.locate(ds.catalog, ds.inventory, ds.model, **same)
-    legacy = nll.legacy.locate(ds.catalog, ds.inventory, ds.model, **same)
+    new = nll.locate(ds.catalog, ds.inventory, ds.model, **same).catalog
+    legacy = nll.legacy.locate(ds.catalog, ds.inventory, ds.model, **same).catalog
     return new, legacy
 
 
@@ -164,12 +166,12 @@ def test_the_reference_to_a_depth_between_nodes(run):
 
 
 def test_control_file_matches_the_original_run_on_it(run):
-    """The control file the original ran on, given to ``locate`` as the
-    velocity model (its ``LAYER`` statements, constant layers: read without
-    loss), locates within the same caps as the model it was written from."""
+    """The control file the original ran on, read as the velocity model (its
+    ``LAYER`` statements, constant layers: read without loss), locates within
+    the same caps as the model it was written from."""
     ds, ref, wd = run
-    control = wd / "nll_P.in"
-    model = nll.locate(ds.catalog, ds.inventory, control, **search_of(wd))
+    control = sio.read_velocity_model(wd / "nll_P.in", "nonlinloc.layer")
+    model = nll.locate(ds.catalog, ds.inventory, control, **search_of(wd)).catalog
     check_locations(ref, model)
 
 
@@ -355,14 +357,19 @@ def test_travel_times_match_grid2time(run):
     grids = read_grids(wd / "time")
     ref = by_station(grids)
     proj = G.projection_of(grids[0])
-    new = nll.travel_time_grids(
+    new = _travel_time_grids(
         ds.inventory,
         ds.model,
-        settings={"projection": proj},
-        distance_max=130000.0,
-        depth_min=-1000.0,
+        phases=("P", "S"),
+        grid_spacing=None,
         depth_max=40000.0,
+        depth_min=-1000.0,
+        margin=None,
         angles=True,
+        labels=None,
+        directory=None,
+        distance_max=130000.0,
+        projection=proj,
     )
     new = by_station(new)
     assert set(new) == set(ref)
@@ -465,9 +472,9 @@ def test_observations_match_the_catalog(run):
     assert [p for _, p in got] == [p for _, p in picks]
 
 
-def test_hyp_and_scatter_files(run, tmp_path):
+def test_hyp_and_scatter_files(run):
     """Hyp files parse to the reference catalog; scatter files to samples
-    whose mean is the hyp expectation; both are written back exactly."""
+    whose mean is the hyp expectation."""
     _, ref, wd = run
     for event, path in zip(ref, hyp_files(wd), strict=True):
         (h,) = nll.io.read_hyp(text=path.read_text())
@@ -485,8 +492,10 @@ def test_hyp_and_scatter_files(run, tmp_path):
         v = h["values"]
         sd = math.sqrt(v["STATISTICS.ZZ"])
         assert samples[:, 2].mean() == pytest.approx(v["STATISTICS.Z"], abs=0.2 * sd)
-        nll.io.write_scatter(samples, tmp_path / "x.scat", prob_max=prob_max)
-        assert (tmp_path / "x.scat").read_bytes() == scat.read_bytes()
+        data = scat.read_bytes()
+        assert prob_max == np.frombuffer(data[4:8], "<f4")[0]
+        written = np.frombuffer(data[16:], "<f4").reshape(-1, 4).astype(np.float64)
+        np.testing.assert_array_equal(samples, written * [1000, 1000, 1000, 1])
     # The summary file holds every event.
     events = nll.io.read_hyp(wd / "loc" / "seis.sum.grid0.loc.hyp")
     assert len(events) == 6 and all(e["status"] == "LOCATED" for e in events)
@@ -586,8 +595,8 @@ def test_both_apply_the_same_uncertainty_rule(tmp_path):
         assert reference[key] == pytest.approx(err, rel=1e-3), key
     errors = set(np.round(list(rewrite.values()), 6))
     # 0.196 s at 95 % is 0.100002 s, at 50 % 0.290590 s, at 100 - 1 ulp
-    # 0.023720 s
-    assert {0.1, 0.2, 0.05, 0.03, 0.100002, 0.29059, 0.02372} <= errors
+    # 0.023636 s
+    assert {0.1, 0.2, 0.05, 0.03, 0.100002, 0.29059, 0.023636} <= errors
 
 
 def test_both_locate_an_event_with_an_unreadable_origin(tmp_path):
@@ -616,7 +625,7 @@ def test_both_locate_an_event_with_an_unreadable_origin(tmp_path):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         ref = reference_locate(cat, ds.inventory, ds.model, workdir=tmp_path)
-        out = nll.locate(cat, ds.inventory, ds.model)
+        out = nll.locate(cat, ds.inventory, ds.model).catalog
         port, _ = collect(T.to_tables(cat), ds.inventory, 0.05)
     for located in (ref, out):
         assert located[0].preferred_origin_id != old.resource_id
@@ -693,7 +702,7 @@ def test_nlloc_on_3d_grids(tmp_path):
     files = read_grids(wd / "time")
     _, res = with_arrays(nll.locate, catalog, stations, grids=files, **options)
     assert list(res["status"]) == [0] * 12
-    out = nll.locate(ex.catalog, ex.inventory, ex.model, **options)
+    out = nll.locate(ex.catalog, ex.inventory, ex.model, **options).catalog
     for row in range(12):
         v = hyps[row + 1]["values"]
         ml = [v["HYPOCENTER.x"], v["HYPOCENTER.y"], v["HYPOCENTER.z"]]

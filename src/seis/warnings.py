@@ -58,7 +58,7 @@ class PickSkippedWarning(SkippedWarning):
 
 
 class DuplicatePickWarning(PickSkippedWarning):
-    """Picks of the same station and phase in one event, all but one left out."""
+    """Second picks of a channel and phase hint in an event, left out."""
 
 
 class MissingStationWarning(SkippedWarning):

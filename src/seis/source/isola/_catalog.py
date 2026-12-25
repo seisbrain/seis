@@ -15,8 +15,8 @@ import pandas as pd
 
 from seis._seis.patch import same_units
 from seis.core._checks import code_text, floats, require_columns
-from seis.core._keys import pydantic_schema
 from seis.core._lanes import MOTION, Lanes, equal_rates
+from seis.core._objects import kit, new_ids
 from seis.core._uncertainty import ONE_SIGMA
 from seis.core.geo import gps2dist_azimuth
 from seis.core.proj import Projection
@@ -403,34 +403,33 @@ def moment_tensor(
     data_used: dict,
     source_time_function: tuple[str, float] | None,
 ):
-    """A pydantic MomentTensor of the result."""
-    sc = pydantic_schema()
+    """The MomentTensor of the result."""
+    k = kit("plain")
     names = ("m_rr", "m_tt", "m_pp", "m_rt", "m_rp", "m_tp")
-
-    def error(e):
-        if not np.isfinite(e):
-            return sc.QuantityError()
-        return sc.QuantityError(uncertainty=float(e), confidence_level=ONE_SIGMA)
-
     values = {n: float(v) for n, v in zip(names, tensor, strict=True)}
-    values |= {f"{n}_errors": error(e) for n, e in zip(names, errors, strict=True)}
+    for n, e in zip(names, errors, strict=True):
+        if np.isfinite(e):
+            values[f"{n}_errors"] = k.error(
+                uncertainty=float(e), confidence_level=ONE_SIGMA
+            )
     stf = None
     if source_time_function is not None:
-        stf = sc.SourceTimeFunction(
-            type=source_time_function[0], duration=source_time_function[1]
-        )
-    return sc.MomentTensor(
-        derived_origin_id=sc.ResourceIdentifier(id=origin_id),
-        moment_magnitude_id=sc.ResourceIdentifier(id=magnitude_id),
+        shape, duration = source_time_function
+        stf = k.new("SourceTimeFunction", type=shape, duration=float(duration))
+    return k.new(
+        "MomentTensor",
+        resource_id=k.rid(new_ids(f"{PROGRAM}/moment_tensor", 1)[0]),
+        derived_origin_id=k.rid(origin_id),
+        moment_magnitude_id=k.rid(magnitude_id),
         scalar_moment=float(parts["scalar_moment"]),
-        tensor=sc.Tensor(**values),
+        tensor=k.new("Tensor", **values),
         variance_reduction=100.0 * float(variance_reduction),
         double_couple=float(parts["double_couple"]),
         clvd=float(parts["clvd"]),
         iso=float(parts["iso"]),
         source_time_function=stf,
-        data_used=[sc.DataUsed(**data_used)],
-        method_id=sc.ResourceIdentifier(id=f"smi:local/seis/method/{PROGRAM}"),
+        data_used=[k.new("DataUsed", **data_used)],
+        method_id=k.rid(f"smi:local/seis/method/{PROGRAM}"),
         category="regional",
         inversion_type=inversion_type,
     )
@@ -438,13 +437,8 @@ def moment_tensor(
 
 def waveform_ids(channels) -> tuple:
     """The WaveformStreamIDs of the channels used."""
-    sc = pydantic_schema()
-    return tuple(
-        sc.WaveformStreamID(
-            network_code=n, station_code=s, location_code=loc, channel_code=c
-        )
-        for n, s, loc, c in channels
-    )
+    k = kit("plain")
+    return tuple(k.waveform_id(n, s, loc, c, None) for n, s, loc, c in channels)
 
 
 def rows_of(table: pd.DataFrame) -> Iterable[Any]:

@@ -6,7 +6,6 @@ use seis_response::model::codes;
 use crate::compile::compile;
 use crate::index::Index;
 use crate::model::{Document, Filter};
-use crate::time::Time;
 use crate::write::{Header, Kept, NewChannel, NewNetwork, NewStation};
 use crate::{ErrorKind, read, write, write_new};
 
@@ -82,11 +81,10 @@ fn reads_codes_dates_coordinates() {
     ));
     let n = &d.networks[0];
     assert_eq!(n.code, "N1");
-    assert_eq!(n.start, Time::Ns(1_262_304_000_000_000_000));
-    assert_eq!(n.end, Time::Text("garbage".into()));
+    assert_eq!((n.start, n.end), (Some(1_262_304_000_000_000_000), None));
     let s = &d.stations[0];
     assert_eq!((s.latitude, s.site_name.as_deref()), (-1.5, Some("A & B")));
-    assert_eq!(s.start, Time::Ns(1_262_304_000_500_000_000));
+    assert_eq!(s.start, Some(1_262_304_000_500_000_000));
     assert_eq!(s.channels, 0..2);
     let c = &d.channels[0];
     assert_eq!((c.code.as_str(), c.location.as_str()), ("HHZ", "00"));
@@ -94,32 +92,34 @@ fn reads_codes_dates_coordinates() {
         (c.depth, c.azimuth, c.dip, c.sample_rate),
         (4.0, 90.0, -90.0, 100.0)
     );
-    assert_eq!(c.start, Time::Ns(1_296_705_906_123_456_000));
+    assert_eq!(c.start, Some(1_296_705_906_123_456_000));
     let c = &d.channels[1];
     assert!(c.azimuth.is_nan() && c.sample_rate.is_nan() && c.response.is_none());
-    assert_eq!(c.start, Time::None);
+    assert_eq!(c.start, None);
+    let noted = |name: &str, text: &str, of: &str| (name.into(), text.into(), of.into());
+    assert_eq!(d.noted, [noted("endDate", "garbage", "N1")]);
 }
 
 #[test]
-fn resolves_times_in_order() {
-    let mut d = ok(&doc(
-        &(r#"<Network code="N" startDate="a" endDate="b"><Station code="S" startDate="c">"#
+fn dates_that_are_none_are_noted() {
+    let d = ok(&doc(
+        &(r#"<Network code="N" startDate="a" endDate="2010-01-01"><Station code="S" startDate="b">"#
             .to_owned()
             + COORDS
-            + "<Site/></Station></Network>"),
+            + r#"<Site/><Channel code="HHZ" locationCode="00" endDate="c">"#
+            + COORDS + "<Depth>0</Depth></Channel></Station></Network>"),
     ));
-    assert_eq!(d.time_texts(), ["a", "b", "c"]);
-    assert_eq!(d.stations[0].site_name, None);
-    d.resolve_times(&[Some(1), None, Some(3)]);
+    let noted = |name: &str, text: &str, of: &str| (name.into(), text.into(), of.into());
     assert_eq!(
-        (
-            &d.networks[0].start,
-            &d.networks[0].end,
-            &d.stations[0].start
-        ),
-        (&Time::Ns(1), &Time::None, &Time::Ns(3))
+        d.noted,
+        [
+            noted("startDate", "a", "N"),
+            noted("startDate", "b", "S"),
+            noted("endDate", "c", "S.00.HHZ"),
+        ]
     );
-    assert!(d.time_texts().is_empty());
+    assert_eq!((d.stations[0].start, d.channels[0].end), (None, None));
+    assert_eq!(d.stations[0].site_name, None);
 }
 
 #[test]

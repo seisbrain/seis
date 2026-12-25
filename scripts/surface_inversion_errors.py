@@ -10,8 +10,8 @@ import numpy as np
 import pandas as pd
 
 import seis.warnings as sw
-from seis import surface
-from seis.core import earth, velocity
+from seis import LayeredModel, surface
+from seis.core import earth
 
 R, L, P, G = "rayleigh", "love", "phase", "group"
 # interfaces between, Vs at the top, Vs of the half-space, periods, data, top of
@@ -34,7 +34,8 @@ SETTINGS = {
 
 def layers(tops, vs):
     vp = earth.vp_from_vs(vs)
-    return velocity.layered_model(tops, vp, vs, density=earth.density_from_vp(vp))
+    density = earth.density_from_vp(vp)
+    return LayeredModel(depth_min=tops, vp=vp, vs=vs, density=density)
 
 
 def runs(rng, between, top, bottom, periods, data, deepest, line):
@@ -64,9 +65,9 @@ def runs(rng, between, top, bottom, periods, data, deepest, line):
     for start in (np.interp(middle, *line), third):
         with warnings.catch_warnings(record=True) as given:
             warnings.simplefilter("always")
-            model, _ = surface.invert_dispersion(d, layers(z, start))
+            found = surface.invert_dispersion(d, layers(z, start)).layers
         warned = any(w.category is sw.PoorFitWarning for w in given)
-        yield warned, ((model.vs.to_numpy() - true) / model.vs_uncertainty).to_numpy()
+        yield warned, ((found.vs.to_numpy() - true) / found.vs_uncertainty).to_numpy()
 
 
 if __name__ == "__main__":

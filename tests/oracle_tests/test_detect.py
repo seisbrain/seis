@@ -16,12 +16,12 @@ import dataclasses
 
 import detect_helpers as dh
 import numpy as np
-from shared import EQCORRSCAN, requires_reference
+from shared import requires_reference
 
 from seis import detect
 from seis.detect._law import Law
 
-pytestmark = requires_reference(EQCORRSCAN)
+pytestmark = requires_reference("eqcorrscan")
 
 
 def test_statistic_and_detections_match_eqcorrscan():

@@ -24,10 +24,10 @@ fn bare(doc: &Document) -> String {
 }
 
 /// Read `bytes`, then write it and read that (the same networks, stations
-/// and channels), resolve its dates, index it, look up every channel and
-/// compile the responses.
+/// and channels), index it, look up every channel and compile the
+/// responses.
 pub fn exercise(bytes: &[u8]) {
-    let Ok((text, mut doc)) = read(bytes) else {
+    let Ok((text, doc)) = read(bytes) else {
         return;
     };
     let written = write(&text, &doc, None);
@@ -48,11 +48,6 @@ pub fn exercise(bytes: &[u8]) {
     };
     let part = write(&text, &doc, Some(kept));
     read(part.as_bytes()).expect("a written part");
-    let texts = doc.time_texts();
-    let values: Vec<Option<i128>> = (0..texts.len())
-        .map(|i| (i % 2 == 0).then_some(i as i128 * 1_000_000_007))
-        .collect();
-    doc.resolve_times(&values);
     let index = Index::new(&doc);
     for (k, c) in doc.channels.iter().enumerate().take(64) {
         let id = doc.seed_id(c);

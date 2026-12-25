@@ -148,8 +148,10 @@ def test_axes_of_a_mechanism():
 def test_mechanisms_of_hash():
     """That of an event with its polarities, the true one over it, and all."""
     data = examples.load()
-    located = hypoinverse.locate(data.catalog, data.inventory, data.model)
-    found = core.to_tables(hash.focal_mechanisms(located, data.inventory, data.model))
+    located = hypoinverse.locate(data.catalog, data.inventory, data.model).catalog
+    found = core.to_tables(
+        hash.focal_mechanisms(located, data.inventory, data.model).catalog
+    )
     one = found.focal_mechanisms["event_id"].iloc[0]
     ax = viz.stereonet(found, event_id=one, label="HASH")
     motions = found.picks.query("event_id == @one and polarity != ''")["polarity"]
@@ -204,6 +206,57 @@ def test_options_without_effect():
         viz.stereonet(planes[["strike"]])
 
 
+# ------------------------------------------------------------- trial depths
+
+
+def trials(event_id="one", **columns) -> pd.DataFrame:
+    """Two places at 6, 8 and 10 km, and one at 7 km without a solution."""
+    given = {
+        "event_id": event_id,
+        "depth": [6e3, 8e3, 10e3, 6e3, 8e3, 10e3, 7e3],
+        "correlation": [0.5, 0.7, 0.6, 0.4, 0.9, 0.8, np.nan],
+        "double_couple": [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, np.nan],
+    }
+    return pd.DataFrame(given | columns)
+
+
+def test_source_depth():
+    """The best place of each depth, the best of all marked, whatever the order."""
+    for rows in (trials(), trials()[::-1]):
+        ax = viz.source_depth(rows)
+        (points,) = ax.collections
+        want = [[6.0, 0.5], [7.0, np.nan], [8.0, 0.9], [10.0, 0.8]]
+        places = np.ma.filled(points.get_offsets(), np.nan)
+        np.testing.assert_allclose(places[:, 1], [0.5, np.nan, 0.9, 0.8])
+        shares = np.ma.filled(points.get_array(), np.nan)
+        np.testing.assert_array_equal(shares, [0.1, np.nan, 0.5, 0.6])
+        assert points.get_clim() == (0, 1)
+        line, star = ax.lines
+        np.testing.assert_allclose(line.get_xydata(), want)
+        np.testing.assert_allclose(star.get_xydata(), [[8.0, 0.9]])
+        assert (ax.get_xlabel(), ax.get_ylabel()) == ("Depth (km)", "Correlation")
+        (bar,) = ax.child_axes
+        assert bar.get_ylabel() == "Share of the double couple"
+
+
+def test_a_second_source_depth():
+    """It looks different, and has the same colours, so one bar is enough."""
+    ax = viz.source_depth(trials())
+    viz.source_depth(trials("two"), ax=ax)
+    assert len(ax.collections) == 2 and len(ax.child_axes) == 1
+    assert ax.lines[0].get_linestyle() != ax.lines[2].get_linestyle()
+    first, second = (c.get_paths()[0].vertices for c in ax.collections)
+    assert first.shape != second.shape
+
+
+def test_source_depth_of_several_events():
+    both = pd.concat([trials(), trials("two")])
+    with pytest.raises(ValueError, match="trials: must be of one event, got 2"):
+        viz.source_depth(both)
+    with pytest.raises(ValueError, match="correlation"):
+        viz.source_depth(both.drop(columns="correlation"))
+
+
 # ------------------------------------------------------------------ spectra
 
 
@@ -230,21 +283,18 @@ def test_spectra(made):
     assert ax.get_ylabel() == "Displacement amplitude (m·s)"
 
 
-@pytest.mark.parametrize("gamma", [1.0, 2.0])
-def test_fits(made, gamma):
-    """Each on its own spectrum, in its own shape, and only on those drawn."""
+def test_fits(made):
+    """Each on its own spectrum, and only on those drawn."""
     data, spec = made
-    fits = source.fit_spectra(
-        data.catalog, data.inventory, data.model, spec, gamma=gamma
-    )
+    fits = source.fit_spectra(data.catalog, data.inventory, data.model, spec)
     of_p = fits.assign(phase="P", spectral_level=1.0)
     ax = viz.spectra(spec.select(station="S001"), pd.concat([of_p, fits.iloc[::-1]]))
     assert legend(ax)[-1] == "fit" and len(legend(ax)) == 3
     drawn, models = ax.lines[:4:2], ax.lines[4:]
     for line, model in zip(drawn, models, strict=True):
         ratio = np.asarray(model.get_ydata() / line.get_ydata())
-        assert np.nanmax(np.abs(np.log10(ratio))) < 0.05 * gamma
+        assert np.nanmax(np.abs(np.log10(ratio))) < 0.05
     fit = fits.query("station == 'S001'").iloc[0]
     corner = np.interp(fit.fc, *models[0].get_data()) / fit.spectral_level
     lost = np.exp(-np.pi * fit.fc * fit.t_star)
-    assert corner == pytest.approx(0.5 ** (1 / gamma) * lost, rel=0.01)
+    assert corner == pytest.approx(0.5 * lost, rel=0.01)

@@ -7,7 +7,7 @@ mod common;
 
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
-use seis_growclust::{Config, Phase, TravelTimeTables, VelocityModel, VzModelType};
+use seis_growclust::{Config, Phase, TravelTimeTables, VelocityModel};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);
@@ -24,11 +24,6 @@ fuzz_target!(|data: &[u8]| {
         tt_del0: b.f64(-2.0, 10.0),
         tt_del1: b.f64(0.0, 150.0),
         tt_ddel: b.f64(1.0, 10.0),
-        vzmodel_type: if b.bool() {
-            VzModelType::Depth
-        } else {
-            VzModelType::Radius
-        },
         ..Config::default()
     };
     let model = VelocityModel {

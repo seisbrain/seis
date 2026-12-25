@@ -14,10 +14,10 @@ mod common;
 use common::*;
 use seis_nonlinloc::angles::{AngleValues, angles_from_times};
 use seis_nonlinloc::io::{FloatType, GridData, GridHeader, read_grid, write_grid};
-use seis_nonlinloc::velocity::{layer_velocity, model_from_velocity};
+use seis_nonlinloc::velocity::{layer_velocity, node_velocities};
 use seis_nonlinloc::{
-    GridGeometry, GridValues, Layer, ModelGridType, Projection, Solver, Station, TimeGridMode,
-    TimeGridOptions, WaveType, grid2time, station_from_latlon, vel2grid,
+    GridGeometry, GridValues, Layer, Projection, Solver, Station, TimeGridMode, TimeGridOptions,
+    WaveType, grid2time, station_from_latlon, vel2grid,
 };
 
 /// Measured differences from the original over a case's phases and
@@ -113,7 +113,7 @@ fn check(case: &Case) -> Option<f64> {
             panic!("FLOAT model")
         };
         let g: GridGeometry = h.geometry;
-        let model = vel2grid(&ctl.layers, &g, wave, ModelGridType::SlowLen).unwrap();
+        let model = vel2grid(&ctl.layers, &g, wave).unwrap();
         // Model grid: identical after rounding to float32.
         assert_eq!(model.len(), model_ref.len());
         for (a, b) in model.iter().zip(model_ref.iter()) {
@@ -126,12 +126,9 @@ fn check(case: &Case) -> Option<f64> {
         let velocity = ndarray::Array3::from_shape_fn(g.shape, |(_, _, k)| {
             layer_velocity(&ctl.layers, centre(2, k), wave).unwrap()
         });
-        let model3d = model_from_velocity(
-            GridValues::F64(velocity.view()),
-            g.spacing[0],
-            ModelGridType::SlowLen,
-        )
-        .unwrap();
+        let dx = g.spacing[0];
+        let model3d = node_velocities(GridValues::F64(velocity.view()), dx).unwrap();
+        let model3d = model3d.mapv(|v| dx / v);
         assert_eq!(model3d, model, "{name} {phase} 3D model");
         assert!(
             model3d
@@ -259,7 +256,7 @@ fn compare_solvers(
             let GridData::F32(packed) = packed else {
                 panic!("FLOAT angles")
             };
-            let aref = AngleValues::Packed(packed.view());
+            let aref = AngleValues(packed.view());
             // The original's angles from its own times: identical words.
             let two_d = mode == TimeGridMode::Grid2D;
             let from_ref = angles_from_times(tref32.view(), th.geometry.spacing, two_d);
@@ -406,10 +403,9 @@ fn lateral_velocity(x: f64, y: f64, z: f64, wave: WaveType) -> f64 {
     }
 }
 
-/// A 3D (laterally varying) velocity model through `model_from_velocity`,
+/// A 3D (laterally varying) velocity model through `node_velocities`,
 /// written as a FLOAT SLOW_LEN model grid: the original Grid2Time on that
-/// file against both solvers on the same model. The model grid is checked
-/// against an independent `spacing / velocity` conversion.
+/// file against both solvers on the same model.
 #[test]
 fn laterally_varying_model_matches_original() {
     let Some(bin) = bin_dir() else {
@@ -441,15 +437,8 @@ fn laterally_varying_model_matches_original() {
         let velocity = ndarray::Array3::from_shape_fn(g.shape, |(i, j, k)| {
             lateral_velocity(centre(0, i), centre(1, j), centre(2, k), wave) as f32
         });
-        let model = model_from_velocity(
-            GridValues::F32(velocity.view()),
-            0.5,
-            ModelGridType::SlowLen,
-        )
-        .unwrap();
-        for (m, v) in model.iter().zip(&velocity) {
-            assert_eq!(*m, 0.5 / f64::from(*v), "{name} {phase} SLOW_LEN");
-        }
+        let model = node_velocities(GridValues::F32(velocity.view()), 0.5).unwrap();
+        let model = model.mapv(|v| 0.5 / v);
         let header = GridHeader {
             geometry: g,
             grid_type: "SLOW_LEN".into(),

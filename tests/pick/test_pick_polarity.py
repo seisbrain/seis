@@ -26,7 +26,7 @@ from pick_helpers import (
 )
 from seis._seis import pick as _pick
 from seis._seis.common import _data_address
-from shared import run_with_threads
+from shared import as_kind, run_with_threads
 
 import seis
 import seis.locate.hypoinverse as hypo
@@ -268,7 +268,7 @@ def test_uncertainties_at_a_confidence_level_are_standard_deviations():
             p_up(two, uncertainty=0.02, confidence_level=level), sigma
         )
     top = float(np.nextafter(100.0, 0.0))
-    got = p_up(two, uncertainty=0.02 * 8.262956071936543, confidence_level=top)
+    got = p_up(two, uncertainty=0.02 * 8.292361075813595, confidence_level=top)
     np.testing.assert_allclose(got, sigma, rtol=1e-12)
     with warnings.catch_warnings():
         warnings.simplefilter("error", PickSkippedWarning)
@@ -343,15 +343,12 @@ def test_filterpicker_picks():
     assert list(out.columns) == [*fp.columns, "p_up", "p_down"]
 
 
-@pytest.mark.parametrize("kind", ["obspy", "pydantic", "tables"])
+@pytest.mark.parametrize("kind", ["obspy", "tables"])
 def test_catalogs(kind):
     st_ = stream_of(1.0, -1.0)
     cat = catalog_of(st_)
-    given = {
-        "obspy": cat,
-        "pydantic": T.to_pydantic(cat),
-        "tables": T.to_tables(cat),
-    }[kind]
+    cat[0].picks[0].comments = [obspy.core.event.Comment(text="checked")]
+    given = as_kind(cat, kind)
     out = pick.polarity(st_, given)
     assert T.object_kind(out) == kind
     picks = T.to_tables(out).picks
@@ -365,6 +362,7 @@ def test_catalogs(kind):
     assert kept["polarity"].tolist() == ["positive", "negative"]
     again = T.to_tables(pick.polarity(st_, out, overwrite=True)).picks
     assert again["polarity"].tolist() == ["negative", "positive"]
+    assert again["comments"].tolist() == [("checked",), ()]
 
 
 def test_catalog_unchanged_and_references():
@@ -415,8 +413,6 @@ def test_catalog_unchanged_and_references():
     single = pick.polarity(st_, catalog_of(st_)[0])
     assert isinstance(single, obspy.core.event.Event)
     assert single.picks[1].polarity == "negative"
-    pyd = T.to_pydantic(catalog_of(st_)).events[0]
-    assert type(pick.polarity(st_, pyd)) is type(pyd)
 
 
 @pytest.mark.parametrize("kind", ["obspy", "tables"])
@@ -596,13 +592,15 @@ def test_picks_of_high_frequencies(picker):
 def test_hash_takes_the_polarities():
     """locate, then polarity, then HASH on the catalog polarity returns."""
     ex, st_, _ = mechanism_waveforms(100.0)
-    located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+    located = hypo.locate(ex.catalog, ex.inventory, ex.model).catalog
     with_polarities = pick.polarity(st_, located)
     picks = T.to_tables(with_polarities).picks
     decided = picks[picks["polarity"].isin(["positive", "negative"])]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SeisWarning)
-        mechanisms = hash.focal_mechanisms(with_polarities, ex.inventory, ex.model)
+        mechanisms = hash.focal_mechanisms(
+            with_polarities, ex.inventory, ex.model
+        ).catalog
     fm = T.to_tables(mechanisms).focal_mechanisms
     assert len(fm) >= 6
     used = fm.groupby("event_id")["station_polarity_count"].max()

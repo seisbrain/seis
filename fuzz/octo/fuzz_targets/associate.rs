@@ -92,6 +92,7 @@ fuzz_target!(|data: &[u8]| {
                     n_padding: b.below(3) as u32,
                     tolerance: b.f64(0.0, 3.0),
                     association_cutoff_distance: 1e9,
+                    location_cutoff_distance: 1e9,
                 })
             }
         }

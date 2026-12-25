@@ -111,15 +111,6 @@ fn check(case: &Case, limits: &Limits) {
     if starts.is_some() {
         eprintln!("{}: trial depths near a layer top: {moved:?}", case.name);
     }
-    if let Ok(e) = std::env::var("DIFF_DEBUG_EVENT") {
-        let legacy = seis_testsupport::env::flag("DIFF_DEBUG_LEGACY");
-        let run = if legacy {
-            &run
-        } else {
-            starts.as_ref().unwrap_or(&run)
-        };
-        synth::debug_event(run, legacy, e.parse::<usize>().unwrap() - 1);
-    }
     if run.oracle.is_some() {
         for (k, tol) in [&limits.tol, &limits.legacy_tol].into_iter().enumerate() {
             let legacy = k == 1;

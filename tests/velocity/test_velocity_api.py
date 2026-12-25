@@ -45,17 +45,17 @@ def new_origins(located) -> pd.DataFrame:
 
 def assert_same_results(got, want):
     """The same numbers, in whatever order the events and picks came."""
-    model, delays, located, fit = got
-    pd.testing.assert_frame_equal(model, want[0])
-    assert model.attrs == want[0].attrs
-    pd.testing.assert_frame_equal(delays, want[1])
-    origins, want_origins = new_origins(located), new_origins(want[2])
+    located, model, delays, fit = got
+    pd.testing.assert_frame_equal(model, want.model)
+    assert model.attrs == want.model.attrs
+    pd.testing.assert_frame_equal(delays, want.delays)
+    origins, want_origins = new_origins(located), new_origins(want.catalog)
     columns = ["time", "latitude", "longitude", "depth", "depth_uncertainty"]
     pd.testing.assert_frame_equal(
         origins[columns].sort_index(), want_origins[columns].sort_index()
     )
     fit, want_fit = (
-        f.sort_values("pick_id", ignore_index=True) for f in (fit, want[3])
+        f.sort_values("pick_id", ignore_index=True) for f in (fit, want.fit)
     )
     pd.testing.assert_frame_equal(fit, want_fit)
 
@@ -76,7 +76,7 @@ def result(data):
 
 
 def test_the_truth_comes_back(data, result):
-    model, delays, located, fit = result
+    located, model, delays, fit = result
     for v in ("vp", "vs"):
         assert np.abs(data.start[v] / EARTH[v] - 1.0).max() > 0.03
         assert (np.abs(model[v] / EARTH[v] - 1.0) < 0.015).all()
@@ -101,7 +101,7 @@ def test_the_truth_comes_back(data, result):
 
 
 def test_the_tables_belong_together(data, result):
-    _, _, located, fit = result
+    located, _, _, fit = result
     before = data.tables
     assert len(located.origins) == 2 * len(before.origins)
     origins = new_origins(located)
@@ -129,7 +129,7 @@ class Unknowns:
     for the hypocentres."""
 
     def __init__(self, data, result, delay_uncertainty):
-        self.model, self.delays, located, fit = result
+        located, self.model, self.delays, fit = result
         self.doubt = delay_uncertainty
         self.event = fit["event_id"]
         self.origins = new_origins(located).loc[self.event.unique()]
@@ -221,7 +221,7 @@ def test_the_optimum_is_that_of_scipy():
     result = quiet(few)
     unknowns = Unknowns(few, result, 0.3)
     np.testing.assert_allclose(
-        unknowns.predicted(unknowns.x), result[3]["predicted"], atol=1e-4
+        unknowns.predicted(unknowns.x), result.fit["predicted"], atol=1e-4
     )  # (seis takes distances on a plane)
     n, m = unknowns.start.size, 2 * len(unknowns.delays)
     rng = np.random.default_rng(1)
@@ -239,7 +239,7 @@ def test_the_optimum_is_that_of_scipy():
     least = np.sum(unknowns.misfit(unknowns.x) ** 2)
     assert 2.0 * best.cost > least - 0.05
     assert 2.0 * other.cost > least - 0.1
-    model, delays, located, _ = result
+    located, model, delays, _ = result
     v, d, moved = unknowns.split(best.x)
     jacobian = unknowns.jacobian(unknowns.x)
     covariance = np.linalg.inv(jacobian.T @ jacobian)
@@ -289,9 +289,9 @@ def test_only_the_start_and_the_picks_matter(data, result):
     velocities move by less than a third of the error."""
     origins = data.tables.origins.assign(depth=3000.0)
     origins["latitude"] += 0.03
-    model, *_ = invert(data, tables=data.tables.replace(origins=origins))
+    _, model, *_ = invert(data, tables=data.tables.replace(origins=origins))
     for v in ("vp", "vs"):
-        moved = np.abs(model[v] - result[0][v]) / model[f"{v}_uncertainty"]
+        moved = np.abs(model[v] - result.model[v]) / model[f"{v}_uncertainty"]
         assert (moved < 0.3).all()
 
 
@@ -315,7 +315,7 @@ def test_a_start_model_that_is_too_fast():
     true = ex.truth.set_index("event_id")["depth"]
     wrong = []
     for n_trials in (0, 1, 20):
-        model, _, located, _ = quiet(data, n_trials=n_trials)
+        located, model, *_ = quiet(data, n_trials=n_trials)
         velocities = model[["vp", "vs"]] / earth[["vp", "vs"]] - 1.0
         deeper = new_origins(located)["depth"] - true
         wrong.append((np.abs(velocities[2:]).max(axis=None), deeper.median()))
@@ -344,7 +344,7 @@ def test_a_start_model_of_one_velocity():
     data = SimpleNamespace(tables=ex.catalog, inventory=ex.inventory, start=start)
     wrong = []
     for n_trials in (0, 20):
-        model, *_ = quiet(data, n_trials=n_trials)
+        _, model, *_ = quiet(data, n_trials=n_trials)
         velocities = model[["vp", "vs"]] / layers.to_frame()[["vp", "vs"]] - 1.0
         wrong.append(np.abs(velocities).max(axis=None))
     assert wrong[0] > 0.2 and wrong[1] < 0.03
@@ -363,7 +363,7 @@ def test_the_uncertainties_do_not_hold_wrong_tops():
         data = make(seed, n_events=40, earth=earth)
         layer = np.searchsorted(earth["depth"], inside, "right") - 1
         start = data.start.assign(depth=tops)
-        model = quiet(data, start=start, n_trials=20)[0]
+        model = quiet(data, start=start, n_trials=20).model
         for v in ("vp", "vs"):
             truth = 1.0 / np.mean(1.0 / earth[v].to_numpy()[layer], axis=0)
             errors.append(np.abs(model[v] - truth) / model[f"{v}_uncertainty"])
@@ -380,9 +380,9 @@ def test_wrong_picks(data, result):
     picks.loc[wrong, "time"] += pd.to_timedelta(
         rng.choice([-2.0, 2.0], wrong.sum()), unit="s"
     )
-    model, _, _, fit = invert(data, tables=data.tables.replace(picks=picks))
+    _, model, _, fit = invert(data, tables=data.tables.replace(picks=picks))
     for v in ("vp", "vs"):
-        moved = np.abs(model[v] - result[0][v]) / result[0][f"{v}_uncertainty"]
+        moved = np.abs(model[v] - result.model[v]) / result.model[f"{v}_uncertainty"]
         assert (moved < 1.0).all()
     usual = fit.groupby("phase")["uncertainty"].transform("median")
     found = fit["residual"].abs() > 5.0 * usual
@@ -392,7 +392,7 @@ def test_wrong_picks(data, result):
 def test_the_uncertainties_of_picks_count(data):
     """What the picks say of themselves is less than what is expected of them."""
     picks = data.tables.picks.assign(uncertainty=0.03)
-    model, _, _, fit = invert(data, tables=data.tables.replace(picks=picks))
+    _, model, _, fit = invert(data, tables=data.tables.replace(picks=picks))
     extra = {p: model.attrs[f"{p.lower()}_time_uncertainty"] for p in "PS"}
     assert all(0.02 < e < 0.05 for e in extra.values())
     usual = np.hypot(0.03, fit["phase"].map(extra).to_numpy(dtype=float))
@@ -404,7 +404,7 @@ def test_p_picks_alone(data):
     """Without S the velocities of S stay, with all their uncertainty."""
     picks = data.tables.picks
     tables = data.tables.replace(picks=picks[picks["phase_hint"] == "P"])
-    model, delays, _, fit = quiet(data, tables=tables)
+    _, model, delays, fit = quiet(data, tables=tables)
     assert np.isnan(model.attrs["s_time_uncertainty"])
     assert model.attrs["p_time_uncertainty"] > 0.0
     np.testing.assert_allclose(model["vs"], data.start["vs"], rtol=1e-6)
@@ -421,7 +421,7 @@ def test_p_picks_alone(data):
 
 def test_what_is_certain_stays(few):
     held = [0.0, 500.0, 500.0, 0.0]
-    model, delays, located, _ = quiet(
+    located, model, delays, _ = quiet(
         few, vp_uncertainty=held, vs_uncertainty=0.0, delay_uncertainty=0.0
     )
     changed = model["vp"] != few.start["vp"]
@@ -439,7 +439,7 @@ def test_what_all_s_picks_share_is_in_the_delays(data, held):
     late = pd.to_timedelta(np.where(picks["phase_hint"] == "S", 0.1, 0.0), unit="s")
     tables = data.tables.replace(picks=picks.assign(time=picks["time"] + late))
     options = dict(start=data.earth, vp_uncertainty=0.0, vs_uncertainty=0.0)
-    model, delays, *_ = quiet(data, tables=tables, **(options if held else {}))
+    _, model, delays, _ = quiet(data, tables=tables, **(options if held else {}))
     off = delays.set_index("station")[DELAYS] - data.delays
     assert abs(delays["p_delay"].mean()) < 1e-9
     assert (np.abs(off["s_delay"] - 0.1) < 0.05).all()
@@ -454,7 +454,7 @@ def test_slow_layers_only_on_request():
     data = make(earth=earth)
     with pytest.raises(ValueError, match="low_velocity_layers"):
         invert(data, start=earth)
-    model, *_ = quiet(data, low_velocity_layers=True)
+    _, model, *_ = quiet(data, low_velocity_layers=True)
     for v in ("vp", "vs"):
         assert model[v][2] < model[v][1]
         assert (np.abs(model[v] - earth[v]) < 3.0 * model[f"{v}_uncertainty"]).all()
@@ -463,7 +463,7 @@ def test_slow_layers_only_on_request():
 @pytest.mark.parametrize("module, options", [(hypo, {}), (nll, dict(grid_spacing=1e3))])
 def test_the_results_go_into_the_locators(few, module, options):
     """The model as it is, and the table of delays as the list of them."""
-    model, delays, located, _ = quiet(few)
+    located, model, delays, _ = quiet(few)
     by_station = delays.set_index("station")[DELAYS]
     as_list = [
         (station, phase, delay)
@@ -471,7 +471,7 @@ def test_the_results_go_into_the_locators(few, module, options):
         for phase, delay in zip("PS", both, strict=True)
     ]
     one, two = (
-        module.locate(few.tables, few.inventory, model, delays=d, **options)
+        module.locate(few.tables, few.inventory, model, delays=d, **options).catalog
         for d in (delays, as_list)
     )
     got, want = new_origins(one), new_origins(two)
@@ -491,7 +491,7 @@ def test_events_left_out(few):
     of_second = picks["event_id"] == ids[1]
     picks = picks[~of_second | (of_second.cumsum() <= 4)]
     with pytest.warns(sw.EventSkippedWarning) as record:
-        _, _, located, fit = invert(
+        located, _, _, fit = invert(
             few, tables=tables.replace(origins=origins, picks=picks)
         )
     text = [str(w.message) for w in record if w.category is sw.EventSkippedWarning]

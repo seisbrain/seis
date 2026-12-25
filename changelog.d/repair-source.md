@@ -1,7 +1,0 @@
-### Changed
-
-- `seis.source.spectra` uses a record up to 0.8 of its Nyquist frequency at most, whatever `freqmax` says. Up to the Nyquist frequency, a fit took the anti-alias filter for attenuation: records of 20 samples/s with the default `freqmax` of 30 Hz gave 1.6 to 11 times the true stress drop. Records of 75 samples/s and more give the same as before with the default band.
-- `seis.source.decompose_moment_tensor` cites Vavryčuk (2015), whose parts it gives. It named a paper of 2001, whose parts differ where the isotropic and the CLVD part have opposite signs.
-- `seis.source.decompose_moment_tensor` reads a table by the names `m_rr`, `m_tt`, `m_pp`, `m_rt`, `m_rp` and `m_tp` of its columns, and names those that are missing. It read the columns by their place: in another order they gave another mechanism.
-- `seis.source.fit_spectra` ends the integral of the radiated energy at the last frequency with a weight above 0.2, not at the end of the band. Beyond it exp(2πft\*) made most of the energy of the noise: for made-up events of Mw 3 with a t\* of 0.08 s, 80 % of the energies were 0.25 to 28 times the true one, now 0.52 to 0.90, and 4 of 10 fits had none, now all have one. Energies of records without noise are the same.
-- The docstring of `seis.source.fit_spectra`, its guide and the about page say what the uncertainties of a fit are: formal errors of the least squares, which weight the averages. The values scatter 2 to 5 times as much.

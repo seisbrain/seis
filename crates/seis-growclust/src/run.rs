@@ -5,10 +5,9 @@ use rayon::prelude::*;
 use seis_check::{checked_product, each};
 use seis_core::rng::Rng;
 use seis_core::units::in_m;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::cluster::{Catalog, ClusterResult, Merge, grow_clusters, similarity};
-use crate::config::{Config, Datum, MAX_BOOT_VALUES, MIN_BOOT, SampleType};
+use crate::config::{Config, MAX_BOOT_VALUES, MIN_BOOT, SampleType};
 use crate::data::{DiffTimes, Events, PairData, Stations, select_pairs};
 use crate::error::{GrowClustError, Result};
 use crate::geo::{DEGKM, flat_km, flat_xy_km};
@@ -23,8 +22,6 @@ const MIN_BOOT_PAIR_OBS: usize = 3;
 /// is NaN.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RelocatedEvents {
-    /// Index of the input event (0-based; rows are in input order).
-    pub event_index: Vec<i64>,
     /// Relocated latitude (degrees).
     pub lat: Vec<f64>,
     /// Relocated longitude (degrees).
@@ -229,7 +226,7 @@ pub struct Output {
     pub summary: Summary,
     /// Bootstrap distribution (when `nboot > 0`).
     pub bootstrap: Option<Bootstrap>,
-    /// Datum (km) added to depths internally (see [`Datum`]).
+    /// Datum (km) added to depths internally ([`Config::datum_km`]).
     pub datum_km: f64,
     /// Non-fatal problems found while checking the inputs.
     pub warnings: Vec<String>,
@@ -419,11 +416,7 @@ pub(crate) fn check_pairs(pairs: &PairData, dts: &DiffTimes, cfg: &Config) -> Re
 
 /// Check that the travel-time tables reach the largest station distance
 /// and event depth (km).
-pub(crate) fn check_table_extent(
-    tables: &TravelTimeTables,
-    max_dist: f64,
-    max_dep: f64,
-) -> Result<()> {
+fn check_table_extent(tables: &TravelTimeTables, max_dist: f64, max_dep: f64) -> Result<()> {
     let tab = &tables.p;
     let del_max = tab.distance[tab.n_del() - 1];
     if max_dist > del_max {
@@ -486,15 +479,6 @@ pub(crate) fn resample_counts(pairs: &PairData, kind: SampleType, rng: &mut Rng)
     counts
 }
 
-/// The depth datum (km) of `cfg.datum`.
-fn datum_km(cfg: &Config, stations: &Stations, dts: &DiffTimes) -> Result<f64> {
-    match cfg.datum {
-        Datum::Zero => Ok(0.0),
-        Datum::Km(d) => Ok(d),
-        Datum::MeanStationElevation => stations.mean_elevation_km(dts),
-    }
-}
-
 /// Relocate with prebuilt travel-time tables (see [`relocate`]).
 pub fn relocate_with_tables(
     events: &Events,
@@ -503,24 +487,12 @@ pub fn relocate_with_tables(
     tables: &TravelTimeTables,
     config: &Config,
 ) -> Result<Output> {
-    relocate_cancellable(events, stations, dts, tables, config, &Cancel::default())
-}
-
-/// [`relocate_with_tables`] with the bootstrap's cancellation flag.
-fn relocate_cancellable(
-    events: &Events,
-    stations: &Stations,
-    dts: &DiffTimes,
-    tables: &TravelTimeTables,
-    config: &Config,
-    cancel: &Cancel,
-) -> Result<Output> {
     let cfg = config;
     tables.validate()?;
     check_run_inputs(events, stations, dts, cfg)?;
     let nq = events.len();
     let nb = cfg.nboot;
-    let datum = datum_km(cfg, stations, dts)?;
+    let datum = cfg.datum_km;
     let dep: Vec<f64> = events.depth.iter().map(|d| d + datum).collect();
     let min_dep = dep.iter().copied().fold(f64::INFINITY, f64::min);
     let max_dep = dep.iter().copied().fold(f64::NEG_INFINITY, f64::max);
@@ -564,21 +536,15 @@ fn relocate_cancellable(
         min_dep,
     };
     let rfactor = similarity(&pairs, None, cfg, 1);
-    // The resamples do not depend on the main run: run them alongside it
-    // (and stop starting them if it fails).
+    // The resamples do not depend on the main run: run them alongside it.
     let (main, resamples) = rayon::join(
-        || {
-            cancel.main(grow_clusters(
-                &cat, &pairs, None, &rfactor, tables, cfg, true,
-            ))
-        },
-        || (nb > 0).then(|| resample_all(&cat, &pairs, tables, cfg, datum, cancel)),
+        || grow_clusters(&cat, &pairs, None, &rfactor, tables, cfg, true),
+        || (nb > 0).then(|| resample_all(&cat, &pairs, tables, cfg, datum)),
     );
     let main = main?;
     let resid = residual_stats(&main, &pairs, tables, cfg);
 
     let mut ev = RelocatedEvents {
-        event_index: (0..nq as i64).collect(),
         lat: main.lat.clone(),
         lon: main.lon.clone(),
         depth: main.dep.iter().map(|d| d - datum).collect(),
@@ -643,42 +609,15 @@ pub(crate) struct ResampleRow<'a> {
     pub size: &'a mut [i64],
 }
 
-/// Lets a failed main pass stop the bootstrap that runs alongside it: a
-/// resample that has not started when the main pass fails is skipped
-/// (its row is left at zero; the run returns the main pass's error).
-#[derive(Default)]
-pub(crate) struct Cancel {
-    stop: AtomicBool,
-    started: AtomicUsize,
-}
-
-impl Cancel {
-    /// `main`, noting its failure.
-    pub fn main<T>(&self, main: Result<T>) -> Result<T> {
-        if main.is_err() {
-            self.stop.store(true, Ordering::Relaxed);
-        }
-        main
-    }
-
-    /// Number of resamples started.
-    #[cfg(test)]
-    pub fn started(&self) -> usize {
-        self.started.load(Ordering::Relaxed)
-    }
-}
-
 /// Run the `cfg.nboot` resamples in parallel: resample `ib` draws its
 /// counts from stream `ib + 1` of `cfg.seed` and writes its row through
 /// `resample`, so the result does not depend on the number of threads. If
 /// resamples fail, the error of the lowest-numbered one is returned. The
-/// horizontal coordinates are left in `lat` (h1) and `lon` (h2). Resamples
-/// not started when `cancel` is set are skipped.
+/// horizontal coordinates are left in `lat` (h1) and `lon` (h2).
 pub(crate) fn run_resamples(
     nq: usize,
     pairs: &PairData,
     cfg: &Config,
-    cancel: &Cancel,
     resample: impl Fn(&[u32], ResampleRow<'_>) -> Result<()> + Sync,
 ) -> Result<Bootstrap> {
     let nb = cfg.nboot;
@@ -705,10 +644,6 @@ pub(crate) fn run_resamples(
         .zip(b.cluster_size.par_chunks_mut(nq))
         .enumerate()
         .map(|(ib, (((((h1, h2), depth), time), cluster), size))| {
-            if cancel.stop.load(Ordering::Relaxed) {
-                return Ok(());
-            }
-            cancel.started.fetch_add(1, Ordering::Relaxed);
             let mut rng = Rng::for_stream(cfg.seed, ib as u64 + 1);
             let counts = resample_counts(pairs, cfg.samp_type, &mut rng);
             resample(
@@ -788,10 +723,9 @@ fn resample_all(
     tables: &TravelTimeTables,
     cfg: &Config,
     datum: f64,
-    cancel: &Cancel,
 ) -> Result<Bootstrap> {
     let nq = cat.lat.len();
-    run_resamples(nq, pairs, cfg, cancel, |counts, row| {
+    run_resamples(nq, pairs, cfg, |counts, row| {
         let rf = similarity(pairs, Some(counts), cfg, MIN_BOOT_PAIR_OBS);
         let r = grow_clusters(cat, pairs, Some(counts), &rf, tables, cfg, false)?;
         row.h1.copy_from_slice(&r.lat);
@@ -843,7 +777,6 @@ pub(crate) mod tests {
         dep: Vec<f64>,
         slat: Vec<f64>,
         slon: Vec<f64>,
-        elev: Vec<f64>,
         ev1: Vec<i64>,
         ev2: Vec<i64>,
         sta: Vec<i64>,
@@ -864,7 +797,6 @@ pub(crate) mod tests {
                 dep,
                 slat: Vec::new(),
                 slon: Vec::new(),
-                elev: Vec::new(),
                 ev1: Vec::new(),
                 ev2: Vec::new(),
                 sta: Vec::new(),
@@ -878,7 +810,6 @@ pub(crate) mod tests {
                 d.slat.push(36.0 + r * az.cos() / DEGKM);
                 d.slon
                     .push(-117.0 + r * az.sin() / (DEGKM * 36f64.to_radians().cos()));
-                d.elev.push(500.0 + 100.0 * k as f64);
             }
             for (a, b) in [(0usize, 1usize), (2, 3)] {
                 for s in 0..8 {
@@ -919,7 +850,6 @@ pub(crate) mod tests {
             let st = Stations {
                 lat: (&self.slat[..]).into(),
                 lon: (&self.slon[..]).into(),
-                elev: (&self.elev[..]).into(),
             };
             let dts = DiffTimes {
                 ev1: (&self.ev1[..]).into(),
@@ -969,40 +899,17 @@ pub(crate) mod tests {
     }
 
     /// A main pass that fails (its 3 km search box reaches below the 20 km
-    /// table) stops the bootstrap: on one thread `rayon::join` runs the
-    /// main pass first, so no resample starts. With a main pass that
-    /// succeeds all 100 run.
+    /// table) gives its own error, with resamples too.
     #[test]
-    fn failed_main_pass_cancels_the_bootstrap() {
-        let cfg = Config {
-            nboot: 100,
-            ..cfg()
-        };
+    fn failed_main_pass_with_a_bootstrap() {
+        let cfg = Config { nboot: 3, ..cfg() };
         let tables = setup(&cfg);
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(1)
-            .build()
-            .unwrap();
-        for (depth, ok, started) in [(19.5, false, 0), (6.0, true, 100)] {
-            let d = Data::new(&tables, depth);
-            let cancel = Cancel::default();
-            let out = pool.install(|| {
-                d.run_with(|ev, st, dts| relocate_cancellable(ev, st, dts, &tables, &cfg, &cancel))
-            });
-            match out {
-                Ok(_) => assert!(ok, "depth {depth}"),
-                Err(e) => {
-                    assert!(!ok, "depth {depth}");
-                    assert!(matches!(e, GrowClustError::OutsideTable { .. }), "{e}");
-                    assert_eq!(
-                        e.to_string(),
-                        "position outside the travel-time table (distance 8499.144 m, depth \
-                         21150 m below the datum); extend tt_del1 or tt_dep1"
-                    );
-                }
-            }
-            assert_eq!(cancel.started(), started, "depth {depth}");
-        }
+        let err = Data::new(&tables, 19.5).run(&tables, &cfg).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "position outside the travel-time table (distance 8499.144 m, depth 21150 m below \
+             the datum); extend tt_del1 or tt_dep1"
+        );
     }
 
     #[test]
@@ -1029,7 +936,7 @@ pub(crate) mod tests {
             assert_eq!(out.merges.n_pairs[m], 1);
             assert_eq!(out.merges.n_dt[m], 16);
         }
-        assert_eq!(e.event_index, vec![0, 1, 2, 3, 4]);
+        assert_eq!(e.lat.len(), 5);
         // the isolated event keeps its catalog location; no values are NaN
         assert_eq!(
             (e.lat[4], e.lon[4], e.depth[4], e.time[4]),
@@ -1055,45 +962,25 @@ pub(crate) mod tests {
 
     #[test]
     fn station_datum_shifts_depths() {
-        let cfg = Config {
-            datum: Datum::MeanStationElevation,
-            ..cfg()
+        let plain = cfg();
+        let tables = setup(&plain);
+        let d = Data::new(&tables, 6.0);
+        let raised = Config {
+            datum_km: 0.85,
+            ..plain.clone()
         };
-        let tables = setup(&cfg);
-        let mut d = Data::new(&tables, 6.0);
-        // an unused station without elevation is ignored
-        d.slat.push(36.0);
-        d.slon.push(-117.0);
-        d.elev.push(f64::NAN);
-        let plain = d
-            .run(
-                &tables,
-                &Config {
-                    datum: Datum::Zero,
-                    ..cfg.clone()
-                },
-            )
-            .unwrap();
-        let datum = d.run(&tables, &cfg).unwrap();
-        // mean elevation 850 m: the events sit 0.85 km deeper in the model
-        assert!((datum.datum_km - 0.85).abs() < 1e-12);
-        assert_eq!(plain.datum_km, 0.0);
+        let plain = d.run(&tables, &plain).unwrap();
+        let datum = d.run(&tables, &raised).unwrap();
+        // the events sit 0.85 km deeper in the model
+        assert_eq!((plain.datum_km, datum.datum_km), (0.0, 0.85));
+        // (the fifth event has no times, so no RMS)
+        for q in 0..4 {
+            let (a, b) = (datum.events.rms[q], plain.events.rms[q]);
+            assert!(a.is_finite() && b.is_finite() && a != b, "{q}: {a} {b}");
+        }
         assert_eq!(datum.events.depth[4], 6.0);
         assert!((datum.clusters.depth[2] - 6.0).abs() < 1e-12);
         assert_eq!(datum.events.cluster_size, plain.events.cluster_size);
-        let fixed = d
-            .run(
-                &tables,
-                &Config {
-                    datum: Datum::Km(0.85),
-                    ..cfg.clone()
-                },
-            )
-            .unwrap();
-        assert_eq!(format!("{:?}", fixed.events), format!("{:?}", datum.events));
-        // a referenced station without elevation is an error
-        d.elev[0] = f64::NAN;
-        assert!(d.run(&tables, &cfg).is_err());
     }
 
     #[test]
@@ -1110,7 +997,6 @@ pub(crate) mod tests {
         let st = Stations {
             lat: (&d.slat[..]).into(),
             lon: (&d.slon[..]).into(),
-            elev: (&d.elev[..]).into(),
         };
         let dts = DiffTimes {
             ev1: (&d.ev1[..]).into(),
@@ -1280,7 +1166,7 @@ pub(crate) mod tests {
         // (6.3 km + 0.85 km > 7 km)
         let datum = Config {
             tt_dep1: 7.0,
-            datum: Datum::MeanStationElevation,
+            datum_km: 0.85,
             ..cfg.clone()
         };
         let message = |r: Result<Output>| r.err().map(|e| e.to_string()).unwrap_or_default();

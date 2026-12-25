@@ -9,7 +9,7 @@ import matplotlib.style
 matplotlib.style.use("data/seis.mplstyle")
 ```
 
-`seis.viz` draws catalogs, records, dispersion, instrument responses, focal mechanisms and spectra with [matplotlib](https://matplotlib.org). It needs `pip install 'seis[viz]'`.
+`seis.viz` draws catalogs, records, dispersion, instrument responses, focal mechanisms, trial depths and spectra with [matplotlib](https://matplotlib.org). It needs `pip install 'seis[viz]'`.
 
 Each function draws on one axes and returns it, for what you want to add or change (`ax.set_title(...)`). Without `ax=` it makes a figure; `show=True` puts it on the screen. Two calls on the same axes look different, also in grey, and must have the same units, `center` or `reference_time`. `label=` names them in the legend, which mostly stands beside the axes: make your own figures with `layout="constrained"`, which leaves room for it.
 
@@ -78,14 +78,16 @@ Curves that are computed, measured or picked, and the images that they are picke
 
 ```{python}
 #| fig-alt: "Phase and group velocity of Rayleigh waves from 1 to 40 s."
+import seis
 from seis import surface
-from seis.core import velocity
 
-model = velocity.layered_model(
-    [0.0, 5_000.0, 30_000.0], [5_500.0, 6_300.0, 8_100.0], [3_200.0, 3_600.0, 4_500.0],
+crust = seis.LayeredModel(
+    depth_min=[0.0, 5_000.0, 30_000.0],
+    vp=[5_500.0, 6_300.0, 8_100.0],
+    vs=[3_200.0, 3_600.0, 4_500.0],
     density=[2_600.0, 2_800.0, 3_300.0],
 )
-ax = viz.dispersion(surface.dispersion(model, np.geomspace(1.0, 40.0, 50)))
+ax = viz.dispersion(surface.dispersion(crust, np.geomspace(1.0, 40.0, 50)))
 ```
 
 To draw curves on their image, draw the image first and then the curves on the same axes ([example](surface.qmd#measure-curves-from-earthquakes)). `against="frequency"` and `units="m"` suit soil.
@@ -103,13 +105,17 @@ The lower hemisphere in equal area, with the nodal planes and the letters P and 
 import seis.locate.hypoinverse as hypo
 import seis.source.hash as hash
 
-located = hypo.locate(ex.catalog, ex.inventory, ex.model)
-mechanisms = hash.focal_mechanisms(located, ex.inventory, ex.model)
+located = hypo.locate(ex.catalog, ex.inventory, ex.model).catalog
+mechanisms = hash.focal_mechanisms(located, ex.inventory, ex.model).catalog
 event_id = mechanisms.events["event_id"].iloc[0]
 ax = viz.stereonet(mechanisms, event_id=event_id)
 ```
 
 The first motions need the rays of the arrivals, which HASH writes for the located events that it has a `velocity_model` for. Without `event_id=` it draws the mechanisms of all events. It takes a table with `strike` and `dip` as well, such as that of [`catalog.fault_planes`](catalog.qmd), and the [stress of SATSI](satsi.qmd#plot).
+
+## Draw the fit at each trial depth {#source-depth}
+
+`viz.source_depth(result.trials)` shows how well the moment tensor of ISOLA's `result` fits at each trial depth ([example](isola.qmd#depth)). For one of several events: `result.trials.query("event_id == @event_id")`.
 
 ## Draw spectra and their fits {#spectra}
 

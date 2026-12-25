@@ -25,8 +25,7 @@ use crate::Projection;
 use crate::error::{NllError, Result, parse_err};
 use crate::grid2time::{Station, TimeGridMode};
 use crate::locate::{
-    DuplicatePolicy, Exclude, Gaussian, Gaussian2, LocateConfig, Method, OctTreeParams, Search,
-    StationDelay,
+    Gaussian, Gaussian2, LocateConfig, MAX_ARRIVALS, Method, OctTreeParams, Search, StationDelay,
 };
 use crate::obs::PhaseIds;
 use crate::velocity::Layer;
@@ -277,7 +276,7 @@ impl Statement {
         }
     }
 
-    fn word(&self, name: &str) -> Result<&str> {
+    pub fn word(&self, name: &str) -> Result<&str> {
         match self.get(name) {
             Some(Value::Str(s)) => Ok(s),
             _ => Err(missing(&self.keyword, name)),
@@ -571,8 +570,9 @@ impl Control {
 
     /// The location configuration (`LOCGRID`, `LOCSEARCH`, `LOCMETH`,
     /// `LOCGAU`, `LOCGAU2`, `LOCPHASEID`, `LOCANGLES`, `LOCDELAY`,
-    /// `LOCEXCLUDE`, `TRANS`, `CONTROL` seed). A statement that would change
-    /// the locations and is none of these is an error.
+    /// `TRANS`, `CONTROL` seed). `LOCEXCLUDE`, which leaves out picks, is for
+    /// the caller. Another statement that would change the locations is an
+    /// error.
     pub fn locate_config(&self) -> Result<LocateConfig> {
         let unknown = |s: &&Statement| {
             let off = ["LOCSTAWT", "LOCELEVCORR"].contains(&s.keyword.as_str())
@@ -656,8 +656,21 @@ impl Control {
         if let Some(v) = m.int("min_num_phases").ok().and_then(nonneg) {
             c.min_num_arrivals = v;
         }
-        if let Some(v) = m.int("max_num_phases").ok().and_then(nonneg) {
-            c.max_num_arrivals = v.min(crate::locate::MAX_ARRIVALS);
+        let limits = |name: &str, given: String| {
+            Err(NllError::InvalidParameter(format!(
+                "LOCMETH {name}: seis has none, so give -1, not {given}, and reject \
+                 those picks in the catalog"
+            )))
+        };
+        match m.int("max_num_phases") {
+            Ok(v) if (0..MAX_ARRIVALS as i64).contains(&v) => {
+                return limits("maxNumberPhases", v.to_string());
+            }
+            _ => {}
+        }
+        match m.num("min_dist_sta_grid") {
+            Ok(v) if v > 0.0 => return limits("minDistStaGrid", v.to_string()),
+            _ => {}
         }
         if let Some(v) = m.int("min_num_s_phases").ok().and_then(nonneg) {
             c.min_num_s_arrivals = v;
@@ -665,12 +678,6 @@ impl Control {
         if let Ok(v) = m.num("vp_vs_ratio") {
             // NLLoc: a positive ratio times the P grids for S; else off
             c.vp_vs_ratio = (v > 0.0).then_some(v);
-        }
-        if let Ok(v) = m.num("min_dist_sta_grid") {
-            c.min_dist_sta_grid = v;
-        }
-        if let Ok(v) = m.int("reject_duplicate_arrivals") {
-            c.duplicates = DuplicatePolicy::from_flag(v);
         }
         if let Some(g2) = self.last("LOCGAU2") {
             c.gaussian2 = Some(Gaussian2 {
@@ -689,12 +696,6 @@ impl Control {
                 station: d.word("label")?.to_string(),
                 phase: d.word("phase")?.to_string(),
                 delay: d.num("delay")?,
-            });
-        }
-        for x in self.all("LOCEXCLUDE") {
-            c.exclude.push(Exclude {
-                station: x.word("label")?.to_string(),
-                phase: x.word("phase")?.to_string(),
             });
         }
         if let Some(seed) = self.last("CONTROL").and_then(|s| s.int("random_seed").ok()) {
@@ -794,12 +795,9 @@ LOCTOPO_SURFACE topo.grd 1
         let cfg = c.locate_config().unwrap();
         assert_eq!(cfg.method, Method::EdtOtWt);
         assert_eq!(cfg.min_num_arrivals, 4);
-        assert_eq!(cfg.max_num_arrivals, crate::locate::MAX_ARRIVALS);
-        assert_eq!(cfg.duplicates, DuplicatePolicy::RejectAll);
         assert_eq!(cfg.seed, 54321);
         assert_eq!(cfg.gaussian2.unwrap().max, 2.0);
         assert_eq!(cfg.delays[0].delay, 0.25);
-        assert_eq!(cfg.exclude[0].phase, "S");
         assert!(cfg.phase_ids.is("Pg", "P"));
         assert_eq!(c.qual2err().unwrap().len(), 5);
         match cfg.search {
@@ -843,6 +841,20 @@ LOCTOPO_SURFACE topo.grd 1
         ] {
             let c = Control::parse(&format!("{base}{bad}\n")).unwrap();
             assert!(c.locate_config().is_err(), "{bad}");
+        }
+        // limits of the picks that seis does not have: refused where they count
+        for (limits, refused) in [
+            ("-1 -1 -1 6 -1.0", None),
+            ("2000 -1 -1 6 0.0", None),
+            ("10 -1 -1 6 -1.0", Some("maxNumberPhases")),
+            ("-1 -1 -1 6 5.0", Some("minDistStaGrid")),
+        ] {
+            let c = format!("{base}LOCSEARCH GRID 100\nLOCMETH EDT 9999.0 4 {limits} 1\n");
+            let c = Control::parse(&c).unwrap().locate_config();
+            match refused {
+                None => assert!(c.is_ok(), "{limits}"),
+                Some(name) => assert!(c.unwrap_err().to_string().contains(name)),
+            }
         }
         let c = Control::parse("GTMODE GRID1D\nGTSRCE A LATLONDM 1 2 3 4\nGTSRCE B XYZ 1").unwrap();
         assert!(c.time_mode().is_err());

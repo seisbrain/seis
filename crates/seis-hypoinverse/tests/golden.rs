@@ -28,9 +28,10 @@
 //! (on by the same rule as ``SEIS_GOLDEN_EXACT``), which rewrites the
 //! fixtures and prints [`GOLDEN`] (replace it with the printed table),
 //! stating in the change why the results moved. The digests were generated
-//! from the crate before the kernel optimizations (commit 0893d745). Only
-//! the default mode of `crh_header_trial` has changed since: free trial
-//! depths near a layer top start below it (`PORTING.md`).
+//! from the crate before the kernel optimizations (commit 0893d745). Since
+//! then the default mode of `crh_header_trial` has changed: free trial
+//! depths near a layer top start below it (`PORTING.md`). Five columns
+//! were taken out later, and the digests recorded without them.
 
 mod common;
 
@@ -51,7 +52,6 @@ use seis_testsupport::{Fnv, exact_golden, note, on_threads, read_gz, write_gz};
 fn digest(out: &Locations) -> u64 {
     let mut h = Fnv::new();
     h.i64s(&out.status);
-    h.i64s(&out.invalid_pick);
     for c in [
         &out.origin_time,
         &out.latitude,
@@ -70,19 +70,15 @@ fn digest(out: &Locations) -> u64 {
         &out.pick_distance,
         &out.pick_azimuth,
         &out.pick_takeoff,
-        &out.pick_travel_time,
         &out.pick_delay,
-        &out.pick_importance,
     ] {
         h.f64s(c);
     }
     h.f64s(&out.error_axis_length);
     h.f64s(&out.error_axis_azimuth);
     h.f64s(&out.error_axis_dip);
-    h.f64s(&out.covariance);
     h.f64s(&out.singular_values);
     for c in [
-        &out.datum_stations,
         &out.n_weighted,
         &out.n_s_weighted,
         &out.n_valid,
@@ -110,8 +106,6 @@ fn digest(out: &Locations) -> u64 {
 fn pins(out: &Locations, reference: &[f64]) -> Pins {
     let mut p = Pins::default();
     p.exact("status", &out.status);
-    p.exact("invalid_pick", &out.invalid_pick);
-    p.exact("datum_stations", &out.datum_stations);
     p.exact("n_weighted", &out.n_weighted);
     p.exact("n_s_weighted", &out.n_s_weighted);
     p.exact("n_valid", &out.n_valid);
@@ -145,16 +139,13 @@ fn pins(out: &Locations, reference: &[f64]) -> Pins {
             out.error_axis_azimuth.as_slice().unwrap(),
         ),
         ("error_axis_dip", out.error_axis_dip.as_slice().unwrap()),
-        ("covariance", out.covariance.as_slice().unwrap()),
         ("singular_values", out.singular_values.as_slice().unwrap()),
         ("pick_residual", &out.pick_residual),
         ("pick_weight", &out.pick_weight),
         ("pick_distance", &out.pick_distance),
         ("pick_azimuth", &out.pick_azimuth),
         ("pick_takeoff", &out.pick_takeoff),
-        ("pick_travel_time", &out.pick_travel_time),
         ("pick_delay", &out.pick_delay),
-        ("pick_importance", &out.pick_importance),
     ] {
         p.value(name, v);
     }
@@ -312,13 +303,13 @@ fn cases() -> Vec<Golden> {
 
 /// Digests of the default and the legacy mode of each case, bit for bit.
 const GOLDEN: &[(&str, [u64; 2])] = &[
-    ("crh_sal", [0x95f6dfe88fd57943, 0x245d7472df0fdab1]),
-    ("crt", [0xd5ed3cdaf6f784f7, 0x5a8b639cc04130b9]),
-    ("crl", [0x79087ede9b4d3ef9, 0xc6afba1eef0896c6]),
-    ("crv", [0xd6eaf7ef2bfefc4b, 0x4eab36fd5bfd6a14]),
-    ("crh_pos_delays", [0x8fba92875d4017cb, 0x0eb9bd490c52dffe]),
-    ("crh_header_trial", [0x147677248126f504, 0x2eb0546ee7286d9d]),
-    ("crh_fixed_depth", [0x7c2a4e99c7318fd0, 0x446d437570cf5b30]),
+    ("crh_sal", [0xd868deff5ffd05ed, 0x3e9338cc286a9ff2]),
+    ("crt", [0x2e1b29b9b2085020, 0x69bb32e7fb966a76]),
+    ("crl", [0x195397cd4fbc5b11, 0x3ac9d902a8f9cca1]),
+    ("crv", [0x55cc043a00b93d8a, 0xa5cb4056fd6fd2c8]),
+    ("crh_pos_delays", [0x1d7f2aba8759afeb, 0xd96a312bd878dc8b]),
+    ("crh_header_trial", [0xed5f5d7127e424c6, 0x4751361b91cecd65]),
+    ("crh_fixed_depth", [0x8e2cf7920edb403d, 0xee2b2317fddf8bfd]),
 ];
 
 /// The result of one case and mode, with the first pick time of each
@@ -465,10 +456,10 @@ fn pins_hold_every_column_of_a_result() {
     change_last!(|x| x.is_finite(), |x: &mut f64| *x += 1e-6,
         origin_time latitude longitude depth model_depth depth_datum rms erh erz gap
         min_distance trial_depth error_axis_length error_axis_azimuth error_axis_dip
-        covariance singular_values pick_residual pick_weight pick_distance pick_azimuth
-        pick_takeoff pick_travel_time pick_delay pick_importance);
+        singular_values pick_residual pick_weight pick_distance pick_azimuth pick_takeoff
+        pick_delay);
     change_last!(|_| true, |x: &mut i64| *x += 1,
-        status invalid_pick datum_stations n_weighted n_s_weighted n_valid iterations n_free);
+        status n_weighted n_s_weighted n_valid iterations n_free);
     change_last!(|_| true, |x: &mut u8| *x ^= 1, remark quality);
     change_last!(|_| true, |x: &mut bool| *x = !*x, stopped_far pick_skipped);
     let mut out = r.out.clone();

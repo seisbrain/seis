@@ -16,7 +16,7 @@ import seis.locate.hypoinverse as hypo
 from seis import examples
 
 ex = examples.load()
-located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+located = hypo.locate(ex.catalog, ex.inventory, ex.model).catalog
 ```
 """
 
@@ -73,7 +73,7 @@ class Example:
     catalog : seis.core.EventTables
         Events with P and S picks (P with polarities) and starting origins a
         few kilometres from the true locations. `seis.core.to_catalog()` gives
-        an ObsPy catalog of them, `seis.core.to_pydantic()` a pydantic one.
+        an ObsPy catalog of them.
     inventory : seis.Inventory
         The stations.
     model : LayeredModel or GridModel

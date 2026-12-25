@@ -52,7 +52,7 @@ def test_the_result_is_the_engines(dataset, rays):
     with engine_calls() as calls:
         tables = focal_mechanisms(
             to_tables(dataset.catalog), *models, sp_ratios=ratios, n_trials=5, seed=3
-        ).focal_mechanisms
+        ).catalog.focal_mechanisms
     ((inputs, out),) = calls
     ids = [str(e.resource_id) for e in dataset.catalog]
     assert inputs["use_sp_ratios"] is True

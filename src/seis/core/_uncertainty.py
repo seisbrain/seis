@@ -12,9 +12,9 @@ of a horizontal ellipse is its coverage in two dimensions (95 for HypoDD's
 from __future__ import annotations
 
 import math
-from statistics import NormalDist
 
 import numpy as np
+from scipy.special import erfinv
 
 #: The confidence level (%) of one standard deviation of a Gaussian (the
 #: level of a one-sigma uncertainty).
@@ -68,38 +68,19 @@ def standard_deviation(uncertainty, confidence_level, dimensions=1) -> np.ndarra
         known &= np.abs(level - _EXACT_ONE_SIGMA) > ONE_SIGMA_TOLERANCE
     factor = np.ones(value.shape)
     levels, where = np.unique(level[known], return_inverse=True)
-    # (Python floats: their underflow raises under no numpy error state)
-    if dimensions == 1:
-        scale = [_quantile(p) for p in levels.tolist()]
-    else:
-        scale = [math.sqrt(-2.0 * math.log1p(-p / 100.0)) for p in levels.tolist()]
-    factor[known] = np.array(scale, dtype=np.float64)[where]
-    # a divisor that underflows to 0 (a level within 1e-321 % of 0) gives inf
+    # (a level within 1e-321 % of 0 underflows to a divisor of 0, which gives inf)
     with np.errstate(all="ignore"):
+        if dimensions == 1:
+            scale = math.sqrt(2.0) * erfinv(levels / 100.0)
+        else:
+            scale = np.array([math.sqrt(-2.0 * math.log1p(-p / 100.0)) for p in levels])
+        factor[known] = scale[where]
         sigma = value / factor
     # 0 (not given) stays 0; a standard deviation that underflows to 0 is the
     # smallest of its sign (0 would read as not given, and an error's sign
     # be lost)
     tiny = np.copysign(math.ulp(0.0), value)
     return np.where(value == 0.0, value, np.where(sigma == 0.0, tiny, sigma))
-
-
-def _quantile(level: float) -> float:
-    """The normal quantile z of a central interval of ``level`` % (in
-    (0, 100)): erf(z / sqrt(2)) = level / 100. Below 1 %, where
-    0.5 + level / 200 loses the level's digits, from the series of erfinv
-    (to 4e-16 there); where 0.5 + level / 200 rounds to 1 (100 - 1 ulp),
-    from the upper tail, which ``NormalDist.inv_cdf`` takes exactly."""
-    if level < 1.0:
-        # sqrt(2) erfinv(level / 100): y + y^3/3 + 7 y^5/30 + 127 y^7/630
-        y = level * (math.sqrt(math.pi) / 200.0)
-        y2 = y * y
-        series = 1.0 + y2 * (1.0 / 3.0 + y2 * (7.0 / 30.0 + y2 * (127.0 / 630.0)))
-        return math.sqrt(2.0) * y * series
-    p = 0.5 + level / 200.0
-    if p == 1.0:
-        return -NormalDist().inv_cdf((100.0 - level) / 200.0)
-    return NormalDist().inv_cdf(p)
 
 
 __all__ = ["MAD_LEVEL", "ONE_SIGMA", "ONE_SIGMA_TOLERANCE", "standard_deviation"]

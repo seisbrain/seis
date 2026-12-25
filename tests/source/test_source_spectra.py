@@ -257,8 +257,8 @@ def test_stations_without_a_pick_of_the_phase_have_no_spectrum():
         source.fit_spectra(tables.select([]), d.inventory, d.model, spec)
 
 
-def test_stations_without_an_s_pick_are_routine():
-    """No warning where other stations of the event have one."""
+def test_stations_and_events_without_an_s_pick_are_routine():
+    """No warning where other stations or events have one."""
     d = dataset()
     tables = T.to_tables(d.catalog)
     p, s = (tables.picks[tables.picks.phase_hint == hint] for hint in "PS")
@@ -268,7 +268,10 @@ def test_stations_without_an_s_pick_are_routine():
         warnings.simplefilter("error")
         spec = source.spectra(tables, d.stream)
         source.spectra(tables, d.stream, phase="P")
+        one = kept[kept.event_id == kept.event_id.iloc[0]]
+        mixed = source.spectra(tables.replace(picks=pd.concat([p, one])), d.stream)
     assert set(labels(spec, "station")) == set(kept.station)
+    assert set(labels(mixed, "event_id")) == set(one.event_id)
 
 
 def test_a_band_beyond_the_pre_filt_warns():

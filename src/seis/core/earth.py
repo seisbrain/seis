@@ -912,13 +912,23 @@ def to_model(velocity_model: ModelLike, *, vp_vs_ratio: float | None = None) -> 
     return LayeredModel(**velocity_model)
 
 
+#: Whether a program takes a fluid: what it says of one, and the layers that must be
+#: solid.
+_FLUID = {
+    "no": ("no fluid, and this model has one", slice(None)),
+    "on top": ("a fluid only on top, and this model has one deeper", slice(1, None)),
+    "not on top": ("no fluid on top, and this model has one", slice(1)),
+    "yes": ("", slice(0)),
+}
+
+
 class _Takes(NamedTuple):
     """
     What a program can take: the kinds of models, the numbers it needs beside ``vp``,
-    and whether there may be a fluid (``"no"``, ``"on top"`` or ``"yes"``). ``ratio``:
-    it has the option ``vp_vs_ratio``. ``shallow``: all layers may lie within 100 m of
-    sea level, which in a program of earthquakes were meant in km, probably. ``grid``:
-    what to do with a grid instead.
+    and whether there may be a fluid (`_FLUID`). ``ratio``: it has the option
+    ``vp_vs_ratio``. ``shallow``: all layers may lie within 100 m of sea level, which in
+    a program of earthquakes were meant in km, probably (REAL's go on to TauP, which
+    says so). ``grid``: what to do with a grid instead.
     """
 
     kinds: tuple[type, ...]
@@ -937,7 +947,7 @@ _LOCATE = "locate with seis.locate.nonlinloc"
 #: What each program can take, as `model_for()` checks it: a row for each.
 PROGRAMS = {
     "Octo": _Takes(_LAYERS, ("vs",), "no"),
-    "REAL": _Takes(_LAYERS, ("vs",), "no"),
+    "REAL": _Takes(_LAYERS, ("vs",), "no", shallow=True),
     "HypoDD": _Takes(
         _LAYERS, ("vs",), "no", grid=f"relocate with seis.locate.growclust and {_TIMES}"
     ),
@@ -947,11 +957,11 @@ PROGRAMS = {
         _DEPTH, ("vs",), "no", grid=f"give {_TIMES} and no velocity_model"
     ),
     "HASH": _Takes(
-        _DEPTH, (), "no", grid=f"{_LOCATE} and give HASH its catalog, without a model"
+        _DEPTH, (), "yes", grid=f"{_LOCATE} and give HASH its catalog, without a model"
     ),
     # (it locates with P alone where there is no vs)
     "NonLinLoc": _Takes((*_DEPTH, GridModel), (), "no"),
-    "TauP": _Takes(_DEPTH, ("vs",), "yes"),
+    "TauP": _Takes(_DEPTH, ("vs",), "not on top"),
     "first_arrival": _Takes(_LAYERS, ("vs",), "no"),
     "seis.surface": _Takes(_LAYERS, ("vs", "density"), "on top", shallow=True),
     "hspec96": _Takes(_LAYERS, _WAVES, "no", shallow=True),
@@ -989,28 +999,22 @@ def model_for(program: str, velocity_model, *, vp_vs_ratio=None) -> Any:
         )
     model = to_model(model, vp_vs_ratio=vp_vs_ratio)
     if missing := [n for n in takes.needs if n not in model._numbers]:
-        way = f"model.replace({', '.join(f'{n}=...' for n in missing)})"
+        way = "add them" if len(missing) > 1 else "add it"
         if kind is SectionModel:
-            way = f"its layers and bodies {_listed(missing)}"
+            way += " to its layers and bodies"
         if takes.ratio:
-            way += " or vp_vs_ratio"
+            way += ", or give vp_vs_ratio"
         raise ValueError(
-            f"{program} needs {_listed(missing)}, which this model doesn't have: give "
-            f"{way}"
+            f"{program} needs {_listed(missing)}, which this model doesn't have: {way}"
         )
-    if takes.fluid != "yes" and "vs" in model._numbers:
-        fluid = model._values("vs") == 0
-        on_top = takes.fluid == "on top"
-        if fluid[1 if on_top else 0 :].any():
-            way = "end it above the fluid"
-            if kind is GridModel:
-                way = "give those cells an S velocity"
-            elif fluid[0] and not on_top:
-                way = "begin it below the fluid"
-            raise ValueError(
-                f"{program} takes {'a fluid only on top' if on_top else 'no fluid'}, "
-                f"and this model has one{' deeper' if on_top else ''} (vs is 0): {way}"
-            )
+    says, solid = _FLUID[takes.fluid]
+    if "vs" in model._numbers and (model._values("vs")[solid] == 0).any():
+        way = "end it above the fluid"
+        if kind is GridModel:
+            way = "give those cells an S velocity"
+        elif takes.fluid != "on top" and model._values("vs")[0] == 0:
+            way = "begin it below the fluid"
+        raise ValueError(f"{program} takes {says} (vs is 0): {way}")
     if isinstance(model, _Table) and not takes.shallow:
         name = model._args.columns[0]
         warn_km(model._args[name].to_numpy(), f"velocity_model.{name}")

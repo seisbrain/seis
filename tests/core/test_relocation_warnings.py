@@ -40,7 +40,7 @@ def run(program, dataset, dt, catalog=None, **kw):
         warnings.simplefilter("always")
         out = program.relocate(
             catalog, dataset.inventory, dataset.model, differential_times=dt, **kw
-        )
+        ).catalog
     return out, {w.category: str(w.message) for w in caught}
 
 

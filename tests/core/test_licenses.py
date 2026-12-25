@@ -24,7 +24,6 @@ REQUIRED = [
     "crates/seis-waveform/LICENSE-NUMPY",
     "crates/seis-waveform/LICENSE-SCIPY",
     "crates/seis-xcorr/LICENSE-DETEX",
-    "src/seis/core/LICENSE-OBSPLUS",
 ]
 NOTICES = sorted(
     {
@@ -39,9 +38,4 @@ def test_notice_is_shipped_unchanged(path):
     dist = distribution("seis")
 
     assert path in dist.metadata.get_all("License-File")
-    text = dist.read_text(f"licenses/{path}")
-    if path.startswith("src/") and not (ROOT / "src").exists():
-        # CI tests an installed wheel with src/ removed
-        assert "GNU LESSER GENERAL PUBLIC LICENSE" in text
-    else:
-        assert text == (ROOT / path).read_text()
+    assert dist.read_text(f"licenses/{path}") == (ROOT / path).read_text()

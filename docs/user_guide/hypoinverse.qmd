@@ -14,7 +14,7 @@ import seis.locate.hypoinverse as hypo
 from seis import examples
 
 ex = examples.load()
-located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+located = hypo.locate(ex.catalog, ex.inventory, ex.model).catalog
 o, t = located.origins.query("preferred").iloc[0], ex.truth.iloc[0]
 print(f"depth {o.depth:.0f} m (true {t.depth:.0f} m)")
 print(f"RMS residual {o.standard_error:.4f} s")
@@ -23,7 +23,7 @@ print(f"RMS residual {o.standard_error:.4f} s")
 Your own files go in the same way ([Your data](workflow.qmd#your-data)):
 
 ```python
-located = hypo.locate("picks.xml", "stations.xml", "model.csv")
+located = hypo.locate("picks.xml", "stations.xml", "model.csv").catalog
 ```
 
 - **Picks:** first-arrival P and S ([which phases](basics.qmd#events-and-picks)); of each event, the first P and the first S at a station ([Check your picks](check_picks.qmd)); pick uncertainties, as standard deviations, only weight the picks, and one above 0.4 s takes a pick out, which leaves its arrival with a `time_weight` of 0 (`weight_thresholds` of the [settings](#settings)); picks with an infinite or negative uncertainty are left out.
@@ -36,8 +36,8 @@ located = hypo.locate("picks.xml", "stations.xml", "model.csv")
 | `vp_vs_ratio`, `s_velocity_model` | none | The S velocities where the model has those of P alone: the ratio, or for a CRH file or a `CrustModel` a second one. |
 | `delays` | none | [Station delays](#station-residuals). |
 | `start_from` | `"catalog"` | An event starts at its epicentre and time; without an epicentre, or with `"station"`, below the station with the earliest P. |
-| `trial_depths` | none | Depth at which every event starts (m below the [stations' height](#depth-datum): 5000 under stations at 1500 m is 3500 m below sea level; in a gradient model m below sea level); of several, the usable result with the smallest residuals stays. Without it, an event starts at its own depth, or at 5000 m if it has none or one above the model. The result can depend on it, above all for [shallow events](#shallow-events). |
-| `fix_depth` | False | Hold the depth at the start. An origin above the model, such as that of an event under a mountain, is held at the model top. An event without a depth is not located: give `trial_depths`. |
+| `trial_depth` | none | Depth at which every event starts (m below the [stations' height](#depth-datum): 5000 under stations at 1500 m is 3500 m below sea level; in a gradient model m below sea level). Without it, an event starts at its own depth, or at 5000 m if it has none or one above the model. The result can depend on it, above all for [shallow events](#shallow-events). |
+| `fix_depth` | False | Hold the depth at the start. An origin above the model, such as that of an event under a mountain, is held at the model top. An event without a depth is not located: give `trial_depth`. |
 | `min_picks` | 4 | Fewest picks that locate an event. Picks of a weight above 0.1 count (the mean weight is 1); `used_phase_count` counts those of any weight. |
 | `reading_error` | 0.1 | Error of a pick (s) from which ERH and ERZ are computed, whatever the picks' own uncertainties. |
 | `full_weight_distance` | 50000 | Stations count fully up to this distance (m), less and less beyond it, and not at all from three times it. Where the second closest station is farther, its distance takes the place of this one. |
@@ -112,7 +112,7 @@ event, number = picks["event_id"].factorize()[0], picks.groupby("event_id").cumc
 cat = ex.catalog.replace(picks=picks[(event != 1) | (number < 3)])  # 3 of one event
 with warnings.catch_warnings():
     warnings.simplefilter("ignore", sw.LocationFailedWarning)
-    out = hypo.locate(cat, ex.inventory, ex.model)
+    out = hypo.locate(cat, ex.inventory, ex.model).catalog
 
 
 comments = out.events["comments"].explode().dropna()
@@ -144,7 +144,7 @@ The example has none. With P and S exchanged at 2 of 14 stations, only 32 % of t
 
 ## Shallow events, and depths from a wrong start {#shallow-events}
 
-Shallow events can stay kilometres too deep, as in the original, and only sometimes a large ERZ or a grade C shows it: try `trial_depths=500.0`. The events here are at depths of 20 to 300 m:
+Shallow events can stay kilometres too deep, as in the original, and only sometimes a large ERZ or a grade C shows it: try `trial_depth=500.0`. The events here are at depths of 20 to 300 m:
 
 ```{python}
 import numpy as np
@@ -159,8 +159,12 @@ shallow = examples.make_synthetic(
     n_events=8, n_stations=14, velocity_model=model, station_radius=60_000.0,
     depth_min=20.0, depth_max=300.0, pick_noise=0.03, seed=5,
 )
-deep = hypo.locate(shallow.catalog, shallow.inventory, model, trial_depths=5000.0)
-high = hypo.locate(shallow.catalog, shallow.inventory, model, trial_depths=500.0)
+deep = hypo.locate(
+    shallow.catalog, shallow.inventory, model, trial_depth=5000.0
+).catalog
+high = hypo.locate(
+    shallow.catalog, shallow.inventory, model, trial_depth=500.0
+).catalog
 columns = ["depth", "depth_uncertainty", "standard_error", "quality"]
 pd.concat(
     {z: hypo.origin_table(x)[columns] for z, x in (("5000 m", deep), ("500 m", high))},
@@ -168,7 +172,7 @@ pd.concat(
 ).round(2)
 ```
 
-Where the two differ, the smaller RMS (`standard_error`) is only a hint: with noisy picks or a wrong model it can be that of the wrong depth. Compare with what you know of the area. `trial_depths=[500.0, 5000.0, 12000.0]` takes the smallest RMS of the usable results for every event, which also moves well located ones: of 60 ordinary events with noisy picks 6 by more than 2 km, most of them away from the truth ([more](../about/hypoinverse.qmd#one-start-or-three)).
+Where the two differ, the smaller RMS (`standard_error`) is only a hint: with noisy picks or a wrong model it can be that of the wrong depth ([more](../about/hypoinverse.qmd#differences-from-the-original)). Compare with what you know of the area.
 
 **With P picks alone, outside the network,** the epicentre too depends on the start and can stop short of the event, by 10 km and more with 6 picks, and ERH does not show it: give a start near it or S picks.
 
@@ -188,7 +192,9 @@ A depth can also be wrong without a remark, with a small ERZ and grade A or B. L
 depths = pd.concat(
     {
         z: hypo.origin_table(
-            hypo.locate(ex.catalog, ex.inventory, ex.model, trial_depths=z)
+            hypo.locate(
+                ex.catalog, ex.inventory, ex.model, trial_depth=z
+            ).catalog
         ).set_index("event_id")["depth"]
         for z in (500.0, 2000.0, 5000.0, 10000.0)
     },
@@ -225,7 +231,7 @@ def depth_error(catalog):
     return abs(table["depth"].to_numpy() - ex.truth["depth"].to_numpy()).max()
 
 
-first = hypo.locate(slow, ex.inventory, ex.model)
+first = hypo.locate(slow, ex.inventory, ex.model).catalog
 print(f"largest depth error {depth_error(first):.0f} m")
 residuals = station_residuals(first)
 residuals.groupby(["phase", "station"])["time_residual"].median().unstack().round(2)
@@ -234,10 +240,10 @@ residuals.groupby(["phase", "station"])["time_residual"].median().unstack().roun
 The residuals at the biased locations are smaller than the delays, as the locations took up part of them, so they cannot serve as the delays. Measure the delays on events whose locations you trust (here the catalog's depths, held with `fix_depth`), and pass them as `delays`, `(station, phase, delay s)`, positive where the picks come late. A delay of P leaves S alone; a station whose clock is late needs the same one for P and S:
 
 ```{python}
-held = hypo.locate(slow, ex.inventory, ex.model, fix_depth=True)
+held = hypo.locate(slow, ex.inventory, ex.model, fix_depth=True).catalog
 terms = station_residuals(held).groupby(["station", "phase"])["time_residual"].median()
 delays = [(station, phase, d) for (station, phase), d in terms.items()]
-corrected = hypo.locate(slow, ex.inventory, ex.model, delays=delays)
+corrected = hypo.locate(slow, ex.inventory, ex.model, delays=delays).catalog
 print(f"largest depth error {depth_error(corrected):.0f} m")
 ```
 
@@ -255,7 +261,8 @@ from seis import core
 stations = core.channel_table(ex.inventory).assign(elevation=2000.0)
 layers = ex.model.to_frame()
 high = layers.assign(depth_min=layers["depth_min"] - 2000.0)
-table = hypo.origin_table(hypo.locate(ex.catalog, stations, high, start_from="station"))
+found = hypo.locate(ex.catalog, stations, high, start_from="station")
+table = hypo.origin_table(found.catalog)
 error = table["depth"].to_numpy() - (ex.truth["depth"].to_numpy() - 2000.0)
 print(f"datum {table['depth_datum'].max():.0f} m, largest depth error {abs(error).max():.0f} m")
 ```
@@ -294,7 +301,7 @@ one = hypo.locate(
         "disw1": 3.5, "disw2": 7.0, "itrdi1": 1, "rmscut": 0.1, "rmsw1": 2.0,
         "wtvals": (1.0, 0.5, 0.2, 0.1),
     },
-)
+).catalog
 hypo.origin_table(one).query("preferred")[["latitude", "longitude", "depth", "quality"]]
 ```
 
@@ -369,7 +376,9 @@ The locations of [Check station residuals](#station-residuals) shift a little on
 terms = {}
 for step in range(4):
     delays = [(station, phase, d) for (station, phase), d in terms.items()]
-    held = hypo.locate(slow, ex.inventory, ex.model, fix_depth=True, delays=delays)
+    held = hypo.locate(
+        slow, ex.inventory, ex.model, fix_depth=True, delays=delays
+    ).catalog
     by_station = station_residuals(held).groupby(["station", "phase"])["time_residual"]
     change = by_station.median()[by_station.size() >= 5]
     terms = {k: terms.get(k, 0.0) + change.get(k, 0.0) for k in {*terms, *change.index}}

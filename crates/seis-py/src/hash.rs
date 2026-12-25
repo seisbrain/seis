@@ -16,18 +16,17 @@ use numpy::ndarray::{Array1, Array2, ArrayView1};
 use numpy::{IntoPyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use rayon::prelude::*;
 use seis_hash::files::{self, PhaseFile, Stations};
 use seis_hash::{
-    Events, FocalMechanisms, HashError, HashParams, Lookup, MAX_EVENTS, Observations, RaySource,
-    TableGrid, TakeoffTable,
+    Events, FocalMechanisms, HashError, HashParams, MAX_EVENTS, Observations, RaySource, TableGrid,
+    TakeoffTable,
 };
 
 use crate::common::settings::{Settings, apply, dump};
 use crate::common::units::{Metres, km, km_array, km_bounded, m, to_m};
 use crate::common::{
-    Addresses, Columns, columns, count, detach, detach_serial, functions, same_len, settings,
-    value_error, view,
+    Addresses, Columns, columns, count, detach, detach_serial, functions, settings, value_error,
+    view,
 };
 
 /// A per-event column (m) in km, its length checked first.
@@ -137,40 +136,13 @@ impl PyTakeoffTable {
         let angles: Array2<f64> = self.table.angles().mapv(flip);
         angles.into_pyarray(py)
     }
-
-    /// Takeoff angles (degrees from the downward vertical) at epicentral
-    /// ``distance`` (m) for sources at ``depth`` (m below sea level), as
-    /// HASH's GET_TTS: returns the angles (NaN where there is none) and how
-    /// each was obtained (0 none, 1 interpolated, 2 extrapolated).
-    #[allow(clippy::type_complexity)]
-    fn takeoff<'py>(
-        &self,
-        py: Python<'py>,
-        distance: PyReadonlyArray1<'py, f64>,
-        depth: PyReadonlyArray1<'py, f64>,
-    ) -> PyResult<(Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<i64>>)> {
-        let (x, z) = (view(&distance, "distance")?, view(&depth, "depth")?);
-        let n = same_len(&[("distance", x.len()), ("depth", z.len())], usize::MAX)?;
-        let table = &self.table;
-        let (angle, kind): (Vec<f64>, Vec<i64>) = detach(py, || {
-            (0..n)
-                .into_par_iter()
-                .map(|i| match table.takeoff(km(x[i]), km(z[i])) {
-                    None => (f64::NAN, 0),
-                    Some((a, Lookup::Interpolated)) => (flip(a), 1),
-                    Some((a, Lookup::Extrapolated)) => (flip(a), 2),
-                })
-                .unzip()
-        })?;
-        Ok((angle.into_pyarray(py), kind.into_pyarray(py)))
-    }
 }
 
 /// The result columns, moved into numpy without a copy.
 fn columns(py: Python<'_>, r: FocalMechanisms) -> PyResult<Bound<'_, PyDict>> {
     let out = columns!(py, r;
         "status" => failure, quality, n_polarities, n_sp_ratios, azimuthal_gap, takeoff_gap,
-        n_acceptable, n_depth_above_table, n_depth_below_table, invalid_observation,
+        n_acceptable, n_depth_below_table,
         solution_event, strike, dip, rake, fault_plane_uncertainty, aux_plane_uncertainty,
         probability, misfit_fraction, sp_misfit, station_distribution_ratio,
         solution_quality, used_event, used_observation, used_azimuth, used_takeoff,
@@ -190,11 +162,7 @@ settings! { HashParams {
 /// ``HashParams`` from the keyword parameters of `function` (``None``: the
 /// default).
 fn params(params: Option<&Bound<'_, PyDict>>, function: &str) -> PyResult<HashParams> {
-    // (the catalog API gives the solutions, not every acceptable mechanism)
-    let mut p = HashParams {
-        max_output: 0,
-        ..HashParams::default()
-    };
+    let mut p = HashParams::default();
     apply(&mut p, params, function)?;
     Ok(p)
 }
@@ -207,9 +175,7 @@ fn params(params: Option<&Bound<'_, PyDict>>, function: &str) -> PyResult<HashPa
 fn check_params(params: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
     self::params(params, "check_params")?
         .validate()
-        .map_err(value_error)?;
-    // The search kernel (SEIS_HASH_KERNEL) is chosen with the grid.
-    seis_hash::fit_kernel().map(drop).map_err(value_error)
+        .map_err(value_error)
 }
 
 /// Focal mechanisms of many events (HASH's drivers 1 to 3).
@@ -283,6 +249,7 @@ fn focal_mechanisms<'py>(
             };
             detach(py, || {
                 seis_hash::focal_mechanisms(&obs, &events, &rays, &params)
+                    .map(FocalMechanisms::from_events)
             })?
         }
         ((None, None, None), Some(tables), (Some(depth), Some(depth_sigma))) => {
@@ -296,6 +263,7 @@ fn focal_mechanisms<'py>(
                     depth_sigma: depth_sigma.view(),
                 };
                 seis_hash::focal_mechanisms(&obs, &events, &rays, &params)
+                    .map(FocalMechanisms::from_events)
             })?
         }
         _ => {
@@ -468,14 +436,6 @@ fn parse_velocity<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDic
     Ok(columns!(py, v; depth, vp).into_dict())
 }
 
-/// Name of the fit kernel build in use, ``"avx2"`` or ``"baseline"``
-/// (``seis_hash::fit_kernel``). Raises ``ValueError`` if
-/// ``SEIS_HASH_KERNEL`` is invalid.
-#[pyfunction]
-fn kernel() -> PyResult<&'static str> {
-    seis_hash::fit_kernel().map_err(value_error)
-}
-
 /// The defaults of `seis.source.hash.focal_mechanisms()`: its options and its
 /// ``settings``.
 fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
@@ -494,7 +454,7 @@ fn defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyTakeoffTable>()?;
-    functions!(m; focal_mechanisms, check_params, kernel);
+    functions!(m; focal_mechanisms, check_params);
     functions!(m;
         parse_fpfit_phase, parse_scedc_phase, parse_amplitudes, parse_corrections,
         parse_reversals, parse_stations, parse_stations_5char, parse_velocity,

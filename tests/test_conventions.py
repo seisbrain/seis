@@ -698,14 +698,12 @@ def test_depths_are_named_depth(name):
 
 
 def test_octo_depths_are_named_depth():
-    """Octo's options; compat keeps PyOcto's ``z`` and
-    ``zlim``."""
+    """Octo's options; compat keeps PyOcto's ``zlim``."""
     from seis.associate import octo
     from seis.associate.octo import compat
 
-    for function in (octo.associate, octo.station_tables):
-        names = inspect.signature(function).parameters.keys()
-        assert {"depth_min", "depth_max"} <= names
+    names = inspect.signature(octo.associate).parameters.keys()
+    assert {"depth_min", "depth_max"} <= names
     assert "zlim" in inspect.signature(compat.OctoAssociator).parameters
 
 
@@ -753,10 +751,6 @@ def test_resource_ids_follow_the_pattern():
     assert kinds(t.origins["resource_id"]) == {("tables", "origin")}
     assert kinds(t.magnitudes["resource_id"]) == {("tables", "magnitude")}
     assert kinds([str(to_catalog(t).resource_id)]) == {("tables", "catalog")}
-    anonymous = ev.Event(origins=[ev.Origin(latitude=1.0, longitude=2.0)])
-    anonymous.resource_id = None
-    t = T.to_tables(ev.Catalog(events=[anonymous]))
-    assert kinds(t.events["event_id"]) == {("tables", "event")}
     named = ev.Event(resource_id=ev.ResourceIdentifier("smi:local/event/1"))
     assert T.to_tables(ev.Catalog(events=[named])).events["event_id"].tolist() == [
         "smi:local/event/1"

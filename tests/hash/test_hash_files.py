@@ -110,7 +110,7 @@ def test_uncertainties_of_a_phase_file():
         assert card[79:82] == " 10"
         text = "\n".join([lines[0], f"{card[:79]}{value:>3}{card[82:]}", *lines[2:]])
         events = sio.read_events(text=text, file_format="hash.fpfit_phase")
-        found = hash.focal_mechanisms(events, min_picks=1, n_trials=2)
+        found = hash.focal_mechanisms(events, min_picks=1, n_trials=2).catalog
         return found.focal_mechanisms["strike_1"].tolist()
 
     assert run("0") == run("") == run("10") != run("40")
@@ -284,7 +284,7 @@ def test_sources_and_errors(tmp_path):
 
 
 def test_registered_kinds():
-    tables = sio.read_events(HASH / "north1.phase")
+    tables = sio.read_events(HASH / "north1.phase", "hash.fpfit_phase")
     assert len(tables.events) == 24 and len(tables.arrivals) == len(tables.picks)
     arr = tables.arrivals.iloc[0]
     _, picks = hio.read_fpfit_phase(HASH / "north1.phase")
@@ -296,19 +296,18 @@ def test_registered_kinds():
         picks["weight"] > 1
     ).sum()
     assert tables.origins["depth"].iloc[0] == pytest.approx(18130.0)
-    assert len(sio.read_events(HASH / "north2.phase").picks) == 1088
-    scedc = sio.read_events((HASH / "north2.phase").read_bytes())
+    scedc = sio.read_events(HASH / "north2.phase", "hash.scedc_phase")
     assert len(scedc.arrivals) == 0 and len(scedc.picks) == 1088
-    stations = sio.read_stations(HASH / "scsn.stations_5char")
+    stations = sio.read_stations(HASH / "scsn.stations_5char", "hash.stations_5char")
     assert {"network", "station", "location", "channel"} <= set(stations.columns)
-    assert len(sio.read_stations(HASH / "scsn.stations")) == 9944
-    model = sio.read_velocity_model(HASH / "vz.socal")
+    assert len(sio.read_stations(HASH / "scsn.stations", "hash.stations")) == 9944
+    model = sio.read_velocity_model(HASH / "vz.socal", "hash.velocity")
     assert isinstance(model, GradientModel)
     pd.testing.assert_frame_equal(
         model.to_frame(), hio.read_velocity(HASH / "vz.socal")
     )
     # a catalog of the phase file runs through HASH
-    result = hash.focal_mechanisms(tables, n_trials=2)
+    result = hash.focal_mechanisms(tables, n_trials=2).catalog
     assert result.focal_mechanisms["azimuthal_gap"].notna().all()
 
 
@@ -320,45 +319,6 @@ def test_bad_velocity_files():
     ):
         with pytest.raises(ValueError, match=match):
             sio.read_velocity_model(text=text, file_format="hash.velocity")
-
-
-def test_sniffers_reject_other_content():
-    sniff = {f.name: f.sniff for f in hio._FORMATS}
-    src = sio._api._source
-
-    def claims(text):
-        return {n for n, s in sniff.items() if s(src(text.encode(), None), None)}
-
-    assert claims("0 4\n1 5\n") == {"hash.velocity"}
-    assert claims("0 4\n") == set()
-    assert claims("0 4 5\n1 5 6\n") == set()
-    # phase files: event lines long enough for their ids, and cards
-    head = (HASH / "north1.phase").read_text().splitlines()[0]
-    assert claims(head + "\nIR2 IPD0\n") == {"hash.fpfit_phase"}
-    assert claims(head[:100] + "\nIR2 IPD0\n") == set()
-    assert claims(head + "\n") == set()
-    assert claims("a b\nc d\n") == set()
-    assert claims("") == set()
-    assert claims("\x00binary") == set()
-    # a station line far off the globe
-    line = (HASH / "scsn.stations").read_text().splitlines()[0]
-    assert claims(line[:41] + " 99.00000" + line[50:] + "\n") == set()
-    # a large file is sniffed from its start, cut at a line end
-    data = (HASH / "scsn.stations").read_bytes()
-    assert len(data) > 64 << 10
-    assert sio.detect_format(data) == "hash.stations"
-    assert sio.detect_format(data.replace(b"\n", b"\r")) == "hash.stations"
-    # hash_driver4's Hypoinverse archive is none of them; nor are the
-    # station lists with their separator columns filled
-    # blank lines between events and between stations are allowed
-    north2 = (HASH / "north2.phase").read_text().splitlines()[:40]
-    trailer = next(i for i, x in enumerate(north2) if not x[:4].strip())
-    north2.insert(trailer + 1, "")
-    assert claims("\n".join(north2) + "\n") == {"hash.scedc_phase"}
-    assert claims(line + "\n\n" + line + "\n") == {"hash.stations"}
-    north4 = (HASH / "north4.phase").read_text()
-    assert claims(north4) == set()
-    assert claims(line[:4] + "x" + line[5:] + "\n") == set()
 
 
 # ------------------------------------------------------------------ bindings

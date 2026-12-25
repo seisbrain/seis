@@ -155,30 +155,23 @@ def test_events_do_not_depend_on_which_sensor_has_picks(program, options, boreho
     v = (6000.0, 3500.0)
     both = pd.concat([picks, deep], ignore_index=True)
     first = table[table["location"] == ""]
-    alone = program.associate(picks, first, v, **options).origins
+    alone = program.associate(picks, first, v, **options).catalog.origins
     assert len(alone) == 1
     for p in (picks, both, both.iloc[::-1]):
         with pytest.warns(AdjustedWarning, match="12 station.*first listed"):
-            got = program.associate(p, table, v, **options).origins
+            got = program.associate(p, table, v, **options).catalog.origins
         want = alone[["latitude", "depth"]]
         np.testing.assert_allclose(got[["latitude", "depth"]], want, rtol=1e-12)
 
 
-def test_station_tables_are_at_the_places_of_the_association(borehole):
-    """Also for picks of one sensor only."""
-    _, deep, table, model = borehole
-    with pytest.warns(AdjustedWarning, match="12 station"):
-        tables = octo.station_tables(model, table, depth_min=0.0, depth_max=30e3)
-    with pytest.warns(AdjustedWarning):
-        got = octo.associate(deep, table, tables, depth_max=30e3)
-    assert tables.n_padding == 1
-    assert len(got.origins) == 1
-
-
 PROGRAMS = {
-    "octo": lambda picks, ds, **kw: octo.associate(picks, ds.inventory, ds.model, **kw),
-    "real": lambda picks, ds, **kw: real.associate(
-        picks, ds.inventory, (6000.0, 3500.0), **{"search_radius": 4e4, **kw}
+    "octo": lambda picks, ds, **kw: (
+        octo.associate(picks, ds.inventory, ds.model, **kw).catalog
+    ),
+    "real": lambda picks, ds, **kw: (
+        real.associate(
+            picks, ds.inventory, (6000.0, 3500.0), **{"search_radius": 4e4, **kw}
+        ).catalog
     ),
 }
 

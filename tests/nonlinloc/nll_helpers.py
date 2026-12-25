@@ -121,8 +121,8 @@ class Draws(shared.Draws):
 
 
 def with_arrays(call, *args, **kwargs):
-    """``call(*args, **kwargs)`` and what the binding's ``locate`` returned to it
-    (None without such a call)."""
+    """The catalog of ``call(*args, **kwargs)`` and what the binding's
+    ``locate`` returned to it (None without such a call)."""
     real, results = _nll.locate, []
 
     def spy(*a, **k):
@@ -133,4 +133,4 @@ def with_arrays(call, *args, **kwargs):
         patch.setattr(_nll, "locate", spy)
         out = call(*args, **kwargs)
     (arrays,) = results or [None]
-    return out, arrays
+    return getattr(out, "catalog", out), arrays

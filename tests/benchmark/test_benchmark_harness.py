@@ -86,11 +86,6 @@ def test_timed_sums_the_wrapped_calls_and_restores_them():
     assert target.work is saved[0]
 
 
-def test_cpu_count_without_affinity(monkeypatch):
-    monkeypatch.delattr(os, "sched_getaffinity", raising=False)
-    assert _harness.cpu_count() == (os.cpu_count() or 1)
-
-
 # ------------------------------------------------------------------ versions
 
 

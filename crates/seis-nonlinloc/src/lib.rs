@@ -67,9 +67,9 @@ pub use grid2time::{
     Station, TimeGrid, TimeGridMode, TimeGridOptions, grid2time, station_from_latlon,
 };
 pub use locate::{
-    DropReason, DuplicatePolicy, EventLocation, Events, Exclude, Gaussian, Gaussian2, IgnoreReason,
-    LocateConfig, LocatedArrival, Locations, Method, OctTreeParams, Picks, Reason, Search,
-    StationDelay, Status, locate, locate_events,
+    DropReason, EventLocation, Events, Gaussian, Gaussian2, IgnoreReason, LocateConfig,
+    LocatedArrival, Locations, Method, OctTreeParams, Picks, Reason, Search, StationDelay, Status,
+    locate, locate_events,
 };
 pub use obs::{Arrival, ObsOptions, Observations, PhaseIds, PickColumns, parse_nlloc_obs};
 pub use seis_core::grid::GridGeometry;
@@ -79,4 +79,4 @@ pub use seis_core::grid::interp;
 pub use seis_core::proj::Projection;
 /// The travel-time solvers (shared with `seis-octo`).
 pub use seis_eikonal::{Solver, fmm, plfd};
-pub use velocity::{Layer, ModelGridType, WaveType, vel2grid};
+pub use velocity::{Layer, WaveType, vel2grid};

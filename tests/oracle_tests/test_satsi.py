@@ -31,11 +31,11 @@ from satsi_helpers import (
     stress,
     tables,
 )
-from shared import PYSATSI, requires_reference
+from shared import requires_reference
 
 import seis.source.satsi as satsi
 
-pytestmark = requires_reference(PYSATSI)
+pytestmark = requires_reference("pysatsi")
 
 N_BOOTSTRAP = 500
 N_SEEDS = 30

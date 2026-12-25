@@ -11,11 +11,10 @@ from collections.abc import Mapping
 
 import pandas as pd
 
+from seis.associate._picks import Association
 from seis.associate.octo.core import SETTINGS, run
-from seis.associate.octo.models import StationTables
 from seis.citations import cite
 from seis.citations._bib import EIKONAL
-from seis.core import tables as T
 from seis.core._params import compiled_names, takes_settings
 from seis.core.stations import StationsLike
 
@@ -26,7 +25,7 @@ from seis.core.stations import StationsLike
 def associate(
     picks: pd.DataFrame,
     stations: StationsLike,
-    velocity_model: pd.DataFrame | str | os.PathLike | tuple | StationTables,
+    velocity_model: pd.DataFrame | str | os.PathLike | tuple,
     *,
     margin: float = 20_000.0,
     depth_min: float = 0.0,
@@ -36,7 +35,7 @@ def associate(
     min_s_picks: int = 0,
     max_residual: float = 1.5,
     settings: Mapping | None = None,
-) -> T.EventTables:
+) -> Association:
     """
     `seis.associate.octo.associate()` with the errors of PyOcto 0.2.2.
 
@@ -59,21 +58,23 @@ def associate(
 
     Returns
     -------
-    seis.core.EventTables
+    catalog : seis.core.EventTables
         The events, as `seis.associate.octo.associate()` gives them.
     """
-    return run(
-        picks,
-        stations,
-        velocity_model,
-        margin=margin,
-        depth_range=(depth_min, depth_max),
-        settings=settings,
-        min_picks=min_picks,
-        min_p_picks=min_p_picks,
-        min_s_picks=min_s_picks,
-        max_residual=max_residual,
-        legacy_pyocto=True,
+    return Association(
+        run(
+            picks,
+            stations,
+            velocity_model,
+            margin=margin,
+            depth_range=(depth_min, depth_max),
+            settings=settings,
+            min_picks=min_picks,
+            min_p_picks=min_p_picks,
+            min_s_picks=min_s_picks,
+            max_residual=max_residual,
+            legacy_pyocto=True,
+        )
     )
 
 

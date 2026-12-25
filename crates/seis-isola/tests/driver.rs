@@ -182,16 +182,9 @@ fn double_couple_and_fixed() {
 fn covariances() {
     let g = elements(3);
     let setup = Setup::new(records(&g, 2, TRUTH, 5, 0.02));
-    for kind in [
-        Kind::Exponential,
-        Kind::Toeplitz,
-        Kind::Nonstationary,
-        Kind::Noise,
-    ] {
+    for kind in [Kind::Toeplitz, Kind::Nonstationary, Kind::Noise] {
         let p = Params {
             covariance: kind,
-            covariance_iterations: 2,
-            correlation_time: Some(4.0),
             moving_window: Some(20.0),
             ..params()
         };
@@ -439,25 +432,10 @@ fn rejects_bad_inputs() {
     );
     assert!(
         bad(Params {
-            correlation_time: Some(f64::NAN),
-            ..params()
-        })
-        .contains("correlation_time")
-    );
-    assert!(
-        bad(Params {
             regularization: -1.0,
             ..params()
         })
         .contains("regularization")
-    );
-    assert!(
-        bad(Params {
-            covariance: Kind::Toeplitz,
-            covariance_iterations: 0,
-            ..params()
-        })
-        .contains("covariance_iterations")
     );
     for time_shift in [[0.0, -1.0], [f64::NAN, 2.0], [0.0, f64::INFINITY]] {
         assert!(

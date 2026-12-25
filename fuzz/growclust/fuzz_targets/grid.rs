@@ -1,6 +1,6 @@
 //! `TravelTimeGrid::validate` and `time` on random geometry, values and
 //! query points: never panics; valid grids give finite times for finite
-//! queries (except above the grid with the Error mode).
+//! queries.
 
 #![no_main]
 
@@ -9,7 +9,7 @@ mod common;
 use common::Bytes;
 use libfuzzer_sys::fuzz_target;
 use ndarray::Array3;
-use seis_growclust::{GridKind, GridValues, ShallowMode, TravelTimeGrid};
+use seis_growclust::{GridKind, GridValues, TravelTimeGrid};
 
 fuzz_target!(|data: &[u8]| {
     let mut b = Bytes(data);
@@ -36,12 +36,6 @@ fuzz_target!(|data: &[u8]| {
     };
     let valid = grid.validate().is_ok();
     for _ in 0..6 {
-        let shallow = match b.below(4) {
-            0 => ShallowMode::Flat,
-            1 => ShallowMode::Reflect,
-            2 => ShallowMode::Linear,
-            _ => ShallowMode::Error,
-        };
         let q = [
             b.f64(-50.0, 50.0),
             b.f64(-50.0, 50.0),
@@ -49,10 +43,9 @@ fuzz_target!(|data: &[u8]| {
             b.f64(-50.0, 50.0),
             b.f64(-50.0, 50.0),
         ];
-        let t = grid.time(q[0], q[1], q[2], q[3], q[4], shallow);
+        let t = grid.time(q[0], q[1], q[2], q[3], q[4]);
         let small = q.iter().all(|v| v.abs() < 1e6);
-        let above = q[2] < origin[2];
-        if valid && small && !(above && shallow == ShallowMode::Error) {
+        if valid && small {
             let t = t.expect("a finite query of a valid grid has a time");
             assert!(t.is_finite(), "{t}");
         }

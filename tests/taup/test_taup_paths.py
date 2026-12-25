@@ -47,8 +47,8 @@ from seis._seis import common as _common
 from seis._seis import taup as _taup
 from shared import run_with_threads, station_table
 
-from seis import core, examples, taup
-from seis.core import geo, velocity
+from seis import LayeredModel, core, examples, taup
+from seis.core import geo
 from seis.taup.compat import TauPyModel
 from seis.warnings import AdjustedWarning, DataSkippedWarning
 
@@ -62,8 +62,10 @@ DIST_TOL = 1e-9 if SAME_ARITHMETIC else 1e-4
 RAY_PARAM_RTOL = 1e-10 if SAME_ARITHMETIC else 1e-4
 FIELDS = ("p", "time", "dist", "depth")
 TOLS = dict(zip(FIELDS, (None, TIME_TOL, DIST_TOL, DEPTH_TOL), strict=True))
-CRUST = velocity.layered_model(
-    [0.0, 20000.0, 35000.0], [5800.0, 6500.0, 8040.0], [3360.0, 3750.0, 4470.0]
+CRUST = LayeredModel(
+    depth_min=[0.0, 20000.0, 35000.0],
+    vp=[5800.0, 6500.0, 8040.0],
+    vs=[3360.0, 3750.0, 4470.0],
 )
 MODEL = _taup.Model.builtin("iasp91")
 

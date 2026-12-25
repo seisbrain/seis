@@ -17,8 +17,9 @@
 //! of ``f64``, ``i64`` and ``bool`` and returning owned results:
 //!
 //! * [`driver::focal_mechanisms`]: the complete per-event procedure for many
-//!   events (flat per-observation arrays plus per-event offsets), with
-//!   results as columns ([`FocalMechanisms`]).
+//!   events (flat per-observation arrays plus per-event offsets), one
+//!   [`EventResult`] each; [`FocalMechanisms::from_events`] makes columns
+//!   of them.
 //! * [`search`]: grid searches over Monte-Carlo trials of the rays
 //!   (FOCALMC, FOCALAMP_MC) and the random subset of acceptable mechanisms.
 //! * [`prob`]: preferred mechanism and its uncertainty (MECH_PROB).
@@ -49,18 +50,17 @@ pub mod search;
 pub mod table;
 
 pub use driver::{
-    EventResult, Events, Failure, FocalMechanisms, HashParams, MAX_EVENTS, MAX_OUTPUT_ROWS,
-    MAX_TRIAL_RAYS, Mechanism, Observations, Quality, RaySource, focal_mechanisms,
+    EventResult, Events, Failure, FocalMechanisms, HashParams, MAX_EVENTS, MAX_TRIAL_RAYS,
+    Mechanism, Observations, Quality, RaySource, focal_mechanisms,
 };
 pub use error::HashError;
 pub use grid::RotationGrid;
-pub use kernel::fit_kernel;
 pub use table::{Lookup, MAX_TABLE_CELLS, TableGrid, TakeoffTable};
 
 #[cfg(test)]
 mod testutil {
     use crate::{
-        Events, FocalMechanisms, HashError, HashParams, Observations, RaySource, TakeoffTable,
+        EventResult, Events, HashError, HashParams, Observations, RaySource, TakeoffTable,
         focal_mechanisms,
     };
 

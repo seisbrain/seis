@@ -20,39 +20,9 @@ The equations below are those the Rust code computes. $\Delta t$ is the sample i
 
 ### Butterworth filters
 
-A filter of `pass_filter` of order $N$ (`corners`) starts from the analogue Butterworth low-pass prototype of unit cut-off, as SciPy's `iirfilter` designs it [@virtanen2020]:
+`pass_filter` designs its filters as SciPy's `iirfilter` does [@virtanen2020]: the analogue Butterworth low-pass prototype of order $N$ (`corners`) is moved to the corner frequencies, which are prewarped so that the digital filter has them where they are asked for, and the bilinear transform makes it digital. Band filters have order $2N$. A corner at or above the Nyquist frequency is refused.
 
-$$
-H_N(s) = \prod_{m=1}^{N} \frac{1}{s - p_m}, \qquad p_m = -\exp\left(\frac{i\pi\,(2m - N - 1)}{2N}\right), \qquad |H_N(i\Omega)|^2 = \frac{1}{1 + \Omega^{2N}},
-$$
-
-where $s$ is the Laplace variable, $p_m$ the poles (on the left half of the unit circle) and $\Omega$ the angular frequency relative to the cut-off.
-
-Each corner frequency is prewarped, so that the digital filter has its corner where it is asked for:
-
-$$
-\Omega_c = \frac{2}{\Delta t}\tan(\pi f_c \Delta t),
-$$
-
-where $f_c$ is the corner (Hz, below the Nyquist frequency $f_s/2$) and $\Omega_c$ the analogue corner (rad/s). The prototype becomes a low-pass by $s \to s/\Omega_c$, a high-pass by $s \to \Omega_c/s$, and a band-pass or band-stop between $f_1$ and $f_2$ by $s \to (s^2 + \Omega_0^2)/(B s)$ or $s \to B s/(s^2 + \Omega_0^2)$, with $\Omega_0 = \sqrt{\Omega_1 \Omega_2}$ and $B = \Omega_2 - \Omega_1$ (rad/s); band filters have order $2N$. The bilinear transform makes it digital:
-
-$$
-s = \frac{2}{\Delta t}\,\frac{z - 1}{z + 1},
-$$
-
-where $z$ is the variable of the z-transform (SciPy designs on frequencies relative to the Nyquist frequency, which gives the same filter). The poles and zeros are paired into second-order sections (SciPy's `zpk2sos`, nearest pairing), applied one after the other with zero initial state:
-
-$$
-y_k = b_0 x_k + b_1 x_{k-1} + b_2 x_{k-2} - a_1 y_{k-1} - a_2 y_{k-2},
-$$
-
-where $x_k$ and $y_k$ are a section's input and output samples and $b_0, b_1, b_2, a_1, a_2$ its coefficients. By default (`zerophase=True`) the sections run forwards over the record and then backwards, with both ends padded as SciPy's `sosfiltfilt` pads them, which cancels the phase and squares the magnitude:
-
-$$
-H_{\mathrm{zp}}(f) = |H(f)|^2,
-$$
-
-where $H(f)$ is the frequency response of the one-way filter: the order is doubled ($2N$, or $4N$ for band filters), and the response at each corner is $-6$ dB instead of $-3$ dB. A corner at or above the Nyquist frequency is refused.
+The poles and zeros are paired into second-order sections (SciPy's `zpk2sos`, nearest pairing), applied one after the other. By default (`zerophase=True`) the sections run forwards over the record and then backwards, which cancels the phase and squares the magnitude: the order is doubled ($2N$, or $4N$ for band filters), and the response at each corner is $-6$ dB instead of $-3$ dB. As in SciPy's `sosfiltfilt`, both ends are padded and each pass starts from a steady state. With `zerophase=False` the sections run forwards once, from zero initial state.
 
 ### Rotation
 
@@ -98,7 +68,13 @@ $$
 
 where $d_{ij}$ is dimensionless, between 0 and 1 for a measured pair.
 
-As in Detex, the distance of two clusters $I$ and $J$ is that of their two closest traces (single linkage), $d(I, J) = \min_{i \in I,\, j \in J} d_{ij}$. The clusters are the subtrees joined at $d \le 1 - c_{\min}$ (`min_cc`); only their merges are walked to line the traces up.
+Joining clusters $I$ and $J$ sets the distance of the new cluster to any other cluster $K$ by the `linkage` method, as SciPy's `linkage` does [@virtanen2020]:
+
+$$
+d(I \cup J, K) = \begin{cases} \min(d_{IK}, d_{JK}) & \text{single (the default, as Detex),} \\ \max(d_{IK}, d_{JK}) & \text{complete,} \\ (n_I d_{IK} + n_J d_{JK})/(n_I + n_J) & \text{average,} \\ (d_{IK} + d_{JK})/2 & \text{weighted,} \end{cases}
+$$
+
+where $n_I$ and $n_J$ are the clusters' numbers of traces. The clusters are the subtrees joined at $d \le 1 - c_{\min}$ (`min_cc`); only their merges are walked to line the traces up.
 
 ### dv/v measurements
 
@@ -217,7 +193,7 @@ On the synthetic example of the guide (picks off by 30 ms), the median error of 
 |---|---|
 | Times | each trace's times count from its origin: the reference time of the window `trim_to` cut (the pick), else its start time |
 | Pairs | every pair's correlation maximum and lag within `max_lag`, measured where the traces lie on those times: the part of the shorter trace that stays inside the other at every lag, against each equally long piece of the other, both ways and averaged for traces of one length (the coefficient and the cosine refinement of the differential times above); a peak on the edge, or no positive peak, leaves the pair unmeasured |
-| Dendrogram | single linkage on `1 - cc` (2 for an unmeasured pair), as Detex; a linkage matrix of SciPy [@virtanen2020] |
+| Dendrogram | hierarchical clustering on `1 - cc` (2 for an unmeasured pair), SciPy's algorithm for each `linkage`; Detex uses single linkage, the default |
 | Clusters | the subtrees joined at `1 - cc` up to `1 - min_cc` (Detex's `ccReq`, 0.5) |
 | Walk | from the leaves, each merge within a cluster moves the cluster not holding the pair's first trace so that the most correlated measured pair across the two, `p` and `q`, ends with `time_shift[q] - time_shift[p]` equal to minus the delay of `q` behind `p` (its `lag`; Detex's `_updateLags`, after @harris2006, appendix B); the first pair in trace order on ties. It reads the stored pair lags: nothing is correlated twice |
 | Shifts | `time_shift`, between samples; each cluster's shifts average zero. `reference_time` is the origin less the shift |
@@ -279,7 +255,7 @@ On 9,779 records (74 million samples) of six [case studies](../case-studies/tron
 
 Cross-correlation lags agree with an ObsPy loop over the same windows (`correlate_template` and the same cosine refinement) to 1e-15 s.
 
-Clustering by similarity: the dendrogram equals SciPy's `linkage` on the same distances, and `fcluster` at `1 - min_cc` gives the same clusters; pair lags and coefficients equal those of the mean of ObsPy's `correlate_template` both ways with the same cosine refinement to 1e-9, and `xcorr_max` of `correlate(a, b)` gives the same whole-sample lag with the opposite sign (ObsPy's shift is that of `a` behind `b`). Shifted noisy copies are lined up within 2 ms at 100 Hz, picks off by up to 50 ms are refined to under 2 ms, and `stack_cc` equals a stack computed independently with numpy to 1e-9. Windows cut by `trim_to` hold exactly the input's samples, at their true times.
+Clustering by similarity: the dendrogram equals SciPy's `linkage` on the same distances for all four methods (merges and counts exactly, heights to 1e-12), and `fcluster` at `1 - min_cc` gives the same clusters; pair lags and coefficients equal those of the mean of ObsPy's `correlate_template` both ways with the same cosine refinement to 1e-9, and `xcorr_max` of `correlate(a, b)` gives the same whole-sample lag with the opposite sign (ObsPy's shift is that of `a` behind `b`). Shifted noisy copies are lined up within 2 ms at 100 Hz, picks off by up to 50 ms are refined to under 2 ms, and `stack_cc` equals a stack computed independently with numpy to 1e-9. Windows cut by `trim_to` hold exactly the input's samples, at their true times.
 
 Ambient noise: `whiten` is compared with DASCore's; the lags of `correlate(max_lag=...)` with ObsPy's `correlate`, to 1e-9; and the stack with means taken by hand. Made-up noise of known speed, at stations with a gap, an earthquake and their records in any order, gives the travel times between them. On a day of made-up noise of 20 stations with four earthquakes, `reject_windows` left out the windows that NoisePy 0.9.93 does, and one more with an earthquake.
 

@@ -4,7 +4,7 @@ title: "Check your picks"
 
 Every program that takes a catalog reads its picks with the same rules, and says in a warning how many picks it left out and why:
 
-- **Repeated readings:** one P and one S pick of each event at a station (network and station code) are used, the first listed, whatever their channels and hints: of a `Pg` and a `Pn` the first. The others are counted in a `DuplicatePickWarning`. HASH takes the first P pick that has a polarity.
+- **Repeated readings:** one P and one S pick of each event at a station (network and station code) are used, the first listed, whatever their channels and hints: of a `Pg` and a `Pn` the first. A second pick of the same channel and hint may be a mistake, so a `DuplicatePickWarning` counts these. HASH takes the first P pick that has a polarity.
 - **Status:** picks whose `evaluation_status` is `rejected` are left out by every program that locates, associates or measures sources, without a warning. Whether to keep unreviewed (automatic or preliminary) picks is your call.
 - **Phases:** `P`, `S` and their first-arrival aliases (`Pg`, `Pn`, `Pb`, `P*` ...) are used. Other phases (`pP`, `PKP`) are left out without a warning, hints that name no phase (`?`, none) with a `PickSkippedWarning`. In a catalog, a pick without a hint takes the phase of its arrival.
 - **Stations:** a pick is at the first listed channel that fits its codes and time, else at the first of its station, with an `AdjustedWarning` where sensors at other positions would do as well ([Key concepts](basics.qmd#stations)). Picks at stations without coordinates are left out with a `MissingStationWarning`, those without a station code or a time with a `PickSkippedWarning`. A station without an elevation is taken at sea level, with an `AdjustedWarning`.
@@ -13,11 +13,11 @@ Every program that takes a catalog reads its picks with the same rules, and says
 
 [Association](workflow.qmd#associate) takes every reading that is not rejected, as its picks have no events yet; its events then follow the rules above.
 
-The example picks with four problem picks added stand in for yours:
+The example picks with five picks added stand in for yours:
 
 ```{python}
 #| code-fold: true
-#| code-summary: "Setup: the example's catalog and four problem picks"
+#| code-summary: "Setup: the example's catalog and five picks more"
 import pandas as pd
 
 from seis import examples
@@ -25,14 +25,16 @@ from seis import examples
 ex = examples.load()
 picks = ex.catalog.picks
 first = picks.iloc[0].to_dict()  # a P pick at XX.S000, channel HHZ
-problems = pd.DataFrame([
+more = pd.DataFrame([
     first | {"resource_id": "smi:local/rejected", "evaluation_status": "rejected"},
+    first | {"resource_id": "smi:local/again",
+             "time": first["time"] + pd.Timedelta("0.5s")},
     first | {"resource_id": "smi:local/bhz", "channel": "BHZ",
              "time": first["time"] + pd.Timedelta("20ms")},
     first | {"resource_id": "smi:local/unknown-phase", "phase_hint": "?"},
     first | {"resource_id": "smi:local/unknown-station", "station": "S999"},
 ])
-raw = ex.catalog.replace(picks=pd.concat([picks, problems], ignore_index=True))
+raw = ex.catalog.replace(picks=pd.concat([picks, more], ignore_index=True))
 ```
 
 ```{python}
@@ -42,7 +44,7 @@ from seis.locate import hypoinverse as hypo
 
 with warnings.catch_warnings(record=True) as caught:
     warnings.simplefilter("always")
-    located = hypo.locate(raw, ex.inventory, ex.model)
+    located = hypo.locate(raw, ex.inventory, ex.model).catalog
 for w in caught:
     print(f"{w.category.__name__}: {w.message}")
 ```

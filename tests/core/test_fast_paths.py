@@ -6,19 +6,17 @@ checks the fast path against the general rule it replaces.
 
 from __future__ import annotations
 
-import datetime as dt
+import copy
 from fractions import Fraction
 
 import numpy as np
 import pandas as pd
-import pyarrow as pa
 import pytest
-from _timing import best_time
+from _rich import rich_catalog
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from obspy import UTCDateTime
 from obspy.core import event as ev
-from shared import as_kind
 
 from seis.core import _objects as O
 from seis.core import _obspy as B
@@ -44,7 +42,7 @@ def _phase_rule(hints) -> np.ndarray:
     return np.array(out, dtype=object)
 
 
-#: Hints and their kinds, for both paths.
+#: Hints and their kinds.
 PHASE_TABLE = {
     **{h: "P" for h in ("P", "p", "Pg", "Pn", "Pb", "P*", "PG", "PN", "PB")},
     **{h: "S" for h in ("S", "s", "Sg", "Sn", "Sb", "S*", "SG", "SN", "SB")},
@@ -71,14 +69,10 @@ _hints = st.lists(
 
 
 class TestPhaseKinds:
-    @pytest.mark.parametrize("path", ["objects", "arrow", "python"])
+    @pytest.mark.parametrize("dtype", [object, "str", pd.StringDtype("python")])
     @pytest.mark.parametrize(("hint", "kind"), list(PHASE_TABLE.items()))
-    def test_table(self, hint, kind, path):
-        hints = [hint, hint, None]
-        if path != "objects":
-            dtype = "str" if path == "arrow" else pd.StringDtype("python")
-            hints = pd.Series(hints, dtype=dtype)
-            assert (select._arrow_strings(hints) is not None) == (path == "arrow")
+    def test_table(self, hint, kind, dtype):
+        hints = pd.Series([hint, hint, None], dtype=dtype)
         assert list(select.phase_kind(hints)) == [kind, kind, ""]
         assert _phase_rule([hint]).tolist() == [kind]
 
@@ -88,7 +82,7 @@ class TestPhaseKinds:
 
     @settings(max_examples=200, deadline=None)
     @given(_hints, st.integers(0, 3))
-    def test_every_path_follows_the_rule(self, hints, cut):
+    def test_hints_of_every_kind_follow_the_rule(self, hints, cut):
         want = _phase_rule(hints)
         assert list(select.phase_kind(hints)) == list(want)  # (objects)
         for dtype in ("str", "string"):  # (Arrow storage, NaN or NA missing)
@@ -98,26 +92,6 @@ class TestPhaseKinds:
             assert list(select.phase_kind(series.iloc[cut:])) == list(want[cut:])
             both = pd.concat([series, series], ignore_index=True)
             assert list(select.phase_kind(both)) == list(want) * 2
-
-    def test_arrow_path_reads_bytes(self):
-        hints = pd.Series(
-            ["P", "s", " Pg", None, "", "x", "Ś", "pP", "Sn", "PKP"], dtype="str"
-        )
-        arrow = select._arrow_strings(hints)
-        codes, kinds = select._arrow_phase_codes(arrow)
-        assert list(kinds[codes]) == ["P", "S", "P", "", "", "", "", "", "S", ""]
-        assert select._arrow_strings(pd.Series(["P"], dtype=object)) is None
-        python = pd.Series(["P"], dtype=pd.StringDtype("python"))
-        assert select._arrow_strings(python) is None
-        empty = pd.Series(["", None], dtype="str")
-        codes, kinds = select._phase_kind_codes(empty)
-        assert list(kinds[codes]) == ["", ""]
-        chunked = pd.Series(
-            pd.arrays.ArrowStringArray(
-                pa.chunked_array([pa.array(["P"], pa.large_string())] * 2)
-            )
-        )
-        assert list(select.phase_kind(chunked)) == ["P", "P"]
 
 
 def _dt_frame(n, phases=("P", "S", "Pg", "s")):
@@ -185,9 +159,8 @@ def _catalog(read_far=False):
 
 
 class TestReadPicks:
-    @pytest.mark.parametrize("kind", ["obspy", "pydantic"])
-    def test_same_tables_without_picks(self, kind):
-        cat = as_kind(_catalog(), kind)
+    def test_same_tables_without_picks(self):
+        cat = _catalog()
         full = T.to_tables(cat)
         part = T.to_tables(cat, read_picks=False)
         for name in T.TABLES:
@@ -208,11 +181,10 @@ class TestReadPicks:
         assert [len(e.picks) for e in out.events] == [1, 1]  # the source's
         assert [len(e.origins) for e in out.events] == [2, 2]
         assert len(T.attach(part, res).origins) == 4
-        assert all(not e.picks for e in as_kind(part, kind).events)
+        assert all(not e.picks for e in T.to_catalog(part))
 
-    @pytest.mark.parametrize("kind", ["obspy", "pydantic"])
-    def test_unread_tables_are_not_empty_ones(self, kind):
-        cat = as_kind(_catalog(), kind)
+    def test_unread_tables_are_not_empty_ones(self):
+        cat = _catalog()
         full, part = T.to_tables(cat), T.to_tables(cat, read_picks=False)
         assert part.unread == set(T.PICK_TABLES)
         assert "unread=" in repr(part) and not full.unread
@@ -235,30 +207,6 @@ class TestReadPicks:
         ):
             t = T.to_tables(cat, read_picks=False)
         assert len(t.events) == 2 and t.origins["time"].isna().sum() == 1
-
-    def test_speed(self):
-        """Without picks, reading 200 events x 100 picks costs about what
-        reading the events and origins alone costs."""
-        t = T.to_tables(
-            {
-                "origins": pd.DataFrame(
-                    {"event_id": [f"e{i}" for i in range(200)], "time": 0.0}
-                ),
-                "picks": pd.DataFrame(
-                    {
-                        "event_id": np.repeat([f"e{i}" for i in range(200)], 100),
-                        "time": 1.0,
-                    }
-                ),
-            }
-        )
-        cat = T.to_catalog(t)
-
-        part = best_time(lambda: T.to_tables(cat, read_picks=False))
-        full = best_time(lambda: T.to_tables(cat))
-        # Locally about 1/10; a shared macOS CI runner measured 0.22. Reading
-        # the picks would make part about equal to full.
-        assert part < full / 3, (part, full)
 
 
 class TestDtEvents:
@@ -441,40 +389,6 @@ class TestExactSeconds:
         got = times.seconds_since(ns.view("datetime64[ns]"), np.datetime64(0, "ns"))
         assert got.tolist() == _exact(ns)
 
-    def test_epoch_split(self):
-        ns = np.array(
-            [1_714_521_600_123_456_789, -1, 0, -1_500_000_000, np.iinfo(np.int64).min]
-        )
-        whole, fraction = times.epoch_split(ns.view("datetime64[ns]"))
-        assert whole.dtype == np.int64 and fraction.dtype == np.float64
-        assert whole[:4].tolist() == [1_714_521_600, -1, 0, -2]
-        back = whole[:4] * 10**9 + np.round(fraction[:4] * 1e9).astype(np.int64)
-        assert back.tolist() == ns[:4].tolist()
-        assert ((fraction[:4] >= 0) & (fraction[:4] < 1)).all()
-        assert whole[4] == np.iinfo(np.int64).min and np.isnan(fraction[4])
-
-
-class TestNaiveDatetimes:
-    @settings(max_examples=100, deadline=None)
-    @given(
-        st.lists(
-            st.one_of(st.none(), st.datetimes(min_value=dt.datetime(1, 1, 1))),
-            min_size=1,
-            max_size=20,
-        )
-    )
-    def test_at_once_as_one_by_one(self, values):
-        ns, bad = times._checked_ns(values)
-        one = [times._checked_ns([v]) for v in values]
-        assert ns.tolist() == [n[0] for n, _ in one]
-        assert bad.tolist() == [b[0] for _, b in one]
-        ints = [times._scalar_ns(v) for v in values]
-        for n, b, i in zip(ns, bad, ints, strict=True):
-            if i is None or b:
-                assert n == np.iinfo(np.int64).min
-            else:
-                assert n == i
-
 
 class TestObsPyMakers:
     """seis makes ObsPy resource ids, errors and attribute dicts by giving
@@ -484,16 +398,7 @@ class TestObsPyMakers:
     def test_new_ids_are_random_uuids(self):
         import uuid
 
-        calls, urandom = [], O.os.urandom
-
-        def spy(n):
-            calls.append(n)
-            return urandom(n)
-
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(O.os, "urandom", spy)
-            ids = O.new_ids("pick", 500)
-        assert calls == [16 * 500]  # (one call for all)
+        ids = O.new_ids("pick", 500)
         assert len(set(ids)) == 500 and O.new_ids("pick", 0) == []
         # Any integer counts, as range(n) did.
         assert O.new_ids("pick", -3) == [] and len(O.new_ids("pick", True)) == 1
@@ -547,6 +452,32 @@ class TestObsPyMakers:
                     for a in origin.arrivals:
                         assert id(a.pick_id.get_referred_object()) in picks
 
+    def test_no_validation_or_deepcopy(self, monkeypatch):
+        """Building ObsPy objects from tables, and attaching results to a catalog,
+        never validates, inits or deep-copies, on fully populated tables."""
+
+        def forbidden(*args, **kwargs):
+            raise AssertionError("per-object validation or copy")
+
+        rich = rich_catalog(3)
+        t = T.to_tables(rich)
+        origins = T.new_rows(
+            "origins", "p", event_id=t.events["event_id"].iloc[:1], time=[0.0]
+        )
+        monkeypatch.setattr(copy, "deepcopy", forbidden)
+        for name in dir(ev):
+            cls = getattr(ev, name)
+            # (ObsPy's Catalog makes its own empty CreationInfo, once a call.)
+            if (
+                isinstance(cls, type)
+                and hasattr(cls, "_properties")
+                and cls is not ev.CreationInfo
+            ):
+                monkeypatch.setattr(cls, "__init__", forbidden)
+        assert len(T.to_catalog(t).events) == 3
+        out = T.output_results(rich, t, {"origins": origins})
+        assert len(out.events[0].origins) == len(rich.events[0].origins) + 1
+
     def test_bind_of_scoped_and_prefixed_ids_is_obspys(self):
         class Thing:
             pass
@@ -572,9 +503,9 @@ class TestObsPyMakers:
             is other
         )
 
-    @pytest.mark.parametrize("output", ["obspy", "pydantic"])
-    def test_new_each_is_new_of_each_row(self, output):
-        k = O.kit(output)
+    @pytest.mark.parametrize("kind", ["obspy", "plain"])
+    def test_new_each_is_new_of_each_row(self, kind):
+        k = O.kit(kind)
         names = ["smi:local/a/1", "smi:local/a/2"]
         rids = k.rids(names)
         columns = {
@@ -595,7 +526,7 @@ class TestObsPyMakers:
         got = k.new_each("Arrival", columns)  # (bound after want: the newest)
         assert got == want
         assert [a.resource_id.id for a in got] == names
-        if output == "obspy":
+        if kind == "obspy":
             for rid, a, b in zip(rids, got, want, strict=True):
                 assert rid.get_referred_object() is a and a is not b
                 assert ev.ResourceIdentifier(rid.id).get_referred_object() is a

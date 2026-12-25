@@ -2,18 +2,7 @@
 title: "ISOLA"
 ---
 
-```{python}
-#| echo: false
-# Build plumbing: the plotting helpers (docs/benchmarks/_plots.py), found
-# from the page's directory.
-import sys
-from pathlib import Path
-
-here = Path.cwd().resolve()
-top = next(p for p in (here, *here.parents) if (p / "docs/benchmarks/_plots.py").exists())
-sys.path.insert(0, str(top / "docs" / "benchmarks"))
-import _plots as bp
-```
+{{< include _setup.qmd >}}
 
 seis and ISOLA-BaBoo 2024 (`isola_nocova`) invert the records of 12 stations (1024 samples of three components) for a deviatoric moment tensor, at 15 time shifts of each trial source. Both take the same elementary seismograms, and neither samples the posterior nor bootstraps; seis also computes the probability of each source and shift. The largest size is the most trial sources ISOLA takes, 51.
 

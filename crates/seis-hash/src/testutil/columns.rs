@@ -2,11 +2,11 @@
 //! tests (``src/lib.rs``) and the integration tests (``tests/common``),
 //! which include this file with ``#[path]``. The includer provides
 //! ``Observations``, ``Events``, ``RaySource``, ``TakeoffTable``,
-//! ``FocalMechanisms``, ``HashParams``, ``HashError`` and
+//! ``EventResult``, ``HashParams``, ``HashError`` and
 //! ``focal_mechanisms`` in its parent module.
 
 use super::{
-    Events, FocalMechanisms, HashError, HashParams, Observations, RaySource, TakeoffTable,
+    EventResult, Events, HashError, HashParams, Observations, RaySource, TakeoffTable,
     focal_mechanisms,
 };
 use ndarray::Array1;
@@ -62,7 +62,7 @@ impl Columns {
     }
 
     /// [`focal_mechanisms`] with the given rays.
-    pub fn run(&self, p: &HashParams) -> Result<FocalMechanisms, HashError> {
+    pub fn run(&self, p: &HashParams) -> Result<Vec<EventResult>, HashError> {
         focal_mechanisms(&self.observations(), &self.events(), &self.given(), p)
     }
 }

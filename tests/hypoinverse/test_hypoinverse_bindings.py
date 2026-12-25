@@ -364,18 +364,18 @@ def test_model_errors_state_si_units():
         with pytest.raises(ValueError, match=match):
             make()
     model = layered()
-    for depths, match in (
+    for depth, match in (
         (
-            [2.0e6],
-            r"trial_depths\[0\]: must be finite and at most 1000000 m, got 2000000",
+            2.0e6,
+            r"trial_depth: must be finite and at most 1000000 m, got 2000000",
         ),
         (
-            [-1500.0],
-            r"trial_depths\[0\]: must not be above the model top \(0 m\), got -1500",
+            -1500.0,
+            r"trial_depth: must not be above the model top \(0 m\), got -1500",
         ),
     ):
         with pytest.raises(ValueError, match=match):
-            _hyp.check_params(p_model=model, vp_vs_ratio=1.73, trial_depths=depths)
+            _hyp.check_params(p_model=model, vp_vs_ratio=1.73, trial_depth=depth)
 
 
 # Configuration.
@@ -383,7 +383,7 @@ def test_model_errors_state_si_units():
 
 def _settings() -> dict:
     """The defaults of the binding's settings."""
-    own = ("trial_depths", "vp_vs_ratio", "posb", "weight_thresholds")
+    own = ("trial_depth", "vp_vs_ratio", "posb", "weight_thresholds")
     return {k: v for k, v in _hyp.DEFAULTS.items() if k not in own}
 
 
@@ -411,10 +411,8 @@ def test_settings():
         ({"min_picks": "four"}, "min_picks"),
         ({"min_picks": 3}, "min_picks"),
         ({"rmsw1": 3.0}, "rmsw1 and rmsw2"),
-        ({"trial_depths": [1000.0, 2000.0], "fix_depth": True}, "fix"),
         ({"itrlim": 2**62}, "itrlim"),
-        ({"trial_depths": 5000.0}, "trial_depths"),
-        ({"trial_depths": range(10**12)}, "more than 100 depths"),
+        ({"trial_depth": [5000.0]}, "trial_depth"),
     ):
         with pytest.raises(ValueError, match=match):
             _hyp.locate(**data, p_model=model, vp_vs_ratio=1.73, **settings_)
@@ -423,7 +421,7 @@ def test_settings():
     for kw, match in (
         ({"s_model": model, "vp_vs_ratio": 1.7}, "either s_model, or vp_vs_ratio"),
         ({}, "either s_model, or vp_vs_ratio"),
-        ({"vp_vs_ratio": 1.7, "trial_depths": [-1000.0]}, "above the model top"),
+        ({"vp_vs_ratio": 1.7, "trial_depth": -1000.0}, "above the model top"),
         ({"vp_vs_ratio": -1.0}, "vp_vs_ratio"),
     ):
         with pytest.raises(ValueError, match=match):
@@ -645,7 +643,7 @@ def test_inputs_of_testone_locate_it():
     kw = dict(delays=delays, vp_vs_ratio=1.78)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        located = hp.locate(catalog, stations, crh, start_from="station", **kw)
+        located = hp.locate(catalog, stations, crh, start_from="station", **kw).catalog
     arc = hp.io.read_archive(TESTONE / "testone.arc2")
     (row,) = hp.origin_table(located).itertuples()
     assert row.latitude == pytest.approx(arc["header_latitude"][0], abs=0.01)
@@ -670,7 +668,9 @@ def test_a_delay_counts_for_s_with_the_ratio():
     inputs = hp.io.read_inputs(*files, delays=TESTONE / "gey4.del")
     catalog, stations, delays = inputs.values()
     kw = dict(vp_vs_ratio=1.78, start_from="station", delays=delays)
-    out = hp.locate(catalog, stations, hp.io.read_crh(TESTONE / "gey.crh"), **kw)
+    out = hp.locate(
+        catalog, stations, hp.io.read_crh(TESTONE / "gey.crh"), **kw
+    ).catalog
     own = delays.set_index(["network", "station"])["delay"]
     picks = out.arrivals.merge(out.picks, left_on="pick_id", right_on="resource_id")
     want = own.reindex(pd.MultiIndex.from_frame(picks[["network", "station"]]))
@@ -738,7 +738,9 @@ def test_trials_of_an_archive():
     crh = hp.io.read_crh(TESTONE / "gey.crh")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        held = hp.locate(catalog, stations, crh, vp_vs_ratio=1.78, fix_depth=True)
+        held = hp.locate(
+            catalog, stations, crh, vp_vs_ratio=1.78, fix_depth=True
+        ).catalog
     (row,) = hp.origin_table(held).itertuples()
     assert row.model_depth == pytest.approx(3000.0, abs=1e-3)
     # below the mean elevation of the five stations closest to the trial: JKR,
@@ -1124,7 +1126,7 @@ def pick_sets(d: Draws):
                     {"itrlim": 0},
                     {"ljunk": True},
                     {"min_picks": 20},
-                    {"trial_depths": [0.0, 10000.0, 30000.0]},
+                    {"trial_depth": 30000.0},
                     {"pick_uncertainty": -1.0},
                 ]
             )

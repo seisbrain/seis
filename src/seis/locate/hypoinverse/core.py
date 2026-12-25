@@ -22,7 +22,7 @@ from seis.core._params import (
 )
 from seis.core.earth import ModelLike, model_for
 from seis.core.stations import StationsLike
-from seis.locate._failed import output_results, warn_not_located
+from seis.locate._failed import Location, output_results, warn_not_located
 from seis.locate.hypoinverse import _catalog
 from seis.warnings import PickSkippedWarning
 
@@ -41,7 +41,7 @@ Built with ``CrustModel.layered`` (CRH), ``CrustModel.table`` (CRT),
 #: The parameters of the binding that are options of `locate()`.
 _OPTIONS = (
     "vp_vs_ratio",
-    "trial_depths",
+    "trial_depth",
     "fix_depth",
     "min_picks",
     "pick_uncertainty",
@@ -90,13 +90,13 @@ def locate(
     vp_vs_ratio: float | None = None,
     delays: Sequence[tuple[str, str, float]] | pd.DataFrame | None = None,
     start_from: str = "catalog",
-    trial_depths: float | Sequence[float] | None = None,
+    trial_depth: float | None = None,
     fix_depth: bool = False,
     min_picks: int = 4,
     reading_error: float = 0.1,
     full_weight_distance: float = 50000.0,
     settings: Mapping | None = None,
-):
+) -> Location:
     """
     Locate the events of a catalog in a layered velocity model.
 
@@ -130,12 +130,13 @@ def locate(
         ``"catalog"``: each event starts at the epicentre and time of its
         preferred origin (else its last one). ``"station"``: below the station
         with the earliest P, as an event without an epicentre always does.
-    trial_depths : float or sequence of float, optional
-        Depth at which every event starts (m below those stations); of several, the
-        usable result with the smallest residuals stays. Without it, an event starts
-        at the depth of its origin, or at 5000 m if it has none or one above the
-        model. The depth found can depend on the start, and nothing in the result
-        says so ([how to check](../user-guide/hypoinverse.qmd#unresolved-depths)).
+    trial_depth : float, optional
+        Depth at which every event starts (m below those stations, in a
+        gradient model below sea level). Without it, an event starts at the
+        depth of its origin, or at 5000 m if it has none or one above the
+        model. The depth found can depend on the start, and nothing in the
+        result says so
+        ([how to check](../user-guide/hypoinverse.qmd#unresolved-depths)).
     fix_depth : bool, default False
         Hold the depths where they start, an origin above the top of the model
         at the top. An event without a depth is not located.
@@ -214,7 +215,7 @@ def locate(
 
     Returns
     -------
-    Catalog, Event or EventTables
+    catalog : Catalog, Event or EventTables
         The catalog, of the kind given. Each located event has a new preferred
         origin (depth in m below sea level) with its uncertainties, RMS
         residual and gap, and arrivals with the residual and weight of each
@@ -229,7 +230,7 @@ def locate(
     from seis import examples
 
     ex = examples.load()
-    located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+    located = hypo.locate(ex.catalog, ex.inventory, ex.model).catalog
     depth = located.origins.query("preferred")["depth"].iloc[0]
     print(f"depth {depth:.0f} m (true {ex.truth.depth[0]:.0f} m)")  # 8385 (8387)
     ```
@@ -249,19 +250,19 @@ def _locate(
     s_velocity_model,
     delays,
     start_from: str,
-    trial_depths,
+    trial_depth,
     fix_depth: bool,
     reading_error,
     settings: Mapping | None,
     **options,
-):
+) -> Location:
     """`locate()`, or with ``legacy`` that of `seis.locate.hypoinverse.legacy`."""
     check_given({"reading_error": reading_error, **options})
     options["pick_uncertainty"] = reading_error
     _catalog.check_start(start_from)
-    if fix_depth and start_from == "station" and trial_depths is None:
+    if fix_depth and start_from == "station" and trial_depth is None:
         raise ValueError(
-            "fix_depth: give the depth, trial_depths, as start_from='station' has none"
+            "fix_depth: give the depth, trial_depth, as start_from='station' has none"
         )
     if is_path(velocity_model) and is_path(s_velocity_model):
         # (two CRH files are one model)
@@ -294,10 +295,8 @@ def _locate(
         () if delays is None else delays, vp_vs_ratio
     )
     params = {"fix_depth": fix_depth, "legacy": legacy, **options, **settings}
-    if trial_depths is not None:
-        params["trial_depths"] = (
-            [trial_depths] if np.ndim(trial_depths) == 0 else trial_depths
-        )
+    if trial_depth is not None:
+        params["trial_depth"] = trial_depth
     # Bad settings and models fail before the catalog is read.
     _hyp.check_params(p_model=p_model, **(s_model or {"s_model": p_model}), **params)
     inputs = _catalog.collect(
@@ -308,7 +307,7 @@ def _locate(
         # still locates P-only catalogs.
         has_s = (inputs.picks["phase"] == "S").any()
         s_model = {"s_model": layers("S") if has_s else p_model}
-    from_origins = start_from == "catalog" and trial_depths is None
+    from_origins = start_from == "catalog" and trial_depth is None
     if from_origins:
         _catalog.trial_model_depths(inputs, p_model, **params)
     out = _hyp.locate(
@@ -321,8 +320,10 @@ def _locate(
         **params,
     )
     results, failed = _results(inputs, out, fix_depth, from_origins)
-    return output_results(
-        catalog, inputs.tables, results, _catalog.PROGRAM, "Hypoinverse", failed
+    return Location(
+        output_results(
+            catalog, inputs.tables, results, _catalog.PROGRAM, "Hypoinverse", failed
+        )
     )
 
 
@@ -365,7 +366,7 @@ def _results(
     if fix_depth and from_origins:
         no_depth = inputs.events["model_depth"].isna().to_numpy()
         for e in np.flatnonzero(no_depth & (out["status"] == 0)).tolist():
-            failed[e] = "it has no depth to hold: give it one or trial_depths"
+            failed[e] = "it has no depth to hold: give it one or trial_depth"
     located = np.setdiff1d(np.arange(len(inputs.events)), list(failed))
     _warn.warn_events(
         PickSkippedWarning,
@@ -430,8 +431,8 @@ def origin_table(catalog) -> pd.DataFrame:
     Every origin `locate()` (or the reference wrapper) made, as rows of
     the origins table (`seis.core.tables.to_tables()`), with four more
     columns that QuakeML has no field for. `locate()` keeps them in the
-    origin's comments, which ObsPy, pydantic, event tables and
-    QuakeML files all carry, and this function reads them back.
+    origin's comments, which ObsPy, event tables and QuakeML files all carry,
+    and this function reads them back.
 
     Parameters
     ----------

@@ -43,13 +43,7 @@ impl Bytes<'_> {
                     c.samp_type = seis_growclust::SampleType::from_code(self.below(3) as i64)
                         .unwrap_or(c.samp_type)
                 }
-                _ => {
-                    c.datum = match self.below(3) {
-                        0 => seis_growclust::Datum::Zero,
-                        1 => seis_growclust::Datum::MeanStationElevation,
-                        _ => seis_growclust::Datum::Km(self.f64(-3.0, 3.0)),
-                    }
-                }
+                _ => c.datum_km = self.f64(-3.0, 3.0),
             }
         }
     }

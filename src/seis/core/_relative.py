@@ -158,7 +158,7 @@ def check_differential_times(differential_times: pd.DataFrame) -> pd.DataFrame:
 
     The table is the one of `seis.locate.catalog_differential_times()`
     (columns in the [io guide](../user-guide/io.qmd#differential-times)).
-    Ids become text (ObsPy and pydantic resource ids give their id), the
+    Ids become text (ObsPy's resource ids give their id), the
     station codes text (missing ``""``) and ``phase`` P or S (a first
     arrival: ``P``, ``Pg``, ``Pn``...; ``pP``, ``PKP`` and other phases
     are a ``ValueError``). No ``cc`` is made up: a table without one stays
@@ -554,7 +554,7 @@ def catalog_differential_times(
         Picks left out: rejected, without a time or a station code, or of a
         phase that seis does not know (`seis.core.select.phase_picks()`).
     DuplicatePickWarning
-        Second picks of a station and phase in an event, left out.
+        Second picks of a channel and phase hint in an event, left out.
 
     Notes
     -----
@@ -601,7 +601,7 @@ def catalog_differential_times(
     from seis import examples, locate
 
     ex = examples.load()
-    located = hypo.locate(ex.catalog, ex.inventory, ex.model)
+    located = hypo.locate(ex.catalog, ex.inventory, ex.model).catalog
     dt = locate.catalog_differential_times(located)
     print(len(dt), list(dt.columns))  # 1824 ['event_id_1', 'event_id_2', ...]
     ```
@@ -612,70 +612,15 @@ def catalog_differential_times(
     return dt_table(*links)
 
 
-def events_table(catalog) -> pd.DataFrame:
-    """
-    The starting locations of the relocation programs.
-
-    Parameters
-    ----------
-    catalog : path, Catalog, Event, EventTables or pandas.DataFrame
-        Anything `seis.core.to_tables()` reads.
-
-    Returns
-    -------
-    pandas.DataFrame
-        One row per event, in catalog order: ``event_id`` (the tables'
-        event ids: an event's resource id, ``x#2`` for the second event
-        with id ``x``), ``time`` (``datetime64[ns]``), ``latitude``,
-        ``longitude`` and ``depth`` (m below sea level) of each event's
-        reference origin (the preferred one, else the last; NaN or NaT
-        without one).
-    """
-    ref = select.reference_origins(tables.to_tables(catalog, read_picks=False))
-    return pd.DataFrame(
-        {
-            "event_id": ref["event_id"].to_numpy(dtype=object),
-            "time": ref["time"].to_numpy("datetime64[ns]"),
-            **{
-                c: ref[c].to_numpy(np.float64)
-                for c in ("latitude", "longitude", "depth")
-            },
-        }
-    )
-
-
 def event_numbers(catalog) -> dict[str, int]:
     """
     1-based event numbers (catalog order) by event id of the tables: the
-    resource id, ``x#2`` for the second event with id ``x`` (as the
-    differential time tables name events), and
-    ``smi:local/seis/tables/event/<digest>`` (from its content) for an event
-    without one. ``catalog`` is an ObsPy or pydantic catalog or event.
+    resource id, and ``x#2`` for the second event with id ``x`` (as the
+    differential time tables name events). ``catalog`` is an ObsPy catalog or
+    event.
     """
     keys = _objects.event_keys(tables.events_of(catalog))
     return {key: i + 1 for i, key in enumerate(keys)}
-
-
-def max_station_distance(catalog, coords: dict) -> float:
-    """
-    Largest epicentral distance (m, on the 6371 km sphere) between a
-    reference origin of ``catalog`` and a station; ``coords`` maps station
-    keys to (latitude, longitude).
-    """
-    origins, usable, _ = select.usable_origins(
-        tables.to_tables(catalog), ("time", "latitude", "longitude")
-    )
-    origins = origins[usable]
-    if not len(origins) or not coords:
-        return 0.0
-    lat, lon = np.array(list(coords.values()), dtype=np.float64).reshape(-1, 2).T
-    elat = origins["latitude"].to_numpy(dtype=np.float64)
-    elon = origins["longitude"].to_numpy(dtype=np.float64)
-    best = 0.0
-    for i in range(0, len(elat), 4096):  # bounded memory: 4096 x stations
-        d = geo.distance(elat[i : i + 4096, None], elon[i : i + 4096, None], lat, lon)
-        best = max(best, float(np.nanmax(d, initial=0.0)))
-    return best
 
 
 __all__ = [
@@ -693,8 +638,6 @@ __all__ = [
     "dt_events",
     "dt_table",
     "event_numbers",
-    "events_table",
-    "max_station_distance",
     "pick_pairs",
     "station_codes",
     "travel_time_differences",

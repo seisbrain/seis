@@ -163,10 +163,10 @@ class TestLayers:
         for name, wave in (("vp", "P"), ("vs", "S")):
             patch = got.patches[name]
             shape, origin = [5, 3, len(z)], [x[0], y[0], z[0]]
-            want = _nll.vel2grid(
-                layers, shape, origin, [spacing] * 3, wave=wave, grid_type="VELOCITY"
-            )
-            np.testing.assert_array_equal(patch.data / 1000, want)
+            want = _nll.vel2grid(layers, shape, origin, [spacing] * 3, wave=wave)
+            # (the seconds that a wave takes across a cell, in km)
+            times = (spacing / 1000) / (patch.data / 1000)
+            np.testing.assert_array_equal(times, want)
             assert patch.data.flags.c_contiguous
         assert np.all(got.patches["density"].data == 2700)
 

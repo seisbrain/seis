@@ -34,7 +34,7 @@ def _header_path(path: Path) -> Path:
     return path.with_name(path.name + ".hdr")
 
 
-def _sniff(src: Source, kind: str | None) -> bool:
+def _sniff(src: Source) -> bool:
     if src.path is None or not src.path.name:  # (no grid is named "." or "/")
         return False
     hdr = _header_path(src.path)
@@ -63,7 +63,6 @@ _FORMATS = (
         write=_write,
         sniff=_sniff,
         extensions=(".hdr", ".buf"),
-        aliases=("nlloc_grid",),
         read_options=("phase",),
     ),
 )

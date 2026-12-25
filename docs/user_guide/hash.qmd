@@ -243,6 +243,6 @@ Weights 2 to 4 are skipped, as HASH does. The other readers: `read_fpfit_phase` 
 
 ## All settings {#settings}
 
-The API reference of [`hash.focal_mechanisms`](../reference/source.hash.focal_mechanisms.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `hash.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
+The API reference of [`hash.focal_mechanisms`](../reference/source.hash.focal_mechanisms.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `hash.SETTINGS` with your changes: a wrong name is an error.
 
 ## References

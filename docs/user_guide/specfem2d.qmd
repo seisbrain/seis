@@ -199,4 +199,4 @@ In layers, take the velocities of the fastest: in the model above, that changed 
 
 ## Settings {#settings}
 
-The API reference of [`sf2.simulate`](../reference/synthetic.specfem2d.simulate.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `sf2.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
+The API reference of [`sf2.simulate`](../reference/synthetic.specfem2d.simulate.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `sf2.SETTINGS` with your changes: a wrong name is an error.

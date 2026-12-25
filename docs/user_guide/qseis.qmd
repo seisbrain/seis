@@ -2,7 +2,7 @@
 title: "Layered models (QSEIS)"
 ---
 
-`seis.synthetic.qseis` computes a [Green's-function store](greens.qmd) for a layered, attenuating half-space by the reflectivity method of QSEIS [@wang1999]. Layers may be fluid (an ocean on top), and the flat-earth transformation takes care of distant stations.
+`seis.synthetic.qseis` computes a [Green's-function store](greens.qmd) for a layered, attenuating half-space by the reflectivity method of QSEIS [@wang1999]. Layers may be fluid (an ocean on top, with the `receiver_depths` on its floor). For distant stations turn on the flat-earth transformation: `settings={"sw_flat_earth_transform": True}`.
 
 Background, validation and licence: [About QSEIS](../about/qseis.qmd).
 
@@ -49,6 +49,6 @@ The store goes into [`synthetic.seismograms`](greens.qmd#compute-seismograms), a
 
 ## Settings {#settings}
 
-The API reference of [`synthetic.qseis.compute`](../reference/synthetic.qseis.compute.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `synthetic.qseis.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
+The API reference of [`synthetic.qseis.compute`](../reference/synthetic.qseis.compute.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `synthetic.qseis.SETTINGS` with your changes: a wrong name is an error.
 
 `synthetic.qseis.legacy.compute` takes the same arguments and does it as the original program, where seis [departs from it](../about/qseis.qmd#method). Its `settings` have three more: `sw_algorithm` (0; how many transforms speed up the sum over wavenumbers), `wavelet_duration` (4 samples; the wavelet that limits the band in place of `frequency_max`) and `sample_rate` (10; how finely it samples the wavenumbers).

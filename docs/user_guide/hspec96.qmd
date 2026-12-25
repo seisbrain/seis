@@ -95,6 +95,6 @@ Other rock differs a little: with 1.5 times, 5.7 % instead of 5 %. Below these b
 
 ## Settings {#settings}
 
-The API reference of [`synthetic.hspec96.compute`](../reference/synthetic.hspec96.compute.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `synthetic.hspec96.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
+The API reference of [`synthetic.hspec96.compute`](../reference/synthetic.hspec96.compute.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `synthetic.hspec96.SETTINGS` with your changes: a wrong name is an error.
 
 `synthetic.hspec96.legacy.compute` takes the same arguments and does it as the original programs, where seis [departs from them](../about/hspec96.qmd#what-seis-changes).

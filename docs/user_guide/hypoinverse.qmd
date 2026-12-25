@@ -39,7 +39,7 @@ located = hypo.locate("picks.xml", "stations.xml", "model.csv").catalog
 | `trial_depth` | none | Depth at which every event starts (m below the [stations' height](#depth-datum): 5000 under stations at 1500 m is 3500 m below sea level). Without it, an event starts at its own depth, or at 5000 m if it has none or one above the model. The result can depend on it, above all for [shallow events](#shallow-events). |
 | `fix_depth` | False | Hold the depth at the start. An origin above the model, such as that of an event under a mountain, is held at the model top. An event without a depth is not located: give `trial_depth`. |
 | `min_picks` | 4 | Fewest picks that locate an event. Picks of a weight above 0.1 count (the mean weight is 1); `used_phase_count` counts those of any weight. |
-| `reading_error` | 0.1 | Error of a pick (s) from which ERH and ERZ are computed, whatever the picks' own uncertainties. |
+| `reading_error` | 0.1 | Error of a pick (s) from which the uncertainties of the place and depth (ERH and ERZ) are computed, whatever the picks' own uncertainties. |
 | `full_weight_distance` | 50000 | Stations count fully up to this distance (m), less and less beyond it, and not at all from three times it. Where the second closest station is farther, its distance takes the place of this one. |
 
 Hypoinverse's other parameters go in `settings` by its own names, only those you change: `settings={"dxfix": 10000.0}`. [All settings](#settings).
@@ -389,6 +389,6 @@ for step in range(4):
 
 ## Settings {#settings}
 
-The API reference of [`hypo.locate`](../reference/locate.hypoinverse.locate.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `hypo.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
+The API reference of [`hypo.locate`](../reference/locate.hypoinverse.locate.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `hypo.SETTINGS` with your changes: a wrong name is an error.
 
 ## References

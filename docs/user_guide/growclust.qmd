@@ -98,7 +98,7 @@ Each relocated event has a new preferred origin:
 : Results of an event {tbl-colwidths="[30,38,32]"}
 
 - The new origin carries the arrivals of the origin it started from (distances and azimuths from the new epicentre), without takeoff angles: for mechanisms give HASH `stations` and a `velocity_model`.
-- Events relocated above the top of the model (the datum of a 1D model) are kept and listed by a `SearchEdgeWarning`; HypoDD leaves such airquakes out. Check the model's top and the depths before trusting them.
+- Events relocated above the top of the model (of a 1D model: above the mean elevation of the stations) are kept and listed by a `SearchEdgeWarning`; HypoDD leaves such airquakes out. Check the model's top and the depths before trusting them.
 - The other events keep their origins, one of an earlier run with its `cluster` too. A comment says why:
 
 ```{python}
@@ -217,6 +217,6 @@ All differences: [About GrowClust](../about/growclust.qmd#differences-from-the-o
 
 ## Settings {#settings}
 
-The API reference of [`grow.relocate`](../reference/locate.growclust.relocate.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `grow.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
+The API reference of [`grow.relocate`](../reference/locate.growclust.relocate.qmd) says what each of its settings does, with its default and unit. Give only those you change, or a copy of `grow.SETTINGS` with your changes: a wrong name is an error.
 
 ## References

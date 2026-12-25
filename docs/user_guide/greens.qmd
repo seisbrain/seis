@@ -179,4 +179,4 @@ near.index[["source_depth_min", "source_depth_max", "distance_min", "distance_ma
 
 ## Settings {#settings}
 
-The API reference of [`synthetic.seismograms`](../reference/synthetic.seismograms.qmd) and [`synthetic.basis_seismograms`](../reference/synthetic.basis_seismograms.qmd) says what each of their settings does, with its default and unit. Give only those you change, or a copy of `synthetic.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
+The API reference of [`synthetic.seismograms`](../reference/synthetic.seismograms.qmd) and [`synthetic.basis_seismograms`](../reference/synthetic.basis_seismograms.qmd) says what each of their settings does, with its default and unit. Give only those you change, or a copy of `synthetic.SETTINGS` with your changes: a wrong name is an error.

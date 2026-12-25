@@ -161,7 +161,7 @@ The band can have gaps, so a corner between its ends is not necessarily well rec
 | 4 | 0.68 | 3 |
 | 3 | 0.52 | 1 |
 
-A higher corner frequency suffers more. Trust corner frequencies of fits with an `snr` above about 10; the column `fc_snr` of `source_parameters` is the median of the fits that count for fc, so keep `params[params.fc_snr >= 5]` for fc, radius and stress drop. Don't use it for Mw, which noise hardly changes: in one test it threw away 52 good values to catch 3 bad ones. The windows matter too: `window_length` (5 s by default) should be several times 1/fc.
+A higher corner frequency suffers more. Trust corner frequencies of fits with an `snr` above about 10; the column `fc_snr` of `source_parameters` is the median of the fits that count for fc, so keep `params[params.fc_snr >= 10]` for fc, radius and stress drop. Don't use it for Mw, which noise hardly changes: in one test it threw away many good values to catch a few bad ones. The windows matter too: `window_length` (5 s by default) should be several times 1/fc.
 
 **Small events: the fc–t\* trade-off.** When fc is near or above the top of the band, the corner and the attenuation both steepen the fall-off, so a lower fc with a lower t\*, or a higher fc with a higher t\*, fit about equally well. Many fits with fc at its upper bound (status 4), and stress drops that change systematically with magnitude, are this trade-off, not the source. Fix t\* with two equal limits, from a regional Q (t\* = travel time / Q) or from the larger events' fits, and compare fc and the misfit with the free fit; `fc_min=f, fc_max=f` fixes fc the same way. A fixed parameter has no uncertainty and is never at a bound, and a wrong one is not seen: for an event with fc = 8 Hz and t\* = 0.02 s, half the true t\* gave 0.4 times the stress drop, and twice the true one 14 times. The bounds hold for every spectrum of the call, so this example fixes one t\* from the median travel time, a test of how fc depends on t\*; a constant Q, with t\* growing with each path's travel time, takes one call per group of similar travel times:
 
@@ -332,7 +332,7 @@ The full list, the formulas and the comparisons are in [About source parameters]
 
 ## Settings {#settings}
 
-The API reference of [`source.spectra`](../reference/source.spectra.qmd) and [`source.fit_spectra`](../reference/source.fit_spectra.qmd) says what each of their settings does, with its default and unit. Give only those you change, or a copy of `source.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
+The API reference of [`source.spectra`](../reference/source.spectra.qmd) and [`source.fit_spectra`](../reference/source.fit_spectra.qmd) says what each of their settings does, with its default and unit. Give only those you change, or a copy of `source.SETTINGS` with your changes: a wrong name is an error.
 
 ## References
 

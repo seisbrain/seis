@@ -261,6 +261,7 @@ Shots, or the traffic beside a cable, recorded by a line of geophones or a fibre
 ```{python}
 #| code-fold: true
 #| code-summary: "Setup: example data"
+#| warning: false
 soil_vs = np.array([180.0, 280.0, 500.0])
 soil = seis.LayeredModel(
     depth_min=[0.0, 4.0, 14.0], vp=2.2 * soil_vs, vs=soil_vs, density=[1800.0, 1900.0, 2100.0]
@@ -517,7 +518,7 @@ viz.dispersion(found.fit.query("velocity_type == 'group'"), ax=right);
 | that a layer is known | a `vs_uncertainty` of 0 for it |
 | over what depth its errors are alike | `smoothing_length` in m; longer is smoother (default: 1/40 of the longest wave; it follows the longest period, so give a length when you compare inversions of different curves) |
 | that there is a sharp boundary | a jump in the start model there; it stays, as only the change is smooth |
-| that P velocity and density are known, or the ground is under water | `vp_rule="fixed"` |
+| that P velocity and density are known, or the ground is soft and below the water table | `vp_rule="fixed"` |
 | what soil lies there | its P velocities in the start model, as from the first arrivals of shots. `vp_from_vs()` is for rock. It gives soil 1,200 m/s and more, where a borehole had 300 to 1,000, and in [this case](https://seisbrain.github.io/seis_studies/studies/31-hornsby-bend-surface-waves/) the S velocities came out up to 2 times off, with either `vp_rule` |
 
 : What you know, and how to say it {tbl-colwidths="[45,55]"}
@@ -536,7 +537,7 @@ Before you trust a model of `invert_dispersion()`:
 
 ## Settings {#settings}
 
-The API reference of [`surface.measure_dispersion`](../reference/surface.measure_dispersion.qmd), [`surface.dispersion_energy`](../reference/surface.dispersion_energy.qmd), [`surface.dispersion`](../reference/surface.dispersion.qmd), [`surface.sensitivity`](../reference/surface.sensitivity.qmd) and [`surface.invert_dispersion`](../reference/surface.invert_dispersion.qmd) says what each of their settings does, with its default and unit. Give only those you change, or a copy of `surface.SETTINGS` with your changes: a wrong name is an error, and so is a setting that you change and the run doesn't use.
+The API reference of [`surface.measure_dispersion`](../reference/surface.measure_dispersion.qmd), [`surface.dispersion_energy`](../reference/surface.dispersion_energy.qmd), [`surface.dispersion`](../reference/surface.dispersion.qmd), [`surface.sensitivity`](../reference/surface.sensitivity.qmd) and [`surface.invert_dispersion`](../reference/surface.invert_dispersion.qmd) says what each of their settings does, with its default and unit. Give only those you change, or a copy of `surface.SETTINGS` with your changes: a wrong name is an error.
 
 ## Coming from Computer Programs in Seismology
 

@@ -1,6 +1,7 @@
 //! Settings of the association, in REAL's units (degrees, km, s, km/s),
 //! with the defaults of seis's main API (LOC-FLOW's settings for machine-
-//! learning picks, but for the S picks, which seis does not ask for); settings that depend on the stations or the model are
+//! learning picks, but for the depth, 40 km and not 20, and the S picks and
+//! `nxd`, which seis does not ask for); settings that depend on the stations or the model are
 //! `None` and computed from them, and `search_radius` must be given.
 
 use crate::error::{RealError, Result};
@@ -103,7 +104,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             search_radius: None,
-            max_depth: 20.0,
+            max_depth: 40.0,
             grid_spacing: None,
             depth_spacing: 2.0,
             min_interevent_time: 0.0,

@@ -232,7 +232,7 @@ def associate(
     *,
     search_radius: float,
     horizontal_spacing: float | None = None,
-    depth_max: float = 20_000.0,
+    depth_max: float = 40_000.0,
     depth_spacing: float = 2_000.0,
     max_station_distance: float | None = None,
     min_picks: int = 8,
@@ -269,7 +269,7 @@ def associate(
     horizontal_spacing : float, optional
         Horizontal spacing (m) of the sources tried; a fifth of
         ``search_radius``, and at most 4000, if not given.
-    depth_max : float, default 20000.0
+    depth_max : float, default 40000.0
         Deepest source tried (m below sea level). The first is at 0.
     depth_spacing : float, default 2000.0
         Vertical spacing (m) of the sources tried.

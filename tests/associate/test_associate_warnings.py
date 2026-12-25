@@ -90,7 +90,7 @@ class TestOcto:
         channels = channel_table(ds.inventory)
         west = channels[channels["longitude"] < -120.4]
         given = picks[picks["station"].isin(west["station"])], west, V
-        _, said = run(octo.associate, *given)
+        _, said = run(octo.associate, *given, depth_max=50e3)
         message = "5 of 5 events are at the edge of the area searched"
         assert said.pop(SearchEdgeWarning).startswith(message) and said == {}
         _, said = run(octo.associate, *given, depth_max=400.0)

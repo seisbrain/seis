@@ -283,7 +283,7 @@
       "title": "Magna: aftershock relocation"
     },
     {
-      "description": "Daily autocorrelations prepared with ObsPy, NumPy, SciPy and seis, then dv/v measured with seis’s stretching, WCC and MWCS, against the drops Boschelli et al. (2021) found after the Ridgecrest Mw 7.1.",
+      "description": "Daily autocorrelations prepared with seis, NumPy and SciPy, then dv/v measured with seis’s stretching, WCC and MWCS, against the drops Boschelli et al. (2021) found after the Ridgecrest Mw 7.1.",
       "path": "studies/17-ridgecrest-dvv/",
       "programs": [
         "Process · Responses",

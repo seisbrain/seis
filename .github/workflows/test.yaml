@@ -2,9 +2,9 @@
 # only the agent instructions (AGENTS.md); release.yaml calls it before
 # publishing, so a release ships the wheels tested here.
 #
-# Until the first release a pull request runs only lint, coverage (Python) and
-# rust. The rest runs on main, where a new push cancels the run before it, and
-# before a release. For all of it on a branch: gh workflow run test --ref BRANCH
+# A pull request runs only lint, coverage (Python) and rust. The rest runs on
+# main and before a release. For all of it on a branch:
+# gh workflow run test --ref BRANCH
 #
 # - lint: ruff, ty, rustfmt, clippy, and checks that the fuzz targets compile
 #   and that the lists of programs and licences are up to date.

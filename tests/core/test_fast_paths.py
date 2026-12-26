@@ -7,6 +7,7 @@ checks the fast path against the general rule it replaces.
 from __future__ import annotations
 
 import copy
+import re
 from fractions import Fraction
 
 import numpy as np
@@ -395,9 +396,7 @@ class TestObsPyMakers:
     them their state directly (`seis.core._objects`), checked once against
     ObsPy's own code, which is used otherwise."""
 
-    def test_new_ids_are_random_uuids(self):
-        import uuid
-
+    def test_new_ids_are_random(self):
         ids = O.new_ids("pick", 500)
         assert len(set(ids)) == 500 and O.new_ids("pick", 0) == []
         # Any integer counts, as range(n) did.
@@ -407,10 +406,7 @@ class TestObsPyMakers:
         with pytest.raises(TypeError):
             O.new_ids("pick", 2.0)
         for s in ids:
-            head, text = s.rsplit("/", 1)
-            u = uuid.UUID(text)
-            assert head == "smi:local/seis/pick" and str(u) == text
-            assert u.version == 4 and u.variant == uuid.RFC_4122
+            assert re.fullmatch("smi:local/seis/pick/[0-9a-f]{32}", s)
 
     def test_makers_agree_with_obspy_or_are_not_used(self):
         import obspy

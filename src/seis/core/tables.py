@@ -1229,7 +1229,7 @@ def to_catalog(obj):
 
 
 def new_ids(program: str, kind: str, n: int) -> list[str]:
-    """``n`` new resource ids ``smi:local/seis/<program>/<kind>/<uuid>``."""
+    """``n`` new resource ids ``smi:local/seis/<program>/<kind>/<random digits>``."""
     return _objects.new_ids(f"{program}/{kind}", n)
 
 

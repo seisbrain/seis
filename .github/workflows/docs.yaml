@@ -1,8 +1,12 @@
-# Build the documentation with great-docs and publish it to GitHub Pages.
+# Build the documentation with great-docs. A published release also puts it
+# on GitHub Pages, so that the website describes the latest release; pull
+# requests, main and runs by hand only build it.
 # The API reference imports seis, so the extension is built first.
 name: docs
 
 on:
+  release:
+    types: [published]
   push:
     branches: [main]
     paths:
@@ -73,7 +77,7 @@ jobs:
   publish:
     name: Publish to GitHub Pages
     needs: build
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.event_name == 'release' # the environment takes tags v*
     runs-on: ubuntu-latest
     permissions:
       pages: write

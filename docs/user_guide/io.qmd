@@ -173,7 +173,7 @@ An earth model of such files, in m/s whatever their type: `sio.read_velocity_mod
 
 ## Read events
 
-`read_events` returns event tables, which every program takes; events without an origin are kept. A CSV or Parquet file has a row for each event, or for each pick if it has a column `station` ([the columns](basics.qmd#events-and-picks)). `seis.core.to_catalog` converts them to an ObsPy catalog.
+`read_events` returns event tables, which every program takes; events without an origin are kept. A CSV or Parquet file has a row for each event, or for each pick if it has a column `station` or `phase_hint` ([the columns](basics.qmd#events-and-picks)). `seis.core.to_catalog` converts them to an ObsPy catalog.
 
 ```{python}
 tables = sio.read_events(folder / "catalog.xml")

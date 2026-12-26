@@ -598,7 +598,9 @@ def relocate(
         _write(wd, "hypoDD.inp", _hypodd_inp(files, model, data, opt))
         proc = run_program("hypoDD", ["hypoDD.inp"], cwd=wd, timeout=timeout)
         out = os.path.join(wd, "hypoDD.reloc")
-        if not os.path.exists(out):
+        # (With more data than its arrays hold it stops with code 0 and leaves an
+        # empty file.)
+        if "STOP" in proc.stderr or not os.path.exists(out):
             raise ProgramError("hypoDD", proc.returncode, proc.stdout, proc.stderr)
         reloc = _read_reloc(out)
     by_number = {v: k for k, v in numbers.items()}

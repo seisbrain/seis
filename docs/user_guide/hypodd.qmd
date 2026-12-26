@@ -169,6 +169,7 @@ os.chdir("../..")
 
 - **Selections:** all clusters are read, whatever the file's CID says; the results have the `cluster`. ID lines, a list of events, raise `ValueError`: remove them and keep those events, `inputs["catalog"].select(event_ids)`, and their pairs in `inputs["differential_times"]`.
 - **dt.cc:** `dt` keeps DT as written and `origin_time_correction` the pair's OTC (origin-time correction), which both relocators subtract ([differential times](io.qmd#differential-times)); unknown corrections (OTC -999) are dropped. `cc` is NaN (the file holds weights): GrowClust needs your correlations there, or a `fill_cc`.
+- **`phase.dat`:** `hdd.io.read_phase` gives the events and travel times as written, not the catalog that `hdd.ph2dt_differential_times` takes. To make one, add each event's origin time to its travel times and name the columns `event_id` and `phase_hint`: `{"events": events, "picks": picks}`. The stations of `hdd.io.read_stations` go with it as `stations.rename(columns={"code": "station"}).assign(network="")`. Weights other than 1 belong in its [table](basics.qmd#event-tables) `arrivals`, as `time_weight`.
 - **Unknown stations** in `phase.dat` are dropped with a `MissingStationWarning`.
 - Readers and writers of every HypoDD file: [reference](../reference/index.qmd#hypodd-files).
 

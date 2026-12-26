@@ -977,7 +977,8 @@ class TestMappingInput:
             T.to_tables(Location(full_tables))
 
     def test_a_table_is_a_catalog(self, full_tables):
-        """One of picks if it has a column ``station``, else one of events."""
+        """One of picks if it has a column ``station`` or ``phase_hint``, else one of
+        events."""
         picks, events = full_tables.picks, full_tables.events
         assert T.object_kind(picks) == "tables"
         assert_tables_equal(T.to_tables(picks), T.to_tables({"picks": picks}))

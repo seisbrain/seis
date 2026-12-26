@@ -9,9 +9,13 @@
 //! (``legacy_hash_v12``), is run with two seeds (R1, R2). Its independent
 //! pairings with the oracle (R1-O1, R2-O2) must differ no more than the
 //! oracle differs from itself (O1-O2), and the mean over the rewrite's runs
-//! must not be biased against the mean over the oracle's.
+//! must not be biased against the mean over the oracle's. The events that get
+//! another grade are few, and their number is too uncertain in one pair of
+//! runs: they are counted in all pairs of four runs of each program.
 
 mod common;
+
+use std::path::Path;
 
 use common::{Control, Event, Obs, OracleMech, OracleOutput, mean, median};
 use seis_hash::{EventResult, RaySource, TakeoffTable, focal_mechanisms};
@@ -80,29 +84,39 @@ fn abs_mean(v: &[f64]) -> f64 {
     mean(&v.iter().map(|x| x.abs()).collect::<Vec<_>>())
 }
 
-/// Compare the rewrite's runs ``r1``, ``r2`` (legacy) with the oracle's
-/// ``o1``, ``o2``; ``fixed`` (default parameters, seed of ``r1``) is
-/// reported only. Returns by how many letters its grades are better than
-/// ``o1``'s, on average: 0.17 and 0.33 from polarities alone, where the misfit
-/// of the preferred mechanism is smaller than that of the one HASH v1.2
-/// evaluates by mistake, and -0.20 with S/P ratios.
-fn check(
-    name: &str,
-    (o1, o2): (&OracleOutput, &OracleOutput),
-    (r1, r2): (&[EventResult], &[EventResult]),
-    fixed: &[EventResult],
-) -> f64 {
-    let n = r1.len();
+/// Compare the rewrite's runs ``r`` (legacy) with the oracle's ``o``, the first
+/// two of each but for the grades; ``fixed`` (default parameters, seed of the
+/// first of ``r``) is reported only. Returns by how many letters its grades are
+/// better than those of the first of ``o``, on average: 0.17 and 0.33 from
+/// polarities alone, where the misfit of the preferred mechanism is smaller than
+/// that of the one HASH v1.2 evaluates by mistake, and -0.20 with S/P ratios.
+fn check(name: &str, o: &[OracleOutput], r: &[Vec<EventResult>], fixed: &[EventResult]) -> f64 {
+    let n = fixed.len();
     let oracle = |o: &OracleOutput| -> Vec<Option<Sol>> {
         (0..n).map(|i| of_oracle(&o.mechs[&i][0])).collect()
     };
     let rust = |r: &[EventResult]| -> Vec<Option<Sol>> { r.iter().map(of_rust).collect() };
-    let (s1, s2, t1, t2) = (oracle(o1), oracle(o2), rust(r1), rust(r2));
-    let noise = diff(&s2, &s1);
-    let (c1, c2) = (diff(&t1, &s1), diff(&t2, &s2));
-    let rust_noise = diff(&t2, &t1);
-    let df = diff(&rust(fixed), &s1);
+    let s: Vec<_> = o.iter().map(oracle).collect();
+    let t: Vec<_> = r.iter().map(|r| rust(r)).collect();
+    let (s1, s2, t1, t2) = (&s[0], &s[1], &t[0], &t[1]);
+    let noise = diff(s2, s1);
+    let (c1, c2) = (diff(t1, s1), diff(t2, s2));
+    let rust_noise = diff(t2, t1);
+    let df = diff(&rust(fixed), s1);
     let both = |f: &dyn Fn(&Diff) -> f64| (f(&c1) + f(&c2)) / 2.0;
+    // Events with another grade, or with one in only one of the two runs: the mean
+    // over all pairs of the oracle's runs, and over all pairs of a run of the
+    // rewrite with one of the oracle.
+    let grades = |a: &[Option<Sol>], b: &[Option<Sol>]| {
+        let d = diff(a, b);
+        (d.grades + d.failures) as f64
+    };
+    let mut own = Vec::new();
+    for (i, a) in s.iter().enumerate() {
+        own.extend(s[..i].iter().map(|b| grades(a, b)));
+    }
+    let across: Vec<f64> = (t.iter().flat_map(|a| s.iter().map(move |b| grades(a, b)))).collect();
+    let (own, across) = (mean(&own), mean(&across));
     // Per event: mean of the rewrite's runs minus mean of the oracle's.
     let mut bias_p = Vec::new();
     let mut bias_v = Vec::new();
@@ -119,7 +133,7 @@ fn check(
     let se_p = se(&noise.dprob, &rust_noise.dprob);
     let se_v = se(&noise.dvar, &rust_noise.dvar);
     eprintln!(
-        "{name}: {n} events, {} compared\n  rotation to oracle: median {:.2} mean {:.2}; oracle to oracle: median {:.2} mean {:.2}; rewrite to rewrite: median {:.2} mean {:.2}; fixed to oracle: median {:.2} mean {:.2}\n  mean |dprob| {:.3} (oracle {:.3}), bias {:+.4} (se {:.4})\n  mean |dvar| {:.2} (oracle {:.2}), bias {:+.2} (se {:.2})\n  grades differ {:.1} (oracle {}, fixed {}); failures differ {:.1} (oracle {}, fixed {})",
+        "{name}: {n} events, {} compared\n  rotation to oracle: median {:.2} mean {:.2}; oracle to oracle: median {:.2} mean {:.2}; rewrite to rewrite: median {:.2} mean {:.2}; fixed to oracle: median {:.2} mean {:.2}\n  mean |dprob| {:.3} (oracle {:.3}), bias {:+.4} (se {:.4})\n  mean |dvar| {:.2} (oracle {:.2}), bias {:+.2} (se {:.2})\n  grades differ {:.1} (oracle {:.1}, fixed {}); failures differ {:.1} (oracle {}, fixed {})",
         bias_p.len(),
         both(&|d| median(&d.rot)),
         both(&|d| mean(&d.rot)),
@@ -137,8 +151,8 @@ fn check(
         abs_mean(&noise.dvar),
         mean(&bias_v),
         se_v,
-        both(&|d| d.grades as f64),
-        noise.grades,
+        across,
+        own,
         df.grades,
         both(&|d| d.failures as f64),
         noise.failures,
@@ -168,12 +182,10 @@ fn check(
     // No bias: within 3 standard errors.
     assert!(mean(&bias_p).abs() <= 3.0 * se_p, "{name}");
     assert!(mean(&bias_v).abs() <= 3.0 * se_v, "{name}");
-    // Grades and failures differ no more often than between oracle runs,
-    // with an allowance of 2 events for counting noise.
-    assert!(
-        both(&|d| d.grades as f64) <= noise.grades as f64 + 2.0,
-        "{name}"
-    );
+    // Grades and failures differ no more often than between oracle runs. The
+    // allowance for grades is the scatter of the number of one pair, at most the
+    // root of its mean, as the events are independent.
+    assert!(across <= own + own.sqrt(), "{name}");
     assert!(
         both(&|d| d.failures as f64) <= noise.failures as f64 + 1.0,
         "{name}"
@@ -182,15 +194,15 @@ fn check(
         let letters = s.iter().flatten().map(|x| f64::from(u32::from(x.qual)));
         mean(&letters.collect::<Vec<_>>())
     };
-    grade(&s1) - grade(&rust(fixed))
+    grade(s1) - grade(&rust(fixed))
 }
 
-/// The rewrite's two legacy runs and the fixed run.
+/// The rewrite's four legacy runs and the fixed run.
 fn run_all(
     flat: &common::Flat,
     control: &Control,
     rays: &RaySource,
-) -> (Vec<EventResult>, Vec<EventResult>, Vec<EventResult>) {
+) -> (Vec<Vec<EventResult>>, Vec<EventResult>) {
     let run = |seed, legacy| {
         focal_mechanisms(
             &flat.observations(),
@@ -200,11 +212,21 @@ fn run_all(
         )
         .unwrap()
     };
-    (run(1, true), run(2, true), run(1, false))
+    ((1..=4).map(|seed| run(seed, true)).collect(), run(1, false))
 }
 
-fn reversed(n: usize) -> Vec<usize> {
-    (0..n).rev().collect()
+/// Four runs of the oracle: the events in order and reversed, from the first
+/// and from the middle one on.
+fn run_oracles(bin: &Path, tag: &str, events: &[Event], control: &Control) -> Vec<OracleOutput> {
+    let n = events.len();
+    let run = |k: usize| {
+        let mut order: Vec<usize> = (0..n).map(|i| (i + k / 2 * n / 2) % n).collect();
+        if k % 2 == 1 {
+            order.reverse();
+        }
+        common::run_oracle_in_order(bin, &format!("{tag}{k}"), events, control, &order)
+    };
+    (0..4).map(run).collect()
 }
 
 #[test]
@@ -215,17 +237,10 @@ fn monte_carlo_given_rays_north1() {
         nmc: 30,
         ..Control::default()
     };
-    let o1 = common::run_oracle(&bin, "mc-north1", &events, &control);
-    let o2 = common::run_oracle_in_order(
-        &bin,
-        "mc-north1r",
-        &events,
-        &control,
-        &reversed(events.len()),
-    );
+    let o = run_oracles(&bin, "mc-north1", &events, &control);
     let flat = common::Flat::new(&events);
-    let (r1, r2, fixed) = run_all(&flat, &control, &flat.given());
-    assert!(check("given rays, north1", (&o1, &o2), (&r1, &r2), &fixed) >= 0.0);
+    let (r, fixed) = run_all(&flat, &control, &flat.given());
+    assert!(check("given rays, north1", &o, &r, &fixed) >= 0.0);
 }
 
 /// Synthetic events with stations at random azimuths and distances, takeoff
@@ -282,19 +297,12 @@ fn monte_carlo_tables_synthetic() {
         models: paths,
         ..Control::default()
     };
-    let o1 = common::run_oracle(&bin, "mc-tables", &events, &control);
-    let o2 = common::run_oracle_in_order(
-        &bin,
-        "mc-tablesr",
-        &events,
-        &control,
-        &reversed(events.len()),
-    );
+    let o = run_oracles(&bin, "mc-tables", &events, &control);
     let flat = common::Flat::new(&events);
-    let (r1, r2, fixed) = run_all(&flat, &control, &flat.tables(&refs));
+    let (r, fixed) = run_all(&flat, &control, &flat.tables(&refs));
     // Trial 1 uses the event depth and the first model in both programs.
-    for (ie, r) in r1.iter().enumerate() {
-        let o = o1.obs.get(&ie).cloned().unwrap_or_default();
+    for (ie, r) in r[0].iter().enumerate() {
+        let o = o[0].obs.get(&ie).cloned().unwrap_or_default();
         assert_eq!(o.len(), r.used.len(), "event {ie}");
         let start = flat.offsets[ie] as usize;
         let (_, rth) = common::rays_of(r);
@@ -303,7 +311,7 @@ fn monte_carlo_tables_synthetic() {
             assert!((th - rth[k]).abs() < 0.01, "{th} {}", rth[k]);
         }
     }
-    assert!(check("tables, synthetic", (&o1, &o2), (&r1, &r2), &fixed) >= 0.0);
+    assert!(check("tables, synthetic", &o, &r, &fixed) >= 0.0);
 }
 
 #[test]
@@ -317,10 +325,8 @@ fn monte_carlo_amplitudes_synthetic() {
         use_amp: true,
         ..Control::default()
     };
-    let o1 = common::run_oracle(&bin, "mc-amp", &events, &control);
-    let o2 =
-        common::run_oracle_in_order(&bin, "mc-ampr", &events, &control, &reversed(events.len()));
+    let o = run_oracles(&bin, "mc-amp", &events, &control);
     let flat = common::Flat::new(&events);
-    let (r1, r2, fixed) = run_all(&flat, &control, &flat.given());
-    check("amplitudes, synthetic", (&o1, &o2), (&r1, &r2), &fixed);
+    let (r, fixed) = run_all(&flat, &control, &flat.given());
+    check("amplitudes, synthetic", &o, &r, &fixed);
 }

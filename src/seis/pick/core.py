@@ -205,7 +205,8 @@ def trigger(
         shorter one.
     trigger_threshold, detrigger_threshold : float, default 3.5 and 1.5
         A trigger begins where the function reaches the first, and ends before it
-        falls below the second. Both must be above 0.
+        falls below the second. Both must be above 0, and the first at most
+        ``lta / sta`` (in samples), the largest value that the function can have.
     max_length : float, default inf
         Longest trigger (s). A longer one ends there, and another can begin.
     phases : dict, default {"Z": "P"}

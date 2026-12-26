@@ -330,6 +330,25 @@ fn with_addresses<'py>(
         .into_any())
 }
 
+/// Error if the ratio of the two averages can't reach the threshold at `rate` Hz:
+/// it is largest with all energy of the long window in the short one.
+fn reachable(p: &Trigger, rate: f64) -> Result<(), PickError> {
+    let long = samples("lta", p.lta, rate, 1)?;
+    let short = samples("sta", p.sta, rate, 1)?;
+    let most = long as f64 / short as f64;
+    if p.trigger_threshold > most {
+        let reason = format!(
+            "must be at most lta / sta = {most} ({long} / {short} samples), got {}",
+            p.trigger_threshold
+        );
+        return Err(PickError::InvalidParameter {
+            name: "trigger_threshold",
+            reason,
+        });
+    }
+    Ok(())
+}
+
 /// The triggers of the characteristic function `cf` sampled at `rate` Hz:
 /// `(on, off, strength)` with the samples of ObsPy's ``trigger_onset`` and
 /// the function's maximum from on to off.
@@ -408,6 +427,7 @@ fn trigger<'py>(
     let per_trace = detach(py, || {
         par_traces(data.len(), |i| {
             let cf = m.of(&data[i], rates[i])?;
+            reachable(&p, rates[i])?;
             triggers_of(&cf, rates[i], &p)
         })
     })?

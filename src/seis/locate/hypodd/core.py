@@ -356,7 +356,7 @@ def relocate(
         **params,
     )
     _warn_raised(inputs, out, tops[0])
-    _warn_unlinked(out)
+    _warn_unlinked(inputs, out)
     out["events"]["depth"] += tops[0]
     results = result_rows(inputs, out, channels, max_station_distance)
     iterations = pd.DataFrame(out["iterations"])
@@ -378,32 +378,28 @@ def _warn_raised(inputs: Inputs, result: dict, top: float) -> None:
     )
 
 
-def _warn_unlinked(result: dict) -> None:
-    """A `PoorFitWarning` for the clusters whose events the
-    differential times of the last iteration that had a weight leave in
-    separate groups."""
+def _warn_unlinked(inputs: Inputs, result: dict) -> None:
+    """A `PoorFitWarning` for the events that the differential times of the last
+    iteration that had a weight don't link to the largest group of their cluster."""
     events, last = result["events"], result["residuals"]
     n = len(events["status"])
     counts = last["weight"] != 0  # (a negative one is used with its size)
     used = {k: last[k][counts] for k in ("event_1", "event_2")}
-    moved = np.flatnonzero(events["status"] == 0)
     links = coo_array(
         (np.ones(len(used["event_1"]), bool), (used["event_1"], used["event_2"])),
         shape=(n, n),
     )
     group = connected_components(links, directed=False)[1]
-    sizes = pd.DataFrame({"cluster": events["cluster"][moved], "group": group[moved]})
-    sizes = sizes.value_counts().reset_index(name="events")
-    sizes = sizes[sizes["cluster"].duplicated(keep=False)]
+    moved = pd.DataFrame(
+        {"event": inputs.event_ids, "cluster": events["cluster"], "group": group}
+    )[events["status"] == 0]
+    sizes = moved.value_counts(["cluster", "group"]).reset_index()  # (largest first)
+    largest = sizes.drop_duplicates("cluster")["group"]
     _warn.warn_events(
         PoorFitWarning,
-        "with groups of events that no differential time links, relocated as one: "
-        "the positions of the groups relative to each other mean nothing. A larger "
-        "min_obs can keep them apart",
-        [
-            f"{cluster} (groups of {', '.join(map(str, of['events'].iloc[:5]))}"
-            f"{', ...' if len(of) > 5 else ''} events)"
-            for cluster, of in sizes.groupby("cluster")
-        ],
-        noun="cluster(s)",
+        "that no differential time links to the largest group of their cluster, but "
+        "relocated with it: their places relative to it mean nothing. A larger "
+        "min_obs, or a run without the events that were not relocated, can keep them "
+        "apart",
+        moved["event"][~moved["group"].isin(largest)],
     )

@@ -332,9 +332,9 @@ def _check_cluster(data: _Data) -> str:
     _expect(n == 1, f"{n} clusters of one waveform shape")
     # lined up, every reference time is the same time after its true P
     picks = src.catalog.picks
-    true_p = picks.loc[picks["phase_hint"] == "P", "time"].to_numpy().astype(int)
-    reference = clusters.traces["reference_time"].to_numpy("datetime64[ns]").astype(int)
-    offsets = (reference[:, None] - true_p[None, :]) * 1e-9  # s
+    true_p = picks.loc[picks["phase_hint"] == "P", "time"].to_numpy().astype(np.int64)
+    reference = clusters.traces["reference_time"].to_numpy("datetime64[ns]")
+    offsets = (reference.astype(np.int64)[:, None] - true_p[None, :]) * 1e-9  # s
     after = offsets[np.arange(len(offsets)), np.abs(offsets).argmin(axis=1)]
     spread = float(after.max() - after.min())
     _expect(spread < 0.005, f"lined up to {spread * 1000:.1f} ms, not 1 sample")

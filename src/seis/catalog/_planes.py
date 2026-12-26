@@ -122,7 +122,7 @@ def event_planes(
 
     Depth errors larger than the horizontal ones make the dip too steep where a
     fault ends within ``max_separation``, and ``normal_uncertainty`` doesn't
-    show it.
+    show it. `fault_planes()` takes them off.
 
     Parameters
     ----------
@@ -238,9 +238,10 @@ def fault_planes(
     them, are one plane, if most trials with a random half of the events, moved
     within their location errors, find it again.
 
-    Depth errors larger than the horizontal ones and than about a tenth of
-    ``width`` make the dip too steep. From about a fifth on,
-    ``normal_uncertainty`` mostly doesn't show it.
+    What the location errors add to the scatter of the events is taken off before
+    a plane is fitted, so they must be those of the events relative to each
+    other. A fault narrower than about 3.5 depth errors can be missed, as events
+    along a line look the same.
 
     Parameters
     ----------
@@ -279,9 +280,10 @@ def fault_planes(
         ``latitude``, ``longitude`` and ``depth`` (m), the mean of its events;
         ``strike`` and ``dip`` (degrees, right-hand rule); ``length`` and
         ``width``, the sides (m) along strike and dip of the rectangle that
-        events with this scatter fill evenly (√12 standard deviations; Ouillon
-        and others, 2008); ``n_events``; ``planarity``, as of `event_planes()`;
-        ``thickness``, the root mean square distance (m) of the events from it;
+        events with this scatter, less their errors, fill evenly (√12 standard
+        deviations; Ouillon and others, 2008); ``n_events``; ``planarity``, as of
+        `event_planes()`; ``thickness``, the root mean square distance (m) of the
+        events from it, errors included;
         ``normal_uncertainty``, the angle (degrees) around its normal that holds
         95 % (``attrs["confidence_level"]``) of those of the trials; and
         ``plane_fraction``, the part of the trials that found it.

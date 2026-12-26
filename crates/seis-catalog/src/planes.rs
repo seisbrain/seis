@@ -118,7 +118,7 @@ pub struct EventPlanes {
 pub(crate) struct Hypocentre {
     pub(crate) position: Vec3,
     /// One standard deviation along each axis of the location error.
-    errors: [Vec3; 3],
+    pub(crate) errors: [Vec3; 3],
     /// Unit vectors to the east, to the north and up.
     local: [Vec3; 3],
 }
@@ -219,19 +219,30 @@ impl Scatter {
         square / self.count() as f64 - dot(&mean, &mean)
     }
 
+    /// Their covariance.
+    pub(crate) fn covariance(&self) -> [Vec3; 3] {
+        let m = self.count() as f64;
+        let of =
+            |a: usize, b: usize| (self.products[a][b] - self.sum[a] * self.sum[b] / m) / (m - 1.0);
+        [0, 1, 2].map(|a| [0, 1, 2].map(|b| of(a, b)))
+    }
+
     /// The unit normal of the plane that fits the points best, and the
     /// smallest and the middle eigenvalue of their covariance.
     pub(crate) fn plane(&self) -> (Vec3, f64, f64) {
-        let m = self.count() as f64;
-        let covariance =
-            |a: usize, b: usize| (self.products[a][b] - self.sum[a] * self.sum[b] / m) / (m - 1.0);
-        let (values, vectors) =
-            symmetric_eigen3([0, 1, 2].map(|a| [0, 1, 2].map(|b| covariance(a, b))));
-        let mut order = [0, 1, 2];
-        order.sort_by(|&a, &b| values[a].total_cmp(&values[b]));
-        let [small, middle, _] = order.map(|k| values[k].max(0.0));
-        ([0, 1, 2].map(|k| vectors[k][order[0]]), small, middle)
+        let ([small, middle, _], [normal, ..]) = axes(&self.covariance());
+        (normal, small.max(0.0), middle.max(0.0))
     }
+}
+
+/// The eigenvalues of a symmetric matrix, the smallest first, and their unit
+/// eigenvectors.
+pub(crate) fn axes(matrix: &[Vec3; 3]) -> (Vec3, [Vec3; 3]) {
+    let (values, vectors) = symmetric_eigen3(*matrix);
+    let mut order = [0, 1, 2];
+    order.sort_by(|&a, &b| values[a].total_cmp(&values[b]));
+    let vector = |k: usize| [0, 1, 2].map(|a| vectors[a][k]);
+    (order.map(|k| values[k]), order.map(vector))
 }
 
 /// The search for planes among positions (km) of the events.

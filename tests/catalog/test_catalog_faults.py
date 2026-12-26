@@ -169,6 +169,78 @@ def test_events_exactly_on_a_fault(half, error):
     assert off(planes, 30.0, 20.0)[0] < 0.2
 
 
+@pytest.mark.parametrize(
+    ("dip", "width", "error"),
+    [(60.0, 150.0, 32.0), (45.0, 300.0, 5.0)],
+    ids=["as stated", "smaller than stated"],
+)
+def test_depths_less_sure_than_epicentres(dip, width, error):
+    """The errors neither make a fault steeper nor wider, and if they are
+    stated too large, it isn't turned the other way."""
+    stated = {"horizontal_uncertainty": 5.0, "depth_uncertainty": 32.0}
+    found = []
+    for seed in range(8):
+        rng = np.random.default_rng(seed)
+        points = on_fault(rng, 300, 45.0 * seed, dip, width, width)
+        points += rng.normal(size=points.shape) * [5.0, 5.0, error]
+        planes, members = catalog.fault_planes(
+            {"events": located(points)}, n_trials=100, **stated
+        )
+        assert len(planes) == 1
+        on = points[members["plane_id"] == 0]
+        across = on @ normal(*planes[["strike", "dip"]].to_numpy()[0])
+        assert planes["thickness"][0] == pytest.approx(across.std(), rel=1e-3)
+        away = off(planes, 45.0 * seed, dip)
+        found.append(planes.assign(held=away <= planes["normal_uncertainty"]))
+    found = pd.concat(found)
+    assert found["dip"].median() == pytest.approx(dip, abs=2.0)
+    assert found["width"].median() == pytest.approx(width, rel=0.08)
+    # (14 for the first fault if a trial takes the errors off only once.)
+    assert found["normal_uncertainty"].median() < 8.0
+    assert found["held"].sum() >= 7
+
+
+@pytest.mark.parametrize("plunge", [0.0, 20.0])
+@pytest.mark.parametrize(
+    ("n", "length", "error"),
+    [
+        (50, 400, 15.0),
+        (50, 400, 32.0),
+        (300, 400, 15.0),
+        (300, 400, 32.0),
+        (30, 200, 100.0),  # The errors spread these farther than the line does.
+    ],
+)
+def test_a_line_with_unsure_depths(n, length, error, plunge):
+    """Its events are above each other by their errors only."""
+    rng = np.random.default_rng(19)
+    down = np.radians(plunge)
+    along = np.array([np.cos(down), 0.0, -np.sin(down)])
+    points = rng.uniform(-length / 2, length / 2, (n, 1)) * along
+    points += rng.normal(size=points.shape) * [5.0, 5.0, error]
+    planes, members = catalog.fault_planes(
+        {"events": located(points)},
+        horizontal_uncertainty=5.0,
+        depth_uncertainty=error,
+    )
+    assert len(planes) == 0 and (members["plane_id"] == -1).all()
+
+
+def test_one_source_with_an_error_ellipse():
+    """The errors alone make a cloud that is long to the north, and deep."""
+    rng = np.random.default_rng(10)
+    points = rng.normal(size=(200, 3)) * np.hypot(10.0, [60.0, 20.0, 80.0])
+    events = located(
+        points,
+        max_horizontal_uncertainty=60.0,
+        min_horizontal_uncertainty=20.0,
+        azimuth_max_horizontal_uncertainty=0.0,
+        depth_uncertainty=80.0,
+    )
+    planes, _ = catalog.fault_planes({"events": events})
+    assert len(planes) == 0
+
+
 def test_a_thick_fault_zone():
     rng = np.random.default_rng(7)
     points = on_fault(rng, 300, 30.0, 60.0, 1000.0)
@@ -315,6 +387,18 @@ def test_events_that_cannot_be_used_are_left_out():
     assert len(planes) == 3
     with pytest.raises(ValueError, match="give horizontal_uncertainty and"):
         catalog.fault_planes({"events": located(places()[0])})
+
+
+def test_depth_errors_of_zero_count_as_none():
+    """Their events are left out, and the planes are those of the others."""
+    events = located(places()[0], horizontal_uncertainty=10.0, depth_uncertainty=20.0)
+    others, _ = catalog.fault_planes({"events": events.drop([3, 4])}, n_trials=20)
+    events.loc[3, "depth_uncertainty"] = 0.0
+    events.loc[4, "depth_uncertainty"] = np.nan
+    match = "^2 event.* without location errors .*event 3, event 4$"
+    with pytest.warns(EventSkippedWarning, match=match):
+        planes, _ = catalog.fault_planes({"events": events}, n_trials=20)
+    pd.testing.assert_frame_equal(planes, others, check_exact=True)
 
 
 def test_a_catalog_without_usable_events():

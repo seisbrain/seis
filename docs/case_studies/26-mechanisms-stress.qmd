@@ -14,7 +14,7 @@ This case study was conducted by an AI agent, and its results have not been revi
 <div class="seis-study" data-src="https://seisbrain.github.io/seis_studies/studies/26-mechanisms-stress/">
 <p class="seis-study-summary">How far off focal mechanisms by HASH with 12 and 30 stations and by ISOLA with 12 are, and how much of that error reaches the direction of the stress.</p>
 <p><span class="seis-study-programs"><a href="../user-guide/hash.html">Mechanisms · HASH</a> <a href="../user-guide/isola.html">Moment tensors · ISOLA</a> <a href="../user-guide/satsi.html">Stress · SATSI</a> <a href="../user-guide/hspec96.html">Synthetics · hspec96</a></span></p>
-<p class="seis-study-meta">A made-up network · seis 0.0.1 (73e0acc), run 2026-12-24 · <a href="https://seisbrain.github.io/seis_studies/studies/26-mechanisms-stress/">View on its own</a></p>
+<p class="seis-study-meta">A made-up network · seis 0.0.1 (e56d6aa), run 2026-12-25 · <a href="https://seisbrain.github.io/seis_studies/studies/26-mechanisms-stress/">View on its own</a></p>
 <iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/26-mechanisms-stress/" title="Synthetic: focal mechanisms, then the stress"></iframe>
 <p class="seis-study-fallback" hidden></p>
 </div>

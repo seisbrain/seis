@@ -14,7 +14,7 @@ This case study was conducted by an AI agent, and its results have not been revi
 <div class="seis-study" data-src="https://seisbrain.github.io/seis_studies/studies/25-continuous-records/">
 <p class="seis-study-summary">Which of four pickers and two associators make a catalog of continuous records, from which magnitude on it is complete, and how many of its events never happened.</p>
 <p><span class="seis-study-programs"><a href="../user-guide/taup.html">Travel times · TauP</a> <a href="../user-guide/model_pick.html">Pick · PhaseNet, EQTransformer</a> <a href="../user-guide/pick.html">Pick · Classic pickers</a> <a href="../user-guide/octo.html">Associate · Octo</a> <a href="../user-guide/real.html">Associate · REAL</a> <a href="../user-guide/hypoinverse.html">Locate · Hypoinverse</a></span></p>
-<p class="seis-study-meta">A made-up network · seis 0.0.1 (7b33ba5), run 2026-12-24 · <a href="https://seisbrain.github.io/seis_studies/studies/25-continuous-records/">View on its own</a></p>
+<p class="seis-study-meta">A made-up network · seis 0.0.1 (e56d6aa), run 2026-12-25 · <a href="https://seisbrain.github.io/seis_studies/studies/25-continuous-records/">View on its own</a></p>
 <iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/25-continuous-records/" title="Synthetic: continuous records to a catalog"></iframe>
 <p class="seis-study-fallback" hidden></p>
 </div>

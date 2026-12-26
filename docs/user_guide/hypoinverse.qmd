@@ -35,7 +35,7 @@ located = hypo.locate("picks.xml", "stations.xml", "model.csv").catalog
 |---|---|---|
 | `vp_vs_ratio` | none | Vp/Vs, for a model with the velocities of P alone. |
 | `delays` | none | [Station delays](#station-residuals). |
-| `start_from` | `"catalog"` | An event starts at its epicentre and time; without an epicentre, or with `"station"`, below the station with the earliest P. |
+| `start_from` | `"catalog"` | An event starts at its epicentre and time; without an epicentre, or with `"station"`, next to the station with the earliest P. |
 | `trial_depth` | none | Depth at which every event starts (m below the [stations' height](#depth-datum): 5000 under stations at 1500 m is 3500 m below sea level). Without it, an event starts at its own depth, or at 5000 m if it has none or one above the model. The result can depend on it, above all for [shallow events](#shallow-events). |
 | `fix_depth` | False | Hold the depth at the start. An origin above the model, such as that of an event under a mountain, is held at the model top. An event without a depth is not located: give `trial_depth`. |
 | `min_picks` | 4 | Fewest picks that locate an event. Picks of a weight above 0.1 count (the mean weight is 1); `used_phase_count` counts those of any weight. |

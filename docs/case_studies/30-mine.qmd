@@ -13,8 +13,8 @@ This case study was conducted by an AI agent, and its results have not been revi
 ```{=html}
 <div class="seis-study" data-src="https://seisbrain.github.io/seis_studies/studies/30-mine/">
 <p class="seis-study-summary">A small network over a mine: how far off events above, below and beside the workings are placed, whether the stated errors say so, and what stations underground are worth.</p>
-<p><span class="seis-study-programs"><a href="../user-guide/pick.html">Pick · Classic pickers</a> <a href="../user-guide/hypoinverse.html">Locate · Hypoinverse</a> <a href="../user-guide/nonlinloc.html">Locate · NonLinLoc</a></span></p>
-<p class="seis-study-meta">A made-up mine · seis 0.0.1 (13dd555), run 2026-12-24 · <a href="https://seisbrain.github.io/seis_studies/studies/30-mine/">View on its own</a></p>
+<p><span class="seis-study-programs"><a href="../user-guide/pick.html">Pick · Classic pickers</a> <a href="../user-guide/hypoinverse.html">Locate · Hypoinverse</a> <a href="../user-guide/nonlinloc.html">Locate · NonLinLoc</a> <a href="../user-guide/specfem2d.html">Synthetics · SPECFEM2D</a></span></p>
+<p class="seis-study-meta">A made-up mine · seis 0.0.1 (e56d6aa), run 2026-12-25 · <a href="https://seisbrain.github.io/seis_studies/studies/30-mine/">View on its own</a></p>
 <iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/30-mine/" title="Synthetic: a mine"></iframe>
 <p class="seis-study-fallback" hidden></p>
 </div>

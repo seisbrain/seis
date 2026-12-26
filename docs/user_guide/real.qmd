@@ -9,7 +9,7 @@ title: "REAL"
 ```{python}
 import seis.associate.real as real
 import seis.locate.hypoinverse as hypo
-from seis import core, examples
+from seis import examples
 
 ex = examples.load()  # (ex.truth has the true events)
 picks = ex.catalog.picks.drop(columns="event_id")  # picks without events
@@ -18,7 +18,6 @@ events = real.associate(
 ).catalog
 print(len(events.events), "events,", len(events.picks), "of", len(picks), "picks")
 located = hypo.locate(events, ex.inventory, ex.model).catalog
-cat = core.to_catalog(located)  # an ObsPy catalog
 ```
 
 - **Picks:** a table with `network`, `station`, `phase_hint` (P or S; rename a column `phase`) and `time`, as the pickers of [`seis.pick`](pick.qmd) give it. From a file: `pd.read_csv("picks.csv", dtype=str, na_filter=False)`, or `sio.read_events("picks.xml").picks` of [`seis.io`](io.qmd). P and S first arrivals count (`Pg`, `Sn` ...); a warning counts the others. P picks alone will do where at least `min_picks` stations have one, S picks alone will not.

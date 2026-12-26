@@ -14,7 +14,7 @@ This case study was conducted by an AI agent, and its results have not been revi
 <div class="seis-study" data-src="https://seisbrain.github.io/seis_studies/studies/33-crandall-canyon-moment-tensor/">
 <p class="seis-study-summary">Moment tensors of the Crandall Canyon mine collapse and of an earthquake near Tremonton, Utah, from the same 16 stations each as a published study, and 1,200 made-up cases that show how sure the difference is.</p>
 <p><span class="seis-study-programs"><a href="../user-guide/waveform.html">Process · Waveforms</a> <a href="../user-guide/inventory.html">Process · Responses</a> <a href="../user-guide/taup.html">Travel times · TauP</a> <a href="../user-guide/pick.html">Pick · Classic pickers</a> <a href="../user-guide/isola.html">Moment tensors · ISOLA</a> <a href="../user-guide/hspec96.html">Synthetics · hspec96</a></span></p>
-<p class="seis-study-meta">Utah, USA · seis 0.0.1 (74fb8ca), run 2026-12-24 · <a href="https://seisbrain.github.io/seis_studies/studies/33-crandall-canyon-moment-tensor/">View on its own</a></p>
+<p class="seis-study-meta">Utah, USA · seis 0.0.1 (e56d6aa), run 2026-12-25 · <a href="https://seisbrain.github.io/seis_studies/studies/33-crandall-canyon-moment-tensor/">View on its own</a></p>
 <iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/33-crandall-canyon-moment-tensor/" title="Crandall Canyon: collapse or quake?"></iframe>
 <p class="seis-study-fallback" hidden></p>
 </div>

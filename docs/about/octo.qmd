@@ -38,7 +38,7 @@ $$
 L(\mathbf{x}) = \binom{n}{2}^{-1} \sum_{i<j} \Big[\big(T_i(\mathbf{x}) - T_j(\mathbf{x})\big) - \big(t_i - t_j\big)\Big]^2, \qquad t_0(\mathbf{x}) = \frac{1}{n}\sum_{k} \big(t_k - T_k(\mathbf{x})\big).
 $$
 
-With `exponential_edt=True` the loss is instead $-\binom{n}{2}^{-1}\sum_{i<j} \exp\big(-d_{ij}^2 / 2\sigma_\mathrm{EDT}^2\big)$, where $d_{ij}$ is the bracket above and $\sigma_\mathrm{EDT}$ is `edt_pick_std` (s). The search starts from the whole volume (space only): the box is split `location_split_depth` times, $L$ is evaluated at the centre of each smallest box, the search moves to the box `location_split_return` splits above the best one, and this repeats until the box is smaller than `min_node_size_location` (m); its centre and $t_0$ are the location. Octo computes the pair sum as $n \sum_k (d_k - \bar{d})^2$ with $d_k = T_k - t_k$, which is equal and linear in $n$ (see [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-octo/PORTING.md)).
+With `exponential_edt=True` the loss is instead $-\binom{n}{2}^{-1}\sum_{i<j} \exp\big(-d_{ij}^2 / 2\sigma_\mathrm{EDT}^2\big)$, where $d_{ij}$ is the bracket above and $\sigma_\mathrm{EDT}$ is `edt_pick_std` (s). The search starts from the whole volume (space only): the box is split `location_split_depth` times, $L$ is evaluated at the centre of each smallest box, the search moves to the box `location_split_return` splits above the best one, and this repeats until the box is smaller than `min_node_size_location` (m); its centre and $t_0$ are the location. Octo computes the pair sum of the default loss as $n \sum_k (d_k - \bar{d})^2$ with $d_k = T_k - t_k$, which is equal and linear in $n$ (see [PORTING.md](https://github.com/seisbrain/seis/blob/main/crates/seis-octo/PORTING.md)).
 
 **Pick matching.** For each station with picks in the slice and each phase, the earliest pick with residual
 
@@ -66,7 +66,7 @@ These comparisons run `compat.OctoAssociator`, which takes all of PyOcto's param
 
 ## Differences from the original
 
-- A bug in PyOcto's cache of tried pick groups (it skipped groups whose hash bucket held another group and retried known ones) is fixed, and the EDT loss is computed in linear rather than quadratic time. Results agree with PyOcto except for the rare groups the cache got wrong; `octo.legacy.associate` reproduces it bit for bit.
+- A bug in PyOcto's cache of tried pick groups (it skipped groups whose hash bucket held another group and retried known ones) is fixed, and the default EDT loss is computed in linear rather than quadratic time. Results agree with PyOcto except for the rare groups the cache got wrong; `octo.legacy.associate` reproduces it bit for bit.
 - Inputs are checked (non-finite values, unknown stations and phases, settings that made the original loop, crash or divide by zero), and results are identical for any thread count.
 - Travel-time tables come from seis's eikonal solvers, which are exact in a half-space where pyrocko's first-order solver is up to 2.4% slow.
 - A row of a table is a layer of constant velocities, as in `seis.LayeredModel`. PyOcto takes the velocities as linear between the rows, which `compat` keeps: the same numbers, there in km and km/s, give other travel times.

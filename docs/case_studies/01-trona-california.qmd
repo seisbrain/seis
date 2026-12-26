@@ -12,9 +12,9 @@ This case study was conducted by an AI agent, and its results have not been revi
 
 ```{=html}
 <div class="seis-study" data-src="https://seisbrain.github.io/seis_studies/studies/01-trona-california/">
-<p class="seis-study-summary">The 2019 Ridgecrest rupture zone, a shallow swarm north of Trona and the Garlock fault, from SCSN catalogs, picks and waveforms: location, relocation, mechanisms and magnitudes.</p>
+<p class="seis-study-summary">The 2019 Ridgecrest rupture zone, a shallow cluster north of Trona and the Garlock fault, from SCSN catalogs, picks and waveforms: location, relocation, mechanisms and magnitudes.</p>
 <p><span class="seis-study-programs"><a href="../user-guide/waveform.html">Process · Waveforms</a> <a href="../user-guide/inventory.html">Process · Responses</a> <a href="../user-guide/xcorr.html">Process · Cross-correlation</a> <a href="../user-guide/pick.html">Pick · Classic pickers</a> <a href="../user-guide/hypoinverse.html">Locate · Hypoinverse</a> <a href="../user-guide/nonlinloc.html">Locate · NonLinLoc</a> <a href="../user-guide/growclust.html">Relocate · GrowClust</a> <a href="../user-guide/hypodd.html">Relocate · HypoDD</a> <a href="../user-guide/hash.html">Mechanisms · HASH</a> <a href="../user-guide/source.html">Measure · Source</a></span></p>
-<p class="seis-study-meta">Trona, California, USA · seis 0.0.1 (7b33ba5), run 2026-12-24 · <a href="https://seisbrain.github.io/seis_studies/studies/01-trona-california/">View on its own</a></p>
+<p class="seis-study-meta">Trona, California, USA · seis 0.0.1 (e56d6aa), run 2026-12-25 · <a href="https://seisbrain.github.io/seis_studies/studies/01-trona-california/">View on its own</a></p>
 <iframe class="seis-study-frame" src="https://seisbrain.github.io/seis_studies/studies/01-trona-california/" title="Trona: two years of seismicity"></iframe>
 <p class="seis-study-fallback" hidden></p>
 </div>
